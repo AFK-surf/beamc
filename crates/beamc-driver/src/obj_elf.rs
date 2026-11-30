@@ -206,8 +206,8 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
         names.insert(name.to_string(), i);
         i
     };
-    let mut rela_text = Vec::new();
-    let mut rela_relro = Vec::new();
+    let mut rela_text = Vec::with_capacity(p.relocs.len() * 24);
+    let mut rela_relro = Vec::with_capacity(p.relro_relocs.len() * 24);
     let emit = |out: &mut Vec<u8>, r: &Relocation, sym: usize, ty: u32| {
         u64le(out, r.offset as u64);
         u64le(out, ((sym as u64) << 32) | ty as u64);
@@ -221,7 +221,7 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
         let s = lookup(&r.symbol, &mut syms, &mut names, &mut strtab);
         emit(&mut rela_relro, r, s, reloc_type(p.target, r.kind)?);
     }
-    let mut symtab = Vec::new();
+    let mut symtab = Vec::with_capacity(syms.len() * 24);
     for s in &syms {
         u32le(&mut symtab, s.name);
         symtab.push(s.info);
@@ -241,7 +241,20 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     let n_strtab = shstr.add(".strtab");
     let n_shstrtab = shstr.add(".shstrtab");
 
-    let mut out = vec![0u8; 64];
+    // One allocation for the whole object (no doubling copies of a 50+ MB `.text`).
+    let cap = 64
+        + p.text.len()
+        + p.rodata.len()
+        + p.relro.len()
+        + rela_text.len()
+        + rela_relro.len()
+        + symtab.len()
+        + strtab.data.len()
+        + shstr.data.len()
+        + 64 * 16
+        + 64;
+    let mut out = Vec::with_capacity(cap);
+    out.resize(64, 0u8);
     align(&mut out, 16);
     let off_text = out.len();
     out.extend_from_slice(&p.text);
