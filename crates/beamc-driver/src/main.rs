@@ -110,6 +110,31 @@ fn main() {
         })
         .collect();
     let slices: Vec<&[u8]> = owned.iter().map(|v| v.as_slice()).collect();
+    // `--emit exe` without `--entry` (and without a C harness via `--link-extra`): the first
+    // module's exported `main/1` (argv) or `main/0`.
+    let default_entry: Option<(String, u16)> = if emit_exe && entry.is_none() && extra.is_empty() {
+        slices
+            .first()
+            .and_then(|b| beamc_core::beam::decode_module(b).ok())
+            .and_then(|m| {
+                let has = |a: u32| {
+                    m.exports.iter().any(|e| {
+                        e.arity == a
+                            && m.atoms.get(e.fun_atom as usize).map(|s| s.as_str()) == Some("main")
+                    })
+                };
+                let arity = if has(1) {
+                    1
+                } else if has(0) {
+                    0
+                } else {
+                    return None;
+                };
+                Some((m.name.clone(), arity))
+            })
+    } else {
+        None
+    };
     let build = || -> Result<Vec<u8>, String> {
         let mut compiled = compile_beams(&slices, target, use_oracle)
             .map_err(|e| format!("compile error [{}]: {}", e.stage, e.message))?;
@@ -122,6 +147,9 @@ fn main() {
         );
         if let Some((m, f, a)) = &entry {
             let x = entry_xentry_symbol(&compiled, m, f, *a)?;
+            append_entry_glue(&mut compiled, &x, *a)?;
+        } else if let Some((m, a)) = &default_entry {
+            let x = entry_xentry_symbol(&compiled, m, "main", *a)?;
             append_entry_glue(&mut compiled, &x, *a)?;
         }
         write_object(&compiled)
@@ -152,7 +180,7 @@ fn main() {
     if emit_exe {
         let obj = out.with_extension("beamc.o");
         std::fs::write(&obj, &object).unwrap_or_else(|e| fail(e));
-        if entry.is_some() {
+        if entry.is_some() || default_entry.is_some() {
             let rt = runtime_libs
                 .first()
                 .cloned()
