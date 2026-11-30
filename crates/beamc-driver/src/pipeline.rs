@@ -385,6 +385,7 @@ fn par_scalar(run: &mut OptRun, pool: &mut ShellPool, lo: usize, hi: usize, half
         }
     }
     let queue = Mutex::new(items.into_iter());
+    let n_now = n;
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
@@ -399,6 +400,12 @@ fn par_scalar(run: &mut OptRun, pool: &mut ShellPool, lo: usize, hi: usize, half
                         std::mem::swap(&mut sh.fx.vals[i], &mut vs[k]);
                         std::mem::swap(&mut sh.fx.exec[i], &mut es[k]);
                         run_step(&mut sh.p, &mut sh.fx, i, half, &mut st);
+                        // Function-local steps never add functions (`scalar_spec` does, and
+                        // runs sequentially); anything else would be lost in the shell.
+                        assert!(
+                            sh.p.functions.len() == n_now && sh.fx.vals.len() == n_now,
+                            "V3 step {i} changed the function count inside a worker shell"
+                        );
                         std::mem::swap(&mut sh.p.functions[i], &mut fs[k]);
                         std::mem::swap(&mut sh.fx.vals[i], &mut vs[k]);
                         std::mem::swap(&mut sh.fx.exec[i], &mut es[k]);

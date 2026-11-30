@@ -454,7 +454,7 @@ fn main() {
         clean.len()
     );
     let mut last_timings = String::new();
-    let mut scaling: Vec<(usize, f64)> = Vec::new();
+    let mut scaling: Vec<(usize, f64, f64)> = Vec::new();
     for &n in &cli.steps {
         let mods: Vec<PathBuf> = clean.iter().take(n).cloned().collect();
         if mods.len() < n {
@@ -485,14 +485,19 @@ fn main() {
             funcs as f64 / g.wall,
             b.wall / g.wall
         );
-        scaling.push((funcs, b.wall));
+        scaling.push((funcs, b.wall, b.cpu));
         last_timings = b.stderr.clone();
     }
     if scaling.len() >= 2 {
-        let (f0, t0) = scaling[0];
-        let (f1, t1) = scaling[scaling.len() - 1];
-        let k = (t1 / t0).ln() / (f1 as f64 / f0 as f64).ln();
-        let _ = writeln!(md, "\nbeamc wall-time scaling exponent (first to last N): `t ~ F^{k:.2}`.");
+        let (f0, t0, c0) = scaling[0];
+        let (f1, t1, c1) = scaling[scaling.len() - 1];
+        let r = (f1 as f64 / f0 as f64).ln();
+        let kw = (t1 / t0).ln() / r;
+        let kc = (c1 / c0).ln() / r;
+        let _ = writeln!(
+            md,
+            "\nbeamc scaling exponents (first to last N): CPU `t ~ F^{kc:.2}`, wall `t ~ F^{kw:.2}` (wall is noisy on a loaded host)."
+        );
     }
     let rows = timing_rows(&last_timings);
     if !rows.is_empty() {
