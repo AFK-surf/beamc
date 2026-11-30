@@ -218,10 +218,20 @@ fn parallel_pipeline_matches_sequential_reference() {
     let ssa = beamc_core::ssa::lift_program(&beam).unwrap();
     eprintln!("functions: {}", ssa.functions.len());
     assert!(ssa.functions.len() > 32, "needs enough functions for several workers");
+    // Track 9B: the parallel lifter (one function per task, literals renumbered at the
+    // stitch) is the sequential reference lifter.
+    let lifted_par = beamc_driver::pipeline::lift_program_par(&beam).unwrap();
+    assert_eq!(lifted_par, ssa, "V2 lift output");
     let w = beamc_oracle::plan_program(&beam, &ssa);
     let (seq, seq_st) = beamc_core::opt::optimize_program_with_stats(&ssa, &w).unwrap();
     assert!(!seq_st.fell_back);
     let fx = beamc_core::opt::facts::check(&ssa, &w.value_facts);
+    // Track 9B: the driver's parallel V3 begin builds the core's `OptRun`.
+    assert_eq!(
+        format!("{:?}", beamc_driver::pipeline::opt_begin_par(&ssa, &w, fx.clone())),
+        format!("{:?}", beamc_core::opt::opt_begin_with_facts(&ssa, &w, fx.clone())),
+        "V3 begin state"
+    );
     for facts in [None, Some(fx)] {
         let mut t = Timings::new(true);
         let (par, par_st) = optimize_program_par(&ssa, &w, facts, &mut t).unwrap();
@@ -517,10 +527,12 @@ fn closed_world_cas_reuses_whole_program_and_per_function_witnesses() {
         walk(d, &mut n);
         n
     };
-    assert_eq!(files(&dir.join("packs")), 1, "one IRC pack segment per build");
+    // Track 9B: one segment per namespace (IRC witnesses, backend selection counts,
+    // backend code).
+    assert_eq!(files(&dir.join("packs")), 3, "one segment per pack namespace per build");
     assert!(
-        files(&dir) <= 2,
-        "cold build stores the program object and one pack segment, not {} files",
+        files(&dir) <= 4,
+        "cold build stores the program object and three pack segments, not {} files",
         files(&dir)
     );
 
@@ -547,6 +559,72 @@ fn closed_world_cas_reuses_whole_program_and_per_function_witnesses() {
             "one-byte change must reuse at least one IRC witness"
         );
         assert_eq!(&obj_patched[..4], b"\x7fELF");
+    }
+}
+
+/// Track 9B: a warm rebuild through the per-function backend CAS (V5 + V6 skipped for every
+/// function whose inputs are unchanged) writes the same object as a cold build without
+/// cache, on every target, for the two edit-compile-test shapes: a function body edited in
+/// the first module (every later `FuncId` unchanged) and an exported function added to the
+/// last module. Also pins that the unchanged functions really come from the cache.
+#[test]
+fn warm_backend_cache_is_byte_identical_to_cold() {
+    use beamc_driver::cas::Cas;
+    use beamc_driver::{compile_beams_timed, write_object, Timings};
+    let units = bundled_units();
+    let fixtures = units.iter().find(|u| u.name == "all-fixtures").unwrap().files.clone();
+    let warm = |v: &str| fixture(&format!("crates/beamc-driver/tests/warm_fixtures/{v}/warm_mod.beam"));
+    let read = |files: &[PathBuf]| -> Vec<Vec<u8>> {
+        files.iter().map(|p| std::fs::read(p).unwrap()).collect()
+    };
+    // (scenario, program before the edit, program after it)
+    let mut first = vec![warm("base")];
+    first.extend(fixtures.iter().cloned());
+    let mut first_body = vec![warm("body")];
+    first_body.extend(fixtures.iter().cloned());
+    let mut last = fixtures.clone();
+    last.push(warm("base"));
+    let mut last_sig = fixtures.clone();
+    last_sig.push(warm("sig"));
+    let scenarios = [("body edit, first module", first, first_body), ("new export, last module", last, last_sig)];
+    for target in TARGETS {
+        for (name, before, after) in &scenarios {
+            let (b, a) = (read(before), read(after));
+            let bs: Vec<&[u8]> = b.iter().map(|v| v.as_slice()).collect();
+            let as_: Vec<&[u8]> = a.iter().map(|v| v.as_slice()).collect();
+            let dir = work_dir(&format!("warm-backend-{target:?}-{}", name.len()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let cas = Cas::open(&dir).unwrap();
+            let build = |s: &[&[u8]], c: Option<&Cas>| {
+                compile_beams_timed(s, target, true, c, &mut Timings::default()).unwrap()
+            };
+            let cold = write_object(&build(&as_, None).program).unwrap();
+            let seed = build(&bs, Some(&cas));
+            assert_eq!(seed.backend.code_hits, 0, "{name}: empty cache");
+            assert_eq!(
+                write_object(&seed.program).unwrap(),
+                write_object(&build(&bs, None).program).unwrap(),
+                "{target:?} {name}: cold build through the cache"
+            );
+            let w = build(&as_, Some(&cas));
+            let st = w.backend;
+            eprintln!("{target:?} {name}: {st:?}");
+            assert_eq!(write_object(&w.program).unwrap(), cold, "{target:?} {name}: warm object");
+            if name.starts_with("body") {
+                // Only the edited function is rebuilt (the edit keeps every `FuncId`).
+                assert!(st.functions - st.code_hits <= 8, "{target:?} {name}: {st:?}");
+            } else {
+                // A new function shifts the `FuncId`s of the functions V3 appends (SROA /
+                // Dual ABI workers, loop versions), so their callers' code changes too; the
+                // rest is reused.
+                assert!(st.code_hits * 3 > st.functions, "{target:?} {name}: {st:?}");
+            }
+            // Same input again: every function from the cache.
+            let again = build(&as_, Some(&cas));
+            assert_eq!(again.backend.code_hits, again.backend.functions, "{target:?} {name}: all hits");
+            assert_eq!(write_object(&again.program).unwrap(), cold, "{target:?} {name}: all-hit object");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }
 

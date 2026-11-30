@@ -15,10 +15,7 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
     let rec = callgraph::recursive_set(p);
     let nf = p.functions.len();
     let mut ncallers = vec![0u32; nf];
-    let mut sizes = vec![0usize; nf];
-    for fi in 0..nf {
-        sizes[fi] = ir::instr_count(&p.functions[fi]);
-    }
+    let sizes = crate::parallel::par_map_n(nf, |fi| ir::instr_count(&p.functions[fi]));
     for f in &p.functions {
         for b in &f.blocks {
             for i in &b.instrs {
@@ -28,8 +25,10 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
             }
         }
     }
-    let mut out = Vec::new();
-    for (fi, f) in p.functions.iter().enumerate() {
+    // Per caller (Track 9B: on all cores, sites concatenated in caller order).
+    crate::parallel::par_map_n(nf, |fi| {
+        let f = &p.functions[fi];
+        let mut out = Vec::new();
         let g = cfg::build(f);
         let loops = cfg::natural_loops(f, &g);
         let mut budget = sizes[fi] * 2 + 64;
@@ -52,93 +51,118 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
                 }
             }
         }
-    }
-    out
+        out
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
-/// Does `v` feed integer arithmetic / ordering in `f`, directly or through block params
-/// (the lifter passes function params to a clause-dispatch block and guards compare with
-/// `Prim(Cmp(..))`)?
-fn numeric_use(f: &beamc_core::ssa::SsaFunction, v: ValId) -> bool {
-    let mut seen = vec![false; f.val_types.len()];
-    let mut work = vec![v];
-    seen[v.0 as usize] = true;
-    while let Some(x) = work.pop() {
+/// Per-function value flow for the Dual ABI parameter heuristics (Track 9B): which values a
+/// numeric operation (`Add`/`Sub`/`Mul`/`IntDiv`/`IntRem`/`CmpLt`, ordering `Prim(Cmp)`)
+/// or a `FloatUnbox` uses directly, and which block params each value is passed to. Built
+/// in one pass over the function; `numeric_use` / `float_use` are then reachability queries
+/// on it (formerly every reached value rescanned the whole function: quadratic in big
+/// functions).
+struct ValueFlow {
+    numeric: Vec<bool>,
+    float: Vec<bool>,
+    /// `(value, block param it is passed to)`, sorted by value.
+    edges: Vec<(u32, u32)>,
+}
+
+impl ValueFlow {
+    fn new(f: &beamc_core::ssa::SsaFunction) -> ValueFlow {
+        let n = f.val_types.len();
+        let mut numeric = vec![false; n];
+        let mut float = vec![false; n];
+        let mut edges = Vec::new();
+        fn mark(set: &mut [bool], v: ValId) {
+            if let Some(x) = set.get_mut(v.0 as usize) {
+                *x = true;
+            }
+        }
+        let mut arms = Vec::new();
         for b in &f.blocks {
             for i in &b.instrs {
-                let hit = match i {
+                match i {
                     SsaInstr::Add { lhs, rhs, .. }
                     | SsaInstr::Sub { lhs, rhs, .. }
                     | SsaInstr::Mul { lhs, rhs, .. }
                     | SsaInstr::IntDiv { lhs, rhs, .. }
                     | SsaInstr::IntRem { lhs, rhs, .. }
-                    | SsaInstr::CmpLt { lhs, rhs, .. } => *lhs == x || *rhs == x,
-                    SsaInstr::Prim { op: PrimOp::Cmp(c), args, .. } => {
-                        !matches!(c, CmpOp::EqExact | CmpOp::NeExact | CmpOp::Eq | CmpOp::Ne)
-                            && args.contains(&x)
+                    | SsaInstr::CmpLt { lhs, rhs, .. } => {
+                        mark(&mut numeric, *lhs);
+                        mark(&mut numeric, *rhs);
                     }
-                    _ => false,
-                };
-                if hit {
-                    return true;
+                    SsaInstr::Prim { op: PrimOp::Cmp(c), args, .. }
+                        if !matches!(c, CmpOp::EqExact | CmpOp::NeExact | CmpOp::Eq | CmpOp::Ne) =>
+                    {
+                        for a in args {
+                            mark(&mut numeric, *a);
+                        }
+                    }
+                    SsaInstr::Prim { op: PrimOp::FloatUnbox, args, .. } => {
+                        for a in args {
+                            mark(&mut float, *a);
+                        }
+                    }
+                    _ => {}
                 }
             }
-            let mut arms = Vec::new();
+            arms.clear();
             ir::term_arms(&b.term, &mut arms);
-            for (arm, t) in arms {
+            for &(arm, t) in &arms {
                 if let Some(args) = ir::arm_args(&b.term, arm) {
                     for (k, a) in args.iter().enumerate() {
-                        if *a == x {
-                            if let Some(p) = f.blocks.get(t.0 as usize).and_then(|tb| tb.params.get(k)) {
-                                if !seen[p.0 as usize] {
-                                    seen[p.0 as usize] = true;
-                                    work.push(*p);
-                                }
-                            }
+                        if let Some(p) = f.blocks.get(t.0 as usize).and_then(|tb| tb.params.get(k)) {
+                            edges.push((a.0, p.0));
                         }
                     }
                 }
             }
         }
+        edges.sort_unstable();
+        ValueFlow { numeric, float, edges }
     }
-    false
-}
 
-/// Does `v` feed a `FloatUnbox` in `f`, directly or through block params (the BEAM compiler
-/// only emits `fmove x, fr` for values its type analysis proved to be floats)? Such params
-/// become `F64` (the core's wrapper still tests `is_float` dynamically).
-fn float_use(f: &beamc_core::ssa::SsaFunction, v: ValId) -> bool {
-    let mut seen = vec![false; f.val_types.len()];
-    let mut work = vec![v];
-    seen[v.0 as usize] = true;
-    while let Some(x) = work.pop() {
-        for b in &f.blocks {
-            for i in &b.instrs {
-                if let SsaInstr::Prim { op: PrimOp::FloatUnbox, args, .. } = i {
-                    if args.contains(&x) {
-                        return true;
-                    }
-                }
+    /// Some value reachable from `v` (through block-param passing) is in `direct`.
+    fn reaches(&self, direct: &[bool], v: ValId) -> bool {
+        let mut seen = vec![false; direct.len()];
+        let mut work = vec![v.0];
+        if let Some(s) = seen.get_mut(v.0 as usize) {
+            *s = true;
+        }
+        while let Some(x) = work.pop() {
+            if direct.get(x as usize).copied().unwrap_or(false) {
+                return true;
             }
-            let mut arms = Vec::new();
-            ir::term_arms(&b.term, &mut arms);
-            for (arm, t) in arms {
-                if let Some(args) = ir::arm_args(&b.term, arm) {
-                    for (k, a) in args.iter().enumerate() {
-                        if *a == x {
-                            if let Some(p) = f.blocks.get(t.0 as usize).and_then(|tb| tb.params.get(k)) {
-                                if !seen[p.0 as usize] {
-                                    seen[p.0 as usize] = true;
-                                    work.push(*p);
-                                }
-                            }
-                        }
+            let lo = self.edges.partition_point(|e| e.0 < x);
+            for &(_, p) in self.edges[lo..].iter().take_while(|e| e.0 == x) {
+                if let Some(s) = seen.get_mut(p as usize) {
+                    if !*s {
+                        *s = true;
+                        work.push(p);
                     }
                 }
             }
         }
+        false
     }
-    false
+
+    /// Does `v` feed integer arithmetic / ordering in `f`, directly or through block params
+    /// (the lifter passes function params to a clause-dispatch block and guards compare
+    /// with `Prim(Cmp(..))`)?
+    fn numeric_use(&self, v: ValId) -> bool {
+        self.reaches(&self.numeric, v)
+    }
+
+    /// Does `v` feed a `FloatUnbox` in `f`, directly or through block params (the BEAM
+    /// compiler only emits `fmove x, fr` for values its type analysis proved to be floats)?
+    /// Such params become `F64` (the core's wrapper still tests `is_float` dynamically).
+    fn float_use(&self, v: ValId) -> bool {
+        self.reaches(&self.float, v)
+    }
 }
 
 /// Every `Return` of `f` passes a certainly-float value at position `k` (the core's check).
@@ -159,53 +183,64 @@ fn returns_float(f: &beamc_core::ssa::SsaFunction, cf: &beamc_core::opt::util::B
 /// `I64`, returns that are certainly floats (`FloatBox` results, float constants and their
 /// phis) `F64` (only when the function has no tail calls, as core requires).
 pub fn dual_abi(p: &SsaProgram, inf: &Inference, sroa_planned: &[SroaReturnPlan]) -> Vec<FuncTypeWitness> {
-    let mut out = Vec::new();
-    for (fi, f) in p.functions.iter().enumerate() {
-        if f.conv != CallConv::Boxed || f.blocks.is_empty() || !inf.live[fi] {
-            continue;
-        }
-        if sroa_planned.iter().any(|s| s.func == f.id) {
-            continue;
-        }
-        let params = &f.blocks[0].params;
-        let mut pt = f.param_types.clone();
-        let mut any = false;
-        for (k, v) in params.iter().enumerate() {
-            if f.param_types[k] == ValType::Term && numeric_use(f, *v) {
-                pt[k] = ValType::I64;
-                any = true;
-            } else if f.param_types[k] == ValType::Term && float_use(f, *v) {
-                pt[k] = ValType::F64;
-                any = true;
-            }
-        }
-        // Self tail calls become loops (core TCO runs before Dual ABI); others block I64 returns.
-        let tail_calls = f.blocks.iter().any(|b| match &b.term {
-            SsaTerm::TailCallDirect { callee, .. } => *callee != f.id,
-            SsaTerm::TailCallApply { .. } | SsaTerm::TailCallFun { .. } | SsaTerm::TailCallBif { .. } => true,
-            _ => false,
-        });
-        let mut rt = f.ret_types.clone();
-        if !tail_calls {
-            let cf = beamc_core::opt::unbox::float_certain(f, &p.literals);
-            for (k, slot) in rt.iter_mut().enumerate() {
-                if *slot == ValType::Term
-                    && inf.rets_known[fi][k]
-                    && beamc_core::opt::facts::int_range(inf.rets[fi][k]).is_some()
-                {
-                    *slot = ValType::I64;
-                    any = true;
-                } else if *slot == ValType::Term && returns_float(f, &cf, k) {
-                    *slot = ValType::F64;
-                    any = true;
-                }
-            }
-        }
-        if any {
-            out.push(FuncTypeWitness { func: f.id, specialize_unboxed: true, param_types: pt, ret_types: rt });
+    let mut planned = vec![false; p.functions.len()];
+    for s in sroa_planned {
+        if let Some(x) = planned.get_mut(s.func.0 as usize) {
+            *x = true;
         }
     }
-    out
+    // Every function is planned on its own (Track 9B: on all cores, in function order).
+    crate::parallel::par_map_n(p.functions.len(), |fi| dual_abi_one(p, inf, &planned, fi))
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+fn dual_abi_one(p: &SsaProgram, inf: &Inference, sroa_planned: &[bool], fi: usize) -> Option<FuncTypeWitness> {
+    let f = &p.functions[fi];
+    if f.conv != CallConv::Boxed || f.blocks.is_empty() || !inf.live[fi] {
+        return None;
+    }
+    // `sroa_planned` is indexed by `FuncId`; `f.id == fi` for every program function.
+    if sroa_planned.get(f.id.0 as usize).copied().unwrap_or(false) {
+        return None;
+    }
+    let params = &f.blocks[0].params;
+    let mut pt = f.param_types.clone();
+    let mut any = false;
+    let flow = ValueFlow::new(f);
+    for (k, v) in params.iter().enumerate() {
+        if f.param_types[k] == ValType::Term && flow.numeric_use(*v) {
+            pt[k] = ValType::I64;
+            any = true;
+        } else if f.param_types[k] == ValType::Term && flow.float_use(*v) {
+            pt[k] = ValType::F64;
+            any = true;
+        }
+    }
+    // Self tail calls become loops (core TCO runs before Dual ABI); others block I64 returns.
+    let tail_calls = f.blocks.iter().any(|b| match &b.term {
+        SsaTerm::TailCallDirect { callee, .. } => *callee != f.id,
+        SsaTerm::TailCallApply { .. } | SsaTerm::TailCallFun { .. } | SsaTerm::TailCallBif { .. } => true,
+        _ => false,
+    });
+    let mut rt = f.ret_types.clone();
+    if !tail_calls {
+        let cf = beamc_core::opt::unbox::float_certain(f, &p.literals);
+        for (k, slot) in rt.iter_mut().enumerate() {
+            if *slot == ValType::Term
+                && inf.rets_known[fi][k]
+                && beamc_core::opt::facts::int_range(inf.rets[fi][k]).is_some()
+            {
+                *slot = ValType::I64;
+                any = true;
+            } else if *slot == ValType::Term && returns_float(f, &cf, k) {
+                *slot = ValType::F64;
+                any = true;
+            }
+        }
+    }
+    any.then_some(FuncTypeWitness { func: f.id, specialize_unboxed: true, param_types: pt, ret_types: rt })
 }
 
 /// SROA: functions always returning a fresh k-tuple with at least one caller that only
@@ -229,28 +264,22 @@ pub fn sroa_returns(p: &SsaProgram) -> Vec<SroaReturnPlan> {
             }
         }
     }
-    let mut out = Vec::new();
-    for f in &p.functions {
-        let arity = match tuple_arity(f) {
-            Some(a) => a,
-            None => continue,
-        };
+    // Per candidate (Track 9B: on all cores, in function order).
+    crate::parallel::par_map_n(nf, |fi| {
+        let f = &p.functions[fi];
+        let arity = tuple_arity(f)?;
         if !sroa::returns_fresh_tuple(f, arity) {
-            continue;
+            return None;
         }
         let sites = &callers_of[f.id.0 as usize];
-        let mut used = false;
-        for &(gi, dst) in sites {
-            if sroa::only_tuple_gets(&p.functions[gi as usize], dst, arity) {
-                used = true;
-                break;
-            }
-        }
-        if used {
-            out.push(SroaReturnPlan { func: f.id, arity });
-        }
-    }
-    out
+        let used = sites
+            .iter()
+            .any(|&(gi, dst)| sroa::only_tuple_gets(&p.functions[gi as usize], dst, arity));
+        used.then_some(SroaReturnPlan { func: f.id, arity })
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn tuple_arity(f: &beamc_core::ssa::SsaFunction) -> Option<u32> {

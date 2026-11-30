@@ -6,6 +6,7 @@
 //! pipeline (`beamc_core::opt::optimize_program`, `beamc_core::lower_rt::lower_program`):
 //!
 //! * decode: one `.beam` per task;
+//! * lift: program tables once, then one function per task (`lift_program_par`, Track 9B);
 //! * V3 scalar rounds: `opt::scalar_pre` / `opt::scalar_post` are function-local (see
 //!   `beamc_core::opt::OptRun`), so each worker swaps the functions it owns into a private
 //!   *shell* program (same function count, empty bodies elsewhere, shared read-only
@@ -225,6 +226,40 @@ pub fn decode_all(raw: &[&[u8]]) -> Result<BeamProgram, CompileError> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Lift.
+// ---------------------------------------------------------------------------------------------
+
+/// `beamc_core::ssa::lift_program` on all cores (Track 9B): the program tables are prepared
+/// once (`lift_prepare`), every function is lifted and verified on its own against the
+/// prepared literal pool (`lift_planned`), and `lift_finish` renumbers each function's own
+/// literal nodes to where the sequential lifter puts them. Identical output (the first
+/// error in function order wins, as in the sequential loop).
+pub fn lift_program_par(beam: &BeamProgram) -> Result<SsaProgram, CompileError> {
+    lift_program_par_timed(beam, &mut Timings::default())
+}
+
+/// `lift_program_par`, marking `lift.prepare` and `lift` in `t`.
+pub fn lift_program_par_timed(
+    beam: &BeamProgram,
+    t: &mut Timings,
+) -> Result<SsaProgram, CompileError> {
+    let plan = beamc_core::ssa::lift_prepare(beam)?;
+    t.mark("lift.prepare");
+    let idx: Vec<usize> = (0..plan.function_count()).collect();
+    let lifted = par_map(&idx, |_, &f| beamc_core::ssa::lift_planned(&plan, f));
+    let mut functions = Vec::with_capacity(lifted.len());
+    let mut lits = Vec::with_capacity(lifted.len());
+    for r in lifted {
+        let (f, l) = r?;
+        functions.push(f);
+        lits.push(l);
+    }
+    let p = beamc_core::ssa::lift_finish(plan, functions, lits)?;
+    t.mark("lift");
+    Ok(p)
+}
+
+// ---------------------------------------------------------------------------------------------
 // V3: verified optimizer, scalar rounds on all cores.
 // ---------------------------------------------------------------------------------------------
 
@@ -272,6 +307,9 @@ fn empty_function() -> SsaFunction {
 
 /// Functions per work item (amortizes the queue; small enough to balance giant functions).
 const CHUNK: usize = 16;
+
+/// `par_scalar` runs ranges shorter than this sequentially, in place.
+const SMALL_RANGE: usize = 512;
 
 /// A worker's private program/facts: the same function count as the real program, empty
 /// bodies except the function being processed (swapped in and out), and a copy of the
@@ -329,7 +367,13 @@ impl Shell {
 /// to the sequential loop because the steps are function-local (`opt::OptRun`).
 fn par_scalar(run: &mut OptRun, pool: &mut ShellPool, lo: usize, hi: usize, half: Half) {
     let n = run.p.functions.len();
-    let threads = worker_threads().min(hi.saturating_sub(lo).div_ceil(CHUNK));
+    // Small ranges (the round-1 loop clones, ~100 functions) are cheaper in place than
+    // refreshing a shell per worker.
+    let threads = if hi.saturating_sub(lo) < SMALL_RANGE {
+        1
+    } else {
+        worker_threads().min(hi.saturating_sub(lo).div_ceil(CHUNK))
+    };
     let shapes_ok = run.fx.vals.len() == n && run.fx.exec.len() == n;
     if threads <= 1 || !shapes_ok {
         let mut st = OptStats::default();
@@ -431,8 +475,20 @@ fn scalar_round_par(run: &mut OptRun, pool: &mut ShellPool, round: u32) {
     let n0 = run.p.functions.len();
     if round == 1 {
         par_scalar(run, pool, 0, n0, Half::Pre);
-        for i in 0..n0 {
-            opt::scalar_spec(run, i);
+        // `scalar_spec` versions the natural loops of one function (it only rewrites that
+        // function and appends clones), so a loop-free function is left untouched: find the
+        // functions with loops on all cores, then run the order-dependent step on those only
+        // (Track 9B; same program as calling it on every function).
+        let has_loops = {
+            use beamc_core::opt::cfg;
+            par_map(&run.p.functions[..n0], |_, f| {
+                !cfg::natural_loops(f, &cfg::build(f)).headers.is_empty()
+            })
+        };
+        for (i, l) in has_loops.into_iter().enumerate() {
+            if l {
+                opt::scalar_spec(run, i);
+            }
         }
         // Clones appended by `scalar_spec` run the whole round (they are in `no_spec`, so
         // their own `scalar_spec` is a no-op, but keep the exact sequential order).
@@ -485,6 +541,125 @@ fn par_each_function(p: &mut SsaProgram, f: impl Fn(&mut SsaFunction) + Sync) {
     });
 }
 
+/// The part of `opt::opt_begin_with_facts` that reads the input program alone (Track 9B):
+/// the working copy (cloned function by function), the soft-RT input set
+/// (`cfg::has_reds_free_cycle` per function) and the recursive set, on all cores. The driver
+/// builds it while the oracle's type inference runs.
+pub struct BeginPre {
+    p: SsaProgram,
+    input_bad: BitSet,
+    rec: BitSet,
+}
+
+pub fn begin_prepare(prog: &SsaProgram) -> BeginPre {
+    use beamc_core::opt::{callgraph, cfg};
+    let n = prog.functions.len();
+    let (bad, functions) = std::thread::scope(|s| {
+        let bad = s.spawn(|| par_map(&prog.functions, |_, f| cfg::has_reds_free_cycle(f)));
+        let functions = par_map(&prog.functions, |_, f| f.clone());
+        (bad.join().expect("soft-RT scan panicked"), functions)
+    });
+    let mut input_bad = BitSet::new(n);
+    for (i, b) in bad.into_iter().enumerate() {
+        if b {
+            input_bad.insert(i);
+        }
+    }
+    let p = SsaProgram {
+        atom_table: prog.atom_table.clone(),
+        functions,
+        exports: prog.exports.clone(),
+        literals: prog.literals.clone(),
+        on_load: prog.on_load.clone(),
+        records: prog.records.clone(),
+    };
+    let rec = callgraph::recursive_set(&p);
+    BeginPre { p, input_bad, rec }
+}
+
+/// `opt::opt_begin_with_facts` on all cores (Track 9B: its whole-program walks were ~0.2 s
+/// of a single-threaded `V3.begin` at OTP scale): `begin_prepare`, then the core's remaining
+/// steps in the core's order (certificate counts, inline-plan resolution, escape flags).
+/// Same `OptRun` as the sequential begin (`parallel_pipeline_matches_sequential_reference`).
+pub fn opt_begin_par(prog: &SsaProgram, witness: &ProgramWitness, fx: Facts) -> OptRun {
+    if prog.functions.is_empty() {
+        return opt::opt_begin_with_facts(prog, witness, fx);
+    }
+    opt_begin_from(prog, begin_prepare(prog), witness, fx)
+}
+
+/// `opt_begin_par` given `pre = begin_prepare(prog)`.
+fn opt_begin_from(prog: &SsaProgram, pre: BeginPre, witness: &ProgramWitness, fx: Facts) -> OptRun {
+    use beamc_core::opt::{escape, inline};
+    let n = prog.functions.len();
+    if n == 0 {
+        return opt::opt_begin_with_facts(prog, witness, fx);
+    }
+    let BeginPre { p, input_bad, rec } = pre;
+    let mut st = OptStats::default();
+    for w in &witness.value_facts {
+        let fi = w.func.0 as usize;
+        if fi < n && fx.accepted.contains(fi) {
+            st.facts_accepted += 1;
+        } else {
+            st.facts_rejected += 1;
+        }
+    }
+    let keys = inline::resolve(&p, &witness.inline_sites, &rec);
+    let mut run = OptRun {
+        p,
+        fx,
+        st,
+        origin: Vec::new(),
+        input_bad,
+        keys,
+        specs: Vec::new(),
+        no_spec: BitSet::new(0),
+        fell_back: false,
+        empty: false,
+    };
+    run.st.escape =
+        escape::apply(&mut run.p, &run.fx, &witness.escape_hints, &witness.noescape_params);
+    run
+}
+
+/// `opt::opt_finish_flags` with the per-function flag sanitizing on all cores
+/// (`escape::sanitize_function_flags`, after one whole-program `verify_noescape`).
+fn finish_flags_par(run: &mut OptRun, witness: &ProgramWitness) {
+    use beamc_core::opt::escape;
+    if !opt::rounds_enabled(run) {
+        return;
+    }
+    let claims = &witness.noescape_params;
+    let live = escape::verify_noescape(&run.p, claims);
+    let cidx = escape::full_claim_index(claims, run.p.functions.len());
+    let fx = &run.fx;
+    let cleared = std::sync::atomic::AtomicU32::new(0);
+    let threads = worker_threads();
+    let chunks: Vec<(usize, &mut [SsaFunction])> = run
+        .p
+        .functions
+        .chunks_mut(CHUNK)
+        .enumerate()
+        .map(|(k, c)| (k * CHUNK, c))
+        .collect();
+    let queue = Mutex::new(chunks.into_iter());
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let item = queue.lock().unwrap().next();
+                let Some((base, fs)) = item else { break };
+                let mut c = 0;
+                for (k, f) in fs.iter_mut().enumerate() {
+                    c += escape::sanitize_function_flags(f, base + k, fx, &cidx, &live);
+                }
+                cleared.fetch_add(c, Ordering::Relaxed);
+            });
+        }
+    });
+    run.st.flags_cleared = cleared.into_inner();
+}
+
 /// `beamc_core::opt::optimize_program_with_stats`, with every function-local step on all
 /// cores and each stage timed. Same output as the sequential reference.
 ///
@@ -498,14 +673,40 @@ pub fn optimize_program_par(
 ) -> Result<(SsaProgram, OptStats), CompileError> {
     wf_check_par(prog)?;
     t.mark("V3.check_input");
-    let mut run = match facts {
-        Some(fx) => opt::opt_begin_with_facts(prog, witness, fx),
+    let fx = match facts {
+        Some(fx) => fx,
         None => {
             let fx = beamc_core::opt::facts::check(prog, &witness.value_facts);
             t.mark("V3.facts");
-            opt::opt_begin_with_facts(prog, witness, fx)
+            fx
         }
     };
+    let run = opt_begin_par(prog, witness, fx);
+    optimize_from(run, prog, witness, t)
+}
+
+/// `optimize_program_par` given `check = wf_check_par(prog)` and `pre = begin_prepare(prog)`,
+/// both computed earlier (the driver overlaps them with the oracle's type inference).
+pub fn optimize_program_prepared(
+    prog: &SsaProgram,
+    witness: &ProgramWitness,
+    fx: Facts,
+    check: Result<(), CompileError>,
+    pre: BeginPre,
+    t: &mut Timings,
+) -> Result<(SsaProgram, OptStats), CompileError> {
+    check?;
+    let run = opt_begin_from(prog, pre, witness, fx);
+    optimize_from(run, prog, witness, t)
+}
+
+/// V3 after `opt_begin` (each stage timed into `t`).
+fn optimize_from(
+    mut run: OptRun,
+    prog: &SsaProgram,
+    witness: &ProgramWitness,
+    t: &mut Timings,
+) -> Result<(SsaProgram, OptStats), CompileError> {
     t.mark("V3.begin");
     let mut pool = ShellPool::default();
     if opt::rounds_enabled(&run) {
@@ -540,7 +741,7 @@ pub fn optimize_program_par(
     let mut valid = true;
     if opt::rounds_enabled(&run) {
         par_each_function(&mut run.p, opt::finish_one);
-        opt::opt_finish_flags(&mut run, witness);
+        finish_flags_par(&mut run, witness);
         t.mark("V3.finish");
         let p = &run.p;
         let idx: Vec<usize> = (0..p.functions.len()).collect();

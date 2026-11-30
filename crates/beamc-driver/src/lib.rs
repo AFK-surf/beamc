@@ -2,6 +2,7 @@
 //! writers (ELF64 / Mach-O), CAS build cache, the standalone-executable startup glue and native
 //! linking against `libbeamrt.a`.
 
+pub mod backend_cache;
 pub mod cas;
 pub mod incremental;
 pub mod link;
@@ -103,6 +104,8 @@ pub struct BuildOutput {
     pub irc_misses: usize,
     /// Functions of the optimized SSA program.
     pub ssa_functions: usize,
+    /// Per-function backend CAS (V5 + V6) counts (all 0 without a cache).
+    pub backend: backend_cache::BackendCacheStats,
 }
 
 /// The full multi-core pipeline (`pipeline`), each stage timed into `t`.
@@ -115,19 +118,30 @@ pub fn compile_beams_timed(
 ) -> Result<BuildOutput, CompileError> {
     let beam = pipeline::decode_all(raw)?;
     t.mark("decode");
-    let ssa = beamc_core::ssa::lift_program(&beam)?;
-    t.mark("lift");
+    let ssa = pipeline::lift_program_par_timed(&beam, t)?;
     let (opt, witness, hits, misses) = if use_oracle {
         // Plan once (no regalloc), then V3 once, then IRC with the optional cache.
-        let (inf, value_facts) = beamc_oracle::infer_values(&beam, &ssa);
+        // Track 9B: the oracle's whole-program type inference is a sequential fixpoint;
+        // the work that reads the lifted program alone (the oracle's no-escape / SROA-return
+        // planning, V3's input contract check and its working copy) runs on the other cores
+        // meanwhile (all of it is timed as `oracle.type_infer`).
+        let (inf, value_facts, pre, check, begin) = std::thread::scope(|s| {
+            let ti = s.spawn(|| beamc_oracle::infer_values(&beam, &ssa));
+            let pre = beamc_oracle::pre_plan(&ssa);
+            let check = pipeline::wf_check_par(&ssa);
+            let begin = pipeline::begin_prepare(&ssa);
+            let (inf, value_facts) = ti.join().expect("type inference panicked");
+            (inf, value_facts, pre, check, begin)
+        });
         t.mark("oracle.type_infer");
         // The verified core's facts check runs once; the oracle's escape planner reads the
         // same verified result (it only needs the facts the core will accept).
         let fx = beamc_core::opt::facts::check(&ssa, &value_facts);
         t.mark("V3.facts");
-        let mut w =
-            beamc_oracle::plan_with_facts(&ssa, &inf, value_facts, &fx, &mut |s| t.mark(s));
-        let opt = match pipeline::optimize_program_par(&ssa, &w, Some(fx), t) {
+        let mut w = beamc_oracle::plan_with_pre(&ssa, &inf, value_facts, &fx, pre, &mut |s| {
+            t.mark(s)
+        });
+        let opt = match pipeline::optimize_program_prepared(&ssa, &w, fx, check, begin, t) {
             Ok((p, _)) => p,
             Err(_) => ssa.clone(),
         };
@@ -157,7 +171,13 @@ pub fn compile_beams_timed(
         drop_in_background((beam, ssa));
         (o, w, 0, 0)
     };
-    let program = compile_ssa_timed(&opt, target, &witness, t)?;
+    let (program, backend) = match cache {
+        Some(c) => backend_cache::compile_ssa_cached(&opt, target, &witness, c, t)?,
+        None => (
+            compile_ssa_timed(&opt, target, &witness, t)?,
+            Default::default(),
+        ),
+    };
     let ssa_functions = opt.functions.len();
     drop_in_background((opt, witness));
     Ok(BuildOutput {
@@ -165,6 +185,7 @@ pub fn compile_beams_timed(
         irc_hits: hits,
         irc_misses: misses,
         ssa_functions,
+        backend,
     })
 }
 
