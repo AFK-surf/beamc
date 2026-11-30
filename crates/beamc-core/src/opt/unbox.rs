@@ -8,12 +8,23 @@
 //! block parameters are passed unboxed, and the `Term` value is re-materialised with
 //! `BoxI64` (dead boxes are removed by DCE). `BoxI64` of the exact `i64` result yields
 //! the same term as Erlang's generic arithmetic (bignum when outside the fixnum range).
+//!
+//! Floats (`unbox_floats`): a `Term` value is *certainly a float* (CF) when it is
+//! `FloatBox x`, a float constant (`ConstFloatBits` into a `Term`, a float literal), or a
+//! non-entry block parameter all of whose incoming arguments are CF (greatest fixpoint).
+//! Every CF block parameter becomes an `F64` parameter (its incoming arguments pass their
+//! raw bits: `x`, or a `ConstFloatBits`), and the `Term` parameter is re-materialised with a
+//! `FloatBox` at the start of its block. `fold::peephole` then cancels the
+//! `FloatUnbox(FloatBox ..)` pairs this exposes, DCE drops unused boxes and `sink` moves the
+//! remaining ones (e.g. a loop accumulator only returned on exit) out of the loop. No fact is
+//! needed: CF is a purely syntactic property of the defining instructions.
 
 use super::cfg::{self, DefSite};
 use super::facts::{self, Facts};
 use super::rewrite;
 use super::util::BitSet;
-use crate::ssa::{SsaInstr, SsaProgram, ValId, ValType};
+use crate::ssa::{LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, ValId, ValType};
+use crate::witness::ValFact;
 use alloc::vec::Vec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +40,13 @@ fn int_fact(fx: &Facts, fi: usize, v: ValId) -> bool {
     facts::int_range(fx.val(fi, v)).is_some()
 }
 
+/// Integer and float unboxing of function `fi`; returns the number of rewrites.
 pub fn unbox(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
+    let n = unbox_ints(p, fi, fx);
+    n + unbox_floats(p, fi, fx)
+}
+
+fn unbox_ints(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let nv0 = p.functions[fi].val_types.len();
     let defs = cfg::def_sites(&p.functions[fi]);
     let edges = rewrite::in_edges(&p.functions[fi]);
@@ -329,4 +346,228 @@ fn remap_args(mask: &[bool], args: &[ValId], shadow: &[ValId]) -> Vec<ValId> {
         k += 1;
     }
     out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FKind {
+    No,
+    Box(ValId),
+    Lit(u64),
+    Param,
+}
+
+/// Syntactic float kinds of every value of `f` (see the module documentation) and the
+/// greatest-fixpoint set of *certainly float* (CF) values.
+fn float_kinds(f: &SsaFunction, lits: &[LitNode]) -> (Vec<FKind>, BitSet) {
+    let nv0 = f.val_types.len();
+    let defs = cfg::def_sites(f);
+    let edges = rewrite::in_edges(f);
+    let g = cfg::build(f);
+    let mut kind: Vec<FKind> = Vec::new();
+    kind.resize(nv0, FKind::No);
+    let mut v = 0;
+    while v < nv0 {
+        if f.val_types[v] == ValType::Term {
+            kind[v] = match defs[v] {
+                DefSite::Instr { block, idx } => {
+                    match &f.blocks[block as usize].instrs[idx as usize] {
+                        SsaInstr::Prim {
+                            op: PrimOp::FloatBox,
+                            args,
+                            dsts,
+                            fail: None,
+                        } => {
+                            if args.len() == 1 && dsts.len() == 1 {
+                                FKind::Box(args[0])
+                            } else {
+                                FKind::No
+                            }
+                        }
+                        SsaInstr::ConstFloatBits { bits, .. } => FKind::Lit(*bits),
+                        SsaInstr::ConstLiteral { lit, .. } => match lits.get(*lit as usize) {
+                            Some(LitNode::FloatBits(bits)) => FKind::Lit(*bits),
+                            _ => FKind::No,
+                        },
+                        _ => FKind::No,
+                    }
+                }
+                DefSite::Param { block, .. } => {
+                    if block != 0 && g.reachable(block as usize) && !edges[block as usize].is_empty()
+                    {
+                        FKind::Param
+                    } else {
+                        FKind::No
+                    }
+                }
+                _ => FKind::No,
+            };
+        }
+        v += 1;
+    }
+    // Greatest fixpoint: a parameter stays CF only if every incoming argument is CF.
+    let mut cf = BitSet::new(nv0);
+    v = 0;
+    while v < nv0 {
+        if kind[v] != FKind::No {
+            cf.insert(v);
+        }
+        v += 1;
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        v = 0;
+        while v < nv0 {
+            if cf.contains(v) && kind[v] == FKind::Param {
+                let (block, idx) = match defs[v] {
+                    DefSite::Param { block, idx } => (block, idx),
+                    _ => (0, 0),
+                };
+                let es = &edges[block as usize];
+                let mut ok = true;
+                let mut e = 0;
+                while e < es.len() {
+                    match rewrite::edge_arg(f, es[e].0, es[e].1, idx as usize) {
+                        Some(a) => {
+                            if !cf.contains(a.0 as usize) {
+                                ok = false;
+                            }
+                        }
+                        None => ok = false,
+                    }
+                    e += 1;
+                }
+                if !ok {
+                    cf.clear_bit(v);
+                    changed = true;
+                }
+            }
+            v += 1;
+        }
+    }
+    (kind, cf)
+}
+
+/// Values of `f` that are certainly boxed floats whenever they are defined: `FloatBox`
+/// results, float constants and block parameters fed only by such values (no fact needed).
+pub fn float_certain(f: &SsaFunction, lits: &[LitNode]) -> BitSet {
+    float_kinds(f, lits).1
+}
+
+pub fn unbox_floats(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
+    let nv0 = p.functions[fi].val_types.len();
+    let defs = cfg::def_sites(&p.functions[fi]);
+    let (kind, cf) = float_kinds(&p.functions[fi], &p.literals);
+    let mut interesting = false;
+    let mut v = 0;
+    while v < nv0 {
+        if cf.contains(v) && kind[v] == FKind::Param {
+            interesting = true;
+        }
+        v += 1;
+    }
+    if !interesting {
+        return 0;
+    }
+    // Shadows: the boxed operand, a new F64 constant, or a new F64 parameter.
+    let mut shadow: Vec<ValId> = Vec::new();
+    shadow.resize(nv0, ValId(u32::MAX));
+    v = 0;
+    while v < nv0 {
+        if cf.contains(v) {
+            shadow[v] = match kind[v] {
+                FKind::Box(x) => x,
+                _ => rewrite::new_val(&mut p.functions[fi], fx, fi, ValType::F64, ValFact::Float),
+            };
+        }
+        v += 1;
+    }
+    let f = &mut p.functions[fi];
+    let mut n: u32 = 0;
+    let nb = f.blocks.len();
+    let mut b = 0;
+    while b < nb {
+        let old = core::mem::take(&mut f.blocks[b].instrs);
+        let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len() + 2);
+        let ps = f.blocks[b].params.clone();
+        let mut newp: Vec<ValId> = Vec::with_capacity(ps.len());
+        let mut q = 0;
+        while q < ps.len() {
+            let pv = ps[q].0 as usize;
+            if pv < nv0 && cf.contains(pv) && kind[pv] == FKind::Param {
+                newp.push(shadow[pv]);
+                out.push(SsaInstr::Prim {
+                    dsts: alloc::vec![ps[q]],
+                    op: PrimOp::FloatBox,
+                    args: alloc::vec![shadow[pv]],
+                    fail: None,
+                });
+                n += 1;
+            } else {
+                newp.push(ps[q]);
+            }
+            q += 1;
+        }
+        f.blocks[b].params = newp;
+        let mut i = 0;
+        while i < old.len() {
+            out.push(old[i].clone());
+            let mut ds: Vec<ValId> = Vec::new();
+            super::ir::instr_defs(&old[i], &mut ds);
+            if ds.len() == 1 {
+                let d = ds[0].0 as usize;
+                if d < nv0 && cf.contains(d) {
+                    if let FKind::Lit(bits) = kind[d] {
+                        out.push(SsaInstr::ConstFloatBits {
+                            dst: shadow[d],
+                            bits,
+                        });
+                    }
+                }
+            }
+            i += 1;
+        }
+        f.blocks[b].instrs = out;
+        b += 1;
+    }
+    let mut masks: Vec<Vec<bool>> = Vec::with_capacity(nb);
+    b = 0;
+    while b < nb {
+        let mut m: Vec<bool> = Vec::new();
+        m.resize(f.blocks[b].params.len(), false);
+        masks.push(m);
+        b += 1;
+    }
+    v = 0;
+    while v < nv0 {
+        if cf.contains(v) && kind[v] == FKind::Param {
+            if let DefSite::Param { block, idx } = defs[v] {
+                let m = &mut masks[block as usize];
+                if (idx as usize) < m.len() {
+                    m[idx as usize] = true;
+                }
+            }
+        }
+        v += 1;
+    }
+    b = 0;
+    while b < nb {
+        let mut arms: Vec<(u32, crate::ssa::BlockId)> = Vec::new();
+        super::ir::term_arms(&f.blocks[b].term, &mut arms);
+        let mut ak = 0;
+        while ak < arms.len() {
+            let (arm, tb) = arms[ak];
+            let old = match super::ir::arm_args(&f.blocks[b].term, arm) {
+                Some(a) => a.clone(),
+                None => Vec::new(),
+            };
+            let na = remap_args(&masks[tb.0 as usize], &old, &shadow);
+            if let Some(a) = super::ir::arm_args_mut(&mut f.blocks[b].term, arm) {
+                *a = na;
+            }
+            ak += 1;
+        }
+        b += 1;
+    }
+    n
 }

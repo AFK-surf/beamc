@@ -1,16 +1,23 @@
 //! Dual ABI: `f` (Boxed, keeps its `FuncId`, exports and indirect callers) becomes a thin
 //! wrapper that unboxes its arguments and calls `f_spec` (`CallConv::UnboxedWorker`, raw
 //! `I64` params/returns). Accepted only for witnesses core can justify:
-//!  * an `I64` return requires a *verified* fixnum fact for that return,
+//!  * an `I64` return requires a *verified* fixnum fact for that return, an `F64` return
+//!    that every `Return` passes a certainly-float value (`unbox::float_certain`: `FloatBox`
+//!    results, float constants and phis of those),
 //!  * an `I64` parameter needs nothing (the wrapper checks dynamically and falls back to
 //!    a generic clone of the original body), and direct call sites are redirected to the
-//!    worker only where the argument's verified fact proves it is a fixnum.
+//!    worker only where the argument's verified fact proves it is a fixnum,
+//!  * an `F64` parameter (raw IEEE-754 bits) needs nothing either: the wrapper tests
+//!    `is_float` dynamically (generic clone otherwise) and unboxes; direct call sites are
+//!    redirected only where the argument is a verified `Float` fact or a `FloatBox` result
+//!    (the inserted `FloatUnbox` then cancels against it in `fold::peephole`).
 
 use super::facts::{self, Facts};
 use super::rewrite;
 use super::util::BitSet;
 use crate::ssa::{
-    BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType,
+    BlockId, CallConv, FuncId, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaProgram, SsaTerm,
+    TypeTest, ValId, ValType,
 };
 use crate::witness::{FuncTypeWitness, ValFact};
 use alloc::vec::Vec;
@@ -36,7 +43,7 @@ fn valid(p: &SsaProgram, fx: &Facts, w: &FuncTypeWitness) -> bool {
     while k < w.param_types.len() {
         let (o, n) = (f.param_types[k], w.param_types[k]);
         if n != o {
-            if o == ValType::Term && n == ValType::I64 {
+            if o == ValType::Term && (n == ValType::I64 || n == ValType::F64) {
                 any = true;
             } else {
                 ok = false;
@@ -45,6 +52,7 @@ fn valid(p: &SsaProgram, fx: &Facts, w: &FuncTypeWitness) -> bool {
         k += 1;
     }
     let mut spec_ret = false;
+    let mut cf: Option<BitSet> = None;
     k = 0;
     while k < w.ret_types.len() {
         let (o, n) = (f.ret_types[k], w.ret_types[k]);
@@ -53,6 +61,20 @@ fn valid(p: &SsaProgram, fx: &Facts, w: &FuncTypeWitness) -> bool {
             {
                 any = true;
                 spec_ret = true;
+            } else if o == ValType::Term && n == ValType::F64 {
+                if cf.is_none() {
+                    cf = Some(super::unbox::float_certain(f, &p.literals));
+                }
+                let proven = match &cf {
+                    Some(c) => returns_float(f, c, k),
+                    None => false,
+                };
+                if proven {
+                    any = true;
+                    spec_ret = true;
+                } else {
+                    ok = false;
+                }
             } else {
                 ok = false;
             }
@@ -75,6 +97,24 @@ fn valid(p: &SsaProgram, fx: &Facts, w: &FuncTypeWitness) -> bool {
             }
             b += 1;
         }
+    }
+    ok && any
+}
+
+/// Every `Return` of `f` (at least one) returns a certainly-float value at position `k`
+/// (`unbox::float_certain`), so the worker's `FloatUnbox` there cannot fail.
+fn returns_float(f: &SsaFunction, cf: &BitSet, k: usize) -> bool {
+    let mut ok = true;
+    let mut any = false;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        if let SsaTerm::Return(vs) = &f.blocks[b].term {
+            any = true;
+            if k >= vs.len() || !cf.contains(vs[k].0 as usize) {
+                ok = false;
+            }
+        }
+        b += 1;
     }
     ok && any
 }
@@ -249,6 +289,9 @@ fn specialize(
         if sp[k] == ValType::I64 && facts::int_range(fx.val(fi, params[k])).is_none() {
             need_generic = true;
         }
+        if sp[k] == ValType::F64 && fx.val(fi, params[k]) != ValFact::Float {
+            need_generic = true;
+        }
         k += 1;
     }
     // --- Worker -------------------------------------------------------------------
@@ -279,6 +322,9 @@ fn specialize(
             let pf0 = fx.val(fi, params[k]);
             let pf = if sp[k] == ValType::I64 && orig.param_types[k] == ValType::Term {
                 super::fold::meet(pf0, facts::FIX_RANGE)
+            } else if sp[k] == ValType::F64 && orig.param_types[k] == ValType::Term {
+                // Wrapper: `FloatUnbox` after `is_float`; redirected sites: proven floats.
+                ValFact::Float
             } else {
                 pf0
             };
@@ -288,6 +334,18 @@ fn specialize(
                 let t =
                     rewrite::new_val(&mut p.functions[wid], fx, wid, ValType::Term, box_fact(pf));
                 instrs.push(SsaInstr::BoxI64 { dst: t, src: qv });
+                jargs.push(t);
+            } else if sp[k] == ValType::F64 && orig.param_types[k] == ValType::Term {
+                // Re-boxed for the original body; `FloatUnbox` of it cancels, and an unused
+                // box is dead code.
+                let t =
+                    rewrite::new_val(&mut p.functions[wid], fx, wid, ValType::Term, ValFact::Float);
+                instrs.push(SsaInstr::Prim {
+                    dsts: alloc::vec![t],
+                    op: PrimOp::FloatBox,
+                    args: alloc::vec![qv],
+                    fail: None,
+                });
                 jargs.push(t);
             } else {
                 jargs.push(qv);
@@ -326,6 +384,17 @@ fn specialize(
                             src: vs[j],
                             fail: ub,
                         });
+                        nv.push(u);
+                    } else if sr[j] == ValType::F64 && orig.ret_types[j] == ValType::Term {
+                        // Certainly a float (`valid`): the unbox cannot fail.
+                        let u = rewrite::new_val(
+                            &mut p.functions[wid],
+                            fx,
+                            wid,
+                            ValType::F64,
+                            ValFact::Float,
+                        );
+                        p.functions[wid].blocks[b].instrs.push(float_unbox(u, vs[j]));
                         nv.push(u);
                     } else {
                         nv.push(vs[j]);
@@ -386,6 +455,48 @@ fn specialize(
         }
         k += 1;
     }
+    // `F64` parameters: `is_float` test (else the generic clone), then `FloatUnbox`, one
+    // block per parameter: b0 -> b2 -> b3 -> ... (b1 is the slow path).
+    let mut chain: Vec<SsaBlock> = Vec::new();
+    k = 0;
+    while k < params.len() {
+        if sp[k] == ValType::F64 && orig.param_types[k] == ValType::Term {
+            let c = ValId(vt.len() as u32);
+            vt.push(ValType::Bool);
+            vf.push(ValFact::Boolean);
+            instrs.push(SsaInstr::Prim {
+                dsts: alloc::vec![c],
+                op: PrimOp::TypeTest(TypeTest::Float),
+                args: alloc::vec![wp[k]],
+                fail: None,
+            });
+            let cur = if chain.is_empty() { 0 } else { chain.len() as u32 + 1 };
+            let next = chain.len() as u32 + 2;
+            chain.push(SsaBlock {
+                id: BlockId(cur),
+                params: if cur == 0 { wp.clone() } else { Vec::new() },
+                instrs: core::mem::take(&mut instrs),
+                term: SsaTerm::Branch {
+                    cond: c,
+                    then_bb: BlockId(next),
+                    then_args: Vec::new(),
+                    else_bb: BlockId(1),
+                    else_args: Vec::new(),
+                },
+            });
+            let u = ValId(vt.len() as u32);
+            vt.push(ValType::F64);
+            vf.push(ValFact::Float);
+            instrs.push(SsaInstr::Prim {
+                dsts: alloc::vec![u],
+                op: PrimOp::FloatUnbox,
+                args: alloc::vec![wp[k]],
+                fail: None,
+            });
+            cargs[k] = u;
+        }
+        k += 1;
+    }
     let mut spec_ret = false;
     k = 0;
     while k < sr.len() {
@@ -409,6 +520,12 @@ fn specialize(
                 vt.push(ValType::Term);
                 vf.push(box_fact(orig_rets[k]));
                 boxes.push(SsaInstr::BoxI64 { dst: bx, src: r });
+                outs.push(bx);
+            } else if sr[k] == ValType::F64 && orig.ret_types[k] == ValType::Term {
+                let bx = ValId(vt.len() as u32);
+                vt.push(ValType::Term);
+                vf.push(ValFact::Any);
+                boxes.push(float_box(bx, r));
                 outs.push(bx);
             } else {
                 outs.push(r);
@@ -440,20 +557,33 @@ fn specialize(
         },
         None => SsaTerm::Unreachable,
     };
-    let wrapper_blocks = alloc::vec![
-        SsaBlock {
-            id: BlockId(0),
-            params: wp,
-            instrs,
-            term
-        },
-        SsaBlock {
-            id: BlockId(1),
-            params: Vec::new(),
-            instrs: Vec::new(),
-            term: slow_term
-        },
-    ];
+    let last = SsaBlock {
+        id: BlockId(if chain.is_empty() { 0 } else { chain.len() as u32 + 1 }),
+        params: if chain.is_empty() { wp } else { Vec::new() },
+        instrs,
+        term,
+    };
+    let slow = SsaBlock {
+        id: BlockId(1),
+        params: Vec::new(),
+        instrs: Vec::new(),
+        term: slow_term,
+    };
+    let mut wrapper_blocks: Vec<SsaBlock> = Vec::with_capacity(chain.len() + 2);
+    if chain.is_empty() {
+        wrapper_blocks.push(last);
+        wrapper_blocks.push(slow);
+    } else {
+        let mut c = 0;
+        while c < chain.len() {
+            wrapper_blocks.push(chain[c].clone());
+            if c == 0 {
+                wrapper_blocks.push(slow.clone());
+            }
+            c += 1;
+        }
+        wrapper_blocks.push(last);
+    }
     let f = &mut p.functions[fi];
     f.blocks = wrapper_blocks;
     f.val_types = vt;
@@ -484,6 +614,7 @@ fn redirect_calls(p: &mut SsaProgram, fx: &mut Facts, gi: usize, spec: &Spec) {
     let sr: &[ValType] = &spec.rets;
     let orig_pt = spec.orig_params.clone();
     let orig_rt = spec.orig_rets.clone();
+    let fbox = float_boxed(&p.functions[gi], sp);
     let mut unreach: Option<BlockId> = None;
     let nb = p.functions[gi].blocks.len();
     let mut b = 0;
@@ -500,7 +631,7 @@ fn redirect_calls(p: &mut SsaProgram, fx: &mut Facts, gi: usize, spec: &Spec) {
                 exc,
             } = &old[i]
             {
-                if callee.0 as usize == fi && args_proven(fx, gi, args, sp, &orig_pt) {
+                if callee.0 as usize == fi && args_proven(fx, gi, args, sp, &orig_pt, &fbox) {
                     let ub = match unreach {
                         Some(x) => x,
                         None => {
@@ -522,6 +653,16 @@ fn redirect_calls(p: &mut SsaProgram, fx: &mut Facts, gi: usize, spec: &Spec) {
                                 fail: ub,
                             });
                             nargs.push(u);
+                        } else if sp[k] == ValType::F64 && orig_pt[k] == ValType::Term {
+                            let u = rewrite::new_val(
+                                &mut p.functions[gi],
+                                fx,
+                                gi,
+                                ValType::F64,
+                                ValFact::Float,
+                            );
+                            out.push(float_unbox(u, args[k]));
+                            nargs.push(u);
                         } else {
                             nargs.push(args[k]);
                         }
@@ -539,6 +680,16 @@ fn redirect_calls(p: &mut SsaProgram, fx: &mut Facts, gi: usize, spec: &Spec) {
                                 dst: dsts[k],
                                 src: r,
                             });
+                            ndsts.push(r);
+                        } else if sr[k] == ValType::F64 && orig_rt[k] == ValType::Term {
+                            let r = rewrite::new_val(
+                                &mut p.functions[gi],
+                                fx,
+                                gi,
+                                ValType::F64,
+                                ValFact::Float,
+                            );
+                            boxes.push(float_box(dsts[k], r));
                             ndsts.push(r);
                         } else {
                             ndsts.push(dsts[k]);
@@ -569,7 +720,7 @@ fn redirect_calls(p: &mut SsaProgram, fx: &mut Facts, gi: usize, spec: &Spec) {
         let t = p.functions[gi].blocks[b].term.clone();
         if let SsaTerm::TailCallDirect { callee, args } = t {
             let ret_same = p.functions[gi].ret_types == p.functions[wid].ret_types;
-            if callee.0 as usize == fi && ret_same && args_proven(fx, gi, &args, sp, &orig_pt) {
+            if callee.0 as usize == fi && ret_same && args_proven(fx, gi, &args, sp, &orig_pt, &fbox) {
                 let ub = match unreach {
                     Some(x) => x,
                     None => {
@@ -590,6 +741,16 @@ fn redirect_calls(p: &mut SsaProgram, fx: &mut Facts, gi: usize, spec: &Spec) {
                             fail: ub,
                         });
                         nargs.push(u);
+                    } else if sp[k] == ValType::F64 && orig_pt[k] == ValType::Term {
+                        let u = rewrite::new_val(
+                            &mut p.functions[gi],
+                            fx,
+                            gi,
+                            ValType::F64,
+                            ValFact::Float,
+                        );
+                        p.functions[gi].blocks[b].instrs.push(float_unbox(u, args[k]));
+                        nargs.push(u);
                     } else {
                         nargs.push(args[k]);
                     }
@@ -608,7 +769,68 @@ fn redirect_calls(p: &mut SsaProgram, fx: &mut Facts, gi: usize, spec: &Spec) {
     }
 }
 
-fn args_proven(fx: &Facts, gi: usize, args: &[ValId], sp: &[ValType], orig_pt: &[ValType]) -> bool {
+fn float_box(dst: ValId, src: ValId) -> SsaInstr {
+    SsaInstr::Prim {
+        dsts: alloc::vec![dst],
+        op: PrimOp::FloatBox,
+        args: alloc::vec![src],
+        fail: None,
+    }
+}
+
+fn float_unbox(dst: ValId, src: ValId) -> SsaInstr {
+    SsaInstr::Prim {
+        dsts: alloc::vec![dst],
+        op: PrimOp::FloatUnbox,
+        args: alloc::vec![src],
+        fail: None,
+    }
+}
+
+/// `fbox[v]`: `v` is defined by a `FloatBox` in `f` (empty when `sp` has no `F64`).
+fn float_boxed(f: &SsaFunction, sp: &[ValType]) -> Vec<bool> {
+    let mut out: Vec<bool> = Vec::new();
+    let mut any = false;
+    let mut k = 0;
+    while k < sp.len() {
+        if sp[k] == ValType::F64 {
+            any = true;
+        }
+        k += 1;
+    }
+    if !any {
+        return out;
+    }
+    out.resize(f.val_types.len(), false);
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let mut i = 0;
+        while i < f.blocks[b].instrs.len() {
+            if let SsaInstr::Prim {
+                dsts,
+                op: PrimOp::FloatBox,
+                ..
+            } = &f.blocks[b].instrs[i]
+            {
+                if dsts.len() == 1 && (dsts[0].0 as usize) < out.len() {
+                    out[dsts[0].0 as usize] = true;
+                }
+            }
+            i += 1;
+        }
+        b += 1;
+    }
+    out
+}
+
+fn args_proven(
+    fx: &Facts,
+    gi: usize,
+    args: &[ValId],
+    sp: &[ValType],
+    orig_pt: &[ValType],
+    fbox: &[bool],
+) -> bool {
     let mut ok = true;
     let mut k = 0;
     while k < args.len() {
@@ -617,6 +839,13 @@ fn args_proven(fx: &Facts, gi: usize, args: &[ValId], sp: &[ValType], orig_pt: &
             && facts::int_range(fx.val(gi, args[k])).is_none()
         {
             ok = false;
+        }
+        if sp[k] == ValType::F64 && orig_pt[k] == ValType::Term {
+            let a = args[k].0 as usize;
+            let boxed = a < fbox.len() && fbox[a];
+            if !boxed && fx.val(gi, args[k]) != ValFact::Float {
+                ok = false;
+            }
         }
         k += 1;
     }

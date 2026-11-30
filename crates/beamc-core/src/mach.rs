@@ -3251,6 +3251,191 @@ fn sel_prim_generic(
     Ok(())
 }
 
+/// `FloatBox`: bump-allocates `[make_header(HDR_FLOAT, 1), bits]` in the words reserved by the
+/// preceding `HeapCheck` (`lower_rt::alloc_words`). No runtime call.
+fn sel_float_box(s: &mut Sel, dsts: &[ValId], args: &[ValId]) -> Result<(), CompileError> {
+    require(
+        dsts.len() == 1
+            && args.len() == 1
+            && vtype(s, args[0]) == ValType::F64
+            && vtype(s, dsts[0]) == ValType::Term,
+        "FloatBox type mismatch",
+    )?;
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    let heap = s.ri.heap;
+    let r = get(s, args[0], s1)?;
+    emit(
+        s,
+        MachOp::Store {
+            src: r,
+            base: heap,
+            off: 8,
+        },
+    );
+    emit(
+        s,
+        MachOp::MovRI {
+            dst: s0,
+            imm: make_header(HDR_FLOAT, 1),
+        },
+    );
+    emit(
+        s,
+        MachOp::Store {
+            src: s0,
+            base: heap,
+            off: 0,
+        },
+    );
+    let d = dst_reg(s, dsts[0], s0)?;
+    emit(
+        s,
+        MachOp::Lea {
+            dst: d,
+            base: heap,
+            off: TAG_PRIMARY_BOXED as i32,
+        },
+    );
+    emit(
+        s,
+        MachOp::AluRI {
+            op: AluOp::Add,
+            dst: heap,
+            imm: 16,
+        },
+    );
+    put(s, dsts[0], d)
+}
+
+/// `FloatUnbox`: inline boxed-float check (primary tag, header subtag exactly as
+/// `beamrt`'s `Eterm::is_float`) and load of the bits. Anything else takes a cold call of the
+/// generic primitive, which raises `badarith` (`fail` edge, or propagated).
+fn sel_float_unbox(
+    s: &mut Sel,
+    dsts: &[ValId],
+    op: &PrimOp,
+    args: &[ValId],
+    fail: Option<BlockId>,
+) -> Result<(), CompileError> {
+    require(
+        dsts.len() == 1
+            && args.len() == 1
+            && vtype(s, args[0]) == ValType::Term
+            && vtype(s, dsts[0]) == ValType::F64,
+        "FloatUnbox type mismatch",
+    )?;
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    let lslow = new_label(s);
+    let ldone = new_label(s);
+    let r = get(s, args[0], s1)?;
+    emit(s, MachOp::MovRR { dst: s0, src: r });
+    emit(
+        s,
+        MachOp::AluRI {
+            op: AluOp::And,
+            dst: s0,
+            imm: 3,
+        },
+    );
+    emit(
+        s,
+        MachOp::CmpRI {
+            a: s0,
+            imm: TAG_PRIMARY_BOXED as i32,
+        },
+    );
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Ne,
+            label: lslow,
+        },
+    );
+    emit(
+        s,
+        MachOp::Load {
+            dst: s0,
+            base: r,
+            off: -(TAG_PRIMARY_BOXED as i32),
+        },
+    );
+    emit(
+        s,
+        MachOp::AluRI {
+            op: AluOp::And,
+            dst: s0,
+            imm: HDR_SUBTAG_MASK as i32,
+        },
+    );
+    emit(
+        s,
+        MachOp::CmpRI {
+            a: s0,
+            imm: HDR_FLOAT as i32,
+        },
+    );
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Ne,
+            label: lslow,
+        },
+    );
+    let d = dst_reg(s, dsts[0], s0)?;
+    emit(
+        s,
+        MachOp::Load {
+            dst: d,
+            base: r,
+            off: 8 - (TAG_PRIMARY_BOXED as i32),
+        },
+    );
+    put(s, dsts[0], d)?;
+    emit(s, MachOp::Label(ldone));
+    // Cold: `beamrt_prim` on the operand (raises `badarith` for a non-float).
+    let sp = next_safepoint(s);
+    let regs = cold_live_regs(s);
+    s.in_cold = true;
+    emit(s, MachOp::Label(lslow));
+    emit_saves(s, &regs);
+    store_xargs(s, args)?;
+    let local = s.prims.len() as u32;
+    s.prims.push(op.clone());
+    call_rt(
+        s,
+        RtSym::Prim,
+        &[RtArg::Ctx, RtArg::Desc(local), RtArg::Imm(1)],
+        sp,
+    )?;
+    let cret = s.ri.cret;
+    emit(s, MachOp::MovRR { dst: s0, src: cret });
+    emit_restores(s, &regs);
+    let target = exc_target(s, fail);
+    emit(s, MachOp::CmpRI { a: s0, imm: 0 });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: target,
+        },
+    );
+    let ctx = s.ri.ctx;
+    emit(
+        s,
+        MachOp::Load {
+            dst: s0,
+            base: ctx,
+            off: CTX_OFF_X_REGS,
+        },
+    );
+    put(s, dsts[0], s0)?;
+    emit(s, MachOp::Jmp { label: ldone });
+    s.in_cold = false;
+    Ok(())
+}
+
 /// Inline type test on `v` (`TypeTest` other than binaries): immediate tag checks and boxed
 /// header subtag checks.
 fn sel_type_test(s: &mut Sel, t: TypeTest, v: ValId, dst: ValId) -> Result<(), CompileError> {
@@ -3571,6 +3756,11 @@ fn sel_prim(
 ) -> Result<(), CompileError> {
     if bs_inline_web(s, op, args, dsts) != BS_WEB_NONE {
         return sel_bs_inline(s, dsts, op, args, fail);
+    }
+    match op {
+        PrimOp::FloatBox => return sel_float_box(s, dsts, args),
+        PrimOp::FloatUnbox => return sel_float_unbox(s, dsts, op, args, fail),
+        _ => {}
     }
     let class = prim_class(&s.plan.consts, op, args);
     if class == PrimClass::Call {

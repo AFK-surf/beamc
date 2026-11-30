@@ -2,13 +2,15 @@
 //! branch pruning, overflow-edge elimination, constant materialisation; plus fact-guarded
 //! peepholes: `UnboxI64(BoxI64 x) -> x`, `BoxI64(UnboxI64 t) -> t`, Term arithmetic and
 //! comparisons on boxed operands -> unboxed `I64`, `TupleGet(MakeTuple ..)` and
-//! `ConsHead/ConsTail(MakeCons ..)` forwarding (local SROA).
+//! `ConsHead/ConsTail(MakeCons ..)` forwarding (local SROA), and the float box/unbox
+//! cancellations `FloatUnbox(FloatBox x) -> x`, `FloatBox(FloatUnbox t) -> t`,
+//! `FloatFromTerm(FloatBox x) -> x`, `FloatUnbox(float literal) -> ConstFloatBits`.
 
 use super::cfg::{self, DefSite};
 use super::facts::{self, Facts};
 use super::ir;
 use super::rewrite;
-use crate::ssa::{BlockId, CmpOp, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
+use crate::ssa::{BlockId, CmpOp, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
 use crate::witness::ValFact;
 use alloc::vec::Vec;
 
@@ -286,6 +288,12 @@ enum Origin {
     Unboxed(ValId),
     Tuple(Vec<ValId>),
     Cons(ValId, ValId),
+    /// `Term` = `FloatBox(x)` (`x: F64`).
+    FloatBoxed(ValId),
+    /// `F64` = `FloatUnbox(t)`: `t` is a boxed float.
+    FloatUnboxed(ValId),
+    /// `Term` float literal with these IEEE-754 bits.
+    FloatLit(u64),
 }
 
 fn origin(o: &[Origin], v: ValId) -> Origin {
@@ -340,6 +348,7 @@ fn int_operand(
 /// Peephole pass over one function (RPO order so defs are seen before uses).
 pub fn peephole(p: &mut SsaProgram, fi: usize, fx: &mut Facts) {
     let g = cfg::build(&p.functions[fi]);
+    let lits = &p.literals;
     let f = &mut p.functions[fi];
     let mut subst = rewrite::identity_subst(f.val_types.len());
     let mut o: Vec<Origin> = Vec::new();
@@ -508,6 +517,47 @@ pub fn peephole(p: &mut SsaProgram, fi: usize, fx: &mut Facts) {
                             } else {
                                 SsaInstr::CmpEq { dst: d, lhs: x, rhs: y }
                             };
+                        }
+                    }
+                }
+                SsaInstr::ConstLiteral { dst, lit } => {
+                    if let Some(LitNode::FloatBits(bits)) = lits.get(*lit as usize) {
+                        set_origin(&mut o, *dst, Origin::FloatLit(*bits));
+                    }
+                }
+                // `FloatBox(FloatUnbox t) -> t`: `t` is a boxed float with the same value (box
+                // identity is unobservable in Erlang).
+                SsaInstr::Prim { dsts, op: PrimOp::FloatBox, args, fail: None }
+                    if dsts.len() == 1 && args.len() == 1 =>
+                {
+                    let (d, x) = (dsts[0], args[0]);
+                    match origin(&o, x) {
+                        Origin::FloatUnboxed(t) => {
+                            subst_set(&mut subst, d, t);
+                            keep = false;
+                        }
+                        _ => set_origin(&mut o, d, Origin::FloatBoxed(x)),
+                    }
+                }
+                // `FloatUnbox(FloatBox x) -> x`, `FloatFromTerm(FloatBox x) -> x` (cannot fail),
+                // and both on a float literal -> `ConstFloatBits`.
+                SsaInstr::Prim { dsts, op: PrimOp::FloatUnbox | PrimOp::FloatFromTerm, args, .. }
+                    if dsts.len() == 1 && args.len() == 1 =>
+                {
+                    let (d, t) = (dsts[0], args[0]);
+                    let is_unbox = matches!(ins, SsaInstr::Prim { op: PrimOp::FloatUnbox, .. });
+                    match origin(&o, t) {
+                        Origin::FloatBoxed(x) => {
+                            subst_set(&mut subst, d, x);
+                            keep = false;
+                        }
+                        Origin::FloatLit(bits) => {
+                            ins = SsaInstr::ConstFloatBits { dst: d, bits };
+                        }
+                        _ => {
+                            if is_unbox {
+                                set_origin(&mut o, d, Origin::FloatUnboxed(t));
+                            }
                         }
                     }
                 }
