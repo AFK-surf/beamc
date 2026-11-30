@@ -207,7 +207,10 @@ extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
         gc::collect(p, need, false);
         if p.heap_free() < need {
             // The caller bump-allocates `need` words next: never let it write past the block.
-            eprintln!("beamrt: fatal: GC left {} < {need} free words", p.heap_free());
+            eprintln!(
+                "beamrt: fatal: GC left {} < {need} free words",
+                p.heap_free()
+            );
             std::process::abort();
         }
     }
@@ -478,6 +481,10 @@ extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
     if arity as usize >= abi::CTX_X_MAX_ARGS {
         return undef(p, m, f, arity);
     }
+    if p.gc_wanted() {
+        // A safepoint: collect what runtime calls left in the overflow fragment.
+        gc::collect_at_call(p, arity as usize);
+    }
     if m.is_atom() && f.is_atom() {
         if let Some(nif) = crate::nif::lookup(m.atom_id(), f.atom_id(), arity as u32) {
             return crate::nif_bridge::call_nif_xregs(p, &nif, arity as usize);
@@ -491,17 +498,14 @@ extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
     if let Some(code) = lookup_export(m, f, arity as u32) {
         return code as u64;
     }
-    if m == atom::atom("erlang") && f == atom::atom("apply") && (arity == 2 || arity == 3) {
+    if m == crate::atom!("erlang") && f == crate::atom!("apply") && (arity == 2 || arity == 3) {
         // apply/2,3 through apply: unpack and resolve recursively.
         let (tm, tf, targs) = if arity == 3 {
             (p.x(0), p.x(1), p.x(2))
         } else {
             (Eterm::NIL, p.x(0), p.x(1))
         };
-        let Some(n) = targs
-            .proper_list_len()
-            .filter(|n| *n < abi::CTX_X_MAX_ARGS)
-        else {
+        let Some(n) = targs.proper_list_len().filter(|n| *n < abi::CTX_X_MAX_ARGS) else {
             fail(p, Exc::badarg());
             return 0;
         };
@@ -681,7 +685,7 @@ crate::os_thunk!(
 
 /// Receive timeout term → milliseconds (-1 = infinity).
 fn timeout_ms(t: Eterm) -> i64 {
-    if t.0 == NON_VALUE || t == atom::atom("infinity") {
+    if t.0 == NON_VALUE || t == crate::atom!("infinity") {
         return -1;
     }
     match t.as_small() {
@@ -787,7 +791,7 @@ extern "C" fn record_get_impl(ctx: *mut ProcessCtx, r: u64, field: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let res = bif::call(
         p,
-        bif::lookup(atom::atom("records"), atom::atom("get"), 2).unwrap_or(0),
+        bif::lookup(crate::atom!("records"), crate::atom!("get"), 2).unwrap_or(0),
         &[Eterm(field), Eterm(r)],
     );
     ret(p, res)
@@ -807,7 +811,7 @@ extern "C" fn record_put_impl(ctx: *mut ProcessCtx, r: u64, field: u64, v: u64) 
             fail(p, Exc::error(e))
         }
         Err(record::RecordError::BadField(f)) => {
-            let e = heap::make_tuple(p, &[atom::atom("badfield"), f]);
+            let e = heap::make_tuple(p, &[crate::atom!("badfield"), f]);
             fail(p, Exc::error(e))
         }
     }
@@ -980,17 +984,17 @@ pub fn b_spawn_opt(p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> {
     let (head, opts_t) = a.split_at(a.len() - 1);
     let mut o = SpawnOpts::default();
     for opt in opts_t[0].list_iter() {
-        if opt == atom::atom("link") {
+        if opt == crate::atom!("link") {
             o.link = true;
-        } else if opt == atom::atom("monitor") {
+        } else if opt == crate::atom!("monitor") {
             o.monitor = true;
         } else if opt.is_tuple() && opt.tuple_elems().len() == 2 {
             let (k, v) = (opt.tuple_elems()[0], opt.tuple_elems()[1]);
-            if k == atom::atom("priority") {
+            if k == crate::atom!("priority") {
                 o.priority = crate::process::Priority::from_atom(v).ok_or_else(Exc::badarg)?;
-            } else if k == atom::atom("min_heap_size") {
+            } else if k == crate::atom!("min_heap_size") {
                 o.min_heap = v.as_small().ok_or_else(Exc::badarg)?.max(0) as usize;
-            } else if k == atom::atom("fullsweep_after") {
+            } else if k == crate::atom!("fullsweep_after") {
                 o.fullsweep_after = Some(v.as_small().ok_or_else(Exc::badarg)?.max(0) as u32);
             }
         }

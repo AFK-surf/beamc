@@ -24,10 +24,6 @@ use beamc_core::abi;
 use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 
-fn a(s: &str) -> Eterm {
-    crate::atom::atom(s)
-}
-
 static USER: OnceLock<Eterm> = OnceLock::new();
 
 /// The `user` I/O server (started on first use).
@@ -42,7 +38,7 @@ pub fn user_pid() -> Eterm {
             None,
         );
         scheduler::set_system_process(pid);
-        scheduler::register_name(a("user"), pid);
+        scheduler::register_name(crate::atom!("user"), pid);
         pid
     })
 }
@@ -93,7 +89,7 @@ pub fn dflag_unicode_io(_: &mut Process, _: &[Eterm]) -> BifResult {
 
 /// `io:printable_range/0` (a BIF in OTP): `latin1`, the default of `erl` without `+pc`.
 pub fn printable_range(_: &mut Process, _: &[Eterm]) -> BifResult {
-    Ok(a("latin1"))
+    Ok(crate::atom!("latin1"))
 }
 
 // ------------------------------------------------------------------------------------------
@@ -103,7 +99,11 @@ pub fn printable_range(_: &mut Process, _: &[Eterm]) -> BifResult {
 struct Io {
     binary: bool,
     unicode: bool,
+    /// Unconsumed input is `inbuf[inpos..]`: requests advance `inpos` instead of shifting the
+    /// buffer (a line at a time from a 64 KiB read was a quadratic memmove); the consumed
+    /// prefix is dropped once per read, in [`stdin_msg`].
     inbuf: Vec<u8>,
+    inpos: usize,
     eof: bool,
     stdin: Option<Eterm>,
 }
@@ -113,6 +113,7 @@ fn user_server(h: &mut Proc) {
         binary: false,
         unicode: true,
         inbuf: Vec::new(),
+        inpos: 0,
         eof: false,
         stdin: None,
     };
@@ -125,14 +126,14 @@ fn user_server(h: &mut Proc) {
             continue;
         }
         let e = m.tuple_elems();
-        if e.len() == 4 && e[0] == a("io_request") && e[1].is_pid() {
+        if e.len() == 4 && e[0] == crate::atom!("io_request") && e[1].is_pid() {
             let base = h.process().roots.len();
             h.push_root(e[1]);
             h.push_root(e[2]);
             let req = e[3];
             let reply = request(h, &mut io, req);
             let (from, reply_as) = (h.root(base), h.root(base + 1));
-            let msg = h.tuple(&[a("io_reply"), reply_as, reply]);
+            let msg = h.tuple(&[crate::atom!("io_reply"), reply_as, reply]);
             h.send(from, msg);
             h.process().roots.truncate(base);
         } else if e.len() == 2 && Some(e[0]) == io.stdin {
@@ -143,7 +144,7 @@ fn user_server(h: &mut Proc) {
 
 fn request(h: &mut Proc, io: &mut Io, req: Eterm) -> Eterm {
     if !req.is_tuple() {
-        return if req == a("getopts") {
+        return if req == crate::atom!("getopts") {
             getopts(h, io)
         } else {
             error(h, "request")
@@ -154,7 +155,7 @@ fn request(h: &mut Proc, io: &mut Io, req: Eterm) -> Eterm {
     match (e.len(), crate::atom::name(tag.atom_id()).unwrap_or("")) {
         _ if !tag.is_atom() => error(h, "request"),
         (3, "put_chars") => put_chars(h, e[1], e[2]),
-        (2, "put_chars") => put_chars(h, a("latin1"), e[1]),
+        (2, "put_chars") => put_chars(h, crate::atom!("latin1"), e[1]),
         (5, "put_chars") => {
             let enc = e[1];
             let base = h.process().roots.len();
@@ -167,14 +168,14 @@ fn request(h: &mut Proc, io: &mut Io, req: Eterm) -> Eterm {
                 None => error(h, "put_chars"),
             }
         }
-        (3, "get_line") => get_line(h, io, e[1] == a("unicode")),
+        (3, "get_line") => get_line(h, io, e[1] == crate::atom!("unicode")),
         (2, "get_line") => get_line(h, io, false),
-        (4, "get_chars") => get_chars(h, io, e[1] == a("unicode"), e[3]),
+        (4, "get_chars") => get_chars(h, io, e[1] == crate::atom!("unicode"), e[3]),
         (3, "get_chars") => get_chars(h, io, false, e[2]),
         (2, "setopts") => setopts(h, io, e[1]),
         (1, "getopts") => getopts(h, io),
         (2, "requests") => {
-            let mut last = a("ok");
+            let mut last = crate::atom!("ok");
             let reqs: Vec<Eterm> = e[1].list_iter().collect();
             let base = h.process().roots.len();
             for r in &reqs {
@@ -185,7 +186,7 @@ fn request(h: &mut Proc, io: &mut Io, req: Eterm) -> Eterm {
                 last = request(h, io, r);
                 if last.is_tuple()
                     && last.tuple_elems().len() == 2
-                    && last.tuple_elems()[0] == a("error")
+                    && last.tuple_elems()[0] == crate::atom!("error")
                 {
                     break;
                 }
@@ -198,14 +199,14 @@ fn request(h: &mut Proc, io: &mut Io, req: Eterm) -> Eterm {
 }
 
 fn error(h: &mut Proc, what: &str) -> Eterm {
-    let w = a(what);
-    h.tuple(&[a("error"), w])
+    let w = crate::atom::atom(what);
+    h.tuple(&[crate::atom!("error"), w])
 }
 
 /// Bytes of `chars` in `enc` as written to stdout (`unicode`: UTF-8; `latin1`: bytes).
 fn output_bytes(enc: Eterm, chars: Eterm) -> Option<Vec<u8>> {
     let mut v = Vec::new();
-    if enc == a("unicode") || enc == a("utf8") {
+    if enc == crate::atom!("unicode") || enc == crate::atom!("utf8") {
         if crate::binary::flatten_iolist(chars, &mut v).is_ok() && v.is_ascii() {
             return Some(v);
         }
@@ -222,7 +223,7 @@ fn put_chars(h: &mut Proc, enc: Eterm, chars: Eterm) -> Eterm {
     match output_bytes(enc, chars) {
         Some(b) => {
             write_stdout(&b);
-            a("ok")
+            crate::atom!("ok")
         }
         None => error(h, "put_chars"),
     }
@@ -288,11 +289,15 @@ fn call_mfa(h: &mut Proc, m: Eterm, f: Eterm, args: Eterm) -> Option<Eterm> {
 // ---- input ----
 
 fn stdin_msg(io: &mut Io, what: Eterm) {
-    if what == a("eof") {
+    if what == crate::atom!("eof") {
         io.eof = true;
-    } else if what.is_tuple() && what.tuple_elems().len() == 2 && what.tuple_elems()[0] == a("data")
+    } else if what.is_tuple()
+        && what.tuple_elems().len() == 2
+        && what.tuple_elems()[0] == crate::atom!("data")
     {
         if let Some(b) = crate::binary::as_bytes(what.tuple_elems()[1]) {
+            io.inbuf.drain(..io.inpos);
+            io.inpos = 0;
             io.inbuf.extend_from_slice(b);
         }
     }
@@ -306,8 +311,13 @@ fn fill(h: &mut Proc, io: &mut Io) -> bool {
     let port = match io.stdin {
         Some(p) => p,
         None => {
-            let name = h.tuple(&[a("fd"), Eterm::small(0), Eterm::small(1)]);
-            let opts = h.list(&[a("in"), a("binary"), a("eof"), a("stream")]);
+            let name = h.tuple(&[crate::atom!("fd"), Eterm::small(0), Eterm::small(1)]);
+            let opts = h.list(&[
+                crate::atom!("in"),
+                crate::atom!("binary"),
+                crate::atom!("eof"),
+                crate::atom!("stream"),
+            ]);
             match crate::port::open_port(h.process(), name, opts) {
                 Ok(p) => {
                     io.stdin = Some(p);
@@ -346,16 +356,17 @@ fn data(h: &mut Proc, io: &Io, b: &[u8], unicode: bool) -> Eterm {
 
 fn get_line(h: &mut Proc, io: &mut Io, unicode: bool) -> Eterm {
     loop {
-        if let Some(i) = io.inbuf.iter().position(|&c| c == b'\n') {
-            let line: Vec<u8> = io.inbuf.drain(..=i).collect();
-            return data(h, io, &line, unicode);
+        let start = io.inpos;
+        if let Some(i) = io.inbuf[start..].iter().position(|&c| c == b'\n') {
+            io.inpos = start + i + 1;
+            return data(h, io, &io.inbuf[start..=start + i], unicode);
         }
         if !fill(h, io) {
-            if io.inbuf.is_empty() {
-                return a("eof");
+            if io.inpos == io.inbuf.len() {
+                return crate::atom!("eof");
             }
-            let line = std::mem::take(&mut io.inbuf);
-            return data(h, io, &line, unicode);
+            io.inpos = io.inbuf.len();
+            return data(h, io, &io.inbuf[start..], unicode);
         }
     }
 }
@@ -392,16 +403,17 @@ fn get_chars(h: &mut Proc, io: &mut Io, unicode: bool, n: Eterm) -> Eterm {
         return error(h, "get_chars");
     };
     loop {
-        if let Some(k) = take_chars(&io.inbuf, n, unicode) {
-            let chunk: Vec<u8> = io.inbuf.drain(..k).collect();
-            return data(h, io, &chunk, unicode);
+        let start = io.inpos;
+        if let Some(k) = take_chars(&io.inbuf[start..], n, unicode) {
+            io.inpos = start + k;
+            return data(h, io, &io.inbuf[start..start + k], unicode);
         }
         if !fill(h, io) {
-            if io.inbuf.is_empty() {
-                return a("eof");
+            if io.inpos == io.inbuf.len() {
+                return crate::atom!("eof");
             }
-            let chunk = std::mem::take(&mut io.inbuf);
-            return data(h, io, &chunk, unicode);
+            io.inpos = io.inbuf.len();
+            return data(h, io, &io.inbuf[start..], unicode);
         }
     }
 }
@@ -411,30 +423,30 @@ fn setopts(h: &mut Proc, io: &mut Io, opts: Eterm) -> Eterm {
         return error(h, "enotsup");
     }
     for o in opts.list_iter() {
-        if o == a("binary") {
+        if o == crate::atom!("binary") {
             io.binary = true;
-        } else if o == a("list") {
+        } else if o == crate::atom!("list") {
             io.binary = false;
         } else if o.is_tuple() && o.tuple_elems().len() == 2 {
             let (k, v) = (o.tuple_elems()[0], o.tuple_elems()[1]);
-            if k == a("binary") {
+            if k == crate::atom!("binary") {
                 io.binary = v == Eterm::TRUE;
-            } else if k == a("encoding") {
-                io.unicode = v == a("unicode") || v == a("utf8");
+            } else if k == crate::atom!("encoding") {
+                io.unicode = v == crate::atom!("unicode") || v == crate::atom!("utf8");
             }
         }
     }
-    a("ok")
+    crate::atom!("ok")
 }
 
 fn getopts(h: &mut Proc, io: &Io) -> Eterm {
-    let b = h.tuple(&[a("binary"), Eterm::from_bool(io.binary)]);
+    let b = h.tuple(&[crate::atom!("binary"), Eterm::from_bool(io.binary)]);
     let enc = if io.unicode {
-        a("unicode")
+        crate::atom!("unicode")
     } else {
-        a("latin1")
+        crate::atom!("latin1")
     };
-    let e = h.tuple(&[a("encoding"), enc]);
+    let e = h.tuple(&[crate::atom!("encoding"), enc]);
     h.list(&[b, e])
 }
 

@@ -1074,7 +1074,7 @@ pub fn iodata_bytes(t: Term) -> Option<Vec<u8>> {
 
 /// Appends an iolist (deep list of bytes/binaries, binary tails allowed) to `out`.
 pub fn flatten_iolist(t: Term, out: &mut Vec<u8>) -> bool {
-    let mut stack = vec![t];
+    let mut stack = TermStack::new(t);
     while let Some(cur) = stack.pop() {
         if cur == NIL {
             continue;
@@ -1398,10 +1398,65 @@ fn mix(h: u64, v: u64) -> u64 {
     x ^ (x >> 29)
 }
 
+/// LIFO work stack for term walks: the first [`TermStack::INLINE`] entries live on the
+/// machine stack, so walking small terms (ETS keys/objects, hash keys) never allocates.
+struct TermStack {
+    buf: [core::mem::MaybeUninit<Term>; TermStack::INLINE],
+    n: usize,
+    more: Vec<Term>,
+}
+
+impl TermStack {
+    const INLINE: usize = 32;
+
+    #[inline]
+    fn new(t: Term) -> Self {
+        let mut s = TermStack {
+            buf: [const { core::mem::MaybeUninit::uninit() }; Self::INLINE],
+            n: 0,
+            more: Vec::new(),
+        };
+        s.push(t);
+        s
+    }
+
+    /// `more` is only non-empty while `buf` is full, so `pop` returns the last push.
+    #[inline]
+    fn push(&mut self, t: Term) {
+        if self.n < Self::INLINE {
+            self.buf[self.n].write(t);
+            self.n += 1;
+        } else {
+            self.more.push(t);
+        }
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<Term> {
+        if let Some(t) = self.more.pop() {
+            return Some(t);
+        }
+        if self.n == 0 {
+            return None;
+        }
+        self.n -= 1;
+        // SAFETY: `buf[..n]` were written by `push`.
+        Some(unsafe { self.buf[self.n].assume_init() })
+    }
+}
+
+impl<'a> Extend<&'a Term> for TermStack {
+    fn extend<I: IntoIterator<Item = &'a Term>>(&mut self, it: I) {
+        for t in it {
+            self.push(*t);
+        }
+    }
+}
+
 /// Structural hash consistent with exact equality.
 pub fn hash_exact(t: Term, salt: u64) -> u64 {
     let mut h = mix(0xCBF2_9CE4_8422_2325, salt);
-    let mut stack = vec![t];
+    let mut stack = TermStack::new(t);
     while let Some(t) = stack.pop() {
         match view(t) {
             View::Small(v) => h = mix(mix(h, 1), v as u64),
@@ -1496,7 +1551,7 @@ pub fn hash_exact(t: Term, salt: u64) -> u64 {
 /// Number of heap words `copy_term` needs for `t`.
 pub fn size_words(t: Term) -> usize {
     let mut total = 0usize;
-    let mut stack = vec![t];
+    let mut stack = TermStack::new(t);
     while let Some(t) = stack.pop() {
         match view(t) {
             View::Cons(h, tl) => {
@@ -1567,8 +1622,17 @@ pub fn copy_term(t: Term, dst: &mut Heap) -> Term {
             dst.list_with_tail(&items, tail)
         }
         View::Tuple(e) => {
-            let c: Vec<Term> = e.iter().map(|&x| copy_term(x, dst)).collect();
-            dst.tuple(&c)
+            // Allocate the tuple first and fill it in place (chunks never move): no
+            // temporary element vector per copied tuple.
+            let p = dst.alloc(1 + e.len());
+            // SAFETY: allocated 1 + n words; the elements are written before `p` escapes.
+            unsafe {
+                *p = abi::make_header(abi::HDR_TUPLE, e.len() as u64);
+                for (i, &x) in e.iter().enumerate() {
+                    *p.add(1 + i) = copy_term(x, dst);
+                }
+            }
+            make_boxed(p)
         }
         View::Map { keys, vals } => {
             let pairs: Vec<(Term, Term)> = keys
@@ -1672,6 +1736,29 @@ impl OwnedTerm {
 
     pub fn heap_words(&self) -> usize {
         self.heap.capacity_words()
+    }
+
+    /// Element `i` (0-based) of the root tuple, if the root is a tuple that long.
+    #[inline]
+    pub fn tuple_elem(&self, i: usize) -> Option<Term> {
+        match view(self.root) {
+            View::Tuple(e) => e.get(i).copied(),
+            _ => None,
+        }
+    }
+
+    /// Overwrites element `i` (0-based) of the root tuple in place with the immediate `v`
+    /// (ETS `update_counter` / `update_element` on small integers and atoms: no copy, no
+    /// allocation). Returns `false`, changing nothing, when the root is not a tuple with
+    /// an element `i` or `v` is not an immediate.
+    pub fn set_tuple_immediate(&mut self, i: usize, v: Term) -> bool {
+        if is_list(v) || is_boxed(v) || self.tuple_elem(i).is_none() {
+            return false;
+        }
+        // SAFETY: the root tuple lives in `self.heap`, which `&mut self` owns exclusively;
+        // `i` is within its arity and an immediate refers to nothing.
+        unsafe { *boxed_ptr(self.root).add(1 + i) = v };
+        true
     }
 }
 

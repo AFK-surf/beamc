@@ -101,8 +101,48 @@ fn nif_list_out(p: &mut Process, items: &[nh::Term]) -> Eterm {
     heap::make_list(p, &v)
 }
 
+/// A per-thread reusable NIF arena for the ETS BIFs' arguments and results (Track 9C): the
+/// hot calls (`update_counter`, `insert`, `lookup`, ...) no longer allocate and zero a fresh
+/// 8 KiB chunk each. Returned to the thread cleared on drop (large ones are freed instead);
+/// a nested use simply gets a fresh arena.
+struct Scratch(NHeap);
+
+thread_local! {
+    static ETS_SCRATCH: core::cell::Cell<NHeap> = const { core::cell::Cell::new(NHeap::new()) };
+}
+
+impl Scratch {
+    fn take() -> Self {
+        Scratch(ETS_SCRATCH.with(|c| c.take()))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let mut h = core::mem::take(&mut self.0);
+        if h.capacity_words() <= 4096 {
+            h.clear();
+            // During thread teardown the slot may be gone: then the arena is just freed.
+            let _ = ETS_SCRATCH.try_with(|c| c.set(h));
+        }
+    }
+}
+
+impl core::ops::Deref for Scratch {
+    type Target = NHeap;
+    fn deref(&self) -> &NHeap {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for Scratch {
+    fn deref_mut(&mut self) -> &mut NHeap {
+        &mut self.0
+    }
+}
+
 pub fn ets_new(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let opts = ets::TableOpts::parse(to_nif(x[1], &mut h)).map_err(ets_err)?;
     if !x[0].is_atom() {
         return Err(Exc::badarg());
@@ -121,7 +161,7 @@ fn objects(x: Eterm, h: &mut NHeap) -> Result<Vec<nh::Term>, Exc> {
 
 pub fn ets_insert(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let objs = objects(x[1], &mut h)?;
     charge(p, objs.len());
     tab.insert(caller(p), &objs).map_err(ets_err)?;
@@ -130,7 +170,7 @@ pub fn ets_insert(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn ets_insert_new(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let objs = objects(x[1], &mut h)?;
     charge(p, objs.len());
     Ok(bool_term(
@@ -140,7 +180,7 @@ pub fn ets_insert_new(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn ets_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let key = to_nif(x[1], &mut h);
     let objs = tab.lookup(caller(p), key, &mut h).map_err(ets_err)?;
     Ok(nif_list_out(p, &objs))
@@ -152,7 +192,7 @@ pub fn ets_lookup_element(p: &mut Process, x: &[Eterm]) -> BifResult {
     if pos == 0 {
         return Err(Exc::badarg());
     }
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let key = to_nif(x[1], &mut h);
     match tab.lookup_element(caller(p), key, pos, &mut h) {
         Ok(v) => Ok(from_nif(v, p)),
@@ -164,7 +204,7 @@ pub fn ets_lookup_element(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn ets_member(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let key = to_nif(x[1], &mut h);
     Ok(bool_term(tab.member(caller(p), key).map_err(ets_err)?))
 }
@@ -174,7 +214,7 @@ pub fn ets_delete(p: &mut Process, x: &[Eterm]) -> BifResult {
     if x.len() == 1 {
         ets::delete_table(&tab, caller(p)).map_err(ets_err)?;
     } else {
-        let mut h = NHeap::new();
+        let mut h = Scratch::take();
         let key = to_nif(x[1], &mut h);
         tab.delete(caller(p), key).map_err(ets_err)?;
     }
@@ -183,7 +223,7 @@ pub fn ets_delete(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn ets_delete_object(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let obj = to_nif(x[1], &mut h);
     tab.delete_object(caller(p), obj).map_err(ets_err)?;
     Ok(Eterm::TRUE)
@@ -198,7 +238,7 @@ pub fn ets_delete_all_objects(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn ets_take(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let key = to_nif(x[1], &mut h);
     let objs = tab.take(caller(p), key, &mut h).map_err(ets_err)?;
     Ok(nif_list_out(p, &objs))
@@ -206,11 +246,11 @@ pub fn ets_take(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn ets_update_counter(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let key = to_nif(x[1], &mut h);
     let op = to_nif(x[2], &mut h);
     let default = x.get(3).map(|d| to_nif(*d, &mut h));
-    let mut out = NHeap::new();
+    let mut out = Scratch::take();
     let r = tab
         .update_counter(caller(p), key, op, default, &mut out)
         .map_err(ets_err)?;
@@ -219,7 +259,7 @@ pub fn ets_update_counter(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn ets_update_element(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let key = to_nif(x[1], &mut h);
     let pairs: Vec<Eterm> = if x[2].is_tuple() {
         vec![x[2]]
@@ -243,7 +283,7 @@ pub fn ets_update_element(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn ets_tab2list(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let objs = tab.tab2list(caller(p), &mut h).map_err(ets_err)?;
     Ok(nif_list_out(p, &objs))
 }
@@ -257,21 +297,21 @@ fn key_or_end(p: &mut Process, k: Option<nh::Term>) -> Eterm {
 
 pub fn ets_first(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let k = tab.first(caller(p), &mut h).map_err(ets_err)?;
     Ok(key_or_end(p, k))
 }
 
 pub fn ets_last(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let k = tab.last(caller(p), &mut h).map_err(ets_err)?;
     Ok(key_or_end(p, k))
 }
 
 pub fn ets_next(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let key = to_nif(x[1], &mut h);
     let k = tab.next(caller(p), key, &mut h).map_err(ets_err)?;
     Ok(key_or_end(p, k))
@@ -279,7 +319,7 @@ pub fn ets_next(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn ets_prev(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let key = to_nif(x[1], &mut h);
     let k = tab.prev(caller(p), key, &mut h).map_err(ets_err)?;
     Ok(key_or_end(p, k))
@@ -291,7 +331,7 @@ fn match_spec(ms: Eterm, h: &mut NHeap) -> Result<MatchSpec, Exc> {
 
 pub fn ets_select(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let spec = match_spec(x[1], &mut h)?;
     charge(p, tab.size());
     let res = tab.select(caller(p), &spec, &mut h).map_err(ets_err)?;
@@ -300,7 +340,7 @@ pub fn ets_select(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn ets_select_count(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let spec = match_spec(x[1], &mut h)?;
     charge(p, tab.size());
     let n = tab.select_count(caller(p), &spec).map_err(ets_err)?;
@@ -309,7 +349,7 @@ pub fn ets_select_count(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn ets_select_delete(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let spec = match_spec(x[1], &mut h)?;
     charge(p, tab.size());
     let n = tab.select_delete(caller(p), &spec).map_err(ets_err)?;
@@ -318,7 +358,7 @@ pub fn ets_select_delete(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn ets_match(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let pat = to_nif(x[1], &mut h);
     charge(p, tab.size());
     let res = tab.match_pattern(caller(p), pat, &mut h).map_err(ets_err)?;
@@ -327,7 +367,7 @@ pub fn ets_match(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 pub fn ets_match_object(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = NHeap::new();
+    let mut h = Scratch::take();
     let pat = to_nif(x[1], &mut h);
     charge(p, tab.size());
     let res = tab.match_object(caller(p), pat, &mut h).map_err(ets_err)?;
@@ -1056,7 +1096,11 @@ fn compiled_pattern_source(t: Eterm) -> Option<Eterm> {
 pub fn binary_compile_pattern(p: &mut Process, x: &[Eterm]) -> BifResult {
     let n = patterns(x[0])?.len();
     let src = compiled_pattern_source(x[0]).unwrap_or(x[0]);
-    let kind = if n == 1 { crate::atom!("bm") } else { crate::atom!("ac") };
+    let kind = if n == 1 {
+        crate::atom!("bm")
+    } else {
+        crate::atom!("ac")
+    };
     Ok(heap::make_tuple(p, &[kind, src]))
 }
 
@@ -1241,7 +1285,9 @@ fn num(t: Eterm) -> Result<f64, Exc> {
     if t.is_float() {
         Ok(t.float_value())
     } else if t.is_integer() {
-        crate::bignum::to_f64(t).ok_or_else(Exc::badarg)
+        // A bignum beyond `f64` range: `badarith`, as OTP's `math` (only non-numbers are
+        // `badarg`).
+        crate::bignum::to_f64(t).ok_or_else(Exc::badarith)
     } else {
         Err(Exc::badarg())
     }
@@ -1707,4 +1753,22 @@ pub fn erts_internal_cmp_term(_: &mut Process, x: &[Eterm]) -> BifResult {
         core::cmp::Ordering::Equal => 0,
         core::cmp::Ordering::Greater => 1,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn math_bignum_out_of_f64_range_is_badarith() {
+        // 1 bsl 2000 (32 limbs, top bit 2000 > f64::MAX_EXP).
+        let mut limbs = vec![0u64; 32];
+        limbs[31] = 1 << 16;
+        let mut f = heap::HeapFrag::new();
+        let big = heap::make_bignum(&mut f, false, &limbs);
+        assert_eq!(num(big).unwrap_err(), Exc::badarith());
+        assert_eq!(num(atom::atom("foo")).unwrap_err(), Exc::badarg());
+        let fits = heap::make_bignum(&mut f, false, &[0, 1]);
+        assert_eq!(num(fits).unwrap(), 2f64.powi(64));
+    }
 }
