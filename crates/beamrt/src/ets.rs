@@ -552,19 +552,11 @@ impl Table {
                 let mut shard = shards[shard_of(h, shards.len())]
                     .write()
                     .unwrap_or_else(|e| e.into_inner());
-                match shard.get_mut(h, k) {
-                    Some(_) if only_new => return Ok(false),
-                    Some(v) if !*bag => *v = Objs::One(OwnedTerm::new(o)),
-                    Some(v) => {
-                        if *dup || !v.as_slice().iter().any(|x| heap::eq_exact(x.term(), o)) {
-                            v.push(OwnedTerm::new(o));
-                            self.size.fetch_add(1, AO::Relaxed);
-                        }
-                    }
-                    None => {
-                        shard.insert_new(h, k, Objs::One(OwnedTerm::new(o)));
-                        self.size.fetch_add(1, AO::Relaxed);
-                    }
+                if only_new && shard.contains(h, k) {
+                    return Ok(false);
+                }
+                if shard.put(h, k, o, *bag, *dup) {
+                    self.size.fetch_add(1, AO::Relaxed);
                 }
             }
             Store::Hashed { shards, bag, dup } => {
@@ -587,21 +579,8 @@ impl Table {
                 }
                 for ((&o, &k), &h) in objs.iter().zip(keys.iter()).zip(&hashes) {
                     let gi = slot(&guards, h);
-                    let shard = &mut guards[gi].1;
-                    match shard.get_mut(h, k) {
-                        Some(v) if !*bag => {
-                            *v = Objs::One(OwnedTerm::new(o));
-                        }
-                        Some(v) => {
-                            if *dup || !v.as_slice().iter().any(|x| heap::eq_exact(x.term(), o)) {
-                                v.push(OwnedTerm::new(o));
-                                self.size.fetch_add(1, AO::Relaxed);
-                            }
-                        }
-                        None => {
-                            shard.insert_new(h, k, Objs::One(OwnedTerm::new(o)));
-                            self.size.fetch_add(1, AO::Relaxed);
-                        }
+                    if guards[gi].1.put(h, k, o, *bag, *dup) {
+                        self.size.fetch_add(1, AO::Relaxed);
                     }
                 }
             }
@@ -759,11 +738,13 @@ impl Table {
                 let mut m = shards[shard_of(h, shards.len())]
                     .write()
                     .unwrap_or_else(|e| e.into_inner());
-                match m.get_mut(h, key) {
-                    Some(v) => {
-                        let new = f(v.as_slice()[0].term(), &mut scratch)?;
-                        *v = Objs::One(OwnedTerm::new(new));
-                    }
+                let updated = m.get_mut(h, key).map(|mut v| -> Result<(), EtsError> {
+                    let new = f(v.as_slice()[0].term(), &mut scratch)?;
+                    *v = Objs::One(OwnedTerm::new(new));
+                    Ok(())
+                });
+                match updated {
+                    Some(r) => r?,
                     None => {
                         let Some(d) = default_obj(&mut scratch)? else {
                             return Ok(false);
@@ -852,8 +833,10 @@ impl Table {
         self.check(caller, true)?;
         let keypos = self.opts.keypos;
         let (pos, incr, thr) = counter_op(op, keypos)?;
-        let bump = |obj: Option<&mut OwnedTerm>| -> Result<Option<i64>, EtsError> {
-            let Some(obj) = obj else {
+        // `root`: the object's root tuple, owned by the table behind the write lock held
+        // while `bump` runs.
+        let bump = |root: Option<Term>| -> Result<Option<i64>, EtsError> {
+            let Some(root) = root else {
                 return if has_default {
                     Ok(None)
                 } else {
@@ -863,7 +846,9 @@ impl Table {
             if pos == keypos {
                 return Err(EtsError::Badarg);
             }
-            let cur = obj.tuple_elem(pos - 1).ok_or(EtsError::Badarg)?;
+            let cur = heap::tuple_elems(root)
+                .and_then(|e| e.get(pos - 1).copied())
+                .ok_or(EtsError::Badarg)?;
             if !heap::is_small(cur) {
                 return match heap::int_value(cur) {
                     Some(_) => Ok(None),
@@ -875,7 +860,9 @@ impl Table {
                 return Ok(None);
             }
             let v = new as i64;
-            assert!(obj.set_tuple_immediate(pos - 1, heap::small(v)));
+            // SAFETY: `root` is a tuple of an object stored in this table, which the held
+            // write lock gives us exclusively; `pos - 1` is within its arity (read above).
+            unsafe { heap::set_tuple_elem_immediate(root, pos - 1, heap::small(v)) };
             Ok(Some(v))
         };
         match &self.store {
@@ -885,11 +872,11 @@ impl Table {
                 let mut m = shards[shard_of(h, shards.len())]
                     .write()
                     .unwrap_or_else(|e| e.into_inner());
-                bump(m.get_mut(h, key).and_then(Objs::first_mut))
+                bump(m.live_root(h, key))
             }
             Store::Ordered(m) => {
                 let mut m = m.write().unwrap_or_else(|e| e.into_inner());
-                bump(m.get_mut(KeyRef::<Equal>::new(&key)))
+                bump(m.get_mut(KeyRef::<Equal>::new(&key)).map(|o| o.term()))
             }
         }
     }

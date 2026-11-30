@@ -1757,9 +1757,21 @@ impl OwnedTerm {
         }
         // SAFETY: the root tuple lives in `self.heap`, which `&mut self` owns exclusively;
         // `i` is within its arity and an immediate refers to nothing.
-        unsafe { *boxed_ptr(self.root).add(1 + i) = v };
+        unsafe { set_tuple_elem_immediate(self.root, i, v) };
         true
     }
+}
+
+/// Overwrites element `i` (0-based) of tuple `t` with the immediate `v`.
+///
+/// # Safety
+/// `t` must be a tuple with more than `i` elements, stored where nobody else reads or
+/// writes it meanwhile (e.g. an ETS object under its shard's write lock), and `v` must be
+/// an immediate.
+pub unsafe fn set_tuple_elem_immediate(t: Term, i: usize, v: Term) {
+    debug_assert!(!is_list(v) && !is_boxed(v));
+    debug_assert!(matches!(view(t), View::Tuple(e) if i < e.len()));
+    *boxed_ptr(t).add(1 + i) = v;
 }
 
 impl core::fmt::Debug for OwnedTerm {

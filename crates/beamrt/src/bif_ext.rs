@@ -103,27 +103,62 @@ fn nif_list_out(p: &mut Process, items: &[nh::Term]) -> Eterm {
 
 /// A per-thread reusable NIF arena for the ETS BIFs' arguments and results (Track 9C): the
 /// hot calls (`update_counter`, `insert`, `lookup`, ...) no longer allocate and zero a fresh
-/// 8 KiB chunk each. Returned to the thread cleared on drop (large ones are freed instead);
-/// a nested use simply gets a fresh arena.
-struct Scratch(NHeap);
+/// 8 KiB chunk each. Cleared when the BIF is done (a large arena is freed instead); a nested
+/// use while the thread's arena is taken gets a fresh one of its own.
+struct Scratch {
+    /// This thread's slot while we hold it, else null (`own` is used).
+    slot: *const ScratchSlot,
+    own: NHeap,
+}
+
+struct ScratchSlot {
+    busy: core::cell::Cell<bool>,
+    heap: core::cell::UnsafeCell<NHeap>,
+}
 
 thread_local! {
-    static ETS_SCRATCH: core::cell::Cell<NHeap> = const { core::cell::Cell::new(NHeap::new()) };
+    static ETS_SCRATCH: ScratchSlot = const {
+        ScratchSlot {
+            busy: core::cell::Cell::new(false),
+            heap: core::cell::UnsafeCell::new(NHeap::new()),
+        }
+    };
 }
 
 impl Scratch {
     fn take() -> Self {
-        Scratch(ETS_SCRATCH.with(|c| c.take()))
+        let slot = ETS_SCRATCH
+            .try_with(|s| {
+                if s.busy.replace(true) {
+                    core::ptr::null()
+                } else {
+                    s as *const ScratchSlot
+                }
+            })
+            .unwrap_or(core::ptr::null());
+        Scratch {
+            slot,
+            own: NHeap::new(),
+        }
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let mut h = core::mem::take(&mut self.0);
-        if h.capacity_words() <= 4096 {
-            h.clear();
-            // During thread teardown the slot may be gone: then the arena is just freed.
-            let _ = ETS_SCRATCH.try_with(|c| c.set(h));
+        if self.slot.is_null() {
+            return;
+        }
+        // SAFETY: `slot` is this thread's (it outlives the BIF call) and `busy` gave us
+        // exclusive use of its heap until we release it here.
+        unsafe {
+            let s = &*self.slot;
+            let h = &mut *s.heap.get();
+            if h.capacity_words() > 4096 {
+                *h = NHeap::new();
+            } else {
+                h.clear();
+            }
+            s.busy.set(false);
         }
     }
 }
@@ -131,13 +166,23 @@ impl Drop for Scratch {
 impl core::ops::Deref for Scratch {
     type Target = NHeap;
     fn deref(&self) -> &NHeap {
-        &self.0
+        if self.slot.is_null() {
+            &self.own
+        } else {
+            // SAFETY: see `Drop`.
+            unsafe { &*(*self.slot).heap.get() }
+        }
     }
 }
 
 impl core::ops::DerefMut for Scratch {
     fn deref_mut(&mut self) -> &mut NHeap {
-        &mut self.0
+        if self.slot.is_null() {
+            &mut self.own
+        } else {
+            // SAFETY: see `Drop`.
+            unsafe { &mut *(*self.slot).heap.get() }
+        }
     }
 }
 
