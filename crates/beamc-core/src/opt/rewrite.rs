@@ -1,0 +1,508 @@
+//! Shared rewriting machinery: fresh values (keeping facts dense), substitution,
+//! dead-code elimination (including dead block parameters), unreachable-block
+//! compaction and entry-block prepending.
+
+use super::cfg::{self, DefSite};
+use super::facts::Facts;
+use super::ir;
+use super::util::{BitSet, Stack};
+use crate::ssa::{BlockId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+use crate::witness::ValFact;
+use alloc::vec::Vec;
+
+/// Allocate a fresh value of type `ty` in function `fi`, recording its fact.
+pub fn new_val(
+    f: &mut SsaFunction,
+    facts: &mut Facts,
+    fi: usize,
+    ty: ValType,
+    fact: ValFact,
+) -> ValId {
+    let v = ValId(f.val_types.len() as u32);
+    f.val_types.push(ty);
+    facts.push_val(fi, fact);
+    v
+}
+
+/// Identity substitution of the right size.
+pub fn identity_subst(n: usize) -> Vec<ValId> {
+    let mut s = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        s.push(ValId(i as u32));
+        i += 1;
+    }
+    s
+}
+
+/// Resolve substitution chains (`a -> b -> c` becomes `a -> c`). Chains are acyclic
+/// by construction (a value is only replaced by a value that dominates it).
+pub fn resolve_subst(s: &mut [ValId]) {
+    let n = s.len();
+    let mut i = 0;
+    while i < n {
+        let mut cur = s[i];
+        let mut steps = 0;
+        while (cur.0 as usize) < n && s[cur.0 as usize] != cur && steps < n {
+            cur = s[cur.0 as usize];
+            steps += 1;
+        }
+        s[i] = cur;
+        i += 1;
+    }
+}
+
+pub fn apply_subst(f: &mut SsaFunction, s: &mut [ValId]) {
+    resolve_subst(s);
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let mut i = 0;
+        while i < f.blocks[b].instrs.len() {
+            ir::instr_subst_uses(&mut f.blocks[b].instrs[i], s);
+            i += 1;
+        }
+        ir::term_subst_uses(&mut f.blocks[b].term, s);
+        b += 1;
+    }
+}
+
+/// Instructions DCE may delete when all their results are dead.
+pub fn removable(f: &SsaFunction, i: &SsaInstr) -> bool {
+    if ir::is_pure(i) {
+        return true;
+    }
+    match i {
+        SsaInstr::Add {
+            dst,
+            overflow: None,
+            ..
+        }
+        | SsaInstr::Sub {
+            dst,
+            overflow: None,
+            ..
+        }
+        | SsaInstr::Mul {
+            dst,
+            overflow: None,
+            ..
+        } => (dst.0 as usize) < f.val_types.len() && f.val_types[dst.0 as usize] == ValType::I64,
+        _ => false,
+    }
+}
+
+/// Incoming normal edges per block: `(pred, arm)` with arm 0 = jump, 1 = then, 2 = else.
+pub fn in_edges(f: &SsaFunction) -> Vec<Vec<(u32, u8)>> {
+    let mut e: Vec<Vec<(u32, u8)>> = Vec::with_capacity(f.blocks.len());
+    let mut b = 0;
+    while b < f.blocks.len() {
+        e.push(Vec::new());
+        b += 1;
+    }
+    b = 0;
+    while b < f.blocks.len() {
+        match &f.blocks[b].term {
+            SsaTerm::Jump { target, .. } => e[target.0 as usize].push((b as u32, 0)),
+            SsaTerm::Branch {
+                then_bb, else_bb, ..
+            } => {
+                e[then_bb.0 as usize].push((b as u32, 1));
+                e[else_bb.0 as usize].push((b as u32, 2));
+            }
+            _ => {}
+        }
+        b += 1;
+    }
+    e
+}
+
+/// The block argument passed on edge `(pred, arm)` at position `k`.
+pub fn edge_arg(f: &SsaFunction, pred: u32, arm: u8, k: usize) -> Option<ValId> {
+    match &f.blocks[pred as usize].term {
+        SsaTerm::Jump { args, .. } => {
+            if arm == 0 && k < args.len() {
+                Some(args[k])
+            } else {
+                None
+            }
+        }
+        SsaTerm::Branch {
+            then_args,
+            else_args,
+            ..
+        } => {
+            if arm == 1 && k < then_args.len() {
+                Some(then_args[k])
+            } else if arm == 2 && k < else_args.len() {
+                Some(else_args[k])
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn mark(live: &mut BitSet, st: &mut Stack<u32>, v: ValId) {
+    if live.insert(v.0 as usize) {
+        st.push(v.0);
+    }
+}
+
+/// Aggressive dead-code elimination (mark-live from effects, through block params).
+pub fn dce(f: &mut SsaFunction) {
+    let n = f.val_types.len();
+    let defs = cfg::def_sites(f);
+    let edges = in_edges(f);
+    let mut live = BitSet::new(n);
+    let mut st: Stack<u32> = Stack::new();
+    let mut uses: Vec<ValId> = Vec::new();
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut i = 0;
+        while i < blk.instrs.len() {
+            if !removable(f, &blk.instrs[i]) {
+                uses.clear();
+                ir::instr_uses(&blk.instrs[i], &mut uses);
+                let mut k = 0;
+                while k < uses.len() {
+                    mark(&mut live, &mut st, uses[k]);
+                    k += 1;
+                }
+            }
+            i += 1;
+        }
+        match &blk.term {
+            SsaTerm::Jump { .. } => {}
+            SsaTerm::Branch { cond, .. } => mark(&mut live, &mut st, *cond),
+            t => {
+                uses.clear();
+                ir::term_uses(t, &mut uses);
+                let mut k = 0;
+                while k < uses.len() {
+                    mark(&mut live, &mut st, uses[k]);
+                    k += 1;
+                }
+            }
+        }
+        b += 1;
+    }
+    // Entry params are the ABI: always live.
+    let mut p = 0;
+    while p < f.blocks[0].params.len() {
+        mark(&mut live, &mut st, f.blocks[0].params[p]);
+        p += 1;
+    }
+    while !st.is_empty() {
+        let v = st.take() as usize;
+        if v < defs.len() {
+            match defs[v] {
+                DefSite::Instr { block, idx } => {
+                    uses.clear();
+                    ir::instr_uses(&f.blocks[block as usize].instrs[idx as usize], &mut uses);
+                    let mut k = 0;
+                    while k < uses.len() {
+                        mark(&mut live, &mut st, uses[k]);
+                        k += 1;
+                    }
+                }
+                DefSite::Param { block, idx } => {
+                    let es = &edges[block as usize];
+                    let mut k = 0;
+                    while k < es.len() {
+                        if let Some(a) = edge_arg(f, es[k].0, es[k].1, idx as usize) {
+                            mark(&mut live, &mut st, a);
+                        }
+                        k += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    // Delete dead removable instructions.
+    let mut ds: Vec<ValId> = Vec::new();
+    b = 0;
+    while b < f.blocks.len() {
+        let old = core::mem::take(&mut f.blocks[b].instrs);
+        let mut kept = Vec::with_capacity(old.len());
+        let mut i = 0;
+        while i < old.len() {
+            let mut keep = true;
+            if removable(f, &old[i]) {
+                ds.clear();
+                ir::instr_defs(&old[i], &mut ds);
+                keep = false;
+                let mut k = 0;
+                while k < ds.len() {
+                    if live.contains(ds[k].0 as usize) {
+                        keep = true;
+                    }
+                    k += 1;
+                }
+            }
+            if keep {
+                kept.push(old[i].clone());
+            }
+            i += 1;
+        }
+        f.blocks[b].instrs = kept;
+        b += 1;
+    }
+    // Delete dead parameters of non-entry blocks (and the matching edge arguments).
+    b = 1;
+    while b < f.blocks.len() {
+        let ps = f.blocks[b].params.clone();
+        let mut keep_mask: Vec<bool> = Vec::with_capacity(ps.len());
+        let mut any_dead = false;
+        let mut k = 0;
+        while k < ps.len() {
+            let l = live.contains(ps[k].0 as usize);
+            keep_mask.push(l);
+            if !l {
+                any_dead = true;
+            }
+            k += 1;
+        }
+        if any_dead {
+            let mut np = Vec::new();
+            k = 0;
+            while k < ps.len() {
+                if keep_mask[k] {
+                    np.push(ps[k]);
+                }
+                k += 1;
+            }
+            f.blocks[b].params = np;
+            let es = edges[b].clone();
+            let mut e = 0;
+            while e < es.len() {
+                filter_edge_args(&mut f.blocks[es[e].0 as usize].term, es[e].1, &keep_mask);
+                e += 1;
+            }
+        }
+        b += 1;
+    }
+}
+
+fn filter(v: &[ValId], keep: &[bool]) -> Vec<ValId> {
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < v.len() {
+        if k < keep.len() && keep[k] {
+            out.push(v[k]);
+        }
+        k += 1;
+    }
+    out
+}
+
+fn filter_edge_args(t: &mut SsaTerm, arm: u8, keep: &[bool]) {
+    match t {
+        SsaTerm::Jump { args, .. } => {
+            if arm == 0 {
+                *args = filter(args, keep);
+            }
+        }
+        SsaTerm::Branch {
+            then_args,
+            else_args,
+            ..
+        } => {
+            if arm == 1 {
+                *then_args = filter(then_args, keep);
+            } else if arm == 2 {
+                *else_args = filter(else_args, keep);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Drop blocks unreachable from the entry and renumber the rest (value ids unchanged).
+pub fn remove_unreachable(f: &mut SsaFunction) {
+    let g = cfg::build(f);
+    let n = f.blocks.len();
+    let mut map: Vec<u32> = Vec::new();
+    map.resize(n, 0);
+    let mut next: u32 = 0;
+    let mut b = 0;
+    while b < n {
+        if g.reachable(b) {
+            map[b] = next;
+            next += 1;
+        }
+        b += 1;
+    }
+    if next as usize == n {
+        return;
+    }
+    let old = core::mem::take(&mut f.blocks);
+    let mut nb = Vec::with_capacity(next as usize);
+    b = 0;
+    while b < n {
+        if g.reachable(b) {
+            let mut blk = old[b].clone();
+            blk.id = BlockId(map[b]);
+            let mut i = 0;
+            while i < blk.instrs.len() {
+                ir::instr_remap_blocks(&mut blk.instrs[i], &map);
+                i += 1;
+            }
+            ir::term_remap_blocks(&mut blk.term, &map);
+            nb.push(blk);
+        }
+        b += 1;
+    }
+    f.blocks = nb;
+}
+
+/// Insert a new entry block (index 0) with fresh params of the given types and
+/// `instrs`, ending with `Jump` to the old entry (moved to the end) with `jump_args`.
+/// Every old reference to block 0 is redirected to the moved block.
+/// Returns the index of the moved old entry block.
+pub fn prepend_entry(
+    f: &mut SsaFunction,
+    params: Vec<ValId>,
+    instrs: Vec<SsaInstr>,
+    jump_args: Vec<ValId>,
+) -> u32 {
+    let n = f.blocks.len();
+    let moved = n as u32;
+    let mut map: Vec<u32> = Vec::with_capacity(n);
+    let mut b = 0;
+    while b < n {
+        map.push(if b == 0 { moved } else { b as u32 });
+        b += 1;
+    }
+    b = 0;
+    while b < n {
+        let blk = &mut f.blocks[b];
+        let mut i = 0;
+        while i < blk.instrs.len() {
+            ir::instr_remap_blocks(&mut blk.instrs[i], &map);
+            i += 1;
+        }
+        ir::term_remap_blocks(&mut blk.term, &map);
+        b += 1;
+    }
+    let new_entry = SsaBlock {
+        id: BlockId(0),
+        params,
+        instrs,
+        term: SsaTerm::Jump {
+            target: BlockId(moved),
+            args: jump_args,
+        },
+    };
+    let mut old_entry = core::mem::replace(&mut f.blocks[0], new_entry);
+    old_entry.id = BlockId(moved);
+    f.blocks.push(old_entry);
+    moved
+}
+
+/// Append a block whose terminator is `Unreachable` (target for side exits proven dead).
+pub fn add_unreachable_block(f: &mut SsaFunction) -> BlockId {
+    let id = BlockId(f.blocks.len() as u32);
+    f.blocks.push(SsaBlock {
+        id,
+        params: Vec::new(),
+        instrs: Vec::new(),
+        term: SsaTerm::Unreachable,
+    });
+    id
+}
+
+/// Merge `B` into `A` when `A` ends in `Jump B` and that jump is `B`'s only incoming
+/// edge (no other jumps, branches or side exits; `B` is not the entry). Block params
+/// of `B` are substituted by the jump arguments. Returns #merged.
+pub fn merge_blocks(f: &mut SsaFunction) -> u32 {
+    let n = f.blocks.len();
+    let mut merged: u32 = 0;
+    let mut subst = identity_subst(f.val_types.len());
+    let mut a = 0;
+    while a < n {
+        let mut again = true;
+        let mut guard = 0;
+        while again && guard < n {
+            again = false;
+            guard += 1;
+            let t = f.blocks[a].term.clone();
+            if let SsaTerm::Jump { target, args } = t {
+                let b = target.0 as usize;
+                if b != 0 && b != a && preds_total(f, b) == 1 {
+                    let ps = f.blocks[b].params.clone();
+                    let mut k = 0;
+                    while k < ps.len() {
+                        subst[ps[k].0 as usize] = args[k];
+                        k += 1;
+                    }
+                    let moved = core::mem::take(&mut f.blocks[b].instrs);
+                    let mut i = 0;
+                    while i < moved.len() {
+                        f.blocks[a].instrs.push(moved[i].clone());
+                        i += 1;
+                    }
+                    let bt = core::mem::replace(&mut f.blocks[b].term, SsaTerm::Unreachable);
+                    f.blocks[b].params = Vec::new();
+                    f.blocks[a].term = bt;
+                    merged += 1;
+                    again = true;
+                }
+            }
+        }
+        a += 1;
+    }
+    if merged > 0 {
+        apply_subst(f, &mut subst);
+    }
+    merged
+}
+
+fn preds_total(f: &SsaFunction, b: usize) -> u32 {
+    let mut c: u32 = 0;
+    let mut x = 0;
+    while x < f.blocks.len() {
+        let blk = &f.blocks[x];
+        let mut i = 0;
+        while i < blk.instrs.len() {
+            if let Some(t) = ir::instr_side_exit(&blk.instrs[i]) {
+                if t.0 as usize == b {
+                    c += 1;
+                }
+            }
+            i += 1;
+        }
+        match &blk.term {
+            SsaTerm::Jump { target, .. } => {
+                if target.0 as usize == b {
+                    c += 1;
+                }
+            }
+            SsaTerm::Branch {
+                then_bb, else_bb, ..
+            } => {
+                if then_bb.0 as usize == b {
+                    c += 1;
+                }
+                if else_bb.0 as usize == b {
+                    c += 1;
+                }
+            }
+            _ => {}
+        }
+        x += 1;
+    }
+    c
+}
+
+/// Standard cleanup: unreachable blocks + block merging + DCE (twice, DCE can expose
+/// dead params).
+pub fn cleanup(f: &mut SsaFunction) {
+    remove_unreachable(f);
+    merge_blocks(f);
+    remove_unreachable(f);
+    dce(f);
+    dce(f);
+}

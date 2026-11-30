@@ -1,0 +1,270 @@
+//! Cross-module inlining of oracle-planned `CallDirect` sites. Core re-validates every
+//! site: the callee must not be recursive (so no call-graph cycle loses its call-entry
+//! reduction), the call must have no exception handler (`exc: None`), and the callee must
+//! be small. Callee `Line` metadata and every `RedsCheck` are copied verbatim.
+
+use super::facts::Facts;
+use super::ir;
+use super::rewrite;
+use super::util::BitSet;
+use crate::ssa::{BlockId, FuncId, SsaBlock, SsaInstr, SsaProgram, SsaTerm, ValId};
+use crate::witness::InlineSitePlan;
+use alloc::vec::Vec;
+
+pub const INLINE_MAX_CALLEE_INSTRS: usize = 96;
+pub const INLINE_MAX_CALLER_INSTRS: usize = 4096;
+
+/// A validated site, identified stably by the call's first result value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InlineKey {
+    pub caller: FuncId,
+    pub dst0: ValId,
+    pub callee: FuncId,
+}
+
+/// Validate plans against the *input* program (coordinates are input positions).
+pub fn resolve(p: &SsaProgram, plans: &[InlineSitePlan], recursive: &BitSet) -> Vec<InlineKey> {
+    let mut out: Vec<InlineKey> = Vec::new();
+    let mut k = 0;
+    while k < plans.len() {
+        let pl = &plans[k];
+        let ci = pl.caller.0 as usize;
+        let ce = pl.callee.0 as usize;
+        if ci < p.functions.len() && ce < p.functions.len() && ci != ce && !recursive.contains(ce) {
+            let f = &p.functions[ci];
+            let bi = pl.block.0 as usize;
+            if bi < f.blocks.len() && (pl.instr_idx as usize) < f.blocks[bi].instrs.len() {
+                if let SsaInstr::CallDirect {
+                    dsts,
+                    callee,
+                    exc: None,
+                    ..
+                } = &f.blocks[bi].instrs[pl.instr_idx as usize]
+                {
+                    if *callee == pl.callee
+                        && !dsts.is_empty()
+                        && ir::instr_count(&p.functions[ce]) <= INLINE_MAX_CALLEE_INSTRS
+                    {
+                        let key = InlineKey {
+                            caller: pl.caller,
+                            dst0: dsts[0],
+                            callee: pl.callee,
+                        };
+                        let mut dup = false;
+                        let mut q = 0;
+                        while q < out.len() {
+                            if out[q] == key {
+                                dup = true;
+                            }
+                            q += 1;
+                        }
+                        if !dup {
+                            out.push(key);
+                        }
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+fn find_call(p: &SsaProgram, key: &InlineKey) -> Option<(usize, usize)> {
+    let f = &p.functions[key.caller.0 as usize];
+    let mut res: Option<(usize, usize)> = None;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let mut i = 0;
+        while i < f.blocks[b].instrs.len() {
+            if let SsaInstr::CallDirect {
+                dsts,
+                callee,
+                exc: None,
+                ..
+            } = &f.blocks[b].instrs[i]
+            {
+                if *callee == key.callee && !dsts.is_empty() && dsts[0] == key.dst0 {
+                    res = Some((b, i));
+                }
+            }
+            i += 1;
+        }
+        b += 1;
+    }
+    res
+}
+
+/// Inline one site. Returns `true` on success.
+pub fn inline_site(p: &mut SsaProgram, fx: &mut Facts, key: &InlineKey) -> bool {
+    let ci = key.caller.0 as usize;
+    let ce = key.callee.0 as usize;
+    let (b, i) = match find_call(p, key) {
+        Some(x) => x,
+        None => return false,
+    };
+    if ir::instr_count(&p.functions[ci]) + ir::instr_count(&p.functions[ce])
+        > INLINE_MAX_CALLER_INSTRS
+    {
+        return false;
+    }
+    let callee = p.functions[ce].clone();
+    let (dsts, args) = match &p.functions[ci].blocks[b].instrs[i] {
+        SsaInstr::CallDirect { dsts, args, .. } => (dsts.clone(), args.clone()),
+        _ => return false,
+    };
+    // Fresh value numbers for every callee value (facts copied: the callee's verified
+    // facts hold for every execution of its body, including this one).
+    let mut vmap: Vec<ValId> = Vec::with_capacity(callee.val_types.len());
+    let mut v = 0;
+    while v < callee.val_types.len() {
+        let fact = fx.val(ce, ValId(v as u32));
+        vmap.push(rewrite::new_val(
+            &mut p.functions[ci],
+            fx,
+            ci,
+            callee.val_types[v],
+            fact,
+        ));
+        v += 1;
+    }
+    // When the callee entry block is not a loop target, bind its params to the call
+    // arguments directly (enables forwarding of argument tuples etc.).
+    let mut entry_has_preds = false;
+    let mut q0 = 0;
+    while q0 < callee.blocks.len() {
+        let mut ts: Vec<BlockId> = Vec::new();
+        ir::term_succs(&callee.blocks[q0].term, &mut ts);
+        let mut t = 0;
+        while t < ts.len() {
+            if ts[t].0 == 0 {
+                entry_has_preds = true;
+            }
+            t += 1;
+        }
+        q0 += 1;
+    }
+    let mut jump_args = args.clone();
+    if !entry_has_preds {
+        let ps = &callee.blocks[0].params;
+        let mut k = 0;
+        while k < ps.len() {
+            vmap[ps[k].0 as usize] = args[k];
+            k += 1;
+        }
+        jump_args = Vec::new();
+    }
+    let f = &mut p.functions[ci];
+    // Split the caller block: [..i] | call | [i+1..] -> continuation block.
+    let cont = f.blocks.len() as u32;
+    let base = cont + 1;
+    let mut head = core::mem::take(&mut f.blocks[b].instrs);
+    let mut tail: Vec<SsaInstr> = Vec::new();
+    let mut k = i + 1;
+    while k < head.len() {
+        tail.push(head[k].clone());
+        k += 1;
+    }
+    head.resize(i, SsaInstr::RecvRemove);
+    let old_term = core::mem::replace(
+        &mut f.blocks[b].term,
+        SsaTerm::Jump {
+            target: BlockId(base),
+            args: jump_args,
+        },
+    );
+    f.blocks[b].instrs = head;
+    f.blocks.push(SsaBlock {
+        id: BlockId(cont),
+        params: dsts,
+        instrs: tail,
+        term: old_term,
+    });
+    // Copy callee blocks.
+    let mut bmap: Vec<u32> = Vec::with_capacity(callee.blocks.len());
+    let mut q = 0;
+    while q < callee.blocks.len() {
+        bmap.push(base + q as u32);
+        q += 1;
+    }
+    q = 0;
+    while q < callee.blocks.len() {
+        let cb = &callee.blocks[q];
+        let mut params = if q == 0 && !entry_has_preds {
+            Vec::new()
+        } else {
+            cb.params.clone()
+        };
+        let mut pi = 0;
+        while pi < params.len() {
+            params[pi] = vmap[params[pi].0 as usize];
+            pi += 1;
+        }
+        let mut instrs: Vec<SsaInstr> = Vec::with_capacity(cb.instrs.len() + 1);
+        let mut ii = 0;
+        while ii < cb.instrs.len() {
+            let mut ins = cb.instrs[ii].clone();
+            ir::instr_subst_uses(&mut ins, &vmap);
+            ir::instr_subst_defs(&mut ins, &vmap);
+            ir::instr_remap_blocks(&mut ins, &bmap);
+            instrs.push(ins);
+            ii += 1;
+        }
+        let mut term = cb.term.clone();
+        ir::term_subst_uses(&mut term, &vmap);
+        ir::term_remap_blocks(&mut term, &bmap);
+        let term = match term {
+            SsaTerm::Return(vs) => SsaTerm::Jump {
+                target: BlockId(cont),
+                args: vs,
+            },
+            other => other,
+        };
+        f.blocks.push(SsaBlock {
+            id: BlockId(base + q as u32),
+            params,
+            instrs,
+            term,
+        });
+        q += 1;
+    }
+    // Tail calls inside the inlined body become calls + jump to the continuation.
+    q = 0;
+    let mut fixups: Vec<(usize, FuncId, Vec<ValId>)> = Vec::new();
+    while q < callee.blocks.len() {
+        let bi = (base as usize) + q;
+        if let SsaTerm::TailCallDirect { callee: g, args } = &p.functions[ci].blocks[bi].term {
+            fixups.push((bi, *g, args.clone()));
+        }
+        q += 1;
+    }
+    let mut x = 0;
+    while x < fixups.len() {
+        let (bi, g, ref targs) = fixups[x];
+        let rts = p.functions[g.0 as usize].ret_types.clone();
+        let mut ds: Vec<ValId> = Vec::with_capacity(rts.len());
+        let mut r = 0;
+        while r < rts.len() {
+            let fact = if g.0 as usize == ci || r >= fx.rets[g.0 as usize].len() {
+                crate::witness::ValFact::Any
+            } else {
+                fx.rets[g.0 as usize][r]
+            };
+            ds.push(rewrite::new_val(&mut p.functions[ci], fx, ci, rts[r], fact));
+            r += 1;
+        }
+        let f = &mut p.functions[ci];
+        f.blocks[bi].instrs.push(SsaInstr::CallDirect {
+            dsts: ds.clone(),
+            callee: g,
+            args: targs.clone(),
+            exc: None,
+        });
+        f.blocks[bi].term = SsaTerm::Jump {
+            target: BlockId(cont),
+            args: ds,
+        };
+        x += 1;
+    }
+    true
+}

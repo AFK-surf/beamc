@@ -1,0 +1,533 @@
+//! SROA multi-value return: a function that always returns a fresh `k`-tuple gets an
+//! `UnboxedWorker` clone returning the `k` elements in registers; the original becomes
+//! a boxed wrapper (`HeapCheck` + `MakeTuple` of the worker results). Direct call sites
+//! whose result is only read through `TupleGet` call the worker and never allocate.
+
+use super::cfg::{self, DefSite};
+use super::facts::{self, Facts};
+use super::ir;
+use super::rewrite;
+use super::util::BitSet;
+use crate::ssa::{
+    BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType,
+};
+use crate::witness::{SroaReturnPlan, ValFact};
+use alloc::vec::Vec;
+
+/// Every `Return` returns one value defined by a `MakeTuple` of `arity` elements in `f`;
+/// no tail calls (they would return someone else's representation).
+pub fn returns_fresh_tuple(f: &SsaFunction, arity: u32) -> bool {
+    if f.ret_types.len() != 1 || f.ret_types[0] != ValType::Term || f.conv != CallConv::Boxed {
+        return false;
+    }
+    let defs = cfg::def_sites(f);
+    let mut ok = true;
+    let mut saw_return = false;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        match &f.blocks[b].term {
+            SsaTerm::Return(vs) => {
+                saw_return = true;
+                if vs.len() != 1 {
+                    ok = false;
+                } else {
+                    match tuple_elems(f, &defs, vs[0]) {
+                        Some(e) => {
+                            if e.len() != arity as usize {
+                                ok = false;
+                            }
+                        }
+                        None => ok = false,
+                    }
+                }
+            }
+            SsaTerm::TailCallDirect { .. } => ok = false,
+            _ => {}
+        }
+        b += 1;
+    }
+    ok && saw_return
+}
+
+fn tuple_elems(f: &SsaFunction, defs: &[DefSite], v: ValId) -> Option<Vec<ValId>> {
+    let i = v.0 as usize;
+    if i >= defs.len() {
+        return None;
+    }
+    match defs[i] {
+        DefSite::Instr { block, idx } => match &f.blocks[block as usize].instrs[idx as usize] {
+            SsaInstr::MakeTuple { elems, .. } => Some(elems.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Is every use of `t` in `f` a `TupleGet` with index `< arity`?
+pub fn only_tuple_gets(f: &SsaFunction, t: ValId, arity: u32) -> bool {
+    let mut ok = true;
+    let mut uses: Vec<ValId> = Vec::new();
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut i = 0;
+        while i < blk.instrs.len() {
+            match &blk.instrs[i] {
+                SsaInstr::TupleGet { tuple, idx, .. } => {
+                    if *tuple == t && *idx >= arity {
+                        ok = false;
+                    }
+                }
+                other => {
+                    uses.clear();
+                    ir::instr_uses(other, &mut uses);
+                    if contains(&uses, t) {
+                        ok = false;
+                    }
+                }
+            }
+            i += 1;
+        }
+        uses.clear();
+        ir::term_uses(&blk.term, &mut uses);
+        if contains(&uses, t) {
+            ok = false;
+        }
+        b += 1;
+    }
+    ok
+}
+
+fn contains(v: &[ValId], x: ValId) -> bool {
+    let mut k = 0;
+    let mut found = false;
+    while k < v.len() {
+        if v[k] == x {
+            found = true;
+        }
+        k += 1;
+    }
+    found
+}
+
+/// Apply verified SROA plans. Returns the number of rewritten call sites.
+pub fn sroa(
+    p: &mut SsaProgram,
+    fx: &mut Facts,
+    plans: &[SroaReturnPlan],
+    done: &mut BitSet,
+) -> u32 {
+    let mut rewritten: u32 = 0;
+    let mut k = 0;
+    while k < plans.len() {
+        let fi = plans[k].func.0 as usize;
+        let arity = plans[k].arity;
+        if fi < p.functions.len()
+            && !done.contains(fi)
+            && arity > 0
+            && returns_fresh_tuple(&p.functions[fi], arity)
+        {
+            done.insert(fi);
+            rewritten += apply_one(p, fx, fi, arity);
+        }
+        k += 1;
+    }
+    rewritten
+}
+
+fn apply_one(p: &mut SsaProgram, fx: &mut Facts, fi: usize, arity: u32) -> u32 {
+    let wid = p.functions.len();
+    // Worker: clone with multi-value returns.
+    let mut w = p.functions[fi].clone();
+    w.id = FuncId(wid as u32);
+    w.conv = CallConv::UnboxedWorker;
+    let mut rts = Vec::with_capacity(arity as usize);
+    let mut q = 0;
+    while q < arity {
+        rts.push(ValType::Term);
+        q += 1;
+    }
+    w.ret_types = rts;
+    let defs = cfg::def_sites(&p.functions[fi]);
+    let mut ret_facts: Vec<Option<ValFact>> = Vec::new();
+    ret_facts.resize(arity as usize, None);
+    let mut b = 0;
+    while b < w.blocks.len() {
+        let t = w.blocks[b].term.clone();
+        if let SsaTerm::Return(vs) = t {
+            if let Some(es) = tuple_elems(&p.functions[fi], &defs, vs[0]) {
+                let mut e = 0;
+                while e < es.len() {
+                    let ef = fx.val(fi, es[e]);
+                    ret_facts[e] = Some(match ret_facts[e] {
+                        None => ef,
+                        Some(x) => facts::join(x, ef),
+                    });
+                    e += 1;
+                }
+                w.blocks[b].term = SsaTerm::Return(es);
+            }
+        }
+        b += 1;
+    }
+    let mut wrets = Vec::with_capacity(arity as usize);
+    q = 0;
+    while q < arity {
+        wrets.push(match ret_facts[q as usize] {
+            Some(x) => x,
+            None => ValFact::Any,
+        });
+        q += 1;
+    }
+    let wvals = fx.vals[fi].clone();
+    p.functions.push(w);
+    fx.vals.push(wvals);
+    fx.rets.push(wrets.clone());
+    fx.exec.push(all_blocks(&p.functions[wid]));
+    // Wrapper: entry(params) -> call worker; HeapCheck; MakeTuple; Return.
+    let old = &p.functions[fi];
+    let params = old.blocks[0].params.clone();
+    let ptypes = old.param_types.clone();
+    let mut vt: Vec<ValType> = Vec::new();
+    let mut vf: Vec<ValFact> = Vec::new();
+    let mut np: Vec<ValId> = Vec::with_capacity(params.len());
+    q = 0;
+    while q < params.len() as u32 {
+        np.push(ValId(vt.len() as u32));
+        vt.push(ptypes[q as usize]);
+        vf.push(fx.val(fi, params[q as usize]));
+        q += 1;
+    }
+    let mut es: Vec<ValId> = Vec::with_capacity(arity as usize);
+    q = 0;
+    while q < arity {
+        es.push(ValId(vt.len() as u32));
+        vt.push(ValType::Term);
+        vf.push(wrets[q as usize]);
+        q += 1;
+    }
+    let t = ValId(vt.len() as u32);
+    vt.push(ValType::Term);
+    vf.push(ValFact::Tuple { arity });
+    let entry = SsaBlock {
+        id: BlockId(0),
+        params: np.clone(),
+        instrs: alloc::vec![
+            SsaInstr::CallDirect {
+                dsts: es.clone(),
+                callee: FuncId(wid as u32),
+                args: np,
+                exc: None
+            },
+            SsaInstr::HeapCheck { words: arity + 1 },
+            SsaInstr::MakeTuple {
+                dst: t,
+                elems: es,
+                stack_alloc: false
+            },
+        ],
+        term: SsaTerm::Return(alloc::vec![t]),
+    };
+    let f = &mut p.functions[fi];
+    f.blocks = alloc::vec![entry];
+    f.val_types = vt;
+    fx.vals[fi] = vf;
+    fx.exec[fi] = all_blocks(&p.functions[fi]);
+    // Rewrite eligible direct call sites in every function (worker included).
+    let mut n: u32 = 0;
+    let nf = p.functions.len();
+    let mut gi = 0;
+    while gi < nf {
+        if gi != fi {
+            n += rewrite_calls(p, fx, gi, fi, wid, arity);
+        }
+        gi += 1;
+    }
+    n
+}
+
+fn all_blocks(f: &SsaFunction) -> BitSet {
+    let mut e = BitSet::new(f.blocks.len());
+    let mut b = 0;
+    while b < f.blocks.len() {
+        e.insert(b);
+        b += 1;
+    }
+    e
+}
+
+fn rewrite_calls(
+    p: &mut SsaProgram,
+    fx: &mut Facts,
+    gi: usize,
+    fi: usize,
+    wid: usize,
+    arity: u32,
+) -> u32 {
+    let mut n: u32 = 0;
+    let mut sites: Vec<(usize, usize, ValId)> = Vec::new();
+    {
+        let g = &p.functions[gi];
+        let mut b = 0;
+        while b < g.blocks.len() {
+            let mut i = 0;
+            while i < g.blocks[b].instrs.len() {
+                if let SsaInstr::CallDirect { dsts, callee, .. } = &g.blocks[b].instrs[i] {
+                    if callee.0 as usize == fi
+                        && dsts.len() == 1
+                        && only_tuple_gets(g, dsts[0], arity)
+                    {
+                        sites.push((b, i, dsts[0]));
+                    }
+                }
+                i += 1;
+            }
+            b += 1;
+        }
+    }
+    let mut s = 0;
+    while s < sites.len() {
+        let (b, i, t) = sites[s];
+        let mut es: Vec<ValId> = Vec::with_capacity(arity as usize);
+        let mut q = 0;
+        while q < arity {
+            let fact = fx.rets[wid][q as usize];
+            es.push(rewrite::new_val(
+                &mut p.functions[gi],
+                fx,
+                gi,
+                ValType::Term,
+                fact,
+            ));
+            q += 1;
+        }
+        let g = &mut p.functions[gi];
+        if let SsaInstr::CallDirect { dsts, callee, .. } = &mut g.blocks[b].instrs[i] {
+            *dsts = es.clone();
+            *callee = FuncId(wid as u32);
+        }
+        // Forward every TupleGet on the old tuple to the matching element.
+        let mut subst = rewrite::identity_subst(g.val_types.len());
+        let mut bb = 0;
+        while bb < g.blocks.len() {
+            let old = core::mem::take(&mut g.blocks[bb].instrs);
+            let mut out = Vec::with_capacity(old.len());
+            let mut ii = 0;
+            while ii < old.len() {
+                let mut drop = false;
+                if let SsaInstr::TupleGet { dst, tuple, idx } = &old[ii] {
+                    if *tuple == t {
+                        subst[dst.0 as usize] = es[*idx as usize];
+                        drop = true;
+                    }
+                }
+                if !drop {
+                    out.push(old[ii].clone());
+                }
+                ii += 1;
+            }
+            g.blocks[bb].instrs = out;
+            bb += 1;
+        }
+        rewrite::apply_subst(g, &mut subst);
+        n += 1;
+        s += 1;
+    }
+    n
+}
+
+/// SROA of tuple-valued block parameters: a non-entry block parameter whose every
+/// incoming argument is a `MakeTuple` of the same arity `k` and which is only read by
+/// `TupleGet idx < k` is replaced by `k` parameters carrying the elements.
+pub fn sroa_phis(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
+    let mut n: u32 = 0;
+    let mut guard = 0;
+    let mut progress = true;
+    while progress && guard < 64 {
+        progress = false;
+        guard += 1;
+        let f = &p.functions[fi];
+        let defs = cfg::def_sites(f);
+        let edges = rewrite::in_edges(f);
+        let mut found: Option<(usize, usize, u32)> = None;
+        let mut b = 1;
+        while b < f.blocks.len() && found.is_none() {
+            let es = &edges[b];
+            let mut k = 0;
+            while k < f.blocks[b].params.len() && found.is_none() && !es.is_empty() {
+                let pv = f.blocks[b].params[k];
+                let mut arity: Option<usize> = None;
+                let mut ok = f.val_types[pv.0 as usize] == ValType::Term;
+                let mut e = 0;
+                while ok && e < es.len() {
+                    match rewrite::edge_arg(f, es[e].0, es[e].1, k) {
+                        Some(a) => match tuple_elems(f, &defs, a) {
+                            Some(el) => match arity {
+                                None => arity = Some(el.len()),
+                                Some(x) => {
+                                    if x != el.len() {
+                                        ok = false;
+                                    }
+                                }
+                            },
+                            None => ok = false,
+                        },
+                        None => ok = false,
+                    }
+                    e += 1;
+                }
+                if ok {
+                    if let Some(ar) = arity {
+                        if ar > 0 && only_tuple_gets(f, pv, ar as u32) {
+                            found = Some((b, k, ar as u32));
+                        }
+                    }
+                }
+                k += 1;
+            }
+            b += 1;
+        }
+        if let Some((b, k, ar)) = found {
+            let pv = p.functions[fi].blocks[b].params[k];
+            let mut np: Vec<ValId> = Vec::with_capacity(ar as usize);
+            let mut q = 0;
+            while q < ar {
+                np.push(rewrite::new_val(
+                    &mut p.functions[fi],
+                    fx,
+                    fi,
+                    ValType::Term,
+                    ValFact::Any,
+                ));
+                q += 1;
+            }
+            let f = &mut p.functions[fi];
+            let defs = cfg::def_sites(f);
+            // Splice params.
+            let old = f.blocks[b].params.clone();
+            let mut ps: Vec<ValId> = Vec::with_capacity(old.len() + ar as usize);
+            let mut x = 0;
+            while x < old.len() {
+                if x == k {
+                    let mut y = 0;
+                    while y < np.len() {
+                        ps.push(np[y]);
+                        y += 1;
+                    }
+                } else {
+                    ps.push(old[x]);
+                }
+                x += 1;
+            }
+            f.blocks[b].params = ps;
+            // Splice edge args.
+            let es = edges_into(f, b);
+            let mut e = 0;
+            while e < es.len() {
+                splice_edge(f, &defs, es[e].0 as usize, es[e].1, k);
+                e += 1;
+            }
+            // Forward reads.
+            let mut subst = rewrite::identity_subst(f.val_types.len());
+            let mut bb = 0;
+            while bb < f.blocks.len() {
+                let oldi = core::mem::take(&mut f.blocks[bb].instrs);
+                let mut out = Vec::with_capacity(oldi.len());
+                let mut i = 0;
+                while i < oldi.len() {
+                    let mut drop = false;
+                    if let SsaInstr::TupleGet { dst, tuple, idx } = &oldi[i] {
+                        if *tuple == pv {
+                            subst[dst.0 as usize] = np[*idx as usize];
+                            drop = true;
+                        }
+                    }
+                    if !drop {
+                        out.push(oldi[i].clone());
+                    }
+                    i += 1;
+                }
+                f.blocks[bb].instrs = out;
+                bb += 1;
+            }
+            rewrite::apply_subst(f, &mut subst);
+            n += 1;
+            progress = true;
+        }
+    }
+    n
+}
+
+fn edges_into(f: &SsaFunction, b: usize) -> Vec<(u32, u8)> {
+    let all = rewrite::in_edges(f);
+    all[b].clone()
+}
+
+fn splice(args: &[ValId], k: usize, el: &[ValId]) -> Vec<ValId> {
+    let mut out = Vec::with_capacity(args.len() + el.len());
+    let mut x = 0;
+    while x < args.len() {
+        if x == k {
+            let mut y = 0;
+            while y < el.len() {
+                out.push(el[y]);
+                y += 1;
+            }
+        } else {
+            out.push(args[x]);
+        }
+        x += 1;
+    }
+    out
+}
+
+fn splice_edge(f: &mut SsaFunction, defs: &[DefSite], pred: usize, arm: u8, k: usize) {
+    let t = f.blocks[pred].term.clone();
+    let nt = match t {
+        SsaTerm::Jump { target, args } => {
+            let el = match tuple_elems(f, defs, args[k]) {
+                Some(e) => e,
+                None => Vec::new(),
+            };
+            SsaTerm::Jump {
+                target,
+                args: splice(&args, k, &el),
+            }
+        }
+        SsaTerm::Branch {
+            cond,
+            then_bb,
+            then_args,
+            else_bb,
+            else_args,
+        } => {
+            if arm == 1 {
+                let el = match tuple_elems(f, defs, then_args[k]) {
+                    Some(e) => e,
+                    None => Vec::new(),
+                };
+                SsaTerm::Branch {
+                    cond,
+                    then_bb,
+                    then_args: splice(&then_args, k, &el),
+                    else_bb,
+                    else_args,
+                }
+            } else {
+                let el = match tuple_elems(f, defs, else_args[k]) {
+                    Some(e) => e,
+                    None => Vec::new(),
+                };
+                SsaTerm::Branch {
+                    cond,
+                    then_bb,
+                    then_args,
+                    else_bb,
+                    else_args: splice(&else_args, k, &el),
+                }
+            }
+        }
+        other => other,
+    };
+    f.blocks[pred].term = nt;
+}

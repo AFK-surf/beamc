@@ -1,0 +1,1128 @@
+//! Value-range / shape facts: lattice, transfer functions (shared with the untrusted
+//! oracle, which only *solves* for a fixpoint) and the O(N) inductive certificate checker.
+//!
+//! Soundness argument (to be mechanised in Phase 2): let `E_f` be the executable blocks
+//! of `f` computed from the claimed facts (side exits always feasible, `Branch` edges
+//! pruned only when the claimed facts decide them). If, for every function,
+//!  * exported functions claim `Any` for every parameter,
+//!  * every def in `E_f` claims a fact `⊒` the transfer of its operands' claimed facts,
+//!  * every edge out of `E_f` passes args whose (edge-refined) facts are `⊑` the target
+//!    parameter claims, every call/tail-call passes args `⊑` the callee's parameter
+//!    claims, and every return/tail-call result is `⊑` the claimed return facts,
+//!
+//! then by induction on the length of any execution every value computed at runtime
+//! satisfies its claimed fact and only blocks in `E_f` ever execute.
+
+use super::cfg::{self, DefSite};
+use super::ir;
+use super::util::{BitSet, Stack};
+use crate::abi::{ATOM_FALSE, ATOM_TRUE};
+use crate::ssa::{SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
+use crate::witness::{FuncFactsWitness, ValFact};
+use alloc::vec::Vec;
+
+pub const FIX_MIN: i64 = -(1i64 << 59);
+pub const FIX_MAX: i64 = (1i64 << 59) - 1;
+
+pub const FIX_RANGE: ValFact = ValFact::SmallInt {
+    lo: FIX_MIN,
+    hi: FIX_MAX,
+};
+
+pub fn well_formed(a: ValFact) -> bool {
+    match a {
+        ValFact::SmallInt { lo, hi } => lo <= hi && lo >= FIX_MIN && hi <= FIX_MAX,
+        _ => true,
+    }
+}
+
+fn is_bool_atom(id: u32) -> bool {
+    id == ATOM_TRUE || id == ATOM_FALSE
+}
+
+/// Partial order of the lattice (`Any` is top).
+pub fn leq(a: ValFact, b: ValFact) -> bool {
+    match (a, b) {
+        (_, ValFact::Any) => true,
+        (ValFact::SmallInt { lo: l1, hi: h1 }, ValFact::SmallInt { lo: l2, hi: h2 }) => {
+            l2 <= l1 && h1 <= h2
+        }
+        (ValFact::Atom { id: x }, ValFact::Atom { id: y }) => x == y,
+        (ValFact::Atom { id }, ValFact::Boolean) => is_bool_atom(id),
+        (ValFact::Boolean, ValFact::Boolean) => true,
+        (ValFact::Nil, ValFact::Nil) => true,
+        (ValFact::Float, ValFact::Float) => true,
+        (ValFact::Tuple { arity: x }, ValFact::Tuple { arity: y }) => x == y,
+        _ => false,
+    }
+}
+
+/// Least upper bound.
+pub fn join(a: ValFact, b: ValFact) -> ValFact {
+    if leq(a, b) {
+        b
+    } else if leq(b, a) {
+        a
+    } else {
+        match (a, b) {
+            (ValFact::SmallInt { lo: l1, hi: h1 }, ValFact::SmallInt { lo: l2, hi: h2 }) => {
+                ValFact::SmallInt {
+                    lo: if l1 < l2 { l1 } else { l2 },
+                    hi: if h1 > h2 { h1 } else { h2 },
+                }
+            }
+            (ValFact::Atom { id: x }, ValFact::Atom { id: y }) => {
+                if is_bool_atom(x) && is_bool_atom(y) {
+                    ValFact::Boolean
+                } else {
+                    ValFact::Any
+                }
+            }
+            _ => ValFact::Any,
+        }
+    }
+}
+
+/// Widening used by the oracle on loop-carried values: unstable interval bounds jump to
+/// the next threshold (sorted ascending, should contain `FIX_MIN`/`FIX_MAX`).
+pub fn widen(old: ValFact, new: ValFact, thresholds: &[i64]) -> ValFact {
+    let j = join(old, new);
+    match (old, j) {
+        (ValFact::SmallInt { lo: ol, hi: oh }, ValFact::SmallInt { lo: nl, hi: nh }) => {
+            let lo = if nl < ol {
+                threshold_below(nl, thresholds)
+            } else {
+                nl
+            };
+            let hi = if nh > oh {
+                threshold_above(nh, thresholds)
+            } else {
+                nh
+            };
+            ValFact::SmallInt { lo, hi }
+        }
+        _ => j,
+    }
+}
+
+fn threshold_below(x: i64, t: &[i64]) -> i64 {
+    let mut best = FIX_MIN;
+    let mut k = 0;
+    while k < t.len() {
+        if t[k] <= x && t[k] > best {
+            best = t[k];
+        }
+        k += 1;
+    }
+    best
+}
+
+fn threshold_above(x: i64, t: &[i64]) -> i64 {
+    let mut best = FIX_MAX;
+    let mut k = 0;
+    while k < t.len() {
+        if t[k] >= x && t[k] < best {
+            best = t[k];
+        }
+        k += 1;
+    }
+    best
+}
+
+pub fn int_range(a: ValFact) -> Option<(i64, i64)> {
+    match a {
+        ValFact::SmallInt { lo, hi } => Some((lo, hi)),
+        _ => None,
+    }
+}
+
+pub fn singleton_int(a: ValFact) -> Option<i64> {
+    match a {
+        ValFact::SmallInt { lo, hi } => {
+            if lo == hi {
+                Some(lo)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `[lo, hi]` if it fits the fixnum range.
+fn small(lo: i64, hi: i64) -> Option<ValFact> {
+    if lo >= FIX_MIN && hi <= FIX_MAX && lo <= hi {
+        Some(ValFact::SmallInt { lo, hi })
+    } else {
+        None
+    }
+}
+
+/// Exact interval of `op` over two integer intervals (`None` on i64 overflow).
+/// `op`: 0 = add, 1 = sub, 2 = mul.
+pub fn arith_interval(op: u8, a: (i64, i64), b: (i64, i64)) -> Option<(i64, i64)> {
+    if op == 0 {
+        match (a.0.checked_add(b.0), a.1.checked_add(b.1)) {
+            (Some(lo), Some(hi)) => Some((lo, hi)),
+            _ => None,
+        }
+    } else if op == 1 {
+        match (a.0.checked_sub(b.1), a.1.checked_sub(b.0)) {
+            (Some(lo), Some(hi)) => Some((lo, hi)),
+            _ => None,
+        }
+    } else {
+        match (
+            a.0.checked_mul(b.0),
+            a.0.checked_mul(b.1),
+            a.1.checked_mul(b.0),
+            a.1.checked_mul(b.1),
+        ) {
+            (Some(p0), Some(p1), Some(p2), Some(p3)) => {
+                let mut lo = p0;
+                let mut hi = p0;
+                let ps = [p1, p2, p3];
+                let mut k = 0;
+                while k < 3 {
+                    if ps[k] < lo {
+                        lo = ps[k];
+                    }
+                    if ps[k] > hi {
+                        hi = ps[k];
+                    }
+                    k += 1;
+                }
+                Some((lo, hi))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Does the arithmetic instruction provably stay inside the fixnum range (so that its
+/// overflow side exit is dead and a `Term` op never needs the generic slow path)?
+pub fn arith_proven_small(op: u8, l: ValFact, r: ValFact) -> Option<ValFact> {
+    match (int_range(l), int_range(r)) {
+        (Some(a), Some(b)) => match arith_interval(op, a, b) {
+            Some((lo, hi)) => small(lo, hi),
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+fn arith_fact(op: u8, l: ValFact, r: ValFact, checked_term: bool) -> ValFact {
+    match arith_proven_small(op, l, r) {
+        Some(f) => f,
+        None => {
+            if checked_term {
+                // Fall-through of a checked `Term` op implies a fixnum result.
+                match (int_range(l), int_range(r)) {
+                    (Some(a), Some(b)) => match arith_interval(op, a, b) {
+                        Some((lo, hi)) => {
+                            let clo = if lo < FIX_MIN { FIX_MIN } else { lo };
+                            let chi = if hi > FIX_MAX { FIX_MAX } else { hi };
+                            match small(clo, chi) {
+                                Some(f) => f,
+                                None => FIX_RANGE,
+                            }
+                        }
+                        None => FIX_RANGE,
+                    },
+                    _ => FIX_RANGE,
+                }
+            } else {
+                ValFact::Any
+            }
+        }
+    }
+}
+
+fn div_fact(l: ValFact, r: ValFact) -> ValFact {
+    match (int_range(l), int_range(r)) {
+        (Some((a, b)), Some((c, d))) => {
+            if a >= 0 && c >= 1 {
+                match small(a / d, b / c) {
+                    Some(f) => f,
+                    None => ValFact::Any,
+                }
+            } else {
+                let ma = if a < 0 { a.unsigned_abs() } else { a as u64 };
+                let mb = if b < 0 { b.unsigned_abs() } else { b as u64 };
+                let m = if ma > mb { ma } else { mb };
+                if m <= FIX_MAX as u64 {
+                    ValFact::SmallInt {
+                        lo: -(m as i64),
+                        hi: m as i64,
+                    }
+                } else {
+                    ValFact::Any
+                }
+            }
+        }
+        _ => ValFact::Any,
+    }
+}
+
+fn rem_fact(l: ValFact, r: ValFact) -> ValFact {
+    match (int_range(l), int_range(r)) {
+        (Some((a, b)), Some((c, d))) => {
+            if c >= 1 {
+                let lo = if a >= 0 {
+                    0
+                } else if a > 1 - d {
+                    a
+                } else {
+                    1 - d
+                };
+                let hi = if b <= 0 {
+                    0
+                } else if b < d - 1 {
+                    b
+                } else {
+                    d - 1
+                };
+                match small(lo, hi) {
+                    Some(f) => f,
+                    None => ValFact::Any,
+                }
+            } else {
+                ValFact::Any
+            }
+        }
+        _ => ValFact::Any,
+    }
+}
+
+fn bool_fact(v: u8) -> ValFact {
+    if v == 1 {
+        ValFact::Atom { id: ATOM_TRUE }
+    } else if v == 0 {
+        ValFact::Atom { id: ATOM_FALSE }
+    } else {
+        ValFact::Boolean
+    }
+}
+
+/// 1 = always true, 0 = always false, 2 = unknown.
+pub fn decide_lt(l: ValFact, r: ValFact) -> u8 {
+    match (int_range(l), int_range(r)) {
+        (Some((a, b)), Some((c, d))) => {
+            if b < c {
+                1
+            } else if a >= d {
+                0
+            } else {
+                2
+            }
+        }
+        _ => 2,
+    }
+}
+
+pub fn decide_eq(l: ValFact, r: ValFact) -> u8 {
+    match (l, r) {
+        (ValFact::SmallInt { lo: a, hi: b }, ValFact::SmallInt { lo: c, hi: d }) => {
+            if a == b && c == d && a == c {
+                1
+            } else if b < c || d < a {
+                0
+            } else {
+                2
+            }
+        }
+        (ValFact::Atom { id: x }, ValFact::Atom { id: y }) => {
+            if x == y {
+                1
+            } else {
+                0
+            }
+        }
+        (ValFact::Nil, ValFact::Nil) => 1,
+        (ValFact::SmallInt { .. }, ValFact::Atom { .. })
+        | (ValFact::SmallInt { .. }, ValFact::Boolean)
+        | (ValFact::SmallInt { .. }, ValFact::Nil)
+        | (ValFact::SmallInt { .. }, ValFact::Tuple { .. })
+        | (ValFact::Atom { .. }, ValFact::SmallInt { .. })
+        | (ValFact::Boolean, ValFact::SmallInt { .. })
+        | (ValFact::Nil, ValFact::SmallInt { .. })
+        | (ValFact::Tuple { .. }, ValFact::SmallInt { .. })
+        | (ValFact::Atom { .. }, ValFact::Nil)
+        | (ValFact::Nil, ValFact::Atom { .. })
+        | (ValFact::Tuple { .. }, ValFact::Atom { .. })
+        | (ValFact::Atom { .. }, ValFact::Tuple { .. })
+        | (ValFact::Tuple { .. }, ValFact::Nil)
+        | (ValFact::Nil, ValFact::Tuple { .. }) => 0,
+        (ValFact::Tuple { arity: x }, ValFact::Tuple { arity: y }) => {
+            if x != y {
+                0
+            } else {
+                2
+            }
+        }
+        _ => 2,
+    }
+}
+
+/// Only a `Term` checked op guarantees a fixnum result on fall-through (an `I64` checked
+/// op may only guard 64-bit overflow).
+fn is_term(f: &SsaFunction, v: ValId) -> bool {
+    let i = v.0 as usize;
+    i < f.val_types.len() && f.val_types[i] == ValType::Term
+}
+
+fn get(vals: &[ValFact], v: ValId) -> ValFact {
+    let i = v.0 as usize;
+    if i < vals.len() {
+        vals[i]
+    } else {
+        ValFact::Any
+    }
+}
+
+/// Facts of the defs of `i` (same order as `ir::instr_defs`) on the fall-through path.
+/// `rets[g]` are the (claimed) return facts of function `g`.
+pub fn transfer(
+    f: &SsaFunction,
+    i: &SsaInstr,
+    vals: &[ValFact],
+    rets: &[Vec<ValFact>],
+    out: &mut Vec<ValFact>,
+) {
+    match i {
+        SsaInstr::ConstSmall { val, .. } => out.push(ValFact::SmallInt { lo: *val, hi: *val }),
+        SsaInstr::ConstAtom { atom_id, .. } => out.push(ValFact::Atom { id: *atom_id }),
+        SsaInstr::ConstNil { .. } => out.push(ValFact::Nil),
+        SsaInstr::ConstFloatBits { .. } => out.push(ValFact::Float),
+        SsaInstr::BoxI64 { src, .. } => {
+            let s = get(vals, *src);
+            out.push(if int_range(s).is_some() {
+                s
+            } else {
+                ValFact::Any
+            });
+        }
+        SsaInstr::UnboxI64 { src, .. } => {
+            let s = get(vals, *src);
+            out.push(if int_range(s).is_some() { s } else { FIX_RANGE });
+        }
+        SsaInstr::Add {
+            dst,
+            lhs,
+            rhs,
+            overflow,
+        } => out.push(arith_fact(
+            0,
+            get(vals, *lhs),
+            get(vals, *rhs),
+            overflow.is_some() && is_term(f, *dst),
+        )),
+        SsaInstr::Sub {
+            dst,
+            lhs,
+            rhs,
+            overflow,
+        } => out.push(arith_fact(
+            1,
+            get(vals, *lhs),
+            get(vals, *rhs),
+            overflow.is_some() && is_term(f, *dst),
+        )),
+        SsaInstr::Mul {
+            dst,
+            lhs,
+            rhs,
+            overflow,
+        } => out.push(arith_fact(
+            2,
+            get(vals, *lhs),
+            get(vals, *rhs),
+            overflow.is_some() && is_term(f, *dst),
+        )),
+        SsaInstr::IntDiv { lhs, rhs, .. } => out.push(div_fact(get(vals, *lhs), get(vals, *rhs))),
+        SsaInstr::IntRem { lhs, rhs, .. } => out.push(rem_fact(get(vals, *lhs), get(vals, *rhs))),
+        SsaInstr::CmpEq { lhs, rhs, .. } => {
+            out.push(bool_fact(decide_eq(get(vals, *lhs), get(vals, *rhs))))
+        }
+        SsaInstr::CmpLt { lhs, rhs, .. } => {
+            out.push(bool_fact(decide_lt(get(vals, *lhs), get(vals, *rhs))))
+        }
+        SsaInstr::MakeTuple { elems, .. } => out.push(ValFact::Tuple {
+            arity: elems.len() as u32,
+        }),
+        SsaInstr::CallDirect { dsts, callee, .. } => {
+            let c = callee.0 as usize;
+            let mut k = 0;
+            while k < dsts.len() {
+                if c < rets.len() && k < rets[c].len() {
+                    out.push(rets[c][k]);
+                } else {
+                    out.push(ValFact::Any);
+                }
+                k += 1;
+            }
+        }
+        SsaInstr::RecvPeek { .. } => {
+            out.push(ValFact::Any);
+            out.push(ValFact::Any);
+        }
+        SsaInstr::TupleGet { .. }
+        | SsaInstr::MakeCons { .. }
+        | SsaInstr::ConsHead { .. }
+        | SsaInstr::ConsTail { .. }
+        | SsaInstr::CallBif { .. }
+        | SsaInstr::CallApply { .. }
+        | SsaInstr::Send { .. } => out.push(ValFact::Any),
+        SsaInstr::RecvWait { .. }
+        | SsaInstr::RecvRemove
+        | SsaInstr::RedsCheck { .. }
+        | SsaInstr::HeapCheck { .. }
+        | SsaInstr::Line { .. } => {}
+    }
+}
+
+/// Result of refining a `Branch` edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EdgeRefine {
+    pub feasible: bool,
+    /// Refined facts for the compared operands (`lhs`, `rhs`) when `cmp` is known.
+    pub lhs: ValId,
+    pub rhs: ValId,
+    pub lhs_fact: ValFact,
+    pub rhs_fact: ValFact,
+    pub has_cmp: bool,
+    pub cond: ValId,
+    pub cond_fact: ValFact,
+}
+
+/// Refine facts along the `then` (`on_then == true`) or `else` edge of a branch on `cond`.
+pub fn refine_edge(
+    f: &SsaFunction,
+    defs: &[DefSite],
+    vals: &[ValFact],
+    cond: ValId,
+    on_then: bool,
+) -> EdgeRefine {
+    let cf = get(vals, cond);
+    let mut r = EdgeRefine {
+        feasible: true,
+        lhs: cond,
+        rhs: cond,
+        lhs_fact: ValFact::Any,
+        rhs_fact: ValFact::Any,
+        has_cmp: false,
+        cond,
+        cond_fact: cf,
+    };
+    // Decided condition.
+    if on_then {
+        match cf {
+            ValFact::Atom { id } => {
+                if id != ATOM_TRUE {
+                    r.feasible = false;
+                }
+            }
+            ValFact::SmallInt { .. } | ValFact::Nil | ValFact::Tuple { .. } | ValFact::Float => {
+                r.feasible = false
+            }
+            _ => r.cond_fact = ValFact::Atom { id: ATOM_TRUE },
+        }
+    } else {
+        match cf {
+            ValFact::Atom { id } => {
+                if id == ATOM_TRUE {
+                    r.feasible = false;
+                }
+            }
+            ValFact::Boolean => r.cond_fact = ValFact::Atom { id: ATOM_FALSE },
+            _ => {}
+        }
+    }
+    let ci = cond.0 as usize;
+    if r.feasible && ci < defs.len() {
+        if let DefSite::Instr { block, idx } = defs[ci] {
+            match &f.blocks[block as usize].instrs[idx as usize] {
+                SsaInstr::CmpLt { lhs, rhs, .. } => {
+                    if let (Some((a, b)), Some((c, d))) =
+                        (int_range(get(vals, *lhs)), int_range(get(vals, *rhs)))
+                    {
+                        r.has_cmp = true;
+                        r.lhs = *lhs;
+                        r.rhs = *rhs;
+                        let (nl, nh, ml, mh) = if on_then {
+                            // lhs < rhs
+                            let nh = if b < d - 1 { b } else { d - 1 };
+                            let ml = if c > a + 1 { c } else { a + 1 };
+                            (a, nh, ml, d)
+                        } else {
+                            // lhs >= rhs
+                            let nl = if a > c { a } else { c };
+                            let mh = if d < b { d } else { b };
+                            (nl, b, c, mh)
+                        };
+                        if nl > nh || ml > mh || *lhs == *rhs && on_then {
+                            r.feasible = false;
+                        } else {
+                            r.lhs_fact = ValFact::SmallInt { lo: nl, hi: nh };
+                            r.rhs_fact = ValFact::SmallInt { lo: ml, hi: mh };
+                        }
+                    }
+                }
+                SsaInstr::CmpEq { lhs, rhs, .. } => {
+                    if on_then {
+                        if let (Some((a, b)), Some((c, d))) =
+                            (int_range(get(vals, *lhs)), int_range(get(vals, *rhs)))
+                        {
+                            r.has_cmp = true;
+                            r.lhs = *lhs;
+                            r.rhs = *rhs;
+                            let lo = if a > c { a } else { c };
+                            let hi = if b < d { b } else { d };
+                            if lo > hi {
+                                r.feasible = false;
+                            } else {
+                                r.lhs_fact = ValFact::SmallInt { lo, hi };
+                                r.rhs_fact = ValFact::SmallInt { lo, hi };
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    r
+}
+
+/// Fact of block argument `arg` along a refined edge.
+pub fn edge_arg_fact(r: &EdgeRefine, vals: &[ValFact], arg: ValId) -> ValFact {
+    if r.has_cmp && arg == r.lhs {
+        r.lhs_fact
+    } else if r.has_cmp && arg == r.rhs {
+        r.rhs_fact
+    } else if arg == r.cond {
+        r.cond_fact
+    } else {
+        get(vals, arg)
+    }
+}
+
+/// Verified facts for the whole program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Facts {
+    pub vals: Vec<Vec<ValFact>>,
+    pub rets: Vec<Vec<ValFact>>,
+    /// Executable blocks per function (`None` bit = proven dead).
+    pub exec: Vec<BitSet>,
+    /// Functions whose certificate was accepted (not downgraded to all-`Any`).
+    pub accepted: BitSet,
+}
+
+impl Facts {
+    pub fn all_any(p: &SsaProgram) -> Facts {
+        let mut vals = Vec::with_capacity(p.functions.len());
+        let mut rets = Vec::with_capacity(p.functions.len());
+        let mut exec = Vec::with_capacity(p.functions.len());
+        let mut i = 0;
+        while i < p.functions.len() {
+            let f = &p.functions[i];
+            let mut v = Vec::new();
+            v.resize(f.val_types.len(), ValFact::Any);
+            vals.push(v);
+            let mut r = Vec::new();
+            r.resize(f.ret_types.len(), ValFact::Any);
+            rets.push(r);
+            let mut e = BitSet::new(f.blocks.len());
+            let mut b = 0;
+            while b < f.blocks.len() {
+                e.insert(b);
+                b += 1;
+            }
+            exec.push(e);
+            i += 1;
+        }
+        Facts {
+            vals,
+            rets,
+            exec,
+            accepted: BitSet::new(p.functions.len()),
+        }
+    }
+
+    pub fn val(&self, f: usize, v: ValId) -> ValFact {
+        get(&self.vals[f], v)
+    }
+
+    /// Append a fresh value fact for function `f` (keeps `vals[f]` dense).
+    pub fn push_val(&mut self, f: usize, fact: ValFact) {
+        self.vals[f].push(fact);
+    }
+
+    /// After structural passes block numbering changes: treat every block as executable.
+    pub fn reset_exec(&mut self, p: &SsaProgram) {
+        let mut i = 0;
+        while i < p.functions.len() {
+            self.reset_exec_one(p, i);
+            i += 1;
+        }
+    }
+
+    pub fn reset_exec_one(&mut self, p: &SsaProgram, i: usize) {
+        let f = &p.functions[i];
+        let mut e = BitSet::new(f.blocks.len());
+        let mut b = 0;
+        while b < f.blocks.len() {
+            e.insert(b);
+            b += 1;
+        }
+        while self.exec.len() <= i {
+            self.exec.push(BitSet::new(0));
+        }
+        self.exec[i] = e;
+    }
+
+    pub fn downgrade(&mut self, p: &SsaProgram, f: usize) {
+        let fun = &p.functions[f];
+        let mut v = 0;
+        while v < self.vals[f].len() {
+            self.vals[f][v] = ValFact::Any;
+            v += 1;
+        }
+        let mut r = 0;
+        while r < self.rets[f].len() {
+            self.rets[f][r] = ValFact::Any;
+            r += 1;
+        }
+        let mut e = BitSet::new(fun.blocks.len());
+        let mut b = 0;
+        while b < fun.blocks.len() {
+            e.insert(b);
+            b += 1;
+        }
+        self.exec[f] = e;
+        self.accepted.clear_bit(f);
+    }
+}
+
+fn is_exported(p: &SsaProgram, f: usize) -> bool {
+    super::callgraph::address_taken(p).contains(f)
+}
+
+/// Install the untrusted certificate and re-check it until it is inductive, downgrading
+/// (to all-`Any`) every function whose claims are violated. Never fails: the worst case
+/// is "no facts". Cost: O(N) per round, at most `#functions + 1` rounds.
+pub fn check(p: &SsaProgram, w: &[FuncFactsWitness]) -> Facts {
+    let nf = p.functions.len();
+    let mut facts = Facts::all_any(p);
+    let mut seen = BitSet::new(nf);
+    let mut dup = BitSet::new(nf);
+    let mut k = 0;
+    while k < w.len() {
+        let fi = w[k].func.0 as usize;
+        if fi < nf {
+            if !seen.insert(fi) {
+                dup.insert(fi);
+            } else {
+                let fun = &p.functions[fi];
+                let mut ok = w[k].vals.len() == fun.val_types.len()
+                    && w[k].rets.len() == fun.ret_types.len();
+                let mut v = 0;
+                while ok && v < w[k].vals.len() {
+                    if !well_formed(w[k].vals[v]) {
+                        ok = false;
+                    }
+                    v += 1;
+                }
+                let mut r = 0;
+                while ok && r < w[k].rets.len() {
+                    if !well_formed(w[k].rets[r]) {
+                        ok = false;
+                    }
+                    r += 1;
+                }
+                if ok && is_exported(p, fi) && !fun.blocks.is_empty() {
+                    let ps = &fun.blocks[0].params;
+                    let mut q = 0;
+                    while q < ps.len() {
+                        if get(&w[k].vals, ps[q]) != ValFact::Any {
+                            ok = false;
+                        }
+                        q += 1;
+                    }
+                }
+                if ok {
+                    facts.vals[fi] = w[k].vals.clone();
+                    facts.rets[fi] = w[k].rets.clone();
+                    facts.accepted.insert(fi);
+                }
+            }
+        }
+        k += 1;
+    }
+    let mut d = 0;
+    while d < nf {
+        if dup.contains(d) {
+            facts.downgrade(p, d);
+        }
+        d += 1;
+    }
+    let mut defs_all: Vec<Vec<DefSite>> = Vec::with_capacity(nf);
+    let mut i = 0;
+    while i < nf {
+        defs_all.push(cfg::def_sites(&p.functions[i]));
+        i += 1;
+    }
+    let mut round = 0;
+    let mut stable = false;
+    while !stable && round <= nf + 1 {
+        let mut bad = BitSet::new(nf);
+        let mut any_bad = false;
+        i = 0;
+        while i < nf {
+            if facts.accepted.contains(i) {
+                facts.exec[i] = executable(p, i, &defs_all[i], &facts);
+            }
+            i += 1;
+        }
+        let live = live_functions(p, &facts);
+        i = 0;
+        while i < nf {
+            if live.contains(i) && check_function(p, i, &defs_all[i], &facts, &mut bad) {
+                any_bad = true;
+            }
+            i += 1;
+        }
+        if any_bad {
+            i = 0;
+            while i < nf {
+                if bad.contains(i) {
+                    facts.downgrade(p, i);
+                }
+                i += 1;
+            }
+        } else {
+            stable = true;
+        }
+        round += 1;
+    }
+    if !stable {
+        facts = Facts::all_any(p);
+    }
+    // Values of non-executable blocks carry no verified meaning: reset them to `Any`.
+    i = 0;
+    while i < nf {
+        clear_dead_vals(p, i, &defs_all[i], &mut facts);
+        i += 1;
+    }
+    facts
+}
+
+/// Functions that can run at all: address-taken roots plus direct callees from
+/// executable blocks of live functions (closed world). Dead functions never execute, so
+/// their bodies impose no constraints (their own facts are vacuous).
+pub fn live_functions(p: &SsaProgram, facts: &Facts) -> BitSet {
+    let nf = p.functions.len();
+    let mut live = super::callgraph::address_taken(p);
+    let mut st: Stack<u32> = Stack::new();
+    let mut i = 0;
+    while i < nf {
+        if live.contains(i) {
+            st.push(i as u32);
+        }
+        i += 1;
+    }
+    while !st.is_empty() {
+        let fi = st.take() as usize;
+        let f = &p.functions[fi];
+        let mut b = 0;
+        while b < f.blocks.len() {
+            if facts.exec[fi].contains(b) {
+                let blk = &f.blocks[b];
+                let mut k = 0;
+                while k < blk.instrs.len() {
+                    if let SsaInstr::CallDirect { callee, .. } = &blk.instrs[k] {
+                        let c = callee.0 as usize;
+                        if c < nf && live.insert(c) {
+                            st.push(c as u32);
+                        }
+                    }
+                    k += 1;
+                }
+                if let SsaTerm::TailCallDirect { callee, .. } = &blk.term {
+                    let c = callee.0 as usize;
+                    if c < nf && live.insert(c) {
+                        st.push(c as u32);
+                    }
+                }
+            }
+            b += 1;
+        }
+    }
+    live
+}
+
+fn clear_dead_vals(p: &SsaProgram, fi: usize, defs: &[DefSite], facts: &mut Facts) {
+    let mut v = 0;
+    while v < defs.len() && v < facts.vals[fi].len() {
+        let blk = match defs[v] {
+            DefSite::Param { block, .. } => block as usize,
+            DefSite::Instr { block, .. } => block as usize,
+            _ => usize::MAX,
+        };
+        if blk == usize::MAX || !facts.exec[fi].contains(blk) {
+            facts.vals[fi][v] = ValFact::Any;
+        }
+        v += 1;
+    }
+    let _ = p;
+}
+
+/// Executable blocks of function `fi` under the claimed facts.
+pub fn executable(p: &SsaProgram, fi: usize, defs: &[DefSite], facts: &Facts) -> BitSet {
+    let f = &p.functions[fi];
+    let n = f.blocks.len();
+    let mut ex = BitSet::new(n);
+    if n == 0 {
+        return ex;
+    }
+    let vals = &facts.vals[fi];
+    let mut st: Stack<u32> = Stack::new();
+    ex.insert(0);
+    st.push(0);
+    while !st.is_empty() {
+        let b = st.take() as usize;
+        let blk = &f.blocks[b];
+        let mut i = 0;
+        while i < blk.instrs.len() {
+            if let Some(t) = ir::instr_side_exit(&blk.instrs[i]) {
+                if (t.0 as usize) < n && ex.insert(t.0 as usize) {
+                    st.push(t.0);
+                }
+            }
+            i += 1;
+        }
+        match &blk.term {
+            SsaTerm::Jump { target, .. } => {
+                if (target.0 as usize) < n && ex.insert(target.0 as usize) {
+                    st.push(target.0);
+                }
+            }
+            SsaTerm::Branch {
+                cond,
+                then_bb,
+                else_bb,
+                ..
+            } => {
+                let rt = refine_edge(f, defs, vals, *cond, true);
+                if rt.feasible && (then_bb.0 as usize) < n && ex.insert(then_bb.0 as usize) {
+                    st.push(then_bb.0);
+                }
+                let re = refine_edge(f, defs, vals, *cond, false);
+                if re.feasible && (else_bb.0 as usize) < n && ex.insert(else_bb.0 as usize) {
+                    st.push(else_bb.0);
+                }
+            }
+            _ => {}
+        }
+    }
+    ex
+}
+
+fn params_ok(
+    p: &SsaProgram,
+    callee: usize,
+    args: &[ValId],
+    vals: &[ValFact],
+    facts: &Facts,
+) -> bool {
+    let g = &p.functions[callee];
+    if g.blocks.is_empty() {
+        return false;
+    }
+    let ps = &g.blocks[0].params;
+    let mut ok = ps.len() == args.len();
+    let mut k = 0;
+    while ok && k < args.len() {
+        if !leq(get(vals, args[k]), facts.val(callee, ps[k])) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+fn edge_ok(
+    f: &SsaFunction,
+    target: usize,
+    args: &[ValId],
+    r: Option<&EdgeRefine>,
+    vals: &[ValFact],
+) -> bool {
+    if target >= f.blocks.len() {
+        return false;
+    }
+    let ps = &f.blocks[target].params;
+    let mut ok = ps.len() == args.len();
+    let mut k = 0;
+    while ok && k < args.len() {
+        let af = match r {
+            Some(rr) => edge_arg_fact(rr, vals, args[k]),
+            None => get(vals, args[k]),
+        };
+        if !leq(af, get(vals, ps[k])) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// Check one function against the claims; marks violated functions in `bad`.
+/// Returns `true` when anything was marked.
+fn check_function(
+    p: &SsaProgram,
+    fi: usize,
+    defs: &[DefSite],
+    facts: &Facts,
+    bad: &mut BitSet,
+) -> bool {
+    if !facts.accepted.contains(fi) && !any_accepted_callee(p, fi, facts) {
+        return false;
+    }
+    let f = &p.functions[fi];
+    let vals = &facts.vals[fi];
+    let mut marked = false;
+    let mut out: Vec<ValFact> = Vec::new();
+    let mut ds: Vec<ValId> = Vec::new();
+    let mut b = 0;
+    while b < f.blocks.len() {
+        if facts.exec[fi].contains(b) {
+            let blk = &f.blocks[b];
+            let mut i = 0;
+            while i < blk.instrs.len() {
+                let ins = &blk.instrs[i];
+                out.clear();
+                ds.clear();
+                transfer(f, ins, vals, &facts.rets, &mut out);
+                ir::instr_defs(ins, &mut ds);
+                let mut k = 0;
+                while k < ds.len() {
+                    let have = if k < out.len() { out[k] } else { ValFact::Any };
+                    if !leq(have, get(vals, ds[k])) && facts.accepted.contains(fi) {
+                        bad.insert(fi);
+                        marked = true;
+                    }
+                    k += 1;
+                }
+                if let SsaInstr::CallDirect { callee, args, .. } = ins {
+                    let c = callee.0 as usize;
+                    if c < p.functions.len()
+                        && facts.accepted.contains(c)
+                        && !params_ok(p, c, args, vals, facts)
+                    {
+                        bad.insert(c);
+                        marked = true;
+                    }
+                }
+                i += 1;
+            }
+            match &blk.term {
+                SsaTerm::Return(vs) => {
+                    let mut k = 0;
+                    while k < vs.len() {
+                        if k < facts.rets[fi].len() && !leq(get(vals, vs[k]), facts.rets[fi][k]) {
+                            bad.insert(fi);
+                            marked = true;
+                        }
+                        k += 1;
+                    }
+                }
+                SsaTerm::Jump { target, args } => {
+                    if facts.accepted.contains(fi)
+                        && !edge_ok(f, target.0 as usize, args, None, vals)
+                    {
+                        bad.insert(fi);
+                        marked = true;
+                    }
+                }
+                SsaTerm::Branch {
+                    cond,
+                    then_bb,
+                    then_args,
+                    else_bb,
+                    else_args,
+                } => {
+                    if facts.accepted.contains(fi) {
+                        let rt = refine_edge(f, defs, vals, *cond, true);
+                        if rt.feasible
+                            && !edge_ok(f, then_bb.0 as usize, then_args, Some(&rt), vals)
+                        {
+                            bad.insert(fi);
+                            marked = true;
+                        }
+                        let re = refine_edge(f, defs, vals, *cond, false);
+                        if re.feasible
+                            && !edge_ok(f, else_bb.0 as usize, else_args, Some(&re), vals)
+                        {
+                            bad.insert(fi);
+                            marked = true;
+                        }
+                    }
+                }
+                SsaTerm::TailCallDirect { callee, args } => {
+                    let c = callee.0 as usize;
+                    if c < p.functions.len() {
+                        if facts.accepted.contains(c) && !params_ok(p, c, args, vals, facts) {
+                            bad.insert(c);
+                            marked = true;
+                        }
+                        let mut k = 0;
+                        while k < facts.rets[fi].len() {
+                            let have = if k < facts.rets[c].len() {
+                                facts.rets[c][k]
+                            } else {
+                                ValFact::Any
+                            };
+                            if !leq(have, facts.rets[fi][k]) {
+                                bad.insert(fi);
+                                marked = true;
+                            }
+                            k += 1;
+                        }
+                    }
+                }
+                SsaTerm::Raise { .. } | SsaTerm::Unreachable => {}
+            }
+        }
+        b += 1;
+    }
+    marked
+}
+
+fn any_accepted_callee(p: &SsaProgram, fi: usize, facts: &Facts) -> bool {
+    let f = &p.functions[fi];
+    let mut found = false;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut i = 0;
+        while i < blk.instrs.len() {
+            if let SsaInstr::CallDirect { callee, .. } = &blk.instrs[i] {
+                if (callee.0 as usize) < p.functions.len()
+                    && facts.accepted.contains(callee.0 as usize)
+                {
+                    found = true;
+                }
+            }
+            i += 1;
+        }
+        if let SsaTerm::TailCallDirect { callee, .. } = &blk.term {
+            if (callee.0 as usize) < p.functions.len() && facts.accepted.contains(callee.0 as usize)
+            {
+                found = true;
+            }
+        }
+        b += 1;
+    }
+    found
+}

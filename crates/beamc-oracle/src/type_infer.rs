@@ -1,0 +1,419 @@
+//! Whole-program interprocedural range / shape inference (conditional constant
+//! propagation over the closed-world call graph). Uses the *same* transfer functions as
+//! the `beamc-core` checker, so a converged fixpoint is accepted by `facts::check`;
+//! widening jumps to thresholds collected from compare constants and `Type` chunk bounds.
+
+use std::collections::{BTreeSet, VecDeque};
+
+use beamc_core::opt::cfg::{self, DefSite};
+use beamc_core::opt::{callgraph, facts, ir};
+use beamc_core::ssa::{SsaInstr, SsaProgram, SsaTerm, ValId};
+use beamc_core::witness::{FuncFactsWitness, ValFact};
+
+/// Number of plain joins on a value before widening kicks in.
+const WIDEN_AFTER: u32 = 2;
+
+pub struct Inference {
+    pub vals: Vec<Vec<ValFact>>,
+    pub known: Vec<Vec<bool>>,
+    pub rets: Vec<Vec<ValFact>>,
+    pub rets_known: Vec<Vec<bool>>,
+    pub exec: Vec<Vec<bool>>,
+    pub live: Vec<bool>,
+}
+
+impl Inference {
+    pub fn witnesses(&self, p: &SsaProgram) -> Vec<FuncFactsWitness> {
+        let mut out = Vec::new();
+        for (fi, f) in p.functions.iter().enumerate() {
+            let mut vals = self.vals[fi].clone();
+            for (v, k) in self.known[fi].iter().enumerate() {
+                if !*k {
+                    vals[v] = ValFact::Any;
+                }
+            }
+            let mut rets = self.rets[fi].clone();
+            for (r, k) in self.rets_known[fi].iter().enumerate() {
+                if !*k {
+                    rets[r] = ValFact::Any;
+                }
+            }
+            // Exported / address-taken params must be `Any`.
+            debug_assert_eq!(vals.len(), f.val_types.len());
+            out.push(FuncFactsWitness { func: f.id, vals, rets });
+        }
+        out
+    }
+
+    pub fn fact(&self, fi: usize, v: ValId) -> ValFact {
+        if self.known[fi][v.0 as usize] {
+            self.vals[fi][v.0 as usize]
+        } else {
+            ValFact::Any
+        }
+    }
+}
+
+/// Widening thresholds: fixnum bounds, 0/±1, every compared constant and its ±1, plus
+/// untrusted seeds (e.g. `Type` chunk integer bounds).
+pub fn thresholds(p: &SsaProgram, seeds: &[i64]) -> Vec<i64> {
+    let mut s: BTreeSet<i64> = [facts::FIX_MIN, -1, 0, 1, facts::FIX_MAX].into_iter().collect();
+    for f in &p.functions {
+        for b in &f.blocks {
+            for i in &b.instrs {
+                if let SsaInstr::ConstSmall { val, .. } = i {
+                    for d in [-1i64, 0, 1] {
+                        if let Some(x) = val.checked_add(d) {
+                            if (facts::FIX_MIN..=facts::FIX_MAX).contains(&x) {
+                                s.insert(x);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for &x in seeds {
+        if (facts::FIX_MIN..=facts::FIX_MAX).contains(&x) {
+            s.insert(x);
+        }
+    }
+    s.into_iter().collect()
+}
+
+struct Solver<'a> {
+    p: &'a SsaProgram,
+    st: Inference,
+    counts: Vec<Vec<u32>>,
+    ret_counts: Vec<Vec<u32>>,
+    defs: Vec<Vec<DefSite>>,
+    rpo: Vec<Vec<u32>>,
+    callers: Vec<Vec<usize>>,
+    thresholds: Vec<i64>,
+    work: VecDeque<usize>,
+    queued: Vec<bool>,
+}
+
+impl<'a> Solver<'a> {
+    fn enqueue(&mut self, f: usize) {
+        if !self.queued[f] {
+            self.queued[f] = true;
+            self.work.push_back(f);
+        }
+    }
+
+    /// Join `x` into value `v` of function `fi`; returns `true` on change.
+    fn update(&mut self, fi: usize, v: ValId, x: ValFact) -> bool {
+        let i = v.0 as usize;
+        if !self.st.known[fi][i] {
+            self.st.known[fi][i] = true;
+            self.st.vals[fi][i] = x;
+            return true;
+        }
+        let old = self.st.vals[fi][i];
+        if facts::leq(x, old) {
+            return false;
+        }
+        self.counts[fi][i] += 1;
+        let new = if self.counts[fi][i] > WIDEN_AFTER {
+            facts::widen(old, x, &self.thresholds)
+        } else {
+            facts::join(old, x)
+        };
+        self.st.vals[fi][i] = new;
+        new != old
+    }
+
+    fn update_ret(&mut self, fi: usize, k: usize, x: ValFact) -> bool {
+        if !self.st.rets_known[fi][k] {
+            self.st.rets_known[fi][k] = true;
+            self.st.rets[fi][k] = x;
+            return true;
+        }
+        let old = self.st.rets[fi][k];
+        if facts::leq(x, old) {
+            return false;
+        }
+        self.ret_counts[fi][k] += 1;
+        let new = if self.ret_counts[fi][k] > WIDEN_AFTER {
+            facts::widen(old, x, &self.thresholds)
+        } else {
+            facts::join(old, x)
+        };
+        self.st.rets[fi][k] = new;
+        new != old
+    }
+
+    fn known_all(&self, fi: usize, vs: &[ValId]) -> bool {
+        vs.iter().all(|v| self.st.known[fi][v.0 as usize])
+    }
+
+    fn mark_exec(&mut self, fi: usize, b: usize) -> bool {
+        if self.st.exec[fi][b] {
+            false
+        } else {
+            self.st.exec[fi][b] = true;
+            true
+        }
+    }
+
+    fn call_args(&mut self, fi: usize, callee: usize, args: &[ValId]) {
+        if !self.known_all(fi, args) {
+            return;
+        }
+        let ps = self.p.functions[callee].blocks[0].params.clone();
+        let mut changed = !self.st.live[callee];
+        self.st.live[callee] = true;
+        changed |= self.mark_exec(callee, 0);
+        for (k, a) in args.iter().enumerate() {
+            let x = self.st.vals[fi][a.0 as usize];
+            if self.update(callee, ps[k], x) {
+                changed = true;
+            }
+        }
+        if changed {
+            self.enqueue(callee);
+        }
+    }
+
+    fn edge(&mut self, fi: usize, target: usize, args: &[ValId], refine: Option<&facts::EdgeRefine>) -> bool {
+        if !self.known_all(fi, args) {
+            return self.mark_exec(fi, target);
+        }
+        let mut changed = self.mark_exec(fi, target);
+        let ps = self.p.functions[fi].blocks[target].params.clone();
+        for (k, a) in args.iter().enumerate() {
+            let x = match refine {
+                Some(r) => facts::edge_arg_fact(r, &self.st.vals[fi], *a),
+                None => self.st.vals[fi][a.0 as usize],
+            };
+            if self.update(fi, ps[k], x) {
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Process one function until locally stable.
+    fn run_function(&mut self, fi: usize) {
+        let f = &self.p.functions[fi];
+        let mut out = Vec::new();
+        let mut ds = Vec::new();
+        let mut changed = true;
+        let mut guard = 0;
+        while changed && guard < 10_000 {
+            changed = false;
+            guard += 1;
+            for r in 0..self.rpo[fi].len() {
+                let b = self.rpo[fi][r] as usize;
+                if !self.st.exec[fi][b] {
+                    continue;
+                }
+                let blk = &f.blocks[b];
+                for ins in &blk.instrs {
+                    if let Some(t) = ir::instr_side_exit(ins) {
+                        changed |= self.mark_exec(fi, t.0 as usize);
+                    }
+                    let mut uses = Vec::new();
+                    ir::instr_uses(ins, &mut uses);
+                    if let SsaInstr::CallDirect { callee, args, .. } = ins {
+                        self.call_args(fi, callee.0 as usize, args);
+                        if !self.st.rets_known[callee.0 as usize].iter().all(|k| *k) {
+                            continue;
+                        }
+                    }
+                    if !self.known_all(fi, &uses) {
+                        continue;
+                    }
+                    out.clear();
+                    ds.clear();
+                    facts::transfer(f, ins, &self.st.vals[fi], &self.st.rets, &mut out);
+                    ir::instr_defs(ins, &mut ds);
+                    for k in 0..ds.len().min(out.len()) {
+                        changed |= self.update(fi, ds[k], out[k]);
+                    }
+                }
+                match &blk.term {
+                    SsaTerm::Jump { target, args } => changed |= self.edge(fi, target.0 as usize, args, None),
+                    SsaTerm::Branch { cond, then_bb, then_args, else_bb, else_args } => {
+                        if self.st.known[fi][cond.0 as usize] {
+                            let rt = facts::refine_edge(f, &self.defs[fi], &self.st.vals[fi], *cond, true);
+                            if rt.feasible {
+                                changed |= self.edge(fi, then_bb.0 as usize, then_args, Some(&rt));
+                            }
+                            let re = facts::refine_edge(f, &self.defs[fi], &self.st.vals[fi], *cond, false);
+                            if re.feasible {
+                                changed |= self.edge(fi, else_bb.0 as usize, else_args, Some(&re));
+                            }
+                        }
+                    }
+                    SsaTerm::Return(vs) => {
+                        if self.known_all(fi, vs) {
+                            let mut rc = false;
+                            for (k, v) in vs.iter().enumerate() {
+                                let x = self.st.vals[fi][v.0 as usize];
+                                rc |= self.update_ret(fi, k, x);
+                            }
+                            if rc {
+                                for c in self.callers[fi].clone() {
+                                    self.enqueue(c);
+                                }
+                            }
+                        }
+                    }
+                    SsaTerm::TailCallDirect { callee, args } => {
+                        let c = callee.0 as usize;
+                        self.call_args(fi, c, args);
+                        if self.st.rets_known[c].iter().all(|k| *k) {
+                            let mut rc = false;
+                            for k in 0..self.st.rets[fi].len() {
+                                let x = self.st.rets[c][k];
+                                rc |= self.update_ret(fi, k, x);
+                            }
+                            if rc {
+                                for cc in self.callers[fi].clone() {
+                                    self.enqueue(cc);
+                                }
+                            }
+                        }
+                    }
+                    SsaTerm::Raise { .. } | SsaTerm::Unreachable => {}
+                }
+            }
+        }
+    }
+
+    fn solve(&mut self) {
+        while let Some(f) = self.work.pop_front() {
+            self.queued[f] = false;
+            self.run_function(f);
+        }
+    }
+
+    /// Values still unknown inside executable blocks (their producers never "returned"
+    /// during the optimistic phase, e.g. calls to functions that always raise) become
+    /// `Any`, so the certificate stays closed under the checker's own exec rules.
+    fn repair(&mut self) -> bool {
+        let mut any = false;
+        for fi in 0..self.p.functions.len() {
+            if !self.st.live[fi] {
+                continue;
+            }
+            let f = &self.p.functions[fi];
+            let mut fix: Vec<ValId> = Vec::new();
+            for (b, blk) in f.blocks.iter().enumerate() {
+                if !self.st.exec[fi][b] {
+                    continue;
+                }
+                for v in &blk.params {
+                    if !self.st.known[fi][v.0 as usize] {
+                        fix.push(*v);
+                    }
+                }
+                let mut ds = Vec::new();
+                for ins in &blk.instrs {
+                    ds.clear();
+                    ir::instr_defs(ins, &mut ds);
+                    for d in &ds {
+                        if !self.st.known[fi][d.0 as usize] {
+                            fix.push(*d);
+                        }
+                    }
+                }
+            }
+            if !fix.is_empty() {
+                for v in fix {
+                    self.st.known[fi][v.0 as usize] = true;
+                    self.st.vals[fi][v.0 as usize] = ValFact::Any;
+                }
+                any = true;
+                self.enqueue(fi);
+            }
+            for k in 0..self.st.rets[fi].len() {
+                if !self.st.rets_known[fi][k] && self.has_return(fi) {
+                    self.st.rets_known[fi][k] = true;
+                    self.st.rets[fi][k] = ValFact::Any;
+                    any = true;
+                    for c in self.callers[fi].clone() {
+                        self.enqueue(c);
+                    }
+                }
+            }
+        }
+        any
+    }
+
+    fn has_return(&self, fi: usize) -> bool {
+        self.p.functions[fi].blocks.iter().enumerate().any(|(b, blk)| {
+            self.st.exec[fi][b] && matches!(blk.term, SsaTerm::Return(_) | SsaTerm::TailCallDirect { .. })
+        })
+    }
+}
+
+/// Run the whole-program inference. `seeds` are extra widening thresholds.
+pub fn infer(p: &SsaProgram, seeds: &[i64]) -> Inference {
+    let nf = p.functions.len();
+    let mut st = Inference {
+        vals: Vec::with_capacity(nf),
+        known: Vec::with_capacity(nf),
+        rets: Vec::with_capacity(nf),
+        rets_known: Vec::with_capacity(nf),
+        exec: Vec::with_capacity(nf),
+        live: vec![false; nf],
+    };
+    let mut counts = Vec::with_capacity(nf);
+    let mut ret_counts = Vec::with_capacity(nf);
+    let mut defs = Vec::with_capacity(nf);
+    let mut rpo = Vec::with_capacity(nf);
+    for f in &p.functions {
+        st.vals.push(vec![ValFact::Any; f.val_types.len()]);
+        st.known.push(vec![false; f.val_types.len()]);
+        st.rets.push(vec![ValFact::Any; f.ret_types.len()]);
+        st.rets_known.push(vec![false; f.ret_types.len()]);
+        st.exec.push(vec![false; f.blocks.len()]);
+        counts.push(vec![0u32; f.val_types.len()]);
+        ret_counts.push(vec![0u32; f.ret_types.len()]);
+        defs.push(cfg::def_sites(f));
+        rpo.push(cfg::build(f).rpo);
+    }
+    let cs = callgraph::callees(p);
+    let mut callers = vec![Vec::new(); nf];
+    for (f, list) in cs.iter().enumerate() {
+        for &c in list {
+            if !callers[c as usize].contains(&f) {
+                callers[c as usize].push(f);
+            }
+        }
+    }
+    let roots = callgraph::address_taken(p);
+    let mut s = Solver {
+        p,
+        st,
+        counts,
+        ret_counts,
+        defs,
+        rpo,
+        callers,
+        thresholds: thresholds(p, seeds),
+        work: VecDeque::new(),
+        queued: vec![false; nf],
+    };
+    for fi in 0..nf {
+        if roots.contains(fi) && !p.functions[fi].blocks.is_empty() {
+            s.st.live[fi] = true;
+            s.st.exec[fi][0] = true;
+            for v in p.functions[fi].blocks[0].params.clone() {
+                s.st.known[fi][v.0 as usize] = true;
+                s.st.vals[fi][v.0 as usize] = ValFact::Any;
+            }
+            s.enqueue(fi);
+        }
+    }
+    s.solve();
+    let mut rounds = 0;
+    while s.repair() && rounds < 64 {
+        s.solve();
+        rounds += 1;
+    }
+    s.st
+}
