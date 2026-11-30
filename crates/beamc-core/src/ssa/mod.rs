@@ -1,0 +1,649 @@
+//! V2: CoreSSA IR & BEAM -> CoreSSA lifter (Track 1: opus-frontend).
+//!
+//! ## CoreSSA contract
+//! - Block-parameter SSA: every `ValId` is defined exactly once (a block parameter or an
+//!   instruction destination) and every use is dominated by its definition.
+//! - `SsaFunction::blocks[0]` is the entry block; its parameters are the function arguments
+//!   (`x0..x(arity-1)`), all `ValType::Term` under `CallConv::Boxed`.
+//! - **Exceptional / failure edges** (`exc`, `fail`, `overflow`, `timeout_bb`) carry **no block
+//!   arguments**: their target blocks have zero parameters. Such an edge leaves the block *in
+//!   the middle*, after the instruction's operands are read and **before** its destinations are
+//!   defined, so the target may only use values defined before that instruction.
+//! - `exc: None` / `fail: None` on an operation that raises means the exception propagates
+//!   out of the function to the caller. `exc: Some(b)` routes it to block `b`, where
+//!   `PrimOp::GetException` (try) or `PrimOp::CatchValue` (catch) reads the exception.
+//! - `Add`/`Sub`/`Mul` on `ValType::Term` with `overflow: None` is full Erlang arithmetic
+//!   (bignum/badarith slow path, exception propagates to the caller). The lifter only emits
+//!   them outside `try`/`catch` regions; inside, it emits `CallBif` with an `exc` edge.
+//! - Tuple element indices (`TupleGet`, `PrimOp::TupleSetElement`, `PrimOp::UpdateRecord`) are
+//!   **0-based** element positions (the header word is not counted).
+//! - Atom ids are global ids into `SsaProgram::atom_table`; ids `0..WELL_KNOWN_ATOM_COUNT`
+//!   are the frozen well-known atoms of `abi.rs` (names in `WELL_KNOWN_ATOM_NAMES`).
+//! - Every CFG cycle passes through a `RedsCheck` (entry block + every DFS back-edge target).
+
+// Aeneas-subset style: explicit `Vec::resize` initialisation, explicit comparisons and
+// index loops are preferred over iterator/range helpers that Charon/Aeneas do not model.
+#![allow(
+    clippy::slow_vector_initialization,
+    clippy::manual_range_contains,
+    clippy::manual_is_multiple_of,
+    clippy::collapsible_match
+)]
+
+mod atoms;
+pub mod bifs;
+mod lift;
+mod program;
+pub mod verify;
+
+use crate::beam::BeamProgram;
+use crate::CompileError;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+pub use verify::verify_function;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FuncId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BlockId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ValId(pub u32);
+
+/// Value representation in CoreSSA / OptSSA.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValType {
+    /// Generic 64-bit tagged BEAM term (`Eterm`).
+    Term,
+    /// Unboxed signed 64-bit integer (proven within fixnum or checked via overflow edge).
+    I64,
+    /// Unboxed IEEE-754 float64 (bit pattern in FP register).
+    F64,
+    /// Unboxed boolean (0 or 1).
+    Bool,
+    /// Direct heap pointer to a statically known tuple/record/binary layout.
+    RawHeapPtr,
+}
+
+/// Names of the frozen well-known atoms (`abi::ATOM_*`), indexed by atom id.
+pub const WELL_KNOWN_ATOM_NAMES: [&str; 25] = [
+    "false",
+    "true",
+    "ok",
+    "error",
+    "undefined",
+    "badarg",
+    "badarith",
+    "badmatch",
+    "function_clause",
+    "case_clause",
+    "if_clause",
+    "undef",
+    "badarity",
+    "badfun",
+    "badmap",
+    "badkey",
+    "badrecord",
+    "system_limit",
+    "normal",
+    "kill",
+    "killed",
+    "exit",
+    "throw",
+    "nil",
+    "dynamic_code_loading_disabled",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SsaProgram {
+    pub atom_table: Vec<String>,
+    pub functions: Vec<SsaFunction>,
+    /// `(module atom, function atom, arity, function)` for every exported function.
+    pub exports: Vec<(u32, u32, u32, FuncId)>,
+    // ---- Additive fields (Track 1) ----
+    /// Program-wide literal pool (flat arena; children precede parents).
+    /// `SsaInstr::ConstLiteral::lit` is the index of the literal's root node.
+    pub literals: Vec<LitNode>,
+    /// `-on_load` functions, in module order (run before the module's exports are callable).
+    pub on_load: Vec<FuncId>,
+}
+
+/// One node of the program literal pool. Child references are node indices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LitNode {
+    /// Integer that fits the 60-bit small-integer immediate.
+    Small(i64),
+    /// Integer outside the small range: sign + little-endian magnitude (no trailing zeros).
+    BigInt {
+        negative: bool,
+        magnitude_le: Vec<u8>,
+    },
+    Atom(u32),
+    Nil,
+    FloatBits(u64),
+    Tuple(Vec<u32>),
+    Cons {
+        head: u32,
+        tail: u32,
+    },
+    /// Bitstring of `bit_size` bits stored in `ceil(bit_size / 8)` bytes.
+    Binary {
+        bytes: Vec<u8>,
+        bit_size: u64,
+    },
+    Map {
+        keys: Vec<u32>,
+        values: Vec<u32>,
+    },
+    ExternalFun {
+        mod_atom: u32,
+        fun_atom: u32,
+        arity: u32,
+    },
+    NativeRecord {
+        mod_atom: u32,
+        name_atom: u32,
+        field_atoms: Vec<u32>,
+        values: Vec<u32>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallConv {
+    /// Generic 64-bit tagged `Eterm` ABI (`f_boxed`).
+    Boxed,
+    /// Specialized unboxed worker ABI (`f_spec_k`).
+    UnboxedWorker,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SsaFunction {
+    pub id: FuncId,
+    pub mod_atom: u32,
+    pub fun_atom: u32,
+    pub arity: u16,
+    pub conv: CallConv,
+    pub param_types: Vec<ValType>,
+    pub ret_types: Vec<ValType>,
+    pub blocks: Vec<SsaBlock>,
+    pub val_types: Vec<ValType>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SsaBlock {
+    pub id: BlockId,
+    pub params: Vec<ValId>,
+    pub instrs: Vec<SsaInstr>,
+    pub term: SsaTerm,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SsaInstr {
+    /// Tagged small integer constant (`Term`).
+    ConstSmall {
+        dst: ValId,
+        val: i64,
+    },
+    ConstAtom {
+        dst: ValId,
+        atom_id: u32,
+    },
+    ConstNil {
+        dst: ValId,
+    },
+    /// Unboxed float constant (`F64`).
+    ConstFloatBits {
+        dst: ValId,
+        bits: u64,
+    },
+    BoxI64 {
+        dst: ValId,
+        src: ValId,
+    },
+    UnboxI64 {
+        dst: ValId,
+        src: ValId,
+        fail: BlockId,
+    },
+    Add {
+        dst: ValId,
+        lhs: ValId,
+        rhs: ValId,
+        overflow: Option<BlockId>,
+    },
+    Sub {
+        dst: ValId,
+        lhs: ValId,
+        rhs: ValId,
+        overflow: Option<BlockId>,
+    },
+    Mul {
+        dst: ValId,
+        lhs: ValId,
+        rhs: ValId,
+        overflow: Option<BlockId>,
+    },
+    IntDiv {
+        dst: ValId,
+        lhs: ValId,
+        rhs: ValId,
+        fail: BlockId,
+    },
+    IntRem {
+        dst: ValId,
+        lhs: ValId,
+        rhs: ValId,
+        fail: BlockId,
+    },
+    CmpEq {
+        dst: ValId,
+        lhs: ValId,
+        rhs: ValId,
+    },
+    CmpLt {
+        dst: ValId,
+        lhs: ValId,
+        rhs: ValId,
+    },
+    MakeTuple {
+        dst: ValId,
+        elems: Vec<ValId>,
+        stack_alloc: bool,
+    },
+    /// `idx` is the 0-based element index.
+    TupleGet {
+        dst: ValId,
+        tuple: ValId,
+        idx: u32,
+    },
+    MakeCons {
+        dst: ValId,
+        head: ValId,
+        tail: ValId,
+    },
+    ConsHead {
+        dst: ValId,
+        list: ValId,
+    },
+    ConsTail {
+        dst: ValId,
+        list: ValId,
+    },
+    CallDirect {
+        dsts: Vec<ValId>,
+        callee: FuncId,
+        args: Vec<ValId>,
+        exc: Option<BlockId>,
+    },
+    CallBif {
+        dst: ValId,
+        mod_atom: u32,
+        fun_atom: u32,
+        args: Vec<ValId>,
+        exc: Option<BlockId>,
+    },
+    CallApply {
+        dst: ValId,
+        mod_val: ValId,
+        fun_val: ValId,
+        args: Vec<ValId>,
+        exc: Option<BlockId>,
+    },
+    /// `pid ! msg`; `dst` = `msg`. Only emitted outside try/catch regions (inside, the lifter
+    /// emits `CallBif erlang:'!'/2` with an `exc` edge because `Send` can raise `badarg`).
+    Send {
+        dst: ValId,
+        pid: ValId,
+        msg: ValId,
+        move_unique: bool,
+    },
+    /// Peek the message at the receive save pointer: `has_msg: Bool`; `dst` is only meaningful
+    /// when `has_msg` is true.
+    RecvPeek {
+        dst: ValId,
+        has_msg: ValId,
+    },
+    /// Suspend until a new message arrives (then continue with the next instruction / the
+    /// block's terminator), or until `timeout` expires (then go to `timeout_bb`, which has no
+    /// parameters). `timeout: None` waits forever.
+    RecvWait {
+        timeout: Option<ValId>,
+        timeout_bb: Option<BlockId>,
+    },
+    /// Remove the message at the save pointer and reset the save pointer.
+    RecvRemove,
+    RedsCheck {
+        cost: u32,
+    },
+    /// Heap reservation request, in BEAM-layout words (tuples/conses/floats match `abi.rs`).
+    HeapCheck {
+        words: u32,
+    },
+    Line {
+        line: u32,
+    },
+    // ---- Additive variants (Track 1) ----
+    /// Constant from the program literal pool (`SsaProgram::literals[lit]` is the root node).
+    ConstLiteral {
+        dst: ValId,
+        lit: u32,
+    },
+    /// Create a closure of local function `callee` capturing `free` (appended after the
+    /// fun's user arguments when it is called; user arity = callee arity - `free.len()`).
+    MakeFun {
+        dst: ValId,
+        callee: FuncId,
+        free: Vec<ValId>,
+    },
+    /// Call a fun value: raises `badfun` / `badarity` like BEAM.
+    CallFun {
+        dst: ValId,
+        fun_val: ValId,
+        args: Vec<ValId>,
+        exc: Option<BlockId>,
+    },
+    /// Primitive BEAM operation; see `PrimOp` for operand/result conventions. On failure
+    /// (guard failure or exception) control goes to `fail` (a zero-parameter block); with
+    /// `fail: None` an operation that can fail raises to the caller.
+    Prim {
+        dsts: Vec<ValId>,
+        op: PrimOp,
+        args: Vec<ValId>,
+        fail: Option<BlockId>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SsaTerm {
+    Return(Vec<ValId>),
+    Jump {
+        target: BlockId,
+        args: Vec<ValId>,
+    },
+    Branch {
+        cond: ValId,
+        then_bb: BlockId,
+        then_args: Vec<ValId>,
+        else_bb: BlockId,
+        else_args: Vec<ValId>,
+    },
+    TailCallDirect {
+        callee: FuncId,
+        args: Vec<ValId>,
+    },
+    /// Raise with a constant class (`abi::EXC_*`); propagates to the caller.
+    Raise {
+        class: u64,
+        reason: ValId,
+    },
+    Unreachable,
+    // ---- Additive variants (Track 1) ----
+    /// Multi-way branch on `val` (`select_val` / `select_tuple_arity`).
+    Switch {
+        val: ValId,
+        kind: SwitchKind,
+        cases: Vec<SwitchCase>,
+        default: BlockId,
+        default_args: Vec<ValId>,
+    },
+    /// Tail call `M:F(Args)` with runtime-resolved module/function (unresolved MFA, `apply`).
+    TailCallApply {
+        mod_val: ValId,
+        fun_val: ValId,
+        args: Vec<ValId>,
+    },
+    /// Tail call of a fun value.
+    TailCallFun {
+        fun_val: ValId,
+        args: Vec<ValId>,
+    },
+    /// Tail call of a runtime BIF (`erlang:apply/3` etc. must not grow the stack).
+    TailCallBif {
+        mod_atom: u32,
+        fun_atom: u32,
+        args: Vec<ValId>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitchKind {
+    /// Exact (`=:=`) comparison of `val` against each key.
+    Exact,
+    /// `val` is known to be a tuple; compare its arity against each `Small` key.
+    TupleArity,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitchKey {
+    Small(i64),
+    Atom(u32),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwitchCase {
+    pub key: SwitchKey,
+    pub target: BlockId,
+    pub args: Vec<ValId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CmpOp {
+    /// `=:=`
+    EqExact,
+    /// `=/=`
+    NeExact,
+    /// `==`
+    Eq,
+    /// `/=`
+    Ne,
+    /// `<`
+    Lt,
+    /// `>=`
+    Ge,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypeTest {
+    Integer,
+    Float,
+    Number,
+    Atom,
+    Pid,
+    Reference,
+    Port,
+    Nil,
+    Binary,
+    Bitstring,
+    List,
+    NonEmptyList,
+    Tuple,
+    Map,
+    Function,
+    Boolean,
+    AnyNativeRecord,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FloatOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Neg,
+}
+
+/// Binary segment kind for matching and construction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BsKind {
+    Integer,
+    Float,
+    Binary,
+    Utf8,
+    Utf16,
+    Utf32,
+    /// Construction only: literal bytes from `BsSegment::bytes`.
+    String,
+    /// Construction only: `<<Bin/binary, ...>>` append optimisation (first segment).
+    Append,
+    /// Construction only: private append (first segment).
+    PrivateAppend,
+}
+
+/// Field flags bit set (same values as BEAM `field_flags`).
+pub const BS_FLAG_LITTLE: u32 = 0x02;
+pub const BS_FLAG_SIGNED: u32 = 0x04;
+pub const BS_FLAG_NATIVE: u32 = 0x10;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BsSegment {
+    pub kind: BsKind,
+    pub unit: u32,
+    pub flags: u32,
+    /// Literal bytes for `BsKind::String` segments; empty otherwise.
+    pub bytes: Vec<u8>,
+}
+
+/// Identity of a native record (`module`/`name` atoms). `None` for the anonymous `'_'` form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordRef {
+    pub mod_atom: u32,
+    pub name_atom: u32,
+}
+
+/// Primitive operations carried by `SsaInstr::Prim`. Unless stated otherwise operands and
+/// results are `Term`. "→ bool" means one `Bool` result (consumed by a `Branch`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrimOp {
+    // ---- Guards / tests (no fail edge) ----
+    /// `[v]` → bool.
+    TypeTest(TypeTest),
+    /// `[v, arity]` → bool (`is_function2`).
+    IsFunctionArity,
+    /// `[tuple]` → bool: tuple has `arity` elements (operand is known to be a tuple).
+    TestArity(u32),
+    /// `[v]` → bool: `v` is a tuple of `arity` whose first element is atom `tag_atom`.
+    IsTaggedTuple { arity: u32, tag_atom: u32 },
+    /// `[v]` → bool.
+    IsNativeRecord(RecordRef),
+    /// `[v, scope]` → bool.
+    IsRecordAccessible,
+    /// `[a, b]` → bool.
+    Cmp(CmpOp),
+    /// `[map, key1, ...]` → bool: `map` has all keys.
+    HasMapFields,
+    // ---- Data ----
+    /// `[tuple, val]` → tuple' (copy of `tuple` with 0-based element `idx` replaced).
+    TupleSetElement { idx: u32 },
+    /// `[tuple, val1, ...]` → tuple' (tuple record update, 0-based `idxs`, tuple size `size`).
+    /// `inplace` is the compiler's reuse hint only.
+    UpdateRecord {
+        size: u32,
+        idxs: Vec<u32>,
+        inplace: bool,
+    },
+    /// `[map, key1, ...]` → `[val1, ...]`; fails if not a map or any key is missing.
+    MapGetElements,
+    /// `[map, k1, v1, ...]` → map'; fails (`badmap`) if not a map.
+    MapPutAssoc,
+    /// `[map, k1, v1, ...]` → map'; fails (`badmap`/`badkey`) on non-map or missing key.
+    MapPutExact,
+    /// Native record construction/update. `create`: `[v1, ...]`; else `[src, v1, ...]`.
+    /// `record: None` is the anonymous update `src#_{...}`. → record; may fail.
+    PutRecord {
+        record: Option<RecordRef>,
+        create: bool,
+        keys: Vec<u32>,
+    },
+    /// `[rec]` → `[v1, ...]` for `keys`; fails if not an accessible record with those keys.
+    GetRecordElements { keys: Vec<u32> },
+    /// `[rec]` → value of `field`; fails on non-record / missing field.
+    GetRecordField {
+        record: Option<RecordRef>,
+        field: u32,
+    },
+    // ---- Exceptions ----
+    /// `[]` → `[class, reason, raw_stacktrace]` (first instruction of a `try` handler path).
+    GetException,
+    /// `[]` → `[value]`: `catch` result of the pending exception (`Reason` for throw,
+    /// `{'EXIT', {Reason, Stack}}` for error, `{'EXIT', Reason}` for exit).
+    CatchValue,
+    /// `[raw_stacktrace]` → stacktrace term.
+    BuildStacktrace,
+    /// `[class, reason, raw_stacktrace]` → `[badarg]` (`raw_raise`): raises if `class` is a
+    /// valid class, otherwise continues with the atom `badarg`.
+    RawRaise,
+    /// `[raw_stacktrace, value]` → never returns (`raise/2` re-raise).
+    ReRaise,
+    /// `[reason]` → never returns: raise `reason` with constant `class` (`abi::EXC_*`);
+    /// used instead of `SsaTerm::Raise` when the exception must go to a local handler.
+    Raise { class: u64 },
+    // ---- Floats ----
+    /// `[term]` → F64; fails (`badarith`) if not a number.
+    FloatFromTerm,
+    /// `[term]` → F64 (operand is known to be a boxed float).
+    FloatUnbox,
+    /// `[F64]` → Term (boxed float).
+    FloatBox,
+    /// `[F64, F64]` (or `[F64]` for `Neg`) → F64; fails (`badarith`) on non-finite result.
+    FloatArith(FloatOp),
+    // ---- Receive ----
+    /// Advance the save pointer to the next message (`loop_rec_end`).
+    RecvNext,
+    /// Receive timed out: reset the save pointer (`timeout`).
+    RecvTimeout,
+    /// `[]` → `[marker]`.
+    RecvMarkerReserve,
+    /// `[marker, ref]`.
+    RecvMarkerBind,
+    /// `[ref]`.
+    RecvMarkerUse,
+    /// `[ref]`.
+    RecvMarkerClear,
+    // ---- Binary matching (match context values are `Term`) ----
+    /// `[bin]` → `[ctx]`; fails if not a bitstring. A match context operand is accepted
+    /// (resumed) as-is.
+    BsStartMatch,
+    /// `[ctx]` → `[pos]`.
+    BsGetPosition,
+    /// `[ctx, pos]`.
+    BsSetPosition,
+    /// `[ctx]` → `[rest_bitstring]`.
+    BsGetTail,
+    /// `[ctx]` → bool: exactly `bits` bits remain.
+    BsTestTail { bits: u64 },
+    /// `[ctx]` → bool: remaining bit count is a multiple of `unit`.
+    BsTestUnit { unit: u32 },
+    /// `[ctx]` → bool: at least `bits` bits remain and the remainder is a multiple of `unit`.
+    BsEnsureAtLeast { bits: u64, unit: u32 },
+    /// `[ctx]` → bool: exactly `bits` bits remain.
+    BsEnsureExactly { bits: u64 },
+    /// `[ctx]` → bool: the next `bits` bits equal `bytes`; advances the position on success.
+    BsMatchString { bits: u64, bytes: Vec<u8> },
+    /// `[ctx]` → bool: the next `bits` (<= 64) bits equal `value`; advances on success.
+    BsEqual { bits: u32, value: u64 },
+    /// `[ctx, size]` (`Integer`/`Float`/`Binary`; `size` is a small or the atom `all`) or
+    /// `[ctx]` (`Utf8/16/32`) → `[value]`; advances; fails if the segment does not match.
+    BsGet { kind: BsKind, unit: u32, flags: u32 },
+    /// Same operands as `BsGet`, no result.
+    BsSkip { kind: BsKind, unit: u32, flags: u32 },
+    /// `[size]` → `[writable_binary]` (`bs_init_writable`).
+    BsInitWritable,
+    /// Binary construction. Operands: for each non-`String` segment, `[value, size]` in order
+    /// (`size` is a small, or the atom `all`/`undefined`). → `[bitstring]`; may fail.
+    BsCreateBin { unit: u32, segments: Vec<BsSegment> },
+    // ---- Misc ----
+    /// Marks a NIF stub function (`-nifs`): the runtime dispatches to a loaded NIF if any.
+    NifStart,
+}
+
+/// Lift decoded OTP 29 `BeamProgram` into `SsaProgram`.
+///
+/// The program is closed-world: remote calls are resolved to `FuncId`s when the callee module
+/// is part of `prog`, to `CallBif` when the MFA is an OTP 29 BIF, and to `CallApply` (runtime
+/// `error_handler:undefined_function/3` path) otherwise. Every lifted function is checked by
+/// `verify_function` before it is returned.
+pub fn lift_program(prog: &BeamProgram) -> Result<SsaProgram, CompileError> {
+    program::lift_program(prog)
+}
