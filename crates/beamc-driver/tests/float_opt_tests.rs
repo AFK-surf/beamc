@@ -903,6 +903,43 @@ fn t9a_a64_fusion_applies_to_real_code() {
     assert!(pairs > 100, "only {pairs} fusable pairs");
 }
 
+/// Regression (cowlib `cow_http` / `cow_cookie`, Elixir `URI.decode/1`): `lower_rt::bs_webs`
+/// unioned a match-context web that an earlier edge had already marked escaping into a
+/// clean root, clearing the mark; the web was then selected inline and its raw bit offset
+/// reached `bs_start_match` as a Term. `v2(<<C, R/bits>>) when ... -> v2(R); v2(<<>>) -> ok`.
+#[test]
+fn t9a_bs_web_escape_mark_survives_union() {
+    // The exact shape: block 3 passes its context param `v2` to a non-context param (the web
+    // escapes) and is visited before block 6, whose edge then unions `v2` with a fresh
+    // context `v7` under the root `v7`.
+    let t = ValType::Term;
+    let (mut fb, ps) = Fb::new(0, &[t], &[t]);
+    let bin = ps[0];
+    let (b1, y) = fb.block(&[t]);
+    let (b2, _) = fb.block(&[]);
+    let (b3, v2) = fb.block(&[t]);
+    let (b4, _) = fb.block(&[]);
+    let (b5, _) = fb.block(&[]);
+    let (b6, _) = fb.block(&[]);
+    fb.term(BlockId(0), SsaTerm::Jump { target: b6, args: vec![] });
+    fb.term(b1, SsaTerm::Return(vec![y[0]]));
+    let a = fb.val(t);
+    fb.push(b2, SsaInstr::ConstAtom { dst: a, atom_id: 1 });
+    fb.term(b2, SsaTerm::Jump { target: b1, args: vec![a] });
+    fb.term(b3, SsaTerm::Jump { target: b1, args: vec![v2[0]] });
+    fb.term(b4, SsaTerm::Jump { target: b2, args: vec![] });
+    fb.term(b5, SsaTerm::Jump { target: b4, args: vec![] });
+    let v7 = fb.prim(b6, PrimOp::BsStartMatch, &[bin], t);
+    fb.term(b6, SsaTerm::Jump { target: b3, args: vec![v7] });
+    let f = fb.finish();
+    let webs = lower_rt::bs_webs(&f);
+    assert_eq!(webs.of(v7), lower_rt::BS_WEB_NONE, "escaping context web selected inline");
+    assert_eq!(webs.of(v2[0]), lower_rt::BS_WEB_NONE);
+    // End to end on the cowlib / `URI` shapes (byte-exact with OTP 29).
+    let out = run_fixture("bs_web", host_target(), libbeamrt(), &[]);
+    assert_matches_otp("bs_web", &out);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Inspection helper (not a test): `TASK=nbody FULL=1 FN=adv1 cargo test --release -p
 // beamc-driver --test float_opt_tests -- --ignored --nocapture`.

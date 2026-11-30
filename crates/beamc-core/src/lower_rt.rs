@@ -841,11 +841,17 @@ fn uf_find(parent: &mut [u32], v: u32) -> u32 {
     x
 }
 
-fn uf_union(parent: &mut [u32], a: u32, b: u32) {
+/// Merge the webs of `a` and `b`; an escaping (`bad`) web stays escaping whichever root
+/// survives (a web marked bad before a later union must never be silently cleared: the
+/// merged web would be selected inline and its raw bit offset passed on as a Term).
+fn uf_union(parent: &mut [u32], bad: &mut [bool], a: u32, b: u32) {
     let ra = uf_find(parent, a);
     let rb = uf_find(parent, b);
     if ra != rb {
         parent[ra as usize] = rb;
+        if bad[ra as usize] {
+            bad[rb as usize] = true;
+        }
     }
 }
 
@@ -958,7 +964,7 @@ pub fn bs_webs(f: &SsaFunction) -> BsWebs {
             } = &blk.instrs[k]
             {
                 if dsts.len() == 1 && args.len() == 1 && cand[args[0].0 as usize] {
-                    uf_union(&mut parent, dsts[0].0, args[0].0);
+                    uf_union(&mut parent, &mut bad, dsts[0].0, args[0].0);
                 }
             }
             k += 1;
@@ -976,7 +982,7 @@ pub fn bs_webs(f: &SsaFunction) -> BsWebs {
                     let av = args[p].0 as usize;
                     if cand[av] {
                         if cand[ps[p].0 as usize] {
-                            uf_union(&mut parent, ps[p].0, args[p].0);
+                            uf_union(&mut parent, &mut bad, ps[p].0, args[p].0);
                         } else {
                             let r = uf_find(&mut parent, av as u32) as usize;
                             bad[r] = true;
