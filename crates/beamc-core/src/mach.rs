@@ -3790,6 +3790,8 @@ fn sel_bs_inline(
             let r = bs_off_reg(s, args[0], s1);
             emit(s, MachOp::MovRR { dst: s0, src: r });
             emit(s, MachOp::AluRI { op: AluOp::And, dst: s0, imm: 7 });
+            // `and` sets no flags on AArch64: compare explicitly.
+            emit(s, MachOp::CmpRI { a: s0, imm: 0 });
             emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
             if !bs_bits_ensured(s, args[0], bits) {
                 emit(s, MachOp::Load { dst: s0, base: sp, off: ms + MS_END });

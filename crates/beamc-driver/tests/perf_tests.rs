@@ -346,3 +346,38 @@ fn inline_binary_matching_matches_reference() {
     assert_eq!(kv["bs_failures"], "0", "{text}");
     assert!(out.status.success());
 }
+
+/// `BEAMC_PERF_EMIT_DIR=<dir>`: write the oracle-compiled `beamc_bench` + `bs_kernels`
+/// objects for every target (`perf_<target>.o`) plus the harness, so the AArch64 runs (macOS
+/// Mach-O on Apple silicon, Linux ELF) only need a C compiler on the target machine.
+#[test]
+fn emit_cross_target_perf_objects() {
+    let Some(dir) = std::env::var_os("BEAMC_PERF_EMIT_DIR") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (Some(a), Some(b)) = (bench_beam(), bs_kernels_beam()) else {
+        eprintln!("skipping: erlc (OTP 29) not found");
+        return;
+    };
+    for (target, name) in [
+        (Target::LinuxX86_64, "linux-x86_64"),
+        (Target::LinuxAArch64, "linux-aarch64"),
+        (Target::MacOSAArch64, "macos-aarch64"),
+    ] {
+        let (compiled, _) = compile_with_oracle(&[a.as_slice(), b.as_slice()], target);
+        std::fs::write(
+            dir.join(format!("perf_{name}.o")),
+            write_object(&compiled).unwrap(),
+        )
+        .unwrap();
+        let (acc, tot, bad) = irc_acceptance(&[a.as_slice()], target);
+        eprintln!("{name}: IRC {acc}/{tot} {bad:?}");
+    }
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/perf_harness/perf_harness.c"),
+        dir.join("perf_harness.c"),
+    )
+    .unwrap();
+}
