@@ -814,3 +814,48 @@ fn bigsum_speculative_i64_loop_has_no_boxing_and_deopts_to_bignums() {
     let (o, _, _) = eval(&out, 0, ints(&[40, FIX_MAX]));
     assert_eq!(o, Outcome::Ok(vec![Term::Int(40 * FIX_MAX)]));
 }
+
+/// Regression (Track 6C corpus audit F3, OTP `qlc_pt`, l4h `epgsql_fdatetime`):
+/// `sroa::rewrite_calls` recorded `(block, instr)` of every call site up front, then deleted
+/// the `TupleGet`s of the first site, shifting the second site's index in the same block
+/// (`index out of bounds` panic or a rewrite of the wrong instruction).
+/// pair(X) -> {X, X + 1} (internal);  two(A, B) -> {P, Q} = pair(A), {R, S} = pair(B), P + Q + R + S.
+#[test]
+fn sroa_rewrites_several_call_sites_in_one_block() {
+    let t = ValType::Term;
+    let b0 = BlockId(0);
+    let (mut d, dp) = Fb::new(0, 15, &[t], &[t]);
+    let one = d.small(b0, 1);
+    let x1 = d.add(b0, dp[0], one);
+    let tp = d.tuple(b0, &[dp[0], x1]);
+    d.term(b0, SsaTerm::Return(vec![tp]));
+    let (mut u, up) = Fb::new(1, 16, &[t, t], &[t]);
+    let r1 = u.call(b0, 0, &[up[0]]);
+    let p = u.get(b0, r1, 0);
+    let q = u.get(b0, r1, 1);
+    let r2 = u.call(b0, 0, &[up[1]]);
+    let r = u.get(b0, r2, 0);
+    let s = u.get(b0, r2, 1);
+    let a = u.add(b0, p, q);
+    let b = u.add(b0, a, r);
+    let c = u.add(b0, b, s);
+    u.term(b0, SsaTerm::Return(vec![c]));
+    let prog = program(vec![d.finish(), u.finish()], &[1]);
+    let mut w = oracle_witness(&prog);
+    w.inline_sites.clear();
+    w.sroa_returns = vec![beamc_core::witness::SroaReturnPlan { func: FuncId(0), arity: 2 }];
+    let ins: Vec<(u32, Vec<Term>)> = vec![(1, ints(&[3, 10])), (1, ints(&[-5, 7])), (1, ints(&[0, 0]))];
+    let (out, st) = check_equiv("sroa_two_sites", &prog, &ins, &w);
+    assert_eq!(st.sroa_sites, 2, "{st:?}");
+    let caller = &out.functions[1];
+    let calls: Vec<_> = caller
+        .blocks
+        .iter()
+        .flat_map(|b| b.instrs.iter())
+        .filter_map(|i| match i {
+            SsaInstr::CallDirect { dsts, .. } => Some(dsts.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls, vec![2, 2], "both sites return their elements unboxed: {caller:#?}");
+}
