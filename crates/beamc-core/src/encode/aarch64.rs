@@ -1,27 +1,780 @@
 //! Pure Rust AArch64 (Linux AAPCS64 & macOS Darwin AAPCS64) machine code encoder.
+//!
+//! Fixed 32-bit instruction words: `movz/movk/movn`, `add/adds/sub/subs` (immediate, shifted and
+//! extended register), logical immediates (`and/orr/eor` bitmask encoding), `madd/msub/smulh/sdiv`,
+//! `ubfm/sbfm` shifts, `csinc` (cset), `b/bl/b.cond/ret/brk`, `ldr/str` (unsigned offset, unscaled,
+//! register offset), `stp/ldp`, `adr/adrp`. `x18` (Darwin platform register), `x29` and `x30`
+//! are never allocated; `x16` is the encoder's private scratch register.
 
-use alloc::vec::Vec;
-use crate::encode::CompiledProgram;
-use crate::mach::PhysMachProgram;
+// The Aeneas-extractable subset is written on purpose with explicit `while` loops, `match`
+// instead of `Option` combinators, comparisons instead of `Range::contains`, and `Vec::resize`.
+#![allow(
+    clippy::slow_vector_initialization,
+    clippy::manual_range_contains,
+    clippy::manual_map,
+    clippy::manual_filter,
+    clippy::manual_is_multiple_of,
+    clippy::manual_div_ceil,
+    clippy::match_like_matches_macro,
+    clippy::collapsible_match,
+    clippy::implicit_saturating_add,
+    clippy::needless_range_loop,
+    clippy::too_many_arguments
+)]
+
+use crate::abi::{
+    CTX_OFF_HEAP_TOP, CTX_OFF_REDS_LEFT, CTX_OFF_SAVED_PC, CTX_OFF_SAVED_SP, CTX_OFF_SCHED_OS_SP,
+    CTX_OFF_X_REGS,
+};
+use crate::encode::{
+    enc_err, finish_program, CompiledProgram, FuncFixup, FuncLayout, RelocKind, Relocation,
+};
+use crate::mach::{rt_sym_name, AluOp, Cond, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp};
 use crate::{CompileError, Target};
+use alloc::string::String;
+use alloc::vec::Vec;
 
-pub fn encode(prog: &PhysMachProgram, target: Target) -> Result<CompiledProgram, CompileError> {
-    let mut text = Vec::new();
+pub const XZR: u8 = 31;
+pub const SP: u8 = 31;
+pub const IP0: u8 = 16;
+pub const S0: u8 = 17;
+pub const S1: u8 = 15;
+pub const CTX: u8 = 28;
+pub const REDS: u8 = 27;
+pub const HEAP: u8 = 26;
+pub const LR: u8 = 30;
+pub const FP: u8 = 29;
+
+pub fn cond_code(c: Cond) -> u32 {
+    match c {
+        Cond::Eq => 0,
+        Cond::Ne | Cond::MulOvf => 1,
+        Cond::Uge => 2,
+        Cond::Ult => 3,
+        Cond::Ovf => 6,
+        Cond::NoOvf => 7,
+        Cond::Ugt => 8,
+        Cond::Ule => 9,
+        Cond::Ge => 10,
+        Cond::Lt => 11,
+        Cond::Gt => 12,
+        Cond::Le => 13,
+    }
+}
+
+fn r(x: u8) -> u32 {
+    (x as u32) & 31
+}
+
+// --- Instruction word constructors (public for bit-level encoding tests). ---
+
+pub fn movz(d: u8, imm16: u32, hw: u32) -> u32 {
+    0xD280_0000 | (hw << 21) | ((imm16 & 0xFFFF) << 5) | r(d)
+}
+pub fn movn(d: u8, imm16: u32, hw: u32) -> u32 {
+    0x9280_0000 | (hw << 21) | ((imm16 & 0xFFFF) << 5) | r(d)
+}
+pub fn movk(d: u8, imm16: u32, hw: u32) -> u32 {
+    0xF280_0000 | (hw << 21) | ((imm16 & 0xFFFF) << 5) | r(d)
+}
+/// `add/adds/sub/subs Xd|SP, Xn|SP, #imm12{, lsl #12}`.
+pub fn addsub_imm(sub: bool, flags: bool, d: u8, n: u8, imm12: u32, lsl12: bool) -> u32 {
+    let base = match (sub, flags) {
+        (false, false) => 0x9100_0000,
+        (false, true) => 0xB100_0000,
+        (true, false) => 0xD100_0000,
+        (true, true) => 0xF100_0000,
+    };
+    base | (if lsl12 { 1 << 22 } else { 0 }) | ((imm12 & 0xFFF) << 10) | (r(n) << 5) | r(d)
+}
+/// Shifted-register form; `shift`: 0 = LSL, 1 = LSR, 2 = ASR.
+pub fn addsub_reg(sub: bool, flags: bool, d: u8, n: u8, m: u8, shift: u32, amount: u32) -> u32 {
+    let base = match (sub, flags) {
+        (false, false) => 0x8B00_0000,
+        (false, true) => 0xAB00_0000,
+        (true, false) => 0xCB00_0000,
+        (true, true) => 0xEB00_0000,
+    };
+    base | (shift << 22) | (r(m) << 16) | ((amount & 63) << 10) | (r(n) << 5) | r(d)
+}
+/// `add Xd|SP, Xn|SP, Xm, uxtx` (extended-register form, usable with SP).
+pub fn add_ext(d: u8, n: u8, m: u8) -> u32 {
+    0x8B20_6000 | (r(m) << 16) | (r(n) << 5) | r(d)
+}
+/// `opc`: 0 = AND, 1 = ORR, 2 = EOR, 3 = ANDS.
+pub fn logic_reg(opc: u32, d: u8, n: u8, m: u8) -> u32 {
+    0x8A00_0000 | (opc << 29) | (r(m) << 16) | (r(n) << 5) | r(d)
+}
+pub fn logic_imm_enc(opc: u32, d: u8, n: u8, bitmask: u32) -> u32 {
+    0x9200_0000 | (opc << 29) | (bitmask << 10) | (r(n) << 5) | r(d)
+}
+pub fn madd(d: u8, n: u8, m: u8, a: u8) -> u32 {
+    0x9B00_0000 | (r(m) << 16) | (r(a) << 10) | (r(n) << 5) | r(d)
+}
+pub fn msub(d: u8, n: u8, m: u8, a: u8) -> u32 {
+    0x9B00_8000 | (r(m) << 16) | (r(a) << 10) | (r(n) << 5) | r(d)
+}
+pub fn smulh(d: u8, n: u8, m: u8) -> u32 {
+    0x9B40_7C00 | (r(m) << 16) | (r(n) << 5) | r(d)
+}
+pub fn sdiv(d: u8, n: u8, m: u8) -> u32 {
+    0x9AC0_0C00 | (r(m) << 16) | (r(n) << 5) | r(d)
+}
+pub fn ubfm(d: u8, n: u8, immr: u32, imms: u32) -> u32 {
+    0xD340_0000 | ((immr & 63) << 16) | ((imms & 63) << 10) | (r(n) << 5) | r(d)
+}
+pub fn sbfm(d: u8, n: u8, immr: u32, imms: u32) -> u32 {
+    0x9340_0000 | ((immr & 63) << 16) | ((imms & 63) << 10) | (r(n) << 5) | r(d)
+}
+/// `cset Xd, cond` = `csinc Xd, xzr, xzr, !cond`.
+pub fn cset(d: u8, c: Cond) -> u32 {
+    0x9A9F_07E0 | ((cond_code(c) ^ 1) << 12) | r(d)
+}
+pub fn b(off_words: i32) -> u32 {
+    0x1400_0000 | ((off_words as u32) & 0x03FF_FFFF)
+}
+pub fn bl(off_words: i32) -> u32 {
+    0x9400_0000 | ((off_words as u32) & 0x03FF_FFFF)
+}
+pub fn b_cond(c: Cond, off_words: i32) -> u32 {
+    0x5400_0000 | (((off_words as u32) & 0x7FFFF) << 5) | cond_code(c)
+}
+pub const RET: u32 = 0xD65F_03C0;
+pub const BRK0: u32 = 0xD420_0000;
+pub const NOP: u32 = 0xD503_201F;
+pub fn ldr_uimm(t: u8, n: u8, off: u32) -> u32 {
+    0xF940_0000 | (((off / 8) & 0xFFF) << 10) | (r(n) << 5) | r(t)
+}
+pub fn str_uimm(t: u8, n: u8, off: u32) -> u32 {
+    0xF900_0000 | (((off / 8) & 0xFFF) << 10) | (r(n) << 5) | r(t)
+}
+pub fn ldur(t: u8, n: u8, off: i32) -> u32 {
+    0xF840_0000 | (((off as u32) & 0x1FF) << 12) | (r(n) << 5) | r(t)
+}
+pub fn stur(t: u8, n: u8, off: i32) -> u32 {
+    0xF800_0000 | (((off as u32) & 0x1FF) << 12) | (r(n) << 5) | r(t)
+}
+pub fn ldr_reg(t: u8, n: u8, m: u8) -> u32 {
+    0xF860_6800 | (r(m) << 16) | (r(n) << 5) | r(t)
+}
+pub fn str_reg(t: u8, n: u8, m: u8) -> u32 {
+    0xF820_6800 | (r(m) << 16) | (r(n) << 5) | r(t)
+}
+/// `stp t1, t2, [n, #off]!` (pre-index).
+pub fn stp_pre(t1: u8, t2: u8, n: u8, off: i32) -> u32 {
+    0xA980_0000 | ((((off / 8) as u32) & 0x7F) << 15) | (r(t2) << 10) | (r(n) << 5) | r(t1)
+}
+/// `stp t1, t2, [n, #off]` (signed offset).
+pub fn stp_off(t1: u8, t2: u8, n: u8, off: i32) -> u32 {
+    0xA900_0000 | ((((off / 8) as u32) & 0x7F) << 15) | (r(t2) << 10) | (r(n) << 5) | r(t1)
+}
+/// `ldp t1, t2, [n], #off` (post-index).
+pub fn ldp_post(t1: u8, t2: u8, n: u8, off: i32) -> u32 {
+    0xA8C0_0000 | ((((off / 8) as u32) & 0x7F) << 15) | (r(t2) << 10) | (r(n) << 5) | r(t1)
+}
+/// `ldp t1, t2, [n, #off]` (signed offset).
+pub fn ldp_off(t1: u8, t2: u8, n: u8, off: i32) -> u32 {
+    0xA940_0000 | ((((off / 8) as u32) & 0x7F) << 15) | (r(t2) << 10) | (r(n) << 5) | r(t1)
+}
+pub fn adr(d: u8, off: i32) -> u32 {
+    let imm = off as u32;
+    0x1000_0000 | ((imm & 3) << 29) | (((imm >> 2) & 0x7FFFF) << 5) | r(d)
+}
+pub fn adrp(d: u8, pages: i32) -> u32 {
+    let imm = pages as u32;
+    0x9000_0000 | ((imm & 3) << 29) | (((imm >> 2) & 0x7FFFF) << 5) | r(d)
+}
+/// `mov Xd, Xm` (`orr Xd, xzr, Xm`).
+pub fn mov_reg(d: u8, m: u8) -> u32 {
+    logic_reg(1, d, XZR, m)
+}
+
+fn is_mask(y: u64) -> bool {
+    y != 0 && (y.wrapping_add(1) & y) == 0
+}
+
+fn is_shifted_mask(x: u64) -> bool {
+    x != 0 && is_mask((x.wrapping_sub(1)) | x)
+}
+
+fn ctz(x: u64) -> u32 {
+    let mut n = 0;
+    let mut v = x;
+    while n < 64 && (v & 1) == 0 {
+        v >>= 1;
+        n += 1;
+    }
+    n
+}
+
+fn cto(x: u64) -> u32 {
+    let mut n = 0;
+    let mut v = x;
+    while n < 64 && (v & 1) == 1 {
+        v >>= 1;
+        n += 1;
+    }
+    n
+}
+
+fn clo(x: u64) -> u32 {
+    let mut n = 0;
+    let mut v = x;
+    while n < 64 && (v >> 63) == 1 {
+        v <<= 1;
+        n += 1;
+    }
+    n
+}
+
+/// Encode a 64-bit logical immediate as `N:immr:imms` (13 bits), if representable.
+pub fn encode_bitmask(imm: u64) -> Option<u32> {
+    if imm == 0 || imm == u64::MAX {
+        return None;
+    }
+    let mut size: u32 = 64;
+    let mut searching = true;
+    while searching && size > 2 {
+        let half = size / 2;
+        let mask = (1u64 << half) - 1;
+        if (imm & mask) != ((imm >> half) & mask) {
+            searching = false;
+        } else {
+            size = half;
+        }
+    }
+    let mask: u64 = if size == 64 {
+        u64::MAX
+    } else {
+        (1u64 << size) - 1
+    };
+    let mut elt = imm & mask;
+    let i: u32;
+    let ones: u32;
+    if is_shifted_mask(elt) {
+        i = ctz(elt);
+        ones = cto(elt >> i);
+    } else {
+        elt |= !mask;
+        if !is_shifted_mask(!elt) {
+            return None;
+        }
+        let lead = clo(elt);
+        i = 64 - lead;
+        ones = lead + cto(elt) - (64 - size);
+    }
+    let immr = (size - i) & (size - 1);
+    let mut nimms: u32 = (!(size - 1)) << 1;
+    nimms |= ones - 1;
+    let n = ((nimms >> 6) & 1) ^ 1;
+    Some((n << 12) | (immr << 6) | (nimms & 0x3F))
+}
+
+/// Raw AArch64 instruction emitter.
+pub struct A64Emitter {
+    pub buf: Vec<u8>,
+}
+
+impl A64Emitter {
+    pub fn new() -> Self {
+        A64Emitter { buf: Vec::new() }
+    }
+
+    pub fn pos(&self) -> u32 {
+        self.buf.len() as u32
+    }
+
+    pub fn w(&mut self, word: u32) {
+        let mut i = 0;
+        while i < 4 {
+            self.buf.push(((word >> (8 * i)) & 0xFF) as u8);
+            i += 1;
+        }
+    }
+
+    pub fn read(&self, pos: u32) -> u32 {
+        crate::encode::read_u32(&self.buf, pos as usize)
+    }
+
+    pub fn patch(&mut self, pos: u32, word: u32) {
+        crate::encode::patch_u32(&mut self.buf, pos as usize, word);
+    }
+
+    pub fn mov_imm(&mut self, d: u8, imm: u64) {
+        let mut zero_hw = 0;
+        let mut ones_hw = 0;
+        let mut h = 0;
+        while h < 4 {
+            let part = (imm >> (16 * h)) & 0xFFFF;
+            if part == 0 {
+                zero_hw += 1;
+            }
+            if part == 0xFFFF {
+                ones_hw += 1;
+            }
+            h += 1;
+        }
+        if zero_hw >= 3 {
+            // movz of the single (or no) non-zero halfword.
+            let mut hw = 0;
+            let mut chosen = 0;
+            while hw < 4 {
+                if ((imm >> (16 * hw)) & 0xFFFF) != 0 {
+                    chosen = hw;
+                }
+                hw += 1;
+            }
+            self.w(movz(
+                d,
+                ((imm >> (16 * chosen)) & 0xFFFF) as u32,
+                chosen as u32,
+            ));
+        } else if ones_hw >= 3 {
+            let mut hw = 0;
+            let mut chosen = 0;
+            while hw < 4 {
+                if ((imm >> (16 * hw)) & 0xFFFF) != 0xFFFF {
+                    chosen = hw;
+                }
+                hw += 1;
+            }
+            self.w(movn(
+                d,
+                ((!imm >> (16 * chosen)) & 0xFFFF) as u32,
+                chosen as u32,
+            ));
+        } else if let Some(bm) = encode_bitmask(imm) {
+            self.w(logic_imm_enc(1, d, XZR, bm));
+        } else {
+            let inverted = ones_hw > zero_hw;
+            let skip: u64 = if inverted { 0xFFFF } else { 0 };
+            let mut first = true;
+            let mut hw = 0;
+            while hw < 4 {
+                let part = (imm >> (16 * hw)) & 0xFFFF;
+                if part != skip {
+                    if first {
+                        if inverted {
+                            self.w(movn(d, (!part & 0xFFFF) as u32, hw as u32));
+                        } else {
+                            self.w(movz(d, part as u32, hw as u32));
+                        }
+                        first = false;
+                    } else {
+                        self.w(movk(d, part as u32, hw as u32));
+                    }
+                }
+                hw += 1;
+            }
+        }
+    }
+
+    pub fn load(&mut self, t: u8, n: u8, off: i32) {
+        if off >= 0 && off % 8 == 0 && off / 8 < 4096 {
+            self.w(ldr_uimm(t, n, off as u32));
+        } else if off >= -256 && off <= 255 {
+            self.w(ldur(t, n, off));
+        } else {
+            self.mov_imm(IP0, off as i64 as u64);
+            self.w(ldr_reg(t, n, IP0));
+        }
+    }
+
+    pub fn store(&mut self, t: u8, n: u8, off: i32) {
+        if off >= 0 && off % 8 == 0 && off / 8 < 4096 {
+            self.w(str_uimm(t, n, off as u32));
+        } else if off >= -256 && off <= 255 {
+            self.w(stur(t, n, off));
+        } else {
+            self.mov_imm(IP0, off as i64 as u64);
+            self.w(str_reg(t, n, IP0));
+        }
+    }
+
+    /// `d = n + off` without touching flags; `n` may be SP.
+    pub fn lea(&mut self, d: u8, n: u8, off: i32) {
+        if off >= 0 && off < 4096 {
+            self.w(addsub_imm(false, false, d, n, off as u32, false));
+        } else if off < 0 && off > -4096 {
+            self.w(addsub_imm(true, false, d, n, (-off) as u32, false));
+        } else if off > 0 && off < (1 << 24) {
+            self.w(addsub_imm(false, false, d, n, (off as u32) >> 12, true));
+            if (off & 0xFFF) != 0 {
+                self.w(addsub_imm(false, false, d, d, (off as u32) & 0xFFF, false));
+            }
+        } else if off < 0 && off > -(1 << 24) {
+            let m = (-off) as u32;
+            self.w(addsub_imm(true, false, d, n, m >> 12, true));
+            if (m & 0xFFF) != 0 {
+                self.w(addsub_imm(true, false, d, d, m & 0xFFF, false));
+            }
+        } else {
+            self.mov_imm(IP0, off as i64 as u64);
+            self.w(add_ext(d, n, IP0));
+        }
+    }
+
+    /// `sp = sp - frame` / `sp = sp + frame`.
+    pub fn sp_adjust(&mut self, sub: bool, frame: u32) {
+        if frame >= 4096 {
+            self.w(addsub_imm(sub, false, SP, SP, frame >> 12, true));
+        }
+        if (frame & 0xFFF) != 0 || frame == 0 {
+            self.w(addsub_imm(sub, false, SP, SP, frame & 0xFFF, false));
+        }
+    }
+
+    pub fn alu_rr(&mut self, op: AluOp, d: u8, m: u8) {
+        match op {
+            AluOp::Add => self.w(addsub_reg(false, true, d, d, m, 0, 0)),
+            AluOp::Sub => self.w(addsub_reg(true, true, d, d, m, 0, 0)),
+            AluOp::And => self.w(logic_reg(0, d, d, m)),
+            AluOp::Or => self.w(logic_reg(1, d, d, m)),
+            AluOp::Xor => self.w(logic_reg(2, d, d, m)),
+            AluOp::Mul => self.w(madd(d, d, m, XZR)),
+        }
+    }
+
+    pub fn alu_ri(&mut self, op: AluOp, d: u8, imm: i32) {
+        match op {
+            AluOp::Add | AluOp::Sub => {
+                let sub = match op {
+                    AluOp::Sub => true,
+                    _ => false,
+                };
+                if imm >= 0 && imm < 4096 {
+                    self.w(addsub_imm(sub, true, d, d, imm as u32, false));
+                } else if imm < 0 && imm > -4096 {
+                    self.w(addsub_imm(!sub, true, d, d, (-imm) as u32, false));
+                } else {
+                    self.mov_imm(IP0, imm as i64 as u64);
+                    self.w(addsub_reg(sub, true, d, d, IP0, 0, 0));
+                }
+            }
+            AluOp::And | AluOp::Or | AluOp::Xor => {
+                let opc = match op {
+                    AluOp::And => 0,
+                    AluOp::Or => 1,
+                    _ => 2,
+                };
+                let v = imm as i64 as u64;
+                match encode_bitmask(v) {
+                    Some(bm) => self.w(logic_imm_enc(opc, d, d, bm)),
+                    None => {
+                        self.mov_imm(IP0, v);
+                        self.w(logic_reg(opc, d, d, IP0));
+                    }
+                }
+            }
+            AluOp::Mul => {
+                self.mov_imm(IP0, imm as i64 as u64);
+                self.w(madd(d, d, IP0, XZR));
+            }
+        }
+    }
+
+    pub fn cmp_ri(&mut self, a: u8, imm: i32) {
+        if imm >= 0 && imm < 4096 {
+            self.w(addsub_imm(true, true, XZR, a, imm as u32, false));
+        } else if imm < 0 && imm > -4096 {
+            self.w(addsub_imm(false, true, XZR, a, (-imm) as u32, false));
+        } else {
+            self.mov_imm(IP0, imm as i64 as u64);
+            self.w(addsub_reg(true, true, XZR, a, IP0, 0, 0));
+        }
+    }
+
+    pub fn shift(&mut self, op: ShiftOp, d: u8, amt: u8) {
+        let s = (amt as u32) & 63;
+        match op {
+            ShiftOp::Shl => self.w(ubfm(d, d, (64 - s) & 63, 63 - s)),
+            ShiftOp::Shr => self.w(ubfm(d, d, s, 63)),
+            ShiftOp::Sar => self.w(sbfm(d, d, s, 63)),
+        }
+    }
+}
+
+impl Default for A64Emitter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+struct Prog {
+    e: A64Emitter,
+    relocs: Vec<Relocation>,
+    func_fixups: Vec<FuncFixup>,
+}
+
+fn rt_call(p: &mut Prog, sym: &str) -> u32 {
+    let pos = p.e.pos();
+    p.e.w(bl(0));
+    p.relocs.push(Relocation {
+        offset: pos,
+        symbol: String::from(sym),
+        kind: RelocKind::AArch64Call26,
+        addend: 0,
+    });
+    p.e.pos()
+}
+
+const FIX_B26: u8 = 0;
+const FIX_B19: u8 = 1;
+
+fn encode_function(p: &mut Prog, f: &PhysMachFunction) -> Result<FuncLayout, CompileError> {
+    while p.e.buf.len() % 16 != 0 {
+        p.e.w(BRK0);
+    }
+    let start = p.e.pos();
+    let mut labels: Vec<u32> = Vec::new();
+    labels.resize(f.num_labels as usize, u32::MAX);
+    let mut fix_pos: Vec<u32> = Vec::new();
+    let mut fix_label: Vec<u32> = Vec::new();
+    let mut fix_kind: Vec<u8> = Vec::new();
+    let mut sp_pcs: Vec<u32> = Vec::new();
+    sp_pcs.resize(f.safepoints.len(), u32::MAX);
+    let mut bad = false;
     let mut i = 0;
-    while i < prog.functions.len() {
-        // Minimal AArch64 `ret` (`0xD65F03C0` little-endian) stub for skeleton compilation.
-        let ret_word: u32 = 0xD65F_03C0;
-        let bytes = ret_word.to_le_bytes();
-        text.extend_from_slice(&bytes);
+    while i < f.ops.len() {
+        match &f.ops[i] {
+            MachOp::Label(l) => {
+                if (*l as usize) < labels.len() {
+                    labels[*l as usize] = p.e.pos();
+                } else {
+                    bad = true;
+                }
+            }
+            MachOp::MovRR { dst, src } => p.e.w(mov_reg(*dst, *src)),
+            MachOp::MovRI { dst, imm } => p.e.mov_imm(*dst, *imm),
+            MachOp::Load { dst, base, off } => p.e.load(*dst, *base, *off),
+            MachOp::Store { src, base, off } => p.e.store(*src, *base, *off),
+            MachOp::Lea { dst, base, off } => p.e.lea(*dst, *base, *off),
+            MachOp::AluRR { op, dst, src } => p.e.alu_rr(*op, *dst, *src),
+            MachOp::AluRI { op, dst, imm } => p.e.alu_ri(*op, *dst, *imm),
+            MachOp::MulOvf { dst, src } => {
+                p.e.w(smulh(IP0, *dst, *src));
+                p.e.w(madd(*dst, *dst, *src, XZR));
+                // Overflow iff the high half is not the sign extension of the low half.
+                p.e.w(addsub_reg(true, true, XZR, IP0, *dst, 2, 63));
+            }
+            MachOp::Shift { op, dst, amt } => p.e.shift(*op, *dst, *amt),
+            MachOp::CmpRR { a, b: bb } => p.e.w(addsub_reg(true, true, XZR, *a, *bb, 0, 0)),
+            MachOp::CmpRI { a, imm } => p.e.cmp_ri(*a, *imm),
+            MachOp::SetCC { cond, dst } => p.e.w(cset(*dst, *cond)),
+            MachOp::Jmp { label } => {
+                fix_pos.push(p.e.pos());
+                fix_label.push(*label);
+                fix_kind.push(FIX_B26);
+                p.e.w(b(0));
+            }
+            MachOp::Jcc { cond, label } => {
+                fix_pos.push(p.e.pos());
+                fix_label.push(*label);
+                fix_kind.push(FIX_B19);
+                p.e.w(b_cond(*cond, 0));
+            }
+            MachOp::DivRem { rem } => {
+                p.e.w(sdiv(IP0, S0, S1));
+                if *rem {
+                    p.e.w(msub(S0, IP0, S1, S0));
+                } else {
+                    p.e.w(mov_reg(S0, IP0));
+                }
+            }
+            MachOp::CallFunc { func, safepoint } => {
+                p.func_fixups.push(FuncFixup {
+                    pos: p.e.pos(),
+                    func: *func,
+                });
+                p.e.w(bl(0));
+                if (*safepoint as usize) < sp_pcs.len() {
+                    sp_pcs[*safepoint as usize] = p.e.pos();
+                }
+            }
+            MachOp::CallRt { sym, safepoint } => {
+                p.e.store(HEAP, CTX, CTX_OFF_HEAP_TOP);
+                p.e.store(REDS, CTX, CTX_OFF_REDS_LEFT);
+                p.e.w(addsub_imm(false, false, IP0, SP, 0, false));
+                p.e.store(IP0, CTX, CTX_OFF_SAVED_SP);
+                let adr_pos = p.e.pos();
+                p.e.w(adr(IP0, 0));
+                p.e.store(IP0, CTX, CTX_OFF_SAVED_PC);
+                p.e.load(IP0, CTX, CTX_OFF_SCHED_OS_SP);
+                p.e.w(addsub_imm(false, false, SP, IP0, 0, false));
+                let after = rt_call(p, rt_sym_name(*sym));
+                p.e.patch(adr_pos, adr(IP0, (after - adr_pos) as i32));
+                if (*safepoint as usize) < sp_pcs.len() {
+                    sp_pcs[*safepoint as usize] = after;
+                }
+                p.e.load(IP0, CTX, CTX_OFF_SAVED_SP);
+                p.e.w(addsub_imm(false, false, SP, IP0, 0, false));
+                p.e.load(HEAP, CTX, CTX_OFF_HEAP_TOP);
+                p.e.load(REDS, CTX, CTX_OFF_REDS_LEFT);
+            }
+            MachOp::TailJmpFunc { func } => {
+                p.func_fixups.push(FuncFixup {
+                    pos: p.e.pos(),
+                    func: *func,
+                });
+                p.e.w(b(0));
+            }
+            MachOp::GrowStack { frame } => {
+                p.e.w(addsub_imm(false, false, IP0, SP, 0, false));
+                p.e.store(IP0, CTX, CTX_OFF_SAVED_SP);
+                p.e.load(IP0, CTX, CTX_OFF_SCHED_OS_SP);
+                p.e.w(addsub_imm(false, false, SP, IP0, 0, false));
+                p.e.w(stp_pre(0, 1, SP, -80));
+                p.e.w(stp_off(2, 3, SP, 16));
+                p.e.w(stp_off(4, 5, SP, 32));
+                p.e.w(stp_off(6, 7, SP, 48));
+                p.e.w(str_uimm(LR, SP, 64));
+                p.e.w(mov_reg(0, CTX));
+                p.e.mov_imm(1, *frame as u64);
+                rt_call(p, crate::abi::SYM_GROW_STACK);
+                p.e.w(ldr_uimm(LR, SP, 64));
+                p.e.w(ldp_off(6, 7, SP, 48));
+                p.e.w(ldp_off(4, 5, SP, 32));
+                p.e.w(ldp_off(2, 3, SP, 16));
+                p.e.w(ldp_post(0, 1, SP, 80));
+                p.e.load(IP0, CTX, CTX_OFF_SAVED_SP);
+                p.e.w(addsub_imm(false, false, SP, IP0, 0, false));
+            }
+            MachOp::FrameEnter { frame } => {
+                p.e.sp_adjust(true, *frame);
+                p.e.store(LR, SP, (*frame as i32) - 8);
+            }
+            MachOp::FrameExit { frame } => {
+                p.e.load(LR, SP, (*frame as i32) - 8);
+                p.e.sp_adjust(false, *frame);
+            }
+            MachOp::Ret => p.e.w(RET),
+            MachOp::Trap => p.e.w(BRK0),
+        }
         i += 1;
     }
-    Ok(CompiledProgram {
-        target,
-        atom_table: prog.atom_table.clone(),
-        text,
-        relocs: Vec::new(),
-        funcs: Vec::new(),
-        stack_maps: Vec::new(),
-        pcln: Vec::new(),
+    let mut k = 0;
+    while k < fix_pos.len() {
+        let t = labels[fix_label[k] as usize];
+        if t == u32::MAX {
+            bad = true;
+        } else {
+            let pos = fix_pos[k];
+            let delta = ((t as i64) - (pos as i64)) / 4;
+            let word = p.e.read(pos);
+            if fix_kind[k] == FIX_B26 {
+                if delta < -(1 << 25) || delta >= (1 << 25) {
+                    bad = true;
+                }
+                p.e.patch(pos, (word & 0xFC00_0000) | ((delta as u32) & 0x03FF_FFFF));
+            } else {
+                if delta < -(1 << 18) || delta >= (1 << 18) {
+                    bad = true;
+                }
+                p.e.patch(
+                    pos,
+                    (word & 0xFF00_001F) | (((delta as u32) & 0x7FFFF) << 5),
+                );
+            }
+        }
+        k += 1;
+    }
+    if bad {
+        return Err(enc_err("aarch64: undefined or out-of-range label"));
+    }
+    Ok(FuncLayout {
+        start,
+        len: p.e.pos() - start,
+        safepoint_pcs: sp_pcs,
     })
+}
+
+/// C-ABI entry wrapper (see `x86_64::encode_wrapper`); saves x19–x30, installs x26/x27/x28.
+fn encode_wrapper(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {
+    while p.e.buf.len() % 16 != 0 {
+        p.e.w(BRK0);
+    }
+    let start = p.e.pos();
+    p.e.w(stp_pre(FP, LR, SP, -96));
+    p.e.w(addsub_imm(false, false, FP, SP, 0, false));
+    p.e.w(stp_off(19, 20, SP, 16));
+    p.e.w(stp_off(21, 22, SP, 32));
+    p.e.w(stp_off(23, 24, SP, 48));
+    p.e.w(stp_off(25, 26, SP, 64));
+    p.e.w(stp_off(27, 28, SP, 80));
+    p.e.w(mov_reg(CTX, 0));
+    p.e.w(ldr_uimm(REDS, CTX, CTX_OFF_REDS_LEFT as u32));
+    p.e.w(ldr_uimm(HEAP, CTX, CTX_OFF_HEAP_TOP as u32));
+    let mut i = 0;
+    while i < f.nparams as usize {
+        p.e.w(mov_reg(i as u8, (i + 1) as u8));
+        i += 1;
+    }
+    p.func_fixups.push(FuncFixup {
+        pos: p.e.pos(),
+        func: fi as u32,
+    });
+    p.e.w(bl(0));
+    i = 1;
+    while i < f.nrets as usize {
+        p.e.store(i as u8, CTX, CTX_OFF_X_REGS + 8 * (i as i32));
+        i += 1;
+    }
+    p.e.w(str_uimm(REDS, CTX, CTX_OFF_REDS_LEFT as u32));
+    p.e.w(str_uimm(HEAP, CTX, CTX_OFF_HEAP_TOP as u32));
+    p.e.w(ldp_off(19, 20, SP, 16));
+    p.e.w(ldp_off(21, 22, SP, 32));
+    p.e.w(ldp_off(23, 24, SP, 48));
+    p.e.w(ldp_off(25, 26, SP, 64));
+    p.e.w(ldp_off(27, 28, SP, 80));
+    p.e.w(ldp_post(FP, LR, SP, 96));
+    p.e.w(RET);
+    (start, p.e.pos() - start)
+}
+
+pub fn encode(prog: &PhysMachProgram, target: Target) -> Result<CompiledProgram, CompileError> {
+    let mut p = Prog {
+        e: A64Emitter::new(),
+        relocs: Vec::new(),
+        func_fixups: Vec::new(),
+    };
+    let mut layouts = Vec::with_capacity(prog.functions.len());
+    let mut i = 0;
+    while i < prog.functions.len() {
+        layouts.push(encode_function(&mut p, &prog.functions[i])?);
+        i += 1;
+    }
+    let mut wrappers = Vec::new();
+    i = 0;
+    while i < prog.functions.len() {
+        let f = &prog.functions[i];
+        if crate::encode::export_of(prog, i).is_some() && f.nparams <= 7 && f.nrets <= 8 {
+            let (s, l) = encode_wrapper(&mut p, i, f);
+            wrappers.push((i, s, l));
+        }
+        i += 1;
+    }
+    let mut bad = false;
+    i = 0;
+    while i < p.func_fixups.len() {
+        let fx = p.func_fixups[i];
+        if (fx.func as usize) < layouts.len() {
+            let t = layouts[fx.func as usize].start;
+            let delta = ((t as i64) - (fx.pos as i64)) / 4;
+            if delta < -(1 << 25) || delta >= (1 << 25) {
+                bad = true;
+            }
+            let word = p.e.read(fx.pos);
+            p.e.patch(
+                fx.pos,
+                (word & 0xFC00_0000) | ((delta as u32) & 0x03FF_FFFF),
+            );
+        } else {
+            bad = true;
+        }
+        i += 1;
+    }
+    if bad {
+        return Err(enc_err("aarch64: call to unknown or out-of-range function"));
+    }
+    finish_program(prog, target, p.e.buf, p.relocs, &layouts, &wrappers)
 }
