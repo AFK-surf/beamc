@@ -13,7 +13,8 @@
 //!   and the defined values of the exiting instruction are not available on them.
 //! * `ValType::I64` is a full signed 64-bit integer; `Add/Sub/Mul` on `I64` with
 //!   `overflow: Some(bb)` branch on *64-bit* overflow, with `None` they are proven not to
-//!   overflow. `BoxI64` of a non-fixnum `i64` yields a bignum.
+//!   overflow. `BoxI64` of a non-fixnum `i64` yields a bignum (allocated by the backend's own
+//!   slow path, no preceding `HeapCheck`); of a fixnum it is a pure tag.
 //! * `Add/Sub/Mul` on `Term` with `overflow: None` is full Erlang arithmetic (bignum
 //!   slow path, `badarith`); with `Some(bb)` it falls through only for fixnum operands
 //!   and a fixnum result.

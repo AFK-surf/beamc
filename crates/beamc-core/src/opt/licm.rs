@@ -1,5 +1,5 @@
 //! Loop-invariant code motion. Only *speculatable* instructions move: constants,
-//! `BoxI64`, comparisons, unchecked `I64` arithmetic and `TupleGet` on a value whose
+//! fixnum `BoxI64`, comparisons, unchecked `I64` arithmetic and `TupleGet` on a value whose
 //! verified fact is a tuple of sufficient arity. Nothing that can raise, branch, yield
 //! (`RedsCheck`), allocate, or touch the mailbox is ever hoisted, so every cycle keeps
 //! its reduction check.
@@ -20,9 +20,10 @@ fn speculatable(p: &SsaProgram, fi: usize, fx: &Facts, i: &SsaInstr) -> bool {
         | SsaInstr::ConstAtom { .. }
         | SsaInstr::ConstNil { .. }
         | SsaInstr::ConstFloatBits { .. }
-        | SsaInstr::BoxI64 { .. }
         | SsaInstr::CmpEq { .. }
         | SsaInstr::CmpLt { .. } => true,
+        // A non-fixnum `BoxI64` allocates a bignum: only a proven fixnum is a pure tag.
+        SsaInstr::BoxI64 { src, .. } => super::facts::int_range(fx.val(fi, *src)).is_some(),
         SsaInstr::Add {
             dst,
             overflow: None,
