@@ -710,6 +710,7 @@ impl BsWebs {
 
 /// `beamrt::binary` `bs_match` operation codes (`BSM_*`) used by the inline slow paths.
 pub const BSM_GET_INTEGER: u32 = 0;
+pub const BSM_GET_BINARY: u32 = 2;
 pub const BSM_SKIP: u32 = 6;
 pub const BSM_GET_TAIL: u32 = 8;
 
@@ -815,6 +816,7 @@ fn bs_op_inline_ok(consts: &[Option<u64>], op: &PrimOp, args: &[ValId], dsts: &[
                 && *bits < (1u64 << 40)
         }
         PrimOp::BsGet { kind, .. } => {
+            let var_ok = bs_const_bits(consts, op, args) == u64::MAX && bs_var_size_ok(op, args);
             let utf = match kind {
                 crate::ssa::BsKind::Utf8 | crate::ssa::BsKind::Utf16 | crate::ssa::BsKind::Utf32 => {
                     true
@@ -826,12 +828,32 @@ fn bs_op_inline_ok(consts: &[Option<u64>], op: &PrimOp, args: &[ValId], dsts: &[
                 && if utf {
                     args.len() == 1
                 } else {
-                    bs_const_bits(consts, op, args) != u64::MAX
+                    bs_const_bits(consts, op, args) != u64::MAX || var_ok
                 }
         }
-        PrimOp::BsSkip { .. } => dsts.is_empty() && bs_const_bits(consts, op, args) != u64::MAX,
+        PrimOp::BsSkip { .. } => {
+            dsts.is_empty() && (bs_const_bits(consts, op, args) != u64::MAX || bs_var_size_ok(op, args))
+        }
         _ => false,
     }
+}
+
+/// A `bs_get` (binary) / `bs_skip` (integer or binary) whose size is a run-time `Term`: the
+/// inline web computes `size * unit` itself (`unit` a power of two; a size that is not a
+/// non-negative small, or too large for the rest, fails the match, as in OTP).
+pub fn bs_var_size_ok(op: &PrimOp, args: &[ValId]) -> bool {
+    let (unit, kind_ok) = match op {
+        PrimOp::BsSkip { kind, unit, .. } => (
+            *unit,
+            match kind {
+                BsKind::Integer | BsKind::Binary => true,
+                _ => false,
+            },
+        ),
+        PrimOp::BsGet { kind: BsKind::Binary, unit, .. } => (*unit, true),
+        _ => (0, false),
+    };
+    kind_ok && args.len() == 2 && unit >= 1 && unit <= 256 && pow2_log(unit as u64) != u32::MAX
 }
 
 fn uf_find(parent: &mut [u32], v: u32) -> u32 {
@@ -1196,7 +1218,9 @@ pub fn bs_inline_class(webs: &BsWebs, i: &SsaInstr) -> Option<(PrimClass, u32)> 
                     _ => {
                         if !args.is_empty() && webs.of(args[0]) != BS_WEB_NONE {
                             match op {
-                                PrimOp::BsGet { .. } | PrimOp::BsSkip { .. } | PrimOp::BsGetTail => {
+                                // Skips advance the offset inline (`mach::sel_bs_skip`).
+                                PrimOp::BsSkip { .. } => Some((PrimClass::Pure, 0)),
+                                PrimOp::BsGet { .. } | PrimOp::BsGetTail => {
                                     Some((PrimClass::Cold, 1))
                                 }
                                 _ => Some((PrimClass::Pure, 0)),

@@ -781,7 +781,7 @@ fn t9a_inline_bif_e2e_aarch64_qemu() {
         return;
     }
     let sysroot = std::env::var("QEMU_LD_PREFIX").unwrap_or("/usr/aarch64-linux-gnu".into());
-    for module in ["inline_bif", "float_opt", "trunc_bif", "float_trunc", "bitwise_bif", "float_chain"] {
+    for module in ["inline_bif", "float_opt", "trunc_bif", "float_trunc", "bitwise_bif", "float_chain", "bs_var", "bs_web"] {
         let out = run_fixture(module, beamc_core::Target::LinuxAArch64, Path::new(&lib), &["qemu-aarch64", "-L", &sysroot]);
         assert_matches_otp(module, &out);
     }
@@ -990,6 +990,47 @@ fn t12a_float_chain_e2e_matches_otp() {
     }
     let out = run_fixture("float_chain", host_target(), libbeamrt(), &[]);
     assert_matches_otp("float_chain", &out);
+}
+
+/// Track 12A: binary matching with run-time segment sizes stays on an inline match-context
+/// web (`bs_skip` advances the offset inline, `bs_get` of a binary calls `beamrt_bs_match`
+/// with the bit count in a register; no generic `beamrt_prim`), in the fixture's k-mer
+/// counter and in `knucleotide:gen_freq_table/4`; the fixture prints exactly what OTP 29
+/// prints (sizes 0 / exact / one too many / negative / non-integers incl. a run-time `all`,
+/// units 1, 8, 16, 64, unaligned starts, sub-binaries).
+#[test]
+fn t12a_bs_var_size_web_e2e_matches_otp() {
+    let web_fns = |p: &SsaProgram, prefix: &str| -> usize {
+        let mut n = 0;
+        for f in p.functions.iter().filter(|f| name(p, f).starts_with(prefix)) {
+            let webs = lower_rt::bs_webs(f);
+            let mut var_skip = false;
+            let mut var_get = false;
+            for b in &f.blocks {
+                for i in &b.instrs {
+                    if let SsaInstr::Prim { op, args, .. } = i {
+                        let on_web = !args.is_empty() && webs.of(args[0]) != lower_rt::BS_WEB_NONE;
+                        let var = lower_rt::bs_var_size_ok(op, args) && lower_rt::bs_const_bits(&lower_rt::const_table(f), op, args) == u64::MAX;
+                        match op {
+                            PrimOp::BsSkip { .. } if on_web && var => var_skip = true,
+                            PrimOp::BsGet { .. } if on_web && var => var_get = true,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            if var_skip && var_get {
+                n += 1;
+            }
+        }
+        n
+    };
+    let p = optimized(&world(float_fixture("bs_var.beam")));
+    assert!(web_fns(&p, "bs_var:count/4") >= 1, "bs_var:count/4: no variable-size web");
+    let k = clbg_optimized("knucleotide");
+    assert!(web_fns(&k, "knucleotide:gen_freq_table/4") >= 1, "knucleotide: no variable-size web");
+    let out = run_fixture("bs_var", host_target(), libbeamrt(), &[]);
+    assert_matches_otp("bs_var", &out);
 }
 
 fn clang_text(triple: &str, asm: &str) -> Option<Vec<u8>> {
@@ -1241,13 +1282,19 @@ fn t9a_bs_web_escape_mark_survives_union() {
 
 // ---------------------------------------------------------------------------------------------
 // Inspection helper (not a test): `TASK=nbody FULL=1 FN=adv1 cargo test --release -p
-// beamc-driver --test float_opt_tests -- --ignored --nocapture`.
+// beamc-driver --test float_opt_tests -- --ignored --nocapture` (`FIXTURE=1 TASK=bs_var`: a
+// `float_fixtures` module).
 
 #[test]
 #[ignore]
 fn dump_task() {
     let task = std::env::var("TASK").unwrap_or("nbody".into());
-    let p = clbg_optimized(&task);
+    // `FIXTURE=1`: `float_fixtures/<TASK>.beam` instead of a CLBG program.
+    let p = if std::env::var_os("FIXTURE").is_some() {
+        optimized(&world(float_fixture(&format!("{task}.beam"))))
+    } else {
+        clbg_optimized(&task)
+    };
     for f in &p.functions {
         let n = name(&p, f);
         if !n.starts_with(&format!("{task}:")) {

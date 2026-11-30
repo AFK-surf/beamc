@@ -59,8 +59,8 @@ use crate::lower_rt::{
     across_set, block_live_detail, bs_const_bits, bs_match_code, bs_webs, union_sorted,
     bs_webs_lv, compute_liveness, const_table, imm32, instr_defs, instr_forces_spill_w,
     instr_is_safepoint_w, instr_uses, prim_class, term_eq_is_pure, term_immediate, term_uses,
-    BlockLive, BsWebs, Liveness, LowFunction, LowProgram, PrimClass, BSM_GET_INTEGER,
-    BSM_GET_TAIL, BS_WEB_NONE,
+    BlockLive, BsWebs, Liveness, LowFunction, LowProgram, PrimClass, BSM_GET_BINARY,
+    BSM_GET_INTEGER, BSM_GET_TAIL, BS_WEB_NONE, bs_var_size_ok,
 };
 use crate::ssa::{
     BlockId, CmpOp, FloatOp, FuncId, InlineBif, LitNode, PrimOp, SsaFunction, SsaInstr, SsaRecordDef, SsaTerm,
@@ -1343,6 +1343,8 @@ enum RtArg {
     FrameAddr(i32),
     /// `ctx.x_regs[i]`.
     XReg(u32),
+    /// A selector scratch register (`s0` / `s1`, never an argument register), copied last.
+    Reg(u8),
 }
 
 const ATOM_TRUE_TERM: u64 = (1u64 << 6) | 0x0B;
@@ -2430,6 +2432,13 @@ fn call_rt(s: &mut Sel, sym: RtSym, args: &[RtArg], safepoint: u32) -> Result<()
                     dst: ri.args[i],
                     base: ri.ctx,
                     off: CTX_OFF_X_REGS + 8 * (x as i32),
+                },
+            ),
+            RtArg::Reg(r) => emit(
+                s,
+                MachOp::MovRR {
+                    dst: ri.args[i],
+                    src: r,
                 },
             ),
             RtArg::Val(_) => {}
@@ -5771,6 +5780,12 @@ fn sel_bs_inline(
                 PrimOp::BsSkip { .. } => true,
                 _ => false,
             };
+            if skip {
+                return sel_bs_skip(s, op, args, fail);
+            }
+            if *kind == crate::ssa::BsKind::Binary && bs_const_bits(&s.plan.consts, op, args) == u64::MAX {
+                return sel_bs_get_binary_var(s, dsts, op, args, *flags, fail);
+            }
             let bits = match kind {
                 crate::ssa::BsKind::Utf8 | crate::ssa::BsKind::Utf16 | crate::ssa::BsKind::Utf32 => 0,
                 _ => bs_const_bits(&s.plan.consts, op, args),
@@ -5865,6 +5880,113 @@ fn sel_bs_inline(
         }
         _ => Err(err("internal: unsupported inline binary-match primitive")),
     }
+}
+
+/// `s1 = size * unit` bits for the run-time `Term` size `size` of a match on context `c`
+/// (`unit = 2^k`), when that many bits remain; otherwise a jump to `lfail`: a size that is
+/// not a small (OTP fails the match for any other term, the atom `all` included: only a
+/// literal `all` in the code means "the rest", and that is a constant size), a negative one,
+/// or one with `size * unit > remaining`. That last test is `size > rem >> k`, so no product
+/// can overflow. The raw size is parked in `ctx.x_regs[0]` across the `rem` computation (no
+/// call or safepoint in between: the GC never sees it). Clobbers `s0`.
+fn bs_var_bits(s: &mut Sel, c: ValId, size: ValId, unit: u32, lfail: u32) -> Result<(), CompileError> {
+    let (s0, s1, ctx) = (s.ri.s0, s.ri.s1, s.ri.ctx);
+    let k = log2_u64(unit as u64) as u8;
+    get_into(s, size, s1)?;
+    tag_check(s, s1, s0, 0xF, 0xF, lfail);
+    emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s1, amt: 4 });
+    emit(s, MachOp::CmpRI { a: s1, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Lt, label: lfail });
+    emit(s, MachOp::Store { src: s1, base: ctx, off: CTX_OFF_X_REGS });
+    bs_remaining(s, c);
+    if k > 0 {
+        emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: s0, amt: k });
+    }
+    emit(s, MachOp::Load { dst: s1, base: ctx, off: CTX_OFF_X_REGS });
+    emit(s, MachOp::CmpRR { a: s1, b: s0 });
+    emit(s, MachOp::Jcc { cond: Cond::Ugt, label: lfail });
+    if k > 0 {
+        emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s1, amt: k });
+    }
+    Ok(())
+}
+
+/// `bs_skip` on an inline web: the offset advances inline, no runtime call. A constant size
+/// fails when fewer bits remain; a run-time size goes through `bs_var_bits`. Exactly the
+/// generic primitive's `bs_skip` (which never reads the skipped bits).
+fn sel_bs_skip(s: &mut Sel, op: &PrimOp, args: &[ValId], fail: Option<BlockId>) -> Result<(), CompileError> {
+    let (s0, s1) = (s.ri.s0, s.ri.s1);
+    let target = exc_target(s, fail);
+    let c = args[0];
+    let bits = bs_const_bits(&s.plan.consts, op, args);
+    if bits != u64::MAX {
+        if bits == 0 {
+            return Ok(());
+        }
+        bs_remaining(s, c);
+        cmp_s0_imm(s, bits);
+        emit(s, MachOp::Jcc { cond: Cond::Ult, label: target });
+        emit(s, MachOp::MovRI { dst: s1, imm: bits });
+    } else {
+        let unit = match op {
+            PrimOp::BsSkip { unit, .. } => *unit,
+            _ => 0,
+        };
+        require(bs_var_size_ok(op, args), "internal: unsupported inline bs_skip")?;
+        bs_var_bits(s, c, args[1], unit, target)?;
+    }
+    let r = bs_off_reg(s, c, s0);
+    emit(s, MachOp::AluRR { op: AluOp::Add, dst: r, src: s1 });
+    if r == s0 {
+        bs_off_set(s, c, s0);
+    }
+    Ok(())
+}
+
+/// `bs_get` of a binary segment with a run-time size on an inline web: the size check is
+/// inline (`bs_var_bits`), the sub-binary comes from `beamrt_bs_match` with the bit count in
+/// a register (one safepoint, as for a constant size).
+fn sel_bs_get_binary_var(
+    s: &mut Sel,
+    dsts: &[ValId],
+    op: &PrimOp,
+    args: &[ValId],
+    flags: u32,
+    fail: Option<BlockId>,
+) -> Result<(), CompileError> {
+    require(dsts.len() == 1 && bs_var_size_ok(op, args), "internal: unsupported inline bs_get")?;
+    let (s0, s1) = (s.ri.s0, s.ri.s1);
+    let unit = match op {
+        PrimOp::BsGet { unit, .. } => *unit,
+        _ => 1,
+    };
+    let target = exc_target(s, fail);
+    let c = args[0];
+    bs_var_bits(s, c, args[1], unit, target)?;
+    // `s1` = bits; `bs_off_sync_out` uses `s1`, so the count travels in `s0`.
+    emit(s, MachOp::MovRR { dst: s0, src: s1 });
+    let sp_i = next_safepoint(s);
+    let regs = cold_live_regs(s);
+    let ms = ms_off(s, c);
+    emit_saves(s, &regs);
+    bs_off_sync_out(s, c);
+    call_rt(
+        s,
+        RtSym::BsMatch,
+        &[
+            RtArg::Ctx,
+            RtArg::FrameAddr(ms),
+            RtArg::Imm(BSM_GET_BINARY as u64),
+            RtArg::Reg(s0),
+            RtArg::Imm(flags as u64),
+        ],
+        sp_i,
+    )?;
+    let cret = s.ri.cret;
+    emit(s, MachOp::MovRR { dst: s0, src: cret });
+    emit_restores(s, &regs);
+    bs_off_sync_in(s, c);
+    bs_finish(s, Some(dsts[0]), fail)
 }
 
 /// Does the context of web `w` change at instruction `ins`?
