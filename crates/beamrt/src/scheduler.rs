@@ -1,0 +1,1552 @@
+//! M:N scheduling: one normal scheduler thread per core with four priority run queues
+//! (`max`, `high`, `normal`, `low` — low runs once per 8 normal picks), work stealing
+//! (idle schedulers steal half a victim's highest-priority queue; at every pick a
+//! scheduler also steals queued `max`/`high` work from busy peers so urgent processes wait
+//! at most one remaining time slice on any core), a per-scheduler hashed timer wheel
+//! (`receive ... after`, `erlang:send_after/3`, `start_timer/3`), and dedicated Dirty CPU
+//! and Dirty I/O pools that a process migrates to for blocking work.
+//!
+//! Also hosts the process table, the name registry and every signal path: send, exit
+//! signals, links, monitors, aliases (EEP-76 priority aliases) and process exit.
+
+use crate::asm_ctx::{self, beamrt_ctx_switch_in, beamrt_ctx_switch_out, BLOCK};
+use crate::heap::{self, HeapFrag, OwnedTerm};
+use crate::mailbox::Signal;
+use crate::process::*;
+use crate::term::Eterm;
+use beamc_core::abi;
+use std::cell::{Cell, UnsafeCell};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
+use std::thread::Thread;
+use std::time::{Duration, Instant};
+
+// ------------------------------------------------------------------------------------------
+// Configuration & runtime singleton
+// ------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub schedulers: usize,
+    pub dirty_cpu: usize,
+    pub dirty_io: usize,
+    /// OS stack size of scheduler threads (BIFs/NIFs run here).
+    pub os_stack: usize,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let n = std::env::var("BEAMRT_SCHEDULERS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(4)
+            });
+        Config {
+            schedulers: n.max(1),
+            dirty_cpu: n.max(1),
+            dirty_io: 10,
+            os_stack: 16 << 20,
+        }
+    }
+}
+
+pub struct Runtime {
+    pub config: Config,
+    pub schedulers: Vec<Scheduler>,
+    pub dirty_cpu: DirtyPool,
+    pub dirty_io: DirtyPool,
+    pub start: Instant,
+    next_pid: AtomicU64,
+    pub live_processes: AtomicUsize,
+    pub spawned: AtomicU64,
+    sleepers: AtomicUsize,
+    names: Mutex<HashMap<u32, Eterm>>,
+    registry: Box<[RwLock<HashMap<u64, ProcRef>>]>,
+    rr: AtomicUsize,
+    timer_refs: Mutex<HashMap<u64, u64>>,
+}
+
+static RT: OnceLock<Runtime> = OnceLock::new();
+static NEXT_REF: AtomicU64 = AtomicU64::new(1);
+const REG_SHARDS: usize = 64;
+
+thread_local! {
+    static SCHED_ID: Cell<usize> = const { Cell::new(usize::MAX) };
+}
+
+/// Starts the runtime with `config` (no-op if already running). Returns the runtime.
+pub fn start(config: Config) -> &'static Runtime {
+    crate::port::ignore_sigpipe();
+    let mut fresh = false;
+    let rt = RT.get_or_init(|| {
+        fresh = true;
+        let n = config.schedulers;
+        Runtime {
+            schedulers: (0..n).map(Scheduler::new).collect(),
+            dirty_cpu: DirtyPool::new(false),
+            dirty_io: DirtyPool::new(true),
+            start: Instant::now(),
+            next_pid: AtomicU64::new(1),
+            live_processes: AtomicUsize::new(0),
+            spawned: AtomicU64::new(0),
+            sleepers: AtomicUsize::new(0),
+            names: Mutex::new(HashMap::new()),
+            registry: (0..REG_SHARDS)
+                .map(|_| RwLock::new(HashMap::new()))
+                .collect(),
+            rr: AtomicUsize::new(0),
+            timer_refs: Mutex::new(HashMap::new()),
+            config,
+        }
+    });
+    if fresh {
+        for i in 0..rt.schedulers.len() {
+            let h = std::thread::Builder::new()
+                .name(format!("beamrt-sched-{i}"))
+                .stack_size(rt.config.os_stack)
+                .spawn(move || runtime().schedulers[i].run_loop())
+                .expect("spawn scheduler thread");
+            let _ = rt.schedulers[i].thread.set(h.thread().clone());
+        }
+        for i in 0..rt.config.dirty_cpu {
+            spawn_dirty_thread(false, i);
+        }
+        for i in 0..rt.config.dirty_io {
+            spawn_dirty_thread(true, i);
+        }
+    }
+    rt
+}
+
+/// The runtime (started with the default configuration on first use).
+pub fn runtime() -> &'static Runtime {
+    match RT.get() {
+        Some(r) => r,
+        None => start(Config::default()),
+    }
+}
+
+pub fn new_ref_id() -> u64 {
+    NEXT_REF.fetch_add(1, Ordering::Relaxed)
+}
+
+impl Runtime {
+    pub fn now_ms(&self) -> u64 {
+        self.start.elapsed().as_millis() as u64
+    }
+    fn shard(&self, id: u64) -> &RwLock<HashMap<u64, ProcRef>> {
+        &self.registry[(id as usize) % REG_SHARDS]
+    }
+    pub fn process_count(&self) -> usize {
+        self.live_processes.load(Ordering::Relaxed)
+    }
+    /// All live process ids.
+    pub fn pids(&self) -> Vec<u64> {
+        let mut v = Vec::new();
+        for s in self.registry.iter() {
+            v.extend(s.read().unwrap_or_else(|e| e.into_inner()).keys().copied());
+        }
+        v.sort_unstable();
+        v
+    }
+}
+
+/// Looks up a live process by pid id.
+pub fn lookup(id: u64) -> Option<ProcRef> {
+    runtime()
+        .shard(id)
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .cloned()
+}
+
+pub fn is_alive(pid: Eterm) -> bool {
+    pid.is_local_pid() && lookup(pid.pid_id()).is_some()
+}
+
+// ------------------------------------------------------------------------------------------
+// Name registry
+// ------------------------------------------------------------------------------------------
+
+/// `register(Name, PidOrPort)`; false if the name is taken or the process already has one.
+pub fn register_name(name: Eterm, who: Eterm) -> bool {
+    if !name.is_atom() || name == crate::atom!("undefined") {
+        return false;
+    }
+    let mut n = runtime().names.lock().unwrap_or_else(|e| e.into_inner());
+    if n.contains_key(&name.atom_id()) || n.values().any(|v| *v == who) {
+        return false;
+    }
+    if who.is_local_pid() {
+        match lookup(who.pid_id()) {
+            Some(c) => unsafe { c.proc_mut().name = Some(name) },
+            None => return false,
+        }
+    }
+    n.insert(name.atom_id(), who);
+    true
+}
+
+pub fn unregister_name(name: Eterm) -> bool {
+    runtime()
+        .names
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&name.atom_id())
+        .is_some()
+}
+
+pub fn whereis(name: Eterm) -> Option<Eterm> {
+    runtime()
+        .names
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&name.atom_id())
+        .copied()
+}
+
+pub fn registered() -> Vec<Eterm> {
+    runtime()
+        .names
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .keys()
+        .map(|&a| Eterm::from_atom(a))
+        .collect()
+}
+
+// ------------------------------------------------------------------------------------------
+// Timer wheel
+// ------------------------------------------------------------------------------------------
+
+const WHEEL_SLOTS: usize = 1024;
+
+enum TimerKind {
+    /// `receive ... after` of process `pid`, valid while its wait generation is `gen`.
+    Recv { pid: u64, gen: u64 },
+    /// `send_after` / `start_timer`; dropped when the ref was cancelled.
+    Send {
+        tref: u64,
+        dest: Eterm,
+        msg: OwnedTerm,
+    },
+}
+
+struct Timer {
+    deadline: u64,
+    kind: TimerKind,
+}
+
+/// Hashed timing wheel with 1 ms slots.
+pub struct TimerWheel {
+    slots: Vec<Vec<Timer>>,
+    cursor: u64,
+    count: usize,
+}
+
+impl TimerWheel {
+    fn new() -> Self {
+        TimerWheel {
+            slots: (0..WHEEL_SLOTS).map(|_| Vec::new()).collect(),
+            cursor: 0,
+            count: 0,
+        }
+    }
+    fn insert(&mut self, t: Timer) {
+        let deadline = t.deadline.max(self.cursor + 1);
+        self.slots[(deadline as usize) % WHEEL_SLOTS].push(Timer {
+            deadline,
+            kind: t.kind,
+        });
+        self.count += 1;
+    }
+    fn advance(&mut self, now: u64, fired: &mut Vec<Timer>) {
+        if self.count == 0 || now <= self.cursor {
+            self.cursor = self.cursor.max(now);
+            return;
+        }
+        let steps = (now - self.cursor).min(WHEEL_SLOTS as u64);
+        for i in 1..=steps {
+            let slot = ((self.cursor + i) as usize) % WHEEL_SLOTS;
+            if self.slots[slot].is_empty() {
+                continue;
+            }
+            let v = std::mem::take(&mut self.slots[slot]);
+            for t in v {
+                if t.deadline <= now {
+                    fired.push(t);
+                } else {
+                    self.slots[slot].push(t);
+                }
+            }
+        }
+        self.count -= fired.len();
+        self.cursor = now;
+    }
+    fn next_deadline(&self) -> Option<u64> {
+        if self.count == 0 {
+            return None;
+        }
+        self.slots
+            .iter()
+            .flat_map(|s| s.iter().map(|t| t.deadline))
+            .min()
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// Schedulers
+// ------------------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct RunQueues {
+    q: [VecDeque<ProcRef>; 4],
+    normal_picks: u32,
+}
+
+pub struct Scheduler {
+    pub id: usize,
+    rq: Mutex<RunQueues>,
+    len: AtomicUsize,
+    /// Queued `max` + `high` processes (checked by peers for priority stealing).
+    urgent: AtomicUsize,
+    sleeping: AtomicBool,
+    thread: OnceLock<Thread>,
+    timers: Mutex<TimerWheel>,
+    timer_count: AtomicUsize,
+    pub context_switches: AtomicU64,
+    pub steals: AtomicU64,
+}
+
+impl Scheduler {
+    fn new(id: usize) -> Self {
+        Scheduler {
+            id,
+            rq: Mutex::new(RunQueues::default()),
+            len: AtomicUsize::new(0),
+            urgent: AtomicUsize::new(0),
+            sleeping: AtomicBool::new(false),
+            thread: OnceLock::new(),
+            timers: Mutex::new(TimerWheel::new()),
+            timer_count: AtomicUsize::new(0),
+            context_switches: AtomicU64::new(0),
+            steals: AtomicU64::new(0),
+        }
+    }
+
+    fn push(&self, pr: ProcRef) {
+        let prio = pr.sh.priority.load(Ordering::Relaxed).min(3) as usize;
+        let mut rq = self.rq.lock().unwrap_or_else(|e| e.into_inner());
+        rq.q[prio].push_back(pr);
+        self.len.fetch_add(1, Ordering::SeqCst);
+        if prio <= 1 {
+            self.urgent.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn pop(&self) -> Option<ProcRef> {
+        if self.len.load(Ordering::Relaxed) == 0 {
+            return None;
+        }
+        let mut rq = self.rq.lock().unwrap_or_else(|e| e.into_inner());
+        let pick = if !rq.q[0].is_empty() {
+            0
+        } else if !rq.q[1].is_empty() {
+            1
+        } else if !rq.q[3].is_empty() && (rq.q[2].is_empty() || rq.normal_picks >= 8) {
+            rq.normal_picks = 0;
+            3
+        } else if !rq.q[2].is_empty() {
+            rq.normal_picks += 1;
+            2
+        } else {
+            return None;
+        };
+        let pr = rq.q[pick].pop_front();
+        if pr.is_some() {
+            self.len.fetch_sub(1, Ordering::SeqCst);
+            if pick <= 1 {
+                self.urgent.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        pr
+    }
+
+    /// Steals from peers: `urgent_only` takes one queued max/high process; otherwise half of
+    /// the victim's highest non-empty queue.
+    fn steal(&self, urgent_only: bool) -> Option<ProcRef> {
+        let rt = runtime();
+        let n = rt.schedulers.len();
+        for k in 1..n {
+            let v = &rt.schedulers[(self.id + k) % n];
+            let has = if urgent_only {
+                v.urgent.load(Ordering::Relaxed) > 0
+            } else {
+                v.len.load(Ordering::Relaxed) > 0
+            };
+            if !has {
+                continue;
+            }
+            let Ok(mut rq) = v.rq.try_lock() else {
+                continue;
+            };
+            let Some(pick) = (0..4).find(|&i| !rq.q[i].is_empty()) else {
+                continue;
+            };
+            if urgent_only && pick > 1 {
+                continue;
+            }
+            let take = if urgent_only {
+                1
+            } else {
+                rq.q[pick].len().div_ceil(2)
+            };
+            let mut stolen: Vec<ProcRef> = Vec::with_capacity(take);
+            for _ in 0..take {
+                if let Some(p) = rq.q[pick].pop_back() {
+                    stolen.push(p);
+                }
+            }
+            v.len.fetch_sub(stolen.len(), Ordering::SeqCst);
+            if pick <= 1 {
+                v.urgent.fetch_sub(stolen.len(), Ordering::SeqCst);
+            }
+            drop(rq);
+            self.steals.fetch_add(1, Ordering::Relaxed);
+            let first = stolen.pop();
+            for p in stolen {
+                self.push(p);
+            }
+            return first;
+        }
+        None
+    }
+
+    fn wake(&self) {
+        if self.sleeping.load(Ordering::SeqCst) {
+            if let Some(t) = self.thread.get() {
+                t.unpark();
+            }
+        }
+    }
+
+    pub fn add_recv_timer(&self, deadline: u64, pid: u64, gen: u64) {
+        self.timers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(Timer {
+                deadline,
+                kind: TimerKind::Recv { pid, gen },
+            });
+        self.timer_count.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn add_send_timer(&self, deadline: u64, tref: u64, dest: Eterm, msg: OwnedTerm) {
+        self.timers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(Timer {
+                deadline,
+                kind: TimerKind::Send { tref, dest, msg },
+            });
+        self.timer_count.fetch_add(1, Ordering::SeqCst);
+        self.wake();
+    }
+
+    fn run_timers(&self, now: u64) {
+        if self.timer_count.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        let mut fired = Vec::new();
+        self.timers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .advance(now, &mut fired);
+        if fired.is_empty() {
+            return;
+        }
+        self.timer_count.fetch_sub(fired.len(), Ordering::SeqCst);
+        for t in fired {
+            match t.kind {
+                TimerKind::Recv { pid, gen } => {
+                    if let Some(c) = lookup(pid) {
+                        if c.sh.wait_gen.load(Ordering::SeqCst) == gen {
+                            c.sh.timed_out.store(gen, Ordering::SeqCst);
+                            wake_process(&c);
+                        }
+                    }
+                }
+                TimerKind::Send { tref, dest, msg } => {
+                    let live = runtime()
+                        .timer_refs
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&tref)
+                        .is_some();
+                    if live {
+                        deliver_owned(dest, msg);
+                    }
+                }
+            }
+        }
+    }
+
+    fn next_timer(&self) -> Option<u64> {
+        if self.timer_count.load(Ordering::Relaxed) == 0 {
+            return None;
+        }
+        self.timers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .next_deadline()
+    }
+
+    fn run_loop(&self) {
+        SCHED_ID.with(|s| s.set(self.id));
+        let rt = runtime();
+        loop {
+            self.run_timers(rt.now_ms());
+            // Urgent work queued on a busy peer beats our own normal/low work.
+            let mut next = None;
+            if self.urgent.load(Ordering::Relaxed) == 0 {
+                next = self.steal(true);
+            }
+            if next.is_none() {
+                next = self.pop();
+            }
+            if next.is_none() {
+                next = self.steal(false);
+            }
+            if let Some(pr) = next {
+                self.run(pr);
+                continue;
+            }
+            // Idle: spin briefly, then park until work or the next timer.
+            let mut found = false;
+            for _ in 0..200 {
+                if self.len.load(Ordering::Relaxed) > 0
+                    || rt
+                        .schedulers
+                        .iter()
+                        .any(|s| s.len.load(Ordering::Relaxed) > 0)
+                {
+                    found = true;
+                    break;
+                }
+                std::hint::spin_loop();
+            }
+            if found {
+                continue;
+            }
+            self.sleeping.store(true, Ordering::SeqCst);
+            rt.sleepers.fetch_add(1, Ordering::SeqCst);
+            if self.len.load(Ordering::SeqCst) == 0
+                && !rt
+                    .schedulers
+                    .iter()
+                    .any(|s| s.len.load(Ordering::SeqCst) > 0)
+            {
+                let now = rt.now_ms();
+                let wait = match self.next_timer() {
+                    Some(d) if d <= now => Duration::ZERO,
+                    Some(d) => Duration::from_millis((d - now).min(50)),
+                    None => Duration::from_millis(50),
+                };
+                if !wait.is_zero() {
+                    std::thread::park_timeout(wait);
+                }
+            }
+            rt.sleepers.fetch_sub(1, Ordering::SeqCst);
+            self.sleeping.store(false, Ordering::SeqCst);
+        }
+    }
+
+    fn run(&self, pr: ProcRef) {
+        let cell: &ProcCell = &pr;
+        cell.sh.state.store(ST_RUNNING, Ordering::SeqCst);
+        cell.sh.home.store(self.id, Ordering::Relaxed);
+        let p = unsafe { cell.proc_mut() };
+        fetch_signals(p);
+        if p.pending_exit.is_some() && !(p.is_rust_native() && p.started) {
+            let r = p.pending_exit.take().expect("pending exit");
+            finalize(pr, r);
+            return;
+        }
+        p.ctx.reds_left = abi::CONTEXT_REDS;
+        p.ctx.scheduler_ptr = self as *const Scheduler as *mut u8;
+        p.yield_reason = Y_NONE;
+        p.started = true;
+        p.context_switches += 1;
+        self.context_switches.fetch_add(1, Ordering::Relaxed);
+        unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
+        after_switch_out(pr, false);
+    }
+}
+
+/// Handles a process that just switched out (normal or dirty scheduler).
+fn after_switch_out(pr: ProcRef, on_dirty: bool) {
+    let p = unsafe { pr.proc_mut() };
+    if let Some(s) = &p.stack {
+        if !s.sp_ok(p.switch_sp) {
+            eprintln!(
+                "beamrt: process <0.{}.0> overflowed its {} KiB stack reservation",
+                p.id,
+                (s.hi - s.lo) / 1024
+            );
+            std::process::abort();
+        }
+    }
+    p.reductions += (abi::CONTEXT_REDS - p.ctx.reds_left).max(0) as u64;
+    match p.yield_reason {
+        Y_EXIT => {
+            let r = p
+                .exit_reason
+                .take()
+                .or_else(|| p.pending_exit.take())
+                .unwrap_or_else(|| OwnedTerm::immediate(Eterm::NORMAL));
+            finalize(pr, r);
+        }
+        Y_WAIT => {
+            let sh = &pr.sh;
+            sh.state.store(ST_WAITING, Ordering::SeqCst);
+            let fired = p
+                .recv_timer
+                .is_some_and(|g| sh.timed_out.load(Ordering::SeqCst) == g);
+            if (!sh.inbound.is_empty() || fired)
+                && sh
+                    .state
+                    .compare_exchange(ST_WAITING, ST_RUNNABLE, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+            {
+                enqueue(pr);
+            }
+        }
+        Y_DIRTY => {
+            let io = p.dirty.as_ref().map(|d| d.io).unwrap_or(false);
+            let rt = runtime();
+            if io {
+                rt.dirty_io.push(pr);
+            } else {
+                rt.dirty_cpu.push(pr);
+            }
+        }
+        _ => {
+            // Y_YIELD, Y_DIRTY_DONE, Y_NONE: runnable again.
+            let _ = on_dirty;
+            pr.sh.state.store(ST_RUNNABLE, Ordering::SeqCst);
+            enqueue(pr);
+        }
+    }
+}
+
+/// Makes `pr` runnable on the current scheduler (or its home when called off-scheduler).
+pub fn enqueue(pr: ProcRef) {
+    let rt = runtime();
+    let cur = SCHED_ID.with(|s| s.get());
+    let (idx, local) = if cur < rt.schedulers.len() {
+        (cur, true)
+    } else {
+        (
+            pr.sh.home.load(Ordering::Relaxed) % rt.schedulers.len(),
+            false,
+        )
+    };
+    let s = &rt.schedulers[idx];
+    s.push(pr);
+    if s.sleeping.load(Ordering::SeqCst) {
+        s.wake();
+        return;
+    }
+    // Backlog (or remote enqueue onto a busy scheduler): let an idle peer steal it.
+    if rt.sleepers.load(Ordering::SeqCst) > 0 && (!local || s.len.load(Ordering::Relaxed) > 1) {
+        if let Some(idle) = rt
+            .schedulers
+            .iter()
+            .find(|x| x.sleeping.load(Ordering::SeqCst))
+        {
+            idle.wake();
+        }
+    }
+}
+
+fn wake_process(c: &ProcRef) {
+    if c.sh
+        .state
+        .compare_exchange(ST_WAITING, ST_RUNNABLE, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+    {
+        enqueue(c.clone());
+    }
+}
+
+fn current_scheduler(p: &Process) -> &'static Scheduler {
+    let rt = runtime();
+    if !p.ctx.scheduler_ptr.is_null() {
+        let s = p.ctx.scheduler_ptr as *const Scheduler;
+        if rt.schedulers.iter().any(|x| std::ptr::eq(x, s)) {
+            return unsafe { &*s };
+        }
+    }
+    &rt.schedulers[p.shared().home.load(Ordering::Relaxed) % rt.schedulers.len()]
+}
+
+// ------------------------------------------------------------------------------------------
+// Dirty schedulers
+// ------------------------------------------------------------------------------------------
+
+pub struct DirtyPool {
+    pub io: bool,
+    q: Mutex<VecDeque<ProcRef>>,
+    cv: Condvar,
+    pub executed: AtomicU64,
+}
+
+impl DirtyPool {
+    fn new(io: bool) -> Self {
+        DirtyPool {
+            io,
+            q: Mutex::new(VecDeque::new()),
+            cv: Condvar::new(),
+            executed: AtomicU64::new(0),
+        }
+    }
+    fn push(&self, pr: ProcRef) {
+        self.q
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(pr);
+        self.cv.notify_one();
+    }
+}
+
+fn spawn_dirty_thread(io: bool, i: usize) {
+    let name = format!("beamrt-dirty-{}-{i}", if io { "io" } else { "cpu" });
+    std::thread::Builder::new()
+        .name(name)
+        .stack_size(runtime().config.os_stack)
+        .spawn(move || {
+            let rt = runtime();
+            let pool = if io { &rt.dirty_io } else { &rt.dirty_cpu };
+            loop {
+                let pr = {
+                    let mut q = pool.q.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if let Some(p) = q.pop_front() {
+                            break p;
+                        }
+                        q = pool.cv.wait(q).unwrap_or_else(|e| e.into_inner());
+                    }
+                };
+                pool.executed.fetch_add(1, Ordering::Relaxed);
+                let p = unsafe { pr.proc_mut() };
+                pr.sh.state.store(ST_RUNNING, Ordering::SeqCst);
+                p.ctx.scheduler_ptr = core::ptr::null_mut();
+                p.yield_reason = Y_NONE;
+                unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
+                after_switch_out(pr, true);
+            }
+        })
+        .expect("spawn dirty scheduler");
+}
+
+/// Implementation detail of [`run_dirty`]: executes the pending dirty call (on the dirty
+/// thread's OS stack via the `beamrt_rt_dirty_exec` thunk).
+extern "C" fn dirty_exec_impl(ctx: *mut ProcessCtx) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    if let Some(mut call) = p.dirty.take() {
+        let f = std::mem::replace(&mut call.f, Box::new(|_| 0));
+        call.result = f(p);
+        let r = call.result;
+        p.dirty = Some(call);
+        r
+    } else {
+        0
+    }
+}
+
+/// Migrates the calling process to a dirty pool, runs `f` there, and migrates back.
+/// Must be called on the process stack (Rust-native body or a blocking helper).
+pub fn run_dirty(p: &mut Process, io: bool, f: Box<dyn FnOnce(&mut Process) -> u64 + Send>) -> u64 {
+    p.dirty = Some(DirtyCall { io, f, result: 0 });
+    p.yield_reason = Y_DIRTY;
+    unsafe { beamrt_ctx_switch_out(p.ctx_ptr()) };
+    // Now on a dirty thread.
+    let r = unsafe { beamrt_rt_dirty_exec(p.ctx_ptr()) };
+    p.dirty = None;
+    p.yield_reason = Y_DIRTY_DONE;
+    unsafe { beamrt_ctx_switch_out(p.ctx_ptr()) };
+    // Back on a normal scheduler.
+    r
+}
+
+crate::os_thunk!(
+    /// Internal: runs the pending dirty call on the current (dirty) scheduler's OS stack.
+    beamrt_rt_dirty_exec => dirty_exec_impl; (ctx: *mut ProcessCtx)
+);
+
+// ------------------------------------------------------------------------------------------
+// Spawning
+// ------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct SpawnOpts {
+    pub link: bool,
+    pub monitor: bool,
+    pub priority: Priority,
+    pub min_heap: usize,
+    pub stack_reserve: usize,
+    pub trap_exit: bool,
+    pub name: Option<Eterm>,
+    pub fullsweep_after: Option<u32>,
+}
+
+impl Default for SpawnOpts {
+    fn default() -> Self {
+        SpawnOpts {
+            link: false,
+            monitor: false,
+            priority: Priority::Normal,
+            min_heap: MIN_HEAP_SIZE,
+            stack_reserve: asm_ctx::STACK_RESERVE_DEFAULT,
+            trap_exit: false,
+            name: None,
+            fullsweep_after: None,
+        }
+    }
+}
+
+/// Result of a spawn with `monitor`: `(pid, monitor ref)`.
+pub struct Spawned {
+    pub pid: Eterm,
+    pub monitor: Option<Eterm>,
+}
+
+extern "C" fn rust_entry(ctx: *mut ProcessCtx) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    let f = match &mut p.entry {
+        Entry::Rust(f) => f.take(),
+        Entry::Compiled(_) => None,
+    };
+    if let Some(f) = f {
+        let mut h = unsafe { Proc::from_raw(p) };
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut h)));
+        let p = unsafe { from_ctx(ctx) };
+        if let Err(e) = r {
+            if !e.is::<KillToken>() {
+                let msg = e
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| e.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "panic".into());
+                p.exit_reason = Some(OwnedTerm::build(|f| {
+                    let b = heap::make_binary(f, msg.as_bytes());
+                    heap::make_tuple(f, &[crate::atom!("rust_panic"), b])
+                }));
+            }
+        }
+    }
+    Eterm::NORMAL.0
+}
+
+fn make_process(
+    entry: Entry,
+    opts: &SpawnOpts,
+    parent: Option<&mut Process>,
+) -> (ProcRef, Option<Eterm>) {
+    let rt = runtime();
+    let id = rt.next_pid.fetch_add(1, Ordering::Relaxed);
+    let code = match &entry {
+        Entry::Compiled(c) => *c,
+        Entry::Rust(_) => rust_entry as *const () as usize,
+    };
+    let stack = asm_ctx::alloc_stack(opts.stack_reserve);
+    let proc = Process::new(id, entry, opts.min_heap, stack);
+    let cell = Arc::new(ProcCell {
+        p: UnsafeCell::new(proc),
+        sh: Shared {
+            id,
+            state: AtomicU32::new(ST_RUNNABLE),
+            inbound: Default::default(),
+            prio_hint: AtomicUsize::new(0),
+            timed_out: AtomicU64::new(0),
+            wait_gen: AtomicU64::new(0),
+            priority: AtomicU8::new(opts.priority as u8),
+            home: AtomicUsize::new(rt.rr.fetch_add(1, Ordering::Relaxed) % rt.schedulers.len()),
+            alive: AtomicBool::new(true),
+        },
+    });
+    let p = unsafe { cell.proc_mut() };
+    let ctx = p.ctx_ptr();
+    p.switch_sp = unsafe { asm_ctx::init_stack(p.stack.as_ref().expect("stack"), ctx, code) };
+    p.trap_exit = opts.trap_exit;
+    if let Some(f) = opts.fullsweep_after {
+        p.heap.fullsweep_after = f;
+    }
+    let mut mon = None;
+    if let Some(parent) = parent {
+        p.spawned_by = parent.pid();
+        p.group_leader = parent.group_leader;
+        if opts.link {
+            parent.links.push(p.pid());
+            p.links.push(parent.pid());
+        }
+        if opts.monitor {
+            let rid = new_ref_id();
+            parent.monitors.push(MonEntry::Out {
+                ref_id: rid,
+                target: p.pid(),
+            });
+            p.monitors.push(MonEntry::In {
+                ref_id: rid,
+                watcher: parent.pid(),
+            });
+            mon = Some(heap::make_ref(parent, rid, parent.id));
+        }
+    }
+    rt.shard(id)
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, cell.clone());
+    rt.live_processes.fetch_add(1, Ordering::Relaxed);
+    rt.spawned.fetch_add(1, Ordering::Relaxed);
+    if let Some(n) = opts.name {
+        register_name(n, Eterm::from_pid(id));
+    }
+    (cell, mon)
+}
+
+/// Spawns a Rust-native process.
+pub fn spawn_rust(
+    f: impl FnOnce(&mut Proc) + Send + 'static,
+    opts: SpawnOpts,
+    parent: Option<&mut Process>,
+) -> Eterm {
+    spawn_rust_ex(Box::new(f), opts, parent).pid
+}
+
+pub fn spawn_rust_ex(
+    f: Box<dyn FnOnce(&mut Proc) + Send + 'static>,
+    opts: SpawnOpts,
+    parent: Option<&mut Process>,
+) -> Spawned {
+    let (cell, monitor) = make_process(Entry::Rust(Some(f)), &opts, parent);
+    let pid = cell.pid();
+    enqueue(cell);
+    Spawned { pid, monitor }
+}
+
+/// Spawns compiled code: `entry` is a boxed entry `extern "C" fn(*mut ProcessCtx) -> u64`;
+/// `args` are deep-copied into the new heap and placed in `x_regs[0..]`.
+pub fn spawn_compiled(
+    entry: usize,
+    args: &[Eterm],
+    opts: SpawnOpts,
+    parent: Option<&mut Process>,
+) -> Spawned {
+    let (cell, monitor) = make_process(Entry::Compiled(entry), &opts, parent);
+    let p = unsafe { cell.proc_mut() };
+    for (i, a) in args.iter().enumerate().take(abi::CTX_X_REG_COUNT) {
+        let need = heap::size_of_term(*a);
+        if p.heap_free() < need {
+            crate::gc::collect(p, need, false);
+        }
+        let t = heap::copy_term(*a, p);
+        p.set_x(i, t);
+    }
+    let pid = cell.pid();
+    enqueue(cell);
+    Spawned { pid, monitor }
+}
+
+// ------------------------------------------------------------------------------------------
+// Messages and signals
+// ------------------------------------------------------------------------------------------
+
+/// Hook for remote (distribution) sends, installed by the `dist` track.
+pub static EXT_SEND: OnceLock<fn(dest: Eterm, msg: Eterm) -> bool> = OnceLock::new();
+
+/// Error from [`send`]: the destination is invalid (`badarg`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BadDest;
+
+/// `erlang:send/2,3`. `from` is the sending process (None for runtime/external threads).
+pub fn send(
+    from: Option<&mut Process>,
+    dest: Eterm,
+    msg: Eterm,
+    priority: bool,
+) -> Result<(), BadDest> {
+    let dest = if dest.is_atom() {
+        whereis(dest).ok_or(BadDest)?
+    } else if dest.is_tuple() && dest.tuple_elems().len() == 2 && dest.tuple_elems()[0].is_atom() {
+        let [name, node] = [dest.tuple_elems()[0], dest.tuple_elems()[1]];
+        if node == crate::term::local_node() {
+            match whereis(name) {
+                Some(d) => d,
+                None => return Ok(()),
+            }
+        } else {
+            return EXT_SEND
+                .get()
+                .map(|f| f(dest, msg))
+                .filter(|ok| *ok)
+                .map(|_| ())
+                .ok_or(BadDest);
+        }
+    } else {
+        dest
+    };
+    if dest.is_local_pid() {
+        if let Some(c) = lookup(dest.pid_id()) {
+            push_signal(&c, Signal::Msg(OwnedTerm::copy_of(msg)), false);
+        }
+        return Ok(());
+    }
+    if dest.is_local_port() {
+        let sender = from.map(|p| p.pid()).unwrap_or(Eterm::UNDEFINED);
+        return crate::port::port_message(dest, sender, msg).map_err(|_| BadDest);
+    }
+    if dest.is_local_ref() {
+        let owner = dest.word(1);
+        if owner != 0 {
+            if let Some(c) = lookup(owner) {
+                let alias = dest.word(0);
+                let m = OwnedTerm::copy_of(msg);
+                if priority {
+                    push_signal(&c, Signal::PrioMsg { alias, msg: m }, true);
+                } else {
+                    push_signal(&c, Signal::AliasMsg { alias, msg: m }, false);
+                }
+            }
+        }
+        return Ok(());
+    }
+    if dest.is_pid() || dest.is_port() || dest.is_ref() {
+        return EXT_SEND
+            .get()
+            .map(|f| f(dest, msg))
+            .filter(|ok| *ok)
+            .map(|_| ())
+            .ok_or(BadDest);
+    }
+    Err(BadDest)
+}
+
+/// Delivers an already-owned message (timers, ports, external threads).
+pub fn deliver_owned(dest: Eterm, msg: OwnedTerm) {
+    let dest = if dest.is_atom() {
+        match whereis(dest) {
+            Some(d) => d,
+            None => return,
+        }
+    } else {
+        dest
+    };
+    if dest.is_local_pid() {
+        if let Some(c) = lookup(dest.pid_id()) {
+            push_signal(&c, Signal::Msg(msg), false);
+        }
+    }
+}
+
+/// Sends a message from a non-process thread (tests, drivers, ports).
+pub fn send_external(dest: Eterm, build: impl FnOnce(&mut HeapFrag) -> Eterm) {
+    deliver_owned(dest, OwnedTerm::build(build));
+}
+
+pub fn push_signal(c: &ProcRef, sig: Signal, priority: bool) {
+    // Priority messages travel in the same ordered signal queue (EEP-76 keeps signal order;
+    // only the insertion point in the message queue changes); the hint makes the receiver
+    // fetch them before scanning further.
+    c.sh.inbound.push(sig);
+    if priority {
+        c.sh.prio_hint.fetch_add(1, Ordering::SeqCst);
+    }
+    wake_process(c);
+}
+
+/// `exit(Pid, Reason)` (`link = false`) or a link exit signal.
+pub fn send_exit(from: Eterm, to: Eterm, reason: Eterm, link: bool) {
+    if to.is_local_pid() {
+        if let Some(c) = lookup(to.pid_id()) {
+            push_signal(
+                &c,
+                Signal::Exit {
+                    from,
+                    reason: OwnedTerm::copy_of(reason),
+                    link,
+                },
+                false,
+            );
+        }
+    } else if to.is_local_port() {
+        crate::port::exit_signal(to, from, reason);
+    }
+}
+
+fn exit_msg(from: Eterm, reason: Eterm) -> OwnedTerm {
+    OwnedTerm::build(|f| {
+        let r = heap::copy_term(reason, f);
+        heap::make_tuple(f, &[crate::atom!("EXIT"), from, r])
+    })
+}
+
+fn down_msg(ref_id: u64, watcher: u64, who: Eterm, reason: Eterm) -> OwnedTerm {
+    OwnedTerm::build(|f| {
+        let r = heap::copy_term(reason, f);
+        let mref = heap::make_ref(f, ref_id, watcher);
+        let kind = if who.is_port() {
+            crate::atom!("port")
+        } else {
+            crate::atom!("process")
+        };
+        heap::make_tuple(f, &[crate::atom!("DOWN"), mref, kind, who, r])
+    })
+}
+
+/// Moves pending signals into the process (messages to the queue; exits/links/monitors
+/// applied). Must run in the process's own context.
+pub fn fetch_signals(p: &mut Process) {
+    let sh = p.shared();
+    if !sh.inbound.is_empty() {
+        sh.prio_hint.store(0, Ordering::SeqCst);
+        for s in sh.inbound.take_all() {
+            handle_signal(p, s);
+        }
+    }
+}
+
+fn kill_with(p: &mut Process, reason: OwnedTerm) {
+    if p.pending_exit.is_none() {
+        p.pending_exit = Some(reason);
+    }
+}
+
+fn handle_signal(p: &mut Process, s: Signal) {
+    match s {
+        Signal::Msg(m) => {
+            if p.pending_exit.is_none() {
+                p.mbox.push(m, false)
+            }
+        }
+        Signal::AliasMsg { alias, msg } => {
+            if p.aliases.iter().any(|a| a.0 == alias) {
+                p.mbox.push(msg, false);
+            }
+        }
+        Signal::PrioMsg { alias, msg } => match p.aliases.iter().find(|a| a.0 == alias) {
+            Some(&(_, true)) => p.mbox.push(msg, true),
+            Some(&(_, false)) => p.mbox.push(msg, false),
+            None => {}
+        },
+        Signal::Exit { from, reason, link } => {
+            if link {
+                let Some(pos) = p.links.iter().position(|l| *l == from) else {
+                    return;
+                };
+                p.links.swap_remove(pos);
+            }
+            let r = reason.term;
+            if !link && r == Eterm::KILL {
+                kill_with(p, OwnedTerm::immediate(Eterm::KILLED));
+            } else if p.trap_exit {
+                p.mbox.push(exit_msg(from, r), false);
+            } else if r == Eterm::NORMAL {
+                if from == p.pid() {
+                    kill_with(p, reason);
+                }
+            } else {
+                kill_with(p, reason);
+            }
+        }
+        Signal::Link { from } => {
+            if !p.links.contains(&from) {
+                p.links.push(from);
+            }
+        }
+        Signal::Unlink { from } => p.links.retain(|l| *l != from),
+        Signal::Monitor { from, ref_id } => p.monitors.push(MonEntry::In {
+            ref_id,
+            watcher: from,
+        }),
+        Signal::Demonitor { ref_id, .. } => p
+            .monitors
+            .retain(|m| !matches!(m, MonEntry::In { ref_id: r, .. } if *r == ref_id)),
+    }
+}
+
+/// Answers link/monitor requests that reached an already-dead process.
+pub fn answer_dead_signals(id: u64, sigs: Vec<Signal>) {
+    let me = Eterm::from_pid(id);
+    let noproc = crate::atom!("noproc");
+    for s in sigs {
+        match s {
+            Signal::Link { from } => send_exit(me, from, noproc, true),
+            Signal::Monitor { from, ref_id } if from.is_local_pid() => {
+                deliver_owned(from, down_msg(ref_id, from.pid_id(), me, noproc));
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn link(p: &mut Process, target: Eterm) {
+    if target == p.pid() || p.links.contains(&target) {
+        return;
+    }
+    p.links.push(target);
+    if target.is_local_pid() {
+        match lookup(target.pid_id()) {
+            Some(c) => push_signal(&c, Signal::Link { from: p.pid() }, false),
+            None => p.shared().inbound.push(Signal::Exit {
+                from: target,
+                reason: OwnedTerm::immediate(crate::atom!("noproc")),
+                link: true,
+            }),
+        }
+    } else if target.is_local_port() {
+        crate::port::link(target, p.pid());
+    }
+}
+
+pub fn unlink(p: &mut Process, target: Eterm) {
+    p.links.retain(|l| *l != target);
+    if target.is_local_pid() {
+        if let Some(c) = lookup(target.pid_id()) {
+            push_signal(&c, Signal::Unlink { from: p.pid() }, false);
+        }
+    } else if target.is_local_port() {
+        crate::port::unlink(target, p.pid());
+    }
+}
+
+/// `monitor(process, Target)`; returns the monitor reference.
+pub fn monitor(p: &mut Process, target: Eterm) -> Eterm {
+    let rid = new_ref_id();
+    let mref = heap::make_ref(p, rid, p.id);
+    let resolved = if target.is_atom() {
+        whereis(target).unwrap_or(target)
+    } else {
+        target
+    };
+    p.monitors.push(MonEntry::Out {
+        ref_id: rid,
+        target: resolved,
+    });
+    let alive = resolved.is_local_pid()
+        && lookup(resolved.pid_id())
+            .map(|c| {
+                push_signal(
+                    &c,
+                    Signal::Monitor {
+                        from: p.pid(),
+                        ref_id: rid,
+                    },
+                    false,
+                )
+            })
+            .is_some();
+    if !alive {
+        p.monitors.pop();
+        let m = down_msg(rid, p.id, resolved, crate::atom!("noproc"));
+        p.mbox.push(m, false);
+    }
+    mref
+}
+
+/// `demonitor(Ref)`.
+pub fn demonitor(p: &mut Process, mref: Eterm) -> bool {
+    if !mref.is_local_ref() {
+        return false;
+    }
+    let rid = mref.word(0);
+    let Some(pos) = p
+        .monitors
+        .iter()
+        .position(|m| matches!(m, MonEntry::Out { ref_id, .. } if *ref_id == rid))
+    else {
+        return false;
+    };
+    if let MonEntry::Out { target, .. } = p.monitors.remove(pos) {
+        if target.is_local_pid() {
+            if let Some(c) = lookup(target.pid_id()) {
+                push_signal(
+                    &c,
+                    Signal::Demonitor {
+                        from: p.pid(),
+                        ref_id: rid,
+                    },
+                    false,
+                );
+            }
+        }
+    }
+    true
+}
+
+/// `alias()` / `alias([priority])`.
+pub fn alias(p: &mut Process, priority: bool) -> Eterm {
+    let rid = new_ref_id();
+    p.aliases.push((rid, priority));
+    heap::make_ref(p, rid, p.id)
+}
+
+pub fn unalias(p: &mut Process, r: Eterm) -> bool {
+    if !r.is_local_ref() {
+        return false;
+    }
+    let before = p.aliases.len();
+    p.aliases.retain(|a| a.0 != r.word(0));
+    before != p.aliases.len()
+}
+
+// ------------------------------------------------------------------------------------------
+// Receive
+// ------------------------------------------------------------------------------------------
+
+/// Removes the peeked message (receive matched), disarms the receive timer and attaches the
+/// message fragment to the heap. Returns the message term.
+pub fn recv_remove(p: &mut Process) -> Eterm {
+    if p.recv_timer.take().is_some() {
+        p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
+    }
+    match p.mbox.remove() {
+        Some(m) => {
+            let t = m.term;
+            p.attach_frag(m.frag);
+            t
+        }
+        None => Eterm::THE_NON_VALUE,
+    }
+}
+
+/// Body of `receive` waiting: 1 = examine new messages, 0 = timed out, [`BLOCK`] = suspend.
+/// `timeout_ms < 0` means `infinity`.
+pub fn recv_wait_body(p: &mut Process, timeout_ms: i64) -> u64 {
+    fetch_signals(p);
+    if p.pending_exit.is_some() {
+        die_now(p);
+    }
+    if p.mbox.has_unexamined() {
+        return 1;
+    }
+    let sh = p.shared();
+    match p.recv_timer {
+        Some(g) => {
+            if sh.timed_out.load(Ordering::SeqCst) == g {
+                p.recv_timer = None;
+                sh.wait_gen.fetch_add(1, Ordering::SeqCst);
+                p.mbox.reset();
+                return 0;
+            }
+        }
+        None => {
+            if timeout_ms == 0 {
+                p.mbox.reset();
+                return 0;
+            }
+            if timeout_ms > 0 {
+                let g = sh.wait_gen.fetch_add(1, Ordering::SeqCst) + 1;
+                p.recv_timer = Some(g);
+                let deadline = runtime().now_ms() + timeout_ms as u64;
+                current_scheduler(p).add_recv_timer(deadline, p.id, g);
+            }
+        }
+    }
+    p.yield_reason = Y_WAIT;
+    BLOCK
+}
+
+// ------------------------------------------------------------------------------------------
+// Timers (`send_after`, `start_timer`, `cancel_timer`)
+// ------------------------------------------------------------------------------------------
+
+/// Schedules `msg` to `dest` after `ms`; returns the timer reference id.
+pub fn send_after(ms: u64, dest: Eterm, msg: OwnedTerm) -> u64 {
+    let rt = runtime();
+    let tref = new_ref_id();
+    let deadline = rt.now_ms() + ms;
+    rt.timer_refs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(tref, deadline);
+    let cur = SCHED_ID.with(|s| s.get());
+    let idx = if cur < rt.schedulers.len() {
+        cur
+    } else {
+        rt.rr.fetch_add(1, Ordering::Relaxed) % rt.schedulers.len()
+    };
+    rt.schedulers[idx].add_send_timer(deadline, tref, dest, msg);
+    tref
+}
+
+/// Cancels a timer; returns the remaining milliseconds if it was still pending.
+pub fn cancel_timer(tref: u64) -> Option<u64> {
+    let rt = runtime();
+    let d = rt
+        .timer_refs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&tref)?;
+    Some(d.saturating_sub(rt.now_ms()))
+}
+
+pub fn read_timer(tref: u64) -> Option<u64> {
+    let rt = runtime();
+    let d = *rt
+        .timer_refs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&tref)?;
+    Some(d.saturating_sub(rt.now_ms()))
+}
+
+// ------------------------------------------------------------------------------------------
+// Exit
+// ------------------------------------------------------------------------------------------
+
+/// Terminates the calling process now (never returns): unwinds a Rust-native body, or
+/// switches out for good from compiled code / OS-stack helpers.
+pub fn die_now(p: &mut Process) -> ! {
+    if let Some(r) = p.pending_exit.take() {
+        p.exit_reason = Some(r);
+    }
+    let sp = asm_ctx::current_sp();
+    if p.is_rust_native() && sp >= p.stack_lo && sp < p.stack_hi {
+        std::panic::resume_unwind(Box::new(KillToken));
+    }
+    p.yield_reason = Y_EXIT;
+    unsafe { beamrt_ctx_switch_out(p.ctx_ptr()) };
+    unreachable!("exited process resumed");
+}
+
+/// Releases everything a process owns and notifies links/monitors. Runs on a scheduler
+/// thread after the process switched out for the last time (or was killed while queued).
+fn finalize(pr: ProcRef, reason: OwnedTerm) {
+    let rt = runtime();
+    let p = unsafe { pr.proc_mut() };
+    let me = p.pid();
+    pr.sh.state.store(ST_EXITED, Ordering::SeqCst);
+    pr.sh.alive.store(false, Ordering::SeqCst);
+    rt.shard(p.id)
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&p.id);
+    if let Some(n) = p.name.take() {
+        unregister_name(n);
+    }
+    let r = reason.term;
+    for l in std::mem::take(&mut p.links) {
+        send_exit(me, l, r, true);
+    }
+    for m in std::mem::take(&mut p.monitors) {
+        match m {
+            MonEntry::In { ref_id, watcher } => {
+                if watcher.is_local_pid() {
+                    deliver_owned(watcher, down_msg(ref_id, watcher.pid_id(), me, r));
+                }
+            }
+            MonEntry::Out { ref_id, target } => {
+                if target.is_local_pid() {
+                    if let Some(c) = lookup(target.pid_id()) {
+                        push_signal(&c, Signal::Demonitor { from: me, ref_id }, false);
+                    }
+                }
+            }
+        }
+    }
+    let sigs = pr.sh.inbound.take_all();
+    answer_dead_signals(p.id, sigs);
+    for port in std::mem::take(&mut p.ports) {
+        crate::port::owner_exited(Eterm::from_port(port), me, r);
+    }
+    // Memory: heap blocks, fragments, MSO references, queued messages, stack.
+    p.heap = ProcHeap::new(1);
+    p.mbox.clear();
+    p.roots = Vec::new();
+    p.dict = Eterm::NIL;
+    p.trap = None;
+    p.dirty = None;
+    p.aliases = Vec::new();
+    p.exit_reason = None;
+    p.pending_exit = None;
+    p.entry = Entry::Compiled(0);
+    if let Some(s) = p.stack.take() {
+        asm_ctx::free_stack(s);
+    }
+    p.stack_lo = 0;
+    p.stack_hi = 0;
+    rt.live_processes.fetch_sub(1, Ordering::Relaxed);
+    if let Some(tx) = EXIT_WAITERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&p.id)
+    {
+        let _ = tx.send(reason);
+    }
+}
+
+type ExitWaiters = Mutex<HashMap<u64, std::sync::mpsc::Sender<OwnedTerm>>>;
+static EXIT_WAITERS: std::sync::LazyLock<ExitWaiters> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Spawns a Rust-native process and blocks the calling OS thread until it exits;
+/// returns its exit reason.
+pub fn spawn_and_wait(f: impl FnOnce(&mut Proc) + Send + 'static, opts: SpawnOpts) -> OwnedTerm {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (cell, _) = make_process(Entry::Rust(Some(Box::new(f))), &opts, None);
+    EXIT_WAITERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(cell.sh.id, tx);
+    enqueue(cell);
+    rx.recv().expect("process exit notification")
+}
+
+/// Registers an exit waiter for an existing process (used by `beamrt_entry_main`).
+pub fn wait_exit_channel(pid: Eterm) -> Option<std::sync::mpsc::Receiver<OwnedTerm>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    EXIT_WAITERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(pid.pid_id(), tx);
+    lookup(pid.pid_id())?;
+    Some(rx)
+}
+
+/// Spawns compiled code and waits for it (entry point / tests).
+pub fn spawn_compiled_and_wait(entry: usize, args: &[Eterm], opts: SpawnOpts) -> OwnedTerm {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (cell, _) = make_process(Entry::Compiled(entry), &opts, None);
+    {
+        let p = unsafe { cell.proc_mut() };
+        for (i, a) in args.iter().enumerate().take(abi::CTX_X_REG_COUNT) {
+            let need = heap::size_of_term(*a);
+            if p.heap_free() < need {
+                crate::gc::collect(p, need, false);
+            }
+            let t = heap::copy_term(*a, p);
+            p.set_x(i, t);
+        }
+    }
+    EXIT_WAITERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(cell.sh.id, tx);
+    enqueue(cell);
+    rx.recv().expect("process exit notification")
+}
+
+/// Total reductions/context switches across schedulers (observability).
+pub fn total_context_switches() -> u64 {
+    runtime()
+        .schedulers
+        .iter()
+        .map(|s| s.context_switches.load(Ordering::Relaxed))
+        .sum()
+}

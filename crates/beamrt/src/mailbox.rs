@@ -1,0 +1,569 @@
+//! Process mailboxes.
+//!
+//! * [`SignalQueue`] — lock-free MPSC inbound queue (Treiber push, consumer takes the whole
+//!   chain with one `swap` and reverses it, preserving per-sender order). All signals of a
+//!   process (messages, EEP-76 priority messages, exits, links, monitors) share one queue so
+//!   signal order is kept; a priority counter makes the receiver fetch them before scanning on.
+//! * [`MsgQueue`] — the receiver-private message queue with two intrusive lists in a slab:
+//!   the priority sub-queue (always scanned first) and the ordinary queue. Selective
+//!   receive keeps one cursor per list ("last examined node"), so newly arriving messages
+//!   are examined without rescanning, priority messages bypass any number of queued
+//!   ordinary messages in O(1), and OTP 28/29 `recv_marker` reserve/bind/use/clear place the
+//!   cursors at a marker node in O(1) (fixed 8-slot cursor table, oldest evicted).
+
+use crate::heap::OwnedTerm;
+use crate::term::Eterm;
+use std::ptr;
+use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+
+/// Signals delivered to a process.
+pub enum Signal {
+    Msg(OwnedTerm),
+    /// Message sent to an alias (`ref` id); dropped if the alias is not active.
+    AliasMsg {
+        alias: u64,
+        msg: OwnedTerm,
+    },
+    /// EEP-76 priority message (sent with `[priority]` to a priority alias).
+    PrioMsg {
+        alias: u64,
+        msg: OwnedTerm,
+    },
+    Exit {
+        from: Eterm,
+        reason: OwnedTerm,
+        link: bool,
+    },
+    Link {
+        from: Eterm,
+    },
+    Unlink {
+        from: Eterm,
+    },
+    Monitor {
+        from: Eterm,
+        ref_id: u64,
+    },
+    Demonitor {
+        from: Eterm,
+        ref_id: u64,
+    },
+}
+
+struct Node {
+    next: *mut Node,
+    sig: Signal,
+}
+
+/// Lock-free multi-producer single-consumer queue.
+pub struct SignalQueue {
+    head: AtomicPtr<Node>,
+    len: AtomicUsize,
+}
+
+unsafe impl Send for SignalQueue {}
+unsafe impl Sync for SignalQueue {}
+
+impl Default for SignalQueue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SignalQueue {
+    pub const fn new() -> Self {
+        SignalQueue {
+            head: AtomicPtr::new(ptr::null_mut()),
+            len: AtomicUsize::new(0),
+        }
+    }
+    /// Pushes a signal (any thread).
+    pub fn push(&self, sig: Signal) {
+        let node = Box::into_raw(Box::new(Node {
+            next: ptr::null_mut(),
+            sig,
+        }));
+        self.len.fetch_add(1, Ordering::Relaxed);
+        let mut head = self.head.load(Ordering::Relaxed);
+        loop {
+            unsafe { (*node).next = head };
+            match self
+                .head
+                .compare_exchange_weak(head, node, Ordering::SeqCst, Ordering::Relaxed)
+            {
+                Ok(_) => return,
+                Err(h) => head = h,
+            }
+        }
+    }
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.head.load(Ordering::SeqCst).is_null()
+    }
+    pub fn approx_len(&self) -> usize {
+        self.len.load(Ordering::Relaxed)
+    }
+    /// Takes every pending signal in arrival order (consumer only).
+    pub fn take_all(&self) -> Vec<Signal> {
+        let mut p = self.head.swap(ptr::null_mut(), Ordering::SeqCst);
+        if p.is_null() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        while !p.is_null() {
+            let b = unsafe { Box::from_raw(p) };
+            p = b.next;
+            out.push(b.sig);
+        }
+        self.len.fetch_sub(out.len(), Ordering::Relaxed);
+        out.reverse();
+        out
+    }
+}
+
+impl Drop for SignalQueue {
+    fn drop(&mut self) {
+        drop(self.take_all());
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// Private queue
+// ------------------------------------------------------------------------------------------
+
+const NIL: u32 = u32::MAX;
+const PRIO_HEAD: u32 = 0;
+const ORD_HEAD: u32 = 1;
+const MARKER_SLOTS: usize = 8;
+
+enum Kind {
+    Head,
+    Msg(OwnedTerm),
+    Marker,
+    Free,
+}
+
+struct QNode {
+    prev: u32,
+    next: u32,
+    prio: bool,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy)]
+struct MarkerSlot {
+    id: u64,
+    /// Bound reference id (0 = reserved, unbound).
+    ref_id: u64,
+    prio: u32,
+    ord: u32,
+}
+
+pub struct MsgQueue {
+    nodes: Vec<QNode>,
+    free: Vec<u32>,
+    prio_tail: u32,
+    ord_tail: u32,
+    cur_prio: u32,
+    cur_ord: u32,
+    peeked: u32,
+    len: usize,
+    prio_len: usize,
+    markers: Vec<MarkerSlot>,
+    next_marker: u64,
+    /// Total messages examined by `peek` (selective-receive cost accounting).
+    pub examined: u64,
+}
+
+impl Default for MsgQueue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MsgQueue {
+    pub fn new() -> Self {
+        MsgQueue {
+            nodes: vec![
+                QNode {
+                    prev: NIL,
+                    next: NIL,
+                    prio: true,
+                    kind: Kind::Head,
+                },
+                QNode {
+                    prev: NIL,
+                    next: NIL,
+                    prio: false,
+                    kind: Kind::Head,
+                },
+            ],
+            free: Vec::new(),
+            prio_tail: PRIO_HEAD,
+            ord_tail: ORD_HEAD,
+            cur_prio: PRIO_HEAD,
+            cur_ord: ORD_HEAD,
+            peeked: NIL,
+            len: 0,
+            prio_len: 0,
+            markers: Vec::new(),
+            next_marker: 1,
+            examined: 0,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    pub fn prio_len(&self) -> usize {
+        self.prio_len
+    }
+
+    fn alloc(&mut self, kind: Kind) -> u32 {
+        let n = QNode {
+            prev: NIL,
+            next: NIL,
+            prio: false,
+            kind,
+        };
+        if let Some(i) = self.free.pop() {
+            self.nodes[i as usize] = n;
+            i
+        } else {
+            self.nodes.push(n);
+            (self.nodes.len() - 1) as u32
+        }
+    }
+
+    fn link_after_tail(&mut self, prio: bool, idx: u32) {
+        let tail = if prio { self.prio_tail } else { self.ord_tail };
+        self.nodes[tail as usize].next = idx;
+        self.nodes[idx as usize].prev = tail;
+        self.nodes[idx as usize].prio = prio;
+        if prio {
+            self.prio_tail = idx;
+        } else {
+            self.ord_tail = idx;
+        }
+    }
+
+    fn unlink(&mut self, idx: u32) {
+        let (prev, next) = {
+            let n = &self.nodes[idx as usize];
+            (n.prev, n.next)
+        };
+        self.nodes[prev as usize].next = next;
+        if next != NIL {
+            self.nodes[next as usize].prev = prev;
+        }
+        if self.prio_tail == idx {
+            self.prio_tail = prev;
+        }
+        if self.ord_tail == idx {
+            self.ord_tail = prev;
+        }
+        if self.cur_prio == idx {
+            self.cur_prio = prev;
+        }
+        if self.cur_ord == idx {
+            self.cur_ord = prev;
+        }
+        self.nodes[idx as usize] = QNode {
+            prev: NIL,
+            next: NIL,
+            prio: false,
+            kind: Kind::Free,
+        };
+        self.free.push(idx);
+    }
+
+    pub fn push(&mut self, msg: OwnedTerm, priority: bool) {
+        let i = self.alloc(Kind::Msg(msg));
+        self.link_after_tail(priority, i);
+        self.len += 1;
+        if priority {
+            self.prio_len += 1;
+        }
+    }
+
+    fn first_msg_after(&mut self, mut cur: u32) -> (u32, u32) {
+        loop {
+            let nx = self.nodes[cur as usize].next;
+            if nx == NIL {
+                return (cur, NIL);
+            }
+            match self.nodes[nx as usize].kind {
+                Kind::Msg(_) => return (cur, nx),
+                // Markers are transparent: step the cursor past them.
+                _ => cur = nx,
+            }
+        }
+    }
+
+    /// Returns the next unexamined message (priority sub-queue first).
+    pub fn peek(&mut self) -> Option<Eterm> {
+        let (c, n) = self.first_msg_after(self.cur_prio);
+        self.cur_prio = c;
+        if n == NIL {
+            let (c2, n2) = self.first_msg_after(self.cur_ord);
+            self.cur_ord = c2;
+            if n2 == NIL {
+                self.peeked = NIL;
+                return None;
+            }
+            self.peeked = n2;
+        } else {
+            self.peeked = n;
+        }
+        self.examined += 1;
+        match &self.nodes[self.peeked as usize].kind {
+            Kind::Msg(m) => Some(m.term),
+            _ => None,
+        }
+    }
+
+    fn in_prio(&self, idx: u32) -> bool {
+        self.nodes[idx as usize].prio
+    }
+
+    /// Marks the peeked message as examined (not matched).
+    pub fn advance(&mut self) {
+        if self.peeked == NIL {
+            return;
+        }
+        // The peeked node directly follows exactly one of the cursors.
+        if self.in_prio(self.peeked) {
+            self.cur_prio = self.peeked;
+        } else {
+            self.cur_ord = self.peeked;
+        }
+        self.peeked = NIL;
+    }
+
+    /// Removes the peeked message and resets the cursors (receive completed).
+    pub fn remove(&mut self) -> Option<OwnedTerm> {
+        let idx = self.peeked;
+        if idx == NIL {
+            return None;
+        }
+        let prio = self.in_prio(idx);
+        let kind = std::mem::replace(&mut self.nodes[idx as usize].kind, Kind::Free);
+        self.unlink(idx);
+        self.len -= 1;
+        if prio {
+            self.prio_len -= 1;
+        }
+        self.reset();
+        match kind {
+            Kind::Msg(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// Resets the scan to the beginning (after a timeout or a completed receive).
+    pub fn reset(&mut self) {
+        self.cur_prio = PRIO_HEAD;
+        self.cur_ord = ORD_HEAD;
+        self.peeked = NIL;
+    }
+
+    /// Re-examines the priority sub-queue from its start (keeps the ordinary cursor).
+    pub fn reset_to_priority(&mut self) {
+        self.cur_prio = PRIO_HEAD;
+        self.peeked = NIL;
+    }
+
+    /// True when a message exists beyond the current cursors.
+    pub fn has_unexamined(&mut self) -> bool {
+        let (_, a) = self.first_msg_after(self.cur_prio);
+        if a != NIL {
+            return true;
+        }
+        let (_, b) = self.first_msg_after(self.cur_ord);
+        b != NIL
+    }
+
+    // ---- receive markers (OTP 28/29 recv_marker_*) ----
+
+    /// `recv_marker_reserve`: marks the current end of both queues; returns the marker id.
+    pub fn marker_reserve(&mut self) -> u64 {
+        if self.markers.len() == MARKER_SLOTS {
+            let old = self.markers.remove(0);
+            self.unlink(old.prio);
+            self.unlink(old.ord);
+        }
+        let p = self.alloc(Kind::Marker);
+        self.link_after_tail(true, p);
+        let o = self.alloc(Kind::Marker);
+        self.link_after_tail(false, o);
+        let id = self.next_marker;
+        self.next_marker += 1;
+        self.markers.push(MarkerSlot {
+            id,
+            ref_id: 0,
+            prio: p,
+            ord: o,
+        });
+        id
+    }
+
+    /// `recv_marker_bind`: associates marker `id` with reference `ref_id`.
+    pub fn marker_bind(&mut self, id: u64, ref_id: u64) {
+        if let Some(m) = self.markers.iter_mut().find(|m| m.id == id) {
+            m.ref_id = ref_id;
+        }
+    }
+
+    /// `recv_marker_use`: starts the scan right after the marker bound to `ref_id`
+    /// (messages before it cannot contain the reference). No-op if unknown.
+    pub fn marker_use(&mut self, ref_id: u64) -> bool {
+        if let Some(m) = self
+            .markers
+            .iter()
+            .find(|m| m.ref_id == ref_id && ref_id != 0)
+            .copied()
+        {
+            self.cur_prio = m.prio;
+            self.cur_ord = m.ord;
+            self.peeked = NIL;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// `recv_marker_clear`.
+    pub fn marker_clear(&mut self, ref_id: u64) {
+        if let Some(pos) = self.markers.iter().position(|m| m.ref_id == ref_id) {
+            let m = self.markers.remove(pos);
+            self.unlink(m.prio);
+            self.unlink(m.ord);
+        }
+    }
+
+    pub fn marker_count(&self) -> usize {
+        self.markers.len()
+    }
+
+    /// Drains every message (process exit).
+    pub fn clear(&mut self) {
+        self.nodes.truncate(2);
+        self.nodes[0] = QNode {
+            prev: NIL,
+            next: NIL,
+            prio: true,
+            kind: Kind::Head,
+        };
+        self.nodes[1] = QNode {
+            prev: NIL,
+            next: NIL,
+            prio: false,
+            kind: Kind::Head,
+        };
+        self.free.clear();
+        self.prio_tail = PRIO_HEAD;
+        self.ord_tail = ORD_HEAD;
+        self.reset();
+        self.len = 0;
+        self.prio_len = 0;
+        self.markers.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn m(i: i64) -> OwnedTerm {
+        OwnedTerm::immediate(Eterm::small(i))
+    }
+
+    #[test]
+    fn selective_receive_and_priority() {
+        let mut q = MsgQueue::new();
+        for i in 0..5 {
+            q.push(m(i), false);
+        }
+        // Skip 0,1 then take 2.
+        assert_eq!(q.peek(), Some(Eterm::small(0)));
+        q.advance();
+        assert_eq!(q.peek(), Some(Eterm::small(1)));
+        q.advance();
+        assert_eq!(q.peek(), Some(Eterm::small(2)));
+        assert_eq!(q.remove().unwrap().term, Eterm::small(2));
+        // Priority bypasses.
+        q.push(m(100), true);
+        assert_eq!(q.peek(), Some(Eterm::small(100)));
+        q.remove();
+        assert_eq!(q.peek(), Some(Eterm::small(0)));
+        assert_eq!(q.len(), 4);
+    }
+
+    #[test]
+    fn new_messages_continue_scan_and_markers() {
+        let mut q = MsgQueue::new();
+        for i in 0..3 {
+            q.push(m(i), false);
+        }
+        while q.peek().is_some() {
+            q.advance();
+        }
+        q.push(m(7), false);
+        assert_eq!(
+            q.peek(),
+            Some(Eterm::small(7)),
+            "scan resumes at new arrivals"
+        );
+        q.reset();
+        let mk = q.marker_reserve();
+        q.marker_bind(mk, 42);
+        q.push(m(8), false);
+        q.reset();
+        assert!(q.marker_use(42));
+        assert_eq!(
+            q.peek(),
+            Some(Eterm::small(8)),
+            "marker skips older messages"
+        );
+        q.remove();
+        q.marker_clear(42);
+        assert_eq!(q.marker_count(), 0);
+        assert_eq!(q.peek(), Some(Eterm::small(0)));
+    }
+
+    #[test]
+    fn mpsc_preserves_per_sender_order() {
+        let q = std::sync::Arc::new(SignalQueue::new());
+        let hs: Vec<_> = (0..4)
+            .map(|t| {
+                let q = q.clone();
+                std::thread::spawn(move || {
+                    for i in 0..1000 {
+                        q.push(Signal::Msg(OwnedTerm::immediate(Eterm::small(
+                            t * 10000 + i,
+                        ))));
+                    }
+                })
+            })
+            .collect();
+        let mut got = Vec::new();
+        while got.len() < 4000 {
+            for s in q.take_all() {
+                if let Signal::Msg(m) = s {
+                    got.push(m.term.small_value());
+                }
+            }
+        }
+        for h in hs {
+            h.join().unwrap();
+        }
+        for t in 0..4 {
+            let seq: Vec<i64> = got.iter().copied().filter(|v| v / 10000 == t).collect();
+            assert!(seq.windows(2).all(|w| w[0] < w[1]));
+            assert_eq!(seq.len(), 1000);
+        }
+    }
+}

@@ -1,14 +1,39 @@
-//! Soft real-time BEAM runtime (`beamrt`):
-//! - Track 4 (opus-runtime): `term`, `process`, `gc`, `scheduler`, `mailbox`, `bif`, `port`
-//! - Track 5 (opus-nif-dist-ets): `nif`, `ets`, `dist`
+//! Soft real-time BEAM runtime (`beamrt`) for `beamc` AOT-compiled programs.
 //!
-//! ZERO bytecode interpreter, ZERO JIT.
+//! ZERO bytecode interpreter, ZERO JIT: compiled native code calls the C-ABI helpers in
+//! [`exports`]; everything else is Rust.
+//!
+//! * Track 4 (opus-runtime): [`term`], [`atom`], [`heap`], [`bignum`], [`binary`], [`map`],
+//!   [`record`], [`process`], [`asm_ctx`], [`gc`], [`mailbox`], [`scheduler`], [`bif`],
+//!   [`port`], [`exports`].
+//! * Track 5 (opus-nif-dist-ets): `nif`, `ets`, `dist`.
+//!
+//! Soft real-time design: per-process isolated heaps with per-process generational copying
+//! GC (no global stop-the-world), reduction-counted preemption (`CONTEXT_REDS` = 4000 per
+//! slice; urgent processes are stolen across schedulers), tiny lazily-committed native
+//! process stacks with a 3-instruction switch onto the scheduler OS stack for runtime code,
+//! and dirty CPU/IO pools for blocking work.
+#![allow(clippy::missing_safety_doc)]
 
+pub mod asm_ctx;
+pub mod atom;
+pub mod bif;
+pub mod bignum;
+pub mod binary;
 pub mod dist;
 pub mod ets;
+pub mod exports;
+pub mod gc;
+pub mod heap;
+pub mod mailbox;
+pub mod map;
 pub mod nif;
+pub mod port;
 pub mod process;
+pub mod record;
+pub mod scheduler;
 pub mod term;
 
-#[no_mangle]
-pub extern "C" fn beamrt_yield(_ctx: *mut process::ProcessCtx) {}
+pub use process::{Proc, ProcessCtx};
+pub use scheduler::{runtime, spawn_and_wait, spawn_rust, SpawnOpts};
+pub use term::Eterm;

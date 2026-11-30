@@ -1,0 +1,1712 @@
+//! Core OTP 29 BIFs (`erlang`, `maps`, `lists`, `records`, `code` subsets) and the
+//! arithmetic/comparison kernels behind the `beamrt_bif_*` C-ABI helpers.
+//!
+//! BIFs never trigger a GC: allocation goes to the young heap or, when it is full, to an
+//! overflow fragment (collected at the next safe point). Long-running BIFs (`length/1`,
+//! `lists:reverse/2`, `lists:member/2`, `lists:keyfind/3`, `iolist_to_binary/1`, ...)
+//! consume reductions in chunks and *trap*: they save their state in `Process::trap`,
+//! return [`Exc::trap`], the caller suspends the process for one time slice and calls the
+//! BIF again with the same arguments.
+
+use crate::atom;
+use crate::bignum::Int;
+use crate::heap::{self, OwnedTerm, TermAlloc};
+use crate::map;
+use crate::process::{Proc, Process, Trap};
+use crate::record;
+use crate::scheduler;
+use crate::term::{self, Eterm};
+use beamc_core::abi;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+/// Internal exception class used to request a trap (never visible to Erlang code).
+pub const EXC_TRAP: u64 = 0x7F;
+
+/// A raised exception (`class` is `abi::EXC_*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Exc {
+    pub class: u64,
+    pub reason: Eterm,
+}
+
+impl Exc {
+    pub fn error(reason: Eterm) -> Exc {
+        Exc {
+            class: abi::EXC_ERROR,
+            reason,
+        }
+    }
+    pub fn exit(reason: Eterm) -> Exc {
+        Exc {
+            class: abi::EXC_EXIT,
+            reason,
+        }
+    }
+    pub fn throw(reason: Eterm) -> Exc {
+        Exc {
+            class: abi::EXC_THROW,
+            reason,
+        }
+    }
+    pub fn badarg() -> Exc {
+        Exc::error(Eterm::BADARG)
+    }
+    pub fn badarith() -> Exc {
+        Exc::error(Eterm::BADARITH)
+    }
+    pub fn system_limit() -> Exc {
+        Exc::error(Eterm::SYSTEM_LIMIT)
+    }
+    pub fn trap() -> Exc {
+        Exc {
+            class: EXC_TRAP,
+            reason: Eterm::NIL,
+        }
+    }
+    pub fn is_trap(&self) -> bool {
+        self.class == EXC_TRAP
+    }
+    /// `{Tag, Value}` error reason built on the process heap.
+    pub fn error2(p: &mut Process, tag: Eterm, v: Eterm) -> Exc {
+        Exc::error(heap::make_tuple(p, &[tag, v]))
+    }
+    pub fn class_atom(&self) -> Eterm {
+        match self.class {
+            abi::EXC_THROW => Eterm::from_atom(abi::ATOM_THROW),
+            abi::EXC_EXIT => Eterm::from_atom(abi::ATOM_EXIT),
+            _ => Eterm::ERROR,
+        }
+    }
+}
+
+pub type BifResult = Result<Eterm, Exc>;
+pub type BifFn = fn(&mut Process, &[Eterm]) -> BifResult;
+
+/// Reductions charged per BIF call and per chunk of list elements in long BIFs.
+const ELEMS_PER_RED: usize = 16;
+
+#[inline]
+fn charge(p: &mut Process, reds: i64) {
+    p.ctx.reds_left -= reds;
+}
+
+// ------------------------------------------------------------------------------------------
+// Arithmetic kernels
+// ------------------------------------------------------------------------------------------
+
+fn num_f64(t: Eterm) -> Option<f64> {
+    if t.is_float() {
+        Some(t.float_value())
+    } else {
+        crate::bignum::to_f64(t)
+    }
+}
+
+fn float_result<A: TermAlloc + ?Sized>(a: &mut A, f: f64) -> BifResult {
+    if f.is_finite() {
+        Ok(heap::make_float(a, f))
+    } else {
+        Err(Exc::badarith())
+    }
+}
+
+fn int_of(t: Eterm) -> Result<Int, Exc> {
+    Int::from_term(t).ok_or_else(Exc::badarith)
+}
+
+pub fn add<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
+    if let (Some(i), Some(j)) = (x.as_small(), y.as_small()) {
+        return Ok(heap::make_int(a, i + j));
+    }
+    if x.is_float() || y.is_float() {
+        let (Some(f), Some(g)) = (num_f64(x), num_f64(y)) else {
+            return Err(Exc::badarith());
+        };
+        if !x.is_number() || !y.is_number() {
+            return Err(Exc::badarith());
+        }
+        return float_result(a, f + g);
+    }
+    Ok(int_of(x)?.add(&int_of(y)?).to_term(a))
+}
+
+pub fn sub<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
+    if let (Some(i), Some(j)) = (x.as_small(), y.as_small()) {
+        return Ok(heap::make_int(a, i - j));
+    }
+    if x.is_float() || y.is_float() {
+        if !x.is_number() || !y.is_number() {
+            return Err(Exc::badarith());
+        }
+        let (Some(f), Some(g)) = (num_f64(x), num_f64(y)) else {
+            return Err(Exc::badarith());
+        };
+        return float_result(a, f - g);
+    }
+    Ok(int_of(x)?.sub(&int_of(y)?).to_term(a))
+}
+
+pub fn mul<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
+    if let (Some(i), Some(j)) = (x.as_small(), y.as_small()) {
+        return Ok(heap::make_int_i128(a, i as i128 * j as i128));
+    }
+    if x.is_float() || y.is_float() {
+        if !x.is_number() || !y.is_number() {
+            return Err(Exc::badarith());
+        }
+        let (Some(f), Some(g)) = (num_f64(x), num_f64(y)) else {
+            return Err(Exc::badarith());
+        };
+        return float_result(a, f * g);
+    }
+    Ok(int_of(x)?.mul(&int_of(y)?).to_term(a))
+}
+
+/// `/` (always float).
+pub fn fdiv<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
+    if !x.is_number() || !y.is_number() {
+        return Err(Exc::badarith());
+    }
+    let (Some(f), Some(g)) = (num_f64(x), num_f64(y)) else {
+        return Err(Exc::badarith());
+    };
+    if g == 0.0 {
+        return Err(Exc::badarith());
+    }
+    float_result(a, f / g)
+}
+
+pub fn int_div<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
+    if let (Some(i), Some(j)) = (x.as_small(), y.as_small()) {
+        if j == 0 {
+            return Err(Exc::badarith());
+        }
+        return Ok(heap::make_int(a, i / j));
+    }
+    let (q, _) = int_of(x)?.divrem(&int_of(y)?).ok_or_else(Exc::badarith)?;
+    Ok(q.to_term(a))
+}
+
+pub fn rem<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
+    if let (Some(i), Some(j)) = (x.as_small(), y.as_small()) {
+        if j == 0 {
+            return Err(Exc::badarith());
+        }
+        return Ok(Eterm::small(i % j));
+    }
+    let (_, r) = int_of(x)?.divrem(&int_of(y)?).ok_or_else(Exc::badarith)?;
+    Ok(r.to_term(a))
+}
+
+pub fn bitop<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, op: u8) -> BifResult {
+    if let (Some(i), Some(j)) = (x.as_small(), y.as_small()) {
+        return Ok(Eterm::small(match op {
+            b'&' => i & j,
+            b'|' => i | j,
+            _ => i ^ j,
+        }));
+    }
+    Ok(int_of(x)?.bitop(&int_of(y)?, op).to_term(a))
+}
+
+pub fn bsl<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
+    let n = y.as_small().ok_or_else(Exc::badarith)?;
+    let v = int_of(x)?;
+    if n >= 0 {
+        if n > (1 << 26) && !v.is_zero() {
+            return Err(Exc::system_limit());
+        }
+        Ok(v.shl(n as u64).to_term(a))
+    } else {
+        Ok(v.shr(n.unsigned_abs()).to_term(a))
+    }
+}
+
+pub fn bsr<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
+    let n = y.as_small().ok_or_else(Exc::badarith)?;
+    bsl(a, x, Eterm::small(-n))
+}
+
+fn neg<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm) -> BifResult {
+    sub(a, Eterm::small(0), x)
+}
+
+// ------------------------------------------------------------------------------------------
+// Helpers
+// ------------------------------------------------------------------------------------------
+
+fn charlist_to_string(t: Eterm) -> Option<String> {
+    let mut s = String::new();
+    let mut cur = t;
+    while cur.is_cons() {
+        let c = cur.head().as_small()?;
+        s.push(char::from_u32(u32::try_from(c).ok()?)?);
+        cur = cur.tail();
+    }
+    if cur.is_nil() {
+        Some(s)
+    } else {
+        None
+    }
+}
+
+/// Text of a charlist, binary (UTF-8) or atom.
+pub fn text_of(t: Eterm) -> Option<String> {
+    if t.is_atom() {
+        return atom::name(t.atom_id()).map(str::to_owned);
+    }
+    if t.is_binary() {
+        return String::from_utf8(crate::binary::to_bytes(t)).ok();
+    }
+    charlist_to_string(t)
+}
+
+fn bool_arg(t: Eterm) -> Result<bool, Exc> {
+    if t == Eterm::TRUE {
+        Ok(true)
+    } else if t == Eterm::FALSE {
+        Ok(false)
+    } else {
+        Err(Exc::badarg())
+    }
+}
+
+fn as_usize(t: Eterm) -> Result<usize, Exc> {
+    t.as_small()
+        .filter(|v| *v >= 0)
+        .map(|v| v as usize)
+        .ok_or_else(Exc::badarg)
+}
+
+fn float_to_text(f: f64) -> String {
+    // OTP's float_to_list/1 uses scientific format with 20 significant digits.
+    let s = format!("{f:.20e}");
+    let (m, e) = s.split_once('e').unwrap_or((&s, "0"));
+    let e: i32 = e.parse().unwrap_or(0);
+    format!("{m}e{}{:02}", if e < 0 { '-' } else { '+' }, e.abs())
+}
+
+fn parse_float_text(s: &str) -> Option<f64> {
+    // Erlang requires digits on both sides of the dot.
+    let b = s.as_bytes();
+    let dot = s.find('.')?;
+    if dot == 0
+        || !b[dot - 1].is_ascii_digit()
+        || dot + 1 >= b.len()
+        || !b[dot + 1].is_ascii_digit()
+    {
+        return None;
+    }
+    s.parse::<f64>().ok().filter(|f| f.is_finite())
+}
+
+// ------------------------------------------------------------------------------------------
+// BIF implementations
+// ------------------------------------------------------------------------------------------
+
+macro_rules! arith2 {
+    ($name:ident, $f:expr) => {
+        fn $name(p: &mut Process, a: &[Eterm]) -> BifResult {
+            charge(p, 1);
+            $f(p, a[0], a[1])
+        }
+    };
+}
+arith2!(b_add, add);
+arith2!(b_sub, sub);
+arith2!(b_mul, mul);
+arith2!(b_fdiv, fdiv);
+arith2!(b_div, int_div);
+arith2!(b_rem, rem);
+arith2!(b_bsl, bsl);
+arith2!(b_bsr, bsr);
+fn b_band(p: &mut Process, a: &[Eterm]) -> BifResult {
+    bitop(p, a[0], a[1], b'&')
+}
+fn b_bor(p: &mut Process, a: &[Eterm]) -> BifResult {
+    bitop(p, a[0], a[1], b'|')
+}
+fn b_bxor(p: &mut Process, a: &[Eterm]) -> BifResult {
+    bitop(p, a[0], a[1], b'^')
+}
+fn b_bnot(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if let Some(i) = a[0].as_small() {
+        return Ok(Eterm::small(!i));
+    }
+    Ok(int_of(a[0])?.bnot().to_term(p))
+}
+fn b_neg(p: &mut Process, a: &[Eterm]) -> BifResult {
+    neg(p, a[0])
+}
+fn b_plus1(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if a[0].is_number() {
+        Ok(a[0])
+    } else {
+        Err(Exc::badarith())
+    }
+}
+fn b_abs(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let x = a[0];
+    if x.is_float() {
+        return float_result(p, x.float_value().abs());
+    }
+    let i = Int::from_term(x).ok_or_else(Exc::badarg)?;
+    Ok(if i.neg { i.negated().to_term(p) } else { x })
+}
+fn b_float(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if a[0].is_float() {
+        return Ok(a[0]);
+    }
+    let f = crate::bignum::to_f64(a[0]).ok_or_else(Exc::badarg)?;
+    if !a[0].is_integer() {
+        return Err(Exc::badarg());
+    }
+    Ok(heap::make_float(p, f))
+}
+fn rounding(p: &mut Process, x: Eterm, f: fn(f64) -> f64) -> BifResult {
+    if x.is_integer() {
+        return Ok(x);
+    }
+    if !x.is_float() {
+        return Err(Exc::badarg());
+    }
+    Ok(Int::from_f64_trunc(f(x.float_value())).to_term(p))
+}
+fn b_trunc(p: &mut Process, a: &[Eterm]) -> BifResult {
+    rounding(p, a[0], f64::trunc)
+}
+fn b_round(p: &mut Process, a: &[Eterm]) -> BifResult {
+    rounding(p, a[0], f64::round)
+}
+fn b_ceil(p: &mut Process, a: &[Eterm]) -> BifResult {
+    rounding(p, a[0], f64::ceil)
+}
+fn b_floor(p: &mut Process, a: &[Eterm]) -> BifResult {
+    rounding(p, a[0], f64::floor)
+}
+fn b_max(_: &mut Process, a: &[Eterm]) -> BifResult {
+    Ok(if term::cmp(a[0], a[1]) == std::cmp::Ordering::Less {
+        a[1]
+    } else {
+        a[0]
+    })
+}
+fn b_min(_: &mut Process, a: &[Eterm]) -> BifResult {
+    Ok(if term::cmp(a[1], a[0]) == std::cmp::Ordering::Less {
+        a[1]
+    } else {
+        a[0]
+    })
+}
+
+macro_rules! cmp_bif {
+    ($name:ident, $e:expr) => {
+        fn $name(_: &mut Process, a: &[Eterm]) -> BifResult {
+            Ok(Eterm::from_bool($e(a[0], a[1])))
+        }
+    };
+}
+cmp_bif!(b_eq, term::eq);
+cmp_bif!(b_ne, |x, y| !term::eq(x, y));
+cmp_bif!(b_eqx, term::eq_exact);
+cmp_bif!(b_nex, |x, y| !term::eq_exact(x, y));
+cmp_bif!(b_lt, |x, y| term::cmp(x, y) == std::cmp::Ordering::Less);
+cmp_bif!(b_gt, |x, y| term::cmp(x, y) == std::cmp::Ordering::Greater);
+cmp_bif!(b_le, |x, y| term::cmp(x, y) != std::cmp::Ordering::Greater);
+cmp_bif!(b_ge, |x, y| term::cmp(x, y) != std::cmp::Ordering::Less);
+
+fn b_not(_: &mut Process, a: &[Eterm]) -> BifResult {
+    Ok(Eterm::from_bool(!bool_arg(a[0])?))
+}
+fn b_and(_: &mut Process, a: &[Eterm]) -> BifResult {
+    let (x, y) = (bool_arg(a[0])?, bool_arg(a[1])?);
+    Ok(Eterm::from_bool(x && y))
+}
+fn b_or(_: &mut Process, a: &[Eterm]) -> BifResult {
+    let (x, y) = (bool_arg(a[0])?, bool_arg(a[1])?);
+    Ok(Eterm::from_bool(x || y))
+}
+fn b_xor(_: &mut Process, a: &[Eterm]) -> BifResult {
+    let (x, y) = (bool_arg(a[0])?, bool_arg(a[1])?);
+    Ok(Eterm::from_bool(x ^ y))
+}
+
+macro_rules! type_test {
+    ($name:ident, $m:ident) => {
+        fn $name(_: &mut Process, a: &[Eterm]) -> BifResult {
+            Ok(Eterm::from_bool(a[0].$m()))
+        }
+    };
+}
+type_test!(b_is_atom, is_atom);
+type_test!(b_is_binary, is_binary);
+type_test!(b_is_bitstring, is_bitstring);
+type_test!(b_is_boolean, is_boolean);
+type_test!(b_is_float, is_float);
+type_test!(b_is_function, is_fun);
+type_test!(b_is_integer, is_integer);
+type_test!(b_is_list, is_list);
+type_test!(b_is_map, is_map);
+type_test!(b_is_number, is_number);
+type_test!(b_is_pid, is_pid);
+type_test!(b_is_port, is_port);
+type_test!(b_is_reference, is_ref);
+type_test!(b_is_tuple, is_tuple);
+type_test!(b_is_record1, is_record);
+
+fn fun_arity(f: Eterm) -> Option<u32> {
+    if !f.is_fun() {
+        return None;
+    }
+    if f.subtag() == abi::HDR_EXPORT {
+        Some(f.word_term(2).small_value() as u32)
+    } else {
+        Some(unsafe { (*(f.word(0) as *const term::FunEntry)).arity })
+    }
+}
+fn b_is_function2(_: &mut Process, a: &[Eterm]) -> BifResult {
+    let n = as_usize(a[1])?;
+    Ok(Eterm::from_bool(fun_arity(a[0]) == Some(n as u32)))
+}
+fn b_is_record2(_: &mut Process, a: &[Eterm]) -> BifResult {
+    let r = a[0];
+    if r.is_record() {
+        return Ok(Eterm::from_bool(record::desc_of(r).name == a[1]));
+    }
+    // Classic tuple records.
+    Ok(Eterm::from_bool(
+        r.is_tuple() && !r.tuple_elems().is_empty() && r.tuple_elems()[0] == a[1],
+    ))
+}
+fn b_is_record3(_: &mut Process, a: &[Eterm]) -> BifResult {
+    let r = a[0];
+    if r.is_record() {
+        let d = record::desc_of(r);
+        return Ok(Eterm::from_bool(d.module == a[1] && d.name == a[2]));
+    }
+    let n = as_usize(a[2]).unwrap_or(usize::MAX);
+    Ok(Eterm::from_bool(
+        r.is_tuple() && r.tuple_elems().len() == n && n > 0 && r.tuple_elems()[0] == a[1],
+    ))
+}
+
+// ---- tuples ----
+fn b_element(_: &mut Process, a: &[Eterm]) -> BifResult {
+    let i = as_usize(a[0])?;
+    if !a[1].is_tuple() {
+        return Err(Exc::badarg());
+    }
+    let e = a[1].tuple_elems();
+    if i == 0 || i > e.len() {
+        return Err(Exc::badarg());
+    }
+    Ok(e[i - 1])
+}
+fn b_setelement(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let i = as_usize(a[0])?;
+    if !a[1].is_tuple() {
+        return Err(Exc::badarg());
+    }
+    let mut e = a[1].tuple_elems().to_vec();
+    if i == 0 || i > e.len() {
+        return Err(Exc::badarg());
+    }
+    e[i - 1] = a[2];
+    Ok(heap::make_tuple(p, &e))
+}
+fn b_tuple_size(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_tuple() {
+        return Err(Exc::badarg());
+    }
+    Ok(Eterm::small(a[0].tuple_elems().len() as i64))
+}
+fn b_size(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if a[0].is_tuple() {
+        return b_tuple_size(p, a);
+    }
+    b_byte_size(p, a)
+}
+fn b_tuple_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_tuple() {
+        return Err(Exc::badarg());
+    }
+    let e = a[0].tuple_elems().to_vec();
+    Ok(heap::make_list(p, &e))
+}
+fn b_list_to_tuple(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if a[0].proper_list_len().is_none() {
+        return Err(Exc::badarg());
+    }
+    let e: Vec<Eterm> = a[0].list_iter().collect();
+    Ok(heap::make_tuple(p, &e))
+}
+fn b_make_tuple(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let n = as_usize(a[0])?;
+    if n > (1 << 24) {
+        return Err(Exc::badarg());
+    }
+    Ok(heap::make_tuple(p, &vec![a[1]; n]))
+}
+fn b_append_element(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_tuple() {
+        return Err(Exc::badarg());
+    }
+    let mut e = a[0].tuple_elems().to_vec();
+    e.push(a[1]);
+    Ok(heap::make_tuple(p, &e))
+}
+
+// ---- lists (preemptible) ----
+struct LenState {
+    cur: Eterm,
+    n: usize,
+}
+
+const BIF_LENGTH: usize = 0;
+const BIF_REVERSE: usize = 1;
+const BIF_MEMBER: usize = 2;
+const BIF_KEYFIND: usize = 3;
+const BIF_IOLIST: usize = 4;
+
+fn take_trap<T: 'static>(p: &mut Process, id: usize) -> Option<Box<T>> {
+    match p.trap.take() {
+        Some(t) if t.bif == id => t.state.downcast::<T>().ok(),
+        other => {
+            p.trap = other;
+            None
+        }
+    }
+}
+
+fn set_trap<T: Send + 'static>(p: &mut Process, id: usize, st: T) -> Exc {
+    p.trap = Some(Trap {
+        bif: id,
+        state: Box::new(st),
+    });
+    Exc::trap()
+}
+
+/// Walks up to the reduction budget; returns true when the slice is exhausted.
+fn budget_chunk(p: &mut Process, steps: &mut usize) -> bool {
+    *steps += 1;
+    if (*steps).is_multiple_of(ELEMS_PER_RED) {
+        charge(p, 1);
+        return p.ctx.reds_left <= 0;
+    }
+    false
+}
+
+fn b_length(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let mut st = take_trap::<LenState>(p, BIF_LENGTH)
+        .map(|b| *b)
+        .unwrap_or(LenState { cur: a[0], n: 0 });
+    let mut steps = 0;
+    while st.cur.is_cons() {
+        st.cur = st.cur.tail();
+        st.n += 1;
+        if budget_chunk(p, &mut steps) && st.cur.is_cons() {
+            return Err(set_trap(p, BIF_LENGTH, st));
+        }
+    }
+    if !st.cur.is_nil() {
+        return Err(Exc::badarg());
+    }
+    Ok(Eterm::small(st.n as i64))
+}
+fn b_hd(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if a[0].is_cons() {
+        Ok(a[0].head())
+    } else {
+        Err(Exc::badarg())
+    }
+}
+fn b_tl(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if a[0].is_cons() {
+        Ok(a[0].tail())
+    } else {
+        Err(Exc::badarg())
+    }
+}
+
+struct RevState {
+    cur: Eterm,
+    acc: Eterm,
+}
+fn b_reverse2(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let mut st = take_trap::<RevState>(p, BIF_REVERSE)
+        .map(|b| *b)
+        .unwrap_or(RevState {
+            cur: a[0],
+            acc: a[1],
+        });
+    let mut steps = 0;
+    while st.cur.is_cons() {
+        st.acc = heap::make_cons(p, st.cur.head(), st.acc);
+        st.cur = st.cur.tail();
+        if budget_chunk(p, &mut steps) && st.cur.is_cons() {
+            return Err(set_trap(p, BIF_REVERSE, st));
+        }
+    }
+    if !st.cur.is_nil() {
+        return Err(Exc::badarg());
+    }
+    Ok(st.acc)
+}
+fn b_reverse1(p: &mut Process, a: &[Eterm]) -> BifResult {
+    b_reverse2(p, &[a[0], Eterm::NIL])
+}
+fn b_member(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let mut cur = take_trap::<Eterm>(p, BIF_MEMBER)
+        .map(|b| *b)
+        .unwrap_or(a[1]);
+    let mut steps = 0;
+    while cur.is_cons() {
+        if term::eq_exact(cur.head(), a[0]) {
+            return Ok(Eterm::TRUE);
+        }
+        cur = cur.tail();
+        if budget_chunk(p, &mut steps) && cur.is_cons() {
+            return Err(set_trap(p, BIF_MEMBER, cur));
+        }
+    }
+    if !cur.is_nil() {
+        return Err(Exc::badarg());
+    }
+    Ok(Eterm::FALSE)
+}
+fn b_keyfind(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let n = as_usize(a[1])?;
+    if n == 0 {
+        return Err(Exc::badarg());
+    }
+    let mut cur = take_trap::<Eterm>(p, BIF_KEYFIND)
+        .map(|b| *b)
+        .unwrap_or(a[2]);
+    let mut steps = 0;
+    while cur.is_cons() {
+        let h = cur.head();
+        if h.is_tuple() {
+            let e = h.tuple_elems();
+            if e.len() >= n && term::eq(e[n - 1], a[0]) {
+                return Ok(h);
+            }
+        }
+        cur = cur.tail();
+        if budget_chunk(p, &mut steps) && cur.is_cons() {
+            return Err(set_trap(p, BIF_KEYFIND, cur));
+        }
+    }
+    Ok(Eterm::FALSE)
+}
+fn b_keymember(p: &mut Process, a: &[Eterm]) -> BifResult {
+    Ok(Eterm::from_bool(b_keyfind(p, a)? != Eterm::FALSE))
+}
+fn b_keysearch(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let r = b_keyfind(p, a)?;
+    if r == Eterm::FALSE {
+        return Ok(r);
+    }
+    Ok(heap::make_tuple(p, &[atom::atom("value"), r]))
+}
+fn b_append(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if a[0].proper_list_len().is_none() {
+        return Err(Exc::badarg());
+    }
+    let e: Vec<Eterm> = a[0].list_iter().collect();
+    Ok(heap::make_list_with_tail(p, &e, a[1]))
+}
+fn b_subtract(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if a[0].proper_list_len().is_none() || a[1].proper_list_len().is_none() {
+        return Err(Exc::badarg());
+    }
+    let mut left: Vec<Option<Eterm>> = a[0].list_iter().map(Some).collect();
+    for r in a[1].list_iter() {
+        if let Some(slot) = left
+            .iter_mut()
+            .find(|x| x.is_some_and(|v| term::eq_exact(v, r)))
+        {
+            *slot = None;
+        }
+    }
+    let rest: Vec<Eterm> = left.into_iter().flatten().collect();
+    charge(p, (rest.len() / ELEMS_PER_RED) as i64);
+    Ok(heap::make_list(p, &rest))
+}
+
+// ---- atoms, strings, numbers ----
+fn b_atom_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_atom() {
+        return Err(Exc::badarg());
+    }
+    let s = atom::name(a[0].atom_id()).unwrap_or("");
+    Ok(heap::make_charlist(p, s))
+}
+fn b_atom_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_atom() {
+        return Err(Exc::badarg());
+    }
+    let s = atom::name(a[0].atom_id()).unwrap_or("");
+    Ok(heap::make_binary(p, s.as_bytes()))
+}
+fn to_atom(t: Eterm, existing: bool) -> BifResult {
+    let s = if t.is_binary() {
+        String::from_utf8(crate::binary::to_bytes(t)).map_err(|_| Exc::badarg())?
+    } else {
+        charlist_to_string(t).ok_or_else(Exc::badarg)?
+    };
+    if existing {
+        return atom::lookup(&s)
+            .map(Eterm::from_atom)
+            .ok_or_else(Exc::badarg);
+    }
+    atom::try_intern(&s)
+        .map(Eterm::from_atom)
+        .map_err(|_| Exc::system_limit())
+}
+fn b_list_to_atom(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if a[0].is_binary() {
+        return Err(Exc::badarg());
+    }
+    to_atom(a[0], false)
+}
+fn b_list_to_existing_atom(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if a[0].is_binary() {
+        return Err(Exc::badarg());
+    }
+    to_atom(a[0], true)
+}
+fn b_binary_to_atom(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_binary() {
+        return Err(Exc::badarg());
+    }
+    to_atom(a[0], false)
+}
+fn b_binary_to_existing_atom(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_binary() {
+        return Err(Exc::badarg());
+    }
+    to_atom(a[0], true)
+}
+fn radix_arg(a: &[Eterm]) -> Result<u32, Exc> {
+    if a.len() < 2 {
+        return Ok(10);
+    }
+    let r = as_usize(a[1])?;
+    if (2..=36).contains(&r) {
+        Ok(r as u32)
+    } else {
+        Err(Exc::badarg())
+    }
+}
+fn b_integer_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let r = radix_arg(a)?;
+    let i = Int::from_term(a[0]).ok_or_else(Exc::badarg)?;
+    let s = i.to_string_radix(r);
+    Ok(heap::make_charlist(p, &s))
+}
+fn b_integer_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let r = radix_arg(a)?;
+    let i = Int::from_term(a[0]).ok_or_else(Exc::badarg)?;
+    let s = i.to_string_radix(r);
+    Ok(heap::make_binary(p, s.as_bytes()))
+}
+fn parse_int(p: &mut Process, s: &str, r: u32) -> BifResult {
+    Int::parse(s, r)
+        .map(|i| i.to_term(p))
+        .ok_or_else(Exc::badarg)
+}
+fn b_list_to_integer(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let r = radix_arg(a)?;
+    let s = charlist_to_string(a[0]).ok_or_else(Exc::badarg)?;
+    parse_int(p, &s, r)
+}
+fn b_binary_to_integer(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let r = radix_arg(a)?;
+    if !a[0].is_binary() {
+        return Err(Exc::badarg());
+    }
+    let s = String::from_utf8(crate::binary::to_bytes(a[0])).map_err(|_| Exc::badarg())?;
+    parse_int(p, &s, r)
+}
+fn b_float_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_float() {
+        return Err(Exc::badarg());
+    }
+    let s = float_to_text(a[0].float_value());
+    Ok(heap::make_charlist(p, &s))
+}
+fn b_float_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_float() {
+        return Err(Exc::badarg());
+    }
+    let s = float_to_text(a[0].float_value());
+    Ok(heap::make_binary(p, s.as_bytes()))
+}
+fn b_list_to_float(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let s = charlist_to_string(a[0]).ok_or_else(Exc::badarg)?;
+    let f = parse_float_text(&s).ok_or_else(Exc::badarg)?;
+    Ok(heap::make_float(p, f))
+}
+fn b_binary_to_float(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_binary() {
+        return Err(Exc::badarg());
+    }
+    let s = String::from_utf8(crate::binary::to_bytes(a[0])).map_err(|_| Exc::badarg())?;
+    let f = parse_float_text(&s).ok_or_else(Exc::badarg)?;
+    Ok(heap::make_float(p, f))
+}
+
+// ---- binaries ----
+fn b_byte_size(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_bitstring() {
+        return Err(Exc::badarg());
+    }
+    Ok(Eterm::small(crate::binary::byte_size(a[0]) as i64))
+}
+fn b_bit_size(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_bitstring() {
+        return Err(Exc::badarg());
+    }
+    Ok(Eterm::small(crate::binary::bit_size(a[0]) as i64))
+}
+fn b_binary_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_binary() {
+        return Err(Exc::badarg());
+    }
+    let b = crate::binary::to_bytes(a[0]);
+    charge(p, (b.len() / (ELEMS_PER_RED * 4)) as i64);
+    Ok(heap::make_bytelist(p, &b))
+}
+
+struct IoState {
+    out: Vec<u8>,
+    stack: Vec<Eterm>,
+}
+/// `iolist_to_binary/1` / `list_to_binary/1` — preemptible.
+fn b_iolist_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if a[0].is_binary() {
+        return Ok(a[0]);
+    }
+    let mut st = take_trap::<IoState>(p, BIF_IOLIST)
+        .map(|b| *b)
+        .unwrap_or(IoState {
+            out: Vec::new(),
+            stack: vec![a[0]],
+        });
+    let mut steps = 0;
+    while let Some(cur) = st.stack.pop() {
+        if cur.is_nil() {
+            continue;
+        }
+        if cur.is_binary() {
+            st.out.extend_from_slice(&crate::binary::to_bytes(cur));
+        } else if cur.is_cons() {
+            st.stack.push(cur.tail());
+            let h = cur.head();
+            if let Some(b) = h.as_small() {
+                if !(0..=255).contains(&b) {
+                    return Err(Exc::badarg());
+                }
+                st.out.push(b as u8);
+            } else if h.is_list() || h.is_binary() {
+                st.stack.push(h);
+            } else {
+                return Err(Exc::badarg());
+            }
+        } else {
+            return Err(Exc::badarg());
+        }
+        if budget_chunk(p, &mut steps) && !st.stack.is_empty() {
+            return Err(set_trap(p, BIF_IOLIST, st));
+        }
+    }
+    Ok(heap::make_binary_from_vec(p, st.out))
+}
+fn b_iolist_size(_: &mut Process, a: &[Eterm]) -> BifResult {
+    let mut out = Vec::new();
+    crate::binary::flatten_iolist(a[0], &mut out).map_err(|_| Exc::badarg())?;
+    Ok(Eterm::small(out.len() as i64))
+}
+fn b_binary_part(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let (b, start, len) = if a.len() == 2 {
+        if !a[1].is_tuple() || a[1].tuple_elems().len() != 2 {
+            return Err(Exc::badarg());
+        }
+        (a[0], a[1].tuple_elems()[0], a[1].tuple_elems()[1])
+    } else {
+        (a[0], a[1], a[2])
+    };
+    if !b.is_binary() {
+        return Err(Exc::badarg());
+    }
+    let s = start.as_small().ok_or_else(Exc::badarg)?;
+    let l = len.as_small().ok_or_else(Exc::badarg)?;
+    let size = crate::binary::byte_size(b) as i64;
+    let (from, to) = if l >= 0 { (s, s + l) } else { (s + l, s) };
+    if from < 0 || to > size {
+        return Err(Exc::badarg());
+    }
+    let (base, off, _) = crate::binary::parts(b);
+    let orig = if b.subtag() == abi::HDR_SUB_BIN {
+        b.word_term(2)
+    } else {
+        b
+    };
+    let _ = base;
+    Ok(heap::make_sub_binary(
+        p,
+        orig,
+        off + from as u64 * 8,
+        (to - from) as u64 * 8,
+    ))
+}
+fn b_split_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let n = as_usize(a[1])?;
+    if !a[0].is_binary() || n as u64 > crate::binary::byte_size(a[0]) {
+        return Err(Exc::badarg());
+    }
+    let size = crate::binary::byte_size(a[0]) as i64;
+    let l = b_binary_part(p, &[a[0], Eterm::small(0), Eterm::small(n as i64)])?;
+    let r = b_binary_part(
+        p,
+        &[a[0], Eterm::small(n as i64), Eterm::small(size - n as i64)],
+    )?;
+    Ok(heap::make_tuple(p, &[l, r]))
+}
+
+// ---- maps ----
+fn badmap(p: &mut Process, m: Eterm) -> Exc {
+    Exc::error2(p, Eterm::from_atom(abi::ATOM_BADMAP), m)
+}
+fn b_map_size(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_map() {
+        return Err(badmap(p, a[0]));
+    }
+    Ok(Eterm::small(map::size(a[0]) as i64))
+}
+fn b_maps_get(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[1].is_map() {
+        return Err(badmap(p, a[1]));
+    }
+    match map::get(a[1], a[0]) {
+        Some(v) => Ok(v),
+        None if a.len() == 3 => Ok(a[2]),
+        None => Err(Exc::error2(p, Eterm::from_atom(abi::ATOM_BADKEY), a[0])),
+    }
+}
+fn b_map_get(p: &mut Process, a: &[Eterm]) -> BifResult {
+    b_maps_get(p, a)
+}
+fn b_maps_find(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[1].is_map() {
+        return Err(badmap(p, a[1]));
+    }
+    match map::get(a[1], a[0]) {
+        Some(v) => Ok(heap::make_tuple(p, &[Eterm::OK, v])),
+        None => Ok(atom::atom("error")),
+    }
+}
+fn b_is_map_key(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[1].is_map() {
+        return Err(badmap(p, a[1]));
+    }
+    Ok(Eterm::from_bool(map::get(a[1], a[0]).is_some()))
+}
+fn b_maps_put(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[2].is_map() {
+        return Err(badmap(p, a[2]));
+    }
+    Ok(map::put(p, a[2], a[0], a[1]))
+}
+fn b_maps_update(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[2].is_map() {
+        return Err(badmap(p, a[2]));
+    }
+    if map::get(a[2], a[0]).is_none() {
+        return Err(Exc::error2(p, Eterm::from_atom(abi::ATOM_BADKEY), a[0]));
+    }
+    Ok(map::put(p, a[2], a[0], a[1]))
+}
+fn b_maps_remove(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[1].is_map() {
+        return Err(badmap(p, a[1]));
+    }
+    Ok(map::remove(p, a[1], a[0]))
+}
+fn b_maps_take(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[1].is_map() {
+        return Err(badmap(p, a[1]));
+    }
+    match map::get(a[1], a[0]) {
+        Some(v) => {
+            let m = map::remove(p, a[1], a[0]);
+            Ok(heap::make_tuple(p, &[v, m]))
+        }
+        None => Ok(atom::atom("error")),
+    }
+}
+fn b_maps_keys(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_map() {
+        return Err(badmap(p, a[0]));
+    }
+    let ks: Vec<Eterm> = map::sorted_entries(a[0]).into_iter().map(|e| e.0).collect();
+    Ok(heap::make_list(p, &ks))
+}
+fn b_maps_values(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_map() {
+        return Err(badmap(p, a[0]));
+    }
+    let vs: Vec<Eterm> = map::sorted_entries(a[0]).into_iter().map(|e| e.1).collect();
+    Ok(heap::make_list(p, &vs))
+}
+fn b_maps_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_map() {
+        return Err(badmap(p, a[0]));
+    }
+    let es = map::sorted_entries(a[0]);
+    let ts: Vec<Eterm> = es
+        .into_iter()
+        .map(|(k, v)| heap::make_tuple(p, &[k, v]))
+        .collect();
+    Ok(heap::make_list(p, &ts))
+}
+fn b_maps_from_list(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if a[0].proper_list_len().is_none() {
+        return Err(Exc::badarg());
+    }
+    let mut pairs = Vec::new();
+    for e in a[0].list_iter() {
+        if !e.is_tuple() || e.tuple_elems().len() != 2 {
+            return Err(Exc::badarg());
+        }
+        pairs.push((e.tuple_elems()[0], e.tuple_elems()[1]));
+    }
+    Ok(map::from_pairs(p, &pairs))
+}
+fn b_maps_new(p: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(map::empty(p))
+}
+fn b_maps_merge(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_map() {
+        return Err(badmap(p, a[0]));
+    }
+    if !a[1].is_map() {
+        return Err(badmap(p, a[1]));
+    }
+    let mut pairs = map::sorted_entries(a[0]);
+    pairs.extend(map::sorted_entries(a[1]));
+    Ok(map::from_pairs(p, &pairs))
+}
+
+// ---- native records ----
+fn record_err(p: &mut Process, rec: Eterm, e: record::RecordError) -> Exc {
+    match e {
+        record::RecordError::BadRecord => {
+            Exc::error2(p, Eterm::from_atom(abi::ATOM_BADRECORD), rec)
+        }
+        record::RecordError::BadField(f) => {
+            let d = record::desc_of(rec);
+            let mn = heap::make_tuple(p, &[d.module, d.name]);
+            let inner = heap::make_tuple(p, &[mn, f]);
+            Exc::error2(p, atom::atom("badfield"), inner)
+        }
+    }
+}
+fn b_records_get(p: &mut Process, a: &[Eterm]) -> BifResult {
+    record::get(a[1], a[0]).map_err(|e| record_err(p, a[1], e))
+}
+fn b_records_get_module(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_record() {
+        return Err(record_err(p, a[0], record::RecordError::BadRecord));
+    }
+    Ok(record::desc_of(a[0]).module)
+}
+fn b_records_get_name(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_record() {
+        return Err(record_err(p, a[0], record::RecordError::BadRecord));
+    }
+    Ok(record::desc_of(a[0]).name)
+}
+fn b_records_is_exported(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_record() {
+        return Err(record_err(p, a[0], record::RecordError::BadRecord));
+    }
+    Ok(Eterm::from_bool(record::desc_of(a[0]).exported))
+}
+fn b_records_get_field_names(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_record() {
+        return Err(record_err(p, a[0], record::RecordError::BadRecord));
+    }
+    let f = record::desc_of(a[0]).fields.clone();
+    Ok(heap::make_list(p, &f))
+}
+/// `records:update(Rec, Module, Name, #{Field => Value})`.
+fn b_records_update(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let rec = a[0];
+    if !rec.is_record() || !a[3].is_map() {
+        return Err(Exc::badarg());
+    }
+    let d = record::desc_of(rec);
+    if d.module != a[1] || d.name != a[2] {
+        return Err(record_err(p, rec, record::RecordError::BadRecord));
+    }
+    let ups = map::sorted_entries(a[3]);
+    record::update(p, rec, &ups).map_err(|e| record_err(p, rec, e))
+}
+/// `records:create(Module, Name, #{Field => Value}, Opts)`.
+fn b_records_create(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let d = record::find(a[0], a[1]).ok_or_else(|| {
+        let mn = heap::make_tuple(p, &[a[0], a[1]]);
+        Exc::error2(p, Eterm::from_atom(abi::ATOM_BADRECORD), mn)
+    })?;
+    if !a[2].is_map() {
+        return Err(Exc::badarg());
+    }
+    let mut vals = Vec::with_capacity(d.fields.len());
+    for f in &d.fields {
+        match map::get(a[2], *f) {
+            Some(v) => vals.push(v),
+            None => {
+                let mn = heap::make_tuple(p, &[d.module, d.name]);
+                let inner = heap::make_tuple(p, &[mn, *f]);
+                return Err(Exc::error2(p, atom::atom("novalue"), inner));
+            }
+        }
+    }
+    Ok(record::make(p, d, &vals))
+}
+
+// ---- processes ----
+fn b_self(p: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(p.pid())
+}
+fn b_node0(_: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(term::local_node())
+}
+fn b_node1(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if a[0].is_immed() || a[0].is_local_ref() {
+        return Ok(term::local_node());
+    }
+    if a[0].is_pid() || a[0].is_port() || a[0].is_ref() {
+        return Ok(a[0].word_term(0));
+    }
+    Err(Exc::badarg())
+}
+fn b_make_ref(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let id = scheduler::new_ref_id();
+    Ok(heap::make_ref(p, id, 0))
+}
+fn b_link(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_pid() && !a[0].is_port() {
+        return Err(Exc::badarg());
+    }
+    scheduler::link(p, a[0]);
+    Ok(Eterm::TRUE)
+}
+fn b_unlink(p: &mut Process, a: &[Eterm]) -> BifResult {
+    scheduler::unlink(p, a[0]);
+    Ok(Eterm::TRUE)
+}
+fn b_monitor(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if a[0] != atom::atom("process") {
+        return Err(Exc::badarg());
+    }
+    if !a[1].is_pid() && !a[1].is_atom() {
+        return Err(Exc::badarg());
+    }
+    Ok(scheduler::monitor(p, a[1]))
+}
+fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_ref() {
+        return Err(Exc::badarg());
+    }
+    let r = scheduler::demonitor(p, a[0]);
+    if a.len() == 2 && a[1].list_iter().any(|o| o == atom::atom("flush")) {
+        // Drop a pending DOWN for this monitor.
+        let rid = a[0].word(0);
+        while let Some(m) = p.mbox.peek() {
+            if m.is_tuple()
+                && m.tuple_elems().len() == 5
+                && m.tuple_elems()[1].is_local_ref()
+                && m.tuple_elems()[1].word(0) == rid
+            {
+                scheduler::recv_remove(p);
+                break;
+            }
+            p.mbox.advance();
+        }
+        p.mbox.reset();
+    }
+    let _ = r;
+    Ok(Eterm::TRUE)
+}
+fn b_exit1(_: &mut Process, a: &[Eterm]) -> BifResult {
+    Err(Exc::exit(a[0]))
+}
+fn b_exit2(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_pid() && !a[0].is_port() {
+        return Err(Exc::badarg());
+    }
+    scheduler::send_exit(p.pid(), a[0], a[1], false);
+    Ok(Eterm::TRUE)
+}
+fn b_error(_: &mut Process, a: &[Eterm]) -> BifResult {
+    Err(Exc::error(a[0]))
+}
+fn b_throw(_: &mut Process, a: &[Eterm]) -> BifResult {
+    Err(Exc::throw(a[0]))
+}
+fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let flag = a[0];
+    if flag == atom::atom("trap_exit") {
+        let new = bool_arg(a[1])?;
+        return Ok(Eterm::from_bool(std::mem::replace(&mut p.trap_exit, new)));
+    }
+    if flag == atom::atom("priority") {
+        let pr = crate::process::Priority::from_atom(a[1]).ok_or_else(Exc::badarg)?;
+        let old = p
+            .shared()
+            .priority
+            .swap(pr as u8, std::sync::atomic::Ordering::Relaxed);
+        return Ok(crate::process::Priority::from_u8(old).atom());
+    }
+    if flag == atom::atom("fullsweep_after") {
+        let n = as_usize(a[1])?;
+        let old = std::mem::replace(&mut p.heap.fullsweep_after, n.min(u32::MAX as usize) as u32);
+        return Ok(Eterm::small(old as i64));
+    }
+    if flag == atom::atom("min_heap_size") {
+        let n = as_usize(a[1])?;
+        let old = std::mem::replace(&mut p.heap.min_heap, n.max(crate::process::MIN_HEAP_SIZE));
+        return Ok(Eterm::small(old as i64));
+    }
+    Err(Exc::badarg())
+}
+fn b_is_process_alive(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_pid() {
+        return Err(Exc::badarg());
+    }
+    Ok(Eterm::from_bool(scheduler::is_alive(a[0])))
+}
+fn b_register(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let _ = p;
+    if scheduler::register_name(a[0], a[1]) {
+        Ok(Eterm::TRUE)
+    } else {
+        Err(Exc::badarg())
+    }
+}
+fn b_unregister(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if scheduler::unregister_name(a[0]) {
+        Ok(Eterm::TRUE)
+    } else {
+        Err(Exc::badarg())
+    }
+}
+fn b_whereis(_: &mut Process, a: &[Eterm]) -> BifResult {
+    Ok(scheduler::whereis(a[0]).unwrap_or(Eterm::UNDEFINED))
+}
+fn b_registered(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let r = scheduler::registered();
+    Ok(heap::make_list(p, &r))
+}
+fn b_processes(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let pids: Vec<Eterm> = scheduler::runtime()
+        .pids()
+        .into_iter()
+        .map(Eterm::from_pid)
+        .collect();
+    Ok(heap::make_list(p, &pids))
+}
+fn b_send(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let prio = a.len() == 3 && a[2].list_iter().any(|o| o == atom::atom("priority"));
+    scheduler::send(Some(p), a[0], a[1], prio).map_err(|_| Exc::badarg())?;
+    Ok(if a.len() == 3 { Eterm::OK } else { a[1] })
+}
+fn b_alias(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let prio = a
+        .first()
+        .is_some_and(|o| o.list_iter().any(|x| x == atom::atom("priority")));
+    Ok(scheduler::alias(p, prio))
+}
+fn b_unalias(p: &mut Process, a: &[Eterm]) -> BifResult {
+    Ok(Eterm::from_bool(scheduler::unalias(p, a[0])))
+}
+fn timer_dest(a: Eterm) -> Result<Eterm, Exc> {
+    if a.is_pid() || a.is_atom() {
+        Ok(a)
+    } else {
+        Err(Exc::badarg())
+    }
+}
+fn b_send_after(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let ms = as_usize(a[0])? as u64;
+    let dest = timer_dest(a[1])?;
+    let tref = scheduler::send_after(ms, dest, OwnedTerm::copy_of(a[2]));
+    Ok(heap::make_ref(p, tref, 0))
+}
+fn b_start_timer(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let ms = as_usize(a[0])? as u64;
+    let dest = timer_dest(a[1])?;
+    let tref = scheduler::new_ref_id();
+    // {timeout, TRef, Msg}: the ref must be known before scheduling.
+    let msg = OwnedTerm::build(|f| {
+        let r = heap::make_ref(f, tref, 0);
+        let m = heap::copy_term(a[2], f);
+        heap::make_tuple(f, &[atom::atom("timeout"), r, m])
+    });
+    let real = scheduler::send_after(ms, dest, msg);
+    // Alias the user-visible ref to the scheduled timer id.
+    TIMER_ALIAS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(tref, real);
+    Ok(heap::make_ref(p, tref, 0))
+}
+static TIMER_ALIAS: std::sync::LazyLock<std::sync::Mutex<HashMap<u64, u64>>> =
+    std::sync::LazyLock::new(Default::default);
+fn timer_id(r: Eterm) -> Result<u64, Exc> {
+    if !r.is_local_ref() {
+        return Err(Exc::badarg());
+    }
+    let id = r.word(0);
+    Ok(TIMER_ALIAS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .copied()
+        .unwrap_or(id))
+}
+fn b_cancel_timer(_: &mut Process, a: &[Eterm]) -> BifResult {
+    Ok(match scheduler::cancel_timer(timer_id(a[0])?) {
+        Some(ms) => Eterm::small(ms as i64),
+        None => Eterm::FALSE,
+    })
+}
+fn b_read_timer(_: &mut Process, a: &[Eterm]) -> BifResult {
+    Ok(match scheduler::read_timer(timer_id(a[0])?) {
+        Some(ms) => Eterm::small(ms as i64),
+        None => Eterm::FALSE,
+    })
+}
+fn time_unit_div(unit: Option<Eterm>) -> Result<u128, Exc> {
+    let Some(u) = unit else { return Ok(1) };
+    let n = atom::name(u.atom_id()).unwrap_or("");
+    if !u.is_atom() {
+        return Err(Exc::badarg());
+    }
+    Ok(match n {
+        "native" | "nanosecond" => 1,
+        "microsecond" => 1_000,
+        "millisecond" => 1_000_000,
+        "second" => 1_000_000_000,
+        _ => return Err(Exc::badarg()),
+    })
+}
+fn b_monotonic_time(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let d = time_unit_div(a.first().copied())?;
+    let ns = scheduler::runtime().start.elapsed().as_nanos() / d;
+    Ok(heap::make_int_i128(p, ns as i128))
+}
+fn b_system_time(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let d = time_unit_div(a.first().copied())?;
+    let ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+        / d;
+    Ok(heap::make_int_i128(p, ns as i128))
+}
+fn b_timestamp(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let us = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_micros())
+        .unwrap_or(0) as i64;
+    Ok(heap::make_tuple(
+        p,
+        &[
+            Eterm::small(us / 1_000_000_000_000),
+            Eterm::small((us / 1_000_000) % 1_000_000),
+            Eterm::small(us % 1_000_000),
+        ],
+    ))
+}
+fn b_unique_integer(p: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(heap::make_int(p, scheduler::new_ref_id() as i64))
+}
+fn b_phash2(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let range = if a.len() == 2 {
+        as_usize(a[1])?.max(1) as u64
+    } else {
+        1 << 27
+    };
+    let h = term::hash_term(a[0], 0x5048_4153) % range;
+    let _ = p;
+    Ok(Eterm::small(h as i64))
+}
+fn b_garbage_collect(p: &mut Process, _: &[Eterm]) -> BifResult {
+    // Request a fullsweep at the next safe point (BIFs never move the heap).
+    p.heap.minor_since_major = p.heap.fullsweep_after;
+    p.ctx.heap_limit = p.ctx.heap_top;
+    Ok(Eterm::TRUE)
+}
+fn b_yield(p: &mut Process, _: &[Eterm]) -> BifResult {
+    p.ctx.reds_left = 0;
+    Ok(Eterm::TRUE)
+}
+fn b_process_info(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let pid = a[0];
+    if !pid.is_local_pid() {
+        return Err(Exc::badarg());
+    }
+    let key = a[1];
+    let k = atom::name(key.atom_id()).unwrap_or("");
+    let me = pid == p.pid();
+    let val = if me {
+        match k {
+            "message_queue_len" => {
+                scheduler::fetch_signals(p);
+                Eterm::small(p.mbox.len() as i64)
+            }
+            "heap_size" => Eterm::small(p.heap.young.words() as i64),
+            "total_heap_size" => Eterm::small(p.heap_words() as i64),
+            "reductions" => Eterm::small(p.reductions as i64),
+            "trap_exit" => Eterm::from_bool(p.trap_exit),
+            "priority" => crate::process::Priority::from_u8(
+                p.shared()
+                    .priority
+                    .load(std::sync::atomic::Ordering::Relaxed),
+            )
+            .atom(),
+            "registered_name" => p.name.unwrap_or(Eterm::NIL),
+            "links" => {
+                let l = p.links.clone();
+                heap::make_list(p, &l)
+            }
+            "garbage_collection" => {
+                let n = Eterm::small(p.heap.gc_count as i64);
+                let t = heap::make_tuple(p, &[atom::atom("minor_gcs"), n]);
+                heap::make_list(p, &[t])
+            }
+            _ => return Ok(Eterm::UNDEFINED),
+        }
+    } else {
+        let Some(c) = scheduler::lookup(pid.pid_id()) else {
+            return Ok(Eterm::UNDEFINED);
+        };
+        match k {
+            "message_queue_len" => Eterm::small(c.sh.inbound.approx_len() as i64),
+            "priority" => crate::process::Priority::from_u8(
+                c.sh.priority.load(std::sync::atomic::Ordering::Relaxed),
+            )
+            .atom(),
+            _ => return Ok(Eterm::UNDEFINED),
+        }
+    };
+    Ok(heap::make_tuple(p, &[key, val]))
+}
+
+// ---- process dictionary (persistent map, GC root) ----
+fn dict_map(p: &mut Process) -> Eterm {
+    if p.dict.is_map() {
+        p.dict
+    } else {
+        let m = map::empty(p);
+        p.dict = m;
+        m
+    }
+}
+fn b_put(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let d = dict_map(p);
+    let old = map::get(d, a[0]).unwrap_or(Eterm::UNDEFINED);
+    p.dict = map::put(p, d, a[0], a[1]);
+    Ok(old)
+}
+fn b_get1(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let d = dict_map(p);
+    Ok(map::get(d, a[0]).unwrap_or(Eterm::UNDEFINED))
+}
+fn b_get0(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let d = dict_map(p);
+    let es = map::sorted_entries(d);
+    let ts: Vec<Eterm> = es
+        .into_iter()
+        .map(|(k, v)| heap::make_tuple(p, &[k, v]))
+        .collect();
+    Ok(heap::make_list(p, &ts))
+}
+fn b_get_keys(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let d = dict_map(p);
+    let ks: Vec<Eterm> = map::sorted_entries(d).into_iter().map(|e| e.0).collect();
+    Ok(heap::make_list(p, &ks))
+}
+fn b_erase1(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let d = dict_map(p);
+    let old = map::get(d, a[0]).unwrap_or(Eterm::UNDEFINED);
+    p.dict = map::remove(p, d, a[0]);
+    Ok(old)
+}
+fn b_erase0(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let all = b_get0(p, a)?;
+    p.dict = Eterm::NIL;
+    Ok(all)
+}
+
+// ---- code (closed world) ----
+fn b_load_binary(p: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(heap::make_tuple(
+        p,
+        &[
+            Eterm::ERROR,
+            Eterm::from_atom(abi::ATOM_DYNAMIC_CODE_DISABLED),
+        ],
+    ))
+}
+
+// ---- ports ----
+fn b_open_port(p: &mut Process, a: &[Eterm]) -> BifResult {
+    crate::port::open_port(p, a[0], a[1])
+}
+fn b_port_command(p: &mut Process, a: &[Eterm]) -> BifResult {
+    crate::port::port_command(p, a[0], a[1])?;
+    Ok(Eterm::TRUE)
+}
+fn b_port_close(p: &mut Process, a: &[Eterm]) -> BifResult {
+    crate::port::port_close(p, a[0])?;
+    Ok(Eterm::TRUE)
+}
+fn b_port_connect(p: &mut Process, a: &[Eterm]) -> BifResult {
+    crate::port::port_connect(p, a[0], a[1])?;
+    Ok(Eterm::TRUE)
+}
+
+// ------------------------------------------------------------------------------------------
+// Registry
+// ------------------------------------------------------------------------------------------
+
+pub struct BifEntry {
+    pub module: &'static str,
+    pub name: &'static str,
+    pub arity: u8,
+    pub f: BifFn,
+}
+
+macro_rules! bifs {
+    ($( $m:literal : $n:literal / $a:literal => $f:path ),* $(,)?) => {
+        pub static BIFS: &[BifEntry] = &[ $( BifEntry { module: $m, name: $n, arity: $a, f: $f } ),* ];
+    };
+}
+
+bifs! {
+    "erlang":"+"/2 => b_add, "erlang":"-"/2 => b_sub, "erlang":"*"/2 => b_mul, "erlang":"/"/2 => b_fdiv,
+    "erlang":"div"/2 => b_div, "erlang":"rem"/2 => b_rem, "erlang":"band"/2 => b_band, "erlang":"bor"/2 => b_bor,
+    "erlang":"bxor"/2 => b_bxor, "erlang":"bsl"/2 => b_bsl, "erlang":"bsr"/2 => b_bsr, "erlang":"bnot"/1 => b_bnot,
+    "erlang":"-"/1 => b_neg, "erlang":"+"/1 => b_plus1, "erlang":"abs"/1 => b_abs, "erlang":"float"/1 => b_float,
+    "erlang":"trunc"/1 => b_trunc, "erlang":"round"/1 => b_round, "erlang":"ceil"/1 => b_ceil, "erlang":"floor"/1 => b_floor,
+    "erlang":"max"/2 => b_max, "erlang":"min"/2 => b_min,
+    "erlang":"=="/2 => b_eq, "erlang":"/="/2 => b_ne, "erlang":"=:="/2 => b_eqx, "erlang":"=/="/2 => b_nex,
+    "erlang":"<"/2 => b_lt, "erlang":">"/2 => b_gt, "erlang":"=<"/2 => b_le, "erlang":">="/2 => b_ge,
+    "erlang":"not"/1 => b_not, "erlang":"and"/2 => b_and, "erlang":"or"/2 => b_or, "erlang":"xor"/2 => b_xor,
+    "erlang":"is_atom"/1 => b_is_atom, "erlang":"is_binary"/1 => b_is_binary, "erlang":"is_bitstring"/1 => b_is_bitstring,
+    "erlang":"is_boolean"/1 => b_is_boolean, "erlang":"is_float"/1 => b_is_float, "erlang":"is_function"/1 => b_is_function,
+    "erlang":"is_function"/2 => b_is_function2, "erlang":"is_integer"/1 => b_is_integer, "erlang":"is_list"/1 => b_is_list,
+    "erlang":"is_map"/1 => b_is_map, "erlang":"is_number"/1 => b_is_number, "erlang":"is_pid"/1 => b_is_pid,
+    "erlang":"is_port"/1 => b_is_port, "erlang":"is_reference"/1 => b_is_reference, "erlang":"is_tuple"/1 => b_is_tuple,
+    "erlang":"is_record"/1 => b_is_record1, "erlang":"is_record"/2 => b_is_record2, "erlang":"is_record"/3 => b_is_record3,
+    "erlang":"element"/2 => b_element, "erlang":"setelement"/3 => b_setelement, "erlang":"tuple_size"/1 => b_tuple_size,
+    "erlang":"size"/1 => b_size, "erlang":"tuple_to_list"/1 => b_tuple_to_list, "erlang":"list_to_tuple"/1 => b_list_to_tuple,
+    "erlang":"make_tuple"/2 => b_make_tuple, "erlang":"append_element"/2 => b_append_element,
+    "erlang":"length"/1 => b_length, "erlang":"hd"/1 => b_hd, "erlang":"tl"/1 => b_tl,
+    "erlang":"++"/2 => b_append, "erlang":"--"/2 => b_subtract,
+    "erlang":"atom_to_list"/1 => b_atom_to_list, "erlang":"atom_to_binary"/1 => b_atom_to_binary, "erlang":"atom_to_binary"/2 => b_atom_to_binary,
+    "erlang":"list_to_atom"/1 => b_list_to_atom, "erlang":"list_to_existing_atom"/1 => b_list_to_existing_atom,
+    "erlang":"binary_to_atom"/1 => b_binary_to_atom, "erlang":"binary_to_atom"/2 => b_binary_to_atom,
+    "erlang":"binary_to_existing_atom"/1 => b_binary_to_existing_atom, "erlang":"binary_to_existing_atom"/2 => b_binary_to_existing_atom,
+    "erlang":"integer_to_list"/1 => b_integer_to_list, "erlang":"integer_to_list"/2 => b_integer_to_list,
+    "erlang":"integer_to_binary"/1 => b_integer_to_binary, "erlang":"integer_to_binary"/2 => b_integer_to_binary,
+    "erlang":"list_to_integer"/1 => b_list_to_integer, "erlang":"list_to_integer"/2 => b_list_to_integer,
+    "erlang":"binary_to_integer"/1 => b_binary_to_integer, "erlang":"binary_to_integer"/2 => b_binary_to_integer,
+    "erlang":"float_to_list"/1 => b_float_to_list, "erlang":"float_to_binary"/1 => b_float_to_binary,
+    "erlang":"list_to_float"/1 => b_list_to_float, "erlang":"binary_to_float"/1 => b_binary_to_float,
+    "erlang":"byte_size"/1 => b_byte_size, "erlang":"bit_size"/1 => b_bit_size, "erlang":"binary_to_list"/1 => b_binary_to_list,
+    "erlang":"list_to_binary"/1 => b_iolist_to_binary, "erlang":"iolist_to_binary"/1 => b_iolist_to_binary,
+    "erlang":"iolist_size"/1 => b_iolist_size, "erlang":"binary_part"/2 => b_binary_part, "erlang":"binary_part"/3 => b_binary_part,
+    "erlang":"split_binary"/2 => b_split_binary,
+    "erlang":"map_size"/1 => b_map_size, "erlang":"map_get"/2 => b_map_get, "erlang":"is_map_key"/2 => b_is_map_key,
+    "erlang":"self"/0 => b_self, "erlang":"node"/0 => b_node0, "erlang":"node"/1 => b_node1, "erlang":"make_ref"/0 => b_make_ref,
+    "erlang":"link"/1 => b_link, "erlang":"unlink"/1 => b_unlink, "erlang":"monitor"/2 => b_monitor,
+    "erlang":"demonitor"/1 => b_demonitor, "erlang":"demonitor"/2 => b_demonitor,
+    "erlang":"exit"/1 => b_exit1, "erlang":"exit"/2 => b_exit2, "erlang":"error"/1 => b_error, "erlang":"throw"/1 => b_throw,
+    "erlang":"process_flag"/2 => b_process_flag, "erlang":"is_process_alive"/1 => b_is_process_alive,
+    "erlang":"register"/2 => b_register, "erlang":"unregister"/1 => b_unregister, "erlang":"whereis"/1 => b_whereis,
+    "erlang":"registered"/0 => b_registered, "erlang":"processes"/0 => b_processes,
+    "erlang":"send"/2 => b_send, "erlang":"send"/3 => b_send, "erlang":"!"/2 => b_send,
+    "erlang":"alias"/0 => b_alias, "erlang":"alias"/1 => b_alias, "erlang":"unalias"/1 => b_unalias,
+    "erlang":"send_after"/3 => b_send_after, "erlang":"start_timer"/3 => b_start_timer,
+    "erlang":"cancel_timer"/1 => b_cancel_timer, "erlang":"read_timer"/1 => b_read_timer,
+    "erlang":"monotonic_time"/0 => b_monotonic_time, "erlang":"monotonic_time"/1 => b_monotonic_time,
+    "erlang":"system_time"/0 => b_system_time, "erlang":"system_time"/1 => b_system_time, "os":"system_time"/1 => b_system_time,
+    "erlang":"timestamp"/0 => b_timestamp, "erlang":"unique_integer"/0 => b_unique_integer, "erlang":"unique_integer"/1 => b_unique_integer,
+    "erlang":"phash2"/1 => b_phash2, "erlang":"phash2"/2 => b_phash2,
+    "erlang":"garbage_collect"/0 => b_garbage_collect, "erlang":"yield"/0 => b_yield,
+    "erlang":"process_info"/2 => b_process_info,
+    "erlang":"put"/2 => b_put, "erlang":"get"/1 => b_get1, "erlang":"get"/0 => b_get0, "erlang":"get_keys"/0 => b_get_keys,
+    "erlang":"erase"/1 => b_erase1, "erlang":"erase"/0 => b_erase0,
+    "erlang":"open_port"/2 => b_open_port, "erlang":"port_command"/2 => b_port_command,
+    "erlang":"port_close"/1 => b_port_close, "erlang":"port_connect"/2 => b_port_connect,
+    "maps":"get"/2 => b_maps_get, "maps":"get"/3 => b_maps_get, "maps":"find"/2 => b_maps_find, "maps":"is_key"/2 => b_is_map_key,
+    "maps":"put"/3 => b_maps_put, "maps":"update"/3 => b_maps_update, "maps":"remove"/2 => b_maps_remove, "maps":"take"/2 => b_maps_take,
+    "maps":"keys"/1 => b_maps_keys, "maps":"values"/1 => b_maps_values, "maps":"to_list"/1 => b_maps_to_list,
+    "maps":"from_list"/1 => b_maps_from_list, "maps":"new"/0 => b_maps_new, "maps":"merge"/2 => b_maps_merge, "maps":"size"/1 => b_map_size,
+    "lists":"reverse"/1 => b_reverse1, "lists":"reverse"/2 => b_reverse2, "lists":"member"/2 => b_member,
+    "lists":"keyfind"/3 => b_keyfind, "lists":"keymember"/3 => b_keymember, "lists":"keysearch"/3 => b_keysearch,
+    "records":"get"/2 => b_records_get, "records":"get_module"/1 => b_records_get_module, "records":"get_name"/1 => b_records_get_name,
+    "records":"is_exported"/1 => b_records_is_exported, "records":"get_field_names"/1 => b_records_get_field_names,
+    "records":"update"/4 => b_records_update, "records":"create"/4 => b_records_create,
+    "code":"load_binary"/3 => b_load_binary,
+    "erlang":"spawn"/1 => crate::exports::b_spawn, "erlang":"spawn"/3 => crate::exports::b_spawn,
+    "erlang":"spawn_link"/1 => crate::exports::b_spawn_link, "erlang":"spawn_link"/3 => crate::exports::b_spawn_link,
+    "erlang":"spawn_monitor"/1 => crate::exports::b_spawn_monitor, "erlang":"spawn_monitor"/3 => crate::exports::b_spawn_monitor,
+    "erlang":"spawn_opt"/2 => crate::exports::b_spawn_opt, "erlang":"spawn_opt"/4 => crate::exports::b_spawn_opt,
+    "erlang":"function_exported"/3 => crate::exports::b_function_exported,
+}
+
+fn index() -> &'static HashMap<(u32, u32, u8), usize> {
+    static IDX: OnceLock<HashMap<(u32, u32, u8), usize>> = OnceLock::new();
+    IDX.get_or_init(|| {
+        BIFS.iter()
+            .enumerate()
+            .map(|(i, b)| ((atom::intern(b.module), atom::intern(b.name), b.arity), i))
+            .collect()
+    })
+}
+
+/// BIF index for `{M, F, A}` (atoms), used by compiled code through `beamrt_call_bif`.
+pub fn lookup(m: Eterm, f: Eterm, arity: usize) -> Option<usize> {
+    if !m.is_atom() || !f.is_atom() || arity > 255 {
+        return None;
+    }
+    index()
+        .get(&(m.atom_id(), f.atom_id(), arity as u8))
+        .copied()
+}
+
+/// Calls BIF `idx` once (may return a trap request).
+pub fn call(p: &mut Process, idx: usize, args: &[Eterm]) -> BifResult {
+    let b = &BIFS[idx];
+    charge(p, 1);
+    (b.f)(p, args)
+}
+
+/// Calls a BIF by name from a Rust-native process, yielding through traps.
+pub fn call_by_name(h: &mut Proc, m: &str, f: &str, args: &[Eterm]) -> BifResult {
+    let idx = lookup(atom::atom(m), atom::atom(f), args.len())
+        .ok_or_else(|| Exc::error(Eterm::from_atom(abi::ATOM_UNDEF)))?;
+    loop {
+        match call(h.process(), idx, args) {
+            Err(e) if e.is_trap() => h.yield_now(),
+            r => return r,
+        }
+    }
+}

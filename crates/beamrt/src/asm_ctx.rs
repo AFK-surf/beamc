@@ -1,0 +1,789 @@
+//! Dual-stack execution: per-process native stacks, the process <-> scheduler context
+//! switch, the process entry trampoline and the OS-stack call thunks used by every
+//! C-ABI runtime helper. Hand-written for x86-64 (System V) and AArch64 (AAPCS64 on
+//! Linux and Darwin; `x18` is never touched).
+//!
+//! # Register / stack contract with compiled code
+//! * Pinned while BEAM code runs: x86-64 `r15 = ProcessCtx*`, `r14 = reds_left`,
+//!   `r13 = heap_top`; AArch64 `x28`, `x27`, `x26`. All are callee-saved in the platform
+//!   ABI, so every helper preserves them. Before calling a helper that may allocate, GC or
+//!   yield, compiled code stores `r13 -> ctx.heap_top` / `r14 -> ctx.reds_left` and reloads
+//!   both from `ctx` after the call (the helper may have run a GC or a new time slice).
+//! * BEAM code runs on the process stack: initial logical size 2 KiB (`ctx.stack_limit`),
+//!   inside a lazily committed virtual reservation (default 1 MiB, see
+//!   [`STACK_RESERVE_DEFAULT`]). `beamrt_grow_stack` lowers the limit in O(1) — no copying,
+//!   so frames may hold stack addresses (catch frames, frame pointers).
+//! * Every C-ABI helper is entered on the process stack and immediately moves to the
+//!   per-scheduler OS stack (`ctx.sched_os_sp`) with a 3-instruction switch
+//!   (`mov rbp, rsp; mov rsp, [ctx+0x18]; call impl`), so Rust BIFs/NIFs never run on the
+//!   tiny process stack. Helpers called while already on an OS stack run in place.
+//! * Helpers that can suspend the process (yield, receive-wait, trapping BIFs) return the
+//!   [`BLOCK`] sentinel from their Rust body; the thunk then switches out *on the process
+//!   stack* and re-invokes the body with the same arguments when resumed.
+//! * GC-capable helpers record `ctx.saved_pc` (return address into compiled code) and
+//!   `ctx.saved_sp` (caller's stack pointer after return) as the stack-walk anchor, and
+//!   spill the callee-saved registers that may hold `GcLocKind::PhysReg` roots
+//!   (x86-64: `rbx, rbp, r12` = PhysReg 0..2; AArch64: `x19..x25` = PhysReg 0..6) into
+//!   `Process::cs_regs`, reloading them after the GC.
+
+use crate::process::{ProcessCtx, OFF_RET_VAL, OFF_SWITCH_SP, OFF_YIELD_REASON, Y_EXIT};
+use beamc_core::abi;
+use std::sync::Mutex;
+
+/// Sentinel returned by a blocking helper body: "suspend the process, then call me again".
+/// It is a boxed-tagged pointer to an impossible address, so never a valid term.
+pub const BLOCK: u64 = u64::MAX - 1;
+
+/// Initial logical stack size for compiled BEAM code.
+pub const STACK_INITIAL: usize = 2048;
+/// Default per-process virtual stack reservation (committed lazily by the kernel).
+pub const STACK_RESERVE_DEFAULT: usize = 1 << 20;
+/// Rust-native bodies switching out closer than this to the reservation bottom abort
+/// (compiled code is bounded by `ctx.stack_limit` checks instead).
+const STACK_LOW_WATER: usize = 16 * 1024;
+
+// ------------------------------------------------------------------------------------------
+// Minimal libc bindings (no external crates).
+// ------------------------------------------------------------------------------------------
+
+mod sys {
+    use core::ffi::c_void;
+    extern "C" {
+        pub fn mmap(
+            addr: *mut c_void,
+            len: usize,
+            prot: i32,
+            flags: i32,
+            fd: i32,
+            off: i64,
+        ) -> *mut c_void;
+        pub fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
+    }
+    pub const PROT_RW: i32 = 0x1 | 0x2;
+    #[cfg(target_os = "linux")]
+    pub const MAP_FLAGS: i32 = 0x02 | 0x20 | 0x4000; // PRIVATE | ANONYMOUS | NORESERVE
+    #[cfg(target_os = "macos")]
+    pub const MAP_FLAGS: i32 = 0x0002 | 0x1000; // PRIVATE | ANON
+    #[cfg(target_os = "linux")]
+    pub const MADV_RELEASE: i32 = 4; // MADV_DONTNEED
+    #[cfg(target_os = "macos")]
+    pub const MADV_RELEASE: i32 = 5; // MADV_FREE
+    /// Linux `MADV_NOHUGEPAGE`: a 2 MiB THP would commit two whole stack reservations.
+    #[cfg(target_os = "linux")]
+    pub const MADV_NOHUGEPAGE: i32 = 15;
+}
+
+/// Pages of `[lo, hi)` currently resident (Linux `mincore`; diagnostics and tests).
+#[cfg(target_os = "linux")]
+pub fn resident_pages(lo: usize, hi: usize) -> usize {
+    extern "C" {
+        fn mincore(addr: *mut core::ffi::c_void, len: usize, vec: *mut u8) -> i32;
+    }
+    let n = (hi - lo).div_ceil(4096);
+    let mut v = vec![0u8; n];
+    if unsafe { mincore(lo as *mut core::ffi::c_void, hi - lo, v.as_mut_ptr()) } != 0 {
+        return 0;
+    }
+    v.iter().filter(|b| **b & 1 != 0).count()
+}
+
+/// A process stack: a fixed virtual reservation `[lo, hi)` inside a slab.
+pub struct Stack {
+    pub lo: usize,
+    pub hi: usize,
+    class: usize,
+    slab: usize,
+}
+
+unsafe impl Send for Stack {}
+
+/// Stacks per slab mapping. Slabs (not single stacks) are the unit of mmap and of page
+/// release, so 1M processes need ~62k mappings and teardown costs one `madvise` per slab.
+const SLAB_STACKS: usize = 16;
+/// Free stacks kept warm (pages left committed) per size class before slabs are released.
+const HOT_STACKS: usize = 512;
+
+struct Slab {
+    base: usize,
+    free: usize,
+    /// Pages may be resident (some stack was used since the last release).
+    touched: bool,
+}
+
+struct Pool {
+    reserve: usize,
+    slabs: Vec<Slab>,
+    free: Vec<Stack>,
+}
+
+static POOLS: Mutex<Vec<Pool>> = Mutex::new(Vec::new());
+
+/// Number of slab page releases (`madvise`) performed (observability / tests).
+pub static SLAB_RELEASES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Allocates a process stack with at least `reserve` bytes of virtual space.
+pub fn alloc_stack(reserve: usize) -> Stack {
+    let reserve = reserve.max(64 * 1024).next_power_of_two();
+    let mut pools = POOLS.lock().unwrap_or_else(|e| e.into_inner());
+    let class = match pools.iter().position(|p| p.reserve == reserve) {
+        Some(i) => i,
+        None => {
+            pools.push(Pool {
+                reserve,
+                slabs: Vec::new(),
+                free: Vec::new(),
+            });
+            pools.len() - 1
+        }
+    };
+    let pool = &mut pools[class];
+    let s = match pool.free.pop() {
+        Some(s) => s,
+        None => {
+            let len = reserve * SLAB_STACKS;
+            let base = unsafe {
+                sys::mmap(
+                    core::ptr::null_mut(),
+                    len,
+                    sys::PROT_RW,
+                    sys::MAP_FLAGS,
+                    -1,
+                    0,
+                )
+            };
+            if base as isize == -1 || base.is_null() {
+                panic!("beamrt: mmap of process stack slab failed");
+            }
+            let base = base as usize;
+            #[cfg(target_os = "linux")]
+            unsafe {
+                sys::madvise(base as *mut core::ffi::c_void, len, sys::MADV_NOHUGEPAGE)
+            };
+            let slab = pool.slabs.len();
+            pool.slabs.push(Slab {
+                base,
+                free: SLAB_STACKS,
+                touched: false,
+            });
+            for i in (1..SLAB_STACKS).rev() {
+                let lo = base + i * reserve;
+                pool.free.push(Stack {
+                    lo,
+                    hi: lo + reserve,
+                    class,
+                    slab,
+                });
+            }
+            Stack {
+                lo: base,
+                hi: base + reserve,
+                class,
+                slab,
+            }
+        }
+    };
+    let slab = &mut pool.slabs[s.slab];
+    slab.free -= 1;
+    slab.touched = true;
+    s
+}
+
+/// Returns a stack to its pool. When a whole slab becomes free and enough warm stacks are
+/// cached, the slab's pages are released to the OS with a single `madvise`.
+///
+/// The pool lock is held across that `madvise`: every stack of the slab is on the free list
+/// at that point, so releasing the lock first would let a concurrent `alloc_stack` hand one
+/// of them to a live process while its pages are being zeroed.
+pub fn free_stack(s: Stack) {
+    let mut pools = POOLS.lock().unwrap_or_else(|e| e.into_inner());
+    let pool = &mut pools[s.class];
+    let reserve = pool.reserve;
+    let slab_idx = s.slab;
+    pool.free.push(s);
+    let hot = pool.free.len();
+    let slab = &mut pool.slabs[slab_idx];
+    slab.free += 1;
+    if slab.free == SLAB_STACKS && slab.touched && hot > HOT_STACKS {
+        slab.touched = false;
+        let base = slab.base;
+        // `pools` stays locked until the pages are released (see above).
+        SLAB_RELEASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        unsafe {
+            sys::madvise(
+                base as *mut core::ffi::c_void,
+                reserve * SLAB_STACKS,
+                sys::MADV_RELEASE,
+            )
+        };
+    }
+    drop(pools);
+}
+
+impl Stack {
+    /// Sanity check at every switch-out of a Rust-native body: the deepest point we can
+    /// observe must stay clear of the reservation bottom.
+    pub fn sp_ok(&self, sp: usize) -> bool {
+        // Final switch-outs of exiting processes may happen from the OS stack: not checked.
+        sp < self.lo || sp >= self.hi || sp >= self.lo + STACK_LOW_WATER
+    }
+}
+
+/// Prepares a fresh stack so that the first `beamrt_ctx_switch_in` "returns" into the
+/// process trampoline, which calls `entry(ctx)`. Returns the initial `switch_sp`.
+///
+/// # Safety
+/// `stack` must be an unused reservation and `ctx` must outlive the process.
+pub unsafe fn init_stack(stack: &Stack, ctx: *mut ProcessCtx, entry: usize) -> usize {
+    let top = stack.hi & !15;
+    #[cfg(target_arch = "x86_64")]
+    {
+        // [sp] r15=ctx, r14, r13, r12=entry, rbx, rbp, ret=trampoline, pad(16)
+        let sp = top - 72;
+        let w = sp as *mut usize;
+        *w = ctx as usize; // r15
+        *w.add(1) = 0; // r14
+        *w.add(2) = 0; // r13
+        *w.add(3) = entry; // r12
+        *w.add(4) = 0; // rbx
+        *w.add(5) = 0; // rbp
+        *w.add(6) = beamrt_process_trampoline as *const () as usize;
+        *w.add(7) = 0;
+        *w.add(8) = 0;
+        sp
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        // 160-byte save area: x19..x30 at [0..96), d8..d15 at [96..160).
+        let sp = top - 160;
+        let w = sp as *mut usize;
+        for i in 0..20 {
+            *w.add(i) = 0;
+        }
+        *w = entry; // x19
+        *w.add(9) = ctx as usize; // x28
+        *w.add(11) = beamrt_process_trampoline as *const () as usize; // x30
+        sp
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// Context switch
+// ------------------------------------------------------------------------------------------
+
+/// Scheduler -> process. Saves the scheduler's callee-saved registers on its OS stack,
+/// publishes that stack pointer in `ctx.sched_os_sp` and resumes the process at
+/// `switch_sp`. Returns when the process switches out.
+#[cfg(target_arch = "x86_64")]
+#[unsafe(naked)]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_ctx_switch_in(ctx: *mut ProcessCtx) {
+    core::arch::naked_asm!(
+        "push rbp",
+        "push rbx",
+        "push r12",
+        "push r13",
+        "push r14",
+        "push r15",
+        "mov [rdi + {os_sp}], rsp",
+        "mov rsp, [rdi + {sw_sp}]",
+        "pop r15",
+        "pop r14",
+        "pop r13",
+        "pop r12",
+        "pop rbx",
+        "pop rbp",
+        "ret",
+        os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+        sw_sp = const OFF_SWITCH_SP,
+    )
+}
+
+/// Process -> scheduler. Saves the process callee-saved registers on the process stack
+/// (`switch_sp`) and resumes the scheduler inside `beamrt_ctx_switch_in`.
+#[cfg(target_arch = "x86_64")]
+#[unsafe(naked)]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_ctx_switch_out(ctx: *mut ProcessCtx) {
+    core::arch::naked_asm!(
+        "push rbp",
+        "push rbx",
+        "push r12",
+        "push r13",
+        "push r14",
+        "push r15",
+        "mov [rdi + {sw_sp}], rsp",
+        "mov rsp, [rdi + {os_sp}]",
+        "pop r15",
+        "pop r14",
+        "pop r13",
+        "pop r12",
+        "pop rbx",
+        "pop rbp",
+        "ret",
+        os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+        sw_sp = const OFF_SWITCH_SP,
+    )
+}
+
+/// First code a process runs: loads the pinned registers and calls `entry(ctx)`; when it
+/// returns, records the result and switches out for good.
+#[cfg(target_arch = "x86_64")]
+#[unsafe(naked)]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_process_trampoline() {
+    core::arch::naked_asm!(
+        "mov rdi, r15",
+        "mov r14, [r15 + {reds}]",
+        "mov r13, [r15 + {htop}]",
+        "call r12",
+        "mov [r15 + {ret}], rax",
+        "mov qword ptr [r15 + {reason}], {exit}",
+        "mov rdi, r15",
+        "call {out}",
+        "ud2",
+        reds = const abi::CTX_OFF_REDS_LEFT,
+        htop = const abi::CTX_OFF_HEAP_TOP,
+        ret = const OFF_RET_VAL,
+        reason = const OFF_YIELD_REASON,
+        exit = const Y_EXIT,
+        out = sym beamrt_ctx_switch_out,
+    )
+}
+
+#[cfg(target_arch = "aarch64")]
+macro_rules! a64_save {
+    () => {
+        concat!(
+            "sub sp, sp, #160\n",
+            "stp x19, x20, [sp, #0]\n",
+            "stp x21, x22, [sp, #16]\n",
+            "stp x23, x24, [sp, #32]\n",
+            "stp x25, x26, [sp, #48]\n",
+            "stp x27, x28, [sp, #64]\n",
+            "stp x29, x30, [sp, #80]\n",
+            "stp d8, d9, [sp, #96]\n",
+            "stp d10, d11, [sp, #112]\n",
+            "stp d12, d13, [sp, #128]\n",
+            "stp d14, d15, [sp, #144]\n",
+        )
+    };
+}
+
+#[cfg(target_arch = "aarch64")]
+macro_rules! a64_restore {
+    () => {
+        concat!(
+            "ldp x19, x20, [sp, #0]\n",
+            "ldp x21, x22, [sp, #16]\n",
+            "ldp x23, x24, [sp, #32]\n",
+            "ldp x25, x26, [sp, #48]\n",
+            "ldp x27, x28, [sp, #64]\n",
+            "ldp x29, x30, [sp, #80]\n",
+            "ldp d8, d9, [sp, #96]\n",
+            "ldp d10, d11, [sp, #112]\n",
+            "ldp d12, d13, [sp, #128]\n",
+            "ldp d14, d15, [sp, #144]\n",
+            "add sp, sp, #160\n",
+            "ret\n",
+        )
+    };
+}
+
+#[cfg(target_arch = "aarch64")]
+#[unsafe(naked)]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_ctx_switch_in(ctx: *mut ProcessCtx) {
+    core::arch::naked_asm!(
+        a64_save!(),
+        "mov x9, sp",
+        "str x9, [x0, #{os_sp}]",
+        "ldr x9, [x0, #{sw_sp}]",
+        "mov sp, x9",
+        a64_restore!(),
+        os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+        sw_sp = const OFF_SWITCH_SP,
+    )
+}
+
+#[cfg(target_arch = "aarch64")]
+#[unsafe(naked)]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_ctx_switch_out(ctx: *mut ProcessCtx) {
+    core::arch::naked_asm!(
+        a64_save!(),
+        "mov x9, sp",
+        "str x9, [x0, #{sw_sp}]",
+        "ldr x9, [x0, #{os_sp}]",
+        "mov sp, x9",
+        a64_restore!(),
+        os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+        sw_sp = const OFF_SWITCH_SP,
+    )
+}
+
+#[cfg(target_arch = "aarch64")]
+#[unsafe(naked)]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_process_trampoline() {
+    core::arch::naked_asm!(
+        "mov x0, x28",
+        "ldr x27, [x28, #{reds}]",
+        "ldr x26, [x28, #{htop}]",
+        "blr x19",
+        "str x0, [x28, #{ret}]",
+        "mov x9, #{exit}",
+        "str x9, [x28, #{reason}]",
+        "mov x0, x28",
+        "bl {out}",
+        "brk #1",
+        reds = const abi::CTX_OFF_REDS_LEFT,
+        htop = const abi::CTX_OFF_HEAP_TOP,
+        ret = const OFF_RET_VAL,
+        reason = const OFF_YIELD_REASON,
+        exit = const Y_EXIT,
+        out = sym beamrt_ctx_switch_out,
+    )
+}
+
+// ------------------------------------------------------------------------------------------
+// OS-stack thunks
+// ------------------------------------------------------------------------------------------
+
+/// Defines `#[no_mangle] extern "C" fn $name(args) -> u64` that runs `$imp` on the
+/// scheduler OS stack.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! os_thunk {
+    ($(#[$m:meta])* $name:ident => $imp:path; ($($arg:ident : $ty:ty),*)) => {
+        $(#[$m])*
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> u64 {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "push rbp",
+                "mov rbp, rsp",
+                "mov rax, [rdi + {lo}]",
+                "cmp rsp, rax",
+                "jb 2f",
+                "mov rax, [rdi + {hi}]",
+                "cmp rsp, rax",
+                "jae 2f",
+                "mov rax, [rdi + {os_sp}]",
+                "test rax, rax",
+                "jz 2f",
+                "mov rsp, rax",
+                "2:",
+                "and rsp, -16",
+                "call {imp}",
+                "mov rsp, rbp",
+                "pop rbp",
+                "ret",
+                lo = const $crate::process::OFF_STACK_LO,
+                hi = const $crate::process::OFF_STACK_HI,
+                os_sp = const beamc_core::abi::CTX_OFF_SCHED_OS_SP,
+                imp = sym $imp,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                "stp x29, x30, [sp, #-16]!",
+                "mov x29, sp",
+                "ldr x9, [x0, #{lo}]",
+                "cmp x29, x9",
+                "b.lo 2f",
+                "ldr x9, [x0, #{hi}]",
+                "cmp x29, x9",
+                "b.hs 2f",
+                "ldr x9, [x0, #{os_sp}]",
+                "cbz x9, 2f",
+                "and x9, x9, #0xfffffffffffffff0",
+                "mov sp, x9",
+                "2:",
+                "bl {imp}",
+                "mov sp, x29",
+                "ldp x29, x30, [sp], #16",
+                "ret",
+                lo = const $crate::process::OFF_STACK_LO,
+                hi = const $crate::process::OFF_STACK_HI,
+                os_sp = const beamc_core::abi::CTX_OFF_SCHED_OS_SP,
+                imp = sym $imp,
+            );
+        }
+    };
+}
+
+/// Like [`os_thunk!`] but records the stack-walk anchor (`saved_pc`/`saved_sp`) and spills
+/// the PhysReg-root registers to `Process::cs_regs`, reloading them afterwards (they may
+/// have been updated by the GC).
+#[macro_export]
+#[doc(hidden)]
+macro_rules! gc_thunk {
+    ($(#[$m:meta])* $name:ident => $imp:path; ($($arg:ident : $ty:ty),*)) => {
+        $(#[$m])*
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> u64 {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "mov rax, [rsp]",
+                "mov [rdi + {spc}], rax",
+                "lea rax, [rsp + 8]",
+                "mov [rdi + {ssp}], rax",
+                "mov [rdi + {cs}], rbx",
+                "mov [rdi + {cs} + 8], rbp",
+                "mov [rdi + {cs} + 16], r12",
+                "push rbp",
+                "push rbx",
+                "mov rbp, rsp",
+                "mov rbx, rdi",
+                "mov rax, [rdi + {lo}]",
+                "cmp rsp, rax",
+                "jb 2f",
+                "mov rax, [rdi + {hi}]",
+                "cmp rsp, rax",
+                "jae 2f",
+                "mov rax, [rdi + {os_sp}]",
+                "test rax, rax",
+                "jz 2f",
+                "mov rsp, rax",
+                "2:",
+                "and rsp, -16",
+                "call {imp}",
+                "mov rsp, rbp",
+                "add rsp, 16",
+                "mov rbp, [rbx + {cs} + 8]",
+                "mov r12, [rbx + {cs} + 16]",
+                "mov rbx, [rbx + {cs}]",
+                "ret",
+                spc = const beamc_core::abi::CTX_OFF_SAVED_PC,
+                ssp = const beamc_core::abi::CTX_OFF_SAVED_SP,
+                cs = const $crate::process::OFF_CS_REGS,
+                lo = const $crate::process::OFF_STACK_LO,
+                hi = const $crate::process::OFF_STACK_HI,
+                os_sp = const beamc_core::abi::CTX_OFF_SCHED_OS_SP,
+                imp = sym $imp,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                "str x30, [x0, #{spc}]",
+                "mov x9, sp",
+                "str x9, [x0, #{ssp}]",
+                "add x9, x0, #{cs}",
+                "stp x19, x20, [x9, #0]",
+                "stp x21, x22, [x9, #16]",
+                "stp x23, x24, [x9, #32]",
+                "str x25, [x9, #48]",
+                "stp x29, x30, [sp, #-32]!",
+                "str x19, [sp, #16]",
+                "mov x29, sp",
+                "mov x19, x0",
+                "ldr x9, [x0, #{lo}]",
+                "cmp x29, x9",
+                "b.lo 2f",
+                "ldr x9, [x0, #{hi}]",
+                "cmp x29, x9",
+                "b.hs 2f",
+                "ldr x9, [x0, #{os_sp}]",
+                "cbz x9, 2f",
+                "and x9, x9, #0xfffffffffffffff0",
+                "mov sp, x9",
+                "2:",
+                "bl {imp}",
+                "mov sp, x29",
+                "add x9, x19, #{cs}",
+                "ldp x20, x21, [x9, #8]",
+                "ldp x22, x23, [x9, #24]",
+                "ldp x24, x25, [x9, #40]",
+                "ldr x19, [x9, #0]",
+                "ldp x29, x30, [sp], #32",
+                "ret",
+                spc = const beamc_core::abi::CTX_OFF_SAVED_PC,
+                ssp = const beamc_core::abi::CTX_OFF_SAVED_SP,
+                cs = const $crate::process::OFF_CS_REGS,
+                lo = const $crate::process::OFF_STACK_LO,
+                hi = const $crate::process::OFF_STACK_HI,
+                os_sp = const beamc_core::abi::CTX_OFF_SCHED_OS_SP,
+                imp = sym $imp,
+            );
+        }
+    };
+}
+
+/// Like [`os_thunk!`] for helpers that may suspend the process (at most 4 arguments).
+/// The Rust body returns [`BLOCK`] after setting `Process::yield_reason`; the thunk then
+/// switches out on the process stack and calls the body again once resumed.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! blocking_thunk {
+    ($(#[$m:meta])* $name:ident => $imp:path; ($($arg:ident : $ty:ty),*)) => {
+        $(#[$m])*
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> u64 {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "mov rax, [rsp]",
+                "mov [rdi + {spc}], rax",
+                "lea rax, [rsp + 8]",
+                "mov [rdi + {ssp}], rax",
+                "push rbp",
+                "mov rbp, rsp",
+                "push rbx",
+                "push r12",
+                "push r13",
+                "push r14",
+                "mov rbx, rdi",
+                "mov r12, rsi",
+                "mov r13, rdx",
+                "mov r14, rcx",
+                "3:",
+                "mov rdi, rbx",
+                "mov rsi, r12",
+                "mov rdx, r13",
+                "mov rcx, r14",
+                "mov rax, [rbx + {lo}]",
+                "cmp rsp, rax",
+                "jb 2f",
+                "mov rax, [rbx + {hi}]",
+                "cmp rsp, rax",
+                "jae 2f",
+                "mov rax, [rbx + {os_sp}]",
+                "test rax, rax",
+                "jz 2f",
+                "mov rsp, rax",
+                "2:",
+                "and rsp, -16",
+                "call {imp}",
+                "lea rsp, [rbp - 32]",
+                "cmp rax, -2",
+                "jne 4f",
+                "mov rdi, rbx",
+                "call {out}",
+                "jmp 3b",
+                "4:",
+                "pop r14",
+                "pop r13",
+                "pop r12",
+                "pop rbx",
+                "pop rbp",
+                "ret",
+                spc = const beamc_core::abi::CTX_OFF_SAVED_PC,
+                ssp = const beamc_core::abi::CTX_OFF_SAVED_SP,
+                lo = const $crate::process::OFF_STACK_LO,
+                hi = const $crate::process::OFF_STACK_HI,
+                os_sp = const beamc_core::abi::CTX_OFF_SCHED_OS_SP,
+                imp = sym $imp,
+                out = sym $crate::asm_ctx::beamrt_ctx_switch_out,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                "str x30, [x0, #{spc}]",
+                "mov x9, sp",
+                "str x9, [x0, #{ssp}]",
+                "stp x29, x30, [sp, #-48]!",
+                "mov x29, sp",
+                "stp x19, x20, [sp, #16]",
+                "stp x21, x22, [sp, #32]",
+                "mov x19, x0",
+                "mov x20, x1",
+                "mov x21, x2",
+                "mov x22, x3",
+                "3:",
+                "mov x0, x19",
+                "mov x1, x20",
+                "mov x2, x21",
+                "mov x3, x22",
+                "ldr x9, [x19, #{lo}]",
+                "cmp x29, x9",
+                "b.lo 2f",
+                "ldr x9, [x19, #{hi}]",
+                "cmp x29, x9",
+                "b.hs 2f",
+                "ldr x9, [x19, #{os_sp}]",
+                "cbz x9, 2f",
+                "and x9, x9, #0xfffffffffffffff0",
+                "mov sp, x9",
+                "2:",
+                "bl {imp}",
+                "mov sp, x29",
+                "cmn x0, #2",
+                "b.ne 4f",
+                "mov x0, x19",
+                "bl {out}",
+                "b 3b",
+                "4:",
+                "ldp x19, x20, [sp, #16]",
+                "ldp x21, x22, [sp, #32]",
+                "ldp x29, x30, [sp], #48",
+                "ret",
+                spc = const beamc_core::abi::CTX_OFF_SAVED_PC,
+                ssp = const beamc_core::abi::CTX_OFF_SAVED_SP,
+                lo = const $crate::process::OFF_STACK_LO,
+                hi = const $crate::process::OFF_STACK_HI,
+                os_sp = const beamc_core::abi::CTX_OFF_SCHED_OS_SP,
+                imp = sym $imp,
+                out = sym $crate::asm_ctx::beamrt_ctx_switch_out,
+            );
+        }
+    };
+}
+
+/// Current stack pointer (approximate: address of a local).
+#[inline(never)]
+pub fn current_sp() -> usize {
+    let x = 0u8;
+    core::hint::black_box(&x) as *const u8 as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    /// Words written at the top, middle and bottom pages of a stack while it is owned.
+    fn pattern_slots(s: &Stack) -> [usize; 3] {
+        [s.hi - 64, s.lo + (s.hi - s.lo) / 2, s.lo + 4096]
+    }
+
+    #[test]
+    fn concurrent_alloc_free_never_zeroes_live_stacks() {
+        // A private size class (128 KiB) so runtime tests do not share the pool.
+        const RESERVE: usize = 128 * 1024;
+        const THREADS: usize = 8;
+        const HELD: usize = 160; // 8 x 160 = 1280 live stacks > HOT_STACKS
+        const ROUNDS: usize = 40;
+        let releases0 = SLAB_RELEASES.load(Ordering::Relaxed);
+        let hs: Vec<_> = (0..THREADS)
+            .map(|t| {
+                std::thread::spawn(move || {
+                    for round in 0..ROUNDS {
+                        let mut held: Vec<(Stack, u64)> = Vec::with_capacity(HELD);
+                        for i in 0..HELD {
+                            let s = alloc_stack(RESERVE);
+                            let tag = ((t as u64) << 48) | ((round as u64) << 24) | i as u64 | 1;
+                            for a in pattern_slots(&s) {
+                                unsafe { *(a as *mut u64) = tag };
+                            }
+                            held.push((s, tag));
+                        }
+                        std::thread::yield_now();
+                        for (s, tag) in held {
+                            for a in pattern_slots(&s) {
+                                let v = unsafe { *(a as *const u64) };
+                                assert_eq!(v, tag, "live stack page was released under its owner");
+                            }
+                            free_stack(s);
+                        }
+                    }
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        assert!(
+            SLAB_RELEASES.load(Ordering::Relaxed) > releases0,
+            "the slab release path must have been exercised"
+        );
+    }
+}

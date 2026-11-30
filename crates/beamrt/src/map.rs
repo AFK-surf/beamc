@@ -1,0 +1,486 @@
+//! Maps: flat small maps (<= 32 keys, keys sorted in map-key order) and persistent HAMT
+//! large maps. All payload words are terms so the GC scans maps like tuples.
+//!
+//! Layouts (`HDR_MAP`, `meta` is a small integer `(x << 2) | kind`):
+//! * flat (kind 0):       `[hdr][meta n<<2|0][k0..k(n-1)][v0..v(n-1)]`
+//! * HAMT root (kind 2):  `[hdr][meta bitmap<<2|2][size][children...]`
+//! * HAMT inner (kind 1): `[hdr][meta bitmap<<2|1][children...]`
+//! * collision (kind 3):  `[hdr][meta n<<2|3][k0 v0 k1 v1 ...]`
+//!
+//! A HAMT child is either a cons `[K|V]` (leaf) or a boxed inner/collision node. Each
+//! level consumes 5 bits of the 64-bit structural hash ([`crate::term::hash_term`]).
+
+use crate::heap::{self, TermAlloc};
+use crate::term::{self, header, Eterm};
+use beamc_core::abi;
+use core::cmp::Ordering;
+
+pub const FLAT_MAX: usize = 32;
+const KIND_FLAT: i64 = 0;
+const KIND_INNER: i64 = 1;
+const KIND_ROOT: i64 = 2;
+const KIND_COLL: i64 = 3;
+const BITS: u32 = 5;
+const MAX_DEPTH: u32 = 12;
+
+#[inline]
+fn meta(m: Eterm) -> (i64, i64) {
+    let v = m.word_term(0).small_value();
+    (v & 3, v >> 2)
+}
+
+#[inline]
+fn key_hash(k: Eterm) -> u64 {
+    term::hash_term(k, 0x4D41_5053)
+}
+
+pub fn empty<A: TermAlloc + ?Sized>(a: &mut A) -> Eterm {
+    let p = a.alloc_words(2);
+    unsafe {
+        *p = header(abi::HDR_MAP, 1);
+        *p.add(1) = Eterm::small(KIND_FLAT).0;
+    }
+    Eterm::make_boxed(p)
+}
+
+pub fn size(m: Eterm) -> usize {
+    let (kind, x) = meta(m);
+    match kind {
+        KIND_FLAT => x as usize,
+        KIND_ROOT => m.word_term(1).small_value() as usize,
+        _ => {
+            let mut n = 0;
+            for_each(m, &mut |_, _| n += 1);
+            n
+        }
+    }
+}
+
+fn flat_keys(m: Eterm) -> &'static [u64] {
+    let n = meta(m).1 as usize;
+    &m.payload()[1..1 + n]
+}
+fn flat_vals(m: Eterm) -> &'static [u64] {
+    let n = meta(m).1 as usize;
+    &m.payload()[1 + n..1 + 2 * n]
+}
+
+#[inline]
+fn key_eq(a: Eterm, b: Eterm) -> bool {
+    a.0 == b.0 || (!a.is_immed() && !b.is_immed() && term::eq_exact(a, b))
+}
+
+pub fn get(m: Eterm, k: Eterm) -> Option<Eterm> {
+    let (kind, _) = meta(m);
+    if kind == KIND_FLAT {
+        let ks = flat_keys(m);
+        for (i, &x) in ks.iter().enumerate() {
+            if key_eq(Eterm(x), k) {
+                return Some(Eterm(flat_vals(m)[i]));
+            }
+        }
+        return None;
+    }
+    let h = key_hash(k);
+    let mut node = m;
+    let mut level = 0u32;
+    loop {
+        let (kind, x) = meta(node);
+        if kind == KIND_COLL {
+            let p = &node.payload()[1..];
+            for i in 0..x as usize {
+                if key_eq(Eterm(p[2 * i]), k) {
+                    return Some(Eterm(p[2 * i + 1]));
+                }
+            }
+            return None;
+        }
+        let bitmap = x as u32;
+        let idx = ((h >> (level * BITS)) & 31) as u32;
+        if bitmap & (1 << idx) == 0 {
+            return None;
+        }
+        let pos = (bitmap & ((1u32 << idx) - 1)).count_ones() as usize;
+        let first = if kind == KIND_ROOT { 2 } else { 1 };
+        let child = node.word_term(first + pos);
+        if child.is_cons() {
+            return if key_eq(child.head(), k) {
+                Some(child.tail())
+            } else {
+                None
+            };
+        }
+        node = child;
+        level += 1;
+    }
+}
+
+pub fn for_each(m: Eterm, f: &mut dyn FnMut(Eterm, Eterm)) {
+    let (kind, x) = meta(m);
+    match kind {
+        KIND_FLAT => {
+            for (k, v) in flat_keys(m).iter().zip(flat_vals(m)) {
+                f(Eterm(*k), Eterm(*v));
+            }
+        }
+        KIND_COLL => {
+            let p = &m.payload()[1..];
+            for i in 0..x as usize {
+                f(Eterm(p[2 * i]), Eterm(p[2 * i + 1]));
+            }
+        }
+        _ => {
+            let first = if kind == KIND_ROOT { 2 } else { 1 };
+            for &c in &m.payload()[first..] {
+                let c = Eterm(c);
+                if c.is_cons() {
+                    f(c.head(), c.tail());
+                } else {
+                    for_each(c, f);
+                }
+            }
+        }
+    }
+}
+
+/// Entries sorted in map-key order.
+pub fn sorted_entries(m: Eterm) -> Vec<(Eterm, Eterm)> {
+    let mut v = Vec::with_capacity(size(m));
+    for_each(m, &mut |k, val| v.push((k, val)));
+    if meta(m).0 != KIND_FLAT {
+        v.sort_by(|a, b| term::cmp_exact(a.0, b.0));
+    }
+    v
+}
+
+fn make_flat<A: TermAlloc + ?Sized>(a: &mut A, entries: &[(Eterm, Eterm)]) -> Eterm {
+    let n = entries.len();
+    let p = a.alloc_words(2 + 2 * n);
+    unsafe {
+        *p = header(abi::HDR_MAP, 1 + 2 * n);
+        *p.add(1) = Eterm::small((n as i64) << 2 | KIND_FLAT).0;
+        for (i, (k, v)) in entries.iter().enumerate() {
+            *p.add(2 + i) = k.0;
+            *p.add(2 + n + i) = v.0;
+        }
+    }
+    Eterm::make_boxed(p)
+}
+
+/// Builds a map from pairs (later duplicates win).
+pub fn from_pairs<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) -> Eterm {
+    let mut v: Vec<(Eterm, Eterm)> = Vec::with_capacity(pairs.len());
+    // Stable sort keeps insertion order among equal keys; keep the last of each run.
+    let mut idx: Vec<usize> = (0..pairs.len()).collect();
+    idx.sort_by(|&i, &j| term::cmp_exact(pairs[i].0, pairs[j].0).then(i.cmp(&j)));
+    for (n, &i) in idx.iter().enumerate() {
+        let last_of_run = n + 1 == idx.len()
+            || term::cmp_exact(pairs[i].0, pairs[idx[n + 1]].0) != Ordering::Equal;
+        if last_of_run {
+            v.push(pairs[i]);
+        }
+    }
+    if v.len() <= FLAT_MAX {
+        make_flat(a, &v)
+    } else {
+        let mut hv: Vec<(u64, Eterm, Eterm)> =
+            v.iter().map(|&(k, val)| (key_hash(k), k, val)).collect();
+        build_hamt(a, &mut hv, 0, true)
+    }
+}
+
+fn build_hamt<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    entries: &mut [(u64, Eterm, Eterm)],
+    level: u32,
+    root: bool,
+) -> Eterm {
+    if level >= MAX_DEPTH {
+        let n = entries.len();
+        let p = a.alloc_words(2 + 2 * n);
+        unsafe {
+            *p = header(abi::HDR_MAP, 1 + 2 * n);
+            *p.add(1) = Eterm::small((n as i64) << 2 | KIND_COLL).0;
+            for (i, (_, k, v)) in entries.iter().enumerate() {
+                *p.add(2 + 2 * i) = k.0;
+                *p.add(3 + 2 * i) = v.0;
+            }
+        }
+        return Eterm::make_boxed(p);
+    }
+    entries.sort_by_key(|e| (e.0 >> (level * BITS)) & 31);
+    let mut children = Vec::new();
+    let mut bitmap = 0u32;
+    let mut i = 0;
+    while i < entries.len() {
+        let idx = ((entries[i].0 >> (level * BITS)) & 31) as u32;
+        let mut j = i + 1;
+        while j < entries.len() && ((entries[j].0 >> (level * BITS)) & 31) as u32 == idx {
+            j += 1;
+        }
+        bitmap |= 1 << idx;
+        if j - i == 1 {
+            children.push(heap::make_cons(a, entries[i].1, entries[i].2));
+        } else {
+            children.push(build_hamt(a, &mut entries[i..j], level + 1, false));
+        }
+        i = j;
+    }
+    emit_node(
+        a,
+        bitmap,
+        &children,
+        if root { Some(entries.len()) } else { None },
+    )
+}
+
+fn emit_node<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    bitmap: u32,
+    children: &[Eterm],
+    root_size: Option<usize>,
+) -> Eterm {
+    let extra = if root_size.is_some() { 2 } else { 1 };
+    let p = a.alloc_words(1 + extra + children.len());
+    unsafe {
+        *p = header(abi::HDR_MAP, extra + children.len());
+        let kind = if root_size.is_some() {
+            KIND_ROOT
+        } else {
+            KIND_INNER
+        };
+        *p.add(1) = Eterm::small(((bitmap as i64) << 2) | kind).0;
+        if let Some(s) = root_size {
+            *p.add(2) = Eterm::small(s as i64).0;
+        }
+        for (i, c) in children.iter().enumerate() {
+            *p.add(1 + extra + i) = c.0;
+        }
+    }
+    Eterm::make_boxed(p)
+}
+
+/// `M#{K => V}`.
+pub fn put<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, k: Eterm, v: Eterm) -> Eterm {
+    let (kind, n) = meta(m);
+    if kind == KIND_FLAT {
+        let n = n as usize;
+        let ks = flat_keys(m);
+        for (i, &x) in ks.iter().enumerate() {
+            if key_eq(Eterm(x), k) {
+                if flat_vals(m)[i] == v.0 {
+                    return m;
+                }
+                let p = a.alloc_words(2 + 2 * n);
+                unsafe {
+                    std::ptr::copy_nonoverlapping(m.boxed_ptr(), p, 2 + 2 * n);
+                    *p.add(2 + n + i) = v.0;
+                }
+                return Eterm::make_boxed(p);
+            }
+        }
+        let mut entries: Vec<(Eterm, Eterm)> = ks
+            .iter()
+            .zip(flat_vals(m))
+            .map(|(a, b)| (Eterm(*a), Eterm(*b)))
+            .collect();
+        let pos = entries.partition_point(|e| term::cmp_exact(e.0, k) == Ordering::Less);
+        entries.insert(pos, (k, v));
+        if entries.len() <= FLAT_MAX {
+            return make_flat(a, &entries);
+        }
+        let mut hv: Vec<(u64, Eterm, Eterm)> = entries
+            .iter()
+            .map(|&(k, val)| (key_hash(k), k, val))
+            .collect();
+        return build_hamt(a, &mut hv, 0, true);
+    }
+    let h = key_hash(k);
+    let (node, added) = hamt_put(a, m, k, v, h, 0);
+    if added {
+        let s = m.word_term(1).small_value() + 1;
+        unsafe { *node.boxed_ptr().add(2) = Eterm::small(s).0 };
+    }
+    node
+}
+
+/// Returns (new node, whether a key was added). Root nodes keep their size slot (fixed by caller).
+fn hamt_put<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    node: Eterm,
+    k: Eterm,
+    v: Eterm,
+    h: u64,
+    level: u32,
+) -> (Eterm, bool) {
+    let (kind, x) = meta(node);
+    if kind == KIND_COLL {
+        let n = x as usize;
+        let p = &node.payload()[1..];
+        let mut entries: Vec<(u64, Eterm, Eterm)> = (0..n)
+            .map(|i| (0, Eterm(p[2 * i]), Eterm(p[2 * i + 1])))
+            .collect();
+        let mut added = true;
+        for e in entries.iter_mut() {
+            if key_eq(e.1, k) {
+                e.2 = v;
+                added = false;
+            }
+        }
+        if added {
+            entries.push((0, k, v));
+        }
+        return (build_hamt(a, &mut entries, MAX_DEPTH, false), added);
+    }
+    let bitmap = x as u32;
+    let first = if kind == KIND_ROOT { 2 } else { 1 };
+    let children: Vec<Eterm> = node.payload()[first..].iter().map(|&w| Eterm(w)).collect();
+    let idx = ((h >> (level * BITS)) & 31) as u32;
+    let pos = (bitmap & ((1u32 << idx) - 1)).count_ones() as usize;
+    let root_size = if kind == KIND_ROOT {
+        Some(node.word_term(1).small_value() as usize)
+    } else {
+        None
+    };
+    if bitmap & (1 << idx) == 0 {
+        let mut ch = children;
+        ch.insert(pos, heap::make_cons(a, k, v));
+        return (emit_node(a, bitmap | (1 << idx), &ch, root_size), true);
+    }
+    let child = children[pos];
+    let (new_child, added) = if child.is_cons() {
+        if key_eq(child.head(), k) {
+            if child.tail().0 == v.0 {
+                return (node, false);
+            }
+            (heap::make_cons(a, k, v), false)
+        } else {
+            let mut two = vec![
+                (key_hash(child.head()), child.head(), child.tail()),
+                (h, k, v),
+            ];
+            (build_hamt(a, &mut two, level + 1, false), true)
+        }
+    } else {
+        hamt_put(a, child, k, v, h, level + 1)
+    };
+    let mut ch = children;
+    ch[pos] = new_child;
+    (emit_node(a, bitmap, &ch, root_size), added)
+}
+
+/// `maps:remove/2`.
+pub fn remove<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, k: Eterm) -> Eterm {
+    if get(m, k).is_none() {
+        return m;
+    }
+    let (kind, _) = meta(m);
+    if kind == KIND_FLAT {
+        let entries: Vec<(Eterm, Eterm)> = flat_keys(m)
+            .iter()
+            .zip(flat_vals(m))
+            .map(|(a, b)| (Eterm(*a), Eterm(*b)))
+            .filter(|e| !key_eq(e.0, k))
+            .collect();
+        return make_flat(a, &entries);
+    }
+    let n = size(m) - 1;
+    if n <= FLAT_MAX {
+        let entries: Vec<(Eterm, Eterm)> = sorted_entries(m)
+            .into_iter()
+            .filter(|e| !key_eq(e.0, k))
+            .collect();
+        return make_flat(a, &entries);
+    }
+    let mut entries: Vec<(u64, Eterm, Eterm)> = Vec::with_capacity(n);
+    for_each(m, &mut |kk, vv| {
+        if !key_eq(kk, k) {
+            entries.push((key_hash(kk), kk, vv));
+        }
+    });
+    build_hamt(a, &mut entries, 0, true)
+}
+
+pub fn cmp_maps(a: Eterm, b: Eterm, exact: bool) -> Ordering {
+    let sa = size(a);
+    let sb = size(b);
+    if sa != sb {
+        return sa.cmp(&sb);
+    }
+    let ea = sorted_entries(a);
+    let eb = sorted_entries(b);
+    for (x, y) in ea.iter().zip(&eb) {
+        let o = term::cmp_exact(x.0, y.0);
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+    for (x, y) in ea.iter().zip(&eb) {
+        let o = if exact {
+            term::cmp_exact(x.1, y.1)
+        } else {
+            term::cmp(x.1, y.1)
+        };
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+    Ordering::Equal
+}
+
+pub fn hash_map(m: Eterm, seed: u64, h: u64) -> u64 {
+    let mut acc = 0u64;
+    for_each(m, &mut |k, v| {
+        let hk = term::hash_term(k, seed);
+        let hv = term::hash_term(v, seed);
+        acc = acc.wrapping_add((hk ^ hv.rotate_left(17)).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    });
+    h ^ acc ^ (size(m) as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::heap::HeapFrag;
+
+    #[test]
+    fn flat_and_hamt_semantics() {
+        let mut f = HeapFrag::new();
+        let mut m = empty(&mut f);
+        for i in 0..1000 {
+            m = put(&mut f, m, Eterm::small(i), Eterm::small(i * 2));
+            assert_eq!(size(m), (i + 1) as usize);
+        }
+        for i in 0..1000 {
+            assert_eq!(get(m, Eterm::small(i)), Some(Eterm::small(i * 2)));
+        }
+        assert_eq!(get(m, Eterm::small(5000)), None);
+        let fl = heap::make_float(&mut f, 1.0);
+        assert_eq!(get(m, fl), None, "1.0 is a distinct key from 1");
+        m = put(&mut f, m, Eterm::small(7), Eterm::small(-1));
+        assert_eq!(size(m), 1000);
+        assert_eq!(get(m, Eterm::small(7)), Some(Eterm::small(-1)));
+        for i in 0..990 {
+            m = remove(&mut f, m, Eterm::small(i));
+        }
+        assert_eq!(size(m), 10);
+        assert_eq!(meta(m).0, KIND_FLAT);
+        let pairs: Vec<(Eterm, Eterm)> = (990..1000)
+            .map(|i| (Eterm::small(i), Eterm::small(i * 2)))
+            .collect();
+        let m2 = from_pairs(&mut f, &pairs);
+        assert!(term::eq_exact(m, m2));
+        // Large maps built different ways are equal.
+        let pairs: Vec<(Eterm, Eterm)> = (0..100)
+            .rev()
+            .map(|i| (Eterm::small(i), Eterm::NIL))
+            .collect();
+        let a = from_pairs(&mut f, &pairs);
+        let mut b = empty(&mut f);
+        for i in 0..100 {
+            b = put(&mut f, b, Eterm::small(i), Eterm::NIL);
+        }
+        assert!(term::eq_exact(a, b));
+        assert_eq!(term::hash_term(a, 1), term::hash_term(b, 1));
+    }
+}

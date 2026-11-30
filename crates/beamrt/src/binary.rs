@@ -1,0 +1,846 @@
+//! Binaries and bitstrings: off-heap refc binaries, bit-level access, ordering,
+//! `bs_create` segment construction and `bs_match` match-state extraction.
+
+use crate::heap::{self, TermAlloc};
+use crate::term::{Eterm, OffHeapHeader};
+use beamc_core::abi;
+use core::cmp::Ordering;
+use std::sync::atomic::AtomicUsize;
+
+/// Invalid argument to a binary operation (mapped to `badarg` by callers).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BadArg;
+
+/// Off-heap reference-counted binary payload (> 64 bytes).
+#[repr(C)]
+pub struct RcBinary {
+    pub hdr: OffHeapHeader,
+    pub len: usize,
+    pub cap: usize,
+    pub data: *mut u8,
+}
+
+impl RcBinary {
+    /// Takes ownership of `v`; returns a binary with refcount 1.
+    pub fn from_vec(v: Vec<u8>) -> *mut RcBinary {
+        LIVE_RC_BINARIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut v = std::mem::ManuallyDrop::new(v);
+        let rc = Box::new(RcBinary {
+            hdr: OffHeapHeader {
+                refc: AtomicUsize::new(1),
+                destroy: Self::destroy,
+            },
+            len: v.len(),
+            cap: v.capacity(),
+            data: v.as_mut_ptr(),
+        });
+        Box::into_raw(rc)
+    }
+
+    unsafe fn destroy(oh: *mut OffHeapHeader) {
+        let rc = Box::from_raw(oh as *mut RcBinary);
+        drop(Vec::from_raw_parts(rc.data, rc.len, rc.cap));
+        LIVE_RC_BINARIES.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Number of live refc binaries (leak detection in tests and `erlang:memory(binary)`-like stats).
+pub static LIVE_RC_BINARIES: AtomicUsize = AtomicUsize::new(0);
+
+/// Allocates a refc binary payload and tracks it in [`LIVE_RC_BINARIES`].
+pub fn new_rc(v: Vec<u8>) -> *mut RcBinary {
+    RcBinary::from_vec(v)
+}
+
+/// `(data base, bit offset, bit size)` of any bitstring term.
+pub fn parts(t: Eterm) -> (*const u8, u64, u64) {
+    match t.subtag() {
+        abi::HDR_HEAP_BIN => (
+            unsafe { t.boxed_ptr().add(2) } as *const u8,
+            0,
+            t.word(0) * 8,
+        ),
+        abi::HDR_REFC_BIN => {
+            let rc = t.word(1) as *const RcBinary;
+            (unsafe { (*rc).data }, 0, t.word(0) * 8)
+        }
+        abi::HDR_SUB_BIN => {
+            let (b, o, _) = parts(t.word_term(2));
+            (b, o + t.word(1), t.word(0))
+        }
+        _ => (core::ptr::null(), 0, 0),
+    }
+}
+
+pub fn bit_size(t: Eterm) -> u64 {
+    parts(t).2
+}
+
+pub fn byte_size(t: Eterm) -> u64 {
+    bit_size(t).div_ceil(8)
+}
+
+/// Zero-copy byte view when the bitstring is byte-aligned and a whole number of bytes.
+pub fn as_bytes(t: Eterm) -> Option<&'static [u8]> {
+    let (b, off, size) = parts(t);
+    if off % 8 != 0 || size % 8 != 0 {
+        return None;
+    }
+    if size == 0 {
+        return Some(&[]);
+    }
+    Some(unsafe { core::slice::from_raw_parts(b.add((off / 8) as usize), (size / 8) as usize) })
+}
+
+#[inline]
+fn get_bit(base: *const u8, bit: u64) -> u8 {
+    unsafe { (*base.add((bit / 8) as usize) >> (7 - (bit % 8))) & 1 }
+}
+
+/// Reads `n <= 64` bits MSB-first starting at absolute bit `off`.
+///
+/// `base` must cover the bits read (binary data pointers come from live binary terms).
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn read_bits(base: *const u8, off: u64, n: u32) -> u64 {
+    let mut v = 0u64;
+    let mut i = 0u32;
+    // Byte-at-a-time fast path when aligned.
+    if off.is_multiple_of(8) {
+        while i + 8 <= n {
+            v = (v << 8) | unsafe { *base.add(((off + i as u64) / 8) as usize) } as u64;
+            i += 8;
+        }
+    }
+    while i < n {
+        v = (v << 1) | get_bit(base, off + i as u64) as u64;
+        i += 1;
+    }
+    v
+}
+
+/// Bytes of the bitstring; trailing partial bits are left-aligned in the last byte.
+pub fn to_bytes(t: Eterm) -> Vec<u8> {
+    if let Some(s) = as_bytes(t) {
+        return s.to_vec();
+    }
+    let (b, off, size) = parts(t);
+    let mut out = Vec::with_capacity(size.div_ceil(8) as usize);
+    let mut i = 0;
+    while i + 8 <= size {
+        out.push(read_bits(b, off + i, 8) as u8);
+        i += 8;
+    }
+    if i < size {
+        let r = (size - i) as u32;
+        out.push((read_bits(b, off + i, r) << (8 - r)) as u8);
+    }
+    out
+}
+
+pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
+    let (ba, oa, sa) = parts(a);
+    let (bb, ob, sb) = parts(b);
+    if oa % 8 == 0 && ob % 8 == 0 {
+        let na = (sa / 8) as usize;
+        let nb = (sb / 8) as usize;
+        let n = na.min(nb);
+        let xa = unsafe { core::slice::from_raw_parts(ba.add((oa / 8) as usize), n) };
+        let xb = unsafe { core::slice::from_raw_parts(bb.add((ob / 8) as usize), n) };
+        let o = xa.cmp(xb);
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+    let n = sa.min(sb);
+    let mut i = 0;
+    while i < n {
+        let k = (n - i).min(64) as u32;
+        let x = read_bits(ba, oa + i, k);
+        let y = read_bits(bb, ob + i, k);
+        if x != y {
+            return x.cmp(&y);
+        }
+        i += k as u64;
+    }
+    sa.cmp(&sb)
+}
+
+/// If `t` is a non-empty proper list of printable Latin-1/Unicode characters, returns it.
+pub fn printable_charlist(t: Eterm) -> Option<String> {
+    let mut s = String::new();
+    let mut cur = t;
+    while cur.is_cons() {
+        let c = cur.head().as_small()?;
+        let ch = char::from_u32(u32::try_from(c).ok()?)?;
+        if !(ch == '\n'
+            || ch == '\t'
+            || (' '..='~').contains(&ch)
+            || (ch as u32 >= 0xA0 && ch != '\u{FFFD}'))
+        {
+            return None;
+        }
+        s.push(ch);
+        cur = cur.tail();
+    }
+    if cur.is_nil() && !s.is_empty() {
+        Some(s)
+    } else {
+        None
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// iolists
+// ------------------------------------------------------------------------------------------
+
+/// Flattens an iolist (bytes 0..255, binaries, nested lists) into `out`. Bitstrings with
+/// non-byte sizes are rejected (`iolist_to_binary`); `allow_bits` admits them for
+/// `list_to_bitstring` (returns the trailing bit count via `out_bits`).
+pub fn flatten_iolist(t: Eterm, out: &mut Vec<u8>) -> Result<(), BadArg> {
+    let mut stack = vec![t];
+    while let Some(cur) = stack.pop() {
+        if cur.is_nil() {
+            continue;
+        }
+        if cur.is_binary() {
+            out.extend_from_slice(&to_bytes(cur));
+            continue;
+        }
+        if cur.is_cons() {
+            let h = cur.head();
+            let tl = cur.tail();
+            stack.push(tl);
+            if let Some(b) = h.as_small() {
+                if !(0..=255).contains(&b) {
+                    return Err(BadArg);
+                }
+                out.push(b as u8);
+            } else if h.is_cons() || h.is_nil() || h.is_binary() {
+                stack.push(h);
+            } else {
+                return Err(BadArg);
+            }
+            continue;
+        }
+        return Err(BadArg);
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------------------------------
+// Construction (`bs_create_bin`)
+// ------------------------------------------------------------------------------------------
+
+/// Bit-level writer used by `bs_create`.
+#[derive(Default)]
+pub struct BitWriter {
+    pub bytes: Vec<u8>,
+    pub bits: u64,
+}
+
+impl BitWriter {
+    pub fn put_bits(&mut self, v: u64, n: u32) {
+        if n == 0 {
+            return;
+        }
+        if self.bits.is_multiple_of(8) && n.is_multiple_of(8) {
+            for i in (0..n / 8).rev() {
+                self.bytes.push((v >> (i * 8)) as u8);
+            }
+            self.bits += n as u64;
+            return;
+        }
+        for i in (0..n).rev() {
+            let bit = ((v >> i) & 1) as u8;
+            let pos = self.bits;
+            if pos.is_multiple_of(8) {
+                self.bytes.push(0);
+            }
+            if bit != 0 {
+                let last = self.bytes.len() - 1;
+                self.bytes[last] |= 1 << (7 - (pos % 8));
+            }
+            self.bits += 1;
+        }
+    }
+
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
+    pub fn put_bitstring(&mut self, base: *const u8, off: u64, n: u64) {
+        if self.bits.is_multiple_of(8) && off.is_multiple_of(8) && n.is_multiple_of(8) {
+            let s = unsafe {
+                core::slice::from_raw_parts(base.add((off / 8) as usize), (n / 8) as usize)
+            };
+            self.bytes.extend_from_slice(s);
+            self.bits += n;
+            return;
+        }
+        let mut i = 0;
+        while i < n {
+            let k = (n - i).min(64) as u32;
+            self.put_bits(read_bits(base, off + i, k), k);
+            i += k as u64;
+        }
+    }
+
+    /// Writes integer `t` (small or bignum) as `size` bits (two's complement), big or little endian.
+    pub fn put_integer(&mut self, t: Eterm, size: u64, little: bool) {
+        // Little-endian: least significant byte first; a trailing partial byte holds the top bits.
+        let bytes_le = crate::bignum::to_twos_complement_le(t, size.div_ceil(8) as usize + 1);
+        if size <= 64 && !little {
+            let v = u64::from_le_bytes(bytes_le[..8].try_into().unwrap_or([0; 8]));
+            let v = if size < 64 {
+                v & ((1u64 << size) - 1)
+            } else {
+                v
+            };
+            self.put_bits(v, size as u32);
+            return;
+        }
+        if !little {
+            // Big-endian: most significant bits first.
+            let r = (size % 8) as u32;
+            let full = (size / 8) as usize;
+            if r != 0 {
+                self.put_bits((bytes_le[full] & ((1u16 << r) - 1) as u8) as u64, r);
+            }
+            for i in (0..full).rev() {
+                self.put_bits(bytes_le[i] as u64, 8);
+            }
+        } else {
+            let full = (size / 8) as usize;
+            for &b in &bytes_le[..full] {
+                self.put_bits(b as u64, 8);
+            }
+            let r = (size % 8) as u32;
+            if r != 0 {
+                self.put_bits((bytes_le[full] & ((1u16 << r) - 1) as u8) as u64, r);
+            }
+        }
+    }
+
+    pub fn put_utf8(&mut self, cp: u32) -> bool {
+        let Some(c) = char::from_u32(cp) else {
+            return false;
+        };
+        let mut buf = [0u8; 4];
+        for &b in c.encode_utf8(&mut buf).as_bytes() {
+            self.put_bits(b as u64, 8);
+        }
+        true
+    }
+
+    pub fn put_utf16(&mut self, cp: u32, little: bool) -> bool {
+        let Some(c) = char::from_u32(cp) else {
+            return false;
+        };
+        let mut buf = [0u16; 2];
+        for &u in c.encode_utf16(&mut buf).iter() {
+            let u = if little { u.swap_bytes() } else { u };
+            self.put_bits(u as u64, 16);
+        }
+        true
+    }
+
+    /// Finishes into a binary/bitstring term.
+    pub fn finish<A: TermAlloc + ?Sized>(self, a: &mut A) -> Eterm {
+        let bits = self.bits;
+        if bits.is_multiple_of(8) {
+            return heap::make_binary_from_vec(a, self.bytes);
+        }
+        let orig = heap::make_binary_from_vec(a, self.bytes);
+        heap::make_sub_binary(a, orig, 0, bits)
+    }
+}
+
+/// Segment kinds for [`BsSegment`].
+pub const BS_INTEGER: u32 = 0;
+pub const BS_FLOAT: u32 = 1;
+pub const BS_BINARY: u32 = 2;
+pub const BS_UTF8: u32 = 3;
+pub const BS_UTF16: u32 = 4;
+pub const BS_UTF32: u32 = 5;
+/// Segment flags.
+pub const BS_FLAG_LITTLE: u32 = 1;
+pub const BS_FLAG_SIGNED: u32 = 2;
+pub const BS_FLAG_NATIVE: u32 = 4;
+
+/// One `bs_create_bin` segment as laid out by compiled code.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct BsSegment {
+    pub kind: u32,
+    pub flags: u32,
+    /// Segment value term.
+    pub value: u64,
+    /// Size term: small integer, or atom `all` (binary: whole value) / `undefined` (default).
+    pub size: u64,
+    pub unit: u32,
+    pub _pad: u32,
+}
+
+/// Builds a bitstring from segments. `Err(BadArg)` means `badarg` (OTP raises
+/// `{badarg, ...}`-style errors; the caller maps it).
+pub fn bs_create<A: TermAlloc + ?Sized>(a: &mut A, segs: &[BsSegment]) -> Result<Eterm, BadArg> {
+    let mut w = BitWriter::default();
+    for s in segs {
+        let v = Eterm(s.value);
+        let little = s.flags & (BS_FLAG_LITTLE | BS_FLAG_NATIVE) != 0;
+        let size_t = Eterm(s.size);
+        let unit = s.unit.max(1) as u64;
+        let explicit = size_t.as_small().map(|x| x as u64 * unit);
+        if size_t.as_small().is_some_and(|x| x < 0) {
+            return Err(BadArg);
+        }
+        match s.kind {
+            BS_INTEGER => {
+                if !v.is_integer() {
+                    return Err(BadArg);
+                }
+                w.put_integer(v, explicit.unwrap_or(8), little);
+            }
+            BS_FLOAT => {
+                let f = if v.is_float() {
+                    v.float_value()
+                } else if v.is_integer() {
+                    crate::bignum::to_f64(v).ok_or(BadArg)?
+                } else {
+                    return Err(BadArg);
+                };
+                match explicit.unwrap_or(64) {
+                    64 => {
+                        let b = f.to_bits();
+                        w.put_bits(if little { b.swap_bytes() } else { b }, 64)
+                    }
+                    32 => {
+                        let b = (f as f32).to_bits();
+                        if (f as f32).is_infinite() && f.is_finite() {
+                            return Err(BadArg);
+                        }
+                        w.put_bits(if little { b.swap_bytes() } else { b } as u64, 32)
+                    }
+                    16 => {
+                        let h = f32_to_f16(f as f32);
+                        w.put_bits(if little { h.swap_bytes() } else { h } as u64, 16)
+                    }
+                    _ => return Err(BadArg),
+                }
+            }
+            BS_BINARY => {
+                if !v.is_bitstring() {
+                    return Err(BadArg);
+                }
+                let (b, off, n) = parts(v);
+                let take = match explicit {
+                    Some(k) if k > n => return Err(BadArg),
+                    Some(k) => k,
+                    None => n,
+                };
+                if explicit.is_none() && unit > 1 && n % unit != 0 {
+                    return Err(BadArg);
+                }
+                w.put_bitstring(b, off, take);
+            }
+            BS_UTF8 => {
+                let cp = v.as_small().ok_or(BadArg)?;
+                if !(0..=0x10FFFF).contains(&cp) || !w.put_utf8(cp as u32) {
+                    return Err(BadArg);
+                }
+            }
+            BS_UTF16 => {
+                let cp = v.as_small().ok_or(BadArg)?;
+                if !(0..=0x10FFFF).contains(&cp) || !w.put_utf16(cp as u32, little) {
+                    return Err(BadArg);
+                }
+            }
+            BS_UTF32 => {
+                let cp = v.as_small().ok_or(BadArg)?;
+                if char::from_u32(u32::try_from(cp).map_err(|_| BadArg)?).is_none() {
+                    return Err(BadArg);
+                }
+                let x = cp as u32;
+                w.put_bits(if little { x.swap_bytes() } else { x } as u64, 32);
+            }
+            _ => return Err(BadArg),
+        }
+    }
+    Ok(w.finish(a))
+}
+
+fn f32_to_f16(f: f32) -> u16 {
+    let b = f.to_bits();
+    let sign = ((b >> 16) & 0x8000) as u16;
+    let exp = ((b >> 23) & 0xFF) as i32;
+    let man = b & 0x7F_FFFF;
+    if exp == 0xFF {
+        return sign | 0x7C00 | if man != 0 { 0x200 } else { 0 };
+    }
+    let e = exp - 127 + 15;
+    if e >= 0x1F {
+        sign | 0x7C00
+    } else if e <= 0 {
+        if e < -10 {
+            sign
+        } else {
+            let m = (man | 0x80_0000) >> (1 - e + 13);
+            sign | m as u16
+        }
+    } else {
+        sign | ((e as u16) << 10) | (man >> 13) as u16
+    }
+}
+
+fn f16_to_f64(h: u16) -> f64 {
+    let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exp = ((h >> 10) & 0x1F) as i32;
+    let man = (h & 0x3FF) as f64;
+    if exp == 0 {
+        sign * man * 2f64.powi(-24)
+    } else if exp == 0x1F {
+        f64::NAN
+    } else {
+        sign * (1.0 + man / 1024.0) * 2f64.powi(exp - 15)
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// Matching (`bs_start_match` / `bs_match`)
+// ------------------------------------------------------------------------------------------
+
+/// Match state kept by compiled code in a stack slot (GC root kind `BinaryMatchBase`:
+/// the GC relocates `bin` and recomputes `base`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct BsMatchState {
+    pub bin: u64,
+    pub base: *const u8,
+    /// Absolute bit offset into `base` of the next unread bit.
+    pub offset: u64,
+    /// Absolute bit offset one past the last bit.
+    pub end: u64,
+}
+
+impl BsMatchState {
+    pub fn start(t: Eterm) -> Option<Self> {
+        if !t.is_bitstring() {
+            return None;
+        }
+        let (base, off, size) = parts(t);
+        Some(BsMatchState {
+            bin: t.0,
+            base,
+            offset: off,
+            end: off + size,
+        })
+    }
+    pub fn remaining(&self) -> u64 {
+        self.end - self.offset
+    }
+    /// Re-derives `base` after the GC moved `bin` (keeps the relative position).
+    pub fn rebase(&mut self, new_bin: Eterm) {
+        let (_, old_off, old_size) = parts(Eterm(self.bin));
+        let rel = self.offset - old_off;
+        let rel_end = self.end - old_off;
+        let _ = old_size;
+        let (base, off, _) = parts(new_bin);
+        self.bin = new_bin.0;
+        self.base = base;
+        self.offset = off + rel;
+        self.end = off + rel_end;
+    }
+}
+
+pub const BSM_GET_INTEGER: u32 = 0;
+pub const BSM_GET_FLOAT: u32 = 1;
+pub const BSM_GET_BINARY: u32 = 2;
+pub const BSM_GET_UTF8: u32 = 3;
+pub const BSM_GET_UTF16: u32 = 4;
+pub const BSM_GET_UTF32: u32 = 5;
+pub const BSM_SKIP: u32 = 6;
+pub const BSM_TEST_TAIL: u32 = 7;
+pub const BSM_GET_TAIL: u32 = 8;
+pub const BSM_ENSURE_AT_LEAST: u32 = 9;
+/// `size_bits` value meaning "all remaining bits".
+pub const BSM_SIZE_ALL: u64 = u64::MAX;
+
+/// Executes one match step. Returns `None` on match failure (state unchanged).
+pub fn bs_match<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    ms: &mut BsMatchState,
+    op: u32,
+    size_bits: u64,
+    flags: u32,
+) -> Option<Eterm> {
+    let little = flags & (BS_FLAG_LITTLE | BS_FLAG_NATIVE) != 0;
+    let signed = flags & BS_FLAG_SIGNED != 0;
+    let rem = ms.remaining();
+    match op {
+        BSM_GET_INTEGER => {
+            if size_bits > rem {
+                return None;
+            }
+            let v = read_integer(a, ms.base, ms.offset, size_bits, little, signed);
+            ms.offset += size_bits;
+            Some(v)
+        }
+        BSM_GET_FLOAT => {
+            if size_bits > rem {
+                return None;
+            }
+            let f = match size_bits {
+                64 => {
+                    let b = read_bits(ms.base, ms.offset, 64);
+                    f64::from_bits(if little { b.swap_bytes() } else { b })
+                }
+                32 => {
+                    let b = read_bits(ms.base, ms.offset, 32) as u32;
+                    f32::from_bits(if little { b.swap_bytes() } else { b }) as f64
+                }
+                16 => {
+                    let b = read_bits(ms.base, ms.offset, 16) as u16;
+                    f16_to_f64(if little { b.swap_bytes() } else { b })
+                }
+                _ => return None,
+            };
+            if !f.is_finite() {
+                return None;
+            }
+            ms.offset += size_bits;
+            Some(heap::make_float(a, f))
+        }
+        BSM_GET_BINARY | BSM_GET_TAIL => {
+            let n = if op == BSM_GET_TAIL || size_bits == BSM_SIZE_ALL {
+                rem
+            } else {
+                size_bits
+            };
+            if n > rem {
+                return None;
+            }
+            let v = sub_of(a, Eterm(ms.bin), ms.offset, n);
+            ms.offset += n;
+            Some(v)
+        }
+        BSM_GET_UTF8 => {
+            let avail = (rem / 8).min(4) as usize;
+            if avail == 0 {
+                return None;
+            }
+            let mut buf = [0u8; 4];
+            for (i, b) in buf.iter_mut().enumerate().take(avail) {
+                *b = read_bits(ms.base, ms.offset + 8 * i as u64, 8) as u8;
+            }
+            let len = match buf[0] {
+                0x00..=0x7F => 1,
+                0xC2..=0xDF => 2,
+                0xE0..=0xEF => 3,
+                0xF0..=0xF4 => 4,
+                _ => return None,
+            };
+            if len > avail {
+                return None;
+            }
+            let s = core::str::from_utf8(&buf[..len]).ok()?;
+            let c = s.chars().next()?;
+            ms.offset += 8 * len as u64;
+            Some(Eterm::small(c as i64))
+        }
+        BSM_GET_UTF16 => {
+            if rem < 16 {
+                return None;
+            }
+            let rd = |o: u64| {
+                let u = read_bits(ms.base, o, 16) as u16;
+                if little {
+                    u.swap_bytes()
+                } else {
+                    u
+                }
+            };
+            let u1 = rd(ms.offset);
+            if (0xD800..0xDC00).contains(&u1) {
+                if rem < 32 {
+                    return None;
+                }
+                let u2 = rd(ms.offset + 16);
+                if !(0xDC00..0xE000).contains(&u2) {
+                    return None;
+                }
+                let cp = 0x10000 + (((u1 as u32) - 0xD800) << 10) + ((u2 as u32) - 0xDC00);
+                ms.offset += 32;
+                Some(Eterm::small(cp as i64))
+            } else if (0xDC00..0xE000).contains(&u1) {
+                None
+            } else {
+                ms.offset += 16;
+                Some(Eterm::small(u1 as i64))
+            }
+        }
+        BSM_GET_UTF32 => {
+            if rem < 32 {
+                return None;
+            }
+            let u = read_bits(ms.base, ms.offset, 32) as u32;
+            let u = if little { u.swap_bytes() } else { u };
+            char::from_u32(u)?;
+            ms.offset += 32;
+            Some(Eterm::small(u as i64))
+        }
+        BSM_SKIP => {
+            let n = if size_bits == BSM_SIZE_ALL {
+                rem
+            } else {
+                size_bits
+            };
+            if n > rem {
+                return None;
+            }
+            ms.offset += n;
+            Some(Eterm::TRUE)
+        }
+        BSM_TEST_TAIL => (rem == size_bits).then_some(Eterm::TRUE),
+        BSM_ENSURE_AT_LEAST => (rem >= size_bits
+            && (flags == 0 || rem.is_multiple_of(flags as u64)))
+        .then_some(Eterm::TRUE),
+        _ => None,
+    }
+}
+
+/// Sub-binary of `bin` at absolute bit offset `abs_off` (relative to `parts(bin).0`).
+fn sub_of<A: TermAlloc + ?Sized>(a: &mut A, bin: Eterm, abs_off: u64, n: u64) -> Eterm {
+    let orig = if bin.subtag() == abi::HDR_SUB_BIN {
+        bin.word_term(2)
+    } else {
+        bin
+    };
+    let (_, o_off, _) = parts(orig);
+    let rel = abs_off - o_off;
+    if rel.is_multiple_of(8) && n.is_multiple_of(8) && n / 8 <= 64 {
+        // Small results become heap binaries (no reference to a large parent).
+        let (b, _, _) = parts(orig);
+        let s =
+            unsafe { core::slice::from_raw_parts(b.add((abs_off / 8) as usize), (n / 8) as usize) };
+        return heap::make_binary(a, s);
+    }
+    heap::make_sub_binary(a, orig, rel, n)
+}
+
+fn read_integer<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    base: *const u8,
+    off: u64,
+    n: u64,
+    little: bool,
+    signed: bool,
+) -> Eterm {
+    if n == 0 {
+        return Eterm::small(0);
+    }
+    if n <= 64 && !little {
+        let v = read_bits(base, off, n as u32);
+        if signed && n < 64 && (v >> (n - 1)) & 1 == 1 {
+            let sv = (v | (!0u64 << n)) as i64;
+            return heap::make_int(a, sv);
+        }
+        if signed && n == 64 {
+            return heap::make_int(a, v as i64);
+        }
+        return heap::make_uint(a, v);
+    }
+    // General path: gather little-endian bytes of the value.
+    let full = (n / 8) as usize;
+    let r = (n % 8) as u32;
+    let mut le = vec![0u8; full + 1];
+    if little {
+        for (i, b) in le.iter_mut().enumerate().take(full) {
+            *b = read_bits(base, off + 8 * i as u64, 8) as u8;
+        }
+        if r != 0 {
+            le[full] = read_bits(base, off + 8 * full as u64, r) as u8;
+        }
+    } else {
+        let mut pos = off;
+        if r != 0 {
+            le[full] = read_bits(base, pos, r) as u8;
+            pos += r as u64;
+        }
+        for i in (0..full).rev() {
+            le[i] = read_bits(base, pos, 8) as u8;
+            pos += 8;
+        }
+    }
+    let neg = signed && {
+        let top_bit = n - 1;
+        (le[(top_bit / 8) as usize] >> (top_bit % 8)) & 1 == 1
+    };
+    crate::bignum::from_twos_complement_le(a, &le, n, neg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::heap::HeapFrag;
+
+    fn seg(kind: u32, v: Eterm, size: i64, flags: u32) -> BsSegment {
+        BsSegment {
+            kind,
+            flags,
+            value: v.0,
+            size: Eterm::small(size).0,
+            unit: 1,
+            _pad: 0,
+        }
+    }
+
+    #[test]
+    fn create_and_match_roundtrip() {
+        let mut f = HeapFrag::new();
+        let segs = [
+            seg(BS_INTEGER, Eterm::small(0x01020304), 32, BS_FLAG_LITTLE),
+            seg(BS_INTEGER, Eterm::small(-2), 12, BS_FLAG_SIGNED),
+            seg(BS_INTEGER, Eterm::small(5), 4, 0),
+            seg(BS_UTF8, Eterm::small(0x20AC), 0, 0),
+        ];
+        let b = bs_create(&mut f, &segs).unwrap();
+        assert_eq!(bit_size(b), 32 + 16 + 24);
+        let mut ms = BsMatchState::start(b).unwrap();
+        assert_eq!(
+            bs_match(&mut f, &mut ms, BSM_GET_INTEGER, 32, BS_FLAG_LITTLE),
+            Some(Eterm::small(0x01020304))
+        );
+        assert_eq!(
+            bs_match(&mut f, &mut ms, BSM_GET_INTEGER, 12, BS_FLAG_SIGNED),
+            Some(Eterm::small(-2))
+        );
+        assert_eq!(
+            bs_match(&mut f, &mut ms, BSM_GET_INTEGER, 4, 0),
+            Some(Eterm::small(5))
+        );
+        assert_eq!(
+            bs_match(&mut f, &mut ms, BSM_GET_UTF8, 0, 0),
+            Some(Eterm::small(0x20AC))
+        );
+        assert_eq!(
+            bs_match(&mut f, &mut ms, BSM_TEST_TAIL, 0, 0),
+            Some(Eterm::TRUE)
+        );
+    }
+
+    #[test]
+    fn unaligned_bitstrings_compare_and_print() {
+        let mut f = HeapFrag::new();
+        let a = bs_create(&mut f, &[seg(BS_INTEGER, Eterm::small(5), 3, 0)]).unwrap();
+        let b = bs_create(&mut f, &[seg(BS_INTEGER, Eterm::small(5), 4, 0)]).unwrap();
+        assert_eq!(format!("{a}"), "<<5:3>>");
+        assert_eq!(cmp_bitstrings(a, b), Ordering::Greater); // 101 vs 0101
+        let big = bs_create(
+            &mut f,
+            &[seg(BS_INTEGER, Eterm::small(-1), 100, BS_FLAG_SIGNED)],
+        )
+        .unwrap();
+        let mut ms = BsMatchState::start(big).unwrap();
+        assert_eq!(
+            bs_match(&mut f, &mut ms, BSM_GET_INTEGER, 100, BS_FLAG_SIGNED),
+            Some(Eterm::small(-1))
+        );
+    }
+}
