@@ -135,20 +135,22 @@ fn shdr(
 }
 
 /// Serialize a compiled program as an ELF64 relocatable object.
-pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
+pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     let machine = match p.target {
         Target::LinuxX86_64 => EM_X86_64,
         Target::LinuxAArch64 => EM_AARCH64,
         Target::MacOSAArch64 => return Err("ELF writer cannot emit macOS objects".into()),
     };
     let mut strtab = StrTab::new();
-    let mut syms: Vec<Sym> = vec![Sym {
+    strtab.data.reserve(p.symbols.iter().map(|d| d.name.len() + 1).sum::<usize>() + 4096);
+    let mut syms: Vec<Sym> = Vec::with_capacity(4 + p.symbols.len() + p.symbols.len() / 4 + 64);
+    syms.push(Sym {
         name: 0,
         info: 0,
         shndx: 0,
         value: 0,
         size: 0,
-    }];
+    });
     for sec in [SEC_TEXT, SEC_RODATA, SEC_RELRO] {
         syms.push(Sym {
             name: 0,
@@ -159,8 +161,11 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
         });
     }
     // Name -> symbol index (first definition wins, as the former linear `find` did).
-    // A hash map keeps `write_elf` O(symbols + relocations) instead of O(S × R).
-    let mut names: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    // A hash map keeps `write_elf` O(symbols + relocations) instead of O(S × R); keys borrow
+    // the names from `p` and the table is sized up front (Track 10B: no per-symbol `String`
+    // clones, no rehashing).
+    let mut names: std::collections::HashMap<&str, usize> =
+        std::collections::HashMap::with_capacity(p.symbols.len() + p.symbols.len() / 4 + 64);
     // Locals first, then globals.
     for pass_global in [false, true] {
         for d in &p.symbols {
@@ -175,7 +180,7 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
                 STT_OBJECT
             };
             let bind = if d.global { STB_GLOBAL } else { STB_LOCAL };
-            names.entry(d.name.clone()).or_insert(syms.len());
+            names.entry(d.name.as_str()).or_insert(syms.len());
             syms.push(Sym {
                 name: strtab.add(&d.name),
                 info: (bind << 4) | ty,
@@ -187,9 +192,9 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     }
     let first_global = 4 + p.symbols.iter().filter(|d| !d.global).count();
     // Undefined symbols referenced by relocations.
-    let lookup = |name: &str,
+    let lookup = |name: &'p str,
                   syms: &mut Vec<Sym>,
-                  names: &mut std::collections::HashMap<String, usize>,
+                  names: &mut std::collections::HashMap<&'p str, usize>,
                   strtab: &mut StrTab|
      -> usize {
         if let Some(i) = names.get(name) {
@@ -203,7 +208,7 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
             value: 0,
             size: 0,
         });
-        names.insert(name.to_string(), i);
+        names.insert(name, i);
         i
     };
     let mut rela_text = Vec::with_capacity(p.relocs.len() * 24);

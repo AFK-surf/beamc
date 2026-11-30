@@ -216,18 +216,23 @@ pub fn dce(f: &mut SsaFunction) {
             }
         }
     }
-    // Delete dead removable instructions.
+    // Delete dead removable instructions. A block without dead instructions is left as
+    // is; otherwise the survivors are moved (not cloned) into the new list (Track 10B:
+    // cloning every instruction of every block was most of `dce`).
     let mut ds: Vec<ValId> = Vec::new();
+    let mut dead: Vec<bool> = Vec::new();
     b = 0;
     while b < f.blocks.len() {
-        let old = core::mem::take(&mut f.blocks[b].instrs);
-        let mut kept = Vec::with_capacity(old.len());
+        let n_ins = f.blocks[b].instrs.len();
+        dead.clear();
+        let mut n_dead = 0usize;
         let mut i = 0;
-        while i < old.len() {
+        while i < n_ins {
+            let ins = &f.blocks[b].instrs[i];
             let mut keep = true;
-            if removable(f, &old[i]) {
+            if removable(f, ins) {
                 ds.clear();
-                ir::instr_defs(&old[i], &mut ds);
+                ir::instr_defs(ins, &mut ds);
                 keep = false;
                 let mut k = 0;
                 while k < ds.len() {
@@ -237,40 +242,53 @@ pub fn dce(f: &mut SsaFunction) {
                     k += 1;
                 }
             }
-            if keep {
-                kept.push(old[i].clone());
+            dead.push(!keep);
+            if !keep {
+                n_dead += 1;
             }
             i += 1;
         }
-        f.blocks[b].instrs = kept;
+        if n_dead > 0 {
+            let mut old = core::mem::take(&mut f.blocks[b].instrs);
+            let mut kept = Vec::with_capacity(n_ins - n_dead);
+            i = 0;
+            while i < n_ins {
+                if !dead[i] {
+                    kept.push(core::mem::replace(&mut old[i], SsaInstr::RecvRemove));
+                }
+                i += 1;
+            }
+            f.blocks[b].instrs = kept;
+        }
         b += 1;
     }
     // Delete dead parameters of non-entry blocks (and the matching edge arguments).
+    let mut keep_mask: Vec<bool> = Vec::new();
     b = 1;
     while b < f.blocks.len() {
-        let ps = f.blocks[b].params.clone();
-        let mut keep_mask: Vec<bool> = Vec::with_capacity(ps.len());
         let mut any_dead = false;
         let mut k = 0;
-        while k < ps.len() {
-            let l = live.contains(ps[k].0 as usize);
-            keep_mask.push(l);
-            if !l {
+        while k < f.blocks[b].params.len() {
+            if !live.contains(f.blocks[b].params[k].0 as usize) {
                 any_dead = true;
             }
             k += 1;
         }
         if any_dead {
+            let ps = core::mem::take(&mut f.blocks[b].params);
+            keep_mask.clear();
             let mut np = Vec::new();
             k = 0;
             while k < ps.len() {
-                if keep_mask[k] {
+                let l = live.contains(ps[k].0 as usize);
+                keep_mask.push(l);
+                if l {
                     np.push(ps[k]);
                 }
                 k += 1;
             }
             f.blocks[b].params = np;
-            let es = edges[b].clone();
+            let es = &edges[b];
             let mut e = 0;
             while e < es.len() {
                 filter_edge_args(&mut f.blocks[es[e].0 as usize].term, es[e].1, &keep_mask);
@@ -300,16 +318,27 @@ fn filter_edge_args(t: &mut SsaTerm, arm: u32, keep: &[bool]) {
     }
 }
 
+/// A placeholder block (moved-out slot).
+fn empty_block() -> SsaBlock {
+    SsaBlock {
+        id: BlockId(0),
+        params: Vec::new(),
+        instrs: Vec::new(),
+        term: SsaTerm::Unreachable,
+    }
+}
+
 /// Drop blocks unreachable from the entry and renumber the rest (value ids unchanged).
 pub fn remove_unreachable(f: &mut SsaFunction) {
-    let g = cfg::build(f);
+    // Reachability only (Track 10B: the full `cfg::build` dominator tree was unused here).
+    let live = cfg::reachable_set(f);
     let n = f.blocks.len();
     let mut map: Vec<u32> = Vec::new();
     map.resize(n, 0);
     let mut next: u32 = 0;
     let mut b = 0;
     while b < n {
-        if g.reachable(b) {
+        if live.contains(b) {
             map[b] = next;
             next += 1;
         }
@@ -318,12 +347,12 @@ pub fn remove_unreachable(f: &mut SsaFunction) {
     if next as usize == n {
         return;
     }
-    let old = core::mem::take(&mut f.blocks);
+    let mut old = core::mem::take(&mut f.blocks);
     let mut nb = Vec::with_capacity(next as usize);
     b = 0;
     while b < n {
-        if g.reachable(b) {
-            let mut blk = old[b].clone();
+        if live.contains(b) {
+            let mut blk = core::mem::replace(&mut old[b], empty_block());
             blk.id = BlockId(map[b]);
             let mut i = 0;
             while i < blk.instrs.len() {

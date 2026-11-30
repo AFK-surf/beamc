@@ -275,3 +275,9 @@ fn main() {
         eprintln!("beamc: wrote {} ({})", out.display(), cache_note);
     }
 }
+
+/// mimalloc instead of glibc malloc (Track 10B): the compiler makes millions of small,
+/// short-lived allocations on all cores, where glibc's arenas spend ~25% of the CPU time
+/// (and contend on `mprotect` when growing them). Output bytes do not depend on it.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;

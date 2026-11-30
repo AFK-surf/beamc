@@ -139,16 +139,27 @@ pub fn preheader(
 
 /// Hoist invariants out of every natural loop (innermost first). Returns #hoisted.
 pub fn licm(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
-    let g0 = cfg::build(&p.functions[fi]);
-    let l0 = cfg::natural_loops(&p.functions[fi], &g0);
-    let headers = l0.headers.clone();
+    // Loop-free functions (no retreating edge in a DFS) have no natural loop: skip the
+    // dominator tree (Track 10B).
+    if !cfg::has_retreating_edge(&p.functions[fi]) {
+        return 0;
+    }
+    let mut g = cfg::build(&p.functions[fi]);
+    let mut loops = cfg::natural_loops(&p.functions[fi], &g);
+    let headers = loops.headers.clone();
     let mut hoisted: u32 = 0;
+    // `g` / `loops` describe the current function until a hoist changes it (Track 10B:
+    // they were rebuilt for every header even when nothing moved).
+    let mut dirty = false;
     let mut hk = headers.len();
     while hk > 0 {
         hk -= 1;
         let h = headers[hk] as usize;
-        let g = cfg::build(&p.functions[fi]);
-        let loops = cfg::natural_loops(&p.functions[fi], &g);
+        if dirty {
+            g = cfg::build(&p.functions[fi]);
+            loops = cfg::natural_loops(&p.functions[fi], &g);
+            dirty = false;
+        }
         let mut li = usize::MAX;
         let mut k = 0;
         while k < loops.headers.len() {
@@ -190,6 +201,7 @@ pub fn licm(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
             }
             if !candidates.is_empty() {
                 if let Some(ph) = preheader(p, fi, fx, h, &body) {
+                    dirty = true;
                     let f = &mut p.functions[fi];
                     let mut taken: Vec<SsaInstr> = Vec::with_capacity(candidates.len());
                     let mut c = 0;
