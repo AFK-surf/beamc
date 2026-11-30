@@ -159,8 +159,20 @@ pub fn inline_bif_of(atoms: &[String], mod_atom: u32, fun_atom: u32, arity: usiz
             Some(InlineBif::Rem)
         } else if arity == 2 && atom_is(atoms, fun_atom, "div") {
             Some(InlineBif::Div)
+        } else if arity == 2 && atom_is(atoms, fun_atom, "band") {
+            Some(InlineBif::Band)
+        } else if arity == 2 && atom_is(atoms, fun_atom, "bor") {
+            Some(InlineBif::Bor)
+        } else if arity == 2 && atom_is(atoms, fun_atom, "bxor") {
+            Some(InlineBif::Bxor)
+        } else if arity == 2 && atom_is(atoms, fun_atom, "bsl") {
+            Some(InlineBif::Bsl)
+        } else if arity == 2 && atom_is(atoms, fun_atom, "bsr") {
+            Some(InlineBif::Bsr)
         } else if arity != 1 {
             None
+        } else if atom_is(atoms, fun_atom, "bnot") {
+            Some(InlineBif::Bnot)
         } else if atom_is(atoms, fun_atom, "tuple_size") {
             Some(InlineBif::TupleSize)
         } else if atom_is(atoms, fun_atom, "hd") {

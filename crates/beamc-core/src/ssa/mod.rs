@@ -523,6 +523,22 @@ pub enum InlineBif {
     /// `erlang:'div'/2` `[dividend, divisor]` (fast path: two small integers, divisor neither
     /// 0 nor -1: hardware truncating division).
     Div,
+    /// `erlang:'band'/2` `[a, b]` (fast path: two small integers; the AND of the two tagged
+    /// words is the tagged result).
+    Band,
+    /// `erlang:'bor'/2` `[a, b]` (fast path: two small integers).
+    Bor,
+    /// `erlang:'bxor'/2` `[a, b]` (fast path: two small integers).
+    Bxor,
+    /// `erlang:'bsl'/2` `[int, shift]` (fast path: small `int`, constant small `shift`, result
+    /// still a fixnum; a negative constant shifts right).
+    Bsl,
+    /// `erlang:'bsr'/2` `[int, shift]` (fast path: small `int`, constant small `shift`; a
+    /// negative constant shifts left, with the `bsl` fixnum check).
+    Bsr,
+    /// `erlang:'bnot'/1` `[int]` (fast path: small integer; `bnot X == -X - 1` is always a
+    /// fixnum).
+    Bnot,
 }
 
 /// Binary segment kind for matching and construction.
@@ -639,6 +655,14 @@ pub enum PrimOp {
     FloatBox,
     /// `[F64, F64]` (or `[F64]` for `Neg`) → F64; fails (`badarith`) on non-finite result.
     FloatArith(FloatOp),
+    /// `FloatArith(Add | Sub | Mul | Div | Sqrt)` without its finiteness check: pure, never
+    /// fails. Only created by `lower_rt` (never by the optimizer) for a result that a later
+    /// checked `FloatArith` of the same block -- same exception edge, no `Line` in between,
+    /// only pure / `badarith`-raising float instructions in between -- reads as an operand
+    /// through which IEEE-754 propagates non-finiteness (`Add`/`Sub`/`Mul` operands, `Div`
+    /// dividend, `Sqrt` operand), so the identical `error:badarith` (same line, same
+    /// handler) is raised there instead (`lower_rt::elide_float_checks`).
+    FloatArithUnchecked(FloatOp),
     /// `[F64, F64]` → Bool/Term: `lhs < rhs` (`Lt`) or `lhs >= rhs` (`Ge`) on two unboxed
     /// floats (`opt::unbox` rewrites a `Cmp(Lt | Ge)` of two certain floats). Erlang floats
     /// are never NaN, so the IEEE order is the term order (`-0.0 < 0.0` is false in both).

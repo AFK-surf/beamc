@@ -59,8 +59,8 @@ use crate::lower_rt::{
     across_set, block_live_detail, bs_const_bits, bs_match_code, bs_webs, union_sorted,
     bs_webs_lv, compute_liveness, const_table, imm32, instr_defs, instr_forces_spill_w,
     instr_is_safepoint_w, instr_uses, prim_class, term_eq_is_pure, term_immediate, term_uses,
-    BlockLive, BsWebs, Liveness, LowFunction, LowProgram, PrimClass, BSM_GET_INTEGER,
-    BSM_GET_TAIL, BS_WEB_NONE,
+    BlockLive, BsWebs, Liveness, LowFunction, LowProgram, PrimClass, BSM_GET_BINARY,
+    BSM_GET_INTEGER, BSM_GET_TAIL, BS_WEB_NONE, bs_var_size_ok,
 };
 use crate::ssa::{
     BlockId, CmpOp, FloatOp, FuncId, InlineBif, LitNode, PrimOp, SsaFunction, SsaInstr, SsaRecordDef, SsaTerm,
@@ -1343,6 +1343,8 @@ enum RtArg {
     FrameAddr(i32),
     /// `ctx.x_regs[i]`.
     XReg(u32),
+    /// A selector scratch register (`s0` / `s1`, never an argument register), copied last.
+    Reg(u8),
 }
 
 const ATOM_TRUE_TERM: u64 = (1u64 << 6) | 0x0B;
@@ -2430,6 +2432,13 @@ fn call_rt(s: &mut Sel, sym: RtSym, args: &[RtArg], safepoint: u32) -> Result<()
                     dst: ri.args[i],
                     base: ri.ctx,
                     off: CTX_OFF_X_REGS + 8 * (x as i32),
+                },
+            ),
+            RtArg::Reg(r) => emit(
+                s,
+                MachOp::MovRR {
+                    dst: ri.args[i],
+                    src: r,
                 },
             ),
             RtArg::Val(_) => {}
@@ -3916,6 +3925,7 @@ fn sel_float_arith(
     fop: FloatOp,
     args: &[ValId],
     fail: Option<BlockId>,
+    check: bool,
 ) -> Result<(), CompileError> {
     let unary = match fop {
         FloatOp::Neg | FloatOp::Sqrt => true,
@@ -3966,6 +3976,10 @@ fn sel_float_arith(
                 rhs: b,
             },
         );
+    }
+    if !check {
+        // `FloatArithUnchecked`: a later check of the block catches a non-finite result.
+        return put(s, dsts[0], d);
     }
     let lslow = new_label(s);
     jump_if_not_finite(s, d, lslow);
@@ -4645,6 +4659,96 @@ fn bif_fast_path(
             }
             put(s, dst, d)?;
         }
+        InlineBif::Band | InlineBif::Bor | InlineBif::Bxor => {
+            // Both operands small: the low nibble of `a & b` is the small tag `0xF` iff both
+            // tags are. `band` / `bor` of two tagged smalls `16x + 15`, `16y + 15` is the
+            // tagged result itself; `bxor` clears the tag, which is or-ed back. Operand
+            // locations are never written (the slow path reloads them).
+            get_into(s, args[0], s0)?;
+            let b = get(s, args[1], s1)?;
+            emit(s, MachOp::AluRR { op: AluOp::And, dst: s0, src: b });
+            if bif == InlineBif::Band {
+                emit(s, MachOp::MovRR { dst: s1, src: s0 });
+                emit(s, MachOp::AluRI { op: AluOp::And, dst: s1, imm: 0xF });
+                emit(s, MachOp::CmpRI { a: s1, imm: 0xF });
+                emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
+            } else {
+                emit(s, MachOp::AluRI { op: AluOp::And, dst: s0, imm: 0xF });
+                emit(s, MachOp::CmpRI { a: s0, imm: 0xF });
+                emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
+                get_into(s, args[0], s0)?;
+                let b2 = get(s, args[1], s1)?;
+                let op = match bif {
+                    InlineBif::Bor => AluOp::Or,
+                    _ => AluOp::Xor,
+                };
+                emit(s, MachOp::AluRR { op, dst: s0, src: b2 });
+                if bif == InlineBif::Bxor {
+                    emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 0xF });
+                }
+            }
+            let d = dst_reg(s, dst, s0)?;
+            if d != s0 {
+                emit(s, MachOp::MovRR { dst: d, src: s0 });
+            }
+            put(s, dst, d)?;
+        }
+        InlineBif::Bnot => {
+            // Small `16x + 15` xor `!0xF` = `16(-x - 1) + 15`: always a fixnum.
+            get_into(s, args[0], s0)?;
+            tag_check(s, s0, s1, 0xF, 0xF, lslow);
+            emit(s, MachOp::AluRI { op: AluOp::Xor, dst: s0, imm: -16 });
+            let d = dst_reg(s, dst, s0)?;
+            if d != s0 {
+                emit(s, MachOp::MovRR { dst: d, src: s0 });
+            }
+            put(s, dst, d)?;
+        }
+        InlineBif::Bsl | InlineBif::Bsr => {
+            // Constant small shift amount only (a variable one always takes the BIF).
+            let k = match s.plan.consts[args[1].0 as usize] {
+                Some(t) => {
+                    if (t & 0xF) == 0xF {
+                        (t as i64) >> 4
+                    } else {
+                        return Ok(false);
+                    }
+                }
+                None => return Ok(false),
+            };
+            // Left shift by `l` (negative: right shift by `-l`).
+            let l = if bif == InlineBif::Bsl { k } else { -k };
+            if l >= 60 {
+                // Every non-zero small overflows the fixnum range: the BIF builds the bignum.
+                return Ok(false);
+            }
+            get_into(s, args[0], s0)?;
+            tag_check(s, s0, s1, 0xF, 0xF, lslow);
+            if l > 0 {
+                // `v << l` is a fixnum iff shifting `16v` left by `l` and back is lossless.
+                let a = l as u8;
+                emit(s, MachOp::AluRI { op: AluOp::And, dst: s0, imm: -16 });
+                emit(s, MachOp::MovRR { dst: s1, src: s0 });
+                emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s1, amt: a });
+                emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s1, amt: a });
+                emit(s, MachOp::CmpRR { a: s1, b: s0 });
+                emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
+                emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: a });
+                emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 0xF });
+            } else if l < 0 {
+                // `(16v + 15) >> (r + 4) == floor(v / 2^r)` (the tag bits never carry into
+                // the quotient); beyond 63 the sign alone is the result (`|v| < 2^59`).
+                let r = if l < -59 { 59u8 } else { (-l) as u8 };
+                emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s0, amt: r + 4 });
+                emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: 4 });
+                emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 0xF });
+            }
+            let d = dst_reg(s, dst, s0)?;
+            if d != s0 {
+                emit(s, MachOp::MovRR { dst: d, src: s0 });
+            }
+            put(s, dst, d)?;
+        }
     }
     Ok(true)
 }
@@ -4836,7 +4940,14 @@ fn sel_bif(
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
     let arity = match bif {
-        InlineBif::Element | InlineBif::Rem | InlineBif::Div => 2,
+        InlineBif::Element
+        | InlineBif::Rem
+        | InlineBif::Div
+        | InlineBif::Band
+        | InlineBif::Bor
+        | InlineBif::Bxor
+        | InlineBif::Bsl
+        | InlineBif::Bsr => 2,
         _ => 1,
     };
     require(
@@ -5255,7 +5366,11 @@ fn sel_prim(
             emit(s, MachOp::SetCC { cond: c, dst: s0 });
             return finish_bool(s, dsts[0], s0);
         }
-        PrimOp::FloatArith(fop) => return sel_float_arith(s, dsts, *fop, args, fail),
+        PrimOp::FloatArith(fop) => return sel_float_arith(s, dsts, *fop, args, fail, true),
+        PrimOp::FloatArithUnchecked(fop) => {
+            require(fail.is_none(), "FloatArithUnchecked has no exception edge")?;
+            return sel_float_arith(s, dsts, *fop, args, None, false);
+        }
         PrimOp::FloatFromTerm => return sel_float_from_term(s, dsts, op, args, fail),
         PrimOp::Bif {
             bif,
@@ -5598,6 +5713,53 @@ fn bs_match_call(
     Ok(())
 }
 
+/// `bs_get_tail` on an inline web: `s0 =` the rest of the binary as a term, *without* moving
+/// the context. OTP keeps matching on the same context after `bs_get_tail` (e.g.
+/// `<<_:2/binary, Bin/binary>> = B0, f(Bin), <<_:3/binary, R/binary>> = Bin` reuses the
+/// context of the first match for the second), but `beamrt_bs_match(BSM_GET_TAIL)` advances
+/// the frame offset to the end; so the offset is put back afterwards: from its location
+/// (`bs_off_sync_out`), or, when it lives only in the frame, from a copy kept tagged as a
+/// small in `ctx.x_regs[15]` across the call (a valid term for any GC on the way, and no x
+/// register is live between instructions).
+fn sel_bs_get_tail(s: &mut Sel, c: ValId, sp_i: u32) -> Result<(), CompileError> {
+    let (s0, s1, sp, ctx, cret) = (s.ri.s0, s.ri.s1, s.ri.sp, s.ri.ctx, s.ri.cret);
+    let ms = ms_off(s, c);
+    let resident = s.web_loc[s.webs.of(c) as usize].is_some();
+    let stash = CTX_OFF_X_REGS + 8 * (CTX_X_REG_COUNT as i32 - 1);
+    let regs = cold_live_regs(s);
+    emit_saves(s, &regs);
+    bs_off_sync_out(s, c);
+    if !resident {
+        emit(s, MachOp::Load { dst: s0, base: sp, off: ms + MS_OFFSET });
+        emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: 4 });
+        emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 0xF });
+        emit(s, MachOp::Store { src: s0, base: ctx, off: stash });
+    }
+    call_rt(
+        s,
+        RtSym::BsMatch,
+        &[
+            RtArg::Ctx,
+            RtArg::FrameAddr(ms),
+            RtArg::Imm(BSM_GET_TAIL as u64),
+            RtArg::Imm(0),
+            RtArg::Imm(0),
+        ],
+        sp_i,
+    )?;
+    emit(s, MachOp::MovRR { dst: s0, src: cret });
+    emit_restores(s, &regs);
+    if resident {
+        // The location still holds the offset before the call: write it back to the frame.
+        bs_off_sync_out(s, c);
+    } else {
+        emit(s, MachOp::Load { dst: s1, base: ctx, off: stash });
+        emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s1, amt: 4 });
+        emit(s, MachOp::Store { src: s1, base: sp, off: ms + MS_OFFSET });
+    }
+    Ok(())
+}
+
 /// `s0 == THE_NON_VALUE` goes to the primitive's failure target, else store `s0` into `dst`.
 fn bs_finish(s: &mut Sel, dst: Option<ValId>, fail: Option<BlockId>) -> Result<(), CompileError> {
     let s0 = s.ri.s0;
@@ -5656,7 +5818,7 @@ fn sel_bs_inline(
         }
         PrimOp::BsGetTail => {
             let sp_i = next_safepoint(s);
-            bs_match_call(s, args[0], BSM_GET_TAIL, 0, 0, sp_i)?;
+            sel_bs_get_tail(s, args[0], sp_i)?;
             bs_finish(s, Some(dsts[0]), fail)
         }
         PrimOp::BsGet { kind, flags, .. } | PrimOp::BsSkip { kind, flags, .. } => {
@@ -5665,6 +5827,12 @@ fn sel_bs_inline(
                 PrimOp::BsSkip { .. } => true,
                 _ => false,
             };
+            if skip {
+                return sel_bs_skip(s, op, args, fail);
+            }
+            if *kind == crate::ssa::BsKind::Binary && bs_const_bits(&s.plan.consts, op, args) == u64::MAX {
+                return sel_bs_get_binary_var(s, dsts, op, args, *flags, fail);
+            }
             let bits = match kind {
                 crate::ssa::BsKind::Utf8 | crate::ssa::BsKind::Utf16 | crate::ssa::BsKind::Utf32 => 0,
                 _ => bs_const_bits(&s.plan.consts, op, args),
@@ -5759,6 +5927,112 @@ fn sel_bs_inline(
         }
         _ => Err(err("internal: unsupported inline binary-match primitive")),
     }
+}
+
+/// `s1 = size * unit` bits for the run-time `Term` size `size` of a match on context `c`
+/// (`unit = 2^k`), when that many bits remain; otherwise a jump to `lfail`: a size that is
+/// not a small (OTP fails the match for any other term, the atom `all` included: only a
+/// literal `all` in the code means "the rest", and that is a constant size), a negative one,
+/// or one with `size * unit > remaining`. That last test is `size > rem >> k`, so no product
+/// can overflow. The size is read from its location twice (the `rem` computation may need
+/// `s1`). Clobbers `s0`.
+fn bs_var_bits(s: &mut Sel, c: ValId, size: ValId, unit: u32, lfail: u32) -> Result<(), CompileError> {
+    let (s0, s1) = (s.ri.s0, s.ri.s1);
+    let k = log2_u64(unit as u64) as u8;
+    get_into(s, size, s1)?;
+    tag_check(s, s1, s0, 0xF, 0xF, lfail);
+    emit(s, MachOp::CmpRI { a: s1, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Lt, label: lfail });
+    bs_remaining(s, c);
+    if k > 0 {
+        emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: s0, amt: k });
+    }
+    get_into(s, size, s1)?;
+    emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s1, amt: 4 });
+    emit(s, MachOp::CmpRR { a: s1, b: s0 });
+    emit(s, MachOp::Jcc { cond: Cond::Ugt, label: lfail });
+    if k > 0 {
+        emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s1, amt: k });
+    }
+    Ok(())
+}
+
+/// `bs_skip` on an inline web: the offset advances inline, no runtime call. A constant size
+/// fails when fewer bits remain; a run-time size goes through `bs_var_bits`. Exactly the
+/// generic primitive's `bs_skip` (which never reads the skipped bits).
+fn sel_bs_skip(s: &mut Sel, op: &PrimOp, args: &[ValId], fail: Option<BlockId>) -> Result<(), CompileError> {
+    let (s0, s1) = (s.ri.s0, s.ri.s1);
+    let target = exc_target(s, fail);
+    let c = args[0];
+    let bits = bs_const_bits(&s.plan.consts, op, args);
+    if bits != u64::MAX {
+        if bits == 0 {
+            return Ok(());
+        }
+        bs_remaining(s, c);
+        cmp_s0_imm(s, bits);
+        emit(s, MachOp::Jcc { cond: Cond::Ult, label: target });
+        emit(s, MachOp::MovRI { dst: s1, imm: bits });
+    } else {
+        let unit = match op {
+            PrimOp::BsSkip { unit, .. } => *unit,
+            _ => 0,
+        };
+        require(bs_var_size_ok(op, args), "internal: unsupported inline bs_skip")?;
+        bs_var_bits(s, c, args[1], unit, target)?;
+    }
+    let r = bs_off_reg(s, c, s0);
+    emit(s, MachOp::AluRR { op: AluOp::Add, dst: r, src: s1 });
+    if r == s0 {
+        bs_off_set(s, c, s0);
+    }
+    Ok(())
+}
+
+/// `bs_get` of a binary segment with a run-time size on an inline web: the size check is
+/// inline (`bs_var_bits`), the sub-binary comes from `beamrt_bs_match` with the bit count in
+/// a register (one safepoint, as for a constant size).
+fn sel_bs_get_binary_var(
+    s: &mut Sel,
+    dsts: &[ValId],
+    op: &PrimOp,
+    args: &[ValId],
+    flags: u32,
+    fail: Option<BlockId>,
+) -> Result<(), CompileError> {
+    require(dsts.len() == 1 && bs_var_size_ok(op, args), "internal: unsupported inline bs_get")?;
+    let (s0, s1) = (s.ri.s0, s.ri.s1);
+    let unit = match op {
+        PrimOp::BsGet { unit, .. } => *unit,
+        _ => 1,
+    };
+    let target = exc_target(s, fail);
+    let c = args[0];
+    bs_var_bits(s, c, args[1], unit, target)?;
+    // `s1` = bits; `bs_off_sync_out` uses `s1`, so the count travels in `s0`.
+    emit(s, MachOp::MovRR { dst: s0, src: s1 });
+    let sp_i = next_safepoint(s);
+    let regs = cold_live_regs(s);
+    let ms = ms_off(s, c);
+    emit_saves(s, &regs);
+    bs_off_sync_out(s, c);
+    call_rt(
+        s,
+        RtSym::BsMatch,
+        &[
+            RtArg::Ctx,
+            RtArg::FrameAddr(ms),
+            RtArg::Imm(BSM_GET_BINARY as u64),
+            RtArg::Reg(s0),
+            RtArg::Imm(flags as u64),
+        ],
+        sp_i,
+    )?;
+    let cret = s.ri.cret;
+    emit(s, MachOp::MovRR { dst: s0, src: cret });
+    emit_restores(s, &regs);
+    bs_off_sync_in(s, c);
+    bs_finish(s, Some(dsts[0]), fail)
 }
 
 /// Does the context of web `w` change at instruction `ins`?
