@@ -23,7 +23,7 @@ use super::cfg::{self, DefSite};
 use super::facts::{self, Facts};
 use super::rewrite;
 use super::util::BitSet;
-use crate::ssa::{LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, ValId, ValType};
+use crate::ssa::{FloatOp, InlineBif, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, ValId, ValType};
 use crate::witness::ValFact;
 use alloc::vec::Vec;
 
@@ -43,7 +43,173 @@ fn int_fact(fx: &Facts, fi: usize, v: ValId) -> bool {
 /// Integer and float unboxing of function `fi`; returns the number of rewrites.
 pub fn unbox(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let n = unbox_ints(p, fi, fx);
-    n + unbox_floats(p, fi, fx)
+    let c = unbox_float_conv(p, fi, fx);
+    let m = unbox_sqrt(p, fi, fx);
+    n + c + m + unbox_floats(p, fi, fx)
+}
+
+/// `erlang:float/1` of a value with a verified fixnum or float fact cannot fail (`badarg` is
+/// only for non-numbers) and is `fconv`: `FloatBox(FloatFromTerm(x))` (inline `cvtsi2sd` /
+/// `scvtf` of a small, the bits of a float). The box is CF, so e.g. `math:sqrt(float(N))`
+/// becomes a hardware `sqrt` on unboxed bits.
+pub fn unbox_float_conv(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
+    let nb = p.functions[fi].blocks.len();
+    let mut n: u32 = 0;
+    let mut b = 0;
+    while b < nb {
+        let mut found = false;
+        let mut k = 0;
+        while k < p.functions[fi].blocks[b].instrs.len() {
+            if float_conv_operand(&p.atom_table, &p.functions[fi].blocks[b].instrs[k], fx, fi).is_some() {
+                found = true;
+            }
+            k += 1;
+        }
+        if found {
+            let old = core::mem::take(&mut p.functions[fi].blocks[b].instrs);
+            let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len() + 2);
+            let mut i = 0;
+            while i < old.len() {
+                match float_conv_operand(&p.atom_table, &old[i], fx, fi) {
+                    Some((x, d)) => {
+                        let u = rewrite::new_val(&mut p.functions[fi], fx, fi, ValType::F64, ValFact::Float);
+                        out.push(SsaInstr::Prim {
+                            dsts: alloc::vec![u],
+                            op: PrimOp::FloatFromTerm,
+                            args: alloc::vec![x],
+                            fail: None,
+                        });
+                        out.push(SsaInstr::Prim {
+                            dsts: alloc::vec![d],
+                            op: PrimOp::FloatBox,
+                            args: alloc::vec![u],
+                            fail: None,
+                        });
+                        n += 1;
+                    }
+                    None => out.push(old[i].clone()),
+                }
+                i += 1;
+            }
+            p.functions[fi].blocks[b].instrs = out;
+        }
+        b += 1;
+    }
+    n
+}
+
+/// `(operand, result)` of an `erlang:float/1` call on a proven fixnum or float.
+fn float_conv_operand(atoms: &[alloc::string::String], i: &SsaInstr, fx: &Facts, fi: usize) -> Option<(ValId, ValId)> {
+    match i {
+        SsaInstr::CallBif {
+            dst,
+            mod_atom,
+            fun_atom,
+            args,
+            ..
+        } => {
+            let m = *mod_atom as usize;
+            let f = *fun_atom as usize;
+            if args.len() == 1
+                && m < atoms.len()
+                && f < atoms.len()
+                && atoms[m].as_str() == "erlang"
+                && atoms[f].as_str() == "float"
+                && (int_fact(fx, fi, args[0]) || fx.val(fi, args[0]) == ValFact::Float)
+            {
+                Some((args[0], *dst))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `math:sqrt/1` (`PrimOp::Bif`) of an operand that is certainly a float (CF, or a verified
+/// `ValFact::Float`) becomes `FloatBox(FloatArith(Sqrt, [FloatUnbox(x)]))` with the same
+/// `fail` edge: hardware `sqrt`, `badarith` on a negative operand (NaN) exactly like OTP,
+/// `math:sqrt(-0.0) == -0.0`. `fold::peephole` then cancels the `FloatUnbox(FloatBox ..)`
+/// around it, so a float expression feeding `math:sqrt` stays unboxed.
+pub fn unbox_sqrt(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
+    let cf = float_certain(&p.functions[fi], &p.literals);
+    let nb = p.functions[fi].blocks.len();
+    let mut n: u32 = 0;
+    let mut b = 0;
+    while b < nb {
+        let mut found = false;
+        let mut k = 0;
+        while k < p.functions[fi].blocks[b].instrs.len() {
+            if sqrt_operand(&p.functions[fi].blocks[b].instrs[k], &cf, fx, fi).is_some() {
+                found = true;
+            }
+            k += 1;
+        }
+        if found {
+            let old = core::mem::take(&mut p.functions[fi].blocks[b].instrs);
+            let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len() + 4);
+            let mut i = 0;
+            while i < old.len() {
+                match sqrt_operand(&old[i], &cf, fx, fi) {
+                    Some((x, d, fail)) => {
+                        let f = &mut p.functions[fi];
+                        let u = rewrite::new_val(f, fx, fi, ValType::F64, ValFact::Float);
+                        let r = rewrite::new_val(f, fx, fi, ValType::F64, ValFact::Float);
+                        out.push(SsaInstr::Prim {
+                            dsts: alloc::vec![u],
+                            op: PrimOp::FloatUnbox,
+                            args: alloc::vec![x],
+                            fail: None,
+                        });
+                        out.push(SsaInstr::Prim {
+                            dsts: alloc::vec![r],
+                            op: PrimOp::FloatArith(FloatOp::Sqrt),
+                            args: alloc::vec![u],
+                            fail,
+                        });
+                        out.push(SsaInstr::Prim {
+                            dsts: alloc::vec![d],
+                            op: PrimOp::FloatBox,
+                            args: alloc::vec![r],
+                            fail: None,
+                        });
+                        n += 1;
+                    }
+                    None => out.push(old[i].clone()),
+                }
+                i += 1;
+            }
+            p.functions[fi].blocks[b].instrs = out;
+        }
+        b += 1;
+    }
+    n
+}
+
+/// `(operand, result, fail)` of a `math:sqrt/1` whose operand is certainly a float.
+fn sqrt_operand(i: &SsaInstr, cf: &BitSet, fx: &Facts, fi: usize) -> Option<(ValId, ValId, Option<crate::ssa::BlockId>)> {
+    match i {
+        SsaInstr::Prim {
+            dsts,
+            op:
+                PrimOp::Bif {
+                    bif: InlineBif::MathSqrt,
+                    ..
+                },
+            args,
+            fail,
+        } => {
+            if dsts.len() == 1
+                && args.len() == 1
+                && (cf.contains(args[0].0 as usize) || fx.val(fi, args[0]) == ValFact::Float)
+            {
+                Some((args[0], dsts[0], *fail))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 fn unbox_ints(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {

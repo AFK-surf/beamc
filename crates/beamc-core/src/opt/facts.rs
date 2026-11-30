@@ -18,7 +18,7 @@ use super::ir;
 use super::util::{BitSet, Stack};
 use crate::abi::{ATOM_FALSE, ATOM_TRUE};
 use crate::ssa::{
-    BlockId, CmpOp, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, SwitchKey, SwitchKind, TypeTest, ValId, ValType,
+    BlockId, CmpOp, InlineBif, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, SwitchKey, SwitchKind, TypeTest, ValId, ValType,
 };
 use crate::witness::{FuncFactsWitness, ValFact};
 use alloc::vec::Vec;
@@ -494,6 +494,15 @@ fn prim_fact(op: &PrimOp, args: &[ValId], vals: &[ValFact]) -> ValFact {
             unit,
             flags,
         } => bs_int_fact(*unit, *flags, args, vals),
+        PrimOp::FloatBox => ValFact::Float,
+        PrimOp::Bif { bif, .. } => match bif {
+            // Non-negative fixnums: the size of an object in memory.
+            InlineBif::TupleSize | InlineBif::ByteSize | InlineBif::BitSize => {
+                ValFact::SmallInt { lo: 0, hi: FIX_MAX }
+            }
+            InlineBif::MathSqrt => ValFact::Float,
+            _ => ValFact::Any,
+        },
         _ => ValFact::Any,
     }
 }

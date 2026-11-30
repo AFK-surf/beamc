@@ -489,6 +489,29 @@ pub enum FloatOp {
     Mul,
     Div,
     Neg,
+    /// `[F64]` → F64 square root (`math:sqrt/1` on a value proven to be a float, rewritten by
+    /// `opt::unbox`); a negative operand gives NaN, which fails with `badarith` like OTP.
+    Sqrt,
+}
+
+/// BIFs with an inline machine-code fast path (`PrimOp::Bif`). Every other input takes the
+/// generic `beamrt_apply_mfa` slow path, so results and exceptions are exactly the BIF's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InlineBif {
+    /// `erlang:element/2` `[index, tuple]`.
+    Element,
+    /// `erlang:tuple_size/1` `[tuple]`.
+    TupleSize,
+    /// `erlang:hd/1` `[list]`.
+    Hd,
+    /// `erlang:tl/1` `[list]`.
+    Tl,
+    /// `erlang:byte_size/1` `[bitstring]`.
+    ByteSize,
+    /// `erlang:bit_size/1` `[bitstring]`.
+    BitSize,
+    /// `math:sqrt/1` `[number]` (fast path: boxed float operand, finite result, heap room).
+    MathSqrt,
 }
 
 /// Binary segment kind for matching and construction.
@@ -605,6 +628,15 @@ pub enum PrimOp {
     FloatBox,
     /// `[F64, F64]` (or `[F64]` for `Neg`) → F64; fails (`badarith`) on non-finite result.
     FloatArith(FloatOp),
+    // ---- Inline BIFs ----
+    /// `CallBif mod_atom:fun_atom(args)` of an `InlineBif` (rewritten by `opt::fold`): `[args]`
+    /// → Term. Inline fast path; any other input calls the BIF itself (`beamrt_apply_mfa`) on
+    /// a cold path, whose exception goes to `fail` (the `CallBif`'s `exc`) or propagates.
+    Bif {
+        bif: InlineBif,
+        mod_atom: u32,
+        fun_atom: u32,
+    },
     // ---- Receive ----
     /// `[timeout]`: fails with `error:timeout_value` unless `timeout` is `infinity` or an
     /// integer in `0..=16#FFFFFFFF`; emitted right before `RecvWait { timeout: Some(_) }`.

@@ -20,7 +20,7 @@ use beamc_core::lower_rt;
 use beamc_core::mach::{self, MachOp, RtSym};
 use beamc_core::opt::{self, cfg};
 use beamc_core::ssa::{
-    BlockId, CallConv, FloatOp, FuncId, LitNode, PrimOp, SsaBlock, SsaFunction, SsaInstr,
+    BlockId, CallConv, FloatOp, FuncId, InlineBif, LitNode, PrimOp, SsaBlock, SsaFunction, SsaInstr,
     SsaProgram, SsaTerm, TypeTest, ValId, ValType,
 };
 use beamc_core::witness::{FuncTypeWitness, ProgramWitness};
@@ -469,12 +469,12 @@ fn nbody_boxes_only_tuple_fields() {
     for f in &p.functions {
         assert_eq!(unbox_of_box(f), 0, "{}", name(&p, f));
     }
-    // adv1/4's loop: 14 planet-tuple field reads + the `math:sqrt` result are unboxed, the 6
-    // updated velocity fields + the `math:sqrt` argument are boxed (before the box/unbox
-    // cancellation: 22 unboxes, 11 boxes).
+    // adv1/4's loop: the 14 planet-tuple field reads are unboxed and the 6 updated velocity
+    // fields are boxed; `math:sqrt` is a hardware `FloatArith(Sqrt)` on the unboxed distance
+    // (Track 9A: its argument box and result unbox are gone, 25 + 1 float ops).
     let f = functions(&p, "nbody:adv1/4")[0];
     let c = count_in(f, &loop_blocks(f));
-    assert_eq!((c.boxes, c.unboxes, c.arith), (7, 15, 25), "{f:#?}");
+    assert_eq!((c.boxes, c.unboxes, c.arith), (6, 14, 26), "{f:#?}");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -517,6 +517,35 @@ fn libbeamrt() -> &'static Path {
     })
 }
 
+/// Compile `float_fixtures/<module>.beam` (+ the CLBG closed world) for `target`, link it
+/// against `lib` and run `<module>:main/1` (through `runner` when cross-running).
+fn run_fixture(module: &str, target: beamc_core::Target, lib: &Path, runner: &[&str]) -> std::process::Output {
+    let raw = world(float_fixture(&format!("{module}.beam")));
+    let slices: Vec<&[u8]> = raw.iter().map(|v| v.as_slice()).collect();
+    let mut prog = compile_beams(&slices, target, true).unwrap();
+    let x = entry_xentry_symbol(&prog, module, "main", 1).unwrap();
+    append_entry_glue(&mut prog, &x, 1).unwrap();
+    let dir = std::env::temp_dir().join(format!("beamc-float-{module}-{target:?}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join(module);
+    let obj = exe.with_extension("o");
+    std::fs::write(&obj, write_object(&prog).unwrap()).unwrap();
+    link_executable(target, obj, lib.to_path_buf(), exe.clone(), Vec::new()).unwrap();
+    let out = if runner.is_empty() {
+        Command::new(&exe).arg("1").output().unwrap()
+    } else {
+        Command::new(runner[0]).args(&runner[1..]).arg(&exe).arg("1").output().unwrap()
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    out
+}
+
+fn assert_matches_otp(module: &str, out: &std::process::Output) {
+    let want = std::fs::read_to_string(float_fixture(&format!("{module}.out"))).unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), want, "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success());
+}
+
 #[test]
 fn float_opt_e2e_matches_otp() {
     let raw = world(float_fixture("float_opt.beam"));
@@ -526,25 +555,352 @@ fn float_opt_e2e_matches_otp() {
     assert!(ours.iter().any(|f| f.param_types.contains(&ValType::F64)), "no F64 Dual ABI worker");
     assert!(ours.iter().any(|f| f.ret_types.contains(&ValType::F64)), "no F64 return");
     assert!(ours.iter().any(|f| f.blocks.iter().flat_map(|b| &b.params).any(|v| f.val_types[v.0 as usize] == ValType::F64 && b_is_not_entry(f, *v))));
-    let slices: Vec<&[u8]> = raw.iter().map(|v| v.as_slice()).collect();
-    let mut prog = compile_beams(&slices, host_target(), true).unwrap();
-    let x = entry_xentry_symbol(&prog, "float_opt", "main", 1).unwrap();
-    append_entry_glue(&mut prog, &x, 1).unwrap();
-    let dir = std::env::temp_dir().join(format!("beamc-float-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join("float_opt");
-    let obj = exe.with_extension("o");
-    std::fs::write(&obj, write_object(&prog).unwrap()).unwrap();
-    link_executable(host_target(), obj, libbeamrt().to_path_buf(), exe.clone(), Vec::new()).unwrap();
-    let out = Command::new(&exe).arg("1").output().unwrap();
-    let want = std::fs::read_to_string(float_fixture("float_opt.out")).unwrap();
-    assert_eq!(String::from_utf8_lossy(&out.stdout), want, "stderr: {}", String::from_utf8_lossy(&out.stderr));
-    assert!(out.status.success());
-    let _ = std::fs::remove_dir_all(&dir);
+    let out = run_fixture("float_opt", host_target(), libbeamrt(), &[]);
+    assert_matches_otp("float_opt", &out);
 }
 
 fn b_is_not_entry(f: &SsaFunction, v: ValId) -> bool {
     !f.blocks[0].params.contains(&v)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Track 9A: hardware floating point and inline BIF fast paths
+
+fn prims_of<'a>(f: &'a SsaFunction) -> impl Iterator<Item = &'a PrimOp> + 'a {
+    f.blocks.iter().flat_map(|b| &b.instrs).filter_map(|i| match i {
+        SsaInstr::Prim { op, .. } => Some(op),
+        _ => None,
+    })
+}
+
+fn has_bif(f: &SsaFunction, want: InlineBif) -> bool {
+    prims_of(f).any(|op| matches!(op, PrimOp::Bif { bif, .. } if *bif == want))
+}
+
+fn call_bifs<'a>(p: &'a SsaProgram, f: &'a SsaFunction) -> Vec<String> {
+    f.blocks
+        .iter()
+        .flat_map(|b| &b.instrs)
+        .filter_map(|i| match i {
+            SsaInstr::CallBif { mod_atom, fun_atom, args, .. } => Some(format!(
+                "{}:{}/{}",
+                p.atom_table[*mod_atom as usize],
+                p.atom_table[*fun_atom as usize],
+                args.len()
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every `element/2`, `tuple_size/1`, `hd/1`, `tl/1`, `byte_size/1`, `bit_size/1` and
+/// `math:sqrt/1` call of the fixture is an inline `PrimOp::Bif` (or, for `math:sqrt` of a
+/// float, a hardware `FloatArith(Sqrt)`), and the program prints exactly what OTP 29 prints:
+/// valid inputs, boundaries, `badarg` / `badarith` through `try`, `catch` and guard fail
+/// edges, `-0.0`, overflow to infinity, NaN, bignum `fconv`, GC with live values.
+#[test]
+fn t9a_inline_bif_e2e_matches_otp() {
+    let raw = world(float_fixture("inline_bif.beam"));
+    let p = optimized(&raw);
+    let ours: Vec<&SsaFunction> = p.functions.iter().filter(|f| name(&p, f).starts_with("inline_bif:")).collect();
+    let inlined = [
+        "erlang:element/2",
+        "erlang:tuple_size/1",
+        "erlang:hd/1",
+        "erlang:tl/1",
+        "erlang:byte_size/1",
+        "erlang:bit_size/1",
+        "math:sqrt/1",
+    ];
+    for f in &ours {
+        for c in call_bifs(&p, f) {
+            assert!(!inlined.contains(&c.as_str()), "{}: {c} not inlined", name(&p, f));
+        }
+    }
+    for b in [
+        InlineBif::Element,
+        InlineBif::TupleSize,
+        InlineBif::Hd,
+        InlineBif::Tl,
+        InlineBif::ByteSize,
+        InlineBif::BitSize,
+        InlineBif::MathSqrt,
+    ] {
+        assert!(ours.iter().any(|f| has_bif(f, b)), "no inline {b:?}");
+    }
+    // `sqrt_f(X) when is_float(X)`, `dist/1` and `sqrt_sum/2` (wherever they were inlined):
+    // hardware sqrt of a proven float.
+    let hw = ours.iter().map(|f| prims_of(f).filter(|op| **op == PrimOp::FloatArith(FloatOp::Sqrt)).count()).sum::<usize>();
+    assert!(hw >= 3, "only {hw} hardware sqrts");
+    for n in ["inline_bif:dist/1", "inline_bif:sqrt_sum/2"] {
+        for f in functions(&p, n) {
+            assert!(!has_bif(f, InlineBif::MathSqrt), "{n}: {f:#?}");
+        }
+    }
+    let out = run_fixture("inline_bif", host_target(), libbeamrt(), &[]);
+    assert_matches_otp("inline_bif", &out);
+}
+
+/// The same fixture compiled for Linux AArch64 and run under `qemu-aarch64` (exercises the
+/// `fmov`/`fadd`/`fsqrt`/`scvtf` encodings, the three-address ALU fusion and every fast path).
+/// Needs `BEAMRT_LIB_AARCH64` (an `aarch64-unknown-linux-gnu` `libbeamrt.a`), `clang`,
+/// `ld.lld` and `qemu-aarch64`; skipped otherwise.
+#[test]
+fn t9a_inline_bif_e2e_aarch64_qemu() {
+    let Some(lib) = std::env::var_os("BEAMRT_LIB_AARCH64") else {
+        eprintln!("skipping: BEAMRT_LIB_AARCH64 not set");
+        return;
+    };
+    let have = |t: &str| Command::new(t).arg("--version").output().map(|o| o.status.success()).unwrap_or(false);
+    if !have("qemu-aarch64") || !have("clang") {
+        eprintln!("skipping: qemu-aarch64 / clang missing");
+        return;
+    }
+    let sysroot = std::env::var("QEMU_LD_PREFIX").unwrap_or("/usr/aarch64-linux-gnu".into());
+    for module in ["inline_bif", "float_opt"] {
+        let out = run_fixture(module, beamc_core::Target::LinuxAArch64, Path::new(&lib), &["qemu-aarch64", "-L", &sysroot]);
+        assert_matches_otp(module, &out);
+    }
+}
+
+/// `spectralnorm`'s inner loops (`element/2` with a dynamic index, `fconv` of `a(I, J)` and of
+/// the element) and `nbody`'s `adv1` loop (`math:sqrt`) contain no instruction that calls
+/// the runtime on its main path: every value stays in its register across them.
+#[test]
+fn t9a_hot_loops_have_no_main_path_calls() {
+    let p = clbg_optimized("spectralnorm");
+    for n in ["spectralnorm:avloop/4", "spectralnorm:atvloop/4"] {
+        let fs = functions(&p, n);
+        let worker = fs.iter().find(|f| f.param_types.last() == Some(&ValType::F64)).expect("F64 worker");
+        let lb = loop_blocks(worker);
+        assert!(!lb.is_empty());
+        let loop_instrs: Vec<&SsaInstr> = lb.iter().flat_map(|&b| &worker.blocks[b].instrs).collect();
+        assert!(loop_instrs.iter().any(|i| matches!(i, SsaInstr::Prim { op: PrimOp::Bif { bif: InlineBif::Element, .. }, .. })), "{n}: {worker:#?}");
+        assert!(loop_instrs.iter().any(|i| matches!(i, SsaInstr::Prim { op: PrimOp::FloatFromTerm, .. })), "{n}");
+        for i in &loop_instrs {
+            assert!(!opt::ir::is_call_like(worker, i), "{n}: main-path call in the loop: {i:?}");
+            assert!(!matches!(i, SsaInstr::CallBif { .. }), "{n}: {i:?}");
+        }
+    }
+    let p = clbg_optimized("nbody");
+    let f = functions(&p, "nbody:adv1/4")[0];
+    let lb = loop_blocks(f);
+    let loop_instrs: Vec<&SsaInstr> = lb.iter().flat_map(|&b| &f.blocks[b].instrs).collect();
+    assert!(loop_instrs.iter().any(|i| matches!(i, SsaInstr::Prim { op: PrimOp::FloatArith(FloatOp::Sqrt), .. })));
+    for i in &loop_instrs {
+        assert!(!matches!(i, SsaInstr::CallBif { .. } | SsaInstr::Prim { op: PrimOp::Bif { .. }, .. }), "{i:?}");
+        assert!(!opt::ir::is_call_like(f, i), "nbody:adv1/4: main-path call in the loop: {i:?}");
+    }
+}
+
+/// Machine code: `FloatArith` is a `FloatBin` / `FloatSqrt` (`Neg` a GPR `xor`) with a cold
+/// `badarith` path, `FloatFromTerm` an inline small / boxed-float conversion, `PrimOp::Bif` an
+/// inline fast path with a cold `beamrt_apply_mfa` call; none forces a spill, so a value live
+/// across all of them keeps its register. All three encoders accept the new ops.
+#[test]
+fn t9a_mach_selects_hardware_fp_and_inline_bifs() {
+    let t = ValType::Term;
+    let (mut fb, ps) = Fb::new(0, &[t, t, t, t], &[t]);
+    let b0 = BlockId(0);
+    let x = fb.prim(b0, PrimOp::FloatFromTerm, &[ps[0]], ValType::F64);
+    let y = fb.unbox(b0, ps[1]);
+    let a = fb.arith(b0, FloatOp::Add, x, y);
+    let b = fb.arith(b0, FloatOp::Sub, a, y);
+    let c = fb.arith(b0, FloatOp::Mul, b, x);
+    let d = fb.arith(b0, FloatOp::Div, c, y);
+    let e = fb.prim(b0, PrimOp::FloatArith(FloatOp::Neg), &[d], ValType::F64);
+    let g = fb.prim(b0, PrimOp::FloatArith(FloatOp::Sqrt), &[e], ValType::F64);
+    let gb = fb.fbox(b0, g);
+    let el = fb.prim(b0, PrimOp::Bif { bif: InlineBif::Element, mod_atom: 1, fun_atom: 2 }, &[ps[2], ps[3]], t);
+    let ts = fb.prim(b0, PrimOp::Bif { bif: InlineBif::TupleSize, mod_atom: 1, fun_atom: 3 }, &[ps[3]], t);
+    let hd = fb.prim(b0, PrimOp::Bif { bif: InlineBif::Hd, mod_atom: 1, fun_atom: 4 }, &[ps[2]], t);
+    let tl = fb.prim(b0, PrimOp::Bif { bif: InlineBif::Tl, mod_atom: 1, fun_atom: 5 }, &[ps[2]], t);
+    let bs = fb.prim(b0, PrimOp::Bif { bif: InlineBif::ByteSize, mod_atom: 1, fun_atom: 6 }, &[ps[2]], t);
+    let bi = fb.prim(b0, PrimOp::Bif { bif: InlineBif::BitSize, mod_atom: 1, fun_atom: 7 }, &[ps[2]], t);
+    let sq = fb.prim(b0, PrimOp::Bif { bif: InlineBif::MathSqrt, mod_atom: 8, fun_atom: 9 }, &[ps[0]], t);
+    let tup = fb.val(t);
+    fb.push(b0, SsaInstr::MakeTuple { dst: tup, elems: vec![gb, el, ts, hd, tl, bs, bi, sq, ps[1]], stack_alloc: false });
+    fb.term(b0, SsaTerm::Return(vec![tup]));
+    let p = program(vec![fb.finish()], &[0], vec![]);
+    let f = &p.functions[0];
+    for i in &f.blocks[0].instrs {
+        assert!(!opt::ir::is_call_like(f, i), "{i:?} forces spills");
+    }
+    for target in [
+        beamc_core::Target::LinuxX86_64,
+        beamc_core::Target::LinuxAArch64,
+        beamc_core::Target::MacOSAArch64,
+    ] {
+        let low = lower_rt::lower_program(&p, target).unwrap();
+        let m = mach::select_and_validate(&low, target, &[]).unwrap();
+        let mf = &m.functions[0];
+        let count = |pred: &dyn Fn(&MachOp) -> bool| mf.ops.iter().filter(|o| pred(o)).count();
+        assert_eq!(count(&|o| matches!(o, MachOp::FloatBin { .. })), 4, "{target:?}");
+        // `Sqrt` + the `math:sqrt/1` fast path.
+        assert_eq!(count(&|o| matches!(o, MachOp::FloatSqrt { .. })), 2, "{target:?}");
+        assert_eq!(count(&|o| matches!(o, MachOp::IntToFloat { .. })), 1, "{target:?}");
+        // Cold paths only: 5 `badarith` raises (+, -, *, /, sqrt), the `fconv` and unbox
+        // fallbacks; 7 BIF fallbacks through the resolver.
+        assert_eq!(count(&|o| matches!(o, MachOp::CallRt { sym: RtSym::Prim, .. })), 7, "{target:?}");
+        assert_eq!(count(&|o| matches!(o, MachOp::CallRt { sym: RtSym::ApplyMfa, .. })), 7, "{target:?}");
+        assert_eq!(count(&|o| matches!(o, MachOp::CallInd { .. })), 7, "{target:?}");
+        assert!(mf.prims.iter().all(|p| !matches!(p, PrimOp::FloatArith(FloatOp::Sqrt) | PrimOp::Bif { .. })));
+        beamc_core::encode::encode_program(&m, target).unwrap();
+    }
+}
+
+fn clang_text(triple: &str, asm: &str) -> Option<Vec<u8>> {
+    let dir = std::env::temp_dir().join(format!("beamc-t9a-asm-{}-{triple}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (src, obj) = (dir.join("a.s"), dir.join("a.o"));
+    std::fs::write(&src, asm).unwrap();
+    let ok = Command::new("clang")
+        .arg(format!("--target={triple}"))
+        .args(["-c", "-o"])
+        .arg(&obj)
+        .arg(&src)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    let text = if ok { beamc_driver::obj_elf::read_section(&std::fs::read(&obj).unwrap(), ".text") } else { None };
+    let _ = std::fs::remove_dir_all(&dir);
+    text
+}
+
+/// SSE2 encodings (`movq`, `addsd`..`divsd`, `sqrtsd`, `cvtsi2sd`, `xorps`) agree with LLVM.
+#[test]
+fn t9a_x86_sse_encodings_match_llvm() {
+    use beamc_core::encode::x86_64::X86Emitter;
+    use beamc_core::mach::FloatBin;
+    #[allow(clippy::type_complexity)]
+    let cases: Vec<(&str, Box<dyn Fn(&mut X86Emitter)>)> = vec![
+        ("movq xmm14, rax", Box::new(|e| e.movq_x_r(14, 0))),
+        ("movq xmm15, r12", Box::new(|e| e.movq_x_r(15, 12))),
+        ("movq xmm0, rdi", Box::new(|e| e.movq_x_r(0, 7))),
+        ("movq r10, xmm14", Box::new(|e| e.movq_r_x(10, 14))),
+        ("movq rbx, xmm14", Box::new(|e| e.movq_r_x(3, 14))),
+        ("addsd xmm14, xmm15", Box::new(|e| e.float_sd(FloatBin::Add, 14, 15))),
+        ("subsd xmm14, xmm15", Box::new(|e| e.float_sd(FloatBin::Sub, 14, 15))),
+        ("mulsd xmm14, xmm15", Box::new(|e| e.float_sd(FloatBin::Mul, 14, 15))),
+        ("divsd xmm14, xmm15", Box::new(|e| e.float_sd(FloatBin::Div, 14, 15))),
+        ("addsd xmm1, xmm2", Box::new(|e| e.float_sd(FloatBin::Add, 1, 2))),
+        ("sqrtsd xmm14, xmm14", Box::new(|e| e.sqrtsd(14, 14))),
+        ("cvtsi2sd xmm14, r10", Box::new(|e| e.cvtsi2sd(14, 10))),
+        ("cvtsi2sd xmm14, rax", Box::new(|e| e.cvtsi2sd(14, 0))),
+        ("xorps xmm14, xmm14", Box::new(|e| e.xorps(14, 14))),
+    ];
+    let mut mine = Vec::new();
+    let mut asm = String::from(".intel_syntax noprefix\n");
+    for (txt, f) in &cases {
+        let mut e = X86Emitter::new();
+        f(&mut e);
+        mine.push(e.buf);
+        asm.push_str(&format!("    {txt}\n"));
+    }
+    let Some(bytes) = clang_text("x86_64-linux-gnu", &asm) else {
+        eprintln!("skipping: clang missing");
+        return;
+    };
+    let mut off = 0;
+    for (k, (txt, _)) in cases.iter().enumerate() {
+        let n = mine[k].len();
+        assert_eq!(&bytes[off..off + n], &mine[k][..], "`{txt}`");
+        off += n;
+    }
+    assert_eq!(off, bytes.len());
+}
+
+/// AArch64 FP encodings agree with LLVM, and `MovRR` + a two-address ALU / shift op fuses
+/// into one three-address instruction (bit-exact with LLVM), but never when it would read
+/// the overwritten register, use SP/XZR or the encoder scratch `x16`.
+#[test]
+fn t9a_a64_fp_encodings_and_alu_fusion() {
+    use beamc_core::encode::aarch64::*;
+    use beamc_core::mach::{AluOp, FloatBin, ShiftOp};
+    let fuse = |d: u8, a: u8, next: MachOp| -> Option<Vec<u32>> {
+        let mut e = A64Emitter::new();
+        if e.fuse_mov(d, a, &next) {
+            Some(e.buf.chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect())
+        } else {
+            None
+        }
+    };
+    let one = |v: Option<Vec<u32>>| -> u32 {
+        let v = v.expect("fused");
+        assert_eq!(v.len(), 1);
+        v[0]
+    };
+    let cases: Vec<(&str, u32)> = vec![
+        ("fmov d30, x3", fmov_d_x(30, 3)),
+        ("fmov d31, x17", fmov_d_x(31, 17)),
+        ("fmov x0, d30", fmov_x_d(0, 30)),
+        ("fmov x17, d30", fmov_x_d(17, 30)),
+        ("fadd d30, d30, d31", fp_dp2(FloatBin::Add, 30, 30, 31)),
+        ("fsub d30, d30, d31", fp_dp2(FloatBin::Sub, 30, 30, 31)),
+        ("fmul d30, d30, d31", fp_dp2(FloatBin::Mul, 30, 30, 31)),
+        ("fdiv d30, d30, d31", fp_dp2(FloatBin::Div, 30, 30, 31)),
+        ("fsqrt d30, d30", fsqrt(30, 30)),
+        ("scvtf d30, x17", scvtf(30, 17)),
+        ("adds x1, x2, x3", one(fuse(1, 2, MachOp::AluRR { op: AluOp::Add, dst: 1, src: 3 }))),
+        ("subs x1, x2, x3", one(fuse(1, 2, MachOp::AluRR { op: AluOp::Sub, dst: 1, src: 3 }))),
+        ("and x1, x2, x3", one(fuse(1, 2, MachOp::AluRR { op: AluOp::And, dst: 1, src: 3 }))),
+        ("orr x17, x2, x3", one(fuse(17, 2, MachOp::AluRR { op: AluOp::Or, dst: 17, src: 3 }))),
+        ("eor x1, x2, x3", one(fuse(1, 2, MachOp::AluRR { op: AluOp::Xor, dst: 1, src: 3 }))),
+        ("mul x1, x2, x3", one(fuse(1, 2, MachOp::AluRR { op: AluOp::Mul, dst: 1, src: 3 }))),
+        ("adds x17, x5, #31", one(fuse(17, 5, MachOp::AluRI { op: AluOp::Add, dst: 17, imm: 31 }))),
+        ("subs x17, x5, #9", one(fuse(17, 5, MachOp::AluRI { op: AluOp::Sub, dst: 17, imm: 9 }))),
+        ("adds x17, x5, #9", one(fuse(17, 5, MachOp::AluRI { op: AluOp::Sub, dst: 17, imm: -9 }))),
+        ("and x17, x5, #0xf", one(fuse(17, 5, MachOp::AluRI { op: AluOp::And, dst: 17, imm: 15 }))),
+        ("orr x17, x5, #0xf", one(fuse(17, 5, MachOp::AluRI { op: AluOp::Or, dst: 17, imm: 15 }))),
+        ("lsl x17, x5, #1", one(fuse(17, 5, MachOp::Shift { op: ShiftOp::Shl, dst: 17, amt: 1 }))),
+        ("lsr x17, x5, #53", one(fuse(17, 5, MachOp::Shift { op: ShiftOp::Shr, dst: 17, amt: 53 }))),
+        ("asr x17, x5, #4", one(fuse(17, 5, MachOp::Shift { op: ShiftOp::Sar, dst: 17, amt: 4 }))),
+    ];
+    // Large immediates still fuse (through `x16`): `mov x16, #imm; adds x1, x2, x16`.
+    let big = fuse(1, 2, MachOp::AluRI { op: AluOp::Add, dst: 1, imm: 0x12345 }).expect("fused");
+    assert_eq!(big.len(), 3);
+    assert_eq!(big[2], addsub_reg(false, true, 1, 2, IP0, 0, 0));
+    // Not fused.
+    assert!(fuse(1, 2, MachOp::AluRR { op: AluOp::Add, dst: 1, src: 1 }).is_none());
+    assert!(fuse(1, 2, MachOp::AluRR { op: AluOp::Add, dst: 3, src: 4 }).is_none());
+    assert!(fuse(1, 31, MachOp::AluRI { op: AluOp::Add, dst: 1, imm: 1 }).is_none());
+    assert!(fuse(31, 2, MachOp::AluRI { op: AluOp::Add, dst: 31, imm: 1 }).is_none());
+    assert!(fuse(1, IP0, MachOp::AluRI { op: AluOp::Add, dst: 1, imm: 0x12345 }).is_none());
+    assert!(fuse(1, 2, MachOp::CmpRI { a: 1, imm: 1 }).is_none());
+    assert!(fuse(1, 2, MachOp::MulOvf { dst: 1, src: 3 }).is_none());
+    // `d = a op d` with `a == d` is the plain two-address op.
+    assert_eq!(fuse(1, 1, MachOp::AluRR { op: AluOp::Add, dst: 1, src: 1 }), Some(vec![addsub_reg(false, true, 1, 1, 1, 0, 0)]));
+    let asm: String = cases.iter().map(|(s, _)| format!("    {s}\n")).collect();
+    let Some(bytes) = clang_text("aarch64-linux-gnu", &asm) else {
+        eprintln!("skipping: clang missing");
+        return;
+    };
+    assert_eq!(bytes.len(), cases.len() * 4);
+    for (k, (txt, word)) in cases.iter().enumerate() {
+        let got = u32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap());
+        assert_eq!(*word, got, "`{txt}`: beamc {word:#010x} vs llvm-mc {got:#010x}");
+    }
+}
+
+/// The fusion applies to real code: the AArch64 selection of the CLBG `nbody` closed world has
+/// many `MovRR` + ALU / shift pairs, each encoded as one instruction instead of two.
+#[test]
+fn t9a_a64_fusion_applies_to_real_code() {
+    let p = optimized(&world(clbg("nbody.beam")));
+    let low = lower_rt::lower_program(&p, beamc_core::Target::LinuxAArch64).unwrap();
+    let m = mach::select_and_validate(&low, beamc_core::Target::LinuxAArch64, &[]).unwrap();
+    let mut pairs = 0;
+    for f in &m.functions {
+        for w in f.ops.windows(2) {
+            if let MachOp::MovRR { dst, src } = w[0] {
+                let mut e = beamc_core::encode::aarch64::A64Emitter::new();
+                if e.fuse_mov(dst, src, &w[1]) {
+                    pairs += 1;
+                }
+            }
+        }
+    }
+    assert!(pairs > 100, "only {pairs} fusable pairs");
 }
 
 // ---------------------------------------------------------------------------------------------

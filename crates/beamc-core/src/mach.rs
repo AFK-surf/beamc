@@ -47,7 +47,7 @@ use crate::abi::{
     encode_atom, encode_small, make_header, GcLocKind, GcRootKind, StackMapRoot, CTX_OFF_EXC_CLASS,
     CTX_OFF_HEAP_LIMIT, CTX_OFF_STACK_LIMIT, CTX_OFF_X_EXTRA, CTX_OFF_X_REGS, CTX_X_MAX_ARGS,
     CTX_X_REG_COUNT, HDR_BIGNUM_NEG,
-    HDR_BIGNUM_POS, HDR_EXPORT, HDR_EXT_PID, HDR_EXT_PORT, HDR_EXT_REF, HDR_FLOAT, HDR_FUN,
+    HDR_BIGNUM_POS, HDR_HEAP_BIN, HDR_REFC_BIN, HDR_SUB_BIN, HDR_EXPORT, HDR_EXT_PID, HDR_EXT_PORT, HDR_EXT_REF, HDR_FLOAT, HDR_FUN,
     HDR_MAP, HDR_NATIVE_RECORD, HDR_REF, HDR_SUBTAG_MASK, HDR_TUPLE, TAG_PRIMARY_BOXED,
     TAG_PRIMARY_LIST, TERM_NIL, TERM_THE_NON_VALUE,
 };
@@ -59,7 +59,7 @@ use crate::lower_rt::{
     BSM_GET_TAIL, BS_WEB_NONE,
 };
 use crate::ssa::{
-    BlockId, CmpOp, FuncId, LitNode, PrimOp, SsaFunction, SsaInstr, SsaRecordDef, SsaTerm,
+    BlockId, CmpOp, FloatOp, FuncId, InlineBif, LitNode, PrimOp, SsaFunction, SsaInstr, SsaRecordDef, SsaTerm,
     SwitchCase, SwitchKey, SwitchKind, TypeTest, ValId, ValType,
 };
 use crate::witness::{FuncRegAllocWitness, PhysLoc};
@@ -117,6 +117,15 @@ pub enum AluOp {
     Xor,
     /// Wrapping multiply (register form only).
     Mul,
+}
+
+/// Scalar IEEE-754 double-precision operations of `MachOp::FloatBin`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FloatBin {
+    Add,
+    Sub,
+    Mul,
+    Div,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,6 +332,26 @@ pub enum MachOp {
     RorRI {
         dst: u8,
         amt: u8,
+    },
+    /// `dst = lhs op rhs` on IEEE-754 doubles whose bit patterns live in GPRs (unboxed `F64`
+    /// values stay in GPRs), through the reserved FP scratch registers `xmm14`/`xmm15`
+    /// (x86-64 SSE2) or `d30`/`d31` (AArch64), never allocated to values. Any register may
+    /// alias any other. Leaves the integer flags unchanged.
+    FloatBin {
+        op: FloatBin,
+        dst: u8,
+        lhs: u8,
+        rhs: u8,
+    },
+    /// `dst = sqrt(src)` (IEEE-754 double bit patterns in GPRs, FP scratch registers).
+    FloatSqrt {
+        dst: u8,
+        src: u8,
+    },
+    /// `dst =` bits of the double nearest to the signed 64-bit integer `src`.
+    IntToFloat {
+        dst: u8,
+        src: u8,
     },
 }
 
@@ -3436,6 +3465,778 @@ fn sel_float_unbox(
     Ok(())
 }
 
+/// IEEE-754 bits of `1.0` (cold `badarith` raise: `non_finite * 1.0` is non-finite).
+const F64_ONE_BITS: u64 = 0x3FF0_0000_0000_0000;
+
+/// Branch to `lslow` when the double whose bits are in `r` is not finite (`±Inf` or any NaN):
+/// its 11 exponent bits are all ones. `t` is clobbered (`t != r`).
+fn jump_if_not_finite(s: &mut Sel, r: u8, t: u8, lslow: u32) {
+    emit(s, MachOp::MovRR { dst: t, src: r });
+    emit(
+        s,
+        MachOp::Shift {
+            op: ShiftOp::Shl,
+            dst: t,
+            amt: 1,
+        },
+    );
+    emit(
+        s,
+        MachOp::Shift {
+            op: ShiftOp::Shr,
+            dst: t,
+            amt: 53,
+        },
+    );
+    emit(s, MachOp::CmpRI { a: t, imm: 0x7FF });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: lslow,
+        },
+    );
+}
+
+/// `FloatArith`: hardware scalar double arithmetic (`MachOp::FloatBin` / `FloatSqrt`) on the
+/// GPR-resident bit patterns, then an inline finiteness check. A non-finite result (OTP:
+/// `badarith` on division by zero, overflow to infinity and NaN, e.g. `sqrt` of a negative
+/// number) takes a cold path that raises `badarith` through the generic primitive
+/// (`FloatArith(Mul)` of the result and `1.0`, non-finite again) and goes to `fail` or
+/// propagates: it never rejoins, so no live register is clobbered on the live path. `Neg`
+/// flips the sign bit and cannot fail.
+fn sel_float_arith(
+    s: &mut Sel,
+    dsts: &[ValId],
+    fop: FloatOp,
+    args: &[ValId],
+    fail: Option<BlockId>,
+) -> Result<(), CompileError> {
+    let unary = match fop {
+        FloatOp::Neg | FloatOp::Sqrt => true,
+        _ => false,
+    };
+    let nargs = if unary { 1 } else { 2 };
+    require(
+        dsts.len() == 1
+            && args.len() == nargs
+            && all_type(s, args, ValType::F64)
+            && vtype(s, dsts[0]) == ValType::F64,
+        "FloatArith type mismatch",
+    )?;
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    let bin = match fop {
+        FloatOp::Add => FloatBin::Add,
+        FloatOp::Sub => FloatBin::Sub,
+        FloatOp::Mul => FloatBin::Mul,
+        FloatOp::Div => FloatBin::Div,
+        FloatOp::Neg => {
+            let x = get(s, args[0], s1)?;
+            emit(
+                s,
+                MachOp::MovRI {
+                    dst: s0,
+                    imm: 1u64 << 63,
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRR {
+                    op: AluOp::Xor,
+                    dst: s0,
+                    src: x,
+                },
+            );
+            return put(s, dsts[0], s0);
+        }
+        FloatOp::Sqrt => FloatBin::Add,
+    };
+    let a = get(s, args[0], s0)?;
+    let d = dst_reg(s, dsts[0], s0)?;
+    if unary {
+        emit(s, MachOp::FloatSqrt { dst: d, src: a });
+    } else {
+        let b = get(s, args[1], s1)?;
+        emit(
+            s,
+            MachOp::FloatBin {
+                op: bin,
+                dst: d,
+                lhs: a,
+                rhs: b,
+            },
+        );
+    }
+    let t = if d == s0 { s1 } else { s0 };
+    let lslow = new_label(s);
+    jump_if_not_finite(s, d, t, lslow);
+    put(s, dsts[0], d)?;
+    // Cold: raise `badarith` (never returns normally), then `fail` / propagate.
+    let sp = next_safepoint(s);
+    let regs = cold_live_regs(s);
+    s.in_cold = true;
+    emit(s, MachOp::Label(lslow));
+    emit_saves(s, &regs);
+    let ctx = s.ri.ctx;
+    emit(
+        s,
+        MachOp::Store {
+            src: d,
+            base: ctx,
+            off: CTX_OFF_X_REGS,
+        },
+    );
+    emit(
+        s,
+        MachOp::MovRI {
+            dst: t,
+            imm: F64_ONE_BITS,
+        },
+    );
+    emit(
+        s,
+        MachOp::Store {
+            src: t,
+            base: ctx,
+            off: CTX_OFF_X_REGS + 8,
+        },
+    );
+    let local = s.prims.len() as u32;
+    s.prims.push(PrimOp::FloatArith(FloatOp::Mul));
+    call_rt(
+        s,
+        RtSym::Prim,
+        &[RtArg::Ctx, RtArg::Desc(local), RtArg::Imm(2)],
+        sp,
+    )?;
+    emit_restores(s, &regs);
+    let target = exc_target(s, fail);
+    emit(s, MachOp::Jmp { label: target });
+    s.in_cold = false;
+    Ok(())
+}
+
+/// `dst = (x & mask) == val` test of the Term in `x` through `t`; jumps to `lslow` otherwise.
+fn tag_check(s: &mut Sel, x: u8, t: u8, mask: i32, val: i32, lslow: u32) {
+    emit(s, MachOp::MovRR { dst: t, src: x });
+    emit(
+        s,
+        MachOp::AluRI {
+            op: AluOp::And,
+            dst: t,
+            imm: mask,
+        },
+    );
+    emit(s, MachOp::CmpRI { a: t, imm: val });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Ne,
+            label: lslow,
+        },
+    );
+}
+
+/// Boxed term in `x` whose header subtag is `subtag` (else `lslow`); clobbers `t`.
+fn boxed_subtag_check(s: &mut Sel, x: u8, t: u8, subtag: u64, lslow: u32) {
+    tag_check(s, x, t, 3, TAG_PRIMARY_BOXED as i32, lslow);
+    emit(
+        s,
+        MachOp::Load {
+            dst: t,
+            base: x,
+            off: -(TAG_PRIMARY_BOXED as i32),
+        },
+    );
+    emit(
+        s,
+        MachOp::AluRI {
+            op: AluOp::And,
+            dst: t,
+            imm: HDR_SUBTAG_MASK as i32,
+        },
+    );
+    emit(
+        s,
+        MachOp::CmpRI {
+            a: t,
+            imm: subtag as i32,
+        },
+    );
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Ne,
+            label: lslow,
+        },
+    );
+}
+
+/// `FloatFromTerm` (`fconv`): small integer (`IntToFloat` of the untagged value, exact OTP
+/// rounding) or boxed float (load of its bits) inline; a bignum or a non-number takes a cold
+/// call of the generic primitive (conversion, or `badarith` to `fail` / propagated).
+fn sel_float_from_term(
+    s: &mut Sel,
+    dsts: &[ValId],
+    op: &PrimOp,
+    args: &[ValId],
+    fail: Option<BlockId>,
+) -> Result<(), CompileError> {
+    require(
+        dsts.len() == 1
+            && args.len() == 1
+            && vtype(s, args[0]) == ValType::Term
+            && vtype(s, dsts[0]) == ValType::F64,
+        "FloatFromTerm type mismatch",
+    )?;
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    let lfloat = new_label(s);
+    let ljoin = new_label(s);
+    let lslow = new_label(s);
+    let ldone = new_label(s);
+    let r = get(s, args[0], s1)?;
+    let d = dst_reg(s, dsts[0], s0)?;
+    // Small integer: `(r >> 4)` converted (reads `s0` only, so `d` may alias `r`).
+    tag_check(s, r, s0, 0xF, 0xF, lfloat);
+    emit(s, MachOp::MovRR { dst: s0, src: r });
+    emit(
+        s,
+        MachOp::Shift {
+            op: ShiftOp::Sar,
+            dst: s0,
+            amt: 4,
+        },
+    );
+    emit(s, MachOp::IntToFloat { dst: d, src: s0 });
+    emit(s, MachOp::Jmp { label: ljoin });
+    // Boxed float: its IEEE-754 bits.
+    emit(s, MachOp::Label(lfloat));
+    boxed_subtag_check(s, r, s0, HDR_FLOAT, lslow);
+    emit(
+        s,
+        MachOp::Load {
+            dst: d,
+            base: r,
+            off: 8 - (TAG_PRIMARY_BOXED as i32),
+        },
+    );
+    emit(s, MachOp::Label(ljoin));
+    put(s, dsts[0], d)?;
+    emit(s, MachOp::Label(ldone));
+    // Cold: `beamrt_prim` (bignum conversion, or `badarith` for a non-number).
+    let sp = next_safepoint(s);
+    let regs = cold_live_regs(s);
+    s.in_cold = true;
+    emit(s, MachOp::Label(lslow));
+    emit_saves(s, &regs);
+    store_xargs(s, args)?;
+    let local = s.prims.len() as u32;
+    s.prims.push(op.clone());
+    call_rt(
+        s,
+        RtSym::Prim,
+        &[RtArg::Ctx, RtArg::Desc(local), RtArg::Imm(1)],
+        sp,
+    )?;
+    let cret = s.ri.cret;
+    emit(s, MachOp::MovRR { dst: s0, src: cret });
+    emit_restores(s, &regs);
+    let target = exc_target(s, fail);
+    emit(s, MachOp::CmpRI { a: s0, imm: 0 });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: target,
+        },
+    );
+    let ctx = s.ri.ctx;
+    emit(
+        s,
+        MachOp::Load {
+            dst: s0,
+            base: ctx,
+            off: CTX_OFF_X_REGS,
+        },
+    );
+    put(s, dsts[0], s0)?;
+    emit(s, MachOp::Jmp { label: ldone });
+    s.in_cold = false;
+    Ok(())
+}
+
+/// Inline fast path of an `InlineBif` into `d`, or `false` when the operands do not leave
+/// enough registers (the caller then always takes the slow path). Every jump to `lslow`
+/// precedes the first write of `d` or of an operand location, so the slow path re-reads
+/// the original operands.
+fn bif_fast_path(
+    s: &mut Sel,
+    bif: InlineBif,
+    args: &[ValId],
+    dst: ValId,
+    lslow: u32,
+) -> Result<bool, CompileError> {
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    let heap = s.ri.heap;
+    let ctx = s.ri.ctx;
+    match bif {
+        InlineBif::Element => {
+            // Operands: index `i` (tagged small `16i + 15`) and tuple `t`; temporary `s0`.
+            let t = get(s, args[1], s1)?;
+            let i = match vloc(s, args[0])? {
+                MLoc::Reg(r) => r,
+                _ => {
+                    // Spilled index: `s1` if the tuple is in a register, else the result's own
+                    // register (distinct from both spilled operands).
+                    let spare = if t != s1 {
+                        s1
+                    } else {
+                        match vloc(s, dst)? {
+                            MLoc::Reg(r) => r,
+                            _ => u8::MAX,
+                        }
+                    };
+                    if spare == u8::MAX {
+                        return Ok(false);
+                    }
+                    get_into(s, args[0], spare)?;
+                    spare
+                }
+            };
+            tag_check(s, i, s0, 0xF, 0xF, lslow);
+            boxed_subtag_check(s, t, s0, HDR_TUPLE, lslow);
+            // `1 <= i`: `16i + 15 >= 31` (signed).
+            emit(s, MachOp::CmpRI { a: i, imm: 31 });
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Lt,
+                    label: lslow,
+                },
+            );
+            // `i <= arity`: `16i + 15 < 16 * arity + 31` (`header >> 2 == 16 * arity`).
+            emit(
+                s,
+                MachOp::Load {
+                    dst: s0,
+                    base: t,
+                    off: -(TAG_PRIMARY_BOXED as i32),
+                },
+            );
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Shr,
+                    dst: s0,
+                    amt: 2,
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::Add,
+                    dst: s0,
+                    imm: 31,
+                },
+            );
+            emit(s, MachOp::CmpRR { a: i, b: s0 });
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Uge,
+                    label: lslow,
+                },
+            );
+            // Element `i` is at `(t - 2) + 8i` = `t + ((16i + 15) >> 1) - 9`.
+            emit(s, MachOp::MovRR { dst: s0, src: i });
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Shr,
+                    dst: s0,
+                    amt: 1,
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::Sub,
+                    dst: s0,
+                    imm: 9,
+                },
+            );
+            let d = dst_reg(s, dst, s0)?;
+            emit(
+                s,
+                MachOp::LoadIdx {
+                    dst: d,
+                    base: t,
+                    index: s0,
+                    size: 8,
+                },
+            );
+            put(s, dst, d)?;
+        }
+        InlineBif::TupleSize => {
+            let t = get(s, args[0], s1)?;
+            boxed_subtag_check(s, t, s0, HDR_TUPLE, lslow);
+            let d = dst_reg(s, dst, s0)?;
+            emit(
+                s,
+                MachOp::Load {
+                    dst: d,
+                    base: t,
+                    off: -(TAG_PRIMARY_BOXED as i32),
+                },
+            );
+            // `header >> 2 == arity << 4`: tag it as a small.
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Shr,
+                    dst: d,
+                    amt: 2,
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::Or,
+                    dst: d,
+                    imm: 0xF,
+                },
+            );
+            put(s, dst, d)?;
+        }
+        InlineBif::Hd | InlineBif::Tl => {
+            let l = get(s, args[0], s1)?;
+            tag_check(s, l, s0, 3, TAG_PRIMARY_LIST as i32, lslow);
+            let d = dst_reg(s, dst, s0)?;
+            let off = match bif {
+                InlineBif::Hd => -(TAG_PRIMARY_LIST as i32),
+                _ => 8 - (TAG_PRIMARY_LIST as i32),
+            };
+            emit(s, MachOp::Load { dst: d, base: l, off });
+            put(s, dst, d)?;
+        }
+        InlineBif::ByteSize | InlineBif::BitSize => {
+            // `beamrt::binary::parts`: heap / sub binaries hold their size in bits in word 1,
+            // refc binaries their size in bytes.
+            let b = get(s, args[0], s1)?;
+            tag_check(s, b, s0, 3, TAG_PRIMARY_BOXED as i32, lslow);
+            emit(
+                s,
+                MachOp::Load {
+                    dst: s0,
+                    base: b,
+                    off: -(TAG_PRIMARY_BOXED as i32),
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::And,
+                    dst: s0,
+                    imm: HDR_SUBTAG_MASK as i32,
+                },
+            );
+            let lbits = new_label(s);
+            let lrefc = new_label(s);
+            let ltag = new_label(s);
+            emit(
+                s,
+                MachOp::CmpRI {
+                    a: s0,
+                    imm: HDR_REFC_BIN as i32,
+                },
+            );
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Eq,
+                    label: lrefc,
+                },
+            );
+            emit(
+                s,
+                MachOp::CmpRI {
+                    a: s0,
+                    imm: HDR_HEAP_BIN as i32,
+                },
+            );
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Eq,
+                    label: lbits,
+                },
+            );
+            emit(
+                s,
+                MachOp::CmpRI {
+                    a: s0,
+                    imm: HDR_SUB_BIN as i32,
+                },
+            );
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Ne,
+                    label: lslow,
+                },
+            );
+            let d = dst_reg(s, dst, s0)?;
+            let size_off = 8 - (TAG_PRIMARY_BOXED as i32);
+            emit(s, MachOp::Label(lbits));
+            emit(
+                s,
+                MachOp::Load {
+                    dst: d,
+                    base: b,
+                    off: size_off,
+                },
+            );
+            if bif == InlineBif::ByteSize {
+                // Bytes rounded up (`byte_size(<<1:3>>) == 1`).
+                emit(
+                    s,
+                    MachOp::AluRI {
+                        op: AluOp::Add,
+                        dst: d,
+                        imm: 7,
+                    },
+                );
+                emit(
+                    s,
+                    MachOp::Shift {
+                        op: ShiftOp::Shr,
+                        dst: d,
+                        amt: 3,
+                    },
+                );
+            }
+            emit(s, MachOp::Jmp { label: ltag });
+            emit(s, MachOp::Label(lrefc));
+            emit(
+                s,
+                MachOp::Load {
+                    dst: d,
+                    base: b,
+                    off: size_off,
+                },
+            );
+            if bif == InlineBif::BitSize {
+                emit(
+                    s,
+                    MachOp::Shift {
+                        op: ShiftOp::Shl,
+                        dst: d,
+                        amt: 3,
+                    },
+                );
+            }
+            emit(s, MachOp::Label(ltag));
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Shl,
+                    dst: d,
+                    amt: 4,
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::Or,
+                    dst: d,
+                    imm: 0xF,
+                },
+            );
+            put(s, dst, d)?;
+        }
+        InlineBif::MathSqrt => {
+            let x = get(s, args[0], s1)?;
+            boxed_subtag_check(s, x, s0, HDR_FLOAT, lslow);
+            emit(
+                s,
+                MachOp::Load {
+                    dst: s0,
+                    base: x,
+                    off: 8 - (TAG_PRIMARY_BOXED as i32),
+                },
+            );
+            emit(s, MachOp::FloatSqrt { dst: s0, src: s0 });
+            // `x` is not read again (the slow path reloads the operand from its location).
+            jump_if_not_finite(s, s0, s1, lslow);
+            // Room for the boxed result: `heap_limit - heap_top >= 16`.
+            emit(
+                s,
+                MachOp::Load {
+                    dst: s1,
+                    base: ctx,
+                    off: CTX_OFF_HEAP_LIMIT,
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRR {
+                    op: AluOp::Sub,
+                    dst: s1,
+                    src: heap,
+                },
+            );
+            emit(s, MachOp::CmpRI { a: s1, imm: 16 });
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Lt,
+                    label: lslow,
+                },
+            );
+            emit(
+                s,
+                MachOp::Store {
+                    src: s0,
+                    base: heap,
+                    off: 8,
+                },
+            );
+            emit(
+                s,
+                MachOp::MovRI {
+                    dst: s1,
+                    imm: make_header(HDR_FLOAT, 1),
+                },
+            );
+            emit(
+                s,
+                MachOp::Store {
+                    src: s1,
+                    base: heap,
+                    off: 0,
+                },
+            );
+            let d = dst_reg(s, dst, s0)?;
+            emit(
+                s,
+                MachOp::Lea {
+                    dst: d,
+                    base: heap,
+                    off: TAG_PRIMARY_BOXED as i32,
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::Add,
+                    dst: heap,
+                    imm: 16,
+                },
+            );
+            put(s, dst, d)?;
+        }
+    }
+    Ok(true)
+}
+
+/// `PrimOp::Bif`: inline fast path (`bif_fast_path`); every other input calls the BIF itself
+/// on a cold path exactly like `CallBif` (`beamrt_apply_mfa` resolver + indirect call, two
+/// safepoints), saving and restoring the registers live across it. Its exception (always
+/// `badarg` / `badarith` from the BIF) goes to `fail` or propagates.
+fn sel_bif(
+    s: &mut Sel,
+    dsts: &[ValId],
+    bif: InlineBif,
+    mod_atom: u32,
+    fun_atom: u32,
+    args: &[ValId],
+    fail: Option<BlockId>,
+) -> Result<(), CompileError> {
+    let arity = match bif {
+        InlineBif::Element => 2,
+        _ => 1,
+    };
+    require(
+        dsts.len() == 1
+            && args.len() == arity
+            && vtype(s, dsts[0]) == ValType::Term
+            && all_type(s, args, ValType::Term),
+        "inline BIF operands must be Term",
+    )?;
+    let lslow = new_label(s);
+    let ldone = new_label(s);
+    let inline = bif_fast_path(s, bif, args, dsts[0], lslow)?;
+    if !inline {
+        emit(s, MachOp::Jmp { label: lslow });
+    }
+    emit(s, MachOp::Label(ldone));
+    // Cold: the BIF through the dynamic resolver (exact OTP results and exceptions).
+    let sp1 = next_safepoint(s);
+    let sp2 = next_safepoint(s);
+    let regs = cold_live_regs(s);
+    s.in_cold = true;
+    emit(s, MachOp::Label(lslow));
+    emit_saves(s, &regs);
+    store_xargs(s, args)?;
+    call_rt(
+        s,
+        RtSym::ApplyMfa,
+        &[
+            RtArg::Ctx,
+            RtArg::Imm(encode_atom(mod_atom)),
+            RtArg::Imm(encode_atom(fun_atom)),
+            RtArg::Imm(args.len() as u64),
+        ],
+        sp1,
+    )?;
+    let cret = s.ri.cret;
+    let lexc = new_label(s);
+    emit(s, MachOp::CmpRI { a: cret, imm: 0 });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: lexc,
+        },
+    );
+    emit(
+        s,
+        MachOp::CallInd {
+            reg: cret,
+            safepoint: sp2,
+        },
+    );
+    let s0 = s.ri.s0;
+    let r0 = s.ri.rets[0];
+    emit(s, MachOp::MovRR { dst: s0, src: r0 });
+    emit_restores(s, &regs);
+    let target = exc_target(s, fail);
+    emit(
+        s,
+        MachOp::CmpRI {
+            a: s0,
+            imm: TERM_THE_NON_VALUE as i32,
+        },
+    );
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: target,
+        },
+    );
+    put(s, dsts[0], s0)?;
+    emit(s, MachOp::Jmp { label: ldone });
+    emit(s, MachOp::Label(lexc));
+    emit_restores(s, &regs);
+    emit(s, MachOp::Jmp { label: target });
+    s.in_cold = false;
+    Ok(())
+}
+
 /// Inline type test on `v` (`TypeTest` other than binaries): immediate tag checks and boxed
 /// header subtag checks.
 fn sel_type_test(s: &mut Sel, t: TypeTest, v: ValId, dst: ValId) -> Result<(), CompileError> {
@@ -3760,6 +4561,13 @@ fn sel_prim(
     match op {
         PrimOp::FloatBox => return sel_float_box(s, dsts, args),
         PrimOp::FloatUnbox => return sel_float_unbox(s, dsts, op, args, fail),
+        PrimOp::FloatArith(fop) => return sel_float_arith(s, dsts, *fop, args, fail),
+        PrimOp::FloatFromTerm => return sel_float_from_term(s, dsts, op, args, fail),
+        PrimOp::Bif {
+            bif,
+            mod_atom,
+            fun_atom,
+        } => return sel_bif(s, dsts, *bif, *mod_atom, *fun_atom, args, fail),
         _ => {}
     }
     let class = prim_class(&s.plan.consts, op, args);
@@ -5649,7 +6457,10 @@ fn op_writes(op: &MachOp, all: &mut bool) -> Option<u8> {
         | MachOp::PrimDesc { dst, .. }
         | MachOp::LoadIdx { dst, .. }
         | MachOp::Bswap { dst, .. }
-        | MachOp::RorRI { dst, .. } => Some(*dst),
+        | MachOp::RorRI { dst, .. }
+        | MachOp::FloatBin { dst, .. }
+        | MachOp::FloatSqrt { dst, .. }
+        | MachOp::IntToFloat { dst, .. } => Some(*dst),
         MachOp::Store { .. } | MachOp::CmpRR { .. } | MachOp::CmpRI { .. } | MachOp::Jcc { .. } => None,
         _ => {
             *all = true;

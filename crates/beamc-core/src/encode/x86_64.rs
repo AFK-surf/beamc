@@ -30,7 +30,7 @@ use crate::encode::{
     CompiledProgram, FuncCode, FuncFixup, FuncLayout, RelocKind, Relocation,
 };
 use crate::mach::{
-    rt_sym_name, AluOp, Cond, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp, SymRef, X86_ARGS,
+    rt_sym_name, AluOp, Cond, FloatBin, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp, SymRef, X86_ARGS,
     X86_RETS,
 };
 use crate::{CompileError, Target};
@@ -53,6 +53,10 @@ pub const R12: u8 = 12;
 pub const R13: u8 = 13;
 pub const R14: u8 = 14;
 pub const R15: u8 = 15;
+
+/// FP scratch registers of `MachOp::FloatBin` / `FloatSqrt` / `IntToFloat` (never allocated).
+pub const XMM_FS0: u8 = 14;
+pub const XMM_FS1: u8 = 15;
 
 pub fn cond_code(c: Cond) -> u8 {
     match c {
@@ -237,6 +241,55 @@ impl X86Emitter {
     pub fn bswap(&mut self, dst: u8, wide: bool) {
         self.rex(wide, 0, 0, dst, false);
         self.opcode(&[0x0F, 0xC8 + (dst & 7)]);
+    }
+
+    /// SSE instruction `prefix [REX] 0F op /r` with a register-direct ModR/M (`reg` and `rm`
+    /// are hardware numbers of an XMM or a general-purpose register, as the opcode requires).
+    fn sse_rr(&mut self, prefix: u8, w: bool, op: u8, reg: u8, rm: u8) {
+        self.b(prefix);
+        self.rex(w, reg, 0, rm, false);
+        self.b(0x0F);
+        self.b(op);
+        self.b(0xC0 | ((reg & 7) << 3) | (rm & 7));
+    }
+
+    /// `movq xmm, r64`.
+    pub fn movq_x_r(&mut self, x: u8, r: u8) {
+        self.sse_rr(0x66, true, 0x6E, x, r);
+    }
+
+    /// `movq r64, xmm`.
+    pub fn movq_r_x(&mut self, r: u8, x: u8) {
+        self.sse_rr(0x66, true, 0x7E, x, r);
+    }
+
+    /// `addsd` / `subsd` / `mulsd` / `divsd xmm_d, xmm_s`.
+    pub fn float_sd(&mut self, op: FloatBin, xd: u8, xs: u8) {
+        let code = match op {
+            FloatBin::Add => 0x58,
+            FloatBin::Mul => 0x59,
+            FloatBin::Sub => 0x5C,
+            FloatBin::Div => 0x5E,
+        };
+        self.sse_rr(0xF2, false, code, xd, xs);
+    }
+
+    /// `sqrtsd xmm_d, xmm_s`.
+    pub fn sqrtsd(&mut self, xd: u8, xs: u8) {
+        self.sse_rr(0xF2, false, 0x51, xd, xs);
+    }
+
+    /// `cvtsi2sd xmm, r64`.
+    pub fn cvtsi2sd(&mut self, x: u8, r: u8) {
+        self.sse_rr(0xF2, true, 0x2A, x, r);
+    }
+
+    /// `xorps xmm_d, xmm_s` (breaks the false dependency of `cvtsi2sd` / `sqrtsd`).
+    pub fn xorps(&mut self, xd: u8, xs: u8) {
+        self.rex(false, xd, 0, xs, false);
+        self.b(0x0F);
+        self.b(0x57);
+        self.b(0xC0 | ((xd & 7) << 3) | (xs & 7));
     }
 
     /// `ror r64, imm8`.
@@ -510,6 +563,22 @@ fn encode_function(
             } => p.e.load_idx(*dst, *base, *index, *size),
             MachOp::Bswap { dst, wide } => p.e.bswap(*dst, *wide),
             MachOp::RorRI { dst, amt } => p.e.ror_ri(*dst, *amt),
+            MachOp::FloatBin { op, dst, lhs, rhs } => {
+                p.e.movq_x_r(XMM_FS0, *lhs);
+                p.e.movq_x_r(XMM_FS1, *rhs);
+                p.e.float_sd(*op, XMM_FS0, XMM_FS1);
+                p.e.movq_r_x(*dst, XMM_FS0);
+            }
+            MachOp::FloatSqrt { dst, src } => {
+                p.e.movq_x_r(XMM_FS0, *src);
+                p.e.sqrtsd(XMM_FS0, XMM_FS0);
+                p.e.movq_r_x(*dst, XMM_FS0);
+            }
+            MachOp::IntToFloat { dst, src } => {
+                p.e.xorps(XMM_FS0, XMM_FS0);
+                p.e.cvtsi2sd(XMM_FS0, *src);
+                p.e.movq_r_x(*dst, XMM_FS0);
+            }
         }
         i += 1;
     }

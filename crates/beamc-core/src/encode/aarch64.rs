@@ -31,7 +31,7 @@ use crate::encode::{
     FuncFixup, FuncLayout, RelocKind, Relocation,
 };
 use crate::mach::{
-    rt_sym_name, AluOp, Cond, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp, A64_ARGS,
+    rt_sym_name, AluOp, Cond, FloatBin, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp, A64_ARGS,
 };
 use crate::{CompileError, Target};
 use alloc::string::String;
@@ -47,6 +47,10 @@ pub const REDS: u8 = 27;
 pub const HEAP: u8 = 26;
 pub const LR: u8 = 30;
 pub const FP: u8 = 29;
+/// FP scratch registers of `MachOp::FloatBin` / `FloatSqrt` / `IntToFloat` (`d30`, `d31`;
+/// caller-saved, never allocated).
+pub const D_FS0: u8 = 30;
+pub const D_FS1: u8 = 31;
 
 pub fn cond_code(c: Cond) -> u32 {
     match c {
@@ -128,6 +132,32 @@ pub fn ubfm(d: u8, n: u8, immr: u32, imms: u32) -> u32 {
 }
 pub fn sbfm(d: u8, n: u8, immr: u32, imms: u32) -> u32 {
     0x9340_0000 | ((immr & 63) << 16) | ((imms & 63) << 10) | (r(n) << 5) | r(d)
+}
+/// `fmov Dd, Xn`.
+pub fn fmov_d_x(d: u8, n: u8) -> u32 {
+    0x9E67_0000 | (r(n) << 5) | r(d)
+}
+/// `fmov Xd, Dn`.
+pub fn fmov_x_d(d: u8, n: u8) -> u32 {
+    0x9E66_0000 | (r(n) << 5) | r(d)
+}
+/// `fadd` / `fsub` / `fmul` / `fdiv Dd, Dn, Dm`.
+pub fn fp_dp2(op: FloatBin, d: u8, n: u8, m: u8) -> u32 {
+    let opcode = match op {
+        FloatBin::Mul => 0,
+        FloatBin::Div => 1,
+        FloatBin::Add => 2,
+        FloatBin::Sub => 3,
+    };
+    0x1E60_0800 | (r(m) << 16) | (opcode << 12) | (r(n) << 5) | r(d)
+}
+/// `fsqrt Dd, Dn`.
+pub fn fsqrt(d: u8, n: u8) -> u32 {
+    0x1E61_C000 | (r(n) << 5) | r(d)
+}
+/// `scvtf Dd, Xn`.
+pub fn scvtf(d: u8, n: u8) -> u32 {
+    0x9E62_0000 | (r(n) << 5) | r(d)
 }
 /// `cset Xd, cond` = `csinc Xd, xzr, xzr, !cond`.
 pub fn cset(d: u8, c: Cond) -> u32 {
@@ -446,17 +476,28 @@ impl A64Emitter {
     }
 
     pub fn alu_rr(&mut self, op: AluOp, d: u8, m: u8) {
+        self.alu_rr3(op, d, d, m);
+    }
+
+    /// Three-address `d = n op m` (`adds`/`subs` set the flags exactly as the two-address
+    /// form `d = d op m` would when `n` holds `d`'s old value).
+    pub fn alu_rr3(&mut self, op: AluOp, d: u8, n: u8, m: u8) {
         match op {
-            AluOp::Add => self.w(addsub_reg(false, true, d, d, m, 0, 0)),
-            AluOp::Sub => self.w(addsub_reg(true, true, d, d, m, 0, 0)),
-            AluOp::And => self.w(logic_reg(0, d, d, m)),
-            AluOp::Or => self.w(logic_reg(1, d, d, m)),
-            AluOp::Xor => self.w(logic_reg(2, d, d, m)),
-            AluOp::Mul => self.w(madd(d, d, m, XZR)),
+            AluOp::Add => self.w(addsub_reg(false, true, d, n, m, 0, 0)),
+            AluOp::Sub => self.w(addsub_reg(true, true, d, n, m, 0, 0)),
+            AluOp::And => self.w(logic_reg(0, d, n, m)),
+            AluOp::Or => self.w(logic_reg(1, d, n, m)),
+            AluOp::Xor => self.w(logic_reg(2, d, n, m)),
+            AluOp::Mul => self.w(madd(d, n, m, XZR)),
         }
     }
 
     pub fn alu_ri(&mut self, op: AluOp, d: u8, imm: i32) {
+        self.alu_ri3(op, d, d, imm);
+    }
+
+    /// Three-address `d = n op imm` (see `alu_rr3`); `d` and `n` are never SP here.
+    pub fn alu_ri3(&mut self, op: AluOp, d: u8, n: u8, imm: i32) {
         match op {
             AluOp::Add | AluOp::Sub => {
                 let sub = match op {
@@ -464,12 +505,12 @@ impl A64Emitter {
                     _ => false,
                 };
                 if imm >= 0 && imm < 4096 {
-                    self.w(addsub_imm(sub, true, d, d, imm as u32, false));
+                    self.w(addsub_imm(sub, true, d, n, imm as u32, false));
                 } else if imm < 0 && imm > -4096 {
-                    self.w(addsub_imm(!sub, true, d, d, (-imm) as u32, false));
+                    self.w(addsub_imm(!sub, true, d, n, (-imm) as u32, false));
                 } else {
                     self.mov_imm(IP0, imm as i64 as u64);
-                    self.w(addsub_reg(sub, true, d, d, IP0, 0, 0));
+                    self.w(addsub_reg(sub, true, d, n, IP0, 0, 0));
                 }
             }
             AluOp::And | AluOp::Or | AluOp::Xor => {
@@ -480,16 +521,16 @@ impl A64Emitter {
                 };
                 let v = imm as i64 as u64;
                 match encode_bitmask(v) {
-                    Some(bm) => self.w(logic_imm_enc(opc, d, d, bm)),
+                    Some(bm) => self.w(logic_imm_enc(opc, d, n, bm)),
                     None => {
                         self.mov_imm(IP0, v);
-                        self.w(logic_reg(opc, d, d, IP0));
+                        self.w(logic_reg(opc, d, n, IP0));
                     }
                 }
             }
             AluOp::Mul => {
                 self.mov_imm(IP0, imm as i64 as u64);
-                self.w(madd(d, d, IP0, XZR));
+                self.w(madd(d, n, IP0, XZR));
             }
         }
     }
@@ -506,11 +547,55 @@ impl A64Emitter {
     }
 
     pub fn shift(&mut self, op: ShiftOp, d: u8, amt: u8) {
+        self.shift3(op, d, d, amt);
+    }
+
+    /// Three-address `d = n shift amt` (`lsl`/`lsr`/`asr` immediate).
+    pub fn shift3(&mut self, op: ShiftOp, d: u8, n: u8, amt: u8) {
         let s = (amt as u32) & 63;
         match op {
-            ShiftOp::Shl => self.w(ubfm(d, d, (64 - s) & 63, 63 - s)),
-            ShiftOp::Shr => self.w(ubfm(d, d, s, 63)),
-            ShiftOp::Sar => self.w(sbfm(d, d, s, 63)),
+            ShiftOp::Shl => self.w(ubfm(d, n, (64 - s) & 63, 63 - s)),
+            ShiftOp::Shr => self.w(ubfm(d, n, s, 63)),
+            ShiftOp::Sar => self.w(sbfm(d, n, s, 63)),
+        }
+    }
+
+    /// AArch64 is three-address: `MovRR { d, a }` immediately followed by a two-address ALU /
+    /// shift op on `d` (`d = d op x`) is one instruction `d = a op x`. Returns whether `next`
+    /// was fused (and emitted). Not fused: SP/XZR operands (register 31 means XZR in `mov`
+    /// but SP in `add #imm`), the encoder scratch `x16` (large immediates are built in it) and
+    /// sources that read the overwritten `d`.
+    /// Only adjacent ops fuse, so never across a `Label`; flags are those of the unfused pair.
+    pub fn fuse_mov(&mut self, d: u8, a: u8, next: &MachOp) -> bool {
+        if d >= 31 || a >= 31 || d == IP0 || a == IP0 {
+            return false;
+        }
+        match next {
+            MachOp::AluRR { op, dst, src } => {
+                if *dst == d && (*src != d || a == d) && *src < 31 {
+                    self.alu_rr3(*op, d, a, *src);
+                    true
+                } else {
+                    false
+                }
+            }
+            MachOp::AluRI { op, dst, imm } => {
+                if *dst == d {
+                    self.alu_ri3(*op, d, a, *imm);
+                    true
+                } else {
+                    false
+                }
+            }
+            MachOp::Shift { op, dst, amt } => {
+                if *dst == d {
+                    self.shift3(*op, d, a, *amt);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
         }
     }
 }
@@ -580,7 +665,14 @@ fn encode_function(
                     bad = true;
                 }
             }
-            MachOp::MovRR { dst, src } => p.e.w(mov_reg(*dst, *src)),
+            MachOp::MovRR { dst, src } => {
+                let fused = i + 1 < f.ops.len() && p.e.fuse_mov(*dst, *src, &f.ops[i + 1]);
+                if fused {
+                    i += 1;
+                } else {
+                    p.e.w(mov_reg(*dst, *src));
+                }
+            }
             MachOp::MovRI { dst, imm } => p.e.mov_imm(*dst, *imm),
             MachOp::Load { dst, base, off } => p.e.load(*dst, *base, *off),
             MachOp::Store { src, base, off } => p.e.store(*src, *base, *off),
@@ -719,6 +811,21 @@ fn encode_function(
             } => p.e.w(ldr_reg_sized(*dst, *base, *index, *size)),
             MachOp::Bswap { dst, wide } => p.e.w(rev(*dst, *dst, *wide)),
             MachOp::RorRI { dst, amt } => p.e.w(ror_imm(*dst, *dst, *amt)),
+            MachOp::FloatBin { op, dst, lhs, rhs } => {
+                p.e.w(fmov_d_x(D_FS0, *lhs));
+                p.e.w(fmov_d_x(D_FS1, *rhs));
+                p.e.w(fp_dp2(*op, D_FS0, D_FS0, D_FS1));
+                p.e.w(fmov_x_d(*dst, D_FS0));
+            }
+            MachOp::FloatSqrt { dst, src } => {
+                p.e.w(fmov_d_x(D_FS0, *src));
+                p.e.w(fsqrt(D_FS0, D_FS0));
+                p.e.w(fmov_x_d(*dst, D_FS0));
+            }
+            MachOp::IntToFloat { dst, src } => {
+                p.e.w(scvtf(D_FS0, *src));
+                p.e.w(fmov_x_d(*dst, D_FS0));
+            }
         }
         i += 1;
     }
