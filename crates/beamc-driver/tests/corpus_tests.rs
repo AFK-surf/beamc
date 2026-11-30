@@ -502,6 +502,28 @@ fn closed_world_cas_reuses_whole_program_and_per_function_witnesses() {
     // The cold object parses as a valid ELF64 (single closed-world object, not an archive).
     assert_eq!(&obj_cold[..4], b"\x7fELF", "output must be ELF64, not an archive");
 
+    // Track 8B: per-function witnesses live in one pack segment, not one file per function.
+    let files = |d: &Path| -> usize {
+        fn walk(d: &Path, n: &mut usize) {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                if e.path().is_dir() {
+                    walk(&e.path(), n);
+                } else {
+                    *n += 1;
+                }
+            }
+        }
+        let mut n = 0;
+        walk(d, &mut n);
+        n
+    };
+    assert_eq!(files(&dir.join("packs")), 1, "one IRC pack segment per build");
+    assert!(
+        files(&dir) <= 2,
+        "cold build stores the program object and one pack segment, not {} files",
+        files(&dir)
+    );
+
     // Warm run (same input): whole-program CAS hits, byte-identical object.
     let (obj_warm, sum_warm) =
         compile_beams_cas(&slices, Target::LinuxX86_64, true, &cas, b"opt").unwrap();
@@ -549,4 +571,62 @@ fn otp29_full_tree() {
         "{passed}/{} OTP modules passed the full pipeline",
         reports.len()
     );
+}
+
+/// Track 8B: the worklist facts checker (`facts::check`) computes exactly the round-based
+/// reference (`facts::check_rounds`): the bundled fixtures as one closed-world program, and
+/// every program listed (one `.beam` path per line) in `BEAMC_FACTS_EQ_LIST`, e.g. the 280
+/// OTP modules of `beamc-vs-go`.
+#[test]
+fn facts_worklist_matches_round_reference() {
+    let units = bundled_units();
+    let mut programs: Vec<(String, Vec<PathBuf>)> = units
+        .iter()
+        .map(|u| (u.name.clone(), u.files.clone()))
+        .collect();
+    if let Some(list) = std::env::var_os("BEAMC_FACTS_EQ_LIST") {
+        let files: Vec<PathBuf> = std::fs::read_to_string(&list)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(PathBuf::from)
+            .collect();
+        programs.push(("BEAMC_FACTS_EQ_LIST".into(), files));
+    }
+    for (name, files) in programs {
+        let bytes: Vec<Vec<u8>> = files.iter().map(|p| std::fs::read(p).unwrap()).collect();
+        let slices: Vec<&[u8]> = bytes.iter().map(|v| v.as_slice()).collect();
+        let beam = beamc_driver::pipeline::decode_all(&slices).unwrap();
+        let ssa = beamc_core::ssa::lift_program(&beam).unwrap();
+        let (_, value_facts) = beamc_oracle::infer_values(&beam, &ssa);
+        let t0 = std::time::Instant::now();
+        let reference = beamc_core::opt::facts::check_rounds(&ssa, &value_facts);
+        let t1 = std::time::Instant::now();
+        let worklist = beamc_core::opt::facts::check(&ssa, &value_facts);
+        let t2 = std::time::Instant::now();
+        eprintln!(
+            "{name}: {} functions, {} accepted; rounds {:.1} ms, worklist {:.1} ms",
+            ssa.functions.len(),
+            (0..ssa.functions.len())
+                .filter(|&i| worklist.accepted.contains(i))
+                .count(),
+            (t1 - t0).as_secs_f64() * 1e3,
+            (t2 - t1).as_secs_f64() * 1e3
+        );
+        assert!(worklist == reference, "{name}: facts differ from the round-based reference");
+        // A certificate with every claim tampered still converges to the same facts.
+        let mut bad = value_facts.clone();
+        for (k, f) in bad.iter_mut().enumerate() {
+            if k % 3 == 0 {
+                for r in f.rets.iter_mut() {
+                    *r = beamc_core::witness::ValFact::Nil;
+                }
+            }
+        }
+        assert!(
+            beamc_core::opt::facts::check(&ssa, &bad)
+                == beamc_core::opt::facts::check_rounds(&ssa, &bad),
+            "{name}: tampered certificate"
+        );
+    }
 }

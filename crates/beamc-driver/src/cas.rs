@@ -1,14 +1,21 @@
 //! Module-level content-addressed build cache.
 //!
+//! Whole-program objects are one file each (below). Small per-function entries (IRC
+//! witnesses) live in append-only *pack segments* (`Pack`, Track 8B): one file per build that
+//! added entries, loaded with one read each, instead of one file (stat + open + write +
+//! rename) per function.
+//!
 //! Keys are SHA-256 digests over a domain-separated, length-prefixed encoding of
 //! `(cache schema, compiler version, target, module bytes digest, specialization signature)`;
 //! values are object files stored under `<root>/<k[0..2]>/<k[2..]>.o`, written atomically
 //! (temp file + rename) so concurrent builds of Cue-scale programs (~6,900 modules) can share
 //! one cache directory. Program-level keys combine the sorted module keys.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use beamc_core::Target;
 
@@ -275,5 +282,281 @@ impl Cas {
         let b = build()?;
         self.put(key, &b)?;
         Ok((b, false))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pack segments: per-function entries in a handful of files.
+// ---------------------------------------------------------------------------------------------
+
+const PACK_MAGIC: &[u8] = b"beamc-pack-v1\0";
+/// Compact a namespace into one segment once it has this many.
+pub const PACK_MAX_SEGMENTS: usize = 8;
+
+/// One namespace (`irc`, …) of small content-addressed entries, loaded whole at the start of a
+/// build and extended by one new segment at its end.
+///
+/// Segment file `<root>/packs/<ns>-<pid>-<nanos>.pack`: `PACK_MAGIC`, `u32 count`, `count ×
+/// {key[32], u32 len, bytes}`, then the SHA-256 of everything before it. Segments are written
+/// to a temp file and renamed (never modified), so concurrent builds sharing a cache directory
+/// only ever see complete segments; a segment that is truncated, corrupt or deleted (by a
+/// concurrent compaction) is skipped, which only costs cache misses.
+pub struct Pack {
+    dir: PathBuf,
+    ns: String,
+    data: Vec<Vec<u8>>,
+    index: HashMap<CacheKey, (u32, u32, u32)>,
+    loaded: Vec<PathBuf>,
+    added: Mutex<Vec<(CacheKey, Vec<u8>)>>,
+}
+
+/// What `Pack::flush` did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PackFlush {
+    pub new_entries: usize,
+    pub segments_written: usize,
+    pub compacted: bool,
+}
+
+fn parse_segment(bytes: &[u8]) -> Option<Vec<(CacheKey, u32, u32)>> {
+    if bytes.len() < PACK_MAGIC.len() + 4 + 32 || &bytes[..PACK_MAGIC.len()] != PACK_MAGIC {
+        return None;
+    }
+    let body = bytes.len() - 32;
+    if Sha256::digest(&bytes[..body]) != bytes[body..] {
+        return None;
+    }
+    let mut at = PACK_MAGIC.len();
+    let count = u32::from_le_bytes(bytes[at..at + 4].try_into().ok()?) as usize;
+    at += 4;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        if at + 36 > body {
+            return None;
+        }
+        let key = CacheKey(bytes[at..at + 32].try_into().ok()?);
+        let len = u32::from_le_bytes(bytes[at + 32..at + 36].try_into().ok()?);
+        at += 36;
+        if at + len as usize > body {
+            return None;
+        }
+        out.push((key, at as u32, len));
+        at += len as usize;
+    }
+    (at == body).then_some(out)
+}
+
+fn segment_bytes<'a>(entries: impl Iterator<Item = (&'a CacheKey, &'a [u8])>, count: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(PACK_MAGIC);
+    out.extend_from_slice(&(count as u32).to_le_bytes());
+    for (k, v) in entries {
+        out.extend_from_slice(&k.0);
+        out.extend_from_slice(&(v.len() as u32).to_le_bytes());
+        out.extend_from_slice(v);
+    }
+    let d = Sha256::digest(&out);
+    out.extend_from_slice(&d);
+    out
+}
+
+impl Pack {
+    /// Load every readable segment of namespace `ns` (first occurrence of a key wins).
+    pub fn load(cas: &Cas, ns: &str) -> Pack {
+        let dir = cas.root.join("packs");
+        let prefix = format!("{ns}-");
+        let mut names: Vec<PathBuf> = fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension().is_some_and(|x| x == "pack")
+                    && p.file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with(&prefix))
+            })
+            .collect();
+        names.sort();
+        let mut pack = Pack {
+            dir,
+            ns: ns.to_string(),
+            data: Vec::new(),
+            index: HashMap::new(),
+            loaded: Vec::new(),
+            added: Mutex::new(Vec::new()),
+        };
+        for p in names {
+            let Ok(bytes) = fs::read(&p) else { continue };
+            let Some(entries) = parse_segment(&bytes) else { continue };
+            let seg = pack.data.len() as u32;
+            for (k, off, len) in entries {
+                pack.index.entry(k).or_insert((seg, off, len));
+            }
+            pack.data.push(bytes);
+            pack.loaded.push(p);
+        }
+        pack
+    }
+
+    pub fn len(&self) -> usize {
+        self.index.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.index.is_empty()
+    }
+
+    pub fn segments(&self) -> usize {
+        self.loaded.len()
+    }
+
+    pub fn get(&self, key: &CacheKey) -> Option<&[u8]> {
+        self.index.get(key).map(|&(s, off, len)| {
+            &self.data[s as usize][off as usize..off as usize + len as usize]
+        })
+    }
+
+    /// Record a new entry (written by `flush`); thread-safe.
+    pub fn put(&self, key: CacheKey, bytes: Vec<u8>) {
+        if !self.index.contains_key(&key) {
+            self.added.lock().unwrap().push((key, bytes));
+        }
+    }
+
+    /// Write this build's new entries as one segment (atomically), compacting the namespace
+    /// into a single segment when it reaches `PACK_MAX_SEGMENTS`.
+    pub fn flush(self) -> std::io::Result<PackFlush> {
+        let mut added = self.added.into_inner().unwrap();
+        // Several workers may add the same key (equal functions): keep the first.
+        let mut seen = std::collections::HashSet::new();
+        added.retain(|(k, _)| seen.insert(*k));
+        let mut r = PackFlush {
+            new_entries: added.len(),
+            ..Default::default()
+        };
+        if added.is_empty() {
+            return Ok(r);
+        }
+        fs::create_dir_all(&self.dir)?;
+        let compact = self.loaded.len() + 1 >= PACK_MAX_SEGMENTS;
+        let bytes = if compact {
+            let mut old: Vec<(&CacheKey, &[u8])> = self
+                .index
+                .iter()
+                .map(|(k, &(s, off, len))| {
+                    (k, &self.data[s as usize][off as usize..off as usize + len as usize])
+                })
+                .collect();
+            old.sort_by_key(|(k, _)| **k);
+            let n = old.len() + added.len();
+            segment_bytes(
+                old.into_iter()
+                    .chain(added.iter().map(|(k, v)| (k, v.as_slice()))),
+                n,
+            )
+        } else {
+            segment_bytes(added.iter().map(|(k, v)| (k, v.as_slice())), added.len())
+        };
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let name = format!("{}-{nanos:032}-{}.pack", self.ns, std::process::id());
+        let tmp = self.dir.join(format!(".tmp-{name}"));
+        {
+            let mut f = fs::File::create(&tmp)?;
+            f.write_all(&bytes)?;
+        }
+        fs::rename(&tmp, self.dir.join(&name))?;
+        r.segments_written = 1;
+        if compact {
+            // The new segment holds everything loaded; a concurrent build may already have
+            // removed some of these (or still be reading them: unlinked files stay readable).
+            for p in &self.loaded {
+                let _ = fs::remove_file(p);
+            }
+            r.compacted = true;
+        }
+        Ok(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(i: u32) -> CacheKey {
+        keyed(&[b"pack-test", &i.to_le_bytes()])
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("beamc-pack-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn pack_round_trips_and_compacts() {
+        let dir = tmp("rt");
+        let cas = Cas::open(&dir).unwrap();
+        let p = Pack::load(&cas, "t");
+        assert!(p.is_empty());
+        for i in 0..100 {
+            p.put(key(i), vec![i as u8; i as usize]);
+        }
+        p.put(key(7), vec![0xFF]); // duplicate key in one build: first wins
+        let f = p.flush().unwrap();
+        assert_eq!((f.new_entries, f.segments_written, f.compacted), (100, 1, false));
+        // Every later build adds one segment until the namespace is compacted.
+        for round in 1..PACK_MAX_SEGMENTS as u32 {
+            let p = Pack::load(&cas, "t");
+            assert_eq!(p.segments(), round as usize);
+            assert_eq!(p.get(&key(7)).unwrap(), &[7u8; 7][..]);
+            assert_eq!(p.get(&key(0)).unwrap(), &[] as &[u8]);
+            p.put(key(1000 + round), round.to_le_bytes().to_vec());
+            p.put(key(3), vec![9]); // already present: not rewritten
+            let f = p.flush().unwrap();
+            assert_eq!(f.new_entries, 1);
+            assert_eq!(f.compacted, round as usize + 1 >= PACK_MAX_SEGMENTS);
+        }
+        let p = Pack::load(&cas, "t");
+        assert_eq!(p.segments(), 1, "compacted into one segment");
+        assert_eq!(p.len(), 100 + PACK_MAX_SEGMENTS - 1);
+        for i in 0..100 {
+            assert_eq!(p.get(&key(i)).unwrap(), &vec![i as u8; i as usize][..]);
+        }
+        assert_eq!(p.get(&key(1003)).unwrap(), &3u32.to_le_bytes()[..]);
+        // Other namespaces are separate.
+        assert!(Pack::load(&cas, "other").is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_or_truncated_segments_are_skipped() {
+        let dir = tmp("bad");
+        let cas = Cas::open(&dir).unwrap();
+        let p = Pack::load(&cas, "t");
+        p.put(key(1), vec![1, 2, 3]);
+        p.flush().unwrap();
+        let p = Pack::load(&cas, "t");
+        p.put(key(2), vec![4, 5, 6]);
+        p.flush().unwrap();
+        let mut segs: Vec<PathBuf> = fs::read_dir(dir.join("packs"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        segs.sort();
+        assert_eq!(segs.len(), 2);
+        // Flip one payload byte of the first segment, truncate the second.
+        let mut b = fs::read(&segs[0]).unwrap();
+        let n = PACK_MAGIC.len() + 4 + 36;
+        b[n] ^= 1;
+        fs::write(&segs[0], &b).unwrap();
+        let b = fs::read(&segs[1]).unwrap();
+        fs::write(&segs[1], &b[..b.len() - 5]).unwrap();
+        let p = Pack::load(&cas, "t");
+        assert_eq!(p.segments(), 0);
+        assert!(p.get(&key(1)).is_none() && p.get(&key(2)).is_none());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

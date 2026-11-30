@@ -140,6 +140,258 @@ pub fn encode_program(
     }
 }
 
+/// The machine code of one function, encoded on its own (Track 8B): positions (`text`
+/// offsets of relocations, call fixups and safepoint pcs, `layout.start == 0`) are relative to
+/// the function's first byte, which is 16-byte aligned in the final `.text`. Encoding a
+/// function reads only the function, the read-only program context and its `prim_base`, so
+/// functions can be encoded independently (and concurrently by the driver) and then laid out
+/// by `assemble_program`; `encode_program` is exactly `encode_function_code` for every
+/// function in order followed by `assemble_program`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FuncCode {
+    pub text: Vec<u8>,
+    pub relocs: Vec<Relocation>,
+    pub func_fixups: Vec<FuncFixup>,
+    /// x86-64 `lea rip` references to x-entries / `beamc_xret` (AArch64: always empty).
+    pub sym_fixups: Vec<(u32, SymRef)>,
+    pub layout: FuncLayout,
+    pub meta: FuncMeta,
+}
+
+/// A function's symbol and its StackMap / Pcln entries (pcs relative to the function's
+/// start until `assemble_functions` places it; Pcln starts with the function-entry row).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FuncMeta {
+    pub symbol: String,
+    pub stack_maps: Vec<StackMapEntry>,
+    pub pcln: Vec<PclnEntry>,
+    /// Some safepoint has no emitted call (reported by `finish_program`).
+    pub missing_safepoint: bool,
+}
+
+/// Whole-program facts every function's encoding reads: `prim_bases` and `export_index`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncodeCtx {
+    pub prim_bases: Vec<u32>,
+    pub exports: Vec<u32>,
+}
+
+pub fn encode_context(prog: &PhysMachProgram) -> EncodeCtx {
+    EncodeCtx {
+        prim_bases: prim_bases(prog),
+        exports: export_index(prog),
+    }
+}
+
+/// Placeholder `FuncMeta` (filled by `encode_function_code`).
+pub fn empty_meta() -> FuncMeta {
+    FuncMeta {
+        symbol: String::new(),
+        stack_maps: Vec::new(),
+        pcln: Vec::new(),
+        missing_safepoint: false,
+    }
+}
+
+/// Encode function `fi` of `prog` on its own.
+pub fn encode_function_code(
+    prog: &PhysMachProgram,
+    ctx: &EncodeCtx,
+    fi: usize,
+    target: Target,
+) -> Result<FuncCode, CompileError> {
+    if fi >= prog.functions.len() || fi >= ctx.prim_bases.len() || fi >= ctx.exports.len() {
+        return Err(enc_err("function index out of range"));
+    }
+    let r = match target {
+        Target::LinuxX86_64 => x86_64::encode_function_code(prog, fi, ctx.prim_bases[fi]),
+        Target::LinuxAArch64 | Target::MacOSAArch64 => {
+            aarch64::encode_function_code(prog, fi, ctx.prim_bases[fi])
+        }
+    };
+    match r {
+        Ok(mut c) => {
+            c.meta = function_meta(prog, fi, ctx.exports[fi] != u32::MAX, &c.layout);
+            Ok(c)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Symbol, StackMap and Pcln entries of function `fi` from its layout: the entry row, then
+/// one StackMap + Pcln row per safepoint in pc order (safepoint pcs are emitted in increasing
+/// order except that cold paths follow the main body; insertion sort, stable).
+pub fn function_meta(
+    prog: &PhysMachProgram,
+    fi: usize,
+    exported: bool,
+    lay: &FuncLayout,
+) -> FuncMeta {
+    let f = &prog.functions[fi];
+    let mut m = FuncMeta {
+        symbol: func_symbol(prog, f, exported),
+        stack_maps: Vec::with_capacity(f.safepoints.len()),
+        pcln: Vec::with_capacity(f.safepoints.len() + 1),
+        missing_safepoint: false,
+    };
+    m.pcln.push(PclnEntry {
+        pc_offset: lay.start,
+        mod_atom: f.mod_atom,
+        fun_atom: f.fun_atom,
+        arity: f.arity,
+        line: 0,
+        inline_parent: -1,
+    });
+    let mut k = 0;
+    while k < f.safepoints.len() {
+        if lay.safepoint_pcs[k] == u32::MAX {
+            m.missing_safepoint = true;
+        }
+        k += 1;
+    }
+    let mut order: Vec<usize> = Vec::new();
+    k = 0;
+    while k < f.safepoints.len() {
+        let mut pos = order.len();
+        order.push(k);
+        while pos > 0 && lay.safepoint_pcs[order[pos - 1]] > lay.safepoint_pcs[k] {
+            order[pos] = order[pos - 1];
+            pos -= 1;
+        }
+        order[pos] = k;
+        k += 1;
+    }
+    k = 0;
+    while k < order.len() {
+        let si = order[k];
+        let pc = lay.safepoint_pcs[si];
+        m.stack_maps.push(StackMapEntry {
+            pc_offset: pc,
+            frame_size: f.frame_size as u16,
+            roots: f.safepoints[si].roots.clone(),
+        });
+        m.pcln.push(PclnEntry {
+            pc_offset: pc,
+            mod_atom: f.mod_atom,
+            fun_atom: f.fun_atom,
+            arity: f.arity,
+            line: f.safepoints[si].line,
+            inline_parent: -1,
+        });
+        k += 1;
+    }
+    m
+}
+
+/// Lay out the per-function code of every function of `prog` (in function order) and emit
+/// the wrappers, x-entries, `beamc_xret`, call fixups and static tables.
+pub fn assemble_program(
+    prog: &PhysMachProgram,
+    target: Target,
+    codes: Vec<FuncCode>,
+) -> Result<CompiledProgram, CompileError> {
+    if codes.len() != prog.functions.len() {
+        return Err(enc_err("one encoded body per function expected"));
+    }
+    match target {
+        Target::LinuxX86_64 => x86_64::assemble_code(prog, codes),
+        Target::LinuxAArch64 | Target::MacOSAArch64 => {
+            aarch64::assemble_code(prog, target, codes)
+        }
+    }
+}
+
+/// Text being assembled from per-function code (see `FuncCode`), with absolute positions.
+pub struct Assembly {
+    pub text: Vec<u8>,
+    pub relocs: Vec<Relocation>,
+    pub func_fixups: Vec<FuncFixup>,
+    pub sym_fixups: Vec<(u32, SymRef)>,
+    pub layouts: Vec<FuncLayout>,
+    pub metas: Vec<FuncMeta>,
+}
+
+/// Append every function's code at the next 16-byte boundary (padding with the 4-byte
+/// pattern `fill`, e.g. `int3` ×4 or `brk #0`), relocating its positions; the same bytes the
+/// whole-program encoders produce when they emit the functions back to back.
+pub fn assemble_functions(mut codes: Vec<FuncCode>, fill: [u8; 4]) -> Assembly {
+    let mut total = 0usize;
+    let mut i = 0;
+    while i < codes.len() {
+        total += codes[i].text.len() + 15;
+        i += 1;
+    }
+    let mut a = Assembly {
+        text: Vec::with_capacity(total),
+        relocs: Vec::new(),
+        func_fixups: Vec::new(),
+        sym_fixups: Vec::new(),
+        layouts: Vec::with_capacity(codes.len()),
+        metas: Vec::with_capacity(codes.len()),
+    };
+    i = 0;
+    while i < codes.len() {
+        while a.text.len() % 16 != 0 {
+            let k = a.text.len() % 4;
+            a.text.push(fill[k]);
+        }
+        let base = a.text.len() as u32;
+        let c = &mut codes[i];
+        a.text.extend_from_slice(&c.text);
+        let mut k = 0;
+        while k < c.relocs.len() {
+            c.relocs[k].offset += base;
+            k += 1;
+        }
+        a.relocs.append(&mut c.relocs);
+        k = 0;
+        while k < c.func_fixups.len() {
+            a.func_fixups.push(FuncFixup {
+                pos: c.func_fixups[k].pos + base,
+                func: c.func_fixups[k].func,
+            });
+            k += 1;
+        }
+        k = 0;
+        while k < c.sym_fixups.len() {
+            a.sym_fixups.push((c.sym_fixups[k].0 + base, c.sym_fixups[k].1));
+            k += 1;
+        }
+        let mut pcs = core::mem::take(&mut c.layout.safepoint_pcs);
+        k = 0;
+        while k < pcs.len() {
+            if pcs[k] != u32::MAX {
+                pcs[k] += base;
+            }
+            k += 1;
+        }
+        a.layouts.push(FuncLayout {
+            start: c.layout.start + base,
+            len: c.layout.len,
+            safepoint_pcs: pcs,
+        });
+        let mut m = FuncMeta {
+            symbol: core::mem::take(&mut c.meta.symbol),
+            stack_maps: core::mem::take(&mut c.meta.stack_maps),
+            pcln: core::mem::take(&mut c.meta.pcln),
+            missing_safepoint: c.meta.missing_safepoint,
+        };
+        k = 0;
+        while k < m.stack_maps.len() {
+            m.stack_maps[k].pc_offset = m.stack_maps[k].pc_offset.wrapping_add(base);
+            k += 1;
+        }
+        k = 0;
+        while k < m.pcln.len() {
+            m.pcln[k].pc_offset = m.pcln[k].pc_offset.wrapping_add(base);
+            k += 1;
+        }
+        a.metas.push(m);
+        i += 1;
+    }
+    a
+}
+
 pub(crate) fn enc_err(msg: &str) -> CompileError {
     CompileError::new("encode", String::from(msg))
 }
@@ -225,6 +477,37 @@ pub fn cabi_symbol(prog: &PhysMachProgram, f: &PhysMachFunction) -> String {
     s.push_str("__");
     push_u64_dec(&mut s, f.arity as u64);
     s
+}
+
+/// `export_index(prog)[fi]`: index into `prog.exports` of the first export naming function
+/// `fi` (`u32::MAX`: none), i.e. `export_of` for every function in one O(F + E) pass.
+pub fn export_index(prog: &PhysMachProgram) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    out.resize(prog.functions.len(), u32::MAX);
+    let mut i = 0;
+    while i < prog.exports.len() {
+        let f = prog.exports[i].3 .0 as usize;
+        if f < out.len() && out[f] == u32::MAX {
+            out[f] = i as u32;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// `per_function[fi]`: whether some entry of `list` (`(function, start, len)`, e.g. the
+/// x-entries) belongs to function `fi`.
+pub fn has_entry(n: usize, list: &[(usize, u32, u32)]) -> Vec<bool> {
+    let mut out: Vec<bool> = Vec::new();
+    out.resize(n, false);
+    let mut i = 0;
+    while i < list.len() {
+        if list[i].0 < n {
+            out[list[i].0] = true;
+        }
+        i += 1;
+    }
+    out
 }
 
 /// Index into `prog.exports` of the export naming function `fi` (first match), if any.
@@ -316,7 +599,11 @@ pub fn finish_program(
     wrappers: &[(usize, u32, u32)],
     xentries: &[(usize, u32, u32)],
     xret: (u32, u32),
+    mut metas: Vec<FuncMeta>,
 ) -> Result<CompiledProgram, CompileError> {
+    if metas.len() != prog.functions.len() || layouts.len() != prog.functions.len() {
+        return Err(enc_err("one layout and symbol table entry per function expected"));
+    }
     let mut symbols = Vec::new();
     let mut funcs = Vec::new();
     let mut stack_maps = Vec::new();
@@ -330,27 +617,48 @@ pub fn finish_program(
         is_func: false,
     });
     let mut missing = false;
+    let mut total_sm = 0;
+    let mut total_pc = 0;
     let mut fi = 0;
+    while fi < metas.len() {
+        total_sm += metas[fi].stack_maps.len();
+        total_pc += metas[fi].pcln.len();
+        fi += 1;
+    }
+    stack_maps.reserve(total_sm);
+    pcln.reserve(total_pc);
+    let exp = export_index(prog);
+    let has_xentry = has_entry(prog.functions.len(), xentries);
+    // Wrappers are emitted in increasing function order: walk them with a cursor.
+    let mut w = 0;
+    while w + 1 < wrappers.len() {
+        if wrappers[w].0 >= wrappers[w + 1].0 {
+            missing = true;
+        }
+        w += 1;
+    }
+    if missing {
+        return Err(enc_err("C-ABI wrappers out of function order"));
+    }
+    w = 0;
+    fi = 0;
     while fi < prog.functions.len() {
         let f = &prog.functions[fi];
         let lay = &layouts[fi];
-        let exported = export_of(prog, fi).is_some();
-        let sym = func_symbol(prog, f, exported);
+        let exported = exp[fi] != u32::MAX;
+        let sym = core::mem::take(&mut metas[fi].symbol);
         let mut cabi = None;
-        let mut w = 0;
-        while w < wrappers.len() {
-            if wrappers[w].0 == fi {
-                let cs = cabi_symbol(prog, f);
-                symbols.push(DefinedSymbol {
-                    name: cs.clone(),
-                    section: SymSection::Text,
-                    offset: wrappers[w].1,
-                    size: wrappers[w].2,
-                    global: true,
-                    is_func: true,
-                });
-                cabi = Some(cs);
-            }
+        while w < wrappers.len() && wrappers[w].0 == fi {
+            let cs = cabi_symbol(prog, f);
+            symbols.push(DefinedSymbol {
+                name: cs.clone(),
+                section: SymSection::Text,
+                offset: wrappers[w].1,
+                size: wrappers[w].2,
+                global: true,
+                is_func: true,
+            });
+            cabi = Some(cs);
             w += 1;
         }
         symbols.push(DefinedSymbol {
@@ -370,54 +678,12 @@ pub fn finish_program(
             text_len: lay.len,
             cabi_symbol: cabi,
         });
-        pcln.push(PclnEntry {
-            pc_offset: lay.start,
-            mod_atom: f.mod_atom,
-            fun_atom: f.fun_atom,
-            arity: f.arity,
-            line: 0,
-            inline_parent: -1,
-        });
-        let mut k = 0;
-        while k < f.safepoints.len() {
-            if lay.safepoint_pcs[k] == u32::MAX {
-                missing = true;
-            }
-            k += 1;
+        let m = &mut metas[fi];
+        if m.missing_safepoint {
+            missing = true;
         }
-        // Safepoint pcs are emitted in increasing order except that cold paths follow the
-        // main body; sort (insertion sort on the small per-function list) by pc.
-        let mut order: Vec<usize> = Vec::new();
-        k = 0;
-        while k < f.safepoints.len() {
-            let mut pos = order.len();
-            order.push(k);
-            while pos > 0 && lay.safepoint_pcs[order[pos - 1]] > lay.safepoint_pcs[k] {
-                order[pos] = order[pos - 1];
-                pos -= 1;
-            }
-            order[pos] = k;
-            k += 1;
-        }
-        k = 0;
-        while k < order.len() {
-            let si = order[k];
-            let pc = lay.safepoint_pcs[si];
-            stack_maps.push(StackMapEntry {
-                pc_offset: pc,
-                frame_size: f.frame_size as u16,
-                roots: f.safepoints[si].roots.clone(),
-            });
-            pcln.push(PclnEntry {
-                pc_offset: pc,
-                mod_atom: f.mod_atom,
-                fun_atom: f.fun_atom,
-                arity: f.arity,
-                line: f.safepoints[si].line,
-                inline_parent: -1,
-            });
-            k += 1;
-        }
+        stack_maps.append(&mut m.stack_maps);
+        pcln.append(&mut m.pcln);
         fi += 1;
     }
     if missing {
@@ -556,18 +822,10 @@ pub fn finish_program(
             });
         }
         put_u64(&mut relro, 0);
-        let mut xe = false;
-        let mut q = 0;
-        while q < xentries.len() {
-            if xentries[q].0 == fidx {
-                xe = true;
-            }
-            q += 1;
-        }
-        if xe {
+        if has_xentry[fidx] {
             relro_relocs.push(Relocation {
                 offset: relro.len() as u32,
-                symbol: xentry_symbol(prog, fidx),
+                symbol: xentry_symbol_of(prog, fidx, exp[fidx] != u32::MAX),
                 kind: RelocKind::Abs64,
                 addend: 0,
             });
@@ -586,7 +844,11 @@ pub fn finish_program(
     let mut xi = 0;
     while xi < xentries.len() {
         symbols.push(DefinedSymbol {
-            name: xentry_symbol(prog, xentries[xi].0),
+            name: xentry_symbol_of(
+                prog,
+                xentries[xi].0,
+                xentries[xi].0 < exp.len() && exp[xentries[xi].0] != u32::MAX,
+            ),
             section: SymSection::Text,
             offset: xentries[xi].1,
             size: xentries[xi].2,
@@ -638,8 +900,12 @@ pub fn literal_symbol(n: u32) -> String {
 
 /// `beamx__<mod>__<fun>__<arity>[__f<id>]`: x-entry (arguments in `ctx.x_regs`).
 pub fn xentry_symbol(prog: &PhysMachProgram, fi: usize) -> String {
+    xentry_symbol_of(prog, fi, export_of(prog, fi).is_some())
+}
+
+/// `xentry_symbol` given whether `fi` is exported (`export_index`).
+pub fn xentry_symbol_of(prog: &PhysMachProgram, fi: usize, exported: bool) -> String {
     let f = &prog.functions[fi];
-    let exported = export_of(prog, fi).is_some();
     let base = func_symbol(prog, f, exported);
     let mut s = String::from("beamx");
     let bytes = base.as_bytes();
