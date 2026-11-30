@@ -513,6 +513,16 @@ pub enum InlineBif {
     BitSize,
     /// `math:sqrt/1` `[number]` (fast path: boxed float operand, finite result, heap room).
     MathSqrt,
+    /// `erlang:trunc/1` `[number]` (fast path: small integer → itself; boxed float with
+    /// magnitude below 2^59 → the truncated fixnum; bignums, larger floats and non-numbers
+    /// take the BIF itself, so bignum results and `badarg` are exactly OTP's).
+    Trunc,
+    /// `erlang:'rem'/2` `[dividend, divisor]` (fast path: two small integers, non-zero
+    /// divisor: hardware remainder, sign of the dividend like OTP).
+    Rem,
+    /// `erlang:'div'/2` `[dividend, divisor]` (fast path: two small integers, divisor neither
+    /// 0 nor -1: hardware truncating division).
+    Div,
 }
 
 /// Binary segment kind for matching and construction.
@@ -629,6 +639,11 @@ pub enum PrimOp {
     FloatBox,
     /// `[F64, F64]` (or `[F64]` for `Neg`) → F64; fails (`badarith`) on non-finite result.
     FloatArith(FloatOp),
+    /// `[F64, F64]` → Bool/Term: `lhs < rhs` (`Lt`) or `lhs >= rhs` (`Ge`) on two unboxed
+    /// floats (`opt::unbox` rewrites a `Cmp(Lt | Ge)` of two certain floats). Erlang floats
+    /// are never NaN, so the IEEE order is the term order (`-0.0 < 0.0` is false in both).
+    /// Pure, never fails; no other `CmpOp`.
+    FloatCmp(CmpOp),
     // ---- Inline BIFs ----
     /// `CallBif mod_atom:fun_atom(args)` of an `InlineBif` (rewritten by `opt::fold`): `[args]`
     /// → Term. Inline fast path; any other input calls the BIF itself (`beamrt_apply_mfa`) on

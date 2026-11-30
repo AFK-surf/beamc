@@ -52,8 +52,8 @@ use crate::abi::{
     TAG_PRIMARY_LIST, TERM_NIL, TERM_THE_NON_VALUE,
 };
 use crate::lower_rt::{
-    across_set, block_live_detail, bs_const_bits, bs_get, bs_match_code, bs_webs,
-    compute_liveness, const_table, imm32, instr_defs, instr_forces_spill, instr_forces_spill_w,
+    across_set, block_live_detail, bs_const_bits, bs_match_code, bs_webs, union_sorted,
+    bs_webs_lv, compute_liveness, const_table, imm32, instr_defs, instr_forces_spill_w,
     instr_is_safepoint_w, instr_uses, prim_class, term_eq_is_pure, term_immediate, term_uses,
     BlockLive, BsWebs, Liveness, LowFunction, LowProgram, PrimClass, BSM_GET_INTEGER,
     BSM_GET_TAIL, BS_WEB_NONE,
@@ -353,6 +353,20 @@ pub enum MachOp {
         dst: u8,
         src: u8,
     },
+    /// `dst =` the double with bit pattern `src` truncated toward zero to a signed 64-bit
+    /// integer (`cvttsd2si` / `fcvtzs`). Only emitted for magnitudes below 2^59, where both
+    /// instructions are exact and agree.
+    FloatToInt {
+        dst: u8,
+        src: u8,
+    },
+    /// Compare the doubles with bit patterns `a` and `b` (`ucomisd` / `fcmp`) and set the
+    /// flags as an unsigned integer compare would: `a < b` ⇔ `Cond::Ult`, `a >= b` ⇔
+    /// `Cond::Uge` (operands are never NaN: Erlang floats are finite).
+    FloatCmp {
+        a: u8,
+        b: u8,
+    },
 }
 
 /// Symbolic code/data addresses materialized with `MachOp::LeaSym`.
@@ -512,26 +526,11 @@ struct Intervals {
     max_point: u32,
 }
 
-fn touch(iv: &mut Intervals, set: &[u64], base: usize, words: usize, point: u32) {
-    let mut w = 0;
-    while w < words {
-        let mut bits = set[base + w];
-        let mut bit = 0u32;
-        while bits != 0 {
-            if (bits & 1) == 1 {
-                let v = (w as u32) * 64 + bit;
-                let vi = v as usize;
-                if point < iv.start[vi] {
-                    iv.start[vi] = point;
-                }
-                if point > iv.end[vi] {
-                    iv.end[vi] = point;
-                }
-            }
-            bits >>= 1;
-            bit += 1;
-        }
-        w += 1;
+fn touch(iv: &mut Intervals, set: &[ValId], point: u32) {
+    let mut i = 0;
+    while i < set.len() {
+        touch_val(iv, set[i], point);
+        i += 1;
     }
 }
 
@@ -545,29 +544,27 @@ fn touch_val(iv: &mut Intervals, v: ValId, point: u32) {
     }
 }
 
-fn mark_forced(iv: &mut Intervals, set: &[u64], words: usize) {
-    let mut w = 0;
-    while w < words {
-        let mut bits = set[w];
-        let mut bit = 0u32;
-        while bits != 0 {
-            if (bits & 1) == 1 {
-                iv.forced[((w as u32) * 64 + bit) as usize] = true;
-            }
-            bits >>= 1;
-            bit += 1;
-        }
-        w += 1;
+fn mark_forced(iv: &mut Intervals, set: &[ValId]) {
+    let mut i = 0;
+    while i < set.len() {
+        iv.forced[set[i].0 as usize] = true;
+        i += 1;
     }
 }
 
-fn interval_block(f: &SsaFunction, lv: &Liveness, b: usize, pos: u32, iv: &mut Intervals) -> u32 {
-    let words = lv.words;
-    let det = block_live_detail(f, &lv.live_in, words, b);
+fn interval_block(
+    f: &SsaFunction,
+    lv: &Liveness,
+    webs: &BsWebs,
+    b: usize,
+    pos: u32,
+    iv: &mut Intervals,
+) -> u32 {
+    let det = block_live_detail(f, lv, b);
     let blk = &f.blocks[b];
     let s = pos;
-    touch(iv, &lv.live_in, b * words, words, 2 * s);
-    touch(iv, &lv.live_in, b * words, words, 2 * s + 1);
+    touch(iv, lv.live_in(b), 2 * s);
+    touch(iv, lv.live_in(b), 2 * s + 1);
     let mut p = 0;
     while p < blk.params.len() {
         touch_val(iv, blk.params[p], 2 * s + 1);
@@ -576,9 +573,9 @@ fn interval_block(f: &SsaFunction, lv: &Liveness, b: usize, pos: u32, iv: &mut I
     let mut cur = pos + 1;
     let mut k = 0;
     while k < blk.instrs.len() {
-        touch(iv, &det.before, k * words, words, 2 * cur);
-        touch(iv, &det.after, k * words, words, 2 * cur + 1);
-        touch(iv, &det.side, k * words, words, 2 * cur + 1);
+        touch(iv, det.before(k), 2 * cur);
+        touch(iv, det.after(k), 2 * cur + 1);
+        touch(iv, det.side(k), 2 * cur + 1);
         let mut defs = Vec::new();
         instr_defs(&blk.instrs[k], &mut defs);
         let mut d = 0;
@@ -586,18 +583,18 @@ fn interval_block(f: &SsaFunction, lv: &Liveness, b: usize, pos: u32, iv: &mut I
             touch_val(iv, defs[d], 2 * cur + 1);
             d += 1;
         }
-        if instr_forces_spill(f, &blk.instrs[k]) {
-            let across = across_set(f, &det, words, b, k);
-            mark_forced(iv, &across, words);
+        if instr_forces_spill_w(f, webs, &blk.instrs[k]) {
+            let across = across_set(f, &det, b, k);
+            mark_forced(iv, &across);
         }
         cur += 1;
         k += 1;
     }
-    touch(iv, &det.before, blk.instrs.len() * words, words, 2 * cur);
+    touch(iv, det.before(blk.instrs.len()), 2 * cur);
     cur + 1
 }
 
-fn compute_intervals(f: &SsaFunction, lv: &Liveness) -> Intervals {
+fn compute_intervals(f: &SsaFunction, lv: &Liveness, webs: &BsWebs) -> Intervals {
     let nv = f.val_types.len();
     let mut iv = Intervals {
         start: Vec::new(),
@@ -611,7 +608,7 @@ fn compute_intervals(f: &SsaFunction, lv: &Liveness) -> Intervals {
     let mut pos = 0u32;
     let mut b = 0;
     while b < f.blocks.len() {
-        pos = interval_block(f, lv, b, pos, &mut iv);
+        pos = interval_block(f, lv, webs, b, pos, &mut iv);
         b += 1;
     }
     iv.max_point = 2 * pos + 2;
@@ -627,6 +624,10 @@ struct ScanState {
     kind: Vec<u8>,
     idx: Vec<u32>,
     active: Vec<u32>,
+    /// Assign hull spill slots (`pick_slot`). Off when the spilled values are coloured by
+    /// `color_spill_slots` afterwards: spilled values then hold nothing and leave `active`
+    /// at once, which keeps `expire` O(registers) per value (13k-slot EEx functions).
+    track_slots: bool,
 }
 
 fn pick_slot(st: &mut ScanState, start: u32) -> u32 {
@@ -667,7 +668,9 @@ fn expire(st: &mut ScanState, iv: &Intervals, start: u32) {
     let mut i = 0;
     while i < st.active.len() {
         let a = st.active[i] as usize;
-        if iv.end[a] < start {
+        if !st.track_slots && st.kind[a] == 2 {
+            // Spilled (coloured later): occupies no register and no hull slot.
+        } else if iv.end[a] < start {
             let ix = st.idx[a] as usize;
             if st.kind[a] == 1 {
                 st.reg_busy[ix] = false;
@@ -716,8 +719,20 @@ fn order_by_start(iv: &Intervals) -> Vec<u32> {
 
 /// Built-in linear-scan allocator (Poletto–Sarkar over conservative single intervals).
 pub fn baseline_regalloc(f: &SsaFunction, lv: &Liveness, target: Target) -> FuncRegAllocWitness {
+    let webs = bs_webs_lv(f, lv);
+    baseline_regalloc_w(f, lv, &webs, target, true)
+}
+
+/// `baseline_regalloc` with the function's match-context webs precomputed.
+pub fn baseline_regalloc_w(
+    f: &SsaFunction,
+    lv: &Liveness,
+    webs: &BsWebs,
+    target: Target,
+    color_slots: bool,
+) -> FuncRegAllocWitness {
     let ri = reg_info(target);
-    let iv = compute_intervals(f, lv);
+    let iv = compute_intervals(f, lv, webs);
     let order = order_by_start(&iv);
     let nv = f.val_types.len();
     let mut st = ScanState {
@@ -728,6 +743,7 @@ pub fn baseline_regalloc(f: &SsaFunction, lv: &Liveness, target: Target) -> Func
         kind: Vec::new(),
         idx: Vec::new(),
         active: Vec::new(),
+        track_slots: !color_slots,
     };
     st.reg_busy.resize(ri.alloc.len(), false);
     st.reg_free_from.resize(ri.alloc.len(), 0);
@@ -740,7 +756,9 @@ pub fn baseline_regalloc(f: &SsaFunction, lv: &Liveness, target: Target) -> Func
         expire(&mut st, &iv, s);
         if iv.forced[v] {
             st.kind[v] = 2;
-            st.idx[v] = pick_slot(&mut st, s);
+            if st.track_slots {
+                st.idx[v] = pick_slot(&mut st, s);
+            }
         } else {
             let r = pick_reg(&mut st, s);
             if r != u32::MAX {
@@ -764,15 +782,37 @@ pub fn baseline_regalloc(f: &SsaFunction, lv: &Liveness, target: Target) -> Func
                     st.kind[v] = 1;
                     st.idx[v] = st.idx[bv];
                     st.kind[bv] = 2;
-                    st.idx[bv] = pick_slot(&mut st, iv.start[bv]);
+                    if st.track_slots {
+                        st.idx[bv] = pick_slot(&mut st, iv.start[bv]);
+                    }
                 } else {
                     st.kind[v] = 2;
-                    st.idx[v] = pick_slot(&mut st, s);
+                    if st.track_slots {
+                        st.idx[v] = pick_slot(&mut st, s);
+                    }
                 }
             }
         }
-        st.active.push(v as u32);
+        if st.track_slots || st.kind[v] != 2 {
+            st.active.push(v as u32);
+        }
         oi += 1;
+    }
+    let mut nslots = st.slot_busy.len() as u32;
+    if color_slots {
+        let (slot, n) = color_spill_slots(f, lv, &st.kind);
+        if n == u32::MAX {
+            return baseline_regalloc_w(f, lv, webs, target, false);
+        } else {
+            let mut v = 0;
+            while v < nv {
+                if st.kind[v] == 2 {
+                    st.idx[v] = slot[v];
+                }
+                v += 1;
+            }
+            nslots = n;
+        }
     }
     let mut assignments = Vec::new();
     let mut v = 0;
@@ -786,8 +826,169 @@ pub fn baseline_regalloc(f: &SsaFunction, lv: &Liveness, target: Target) -> Func
     }
     FuncRegAllocWitness {
         func: f.id,
-        frame_size: (st.slot_busy.len() as u32) * 8,
+        frame_size: nslots * 8,
         assignments,
+    }
+}
+
+/// Lowest slot whose mark is not `stamp` (grows `marks` when every slot is taken).
+fn lowest_free_slot(marks: &mut Vec<u32>, stamp: u32) -> u32 {
+    let mut s = 0;
+    let mut found = u32::MAX;
+    while s < marks.len() {
+        if found == u32::MAX && marks[s] != stamp {
+            found = s as u32;
+        }
+        s += 1;
+    }
+    if found == u32::MAX {
+        found = marks.len() as u32;
+        marks.push(0);
+    }
+    found
+}
+
+/// Mark the slots of the already-coloured spilled values of `vals` with `stamp`.
+fn forbid_slots(marks: &mut [u32], slot: &[u32], vals: &[ValId], stamp: u32) {
+    let mut i = 0;
+    while i < vals.len() {
+        let x = slot[vals[i].0 as usize];
+        if x != u32::MAX {
+            marks[x as usize] = stamp;
+        }
+        i += 1;
+    }
+}
+
+/// Spill-slot reuse for the baseline allocator (Track 10A): colour the spilled values
+/// (`kind == 2`) by their exact interference instead of the conservative linear-order hulls
+/// of `compute_intervals`. Values are coloured at their definition, blocks in reverse
+/// post-order (dominators first, unreachable blocks last), each taking the lowest slot not
+/// held by a spilled value live after the definition (or, for block parameters, live into
+/// the block) — exactly the clashes `validate_block` checks. In strict SSA (every use
+/// dominated by its definition, which `lower_rt` verifies) a value interfering with `v` and
+/// defined earlier in this order is live at `v`'s definition, so this greedy colouring of
+/// the chordal interference graph is optimal for reachable code. Long EEx / HEEx templates
+/// (thousands of short-lived temporaries whose hulls span the function because their
+/// case-clause failure blocks are laid out last) shrink from >13,000 slots to max-live.
+/// Returns `(slot per value, slot count)`, or `(_, u32::MAX)` when some spilled value has no
+/// definition (the caller keeps the hull slots; `validate_regalloc` judges either result).
+fn color_spill_slots(f: &SsaFunction, lv: &Liveness, kind: &[u8]) -> (Vec<u32>, u32) {
+    let nv = f.val_types.len();
+    let nb = f.blocks.len();
+    let mut slot: Vec<u32> = Vec::new();
+    slot.resize(nv, u32::MAX);
+    let g = crate::opt::cfg::build(f);
+    let mut order: Vec<usize> = Vec::with_capacity(nb);
+    let mut i = 0;
+    while i < g.rpo.len() {
+        order.push(g.rpo[i] as usize);
+        i += 1;
+    }
+    let mut b = 0;
+    while b < nb {
+        if !g.reachable(b) {
+            order.push(b);
+        }
+        b += 1;
+    }
+    let mut marks: Vec<u32> = Vec::new();
+    let mut stamp = 0u32;
+    let mut nslots = 0u32;
+    let mut oi = 0;
+    while oi < order.len() {
+        let b = order[oi];
+        let blk = &f.blocks[b];
+        let mut any = false;
+        let mut p = 0;
+        while p < blk.params.len() {
+            if kind[blk.params[p].0 as usize] == 2 {
+                any = true;
+            }
+            p += 1;
+        }
+        if any {
+            stamp += 1;
+            forbid_slots(&mut marks, &slot, lv.live_in(b), stamp);
+            forbid_slots(&mut marks, &slot, &blk.params, stamp);
+            p = 0;
+            while p < blk.params.len() {
+                let v = blk.params[p].0 as usize;
+                if kind[v] == 2 && slot[v] == u32::MAX {
+                    let x = lowest_free_slot(&mut marks, stamp);
+                    marks[x as usize] = stamp;
+                    slot[v] = x;
+                    if x + 1 > nslots {
+                        nslots = x + 1;
+                    }
+                }
+                p += 1;
+            }
+        }
+        let mut has_def = false;
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            let mut defs = Vec::new();
+            instr_defs(&blk.instrs[k], &mut defs);
+            let mut d = 0;
+            while d < defs.len() {
+                if kind[defs[d].0 as usize] == 2 {
+                    has_def = true;
+                }
+                d += 1;
+            }
+            k += 1;
+        }
+        if has_def {
+            let det = block_live_detail(f, lv, b);
+            k = 0;
+            while k < blk.instrs.len() {
+                let mut defs = Vec::new();
+                instr_defs(&blk.instrs[k], &mut defs);
+                let mut spilled = false;
+                let mut d = 0;
+                while d < defs.len() {
+                    if kind[defs[d].0 as usize] == 2 && slot[defs[d].0 as usize] == u32::MAX {
+                        spilled = true;
+                    }
+                    d += 1;
+                }
+                if spilled {
+                    stamp += 1;
+                    forbid_slots(&mut marks, &slot, det.after(k), stamp);
+                    forbid_slots(&mut marks, &slot, det.side(k), stamp);
+                    forbid_slots(&mut marks, &slot, &defs, stamp);
+                    d = 0;
+                    while d < defs.len() {
+                        let v = defs[d].0 as usize;
+                        if kind[v] == 2 && slot[v] == u32::MAX {
+                            let x = lowest_free_slot(&mut marks, stamp);
+                            marks[x as usize] = stamp;
+                            slot[v] = x;
+                            if x + 1 > nslots {
+                                nslots = x + 1;
+                            }
+                        }
+                        d += 1;
+                    }
+                }
+                k += 1;
+            }
+        }
+        oi += 1;
+    }
+    let mut ok = true;
+    let mut v = 0;
+    while v < nv {
+        if kind[v] == 2 && slot[v] == u32::MAX {
+            ok = false;
+        }
+        v += 1;
+    }
+    if ok {
+        (slot, nslots)
+    } else {
+        (slot, u32::MAX)
     }
 }
 
@@ -815,47 +1016,32 @@ fn stamp_next(s: &mut Stamp) {
 }
 
 /// Stamp every member of `set` (except values in `skip`); returns false on a location clash.
-fn stamp_set(
-    s: &mut Stamp,
-    locs: &LocTable,
-    set: &[u64],
-    base: usize,
-    words: usize,
-    skip: &[ValId],
-) -> bool {
+fn stamp_set(s: &mut Stamp, locs: &LocTable, set: &[ValId], skip: &[ValId]) -> bool {
     let mut ok = true;
-    let mut w = 0;
-    while w < words {
-        let mut bits = set[base + w];
-        let mut bit = 0u32;
-        while bits != 0 {
-            if (bits & 1) == 1 {
-                let v = (w as u32) * 64 + bit;
-                let mut skipped = false;
-                let mut j = 0;
-                while j < skip.len() {
-                    if skip[j].0 == v {
-                        skipped = true;
-                    }
-                    j += 1;
-                }
-                if !skipped {
-                    match locs[v as usize] {
-                        Some(l) => {
-                            let id = loc_id(l);
-                            if s.marks[id] == s.cur {
-                                ok = false;
-                            }
-                            s.marks[id] = s.cur;
-                        }
-                        None => ok = false,
-                    }
-                }
+    let mut i = 0;
+    while i < set.len() {
+        let v = set[i].0;
+        let mut skipped = false;
+        let mut j = 0;
+        while j < skip.len() {
+            if skip[j].0 == v {
+                skipped = true;
             }
-            bits >>= 1;
-            bit += 1;
+            j += 1;
         }
-        w += 1;
+        if !skipped {
+            match locs[v as usize] {
+                Some(l) => {
+                    let id = loc_id(l);
+                    if s.marks[id] == s.cur {
+                        ok = false;
+                    }
+                    s.marks[id] = s.cur;
+                }
+                None => ok = false,
+            }
+        }
+        i += 1;
     }
     ok
 }
@@ -879,23 +1065,15 @@ fn stamp_vals(s: &mut Stamp, locs: &LocTable, vals: &[ValId]) -> bool {
     ok
 }
 
-fn all_in_slots(locs: &LocTable, set: &[u64], words: usize) -> bool {
+fn all_in_slots(locs: &LocTable, set: &[ValId]) -> bool {
     let mut ok = true;
-    let mut w = 0;
-    while w < words {
-        let mut bits = set[w];
-        let mut bit = 0u32;
-        while bits != 0 {
-            if (bits & 1) == 1 {
-                match locs[((w as u32) * 64 + bit) as usize] {
-                    Some(PhysLoc::SpillSlot(_)) => {}
-                    _ => ok = false,
-                }
-            }
-            bits >>= 1;
-            bit += 1;
+    let mut i = 0;
+    while i < set.len() {
+        match locs[set[i].0 as usize] {
+            Some(PhysLoc::SpillSlot(_)) => {}
+            _ => ok = false,
         }
-        w += 1;
+        i += 1;
     }
     ok
 }
@@ -908,13 +1086,12 @@ fn validate_block(
     stamp: &mut Stamp,
     b: usize,
 ) -> bool {
-    let words = lv.words;
     let blk = &f.blocks[b];
-    let det: BlockLive = block_live_detail(f, &lv.live_in, words, b);
+    let det: BlockLive = block_live_detail(f, lv, b);
     let mut ok = true;
     // Block entry: parameters and live-in values are simultaneously live.
     stamp_next(stamp);
-    if !stamp_set(stamp, locs, &lv.live_in, b * words, words, &[]) {
+    if !stamp_set(stamp, locs, lv.live_in(b), &[]) {
         ok = false;
     }
     if !stamp_vals(stamp, locs, &blk.params) {
@@ -927,15 +1104,9 @@ fn validate_block(
         instr_defs(ins, &mut defs);
         if !defs.is_empty() {
             // Every def must differ from every other value live after it (fall-through or side exit).
-            let mut live_after: Vec<u64> = Vec::new();
-            live_after.resize(words, 0);
-            let mut w = 0;
-            while w < words {
-                live_after[w] = det.after[k * words + w] | det.side[k * words + w];
-                w += 1;
-            }
+            let live_after = union_sorted(det.after(k), det.side(k));
             stamp_next(stamp);
-            if !stamp_set(stamp, locs, &live_after, 0, words, &defs) {
+            if !stamp_set(stamp, locs, &live_after, &defs) {
                 ok = false;
             }
             if !stamp_vals(stamp, locs, &defs) {
@@ -943,8 +1114,8 @@ fn validate_block(
             }
         }
         if instr_forces_spill_w(f, webs, ins) {
-            let across = across_set(f, &det, words, b, k);
-            if !all_in_slots(locs, &across, words) {
+            let across = across_set(f, &det, b, k);
+            if !all_in_slots(locs, &across) {
                 ok = false;
             }
         }
@@ -958,6 +1129,18 @@ fn validate_block(
 pub fn validate_regalloc(
     f: &SsaFunction,
     lv: &Liveness,
+    target: Target,
+    w: &FuncRegAllocWitness,
+) -> Result<LocTable, CompileError> {
+    let webs = bs_webs(f);
+    validate_regalloc_w(f, lv, &webs, target, w)
+}
+
+/// `validate_regalloc` with the function's match-context webs precomputed.
+pub fn validate_regalloc_w(
+    f: &SsaFunction,
+    lv: &Liveness,
+    webs: &BsWebs,
     target: Target,
     w: &FuncRegAllocWitness,
 ) -> Result<LocTable, CompileError> {
@@ -1046,10 +1229,9 @@ pub fn validate_regalloc(
     stamp
         .marks
         .resize(64 + (MAX_SPILL_BYTES as usize) / 8 + 1, 0);
-    let webs = bs_webs(f);
     b = 0;
     while b < f.blocks.len() {
-        if !validate_block(f, lv, &webs, &locs, &mut stamp, b) {
+        if !validate_block(f, lv, webs, &locs, &mut stamp, b) {
             ok = false;
         }
         b += 1;
@@ -1244,6 +1426,19 @@ fn is_pure_compare(f: &SsaFunction, consts: &[Option<u64>], ins: &SsaInstr) -> b
         }
         SsaInstr::Prim {
             dsts,
+            op: PrimOp::FloatCmp(c),
+            args,
+            ..
+        } => {
+            dsts.len() == 1
+                && args.len() == 2
+                && f.val_types[dsts[0].0 as usize] == ValType::Bool
+                && f.val_types[args[0].0 as usize] == ValType::F64
+                && f.val_types[args[1].0 as usize] == ValType::F64
+                && (*c == CmpOp::Lt || *c == CmpOp::Ge)
+        }
+        SsaInstr::Prim {
+            dsts,
             op: PrimOp::Cmp(c),
             args,
             ..
@@ -1286,6 +1481,11 @@ struct Plan {
     raw_pos: Vec<bool>,
     /// Instruction index fused into the block's `Branch` (`usize::MAX` = none).
     fused: Vec<usize>,
+    /// Per block: number of CFG edges into it (terminator arms and side exits, with
+    /// multiplicity) and the last block with such an edge (`usize::MAX` = none). Computed once
+    /// in O(blocks + edges) for `bs_bits_ensured` (was a scan of every block per `bs_get`).
+    npred: Vec<u32>,
+    last_pred: Vec<usize>,
 }
 
 fn count_imm_moves(consts: &[Option<u64>], vals: &[ValId], folded: &mut [u32]) {
@@ -1486,6 +1686,34 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs) -> Plan {
         raw_pos[v] = pos_ok[v] && pos_uses[v] == total[v] && total[v] > 0;
         v += 1;
     }
+    let nb = f.blocks.len();
+    let mut npred: Vec<u32> = Vec::new();
+    npred.resize(nb, 0);
+    let mut last_pred: Vec<usize> = Vec::new();
+    last_pred.resize(nb, usize::MAX);
+    let mut x = 0;
+    while x < nb {
+        let blk = &f.blocks[x];
+        let mut ts: Vec<BlockId> = Vec::new();
+        crate::lower_rt::term_succs(&blk.term, &mut ts);
+        let mut q = 0;
+        while q < blk.instrs.len() {
+            if let Some(t) = crate::lower_rt::instr_side_exit(&blk.instrs[q]) {
+                ts.push(t);
+            }
+            q += 1;
+        }
+        let mut t = 0;
+        while t < ts.len() {
+            let tb = ts[t].0 as usize;
+            if tb < nb {
+                npred[tb] += 1;
+                last_pred[tb] = x;
+            }
+            t += 1;
+        }
+        x += 1;
+    }
     Plan {
         consts,
         skip_def,
@@ -1494,6 +1722,8 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs) -> Plan {
         unbox_noop,
         raw_pos,
         fused,
+        npred,
+        last_pred,
     }
 }
 
@@ -1514,7 +1744,6 @@ struct Sel<'a> {
     propagate: u32,
     sp_next: u32,
     save_off: Vec<i32>,
-    words: usize,
     det: BlockLive,
     cur_b: usize,
     cur_k: usize,
@@ -1837,17 +2066,45 @@ fn parallel_move(s: &mut Sel, srcs_in: &[MLoc], dsts: &[MLoc]) {
         i += 1;
     }
     let tmp = MLoc::Reg(s.ri.s1);
+    // `blockers[j]`: pending moves other than `j` that still read `dsts[j]` (what
+    // `is_pending_src` scanned for on every sweep: O(n) per check made wide edges, e.g. EEx
+    // blocks with ~90 parameters, cost O(n^2) per sweep).
+    let mut blockers: Vec<u32> = Vec::new();
+    blockers.resize(n, 0);
+    let mut j0 = 0;
+    while j0 < n {
+        if !done[j0] && is_pending_src(&srcs, &done, dsts[j0], j0) {
+            let mut c = 0u32;
+            let mut i2 = 0;
+            while i2 < n {
+                if i2 != j0 && !done[i2] && srcs[i2] == dsts[j0] {
+                    c += 1;
+                }
+                i2 += 1;
+            }
+            blockers[j0] = c;
+        }
+        j0 += 1;
+    }
     while remaining > 0 {
         let mut progress = true;
         while progress {
             progress = false;
             let mut j = 0;
             while j < n {
-                if !done[j] && !is_pending_src(&srcs, &done, dsts[j], j) {
+                if !done[j] && blockers[j] == 0 {
                     emit_move(s, srcs[j], dsts[j]);
                     done[j] = true;
                     remaining -= 1;
                     progress = true;
+                    // `srcs[j]` is no longer read by `j`.
+                    let mut t = 0;
+                    while t < n {
+                        if t != j && !done[t] && dsts[t] == srcs[j] && blockers[t] > 0 {
+                            blockers[t] -= 1;
+                        }
+                        t += 1;
+                    }
                 }
                 j += 1;
             }
@@ -1868,6 +2125,17 @@ fn parallel_move(s: &mut Sel, srcs_in: &[MLoc], dsts: &[MLoc]) {
             while r < n {
                 if !done[r] && srcs[r] == victim {
                     srcs[r] = tmp;
+                    // `victim` lost a reader, `tmp` gained one.
+                    let mut t = 0;
+                    while t < n {
+                        if t != r && !done[t] && dsts[t] == victim && blockers[t] > 0 {
+                            blockers[t] -= 1;
+                        }
+                        if t != r && !done[t] && dsts[t] == tmp {
+                            blockers[t] += 1;
+                        }
+                        t += 1;
+                    }
                 }
                 r += 1;
             }
@@ -2048,22 +2316,14 @@ fn call_rt(s: &mut Sel, sym: RtSym, args: &[RtArg], safepoint: u32) -> Result<()
 
 /// Registers holding values live across the current (cold) safepoint.
 fn cold_live_regs(s: &Sel) -> Vec<u8> {
-    let across = across_set(s.f, &s.det, s.words, s.cur_b, s.cur_k);
+    let across = across_set(s.f, &s.det, s.cur_b, s.cur_k);
     let mut regs = Vec::new();
-    let mut w = 0;
-    while w < s.words {
-        let mut bits = across[w];
-        let mut bit = 0u32;
-        while bits != 0 {
-            if (bits & 1) == 1 {
-                if let Some(PhysLoc::Reg(r)) = s.locs[((w as u32) * 64 + bit) as usize] {
-                    regs.push(r);
-                }
-            }
-            bits >>= 1;
-            bit += 1;
+    let mut i = 0;
+    while i < across.len() {
+        if let Some(PhysLoc::Reg(r)) = s.locs[across[i].0 as usize] {
+            regs.push(r);
         }
-        w += 1;
+        i += 1;
     }
     regs
 }
@@ -2216,6 +2476,24 @@ fn emit_compare(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileError> {
     }
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
+    if let SsaInstr::Prim {
+        op: PrimOp::FloatCmp(c),
+        args,
+        ..
+    } = ins
+    {
+        require(
+            args.len() == 2
+                && vtype(s, args[0]) == ValType::F64
+                && vtype(s, args[1]) == ValType::F64
+                && (*c == CmpOp::Lt || *c == CmpOp::Ge),
+            "FloatCmp type mismatch",
+        )?;
+        let ra = get(s, args[0], s1)?;
+        let rb = get(s, args[1], s0)?;
+        emit(s, MachOp::FloatCmp { a: ra, b: rb });
+        return Ok(if *c == CmpOp::Lt { Cond::Ult } else { Cond::Uge });
+    }
     let (lt, lhs, rhs) = match ins {
         SsaInstr::CmpEq { lhs, rhs, .. } => (false, *lhs, *rhs),
         SsaInstr::CmpLt { lhs, rhs, .. } => (true, *lhs, *rhs),
@@ -4138,9 +4416,168 @@ fn bif_fast_path(
             );
             put(s, dst, d)?;
         }
+        InlineBif::Trunc => {
+            // Small integer: `trunc(I) == I`. Boxed float with biased exponent < 1023 + 59
+            // (`|x| < 2^59`, which also rejects NaN / ±Inf): truncate in hardware and tag;
+            // the result lies in `(-2^59, 2^59)`, inside the fixnum range. Everything else
+            // (bignum, larger float, non-number) calls `erlang:trunc/1` on the slow path.
+            let x = get(s, args[0], s1)?;
+            let lfloat = new_label(s);
+            let lend = new_label(s);
+            tag_check(s, x, s0, 0xF, 0xF, lfloat);
+            let d = dst_reg(s, dst, s0)?;
+            if d != x {
+                emit(s, MachOp::MovRR { dst: d, src: x });
+            }
+            put(s, dst, d)?;
+            emit(s, MachOp::Jmp { label: lend });
+            emit(s, MachOp::Label(lfloat));
+            boxed_subtag_check(s, x, s0, HDR_FLOAT, lslow);
+            emit(
+                s,
+                MachOp::Load {
+                    dst: s0,
+                    base: x,
+                    off: 8 - (TAG_PRIMARY_BOXED as i32),
+                },
+            );
+            // `x` is not read again (the slow path reloads the operand from its location).
+            emit(s, MachOp::MovRR { dst: s1, src: s0 });
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Shl,
+                    dst: s1,
+                    amt: 1,
+                },
+            );
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Shr,
+                    dst: s1,
+                    amt: 53,
+                },
+            );
+            emit(
+                s,
+                MachOp::CmpRI {
+                    a: s1,
+                    imm: TRUNC_EXP_LIMIT,
+                },
+            );
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Uge,
+                    label: lslow,
+                },
+            );
+            emit(s, MachOp::FloatToInt { dst: s0, src: s0 });
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Shl,
+                    dst: s0,
+                    amt: 4,
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::Or,
+                    dst: s0,
+                    imm: 0xF,
+                },
+            );
+            let d2 = dst_reg(s, dst, s0)?;
+            if d2 != s0 {
+                emit(s, MachOp::MovRR { dst: d2, src: s0 });
+            }
+            put(s, dst, d2)?;
+            emit(s, MachOp::Label(lend));
+        }
+        InlineBif::Rem | InlineBif::Div => {
+            // Both operands small (checked one at a time: only `s0` / `s1` are free), divisor
+            // non-zero (and not -1 for `div`, whose `-2^59 div -1` leaves the fixnum range):
+            // hardware truncating division of the untagged values; anything else (bignums,
+            // non-integers, `badarith`) calls the BIF. Operand locations are never written,
+            // so the slow path reloads them unchanged.
+            get_into(s, args[0], s0)?;
+            tag_check(s, s0, s1, 0xF, 0xF, lslow);
+            get_into(s, args[1], s1)?;
+            tag_check(s, s1, s0, 0xF, 0xF, lslow);
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Sar,
+                    dst: s1,
+                    amt: 4,
+                },
+            );
+            emit(s, MachOp::CmpRI { a: s1, imm: 0 });
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Eq,
+                    label: lslow,
+                },
+            );
+            if bif == InlineBif::Div {
+                emit(s, MachOp::CmpRI { a: s1, imm: -1 });
+                emit(
+                    s,
+                    MachOp::Jcc {
+                        cond: Cond::Eq,
+                        label: lslow,
+                    },
+                );
+            }
+            get_into(s, args[0], s0)?;
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Sar,
+                    dst: s0,
+                    amt: 4,
+                },
+            );
+            emit(
+                s,
+                MachOp::DivRem {
+                    rem: bif == InlineBif::Rem,
+                },
+            );
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Shl,
+                    dst: s0,
+                    amt: 4,
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::Or,
+                    dst: s0,
+                    imm: 0xF,
+                },
+            );
+            let d = dst_reg(s, dst, s0)?;
+            if d != s0 {
+                emit(s, MachOp::MovRR { dst: d, src: s0 });
+            }
+            put(s, dst, d)?;
+        }
     }
     Ok(true)
 }
+
+/// Biased IEEE-754 exponent bound of `trunc/1`'s inline float path: `1023 + 59`, i.e.
+/// `|x| < 2^59` (so `-2^59` itself, the only fixnum-range float at that exponent, goes to the
+/// slow path, which is still exact).
+const TRUNC_EXP_LIMIT: i32 = 1023 + 59;
 
 /// `PrimOp::Bif`: inline fast path (`bif_fast_path`); every other input calls the BIF itself
 /// on a cold path exactly like `CallBif` (`beamrt_apply_mfa` resolver + indirect call, two
@@ -4156,7 +4593,7 @@ fn sel_bif(
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
     let arity = match bif {
-        InlineBif::Element => 2,
+        InlineBif::Element | InlineBif::Rem | InlineBif::Div => 2,
         _ => 1,
     };
     require(
@@ -4561,6 +4998,20 @@ fn sel_prim(
     match op {
         PrimOp::FloatBox => return sel_float_box(s, dsts, args),
         PrimOp::FloatUnbox => return sel_float_unbox(s, dsts, op, args, fail),
+        PrimOp::FloatCmp(_) => {
+            // Not fused into a branch: materialize the boolean.
+            require(dsts.len() == 1 && fail.is_none(), "FloatCmp shape")?;
+            let ins = SsaInstr::Prim {
+                dsts: dsts.to_vec(),
+                op: op.clone(),
+                args: args.to_vec(),
+                fail: None,
+            };
+            let c = emit_compare(s, &ins)?;
+            let s0 = s.ri.s0;
+            emit(s, MachOp::SetCC { cond: c, dst: s0 });
+            return finish_bool(s, dsts[0], s0);
+        }
         PrimOp::FloatArith(fop) => return sel_float_arith(s, dsts, *fop, args, fail),
         PrimOp::FloatFromTerm => return sel_float_from_term(s, dsts, op, args, fail),
         PrimOp::Bif {
@@ -5116,16 +5567,8 @@ fn bs_bits_ensured(s: &Sel, c: ValId, bits: u64) -> bool {
     }
     let bits = bits.saturating_add(used);
     // Unique predecessor edge, a `Branch` whose `then` arm enters this block.
-    let mut pred = usize::MAX;
-    let mut npred = 0;
-    let mut x = 0;
-    while x < f.blocks.len() {
-        npred += edges_into(&f.blocks[x], b);
-        if edges_into(&f.blocks[x], b) > 0 {
-            pred = x;
-        }
-        x += 1;
-    }
+    let pred = s.plan.last_pred[b];
+    let npred = s.plan.npred[b];
     if !clean || npred != 1 || pred == b {
         return false;
     }
@@ -5172,30 +5615,6 @@ fn bs_bits_ensured(s: &Sel, c: ValId, bits: u64) -> bool {
         q += 1;
     }
     found
-}
-
-/// Number of CFG edges (terminator arms and side exits) from `blk` into block `b`.
-fn edges_into(blk: &crate::ssa::SsaBlock, b: usize) -> u32 {
-    let mut n = 0u32;
-    let mut ts: Vec<BlockId> = Vec::new();
-    crate::lower_rt::term_succs(&blk.term, &mut ts);
-    let mut t = 0;
-    while t < ts.len() {
-        if ts[t].0 as usize == b {
-            n += 1;
-        }
-        t += 1;
-    }
-    let mut q = 0;
-    while q < blk.instrs.len() {
-        if let Some(t) = crate::lower_rt::instr_side_exit(&blk.instrs[q]) {
-            if t.0 as usize == b {
-                n += 1;
-            }
-        }
-        q += 1;
-    }
-    n
 }
 
 /// Start a new inline context: `beamrt_bs_start_match` into the web's frame state. A
@@ -6460,7 +6879,9 @@ fn op_writes(op: &MachOp, all: &mut bool) -> Option<u8> {
         | MachOp::RorRI { dst, .. }
         | MachOp::FloatBin { dst, .. }
         | MachOp::FloatSqrt { dst, .. }
-        | MachOp::IntToFloat { dst, .. } => Some(*dst),
+        | MachOp::IntToFloat { dst, .. }
+        | MachOp::FloatToInt { dst, .. } => Some(*dst),
+        MachOp::FloatCmp { .. } => None,
         MachOp::Store { .. } | MachOp::CmpRR { .. } | MachOp::CmpRI { .. } | MachOp::Jcc { .. } => None,
         _ => {
             *all = true;
@@ -6497,6 +6918,7 @@ fn forget_slot(held: &mut [i64], off: i32) {
 /// a GC that relocated the slot.
 fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u32)]) -> Vec<MachOp> {
     let sp = ri.sp;
+    let rj_of = rejoin_table(rejoin);
     // Only allocatable and scratch registers are ever remembered (and so reloaded on a cold
     // rejoin): pinned runtime registers (ctx, reds, heap top, sp, fp, lr) never are.
     let mut trackable: Vec<bool> = Vec::new();
@@ -6524,13 +6946,13 @@ fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u32)]) -> V
     while q < ops.len() {
         match &ops[q] {
             MachOp::Jmp { label } => {
-                let ri = rejoin_index(rejoin, *label);
+                let ri = rejoin_lookup(&rj_of, *label);
                 if ri != usize::MAX {
                     jmps[ri] += 1;
                 }
             }
             MachOp::Jcc { label, .. } => {
-                let ri = rejoin_index(rejoin, *label);
+                let ri = rejoin_lookup(&rj_of, *label);
                 if ri != usize::MAX {
                     poisoned[ri] = true;
                 }
@@ -6601,7 +7023,7 @@ fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u32)]) -> V
                 }
             }
             MachOp::Label(l) => {
-                let ri = rejoin_index(rejoin, *l);
+                let ri = rejoin_lookup(&rj_of, *l);
                 if ri != usize::MAX && !poisoned[ri] && !reached[ri] {
                     reached[ri] = true;
                     let mask = rejoin[ri].1;
@@ -6620,7 +7042,7 @@ fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u32)]) -> V
                 }
             }
             MachOp::Jmp { label } => {
-                let ri = rejoin_index(rejoin, *label);
+                let ri = rejoin_lookup(&rj_of, *label);
                 if ri != usize::MAX && !reached[ri] {
                     poisoned[ri] = true;
                 }
@@ -6662,16 +7084,33 @@ fn forget_all(held: &mut [i64]) {
     }
 }
 
-fn rejoin_index(rejoin: &[(u32, u32)], l: u32) -> usize {
+/// Label -> index of its (last) `rejoin` entry, dense by label (`usize::MAX` = none). Built
+/// once: a scan of `rejoin` per jump was O(ops × cold rejoins) on large functions.
+fn rejoin_table(rejoin: &[(u32, u32)]) -> Vec<usize> {
+    let mut maxl = 0usize;
     let mut k = 0;
-    let mut found = usize::MAX;
     while k < rejoin.len() {
-        if rejoin[k].0 == l {
-            found = k;
+        if rejoin[k].0 as usize + 1 > maxl {
+            maxl = rejoin[k].0 as usize + 1;
         }
         k += 1;
     }
-    found
+    let mut t: Vec<usize> = Vec::new();
+    t.resize(maxl, usize::MAX);
+    k = 0;
+    while k < rejoin.len() {
+        t[rejoin[k].0 as usize] = k;
+        k += 1;
+    }
+    t
+}
+
+fn rejoin_lookup(table: &[usize], l: u32) -> usize {
+    if (l as usize) < table.len() {
+        table[l as usize]
+    } else {
+        usize::MAX
+    }
 }
 
 /// Straight-line-speculation barrier (x86-64): a trap after every `ret` and unconditional jump.
@@ -6927,6 +7366,7 @@ fn witness_of(f: &SsaFunction, frame_size: u32, locs: &LocTable) -> FuncRegAlloc
 fn evict_phantom(
     f: &SsaFunction,
     lv: &Liveness,
+    webs: &BsWebs,
     target: Target,
     ri: &RegInfo,
     l2: &LocTable,
@@ -6948,7 +7388,7 @@ fn evict_phantom(
                     let mut l4 = l2.clone();
                     l4[p] = Some(PhysLoc::Reg(x));
                     let w4 = witness_of(f, frame, &l4);
-                    if let Ok(l5) = validate_regalloc(f, lv, target, &w4) {
+                    if let Ok(l5) = validate_regalloc_w(f, lv, webs, target, &w4) {
                         found = Some((w4, l5));
                     }
                 }
@@ -6961,7 +7401,7 @@ fn evict_phantom(
 }
 
 
-fn recolor(f: &SsaFunction, lv: &Liveness, target: Target, wit: FuncRegAllocWitness, locs: LocTable, phantom: &[bool]) -> (FuncRegAllocWitness, LocTable) {
+fn recolor(f: &SsaFunction, lv: &Liveness, webs: &BsWebs, target: Target, wit: FuncRegAllocWitness, locs: LocTable, phantom: &[bool]) -> (FuncRegAllocWitness, LocTable) {
     // Only unboxed / specialized functions (the hot ones): plain `Term` code keeps the
     // witness as is, at zero compile-time cost.
     let mut unboxed = false;
@@ -6994,7 +7434,7 @@ fn recolor(f: &SsaFunction, lv: &Liveness, target: Target, wit: FuncRegAllocWitn
             let mut l2 = cur_l.clone();
             l2[vi] = Some(PhysLoc::Reg(r));
             let w2 = witness_of(f, cur_w.frame_size, &l2);
-            match validate_regalloc(f, lv, target, &w2) {
+            match validate_regalloc_w(f, lv, webs, target, &w2) {
                 Ok(l3) => {
                     cur_w = w2;
                     cur_l = l3;
@@ -7002,7 +7442,7 @@ fn recolor(f: &SsaFunction, lv: &Liveness, target: Target, wit: FuncRegAllocWitn
                 Err(_) => {
                     // A never-materialized value (fused compare result, immediate-only
                     // constant) holding `r` only blocks it on paper: move it elsewhere.
-                    if let Some((w3, l3)) = evict_phantom(f, lv, target, &ri, &l2, phantom, v, r, cur_w.frame_size, &mut tries) {
+                    if let Some((w3, l3)) = evict_phantom(f, lv, webs, target, &ri, &l2, phantom, v, r, cur_w.frame_size, &mut tries) {
                         cur_w = w3;
                         cur_l = l3;
                     }
@@ -7014,7 +7454,16 @@ fn recolor(f: &SsaFunction, lv: &Liveness, target: Target, wit: FuncRegAllocWitn
     (cur_w, cur_l)
 }
 
-fn find_witness(ws: &[FuncRegAllocWitness], id: FuncId) -> Option<usize> {
+/// Index of the regalloc witness `select_function` uses for function `id` (the backend cache
+/// keys on the same choice).
+pub fn find_witness(ws: &[FuncRegAllocWitness], id: FuncId) -> Option<usize> {
+    // The oracle emits one witness per function in `FuncId` order: O(1) in the usual case
+    // (a linear probe per function was O(functions²) on 27k-function programs). Any other
+    // layout falls back to the scan; either way the witness is validated, never trusted.
+    let at = id.0 as usize;
+    if at < ws.len() && ws[at].func == id {
+        return Some(at);
+    }
     let mut i = 0;
     let mut found = None;
     while i < ws.len() {
@@ -7056,28 +7505,19 @@ fn plan_save_area(
 ) -> (Vec<i32>, u32) {
     let mut used: Vec<bool> = Vec::new();
     used.resize(32, false);
-    let words = lv.words;
     let mut b = 0;
     while b < f.blocks.len() {
-        let det = block_live_detail(f, &lv.live_in, words, b);
+        let det = block_live_detail(f, lv, b);
         let mut k = 0;
         while k < f.blocks[b].instrs.len() {
             if is_cold_safepoint(f, consts, webs, b, k) {
-                let across = across_set(f, &det, words, b, k);
-                let mut w = 0;
-                while w < words {
-                    let mut bits = across[w];
-                    let mut bit = 0u32;
-                    while bits != 0 {
-                        if (bits & 1) == 1 {
-                            if let Some(PhysLoc::Reg(r)) = locs[((w as u32) * 64 + bit) as usize] {
-                                used[(r & 31) as usize] = true;
-                            }
-                        }
-                        bits >>= 1;
-                        bit += 1;
+                let across = across_set(f, &det, b, k);
+                let mut i = 0;
+                while i < across.len() {
+                    if let Some(PhysLoc::Reg(r)) = locs[across[i].0 as usize] {
+                        used[(r & 31) as usize] = true;
                     }
-                    w += 1;
+                    i += 1;
                 }
             }
             k += 1;
@@ -7213,10 +7653,11 @@ pub fn select_function(
     let low = &prog.functions[fi];
     let f = &low.ssa;
     let lv = compute_liveness(f);
+    let webs = bs_webs_lv(f, &lv);
     let mut source = RegAllocSource::Baseline;
     let mut chosen: Option<(FuncRegAllocWitness, LocTable)> = None;
     if let Some(wi) = find_witness(regalloc, f.id) {
-        match validate_regalloc(f, &lv, target, &regalloc[wi]) {
+        match validate_regalloc_w(f, &lv, &webs, target, &regalloc[wi]) {
             Ok(locs) => {
                 source = RegAllocSource::Witness;
                 chosen = Some((regalloc[wi].clone(), locs));
@@ -7227,15 +7668,22 @@ pub fn select_function(
     let (wit, locs) = match chosen {
         Some(c) => c,
         None => {
-            let w = baseline_regalloc(f, &lv, target);
-            let locs = validate_regalloc(f, &lv, target, &w)?;
-            (w, locs)
+            // Exact-interference spill slots; the hull slots of plain linear scan only if
+            // that colouring were ever rejected (both are validated, neither is trusted).
+            let w = baseline_regalloc_w(f, &lv, &webs, target, true);
+            match validate_regalloc_w(f, &lv, &webs, target, &w) {
+                Ok(locs) => (w, locs),
+                Err(_) => {
+                    let w2 = baseline_regalloc_w(f, &lv, &webs, target, false);
+                    let locs = validate_regalloc_w(f, &lv, &webs, target, &w2)?;
+                    (w2, locs)
+                }
+            }
         }
     };
-    let webs = bs_webs(f);
     let plan = make_plan(f, &webs);
     let phantom = phantom_values(f, &plan);
-    let (wit, locs) = recolor(f, &lv, target, wit, locs, &phantom);
+    let (wit, locs) = recolor(f, &lv, &webs, target, wit, locs, &phantom);
     let spill = wit.frame_size;
     let (save_off, save_bytes) = plan_save_area(f, &lv, &plan.consts, &webs, &locs, spill);
     let stack_base = spill + save_bytes;
@@ -7257,7 +7705,6 @@ pub fn select_function(
     let web_loc = web_locations(&webs, &locs, f.val_types.len());
     let ri = reg_info(target);
     let nb = f.blocks.len() as u32;
-    let words = lv.words;
     let mut s = Sel {
         prog,
         f,
@@ -7275,12 +7722,7 @@ pub fn select_function(
         propagate: 0,
         sp_next: 0,
         save_off,
-        words,
-        det: BlockLive {
-            before: Vec::new(),
-            after: Vec::new(),
-            side: Vec::new(),
-        },
+        det: BlockLive::empty(),
         cur_b: 0,
         cur_k: 0,
         next_block: u32::MAX,
@@ -7362,7 +7804,7 @@ pub fn select_function(
             u32::MAX
         };
         emit(&mut s, MachOp::Label(b as u32));
-        s.det = block_live_detail(f, &lv.live_in, words, b);
+        s.det = block_live_detail(f, &lv, b);
         select_block(&mut s, b)?;
         if s.sp_next != sp_base[b + 1] {
             sp_ok = false;
@@ -7743,5 +8185,6 @@ pub fn select_and_validate(
 
 /// Bit test helper re-exported for tests of the validator.
 pub fn live_in_contains(lv: &Liveness, b: usize, v: ValId) -> bool {
-    bs_get(&lv.live_in, b * lv.words, v.0)
+    lv.contains(b, v)
 }
+

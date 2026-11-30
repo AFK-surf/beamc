@@ -23,7 +23,7 @@ use super::cfg::{self, DefSite};
 use super::facts::{self, Facts};
 use super::rewrite;
 use super::util::BitSet;
-use crate::ssa::{FloatOp, InlineBif, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, ValId, ValType};
+use crate::ssa::{CmpOp, FloatOp, InlineBif, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, ValId, ValType};
 use crate::witness::ValFact;
 use alloc::vec::Vec;
 
@@ -45,7 +45,116 @@ pub fn unbox(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let n = unbox_ints(p, fi, fx);
     let c = unbox_float_conv(p, fi, fx);
     let m = unbox_sqrt(p, fi, fx);
-    n + c + m + unbox_floats(p, fi, fx)
+    let q = unbox_float_cmp(p, fi, fx);
+    n + c + m + q + unbox_floats(p, fi, fx)
+}
+
+/// Is `v` certainly a float (CF, or a verified `ValFact::Float`)?
+fn certain_float(cf: &BitSet, fx: &Facts, fi: usize, v: ValId) -> bool {
+    cf.contains(v.0 as usize) || fx.val(fi, v) == ValFact::Float
+}
+
+/// `Cmp(Lt | Ge)` of two certain floats (one of them a `FloatBox` result, so there is boxing
+/// to save) becomes `FloatCmp` of their `FloatUnbox`es: `fold::peephole` cancels the unbox
+/// of the box and folds the unbox of a float literal, so e.g. `mandelbrot`'s
+/// `RR + II > 4.0` is a hardware `ucomisd` / `fcmp` instead of a heap-allocated box and a
+/// term comparison on every iteration. Floats are never NaN, so IEEE order = term order.
+pub fn unbox_float_cmp(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
+    let (kind, cf) = float_kinds(&p.functions[fi], &p.literals);
+    let nb = p.functions[fi].blocks.len();
+    let mut n: u32 = 0;
+    let mut b = 0;
+    while b < nb {
+        let mut found = false;
+        let mut k = 0;
+        while k < p.functions[fi].blocks[b].instrs.len() {
+            if float_cmp_operands(&p.functions[fi].blocks[b].instrs[k], &kind, &cf, fx, fi).is_some() {
+                found = true;
+            }
+            k += 1;
+        }
+        if found {
+            let old = core::mem::take(&mut p.functions[fi].blocks[b].instrs);
+            let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len() + 4);
+            let mut i = 0;
+            while i < old.len() {
+                match float_cmp_operands(&old[i], &kind, &cf, fx, fi) {
+                    Some((c, x, y, d)) => {
+                        let f = &mut p.functions[fi];
+                        let ux = rewrite::new_val(f, fx, fi, ValType::F64, ValFact::Float);
+                        let uy = rewrite::new_val(f, fx, fi, ValType::F64, ValFact::Float);
+                        out.push(SsaInstr::Prim {
+                            dsts: alloc::vec![ux],
+                            op: PrimOp::FloatUnbox,
+                            args: alloc::vec![x],
+                            fail: None,
+                        });
+                        out.push(SsaInstr::Prim {
+                            dsts: alloc::vec![uy],
+                            op: PrimOp::FloatUnbox,
+                            args: alloc::vec![y],
+                            fail: None,
+                        });
+                        out.push(SsaInstr::Prim {
+                            dsts: alloc::vec![d],
+                            op: PrimOp::FloatCmp(c),
+                            args: alloc::vec![ux, uy],
+                            fail: None,
+                        });
+                        n += 1;
+                    }
+                    None => out.push(old[i].clone()),
+                }
+                i += 1;
+            }
+            p.functions[fi].blocks[b].instrs = out;
+        }
+        b += 1;
+    }
+    n
+}
+
+fn is_box_kind(kind: &[FKind], v: ValId) -> bool {
+    let k = v.0 as usize;
+    if k < kind.len() {
+        match kind[k] {
+            FKind::Box(_) => true,
+            _ => false,
+        }
+    } else {
+        false
+    }
+}
+
+/// `(op, lhs, rhs, result)` of a rewritable float comparison.
+fn float_cmp_operands(
+    i: &SsaInstr,
+    kind: &[FKind],
+    cf: &BitSet,
+    fx: &Facts,
+    fi: usize,
+) -> Option<(CmpOp, ValId, ValId, ValId)> {
+    match i {
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::Cmp(c),
+            args,
+            fail: None,
+        } => {
+            if (*c == CmpOp::Lt || *c == CmpOp::Ge)
+                && dsts.len() == 1
+                && args.len() == 2
+                && certain_float(cf, fx, fi, args[0])
+                && certain_float(cf, fx, fi, args[1])
+                && (is_box_kind(kind, args[0]) || is_box_kind(kind, args[1]))
+            {
+                Some((*c, args[0], args[1], dsts[0]))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 /// `erlang:float/1` of a value with a verified fixnum or float fact cannot fail (`badarg` is

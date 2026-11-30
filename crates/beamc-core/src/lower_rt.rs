@@ -425,6 +425,8 @@ pub fn prim_is_call(op: &PrimOp) -> bool {
         // Hardware floating point / inline conversion and inline BIF fast paths
         // (`mach::sel_float_arith`, `sel_float_from_term`, `sel_bif`).
         PrimOp::FloatArith(_) | PrimOp::FloatFromTerm | PrimOp::Bif { .. } => false,
+        // Hardware compare of two unboxed floats (`mach::emit_compare`).
+        PrimOp::FloatCmp(_) => false,
         _ => true,
     }
 }
@@ -650,14 +652,6 @@ fn bs_or_into(dst: &mut [u64], dbase: usize, src: &[u64], sbase: usize, words: u
     }
 }
 
-fn bs_copy(dst: &mut [u64], dbase: usize, src: &[u64], sbase: usize, words: usize) {
-    let mut i = 0;
-    while i < words {
-        dst[dbase + i] = src[sbase + i];
-        i += 1;
-    }
-}
-
 fn zeros(n: usize) -> Vec<u64> {
     let mut v = Vec::new();
     v.resize(n, 0u64);
@@ -870,6 +864,16 @@ fn bs_mark_bad(cand: &[bool], parent: &mut [u32], bad: &mut [bool], vals: &[ValI
 
 /// Compute the inline match-context webs of `f`.
 pub fn bs_webs(f: &SsaFunction) -> BsWebs {
+    bs_webs_impl(f, None)
+}
+
+/// `bs_webs` reusing the function's already computed `compute_liveness(f)` (must be exactly
+/// that liveness; saves a whole-function fixpoint per caller).
+pub fn bs_webs_lv(f: &SsaFunction, lv: &Liveness) -> BsWebs {
+    bs_webs_impl(f, Some(lv))
+}
+
+fn bs_webs_impl(f: &SsaFunction, given: Option<&Liveness>) -> BsWebs {
     let nv = f.val_types.len();
     let nb = f.blocks.len();
     let consts = const_table(f);
@@ -1041,8 +1045,14 @@ pub fn bs_webs(f: &SsaFunction) -> BsWebs {
         b += 1;
     }
     // Single live context per web: nothing of the web is live across a creating start.
-    let lv = compute_liveness(f);
-    let words = lv.words;
+    let own;
+    let lv = match given {
+        Some(l) => l,
+        None => {
+            own = compute_liveness(f);
+            &own
+        }
+    };
     b = 0;
     while b < nb {
         let blk = &f.blocks[b];
@@ -1059,7 +1069,7 @@ pub fn bs_webs(f: &SsaFunction) -> BsWebs {
             k += 1;
         }
         if has_start {
-            let det = block_live_detail(f, &lv.live_in, words, b);
+            let det = block_live_detail(f, lv, b);
             k = 0;
             while k < blk.instrs.len() {
                 if let SsaInstr::Prim {
@@ -1071,22 +1081,14 @@ pub fn bs_webs(f: &SsaFunction) -> BsWebs {
                 {
                     if dsts.len() == 1 && cand[dsts[0].0 as usize] && !cand[args[0].0 as usize] {
                         let r = uf_find(&mut parent, dsts[0].0);
-                        let across = across_set(f, &det, words, b, k);
-                        let mut w = 0;
-                        while w < words {
-                            let mut bits = across[w];
-                            let mut bit = 0u32;
-                            while bits != 0 {
-                                if (bits & 1) == 1 {
-                                    let x = (w as u32) * 64 + bit;
-                                    if cand[x as usize] && uf_find(&mut parent, x) == r {
-                                        bad[r as usize] = true;
-                                    }
-                                }
-                                bits >>= 1;
-                                bit += 1;
+                        let across = across_set(f, &det, b, k);
+                        let mut a = 0;
+                        while a < across.len() {
+                            let x = across[a].0;
+                            if cand[x as usize] && uf_find(&mut parent, x) == r {
+                                bad[r as usize] = true;
                             }
-                            w += 1;
+                            a += 1;
                         }
                     }
                 }
@@ -1202,133 +1204,683 @@ pub fn bs_inline_class(webs: &BsWebs, i: &SsaInstr) -> Option<(PrimClass, u32)> 
 // ---------------------------------------------------------------------------------------------
 // Liveness.
 // ---------------------------------------------------------------------------------------------
+//
+// Sparse representation (Track 10A): every live set is a sorted, duplicate-free `ValId`
+// list, so liveness and its per-instruction detail cost O(blocks + instructions + live
+// volume) instead of O(blocks · values / 64) bitset words per block and per instruction
+// (quadratic on large `select_val` / binary-match functions and long EEx templates).
 
-/// Block-level live-in sets (block parameters excluded), `words` u64 per block.
+/// Block-level live-in sets (block parameters excluded) as sorted lists: the live-in values
+/// of block `b` are `vals[start[b] .. start[b + 1]]`, ascending.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Liveness {
-    pub words: usize,
-    pub live_in: Vec<u64>,
+    pub start: Vec<u32>,
+    pub vals: Vec<ValId>,
 }
 
-/// Per-instruction liveness of one block.
-/// For instruction `k`:
-/// - `before[k]`: live immediately before `k` (`before[n]` = live before the terminator),
-/// - `after[k]`: live on the fall-through path immediately after `k`,
-/// - `side[k]`: live-in of `k`'s side-exit target (empty when none).
-///
-/// Values that must survive `k` itself are `(after[k] \ defs(k)) ∪ side[k]`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlockLive {
-    pub before: Vec<u64>,
-    pub after: Vec<u64>,
-    pub side: Vec<u64>,
+impl Liveness {
+    /// Live-in values of block `b` (ascending).
+    pub fn live_in(&self, b: usize) -> &[ValId] {
+        &self.vals[self.start[b] as usize..self.start[b + 1] as usize]
+    }
+
+    /// Is `v` live into block `b`?
+    pub fn contains(&self, b: usize, v: ValId) -> bool {
+        sorted_contains(self.live_in(b), v)
+    }
 }
 
-pub fn block_live_detail(f: &SsaFunction, live_in: &[u64], words: usize, b: usize) -> BlockLive {
-    let blk = &f.blocks[b];
-    let n = blk.instrs.len();
-    let mut before = zeros((n + 1) * words);
-    let mut after = zeros(n * words);
-    let mut side = zeros(n * words);
-    let mut cur = zeros(words);
-    let mut succs = Vec::new();
-    term_succs(&blk.term, &mut succs);
-    let mut s = 0;
-    while s < succs.len() {
-        bs_or_into(&mut cur, 0, live_in, (succs[s].0 as usize) * words, words);
-        s += 1;
-    }
-    let mut tu = Vec::new();
-    term_uses(&blk.term, &mut tu);
-    let mut u = 0;
-    while u < tu.len() {
-        bs_set(&mut cur, 0, tu[u].0);
-        u += 1;
-    }
-    bs_copy(&mut before, n * words, &cur, 0, words);
-    let mut k = n;
-    while k > 0 {
-        k -= 1;
-        let ins = &blk.instrs[k];
-        bs_copy(&mut after, k * words, &cur, 0, words);
-        let mut defs = Vec::new();
-        instr_defs(ins, &mut defs);
-        let mut d = 0;
-        while d < defs.len() {
-            bs_clear(&mut cur, 0, defs[d].0);
-            d += 1;
+/// Binary search in a sorted list.
+pub fn sorted_contains(s: &[ValId], v: ValId) -> bool {
+    let mut lo = 0usize;
+    let mut hi = s.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if s[mid].0 < v.0 {
+            lo = mid + 1;
+        } else {
+            hi = mid;
         }
-        if let Some(t) = instr_side_exit(ins) {
-            bs_copy(&mut side, k * words, live_in, (t.0 as usize) * words, words);
-            bs_or_into(&mut cur, 0, live_in, (t.0 as usize) * words, words);
-        }
-        let mut uses = Vec::new();
-        instr_uses(ins, &mut uses);
-        let mut j = 0;
-        while j < uses.len() {
-            bs_set(&mut cur, 0, uses[j].0);
+    }
+    lo < s.len() && s[lo].0 == v.0
+}
+
+/// Sorted union (duplicates removed) of two sorted, duplicate-free lists.
+pub fn union_sorted(a: &[ValId], b: &[ValId]) -> Vec<ValId> {
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    let mut i = 0;
+    let mut j = 0;
+    while i < a.len() || j < b.len() {
+        if j >= b.len() || (i < a.len() && a[i].0 < b[j].0) {
+            out.push(a[i]);
+            i += 1;
+        } else if i >= a.len() || b[j].0 < a[i].0 {
+            out.push(b[j]);
+            j += 1;
+        } else {
+            out.push(a[i]);
+            i += 1;
             j += 1;
         }
-        bs_copy(&mut before, k * words, &cur, 0, words);
-    }
-    BlockLive {
-        before,
-        after,
-        side,
-    }
-}
-
-fn block_live_in(f: &SsaFunction, live_in: &[u64], words: usize, b: usize) -> Vec<u64> {
-    let det = block_live_detail(f, live_in, words, b);
-    let mut out = zeros(words);
-    bs_copy(&mut out, 0, &det.before, 0, words);
-    let params = &f.blocks[b].params;
-    let mut p = 0;
-    while p < params.len() {
-        bs_clear(&mut out, 0, params[p].0);
-        p += 1;
     }
     out
 }
 
-/// Iterative backward dataflow to a fixpoint.
-pub fn compute_liveness(f: &SsaFunction) -> Liveness {
+/// `a \ b` of two sorted, duplicate-free lists.
+pub fn minus_sorted(a: &[ValId], b: &[ValId]) -> Vec<ValId> {
+    let mut out = Vec::with_capacity(a.len());
+    let mut i = 0;
+    let mut j = 0;
+    while i < a.len() {
+        if j >= b.len() || a[i].0 < b[j].0 {
+            out.push(a[i]);
+            i += 1;
+        } else if b[j].0 < a[i].0 {
+            j += 1;
+        } else {
+            i += 1;
+            j += 1;
+        }
+    }
+    out
+}
+
+/// Sort `vs` ascending and drop duplicates (bottom-up merge sort; operand lists are short,
+/// but a huge `MakeTuple` / `Prim` must not go quadratic).
+pub fn sort_dedup_vals(vs: &[ValId]) -> Vec<ValId> {
+    let n = vs.len();
+    let mut cur: Vec<ValId> = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        cur.push(vs[i]);
+        i += 1;
+    }
+    let mut width = 1usize;
+    while width < n {
+        let mut next: Vec<ValId> = Vec::with_capacity(n);
+        let mut lo = 0usize;
+        while lo < n {
+            let mid = if lo + width < n { lo + width } else { n };
+            let hi = if lo + 2 * width < n { lo + 2 * width } else { n };
+            let mut a = lo;
+            let mut b = mid;
+            while a < mid || b < hi {
+                if b >= hi || (a < mid && cur[a].0 <= cur[b].0) {
+                    next.push(cur[a]);
+                    a += 1;
+                } else {
+                    next.push(cur[b]);
+                    b += 1;
+                }
+            }
+            lo = hi;
+        }
+        cur = next;
+        width *= 2;
+    }
+    let mut out: Vec<ValId> = Vec::with_capacity(n);
+    i = 0;
+    while i < n {
+        if i == 0 || cur[i].0 != cur[i - 1].0 {
+            out.push(cur[i]);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Per-instruction liveness of one block (sorted lists).
+/// For instruction `k` of an `n`-instruction block:
+/// - `before(k)`: live immediately before `k` (`before(n)` = live before the terminator),
+/// - `after(k)`: live on the fall-through path immediately after `k`,
+/// - `side(k)`: live-in of `k`'s side-exit target (empty when none).
+///
+/// Values that must survive `k` itself are `(after(k) \ defs(k)) ∪ side(k)` (`across_set`).
+/// Lists are stored in generation (backward) order: list `i` of `before` is point `n - i`,
+/// list `i` of `after` / `side` is instruction `n - 1 - i`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockLive {
+    pub n: usize,
+    pub before_at: Vec<u32>,
+    pub before_vals: Vec<ValId>,
+    pub after_at: Vec<u32>,
+    pub after_vals: Vec<ValId>,
+    pub side_at: Vec<u32>,
+    pub side_vals: Vec<ValId>,
+}
+
+impl BlockLive {
+    pub fn empty() -> BlockLive {
+        BlockLive {
+            n: 0,
+            before_at: Vec::new(),
+            before_vals: Vec::new(),
+            after_at: Vec::new(),
+            after_vals: Vec::new(),
+            side_at: Vec::new(),
+            side_vals: Vec::new(),
+        }
+    }
+
+    pub fn before(&self, k: usize) -> &[ValId] {
+        let i = self.n - k;
+        &self.before_vals[self.before_at[i] as usize..self.before_at[i + 1] as usize]
+    }
+
+    pub fn after(&self, k: usize) -> &[ValId] {
+        let i = self.n - 1 - k;
+        &self.after_vals[self.after_at[i] as usize..self.after_at[i + 1] as usize]
+    }
+
+    pub fn side(&self, k: usize) -> &[ValId] {
+        let i = self.n - 1 - k;
+        &self.side_vals[self.side_at[i] as usize..self.side_at[i + 1] as usize]
+    }
+}
+
+fn push_list(at: &mut Vec<u32>, vals: &mut Vec<ValId>, l: &[ValId]) {
+    let mut i = 0;
+    while i < l.len() {
+        vals.push(l[i]);
+        i += 1;
+    }
+    at.push(vals.len() as u32);
+}
+
+pub fn block_live_detail(f: &SsaFunction, lv: &Liveness, b: usize) -> BlockLive {
+    let blk = &f.blocks[b];
+    let n = blk.instrs.len();
+    let mut det = BlockLive::empty();
+    det.n = n;
+    det.before_at.push(0);
+    det.after_at.push(0);
+    det.side_at.push(0);
+    let mut cur: Vec<ValId> = Vec::new();
+    let mut succs = Vec::new();
+    term_succs(&blk.term, &mut succs);
+    let mut s = 0;
+    while s < succs.len() {
+        let li = lv.live_in(succs[s].0 as usize);
+        if !li.is_empty() {
+            cur = union_sorted(&cur, li);
+        }
+        s += 1;
+    }
+    let mut tu = Vec::new();
+    term_uses(&blk.term, &mut tu);
+    if !tu.is_empty() {
+        cur = union_sorted(&cur, &sort_dedup_vals(&tu));
+    }
+    push_list(&mut det.before_at, &mut det.before_vals, &cur);
+    let mut k = n;
+    while k > 0 {
+        k -= 1;
+        let ins = &blk.instrs[k];
+        push_list(&mut det.after_at, &mut det.after_vals, &cur);
+        let mut defs = Vec::new();
+        instr_defs(ins, &mut defs);
+        if !defs.is_empty() {
+            cur = minus_sorted(&cur, &sort_dedup_vals(&defs));
+        }
+        if let Some(t) = instr_side_exit(ins) {
+            let li = lv.live_in(t.0 as usize);
+            push_list(&mut det.side_at, &mut det.side_vals, li);
+            if !li.is_empty() {
+                cur = union_sorted(&cur, li);
+            }
+        } else {
+            push_list(&mut det.side_at, &mut det.side_vals, &[]);
+        }
+        let mut uses = Vec::new();
+        instr_uses(ins, &mut uses);
+        if !uses.is_empty() {
+            cur = union_sorted(&cur, &sort_dedup_vals(&uses));
+        }
+        push_list(&mut det.before_at, &mut det.before_vals, &cur);
+    }
+    det
+}
+
+/// Scratch buffers of `block_live_in_into` (reused across blocks and fixpoint rounds).
+struct LiveScratch {
+    cur: Vec<u64>,
+    succs: Vec<BlockId>,
+    vals: Vec<ValId>,
+}
+
+/// One block's live-in bitset (dense reference transfer): successor live-ins and terminator
+/// uses, then per instruction (backwards): kill defs, add the side-exit target's live-in, add
+/// uses; finally drop the block parameters.
+fn block_live_in_into(f: &SsaFunction, live_in: &[u64], words: usize, b: usize, sc: &mut LiveScratch) {
+    let blk = &f.blocks[b];
+    let mut w = 0;
+    while w < words {
+        sc.cur[w] = 0;
+        w += 1;
+    }
+    sc.succs.clear();
+    term_succs(&blk.term, &mut sc.succs);
+    let mut s = 0;
+    while s < sc.succs.len() {
+        bs_or_into(&mut sc.cur, 0, live_in, (sc.succs[s].0 as usize) * words, words);
+        s += 1;
+    }
+    sc.vals.clear();
+    term_uses(&blk.term, &mut sc.vals);
+    let mut u = 0;
+    while u < sc.vals.len() {
+        bs_set(&mut sc.cur, 0, sc.vals[u].0);
+        u += 1;
+    }
+    let mut k = blk.instrs.len();
+    while k > 0 {
+        k -= 1;
+        let ins = &blk.instrs[k];
+        sc.vals.clear();
+        instr_defs(ins, &mut sc.vals);
+        let mut d = 0;
+        while d < sc.vals.len() {
+            bs_clear(&mut sc.cur, 0, sc.vals[d].0);
+            d += 1;
+        }
+        if let Some(t) = instr_side_exit(ins) {
+            bs_or_into(&mut sc.cur, 0, live_in, (t.0 as usize) * words, words);
+        }
+        sc.vals.clear();
+        instr_uses(ins, &mut sc.vals);
+        let mut j = 0;
+        while j < sc.vals.len() {
+            bs_set(&mut sc.cur, 0, sc.vals[j].0);
+            j += 1;
+        }
+    }
+    let params = &blk.params;
+    let mut p = 0;
+    while p < params.len() {
+        bs_clear(&mut sc.cur, 0, params[p].0);
+        p += 1;
+    }
+}
+
+/// Reference liveness: iterative backward dataflow over dense bitsets to the least fixpoint
+/// (O(rounds · blocks · values / 64)). `compute_liveness` returns exactly this solution; it
+/// is used directly for functions outside the sparse solver's preconditions (a value defined
+/// more than once, or an out-of-range value / block id) and by the equivalence tests.
+pub fn compute_liveness_reference(f: &SsaFunction) -> Liveness {
     let words = (f.val_types.len() + 63) / 64;
     let nb = f.blocks.len();
     let mut live_in = zeros(nb * words);
+    let mut sc = LiveScratch {
+        cur: zeros(words),
+        succs: Vec::new(),
+        vals: Vec::new(),
+    };
     let mut changed = true;
     while changed {
         changed = false;
         let mut b = nb;
         while b > 0 {
             b -= 1;
-            let set = block_live_in(f, &live_in, words, b);
+            block_live_in_into(f, &live_in, words, b, &mut sc);
             let mut w = 0;
             while w < words {
-                if live_in[b * words + w] != set[w] {
-                    live_in[b * words + w] = set[w];
+                if live_in[b * words + w] != sc.cur[w] {
+                    live_in[b * words + w] = sc.cur[w];
                     changed = true;
                 }
                 w += 1;
             }
         }
     }
-    Liveness { words, live_in }
+    let mut out = Liveness {
+        start: Vec::with_capacity(nb + 1),
+        vals: Vec::new(),
+    };
+    out.start.push(0);
+    let mut b = 0;
+    while b < nb {
+        let mut w = 0;
+        while w < words {
+            let mut bits = live_in[b * words + w];
+            let mut bit = 0u32;
+            while bits != 0 {
+                if (bits & 1) == 1 {
+                    out.vals.push(ValId((w as u32) * 64 + bit));
+                }
+                bits >>= 1;
+                bit += 1;
+            }
+            w += 1;
+        }
+        out.start.push(out.vals.len() as u32);
+        b += 1;
+    }
+    out
 }
 
-/// `(after[k] \ defs(k)) ∪ side[k]` — the values that must survive instruction `k`.
-pub fn across_set(f: &SsaFunction, det: &BlockLive, words: usize, b: usize, k: usize) -> Vec<u64> {
-    let mut out = zeros(words);
-    bs_copy(&mut out, 0, &det.after, k * words, words);
+const NO_DEF: u32 = u32::MAX;
+
+/// Are all value / block ids of `f` in range and every value defined at most once?
+/// Records each value's defining block and position (`0` = block parameter, `k + 1` =
+/// instruction `k`).
+fn sparse_live_ok(f: &SsaFunction, def_block: &mut [u32], def_pos: &mut [u32]) -> bool {
+    let nv = f.val_types.len();
+    let nb = f.blocks.len();
+    let mut ok = true;
+    let mut b = 0;
+    while b < nb {
+        let blk = &f.blocks[b];
+        let mut p = 0;
+        while p < blk.params.len() {
+            let v = blk.params[p].0 as usize;
+            if v >= nv || def_block[v] != NO_DEF {
+                ok = false;
+            } else {
+                def_block[v] = b as u32;
+                def_pos[v] = 0;
+            }
+            p += 1;
+        }
+        let mut vals = Vec::new();
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            vals.clear();
+            instr_defs(&blk.instrs[k], &mut vals);
+            let mut d = 0;
+            while d < vals.len() {
+                let v = vals[d].0 as usize;
+                if v >= nv || def_block[v] != NO_DEF {
+                    ok = false;
+                } else {
+                    def_block[v] = b as u32;
+                    def_pos[v] = (k as u32) + 1;
+                }
+                d += 1;
+            }
+            vals.clear();
+            instr_uses(&blk.instrs[k], &mut vals);
+            d = 0;
+            while d < vals.len() {
+                if vals[d].0 as usize >= nv {
+                    ok = false;
+                }
+                d += 1;
+            }
+            if let Some(t) = instr_side_exit(&blk.instrs[k]) {
+                if t.0 as usize >= nb {
+                    ok = false;
+                }
+            }
+            k += 1;
+        }
+        vals.clear();
+        term_uses(&blk.term, &mut vals);
+        let mut u = 0;
+        while u < vals.len() {
+            if vals[u].0 as usize >= nv {
+                ok = false;
+            }
+            u += 1;
+        }
+        let mut succs = Vec::new();
+        term_succs(&blk.term, &mut succs);
+        let mut s = 0;
+        while s < succs.len() {
+            if succs[s].0 as usize >= nb {
+                ok = false;
+            }
+            s += 1;
+        }
+        b += 1;
+    }
+    ok
+}
+
+/// Is a requirement "`v` live at position `pos` of block `q`" killed by `v`'s definition
+/// before that position (a parameter of `q`, or an instruction of `q` before `pos`)?
+fn killed_at(def_block: &[u32], def_pos: &[u32], v: usize, q: u32, pos: u32) -> bool {
+    def_block[v] == q && def_pos[v] <= pos
+}
+
+/// Block-level liveness (the least fixpoint of the backward dataflow of
+/// `compute_liveness_reference`), computed sparsely by path exploration: from every
+/// upward-exposed use, walk predecessor edges (normal edges at the predecessor's terminator,
+/// side exits at their instruction) until the value's definition kills it. Each `(value,
+/// block)` live-in pair is visited once: O(blocks + edges + instructions + live volume).
+pub fn compute_liveness(f: &SsaFunction) -> Liveness {
+    let nv = f.val_types.len();
+    let nb = f.blocks.len();
+    let mut def_block: Vec<u32> = Vec::new();
+    def_block.resize(nv, NO_DEF);
+    let mut def_pos: Vec<u32> = Vec::new();
+    def_pos.resize(nv, 0);
+    if !sparse_live_ok(f, &mut def_block, &mut def_pos) {
+        return compute_liveness_reference(f);
+    }
+    // Predecessor edges (CSR by target): `(pred, position in pred)`.
+    let mut pcount: Vec<u32> = Vec::new();
+    pcount.resize(nb + 1, 0);
+    let mut succs = Vec::new();
+    let mut b = 0;
+    while b < nb {
+        let blk = &f.blocks[b];
+        succs.clear();
+        term_succs(&blk.term, &mut succs);
+        let mut s = 0;
+        while s < succs.len() {
+            pcount[succs[s].0 as usize + 1] += 1;
+            s += 1;
+        }
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            if let Some(t) = instr_side_exit(&blk.instrs[k]) {
+                pcount[t.0 as usize + 1] += 1;
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    let mut c = 0;
+    while c < nb {
+        pcount[c + 1] += pcount[c];
+        c += 1;
+    }
+    let mut pfill: Vec<u32> = Vec::new();
+    pfill.resize(nb, 0);
+    c = 0;
+    while c < nb {
+        pfill[c] = pcount[c];
+        c += 1;
+    }
+    let ne = pcount[nb] as usize;
+    let mut pred: Vec<u32> = Vec::new();
+    pred.resize(ne, 0);
+    let mut ppos: Vec<u32> = Vec::new();
+    ppos.resize(ne, 0);
+    b = 0;
+    while b < nb {
+        let blk = &f.blocks[b];
+        let n = blk.instrs.len() as u32;
+        succs.clear();
+        term_succs(&blk.term, &mut succs);
+        let mut s = 0;
+        while s < succs.len() {
+            let t = succs[s].0 as usize;
+            let at = pfill[t] as usize;
+            pred[at] = b as u32;
+            ppos[at] = n;
+            pfill[t] += 1;
+            s += 1;
+        }
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            if let Some(t) = instr_side_exit(&blk.instrs[k]) {
+                let at = pfill[t.0 as usize] as usize;
+                pred[at] = b as u32;
+                ppos[at] = k as u32;
+                pfill[t.0 as usize] += 1;
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    // Upward-exposed uses (CSR by value): blocks where the value is live on entry.
+    let mut seed_v: Vec<u32> = Vec::new();
+    let mut seed_b: Vec<u32> = Vec::new();
+    let mut vals = Vec::new();
+    b = 0;
+    while b < nb {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k <= blk.instrs.len() {
+            vals.clear();
+            if k < blk.instrs.len() {
+                instr_uses(&blk.instrs[k], &mut vals);
+            } else {
+                term_uses(&blk.term, &mut vals);
+            }
+            let mut u = 0;
+            while u < vals.len() {
+                let v = vals[u].0 as usize;
+                if !killed_at(&def_block, &def_pos, v, b as u32, k as u32) {
+                    seed_v.push(v as u32);
+                    seed_b.push(b as u32);
+                }
+                u += 1;
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    let mut scount: Vec<u32> = Vec::new();
+    scount.resize(nv + 1, 0);
+    let mut i = 0;
+    while i < seed_v.len() {
+        scount[seed_v[i] as usize + 1] += 1;
+        i += 1;
+    }
+    c = 0;
+    while c < nv {
+        scount[c + 1] += scount[c];
+        c += 1;
+    }
+    let mut sfill: Vec<u32> = Vec::new();
+    sfill.resize(nv, 0);
+    c = 0;
+    while c < nv {
+        sfill[c] = scount[c];
+        c += 1;
+    }
+    let mut seeds: Vec<u32> = Vec::new();
+    seeds.resize(seed_v.len(), 0);
+    i = 0;
+    while i < seed_v.len() {
+        let v = seed_v[i] as usize;
+        seeds[sfill[v] as usize] = seed_b[i];
+        sfill[v] += 1;
+        i += 1;
+    }
+    // Path exploration, value by value (so each block's list comes out ascending).
+    let mut mark: Vec<u32> = Vec::new();
+    mark.resize(nb, 0);
+    let mut stack: Vec<u32> = Vec::new();
+    let mut pair_b: Vec<u32> = Vec::new();
+    let mut pair_v: Vec<u32> = Vec::new();
+    let mut v = 0;
+    while v < nv {
+        let tag = (v as u32) + 1;
+        let mut sp = 0usize;
+        let mut q = scount[v] as usize;
+        while q < scount[v + 1] as usize {
+            let sb = seeds[q] as usize;
+            if mark[sb] != tag {
+                mark[sb] = tag;
+                pair_b.push(sb as u32);
+                pair_v.push(v as u32);
+                if sp < stack.len() {
+                    stack[sp] = sb as u32;
+                } else {
+                    stack.push(sb as u32);
+                }
+                sp += 1;
+            }
+            q += 1;
+        }
+        while sp > 0 {
+            sp -= 1;
+            let p = stack[sp] as usize;
+            let mut e = pcount[p] as usize;
+            while e < pcount[p + 1] as usize {
+                let qb = pred[e];
+                if !killed_at(&def_block, &def_pos, v, qb, ppos[e]) && mark[qb as usize] != tag {
+                    mark[qb as usize] = tag;
+                    pair_b.push(qb);
+                    pair_v.push(v as u32);
+                    if sp < stack.len() {
+                        stack[sp] = qb;
+                    } else {
+                        stack.push(qb);
+                    }
+                    sp += 1;
+                }
+                e += 1;
+            }
+        }
+        v += 1;
+    }
+    // CSR by block (stable counting sort keeps values ascending per block).
+    let mut start: Vec<u32> = Vec::new();
+    start.resize(nb + 1, 0);
+    i = 0;
+    while i < pair_b.len() {
+        start[pair_b[i] as usize + 1] += 1;
+        i += 1;
+    }
+    c = 0;
+    while c < nb {
+        start[c + 1] += start[c];
+        c += 1;
+    }
+    let mut fill: Vec<u32> = Vec::new();
+    fill.resize(nb, 0);
+    c = 0;
+    while c < nb {
+        fill[c] = start[c];
+        c += 1;
+    }
+    let mut out: Vec<ValId> = Vec::new();
+    out.resize(pair_b.len(), ValId(0));
+    i = 0;
+    while i < pair_b.len() {
+        let pb = pair_b[i] as usize;
+        out[fill[pb] as usize] = ValId(pair_v[i]);
+        fill[pb] += 1;
+        i += 1;
+    }
+    Liveness { start, vals: out }
+}
+
+/// `(after(k) \ defs(k)) ∪ side(k)` — the values that must survive instruction `k` (sorted).
+pub fn across_set(f: &SsaFunction, det: &BlockLive, b: usize, k: usize) -> Vec<ValId> {
     let mut defs = Vec::new();
     instr_defs(&f.blocks[b].instrs[k], &mut defs);
-    let mut d = 0;
-    while d < defs.len() {
-        bs_clear(&mut out, 0, defs[d].0);
-        d += 1;
+    let after = det.after(k);
+    let side = det.side(k);
+    if defs.is_empty() {
+        if side.is_empty() {
+            let mut out = Vec::with_capacity(after.len());
+            let mut i = 0;
+            while i < after.len() {
+                out.push(after[i]);
+                i += 1;
+            }
+            out
+        } else {
+            union_sorted(after, side)
+        }
+    } else {
+        union_sorted(&minus_sorted(after, &sort_dedup_vals(&defs)), side)
     }
-    bs_or_into(&mut out, 0, &det.side, k * words, words);
-    out
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1830,8 +2382,13 @@ pub fn rebuild_heap_checks(f: &SsaFunction) -> Result<SsaFunction, CompileError>
 /// Every allocation must be covered by the reservation of a preceding `HeapCheck` in the same
 /// block with no intervening safepoint.
 pub fn verify_heap_checks(f: &SsaFunction) -> Result<(), CompileError> {
-    let consts = const_table(f);
     let webs = bs_webs(f);
+    verify_heap_checks_w(f, &webs)
+}
+
+/// `verify_heap_checks` with the function's match-context webs precomputed.
+pub fn verify_heap_checks_w(f: &SsaFunction, webs: &BsWebs) -> Result<(), CompileError> {
+    let consts = const_table(f);
     let mut b = 0;
     let mut ok = true;
     while b < f.blocks.len() {
@@ -1843,7 +2400,7 @@ pub fn verify_heap_checks(f: &SsaFunction) -> Result<(), CompileError> {
             match ins {
                 SsaInstr::HeapCheck { words } => budget = *words as u64,
                 _ => {
-                    if instr_is_safepoint_w(f, &consts, &webs, ins) {
+                    if instr_is_safepoint_w(f, &consts, webs, ins) {
                         budget = 0;
                     }
                     let w = alloc_words(f, ins) as u64;
@@ -1871,36 +2428,31 @@ pub fn verify_heap_checks(f: &SsaFunction) -> Result<(), CompileError> {
 // Safepoints / StackMap roots.
 // ---------------------------------------------------------------------------------------------
 
-fn roots_of(f: &SsaFunction, set: &[u64], words: usize) -> Vec<(ValId, GcRootKind)> {
+fn roots_of(f: &SsaFunction, set: &[ValId]) -> Vec<(ValId, GcRootKind)> {
     let mut roots = Vec::new();
-    let mut w = 0;
-    while w < words {
-        let mut bits = set[w];
-        let mut bit = 0u32;
-        while bits != 0 {
-            if (bits & 1) == 1 {
-                let v = ValId((w as u32) * 64 + bit);
-                if let Some(kind) = gc_root_kind(val_type(f, v)) {
-                    roots.push((v, kind));
-                }
-            }
-            bits >>= 1;
-            bit += 1;
+    let mut i = 0;
+    while i < set.len() {
+        if let Some(kind) = gc_root_kind(val_type(f, set[i])) {
+            roots.push((set[i], kind));
         }
-        w += 1;
+        i += 1;
     }
     roots
 }
 
 pub fn compute_safepoints(f: &SsaFunction, lv: &Liveness) -> Vec<Safepoint> {
+    let webs = bs_webs_lv(f, lv);
+    compute_safepoints_w(f, lv, &webs)
+}
+
+/// `compute_safepoints` with the function's match-context webs precomputed.
+pub fn compute_safepoints_w(f: &SsaFunction, lv: &Liveness, webs: &BsWebs) -> Vec<Safepoint> {
     let consts = const_table(f);
-    let webs = bs_webs(f);
-    let words = lv.words;
     let mut sps = Vec::new();
     let mut b = 0;
     while b < f.blocks.len() {
         let blk = &f.blocks[b];
-        let det = block_live_detail(f, &lv.live_in, words, b);
+        let det = block_live_detail(f, lv, b);
         let mut line = 0u32;
         let mut k = 0;
         while k < blk.instrs.len() {
@@ -1908,10 +2460,10 @@ pub fn compute_safepoints(f: &SsaFunction, lv: &Liveness) -> Vec<Safepoint> {
             if let SsaInstr::Line { line: l } = ins {
                 line = *l;
             }
-            let n = instr_safepoint_count_w(f, &consts, &webs, ins);
+            let n = instr_safepoint_count_w(f, &consts, webs, ins);
             if n > 0 {
-                let across = across_set(f, &det, words, b, k);
-                let roots = roots_of(f, &across, words);
+                let across = across_set(f, &det, b, k);
+                let roots = roots_of(f, &across);
                 let mut c = 0;
                 while c < n {
                     sps.push(Safepoint {
@@ -2440,21 +2992,14 @@ fn lower_split_function(split: &SsaFunction) -> Result<LowFunction, CompileError
     let with_reds = insert_cycle_reductions(split);
     verify_cycle_reductions(&with_reds)?;
     let with_heap = rebuild_heap_checks(&with_reds)?;
-    verify_heap_checks(&with_heap)?;
     verify_cycle_reductions(&with_heap)?;
     let lv = compute_liveness(&with_heap);
-    let mut w = 0;
-    let mut defined = true;
-    while w < lv.words {
-        if lv.live_in[w] != 0 {
-            defined = false;
-        }
-        w += 1;
-    }
-    if !defined {
+    let webs = bs_webs_lv(&with_heap, &lv);
+    verify_heap_checks_w(&with_heap, &webs)?;
+    if !with_heap.blocks.is_empty() && !lv.live_in(0).is_empty() {
         return Err(err("value used before definition on some path"));
     }
-    let safepoints = compute_safepoints(&with_heap, &lv);
+    let safepoints = compute_safepoints_w(&with_heap, &lv, &webs);
     Ok(LowFunction {
         ssa: with_heap,
         safepoints,

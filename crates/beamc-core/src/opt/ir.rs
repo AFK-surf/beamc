@@ -503,6 +503,7 @@ pub fn is_pure_prim(op: &PrimOp) -> bool {
             | PrimOp::IsTaggedTuple { .. }
             | PrimOp::IsNativeRecord(_)
             | PrimOp::Cmp(_)
+            | PrimOp::FloatCmp(_)
             | PrimOp::FloatBox
             | PrimOp::FloatUnbox
     )
@@ -539,6 +540,13 @@ pub fn is_pure(i: &SsaInstr) -> bool {
 /// binary type tests and generic `Term` division are runtime calls there.
 pub fn is_call_like(f: &SsaFunction, i: &SsaInstr) -> bool {
     crate::lower_rt::instr_forces_spill(f, i)
+}
+
+/// `is_call_like` with the function's match-context webs (`lower_rt::bs_webs`) computed once
+/// by the caller: `is_call_like` recomputes them (a whole-function liveness) for every binary
+/// match primitive, which made per-instruction scans cubic on large `select_val` functions.
+pub fn is_call_like_w(f: &SsaFunction, webs: &crate::lower_rt::BsWebs, i: &SsaInstr) -> bool {
+    crate::lower_rt::instr_forces_spill_w(f, webs, i)
 }
 
 /// Tail-call terminators whose result is produced by code core cannot see.

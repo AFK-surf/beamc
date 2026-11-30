@@ -155,6 +155,10 @@ pub fn inline_bif_of(atoms: &[String], mod_atom: u32, fun_atom: u32, arity: usiz
     if atom_is(atoms, mod_atom, "erlang") {
         if arity == 2 && atom_is(atoms, fun_atom, "element") {
             Some(InlineBif::Element)
+        } else if arity == 2 && atom_is(atoms, fun_atom, "rem") {
+            Some(InlineBif::Rem)
+        } else if arity == 2 && atom_is(atoms, fun_atom, "div") {
+            Some(InlineBif::Div)
         } else if arity != 1 {
             None
         } else if atom_is(atoms, fun_atom, "tuple_size") {
@@ -167,6 +171,8 @@ pub fn inline_bif_of(atoms: &[String], mod_atom: u32, fun_atom: u32, arity: usiz
             Some(InlineBif::ByteSize)
         } else if atom_is(atoms, fun_atom, "bit_size") {
             Some(InlineBif::BitSize)
+        } else if atom_is(atoms, fun_atom, "trunc") {
+            Some(InlineBif::Trunc)
         } else {
             None
         }
