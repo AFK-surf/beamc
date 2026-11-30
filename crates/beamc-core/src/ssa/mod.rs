@@ -654,7 +654,10 @@ pub enum PrimOp {
     /// (`size` is a small, or the atom `all`/`undefined`). → `[bitstring]`; may fail.
     BsCreateBin { unit: u32, segments: Vec<BsSegment> },
     // ---- Misc ----
-    /// Marks a NIF stub function (`-nifs`): the runtime dispatches to a loaded NIF if any.
+    /// Marks a NIF stub function (`-nifs`). `[mod, fun, arity]` → bool: a NIF is loaded for
+    /// `mod:fun/arity` (the lifter then tail-calls `mod:fun(Args)` through the dynamic
+    /// resolver, else falls through into the Erlang body). `[]` → no result (legacy marker,
+    /// stubs whose arity exceeds the x register file).
     NifStart,
 }
 

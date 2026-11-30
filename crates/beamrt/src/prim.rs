@@ -916,8 +916,20 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
             Ok(t) => ok1(p, t),
             Err(e) => err(p, e),
         },
+        // `[M, F, Arity]` → loaded?; `[]` (legacy marker) → continue.
+        OP_NIF_START if nargs == 3 => b(nif_loaded(a(0), a(1), a(2))),
         OP_NIF_START => 1,
         _ => err(p, Exc::badarg()),
+    }
+}
+
+/// Is a NIF loaded for `M:F/Arity` (the `nif_start` check of a `-nifs` stub)?
+fn nif_loaded(m: Eterm, f: Eterm, arity: Eterm) -> bool {
+    match arity.as_small() {
+        Some(n) if m.is_atom() && f.is_atom() && (0..=255).contains(&n) => {
+            crate::nif::lookup(m.atom_id(), f.atom_id(), n as u32).is_some()
+        }
+        _ => false,
     }
 }
 
