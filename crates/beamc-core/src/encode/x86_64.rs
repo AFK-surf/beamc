@@ -26,8 +26,8 @@ use crate::abi::{
     CTX_OFF_X_EXTRA, CTX_OFF_X_REGS, CTX_X_MAX_ARGS, CTX_X_REG_COUNT,
 };
 use crate::encode::{
-    enc_err, finish_program, patch_u32, prim_bases, put_u32, put_u64, sym_ref_name,
-    CompiledProgram, FuncFixup, FuncLayout, RelocKind, Relocation,
+    assemble_functions, enc_err, finish_program, patch_u32, put_u32, put_u64, sym_ref_name,
+    CompiledProgram, FuncCode, FuncFixup, FuncLayout, RelocKind, Relocation,
 };
 use crate::mach::{
     rt_sym_name, AluOp, Cond, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp, SymRef, X86_ARGS,
@@ -631,26 +631,65 @@ fn encode_xret(p: &mut Prog) -> (u32, u32) {
 }
 
 pub fn encode(prog: &PhysMachProgram) -> Result<CompiledProgram, CompileError> {
+    let ctx = crate::encode::encode_context(prog);
+    let target = Target::LinuxX86_64;
+    let mut codes = Vec::with_capacity(prog.functions.len());
+    let mut i = 0;
+    while i < prog.functions.len() {
+        codes.push(crate::encode::encode_function_code(prog, &ctx, i, target)?);
+        i += 1;
+    }
+    assemble_code(prog, codes)
+}
+
+/// One function on its own (see `crate::encode::FuncCode`).
+pub fn encode_function_code(
+    prog: &PhysMachProgram,
+    fi: usize,
+    prim_base: u32,
+) -> Result<FuncCode, CompileError> {
     let mut p = Prog {
         e: X86Emitter::new(),
         relocs: Vec::new(),
         func_fixups: Vec::new(),
         sym_fixups: Vec::new(),
+        prim_base,
+    };
+    let layout = encode_function(&mut p, prog, &prog.functions[fi])?;
+    Ok(FuncCode {
+        text: p.e.buf,
+        relocs: p.relocs,
+        func_fixups: p.func_fixups,
+        sym_fixups: p.sym_fixups,
+        layout,
+        meta: crate::encode::empty_meta(),
+    })
+}
+
+/// Lay out the functions' code, then emit wrappers, x-entries, `beamc_xret` and the tables.
+pub fn assemble_code(
+    prog: &PhysMachProgram,
+    codes: Vec<FuncCode>,
+) -> Result<CompiledProgram, CompileError> {
+    let a = assemble_functions(codes, [0xCC, 0xCC, 0xCC, 0xCC]);
+    let layouts = a.layouts;
+    let metas = a.metas;
+    let mut e = X86Emitter::new();
+    e.buf = a.text;
+    let mut p = Prog {
+        e,
+        relocs: a.relocs,
+        func_fixups: a.func_fixups,
+        sym_fixups: a.sym_fixups,
         prim_base: 0,
     };
-    let bases = prim_bases(prog);
-    let mut layouts = Vec::with_capacity(prog.functions.len());
-    let mut i = 0;
-    while i < prog.functions.len() {
-        p.prim_base = bases[i];
-        layouts.push(encode_function(&mut p, prog, &prog.functions[i])?);
-        i += 1;
-    }
+    let mut i;
+    let exp = crate::encode::export_index(prog);
     let mut wrappers = Vec::new();
     i = 0;
     while i < prog.functions.len() {
         let f = &prog.functions[i];
-        if crate::encode::export_of(prog, i).is_some() && f.nparams <= 5 && f.nrets <= 6 {
+        if exp[i] != u32::MAX && f.nparams <= 5 && f.nrets <= 6 {
             let (s, l) = encode_wrapper(&mut p, i, f);
             wrappers.push((i, s, l));
         }
@@ -717,5 +756,6 @@ pub fn encode(prog: &PhysMachProgram) -> Result<CompiledProgram, CompileError> {
         &wrappers,
         &xentries,
         xret,
+        metas,
     )
 }

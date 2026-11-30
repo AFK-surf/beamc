@@ -12,10 +12,14 @@
 //!   literals and return facts), runs the step there and swaps them back; the
 //!   order-dependent `opt::scalar_spec` (it appends clones) stays sequential;
 //! * IRC register allocation (already per function, `beamc_oracle::parallel`);
-//! * V4 `lower_rt`: one function per task.
+//! * V4 `lower_rt`: one function per task;
+//! * V5 isel + validation: `compute_nothrow` once, then `mach::select_function` per task
+//!   (Track 8B);
+//! * V6 encode: `encode::encode_function_code` per task, then one sequential
+//!   `encode::assemble_program` (layout, wrappers/x-entries, tables; Track 8B).
 //!
-//! The whole-program steps (lift, oracle inference, the facts certificate, inlining,
-//! SROA / Dual ABI planning, V5 isel, V6 encode) run sequentially and are timed.
+//! The whole-program steps (lift, oracle inference, the facts certificate — a worklist since
+//! Track 8B —, inlining, SROA / Dual ABI planning) run sequentially and are timed.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -577,4 +581,58 @@ pub fn lower_program_par(
         functions.push(l?);
     }
     beamc_core::lower_rt::low_program_from(prog, functions)
+}
+
+// ---------------------------------------------------------------------------------------------
+// V5: instruction selection on all cores.
+// ---------------------------------------------------------------------------------------------
+
+/// `beamc_core::mach::select_and_validate`, one function per task: the whole-program
+/// `compute_nothrow` fixpoint runs once, then every function is selected and validated on its
+/// own (`select_function` reads the program, the witnesses and `nothrow` only), in function
+/// order (the first error in function order wins).
+pub fn select_program_par(
+    low: &beamc_core::lower_rt::LowProgram,
+    target: beamc_core::Target,
+    regalloc: &[beamc_core::witness::FuncRegAllocWitness],
+) -> Result<beamc_core::mach::PhysMachProgram, CompileError> {
+    let nothrow = beamc_core::mach::compute_nothrow(low);
+    let idx: Vec<usize> = (0..low.functions.len()).collect();
+    let selected = par_map(&idx, |_, &i| {
+        beamc_core::mach::select_function(low, i, target, regalloc, &nothrow)
+    });
+    let mut functions = Vec::with_capacity(selected.len());
+    for f in selected {
+        functions.push(f?);
+    }
+    Ok(beamc_core::mach::PhysMachProgram {
+        atom_table: low.atom_table.clone(),
+        functions,
+        exports: low.exports.clone(),
+        literals: low.literals.clone(),
+        on_load: low.on_load.clone(),
+        records: low.records.clone(),
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// V6: encoding on all cores.
+// ---------------------------------------------------------------------------------------------
+
+/// `beamc_core::encode::encode_program`, one function per task: every function's code is
+/// encoded on its own (`encode_function_code`), then laid out in function order by
+/// `assemble_program` (byte-identical; the first error in function order wins).
+pub fn encode_program_par(
+    prog: &beamc_core::mach::PhysMachProgram,
+    target: beamc_core::Target,
+) -> Result<beamc_core::encode::CompiledProgram, CompileError> {
+    use beamc_core::encode::{assemble_program, encode_context, encode_function_code};
+    let ctx = encode_context(prog);
+    let idx: Vec<usize> = (0..prog.functions.len()).collect();
+    let coded = par_map(&idx, |_, &i| encode_function_code(prog, &ctx, i, target));
+    let mut codes = Vec::with_capacity(coded.len());
+    for c in coded {
+        codes.push(c?);
+    }
+    assemble_program(prog, target, codes)
 }

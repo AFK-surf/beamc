@@ -190,6 +190,8 @@ fn main() {
                     append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
                 }
                 let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
+                // The process exits right after writing: skip the destructor.
+                std::mem::forget(compiled);
                 timings.mark("write_object");
                 (bytes, "cas irc-per-function".to_string())
             } else {
@@ -229,6 +231,8 @@ fn main() {
                 append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
             }
             let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
+            // The process exits right after writing: skip the destructor.
+            std::mem::forget(compiled);
             timings.mark("write_object");
             (bytes, "".to_string())
         }

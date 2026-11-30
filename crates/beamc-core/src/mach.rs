@@ -6390,7 +6390,9 @@ fn select_block(s: &mut Sel, b: usize) -> Result<(), CompileError> {
     sel_term(s, &blk.term)
 }
 
-fn select_function(
+/// Select and validate function `fi` (one step of `select_and_validate`; reads `prog` only,
+/// so the driver can run it per function on all cores).
+pub fn select_function(
     prog: &LowProgram,
     fi: usize,
     target: Target,

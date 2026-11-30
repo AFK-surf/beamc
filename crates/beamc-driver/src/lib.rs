@@ -28,6 +28,15 @@ pub fn write_object(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Free a large intermediate (decoded/lifted/optimized programs, `LowProgram`,
+/// `PhysMachProgram`: millions of small allocations at OTP scale) on a helper thread, so its
+/// destructor does not sit on the build's critical path (Track 8B: ~0.4 s at 280 modules).
+pub fn drop_in_background<T: Send + 'static>(x: T) {
+    let _ = std::thread::Builder::new()
+        .name("beamc-drop".into())
+        .spawn(move || drop(x));
+}
+
 /// Backend-only pipeline (V4 → V7) for an already lifted/optimized `SsaProgram`.
 pub fn compile_ssa(
     prog: &SsaProgram,
@@ -46,9 +55,11 @@ pub fn compile_ssa_timed(
 ) -> Result<CompiledProgram, CompileError> {
     let low = pipeline::lower_program_par(prog)?;
     t.mark("V4.lower_rt");
-    let mach = beamc_core::mach::select_and_validate(&low, target, &witness.regalloc)?;
+    let mach = pipeline::select_program_par(&low, target, &witness.regalloc)?;
+    drop_in_background(low);
     t.mark("V5.mach");
-    let out = beamc_core::encode::encode_program(&mach, target)?;
+    let out = pipeline::encode_program_par(&mach, target)?;
+    drop_in_background(mach);
     t.mark("V6.encode");
     Ok(out)
 }
@@ -120,26 +131,45 @@ pub fn compile_beams_timed(
             Ok((p, _)) => p,
             Err(_) => ssa.clone(),
         };
+        drop_in_background((beam, ssa, inf));
         let (regs, hits, misses) = match cache {
-            Some(c) => allocate_all_cached(&opt, target, c),
-            None => (beamc_oracle::parallel::allocate_all(&opt, target), 0, 0),
+            Some(c) => {
+                let pack = cas::Pack::load(c, IRC_PACK);
+                t.mark("cas.load");
+                let r = allocate_all_packed(&opt, target, &pack);
+                t.mark("regalloc");
+                // A failed cache write only costs future misses.
+                let _ = pack.flush();
+                t.mark("cas.store");
+                r
+            }
+            None => {
+                let r = (beamc_oracle::parallel::allocate_all(&opt, target), 0, 0);
+                t.mark("regalloc");
+                r
+            }
         };
         w.regalloc = regs;
-        t.mark("regalloc");
         (opt, w, hits, misses)
     } else {
         let w = ProgramWitness::default();
         let (o, _) = pipeline::optimize_program_par(&ssa, &w, None, t)?;
+        drop_in_background((beam, ssa));
         (o, w, 0, 0)
     };
     let program = compile_ssa_timed(&opt, target, &witness, t)?;
+    let ssa_functions = opt.functions.len();
+    drop_in_background((opt, witness));
     Ok(BuildOutput {
         program,
         irc_hits: hits,
         irc_misses: misses,
-        ssa_functions: opt.functions.len(),
+        ssa_functions,
     })
 }
+
+/// Pack namespace of the per-function IRC witnesses.
+pub const IRC_PACK: &str = "irc";
 
 /// IRC-witness CAS layer. Runs `beamc_oracle::regalloc::allocate_function` behind a
 /// content-addressed store keyed by `(target, canonical_func_bytes)`; a serialized
@@ -153,6 +183,19 @@ pub fn allocate_all_cached(
     prog: &SsaProgram,
     target: Target,
     cache: &cas::Cas,
+) -> (Vec<FuncRegAllocWitness>, usize, usize) {
+    let pack = cas::Pack::load(cache, IRC_PACK);
+    let r = allocate_all_packed(prog, target, &pack);
+    let _ = pack.flush();
+    r
+}
+
+/// `allocate_all_cached` against an already loaded IRC pack (new witnesses are recorded in
+/// it; the caller flushes it).
+pub fn allocate_all_packed(
+    prog: &SsaProgram,
+    target: Target,
+    cache: &cas::Pack,
 ) -> (Vec<FuncRegAllocWitness>, usize, usize) {
     let n = prog.functions.len();
     if n == 0 {
@@ -178,26 +221,20 @@ pub fn allocate_all_cached(
                 }
                 let f = &prog.functions[i];
                 let key = incremental::func_regalloc_key(target, f);
-                let witness = if let Some(bytes) = cache.get(&key) {
-                    match incremental::decode_regalloc_witness(&bytes, f.id) {
-                        Some(w) => {
-                            hits.fetch_add(1, Ordering::Relaxed);
-                            w
-                        }
-                        None => {
-                            let (w, _) =
-                                beamc_oracle::regalloc::allocate_function(f, target);
-                            let _ = cache.put_unsynced(&key, &incremental::encode_regalloc_witness(&w));
-                            misses.fetch_add(1, Ordering::Relaxed);
-                            w
-                        }
+                let cached = cache
+                    .get(&key)
+                    .and_then(|bytes| incremental::decode_regalloc_witness(bytes, f.id));
+                let witness = match cached {
+                    Some(w) => {
+                        hits.fetch_add(1, Ordering::Relaxed);
+                        w
                     }
-                } else {
-                    let (w, _) =
-                        beamc_oracle::regalloc::allocate_function(f, target);
-                    let _ = cache.put_unsynced(&key, &incremental::encode_regalloc_witness(&w));
-                    misses.fetch_add(1, Ordering::Relaxed);
-                    w
+                    None => {
+                        let (w, _) = beamc_oracle::regalloc::allocate_function(f, target);
+                        cache.put(key, incremental::encode_regalloc_witness(&w));
+                        misses.fetch_add(1, Ordering::Relaxed);
+                        w
+                    }
                 };
                 *slots[i].lock().unwrap() = Some(witness);
             });
