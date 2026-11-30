@@ -244,25 +244,37 @@ fn call_mfa(h: &mut Proc, m: Eterm, f: Eterm, args: Eterm) -> Option<Eterm> {
         return None;
     }
     if let Some(idx) = bif::lookup(m, f, n) {
-        let argv: Vec<Eterm> = args.list_iter().collect();
-        loop {
+        // The arguments live on the root stack across a trap (a GC may move them); each
+        // retry re-reads them from there.
+        let base = h.process().roots.len();
+        h.process().roots.extend(args.list_iter());
+        let r = loop {
+            let argv: Vec<Eterm> = h.process().roots[base..].to_vec();
             match bif::call(h.process(), idx, &argv) {
                 Err(e) if e.is_trap() => h.yield_now(),
-                Ok(t) => return Some(t),
-                Err(_) => return None,
+                Ok(t) => break Some(t),
+                Err(_) => break None,
             }
-        }
+        };
+        h.process().roots.truncate(base);
+        return r;
     }
     let code = crate::exports::lookup_export(m, f, n as u32)?;
     let p = h.process();
     for (i, x) in args.list_iter().enumerate() {
         p.set_x(i, x);
     }
+    // Exactly the n arguments are live on entry (x[16..n] included); the server's own
+    // live terms are on the root stack.
+    p.live_x = n;
     p.ctx.saved_pc = 0;
     let r = unsafe { crate::asm_ctx::beamrt_call_xentry(p.ctx_ptr(), code) };
     let p = h.process();
     p.ctx.saved_pc = 0;
-    p.live_x = abi::CTX_X_REG_COUNT;
+    // Nothing in the x registers is live any more: don't let a later GC scan (and keep
+    // alive) whatever the callee left there.
+    p.ctx.x_regs = [Eterm::NIL.0; abi::CTX_X_REG_COUNT];
+    p.live_x = 0;
     if r == abi::TERM_THE_NON_VALUE {
         p.ctx.exc_class = abi::EXC_NONE;
         p.ctx.exc_reason = Eterm::NIL.0;
@@ -348,29 +360,39 @@ fn get_line(h: &mut Proc, io: &mut Io, unicode: bool) -> Eterm {
     }
 }
 
+/// Length in bytes of the first `n` characters of `buf` (bytes, or UTF-8 sequences with
+/// `unicode`); `None` if `buf` does not hold them all yet.
+fn take_chars(buf: &[u8], n: usize, unicode: bool) -> Option<usize> {
+    if !unicode {
+        return (buf.len() >= n).then_some(n);
+    }
+    let mut i = 0;
+    for _ in 0..n {
+        if i >= buf.len() {
+            return None;
+        }
+        // A sequence split across two reads: wait for the rest (at end of input the
+        // caller hands over whatever is left).
+        let len = match buf[i] {
+            0xC0..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF7 => 4,
+            _ => 1,
+        };
+        if i + len > buf.len() {
+            return None;
+        }
+        i += len;
+    }
+    Some(i)
+}
+
 fn get_chars(h: &mut Proc, io: &mut Io, unicode: bool, n: Eterm) -> Eterm {
     let Some(n) = n.as_small().filter(|n| *n >= 0).map(|n| n as usize) else {
         return error(h, "get_chars");
     };
-    // `n` characters: bytes, or UTF-8 sequences with `unicode`.
-    let take = |buf: &[u8]| -> Option<usize> {
-        if !unicode {
-            return (buf.len() >= n).then_some(n);
-        }
-        let mut i = 0;
-        for _ in 0..n {
-            if i >= buf.len() {
-                return None;
-            }
-            i += 1;
-            while i < buf.len() && (buf[i] & 0xC0) == 0x80 {
-                i += 1;
-            }
-        }
-        Some(i)
-    };
     loop {
-        if let Some(k) = take(&io.inbuf) {
+        if let Some(k) = take_chars(&io.inbuf, n, unicode) {
             let chunk: Vec<u8> = io.inbuf.drain(..k).collect();
             return data(h, io, &chunk, unicode);
         }
@@ -414,4 +436,26 @@ fn getopts(h: &mut Proc, io: &Io) -> Eterm {
     };
     let e = h.tuple(&[a("encoding"), enc]);
     h.list(&[b, e])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::take_chars;
+
+    #[test]
+    fn take_chars_waits_for_a_utf8_sequence_split_across_reads() {
+        let s = "aé€😀".as_bytes(); // 1 + 2 + 3 + 4 bytes
+        assert_eq!(take_chars(s, 4, true), Some(10));
+        assert_eq!(take_chars(s, 2, true), Some(3));
+        // Every cut inside a multi-byte character must wait for more input.
+        for cut in [2, 4, 5, 7, 8, 9] {
+            assert_eq!(take_chars(&s[..cut], 4, true), None, "cut at {cut}");
+        }
+        assert_eq!(take_chars(&s[..2], 2, true), None);
+        assert_eq!(take_chars(&s[..6], 3, true), Some(6));
+        assert_eq!(take_chars(&s[..5], 2, true), Some(3));
+        assert_eq!(take_chars(&s[..5], 3, true), None);
+        assert_eq!(take_chars(&s[..5], 5, false), Some(5));
+        assert_eq!(take_chars(&s[..5], 6, false), None);
+    }
 }

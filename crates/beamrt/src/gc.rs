@@ -181,10 +181,14 @@ impl Collector {
         self.copied += words;
         let promote =
             self.minor && (survivor_range || (addr >= self.young_start && addr < self.high_water));
-        if promote {
+        // Promote only into room the old block really has (checked in release builds too):
+        // otherwise the object stays young in to-space, which can always spill.
+        if promote
+            && !self.old_top.is_null()
+            && (self.old_end as usize - self.old_top as usize) / 8 >= words
+        {
             let p = self.old_top;
             self.old_top = unsafe { self.old_top.add(words) };
-            debug_assert!(self.old_top <= self.old_end);
             p
         } else {
             self.to.alloc(words)

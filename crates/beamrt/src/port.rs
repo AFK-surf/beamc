@@ -269,6 +269,9 @@ pub fn open_port(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm, Exc
         }
     }
     if kind == a("fd") {
+        if name.tuple_elems().len() != 3 {
+            return Err(Exc::badarg());
+        }
         // Neither `in` nor `out` given means both, as in ERTS.
         if !want_in && !want_out {
             (want_in, want_out) = (true, true);

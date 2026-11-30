@@ -136,6 +136,16 @@ fn fd_port_rejects_bad_descriptors() {
     });
 }
 
+#[test]
+fn fd_port_with_a_two_tuple_name_is_badarg() {
+    run(|p| {
+        let name = p.tuple(&[a("fd"), Eterm::small(0)]);
+        let opts = p.list(&[]);
+        let e = p.call_bif("erlang", "open_port", &[name, opts]).unwrap_err();
+        assert_eq!(e.reason, Eterm::BADARG);
+    });
+}
+
 // ------------------------------------------------------------------------------------------
 // G4: re
 // ------------------------------------------------------------------------------------------
@@ -458,5 +468,26 @@ fn exit_after_unregister_keeps_the_new_owners_name() {
         // (CLBG revcomp: its `flush` processes hand `collector` over exactly like this.)
         assert_eq!(call(p, "erlang", "whereis", &[name]), me);
         call(p, "erlang", "unregister", &[name]);
+    });
+}
+
+#[test]
+fn re_global_run_replace_and_split_reject_a_bad_subject() {
+    run(|p| {
+        let pat = bin(p, "a");
+        let g = p.list(&[a("global")]);
+        let rep = bin(p, "b");
+        let bad_utf8 = p.binary(&[b'a', 0xFF]);
+        let u = p.list(&[a("unicode"), a("global")]);
+        for subj in [Eterm::small(123), a("abc")] {
+            let e = p.call_bif("re", "run", &[subj, pat, g]).unwrap_err();
+            assert_eq!(e.reason, Eterm::BADARG);
+            let e = p.call_bif("re", "replace", &[subj, pat, rep, g]).unwrap_err();
+            assert_eq!(e.reason, Eterm::BADARG);
+            let e = p.call_bif("re", "split", &[subj, pat]).unwrap_err();
+            assert_eq!(e.reason, Eterm::BADARG);
+        }
+        let e = p.call_bif("re", "run", &[bad_utf8, pat, u]).unwrap_err();
+        assert_eq!(e.reason, Eterm::BADARG);
     });
 }

@@ -262,6 +262,10 @@ fn make_mp(p: &mut Process, src: &[u8], c: &Compiled) -> Eterm {
 /// latin-1 bytes).
 fn text_bytes(t: Eterm, unicode: bool) -> Result<Vec<u8>, Exc> {
     if let Some(b) = t.is_binary().then(|| crate::binary::as_bytes(t)).flatten() {
+        // Like PCRE's UTF check in OTP: invalid UTF-8 with `unicode` is badarg.
+        if unicode && std::str::from_utf8(b).is_err() {
+            return Err(Exc::badarg());
+        }
         return Ok(b.to_vec());
     }
     let mut v = Vec::new();
@@ -606,14 +610,14 @@ fn global_all(
     p: &mut Process,
     id: usize,
     c: &Compiled,
-    subj: impl FnOnce() -> Vec<u8>,
+    subj: impl FnOnce() -> Result<Vec<u8>, Exc>,
     offset: usize,
     notempty: bool,
 ) -> Result<Option<GlobalState>, Exc> {
     let mut st = match take_state(p, id) {
         Some(s) => *s,
         None => {
-            let subj = subj();
+            let subj = subj()?;
             if offset > subj.len() {
                 return Err(Exc::badarg());
             }
@@ -707,7 +711,7 @@ pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
             p,
             TRAP_RE_RUN,
             &c,
-            || text_bytes(subj_t, unicode).unwrap_or_default(),
+            || text_bytes(subj_t, unicode),
             ro.offset,
             ro.notempty,
         )?
@@ -857,7 +861,7 @@ pub fn replace(p: &mut Process, x: &[Eterm]) -> BifResult {
             p,
             TRAP_RE_REPLACE,
             &c,
-            || text_bytes(subj_t, unicode).unwrap_or_default(),
+            || text_bytes(subj_t, unicode),
             ro.offset,
             ro.notempty,
         )?
@@ -939,7 +943,7 @@ pub fn split(p: &mut Process, x: &[Eterm]) -> BifResult {
         p,
         TRAP_RE_SPLIT,
         &c,
-        || text_bytes(subj_t, unicode).unwrap_or_default(),
+        || text_bytes(subj_t, unicode),
         ro.offset,
         ro.notempty,
     )?
