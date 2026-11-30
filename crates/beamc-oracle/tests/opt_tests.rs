@@ -293,7 +293,17 @@ fn dyn_counts(p: &SsaProgram, inputs: &[(u32, Vec<Term>)]) -> EvalCounters {
 
 #[test]
 fn optimize_with_oracle_preserves_semantics_and_reports_metrics() {
-    for c in cases() {
+    // One thread per case (`Term` uses `Rc`: each thread builds its own cases).
+    let n = cases().len();
+    std::thread::scope(|s| {
+        for ci in 0..n {
+            s.spawn(move || oracle_case(&cases()[ci]));
+        }
+    });
+}
+
+fn oracle_case(c: &Case) {
+    {
         let w = oracle_witness(&c.prog);
         let (out, st) = check_equiv(c.name, &c.prog, &c.inputs, &w);
         assert!(!st.fell_back, "{}: fell back: {st:?}", c.name);
@@ -694,22 +704,37 @@ fn mutate(rng: &mut Rng, p: &SsaProgram, w: &mut ProgramWitness) {
 
 #[test]
 fn fuzz_corrupted_witnesses_never_miscompile() {
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-    let mut total = 0;
-    let mut rejected_facts = 0;
-    for c in cases() {
-        let base = oracle_witness(&c.prog);
-        // Keep the fuzz fast: a subset of inputs per case.
-        let inputs: Vec<(u32, Vec<Term>)> = c.inputs.iter().step_by(2).cloned().collect();
-        let r1 = eval_many(&c.prog, &inputs);
-        for _ in 0..150 {
-            let mut w = base.clone();
-            mutate(&mut rng, &c.prog, &mut w);
-            let (_, st) = check_equiv_with(c.name, &c.prog, &inputs, &r1, &w);
-            total += 1;
-            rejected_facts += st.facts_rejected;
-        }
-    }
+    // One thread per case (deterministic per-case RNG streams) keeps the 10 s pre-commit
+    // check budget without cutting the number of corrupted witnesses.
+    // (`Term` uses `Rc`: each thread builds its own cases.)
+    let n = cases().len();
+    let per_case: Vec<(u32, u32)> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..n)
+            .map(|ci| {
+                s.spawn(move || {
+                    let all = cases();
+                    let c = &all[ci];
+                    let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ ((ci as u64 + 1) << 32));
+                    let base = oracle_witness(&c.prog);
+                    // Keep the fuzz fast: a subset of inputs per case.
+                    let inputs: Vec<(u32, Vec<Term>)> = c.inputs.iter().step_by(2).cloned().collect();
+                    let r1 = eval_many(&c.prog, &inputs);
+                    let (mut total, mut rejected) = (0u32, 0u32);
+                    for _ in 0..150 {
+                        let mut w = base.clone();
+                        mutate(&mut rng, &c.prog, &mut w);
+                        let (_, st) = check_equiv_with(c.name, &c.prog, &inputs, &r1, &w);
+                        total += 1;
+                        rejected += st.facts_rejected;
+                    }
+                    (total, rejected)
+                })
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let total: u32 = per_case.iter().map(|x| x.0).sum();
+    let rejected_facts: u32 = per_case.iter().map(|x| x.1).sum();
     println!("fuzz: {total} corrupted witnesses, {rejected_facts} fact certificates rejected, 0 miscompilations");
 }
 
