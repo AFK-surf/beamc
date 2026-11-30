@@ -89,7 +89,7 @@ pub const DEFAULT_SPIN_US: u64 = 50;
 const STEAL_GRACE_NS: u64 = 10_000;
 
 static RT: OnceLock<Runtime> = OnceLock::new();
-static NEXT_REF: AtomicU64 = AtomicU64::new(1);
+static NEXT_REF: crate::pad::CachePadded<AtomicU64> = crate::pad::CachePadded::new(AtomicU64::new(1));
 const REG_SHARDS: usize = 64;
 
 thread_local! {

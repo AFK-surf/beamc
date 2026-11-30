@@ -33,6 +33,7 @@ pub mod map;
 pub mod nif;
 pub mod nif_bridge;
 pub mod packet;
+pub mod pad;
 pub mod port;
 pub mod prim;
 pub mod process;

@@ -23,7 +23,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Marks a sub-binary as a (mutable, private) binary match context.
 pub const MATCH_CTX_FLAG: u64 = 1 << 62;
 
-static PRIM_TABLE: AtomicUsize = AtomicUsize::new(0);
+/// Read by every generic primitive call: kept off lines that other globals write.
+static PRIM_TABLE: crate::pad::CachePadded<AtomicUsize> = crate::pad::CachePadded::new(AtomicUsize::new(0));
 
 /// Registers the compiled program's `beamc_prim_table`.
 pub fn set_prim_table(addr: usize) {
@@ -355,11 +356,10 @@ fn start_match(p: &mut Process, bin: Eterm) -> Option<Eterm> {
     Some(mc)
 }
 
-/// Bits named by a `size` operand (`all` = everything that remains).
-fn seg_bits(size: Eterm, unit: u32, rem: u64) -> Option<u64> {
-    if size == crate::atom!("all") {
-        return Some(rem);
-    }
+/// Bits named by a `size` operand of an integer / float segment or a `bs_skip`: a
+/// non-negative small integer. Anything else, the atom `all` included (only binary segments
+/// take `all`, handled by their callers), fails the match, as in ERTS.
+fn seg_bits(size: Eterm, unit: u32) -> Option<u64> {
     let s = size.as_small()?;
     if s < 0 {
         return None;
@@ -377,11 +377,11 @@ fn bs_get(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) -> 
     let fl = rt_flags(flags);
     let r = match kind {
         BSK_INTEGER => {
-            let n = seg_bits(*args.get(1)?, unit, rem)?;
+            let n = seg_bits(*args.get(1)?, unit)?;
             binary::bs_match(p, &mut st, binary::BSM_GET_INTEGER, n, fl)
         }
         BSK_FLOAT => {
-            let n = seg_bits(*args.get(1)?, unit, rem)?;
+            let n = seg_bits(*args.get(1)?, unit)?;
             binary::bs_match(p, &mut st, binary::BSM_GET_FLOAT, n, fl)
         }
         BSK_BINARY => {
@@ -392,7 +392,7 @@ fn bs_get(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) -> 
                 }
                 binary::BSM_SIZE_ALL
             } else {
-                seg_bits(size, unit, rem)?
+                seg_bits(size, unit)?
             };
             binary::bs_match(p, &mut st, binary::BSM_GET_BINARY, n, fl)
         }
@@ -417,7 +417,7 @@ fn bs_skip(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) ->
     }
     let (pos, rem) = mc_pos(mc);
     let n = match kind {
-        BSK_INTEGER => match args.get(1).and_then(|s| seg_bits(*s, unit, rem)) {
+        BSK_INTEGER => match args.get(1).and_then(|s| seg_bits(*s, unit)) {
             Some(n) => n,
             None => return false,
         },
@@ -428,7 +428,7 @@ fn bs_skip(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) ->
                 }
                 rem
             }
-            Some(&size) => match seg_bits(size, unit, rem) {
+            Some(&size) => match seg_bits(size, unit) {
                 Some(n) => n,
                 None => return false,
             },
@@ -1209,4 +1209,33 @@ mod tests {
             crate::asm_ctx::free_stack(s);
         }
     }
+
+    /// Track 12B: an integer / float segment or a skip whose size operand is the atom `all`
+    /// (only possible as a runtime value: no OTP 29 compiler emits it) does not match, as in
+    /// ERTS; a binary segment / skip with `all` still takes the rest.
+    #[test]
+    fn seg_size_all_fails_integer_float_and_skip() {
+        let stack = crate::asm_ctx::alloc_stack(64 * 1024);
+        let mut p = Process::new(1, crate::process::Entry::Compiled(0), crate::process::MIN_HEAP_SIZE, stack);
+        let all = crate::atom!("all");
+        let b = heap::make_binary(&mut p, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        let mc = start_match(&mut p, b).unwrap();
+        assert!(bs_get(&mut p, BSK_INTEGER, 1, 0, &[mc, all]).is_none());
+        assert!(bs_get(&mut p, BSK_FLOAT, 1, 0, &[mc, all]).is_none());
+        assert!(!bs_skip(&mut p, BSK_INTEGER, 1, 0, &[mc, all]));
+        // Nothing moved: an 8-bit integer is still the first byte.
+        assert_eq!(bs_get(&mut p, BSK_INTEGER, 1, 0, &[mc, Eterm::small(8)]), Some(Eterm::small(1)));
+        assert!(bs_skip(&mut p, BSK_INTEGER, 8, 0, &[mc, Eterm::small(2)]));
+        assert_eq!(bs_get(&mut p, BSK_INTEGER, 8, 0, &[mc, Eterm::small(1)]), Some(Eterm::small(4)));
+        // Binary: `all` is the rest.
+        let rest = bs_get(&mut p, BSK_BINARY, 8, 0, &[mc, all]).unwrap();
+        assert_eq!(binary::byte_size(rest), 4);
+        let mc2 = start_match(&mut p, b).unwrap();
+        assert!(bs_skip(&mut p, BSK_BINARY, 8, 0, &[mc2, all]));
+        assert_eq!(mc_pos(mc2).1, 0);
+        if let Some(s) = p.stack.take() {
+            crate::asm_ctx::free_stack(s);
+        }
+    }
+
 }
