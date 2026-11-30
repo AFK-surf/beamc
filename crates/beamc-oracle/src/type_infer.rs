@@ -26,8 +26,9 @@ pub struct Inference {
 
 impl Inference {
     pub fn witnesses(&self, p: &SsaProgram) -> Vec<FuncFactsWitness> {
-        let mut out = Vec::new();
-        for (fi, f) in p.functions.iter().enumerate() {
+        // Per function, on all cores (Track 9B), in function order.
+        crate::parallel::par_map_n(p.functions.len(), |fi| {
+            let f = &p.functions[fi];
             let mut vals = self.vals[fi].clone();
             for (v, k) in self.known[fi].iter().enumerate() {
                 if !*k {
@@ -42,9 +43,8 @@ impl Inference {
             }
             // Exported / address-taken params must be `Any`.
             debug_assert_eq!(vals.len(), f.val_types.len());
-            out.push(FuncFactsWitness { func: f.id, vals, rets });
-        }
-        out
+            FuncFactsWitness { func: f.id, vals, rets }
+        })
     }
 
     pub fn fact(&self, fi: usize, v: ValId) -> ValFact {
@@ -423,7 +423,18 @@ pub fn infer_seeded(
     let mut ret_counts = Vec::with_capacity(nf);
     let mut defs = Vec::with_capacity(nf);
     let mut rpo = Vec::with_capacity(nf);
-    for f in &p.functions {
+    let mut thresholds = Vec::with_capacity(nf);
+    // Per-function solver state, built on all cores (Track 9B), gathered in function order.
+    let per = crate::parallel::par_map_n(nf, |fi| {
+        let f = &p.functions[fi];
+        let ms = module_seeds.get(&f.mod_atom).map(|v| v.as_slice()).unwrap_or(&[]);
+        (
+            cfg::def_sites(f),
+            cfg::build(f).rpo,
+            function_thresholds(f, seeds, ms),
+        )
+    });
+    for (f, (d, r, t)) in p.functions.iter().zip(per) {
         st.vals.push(vec![ValFact::Any; f.val_types.len()]);
         st.known.push(vec![false; f.val_types.len()]);
         st.rets.push(vec![ValFact::Any; f.ret_types.len()]);
@@ -431,8 +442,9 @@ pub fn infer_seeded(
         st.exec.push(vec![false; f.blocks.len()]);
         counts.push(vec![0u32; f.val_types.len()]);
         ret_counts.push(vec![0u32; f.ret_types.len()]);
-        defs.push(cfg::def_sites(f));
-        rpo.push(cfg::build(f).rpo);
+        defs.push(d);
+        rpo.push(r);
+        thresholds.push(t);
     }
     let cs = callgraph::callees(p);
     let mut callers = vec![Vec::new(); nf];
@@ -453,14 +465,7 @@ pub fn infer_seeded(
         defs,
         rpo,
         callers,
-        thresholds: p
-            .functions
-            .iter()
-            .map(|f| {
-                let ms = module_seeds.get(&f.mod_atom).map(|v| v.as_slice()).unwrap_or(&[]);
-                function_thresholds(f, seeds, ms)
-            })
-            .collect(),
+        thresholds,
         work: VecDeque::new(),
         queued: vec![false; nf],
     };

@@ -26,7 +26,7 @@ pub const CACHE_SCHEMA: &str = "beamc-cas-v1";
 // SHA-256 (FIPS 180-4), dependency-free.
 // ---------------------------------------------------------------------------------------------
 
-const K: [u32; 64] = [
+static K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
     0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
@@ -36,6 +36,140 @@ const K: [u32; 64] = [
     0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
+
+/// One SHA-256 compression (portable).
+fn compress(state: &mut [u32; 8], blk: &[u8; 64]) {
+    let mut w = [0u32; 64];
+    for i in 0..16 {
+        w[i] = u32::from_be_bytes([blk[4 * i], blk[4 * i + 1], blk[4 * i + 2], blk[4 * i + 3]]);
+    }
+    for i in 16..64 {
+        let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+        let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16]
+            .wrapping_add(s0)
+            .wrapping_add(w[i - 7])
+            .wrapping_add(s1);
+    }
+    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+    for i in 0..64 {
+        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+        let ch = (e & f) ^ (!e & g);
+        let t1 = h
+            .wrapping_add(s1)
+            .wrapping_add(ch)
+            .wrapping_add(K[i])
+            .wrapping_add(w[i]);
+        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+        let maj = (a & b) ^ (a & c) ^ (b & c);
+        let t2 = s0.wrapping_add(maj);
+        h = g;
+        g = f;
+        f = e;
+        e = d.wrapping_add(t1);
+        d = c;
+        c = b;
+        b = a;
+        a = t1.wrapping_add(t2);
+    }
+    for (i, v) in [a, b, c, d, e, f, g, h].into_iter().enumerate() {
+        state[i] = state[i].wrapping_add(v);
+    }
+}
+
+/// Compress `data` (a multiple of 64 bytes): the x86-64 SHA extensions when the CPU has them,
+/// the portable rounds otherwise (same result; `sha_ni_matches_portable`).
+fn compress_blocks(state: &mut [u32; 8], data: &[u8]) {
+    debug_assert!(data.len().is_multiple_of(64));
+    #[cfg(target_arch = "x86_64")]
+    {
+        if sha_ni::available() {
+            // SAFETY: the CPU supports the instructions `sha_ni::compress` is compiled for.
+            unsafe { sha_ni::compress(state, data) };
+            return;
+        }
+    }
+    for blk in data.as_chunks::<64>().0 {
+        compress(state, blk);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+mod sha_ni {
+    use std::arch::x86_64::*;
+    use std::sync::OnceLock;
+
+    pub fn available() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| {
+            std::env::var_os("BEAMC_NO_SHA_NI").is_none()
+                && is_x86_feature_detected!("sha")
+                && is_x86_feature_detected!("sse2")
+                && is_x86_feature_detected!("ssse3")
+                && is_x86_feature_detected!("sse4.1")
+        })
+    }
+
+    #[inline(always)]
+    unsafe fn schedule(v0: __m128i, v1: __m128i, v2: __m128i, v3: __m128i) -> __m128i {
+        let t1 = _mm_sha256msg1_epu32(v0, v1);
+        let t2 = _mm_alignr_epi8(v3, v2, 4);
+        let t3 = _mm_add_epi32(t1, t2);
+        _mm_sha256msg2_epu32(t3, v3)
+    }
+
+    /// SHA-256 compression of every 64-byte block of `data` with the SHA extensions
+    /// (Intel's reference schedule: state as ABEF / CDGH, four rounds per `w` vector).
+    ///
+    /// # Safety
+    /// The CPU must support SHA, SSE2, SSSE3 and SSE4.1 (`available()`); `data.len()` must
+    /// be a multiple of 64.
+    #[target_feature(enable = "sha,sse2,ssse3,sse4.1")]
+    pub unsafe fn compress(state: &mut [u32; 8], data: &[u8]) {
+        let mask = _mm_set_epi64x(0x0C0D_0E0F_0809_0A0B, 0x0405_0607_0001_0203);
+        let sp = state.as_ptr() as *const __m128i;
+        let dcba = _mm_loadu_si128(sp);
+        let efgh = _mm_loadu_si128(sp.add(1));
+        let cdab = _mm_shuffle_epi32(dcba, 0xB1);
+        let efgh = _mm_shuffle_epi32(efgh, 0x1B);
+        let mut abef = _mm_alignr_epi8(cdab, efgh, 8);
+        let mut cdgh = _mm_blend_epi16(efgh, cdab, 0xF0);
+        let kp = super::K.as_ptr() as *const __m128i;
+        for blk in data.as_chunks::<64>().0 {
+            let abef_save = abef;
+            let cdgh_save = cdgh;
+            let dp = blk.as_ptr() as *const __m128i;
+            let mut w = [
+                _mm_shuffle_epi8(_mm_loadu_si128(dp), mask),
+                _mm_shuffle_epi8(_mm_loadu_si128(dp.add(1)), mask),
+                _mm_shuffle_epi8(_mm_loadu_si128(dp.add(2)), mask),
+                _mm_shuffle_epi8(_mm_loadu_si128(dp.add(3)), mask),
+            ];
+            for i in 0..16 {
+                let wi = if i < 4 {
+                    w[i]
+                } else {
+                    let n = schedule(w[i % 4], w[(i + 1) % 4], w[(i + 2) % 4], w[(i + 3) % 4]);
+                    w[i % 4] = n;
+                    n
+                };
+                let t1 = _mm_add_epi32(wi, _mm_loadu_si128(kp.add(i)));
+                cdgh = _mm_sha256rnds2_epu32(cdgh, abef, t1);
+                let t2 = _mm_shuffle_epi32(t1, 0x0E);
+                abef = _mm_sha256rnds2_epu32(abef, cdgh, t2);
+            }
+            abef = _mm_add_epi32(abef, abef_save);
+            cdgh = _mm_add_epi32(cdgh, cdgh_save);
+        }
+        let feba = _mm_shuffle_epi32(abef, 0x1B);
+        let dchg = _mm_shuffle_epi32(cdgh, 0xB1);
+        let dcba = _mm_blend_epi16(feba, dchg, 0xF0);
+        let hgef = _mm_alignr_epi8(dchg, feba, 8);
+        let out = state.as_mut_ptr() as *mut __m128i;
+        _mm_storeu_si128(out, dcba);
+        _mm_storeu_si128(out.add(1), hgef);
+    }
+}
 
 #[derive(Clone)]
 pub struct Sha256 {
@@ -65,57 +199,32 @@ impl Sha256 {
     }
 
     fn block(&mut self, blk: &[u8; 64]) {
-        let mut w = [0u32; 64];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([blk[4 * i], blk[4 * i + 1], blk[4 * i + 2], blk[4 * i + 3]]);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.h;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ (!e & g);
-            let t1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = b;
-            b = a;
-            a = t1.wrapping_add(t2);
-        }
-        for (i, v) in [a, b, c, d, e, f, g, h].into_iter().enumerate() {
-            self.h[i] = self.h[i].wrapping_add(v);
-        }
+        compress(&mut self.h, blk);
     }
 
     pub fn update(&mut self, mut data: &[u8]) {
         self.total += data.len() as u64;
-        while !data.is_empty() {
+        if self.len > 0 {
             let take = (64 - self.len).min(data.len());
             self.buf[self.len..self.len + take].copy_from_slice(&data[..take]);
             self.len += take;
             data = &data[take..];
-            if self.len == 64 {
-                let blk = self.buf;
-                self.block(&blk);
-                self.len = 0;
+            if self.len < 64 {
+                return;
             }
+            let blk = self.buf;
+            self.block(&blk);
+            self.len = 0;
         }
+        // Whole blocks straight from the input (Track 9B: per-function cache keys hash
+        // ~100 MB of canonical text per build).
+        let whole = data.len() & !63;
+        if whole > 0 {
+            compress_blocks(&mut self.h, &data[..whole]);
+            data = &data[whole..];
+        }
+        self.buf[..data.len()].copy_from_slice(data);
+        self.len = data.len();
     }
 
     pub fn finish(mut self) -> [u8; 32] {
@@ -199,6 +308,9 @@ pub fn program_key(target: Target, module_keys: &[CacheKey], witness_signature: 
     keyed(&[
         CACHE_SCHEMA.as_bytes(),
         b"program",
+        // Track 9B: whole-program objects are only valid for the compiler build that wrote
+        // them (the crate version never changes between commits).
+        crate::backend_cache::build_id(),
         target_tag(target).as_bytes(),
         &flat,
         witness_signature,
@@ -289,7 +401,45 @@ impl Cas {
 // Pack segments: per-function entries in a handful of files.
 // ---------------------------------------------------------------------------------------------
 
-const PACK_MAGIC: &[u8] = b"beamc-pack-v1\0";
+/// v2 (Track 9B): the segment trailer is a fast 128-bit checksum instead of SHA-256 (packs
+/// now hold encoded machine code, ~100 MB at OTP scale; the SHA-256 check alone cost
+/// ~0.4 s per build). It only detects torn / corrupted files (segments are written to a
+/// temp file and renamed); entries stay addressed by their SHA-256 keys. v1 segments are
+/// skipped (cache misses).
+const PACK_MAGIC: &[u8] = b"beamc-pack-v2\0";
+const PACK_SUM: usize = 16;
+
+/// Corruption checksum of a pack segment: two multiply-rotate lanes over 8-byte words.
+fn pack_sum(data: &[u8]) -> [u8; PACK_SUM] {
+    const K1: u64 = 0x9E37_79B9_7F4A_7C15;
+    const K2: u64 = 0xC2B2_AE3D_27D4_EB4F;
+    let mut a: u64 = 0x243F_6A88_85A3_08D3 ^ data.len() as u64;
+    let mut b: u64 = 0x1319_8A2E_0370_7344;
+    let (words, rest) = data.as_chunks::<16>();
+    for w in words {
+        let x = u64::from_le_bytes(w[..8].try_into().unwrap());
+        let y = u64::from_le_bytes(w[8..].try_into().unwrap());
+        a = (a ^ x).wrapping_mul(K1).rotate_left(29);
+        b = (b ^ y).wrapping_mul(K2).rotate_left(31);
+    }
+    let mut tail = [0u8; 16];
+    tail[..rest.len()].copy_from_slice(rest);
+    a = (a ^ u64::from_le_bytes(tail[..8].try_into().unwrap())).wrapping_mul(K1);
+    b = (b ^ u64::from_le_bytes(tail[8..].try_into().unwrap())).wrapping_mul(K2);
+    // Final avalanche, mixing the lanes.
+    let mut x = a ^ b.rotate_left(17);
+    let mut y = b ^ a.rotate_left(41);
+    for _ in 0..2 {
+        x = (x ^ (x >> 33)).wrapping_mul(K1);
+        y = (y ^ (y >> 29)).wrapping_mul(K2);
+        x ^= y;
+        y ^= x.rotate_left(23);
+    }
+    let mut out = [0u8; PACK_SUM];
+    out[..8].copy_from_slice(&x.to_le_bytes());
+    out[8..].copy_from_slice(&y.to_le_bytes());
+    out
+}
 /// Compact a namespace into one segment once it has this many.
 pub const PACK_MAX_SEGMENTS: usize = 8;
 
@@ -297,7 +447,7 @@ pub const PACK_MAX_SEGMENTS: usize = 8;
 /// build and extended by one new segment at its end.
 ///
 /// Segment file `<root>/packs/<ns>-<pid>-<nanos>.pack`: `PACK_MAGIC`, `u32 count`, `count ×
-/// {key[32], u32 len, bytes}`, then the SHA-256 of everything before it. Segments are written
+/// {key[32], u32 len, bytes}`, then `pack_sum` of everything before it. Segments are written
 /// to a temp file and renamed (never modified), so concurrent builds sharing a cache directory
 /// only ever see complete segments; a segment that is truncated, corrupt or deleted (by a
 /// concurrent compaction) is skipped, which only costs cache misses.
@@ -319,11 +469,11 @@ pub struct PackFlush {
 }
 
 fn parse_segment(bytes: &[u8]) -> Option<Vec<(CacheKey, u32, u32)>> {
-    if bytes.len() < PACK_MAGIC.len() + 4 + 32 || &bytes[..PACK_MAGIC.len()] != PACK_MAGIC {
+    if bytes.len() < PACK_MAGIC.len() + 4 + PACK_SUM || &bytes[..PACK_MAGIC.len()] != PACK_MAGIC {
         return None;
     }
-    let body = bytes.len() - 32;
-    if Sha256::digest(&bytes[..body]) != bytes[body..] {
+    let body = bytes.len() - PACK_SUM;
+    if pack_sum(&bytes[..body]) != bytes[body..] {
         return None;
     }
     let mut at = PACK_MAGIC.len();
@@ -355,7 +505,7 @@ fn segment_bytes<'a>(entries: impl Iterator<Item = (&'a CacheKey, &'a [u8])>, co
         out.extend_from_slice(&(v.len() as u32).to_le_bytes());
         out.extend_from_slice(v);
     }
-    let d = Sha256::digest(&out);
+    let d = pack_sum(&out);
     out.extend_from_slice(&d);
     out
 }
@@ -493,6 +643,39 @@ mod tests {
         let d = std::env::temp_dir().join(format!("beamc-pack-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn sha256_known_vectors_and_streaming() {
+        assert_eq!(
+            hex(&Sha256::digest(b"abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            hex(&Sha256::digest(b"")),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            hex(&Sha256::digest(
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+            )),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+        // Streaming in odd pieces = one shot; the accelerated and portable rounds agree.
+        let data: Vec<u8> = (0..10_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+        let one = Sha256::digest(&data);
+        let mut s = Sha256::new();
+        for c in data.chunks(37) {
+            s.update(c);
+        }
+        assert_eq!(s.finish(), one);
+        let mut a = Sha256::new().h;
+        let mut b = a;
+        compress_blocks(&mut a, &data[..64 * 150]);
+        for blk in data[..64 * 150].as_chunks::<64>().0 {
+            compress(&mut b, blk);
+        }
+        assert_eq!(a, b, "sha_ni_matches_portable");
     }
 
     #[test]

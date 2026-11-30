@@ -3,7 +3,9 @@
 
 use super::atoms::{cmp_bytes, find_pair, sort_pairs, AtomCollector, AtomTable};
 use super::bifs::BIFS;
-use super::{lift, verify, FuncId, LitNode, SsaProgram, SsaRecordDef, WELL_KNOWN_ATOM_NAMES};
+use super::{
+    lift, verify, FuncId, LitNode, SsaFunction, SsaProgram, SsaRecordDef, WELL_KNOWN_ATOM_NAMES,
+};
 use crate::beam::etf::{decode_etf, EtfNode, EtfTerm};
 use crate::beam::opcodes::{
     OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE,
@@ -584,7 +586,36 @@ fn on_load_func(
     }
 }
 
-pub fn lift_program(prog: &BeamProgram) -> Result<SsaProgram, CompileError> {
+/// Phases 1–3 of lifting (atom table, function table, literal pool, closed-world import
+/// resolution, native records): everything except the per-function lift itself.
+///
+/// `lift_program` = `lift_prepare` + `lift::lift_function` of every function in order (each
+/// against the pool grown by the previous ones) + the export/`on_load` tables. A parallel
+/// driver instead lifts every function against the same prepared pool (`lift_planned`, any
+/// order, on any thread) and stitches them with `lift_finish`, which renumbers each
+/// function's own literal nodes exactly as the sequential pool would (`rebase_literals`):
+/// the result is identical to `lift_program`.
+pub struct LiftPlan<'p> {
+    ctx: ProgCtx<'p>,
+    literals: Vec<LitNode>,
+    exports_in_order: Vec<(u64, u32)>,
+    fun_keys: Vec<(u64, u32)>,
+    records: Vec<SsaRecordDef>,
+}
+
+impl LiftPlan<'_> {
+    /// Functions to lift (`FuncId(0) .. FuncId(n)`).
+    pub fn function_count(&self) -> usize {
+        self.ctx.funcs.len()
+    }
+
+    /// Module index of function `f` (`f < function_count()`).
+    pub fn function_module(&self, f: usize) -> usize {
+        self.ctx.funcs[f].module as usize
+    }
+}
+
+pub fn lift_prepare(prog: &BeamProgram) -> Result<LiftPlan<'_>, CompileError> {
     let nmods = prog.modules.len();
     // ---- Phase 1: collect atom appearances and decode literals ----
     let mut col = AtomCollector::new();
@@ -663,22 +694,101 @@ pub fn lift_program(prog: &BeamProgram) -> Result<SsaProgram, CompileError> {
         lower_module_records(&prog.modules[mi], &mods[mi], &mut literals, &mut records)?;
         mi += 1;
     }
-    let ctx = ProgCtx {
-        prog,
-        atoms,
-        extra,
-        funcs: tab.funcs,
-        mods,
-    };
-    // ---- Phase 4: lift + verify every function ----
-    let mut functions = Vec::with_capacity(ctx.funcs.len());
+    Ok(LiftPlan {
+        ctx: ProgCtx {
+            prog,
+            atoms,
+            extra,
+            funcs: tab.funcs,
+            mods,
+        },
+        literals,
+        exports_in_order,
+        fun_keys,
+        records,
+    })
+}
+
+/// Phase 4 for one function, against the prepared pool: the lifted, verified function and
+/// the literal nodes it adds (numbered from the prepared pool's end; see `lift_finish`).
+/// Reads `plan` only, so any number of functions can be lifted concurrently.
+pub fn lift_planned(
+    plan: &LiftPlan,
+    f: usize,
+) -> Result<(SsaFunction, Vec<LitNode>), CompileError> {
+    let (func, lits) = lift::lift_function(&plan.ctx, &plan.literals, FuncId(f as u32))?;
+    verify::verify_function(&func)?;
+    Ok((func, lits))
+}
+
+/// Shift every `ConstLiteral` of `f` at or above `from` by `delta` (the function's own literal
+/// nodes, numbered from `from` by `lift_planned`, move to where the sequential pool has them).
+pub fn rebase_literals(f: &mut SsaFunction, from: u32, delta: u32) {
+    if delta == 0 {
+        return;
+    }
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let mut i = 0;
+        while i < f.blocks[b].instrs.len() {
+            if let super::SsaInstr::ConstLiteral { lit, .. } = &mut f.blocks[b].instrs[i] {
+                if *lit >= from {
+                    *lit += delta;
+                }
+            }
+            i += 1;
+        }
+        b += 1;
+    }
+}
+
+/// Stitch functions lifted by `lift_planned` into the program `lift_program` returns:
+/// `functions[f]` / `new_lits[f]` are the two halves of `lift_planned(&plan, f)`.
+pub fn lift_finish(
+    plan: LiftPlan,
+    mut functions: Vec<SsaFunction>,
+    new_lits: Vec<Vec<LitNode>>,
+) -> Result<SsaProgram, CompileError> {
+    if functions.len() != plan.ctx.funcs.len() || new_lits.len() != functions.len() {
+        return Err(lerr("one lifted body per function expected"));
+    }
+    let mut literals = plan.literals;
+    let base = literals.len() as u32;
     let mut f = 0;
-    while f < ctx.funcs.len() {
-        let func = lift::lift_function(&ctx, &mut literals, FuncId(f as u32))?;
-        verify::verify_function(&func)?;
-        functions.push(func);
+    while f < functions.len() {
+        if functions[f].id.0 as usize != f {
+            return Err(lerr("lifted functions out of order"));
+        }
+        rebase_literals(&mut functions[f], base, literals.len() as u32 - base);
+        let lits = &new_lits[f];
+        let mut k = 0;
+        while k < lits.len() {
+            literals.push(lits[k].clone());
+            k += 1;
+        }
         f += 1;
     }
+    program_tables(
+        &plan.ctx,
+        functions,
+        literals,
+        &plan.exports_in_order,
+        &plan.fun_keys,
+        plan.records,
+    )
+}
+
+/// Export and `on_load` tables around the lifted functions.
+fn program_tables(
+    ctx: &ProgCtx,
+    functions: Vec<SsaFunction>,
+    literals: Vec<LitNode>,
+    exports_in_order: &[(u64, u32)],
+    fun_keys: &[(u64, u32)],
+    records: Vec<SsaRecordDef>,
+) -> Result<SsaProgram, CompileError> {
+    let prog = ctx.prog;
+    let nmods = prog.modules.len();
     let mut exports = Vec::with_capacity(exports_in_order.len());
     let mut e = 0;
     while e < exports_in_order.len() {
@@ -693,19 +803,47 @@ pub fn lift_program(prog: &BeamProgram) -> Result<SsaProgram, CompileError> {
         e += 1;
     }
     let mut on_load = Vec::new();
-    mi = 0;
+    let mut mi = 0;
     while mi < nmods {
-        if let Some(fid) = on_load_func(&prog.modules[mi], &ctx.mods[mi], &fun_keys)? {
+        if let Some(fid) = on_load_func(&prog.modules[mi], &ctx.mods[mi], fun_keys)? {
             on_load.push(fid);
         }
         mi += 1;
     }
     Ok(SsaProgram {
-        atom_table: ctx.atoms.names,
+        atom_table: ctx.atoms.names.clone(),
         functions,
         exports,
         literals,
         on_load,
         records,
     })
+}
+
+/// The sequential reference lifter: every function lifted in order against the pool grown
+/// by the functions before it.
+pub fn lift_program(prog: &BeamProgram) -> Result<SsaProgram, CompileError> {
+    let plan = lift_prepare(prog)?;
+    let mut literals = plan.literals;
+    let mut functions = Vec::with_capacity(plan.ctx.funcs.len());
+    let mut f = 0;
+    while f < plan.ctx.funcs.len() {
+        let (func, lits) = lift::lift_function(&plan.ctx, &literals, FuncId(f as u32))?;
+        verify::verify_function(&func)?;
+        let mut k = 0;
+        while k < lits.len() {
+            literals.push(lits[k].clone());
+            k += 1;
+        }
+        functions.push(func);
+        f += 1;
+    }
+    program_tables(
+        &plan.ctx,
+        functions,
+        literals,
+        &plan.exports_in_order,
+        &plan.fun_keys,
+        plan.records,
+    )
 }

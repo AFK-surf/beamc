@@ -44,6 +44,21 @@ fn claim_holds(claims: &[NoEscapeParam], live: &[bool], f: u32, k: u32) -> bool 
 /// top `O(F^3)` hotspot in `opt/escape.rs:27-36, 94-120`.
 pub type ClaimIndex = alloc::vec::Vec<alloc::vec::Vec<(u32, u32)>>;
 
+/// Claim index covering every claim (`nf` at least the program's function count and past
+/// every claimed function), so `claim_holds_idx` agrees with `claim_holds` for any callee.
+pub fn full_claim_index(claims: &[NoEscapeParam], nf: usize) -> ClaimIndex {
+    let mut n = nf;
+    let mut c = 0;
+    while c < claims.len() {
+        let fi = claims[c].func.0 as usize;
+        if fi >= n {
+            n = fi + 1;
+        }
+        c += 1;
+    }
+    build_claim_index(claims, n)
+}
+
 /// Build the per-function claim index. `claim_at(claims, nf)[f][i] = (param, claim_idx)`.
 pub fn build_claim_index(claims: &[NoEscapeParam], nf: usize) -> ClaimIndex {
     let mut idx: ClaimIndex = alloc::vec::Vec::new();
@@ -476,6 +491,7 @@ pub fn apply(
     claims: &[NoEscapeParam],
 ) -> EscapeStats {
     let live = verify_noescape(p, claims);
+    let cidx = full_claim_index(claims, p.functions.len());
     let mut st = EscapeStats::default();
     let mut h = 0;
     while h < hints.len() {
@@ -491,7 +507,7 @@ pub fn apply(
                             p.functions[fi].blocks[block as usize].instrs[idx as usize],
                             SsaInstr::MakeTuple { .. }
                         );
-                        if is_tuple && read_only_uses(&p.functions[fi], w.val, claims, &live) {
+                        if is_tuple && read_only_uses_idx(&p.functions[fi], w.val, &cidx, &live) {
                             if let SsaInstr::MakeTuple { stack_alloc, .. } =
                                 &mut p.functions[fi].blocks[block as usize].instrs[idx as usize]
                             {
@@ -553,41 +569,57 @@ pub fn apply(
 /// Returns the number of cleared flags.
 pub fn sanitize_flags(p: &mut SsaProgram, fx: &Facts, claims: &[NoEscapeParam]) -> u32 {
     let live = verify_noescape(p, claims);
+    let cidx = full_claim_index(claims, p.functions.len());
     let mut cleared: u32 = 0;
     let mut fi = 0;
     while fi < p.functions.len() {
-        let defs = cfg::def_sites(&p.functions[fi]);
-        let mut b = 0;
-        while b < p.functions[fi].blocks.len() {
-            let mut i = 0;
-            while i < p.functions[fi].blocks[b].instrs.len() {
-                let bad = match &p.functions[fi].blocks[b].instrs[i] {
-                    SsaInstr::MakeTuple {
-                        dst,
-                        stack_alloc: true,
-                        ..
-                    } => !read_only_uses(&p.functions[fi], *dst, claims, &live),
-                    SsaInstr::Send {
-                        pid,
-                        msg,
-                        move_unique: true,
-                        ..
-                    } => *pid == *msg || !unique_tree(&p.functions[fi], &defs, fx, fi, *msg),
-                    _ => false,
-                };
-                if bad {
-                    match &mut p.functions[fi].blocks[b].instrs[i] {
-                        SsaInstr::MakeTuple { stack_alloc, .. } => *stack_alloc = false,
-                        SsaInstr::Send { move_unique, .. } => *move_unique = false,
-                        _ => {}
-                    }
-                    cleared += 1;
-                }
-                i += 1;
-            }
-            b += 1;
-        }
+        cleared += sanitize_function_flags(&mut p.functions[fi], fi, fx, &cidx, &live);
         fi += 1;
+    }
+    cleared
+}
+
+/// `sanitize_flags` for function `fi` alone, given `live = verify_noescape(p, claims)` and
+/// `cidx = full_claim_index(claims, p.functions.len())` of the whole program
+/// (function-local: the driver runs it on all cores, Track 9B).
+pub fn sanitize_function_flags(
+    f: &mut SsaFunction,
+    fi: usize,
+    fx: &Facts,
+    cidx: &ClaimIndex,
+    live: &[bool],
+) -> u32 {
+    let mut cleared: u32 = 0;
+    let defs = cfg::def_sites(f);
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let mut i = 0;
+        while i < f.blocks[b].instrs.len() {
+            let bad = match &f.blocks[b].instrs[i] {
+                SsaInstr::MakeTuple {
+                    dst,
+                    stack_alloc: true,
+                    ..
+                } => !read_only_uses_idx(f, *dst, cidx, live),
+                SsaInstr::Send {
+                    pid,
+                    msg,
+                    move_unique: true,
+                    ..
+                } => *pid == *msg || !unique_tree(f, &defs, fx, fi, *msg),
+                _ => false,
+            };
+            if bad {
+                match &mut f.blocks[b].instrs[i] {
+                    SsaInstr::MakeTuple { stack_alloc, .. } => *stack_alloc = false,
+                    SsaInstr::Send { move_unique, .. } => *move_unique = false,
+                    _ => {}
+                }
+                cleared += 1;
+            }
+            i += 1;
+        }
+        b += 1;
     }
     cleared
 }

@@ -22,7 +22,9 @@
 //!    BEAM instructions (the package bodies are independent, so `go build` can use every
 //!    core). `go build` user-cold as above.
 //! 3. **warm rebuild**: no change (`beamc --cache-dir` whole-program hit vs `go build` with
-//!    a warm `GOCACHE`) and one module changed (`beamc_bench` variant / one Go package).
+//!    a warm `GOCACHE`) and one module changed, twice: a function body edited (`beamc_bench`
+//!    `mk_point/1` constant / a constant of one Go function) and an exported function added
+//!    (`beamc_bench` variant / one Go package), each against a cache of the unchanged program.
 //!
 //! Writes `beamc-vs-go.md` under `--out` (default `<workspace>/target/beamc-vs-go`) and
 //! prints it.
@@ -535,10 +537,22 @@ fn main() {
     vs.push_str("\nbeamc_7c_extra(X) -> X * 3 + 1.\n");
     std::fs::write(&variant_src, vs).unwrap();
     sh(Command::new(&cli.erlc).arg("-o").arg(&variant_dir).arg(&variant_src));
+    // Track 9B: the edit-compile-test inner loop — one function body edited, same functions,
+    // exports, atoms and literals.
+    let body_dir = out.join("erl-body");
+    std::fs::create_dir_all(&body_dir).unwrap();
+    let body_src = body_dir.join("beamc_bench.erl");
+    let orig_src = std::fs::read_to_string(&src).unwrap();
+    let edited = orig_src.replacen("y = N * 3}", "y = N * 5}", 1);
+    assert_ne!(edited, orig_src, "body-edit anchor `y = N * 3}}` not found in beamc_bench.erl");
+    std::fs::write(&body_src, edited).unwrap();
+    sh(Command::new(&cli.erlc).arg("-o").arg(&body_dir).arg(&body_src));
     let mut prog_a = warm_mods.clone();
     prog_a.push(bench_beam.clone());
     let mut prog_b = warm_mods.clone();
     prog_b.push(variant_dir.join("beamc_bench.beam"));
+    let mut prog_c = warm_mods.clone();
+    prog_c.push(body_dir.join("beamc_bench.beam"));
     let cache = out.join("beamc-cas");
     let cache_s = cache.to_string_lossy().into_owned();
     rm(&cache);
@@ -554,6 +568,16 @@ fn main() {
                 .args(&prog_a));
         },
         || beamc(&["--timings", "--cache-dir", &cache_s, "-o", "/dev/null"], &prog_b),
+    );
+    let b_body = best(
+        runs,
+        || {
+            rm(&cache);
+            sh(Command::new(&cli.beamc)
+                .args(["--cache-dir", &cache_s, "-o", "/dev/null"])
+                .args(&prog_a));
+        },
+        || beamc(&["--timings", "--cache-dir", &cache_s, "-o", "/dev/null"], &prog_c),
     );
     // Go: the generated module of the same modules + gobench as package `main`.
     let gw = out.join("gen-warm");
@@ -575,9 +599,22 @@ fn main() {
         || go(&gc, &gw).args(["build", "-o", "/dev/null", "."]).clone_cmd(),
     );
     std::fs::write(&changed, &orig).unwrap();
+    sh(go(&gc, &gw).args(["build", "-o", "/dev/null", "."]));
+    let anchor = "\tx := a + 0\n";
+    assert!(orig.contains(anchor), "Go body-edit anchor not found");
+    let mut flip = 0usize;
+    let g_body = best(
+        runs,
+        || {
+            flip += 1;
+            std::fs::write(&changed, orig.replacen(anchor, &format!("\tx := a + {}\n", 100 + flip), 1)).unwrap();
+        },
+        || go(&gc, &gw).args(["build", "-o", "/dev/null", "."]).clone_cmd(),
+    );
+    std::fs::write(&changed, &orig).unwrap();
     let _ = writeln!(
         md,
-        "## 3. Rebuilds of a {}-module program\n\n| rebuild | beamc wall s | beamc CPU s | go build wall s | go CPU s | beamc / go |\n|---|---:|---:|---:|---:|---:|\n| cold (beamc with empty `--cache-dir`) | {:.2} | {:.2} | — | — | — |\n| no change (warm cache) | {:.3} | {:.3} | {:.3} | {:.3} | {:.2}x |\n| one module changed | {:.2} | {:.2} | {:.3} | {:.3} | {:.2}x |\n",
+        "## 3. Rebuilds of a {}-module program\n\n| rebuild | beamc wall s | beamc CPU s | go build wall s | go CPU s | beamc / go |\n|---|---:|---:|---:|---:|---:|\n| cold (beamc with empty `--cache-dir`) | {:.2} | {:.2} | — | — | — |\n| no change (warm cache) | {:.3} | {:.3} | {:.3} | {:.3} | {:.2}x |\n| one module changed: function body edited | {:.2} | {:.2} | {:.3} | {:.3} | {:.2}x |\n| one module changed: exported function added | {:.2} | {:.2} | {:.3} | {:.3} | {:.2}x |\n",
         prog_a.len(),
         b_cold_cas.wall,
         b_cold_cas.cpu,
@@ -586,20 +623,27 @@ fn main() {
         g_warm.wall,
         g_warm.cpu,
         b_warm.wall / g_warm.wall,
+        b_body.wall,
+        b_body.cpu,
+        g_body.wall,
+        g_body.cpu,
+        b_body.wall / g_body.wall,
         b_change.wall,
         b_change.cpu,
         g_change.wall,
         g_change.cpu,
         b_change.wall / g_change.wall
     );
-    let rows = timing_rows(&b_change.stderr);
-    if !rows.is_empty() {
-        let _ = writeln!(md, "One-module-change `--timings`: {}", rows
-            .iter()
-            .filter(|(n, ms, _)| *ms >= 50.0 && n != "total")
-            .map(|(n, ms, _)| format!("`{n}` {ms:.0} ms"))
-            .collect::<Vec<_>>()
-            .join(", "));
+    for (what, r) in [("body edit", &b_body), ("added function", &b_change)] {
+        let rows = timing_rows(&r.stderr);
+        if !rows.is_empty() {
+            let _ = writeln!(md, "One-module-change ({what}) `--timings`: {}\n", rows
+                .iter()
+                .filter(|(n, ms, _)| *ms >= 50.0 && n != "total")
+                .map(|(n, ms, _)| format!("`{n}` {ms:.0} ms"))
+                .collect::<Vec<_>>()
+                .join(", "));
+        }
     }
     let _ = writeln!(
         md,

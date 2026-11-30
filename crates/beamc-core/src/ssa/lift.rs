@@ -176,7 +176,11 @@ struct FnLift<'a, 'p> {
     ctx: &'a ProgCtx<'p>,
     m: &'a BeamModule,
     mc: &'a ModCtx,
-    lits: &'a mut Vec<LitNode>,
+    /// The program's literal pool as of this function (read-only; module literals).
+    lits: &'a [LitNode],
+    /// Literal nodes this function adds; node `k` gets pool index `lit_base + k`.
+    new_lits: Vec<LitNode>,
+    lit_base: u32,
     fi: FuncInfo,
     lay: Layout,
     // BEAM blocks
@@ -197,11 +201,16 @@ struct FnLift<'a, 'p> {
     hstack: HStack,
 }
 
+/// Lift function `fid` against the read-only literal pool `lits`. Literal nodes the function
+/// needs beyond the pool (big integers, floats; leaves only) are returned in order; the
+/// `k`-th one is referenced as pool index `lits.len() + k`, so appending them to the pool
+/// gives the sequential lifter's pool, and a function lifted against a shorter pool only
+/// needs its `ConstLiteral`s at or above `lits.len()` shifted (`program::rebase_literals`).
 pub fn lift_function(
     ctx: &ProgCtx,
-    lits: &mut Vec<LitNode>,
+    lits: &[LitNode],
     fid: FuncId,
-) -> Result<SsaFunction, CompileError> {
+) -> Result<(SsaFunction, Vec<LitNode>), CompileError> {
     let fi = ctx.funcs[fid.0 as usize];
     let m = &ctx.prog.modules[fi.module as usize];
     let mc = &ctx.mods[fi.module as usize];
@@ -212,6 +221,8 @@ pub fn lift_function(
         m,
         mc,
         lits,
+        new_lits: Vec::new(),
+        lit_base: lits.len() as u32,
         fi,
         lay: Layout {
             nx: 0,
@@ -239,7 +250,8 @@ pub fn lift_function(
     l.liveness();
     l.lift_all()?;
     let blocks = super::verify::compact_and_mark_loops(l.blocks)?;
-    Ok(SsaFunction {
+    let new_lits = l.new_lits;
+    let f = SsaFunction {
         id: fid,
         mod_atom: mc.mod_atom,
         fun_atom: fi.fun_atom,
@@ -249,7 +261,8 @@ pub fn lift_function(
         ret_types: alloc::vec![ValType::Term],
         blocks,
         val_types: l.val_types,
-    })
+    };
+    Ok((f, new_lits))
 }
 
 impl<'a, 'p> FnLift<'a, 'p> {
@@ -1197,8 +1210,18 @@ impl<'a, 'p> FnLift<'a, 'p> {
     }
 
     fn push_lit(&mut self, n: LitNode) -> u32 {
-        self.lits.push(n);
-        (self.lits.len() - 1) as u32
+        self.new_lits.push(n);
+        self.lit_base + (self.new_lits.len() - 1) as u32
+    }
+
+    /// Pool node `i` (a module literal, or one this function added).
+    fn lit(&self, i: u32) -> &LitNode {
+        let k = i as usize;
+        if k < self.lits.len() {
+            &self.lits[k]
+        } else {
+            &self.new_lits[k - self.lit_base as usize]
+        }
     }
 
     fn const_small(&mut self, v: i64) -> ValId {
@@ -1276,7 +1299,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
         }
         let bits = match a {
             BeamArg::FloatBits(b) => Some(*b),
-            BeamArg::LiteralRef(i) => match self.lits[self.lit_root(*i) as usize] {
+            BeamArg::LiteralRef(i) => match *self.lit(self.lit_root(*i)) {
                 LitNode::FloatBits(b) => Some(b),
                 _ => None,
             },
@@ -1519,7 +1542,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
     }
 
     fn lit_atom_name(&self, node: u32) -> &str {
-        match self.lits[node as usize] {
+        match *self.lit(node) {
             LitNode::Atom(g) => &self.ctx.atoms.names[g as usize],
             _ => "",
         }
@@ -1535,7 +1558,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
                 let mut guard = 0;
                 while guard < 64 {
                     guard += 1;
-                    match &self.lits[cur as usize] {
+                    match self.lit(cur) {
                         LitNode::Cons { head, tail } => {
                             let name = self.lit_atom_name(*head);
                             if name == "little" {
@@ -1570,9 +1593,9 @@ impl<'a, 'p> FnLift<'a, 'p> {
             }
             BeamArg::LiteralRef(i) => {
                 let root = self.lit_root(*i);
-                match &self.lits[root as usize] {
+                match self.lit(root) {
                     LitNode::Tuple(el) if el.len() == 2 => {
-                        match (&self.lits[el[0] as usize], &self.lits[el[1] as usize]) {
+                        match (self.lit(el[0]), self.lit(el[1])) {
                             (LitNode::Atom(mg), LitNode::Atom(ng)) => Ok(Some(RecordRef {
                                 mod_atom: *mg,
                                 name_atom: *ng,
