@@ -44,6 +44,14 @@ pub fn check_program(p: &SsaProgram) -> Result<(), CompileError> {
         check_function(p, i)?;
         i += 1;
     }
+    let at = super::callgraph::address_taken(p);
+    let mut f = 0;
+    while f < p.functions.len() {
+        if at.contains(f) && p.functions[f].conv != CallConv::Boxed {
+            return Err(err("address-taken function must use the Boxed ABI", f as u32));
+        }
+        f += 1;
+    }
     let mut e = 0;
     while e < p.exports.len() {
         let fid = p.exports[e].3;
@@ -284,6 +292,36 @@ impl<'a> Ctx<'a> {
             | SsaInstr::RedsCheck { .. }
             | SsaInstr::HeapCheck { .. }
             | SsaInstr::Line { .. } => {}
+            SsaInstr::ConstLiteral { dst, lit } => {
+                self.want(*dst, ValType::Term)?;
+                if *lit as usize >= self.p.literals.len() {
+                    return Err(err("literal index out of range", self.fid));
+                }
+            }
+            SsaInstr::MakeFun { dst, callee, free } => {
+                self.want(*dst, ValType::Term)?;
+                self.want_all(free, ValType::Term)?;
+                if callee.0 as usize >= self.p.functions.len() {
+                    return Err(err("MakeFun callee out of range", self.fid));
+                }
+            }
+            SsaInstr::CallFun { dst, fun_val, args, .. } => {
+                self.want(*dst, ValType::Term)?;
+                self.want(*fun_val, ValType::Term)?;
+                self.want_all(args, ValType::Term)?;
+            }
+            SsaInstr::Prim { dsts, args, .. } => {
+                let mut k = 0;
+                while k < dsts.len() {
+                    self.ty(dsts[k])?;
+                    k += 1;
+                }
+                k = 0;
+                while k < args.len() {
+                    self.ty(args[k])?;
+                    k += 1;
+                }
+            }
         }
         Ok(())
     }
@@ -325,6 +363,25 @@ impl<'a> Ctx<'a> {
             }
             SsaTerm::Raise { reason, .. } => self.want(*reason, ValType::Term)?,
             SsaTerm::Unreachable => {}
+            SsaTerm::Switch { val, cases, default, default_args, .. } => {
+                self.ty(*val)?;
+                let mut k = 0;
+                while k < cases.len() {
+                    self.edge(cases[k].target, &cases[k].args)?;
+                    k += 1;
+                }
+                self.edge(*default, default_args)?;
+            }
+            SsaTerm::TailCallApply { mod_val, fun_val, args } => {
+                self.want(*mod_val, ValType::Term)?;
+                self.want(*fun_val, ValType::Term)?;
+                self.want_all(args, ValType::Term)?;
+            }
+            SsaTerm::TailCallFun { fun_val, args } => {
+                self.want(*fun_val, ValType::Term)?;
+                self.want_all(args, ValType::Term)?;
+            }
+            SsaTerm::TailCallBif { args, .. } => self.want_all(args, ValType::Term)?,
         }
         Ok(())
     }

@@ -7,7 +7,8 @@ use super::facts::Facts;
 use super::ir;
 use super::rewrite;
 use super::util::BitSet;
-use crate::ssa::{BlockId, FuncId, SsaBlock, SsaInstr, SsaProgram, SsaTerm, ValId};
+use crate::ssa::{BlockId, FuncId, SsaBlock, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
+use crate::witness::ValFact;
 use crate::witness::InlineSitePlan;
 use alloc::vec::Vec;
 
@@ -30,7 +31,12 @@ pub fn resolve(p: &SsaProgram, plans: &[InlineSitePlan], recursive: &BitSet) -> 
         let pl = &plans[k];
         let ci = pl.caller.0 as usize;
         let ce = pl.callee.0 as usize;
-        if ci < p.functions.len() && ce < p.functions.len() && ci != ce && !recursive.contains(ce) {
+        if ci < p.functions.len()
+            && ce < p.functions.len()
+            && ci != ce
+            && !recursive.contains(ce)
+            && !super::callgraph::is_nif_stub(&p.functions[ce])
+        {
             let f = &p.functions[ci];
             let bi = pl.block.0 as usize;
             if bi < f.blocks.len() && (pl.instr_idx as usize) < f.blocks[bi].instrs.len() {
@@ -230,41 +236,41 @@ pub fn inline_site(p: &mut SsaProgram, fx: &mut Facts, key: &InlineKey) -> bool 
     }
     // Tail calls inside the inlined body become calls + jump to the continuation.
     q = 0;
-    let mut fixups: Vec<(usize, FuncId, Vec<ValId>)> = Vec::new();
     while q < callee.blocks.len() {
         let bi = (base as usize) + q;
-        if let SsaTerm::TailCallDirect { callee: g, args } = &p.functions[ci].blocks[bi].term {
-            fixups.push((bi, *g, args.clone()));
+        let t = p.functions[ci].blocks[bi].term.clone();
+        let call: Option<(SsaInstr, Vec<ValId>)> = match t {
+            SsaTerm::TailCallDirect { callee: g, args: targs } => {
+                let rts = p.functions[g.0 as usize].ret_types.clone();
+                let mut ds: Vec<ValId> = Vec::with_capacity(rts.len());
+                let mut r = 0;
+                while r < rts.len() {
+                    let fact = if r < fx.rets[g.0 as usize].len() { fx.rets[g.0 as usize][r] } else { ValFact::Any };
+                    ds.push(rewrite::new_val(&mut p.functions[ci], fx, ci, rts[r], fact));
+                    r += 1;
+                }
+                Some((SsaInstr::CallDirect { dsts: ds.clone(), callee: g, args: targs, exc: None }, ds))
+            }
+            SsaTerm::TailCallApply { mod_val, fun_val, args: targs } => {
+                let d = rewrite::new_val(&mut p.functions[ci], fx, ci, ValType::Term, ValFact::Any);
+                Some((SsaInstr::CallApply { dst: d, mod_val, fun_val, args: targs, exc: None }, alloc::vec![d]))
+            }
+            SsaTerm::TailCallFun { fun_val, args: targs } => {
+                let d = rewrite::new_val(&mut p.functions[ci], fx, ci, ValType::Term, ValFact::Any);
+                Some((SsaInstr::CallFun { dst: d, fun_val, args: targs, exc: None }, alloc::vec![d]))
+            }
+            SsaTerm::TailCallBif { mod_atom, fun_atom, args: targs } => {
+                let d = rewrite::new_val(&mut p.functions[ci], fx, ci, ValType::Term, ValFact::Any);
+                Some((SsaInstr::CallBif { dst: d, mod_atom, fun_atom, args: targs, exc: None }, alloc::vec![d]))
+            }
+            _ => None,
+        };
+        if let Some((ins, ds)) = call {
+            let f = &mut p.functions[ci];
+            f.blocks[bi].instrs.push(ins);
+            f.blocks[bi].term = SsaTerm::Jump { target: BlockId(cont), args: ds };
         }
         q += 1;
-    }
-    let mut x = 0;
-    while x < fixups.len() {
-        let (bi, g, ref targs) = fixups[x];
-        let rts = p.functions[g.0 as usize].ret_types.clone();
-        let mut ds: Vec<ValId> = Vec::with_capacity(rts.len());
-        let mut r = 0;
-        while r < rts.len() {
-            let fact = if g.0 as usize == ci || r >= fx.rets[g.0 as usize].len() {
-                crate::witness::ValFact::Any
-            } else {
-                fx.rets[g.0 as usize][r]
-            };
-            ds.push(rewrite::new_val(&mut p.functions[ci], fx, ci, rts[r], fact));
-            r += 1;
-        }
-        let f = &mut p.functions[ci];
-        f.blocks[bi].instrs.push(SsaInstr::CallDirect {
-            dsts: ds.clone(),
-            callee: g,
-            args: targs.clone(),
-            exc: None,
-        });
-        f.blocks[bi].term = SsaTerm::Jump {
-            target: BlockId(cont),
-            args: ds,
-        };
-        x += 1;
     }
     true
 }

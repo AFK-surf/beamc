@@ -87,12 +87,19 @@ pub fn dual_abi(p: &SsaProgram, inf: &Inference, sroa_planned: &[SroaReturnPlan]
             }
         }
         // Self tail calls become loops (core TCO runs before Dual ABI); others block I64 returns.
-        let tail_calls = f.blocks.iter().any(|b| matches!(&b.term, SsaTerm::TailCallDirect { callee, .. } if *callee != f.id));
+        let tail_calls = f.blocks.iter().any(|b| match &b.term {
+            SsaTerm::TailCallDirect { callee, .. } => *callee != f.id,
+            SsaTerm::TailCallApply { .. } | SsaTerm::TailCallFun { .. } | SsaTerm::TailCallBif { .. } => true,
+            _ => false,
+        });
         let mut rt = f.ret_types.clone();
         if !tail_calls {
-            for k in 0..rt.len() {
-                if rt[k] == ValType::Term && inf.rets_known[fi][k] && beamc_core::opt::facts::int_range(inf.rets[fi][k]).is_some() {
-                    rt[k] = ValType::I64;
+            for (k, slot) in rt.iter_mut().enumerate() {
+                if *slot == ValType::Term
+                    && inf.rets_known[fi][k]
+                    && beamc_core::opt::facts::int_range(inf.rets[fi][k]).is_some()
+                {
+                    *slot = ValType::I64;
                     any = true;
                 }
             }

@@ -17,7 +17,11 @@ use alloc::vec::Vec;
 /// Every `Return` returns one value defined by a `MakeTuple` of `arity` elements in `f`;
 /// no tail calls (they would return someone else's representation).
 pub fn returns_fresh_tuple(f: &SsaFunction, arity: u32) -> bool {
-    if f.ret_types.len() != 1 || f.ret_types[0] != ValType::Term || f.conv != CallConv::Boxed {
+    if f.ret_types.len() != 1
+        || f.ret_types[0] != ValType::Term
+        || f.conv != CallConv::Boxed
+        || super::callgraph::is_nif_stub(f)
+    {
         return false;
     }
     let defs = cfg::def_sites(f);
@@ -41,8 +45,9 @@ pub fn returns_fresh_tuple(f: &SsaFunction, arity: u32) -> bool {
                     }
                 }
             }
-            SsaTerm::TailCallDirect { .. } => ok = false,
-            _ => {}
+            SsaTerm::Raise { .. } | SsaTerm::Unreachable | SsaTerm::Jump { .. } | SsaTerm::Branch { .. } | SsaTerm::Switch { .. } => {}
+            // Any tail call returns someone else's representation.
+            _ => ok = false,
         }
         b += 1;
     }
@@ -458,7 +463,7 @@ pub fn sroa_phis(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     n
 }
 
-fn edges_into(f: &SsaFunction, b: usize) -> Vec<(u32, u8)> {
+fn edges_into(f: &SsaFunction, b: usize) -> Vec<(u32, u32)> {
     let all = rewrite::in_edges(f);
     all[b].clone()
 }
@@ -481,53 +486,19 @@ fn splice(args: &[ValId], k: usize, el: &[ValId]) -> Vec<ValId> {
     out
 }
 
-fn splice_edge(f: &mut SsaFunction, defs: &[DefSite], pred: usize, arm: u8, k: usize) {
-    let t = f.blocks[pred].term.clone();
-    let nt = match t {
-        SsaTerm::Jump { target, args } => {
-            let el = match tuple_elems(f, defs, args[k]) {
-                Some(e) => e,
-                None => Vec::new(),
-            };
-            SsaTerm::Jump {
-                target,
-                args: splice(&args, k, &el),
-            }
-        }
-        SsaTerm::Branch {
-            cond,
-            then_bb,
-            then_args,
-            else_bb,
-            else_args,
-        } => {
-            if arm == 1 {
-                let el = match tuple_elems(f, defs, then_args[k]) {
-                    Some(e) => e,
-                    None => Vec::new(),
-                };
-                SsaTerm::Branch {
-                    cond,
-                    then_bb,
-                    then_args: splice(&then_args, k, &el),
-                    else_bb,
-                    else_args,
-                }
-            } else {
-                let el = match tuple_elems(f, defs, else_args[k]) {
-                    Some(e) => e,
-                    None => Vec::new(),
-                };
-                SsaTerm::Branch {
-                    cond,
-                    then_bb,
-                    then_args,
-                    else_bb,
-                    else_args: splice(&else_args, k, &el),
-                }
-            }
-        }
-        other => other,
+fn splice_edge(f: &mut SsaFunction, defs: &[DefSite], pred: usize, arm: u32, k: usize) {
+    let old = match ir::arm_args(&f.blocks[pred].term, arm) {
+        Some(a) => a.clone(),
+        None => Vec::new(),
     };
-    f.blocks[pred].term = nt;
+    if k < old.len() {
+        let el = match tuple_elems(f, defs, old[k]) {
+            Some(e) => e,
+            None => Vec::new(),
+        };
+        let n = splice(&old, k, &el);
+        if let Some(a) = ir::arm_args_mut(&mut f.blocks[pred].term, arm) {
+            *a = n;
+        }
+    }
 }

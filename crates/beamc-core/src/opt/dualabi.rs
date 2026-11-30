@@ -21,6 +21,9 @@ fn valid(p: &SsaProgram, fx: &Facts, w: &FuncTypeWitness) -> bool {
         return false;
     }
     let f = &p.functions[fi];
+    if super::callgraph::is_nif_stub(f) {
+        return false;
+    }
     if f.conv != CallConv::Boxed
         || w.param_types.len() != f.param_types.len()
         || w.ret_types.len() != f.ret_types.len()
@@ -61,7 +64,13 @@ fn valid(p: &SsaProgram, fx: &Facts, w: &FuncTypeWitness) -> bool {
         // value through the unboxed convention.
         let mut b = 0;
         while b < f.blocks.len() {
-            if let SsaTerm::TailCallDirect { .. } = f.blocks[b].term {
+            if matches!(
+                f.blocks[b].term,
+                SsaTerm::TailCallDirect { .. }
+                    | SsaTerm::TailCallApply { .. }
+                    | SsaTerm::TailCallFun { .. }
+                    | SsaTerm::TailCallBif { .. }
+            ) {
                 ok = false;
             }
             b += 1;
@@ -97,6 +106,8 @@ pub struct Spec {
     pub rets: Vec<ValType>,
     pub orig_params: Vec<ValType>,
     pub orig_rets: Vec<ValType>,
+    /// Generic slow-path clone (only entered with non-fixnum arguments).
+    pub generic: Option<usize>,
 }
 
 /// Apply all valid witnesses. Returns the applied specializations.
@@ -114,7 +125,9 @@ pub fn dual_abi(
             done.insert(fi);
             let op = p.functions[fi].param_types.clone();
             let or = p.functions[fi].ret_types.clone();
+            let before = p.functions.len();
             let w = specialize(p, fx, fi, &ws[k].param_types, &ws[k].ret_types);
+            let generic = if p.functions.len() > before + 1 { Some(before + 1) } else { None };
             out.push(Spec {
                 wrapper: fi,
                 worker: w,
@@ -122,6 +135,7 @@ pub fn dual_abi(
                 rets: ws[k].ret_types.clone(),
                 orig_params: op,
                 orig_rets: or,
+                generic,
             });
         }
         k += 1;
@@ -380,6 +394,7 @@ fn specialize(
         rets: sr.to_vec(),
         orig_params: orig.param_types.clone(),
         orig_rets: orig.ret_types.clone(),
+        generic: gid,
     };
     // --- Redirect proven-fixnum direct call sites to the worker --------------------
     let nf = p.functions.len();

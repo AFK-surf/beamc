@@ -1,24 +1,68 @@
 //! Closed-world call graph: address-taken set and recursion (SCC) detection.
 
 use super::util::{BitSet, Stack};
-use crate::ssa::{SsaInstr, SsaProgram, SsaTerm};
+use crate::ssa::{PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm};
 use alloc::vec::Vec;
 
-/// Functions reachable other than through `CallDirect`/`TailCallDirect` (exported,
-/// apply targets, closure targets). Today `SsaProgram` has no fun-reference
-/// instruction, so the lifter lists every closure target in `exports`; when
-/// `SsaInstr::MakeFun { callee, .. }` lands, its `callee` is added here.
+/// Functions reachable other than through `CallDirect`/`TailCallDirect`: exported
+/// functions (also apply targets), `-on_load` functions and every `MakeFun` closure
+/// target. Their parameters can receive arbitrary terms.
 pub fn address_taken(p: &SsaProgram) -> BitSet {
-    let mut s = BitSet::new(p.functions.len());
+    let nf = p.functions.len();
+    let mut s = BitSet::new(nf);
     let mut k = 0;
     while k < p.exports.len() {
         let f = p.exports[k].3 .0 as usize;
-        if f < p.functions.len() {
+        if f < nf {
             s.insert(f);
         }
         k += 1;
     }
+    k = 0;
+    while k < p.on_load.len() {
+        let f = p.on_load[k].0 as usize;
+        if f < nf {
+            s.insert(f);
+        }
+        k += 1;
+    }
+    let mut fi = 0;
+    while fi < nf {
+        let f = &p.functions[fi];
+        let mut b = 0;
+        while b < f.blocks.len() {
+            let mut i = 0;
+            while i < f.blocks[b].instrs.len() {
+                if let SsaInstr::MakeFun { callee, .. } = &f.blocks[b].instrs[i] {
+                    if (callee.0 as usize) < nf {
+                        s.insert(callee.0 as usize);
+                    }
+                }
+                i += 1;
+            }
+            b += 1;
+        }
+        fi += 1;
+    }
     s
+}
+
+/// A `-nifs` stub: a loaded NIF may replace the body at `PrimOp::NifStart`, so core never
+/// trusts its results, never inlines, clones or specializes it.
+pub fn is_nif_stub(f: &SsaFunction) -> bool {
+    let mut found = false;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let mut i = 0;
+        while i < f.blocks[b].instrs.len() {
+            if let SsaInstr::Prim { op: PrimOp::NifStart, .. } = &f.blocks[b].instrs[i] {
+                found = true;
+            }
+            i += 1;
+        }
+        b += 1;
+    }
+    found
 }
 
 /// Direct callees of each function (deduplicated not required).

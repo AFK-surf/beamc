@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use beamc_core::opt::regcheck::{allocatable, liveness};
 use beamc_core::opt::{cfg, ir};
-use beamc_core::ssa::{SsaFunction, SsaTerm, ValId, ValType};
+use beamc_core::ssa::{SsaFunction, ValId, ValType};
 use beamc_core::witness::{FuncRegAllocWitness, PhysLoc};
 use beamc_core::Target;
 
@@ -73,21 +73,14 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
             live.union_with(&live_in[s.0 as usize]);
         }
         // moves: block args -> params
-        match &blk.term {
-            SsaTerm::Jump { target, args } => {
+        let mut arms = Vec::new();
+        ir::term_arms(&blk.term, &mut arms);
+        for (arm, tb) in arms {
+            if let Some(args) = ir::arm_args(&blk.term, arm) {
                 for (k, a) in args.iter().enumerate() {
-                    ig.moves.push((a.0, f.blocks[target.0 as usize].params[k].0));
+                    ig.moves.push((a.0, f.blocks[tb.0 as usize].params[k].0));
                 }
             }
-            SsaTerm::Branch { then_bb, then_args, else_bb, else_args, .. } => {
-                for (k, a) in then_args.iter().enumerate() {
-                    ig.moves.push((a.0, f.blocks[then_bb.0 as usize].params[k].0));
-                }
-                for (k, a) in else_args.iter().enumerate() {
-                    ig.moves.push((a.0, f.blocks[else_bb.0 as usize].params[k].0));
-                }
-            }
-            _ => {}
         }
         let mut tmp = Vec::new();
         ir::term_uses(&blk.term, &mut tmp);

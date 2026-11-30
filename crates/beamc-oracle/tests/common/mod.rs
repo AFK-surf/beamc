@@ -128,6 +128,7 @@ pub fn program(functions: Vec<SsaFunction>, exports: &[u32]) -> SsaProgram {
         atom_table: (0..64).map(|i| format!("a{i}")).collect(),
         functions,
         exports: exports.iter().map(|&f| (0, f, 0, FuncId(f))).collect(),
+        ..Default::default()
     }
 }
 
@@ -598,6 +599,35 @@ impl<'a> Eval<'a> {
                         }
                         vals[dst.0 as usize] = Some(Val::T(m));
                     }
+                    SsaInstr::ConstLiteral { dst, lit } => {
+                        let t = match p.literals.get(*lit as usize) {
+                            Some(LitNode::Small(v)) => Term::Int(*v as i128),
+                            Some(LitNode::Atom(a)) => Term::Atom(*a),
+                            Some(LitNode::Nil) => Term::Nil,
+                            _ => return Err(Stop::Ub("unsupported literal".into())),
+                        };
+                        vals[dst.0 as usize] = Some(Val::T(t));
+                    }
+                    SsaInstr::Prim { dsts, op: PrimOp::Cmp(c), args, fail: None } if dsts.len() == 1 && args.len() == 2 => {
+                        let (a, b2) = (term!(args[0]), term!(args[1]));
+                        let lt = term_lt(&a, &b2);
+                        let eq = a == b2;
+                        let r = match c {
+                            CmpOp::Lt => lt,
+                            CmpOp::Ge => !lt,
+                            CmpOp::EqExact | CmpOp::Eq => eq,
+                            CmpOp::NeExact | CmpOp::Ne => !eq,
+                        };
+                        vals[dsts[0].0 as usize] = Some(if ty(&dsts[0]) == ValType::Bool {
+                            Val::B(r)
+                        } else {
+                            Val::T(Term::Atom(if r { ATOM_TRUE } else { ATOM_FALSE }))
+                        });
+                    }
+                    SsaInstr::Prim { dsts, op: PrimOp::TypeTest(TypeTest::Integer), args, fail: None } if dsts.len() == 1 => {
+                        let a = term!(args[0]);
+                        vals[dsts[0].0 as usize] = Some(Val::B(matches!(a, Term::Int(_))));
+                    }
                     SsaInstr::RedsCheck { cost } => self.reds += *cost as u64,
                     SsaInstr::HeapCheck { .. } | SsaInstr::Line { .. } => {}
                     other => return Err(Stop::Ub(format!("unsupported in reference evaluator: {other:?}"))),
@@ -661,6 +691,29 @@ impl<'a> Eval<'a> {
                     return Err(Stop::Exc(*class, r));
                 }
                 SsaTerm::Unreachable => return Err(Stop::Ub("reached Unreachable".into())),
+                SsaTerm::Switch { val, kind, cases, default, default_args } => {
+                    let v = term!(val);
+                    let mut chosen: Option<(BlockId, &Vec<ValId>)> = None;
+                    for c in cases {
+                        let hit = match (kind, c.key, &v) {
+                            (SwitchKind::Exact, SwitchKey::Small(k), Term::Int(x)) => *x == k as i128,
+                            (SwitchKind::Exact, SwitchKey::Atom(a), Term::Atom(y)) => a == *y,
+                            (SwitchKind::TupleArity, SwitchKey::Small(k), Term::Tuple(o)) => o.elems.len() as i64 == k,
+                            _ => false,
+                        };
+                        if hit && chosen.is_none() {
+                            chosen = Some((c.target, &c.args));
+                        }
+                    }
+                    let (t, args) = chosen.unwrap_or((*default, default_args));
+                    let mut a = Vec::new();
+                    for x in args {
+                        a.push(get!(x));
+                    }
+                    b = t.0 as usize;
+                    incoming = a;
+                }
+                other => return Err(Stop::Ub(format!("unsupported terminator: {other:?}"))),
             }
         }
     }

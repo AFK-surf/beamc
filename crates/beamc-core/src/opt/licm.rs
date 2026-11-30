@@ -20,6 +20,7 @@ fn speculatable(p: &SsaProgram, fi: usize, fx: &Facts, i: &SsaInstr) -> bool {
         | SsaInstr::ConstAtom { .. }
         | SsaInstr::ConstNil { .. }
         | SsaInstr::ConstFloatBits { .. }
+        | SsaInstr::ConstLiteral { .. }
         | SsaInstr::CmpEq { .. }
         | SsaInstr::CmpLt { .. } => true,
         // A non-fixnum `BoxI64` allocates a bignum: only a proven fixnum is a pure tag.
@@ -48,7 +49,7 @@ fn speculatable(p: &SsaProgram, fi: usize, fx: &Facts, i: &SsaInstr) -> bool {
 }
 
 /// Find or create a preheader for loop header `h` with body `body`; returns its index.
-fn preheader(
+pub fn preheader(
     p: &mut SsaProgram,
     fi: usize,
     fx: &mut Facts,

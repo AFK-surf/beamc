@@ -17,7 +17,9 @@ use super::cfg::{self, DefSite};
 use super::ir;
 use super::util::{BitSet, Stack};
 use crate::abi::{ATOM_FALSE, ATOM_TRUE};
-use crate::ssa::{SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
+use crate::ssa::{
+    BlockId, CmpOp, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, SwitchKey, SwitchKind, TypeTest, ValId, ValType,
+};
 use crate::witness::{FuncFactsWitness, ValFact};
 use alloc::vec::Vec;
 
@@ -380,10 +382,122 @@ fn get(vals: &[ValFact], v: ValId) -> ValFact {
     }
 }
 
+/// Greatest lower bound when both facts are sound for the same value (`a` kept when
+/// they contradict, which only happens on dead paths).
+pub fn meet(a: ValFact, b: ValFact) -> ValFact {
+    if leq(a, b) {
+        a
+    } else if leq(b, a) {
+        b
+    } else {
+        match (a, b) {
+            (ValFact::SmallInt { lo: l1, hi: h1 }, ValFact::SmallInt { lo: l2, hi: h2 }) => {
+                let lo = if l1 > l2 { l1 } else { l2 };
+                let hi = if h1 < h2 { h1 } else { h2 };
+                if lo <= hi {
+                    ValFact::SmallInt { lo, hi }
+                } else {
+                    a
+                }
+            }
+            (ValFact::Boolean, ValFact::Atom { id }) | (ValFact::Atom { id }, ValFact::Boolean) => {
+                ValFact::Atom { id }
+            }
+            _ => a,
+        }
+    }
+}
+
+/// Fact of a literal-pool constant.
+pub fn lit_fact(lits: &[LitNode], lit: u32) -> ValFact {
+    let i = lit as usize;
+    if i >= lits.len() {
+        ValFact::Any
+    } else {
+        match &lits[i] {
+            LitNode::Small(v) => match small(*v, *v) {
+                Some(f) => f,
+                None => ValFact::Any,
+            },
+            LitNode::Atom(a) => ValFact::Atom { id: *a },
+            LitNode::Nil => ValFact::Nil,
+            LitNode::FloatBits(_) => ValFact::Float,
+            LitNode::Tuple(es) => ValFact::Tuple { arity: es.len() as u32 },
+            _ => ValFact::Any,
+        }
+    }
+}
+
+fn negate(d: u8) -> u8 {
+    if d == 1 {
+        0
+    } else if d == 0 {
+        1
+    } else {
+        2
+    }
+}
+
+fn type_test_fact(t: TypeTest, x: ValFact) -> u8 {
+    match (t, x) {
+        (_, ValFact::Any) => 2,
+        (TypeTest::Integer, ValFact::SmallInt { .. }) | (TypeTest::Number, ValFact::SmallInt { .. }) => 1,
+        (TypeTest::Float, ValFact::Float) | (TypeTest::Number, ValFact::Float) => 1,
+        (TypeTest::Atom, ValFact::Atom { .. }) | (TypeTest::Atom, ValFact::Boolean) => 1,
+        (TypeTest::Boolean, ValFact::Boolean) => 1,
+        (TypeTest::Boolean, ValFact::Atom { id }) => {
+            if is_bool_atom(id) {
+                1
+            } else {
+                0
+            }
+        }
+        (TypeTest::Nil, ValFact::Nil) | (TypeTest::List, ValFact::Nil) => 1,
+        (TypeTest::Tuple, ValFact::Tuple { .. }) => 1,
+        // A known fact of a different kind decides the remaining tests negatively.
+        (TypeTest::Integer, _)
+        | (TypeTest::Float, _)
+        | (TypeTest::Number, _)
+        | (TypeTest::Atom, _)
+        | (TypeTest::Boolean, _)
+        | (TypeTest::Nil, _)
+        | (TypeTest::Tuple, _) => 0,
+        _ => 2,
+    }
+}
+
+fn prim_fact(op: &PrimOp, args: &[ValId], vals: &[ValFact]) -> ValFact {
+    match op {
+        PrimOp::Cmp(c) => {
+            if args.len() == 2 {
+                let (x, y) = (get(vals, args[0]), get(vals, args[1]));
+                let d = match c {
+                    CmpOp::Lt => decide_lt(x, y),
+                    CmpOp::Ge => negate(decide_lt(x, y)),
+                    CmpOp::EqExact | CmpOp::Eq => decide_eq(x, y),
+                    CmpOp::NeExact | CmpOp::Ne => negate(decide_eq(x, y)),
+                };
+                bool_fact(d)
+            } else {
+                ValFact::Boolean
+            }
+        }
+        PrimOp::TypeTest(t) => {
+            if args.len() == 1 {
+                bool_fact(type_test_fact(*t, get(vals, args[0])))
+            } else {
+                ValFact::Boolean
+            }
+        }
+        _ => ValFact::Any,
+    }
+}
+
 /// Facts of the defs of `i` (same order as `ir::instr_defs`) on the fall-through path.
-/// `rets[g]` are the (claimed) return facts of function `g`.
+/// `rets[g]` are the (claimed) return facts of function `g`; `lits` the literal pool.
 pub fn transfer(
     f: &SsaFunction,
+    lits: &[LitNode],
     i: &SsaInstr,
     vals: &[ValFact],
     rets: &[Vec<ValFact>],
@@ -394,46 +508,28 @@ pub fn transfer(
         SsaInstr::ConstAtom { atom_id, .. } => out.push(ValFact::Atom { id: *atom_id }),
         SsaInstr::ConstNil { .. } => out.push(ValFact::Nil),
         SsaInstr::ConstFloatBits { .. } => out.push(ValFact::Float),
+        SsaInstr::ConstLiteral { lit, .. } => out.push(lit_fact(lits, *lit)),
         SsaInstr::BoxI64 { src, .. } => {
             let s = get(vals, *src);
-            out.push(if int_range(s).is_some() {
-                s
-            } else {
-                ValFact::Any
-            });
+            out.push(if int_range(s).is_some() { s } else { ValFact::Any });
         }
         SsaInstr::UnboxI64 { src, .. } => {
             let s = get(vals, *src);
             out.push(if int_range(s).is_some() { s } else { FIX_RANGE });
         }
-        SsaInstr::Add {
-            dst,
-            lhs,
-            rhs,
-            overflow,
-        } => out.push(arith_fact(
+        SsaInstr::Add { dst, lhs, rhs, overflow } => out.push(arith_fact(
             0,
             get(vals, *lhs),
             get(vals, *rhs),
             overflow.is_some() && is_term(f, *dst),
         )),
-        SsaInstr::Sub {
-            dst,
-            lhs,
-            rhs,
-            overflow,
-        } => out.push(arith_fact(
+        SsaInstr::Sub { dst, lhs, rhs, overflow } => out.push(arith_fact(
             1,
             get(vals, *lhs),
             get(vals, *rhs),
             overflow.is_some() && is_term(f, *dst),
         )),
-        SsaInstr::Mul {
-            dst,
-            lhs,
-            rhs,
-            overflow,
-        } => out.push(arith_fact(
+        SsaInstr::Mul { dst, lhs, rhs, overflow } => out.push(arith_fact(
             2,
             get(vals, *lhs),
             get(vals, *rhs),
@@ -441,21 +537,26 @@ pub fn transfer(
         )),
         SsaInstr::IntDiv { lhs, rhs, .. } => out.push(div_fact(get(vals, *lhs), get(vals, *rhs))),
         SsaInstr::IntRem { lhs, rhs, .. } => out.push(rem_fact(get(vals, *lhs), get(vals, *rhs))),
-        SsaInstr::CmpEq { lhs, rhs, .. } => {
-            out.push(bool_fact(decide_eq(get(vals, *lhs), get(vals, *rhs))))
-        }
-        SsaInstr::CmpLt { lhs, rhs, .. } => {
-            out.push(bool_fact(decide_lt(get(vals, *lhs), get(vals, *rhs))))
-        }
-        SsaInstr::MakeTuple { elems, .. } => out.push(ValFact::Tuple {
-            arity: elems.len() as u32,
-        }),
+        SsaInstr::CmpEq { lhs, rhs, .. } => out.push(bool_fact(decide_eq(get(vals, *lhs), get(vals, *rhs)))),
+        SsaInstr::CmpLt { lhs, rhs, .. } => out.push(bool_fact(decide_lt(get(vals, *lhs), get(vals, *rhs)))),
+        SsaInstr::MakeTuple { elems, .. } => out.push(ValFact::Tuple { arity: elems.len() as u32 }),
         SsaInstr::CallDirect { dsts, callee, .. } => {
             let c = callee.0 as usize;
             let mut k = 0;
             while k < dsts.len() {
                 if c < rets.len() && k < rets[c].len() {
                     out.push(rets[c][k]);
+                } else {
+                    out.push(ValFact::Any);
+                }
+                k += 1;
+            }
+        }
+        SsaInstr::Prim { dsts, op, args, .. } => {
+            let mut k = 0;
+            while k < dsts.len() {
+                if dsts.len() == 1 {
+                    out.push(prim_fact(op, args, vals));
                 } else {
                     out.push(ValFact::Any);
                 }
@@ -472,6 +573,8 @@ pub fn transfer(
         | SsaInstr::ConsTail { .. }
         | SsaInstr::CallBif { .. }
         | SsaInstr::CallApply { .. }
+        | SsaInstr::MakeFun { .. }
+        | SsaInstr::CallFun { .. }
         | SsaInstr::Send { .. } => out.push(ValFact::Any),
         SsaInstr::RecvWait { .. }
         | SsaInstr::RecvRemove
@@ -481,40 +584,89 @@ pub fn transfer(
     }
 }
 
-/// Result of refining a `Branch` edge.
+/// Result of refining one terminator edge: feasibility plus up to three value overrides
+/// (facts that hold *on this edge* for values passed as block arguments).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EdgeRefine {
     pub feasible: bool,
-    /// Refined facts for the compared operands (`lhs`, `rhs`) when `cmp` is known.
-    pub lhs: ValId,
-    pub rhs: ValId,
-    pub lhs_fact: ValFact,
-    pub rhs_fact: ValFact,
-    pub has_cmp: bool,
-    pub cond: ValId,
-    pub cond_fact: ValFact,
+    pub n: usize,
+    pub vals: [ValId; 3],
+    pub facts: [ValFact; 3],
+}
+
+impl EdgeRefine {
+    fn new() -> EdgeRefine {
+        EdgeRefine { feasible: true, n: 0, vals: [ValId(u32::MAX); 3], facts: [ValFact::Any; 3] }
+    }
+
+    fn add(&mut self, v: ValId, f: ValFact) {
+        if self.n < 3 {
+            self.vals[self.n] = v;
+            self.facts[self.n] = f;
+            self.n += 1;
+        }
+    }
+}
+
+/// Relation established on an edge between two compared values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rel {
+    None,
+    /// `x < y` holds (`true`) or `x >= y` holds (`false`).
+    Lt(ValId, ValId, bool),
+    /// `x == y` holds.
+    Eq(ValId, ValId),
+}
+
+fn cond_relation(f: &SsaFunction, defs: &[DefSite], cond: ValId, on_then: bool) -> Rel {
+    let ci = cond.0 as usize;
+    if ci >= defs.len() {
+        return Rel::None;
+    }
+    match defs[ci] {
+        DefSite::Instr { block, idx } => match &f.blocks[block as usize].instrs[idx as usize] {
+            SsaInstr::CmpLt { lhs, rhs, .. } => Rel::Lt(*lhs, *rhs, on_then),
+            SsaInstr::CmpEq { lhs, rhs, .. } => {
+                if on_then {
+                    Rel::Eq(*lhs, *rhs)
+                } else {
+                    Rel::None
+                }
+            }
+            SsaInstr::Prim { op: PrimOp::Cmp(c), args, .. } => {
+                if args.len() != 2 {
+                    Rel::None
+                } else {
+                    match c {
+                        CmpOp::Lt => Rel::Lt(args[0], args[1], on_then),
+                        CmpOp::Ge => Rel::Lt(args[0], args[1], !on_then),
+                        CmpOp::EqExact | CmpOp::Eq => {
+                            if on_then {
+                                Rel::Eq(args[0], args[1])
+                            } else {
+                                Rel::None
+                            }
+                        }
+                        CmpOp::NeExact | CmpOp::Ne => {
+                            if on_then {
+                                Rel::None
+                            } else {
+                                Rel::Eq(args[0], args[1])
+                            }
+                        }
+                    }
+                }
+            }
+            _ => Rel::None,
+        },
+        _ => Rel::None,
+    }
 }
 
 /// Refine facts along the `then` (`on_then == true`) or `else` edge of a branch on `cond`.
-pub fn refine_edge(
-    f: &SsaFunction,
-    defs: &[DefSite],
-    vals: &[ValFact],
-    cond: ValId,
-    on_then: bool,
-) -> EdgeRefine {
+pub fn refine_edge(f: &SsaFunction, defs: &[DefSite], vals: &[ValFact], cond: ValId, on_then: bool) -> EdgeRefine {
     let cf = get(vals, cond);
-    let mut r = EdgeRefine {
-        feasible: true,
-        lhs: cond,
-        rhs: cond,
-        lhs_fact: ValFact::Any,
-        rhs_fact: ValFact::Any,
-        has_cmp: false,
-        cond,
-        cond_fact: cf,
-    };
-    // Decided condition.
+    let mut r = EdgeRefine::new();
     if on_then {
         match cf {
             ValFact::Atom { id } => {
@@ -522,10 +674,8 @@ pub fn refine_edge(
                     r.feasible = false;
                 }
             }
-            ValFact::SmallInt { .. } | ValFact::Nil | ValFact::Tuple { .. } | ValFact::Float => {
-                r.feasible = false
-            }
-            _ => r.cond_fact = ValFact::Atom { id: ATOM_TRUE },
+            ValFact::SmallInt { .. } | ValFact::Nil | ValFact::Tuple { .. } | ValFact::Float => r.feasible = false,
+            _ => r.add(cond, ValFact::Atom { id: ATOM_TRUE }),
         }
     } else {
         match cf {
@@ -534,77 +684,140 @@ pub fn refine_edge(
                     r.feasible = false;
                 }
             }
-            ValFact::Boolean => r.cond_fact = ValFact::Atom { id: ATOM_FALSE },
+            ValFact::Boolean => r.add(cond, ValFact::Atom { id: ATOM_FALSE }),
             _ => {}
         }
     }
-    let ci = cond.0 as usize;
-    if r.feasible && ci < defs.len() {
-        if let DefSite::Instr { block, idx } = defs[ci] {
-            match &f.blocks[block as usize].instrs[idx as usize] {
-                SsaInstr::CmpLt { lhs, rhs, .. } => {
-                    if let (Some((a, b)), Some((c, d))) =
-                        (int_range(get(vals, *lhs)), int_range(get(vals, *rhs)))
-                    {
-                        r.has_cmp = true;
-                        r.lhs = *lhs;
-                        r.rhs = *rhs;
-                        let (nl, nh, ml, mh) = if on_then {
-                            // lhs < rhs
-                            let nh = if b < d - 1 { b } else { d - 1 };
-                            let ml = if c > a + 1 { c } else { a + 1 };
-                            (a, nh, ml, d)
-                        } else {
-                            // lhs >= rhs
-                            let nl = if a > c { a } else { c };
-                            let mh = if d < b { d } else { b };
-                            (nl, b, c, mh)
-                        };
-                        if nl > nh || ml > mh || *lhs == *rhs && on_then {
-                            r.feasible = false;
-                        } else {
-                            r.lhs_fact = ValFact::SmallInt { lo: nl, hi: nh };
-                            r.rhs_fact = ValFact::SmallInt { lo: ml, hi: mh };
-                        }
-                    }
+    if !r.feasible {
+        return r;
+    }
+    match cond_relation(f, defs, cond, on_then) {
+        Rel::Lt(x, y, holds) => {
+            if x == y && holds {
+                r.feasible = false;
+            } else if let (Some((a, b)), Some((c, d))) = (int_range(get(vals, x)), int_range(get(vals, y))) {
+                let (nl, nh, ml, mh) = if holds {
+                    // x < y
+                    let nh = if b < d - 1 { b } else { d - 1 };
+                    let ml = if c > a + 1 { c } else { a + 1 };
+                    (a, nh, ml, d)
+                } else {
+                    // x >= y
+                    let nl = if a > c { a } else { c };
+                    let mh = if d < b { d } else { b };
+                    (nl, b, c, mh)
+                };
+                if nl > nh || ml > mh {
+                    r.feasible = false;
+                } else if x != y {
+                    r.add(x, ValFact::SmallInt { lo: nl, hi: nh });
+                    r.add(y, ValFact::SmallInt { lo: ml, hi: mh });
                 }
-                SsaInstr::CmpEq { lhs, rhs, .. } => {
-                    if on_then {
-                        if let (Some((a, b)), Some((c, d))) =
-                            (int_range(get(vals, *lhs)), int_range(get(vals, *rhs)))
-                        {
-                            r.has_cmp = true;
-                            r.lhs = *lhs;
-                            r.rhs = *rhs;
-                            let lo = if a > c { a } else { c };
-                            let hi = if b < d { b } else { d };
-                            if lo > hi {
-                                r.feasible = false;
-                            } else {
-                                r.lhs_fact = ValFact::SmallInt { lo, hi };
-                                r.rhs_fact = ValFact::SmallInt { lo, hi };
-                            }
-                        }
-                    }
-                }
-                _ => {}
             }
         }
+        Rel::Eq(x, y) => {
+            if let (Some((a, b)), Some((c, d))) = (int_range(get(vals, x)), int_range(get(vals, y))) {
+                let lo = if a > c { a } else { c };
+                let hi = if b < d { b } else { d };
+                if lo > hi {
+                    r.feasible = false;
+                } else if x != y {
+                    r.add(x, ValFact::SmallInt { lo, hi });
+                    r.add(y, ValFact::SmallInt { lo, hi });
+                }
+            }
+        }
+        Rel::None => {}
     }
     r
 }
 
+fn key_fact(k: SwitchKey) -> ValFact {
+    match k {
+        SwitchKey::Small(v) => match small(v, v) {
+            Some(f) => f,
+            None => ValFact::Any,
+        },
+        SwitchKey::Atom(a) => ValFact::Atom { id: a },
+    }
+}
+
+/// Refine one edge (`arm`, see `ir::ARM_*`) of terminator `t`.
+pub fn refine_arm(f: &SsaFunction, defs: &[DefSite], vals: &[ValFact], t: &SsaTerm, arm: u32) -> EdgeRefine {
+    match t {
+        SsaTerm::Branch { cond, .. } => refine_edge(f, defs, vals, *cond, arm == ir::ARM_THEN),
+        SsaTerm::Switch { val, kind, cases, .. } => {
+            let vf = get(vals, *val);
+            let mut r = EdgeRefine::new();
+            if arm == ir::ARM_DEFAULT {
+                let mut k = 0;
+                while k < cases.len() {
+                    match kind {
+                        SwitchKind::Exact => {
+                            let kf = key_fact(cases[k].key);
+                            let single = match vf {
+                                ValFact::SmallInt { lo, hi } => lo == hi,
+                                ValFact::Atom { .. } => true,
+                                _ => false,
+                            };
+                            if single && decide_eq(vf, kf) == 1 {
+                                r.feasible = false;
+                            }
+                        }
+                        SwitchKind::TupleArity => {
+                            if let (ValFact::Tuple { arity }, SwitchKey::Small(a)) = (vf, cases[k].key) {
+                                if arity as i64 == a {
+                                    r.feasible = false;
+                                }
+                            }
+                        }
+                    }
+                    k += 1;
+                }
+            } else if arm >= ir::ARM_CASE0 && ((arm - ir::ARM_CASE0) as usize) < cases.len() {
+                let key = cases[(arm - ir::ARM_CASE0) as usize].key;
+                match kind {
+                    SwitchKind::Exact => {
+                        let kf = key_fact(key);
+                        if decide_eq(vf, kf) == 0 {
+                            r.feasible = false;
+                        } else {
+                            r.add(*val, meet(vf, kf));
+                        }
+                    }
+                    SwitchKind::TupleArity => {
+                        if let SwitchKey::Small(a) = key {
+                            if let ValFact::Tuple { arity } = vf {
+                                if arity as i64 != a {
+                                    r.feasible = false;
+                                }
+                            }
+                            if r.feasible && a >= 0 && a <= u32::MAX as i64 {
+                                r.add(*val, ValFact::Tuple { arity: a as u32 });
+                            }
+                        }
+                    }
+                }
+            }
+            r
+        }
+        _ => EdgeRefine::new(),
+    }
+}
+
 /// Fact of block argument `arg` along a refined edge.
 pub fn edge_arg_fact(r: &EdgeRefine, vals: &[ValFact], arg: ValId) -> ValFact {
-    if r.has_cmp && arg == r.lhs {
-        r.lhs_fact
-    } else if r.has_cmp && arg == r.rhs {
-        r.rhs_fact
-    } else if arg == r.cond {
-        r.cond_fact
-    } else {
-        get(vals, arg)
+    let mut k = 0;
+    let mut out = get(vals, arg);
+    let mut found = false;
+    while k < r.n {
+        if !found && r.vals[k] == arg {
+            out = r.facts[k];
+            found = true;
+        }
+        k += 1;
     }
+    out
 }
 
 /// Verified facts for the whole program.
@@ -739,6 +952,16 @@ pub fn check(p: &SsaProgram, w: &[FuncFactsWitness]) -> Facts {
                         ok = false;
                     }
                     r += 1;
+                }
+                if ok && super::callgraph::is_nif_stub(fun) {
+                    // A loaded NIF replaces the body: its results are unknown.
+                    let mut r2 = 0;
+                    while r2 < w[k].rets.len() {
+                        if w[k].rets[r2] != ValFact::Any {
+                            ok = false;
+                        }
+                        r2 += 1;
+                    }
                 }
                 if ok && is_exported(p, fi) && !fun.blocks.is_empty() {
                     let ps = &fun.blocks[0].params;
@@ -901,28 +1124,15 @@ pub fn executable(p: &SsaProgram, fi: usize, defs: &[DefSite], facts: &Facts) ->
             }
             i += 1;
         }
-        match &blk.term {
-            SsaTerm::Jump { target, .. } => {
-                if (target.0 as usize) < n && ex.insert(target.0 as usize) {
-                    st.push(target.0);
-                }
+        let mut arms: Vec<(u32, BlockId)> = Vec::new();
+        ir::term_arms(&blk.term, &mut arms);
+        let mut k = 0;
+        while k < arms.len() {
+            let (arm, t) = arms[k];
+            if (t.0 as usize) < n && refine_arm(f, defs, vals, &blk.term, arm).feasible && ex.insert(t.0 as usize) {
+                st.push(t.0);
             }
-            SsaTerm::Branch {
-                cond,
-                then_bb,
-                else_bb,
-                ..
-            } => {
-                let rt = refine_edge(f, defs, vals, *cond, true);
-                if rt.feasible && (then_bb.0 as usize) < n && ex.insert(then_bb.0 as usize) {
-                    st.push(then_bb.0);
-                }
-                let re = refine_edge(f, defs, vals, *cond, false);
-                if re.feasible && (else_bb.0 as usize) < n && ex.insert(else_bb.0 as usize) {
-                    st.push(else_bb.0);
-                }
-            }
-            _ => {}
+            k += 1;
         }
     }
     ex
@@ -1003,7 +1213,7 @@ fn check_function(
                 let ins = &blk.instrs[i];
                 out.clear();
                 ds.clear();
-                transfer(f, ins, vals, &facts.rets, &mut out);
+                transfer(f, &p.literals, ins, vals, &facts.rets, &mut out);
                 ir::instr_defs(ins, &mut ds);
                 let mut k = 0;
                 while k < ds.len() {
@@ -1026,6 +1236,25 @@ fn check_function(
                 }
                 i += 1;
             }
+            // Normal edges (Jump / Branch / Switch), each refined.
+            if facts.accepted.contains(fi) {
+                let mut arms: Vec<(u32, BlockId)> = Vec::new();
+                ir::term_arms(&blk.term, &mut arms);
+                let mut k = 0;
+                while k < arms.len() {
+                    let (arm, t) = arms[k];
+                    let rf = refine_arm(f, defs, vals, &blk.term, arm);
+                    let args = match ir::arm_args(&blk.term, arm) {
+                        Some(a) => a.as_slice(),
+                        None => &[],
+                    };
+                    if rf.feasible && !edge_ok(f, t.0 as usize, args, Some(&rf), vals) {
+                        bad.insert(fi);
+                        marked = true;
+                    }
+                    k += 1;
+                }
+            }
             match &blk.term {
                 SsaTerm::Return(vs) => {
                     let mut k = 0;
@@ -1037,36 +1266,15 @@ fn check_function(
                         k += 1;
                     }
                 }
-                SsaTerm::Jump { target, args } => {
-                    if facts.accepted.contains(fi)
-                        && !edge_ok(f, target.0 as usize, args, None, vals)
-                    {
-                        bad.insert(fi);
-                        marked = true;
-                    }
-                }
-                SsaTerm::Branch {
-                    cond,
-                    then_bb,
-                    then_args,
-                    else_bb,
-                    else_args,
-                } => {
-                    if facts.accepted.contains(fi) {
-                        let rt = refine_edge(f, defs, vals, *cond, true);
-                        if rt.feasible
-                            && !edge_ok(f, then_bb.0 as usize, then_args, Some(&rt), vals)
-                        {
+                SsaTerm::TailCallApply { .. } | SsaTerm::TailCallFun { .. } | SsaTerm::TailCallBif { .. } => {
+                    // The result comes from code core cannot see.
+                    let mut k = 0;
+                    while k < facts.rets[fi].len() {
+                        if facts.rets[fi][k] != ValFact::Any {
                             bad.insert(fi);
                             marked = true;
                         }
-                        let re = refine_edge(f, defs, vals, *cond, false);
-                        if re.feasible
-                            && !edge_ok(f, else_bb.0 as usize, else_args, Some(&re), vals)
-                        {
-                            bad.insert(fi);
-                            marked = true;
-                        }
+                        k += 1;
                     }
                 }
                 SsaTerm::TailCallDirect { callee, args } => {
@@ -1091,7 +1299,7 @@ fn check_function(
                         }
                     }
                 }
-                SsaTerm::Raise { .. } | SsaTerm::Unreachable => {}
+                _ => {}
             }
         }
         b += 1;

@@ -227,26 +227,30 @@ impl<'a> Solver<'a> {
                     }
                     out.clear();
                     ds.clear();
-                    facts::transfer(f, ins, &self.st.vals[fi], &self.st.rets, &mut out);
+                    facts::transfer(f, &self.p.literals, ins, &self.st.vals[fi], &self.st.rets, &mut out);
                     ir::instr_defs(ins, &mut ds);
                     for k in 0..ds.len().min(out.len()) {
                         changed |= self.update(fi, ds[k], out[k]);
                     }
                 }
-                match &blk.term {
-                    SsaTerm::Jump { target, args } => changed |= self.edge(fi, target.0 as usize, args, None),
-                    SsaTerm::Branch { cond, then_bb, then_args, else_bb, else_args } => {
-                        if self.st.known[fi][cond.0 as usize] {
-                            let rt = facts::refine_edge(f, &self.defs[fi], &self.st.vals[fi], *cond, true);
-                            if rt.feasible {
-                                changed |= self.edge(fi, then_bb.0 as usize, then_args, Some(&rt));
-                            }
-                            let re = facts::refine_edge(f, &self.defs[fi], &self.st.vals[fi], *cond, false);
-                            if re.feasible {
-                                changed |= self.edge(fi, else_bb.0 as usize, else_args, Some(&re));
-                            }
+                // Normal edges (Jump / Branch / Switch), refined like the core checker.
+                let guard = match &blk.term {
+                    SsaTerm::Branch { cond, .. } => self.st.known[fi][cond.0 as usize],
+                    SsaTerm::Switch { val, .. } => self.st.known[fi][val.0 as usize],
+                    _ => true,
+                };
+                if guard {
+                    let mut arms = Vec::new();
+                    ir::term_arms(&blk.term, &mut arms);
+                    for (arm, tb) in arms {
+                        let rf = facts::refine_arm(f, &self.defs[fi], &self.st.vals[fi], &blk.term, arm);
+                        if rf.feasible {
+                            let args = ir::arm_args(&blk.term, arm).cloned().unwrap_or_default();
+                            changed |= self.edge(fi, tb.0 as usize, &args, Some(&rf));
                         }
                     }
+                }
+                match &blk.term {
                     SsaTerm::Return(vs) => {
                         if self.known_all(fi, vs) {
                             let mut rc = false;
@@ -277,7 +281,18 @@ impl<'a> Solver<'a> {
                             }
                         }
                     }
-                    SsaTerm::Raise { .. } | SsaTerm::Unreachable => {}
+                    SsaTerm::TailCallApply { .. } | SsaTerm::TailCallFun { .. } | SsaTerm::TailCallBif { .. } => {
+                        let mut rc = false;
+                        for k in 0..self.st.rets[fi].len() {
+                            rc |= self.update_ret(fi, k, ValFact::Any);
+                        }
+                        if rc {
+                            for c in self.callers[fi].clone() {
+                                self.enqueue(c);
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -345,7 +360,7 @@ impl<'a> Solver<'a> {
 
     fn has_return(&self, fi: usize) -> bool {
         self.p.functions[fi].blocks.iter().enumerate().any(|(b, blk)| {
-            self.st.exec[fi][b] && matches!(blk.term, SsaTerm::Return(_) | SsaTerm::TailCallDirect { .. })
+            self.st.exec[fi][b] && !matches!(blk.term, SsaTerm::Raise { .. } | SsaTerm::Unreachable | SsaTerm::Jump { .. } | SsaTerm::Branch { .. } | SsaTerm::Switch { .. })
         })
     }
 }

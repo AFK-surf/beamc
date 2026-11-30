@@ -46,6 +46,7 @@ pub mod ir;
 pub mod licm;
 pub mod regcheck;
 pub mod rewrite;
+pub mod spec;
 pub mod sroa;
 pub mod tco;
 pub mod unbox;
@@ -70,6 +71,7 @@ pub struct OptStats {
     pub licm_hoisted: u32,
     pub unboxed: u32,
     pub sroa_phis: u32,
+    pub spec_loops: u32,
     pub escape: escape::EscapeStats,
     pub flags_cleared: u32,
     /// `true` when a post-pass validation failed and the input was returned unchanged.
@@ -113,6 +115,18 @@ fn soft_rt_preserved(input_bad: &BitSet, out: &SsaProgram, origin: &[u32]) -> bo
             if o == usize::MAX || !input_bad.contains(o) {
                 ok = false;
             }
+        }
+        i += 1;
+    }
+    ok
+}
+
+fn verify_all(p: &SsaProgram) -> bool {
+    let mut ok = true;
+    let mut i = 0;
+    while i < p.functions.len() {
+        if crate::ssa::verify_function(&p.functions[i]).is_err() {
+            ok = false;
         }
         i += 1;
     }
@@ -222,18 +236,40 @@ pub fn optimize_program_with_stats(
         st.fell_back = true;
         return Ok((prog.clone(), st));
     }
-    // 9. Scalar optimisation rounds.
+    // 9. Scalar optimisation rounds (speculative loop versioning in round 0).
+    let mut no_spec = BitSet::new(p.functions.len() + 64);
+    i = 0;
+    while i < specs.len() {
+        if let Some(g) = specs[i].generic {
+            no_spec.insert(g);
+        }
+        i += 1;
+    }
     let mut round = 0;
     while round < 3 {
         i = 0;
         while i < p.functions.len() {
             fx.reset_exec_one(&p, i);
+            fold::canon_cmps(&mut p, i, &mut fx);
             fold::local_fixpoint(&p, i, &mut fx);
             fold::fold_function(&mut p, i, &mut fx, false);
             rewrite::cleanup(&mut p.functions[i]);
             st.sroa_phis += sroa::sroa_phis(&mut p, i, &mut fx);
             st.unboxed += unbox::unbox(&mut p, i, &mut fx);
             rewrite::cleanup(&mut p.functions[i]);
+            if round == 0 {
+                let created = spec::spec_loops(&mut p, i, &mut fx, &no_spec);
+                let mut c = 0;
+                while c < created.len() {
+                    no_spec.insert(created[c]);
+                    origin.push(origin[i]);
+                    c += 1;
+                }
+                st.spec_loops += created.len() as u32;
+                if !created.is_empty() {
+                    rewrite::cleanup(&mut p.functions[i]);
+                }
+            }
             fold::peephole(&mut p, i, &mut fx);
             st.gvn_removed += gvn::gvn(&mut p, i);
             rewrite::cleanup(&mut p.functions[i]);
@@ -246,8 +282,8 @@ pub fn optimize_program_with_stats(
     }
     cleanup_all(&mut p);
     st.flags_cleared = escape::sanitize_flags(&mut p, &fx, &witness.noescape_params);
-    // 10. Final validation.
-    if wf::check_program(&p).is_err() || !soft_rt_preserved(&input_bad, &p, &origin) {
+    // 10. Final validation: our IR contract, Track 1's CoreSSA verifier, soft-RT.
+    if wf::check_program(&p).is_err() || !verify_all(&p) || !soft_rt_preserved(&input_bad, &p, &origin) {
         st.fell_back = true;
         return Ok((prog.clone(), st));
     }

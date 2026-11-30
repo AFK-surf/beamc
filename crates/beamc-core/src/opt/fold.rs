@@ -8,33 +8,13 @@ use super::cfg::{self, DefSite};
 use super::facts::{self, Facts};
 use super::ir;
 use super::rewrite;
-use crate::ssa::{SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
+use crate::ssa::{BlockId, CmpOp, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
 use crate::witness::ValFact;
 use alloc::vec::Vec;
 
 /// Greatest lower bound when both facts are sound for the same value.
 pub fn meet(a: ValFact, b: ValFact) -> ValFact {
-    if facts::leq(a, b) {
-        a
-    } else if facts::leq(b, a) {
-        b
-    } else {
-        match (a, b) {
-            (ValFact::SmallInt { lo: l1, hi: h1 }, ValFact::SmallInt { lo: l2, hi: h2 }) => {
-                let lo = if l1 > l2 { l1 } else { l2 };
-                let hi = if h1 < h2 { h1 } else { h2 };
-                if lo <= hi {
-                    ValFact::SmallInt { lo, hi }
-                } else {
-                    a
-                }
-            }
-            (ValFact::Boolean, ValFact::Atom { id }) | (ValFact::Atom { id }, ValFact::Boolean) => {
-                ValFact::Atom { id }
-            }
-            _ => a,
-        }
-    }
+    facts::meet(a, b)
 }
 
 /// One RPO sweep: every fact becomes `meet(old, transfer(current facts))`; non-entry
@@ -83,7 +63,7 @@ pub fn rederive(p: &SsaProgram, fi: usize, fx: &mut Facts) {
         while i < blk.instrs.len() {
             out.clear();
             ds.clear();
-            facts::transfer(f, &blk.instrs[i], &fx.vals[fi], &fx.rets, &mut out);
+            facts::transfer(f, &p.literals, &blk.instrs[i], &fx.vals[fi], &fx.rets, &mut out);
             ir::instr_defs(&blk.instrs[i], &mut ds);
             let mut k = 0;
             while k < ds.len() && k < out.len() {
@@ -98,31 +78,12 @@ pub fn rederive(p: &SsaProgram, fi: usize, fx: &mut Facts) {
 }
 
 /// Fact of `arg` along edge `(pred, arm)`; `None` when the edge is infeasible.
-fn edge_fact(
-    f: &SsaFunction,
-    defs: &[DefSite],
-    vals: &[ValFact],
-    pred: u32,
-    arm: u8,
-    arg: ValId,
-) -> Option<ValFact> {
-    match &f.blocks[pred as usize].term {
-        SsaTerm::Branch { cond, .. } => {
-            let r = facts::refine_edge(f, defs, vals, *cond, arm == 1);
-            if r.feasible {
-                Some(facts::edge_arg_fact(&r, vals, arg))
-            } else {
-                None
-            }
-        }
-        _ => {
-            let i = arg.0 as usize;
-            Some(if i < vals.len() {
-                vals[i]
-            } else {
-                ValFact::Any
-            })
-        }
+fn edge_fact(f: &SsaFunction, defs: &[DefSite], vals: &[ValFact], pred: u32, arm: u32, arg: ValId) -> Option<ValFact> {
+    let r = facts::refine_arm(f, defs, vals, &f.blocks[pred as usize].term, arm);
+    if r.feasible {
+        Some(facts::edge_arg_fact(&r, vals, arg))
+    } else {
+        None
     }
 }
 
@@ -166,38 +127,76 @@ pub fn fold_function(p: &mut SsaProgram, fi: usize, fx: &mut Facts, use_exec: bo
                 i += 1;
             }
             let t = p.functions[fi].blocks[b].term.clone();
-            if let SsaTerm::Branch {
-                cond,
-                then_bb,
-                then_args,
-                else_bb,
-                else_args,
-            } = t
-            {
-                let f = &p.functions[fi];
-                let rt = facts::refine_edge(f, &defs, &fx.vals[fi], cond, true);
-                let re = facts::refine_edge(f, &defs, &fx.vals[fi], cond, false);
-                let nt = if rt.feasible && !re.feasible {
-                    Some(SsaTerm::Jump {
-                        target: then_bb,
-                        args: then_args,
-                    })
-                } else if !rt.feasible && re.feasible {
-                    Some(SsaTerm::Jump {
-                        target: else_bb,
-                        args: else_args,
-                    })
-                } else if !rt.feasible && !re.feasible {
-                    Some(SsaTerm::Unreachable)
-                } else {
-                    None
-                };
-                if let Some(x) = nt {
-                    p.functions[fi].blocks[b].term = x;
-                }
+            let nt = prune_term(&p.functions[fi], &defs, &fx.vals[fi], &t);
+            if let Some(x) = nt {
+                p.functions[fi].blocks[b].term = x;
             }
         }
         b += 1;
+    }
+}
+
+/// Drop infeasible edges of a `Branch` / `Switch`; collapse to `Jump` when one remains.
+fn prune_term(f: &SsaFunction, defs: &[DefSite], vals: &[ValFact], t: &SsaTerm) -> Option<SsaTerm> {
+    let mut arms: Vec<(u32, BlockId)> = Vec::new();
+    ir::term_arms(t, &mut arms);
+    if arms.len() < 2 {
+        return None;
+    }
+    let mut feas: Vec<bool> = Vec::with_capacity(arms.len());
+    let mut nfeas = 0;
+    let mut k = 0;
+    while k < arms.len() {
+        let ok = facts::refine_arm(f, defs, vals, t, arms[k].0).feasible;
+        feas.push(ok);
+        if ok {
+            nfeas += 1;
+        }
+        k += 1;
+    }
+    if nfeas == arms.len() {
+        return None;
+    }
+    if nfeas == 0 {
+        return Some(SsaTerm::Unreachable);
+    }
+    if nfeas == 1 {
+        let mut out: Option<SsaTerm> = None;
+        k = 0;
+        while k < arms.len() {
+            if feas[k] {
+                let args = match ir::arm_args(t, arms[k].0) {
+                    Some(a) => a.clone(),
+                    None => Vec::new(),
+                };
+                out = Some(SsaTerm::Jump { target: arms[k].1, args });
+            }
+            k += 1;
+        }
+        return out;
+    }
+    // Several feasible switch cases remain: drop the infeasible ones (default stays).
+    match t {
+        SsaTerm::Switch { val, kind, cases, default, default_args } => {
+            let mut nc = Vec::with_capacity(cases.len());
+            let mut c = 0;
+            while c < cases.len() {
+                let mut q = 0;
+                let mut keep = true;
+                while q < arms.len() {
+                    if arms[q].0 == ir::ARM_CASE0 + c as u32 && !feas[q] {
+                        keep = false;
+                    }
+                    q += 1;
+                }
+                if keep {
+                    nc.push(cases[c].clone());
+                }
+                c += 1;
+            }
+            Some(SsaTerm::Switch { val: *val, kind: *kind, cases: nc, default: *default, default_args: default_args.clone() })
+        }
+        _ => None,
     }
 }
 
@@ -492,6 +491,26 @@ pub fn peephole(p: &mut SsaProgram, fi: usize, fx: &mut Facts) {
                         }
                     }
                 }
+                SsaInstr::Prim { dsts, op: PrimOp::Cmp(c), args, fail: None }
+                    if dsts.len() == 1
+                        && args.len() == 2
+                        && matches!(c, CmpOp::Lt | CmpOp::EqExact | CmpOp::Eq) =>
+                {
+                    let (d, l, rr, is_lt) = (dsts[0], args[0], args[1], *c == CmpOp::Lt);
+                    let known_l = matches!(origin(&o, l), Origin::Boxed(_) | Origin::SmallTerm(_));
+                    let known_r = matches!(origin(&o, rr), Origin::Boxed(_) | Origin::SmallTerm(_));
+                    if known_l && known_r {
+                        let xl = int_operand(f, fx, fi, &mut o, &mut out, l);
+                        let xr = int_operand(f, fx, fi, &mut o, &mut out, rr);
+                        if let (Some(x), Some(y)) = (xl, xr) {
+                            ins = if is_lt {
+                                SsaInstr::CmpLt { dst: d, lhs: x, rhs: y }
+                            } else {
+                                SsaInstr::CmpEq { dst: d, lhs: x, rhs: y }
+                            };
+                        }
+                    }
+                }
                 SsaInstr::MakeTuple { dst, elems, .. } => {
                     set_origin(&mut o, *dst, Origin::Tuple(elems.clone()))
                 }
@@ -610,7 +629,7 @@ pub fn local_fixpoint(p: &SsaProgram, fi: usize, fx: &mut Facts) -> bool {
                         if all_known(&known, &us) {
                             out.clear();
                             ds.clear();
-                            facts::transfer(f, ins, &cv, &fx.rets, &mut out);
+                            facts::transfer(f, &p.literals, ins, &cv, &fx.rets, &mut out);
                             ir::instr_defs(ins, &mut ds);
                             let mut q = 0;
                             while q < ds.len() && q < out.len() {
@@ -622,67 +641,41 @@ pub fn local_fixpoint(p: &SsaProgram, fi: usize, fx: &mut Facts) -> bool {
                         }
                         i += 1;
                     }
-                    match &blk.term {
-                        SsaTerm::Jump { target, args } => {
-                            if exec.insert(target.0 as usize) {
-                                changed = true;
-                            }
-                            if all_known(&known, args) {
-                                let ps = &f.blocks[target.0 as usize].params;
-                                let mut q = 0;
-                                while q < args.len() {
-                                    let x = cv[args[q].0 as usize];
-                                    if upd(&mut cv, &mut known, &mut counts, ps[q], x, &th) {
-                                        changed = true;
-                                    }
-                                    q += 1;
+                    // Normal edges: decided by the branch condition / switch value.
+                    let guard = match &blk.term {
+                        SsaTerm::Branch { cond, .. } => known.contains(cond.0 as usize),
+                        SsaTerm::Switch { val, .. } => known.contains(val.0 as usize),
+                        _ => true,
+                    };
+                    if guard {
+                        let mut arms: Vec<(u32, BlockId)> = Vec::new();
+                        ir::term_arms(&blk.term, &mut arms);
+                        let mut ak = 0;
+                        while ak < arms.len() {
+                            let (arm, tb) = arms[ak];
+                            let rf = facts::refine_arm(f, &defs, &cv, &blk.term, arm);
+                            if rf.feasible {
+                                if exec.insert(tb.0 as usize) {
+                                    changed = true;
                                 }
-                            }
-                        }
-                        SsaTerm::Branch {
-                            cond,
-                            then_bb,
-                            then_args,
-                            else_bb,
-                            else_args,
-                        } => {
-                            if known.contains(cond.0 as usize) {
-                                let mut arm = 0;
-                                while arm < 2 {
-                                    let (tb, targs) = if arm == 0 {
-                                        (then_bb, then_args)
-                                    } else {
-                                        (else_bb, else_args)
-                                    };
-                                    let rf = facts::refine_edge(f, &defs, &cv, *cond, arm == 0);
-                                    if rf.feasible {
-                                        if exec.insert(tb.0 as usize) {
+                                let targs = match ir::arm_args(&blk.term, arm) {
+                                    Some(x) => x.clone(),
+                                    None => Vec::new(),
+                                };
+                                if all_known(&known, &targs) {
+                                    let ps = f.blocks[tb.0 as usize].params.clone();
+                                    let mut q = 0;
+                                    while q < targs.len() && q < ps.len() {
+                                        let x = facts::edge_arg_fact(&rf, &cv, targs[q]);
+                                        if upd(&mut cv, &mut known, &mut counts, ps[q], x, &th) {
                                             changed = true;
                                         }
-                                        if all_known(&known, targs) {
-                                            let ps = &f.blocks[tb.0 as usize].params;
-                                            let mut q = 0;
-                                            while q < targs.len() {
-                                                let x = facts::edge_arg_fact(&rf, &cv, targs[q]);
-                                                if upd(
-                                                    &mut cv,
-                                                    &mut known,
-                                                    &mut counts,
-                                                    ps[q],
-                                                    x,
-                                                    &th,
-                                                ) {
-                                                    changed = true;
-                                                }
-                                                q += 1;
-                                            }
-                                        }
+                                        q += 1;
                                     }
-                                    arm += 1;
                                 }
                             }
+                            ak += 1;
                         }
-                        _ => {}
                     }
                 }
                 r += 1;
@@ -730,7 +723,7 @@ pub fn local_fixpoint(p: &SsaProgram, fi: usize, fx: &mut Facts) -> bool {
         }
         v += 1;
     }
-    if !local_inductive(f, &defs, &cv, &fx.rets) {
+    if !local_inductive(f, &p.literals, &defs, &cv, &fx.rets) {
         return false;
     }
     v = 0;
@@ -811,6 +804,7 @@ fn local_thresholds(f: &SsaFunction) -> Vec<i64> {
 /// call results (`rets`) and all other functions' facts are assumed sound.
 pub fn local_inductive(
     f: &SsaFunction,
+    lits: &[crate::ssa::LitNode],
     defs: &[DefSite],
     cv: &[ValFact],
     rets: &[Vec<ValFact>],
@@ -833,30 +827,15 @@ pub fn local_inductive(
             }
             i += 1;
         }
-        match &blk.term {
-            SsaTerm::Jump { target, .. } => {
-                if ex.insert(target.0 as usize) {
-                    st.push(target.0);
-                }
+        let mut arms: Vec<(u32, BlockId)> = Vec::new();
+        ir::term_arms(&blk.term, &mut arms);
+        let mut k = 0;
+        while k < arms.len() {
+            let (arm, tb) = arms[k];
+            if facts::refine_arm(f, defs, cv, &blk.term, arm).feasible && ex.insert(tb.0 as usize) {
+                st.push(tb.0);
             }
-            SsaTerm::Branch {
-                cond,
-                then_bb,
-                else_bb,
-                ..
-            } => {
-                if facts::refine_edge(f, defs, cv, *cond, true).feasible
-                    && ex.insert(then_bb.0 as usize)
-                {
-                    st.push(then_bb.0);
-                }
-                if facts::refine_edge(f, defs, cv, *cond, false).feasible
-                    && ex.insert(else_bb.0 as usize)
-                {
-                    st.push(else_bb.0);
-                }
-            }
-            _ => {}
+            k += 1;
         }
     }
     let mut ok = true;
@@ -870,7 +849,7 @@ pub fn local_inductive(
             while i < blk.instrs.len() {
                 out.clear();
                 ds.clear();
-                facts::transfer(f, &blk.instrs[i], cv, rets, &mut out);
+                facts::transfer(f, lits, &blk.instrs[i], cv, rets, &mut out);
                 ir::instr_defs(&blk.instrs[i], &mut ds);
                 let mut q = 0;
                 while q < ds.len() {
@@ -882,52 +861,92 @@ pub fn local_inductive(
                 }
                 i += 1;
             }
-            match &blk.term {
-                SsaTerm::Jump { target, args } => {
-                    let ps = &f.blocks[target.0 as usize].params;
-                    let mut q = 0;
-                    while q < args.len() {
-                        if !facts::leq(cv[args[q].0 as usize], cv[ps[q].0 as usize]) {
-                            ok = false;
-                        }
-                        q += 1;
-                    }
-                }
-                SsaTerm::Branch {
-                    cond,
-                    then_bb,
-                    then_args,
-                    else_bb,
-                    else_args,
-                } => {
-                    let mut arm = 0;
-                    while arm < 2 {
-                        let (tb, targs) = if arm == 0 {
-                            (then_bb, then_args)
-                        } else {
-                            (else_bb, else_args)
-                        };
-                        let rf = facts::refine_edge(f, defs, cv, *cond, arm == 0);
-                        if rf.feasible {
-                            let ps = &f.blocks[tb.0 as usize].params;
-                            let mut q = 0;
-                            while q < targs.len() {
-                                if !facts::leq(
-                                    facts::edge_arg_fact(&rf, cv, targs[q]),
-                                    cv[ps[q].0 as usize],
-                                ) {
-                                    ok = false;
-                                }
-                                q += 1;
+            let mut arms: Vec<(u32, BlockId)> = Vec::new();
+            ir::term_arms(&blk.term, &mut arms);
+            let mut k = 0;
+            while k < arms.len() {
+                let (arm, tb) = arms[k];
+                let rf = facts::refine_arm(f, defs, cv, &blk.term, arm);
+                if rf.feasible {
+                    let ps = &f.blocks[tb.0 as usize].params;
+                    if let Some(targs) = ir::arm_args(&blk.term, arm) {
+                        let mut q = 0;
+                        while q < targs.len() && q < ps.len() {
+                            if !facts::leq(facts::edge_arg_fact(&rf, cv, targs[q]), cv[ps[q].0 as usize]) {
+                                ok = false;
                             }
+                            q += 1;
                         }
-                        arm += 1;
                     }
                 }
-                _ => {}
+                k += 1;
             }
         }
         b += 1;
     }
     ok
+}
+
+/// Rewrite `Prim Cmp(Ge | NeExact | Ne)` whose result only feeds one `Branch` into the
+/// positive comparison (`Lt` / `EqExact` / `Eq`) with the branch arms swapped, so the
+/// peephole can turn it into an unboxed `CmpLt` / `CmpEq`. The value's fact is negated.
+pub fn canon_cmps(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
+    let uses = cfg::use_counts(&p.functions[fi]);
+    let f = &mut p.functions[fi];
+    let mut n: u32 = 0;
+    let nb = f.blocks.len();
+    let mut b = 0;
+    while b < nb {
+        let t = f.blocks[b].term.clone();
+        if let SsaTerm::Branch { cond, then_bb, then_args, else_bb, else_args } = t {
+            if (cond.0 as usize) < uses.len() && uses[cond.0 as usize] == 1 {
+                let mut i = 0;
+                let mut hit = false;
+                while i < f.blocks[b].instrs.len() {
+                    if let SsaInstr::Prim { dsts, op: PrimOp::Cmp(c), args, fail: None } = &mut f.blocks[b].instrs[i] {
+                        if dsts.len() == 1 && dsts[0] == cond && args.len() == 2 {
+                            let pos = match c {
+                                CmpOp::Ge => Some(CmpOp::Lt),
+                                CmpOp::NeExact => Some(CmpOp::EqExact),
+                                CmpOp::Ne => Some(CmpOp::Eq),
+                                _ => None,
+                            };
+                            if let Some(pc) = pos {
+                                *c = pc;
+                                hit = true;
+                            }
+                        }
+                    }
+                    i += 1;
+                }
+                if hit {
+                    f.blocks[b].term = SsaTerm::Branch {
+                        cond,
+                        then_bb: else_bb,
+                        then_args: else_args,
+                        else_bb: then_bb,
+                        else_args: then_args,
+                    };
+                    let old = fx.val(fi, cond);
+                    let nf = match old {
+                        ValFact::Atom { id } => {
+                            if id == crate::abi::ATOM_TRUE {
+                                ValFact::Atom { id: crate::abi::ATOM_FALSE }
+                            } else if id == crate::abi::ATOM_FALSE {
+                                ValFact::Atom { id: crate::abi::ATOM_TRUE }
+                            } else {
+                                ValFact::Any
+                            }
+                        }
+                        ValFact::Boolean => ValFact::Boolean,
+                        _ => ValFact::Any,
+                    };
+                    fx.vals[fi][cond.0 as usize] = nf;
+                    n += 1;
+                }
+            }
+        }
+        b += 1;
+    }
+    n
 }

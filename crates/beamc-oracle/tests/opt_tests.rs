@@ -155,6 +155,31 @@ pub fn escape_program() -> SsaProgram {
     program(vec![d.finish(), m.finish(), n.finish(), e.finish()], &[1, 2, 3])
 }
 
+/// accum(N, K) -> acc_loop(0, 0, N, K).
+/// acc_loop(I, Acc, N, K) when I >= N -> Acc; acc_loop(I, Acc, N, K) -> acc_loop(I+1, Acc+K, N, K).
+/// Written like the Track 1 lifter (`Prim Cmp(Ge)` guard); `Acc` overflows i64 for large K.
+pub fn bigsum_program() -> SsaProgram {
+    let t = ValType::Term;
+    let b0 = BlockId(0);
+    let (mut a, ap) = Fb::new(0, 21, &[t, t], &[t]);
+    let z = a.small(b0, 0);
+    let r = a.call(b0, 1, &[z, z, ap[0], ap[1]]);
+    a.term(b0, SsaTerm::Return(vec![r]));
+    let (mut l, lp) = Fb::new(1, 22, &[t, t, t, t], &[t]);
+    l.push(b0, SsaInstr::RedsCheck { cost: 1 });
+    let c = l.val(ValType::Bool);
+    l.push(b0, SsaInstr::Prim { dsts: vec![c], op: PrimOp::Cmp(CmpOp::Ge), args: vec![lp[0], lp[2]], fail: None });
+    let (done, dp) = l.block(&[t]);
+    let (body, q) = l.block(&[t, t, t, t]);
+    l.term(b0, SsaTerm::Branch { cond: c, then_bb: done, then_args: vec![lp[1]], else_bb: body, else_args: lp.clone() });
+    l.term(done, SsaTerm::Return(vec![dp[0]]));
+    let one = l.small(body, 1);
+    let i1 = l.add(body, q[0], one);
+    let a1 = l.add(body, q[1], q[3]);
+    l.term(body, SsaTerm::TailCallDirect { callee: FuncId(1), args: vec![i1, a1, q[2], q[3]] });
+    program(vec![a.finish(), l.finish()], &[0])
+}
+
 fn ints(v: &[i128]) -> Vec<Term> {
     v.iter().map(|&x| Term::Int(x)).collect()
 }
@@ -189,12 +214,24 @@ fn cases() -> Vec<Case> {
         (2, vec![Term::Pid(5), Term::Int(9)]),
         (3, vec![Term::Pid(6)]),
     ];
+    let mut b_in: Vec<(u32, Vec<Term>)> = Vec::new();
+    for (n, k) in [(0i128, 5i128), (10, 3), (1000, 7), (40, FIX_MAX), (40, FIX_MIN), (20, -FIX_MAX), (5, 1i128 << 70)] {
+        b_in.push((0, ints(&[n, k])));
+    }
+    b_in.push((0, vec![Term::Int(3), Term::Atom(4)]));
+    b_in.push((0, vec![Term::Int(0), Term::Atom(4)]));
+    b_in.push((0, vec![Term::Atom(4), Term::Int(1)]));
     vec![
+        Case { name: "bigsum", prog: bigsum_program(), inputs: b_in },
         Case { name: "fib", prog: fib_program(), inputs: fib_in },
         Case { name: "loop", prog: loop_program(), inputs: loop_in },
         Case { name: "tuple_ok", prog: tuple_ok_program(), inputs: t_in },
         Case { name: "escape", prog: escape_program(), inputs: e_in },
     ]
+}
+
+fn inputs_of(name: &str) -> Vec<(u32, Vec<Term>)> {
+    cases().into_iter().find(|c| c.name == name).unwrap().inputs
 }
 
 fn oracle_witness(p: &SsaProgram) -> ProgramWitness {
@@ -274,7 +311,7 @@ fn optimize_with_oracle_preserves_semantics_and_reports_metrics() {
 fn fib_gets_dual_abi_worker_with_unboxed_recursion() {
     let p = fib_program();
     let w = oracle_witness(&p);
-    let (out, st) = check_equiv("fib", &p, &cases()[0].inputs, &w);
+    let (out, st) = check_equiv("fib", &p, &inputs_of("fib"), &w);
     assert_eq!(st.dual_abi, 1);
     let worker = out.functions.iter().find(|f| f.conv == CallConv::UnboxedWorker).expect("worker");
     assert_eq!(worker.param_types, vec![ValType::I64]);
@@ -300,7 +337,7 @@ fn fib_gets_dual_abi_worker_with_unboxed_recursion() {
 fn loop_tco_keeps_reds_check_on_back_edge_and_unboxes_counter() {
     let p = loop_program();
     let w = oracle_witness(&p);
-    let (out, st) = check_equiv("loop", &p, &cases()[1].inputs, &w);
+    let (out, st) = check_equiv("loop", &p, &inputs_of("loop"), &w);
     assert!(st.tco_loops >= 2, "{st:?}");
     for f in &out.functions {
         assert!(!f.blocks.iter().any(|b| matches!(&b.term, SsaTerm::TailCallDirect { callee, .. } if *callee == f.id)));
@@ -323,11 +360,11 @@ fn tuple_ok_sroa_removes_result_allocation() {
     let mut w = oracle_witness(&p);
     // SROA alone (no inlining) must remove the {ok, V} allocation on the caller path.
     w.inline_sites.clear();
-    let (out, st) = check_equiv("tuple_ok/sroa", &p, &cases()[2].inputs, &w);
+    let (out, st) = check_equiv("tuple_ok/sroa", &p, &inputs_of("tuple_ok"), &w);
     assert_eq!(st.sroa_sites, 1, "{st:?}");
     let worker = out.functions.iter().find(|f| f.conv == CallConv::UnboxedWorker && f.ret_types.len() == 2).expect("sroa worker");
     assert!(!worker.blocks.iter().any(|b| b.instrs.iter().any(|i| matches!(i, SsaInstr::MakeTuple { .. }))));
-    let ins = cases()[2].inputs.clone();
+    let ins = inputs_of("tuple_ok");
     let before = dyn_counts(&p, &ins);
     let after = dyn_counts(&out, &ins);
     println!("tuple_ok SROA dynamic allocs: before {} after {}", before.allocs, after.allocs);
@@ -339,7 +376,7 @@ fn escape_stack_alloc_and_move_on_send_are_applied_when_valid() {
     let p = escape_program();
     let mut w = oracle_witness(&p);
     w.inline_sites.clear();
-    let (out, st) = check_equiv("escape", &p, &cases()[3].inputs, &w);
+    let (out, st) = check_equiv("escape", &p, &inputs_of("escape"), &w);
     assert!(st.escape.stack_alloc >= 1, "{st:?}");
     assert!(st.escape.move_on_send >= 1, "{st:?}");
     let main = &out.functions[1];
@@ -375,7 +412,7 @@ fn adversarial_forged_facts_are_rejected() {
     let mut w = oracle_witness(&p);
     let n = p.functions[0].blocks[0].params[0];
     w.value_facts[0].vals[n.0 as usize] = ValFact::SmallInt { lo: 0, hi: 10 };
-    let (_, st) = check_equiv("fib/forged-param", &p, &cases()[0].inputs, &w);
+    let (_, st) = check_equiv("fib/forged-param", &p, &inputs_of("fib"), &w);
     assert!(st.facts_rejected >= 1, "{st:?}");
     println!("forged exported-param fact: {st:?}");
 
@@ -388,14 +425,14 @@ fn adversarial_forged_facts_are_rejected() {
         _ => unreachable!(),
     };
     w.value_facts[3].vals[cond.0 as usize] = ValFact::Atom { id: beamc_core::abi::ATOM_TRUE };
-    let (_, st) = check_equiv("loop/forged-cond", &p, &cases()[1].inputs, &w);
+    let (_, st) = check_equiv("loop/forged-cond", &p, &inputs_of("loop"), &w);
     assert!(st.facts_rejected >= 1, "{st:?}");
 
     // 3. Loop counter claimed bounded [0, 5] (violated by the back edge).
     let mut w = oracle_witness(&p);
     let i = p.functions[3].blocks[0].params[0];
     w.value_facts[3].vals[i.0 as usize] = ValFact::SmallInt { lo: 0, hi: 5 };
-    let (_, st) = check_equiv("loop/forged-range", &p, &cases()[1].inputs, &w);
+    let (_, st) = check_equiv("loop/forged-range", &p, &inputs_of("loop"), &w);
     assert!(st.facts_rejected >= 1, "{st:?}");
 
     // 4. Consistent-looking forgery: fib returns a fixnum in [0, 100] + I64 return ABI.
@@ -403,7 +440,7 @@ fn adversarial_forged_facts_are_rejected() {
     let mut w = oracle_witness(&p);
     w.value_facts[0].rets[0] = ValFact::SmallInt { lo: 0, hi: 100 };
     w.type_hints = vec![FuncTypeWitness { func: FuncId(0), specialize_unboxed: true, param_types: vec![ValType::I64], ret_types: vec![ValType::I64] }];
-    let (_, st) = check_equiv("fib/forged-ret", &p, &cases()[0].inputs, &w);
+    let (_, st) = check_equiv("fib/forged-ret", &p, &inputs_of("fib"), &w);
     assert!(st.facts_rejected >= 1, "{st:?}");
 }
 
@@ -424,7 +461,7 @@ fn adversarial_type_and_plan_witnesses_are_ignored() {
         InlineSitePlan { caller: FuncId(0), block: BlockId(0), instr_idx: 0, callee: FuncId(0) }, // self
         InlineSitePlan { caller: FuncId(7), block: BlockId(0), instr_idx: 0, callee: FuncId(0) }, // bogus caller
     ];
-    let (_, st) = check_equiv("tuple_ok/bogus-plans", &p, &cases()[2].inputs, &w);
+    let (_, st) = check_equiv("tuple_ok/bogus-plans", &p, &inputs_of("tuple_ok"), &w);
     assert_eq!((st.dual_abi, st.sroa_sites, st.inlined), (0, 0, 0), "{st:?}");
 }
 
@@ -453,7 +490,7 @@ fn adversarial_escape_witnesses_are_rejected() {
     w.noescape_params.push(NoEscapeParam { func: FuncId(3), param: 0 });
     w.escape_hints.push(EscapeWitness { func: FuncId(2), val: ValId(9999), kind: EscapeKind::StackAlloc });
     w.escape_hints.push(EscapeWitness { func: FuncId(3), val: tt, kind: EscapeKind::InPlaceReuse { dead_src: tt } });
-    let (out, st) = check_equiv("escape/forged", &p, &cases()[3].inputs, &w);
+    let (out, st) = check_equiv("escape/forged", &p, &inputs_of("escape"), &w);
     assert_eq!(st.escape.stack_alloc, 0, "{st:?}");
     assert_eq!(st.escape.move_on_send, 0, "{st:?}");
     assert_eq!(st.escape.inplace_reuse_verified, 0, "{st:?}");
@@ -680,4 +717,70 @@ fn type_chunk_roundtrip_and_malformed() {
     let mut bad = bytes.clone();
     bad[3] = 9;
     assert!(parse(&bad).is_none());
+}
+
+// ---------------------------------------------------------------------------------
+// Real OTP 29 `.beam` fixtures (Track 1 lifter) through oracle + verified optimizer.
+
+fn fixture(name: &str) -> Vec<u8> {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../beamc-core/tests/fixtures").join(name);
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+#[test]
+fn real_beam_fixtures_lift_optimize_and_verify() {
+    for set in [vec!["features.beam"], vec!["xa.beam", "xb.beam"], vec!["features_zlib.beam", "xa.beam", "xb.beam"]] {
+        let modules: Vec<_> = set.iter().map(|n| beamc_core::beam::decode_module(&fixture(n)).expect("decode")).collect();
+        let beam = BeamProgram { modules };
+        let ssa = beamc_core::ssa::lift_program(&beam).expect("lift");
+        for t in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+            let w = beamc_oracle::analyze_program_for(&beam, &ssa, t);
+            let (out, st) = opt::optimize_program_with_stats(&ssa, &w).expect("optimize");
+            assert!(!st.fell_back, "{set:?}: optimizer fell back: {st:?}");
+            assert_eq!(st.facts_rejected, 0, "{set:?}: oracle facts rejected: {st:?}");
+            wf::check_program(&out).expect("wf");
+            for f in &out.functions {
+                beamc_core::ssa::verify_function(f).unwrap_or_else(|e| panic!("{set:?} f{}: {e:?}", f.id.0));
+            }
+            regcheck::validate_program(&out.functions, &w.regalloc, t).unwrap_or_else(|e| panic!("{set:?} {t:?}: {e:?}"));
+            assert_eq!(w.regalloc.len(), out.functions.len());
+            if t == Target::LinuxX86_64 {
+                println!("fixture {set:?}: {} -> {} fns\n  stats {st:?}\n  before {:?}\n  after  {:?}", ssa.functions.len(), out.functions.len(), metrics(&ssa), metrics(&out));
+            }
+        }
+    }
+}
+
+#[test]
+fn bigsum_speculative_i64_loop_has_no_boxing_and_deopts_to_bignums() {
+    let p = bigsum_program();
+    let w = oracle_witness(&p);
+    let (out, st) = check_equiv("bigsum", &p, &inputs_of("bigsum"), &w);
+    assert!(st.spec_loops >= 1, "{st:?}");
+    // Find the fast loop: a loop whose body contains a checked I64 add.
+    let mut fast = 0;
+    for f in &out.functions {
+        let g = cfg::build(f);
+        let loops = cfg::natural_loops(f, &g);
+        for body in &loops.bodies {
+            let blocks: Vec<&SsaBlock> = f.blocks.iter().enumerate().filter(|(b, _)| body.contains(*b)).map(|(_, b)| b).collect();
+            let checked = blocks.iter().flat_map(|b| b.instrs.iter()).any(|i| matches!(i, SsaInstr::Add { dst, overflow: Some(_), .. } if f.val_types[dst.0 as usize] == ValType::I64));
+            if checked {
+                fast += 1;
+                let boxing = blocks.iter().flat_map(|b| b.instrs.iter()).filter(|i| matches!(i, SsaInstr::BoxI64 { .. } | SsaInstr::UnboxI64 { .. })).count();
+                assert_eq!(boxing, 0, "fast loop of f{} still boxes", f.id.0);
+                assert!(blocks.iter().any(|b| b.instrs.iter().any(|i| matches!(i, SsaInstr::RedsCheck { .. }))));
+            }
+        }
+    }
+    assert!(fast >= 1, "no speculative I64 loop found");
+    // Dynamic: zero boxes per iteration on the small-number path.
+    let small: Vec<(u32, Vec<Term>)> = vec![(0, ints(&[1000, 7]))];
+    let before = dyn_counts(&p, &small);
+    let after = dyn_counts(&out, &small);
+    println!("bigsum(1000, 7): before {before:?}\n                 after  {after:?}");
+    assert!(after.boxes <= 2, "{after:?}");
+    // Overflowing inputs reach the generic bignum loop and still agree (checked above).
+    let (o, _, _) = eval(&out, 0, ints(&[40, FIX_MAX]));
+    assert_eq!(o, Outcome::Ok(vec![Term::Int(40 * FIX_MAX)]));
 }

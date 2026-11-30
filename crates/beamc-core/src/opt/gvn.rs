@@ -62,6 +62,10 @@ fn key_of(tys: &[ValType], i: &SsaInstr) -> Option<(Key, ValId)> {
             },
             *dst,
         )),
+        SsaInstr::ConstLiteral { dst, lit } => Some((
+            Key { op: 17, ty: tc(tys, *dst), a: *lit as u64, b: 0, c: 0 },
+            *dst,
+        )),
         SsaInstr::ConstNil { dst } => Some((
             Key {
                 op: 3,
@@ -82,16 +86,9 @@ fn key_of(tys: &[ValType], i: &SsaInstr) -> Option<(Key, ValId)> {
             },
             *dst,
         )),
-        SsaInstr::BoxI64 { dst, src } => Some((
-            Key {
-                op: 5,
-                ty: 0,
-                a: src.0 as u64,
-                b: 0,
-                c: 0,
-            },
-            *dst,
-        )),
+        // `BoxI64` is never value-numbered: merging a cold-path box (e.g. a deopt block)
+        // into a dominating hot-path box would keep the hot one alive.
+        SsaInstr::BoxI64 { .. } => None,
         SsaInstr::UnboxI64 { dst, src, .. } => Some((
             Key {
                 op: 6,
@@ -259,7 +256,7 @@ pub fn gvn(p: &mut SsaProgram, fi: usize) -> u32 {
     let mut r = 0;
     while r < g.rpo.len() {
         let blk_i = g.rpo[r] as usize;
-        let old = core::mem::take(&mut f.blocks[blk_i].instrs);
+        let old = f.blocks[blk_i].instrs.clone();
         let mut out = Vec::with_capacity(old.len());
         let mut i = 0;
         while i < old.len() {
@@ -318,7 +315,6 @@ pub fn gvn(p: &mut SsaProgram, fi: usize) -> u32 {
         }
         // Keep the original list in place: later availability queries use original
         // indices. The compacted lists are installed at the end.
-        f.blocks[blk_i].instrs = old;
         new_lists[blk_i] = Some(out);
         r += 1;
     }

@@ -5,8 +5,9 @@
 //! byte offset `off` of the frame. Checked:
 //!  1. assignments strictly sorted by `ValId`, each value at most once, every value that
 //!     is defined in a reachable block has a location;
-//!  2. registers are allocatable for the target (pinned `r13/r14/r15` resp.
-//!     `x26/x27/x28`, `rsp/rbp`, `x18/x29/x30/sp`, codegen scratch registers excluded) and
+//!  2. registers are allocatable for the target (Track 2 canonical sets: pinned
+//!     `r13/r14/r15` resp. `x26/x27/x28`, `rsp`, `x18/x29/x30/sp`, scratch `r10/r11`,
+//!     `x15/x16/x17`, `xmm15`/`v31` excluded) and
 //!     of the right class (`F64` in FP registers, everything else in GPRs);
 //!  3. spill slots are 8-aligned and inside `frame_size`;
 //!  4. no two simultaneously live values share a location (SSA interference: a def
@@ -23,15 +24,19 @@ use crate::{CompileError, Target};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-pub const X86_64_GPR: [u8; 10] = [0, 1, 2, 3, 6, 7, 8, 9, 10, 12]; // rax rcx rdx rbx rsi rdi r8-r10 r12 (r11 scratch)
-pub const X86_64_FPR: [u8; 15] = [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46]; // xmm0-14 (xmm15 scratch)
-pub const AARCH64_GPR: [u8; 23] = [
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 19, 20, 21, 22, 23, 24, 25,
-];
+/// x86-64 allocatable GPRs (Track 2 canonical): rax rcx rdx rbx rbp rsi rdi r8 r9 r12.
+/// Pinned r13/r14/r15, rsp; codegen scratch r10/r11.
+pub const X86_64_GPR: [u8; 10] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 12];
+/// xmm0-14 (as 32 + n); xmm15 is codegen scratch.
+pub const X86_64_FPR: [u8; 15] = [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46];
+/// AArch64 allocatable GPRs (Track 2 canonical): x0-x14, x19-x25. Pinned x26/x27/x28,
+/// reserved x18 (Darwin platform register), x29 (fp), x30 (lr), sp; scratch x15/x16/x17.
+pub const AARCH64_GPR: [u8; 22] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 19, 20, 21, 22, 23, 24, 25];
+/// v0-v30 (as 32 + n); v31 is codegen scratch.
 pub const AARCH64_FPR: [u8; 31] = [
-    32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55,
-    56, 57, 58, 59, 60, 61, 62,
-]; // v0-v30 (v31 scratch)
+    32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60,
+    61, 62,
+];
 
 pub fn allocatable(target: Target, fp: bool) -> &'static [u8] {
     match (target, fp) {

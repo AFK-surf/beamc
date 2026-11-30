@@ -91,25 +91,26 @@ pub fn removable(f: &SsaFunction, i: &SsaInstr) -> bool {
     }
 }
 
-/// Incoming normal edges per block: `(pred, arm)` with arm 0 = jump, 1 = then, 2 = else.
-pub fn in_edges(f: &SsaFunction) -> Vec<Vec<(u32, u8)>> {
-    let mut e: Vec<Vec<(u32, u8)>> = Vec::with_capacity(f.blocks.len());
+/// Incoming normal edges per block: `(pred, arm)` (`ir::ARM_*`).
+pub fn in_edges(f: &SsaFunction) -> Vec<Vec<(u32, u32)>> {
+    let mut e: Vec<Vec<(u32, u32)>> = Vec::with_capacity(f.blocks.len());
     let mut b = 0;
     while b < f.blocks.len() {
         e.push(Vec::new());
         b += 1;
     }
+    let mut arms: Vec<(u32, BlockId)> = Vec::new();
     b = 0;
     while b < f.blocks.len() {
-        match &f.blocks[b].term {
-            SsaTerm::Jump { target, .. } => e[target.0 as usize].push((b as u32, 0)),
-            SsaTerm::Branch {
-                then_bb, else_bb, ..
-            } => {
-                e[then_bb.0 as usize].push((b as u32, 1));
-                e[else_bb.0 as usize].push((b as u32, 2));
+        arms.clear();
+        ir::term_arms(&f.blocks[b].term, &mut arms);
+        let mut k = 0;
+        while k < arms.len() {
+            let t = arms[k].1 .0 as usize;
+            if t < e.len() {
+                e[t].push((b as u32, arms[k].0));
             }
-            _ => {}
+            k += 1;
         }
         b += 1;
     }
@@ -117,29 +118,16 @@ pub fn in_edges(f: &SsaFunction) -> Vec<Vec<(u32, u8)>> {
 }
 
 /// The block argument passed on edge `(pred, arm)` at position `k`.
-pub fn edge_arg(f: &SsaFunction, pred: u32, arm: u8, k: usize) -> Option<ValId> {
-    match &f.blocks[pred as usize].term {
-        SsaTerm::Jump { args, .. } => {
-            if arm == 0 && k < args.len() {
-                Some(args[k])
+pub fn edge_arg(f: &SsaFunction, pred: u32, arm: u32, k: usize) -> Option<ValId> {
+    match ir::arm_args(&f.blocks[pred as usize].term, arm) {
+        Some(a) => {
+            if k < a.len() {
+                Some(a[k])
             } else {
                 None
             }
         }
-        SsaTerm::Branch {
-            then_args,
-            else_args,
-            ..
-        } => {
-            if arm == 1 && k < then_args.len() {
-                Some(then_args[k])
-            } else if arm == 2 && k < else_args.len() {
-                Some(else_args[k])
-            } else {
-                None
-            }
-        }
-        _ => None,
+        None => None,
     }
 }
 
@@ -176,6 +164,7 @@ pub fn dce(f: &mut SsaFunction) {
         match &blk.term {
             SsaTerm::Jump { .. } => {}
             SsaTerm::Branch { cond, .. } => mark(&mut live, &mut st, *cond),
+            SsaTerm::Switch { val, .. } => mark(&mut live, &mut st, *val),
             t => {
                 uses.clear();
                 ir::term_uses(t, &mut uses);
@@ -298,25 +287,10 @@ fn filter(v: &[ValId], keep: &[bool]) -> Vec<ValId> {
     out
 }
 
-fn filter_edge_args(t: &mut SsaTerm, arm: u8, keep: &[bool]) {
-    match t {
-        SsaTerm::Jump { args, .. } => {
-            if arm == 0 {
-                *args = filter(args, keep);
-            }
-        }
-        SsaTerm::Branch {
-            then_args,
-            else_args,
-            ..
-        } => {
-            if arm == 1 {
-                *then_args = filter(then_args, keep);
-            } else if arm == 2 {
-                *else_args = filter(else_args, keep);
-            }
-        }
-        _ => {}
+fn filter_edge_args(t: &mut SsaTerm, arm: u32, keep: &[bool]) {
+    if let Some(args) = ir::arm_args_mut(t, arm) {
+        let n = filter(args, keep);
+        *args = n;
     }
 }
 
@@ -462,6 +436,7 @@ pub fn merge_blocks(f: &mut SsaFunction) -> u32 {
 
 fn preds_total(f: &SsaFunction, b: usize) -> u32 {
     let mut c: u32 = 0;
+    let mut arms: Vec<(u32, BlockId)> = Vec::new();
     let mut x = 0;
     while x < f.blocks.len() {
         let blk = &f.blocks[x];
@@ -474,23 +449,14 @@ fn preds_total(f: &SsaFunction, b: usize) -> u32 {
             }
             i += 1;
         }
-        match &blk.term {
-            SsaTerm::Jump { target, .. } => {
-                if target.0 as usize == b {
-                    c += 1;
-                }
+        arms.clear();
+        ir::term_arms(&blk.term, &mut arms);
+        let mut k = 0;
+        while k < arms.len() {
+            if arms[k].1 .0 as usize == b {
+                c += 1;
             }
-            SsaTerm::Branch {
-                then_bb, else_bb, ..
-            } => {
-                if then_bb.0 as usize == b {
-                    c += 1;
-                }
-                if else_bb.0 as usize == b {
-                    c += 1;
-                }
-            }
-            _ => {}
+            k += 1;
         }
         x += 1;
     }

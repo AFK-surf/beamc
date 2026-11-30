@@ -13,7 +13,7 @@ use super::cfg::{self, DefSite};
 use super::facts::{self, Facts};
 use super::rewrite;
 use super::util::BitSet;
-use crate::ssa::{SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
+use crate::ssa::{SsaInstr, SsaProgram, ValId, ValType};
 use alloc::vec::Vec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -276,32 +276,21 @@ pub fn unbox(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     }
     b = 0;
     while b < nb {
-        let t = f.blocks[b].term.clone();
-        let nt = match t {
-            SsaTerm::Jump { target, args } => {
-                let a = remap_args(&masks[target.0 as usize], &args, &shadow);
-                SsaTerm::Jump { target, args: a }
+        let mut arms: Vec<(u32, crate::ssa::BlockId)> = Vec::new();
+        super::ir::term_arms(&f.blocks[b].term, &mut arms);
+        let mut ak = 0;
+        while ak < arms.len() {
+            let (arm, tb) = arms[ak];
+            let old = match super::ir::arm_args(&f.blocks[b].term, arm) {
+                Some(a) => a.clone(),
+                None => Vec::new(),
+            };
+            let na = remap_args(&masks[tb.0 as usize], &old, &shadow);
+            if let Some(a) = super::ir::arm_args_mut(&mut f.blocks[b].term, arm) {
+                *a = na;
             }
-            SsaTerm::Branch {
-                cond,
-                then_bb,
-                then_args,
-                else_bb,
-                else_args,
-            } => {
-                let ta = remap_args(&masks[then_bb.0 as usize], &then_args, &shadow);
-                let ea = remap_args(&masks[else_bb.0 as usize], &else_args, &shadow);
-                SsaTerm::Branch {
-                    cond,
-                    then_bb,
-                    then_args: ta,
-                    else_bb,
-                    else_args: ea,
-                }
-            }
-            other => other,
-        };
-        f.blocks[b].term = nt;
+            ak += 1;
+        }
         b += 1;
     }
     n
@@ -324,7 +313,7 @@ fn arith(fx: &Facts, fi: usize, op: u8, l: ValId, r: ValId) -> Kind {
     }
 }
 
-fn edge_len(_edges: &[Vec<(u32, u8)>], f: &crate::ssa::SsaFunction, b: usize) -> usize {
+fn edge_len(_edges: &[Vec<(u32, u32)>], f: &crate::ssa::SsaFunction, b: usize) -> usize {
     f.blocks[b].params.len()
 }
 
