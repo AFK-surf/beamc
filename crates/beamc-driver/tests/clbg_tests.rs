@@ -320,6 +320,8 @@ fn clbg_mandelbrot_trapping_bifs_under_gc_pressure() {
 /// - `stuck`: a process blocked forever in `receive` does not hang the executable
 ///   (`erl -noshell` would wait for ever; beamc exits 0 once nothing can wake it);
 /// - `undef` (P3): the first stacktrace frame is the missing `{M, F, Args, []}`;
+/// - `st`: a BIF error's stacktrace, caught directly and after `erlang:raise/3`, is a list
+///   of 4-tuples including the catching function (Track 9C: symbolized lazily);
 /// - `gl` (G1): `group_leader/0` is `user` and inherited; `io:put_chars/fwrite/setopts/
 ///   get_line/get_chars` through OTP's real `io` on stdin/stdout.
 #[test]
@@ -334,7 +336,7 @@ fn clbg_runtime_probe() {
     let prog = compile(&beams, true);
     let exe = out_dir().join("rt_probe");
     link_entry(&prog, "rt_probe", &exe);
-    for mode in ["late", "chain", "stuck", "undef", "gl"] {
+    for mode in ["late", "chain", "stuck", "undef", "st", "gl"] {
         let input = (mode == "gl").then(|| fixture("probe/gl-input.txt"));
         let mut child = Command::new(&exe)
             .arg(mode)

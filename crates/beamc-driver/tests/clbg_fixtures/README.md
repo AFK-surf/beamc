@@ -49,8 +49,8 @@ pure-standard-library one, so `go build` works on any host with Go alone.
   executable does not start (gap G6). `io`, `file` and `clbg_stdin` (Track 7D's stand-ins
   for the I/O server beamrt did not have then) are only used by `float_opt_tests.rs` now.
 - `probe/rt_probe.erl` → `probe/rt_probe.beam` (**not upstream**): runtime semantics the
-  programs rely on (process lifetime after `main/1`, `undef` stack traces, group leader and
-  `io` on stdin/stdout); `probe/<mode>.out` is OTP 29.1.2 `erl -noshell -run rt_probe main
+  programs rely on (process lifetime after `main/1`, `undef` and caught-error stack traces,
+  group leader and `io` on stdin/stdout); `probe/<mode>.out` is OTP 29.1.2 `erl -noshell -run rt_probe main
   <mode>` stdout (`gl` with `probe/gl-input.txt` on stdin; for `chain` and `stuck`, which
   `erl` never finishes, the stdout it printed before being killed).
 - `expected/<task>.out`: `erl -noshell -run <task> main <N>` (OTP 29.1.2) stdout at the

@@ -19,6 +19,19 @@ main(["stuck"]) ->
     spawn(fun() -> receive never -> ok end end),
     io:put_chars("stuck\n"),
     ok;
+%% A BIF error caught with its stacktrace, then re-raised and caught again: the stacktrace
+%% is a list of `{M, F, A, Loc}` frames that includes this function, both times (beamc
+%% symbolizes it lazily, only when the catch clause uses it).
+main(["st"]) ->
+    S1 = try binary_to_atom(id(1)) catch error:badarg:S0 -> S0 end,
+    S2 = try
+             try binary_to_atom(id(2)) catch error:E:S3 -> erlang:raise(error, E, S3) end
+         catch error:badarg:T -> T
+         end,
+    Ok = fun(St) -> is_list(St) andalso lists:keymember(rt_probe, 1, St)
+                        andalso lists:all(fun(F) -> tuple_size(F) =:= 4 end, St) end,
+    io:format("~s ~s~n", [Ok(S1), Ok(S2)]),
+    halt(0);
 %% P3: the first frame of `undef` is the missing function with its arguments.
 main(["undef"]) ->
     try (list_to_atom("no_such_module")):f(1, two) of
@@ -48,3 +61,5 @@ main(["gl"]) ->
     io:format("~p~n", [io:get_chars('', 3)]),
     io:format("~p~n", [io:get_line('')]),
     halt(0).
+
+id(X) -> X.
