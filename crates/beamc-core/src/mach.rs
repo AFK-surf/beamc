@@ -624,6 +624,10 @@ struct ScanState {
     kind: Vec<u8>,
     idx: Vec<u32>,
     active: Vec<u32>,
+    /// Assign hull spill slots (`pick_slot`). Off when the spilled values are coloured by
+    /// `color_spill_slots` afterwards: spilled values then hold nothing and leave `active`
+    /// at once, which keeps `expire` O(registers) per value (13k-slot EEx functions).
+    track_slots: bool,
 }
 
 fn pick_slot(st: &mut ScanState, start: u32) -> u32 {
@@ -664,7 +668,9 @@ fn expire(st: &mut ScanState, iv: &Intervals, start: u32) {
     let mut i = 0;
     while i < st.active.len() {
         let a = st.active[i] as usize;
-        if iv.end[a] < start {
+        if !st.track_slots && st.kind[a] == 2 {
+            // Spilled (coloured later): occupies no register and no hull slot.
+        } else if iv.end[a] < start {
             let ix = st.idx[a] as usize;
             if st.kind[a] == 1 {
                 st.reg_busy[ix] = false;
@@ -737,6 +743,7 @@ pub fn baseline_regalloc_w(
         kind: Vec::new(),
         idx: Vec::new(),
         active: Vec::new(),
+        track_slots: !color_slots,
     };
     st.reg_busy.resize(ri.alloc.len(), false);
     st.reg_free_from.resize(ri.alloc.len(), 0);
@@ -749,7 +756,9 @@ pub fn baseline_regalloc_w(
         expire(&mut st, &iv, s);
         if iv.forced[v] {
             st.kind[v] = 2;
-            st.idx[v] = pick_slot(&mut st, s);
+            if st.track_slots {
+                st.idx[v] = pick_slot(&mut st, s);
+            }
         } else {
             let r = pick_reg(&mut st, s);
             if r != u32::MAX {
@@ -773,20 +782,28 @@ pub fn baseline_regalloc_w(
                     st.kind[v] = 1;
                     st.idx[v] = st.idx[bv];
                     st.kind[bv] = 2;
-                    st.idx[bv] = pick_slot(&mut st, iv.start[bv]);
+                    if st.track_slots {
+                        st.idx[bv] = pick_slot(&mut st, iv.start[bv]);
+                    }
                 } else {
                     st.kind[v] = 2;
-                    st.idx[v] = pick_slot(&mut st, s);
+                    if st.track_slots {
+                        st.idx[v] = pick_slot(&mut st, s);
+                    }
                 }
             }
         }
-        st.active.push(v as u32);
+        if st.track_slots || st.kind[v] != 2 {
+            st.active.push(v as u32);
+        }
         oi += 1;
     }
     let mut nslots = st.slot_busy.len() as u32;
     if color_slots {
         let (slot, n) = color_spill_slots(f, lv, &st.kind);
-        if n != u32::MAX {
+        if n == u32::MAX {
+            return baseline_regalloc_w(f, lv, webs, target, false);
+        } else {
             let mut v = 0;
             while v < nv {
                 if st.kind[v] == 2 {
@@ -1464,6 +1481,11 @@ struct Plan {
     raw_pos: Vec<bool>,
     /// Instruction index fused into the block's `Branch` (`usize::MAX` = none).
     fused: Vec<usize>,
+    /// Per block: number of CFG edges into it (terminator arms and side exits, with
+    /// multiplicity) and the last block with such an edge (`usize::MAX` = none). Computed once
+    /// in O(blocks + edges) for `bs_bits_ensured` (was a scan of every block per `bs_get`).
+    npred: Vec<u32>,
+    last_pred: Vec<usize>,
 }
 
 fn count_imm_moves(consts: &[Option<u64>], vals: &[ValId], folded: &mut [u32]) {
@@ -1664,6 +1686,34 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs) -> Plan {
         raw_pos[v] = pos_ok[v] && pos_uses[v] == total[v] && total[v] > 0;
         v += 1;
     }
+    let nb = f.blocks.len();
+    let mut npred: Vec<u32> = Vec::new();
+    npred.resize(nb, 0);
+    let mut last_pred: Vec<usize> = Vec::new();
+    last_pred.resize(nb, usize::MAX);
+    let mut x = 0;
+    while x < nb {
+        let blk = &f.blocks[x];
+        let mut ts: Vec<BlockId> = Vec::new();
+        crate::lower_rt::term_succs(&blk.term, &mut ts);
+        let mut q = 0;
+        while q < blk.instrs.len() {
+            if let Some(t) = crate::lower_rt::instr_side_exit(&blk.instrs[q]) {
+                ts.push(t);
+            }
+            q += 1;
+        }
+        let mut t = 0;
+        while t < ts.len() {
+            let tb = ts[t].0 as usize;
+            if tb < nb {
+                npred[tb] += 1;
+                last_pred[tb] = x;
+            }
+            t += 1;
+        }
+        x += 1;
+    }
     Plan {
         consts,
         skip_def,
@@ -1672,6 +1722,8 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs) -> Plan {
         unbox_noop,
         raw_pos,
         fused,
+        npred,
+        last_pred,
     }
 }
 
@@ -2014,17 +2066,45 @@ fn parallel_move(s: &mut Sel, srcs_in: &[MLoc], dsts: &[MLoc]) {
         i += 1;
     }
     let tmp = MLoc::Reg(s.ri.s1);
+    // `blockers[j]`: pending moves other than `j` that still read `dsts[j]` (what
+    // `is_pending_src` scanned for on every sweep: O(n) per check made wide edges, e.g. EEx
+    // blocks with ~90 parameters, cost O(n^2) per sweep).
+    let mut blockers: Vec<u32> = Vec::new();
+    blockers.resize(n, 0);
+    let mut j0 = 0;
+    while j0 < n {
+        if !done[j0] && is_pending_src(&srcs, &done, dsts[j0], j0) {
+            let mut c = 0u32;
+            let mut i2 = 0;
+            while i2 < n {
+                if i2 != j0 && !done[i2] && srcs[i2] == dsts[j0] {
+                    c += 1;
+                }
+                i2 += 1;
+            }
+            blockers[j0] = c;
+        }
+        j0 += 1;
+    }
     while remaining > 0 {
         let mut progress = true;
         while progress {
             progress = false;
             let mut j = 0;
             while j < n {
-                if !done[j] && !is_pending_src(&srcs, &done, dsts[j], j) {
+                if !done[j] && blockers[j] == 0 {
                     emit_move(s, srcs[j], dsts[j]);
                     done[j] = true;
                     remaining -= 1;
                     progress = true;
+                    // `srcs[j]` is no longer read by `j`.
+                    let mut t = 0;
+                    while t < n {
+                        if t != j && !done[t] && dsts[t] == srcs[j] && blockers[t] > 0 {
+                            blockers[t] -= 1;
+                        }
+                        t += 1;
+                    }
                 }
                 j += 1;
             }
@@ -2045,6 +2125,17 @@ fn parallel_move(s: &mut Sel, srcs_in: &[MLoc], dsts: &[MLoc]) {
             while r < n {
                 if !done[r] && srcs[r] == victim {
                     srcs[r] = tmp;
+                    // `victim` lost a reader, `tmp` gained one.
+                    let mut t = 0;
+                    while t < n {
+                        if t != r && !done[t] && dsts[t] == victim && blockers[t] > 0 {
+                            blockers[t] -= 1;
+                        }
+                        if t != r && !done[t] && dsts[t] == tmp {
+                            blockers[t] += 1;
+                        }
+                        t += 1;
+                    }
                 }
                 r += 1;
             }
@@ -5476,16 +5567,8 @@ fn bs_bits_ensured(s: &Sel, c: ValId, bits: u64) -> bool {
     }
     let bits = bits.saturating_add(used);
     // Unique predecessor edge, a `Branch` whose `then` arm enters this block.
-    let mut pred = usize::MAX;
-    let mut npred = 0;
-    let mut x = 0;
-    while x < f.blocks.len() {
-        npred += edges_into(&f.blocks[x], b);
-        if edges_into(&f.blocks[x], b) > 0 {
-            pred = x;
-        }
-        x += 1;
-    }
+    let pred = s.plan.last_pred[b];
+    let npred = s.plan.npred[b];
     if !clean || npred != 1 || pred == b {
         return false;
     }
@@ -5532,30 +5615,6 @@ fn bs_bits_ensured(s: &Sel, c: ValId, bits: u64) -> bool {
         q += 1;
     }
     found
-}
-
-/// Number of CFG edges (terminator arms and side exits) from `blk` into block `b`.
-fn edges_into(blk: &crate::ssa::SsaBlock, b: usize) -> u32 {
-    let mut n = 0u32;
-    let mut ts: Vec<BlockId> = Vec::new();
-    crate::lower_rt::term_succs(&blk.term, &mut ts);
-    let mut t = 0;
-    while t < ts.len() {
-        if ts[t].0 as usize == b {
-            n += 1;
-        }
-        t += 1;
-    }
-    let mut q = 0;
-    while q < blk.instrs.len() {
-        if let Some(t) = crate::lower_rt::instr_side_exit(&blk.instrs[q]) {
-            if t.0 as usize == b {
-                n += 1;
-            }
-        }
-        q += 1;
-    }
-    n
 }
 
 /// Start a new inline context: `beamrt_bs_start_match` into the web's frame state. A
@@ -6859,6 +6918,7 @@ fn forget_slot(held: &mut [i64], off: i32) {
 /// a GC that relocated the slot.
 fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u32)]) -> Vec<MachOp> {
     let sp = ri.sp;
+    let rj_of = rejoin_table(rejoin);
     // Only allocatable and scratch registers are ever remembered (and so reloaded on a cold
     // rejoin): pinned runtime registers (ctx, reds, heap top, sp, fp, lr) never are.
     let mut trackable: Vec<bool> = Vec::new();
@@ -6886,13 +6946,13 @@ fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u32)]) -> V
     while q < ops.len() {
         match &ops[q] {
             MachOp::Jmp { label } => {
-                let ri = rejoin_index(rejoin, *label);
+                let ri = rejoin_lookup(&rj_of, *label);
                 if ri != usize::MAX {
                     jmps[ri] += 1;
                 }
             }
             MachOp::Jcc { label, .. } => {
-                let ri = rejoin_index(rejoin, *label);
+                let ri = rejoin_lookup(&rj_of, *label);
                 if ri != usize::MAX {
                     poisoned[ri] = true;
                 }
@@ -6963,7 +7023,7 @@ fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u32)]) -> V
                 }
             }
             MachOp::Label(l) => {
-                let ri = rejoin_index(rejoin, *l);
+                let ri = rejoin_lookup(&rj_of, *l);
                 if ri != usize::MAX && !poisoned[ri] && !reached[ri] {
                     reached[ri] = true;
                     let mask = rejoin[ri].1;
@@ -6982,7 +7042,7 @@ fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u32)]) -> V
                 }
             }
             MachOp::Jmp { label } => {
-                let ri = rejoin_index(rejoin, *label);
+                let ri = rejoin_lookup(&rj_of, *label);
                 if ri != usize::MAX && !reached[ri] {
                     poisoned[ri] = true;
                 }
@@ -7024,16 +7084,33 @@ fn forget_all(held: &mut [i64]) {
     }
 }
 
-fn rejoin_index(rejoin: &[(u32, u32)], l: u32) -> usize {
+/// Label -> index of its (last) `rejoin` entry, dense by label (`usize::MAX` = none). Built
+/// once: a scan of `rejoin` per jump was O(ops × cold rejoins) on large functions.
+fn rejoin_table(rejoin: &[(u32, u32)]) -> Vec<usize> {
+    let mut maxl = 0usize;
     let mut k = 0;
-    let mut found = usize::MAX;
     while k < rejoin.len() {
-        if rejoin[k].0 == l {
-            found = k;
+        if rejoin[k].0 as usize + 1 > maxl {
+            maxl = rejoin[k].0 as usize + 1;
         }
         k += 1;
     }
-    found
+    let mut t: Vec<usize> = Vec::new();
+    t.resize(maxl, usize::MAX);
+    k = 0;
+    while k < rejoin.len() {
+        t[rejoin[k].0 as usize] = k;
+        k += 1;
+    }
+    t
+}
+
+fn rejoin_lookup(table: &[usize], l: u32) -> usize {
+    if (l as usize) < table.len() {
+        table[l as usize]
+    } else {
+        usize::MAX
+    }
 }
 
 /// Straight-line-speculation barrier (x86-64): a trap after every `ret` and unconditional jump.
