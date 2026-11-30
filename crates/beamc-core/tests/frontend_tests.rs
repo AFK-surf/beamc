@@ -1,0 +1,1125 @@
+//! Track 1 (opus-frontend) tests: OTP 29 `.beam` decoder/validator and BEAM -> CoreSSA lifter.
+//!
+//! Real OTP 29 fixtures live in `tests/fixtures/` (workspace root: `arith`, `data_ops`,
+//! `proc_ring`, `native_rec`) and `crates/beamc-core/tests/fixtures/` (`features`, zlib /
+//! legacy-atom variants, a two-module closed world and inflate vectors).
+//!
+//! Optional whole-OTP stress test: `BEAMC_OTP_LIB=<otp>/lib cargo test --release -p beamc-core
+//! --test frontend_tests otp_corpus -- --nocapture` decodes every `.beam` below that directory
+//! and lifts all of them as one closed-world program.
+
+use beamc_core::abi;
+use beamc_core::beam::etf::{decode_etf, EtfNode};
+use beamc_core::beam::inflate::zlib_decompress;
+use beamc_core::beam::opcodes::{self, OPCODES};
+use beamc_core::beam::{decode_module, BeamArg, BeamModule, BeamProgram};
+use beamc_core::ssa::{
+    lift_program, verify_function, BlockId, CallConv, FuncId, LitNode, PrimOp, RecordRef, SsaBlock,
+    SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType, WELL_KNOWN_ATOM_NAMES,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+const FIXTURES: [&str; 4] = ["arith", "data_ops", "proc_ring", "native_rec"];
+
+fn root_fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures")
+        .join(format!("{name}.beam"))
+}
+
+fn local_fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+fn load(path: &Path) -> BeamModule {
+    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    decode_module(&bytes).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()))
+}
+
+fn lift(mods: Vec<BeamModule>) -> SsaProgram {
+    lift_program(&BeamProgram { modules: mods }).unwrap_or_else(|e| panic!("lift failed: {e:?}"))
+}
+
+fn atom(p: &SsaProgram, name: &str) -> u32 {
+    p.atom_table
+        .iter()
+        .position(|a| a == name)
+        .unwrap_or_else(|| panic!("atom {name} missing")) as u32
+}
+
+fn func<'a>(p: &'a SsaProgram, module: &str, name: &str, arity: u16) -> &'a SsaFunction {
+    let (m, f) = (atom(p, module), atom(p, name));
+    p.functions
+        .iter()
+        .find(|x| x.mod_atom == m && x.fun_atom == f && x.arity == arity)
+        .unwrap_or_else(|| panic!("{module}:{name}/{arity} missing"))
+}
+
+fn instrs(f: &SsaFunction) -> impl Iterator<Item = &SsaInstr> {
+    f.blocks.iter().flat_map(|b| b.instrs.iter())
+}
+
+fn has_prim(f: &SsaFunction, pred: fn(&PrimOp) -> bool) -> bool {
+    instrs(f).any(|i| matches!(i, SsaInstr::Prim { op, .. } if pred(op)))
+}
+
+fn exports_of(m: &BeamModule) -> BTreeSet<String> {
+    m.exports
+        .iter()
+        .map(|e| format!("{}/{}", m.atoms[e.fun_atom as usize], e.arity))
+        .collect()
+}
+
+fn instr_kind(i: &SsaInstr) -> String {
+    match i {
+        SsaInstr::Prim { op, .. } => format!(
+            "Prim::{}",
+            format!("{op:?}").split(['(', ' ', '{']).next().unwrap()
+        ),
+        _ => format!("{i:?}")
+            .split(['(', ' ', '{'])
+            .next()
+            .unwrap()
+            .to_string(),
+    }
+}
+
+fn term_kind(t: &SsaTerm) -> String {
+    format!("{t:?}")
+        .split(['(', ' ', '{'])
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+// ---------------------------------------------------------------------------------- decoder
+
+#[test]
+fn decode_real_otp29_fixtures() {
+    let expect: [(&str, &[&str]); 4] = [
+        (
+            "arith",
+            &[
+                "add/2",
+                "fib/1",
+                "sum_loop/2",
+                "fact/1",
+                "module_info/0",
+                "module_info/1",
+            ],
+        ),
+        (
+            "data_ops",
+            &[
+                "tuple_ok/1",
+                "list_sum/1",
+                "map_inc/2",
+                "bin_u32_sum/1",
+                "try_div/2",
+                "module_info/0",
+                "module_info/1",
+            ],
+        ),
+        (
+            "proc_ring",
+            &["ping_pong/1", "ring/2", "module_info/0", "module_info/1"],
+        ),
+        (
+            "native_rec",
+            &[
+                "new_point/2",
+                "move_x/2",
+                "get_x/1",
+                "module_info/0",
+                "module_info/1",
+            ],
+        ),
+    ];
+    for (name, exps) in expect {
+        let m = load(&root_fixture(name));
+        assert_eq!(m.name, name);
+        assert_eq!(m.atoms[0], name);
+        assert_eq!(m.code_format, 0);
+        assert_eq!(m.code.last().unwrap().opcode, opcodes::OP_INT_CODE_END);
+        let fi = m
+            .code
+            .iter()
+            .filter(|i| i.opcode == opcodes::OP_FUNC_INFO)
+            .count() as u32;
+        assert_eq!(fi, m.function_count);
+        assert!(m.max_opcode <= opcodes::MAX_GENERIC_OPCODE);
+        let want: BTreeSet<String> = exps.iter().map(|s| s.to_string()).collect();
+        assert_eq!(exports_of(&m), want, "{name} exports");
+        // Every literal is valid ETF; every line index resolves.
+        for l in &m.literals {
+            decode_etf(l).unwrap();
+        }
+        assert!(!m.lines.is_empty() && m.lines[0].line == 0);
+        let mut hist: BTreeMap<&str, usize> = BTreeMap::new();
+        for i in &m.code {
+            *hist.entry(OPCODES[i.opcode as usize].name).or_default() += 1;
+        }
+        eprintln!(
+            "[decode] {name}: {} instrs, {} distinct opcodes, {} labels, {} funcs, {} atoms, {} imports, {} exports, {} lambdas, {} literals, {} records, {} lines; opcodes={:?}",
+            m.code.len(),
+            hist.len(),
+            m.label_count,
+            m.function_count,
+            m.atoms.len(),
+            m.imports.len(),
+            m.exports.len(),
+            m.funs.len(),
+            m.literals.len(),
+            m.records.len(),
+            m.lines.len() - 1,
+            hist
+        );
+    }
+}
+
+#[test]
+fn native_record_recs_chunk_eep79() {
+    let m = load(&root_fixture("native_rec"));
+    assert_eq!(m.records.len(), 1);
+    let r = &m.records[0];
+    assert_eq!(m.atoms[r.name_atom as usize], "point");
+    assert!(!r.exported);
+    let fields: Vec<&str> = r
+        .field_atoms
+        .iter()
+        .map(|a| m.atoms[*a as usize].as_str())
+        .collect();
+    assert_eq!(fields, ["x", "y"]);
+    assert_eq!(
+        r.field_defaults,
+        vec![Some(BeamArg::LiteralInt(0)), Some(BeamArg::LiteralInt(0))]
+    );
+    let ops: BTreeSet<u16> = m.code.iter().map(|i| i.opcode).collect();
+    for op in [
+        opcodes::OP_PUT_RECORD,
+        opcodes::OP_GET_RECORD_ELEMENTS,
+        opcodes::OP_IS_NATIVE_RECORD,
+        opcodes::OP_IS_ANY_NATIVE_RECORD,
+    ] {
+        assert!(ops.contains(&op), "missing {}", OPCODES[op as usize].name);
+    }
+}
+
+#[test]
+fn data_ops_literal_table() {
+    let m = load(&root_fixture("data_ops"));
+    let found = m.literals.iter().any(|l| {
+        let t = decode_etf(l).unwrap();
+        match &t.nodes[t.root as usize] {
+            EtfNode::Tuple(el) if el.len() == 2 => {
+                t.nodes[el[0] as usize] == EtfNode::Atom("error".into())
+                    && t.nodes[el[1] as usize] == EtfNode::Atom("div_by_zero".into())
+            }
+            _ => false,
+        }
+    });
+    assert!(found, "{{error, div_by_zero}} literal not found");
+}
+
+#[test]
+fn proc_ring_lambda_table() {
+    let m = load(&root_fixture("proc_ring"));
+    assert_eq!(m.funs.len(), 3);
+    for f in &m.funs {
+        assert!(m.atoms[f.fun_atom as usize].starts_with('-'));
+        assert!(f.num_free <= f.arity);
+    }
+    assert!(m.code.iter().any(|i| i.opcode == opcodes::OP_MAKE_FUN3));
+    assert!(m.code.iter().any(|i| i.opcode == opcodes::OP_LOOP_REC));
+}
+
+#[test]
+fn zlib_literal_chunk_matches_uncompressed() {
+    let plain = load(&local_fixture("features.beam"));
+    let bytes = std::fs::read(local_fixture("features_zlib.beam")).unwrap();
+    // The LitT chunk really is zlib-compressed (non-zero uncompressed-size word).
+    let pos = bytes.windows(4).position(|w| w == b"LitT").unwrap();
+    let usize_word = u32::from_be_bytes(bytes[pos + 8..pos + 12].try_into().unwrap());
+    assert!(usize_word > 0);
+    let z = decode_module(&bytes).unwrap();
+    assert!(!z.literals.is_empty());
+    assert_eq!(z.literals, plain.literals);
+    assert_eq!(z.code, plain.code);
+}
+
+#[test]
+fn legacy_atom_tables() {
+    let plain = load(&local_fixture("features.beam"));
+    // OTP <= 27 AtU8 (positive count, one length byte per atom).
+    let mut bytes = std::fs::read(local_fixture("features_oldatoms.beam")).unwrap();
+    let old = decode_module(&bytes).unwrap();
+    assert_eq!(old.atoms, plain.atoms);
+    // Pre-OTP 20 latin-1 `Atom` chunk: same layout, different chunk id.
+    let pos = bytes.windows(4).position(|w| w == b"AtU8").unwrap();
+    bytes[pos..pos + 4].copy_from_slice(b"Atom");
+    let latin = decode_module(&bytes).unwrap();
+    assert_eq!(latin.atoms, plain.atoms);
+}
+
+fn inflate_plain(n: usize) -> Vec<u8> {
+    let text = b"beamc-inflate ";
+    let mut out = Vec::with_capacity(n);
+    let mut x: u64 = 12345;
+    for i in 0..n {
+        x = (x.wrapping_mul(1103515245) + 12345) & 0x7fff_ffff;
+        out.push(if !(x >> 16).is_multiple_of(4) {
+            text[i % 14]
+        } else {
+            ((x >> 8) & 0xff) as u8
+        });
+    }
+    out
+}
+
+#[test]
+fn inflate_stored_fixed_dynamic_blocks() {
+    let plain = inflate_plain(5000);
+    for (file, len) in [
+        ("inflate_stored.zz", 300),
+        ("inflate_fixed.zz", 300),
+        ("inflate_dynamic.zz", 5000),
+    ] {
+        let z = std::fs::read(local_fixture(file)).unwrap();
+        let out = zlib_decompress(&z, len).unwrap_or_else(|e| panic!("{file}: {e:?}"));
+        assert_eq!(out, plain[..len], "{file}");
+        // Wrong declared size, corrupted checksum and truncation are all rejected.
+        assert!(zlib_decompress(&z, len - 1).is_err());
+        let mut bad = z.clone();
+        let n = bad.len();
+        bad[n - 1] ^= 1;
+        assert!(zlib_decompress(&bad, len).is_err());
+        assert!(zlib_decompress(&z[..z.len() / 2], len).is_err());
+    }
+}
+
+#[test]
+fn rejects_malformed_modules() {
+    let good = std::fs::read(root_fixture("arith")).unwrap();
+    assert!(decode_module(b"").is_err());
+    assert!(decode_module(b"FOR1\0\0\0\x04BEAX").is_err());
+    let mut bad_size = good.clone();
+    bad_size[4..8].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert!(decode_module(&bad_size).is_err());
+    // Corrupt the first opcode after the Code header into an unknown opcode (250).
+    let code = good.windows(4).position(|w| w == b"Code").unwrap();
+    let mut bad_op = good.clone();
+    bad_op[code + 8 + 20] = 250;
+    let e = decode_module(&bad_op).unwrap_err();
+    assert_eq!(e.stage, "beam_decode");
+    // Remove the Code chunk id -> missing chunk.
+    let mut no_code = good.clone();
+    no_code[code..code + 4].copy_from_slice(b"Xode");
+    assert!(decode_module(&no_code).is_err());
+    // A label reference to an undefined label must be rejected by the validator.
+    let m = decode_module(&good).unwrap();
+    let mut m2 = m.clone();
+    let j = m2
+        .code
+        .iter()
+        .position(|i| i.opcode == opcodes::OP_CALL_ONLY || i.opcode == opcodes::OP_CALL_LAST)
+        .unwrap();
+    m2.code[j].args[1] = BeamArg::Label(m2.label_count + 5);
+    assert!(lift_program(&BeamProgram { modules: vec![m2] }).is_err());
+}
+
+#[test]
+fn malformed_inputs_never_panic() {
+    let mut decoded_ok = 0usize;
+    let mut rejected = 0usize;
+    for name in FIXTURES {
+        let good = std::fs::read(root_fixture(name)).unwrap();
+        let mut cases: Vec<Vec<u8>> = Vec::new();
+        for cut in (0..good.len()).step_by(7) {
+            cases.push(good[..cut].to_vec());
+        }
+        for (k, pos) in (12..good.len()).step_by(3).enumerate() {
+            let mut b = good.clone();
+            b[pos] ^= [0x01, 0x80, 0xFF, 0x10][k % 4];
+            cases.push(b);
+        }
+        for b in &cases {
+            match decode_module(b) {
+                Ok(m) => {
+                    decoded_ok += 1;
+                    // Whatever decodes must lift or fail cleanly, never panic.
+                    if let Ok(p) = lift_program(&BeamProgram { modules: vec![m] }) {
+                        for f in &p.functions {
+                            verify_function(f).unwrap();
+                        }
+                    }
+                }
+                Err(_) => rejected += 1,
+            }
+        }
+    }
+    eprintln!("[fuzz] {decoded_ok} mutated modules decoded, {rejected} rejected cleanly");
+    assert!(rejected > 0);
+}
+
+// ---------------------------------------------------------------------------------- lifter
+
+fn program_stats(p: &SsaProgram, module: &str) -> (usize, usize, usize, usize) {
+    let m = atom(p, module);
+    let fs: Vec<&SsaFunction> = p.functions.iter().filter(|f| f.mod_atom == m).collect();
+    let blocks = fs.iter().map(|f| f.blocks.len()).sum();
+    let ins = fs
+        .iter()
+        .map(|f| f.blocks.iter().map(|b| b.instrs.len() + 1).sum::<usize>())
+        .sum();
+    let vals = fs.iter().map(|f| f.val_types.len()).sum();
+    (fs.len(), blocks, ins, vals)
+}
+
+#[test]
+fn lift_four_fixtures_closed_world() {
+    let mods: Vec<BeamModule> = FIXTURES.iter().map(|n| load(&root_fixture(n))).collect();
+    let p = lift(mods);
+    // Frozen well-known atoms come first, with abi.rs ids.
+    assert_eq!(
+        &p.atom_table[..WELL_KNOWN_ATOM_NAMES.len()],
+        &WELL_KNOWN_ATOM_NAMES[..]
+    );
+    assert_eq!(p.atom_table[abi::ATOM_OK as usize], "ok");
+    assert_eq!(p.atom_table[abi::ATOM_BADARG as usize], "badarg");
+    assert_eq!(
+        p.atom_table.len(),
+        p.atom_table.iter().collect::<BTreeSet<_>>().len(),
+        "atoms unique"
+    );
+    for f in &p.functions {
+        verify_function(f).unwrap();
+        assert_eq!(f.conv, CallConv::Boxed);
+        assert!(
+            matches!(f.blocks[0].instrs.first(), Some(SsaInstr::RedsCheck { .. })),
+            "entry RedsCheck"
+        );
+    }
+    assert_eq!(p.exports.len(), 6 + 7 + 4 + 5);
+    for (m, f, a, id) in &p.exports {
+        let fun = &p.functions[id.0 as usize];
+        assert_eq!((fun.mod_atom, fun.fun_atom, fun.arity as u32), (*m, *f, *a));
+    }
+    for name in FIXTURES {
+        let (nf, nb, ni, nv) = program_stats(&p, name);
+        let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+        let ma = atom(&p, name);
+        for f in p.functions.iter().filter(|f| f.mod_atom == ma) {
+            for b in &f.blocks {
+                for i in &b.instrs {
+                    *kinds.entry(instr_kind(i)).or_default() += 1;
+                }
+                *kinds
+                    .entry(format!("term:{}", term_kind(&b.term)))
+                    .or_default() += 1;
+            }
+        }
+        eprintln!(
+            "[ssa] {name}: {nf} functions, {nb} blocks, {ni} instrs+terms, {nv} values; {kinds:?}"
+        );
+    }
+    eprintln!(
+        "[ssa] program: {} atoms, {} literal nodes, {} exports",
+        p.atom_table.len(),
+        p.literals.len(),
+        p.exports.len()
+    );
+}
+
+#[test]
+fn arith_semantics() {
+    let p = lift(vec![load(&root_fixture("arith"))]);
+    let fib = func(&p, "arith", "fib", 1);
+    assert!(
+        instrs(fib).any(|i| matches!(i, SsaInstr::CallDirect { callee, .. } if *callee == fib.id))
+    );
+    assert!(instrs(fib).any(|i| matches!(i, SsaInstr::Sub { overflow: None, .. })));
+    assert!(instrs(fib).any(|i| matches!(i, SsaInstr::Add { overflow: None, .. })));
+    let sum = func(&p, "arith", "sum_loop", 2);
+    assert!(sum
+        .blocks
+        .iter()
+        .any(|b| matches!(b.term, SsaTerm::TailCallDirect { callee, .. } if callee == sum.id)));
+    let fact1 = func(&p, "arith", "fact", 1);
+    let fact2 = func(&p, "arith", "fact", 2);
+    assert!(fact1
+        .blocks
+        .iter()
+        .any(|b| matches!(b.term, SsaTerm::TailCallDirect { callee, .. } if callee == fact2.id)));
+    // module_info/0 tail-calls the erlang:get_module_info/1 BIF.
+    let mi = func(&p, "arith", "module_info", 0);
+    let gmi = atom(&p, "get_module_info");
+    assert!(mi
+        .blocks
+        .iter()
+        .any(|b| matches!(b.term, SsaTerm::TailCallBif { fun_atom, .. } if fun_atom == gmi)));
+}
+
+#[test]
+fn data_ops_semantics() {
+    let p = lift(vec![load(&root_fixture("data_ops"))]);
+    let td = func(&p, "data_ops", "try_div", 2);
+    let div = atom(&p, "div");
+    assert!(instrs(td).any(
+        |i| matches!(i, SsaInstr::CallBif { fun_atom, exc: Some(_), .. } if *fun_atom == div)
+    ));
+    assert!(has_prim(td, |o| matches!(o, PrimOp::GetException)));
+    assert!(has_prim(td, |o| matches!(o, PrimOp::ReRaise)));
+    let lit = instrs(td).find_map(|i| match i {
+        SsaInstr::ConstLiteral { lit, .. } => Some(*lit),
+        _ => None,
+    });
+    match &p.literals[lit.unwrap() as usize] {
+        LitNode::Tuple(el) => {
+            assert_eq!(p.literals[el[0] as usize], LitNode::Atom(abi::ATOM_ERROR));
+            assert_eq!(
+                p.literals[el[1] as usize],
+                LitNode::Atom(atom(&p, "div_by_zero"))
+            );
+        }
+        other => panic!("unexpected literal {other:?}"),
+    }
+    let mi = func(&p, "data_ops", "map_inc", 2);
+    assert!(has_prim(mi, |o| matches!(o, PrimOp::MapPutAssoc)));
+    let ls = func(&p, "data_ops", "list_sum", 2);
+    assert!(instrs(ls).any(|i| matches!(i, SsaInstr::ConsHead { .. })));
+    assert!(instrs(ls).any(|i| matches!(i, SsaInstr::ConsTail { .. })));
+    let bs = func(&p, "data_ops", "bin_u32_sum", 2);
+    assert!(has_prim(bs, |o| matches!(o, PrimOp::BsStartMatch)));
+    assert!(has_prim(
+        bs,
+        |o| matches!(o, PrimOp::BsGet { flags, .. } if flags & beamc_core::ssa::BS_FLAG_LITTLE != 0)
+    ));
+    let tok = func(&p, "data_ops", "tuple_ok", 1);
+    assert!(instrs(tok).any(|i| matches!(i, SsaInstr::MakeTuple { elems, .. } if elems.len() == 2)));
+}
+
+#[test]
+fn proc_ring_semantics() {
+    let p = lift(vec![load(&root_fixture("proc_ring"))]);
+    let pong = func(&p, "proc_ring", "pong_loop", 1);
+    assert!(instrs(pong).any(|i| matches!(i, SsaInstr::RecvPeek { .. })));
+    assert!(instrs(pong).any(|i| matches!(i, SsaInstr::RecvWait { timeout: None, .. })));
+    assert!(instrs(pong).any(|i| matches!(i, SsaInstr::RecvRemove)));
+    assert!(instrs(pong).any(|i| matches!(i, SsaInstr::Send { .. })));
+    assert!(has_prim(pong, |o| matches!(o, PrimOp::RecvNext)));
+    // The receive loop header carries a RedsCheck (every cycle is preemptible).
+    let loop_hdr = pong
+        .blocks
+        .iter()
+        .find(|b| {
+            b.instrs
+                .iter()
+                .any(|i| matches!(i, SsaInstr::RecvPeek { .. }))
+        })
+        .unwrap();
+    assert!(matches!(loop_hdr.instrs[0], SsaInstr::RedsCheck { .. }));
+    // Closures reference their lambda body FuncId directly.
+    let pp = func(&p, "proc_ring", "ping_pong", 1);
+    let callee = instrs(pp)
+        .find_map(|i| match i {
+            SsaInstr::MakeFun { callee, free, .. } => Some((*callee, free.len())),
+            _ => None,
+        })
+        .unwrap();
+    let lam = &p.functions[callee.0 .0 as usize];
+    assert!(p.atom_table[lam.fun_atom as usize].starts_with("-ping_pong/1-fun-"));
+    assert_eq!(callee.1, 1);
+    // lists is not part of this closed world -> remote calls become runtime applies with
+    // constant module/function atoms; erlang:spawn/1 is not a BIF (it lives in erlang.beam).
+    let ring = func(&p, "proc_ring", "ring", 2);
+    let consts: BTreeMap<ValId, u32> = instrs(ring)
+        .filter_map(|i| match i {
+            SsaInstr::ConstAtom { dst, atom_id } => Some((*dst, *atom_id)),
+            _ => None,
+        })
+        .collect();
+    let applied: BTreeSet<(u32, u32)> = instrs(ring)
+        .filter_map(|i| match i {
+            SsaInstr::CallApply {
+                mod_val, fun_val, ..
+            } => Some((consts[mod_val], consts[fun_val])),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        applied.contains(&(atom(&p, "lists"), atom(&p, "seq"))),
+        "{applied:?}"
+    );
+    assert!(
+        applied.contains(&(atom(&p, "lists"), atom(&p, "foldl"))),
+        "{applied:?}"
+    );
+    let selfa = atom(&p, "self");
+    assert!(instrs(pp).any(|i| matches!(i, SsaInstr::CallBif { fun_atom, args, .. } if *fun_atom == selfa && args.is_empty())));
+}
+
+#[test]
+fn native_rec_semantics() {
+    let p = lift(vec![load(&root_fixture("native_rec"))]);
+    let rec = RecordRef {
+        mod_atom: atom(&p, "native_rec"),
+        name_atom: atom(&p, "point"),
+    };
+    let (x, y) = (atom(&p, "x"), atom(&p, "y"));
+    let np = func(&p, "native_rec", "new_point", 2);
+    assert!(instrs(np).any(|i| matches!(i,
+        SsaInstr::Prim { op: PrimOp::PutRecord { record: Some(r), create: true, keys }, args, .. }
+            if *r == rec && keys == &vec![x, y] && args.len() == 2)));
+    // Recs definitions survive lifting: #point{x = 0, y = 0}, not exported.
+    assert_eq!(p.records.len(), 1);
+    let rd = &p.records[0];
+    assert_eq!(
+        (rd.mod_atom, rd.name_atom, rd.exported),
+        (rec.mod_atom, rec.name_atom, false)
+    );
+    assert_eq!(rd.field_atoms, vec![x, y]);
+    assert_eq!(rd.field_defaults.len(), 2);
+    for d in &rd.field_defaults {
+        assert_eq!(
+            p.literals[d.expect("default present") as usize],
+            LitNode::Small(0)
+        );
+    }
+    let mx = func(&p, "native_rec", "move_x", 2);
+    assert!(has_prim(mx, |o| matches!(o, PrimOp::IsNativeRecord(_))));
+    assert!(has_prim(mx, |o| matches!(
+        o,
+        PrimOp::TypeTest(beamc_core::ssa::TypeTest::AnyNativeRecord)
+    )));
+    assert!(instrs(mx).any(|i| matches!(i,
+        SsaInstr::Prim { op: PrimOp::GetRecordElements { keys }, dsts, fail: Some(_), .. } if keys == &vec![x] && dsts.len() == 1)));
+    assert!(instrs(mx).any(|i| matches!(i,
+        SsaInstr::Prim { op: PrimOp::PutRecord { create: false, .. }, args, .. } if args.len() == 2)));
+}
+
+#[test]
+fn features_cover_all_lifted_constructs() {
+    let p = lift(vec![load(&local_fixture("features.beam"))]);
+    let mut kinds: BTreeSet<String> = BTreeSet::new();
+    for f in &p.functions {
+        for b in &f.blocks {
+            for i in &b.instrs {
+                kinds.insert(instr_kind(i));
+            }
+            kinds.insert(format!("term:{}", term_kind(&b.term)));
+        }
+    }
+    for k in [
+        "Prim::CatchValue",
+        "Prim::GetException",
+        "Prim::BuildStacktrace",
+        "Prim::BsCreateBin",
+        "Prim::BsEnsureAtLeast",
+        "Prim::BsGet",
+        "Prim::MapGetElements",
+        "Prim::MapPutExact",
+        "Prim::FloatArith",
+        "Prim::FloatFromTerm",
+        "Prim::FloatBox",
+        "Prim::UpdateRecord",
+        "Prim::GetRecordField",
+        "Prim::IsRecordAccessible",
+        "Prim::PutRecord",
+        "Prim::RecvTimeout",
+        "Prim::IsTaggedTuple",
+        "MakeFun",
+        "CallFun",
+        "RecvWait",
+        "ConstLiteral",
+        "ConstFloatBits",
+        "term:Switch",
+        "term:TailCallBif",
+        "term:Raise",
+    ] {
+        assert!(
+            kinds.contains(k),
+            "construct {k} not lifted; have {kinds:?}"
+        );
+    }
+    // A wait_timeout's timeout edge is a parameterless block.
+    let recv = func(&p, "features", "recv", 1);
+    assert!(instrs(recv).any(|i| matches!(
+        i,
+        SsaInstr::RecvWait {
+            timeout: Some(_),
+            timeout_bb: Some(_)
+        }
+    )));
+    // Anonymous native-record update `R#_{a = 9}`.
+    let anon = func(&p, "features", "anon", 1);
+    assert!(has_prim(anon, |o| matches!(
+        o,
+        PrimOp::PutRecord {
+            record: None,
+            create: false,
+            ..
+        }
+    )));
+    // Bignum literal folded by the compiler and carried as an inline `i` operand.
+    let big = func(&p, "features", "big", 0);
+    let lit = instrs(big)
+        .find_map(|i| match i {
+            SsaInstr::ConstLiteral { lit, .. } => Some(*lit),
+            _ => None,
+        })
+        .unwrap();
+    let want: u128 = 123456689030792422974944119507;
+    let mut le = want.to_le_bytes().to_vec();
+    while le.last() == Some(&0) {
+        le.pop();
+    }
+    assert_eq!(
+        p.literals[lit as usize],
+        LitNode::BigInt {
+            negative: false,
+            magnitude_le: le
+        }
+    );
+}
+
+#[test]
+fn closed_world_cross_module_resolution() {
+    let xa = load(&local_fixture("xa.beam"));
+    let xb = load(&local_fixture("xb.beam"));
+    let p = lift(vec![xa.clone(), xb]);
+    let double = func(&p, "xb", "double", 1).id;
+    let run = func(&p, "xa", "run", 1);
+    assert!(
+        instrs(run).any(|i| matches!(i, SsaInstr::CallDirect { callee, .. } if *callee == double))
+    );
+    let missing = atom(&p, "missing");
+    assert!(instrs(run).any(|i| matches!(i, SsaInstr::CallApply { .. })));
+    assert!(instrs(run)
+        .any(|i| matches!(i, SsaInstr::ConstAtom { atom_id, .. } if *atom_id == missing)));
+    let tail = func(&p, "xa", "tail", 1);
+    assert!(tail
+        .blocks
+        .iter()
+        .any(|b| matches!(b.term, SsaTerm::TailCallDirect { callee, .. } if callee == double)));
+    // Without xb in the closed world, the same call becomes a runtime apply.
+    let p2 = lift(vec![xa]);
+    let tail2 = func(&p2, "xa", "tail", 1);
+    assert!(tail2
+        .blocks
+        .iter()
+        .any(|b| matches!(b.term, SsaTerm::TailCallApply { .. })));
+    // Duplicate modules are rejected.
+    let dup = lift_program(&BeamProgram {
+        modules: vec![
+            load(&local_fixture("xb.beam")),
+            load(&local_fixture("xb.beam")),
+        ],
+    });
+    assert!(dup.is_err());
+}
+
+#[test]
+fn wait_timeout_inside_try_reaches_local_handler() {
+    let p = lift(vec![load(&local_fixture("features.beam"))]);
+    let f = func(&p, "features", "tout", 1);
+    let fail = instrs(f)
+        .find_map(|i| match i {
+            SsaInstr::Prim {
+                op: PrimOp::CheckTimeout,
+                args,
+                fail,
+                ..
+            } if args.len() == 1 => Some(*fail),
+            _ => None,
+        })
+        .expect("CheckTimeout emitted before RecvWait");
+    let tramp = &f.blocks[fail.expect("wired to the local handler").0 as usize];
+    let SsaTerm::Jump { target, .. } = &tramp.term else {
+        panic!("trampoline must jump to the handler")
+    };
+    let handler = &f.blocks[target.0 as usize];
+    assert!(matches!(
+        handler.instrs.first(),
+        Some(SsaInstr::Prim {
+            op: PrimOp::GetException,
+            ..
+        })
+    ));
+    // CheckTimeout directly precedes the RecvWait it guards.
+    let blk = f
+        .blocks
+        .iter()
+        .find(|b| {
+            b.instrs.iter().any(|i| {
+                matches!(
+                    i,
+                    SsaInstr::RecvWait {
+                        timeout: Some(_),
+                        ..
+                    }
+                )
+            })
+        })
+        .unwrap();
+    let w = blk
+        .instrs
+        .iter()
+        .position(|i| matches!(i, SsaInstr::RecvWait { .. }))
+        .unwrap();
+    assert!(matches!(
+        blk.instrs[w - 1],
+        SsaInstr::Prim {
+            op: PrimOp::CheckTimeout,
+            ..
+        }
+    ));
+    // Outside a try region the check propagates to the caller.
+    let r = func(&p, "features", "recv", 1);
+    assert!(instrs(r).any(|i| matches!(
+        i,
+        SsaInstr::Prim {
+            op: PrimOp::CheckTimeout,
+            fail: None,
+            ..
+        }
+    )));
+}
+
+/// Replace the payload of chunk `id` in a BEAM file, rebuilding the IFF sizes.
+fn replace_chunk(beam: &[u8], id: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = b"FOR1\0\0\0\0BEAM".to_vec();
+    let mut pos = 12;
+    while pos + 8 <= beam.len() {
+        let len = u32::from_be_bytes(beam[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        let cid = &beam[pos..pos + 4];
+        let payload = if cid == id {
+            data
+        } else {
+            &beam[pos + 8..pos + 8 + len]
+        };
+        out.extend_from_slice(cid);
+        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        out.extend_from_slice(payload);
+        while !out.len().is_multiple_of(4) {
+            out.push(0);
+        }
+        pos += 8 + len.div_ceil(4) * 4;
+    }
+    let total = (out.len() - 8) as u32;
+    out[4..8].copy_from_slice(&total.to_be_bytes());
+    out
+}
+
+#[test]
+fn litt_declared_size_bomb_is_rejected() {
+    // A tiny valid zlib stream that claims to inflate to 512 MiB.
+    let z = std::fs::read(local_fixture("inflate_fixed.zz")).unwrap();
+    let claimed = 512usize << 20;
+    assert!(zlib_decompress(&z, claimed).is_err());
+    let mut litt = (claimed as u32).to_be_bytes().to_vec();
+    litt.extend_from_slice(&z);
+    let good = std::fs::read(local_fixture("features.beam")).unwrap();
+    // Sanity: rebuilding with the original LitT payload is lossless.
+    let pos = good.windows(4).position(|w| w == b"LitT").unwrap();
+    let len = u32::from_be_bytes(good[pos + 4..pos + 8].try_into().unwrap()) as usize;
+    assert!(decode_module(&replace_chunk(
+        &good,
+        b"LitT",
+        &good[pos + 8..pos + 8 + len]
+    ))
+    .is_ok());
+    let e = decode_module(&replace_chunk(&good, b"LitT", &litt)).unwrap_err();
+    assert_eq!(e.stage, "beam_inflate");
+}
+
+// ---------------------------------------------------------------------------------- verifier
+
+fn blk(id: u32, params: Vec<u32>, instrs: Vec<SsaInstr>, term: SsaTerm) -> SsaBlock {
+    SsaBlock {
+        id: BlockId(id),
+        params: params.into_iter().map(ValId).collect(),
+        instrs,
+        term,
+    }
+}
+
+fn mkfn(arity: u16, nvals: usize, blocks: Vec<SsaBlock>) -> SsaFunction {
+    let mut val_types = vec![ValType::Term; nvals];
+    for b in &blocks {
+        for i in &b.instrs {
+            if let SsaInstr::Prim {
+                op: PrimOp::Cmp(_),
+                dsts,
+                ..
+            } = i
+            {
+                val_types[dsts[0].0 as usize] = ValType::Bool;
+            }
+        }
+    }
+    SsaFunction {
+        id: FuncId(0),
+        mod_atom: 0,
+        fun_atom: 0,
+        arity,
+        conv: CallConv::Boxed,
+        param_types: vec![ValType::Term; arity as usize],
+        ret_types: vec![ValType::Term],
+        blocks,
+        val_types,
+    }
+}
+
+#[test]
+fn verifier_accepts_and_rejects() {
+    let v = ValId;
+    let call = |dst: u32, exc: Option<u32>| SsaInstr::CallBif {
+        dst: v(dst),
+        mod_atom: 0,
+        fun_atom: 0,
+        args: vec![v(0)],
+        exc: exc.map(BlockId),
+    };
+    // ok: call with exception edge to a parameterless handler that uses only the argument.
+    let ok = mkfn(
+        1,
+        2,
+        vec![
+            blk(
+                0,
+                vec![0],
+                vec![SsaInstr::RedsCheck { cost: 1 }, call(1, Some(1))],
+                SsaTerm::Return(vec![v(1)]),
+            ),
+            blk(1, vec![], vec![], SsaTerm::Return(vec![v(0)])),
+        ],
+    );
+    verify_function(&ok).unwrap();
+    // The call's result does not exist on its exception edge.
+    let bad_exc_use = mkfn(
+        1,
+        2,
+        vec![
+            blk(
+                0,
+                vec![0],
+                vec![SsaInstr::RedsCheck { cost: 1 }, call(1, Some(1))],
+                SsaTerm::Return(vec![v(1)]),
+            ),
+            blk(1, vec![], vec![], SsaTerm::Return(vec![v(1)])),
+        ],
+    );
+    assert!(verify_function(&bad_exc_use).is_err());
+    // Exception edges carry no block arguments.
+    let bad_exc_params = mkfn(
+        1,
+        3,
+        vec![
+            blk(
+                0,
+                vec![0],
+                vec![SsaInstr::RedsCheck { cost: 1 }, call(1, Some(1))],
+                SsaTerm::Return(vec![v(1)]),
+            ),
+            blk(1, vec![2], vec![], SsaTerm::Return(vec![v(2)])),
+        ],
+    );
+    assert!(verify_function(&bad_exc_params).is_err());
+    // Use before definition in the same block.
+    let bad_order = mkfn(
+        1,
+        2,
+        vec![blk(
+            0,
+            vec![0],
+            vec![
+                SsaInstr::RedsCheck { cost: 1 },
+                SsaInstr::MakeCons {
+                    dst: v(1),
+                    head: v(1),
+                    tail: v(0),
+                },
+            ],
+            SsaTerm::Return(vec![v(1)]),
+        )],
+    );
+    assert!(verify_function(&bad_order).is_err());
+    // Double definition.
+    let bad_dup = mkfn(
+        1,
+        2,
+        vec![blk(
+            0,
+            vec![0],
+            vec![
+                SsaInstr::RedsCheck { cost: 1 },
+                SsaInstr::ConstNil { dst: v(1) },
+                SsaInstr::ConstNil { dst: v(1) },
+            ],
+            SsaTerm::Return(vec![v(1)]),
+        )],
+    );
+    assert!(verify_function(&bad_dup).is_err());
+    // Jump argument count mismatch.
+    let bad_args = mkfn(
+        1,
+        2,
+        vec![
+            blk(
+                0,
+                vec![0],
+                vec![SsaInstr::RedsCheck { cost: 1 }],
+                SsaTerm::Jump {
+                    target: BlockId(1),
+                    args: vec![],
+                },
+            ),
+            blk(1, vec![1], vec![], SsaTerm::Return(vec![v(1)])),
+        ],
+    );
+    assert!(verify_function(&bad_args).is_err());
+    // Value defined on one branch, used after the merge: not dominated.
+    let cmp = SsaInstr::Prim {
+        dsts: vec![v(1)],
+        op: PrimOp::Cmp(beamc_core::ssa::CmpOp::EqExact),
+        args: vec![v(0), v(0)],
+        fail: None,
+    };
+    let bad_dom = mkfn(
+        1,
+        3,
+        vec![
+            blk(
+                0,
+                vec![0],
+                vec![SsaInstr::RedsCheck { cost: 1 }, cmp.clone()],
+                SsaTerm::Branch {
+                    cond: v(1),
+                    then_bb: BlockId(1),
+                    then_args: vec![],
+                    else_bb: BlockId(2),
+                    else_args: vec![],
+                },
+            ),
+            blk(
+                1,
+                vec![],
+                vec![SsaInstr::ConstNil { dst: v(2) }],
+                SsaTerm::Jump {
+                    target: BlockId(2),
+                    args: vec![],
+                },
+            ),
+            blk(2, vec![], vec![], SsaTerm::Return(vec![v(2)])),
+        ],
+    );
+    assert!(verify_function(&bad_dom).is_err());
+    // A loop without RedsCheck violates soft real-time preemption.
+    let bad_loop = mkfn(
+        1,
+        2,
+        vec![
+            blk(
+                0,
+                vec![0],
+                vec![SsaInstr::RedsCheck { cost: 1 }],
+                SsaTerm::Jump {
+                    target: BlockId(1),
+                    args: vec![v(0)],
+                },
+            ),
+            blk(
+                1,
+                vec![1],
+                vec![],
+                SsaTerm::Jump {
+                    target: BlockId(1),
+                    args: vec![v(1)],
+                },
+            ),
+        ],
+    );
+    assert!(verify_function(&bad_loop).is_err());
+    let mut good_loop = bad_loop.clone();
+    good_loop.blocks[1]
+        .instrs
+        .push(SsaInstr::RedsCheck { cost: 1 });
+    verify_function(&good_loop).unwrap();
+    // Branch condition must be Bool.
+    let mut bad_cond = mkfn(
+        1,
+        2,
+        vec![
+            blk(
+                0,
+                vec![0],
+                vec![SsaInstr::RedsCheck { cost: 1 }, cmp],
+                SsaTerm::Branch {
+                    cond: v(1),
+                    then_bb: BlockId(1),
+                    then_args: vec![],
+                    else_bb: BlockId(1),
+                    else_args: vec![],
+                },
+            ),
+            blk(1, vec![], vec![], SsaTerm::Return(vec![v(0)])),
+        ],
+    );
+    verify_function(&bad_cond).unwrap();
+    bad_cond.val_types[1] = ValType::Term;
+    assert!(verify_function(&bad_cond).is_err());
+}
+
+// ---------------------------------------------------------------------------------- OTP corpus
+
+fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                collect(&p, out);
+            } else if p.extension().is_some_and(|x| x == "beam") {
+                out.push(p);
+            }
+        }
+    }
+}
+
+#[test]
+fn otp_corpus_decode_and_lift() {
+    let Ok(root) = std::env::var("BEAMC_OTP_LIB") else {
+        eprintln!("BEAMC_OTP_LIB not set; skipping whole-OTP corpus test");
+        return;
+    };
+    let mut files = Vec::new();
+    collect(Path::new(&root), &mut files);
+    files.sort();
+    let t = std::time::Instant::now();
+    let mut mods = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut instrs_total = 0usize;
+    for f in &files {
+        let m = decode_module(&std::fs::read(f).unwrap())
+            .unwrap_or_else(|e| panic!("{}: {e:?}", f.display()));
+        instrs_total += m.code.len();
+        if seen.insert(m.name.clone()) {
+            mods.push(m);
+        }
+    }
+    let dt = t.elapsed();
+    let n = mods.len();
+    let t = std::time::Instant::now();
+    let p = lift(mods);
+    let blocks: usize = p.functions.iter().map(|f| f.blocks.len()).sum();
+    eprintln!(
+        "[otp] decoded+validated {} files ({instrs_total} instrs) in {dt:?}; lifted+verified {n} modules: {} functions, {blocks} blocks, {} atoms, {} literal nodes in {:?}",
+        files.len(),
+        p.functions.len(),
+        p.atom_table.len(),
+        p.literals.len(),
+        t.elapsed()
+    );
+}
