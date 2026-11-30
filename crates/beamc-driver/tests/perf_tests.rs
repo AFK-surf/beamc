@@ -156,6 +156,22 @@ fn irc_acceptance(mods: &[&[u8]], target: Target) -> (usize, usize, Vec<String>)
     (acc, m.functions.len(), bad)
 }
 
+/// The optimizer keeps its output (no post-validation fallback) on the benchmark program.
+#[test]
+fn optimizer_does_not_fall_back_on_beamc_bench() {
+    let (Some(a), Some(b)) = (bench_beam(), bs_kernels_beam()) else {
+        return;
+    };
+    let beam = BeamProgram {
+        modules: [a.as_slice(), b.as_slice()].iter().map(|m| decode_module(m).unwrap()).collect(),
+    };
+    let ssa = lift_program(&beam).unwrap();
+    let w = beamc_oracle::analyze_program_for(&beam, &ssa, host_target());
+    let (_, st) = beamc_core::opt::optimize_program_with_stats(&ssa, &w).unwrap();
+    assert!(!st.fell_back, "{st:?}");
+    assert!(st.spec_loops >= 3 && st.spec_returns >= 1, "{st:?}");
+}
+
 #[test]
 fn irc_witness_acceptance_on_real_otp29_modules() {
     let root = repo_root().join("tests/fixtures");
@@ -312,10 +328,13 @@ fn go_level_kernels_from_real_beamc_bench() {
             g("bifs"),
             g("prims")
         );
-        // One reduction per iteration / call, 4000 per time slice.
+        // One reduction per iteration / call, 4000 per time slice. Unrolled loops charge `K`
+        // per group of `K` iterations, so the counts are unchanged. `fib`: one per non-leaf
+        // call (fib(39) - 1 = 63_245_985 of them); its leaf calls take the frameless fast path.
         let want_yields = match k {
             "sum_loop" => Some(100_000_000 / 4000),
             "bin_u32_sum" => Some((16_777_216 + 1) / 4000),
+            "fib" => Some(63_245_985 / 4000),
             _ => None,
         };
         if let Some(y) = want_yields {
@@ -388,4 +407,119 @@ fn emit_cross_target_perf_objects() {
         dir.join("perf_harness.c"),
     )
     .unwrap();
+}
+
+/// `libbeamrt.a` built for this test run (`beamrt` is a dev-dependency), or `$BEAMRT_LIB`.
+fn libbeamrt() -> PathBuf {
+    if let Some(p) = std::env::var_os("BEAMRT_LIB") {
+        return PathBuf::from(p);
+    }
+    let exe = std::env::current_exe().unwrap();
+    let mut cands: Vec<PathBuf> = Vec::new();
+    let mut scan = |dir: &Path, prefix: &str| {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if n.starts_with(prefix) && n.ends_with(".a") {
+                    cands.push(e.path());
+                }
+            }
+        }
+    };
+    for dir in exe.ancestors() {
+        if matches!(dir.file_name().and_then(|n| n.to_str()), Some("debug" | "release")) {
+            scan(dir, "libbeamrt");
+            scan(&dir.join("deps"), "libbeamrt-");
+            if let Ok(rd) = std::fs::read_dir(dir.join("build").join("beamrt")) {
+                for e in rd.flatten() {
+                    scan(&e.path().join("out"), "libbeamrt-");
+                }
+            }
+            break;
+        }
+    }
+    cands
+        .into_iter()
+        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+        .expect("libbeamrt.a not found (beamrt is a dev-dependency; or set BEAMRT_LIB)")
+}
+
+/// Unrolled counted / binary-match loops and the leaf fast path on the real `beamrt`: overflow
+/// deopts in the middle of an unrolled group give exact bignums, remainders and loops too short
+/// for a group, sub-binaries at byte / bit offsets and a `function_clause` all match BeamAsm.
+#[test]
+fn unrolled_loops_deopt_exactly_on_real_beamrt() {
+    if !cfg!(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )) {
+        return;
+    }
+    let Some(erlc) = find_tool("BEAMC_ERLC", "erlc") else {
+        eprintln!("skipping: erlc (OTP 29) not found");
+        return;
+    };
+    let dir = work_dir("unroll");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/perf_harness/unroll_kernels.erl");
+    run(Command::new(&erlc).arg("-o").arg(&dir).arg(&src));
+    let beam = std::fs::read(dir.join("unroll_kernels.beam")).unwrap();
+    let lists = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/e2e_fixtures/otp29_lists.beam")).unwrap();
+    let mods: [&[u8]; 2] = [beam.as_slice(), lists.as_slice()];
+    let target = host_target();
+    // The three loops really are unrolled (one `RedsCheck` of `K` per group).
+    let bp = BeamProgram {
+        modules: mods.iter().map(|m| decode_module(m).unwrap()).collect(),
+    };
+    let ssa = lift_program(&bp).unwrap();
+    let w = beamc_oracle::analyze_program_for(&bp, &ssa, target);
+    let (opt, st) = beamc_core::opt::optimize_program_with_stats(&ssa, &w).unwrap();
+    assert!(!st.fell_back, "optimizer fell back: {st:?}");
+    let k = beamc_core::opt::spec::UNROLL_K as u32;
+    for name in ["add_n", "sum_loop", "bin_sum"] {
+        let unrolled = opt.functions.iter().any(|f| {
+            opt.atom_table[f.fun_atom as usize] == name
+                && f.blocks.iter().any(|b| b.instrs.iter().any(|i| matches!(i, beamc_core::ssa::SsaInstr::RedsCheck { cost } if *cost == k)))
+        });
+        assert!(unrolled, "{name} was not unrolled");
+    }
+    let mut prog = beamc_driver::compile_beams(&mods, target, true)
+        .unwrap_or_else(|e| panic!("[{}] {}", e.stage, e.message));
+    let x = beamc_driver::entry_xentry_symbol(&prog, "unroll_kernels", "main", 0).unwrap();
+    beamc_driver::append_entry_glue(&mut prog, &x, 0).unwrap();
+    let obj = dir.join("unroll_kernels.o");
+    std::fs::write(&obj, write_object(&prog).unwrap()).unwrap();
+    let exe = dir.join("unroll_kernels");
+    beamc_driver::link::link_executable(target, obj, libbeamrt(), exe.clone(), Vec::new())
+        .unwrap_or_else(|e| panic!("link: {e}"));
+    let got = run(&mut Command::new(&exe));
+    // BeamAsm reference (OTP 29.1.2), checked in so the test runs without `erl` too.
+    let expected = [
+        "23058430092136939480",
+        "-23634890844440363008",
+        "10376293541461622766",
+        "16",
+        "7",
+        "1",
+        "6",
+        "10",
+        "15",
+        "576460752303826993",
+        "5000050000",
+        "2205658417190",
+        "576462957961840667",
+        "2205658417190",
+        "2205658417191",
+        "{error,function_clause}",
+        "0",
+        "1",
+        "196418",
+    ];
+    let got_lines: Vec<&str> = got.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(got_lines, expected, "native output:\n{got}");
+    if let Some(erl) = find_tool("BEAMC_ERL", "erl") {
+        let asm = run(Command::new(erl).args(["-noshell", "-pa"]).arg(&dir).args(["-eval", "unroll_kernels:main(), halt()."]));
+        let asm_lines: Vec<&str> = asm.lines().filter(|l| !l.trim().is_empty() && !l.contains("ESOCK") && !l.contains("sctp")).collect();
+        assert_eq!(asm_lines, expected, "BeamAsm output changed:\n{asm}");
+    }
 }

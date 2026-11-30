@@ -1059,3 +1059,862 @@ fn build_resume(
     fx.reset_exec_one(p, gid);
     gid
 }
+
+// ---------------------------------------------------------------------------------
+// Counted-loop unrolling of speculative `I64` loops.
+//
+// A single-block body `B` of a speculated loop with header
+// `H(n, ..) { RedsCheck{c}; t = CmpEq(n, c0); Branch t -> exit | B }` whose instructions are
+// plain `I64` arithmetic (side exits only to one deopt block `D` that reads nothing but
+// `H`'s parameters and values from outside the loop) and that steps `n' = Sub(n, 1)` is
+// given an unrolled copy in front of it:
+//
+//   H4(n, ..) { t4 = CmpLt(n, c0 + K); Branch t4 -> H(n, ..) | B4 }
+//   B4        { RedsCheck{c * K}; B[iter 0]; ..; B[iter K-1]; Jump H4(..) }
+//   D4        = D with H's parameters replaced by H4's
+//
+// * `n >= c0 + K` makes the `K` exit tests `n - j == c0` (`j < K`) all false and the `K`
+//   counter steps overflow-free, so the copies drop the tests and use `overflow: None`
+//   for the counter; every other checked op keeps its overflow exit, now to `D4`.
+// * `D4` restarts the whole group in the generic code from the state at the start of the
+//   group: the body is pure arithmetic, so the replay is unobservable except for charging
+//   up to `K` reductions twice (same argument as the speculation itself).
+// * Reductions: one `RedsCheck{c * K}` per group charges exactly what the `K` original
+//   iterations charge, so preemption points (`yields`) are preserved; every cycle through
+//   `B4` passes the check, the remainder loop keeps `H`'s own check.
+// * Inside `B4` the counter of copy `j` is `n - j` computed from the group start (no chain
+//   of dependent steps), and loop-carried sums `acc' = acc + x` (`reductions`) add their `K`
+//   addends pairwise and the total once (`tree_sum`): with checked adds any intermediate
+//   overflow deopts to the group start (exact), with unchecked ones two's-complement addition
+//   is associative. The last counter step is placed last, once the group-start counter is dead.
+// * Binary-match loops (`bs_loop`): the header test is `bs_ensure_at_least(c, b, u)` on a
+//   context the body advances by fixed-size integer `bs_get`s (`S` bits per iteration); the
+//   group test `bs_ensure_at_least(c, (K-1)*S + b, u)` implies the `K` per-iteration ones
+//   (`S` a multiple of `u`), and `D4` rewinds `c` to the group start like `D` rewinds it to
+//   the iteration start.
+//
+// Runs in the final, fact-independent stage (`rewrite::forward_single_pred_params`).
+
+/// Unroll factor of counted speculative loops.
+pub const UNROLL_K: i64 = 4;
+
+/// Value of `v` when it is defined by an `I64` `ConstSmall`.
+fn i64_const(f: &SsaFunction, defs: &[DefSite], v: ValId) -> Option<i64> {
+    let i = v.0 as usize;
+    if i >= defs.len() || f.val_types[i] != ValType::I64 {
+        return None;
+    }
+    match defs[i] {
+        DefSite::Instr { block, idx } => match &f.blocks[block as usize].instrs[idx as usize] {
+            SsaInstr::ConstSmall { val, .. } => Some(*val),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Instructions allowed in an unrollable body (pure `I64` arithmetic).
+fn unroll_instr_ok(f: &SsaFunction, i: &SsaInstr) -> bool {
+    match i {
+        SsaInstr::Line { .. } | SsaInstr::ConstSmall { .. } => true,
+        SsaInstr::Add { dst, .. } | SsaInstr::Sub { dst, .. } | SsaInstr::Mul { dst, .. } => {
+            f.val_types[dst.0 as usize] == ValType::I64
+        }
+        _ => false,
+    }
+}
+
+fn map_val(map: &[ValId], v: ValId) -> ValId {
+    let i = v.0 as usize;
+    if i < map.len() {
+        map[i]
+    } else {
+        v
+    }
+}
+
+/// Does `v` belong to the loop (defined in `body`) without being one of `allowed`?
+fn loop_val_outside(defs: &[DefSite], body: &BitSet, allowed: &[ValId], v: ValId) -> bool {
+    let db = def_block(defs, v);
+    if db == usize::MAX || !body.contains(db) {
+        return false;
+    }
+    let mut k = 0;
+    let mut ok = false;
+    while k < allowed.len() {
+        if allowed[k] == v {
+            ok = true;
+        }
+        k += 1;
+    }
+    !ok
+}
+
+/// Every loop value read by block `d` is one of `allowed` (the header parameters).
+fn deopt_reads_ok(f: &SsaFunction, defs: &[DefSite], body: &BitSet, allowed: &[ValId], d: usize) -> bool {
+    let blk = &f.blocks[d];
+    let mut uses: Vec<ValId> = Vec::new();
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        ir::instr_uses(&blk.instrs[i], &mut uses);
+        i += 1;
+    }
+    ir::term_uses(&blk.term, &mut uses);
+    let mut ok = blk.params.is_empty();
+    let mut k = 0;
+    while k < uses.len() {
+        if loop_val_outside(defs, body, allowed, uses[k]) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// The analysis of an unrollable counted loop.
+struct Counted {
+    h: usize,
+    b: usize,
+    /// Index of the counter among `H`'s parameters.
+    j: usize,
+    /// Exit value of the counter.
+    c0: i64,
+    /// `H`'s `RedsCheck` cost.
+    cost: u32,
+    /// Counter step instruction index in `B`.
+    step: usize,
+    /// Deopt block (`usize::MAX` = none).
+    d: usize,
+    /// Binary-match loops (`bs_ctx != usize::MAX`): `H` tests `bs_ensure_at_least(ctx, bits,
+    /// unit)` on its parameter `bs_ctx`, the body takes `bs_step` bits per iteration.
+    bs_ctx: usize,
+    bs_bits: u64,
+    bs_unit: u32,
+    bs_step: u64,
+}
+
+/// Header of a loop candidate: `RedsCheck{cost}` first, the loop test last, constants, line
+/// markers and (`bs_ok`) match-position reads in between. Returns the cost.
+fn header_ok(f: &SsaFunction, h: usize, bs_ok: bool) -> Option<u32> {
+    let hb = &f.blocks[h];
+    let ni = hb.instrs.len();
+    if ni < 2 {
+        return None;
+    }
+    let cost = match &hb.instrs[0] {
+        SsaInstr::RedsCheck { cost } => *cost,
+        _ => return None,
+    };
+    let mut q = 1;
+    let mut ok = cost > 0 && cost <= 64;
+    while q + 1 < ni {
+        match &hb.instrs[q] {
+            SsaInstr::ConstSmall { .. } | SsaInstr::Line { .. } => {}
+            SsaInstr::Prim { op: PrimOp::BsGetPosition, fail: None, .. } => {
+                if !bs_ok {
+                    ok = false;
+                }
+            }
+            _ => ok = false,
+        }
+        q += 1;
+    }
+    if ok {
+        Some(cost)
+    } else {
+        None
+    }
+}
+
+fn count_blocks(body: &BitSet, n: usize) -> usize {
+    let mut c = 0;
+    let mut q = 0;
+    while q < n {
+        if body.contains(q) {
+            c += 1;
+        }
+        q += 1;
+    }
+    c
+}
+
+/// Values defined by `H` between its `RedsCheck` and its test (readable by the deopt block).
+fn header_defs(f: &SsaFunction, h: usize) -> Vec<ValId> {
+    let hb = &f.blocks[h];
+    let mut out = hb.params.clone();
+    let mut q = 1;
+    while q + 1 < hb.instrs.len() {
+        ir::instr_defs(&hb.instrs[q], &mut out);
+        q += 1;
+    }
+    out
+}
+
+/// Does deopt block `d` rewind context `c` to a position read in `H` (`BsGetPosition(c)`)?
+fn deopt_rewinds(f: &SsaFunction, h: usize, d: usize, c: ValId) -> bool {
+    let hb = &f.blocks[h];
+    let db = &f.blocks[d];
+    let mut found = false;
+    let mut i = 0;
+    while i < db.instrs.len() {
+        if let SsaInstr::Prim { op: PrimOp::BsSetPosition, args, .. } = &db.instrs[i] {
+            if args.len() == 2 && args[0] == c {
+                let mut q = 0;
+                while q < hb.instrs.len() {
+                    if let SsaInstr::Prim { op: PrimOp::BsGetPosition, args: ga, dsts, .. } = &hb.instrs[q] {
+                        if dsts.len() == 1 && dsts[0] == args[1] && ga.len() == 1 && ga[0] == c {
+                            found = true;
+                        }
+                    }
+                    q += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+/// A binary-match loop: `H(.., c, ..) { RedsCheck; [pos = bs_get_position(c)]; ok =
+/// bs_ensure_at_least(c, b, u); Branch ok -> B | exit }`, `B` = fixed-size integer `bs_get`s
+/// on `c` (no failure edge: the ensure covers them) and `I64` arithmetic / unboxing with side
+/// exits to one deopt block that rewinds `c` to `pos`, then `Jump H(.., c, ..)`.
+/// The group guard `bs_ensure_at_least(c, (K-1)*S + b, u)` (`S` bits per iteration, `S % u ==
+/// 0`) implies the `K` per-iteration ensures, which the copies therefore drop.
+fn bs_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> Option<Counted> {
+    let cost = header_ok(f, h, true)?;
+    let hb = &f.blocks[h];
+    let ni = hb.instrs.len();
+    let (t, c, bits, unit) = match &hb.instrs[ni - 1] {
+        SsaInstr::Prim { op: PrimOp::BsEnsureAtLeast { bits, unit }, dsts, args, fail: None } => {
+            if dsts.len() != 1 || args.len() != 1 {
+                return None;
+            }
+            (dsts[0], args[0], *bits, *unit)
+        }
+        _ => return None,
+    };
+    let b = match &hb.term {
+        SsaTerm::Branch { cond, then_bb, then_args, else_bb, .. } => {
+            if *cond != t || !body.contains(then_bb.0 as usize) || body.contains(else_bb.0 as usize) || !then_args.is_empty() {
+                return None;
+            }
+            then_bb.0 as usize
+        }
+        _ => return None,
+    };
+    if b == h || !f.blocks[b].params.is_empty() || count_blocks(body, f.blocks.len()) != 2 || unit == 0 {
+        return None;
+    }
+    let mut pc = usize::MAX;
+    let mut q = 0;
+    while q < hb.params.len() {
+        if hb.params[q] == c {
+            pc = q;
+        }
+        q += 1;
+    }
+    if pc == usize::MAX {
+        return None;
+    }
+    let bb = &f.blocks[b];
+    match &bb.term {
+        SsaTerm::Jump { target, args } => {
+            if target.0 as usize != h || args.len() != hb.params.len() || args[pc] != c {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let mut d = usize::MAX;
+    let mut step: u64 = 0;
+    let mut ok = true;
+    let mut i = 0;
+    while i < bb.instrs.len() {
+        let ins = &bb.instrs[i];
+        match ins {
+            SsaInstr::Prim { op: PrimOp::BsGet { kind: crate::ssa::BsKind::Integer, unit: gu, .. }, args, dsts, fail: None } => {
+                let size = if args.len() == 2 { i64_const_any(f, defs, args[1]) } else { None };
+                match size {
+                    Some(sz) => {
+                        if args[0] != c || dsts.len() != 1 || sz <= 0 || sz > 64 || *gu != 1 {
+                            ok = false;
+                        } else {
+                            step += sz as u64;
+                        }
+                    }
+                    None => ok = false,
+                }
+            }
+            SsaInstr::UnboxI64 { .. } => {}
+            _ => {
+                if !unroll_instr_ok(f, ins) {
+                    ok = false;
+                }
+            }
+        }
+        if let Some(e) = ir::instr_side_exit(ins) {
+            let e = e.0 as usize;
+            if body.contains(e) || (d != usize::MAX && d != e) {
+                ok = false;
+            }
+            d = e;
+        }
+        let mut uses: Vec<ValId> = Vec::new();
+        ir::instr_uses(ins, &mut uses);
+        if count_in(t, &uses) != 0 {
+            ok = false;
+        }
+        i += 1;
+    }
+    if !ok || step == 0 || !step.is_multiple_of(unit as u64) || bits > step || d == usize::MAX {
+        return None;
+    }
+    let allowed = header_defs(f, h);
+    if !deopt_reads_ok(f, defs, body, &allowed, d) || !deopt_rewinds(f, h, d, c) {
+        return None;
+    }
+    Some(Counted {
+        h,
+        b,
+        j: pc,
+        c0: 0,
+        cost,
+        step: usize::MAX,
+        d,
+        bs_ctx: pc,
+        bs_bits: bits,
+        bs_unit: unit,
+        bs_step: step,
+    })
+}
+
+/// Value of a `ConstSmall` of any type (the size operand of `bs_get` is a `Term`).
+fn i64_const_any(f: &SsaFunction, defs: &[DefSite], v: ValId) -> Option<i64> {
+    let i = v.0 as usize;
+    if i >= defs.len() {
+        return None;
+    }
+    match defs[i] {
+        DefSite::Instr { block, idx } => match &f.blocks[block as usize].instrs[idx as usize] {
+            SsaInstr::ConstSmall { val, .. } => Some(*val),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn counted_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> Option<Counted> {
+    let hb = &f.blocks[h];
+    let ni = hb.instrs.len();
+    if ni < 2 {
+        return None;
+    }
+    let cost = match &hb.instrs[0] {
+        SsaInstr::RedsCheck { cost } => *cost,
+        _ => return None,
+    };
+    let (t, x, y) = match &hb.instrs[ni - 1] {
+        SsaInstr::CmpEq { dst, lhs, rhs } => (*dst, *lhs, *rhs),
+        _ => return None,
+    };
+    // In between: constants (cloned into H4) and line markers only.
+    let mut q = 1;
+    let mut hdr_ok = true;
+    while q + 1 < ni {
+        match &hb.instrs[q] {
+            SsaInstr::ConstSmall { .. } | SsaInstr::Line { .. } => {}
+            _ => hdr_ok = false,
+        }
+        q += 1;
+    }
+    if !hdr_ok {
+        return None;
+    }
+    let (cond, then_bb, then_args, else_bb, else_args) = match &hb.term {
+        SsaTerm::Branch { cond, then_bb, then_args, else_bb, else_args } => {
+            (*cond, then_bb.0 as usize, then_args, else_bb.0 as usize, else_args)
+        }
+        _ => return None,
+    };
+    if cond != t || cost == 0 || cost > 64 {
+        return None;
+    }
+    // Exactly one arm stays in the loop, into a parameterless body block.
+    // (`then` = the counter reached its exit value.)
+    if !body.contains(else_bb) || body.contains(then_bb) || !else_args.is_empty() {
+        return None;
+    }
+    let _ = then_args;
+    let b = else_bb;
+    if b == h || !f.blocks[b].params.is_empty() {
+        return None;
+    }
+    // Two-block loop.
+    let mut nbody = 0;
+    let mut q = 0;
+    while q < f.blocks.len() {
+        if body.contains(q) {
+            nbody += 1;
+        }
+        q += 1;
+    }
+    if nbody != 2 {
+        return None;
+    }
+    // Counter: a header parameter compared with an outer `I64` constant.
+    let (n, c0) = match i64_const(f, defs, y) {
+        Some(c) => (x, c),
+        None => (y, i64_const(f, defs, x)?),
+    };
+    let mut j = usize::MAX;
+    q = 0;
+    while q < hb.params.len() {
+        if hb.params[q] == n {
+            j = q;
+        }
+        q += 1;
+    }
+    if j == usize::MAX || f.val_types[n.0 as usize] != ValType::I64 || c0 > i64::MAX - UNROLL_K {
+        return None;
+    }
+    let bb = &f.blocks[b];
+    let jargs = match &bb.term {
+        SsaTerm::Jump { target, args } => {
+            if target.0 as usize != h || args.len() != hb.params.len() {
+                return None;
+            }
+            args
+        }
+        _ => return None,
+    };
+    // Body: pure I64 arithmetic, side exits to a single deopt block; the step `n - 1`.
+    let mut d = usize::MAX;
+    let mut step = usize::MAX;
+    let mut ok = true;
+    let mut i = 0;
+    while i < bb.instrs.len() {
+        let ins = &bb.instrs[i];
+        if !unroll_instr_ok(f, ins) {
+            ok = false;
+        }
+        if let Some(e) = ir::instr_side_exit(ins) {
+            let e = e.0 as usize;
+            if body.contains(e) || (d != usize::MAX && d != e) {
+                ok = false;
+            }
+            d = e;
+        }
+        let mut uses: Vec<ValId> = Vec::new();
+        ir::instr_uses(ins, &mut uses);
+        let mut k = 0;
+        while k < uses.len() {
+            if uses[k] == t {
+                ok = false;
+            }
+            k += 1;
+        }
+        if let SsaInstr::Sub { dst, lhs, rhs, .. } = ins {
+            if *dst == jargs[j] && *lhs == n && i64_const(f, defs, *rhs) == Some(1) {
+                step = i;
+            }
+        }
+        i += 1;
+    }
+    if !ok || step == usize::MAX {
+        return None;
+    }
+    let mut allowed = hb.params.clone();
+    q = 1;
+    while q + 1 < ni {
+        ir::instr_defs(&hb.instrs[q], &mut allowed);
+        q += 1;
+    }
+    if d != usize::MAX && !deopt_reads_ok(f, defs, body, &allowed, d) {
+        return None;
+    }
+    Some(Counted { h, b, j, c0, cost, step, d, bs_ctx: usize::MAX, bs_bits: 0, bs_unit: 0, bs_step: 0 })
+}
+
+/// A fresh value of type `ty`. Unrolling runs after all fact-driven passes (see
+/// `unroll_counted`), so no fact is recorded: missing facts read as `ValFact::Any`.
+fn push_val(f: &mut SsaFunction, ty: ValType) -> ValId {
+    let v = ValId(f.val_types.len() as u32);
+    f.val_types.push(ty);
+    v
+}
+
+fn fresh_like(f: &mut SsaFunction, v: ValId) -> ValId {
+    let ty = f.val_types[v.0 as usize];
+    push_val(f, ty)
+}
+
+/// Clone instruction `ins` with fresh defs, recording them in `map`.
+fn clone_with_fresh_defs(f: &mut SsaFunction, ins: &SsaInstr, map: &mut [ValId]) -> SsaInstr {
+    let mut c = ins.clone();
+    ir::instr_subst_uses(&mut c, map);
+    let mut defs: Vec<ValId> = Vec::new();
+    ir::instr_defs(ins, &mut defs);
+    let mut k = 0;
+    while k < defs.len() {
+        let nv = fresh_like(f, defs[k]);
+        map[defs[k].0 as usize] = nv;
+        k += 1;
+    }
+    ir::instr_subst_defs(&mut c, map);
+    c
+}
+
+/// Loop-carried reductions of the body: `red[r] = k` when `H` parameter `r` is only read by
+/// body instruction `k`, an `Add` of it and a value not derived from it, whose result is
+/// passed back as parameter `r` and read nowhere else (`usize::MAX` = not a reduction).
+fn reductions(f: &SsaFunction, h: usize, b: usize, j: usize) -> Vec<usize> {
+    let hp = &f.blocks[h].params;
+    let bb = &f.blocks[b];
+    let jargs: &[ValId] = match &bb.term {
+        SsaTerm::Jump { args, .. } => args,
+        _ => &[],
+    };
+    let mut red: Vec<usize> = Vec::new();
+    red.resize(hp.len(), usize::MAX);
+    let mut r = 0;
+    while r < hp.len() && jargs.len() == hp.len() {
+        if r != j {
+            red[r] = reduction_of(bb, jargs, hp[r], jargs[r]);
+        }
+        r += 1;
+    }
+    red
+}
+
+fn count_in(v: ValId, xs: &[ValId]) -> usize {
+    let mut n = 0;
+    let mut k = 0;
+    while k < xs.len() {
+        if xs[k] == v {
+            n += 1;
+        }
+        k += 1;
+    }
+    n
+}
+
+fn reduction_of(bb: &SsaBlock, jargs: &[ValId], a: ValId, a2: ValId) -> usize {
+    let mut site = usize::MAX;
+    let mut a_uses = 0;
+    let mut a2_uses = 0;
+    let mut i = 0;
+    while i < bb.instrs.len() {
+        let mut uses: Vec<ValId> = Vec::new();
+        ir::instr_uses(&bb.instrs[i], &mut uses);
+        a_uses += count_in(a, &uses);
+        a2_uses += count_in(a2, &uses);
+        if let SsaInstr::Add { dst, lhs, rhs, .. } = &bb.instrs[i] {
+            if *dst == a2 && (*lhs == a) != (*rhs == a) {
+                site = i;
+            }
+        }
+        i += 1;
+    }
+    if site == usize::MAX || a_uses != 1 || a2_uses != 0 || count_in(a, jargs) != 0 || count_in(a2, jargs) != 1 {
+        usize::MAX
+    } else {
+        site
+    }
+}
+
+/// `true` when the instruction index `i` is one of `red`'s sites.
+fn is_red_site(red: &[usize], i: usize) -> bool {
+    let mut k = 0;
+    let mut found = false;
+    while k < red.len() {
+        if red[k] == i {
+            found = true;
+        }
+        k += 1;
+    }
+    found
+}
+
+/// Pairwise (balanced) sum of `xs` with `Add`s of side exit `ovf`, appended to `out`.
+fn tree_sum(f: &mut SsaFunction, out: &mut Vec<SsaInstr>, xs: &[ValId], ovf: Option<BlockId>) -> ValId {
+    let mut level: Vec<ValId> = xs.to_vec();
+    while level.len() > 1 {
+        let mut next: Vec<ValId> = Vec::with_capacity(level.len() / 2 + 1);
+        let mut k = 0;
+        while k + 1 < level.len() {
+            let d = push_val(f, ValType::I64);
+            out.push(SsaInstr::Add { dst: d, lhs: level[k], rhs: level[k + 1], overflow: ovf });
+            next.push(d);
+            k += 2;
+        }
+        if k < level.len() {
+            next.push(level[k]);
+        }
+        level = next;
+    }
+    level[0]
+}
+
+fn unroll_one(f: &mut SsaFunction, c: &Counted) {
+    let n0 = f.val_types.len();
+    let h = c.h;
+    let hp = f.blocks[h].params.clone();
+    let body_instrs = f.blocks[c.b].instrs.clone();
+    let jargs = match &f.blocks[c.b].term {
+        SsaTerm::Jump { args, .. } => args.clone(),
+        _ => Vec::new(),
+    };
+    let red = reductions(f, h, c.b, c.j);
+    let h4 = f.blocks.len();
+    let b4 = h4 + 1;
+    let d4 = if c.d == usize::MAX { usize::MAX } else { h4 + 2 };
+    let d4_exit = if d4 == usize::MAX { None } else { Some(BlockId(d4 as u32)) };
+    // H4 parameters.
+    let mut p4: Vec<ValId> = Vec::with_capacity(hp.len());
+    let mut q = 0;
+    while q < hp.len() {
+        let v = fresh_like(f, hp[q]);
+        p4.push(v);
+        q += 1;
+    }
+    // H4: H's constants (fresh), the step constants `2..=K`, the guard.
+    let mut hmap = rewrite::identity_subst(n0);
+    q = 0;
+    while q < hp.len() {
+        hmap[hp[q].0 as usize] = p4[q];
+        q += 1;
+    }
+    let hinstrs = f.blocks[h].instrs.clone();
+    let nh = hinstrs.len();
+    let mut h4i: Vec<SsaInstr> = Vec::with_capacity(nh + UNROLL_K as usize + 2);
+    let mut cmp_ty = ValType::Bool;
+    q = 1;
+    while q < nh {
+        match &hinstrs[q] {
+            SsaInstr::ConstSmall { .. } => {
+                let ni = clone_with_fresh_defs(f, &hinstrs[q], &mut hmap);
+                h4i.push(ni);
+            }
+            SsaInstr::Prim { op: PrimOp::BsGetPosition, .. } => {
+                if q + 1 < nh {
+                    let ni = clone_with_fresh_defs(f, &hinstrs[q], &mut hmap);
+                    h4i.push(ni);
+                }
+            }
+            SsaInstr::CmpEq { dst, .. } => cmp_ty = f.val_types[dst.0 as usize],
+            _ => {}
+        }
+        q += 1;
+    }
+    let is_bs = c.bs_ctx != usize::MAX;
+    let mut steps: Vec<ValId> = Vec::with_capacity(UNROLL_K as usize);
+    let mut it: i64 = 1;
+    while it <= UNROLL_K {
+        let kv = push_val(f, ValType::I64);
+        h4i.push(SsaInstr::ConstSmall { dst: kv, val: it });
+        steps.push(kv);
+        it += 1;
+    }
+    let t4;
+    if is_bs {
+        // Room for the whole group: `(K-1)*S + b` bits (multiple-of-unit remainder kept).
+        let bty = match &hinstrs[nh - 1] {
+            SsaInstr::Prim { dsts, .. } => f.val_types[dsts[0].0 as usize],
+            _ => ValType::Bool,
+        };
+        t4 = push_val(f, bty);
+        h4i.push(SsaInstr::Prim {
+            dsts: alloc::vec![t4],
+            op: PrimOp::BsEnsureAtLeast { bits: (UNROLL_K as u64 - 1) * c.bs_step + c.bs_bits, unit: c.bs_unit },
+            args: alloc::vec![p4[c.bs_ctx]],
+            fail: None,
+        });
+    } else {
+        let kc = push_val(f, ValType::I64);
+        t4 = push_val(f, cmp_ty);
+        h4i.push(SsaInstr::ConstSmall { dst: kc, val: c.c0 + UNROLL_K });
+        h4i.push(SsaInstr::CmpLt { dst: t4, lhs: p4[c.j], rhs: kc });
+    }
+    // Unrolled body: iteration `it` sees the counter as `n - it` (one `Sub` from the group
+    // start, no chain); reductions collect their addends and are summed pairwise at the end.
+    let mut map = hmap.clone();
+    let mut cur = p4.clone();
+    let mut addends: Vec<Vec<ValId>> = Vec::new();
+    addends.resize(hp.len(), Vec::new());
+    let mut red_ovf: Vec<Option<BlockId>> = Vec::new();
+    red_ovf.resize(hp.len(), None);
+    let mut instrs: Vec<SsaInstr> = Vec::with_capacity(4 + body_instrs.len() * UNROLL_K as usize);
+    instrs.push(SsaInstr::RedsCheck { cost: c.cost * UNROLL_K as u32 });
+    let mut uses: Vec<ValId> = Vec::new();
+    let mut i0 = 0;
+    while i0 < body_instrs.len() {
+        ir::instr_uses(&body_instrs[i0], &mut uses);
+        i0 += 1;
+    }
+    let step_read = count_in(jargs[c.j], &uses) != 0;
+    let mut last_step: Option<SsaInstr> = None;
+    let mut iu: usize = 0;
+    while iu < UNROLL_K as usize {
+        q = 0;
+        while q < hp.len() {
+            map[hp[q].0 as usize] = cur[q];
+            q += 1;
+        }
+        let mut i = 0;
+        while i < body_instrs.len() {
+            let mut ni = clone_with_fresh_defs(f, &body_instrs[i], &mut map);
+            if i == c.step {
+                if let SsaInstr::Sub { lhs, rhs, overflow, .. } = &mut ni {
+                    *lhs = p4[c.j];
+                    *rhs = steps[iu];
+                    *overflow = None;
+                }
+                if iu + 1 == UNROLL_K as usize && !step_read {
+                    // The group's last counter value is computed after everything else, once
+                    // the group-start counter is dead (also for the deopt), so it can take
+                    // over its register (`sub n, K` in place, no back-edge copy).
+                    last_step = Some(ni);
+                } else {
+                    instrs.push(ni);
+                }
+            } else if is_red_site(&red, i) {
+                if let SsaInstr::Add { lhs, rhs, overflow, .. } = &ni {
+                    let r = red_index(&red, i);
+                    let x = if *lhs == cur[r] { *rhs } else { *lhs };
+                    addends[r].push(x);
+                    red_ovf[r] = if overflow.is_some() { d4_exit } else { None };
+                }
+            } else {
+                if d4 != usize::MAX {
+                    ir::set_side_exit(&mut ni, BlockId(d4 as u32));
+                }
+                instrs.push(ni);
+            }
+            i += 1;
+        }
+        let mut next: Vec<ValId> = Vec::with_capacity(jargs.len());
+        q = 0;
+        while q < jargs.len() {
+            next.push(map_val(&map, jargs[q]));
+            q += 1;
+        }
+        // A reduction stays at its group-start value until the final sum.
+        q = 0;
+        while q < hp.len() {
+            if red[q] != usize::MAX {
+                next[q] = p4[q];
+            }
+            q += 1;
+        }
+        cur = next;
+        iu += 1;
+    }
+    q = 0;
+    while q < hp.len() {
+        if red[q] != usize::MAX && !addends[q].is_empty() {
+            let xs = addends[q].clone();
+            let s = tree_sum(f, &mut instrs, &xs, red_ovf[q]);
+            let d = push_val(f, ValType::I64);
+            instrs.push(SsaInstr::Add { dst: d, lhs: p4[q], rhs: s, overflow: red_ovf[q] });
+            cur[q] = d;
+        }
+        q += 1;
+    }
+    if let Some(ls) = last_step {
+        instrs.push(ls);
+    }
+    f.blocks.push(SsaBlock {
+        id: BlockId(h4 as u32),
+        params: p4.clone(),
+        instrs: h4i,
+        term: if is_bs {
+            SsaTerm::Branch {
+                cond: t4,
+                then_bb: BlockId(b4 as u32),
+                then_args: Vec::new(),
+                else_bb: BlockId(h as u32),
+                else_args: p4.clone(),
+            }
+        } else {
+            SsaTerm::Branch {
+                cond: t4,
+                then_bb: BlockId(h as u32),
+                then_args: p4.clone(),
+                else_bb: BlockId(b4 as u32),
+                else_args: Vec::new(),
+            }
+        },
+    });
+    f.blocks.push(SsaBlock {
+        id: BlockId(b4 as u32),
+        params: Vec::new(),
+        instrs,
+        term: SsaTerm::Jump { target: BlockId(h4 as u32), args: cur },
+    });
+    if d4 != usize::MAX {
+        // Deopt from the group start: H's parameters (and constants) -> H4's.
+        let mut dm = hmap.clone();
+        let dblk = f.blocks[c.d].clone();
+        let mut di: Vec<SsaInstr> = Vec::with_capacity(dblk.instrs.len());
+        let mut i = 0;
+        while i < dblk.instrs.len() {
+            let ni = clone_with_fresh_defs(f, &dblk.instrs[i], &mut dm);
+            di.push(ni);
+            i += 1;
+        }
+        let mut dt = dblk.term.clone();
+        ir::term_subst_uses(&mut dt, &dm);
+        f.blocks.push(SsaBlock { id: BlockId(d4 as u32), params: Vec::new(), instrs: di, term: dt });
+    }
+    // Loop entries (every edge into H from outside the loop) go to H4.
+    let mut b = 0;
+    while b < h4 {
+        if b != h && b != c.b {
+            ir::term_retarget(&mut f.blocks[b].term, BlockId(h as u32), BlockId(h4 as u32));
+        }
+        b += 1;
+    }
+}
+
+fn red_index(red: &[usize], i: usize) -> usize {
+    let mut k = 0;
+    let mut r = 0;
+    while k < red.len() {
+        if red[k] == i {
+            r = k;
+        }
+        k += 1;
+    }
+    r
+}
+
+/// Unroll every counted speculative loop of `f` (see above). Returns #loops unrolled.
+///
+/// Runs in the final, fact-independent backend preparation (`rewrite::forward_single_pred_params`,
+/// from `opt::finish_all`), once the speculated loops have their final shape (unboxed compare,
+/// boxes sunk, trivial phis forwarded); it records no facts for the values it creates.
+pub fn unroll_counted(f: &mut SsaFunction) -> u32 {
+    let g = cfg::build(f);
+    let loops = cfg::natural_loops(f, &g);
+    let defs = cfg::def_sites(f);
+    let mut found: Vec<Counted> = Vec::new();
+    let mut k = 0;
+    while k < loops.headers.len() {
+        let h = loops.headers[k] as usize;
+        if h != 0 {
+            if let Some(c) = counted_loop(f, &defs, &loops.bodies[k], h) {
+                found.push(c);
+            } else if let Some(c) = bs_loop(f, &defs, &loops.bodies[k], h) {
+                found.push(c);
+            }
+        }
+        k += 1;
+    }
+    k = 0;
+    while k < found.len() {
+        unroll_one(f, &found[k]);
+        k += 1;
+    }
+    found.len() as u32
+}

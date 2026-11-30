@@ -503,7 +503,235 @@ pub fn forward_single_pred_params(f: &mut SsaFunction) -> u32 {
     if n > 0 {
         apply_subst(f, &mut subst);
     }
-    n
+    // Same final stage: unroll counted speculative loops (needs the forwarded shape), then
+    // rematerialize constants at their uses (see `remat_consts`).
+    let u = super::spec::unroll_counted(f);
+    n + u + remat_consts(f)
+}
+
+fn is_remat_const(i: &SsaInstr) -> bool {
+    match i {
+        SsaInstr::ConstSmall { .. } | SsaInstr::ConstAtom { .. } | SsaInstr::ConstNil { .. } => true,
+        _ => false,
+    }
+}
+
+/// Final-stage constant rematerialization: a constant read in another block (not deeper in
+/// a loop than its definition) or after a call in its own block gets a fresh copy right
+/// before that read. Otherwise its long live range crosses calls and the allocator spills it
+/// (e.g. `fib`'s `0` / `1` were stored to the frame on every call, the base case included);
+/// the backend folds most copies into immediates and a dead original is removed by DCE.
+/// Returns #copies made.
+pub fn remat_consts(f: &mut SsaFunction) -> u32 {
+    let g = cfg::build(f);
+    let loops = cfg::natural_loops(f, &g);
+    let cd = const_defs(f);
+    let mut made: u32 = 0;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        if g.reachable(b) {
+            made += remat_block(f, &cd, &loops.depth, b);
+        }
+        b += 1;
+    }
+    made
+}
+
+/// Per value: its rematerializable constant definition and the defining block (taken before
+/// any block is rewritten, so instruction indices never go stale).
+struct ConstDefs {
+    block: Vec<usize>,
+    instr: Vec<Option<SsaInstr>>,
+}
+
+fn const_defs(f: &SsaFunction) -> ConstDefs {
+    let n = f.val_types.len();
+    let mut block: Vec<usize> = Vec::new();
+    block.resize(n, usize::MAX);
+    let mut instr: Vec<Option<SsaInstr>> = Vec::new();
+    instr.resize(n, None);
+    let defs = cfg::def_sites(f);
+    let mut v = 0;
+    while v < n && v < defs.len() {
+        if let DefSite::Instr { block: db, idx } = defs[v] {
+            let ins = &f.blocks[db as usize].instrs[idx as usize];
+            if is_remat_const(ins) {
+                block[v] = db as usize;
+                instr[v] = Some(ins.clone());
+            }
+        }
+        v += 1;
+    }
+    ConstDefs { block, instr }
+}
+
+/// Should the read of `v` in block `b` (`calls_before`: a call-like instruction precedes it
+/// in `b`) use a fresh copy?
+fn wants_copy(cd: &ConstDefs, depth: &[u32], b: usize, calls_before: bool, v: ValId) -> bool {
+    let i = v.0 as usize;
+    if i >= cd.block.len() || cd.block[i] == usize::MAX {
+        return false;
+    }
+    let db = cd.block[i];
+    if depth[b] > depth[db] {
+        false
+    } else if db != b {
+        true
+    } else {
+        calls_before
+    }
+}
+
+fn remat_block(f: &mut SsaFunction, cd: &ConstDefs, depth: &[u32], b: usize) -> u32 {
+    let old = f.blocks[b].instrs.clone();
+    let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len() + 4);
+    let mut made: u32 = 0;
+    let mut calls_before = false;
+    let mut k = 0;
+    while k < old.len() {
+        let mut ins = old[k].clone();
+        let mut uses: Vec<ValId> = Vec::new();
+        ir::instr_uses(&ins, &mut uses);
+        // The backend folds a small constant right operand of compares / add / sub into an
+        // immediate: such a read needs no copy (the original is then never materialized).
+        let folded = folded_rhs(f, cd, &ins);
+        let mut subst: Vec<ValId> = Vec::new();
+        if folded.0 != u32::MAX {
+            uses = filter_out(&uses, folded);
+        }
+        made += copy_consts(f, cd, depth, b, calls_before, &uses, &mut out, &mut subst);
+        if !subst.is_empty() {
+            ir::instr_subst_uses(&mut ins, &subst);
+        }
+        if ir::is_call_like(f, &ins) {
+            calls_before = true;
+        }
+        out.push(ins);
+        k += 1;
+    }
+    // Terminator reads: copies go before a trailing compare feeding the `Branch` (keeps the
+    // compare/branch fusion), else at the end.
+    let mut tuses: Vec<ValId> = Vec::new();
+    ir::term_uses(&f.blocks[b].term, &mut tuses);
+    let mut tail: Vec<SsaInstr> = Vec::new();
+    let mut subst: Vec<ValId> = Vec::new();
+    made += copy_consts(f, cd, depth, b, calls_before, &tuses, &mut tail, &mut subst);
+    if !tail.is_empty() {
+        let mut at = out.len();
+        if let SsaTerm::Branch { cond, .. } = &f.blocks[b].term {
+            if !out.is_empty() {
+                let mut d: Vec<ValId> = Vec::new();
+                ir::instr_defs(&out[out.len() - 1], &mut d);
+                if d.len() == 1 && d[0] == *cond {
+                    at = out.len() - 1;
+                }
+            }
+        }
+        let mut merged: Vec<SsaInstr> = Vec::with_capacity(out.len() + tail.len());
+        let mut q = 0;
+        while q < out.len() {
+            if q == at {
+                append_instrs(&mut merged, &tail);
+            }
+            merged.push(out[q].clone());
+            q += 1;
+        }
+        if at == out.len() {
+            append_instrs(&mut merged, &tail);
+        }
+        out = merged;
+        ir::term_subst_uses(&mut f.blocks[b].term, &subst);
+    }
+    f.blocks[b].instrs = out;
+    made
+}
+
+/// Small-constant right operand of `CmpEq` / `CmpLt` / `Add` / `Sub` (`ValId(u32::MAX)` = none).
+fn folded_rhs(f: &SsaFunction, cd: &ConstDefs, ins: &SsaInstr) -> ValId {
+    let rhs = match ins {
+        SsaInstr::CmpEq { rhs, .. } | SsaInstr::CmpLt { rhs, .. } | SsaInstr::Add { rhs, .. } | SsaInstr::Sub { rhs, .. } => *rhs,
+        _ => return ValId(u32::MAX),
+    };
+    let i = rhs.0 as usize;
+    if i >= cd.instr.len() || f.val_types[i] == ValType::Term {
+        return ValId(u32::MAX);
+    }
+    match &cd.instr[i] {
+        Some(SsaInstr::ConstSmall { val, .. }) => {
+            if *val > -(1i64 << 27) && *val < (1i64 << 27) {
+                rhs
+            } else {
+                ValId(u32::MAX)
+            }
+        }
+        _ => ValId(u32::MAX),
+    }
+}
+
+fn filter_out(xs: &[ValId], v: ValId) -> Vec<ValId> {
+    let mut out: Vec<ValId> = Vec::with_capacity(xs.len());
+    let mut k = 0;
+    while k < xs.len() {
+        if xs[k] != v {
+            out.push(xs[k]);
+        }
+        k += 1;
+    }
+    out
+}
+
+fn append_instrs(dst: &mut Vec<SsaInstr>, src: &[SsaInstr]) {
+    let mut k = 0;
+    while k < src.len() {
+        dst.push(src[k].clone());
+        k += 1;
+    }
+}
+
+/// For every read in `uses` that wants a copy (see `wants_copy`), emit one fresh copy of the
+/// constant into `out` and record `subst[v] = copy`. Returns #copies.
+#[allow(clippy::too_many_arguments)]
+fn copy_consts(
+    f: &mut SsaFunction,
+    cd: &ConstDefs,
+    depth: &[u32],
+    b: usize,
+    calls_before: bool,
+    uses: &[ValId],
+    out: &mut Vec<SsaInstr>,
+    subst: &mut Vec<ValId>,
+) -> u32 {
+    let mut made: u32 = 0;
+    let mut u = 0;
+    while u < uses.len() {
+        let v = uses[u];
+        let already = (v.0 as usize) < subst.len() && subst[v.0 as usize] != v;
+        if !already && wants_copy(cd, depth, b, calls_before, v) {
+            if let Some(def) = &cd.instr[v.0 as usize] {
+                let nv = ValId(f.val_types.len() as u32);
+                let ty = f.val_types[v.0 as usize];
+                f.val_types.push(ty);
+                let mut c = def.clone();
+                match &mut c {
+                    SsaInstr::ConstSmall { dst, .. } | SsaInstr::ConstAtom { dst, .. } | SsaInstr::ConstNil { dst } => *dst = nv,
+                    _ => {}
+                }
+                out.push(c);
+                if subst.len() <= v.0 as usize {
+                    let mut z = subst.len();
+                    subst.resize(v.0 as usize + 1, ValId(0));
+                    while z < subst.len() {
+                        subst[z] = ValId(z as u32);
+                        z += 1;
+                    }
+                }
+                subst[v.0 as usize] = nv;
+                made += 1;
+            }
+        }
+        u += 1;
+    }
+    made
 }
 
 /// Standard cleanup: unreachable blocks + block merging + DCE (twice, DCE can expose

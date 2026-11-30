@@ -1256,6 +1256,16 @@ struct Plan {
     fused: Vec<usize>,
 }
 
+fn count_imm_moves(consts: &[Option<u64>], vals: &[ValId], folded: &mut [u32]) {
+    let mut k = 0;
+    while k < vals.len() {
+        if consts[vals[k].0 as usize].is_some() {
+            folded[vals[k].0 as usize] += 1;
+        }
+        k += 1;
+    }
+}
+
 fn make_plan(f: &SsaFunction, webs: &BsWebs) -> Plan {
     let consts = const_table(f);
     let nv = f.val_types.len();
@@ -1281,6 +1291,9 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs) -> Plan {
                     folded[c.0 as usize] += 1;
                 }
             }
+            if let SsaInstr::CallDirect { args, .. } = ins {
+                count_imm_moves(&consts, args, &mut folded);
+            }
             k += 1;
         }
         let mut tu = Vec::new();
@@ -1289,6 +1302,16 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs) -> Plan {
         while u < tu.len() {
             total[tu[u].0 as usize] += 1;
             u += 1;
+        }
+        // Constants moved by `move_vals` (results, block / call arguments) are immediates.
+        match &blk.term {
+            SsaTerm::Return(v) => count_imm_moves(&consts, v, &mut folded),
+            SsaTerm::Jump { args, .. } | SsaTerm::TailCallDirect { args, .. } => count_imm_moves(&consts, args, &mut folded),
+            SsaTerm::Branch { then_args, else_args, .. } => {
+                count_imm_moves(&consts, then_args, &mut folded);
+                count_imm_moves(&consts, else_args, &mut folded);
+            }
+            _ => {}
         }
         b += 1;
     }
@@ -1472,6 +1495,15 @@ struct Sel<'a> {
     /// Per web: the location shared by all its values, which then carries the current bit
     /// offset (the frame `BsMatchState.offset` is only synced around runtime calls).
     web_loc: Vec<Option<PhysLoc>>,
+    /// Per program function: can never raise (`compute_nothrow`), so calls to it need no
+    /// exception protocol.
+    nothrow: &'a [bool],
+    /// Leaf block of a leaf fast path whose test block 0 may skip (`u32::MAX` = none): block 0
+    /// is only entered from the fast path's failed test (see `emit_leaf_fast_path`).
+    leaf_skip: u32,
+    /// Labels where a cold runtime path (`sel_cold_runtime`) rejoins, with the registers it
+    /// restores (see `forward_spill_loads`).
+    rejoin: Vec<(u32, u32)>,
 }
 
 fn emit(s: &mut Sel, op: MachOp) {
@@ -1762,6 +1794,50 @@ fn vals_locs(s: &Sel, vals: &[ValId]) -> Result<Vec<MLoc>, CompileError> {
         i += 1;
     }
     Ok(out)
+}
+
+/// Move `vals` into `dsts` (a parallel move); constants whose definition was skipped (see
+/// `make_plan`) are materialized as immediates into their destinations afterwards.
+fn move_vals(s: &mut Sel, vals: &[ValId], dsts: &[MLoc]) -> Result<(), CompileError> {
+    let mut ps: Vec<MLoc> = Vec::with_capacity(vals.len());
+    let mut pd: Vec<MLoc> = Vec::with_capacity(vals.len());
+    let mut cb: Vec<u64> = Vec::new();
+    let mut cd: Vec<MLoc> = Vec::new();
+    let mut i = 0;
+    while i < vals.len() {
+        let v = vals[i].0 as usize;
+        match s.plan.consts[v] {
+            Some(bits) if s.plan.skip_def[v] => {
+                cb.push(bits);
+                cd.push(dsts[i]);
+            }
+            _ => {
+                ps.push(vloc(s, vals[i])?);
+                pd.push(dsts[i]);
+            }
+        }
+        i += 1;
+    }
+    parallel_move(s, &ps, &pd);
+    let s0 = s.ri.s0;
+    let sp = s.ri.sp;
+    let ctx = s.ri.ctx;
+    i = 0;
+    while i < cb.len() {
+        match cd[i] {
+            MLoc::Reg(r) => emit(s, MachOp::MovRI { dst: r, imm: cb[i] }),
+            MLoc::Slot(o) => {
+                emit(s, MachOp::MovRI { dst: s0, imm: cb[i] });
+                emit(s, MachOp::Store { src: s0, base: sp, off: o });
+            }
+            MLoc::Ctx(o) => {
+                emit(s, MachOp::MovRI { dst: s0, imm: cb[i] });
+                emit(s, MachOp::Store { src: s0, base: ctx, off: o });
+            }
+        }
+        i += 1;
+    }
+    Ok(())
 }
 
 /// A value as a runtime-call argument (folded constants are passed as immediates).
@@ -2362,8 +2438,28 @@ fn sel_arith_i64(
         _ => folded_operand(s.f, &s.plan.consts, ins),
     };
     let mut work = s1;
+    let lloc = vloc(s, lhs)?;
     match folded {
         Some((_, imm)) => {
+            // Unchecked `x +/- imm` into another register: one three-address `lea` (x86-64)
+            // / `add|sub #imm` (AArch64) instead of `mov` + ALU op.
+            let lea_off = match op {
+                AluOp::Add => Some(imm),
+                AluOp::Sub => {
+                    if imm == i32::MIN {
+                        None
+                    } else {
+                        Some(-imm)
+                    }
+                }
+                _ => None,
+            };
+            if let (None, Some(off), MLoc::Reg(d), MLoc::Reg(l)) = (overflow, lea_off, dloc, lloc) {
+                if d != l && (off > -4096 && off < 4096) {
+                    emit(s, MachOp::Lea { dst: d, base: l, off });
+                    return Ok(());
+                }
+            }
             if let MLoc::Reg(d) = dloc {
                 work = d;
             }
@@ -2372,6 +2468,23 @@ fn sel_arith_i64(
         }
         None => {
             let rloc = vloc(s, rhs)?;
+            // Commutative `Add` whose destination shares the register of `rhs` (dead after this
+            // instruction, also on the overflow exit, or the allocation would be rejected):
+            // `dst += lhs` in place.
+            let in_place_rhs = match (op, dloc) {
+                (AluOp::Add, MLoc::Reg(d)) => rloc == MLoc::Reg(d) && lhs != rhs,
+                _ => false,
+            };
+            if in_place_rhs {
+                if let MLoc::Reg(d) = dloc {
+                    let lb = get(s, lhs, s0)?;
+                    emit(s, MachOp::AluRR { op, dst: d, src: lb });
+                    if let Some(bb) = overflow {
+                        emit(s, MachOp::Jcc { cond: Cond::Ovf, label: bb.0 });
+                    }
+                    return Ok(());
+                }
+            }
             if let MLoc::Reg(d) = dloc {
                 if rloc != MLoc::Reg(d) || lhs == rhs {
                     work = d;
@@ -3883,15 +3996,29 @@ fn bs_bits_ensured(s: &Sel, c: ValId, bits: u64) -> bool {
     let w = s.webs.of(c);
     let b = s.cur_b;
     let blk = &f.blocks[b];
-    // Nothing earlier in this block may move the context.
+    // Earlier in this block the context may only move by fixed-size gets / skips (which
+    // cannot fail here: no failure edge, or one taken without moving), consuming `used` bits.
     let mut clean = true;
+    let mut used: u64 = 0;
     let mut k = 0;
     while k < s.cur_k && k < blk.instrs.len() {
-        if bs_moves_web(&s.webs, w, &blk.instrs[k]) {
-            clean = false;
+        let ins = &blk.instrs[k];
+        if bs_moves_web(&s.webs, w, ins) {
+            match ins {
+                SsaInstr::Prim { op: op @ (PrimOp::BsGet { kind: crate::ssa::BsKind::Integer, .. } | PrimOp::BsSkip { kind: crate::ssa::BsKind::Integer, .. }), args, .. } => {
+                    let b = bs_const_bits(&s.plan.consts, op, args);
+                    if b == u64::MAX || b > (1u64 << 32) {
+                        clean = false;
+                    } else {
+                        used += b;
+                    }
+                }
+                _ => clean = false,
+            }
         }
         k += 1;
     }
+    let bits = bits.saturating_add(used);
     // Unique predecessor edge, a `Branch` whose `then` arm enters this block.
     let mut pred = usize::MAX;
     let mut npred = 0;
@@ -4385,6 +4512,13 @@ fn sel_cold_runtime(
     sp: u32,
 ) -> Result<(), CompileError> {
     let regs = cold_live_regs(s);
+    let mut mask: u32 = 0;
+    let mut i = 0;
+    while i < regs.len() {
+        mask |= 1u32 << (regs[i] & 31);
+        i += 1;
+    }
+    s.rejoin.push((lback, mask));
     s.in_cold = true;
     emit(s, MachOp::Label(lslow));
     emit_saves(s, &regs);
@@ -4633,7 +4767,8 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
                 "call result count/type mismatch",
             )?;
             let ret_term = !cf.ret_types.is_empty() && cf.ret_types[0] == ValType::Term;
-            if !ret_term {
+            let nothrow = ci < s.nothrow.len() && s.nothrow[ci];
+            if !ret_term && !nothrow {
                 // Exceptions of non-Term callees are signalled through `exc_class` alone.
                 emit(s, MachOp::MovRI { dst: s0, imm: 0 });
                 emit(
@@ -4645,14 +4780,13 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
                     },
                 );
             }
-            let srcs = vals_locs(s, args)?;
             let mut dl = Vec::with_capacity(args.len());
             let mut i = 0;
             while i < args.len() {
                 dl.push(arg_loc(&s.ri, i)?);
                 i += 1;
             }
-            parallel_move(s, &srcs, &dl);
+            move_vals(s, args, &dl)?;
             let sp = next_safepoint(s);
             emit(
                 s,
@@ -4662,7 +4796,9 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
                 },
             );
             let r0 = s.ri.rets[0];
-            exc_check(s, if ret_term { Some(r0) } else { None }, *exc);
+            if !nothrow {
+                exc_check(s, if ret_term { Some(r0) } else { None }, *exc);
+            }
             let mut rs = Vec::with_capacity(dsts.len());
             i = 0;
             while i < dsts.len() {
@@ -4896,10 +5032,8 @@ fn edge_moves(s: &mut Sel, target: BlockId, args: &[ValId]) -> Result<(), Compil
         i += 1;
     }
     require(ok, "block argument type mismatch")?;
-    let srcs = vals_locs(s, args)?;
     let dsts = vals_locs(s, params)?;
-    parallel_move(s, &srcs, &dsts);
-    Ok(())
+    move_vals(s, args, &dsts)
 }
 
 fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
@@ -4909,14 +5043,13 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
                 types_match(s, vals, &s.f.ret_types),
                 "return count/type mismatch",
             )?;
-            let srcs = vals_locs(s, vals)?;
             let mut dsts = Vec::with_capacity(vals.len());
             let mut i = 0;
             while i < vals.len() {
                 dsts.push(ret_loc(&s.ri, i)?);
                 i += 1;
             }
-            parallel_move(s, &srcs, &dsts);
+            move_vals(s, vals, &dsts)?;
             let frame = s.frame;
             emit(s, MachOp::FrameExit { frame });
             emit(s, MachOp::Ret);
@@ -4934,6 +5067,18 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
             else_bb,
             else_args,
         } => {
+            if s.cur_b == 0 && s.leaf_skip != u32::MAX {
+                // Block 0 behind the leaf fast path: the leaf condition is known false here.
+                if then_bb.0 == s.leaf_skip {
+                    edge_moves(s, *else_bb, else_args)?;
+                    emit(s, MachOp::Jmp { label: else_bb.0 });
+                } else {
+                    edge_moves(s, *then_bb, then_args)?;
+                    emit(s, MachOp::Jmp { label: then_bb.0 });
+                }
+                let _ = cond;
+                return Ok(());
+            }
             let s0 = s.ri.s0;
             let fk = s.plan.fused[s.cur_b];
             let ct = if fk != usize::MAX {
@@ -5072,9 +5217,8 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
                     types_match(s, args, &s.f.param_types),
                     "self tail call argument mismatch",
                 )?;
-                let srcs = vals_locs(s, args)?;
                 let dsts = vals_locs(s, &s.f.blocks[0].params)?;
-                parallel_move(s, &srcs, &dsts);
+                move_vals(s, args, &dsts)?;
                 emit(s, MachOp::Jmp { label: 0 });
                 return Ok(());
             }
@@ -5087,14 +5231,13 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
                 cf.ret_types == s.f.ret_types,
                 "tail call return types differ from caller",
             )?;
-            let srcs = vals_locs(s, args)?;
             let mut dsts = Vec::with_capacity(args.len());
             let mut i = 0;
             while i < args.len() {
                 dsts.push(arg_loc(&s.ri, i)?);
                 i += 1;
             }
-            parallel_move(s, &srcs, &dsts);
+            move_vals(s, args, &dsts)?;
             let frame = s.frame;
             emit(s, MachOp::FrameExit { frame });
             emit(s, MachOp::TailJmpFunc { func: callee.0 });
@@ -5201,6 +5344,260 @@ pub fn frame_size_for(target: Target, content: u32) -> u32 {
     }
 }
 
+/// Registers written by `op`: `Some(r)` for exactly one, `None` for none; `all` is set when the
+/// op may write any register or moves the stack pointer (calls, frame changes, labels).
+fn op_writes(op: &MachOp, all: &mut bool) -> Option<u8> {
+    match op {
+        MachOp::MovRR { dst, .. }
+        | MachOp::MovRI { dst, .. }
+        | MachOp::Load { dst, .. }
+        | MachOp::Lea { dst, .. }
+        | MachOp::AluRR { dst, .. }
+        | MachOp::AluRI { dst, .. }
+        | MachOp::MulOvf { dst, .. }
+        | MachOp::Shift { dst, .. }
+        | MachOp::SetCC { dst, .. }
+        | MachOp::LeaSym { dst, .. }
+        | MachOp::PrimDesc { dst, .. }
+        | MachOp::LoadIdx { dst, .. }
+        | MachOp::Bswap { dst, .. }
+        | MachOp::RorRI { dst, .. } => Some(*dst),
+        MachOp::Store { .. } | MachOp::CmpRR { .. } | MachOp::CmpRI { .. } | MachOp::Jcc { .. } => None,
+        _ => {
+            *all = true;
+            None
+        }
+    }
+}
+
+const NO_SLOT: i64 = i64::MIN;
+
+fn forget_slot(held: &mut [i64], off: i32) {
+    let mut r = 0;
+    while r < held.len() {
+        if held[r] != NO_SLOT && held[r] > (off as i64) - 8 && held[r] < (off as i64) + 8 {
+            held[r] = NO_SLOT;
+        }
+        r += 1;
+    }
+}
+
+/// Spill-slot load forwarding (local "available copies"): within straight-line code (no label,
+/// call, frame change or other write in between), a register that was just stored to or loaded
+/// from `[sp + off]` still holds that slot's value, so a later `Load` of the slot becomes a
+/// register move (or disappears). Removes the store-to-load round trip on paths like `fib`'s
+/// `n`, which lives in a slot because it crosses the recursive calls. Calls, jumps and stack
+/// pointer changes forget everything (GC may relocate slot contents only inside calls).
+///
+/// A label is a join and forgets everything too, except the rejoin label of a cold runtime path
+/// (`rejoin`: yield / GC slow path of a `RedsCheck` / `HeapCheck`, only entered by fall-through
+/// and by that path's final `Jmp`): there the state survives, minus the registers the cold path
+/// restores (locations of live values), and the cold path re-establishes it by reloading each
+/// remembered register from its slot just before jumping back. Such a register holds no live
+/// value, and reloading the slot yields exactly what a later load of that slot would, also after
+/// a GC that relocated the slot.
+fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u32)]) -> Vec<MachOp> {
+    let sp = ri.sp;
+    // Only allocatable and scratch registers are ever remembered (and so reloaded on a cold
+    // rejoin): pinned runtime registers (ctx, reds, heap top, sp, fp, lr) never are.
+    let mut trackable: Vec<bool> = Vec::new();
+    trackable.resize(32, false);
+    let mut tr = 0;
+    while tr < 32 {
+        let r = tr as u8;
+        trackable[tr] = reg_allowed(ri, r) || r == ri.s0 || r == ri.s1;
+        tr += 1;
+    }
+    let mut held: Vec<i64> = Vec::new();
+    held.resize(32, NO_SLOT);
+    // Per rejoin label: the state at the label (filled when the label is reached).
+    let mut at_label: Vec<Vec<i64>> = Vec::new();
+    at_label.resize(rejoin.len(), Vec::new());
+    // A rejoin label whose jump comes first in the op order cannot keep a state.
+    let mut reached: Vec<bool> = Vec::new();
+    reached.resize(rejoin.len(), false);
+    let mut poisoned: Vec<bool> = Vec::new();
+    poisoned.resize(rejoin.len(), false);
+    // Only labels targeted by exactly one `Jmp` (and no conditional jump) qualify.
+    let mut jmps: Vec<u32> = Vec::new();
+    jmps.resize(rejoin.len(), 0);
+    let mut q = 0;
+    while q < ops.len() {
+        match &ops[q] {
+            MachOp::Jmp { label } => {
+                let ri = rejoin_index(rejoin, *label);
+                if ri != usize::MAX {
+                    jmps[ri] += 1;
+                }
+            }
+            MachOp::Jcc { label, .. } => {
+                let ri = rejoin_index(rejoin, *label);
+                if ri != usize::MAX {
+                    poisoned[ri] = true;
+                }
+            }
+            _ => {}
+        }
+        q += 1;
+    }
+    q = 0;
+    while q < jmps.len() {
+        if jmps[q] != 1 {
+            poisoned[q] = true;
+        }
+        q += 1;
+    }
+    // Labels no jump targets are reached by fall-through only (e.g. a block whose only
+    // predecessor was laid out right before it): the state flows through them.
+    let mut max_label: usize = 0;
+    q = 0;
+    while q < ops.len() {
+        match &ops[q] {
+            MachOp::Label(l) | MachOp::Jmp { label: l } | MachOp::Jcc { label: l, .. } => {
+                if (*l as usize) + 1 > max_label {
+                    max_label = *l as usize + 1;
+                }
+            }
+            _ => {}
+        }
+        q += 1;
+    }
+    let mut targeted: Vec<bool> = Vec::new();
+    targeted.resize(max_label, false);
+    q = 0;
+    while q < ops.len() {
+        match &ops[q] {
+            MachOp::Jmp { label: l } | MachOp::Jcc { label: l, .. } => targeted[*l as usize] = true,
+            _ => {}
+        }
+        q += 1;
+    }
+    let mut out = Vec::with_capacity(ops.len());
+    let mut i = 0;
+    while i < ops.len() {
+        let op = &ops[i];
+        let mut emitted = false;
+        match op {
+            MachOp::Load { dst, base, off } if *base == sp => {
+                let mut src = u8::MAX;
+                let mut r = 0;
+                while r < held.len() {
+                    if held[r] == *off as i64 && src == u8::MAX {
+                        src = r as u8;
+                    }
+                    r += 1;
+                }
+                if src != u8::MAX {
+                    if src != *dst {
+                        out.push(MachOp::MovRR { dst: *dst, src });
+                    }
+                    emitted = true;
+                }
+                held[(*dst & 31) as usize] = if trackable[(*dst & 31) as usize] { *off as i64 } else { NO_SLOT };
+            }
+            MachOp::Store { src, base, off } if *base == sp => {
+                forget_slot(&mut held, *off);
+                if trackable[(*src & 31) as usize] {
+                    held[(*src & 31) as usize] = *off as i64;
+                }
+            }
+            MachOp::Label(l) => {
+                let ri = rejoin_index(rejoin, *l);
+                if ri != usize::MAX && !poisoned[ri] && !reached[ri] {
+                    reached[ri] = true;
+                    let mask = rejoin[ri].1;
+                    let mut r = 0;
+                    while r < held.len() {
+                        if (mask >> r) & 1 == 1 {
+                            held[r] = NO_SLOT;
+                        }
+                        r += 1;
+                    }
+                    at_label[ri] = held.clone();
+                } else if (*l as usize) < targeted.len() && !targeted[*l as usize] && ri == usize::MAX {
+                    // Fall-through only: keep the state.
+                } else {
+                    forget_all(&mut held);
+                }
+            }
+            MachOp::Jmp { label } => {
+                let ri = rejoin_index(rejoin, *label);
+                if ri != usize::MAX && !reached[ri] {
+                    poisoned[ri] = true;
+                }
+                if ri != usize::MAX && reached[ri] && !poisoned[ri] {
+                    let st = &at_label[ri];
+                    let mut r = 0;
+                    while r < st.len() {
+                        if st[r] != NO_SLOT {
+                            out.push(MachOp::Load { dst: r as u8, base: sp, off: st[r] as i32 });
+                        }
+                        r += 1;
+                    }
+                }
+                forget_all(&mut held);
+            }
+            _ => {
+                let mut all = false;
+                if let Some(d) = op_writes(op, &mut all) {
+                    held[(d & 31) as usize] = NO_SLOT;
+                }
+                if all {
+                    forget_all(&mut held);
+                }
+            }
+        }
+        if !emitted {
+            out.push(op.clone());
+        }
+        i += 1;
+    }
+    out
+}
+
+fn forget_all(held: &mut [i64]) {
+    let mut r = 0;
+    while r < held.len() {
+        held[r] = NO_SLOT;
+        r += 1;
+    }
+}
+
+fn rejoin_index(rejoin: &[(u32, u32)], l: u32) -> usize {
+    let mut k = 0;
+    let mut found = usize::MAX;
+    while k < rejoin.len() {
+        if rejoin[k].0 == l {
+            found = k;
+        }
+        k += 1;
+    }
+    found
+}
+
+/// Straight-line-speculation barrier (x86-64): a trap after every `ret` and unconditional jump.
+/// AMD cores speculatively execute the bytes after an unconditional transfer before it
+/// resolves; with the next block being a cold path (another `ret`, a stack switch and a runtime
+/// `call`), that wrong-path code pops / pushes the return stack buffer and costs return
+/// mispredictions on call-heavy code (measured: `fib(38)` 175 -> 152 ms in isolation).
+fn sls_barriers(ops: &[MachOp]) -> Vec<MachOp> {
+    let mut out = Vec::with_capacity(ops.len() + ops.len() / 4);
+    let mut i = 0;
+    while i < ops.len() {
+        out.push(ops[i].clone());
+        let transfer = match &ops[i] {
+            MachOp::Ret | MachOp::Jmp { .. } | MachOp::TailJmpFunc { .. } | MachOp::TailJmpInd { .. } => true,
+            _ => false,
+        };
+        let next_trap = i + 1 < ops.len() && ops[i + 1] == MachOp::Trap;
+        if transfer && !next_trap {
+            out.push(MachOp::Trap);
+        }
+        i += 1;
+    }
+    out
+}
+
 /// Drop `Jmp L` immediately followed by `Label L`.
 fn peephole(ops: &[MachOp]) -> Vec<MachOp> {
     let mut out = Vec::with_capacity(ops.len());
@@ -5270,7 +5667,7 @@ fn layout_next(f: &SsaFunction, depth: &[u32], placed: &[bool], b: usize) -> usi
 
 /// Block order: greedy fall-through chains starting at the entry (then at the remaining
 /// blocks in index order), cold blocks (ending in `Raise` / `Unreachable`) last.
-fn block_layout(f: &SsaFunction) -> Vec<usize> {
+fn block_layout(f: &SsaFunction, extra_cold: u32) -> Vec<usize> {
     let nb = f.blocks.len();
     let g = crate::opt::cfg::build(f);
     let loops = crate::opt::cfg::natural_loops(f, &g);
@@ -5283,6 +5680,10 @@ fn block_layout(f: &SsaFunction) -> Vec<usize> {
     }
     let mut placed: Vec<bool> = Vec::new();
     placed.resize(nb, false);
+    // A leaf block behind a leaf fast path is (nearly) dead: keep it out of the hot chains.
+    if (extra_cold as usize) < nb && extra_cold != 0 {
+        placed[extra_cold as usize] = true;
+    }
     let mut order: Vec<usize> = Vec::with_capacity(nb);
     let mut start = 0;
     while start < nb {
@@ -5298,13 +5699,220 @@ fn block_layout(f: &SsaFunction) -> Vec<usize> {
     }
     b = 0;
     while b < nb {
-        if !placed[b] {
+        if !placed[b] || b as u32 == extra_cold {
             placed[b] = true;
             order.push(b);
         }
         b += 1;
     }
     order
+}
+
+// ---------------------------------------------------------------------------------------------
+// Register targeting (validated recoloring).
+// ---------------------------------------------------------------------------------------------
+
+/// Largest function (values) whose allocation is refined by `recolor`.
+const RECOLOR_MAX_VALUES: usize = 1024;
+/// Most recoloring attempts per function (each one re-runs the validator).
+const RECOLOR_MAX_TRIES: usize = 160;
+
+fn push_hint(hints: &mut Vec<(ValId, u8)>, v: ValId, r: u8) {
+    hints.push((v, r));
+}
+
+/// Register hints: call arguments / results and returned values want their ABI registers, the
+/// result of a two-address ALU op wants its left (for `Add` also its right) operand's register.
+fn collect_hints(f: &SsaFunction, ri: &RegInfo, locs: &LocTable) -> Vec<(ValId, u8)> {
+    let mut hints: Vec<(ValId, u8)> = Vec::new();
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            match &blk.instrs[k] {
+                SsaInstr::CallDirect { dsts, args, .. } => {
+                    let mut i = 0;
+                    while i < args.len() && i < ri.args.len() {
+                        push_hint(&mut hints, args[i], ri.args[i]);
+                        i += 1;
+                    }
+                    i = 0;
+                    while i < dsts.len() && i < ri.rets.len() {
+                        push_hint(&mut hints, dsts[i], ri.rets[i]);
+                        i += 1;
+                    }
+                }
+                SsaInstr::Add { dst, lhs, rhs, .. } | SsaInstr::Sub { dst, lhs, rhs, .. } | SsaInstr::Mul { dst, lhs, rhs, .. } => {
+                    if let Some(PhysLoc::Reg(r)) = locs[lhs.0 as usize] {
+                        push_hint(&mut hints, *dst, r);
+                    }
+                    if let SsaInstr::Add { .. } = &blk.instrs[k] {
+                        if let Some(PhysLoc::Reg(r)) = locs[rhs.0 as usize] {
+                            push_hint(&mut hints, *dst, r);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        match &blk.term {
+            SsaTerm::Return(vals) | SsaTerm::TailCallDirect { args: vals, .. } => {
+                let regs = match &blk.term {
+                    SsaTerm::Return(_) => ri.rets,
+                    _ => ri.args,
+                };
+                let mut i = 0;
+                while i < vals.len() && i < regs.len() {
+                    push_hint(&mut hints, vals[i], regs[i]);
+                    i += 1;
+                }
+            }
+            _ => {}
+        }
+        b += 1;
+    }
+    hints
+}
+
+/// Values whose location is never read or written: constants used only as immediates and the
+/// results of compares fused into their block's `Branch`.
+fn phantom_values(f: &SsaFunction, plan: &Plan) -> Vec<bool> {
+    let mut ph: Vec<bool> = Vec::new();
+    ph.resize(f.val_types.len(), false);
+    let mut v = 0;
+    while v < ph.len() {
+        if plan.skip_def[v] && plan.consts[v].is_some() {
+            ph[v] = true;
+        }
+        v += 1;
+    }
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let fk = plan.fused[b];
+        if fk != usize::MAX {
+            let mut d: Vec<ValId> = Vec::new();
+            instr_defs(&f.blocks[b].instrs[fk], &mut d);
+            let mut k = 0;
+            while k < d.len() {
+                ph[d[k].0 as usize] = true;
+                k += 1;
+            }
+        }
+        b += 1;
+    }
+    ph
+}
+
+fn witness_of(f: &SsaFunction, frame_size: u32, locs: &LocTable) -> FuncRegAllocWitness {
+    let mut assignments: Vec<(ValId, PhysLoc)> = Vec::new();
+    let mut v = 0;
+    while v < locs.len() {
+        if let Some(l) = locs[v] {
+            assignments.push((ValId(v as u32), l));
+        }
+        v += 1;
+    }
+    FuncRegAllocWitness { func: f.id, frame_size, assignments }
+}
+
+/// Refine a validated allocation towards the register hints (`collect_hints`): move a value
+/// from one register to the hinted one when the CompCert-style checker (`validate_regalloc`)
+/// still accepts the whole allocation. Every accepted step is a validated allocation, so the
+/// result is exactly as trustworthy as the input; it only removes copies around calls, returns
+/// and two-address ALU ops (e.g. `fib`'s `n - 1` computed straight into the argument register).
+/// After a failed move of `v` to `r` (in `l2`): relocate one phantom value occupying `r` to
+/// another register so that the whole allocation validates.
+#[allow(clippy::too_many_arguments)]
+fn evict_phantom(
+    f: &SsaFunction,
+    lv: &Liveness,
+    target: Target,
+    ri: &RegInfo,
+    l2: &LocTable,
+    phantom: &[bool],
+    v: ValId,
+    r: u8,
+    frame: u32,
+    tries: &mut usize,
+) -> Option<(FuncRegAllocWitness, LocTable)> {
+    let mut found: Option<(FuncRegAllocWitness, LocTable)> = None;
+    let mut p = 0;
+    while p < l2.len() && found.is_none() && *tries < RECOLOR_MAX_TRIES {
+        if p != v.0 as usize && p < phantom.len() && phantom[p] && l2[p] == Some(PhysLoc::Reg(r)) {
+            let mut a = 0;
+            while a < ri.alloc.len() && found.is_none() && *tries < RECOLOR_MAX_TRIES {
+                let x = ri.alloc[a];
+                if x != r {
+                    *tries += 1;
+                    let mut l4 = l2.clone();
+                    l4[p] = Some(PhysLoc::Reg(x));
+                    let w4 = witness_of(f, frame, &l4);
+                    if let Ok(l5) = validate_regalloc(f, lv, target, &w4) {
+                        found = Some((w4, l5));
+                    }
+                }
+                a += 1;
+            }
+        }
+        p += 1;
+    }
+    found
+}
+
+
+fn recolor(f: &SsaFunction, lv: &Liveness, target: Target, wit: FuncRegAllocWitness, locs: LocTable, phantom: &[bool]) -> (FuncRegAllocWitness, LocTable) {
+    // Only unboxed / specialized functions (the hot ones): plain `Term` code keeps the
+    // witness as is, at zero compile-time cost.
+    let mut unboxed = false;
+    let mut t = 0;
+    while t < f.val_types.len() {
+        if f.val_types[t] == ValType::I64 || f.val_types[t] == ValType::F64 {
+            unboxed = true;
+        }
+        t += 1;
+    }
+    if !unboxed || f.val_types.len() > RECOLOR_MAX_VALUES {
+        return (wit, locs);
+    }
+    let ri = reg_info(target);
+    let hints = collect_hints(f, &ri, &locs);
+    let mut cur_w = wit;
+    let mut cur_l = locs;
+    let mut tries = 0;
+    let mut h = 0;
+    // Two rounds: a later move can free the register an earlier hint wanted.
+    while h < 2 * hints.len() && tries < RECOLOR_MAX_TRIES {
+        let (v, r) = hints[h % hints.len()];
+        let vi = v.0 as usize;
+        let movable = match cur_l[vi] {
+            Some(PhysLoc::Reg(x)) => x != r && reg_allowed(&ri, r),
+            _ => false,
+        };
+        if movable {
+            tries += 1;
+            let mut l2 = cur_l.clone();
+            l2[vi] = Some(PhysLoc::Reg(r));
+            let w2 = witness_of(f, cur_w.frame_size, &l2);
+            match validate_regalloc(f, lv, target, &w2) {
+                Ok(l3) => {
+                    cur_w = w2;
+                    cur_l = l3;
+                }
+                Err(_) => {
+                    // A never-materialized value (fused compare result, immediate-only
+                    // constant) holding `r` only blocks it on paper: move it elsewhere.
+                    if let Some((w3, l3)) = evict_phantom(f, lv, target, &ri, &l2, phantom, v, r, cur_w.frame_size, &mut tries) {
+                        cur_w = w3;
+                        cur_l = l3;
+                    }
+                }
+            }
+        }
+        h += 1;
+    }
+    (cur_w, cur_l)
 }
 
 fn find_witness(ws: &[FuncRegAllocWitness], id: FuncId) -> Option<usize> {
@@ -5499,6 +6107,7 @@ fn select_function(
     fi: usize,
     target: Target,
     regalloc: &[FuncRegAllocWitness],
+    nothrow: &[bool],
 ) -> Result<PhysMachFunction, CompileError> {
     let low = &prog.functions[fi];
     let f = &low.ssa;
@@ -5524,6 +6133,8 @@ fn select_function(
     };
     let webs = bs_webs(f);
     let plan = make_plan(f, &webs);
+    let phantom = phantom_values(f, &plan);
+    let (wit, locs) = recolor(f, &lv, target, wit, locs, &phantom);
     let spill = wit.frame_size;
     let (save_off, save_bytes) = plan_save_area(f, &lv, &plan.consts, &webs, &locs, spill);
     let stack_base = spill + save_bytes;
@@ -5576,8 +6187,13 @@ fn select_function(
         webs,
         web_base,
         web_loc,
+        nothrow,
+        leaf_skip: u32::MAX,
+        rejoin: Vec::new(),
     };
     s.propagate = new_label(&mut s);
+    // Frameless fast path of a leaf base case (before the stack check and the frame).
+    emit_leaf_fast_path(&mut s)?;
     // Prologue: stack-limit check before touching the frame.
     let lgrow = new_label(&mut s);
     let lgrow_back = new_label(&mut s);
@@ -5620,7 +6236,7 @@ fn select_function(
     s.cold.push(MachOp::GrowStack { frame });
     s.cold.push(MachOp::Jmp { label: lgrow_back });
     // Layout: entry first, fall-through chains (see `block_layout`), cold blocks last.
-    let order = block_layout(f);
+    let order = block_layout(f, s.leaf_skip);
     // Safepoint indices follow (block, instr) order of `low.safepoints`, independent of layout.
     let mut sp_base: Vec<u32> = Vec::new();
     sp_base.resize(f.blocks.len() + 1, 0);
@@ -5679,7 +6295,10 @@ fn select_function(
         all.push(s.stubs[j].clone());
         j += 1;
     }
-    let ops = peephole(&all);
+    let mut ops = forward_spill_loads(&peephole(&all), &ri, &s.rejoin);
+    if target == Target::LinuxX86_64 {
+        ops = sls_barriers(&ops);
+    }
     Ok(PhysMachFunction {
         id: f.id,
         mod_atom: f.mod_atom,
@@ -5697,15 +6316,318 @@ fn select_function(
     })
 }
 
+// ---------------------------------------------------------------------------------------------
+// Exception-free functions.
+// ---------------------------------------------------------------------------------------------
+
+/// Instructions that can never raise (or call code that raises): constants, unboxed / checked
+/// arithmetic (overflow leaves through a side exit), compares, reduction / heap checks (a yield
+/// or GC never raises into compiled code: beamrt kills a process instead of resuming it with
+/// an exception, and stack exhaustion ends the process), boxing, tuples, direct calls to
+/// exception-free functions.
+fn instr_nothrow(prog: &LowProgram, nt: &[bool], f: &SsaFunction, i: &SsaInstr) -> bool {
+    match i {
+        SsaInstr::ConstSmall { .. }
+        | SsaInstr::ConstAtom { .. }
+        | SsaInstr::ConstNil { .. }
+        | SsaInstr::ConstFloatBits { .. }
+        | SsaInstr::ConstLiteral { .. }
+        | SsaInstr::BoxI64 { .. }
+        | SsaInstr::UnboxI64 { .. }
+        | SsaInstr::RedsCheck { .. }
+        | SsaInstr::HeapCheck { .. }
+        | SsaInstr::Line { .. }
+        | SsaInstr::MakeTuple { .. }
+        | SsaInstr::MakeCons { .. } => true,
+        SsaInstr::Add { dst, .. } | SsaInstr::Sub { dst, .. } | SsaInstr::Mul { dst, .. } => {
+            f.val_types[dst.0 as usize] == ValType::I64
+        }
+        SsaInstr::CmpEq { lhs, .. } | SsaInstr::CmpLt { lhs, .. } => f.val_types[lhs.0 as usize] == ValType::I64,
+        SsaInstr::CallDirect { callee, .. } => {
+            let c = callee.0 as usize;
+            c < prog.functions.len() && nt[c]
+        }
+        _ => false,
+    }
+}
+
+fn term_nothrow(prog: &LowProgram, nt: &[bool], t: &SsaTerm) -> bool {
+    match t {
+        SsaTerm::Return(_) | SsaTerm::Jump { .. } | SsaTerm::Branch { .. } | SsaTerm::Unreachable => true,
+        SsaTerm::TailCallDirect { callee, .. } => {
+            let c = callee.0 as usize;
+            c < prog.functions.len() && nt[c]
+        }
+        _ => false,
+    }
+}
+
+fn function_nothrow(prog: &LowProgram, nt: &[bool], f: &SsaFunction) -> bool {
+    let mut ok = true;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            if !instr_nothrow(prog, nt, f, &blk.instrs[k]) {
+                ok = false;
+            }
+            k += 1;
+        }
+        if !term_nothrow(prog, nt, &blk.term) {
+            ok = false;
+        }
+        b += 1;
+    }
+    ok
+}
+
+/// Greatest fixpoint of `function_nothrow` over the call graph (a recursive function whose
+/// own code cannot raise cannot raise: every exception starts at a raising instruction).
+pub fn compute_nothrow(prog: &LowProgram) -> Vec<bool> {
+    let n = prog.functions.len();
+    let mut nt: Vec<bool> = Vec::new();
+    nt.resize(n, true);
+    let mut changed = true;
+    let mut rounds = 0;
+    while changed && rounds <= n {
+        changed = false;
+        let mut i = 0;
+        while i < n {
+            if nt[i] && !function_nothrow(prog, &nt, &prog.functions[i].ssa) {
+                nt[i] = false;
+                changed = true;
+            }
+            i += 1;
+        }
+        rounds += 1;
+    }
+    nt
+}
+
+// ---------------------------------------------------------------------------------------------
+// Leaf base-case fast path.
+// ---------------------------------------------------------------------------------------------
+
+/// Is `v` a parameter of block 0 (`Some(index)`)?
+fn entry_param_index(f: &SsaFunction, v: ValId) -> Option<usize> {
+    let ps = &f.blocks[0].params;
+    let mut k = 0;
+    let mut r = None;
+    while k < ps.len() {
+        if ps[k] == v {
+            r = Some(k);
+        }
+        k += 1;
+    }
+    r
+}
+
+/// A leaf base case: block 0 is `[RedsCheck{c}] consts* (CmpLt|CmpEq)(param, imm)` + `Branch`,
+/// and one arm goes (without arguments) to a block of constants that returns parameters and
+/// constants only. Returns `(cost, param, imm, cond under which the leaf is taken, leaf)`.
+fn leaf_base_case(s: &Sel) -> Option<(u32, usize, i32, Cond, usize)> {
+    let f = s.f;
+    let b0 = &f.blocks[0];
+    let n = b0.instrs.len();
+    if n < 2 {
+        return None;
+    }
+    let cost = match &b0.instrs[0] {
+        SsaInstr::RedsCheck { cost } => *cost,
+        _ => return None,
+    };
+    if cost == 0 || cost > 4095 {
+        return None;
+    }
+    let mut k = 1;
+    let mut ok = true;
+    while k + 1 < n {
+        match &b0.instrs[k] {
+            SsaInstr::ConstSmall { .. } | SsaInstr::ConstAtom { .. } | SsaInstr::ConstNil { .. } | SsaInstr::Line { .. } => {}
+            _ => ok = false,
+        }
+        k += 1;
+    }
+    if !ok {
+        return None;
+    }
+    let cmp = &b0.instrs[n - 1];
+    let (t, lhs, rhs, lt) = match cmp {
+        SsaInstr::CmpLt { dst, lhs, rhs } => (*dst, *lhs, *rhs, true),
+        SsaInstr::CmpEq { dst, lhs, rhs } => (*dst, *lhs, *rhs, false),
+        _ => return None,
+    };
+    if vtype(s, lhs) != ValType::I64 || vtype(s, rhs) != ValType::I64 {
+        return None;
+    }
+    // `param <op> imm` or `imm <op> param`.
+    let (pi, imm, cond) = match (entry_param_index(f, lhs), imm32(s.plan.consts[rhs.0 as usize])) {
+        (Some(p), Some(x)) => (p, x, if lt { Cond::Lt } else { Cond::Eq }),
+        _ => match (entry_param_index(f, rhs), imm32(s.plan.consts[lhs.0 as usize])) {
+            (Some(p), Some(x)) => (p, x, if lt { Cond::Gt } else { Cond::Eq }),
+            _ => return None,
+        },
+    };
+    let (leaf, taken) = match &b0.term {
+        SsaTerm::Branch { cond, then_bb, then_args, else_bb, else_args } => {
+            if *cond != t {
+                return None;
+            }
+            if leaf_block_ok(s, then_bb.0 as usize) && then_args.is_empty() {
+                (then_bb.0 as usize, true)
+            } else if leaf_block_ok(s, else_bb.0 as usize) && else_args.is_empty() {
+                (else_bb.0 as usize, false)
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    let c = if taken { cond } else { negate_cond(cond) };
+    Some((cost, pi, imm, c, leaf))
+}
+
+/// Block `b` (not the entry, no parameters) only defines constants and returns parameters of
+/// block 0 or constants, in return registers.
+fn leaf_block_ok(s: &Sel, b: usize) -> bool {
+    let f = s.f;
+    if b == 0 || b >= f.blocks.len() || !f.blocks[b].params.is_empty() {
+        return false;
+    }
+    let blk = &f.blocks[b];
+    let mut ok = true;
+    let mut k = 0;
+    while k < blk.instrs.len() {
+        match &blk.instrs[k] {
+            SsaInstr::ConstSmall { .. } | SsaInstr::ConstAtom { .. } | SsaInstr::ConstNil { .. } | SsaInstr::Line { .. } => {}
+            _ => ok = false,
+        }
+        k += 1;
+    }
+    match &blk.term {
+        SsaTerm::Return(vals) => {
+            if vals.len() > s.ri.rets.len() {
+                ok = false;
+            }
+            let mut i = 0;
+            while i < vals.len() {
+                let v = vals[i];
+                let is_param = entry_param_index(f, v).is_some();
+                if !is_param && s.plan.consts[v.0 as usize].is_none() {
+                    ok = false;
+                }
+                if is_param {
+                    match arg_loc(&s.ri, entry_param_index(f, v).unwrap_or(0)) {
+                        Ok(MLoc::Reg(_)) => {}
+                        _ => ok = false,
+                    }
+                }
+                i += 1;
+            }
+        }
+        _ => ok = false,
+    }
+    ok
+}
+
+/// Frameless fast path for a leaf base case (e.g. `fib(N) when N < 2 -> N`): compare the
+/// argument register with the immediate and return the base-case results. Emitted before the
+/// stack check, the frame, the spills and block 0's `RedsCheck`; every other path falls into
+/// the normal prologue and block 0, which re-tests the condition and charges as usual.
+///
+/// Soft real-time: the leaf path is straight-line code (constants and a return, see
+/// `leaf_block_ok`), so it is on no CFG or call-graph cycle; every cycle runs through the
+/// non-leaf path and its `RedsCheck`, and between two charged checks at most a constant number
+/// of leaf bodies execute. Leaf calls are not charged (measured: charging them costs ~10% of
+/// `fib(38)` through the `reds_left` dependency chain), so such a function yields once per
+/// `CONTEXT_REDS` non-leaf calls.
+fn emit_leaf_fast_path(s: &mut Sel) -> Result<(), CompileError> {
+    let (_cost, pi, imm, cond, leaf) = match leaf_base_case(s) {
+        Some(x) => x,
+        None => return Ok(()),
+    };
+    let preg = match arg_loc(&s.ri, pi)? {
+        MLoc::Reg(r) => r,
+        _ => return Ok(()),
+    };
+    let vals = match &s.f.blocks[leaf].term {
+        SsaTerm::Return(v) => v.clone(),
+        _ => return Ok(()),
+    };
+    let lfull = new_label(s);
+    emit(s, MachOp::CmpRI { a: preg, imm });
+    emit(s, MachOp::Jcc { cond: negate_cond(cond), label: lfull });
+    // Results: parameters (argument registers, parallel move), then constants.
+    let mut srcs: Vec<MLoc> = Vec::new();
+    let mut dsts: Vec<MLoc> = Vec::new();
+    let mut i = 0;
+    while i < vals.len() {
+        if let Some(p) = entry_param_index(s.f, vals[i]) {
+            srcs.push(arg_loc(&s.ri, p)?);
+            dsts.push(ret_loc(&s.ri, i)?);
+        }
+        i += 1;
+    }
+    parallel_move(s, &srcs, &dsts);
+    i = 0;
+    while i < vals.len() {
+        if entry_param_index(s.f, vals[i]).is_none() {
+            let bits = s.plan.consts[vals[i].0 as usize].unwrap_or_default();
+            let r = match ret_loc(&s.ri, i)? {
+                MLoc::Reg(r) => r,
+                _ => return Err(err("leaf fast path: return not in a register")),
+            };
+            emit(s, MachOp::MovRI { dst: r, imm: bits });
+        }
+        i += 1;
+    }
+    emit(s, MachOp::Ret);
+    emit(s, MachOp::Label(lfull));
+    // Block 0 is entered only through `lfull` (the leaf test failed) unless something jumps
+    // back to it (a self tail call loops to label 0; no CFG edge may target block 0): then its
+    // own test is statically false and is not re-emitted.
+    let f = s.f;
+    let n = f.blocks[0].instrs.len();
+    let mut reentered = false;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let mut succ: Vec<BlockId> = Vec::new();
+        term_succs_of(&f.blocks[b].term, &mut succ);
+        let mut k = 0;
+        while k < succ.len() {
+            if succ[k].0 == 0 {
+                reentered = true;
+            }
+            k += 1;
+        }
+        if let SsaTerm::TailCallDirect { callee, .. } = &f.blocks[b].term {
+            if callee.0 == f.id.0 {
+                reentered = true;
+            }
+        }
+        b += 1;
+    }
+    if !reentered && s.plan.fused[0] == n - 1 {
+        s.leaf_skip = leaf as u32;
+    }
+    Ok(())
+}
+
+fn term_succs_of(t: &SsaTerm, out: &mut Vec<BlockId>) {
+    crate::opt::ir::term_succs(t, out);
+}
+
 pub fn select_and_validate(
     prog: &LowProgram,
     target: Target,
     regalloc: &[FuncRegAllocWitness],
 ) -> Result<PhysMachProgram, CompileError> {
     let mut functions = Vec::with_capacity(prog.functions.len());
+    let nothrow = compute_nothrow(prog);
     let mut i = 0;
     while i < prog.functions.len() {
-        functions.push(select_function(prog, i, target, regalloc)?);
+        functions.push(select_function(prog, i, target, regalloc, &nothrow)?);
         i += 1;
     }
     Ok(PhysMachProgram {
