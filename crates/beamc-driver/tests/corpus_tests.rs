@@ -412,70 +412,70 @@ fn extra_corpus_dirs_full_pipeline() {
     assert!(panics.is_empty(), "{}", panics.join("\n"));
 }
 
-/// Track 6E: per-module CAS makes a one-module change in a 305-module program reuse the
-/// cached object for every other module. We verify (a) cold miss count == programs built,
-/// (b) warm all-hit, (c) changing one module byte invalidates exactly that module and
-/// leaves the archive otherwise identical.
+/// Track 6E R2: closed-world CAS makes a one-module change in an N-module program reuse
+/// the cached whole-program object directly (byte-identical) on the no-change path, and
+/// the per-function IRC witnesses on the one-change path. End-to-end linkable object is
+/// a single closed-world ELF/Mach-O — no `ar`, no duplicate symbols, no atom conflicts.
 #[test]
-fn per_module_cas_hits_everything_but_the_changed_module() {
+fn closed_world_cas_reuses_whole_program_and_per_function_witnesses() {
     use beamc_driver::cas::Cas;
-    use beamc_driver::compile_incremental;
+    use beamc_driver::compile_beams_cas;
 
     let units = bundled_units();
-    // Flatten to (name, bytes) pairs — the per-module CAS doesn't need a closed world.
-    let mut modules: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut all_beams: Vec<std::path::PathBuf> = Vec::new();
     for u in &units {
         for p in &u.files {
-            let name = p.file_stem().unwrap().to_string_lossy().into_owned();
-            if modules.iter().any(|(n, _)| n == &name) {
-                continue;
+            if !all_beams.contains(p) {
+                all_beams.push(p.clone());
             }
-            modules.push((name, std::fs::read(p).unwrap()));
         }
     }
-    assert!(modules.len() >= 3, "need at least 3 bundled fixtures");
+    assert!(all_beams.len() >= 3, "need at least 3 bundled fixtures");
+    let bytes: Vec<Vec<u8>> = all_beams.iter().map(|p| std::fs::read(p).unwrap()).collect();
+    let slices: Vec<&[u8]> = bytes.iter().map(|v| v.as_slice()).collect();
 
-    let dir = work_dir("per-module-cas");
+    let dir = work_dir("closed-world-cas");
     let _ = std::fs::remove_dir_all(&dir);
     let cas = Cas::open(&dir).unwrap();
 
-    let cold = compile_incremental(&modules, Target::LinuxX86_64, true, &cas);
-    assert_eq!(cold.hits, 0, "cold run must miss everything");
+    // Cold run: whole-program miss, every function IRC either miss (new entry) or hit
+    // (duplicate SSA across two functions — the content-addressed index deduplicates them).
+    let (obj_cold, sum_cold) =
+        compile_beams_cas(&slices, Target::LinuxX86_64, true, &cas, b"opt").unwrap();
+    assert!(!sum_cold.program_hit, "cold run cannot hit the program cache");
+    assert!(sum_cold.irc_misses > 0, "cold run computes every witness");
     assert_eq!(
-        cold.misses + cold.failures.len(),
-        modules.len(),
-        "every module must be either compiled or reported as failing"
+        sum_cold.irc_hits + sum_cold.irc_misses,
+        sum_cold.total_functions,
+        "every function is accounted for by an IRC hit or miss"
     );
-    assert!(
-        cold.members.len() == cold.misses,
-        "every compile produced one member"
-    );
+    // The cold object parses as a valid ELF64 (single closed-world object, not an archive).
+    assert_eq!(&obj_cold[..4], b"\x7fELF", "output must be ELF64, not an archive");
 
-    let warm = compile_incremental(&modules, Target::LinuxX86_64, true, &cas);
-    assert_eq!(warm.hits, cold.misses, "warm run must hit every module");
-    assert_eq!(warm.misses, 0, "warm run must not recompile anything");
-    assert_eq!(
-        warm.members, cold.members,
-        "warm objects must be byte-identical to the cold run"
-    );
+    // Warm run (same input): whole-program CAS hits, byte-identical object.
+    let (obj_warm, sum_warm) =
+        compile_beams_cas(&slices, Target::LinuxX86_64, true, &cas, b"opt").unwrap();
+    assert!(sum_warm.program_hit, "warm run must hit the whole-program cache");
+    assert_eq!(obj_warm, obj_cold, "warm object must be byte-identical");
 
-    // Flip one byte in the first successful module and verify only that module recompiles.
-    let (name, bytes) = modules.first().unwrap().clone();
-    let mut tampered = bytes.clone();
-    let last = tampered.len() - 2;
-    tampered[last] ^= 0x01;
-    // Cartesian product with the original list — we keep every other module byte-identical.
-    let mut mix: Vec<(String, Vec<u8>)> = modules.clone();
-    mix[0] = (name.clone(), tampered);
-    let patched = compile_incremental(&mix, Target::LinuxX86_64, true, &cas);
-    assert_eq!(
-        patched.hits,
-        cold.misses - 1,
-        "one-byte change must invalidate exactly one module"
-    );
-    // The patched module may fail to compile (tampering can break it); either outcome is fine
-    // as long as nothing else recompiled.
-    assert!(patched.misses + patched.failures.len() <= 1);
+    // Flip a byte in one module: whole-program miss, but every unchanged function's IRC
+    // witness is reused.
+    let changed_idx = 0;
+    let mut tampered: Vec<Vec<u8>> = bytes.clone();
+    let last = tampered[changed_idx].len() - 2;
+    tampered[changed_idx][last] ^= 0x01;
+    let patched_slices: Vec<&[u8]> = tampered.iter().map(|v| v.as_slice()).collect();
+    let r = compile_beams_cas(&patched_slices, Target::LinuxX86_64, true, &cas, b"opt");
+    // Tampering may produce an invalid .beam the decoder rejects; that is fine — the point
+    // is that when it compiles, the IRC cache carries the untouched functions.
+    if let Ok((obj_patched, sum_patched)) = r {
+        assert!(!sum_patched.program_hit, "changed input cannot hit whole-program");
+        assert!(
+            sum_patched.irc_hits > 0,
+            "one-byte change must reuse at least one IRC witness"
+        );
+        assert_eq!(&obj_patched[..4], b"\x7fELF");
+    }
 }
 
 /// Whole OTP installation, one unit per module (1,323 modules for OTP 29.1.2).

@@ -116,12 +116,46 @@ fn contains(v: &[ValId], x: ValId) -> bool {
 }
 
 /// Apply verified SROA plans. Returns the number of rewritten call sites.
+///
+/// Also returns, through `wrappers`, the wrapper `FuncId` (i.e. the original wrapper
+/// index) each newly appended function originates from, in append order. `opt::opt`
+/// reads it instead of scanning the whole program per clone (`origin_of_clone`).
 pub fn sroa(
     p: &mut SsaProgram,
     fx: &mut Facts,
     plans: &[SroaReturnPlan],
     done: &mut BitSet,
+    wrappers: &mut Vec<u32>,
 ) -> u32 {
+    // One pass: callers_of[callee_fi] = list of (caller_fi); used by `rewrite_calls` so
+    // each applied plan only scans its own callers rather than the whole program
+    // (previous: O(plans × F)). `apply_one` adds the worker's own id after it appends.
+    let nf0 = p.functions.len();
+    let mut callers_of: Vec<Vec<u32>> = Vec::new();
+    callers_of.resize(nf0, Vec::new());
+    let mut gi0 = 0;
+    while gi0 < nf0 {
+        let g = &p.functions[gi0];
+        let mut b = 0;
+        while b < g.blocks.len() {
+            let blk = &g.blocks[b];
+            let mut i = 0;
+            while i < blk.instrs.len() {
+                if let SsaInstr::CallDirect { callee, .. } = &blk.instrs[i] {
+                    let c = callee.0 as usize;
+                    if c < nf0 {
+                        let last = callers_of[c].last().copied();
+                        if last != Some(gi0 as u32) {
+                            callers_of[c].push(gi0 as u32);
+                        }
+                    }
+                }
+                i += 1;
+            }
+            b += 1;
+        }
+        gi0 += 1;
+    }
     let mut rewritten: u32 = 0;
     let mut k = 0;
     while k < plans.len() {
@@ -133,14 +167,23 @@ pub fn sroa(
             && returns_fresh_tuple(&p.functions[fi], arity)
         {
             done.insert(fi);
-            rewritten += apply_one(p, fx, fi, arity);
+            rewritten += apply_one(p, fx, fi, arity, &callers_of);
+            // The worker is the one function appended by `apply_one`, and it originates
+            // from the wrapper `fi` (the wrapper keeps the original FuncId).
+            wrappers.push(fi as u32);
         }
         k += 1;
     }
     rewritten
 }
 
-fn apply_one(p: &mut SsaProgram, fx: &mut Facts, fi: usize, arity: u32) -> u32 {
+fn apply_one(
+    p: &mut SsaProgram,
+    fx: &mut Facts,
+    fi: usize,
+    arity: u32,
+    callers_of: &[Vec<u32>],
+) -> u32 {
     let wid = p.functions.len();
     // Worker: clone with multi-value returns.
     let mut w = p.functions[fi].clone();
@@ -238,15 +281,27 @@ fn apply_one(p: &mut SsaProgram, fx: &mut Facts, fi: usize, arity: u32) -> u32 {
     f.val_types = vt;
     fx.vals[fi] = vf;
     fx.exec[fi] = all_blocks(&p.functions[fi]);
-    // Rewrite eligible direct call sites in every function (worker included).
+    // Rewrite eligible direct call sites in every caller of the wrapper (plus the
+    // newly appended worker, which inherits the wrapper's self-calls). Previously this
+    // iterated 0..p.functions.len() for every applied plan, giving O(plans × F); now
+    // only the pre-built caller list of `fi` is visited.
     let mut n: u32 = 0;
-    let nf = p.functions.len();
-    let mut gi = 0;
-    while gi < nf {
+    let callers: &[u32] = if fi < callers_of.len() {
+        &callers_of[fi]
+    } else {
+        &[]
+    };
+    let mut cj = 0;
+    while cj < callers.len() {
+        let gi = callers[cj] as usize;
         if gi != fi {
             n += rewrite_calls(p, fx, gi, fi, wid, arity);
         }
-        gi += 1;
+        cj += 1;
+    }
+    // The worker (just appended) was cloned from the wrapper and inherits any self call.
+    if wid != fi {
+        n += rewrite_calls(p, fx, wid, fi, wid, arity);
     }
     n
 }

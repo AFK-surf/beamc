@@ -144,19 +144,91 @@ pub fn dual_abi(
 }
 
 /// Re-run call-site redirection (after facts improved) for every applied spec.
+///
+/// Scans the whole program **once** (collecting each function's set of wrapper specs it
+/// actually calls) and then only runs `redirect_calls` for the specs a caller genuinely
+/// targets. Previously each of the ≈`S/2` specs re-scanned all `F` functions per round,
+/// so three rounds cost `3 × S × F` — the ~4× `O(F^2)` slot Neon flagged in
+/// `opt/dualabi.rs:148-158, 399-407`. Now: `3 × (F + Σ callers)` = linear in program size.
 pub fn redirect_all(p: &mut SsaProgram, fx: &mut Facts, specs: &[Spec]) {
+    let idx = spec_by_wrapper(p.functions.len(), specs);
+    let callers = wrapper_callers(p, &idx);
+    let nf = p.functions.len();
+    let mut gi = 0;
+    while gi < nf {
+        let self_spec = if gi < idx.len() { idx[gi] } else { usize::MAX };
+        let list = if gi < callers.len() {
+            &callers[gi][..]
+        } else {
+            &[][..]
+        };
+        let mut s = 0;
+        while s < list.len() {
+            let si = list[s] as usize;
+            if si != self_spec && si < specs.len() {
+                redirect_calls(p, fx, gi, &specs[si]);
+            }
+            s += 1;
+        }
+        gi += 1;
+    }
+}
+
+/// `spec_by_wrapper[fi] = spec index` (or `usize::MAX`). Each `fi` has at most one spec
+/// because `done.insert(fi)` in `dual_abi` enforces uniqueness.
+fn spec_by_wrapper(nf: usize, specs: &[Spec]) -> alloc::vec::Vec<usize> {
+    let mut idx: alloc::vec::Vec<usize> = alloc::vec::Vec::new();
+    idx.resize(nf, usize::MAX);
     let mut s = 0;
     while s < specs.len() {
-        let nf = p.functions.len();
-        let mut gi = 0;
-        while gi < nf {
-            if gi != specs[s].wrapper {
-                redirect_calls(p, fx, gi, &specs[s]);
-            }
-            gi += 1;
+        let w = specs[s].wrapper;
+        if w < nf {
+            idx[w] = s;
         }
         s += 1;
     }
+    idx
+}
+
+/// `callers[gi]` = deduplicated spec indices for every CallDirect / TailCallDirect in
+/// `gi` whose callee is a Dual-ABI wrapper. Inner lists are short (number of distinct
+/// specialized wrappers one function actually calls, typically 0-5).
+fn wrapper_callers(p: &SsaProgram, idx: &[usize]) -> alloc::vec::Vec<alloc::vec::Vec<u32>> {
+    let nf = p.functions.len();
+    let mut out: alloc::vec::Vec<alloc::vec::Vec<u32>> = alloc::vec::Vec::new();
+    out.resize(nf, alloc::vec::Vec::new());
+    let mut gi = 0;
+    while gi < nf {
+        let g = &p.functions[gi];
+        let mut b = 0;
+        while b < g.blocks.len() {
+            let mut i = 0;
+            while i < g.blocks[b].instrs.len() {
+                if let SsaInstr::CallDirect { callee, .. } = &g.blocks[b].instrs[i] {
+                    let ci = callee.0 as usize;
+                    if ci < idx.len() && idx[ci] != usize::MAX {
+                        let si = idx[ci] as u32;
+                        if !out[gi].contains(&si) {
+                            out[gi].push(si);
+                        }
+                    }
+                }
+                i += 1;
+            }
+            if let SsaTerm::TailCallDirect { callee, .. } = &g.blocks[b].term {
+                let ci = callee.0 as usize;
+                if ci < idx.len() && idx[ci] != usize::MAX {
+                    let si = idx[ci] as u32;
+                    if !out[gi].contains(&si) {
+                        out[gi].push(si);
+                    }
+                }
+            }
+            b += 1;
+        }
+        gi += 1;
+    }
+    out
 }
 
 fn specialize(
@@ -396,15 +468,12 @@ fn specialize(
         orig_rets: orig.ret_types.clone(),
         generic: gid,
     };
-    // --- Redirect proven-fixnum direct call sites to the worker --------------------
-    let nf = p.functions.len();
-    let mut gi = 0;
-    while gi < nf {
-        if gi != fi {
-            redirect_calls(p, fx, gi, &spec);
-        }
-        gi += 1;
-    }
+    // Eager call-site redirection was removed in Track 6E R2: its O(F) scan per
+    // specialized function made `dual_abi` O(S × F). The first `redirect_all` of
+    // `opt::optimize_program_with_stats`'s round loop runs right after `dual_abi`
+    // returns, so every proven-fixnum call site is rewritten exactly once there in
+    // a single O(F + call_sites) sweep — nothing is left out, just batched.
+    let _ = spec;
     wid
 }
 

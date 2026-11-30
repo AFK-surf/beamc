@@ -28,15 +28,29 @@ pub struct InlineKey {
 }
 
 /// Validate plans against the *input* program (coordinates are input positions).
+///
+/// Duplicate-check runs in O(1) amortized per plan by bucketing seen `(dst0, callee)`
+/// pairs under their caller (previously an O(sites^2) linear rescan of `out`).
 pub fn resolve(p: &SsaProgram, plans: &[InlineSitePlan], recursive: &BitSet) -> Vec<InlineKey> {
+    let nf = p.functions.len();
+    // Cache `ir::instr_count` per function (called for every plan against the same callee).
+    let mut sizes: Vec<usize> = Vec::new();
+    sizes.resize(nf, 0);
+    let mut fi = 0;
+    while fi < nf {
+        sizes[fi] = ir::instr_count(&p.functions[fi]);
+        fi += 1;
+    }
+    let mut seen_by_caller: Vec<Vec<(ValId, FuncId)>> = Vec::new();
+    seen_by_caller.resize(nf, Vec::new());
     let mut out: Vec<InlineKey> = Vec::new();
     let mut k = 0;
     while k < plans.len() {
         let pl = &plans[k];
         let ci = pl.caller.0 as usize;
         let ce = pl.callee.0 as usize;
-        if ci < p.functions.len()
-            && ce < p.functions.len()
+        if ci < nf
+            && ce < nf
             && ci != ce
             && !recursive.contains(ce)
             && !super::callgraph::is_nif_stub(&p.functions[ce])
@@ -53,23 +67,25 @@ pub fn resolve(p: &SsaProgram, plans: &[InlineSitePlan], recursive: &BitSet) -> 
                 {
                     if *callee == pl.callee
                         && !dsts.is_empty()
-                        && ir::instr_count(&p.functions[ce]) <= INLINE_MAX_CALLEE_INSTRS
+                        && sizes[ce] <= INLINE_MAX_CALLEE_INSTRS
                     {
-                        let key = InlineKey {
-                            caller: pl.caller,
-                            dst0: dsts[0],
-                            callee: pl.callee,
-                        };
+                        let entry = (dsts[0], pl.callee);
+                        let bucket = &seen_by_caller[ci];
                         let mut dup = false;
                         let mut q = 0;
-                        while q < out.len() {
-                            if out[q] == key {
+                        while q < bucket.len() {
+                            if bucket[q] == entry {
                                 dup = true;
                             }
                             q += 1;
                         }
                         if !dup {
-                            out.push(key);
+                            seen_by_caller[ci].push(entry);
+                            out.push(InlineKey {
+                                caller: pl.caller,
+                                dst0: dsts[0],
+                                callee: pl.callee,
+                            });
                         }
                     }
                 }

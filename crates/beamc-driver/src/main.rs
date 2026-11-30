@@ -3,12 +3,11 @@
 
 use std::path::PathBuf;
 
-use beamc_driver::archive::write_archive;
-use beamc_driver::cas::{module_key, program_key, Cas};
+use beamc_driver::cas::Cas;
 use beamc_driver::link::{host_target, link, link_executable, LinkOptions};
 use beamc_driver::{
-    append_entry_glue, compile_beams, compile_incremental, entry_xentry_symbol, parse_target,
-    write_object,
+    append_entry_glue, compile_beams, compile_beams_cas, compile_beams_with_cache,
+    entry_xentry_symbol, parse_target, write_object,
 };
 
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64] [-o out] \
@@ -19,12 +18,13 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                Argv = command-line arguments as strings) in the first process
                                (needs --runtime path/to/libbeamrt.a or $BEAMRT_LIB)
   --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
-  --cache-dir DIR              CAS of per-module objects: every module compiles in isolation
-                               and is cached under hash(module bytes, target, flags); warm
-                               rebuilds after one-module changes hit the cache on all other
-                               modules (Cue-scale incremental, see CORPUS_AUDIT.md §5). The
-                               output is an ar(1) archive of the module objects when
-                               multiple modules are given, or a single .o otherwise.";
+  --cache-dir DIR              CAS of IRC regalloc witnesses + whole-program objects. The
+                               regalloc step consults the cache per function (keyed on the
+                               canonical post-V3 function bytes); if a cached whole-program
+                               object exists it is returned without re-running V3 at all.
+                               Produces a single closed-world ELF/Mach-O object (never an ar
+                               archive) — one atom table, one export table, zero duplicate
+                               globals (CORPUS_AUDIT.md §5, R2 P0 #1).";
 
 fn fail(msg: impl std::fmt::Display) -> ! {
     eprintln!("beamc: {msg}");
@@ -118,51 +118,6 @@ fn main() {
         })
         .collect();
     let slices: Vec<&[u8]> = owned.iter().map(|v| v.as_slice()).collect();
-    // Per-module CAS path: when `--cache-dir` is set and more than one module is given, we
-    // compile each module in isolation (open world, cross-module calls become `CallApply`
-    // resolved by `beamrt` at run time) and cache each `.o` keyed only on its own bytes +
-    // target + flags. Changing one module out of N invalidates one entry; the other N−1
-    // come straight from CAS. This replaces the earlier program-key CAS (which hashed the
-    // whole program, so any change recompiled everything — see CORPUS_AUDIT.md §5).
-    let incremental = cache_dir.is_some() && inputs.len() > 1 && !emit_exe && entry.is_none();
-    if incremental {
-        let cas = Cas::open(cache_dir.as_ref().unwrap())
-            .unwrap_or_else(|e| fail(format!("cache: {e}")));
-        let modules: Vec<(String, Vec<u8>)> = inputs
-            .iter()
-            .zip(owned.iter())
-            .map(|(p, bytes)| {
-                let name = p
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("mod")
-                    .to_owned();
-                (name, bytes.clone())
-            })
-            .collect();
-        let report = compile_incremental(&modules, target, use_oracle, &cas);
-        let archive_members: Vec<(String, Vec<u8>)> = report
-            .members
-            .iter()
-            .map(|(name, obj)| (format!("{name}.o"), obj.clone()))
-            .collect();
-        let archive = write_archive(&archive_members);
-        let out = output.unwrap_or_else(|| PathBuf::from("a.a"));
-        std::fs::write(&out, &archive).unwrap_or_else(|e| fail(e));
-        eprintln!(
-            "beamc: cas {} hit / {} miss / {} failed, wrote {} ({} modules, {} bytes)",
-            report.hits,
-            report.misses,
-            report.failures.len(),
-            out.display(),
-            archive_members.len(),
-            archive.len()
-        );
-        for (name, err) in &report.failures {
-            eprintln!("beamc: {name}: {err}");
-        }
-        return;
-    }
     // `--emit exe` without `--entry` (and without a C harness via `--link-extra`): the first
     // module's exported `main/1` (argv) or `main/0`.
     let default_entry: Option<(String, u16)> = if emit_exe && entry.is_none() && extra.is_empty() {
@@ -188,46 +143,79 @@ fn main() {
     } else {
         None
     };
-    let build = || -> Result<Vec<u8>, String> {
-        let mut compiled = compile_beams(&slices, target, use_oracle)
-            .map_err(|e| format!("compile error [{}]: {}", e.stage, e.message))?;
-        eprintln!(
-            "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {:?}",
-            slices.len(),
-            compiled.text.len(),
-            compiled.stack_maps.len(),
-            compiled.target
-        );
-        if let Some((m, f, a)) = &entry {
-            let x = entry_xentry_symbol(&compiled, m, f, *a)?;
-            append_entry_glue(&mut compiled, &x, *a)?;
-        } else if let Some((m, a)) = &default_entry {
-            let x = entry_xentry_symbol(&compiled, m, "main", *a)?;
-            append_entry_glue(&mut compiled, &x, *a)?;
-        }
-        write_object(&compiled)
-    };
-    let object = match &cache_dir {
+    // Compile the closed-world program. With `--cache-dir` we route through
+    // `compile_beams_cas`: whole-program key short-circuits the entire pipeline on an
+    // unchanged program, and on a miss the IRC regalloc step consults the per-function
+    // CAS (R2 P0 #1). Without `--cache-dir` it's the plain pipeline.
+    let mut salt: Vec<u8> = Vec::new();
+    if let Some((m, f, a)) = &entry {
+        salt.extend_from_slice(format!("entry={m}:{f}/{a};").as_bytes());
+    }
+    salt.extend_from_slice(if use_oracle { b"opt" } else { b"no-opt" });
+    let (object, cache_note) = match &cache_dir {
         Some(dir) => {
             let cas = Cas::open(dir).unwrap_or_else(|e| fail(format!("cache: {e}")));
-            let keys: Vec<_> = owned.iter().map(|m| module_key(target, m, b"")).collect();
-            let mut salt = Vec::new();
-            if let Some((m, f, a)) = &entry {
-                salt.extend_from_slice(format!("entry={m}:{f}/{a};").as_bytes());
-            }
-            salt.extend_from_slice(if use_oracle { b"opt" } else { b"no-opt" });
-            let key = program_key(target, &keys, &salt);
-            if let Some(b) = cas.get(&key) {
-                eprintln!("beamc: cache hit {}", key.hex());
-                b
+            if entry.is_some() || default_entry.is_some() {
+                // Startup-glue appended builds don't share objects with headless ones, so the
+                // IRC-witness cache still helps but the whole-program cache is bypassed —
+                // run the IRC-cache path and append glue by hand.
+                let mut compiled = compile_beams_with_cache(&slices, target, use_oracle, Some(&cas))
+                    .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)));
+                eprintln!(
+                    "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {:?}",
+                    slices.len(),
+                    compiled.text.len(),
+                    compiled.stack_maps.len(),
+                    compiled.target
+                );
+                if let Some((m, f, a)) = &entry {
+                    let x = entry_xentry_symbol(&compiled, m, f, *a)
+                        .unwrap_or_else(|e| fail(e));
+                    append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
+                } else if let Some((m, a)) = &default_entry {
+                    let x = entry_xentry_symbol(&compiled, m, "main", *a)
+                        .unwrap_or_else(|e| fail(e));
+                    append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
+                }
+                let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
+                (bytes, "cas irc-per-function".to_string())
             } else {
-                let b = build().unwrap_or_else(|e| fail(e));
-                cas.put(&key, &b)
-                    .unwrap_or_else(|e| fail(format!("cache: {e}")));
-                b
+                let (bytes, summary) =
+                    compile_beams_cas(&slices, target, use_oracle, &cas, &salt)
+                        .unwrap_or_else(|e| fail(e));
+                let note = if summary.program_hit {
+                    "cas program-hit".to_string()
+                } else {
+                    format!(
+                        "cas irc {}/{} hit (program-miss)",
+                        summary.irc_hits,
+                        summary.irc_hits + summary.irc_misses
+                    )
+                };
+                (bytes, note)
             }
         }
-        None => build().unwrap_or_else(|e| fail(e)),
+        None => {
+            let mut compiled = compile_beams(&slices, target, use_oracle).unwrap_or_else(|e| {
+                fail(format!("compile error [{}]: {}", e.stage, e.message))
+            });
+            eprintln!(
+                "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {:?}",
+                slices.len(),
+                compiled.text.len(),
+                compiled.stack_maps.len(),
+                compiled.target
+            );
+            if let Some((m, f, a)) = &entry {
+                let x = entry_xentry_symbol(&compiled, m, f, *a).unwrap_or_else(|e| fail(e));
+                append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
+            } else if let Some((m, a)) = &default_entry {
+                let x =
+                    entry_xentry_symbol(&compiled, m, "main", *a).unwrap_or_else(|e| fail(e));
+                append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
+            }
+            (write_object(&compiled).unwrap_or_else(|e| fail(e)), "".to_string())
+        }
     };
     let out = output.unwrap_or_else(|| PathBuf::from(if emit_exe { "a.out" } else { "a.o" }));
     if emit_exe {
@@ -243,7 +231,6 @@ fn main() {
                 });
             link_executable(target, obj, rt, out.clone(), extra).unwrap_or_else(|e| fail(e));
         } else {
-            // Legacy harness mode: the caller supplies `main` through --link-extra.
             let mut inputs = vec![obj];
             inputs.extend(extra);
             link(&LinkOptions {
@@ -258,5 +245,9 @@ fn main() {
     } else {
         std::fs::write(&out, &object).unwrap_or_else(|e| fail(e));
     }
-    eprintln!("beamc: wrote {}", out.display());
+    if cache_note.is_empty() {
+        eprintln!("beamc: wrote {}", out.display());
+    } else {
+        eprintln!("beamc: wrote {} ({})", out.display(), cache_note);
+    }
 }

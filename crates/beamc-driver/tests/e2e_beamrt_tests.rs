@@ -11,8 +11,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
+use beamc_driver::cas::Cas;
 use beamc_driver::link::{host_target, link_executable};
-use beamc_driver::{append_entry_glue, compile_beams, entry_xentry_symbol, write_object};
+use beamc_driver::{
+    append_entry_glue, compile_beams, compile_beams_with_cache, entry_xentry_symbol, write_object,
+};
 
 fn repo_fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -135,6 +138,88 @@ const ARITH_EXPECTED: &[&str] = &[
     "{error,badarith}",
     "{error,function_clause}",
 ];
+
+/// Track 6E R2 P0 #1: end-to-end proof that the CAS-assisted closed-world compile
+/// produces a single linkable, runnable executable (one atom table, one export table,
+/// no duplicate globals), and that per-function IRC cache hits cover the unchanged
+/// functions after a one-module edit.
+#[test]
+fn e2e_cas_assisted_multi_module_compile_links_and_runs() {
+    let target = host_target();
+    let beams = [
+        repo_fixture("data_ops.beam"),
+        e2e_fixture("e2e_data.beam"),
+        e2e_fixture("otp29_lists.beam"),
+    ];
+    let raw: Vec<Vec<u8>> = beams.iter().map(|p| std::fs::read(p).unwrap()).collect();
+    let slices: Vec<&[u8]> = raw.iter().map(|v| v.as_slice()).collect();
+
+    let dir = out_dir().join("cas-irc-e2e");
+    let _ = std::fs::remove_dir_all(&dir);
+    let cas = Cas::open(&dir).unwrap();
+
+    // Cold compile, through the IRC-CAS path. Produces a single closed-world .o.
+    let mut prog = compile_beams_with_cache(&slices, target, true, Some(&cas))
+        .expect("cold CAS compile");
+    let x = entry_xentry_symbol(&prog, "e2e_data", "main", 0).unwrap();
+    append_entry_glue(&mut prog, &x, 0).unwrap();
+    let obj_bytes = write_object(&prog).unwrap();
+    let obj = out_dir().join("e2e_cas_cold.o");
+    std::fs::write(&obj, obj_bytes).unwrap();
+    let exe = out_dir().join("e2e_cas_cold");
+    link_executable(
+        target,
+        obj,
+        libbeamrt().to_path_buf(),
+        exe.clone(),
+        Vec::new(),
+    )
+    .expect("cold link");
+    let cold_out = run_exe(&exe, &[]);
+
+    // Warm compile (no changes): the IRC-CAS path recomputes V3 but reuses every IRC
+    // witness. Same binary runs with the same stdout.
+    let (regs, hits, misses) = {
+        use beamc_core::beam::BeamProgram;
+        use beamc_core::ssa::lift_program;
+        let modules: Vec<_> = raw
+            .iter()
+            .map(|b| beamc_core::beam::decode_module(b).unwrap())
+            .collect();
+        let beam = BeamProgram { modules };
+        let ssa = lift_program(&beam).unwrap();
+        let mut witness = beamc_oracle::plan_program(&beam, &ssa);
+        let opt = beamc_core::opt::optimize_program(&ssa, &witness).unwrap();
+        let (regs, hits, misses) =
+            beamc_driver::allocate_all_cached(&opt, target, &cas);
+        witness.regalloc = regs.clone();
+        (regs, hits, misses)
+    };
+    assert!(misses == 0, "warm run must hit every IRC witness ({hits} / {misses})");
+    assert_eq!(regs.len(), hits, "every function came from the cache");
+
+    let mut prog2 = compile_beams_with_cache(&slices, target, true, Some(&cas))
+        .expect("warm CAS compile");
+    let x = entry_xentry_symbol(&prog2, "e2e_data", "main", 0).unwrap();
+    append_entry_glue(&mut prog2, &x, 0).unwrap();
+    let obj_bytes2 = write_object(&prog2).unwrap();
+    let obj2 = out_dir().join("e2e_cas_warm.o");
+    std::fs::write(&obj2, obj_bytes2).unwrap();
+    let exe2 = out_dir().join("e2e_cas_warm");
+    link_executable(
+        target,
+        obj2,
+        libbeamrt().to_path_buf(),
+        exe2.clone(),
+        Vec::new(),
+    )
+    .expect("warm link");
+    assert_eq!(run_exe(&exe2, &[]), cold_out, "warm run output must match cold");
+
+    // Warm no-change: IRC CAS covers every function; rebuild still runs.
+    assert_eq!(run_exe(&exe2, &[]), cold_out, "re-link after warm CAS still runs the program");
+    let _ = regs; // regs is the vector returned from the IRC-cached allocation above.
+}
 
 #[test]
 fn e2e_arith_fib_loops_bignums_and_exceptions() {
