@@ -527,7 +527,10 @@ pub fn cleanup(f: &mut SsaFunction) {
 /// loop-carried, as in the inner tail of `sum_loop`). Idempotent and local: only adjacent
 /// pure instructions are considered, and both sides must agree on the same side exit so
 /// the observable deopt target is unchanged.
-fn is_pure_arith_side_eq(i: &SsaInstr) -> Option<(ValId, Vec<ValId>, Option<BlockId>)> {
+fn is_pure_arith_side_eq(
+    f: &SsaFunction,
+    i: &SsaInstr,
+) -> Option<(ValId, Vec<ValId>, Option<BlockId>)> {
     let (dst, uses, ovf) = match i {
         SsaInstr::Add {
             dst, lhs, rhs, overflow,
@@ -540,6 +543,13 @@ fn is_pure_arith_side_eq(i: &SsaInstr) -> Option<(ValId, Vec<ValId>, Option<Bloc
         } => (*dst, alloc::vec![*lhs, *rhs], *overflow),
         _ => return None,
     };
+    // Reorder only specialized `I64` arith: `Term` arith carries `badarith` /
+    // bignum-slow-path semantics and must not be moved across a sibling in the
+    // same block (observable exception order).
+    let di = dst.0 as usize;
+    if di >= f.val_types.len() || f.val_types[di] != ValType::I64 {
+        return None;
+    }
     Some((dst, uses, ovf))
 }
 
@@ -599,6 +609,18 @@ fn nonconst_exclusive(f: &SsaFunction, defs: &[cfg::DefSite], a: &[ValId], b: &[
 /// register for IRC to coalesce `A`'s destination into. The filter on "non-const" makes
 /// the heuristic directional — const operands are rematerialisable and don't drive
 /// coalescing — so the pass is idempotent (it won't oscillate between orders).
+fn any_shared(a: &[ValId], b: &[ValId]) -> bool {
+    let mut i = 0;
+    let mut hit = false;
+    while i < b.len() {
+        if uses_val(a, b[i]) {
+            hit = true;
+        }
+        i += 1;
+    }
+    hit
+}
+
 pub fn schedule_coalesce_adjacent_arith(f: &mut SsaFunction) -> u32 {
     let defs = cfg::def_sites(f);
     let mut swaps: u32 = 0;
@@ -613,19 +635,19 @@ pub fn schedule_coalesce_adjacent_arith(f: &mut SsaFunction) -> u32 {
                 let (a0, a1) = {
                     let s = &f.blocks[b].instrs;
                     (
-                        is_pure_arith_side_eq(&s[i0]),
-                        is_pure_arith_side_eq(&s[i1]),
+                        is_pure_arith_side_eq(f, &s[i0]),
+                        is_pure_arith_side_eq(f, &s[i1]),
                     )
                 };
                 if let (Some((d0, u0, s0)), Some((d1, u1, s1))) = (a0, a1) {
                     if s0 == s1 && !uses_val(&u1, d0) && !uses_val(&u0, d1) && d0 != d1 {
                         let b_exclusive_nonconst = nonconst_exclusive(f, &defs, &u0, &u1);
                         let a_exclusive_nonconst = nonconst_exclusive(f, &defs, &u1, &u0);
+                        let shared = any_shared(&u0, &u1);
                         // Direction: swap only when `B` has a non-const operand that `A`
                         // doesn't, and `A` does not have a non-const operand that `B`
                         // doesn't (i.e., `B`'s exclusive side strictly outweighs). This
                         // avoids the symmetric fire that otherwise oscillates the pair.
-                        let shared = u1.iter().any(|v| uses_val(&u0, *v));
                         if shared
                             && b_exclusive_nonconst >= 1
                             && a_exclusive_nonconst == 0
