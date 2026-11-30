@@ -1070,7 +1070,9 @@ pub fn spawn_compiled(
 ) -> Spawned {
     let (cell, monitor) = make_process(Entry::Compiled(entry), &opts, parent);
     let p = unsafe { cell.proc_mut() };
-    for (i, a) in args.iter().enumerate().take(abi::CTX_X_REG_COUNT) {
+    // Arguments copied so far are GC roots (x[16..] included, F2).
+    p.live_x = args.len().min(abi::CTX_X_MAX_ARGS);
+    for (i, a) in args.iter().enumerate().take(abi::CTX_X_MAX_ARGS) {
         let need = heap::size_of_term(*a);
         if p.heap_free() < need {
             crate::gc::collect(p, need, false);
@@ -1078,6 +1080,7 @@ pub fn spawn_compiled(
         let t = heap::copy_term(*a, p);
         p.set_x(i, t);
     }
+    p.live_x = abi::CTX_X_REG_COUNT;
     let pid = cell.pid();
     enqueue(cell);
     Spawned { pid, monitor }
@@ -1651,7 +1654,8 @@ pub fn spawn_compiled_and_wait(entry: usize, args: &[Eterm], opts: SpawnOpts) ->
     let (cell, _) = make_process(Entry::Compiled(entry), &opts, None);
     {
         let p = unsafe { cell.proc_mut() };
-        for (i, a) in args.iter().enumerate().take(abi::CTX_X_REG_COUNT) {
+        p.live_x = args.len().min(abi::CTX_X_MAX_ARGS);
+        for (i, a) in args.iter().enumerate().take(abi::CTX_X_MAX_ARGS) {
             let need = heap::size_of_term(*a);
             if p.heap_free() < need {
                 crate::gc::collect(p, need, false);
@@ -1659,6 +1663,7 @@ pub fn spawn_compiled_and_wait(entry: usize, args: &[Eterm], opts: SpawnOpts) ->
             let t = heap::copy_term(*a, p);
             p.set_x(i, t);
         }
+        p.live_x = abi::CTX_X_REG_COUNT;
     }
     EXIT_WAITERS
         .lock()

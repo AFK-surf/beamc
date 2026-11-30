@@ -3,7 +3,7 @@
 //!
 //! * Strictly per process: a GC touches only the collecting process's young heap, old heap
 //!   and fragments — no global stop-the-world, no locks besides the read-mostly code map.
-//! * Roots: `ctx.x_regs[0..live_x]`, the Rust root stack, the process dictionary, the
+//! * Roots: `ctx.x_regs[0..live_x]` (and `x_extra[0..live_x - 16]`), the Rust root stack, the process dictionary, the
 //!   pending exception, and every compiled frame found by walking the process stack from
 //!   `ctx.saved_pc`/`ctx.saved_sp` with `StackMap[pc]` (`TaggedTerm`, `RawHeapPtr`,
 //!   `BinaryMatchBase` roots; `PhysReg` roots for the topmost frame live in
@@ -352,9 +352,17 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retried: bool)
     let old_scan_start = old_top;
 
     // ---- roots ----
-    let live_x = p.live_x.min(abi::CTX_X_REG_COUNT);
+    let live_x = p.live_x.min(abi::CTX_X_MAX_ARGS);
     for x in p.ctx.x_regs.iter_mut().take(live_x) {
         c.evacuate(x);
+    }
+    // F2 overflow registers x[16..live_x].
+    if live_x > abi::CTX_X_REG_COUNT {
+        if let Some(xe) = p.x_extra_buf.as_mut() {
+            for x in xe.iter_mut().take(live_x - abi::CTX_X_REG_COUNT) {
+                c.evacuate(x);
+            }
+        }
     }
     for r in p.roots.iter_mut() {
         c.evacuate(&mut r.0);

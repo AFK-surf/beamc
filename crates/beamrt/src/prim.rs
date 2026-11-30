@@ -533,7 +533,7 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
     let Some((op, mut rd)) = descriptor(desc) else {
         return err(p, Exc::badarg());
     };
-    let args: Vec<Eterm> = (0..nargs.min(abi::CTX_X_REG_COUNT))
+    let args: Vec<Eterm> = (0..nargs.min(abi::CTX_X_MAX_ARGS))
         .map(|i| p.x(i))
         .collect();
     let a = |i: usize| args.get(i).copied().unwrap_or(Eterm::NIL);
@@ -935,7 +935,7 @@ fn nif_loaded(m: Eterm, f: Eterm, arity: Eterm) -> bool {
 
 extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    let n = (nargs as usize).min(abi::CTX_X_REG_COUNT);
+    let n = (nargs as usize).min(abi::CTX_X_MAX_ARGS);
     p.live_x = n;
     let r = dispatch(p, desc, n);
     p.live_x = abi::CTX_X_REG_COUNT;

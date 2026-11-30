@@ -434,7 +434,7 @@ extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
         return crate::nif_bridge::resume_nif_xregs(p);
     }
     let (m, f) = (Eterm(m), Eterm(f));
-    if arity as usize > abi::CTX_X_REG_COUNT {
+    if arity as usize >= abi::CTX_X_MAX_ARGS {
         return undef(p);
     }
     if m.is_atom() && f.is_atom() {
@@ -459,7 +459,7 @@ extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
         };
         let Some(n) = targs
             .proper_list_len()
-            .filter(|n| *n <= abi::CTX_X_REG_COUNT)
+            .filter(|n| *n < abi::CTX_X_MAX_ARGS)
         else {
             fail(p, Exc::badarg());
             return 0;
@@ -506,12 +506,12 @@ extern "C" fn resolve_fun_impl(ctx: *mut ProcessCtx, fun: u64, arity: u64) -> u6
         return badarity(p, fun, arity);
     }
     let nfree = fun.arity() - 1;
-    if arity as usize + nfree > abi::CTX_X_REG_COUNT {
+    if arity as usize + nfree > abi::CTX_X_MAX_ARGS {
         fail(p, Exc::system_limit());
         return 0;
     }
     for i in 0..nfree {
-        p.ctx.x_regs[arity as usize + i] = fun.word(1 + i);
+        p.set_x(arity as usize + i, Eterm(fun.word(1 + i)));
     }
     fe.code as u64
 }
@@ -552,7 +552,7 @@ pub fn fun_entry(code: usize, arity: u32, nfree: u32) -> &'static FunEntry {
 
 extern "C" fn make_fun_impl(ctx: *mut ProcessCtx, xentry: u64, arity: u64, nfree: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    let nfree = (nfree as usize).min(abi::CTX_X_REG_COUNT);
+    let nfree = (nfree as usize).min(abi::CTX_X_MAX_ARGS);
     let fe = fun_entry(xentry as usize, arity as u32, nfree as u32);
     let fv: Vec<Eterm> = (0..nfree).map(|i| p.x(i)).collect();
     heap::make_fun(p, fe, &fv).0
@@ -561,6 +561,17 @@ crate::os_thunk!(
     /// `beamrt_make_fun(ctx, xentry, user_arity, nfree) -> Fun`: closure over the free
     /// variables in `x_regs[0..nfree]` whose code is the x-entry `xentry`.
     beamrt_make_fun => make_fun_impl; (ctx: *mut ProcessCtx, xentry: u64, arity: u64, nfree: u64)
+);
+
+extern "C" fn ensure_x_extra_impl(ctx: *mut ProcessCtx) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    p.ensure_x_extra().as_mut_ptr() as u64
+}
+crate::os_thunk!(
+    /// `beamrt_ensure_x_extra(ctx) -> *mut u64` (F2): allocates the process's overflow x
+    /// registers `x[16..256]` on first use and returns `ctx.x_extra` (never null). Compiled
+    /// code calls it before storing an argument / free variable to an x register `>= 16`.
+    beamrt_ensure_x_extra => ensure_x_extra_impl; (ctx: *mut ProcessCtx)
 );
 
 // ------------------------------------------------------------------------------------------
@@ -840,7 +851,7 @@ extern "C" fn apply_entry(ctx: *mut ProcessCtx) -> u64 {
         let n = args
             .proper_list_len()
             .unwrap_or(0)
-            .min(abi::CTX_X_REG_COUNT);
+            .min(abi::CTX_X_MAX_ARGS - 1);
         for (i, a) in args.list_iter().enumerate().take(n) {
             p.set_x(i, a);
         }
