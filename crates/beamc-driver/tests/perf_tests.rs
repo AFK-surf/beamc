@@ -278,6 +278,14 @@ fn go_level_kernels_from_real_beamc_bench() {
         assert_eq!(g("exc_class"), 0, "{k} raised");
         assert_eq!(g("is_small"), 1, "{k} result is not a fixnum");
         assert_eq!(g("result"), expect, "{k} checksum");
+        if k == "bin_u32_sum" && (g("prims") != 0 || g("bs_matches") != 0 || g("bs_starts") != 1) {
+            failures.push(format!(
+                "bin_u32_sum left the inline fast path: {} prims, {} bs_match calls, {} starts",
+                g("prims"),
+                g("bs_matches"),
+                g("bs_starts")
+            ));
+        }
         if g("bifs") != 0 {
             failures.push(format!("{k}: {} generic arithmetic BIF calls", g("bifs")));
         }
