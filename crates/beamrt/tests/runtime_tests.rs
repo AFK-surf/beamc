@@ -2663,18 +2663,16 @@ mod f2_xextra {
 fn f2_x_extra_is_lazy_and_ctx_layout_matches_abi() {
     use beamc_core::abi;
     let r = run(|p| {
-        // No overflow buffer until a register >= 16 is touched.
-        assert!(p.process().ctx.x_extra.is_null());
-        assert!(p.process().x_extra_buf.is_none());
-        assert_eq!(p.process().x_capacity(), abi::CTX_X_REG_COUNT);
-        assert_eq!(p.x(200), Eterm::NIL, "absent overflow registers read as []");
-        p.set_x(15, Eterm::small(15));
-        assert!(p.process().ctx.x_extra.is_null(), "x15 is still in the ctx");
-        p.set_x(16, Eterm::small(16));
-        p.set_x(255, Eterm::small(255));
+        // `ctx.x_extra` is the bottom of the process stack reservation: always valid (no
+        // runtime call needed by compiled code), committed by the kernel only when touched.
         let xe = p.process().ctx.x_extra;
         assert!(!xe.is_null());
-        assert_eq!(p.process().x_capacity(), abi::CTX_X_MAX_ARGS);
+        assert_eq!(xe as usize, p.process().stack_lo);
+        p.set_x(15, Eterm::small(15));
+        p.set_x(16, Eterm::small(16));
+        p.set_x(255, Eterm::small(255));
+        assert_eq!(p.x(16), Eterm::small(16));
+        assert_eq!(p.x(255), Eterm::small(255));
         // Raw layout seen by compiled code: ctx.x_extra[i - 16] is x[i].
         unsafe {
             let ctx = p.process().ctx_ptr() as *const u8;
@@ -2683,20 +2681,10 @@ fn f2_x_extra_is_lazy_and_ctx_layout_matches_abi() {
             assert_eq!(*raw, Eterm::small(16).0);
             assert_eq!(*raw.add(255 - 16), Eterm::small(255).0);
         }
-        // `beamrt_ensure_x_extra` returns the same (stable) buffer.
         let ctx = p.process().ctx_ptr();
         let got = unsafe { beamrt::exports::beamrt_ensure_x_extra(ctx) };
         assert_eq!(got as *mut u64, xe);
         assert_eq!(std::mem::size_of::<beamrt::process::ProcessCtx>(), abi::CTX_SIZE_BYTES);
-    });
-    assert_eq!(r, "normal");
-    // A fresh process allocating the buffer only through the thunk.
-    let r = run(|p| {
-        let ctx = p.process().ctx_ptr();
-        let xe = unsafe { beamrt::exports::beamrt_ensure_x_extra(ctx) } as *mut u64;
-        assert!(!xe.is_null());
-        unsafe { *xe.add(4) = Eterm::small(7).0 };
-        assert_eq!(p.x(20), Eterm::small(7));
     });
     assert_eq!(r, "normal");
 }

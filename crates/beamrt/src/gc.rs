@@ -358,10 +358,8 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retried: bool)
     }
     // F2 overflow registers x[16..live_x].
     if live_x > abi::CTX_X_REG_COUNT {
-        if let Some(xe) = p.x_extra_buf.as_mut() {
-            for x in xe.iter_mut().take(live_x - abi::CTX_X_REG_COUNT) {
-                c.evacuate(x);
-            }
+        for x in p.x_extra().iter_mut().take(live_x - abi::CTX_X_REG_COUNT) {
+            c.evacuate(x);
         }
     }
     for r in p.roots.iter_mut() {

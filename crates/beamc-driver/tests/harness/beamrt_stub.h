@@ -24,6 +24,7 @@ typedef struct ProcessCtx {
     uintptr_t saved_sp;
     uint8_t *scheduler_ptr;
     uint64_t x_regs[16];
+    uint64_t *x_extra; /* x16..x255 (F2) */
 } ProcessCtx;
 
 _Static_assert(offsetof(ProcessCtx, heap_limit) == 0x08, "abi");
@@ -35,7 +36,8 @@ _Static_assert(offsetof(ProcessCtx, exc_reason) == 0x38, "abi");
 _Static_assert(offsetof(ProcessCtx, saved_pc) == 0x50, "abi");
 _Static_assert(offsetof(ProcessCtx, saved_sp) == 0x58, "abi");
 _Static_assert(offsetof(ProcessCtx, x_regs) == 0x68, "abi");
-_Static_assert(sizeof(ProcessCtx) == 0xE8, "abi");
+_Static_assert(offsetof(ProcessCtx, x_extra) == 0xE8, "abi");
+_Static_assert(sizeof(ProcessCtx) == 0xF0, "abi");
 
 #define NONV ((Eterm)0x13)
 #define NIL ((Eterm)0x1B)
