@@ -380,6 +380,72 @@ pub struct BsSegment {
     pub _pad: u32,
 }
 
+impl BsSegment {
+    /// Placeholder for stack-allocated segment arrays (an empty binary segment).
+    pub const EMPTY: BsSegment = BsSegment {
+        kind: BS_BINARY,
+        flags: 0,
+        value: abi::TERM_NIL,
+        size: abi::TERM_NIL,
+        unit: 0,
+        _pad: 0,
+    };
+}
+
+/// Bytes of a short byte-aligned append tail, built without touching the allocator.
+const SMALL_TAIL: usize = 64;
+
+/// Writes `segs` into `buf` when every segment is a byte-sized big-endian integer (`C`,
+/// `C:16`, ...) or a byte-aligned binary and the total fits in `buf`: the shapes of
+/// `<<Acc/binary, C>>` and `<<Acc/binary, Chunk/binary>>` with a short chunk. Returns the
+/// byte count, or `None` (the caller takes the general [`BitWriter`] path, which also
+/// reports `badarg`).
+fn small_tail(segs: &[BsSegment], buf: &mut [u8; SMALL_TAIL]) -> Option<usize> {
+    let mut n = 0usize;
+    for s in segs {
+        let v = Eterm(s.value);
+        let size = Eterm(s.size);
+        match s.kind {
+            BS_INTEGER => {
+                let bits = if is_default_size(size) {
+                    8
+                } else {
+                    u64::try_from(size.as_small()?)
+                        .ok()?
+                        .checked_mul(s.unit.max(1) as u64)?
+                };
+                let x = v.as_small()?;
+                if s.flags & !BS_FLAG_SIGNED != 0
+                    || bits == 0
+                    || !bits.is_multiple_of(8)
+                    || bits > 64
+                {
+                    return None;
+                }
+                let k = (bits / 8) as usize;
+                if n + k > SMALL_TAIL {
+                    return None;
+                }
+                let be = (x as u64).to_be_bytes();
+                buf[n..n + k].copy_from_slice(&be[8 - k..]);
+                n += k;
+            }
+            BS_BINARY if is_default_size(size) && v.is_bitstring() => {
+                let src = as_bytes(v)?;
+                if n + src.len() > SMALL_TAIL
+                    || !(src.len() as u64 * 8).is_multiple_of(s.unit.max(1) as u64)
+                {
+                    return None;
+                }
+                buf[n..n + src.len()].copy_from_slice(src);
+                n += src.len();
+            }
+            _ => return None,
+        }
+    }
+    Some(n)
+}
+
 /// Builds a bitstring from segments. `Err(BadArg)` means `badarg` (OTP raises
 /// `{badarg, ...}`-style errors; the caller maps it).
 pub fn bs_create<A: TermAlloc + ?Sized>(a: &mut A, segs: &[BsSegment]) -> Result<Eterm, BadArg> {
@@ -414,14 +480,24 @@ fn bs_append<A: TermAlloc + ?Sized>(
     {
         return Ok(None);
     }
-    let mut tail = BitWriter::default();
-    write_segments(&mut tail, rest)?;
-    if !tail.bits.is_multiple_of(8) {
-        return Ok(None);
-    }
+    // Short tails (one byte per call in a byte-at-a-time loop) are built on the stack.
+    let mut small = [0u8; SMALL_TAIL];
+    let spill: BitWriter;
+    let tail: &[u8] = match small_tail(rest, &mut small) {
+        Some(n) => &small[..n],
+        None => {
+            let mut w = BitWriter::default();
+            write_segments(&mut w, rest)?;
+            if !w.bits.is_multiple_of(8) {
+                return Ok(None);
+            }
+            spill = w;
+            &spill.bytes
+        }
+    };
     let rc = bin.word(1) as *mut RcBinary;
     let size = bin.word(0) as usize;
-    let Some(total) = size.checked_add(tail.bytes.len()) else {
+    let Some(total) = size.checked_add(tail.len()) else {
         return Err(BadArg);
     };
     // SAFETY: a live refc binary term keeps `rc` alive; bytes `size..total` are claimed by
@@ -433,19 +509,46 @@ fn bs_append<A: TermAlloc + ?Sized>(
                 .compare_exchange(size, total, AO::AcqRel, AO::Relaxed)
                 .is_ok()
         {
-            core::ptr::copy_nonoverlapping(
-                tail.bytes.as_ptr(),
-                (*rc).data.add(size),
-                tail.bytes.len(),
-            );
+            core::ptr::copy_nonoverlapping(tail.as_ptr(), (*rc).data.add(size), tail.len());
             (*rc).hdr.refc.fetch_add(1, AO::Relaxed);
             return Ok(Some(heap::make_refc_binary(a, rc, total)));
         }
         let mut buf = Vec::with_capacity(total.saturating_mul(2).max(256));
         buf.extend_from_slice(core::slice::from_raw_parts((*rc).data, size));
-        buf.extend_from_slice(&tail.bytes);
+        buf.extend_from_slice(tail);
         Ok(Some(heap::make_binary_from_vec(a, buf)))
     }
+}
+
+/// `<<Bin/binary, Byte>>` written in place (the byte-at-a-time accumulate loop, P2-1):
+/// `Some` when `bin` is a refc binary that is the longest term over its buffer and the
+/// buffer has room (see [`bs_append`]); `None` sends the caller down the general path.
+#[inline]
+pub fn append_byte_in_place<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    bin: Eterm,
+    byte: u8,
+) -> Option<Eterm> {
+    if !bin.is_boxed() || bin.subtag() != abi::HDR_REFC_BIN {
+        return None;
+    }
+    let rc = bin.word(1) as *mut RcBinary;
+    let size = bin.word(0) as usize;
+    // SAFETY: as in `bs_append`: the live term keeps `rc` alive and the CAS claims byte
+    // `size < cap` for this term alone.
+    unsafe {
+        if size >= (*rc).cap
+            || (*rc)
+                .used
+                .compare_exchange(size, size + 1, AO::AcqRel, AO::Relaxed)
+                .is_err()
+        {
+            return None;
+        }
+        *(*rc).data.add(size) = byte;
+        (*rc).hdr.refc.fetch_add(1, AO::Relaxed);
+    }
+    Some(heap::make_refc_binary(a, rc, size + 1))
 }
 
 /// A segment size meaning "the default / the whole value": `all` or `undefined`.

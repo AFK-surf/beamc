@@ -239,6 +239,19 @@ pub enum MonEntry {
     In { ref_id: u64, watcher: Eterm },
 }
 
+/// When the alias of a `monitor/3` monitor (`{alias, Mode}`) is deactivated besides an
+/// explicit `unalias/1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AliasMode {
+    /// `explicit_unalias`: only by `unalias/1`.
+    ExplicitUnalias,
+    /// `demonitor`: also when the monitor is removed (`demonitor/1,2`).
+    Demonitor,
+    /// `reply_demonitor`: also when the first message arrives through the alias (which
+    /// also removes the monitor).
+    ReplyDemonitor,
+}
+
 /// Saved trap state of a preemptible long-running BIF.
 pub struct Trap {
     pub bif: usize,
@@ -291,6 +304,8 @@ pub struct Process {
     pub live_x: usize,
     /// Active aliases: `(ref id, priority)`.
     pub aliases: Vec<(u64, bool)>,
+    /// Aliases that are also monitor references (`monitor/3` `{alias, Mode}`).
+    pub monitor_aliases: Vec<(u64, AliasMode)>,
     /// Generation of the armed `receive ... after` timer.
     pub recv_timer: Option<u64>,
     pub trap: Option<Trap>,
@@ -438,6 +453,7 @@ impl Process {
             roots: Vec::new(),
             live_x: abi::CTX_X_REG_COUNT,
             aliases: Vec::new(),
+            monitor_aliases: Vec::new(),
             recv_timer: None,
             trap: None,
             raw_trace: Vec::new(),

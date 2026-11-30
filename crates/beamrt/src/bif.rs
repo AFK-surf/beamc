@@ -281,14 +281,6 @@ fn as_usize(t: Eterm) -> Result<usize, Exc> {
         .ok_or_else(Exc::badarg)
 }
 
-fn float_to_text(f: f64) -> String {
-    // OTP's float_to_list/1 uses scientific format with 20 significant digits.
-    let s = format!("{f:.20e}");
-    let (m, e) = s.split_once('e').unwrap_or((&s, "0"));
-    let e: i32 = e.parse().unwrap_or(0);
-    format!("{m}e{}{:02}", if e < 0 { '-' } else { '+' }, e.abs())
-}
-
 fn parse_float_text(s: &str) -> Option<f64> {
     // Erlang requires digits on both sides of the dot.
     let b = s.as_bytes();
@@ -837,20 +829,6 @@ fn b_binary_to_integer(p: &mut Process, a: &[Eterm]) -> BifResult {
     let s = String::from_utf8(crate::binary::to_bytes(a[0])).map_err(|_| Exc::badarg())?;
     parse_int(p, &s, r)
 }
-fn b_float_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if !a[0].is_float() {
-        return Err(Exc::badarg());
-    }
-    let s = float_to_text(a[0].float_value());
-    Ok(heap::make_charlist(p, &s))
-}
-fn b_float_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if !a[0].is_float() {
-        return Err(Exc::badarg());
-    }
-    let s = float_to_text(a[0].float_value());
-    Ok(heap::make_binary(p, s.as_bytes()))
-}
 fn b_list_to_float(p: &mut Process, a: &[Eterm]) -> BifResult {
     let s = charlist_to_string(a[0]).ok_or_else(Exc::badarg)?;
     let f = parse_float_text(&s).ok_or_else(Exc::badarg)?;
@@ -1348,13 +1326,13 @@ fn timer_dest(a: Eterm) -> Result<Eterm, Exc> {
         Err(Exc::badarg())
     }
 }
-fn b_send_after(p: &mut Process, a: &[Eterm]) -> BifResult {
+pub(crate) fn b_send_after(p: &mut Process, a: &[Eterm]) -> BifResult {
     let ms = as_usize(a[0])? as u64;
     let dest = timer_dest(a[1])?;
     let tref = scheduler::send_after(ms, dest, OwnedTerm::copy_of(a[2]));
     Ok(heap::make_ref(p, tref, 0))
 }
-fn b_start_timer(p: &mut Process, a: &[Eterm]) -> BifResult {
+pub(crate) fn b_start_timer(p: &mut Process, a: &[Eterm]) -> BifResult {
     let ms = as_usize(a[0])? as u64;
     let dest = timer_dest(a[1])?;
     let tref = scheduler::new_ref_id();
@@ -1374,7 +1352,7 @@ fn b_start_timer(p: &mut Process, a: &[Eterm]) -> BifResult {
 }
 static TIMER_ALIAS: std::sync::LazyLock<std::sync::Mutex<HashMap<u64, u64>>> =
     std::sync::LazyLock::new(Default::default);
-fn timer_id(r: Eterm) -> Result<u64, Exc> {
+pub(crate) fn timer_id(r: Eterm) -> Result<u64, Exc> {
     if !r.is_local_ref() {
         return Err(Exc::badarg());
     }
@@ -1638,6 +1616,8 @@ fn display_into(t: Eterm, out: &mut String, depth: usize) {
     }
     if t.is_float() {
         out.push_str(&format_float_e(t.float_value()));
+    } else if t.is_bitstring() {
+        display_bitstring(t, out);
     } else if t.is_tuple() {
         out.push('{');
         for (i, e) in t.tuple_elems().iter().enumerate() {
@@ -1678,6 +1658,40 @@ fn display_into(t: Eterm, out: &mut String, depth: usize) {
     } else {
         out.push_str(&format!("{t}"));
     }
+}
+/// ERTS `erl_printf_term` binaries: a string only when every byte is printable ASCII
+/// (`0x20..=0x7e`, so `\n` and `\t` print as numbers; only `"` is escaped).
+fn display_bitstring(t: Eterm, out: &mut String) {
+    use std::fmt::Write;
+    let bits = crate::binary::bit_size(t);
+    let bytes = crate::binary::to_bytes(t);
+    let whole = (bits / 8) as usize;
+    let rem = bits % 8;
+    if rem == 0 && whole > 0 && bytes.iter().all(|c| (0x20..0x7f).contains(c)) {
+        out.push_str("<<\"");
+        for &c in &bytes {
+            if c == b'"' {
+                out.push('\\');
+            }
+            out.push(c as char);
+        }
+        out.push_str("\">>");
+        return;
+    }
+    out.push_str("<<");
+    for (i, b) in bytes[..whole].iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{b}");
+    }
+    if rem != 0 {
+        if whole > 0 {
+            out.push(',');
+        }
+        let _ = write!(out, "{}:{}", bytes[whole] >> (8 - rem), rem);
+    }
+    out.push_str(">>");
 }
 fn format_float_e(f: f64) -> String {
     let s = format!("{f:.6e}");
@@ -1815,6 +1829,45 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     if item == crate::atom!("emu_flavor") {
         return Ok(crate::atom!("aot"));
     }
+    // Track 11A (P1-2): compiled-in OTP code asks for these (`os:type/0` is
+    // `erlang:system_info(os_type)`, used by `filename`, `code`, `io_lib`, ...).
+    if item == crate::atom!("os_type") {
+        return crate::bif_ext::os_type(p, &[]);
+    }
+    if let Some(name) = atom::name(item.atom_id()).filter(|_| item.is_atom()) {
+        let atom = |s: &str| Ok(atom::atom(s));
+        match name {
+            "endian" => return atom(if cfg!(target_endian = "big") { "big" } else { "little" }),
+            "smp_support" | "threads" => return Ok(Eterm::TRUE),
+            "debug_compiled" | "lock_checking" | "lock_counting" => return Ok(Eterm::FALSE),
+            "build_type" => return atom("opt"),
+            "heap_type" => return atom("private"),
+            "kernel_poll" => return Ok(Eterm::TRUE),
+            "nif_version" => return Ok(heap::make_charlist(p, "2.17")),
+            "driver_version" => return Ok(heap::make_charlist(p, "3.3")),
+            "os_version" => return Ok(heap::make_tuple(p, &[n(0), n(0), n(0)])),
+            "process_limit" => return Ok(n(1 << 27)),
+            "port_limit" => return Ok(n(1 << 16)),
+            "atom_limit" => return Ok(n(1 << 20)),
+            "ets_limit" => return Ok(n(1 << 26)),
+            "port_count" => return Ok(n(0)),
+            "ets_count" => return Ok(n(crate::ets::all_tables().len())),
+            "scheduler_id" => return Ok(n(1)),
+            "time_warp_mode" => return atom("no_time_warp"),
+            "time_correction" => return Ok(Eterm::TRUE),
+            "start_time" => return Ok(n(0)),
+            "creation" => return Ok(n(0)),
+            "fullsweep_after" => {
+                let v = n(p.heap.fullsweep_after as usize);
+                return Ok(heap::make_tuple(p, &[crate::atom!("fullsweep_after"), v]));
+            }
+            "min_heap_size" => {
+                let v = n(crate::process::MIN_HEAP_SIZE);
+                return Ok(heap::make_tuple(p, &[crate::atom!("min_heap_size"), v]));
+            }
+            _ => {}
+        }
+    }
     Err(Exc::badarg())
 }
 /// `binary:copy/1,2`.
@@ -1909,7 +1962,7 @@ bifs! {
     "erlang":"integer_to_binary"/1 => b_integer_to_binary, "erlang":"integer_to_binary"/2 => b_integer_to_binary,
     "erlang":"list_to_integer"/1 => b_list_to_integer, "erlang":"list_to_integer"/2 => b_list_to_integer,
     "erlang":"binary_to_integer"/1 => b_binary_to_integer, "erlang":"binary_to_integer"/2 => b_binary_to_integer,
-    "erlang":"float_to_list"/1 => b_float_to_list, "erlang":"float_to_binary"/1 => b_float_to_binary,
+    "erlang":"float_to_list"/1 => crate::bif_apps::float_to_list, "erlang":"float_to_binary"/1 => crate::bif_apps::float_to_binary,
     "erlang":"list_to_float"/1 => b_list_to_float, "erlang":"binary_to_float"/1 => b_binary_to_float,
     "erlang":"byte_size"/1 => b_byte_size, "erlang":"bit_size"/1 => b_bit_size, "erlang":"binary_to_list"/1 => b_binary_to_list,
     "erlang":"list_to_binary"/1 => b_iolist_to_binary, "erlang":"iolist_to_binary"/1 => b_iolist_to_binary,
@@ -2010,6 +2063,40 @@ bifs! {
     "re":"split"/2 => crate::re::split, "re":"split"/3 => crate::re::split, "re":"version"/0 => crate::re::version,
     "erlang":"group_leader"/0 => crate::stdio::group_leader0, "erlang":"group_leader"/2 => crate::stdio::group_leader2,
     "net_kernel":"dflag_unicode_io"/1 => crate::stdio::dflag_unicode_io, "io":"printable_range"/0 => crate::stdio::printable_range,
+    // ---- Track 11A: BIFs popular apps need (`bif_apps`, `packet`) ----
+    "erlang":"float_to_list"/2 => crate::bif_apps::float_to_list, "erlang":"float_to_binary"/2 => crate::bif_apps::float_to_binary,
+    "erlang":"convert_time_unit"/3 => crate::bif_apps::convert_time_unit,
+    "erlang":"time_offset"/0 => crate::bif_apps::time_offset, "erlang":"time_offset"/1 => crate::bif_apps::time_offset,
+    "erlang":"universaltime"/0 => crate::bif_apps::universaltime, "erlang":"localtime"/0 => crate::bif_apps::localtime,
+    "erlang":"universaltime_to_localtime"/1 => crate::bif_apps::universaltime_to_localtime,
+    "erlang":"localtime_to_universaltime"/1 => crate::bif_apps::localtime_to_universaltime,
+    "erlang":"localtime_to_universaltime"/2 => crate::bif_apps::localtime_to_universaltime,
+    "erlang":"is_integer"/3 => crate::bif_apps::is_integer3,
+    "erlang":"delete_element"/2 => crate::bif_apps::delete_element, "erlang":"insert_element"/3 => crate::bif_apps::insert_element,
+    "maps":"from_keys"/2 => crate::bif_apps::maps_from_keys,
+    "erlang":"bitstring_to_list"/1 => crate::bif_apps::bitstring_to_list,
+    "binary":"referenced_byte_size"/1 => crate::bif_apps::referenced_byte_size,
+    "erlang":"term_to_iovec"/1 => crate::bif_apps::term_to_iovec, "erlang":"term_to_iovec"/2 => crate::bif_apps::term_to_iovec,
+    "erlang":"external_size"/1 => crate::bif_apps::external_size, "erlang":"external_size"/2 => crate::bif_apps::external_size,
+    "erlang":"md5"/1 => crate::bif_apps::md5,
+    "erlang":"crc32"/1 => crate::bif_apps::crc32, "erlang":"crc32"/2 => crate::bif_apps::crc32,
+    "erlang":"adler32"/1 => crate::bif_apps::adler32, "erlang":"adler32"/2 => crate::bif_apps::adler32,
+    "erlang":"module_loaded"/1 => crate::bif_apps::module_loaded, "erlang":"make_fun"/3 => crate::bif_apps::make_fun,
+    "erlang":"fun_info"/1 => crate::bif_apps::fun_info, "erlang":"fun_info"/2 => crate::bif_apps::fun_info,
+    "erlang":"fun_info_mfa"/1 => crate::bif_apps::fun_info_mfa, "erlang":"fun_to_list"/1 => crate::bif_apps::fun_to_list,
+    "erlang":"pid_to_list"/1 => crate::bif_apps::pid_to_list, "erlang":"port_to_list"/1 => crate::bif_apps::port_to_list,
+    "erlang":"ref_to_list"/1 => crate::bif_apps::ref_to_list, "erlang":"list_to_pid"/1 => crate::bif_apps::list_to_pid,
+    "erlang":"monitor"/3 => crate::bif_apps::monitor3,
+    "erlang":"cancel_timer"/2 => crate::bif_apps::cancel_timer2, "erlang":"read_timer"/2 => crate::bif_apps::read_timer2,
+    "erlang":"send_after"/4 => crate::bif_apps::send_after4, "erlang":"start_timer"/4 => crate::bif_apps::start_timer4,
+    "erlang":"nodes"/0 => crate::bif_apps::nodes, "erlang":"nodes"/1 => crate::bif_apps::nodes,
+    "erlang":"monitor_node"/2 => crate::bif_apps::monitor_node, "erlang":"monitor_node"/3 => crate::bif_apps::monitor_node,
+    "erlang":"decode_packet"/3 => crate::packet::decode_packet,
+    "erlang":"dt_spread_tag"/1 => crate::bif_apps::dt_spread_tag,
+    "erlang":"statistics"/1 => crate::bif_apps::statistics, "erlang":"system_flag"/2 => crate::bif_apps::system_flag, "erlang":"get_keys"/1 => crate::bif_apps::get_keys1,
+    "init":"get_arguments"/0 => crate::bif_apps::init_get_arguments, "init":"get_argument"/1 => crate::bif_apps::init_get_argument,
+    "erts_internal":"mc_iterator"/1 => crate::bif_apps::mc_iterator, "erts_internal":"mc_refill"/1 => crate::bif_apps::mc_refill,
+    "ets":"safe_fixtable"/2 => crate::bif_ext::ets_safe_fixtable,
 }
 
 /// Frozen open-addressing table `{M, F, Arity}` -> BIF index, built once. Every remote /

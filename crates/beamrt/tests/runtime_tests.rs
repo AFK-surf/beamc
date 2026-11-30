@@ -2883,3 +2883,758 @@ fn bs_skip_large_segments_is_o1_without_heap_allocation() {
     });
     assert_eq!(r, "normal");
 }
+
+// ------------------------------------------------------------------------------------------
+// Track 11A: BIFs popular apps need (`bif_apps`, `packet`); expected values from OTP 29 `erl`
+// ------------------------------------------------------------------------------------------
+
+#[test]
+fn t11a_bifs_registered_and_resolvable() {
+    for (m, f, ar) in [
+        ("erlang", "float_to_list", 2),
+        ("erlang", "float_to_binary", 2),
+        ("erlang", "convert_time_unit", 3),
+        ("erlang", "is_integer", 3),
+        ("erlang", "md5", 1),
+        ("erlang", "crc32", 2),
+        ("erlang", "adler32", 2),
+        ("erlang", "module_loaded", 1),
+        ("maps", "from_keys", 2),
+        ("binary", "referenced_byte_size", 1),
+        ("erlang", "make_fun", 3),
+        ("erlang", "monitor", 3),
+        ("erlang", "universaltime", 0),
+        ("erlang", "localtime", 0),
+        ("erlang", "time_offset", 1),
+        ("os", "timestamp", 0),
+        ("erlang", "delete_element", 2),
+        ("erlang", "insert_element", 3),
+        ("erlang", "ref_to_list", 1),
+        ("erlang", "pid_to_list", 1),
+        ("erlang", "port_to_list", 1),
+        ("erlang", "bitstring_to_list", 1),
+        ("erlang", "nodes", 1),
+        ("erlang", "monitor_node", 3),
+        ("erlang", "fun_info", 2),
+        ("erlang", "cancel_timer", 2),
+        ("erlang", "term_to_iovec", 2),
+        ("erlang", "decode_packet", 3),
+        ("ets", "safe_fixtable", 2),
+        ("init", "get_arguments", 0),
+        ("erlang", "dt_spread_tag", 1),
+        ("erts_internal", "mc_iterator", 1),
+        ("erts_internal", "mc_refill", 1),
+    ] {
+        assert!(
+            beamrt::bif::lookup(a(m), a(f), ar).is_some(),
+            "{m}:{f}/{ar} not registered"
+        );
+    }
+}
+
+#[test]
+fn t11a_float_to_list_binary_options() {
+    let r = run(|p| {
+        let f = |p: &mut Proc, x: f64| p.float(x);
+        let short = p.list(&[a("short")]);
+        let x = f(p, 1.5);
+        assert_eq!(ok(p, "erlang", "float_to_list", &[x, short]), "\"1.5\"");
+        let x = f(p, 0.1);
+        assert_eq!(
+            ok(p, "erlang", "float_to_binary", &[x, short]),
+            "<<\"0.1\">>"
+        );
+        let x = f(p, 1.0e20);
+        assert_eq!(ok(p, "erlang", "float_to_list", &[x, short]), "\"1.0e20\"");
+        let x = f(p, -0.0);
+        assert_eq!(ok(p, "erlang", "float_to_list", &[x, short]), "\"-0.0\"");
+        let dec = p.tuple(&[a("decimals"), Eterm::small(2)]);
+        let opts = p.list(&[dec]);
+        let x = f(p, 1.5);
+        assert_eq!(
+            ok(p, "erlang", "float_to_binary", &[x, opts]),
+            "<<\"1.50\">>"
+        );
+        let x = f(p, 0.125);
+        assert_eq!(ok(p, "erlang", "float_to_list", &[x, opts]), "\"0.13\"");
+        let dec4 = p.tuple(&[a("decimals"), Eterm::small(4)]);
+        let opts = p.list(&[dec4, a("compact")]);
+        let x = f(p, 1.0);
+        assert_eq!(ok(p, "erlang", "float_to_list", &[x, opts]), "\"1.0\"");
+        let sci = p.tuple(&[a("scientific"), Eterm::small(3)]);
+        let opts = p.list(&[sci]);
+        let x = f(p, 1.5);
+        assert_eq!(
+            ok(p, "erlang", "float_to_list", &[x, opts]),
+            "\"1.500e+00\""
+        );
+        // Later options win; `[]` is the legacy `%.20e`.
+        let opts = p.list(&[dec, a("short")]);
+        assert_eq!(ok(p, "erlang", "float_to_list", &[x, opts]), "\"1.5\"");
+        let nil = p.list(&[]);
+        assert_eq!(
+            ok(p, "erlang", "float_to_list", &[x, nil]),
+            "\"1.50000000000000000000e+00\""
+        );
+        assert_eq!(
+            ok(p, "erlang", "float_to_list", &[x]),
+            "\"1.50000000000000000000e+00\""
+        );
+        // badarg: unknown option, improper list, too many decimals, not a float.
+        let bad = p.list(&[a("foo")]);
+        assert!(bif(p, "erlang", "float_to_list", &[x, bad]).is_err());
+        assert!(bif(p, "erlang", "float_to_list", &[x, a("x")]).is_err());
+        let d254 = p.tuple(&[a("decimals"), Eterm::small(254)]);
+        let opts = p.list(&[d254]);
+        assert!(bif(p, "erlang", "float_to_list", &[x, opts]).is_err());
+        let opts = p.list(&[a("short")]);
+        assert!(bif(p, "erlang", "float_to_list", &[Eterm::small(1), opts]).is_err());
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn t11a_time_bifs() {
+    let r = run(|p| {
+        let ctu = |p: &mut Proc, t: i64, f: Eterm, u: Eterm| {
+            bif(p, "erlang", "convert_time_unit", &[Eterm::small(t), f, u])
+        };
+        let (ms, s, ns, us) = (
+            a("millisecond"),
+            a("second"),
+            a("nanosecond"),
+            a("microsecond"),
+        );
+        assert_eq!(ctu(p, 1500, ms, s).unwrap(), "1");
+        assert_eq!(ctu(p, -1500, ms, s).unwrap(), "-2");
+        assert_eq!(ctu(p, -1, s, ms).unwrap(), "-1000");
+        assert_eq!(ctu(p, -1, ms, s).unwrap(), "-1");
+        assert_eq!(ctu(p, 7, Eterm::small(3), Eterm::small(2)).unwrap(), "4");
+        assert_eq!(ctu(p, -7, Eterm::small(3), Eterm::small(2)).unwrap(), "-5");
+        assert_eq!(ctu(p, 1, a("native"), ns).unwrap(), "1");
+        assert_eq!(ctu(p, 1, a("perf_counter"), us).unwrap(), "0");
+        assert_eq!(ctu(p, 1, a("seconds"), a("milli_seconds")).unwrap(), "1000");
+        assert!(ctu(p, 1, Eterm::small(0), s).is_err());
+        assert!(ctu(p, 1, a("foo"), s).is_err());
+        let one = p.float(1.0);
+        assert!(bif(p, "erlang", "convert_time_unit", &[one, s, s]).is_err());
+        // Bignums: (1 bsl 70) ns in seconds.
+        let big = p.call_bif("erlang", "bsl", &[Eterm::small(1), Eterm::small(70)]);
+        let big = big.unwrap();
+        assert_eq!(
+            ok(p, "erlang", "convert_time_unit", &[big, ns, s]),
+            "1180591620717"
+        );
+        // Dates.
+        let u = ok(p, "erlang", "universaltime", &[]);
+        assert!(u.starts_with("{{20") && u.matches(',').count() == 5, "{u}");
+        let l = ok(p, "erlang", "localtime", &[]);
+        assert!(l.starts_with("{{20"), "{l}");
+        let d = p.tuple(&[Eterm::small(2000), Eterm::small(2), Eterm::small(29)]);
+        let t = p.tuple(&[Eterm::small(12), Eterm::small(0), Eterm::small(0)]);
+        let dt = p.tuple(&[d, t]);
+        let back = p
+            .call_bif("erlang", "universaltime_to_localtime", &[dt])
+            .unwrap();
+        assert_eq!(
+            ok(p, "erlang", "localtime_to_universaltime", &[back]),
+            "{{2000,2,29},{12,0,0}}"
+        );
+        let bad = p.tuple(&[Eterm::small(2001), Eterm::small(2), Eterm::small(29)]);
+        let bad = p.tuple(&[bad, t]);
+        assert!(bif(p, "erlang", "universaltime_to_localtime", &[bad]).is_err());
+        // time_offset: system time = monotonic time + offset.
+        let off = p.call_bif("erlang", "time_offset", &[]).unwrap();
+        assert!(off.is_integer());
+        let off_s = p.call_bif("erlang", "time_offset", &[s]).unwrap();
+        let sys = p.call_bif("erlang", "system_time", &[s]).unwrap();
+        let mono = p.call_bif("erlang", "monotonic_time", &[s]).unwrap();
+        let diff = sys.as_small().unwrap() - mono.as_small().unwrap() - off_s.as_small().unwrap();
+        assert!(diff.abs() <= 1, "{sys} - {mono} - {off_s}");
+        let ts = ok(p, "os", "timestamp", &[]);
+        assert!(ts.starts_with("{1"), "{ts}");
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn t11a_term_bifs() {
+    let r = run(|p| {
+        // is_integer/3 (OTP 29 guard BIF).
+        let i3 = |p: &mut Proc, x: Eterm, lo: Eterm, hi: Eterm| {
+            bif(p, "erlang", "is_integer", &[x, lo, hi])
+        };
+        let (one, ten) = (Eterm::small(1), Eterm::small(10));
+        assert_eq!(i3(p, Eterm::small(5), one, ten).unwrap(), "true");
+        assert_eq!(i3(p, Eterm::small(11), one, ten).unwrap(), "false");
+        assert_eq!(i3(p, a("a"), one, ten).unwrap(), "false");
+        let big = p
+            .call_bif("erlang", "bsl", &[one, Eterm::small(70)])
+            .unwrap();
+        let big2 = p
+            .call_bif("erlang", "bsl", &[one, Eterm::small(80)])
+            .unwrap();
+        assert_eq!(i3(p, big, Eterm::small(0), big2).unwrap(), "true");
+        assert_eq!(i3(p, big2, Eterm::small(0), big).unwrap(), "false");
+        assert!(i3(p, one, a("x"), ten).is_err());
+        let f = p.float(1.0);
+        assert!(i3(p, one, one, f).is_err());
+        // delete_element / insert_element.
+        let abc = p.tuple(&[a("a"), a("b"), a("c")]);
+        assert_eq!(
+            ok(p, "erlang", "delete_element", &[Eterm::small(2), abc]),
+            "{a,c}"
+        );
+        assert_eq!(
+            ok(
+                p,
+                "erlang",
+                "insert_element",
+                &[Eterm::small(4), abc, a("d")]
+            ),
+            "{a,b,c,d}"
+        );
+        let empty = p.tuple(&[]);
+        assert_eq!(
+            ok(
+                p,
+                "erlang",
+                "insert_element",
+                &[Eterm::small(1), empty, a("z")]
+            ),
+            "{z}"
+        );
+        assert!(bif(p, "erlang", "delete_element", &[Eterm::small(4), abc]).is_err());
+        assert!(bif(p, "erlang", "delete_element", &[Eterm::small(1), empty]).is_err());
+        assert!(bif(p, "erlang", "insert_element", &[Eterm::small(5), abc, one]).is_err());
+        assert!(bif(p, "erlang", "insert_element", &[Eterm::small(0), abc, one]).is_err());
+        // maps:from_keys/2.
+        let keys = p.list(&[a("a"), a("b"), a("a")]);
+        assert_eq!(ok(p, "maps", "from_keys", &[keys, one]), "#{a => 1,b => 1}");
+        assert!(bif(p, "maps", "from_keys", &[a("x"), one]).is_err());
+        // bitstring_to_list/1.
+        let b = p.binary(&[1, 2]);
+        assert_eq!(ok(p, "erlang", "bitstring_to_list", &[b]), "[1,2]");
+        // <<1, 2:3>> through `binary_to_term` (BIT_BINARY_EXT: 2 bytes, 3 bits in the last).
+        let etf = p.binary(&[131, 77, 0, 0, 0, 2, 3, 1, 2 << 5]);
+        let bits = p.call_bif("erlang", "binary_to_term", &[etf]).unwrap();
+        assert_eq!(ok(p, "erlang", "bitstring_to_list", &[bits]), "[1,<<2:3>>]");
+        assert!(bif(p, "erlang", "bitstring_to_list", &[a("abc")]).is_err());
+        // pid/port/ref/fun printed forms.
+        let me = p.pid();
+        assert_eq!(ok(p, "erlang", "pid_to_list", &[me]), format!("\"{me}\""));
+        let r = p.make_ref();
+        assert!(ok(p, "erlang", "ref_to_list", &[r]).starts_with("\"#Ref<"));
+        assert!(bif(p, "erlang", "pid_to_list", &[r]).is_err());
+        assert!(bif(p, "erlang", "ref_to_list", &[me]).is_err());
+        let pl = p.call_bif("erlang", "pid_to_list", &[me]).unwrap();
+        assert_eq!(p.call_bif("erlang", "list_to_pid", &[pl]).unwrap(), me);
+        // term_to_iovec/1,2: a one-element iolist.
+        assert_eq!(
+            ok(p, "erlang", "term_to_iovec", &[a("abc")]),
+            "[<<131,119,3,97,98,99>>]"
+        );
+        let opts = p.list(&[]);
+        assert_eq!(
+            ok(p, "erlang", "term_to_iovec", &[a("abc"), opts]),
+            "[<<131,119,3,97,98,99>>]"
+        );
+        assert_eq!(ok(p, "erlang", "external_size", &[a("abc")]), "6");
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn t11a_checksums_and_binaries() {
+    let r = run(|p| {
+        let abc = p.binary(b"abc");
+        assert_eq!(
+            ok(p, "erlang", "md5", &[abc]),
+            "<<144,1,80,152,60,210,79,176,214,150,63,125,40,225,127,114>>"
+        );
+        // iodata: [<<"a">>, $b, [$c]].
+        let a1 = p.binary(b"a");
+        let c = p.list(&[Eterm::small(b'c' as i64)]);
+        let io = p.list(&[a1, Eterm::small(b'b' as i64), c]);
+        assert_eq!(
+            ok(p, "erlang", "md5", &[io]),
+            "<<144,1,80,152,60,210,79,176,214,150,63,125,40,225,127,114>>"
+        );
+        assert_eq!(ok(p, "erlang", "crc32", &[abc]), "891568578");
+        assert_eq!(ok(p, "erlang", "crc32", &[io]), "891568578");
+        let ab = p.binary(b"ab");
+        let c1 = p.call_bif("erlang", "crc32", &[ab]).unwrap();
+        let cbin = p.binary(b"c");
+        assert_eq!(ok(p, "erlang", "crc32", &[c1, cbin]), "891568578");
+        let nil = p.list(&[]);
+        assert_eq!(ok(p, "erlang", "crc32", &[nil]), "0");
+        let x = p.binary(b"x");
+        assert_eq!(
+            ok(p, "erlang", "crc32", &[Eterm::small(0), x]),
+            "2363233923"
+        );
+        assert!(bif(p, "erlang", "crc32", &[Eterm::small(-1), x]).is_err());
+        assert!(bif(p, "erlang", "crc32", &[Eterm::small(1 << 32), x]).is_err());
+        assert_eq!(ok(p, "erlang", "adler32", &[abc]), "38600999");
+        let a1 = p.call_bif("erlang", "adler32", &[ab]).unwrap();
+        let cl = p.list(&[Eterm::small(b'c' as i64)]);
+        assert_eq!(ok(p, "erlang", "adler32", &[a1, cl]), "38600999");
+        let e = p.binary(b"");
+        assert_eq!(ok(p, "erlang", "adler32", &[e]), "1");
+        assert!(bif(p, "erlang", "md5", &[a("x")]).is_err());
+        // referenced_byte_size/1: heap binary, refc binary, sub-binary of a refc binary.
+        assert_eq!(ok(p, "binary", "referenced_byte_size", &[abc]), "3");
+        let big = p.binary(&[b'x'; 100]);
+        assert_eq!(ok(p, "binary", "referenced_byte_size", &[big]), "100");
+        let part = p
+            .call_bif(
+                "erlang",
+                "binary_part",
+                &[big, Eterm::small(0), Eterm::small(80)],
+            )
+            .unwrap();
+        assert_eq!(ok(p, "binary", "referenced_byte_size", &[part]), "100");
+        assert!(bif(p, "binary", "referenced_byte_size", &[a("x")]).is_err());
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn t11a_funs_modules_and_system_info() {
+    let r = run(|p| {
+        let f = p
+            .call_bif(
+                "erlang",
+                "make_fun",
+                &[a("lists"), a("reverse"), Eterm::small(1)],
+            )
+            .unwrap();
+        assert_eq!(format!("{f}"), "fun lists:reverse/1");
+        assert_eq!(
+            ok(p, "erlang", "is_function", &[f, Eterm::small(1)]),
+            "true"
+        );
+        assert!(bif(
+            p,
+            "erlang",
+            "make_fun",
+            &[a("lists"), a("reverse"), Eterm::small(256)]
+        )
+        .is_err());
+        assert!(bif(
+            p,
+            "erlang",
+            "make_fun",
+            &[Eterm::small(1), a("reverse"), Eterm::small(1)]
+        )
+        .is_err());
+        assert_eq!(ok(p, "erlang", "fun_info", &[f, a("arity")]), "{arity,1}");
+        assert_eq!(
+            ok(p, "erlang", "fun_info", &[f, a("type")]),
+            "{type,external}"
+        );
+        assert_eq!(
+            ok(p, "erlang", "fun_info", &[f, a("pid")]),
+            "{pid,undefined}"
+        );
+        assert_eq!(ok(p, "erlang", "fun_info", &[f, a("env")]), "{env,[]}");
+        assert_eq!(
+            ok(p, "erlang", "fun_info", &[f]),
+            "[{module,lists},{name,reverse},{arity,1},{env,[]},{type,external}]"
+        );
+        assert_eq!(ok(p, "erlang", "fun_info_mfa", &[f]), "{lists,reverse,1}");
+        assert!(bif(p, "erlang", "fun_info", &[f, a("foo")]).is_err());
+        assert!(bif(p, "erlang", "fun_info", &[a("x"), a("arity")]).is_err());
+        // module_loaded/1: runtime BIF modules count as loaded.
+        assert_eq!(ok(p, "erlang", "module_loaded", &[a("erlang")]), "true");
+        assert_eq!(
+            ok(p, "erlang", "module_loaded", &[a("t11a_no_such_mod")]),
+            "false"
+        );
+        let s = p.list(&[Eterm::small(120)]);
+        assert!(bif(p, "erlang", "module_loaded", &[s]).is_err());
+        // system_info(os_type) (P1-2) and friends.
+        let os = ok(p, "erlang", "system_info", &[a("os_type")]);
+        assert!(os == "{unix,linux}" || os == "{unix,darwin}", "{os}");
+        assert_eq!(
+            ok(p, "erlang", "system_info", &[a("os_type")]),
+            ok(p, "os", "type", &[])
+        );
+        assert_eq!(ok(p, "erlang", "system_info", &[a("endian")]), "little");
+        assert_eq!(ok(p, "erlang", "system_info", &[a("smp_support")]), "true");
+        // Misc services.
+        assert_eq!(ok(p, "init", "get_arguments", &[]), "[]");
+        assert_eq!(ok(p, "erlang", "dt_spread_tag", &[Eterm::TRUE]), "true");
+        assert!(bif(p, "erlang", "dt_spread_tag", &[a("x")]).is_err());
+        assert_eq!(ok(p, "erlang", "nodes", &[]), "[]");
+        assert_eq!(ok(p, "erlang", "nodes", &[a("visible")]), "[]");
+        assert_eq!(ok(p, "erlang", "nodes", &[a("this")]), "[nonode@nohost]");
+        let kinds = p.list(&[a("visible"), a("this")]);
+        assert_eq!(ok(p, "erlang", "nodes", &[kinds]), "[nonode@nohost]");
+        assert!(bif(p, "erlang", "nodes", &[a("foo")]).is_err());
+        assert_eq!(
+            bif(p, "erlang", "monitor_node", &[a("foo@bar"), Eterm::TRUE]).unwrap_err(),
+            "error:notalive"
+        );
+        assert_eq!(
+            ok(
+                p,
+                "erlang",
+                "monitor_node",
+                &[a("nonode@nohost"), Eterm::TRUE]
+            ),
+            "true"
+        );
+        assert!(bif(p, "erlang", "monitor_node", &[Eterm::small(1), Eterm::TRUE]).is_err());
+        // ets:safe_fixtable/2.
+        let opts = p.list(&[]);
+        let t = p.call_bif("ets", "new", &[a("t11a_fix"), opts]).unwrap();
+        assert_eq!(ok(p, "ets", "safe_fixtable", &[t, Eterm::TRUE]), "true");
+        assert!(bif(p, "ets", "safe_fixtable", &[t, a("x")]).is_err());
+        p.call_bif("ets", "delete", &[t]).unwrap();
+        assert!(bif(p, "ets", "safe_fixtable", &[t, Eterm::TRUE]).is_err());
+        // get_keys/1.
+        p.call_bif("erlang", "put", &[a("k1"), a("v")]).unwrap();
+        p.call_bif("erlang", "put", &[a("k2"), a("w")]).unwrap();
+        assert_eq!(ok(p, "erlang", "get_keys", &[a("v")]), "[k1]");
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn t11a_map_comprehension_iterators() {
+    let r = run(|p| {
+        let x = p.tuple(&[a("x"), Eterm::small(1)]);
+        let y = p.tuple(&[a("y"), Eterm::small(2)]);
+        let xy = p.list(&[x, y]);
+        let m = p.call_bif("maps", "from_list", &[xy]).unwrap();
+        // mc_iterator(Map) -> {K, V, NextIter}; mc_refill(NextIter) -> next or none.
+        let it = p.call_bif("erts_internal", "mc_iterator", &[m]).unwrap();
+        assert!(it.is_tuple() && it.tuple_elems().len() == 3, "{it}");
+        let (k1, next) = (it.tuple_elems()[0], it.tuple_elems()[2]);
+        let it2 = p.call_bif("erts_internal", "mc_refill", &[next]).unwrap();
+        let k2 = it2.tuple_elems()[0];
+        assert_ne!(k1, k2);
+        let last = p
+            .call_bif("erts_internal", "mc_refill", &[it2.tuple_elems()[2]])
+            .unwrap();
+        assert_eq!(last, a("none"));
+        // A used iterator is passed through; garbage becomes `[]`.
+        assert_eq!(
+            p.call_bif("erts_internal", "mc_iterator", &[it]).unwrap(),
+            it
+        );
+        assert_eq!(ok(p, "erts_internal", "mc_iterator", &[a("garbage")]), "[]");
+        assert_eq!(ok(p, "erts_internal", "mc_iterator", &[a("none")]), "none");
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn t11a_monitor3_alias_tag_and_timers() {
+    let r = run(|p| {
+        // {alias, demonitor}: the monitor ref is an active alias until demonitor.
+        let me = p.pid();
+        let child = p.spawn(|q| {
+            let _ = q.receive_any(None);
+        });
+        let al = p.tuple(&[a("alias"), a("demonitor")]);
+        let opts = p.list(&[al]);
+        let mref = p
+            .call_bif("erlang", "monitor", &[a("process"), child, opts])
+            .unwrap();
+        assert!(mref.is_ref());
+        p.send(mref, a("via_alias"));
+        assert_eq!(
+            p.receive(|m| m == a("via_alias"), Some(Duration::from_millis(2000))),
+            Some(a("via_alias"))
+        );
+        assert_eq!(ok(p, "erlang", "demonitor", &[mref]), "true");
+        p.send(mref, a("dropped"));
+        p.send(me, a("marker"));
+        assert_eq!(
+            p.receive_any(Some(Duration::from_millis(2000))),
+            Some(a("marker")),
+            "alias deactivated by demonitor"
+        );
+        // {tag, Tag}: the 'DOWN' message carries the custom tag.
+        let tag = p.tuple(&[a("tag"), a("my_down")]);
+        let opts = p.list(&[tag]);
+        let mref = p
+            .call_bif("erlang", "monitor", &[a("process"), child, opts])
+            .unwrap();
+        p.send(child, a("stop"));
+        let down = p
+            .receive(
+                |m| m.is_tuple() && m.tuple_elems().len() == 5,
+                Some(Duration::from_millis(5000)),
+            )
+            .unwrap();
+        assert_eq!(down.tuple_elems()[0], a("my_down"));
+        assert_eq!(format!("{}", down.tuple_elems()[1]), format!("{mref}"));
+        // Monitoring a dead process with a tag: immediate tagged noproc.
+        let tag = p.tuple(&[a("tag"), a("gone")]);
+        let opts = p.list(&[tag]);
+        let _ = p
+            .call_bif("erlang", "monitor", &[a("process"), child, opts])
+            .unwrap();
+        let down = p
+            .receive(
+                |m| m.is_tuple() && m.tuple_elems().len() == 5,
+                Some(Duration::from_millis(5000)),
+            )
+            .unwrap();
+        assert_eq!(format!("{}", down.tuple_elems()[0]), "gone");
+        assert_eq!(down.tuple_elems()[4], a("noproc"));
+        // Bad options.
+        let bad = p.tuple(&[a("alias"), a("sometimes")]);
+        let opts = p.list(&[bad]);
+        assert!(bif(p, "erlang", "monitor", &[a("process"), me, opts]).is_err());
+        let opts = p.list(&[a("foo")]);
+        assert!(bif(p, "erlang", "monitor", &[a("process"), me, opts]).is_err());
+        // cancel_timer/2 options.
+        let r = p.make_ref();
+        let nil = p.list(&[]);
+        assert_eq!(ok(p, "erlang", "cancel_timer", &[r, nil]), "false");
+        let async_t = p.tuple(&[a("async"), Eterm::TRUE]);
+        let info_f = p.tuple(&[a("info"), Eterm::FALSE]);
+        let o = p.list(&[async_t]);
+        assert_eq!(ok(p, "erlang", "cancel_timer", &[r, o]), "ok");
+        let got = p
+            .receive(
+                |m| m.is_tuple() && m.tuple_elems()[0] == a("cancel_timer"),
+                Some(Duration::from_millis(2000)),
+            )
+            .unwrap();
+        assert_eq!(format!("{}", got.tuple_elems()[1]), format!("{r}"));
+        assert_eq!(got.tuple_elems()[2], Eterm::FALSE);
+        let o = p.list(&[info_f]);
+        assert_eq!(ok(p, "erlang", "cancel_timer", &[r, o]), "ok");
+        let t = p
+            .call_bif("erlang", "send_after", &[Eterm::small(100_000), me, a("x")])
+            .unwrap();
+        let o = p.list(&[info_f]);
+        assert_eq!(ok(p, "erlang", "cancel_timer", &[t, o]), "ok");
+        assert_eq!(ok(p, "erlang", "cancel_timer", &[t]), "false");
+        let t = p
+            .call_bif("erlang", "send_after", &[Eterm::small(100_000), me, a("x")])
+            .unwrap();
+        let o = p.list(&[]);
+        let left = p.call_bif("erlang", "cancel_timer", &[t, o]).unwrap();
+        assert!(left.as_small().is_some_and(|ms| ms > 90_000), "{left}");
+        let o = p.list(&[a("foo")]);
+        assert!(bif(p, "erlang", "cancel_timer", &[r, o]).is_err());
+        assert!(bif(p, "erlang", "cancel_timer", &[a("x"), nil]).is_err());
+        // send_after/4 with {abs, true}: an already-passed deadline fires at once.
+        let abs = p.tuple(&[a("abs"), Eterm::TRUE]);
+        let o = p.list(&[abs]);
+        p.call_bif(
+            "erlang",
+            "send_after",
+            &[Eterm::small(0), me, a("fired"), o],
+        )
+        .unwrap();
+        assert_eq!(
+            p.receive(|m| m == a("fired"), Some(Duration::from_millis(2000))),
+            Some(a("fired"))
+        );
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn t11a_decode_packet() {
+    let r = run(|p| {
+        let dp = |p: &mut Proc, ty: Eterm, data: &[u8], opts: &[Eterm]| {
+            let b = p.binary(data);
+            let o = p.list(opts);
+            bif(p, "erlang", "decode_packet", &[ty, b, o])
+        };
+        let line = a("line");
+        assert_eq!(
+            dp(p, line, b"ab\ncd", &[]).unwrap(),
+            "{ok,<<\"ab\\n\">>,<<\"cd\">>}"
+        );
+        assert_eq!(dp(p, line, b"abcd", &[]).unwrap(), "{more,undefined}");
+        assert_eq!(
+            dp(p, line, b"ab\r\ncd", &[]).unwrap(),
+            "{ok,<<97,98,13,10>>,<<\"cd\">>}"
+        );
+        let ll = p.tuple(&[a("line_length"), Eterm::small(3)]);
+        assert_eq!(
+            dp(p, line, b"abcdef", &[ll]).unwrap(),
+            "{ok,<<\"abc\">>,<<\"def\">>}"
+        );
+        assert_eq!(
+            dp(p, line, b"abcdef\n", &[ll]).unwrap(),
+            "{ok,<<\"abc\">>,<<\"def\\n\">>}"
+        );
+        let ps = p.tuple(&[a("packet_size"), Eterm::small(3)]);
+        assert_eq!(dp(p, line, b"abcdef", &[ps]).unwrap(), "{error,invalid}");
+        let ld = p.tuple(&[a("line_delimiter"), Eterm::small(b';' as i64)]);
+        assert_eq!(
+            dp(p, line, b"a;b", &[ld]).unwrap(),
+            "{ok,<<\"a;\">>,<<\"b\">>}"
+        );
+        assert_eq!(dp(p, a("raw"), b"", &[]).unwrap(), "{more,undefined}");
+        assert_eq!(
+            dp(p, Eterm::small(0), b"xy", &[]).unwrap(),
+            "{ok,<<\"xy\">>,<<>>}"
+        );
+        assert_eq!(
+            dp(p, Eterm::small(1), b"\x02abc", &[]).unwrap(),
+            "{ok,<<\"ab\">>,<<\"c\">>}"
+        );
+        assert_eq!(dp(p, Eterm::small(1), b"\x05abc", &[]).unwrap(), "{more,6}");
+        assert_eq!(
+            dp(p, Eterm::small(2), b"\x00\x01zq", &[]).unwrap(),
+            "{ok,<<\"z\">>,<<\"q\">>}"
+        );
+        assert_eq!(
+            dp(p, Eterm::small(4), b"\0\0\0\x03abcd", &[]).unwrap(),
+            "{ok,<<\"abc\">>,<<\"d\">>}"
+        );
+        assert_eq!(
+            dp(p, Eterm::small(4), b"\0\0", &[]).unwrap(),
+            "{more,undefined}"
+        );
+        let ps4 = p.tuple(&[a("packet_size"), Eterm::small(4)]);
+        assert_eq!(
+            dp(p, Eterm::small(2), b"\x00\x05abc", &[ps4]).unwrap(),
+            "{error,invalid}"
+        );
+        // A large body is a sub-binary of the input (no copy) with the right bytes.
+        let mut big = vec![0u8, 0, 0, 200];
+        big.extend((0..200u32).map(|i| i as u8));
+        big.extend_from_slice(b"rest");
+        let got = dp(p, Eterm::small(4), &big, &[]).unwrap();
+        let want_body: Vec<String> = (0..200u32).map(|i| i.to_string()).collect();
+        assert!(
+            got.starts_with(&format!("{{ok,<<{}", want_body[..3].join(","))),
+            "{got}"
+        );
+        assert!(got.ends_with(",199>>,<<\"rest\">>}"), "{got}");
+        // HTTP.
+        let req = b"GET /index.html HTTP/1.1\r\nHost: x\r\n\r\n";
+        assert_eq!(
+            dp(p, a("http"), req, &[]).unwrap(),
+            "{ok,{http_request,'GET',{abs_path,\"/index.html\"},{1,1}},<<72,111,115,116,58,32,120,13,10,13,10>>}"
+        );
+        assert_eq!(
+            dp(p, a("http_bin"), req, &[]).unwrap(),
+            "{ok,{http_request,'GET',{abs_path,<<\"/index.html\">>},{1,1}},<<72,111,115,116,58,32,120,13,10,13,10>>}"
+        );
+        assert_eq!(
+            dp(p, a("http"), b"HTTP/1.0 404 Not Found\r\n", &[]).unwrap(),
+            "{ok,{http_response,{1,0},404,\"Not Found\"},<<>>}"
+        );
+        assert_eq!(
+            dp(p, a("http_bin"), b"HTTP/1.1 200 \r\n", &[]).unwrap(),
+            "{ok,{http_response,{1,1},200,<<>>},<<>>}"
+        );
+        assert_eq!(
+            dp(p, a("httph"), b"content-type: text/html\r\nX", &[]).unwrap(),
+            "{ok,{http_header,42,'Content-Type',\"content-type\",\"text/html\"},<<\"X\">>}"
+        );
+        assert_eq!(
+            dp(p, a("httph_bin"), b"x-my-HEADER:  v1\r\n", &[]).unwrap(),
+            "{more,undefined}"
+        );
+        assert_eq!(
+            dp(p, a("httph_bin"), b"x-my-HEADER:  v1\r\nZ", &[]).unwrap(),
+            "{ok,{http_header,0,<<\"X-My-Header\">>,<<\"x-my-HEADER\">>,<<\"v1\">>},<<\"Z\">>}"
+        );
+        assert_eq!(
+            dp(p, a("httph_bin"), b"\r\n", &[]).unwrap(),
+            "{ok,http_eoh,<<>>}"
+        );
+        assert_eq!(
+            dp(p, a("httph"), b"Foo: a\r\n b\r\nNext: c\r\n", &[]).unwrap(),
+            "{ok,{http_header,0,\"Foo\",\"Foo\",[97,13,10,32,98]},<<78,101,120,116,58,32,99,13,10>>}"
+        );
+        assert_eq!(
+            dp(p, a("http"), b"GET http://example.com:8080/p?q=1 HTTP/1.1\r\n", &[]).unwrap(),
+            "{ok,{http_request,'GET',{absoluteURI,http,\"example.com\",8080,\"/p?q=1\"},{1,1}},<<>>}"
+        );
+        assert_eq!(
+            dp(p, a("http"), b"GET https://example.com HTTP/1.0\r\n", &[]).unwrap(),
+            "{ok,{http_request,'GET',{absoluteURI,https,\"example.com\",undefined,\"/\"},{1,0}},<<>>}"
+        );
+        assert_eq!(
+            dp(p, a("http"), b"OPTIONS * HTTP/1.1\r\n", &[]).unwrap(),
+            "{ok,{http_request,'OPTIONS','*',{1,1}},<<>>}"
+        );
+        assert_eq!(
+            dp(p, a("http"), b"CONNECT host:443 HTTP/1.1\r\n", &[]).unwrap(),
+            "{ok,{http_request,\"CONNECT\",{scheme,\"host\",\"443\"},{1,1}},<<>>}"
+        );
+        assert_eq!(
+            dp(p, a("http_bin"), b"PATCH foo HTTP/1.1\r\n", &[]).unwrap(),
+            "{ok,{http_request,<<\"PATCH\">>,<<\"foo\">>,{1,1}},<<>>}"
+        );
+        assert_eq!(
+            dp(p, a("http"), b"GET /\r\n", &[]).unwrap(),
+            "{ok,{http_request,'GET',{abs_path,\"/\"},{0,9}},<<>>}"
+        );
+        assert_eq!(
+            dp(p, a("http"), b"GET / HTTP/1.1", &[]).unwrap(),
+            "{more,undefined}"
+        );
+        assert_eq!(
+            dp(p, a("http"), b"bad line\r\n", &[]).unwrap(),
+            "{ok,{http_request,\"bad\",\"line\",{0,9}},<<>>}"
+        );
+        assert_eq!(
+            dp(p, a("http"), b"GET http://[::1]:4000/x HTTP/1.1\r\n", &[]).unwrap(),
+            "{ok,{http_request,'GET',{absoluteURI,http,\"[::1]\",4000,\"/x\"},{1,1}},<<>>}"
+        );
+        assert_eq!(
+            dp(p, a("http"), b"GET / HTTP/x\r\n", &[]).unwrap(),
+            "{ok,{http_error,[71,69,84,32,47,32,72,84,84,80,47,120,13,10]},<<>>}"
+        );
+        // fcgi / tpkt / sunrm.
+        assert_eq!(
+            dp(
+                p,
+                a("fcgi"),
+                b"\x01\x01\x00\x01\x00\x02\x01\x00abprest",
+                &[]
+            )
+            .unwrap(),
+            "{ok,<<1,1,0,1,0,2,1,0,97,98>>,<<\"rest\">>}"
+        );
+        assert_eq!(
+            dp(p, a("tpkt"), b"\x03\x00\x00\x06abz", &[]).unwrap(),
+            "{ok,<<3,0,0,6,97,98>>,<<\"z\">>}"
+        );
+        assert_eq!(
+            dp(p, a("sunrm"), b"\x80\x00\x00\x02abc", &[]).unwrap(),
+            "{ok,<<128,0,0,2,97,98>>,<<\"c\">>}"
+        );
+        // badarg: unknown type, bad option.
+        assert!(dp(p, a("foo"), b"", &[]).is_err());
+        assert!(dp(p, line, b"a", &[a("x")]).is_err());
+    });
+    assert_eq!(r, "normal");
+}
+
+/// `undef` raises with the missing MFA (and its arguments) at the head of the stack trace,
+/// as in OTP (P1-1 fidelity note of the audit; `exports::undef`).
+#[test]
+fn t11a_undef_stacktrace_head_is_missing_mfa() {
+    use beamrt::exports::*;
+    let r = run(|p| {
+        let ctx = p.process().ctx_ptr();
+        p.set_x(0, Eterm::small(1));
+        p.set_x(1, a("two"));
+        let code = unsafe { beamrt_apply_mfa(ctx, a("t11a_nomod").0, a("nofun").0, 2) };
+        assert_eq!(code, 0);
+        let pr = p.process();
+        assert_eq!(pr.ctx.exc_reason, a("undef").0);
+        let st = Eterm(pr.ctx.exc_trace);
+        assert!(st.is_cons(), "{st}");
+        assert_eq!(format!("{}", st.head()), "{t11a_nomod,nofun,[1,two],[]}");
+        pr.ctx.exc_class = beamc_core::abi::EXC_NONE;
+    });
+    assert_eq!(r, "normal");
+}

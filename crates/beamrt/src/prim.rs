@@ -92,6 +92,7 @@ const BSK_APPEND: u32 = 7;
 const BSK_PRIVATE_APPEND: u32 = 8;
 
 /// BEAM `field_flags` (`beamc_core::ssa::BS_FLAG_*`) → `binary::BS_FLAG_*`.
+#[inline(always)]
 pub(crate) fn rt_flags(f: u32) -> u32 {
     let mut r = 0;
     if f & beamc_core::ssa::BS_FLAG_LITTLE != 0 {
@@ -107,27 +108,40 @@ pub(crate) fn rt_flags(f: u32) -> u32 {
 }
 
 /// Little-endian payload reader.
+#[derive(Clone, Copy)]
 struct Rd {
     p: *const u8,
     off: usize,
 }
 
 impl Rd {
+    // The readers are `inline(always)` and avoid `core::ptr` helpers: `beamrt_prim` runs once
+    // per appended byte in `<<Acc/binary, C>>` loops, and unoptimized test builds would
+    // otherwise pay a call (plus a UB-check call) per descriptor field.
+    #[inline(always)]
     fn u32(&mut self) -> u32 {
-        let mut b = [0u8; 4];
-        unsafe { core::ptr::copy_nonoverlapping(self.p.add(self.off), b.as_mut_ptr(), 4) };
+        // SAFETY: `p + off` lies in the descriptor blob (4-byte fields, see `serialize_prim`).
+        let v = unsafe { rd_u32(self.p.wrapping_add(self.off)) };
         self.off += 4;
-        u32::from_le_bytes(b)
+        v
     }
+    #[inline(always)]
     fn u64(&mut self) -> u64 {
-        let mut b = [0u8; 8];
-        unsafe { core::ptr::copy_nonoverlapping(self.p.add(self.off), b.as_mut_ptr(), 8) };
+        // SAFETY: as in `u32`.
+        let q = self.p.wrapping_add(self.off);
+        let v = unsafe { rd_u32(q) as u64 | (rd_u32(q.wrapping_add(4)) as u64) << 32 };
         self.off += 8;
-        u64::from_le_bytes(b)
+        v
     }
     fn vec_u32(&mut self) -> Vec<u32> {
         let n = self.u32() as usize;
         (0..n).map(|_| self.u32()).collect()
+    }
+    /// Skips a length-prefixed byte string (see [`Rd::bytes`]).
+    #[inline(always)]
+    fn skip_bytes(&mut self) {
+        let n = self.u32() as usize;
+        self.off += (n + 3) & !3;
     }
     fn bytes(&mut self) -> &'static [u8] {
         let n = self.u32() as usize;
@@ -143,24 +157,33 @@ impl Rd {
     }
 }
 
+/// Little-endian `u32` at `q` (any alignment).
+///
+/// # Safety
+/// `q..q + 4` must be readable.
+#[inline(always)]
+unsafe fn rd_u32(q: *const u8) -> u32 {
+    *q as u32
+        | (*q.wrapping_add(1) as u32) << 8
+        | (*q.wrapping_add(2) as u32) << 16
+        | (*q.wrapping_add(3) as u32) << 24
+}
+
 /// `(opcode, payload reader)` of descriptor `desc`.
+#[inline(always)]
 fn descriptor(desc: u64) -> Option<(u32, Rd)> {
     let t = PRIM_TABLE.load(Ordering::Acquire) as *const u8;
     if t.is_null() {
         return None;
     }
-    let rd32 = |off: usize| {
-        let mut b = [0u8; 4];
-        unsafe { core::ptr::copy_nonoverlapping(t.add(off), b.as_mut_ptr(), 4) };
-        u32::from_le_bytes(b)
-    };
-    let count = rd32(0) as u64;
+    // SAFETY: the header and entry table of `beamc_prim_table` are 4-byte fields.
+    let count = unsafe { rd_u32(t) } as u64;
     if desc >= count {
         return None;
     }
-    let e = 8 + 16 * desc as usize;
-    let (op, off) = (rd32(e), rd32(e + 4) as usize);
-    let blob = unsafe { t.add(8 + 16 * count as usize) };
+    let e = t.wrapping_add(8 + 16 * desc as usize);
+    let (op, off) = unsafe { (rd_u32(e), rd_u32(e.wrapping_add(4)) as usize) };
+    let blob = t.wrapping_add(8 + 16 * count as usize);
     Some((op, Rd { p: blob, off }))
 }
 
@@ -423,53 +446,92 @@ fn bs_skip(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) ->
 fn bs_create(p: &mut Process, rd: &mut Rd, args: &[Eterm]) -> Result<Eterm, Exc> {
     let _unit = rd.u32();
     let nseg = rd.u32() as usize;
-    let mut segs = Vec::with_capacity(nseg);
+    // Segment descriptors on the OS stack for the common case (Track 11A, P2-1): a
+    // byte-at-a-time append loop (`<<Acc/binary, C>>`) runs this once per byte, so it must
+    // not touch the allocator.
+    let mut stack = [BsSegment::EMPTY; BS_CREATE_STACK_SEGS];
+    let mut spill: Vec<BsSegment>;
+    let segs: &mut [BsSegment] = if nseg <= BS_CREATE_STACK_SEGS {
+        &mut stack[..nseg]
+    } else {
+        spill = vec![BsSegment::EMPTY; nseg];
+        &mut spill
+    };
+    let all = crate::atom!("all");
     let mut ai = 0usize;
-    for _ in 0..nseg {
+    // Plain index loop: this runs per appended byte, also in unoptimized test builds.
+    let mut i = 0usize;
+    while i < segs.len() {
         let kind = rd.u32();
         let unit = rd.u32();
         let flags = rt_flags(rd.u32());
-        let bytes = rd.bytes();
-        let (k, value, size) = match kind {
-            BSK_STRING => {
-                let v = heap::make_binary(p, bytes);
-                (binary::BS_BINARY, v, crate::atom!("all"))
+        let (k, value, size) = if kind == BSK_STRING {
+            let v = heap::make_binary(p, rd.bytes());
+            (binary::BS_BINARY, v, all)
+        } else {
+            rd.skip_bytes();
+            if ai + 2 > args.len() {
+                return Err(Exc::badarg());
             }
-            _ => {
-                if ai + 2 > args.len() {
-                    return Err(Exc::badarg());
-                }
-                let (v, s) = (args[ai], args[ai + 1]);
-                ai += 2;
-                let k = match kind {
-                    BSK_APPEND | BSK_PRIVATE_APPEND => binary::BS_BINARY,
-                    BSK_INTEGER => binary::BS_INTEGER,
-                    BSK_FLOAT => binary::BS_FLOAT,
-                    BSK_BINARY => binary::BS_BINARY,
-                    BSK_UTF8 => binary::BS_UTF8,
-                    BSK_UTF16 => binary::BS_UTF16,
-                    BSK_UTF32 => binary::BS_UTF32,
-                    _ => return Err(Exc::badarg()),
-                };
-                let s = if kind == BSK_APPEND || kind == BSK_PRIVATE_APPEND {
-                    crate::atom!("all")
-                } else {
-                    s
-                };
-                (k, v, s)
+            let (v, s) = (args[ai], args[ai + 1]);
+            ai += 2;
+            match kind {
+                BSK_APPEND | BSK_PRIVATE_APPEND => (binary::BS_BINARY, v, all),
+                BSK_INTEGER => (binary::BS_INTEGER, v, s),
+                BSK_FLOAT => (binary::BS_FLOAT, v, s),
+                BSK_BINARY => (binary::BS_BINARY, v, s),
+                BSK_UTF8 => (binary::BS_UTF8, v, s),
+                BSK_UTF16 => (binary::BS_UTF16, v, s),
+                BSK_UTF32 => (binary::BS_UTF32, v, s),
+                _ => return Err(Exc::badarg()),
             }
         };
-        segs.push(BsSegment {
+        segs[i] = BsSegment {
             kind: k,
             flags,
             value: value.0,
             size: size.0,
             unit,
             _pad: 0,
-        });
+        };
+        i += 1;
     }
-    binary::bs_create(p, &segs).map_err(|_| Exc::badarg())
+    binary::bs_create(p, segs).map_err(|_| Exc::badarg())
 }
+
+/// `bs_create_bin` of `<<Acc/binary, Byte>>` (append or private append of an 8-bit integer
+/// segment) on a refc accumulator with room: the byte is written in place, straight from
+/// `x_regs` (operands `[Acc, _, Byte, Size]`). `None` = another shape, or no room: the
+/// general [`bs_create`] path handles it (and raises its errors).
+#[inline(always)]
+fn bs_append_byte(p: &mut Process, mut rd: Rd, nargs: usize) -> Option<u64> {
+    if nargs != 4 {
+        return None;
+    }
+    let _unit = rd.u32();
+    if rd.u32() != 2 {
+        return None;
+    }
+    let k0 = rd.u32();
+    if k0 != BSK_PRIVATE_APPEND && k0 != BSK_APPEND {
+        return None;
+    }
+    let _ = (rd.u32(), rd.u32());
+    rd.skip_bytes();
+    // Any flags: a single byte reads the same in every endianness.
+    let (k1, u1) = (rd.u32(), rd.u32());
+    let x = &p.ctx.x_regs;
+    let (acc, value, size) = (Eterm(x[0]), Eterm(x[2]), Eterm(x[3]));
+    let byte = value.as_small()?;
+    if k1 != BSK_INTEGER || size.as_small()?.checked_mul(u1.max(1) as i64) != Some(8) {
+        return None;
+    }
+    let t = binary::append_byte_in_place(p, acc, byte as u8)?;
+    Some(ok1(p, t))
+}
+
+/// Segments of a `bs_create_bin` decoded on the stack (more spill to a `Vec`).
+const BS_CREATE_STACK_SEGS: usize = 16;
 
 // ------------------------------------------------------------------------------------------
 // Records
@@ -654,6 +716,11 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
     };
     // Float primitives read their unboxed operands straight from `x_regs`: no argument copy.
     match op {
+        OP_BS_CREATE_BIN => {
+            if let Some(r) = bs_append_byte(p, rd, nargs) {
+                return r;
+            }
+        }
         OP_FLOAT_ARITH => return float_arith(p, rd.u32()),
         OP_FLOAT_UNBOX => return float_unbox(p),
         OP_FLOAT_BOX => return float_box(p),
@@ -667,8 +734,11 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
     let mut inline = [Eterm::NIL; INLINE_ARGS];
     let spilled: Vec<Eterm>;
     let args: &[Eterm] = if n <= INLINE_ARGS {
-        for (i, slot) in inline.iter_mut().enumerate().take(n) {
-            *slot = p.x(i);
+        // `n <= CTX_X_REG_COUNT`: straight from `x_regs` (index loop: hot in debug builds too).
+        let mut i = 0;
+        while i < n {
+            inline[i] = Eterm(p.ctx.x_regs[i]);
+            i += 1;
         }
         &inline[..n]
     } else {

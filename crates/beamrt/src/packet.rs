@@ -1,0 +1,604 @@
+//! `erlang:decode_packet/3` (Track 11A): the ERTS packet parser
+//! (`erts/emulator/beam/packet_parser.c`, OTP 29), used by ranch/cowboy/bandit-style socket
+//! code and `inet`-free HTTP parsing.
+//!
+//! Supported types: `raw`/`0`, `1`, `2`, `4`, `sunrm`, `fcgi`, `tpkt`, `line` and
+//! `http`/`httph`/`http_bin`/`httph_bin` (request line, status line, headers with the
+//! ERTS header-name normalization and well-known header atoms, `http_eoh`, `http_error`).
+//! `asn1`, `cdr` and `ssl_tls` are `badarg` (not used by the apps this runtime targets).
+
+use crate::bif::{BifResult, Exc};
+use crate::heap;
+use crate::process::Process;
+use crate::term::Eterm;
+use beamc_core::abi;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ty {
+    Raw,
+    P1,
+    P2,
+    P4,
+    Rm,
+    Fcgi,
+    Tpkt,
+    Line,
+    Http { headers: bool, bin: bool },
+}
+
+/// Well-known header names (`http_hdr_strings`); `{http_header, Index + 1, Atom, ...}`.
+const HTTP_HEADERS: [&str; 52] = [
+    "Cache-Control",
+    "Connection",
+    "Date",
+    "Pragma",
+    "Transfer-Encoding",
+    "Upgrade",
+    "Via",
+    "Accept",
+    "Accept-Charset",
+    "Accept-Encoding",
+    "Accept-Language",
+    "Authorization",
+    "From",
+    "Host",
+    "If-Modified-Since",
+    "If-Match",
+    "If-None-Match",
+    "If-Range",
+    "If-Unmodified-Since",
+    "Max-Forwards",
+    "Proxy-Authorization",
+    "Range",
+    "Referer",
+    "User-Agent",
+    "Age",
+    "Location",
+    "Proxy-Authenticate",
+    "Public",
+    "Retry-After",
+    "Server",
+    "Vary",
+    "Warning",
+    "Www-Authenticate",
+    "Allow",
+    "Content-Base",
+    "Content-Encoding",
+    "Content-Language",
+    "Content-Length",
+    "Content-Location",
+    "Content-Md5",
+    "Content-Range",
+    "Content-Type",
+    "Etag",
+    "Expires",
+    "Last-Modified",
+    "Accept-Ranges",
+    "Set-Cookie",
+    "Set-Cookie2",
+    "X-Forwarded-For",
+    "Cookie",
+    "Keep-Alive",
+    "Proxy-Connection",
+];
+
+/// Method atoms (`http_meth_strings`).
+const HTTP_METHODS: [&str; 7] = ["OPTIONS", "GET", "HEAD", "POST", "PUT", "DELETE", "TRACE"];
+
+const HTTP_MAX_NAME_LEN: usize = 50;
+
+fn a(s: &str) -> Eterm {
+    crate::atom::atom(s)
+}
+
+fn get_u32(t: Eterm) -> Option<u32> {
+    t.as_small().and_then(|v| u32::try_from(v).ok())
+}
+
+/// `erlang:decode_packet(Type, Bin, Options)`.
+pub fn decode_packet(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let ty = match x[0] {
+        t if t == Eterm::small(0) || t == a("raw") => Ty::Raw,
+        t if t == Eterm::small(1) => Ty::P1,
+        t if t == Eterm::small(2) => Ty::P2,
+        t if t == Eterm::small(4) => Ty::P4,
+        t if t == a("sunrm") => Ty::Rm,
+        t if t == a("fcgi") => Ty::Fcgi,
+        t if t == a("tpkt") => Ty::Tpkt,
+        t if t == a("line") => Ty::Line,
+        t if t == a("http") => Ty::Http {
+            headers: false,
+            bin: false,
+        },
+        t if t == a("httph") => Ty::Http {
+            headers: true,
+            bin: false,
+        },
+        t if t == a("http_bin") => Ty::Http {
+            headers: false,
+            bin: true,
+        },
+        t if t == a("httph_bin") => Ty::Http {
+            headers: true,
+            bin: true,
+        },
+        _ => return Err(Exc::badarg()),
+    };
+    let bin = x[1];
+    if !bin.is_bitstring() || x[2].proper_list_len().is_none() {
+        return Err(Exc::badarg());
+    }
+    let (mut max_plen, mut trunc_len, mut delim) = (0u32, 0u32, b'\n');
+    for o in x[2].list_iter() {
+        let ok = o.is_tuple() && o.tuple_elems().len() == 2 && {
+            let (k, v) = (o.tuple_elems()[0], o.tuple_elems()[1]);
+            match get_u32(v) {
+                Some(v) if k == a("packet_size") => {
+                    max_plen = v;
+                    true
+                }
+                Some(v) if k == a("line_length") => {
+                    trunc_len = v;
+                    true
+                }
+                Some(v) if k == a("line_delimiter") && ty == Ty::Line && v <= 255 => {
+                    delim = v as u8;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if !ok {
+            return Err(Exc::badarg());
+        }
+    }
+    // ERTS works on the byte-aligned bytes; a bitstring with trailing bits is `badarg`.
+    let data = crate::binary::as_bytes(bin).ok_or_else(Exc::badarg)?;
+    let mut http_state = matches!(ty, Ty::Http { headers: true, .. });
+    let plen = match get_length(ty, data, max_plen, trunc_len, delim) {
+        Length::Error => {
+            return Ok(heap::make_tuple(p, &[Eterm::ERROR, a("invalid")]));
+        }
+        Length::More(None) => {
+            return Ok(heap::make_tuple(p, &[a("more"), Eterm::UNDEFINED]));
+        }
+        Length::More(Some(n)) => {
+            let n = heap::make_int(p, n as i64);
+            return Ok(heap::make_tuple(p, &[a("more"), n]));
+        }
+        Length::Packet(n) if n > data.len() => {
+            let n = heap::make_int(p, n as i64);
+            return Ok(heap::make_tuple(p, &[a("more"), n]));
+        }
+        Length::Packet(n) => n,
+    };
+    let packet = &data[..plen];
+    let res = match ty {
+        Ty::Http { bin, .. } => http_parse(p, packet, &mut http_state, bin),
+        _ => {
+            let (start, len) = body(ty, packet);
+            sub(p, bin, start, len)
+        }
+    };
+    let rest = sub(p, bin, plen, data.len() - plen);
+    Ok(heap::make_tuple(p, &[Eterm::OK, res, rest]))
+}
+
+/// Byte range `[start, start + len)` of the (byte-aligned) binary `bin`: a sub-binary (as
+/// in ERTS, no copy of a large packet body), or a heap binary when short.
+fn sub(p: &mut Process, bin: Eterm, start: usize, len: usize) -> Eterm {
+    if len <= crate::term::HEAP_BIN_LIMIT {
+        let bytes = crate::binary::as_bytes(bin).unwrap_or(&[]);
+        return heap::make_binary(p, &bytes[start..start + len]);
+    }
+    let (_, off, _) = crate::binary::parts(bin);
+    let orig = if bin.subtag() == abi::HDR_SUB_BIN {
+        bin.word_term(2)
+    } else {
+        bin
+    };
+    let (_, orig_off, _) = crate::binary::parts(orig);
+    heap::make_sub_binary(p, orig, off - orig_off + start as u64 * 8, len as u64 * 8)
+}
+
+enum Length {
+    Error,
+    /// `{more, undefined}` (`None`) or `{more, Total}`.
+    More(Option<usize>),
+    Packet(usize),
+}
+
+/// `packet_get_length`.
+fn get_length(ty: Ty, d: &[u8], max_plen: u32, trunc_len: u32, delim: u8) -> Length {
+    let n = d.len();
+    let be = |b: &[u8]| b.iter().fold(0u64, |acc, &x| acc << 8 | x as u64);
+    let (hlen, plen) = match ty {
+        Ty::Raw => {
+            return if n == 0 {
+                Length::More(None)
+            } else {
+                Length::Packet(n)
+            }
+        }
+        Ty::P1 | Ty::P2 | Ty::P4 | Ty::Rm => {
+            let h = match ty {
+                Ty::P1 => 1,
+                Ty::P2 => 2,
+                _ => 4,
+            };
+            if n < h {
+                return Length::More(None);
+            }
+            let mut l = be(&d[..h]);
+            if ty == Ty::Rm {
+                l &= 0x7fff_ffff;
+            }
+            (h, l)
+        }
+        Ty::Fcgi => {
+            if n < 8 {
+                return Length::More(None);
+            }
+            if d[0] != 1 {
+                return Length::Error;
+            }
+            (8, (be(&d[4..6]) + d[6] as u64))
+        }
+        Ty::Tpkt => {
+            if n < 4 {
+                return Length::More(None);
+            }
+            if d[0] != 3 {
+                return Length::Error;
+            }
+            // Unsigned C arithmetic: a length field below 4 wraps to a huge size.
+            (4, (be(&d[2..4]) as u32).wrapping_sub(4) as u64)
+        }
+        Ty::Line => {
+            let (max, trunc) = (max_plen as usize, trunc_len as usize);
+            return match d.iter().position(|&c| c == delim) {
+                None => {
+                    if max != 0 && n > max {
+                        Length::Error
+                    } else if trunc != 0 && n >= trunc {
+                        Length::Packet(trunc)
+                    } else {
+                        Length::More(None)
+                    }
+                }
+                Some(i) => {
+                    let len = i + 1;
+                    if max != 0 && len > max {
+                        Length::Error
+                    } else if trunc != 0 && len > trunc {
+                        Length::Packet(trunc)
+                    } else {
+                        Length::Packet(len)
+                    }
+                }
+            };
+        }
+        Ty::Http { headers, .. } => return http_length(d, headers, max_plen, trunc_len),
+    };
+    // `remain`.
+    let max = if max_plen == 0 {
+        (i32::MAX as u64) - hlen as u64
+    } else {
+        max_plen as u64
+    };
+    if plen > max {
+        return Length::Error;
+    }
+    let total = hlen as u64 + plen;
+    if (n as u64) < total {
+        Length::More(Some(total as usize))
+    } else {
+        Length::Packet(total as usize)
+    }
+}
+
+fn http_length(d: &[u8], headers: bool, max_plen: u32, trunc_len: u32) -> Length {
+    let n = d.len();
+    if (n == 1 && d[0] == b'\n') || (n == 2 && d[0] == b'\r' && d[1] == b'\n') {
+        return Length::Packet(n);
+    }
+    let max = if max_plen == 0 { trunc_len } else { max_plen } as usize;
+    let mut from = 0usize;
+    loop {
+        let Some(i) = d[from..].iter().position(|&c| c == b'\n') else {
+            if max != 0 && n >= max {
+                return Length::Error;
+            }
+            return Length::More(None);
+        };
+        let plen = from + i + 1;
+        if !headers {
+            if max != 0 && plen > max {
+                return Length::Error;
+            }
+            return Length::Packet(plen);
+        }
+        if plen < n {
+            if (d[plen] == b' ' || d[plen] == b'\t') && plen > 2 {
+                // Header value continues on the next line.
+                from = plen;
+                continue;
+            }
+            if max != 0 && plen > max {
+                return Length::Error;
+            }
+            return Length::Packet(plen);
+        }
+        if max != 0 && plen > max {
+            return Length::Error;
+        }
+        return Length::More(None);
+    }
+}
+
+/// `packet_get_body`: `(start, len)` of the packet body.
+fn body(ty: Ty, packet: &[u8]) -> (usize, usize) {
+    let n = packet.len();
+    match ty {
+        Ty::P1 => (1, n - 1),
+        Ty::P2 => (2, n - 2),
+        Ty::P4 => (4, n - 4),
+        Ty::Fcgi => (0, n - packet[6] as usize),
+        _ => (0, n),
+    }
+}
+
+/// `tspecial` of the ERTS HTTP parser.
+fn is_tspecial(c: u8) -> bool {
+    // ERTS: 0..=32 and 128.. are special, 127 (DEL) is not.
+    !(33..128).contains(&c) || b"()<>@,;:\\\"/[]?={} \t".contains(&c)
+}
+
+fn is_sp(c: u8) -> bool {
+    c == b' ' || c == b'\t'
+}
+
+/// An HTTP string: a charlist, or (`http_bin`) a binary.
+fn hstr(p: &mut Process, s: &[u8], bin: bool) -> Eterm {
+    if bin {
+        heap::make_binary(p, s)
+    } else {
+        heap::make_bytelist(p, s)
+    }
+}
+
+/// `packet_parse_http` + the Erlang callbacks of `erl_bif_port.c`.
+fn http_parse(p: &mut Process, buf: &[u8], state: &mut bool, bin: bool) -> Eterm {
+    match http_parse_inner(p, buf, state, bin) {
+        Some(t) => t,
+        None => {
+            let line = hstr(p, buf, bin);
+            heap::make_tuple(p, &[a("http_error"), line])
+        }
+    }
+}
+
+/// Parses decimal digits at `*i`; `None` when there are none.
+fn digits(s: &[u8], i: &mut usize) -> Option<i64> {
+    let start = *i;
+    let mut v: i64 = 0;
+    while *i < s.len() && s[*i].is_ascii_digit() {
+        v = v.wrapping_mul(10).wrapping_add((s[*i] - b'0') as i64);
+        *i += 1;
+    }
+    (*i > start).then_some(v)
+}
+
+fn skip_sp(s: &[u8], i: &mut usize) -> bool {
+    let start = *i;
+    while *i < s.len() && is_sp(s[*i]) {
+        *i += 1;
+    }
+    *i > start
+}
+
+/// `HTTP/Major.Minor` at `*i`.
+fn http_version(s: &[u8], i: &mut usize) -> Option<(i64, i64)> {
+    if !s[*i..].starts_with(b"HTTP/") {
+        return None;
+    }
+    *i += 5;
+    let major = digits(s, i)?;
+    if *i >= s.len() || s[*i] != b'.' {
+        return None;
+    }
+    *i += 1;
+    let minor = digits(s, i)?;
+    Some((major, minor))
+}
+
+fn http_parse_inner(p: &mut Process, buf: &[u8], state: &mut bool, bin: bool) -> Option<Eterm> {
+    // Remove the trailing CRLF (or LF).
+    let mut n = buf.len();
+    if n >= 2 && buf[n - 2] == b'\r' {
+        n -= 2;
+    } else if n >= 1 && buf[n - 1] == b'\n' {
+        n -= 1;
+    }
+    let s = &buf[..n];
+    if !*state {
+        if s.starts_with(b"HTTP/") {
+            // Status-Line = HTTP-Version SP Status-Code SP Reason-Phrase
+            let mut i = 0;
+            let (major, minor) = http_version(s, &mut i)?;
+            if i == s.len() || !skip_sp(s, &mut i) {
+                return None;
+            }
+            let status = digits(s, &mut i).unwrap_or(0);
+            if !skip_sp(s, &mut i) && i < s.len() {
+                return None;
+            }
+            *state = true;
+            let phrase = hstr(p, &s[i..], bin);
+            let ver = heap::make_tuple(p, &[Eterm::small(major), Eterm::small(minor)]);
+            return Some(heap::make_tuple(
+                p,
+                &[a("http_response"), ver, Eterm::small(status), phrase],
+            ));
+        }
+        // Request-Line = Method SP Request-URI SP HTTP-Version
+        let mut i = 0;
+        while i < s.len() && !is_tspecial(s[i]) {
+            i += 1;
+        }
+        let meth = &s[..i];
+        if i == s.len() || meth.is_empty() || !is_sp(s[i]) {
+            return None;
+        }
+        skip_sp(s, &mut i);
+        let uri_start = i;
+        while i < s.len() && !is_sp(s[i]) {
+            i += 1;
+        }
+        let uri = &s[uri_start..i];
+        if uri.is_empty() {
+            return None;
+        }
+        skip_sp(s, &mut i);
+        let (major, minor) = if i == s.len() {
+            (0, 9)
+        } else {
+            if s.len() - i < 8 {
+                return None;
+            }
+            http_version(s, &mut i)?
+        };
+        *state = true;
+        let meth_t = match HTTP_METHODS.iter().find(|m| m.as_bytes() == meth) {
+            Some(m) => a(m),
+            None => hstr(p, meth, bin),
+        };
+        let uri_t = http_uri(p, uri, bin);
+        let ver = heap::make_tuple(p, &[Eterm::small(major), Eterm::small(minor)]);
+        return Some(heap::make_tuple(
+            p,
+            &[a("http_request"), meth_t, uri_t, ver],
+        ));
+    }
+    if s.is_empty() {
+        *state = false;
+        return Some(a("http_eoh"));
+    }
+    // Header: canonical name ("content-type" -> "Content-Type").
+    let mut name = Vec::with_capacity(HTTP_MAX_NAME_LEN);
+    let mut up = true;
+    let mut i = 0;
+    while !is_tspecial(s[i]) {
+        if name.len() < HTTP_MAX_NAME_LEN {
+            let mut c = s[i];
+            if up {
+                c = c.to_ascii_uppercase();
+                up = false;
+            } else if c.is_ascii_uppercase() {
+                c = c.to_ascii_lowercase();
+            } else if c == b'-' {
+                up = true;
+            }
+            name.push(c);
+        }
+        i += 1;
+        if i == s.len() {
+            return None;
+        }
+    }
+    if s[i] != b':' {
+        return None;
+    }
+    let name_len = i;
+    i += 1;
+    skip_sp(s, &mut i);
+    let (bit, name_t) = if name_len <= HTTP_MAX_NAME_LEN {
+        match HTTP_HEADERS
+            .iter()
+            .position(|h| h.as_bytes() == name.as_slice())
+        {
+            Some(ix) => (ix as i64 + 1, a(HTTP_HEADERS[ix])),
+            None => (0, hstr(p, &name, bin)),
+        }
+    } else {
+        (0, hstr(p, &s[..name_len], bin))
+    };
+    let oname = hstr(p, &s[..name_len], bin);
+    let value = hstr(p, &s[i..], bin);
+    Some(heap::make_tuple(
+        p,
+        &[a("http_header"), Eterm::small(bit), name_t, oname, value],
+    ))
+}
+
+/// `http_parse_uri` + `http_bld_uri`.
+fn http_uri(p: &mut Process, u: &[u8], bin: bool) -> Eterm {
+    if u == b"*" {
+        return a("*");
+    }
+    if u.len() <= 1 || u[0] == b'/' {
+        let s = hstr(p, u, bin);
+        return heap::make_tuple(p, &[a("abs_path"), s]);
+    }
+    let lower: Vec<u8> = u.iter().take(8).map(|c| c.to_ascii_lowercase()).collect();
+    let scheme = if lower.starts_with(b"http://") {
+        Some((a("http"), 7))
+    } else if lower.starts_with(b"https://") {
+        Some((a("https"), 8))
+    } else {
+        None
+    };
+    if let Some((sch, skip)) = scheme {
+        let rest = &u[skip..];
+        let (hostport, path): (&[u8], &[u8]) = match rest.iter().position(|&c| c == b'/') {
+            None => (rest, b"/"),
+            Some(i) => (&rest[..i], &rest[i..]),
+        };
+        let (host, port) = absolute_host(hostport);
+        let host_t = hstr(p, host, bin);
+        let path_t = hstr(p, path, bin);
+        let port_t = match port {
+            0 => Eterm::UNDEFINED,
+            n => Eterm::small(n),
+        };
+        return heap::make_tuple(p, &[a("absoluteURI"), sch, host_t, port_t, path_t]);
+    }
+    match u.iter().position(|&c| c == b':') {
+        None => hstr(p, u, bin),
+        Some(i) => {
+            let s1 = hstr(p, &u[..i], bin);
+            let s2 = hstr(p, &u[i + 1..], bin);
+            heap::make_tuple(p, &[a("scheme"), s1, s2])
+        }
+    }
+}
+
+/// `host[:port]` / `[v6]:port` of an absolute URI (`http_parse_absoluteURI`); port 0 =
+/// undefined.
+fn absolute_host(hp: &[u8]) -> (&[u8], i64) {
+    let Some(colon) = hp.iter().position(|&c| c == b':') else {
+        return (hp, 0);
+    };
+    let port_of = |s: &[u8]| -> i64 {
+        let mut i = 0;
+        let v = digits(s, &mut i).unwrap_or(0);
+        if i == s.len() && v != 0 {
+            v
+        } else {
+            0
+        }
+    };
+    if hp[0] == b'[' {
+        if let Some(close) = hp.iter().position(|&c| c == b']') {
+            let host = &hp[..close + 1];
+            let last_colon = hp.iter().rposition(|&c| c == b':');
+            let port = if last_colon == Some(close + 1) {
+                port_of(&hp[close + 2..])
+            } else {
+                0
+            };
+            return (host, port);
+        }
+    }
+    (&hp[..colon], port_of(&hp[colon + 1..]))
+}
