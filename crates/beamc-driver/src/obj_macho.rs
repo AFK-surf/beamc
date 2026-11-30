@@ -45,8 +45,9 @@ fn align_up(v: usize, a: usize) -> usize {
     v.div_ceil(a) * a
 }
 
-struct NSym {
-    name: String,
+struct NSym<'a> {
+    /// The symbol's name without the Mach-O `_` prefix (written as `_` + `raw`).
+    raw: &'a str,
     ty: u8,
     sect: u8,
     value: u64,
@@ -80,12 +81,14 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
         SymSection::Rodata => 2u8,
         SymSection::Relro => 3u8,
     };
-    // Symbols: locals, external definitions (sorted), undefined (sorted).
+    // Symbols: locals, external definitions (sorted), undefined (sorted). Names are kept
+    // unprefixed (borrowed from `p`): `_` + name orders and compares exactly as name, so
+    // no per-symbol / per-relocation `format!` is needed (Track 10B).
     let mut locals = Vec::new();
     let mut extdefs = Vec::new();
     for d in &p.symbols {
         let s = NSym {
-            name: format!("_{}", d.name),
+            raw: d.name.as_str(),
             ty: if d.global { N_SECT | N_EXT } else { N_SECT },
             sect: sect_ord(d.section),
             value: (sect_addr(d.section) + d.offset as usize) as u64,
@@ -96,44 +99,40 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
             locals.push(s);
         }
     }
-    extdefs.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut undefs: Vec<String> = Vec::new();
-    {
-        // Hash sets keep this O(symbols + relocations) instead of O(S × R).
-        let defined: std::collections::HashSet<&str> = locals
-            .iter()
-            .chain(extdefs.iter())
-            .map(|s| s.name.as_str())
-            .collect();
-        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        for r in p.relocs.iter().chain(p.relro_relocs.iter()) {
-            let n = format!("_{}", r.symbol);
-            if !defined.contains(n.as_str()) && seen.insert(n.clone()) {
-                undefs.push(n);
-            }
+    extdefs.sort_by(|a, b| a.raw.cmp(b.raw));
+    // Name -> first symbol index (locals, then external definitions, then undefined).
+    let mut index_of: std::collections::HashMap<&str, u32> =
+        std::collections::HashMap::with_capacity(p.symbols.len() + p.symbols.len() / 4 + 64);
+    for (i, s) in locals.iter().chain(extdefs.iter()).enumerate() {
+        index_of.entry(s.raw).or_insert(i as u32);
+    }
+    let mut undefs: Vec<&str> = Vec::new();
+    for r in p.relocs.iter().chain(p.relro_relocs.iter()) {
+        let n = r.symbol.as_str();
+        if !index_of.contains_key(n) {
+            // Provisional entry marks it seen; its index is assigned after sorting.
+            index_of.insert(n, u32::MAX);
+            undefs.push(n);
         }
     }
-    undefs.sort();
+    undefs.sort_unstable();
     let nlocal = locals.len();
     let nextdef = extdefs.len();
+    let ndef = nlocal + nextdef;
+    for (k, u) in undefs.iter().enumerate() {
+        index_of.insert(u, (ndef + k) as u32);
+    }
     let mut all: Vec<NSym> = locals;
     all.extend(extdefs);
     for u in &undefs {
         all.push(NSym {
-            name: u.clone(),
+            raw: u,
             ty: N_EXT,
             sect: 0,
             value: 0,
         });
     }
-    let mut index_of: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
-    for (i, s) in all.iter().enumerate() {
-        index_of.entry(s.name.as_str()).or_insert(i as u32);
-    }
-    let sym_index = |name: &str| -> Option<u32> {
-        let n = format!("_{name}");
-        index_of.get(n.as_str()).copied()
-    };
+    let sym_index = |name: &str| -> Option<u32> { index_of.get(name).copied() };
     // Relocations (implicit addends are written into the section contents).
     let mut text = p.text.clone();
     let mut text_relocs = Vec::new();
@@ -174,11 +173,13 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
         );
     }
     // String table and nlist entries.
-    let mut strtab = vec![b' ', 0u8];
-    let mut nlist = Vec::new();
+    let mut strtab = Vec::with_capacity(2 + all.iter().map(|s| s.raw.len() + 2).sum::<usize>() + 8);
+    strtab.extend_from_slice(&[b' ', 0u8]);
+    let mut nlist = Vec::with_capacity(all.len() * 16);
     for s in &all {
         let off = strtab.len() as u32;
-        strtab.extend_from_slice(s.name.as_bytes());
+        strtab.push(b'_');
+        strtab.extend_from_slice(s.raw.as_bytes());
         strtab.push(0);
         u32le(&mut nlist, off);
         nlist.push(s.ty);

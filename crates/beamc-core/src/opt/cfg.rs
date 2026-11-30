@@ -3,7 +3,7 @@
 
 use super::ir;
 use super::util::{BitSet, Stack};
-use crate::ssa::{BlockId, SsaFunction, SsaInstr, ValId, ValType};
+use crate::ssa::{BlockId, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
 use alloc::vec::Vec;
 
 pub const NONE: u32 = u32::MAX;
@@ -109,31 +109,68 @@ pub fn block_succs(f: &SsaFunction, b: usize) -> Vec<u32> {
 /// `block_succs` with a caller-provided `Dedup` over the blocks of `f`.
 pub fn block_succs_dedup(f: &SsaFunction, b: usize, d: &mut Dedup) -> Vec<u32> {
     let mut out = Vec::new();
+    d.next_list();
+    push_block_succs(f, b, d, &mut out);
+    out
+}
+
+/// Append the successors of block `b` to `out` (side exits in instruction order, then the
+/// terminator arms in `ir::term_arms` order), skipping out-of-range targets and targets
+/// already in the current `d` list. Allocation-free (Track 10B: `ir::term_succs` built two
+/// temporary vectors per block, a third of `cfg::build`).
+fn push_block_succs(f: &SsaFunction, b: usize, d: &mut Dedup, out: &mut Vec<u32>) {
     let nb = f.blocks.len() as u32;
     let blk = &f.blocks[b];
-    d.next_list();
     let mut i = 0;
     while i < blk.instrs.len() {
         if let Some(t) = ir::instr_side_exit(&blk.instrs[i]) {
             if t.0 < nb {
-                d.push(&mut out, t.0);
+                d.push(out, t.0);
             }
         }
         i += 1;
     }
-    let mut ts: Vec<BlockId> = Vec::new();
-    ir::term_succs(&blk.term, &mut ts);
-    let mut k = 0;
-    while k < ts.len() {
-        if ts[k].0 < nb {
-            d.push(&mut out, ts[k].0);
-        }
-        k += 1;
-    }
-    out
+    push_term_succs(&blk.term, nb, d, out);
 }
 
-pub fn build(f: &SsaFunction) -> Cfg {
+/// The block targets of terminator `t` in `ir::term_arms` order (jump target; then, else;
+/// switch cases, default), skipping targets `>= nb` and duplicates of the current `d` list.
+fn push_term_succs(t: &SsaTerm, nb: u32, d: &mut Dedup, out: &mut Vec<u32>) {
+    match t {
+        SsaTerm::Jump { target, .. } => {
+            if target.0 < nb {
+                d.push(out, target.0);
+            }
+        }
+        SsaTerm::Branch {
+            then_bb, else_bb, ..
+        } => {
+            if then_bb.0 < nb {
+                d.push(out, then_bb.0);
+            }
+            if else_bb.0 < nb {
+                d.push(out, else_bb.0);
+            }
+        }
+        SsaTerm::Switch { cases, default, .. } => {
+            let mut k = 0;
+            while k < cases.len() {
+                let c = cases[k].target.0;
+                if c < nb {
+                    d.push(out, c);
+                }
+                k += 1;
+            }
+            if default.0 < nb {
+                d.push(out, default.0);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Successor lists of every block of `f` (`block_succs_dedup` per block).
+fn all_succs(f: &SsaFunction) -> Vec<Vec<u32>> {
     let n = f.blocks.len();
     let mut succs = Vec::with_capacity(n);
     let mut d = Dedup::new(n);
@@ -142,29 +179,16 @@ pub fn build(f: &SsaFunction) -> Cfg {
         succs.push(block_succs_dedup(f, b, &mut d));
         b += 1;
     }
-    build_graph(succs)
+    succs
 }
 
-/// Dominators etc. of an arbitrary graph rooted at node 0.
-pub fn build_graph(succs: Vec<Vec<u32>>) -> Cfg {
+pub fn build(f: &SsaFunction) -> Cfg {
+    build_graph(all_succs(f))
+}
+
+/// Iterative DFS from node 0: the reachable nodes in post-order.
+fn post_order(succs: &[Vec<u32>]) -> Vec<u32> {
     let n = succs.len();
-    let mut preds: Vec<Vec<u32>> = Vec::with_capacity(n);
-    let mut b = 0;
-    while b < n {
-        preds.push(Vec::new());
-        b += 1;
-    }
-    b = 0;
-    while b < n {
-        let mut k = 0;
-        while k < succs[b].len() {
-            let s = succs[b][k] as usize;
-            preds[s].push(b as u32);
-            k += 1;
-        }
-        b += 1;
-    }
-    // Iterative DFS post-order.
     let mut post: Vec<u32> = Vec::with_capacity(n);
     let mut visited = BitSet::new(n);
     if n > 0 {
@@ -186,15 +210,122 @@ pub fn build_graph(succs: Vec<Vec<u32>>) -> Cfg {
             }
         }
     }
-    let mut rpo = Vec::with_capacity(post.len());
-    let mut i = post.len();
-    while i > 0 {
-        i -= 1;
-        rpo.push(post[i]);
+    post
+}
+
+/// Reverse `v` in place.
+fn reverse_in_place(v: &mut [u32]) {
+    let m = v.len();
+    let mut i = 0;
+    while i < m / 2 {
+        v.swap(i, m - 1 - i);
+        i += 1;
     }
+}
+
+/// The reachable blocks of `f` in reverse post-order: exactly `build(f).rpo`, without the
+/// predecessor lists and the dominator tree.
+pub fn rpo(f: &SsaFunction) -> Vec<u32> {
+    let mut r = post_order(&all_succs(f));
+    reverse_in_place(&mut r);
+    r
+}
+
+/// Does a DFS from the entry of `f` (the one `build` performs) meet an edge to a block
+/// still on the DFS stack? Every natural-loop back edge `t -> h` (`h dom t`) is such a
+/// retreating edge, so `false` means `natural_loops(f, &build(f))` has no header.
+pub fn has_retreating_edge(f: &SsaFunction) -> bool {
+    let succs = all_succs(f);
+    let n = succs.len();
+    let mut found = false;
+    if n > 0 {
+        // 0 = unvisited, 1 = on the stack, 2 = finished.
+        let mut state: Vec<u8> = Vec::new();
+        state.resize(n, 0);
+        let mut st: Stack<(u32, u32)> = Stack::new();
+        state[0] = 1;
+        st.push((0, 0));
+        while !st.is_empty() {
+            let top = st.top_mut();
+            let (blk, k) = *top;
+            if (k as usize) < succs[blk as usize].len() {
+                top.1 = k + 1;
+                let s = succs[blk as usize][k as usize] as usize;
+                if state[s] == 0 {
+                    state[s] = 1;
+                    st.push((s as u32, 0));
+                } else if state[s] == 1 {
+                    found = true;
+                }
+            } else {
+                state[blk as usize] = 2;
+                st.take();
+            }
+        }
+    }
+    found
+}
+
+/// The blocks of `f` reachable from the entry: `b` is in the set iff `build(f).reachable(b)`.
+pub fn reachable_set(f: &SsaFunction) -> BitSet {
+    let succs = all_succs(f);
+    let n = succs.len();
+    let mut seen = BitSet::new(n);
+    if n > 0 {
+        let mut st: Stack<u32> = Stack::new();
+        seen.insert(0);
+        st.push(0);
+        while !st.is_empty() {
+            let x = st.take() as usize;
+            let mut k = 0;
+            while k < succs[x].len() {
+                let s = succs[x][k];
+                if seen.insert(s as usize) {
+                    st.push(s);
+                }
+                k += 1;
+            }
+        }
+    }
+    seen
+}
+
+/// Dominators etc. of an arbitrary graph rooted at node 0.
+pub fn build_graph(succs: Vec<Vec<u32>>) -> Cfg {
+    let n = succs.len();
+    // Predecessor lists, each allocated once at its exact size.
+    let mut indeg: Vec<u32> = Vec::new();
+    indeg.resize(n, 0);
+    let mut b = 0;
+    while b < n {
+        let mut k = 0;
+        while k < succs[b].len() {
+            indeg[succs[b][k] as usize] += 1;
+            k += 1;
+        }
+        b += 1;
+    }
+    let mut preds: Vec<Vec<u32>> = Vec::with_capacity(n);
+    b = 0;
+    while b < n {
+        preds.push(Vec::with_capacity(indeg[b] as usize));
+        b += 1;
+    }
+    b = 0;
+    while b < n {
+        let mut k = 0;
+        while k < succs[b].len() {
+            let s = succs[b][k] as usize;
+            preds[s].push(b as u32);
+            k += 1;
+        }
+        b += 1;
+    }
+    let mut rpo = post_order(&succs);
+    reverse_in_place(&mut rpo);
     let mut rpo_index = Vec::new();
     rpo_index.resize(n, NONE);
-    i = 0;
+    let mut i = 0;
     while i < rpo.len() {
         rpo_index[rpo[i] as usize] = i as u32;
         i += 1;
@@ -231,19 +362,38 @@ pub fn build_graph(succs: Vec<Vec<u32>>) -> Cfg {
             }
         }
     }
-    // Dominator tree numbering.
-    let mut children: Vec<Vec<u32>> = Vec::with_capacity(n);
-    b = 0;
-    while b < n {
-        children.push(Vec::new());
-        b += 1;
-    }
+    // Dominator tree as flat child lists (`kids[kid_start[d]..kid_start[d + 1]]`, children
+    // in reverse post-order), then pre-order numbering.
+    let mut kid_start: Vec<u32> = Vec::new();
+    kid_start.resize(n + 1, 0);
     i = 1;
     while i < rpo.len() {
-        let blk = rpo[i] as usize;
-        let d = idom[blk];
+        let d = idom[rpo[i] as usize];
         if d != NONE {
-            children[d as usize].push(blk as u32);
+            kid_start[d as usize + 1] += 1;
+        }
+        i += 1;
+    }
+    b = 0;
+    while b < n {
+        kid_start[b + 1] += kid_start[b];
+        b += 1;
+    }
+    // Reuse `indeg` as the fill cursor of each child list.
+    b = 0;
+    while b < n {
+        indeg[b] = kid_start[b];
+        b += 1;
+    }
+    let mut kids: Vec<u32> = Vec::new();
+    kids.resize(kid_start[n] as usize, 0);
+    i = 1;
+    while i < rpo.len() {
+        let blk = rpo[i];
+        let d = idom[blk as usize];
+        if d != NONE {
+            kids[indeg[d as usize] as usize] = blk;
+            indeg[d as usize] += 1;
         }
         i += 1;
     }
@@ -260,9 +410,11 @@ pub fn build_graph(succs: Vec<Vec<u32>>) -> Cfg {
         while !st.is_empty() {
             let top = st.top_mut();
             let (blk, k) = *top;
-            if (k as usize) < children[blk as usize].len() {
+            let lo = kid_start[blk as usize];
+            let hi = kid_start[blk as usize + 1];
+            if lo + k < hi {
                 top.1 = k + 1;
-                let c = children[blk as usize][k as usize];
+                let c = kids[(lo + k) as usize];
                 dom_pre[c as usize] = counter;
                 counter += 1;
                 st.push((c, 0));
@@ -557,24 +709,31 @@ pub fn natural_loops(f: &SsaFunction, cfg: &Cfg) -> Loops {
     let n = f.blocks.len();
     let mut headers: Vec<u32> = Vec::new();
     let mut bodies: Vec<BitSet> = Vec::new();
+    let mut st: Stack<u32> = Stack::new();
     let mut r = 0;
     while r < cfg.rpo.len() {
         let h = cfg.rpo[r] as usize;
-        let mut body = BitSet::new(n);
+        // A header has a back edge `t -> h` with `h dom t`; only headers get a body set
+        // (Track 10B: one `n`-bit set per block made loop detection quadratic).
         let mut is_header = false;
-        let mut st: Stack<u32> = Stack::new();
         let mut p = 0;
         while p < cfg.preds[h].len() {
             let t = cfg.preds[h][p] as usize;
             if cfg.reachable(t) && cfg.dominates(h, t) {
                 is_header = true;
-                if t != h && body.insert(t) {
-                    st.push(t as u32);
-                }
             }
             p += 1;
         }
         if is_header {
+            let mut body = BitSet::new(n);
+            p = 0;
+            while p < cfg.preds[h].len() {
+                let t = cfg.preds[h][p] as usize;
+                if cfg.reachable(t) && cfg.dominates(h, t) && t != h && body.insert(t) {
+                    st.push(t as u32);
+                }
+                p += 1;
+            }
             body.insert(h);
             while !st.is_empty() {
                 let x = st.take() as usize;

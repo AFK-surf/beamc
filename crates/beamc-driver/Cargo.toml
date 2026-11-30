@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 beamc-core = { path = "../beamc-core" }
 beamc-oracle = { path = "../beamc-oracle" }
+mimalloc = { version = "0.1", default-features = false }
 
 [dev-dependencies]
 # Built for the end-to-end tests, which link standalone executables against `libbeamrt.a`.

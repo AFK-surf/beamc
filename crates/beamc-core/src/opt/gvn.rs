@@ -234,7 +234,8 @@ struct Entry {
 
 pub fn gvn(p: &mut SsaProgram, fi: usize) -> u32 {
     let f = &mut p.functions[fi];
-    let g = cfg::build(f);
+    // Only the block order of `cfg::build` is needed here (Track 10B).
+    let rpo = cfg::rpo(f);
     let sg = cfg::build_seg(f);
     let mut cap: usize = 16;
     let mut total = 0usize;
@@ -251,19 +252,21 @@ pub fn gvn(p: &mut SsaProgram, fi: usize) -> u32 {
     let mut entries: Vec<Entry> = Vec::new();
     let mut subst = rewrite::identity_subst(f.val_types.len());
     let mut removed: u32 = 0;
-    let mut new_lists: Vec<Option<Vec<SsaInstr>>> = Vec::new();
-    new_lists.resize(f.blocks.len(), None);
+    // Removed instructions per block (`gone[b][i]`). Instructions stay at their original
+    // indices until the end (availability queries use original indices and read the side
+    // exit of the defining instruction, which substitution never changes), so uses are
+    // substituted in place and the lists are compacted once at the end (Track 10B: the
+    // former code cloned every block list and then every instruction).
+    let mut gone: Vec<Vec<bool>> = Vec::new();
+    gone.resize(f.blocks.len(), Vec::new());
     let mut r = 0;
-    while r < g.rpo.len() {
-        let blk_i = g.rpo[r] as usize;
-        let old = f.blocks[blk_i].instrs.clone();
-        let mut out = Vec::with_capacity(old.len());
+    while r < rpo.len() {
+        let blk_i = rpo[r] as usize;
+        let n_ins = f.blocks[blk_i].instrs.len();
         let mut i = 0;
-        while i < old.len() {
-            let mut ins = old[i].clone();
-            super::ir::instr_subst_uses(&mut ins, &subst);
-            let mut keep = true;
-            if let Some((k, dst)) = key_of(&f.val_types, &ins) {
+        while i < n_ins {
+            super::ir::instr_subst_uses(&mut f.blocks[blk_i].instrs[i], &subst);
+            if let Some((k, dst)) = key_of(&f.val_types, &f.blocks[blk_i].instrs[i]) {
                 let h = hash(&k) as usize & (cap - 1);
                 let mut slot = h;
                 let mut found: Option<ValId> = None;
@@ -274,8 +277,7 @@ pub fn gvn(p: &mut SsaProgram, fi: usize) -> u32 {
                         probing = false;
                     } else {
                         let en = &entries[(e - 1) as usize];
-                        if found.is_none()
-                            && en.key == k
+                        if en.key == k
                             && sg.available(
                                 f,
                                 DefSite::Instr {
@@ -286,15 +288,22 @@ pub fn gvn(p: &mut SsaProgram, fi: usize) -> u32 {
                                 i as u32,
                             )
                         {
+                            // The first match in probe order wins; the free slot is only
+                            // needed when nothing matches.
                             found = Some(en.val);
+                            probing = false;
+                        } else {
+                            slot = (slot + 1) & (cap - 1);
                         }
-                        slot = (slot + 1) & (cap - 1);
                     }
                 }
                 match found {
                     Some(v) => {
                         subst[dst.0 as usize] = v;
-                        keep = false;
+                        if gone[blk_i].is_empty() {
+                            gone[blk_i].resize(n_ins, false);
+                        }
+                        gone[blk_i][i] = true;
                         removed += 1;
                     }
                     None => {
@@ -308,20 +317,23 @@ pub fn gvn(p: &mut SsaProgram, fi: usize) -> u32 {
                     }
                 }
             }
-            if keep {
-                out.push(ins);
-            }
             i += 1;
         }
-        // Keep the original list in place: later availability queries use original
-        // indices. The compacted lists are installed at the end.
-        new_lists[blk_i] = Some(out);
         r += 1;
     }
     let mut bb = 0;
-    while bb < new_lists.len() {
-        if let Some(l) = new_lists[bb].take() {
-            f.blocks[bb].instrs = l;
+    while bb < gone.len() {
+        if !gone[bb].is_empty() {
+            let mut old = core::mem::take(&mut f.blocks[bb].instrs);
+            let mut out = Vec::with_capacity(old.len());
+            let mut i = 0;
+            while i < old.len() {
+                if !gone[bb][i] {
+                    out.push(core::mem::replace(&mut old[i], SsaInstr::RecvRemove));
+                }
+                i += 1;
+            }
+            f.blocks[bb].instrs = out;
         }
         bb += 1;
     }
