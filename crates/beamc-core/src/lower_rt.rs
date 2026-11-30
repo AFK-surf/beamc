@@ -425,6 +425,8 @@ pub fn prim_is_call(op: &PrimOp) -> bool {
         // Hardware floating point / inline conversion and inline BIF fast paths
         // (`mach::sel_float_arith`, `sel_float_from_term`, `sel_bif`).
         PrimOp::FloatArith(_) | PrimOp::FloatFromTerm | PrimOp::Bif { .. } => false,
+        // Hardware compare of two unboxed floats (`mach::emit_compare`).
+        PrimOp::FloatCmp(_) => false,
         _ => true,
     }
 }

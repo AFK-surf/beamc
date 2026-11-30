@@ -284,6 +284,11 @@ impl X86Emitter {
         self.sse_rr(0xF2, true, 0x2A, x, r);
     }
 
+    /// `ucomisd xmm_a, xmm_b` (CF = `a < b`, ZF = `a == b` for ordered operands).
+    pub fn ucomisd(&mut self, xa: u8, xb: u8) {
+        self.sse_rr(0x66, false, 0x2E, xa, xb);
+    }
+
     /// `cvttsd2si r64, xmm` (truncating double -> signed 64-bit integer).
     pub fn cvttsd2si(&mut self, r: u8, x: u8) {
         self.sse_rr(0xF2, true, 0x2C, r, x);
@@ -587,6 +592,11 @@ fn encode_function(
             MachOp::FloatToInt { dst, src } => {
                 p.e.movq_x_r(XMM_FS0, *src);
                 p.e.cvttsd2si(*dst, XMM_FS0);
+            }
+            MachOp::FloatCmp { a, b } => {
+                p.e.movq_x_r(XMM_FS0, *a);
+                p.e.movq_x_r(XMM_FS1, *b);
+                p.e.ucomisd(XMM_FS0, XMM_FS1);
             }
         }
         i += 1;

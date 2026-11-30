@@ -503,6 +503,7 @@ pub fn is_pure_prim(op: &PrimOp) -> bool {
             | PrimOp::IsTaggedTuple { .. }
             | PrimOp::IsNativeRecord(_)
             | PrimOp::Cmp(_)
+            | PrimOp::FloatCmp(_)
             | PrimOp::FloatBox
             | PrimOp::FloatUnbox
     )

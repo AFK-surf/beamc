@@ -633,6 +633,11 @@ pub enum PrimOp {
     FloatBox,
     /// `[F64, F64]` (or `[F64]` for `Neg`) → F64; fails (`badarith`) on non-finite result.
     FloatArith(FloatOp),
+    /// `[F64, F64]` → Bool/Term: `lhs < rhs` (`Lt`) or `lhs >= rhs` (`Ge`) on two unboxed
+    /// floats (`opt::unbox` rewrites a `Cmp(Lt | Ge)` of two certain floats). Erlang floats
+    /// are never NaN, so the IEEE order is the term order (`-0.0 < 0.0` is false in both).
+    /// Pure, never fails; no other `CmpOp`.
+    FloatCmp(CmpOp),
     // ---- Inline BIFs ----
     /// `CallBif mod_atom:fun_atom(args)` of an `InlineBif` (rewritten by `opt::fold`): `[args]`
     /// → Term. Inline fast path; any other input calls the BIF itself (`beamrt_apply_mfa`) on

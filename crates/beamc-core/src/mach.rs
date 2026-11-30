@@ -360,6 +360,13 @@ pub enum MachOp {
         dst: u8,
         src: u8,
     },
+    /// Compare the doubles with bit patterns `a` and `b` (`ucomisd` / `fcmp`) and set the
+    /// flags as an unsigned integer compare would: `a < b` ⇔ `Cond::Ult`, `a >= b` ⇔
+    /// `Cond::Uge` (operands are never NaN: Erlang floats are finite).
+    FloatCmp {
+        a: u8,
+        b: u8,
+    },
 }
 
 /// Symbolic code/data addresses materialized with `MachOp::LeaSym`.
@@ -1402,6 +1409,19 @@ fn is_pure_compare(f: &SsaFunction, consts: &[Option<u64>], ins: &SsaInstr) -> b
         }
         SsaInstr::Prim {
             dsts,
+            op: PrimOp::FloatCmp(c),
+            args,
+            ..
+        } => {
+            dsts.len() == 1
+                && args.len() == 2
+                && f.val_types[dsts[0].0 as usize] == ValType::Bool
+                && f.val_types[args[0].0 as usize] == ValType::F64
+                && f.val_types[args[1].0 as usize] == ValType::F64
+                && (*c == CmpOp::Lt || *c == CmpOp::Ge)
+        }
+        SsaInstr::Prim {
+            dsts,
             op: PrimOp::Cmp(c),
             args,
             ..
@@ -2365,6 +2385,24 @@ fn emit_compare(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileError> {
     }
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
+    if let SsaInstr::Prim {
+        op: PrimOp::FloatCmp(c),
+        args,
+        ..
+    } = ins
+    {
+        require(
+            args.len() == 2
+                && vtype(s, args[0]) == ValType::F64
+                && vtype(s, args[1]) == ValType::F64
+                && (*c == CmpOp::Lt || *c == CmpOp::Ge),
+            "FloatCmp type mismatch",
+        )?;
+        let ra = get(s, args[0], s1)?;
+        let rb = get(s, args[1], s0)?;
+        emit(s, MachOp::FloatCmp { a: ra, b: rb });
+        return Ok(if *c == CmpOp::Lt { Cond::Ult } else { Cond::Uge });
+    }
     let (lt, lhs, rhs) = match ins {
         SsaInstr::CmpEq { lhs, rhs, .. } => (false, *lhs, *rhs),
         SsaInstr::CmpLt { lhs, rhs, .. } => (true, *lhs, *rhs),
@@ -4796,6 +4834,20 @@ fn sel_prim(
     match op {
         PrimOp::FloatBox => return sel_float_box(s, dsts, args),
         PrimOp::FloatUnbox => return sel_float_unbox(s, dsts, op, args, fail),
+        PrimOp::FloatCmp(_) => {
+            // Not fused into a branch: materialize the boolean.
+            require(dsts.len() == 1 && fail.is_none(), "FloatCmp shape")?;
+            let ins = SsaInstr::Prim {
+                dsts: dsts.to_vec(),
+                op: op.clone(),
+                args: args.to_vec(),
+                fail: None,
+            };
+            let c = emit_compare(s, &ins)?;
+            let s0 = s.ri.s0;
+            emit(s, MachOp::SetCC { cond: c, dst: s0 });
+            return finish_bool(s, dsts[0], s0);
+        }
         PrimOp::FloatArith(fop) => return sel_float_arith(s, dsts, *fop, args, fail),
         PrimOp::FloatFromTerm => return sel_float_from_term(s, dsts, op, args, fail),
         PrimOp::Bif {
@@ -6697,6 +6749,7 @@ fn op_writes(op: &MachOp, all: &mut bool) -> Option<u8> {
         | MachOp::FloatSqrt { dst, .. }
         | MachOp::IntToFloat { dst, .. }
         | MachOp::FloatToInt { dst, .. } => Some(*dst),
+        MachOp::FloatCmp { .. } => None,
         MachOp::Store { .. } | MachOp::CmpRR { .. } | MachOp::CmpRI { .. } | MachOp::Jcc { .. } => None,
         _ => {
             *all = true;
@@ -7252,6 +7305,13 @@ fn recolor(f: &SsaFunction, lv: &Liveness, webs: &BsWebs, target: Target, wit: F
 }
 
 fn find_witness(ws: &[FuncRegAllocWitness], id: FuncId) -> Option<usize> {
+    // The oracle emits one witness per function in `FuncId` order: O(1) in the usual case
+    // (a linear probe per function was O(functions²) on 27k-function programs). Any other
+    // layout falls back to the scan; either way the witness is validated, never trusted.
+    let at = id.0 as usize;
+    if at < ws.len() && ws[at].func == id {
+        return Some(at);
+    }
     let mut i = 0;
     let mut found = None;
     while i < ws.len() {
