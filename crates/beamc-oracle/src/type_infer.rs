@@ -129,6 +129,13 @@ impl<'a> Solver<'a> {
         }
     }
 
+    fn enqueue_callers(&mut self, fi: usize) {
+        for k in 0..self.callers[fi].len() {
+            let c = self.callers[fi][k];
+            self.enqueue(c);
+        }
+    }
+
     /// Join `x` into value `v` of function `fi`; returns `true` on change.
     fn update(&mut self, fi: usize, v: ValId, x: ValFact) -> bool {
         let i = v.0 as usize;
@@ -188,7 +195,8 @@ impl<'a> Solver<'a> {
         if !self.known_all(fi, args) {
             return;
         }
-        let ps = self.p.functions[callee].blocks[0].params.clone();
+        let p: &'a SsaProgram = self.p;
+        let ps = &p.functions[callee].blocks[0].params;
         let mut changed = !self.st.live[callee];
         self.st.live[callee] = true;
         changed |= self.mark_exec(callee, 0);
@@ -208,7 +216,8 @@ impl<'a> Solver<'a> {
             return self.mark_exec(fi, target);
         }
         let mut changed = self.mark_exec(fi, target);
-        let ps = self.p.functions[fi].blocks[target].params.clone();
+        let p: &'a SsaProgram = self.p;
+        let ps = &p.functions[fi].blocks[target].params;
         for (k, a) in args.iter().enumerate() {
             let x = match refine {
                 Some(r) => facts::edge_arg_fact(r, &self.st.vals[fi], *a),
@@ -223,9 +232,13 @@ impl<'a> Solver<'a> {
 
     /// Process one function until locally stable.
     fn run_function(&mut self, fi: usize) {
-        let f = &self.p.functions[fi];
+        let p: &'a SsaProgram = self.p;
+        let f = &p.functions[fi];
         let mut out = Vec::new();
         let mut ds = Vec::new();
+        let mut uses = Vec::new();
+        let mut arms = Vec::new();
+        let no_args: Vec<ValId> = Vec::new();
         let mut changed = true;
         let mut guard = 0;
         while changed && guard < 10_000 {
@@ -241,7 +254,7 @@ impl<'a> Solver<'a> {
                     if let Some(t) = ir::instr_side_exit(ins) {
                         changed |= self.mark_exec(fi, t.0 as usize);
                     }
-                    let mut uses = Vec::new();
+                    uses.clear();
                     ir::instr_uses(ins, &mut uses);
                     if let SsaInstr::CallDirect { callee, args, .. } = ins {
                         self.call_args(fi, callee.0 as usize, args);
@@ -267,13 +280,13 @@ impl<'a> Solver<'a> {
                     _ => true,
                 };
                 if guard {
-                    let mut arms = Vec::new();
+                    arms.clear();
                     ir::term_arms(&blk.term, &mut arms);
-                    for (arm, tb) in arms {
+                    for &(arm, tb) in &arms {
                         let rf = facts::refine_arm(f, &self.defs[fi], &self.st.vals[fi], &blk.term, arm);
                         if rf.feasible {
-                            let args = ir::arm_args(&blk.term, arm).cloned().unwrap_or_default();
-                            changed |= self.edge(fi, tb.0 as usize, &args, Some(&rf));
+                            let args = ir::arm_args(&blk.term, arm).unwrap_or(&no_args);
+                            changed |= self.edge(fi, tb.0 as usize, args, Some(&rf));
                         }
                     }
                 }
@@ -286,9 +299,7 @@ impl<'a> Solver<'a> {
                                 rc |= self.update_ret(fi, k, x);
                             }
                             if rc {
-                                for c in self.callers[fi].clone() {
-                                    self.enqueue(c);
-                                }
+                                self.enqueue_callers(fi);
                             }
                         }
                     }
@@ -302,9 +313,7 @@ impl<'a> Solver<'a> {
                                 rc |= self.update_ret(fi, k, x);
                             }
                             if rc {
-                                for cc in self.callers[fi].clone() {
-                                    self.enqueue(cc);
-                                }
+                                self.enqueue_callers(fi);
                             }
                         }
                     }
@@ -314,9 +323,7 @@ impl<'a> Solver<'a> {
                             rc |= self.update_ret(fi, k, ValFact::Any);
                         }
                         if rc {
-                            for c in self.callers[fi].clone() {
-                                self.enqueue(c);
-                            }
+                            self.enqueue_callers(fi);
                         }
                     }
                     _ => {}
@@ -431,7 +438,8 @@ pub fn infer_seeded(
     let mut callers = vec![Vec::new(); nf];
     for (f, list) in cs.iter().enumerate() {
         for &c in list {
-            if !callers[c as usize].contains(&f) {
+            // Callers are pushed in increasing `f`, so a duplicate can only be the last.
+            if callers[c as usize].last() != Some(&f) {
                 callers[c as usize].push(f);
             }
         }

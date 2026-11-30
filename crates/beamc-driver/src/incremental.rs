@@ -12,7 +12,7 @@ use beamc_core::Target;
 use crate::cas::{self, CacheKey, Sha256};
 
 /// Bump when the canonical form or the witness codec changes.
-pub const IRC_CAS_SCHEMA: &str = "beamc-irc-cas-v1";
+pub const IRC_CAS_SCHEMA: &str = "beamc-irc-cas-v2";
 
 fn target_tag(t: Target) -> &'static str {
     match t {
@@ -39,20 +39,27 @@ pub fn func_regalloc_key(target: Target, f: &SsaFunction) -> CacheKey {
     let tt = target_tag(target).as_bytes();
     h.update(&(tt.len() as u64).to_le_bytes());
     h.update(tt);
-    // The function is canonicalized by relying on its derived `Debug` impl (stable across
-    // runs — no address printing, no HashMap iteration): a tight, deterministic text form
-    // of the SSA that strips FuncId identity from the hash.
-    let mut canon = alloc::string::String::new();
+    // The function is canonicalized by its derived `Debug` impl (stable across runs — no
+    // address printing, no HashMap iteration), streamed straight into the hasher: no
+    // per-function `String` (Track 7C; v1 formatted the whole body into one allocation).
+    // `FuncId` identity is not part of the text.
+    struct HashWriter<'a>(&'a mut Sha256);
+    impl core::fmt::Write for HashWriter<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            self.0.update(s.as_bytes());
+            Ok(())
+        }
+    }
     use core::fmt::Write as _;
-    let _ = write!(canon, "arity={} params={:?} rets={:?} vals={:?} blocks={:?}",
+    let _ = write!(
+        HashWriter(&mut h),
+        "arity={} params={:?} rets={:?} vals={:?} blocks={:?}",
         f.param_types.len(),
         f.param_types,
         f.ret_types,
         f.val_types,
         f.blocks,
     );
-    h.update(&(canon.len() as u64).to_le_bytes());
-    h.update(canon.as_bytes());
     CacheKey(h.finish())
 }
 

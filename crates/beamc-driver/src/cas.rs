@@ -227,8 +227,21 @@ impl Cas {
         self.path_of(key).is_file()
     }
 
-    /// Atomically store `bytes` under `key` (idempotent; concurrent writers are safe).
+    /// Atomically store `bytes` under `key` (idempotent; concurrent writers are safe), and
+    /// `fsync` it: for whole-program objects, which are returned verbatim.
     pub fn put(&self, key: &CacheKey, bytes: &[u8]) -> std::io::Result<PathBuf> {
+        self.put_with(key, bytes, true)
+    }
+
+    /// `put` without `fsync`, for entries whose reader validates them (the IRC witness
+    /// codec rejects truncated / foreign bytes and the core re-checks every witness), so a
+    /// crash can at worst cost a recomputation. Thousands of per-function `fsync`s made a
+    /// cold `--cache-dir` build several times slower than a build without cache (Track 7C).
+    pub fn put_unsynced(&self, key: &CacheKey, bytes: &[u8]) -> std::io::Result<PathBuf> {
+        self.put_with(key, bytes, false)
+    }
+
+    fn put_with(&self, key: &CacheKey, bytes: &[u8], sync: bool) -> std::io::Result<PathBuf> {
         let dst = self.path_of(key);
         if dst.is_file() {
             return Ok(dst);
@@ -239,7 +252,9 @@ impl Cas {
         {
             let mut f = fs::File::create(&tmp)?;
             f.write_all(bytes)?;
-            f.sync_all()?;
+            if sync {
+                f.sync_all()?;
+            }
         }
         fs::rename(&tmp, &dst)?;
         Ok(dst)

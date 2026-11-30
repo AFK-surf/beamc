@@ -34,8 +34,8 @@ pub fn plan_program(beam: &BeamProgram, ssa: &SsaProgram) -> ProgramWitness {
 }
 
 /// `plan_program`, calling `mark(stage)` as each planning stage completes (the driver's
-/// `--timings`): `oracle.type_infer`, `oracle.facts_check`, `oracle.escape`,
-/// `oracle.plan`.
+/// `--timings`): `oracle.type_infer`, `oracle.facts_check`, `oracle.plan` (escape, SROA,
+/// Dual ABI and inline plans, computed concurrently).
 pub fn plan_program_timed(
     beam: &BeamProgram,
     ssa: &SsaProgram,
@@ -72,7 +72,7 @@ pub fn infer_values(
 /// Planning step 2, given `fx = facts::check(ssa, &value_facts)` (the facts the core will
 /// accept; the driver computes it once and hands the same result to the core):
 /// escape hints, SROA returns, Dual ABI and inline plans. `mark` as in
-/// `plan_program_timed` (`oracle.escape`, `oracle.plan`).
+/// `plan_program_timed` (`oracle.plan`).
 pub fn plan_with_facts(
     ssa: &SsaProgram,
     inf: &type_infer::Inference,
@@ -80,12 +80,22 @@ pub fn plan_with_facts(
     fx: &facts::Facts,
     mark: &mut dyn FnMut(&'static str),
 ) -> ProgramWitness {
-    let noescape_params = escape::noescape_params(ssa);
-    let escape_hints = escape::escape_hints(ssa, fx, &noescape_params);
-    mark("oracle.escape");
-    let sroa_returns = plan::sroa_returns(ssa);
-    let type_hints = plan::dual_abi(ssa, inf, &sroa_returns);
-    let inline_sites = plan::inline_sites(ssa, inf);
+    // The escape plan, the SROA/Dual ABI plan and the inline plan are independent
+    // read-only analyses of the same program: run them concurrently (Track 7C).
+    let (noescape_params, escape_hints, sroa_returns, type_hints, inline_sites) =
+        std::thread::scope(|s| {
+            let esc = s.spawn(|| {
+                let ne = escape::noescape_params(ssa);
+                let hints = escape::escape_hints(ssa, fx, &ne);
+                (ne, hints)
+            });
+            let inl = s.spawn(|| plan::inline_sites(ssa, inf));
+            let sroa_returns = plan::sroa_returns(ssa);
+            let type_hints = plan::dual_abi(ssa, inf, &sroa_returns);
+            let (ne, hints) = esc.join().expect("escape planner panicked");
+            let inline_sites = inl.join().expect("inline planner panicked");
+            (ne, hints, sroa_returns, type_hints, inline_sites)
+        });
     mark("oracle.plan");
     ProgramWitness {
         type_hints,

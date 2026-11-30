@@ -187,7 +187,7 @@ pub fn allocate_all_cached(
                         None => {
                             let (w, _) =
                                 beamc_oracle::regalloc::allocate_function(f, target);
-                            let _ = cache.put(&key, &incremental::encode_regalloc_witness(&w));
+                            let _ = cache.put_unsynced(&key, &incremental::encode_regalloc_witness(&w));
                             misses.fetch_add(1, Ordering::Relaxed);
                             w
                         }
@@ -195,7 +195,7 @@ pub fn allocate_all_cached(
                 } else {
                     let (w, _) =
                         beamc_oracle::regalloc::allocate_function(f, target);
-                    let _ = cache.put(&key, &incremental::encode_regalloc_witness(&w));
+                    let _ = cache.put_unsynced(&key, &incremental::encode_regalloc_witness(&w));
                     misses.fetch_add(1, Ordering::Relaxed);
                     w
                 };
