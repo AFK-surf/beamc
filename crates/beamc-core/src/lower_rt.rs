@@ -3077,20 +3077,22 @@ fn val_in(vs: &[ValId], v: ValId) -> bool {
 
 /// Finiteness-check elision (`PrimOp::FloatArithUnchecked`). A checked `FloatArith` raises
 /// `error:badarith` when its result is not finite. IEEE-754 propagates non-finiteness from
-/// both operands of `+`, `-`, `*`, from the dividend of `/` and from the operand of `sqrt`
-/// (`inf * 0`, `inf - inf`, `inf / inf` are NaN; nothing maps ±Inf / NaN to a finite value
-/// there; only a non-finite *divisor* can give a finite quotient), and through `-x`. So when a checked
-/// `FloatArith` C of the same block reads the result `d` of an earlier `FloatArith` P in such a
-/// position, P's own check is redundant: if `d` is not finite, C's result is not finite and C
-/// raises. The exception is the same (`error:badarith` -- every check raises exactly that)
-/// provided the two agree on everything else that is observable:
-///  * same exception edge (`fail`), so the same handler (or none) receives it;
-///  * no `Line` marker between P and C, so the stack trace's line is the same (a safepoint's
-///    line is the nearest preceding `Line` of its block);
-///  * every instruction between P and C either has no effect and cannot raise
-///    (`float_check_transparent`), or can only raise that same `badarith` through the same
-///    edge (`float_badarith_only`): nothing observable happens between the two points, and
-///    whichever of them raises first, the outcome is identical.
+/// both operands of `+`, `-`, `*`, from the dividend of `/`, from the operand of `sqrt` and
+/// through `-x` (`inf * 0`, `inf - inf`, `inf / inf` are NaN; nothing maps ±Inf / NaN to a
+/// finite value there; only a non-finite *divisor* can give a finite quotient). So when a
+/// checked `FloatArith` C of the same block reads the result `d` of an earlier `FloatArith` P
+/// in such a position, P's own check is redundant: if `d` is not finite, C's result is not
+/// finite and C raises. The exception is the same (`error:badarith`: every check raises
+/// exactly that) provided the two agree on everything else that is observable:
+///
+/// * same exception edge (`fail`), so the same handler (or none) receives it;
+/// * no `Line` marker between P and C, so the stack trace's line is the same (a safepoint's
+///   line is the nearest preceding `Line` of its block);
+/// * every instruction between P and C either has no effect and cannot raise
+///   (`float_check_transparent`), or can only raise that same `badarith` through the same
+///   edge (`float_badarith_only`): nothing observable happens between the two points, and
+///   whichever of them raises first, the outcome is identical.
+///
 /// Chains compose (P -> C1 -> C2 with only C2 checked): C1's result is non-finite whenever
 /// P's is. A backward scan per block keeps the set of values whose non-finiteness some later
 /// check of the current segment would catch.

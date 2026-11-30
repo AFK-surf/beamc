@@ -5713,6 +5713,53 @@ fn bs_match_call(
     Ok(())
 }
 
+/// `bs_get_tail` on an inline web: `s0 =` the rest of the binary as a term, *without* moving
+/// the context. OTP keeps matching on the same context after `bs_get_tail` (e.g.
+/// `<<_:2/binary, Bin/binary>> = B0, f(Bin), <<_:3/binary, R/binary>> = Bin` reuses the
+/// context of the first match for the second), but `beamrt_bs_match(BSM_GET_TAIL)` advances
+/// the frame offset to the end; so the offset is put back afterwards: from its location
+/// (`bs_off_sync_out`), or, when it lives only in the frame, from a copy kept tagged as a
+/// small in `ctx.x_regs[15]` across the call (a valid term for any GC on the way, and no x
+/// register is live between instructions).
+fn sel_bs_get_tail(s: &mut Sel, c: ValId, sp_i: u32) -> Result<(), CompileError> {
+    let (s0, s1, sp, ctx, cret) = (s.ri.s0, s.ri.s1, s.ri.sp, s.ri.ctx, s.ri.cret);
+    let ms = ms_off(s, c);
+    let resident = s.web_loc[s.webs.of(c) as usize].is_some();
+    let stash = CTX_OFF_X_REGS + 8 * (CTX_X_REG_COUNT as i32 - 1);
+    let regs = cold_live_regs(s);
+    emit_saves(s, &regs);
+    bs_off_sync_out(s, c);
+    if !resident {
+        emit(s, MachOp::Load { dst: s0, base: sp, off: ms + MS_OFFSET });
+        emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: 4 });
+        emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 0xF });
+        emit(s, MachOp::Store { src: s0, base: ctx, off: stash });
+    }
+    call_rt(
+        s,
+        RtSym::BsMatch,
+        &[
+            RtArg::Ctx,
+            RtArg::FrameAddr(ms),
+            RtArg::Imm(BSM_GET_TAIL as u64),
+            RtArg::Imm(0),
+            RtArg::Imm(0),
+        ],
+        sp_i,
+    )?;
+    emit(s, MachOp::MovRR { dst: s0, src: cret });
+    emit_restores(s, &regs);
+    if resident {
+        // The location still holds the offset before the call: write it back to the frame.
+        bs_off_sync_out(s, c);
+    } else {
+        emit(s, MachOp::Load { dst: s1, base: ctx, off: stash });
+        emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s1, amt: 4 });
+        emit(s, MachOp::Store { src: s1, base: sp, off: ms + MS_OFFSET });
+    }
+    Ok(())
+}
+
 /// `s0 == THE_NON_VALUE` goes to the primitive's failure target, else store `s0` into `dst`.
 fn bs_finish(s: &mut Sel, dst: Option<ValId>, fail: Option<BlockId>) -> Result<(), CompileError> {
     let s0 = s.ri.s0;
@@ -5771,7 +5818,7 @@ fn sel_bs_inline(
         }
         PrimOp::BsGetTail => {
             let sp_i = next_safepoint(s);
-            bs_match_call(s, args[0], BSM_GET_TAIL, 0, 0, sp_i)?;
+            sel_bs_get_tail(s, args[0], sp_i)?;
             bs_finish(s, Some(dsts[0]), fail)
         }
         PrimOp::BsGet { kind, flags, .. } | PrimOp::BsSkip { kind, flags, .. } => {
@@ -5887,22 +5934,21 @@ fn sel_bs_inline(
 /// not a small (OTP fails the match for any other term, the atom `all` included: only a
 /// literal `all` in the code means "the rest", and that is a constant size), a negative one,
 /// or one with `size * unit > remaining`. That last test is `size > rem >> k`, so no product
-/// can overflow. The raw size is parked in `ctx.x_regs[0]` across the `rem` computation (no
-/// call or safepoint in between: the GC never sees it). Clobbers `s0`.
+/// can overflow. The size is read from its location twice (the `rem` computation may need
+/// `s1`). Clobbers `s0`.
 fn bs_var_bits(s: &mut Sel, c: ValId, size: ValId, unit: u32, lfail: u32) -> Result<(), CompileError> {
-    let (s0, s1, ctx) = (s.ri.s0, s.ri.s1, s.ri.ctx);
+    let (s0, s1) = (s.ri.s0, s.ri.s1);
     let k = log2_u64(unit as u64) as u8;
     get_into(s, size, s1)?;
     tag_check(s, s1, s0, 0xF, 0xF, lfail);
-    emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s1, amt: 4 });
     emit(s, MachOp::CmpRI { a: s1, imm: 0 });
     emit(s, MachOp::Jcc { cond: Cond::Lt, label: lfail });
-    emit(s, MachOp::Store { src: s1, base: ctx, off: CTX_OFF_X_REGS });
     bs_remaining(s, c);
     if k > 0 {
         emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: s0, amt: k });
     }
-    emit(s, MachOp::Load { dst: s1, base: ctx, off: CTX_OFF_X_REGS });
+    get_into(s, size, s1)?;
+    emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s1, amt: 4 });
     emit(s, MachOp::CmpRR { a: s1, b: s0 });
     emit(s, MachOp::Jcc { cond: Cond::Ugt, label: lfail });
     if k > 0 {

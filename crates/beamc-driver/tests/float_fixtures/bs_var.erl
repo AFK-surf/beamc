@@ -31,6 +31,9 @@ main() ->
     out([get_bits(B, S) || B <- Bs, S <- Ss]),
     out([get_u64(B, S) || B <- Bs, S <- Ss]),
     out([const_skips(B) || B <- Bs]),
+    out([tail_reuse_const(B) || B <- Bs]),
+    out([tail_reuse_var(B, S, T) || B <- Bs, S <- [0, 1, 2, 7], T <- [0, 1, 3, 40, -2]]),
+    out([search(B, P) || B <- Bs, is_binary(B), P <- [<<"o">>, <<"l">>, <<1>>, <<"zz">>]]),
     out(count(?MODULE:id(<<"GGTATTTTAATTTATAGTGGTATTTTAATTTATAGT">>), 3)),
     out(count(?MODULE:id(list_to_binary(lists:duplicate(5000, "ACGTTGCA"))), 6)),
     ok.
@@ -72,6 +75,45 @@ const_skips(B) ->
         <<_:3, _:5, _:16, A, R/bits>> -> {A, R};
         <<_:1, R/bits>> -> {one, R};
         _ -> nomatch
+    end.
+
+%% The context of the first match is reused for the second (`bs_get_tail` must not move
+%% it), with a call in between: constant and run-time sizes, `string:bin_search_loop/5`'s
+%% shape (a separator search over the rest).
+tail_reuse_const(B0) ->
+    case B0 of
+        <<_:2/binary, Bin/binary>> ->
+            case ?MODULE:id(Bin) of
+                <<>> -> empty;
+                _ ->
+                    case Bin of
+                        <<_:3/binary, R/binary>> -> {Bin, R};
+                        _ -> {short, Bin}
+                    end
+            end;
+        _ -> nomatch
+    end.
+
+tail_reuse_var(B0, S, T) ->
+    try
+        <<_:S/binary, Bin/binary>> = B0,
+        _ = ?MODULE:id(Bin),
+        <<_:T/binary, R/binary>> = Bin,
+        {Bin, R}
+    catch
+        error:{badmatch, _} -> badmatch
+    end.
+
+search(B, Sep) -> search(B, 0, Sep, []).
+
+search(B0, Start, _, Acc) when byte_size(B0) =< Start -> lists:reverse(Acc);
+search(B0, Start, Sep, Acc) ->
+    <<_:Start/binary, Bin/binary>> = B0,
+    case binary:match(Bin, Sep) of
+        nomatch -> lists:reverse(Acc);
+        {Where, L} ->
+            <<_:Where/binary, Found:L/binary, _/binary>> = Bin,
+            search(B0, Start + Where + L, Sep, [{Start + Where, Found} | Acc])
     end.
 
 %% knucleotide's shape: every k-mer of length `K`, counted in a map.
