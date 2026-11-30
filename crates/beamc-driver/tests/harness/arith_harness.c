@@ -57,10 +57,22 @@ int main(void) {
     OUT("fact15", UNSMALL(beamc_cabi__arith__fact__1(&ctx, SMALL(15))));
     OUT("fact19", UNSMALL(beamc_cabi__arith__fact__1(&ctx, SMALL(19))));
     OUT("fact_bifs", bifs);
-    /* 20! overflows the 60-bit small range: the generic multiply BIF slow path is taken. */
+    /* 20! = 2432902008176640000 overflows 60-bit small, fits in signed i64: speculative I64
+     * loop computes it natively and BoxI64 allocates an exact 1-limb positive bignum on heap. */
     r = beamc_cabi__arith__fact__1(&ctx, SMALL(20));
     OUT("fact20_bifs", bifs);
-    OUT("fact20_nonvalue_without_bignum_rt", r == NONV);
+    OUT("fact20_is_boxed", (r & 3ULL) == 2ULL);
+    if ((r & 3ULL) == 2ULL) {
+        const uint64_t *hp = (const uint64_t *)(uintptr_t)(r & ~3ULL);
+        OUTX("fact20_hdr", hp[0]);
+        OUT("fact20_limb", hp[1]);
+    }
+    /* 21! overflows signed 64-bit i64: speculative Mul deopts and hits generic multiply BIF. */
+    bifs = 0;
+    ctx.exc_class = 0;
+    r = beamc_cabi__arith__fact__1(&ctx, SMALL(21));
+    OUT("fact21_bifs", bifs);
+    OUT("fact21_nonvalue_without_bignum_rt", r == NONV);
 
     double best = 1e30, sbest = 1e30;
     for (int it = 0; it < 5; it++) {

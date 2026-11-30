@@ -1243,12 +1243,19 @@ pub fn check_arith_output(kv: &HashMap<String, String>) {
     assert_eq!(g("fact15"), 1307674368000);
     assert_eq!(g("fact19"), 121645100408832000);
     assert_eq!(g("fact_bifs"), 0);
+    assert_eq!(g("fact20_bifs"), 0, "20! fits in i64 and boxes inline as a 1-limb bignum");
+    assert_eq!(g("fact20_is_boxed"), 1);
     assert_eq!(
-        g("fact20_bifs"),
-        1,
-        "fixnum overflow goes to the generic multiply BIF"
+        g("fact20_hdr"),
+        abi::make_header(abi::HDR_BIGNUM_POS, 1) as i64
     );
-    assert_eq!(g("fact20_nonvalue_without_bignum_rt"), 1);
+    assert_eq!(g("fact20_limb"), 2_432_902_008_176_640_000i64);
+    assert_eq!(
+        g("fact21_bifs"),
+        1,
+        "64-bit overflow deopts to the generic multiply BIF"
+    );
+    assert_eq!(g("fact21_nonvalue_without_bignum_rt"), 1);
     assert_eq!(g("perf_sum_loop_1e8_ok"), 1);
     assert_eq!(g("done"), 1);
 }
