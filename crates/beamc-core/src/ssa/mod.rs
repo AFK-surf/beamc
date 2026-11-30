@@ -513,6 +513,10 @@ pub enum InlineBif {
     BitSize,
     /// `math:sqrt/1` `[number]` (fast path: boxed float operand, finite result, heap room).
     MathSqrt,
+    /// `erlang:trunc/1` `[number]` (fast path: small integer → itself; boxed float with
+    /// magnitude below 2^59 → the truncated fixnum; bignums, larger floats and non-numbers
+    /// take the BIF itself, so bignum results and `badarg` are exactly OTP's).
+    Trunc,
 }
 
 /// Binary segment kind for matching and construction.

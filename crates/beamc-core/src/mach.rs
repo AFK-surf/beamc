@@ -353,6 +353,13 @@ pub enum MachOp {
         dst: u8,
         src: u8,
     },
+    /// `dst =` the double with bit pattern `src` truncated toward zero to a signed 64-bit
+    /// integer (`cvttsd2si` / `fcvtzs`). Only emitted for magnitudes below 2^59, where both
+    /// instructions are exact and agree.
+    FloatToInt {
+        dst: u8,
+        src: u8,
+    },
 }
 
 /// Symbolic code/data addresses materialized with `MachOp::LeaSym`.
@@ -4280,9 +4287,95 @@ fn bif_fast_path(
             );
             put(s, dst, d)?;
         }
+        InlineBif::Trunc => {
+            // Small integer: `trunc(I) == I`. Boxed float with biased exponent < 1023 + 59
+            // (`|x| < 2^59`, which also rejects NaN / ±Inf): truncate in hardware and tag;
+            // the result lies in `(-2^59, 2^59)`, inside the fixnum range. Everything else
+            // (bignum, larger float, non-number) calls `erlang:trunc/1` on the slow path.
+            let x = get(s, args[0], s1)?;
+            let lfloat = new_label(s);
+            let lend = new_label(s);
+            tag_check(s, x, s0, 0xF, 0xF, lfloat);
+            let d = dst_reg(s, dst, s0)?;
+            if d != x {
+                emit(s, MachOp::MovRR { dst: d, src: x });
+            }
+            put(s, dst, d)?;
+            emit(s, MachOp::Jmp { label: lend });
+            emit(s, MachOp::Label(lfloat));
+            boxed_subtag_check(s, x, s0, HDR_FLOAT, lslow);
+            emit(
+                s,
+                MachOp::Load {
+                    dst: s0,
+                    base: x,
+                    off: 8 - (TAG_PRIMARY_BOXED as i32),
+                },
+            );
+            // `x` is not read again (the slow path reloads the operand from its location).
+            emit(s, MachOp::MovRR { dst: s1, src: s0 });
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Shl,
+                    dst: s1,
+                    amt: 1,
+                },
+            );
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Shr,
+                    dst: s1,
+                    amt: 53,
+                },
+            );
+            emit(
+                s,
+                MachOp::CmpRI {
+                    a: s1,
+                    imm: TRUNC_EXP_LIMIT,
+                },
+            );
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Uge,
+                    label: lslow,
+                },
+            );
+            emit(s, MachOp::FloatToInt { dst: s0, src: s0 });
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Shl,
+                    dst: s0,
+                    amt: 4,
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::Or,
+                    dst: s0,
+                    imm: 0xF,
+                },
+            );
+            let d2 = dst_reg(s, dst, s0)?;
+            if d2 != s0 {
+                emit(s, MachOp::MovRR { dst: d2, src: s0 });
+            }
+            put(s, dst, d2)?;
+            emit(s, MachOp::Label(lend));
+        }
     }
     Ok(true)
 }
+
+/// Biased IEEE-754 exponent bound of `trunc/1`'s inline float path: `1023 + 59`, i.e.
+/// `|x| < 2^59` (so `-2^59` itself, the only fixnum-range float at that exponent, goes to the
+/// slow path, which is still exact).
+const TRUNC_EXP_LIMIT: i32 = 1023 + 59;
 
 /// `PrimOp::Bif`: inline fast path (`bif_fast_path`); every other input calls the BIF itself
 /// on a cold path exactly like `CallBif` (`beamrt_apply_mfa` resolver + indirect call, two
@@ -6602,7 +6695,8 @@ fn op_writes(op: &MachOp, all: &mut bool) -> Option<u8> {
         | MachOp::RorRI { dst, .. }
         | MachOp::FloatBin { dst, .. }
         | MachOp::FloatSqrt { dst, .. }
-        | MachOp::IntToFloat { dst, .. } => Some(*dst),
+        | MachOp::IntToFloat { dst, .. }
+        | MachOp::FloatToInt { dst, .. } => Some(*dst),
         MachOp::Store { .. } | MachOp::CmpRR { .. } | MachOp::CmpRI { .. } | MachOp::Jcc { .. } => None,
         _ => {
             *all = true;

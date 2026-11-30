@@ -559,6 +559,32 @@ fn float_opt_e2e_matches_otp() {
     assert_matches_otp("float_opt", &out);
 }
 
+/// Track 10A: every `trunc/1` of the fixture is an inline `PrimOp::Bif(Trunc)` whose machine
+/// code converts in hardware (`FloatToInt`), and the program prints exactly what OTP 29
+/// prints: signs, -0.0, both sides of the 2^59 fixnum boundary, huge floats and bignums
+/// (bignum results from the slow path), `badarg` via `try` / `catch` / guards, and loops
+/// with live values and allocation across the slow path.
+#[test]
+fn t10a_inline_trunc_e2e_matches_otp() {
+    let raw = world(float_fixture("trunc_bif.beam"));
+    let p = optimized(&raw);
+    let ours: Vec<&SsaFunction> = p.functions.iter().filter(|f| name(&p, f).starts_with("trunc_bif:")).collect();
+    for f in &ours {
+        for c in call_bifs(&p, f) {
+            assert_ne!(c, "erlang:trunc/1", "{}: trunc not inlined", name(&p, f));
+        }
+    }
+    assert!(ours.iter().filter(|f| has_bif(f, InlineBif::Trunc)).count() >= 3);
+    for target in [beamc_core::Target::LinuxX86_64, beamc_core::Target::LinuxAArch64] {
+        let low = lower_rt::lower_program(&p, target).unwrap();
+        let m = mach::select_and_validate(&low, target, &[]).unwrap();
+        let n = m.functions.iter().flat_map(|f| &f.ops).filter(|o| matches!(o, MachOp::FloatToInt { .. })).count();
+        assert!(n >= 3, "{target:?}: {n} FloatToInt");
+    }
+    let out = run_fixture("trunc_bif", host_target(), libbeamrt(), &[]);
+    assert_matches_otp("trunc_bif", &out);
+}
+
 fn b_is_not_entry(f: &SsaFunction, v: ValId) -> bool {
     !f.blocks[0].params.contains(&v)
 }
@@ -657,7 +683,7 @@ fn t9a_inline_bif_e2e_aarch64_qemu() {
         return;
     }
     let sysroot = std::env::var("QEMU_LD_PREFIX").unwrap_or("/usr/aarch64-linux-gnu".into());
-    for module in ["inline_bif", "float_opt"] {
+    for module in ["inline_bif", "float_opt", "trunc_bif"] {
         let out = run_fixture(module, beamc_core::Target::LinuxAArch64, Path::new(&lib), &["qemu-aarch64", "-L", &sysroot]);
         assert_matches_otp(module, &out);
     }
@@ -788,6 +814,9 @@ fn t9a_x86_sse_encodings_match_llvm() {
         ("cvtsi2sd xmm14, r10", Box::new(|e| e.cvtsi2sd(14, 10))),
         ("cvtsi2sd xmm14, rax", Box::new(|e| e.cvtsi2sd(14, 0))),
         ("xorps xmm14, xmm14", Box::new(|e| e.xorps(14, 14))),
+        ("cvttsd2si r10, xmm14", Box::new(|e| e.cvttsd2si(10, 14))),
+        ("cvttsd2si rax, xmm14", Box::new(|e| e.cvttsd2si(0, 14))),
+        ("cvttsd2si rbx, xmm15", Box::new(|e| e.cvttsd2si(3, 15))),
     ];
     let mut mine = Vec::new();
     let mut asm = String::from(".intel_syntax noprefix\n");
@@ -841,6 +870,8 @@ fn t9a_a64_fp_encodings_and_alu_fusion() {
         ("fdiv d30, d30, d31", fp_dp2(FloatBin::Div, 30, 30, 31)),
         ("fsqrt d30, d30", fsqrt(30, 30)),
         ("scvtf d30, x17", scvtf(30, 17)),
+        ("fcvtzs x17, d30", fcvtzs(17, 30)),
+        ("fcvtzs x0, d30", fcvtzs(0, 30)),
         ("adds x1, x2, x3", one(fuse(1, 2, MachOp::AluRR { op: AluOp::Add, dst: 1, src: 3 }))),
         ("subs x1, x2, x3", one(fuse(1, 2, MachOp::AluRR { op: AluOp::Sub, dst: 1, src: 3 }))),
         ("and x1, x2, x3", one(fuse(1, 2, MachOp::AluRR { op: AluOp::And, dst: 1, src: 3 }))),

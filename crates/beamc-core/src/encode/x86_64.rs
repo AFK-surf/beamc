@@ -284,6 +284,11 @@ impl X86Emitter {
         self.sse_rr(0xF2, true, 0x2A, x, r);
     }
 
+    /// `cvttsd2si r64, xmm` (truncating double -> signed 64-bit integer).
+    pub fn cvttsd2si(&mut self, r: u8, x: u8) {
+        self.sse_rr(0xF2, true, 0x2C, r, x);
+    }
+
     /// `xorps xmm_d, xmm_s` (breaks the false dependency of `cvtsi2sd` / `sqrtsd`).
     pub fn xorps(&mut self, xd: u8, xs: u8) {
         self.rex(false, xd, 0, xs, false);
@@ -578,6 +583,10 @@ fn encode_function(
                 p.e.xorps(XMM_FS0, XMM_FS0);
                 p.e.cvtsi2sd(XMM_FS0, *src);
                 p.e.movq_r_x(*dst, XMM_FS0);
+            }
+            MachOp::FloatToInt { dst, src } => {
+                p.e.movq_x_r(XMM_FS0, *src);
+                p.e.cvttsd2si(*dst, XMM_FS0);
             }
         }
         i += 1;

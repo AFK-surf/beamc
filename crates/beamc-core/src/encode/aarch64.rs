@@ -155,6 +155,10 @@ pub fn fp_dp2(op: FloatBin, d: u8, n: u8, m: u8) -> u32 {
 pub fn fsqrt(d: u8, n: u8) -> u32 {
     0x1E61_C000 | (r(n) << 5) | r(d)
 }
+/// `fcvtzs Xd, Dn` (truncating double -> signed 64-bit integer).
+pub fn fcvtzs(d: u8, n: u8) -> u32 {
+    0x9E78_0000 | (r(n) << 5) | r(d)
+}
 /// `scvtf Dd, Xn`.
 pub fn scvtf(d: u8, n: u8) -> u32 {
     0x9E62_0000 | (r(n) << 5) | r(d)
@@ -825,6 +829,10 @@ fn encode_function(
             MachOp::IntToFloat { dst, src } => {
                 p.e.w(scvtf(D_FS0, *src));
                 p.e.w(fmov_x_d(*dst, D_FS0));
+            }
+            MachOp::FloatToInt { dst, src } => {
+                p.e.w(fmov_d_x(D_FS0, *src));
+                p.e.w(fcvtzs(*dst, D_FS0));
             }
         }
         i += 1;
