@@ -862,6 +862,12 @@ fn audit_program(files: &[PathBuf]) {
     eprintln!("auditing {n} functions of {} modules", files.len());
     let roles = SpecRoles::new(n, &run.specs);
     let bad: Vec<String> = beamc_driver::pipeline::par_map(&(0..n).collect::<Vec<_>>(), |_, &i| {
+        // The entry codec is exact on every real function, too.
+        let f = &run.p.functions[i];
+        let enc = beamc_driver::v3_cache::encode_function(f);
+        if beamc_driver::v3_cache::decode_function(&enc).as_ref() != Some(f) {
+            return Some(format!("function {i}: codec round trip differs"));
+        }
         audit_keyed_context(&run.p, &run.fx, &run.specs, &roles, i).err()
     })
     .into_iter()

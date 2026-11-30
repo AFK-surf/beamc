@@ -465,6 +465,17 @@ impl Enc {
         });
     }
 
+    fn float_op(&mut self, o: FloatOp) {
+        self.u8(match o {
+            FloatOp::Add => 0,
+            FloatOp::Sub => 1,
+            FloatOp::Mul => 2,
+            FloatOp::Div => 3,
+            FloatOp::Neg => 4,
+            FloatOp::Sqrt => 5,
+        });
+    }
+
     fn record(&mut self, r: RecordRef) {
         self.atom(r.mod_atom);
         self.atom(r.name_atom);
@@ -581,14 +592,11 @@ impl Enc {
             P::FloatBox => self.u8(24),
             P::FloatArith(o) => {
                 self.u8(25);
-                self.u8(match o {
-                    FloatOp::Add => 0,
-                    FloatOp::Sub => 1,
-                    FloatOp::Mul => 2,
-                    FloatOp::Div => 3,
-                    FloatOp::Neg => 4,
-                    FloatOp::Sqrt => 5,
-                });
+                self.float_op(*o);
+            }
+            P::FloatArithUnchecked(o) => {
+                self.u8(51);
+                self.float_op(*o);
             }
             P::FloatCmp(c) => {
                 self.u8(26);
@@ -612,6 +620,12 @@ impl Enc {
                     InlineBif::Trunc => 7,
                     InlineBif::Rem => 8,
                     InlineBif::Div => 9,
+                    InlineBif::Band => 10,
+                    InlineBif::Bor => 11,
+                    InlineBif::Bxor => 12,
+                    InlineBif::Bsl => 13,
+                    InlineBif::Bsr => 14,
+                    InlineBif::Bnot => 15,
                 });
                 self.atom(*mod_atom);
                 self.atom(*fun_atom);
@@ -1093,6 +1107,18 @@ impl<'a> Dec<'a> {
         })
     }
 
+    fn float_op(&mut self) -> Option<FloatOp> {
+        Some(match self.u8()? {
+            0 => FloatOp::Add,
+            1 => FloatOp::Sub,
+            2 => FloatOp::Mul,
+            3 => FloatOp::Div,
+            4 => FloatOp::Neg,
+            5 => FloatOp::Sqrt,
+            _ => return None,
+        })
+    }
+
     fn record(&mut self) -> Option<RecordRef> {
         Some(RecordRef { mod_atom: self.u32()?, name_atom: self.u32()? })
     }
@@ -1175,15 +1201,8 @@ impl<'a> Dec<'a> {
             22 => P::FloatFromTerm,
             23 => P::FloatUnbox,
             24 => P::FloatBox,
-            25 => P::FloatArith(match self.u8()? {
-                0 => FloatOp::Add,
-                1 => FloatOp::Sub,
-                2 => FloatOp::Mul,
-                3 => FloatOp::Div,
-                4 => FloatOp::Neg,
-                5 => FloatOp::Sqrt,
-                _ => return None,
-            }),
+            25 => P::FloatArith(self.float_op()?),
+            51 => P::FloatArithUnchecked(self.float_op()?),
             26 => P::FloatCmp(self.cmp()?),
             27 => P::FloatTrunc { mod_atom: self.u32()?, fun_atom: self.u32()? },
             28 => {
@@ -1198,6 +1217,12 @@ impl<'a> Dec<'a> {
                     7 => InlineBif::Trunc,
                     8 => InlineBif::Rem,
                     9 => InlineBif::Div,
+                    10 => InlineBif::Band,
+                    11 => InlineBif::Bor,
+                    12 => InlineBif::Bxor,
+                    13 => InlineBif::Bsl,
+                    14 => InlineBif::Bsr,
+                    15 => InlineBif::Bnot,
                     _ => return None,
                 };
                 P::Bif { bif, mod_atom: self.u32()?, fun_atom: self.u32()? }
