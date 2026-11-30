@@ -619,6 +619,10 @@ fn put_prim(w: &mut W, p: &PrimOp) {
             w.u8(25);
             put_float_op(w, *o);
         }
+        PrimOp::FloatArithUnchecked(o) => {
+            w.u8(51);
+            put_float_op(w, *o);
+        }
         PrimOp::FloatCmp(c) => {
             w.u8(49);
             put_cmp(w, *c);
@@ -769,6 +773,7 @@ fn get_prim(r: &mut R) -> Option<PrimOp> {
         23 => PrimOp::FloatUnbox,
         24 => PrimOp::FloatBox,
         25 => PrimOp::FloatArith(get_float_op(r)?),
+        51 => PrimOp::FloatArithUnchecked(get_float_op(r)?),
         26 => PrimOp::CheckTimeout,
         27 => PrimOp::RecvNext,
         28 => PrimOp::RecvTimeout,
@@ -1473,6 +1478,38 @@ mod tests {
                     bif: InlineBif::MathSqrt,
                     mod_atom: 7,
                     fun_atom: 8,
+                },
+                PrimOp::FloatArithUnchecked(FloatOp::Mul),
+                PrimOp::FloatArithUnchecked(FloatOp::Sqrt),
+                PrimOp::Bif {
+                    bif: InlineBif::Band,
+                    mod_atom: 7,
+                    fun_atom: 9,
+                },
+                PrimOp::Bif {
+                    bif: InlineBif::Bor,
+                    mod_atom: 7,
+                    fun_atom: 10,
+                },
+                PrimOp::Bif {
+                    bif: InlineBif::Bxor,
+                    mod_atom: 7,
+                    fun_atom: 11,
+                },
+                PrimOp::Bif {
+                    bif: InlineBif::Bsl,
+                    mod_atom: 7,
+                    fun_atom: 12,
+                },
+                PrimOp::Bif {
+                    bif: InlineBif::Bsr,
+                    mod_atom: 7,
+                    fun_atom: 13,
+                },
+                PrimOp::Bif {
+                    bif: InlineBif::Bnot,
+                    mod_atom: 7,
+                    fun_atom: 14,
                 },
                 PrimOp::NifStart,
             ],

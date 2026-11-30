@@ -781,7 +781,7 @@ fn t9a_inline_bif_e2e_aarch64_qemu() {
         return;
     }
     let sysroot = std::env::var("QEMU_LD_PREFIX").unwrap_or("/usr/aarch64-linux-gnu".into());
-    for module in ["inline_bif", "float_opt", "trunc_bif", "float_trunc", "bitwise_bif"] {
+    for module in ["inline_bif", "float_opt", "trunc_bif", "float_trunc", "bitwise_bif", "float_chain"] {
         let out = run_fixture(module, beamc_core::Target::LinuxAArch64, Path::new(&lib), &["qemu-aarch64", "-L", &sysroot]);
         assert_matches_otp(module, &out);
     }
@@ -828,11 +828,17 @@ fn t9a_mach_selects_hardware_fp_and_inline_bifs() {
     let b0 = BlockId(0);
     let x = fb.prim(b0, PrimOp::FloatFromTerm, &[ps[0]], ValType::F64);
     let y = fb.unbox(b0, ps[1]);
+    // One source line per operation: no finiteness check is elided (Track 12A
+    // `lower_rt::elide_float_checks` only works within a line), so each has its cold path.
     let a = fb.arith(b0, FloatOp::Add, x, y);
+    fb.push(b0, SsaInstr::Line { line: 2 });
     let b = fb.arith(b0, FloatOp::Sub, a, y);
+    fb.push(b0, SsaInstr::Line { line: 3 });
     let c = fb.arith(b0, FloatOp::Mul, b, x);
+    fb.push(b0, SsaInstr::Line { line: 4 });
     let d = fb.arith(b0, FloatOp::Div, c, y);
     let e = fb.prim(b0, PrimOp::FloatArith(FloatOp::Neg), &[d], ValType::F64);
+    fb.push(b0, SsaInstr::Line { line: 5 });
     let g = fb.prim(b0, PrimOp::FloatArith(FloatOp::Sqrt), &[e], ValType::F64);
     let gb = fb.fbox(b0, g);
     let el = fb.prim(b0, PrimOp::Bif { bif: InlineBif::Element, mod_atom: 1, fun_atom: 2 }, &[ps[2], ps[3]], t);
@@ -875,6 +881,115 @@ fn t9a_mach_selects_hardware_fp_and_inline_bifs() {
         assert!(mf.prims.iter().all(|p| !matches!(p, PrimOp::FloatArith(FloatOp::Sqrt) | PrimOp::Bif { .. })));
         beamc_core::encode::encode_program(&m, target).unwrap();
     }
+}
+
+/// Unchecked results of block 0 of the lowered function 0 (Track 12A
+/// `lower_rt::elide_float_checks`), as the defined `ValId`s.
+fn unchecked(p: &SsaProgram) -> Vec<ValId> {
+    let low = lower_rt::lower_program(p, beamc_core::Target::LinuxX86_64).unwrap();
+    let f = &low.functions[0].ssa;
+    let mut v = Vec::new();
+    for b in &f.blocks {
+        for i in &b.instrs {
+            if let SsaInstr::Prim { dsts, op: PrimOp::FloatArithUnchecked(_), fail, .. } = i {
+                assert!(fail.is_none());
+                v.push(dsts[0]);
+            }
+        }
+    }
+    v
+}
+
+/// Track 12A: a `FloatArith` whose non-finite result would make a later checked `FloatArith`
+/// of the same line and exception edge fail (through `+ - *` operands, the `/` dividend,
+/// `sqrt`, `-x`) drops its own check; a `/` divisor, another line, another exception edge, an
+/// effect or another exception in between keep it. Every elided op still selects to a
+/// `FloatBin` / `FloatSqrt` without a cold path, and all encoders accept the result.
+#[test]
+fn t12a_float_check_elision() {
+    let t = ValType::Term;
+    let f64t = ValType::F64;
+    // a = x + y; b = a - y; c = b * x; d = c / y; e = -d; g = sqrt(e): only `g` is checked.
+    let (mut fb, ps) = Fb::new(0, &[t, t], &[t]);
+    let b0 = BlockId(0);
+    fb.push(b0, SsaInstr::Line { line: 7 });
+    let x = fb.unbox(b0, ps[0]);
+    let y = fb.unbox(b0, ps[1]);
+    let a = fb.arith(b0, FloatOp::Add, x, y);
+    let b = fb.arith(b0, FloatOp::Sub, a, y);
+    let c = fb.arith(b0, FloatOp::Mul, b, x);
+    let d = fb.arith(b0, FloatOp::Div, c, y);
+    let e = fb.prim(b0, PrimOp::FloatArith(FloatOp::Neg), &[d], f64t);
+    let g = fb.prim(b0, PrimOp::FloatArith(FloatOp::Sqrt), &[e], f64t);
+    let gb = fb.fbox(b0, g);
+    fb.term(b0, SsaTerm::Return(vec![gb]));
+    let p = program(vec![fb.finish()], &[0], vec![]);
+    assert_eq!(unchecked(&p), vec![a, b, c, d]);
+    for target in [beamc_core::Target::LinuxX86_64, beamc_core::Target::LinuxAArch64, beamc_core::Target::MacOSAArch64] {
+        let low = lower_rt::lower_program(&p, target).unwrap();
+        let m = mach::select_and_validate(&low, target, &[]).unwrap();
+        let mf = &m.functions[0];
+        let count = |pred: &dyn Fn(&MachOp) -> bool| mf.ops.iter().filter(|o| pred(o)).count();
+        assert_eq!(count(&|o| matches!(o, MachOp::FloatBin { lhs, rhs, .. } if lhs != rhs)), 4, "{target:?}");
+        // One finiteness check (`fs1 = g - g`), one `badarith` cold path (+ 2 unbox fallbacks).
+        assert_eq!(count(&|o| matches!(o, MachOp::FloatBin { lhs, rhs, .. } if lhs == rhs)), 1, "{target:?}");
+        assert_eq!(count(&|o| matches!(o, MachOp::CallRt { sym: RtSym::Prim, .. })), 3, "{target:?}");
+        beamc_core::encode::encode_program(&m, target).unwrap();
+    }
+
+    // Kept: divisor (`q = y / a`), a `Line` in between, a different exception edge, a call
+    // in between, and a result only read by a later *unchecked*-able op of another line.
+    let (mut fb, ps) = Fb::new(0, &[t, t], &[t]);
+    let b0 = BlockId(0);
+    let (h, _) = fb.block(&[]);
+    fb.push(h, SsaInstr::Line { line: 9 });
+    let ne = fb.val(t);
+    fb.push(h, SsaInstr::ConstNil { dst: ne });
+    fb.term(h, SsaTerm::Return(vec![ne]));
+    let x = fb.unbox(b0, ps[0]);
+    let y = fb.unbox(b0, ps[1]);
+    let a = fb.arith(b0, FloatOp::Add, x, y); // divisor of `q`: kept
+    let q = fb.arith(b0, FloatOp::Div, y, a); // read by `r` after a Line: kept
+    fb.push(b0, SsaInstr::Line { line: 8 });
+    let r = fb.arith(b0, FloatOp::Mul, q, q); // read by `s2` (other edge): kept
+    let s2 = fb.val(f64t);
+    fb.push(b0, SsaInstr::Prim { dsts: vec![s2], op: PrimOp::FloatArith(FloatOp::Add), args: vec![r, x], fail: Some(h) });
+    let u = fb.arith(b0, FloatOp::Mul, s2, s2); // a call between it and `w`: kept
+    let ub = fb.fbox(b0, u);
+    let cd = fb.val(t);
+    fb.push(b0, SsaInstr::CallDirect { dsts: vec![cd], callee: FuncId(0), args: vec![ub, ub], exc: None });
+    let w = fb.arith(b0, FloatOp::Sub, u, x); // checked (last)
+    let wb = fb.fbox(b0, w);
+    fb.term(b0, SsaTerm::Return(vec![wb]));
+    let p = program(vec![fb.finish()], &[0], vec![]);
+    assert_eq!(unchecked(&p), Vec::<ValId>::new());
+}
+
+/// Track 12A end to end: one-line float expressions that overflow at their first, middle or
+/// last operation (`try`, `catch`, guard fail edges, a send after the overflow, loops) raise
+/// exactly what OTP 29 raises, in the same handler, with the elision active in the fixture,
+/// in `mandelbrot`'s `m/5` and in `nbody`'s `adv1`.
+#[test]
+fn t12a_float_chain_e2e_matches_otp() {
+    let count_unchecked = |p: &SsaProgram, prefix: &str| -> usize {
+        let low = lower_rt::lower_program(p, host_target()).unwrap();
+        low.functions
+            .iter()
+            .filter(|lf| name(p, &p.functions[lf.ssa.id.0 as usize]).starts_with(prefix))
+            .flat_map(|lf| lf.ssa.blocks.iter().flat_map(|b| &b.instrs))
+            .filter(|i| matches!(i, SsaInstr::Prim { op: PrimOp::FloatArithUnchecked(_), .. }))
+            .count()
+    };
+    let p = optimized(&world(float_fixture("float_chain.beam")));
+    let n = count_unchecked(&p, "float_chain:");
+    assert!(n >= 8, "float_chain: {n} unchecked");
+    for (task, f, min) in [("mandelbrot", "mandelbrot:m/", 3), ("nbody", "nbody:adv1/", 6)] {
+        let p = clbg_optimized(task);
+        let n = count_unchecked(&p, f);
+        assert!(n >= min, "{f}: {n} unchecked");
+    }
+    let out = run_fixture("float_chain", host_target(), libbeamrt(), &[]);
+    assert_matches_otp("float_chain", &out);
 }
 
 fn clang_text(triple: &str, asm: &str) -> Option<Vec<u8>> {

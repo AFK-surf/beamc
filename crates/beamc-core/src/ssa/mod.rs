@@ -655,6 +655,14 @@ pub enum PrimOp {
     FloatBox,
     /// `[F64, F64]` (or `[F64]` for `Neg`) → F64; fails (`badarith`) on non-finite result.
     FloatArith(FloatOp),
+    /// `FloatArith(Add | Sub | Mul | Div | Sqrt)` without its finiteness check: pure, never
+    /// fails. Only created by `lower_rt` (never by the optimizer) for a result that a later
+    /// checked `FloatArith` of the same block -- same exception edge, no `Line` in between,
+    /// only pure / `badarith`-raising float instructions in between -- reads as an operand
+    /// through which IEEE-754 propagates non-finiteness (`Add`/`Sub`/`Mul` operands, `Div`
+    /// dividend, `Sqrt` operand), so the identical `error:badarith` (same line, same
+    /// handler) is raised there instead (`lower_rt::elide_float_checks`).
+    FloatArithUnchecked(FloatOp),
     /// `[F64, F64]` → Bool/Term: `lhs < rhs` (`Lt`) or `lhs >= rhs` (`Ge`) on two unboxed
     /// floats (`opt::unbox` rewrites a `Cmp(Lt | Ge)` of two certain floats). Erlang floats
     /// are never NaN, so the IEEE order is the term order (`-0.0 < 0.0` is false in both).

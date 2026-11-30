@@ -424,7 +424,10 @@ pub fn prim_is_call(op: &PrimOp) -> bool {
         PrimOp::FloatBox | PrimOp::FloatUnbox => false,
         // Hardware floating point / inline conversion and inline BIF fast paths
         // (`mach::sel_float_arith`, `sel_float_from_term`, `sel_bif`).
-        PrimOp::FloatArith(_) | PrimOp::FloatFromTerm | PrimOp::Bif { .. } => false,
+        PrimOp::FloatArith(_)
+        | PrimOp::FloatArithUnchecked(_)
+        | PrimOp::FloatFromTerm
+        | PrimOp::Bif { .. } => false,
         // Hardware compare of two unboxed floats (`mach::emit_compare`).
         PrimOp::FloatCmp(_) => false,
         // Inline truncation of an unboxed float, cold bignum path (`mach::sel_float_trunc`).
@@ -455,6 +458,8 @@ pub fn prim_class(consts: &[Option<u64>], op: &PrimOp, args: &[ValId]) -> PrimCl
             PrimOp::FloatUnbox => PrimClass::Cold,
             // `-x` is a sign flip and can never fail.
             PrimOp::FloatArith(FloatOp::Neg) => PrimClass::Pure,
+            // No check: hardware arithmetic only (`elide_float_checks`).
+            PrimOp::FloatArithUnchecked(_) => PrimClass::Pure,
             // Non-finite result: cold `beamrt_prim` call that raises `badarith` (never returns
             // normally). Bignum / non-number operand of `fconv`: cold generic conversion.
             PrimOp::FloatArith(_) | PrimOp::FloatFromTerm => PrimClass::Cold,
@@ -2992,12 +2997,163 @@ pub fn lower_function_with_atom(
     }
 }
 
+/// Is `ins` a float operation that may raise `error:badarith` (and nothing else) through
+/// exception edge `fail`, with no other effect?
+fn float_badarith_only(ins: &SsaInstr, fail: Option<BlockId>) -> bool {
+    match ins {
+        SsaInstr::Prim {
+            op: PrimOp::FloatArith(_) | PrimOp::FloatUnbox | PrimOp::FloatFromTerm,
+            fail: f,
+            ..
+        } => *f == fail,
+        _ => false,
+    }
+}
+
+/// No observable effect and never raises: constants, pure data / guard primitives, unchecked
+/// float arithmetic, and heap checks (a GC is not observable; `F64` values are no roots).
+fn float_check_transparent(ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::ConstSmall { .. }
+        | SsaInstr::ConstAtom { .. }
+        | SsaInstr::ConstNil { .. }
+        | SsaInstr::ConstFloatBits { .. }
+        | SsaInstr::ConstLiteral { .. }
+        | SsaInstr::BoxI64 { .. }
+        | SsaInstr::MakeTuple { .. }
+        | SsaInstr::MakeCons { .. }
+        | SsaInstr::TupleGet { .. }
+        | SsaInstr::ConsHead { .. }
+        | SsaInstr::ConsTail { .. }
+        | SsaInstr::HeapCheck { .. } => true,
+        SsaInstr::Prim { op, fail: None, .. } => match op {
+            PrimOp::TypeTest(_)
+            | PrimOp::TestArity(_)
+            | PrimOp::IsTaggedTuple { .. }
+            | PrimOp::FloatCmp(_)
+            | PrimOp::FloatBox
+            | PrimOp::FloatArith(FloatOp::Neg)
+            | PrimOp::FloatArithUnchecked(_) => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn val_in(vs: &[ValId], v: ValId) -> bool {
+    let mut k = 0;
+    while k < vs.len() {
+        if vs[k] == v {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// Finiteness-check elision (`PrimOp::FloatArithUnchecked`). A checked `FloatArith` raises
+/// `error:badarith` when its result is not finite. IEEE-754 propagates non-finiteness from
+/// both operands of `+`, `-`, `*`, from the dividend of `/` and from the operand of `sqrt`
+/// (`inf * 0`, `inf - inf`, `inf / inf` are NaN; nothing maps ±Inf / NaN to a finite value
+/// there; only a non-finite *divisor* can give a finite quotient), and through `-x`. So when a checked
+/// `FloatArith` C of the same block reads the result `d` of an earlier `FloatArith` P in such a
+/// position, P's own check is redundant: if `d` is not finite, C's result is not finite and C
+/// raises. The exception is the same (`error:badarith` -- every check raises exactly that)
+/// provided the two agree on everything else that is observable:
+///  * same exception edge (`fail`), so the same handler (or none) receives it;
+///  * no `Line` marker between P and C, so the stack trace's line is the same (a safepoint's
+///    line is the nearest preceding `Line` of its block);
+///  * every instruction between P and C either has no effect and cannot raise
+///    (`float_check_transparent`), or can only raise that same `badarith` through the same
+///    edge (`float_badarith_only`): nothing observable happens between the two points, and
+///    whichever of them raises first, the outcome is identical.
+/// Chains compose (P -> C1 -> C2 with only C2 checked): C1's result is non-finite whenever
+/// P's is. A backward scan per block keeps the set of values whose non-finiteness some later
+/// check of the current segment would catch.
+pub fn elide_float_checks(f: &SsaFunction) -> SsaFunction {
+    let mut out = f.clone();
+    let mut b = 0;
+    while b < out.blocks.len() {
+        elide_float_checks_block(&mut out.blocks[b]);
+        b += 1;
+    }
+    out
+}
+
+fn elide_float_checks_block(blk: &mut SsaBlock) {
+    let n = blk.instrs.len();
+    let mut caught: Vec<ValId> = Vec::new();
+    let mut seg_fail: Option<BlockId> = None;
+    let mut k = n;
+    while k > 0 {
+        k -= 1;
+        let ins = blk.instrs[k].clone();
+        let mut rewrite: Option<SsaInstr> = None;
+        match &ins {
+            SsaInstr::Prim {
+                dsts,
+                op: PrimOp::FloatArith(fop),
+                args,
+                fail,
+            } if *fop != FloatOp::Neg && dsts.len() == 1 => {
+                if *fail != seg_fail {
+                    caught = Vec::new();
+                    seg_fail = *fail;
+                }
+                let elided = val_in(&caught, dsts[0]);
+                if elided {
+                    rewrite = Some(SsaInstr::Prim {
+                        dsts: dsts.clone(),
+                        op: PrimOp::FloatArithUnchecked(*fop),
+                        args: args.clone(),
+                        fail: None,
+                    });
+                }
+                // Operands whose non-finiteness this (checked or transitively caught) result
+                // inherits.
+                let nprop = match fop {
+                    FloatOp::Add | FloatOp::Sub | FloatOp::Mul => args.len(),
+                    _ => 1,
+                };
+                let mut j = 0;
+                while j < nprop && j < args.len() {
+                    if !val_in(&caught, args[j]) {
+                        caught.push(args[j]);
+                    }
+                    j += 1;
+                }
+            }
+            SsaInstr::Prim {
+                dsts,
+                op: PrimOp::FloatArith(FloatOp::Neg) | PrimOp::FloatArithUnchecked(FloatOp::Neg),
+                args,
+                fail: None,
+            } if dsts.len() == 1 && args.len() == 1 => {
+                // `-x` is non-finite iff `x` is.
+                if val_in(&caught, dsts[0]) && !val_in(&caught, args[0]) {
+                    caught.push(args[0]);
+                }
+            }
+            _ => {
+                if !(float_check_transparent(&ins) || float_badarith_only(&ins, seg_fail)) {
+                    // `Line`, calls, effects, other exceptions: nothing before this point may
+                    // rely on a check after it.
+                    caught = Vec::new();
+                }
+            }
+        }
+        if let Some(r) = rewrite {
+            blk.instrs[k] = r;
+        }
+    }
+}
+
 /// V4 lowering of a function whose wide `Prim`s are already split.
 fn lower_split_function(split: &SsaFunction) -> Result<LowFunction, CompileError> {
     verify_function_shape(split)?;
     let with_reds = insert_cycle_reductions(split);
     verify_cycle_reductions(&with_reds)?;
-    let with_heap = rebuild_heap_checks(&with_reds)?;
+    let with_heap = elide_float_checks(&rebuild_heap_checks(&with_reds)?);
     verify_cycle_reductions(&with_heap)?;
     let lv = compute_liveness(&with_heap);
     let webs = bs_webs_lv(&with_heap, &lv);

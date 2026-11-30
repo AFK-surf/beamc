@@ -3916,6 +3916,7 @@ fn sel_float_arith(
     fop: FloatOp,
     args: &[ValId],
     fail: Option<BlockId>,
+    check: bool,
 ) -> Result<(), CompileError> {
     let unary = match fop {
         FloatOp::Neg | FloatOp::Sqrt => true,
@@ -3966,6 +3967,10 @@ fn sel_float_arith(
                 rhs: b,
             },
         );
+    }
+    if !check {
+        // `FloatArithUnchecked`: a later check of the block catches a non-finite result.
+        return put(s, dsts[0], d);
     }
     let lslow = new_label(s);
     jump_if_not_finite(s, d, lslow);
@@ -5352,7 +5357,11 @@ fn sel_prim(
             emit(s, MachOp::SetCC { cond: c, dst: s0 });
             return finish_bool(s, dsts[0], s0);
         }
-        PrimOp::FloatArith(fop) => return sel_float_arith(s, dsts, *fop, args, fail),
+        PrimOp::FloatArith(fop) => return sel_float_arith(s, dsts, *fop, args, fail, true),
+        PrimOp::FloatArithUnchecked(fop) => {
+            require(fail.is_none(), "FloatArithUnchecked has no exception edge")?;
+            return sel_float_arith(s, dsts, *fop, args, None, false);
+        }
         PrimOp::FloatFromTerm => return sel_float_from_term(s, dsts, op, args, fail),
         PrimOp::Bif {
             bif,
