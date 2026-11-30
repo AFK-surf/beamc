@@ -202,7 +202,9 @@ fn main() {
                     "cas program-hit".to_string()
                 } else {
                     format!(
-                        "cas irc {}/{} hit (program-miss)",
+                        "cas v3 {}/{} hit, irc {}/{} hit (program-miss)",
+                        summary.v3.hits,
+                        summary.v3.hits + summary.v3.misses,
                         summary.irc_hits,
                         summary.irc_hits + summary.irc_misses
                     )

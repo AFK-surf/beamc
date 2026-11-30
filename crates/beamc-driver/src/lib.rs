@@ -9,6 +9,7 @@ pub mod link;
 pub mod obj_elf;
 pub mod obj_macho;
 pub mod pipeline;
+pub mod v3_cache;
 
 pub use pipeline::Timings;
 
@@ -106,6 +107,19 @@ pub struct BuildOutput {
     pub ssa_functions: usize,
     /// Per-function backend CAS (V5 + V6) counts (all 0 without a cache).
     pub backend: backend_cache::BackendCacheStats,
+    /// Per-function V3 CAS counts (all 0 without a cache; Track 11B).
+    pub v3: V3CacheStats,
+}
+
+/// Per-function V3 CAS counts of one build (`v3_cache`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct V3CacheStats {
+    /// Functions whose scalar rounds + `finish_one` were replayed from the cache.
+    pub hits: usize,
+    /// Functions computed in this build (present at the start of the scalar rounds).
+    pub misses: usize,
+    /// New entries written.
+    pub stored: usize,
 }
 
 /// The full multi-core pipeline (`pipeline`), each stage timed into `t`.
@@ -116,6 +130,8 @@ pub fn compile_beams_timed(
     cache: Option<&cas::Cas>,
     t: &mut Timings,
 ) -> Result<BuildOutput, CompileError> {
+    let mut v3s = V3CacheStats::default();
+    let mut flushes: Vec<std::thread::JoinHandle<()>> = Vec::new();
     let beam = pipeline::decode_all(raw)?;
     t.mark("decode");
     let ssa = pipeline::lift_program_par_timed(&beam, t)?;
@@ -125,13 +141,18 @@ pub fn compile_beams_timed(
         // the work that reads the lifted program alone (the oracle's no-escape / SROA-return
         // planning, V3's input contract check and its working copy) runs on the other cores
         // meanwhile (all of it is timed as `oracle.type_infer`).
-        let (inf, value_facts, pre, check, begin) = std::thread::scope(|s| {
+        let (inf, value_facts, pre, check, begin, packs) = std::thread::scope(|s| {
             let ti = s.spawn(|| beamc_oracle::infer_values(&beam, &ssa));
+            // Track 11B: the per-function cache packs load while the oracle infers.
+            let packs = cache.map(|c| {
+                s.spawn(move || (cas::Pack::load(c, v3_cache::V3_PACK), cas::Pack::load(c, IRC_PACK)))
+            });
             let pre = beamc_oracle::pre_plan(&ssa);
             let check = pipeline::wf_check_par(&ssa);
             let begin = pipeline::begin_prepare(&ssa);
             let (inf, value_facts) = ti.join().expect("type inference panicked");
-            (inf, value_facts, pre, check, begin)
+            let packs = packs.map(|h| h.join().expect("pack load panicked"));
+            (inf, value_facts, pre, check, begin, packs)
         });
         t.mark("oracle.type_infer");
         // The verified core's facts check runs once; the oracle's escape planner reads the
@@ -141,19 +162,49 @@ pub fn compile_beams_timed(
         let mut w = beamc_oracle::plan_with_pre(&ssa, &inf, value_facts, &fx, pre, &mut |s| {
             t.mark(s)
         });
-        let opt = match pipeline::optimize_program_prepared(&ssa, &w, fx, check, begin, t) {
-            Ok((p, _)) => p,
-            Err(_) => ssa.clone(),
+        let (mut v3_pack, irc_pack) = match packs {
+            Some((a, b)) => (Some(a), Some(b)),
+            None => (None, None),
+        };
+        let opt = {
+            let mut v3c = v3_pack.as_ref().map(pipeline::V3Cache::new);
+            let opt = match pipeline::optimize_program_prepared_cached(
+                &ssa,
+                &w,
+                fx,
+                check,
+                begin,
+                v3c.as_mut(),
+                t,
+            ) {
+                Ok((p, _)) => p,
+                Err(_) => ssa.clone(),
+            };
+            if let Some(c) = &v3c {
+                v3s = V3CacheStats {
+                    hits: c.hits,
+                    misses: c.misses,
+                    stored: c.stored,
+                };
+            }
+            opt
         };
         drop_in_background((beam, ssa, inf));
-        let (regs, hits, misses) = match cache {
-            Some(c) => {
-                let pack = cas::Pack::load(c, IRC_PACK);
+        let (regs, hits, misses) = match irc_pack {
+            Some(pack) => {
                 t.mark("cas.load");
                 let r = allocate_all_packed(&opt, target, &pack);
                 t.mark("regalloc");
-                // A failed cache write only costs future misses.
-                let _ = pack.flush();
+                // New entries are written while the backend runs (a failed cache write
+                // only costs future misses).
+                flushes.push(std::thread::spawn(move || {
+                    let _ = pack.flush();
+                }));
+                if let Some(v3) = v3_pack.take() {
+                    flushes.push(std::thread::spawn(move || {
+                        let _ = v3.flush();
+                    }));
+                }
                 t.mark("cas.store");
                 r
             }
@@ -180,12 +231,17 @@ pub fn compile_beams_timed(
     };
     let ssa_functions = opt.functions.len();
     drop_in_background((opt, witness));
+    for h in flushes {
+        let _ = h.join();
+    }
+    t.mark("cas.store");
     Ok(BuildOutput {
         program,
         irc_hits: hits,
         irc_misses: misses,
         ssa_functions,
         backend,
+        v3: v3s,
     })
 }
 
@@ -280,6 +336,8 @@ pub struct CacheSummary {
     /// Per-function IRC miss count on the full-compile path.
     pub irc_misses: usize,
     pub total_functions: usize,
+    /// Per-function V3 CAS counts on the full-compile path (Track 11B).
+    pub v3: V3CacheStats,
 }
 
 /// Compile a closed-world program with the CAS. On an untouched program, the whole-program
@@ -311,7 +369,7 @@ pub fn compile_beams_cas_timed(
         .map(|m| cas::module_key(target, m, b""))
         .collect();
     let program_key = cas::program_key(target, &keys, program_salt);
-    if let Some(bytes) = cache.get(&program_key) {
+    if let Some(bytes) = cache.get_checked(&program_key) {
         t.mark("cas.program_lookup");
         return Ok((
             bytes,
@@ -334,7 +392,7 @@ pub fn compile_beams_cas_timed(
         (built.irc_hits, built.irc_misses, built.ssa_functions);
     let bytes = write_object(&built.program)?;
     t.mark("write_object");
-    let _ = cache.put(&program_key, &bytes);
+    let _ = cache.put_checked(&program_key, &bytes);
     t.mark("cas.store");
     Ok((
         bytes,
@@ -343,6 +401,7 @@ pub fn compile_beams_cas_timed(
             irc_hits,
             irc_misses,
             total_functions,
+            v3: built.v3,
         },
     ))
 }

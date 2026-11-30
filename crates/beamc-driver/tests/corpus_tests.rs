@@ -527,12 +527,12 @@ fn closed_world_cas_reuses_whole_program_and_per_function_witnesses() {
         walk(d, &mut n);
         n
     };
-    // Track 9B: one segment per namespace (IRC witnesses, backend selection counts,
-    // backend code).
-    assert_eq!(files(&dir.join("packs")), 3, "one segment per pack namespace per build");
+    // Track 9B / 11B: one segment per namespace (V3 results, IRC witnesses, backend
+    // selection counts, backend code).
+    assert_eq!(files(&dir.join("packs")), 4, "one segment per pack namespace per build");
     assert!(
-        files(&dir) <= 4,
-        "cold build stores the program object and three pack segments, not {} files",
+        files(&dir) <= 5,
+        "cold build stores the program object and four pack segments, not {} files",
         files(&dir)
     );
 
@@ -707,4 +707,222 @@ fn facts_worklist_matches_round_reference() {
             "{name}: tampered certificate"
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Track 11B: per-function V3 cache (`v3_cache`).
+// ---------------------------------------------------------------------------------------------
+
+fn read_all(files: &[PathBuf]) -> Vec<Vec<u8>> {
+    files.iter().map(|p| std::fs::read(p).unwrap()).collect()
+}
+
+/// Warm 1-module body edit through the V3 cache (as `beamc-vs-go`'s edit-compile-test loop):
+/// more than 90% of the functions' scalar rounds are replayed, and the object is the same
+/// bytes as a build of the edited program without any cache, on every target.
+#[test]
+fn warm_v3_cache_hits_and_is_byte_identical_to_cold() {
+    use beamc_driver::cas::Cas;
+    use beamc_driver::{compile_beams_timed, write_object, Timings};
+    let units = bundled_units();
+    let fixtures = units.iter().find(|u| u.name == "all-fixtures").unwrap().files.clone();
+    let warm = |v: &str| fixture(&format!("crates/beamc-driver/tests/warm_fixtures/{v}/warm_mod.beam"));
+    let mut before = fixtures.clone();
+    before.push(warm("base"));
+    let mut after = fixtures.clone();
+    after.push(warm("body"));
+    let (b, a) = (read_all(&before), read_all(&after));
+    let bs: Vec<&[u8]> = b.iter().map(|v| v.as_slice()).collect();
+    let as_: Vec<&[u8]> = a.iter().map(|v| v.as_slice()).collect();
+    for target in TARGETS {
+        let dir = work_dir(&format!("warm-v3-{target:?}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cas = Cas::open(&dir).unwrap();
+        let build = |s: &[&[u8]], c: Option<&Cas>| {
+            compile_beams_timed(s, target, true, c, &mut Timings::default()).unwrap()
+        };
+        let cold = write_object(&build(&as_, None).program).unwrap();
+        let seed = build(&bs, Some(&cas));
+        assert_eq!(seed.v3.hits, 0, "{target:?}: empty cache");
+        assert!(seed.v3.stored > 0, "{target:?}: the cold build fills the V3 cache");
+        assert_eq!(
+            write_object(&seed.program).unwrap(),
+            write_object(&build(&bs, None).program).unwrap(),
+            "{target:?}: cold build through the cache"
+        );
+        let w = build(&as_, Some(&cas));
+        let v3 = w.v3;
+        eprintln!("{target:?}: {v3:?}");
+        assert_eq!(write_object(&w.program).unwrap(), cold, "{target:?}: warm object");
+        assert!(
+            v3.hits * 10 > (v3.hits + v3.misses) * 9,
+            "{target:?}: more than 90% V3 hits on a one-function edit: {v3:?}"
+        );
+        // Same input again (whole-program object bypassed): every cached function hits.
+        let again = build(&as_, Some(&cas));
+        assert_eq!(again.v3.stored, 0, "{target:?}: nothing new to store");
+        assert_eq!(write_object(&again.program).unwrap(), cold, "{target:?}: all-hit object");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Adversarial: `v3_user:caller/1` is optimized from `v3_mod:val/1`'s return fact. Changing
+/// `val/1` to return floats instead of small integers leaves `v3_user`'s bytes alone, so the
+/// caller's V3 entry must miss through its callee-return part of the key, and the warm
+/// object must be exactly the fresh one (a stale integer-specialized caller would differ).
+#[test]
+fn v3_cache_invalidates_when_callee_return_fact_changes() {
+    use beamc_driver::cas::Cas;
+    use beamc_driver::{compile_beams_timed, write_object, Timings};
+    let fx = |rel: &str| fixture(&format!("crates/beamc-driver/tests/v3_fixtures/{rel}"));
+    let before = vec![fx("v3_user.beam"), fx("base/v3_mod.beam")];
+    let after = vec![fx("v3_user.beam"), fx("ret/v3_mod.beam")];
+    let (b, a) = (read_all(&before), read_all(&after));
+    let bs: Vec<&[u8]> = b.iter().map(|v| v.as_slice()).collect();
+    let as_: Vec<&[u8]> = a.iter().map(|v| v.as_slice()).collect();
+    // The dependency is real: the caller's optimized body differs between the two programs.
+    let caller = |s: &[&[u8]]| {
+        let beam = BeamProgram {
+            modules: s.iter().map(|b| decode_module(b).unwrap()).collect(),
+        };
+        let ssa = beamc_core::ssa::lift_program(&beam).unwrap();
+        let w = beamc_oracle::plan_program(&beam, &ssa);
+        let opt = beamc_core::opt::optimize_program(&ssa, &w).unwrap();
+        let atom = |n: &str| opt.atom_table.iter().position(|a| a == n).unwrap() as u32;
+        let (m, f) = (atom("v3_user"), atom("caller"));
+        let i = opt.functions.iter().position(|g| g.mod_atom == m && g.fun_atom == f && g.arity == 1);
+        let g = opt.functions[i.unwrap()].clone();
+        (g.id, beamc_driver::v3_cache::encode_function(&g))
+    };
+    let (cb, ca) = (caller(&bs), caller(&as_));
+    assert_eq!(cb.0, ca.0, "same function numbering");
+    assert_ne!(cb.1, ca.1, "caller/1 is optimized from val/1's return fact");
+    for target in TARGETS {
+        let dir = work_dir(&format!("v3-ret-{target:?}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cas = Cas::open(&dir).unwrap();
+        let build = |s: &[&[u8]], c: Option<&Cas>| {
+            compile_beams_timed(s, target, true, c, &mut Timings::default()).unwrap()
+        };
+        let cold = write_object(&build(&as_, None).program).unwrap();
+        let seed = build(&bs, Some(&cas));
+        assert!(seed.v3.stored > 0);
+        let w = build(&as_, Some(&cas));
+        eprintln!("{target:?}: {:?}", w.v3);
+        assert_eq!(write_object(&w.program).unwrap(), cold, "{target:?}: warm object");
+        assert!(w.v3.hits > 0, "{target:?}: the untouched functions still hit: {:?}", w.v3);
+        assert!(w.v3.misses >= 2, "{target:?}: val/1 and its callers miss: {:?}", w.v3);
+        // And back: the base program's entries are still valid and still exact.
+        let back = build(&bs, Some(&cas));
+        assert_eq!(back.v3.misses, 0, "{target:?}: base entries cached: {:?}", back.v3);
+        assert_eq!(
+            write_object(&back.program).unwrap(),
+            write_object(&build(&bs, None).program).unwrap(),
+            "{target:?}: base object from the cache"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Every function's scalar rounds read nothing outside its V3 key: each is re-run in a worker
+/// shell whose unkeyed context (other atoms, literal nodes, functions' return facts and
+/// accepted bits, exports, records) is poisoned, and must come out the same
+/// (`v3_cache::audit_keyed_context`).
+#[test]
+fn v3_scalar_steps_read_only_keyed_context() {
+    let units = bundled_units();
+    let mut files = units.iter().find(|u| u.name == "all-fixtures").unwrap().files.clone();
+    files.push(fixture("crates/beamc-driver/tests/warm_fixtures/base/warm_mod.beam"));
+    files.push(fixture("crates/beamc-driver/tests/v3_fixtures/v3_user.beam"));
+    files.push(fixture("crates/beamc-driver/tests/v3_fixtures/base/v3_mod.beam"));
+    let mut programs = vec![files];
+    // Also every program listed (one `.beam` path per line) in `BEAMC_V3_AUDIT_LIST`, e.g.
+    // the 280 OTP modules of `beamc-vs-go`.
+    if let Ok(list) = std::env::var("BEAMC_V3_AUDIT_LIST") {
+        let text = std::fs::read_to_string(list).unwrap();
+        programs.push(text.lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect());
+    }
+    for files in programs {
+        audit_program(&files);
+    }
+}
+
+fn audit_program(files: &[PathBuf]) {
+    use beamc_driver::v3_cache::{audit_keyed_context, SpecRoles};
+    let bytes = read_all(files);
+    let beam = BeamProgram {
+        modules: bytes.iter().map(|b| decode_module(b).unwrap()).collect(),
+    };
+    let ssa = beamc_core::ssa::lift_program(&beam).unwrap();
+    let w = beamc_oracle::plan_program(&beam, &ssa);
+    let run = beamc_driver::pipeline::v3_rounds_start(&ssa, &w);
+    assert!(beamc_core::opt::rounds_enabled(&run));
+    let n = run.p.functions.len();
+    assert!(n > 64, "enough functions: {n}");
+    eprintln!("auditing {n} functions of {} modules", files.len());
+    let roles = SpecRoles::new(n, &run.specs);
+    let bad: Vec<String> = beamc_driver::pipeline::par_map(&(0..n).collect::<Vec<_>>(), |_, &i| {
+        // The entry codec is exact on every real function, too.
+        let f = &run.p.functions[i];
+        let enc = beamc_driver::v3_cache::encode_function(f);
+        if beamc_driver::v3_cache::decode_function(&enc).as_ref() != Some(f) {
+            return Some(format!("function {i}: codec round trip differs"));
+        }
+        audit_keyed_context(&run.p, &run.fx, &run.specs, &roles, i).err()
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Pack segments as the V3 / IRC / backend caches use them: appended once per build,
+/// compacted without rewriting a dominant segment, and a damaged segment is only ever a miss
+/// (the build stays byte-identical).
+#[test]
+fn pack_append_roundtrip_and_corruption_safety() {
+    use beamc_driver::cas::{Cas, Pack};
+    use beamc_driver::{compile_beams_timed, write_object, Timings};
+    let units = bundled_units();
+    let mut files = units.iter().find(|u| u.name == "all-fixtures").unwrap().files.clone();
+    files.push(fixture("crates/beamc-driver/tests/warm_fixtures/base/warm_mod.beam"));
+    let b = read_all(&files);
+    let bs: Vec<&[u8]> = b.iter().map(|v| v.as_slice()).collect();
+    let dir = work_dir("v3-pack");
+    let _ = std::fs::remove_dir_all(&dir);
+    let cas = Cas::open(&dir).unwrap();
+    let target = Target::LinuxX86_64;
+    let build = |c: Option<&Cas>| compile_beams_timed(&bs, target, true, c, &mut Timings::default()).unwrap();
+    let cold = write_object(&build(None).program).unwrap();
+    let seed = build(Some(&cas));
+    let n = seed.v3.stored;
+    assert!(n > 0);
+    let v3 = Pack::load(&cas, beamc_driver::v3_cache::V3_PACK);
+    assert_eq!((v3.segments(), v3.len()), (1, n), "one V3 segment holding every entry");
+    drop(v3);
+    // Damage the V3 segment: it is skipped (all misses), the object stays exact, and the
+    // entries are written again.
+    let packs = dir.join("packs");
+    for e in std::fs::read_dir(&packs).unwrap().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with("v3-") {
+            let mut bytes = std::fs::read(e.path()).unwrap();
+            let mid = bytes.len() / 2;
+            bytes[mid] ^= 0x5A;
+            std::fs::write(e.path(), &bytes).unwrap();
+        }
+    }
+    let damaged = build(Some(&cas));
+    assert_eq!(damaged.v3.hits, 0, "a corrupt segment is never read");
+    assert_eq!(write_object(&damaged.program).unwrap(), cold);
+    assert!(damaged.v3.stored > 0, "entries are written again: {:?}", damaged.v3);
+    let healed = build(Some(&cas));
+    assert_eq!(
+        (healed.v3.hits, healed.v3.stored),
+        (damaged.v3.stored, 0),
+        "every rewritten entry hits: {:?}",
+        healed.v3
+    );
+    assert_eq!(write_object(&healed.program).unwrap(), cold);
+    let _ = std::fs::remove_dir_all(&dir);
 }
