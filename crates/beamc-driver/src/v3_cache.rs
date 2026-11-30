@@ -74,52 +74,52 @@ pub struct Enc {
 }
 
 impl Enc {
-    fn u8(&mut self, v: u8) {
+    pub(crate) fn u8(&mut self, v: u8) {
         self.out.push(v);
     }
-    fn u16(&mut self, v: u16) {
+    pub(crate) fn u16(&mut self, v: u16) {
         self.out.extend_from_slice(&v.to_le_bytes());
     }
-    fn u32(&mut self, v: u32) {
+    pub(crate) fn u32(&mut self, v: u32) {
         self.out.extend_from_slice(&v.to_le_bytes());
     }
-    fn u64(&mut self, v: u64) {
+    pub(crate) fn u64(&mut self, v: u64) {
         self.out.extend_from_slice(&v.to_le_bytes());
     }
-    fn i64(&mut self, v: i64) {
+    pub(crate) fn i64(&mut self, v: i64) {
         self.out.extend_from_slice(&v.to_le_bytes());
     }
-    fn bool(&mut self, v: bool) {
+    pub(crate) fn bool(&mut self, v: bool) {
         self.u8(v as u8);
     }
-    fn len(&mut self, n: usize) {
+    pub(crate) fn len(&mut self, n: usize) {
         self.u32(n as u32);
     }
-    fn atom(&mut self, a: u32) {
+    pub(crate) fn atom(&mut self, a: u32) {
         self.atoms.push(a);
         self.u32(a);
     }
-    fn func(&mut self, f: FuncId) {
+    pub(crate) fn func(&mut self, f: FuncId) {
         self.funcs.push(f.0);
         self.u32(f.0);
     }
-    fn lit(&mut self, l: u32) {
+    pub(crate) fn lit(&mut self, l: u32) {
         self.lits.push(l);
         self.u32(l);
     }
-    fn val(&mut self, v: ValId) {
+    pub(crate) fn val(&mut self, v: ValId) {
         self.u32(v.0);
     }
-    fn vals(&mut self, vs: &[ValId]) {
+    pub(crate) fn vals(&mut self, vs: &[ValId]) {
         self.len(vs.len());
         for v in vs {
             self.val(*v);
         }
     }
-    fn block(&mut self, b: BlockId) {
+    pub(crate) fn block(&mut self, b: BlockId) {
         self.u32(b.0);
     }
-    fn opt_block(&mut self, b: Option<BlockId>) {
+    pub(crate) fn opt_block(&mut self, b: Option<BlockId>) {
         match b {
             None => self.u8(0),
             Some(b) => {
@@ -128,23 +128,23 @@ impl Enc {
             }
         }
     }
-    fn bytes(&mut self, b: &[u8]) {
+    pub(crate) fn bytes(&mut self, b: &[u8]) {
         self.len(b.len());
         self.out.extend_from_slice(b);
     }
-    fn u32s(&mut self, v: &[u32]) {
+    pub(crate) fn u32s(&mut self, v: &[u32]) {
         self.len(v.len());
         for x in v {
             self.u32(*x);
         }
     }
-    fn atoms_list(&mut self, v: &[u32]) {
+    pub(crate) fn atoms_list(&mut self, v: &[u32]) {
         self.len(v.len());
         for x in v {
             self.atom(*x);
         }
     }
-    fn ty(&mut self, t: ValType) {
+    pub(crate) fn ty(&mut self, t: ValType) {
         self.u8(match t {
             ValType::Term => 0,
             ValType::I64 => 1,

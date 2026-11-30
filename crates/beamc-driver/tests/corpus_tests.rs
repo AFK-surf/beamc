@@ -528,11 +528,11 @@ fn closed_world_cas_reuses_whole_program_and_per_function_witnesses() {
         n
     };
     // Track 9B / 11B: one segment per namespace (V3 results, IRC witnesses, backend
-    // selection counts, backend code).
-    assert_eq!(files(&dir.join("packs")), 4, "one segment per pack namespace per build");
+    // lowering summaries, selection counts, backend code).
+    assert_eq!(files(&dir.join("packs")), 5, "one segment per pack namespace per build");
     assert!(
-        files(&dir) <= 5,
-        "cold build stores the program object and four pack segments, not {} files",
+        files(&dir) <= 6,
+        "cold build stores the program object and five pack segments, not {} files",
         files(&dir)
     );
 
@@ -619,9 +619,10 @@ fn warm_backend_cache_is_byte_identical_to_cold() {
                 // rest is reused.
                 assert!(st.code_hits * 3 > st.functions, "{target:?} {name}: {st:?}");
             }
-            // Same input again: every function from the cache.
+            // Same input again: every function from the cache (lowering included).
             let again = build(&as_, Some(&cas));
             assert_eq!(again.backend.code_hits, again.backend.functions, "{target:?} {name}: all hits");
+            assert_eq!(again.backend.lower_hits, again.backend.functions, "{target:?} {name}: all V4 hits");
             assert_eq!(write_object(&again.program).unwrap(), cold, "{target:?} {name}: all-hit object");
             let _ = std::fs::remove_dir_all(&dir);
         }
@@ -706,6 +707,87 @@ fn facts_worklist_matches_round_reference() {
                 == beamc_core::opt::facts::check_rounds(&ssa, &bad),
             "{name}: tampered certificate"
         );
+    }
+}
+
+/// Track 11B-2: the parallel drivers of the core's whole-program checks compute exactly the
+/// sequential ones — `facts_check_par` = `facts::check`, `verify_noescape_par` =
+/// `escape::verify_noescape` (with a certificate / claim set that makes many claims fail,
+/// so the worklists re-check functions after downgrades), and the backend's `nothrow` from
+/// per-function summaries = `mach::compute_nothrow` — on the bundled fixtures and every
+/// program listed in `BEAMC_FACTS_EQ_LIST`.
+#[test]
+fn parallel_core_checks_match_sequential() {
+    use beamc_core::opt::{escape, facts};
+    let units = bundled_units();
+    let mut programs: Vec<(String, Vec<PathBuf>)> = units
+        .iter()
+        .map(|u| (u.name.clone(), u.files.clone()))
+        .collect();
+    if let Some(list) = std::env::var_os("BEAMC_FACTS_EQ_LIST") {
+        let files: Vec<PathBuf> = std::fs::read_to_string(&list)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(PathBuf::from)
+            .collect();
+        programs.push(("BEAMC_FACTS_EQ_LIST".into(), files));
+    }
+    for (name, files) in programs {
+        let bytes = read_all(&files);
+        let slices: Vec<&[u8]> = bytes.iter().map(|v| v.as_slice()).collect();
+        let beam = beamc_driver::pipeline::decode_all(&slices).unwrap();
+        let ssa = beamc_core::ssa::lift_program(&beam).unwrap();
+        let (_, value_facts) = beamc_oracle::infer_values(&beam, &ssa);
+        // Facts: the oracle's certificate, and one with every third function's return
+        // claims broken (downgrades cascade to callers).
+        let mut bad = value_facts.clone();
+        for (k, f) in bad.iter_mut().enumerate() {
+            if k % 3 == 0 {
+                for r in f.rets.iter_mut() {
+                    *r = beamc_core::witness::ValFact::Nil;
+                }
+            }
+        }
+        for (what, w) in [("oracle", &value_facts), ("tampered", &bad)] {
+            let seq = facts::check(&ssa, w);
+            let par = beamc_driver::pipeline::facts_check_par(&ssa, w);
+            assert!(par == seq, "{name} ({what}): parallel facts check differs");
+        }
+        // No-escape: every `Term` parameter claimed (the oracle's optimistic start, most
+        // claims fail), and the oracle's verified set.
+        let mut all = Vec::new();
+        for f in &ssa.functions {
+            if let Some(b0) = f.blocks.first() {
+                for (k, p) in b0.params.iter().enumerate() {
+                    if f.val_types[p.0 as usize] == beamc_core::ssa::ValType::Term {
+                        all.push(beamc_core::witness::NoEscapeParam { func: f.id, param: k as u32 });
+                    }
+                }
+            }
+        }
+        let planned = beamc_oracle::escape::noescape_params(&ssa);
+        for (what, claims) in [("all params", &all), ("planned", &planned)] {
+            let seq = escape::verify_noescape(&ssa, claims);
+            let par = beamc_driver::pipeline::verify_noescape_par(&ssa, claims);
+            assert_eq!(par, seq, "{name} ({what}): parallel no-escape fixpoint differs");
+            if what == "all params" {
+                assert!(seq.iter().any(|l| !*l), "{name}: some claims must fail");
+            }
+        }
+        // `nothrow` from per-function summaries.
+        let low = beamc_core::lower_rt::lower_program(&ssa, beamc_core::Target::LinuxX86_64).unwrap();
+        let sums: Vec<_> = low
+            .functions
+            .iter()
+            .map(|lf| beamc_core::mach::nothrow_summary(&lf.ssa))
+            .collect();
+        assert_eq!(
+            beamc_core::mach::compute_nothrow_from_summaries(&sums),
+            beamc_core::mach::compute_nothrow(&low),
+            "{name}: nothrow from summaries differs"
+        );
+        eprintln!("{name}: {} functions, {} claims checked", ssa.functions.len(), all.len());
     }
 }
 

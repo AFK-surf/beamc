@@ -34,6 +34,7 @@ fn fail(msg: impl std::fmt::Display) -> ! {
 }
 
 fn main() {
+    disable_transparent_huge_pages();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
         eprintln!("{USAGE}");
@@ -275,6 +276,27 @@ fn main() {
         eprintln!("beamc: wrote {}", out.display());
     } else {
         eprintln!("beamc: wrote {} ({})", out.display(), cache_note);
+    }
+}
+
+/// Opt this process out of transparent huge pages (Track 11B-2). A build touches ~1.3 GB of
+/// fresh heap once and exits; with THP every first touch of a 2 MiB region faults in and
+/// zeroes the whole huge page, which cost 15-20% of all CPU time (and far more system time
+/// on a loaded host) for no TLB benefit at this lifetime. Output bytes do not depend on it.
+fn disable_transparent_huge_pages() {
+    #[cfg(target_os = "linux")]
+    {
+        use std::ffi::{c_int, c_ulong};
+        extern "C" {
+            fn prctl(option: c_int, ...) -> c_int;
+        }
+        const PR_SET_THP_DISABLE: c_int = 41;
+        // SAFETY: `prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0)` only sets a flag of this process
+        // (inherited by children); it has no memory-safety preconditions and its failure (an
+        // old kernel) leaves the default in place.
+        unsafe {
+            prctl(PR_SET_THP_DISABLE, 1 as c_ulong, 0 as c_ulong, 0 as c_ulong, 0 as c_ulong);
+        }
     }
 }
 

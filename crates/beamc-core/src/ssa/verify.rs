@@ -446,106 +446,158 @@ pub fn compact_and_mark_loops(blocks: Vec<SsaBlock>) -> Result<Vec<SsaBlock>, Co
     Ok(out)
 }
 
+/// Segment graph (Track 11B-2: flat arrays, CSR successor / predecessor lists).
 struct SegGraph {
     /// First segment node of each block.
     base: Vec<u32>,
-    /// Segment index (within its block) of each instruction, per block.
-    seg_of: Vec<Vec<u32>>,
-    succ: Vec<Vec<u32>>,
-    pred: Vec<Vec<u32>>,
+    /// `seg[ibase[b] + i]`: segment index (within its block) of instruction `i` of block `b`.
+    ibase: Vec<u32>,
+    seg: Vec<u32>,
+    /// `slist[sstart[v]..sstart[v + 1]]`: successors of node `v` (same for predecessors).
+    sstart: Vec<u32>,
+    slist: Vec<u32>,
+    pstart: Vec<u32>,
+    plist: Vec<u32>,
+}
+
+impl SegGraph {
+    fn seg_of(&self, b: usize, i: usize) -> u32 {
+        self.seg[self.ibase[b] as usize + i]
+    }
+
+    fn nodes(&self) -> usize {
+        self.sstart.len() - 1
+    }
 }
 
 fn build_segments(f: &SsaFunction) -> SegGraph {
     let nb = f.blocks.len();
     let mut base = Vec::with_capacity(nb);
-    let mut seg_of = Vec::with_capacity(nb);
-    let mut total: u32 = 0;
+    let mut ibase = Vec::with_capacity(nb + 1);
+    let mut ninstr = 0usize;
     let mut b = 0;
     while b < nb {
+        ninstr += f.blocks[b].instrs.len();
+        b += 1;
+    }
+    let mut seg: Vec<u32> = Vec::with_capacity(ninstr);
+    let mut total: u32 = 0;
+    b = 0;
+    while b < nb {
         base.push(total);
+        ibase.push(seg.len() as u32);
         let blk = &f.blocks[b];
-        let mut segs = Vec::with_capacity(blk.instrs.len());
         let mut s: u32 = 0;
         let mut k = 0;
         while k < blk.instrs.len() {
-            segs.push(s);
+            seg.push(s);
             if instr_edge(&blk.instrs[k]).is_some() {
                 s += 1;
             }
             k += 1;
         }
         total += s + 1;
-        seg_of.push(segs);
         b += 1;
     }
-    let mut succ: Vec<Vec<u32>> = Vec::new();
-    succ.resize(total as usize, Vec::new());
-    let mut pred: Vec<Vec<u32>> = Vec::new();
-    pred.resize(total as usize, Vec::new());
+    ibase.push(seg.len() as u32);
+    // Edges `(from, to)` in node order (a node's out-edges are contiguous).
+    let n = total as usize;
+    let mut sstart: Vec<u32> = Vec::with_capacity(n + 1);
+    let mut slist: Vec<u32> = Vec::new();
+    let mut ts = Vec::new();
     b = 0;
     while b < nb {
         let blk = &f.blocks[b];
         let mut s: u32 = 0;
+        sstart.push(slist.len() as u32);
         let mut k = 0;
         while k < blk.instrs.len() {
             if let Some(t) = instr_edge(&blk.instrs[k]) {
                 let from = base[b] + s;
                 if (t.0 as usize) < nb {
-                    succ[from as usize].push(base[t.0 as usize]);
-                    pred[base[t.0 as usize] as usize].push(from);
+                    slist.push(base[t.0 as usize]);
                 }
-                succ[from as usize].push(from + 1);
-                pred[(from + 1) as usize].push(from);
+                slist.push(from + 1);
                 s += 1;
+                sstart.push(slist.len() as u32);
             }
             k += 1;
         }
-        let last = base[b] + s;
-        let mut ts = Vec::new();
+        ts.clear();
         term_succs(&blk.term, &mut ts);
         k = 0;
         while k < ts.len() {
             let t = ts[k].0 .0 as usize;
             if t < nb {
-                succ[last as usize].push(base[t]);
-                pred[base[t] as usize].push(last);
+                slist.push(base[t]);
             }
             k += 1;
         }
         b += 1;
     }
+    sstart.push(slist.len() as u32);
+    let mut pstart: Vec<u32> = Vec::new();
+    pstart.resize(n + 1, 0);
+    let mut k = 0;
+    while k < slist.len() {
+        pstart[slist[k] as usize + 1] += 1;
+        k += 1;
+    }
+    let mut v = 0;
+    while v < n {
+        pstart[v + 1] += pstart[v];
+        v += 1;
+    }
+    let mut fill: Vec<u32> = Vec::new();
+    fill.resize(n, 0);
+    let mut plist: Vec<u32> = Vec::new();
+    plist.resize(slist.len(), 0);
+    v = 0;
+    while v < n {
+        let mut e = sstart[v] as usize;
+        while e < sstart[v + 1] as usize {
+            let t = slist[e] as usize;
+            plist[(pstart[t] + fill[t]) as usize] = v as u32;
+            fill[t] += 1;
+            e += 1;
+        }
+        v += 1;
+    }
     SegGraph {
         base,
-        seg_of,
-        succ,
-        pred,
+        ibase,
+        seg,
+        sstart,
+        slist,
+        pstart,
+        plist,
     }
 }
 
 /// Immediate dominators (Cooper-Harvey-Kennedy) over the segment graph; root = node 0.
 /// Returns (`idom`, reverse-postorder index); unreachable nodes have `idom == NONE`.
 fn dominators(g: &SegGraph) -> (Vec<u32>, Vec<u32>) {
-    let n = g.succ.len();
+    let n = g.nodes();
     let mut rpo_idx: Vec<u32> = Vec::new();
     rpo_idx.resize(n, NONE);
     let mut post: Vec<u32> = Vec::with_capacity(n);
     let mut visited: Vec<bool> = Vec::new();
     visited.resize(n, false);
     let mut stack: Vec<(u32, u32)> = Vec::new();
-    stack.push((0, 0));
+    stack.push((0, g.sstart[0]));
     visited[0] = true;
     let mut sp = 1;
     while sp > 0 {
         let (v, k) = stack[sp - 1];
-        if (k as usize) < g.succ[v as usize].len() {
+        if k < g.sstart[v as usize + 1] {
             stack[sp - 1].1 = k + 1;
-            let t = g.succ[v as usize][k as usize];
+            let t = g.slist[k as usize];
             if !visited[t as usize] {
                 visited[t as usize] = true;
                 if sp < stack.len() {
-                    stack[sp] = (t, 0);
+                    stack[sp] = (t, g.sstart[t as usize]);
                 } else {
-                    stack.push((t, 0));
+                    stack.push((t, g.sstart[t as usize]));
                 }
                 sp += 1;
             }
@@ -572,9 +624,9 @@ fn dominators(g: &SegGraph) -> (Vec<u32>, Vec<u32>) {
         while r < rpo.len() {
             let v = rpo[r] as usize;
             let mut new_idom = NONE;
-            let mut k = 0;
-            while k < g.pred[v].len() {
-                let p = g.pred[v][k];
+            let mut k = g.pstart[v] as usize;
+            while k < g.pstart[v + 1] as usize {
+                let p = g.plist[k];
                 if idom[p as usize] != NONE {
                     new_idom = if new_idom == NONE {
                         p
@@ -820,7 +872,7 @@ fn def_instr(
     let mut defs = Vec::new();
     instr_defs(&f.blocks[b].instrs[i], &mut defs);
     let has_edge = instr_edge(&f.blocks[b].instrs[i]).is_some();
-    let seg = g.seg_of[b][i];
+    let seg = g.seg_of(b, i);
     // A destination of an edge-carrying instruction only exists in the next segment.
     let (node, pos) = if has_edge {
         (g.base[b] + seg + 1, -1)
@@ -927,7 +979,7 @@ fn check_block_uses(
     while i < blk.instrs.len() {
         uses.clear();
         instr_uses(&blk.instrs[i], &mut uses);
-        let node = g.base[b] + g.seg_of[b][i];
+        let node = g.base[b] + g.seg_of(b, i);
         check_uses(f, d, &uses, node, i as i64)?;
         if let Some(t) = instr_edge(&blk.instrs[i]) {
             if t.0 as usize >= f.blocks.len() || !f.blocks[t.0 as usize].params.is_empty() {
@@ -945,7 +997,7 @@ fn check_block_uses(
         + if blk.instrs.is_empty() {
             0
         } else {
-            g.seg_of[b][blk.instrs.len() - 1]
+            g.seg_of(b, blk.instrs.len() - 1)
                 + if instr_edge(&blk.instrs[blk.instrs.len() - 1]).is_some() {
                     1
                 } else {

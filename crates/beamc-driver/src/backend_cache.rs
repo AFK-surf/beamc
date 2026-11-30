@@ -34,7 +34,6 @@
 //! moves; the separable-relocation follow-up removes that dependency), are selected and
 //! encoded again.
 
-use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use beamc_core::abi::{GcLocKind, GcRootKind, PclnEntry, StackMapEntry, StackMapRoot};
@@ -42,19 +41,23 @@ use beamc_core::encode::{
     assemble_program, encode_context, encode_function_code, CompiledProgram, FuncCode, FuncFixup,
     FuncLayout, FuncMeta, RelocKind, Relocation,
 };
-use beamc_core::lower_rt::LowProgram;
-use beamc_core::mach::{MachOp, PhysMachFunction, PhysMachProgram, RegAllocSource, SymRef};
-use beamc_core::ssa::{
-    BsKind, BsSegment, CmpOp, FloatOp, FuncId, InlineBif, PrimOp, RecordRef, SsaProgram, TypeTest,
+use beamc_core::lower_rt::{LowFunction, LowProgram};
+use beamc_core::mach::{
+    MachOp, NothrowSummary, PhysMachFunction, PhysMachProgram, RegAllocSource, SymRef,
 };
-use beamc_core::witness::{FuncRegAllocWitness, ProgramWitness};
+use beamc_core::ssa::{
+    BsKind, BsSegment, CallConv, CmpOp, FloatOp, FuncId, InlineBif, PrimOp, RecordRef,
+    SsaFunction, SsaProgram, TypeTest, ValType,
+};
+use beamc_core::witness::{FuncRegAllocWitness, PhysLoc, ProgramWitness};
 use beamc_core::{CompileError, Target};
 
 use crate::cas::{CacheKey, Cas, Pack, Sha256};
 use crate::pipeline::{par_map, Timings};
+use crate::v3_cache::Enc;
 
 /// Bump when the key derivation or the entry codec changes.
-pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v1";
+pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v2";
 /// Pack namespace: selection key -> primitive-descriptor count.
 pub const SEL_PACK: &str = "bk-sel";
 /// Pack namespace: code key -> encoded function.
@@ -107,170 +110,266 @@ fn put_part(h: &mut Sha256, b: &[u8]) {
     h.update(b);
 }
 
-/// Streams `Debug` text into the hasher and collects the `FuncId(n)` and ` lit: n` it names.
-struct ScanWriter<'a> {
-    h: &'a mut Sha256,
-    win: u64,
-    /// 0: scanning; 1: digits of a `FuncId(`; 2: digits of a ` lit: `.
-    mode: u8,
-    num: u64,
-    digits: bool,
-    funcs: Vec<u64>,
-    lits: Vec<u64>,
-}
+/// Pack namespace: lowering key -> `LowSummary` of the lowered function.
+pub const LOW_PACK: &str = "bk-low";
 
-const PAT_FUNC: u64 = u64::from_be_bytes([0, b'F', b'u', b'n', b'c', b'I', b'd', b'(']);
-const PAT_LIT: u64 = u64::from_be_bytes([0, 0, b' ', b'l', b'i', b't', b':', b' ']);
-
-impl ScanWriter<'_> {
-    fn byte(&mut self, b: u8) {
-        if self.mode != 0 {
-            if b.is_ascii_digit() {
-                self.num = self
-                    .num
-                    .saturating_mul(10)
-                    .saturating_add((b - b'0') as u64);
-                self.digits = true;
-                return;
-            }
-            if self.digits {
-                if self.mode == 1 {
-                    self.funcs.push(self.num);
-                } else {
-                    self.lits.push(self.num);
-                }
-            }
-            self.mode = 0;
-        }
-        self.win = (self.win << 8) | b as u64;
-        if self.win & 0x00FF_FFFF_FFFF_FFFF == PAT_FUNC {
-            self.mode = 1;
-        } else if self.win & 0x0000_FFFF_FFFF_FFFF == PAT_LIT {
-            self.mode = 2;
-        }
-        if self.mode != 0 {
-            self.num = 0;
-            self.digits = false;
-        }
-    }
-
-    fn end(&mut self) {
-        self.byte(b'\n');
+fn target_tag(t: Target) -> u8 {
+    match t {
+        Target::LinuxX86_64 => 0,
+        Target::LinuxAArch64 => 1,
+        Target::MacOSAArch64 => 2,
     }
 }
 
-impl std::fmt::Write for ScanWriter<'_> {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        self.h.update(s.as_bytes());
-        for &b in s.as_bytes() {
-            self.byte(b);
-        }
-        Ok(())
+/// `L_i`: V4 lowers function `i` from its optimized SSA and the program's `all` atom id alone
+/// (`lower_rt::lower_function_with_atom`), so the canonical bytes of both name the lowered
+/// function.
+fn lowering_key(f: &SsaFunction, all_atom: u32) -> CacheKey {
+    let mut e = Enc::default();
+    e.function(f);
+    let mut h = Sha256::new();
+    put_part(&mut h, BACKEND_CAS_SCHEMA.as_bytes());
+    put_part(&mut h, b"low");
+    put_part(&mut h, build_id());
+    put_part(&mut h, &all_atom.to_le_bytes());
+    put_part(&mut h, &e.out);
+    CacheKey(h.finish())
+}
+
+/// What the backend reads of a lowered function outside its own selection: its header (the
+/// signature its callers' selection reads), its `nothrow` summary, and the functions and
+/// literal nodes it names (its selection key covers those).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LowSummary {
+    /// The lowered function without blocks or value types.
+    header: SsaFunction,
+    nothrow: NothrowSummary,
+    /// Sorted, deduplicated; includes the function itself.
+    funcs: Vec<u32>,
+    /// Sorted, deduplicated.
+    lits: Vec<u32>,
+}
+
+fn header_of(f: &SsaFunction) -> SsaFunction {
+    SsaFunction {
+        id: f.id,
+        mod_atom: f.mod_atom,
+        fun_atom: f.fun_atom,
+        arity: f.arity,
+        conv: f.conv,
+        param_types: f.param_types.clone(),
+        ret_types: f.ret_types.clone(),
+        blocks: Vec::new(),
+        val_types: Vec::new(),
     }
 }
 
-/// Whole-program inputs of the per-function keys.
+fn summarize(lf: &LowFunction) -> LowSummary {
+    let f = &lf.ssa;
+    // The canonical encoder records every function and literal id the IR names (safepoints
+    // name neither).
+    let mut e = Enc::default();
+    e.function(f);
+    let mut funcs = e.funcs;
+    funcs.push(f.id.0);
+    funcs.sort_unstable();
+    funcs.dedup();
+    let mut lits = e.lits;
+    lits.sort_unstable();
+    lits.dedup();
+    LowSummary {
+        header: header_of(f),
+        nothrow: beamc_core::mach::nothrow_summary(f),
+        funcs,
+        lits,
+    }
+}
+
+const SUMMARY_MAGIC: &[u8] = b"bkl1";
+
+fn put_tys(w: &mut W, ts: &[ValType]) {
+    w.u32(ts.len() as u32);
+    for t in ts {
+        w.u8(match t {
+            ValType::Term => 0,
+            ValType::I64 => 1,
+            ValType::F64 => 2,
+            ValType::Bool => 3,
+            ValType::RawHeapPtr => 4,
+        });
+    }
+}
+
+fn get_tys(r: &mut R) -> Option<Vec<ValType>> {
+    let n = r.len()?;
+    let mut v = Vec::with_capacity(n);
+    for _ in 0..n {
+        v.push(match r.u8()? {
+            0 => ValType::Term,
+            1 => ValType::I64,
+            2 => ValType::F64,
+            3 => ValType::Bool,
+            4 => ValType::RawHeapPtr,
+            _ => return None,
+        });
+    }
+    Some(v)
+}
+
+fn encode_summary(s: &LowSummary) -> Vec<u8> {
+    let mut w = W::default();
+    w.0.extend_from_slice(SUMMARY_MAGIC);
+    let h = &s.header;
+    w.u32(h.id.0);
+    w.u32(h.mod_atom);
+    w.u32(h.fun_atom);
+    w.u16(h.arity);
+    w.u8(match h.conv {
+        CallConv::Boxed => 0,
+        CallConv::UnboxedWorker => 1,
+    });
+    put_tys(&mut w, &h.param_types);
+    put_tys(&mut w, &h.ret_types);
+    w.bool(s.nothrow.local);
+    w.u32s(&s.nothrow.callees);
+    w.u32s(&s.funcs);
+    w.u32s(&s.lits);
+    w.0
+}
+
+fn decode_summary(b: &[u8]) -> Option<LowSummary> {
+    let rest = b.strip_prefix(SUMMARY_MAGIC)?;
+    let mut r = R { b: rest, at: 0 };
+    let header = SsaFunction {
+        id: FuncId(r.u32()?),
+        mod_atom: r.u32()?,
+        fun_atom: r.u32()?,
+        arity: r.u16()?,
+        conv: match r.u8()? {
+            0 => CallConv::Boxed,
+            1 => CallConv::UnboxedWorker,
+            _ => return None,
+        },
+        param_types: get_tys(&mut r)?,
+        ret_types: get_tys(&mut r)?,
+        blocks: Vec::new(),
+        val_types: Vec::new(),
+    };
+    let local = r.bool()?;
+    let callees = r.u32s()?;
+    let funcs = r.u32s()?;
+    let lits = r.u32s()?;
+    if r.at != rest.len() {
+        return None;
+    }
+    Some(LowSummary {
+        header,
+        nothrow: NothrowSummary { local, callees },
+        funcs,
+        lits,
+    })
+}
+
+/// Whole-program inputs of the per-function selection keys.
 struct KeyCtx<'a> {
     target: Target,
-    low: &'a LowProgram,
+    prog: &'a SsaProgram,
+    sums: &'a [LowSummary],
     nothrow: &'a [bool],
     exported: Vec<bool>,
     regalloc: &'a [FuncRegAllocWitness],
-    /// `FuncId` -> index of the witness `mach::find_witness` picks.
-    witness_of: HashMap<u32, usize>,
 }
 
-fn atom_name(low: &LowProgram, a: u32) -> Option<&str> {
-    low.atom_table.get(a as usize).map(|s| s.as_str())
+fn put_name(e: &mut Enc, prog: &SsaProgram, a: u32) {
+    match prog.atom_table.get(a as usize) {
+        Some(s) => {
+            e.u8(1);
+            e.bytes(s.as_bytes());
+        }
+        None => e.u8(0),
+    }
 }
 
 impl KeyCtx<'_> {
     /// `K_i`: everything `select_function` and `encode_function_code` read for function `i`
-    /// except its primitive-descriptor base.
-    fn selection_key(&self, i: usize) -> CacheKey {
-        use std::fmt::Write as _;
-        let low = self.low;
-        let lf = &low.functions[i];
-        let f = &lf.ssa;
+    /// except its primitive-descriptor base: the lowered function (through `L_i`), its
+    /// `nothrow` / export bits and symbol names, its IRC witness, the target, and for every
+    /// function and literal node the lowered function names, what selection and encoding
+    /// read of it.
+    fn selection_key(&self, i: usize, lkey: &CacheKey) -> CacheKey {
+        let s = &self.sums[i];
+        let prog = self.prog;
+        let mut e = Enc::default();
+        e.u8(target_tag(self.target));
+        e.out.extend_from_slice(&lkey.0);
+        e.bool(self.nothrow[i]);
+        e.bool(self.exported[i]);
+        put_name(&mut e, prog, s.header.mod_atom);
+        put_name(&mut e, prog, s.header.fun_atom);
+        match beamc_core::mach::find_witness(self.regalloc, s.header.id) {
+            Some(w) => {
+                let w = &self.regalloc[w];
+                e.u8(1);
+                e.u32(w.func.0);
+                e.u32(w.frame_size);
+                e.len(w.assignments.len());
+                for (v, loc) in &w.assignments {
+                    e.u32(v.0);
+                    match loc {
+                        PhysLoc::Reg(r) => {
+                            e.u8(0);
+                            e.u8(*r);
+                        }
+                        PhysLoc::SpillSlot(o) => {
+                            e.u8(1);
+                            e.u32(*o as u32);
+                        }
+                    }
+                }
+            }
+            None => e.u8(0),
+        }
+        e.len(s.funcs.len());
+        for &c in &s.funcs {
+            e.u32(c);
+            match self.sums.get(c as usize) {
+                Some(g) => {
+                    let g = &g.header;
+                    e.u8(1);
+                    e.u32(g.id.0);
+                    e.u32(g.mod_atom);
+                    put_name(&mut e, prog, g.mod_atom);
+                    e.u32(g.fun_atom);
+                    put_name(&mut e, prog, g.fun_atom);
+                    e.u16(g.arity);
+                    e.u8(match g.conv {
+                        CallConv::Boxed => 0,
+                        CallConv::UnboxedWorker => 1,
+                    });
+                    e.tys(&g.param_types);
+                    e.tys(&g.ret_types);
+                    e.bool(self.nothrow[c as usize]);
+                    e.bool(self.exported[c as usize]);
+                }
+                None => e.u8(0),
+            }
+        }
+        e.len(s.lits.len());
+        for &l in &s.lits {
+            e.u32(l);
+            match prog.literals.get(l as usize) {
+                Some(n) => {
+                    e.u8(1);
+                    e.lit_node(n);
+                }
+                None => e.u8(0),
+            }
+        }
         let mut h = Sha256::new();
         put_part(&mut h, BACKEND_CAS_SCHEMA.as_bytes());
+        put_part(&mut h, b"sel");
         put_part(&mut h, build_id());
-        put_part(&mut h, format!("{:?}", self.target).as_bytes());
-        let (funcs, lits) = {
-            let mut w = ScanWriter {
-                h: &mut h,
-                win: 0,
-                mode: 0,
-                num: 0,
-                digits: false,
-                funcs: Vec::new(),
-                lits: Vec::new(),
-            };
-            let _ = write!(w, "{lf:?}");
-            w.end();
-            (w.funcs, w.lits)
-        };
-        let mut funcs = funcs;
-        funcs.push(i as u64);
-        funcs.sort_unstable();
-        funcs.dedup();
-        let mut lits = lits;
-        lits.sort_unstable();
-        lits.dedup();
-        let mut s = String::new();
-        let _ = write!(
-            s,
-            "|self {i} nothrow={:?} exported={:?} mod={:?} fun={:?}",
-            self.nothrow.get(i),
-            self.exported.get(i),
-            atom_name(low, f.mod_atom),
-            atom_name(low, f.fun_atom),
-        );
-        match self.witness_of.get(&f.id.0) {
-            Some(&w) => {
-                let _ = write!(s, " witness={:?}", self.regalloc[w]);
-            }
-            None => s.push_str(" witness=none"),
-        }
-        for &c in &funcs {
-            match usize::try_from(c)
-                .ok()
-                .and_then(|c| low.functions.get(c).map(|g| (c, g)))
-            {
-                Some((c, g)) => {
-                    let g = &g.ssa;
-                    let _ = write!(
-                        s,
-                        "|fn {c} id={:?} mod={:?}:{:?} fun={:?}:{:?} arity={} conv={:?} params={:?} rets={:?} nothrow={:?} exported={:?}",
-                        g.id,
-                        g.mod_atom,
-                        atom_name(low, g.mod_atom),
-                        g.fun_atom,
-                        atom_name(low, g.fun_atom),
-                        g.arity,
-                        g.conv,
-                        g.param_types,
-                        g.ret_types,
-                        self.nothrow.get(c),
-                        self.exported.get(c),
-                    );
-                }
-                None => {
-                    let _ = write!(s, "|fn {c} missing");
-                }
-            }
-        }
-        for &l in &lits {
-            match usize::try_from(l).ok().and_then(|l| low.literals.get(l)) {
-                Some(n) => {
-                    let _ = write!(s, "|lit {l} {n:?}");
-                }
-                None => {
-                    let _ = write!(s, "|lit {l} missing");
-                }
-            }
-        }
-        put_part(&mut h, s.as_bytes());
+        put_part(&mut h, &e.out);
         CacheKey(h.finish())
     }
 }
@@ -1219,10 +1318,49 @@ pub struct BackendCacheStats {
     pub select_hits: usize,
     /// Functions whose selection and encoding (V5 + V6) were both skipped.
     pub code_hits: usize,
+    /// Functions whose lowering (V4) was skipped.
+    pub lower_hits: usize,
 }
 
-/// `compile_ssa_timed` (V4 → V6) behind the per-function backend CAS: same object, with V5
-/// and V6 skipped for every function whose inputs are unchanged (see the module docs).
+/// The packs of the backend cache (`LOW_PACK`, `SEL_PACK`, `CODE_PACK`).
+pub struct BackendPacks {
+    low: Pack,
+    sel: Pack,
+    code: Pack,
+}
+
+impl BackendPacks {
+    /// Load the three packs (each on its own thread).
+    pub fn load(cache: &Cas) -> BackendPacks {
+        std::thread::scope(|s| {
+            let low = s.spawn(|| Pack::load(cache, LOW_PACK));
+            let sel = s.spawn(|| Pack::load(cache, SEL_PACK));
+            let code = Pack::load(cache, CODE_PACK);
+            BackendPacks {
+                low: low.join().expect("pack load panicked"),
+                sel: sel.join().expect("pack load panicked"),
+                code,
+            }
+        })
+    }
+
+    /// Write the entries recorded in this build (a failed write only costs future misses).
+    pub fn flush(self) {
+        std::thread::scope(|s| {
+            let BackendPacks { low, sel, code } = self;
+            s.spawn(move || {
+                let _ = low.flush();
+            });
+            s.spawn(move || {
+                let _ = sel.flush();
+            });
+            let _ = code.flush();
+        });
+    }
+}
+
+/// `compile_ssa_timed` (V4 → V6) behind the per-function backend CAS: same object, with V4,
+/// V5 and V6 skipped for every function whose inputs are unchanged (see the module docs).
 pub fn compile_ssa_cached(
     prog: &SsaProgram,
     target: Target,
@@ -1230,39 +1368,112 @@ pub fn compile_ssa_cached(
     cache: &Cas,
     t: &mut Timings,
 ) -> Result<(CompiledProgram, BackendCacheStats), CompileError> {
+    let packs = BackendPacks::load(cache);
+    let r = compile_ssa_with_packs(prog, target, witness, &packs, t);
+    packs.flush();
+    t.mark("cas.store");
+    r
+}
+
+/// `compile_ssa_cached` with the packs loaded by the caller (who flushes them afterwards:
+/// the entries of this build are recorded in them).
+pub fn compile_ssa_with_packs(
+    prog: &SsaProgram,
+    target: Target,
+    witness: &ProgramWitness,
+    packs: &BackendPacks,
+    t: &mut Timings,
+) -> Result<(CompiledProgram, BackendCacheStats), CompileError> {
+    use beamc_core::lower_rt;
     use beamc_core::mach;
-    let low = crate::pipeline::lower_program_par(prog)?;
+    let n = prog.functions.len();
+    for (i, f) in prog.functions.iter().enumerate() {
+        if f.id.0 as usize != i {
+            return Err(CompileError {
+                stage: "V4",
+                message: "function id does not match its index".into(),
+            });
+        }
+    }
+    let all = lower_rt::program_all_atom_id(prog);
+    let idx: Vec<usize> = (0..n).collect();
+    let (low_pack, sel_pack, code_pack) = (&packs.low, &packs.sel, &packs.code);
+    let lkeys = par_map(&prog.functions, |_, f| lowering_key(f, all));
+    t.mark("V4.keys");
+    // V4 for every function without a cached summary (the first error in function order
+    // wins, as in `lower_program_par`).
+    let lower = |i: usize| lower_rt::lower_function_with_atom(&prog.functions[i], all);
+    let lowered = par_map(&idx, |_, &i| {
+        match low_pack
+            .get(&lkeys[i])
+            .and_then(decode_summary)
+            .filter(|s| s.header.id.0 as usize == i)
+        {
+            Some(s) => Ok((None, s)),
+            None => lower(i).map(|lf| {
+                let s = summarize(&lf);
+                (Some(lf), s)
+            }),
+        }
+    });
+    let mut fns: Vec<Option<LowFunction>> = Vec::with_capacity(n);
+    let mut sums: Vec<LowSummary> = Vec::with_capacity(n);
+    for r in lowered {
+        let (lf, s) = r?;
+        fns.push(lf);
+        sums.push(s);
+    }
+    let new_low: Vec<usize> = (0..n).filter(|&i| fns[i].is_some()).collect();
     t.mark("V4.lower_rt");
-    let n = low.functions.len();
-    let nothrow = mach::compute_nothrow(&low);
+    let nothrow = {
+        // `compute_nothrow` from the summaries (the summaries move out and back).
+        let nts: Vec<NothrowSummary> = sums
+            .iter_mut()
+            .map(|s| std::mem::replace(&mut s.nothrow, NothrowSummary { local: true, callees: Vec::new() }))
+            .collect();
+        let nt = mach::compute_nothrow_from_summaries(&nts);
+        for (s, x) in sums.iter_mut().zip(nts) {
+            s.nothrow = x;
+        }
+        nt
+    };
     t.mark("V5.nothrow");
     let mut exported = vec![false; n];
-    for e in &low.exports {
+    for e in &prog.exports {
         if let Some(x) = exported.get_mut(e.3 .0 as usize) {
             *x = true;
         }
     }
-    let mut witness_of = HashMap::with_capacity(witness.regalloc.len());
-    for lf in &low.functions {
-        if let Some(k) = beamc_core::mach::find_witness(&witness.regalloc, lf.ssa.id) {
-            witness_of.insert(lf.ssa.id.0, k);
-        }
-    }
     let kc = KeyCtx {
         target,
-        low: &low,
+        prog,
+        sums: &sums,
         nothrow: &nothrow,
         exported,
         regalloc: &witness.regalloc,
-        witness_of,
     };
-    let idx: Vec<usize> = (0..n).collect();
-    let (keys, (sel_pack, code_pack)) = std::thread::scope(|s| {
-        let packs = s.spawn(|| (Pack::load(cache, SEL_PACK), Pack::load(cache, CODE_PACK)));
-        let keys = par_map(&idx, |_, &i| kc.selection_key(i));
-        (keys, packs.join().expect("pack load panicked"))
-    });
+    let keys = par_map(&idx, |_, &i| kc.selection_key(i, &lkeys[i]));
     t.mark("V5.keys");
+    // The lowered program: functions lowered in this build, and a header-only stub (all the
+    // selection of other functions reads) for the others until they are needed.
+    let mut low = LowProgram {
+        atom_table: prog.atom_table.clone(),
+        functions: fns
+            .into_iter()
+            .zip(&sums)
+            .map(|(f, s)| {
+                f.unwrap_or_else(|| LowFunction {
+                    ssa: s.header.clone(),
+                    safepoints: Vec::new(),
+                })
+            })
+            .collect(),
+        exports: prog.exports.clone(),
+        literals: prog.literals.clone(),
+        on_load: prog.on_load.clone(),
+        records: prog.records.clone(),
+    };
+    let mut real: Vec<bool> = (0..n).map(|i| new_low.binary_search(&i).is_ok()).collect();
     // V5 for every function without a cached primitive-descriptor count.
     let counts: Vec<Option<u32>> = keys
         .iter()
@@ -1272,9 +1483,13 @@ pub fn compile_ssa_cached(
                 .and_then(|b| b.try_into().ok().map(u32::from_le_bytes))
         })
         .collect();
-    let select = |i: usize| mach::select_function(&low, i, target, &witness.regalloc, &nothrow);
+    let need: Vec<usize> = (0..n).filter(|&i| counts[i].is_none()).collect();
+    ensure_lowered(&mut low, &mut real, &need, &lower)?;
+    let select = |low: &LowProgram, i: usize| {
+        mach::select_function(low, i, target, &witness.regalloc, &nothrow)
+    };
     let mut selected: Vec<Option<PhysMachFunction>> = Vec::with_capacity(n);
-    for r in par_map(&idx, |_, &i| counts[i].is_none().then(|| select(i))) {
+    for r in par_map(&idx, |_, &i| counts[i].is_none().then(|| select(&low, i))) {
         selected.push(r.transpose()?);
     }
     let mut prim_base = Vec::with_capacity(n);
@@ -1296,11 +1511,16 @@ pub fn compile_ssa_cached(
         code_pack.get(&code_keys[i]).and_then(decode_entry)
     });
     // A selection hit whose code entry is missing (its primitive base moved) is selected now.
+    let need: Vec<usize> = (0..n)
+        .filter(|&i| cached[i].is_none() && selected[i].is_none())
+        .collect();
+    ensure_lowered(&mut low, &mut real, &need, &lower)?;
     let late: Vec<Option<Result<PhysMachFunction, CompileError>>> = par_map(&idx, |_, &i| {
-        (cached[i].is_none() && selected[i].is_none()).then(|| select(i))
+        (cached[i].is_none() && selected[i].is_none()).then(|| select(&low, i))
     });
     let mut stats = BackendCacheStats {
         functions: n,
+        lower_hits: n - new_low.len(),
         ..Default::default()
     };
     let mut functions = Vec::with_capacity(n);
@@ -1340,12 +1560,12 @@ pub fn compile_ssa_cached(
         }
     }
     let phys = PhysMachProgram {
-        atom_table: low.atom_table.clone(),
+        atom_table: std::mem::take(&mut low.atom_table),
         functions,
-        exports: low.exports.clone(),
-        literals: low.literals.clone(),
-        on_load: low.on_load.clone(),
-        records: low.records.clone(),
+        exports: std::mem::take(&mut low.exports),
+        literals: std::mem::take(&mut low.literals),
+        on_load: std::mem::take(&mut low.on_load),
+        records: std::mem::take(&mut low.records),
     };
     crate::drop_in_background(low);
     t.mark("V5.mach");
@@ -1374,8 +1594,11 @@ pub fn compile_ssa_cached(
         }
     }
     t.mark("V6.encode");
-    // New entries: the selection count of every selection miss, the code of every function
-    // encoded in this build.
+    // New entries: the summary of every function lowered in this build, the selection count
+    // of every selection miss, the code of every function encoded in this build.
+    for &i in &new_low {
+        low_pack.put(lkeys[i], encode_summary(&sums[i]));
+    }
     for (i, k) in keys.iter().enumerate() {
         if counts[i].is_none() {
             sel_pack.put(
@@ -1394,45 +1617,28 @@ pub fn compile_ssa_cached(
     }
     let out = assemble_program(&phys, target, all)?;
     t.mark("V6.assemble");
-    crate::drop_in_background(phys);
-    // A failed cache write only costs future misses.
-    let _ = sel_pack.flush();
-    let _ = code_pack.flush();
-    t.mark("cas.store");
+    crate::drop_in_background((phys, sums));
     Ok((out, stats))
+}
+
+/// Replace the stubs of `need` in `low` by the lowered functions (on all cores).
+fn ensure_lowered(
+    low: &mut LowProgram,
+    real: &mut [bool],
+    need: &[usize],
+    lower: &(dyn Fn(usize) -> Result<LowFunction, CompileError> + Sync),
+) -> Result<(), CompileError> {
+    let todo: Vec<usize> = need.iter().copied().filter(|&i| !real[i]).collect();
+    for (i, lf) in todo.iter().zip(par_map(&todo, |_, &i| lower(i))) {
+        low.functions[*i] = lf?;
+        real[*i] = true;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn scan_writer_finds_func_ids_and_literals() {
-        use std::fmt::Write as _;
-        let mut h = Sha256::new();
-        let mut w = ScanWriter {
-            h: &mut h,
-            win: 0,
-            mode: 0,
-            num: 0,
-            digits: false,
-            funcs: Vec::new(),
-            lits: Vec::new(),
-        };
-        // Pieces split across writes, as `Debug` emits them.
-        for piece in [
-            "CallDirect { callee: Func",
-            "Id(",
-            "12",
-            "3), x: FuncId(7) } ConstLiteral { dst: ValId(1),",
-            " lit: 45 } split: 9 lit: 3 FuncId(x)",
-        ] {
-            w.write_str(piece).unwrap();
-        }
-        w.end();
-        assert_eq!(w.funcs, vec![123, 7]);
-        assert_eq!(w.lits, vec![45, 3]);
-    }
 
     #[test]
     fn entry_codec_round_trips() {

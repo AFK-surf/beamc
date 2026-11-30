@@ -135,6 +135,39 @@ fn shdr(
 }
 
 /// Serialize a compiled program as an ELF64 relocatable object.
+/// Symbol name -> index, with a fast non-cryptographic hash (Track 11B-2: SipHash over
+/// ~100k symbol names was a tenth of `write_elf`; the map only serves lookups, so the
+/// object does not depend on the hash).
+type NameMap<'p> = std::collections::HashMap<&'p str, usize, std::hash::BuildHasherDefault<NameHasher>>;
+
+/// FxHash-style multiplicative hash, 8 bytes at a time.
+#[derive(Default)]
+pub(crate) struct NameHasher(u64);
+
+impl std::hash::Hasher for NameHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        const K: u64 = 0x517c_c1b7_2722_0a95;
+        let mut h = self.0;
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        for c in chunks {
+            let w = u64::from_le_bytes(*c);
+            h = (h.rotate_left(5) ^ w).wrapping_mul(K);
+        }
+        for &b in rest {
+            h = (h.rotate_left(5) ^ b as u64).wrapping_mul(K);
+        }
+        self.0 = h;
+    }
+
+    fn write_u8(&mut self, b: u8) {
+        self.0 = (self.0.rotate_left(5) ^ b as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
 pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     let machine = match p.target {
         Target::LinuxX86_64 => EM_X86_64,
@@ -164,8 +197,10 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     // A hash map keeps `write_elf` O(symbols + relocations) instead of O(S × R); keys borrow
     // the names from `p` and the table is sized up front (Track 10B: no per-symbol `String`
     // clones, no rehashing).
-    let mut names: std::collections::HashMap<&str, usize> =
-        std::collections::HashMap::with_capacity(p.symbols.len() + p.symbols.len() / 4 + 64);
+    let mut names: NameMap<'p> = std::collections::HashMap::with_capacity_and_hasher(
+        p.symbols.len() + p.symbols.len() / 4 + 64,
+        Default::default(),
+    );
     // Locals first, then globals.
     for pass_global in [false, true] {
         for d in &p.symbols {
@@ -194,7 +229,7 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     // Undefined symbols referenced by relocations.
     let lookup = |name: &'p str,
                   syms: &mut Vec<Sym>,
-                  names: &mut std::collections::HashMap<&'p str, usize>,
+                  names: &mut NameMap<'p>,
                   strtab: &mut StrTab|
      -> usize {
         if let Some(i) = names.get(name) {

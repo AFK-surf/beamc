@@ -8474,6 +8474,153 @@ pub fn compute_nothrow(prog: &LowProgram) -> Vec<bool> {
     nt
 }
 
+/// What `function_nothrow` reads of one lowered function, independent of the other
+/// functions: whether its own code can raise whatever its callees do (`local = false`), and
+/// the direct callees (`CallDirect` / `TailCallDirect`, in code order, with repeats) whose
+/// `nt` bit it reads. Lets a cached backend compute `compute_nothrow` without the bodies of
+/// unchanged functions (`compute_nothrow_from_summaries`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NothrowSummary {
+    pub local: bool,
+    pub callees: Vec<u32>,
+}
+
+/// `NothrowSummary` of `f` (same per-instruction rules as `instr_nothrow` / `term_nothrow`).
+pub fn nothrow_summary(f: &SsaFunction) -> NothrowSummary {
+    let mut local = true;
+    let mut callees: Vec<u32> = Vec::new();
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            match &blk.instrs[k] {
+                SsaInstr::CallDirect { callee, .. } => callees.push(callee.0),
+                ins => {
+                    if !instr_nothrow_local(f, ins) {
+                        local = false;
+                    }
+                }
+            }
+            k += 1;
+        }
+        match &blk.term {
+            SsaTerm::TailCallDirect { callee, .. } => callees.push(callee.0),
+            SsaTerm::Return(_) | SsaTerm::Jump { .. } | SsaTerm::Branch { .. } | SsaTerm::Unreachable => {}
+            _ => local = false,
+        }
+        b += 1;
+    }
+    NothrowSummary { local, callees }
+}
+
+/// `instr_nothrow` of an instruction that is not a `CallDirect` (no `nt` read).
+fn instr_nothrow_local(f: &SsaFunction, i: &SsaInstr) -> bool {
+    match i {
+        SsaInstr::ConstSmall { .. }
+        | SsaInstr::ConstAtom { .. }
+        | SsaInstr::ConstNil { .. }
+        | SsaInstr::ConstFloatBits { .. }
+        | SsaInstr::ConstLiteral { .. }
+        | SsaInstr::BoxI64 { .. }
+        | SsaInstr::UnboxI64 { .. }
+        | SsaInstr::RedsCheck { .. }
+        | SsaInstr::HeapCheck { .. }
+        | SsaInstr::Line { .. }
+        | SsaInstr::MakeTuple { .. }
+        | SsaInstr::MakeCons { .. } => true,
+        SsaInstr::Add { dst, .. } | SsaInstr::Sub { dst, .. } | SsaInstr::Mul { dst, .. } => {
+            f.val_types[dst.0 as usize] == ValType::I64
+        }
+        SsaInstr::CmpEq { lhs, .. } | SsaInstr::CmpLt { lhs, .. } => f.val_types[lhs.0 as usize] == ValType::I64,
+        _ => false,
+    }
+}
+
+/// `compute_nothrow` from the summaries of every function (`sums[i]` of function `i`): the
+/// same greatest fixpoint, as the complement of what reaches a raising function. A function
+/// raises iff its own code can raise, it calls a function outside the program, or it calls a
+/// function that raises.
+pub fn compute_nothrow_from_summaries(sums: &[NothrowSummary]) -> Vec<bool> {
+    let n = sums.len();
+    // Reverse call graph in CSR form (callers of each callee inside the program).
+    let mut deg: Vec<u32> = Vec::new();
+    deg.resize(n + 1, 0);
+    let mut i = 0;
+    while i < n {
+        let cs = &sums[i].callees;
+        let mut k = 0;
+        while k < cs.len() {
+            let c = cs[k] as usize;
+            if c < n {
+                deg[c + 1] += 1;
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    let mut c = 0;
+    while c < n {
+        deg[c + 1] += deg[c];
+        c += 1;
+    }
+    let mut fill: Vec<u32> = Vec::new();
+    fill.resize(n, 0);
+    let mut callers: Vec<u32> = Vec::new();
+    callers.resize(deg[n] as usize, 0);
+    i = 0;
+    while i < n {
+        let cs = &sums[i].callees;
+        let mut k = 0;
+        while k < cs.len() {
+            let c = cs[k] as usize;
+            if c < n {
+                callers[(deg[c] + fill[c]) as usize] = i as u32;
+                fill[c] += 1;
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    // Seeds: functions that raise on their own (or call outside the program).
+    let mut nt: Vec<bool> = Vec::new();
+    nt.resize(n, true);
+    let mut work: Vec<u32> = Vec::new();
+    i = 0;
+    while i < n {
+        let mut raises = !sums[i].local;
+        let cs = &sums[i].callees;
+        let mut k = 0;
+        while k < cs.len() {
+            if cs[k] as usize >= n {
+                raises = true;
+            }
+            k += 1;
+        }
+        if raises {
+            nt[i] = false;
+            work.push(i as u32);
+        }
+        i += 1;
+    }
+    // Propagate to callers (each function enters the worklist at most once).
+    let mut at = 0;
+    while at < work.len() {
+        let f = work[at] as usize;
+        let mut k = deg[f] as usize;
+        while k < deg[f + 1] as usize {
+            let g = callers[k] as usize;
+            if nt[g] {
+                nt[g] = false;
+                work.push(g as u32);
+            }
+            k += 1;
+        }
+        at += 1;
+    }
+    nt
+}
+
 // ---------------------------------------------------------------------------------------------
 // Leaf base-case fast path.
 // ---------------------------------------------------------------------------------------------
