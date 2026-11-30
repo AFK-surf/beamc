@@ -205,6 +205,11 @@ extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     p.ctx.x_regs = [Eterm::NIL.0; abi::CTX_X_REG_COUNT];
     if p.heap_free() < need || p.gc_wanted() || p.heap.minor_since_major >= p.heap.fullsweep_after {
         gc::collect(p, need, false);
+        if p.heap_free() < need {
+            // The caller bump-allocates `need` words next: never let it write past the block.
+            eprintln!("beamrt: fatal: GC left {} < {need} free words", p.heap_free());
+            std::process::abort();
+        }
     }
     p.live_x = abi::CTX_X_REG_COUNT;
     p.ctx.heap_top as u64
@@ -269,17 +274,26 @@ crate::gc_thunk!(
 pub fn uncaught_exit_reason(p: &mut Process) -> OwnedTerm {
     let r = Eterm(p.ctx.exc_reason);
     let pcs = std::mem::take(&mut p.raw_trace);
+    // An already materialized trace (e.g. `undef`'s leading `{M, F, Args, []}` frame) wins.
+    let built = Eterm(p.ctx.exc_trace);
+    let built = (built.is_list() && !built.is_nil()).then_some(built);
     let exit = match p.ctx.exc_class {
         abi::EXC_EXIT => OwnedTerm::copy_of(r),
         abi::EXC_THROW => OwnedTerm::build(|f| {
             let v = heap::copy_term(r, f);
-            let st = gc::build_stacktrace(f, &pcs);
+            let st = match built {
+                Some(t) => heap::copy_term(t, f),
+                None => gc::build_stacktrace(f, &pcs),
+            };
             let nc = heap::make_tuple(f, &[crate::atom!("nocatch"), v]);
             heap::make_tuple(f, &[nc, st])
         }),
         _ => OwnedTerm::build(|f| {
             let v = heap::copy_term(r, f);
-            let st = gc::build_stacktrace(f, &pcs);
+            let st = match built {
+                Some(t) => heap::copy_term(t, f),
+                None => gc::build_stacktrace(f, &pcs),
+            };
             heap::make_tuple(f, &[v, st])
         }),
     };
@@ -398,16 +412,43 @@ pub fn set_xret(addr: usize) {
     XRET.store(addr, Ordering::Relaxed);
 }
 
-fn undef(p: &mut Process) -> u64 {
+/// Raises `error:undef` for a call of `M:F/Arity` whose arguments are in `x_regs`. As in
+/// OTP, the stacktrace starts with the missing function itself, `{M, F, Args, []}`.
+fn undef(p: &mut Process, m: Eterm, f: Eterm, arity: u64) -> u64 {
     fail(p, Exc::error(Eterm::from_atom(abi::ATOM_UNDEF)));
+    let pcs = std::mem::take(&mut p.raw_trace);
+    let n = (arity as usize).min(abi::CTX_X_MAX_ARGS);
+    let args: Vec<Eterm> = (0..n).map(|i| p.x(i)).collect();
+    let args = if arity as usize > n {
+        Eterm::small(arity as i64)
+    } else {
+        heap::make_list(p, &args)
+    };
+    let frame = heap::make_tuple(p, &[m, f, args, Eterm::NIL]);
+    // `fail` left `exc_trace` empty, so nothing above is a root yet; build the rest.
+    let rest = gc::build_stacktrace(p, &pcs);
+    let st = heap::make_cons(p, frame, rest);
+    p.ctx.exc_trace = st.0;
+    p.raw_trace = pcs;
     0
 }
 
 /// Runs BIF `idx` on `x_regs[0..arity]`: result into `x_regs[0]` and `beamc_xret` returned.
 fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
-    let argv: Vec<Eterm> = (0..arity).map(|i| p.x(i)).collect();
+    // Arguments on the OS stack (no per-call allocation) for the common arities.
+    let mut small = [Eterm::NIL; abi::CTX_X_REG_COUNT];
+    let heap_argv: Vec<Eterm>;
+    let argv: &[Eterm] = if arity <= small.len() {
+        for (d, x) in small.iter_mut().zip(&p.ctx.x_regs[..arity]) {
+            *d = Eterm(*x);
+        }
+        &small[..arity]
+    } else {
+        heap_argv = (0..arity).map(|i| p.x(i)).collect();
+        &heap_argv
+    };
     p.live_x = arity;
-    let r = bif::call(p, idx, &argv);
+    let r = bif::call(p, idx, argv);
     p.live_x = abi::CTX_X_REG_COUNT;
     match r {
         Ok(t) => {
@@ -435,7 +476,7 @@ extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
     }
     let (m, f) = (Eterm(m), Eterm(f));
     if arity as usize >= abi::CTX_X_MAX_ARGS {
-        return undef(p);
+        return undef(p, m, f, arity);
     }
     if m.is_atom() && f.is_atom() {
         if let Some(nif) = crate::nif::lookup(m.atom_id(), f.atom_id(), arity as u32) {
@@ -472,7 +513,7 @@ extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
         }
         return resolve_fun_impl(ctx, tf.0, n as u64);
     }
-    undef(p)
+    undef(p, m, f, arity)
 }
 crate::blocking_thunk!(
     /// `beamrt_apply_mfa(ctx, M, F, Arity) -> entry`: resolver for remote calls, `apply` and
@@ -1032,6 +1073,10 @@ pub unsafe extern "C" fn beamrt_entry_main(
         },
     );
     if reason.term == Eterm::NORMAL {
+        // Like `erl -noshell -run M F`: keep running while other processes work (G5).
+        scheduler::wait_user_processes();
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
         0
     } else {
         eprintln!("beamrt: init process exited: {}", reason.term);

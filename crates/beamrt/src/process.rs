@@ -326,6 +326,12 @@ pub struct Shared {
     /// Scheduler that last ran the process.
     pub home: AtomicUsize,
     pub alive: AtomicBool,
+    /// Runtime-internal service process (the `user` I/O server, ...): does not keep a
+    /// standalone executable alive once every other process is done.
+    pub system: AtomicBool,
+    /// Group leader pid (`Eterm` bits; 0 = not set yet: `user`). Shared so that
+    /// `group_leader(GL, Pid)` can set it for another process.
+    pub group_leader: AtomicU64,
 }
 
 /// Heap-allocated process: `Process` at offset 0, shared state after it.

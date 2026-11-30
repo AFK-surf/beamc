@@ -1,0 +1,7 @@
+true true
+io:put_chars
+fmt|{1,[2]}|2.500
+<<"l1\n">>
+"l2\n"
+"abc"
+"rest\n"

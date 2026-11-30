@@ -34,8 +34,10 @@ pub mod port;
 pub mod prim;
 pub mod process;
 pub mod program;
+pub mod re;
 pub mod record;
 pub mod scheduler;
+pub mod stdio;
 pub mod term;
 
 pub use process::{Proc, ProcessCtx};

@@ -1,4 +1,4 @@
-# The Computer Language Benchmarks Game on beamc (Track 7D)
+# The Computer Language Benchmarks Game on beamc (Track 7D, Track 8A)
 
 All 10 programs of [The Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/)
 (CLBG), in their official Erlang versions, compiled by beamc into standalone native executables,
@@ -8,13 +8,19 @@ programs and OTP 29.1.2 BeamAsm.
 - Programs: upstream `benchmarksgame` `master` @ `40296663ed350d5fe4a6ab5e367bab61cb77c219`
   (2025-03-07), unmodified; exact files, selection rule and license in
   [`crates/beamc-driver/tests/clbg_fixtures/README.md`](../crates/beamc-driver/tests/clbg_fixtures/README.md).
-- Tests: [`crates/beamc-driver/tests/clbg_tests.rs`](../crates/beamc-driver/tests/clbg_tests.rs).
-- Compiler: runs A/B on `main` @ `f91eca8` (Track 7B, PR #12), run C and all correctness
-  results on `main` @ `b24c5e9` (Track 7A, PR #13); this branch adds tests and fixtures only.
+- Tests: [`crates/beamc-driver/tests/clbg_tests.rs`](../crates/beamc-driver/tests/clbg_tests.rs)
+  (the 10 programs + `clbg_runtime_probe`) and
+  [`crates/beamrt/tests/clbg_runtime_tests.rs`](../crates/beamrt/tests/clbg_runtime_tests.rs)
+  (runtime unit tests).
+- **Track 8A (this revision): 10 / 10 run and match `erl` byte for byte, at the test sizes and
+  at the benchmark sizes, with OTP's real `io` / `file` modules** (only binarytrees keeps one
+  shim, `rpc:pmap/3`, gap G6). Run E below is Track 8A on `main` @ `ac796f6` (PRs #16–#18,
+  incl. Track 8C's float work), run D the same on `d121a3b`; runs A–C are Track 7D's
+  (history, before this work).
 
 ```sh
-cargo test -p beamc-driver --test clbg_tests                    # correctness, < 10 s
-cargo test -p beamc-driver --test clbg_tests -- --ignored       # the tracked gaps (fail today)
+cargo test -p beamc-driver --test clbg_tests                    # correctness, all 10 + probe
+cargo test -p beamrt --test clbg_runtime_tests                  # fd ports, re, io server, GC
 BEAMC_CLBG_BENCH=1 cargo test --release -p beamc-driver --test clbg_tests -- --nocapture
 #   optional: BEAMC_CLBG_ONLY=nbody,spectralnorm  BEAMC_CLBG_ERL=<erl>  BEAMC_CLBG_GO=<go>
 ```
@@ -23,66 +29,144 @@ BEAMC_CLBG_BENCH=1 cargo test --release -p beamc-driver --test clbg_tests -- --n
 
 Each benchmark `.beam` is exactly what OTP 29.1.2 `erlc +deterministic` produced from the
 upstream `.erl`. It is compiled together with OTP 29.1.2's own `lists`, `io_lib`,
-`io_lib_format` (+ `io_lib_pretty`, `epp` for `~p`) into one closed world, with the oracle, and
-started like `erl -noshell -run <task> main <N>`: the init process runs `<task>:main(["N"])`.
+`io_lib_format`, `io` (+ `io_lib_pretty`, `epp` for `~p`; + kernel's `file` for revcomp's
+`file:read(standard_io, N)`) into one closed world, with the oracle, and started like
+`erl -noshell -run <task> main <N>`: the init process runs `<task>:main(["N"])`.
 
-**Transparency: the `io` / `file` / `rpc` shims.** beamrt has no group leader and no
-`standard_io` server yet, so OTP's real `io` module cannot reach stdout/stdin (see gap G1).
-Four small modules in `clbg_fixtures/shim/` (not upstream code) replace OTP's `io`, `file`,
-`rpc` in the closed world:
+The runtime services the programs use, all in `beamrt` (Track 8A):
 
-- `io:format/fwrite/put_chars` → OTP's real `io_lib:format/2` → `erlang:display_string/2`;
-- `io:get_line`, `io:setopts([binary])`, `file:read(standard_io, N)` → `clbg_stdin`, a process
-  owning a `/bin/cat /proc/<pid>/fd/0` port (Linux; OTP semantics: list mode by default,
-  binary after `setopts`, lines keep `"\n"`, `eof`);
-- `rpc:pmap/3` → one process per element, results in list order (OTP's goes through the kernel
-  application's `rex` server / `erpc`, which a standalone executable does not start).
+- **Group leader + `user` I/O server** (`beamrt/src/stdio.rs`, G1): `erlang:group_leader/0,2`
+  (inherited on spawn; default `user`, a lazily started *system* process registered as `user`)
+  answers OTP's I/O protocol (`{io_request, From, ReplyAs, Req}` → `{io_reply, ReplyAs, Reply}`):
+  `put_chars` (incl. `{put_chars, Enc, io_lib, format, [F, A]}`, which it applies itself, as
+  OTP's server does), `get_line`, `get_chars`, `setopts`, `getopts`, `requests`. Stdin is read
+  through an `{fd, 0, 1}` port (a reader thread blocks, no scheduler does). Also the BIFs OTP's
+  `io` needs: `net_kernel:dflag_unicode_io/1`, `io:printable_range/0`.
+- **`open_port({fd, In, Out}, Opts)`** (`beamrt/src/port.rs`, G2): `port_command/2` and
+  `Port ! {Pid, {command, Data}}` write the iolist to `Out` (blocking `write_all`, `EINTR`
+  retried, `EPIPE` closes the port with reason `epipe`); with `in`, a reader thread delivers
+  `{Port, {data, ...}}` framed as `binary` / `{line, N}` (`{eol, L}` / `{noeol, L}`, `\r\n`
+  stripped, unterminated last line as `noeol`) / `{packet, N}`, then `{Port, eof}` (with `eof`)
+  or closes the port: the owner gets `{'EXIT', Port, normal}` even without `trap_exit`, as in
+  ERTS (regexredux waits for exactly that message).
+- **Process lifetime** (`beamrt/src/scheduler.rs`, G5): after `main/1` returns, the executable
+  keeps running while non-system processes work, like `erl -noshell -run`; `halt/0,1` exits
+  at once. It exits when no non-system process is left, or when all are blocked in `receive`
+  with no live timer, no message in flight and no port that could still deliver input (where
+  `erl` would hang forever; confirmed on two looks 2 ms apart with no scheduling activity).
+- **`re`** (`beamrt/src/re.rs`, G4): `re:compile/1,2`, `re:run/2,3`, `re:replace/3,4`,
+  `re:split/2,3` on the pure-Rust `regex` crate (`regex::bytes`, no C library on any target).
+- **Fast dynamic BIF calls** (P0-c) and **`undef` stack traces** (P3), see §4.
 
-No benchmark algorithm, no compute kernel and no output formatting is replaced: only the
-transport of bytes to and from the OS. The ignored test `clbg_all_with_real_otp_io` builds the
-fully unmodified closed world (OTP's real `io`, no shims) and tracks G1.
+**Transparency: the one remaining shim.** `rpc:pmap/3` (binarytrees) goes through the kernel
+application's `rex` server / `erpc` in OTP, which a standalone executable does not start (G6):
+`clbg_fixtures/shim/rpc.erl` (not upstream) runs one process per element and collects the
+results in list order. The former `io`, `file` and `clbg_stdin` shims are no longer used by
+the CLBG tests (they stay in `shim/` for `float_opt_tests.rs`).
 
 ## 2. Status of all 10 programs
 
 Correctness sizes are the official CLBG test sizes; every `expected/<task>.out` (OTP 29.1.2
 `erl` stdout) equals the official `<task>-output.txt` byte for byte.
 
-| task | correctness input | beamc (oracle) vs `erl`, byte-for-byte | runs via | blocking gap |
+| task | correctness input | beamc (oracle) vs `erl`, byte-for-byte | runs via | at benchmark size (runs D, E) |
 |---|---|---|---|---|
-| binarytrees | `10` | **pass** | shim `io`, shim `rpc:pmap/3` | (G1, G6) |
-| fannkuchredux | `7` | **pass** | shim `io` | (G1) |
-| fasta | `1000` | gap (`#[ignore]`) | — | **G2** `open_port({fd,0,1}, [out,binary])` → `badarg` |
-| knucleotide | 10 KB official input | **pass** | shim `io` (stdin) | (G1); bench-size input hits **G3** |
-| mandelbrot | `200` | gap (`#[ignore]`) | — | **G2**, then **G5** (exits when `main/1` returns) |
-| nbody | `1000` | **pass** | shim `io` | (G1) |
-| pidigits | `30` | gap (`#[ignore]`) | — | **G2** `open_port({fd,0,1}, [out])` → `badarg` |
-| regexredux | 10 KB official input | gap (`#[ignore]`) | — | **G2** (`{fd,0,1}` in, `{line,256}`), then **G4** `re` |
-| revcomp | 10 KB official input | **pass** | shim `io`, shim `file:read/2` | (G1); slow: **G3** |
-| spectralnorm | `100` | **pass** | shim `io` | (G1) |
+| binarytrees | `10` | **pass** | OTP `io`; shim `rpc:pmap/3` (G6) | `beamc == erl` |
+| fannkuchredux | `7` | **pass** | OTP `io` | `beamc == erl` |
+| fasta | `1000` | **pass** | `{fd,0,1}` port | `beamc == erl` |
+| knucleotide | 10 KB official input | **pass** | OTP `io` (stdin) | `beamc == erl` |
+| mandelbrot | `200` | **pass** | `{fd,0,1}` port, process chain outlives `main/1` | `beamc == erl` |
+| nbody | `1000` | **pass** | OTP `io` | `beamc == erl` |
+| pidigits | `30` | **pass** | `{fd,0,1}` port | `beamc == erl` |
+| regexredux | 10 KB official input | **pass** | `{fd,0,1}` port (in, `{line,256}`), `re`, OTP `io` | `beamc == erl` |
+| revcomp | 10 KB official input | **pass** | OTP `io` + OTP `file:read/2` (stdin) | `beamc == erl` |
+| spectralnorm | `100` | **pass** | OTP `io` | `beamc == erl` |
 
-6 / 10 run today and match `erl` exactly; 0 / 10 run with OTP's real `io` (G1); 4 / 10 are
-blocked by `{fd, In, Out}` ports (G2) before any of their compute runs.
-
-Adapter wrappers around the compute kernels of the 4 blocked programs were considered and
-rejected: in fasta, pidigits and mandelbrot the port writes are interleaved with the kernel
-(every row / digit block / line goes straight to `port_command/2` from inside the loop), and
-their kernel functions are not exported, so benchmarking them would require editing the
-algorithm. They stay tracked as gaps.
+**10 / 10 run and match `erl` exactly**, 9 / 10 with zero shims (binarytrees: `rpc` only).
+`clbg_runtime_probe` checks the runtime semantics behind them against `erl` on a small probe
+module (`clbg_fixtures/probe/rt_probe.erl`, not upstream): `late` / `chain` (G5), `stuck` (a
+process blocked forever does not hang the executable), `undef` (P3), `gl` (G1, stdin+stdout).
 
 ## 3. Benchmarks: beamc vs official CLBG Go vs OTP 29 BeamAsm
 
 Host: `pvg-office-2`, AMD Ryzen 7 PRO 8845HS (8 cores / 16 threads, 21 GiB), Debian 13,
 Go 1.24.4 (`go build`, default flags), OTP 29.1.2 (`erl -noshell [-noinput] -pa clbg_fixtures
--run <task> main <N>`, BeamAsm, default schedulers), beamc = this branch, release build, oracle
-on, each task in its own closed world. Wall-clock median of 5 runs of the whole process (as on
-the CLBG site: BeamAsm includes `erl` start-up). Stdin tasks read the official Go fasta
-program's output for `fasta <N>`. `stdout` compares the full output of the last run:
-`beamc == erl` is asserted by the test; for gap tasks it shows Go vs erl.
+-run <task> main <N>`, BeamAsm, default schedulers), beamc release build, oracle on, each task
+in its own closed world. Wall-clock median of 5 runs of the whole process (as on the CLBG
+site: BeamAsm includes `erl` start-up). Stdin tasks read the official Go fasta program's output
+for `fasta <N>`. `stdout` compares the full output of the last run (`beamc == erl` is asserted).
 
-**This host is shared with other agents' builds and was heavily loaded during every run
-(load average 8–31 on 16 threads; `erl` start-up alone measured 185 ms in run A and 1021 ms in
-run B).** All runs are shown in full, unedited; treat single numbers as ±50% and the ratios as
+**This host is shared with other agents' builds and was heavily loaded during every run.**
+All runs are shown in full, unedited; treat single numbers as ±50% and the ratios as
 order-of-magnitude. Re-run on a quiet machine before quoting a number.
+
+### Run E — Track 8A rebased on `main` @ `ac796f6` (with Track 8C's float work), all 10
+
+16:10–16:12 UTC, load 5.8 → 6.4 (the quietest run so far); `erl` start-up 142.4 ms:
+
+| task | N | beamc compile (ms) | beamc (ms) | Go (ms) | BeamAsm (ms) | beamc/Go | beamc/BeamAsm | stdout |
+|---|---|---|---|---|---|---|---|---|
+| binarytrees | 18 | 377.5 | 154.2 | 609.8 | 386.8 | 0.25x | 0.40x | beamc == erl |
+| fannkuchredux | 10 | 659.6 | 285.5 | 118.8 | 300.8 | 2.40x | 0.95x | beamc == erl |
+| fasta | 2500000 | 601.6 | 1714.7 | 118.3 | 1204.5 | 14.50x | 1.42x | beamc == erl |
+| knucleotide | 250000 | 479.4 | 3776.0 | 109.9 | 552.2 | 34.35x | 6.84x | beamc == erl |
+| mandelbrot | 2000 | 443.9 | 706.1 | 14.2 | 403.9 | 49.76x | 1.75x | beamc == erl |
+| nbody | 200000 | 540.9 | 570.0 | 10.2 | 371.2 | 55.64x | 1.54x | beamc == erl |
+| pidigits | 5000 | 356.5 | 909.0 | 296.1 | 889.4 | 3.07x | 1.02x | beamc == erl |
+| regexredux | 250000 | 648.2 | 119.9 | 460.1 | 643.9 | 0.26x | 0.19x | beamc == erl |
+| revcomp | 50000 | 418.9 | 114.8 | 5.4 | 189.7 | 21.45x | 0.61x | beamc == erl |
+| spectralnorm | 1000 | 407.0 | 390.9 | 23.9 | 288.3 | 16.37x | 1.36x | beamc == erl |
+
+**fannkuchredux before / after P0-c**, the same two executables alternated 11 times each
+(16:12:49–16:12:58 UTC, load 7.6–8.0): `main` @ `ac796f6` median **544.4 ms** (min 531.8) →
+this branch median **261.7 ms** (min 252.6): **2.08× faster**, identical stdout. (On
+`d121a3b` at load 26: 608.3 → 342.7 ms, 1.77×.) Track 7D had it at 4.8–5.3× Go, 1.6–2.1×
+BeamAsm; run E: 2.40× Go, 0.95× BeamAsm.
+
+Reading run E (all 10, nothing omitted):
+
+- **Faster than Go (≤ 1.0×):** binarytrees 0.25× Go (0.40× BeamAsm), regexredux 0.26× Go
+  (0.19× BeamAsm; the `regex` crate vs Go's `regexp` and OTP's PCRE). **2 / 10.**
+- **At or faster than BeamAsm, slower than Go:** fannkuchredux 2.40× Go (0.95× BeamAsm),
+  revcomp 21.5× Go (0.61× BeamAsm), pidigits 3.07× Go (1.02× BeamAsm; bignum).
+- **Slower than BeamAsm:** spectralnorm 1.36×, fasta 1.42×, nbody 1.54×, mandelbrot 1.75×,
+  knucleotide 6.84× BeamAsm. The float programs are 1.5–8× faster than in run D (Track 8C's
+  zero-alloc `beamrt_prim` and unboxed floats, and a much quieter host) but still 14–56× Go
+  (P0-b, rest); fasta also pays `trunc/1` through
+  `beamrt_apply_mfa` per character (P0-c, rest; sampled with gdb on run D's executable);
+  knucleotide: 7 processes hammering private ETS tables with `ets:update_counter/3` +
+  `try ... catch` per k-mer (not profiled further here).
+- Score: **2 / 10 at ≤ 1.0× Go, 4 / 10 at ≤ 1.02× BeamAsm**, 10 / 10 run correctly.
+
+### Run D — Track 8A on `main` @ `d121a3b`, all 10
+
+15:45–15:48 UTC, load 13.7 → 34.3; `erl` start-up 132.6 ms (taken before the registry fix
+of §4, which does not touch any timed path):
+
+| task | N | beamc compile (ms) | beamc (ms) | Go (ms) | BeamAsm (ms) | beamc/Go | beamc/BeamAsm | stdout |
+|---|---|---|---|---|---|---|---|---|
+| binarytrees | 18 | 603.8 | 205.2 | 806.9 | 349.6 | 0.25x | 0.59x | beamc == erl |
+| fannkuchredux | 10 | 734.3 | 290.6 | 117.0 | 315.1 | 2.48x | 0.92x | beamc == erl |
+| fasta | 2500000 | 541.7 | 2597.0 | 115.9 | 1448.7 | 22.41x | 1.79x | beamc == erl |
+| knucleotide | 250000 | 924.5 | 4708.3 | 118.0 | 782.2 | 39.90x | 6.02x | beamc == erl |
+| mandelbrot | 2000 | 886.5 | 5022.5 | 34.4 | 614.5 | 146.17x | 8.17x | beamc == erl |
+| nbody | 200000 | 589.9 | 4679.6 | 14.5 | 545.5 | 323.37x | 8.58x | beamc == erl |
+| pidigits | 5000 | 740.8 | 1279.1 | 372.1 | 1809.1 | 3.44x | 0.71x | beamc == erl |
+| regexredux | 250000 | 760.7 | 401.4 | 1446.0 | 1277.5 | 0.28x | 0.31x | beamc == erl |
+| revcomp | 50000 | 655.8 | 180.0 | 6.5 | 329.8 | 27.57x | 0.55x | beamc == erl |
+| spectralnorm | 1000 | 731.6 | 1801.4 | 45.1 | 506.9 | 39.97x | 3.55x | beamc == erl |
+
+An earlier full run of this branch (15:37–15:40 UTC, load 16, before the GC fix of §4, so
+knucleotide still aborted) for comparison: binarytrees 196.0, fannkuchredux 292.9, fasta
+3040.7, mandelbrot 4859.7, nbody 2831.7, pidigits 1205.4, regexredux 150.2, revcomp 205.4,
+spectralnorm 2458.4 ms (BeamAsm 564.0 / 390.8 / 2077.7 / 693.2 / 703.7 / 710.2 / 691.5 / 432.7 /
+891.2 ms); every stdout `beamc == erl`. The spread between the two runs (nbody 2.8 s vs 4.7 s,
+regexredux 150 vs 401 ms) is the host load, not the code.
+
+### History: Track 7D runs (before Track 8A)
+
+Compiler `main` @ `f91eca8` (runs A/B) and `b24c5e9` (run C); `io` / `file` / `rpc` shims;
+fasta, mandelbrot, pidigits, regexredux did not run, knucleotide was not benchmarked.
 
 Run A (14:50–14:52 UTC, load 12→17; `erl` start-up 184.6 ms; regexredux's `stdout` cell is
 `-` because this run still started `erl` without `-noinput`, which makes erl print a
@@ -164,12 +248,97 @@ Reading the matrix (all 10, nothing omitted):
 - Score today: **1 / 10 at ≤ 1.0× Go** (binarytrees); 5 more run correctly but slower; 4 do
   not run.
 
-## 4. Gaps, prioritised (to run all 10 unmodified at ≤ 1.0× Go)
+## 4. Gaps: status after Track 8A, and what is left
 
-Root causes below were found by profiling the benchmark executables (`perf record`) and
-reading the code they hit; the repro snippets are standalone and need nothing but `erlc`.
+| gap | status |
+|---|---|
+| P0-a / G3 variable-size `bs_skip` bignum | **fixed** by PR #16 (Track 7B-2): O(1) skip; knucleotide and revcomp run at benchmark size |
+| knucleotide heap corruption at benchmark size | **fixed** here (GC, below) — it was not the bignum |
+| revcomp intermittent hang (registry) | **fixed** here (below) |
+| P0-c dynamic BIF/NIF dispatch | **lookup made lock-free** here (fannkuchredux 1.77×); static binding per call site is still open (compiler) |
+| G1 group leader + `user` I/O server | **done** here (`stdio.rs`) |
+| G2 `open_port({fd, In, Out}, _)` | **done** here (`port.rs`) |
+| G4 `re` | **done** here (`re.rs`, pure-Rust `regex`) |
+| G5 process lifetime after `main/1` | **done** here (`scheduler.rs`) |
+| P3 `undef` stack trace | **done** here (`exports.rs`) |
+| P0-b float arithmetic through the generic primitive | **partly** done by Track 8C (PR #17); still 14–56× Go in run E: fasta, mandelbrot, nbody, spectralnorm |
+| G6 `rpc:pmap/3` | **open**: needs the kernel's `rex` / `erpc`; binarytrees keeps the `rpc` shim |
 
-### Runtime / compiler bugs and performance gaps (ordered by impact)
+### Fixed in Track 8A
+
+**GC left fewer free words than `beamrt_gc_alloc` asked for → heap overrun** (knucleotide at
+fasta 50000 and 250000: `double free or corruption`, `malloc(): unaligned tcache chunk`; the
+same abort on `main` @ `d121a3b` with the old shims). `gc::collect(p, need)` sizes the new
+young block from the previous GC's live estimate; when the minor pass spills, it retried *one*
+fullsweep sized from the minor pass's live count, which does not include the old heap. With a
+large old heap (knucleotide's main process: the whole sequence) the fullsweep spilled too and
+returned with `heap_free() < need`; compiled code then bump-allocated `need` words past the
+young block (`heap_top` 2 words beyond the block end at the `beamrt_gc_alloc` call in
+`knucleotide:to_upper/2`). Fix (`gc.rs`): a second fullsweep, sized from the first
+fullsweep's complete live count; `beamrt_gc_alloc` now aborts with a message instead of ever
+returning short. Test: `gc_collect_leaves_need_words_free_with_a_large_old_heap` (fails
+without the fix: "GC left 1 free words, 2 needed").
+
+**An exiting process unregistered a name it no longer owned** (revcomp hung in ~1–2% of
+runs: 2 of 150 and 1 of 181 in loops of the test executable). `unregister/1` left the
+process's own `name` field set, and process exit unregistered that name blindly; revcomp's
+`flush` processes hand the name `collector` over (`unregister(collector)`, `reader ! go`,
+exit; the next `flush` registers it), so the old process's exit could remove the *new*
+registration and a job's `collector ! {N, Chunk}` failed with `badarg`, leaving the collector
+waiting for ever. Fix (`scheduler.rs`): exit unregisters the name only if it is still
+registered to the exiting process. Test: `exit_after_unregister_keeps_the_new_owners_name`
+(fails without the fix); revcomp then passed 600 / 600 runs of the same loop.
+
+**P0-c lookup cost.** `nif::lookup` returns `None` after one relaxed atomic load until a NIF
+library is loaded (it took the registry `RwLock` and SipHashed on an empty table on every
+call); `bif::lookup` is a frozen open-addressing table built once (multiply-shift hash,
+no lock, no SipHash); `run_bif_xregs` passes up to 16 arguments from an on-stack array
+instead of a heap `Vec`. `bif::lookup` + `nif::lookup`: **2.3 ns per pair** in a release
+build, 109–177 ns in the debug test build (`bif_and_nif_lookup_are_fast`, load 42). What remains on the path is
+`beamrt_apply_mfa` itself (OS-stack switch + resolve per call): binding BIF call sites
+statically at link time (closed world) is a compiler change.
+
+**P3.** `error:undef` from `beamrt_apply_mfa` (remote call / `apply`) now has the missing
+function as its first frame, `{M, F, Args, []}`, as in OTP (`clbg_runtime_probe` `undef`):
+during this work it named `{erl_scan,reserved_word,[...],[]}` and
+`{code,ensure_modules_loaded,[...],[]}` immediately.
+
+### Notes on the new runtime pieces
+
+- `re` is the `regex` crate, not PCRE: backreferences, look-around and possessive
+  quantifiers are rejected by `re:compile` (`{error, {Msg, 0}}`); without `unicode` subjects
+  are matched byte-wise (latin-1). Unset trailing groups are left out with `capture` `all` /
+  `all_but_first` and reported as `{-1,0}` / `[]` / `<<>>` when asked for explicitly, as in
+  OTP. `re:replace` with `{return, iodata}` returns a binary. Global matching traps every
+  2000 matches; a single search over a huge subject is not preemptible.
+- `{fd, _, Out}` output is a blocking `write(2)` on the calling scheduler (same as
+  `erlang:display_string/2` and the `user` server's stdout writes), so output order is the
+  order of the calls and `halt/0,1` needs no flush.
+- A beamc executable whose processes all block forever exits 0 (`erl` would hang); a
+  process looping forever keeps it running (as `erl`).
+
+### Still open (ordered by impact)
+
+**P0-b. Float arithmetic goes through the generic primitive** (nbody, spectralnorm,
+mandelbrot). In nbody and spectralnorm, 98–100% of 3,000 sampled `beamrt_prim` calls are `FLOAT_ARITH`,
+`FLOAT_UNBOX`, `FLOAT_BOX`, `FLOAT_FROM_TERM` (sampled with gdb on `beamrt_prim`), and
+`beamrt::prim::dispatch` heap-allocates a `Vec` of the arguments on every call
+(`beamrt/src/prim.rs:536`): `prim_impl` + `malloc` + `free` are 55–60% of both profiles. Fix:
+inline unboxed float add/sub/mul/div/compare, box/unbox and `float/1` in `mach` (xmm/`d`
+registers, boxing only at escapes), and make the generic dispatch allocation-free.
+
+**P0-c (rest). BIF call sites are resolved at run time.** See above; fasta's `trunc/1` and
+fannkuchredux's `put/2`, `get/1` still go through `beamrt_apply_mfa`.
+
+**P2. G6: `rpc:pmap/3`** (binarytrees) needs the kernel `rex` server / `erpc` in a standalone
+executable (or a closed-world `rpc` that spawns locally, which is what the shim does).
+
+**knucleotide (6× BeamAsm)**: ETS `update_counter/3` + `try ... catch` per k-mer in 7
+processes; not profiled yet.
+
+### History: the Track 7D gap list
+
+#### Runtime / compiler bugs and performance gaps (ordered by impact)
 
 **P0-a. G3: variable-size binary skip materialises a bignum** (knucleotide, revcomp).
 `<<_:Dec/binary, Key:Len/binary, _/binary>>` lifts `bs_skip_bits2` to `PrimOp::BsSkip { kind:
@@ -235,7 +404,7 @@ executable (or a closed-world `rpc` that spawns locally, which is what the shim 
 (`{undef,[{io_lib_pretty,print,2,...}]}` for a missing `epp:default_encoding/0`), which made
 the missing modules of this suite hard to find.
 
-### What each program needs to run unmodified (no shims) at ≤ 1.0× Go
+#### What each program needed to run unmodified (no shims) at ≤ 1.0× Go
 
 | task | needs |
 |---|---|
@@ -251,6 +420,27 @@ the missing modules of this suite hard to find.
 | spectralnorm | G1, P0-b |
 
 ## 5. Pre-commit budget
+
+Track 8A's pre-commit check (warm build, `pvg-office-2`, 16 threads, shared):
+
+```sh
+bash scripts/check-aeneas-subset.sh
+cargo test -p beamrt --test clbg_runtime_tests
+cargo test -p beamc-driver --test clbg_tests      # 10 programs + clbg_runtime_probe
+cargo clippy -p beamrt -- -D warnings
+```
+
+| load average | wall time |
+|---|---|
+| 5.1–5.8 | **6.39 s, 6.42 s, 6.85 s** |
+| 37 | 12.57 s |
+
+`clbg_tests` compiles each program in its own closed world (oracle on) in parallel test
+threads; almost all of its time is the **debug-built compiler** compiling OTP's `lists`,
+`io_lib`, `io_lib_format`, `io` (+ `io_lib_pretty`, `epp`, `file` where used). The 10 s
+budget holds on a normally loaded host, not at load 30+.
+
+### Track 7D's measurements and proposal (unchanged)
 
 `cargo test -p beamc-driver --test clbg_tests` compiles each running program in its own closed
 world (oracle on) in parallel test threads, links it and runs it. Almost all of the time is the
