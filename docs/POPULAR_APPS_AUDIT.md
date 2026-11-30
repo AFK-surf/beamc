@@ -14,6 +14,12 @@ items are included.
   `pa_gap_json_decode` P0-2 reproducer in both `opt` and `--no-opt`) and landed `group_leader/0` +
   `standard_io` (P1-4) and pure-Rust `re` (partial P1-3); PR #21 (`46278e6`) fixed P0-1 (`lower_rt.rs`
   `bs_webs` `uf_union`). Both P0 tests are now active (unignored) CI regression guards.
+  **Reconciled on `main` @ `0ddc71d` + Track 11A (`feat/t11a-popular-apps-bifs`):** PR #23
+  (`e5c1031`, Track 10A) resolved P1-5 (spill-slot reuse) and P2-3 (linear-time V3.finish/V4/V5);
+  PR #24 (`0ddc71d`, Track 9C) made refc binary append in place; Track 11A resolved P1-1 (29/29
+  `pa_gap_bifs` lines equal OTP 29), P1-2 (`system_info(os_type)`) and the rest of P2-1
+  (allocation-free byte append: 64 KB in ~17 ms in a debug build). All four `gap_*` reproducers
+  (P0-1, P0-2, P1-1, P2-1) are active CI tests.
 - Host: `afk-ap-pool-m8vtd9`, 8 vCPU x86-64, 27 GB RAM, Debian 13. The machine is shared: load
   average was 6–12 during every run, so wall times are about 1.5–2× what an idle host gives.
   Ratios measured back to back (beamc / BeamAsm / Go) are the reliable figures.
@@ -328,8 +334,24 @@ Appending to a binary one byte at a time is quadratic on beamc: 1,000 bytes take
 ## 4. Prioritized defect and gap backlog
 
 Reproducers live in `crates/beamc-driver/tests/popular_apps_fixtures/gaps/` (source, `.beam`,
-`erl` output). `popular_apps_tests.rs` runs each one as an `#[ignore = "gap: ..."]` test:
-`cargo test --release -p beamc-driver --test popular_apps_tests -- --ignored gap_`.
+`erl` output). `popular_apps_tests.rs` runs each one as a test that asserts the `erl` output; a
+new gap starts as `#[ignore = "gap: ..."]` until it is fixed. All four (P0-1, P0-2, P1-1, P2-1)
+are fixed and run in the default (debug) suite: `cargo test -p beamc-driver --test
+popular_apps_tests gap_`.
+
+| gap | status | evidence |
+|---|---|---|
+| P0-1 | fixed, PR #21 `46278e6` | `gap_p0_select_val_after_bs_match` |
+| P0-2 | reproducer fixed, PR #19 `30b7268` | `gap_p0_json_decode_heap_corruption` |
+| P1-1 | fixed, Track 11A | `gap_p1_missing_bifs` (29/29 lines), `runtime_tests.rs` `t11a_*` |
+| P1-2 | fixed, Track 11A | `gap_p1_missing_bifs` line 9, `t11a_funs_modules_and_system_info` |
+| P1-3 | open (`crypto`, `zlib`, `prim_file` NIFs) | – |
+| P1-4 | fixed, PR #19 `30b7268` | – |
+| P1-5 | fixed, PR #23 `e5c1031` | `Elixir.Plug.Debugger` frame 104,416 B → 712 B |
+| P2-1 | fixed, PR #24 `0ddc71d` + Track 11A | `gap_p2_binary_append_quadratic` (debug and release) |
+| P2-2 | open | – |
+| P2-3 | fixed, PR #23 `e5c1031` | 2,000-clause match 48,983 ms → 120 ms; `cow_mimetypes` 37.2 s → 0.17 s |
+| P2-4 | fixed, PR #18 `ac796f6` | – |
 
 ### P0: miscompilation and runtime memory corruption
 
@@ -376,7 +398,7 @@ P1 BIFs land.
 
 ### P1: missing BIFs and runtime features, ranked by how many apps they block
 
-**P1-1. Missing BIFs.** Reproducer `gaps/pa_gap_bifs.erl` (`gap_p1_missing_bifs`), one BIF per
+**P1-1 [FIXED in Track 11A]. Missing BIFs.** Reproducer `gaps/pa_gap_bifs.erl` (`gap_p1_missing_bifs`), one BIF per
 line; 25 of 29 lines differ from OTP 29 on `main@46278e6` (26 of 29 on `d121a3b`; `group_leader/0`
 landed in PR #19). Static count of call sites across the 1,023 app modules
 (`beamc-corpus` `coverage.md`: 269 distinct BIFs called, 212 = 78.8% implemented; 865/1,023
@@ -397,21 +419,59 @@ modules have every BIF), plus the runtime `undef` log of §2:
 | `erlang:group_leader/0`, `fun_info/2`, `cancel_timer/2`, `term_to_iovec/1`, `universaltime/0`, `localtime/0`, `time_offset/0,1`, `system_flag/2`, `statistics/1`, `delete_element/2`, `insert_element/3`, `pid_to_list/1`, `ref_to_list/1`, `port_to_list/1`, `list_to_pid/1`, `bitstring_to_list/1`, `decode_packet/3`, `external_size/1`, `get_keys/1`, `hibernate/3`, `send_after/4`, `ets:select/1,3` | 1–10 each | ranch/cowboy/bandit sockets (`decode_packet/3`), Logger, GenServer timeouts |
 | `binary:referenced_byte_size/1`, `erts_internal:mc_iterator/1` | – | cowlib hpack; OTP `json:encode/1` (ordered map iteration) |
 
+**Track 11A status.** `pa_gap_bifs` prints all 29 lines exactly as OTP 29 (`gap_p1_missing_bifs`
+is active). New in `crates/beamrt/src/bif_apps.rs`, `float_fmt.rs` and `packet.rs` (registered in
+`bif.rs`), each with OTP 29.1.3's `badarg` cases and unit tests (`runtime_tests.rs` `t11a_*`,
+`float_fmt::tests`, `bif_apps::tests`):
+
+- `float_to_list/1,2`, `float_to_binary/1,2`: `short` (OTP's Ryu `to_chars` layout: `"0.1"`,
+  `"1.0e20"`, `"1.0e-5"`, `"1.2345678901234568e16"`), `{decimals, N}` with ERTS's own rounding
+  (`round((F - floor(F)) * 10^N)` for `|F| <= 2^53`, `N < 19`, else exact `%.*f`), `compact`,
+  `{scientific, N}`, later options winning, the 255-character limit.
+- `convert_time_unit/3` (floor division, bignums, `native`/`perf_counter`, plural units, integer
+  units), `time_offset/0,1`, `universaltime/0`, `localtime/0`,
+  `universaltime_to_localtime/1`, `localtime_to_universaltime/1,2`.
+- `is_integer/3`, `delete_element/2`, `insert_element/3`, `maps:from_keys/2`,
+  `bitstring_to_list/1`, `binary:referenced_byte_size/1`, `term_to_iovec/1,2`, `external_size/1,2`.
+- `md5/1` (`dist::md5`), `crc32/1,2`, `adler32/1,2` (zlib-compatible, on iodata).
+- `module_loaded/1` (compiled-in or runtime BIF module), `make_fun/3`, `fun_info/1,2`,
+  `fun_info_mfa/1`, `pid_to_list/1`, `port_to_list/1`, `ref_to_list/1`, `fun_to_list/1`,
+  `list_to_pid/1`.
+- `monitor/3` with `{alias, explicit_unalias | demonitor | reply_demonitor}` and `{tag, Tag}`
+  (`scheduler::monitor_tagged`, `Process::monitor_aliases`), `cancel_timer/2` and `read_timer/2`
+  (`async` / `info`), `send_after/4` and `start_timer/4` (`abs`).
+- `nodes/0,1`, `monitor_node/2,3` (a beamrt program is not distributed: `notalive` as in ERTS).
+- `decode_packet/3`: `raw`/`0`, `1`, `2`, `4`, `sunrm`, `fcgi`, `tpkt`, `line` (`line_length`,
+  `packet_size`, `line_delimiter`), `http`/`httph`/`http_bin`/`httph_bin` (ERTS's parser: method
+  and header atoms, header-name case folding, `absoluteURI`/`abs_path`/`scheme`, `http_eoh`,
+  `http_error`); `asn1`, `cdr` and `ssl_tls` are `badarg`.
+- `ets:safe_fixtable/2`, `init:get_arguments/0`, `init:get_argument/1`, `dt_spread_tag/1`,
+  `erts_internal:mc_iterator/1` and `mc_refill/1` (map comprehensions, used by OTP `json`),
+  `statistics/1`, `system_flag/2` (`backtrace_depth`, `schedulers_online`), `get_keys/1`.
+- `erlang:display/1` of binaries now follows ERTS (`<<97,98,10>>`, not `<<"ab\n">>`).
+
+Still missing from the table above: `hibernate/3` and `ets:select/1,3` (continuations).
+
 `erlang:apply/2,3` shows as "missing" in `coverage.md`, but `resolve_mfa_impl`
 (`crates/beamrt/src/exports.rs:452`) handles it, and `pa_gap_bifs` line 1 works. A related
 fidelity bug: for `undef`, beamrt puts the **caller** in the stack trace head, not the missing
 MFA (`{undef, [{io_lib, test_modules_loaded, 3, _} | _]}` instead of
 `[{code, ensure_modules_loaded, [...], _} | _]`, exports.rs:401). Any library that builds an
 error message from the stack trace (eunit, Elixir `UndefinedFunctionError`) names the wrong
-function.
+function. **Fixed on `main`:** `exports::undef` puts `{M, F, Args, []}` of the missing function
+at the head (checked by `runtime_tests.rs` `t11a_undef_stacktrace_head_is_missing_mfa`).
 
-**P1-2. Closed-world calls bypass beamrt's BIF overrides.** `os:type/0` is in beamrt's BIF table
+**P1-2 [FIXED in Track 11A]. Closed-world calls bypass beamrt's BIF overrides.** `os:type/0` is in beamrt's BIF table
 (`bif_ext::os_type`), but a program that compiles `os.beam` in calls the compiled
 `os:type() -> erlang:system_info(os_type)`, and `b_system_info` does not know `os_type`
 (`badarg`). So `filename:join/2`, `filename:rootname/1`, `basename/1` and `split/1` all raise
 `badarg`. That breaks `cowboy_static` (20/20 tests), `ra_lib` and `cow_uri_template`, and anything
 that handles paths. Either resolve module-level BIF overrides before static linking, or implement
 `system_info(os_type)` (and audit the other `bif.rs` entries whose module is also compiled in).
+Track 11A implements `system_info(os_type)` (`{unix, linux}` / `{unix, darwin}`, the value of
+`bif_ext::os_type`), so compiled `os:type/0` and `filename:*` work, and adds the other
+`system_info/1` items OTP library code asks for (`endian`, `smp_support`, `threads`,
+`build_type`, `heap_type`, `nif_version`, `driver_version`, `*_limit`, `ets_count`, ...).
 
 **P1-3. NIF-backed OTP modules.** No `crypto` (cowlib multipart boundaries, plug_crypto, Phoenix
 tokens), no `zlib` (`cow_ws` permessage-deflate, 5 tests; Bandit/Cowboy WebSocket compression),
@@ -425,21 +485,29 @@ beamrt implementations.
 leader implementing the io protocol (`ra_flru` 0/2). Native `group_leader` + `standard_io` landed
 in PR #19 (`30b7268`).
 
-**P1-5. Spill frame cap.** `MAX_SPILL_BYTES = 16384` (`mach.rs:455`) rejects
+**P1-5 [RESOLVED in PR #23 `e5c1031`]. Spill frame cap.** `MAX_SPILL_BYTES = 16384` (`mach.rs:455`) rejects
 `Elixir.Plug.Debugger.template_html/1` (§1). EEx and HEEx templates compile to single large
 functions, so Phoenix views and components will hit this. Spill slots need to be shared or
-colored, or the frame cap raised in step with the per-process stack growth.
+colored, or the frame cap raised in step with the per-process stack growth. PR #23 colours
+spilled values by exact interference: the `template_html/1` frame went from 104,416 B to 712 B
+and `Elixir.Plug.Debugger` compiles with `--opt` and `--no-opt` (cap unchanged).
 
 ### P2: performance cliffs vs Go and BeamAsm
 
-**P2-1. Binary append is O(N²).** `crates/beamrt/src/prim.rs:419-430` (`bs_create`) maps
+**P2-1 [RESOLVED in PR #24 `0ddc71d` + Track 11A]. Binary append is O(N²).** `crates/beamrt/src/prim.rs:419-430` (`bs_create`) maps
 `BSK_APPEND` and `BSK_PRIVATE_APPEND` to a plain `BS_BINARY` segment of size `all`, so every
 `<<Acc/binary, C>>` allocates a new binary and copies the whole accumulator. On top of that, the
 segment descriptor is decoded from bytes on every call (`Rd`, `Vec` per call). BeamAsm grows a
 writable binary in place (amortized O(1)). Reproducer `gaps/pa_gap_bin_append.erl`
 (`gap_p2_binary_append_quadratic`): 64 KB must build in under 50 ms. Measured: 100 KB took 19.3 s
 and about 5 GB RSS on beamc, 2.1 ms on BeamAsm. This one bug accounts for most of the 21–42× gap
-on cowlib and the 23× gap on Jason decode.
+on cowlib and the 23× gap on Jason decode. PR #24 appends in place into a refc buffer with
+spare room (amortized O(1)); Track 11A removed the per-byte allocations that were left
+(`bs_create_bin` segments on the stack, a `small_tail` stack buffer instead of a `BitWriter`,
+and a direct `<<Acc/binary, Byte>>` path in `prim::bs_append_byte` that reads `x_regs` and
+writes the byte through `binary::append_byte_in_place`). Whole `pa_gap_bin_append` process
+(64 KB plus startup), `perf stat` task-clock, pinned, median of 7: debug 61 ms → 18 ms, release
+12.5 ms → 5.2 ms. `gap_p2_binary_append_quadratic` is active in debug and release.
 
 **P2-2. Generic term-building overhead, 2.2–5.8×.** `binary:part/3` 3.7×, map put 2.6×, small
 tuples 2.7×, `Enum.map |> filter |> sum` over a range 5.8×, `Plug.Conn.Query.decode` 4.6×. No
@@ -447,11 +515,13 @@ host profiler was available (`perf` is not installed and `ptrace` is blocked). L
 closure calls (`CallFun` through `beamrt_apply_fun`) and heap allocation through the runtime for
 small terms. This needs `perf` on another host.
 
-**P2-3. Compile time is cubic in function size** (§1 table). A 2,000-clause binary match costs
+**P2-3 [RESOLVED in PR #23 `e5c1031`]. Compile time is cubic in function size** (§1 table). A 2,000-clause binary match costs
 43.9 s (erlc: 2.5 s). Real modules hit it: `cow_mimetypes` 80 s, `cow_http_hd` 29 s, `Ecto.UUID`
 17 s, `String.Unicode` 16 s, `HPAX.Huffman` 6 s. Phases: `V3.finish` and `V5.mach` in the core,
 and the oracle in the per-unit corpus mode. A Phoenix app with a few large lookup tables or
-templates compiles slower than with `erlc`, and much slower than Go.
+templates compiles slower than with `erlc`, and much slower than Go. PR #23 made
+V3.finish/V4/V5/IRC linear (webs computed once per function, sparse liveness): 2,000 clauses
+48,983 ms → 120 ms (`--no-opt`) and 32,525 ms → 143 ms (opt); `cow_mimetypes` 37.2 s → 0.17 s.
 
 **P2-4 [RESOLVED in PR #18 `ac796f6`]. Debug-build test speed:** on `d121a3b`, linking and
 compiling in debug mode took 6–8 s. PR #18 added `[profile.dev]` `opt-level = 2` for
@@ -477,8 +547,8 @@ beamc --emit exe --entry pa_ci:main/1 --runtime target/release/libbeamrt.a -o pa
 python3 -c 'import sys; n=int(sys.argv[1]); print("-module(sc).\n-export([f/1]).\n" + ";\n".join(f"f(<<\"ext{i}\">>) -> {{<<\"a\">>, <<\"x-{i}\">>, []}}" for i in range(n)) + ";\nf(_) -> other.")' 2000 > sc.erl
 erlc sc.erl && BEAMC_THREADS=1 beamc --no-opt --timings -o sc.o sc.beam
 # CI subset
-cargo test -p beamc-driver --test popular_apps_tests                       # 8 modules, fast set
-cargo test --release -p beamc-driver --test popular_apps_tests -- --ignored  # full 15-module set + 4 gaps
+cargo test -p beamc-driver --test popular_apps_tests                       # 8 modules + 4 gaps
+cargo test --release -p beamc-driver --test popular_apps_tests -- --ignored  # full 15-module set
 ```
 
 `popular_apps_tests.rs` (default set, about 3.4–8 s): 8 upstream modules (cow_base64url,
@@ -486,4 +556,4 @@ cow_http1, cow_iolists, jsx_config, ra_li, ra_lol, cowboy_clock, cowboy_stream; 
 tests). Every one must equal `erl` byte for byte. `eunit_all_modules_match_erl` (ignored as slow
 in debug builds) adds cow_http2, cow_uri, jsx_encoder, ra_server, ra_log_segment, cowboy_http and
 cowboy_req, for 199 upstream tests in total. The 4 `gap_*` tests are the P0-1, P0-2, P1-1 and
-P2-1 reproducers.
+P2-1 reproducers; all four run in the default set (debug: the whole default set takes ~2–3 s).

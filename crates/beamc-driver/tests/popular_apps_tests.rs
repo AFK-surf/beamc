@@ -8,11 +8,11 @@
 //! (stripped). Every module must print exactly what `erl` prints (`eunit/expected.txt`).
 //!
 //! `popular_apps_fixtures/gaps/` holds minimal reproducers of the defects the audit found, each
-//! as an `#[ignore = "gap: ..."]` test that asserts the OTP output. Remove the `ignore` once the
-//! gap is fixed.
+//! as a test that asserts the OTP output (a new gap starts as `#[ignore = "gap: ..."]`; remove
+//! the `ignore` once it is fixed). All four (P0-1, P0-2, P1-1, P2-1) are fixed and active.
 //!
 //! Timing: on `main` (with `[profile.dev]` `opt-level = 2` for `beamc-core`/`beamc-oracle`),
-//! the default fast set + both active P0 regression tests finish in ~2–3 s in debug builds.
+//! the default fast set + the four gap regression tests finish in ~2–3 s in debug builds.
 //!
 //! Regenerating `expected` files (OTP 29 on `PATH`):
 //! `erl -noshell -pa eunit -pa otp -eval 'pa_ci:main(["cow_uri"]), halt().'`, and for a gap
@@ -275,14 +275,18 @@ fn gap_p0_json_decode_heap_corruption() {
     check_gap("pa_gap_json_decode", &["lists", "json", "binary", "maps"]);
 }
 
+/// Regression guard for P1-1 / P1-2: the 29 BIFs popular apps reach at run time
+/// (`float_to_list/2`, `convert_time_unit/3`, `is_integer/3`, `monitor/3`, `md5/1`,
+/// `system_info(os_type)`, `decode_packet/3`, ...; Track 11A `beamrt::bif_apps`).
 #[test]
-#[ignore = "gap P1-1: 25 of 29 BIFs used by popular apps are still missing on main@46278e6 (float_to_list/2, convert_time_unit/3, is_integer/3, monitor/3, md5/1, system_info(os_type), ...)"]
 fn gap_p1_missing_bifs() {
     check_gap("pa_gap_bifs", &["lists", "binary", "maps"]);
 }
 
+/// Regression guard for P2-1: `<<Acc/binary, C>>` builds 64 KB in < 50 ms, also in debug
+/// builds (in-place refc append, Track 9C; allocation-free `bs_create_bin` byte append,
+/// Track 11A).
 #[test]
-#[ignore = "gap P2-1: byte-at-a-time binary append (private_append) is O(N^2) in beamrt (64 KB > 50 ms; 100 KB = 19 s)"]
 fn gap_p2_binary_append_quadratic() {
     check_gap("pa_gap_bin_append", &["lists", "binary"]);
 }

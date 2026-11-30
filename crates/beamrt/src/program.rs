@@ -254,6 +254,16 @@ pub fn module_at(pc: usize) -> Option<Eterm> {
         .map(|f| Eterm::from_atom(f.module))
 }
 
+/// Does the registered program export anything from module atom `m` (i.e. was the module
+/// compiled in)? `erlang:module_loaded/1` in the closed world.
+pub fn has_module(m: u32) -> bool {
+    PROGRAM
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|p| p.exports.iter().any(|e| e.0 == m))
+}
+
 /// The registered program, if any.
 pub fn current() -> Option<Program> {
     PROGRAM.read().unwrap_or_else(|e| e.into_inner()).clone()

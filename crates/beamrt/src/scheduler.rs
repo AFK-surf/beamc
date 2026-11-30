@@ -1240,6 +1240,7 @@ fn exit_msg(from: Eterm, reason: Eterm) -> OwnedTerm {
 }
 
 fn down_msg(ref_id: u64, watcher: u64, who: Eterm, reason: Eterm) -> OwnedTerm {
+    let tag = take_monitor_tag(ref_id);
     OwnedTerm::build(|f| {
         let r = heap::copy_term(reason, f);
         let mref = heap::make_ref(f, ref_id, watcher);
@@ -1248,8 +1249,31 @@ fn down_msg(ref_id: u64, watcher: u64, who: Eterm, reason: Eterm) -> OwnedTerm {
         } else {
             crate::atom!("process")
         };
-        heap::make_tuple(f, &[crate::atom!("DOWN"), mref, kind, who, r])
+        let tag = match &tag {
+            Some(t) => heap::copy_term(t.term, f),
+            None => crate::atom!("DOWN"),
+        };
+        heap::make_tuple(f, &[tag, mref, kind, who, r])
     })
+}
+
+/// Custom `'DOWN'` tags of `monitor/3` (`{tag, Tag}`), by monitor ref id. Looked up when
+/// the `'DOWN'` message is built (by whichever process detects the exit); `MON_TAGS_N`
+/// keeps the common tag-less case lock-free.
+static MON_TAGS: Mutex<Option<HashMap<u64, OwnedTerm>>> = Mutex::new(None);
+static MON_TAGS_N: AtomicUsize = AtomicUsize::new(0);
+
+fn take_monitor_tag(ref_id: u64) -> Option<OwnedTerm> {
+    if MON_TAGS_N.load(Ordering::Acquire) == 0 {
+        return None;
+    }
+    let t = MON_TAGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()?
+        .remove(&ref_id)?;
+    MON_TAGS_N.fetch_sub(1, Ordering::AcqRel);
+    Some(t)
 }
 
 /// Moves pending signals into the process (messages to the queue; exits/links/monitors
@@ -1280,6 +1304,13 @@ fn handle_signal(p: &mut Process, s: Signal) {
         Signal::AliasMsg { alias, msg } => {
             if p.aliases.iter().any(|a| a.0 == alias) {
                 p.mbox.push(msg, false);
+                // `reply_demonitor`: the first reply through the alias ends alias and monitor.
+                if p
+                    .monitor_aliases
+                    .contains(&(alias, AliasMode::ReplyDemonitor))
+                {
+                    demonitor_id(p, alias);
+                }
             }
         }
         Signal::PrioMsg { alias, msg } => match p.aliases.iter().find(|a| a.0 == alias) {
@@ -1375,7 +1406,21 @@ pub fn unlink(p: &mut Process, target: Eterm) {
 
 /// `monitor(process, Target)`; returns the monitor reference.
 pub fn monitor(p: &mut Process, target: Eterm) -> Eterm {
+    monitor_tagged(p, target, None)
+}
+
+/// `monitor(process, Target)`, with the `'DOWN'` message tagged `tag` (`monitor/3`
+/// `{tag, Tag}`) instead of `'DOWN'`.
+pub fn monitor_tagged(p: &mut Process, target: Eterm, tag: Option<Eterm>) -> Eterm {
     let rid = new_ref_id();
+    if let Some(t) = tag {
+        MON_TAGS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .insert(rid, OwnedTerm::copy_of(t));
+        MON_TAGS_N.fetch_add(1, Ordering::AcqRel);
+    }
     let mref = heap::make_ref(p, rid, p.id);
     let resolved = if target.is_atom() {
         whereis(target).unwrap_or(target)
@@ -1412,7 +1457,25 @@ pub fn demonitor(p: &mut Process, mref: Eterm) -> bool {
     if !mref.is_local_ref() {
         return false;
     }
-    let rid = mref.word(0);
+    demonitor_id(p, mref.word(0))
+}
+
+/// Is monitor `rid` (created by this process) still active?
+pub fn has_monitor(p: &Process, rid: u64) -> bool {
+    p.monitors
+        .iter()
+        .any(|m| matches!(m, MonEntry::Out { ref_id, .. } if *ref_id == rid))
+}
+
+fn demonitor_id(p: &mut Process, rid: u64) -> bool {
+    // A `monitor/3` alias in `demonitor` / `reply_demonitor` mode goes with the monitor.
+    if let Some(i) = p.monitor_aliases.iter().position(|m| m.0 == rid) {
+        if p.monitor_aliases[i].1 != AliasMode::ExplicitUnalias {
+            p.monitor_aliases.swap_remove(i);
+            p.aliases.retain(|a| a.0 != rid);
+        }
+    }
+    drop(take_monitor_tag(rid));
     let Some(pos) = p
         .monitors
         .iter()
@@ -1450,6 +1513,7 @@ pub fn unalias(p: &mut Process, r: Eterm) -> bool {
     }
     let before = p.aliases.len();
     p.aliases.retain(|a| a.0 != r.word(0));
+    p.monitor_aliases.retain(|a| a.0 != r.word(0));
     before != p.aliases.len()
 }
 
@@ -1603,6 +1667,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
                 }
             }
             MonEntry::Out { ref_id, target } => {
+                drop(take_monitor_tag(ref_id));
                 if target.is_local_pid() {
                     if let Some(c) = lookup(target.pid_id()) {
                         push_signal(&c, Signal::Demonitor { from: me, ref_id }, false);
@@ -1630,6 +1695,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     p.dirty = None;
     p.nif_call = None;
     p.aliases = Vec::new();
+    p.monitor_aliases = Vec::new();
     p.exit_reason = None;
     p.pending_exit = None;
     p.entry = Entry::Compiled(0);

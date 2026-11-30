@@ -524,6 +524,16 @@ pub fn ets_info(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(heap::make_list(p, &items))
 }
 
+/// `ets:safe_fixtable(Table, Fix)`: tables are never rehashed under a traversal here
+/// (`first`/`next` are key-based), so fixing only validates the arguments.
+pub fn ets_safe_fixtable(_: &mut Process, x: &[Eterm]) -> BifResult {
+    table(x[0])?;
+    if !x[1].is_boolean() {
+        return Err(Exc::badarg());
+    }
+    Ok(Eterm::TRUE)
+}
+
 pub fn ets_all(p: &mut Process, _: &[Eterm]) -> BifResult {
     let ids: Vec<Eterm> = ets::all_tables()
         .iter()
