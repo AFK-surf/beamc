@@ -296,6 +296,8 @@ pub struct Process {
     pub context_switches: u64,
     /// BIF selected by `beamrt_apply_mfa` for the x-register BIF trampoline: `(index, arity)`.
     pub pending_bif: (usize, usize),
+    /// NIF call in flight across a dirty-scheduler migration (`nif_bridge::call_nif_xregs`).
+    pub nif_call: Option<Box<crate::nif::NifCall>>,
 }
 
 unsafe impl Send for Process {}
@@ -430,6 +432,7 @@ impl Process {
             initial_call: (Eterm::UNDEFINED, Eterm::UNDEFINED, 0),
             context_switches: 0,
             pending_bif: (0, 0),
+            nif_call: None,
         }
     }
 

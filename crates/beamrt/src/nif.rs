@@ -785,6 +785,114 @@ pub fn call_nif(nif: &NifExport, args: &[Term], caller: Caller) -> NifCallResult
     }
 }
 
+/// Where an in-flight [`NifCall`] is in its scheduler migration protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NifPhase {
+    /// Runs (or resumes) on a normal scheduler.
+    Normal,
+    /// The calling process was handed to the dirty pool of this kind; the next step runs on
+    /// one of its threads.
+    ToDirty(DirtyKind),
+    /// Finished on a dirty thread; the outcome is delivered once the process is back on a
+    /// normal scheduler.
+    Back,
+}
+
+/// A NIF call (with its `enif_schedule_nif` continuations) that the scheduler can suspend
+/// and migrate between normal and dirty scheduler threads step by step: unlike
+/// [`call_nif`], no thread ever blocks waiting for a dirty job. The calling process is
+/// suspended onto the scheduler's dirty CPU/IO pool, its normal scheduler keeps running
+/// other processes, and the process migrates back once the dirty step is done.
+pub struct NifCall {
+    pub env: Box<ErlNifEnv>,
+    /// Arena holding the converted arguments (`args` point into it).
+    pub arg_heap: heap::Heap,
+    fptr: NifFptr,
+    flags: u32,
+    args: Vec<Term>,
+    pub phase: NifPhase,
+    pub outcome: Option<NifOutcome>,
+    pub ran_dirty: Option<DirtyKind>,
+    pub continuations: usize,
+}
+
+// SAFETY: a `NifCall` is owned by exactly one process and only touched by the thread
+// currently running that process.
+unsafe impl Send for NifCall {}
+
+impl NifCall {
+    /// Prepares a call of `nif` for `caller`; fill [`NifCall::arg_heap`] and call
+    /// [`NifCall::set_args`] before stepping it.
+    pub fn new(nif: &NifExport, caller: Caller) -> Box<NifCall> {
+        Box::new(NifCall {
+            env: Box::new(ErlNifEnv::for_process(
+                nif.module_ptr,
+                caller.pid,
+                caller.ctx,
+            )),
+            arg_heap: heap::Heap::new(),
+            fptr: nif.fptr,
+            flags: nif.flags,
+            args: Vec::new(),
+            phase: NifPhase::Normal,
+            outcome: None,
+            ran_dirty: None,
+            continuations: 0,
+        })
+    }
+
+    pub fn set_args(&mut self, args: Vec<Term>) {
+        self.args = args;
+    }
+
+    /// Dirty pool the next step must run on (`None`: a normal scheduler).
+    pub fn next_kind(&self) -> Option<DirtyKind> {
+        dirty_kind(self.flags)
+    }
+
+    /// Runs the steps that belong on the current thread (`here`: `None` on a normal
+    /// scheduler, `Some(kind)` on a dirty thread of that kind). Returns the outcome when
+    /// the call finished, or `None` when the next step must run elsewhere
+    /// ([`NifCall::next_kind`]).
+    pub fn run_here(&mut self, here: Option<DirtyKind>) -> Option<NifOutcome> {
+        let _g = match here {
+            None if thread_type() == ERL_NIF_THR_UNDEFINED => {
+                Some(ThreadTypeGuard::enter(ERL_NIF_THR_NORMAL_SCHEDULER))
+            }
+            None => None,
+            Some(DirtyKind::Cpu) => Some(ThreadTypeGuard::enter(ERL_NIF_THR_DIRTY_CPU_SCHEDULER)),
+            Some(DirtyKind::Io) => Some(ThreadTypeGuard::enter(ERL_NIF_THR_DIRTY_IO_SCHEDULER)),
+        };
+        loop {
+            let kind = dirty_kind(self.flags);
+            if kind != here {
+                return None;
+            }
+            if kind.is_some() {
+                self.ran_dirty = kind;
+            }
+            let argc = self.args.len() as c_int;
+            let argv = self.args.as_ptr() as *const ErlNifTerm;
+            // SAFETY: erl_nif calling convention; `args` stay alive for the call.
+            let r = unsafe { (self.fptr)(&mut *self.env, argc, argv) } as Term;
+            if self.env.has_exception() {
+                return Some(NifOutcome::Error(self.env.exception));
+            }
+            match self.env.scheduled.take() {
+                Some(Scheduled {
+                    fptr, flags, args, ..
+                }) => {
+                    self.continuations += 1;
+                    self.fptr = fptr;
+                    self.flags = flags;
+                    self.args = args;
+                }
+                None => return Some(NifOutcome::Return(r)),
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // C entry points for compiled code / generated startup code
 // ---------------------------------------------------------------------------

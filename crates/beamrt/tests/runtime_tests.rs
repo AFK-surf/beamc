@@ -1415,3 +1415,1001 @@ fn context_switch_cost() {
         *out.lock().unwrap()
     );
 }
+
+// ------------------------------------------------------------------------------------------
+// Scheduler hop latency (ping-pong, 100k ring), idle wake-up latency and idle CPU (Track 6D)
+// ------------------------------------------------------------------------------------------
+
+/// Total CPU time (ns) consumed by every thread of this OS process (`/proc/self/task/*/schedstat`).
+fn process_cpu_ns() -> Option<u64> {
+    let mut total = 0u64;
+    for e in std::fs::read_dir("/proc/self/task").ok()? {
+        let p = e.ok()?.path().join("schedstat");
+        if let Ok(s) = std::fs::read_to_string(p) {
+            total += s.split_whitespace().next()?.parse::<u64>().ok()?;
+        }
+    }
+    Some(total)
+}
+
+#[test]
+fn scheduler_hop_latency_and_idle_cpu() {
+    let _g = heavy();
+    let rt = scheduler::runtime();
+    // Let the runtime settle (idle schedulers park).
+    std::thread::sleep(Duration::from_millis(50));
+
+    // 1. Ping-pong between two processes: ns per one-way hop.
+    const PP: usize = 200_000;
+    let pp_ns = Arc::new(Mutex::new(0f64));
+    let o = pp_ns.clone();
+    let r = run(move |p| {
+        let me = p.pid();
+        let pong = p.spawn(move |q| loop {
+            let m = q.receive_any(None).unwrap();
+            if m == a("stop") {
+                return;
+            }
+            q.send(me, m);
+            q.gc_if_needed();
+        });
+        let t0 = Instant::now();
+        for i in 0..PP {
+            p.send(pong, Eterm::small(i as i64));
+            let m = p.receive_any(None).unwrap();
+            assert_eq!(m, Eterm::small(i as i64));
+            p.gc_if_needed();
+        }
+        *o.lock().unwrap() = t0.elapsed().as_nanos() as f64 / (2 * PP) as f64;
+        p.send(pong, a("stop"));
+    });
+    assert_eq!(r, "normal");
+    let pp = *pp_ns.lock().unwrap();
+
+    // 2. 100k-process ring, 10 laps: ns per hop.
+    const N: usize = 100_000;
+    const LAPS: i64 = 10;
+    let ring_ns = Arc::new(Mutex::new(0f64));
+    let o = ring_ns.clone();
+    let r = run(move |p| {
+        let mut next = p.pid();
+        for _ in 0..N {
+            let n = next;
+            next = p.spawn(move |q| loop {
+                let m = q.receive_any(None).unwrap();
+                q.send(n, m);
+                if m == a("stop") {
+                    return;
+                }
+            });
+        }
+        let first = next;
+        // Warm-up lap: every process runs once.
+        p.send(first, Eterm::small(-1));
+        assert_eq!(p.receive_any(None).unwrap(), Eterm::small(-1));
+        let t0 = Instant::now();
+        for lap in 0..LAPS {
+            p.send(first, Eterm::small(lap));
+            assert_eq!(p.receive_any(None).unwrap(), Eterm::small(lap));
+        }
+        *o.lock().unwrap() = t0.elapsed().as_nanos() as f64 / ((N + 1) as f64 * LAPS as f64);
+        p.send(first, a("stop"));
+        assert_eq!(p.receive_any(None).unwrap(), a("stop"));
+    });
+    assert_eq!(r, "normal");
+    let ring = *ring_ns.lock().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while rt.process_count() > 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // 3. Idle wake-up: an external thread sends to a process blocked in `receive` while
+    //    every scheduler is idle; latency from send to the receiver running.
+    let wake = |gap: Duration, n: usize| -> (u64, u64) {
+        let base = Instant::now();
+        let samples = Arc::new(Mutex::new(Vec::<u64>::with_capacity(n)));
+        let s2 = samples.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let rcv = scheduler::spawn_rust(
+            move |p| {
+                tx.send(()).unwrap();
+                for _ in 0..n {
+                    let m = p.receive_any(None).unwrap();
+                    let now = base.elapsed().as_nanos() as u64;
+                    let sent = beamrt::bignum::Int::from_term(m)
+                        .and_then(|i| i.to_i64())
+                        .unwrap() as u64;
+                    s2.lock().unwrap().push(now - sent);
+                    p.gc_if_needed();
+                }
+            },
+            SpawnOpts::default(),
+            None,
+        );
+        rx.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        for _ in 0..n {
+            let ts = base.elapsed().as_nanos() as i64;
+            scheduler::send_external(rcv, |f| heap::make_int(f, ts));
+            let until = Instant::now() + gap;
+            if gap >= Duration::from_millis(1) {
+                std::thread::sleep(gap);
+            } else {
+                while Instant::now() < until {
+                    std::hint::spin_loop();
+                }
+            }
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while samples.lock().unwrap().len() < n && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut v = samples.lock().unwrap().clone();
+        assert_eq!(v.len(), n);
+        (percentile(&mut v, 0.5), percentile(&mut v, 0.99))
+    };
+    let (w20_p50, w20_p99) = wake(Duration::from_micros(20), 2000);
+    let (w2m_p50, w2m_p99) = wake(Duration::from_millis(2), 300);
+
+    // 4. Idle CPU once the short busy-wait window has passed.
+    std::thread::sleep(Duration::from_millis(100));
+    let c0 = process_cpu_ns();
+    let t0 = Instant::now();
+    std::thread::sleep(Duration::from_millis(500));
+    let idle_cpu_pct = match (c0, process_cpu_ns()) {
+        (Some(a), Some(b)) => (b - a) as f64 / t0.elapsed().as_nanos() as f64 * 100.0,
+        _ => 0.0,
+    };
+    eprintln!(
+        "sched_hops: {} schedulers; ping-pong {pp:.0} ns/hop; ring_100k {ring:.0} ns/hop; idle wake (20 us gap) p50 {:.1} us p99 {:.1} us; idle wake (2 ms gap) p50 {:.1} us p99 {:.1} us; idle CPU {idle_cpu_pct:.2}% of one core",
+        rt.schedulers.len(),
+        w20_p50 as f64 / 1e3,
+        w20_p99 as f64 / 1e3,
+        w2m_p50 as f64 / 1e3,
+        w2m_p99 as f64 / 1e3,
+    );
+    assert!(
+        idle_cpu_pct < 5.0,
+        "idle schedulers burn {idle_cpu_pct:.2}% CPU"
+    );
+}
+
+// ------------------------------------------------------------------------------------------
+// Dirty NIFs migrate the calling process to the dirty pools (Track 6D): normal schedulers
+// keep their soft real-time latency while 16 processes sit in a 20 ms dirty C NIF.
+// ------------------------------------------------------------------------------------------
+
+fn dirty_sleep_nif() {
+    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| {
+        let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("t6d_nif");
+        std::fs::create_dir_all(&dir).unwrap();
+        let so = dir.join("beamc_dirty_sleep.so");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
+        let mut cmd = std::process::Command::new(cc);
+        cmd.args(["-shared", "-fPIC", "-O2", "-Wall", "-Werror"])
+            .arg("-I")
+            .arg(root.join("include"))
+            .arg(root.join("tests/nif_fixtures/dirty_sleep_nif.c"))
+            .arg("-o")
+            .arg(&so);
+        if cfg!(target_os = "macos") {
+            cmd.args(["-undefined", "dynamic_lookup"]);
+        }
+        let out = cmd.output().expect("run cc");
+        assert!(
+            out.status.success(),
+            "cc failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        beamrt::nif::load_nif_dynamic("beamc_dirty_sleep", &so, Eterm::NIL.0)
+            .expect("load dirty_sleep NIF");
+    });
+}
+
+/// Calls `beamc_dirty_sleep:F(Arg)` through the beamc resolver (`beamrt_apply_mfa`), like
+/// compiled code does; `Ok(x0)` or `Err(exception reason)`.
+fn call_dirty_nif(p: &mut Proc, f: &str, arg: Eterm) -> Result<Eterm, Eterm> {
+    let ctx = p.process().ctx_ptr();
+    p.set_x(0, arg);
+    let code =
+        unsafe { beamrt::exports::beamrt_apply_mfa(ctx, a("beamc_dirty_sleep").0, a(f).0, 1) };
+    if code == 0 {
+        Err(Eterm(p.process().ctx.exc_reason))
+    } else {
+        assert_eq!(code as usize, beamrt::exports::xret_addr());
+        Ok(p.x(0))
+    }
+}
+
+#[test]
+fn dirty_nif_migrates_process_and_keeps_normal_schedulers_responsive() {
+    let _g = heavy();
+    dirty_sleep_nif();
+    let rt = scheduler::runtime();
+    // Where each kind of step ran (enif_thread_type: 1 normal, 2 dirty CPU, 3 dirty I/O),
+    // including a normal -> dirty CPU -> normal `enif_schedule_nif` chain and a dirty raise.
+    let r = run(|p| {
+        assert_eq!(
+            call_dirty_nif(p, "cpu_block", Eterm::small(1)),
+            Ok(Eterm::small(2))
+        );
+        assert_eq!(
+            call_dirty_nif(p, "io_block", Eterm::small(1)),
+            Ok(Eterm::small(3))
+        );
+        assert_eq!(
+            call_dirty_nif(p, "normal_block", Eterm::small(0)),
+            Ok(Eterm::small(1))
+        );
+        let t = call_dirty_nif(p, "chain", Eterm::small(1)).unwrap();
+        assert_eq!(format!("{t}"), "{2,1}");
+        assert_eq!(call_dirty_nif(p, "dirty_fail", a("boom")), Err(a("boom")));
+        assert!(p.process().nif_call.is_none());
+    });
+    assert_eq!(r, "normal");
+
+    // 16 processes continuously block inside 20 ms dirty NIFs (8 CPU, 8 I/O) while a
+    // high-priority process measures its wake latency on the normal schedulers.
+    const BLOCKERS: usize = 16;
+    const BLOCK_MS: i64 = 20;
+    let stop = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let in_nif = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+    let cpu0 = rt.dirty_cpu.executed.load(Ordering::Relaxed);
+    let io0 = rt.dirty_io.executed.load(Ordering::Relaxed);
+    for i in 0..BLOCKERS {
+        let (stop, calls, in_nif, peak) =
+            (stop.clone(), calls.clone(), in_nif.clone(), peak.clone());
+        scheduler::spawn_rust(
+            move |p| {
+                let f = if i % 2 == 0 { "cpu_block" } else { "io_block" };
+                while stop.load(Ordering::Relaxed) == 0 {
+                    let n = in_nif.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(n, Ordering::SeqCst);
+                    let r = call_dirty_nif(p, f, Eterm::small(BLOCK_MS));
+                    in_nif.fetch_sub(1, Ordering::SeqCst);
+                    assert!(r.is_ok());
+                    calls.fetch_add(1, Ordering::Relaxed);
+                }
+            },
+            SpawnOpts::default(),
+            None,
+        );
+    }
+    std::thread::sleep(Duration::from_millis(60));
+    let base = Instant::now();
+    let samples = Arc::new(Mutex::new(Vec::<u64>::with_capacity(1000)));
+    let s2 = samples.clone();
+    const N: usize = 1000;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let ping = scheduler::spawn_rust(
+        move |p| {
+            tx.send(()).unwrap();
+            for _ in 0..N {
+                let m = p.receive_any(None).unwrap();
+                let now = base.elapsed().as_nanos() as u64;
+                let sent = beamrt::bignum::Int::from_term(m)
+                    .and_then(|i| i.to_i64())
+                    .unwrap() as u64;
+                s2.lock().unwrap().push(now - sent);
+                p.gc_if_needed();
+            }
+        },
+        SpawnOpts {
+            priority: Priority::High,
+            ..Default::default()
+        },
+        None,
+    );
+    rx.recv().unwrap();
+    for _ in 0..N {
+        let ts = base.elapsed().as_nanos() as i64;
+        scheduler::send_external(ping, |f| heap::make_int(f, ts));
+        let jitter = (ts as u64 / 7) % 400;
+        std::thread::sleep(Duration::from_micros(600 + jitter));
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while samples.lock().unwrap().len() < N && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let elapsed = base.elapsed();
+    stop.store(1, Ordering::Relaxed);
+    let mut v = samples.lock().unwrap().clone();
+    assert_eq!(v.len(), N, "ping process missed messages");
+    let (p50, p99, p999) = (
+        percentile(&mut v, 0.50),
+        percentile(&mut v, 0.99),
+        percentile(&mut v, 0.999),
+    );
+    let max = *v.iter().max().unwrap();
+    let ncalls = calls.load(Ordering::Relaxed);
+    eprintln!(
+        "dirty_softrt: {} normal schedulers, {BLOCKERS} procs in {BLOCK_MS} ms dirty NIFs (peak {} in flight, {ncalls} calls in {:.2} s, dirty cpu/io runs {}/{}); high-prio wake latency p50 {:.1} us, p99 {:.1} us, p99.9 {:.1} us, max {:.1} us",
+        rt.schedulers.len(),
+        peak.load(Ordering::SeqCst),
+        elapsed.as_secs_f64(),
+        rt.dirty_cpu.executed.load(Ordering::Relaxed) - cpu0,
+        rt.dirty_io.executed.load(Ordering::Relaxed) - io0,
+        p50 as f64 / 1e3,
+        p99 as f64 / 1e3,
+        p999 as f64 / 1e3,
+        max as f64 / 1e3
+    );
+    assert_eq!(peak.load(Ordering::SeqCst), BLOCKERS);
+    // The dirty jobs ran on the scheduler's dirty pools (migration, not a blocked caller).
+    assert!(rt.dirty_cpu.executed.load(Ordering::Relaxed) > cpu0);
+    assert!(rt.dirty_io.executed.load(Ordering::Relaxed) > io0);
+    // Never stalled behind a 20 ms dirty NIF.
+    assert!(
+        p99 < 1_000_000,
+        "p99 {p99} ns: normal schedulers stalled by dirty NIFs"
+    );
+    // Let the blockers finish their last call and exit.
+    std::thread::sleep(Duration::from_millis(3 * BLOCK_MS as u64));
+}
+
+// ------------------------------------------------------------------------------------------
+// Track 6D: runtime library BIFs reachable from compiled code (`bif::BIFS`)
+// ------------------------------------------------------------------------------------------
+
+/// Calls `M:F(Args)` through the BIF registry; `Ok(text)` or `Err(class:reason text)`.
+fn bif(p: &mut Proc, m: &str, f: &str, args: &[Eterm]) -> Result<String, String> {
+    match p.call_bif(m, f, args) {
+        Ok(t) => Ok(format!("{t}")),
+        Err(e) => Err(format!("{}:{}", e.class_atom(), e.reason)),
+    }
+}
+
+fn ok(p: &mut Proc, m: &str, f: &str, args: &[Eterm]) -> String {
+    bif(p, m, f, args).unwrap_or_else(|e| panic!("{m}:{f}/{} raised {e}", args.len()))
+}
+
+fn bin(p: &mut Proc, s: &[u8]) -> Eterm {
+    p.binary(s)
+}
+
+#[test]
+fn bif_registry_has_no_duplicate_mfas() {
+    let mut seen = std::collections::HashSet::new();
+    for b in beamrt::bif::BIFS {
+        assert!(
+            seen.insert((b.module, b.name, b.arity)),
+            "duplicate BIF {}:{}/{}",
+            b.module,
+            b.name,
+            b.arity
+        );
+    }
+    for (m, f, ar) in [
+        ("ets", "new", 2),
+        ("ets", "lookup_element", 3),
+        ("persistent_term", "get", 2),
+        ("atomics", "compare_exchange", 4),
+        ("counters", "add", 3),
+        ("erlang", "term_to_binary", 1),
+        ("erlang", "binary_to_term", 2),
+        ("erlang", "error", 3),
+        ("erlang", "list_to_bitstring", 1),
+        ("binary", "split", 3),
+        ("binary", "encode_unsigned", 2),
+        ("os", "putenv", 2),
+        ("math", "atan2", 2),
+        ("unicode", "characters_to_binary", 3),
+    ] {
+        assert!(
+            beamrt::bif::lookup(a(m), a(f), ar).is_some(),
+            "{m}:{f}/{ar} not registered"
+        );
+    }
+    eprintln!("bif_registry: {} BIF entries", beamrt::bif::BIFS.len());
+}
+
+#[test]
+fn bifs_ets_through_registry() {
+    let r = run(|p| {
+        let t = a("t6d_tab");
+        let opts = p.list(&[a("named_table"), a("public"), a("set")]);
+        assert_eq!(ok(p, "ets", "new", &[t, opts]), "t6d_tab");
+        let opts = p.list(&[a("named_table")]);
+        assert!(bif(p, "ets", "new", &[t, opts])
+            .unwrap_err()
+            .contains("badarg"));
+        let k = bin(p, b"key");
+        let o1 = p.tuple(&[k, Eterm::small(1), a("x")]);
+        let o2 = p.tuple(&[a("b"), Eterm::small(10), a("y")]);
+        let both = p.list(&[o1, o2]);
+        assert_eq!(ok(p, "ets", "insert", &[t, both]), "true");
+        assert_eq!(ok(p, "ets", "insert_new", &[t, o2]), "false");
+        let k2 = bin(p, b"key");
+        assert_eq!(ok(p, "ets", "lookup", &[t, k2]), "[{<<\"key\">>,1,x}]");
+        assert_eq!(
+            ok(p, "ets", "lookup_element", &[t, a("b"), Eterm::small(3)]),
+            "y"
+        );
+        assert!(bif(p, "ets", "lookup_element", &[t, a("zz"), Eterm::small(3)]).is_err());
+        assert_eq!(
+            ok(
+                p,
+                "ets",
+                "lookup_element",
+                &[t, a("zz"), Eterm::small(3), a("dflt")]
+            ),
+            "dflt"
+        );
+        assert_eq!(ok(p, "ets", "member", &[t, a("b")]), "true");
+        assert_eq!(
+            ok(p, "ets", "update_counter", &[t, a("b"), Eterm::small(5)]),
+            "15"
+        );
+        let op = p.tuple(&[
+            Eterm::small(2),
+            Eterm::small(-20),
+            Eterm::small(0),
+            Eterm::small(0),
+        ]);
+        assert_eq!(ok(p, "ets", "update_counter", &[t, a("b"), op]), "0");
+        let dflt = p.tuple(&[a("c"), Eterm::small(100)]);
+        assert_eq!(
+            ok(
+                p,
+                "ets",
+                "update_counter",
+                &[t, a("c"), Eterm::small(1), dflt]
+            ),
+            "101"
+        );
+        assert_eq!(ok(p, "ets", "info", &[t, a("size")]), "3");
+        assert_eq!(ok(p, "ets", "info", &[t, a("type")]), "set");
+        let info = ok(p, "ets", "info", &[t]);
+        assert!(
+            info.contains("{named_table,true}") && info.contains("{size,3}"),
+            "{info}"
+        );
+        assert_eq!(ok(p, "ets", "info", &[a("no_such_table")]), "undefined");
+        // match / match_object / select
+        let pat = p.tuple(&[a("_"), a("$1"), a("$2")]);
+        let mut m = ok(p, "ets", "match", &[t, pat]);
+        assert!(m.contains("[0,y]") && m.contains("[1,x]"), "{m}");
+        let pat = p.tuple(&[a("b"), a("_"), a("_")]);
+        assert_eq!(ok(p, "ets", "match_object", &[t, pat]), "[{b,0,y}]");
+        // [{{'$1','$2','_'}, [{'>', '$2', 0}], ['$1']}]
+        let head = p.tuple(&[a("$1"), a("$2"), a("_")]);
+        let guard = p.tuple(&[a(">"), a("$2"), Eterm::small(0)]);
+        let guards = p.list(&[guard]);
+        let body = p.list(&[a("$1")]);
+        let clause = p.tuple(&[head, guards, body]);
+        let ms = p.list(&[clause]);
+        m = ok(p, "ets", "select", &[t, ms]);
+        // {c,101} has arity 2 and {b,0,y} fails the guard.
+        assert_eq!(m, "[<<\"key\">>]");
+        assert_eq!(ok(p, "ets", "select_count", &[t, ms]), "0");
+        // first/next walk visits every key once.
+        let mut keys = Vec::new();
+        let mut k = p.call_bif("ets", "first", &[t]).unwrap();
+        while k != a("$end_of_table") {
+            keys.push(format!("{k}"));
+            k = p.call_bif("ets", "next", &[t, k]).unwrap();
+        }
+        keys.sort();
+        assert_eq!(keys, ["<<\"key\">>", "b", "c"]);
+        assert_eq!(ok(p, "ets", "delete", &[t, a("c")]), "true");
+        assert_eq!(ok(p, "ets", "delete_object", &[t, o1]), "true");
+        assert_eq!(ok(p, "ets", "tab2list", &[t]), "[{b,0,y}]");
+        assert_eq!(ok(p, "ets", "take", &[t, a("b")]), "[{b,0,y}]");
+        assert_eq!(ok(p, "ets", "tab2list", &[t]), "[]");
+        // Unnamed ordered_set: ordered traversal, tid handle.
+        let opts = p.list(&[a("ordered_set")]);
+        let tid = p.call_bif("ets", "new", &[a("anon"), opts]).unwrap();
+        for i in [3, 1, 2] {
+            let o = p.tuple(&[Eterm::small(i), Eterm::small(i * i)]);
+            p.call_bif("ets", "insert", &[tid, o]).unwrap();
+        }
+        assert_eq!(ok(p, "ets", "tab2list", &[tid]), "[{1,1},{2,4},{3,9}]");
+        assert_eq!(ok(p, "ets", "first", &[tid]), "1");
+        assert_eq!(
+            ok(p, "ets", "next", &[tid, Eterm::small(3)]),
+            "'$end_of_table'"
+        );
+        assert_eq!(ok(p, "ets", "delete", &[tid]), "true");
+        assert!(bif(p, "ets", "lookup", &[tid, Eterm::small(1)]).is_err());
+        assert_eq!(ok(p, "ets", "delete", &[t]), "true");
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn bifs_ets_ownership_and_exit_cleanup() {
+    let r = run(|p| {
+        let me = p.pid();
+        // A protected table owned by a child: readable, not writable by others, deleted
+        // when the owner exits.
+        let child = p.spawn(move |q| {
+            let opts = q.list(&[a("named_table"), a("protected")]);
+            q.call_bif("ets", "new", &[a("t6d_owned"), opts]).unwrap();
+            let o = q.tuple(&[a("k"), Eterm::small(1)]);
+            q.call_bif("ets", "insert", &[a("t6d_owned"), o]).unwrap();
+            q.send(me, a("ready"));
+            let _ = q.receive_any(None);
+        });
+        assert_eq!(p.receive_any(None).unwrap(), a("ready"));
+        assert_eq!(ok(p, "ets", "lookup", &[a("t6d_owned"), a("k")]), "[{k,1}]");
+        let o = p.tuple(&[a("k"), Eterm::small(2)]);
+        assert!(bif(p, "ets", "insert", &[a("t6d_owned"), o]).is_err());
+        let mref = p.monitor(child);
+        p.send(child, a("go"));
+        let down = p.receive_any(None).unwrap();
+        assert_eq!(format!("{}", down.tuple_elems()[1]), format!("{mref}"));
+        assert_eq!(ok(p, "ets", "info", &[a("t6d_owned")]), "undefined");
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn bifs_persistent_term_atomics_counters() {
+    let r = run(|p| {
+        let k = p.tuple(&[a("t6d"), Eterm::small(1)]);
+        let v = bin(p, b"value");
+        assert_eq!(ok(p, "persistent_term", "put", &[k, v]), "ok");
+        let k2 = p.tuple(&[a("t6d"), Eterm::small(1)]);
+        assert_eq!(ok(p, "persistent_term", "get", &[k2]), "<<\"value\">>");
+        assert_eq!(
+            ok(p, "persistent_term", "get", &[a("t6d_missing"), a("d")]),
+            "d"
+        );
+        let e = bif(p, "persistent_term", "get", &[a("t6d_missing")]).unwrap_err();
+        assert!(e.contains("badarg"), "{e}");
+        assert!(ok(p, "persistent_term", "info", &[]).contains("count"));
+        assert_eq!(ok(p, "persistent_term", "erase", &[k2]), "true");
+        assert_eq!(ok(p, "persistent_term", "erase", &[k2]), "false");
+
+        let opts = p.list(&[]);
+        let at = p
+            .call_bif("atomics", "new", &[Eterm::small(4), opts])
+            .unwrap();
+        assert!(
+            format!("{at}").starts_with("#Ref"),
+            "atomics ref is a reference: {at}"
+        );
+        assert_eq!(
+            ok(
+                p,
+                "atomics",
+                "put",
+                &[at, Eterm::small(1), Eterm::small(40)]
+            ),
+            "ok"
+        );
+        assert_eq!(
+            ok(
+                p,
+                "atomics",
+                "add_get",
+                &[at, Eterm::small(1), Eterm::small(2)]
+            ),
+            "42"
+        );
+        assert_eq!(
+            ok(p, "atomics", "sub", &[at, Eterm::small(1), Eterm::small(2)]),
+            "ok"
+        );
+        assert_eq!(
+            ok(
+                p,
+                "atomics",
+                "exchange",
+                &[at, Eterm::small(1), Eterm::small(7)]
+            ),
+            "40"
+        );
+        let ce = &[at, Eterm::small(1), Eterm::small(7), Eterm::small(8)];
+        assert_eq!(ok(p, "atomics", "compare_exchange", ce), "ok");
+        assert_eq!(ok(p, "atomics", "compare_exchange", ce), "8");
+        assert!(bif(p, "atomics", "get", &[at, Eterm::small(5)]).is_err());
+        assert!(ok(p, "atomics", "info", &[at]).contains("size"));
+        // Shared with another process (the magic ref survives copying and GC).
+        let me = p.pid();
+        let child = p.spawn(move |q| {
+            let at = q.receive_any(None).unwrap();
+            for _ in 0..1000 {
+                q.call_bif("atomics", "add", &[at, Eterm::small(2), Eterm::small(1)])
+                    .unwrap();
+            }
+            q.gc(true);
+            q.send(me, a("done"));
+        });
+        p.send(child, at);
+        let slot = p.push_root(at);
+        p.gc(true);
+        let at = p.root(slot);
+        assert_eq!(p.receive_any(None).unwrap(), a("done"));
+        assert_eq!(ok(p, "atomics", "get", &[at, Eterm::small(2)]), "1000");
+
+        let opts = p.list(&[a("write_concurrency")]);
+        let c = p
+            .call_bif("counters", "new", &[Eterm::small(2), opts])
+            .unwrap();
+        assert_eq!(
+            ok(p, "counters", "add", &[c, Eterm::small(1), Eterm::small(5)]),
+            "ok"
+        );
+        assert_eq!(
+            ok(p, "counters", "sub", &[c, Eterm::small(1), Eterm::small(2)]),
+            "ok"
+        );
+        assert_eq!(ok(p, "counters", "get", &[c, Eterm::small(1)]), "3");
+        assert_eq!(
+            ok(
+                p,
+                "counters",
+                "put",
+                &[c, Eterm::small(2), Eterm::small(-9)]
+            ),
+            "ok"
+        );
+        assert_eq!(ok(p, "counters", "get", &[c, Eterm::small(2)]), "-9");
+        assert!(bif(p, "counters", "get", &[at, Eterm::small(1)]).is_err());
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn bifs_etf_errors_bitstrings() {
+    let r = run(|p| {
+        let b = bin(p, b"hi");
+        let f = p.float(1.5);
+        let inner = p.list(&[Eterm::small(1), Eterm::small(-70000), f]);
+        let t = p.tuple(&[a("ok"), b, inner]);
+        let enc = p.call_bif("erlang", "term_to_binary", &[t]).unwrap();
+        // 131 = version, 104 = SMALL_TUPLE_EXT arity 3, 119 = SMALL_ATOM_UTF8_EXT "ok".
+        assert!(format!("{enc}").starts_with("<<131,104,3,119,2,111,107,109,0,0,0,2,104,105,"));
+        let back = ok(p, "erlang", "binary_to_term", &[enc]);
+        assert_eq!(back, "{ok,<<\"hi\">>,[1,-70000,1.5]}");
+        // Compressed round trip, `used`, `safe`.
+        let big = p.list(&vec![a("aaaaaaaaaa"); 200]);
+        let copts = p.list(&[a("compressed")]);
+        let c = p
+            .call_bif("erlang", "term_to_binary", &[big, copts])
+            .unwrap();
+        assert!(beamrt::binary::byte_size(c) < 200);
+        assert_eq!(
+            ok(p, "erlang", "binary_to_term", &[c])
+                .matches("aaaaaaaaaa")
+                .count(),
+            200
+        );
+        let uopts = p.list(&[a("used")]);
+        let enc = p.call_bif("erlang", "term_to_binary", &[a("x")]).unwrap();
+        assert_eq!(ok(p, "erlang", "binary_to_term", &[enc, uopts]), "{x,4}");
+        let junk = bin(p, &[131, 255]);
+        assert!(bif(p, "erlang", "binary_to_term", &[junk])
+            .unwrap_err()
+            .contains("badarg"));
+        // error/2,3
+        let args = p.list(&[]);
+        assert_eq!(
+            bif(p, "erlang", "error", &[a("boom"), args]),
+            Err("error:boom".into())
+        );
+        assert_eq!(
+            bif(p, "erlang", "error", &[a("boom"), args, args]),
+            Err("error:boom".into())
+        );
+        // list_to_bitstring/1 with a non-byte-aligned tail.
+        let b3 = bin(p, &[0xAB]);
+        let bits = beamrt::heap::make_sub_binary(p.process(), b3, 0, 4);
+        let l = p.list(&[Eterm::small(1), b3, bits]);
+        let r = p.call_bif("erlang", "list_to_bitstring", &[l]).unwrap();
+        assert_eq!(beamrt::binary::bit_size(r), 20);
+        assert_eq!(format!("{r}"), "<<1,171,10:4>>");
+        assert!(bif(p, "erlang", "list_to_bitstring", &[a("x")]).is_err());
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn bifs_binary_module() {
+    let r = run(|p| {
+        let s = bin(p, b"a,b,,c,");
+        let comma = bin(p, b",");
+        assert_eq!(
+            ok(p, "binary", "split", &[s, comma]),
+            "[<<\"a\">>,<<\"b,,c,\">>]"
+        );
+        let g = p.list(&[a("global")]);
+        assert_eq!(
+            ok(p, "binary", "split", &[s, comma, g]),
+            "[<<\"a\">>,<<\"b\">>,<<>>,<<\"c\">>,<<>>]"
+        );
+        let gt = p.list(&[a("global"), a("trim_all")]);
+        assert_eq!(
+            ok(p, "binary", "split", &[s, comma, gt]),
+            "[<<\"a\">>,<<\"b\">>,<<\"c\">>]"
+        );
+        let gtr = p.list(&[a("global"), a("trim")]);
+        assert_eq!(
+            ok(p, "binary", "split", &[s, comma, gtr]),
+            "[<<\"a\">>,<<\"b\">>,<<>>,<<\"c\">>]"
+        );
+        // Multiple patterns: leftmost, longest.
+        let h = bin(p, b"xx\r\nyy\nzz");
+        let crlf = bin(p, b"\r\n");
+        let lf = bin(p, b"\n");
+        let pats = p.list(&[lf, crlf]);
+        assert_eq!(
+            ok(p, "binary", "split", &[h, pats, g]),
+            "[<<\"xx\">>,<<\"yy\">>,<<\"zz\">>]"
+        );
+        assert_eq!(ok(p, "binary", "match", &[h, pats]), "{2,2}");
+        let nope = bin(p, b"q");
+        assert_eq!(ok(p, "binary", "match", &[h, nope]), "nomatch");
+        let sc = p.tuple(&[Eterm::small(5), Eterm::small(4)]);
+        let sco = p.tuple(&[a("scope"), sc]);
+        let so = p.list(&[sco]);
+        assert_eq!(ok(p, "binary", "match", &[h, pats, so]), "{6,1}");
+        assert_eq!(ok(p, "binary", "matches", &[h, pats]), "[{2,2},{6,1}]");
+        let empty = bin(p, b"");
+        assert!(bif(p, "binary", "split", &[h, empty]).is_err());
+        // replace/3,4
+        let x = bin(p, b"x");
+        assert_eq!(
+            ok(p, "binary", "replace", &[s, comma, x]),
+            "<<\"axb,,c,\">>"
+        );
+        assert_eq!(
+            ok(p, "binary", "replace", &[s, comma, x, g]),
+            "<<\"axbxxcx\">>"
+        );
+        let br = bin(p, b"[]");
+        let ins = p.tuple(&[a("insert_replaced"), Eterm::small(1)]);
+        let gi = p.list(&[a("global"), ins]);
+        let ab = bin(p, b"a-b");
+        let dash = bin(p, b"-");
+        assert_eq!(
+            ok(p, "binary", "replace", &[ab, dash, br, gi]),
+            "<<\"a[-]b\">>"
+        );
+        // part/2,3, at, first, last
+        let abc = bin(p, b"abcdef");
+        let pl = p.tuple(&[Eterm::small(1), Eterm::small(2)]);
+        assert_eq!(ok(p, "binary", "part", &[abc, pl]), "<<\"bc\">>");
+        assert_eq!(
+            ok(
+                p,
+                "binary",
+                "part",
+                &[abc, Eterm::small(6), Eterm::small(-2)]
+            ),
+            "<<\"ef\">>"
+        );
+        assert!(bif(
+            p,
+            "binary",
+            "part",
+            &[abc, Eterm::small(5), Eterm::small(2)]
+        )
+        .is_err());
+        assert_eq!(ok(p, "binary", "at", &[abc, Eterm::small(2)]), "99");
+        assert!(bif(p, "binary", "at", &[abc, Eterm::small(6)]).is_err());
+        assert_eq!(ok(p, "binary", "first", &[abc]), "97");
+        assert_eq!(ok(p, "binary", "last", &[abc]), "102");
+        assert!(bif(p, "binary", "first", &[empty]).is_err());
+        // longest_common_prefix / suffix
+        let b1 = bin(p, b"erlang");
+        let b2 = bin(p, b"ergonomy");
+        let l = p.list(&[b1, b2]);
+        assert_eq!(ok(p, "binary", "longest_common_prefix", &[l]), "2");
+        let b3 = bin(p, b"fang");
+        let l = p.list(&[b1, b3]);
+        assert_eq!(ok(p, "binary", "longest_common_suffix", &[l]), "3");
+        // encode/decode_unsigned, including bignums and little endian.
+        assert_eq!(
+            ok(p, "binary", "encode_unsigned", &[Eterm::small(256)]),
+            "<<1,0>>"
+        );
+        assert_eq!(
+            ok(p, "binary", "encode_unsigned", &[Eterm::small(0)]),
+            "<<0>>"
+        );
+        assert_eq!(
+            ok(
+                p,
+                "binary",
+                "encode_unsigned",
+                &[Eterm::small(258), a("little")]
+            ),
+            "<<2,1>>"
+        );
+        assert!(bif(p, "binary", "encode_unsigned", &[Eterm::small(-1)]).is_err());
+        let big = p
+            .call_bif("erlang", "bsl", &[Eterm::small(1), Eterm::small(80)])
+            .unwrap();
+        let eb = p.call_bif("binary", "encode_unsigned", &[big]).unwrap();
+        assert_eq!(format!("{eb}"), "<<1,0,0,0,0,0,0,0,0,0,0>>");
+        assert_eq!(ok(p, "binary", "decode_unsigned", &[eb]), format!("{big}"));
+        let le = bin(p, &[2, 1]);
+        assert_eq!(
+            ok(p, "binary", "decode_unsigned", &[le, a("little")]),
+            "258"
+        );
+        assert_eq!(
+            ok(
+                p,
+                "binary",
+                "bin_to_list",
+                &[abc, Eterm::small(1), Eterm::small(2)]
+            ),
+            "\"bc\""
+        );
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn bifs_os_math_unicode() {
+    let r = run(|p| {
+        let k = p.list(&[
+            Eterm::small('T' as i64),
+            Eterm::small('6' as i64),
+            Eterm::small('D' as i64),
+        ]);
+        let v = bin(p, b"on");
+        assert_eq!(ok(p, "os", "putenv", &[k, v]), "true");
+        assert_eq!(ok(p, "os", "getenv", &[k]), "\"on\"");
+        assert!(ok(p, "os", "getenv", &[]).contains("T6D=on"));
+        assert_eq!(ok(p, "os", "unsetenv", &[k]), "true");
+        assert_eq!(ok(p, "os", "getenv", &[k]), "false");
+        assert_eq!(ok(p, "os", "getenv", &[k, a("dflt")]), "dflt");
+        let st = p.call_bif("os", "system_time", &[]).unwrap();
+        assert!(
+            beamrt::bignum::Int::from_term(st)
+                .unwrap()
+                .to_i64()
+                .unwrap()
+                > 1_700_000_000_000_000_000
+        );
+        let ts = p.call_bif("os", "timestamp", &[]).unwrap();
+        assert_eq!(ts.tuple_elems().len(), 3);
+
+        let f = |p: &mut Proc, name: &str, args: &[Eterm]| -> f64 {
+            p.call_bif("math", name, args).unwrap().float_value()
+        };
+        let m15 = p.float(-1.5);
+        assert_eq!(f(p, "floor", &[m15]), -2.0);
+        assert_eq!(f(p, "ceil", &[Eterm::small(3)]), 3.0);
+        assert_eq!(f(p, "pow", &[Eterm::small(2), Eterm::small(10)]), 1024.0);
+        assert!((f(p, "exp", &[Eterm::small(1)]) - std::f64::consts::E).abs() < 1e-15);
+        assert_eq!(f(p, "log", &[Eterm::small(1)]), 0.0);
+        assert_eq!(f(p, "log2", &[Eterm::small(1024)]), 10.0);
+        assert_eq!(f(p, "log10", &[Eterm::small(1000)]), 3.0);
+        assert_eq!(f(p, "sqrt", &[Eterm::small(81)]), 9.0);
+        assert!((f(p, "sin", &[Eterm::small(0)])).abs() < 1e-15);
+        assert_eq!(f(p, "cos", &[Eterm::small(0)]), 1.0);
+        let q = p.float(std::f64::consts::FRAC_PI_4);
+        assert!((f(p, "tan", &[q]) - 1.0).abs() < 1e-15);
+        assert!(
+            (f(p, "atan2", &[Eterm::small(1), Eterm::small(1)]) - std::f64::consts::FRAC_PI_4)
+                .abs()
+                < 1e-15
+        );
+        assert_eq!(f(p, "pi", &[]), std::f64::consts::PI);
+        assert!((f(p, "erf", &[Eterm::small(1)]) - 0.842_700_792_949_714_9).abs() < 1e-14);
+        assert!((f(p, "erf", &[Eterm::small(3)]) - 0.999_977_909_503_001_4).abs() < 1e-14);
+        assert_eq!(
+            bif(p, "math", "log", &[Eterm::small(0)]),
+            Err("error:badarith".into())
+        );
+        assert_eq!(
+            bif(p, "math", "sqrt", &[Eterm::small(-1)]),
+            Err("error:badarith".into())
+        );
+        assert_eq!(
+            bif(p, "math", "sqrt", &[a("x")]),
+            Err("error:badarg".into())
+        );
+        let huge = p.float(1e300);
+        assert_eq!(
+            bif(p, "math", "pow", &[huge, Eterm::small(2)]),
+            Err("error:badarith".into())
+        );
+
+        // unicode:characters_to_list/binary
+        let u = bin(p, "héllo €".as_bytes());
+        assert_eq!(ok(p, "unicode", "characters_to_list", &[u]), "\"héllo €\"");
+        let tail = bin(p, "ö".as_bytes());
+        let mixed = p.list(&[Eterm::small(0x1F600), u, tail]);
+        let mb = p
+            .call_bif("unicode", "characters_to_binary", &[mixed])
+            .unwrap();
+        assert_eq!(
+            beamrt::binary::to_bytes(mb),
+            "😀héllo €ö".as_bytes().to_vec()
+        );
+        let l1 = bin(p, &[0xE9]);
+        assert_eq!(
+            ok(p, "unicode", "characters_to_list", &[l1, a("latin1")]),
+            "\"é\""
+        );
+        let lb = p
+            .call_bif(
+                "unicode",
+                "characters_to_binary",
+                &[l1, a("latin1"), a("utf8")],
+            )
+            .unwrap();
+        assert_eq!(beamrt::binary::to_bytes(lb), vec![0xC3, 0xA9]);
+        let to_l1 = p
+            .call_bif(
+                "unicode",
+                "characters_to_binary",
+                &[u, a("unicode"), a("latin1")],
+            )
+            .unwrap();
+        assert_eq!(
+            format!("{to_l1}"),
+            "{error,<<104,233,108,108,111,32>>,\"€\"}"
+        );
+        let u16 = p.tuple(&[a("utf16"), a("little")]);
+        let w = p
+            .call_bif(
+                "unicode",
+                "characters_to_binary",
+                &[tail, a("unicode"), u16],
+            )
+            .unwrap();
+        assert_eq!(beamrt::binary::to_bytes(w), vec![0xF6, 0x00]);
+        assert_eq!(ok(p, "unicode", "characters_to_list", &[w, u16]), "\"ö\"");
+        // Invalid and truncated UTF-8.
+        let bad = bin(p, &[b'a', 0xFF, b'b']);
+        assert_eq!(
+            ok(p, "unicode", "characters_to_list", &[bad]),
+            "{error,\"a\",<<255,98>>}"
+        );
+        let trunc = bin(p, &[b'a', 0xE2, 0x82]);
+        assert_eq!(
+            ok(p, "unicode", "characters_to_binary", &[trunc]),
+            "{incomplete,<<\"a\">>,<<226,130>>}"
+        );
+        assert!(bif(p, "unicode", "characters_to_list", &[a("atom")])
+            .unwrap_err()
+            .contains("badarg"));
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn new_bifs_resolve_through_apply_mfa() {
+    let r = run(|p| {
+        let ctx = p.process().ctx_ptr();
+        unsafe {
+            p.set_x(0, Eterm::small(2));
+            p.set_x(1, Eterm::small(8));
+            let code = beamrt::exports::beamrt_apply_mfa(ctx, a("math").0, a("pow").0, 2);
+            assert_eq!(code as usize, beamrt::exports::xret_addr());
+            assert_eq!(p.x(0).float_value(), 256.0);
+            let opts = p.list(&[]);
+            p.set_x(0, a("t6d_apply"));
+            p.set_x(1, opts);
+            beamrt::exports::beamrt_apply_mfa(ctx, a("ets").0, a("new").0, 2);
+            let tid = p.x(0);
+            let o = p.tuple(&[a("k"), a("v")]);
+            p.set_x(0, tid);
+            p.set_x(1, o);
+            beamrt::exports::beamrt_apply_mfa(ctx, a("ets").0, a("insert").0, 2);
+            p.set_x(0, tid);
+            p.set_x(1, a("k"));
+            p.set_x(2, Eterm::small(2));
+            beamrt::exports::beamrt_apply_mfa(ctx, a("ets").0, a("lookup_element").0, 3);
+            assert_eq!(p.x(0), a("v"));
+            // Exceptions propagate through the resolver protocol.
+            p.set_x(0, Eterm::small(-1));
+            let code =
+                beamrt::exports::beamrt_apply_mfa(ctx, a("binary").0, a("encode_unsigned").0, 1);
+            assert_eq!(code, 0);
+            assert_eq!(Eterm(p.process().ctx.exc_reason), a("badarg"));
+        }
+    });
+    assert_eq!(r, "normal");
+}
