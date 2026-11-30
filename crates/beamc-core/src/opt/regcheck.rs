@@ -173,6 +173,7 @@ pub fn validate_function(
     if w.func != f.id {
         return Err(fail("witness for another function", f));
     }
+    let webs = crate::lower_rt::bs_webs(f);
     let nv = f.val_types.len();
     let mut loc: Vec<u32> = Vec::new();
     loc.resize(nv, LOC_NONE);
@@ -276,7 +277,7 @@ pub fn validate_function(
                 d += 1;
             }
             // Values live across a call must be spilled.
-            if ir::is_call_like(f, ins) {
+            if ir::is_call_like_w(f, &webs, ins) {
                 let mut across = live.clone();
                 if let Some(t) = side {
                     across.union_with(&live_in[t.0 as usize]);

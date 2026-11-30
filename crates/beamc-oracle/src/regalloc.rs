@@ -45,6 +45,7 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
     let g = cfg::build(f);
     let loops = cfg::natural_loops(f, &g);
     let live_in = liveness(f);
+    let webs = beamc_core::lower_rt::bs_webs(f);
     let mut ig = Interference {
         edges: HashSet::new(),
         adj: vec![Vec::new(); nv],
@@ -121,7 +122,7 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
                     ig.add(d.0, e.0);
                 }
             }
-            if ir::is_call_like(f, ins) {
+            if ir::is_call_like_w(f, &webs, ins) {
                 for &v in &after_m {
                     if !ds.iter().any(|d| d.0 == v) {
                         ig.must_spill[v as usize] = true;

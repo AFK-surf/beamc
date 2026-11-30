@@ -535,11 +535,14 @@ pub fn remat_consts(f: &mut SsaFunction) -> u32 {
     let g = cfg::build(f);
     let loops = cfg::natural_loops(f, &g);
     let cd = const_defs(f);
+    // Match-context webs once per function (only consulted for `is_call_like`; constant copies
+    // never touch a context operand, so the webs stay valid while blocks are rewritten).
+    let webs = crate::lower_rt::bs_webs(f);
     let mut made: u32 = 0;
     let mut b = 0;
     while b < f.blocks.len() {
         if g.reachable(b) {
-            made += remat_block(f, &cd, &loops.depth, b);
+            made += remat_block(f, &cd, &webs, &loops.depth, b);
         }
         b += 1;
     }
@@ -591,7 +594,13 @@ fn wants_copy(cd: &ConstDefs, depth: &[u32], b: usize, calls_before: bool, v: Va
     }
 }
 
-fn remat_block(f: &mut SsaFunction, cd: &ConstDefs, depth: &[u32], b: usize) -> u32 {
+fn remat_block(
+    f: &mut SsaFunction,
+    cd: &ConstDefs,
+    webs: &crate::lower_rt::BsWebs,
+    depth: &[u32],
+    b: usize,
+) -> u32 {
     let old = f.blocks[b].instrs.clone();
     let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len() + 4);
     let mut made: u32 = 0;
@@ -612,7 +621,7 @@ fn remat_block(f: &mut SsaFunction, cd: &ConstDefs, depth: &[u32], b: usize) -> 
         if !subst.is_empty() {
             ir::instr_subst_uses(&mut ins, &subst);
         }
-        if ir::is_call_like(f, &ins) {
+        if ir::is_call_like_w(f, webs, &ins) {
             calls_before = true;
         }
         out.push(ins);
