@@ -1304,3 +1304,202 @@ fn dist_interop_with_real_beam_smp_erpc_pg_and_incoming_connection() {
     assert_eq!(peer, erl.name);
     assert_eq!(got, "{hello_from_beam,42}");
 }
+
+// ------------------------------------------------------------------------------------------
+// Track 9C: hashed `set` shards, in-place `update_counter`
+// ------------------------------------------------------------------------------------------
+
+#[test]
+fn ets_update_counter_in_place_and_overflow_to_bignum() {
+    let owner = fresh_pid();
+    let mut h = Heap::new();
+    let tab = ets::new_table(a("t9c_uc"), TableOpts::default(), owner).unwrap();
+    let max = heap::MAX_SMALL;
+    let o = h.tuple(&[a("k"), heap::small(max - 1), a("x"), heap::small(7)]);
+    tab.insert(owner, &[o]).unwrap();
+    let uc = |tab: &ets::Table, op: Term, h: &mut Heap| tab.update_counter(owner, a("k"), op, None, h);
+    // Small → small, in place.
+    assert_eq!(fmt(uc(&tab, heap::small(1), &mut h).unwrap()), max.to_string());
+    // Small → bignum (general path), bignum → small again.
+    assert_eq!(
+        fmt(uc(&tab, heap::small(1), &mut h).unwrap()),
+        (max as i128 + 1).to_string()
+    );
+    let got = tab.lookup(owner, a("k"), &mut h).unwrap();
+    assert_eq!(fmt(got[0]), format!("{{k,{},x,7}}", max as i128 + 1));
+    assert_eq!(fmt(uc(&tab, heap::small(-2), &mut h).unwrap()), (max - 1).to_string());
+    // `{Pos, Incr}` and the threshold form, in place on element 4.
+    let op = h.tuple(&[heap::small(4), heap::small(5)]);
+    assert_eq!(fmt(uc(&tab, op, &mut h).unwrap()), "12");
+    let op = h.tuple(&[heap::small(4), heap::small(10), heap::small(20), heap::small(-1)]);
+    assert_eq!(fmt(uc(&tab, op, &mut h).unwrap()), "-1");
+    let got = tab.lookup(owner, a("k"), &mut h).unwrap();
+    assert_eq!(fmt(got[0]), format!("{{k,{},x,-1}}", max - 1));
+    // Errors: key position, non-integer element, missing key without default, bad op.
+    let op = h.tuple(&[heap::small(1), heap::small(1)]);
+    assert!(uc(&tab, op, &mut h).is_err());
+    let op = h.tuple(&[heap::small(3), heap::small(1)]);
+    assert!(uc(&tab, op, &mut h).is_err());
+    let op = h.tuple(&[heap::small(9), heap::small(1)]);
+    assert!(uc(&tab, op, &mut h).is_err());
+    assert!(tab.update_counter(owner, a("nokey"), heap::small(1), None, &mut h).is_err());
+    assert!(uc(&tab, a("one"), &mut h).is_err());
+    // Missing key with a default object: inserted, then counted.
+    let d = h.tuple(&[a("ignored"), heap::small(100)]);
+    assert_eq!(
+        fmt(tab.update_counter(owner, a("new"), heap::small(3), Some(d), &mut h).unwrap()),
+        "103"
+    );
+    assert_eq!(
+        fmt(tab.update_counter(owner, a("new"), heap::small(3), Some(d), &mut h).unwrap()),
+        "106"
+    );
+    assert_eq!(tab.size(), 2);
+    // Not allowed for another process on a protected table; bags are badarg.
+    assert!(tab.update_counter(fresh_pid(), a("k"), heap::small(1), None, &mut h).is_err());
+    let bag = ets::new_table(
+        a("t9c_bag"),
+        TableOpts {
+            ty: TableType::Bag,
+            ..Default::default()
+        },
+        owner,
+    )
+    .unwrap();
+    let o = h.tuple(&[a("k"), heap::small(1)]);
+    bag.insert(owner, &[o]).unwrap();
+    assert!(bag.update_counter(owner, a("k"), heap::small(1), None, &mut h).is_err());
+    // A counter in an ordered_set is updated in place too.
+    let os = ets::new_table(
+        a("t9c_os"),
+        TableOpts {
+            ty: TableType::OrderedSet,
+            ..Default::default()
+        },
+        owner,
+    )
+    .unwrap();
+    let o = h.tuple(&[heap::small(1), heap::small(41)]);
+    os.insert(owner, &[o]).unwrap();
+    let k = h.float(1.0);
+    assert_eq!(fmt(os.update_counter(owner, k, heap::small(1), None, &mut h).unwrap()), "42");
+}
+
+#[test]
+fn ets_set_iteration_order_and_delete_while_traversing() {
+    for write_concurrency in [false, true] {
+        let owner = fresh_pid();
+        let mut h = Heap::new();
+        let tab = ets::new_table(
+            a("t9c_iter"),
+            TableOpts {
+                write_concurrency,
+                ..Default::default()
+            },
+            owner,
+        )
+        .unwrap();
+        let mut bin_keys = Vec::new();
+        for i in 0..500i64 {
+            let k = h.binary(format!("key-{i}").as_bytes());
+            bin_keys.push(k);
+            let o = obj(&mut h, k, heap::small(i));
+            tab.insert(owner, &[o]).unwrap();
+            // Same bytes in a fresh term: =:= key, so it overwrites.
+            let k2 = h.binary(format!("key-{i}").as_bytes());
+            let o2 = obj(&mut h, k2, heap::small(i * 10));
+            tab.insert(owner, &[o2]).unwrap();
+        }
+        assert_eq!(tab.size(), 500);
+        // 1 and 1.0 are different keys in a set.
+        let f = h.float(1.0);
+        let o = obj(&mut h, f, a("float"));
+        let o2 = obj(&mut h, heap::small(1), a("int"));
+        assert!(tab.insert_new(owner, &[o, o2]).unwrap());
+        assert!(!tab.insert_new(owner, &[o]).unwrap());
+        assert_eq!(tab.size(), 502);
+        if !write_concurrency {
+            // One shard: tab2list in insertion order.
+            let l = tab.tab2list(owner, &mut h).unwrap();
+            assert_eq!(fmt(l[0]), "{<<\"key-0\">>,0}");
+            assert_eq!(fmt(l[499]), "{<<\"key-499\">>,4990}");
+            assert_eq!(fmt(l[501]), "{1,int}");
+        }
+        // Delete every key while walking first/next: each is visited exactly once.
+        let mut seen = std::collections::HashSet::new();
+        let mut k = tab.first(owner, &mut h).unwrap();
+        while let Some(key) = k {
+            assert!(seen.insert(fmt(key)), "visited twice: {}", fmt(key));
+            tab.delete(owner, key).unwrap();
+            k = tab.next(owner, key, &mut h).unwrap();
+        }
+        assert_eq!(seen.len(), 502);
+        assert_eq!(tab.size(), 0);
+        assert_eq!(tab.first(owner, &mut h).unwrap(), None);
+        // A key that was never in the table: badarg (ERTS, unfixed table).
+        assert!(tab.next(owner, a("never"), &mut h).is_err());
+        // Re-insert after the deletes; lookups and member still exact.
+        for (i, &k) in bin_keys.iter().enumerate().take(50) {
+            let o = obj(&mut h, k, heap::small(i as i64));
+            tab.insert(owner, &[o]).unwrap();
+        }
+        assert_eq!(tab.size(), 50);
+        let k = h.binary(b"key-7");
+        assert_eq!(fmt(tab.lookup(owner, k, &mut h).unwrap()[0]), "{<<\"key-7\">>,7}");
+        assert!(!tab.member(owner, bin_keys[60]).unwrap());
+        let mut n = 0;
+        let mut k = tab.first(owner, &mut h).unwrap();
+        while let Some(key) = k {
+            n += 1;
+            k = tab.next(owner, key, &mut h).unwrap();
+        }
+        assert_eq!(n, 50);
+        ets::delete_table(&tab, owner).unwrap();
+    }
+}
+
+#[test]
+fn ets_public_set_concurrent_update_counter_and_insert() {
+    let owner = fresh_pid();
+    let tab = ets::new_table(
+        a("t9c_conc"),
+        TableOpts {
+            access: Access::Public,
+            write_concurrency: true,
+            ..Default::default()
+        },
+        owner,
+    )
+    .unwrap();
+    let threads = 8;
+    let keys = 64i64;
+    let per = 4000;
+    std::thread::scope(|s| {
+        for t in 0..threads {
+            let tab = &tab;
+            s.spawn(move || {
+                let me = fresh_pid();
+                let mut h = Heap::new();
+                for i in 0..per {
+                    let k = heap::small((i * 7 + t) % keys);
+                    // The knucleotide idiom: update_counter, insert on a miss. Racing
+                    // inserts of the same new key are resolved by insert_new + retry.
+                    if tab.update_counter(me, k, heap::small(1), None, &mut h).is_err() {
+                        let o = obj(&mut h, k, heap::small(1));
+                        if !tab.insert_new(me, &[o]).unwrap() {
+                            tab.update_counter(me, k, heap::small(1), None, &mut h).unwrap();
+                        }
+                    }
+                    h.clear();
+                }
+            });
+        }
+    });
+    let mut h = Heap::new();
+    let mut total = 0i128;
+    for o in tab.tab2list(owner, &mut h).unwrap() {
+        total += heap::int_value(heap::tuple_elems(o).unwrap()[1]).unwrap();
+    }
+    assert_eq!(tab.size(), keys as usize);
+    assert_eq!(total, (threads * per) as i128);
+}

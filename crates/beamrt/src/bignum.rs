@@ -364,96 +364,191 @@ fn cmp_mag(a: &[u64], b: &[u64]) -> Ordering {
 }
 
 fn add_mag(a: &[u64], b: &[u64]) -> Vec<u64> {
-    let (a, b) = if a.len() >= b.len() { (a, b) } else { (b, a) };
-    let mut r = Vec::with_capacity(a.len() + 1);
-    let mut carry = 0u64;
-    for i in 0..a.len() {
-        let (s1, c1) = a[i].overflowing_add(if i < b.len() { b[i] } else { 0 });
-        let (s2, c2) = s1.overflowing_add(carry);
-        r.push(s2);
-        carry = (c1 as u64) + (c2 as u64);
-    }
-    if carry > 0 {
-        r.push(carry);
-    }
+    let mut r = Vec::new();
+    add_mag_into(&mut r, a, b);
     r
 }
 
 /// `a - b` with `a >= b`.
 fn sub_mag(a: &[u64], b: &[u64]) -> Vec<u64> {
-    let mut r = Vec::with_capacity(a.len());
-    let mut borrow = 0u64;
-    for i in 0..a.len() {
-        let (d1, b1) = a[i].overflowing_sub(if i < b.len() { b[i] } else { 0 });
-        let (d2, b2) = d1.overflowing_sub(borrow);
-        r.push(d2);
-        borrow = (b1 as u64) + (b2 as u64);
-    }
-    trim(&mut r);
+    let mut r = Vec::new();
+    sub_mag_into(&mut r, a, b);
     r
 }
 
 fn mul_mag(a: &[u64], b: &[u64]) -> Vec<u64> {
-    if a.is_empty() || b.is_empty() {
-        return Vec::new();
-    }
-    let mut r = vec![0u64; a.len() + b.len()];
-    for (i, &x) in a.iter().enumerate() {
-        let mut carry = 0u128;
-        for (j, &y) in b.iter().enumerate() {
-            let t = x as u128 * y as u128 + r[i + j] as u128 + carry;
-            r[i + j] = t as u64;
-            carry = t >> 64;
-        }
-        let mut k = i + b.len();
-        while carry > 0 {
-            let t = r[k] as u128 + carry;
-            r[k] = t as u64;
-            carry = t >> 64;
-            k += 1;
-        }
-    }
-    trim(&mut r);
+    let mut r = Vec::new();
+    mul_mag_into(&mut r, a, b);
     r
 }
 
 /// Knuth algorithm D. Returns (quotient, remainder) magnitudes.
 fn divrem_mag(a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>) {
+    let (mut q, mut r) = (Vec::new(), Vec::new());
+    let (mut u, mut v) = (Vec::new(), Vec::new());
+    divrem_mag_into(&mut q, Some(&mut r), &mut u, &mut v, a, b);
+    (q, r)
+}
+
+// ------------------------------------------------------------------------------------------
+// Magnitude kernels writing into caller-owned buffers (Track 9C): the term-level operations
+// below run them on per-thread scratch vectors, so an arithmetic BIF on bignums allocates
+// nothing but its result on the process heap. All outputs are trimmed (no zero top limb).
+// ------------------------------------------------------------------------------------------
+
+/// `out = a + b`.
+fn add_mag_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
+    let (a, b) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    out.clear();
+    out.reserve(a.len() + 1);
+    let mut carry = false;
+    out.extend(a[..b.len()].iter().zip(b).map(|(&x, &y)| {
+        let (s1, c1) = x.overflowing_add(y);
+        let (s2, c2) = s1.overflowing_add(carry as u64);
+        carry = c1 | c2;
+        s2
+    }));
+    out.extend(a[b.len()..].iter().map(|&x| {
+        let (s, c) = x.overflowing_add(carry as u64);
+        carry = c;
+        s
+    }));
+    if carry {
+        out.push(1);
+    }
+    trim(out);
+}
+
+/// `out = a - b` with `a >= b`.
+fn sub_mag_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
+    debug_assert!(cmp_mag(a, b) != Ordering::Less);
+    out.clear();
+    out.reserve(a.len());
+    let mut borrow = false;
+    out.extend(a[..b.len()].iter().zip(b).map(|(&x, &y)| {
+        let (d1, b1) = x.overflowing_sub(y);
+        let (d2, b2) = d1.overflowing_sub(borrow as u64);
+        borrow = b1 | b2;
+        d2
+    }));
+    out.extend(a[b.len()..].iter().map(|&x| {
+        let (d, b1) = x.overflowing_sub(borrow as u64);
+        borrow = b1;
+        d
+    }));
+    trim(out);
+}
+
+/// `out = a * m` for one limb `m`.
+fn mul_small_into(out: &mut Vec<u64>, a: &[u64], m: u64) {
+    out.clear();
+    if a.is_empty() || m == 0 {
+        return;
+    }
+    out.reserve(a.len() + 1);
+    let mut carry = 0u64;
+    out.extend(a.iter().map(|&x| {
+        let t = x as u128 * m as u128 + carry as u128;
+        carry = (t >> 64) as u64;
+        t as u64
+    }));
+    if carry != 0 {
+        out.push(carry);
+    }
+    trim(out);
+}
+
+/// `out = a * b` (schoolbook; one-limb operands take [`mul_small_into`]).
+fn mul_mag_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
+    if a.is_empty() || b.is_empty() {
+        out.clear();
+        return;
+    }
+    if b.len() == 1 {
+        return mul_small_into(out, a, b[0]);
+    }
+    if a.len() == 1 {
+        return mul_small_into(out, b, a[0]);
+    }
+    out.clear();
+    out.resize(a.len() + b.len(), 0);
+    for (i, &x) in a.iter().enumerate() {
+        let mut carry = 0u64;
+        for (j, &y) in b.iter().enumerate() {
+            let t = x as u128 * y as u128 + out[i + j] as u128 + carry as u128;
+            out[i + j] = t as u64;
+            carry = (t >> 64) as u64;
+        }
+        // Row `i` is the first to reach limb `i + b.len()`.
+        out[i + b.len()] = carry;
+    }
+    trim(out);
+}
+
+/// `v = src << s` (`s < 64`), with one extra top limb when `extra`.
+fn shl_into(v: &mut Vec<u64>, src: &[u64], s: u32, extra: bool) {
+    v.clear();
+    v.reserve(src.len() + 1);
+    let top = src.last().copied().unwrap_or(0);
+    if s == 0 {
+        v.extend_from_slice(src);
+        if extra {
+            v.push(0);
+        }
+        return;
+    }
+    if let Some(&first) = src.first() {
+        v.push(first << s);
+        v.extend(src.windows(2).map(|w| (w[1] << s) | (w[0] >> (64 - s))));
+    }
+    if extra {
+        v.push(top >> (64 - s));
+    }
+}
+
+/// Knuth algorithm D: `q = a div b`, and `r = a rem b` when asked; `u`, `v` are scratch.
+/// `b` must be non-zero.
+fn divrem_mag_into(
+    q: &mut Vec<u64>,
+    r: Option<&mut Vec<u64>>,
+    u: &mut Vec<u64>,
+    v: &mut Vec<u64>,
+    a: &[u64],
+    b: &[u64],
+) {
+    debug_assert!(!b.is_empty());
+    q.clear();
     if cmp_mag(a, b) == Ordering::Less {
-        return (Vec::new(), a.to_vec());
+        if let Some(r) = r {
+            r.clear();
+            r.extend_from_slice(a);
+        }
+        return;
     }
     if b.len() == 1 {
         let d = b[0] as u128;
-        let mut q = vec![0u64; a.len()];
+        q.resize(a.len(), 0);
         let mut rem = 0u128;
         for i in (0..a.len()).rev() {
             let cur = (rem << 64) | a[i] as u128;
             q[i] = (cur / d) as u64;
             rem = cur % d;
         }
-        trim(&mut q);
-        let mut r = vec![rem as u64];
-        trim(&mut r);
-        return (q, r);
+        trim(q);
+        if let Some(r) = r {
+            r.clear();
+            if rem != 0 {
+                r.push(rem as u64);
+            }
+        }
+        return;
     }
     let s = b[b.len() - 1].leading_zeros();
-    let shl = |v: &[u64], extra: bool| -> Vec<u64> {
-        let mut out = Vec::with_capacity(v.len() + 1);
-        let mut carry = 0u64;
-        for &x in v {
-            out.push(if s == 0 { x } else { (x << s) | carry });
-            carry = if s == 0 { 0 } else { x >> (64 - s) };
-        }
-        if extra {
-            out.push(carry);
-        }
-        out
-    };
-    let v = shl(b, false);
-    let mut u = shl(a, true);
+    shl_into(v, b, s, false);
+    shl_into(u, a, s, true);
     let n = v.len();
     let m = a.len() - n;
-    let mut q = vec![0u64; m + 1];
+    q.resize(m + 1, 0);
     let base: u128 = 1 << 64;
     for j in (0..=m).rev() {
         let num = ((u[j + n] as u128) << 64) | u[j + n - 1] as u128;
@@ -490,18 +585,213 @@ fn divrem_mag(a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>) {
         }
         q[j] = qhat as u64;
     }
-    trim(&mut q);
-    // Unnormalize remainder.
-    let mut r = vec![0u64; n];
-    for i in 0..n {
-        r[i] = if s == 0 {
-            u[i]
-        } else {
-            (u[i] >> s) | (u[i + 1] << (64 - s))
-        };
+    trim(q);
+    if let Some(r) = r {
+        // Unnormalize the remainder.
+        r.clear();
+        r.extend((0..n).map(|i| {
+            if s == 0 {
+                u[i]
+            } else {
+                (u[i] >> s) | (u[i + 1] << (64 - s))
+            }
+        }));
+        trim(r);
     }
-    trim(&mut r);
-    (q, r)
+}
+
+fn bit_len(x: &[u64]) -> usize {
+    match x.last() {
+        Some(&t) => x.len() * 64 - t.leading_zeros() as usize,
+        None => 0,
+    }
+}
+
+/// Bits `k..k + 128` of `x` (zero above the top).
+fn bits_from(x: &[u64], k: usize) -> u128 {
+    let (i, sh) = (k / 64, (k % 64) as u32);
+    let limb = |j: usize| x.get(j).copied().unwrap_or(0) as u128;
+    let lo = limb(i) | (limb(i + 1) << 64);
+    if sh == 0 {
+        lo
+    } else {
+        (lo >> sh) | (limb(i + 2) << (128 - sh))
+    }
+}
+
+/// `a div b` when the quotient is below 2^62 and `b` has at least two limbs: the quotient
+/// is estimated from the top bits (off by at most a few units) and fixed against
+/// `q * b <= a < (q + 1) * b` — one multiplication pass, no normalized copies of `a` and
+/// `b` as in Knuth D (pidigits divides numbers of nearly equal size for one digit).
+/// `None` = not applicable. `p`, `t` are scratch.
+fn div_small_quotient(p: &mut Vec<u64>, t: &mut Vec<u64>, a: &[u64], b: &[u64]) -> Option<u64> {
+    let (al, bl) = (bit_len(a), bit_len(b));
+    if b.len() < 2 || al < bl {
+        return (al < bl).then_some(0);
+    }
+    if al - bl > 61 {
+        return None;
+    }
+    let k = bl - 64;
+    let bt = (bits_from(b, k) as u64) as u128; // top 64 bits of b, >= 2^63
+    let at = bits_from(a, k); // < 2^126
+    let mut q = (at / bt) as u64;
+    mul_small_into(p, b, q);
+    while cmp_mag(p, a) == Ordering::Greater {
+        sub_mag_into(t, p, b);
+        core::mem::swap(p, t);
+        q -= 1;
+    }
+    loop {
+        add_mag_into(t, p, b);
+        if cmp_mag(t, a) == Ordering::Greater {
+            return Some(q);
+        }
+        core::mem::swap(p, t);
+        q += 1;
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// Zero-copy term arithmetic (Track 9C)
+// ------------------------------------------------------------------------------------------
+
+/// Sign and borrowed magnitude of an integer term (a small is held inline). Valid while
+/// the term is (no GC in between, which BIFs never run).
+#[derive(Clone, Copy)]
+struct IntRef {
+    neg: bool,
+    small: u64,
+    big: &'static [u64],
+}
+
+impl IntRef {
+    #[inline]
+    fn of(t: Eterm) -> Option<IntRef> {
+        if let Some(v) = t.as_small() {
+            return Some(IntRef {
+                neg: v < 0,
+                small: v.unsigned_abs(),
+                big: &[],
+            });
+        }
+        if t.is_bignum() {
+            return Some(IntRef {
+                neg: t.subtag() == abi::HDR_BIGNUM_NEG,
+                small: 0,
+                big: t.payload(),
+            });
+        }
+        None
+    }
+
+    #[inline]
+    fn mag(&self) -> &[u64] {
+        if !self.big.is_empty() {
+            self.big
+        } else if self.small == 0 {
+            &[]
+        } else {
+            core::slice::from_ref(&self.small)
+        }
+    }
+}
+
+#[derive(Default)]
+struct Scratch {
+    r: Vec<u64>,
+    q: Vec<u64>,
+    u: Vec<u64>,
+    v: Vec<u64>,
+}
+
+thread_local! {
+    static SCRATCH: core::cell::RefCell<Scratch> = core::cell::RefCell::new(Scratch::default());
+}
+
+/// Scratch buffers above this many limbs (8 MiB) are freed after use.
+const SCRATCH_KEEP: usize = 1 << 20;
+
+/// Runs `f` on this thread's scratch buffers (fresh ones when nested or during teardown).
+fn with_scratch<R>(f: impl FnOnce(&mut Scratch) -> R) -> R {
+    let mut f = Some(f);
+    let r = SCRATCH.try_with(|c| {
+        let mut guard = c.try_borrow_mut().ok()?;
+        let s = &mut *guard;
+        let r = (f.take().expect("unused"))(s);
+        for b in [&mut s.r, &mut s.q, &mut s.u, &mut s.v] {
+            if b.capacity() > SCRATCH_KEEP {
+                *b = Vec::new();
+            }
+        }
+        Some(r)
+    });
+    match r {
+        Ok(Some(r)) => r,
+        _ => (f.take().expect("unused"))(&mut Scratch::default()),
+    }
+}
+
+/// `x + y` (`x - y` with `sub`) of two integer terms; `None` if either is not an integer.
+pub fn add_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, sub: bool) -> Option<Eterm> {
+    let (xr, mut yr) = (IntRef::of(x)?, IntRef::of(y)?);
+    yr.neg ^= sub;
+    Some(with_scratch(|s| {
+        let (xa, ya) = (xr.mag(), yr.mag());
+        let neg = if xr.neg == yr.neg {
+            add_mag_into(&mut s.r, xa, ya);
+            xr.neg
+        } else {
+            match cmp_mag(xa, ya) {
+                Ordering::Equal => return Eterm::small(0),
+                Ordering::Greater => {
+                    sub_mag_into(&mut s.r, xa, ya);
+                    xr.neg
+                }
+                Ordering::Less => {
+                    sub_mag_into(&mut s.r, ya, xa);
+                    yr.neg
+                }
+            }
+        };
+        heap::make_bignum(a, neg, &s.r)
+    }))
+}
+
+/// `x * y` of two integer terms; `None` if either is not an integer.
+pub fn mul_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> Option<Eterm> {
+    let (xr, yr) = (IntRef::of(x)?, IntRef::of(y)?);
+    Some(with_scratch(|s| {
+        mul_mag_into(&mut s.r, xr.mag(), yr.mag());
+        heap::make_bignum(a, xr.neg != yr.neg, &s.r)
+    }))
+}
+
+/// `x div y` (or `x rem y` with `rem`) of two integer terms: `None` if either is not an
+/// integer, `Some(None)` on division by zero. Truncating; the remainder has the sign of `x`.
+pub fn divrem_terms<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    x: Eterm,
+    y: Eterm,
+    rem: bool,
+) -> Option<Option<Eterm>> {
+    let (xr, yr) = (IntRef::of(x)?, IntRef::of(y)?);
+    let (xa, ya) = (xr.mag(), yr.mag());
+    if ya.is_empty() {
+        return Some(None);
+    }
+    Some(Some(with_scratch(|s| {
+        let Scratch { r, q, u, v } = s;
+        if rem {
+            divrem_mag_into(q, Some(r), u, v, xa, ya);
+            heap::make_bignum(a, xr.neg, r)
+        } else if let Some(d) = div_small_quotient(u, v, xa, ya) {
+            heap::make_bignum(a, xr.neg != yr.neg, &[d])
+        } else {
+            divrem_mag_into(q, None, u, v, xa, ya);
+            heap::make_bignum(a, xr.neg != yr.neg, q)
+        }
+    })))
 }
 
 // ------------------------------------------------------------------------------------------
@@ -666,6 +956,160 @@ mod tests {
             assert_eq!(q.mul(&b).add(&r), a);
             assert_eq!(cmp_mag(&r.mag, &b.mag), Ordering::Less);
         }
+    }
+
+    fn i128_term(f: &mut crate::heap::HeapFrag, v: i128) -> Eterm {
+        heap::make_int_i128(f, v)
+    }
+
+    fn val(t: Eterm) -> Int {
+        Int::from_term(t).expect("integer")
+    }
+
+    /// Term-level kernels vs exact `i128` arithmetic, around every small/bignum and limb
+    /// boundary (results must also come back normalized: small when they fit).
+    #[test]
+    fn term_ops_match_i128() {
+        let mut f = crate::heap::HeapFrag::new();
+        let edges: Vec<i128> = {
+            let mut v = vec![0, 1, -1, 2, -2, 3, 10, -10, 255, 1 << 32];
+            for b in [
+                crate::term::MAX_SMALL as i128,
+                crate::term::MIN_SMALL as i128,
+                i64::MAX as i128,
+                i64::MIN as i128,
+                u64::MAX as i128,
+                1i128 << 64,
+                (1i128 << 100) - 1,
+                -(1i128 << 100),
+                i128::MAX >> 2,
+                i128::MIN >> 2,
+            ] {
+                v.extend([b - 1, b, b + 1]);
+            }
+            v
+        };
+        for &x in &edges {
+            for &y in &edges {
+                let (tx, ty) = (i128_term(&mut f, x), i128_term(&mut f, y));
+                let sum = add_terms(&mut f, tx, ty, false).unwrap();
+                assert_eq!(val(sum), Int::from_u128(x.wrapping_add(y).unsigned_abs(), x + y < 0));
+                let diff = add_terms(&mut f, tx, ty, true).unwrap();
+                assert_eq!(val(diff), Int::from_u128((x - y).unsigned_abs(), x - y < 0));
+                if let Some(p) = x.checked_mul(y) {
+                    let prod = mul_terms(&mut f, tx, ty).unwrap();
+                    assert_eq!(val(prod), Int::from_u128(p.unsigned_abs(), p < 0), "{x} * {y}");
+                }
+                for t in [sum, diff] {
+                    let v = val(t);
+                    assert_eq!(t.is_small(), v.to_i64().is_some_and(|i| Eterm::from_small(i).is_some()));
+                }
+                if y == 0 {
+                    assert_eq!(divrem_terms(&mut f, tx, ty, false), Some(None));
+                    assert_eq!(divrem_terms(&mut f, tx, ty, true), Some(None));
+                } else {
+                    let q = divrem_terms(&mut f, tx, ty, false).unwrap().unwrap();
+                    let r = divrem_terms(&mut f, tx, ty, true).unwrap().unwrap();
+                    assert_eq!(val(q), Int::from_u128((x / y).unsigned_abs(), x / y < 0), "{x} div {y}");
+                    assert_eq!(val(r), Int::from_u128((x % y).unsigned_abs(), x % y < 0), "{x} rem {y}");
+                }
+            }
+        }
+        assert_eq!(add_terms(&mut f, Eterm::NIL, Eterm::small(1), false), None);
+        assert_eq!(mul_terms(&mut f, Eterm::small(1), Eterm::NIL), None);
+    }
+
+    /// Multi-limb operands (random, with all-ones limbs for carry chains): ring identities
+    /// and the division identity on the term-level kernels.
+    #[test]
+    fn term_ops_big_identities() {
+        let mut f = crate::heap::HeapFrag::new();
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for round in 0..400 {
+            let big = |rnd: &mut dyn FnMut() -> u64| {
+                let n = (rnd() % 12 + 1) as usize;
+                let mag: Vec<u64> = (0..n)
+                    .map(|_| match rnd() % 4 {
+                        0 => u64::MAX,
+                        1 => 0,
+                        _ => rnd(),
+                    })
+                    .collect();
+                Int { neg: rnd().is_multiple_of(2), mag }.norm()
+            };
+            let (a, b, c) = (big(&mut rnd), big(&mut rnd), big(&mut rnd));
+            let (ta, tb, tc) = (a.to_term(&mut f), b.to_term(&mut f), c.to_term(&mut f));
+            let ab = add_terms(&mut f, ta, tb, false).unwrap();
+            assert_eq!(val(add_terms(&mut f, ab, tb, true).unwrap()), a, "round {round}");
+            let bc = add_terms(&mut f, tb, tc, false).unwrap();
+            let lhs = mul_terms(&mut f, ta, bc).unwrap();
+            let rhs = {
+                let x = mul_terms(&mut f, ta, tb).unwrap();
+                let y = mul_terms(&mut f, ta, tc).unwrap();
+                add_terms(&mut f, x, y, false).unwrap()
+            };
+            assert_eq!(val(lhs), val(rhs));
+            assert_eq!(val(mul_terms(&mut f, ta, tb).unwrap()), a.mul(&b));
+            if !b.is_zero() {
+                let q = val(divrem_terms(&mut f, ta, tb, false).unwrap().unwrap());
+                let r = val(divrem_terms(&mut f, ta, tb, true).unwrap().unwrap());
+                assert_eq!(q.mul(&b).add(&r), a);
+                assert_eq!(cmp_mag(&r.mag, &b.mag), Ordering::Less);
+                assert!(r.is_zero() || r.neg == a.neg);
+                let ab = val(mul_terms(&mut f, ta, tb).unwrap()).to_term(&mut f);
+                assert_eq!(val(divrem_terms(&mut f, ab, tb, false).unwrap().unwrap()), a);
+            }
+        }
+    }
+
+    /// The top-bits quotient estimate agrees with Knuth D on near-equal sizes, including
+    /// all-ones/power-of-two limbs where the estimate is off by one or two.
+    #[test]
+    fn small_quotient_division_matches_knuth() {
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let (mut p, mut t) = (Vec::new(), Vec::new());
+        let mut hits = 0;
+        for _ in 0..20_000 {
+            let n = (rnd() % 8 + 2) as usize;
+            let limb = |r: u64, x: u64| match r % 5 {
+                0 => u64::MAX,
+                1 => 0,
+                2 => 1 << (x % 64),
+                _ => x,
+            };
+            let mut b: Vec<u64> = (0..n).map(|_| limb(rnd(), rnd())).collect();
+            if *b.last().unwrap() == 0 {
+                *b.last_mut().unwrap() = 1 + rnd() % 7;
+            }
+            // a = b * q + r with a small q and r < b (or a little off either way).
+            let q0 = rnd() % 1000;
+            let mut a = mul_mag(&b, &[q0]);
+            let r: Vec<u64> = (0..n).map(|_| limb(rnd(), rnd())).collect();
+            let mut r = r;
+            trim(&mut r);
+            a = add_mag(&a, &r);
+            let (kq, _) = divrem_mag(&a, &b);
+            match div_small_quotient(&mut p, &mut t, &a, &b) {
+                Some(q) => {
+                    hits += 1;
+                    assert_eq!(kq, if q == 0 { vec![] } else { vec![q] }, "a={a:?} b={b:?}");
+                }
+                None => assert!(kq.len() > 1 || bit_len(&a) - bit_len(&b) > 61),
+            }
+        }
+        assert!(hits > 15_000);
     }
 
     #[test]

@@ -2,8 +2,9 @@
 //! (Track 5: opus-nif-dist-ets).
 //!
 //! * `set` / `bag` / `duplicate_bag`: hash-sharded (`write_concurrency` → 64
-//!   shards, else 1), each shard an `RwLock` (concurrent readers) over a
-//!   B-tree ordered by exact term order, so `first`/`next` are O(log n).
+//!   shards, else 1), each shard an `RwLock` (concurrent readers) over an
+//!   insertion-ordered open-addressing hash table ([`hashed`]): lookups are one
+//!   `hash_exact` + one `=:=` compare; `first`/`next` follow insertion order.
 //! * `ordered_set`: one `RwLock<BTreeMap>` in Erlang term order (`==` keys).
 //! * Objects are cloned off-heap into [`OwnedTerm`]s on insert and copied
 //!   back onto the caller's heap on read, exactly like ERTS.
@@ -12,6 +13,7 @@
 //! * [`ms`] evaluates match specs with a bounded step budget.
 
 pub mod counters;
+pub mod hashed;
 pub mod ms;
 pub mod pterm;
 
@@ -25,6 +27,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering as AO};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockWriteGuard};
 
 pub use counters::{Atomics, Counters};
+use hashed::{HashShard, Objs};
 pub use ms::MatchSpec;
 
 // ---------------------------------------------------------------------------
@@ -235,8 +238,8 @@ pub enum EtsError {
 
 const SHARDS_WRITE_CONCURRENT: usize = 64;
 
-type Shard = RwLock<BTreeMap<Key<Exact>, Vec<OwnedTerm>>>;
-type ShardGuard<'a> = RwLockWriteGuard<'a, BTreeMap<Key<Exact>, Vec<OwnedTerm>>>;
+type Shard = RwLock<HashShard>;
+type ShardGuard<'a> = RwLockWriteGuard<'a, HashShard>;
 
 enum Store {
     Hashed {
@@ -292,7 +295,9 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
                 1
             };
             Store::Hashed {
-                shards: (0..n).map(|_| RwLock::new(BTreeMap::new())).collect(),
+                shards: (0..n)
+                    .map(|_| RwLock::new(HashShard::new(opts.keypos)))
+                    .collect(),
                 bag: t != TableType::Set,
                 dup: t == TableType::DuplicateBag,
             }
@@ -324,15 +329,51 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
     Ok(tab)
 }
 
+const WHEREIS_CACHE: usize = 8;
+
+thread_local! {
+    /// Per-thread cache of recent `whereis` results (Track 9C): every ETS BIF resolves its
+    /// table first, and the global registry's `RwLock` read count is one cache line all
+    /// schedulers bounce. A `tid` is never reused and a name only moves to another table
+    /// after the first one is deleted, so a cached table that is not deleted is still the
+    /// one the term names. `Weak`: the cache never keeps a deleted table's objects alive.
+    static RECENT_TABLES: core::cell::RefCell<Vec<(Term, std::sync::Weak<Table>)>> =
+        const { core::cell::RefCell::new(Vec::new()) };
+}
+
 /// Resolves a table by name atom or `tid()` (encoded as the small integer returned by [`Table::tid`]).
 pub fn whereis(tab: Term) -> Option<Arc<Table>> {
-    let r = registry().read().unwrap_or_else(|e| e.into_inner());
-    if heap::is_atom(tab) {
-        r.by_name.get(&heap::atom_id(tab)).cloned()
-    } else {
-        let id = u64::try_from(heap::int_value(tab)?).ok()?;
-        r.by_tid.get(&id).cloned()
+    let cached = RECENT_TABLES
+        .try_with(|c| {
+            let c = c.borrow();
+            c.iter()
+                .find(|(t, _)| *t == tab)
+                .and_then(|(_, w)| w.upgrade())
+                .filter(|t| !t.deleted.load(AO::Acquire))
+        })
+        .ok()
+        .flatten();
+    if cached.is_some() {
+        return cached;
     }
+    let found = {
+        let r = registry().read().unwrap_or_else(|e| e.into_inner());
+        if heap::is_atom(tab) {
+            r.by_name.get(&heap::atom_id(tab)).cloned()
+        } else {
+            let id = u64::try_from(heap::int_value(tab)?).ok()?;
+            r.by_tid.get(&id).cloned()
+        }
+    }?;
+    let _ = RECENT_TABLES.try_with(|c| {
+        let mut c = c.borrow_mut();
+        c.retain(|(t, w)| *t != tab && w.strong_count() > 0);
+        if c.len() >= WHEREIS_CACHE {
+            c.remove(0);
+        }
+        c.push((tab, Arc::downgrade(&found)));
+    });
+    Some(found)
 }
 
 /// Every live table (`ets:all/0`), in creation order.
@@ -402,12 +443,15 @@ pub fn on_process_exit(pid: Term) -> Vec<(Term, OwnedTerm)> {
     notes
 }
 
-fn shard_of(key: Term, n: usize) -> usize {
-    if n == 1 {
-        0
-    } else {
-        (heap::hash_exact(key, 0x5EED) as usize) & (n - 1)
-    }
+/// The hash of a `set`/`bag` key: picks its shard (low bits) and its bucket in the shard.
+#[inline]
+fn key_hash(key: Term) -> u64 {
+    heap::hash_exact(key, 0x5EED)
+}
+
+#[inline]
+fn shard_of(hash: u64, n: usize) -> usize {
+    (hash as usize) & (n - 1)
 }
 
 impl Table {
@@ -468,7 +512,7 @@ impl Table {
             Store::Hashed { shards, .. } => {
                 for s in shards.iter() {
                     for objs in s.read().unwrap_or_else(|e| e.into_inner()).values() {
-                        objs.iter().for_each(&mut f);
+                        objs.as_slice().iter().for_each(&mut f);
                     }
                 }
             }
@@ -482,8 +526,8 @@ impl Table {
 
     // ----- writes -----------------------------------------------------------
 
-    fn lock_shards<'a>(shards: &'a [Shard], keys: &[Term]) -> Vec<(usize, ShardGuard<'a>)> {
-        let mut idx: Vec<usize> = keys.iter().map(|&k| shard_of(k, shards.len())).collect();
+    fn lock_shards<'a>(shards: &'a [Shard], hashes: &[u64]) -> Vec<(usize, ShardGuard<'a>)> {
+        let mut idx: Vec<usize> = hashes.iter().map(|&h| shard_of(h, shards.len())).collect();
         idx.sort_unstable();
         idx.dedup();
         idx.into_iter()
@@ -493,45 +537,50 @@ impl Table {
 
     fn insert_impl(&self, caller: Term, objs: &[Term], only_new: bool) -> Result<bool, EtsError> {
         self.check(caller, true)?;
+        if objs.is_empty() {
+            return Ok(true);
+        }
         let keys: Vec<Term> = objs
             .iter()
             .map(|&o| self.key_of(o))
             .collect::<Result<_, _>>()?;
         match &self.store {
+            Store::Hashed { shards, bag, dup } if objs.len() == 1 => {
+                // One object (the common `ets:insert(T, {K, V})`): one shard, no lock list.
+                let (o, k) = (objs[0], keys[0]);
+                let h = key_hash(k);
+                let mut shard = shards[shard_of(h, shards.len())]
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner());
+                if only_new && shard.contains(h, k) {
+                    return Ok(false);
+                }
+                if shard.put(h, k, o, *bag, *dup) {
+                    self.size.fetch_add(1, AO::Relaxed);
+                }
+            }
             Store::Hashed { shards, bag, dup } => {
-                let mut guards = Self::lock_shards(shards, &keys);
+                let hashes: Vec<u64> = keys.iter().map(|&k| key_hash(k)).collect();
+                let mut guards = Self::lock_shards(shards, &hashes);
                 let n = shards.len();
-                let slot = |guards: &mut Vec<(usize, RwLockWriteGuard<'_, _>)>, k: Term| -> usize {
-                    let s = shard_of(k, n);
+                let slot = |guards: &[(usize, ShardGuard<'_>)], h: u64| -> usize {
+                    let s = shard_of(h, n);
                     guards.iter().position(|(i, _)| *i == s).expect("locked")
                 };
                 if only_new {
-                    for (i, &k) in keys.iter().enumerate() {
-                        let gi = slot(&mut guards, k);
-                        if guards[gi].1.contains_key(KeyRef::<Exact>::new(&k))
+                    for (i, (&k, &h)) in keys.iter().zip(&hashes).enumerate() {
+                        let gi = slot(&guards, h);
+                        if guards[gi].1.contains(h, k)
                             || keys[..i].iter().any(|&p| heap::eq_exact(p, k))
                         {
                             return Ok(false);
                         }
                     }
                 }
-                for (&o, &k) in objs.iter().zip(keys.iter()) {
-                    let gi = slot(&mut guards, k);
-                    let map = &mut guards[gi].1;
-                    match map.get_mut(KeyRef::<Exact>::new(&k)) {
-                        Some(v) if !*bag => {
-                            v[0] = OwnedTerm::new(o);
-                        }
-                        Some(v) => {
-                            if *dup || !v.iter().any(|x| heap::eq_exact(x.term(), o)) {
-                                v.push(OwnedTerm::new(o));
-                                self.size.fetch_add(1, AO::Relaxed);
-                            }
-                        }
-                        None => {
-                            map.insert(Key::new(k), vec![OwnedTerm::new(o)]);
-                            self.size.fetch_add(1, AO::Relaxed);
-                        }
+                for ((&o, &k), &h) in objs.iter().zip(keys.iter()).zip(&hashes) {
+                    let gi = slot(&guards, h);
+                    if guards[gi].1.put(h, k, o, *bag, *dup) {
+                        self.size.fetch_add(1, AO::Relaxed);
                     }
                 }
             }
@@ -589,10 +638,11 @@ impl Table {
         self.check(caller, true)?;
         let removed: Vec<OwnedTerm> = match &self.store {
             Store::Hashed { shards, .. } => {
-                let mut m = shards[shard_of(key, shards.len())]
+                let h = key_hash(key);
+                let mut m = shards[shard_of(h, shards.len())]
                     .write()
                     .unwrap_or_else(|e| e.into_inner());
-                m.remove(KeyRef::<Exact>::new(&key)).unwrap_or_default()
+                m.remove(h, key).map(Objs::into_vec).unwrap_or_default()
             }
             Store::Ordered(m) => m
                 .write()
@@ -617,17 +667,12 @@ impl Table {
         let key = self.key_of(obj)?;
         match &self.store {
             Store::Hashed { shards, .. } => {
-                let mut m = shards[shard_of(key, shards.len())]
+                let h = key_hash(key);
+                let mut m = shards[shard_of(h, shards.len())]
                     .write()
                     .unwrap_or_else(|e| e.into_inner());
-                if let Some(v) = m.get_mut(KeyRef::<Exact>::new(&key)) {
-                    let before = v.len();
-                    v.retain(|x| !heap::eq_exact(x.term(), obj));
-                    self.size.fetch_sub(before - v.len(), AO::Relaxed);
-                    if v.is_empty() {
-                        m.remove(KeyRef::<Exact>::new(&key));
-                    }
-                }
+                let removed = m.retain_objs(h, key, |x| !heap::eq_exact(x.term(), obj));
+                self.size.fetch_sub(removed, AO::Relaxed);
             }
             Store::Ordered(m) => {
                 let mut m = m.write().unwrap_or_else(|e| e.into_inner());
@@ -649,7 +694,7 @@ impl Table {
             Store::Hashed { shards, .. } => {
                 for s in shards.iter() {
                     let mut m = s.write().unwrap_or_else(|e| e.into_inner());
-                    let n: usize = m.values().map(Vec::len).sum();
+                    let n: usize = m.values().map(Objs::len).sum();
                     m.clear();
                     self.size.fetch_sub(n, AO::Relaxed);
                 }
@@ -689,20 +734,23 @@ impl Table {
                 if *bag {
                     return Err(EtsError::Badarg);
                 }
-                let mut m = shards[shard_of(key, shards.len())]
+                let h = key_hash(key);
+                let mut m = shards[shard_of(h, shards.len())]
                     .write()
                     .unwrap_or_else(|e| e.into_inner());
-                match m.get_mut(KeyRef::<Exact>::new(&key)) {
-                    Some(v) => {
-                        let new = f(v[0].term(), &mut scratch)?;
-                        v[0] = OwnedTerm::new(new);
-                    }
+                let updated = m.get_mut(h, key).map(|mut v| -> Result<(), EtsError> {
+                    let new = f(v.as_slice()[0].term(), &mut scratch)?;
+                    *v = Objs::One(OwnedTerm::new(new));
+                    Ok(())
+                });
+                match updated {
+                    Some(r) => r?,
                     None => {
                         let Some(d) = default_obj(&mut scratch)? else {
                             return Ok(false);
                         };
                         let new = f(d, &mut scratch)?;
-                        m.insert(Key::new(key), vec![OwnedTerm::new(new)]);
+                        m.insert_new(h, key, Objs::One(OwnedTerm::new(new)));
                         self.size.fetch_add(1, AO::Relaxed);
                     }
                 }
@@ -739,6 +787,11 @@ impl Table {
         out: &mut Heap,
     ) -> Result<Term, EtsError> {
         let keypos = self.opts.keypos;
+        if !heap::is_list(op) {
+            if let Some(v) = self.update_counter_in_place(caller, key, op, default.is_some())? {
+                return Ok(heap::small(v));
+            }
+        }
         let (ops, is_list) = match heap::list_to_vec(op) {
             Some(v) if heap::is_list(op) => (v, true),
             _ => (vec![op], false),
@@ -748,36 +801,12 @@ impl Table {
             let mut elems = heap::tuple_elems(old).ok_or(EtsError::Badarg)?.to_vec();
             results.clear();
             for &o in &ops {
-                let (pos, incr, thr) = if let Some(i) = heap::int_value(o) {
-                    (keypos + 1, i, None)
-                } else {
-                    match heap::tuple_elems(o) {
-                        Some([p, i]) => (
-                            to_pos(*p)?,
-                            heap::int_value(*i).ok_or(EtsError::Badarg)?,
-                            None,
-                        ),
-                        Some([p, i, t, s]) => (
-                            to_pos(*p)?,
-                            heap::int_value(*i).ok_or(EtsError::Badarg)?,
-                            Some((
-                                heap::int_value(*t).ok_or(EtsError::Badarg)?,
-                                heap::int_value(*s).ok_or(EtsError::Badarg)?,
-                            )),
-                        ),
-                        _ => return Err(EtsError::Badarg),
-                    }
-                };
+                let (pos, incr, thr) = counter_op(o, keypos)?;
                 if pos == keypos || pos > elems.len() {
                     return Err(EtsError::Badarg);
                 }
                 let cur = heap::int_value(elems[pos - 1]).ok_or(EtsError::Badarg)?;
-                let mut new = cur.checked_add(incr).ok_or(EtsError::Badarg)?;
-                if let Some((t, s)) = thr {
-                    if (incr >= 0 && new > t) || (incr < 0 && new < t) {
-                        new = s;
-                    }
-                }
+                let new = counter_step(cur, incr, thr)?;
                 elems[pos - 1] = scratch.int128(new);
                 results.push(new);
             }
@@ -788,6 +817,68 @@ impl Table {
         }
         let vals: Vec<Term> = results.iter().map(|&v| out.int128(v)).collect();
         Ok(if is_list { out.list(&vals) } else { vals[0] })
+    }
+
+    /// `update_counter` with one operation whose counter is a small integer and stays one:
+    /// the counter word is rewritten in place under the shard's write lock (no object copy,
+    /// no allocation). `Ok(None)` hands everything else (missing key with a default, bag,
+    /// bignum counter or result) to the general path, with the table unchanged.
+    fn update_counter_in_place(
+        &self,
+        caller: Term,
+        key: Term,
+        op: Term,
+        has_default: bool,
+    ) -> Result<Option<i64>, EtsError> {
+        self.check(caller, true)?;
+        let keypos = self.opts.keypos;
+        let (pos, incr, thr) = counter_op(op, keypos)?;
+        // `root`: the object's root tuple, owned by the table behind the write lock held
+        // while `bump` runs.
+        let bump = |root: Option<Term>| -> Result<Option<i64>, EtsError> {
+            let Some(root) = root else {
+                return if has_default {
+                    Ok(None)
+                } else {
+                    Err(EtsError::Badarg)
+                };
+            };
+            if pos == keypos {
+                return Err(EtsError::Badarg);
+            }
+            let cur = heap::tuple_elems(root)
+                .and_then(|e| e.get(pos - 1).copied())
+                .ok_or(EtsError::Badarg)?;
+            if !heap::is_small(cur) {
+                return match heap::int_value(cur) {
+                    Some(_) => Ok(None),
+                    None => Err(EtsError::Badarg),
+                };
+            }
+            let new = counter_step(heap::small_value(cur) as i128, incr, thr)?;
+            if new < heap::MIN_SMALL as i128 || new > heap::MAX_SMALL as i128 {
+                return Ok(None);
+            }
+            let v = new as i64;
+            // SAFETY: `root` is a tuple of an object stored in this table, which the held
+            // write lock gives us exclusively; `pos - 1` is within its arity (read above).
+            unsafe { heap::set_tuple_elem_immediate(root, pos - 1, heap::small(v)) };
+            Ok(Some(v))
+        };
+        match &self.store {
+            Store::Hashed { bag: true, .. } => Ok(None),
+            Store::Hashed { shards, .. } => {
+                let h = key_hash(key);
+                let mut m = shards[shard_of(h, shards.len())]
+                    .write()
+                    .unwrap_or_else(|e| e.into_inner());
+                bump(m.live_root(h, key))
+            }
+            Store::Ordered(m) => {
+                let mut m = m.write().unwrap_or_else(|e| e.into_inner());
+                bump(m.get_mut(KeyRef::<Equal>::new(&key)).map(|o| o.term()))
+            }
+        }
     }
 
     /// `ets:update_element/3,4`.
@@ -818,12 +909,20 @@ impl Table {
     pub fn lookup(&self, caller: Term, key: Term, out: &mut Heap) -> Result<Vec<Term>, EtsError> {
         self.check(caller, false)?;
         Ok(match &self.store {
-            Store::Hashed { shards, .. } => shards[shard_of(key, shards.len())]
-                .read()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(KeyRef::<Exact>::new(&key))
-                .map(|v| v.iter().map(|o| heap::copy_term(o.term(), out)).collect())
-                .unwrap_or_default(),
+            Store::Hashed { shards, .. } => {
+                let h = key_hash(key);
+                shards[shard_of(h, shards.len())]
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(h, key)
+                    .map(|v| {
+                        v.as_slice()
+                            .iter()
+                            .map(|o| heap::copy_term(o.term(), out))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }
             Store::Ordered(m) => m
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
@@ -861,10 +960,13 @@ impl Table {
     pub fn member(&self, caller: Term, key: Term) -> Result<bool, EtsError> {
         self.check(caller, false)?;
         Ok(match &self.store {
-            Store::Hashed { shards, .. } => shards[shard_of(key, shards.len())]
-                .read()
-                .unwrap_or_else(|e| e.into_inner())
-                .contains_key(KeyRef::<Exact>::new(&key)),
+            Store::Hashed { shards, .. } => {
+                let h = key_hash(key);
+                shards[shard_of(h, shards.len())]
+                    .read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(h, key)
+            }
             Store::Ordered(m) => m
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
@@ -887,9 +989,8 @@ impl Table {
             Store::Hashed { shards, .. } => shards.iter().find_map(|s| {
                 s.read()
                     .unwrap_or_else(|e| e.into_inner())
-                    .keys()
-                    .next()
-                    .map(|k| heap::copy_term(k.term(), out))
+                    .first_key()
+                    .map(|k| heap::copy_term(k, out))
             }),
             Store::Ordered(m) => m
                 .read()
@@ -920,23 +1021,22 @@ impl Table {
         self.check(caller, false)?;
         Ok(match &self.store {
             Store::Hashed { shards, .. } => {
-                let start = shard_of(key, shards.len());
+                let h = key_hash(key);
+                let start = shard_of(h, shards.len());
                 let after = shards[start]
                     .read()
                     .unwrap_or_else(|e| e.into_inner())
-                    .range::<KeyRef<Exact>, _>((
-                        Bound::Excluded(KeyRef::new(&key)),
-                        Bound::Unbounded,
-                    ))
-                    .next()
-                    .map(|(k, _)| heap::copy_term(k.term(), out));
+                    .next_key(h, key)
+                    // A key that is not (or no longer) in the table: `badarg`, as in ERTS
+                    // for a table that is not fixed.
+                    .ok_or(EtsError::Badarg)?
+                    .map(|k| heap::copy_term(k, out));
                 after.or_else(|| {
                     shards[start + 1..].iter().find_map(|s| {
                         s.read()
                             .unwrap_or_else(|e| e.into_inner())
-                            .keys()
-                            .next()
-                            .map(|k| heap::copy_term(k.term(), out))
+                            .first_key()
+                            .map(|k| heap::copy_term(k, out))
                     })
                 })
             }
@@ -968,12 +1068,13 @@ impl Table {
             match &self.store {
                 Store::Hashed { shards, .. } => {
                     for k in keys {
-                        if let Some(v) = shards[shard_of(k, shards.len())]
+                        let h = key_hash(k);
+                        if let Some(v) = shards[shard_of(h, shards.len())]
                             .read()
                             .unwrap_or_else(|e| e.into_inner())
-                            .get(KeyRef::<Exact>::new(&k))
+                            .get(h, k)
                         {
-                            v.iter().for_each(&mut f);
+                            v.as_slice().iter().for_each(&mut f);
                         }
                     }
                 }
@@ -1071,6 +1172,43 @@ impl Table {
             self.owner(),
         )
     }
+}
+
+/// One `update_counter` operation: `Incr`, `{Pos, Incr}` or `{Pos, Incr, Threshold, SetValue}`
+/// as `(Pos, Incr, Some((Threshold, SetValue)))`.
+type CounterOp = (usize, i128, Option<(i128, i128)>);
+
+fn counter_op(o: Term, keypos: usize) -> Result<CounterOp, EtsError> {
+    if let Some(i) = heap::int_value(o) {
+        return Ok((keypos + 1, i, None));
+    }
+    match heap::tuple_elems(o) {
+        Some([p, i]) => Ok((
+            to_pos(*p)?,
+            heap::int_value(*i).ok_or(EtsError::Badarg)?,
+            None,
+        )),
+        Some([p, i, t, s]) => Ok((
+            to_pos(*p)?,
+            heap::int_value(*i).ok_or(EtsError::Badarg)?,
+            Some((
+                heap::int_value(*t).ok_or(EtsError::Badarg)?,
+                heap::int_value(*s).ok_or(EtsError::Badarg)?,
+            )),
+        )),
+        _ => Err(EtsError::Badarg),
+    }
+}
+
+/// `cur + incr`, then the threshold rule.
+fn counter_step(cur: i128, incr: i128, thr: Option<(i128, i128)>) -> Result<i128, EtsError> {
+    let mut new = cur.checked_add(incr).ok_or(EtsError::Badarg)?;
+    if let Some((t, s)) = thr {
+        if (incr >= 0 && new > t) || (incr < 0 && new < t) {
+            new = s;
+        }
+    }
+    Ok(new)
 }
 
 fn to_pos(t: Term) -> Result<usize, EtsError> {

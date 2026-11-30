@@ -16,7 +16,7 @@ use crate::exports::fail;
 use crate::heap;
 use crate::process::{from_ctx, Process, ProcessCtx};
 use crate::term::{self, Eterm};
-use crate::{atom, gc, map, record};
+use crate::{gc, map, record};
 use beamc_core::abi;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -220,19 +220,45 @@ fn current_stacktrace(p: &mut Process) -> Eterm {
     st
 }
 
-/// Raw stacktrace handed to compiled code: `{'$beamrt_raw_stacktrace', Class, Stacktrace}`.
+/// Raw stacktrace handed to compiled code: `{'$beamrt_raw_stacktrace', Class, Stacktrace}`,
+/// where `Stacktrace` is the stacktrace list, or — when only return addresses were captured
+/// — a binary of those addresses (native-endian `u64`s), symbolized by [`unpack_raw`] only if
+/// the stacktrace is actually used (Track 9C: `try ... catch error:badarg -> ...` per k-mer
+/// in knucleotide built and threw away a symbolized stacktrace every time).
 fn raw_stacktrace(p: &mut Process, class: u64) -> Eterm {
-    let st = current_stacktrace(p);
+    let t = Eterm(p.ctx.exc_trace);
+    let st = if !t.is_nil() && t.is_list() {
+        t
+    } else {
+        let mut bytes = [0u8; 8 * 64];
+        let n = p.raw_trace.len().min(64);
+        for (i, pc) in p.raw_trace[..n].iter().enumerate() {
+            bytes[8 * i..8 * i + 8].copy_from_slice(&(*pc as u64).to_ne_bytes());
+        }
+        heap::make_binary(p, &bytes[..8 * n])
+    };
     let ca = class_atom(class);
-    heap::make_tuple(p, &[atom::atom("$beamrt_raw_stacktrace"), ca, st])
+    heap::make_tuple(p, &[crate::atom!("$beamrt_raw_stacktrace"), ca, st])
 }
 
 /// `(class, stacktrace)` of a raw stacktrace (a plain stacktrace list means `error`).
-fn unpack_raw(raw: Eterm) -> (u64, Eterm) {
+fn unpack_raw(p: &mut Process, raw: Eterm) -> (u64, Eterm) {
     if raw.is_tuple() {
         let e = raw.tuple_elems();
-        if e.len() == 3 && e[0] == atom::atom("$beamrt_raw_stacktrace") {
-            return (class_of_atom(e[1]).unwrap_or(abi::EXC_ERROR), e[2]);
+        if e.len() == 3 && e[0] == crate::atom!("$beamrt_raw_stacktrace") {
+            let class = class_of_atom(e[1]).unwrap_or(abi::EXC_ERROR);
+            let st = e[2];
+            if !st.is_bitstring() {
+                return (class, st);
+            }
+            let bytes = binary::to_bytes(st);
+            let pcs: Vec<usize> = bytes
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|c| u64::from_ne_bytes(*c) as usize)
+                .collect();
+            return (class, gc::build_stacktrace(p, &pcs));
         }
     }
     (abi::EXC_ERROR, if raw.is_list() { raw } else { Eterm::NIL })
@@ -308,7 +334,7 @@ fn start_match(p: &mut Process, bin: Eterm) -> Option<Eterm> {
 
 /// Bits named by a `size` operand (`all` = everything that remains).
 fn seg_bits(size: Eterm, unit: u32, rem: u64) -> Option<u64> {
-    if size == atom::atom("all") {
+    if size == crate::atom!("all") {
         return Some(rem);
     }
     let s = size.as_small()?;
@@ -337,7 +363,7 @@ fn bs_get(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) -> 
         }
         BSK_BINARY => {
             let size = *args.get(1)?;
-            let n = if size == atom::atom("all") {
+            let n = if size == crate::atom!("all") {
                 if unit > 1 && !rem.is_multiple_of(unit as u64) {
                     return None;
                 }
@@ -373,7 +399,7 @@ fn bs_skip(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) ->
             None => return false,
         },
         BSK_BINARY => match args.get(1) {
-            Some(&size) if size == atom::atom("all") => {
+            Some(&size) if size == crate::atom!("all") => {
                 if unit > 1 && !rem.is_multiple_of(unit as u64) {
                     return false;
                 }
@@ -407,7 +433,7 @@ fn bs_create(p: &mut Process, rd: &mut Rd, args: &[Eterm]) -> Result<Eterm, Exc>
         let (k, value, size) = match kind {
             BSK_STRING => {
                 let v = heap::make_binary(p, bytes);
-                (binary::BS_BINARY, v, atom::atom("all"))
+                (binary::BS_BINARY, v, crate::atom!("all"))
             }
             _ => {
                 if ai + 2 > args.len() {
@@ -426,7 +452,7 @@ fn bs_create(p: &mut Process, rd: &mut Rd, args: &[Eterm]) -> Result<Eterm, Exc>
                     _ => return Err(Exc::badarg()),
                 };
                 let s = if kind == BSK_APPEND || kind == BSK_PRIVATE_APPEND {
-                    atom::atom("all")
+                    crate::atom!("all")
                 } else {
                     s
                 };
@@ -464,7 +490,7 @@ fn badrecord(p: &mut Process, v: Eterm) -> u64 {
 fn badfield(p: &mut Process, rec: Eterm, f: Eterm) -> u64 {
     let mn = heap::make_tuple(p, &[rec.word_term(0), rec.word_term(1)]);
     let inner = heap::make_tuple(p, &[mn, f]);
-    err_tag(p, atom::atom("badfield"), inner)
+    err_tag(p, crate::atom!("badfield"), inner)
 }
 
 fn put_record(p: &mut Process, rd: &mut Rd, args: &[Eterm]) -> u64 {
@@ -490,7 +516,7 @@ fn put_record(p: &mut Process, rd: &mut Rd, args: &[Eterm]) -> u64 {
                     None => {
                         let mn = heap::make_tuple(p, &[m, n]);
                         let inner = heap::make_tuple(p, &[mn, *f]);
-                        return err_tag(p, atom::atom("novalue"), inner);
+                        return err_tag(p, crate::atom!("novalue"), inner);
                     }
                 },
             }
@@ -799,29 +825,29 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
             let reason = Eterm(p.ctx.exc_reason);
             let v = match class {
                 abi::EXC_THROW => reason,
-                abi::EXC_EXIT => heap::make_tuple(p, &[atom::atom("EXIT"), reason]),
+                abi::EXC_EXIT => heap::make_tuple(p, &[crate::atom!("EXIT"), reason]),
                 _ => {
                     let st = current_stacktrace(p);
                     let inner = heap::make_tuple(p, &[reason, st]);
-                    heap::make_tuple(p, &[atom::atom("EXIT"), inner])
+                    heap::make_tuple(p, &[crate::atom!("EXIT"), inner])
                 }
             };
             p.ctx.exc_class = abi::EXC_NONE;
             ok1(p, v)
         }
         OP_BUILD_STACKTRACE => {
-            let (_, st) = unpack_raw(a(0));
+            let (_, st) = unpack_raw(p, a(0));
             ok1(p, st)
         }
         OP_RAW_RAISE => match class_of_atom(a(0)) {
             Some(c) => {
-                let (_, st) = unpack_raw(a(2));
+                let (_, st) = unpack_raw(p, a(2));
                 raise_with(p, c, a(1), st)
             }
             None => ok1(p, Eterm::from_atom(abi::ATOM_BADARG)),
         },
         OP_RE_RAISE => {
-            let (c, st) = unpack_raw(a(0));
+            let (c, st) = unpack_raw(p, a(0));
             raise_with(p, c, a(1), st)
         }
         OP_RAISE => {
@@ -830,12 +856,12 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
         }
         OP_CHECK_TIMEOUT => {
             let t = a(0);
-            let ok = t == atom::atom("infinity")
+            let ok = t == crate::atom!("infinity")
                 || t.as_small().is_some_and(|v| (0..=0xFFFF_FFFF).contains(&v));
             if ok {
                 1
             } else {
-                err_tag(p, atom::atom("timeout_value"), t)
+                err_tag(p, crate::atom!("timeout_value"), t)
             }
         }
         OP_RECV_NEXT => {

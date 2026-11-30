@@ -52,7 +52,47 @@ pub struct CodeModule {
     pub pcln: Vec<PclnEntry>,
 }
 
-static CODE: RwLock<Vec<Arc<CodeModule>>> = RwLock::new(Vec::new());
+static CODE: RwLock<Option<Arc<Vec<Arc<CodeModule>>>>> = RwLock::new(None);
+/// Bumped by every registration; readers keep a per-thread snapshot of the code map and
+/// only take the lock when it changed (Track 9C: stack walks for GC and exceptions run on
+/// every scheduler, and the `RwLock` reader count was one cache line they all bounced).
+static CODE_GEN: AtomicU64 = AtomicU64::new(1);
+
+type CodeMap = Arc<Vec<Arc<CodeModule>>>;
+
+thread_local! {
+    static CODE_SNAPSHOT: std::cell::RefCell<(u64, Option<CodeMap>)> =
+        const { std::cell::RefCell::new((0, None)) };
+}
+
+/// Runs `f` on the current code map (sorted by base address), from this thread's snapshot
+/// (no lock and no shared refcount touched unless a module was registered since).
+fn with_code<R>(f: impl FnOnce(&[Arc<CodeModule>]) -> R) -> R {
+    let gen = CODE_GEN.load(Ordering::Acquire);
+    let fresh = || CODE.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut f = Some(f);
+    let r = CODE_SNAPSHOT.try_with(|c| {
+        if c.borrow().0 != gen {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                *c = (gen, fresh());
+            }
+        }
+        let c = c.borrow();
+        if c.0 != gen {
+            return None;
+        }
+        let f = f.take().expect("unused");
+        Some(f(c.1.as_deref().map(Vec::as_slice).unwrap_or(&[])))
+    });
+    match r {
+        Ok(Some(r)) => r,
+        _ => {
+            let m = fresh();
+            let f = f.take().expect("unused");
+            f(m.as_deref().map(Vec::as_slice).unwrap_or(&[]))
+        }
+    }
+}
 
 /// Registers a compiled module's code range and tables.
 pub fn register_code_module(mut m: CodeModule) {
@@ -61,8 +101,11 @@ pub fn register_code_module(mut m: CodeModule) {
     // would break parents, so require sorted input in debug builds.
     debug_assert!(m.pcln.windows(2).all(|w| w[0].pc_offset <= w[1].pc_offset));
     let mut c = CODE.write().unwrap_or_else(|e| e.into_inner());
-    c.push(Arc::new(m));
-    c.sort_by_key(|m| m.base);
+    let mut v: Vec<Arc<CodeModule>> = c.as_deref().cloned().unwrap_or_default();
+    v.push(Arc::new(m));
+    v.sort_by_key(|m| m.base);
+    *c = Some(Arc::new(v));
+    CODE_GEN.fetch_add(1, Ordering::Release);
 }
 
 fn module_for(mods: &[Arc<CodeModule>], pc: usize) -> Option<&CodeModule> {
@@ -106,23 +149,24 @@ pub fn walk_frames(p: &Process, mut f: impl FnMut(&StackMapEntry, usize, bool)) 
     if p.ctx.saved_pc == 0 {
         return;
     }
-    let mods = CODE.read().unwrap_or_else(|e| e.into_inner());
-    if mods.is_empty() {
-        return;
-    }
-    let (mut pc, mut sp) = (p.ctx.saved_pc, p.ctx.saved_sp);
-    let mut top = true;
-    let (lo, hi) = (p.stack_lo, p.stack_hi);
-    while let Some(e) = stack_map_for(&mods, pc) {
-        if sp < lo || sp >= hi {
-            break;
+    with_code(|mods| {
+        if mods.is_empty() {
+            return;
         }
-        f(e, sp, top);
-        let (r, s) = next_frame(sp, e.frame_size as usize);
-        pc = r;
-        sp = s;
-        top = false;
-    }
+        let (mut pc, mut sp) = (p.ctx.saved_pc, p.ctx.saved_sp);
+        let mut top = true;
+        let (lo, hi) = (p.stack_lo, p.stack_hi);
+        while let Some(e) = stack_map_for(mods, pc) {
+            if sp < lo || sp >= hi {
+                break;
+            }
+            f(e, sp, top);
+            let (r, s) = next_frame(sp, e.frame_size as usize);
+            pc = r;
+            sp = s;
+            top = false;
+        }
+    })
 }
 
 // ------------------------------------------------------------------------------------------
@@ -282,6 +326,42 @@ impl Collector {
 /// Collects `p`'s heap so that at least `need` words are free in the young heap afterwards.
 pub fn collect(p: &mut Process, need: usize, force_major: bool) {
     collect_inner(p, need, force_major, 0);
+}
+
+/// Collects at a dynamic-call safepoint (`beamrt_apply_mfa`, Track 9C) when the heap asks
+/// for it: the call's arguments are in `x[0..arity]`, every other live value is in the
+/// caller's StackMap'd frame slots (beamc records a safepoint for the resolver call itself,
+/// because the resolved callee may GC). Without this, a loop whose compiled code never
+/// allocates but whose runtime calls do (binary matching prims, BIFs building results)
+/// grows its overflow fragment without bound until the next heap check — 100+ MB of fresh
+/// pages per process in knucleotide's counting loops.
+///
+/// Conservative: does nothing (returns `false`) while a trapped BIF / dirty or NIF call is
+/// being resumed, or unless `saved_pc` has a stack map that keeps no root in a physical
+/// register (the resolver's thunk does not save the callee-saved registers into
+/// `Process::cs_regs`).
+pub fn collect_at_call(p: &mut Process, arity: usize) -> bool {
+    // A BIF continuation (`trap`), dirty call or NIF call in flight keeps terms in Rust
+    // state the collector does not scan: the resolver is being re-entered to finish it.
+    if p.ctx.saved_pc == 0 || p.trap.is_some() || p.dirty.is_some() || p.nif_call.is_some() {
+        return false;
+    }
+    let safe = with_code(|mods| {
+        stack_map_for(mods, p.ctx.saved_pc)
+            .is_some_and(|e| e.roots.iter().all(|r| r.loc_kind != GcLocKind::PhysReg))
+    });
+    if !safe {
+        return false;
+    }
+    let (sp, lo, hi) = (p.ctx.saved_sp, p.stack_lo, p.stack_hi);
+    if sp < lo || sp >= hi {
+        return false;
+    }
+    let saved = p.live_x;
+    p.live_x = arity;
+    collect(p, 0, false);
+    p.live_x = saved;
+    true
 }
 
 fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) {
@@ -537,10 +617,13 @@ pub struct Frame {
 
 /// Resolves raw return addresses to frames, unfolding inlined (virtual) frames.
 pub fn symbolize(pcs: &[usize]) -> Vec<Frame> {
-    let mods = CODE.read().unwrap_or_else(|e| e.into_inner());
+    with_code(|mods| symbolize_in(mods, pcs))
+}
+
+fn symbolize_in(mods: &[Arc<CodeModule>], pcs: &[usize]) -> Vec<Frame> {
     let mut out = Vec::new();
     for &pc in pcs {
-        let Some(m) = module_for(&mods, pc.saturating_sub(1)) else {
+        let Some(m) = module_for(mods, pc.saturating_sub(1)) else {
             continue;
         };
         let off = (pc - 1 - m.base) as u32;

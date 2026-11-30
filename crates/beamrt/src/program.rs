@@ -241,8 +241,8 @@ pub fn fun_owner(addr: usize) -> (Eterm, Eterm) {
     }
     let frames = gc::symbolize(&[addr + 1]);
     match frames.first() {
-        Some(f) => (Eterm::from_atom(f.module), atom::atom("-fun-")),
-        None => (Eterm::from_atom(abi::ATOM_UNDEFINED), atom::atom("-fun-")),
+        Some(f) => (Eterm::from_atom(f.module), crate::atom!("-fun-")),
+        None => (Eterm::from_atom(abi::ATOM_UNDEFINED), crate::atom!("-fun-")),
     }
 }
 

@@ -47,6 +47,9 @@ pub fn to_nif(t: Eterm, h: &mut nh::Heap) -> nh::Term {
             h.big_from_mag(t.subtag() == abi::HDR_BIGNUM_NEG, t.payload())
         }
         abi::HDR_HEAP_BIN | abi::HDR_REFC_BIN | abi::HDR_SUB_BIN => {
+            if let Some(bytes) = binary::as_bytes(t) {
+                return h.binary(bytes);
+            }
             let bits = binary::bit_size(t) as usize;
             let bytes = binary::to_bytes(t);
             h.bitstring(&bytes, bits)

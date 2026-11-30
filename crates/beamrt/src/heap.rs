@@ -26,9 +26,58 @@ pub struct Block {
 
 unsafe impl Send for Block {}
 
+/// Blocks at least this large (128 KiB: glibc serves them with fresh `mmap`ed or trimmed
+/// pages) are recycled through a per-thread pool instead of being freed.
+const POOL_MIN_WORDS: usize = 16 * 1024;
+/// At most this many pooled blocks per thread...
+const POOL_MAX_BLOCKS: usize = 8;
+/// ...holding at most this many words (64 MiB).
+const POOL_MAX_WORDS: usize = 8 * 1024 * 1024;
+
+/// Per-thread pool of freed large blocks, reused by exact size (Track 9C). A GC allocates
+/// a fresh to-space and frees the from-space every cycle; with heap sizes on OTP's
+/// Fibonacci ladder the next cycle usually asks for exactly a size just freed, so a
+/// steady-state GC (pidigits' bignums, any allocation-heavy loop) reuses warm, already
+/// mapped memory instead of page-faulting a new `mmap` (and `munmap`ping the old one,
+/// which IPIs every other scheduler for the TLB shootdown).
+struct BlockPool {
+    blocks: Vec<(usize, *mut u64)>,
+    words: usize,
+}
+
+impl Drop for BlockPool {
+    fn drop(&mut self) {
+        for (w, p) in self.blocks.drain(..) {
+            // SAFETY: pooled blocks were allocated by `Block::new` with `w` words.
+            unsafe { dealloc(p as *mut u8, Layout::array::<u64>(w).expect("layout")) }
+        }
+    }
+}
+
+thread_local! {
+    static BLOCK_POOL: core::cell::RefCell<BlockPool> = const {
+        core::cell::RefCell::new(BlockPool { blocks: Vec::new(), words: 0 })
+    };
+}
+
 impl Block {
     pub fn new(words: usize) -> Self {
         let words = words.max(1);
+        if words >= POOL_MIN_WORDS {
+            let reused = BLOCK_POOL
+                .try_with(|p| {
+                    let mut p = p.try_borrow_mut().ok()?;
+                    let i = p.blocks.iter().rposition(|&(w, _)| w == words)?;
+                    let (_, ptr) = p.blocks.swap_remove(i);
+                    p.words -= words;
+                    Some(ptr)
+                })
+                .ok()
+                .flatten();
+            if let Some(ptr) = reused {
+                return Block { ptr, words };
+            }
+        }
         let layout = Layout::array::<u64>(words).expect("heap block too large");
         let ptr = unsafe { alloc(layout) } as *mut u64;
         if ptr.is_null() {
@@ -56,12 +105,32 @@ impl Block {
 
 impl Drop for Block {
     fn drop(&mut self) {
-        unsafe {
-            dealloc(
-                self.ptr as *mut u8,
-                Layout::array::<u64>(self.words).expect("layout"),
-            )
+        let (ptr, words) = (self.ptr, self.words);
+        if (POOL_MIN_WORDS..=POOL_MAX_WORDS).contains(&words) {
+            let pooled = BLOCK_POOL
+                .try_with(|p| {
+                    let Ok(mut p) = p.try_borrow_mut() else {
+                        return false;
+                    };
+                    // Make room: drop the oldest blocks first.
+                    while !p.blocks.is_empty()
+                        && (p.blocks.len() >= POOL_MAX_BLOCKS || p.words + words > POOL_MAX_WORDS)
+                    {
+                        let (w, old) = p.blocks.remove(0);
+                        p.words -= w;
+                        // SAFETY: pooled blocks were allocated by `Block::new` with `w` words.
+                        unsafe { dealloc(old as *mut u8, Layout::array::<u64>(w).expect("layout")) }
+                    }
+                    p.blocks.push((words, ptr));
+                    p.words += words;
+                    true
+                })
+                .unwrap_or(false);
+            if pooled {
+                return;
+            }
         }
+        unsafe { dealloc(ptr as *mut u8, Layout::array::<u64>(words).expect("layout")) }
     }
 }
 
@@ -337,9 +406,7 @@ pub fn make_bignum<A: TermAlloc + ?Sized>(a: &mut A, neg: bool, limbs: &[u64]) -
             },
             n,
         );
-        for (i, l) in limbs[..n].iter().enumerate() {
-            *p.add(1 + i) = *l;
-        }
+        core::ptr::copy_nonoverlapping(limbs.as_ptr(), p.add(1), n);
     }
     Eterm::make_boxed(p)
 }

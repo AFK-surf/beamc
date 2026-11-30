@@ -128,7 +128,7 @@ pub fn add<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
         }
         return float_result(a, f + g);
     }
-    Ok(int_of(x)?.add(&int_of(y)?).to_term(a))
+    crate::bignum::add_terms(a, x, y, false).ok_or_else(Exc::badarith)
 }
 
 pub fn sub<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
@@ -144,7 +144,7 @@ pub fn sub<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
         };
         return float_result(a, f - g);
     }
-    Ok(int_of(x)?.sub(&int_of(y)?).to_term(a))
+    crate::bignum::add_terms(a, x, y, true).ok_or_else(Exc::badarith)
 }
 
 pub fn mul<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
@@ -160,7 +160,7 @@ pub fn mul<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
         };
         return float_result(a, f * g);
     }
-    Ok(int_of(x)?.mul(&int_of(y)?).to_term(a))
+    crate::bignum::mul_terms(a, x, y).ok_or_else(Exc::badarith)
 }
 
 /// `/` (always float).
@@ -184,8 +184,9 @@ pub fn int_div<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResul
         }
         return Ok(heap::make_int(a, i / j));
     }
-    let (q, _) = int_of(x)?.divrem(&int_of(y)?).ok_or_else(Exc::badarith)?;
-    Ok(q.to_term(a))
+    crate::bignum::divrem_terms(a, x, y, false)
+        .flatten()
+        .ok_or_else(Exc::badarith)
 }
 
 pub fn rem<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
@@ -195,8 +196,9 @@ pub fn rem<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
         }
         return Ok(Eterm::small(i % j));
     }
-    let (_, r) = int_of(x)?.divrem(&int_of(y)?).ok_or_else(Exc::badarith)?;
-    Ok(r.to_term(a))
+    crate::bignum::divrem_terms(a, x, y, true)
+        .flatten()
+        .ok_or_else(Exc::badarith)
 }
 
 pub fn bitop<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, op: u8) -> BifResult {
@@ -371,7 +373,13 @@ fn rounding(p: &mut Process, x: Eterm, f: fn(f64) -> f64) -> BifResult {
     if !x.is_float() {
         return Err(Exc::badarg());
     }
-    Ok(Int::from_f64_trunc(f(x.float_value())).to_term(p))
+    let r = f(x.float_value());
+    // Integral floats in the small range (|r| < 2^59, exactly representable as i64): no
+    // bignum detour (fasta truncates one float per output character).
+    if r.abs() < (1u64 << 59) as f64 {
+        return Ok(Eterm::small(r as i64));
+    }
+    Ok(Int::from_f64_trunc(r).to_term(p))
 }
 fn b_trunc(p: &mut Process, a: &[Eterm]) -> BifResult {
     rounding(p, a[0], f64::trunc)
@@ -707,7 +715,7 @@ fn b_keysearch(p: &mut Process, a: &[Eterm]) -> BifResult {
     if r == Eterm::FALSE {
         return Ok(r);
     }
-    Ok(heap::make_tuple(p, &[atom::atom("value"), r]))
+    Ok(heap::make_tuple(p, &[crate::atom!("value"), r]))
 }
 fn b_append(p: &mut Process, a: &[Eterm]) -> BifResult {
     if a[0].proper_list_len().is_none() {
@@ -1004,7 +1012,7 @@ fn b_maps_find(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     match map::get(a[1], a[0]) {
         Some(v) => Ok(heap::make_tuple(p, &[Eterm::OK, v])),
-        None => Ok(atom::atom("error")),
+        None => Ok(crate::atom!("error")),
     }
 }
 fn b_is_map_key(p: &mut Process, a: &[Eterm]) -> BifResult {
@@ -1043,7 +1051,7 @@ fn b_maps_take(p: &mut Process, a: &[Eterm]) -> BifResult {
             let m = map::remove(p, a[1], a[0]);
             Ok(heap::make_tuple(p, &[v, m]))
         }
-        None => Ok(atom::atom("error")),
+        None => Ok(crate::atom!("error")),
     }
 }
 fn b_maps_keys(p: &mut Process, a: &[Eterm]) -> BifResult {
@@ -1109,7 +1117,7 @@ fn record_err(p: &mut Process, rec: Eterm, e: record::RecordError) -> Exc {
             let d = record::desc_of(rec);
             let mn = heap::make_tuple(p, &[d.module, d.name]);
             let inner = heap::make_tuple(p, &[mn, f]);
-            Exc::error2(p, atom::atom("badfield"), inner)
+            Exc::error2(p, crate::atom!("badfield"), inner)
         }
     }
 }
@@ -1170,7 +1178,7 @@ fn b_records_create(p: &mut Process, a: &[Eterm]) -> BifResult {
             None => {
                 let mn = heap::make_tuple(p, &[d.module, d.name]);
                 let inner = heap::make_tuple(p, &[mn, *f]);
-                return Err(Exc::error2(p, atom::atom("novalue"), inner));
+                return Err(Exc::error2(p, crate::atom!("novalue"), inner));
             }
         }
     }
@@ -1209,7 +1217,7 @@ fn b_unlink(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(Eterm::TRUE)
 }
 fn b_monitor(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if a[0] != atom::atom("process") {
+    if a[0] != crate::atom!("process") {
         return Err(Exc::badarg());
     }
     if !a[1].is_pid() && !a[1].is_atom() {
@@ -1222,7 +1230,7 @@ fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     let r = scheduler::demonitor(p, a[0]);
-    if a.len() == 2 && a[1].list_iter().any(|o| o == atom::atom("flush")) {
+    if a.len() == 2 && a[1].list_iter().any(|o| o == crate::atom!("flush")) {
         // Drop a pending DOWN for this monitor.
         let rid = a[0].word(0);
         while let Some(m) = p.mbox.peek() {
@@ -1259,11 +1267,11 @@ fn b_throw(_: &mut Process, a: &[Eterm]) -> BifResult {
 }
 fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
     let flag = a[0];
-    if flag == atom::atom("trap_exit") {
+    if flag == crate::atom!("trap_exit") {
         let new = bool_arg(a[1])?;
         return Ok(Eterm::from_bool(std::mem::replace(&mut p.trap_exit, new)));
     }
-    if flag == atom::atom("priority") {
+    if flag == crate::atom!("priority") {
         let pr = crate::process::Priority::from_atom(a[1]).ok_or_else(Exc::badarg)?;
         let old = p
             .shared()
@@ -1271,12 +1279,12 @@ fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
             .swap(pr as u8, std::sync::atomic::Ordering::Relaxed);
         return Ok(crate::process::Priority::from_u8(old).atom());
     }
-    if flag == atom::atom("fullsweep_after") {
+    if flag == crate::atom!("fullsweep_after") {
         let n = as_usize(a[1])?;
         let old = std::mem::replace(&mut p.heap.fullsweep_after, n.min(u32::MAX as usize) as u32);
         return Ok(Eterm::small(old as i64));
     }
-    if flag == atom::atom("min_heap_size") {
+    if flag == crate::atom!("min_heap_size") {
         let n = as_usize(a[1])?;
         let old = std::mem::replace(&mut p.heap.min_heap, n.max(crate::process::MIN_HEAP_SIZE));
         return Ok(Eterm::small(old as i64));
@@ -1320,14 +1328,14 @@ fn b_processes(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(heap::make_list(p, &pids))
 }
 fn b_send(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let prio = a.len() == 3 && a[2].list_iter().any(|o| o == atom::atom("priority"));
+    let prio = a.len() == 3 && a[2].list_iter().any(|o| o == crate::atom!("priority"));
     scheduler::send(Some(p), a[0], a[1], prio).map_err(|_| Exc::badarg())?;
     Ok(if a.len() == 3 { Eterm::OK } else { a[1] })
 }
 fn b_alias(p: &mut Process, a: &[Eterm]) -> BifResult {
     let prio = a
         .first()
-        .is_some_and(|o| o.list_iter().any(|x| x == atom::atom("priority")));
+        .is_some_and(|o| o.list_iter().any(|x| x == crate::atom!("priority")));
     Ok(scheduler::alias(p, prio))
 }
 fn b_unalias(p: &mut Process, a: &[Eterm]) -> BifResult {
@@ -1354,7 +1362,7 @@ fn b_start_timer(p: &mut Process, a: &[Eterm]) -> BifResult {
     let msg = OwnedTerm::build(|f| {
         let r = heap::make_ref(f, tref, 0);
         let m = heap::copy_term(a[2], f);
-        heap::make_tuple(f, &[atom::atom("timeout"), r, m])
+        heap::make_tuple(f, &[crate::atom!("timeout"), r, m])
     });
     let real = scheduler::send_after(ms, dest, msg);
     // Alias the user-visible ref to the scheduled timer id.
@@ -1486,7 +1494,7 @@ fn b_process_info(p: &mut Process, a: &[Eterm]) -> BifResult {
             }
             "garbage_collection" => {
                 let n = Eterm::small(p.heap.gc_count as i64);
-                let t = heap::make_tuple(p, &[atom::atom("minor_gcs"), n]);
+                let t = heap::make_tuple(p, &[crate::atom!("minor_gcs"), n]);
                 heap::make_list(p, &[t])
             }
             _ => return Ok(Eterm::UNDEFINED),
@@ -1712,7 +1720,7 @@ fn b_plain_arguments(p: &mut Process, _: &[Eterm]) -> BifResult {
 }
 /// `erlang:get_module_info/1,2` (closed world: only the module name is known at run time).
 fn b_get_module_info(_: &mut Process, a: &[Eterm]) -> BifResult {
-    if a.len() == 2 && a[1] == atom::atom("module") {
+    if a.len() == 2 && a[1] == crate::atom!("module") {
         return Ok(a[0]);
     }
     Ok(Eterm::NIL)
@@ -1724,18 +1732,18 @@ fn b_display_string(_: &mut Process, a: &[Eterm]) -> BifResult {
     let (dev, s) = if a.len() == 2 {
         (a[0], a[1])
     } else {
-        (atom::atom("stdout"), a[0])
+        (crate::atom!("stdout"), a[0])
     };
     let text = if s.is_binary() {
         String::from_utf8_lossy(&crate::binary::to_bytes(s)).into_owned()
     } else {
         path_text(s).ok_or_else(Exc::badarg)?
     };
-    if dev == atom::atom("stderr") {
+    if dev == crate::atom!("stderr") {
         let mut e = std::io::stderr().lock();
         let _ = e.write_all(text.as_bytes());
         let _ = e.flush();
-    } else if dev == atom::atom("stdout") {
+    } else if dev == crate::atom!("stdout") {
         let mut o = std::io::stdout().lock();
         let _ = o.write_all(text.as_bytes());
         let _ = o.flush();
@@ -1752,60 +1760,60 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     let cpus = std::thread::available_parallelism()
         .map(|x| x.get())
         .unwrap_or(1);
-    if item == atom::atom("schedulers") || item == atom::atom("schedulers_online") {
+    if item == crate::atom!("schedulers") || item == crate::atom!("schedulers_online") {
         return Ok(n(rt.schedulers.len()));
     }
-    if item == atom::atom("logical_processors")
-        || item == atom::atom("logical_processors_available")
-        || item == atom::atom("logical_processors_online")
+    if item == crate::atom!("logical_processors")
+        || item == crate::atom!("logical_processors_available")
+        || item == crate::atom!("logical_processors_online")
     {
         return Ok(n(cpus));
     }
-    if item == atom::atom("wordsize") {
+    if item == crate::atom!("wordsize") {
         return Ok(n(8));
     }
     if item.is_tuple()
         && item.tuple_elems().len() == 2
-        && item.tuple_elems()[0] == atom::atom("wordsize")
+        && item.tuple_elems()[0] == crate::atom!("wordsize")
     {
         return Ok(n(8));
     }
-    if item == atom::atom("otp_release") {
+    if item == crate::atom!("otp_release") {
         return Ok(heap::make_charlist(p, "29"));
     }
-    if item == atom::atom("version") {
+    if item == crate::atom!("version") {
         return Ok(heap::make_charlist(p, "beamrt"));
     }
-    if item == atom::atom("machine") {
+    if item == crate::atom!("machine") {
         return Ok(heap::make_charlist(p, "BEAM"));
     }
-    if item == atom::atom("system_architecture") {
+    if item == crate::atom!("system_architecture") {
         let arch = format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS);
         return Ok(heap::make_charlist(p, &arch));
     }
-    if item == atom::atom("process_count") {
+    if item == crate::atom!("process_count") {
         return Ok(n(rt.process_count()));
     }
-    if item == atom::atom("atom_count") {
+    if item == crate::atom!("atom_count") {
         return Ok(n(atom::count()));
     }
-    if item == atom::atom("dirty_cpu_schedulers")
-        || item == atom::atom("dirty_cpu_schedulers_online")
+    if item == crate::atom!("dirty_cpu_schedulers")
+        || item == crate::atom!("dirty_cpu_schedulers_online")
     {
         return Ok(n(crate::nif::dirty_scheduler_count(
             crate::nif::DirtyKind::Cpu,
         )));
     }
-    if item == atom::atom("dirty_io_schedulers") {
+    if item == crate::atom!("dirty_io_schedulers") {
         return Ok(n(crate::nif::dirty_scheduler_count(
             crate::nif::DirtyKind::Io,
         )));
     }
-    if item == atom::atom("thread_pool_size") {
+    if item == crate::atom!("thread_pool_size") {
         return Ok(n(0));
     }
-    if item == atom::atom("emu_flavor") {
-        return Ok(atom::atom("aot"));
+    if item == crate::atom!("emu_flavor") {
+        return Ok(crate::atom!("aot"));
     }
     Err(Exc::badarg())
 }
