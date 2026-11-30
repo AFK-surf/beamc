@@ -288,14 +288,19 @@ fn e2e_native_records_eep79() {
 /// Builds `e2e_nif.c` (plain `erl_nif.h` C) into `<dir>/e2e_nif.so`; returns the load path
 /// without extension, as `erlang:load_nif/2` expects.
 fn build_nif_so() -> PathBuf {
+    build_named_nif_so("e2e_nif")
+}
+
+/// Builds `e2e_fixtures/<name>.c` into `<dir>/<name>.so`; returns the load path.
+fn build_named_nif_so(name: &str) -> PathBuf {
     let dir = out_dir().join("nif");
     std::fs::create_dir_all(&dir).unwrap();
-    let so = dir.join("e2e_nif.so");
+    let so = dir.join(format!("{name}.so"));
     let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
     let mut cmd = Command::new(cc);
     cmd.args(["-shared", "-fPIC", "-O2", "-Wall", "-Werror", "-I"])
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../beamrt/include"))
-        .arg(e2e_fixture("e2e_nif.c"))
+        .arg(e2e_fixture(&format!("{name}.c")))
         .arg("-o")
         .arg(&so);
     if cfg!(target_os = "macos") {
@@ -307,7 +312,7 @@ fn build_nif_so() -> PathBuf {
         "cc failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    dir.join("e2e_nif")
+    dir.join(name)
 }
 
 #[test]
@@ -330,6 +335,88 @@ fn e2e_dynamic_so_nif_loaded_and_called_from_compiled_beam() {
             "reload",
         ]
     );
+}
+
+/// Track 7B: `-nifs` stubs reached by *direct local calls* and local funs (no `M:F/A`)
+/// run their Erlang fallback body before `erlang:load_nif/2` and the `.so` NIF after it
+/// (`nif_start` → `beamrt_prim` loaded check → resolver tail call). The dirty CPU/IO NIFs
+/// (20 ms each, plus a normal → dirty CPU → normal `enif_schedule_nif` chain) run on the
+/// dirty pools while a ticker process keeps running on the single normal scheduler.
+/// Expected output = OTP 29.1.2 `erl +S 1 -noshell -s e2e_nifl main -s init stop`.
+#[test]
+fn e2e_nif_start_direct_local_call_and_dirty_nifs() {
+    let path = build_named_nif_so("e2e_nifl");
+    let exe = build_exe("e2e_nifl", &[e2e_fixture("e2e_nifl.beam")], "e2e_nifl", true);
+    let out = run_exe(
+        &exe,
+        &[
+            ("E2E_NIF_PATH", path.to_str().unwrap()),
+            ("BEAMRT_SCHEDULERS", "1"),
+        ],
+    );
+    assert_eq!(
+        lines(&out),
+        [
+            "{fallback,1,2}",
+            "{fallback,3,4}",
+            "{fallback_cpu,20}",
+            "{caught,not_loaded}",
+            "ok",
+            "3",
+            "7",
+            "40000000002",
+            "{caught,badarg}",
+            "{2,3,{2,1}}",
+            "true",
+            "true",
+        ]
+    );
+}
+
+/// `.beam`s of `e2e_fixtures/<dir>/`, sorted.
+fn fixture_dir_beams(dir: &str) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(e2e_fixture(dir))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "beam"))
+        .collect();
+    v.sort();
+    v
+}
+
+/// Track 7B: real `l4h-sandbox` control-plane code natively. `e2e_fixtures/l4h/` holds the
+/// (`beam_lib:strip`ped) `.beam`s of `gleam export erlang-shipment` of `l4h-sandbox/control`
+/// (Gleam 1.19, OTP 29.1.2) that `e2e_l4h` reaches: `sbx@labels`, `sbx@github_acl`,
+/// `gleam_stdlib`, `gleam_json`, plus OTP 29 `stdlib`'s `json`, `string`, `unicode`,
+/// `unicode_util` and `maps`. `e2e_l4h` also exercises the Track 6D BIFs (`ets`,
+/// `persistent_term`, `atomics`, `counters`, `binary`, `math`, `unicode`, ETF). The expected
+/// stdout (`e2e_l4h.expected`) is OTP 29.1.2 `erl -noshell -s e2e_l4h main -s init stop`.
+#[test]
+fn e2e_l4h_sandbox_gleam_modules_and_otp29_bifs_match_erl() {
+    let mut beams = vec![e2e_fixture("e2e_l4h.beam"), e2e_fixture("otp29_lists.beam")];
+    beams.extend(fixture_dir_beams("l4h"));
+    // Verified-core pipeline without the oracle witnesses: the oracle's IRC on
+    // `unicode_util` (930 KB of .text) costs ~1 min in a debug test build; the oracle path is
+    // covered by the release CLI run in the PR evidence and by the other e2e tests.
+    let exe = build_exe("e2e_l4h", &beams, "e2e_l4h", false);
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_l4h.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
+/// Track 7B acceptance test of the F2 `mach.rs` wire-up: `sbx@config` (l4h-sandbox) has
+/// closures with more than 16 arguments + captures, which `mach` rejects today
+/// ("MakeFun arity mismatch") until it stores x registers >= 16 through
+/// `ProcessCtx.x_extra`. The runtime side (`beamrt_ensure_x_extra`, GC roots, resolvers)
+/// is in place and covered by `beamrt` `runtime_tests::f2_*`.
+#[test]
+#[ignore = "needs the F2 x_extra wire-up in mach.rs (owned by Track 7A)"]
+fn e2e_l4h_sandbox_f2_sbx_config_match_erl() {
+    let mut beams = vec![e2e_fixture("e2e_l4h_f2.beam"), e2e_fixture("otp29_lists.beam")];
+    beams.extend(fixture_dir_beams("l4h"));
+    beams.extend(fixture_dir_beams("l4h_f2"));
+    let exe = build_exe("e2e_l4h_f2", &beams, "e2e_l4h_f2", true);
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_l4h_f2.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
 }
 
 #[test]

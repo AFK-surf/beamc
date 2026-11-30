@@ -821,8 +821,10 @@ fn bin_bytes(t: Eterm) -> Result<&'static [u8], Exc> {
     binary::as_bytes(t).ok_or_else(Exc::badarg)
 }
 
-/// Search patterns: a non-empty binary or a non-empty list of non-empty binaries.
+/// Search patterns: a non-empty binary, a non-empty list of non-empty binaries, or a
+/// `binary:compile_pattern/1` result (`{bm | ac, Pattern}`).
 fn patterns(t: Eterm) -> Result<Vec<&'static [u8]>, Exc> {
+    let t = compiled_pattern_source(t).unwrap_or(t);
     let v: Vec<Eterm> = if t.is_binary() { vec![t] } else { list_vec(t)? };
     if v.is_empty() {
         return Err(Exc::badarg());
@@ -1040,6 +1042,22 @@ pub fn binary_at(_: &mut Process, x: &[Eterm]) -> BifResult {
     hay.get(i)
         .map(|b| Eterm::small(*b as i64))
         .ok_or_else(Exc::badarg)
+}
+
+/// The pattern a `binary:compile_pattern/1` result was compiled from.
+fn compiled_pattern_source(t: Eterm) -> Option<Eterm> {
+    let e = if t.is_tuple() { t.tuple_elems() } else { &[] };
+    (e.len() == 2 && (e[0] == crate::atom!("bm") || e[0] == crate::atom!("ac"))).then(|| e[1])
+}
+
+/// `binary:compile_pattern/1`: validates the pattern and returns `{bm, P}` (one pattern) or
+/// `{ac, P}` (several), accepted by `match`/`matches`/`split`/`replace`. Matching is done on
+/// demand, so the "compiled" form only carries the validated source pattern.
+pub fn binary_compile_pattern(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let n = patterns(x[0])?.len();
+    let src = compiled_pattern_source(x[0]).unwrap_or(x[0]);
+    let kind = if n == 1 { crate::atom!("bm") } else { crate::atom!("ac") };
+    Ok(heap::make_tuple(p, &[kind, src]))
 }
 
 pub fn binary_first(_: &mut Process, x: &[Eterm]) -> BifResult {
@@ -1632,4 +1650,61 @@ pub fn unicode_characters_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
             Ok(heap::make_tuple(p, &[a("error"), bin, rest]))
         }
     }
+}
+
+// ------------------------------------------------------------------------------------------
+// erts_internal map iteration (OTP 29 `maps:next/1`, `maps:to_list/1` on iterators,
+// `maps:iterator/2`), compiled `stdlib` `maps` code calls these.
+// ------------------------------------------------------------------------------------------
+
+/// `erts_internal:map_next(Path, Map, iterator | Acc)`. `Path` is `0` (start of the
+/// unordered iteration) or a list of the keys still to visit (ordered iterators, and the
+/// form this runtime continues an unordered iteration with, so each step is O(log n)).
+/// With `iterator`: `{K, V, [Path' | Map]}` or `none`. With a list `Acc`: every remaining
+/// `{K, V}` prepended to `Acc` (what `maps:to_list_internal/1` expects).
+pub fn erts_internal_map_next(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let (path, m, acc) = (x[0], x[1], x[2]);
+    if !m.is_map() {
+        return Err(Exc::badarg());
+    }
+    let keys: Vec<Eterm> = if path.is_small() {
+        let skip = usize::try_from(path.small_value()).map_err(|_| Exc::badarg())?;
+        map::sorted_entries(m)
+            .into_iter()
+            .skip(skip)
+            .map(|(k, _)| k)
+            .collect()
+    } else if path.proper_list_len().is_some() {
+        path.list_iter().collect()
+    } else {
+        return Err(Exc::badarg());
+    };
+    let value = |k: Eterm| map::get(m, k).ok_or_else(Exc::badarg);
+    if acc == crate::atom!("iterator") {
+        let Some((&k, rest)) = keys.split_first() else {
+            return Ok(crate::atom!("none"));
+        };
+        let v = value(k)?;
+        let rest = heap::make_list(p, rest);
+        let it = heap::make_cons(p, rest, m);
+        return Ok(heap::make_tuple(p, &[k, v, it]));
+    }
+    if acc.proper_list_len().is_none() {
+        return Err(Exc::badarg());
+    }
+    let mut out = acc;
+    for &k in keys.iter().rev() {
+        let kv = heap::make_tuple(p, &[k, value(k)?]);
+        out = heap::make_cons(p, kv, out);
+    }
+    Ok(out)
+}
+
+/// `erts_internal:cmp_term(A, B)`: -1, 0 or 1 in standard term order.
+pub fn erts_internal_cmp_term(_: &mut Process, x: &[Eterm]) -> BifResult {
+    Ok(Eterm::small(match crate::term::cmp(x[0], x[1]) {
+        core::cmp::Ordering::Less => -1,
+        core::cmp::Ordering::Equal => 0,
+        core::cmp::Ordering::Greater => 1,
+    }))
 }

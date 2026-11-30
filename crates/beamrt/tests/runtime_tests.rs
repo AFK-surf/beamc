@@ -2615,3 +2615,201 @@ fn bifs_otp_semantics_review_fixes() {
     });
     assert_eq!(r, "normal");
 }
+
+// ------------------------------------------------------------------------------------------
+// F2 (Track 7B): lazily allocated `x_extra` overflow registers x[16..256]
+// ------------------------------------------------------------------------------------------
+
+mod f2_xextra {
+    use beamc_core::abi;
+    use beamrt::process::{from_ctx, ProcessCtx};
+    use beamrt::term::Eterm;
+
+    /// Sum of the small integers in `x[0..n]`; tuples `{I}` count as `I`.
+    pub fn sum_x(ctx: *mut ProcessCtx, n: usize) -> u64 {
+        let p = unsafe { from_ctx(ctx) };
+        let mut s = 0i64;
+        for i in 0..n {
+            let t = p.x(i);
+            s += if t.is_tuple() {
+                t.tuple_elems()[0].small_value()
+            } else {
+                t.small_value()
+            };
+        }
+        Eterm::small(s).0
+    }
+
+    /// `dbg_ieval`-shaped closure body: 20 user arguments + 1 free variable (x0..x20).
+    pub extern "C" fn sum21(ctx: *mut ProcessCtx) -> u64 {
+        sum_x(ctx, 21)
+    }
+
+    /// `l4h-sandbox sbx@sandboxes`-shaped closure body: 1 user argument + 38 free
+    /// variables (x0..x38).
+    pub extern "C" fn sum39(ctx: *mut ProcessCtx) -> u64 {
+        sum_x(ctx, 39)
+    }
+
+    /// 30-argument export (`fake_mod:sum30/30`).
+    pub extern "C" fn sum30(ctx: *mut ProcessCtx) -> u64 {
+        sum_x(ctx, 30)
+    }
+
+    pub const _ASSERT: () = assert!(abi::CTX_X_MAX_ARGS == 256);
+}
+
+#[test]
+fn f2_x_extra_is_lazy_and_ctx_layout_matches_abi() {
+    use beamc_core::abi;
+    let r = run(|p| {
+        // No overflow buffer until a register >= 16 is touched.
+        assert!(p.process().ctx.x_extra.is_null());
+        assert!(p.process().x_extra_buf.is_none());
+        assert_eq!(p.process().x_capacity(), abi::CTX_X_REG_COUNT);
+        assert_eq!(p.x(200), Eterm::NIL, "absent overflow registers read as []");
+        p.set_x(15, Eterm::small(15));
+        assert!(p.process().ctx.x_extra.is_null(), "x15 is still in the ctx");
+        p.set_x(16, Eterm::small(16));
+        p.set_x(255, Eterm::small(255));
+        let xe = p.process().ctx.x_extra;
+        assert!(!xe.is_null());
+        assert_eq!(p.process().x_capacity(), abi::CTX_X_MAX_ARGS);
+        // Raw layout seen by compiled code: ctx.x_extra[i - 16] is x[i].
+        unsafe {
+            let ctx = p.process().ctx_ptr() as *const u8;
+            let raw = *(ctx.add(abi::CTX_OFF_X_EXTRA as usize) as *const *const u64);
+            assert_eq!(raw, xe as *const u64);
+            assert_eq!(*raw, Eterm::small(16).0);
+            assert_eq!(*raw.add(255 - 16), Eterm::small(255).0);
+        }
+        // `beamrt_ensure_x_extra` returns the same (stable) buffer.
+        let ctx = p.process().ctx_ptr();
+        let got = unsafe { beamrt::exports::beamrt_ensure_x_extra(ctx) };
+        assert_eq!(got as *mut u64, xe);
+        assert_eq!(std::mem::size_of::<beamrt::process::ProcessCtx>(), abi::CTX_SIZE_BYTES);
+    });
+    assert_eq!(r, "normal");
+    // A fresh process allocating the buffer only through the thunk.
+    let r = run(|p| {
+        let ctx = p.process().ctx_ptr();
+        let xe = unsafe { beamrt::exports::beamrt_ensure_x_extra(ctx) } as *mut u64;
+        assert!(!xe.is_null());
+        unsafe { *xe.add(4) = Eterm::small(7).0 };
+        assert_eq!(p.x(20), Eterm::small(7));
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn f2_closure_user20_free1_dbg_ieval_shape() {
+    use beamrt::exports::*;
+    let r = run(|p| {
+        let ctx = p.process().ctx_ptr();
+        unsafe {
+            p.set_x(0, Eterm::small(1000));
+            let fun = Eterm(beamrt_make_fun(ctx, f2_xextra::sum21 as *const () as u64, 20, 1));
+            assert!(fun.is_fun());
+            for i in 0..20 {
+                p.set_x(i, Eterm::small(i as i64 + 1));
+            }
+            let code = beamrt_apply_fun(ctx, fun.0, 20);
+            assert_eq!(code as usize, f2_xextra::sum21 as *const () as usize);
+            assert_eq!(p.x(20), Eterm::small(1000), "free variable lands in x20 (x_extra[4])");
+            assert_eq!(Eterm(f2_xextra::sum21(ctx)), Eterm::small(210 + 1000));
+            // erlang:apply(Fun, Args) with 20 args.
+            let args: Vec<Eterm> = (1..=20).map(Eterm::small).collect();
+            let l = p.list(&args);
+            p.set_x(0, fun);
+            p.set_x(1, l);
+            let code = beamrt_apply_mfa(ctx, a("erlang").0, a("apply").0, 2);
+            assert_eq!(code as usize, f2_xextra::sum21 as *const () as usize);
+            assert_eq!(Eterm(f2_xextra::sum21(ctx)), Eterm::small(1210));
+            // Wrong arity is still badarity.
+            assert_eq!(beamrt_apply_fun(ctx, fun.0, 19), 0);
+            assert!(format!("{}", Eterm(p.process().ctx.exc_reason)).starts_with("{badarity,"));
+            p.process().ctx.exc_class = beamc_core::abi::EXC_NONE;
+        }
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn f2_closure_user1_free38_l4h_shape_survives_gc_with_x_extra_roots() {
+    use beamrt::exports::*;
+    let r = run(|p| {
+        let ctx = p.process().ctx_ptr();
+        unsafe {
+            // 38 boxed free variables {I}, created in x0..x37 (x16.. in x_extra).
+            for i in 0..38 {
+                let t = p.tuple(&[Eterm::small(i as i64 + 1)]);
+                p.set_x(i, t);
+            }
+            let fun = Eterm(beamrt_make_fun(ctx, f2_xextra::sum39 as *const () as u64, 1, 38));
+            assert!(fun.is_fun());
+            let root = p.push_root(fun);
+            // Garbage + full GC: the fun (root) and its 38 captures move.
+            for i in 0..20_000 {
+                let _ = p.tuple(&[Eterm::small(i), Eterm::small(i)]);
+            }
+            p.gc(true);
+            let fun = p.root(root);
+            p.set_x(0, Eterm::small(5));
+            let code = beamrt_apply_fun(ctx, fun.0, 1);
+            assert_eq!(code as usize, f2_xextra::sum39 as *const () as usize);
+            // x1..x38 hold the captured tuples; make them the only references (drop the
+            // fun root) and GC with all 39 x registers live: x_extra entries are roots.
+            let _ = p.pop_root();
+            let before: Vec<u64> = (16..39).map(|i| p.x(i).0).collect();
+            for i in 0..20_000 {
+                let _ = p.tuple(&[Eterm::small(i), Eterm::small(i)]);
+            }
+            p.process().live_x = 39;
+            p.gc(true);
+            p.process().live_x = beamc_core::abi::CTX_X_REG_COUNT;
+            let after: Vec<u64> = (16..39).map(|i| p.x(i).0).collect();
+            assert_ne!(before, after, "overflow registers were evacuated (moved)");
+            // Overwrite the freed space and check every capture is intact.
+            for i in 0..20_000 {
+                let _ = p.tuple(&[Eterm::small(-i), Eterm::small(-i)]);
+            }
+            for i in 1..39 {
+                let t = p.x(i);
+                assert!(t.is_tuple(), "x{i} is not a tuple after GC: {t}");
+                assert_eq!(t.tuple_elems()[0], Eterm::small(i as i64), "x{i} corrupted");
+            }
+            assert_eq!(Eterm(f2_xextra::sum39(ctx)), Eterm::small(5 + 38 * 39 / 2));
+        }
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn f2_apply_mfa_with_30_args_and_erlang_apply_3() {
+    use beamrt::exports::*;
+    register_export(a("fake_mod"), a("sum30"), 30, f2_xextra::sum30 as *const () as usize);
+    let r = run(|p| {
+        let ctx = p.process().ctx_ptr();
+        unsafe {
+            for i in 0..30 {
+                p.set_x(i, Eterm::small(i as i64));
+            }
+            let code = beamrt_apply_mfa(ctx, a("fake_mod").0, a("sum30").0, 30);
+            assert_eq!(code as usize, f2_xextra::sum30 as *const () as usize);
+            assert_eq!(Eterm(f2_xextra::sum30(ctx)), Eterm::small(435));
+            // erlang:apply(fake_mod, sum30, [100, ..., 129]).
+            let args: Vec<Eterm> = (100..130).map(Eterm::small).collect();
+            let l = p.list(&args);
+            p.set_x(0, a("fake_mod"));
+            p.set_x(1, a("sum30"));
+            p.set_x(2, l);
+            let code = beamrt_apply_mfa(ctx, a("erlang").0, a("apply").0, 3);
+            assert_eq!(code as usize, f2_xextra::sum30 as *const () as usize);
+            assert_eq!(Eterm(f2_xextra::sum30(ctx)), Eterm::small(3435));
+            // 256 arguments is beyond the register file: undef, no out-of-bounds access.
+            assert_eq!(beamrt_apply_mfa(ctx, a("fake_mod").0, a("sum30").0, 256), 0);
+            p.process().ctx.exc_class = beamc_core::abi::EXC_NONE;
+        }
+    });
+    assert_eq!(r, "normal");
+}

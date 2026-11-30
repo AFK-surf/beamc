@@ -533,7 +533,7 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
     let Some((op, mut rd)) = descriptor(desc) else {
         return err(p, Exc::badarg());
     };
-    let args: Vec<Eterm> = (0..nargs.min(abi::CTX_X_REG_COUNT))
+    let args: Vec<Eterm> = (0..nargs.min(abi::CTX_X_MAX_ARGS))
         .map(|i| p.x(i))
         .collect();
     let a = |i: usize| args.get(i).copied().unwrap_or(Eterm::NIL);
@@ -916,14 +916,26 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
             Ok(t) => ok1(p, t),
             Err(e) => err(p, e),
         },
+        // `[M, F, Arity]` → loaded?; `[]` (legacy marker) → continue.
+        OP_NIF_START if nargs == 3 => b(nif_loaded(a(0), a(1), a(2))),
         OP_NIF_START => 1,
         _ => err(p, Exc::badarg()),
     }
 }
 
+/// Is a NIF loaded for `M:F/Arity` (the `nif_start` check of a `-nifs` stub)?
+fn nif_loaded(m: Eterm, f: Eterm, arity: Eterm) -> bool {
+    match arity.as_small() {
+        Some(n) if m.is_atom() && f.is_atom() && (0..=255).contains(&n) => {
+            crate::nif::lookup(m.atom_id(), f.atom_id(), n as u32).is_some()
+        }
+        _ => false,
+    }
+}
+
 extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    let n = (nargs as usize).min(abi::CTX_X_REG_COUNT);
+    let n = (nargs as usize).min(abi::CTX_X_MAX_ARGS);
     p.live_x = n;
     let r = dispatch(p, desc, n);
     p.live_x = abi::CTX_X_REG_COUNT;

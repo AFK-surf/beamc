@@ -107,7 +107,16 @@ pub const CTX_OFF_SAVED_SP: i32 = 0x58;
 pub const CTX_OFF_SCHEDULER_PTR: i32 = 0x60;
 pub const CTX_OFF_X_REGS: i32 = 0x68;
 pub const CTX_X_REG_COUNT: usize = 16;
-pub const CTX_SIZE_BYTES: usize = 0x68 + CTX_X_REG_COUNT * 8;
+/// F2 (Track 7B): `ProcessCtx.x_extra`, pointer to the process's lazily allocated x
+/// register overflow buffer holding `x[CTX_X_REG_COUNT..CTX_X_MAX_ARGS]` (`x_extra[i - 16]`
+/// is `x[i]`). Null until the process first touches an x register `>= 16`; compiled code
+/// that needs it calls `beamrt_ensure_x_extra(ctx)` (returns the buffer address) first.
+pub const CTX_OFF_X_EXTRA: i32 = 0x68 + (CTX_X_REG_COUNT as i32) * 8;
+/// Size of the full x register file (BEAM: 255 arguments + free variables, plus one).
+pub const CTX_X_MAX_ARGS: usize = 256;
+/// Number of overflow x registers in the `x_extra` buffer.
+pub const CTX_X_EXTRA_COUNT: usize = CTX_X_MAX_ARGS - CTX_X_REG_COUNT;
+pub const CTX_SIZE_BYTES: usize = 0x68 + CTX_X_REG_COUNT * 8 + 8;
 
 /// Exception class codes stored in `ProcessCtx.exc_class`.
 pub const EXC_NONE: u64 = 0;
@@ -163,6 +172,9 @@ pub const SYM_RECORD_MAKE: &str = "beamrt_record_make";
 pub const SYM_BUILD_STACKTRACE: &str = "beamrt_build_stacktrace";
 pub const SYM_REGISTER_EXPORT: &str = "beamrt_register_export";
 pub const SYM_REGISTER_ATOMS: &str = "beamrt_register_atoms";
+/// F2 (Track 7B): `beamrt_ensure_x_extra(ctx) -> *mut u64`: allocates the process's x
+/// register overflow buffer if needed, stores it in `ctx.x_extra` and returns it.
+pub const SYM_ENSURE_X_EXTRA: &str = "beamrt_ensure_x_extra";
 
 /// Compiled-program static tables (symbols defined by `encode`, read by `beamrt` at startup).
 pub const SYM_CODE_START: &str = "beamc_code_start";

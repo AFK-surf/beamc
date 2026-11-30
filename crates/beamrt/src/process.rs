@@ -37,6 +37,8 @@ pub struct ProcessCtx {
     pub saved_sp: usize,
     pub scheduler_ptr: *mut u8,
     pub x_regs: [u64; abi::CTX_X_REG_COUNT],
+    /// `x[16..256]` overflow buffer (`Process::x_extra_buf`), null until first needed.
+    pub x_extra: *mut u64,
 }
 
 // Compile-time verification that `ProcessCtx` matches `beamc_core::abi` byte-for-byte.
@@ -55,6 +57,7 @@ const _: () = {
     assert!(offset_of!(ProcessCtx, saved_sp) == abi::CTX_OFF_SAVED_SP as usize);
     assert!(offset_of!(ProcessCtx, scheduler_ptr) == abi::CTX_OFF_SCHEDULER_PTR as usize);
     assert!(offset_of!(ProcessCtx, x_regs) == abi::CTX_OFF_X_REGS as usize);
+    assert!(offset_of!(ProcessCtx, x_extra) == abi::CTX_OFF_X_EXTRA as usize);
     assert!(core::mem::size_of::<ProcessCtx>() == abi::CTX_SIZE_BYTES);
     // The extension must start right after the frozen prefix and `Process` must start with it.
     assert!(offset_of!(Process, ctx) == 0);
@@ -254,6 +257,8 @@ pub struct Process {
     pub ret_val: u64,
     pub stack_lo: usize,
     pub stack_hi: usize,
+    /// Keeps `cs_regs` 16-byte aligned.
+    pub _pad0: u64,
     pub cs_regs: [u64; 8],
     /// beamc (OS-stack) calling convention: helper to re-invoke when a suspended process is
     /// resumed, and its saved arguments 1..=3 (argument 0 is always `ctx`).
@@ -298,6 +303,9 @@ pub struct Process {
     pub pending_bif: (usize, usize),
     /// NIF call in flight across a dirty-scheduler migration (`nif_bridge::call_nif_xregs`).
     pub nif_call: Option<Box<crate::nif::NifCall>>,
+    /// Lazily allocated x register overflow `x[16..256]` (F2); `ctx.x_extra` points into it.
+    /// Only processes that ever pass more than 16 arguments / captures pay for it.
+    pub x_extra_buf: Option<Box<[u64; abi::CTX_X_EXTRA_COUNT]>>,
 }
 
 unsafe impl Send for Process {}
@@ -396,12 +404,14 @@ impl Process {
                 saved_sp: 0,
                 scheduler_ptr: core::ptr::null_mut(),
                 x_regs: [Eterm::NIL.0; abi::CTX_X_REG_COUNT],
+                x_extra: core::ptr::null_mut(),
             },
             switch_sp: 0,
             yield_reason: Y_NONE,
             ret_val: 0,
             stack_lo: lo,
             stack_hi: hi,
+            _pad0: 0,
             cs_regs: [0; 8],
             resume_fn: 0,
             resume_args: [0; 3],
@@ -433,6 +443,7 @@ impl Process {
             context_switches: 0,
             pending_bif: (0, 0),
             nif_call: None,
+            x_extra_buf: None,
         }
     }
 
@@ -483,11 +494,60 @@ impl Process {
             self.ctx.heap_limit = self.ctx.heap_top;
         }
     }
+    /// x register `i` (`0..CTX_X_MAX_ARGS`); registers `>= 16` live in the lazily allocated
+    /// `x_extra` buffer and read as `[]` while it does not exist.
+    #[inline]
     pub fn x(&self, i: usize) -> Eterm {
-        Eterm(self.ctx.x_regs[i])
+        if i < abi::CTX_X_REG_COUNT {
+            Eterm(self.ctx.x_regs[i])
+        } else {
+            self.x_at(i)
+        }
     }
+    /// Sets x register `i` (`0..CTX_X_MAX_ARGS`), allocating `x_extra` on first use.
+    #[inline]
     pub fn set_x(&mut self, i: usize, t: Eterm) {
-        self.ctx.x_regs[i] = t.0;
+        if i < abi::CTX_X_REG_COUNT {
+            self.ctx.x_regs[i] = t.0;
+        } else {
+            self.set_x_at(i, t);
+        }
+    }
+    /// Slow path of [`Process::x`] for overflow registers.
+    pub fn x_at(&self, i: usize) -> Eterm {
+        if i < abi::CTX_X_REG_COUNT {
+            return Eterm(self.ctx.x_regs[i]);
+        }
+        match &self.x_extra_buf {
+            Some(b) if i < abi::CTX_X_MAX_ARGS => Eterm(b[i - abi::CTX_X_REG_COUNT]),
+            _ => Eterm::NIL,
+        }
+    }
+    /// Slow path of [`Process::set_x`] for overflow registers.
+    pub fn set_x_at(&mut self, i: usize, t: Eterm) {
+        if i < abi::CTX_X_REG_COUNT {
+            self.ctx.x_regs[i] = t.0;
+            return;
+        }
+        assert!(i < abi::CTX_X_MAX_ARGS, "x register {i} out of range");
+        self.ensure_x_extra()[i - abi::CTX_X_REG_COUNT] = t.0;
+    }
+    /// The `x[16..256]` overflow buffer, allocated (all `[]`) on first use; keeps
+    /// `ctx.x_extra` pointing at it.
+    pub fn ensure_x_extra(&mut self) -> &mut [u64; abi::CTX_X_EXTRA_COUNT] {
+        let b = self
+            .x_extra_buf
+            .get_or_insert_with(|| Box::new([Eterm::NIL.0; abi::CTX_X_EXTRA_COUNT]));
+        self.ctx.x_extra = b.as_mut_ptr();
+        b
+    }
+    /// Number of x registers that currently exist (16, or 256 with `x_extra`).
+    pub fn x_capacity(&self) -> usize {
+        if self.x_extra_buf.is_some() {
+            abi::CTX_X_MAX_ARGS
+        } else {
+            abi::CTX_X_REG_COUNT
+        }
     }
 }
 

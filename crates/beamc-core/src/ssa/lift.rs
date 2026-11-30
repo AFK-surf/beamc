@@ -376,7 +376,6 @@ impl<'a, 'p> FnLift<'a, 'p> {
             | OP_LINE
             | OP_EXECUTABLE_LINE
             | OP_DEBUG_LINE
-            | OP_NIF_START
             | OP_ON_LOAD
             | OP_FCLEARERROR
             | OP_FCHECKERROR
@@ -386,6 +385,12 @@ impl<'a, 'p> FnLift<'a, 'p> {
             | OP_RECV_MARKER_RESERVE => {
                 if ins.opcode == OP_RECV_MARKER_RESERVE {
                     self.def_arg(&mut e, &a[0]);
+                }
+            }
+            OP_NIF_START => {
+                // The loaded-NIF path passes the stub's arguments on (`lift_nif_start`).
+                if self.fi.arity as usize <= abi::CTX_X_REG_COUNT {
+                    Self::uses_x_range(&mut e, self.fi.arity);
                 }
             }
             OP_FUNC_INFO | OP_IF_END => {
@@ -1724,6 +1729,49 @@ impl<'a, 'p> FnLift<'a, 'p> {
         }
     }
 
+    /// `nif_start` of a `-nifs` stub `M:F/A`: `loaded = Prim NifStart [M, F, A]` asks the
+    /// runtime whether a NIF is loaded for the stub; if so the stub tail-calls `M:F(Args)`
+    /// through the dynamic resolver (`beamrt_apply_mfa`, which runs NIFs first, including
+    /// dirty-NIF migration), otherwise it falls through into the Erlang fallback body. Direct
+    /// local calls (`f(X)`), local funs and remote calls thus all reach the loaded NIF.
+    /// Stubs with more arguments than the x register file (or inside a handler region, which
+    /// `nif_start` never is in practice) keep the legacy no-op marker.
+    fn lift_nif_start(&mut self, idx: usize) -> Result<(), CompileError> {
+        let arity = self.fi.arity;
+        if arity as usize > abi::CTX_X_REG_COUNT || !self.hstack.is_empty() {
+            self.prim0(PrimOp::NifStart, Vec::new(), None);
+            return Ok(());
+        }
+        let args = self.x_args(arity, idx)?;
+        let mv = self.const_atom_g(self.mc.mod_atom);
+        let fv = self.const_atom_g(self.fi.fun_atom);
+        let av = self.const_small(arity as i64);
+        let loaded = self.new_val(ValType::Bool);
+        self.emit(SsaInstr::Prim {
+            dsts: alloc::vec![loaded],
+            op: PrimOp::NifStart,
+            args: alloc::vec![mv, fv, av],
+            fail: None,
+        });
+        let nif_bb = self.new_block();
+        let cont = self.new_block();
+        self.terminate(SsaTerm::Branch {
+            cond: loaded,
+            then_bb: BlockId(nif_bb),
+            then_args: Vec::new(),
+            else_bb: BlockId(cont),
+            else_args: Vec::new(),
+        });
+        self.cur = Some(nif_bb);
+        self.terminate(SsaTerm::TailCallApply {
+            mod_val: mv,
+            fun_val: fv,
+            args,
+        });
+        self.cur = Some(cont);
+        Ok(())
+    }
+
     /// Lift instruction `idx`; returns how many following instructions it consumed.
     fn lift_instr(&mut self, idx: usize, b: usize) -> Result<usize, CompileError> {
         let ins = &self.m.code[idx];
@@ -1746,7 +1794,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
                 }
             }
             OP_ON_LOAD | OP_FCLEARERROR | OP_FCHECKERROR | OP_LABEL => {}
-            OP_NIF_START => self.prim0(PrimOp::NifStart, Vec::new(), None),
+            OP_NIF_START => self.lift_nif_start(idx)?,
             OP_FUNC_INFO => {
                 let r = self.const_atom_g(abi::ATOM_FUNCTION_CLAUSE);
                 self.terminate(SsaTerm::Raise {
