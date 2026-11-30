@@ -409,7 +409,7 @@ fn bs_append<A: TermAlloc + ?Sized>(
         || first.kind != BS_BINARY
         || !bin.is_bitstring()
         || bin.subtag() != abi::HDR_REFC_BIN
-        || Eterm(first.size).as_small().is_some()
+        || !is_default_size(Eterm(first.size))
         || !matches!(first.unit, 0 | 1 | 8)
     {
         return Ok(None);
@@ -421,7 +421,9 @@ fn bs_append<A: TermAlloc + ?Sized>(
     }
     let rc = bin.word(1) as *mut RcBinary;
     let size = bin.word(0) as usize;
-    let total = size + tail.bytes.len();
+    let Some(total) = size.checked_add(tail.bytes.len()) else {
+        return Err(BadArg);
+    };
     // SAFETY: a live refc binary term keeps `rc` alive; bytes `size..total` are claimed by
     // the successful CAS (no other term can see them yet) and lie within `cap`.
     unsafe {
@@ -446,11 +448,24 @@ fn bs_append<A: TermAlloc + ?Sized>(
     }
 }
 
+/// A segment size meaning "the default / the whole value": `all` or `undefined`.
+fn is_default_size(t: Eterm) -> bool {
+    t == crate::atom!("all") || t == crate::atom!("undefined")
+}
+
 fn write_segments(w: &mut BitWriter, segs: &[BsSegment]) -> Result<(), BadArg> {
     for s in segs {
         let v = Eterm(s.value);
         let little = s.flags & (BS_FLAG_LITTLE | BS_FLAG_NATIVE) != 0;
         let size_t = Eterm(s.size);
+        // A size is a non-negative small or the default: `<<B:foo/binary>>` or a bignum size
+        // is `badarg` (sizes of UTF segments are not used).
+        if matches!(s.kind, BS_INTEGER | BS_FLOAT | BS_BINARY)
+            && size_t.as_small().is_none()
+            && !is_default_size(size_t)
+        {
+            return Err(BadArg);
+        }
         let unit = s.unit.max(1) as u64;
         let explicit = size_t.as_small().map(|x| x as u64 * unit);
         if size_t.as_small().is_some_and(|x| x < 0) {
@@ -909,6 +924,25 @@ mod tests {
         };
         let t = bs_create(&mut f, &[whole(acc), odd]).unwrap();
         assert_eq!(bit_size(t), 8 * want.len() as u64 + 3);
+        // A size that is neither a small nor the default is `badarg`, on the append path
+        // (refc first segment) and the generic one (heap binary) alike.
+        let small_bin = crate::heap::make_binary(&mut f, b"abc");
+        let big = crate::heap::make_bignum(&mut f, false, &[0, 2]); // 1 bsl 65
+        for bad in [crate::atom!("foo"), big, Eterm::NIL] {
+            for bin in [acc, small_bin] {
+                let seg = BsSegment {
+                    size: bad.0,
+                    ..whole(bin)
+                };
+                assert_eq!(bs_create(&mut f, &[seg, byte(1)]), Err(BadArg));
+                assert_eq!(bs_create(&mut f, &[seg]), Err(BadArg));
+            }
+            let int = BsSegment {
+                size: bad.0,
+                ..byte(1)
+            };
+            assert_eq!(bs_create(&mut f, &[int]), Err(BadArg));
+        }
     }
 
     use crate::heap::HeapFrag;
