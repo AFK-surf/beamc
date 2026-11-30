@@ -699,8 +699,8 @@ fn order_by_start(iv: &Intervals) -> Vec<u32> {
 
 /// Built-in linear-scan allocator (Poletto–Sarkar over conservative single intervals).
 pub fn baseline_regalloc(f: &SsaFunction, lv: &Liveness, target: Target) -> FuncRegAllocWitness {
-    let webs = bs_webs(f);
-    baseline_regalloc_w(f, lv, &webs, target)
+    let webs = bs_webs_lv(f, lv);
+    baseline_regalloc_w(f, lv, &webs, target, true)
 }
 
 /// `baseline_regalloc` with the function's match-context webs precomputed.
@@ -709,6 +709,7 @@ pub fn baseline_regalloc_w(
     lv: &Liveness,
     webs: &BsWebs,
     target: Target,
+    color_slots: bool,
 ) -> FuncRegAllocWitness {
     let ri = reg_info(target);
     let iv = compute_intervals(f, lv, webs);
@@ -768,6 +769,20 @@ pub fn baseline_regalloc_w(
         st.active.push(v as u32);
         oi += 1;
     }
+    let mut nslots = st.slot_busy.len() as u32;
+    if color_slots {
+        let (slot, n) = color_spill_slots(f, lv, &st.kind);
+        if n != u32::MAX {
+            let mut v = 0;
+            while v < nv {
+                if st.kind[v] == 2 {
+                    st.idx[v] = slot[v];
+                }
+                v += 1;
+            }
+            nslots = n;
+        }
+    }
     let mut assignments = Vec::new();
     let mut v = 0;
     while v < nv {
@@ -780,8 +795,169 @@ pub fn baseline_regalloc_w(
     }
     FuncRegAllocWitness {
         func: f.id,
-        frame_size: (st.slot_busy.len() as u32) * 8,
+        frame_size: nslots * 8,
         assignments,
+    }
+}
+
+/// Lowest slot whose mark is not `stamp` (grows `marks` when every slot is taken).
+fn lowest_free_slot(marks: &mut Vec<u32>, stamp: u32) -> u32 {
+    let mut s = 0;
+    let mut found = u32::MAX;
+    while s < marks.len() {
+        if found == u32::MAX && marks[s] != stamp {
+            found = s as u32;
+        }
+        s += 1;
+    }
+    if found == u32::MAX {
+        found = marks.len() as u32;
+        marks.push(0);
+    }
+    found
+}
+
+/// Mark the slots of the already-coloured spilled values of `vals` with `stamp`.
+fn forbid_slots(marks: &mut [u32], slot: &[u32], vals: &[ValId], stamp: u32) {
+    let mut i = 0;
+    while i < vals.len() {
+        let x = slot[vals[i].0 as usize];
+        if x != u32::MAX {
+            marks[x as usize] = stamp;
+        }
+        i += 1;
+    }
+}
+
+/// Spill-slot reuse for the baseline allocator (Track 10A): colour the spilled values
+/// (`kind == 2`) by their exact interference instead of the conservative linear-order hulls
+/// of `compute_intervals`. Values are coloured at their definition, blocks in reverse
+/// post-order (dominators first, unreachable blocks last), each taking the lowest slot not
+/// held by a spilled value live after the definition (or, for block parameters, live into
+/// the block) — exactly the clashes `validate_block` checks. In strict SSA (every use
+/// dominated by its definition, which `lower_rt` verifies) a value interfering with `v` and
+/// defined earlier in this order is live at `v`'s definition, so this greedy colouring of
+/// the chordal interference graph is optimal for reachable code. Long EEx / HEEx templates
+/// (thousands of short-lived temporaries whose hulls span the function because their
+/// case-clause failure blocks are laid out last) shrink from >13,000 slots to max-live.
+/// Returns `(slot per value, slot count)`, or `(_, u32::MAX)` when some spilled value has no
+/// definition (the caller keeps the hull slots; `validate_regalloc` judges either result).
+fn color_spill_slots(f: &SsaFunction, lv: &Liveness, kind: &[u8]) -> (Vec<u32>, u32) {
+    let nv = f.val_types.len();
+    let nb = f.blocks.len();
+    let mut slot: Vec<u32> = Vec::new();
+    slot.resize(nv, u32::MAX);
+    let g = crate::opt::cfg::build(f);
+    let mut order: Vec<usize> = Vec::with_capacity(nb);
+    let mut i = 0;
+    while i < g.rpo.len() {
+        order.push(g.rpo[i] as usize);
+        i += 1;
+    }
+    let mut b = 0;
+    while b < nb {
+        if !g.reachable(b) {
+            order.push(b);
+        }
+        b += 1;
+    }
+    let mut marks: Vec<u32> = Vec::new();
+    let mut stamp = 0u32;
+    let mut nslots = 0u32;
+    let mut oi = 0;
+    while oi < order.len() {
+        let b = order[oi];
+        let blk = &f.blocks[b];
+        let mut any = false;
+        let mut p = 0;
+        while p < blk.params.len() {
+            if kind[blk.params[p].0 as usize] == 2 {
+                any = true;
+            }
+            p += 1;
+        }
+        if any {
+            stamp += 1;
+            forbid_slots(&mut marks, &slot, lv.live_in(b), stamp);
+            forbid_slots(&mut marks, &slot, &blk.params, stamp);
+            p = 0;
+            while p < blk.params.len() {
+                let v = blk.params[p].0 as usize;
+                if kind[v] == 2 && slot[v] == u32::MAX {
+                    let x = lowest_free_slot(&mut marks, stamp);
+                    marks[x as usize] = stamp;
+                    slot[v] = x;
+                    if x + 1 > nslots {
+                        nslots = x + 1;
+                    }
+                }
+                p += 1;
+            }
+        }
+        let mut has_def = false;
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            let mut defs = Vec::new();
+            instr_defs(&blk.instrs[k], &mut defs);
+            let mut d = 0;
+            while d < defs.len() {
+                if kind[defs[d].0 as usize] == 2 {
+                    has_def = true;
+                }
+                d += 1;
+            }
+            k += 1;
+        }
+        if has_def {
+            let det = block_live_detail(f, lv, b);
+            k = 0;
+            while k < blk.instrs.len() {
+                let mut defs = Vec::new();
+                instr_defs(&blk.instrs[k], &mut defs);
+                let mut spilled = false;
+                let mut d = 0;
+                while d < defs.len() {
+                    if kind[defs[d].0 as usize] == 2 && slot[defs[d].0 as usize] == u32::MAX {
+                        spilled = true;
+                    }
+                    d += 1;
+                }
+                if spilled {
+                    stamp += 1;
+                    forbid_slots(&mut marks, &slot, det.after(k), stamp);
+                    forbid_slots(&mut marks, &slot, det.side(k), stamp);
+                    forbid_slots(&mut marks, &slot, &defs, stamp);
+                    d = 0;
+                    while d < defs.len() {
+                        let v = defs[d].0 as usize;
+                        if kind[v] == 2 && slot[v] == u32::MAX {
+                            let x = lowest_free_slot(&mut marks, stamp);
+                            marks[x as usize] = stamp;
+                            slot[v] = x;
+                            if x + 1 > nslots {
+                                nslots = x + 1;
+                            }
+                        }
+                        d += 1;
+                    }
+                }
+                k += 1;
+            }
+        }
+        oi += 1;
+    }
+    let mut ok = true;
+    let mut v = 0;
+    while v < nv {
+        if kind[v] == 2 && slot[v] == u32::MAX {
+            ok = false;
+        }
+        v += 1;
+    }
+    if ok {
+        (slot, nslots)
+    } else {
+        (slot, u32::MAX)
     }
 }
 
@@ -7186,9 +7362,17 @@ pub fn select_function(
     let (wit, locs) = match chosen {
         Some(c) => c,
         None => {
-            let w = baseline_regalloc_w(f, &lv, &webs, target);
-            let locs = validate_regalloc_w(f, &lv, &webs, target, &w)?;
-            (w, locs)
+            // Exact-interference spill slots; the hull slots of plain linear scan only if
+            // that colouring were ever rejected (both are validated, neither is trusted).
+            let w = baseline_regalloc_w(f, &lv, &webs, target, true);
+            match validate_regalloc_w(f, &lv, &webs, target, &w) {
+                Ok(locs) => (w, locs),
+                Err(_) => {
+                    let w2 = baseline_regalloc_w(f, &lv, &webs, target, false);
+                    let locs = validate_regalloc_w(f, &lv, &webs, target, &w2)?;
+                    (w2, locs)
+                }
+            }
         }
     };
     let plan = make_plan(f, &webs);
@@ -7697,3 +7881,4 @@ pub fn select_and_validate(
 pub fn live_in_contains(lv: &Liveness, b: usize, v: ValId) -> bool {
     lv.contains(b, v)
 }
+
