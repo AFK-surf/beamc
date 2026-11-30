@@ -117,7 +117,7 @@ impl PollThread {
                 }
             }
             // SAFETY: valid pollfd array.
-            let n = unsafe { sys::poll(pfds.as_mut_ptr(), pfds.len() as u64, -1) };
+            let n = unsafe { sys::poll(pfds.as_mut_ptr(), pfds.len() as sys::Nfds, -1) };
             if n <= 0 {
                 continue;
             }

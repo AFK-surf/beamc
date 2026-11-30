@@ -39,8 +39,15 @@ extern "C" {
 #  define SIZEOF_LONG 8
 #endif
 
+/* Like OTP: 64-bit integers are `long` on LP64 targets, so `enif_get_int64` can map to
+ * `enif_get_long` (Darwin's int64_t is `long long`, a distinct pointer type). */
+#if SIZEOF_LONG == 8
+typedef unsigned long ErlNapiUInt64;
+typedef long ErlNapiSInt64;
+#else
 typedef uint64_t ErlNapiUInt64;
 typedef int64_t ErlNapiSInt64;
+#endif
 typedef unsigned long ErlNapiUInt;
 typedef long ErlNapiSInt;
 

@@ -15,6 +15,12 @@ pub struct timespec {
     pub tv_nsec: c_long,
 }
 
+/// `nfds_t` (`unsigned long` on Linux, `unsigned int` on Darwin).
+#[cfg(target_os = "macos")]
+pub type Nfds = u32;
+#[cfg(not(target_os = "macos"))]
+pub type Nfds = u64;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct pollfd {
@@ -109,7 +115,7 @@ extern "C" {
 
     pub fn clock_gettime(clk: c_int, ts: *mut timespec) -> c_int;
 
-    pub fn poll(fds: *mut pollfd, nfds: u64, timeout: c_int) -> c_int;
+    pub fn poll(fds: *mut pollfd, nfds: Nfds, timeout: c_int) -> c_int;
     pub fn pipe(fds: *mut c_int) -> c_int;
     pub fn read(fd: c_int, buf: *mut c_void, n: usize) -> isize;
     pub fn write(fd: c_int, buf: *const c_void, n: usize) -> isize;
