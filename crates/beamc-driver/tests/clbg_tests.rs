@@ -286,6 +286,33 @@ fn clbg_spectralnorm() {
     check_running("spectralnorm");
 }
 
+/// mandelbrot with 200-byte rows: `lists:reverse/2` traps (its continuation lives in
+/// `Process::trap`) while the young heap is exhausted, i.e. exactly where `beamrt_apply_mfa`
+/// is re-entered with a collection wanted. A collection there would move the list under the
+/// saved continuation (Track 9C regression: truncated output or a crash, every run). Every
+/// row must come out, every run, identically.
+#[test]
+fn clbg_mandelbrot_trapping_bifs_under_gc_pressure() {
+    let prog = compile(&world(&["mandelbrot"]), true);
+    let exe = out_dir().join("mandelbrot_trap");
+    link_entry(&prog, "mandelbrot", &exe);
+    let n = 1600;
+    let mut first: Option<Vec<u8>> = None;
+    for _ in 0..3 {
+        let mut cmd = Command::new(&exe);
+        cmd.arg(n.to_string());
+        let r = run(cmd, None);
+        assert!(r.ok, "mandelbrot {n} failed\nstderr: {}", r.stderr);
+        let header = format!("P4\n{n} {n}\n");
+        assert_eq!(r.stdout.len(), header.len() + n * n / 8, "stderr: {}", r.stderr);
+        assert!(r.stdout.starts_with(header.as_bytes()));
+        match &first {
+            Some(f) => assert!(*f == r.stdout, "runs differ"),
+            None => first = Some(r.stdout),
+        }
+    }
+}
+
 /// Runtime semantics the CLBG programs rely on, on a small probe module
 /// (`clbg_fixtures/probe/rt_probe.erl`, not upstream) in the same unmodified-OTP closed
 /// world, each mode checked against OTP 29.1.2 `erl` stdout (`probe/<mode>.out`):

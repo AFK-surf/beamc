@@ -473,6 +473,18 @@ fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
 /// returns `beamc_xret`; 0 with a pending exception on failure.
 extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
+    if p.gc_wanted() && (arity as usize) < abi::CTX_X_MAX_ARGS {
+        // Entered from compiled code at a call safepoint: collect what runtime calls left
+        // in the overflow fragment (see `gc::collect_at_call` for when it declines).
+        gc::collect_at_call(p, arity as usize);
+    }
+    resolve_mfa(ctx, m, f, arity)
+}
+
+/// [`resolve_mfa_impl`] without the safepoint collection (Rust callers: process entry,
+/// `apply` and export funs re-dispatching).
+fn resolve_mfa(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
     if p.nif_call.is_some() {
         // Re-entered after a dirty-NIF migration step.
         return crate::nif_bridge::resume_nif_xregs(p);
@@ -480,10 +492,6 @@ extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
     let (m, f) = (Eterm(m), Eterm(f));
     if arity as usize >= abi::CTX_X_MAX_ARGS {
         return undef(p, m, f, arity);
-    }
-    if p.gc_wanted() {
-        // A safepoint: collect what runtime calls left in the overflow fragment.
-        gc::collect_at_call(p, arity as usize);
     }
     if m.is_atom() && f.is_atom() {
         if let Some(nif) = crate::nif::lookup(m.atom_id(), f.atom_id(), arity as u32) {
@@ -513,7 +521,7 @@ extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
             p.set_x(i, a);
         }
         if arity == 3 {
-            return resolve_mfa_impl(ctx, tm.0, tf.0, n as u64);
+            return resolve_mfa(ctx, tm.0, tf.0, n as u64);
         }
         return resolve_fun_impl(ctx, tf.0, n as u64);
     }
@@ -544,7 +552,7 @@ extern "C" fn resolve_fun_impl(ctx: *mut ProcessCtx, fun: u64, arity: u64) -> u6
         if a != arity {
             return badarity(p, fun, arity);
         }
-        return resolve_mfa_impl(ctx, fun.word(0), fun.word(1), arity);
+        return resolve_mfa(ctx, fun.word(0), fun.word(1), arity);
     }
     let fe = unsafe { &*(fun.word(0) as *const FunEntry) };
     if fe.arity as u64 != arity {
@@ -905,7 +913,7 @@ extern "C" fn apply_entry(ctx: *mut ProcessCtx) -> u64 {
         for (i, a) in args.list_iter().enumerate().take(n) {
             p.set_x(i, a);
         }
-        resolve_mfa_impl(ctx, m.0, f.0, n as u64)
+        resolve_mfa(ctx, m.0, f.0, n as u64)
     };
     if code == 0 || code == BLOCK {
         return NON_VALUE;

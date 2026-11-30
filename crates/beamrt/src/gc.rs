@@ -336,11 +336,14 @@ pub fn collect(p: &mut Process, need: usize, force_major: bool) {
 /// grows its overflow fragment without bound until the next heap check — 100+ MB of fresh
 /// pages per process in knucleotide's counting loops.
 ///
-/// Conservative: does nothing (returns `false`) unless `saved_pc` has a stack map and that
-/// map keeps no root in a physical register (the resolver's thunk does not save the
-/// callee-saved registers into `Process::cs_regs`).
+/// Conservative: does nothing (returns `false`) while a trapped BIF / dirty or NIF call is
+/// being resumed, or unless `saved_pc` has a stack map that keeps no root in a physical
+/// register (the resolver's thunk does not save the callee-saved registers into
+/// `Process::cs_regs`).
 pub fn collect_at_call(p: &mut Process, arity: usize) -> bool {
-    if p.ctx.saved_pc == 0 {
+    // A BIF continuation (`trap`), dirty call or NIF call in flight keeps terms in Rust
+    // state the collector does not scan: the resolver is being re-entered to finish it.
+    if p.ctx.saved_pc == 0 || p.trap.is_some() || p.dirty.is_some() || p.nif_call.is_some() {
         return false;
     }
     let safe = with_code(|mods| {

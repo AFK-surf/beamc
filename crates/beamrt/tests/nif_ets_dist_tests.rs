@@ -1481,7 +1481,7 @@ fn ets_public_set_concurrent_update_counter_and_insert() {
                 let me = fresh_pid();
                 let mut h = Heap::new();
                 for i in 0..per {
-                    let k = heap::small((i as i64 * 7 + t) % keys);
+                    let k = heap::small((i * 7 + t) % keys);
                     // The knucleotide idiom: update_counter, insert on a miss. Racing
                     // inserts of the same new key are resolved by insert_new + retry.
                     if tab.update_counter(me, k, heap::small(1), None, &mut h).is_err() {
