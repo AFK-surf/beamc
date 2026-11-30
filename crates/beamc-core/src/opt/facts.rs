@@ -1024,69 +1024,313 @@ impl Facts {
 ///    from a downgraded live function and every newly live function is queued once.
 pub fn check(p: &SsaProgram, w: &[FuncFactsWitness]) -> Facts {
     let nf = p.functions.len();
-    let mut facts = install(p, w);
-    let mut defs_all: Vec<Vec<DefSite>> = Vec::with_capacity(nf);
+    let mut calls: Vec<FunctionCalls> = Vec::with_capacity(nf);
     let mut i = 0;
     while i < nf {
-        defs_all.push(cfg::def_sites(&p.functions[i]));
+        calls.push(function_calls(p, i));
+        i += 1;
+    }
+    let info = CallInfo::new(p, calls);
+    let mut facts = check_install_with(p, w, &info);
+    let mut defs_all: Vec<Vec<DefSite>> = Vec::with_capacity(nf);
+    i = 0;
+    while i < nf {
+        defs_all.push(check_defs(p, i));
         i += 1;
     }
     // Executable blocks of accepted functions depend only on their own (fixed) claims.
     i = 0;
     while i < nf {
-        if facts.accepted.contains(i) {
-            facts.exec[i] = executable(p, i, &defs_all[i], &facts);
+        if let Some(e) = check_exec(p, i, &defs_all[i], &facts) {
+            facts.exec[i] = e;
         }
         i += 1;
     }
-    let callers = Callers::build(p);
-    let mut wl = Worklist::new(nf);
-    let mut live = BitSet::new(nf);
-    let roots = super::callgraph::address_taken(p);
-    i = 0;
-    while i < nf {
-        if roots.contains(i) {
-            make_live(p, &facts, &mut live, &mut wl, i);
-        }
-        i += 1;
-    }
-    let mut marks = Marks::new(nf);
-    while wl.head < wl.queue.len() {
-        let fi = wl.queue[wl.head] as usize;
-        wl.head += 1;
-        wl.in_queue.clear_bit(fi);
-        marks.reset();
-        check_function(p, fi, &defs_all[fi], &facts, &mut marks);
+    let run = CheckRun::new(p, facts, defs_all, info);
+    run.finish(p)
+}
+
+/// The direct calls of one function: `(block, callee)` of every `CallDirect` (in block and
+/// instruction order) and the block's `TailCallDirect`, and the `MakeFun` targets (only
+/// `function_calls` makes them).
+pub struct FunctionCalls {
+    fi: u32,
+    calls: Vec<(u32, u32)>,
+    made: Vec<u32>,
+}
+
+/// `FunctionCalls` of function `fi` (reads that function only).
+pub fn function_calls(p: &SsaProgram, fi: usize) -> FunctionCalls {
+    let f = &p.functions[fi];
+    let mut calls: Vec<(u32, u32)> = Vec::new();
+    let mut made: Vec<u32> = Vec::new();
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
         let mut k = 0;
-        while k < marks.list.len() {
-            let g = marks.list[k] as usize;
-            if facts.accepted.contains(g) {
-                facts.downgrade(p, g);
-                if live.contains(g) {
-                    wl.push(g);
-                    // All of `g`'s blocks are executable now: its callees become live.
-                    extend_live(p, &facts, &mut live, &mut wl, g);
+        while k < blk.instrs.len() {
+            match &blk.instrs[k] {
+                SsaInstr::CallDirect { callee, .. } => calls.push((b as u32, callee.0)),
+                SsaInstr::MakeFun { callee, .. } => made.push(callee.0),
+                _ => {}
+            }
+            k += 1;
+        }
+        if let SsaTerm::TailCallDirect { callee, .. } = &blk.term {
+            calls.push((b as u32, callee.0));
+        }
+        b += 1;
+    }
+    FunctionCalls {
+        fi: fi as u32,
+        calls,
+        made,
+    }
+}
+
+/// The call graph `check` reads: the direct calls of every function, their reverse graph,
+/// and the address-taken roots (`callgraph::address_taken`).
+pub struct CallInfo {
+    calls: Vec<FunctionCalls>,
+    callers: Callers,
+    roots: BitSet,
+}
+
+impl CallInfo {
+    /// From `calls[i] = function_calls(p, i)` (an entry for another function is recomputed).
+    pub fn new(p: &SsaProgram, calls: Vec<FunctionCalls>) -> CallInfo {
+        let nf = p.functions.len();
+        let mut cs: Vec<FunctionCalls> = Vec::with_capacity(nf);
+        let mut given = calls;
+        let mut i = 0;
+        while i < nf {
+            let ok = i < given.len() && given[i].fi as usize == i;
+            if ok {
+                cs.push(core::mem::replace(
+                    &mut given[i],
+                    FunctionCalls {
+                        fi: u32::MAX,
+                        calls: Vec::new(),
+                        made: Vec::new(),
+                    },
+                ));
+            } else {
+                cs.push(function_calls(p, i));
+            }
+            i += 1;
+        }
+        let mut roots = BitSet::new(nf);
+        let mut k = 0;
+        while k < p.exports.len() {
+            let f = p.exports[k].3 .0 as usize;
+            if f < nf {
+                roots.insert(f);
+            }
+            k += 1;
+        }
+        k = 0;
+        while k < p.on_load.len() {
+            let f = p.on_load[k].0 as usize;
+            if f < nf {
+                roots.insert(f);
+            }
+            k += 1;
+        }
+        i = 0;
+        while i < nf {
+            let m = &cs[i].made;
+            let mut q = 0;
+            while q < m.len() {
+                if (m[q] as usize) < nf {
+                    roots.insert(m[q] as usize);
                 }
+                q += 1;
+            }
+            i += 1;
+        }
+        let callers = Callers::from_calls(nf, &cs);
+        CallInfo {
+            calls: cs,
+            callers,
+            roots,
+        }
+    }
+}
+
+/// Step 1 of `check`: the installed certificate (`check` documents the steps).
+pub fn check_install(p: &SsaProgram, w: &[FuncFactsWitness]) -> Facts {
+    install(p, w, &super::callgraph::address_taken(p))
+}
+
+/// `check_install` given the program's call graph.
+pub fn check_install_with(p: &SsaProgram, w: &[FuncFactsWitness], info: &CallInfo) -> Facts {
+    install(p, w, &info.roots)
+}
+
+/// Step 2 of `check`, per function (independent of every other function): the def sites of
+/// function `fi`.
+pub fn check_defs(p: &SsaProgram, fi: usize) -> Vec<DefSite> {
+    cfg::def_sites(&p.functions[fi])
+}
+
+/// Step 2 of `check`, per function: the executable blocks of `fi` when its certificate was
+/// installed (`facts` from `check_install`, `defs` from `check_defs(p, fi)`), else `None`.
+/// Reads only `fi`'s own claims, so every function can be done concurrently.
+pub fn check_exec(p: &SsaProgram, fi: usize, defs: &[DefSite], facts: &Facts) -> Option<BitSet> {
+    if facts.accepted.contains(fi) {
+        Some(executable(p, fi, defs, facts))
+    } else {
+        None
+    }
+}
+
+/// Steps 3 and 4 of `check` (Track 11B-2): the worklist over live functions. Each step
+/// checks the function at the head of the queue (`check_function`) and downgrades what it
+/// marks. The marks of a function depend only on the program, the function and the current
+/// facts, so a driver may compute the marks of the queued functions concurrently against
+/// the facts of a given `version` (`marks`) and hand them to `step`, which uses them only
+/// when they are for that very function and the facts have not changed since (else it
+/// computes them itself). The result is that of `check` whatever is handed in.
+pub struct CheckRun {
+    facts: Facts,
+    defs_all: Vec<Vec<DefSite>>,
+    info: CallInfo,
+    wl: Worklist,
+    live: BitSet,
+    marks: Marks,
+    /// Bumped on every change of `facts` (a downgrade).
+    version: u32,
+    /// Functions whose marks may differ from those under the version-0 facts: every
+    /// downgraded function and its direct callers (a function's marks read only its own
+    /// facts and those of its direct callees).
+    dirty: BitSet,
+}
+
+/// The marks of one function under the facts of one `CheckRun` version (only `CheckRun`
+/// makes them).
+pub struct FunctionMarks {
+    fi: u32,
+    version: u32,
+    list: Vec<u32>,
+}
+
+impl CheckRun {
+    /// Step 3: `facts` after step 2 (the executable blocks of accepted functions installed)
+    /// and the def sites of every function; marks the address-taken roots and what they
+    /// reach live and queues them.
+    pub fn new(p: &SsaProgram, facts: Facts, defs_all: Vec<Vec<DefSite>>, info: CallInfo) -> CheckRun {
+        let nf = p.functions.len();
+        let mut wl = Worklist::new(nf);
+        let mut live = BitSet::new(nf);
+        let mut i = 0;
+        while i < nf {
+            if info.roots.contains(i) {
+                make_live(&info, &facts, &mut live, &mut wl, i);
+            }
+            i += 1;
+        }
+        CheckRun {
+            facts,
+            defs_all,
+            info,
+            wl,
+            live,
+            marks: Marks::new(nf),
+            version: 0,
+            dirty: BitSet::new(nf),
+        }
+    }
+
+    /// The functions queued and not yet checked, in queue order.
+    pub fn pending(&self) -> &[u32] {
+        &self.wl.queue[self.wl.head..]
+    }
+
+    /// The marks of function `fi` under the current facts (reads the run only).
+    pub fn marks(&self, p: &SsaProgram, fi: usize) -> FunctionMarks {
+        let mut m = Marks::sparse();
+        if fi < p.functions.len() && fi < self.defs_all.len() {
+            check_function(p, fi, &self.defs_all[fi], &self.facts, &mut m);
+        }
+        FunctionMarks {
+            fi: fi as u32,
+            version: self.version,
+            list: m.list,
+        }
+    }
+
+    /// Step 4, once: check the function at the head of the queue (with `pre` when it is
+    /// its marks under the current facts) and downgrade what fails. `false` once the queue
+    /// is empty.
+    pub fn step(&mut self, p: &SsaProgram, pre: Option<FunctionMarks>) -> bool {
+        if self.wl.head >= self.wl.queue.len() {
+            return false;
+        }
+        let fi = self.wl.queue[self.wl.head] as usize;
+        self.wl.head += 1;
+        self.wl.in_queue.clear_bit(fi);
+        self.marks.reset();
+        let list = match pre {
+            Some(m)
+                if m.fi as usize == fi
+                    && (m.version == self.version || (m.version == 0 && !self.dirty.contains(fi))) =>
+            {
+                m.list
+            }
+            _ => {
+                check_function(p, fi, &self.defs_all[fi], &self.facts, &mut self.marks);
+                let mut l: Vec<u32> = Vec::with_capacity(self.marks.list.len());
+                let mut k = 0;
+                while k < self.marks.list.len() {
+                    l.push(self.marks.list[k]);
+                    k += 1;
+                }
+                l
+            }
+        };
+        let mut k = 0;
+        while k < list.len() {
+            let g = list[k] as usize;
+            if self.facts.accepted.contains(g) {
+                self.facts.downgrade(p, g);
+                self.version += 1;
+                self.dirty.insert(g);
+                if self.live.contains(g) {
+                    self.wl.push(g);
+                    // All of `g`'s blocks are executable now: its callees become live.
+                    extend_live(&self.info, &self.facts, &mut self.live, &mut self.wl, g);
+                }
+                let callers = &self.info.callers;
                 let mut c = callers.start[g] as usize;
                 let end = callers.start[g + 1] as usize;
                 while c < end {
                     let caller = callers.list[c] as usize;
-                    if live.contains(caller) {
-                        wl.push(caller);
+                    self.dirty.insert(caller);
+                    if self.live.contains(caller) {
+                        self.wl.push(caller);
                     }
                     c += 1;
                 }
             }
             k += 1;
         }
+        true
     }
-    // Values of non-executable blocks carry no verified meaning: reset them to `Any`.
-    i = 0;
-    while i < nf {
-        clear_dead_vals(p, i, &defs_all[i], &mut facts);
-        i += 1;
+
+    /// Steps 4 (until the queue is empty) and 5: values of non-executable blocks carry no
+    /// verified meaning and are reset to `Any`.
+    pub fn finish(mut self, p: &SsaProgram) -> Facts {
+        let mut more = true;
+        while more {
+            more = self.step(p, None);
+        }
+        let mut i = 0;
+        while i < p.functions.len() {
+            clear_dead_vals(p, i, &self.defs_all[i], &mut self.facts);
+            i += 1;
+        }
+        self.facts
     }
-    facts
 }
 
 /// The original round-based checker (whole-program sweeps until no claim fails), kept as
@@ -1094,7 +1338,7 @@ pub fn check(p: &SsaProgram, w: &[FuncFactsWitness]) -> Facts {
 /// rounds.
 pub fn check_rounds(p: &SsaProgram, w: &[FuncFactsWitness]) -> Facts {
     let nf = p.functions.len();
-    let mut facts = install(p, w);
+    let mut facts = install(p, w, &super::callgraph::address_taken(p));
     let mut defs_all: Vec<Vec<DefSite>> = Vec::with_capacity(nf);
     let mut i = 0;
     while i < nf {
@@ -1147,12 +1391,11 @@ pub fn check_rounds(p: &SsaProgram, w: &[FuncFactsWitness]) -> Facts {
 
 /// Install the well-formed, non-duplicated claims of the certificate (exported functions
 /// must claim `Any` parameters, NIF stubs `Any` returns); everything else is all-`Any`.
-fn install(p: &SsaProgram, w: &[FuncFactsWitness]) -> Facts {
+fn install(p: &SsaProgram, w: &[FuncFactsWitness], exported: &BitSet) -> Facts {
     let nf = p.functions.len();
     let mut facts = Facts::all_any(p);
     let mut seen = BitSet::new(nf);
     let mut dup = BitSet::new(nf);
-    let exported = super::callgraph::address_taken(p);
     let mut k = 0;
     while k < w.len() {
         let fi = w[k].func.0 as usize;
@@ -1217,8 +1460,10 @@ fn install(p: &SsaProgram, w: &[FuncFactsWitness]) -> Facts {
 }
 
 /// Functions marked violated by `check_function` (set for dedup, list in marking order).
+/// A sparse instance (no set) dedups by scanning its list (marks are rare).
 struct Marks {
     set: BitSet,
+    dense: bool,
     list: Vec<u32>,
 }
 
@@ -1226,13 +1471,36 @@ impl Marks {
     fn new(nf: usize) -> Marks {
         Marks {
             set: BitSet::new(nf),
+            dense: true,
+            list: Vec::new(),
+        }
+    }
+
+    fn sparse() -> Marks {
+        Marks {
+            set: BitSet::new(0),
+            dense: false,
             list: Vec::new(),
         }
     }
 
     fn mark(&mut self, f: usize) {
-        if self.set.insert(f) {
-            self.list.push(f as u32);
+        if self.dense {
+            if self.set.insert(f) {
+                self.list.push(f as u32);
+            }
+        } else {
+            let mut seen = false;
+            let mut k = 0;
+            while k < self.list.len() {
+                if self.list[k] as usize == f {
+                    seen = true;
+                }
+                k += 1;
+            }
+            if !seen {
+                self.list.push(f as u32);
+            }
         }
     }
 
@@ -1277,41 +1545,19 @@ struct Callers {
     list: Vec<u32>,
 }
 
-/// Direct callees of every block of `f` (`CallDirect` and `TailCallDirect`), in order.
-fn direct_callees(f: &SsaFunction, out: &mut Vec<u32>) {
-    out.clear();
-    let mut b = 0;
-    while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            if let SsaInstr::CallDirect { callee, .. } = &blk.instrs[k] {
-                out.push(callee.0);
-            }
-            k += 1;
-        }
-        if let SsaTerm::TailCallDirect { callee, .. } = &blk.term {
-            out.push(callee.0);
-        }
-        b += 1;
-    }
-}
-
 impl Callers {
-    fn build(p: &SsaProgram) -> Callers {
-        let nf = p.functions.len();
+    /// `build` from the direct calls of every function (`calls[i]` of function `i`).
+    fn from_calls(nf: usize, calls: &[FunctionCalls]) -> Callers {
         let mut count: Vec<u32> = Vec::new();
         count.resize(nf + 1, 0);
-        // `last[g]`: last caller recorded for `g` (+1; 0 = none), to record each caller once.
         let mut last: Vec<u32> = Vec::new();
         last.resize(nf, 0);
-        let mut cs: Vec<u32> = Vec::new();
         let mut fi = 0;
         while fi < nf {
-            direct_callees(&p.functions[fi], &mut cs);
+            let cs = &calls[fi].calls;
             let mut k = 0;
             while k < cs.len() {
-                let g = cs[k] as usize;
+                let g = cs[k].1 as usize;
                 if g < nf && last[g] != fi as u32 + 1 {
                     last[g] = fi as u32 + 1;
                     count[g + 1] += 1;
@@ -1337,10 +1583,10 @@ impl Callers {
         }
         fi = 0;
         while fi < nf {
-            direct_callees(&p.functions[fi], &mut cs);
+            let cs = &calls[fi].calls;
             let mut k = 0;
             while k < cs.len() {
-                let g = cs[k] as usize;
+                let g = cs[k].1 as usize;
                 if g < nf && last[g] != fi as u32 + 1 {
                     last[g] = fi as u32 + 1;
                     list[fill[g] as usize] = fi as u32;
@@ -1355,46 +1601,31 @@ impl Callers {
 }
 
 /// Mark `f` live (queueing it) and everything it reaches through executable blocks.
-fn make_live(p: &SsaProgram, facts: &Facts, live: &mut BitSet, wl: &mut Worklist, f: usize) {
+fn make_live(info: &CallInfo, facts: &Facts, live: &mut BitSet, wl: &mut Worklist, f: usize) {
     if live.insert(f) {
         wl.push(f);
-        extend_live(p, facts, live, wl, f);
+        extend_live(info, facts, live, wl, f);
     }
 }
 
 /// `from` is live: mark (and queue) every function newly reachable from its executable
-/// blocks, transitively, as in `live_functions`.
-fn extend_live(p: &SsaProgram, facts: &Facts, live: &mut BitSet, wl: &mut Worklist, from: usize) {
-    let nf = p.functions.len();
+/// blocks, transitively, as in `live_functions` (calls in block / instruction order).
+fn extend_live(info: &CallInfo, facts: &Facts, live: &mut BitSet, wl: &mut Worklist, from: usize) {
+    let nf = info.calls.len();
     let mut st: Stack<u32> = Stack::new();
     st.push(from as u32);
     while !st.is_empty() {
         let fi = st.take() as usize;
-        let f = &p.functions[fi];
-        let mut b = 0;
-        while b < f.blocks.len() {
-            if facts.exec[fi].contains(b) {
-                let blk = &f.blocks[b];
-                let mut k = 0;
-                while k < blk.instrs.len() {
-                    if let SsaInstr::CallDirect { callee, .. } = &blk.instrs[k] {
-                        let c = callee.0 as usize;
-                        if c < nf && live.insert(c) {
-                            wl.push(c);
-                            st.push(c as u32);
-                        }
-                    }
-                    k += 1;
-                }
-                if let SsaTerm::TailCallDirect { callee, .. } = &blk.term {
-                    let c = callee.0 as usize;
-                    if c < nf && live.insert(c) {
-                        wl.push(c);
-                        st.push(c as u32);
-                    }
-                }
+        let cs = &info.calls[fi].calls;
+        let mut k = 0;
+        while k < cs.len() {
+            let (b, c) = cs[k];
+            let c = c as usize;
+            if facts.exec[fi].contains(b as usize) && c < nf && live.insert(c) {
+                wl.push(c);
+                st.push(c as u32);
             }
-            b += 1;
+            k += 1;
         }
     }
 }

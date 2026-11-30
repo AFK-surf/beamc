@@ -467,100 +467,326 @@ impl Cfg {
 /// Segment-level CFG: every block is split after each side-exiting instruction, so a
 /// value defined by `UnboxI64`/`Add{overflow:Some}`/`CallDirect{exc:Some}`/... is only
 /// available on the fall-through edge, never in the side-exit target.
+///
+/// Track 11B-2: flat arrays only (segment of every instruction, CSR successor lists, and
+/// the dominator tree's pre-order intervals): the per-block / per-segment vectors of the
+/// former representation were most of the well-formedness check's time. Dominance and
+/// reachability are properties of the graph, so every query answers as before.
 pub struct SegCfg {
-    pub g: Cfg,
     /// First segment of each block.
     pub seg_start: Vec<u32>,
-    /// Segment of each instruction (`instr_seg[b][i]`); the terminator lives in the last.
-    pub instr_seg: Vec<Vec<u32>>,
+    /// `iseg[ibase[b] + i]`: segment of instruction `i` of block `b`.
+    ibase: Vec<u32>,
+    iseg: Vec<u32>,
+    /// Number of segments.
+    total: u32,
+    /// Dominator-tree pre-order number and last pre-order number in the subtree of every
+    /// segment (`NONE` when unreachable from the entry).
+    dom_pre: Vec<u32>,
+    dom_last: Vec<u32>,
+}
+
+/// Push the segment of each block target of terminator `t` (`seg_start[target]`, in
+/// `ir::term_arms` order, targets `>= nb` skipped, duplicates of the current `d` list
+/// skipped).
+fn push_term_segs(t: &SsaTerm, nb: u32, seg_start: &[u32], d: &mut Dedup, out: &mut Vec<u32>) {
+    match t {
+        SsaTerm::Jump { target, .. } => {
+            if target.0 < nb {
+                d.push(out, seg_start[target.0 as usize]);
+            }
+        }
+        SsaTerm::Branch {
+            then_bb, else_bb, ..
+        } => {
+            if then_bb.0 < nb {
+                d.push(out, seg_start[then_bb.0 as usize]);
+            }
+            if else_bb.0 < nb {
+                d.push(out, seg_start[else_bb.0 as usize]);
+            }
+        }
+        SsaTerm::Switch { cases, default, .. } => {
+            let mut k = 0;
+            while k < cases.len() {
+                let c = cases[k].target.0;
+                if c < nb {
+                    d.push(out, seg_start[c as usize]);
+                }
+                k += 1;
+            }
+            if default.0 < nb {
+                d.push(out, seg_start[default.0 as usize]);
+            }
+        }
+        _ => {}
+    }
 }
 
 pub fn build_seg(f: &SsaFunction) -> SegCfg {
     let n = f.blocks.len();
-    let mut seg_start = Vec::with_capacity(n);
-    let mut instr_seg: Vec<Vec<u32>> = Vec::with_capacity(n);
-    let mut total: u32 = 0;
+    let mut seg_start: Vec<u32> = Vec::with_capacity(n);
+    let mut ibase: Vec<u32> = Vec::with_capacity(n + 1);
+    let mut ninstr = 0usize;
     let mut b = 0;
     while b < n {
+        ninstr += f.blocks[b].instrs.len();
+        b += 1;
+    }
+    let mut iseg: Vec<u32> = Vec::with_capacity(ninstr);
+    let mut total: u32 = 0;
+    b = 0;
+    while b < n {
         seg_start.push(total);
+        ibase.push(iseg.len() as u32);
         let blk = &f.blocks[b];
-        let mut segs = Vec::with_capacity(blk.instrs.len());
         let mut cur = total;
         let mut i = 0;
         while i < blk.instrs.len() {
-            segs.push(cur);
+            iseg.push(cur);
             if ir::instr_side_exit(&blk.instrs[i]).is_some() {
                 cur += 1;
             }
             i += 1;
         }
-        instr_seg.push(segs);
         total = cur + 1;
         b += 1;
     }
-    let mut succs: Vec<Vec<u32>> = Vec::with_capacity(total as usize);
+    ibase.push(iseg.len() as u32);
+    // Successors in CSR form: `slist[sstart[s]..sstart[s + 1]]` (segments in order).
+    let ns = total as usize;
+    let mut sstart: Vec<u32> = Vec::with_capacity(ns + 1);
+    let mut slist: Vec<u32> = Vec::new();
     let nb = n as u32;
-    let mut d = Dedup::new(total as usize + 1);
+    let mut d = Dedup::new(ns + 1);
     b = 0;
     while b < n {
         let blk = &f.blocks[b];
-        let mut cur: Vec<u32> = Vec::new();
+        sstart.push(slist.len() as u32);
         d.next_list();
         let mut i = 0;
         while i < blk.instrs.len() {
             if let Some(t) = ir::instr_side_exit(&blk.instrs[i]) {
                 if t.0 < nb {
-                    d.push(&mut cur, seg_start[t.0 as usize]);
+                    d.push(&mut slist, seg_start[t.0 as usize]);
                 }
-                let nxt = instr_seg[b][i] + 1;
-                d.push(&mut cur, nxt);
-                succs.push(cur);
-                cur = Vec::new();
+                let nxt = iseg[ibase[b] as usize + i] + 1;
+                d.push(&mut slist, nxt);
+                sstart.push(slist.len() as u32);
                 d.next_list();
             }
             i += 1;
         }
-        let mut ts: Vec<BlockId> = Vec::new();
-        ir::term_succs(&blk.term, &mut ts);
-        let mut k = 0;
-        while k < ts.len() {
-            if ts[k].0 < nb {
-                d.push(&mut cur, seg_start[ts[k].0 as usize]);
-            }
-            k += 1;
-        }
-        succs.push(cur);
+        push_term_segs(&blk.term, nb, &seg_start, &mut d, &mut slist);
         b += 1;
     }
+    sstart.push(slist.len() as u32);
+    let (dom_pre, dom_last) = dom_intervals(ns, &sstart, &slist);
     SegCfg {
-        g: build_graph(succs),
         seg_start,
-        instr_seg,
+        ibase,
+        iseg,
+        total,
+        dom_pre,
+        dom_last,
     }
+}
+
+/// Dominator tree (Cooper–Harvey–Kennedy) of the graph `succs(s) =
+/// slist[sstart[s]..sstart[s + 1]]` rooted at node 0, as pre-order intervals: `(dom_pre,
+/// dom_last)`, `NONE` for nodes unreachable from the root.
+fn dom_intervals(n: usize, sstart: &[u32], slist: &[u32]) -> (Vec<u32>, Vec<u32>) {
+    let mut dom_pre: Vec<u32> = Vec::new();
+    dom_pre.resize(n, NONE);
+    let mut dom_last: Vec<u32> = Vec::new();
+    dom_last.resize(n, NONE);
+    if n == 0 {
+        return (dom_pre, dom_last);
+    }
+    // Reverse post-order of the nodes reachable from 0.
+    let mut post: Vec<u32> = Vec::with_capacity(n);
+    let mut visited = BitSet::new(n);
+    let mut st: Stack<(u32, u32)> = Stack::new();
+    visited.insert(0);
+    st.push((0, sstart[0]));
+    while !st.is_empty() {
+        let top = st.top_mut();
+        let (x, k) = *top;
+        if k < sstart[x as usize + 1] {
+            top.1 = k + 1;
+            let s = slist[k as usize];
+            if visited.insert(s as usize) {
+                st.push((s, sstart[s as usize]));
+            }
+        } else {
+            post.push(x);
+            st.take();
+        }
+    }
+    let m = post.len();
+    let mut rpo_index: Vec<u32> = Vec::new();
+    rpo_index.resize(n, NONE);
+    let mut i = 0;
+    while i < m {
+        rpo_index[post[m - 1 - i] as usize] = i as u32;
+        i += 1;
+    }
+    // Predecessors (reachable sources only) in CSR form.
+    let mut pstart: Vec<u32> = Vec::new();
+    pstart.resize(n + 1, 0);
+    let mut x = 0;
+    while x < n {
+        if rpo_index[x] != NONE {
+            let mut k = sstart[x] as usize;
+            while k < sstart[x + 1] as usize {
+                pstart[slist[k] as usize + 1] += 1;
+                k += 1;
+            }
+        }
+        x += 1;
+    }
+    x = 0;
+    while x < n {
+        pstart[x + 1] += pstart[x];
+        x += 1;
+    }
+    let mut fill: Vec<u32> = Vec::new();
+    fill.resize(n, 0);
+    let mut plist: Vec<u32> = Vec::new();
+    plist.resize(pstart[n] as usize, 0);
+    x = 0;
+    while x < n {
+        if rpo_index[x] != NONE {
+            let mut k = sstart[x] as usize;
+            while k < sstart[x + 1] as usize {
+                let t = slist[k] as usize;
+                plist[(pstart[t] + fill[t]) as usize] = x as u32;
+                fill[t] += 1;
+                k += 1;
+            }
+        }
+        x += 1;
+    }
+    let mut idom: Vec<u32> = Vec::new();
+    idom.resize(n, NONE);
+    idom[0] = 0;
+    let mut changed = true;
+    while changed {
+        changed = false;
+        let mut r = 1;
+        while r < m {
+            let blk = post[m - 1 - r] as usize;
+            let mut new_idom = NONE;
+            let mut k = pstart[blk] as usize;
+            while k < pstart[blk + 1] as usize {
+                let pr = plist[k];
+                if idom[pr as usize] != NONE {
+                    if new_idom == NONE {
+                        new_idom = pr;
+                    } else {
+                        new_idom = intersect(&idom, &rpo_index, pr, new_idom);
+                    }
+                }
+                k += 1;
+            }
+            if new_idom != idom[blk] {
+                idom[blk] = new_idom;
+                changed = true;
+            }
+            r += 1;
+        }
+    }
+    // Dominator tree children (CSR, reusing `pstart` / `fill`), then pre-order numbering.
+    let mut kid_start: Vec<u32> = Vec::new();
+    kid_start.resize(n + 1, 0);
+    i = 1;
+    while i < m {
+        let d = idom[post[m - 1 - i] as usize];
+        if d != NONE {
+            kid_start[d as usize + 1] += 1;
+        }
+        i += 1;
+    }
+    x = 0;
+    while x < n {
+        kid_start[x + 1] += kid_start[x];
+        fill[x] = kid_start[x];
+        x += 1;
+    }
+    let mut kids: Vec<u32> = Vec::new();
+    kids.resize(kid_start[n] as usize, 0);
+    i = 1;
+    while i < m {
+        let c = post[m - 1 - i];
+        let d = idom[c as usize];
+        if d != NONE {
+            kids[fill[d as usize] as usize] = c;
+            fill[d as usize] += 1;
+        }
+        i += 1;
+    }
+    let mut counter: u32 = 0;
+    let mut st2: Stack<(u32, u32)> = Stack::new();
+    dom_pre[0] = counter;
+    counter += 1;
+    st2.push((0, 0));
+    while !st2.is_empty() {
+        let top = st2.top_mut();
+        let (blk, k) = *top;
+        let lo = kid_start[blk as usize];
+        let hi = kid_start[blk as usize + 1];
+        if lo + k < hi {
+            top.1 = k + 1;
+            let c = kids[(lo + k) as usize];
+            dom_pre[c as usize] = counter;
+            counter += 1;
+            st2.push((c, 0));
+        } else {
+            dom_last[blk as usize] = counter - 1;
+            st2.take();
+        }
+    }
+    (dom_pre, dom_last)
 }
 
 impl SegCfg {
     /// Segment of program point `(block, idx)` where `idx == instrs.len()` is the terminator.
     pub fn point_seg(&self, block: u32, idx: u32) -> u32 {
-        let segs = &self.instr_seg[block as usize];
-        if (idx as usize) < segs.len() {
-            segs[idx as usize]
-        } else if segs.is_empty() {
-            self.seg_start[block as usize]
+        let b = block as usize;
+        let lo = self.ibase[b];
+        let len = self.ibase[b + 1] - lo;
+        if idx < len {
+            self.iseg[(lo + idx) as usize]
+        } else if len == 0 {
+            self.seg_start[b]
         } else {
-            let last = segs.len() - 1;
             // The terminator follows the last instruction; a side-exiting last
             // instruction opens one more segment.
-            self.last_seg(block, last)
+            self.last_seg(block)
         }
     }
 
-    fn last_seg(&self, block: u32, _last: usize) -> u32 {
+    fn last_seg(&self, block: u32) -> u32 {
         let b = block as usize;
         if b + 1 < self.seg_start.len() {
             self.seg_start[b + 1] - 1
         } else {
-            (self.g.succs.len() as u32) - 1
+            self.total - 1
+        }
+    }
+
+    /// Is block `b` reachable from the entry? (The same as `build(f).reachable(b)`: the
+    /// segments of a block form a chain entered at its first segment, and the segment
+    /// edges between blocks are exactly the block edges.)
+    pub fn block_reachable(&self, b: usize) -> bool {
+        b < self.seg_start.len() && self.dom_pre[self.seg_start[b] as usize] != NONE
+    }
+
+    fn dominates(&self, a: usize, b: usize) -> bool {
+        if self.dom_pre[a] == NONE || self.dom_pre[b] == NONE {
+            false
+        } else {
+            self.dom_pre[a] <= self.dom_pre[b] && self.dom_pre[b] <= self.dom_last[a]
         }
     }
 
@@ -568,23 +794,20 @@ impl SegCfg {
     pub fn available(&self, f: &SsaFunction, def: DefSite, ub: u32, ui: u32) -> bool {
         let useg = self.point_seg(ub, ui);
         match def {
-            DefSite::Param { block, .. } => self
-                .g
-                .dominates(self.seg_start[block as usize] as usize, useg as usize),
+            DefSite::Param { block, .. } => {
+                self.dominates(self.seg_start[block as usize] as usize, useg as usize)
+            }
             DefSite::Instr { block, idx } => {
                 let side =
                     ir::instr_side_exit(&f.blocks[block as usize].instrs[idx as usize]).is_some();
-                let dseg = if side {
-                    self.instr_seg[block as usize][idx as usize] + 1
-                } else {
-                    self.instr_seg[block as usize][idx as usize]
-                };
+                let at = self.iseg[(self.ibase[block as usize] + idx) as usize];
+                let dseg = if side { at + 1 } else { at };
                 if dseg == useg {
                     // Same segment: definition must precede the use (a side-exiting def
                     // opens the segment, so any use in it comes after).
                     block == ub && (side || idx < ui)
                 } else {
-                    self.g.dominates(dseg as usize, useg as usize)
+                    self.dominates(dseg as usize, useg as usize)
                 }
             }
             DefSite::Undef | DefSite::Multi => false,

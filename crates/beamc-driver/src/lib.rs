@@ -33,10 +33,29 @@ pub fn write_object(p: &CompiledProgram) -> Result<Vec<u8>, String> {
 /// Free a large intermediate (decoded/lifted/optimized programs, `LowProgram`,
 /// `PhysMachProgram`: millions of small allocations at OTP scale) on a helper thread, so its
 /// destructor does not sit on the build's critical path (Track 8B: ~0.4 s at 280 modules).
+///
+/// Track 11B-2: one long-lived helper thread takes every such value in order (a thread per
+/// value cost a thread creation and a stack release, i.e. a TLB shootdown on every core).
 pub fn drop_in_background<T: Send + 'static>(x: T) {
-    let _ = std::thread::Builder::new()
-        .name("beamc-drop".into())
-        .spawn(move || drop(x));
+    use std::sync::mpsc::{channel, Sender};
+    use std::sync::{Mutex, OnceLock};
+    type Garbage = Box<dyn Send>;
+    static DROPPER: OnceLock<Mutex<Sender<Garbage>>> = OnceLock::new();
+    let tx = DROPPER.get_or_init(|| {
+        let (tx, rx) = channel::<Garbage>();
+        let _ = std::thread::Builder::new()
+            .name("beamc-drop".into())
+            .spawn(move || {
+                for g in rx {
+                    drop(g);
+                }
+            });
+        Mutex::new(tx)
+    });
+    if let Err(e) = tx.lock().unwrap().send(Box::new(x)) {
+        // No helper thread: free it here.
+        drop(e.0);
+    }
 }
 
 /// Backend-only pipeline (V4 → V7) for an already lifted/optimized `SsaProgram`.
@@ -130,8 +149,31 @@ pub fn compile_beams_timed(
     cache: Option<&cas::Cas>,
     t: &mut Timings,
 ) -> Result<BuildOutput, CompileError> {
+    let (out, flushes) = compile_beams_deferred(raw, target, use_oracle, cache, t)?;
+    for h in flushes {
+        let _ = h.join();
+    }
+    t.mark("cas.store");
+    Ok(out)
+}
+
+/// `compile_beams_timed` whose cache writes may still be running: the caller joins the
+/// returned threads (Track 11B-2: they overlap with writing the object).
+fn compile_beams_deferred(
+    raw: &[&[u8]],
+    target: Target,
+    use_oracle: bool,
+    cache: Option<&cas::Cas>,
+    t: &mut Timings,
+) -> Result<(BuildOutput, Vec<std::thread::JoinHandle<()>>), CompileError> {
     let mut v3s = V3CacheStats::default();
     let mut flushes: Vec<std::thread::JoinHandle<()>> = Vec::new();
+    // Track 11B-2: the backend packs (the largest, ~60 MB of machine code at OTP scale) load
+    // from the start of the build instead of on the backend's critical path.
+    let backend_packs = cache.map(|c| {
+        let c = c.clone();
+        std::thread::spawn(move || backend_cache::BackendPacks::load(&c))
+    });
     let beam = pipeline::decode_all(raw)?;
     t.mark("decode");
     let ssa = pipeline::lift_program_par_timed(&beam, t)?;
@@ -157,7 +199,7 @@ pub fn compile_beams_timed(
         t.mark("oracle.type_infer");
         // The verified core's facts check runs once; the oracle's escape planner reads the
         // same verified result (it only needs the facts the core will accept).
-        let fx = beamc_core::opt::facts::check(&ssa, &value_facts);
+        let fx = pipeline::facts_check_par(&ssa, &value_facts);
         t.mark("V3.facts");
         let mut w = beamc_oracle::plan_with_pre(&ssa, &inf, value_facts, &fx, pre, &mut |s| {
             t.mark(s)
@@ -222,8 +264,13 @@ pub fn compile_beams_timed(
         drop_in_background((beam, ssa));
         (o, w, 0, 0)
     };
-    let (program, backend) = match cache {
-        Some(c) => backend_cache::compile_ssa_cached(&opt, target, &witness, c, t)?,
+    let (program, backend) = match backend_packs {
+        Some(h) => {
+            let packs = h.join().expect("pack load panicked");
+            let r = backend_cache::compile_ssa_with_packs(&opt, target, &witness, &packs, t);
+            flushes.push(std::thread::spawn(move || packs.flush()));
+            r?
+        }
         None => (
             compile_ssa_timed(&opt, target, &witness, t)?,
             Default::default(),
@@ -231,18 +278,17 @@ pub fn compile_beams_timed(
     };
     let ssa_functions = opt.functions.len();
     drop_in_background((opt, witness));
-    for h in flushes {
-        let _ = h.join();
-    }
-    t.mark("cas.store");
-    Ok(BuildOutput {
-        program,
-        irc_hits: hits,
-        irc_misses: misses,
-        ssa_functions,
-        backend,
-        v3: v3s,
-    })
+    Ok((
+        BuildOutput {
+            program,
+            irc_hits: hits,
+            irc_misses: misses,
+            ssa_functions,
+            backend,
+            v3: v3s,
+        },
+        flushes,
+    ))
 }
 
 /// Pack namespace of the per-function IRC witnesses.
@@ -289,9 +335,7 @@ pub fn allocate_all_packed(
         .map(|t| t.get())
         .unwrap_or(1)
         .min(n.max(1));
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| loop {
+    beamc_oracle::parallel::broadcast(threads, &|| loop {
                 let i = cursor.fetch_add(1, Ordering::Relaxed);
                 if i >= n {
                     break;
@@ -315,8 +359,6 @@ pub fn allocate_all_packed(
                 };
                 *slots[i].lock().unwrap() = Some(witness);
             });
-        }
-    });
     let out: Vec<FuncRegAllocWitness> = slots
         .into_iter()
         .map(|m| m.into_inner().unwrap().expect("every worker filled its slot"))
@@ -380,8 +422,8 @@ pub fn compile_beams_cas_timed(
         ));
     }
     t.mark("cas.program_lookup");
-    let built =
-        compile_beams_timed(raw, target, use_oracle, Some(cache), t).map_err(|e| {
+    let (built, flushes) =
+        compile_beams_deferred(raw, target, use_oracle, Some(cache), t).map_err(|e| {
             if e.stage == "decode" || e.stage.starts_with("beam") {
                 format!("decode: {}", e.message)
             } else {
@@ -393,6 +435,9 @@ pub fn compile_beams_cas_timed(
     let bytes = write_object(&built.program)?;
     t.mark("write_object");
     let _ = cache.put_checked(&program_key, &bytes);
+    for h in flushes {
+        let _ = h.join();
+    }
     t.mark("cas.store");
     Ok((
         bytes,

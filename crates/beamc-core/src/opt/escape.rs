@@ -206,79 +206,192 @@ fn has(v: &[ValId], x: ValId) -> bool {
 
 /// Greatest fixpoint of the claimed no-escape parameter set.
 pub fn verify_noescape(p: &SsaProgram, claims: &[NoEscapeParam]) -> Vec<bool> {
-    let mut live: Vec<bool> = Vec::new();
-    let mut c = 0;
-    while c < claims.len() {
-        let fi = claims[c].func.0 as usize;
-        live.push(
-            fi < p.functions.len()
-                && !p.functions[fi].blocks.is_empty()
-                && (claims[c].param as usize) < p.functions[fi].blocks[0].params.len(),
-        );
-        c += 1;
+    NoescapeRun::new(p, claims).finish(p, claims)
+}
+
+/// `verify_noescape` as a worklist a driver can feed (Track 11B-2): the check of a claim
+/// (`read_only_uses_idx` of its parameter) reads only the liveness of the claims on the
+/// direct callees of its function, so a driver may check every claim concurrently against
+/// the initial liveness (`check`) and hand the results to `step`, which uses one only while
+/// no claim on a direct callee of that function has been dropped since (else it checks the
+/// claim itself). The result is that of the sequential worklist whatever is handed in.
+pub struct NoescapeRun {
+    live: Vec<bool>,
+    idx: ClaimIndex,
+    callers_of_fn: Vec<Vec<u32>>,
+    queued: Vec<bool>,
+    work: Vec<u32>,
+    head: usize,
+    tail: usize,
+    /// Functions some claim of whose direct callees was dropped.
+    dirty: Vec<bool>,
+}
+
+/// The result of checking one claim under the initial liveness (only `NoescapeRun::check`
+/// makes them).
+pub struct ClaimCheck {
+    cid: u32,
+    ok: bool,
+}
+
+/// The `CallDirect` callees of one function, in code order (only `call_targets` makes
+/// them).
+pub struct CallTargets {
+    fi: u32,
+    list: Vec<u32>,
+}
+
+/// `CallTargets` of function `fi` (reads that function only).
+pub fn call_targets(p: &SsaProgram, fi: usize) -> CallTargets {
+    let g = &p.functions[fi];
+    let mut list: Vec<u32> = Vec::new();
+    let mut b = 0;
+    while b < g.blocks.len() {
+        let blk = &g.blocks[b];
+        let mut i = 0;
+        while i < blk.instrs.len() {
+            if let SsaInstr::CallDirect { callee, .. } = &blk.instrs[i] {
+                list.push(callee.0);
+            }
+            i += 1;
+        }
+        b += 1;
     }
-    // Index + reverse index drive the inductive fixpoint in near-linear time:
-    //   * `idx[fi]`: the claims attached to each function `fi` (O(1) `claim_holds_idx`);
-    //   * `callers_of[fi]`: every claim whose owner function directly `CallDirect`s `fi`,
-    //     i.e. every claim whose liveness must be re-checked when `fi` drops a claim.
-    // The outer worklist only re-checks claims whose callee set shrank, replacing the
-    // O(claims^2 × func_size) all-rounds sweep Neon flagged (`opt/escape.rs:27-36,94-120`).
-    let nf = p.functions.len();
-    let idx = build_claim_index(claims, nf);
-    let callers_of_fn = callees_to_callers(p);
-    let mut queued: Vec<bool> = Vec::new();
-    queued.resize(claims.len(), true);
-    let mut work: Vec<u32> = Vec::new();
-    work.resize(claims.len(), 0);
-    let mut head: usize = 0;
-    let mut tail: usize = 0;
-    c = 0;
-    while c < claims.len() {
-        work[tail] = c as u32;
-        tail += 1;
-        c += 1;
+    CallTargets {
+        fi: fi as u32,
+        list,
     }
-    while head < tail {
-        let cid = work[head] as usize;
-        head += 1;
-        queued[cid] = false;
-        if !live[cid] {
-            continue;
+}
+
+impl NoescapeRun {
+    pub fn new(p: &SsaProgram, claims: &[NoEscapeParam]) -> NoescapeRun {
+        let nf = p.functions.len();
+        let mut calls: Vec<CallTargets> = Vec::with_capacity(nf);
+        let mut fi = 0;
+        while fi < nf {
+            calls.push(call_targets(p, fi));
+            fi += 1;
+        }
+        NoescapeRun::with_calls(p, claims, calls)
+    }
+
+    /// `new` given `calls[i] = call_targets(p, i)` (an entry for another function is
+    /// recomputed).
+    pub fn with_calls(p: &SsaProgram, claims: &[NoEscapeParam], calls: Vec<CallTargets>) -> NoescapeRun {
+        let mut live: Vec<bool> = Vec::new();
+        let mut c = 0;
+        while c < claims.len() {
+            let fi = claims[c].func.0 as usize;
+            live.push(
+                fi < p.functions.len()
+                    && !p.functions[fi].blocks.is_empty()
+                    && (claims[c].param as usize) < p.functions[fi].blocks[0].params.len(),
+            );
+            c += 1;
+        }
+        // Index + reverse index drive the inductive fixpoint in near-linear time:
+        //   * `idx[fi]`: the claims attached to each function `fi` (O(1) `claim_holds_idx`);
+        //   * `callers_of[fi]`: every claim whose owner function directly `CallDirect`s `fi`,
+        //     i.e. every claim whose liveness must be re-checked when `fi` drops a claim.
+        // The outer worklist only re-checks claims whose callee set shrank, replacing the
+        // O(claims^2 × func_size) all-rounds sweep Neon flagged (`opt/escape.rs:27-36,94-120`).
+        let nf = p.functions.len();
+        let idx = build_claim_index(claims, nf);
+        let callers_of_fn = callers_from_targets(p, calls);
+        let mut queued: Vec<bool> = Vec::new();
+        queued.resize(claims.len(), true);
+        let mut work: Vec<u32> = Vec::new();
+        work.resize(claims.len(), 0);
+        let mut tail: usize = 0;
+        c = 0;
+        while c < claims.len() {
+            work[tail] = c as u32;
+            tail += 1;
+            c += 1;
+        }
+        let mut dirty: Vec<bool> = Vec::new();
+        dirty.resize(nf, false);
+        NoescapeRun {
+            live,
+            idx,
+            callers_of_fn,
+            queued,
+            work,
+            head: 0,
+            tail,
+            dirty,
+        }
+    }
+
+    /// Check claim `cid` under the initial liveness (reads the run only).
+    pub fn check(&self, p: &SsaProgram, claims: &[NoEscapeParam], cid: usize) -> ClaimCheck {
+        let mut ok = false;
+        if cid < claims.len() && cid < self.live.len() && self.live[cid] {
+            let fi = claims[cid].func.0 as usize;
+            if fi < p.functions.len() {
+                let f = &p.functions[fi];
+                let pv = f.blocks[0].params[claims[cid].param as usize];
+                ok = read_only_uses_idx(f, pv, &self.idx, &self.live);
+            }
+        }
+        ClaimCheck { cid: cid as u32, ok }
+    }
+
+    /// One worklist step (with `pre` when it is the check of that claim and still valid).
+    /// `false` once the worklist is empty.
+    pub fn step(&mut self, p: &SsaProgram, claims: &[NoEscapeParam], pre: Option<ClaimCheck>) -> bool {
+        if self.head >= self.tail {
+            return false;
+        }
+        let cid = self.work[self.head] as usize;
+        self.head += 1;
+        self.queued[cid] = false;
+        if !self.live[cid] {
+            return true;
         }
         let fi = claims[cid].func.0 as usize;
         if fi >= p.functions.len() {
-            live[cid] = false;
-            continue;
+            self.live[cid] = false;
+            return true;
         }
-        let f = &p.functions[fi];
-        let pv = f.blocks[0].params[claims[cid].param as usize];
-        if !read_only_uses_idx(f, pv, &idx, &live) {
-            live[cid] = false;
+        let ok = match pre {
+            Some(c) if c.cid as usize == cid && !self.dirty[fi] => c.ok,
+            _ => {
+                let f = &p.functions[fi];
+                let pv = f.blocks[0].params[claims[cid].param as usize];
+                read_only_uses_idx(f, pv, &self.idx, &self.live)
+            }
+        };
+        if !ok {
+            self.live[cid] = false;
             // Re-enqueue every claim owned by a function that calls `fi` directly: the
             // claim at that caller may have relied on `fi` holding its own parameters
             // non-escaping, so we must re-check it under the shrunken `live`.
-            let cs: &[u32] = if fi < callers_of_fn.len() {
-                &callers_of_fn[fi]
+            let cs: &[u32] = if fi < self.callers_of_fn.len() {
+                &self.callers_of_fn[fi]
             } else {
                 &[]
             };
             let mut j = 0;
             while j < cs.len() {
                 let caller_fi = cs[j] as usize;
-                if caller_fi < idx.len() {
-                    let b = &idx[caller_fi];
+                if caller_fi < self.dirty.len() {
+                    self.dirty[caller_fi] = true;
+                }
+                if caller_fi < self.idx.len() {
+                    let b = &self.idx[caller_fi];
                     let mut m = 0;
                     while m < b.len() {
                         let (_, oth) = b[m];
                         let o = oth as usize;
-                        if live[o] && !queued[o] {
-                            queued[o] = true;
-                            if tail < work.len() {
-                                work[tail] = oth;
-                                tail += 1;
+                        if self.live[o] && !self.queued[o] {
+                            self.queued[o] = true;
+                            if self.tail < self.work.len() {
+                                self.work[self.tail] = oth;
+                                self.tail += 1;
                             } else {
-                                work.push(oth);
-                                tail += 1;
+                                self.work.push(oth);
+                                self.tail += 1;
                             }
                         }
                         m += 1;
@@ -287,37 +400,45 @@ pub fn verify_noescape(p: &SsaProgram, claims: &[NoEscapeParam]) -> Vec<bool> {
                 j += 1;
             }
         }
+        true
     }
-    live
+
+    /// Run the worklist to the end: the live claims.
+    pub fn finish(mut self, p: &SsaProgram, claims: &[NoEscapeParam]) -> Vec<bool> {
+        let mut more = true;
+        while more {
+            more = self.step(p, claims, None);
+        }
+        self.live
+    }
 }
 
-/// `callers_of_fn[fi]` = functions that CallDirect `fi` (deduplicated). Drives the
-/// `verify_noescape` worklist: dropping a claim on `fi` only requires re-checking claims
-/// whose owning function actually calls `fi`.
-fn callees_to_callers(p: &SsaProgram) -> alloc::vec::Vec<alloc::vec::Vec<u32>> {
+/// `callers_of_fn[fi]` = functions that CallDirect `fi` (deduplicated, in increasing
+/// order). Drives the `verify_noescape` worklist: dropping a claim on `fi` only requires
+/// re-checking claims whose owning function actually calls `fi`.
+fn callers_from_targets(p: &SsaProgram, calls: Vec<CallTargets>) -> Vec<Vec<u32>> {
     let nf = p.functions.len();
-    let mut out: alloc::vec::Vec<alloc::vec::Vec<u32>> = alloc::vec::Vec::new();
-    out.resize(nf, alloc::vec::Vec::new());
+    let mut out: Vec<Vec<u32>> = Vec::new();
+    out.resize(nf, Vec::new());
     let mut gi = 0;
     while gi < nf {
-        let g = &p.functions[gi];
-        let mut b = 0;
-        while b < g.blocks.len() {
-            let blk = &g.blocks[b];
-            let mut i = 0;
-            while i < blk.instrs.len() {
-                if let SsaInstr::CallDirect { callee, .. } = &blk.instrs[i] {
-                    let c = callee.0 as usize;
-                    if c < nf {
-                        let last = out[c].last().copied();
-                        if last != Some(gi as u32) {
-                            out[c].push(gi as u32);
-                        }
-                    }
+        let own;
+        let list: &[u32] = if gi < calls.len() && calls[gi].fi as usize == gi {
+            &calls[gi].list
+        } else {
+            own = call_targets(p, gi);
+            &own.list
+        };
+        let mut k = 0;
+        while k < list.len() {
+            let c = list[k] as usize;
+            if c < nf {
+                let last = out[c].last().copied();
+                if last != Some(gi as u32) {
+                    out[c].push(gi as u32);
                 }
-                i += 1;
             }
-            b += 1;
+            k += 1;
         }
         gi += 1;
     }
@@ -491,6 +612,17 @@ pub fn apply(
     claims: &[NoEscapeParam],
 ) -> EscapeStats {
     let live = verify_noescape(p, claims);
+    apply_with_live(p, fx, hints, claims, &live)
+}
+
+/// `apply` given `live = verify_noescape(p, claims)`.
+pub fn apply_with_live(
+    p: &mut SsaProgram,
+    fx: &Facts,
+    hints: &[EscapeWitness],
+    claims: &[NoEscapeParam],
+    live: &[bool],
+) -> EscapeStats {
     let cidx = full_claim_index(claims, p.functions.len());
     let mut st = EscapeStats::default();
     let mut h = 0;
@@ -507,7 +639,7 @@ pub fn apply(
                             p.functions[fi].blocks[block as usize].instrs[idx as usize],
                             SsaInstr::MakeTuple { .. }
                         );
-                        if is_tuple && read_only_uses_idx(&p.functions[fi], w.val, &cidx, &live) {
+                        if is_tuple && read_only_uses_idx(&p.functions[fi], w.val, &cidx, live) {
                             if let SsaInstr::MakeTuple { stack_alloc, .. } =
                                 &mut p.functions[fi].blocks[block as usize].instrs[idx as usize]
                             {

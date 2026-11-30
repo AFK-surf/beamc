@@ -323,6 +323,7 @@ pub fn program_key(target: Target, module_keys: &[CacheKey], witness_signature: 
 // Store.
 // ---------------------------------------------------------------------------------------------
 
+#[derive(Debug, Clone)]
 pub struct Cas {
     root: PathBuf,
 }

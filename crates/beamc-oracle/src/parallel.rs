@@ -2,8 +2,9 @@
 //! state), so workers trivially split the function list. Results are gathered in input
 //! order, so the output is byte-identical to the serial path (deterministic witness).
 
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex, OnceLock};
 
 use beamc_core::ssa::SsaProgram;
 use beamc_core::witness::FuncRegAllocWitness;
@@ -38,6 +39,154 @@ pub fn threads() -> usize {
         .unwrap_or(1)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Persistent worker pool (Track 11B-2).
+// ---------------------------------------------------------------------------------------------
+
+/// A pool of worker threads kept for the whole process. Every parallel section of a build
+/// (dozens of them) used to spawn and join a fresh thread per core: at OTP scale that was
+/// ~650 thread creations per build, and each exiting thread's stack release
+/// (`madvise`/`munmap`) interrupted every other core of the process for a TLB shootdown,
+/// 15% of all CPU time on a warm rebuild.
+struct Pool {
+    /// Held by the caller of the running broadcast (one broadcast at a time; a concurrent
+    /// or nested caller uses scoped threads instead).
+    busy: Mutex<()>,
+    state: Mutex<PoolState>,
+    start: Condvar,
+    done: Condvar,
+    workers: usize,
+}
+
+struct PoolState {
+    epoch: u64,
+    job: Option<JobPtr>,
+    /// Workers `0..want` run the current job.
+    want: usize,
+    running: usize,
+    panicked: bool,
+}
+
+/// A borrowed job with its lifetime erased: `broadcast` does not return before every worker
+/// that received it has finished running it.
+#[derive(Clone, Copy)]
+struct JobPtr(*const (dyn Fn() + Sync));
+// SAFETY: the pointee is `Sync` and outlives every use (see `broadcast`).
+unsafe impl Send for JobPtr {}
+unsafe impl Sync for JobPtr {}
+
+static POOL: OnceLock<&'static Pool> = OnceLock::new();
+
+fn pool() -> &'static Pool {
+    POOL.get_or_init(|| {
+        let cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1);
+        let workers = threads().max(cores).saturating_sub(1);
+        let pool: &'static Pool = Box::leak(Box::new(Pool {
+            busy: Mutex::new(()),
+            state: Mutex::new(PoolState {
+                epoch: 0,
+                job: None,
+                want: 0,
+                running: 0,
+                panicked: false,
+            }),
+            start: Condvar::new(),
+            done: Condvar::new(),
+            workers,
+        }));
+        for id in 0..workers {
+            let _ = std::thread::Builder::new()
+                .name("beamc-worker".into())
+                .spawn(move || worker_loop(pool, id));
+        }
+        pool
+    })
+}
+
+fn worker_loop(pool: &'static Pool, id: usize) {
+    let mut seen = 0u64;
+    loop {
+        let job = {
+            let mut st = pool.state.lock().unwrap();
+            while st.epoch == seen {
+                st = pool.start.wait(st).unwrap();
+            }
+            seen = st.epoch;
+            if id < st.want {
+                st.job
+            } else {
+                None
+            }
+        };
+        if let Some(j) = job {
+            // SAFETY: `broadcast` keeps the job alive until `running` drops to zero.
+            let r = catch_unwind(AssertUnwindSafe(|| unsafe { (*j.0)() }));
+            let mut st = pool.state.lock().unwrap();
+            if r.is_err() {
+                st.panicked = true;
+            }
+            st.running -= 1;
+            if st.running == 0 {
+                pool.done.notify_all();
+            }
+        }
+    }
+}
+
+/// Run `job` on `threads` threads at once (the caller's included) and wait for all of
+/// them: the pooled equivalent of spawning `threads` scoped threads that each run `job`.
+/// A panic in any of them is re-raised here.
+pub fn broadcast(threads: usize, job: &(dyn Fn() + Sync)) {
+    if threads <= 1 {
+        job();
+        return;
+    }
+    let pool = pool();
+    let guard = match pool.busy.try_lock() {
+        Ok(g) if pool.workers > 0 => g,
+        _ => {
+            // Busy (another section is running, or this is nested in one): scoped threads.
+            std::thread::scope(|s| {
+                for _ in 1..threads {
+                    s.spawn(job);
+                }
+                job();
+            });
+            return;
+        }
+    };
+    let want = (threads - 1).min(pool.workers);
+    {
+        let mut st = pool.state.lock().unwrap();
+        // SAFETY: erases the borrow's lifetime; the wait below outlives every use.
+        let ptr: *const (dyn Fn() + Sync + '_) = job;
+        st.job = Some(JobPtr(unsafe { std::mem::transmute::<*const (dyn Fn() + Sync + '_), *const (dyn Fn() + Sync + 'static)>(ptr) }));
+        st.want = want;
+        st.running = want;
+        st.panicked = false;
+        st.epoch += 1;
+        pool.start.notify_all();
+    }
+    let mine = catch_unwind(AssertUnwindSafe(job));
+    let panicked = {
+        let mut st = pool.state.lock().unwrap();
+        while st.running > 0 {
+            st = pool.done.wait(st).unwrap();
+        }
+        st.job = None;
+        st.panicked
+    };
+    drop(guard);
+    if let Err(e) = mine {
+        resume_unwind(e);
+    }
+    if panicked {
+        panic!("a beamc worker thread panicked");
+    }
+}
+
 /// `(0..n).map(f)` on all cores, results in index order (Track 9B: the planner's
 /// per-function analyses stay deterministic whatever the thread count). Work is handed out
 /// in small chunks so a few giant functions do not serialize the tail.
@@ -49,21 +198,17 @@ pub fn par_map_n<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
     }
     let cursor = AtomicUsize::new(0);
     let parts: Mutex<Vec<(usize, Vec<R>)>> = Mutex::new(Vec::new());
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| {
-                let mut local = Vec::new();
-                loop {
-                    let lo = cursor.fetch_add(CHUNK, Ordering::Relaxed);
-                    if lo >= n {
-                        break;
-                    }
-                    let hi = (lo + CHUNK).min(n);
-                    local.push((lo, (lo..hi).map(&f).collect::<Vec<R>>()));
-                }
-                parts.lock().unwrap().extend(local);
-            });
+    broadcast(threads, &|| {
+        let mut local = Vec::new();
+        loop {
+            let lo = cursor.fetch_add(CHUNK, Ordering::Relaxed);
+            if lo >= n {
+                break;
+            }
+            let hi = (lo + CHUNK).min(n);
+            local.push((lo, (lo..hi).map(&f).collect::<Vec<R>>()));
         }
+        parts.lock().unwrap().extend(local);
     });
     let mut parts = parts.into_inner().unwrap();
     parts.sort_unstable_by_key(|(lo, _)| *lo);
@@ -89,21 +234,52 @@ pub fn allocate_all(prog: &SsaProgram, target: Target) -> Vec<FuncRegAllocWitnes
     let slots: Vec<Mutex<Option<FuncRegAllocWitness>>> =
         (0..n).map(|_| Mutex::new(None)).collect();
     let cursor = AtomicUsize::new(0);
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| loop {
-                let i = cursor.fetch_add(1, Ordering::Relaxed);
-                if i >= n {
-                    break;
-                }
-                let f = &prog.functions[i];
-                let (w, _) = regalloc::allocate_function(f, target);
-                *slots[i].lock().unwrap() = Some(w);
-            });
+    broadcast(threads, &|| loop {
+        let i = cursor.fetch_add(1, Ordering::Relaxed);
+        if i >= n {
+            break;
         }
+        let f = &prog.functions[i];
+        let (w, _) = regalloc::allocate_function(f, target);
+        *slots[i].lock().unwrap() = Some(w);
     });
     slots
         .into_iter()
         .map(|m| m.into_inner().unwrap().expect("every worker filled its slot"))
         .collect()
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use super::*;
+
+    #[test]
+    fn broadcast_runs_every_share_nested_and_concurrently() {
+        // Results in index order, also when nested in a pooled job and when two sections
+        // run at once (the second uses scoped threads).
+        let outer = par_map_n(64, |i| par_map_n(100, move |j| i * 1000 + j).iter().sum::<usize>());
+        for (i, s) in outer.iter().enumerate() {
+            assert_eq!(*s, (0..100).map(|j| i * 1000 + j).sum::<usize>());
+        }
+        let h = std::thread::spawn(|| par_map_n(5000, |i| i * 2));
+        let mine = par_map_n(5000, |i| i * 3);
+        let theirs = h.join().unwrap();
+        assert!(mine.iter().enumerate().all(|(i, x)| *x == i * 3));
+        assert!(theirs.iter().enumerate().all(|(i, x)| *x == i * 2));
+    }
+
+    #[test]
+    fn broadcast_reraises_worker_panics() {
+        let r = std::panic::catch_unwind(|| {
+            par_map_n(4096, |i| {
+                if i == 4000 {
+                    panic!("boom");
+                }
+                i
+            })
+        });
+        assert!(r.is_err());
+        // The pool still works afterwards.
+        assert_eq!(par_map_n(1000, |i| i).len(), 1000);
+    }
 }

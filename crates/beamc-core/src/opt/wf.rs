@@ -446,13 +446,12 @@ pub fn check_function(p: &SsaProgram, idx: usize) -> Result<(), CompileError> {
         }
         v += 1;
     }
-    let g = cfg::build(f);
     let sg = cfg::build_seg(f);
     let mut uses: Vec<ValId> = Vec::new();
     let mut bad: Option<&'static str> = None;
     b = 0;
     while b < f.blocks.len() && bad.is_none() {
-        if g.reachable(b) {
+        if sg.block_reachable(b) {
             let blk = &f.blocks[b];
             let mut i = 0;
             while i < blk.instrs.len() && bad.is_none() {

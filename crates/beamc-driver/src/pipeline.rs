@@ -190,9 +190,7 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> R + Sync)
     }
     let cursor = AtomicUsize::new(0);
     let parts: Mutex<Vec<(usize, R)>> = Mutex::new(Vec::with_capacity(n));
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| {
+    beamc_oracle::parallel::broadcast(threads, &|| {
                 let mut local = Vec::new();
                 loop {
                     let i = cursor.fetch_add(1, Ordering::Relaxed);
@@ -203,8 +201,6 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> R + Sync)
                 }
                 parts.lock().unwrap().extend(local);
             });
-        }
-    });
     let mut parts = parts.into_inner().unwrap();
     parts.sort_unstable_by_key(|(i, _)| *i);
     parts.into_iter().map(|(_, r)| r).collect()
@@ -382,9 +378,16 @@ fn par_scalar(
         Some(_) => (lo..hi).filter(|&i| !skipped(i)).count(),
     };
     // Small ranges (the round-1 loop clones, ~100 functions; the misses of a warm rebuild)
-    // are cheaper in place than refreshing a shell per worker.
+    // are cheaper in place than building a shell per worker; refreshing pooled shells is
+    // cheap (Track 11B-2: the ~100 misses of a warm rebuild include the largest loop
+    // functions, ~0.1 s in place), so they use the shells already pooled.
     let threads = if work < SMALL_RANGE {
-        1
+        let pooled = pool.shells.len();
+        if pooled >= 2 && work >= 8 {
+            pooled.min(worker_threads()).min(work.div_ceil(4))
+        } else {
+            1
+        }
     } else {
         worker_threads().min(hi.saturating_sub(lo).div_ceil(CHUNK))
     };
@@ -450,9 +453,7 @@ fn par_scalar(
     }
     let queue = Mutex::new(items.into_iter());
     let n_now = n;
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| {
+    beamc_oracle::parallel::broadcast(threads, &|| {
                 let mut sh = shells.lock().unwrap().pop().expect("one shell per worker");
                 let mut st = OptStats::default();
                 loop {
@@ -481,8 +482,6 @@ fn par_scalar(
                 opt::add_scalar_stats(&mut total.lock().unwrap(), &st);
                 shells.lock().unwrap().push(sh);
             });
-        }
-    });
     pool.shells = shells.into_inner().unwrap();
     let st = total.into_inner().unwrap();
     opt::add_scalar_stats(&mut run.st, &st);
@@ -581,9 +580,7 @@ fn par_each_function(p: &mut SsaProgram, skip: Option<&BitSet>, f: impl Fn(&mut 
         .map(|(k, c)| (k * CHUNK, c))
         .collect();
     let queue = Mutex::new(chunks.into_iter());
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| loop {
+    beamc_oracle::parallel::broadcast(threads, &|| loop {
                 let item = queue.lock().unwrap().next();
                 let Some((base, fs)) = item else { break };
                 for (k, g) in fs.iter_mut().enumerate() {
@@ -592,8 +589,6 @@ fn par_each_function(p: &mut SsaProgram, skip: Option<&BitSet>, f: impl Fn(&mut 
                     }
                 }
             });
-        }
-    });
 }
 
 /// The part of `opt::opt_begin_with_facts` that reads the input program alone (Track 9B):
@@ -673,8 +668,14 @@ fn opt_begin_from(prog: &SsaProgram, pre: BeginPre, witness: &ProgramWitness, fx
         fell_back: false,
         empty: false,
     };
-    run.st.escape =
-        escape::apply(&mut run.p, &run.fx, &witness.escape_hints, &witness.noescape_params);
+    let live = verify_noescape_par(&run.p, &witness.noescape_params);
+    run.st.escape = escape::apply_with_live(
+        &mut run.p,
+        &run.fx,
+        &witness.escape_hints,
+        &witness.noescape_params,
+        &live,
+    );
     run
 }
 
@@ -686,7 +687,7 @@ fn finish_flags_par(run: &mut OptRun, witness: &ProgramWitness) {
         return;
     }
     let claims = &witness.noescape_params;
-    let live = escape::verify_noescape(&run.p, claims);
+    let live = verify_noescape_par(&run.p, claims);
     let cidx = escape::full_claim_index(claims, run.p.functions.len());
     let fx = &run.fx;
     let cleared = std::sync::atomic::AtomicU32::new(0);
@@ -699,9 +700,7 @@ fn finish_flags_par(run: &mut OptRun, witness: &ProgramWitness) {
         .map(|(k, c)| (k * CHUNK, c))
         .collect();
     let queue = Mutex::new(chunks.into_iter());
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| loop {
+    beamc_oracle::parallel::broadcast(threads, &|| loop {
                 let item = queue.lock().unwrap().next();
                 let Some((base, fs)) = item else { break };
                 let mut c = 0;
@@ -710,8 +709,6 @@ fn finish_flags_par(run: &mut OptRun, witness: &ProgramWitness) {
                 }
                 cleared.fetch_add(c, Ordering::Relaxed);
             });
-        }
-    });
     run.st.flags_cleared = cleared.into_inner();
 }
 
@@ -731,7 +728,7 @@ pub fn optimize_program_par(
     let fx = match facts {
         Some(fx) => fx,
         None => {
-            let fx = beamc_core::opt::facts::check(prog, &witness.value_facts);
+            let fx = facts_check_par(prog, &witness.value_facts);
             t.mark("V3.facts");
             fx
         }
@@ -833,7 +830,7 @@ fn optimize_from(
         Ok(out) => Ok(out),
         Err(V3CacheCorrupt) => {
             // Redo V3 from scratch without the cache (the input was not modified).
-            let fx = beamc_core::opt::facts::check(prog, &witness.value_facts);
+            let fx = facts_check_par(prog, &witness.value_facts);
             let run = opt_begin_par(prog, witness, fx);
             match optimize_from_cached(run, prog, witness, None, t) {
                 Ok(out) => Ok(out),
@@ -876,7 +873,7 @@ fn v3_until_rounds(run: &mut OptRun, pool: &mut ShellPool, witness: &ProgramWitn
 /// cache keys are computed from (`v3_cache::audit_keyed_context`).
 #[doc(hidden)]
 pub fn v3_rounds_start(prog: &SsaProgram, witness: &ProgramWitness) -> OptRun {
-    let fx = beamc_core::opt::facts::check(prog, &witness.value_facts);
+    let fx = facts_check_par(prog, &witness.value_facts);
     let mut run = opt_begin_par(prog, witness, fx);
     v3_until_rounds(&mut run, &mut ShellPool::default(), witness, &mut Timings::default());
     run
@@ -1003,6 +1000,69 @@ fn optimize_from_cached(
     }
     t.mark("V3.check_final");
     Ok(out)
+}
+
+/// `beamc_core::opt::escape::verify_noescape` with every claim checked on all cores against
+/// the initial liveness first (`NoescapeRun`; the worklist runs in order in the core and
+/// re-checks a claim itself once a claim it reads was dropped). Same result.
+pub fn verify_noescape_par(
+    p: &SsaProgram,
+    claims: &[beamc_core::witness::NoEscapeParam],
+) -> Vec<bool> {
+    use beamc_core::opt::escape::{call_targets, NoescapeRun};
+    let calls = par_map(&p.functions, |i, _| call_targets(p, i));
+    let mut run = NoescapeRun::with_calls(p, claims, calls);
+    let pre = {
+        let r = &run;
+        par_map(claims, move |cid, _| r.check(p, claims, cid))
+    };
+    for c in pre {
+        if !run.step(p, claims, Some(c)) {
+            break;
+        }
+    }
+    run.finish(p, claims)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The verified core's facts check on all cores.
+// ---------------------------------------------------------------------------------------------
+
+/// `beamc_core::opt::facts::check` with its per-function steps on all cores (Track 11B-2):
+/// def sites, executable blocks and the marks of every initially queued function are
+/// computed concurrently; the worklist itself runs in order in the core (`CheckRun::step`
+/// uses a precomputed result only while the facts it was computed under are unchanged).
+/// Same result as `check`.
+pub fn facts_check_par(prog: &SsaProgram, w: &[beamc_core::witness::FuncFactsWitness]) -> Facts {
+    use beamc_core::opt::facts;
+    let calls = par_map(&prog.functions, |i, _| facts::function_calls(prog, i));
+    let info = facts::CallInfo::new(prog, calls);
+    let mut fx = facts::check_install_with(prog, w, &info);
+    let n = prog.functions.len();
+    let defs = par_map(&prog.functions, |i, _| facts::check_defs(prog, i));
+    let exec = {
+        let fx = &fx;
+        let defs = &defs;
+        par_map(&prog.functions, move |i, _| facts::check_exec(prog, i, &defs[i], fx))
+    };
+    for (i, e) in exec.into_iter().enumerate() {
+        if let Some(e) = e {
+            fx.exec[i] = e;
+        }
+    }
+    debug_assert_eq!(defs.len(), n);
+    let mut run = facts::CheckRun::new(prog, fx, defs, info);
+    let queued: Vec<u32> = run.pending().to_vec();
+    let pre = {
+        let r = &run;
+        par_map(&queued, move |_, &fi| r.marks(prog, fi as usize))
+    };
+    for m in pre {
+        if !run.step(prog, Some(m)) {
+            break;
+        }
+    }
+    run.finish(prog)
 }
 
 // ---------------------------------------------------------------------------------------------
