@@ -24,12 +24,15 @@
 
 use crate::abi::{
     CTX_OFF_HEAP_TOP, CTX_OFF_REDS_LEFT, CTX_OFF_SAVED_PC, CTX_OFF_SAVED_SP, CTX_OFF_SCHED_OS_SP,
-    CTX_OFF_X_REGS,
+    CTX_OFF_X_REGS, CTX_X_REG_COUNT,
 };
 use crate::encode::{
-    enc_err, finish_program, CompiledProgram, FuncFixup, FuncLayout, RelocKind, Relocation,
+    enc_err, finish_program, prim_bases, sym_ref_name, CompiledProgram, FuncFixup, FuncLayout,
+    RelocKind, Relocation,
 };
-use crate::mach::{rt_sym_name, AluOp, Cond, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp};
+use crate::mach::{
+    rt_sym_name, AluOp, Cond, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp, A64_ARGS,
+};
 use crate::{CompileError, Target};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -504,6 +507,17 @@ struct Prog {
     e: A64Emitter,
     relocs: Vec<Relocation>,
     func_fixups: Vec<FuncFixup>,
+    prim_base: u32,
+}
+
+/// `blr Xn`
+pub fn blr(n: u8) -> u32 {
+    0xD63F_0000 | (r(n) << 5)
+}
+
+/// `br Xn`
+pub fn br(n: u8) -> u32 {
+    0xD61F_0000 | (r(n) << 5)
 }
 
 fn rt_call(p: &mut Prog, sym: &str) -> u32 {
@@ -521,7 +535,11 @@ fn rt_call(p: &mut Prog, sym: &str) -> u32 {
 const FIX_B26: u8 = 0;
 const FIX_B19: u8 = 1;
 
-fn encode_function(p: &mut Prog, f: &PhysMachFunction) -> Result<FuncLayout, CompileError> {
+fn encode_function(
+    p: &mut Prog,
+    prog: &PhysMachProgram,
+    f: &PhysMachFunction,
+) -> Result<FuncLayout, CompileError> {
     while p.e.buf.len() % 16 != 0 {
         p.e.w(BRK0);
     }
@@ -649,6 +667,32 @@ fn encode_function(p: &mut Prog, f: &PhysMachFunction) -> Result<FuncLayout, Com
             }
             MachOp::Ret => p.e.w(RET),
             MachOp::Trap => p.e.w(BRK0),
+            MachOp::LeaSym { dst, sym } => {
+                let name = sym_ref_name(prog, *sym);
+                let pos = p.e.pos();
+                p.relocs.push(Relocation {
+                    offset: pos,
+                    symbol: name.clone(),
+                    kind: RelocKind::AArch64AdrpPage21,
+                    addend: 0,
+                });
+                p.e.w(adrp(*dst, 0));
+                p.relocs.push(Relocation {
+                    offset: pos + 4,
+                    symbol: name,
+                    kind: RelocKind::AArch64AddLo12,
+                    addend: 0,
+                });
+                p.e.w(addsub_imm(false, false, *dst, *dst, 0, false));
+            }
+            MachOp::PrimDesc { dst, local } => p.e.mov_imm(*dst, (p.prim_base + *local) as u64),
+            MachOp::CallInd { reg, safepoint } => {
+                p.e.w(blr(*reg));
+                if (*safepoint as usize) < sp_pcs.len() {
+                    sp_pcs[*safepoint as usize] = p.e.pos();
+                }
+            }
+            MachOp::TailJmpInd { reg } => p.e.w(br(*reg)),
         }
         i += 1;
     }
@@ -731,16 +775,56 @@ fn encode_wrapper(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {
     (start, p.e.pos() - start)
 }
 
+/// x-entry: load the BEAM-ABI arguments from `ctx.x_regs` and branch to the function.
+fn encode_xentry(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {
+    while p.e.buf.len() % 16 != 0 {
+        p.e.w(BRK0);
+    }
+    let start = p.e.pos();
+    let n = f.nparams as usize;
+    let nreg = A64_ARGS.len();
+    let mut i = 0;
+    while i < n && i < nreg {
+        p.e.load(A64_ARGS[i], CTX, CTX_OFF_X_REGS + 8 * (i as i32));
+        i += 1;
+    }
+    while i < n {
+        p.e.load(S0, CTX, CTX_OFF_X_REGS + 8 * (i as i32));
+        p.e.store(S0, CTX, CTX_OFF_X_REGS + 8 * ((i - nreg) as i32));
+        i += 1;
+    }
+    p.func_fixups.push(FuncFixup {
+        pos: p.e.pos(),
+        func: fi as u32,
+    });
+    p.e.w(b(0));
+    (start, p.e.pos() - start)
+}
+
+/// `beamc_xret`: BEAM-ABI return of `ctx.x_regs[0]`.
+fn encode_xret(p: &mut Prog) -> (u32, u32) {
+    while p.e.buf.len() % 16 != 0 {
+        p.e.w(BRK0);
+    }
+    let start = p.e.pos();
+    p.e.load(0, CTX, CTX_OFF_X_REGS);
+    p.e.w(RET);
+    (start, p.e.pos() - start)
+}
+
 pub fn encode(prog: &PhysMachProgram, target: Target) -> Result<CompiledProgram, CompileError> {
     let mut p = Prog {
         e: A64Emitter::new(),
         relocs: Vec::new(),
         func_fixups: Vec::new(),
+        prim_base: 0,
     };
+    let bases = prim_bases(prog);
     let mut layouts = Vec::with_capacity(prog.functions.len());
     let mut i = 0;
     while i < prog.functions.len() {
-        layouts.push(encode_function(&mut p, &prog.functions[i])?);
+        p.prim_base = bases[i];
+        layouts.push(encode_function(&mut p, prog, &prog.functions[i])?);
         i += 1;
     }
     let mut wrappers = Vec::new();
@@ -753,6 +837,17 @@ pub fn encode(prog: &PhysMachProgram, target: Target) -> Result<CompiledProgram,
         }
         i += 1;
     }
+    let mut xentries = Vec::new();
+    i = 0;
+    while i < prog.functions.len() {
+        let f = &prog.functions[i];
+        if f.nparams as usize <= CTX_X_REG_COUNT {
+            let (s, l) = encode_xentry(&mut p, i, f);
+            xentries.push((i, s, l));
+        }
+        i += 1;
+    }
+    let xret = encode_xret(&mut p);
     let mut bad = false;
     i = 0;
     while i < p.func_fixups.len() {
@@ -776,5 +871,7 @@ pub fn encode(prog: &PhysMachProgram, target: Target) -> Result<CompiledProgram,
     if bad {
         return Err(enc_err("aarch64: call to unknown or out-of-range function"));
     }
-    finish_program(prog, target, p.e.buf, p.relocs, &layouts, &wrappers)
+    finish_program(
+        prog, target, p.e.buf, p.relocs, &layouts, &wrappers, &xentries, xret,
+    )
 }

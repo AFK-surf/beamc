@@ -136,7 +136,9 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
                     .copy_from_slice(&(r.addend as u64).to_le_bytes());
                 (ARM64_RELOC_UNSIGNED, false, 3)
             }
-            RelocKind::X86PcRel32 => return Err("x86 relocation in Mach-O arm64 object".into()),
+            RelocKind::X86PcRel32 | RelocKind::X86Pc32 => {
+                return Err("x86 relocation in Mach-O arm64 object".into())
+            }
         };
         if r.addend != 0 && r.kind != RelocKind::Abs64 {
             return Err("non-zero addend on arm64 branch/page relocation is not supported".into());

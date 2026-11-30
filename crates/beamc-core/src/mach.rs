@@ -20,6 +20,12 @@
 //! - AArch64: pinned `x28` = ProcessCtx*, `x27` = reds_left, `x26` = heap_top; scratch `x17`, `x15`
 //!   (+ `x16` reserved for the encoder); `x18`, `x29`, `x30` never allocated;
 //!   allocatable `x0..x14 x19..x25`; args/returns `x0..x7`.
+//!
+//! Canonical `PhysLoc::Reg` numbering shared with Track 3 (`regalloc.rs`, `opt/regcheck.rs`):
+//! `Reg(0..32)` are GPRs by hardware number, `Reg(32..64)` are FPRs (`xmm0..xmm15` /
+//! `v0..v31` as `32 + n`); `xmm15` / `v31` are reserved FP scratch. This backend keeps
+//! unboxed `F64` values in GPRs (bit patterns), so every FPR location is rejected by the
+//! validator and the function falls back to the built-in allocator.
 
 // The Aeneas-extractable subset is written on purpose with explicit `while` loops, `match`
 // instead of `Option` combinators, comparisons instead of `Range::contains`, and `Vec::resize`.
@@ -40,15 +46,19 @@
 use crate::abi::{
     encode_atom, encode_small, make_header, GcLocKind, StackMapRoot, CTX_OFF_EXC_CLASS,
     CTX_OFF_HEAP_LIMIT, CTX_OFF_STACK_LIMIT, CTX_OFF_X_REGS, CTX_X_REG_COUNT, HDR_BIGNUM_NEG,
-    HDR_BIGNUM_POS, HDR_FLOAT, HDR_TUPLE, TAG_PRIMARY_BOXED, TAG_PRIMARY_LIST, TERM_NIL,
-    TERM_THE_NON_VALUE,
+    HDR_BIGNUM_POS, HDR_EXPORT, HDR_EXT_PID, HDR_EXT_PORT, HDR_EXT_REF, HDR_FLOAT, HDR_FUN,
+    HDR_MAP, HDR_NATIVE_RECORD, HDR_REF, HDR_SUBTAG_MASK, HDR_TUPLE, TAG_PRIMARY_BOXED,
+    TAG_PRIMARY_LIST, TERM_NIL, TERM_THE_NON_VALUE,
 };
 use crate::lower_rt::{
     across_set, block_live_detail, bs_get, compute_liveness, const_table, imm32, instr_defs,
-    instr_forces_spill, instr_is_safepoint, instr_uses, term_eq_is_pure, term_immediate, term_uses,
-    BlockLive, Liveness, LowFunction, LowProgram,
+    instr_forces_spill, instr_is_safepoint, instr_uses, prim_class, term_eq_is_pure,
+    term_immediate, term_uses, BlockLive, Liveness, LowFunction, LowProgram, PrimClass,
 };
-use crate::ssa::{BlockId, FuncId, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+use crate::ssa::{
+    BlockId, CmpOp, FuncId, LitNode, PrimOp, SsaFunction, SsaInstr, SsaRecordDef, SsaTerm,
+    SwitchCase, SwitchKey, SwitchKind, TypeTest, ValId, ValType,
+};
 use crate::witness::{FuncRegAllocWitness, PhysLoc};
 use crate::{CompileError, Target};
 use alloc::string::String;
@@ -131,7 +141,15 @@ pub enum RtSym {
     BifDiv,
     BifRem,
     BifCmp,
+    ApplyFun,
+    MakeFun,
+    Prim,
 }
+
+/// Generic primitive helper (`beamrt_prim(ctx, desc_index, nargs)`); proposed addition to `abi.rs`.
+pub const SYM_PRIM: &str = "beamrt_prim";
+/// x-entry stub that returns `ctx.x_regs[0]` (used by resolvers that executed a BIF themselves).
+pub const SYM_XRET: &str = "beamc_xret";
 
 pub fn rt_sym_name(s: RtSym) -> &'static str {
     match s {
@@ -150,6 +168,9 @@ pub fn rt_sym_name(s: RtSym) -> &'static str {
         RtSym::BifDiv => crate::abi::SYM_BIF_DIV,
         RtSym::BifRem => crate::abi::SYM_BIF_REM,
         RtSym::BifCmp => crate::abi::SYM_BIF_CMP,
+        RtSym::ApplyFun => crate::abi::SYM_APPLY_FUN,
+        RtSym::MakeFun => crate::abi::SYM_MAKE_FUN,
+        RtSym::Prim => SYM_PRIM,
     }
 }
 
@@ -256,6 +277,35 @@ pub enum MachOp {
     },
     Ret,
     Trap,
+    /// `dst = &symbol` (PC-relative; literal roots, x-entries, `beamc_xret`).
+    LeaSym {
+        dst: u8,
+        sym: SymRef,
+    },
+    /// `dst =` program-global index of this function's primitive descriptor `local`.
+    PrimDesc {
+        dst: u8,
+        local: u32,
+    },
+    /// Indirect BEAM-ABI call through a register (resolved x-entry).
+    CallInd {
+        reg: u8,
+        safepoint: u32,
+    },
+    /// Indirect tail jump (frame already torn down).
+    TailJmpInd {
+        reg: u8,
+    },
+}
+
+/// Symbolic code/data addresses materialized with `MachOp::LeaSym`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SymRef {
+    /// Tagged term of literal-pool node `n` (static object in the literal area).
+    Literal(u32),
+    /// x-entry of function `n` (arguments taken from `ctx.x_regs`).
+    XEntry(u32),
+    XRet,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -279,6 +329,9 @@ pub struct PhysMachProgram {
     pub atom_table: Vec<String>,
     pub functions: Vec<PhysMachFunction>,
     pub exports: Vec<(u32, u32, u32, FuncId)>,
+    pub literals: Vec<LitNode>,
+    pub on_load: Vec<FuncId>,
+    pub records: Vec<SsaRecordDef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,6 +350,8 @@ pub struct PhysMachFunction {
     pub safepoints: Vec<MachSafepoint>,
     pub regalloc: FuncRegAllocWitness,
     pub regalloc_source: RegAllocSource,
+    /// Primitive descriptors referenced by `MachOp::PrimDesc { local }`.
+    pub prims: Vec<PrimOp>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -362,6 +417,11 @@ pub fn reg_info(t: Target) -> RegInfo {
         Target::LinuxAArch64 | Target::MacOSAArch64 => A64_REGS,
     }
 }
+
+/// First `PhysLoc::Reg` number denoting a floating-point register.
+pub const FPR_BASE: u8 = 32;
+/// One past the last valid `PhysLoc::Reg` number.
+pub const REG_LIMIT: u8 = 64;
 
 /// Largest spill area accepted from a witness (keeps every slot offset within `i16`).
 pub const MAX_SPILL_BYTES: u32 = 16384;
@@ -855,9 +915,15 @@ pub fn validate_regalloc(
     locs.resize(nv, None);
     let mut prev: i64 = -1;
     let mut ok = true;
+    let mut fpr = false;
     let mut i = 0;
     while i < w.assignments.len() {
         let (v, l) = w.assignments[i];
+        if let PhysLoc::Reg(r) = l {
+            if r >= FPR_BASE {
+                fpr = true;
+            }
+        }
         if (v.0 as i64) <= prev || (v.0 as usize) >= nv {
             ok = false;
         } else {
@@ -877,6 +943,11 @@ pub fn validate_regalloc(
             locs[v.0 as usize] = Some(l);
         }
         i += 1;
+    }
+    if fpr {
+        return Err(err(
+            "regalloc witness: FPR location Reg(32..64) is not supported (F64 values live in GPRs)",
+        ));
     }
     if !ok {
         return Err(err(
@@ -950,6 +1021,8 @@ enum RtArg {
     Val(ValId),
     Imm(u64),
     Ctx,
+    Sym(SymRef),
+    Desc(u32),
 }
 
 const ATOM_TRUE_TERM: u64 = (1u64 << 6) | 0x0B;
@@ -1022,6 +1095,39 @@ pub fn folded_operand(
                 }
             }
         }
+        SsaInstr::Prim {
+            op: PrimOp::Cmp(c),
+            args,
+            ..
+        } => {
+            if args.len() != 2 {
+                None
+            } else {
+                match c {
+                    CmpOp::EqExact | CmpOp::NeExact => match term_immediate(consts, args[1]) {
+                        Some(x) => Some((args[0], x)),
+                        None => match term_immediate(consts, args[0]) {
+                            Some(x) => Some((args[1], x)),
+                            None => None,
+                        },
+                    },
+                    CmpOp::Lt | CmpOp::Ge => match consts[args[1].0 as usize] {
+                        Some(bits) => {
+                            if (bits & 15) == 15 {
+                                match imm32(Some(bits)) {
+                                    Some(x) => Some((args[0], x)),
+                                    None => None,
+                                }
+                            } else {
+                                None
+                            }
+                        }
+                        None => None,
+                    },
+                    _ => None,
+                }
+            }
+        }
         _ => None,
     }
 }
@@ -1029,6 +1135,15 @@ pub fn folded_operand(
 /// The value folded away by `folded_operand` (the constant side).
 fn folded_const_side(ins: &SsaInstr, other: ValId) -> Option<ValId> {
     match ins {
+        SsaInstr::Prim { args, .. } => {
+            if args.len() != 2 {
+                None
+            } else if args[0] == other {
+                Some(args[1])
+            } else {
+                Some(args[0])
+            }
+        }
         SsaInstr::Add { lhs, rhs, .. }
         | SsaInstr::Sub { lhs, rhs, .. }
         | SsaInstr::CmpEq { lhs, rhs, .. }
@@ -1059,6 +1174,30 @@ fn is_pure_compare(f: &SsaFunction, consts: &[Option<u64>], ins: &SsaInstr) -> b
                     // runtime comparison result before rejoining at the branch.
                     SsaInstr::CmpLt { .. } => true,
                     _ => term_eq_is_pure(f, consts, ins),
+                }
+            }
+        }
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::Cmp(c),
+            args,
+            ..
+        } => {
+            if dsts.len() != 1
+                || args.len() != 2
+                || f.val_types[dsts[0].0 as usize] != ValType::Bool
+                || f.val_types[args[0].0 as usize] != ValType::Term
+                || f.val_types[args[1].0 as usize] != ValType::Term
+            {
+                false
+            } else {
+                match c {
+                    CmpOp::Lt | CmpOp::Ge => true,
+                    CmpOp::EqExact | CmpOp::NeExact => {
+                        term_immediate(consts, args[0]).is_some()
+                            || term_immediate(consts, args[1]).is_some()
+                    }
+                    _ => false,
                 }
             }
         }
@@ -1180,6 +1319,7 @@ struct Sel<'a> {
     cur_k: usize,
     /// Block laid out right after the current one (`u32::MAX` = none).
     next_block: u32,
+    prims: Vec<PrimOp>,
 }
 
 fn emit(s: &mut Sel, op: MachOp) {
@@ -1517,6 +1657,20 @@ fn call_rt(s: &mut Sel, sym: RtSym, args: &[RtArg], safepoint: u32) -> Result<()
                     src: ri.ctx,
                 },
             ),
+            RtArg::Sym(r) => emit(
+                s,
+                MachOp::LeaSym {
+                    dst: ri.args[i],
+                    sym: r,
+                },
+            ),
+            RtArg::Desc(l) => emit(
+                s,
+                MachOp::PrimDesc {
+                    dst: ri.args[i],
+                    local: l,
+                },
+            ),
             RtArg::Val(_) => {}
         }
         i += 1;
@@ -1581,30 +1735,10 @@ fn emit_restores(s: &mut Sel, regs: &[u8]) {
     }
 }
 
-/// Label taken when an exception edge / failure edge to `bb` fires: clears `exc_class`
-/// (the edge consumes the pending exception) and jumps to the handler block.
-fn exc_edge_label(s: &mut Sel, bb: BlockId) -> u32 {
-    let l = new_label(s);
-    let s0 = s.ri.s0;
-    let ctx = s.ri.ctx;
-    s.stubs.push(MachOp::Label(l));
-    s.stubs.push(MachOp::MovRI { dst: s0, imm: 0 });
-    s.stubs.push(MachOp::Store {
-        src: s0,
-        base: ctx,
-        off: CTX_OFF_EXC_CLASS,
-    });
-    s.stubs.push(MachOp::Jmp { label: bb.0 });
-    l
-}
-
 /// After a call: branch on a raised exception (`THE_NON_VALUE` in `nonvalue_reg`, or a non-zero
 /// `ctx.exc_class` for unboxed callees) to the handler, or propagate to our caller.
 fn exc_check(s: &mut Sel, nonvalue_reg: Option<u8>, exc: Option<BlockId>) {
-    let target = match exc {
-        Some(bb) => exc_edge_label(s, bb),
-        None => s.propagate,
-    };
+    let target = exc_target(s, exc);
     match nonvalue_reg {
         Some(r) => {
             emit(
@@ -1713,6 +1847,27 @@ fn emit_compare(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileError> {
     let (lt, lhs, rhs) = match ins {
         SsaInstr::CmpEq { lhs, rhs, .. } => (false, *lhs, *rhs),
         SsaInstr::CmpLt { lhs, rhs, .. } => (true, *lhs, *rhs),
+        SsaInstr::Prim {
+            op: PrimOp::Cmp(c),
+            args,
+            ..
+        } => {
+            // Pure `=:=` / `=/=` against an immediate (fused into a branch).
+            let r = match folded_operand(s.f, &s.plan.consts, ins) {
+                Some((other, imm)) => {
+                    let r = get(s, other, s1)?;
+                    emit(s, MachOp::CmpRI { a: r, imm });
+                    r
+                }
+                None => return Err(err("internal: impure fused equality")),
+            };
+            let _ = (r, args);
+            return Ok(if *c == CmpOp::NeExact {
+                Cond::Ne
+            } else {
+                Cond::Eq
+            });
+        }
         _ => return Err(err("internal: not a comparison")),
     };
     match folded_operand(s.f, &s.plan.consts, ins) {
@@ -1732,9 +1887,19 @@ fn emit_compare(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileError> {
 /// Fused `Branch (a < b)` on Terms: small/small fast path sets the flags inline; otherwise the
 /// runtime comparison result is compared with 0 so `Cond::Lt` holds on both paths.
 fn emit_compare_lt_term(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileError> {
-    let (lhs, rhs) = match ins {
-        SsaInstr::CmpLt { lhs, rhs, .. } => (*lhs, *rhs),
-        _ => return Err(err("internal: not a CmpLt")),
+    let (lhs, rhs, ge) = match ins {
+        SsaInstr::CmpLt { lhs, rhs, .. } => (*lhs, *rhs, false),
+        SsaInstr::Prim {
+            op: PrimOp::Cmp(CmpOp::Lt),
+            args,
+            ..
+        } => (args[0], args[1], false),
+        SsaInstr::Prim {
+            op: PrimOp::Cmp(CmpOp::Ge),
+            args,
+            ..
+        } => (args[0], args[1], true),
+        _ => return Err(err("internal: not an ordering comparison")),
     };
     require(
         vtype(s, lhs) == ValType::Term && vtype(s, rhs) == ValType::Term,
@@ -1806,14 +1971,14 @@ fn emit_compare_lt_term(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileErro
     s.in_cold = true;
     emit(s, MachOp::Label(lslow));
     emit_saves(s, &regs);
-    call_rt(s, RtSym::BifCmp, &[RtArg::Ctx, a1, a2], sp)?;
+    call_rt(s, RtSym::BifCmp, &[RtArg::Ctx, a1, a2, RtArg::Imm(0)], sp)?;
     // Compare before restoring (a restored register may alias the C return register);
     // loads leave the flags intact.
     emit(s, MachOp::CmpRI { a: cret, imm: 0 });
     emit_restores(s, &regs);
     emit(s, MachOp::Jmp { label: lflags });
     s.in_cold = false;
-    Ok(Cond::Lt)
+    Ok(if ge { Cond::Ge } else { Cond::Lt })
 }
 
 fn sel_arith_term(
@@ -2157,7 +2322,7 @@ fn sel_divrem(
             let a2 = rt_val(s, rhs);
             call_rt(s, sym, &[RtArg::Ctx, a1, a2], sp)?;
             let cret = s.ri.cret;
-            let l = exc_edge_label(s, fail);
+            let l = fail.0;
             emit(
                 s,
                 MachOp::CmpRI {
@@ -2187,7 +2352,6 @@ fn sel_cmp(
     rhs: ValId,
 ) -> Result<(), CompileError> {
     let s0 = s.ri.s0;
-    let s1 = s.ri.s1;
     let tl = vtype(s, lhs);
     let tr = vtype(s, rhs);
     if tl == ValType::F64 || tr == ValType::F64 {
@@ -2209,16 +2373,53 @@ fn sel_cmp(
         emit(s, MachOp::SetCC { cond: c, dst: s0 });
         return finish_bool(s, dst, s0);
     }
+    let folded = if lt {
+        match folded_operand(s.f, &s.plan.consts, ins) {
+            Some((_, imm)) => Some(imm),
+            None => None,
+        }
+    } else {
+        None
+    };
+    let mode = if lt { TermCmp::Lt } else { TermCmp::Exact };
+    sel_term_cmp(s, mode, false, dst, lhs, rhs, folded)
+}
+
+/// Term comparison kinds with an inline fast path and a `beamrt_bif_cmp` slow path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TermCmp {
+    /// `=:=`
+    Exact,
+    /// `==` (numeric equality across integers and floats)
+    Arith,
+    /// `<` in standard term order
+    Lt,
+}
+
+/// `dst = (lhs <mode> rhs) xor negate` for Terms. `folded` is an immediate small `rhs` (Lt only).
+/// The slow path is a cold safepoint: `beamrt_bif_cmp(ctx, a, b, exact) -> i64`.
+fn sel_term_cmp(
+    s: &mut Sel,
+    mode: TermCmp,
+    negate: bool,
+    dst: ValId,
+    lhs: ValId,
+    rhs: ValId,
+    folded: Option<i32>,
+) -> Result<(), CompileError> {
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    let cret = s.ri.cret;
     let lbool = new_label(s);
     let lslow = new_label(s);
     let sp = next_safepoint(s);
     let regs = cold_live_regs(s);
     let a1 = rt_val(s, lhs);
     let a2 = rt_val(s, rhs);
-    let cret = s.ri.cret;
-    if lt {
-        match folded_operand(s.f, &s.plan.consts, ins) {
-            Some((_, imm)) => {
+    let exact = if mode == TermCmp::Exact { 1 } else { 0 };
+    if mode == TermCmp::Lt {
+        match folded {
+            Some(imm) => {
                 get_into(s, lhs, s1)?;
                 emit(s, MachOp::MovRR { dst: s0, src: s1 });
                 emit(
@@ -2278,11 +2479,21 @@ fn sel_cmp(
             },
         );
         emit(s, MachOp::Label(lbool));
+        if negate {
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::Xor,
+                    dst: s0,
+                    imm: 1,
+                },
+            );
+        }
         finish_bool(s, dst, s0)?;
         s.in_cold = true;
         emit(s, MachOp::Label(lslow));
         emit_saves(s, &regs);
-        call_rt(s, RtSym::BifCmp, &[RtArg::Ctx, a1, a2], sp)?;
+        call_rt(s, RtSym::BifCmp, &[RtArg::Ctx, a1, a2, RtArg::Imm(0)], sp)?;
         emit(s, MachOp::CmpRI { a: cret, imm: 0 });
         emit(
             s,
@@ -2307,47 +2518,75 @@ fn sel_cmp(
                 label: ltrue,
             },
         );
-        // Different primary tags, or two distinct immediates: never exactly equal.
-        emit(
-            s,
-            MachOp::AluRR {
-                op: AluOp::Xor,
-                dst: s0,
-                src: s1,
-            },
-        );
-        emit(
-            s,
-            MachOp::AluRI {
-                op: AluOp::And,
-                dst: s0,
-                imm: 3,
-            },
-        );
-        emit(s, MachOp::CmpRI { a: s0, imm: 0 });
-        emit(
-            s,
-            MachOp::Jcc {
-                cond: Cond::Ne,
-                label: lfalse,
-            },
-        );
-        emit(
-            s,
-            MachOp::AluRI {
-                op: AluOp::And,
-                dst: s1,
-                imm: 3,
-            },
-        );
-        emit(s, MachOp::CmpRI { a: s1, imm: 3 });
-        emit(
-            s,
-            MachOp::Jcc {
-                cond: Cond::Eq,
-                label: lfalse,
-            },
-        );
+        if mode == TermCmp::Exact {
+            // Different primary tags, or two distinct immediates: never exactly equal.
+            emit(
+                s,
+                MachOp::AluRR {
+                    op: AluOp::Xor,
+                    dst: s0,
+                    src: s1,
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::And,
+                    dst: s0,
+                    imm: 3,
+                },
+            );
+            emit(s, MachOp::CmpRI { a: s0, imm: 0 });
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Ne,
+                    label: lfalse,
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::And,
+                    dst: s1,
+                    imm: 3,
+                },
+            );
+            emit(s, MachOp::CmpRI { a: s1, imm: 3 });
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Eq,
+                    label: lfalse,
+                },
+            );
+        } else {
+            // `==`: two distinct smalls are unequal; anything else may be a float/bignum.
+            emit(
+                s,
+                MachOp::AluRR {
+                    op: AluOp::And,
+                    dst: s0,
+                    src: s1,
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::And,
+                    dst: s0,
+                    imm: 15,
+                },
+            );
+            emit(s, MachOp::CmpRI { a: s0, imm: 15 });
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Eq,
+                    label: lfalse,
+                },
+            );
+        }
         emit(s, MachOp::Jmp { label: lslow });
         emit(s, MachOp::Label(ltrue));
         emit(s, MachOp::MovRI { dst: s0, imm: 1 });
@@ -2355,11 +2594,26 @@ fn sel_cmp(
         emit(s, MachOp::Label(lfalse));
         emit(s, MachOp::MovRI { dst: s0, imm: 0 });
         emit(s, MachOp::Label(lbool));
+        if negate {
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::Xor,
+                    dst: s0,
+                    imm: 1,
+                },
+            );
+        }
         finish_bool(s, dst, s0)?;
         s.in_cold = true;
         emit(s, MachOp::Label(lslow));
         emit_saves(s, &regs);
-        call_rt(s, RtSym::BifCmp, &[RtArg::Ctx, a1, a2], sp)?;
+        call_rt(
+            s,
+            RtSym::BifCmp,
+            &[RtArg::Ctx, a1, a2, RtArg::Imm(exact)],
+            sp,
+        )?;
         emit(s, MachOp::CmpRI { a: cret, imm: 0 });
         emit(
             s,
@@ -2372,6 +2626,725 @@ fn sel_cmp(
         emit(s, MachOp::Jmp { label: lbool });
         s.in_cold = false;
     }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dynamic calls, closures, literals, primitives, switches.
+// ---------------------------------------------------------------------------------------------
+
+/// Store call arguments into `ctx.x_regs[0..n]` (dynamic-call / runtime-helper convention).
+fn store_xargs(s: &mut Sel, args: &[ValId]) -> Result<(), CompileError> {
+    require(
+        args.len() <= CTX_X_REG_COUNT,
+        "dynamic call arity exceeds the x register file",
+    )?;
+    let s0 = s.ri.s0;
+    let ctx = s.ri.ctx;
+    let mut i = 0;
+    while i < args.len() {
+        let r = get(s, args[i], s0)?;
+        emit(
+            s,
+            MachOp::Store {
+                src: r,
+                base: ctx,
+                off: CTX_OFF_X_REGS + 8 * (i as i32),
+            },
+        );
+        i += 1;
+    }
+    Ok(())
+}
+
+fn exc_target(s: &Sel, exc: Option<BlockId>) -> u32 {
+    match exc {
+        Some(bb) => bb.0,
+        None => s.propagate,
+    }
+}
+
+/// Dynamic call: arguments go to `x_regs`, the runtime `resolver` returns the address of an
+/// x-entry (`0` = exception pending), which is then called with the BEAM ABI.
+/// Two safepoints: the resolver call and the indirect call.
+fn sel_dyn_call(
+    s: &mut Sel,
+    resolver: RtSym,
+    rt_args: &[RtArg],
+    args: &[ValId],
+    exc: Option<BlockId>,
+    dst: ValId,
+) -> Result<(), CompileError> {
+    require(
+        vtype(s, dst) == ValType::Term && all_type(s, args, ValType::Term),
+        "dynamic call operands must be Term",
+    )?;
+    store_xargs(s, args)?;
+    let sp1 = next_safepoint(s);
+    call_rt(s, resolver, rt_args, sp1)?;
+    let cret = s.ri.cret;
+    let target = exc_target(s, exc);
+    emit(s, MachOp::CmpRI { a: cret, imm: 0 });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: target,
+        },
+    );
+    let sp2 = next_safepoint(s);
+    emit(
+        s,
+        MachOp::CallInd {
+            reg: cret,
+            safepoint: sp2,
+        },
+    );
+    let r0 = s.ri.rets[0];
+    exc_check(s, Some(r0), exc);
+    put(s, dst, r0)
+}
+
+/// Dynamic tail call: resolve, tear down the frame, jump to the x-entry.
+fn sel_dyn_tail(
+    s: &mut Sel,
+    resolver: RtSym,
+    rt_args: &[RtArg],
+    args: &[ValId],
+) -> Result<(), CompileError> {
+    require(
+        all_type(s, args, ValType::Term),
+        "dynamic tail call operands must be Term",
+    )?;
+    require(
+        s.f.ret_types.len() == 1 && s.f.ret_types[0] == ValType::Term,
+        "dynamic tail call from non-Term function",
+    )?;
+    store_xargs(s, args)?;
+    let sp = next_safepoint(s);
+    call_rt(s, resolver, rt_args, sp)?;
+    let cret = s.ri.cret;
+    let s0 = s.ri.s0;
+    let p = s.propagate;
+    emit(s, MachOp::CmpRI { a: cret, imm: 0 });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: p,
+        },
+    );
+    emit(s, MachOp::MovRR { dst: s0, src: cret });
+    let frame = s.frame;
+    emit(s, MachOp::FrameExit { frame });
+    emit(s, MachOp::TailJmpInd { reg: s0 });
+    Ok(())
+}
+
+fn sel_const_literal(s: &mut Sel, dst: ValId, lit: u32) -> Result<(), CompileError> {
+    require(vtype(s, dst) == ValType::Term, "ConstLiteral into non-Term")?;
+    require(
+        (lit as usize) < s.prog.literals.len(),
+        "literal index out of range",
+    )?;
+    let imm = match &s.prog.literals[lit as usize] {
+        LitNode::Small(v) => match encode_small(*v) {
+            Some(b) => Some(b),
+            None => return Err(err("literal small out of range")),
+        },
+        LitNode::Atom(a) => Some(encode_atom(*a)),
+        LitNode::Nil => Some(TERM_NIL),
+        _ => None,
+    };
+    match imm {
+        Some(bits) => sel_const(s, dst, bits),
+        None => {
+            let s0 = s.ri.s0;
+            let d = dst_reg(s, dst, s0)?;
+            emit(
+                s,
+                MachOp::LeaSym {
+                    dst: d,
+                    sym: SymRef::Literal(lit),
+                },
+            );
+            put(s, dst, d)
+        }
+    }
+}
+
+fn sel_make_fun(
+    s: &mut Sel,
+    dst: ValId,
+    callee: FuncId,
+    free: &[ValId],
+) -> Result<(), CompileError> {
+    let ci = callee.0 as usize;
+    require(ci < s.prog.functions.len(), "MakeFun of unknown function")?;
+    let total = s.prog.functions[ci].ssa.param_types.len();
+    require(
+        total >= free.len() && total <= CTX_X_REG_COUNT,
+        "MakeFun arity mismatch",
+    )?;
+    require(
+        vtype(s, dst) == ValType::Term && all_type(s, free, ValType::Term),
+        "MakeFun operands must be Term",
+    )?;
+    store_xargs(s, free)?;
+    let sp = next_safepoint(s);
+    call_rt(
+        s,
+        RtSym::MakeFun,
+        &[
+            RtArg::Ctx,
+            RtArg::Sym(SymRef::XEntry(callee.0)),
+            RtArg::Imm((total - free.len()) as u64),
+            RtArg::Imm(free.len() as u64),
+        ],
+        sp,
+    )?;
+    let cret = s.ri.cret;
+    exc_check(s, Some(cret), None);
+    put(s, dst, cret)
+}
+
+/// Generic primitive: operands in `x_regs`, `beamrt_prim(ctx, desc, nargs)`.
+/// Bool-result tests return the boolean; other ops return 1 on success (results in
+/// `x_regs[0..]`) or 0 on failure (exception pending -> `fail` or propagate).
+fn sel_prim_generic(
+    s: &mut Sel,
+    dsts: &[ValId],
+    op: &PrimOp,
+    args: &[ValId],
+    fail: Option<BlockId>,
+) -> Result<(), CompileError> {
+    require(
+        dsts.len() <= CTX_X_REG_COUNT,
+        "primitive result count exceeds the x register file",
+    )?;
+    store_xargs(s, args)?;
+    let local = s.prims.len() as u32;
+    s.prims.push(op.clone());
+    let sp = next_safepoint(s);
+    call_rt(
+        s,
+        RtSym::Prim,
+        &[
+            RtArg::Ctx,
+            RtArg::Desc(local),
+            RtArg::Imm(args.len() as u64),
+        ],
+        sp,
+    )?;
+    let cret = s.ri.cret;
+    if dsts.len() == 1 && vtype(s, dsts[0]) == ValType::Bool {
+        return put(s, dsts[0], cret);
+    }
+    let target = exc_target(s, fail);
+    emit(s, MachOp::CmpRI { a: cret, imm: 0 });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: target,
+        },
+    );
+    let s0 = s.ri.s0;
+    let ctx = s.ri.ctx;
+    let mut i = 0;
+    while i < dsts.len() {
+        emit(
+            s,
+            MachOp::Load {
+                dst: s0,
+                base: ctx,
+                off: CTX_OFF_X_REGS + 8 * (i as i32),
+            },
+        );
+        put(s, dsts[i], s0)?;
+        i += 1;
+    }
+    Ok(())
+}
+
+/// Inline type test on `v` (`TypeTest` other than binaries): immediate tag checks and boxed
+/// header subtag checks.
+fn sel_type_test(s: &mut Sel, t: TypeTest, v: ValId, dst: ValId) -> Result<(), CompileError> {
+    require(vtype(s, v) == ValType::Term, "type test on non-Term")?;
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    let r = get(s, v, s1)?;
+    let ltrue = new_label(s);
+    let lbool = new_label(s);
+    // (mask, value) immediate checks, exact-value checks and boxed subtags per test.
+    let mut imm_mask: u64 = 0;
+    let mut imm_val: u64 = 0;
+    let mut eqs: Vec<u64> = Vec::new();
+    let mut subtags: Vec<u64> = Vec::new();
+    match t {
+        TypeTest::Integer => {
+            imm_mask = 15;
+            imm_val = 15;
+            subtags.push(HDR_BIGNUM_POS);
+            subtags.push(HDR_BIGNUM_NEG);
+        }
+        TypeTest::Float => subtags.push(HDR_FLOAT),
+        TypeTest::Number => {
+            imm_mask = 15;
+            imm_val = 15;
+            subtags.push(HDR_BIGNUM_POS);
+            subtags.push(HDR_BIGNUM_NEG);
+            subtags.push(HDR_FLOAT);
+        }
+        TypeTest::Atom => {
+            imm_mask = 0x3F;
+            imm_val = 0x0B;
+        }
+        TypeTest::Pid => {
+            imm_mask = 0x3F;
+            imm_val = 0x03;
+            subtags.push(HDR_EXT_PID);
+        }
+        TypeTest::Port => {
+            imm_mask = 0x3F;
+            imm_val = 0x07;
+            subtags.push(HDR_EXT_PORT);
+        }
+        TypeTest::Reference => {
+            subtags.push(HDR_REF);
+            subtags.push(HDR_EXT_REF);
+        }
+        TypeTest::Nil => eqs.push(TERM_NIL),
+        TypeTest::List => {
+            eqs.push(TERM_NIL);
+            imm_mask = 3;
+            imm_val = 1;
+        }
+        TypeTest::NonEmptyList => {
+            imm_mask = 3;
+            imm_val = 1;
+        }
+        TypeTest::Tuple => subtags.push(HDR_TUPLE),
+        TypeTest::Map => subtags.push(HDR_MAP),
+        TypeTest::Function => {
+            subtags.push(HDR_FUN);
+            subtags.push(HDR_EXPORT);
+        }
+        TypeTest::Boolean => {
+            eqs.push(ATOM_TRUE_TERM);
+            eqs.push(0x0B);
+        }
+        TypeTest::AnyNativeRecord => subtags.push(HDR_NATIVE_RECORD),
+        TypeTest::Binary | TypeTest::Bitstring => {
+            return Err(err("internal: binary type test is not inline"))
+        }
+    }
+    let mut i = 0;
+    while i < eqs.len() {
+        emit(
+            s,
+            MachOp::CmpRI {
+                a: r,
+                imm: eqs[i] as i32,
+            },
+        );
+        emit(
+            s,
+            MachOp::Jcc {
+                cond: Cond::Eq,
+                label: ltrue,
+            },
+        );
+        i += 1;
+    }
+    if imm_mask != 0 {
+        emit(s, MachOp::MovRR { dst: s0, src: r });
+        emit(
+            s,
+            MachOp::AluRI {
+                op: AluOp::And,
+                dst: s0,
+                imm: imm_mask as i32,
+            },
+        );
+        emit(
+            s,
+            MachOp::CmpRI {
+                a: s0,
+                imm: imm_val as i32,
+            },
+        );
+        emit(
+            s,
+            MachOp::Jcc {
+                cond: Cond::Eq,
+                label: ltrue,
+            },
+        );
+    }
+    let lfalse = new_label(s);
+    if !subtags.is_empty() {
+        emit(s, MachOp::MovRR { dst: s0, src: r });
+        emit(
+            s,
+            MachOp::AluRI {
+                op: AluOp::And,
+                dst: s0,
+                imm: 3,
+            },
+        );
+        emit(
+            s,
+            MachOp::CmpRI {
+                a: s0,
+                imm: TAG_PRIMARY_BOXED as i32,
+            },
+        );
+        emit(
+            s,
+            MachOp::Jcc {
+                cond: Cond::Ne,
+                label: lfalse,
+            },
+        );
+        emit(
+            s,
+            MachOp::Load {
+                dst: s0,
+                base: r,
+                off: -(TAG_PRIMARY_BOXED as i32),
+            },
+        );
+        emit(
+            s,
+            MachOp::AluRI {
+                op: AluOp::And,
+                dst: s0,
+                imm: HDR_SUBTAG_MASK as i32,
+            },
+        );
+        i = 0;
+        while i < subtags.len() {
+            emit(
+                s,
+                MachOp::CmpRI {
+                    a: s0,
+                    imm: subtags[i] as i32,
+                },
+            );
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Eq,
+                    label: ltrue,
+                },
+            );
+            i += 1;
+        }
+    }
+    emit(s, MachOp::Label(lfalse));
+    emit(s, MachOp::MovRI { dst: s0, imm: 0 });
+    emit(s, MachOp::Jmp { label: lbool });
+    emit(s, MachOp::Label(ltrue));
+    emit(s, MachOp::MovRI { dst: s0, imm: 1 });
+    emit(s, MachOp::Label(lbool));
+    finish_bool(s, dst, s0)
+}
+
+fn sel_tuple_tests(s: &mut Sel, op: &PrimOp, v: ValId, dst: ValId) -> Result<(), CompileError> {
+    require(vtype(s, v) == ValType::Term, "tuple test on non-Term")?;
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    let r = get(s, v, s1)?;
+    match op {
+        PrimOp::TestArity(n) => {
+            require(*n < (1u32 << 30), "tuple arity too large")?;
+            emit(
+                s,
+                MachOp::Load {
+                    dst: s0,
+                    base: r,
+                    off: -(TAG_PRIMARY_BOXED as i32),
+                },
+            );
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Shr,
+                    dst: s0,
+                    amt: 6,
+                },
+            );
+            emit(
+                s,
+                MachOp::CmpRI {
+                    a: s0,
+                    imm: *n as i32,
+                },
+            );
+            emit(
+                s,
+                MachOp::SetCC {
+                    cond: Cond::Eq,
+                    dst: s0,
+                },
+            );
+            finish_bool(s, dst, s0)
+        }
+        PrimOp::IsTaggedTuple { arity, tag_atom } => {
+            require(
+                *arity < (1u32 << 24) && *tag_atom < (1u32 << 24),
+                "tagged tuple test out of range",
+            )?;
+            let lfalse = new_label(s);
+            let lbool = new_label(s);
+            emit(s, MachOp::MovRR { dst: s0, src: r });
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::And,
+                    dst: s0,
+                    imm: 3,
+                },
+            );
+            emit(
+                s,
+                MachOp::CmpRI {
+                    a: s0,
+                    imm: TAG_PRIMARY_BOXED as i32,
+                },
+            );
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Ne,
+                    label: lfalse,
+                },
+            );
+            emit(
+                s,
+                MachOp::Load {
+                    dst: s0,
+                    base: r,
+                    off: -(TAG_PRIMARY_BOXED as i32),
+                },
+            );
+            emit(
+                s,
+                MachOp::CmpRI {
+                    a: s0,
+                    imm: make_header(HDR_TUPLE, *arity as u64) as i32,
+                },
+            );
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Ne,
+                    label: lfalse,
+                },
+            );
+            if *arity == 0 {
+                emit(s, MachOp::Jmp { label: lfalse });
+            }
+            emit(
+                s,
+                MachOp::Load {
+                    dst: s0,
+                    base: r,
+                    off: 8 - (TAG_PRIMARY_BOXED as i32),
+                },
+            );
+            emit(
+                s,
+                MachOp::CmpRI {
+                    a: s0,
+                    imm: encode_atom(*tag_atom) as i32,
+                },
+            );
+            emit(
+                s,
+                MachOp::SetCC {
+                    cond: Cond::Eq,
+                    dst: s0,
+                },
+            );
+            emit(s, MachOp::Jmp { label: lbool });
+            emit(s, MachOp::Label(lfalse));
+            emit(s, MachOp::MovRI { dst: s0, imm: 0 });
+            emit(s, MachOp::Label(lbool));
+            finish_bool(s, dst, s0)
+        }
+        _ => Err(err("internal: not a tuple test")),
+    }
+}
+
+fn sel_prim(
+    s: &mut Sel,
+    dsts: &[ValId],
+    op: &PrimOp,
+    args: &[ValId],
+    fail: Option<BlockId>,
+) -> Result<(), CompileError> {
+    let class = prim_class(&s.plan.consts, op, args);
+    if class == PrimClass::Call {
+        return sel_prim_generic(s, dsts, op, args, fail);
+    }
+    require(dsts.len() == 1, "inline primitive must have one result")?;
+    match op {
+        PrimOp::TypeTest(t) => {
+            require(args.len() == 1, "type test arity")?;
+            sel_type_test(s, *t, args[0], dsts[0])
+        }
+        PrimOp::TestArity(_) | PrimOp::IsTaggedTuple { .. } => {
+            require(args.len() == 1, "tuple test arity")?;
+            sel_tuple_tests(s, op, args[0], dsts[0])
+        }
+        PrimOp::Cmp(c) => {
+            require(args.len() == 2, "comparison arity")?;
+            let (a, b) = (args[0], args[1]);
+            require(
+                vtype(s, a) == ValType::Term && vtype(s, b) == ValType::Term,
+                "comparison of non-Terms",
+            )?;
+            if class == PrimClass::Pure {
+                // `=:=` / `=/=` against an immediate constant: plain bit comparison.
+                let (other, imm) = match term_immediate(&s.plan.consts, b) {
+                    Some(x) => (a, x),
+                    None => match term_immediate(&s.plan.consts, a) {
+                        Some(x) => (b, x),
+                        None => return Err(err("internal: impure equality")),
+                    },
+                };
+                let s0 = s.ri.s0;
+                let s1 = s.ri.s1;
+                let r = get(s, other, s1)?;
+                emit(s, MachOp::CmpRI { a: r, imm });
+                let cond = if *c == CmpOp::EqExact {
+                    Cond::Eq
+                } else {
+                    Cond::Ne
+                };
+                emit(s, MachOp::SetCC { cond, dst: s0 });
+                return finish_bool(s, dsts[0], s0);
+            }
+            match c {
+                CmpOp::EqExact => sel_term_cmp(s, TermCmp::Exact, false, dsts[0], a, b, None),
+                CmpOp::NeExact => sel_term_cmp(s, TermCmp::Exact, true, dsts[0], a, b, None),
+                CmpOp::Eq => sel_term_cmp(s, TermCmp::Arith, false, dsts[0], a, b, None),
+                CmpOp::Ne => sel_term_cmp(s, TermCmp::Arith, true, dsts[0], a, b, None),
+                CmpOp::Lt | CmpOp::Ge => {
+                    let folded = match folded_operand(
+                        s.f,
+                        &s.plan.consts,
+                        &SsaInstr::Prim {
+                            dsts: dsts.to_vec(),
+                            op: op.clone(),
+                            args: args.to_vec(),
+                            fail: None,
+                        },
+                    ) {
+                        Some((_, imm)) => Some(imm),
+                        None => None,
+                    };
+                    sel_term_cmp(s, TermCmp::Lt, *c == CmpOp::Ge, dsts[0], a, b, folded)
+                }
+            }
+        }
+        _ => Err(err("internal: primitive class mismatch")),
+    }
+}
+
+fn switch_key_bits(kind: SwitchKind, key: SwitchKey) -> Result<u64, CompileError> {
+    match (kind, key) {
+        (SwitchKind::Exact, SwitchKey::Small(v)) => match encode_small(v) {
+            Some(b) => Ok(b),
+            None => Err(err("switch key out of fixnum range")),
+        },
+        (SwitchKind::Exact, SwitchKey::Atom(a)) => Ok(encode_atom(a)),
+        (SwitchKind::TupleArity, SwitchKey::Small(v)) => {
+            if v < 0 {
+                Err(err("negative tuple arity key"))
+            } else {
+                Ok(v as u64)
+            }
+        }
+        (SwitchKind::TupleArity, SwitchKey::Atom(_)) => Err(err("atom key in tuple-arity switch")),
+    }
+}
+
+fn sel_switch(
+    s: &mut Sel,
+    val: ValId,
+    kind: SwitchKind,
+    cases: &[SwitchCase],
+    default: BlockId,
+    default_args: &[ValId],
+) -> Result<(), CompileError> {
+    require(vtype(s, val) == ValType::Term, "switch on non-Term")?;
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    let r = get(s, val, s1)?;
+    let key_reg = match kind {
+        SwitchKind::Exact => r,
+        SwitchKind::TupleArity => {
+            emit(
+                s,
+                MachOp::Load {
+                    dst: s1,
+                    base: r,
+                    off: -(TAG_PRIMARY_BOXED as i32),
+                },
+            );
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Shr,
+                    dst: s1,
+                    amt: 6,
+                },
+            );
+            s1
+        }
+    };
+    let mut c = 0;
+    while c < cases.len() {
+        let bits = switch_key_bits(kind, cases[c].key)?;
+        match imm32(Some(bits)) {
+            Some(x) => emit(s, MachOp::CmpRI { a: key_reg, imm: x }),
+            None => {
+                emit(s, MachOp::MovRI { dst: s0, imm: bits });
+                emit(s, MachOp::CmpRR { a: key_reg, b: s0 });
+            }
+        }
+        let target = cases[c].target;
+        if cases[c].args.is_empty() {
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Eq,
+                    label: target.0,
+                },
+            );
+        } else {
+            let l = new_label(s);
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Eq,
+                    label: l,
+                },
+            );
+            let was = s.in_cold;
+            s.in_cold = true;
+            emit(s, MachOp::Label(l));
+            edge_moves(s, target, &cases[c].args)?;
+            emit(s, MachOp::Jmp { label: target.0 });
+            s.in_cold = was;
+        }
+        c += 1;
+    }
+    edge_moves(s, default, default_args)?;
+    emit(s, MachOp::Jmp { label: default.0 });
     Ok(())
 }
 
@@ -2869,6 +3842,18 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
                 "call result count/type mismatch",
             )?;
             let ret_term = !cf.ret_types.is_empty() && cf.ret_types[0] == ValType::Term;
+            if !ret_term {
+                // Exceptions of non-Term callees are signalled through `exc_class` alone.
+                emit(s, MachOp::MovRI { dst: s0, imm: 0 });
+                emit(
+                    s,
+                    MachOp::Store {
+                        src: s0,
+                        base: ctx,
+                        off: CTX_OFF_EXC_CLASS,
+                    },
+                );
+            }
             let srcs = vals_locs(s, args)?;
             let mut dl = Vec::with_capacity(args.len());
             let mut i = 0;
@@ -2903,43 +3888,19 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
             fun_atom,
             args,
             exc,
-        } => {
-            require(
-                args.len() <= CTX_X_REG_COUNT,
-                "BIF arity exceeds x register file",
-            )?;
-            require(
-                all_type(s, args, ValType::Term) && vtype(s, *dst) == ValType::Term,
-                "BIF operands must be Term",
-            )?;
-            let mut i = 0;
-            while i < args.len() {
-                let r = get(s, args[i], s0)?;
-                emit(
-                    s,
-                    MachOp::Store {
-                        src: r,
-                        base: ctx,
-                        off: CTX_OFF_X_REGS + 8 * (i as i32),
-                    },
-                );
-                i += 1;
-            }
-            let sp = next_safepoint(s);
-            call_rt(
-                s,
-                RtSym::ApplyMfa,
-                &[
-                    RtArg::Ctx,
-                    RtArg::Imm(encode_atom(*mod_atom)),
-                    RtArg::Imm(encode_atom(*fun_atom)),
-                    RtArg::Imm(args.len() as u64),
-                ],
-                sp,
-            )?;
-            exc_check(s, Some(cret), *exc);
-            put(s, *dst, cret)
-        }
+        } => sel_dyn_call(
+            s,
+            RtSym::ApplyMfa,
+            &[
+                RtArg::Ctx,
+                RtArg::Imm(encode_atom(*mod_atom)),
+                RtArg::Imm(encode_atom(*fun_atom)),
+                RtArg::Imm(args.len() as u64),
+            ],
+            args,
+            *exc,
+            *dst,
+        ),
         SsaInstr::CallApply {
             dst,
             mod_val,
@@ -2948,41 +3909,48 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
             exc,
         } => {
             require(
-                args.len() <= CTX_X_REG_COUNT,
-                "apply arity exceeds x register file",
-            )?;
-            require(
-                all_type(s, args, ValType::Term)
-                    && vtype(s, *dst) == ValType::Term
-                    && vtype(s, *mod_val) == ValType::Term
-                    && vtype(s, *fun_val) == ValType::Term,
+                vtype(s, *mod_val) == ValType::Term && vtype(s, *fun_val) == ValType::Term,
                 "apply operands must be Term",
             )?;
-            let mut i = 0;
-            while i < args.len() {
-                let r = get(s, args[i], s0)?;
-                emit(
-                    s,
-                    MachOp::Store {
-                        src: r,
-                        base: ctx,
-                        off: CTX_OFF_X_REGS + 8 * (i as i32),
-                    },
-                );
-                i += 1;
-            }
-            let sp = next_safepoint(s);
             let m = rt_val(s, *mod_val);
             let fv = rt_val(s, *fun_val);
-            call_rt(
+            sel_dyn_call(
                 s,
                 RtSym::ApplyMfa,
                 &[RtArg::Ctx, m, fv, RtArg::Imm(args.len() as u64)],
-                sp,
-            )?;
-            exc_check(s, Some(cret), *exc);
-            put(s, *dst, cret)
+                args,
+                *exc,
+                *dst,
+            )
         }
+        SsaInstr::CallFun {
+            dst,
+            fun_val,
+            args,
+            exc,
+        } => {
+            require(
+                vtype(s, *fun_val) == ValType::Term,
+                "fun value must be Term",
+            )?;
+            let fv = rt_val(s, *fun_val);
+            sel_dyn_call(
+                s,
+                RtSym::ApplyFun,
+                &[RtArg::Ctx, fv, RtArg::Imm(args.len() as u64)],
+                args,
+                *exc,
+                *dst,
+            )
+        }
+        SsaInstr::ConstLiteral { dst, lit } => sel_const_literal(s, *dst, *lit),
+        SsaInstr::MakeFun { dst, callee, free } => sel_make_fun(s, *dst, *callee, free),
+        SsaInstr::Prim {
+            dsts,
+            op,
+            args,
+            fail,
+        } => sel_prim(s, dsts, op, args, *fail),
         SsaInstr::Send {
             dst,
             pid,
@@ -3182,6 +4150,9 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
                 let ins = &f.blocks[s.cur_b].instrs[fk];
                 let term_lt = match ins {
                     SsaInstr::CmpLt { lhs, .. } => vtype(s, *lhs) == ValType::Term,
+                    SsaInstr::Prim {
+                        op: PrimOp::Cmp(c), ..
+                    } => *c == CmpOp::Lt || *c == CmpOp::Ge,
                     _ => false,
                 };
                 if term_lt {
@@ -3286,6 +4257,28 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
         SsaTerm::TailCallDirect { callee, args } => {
             let ci = callee.0 as usize;
             require(ci < s.prog.functions.len(), "tail call to unknown function")?;
+            let entry = &s.f.blocks[0].instrs;
+            let entry_charged = if entry.is_empty() {
+                false
+            } else {
+                match &entry[0] {
+                    SsaInstr::RedsCheck { cost } => *cost > 0,
+                    _ => false,
+                }
+            };
+            if callee.0 == s.f.id.0 && entry_charged {
+                // Self tail call -> loop back to the entry block (keeps the frame; the entry
+                // block's leading RedsCheck still charges every iteration).
+                require(
+                    types_match(s, args, &s.f.param_types),
+                    "self tail call argument mismatch",
+                )?;
+                let srcs = vals_locs(s, args)?;
+                let dsts = vals_locs(s, &s.f.blocks[0].params)?;
+                parallel_move(s, &srcs, &dsts);
+                emit(s, MachOp::Jmp { label: 0 });
+                return Ok(());
+            }
             let cf = &s.prog.functions[ci].ssa;
             require(
                 types_match(s, args, &cf.param_types),
@@ -3320,6 +4313,59 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
             emit(s, MachOp::Jmp { label: p });
             Ok(())
         }
+        SsaTerm::Switch {
+            val,
+            kind,
+            cases,
+            default,
+            default_args,
+        } => sel_switch(s, *val, *kind, cases, *default, default_args),
+        SsaTerm::TailCallApply {
+            mod_val,
+            fun_val,
+            args,
+        } => {
+            require(
+                vtype(s, *mod_val) == ValType::Term && vtype(s, *fun_val) == ValType::Term,
+                "apply operands must be Term",
+            )?;
+            let m = rt_val(s, *mod_val);
+            let fv = rt_val(s, *fun_val);
+            sel_dyn_tail(
+                s,
+                RtSym::ApplyMfa,
+                &[RtArg::Ctx, m, fv, RtArg::Imm(args.len() as u64)],
+                args,
+            )
+        }
+        SsaTerm::TailCallFun { fun_val, args } => {
+            require(
+                vtype(s, *fun_val) == ValType::Term,
+                "fun value must be Term",
+            )?;
+            let fv = rt_val(s, *fun_val);
+            sel_dyn_tail(
+                s,
+                RtSym::ApplyFun,
+                &[RtArg::Ctx, fv, RtArg::Imm(args.len() as u64)],
+                args,
+            )
+        }
+        SsaTerm::TailCallBif {
+            mod_atom,
+            fun_atom,
+            args,
+        } => sel_dyn_tail(
+            s,
+            RtSym::ApplyMfa,
+            &[
+                RtArg::Ctx,
+                RtArg::Imm(encode_atom(*mod_atom)),
+                RtArg::Imm(encode_atom(*fun_atom)),
+                RtArg::Imm(args.len() as u64),
+            ],
+            args,
+        ),
         SsaTerm::Unreachable => {
             emit(s, MachOp::Trap);
             Ok(())
@@ -3516,6 +4562,25 @@ fn map_safepoints(
     Ok(out)
 }
 
+/// Select one block (instructions, then terminator). Kept separate so no `?` sits inside a
+/// nested loop (Charon/Aeneas restriction).
+fn select_block(s: &mut Sel, b: usize) -> Result<(), CompileError> {
+    s.cur_b = b;
+    let f = s.f;
+    let blk = &f.blocks[b];
+    let fused = s.plan.fused[b];
+    let mut k = 0;
+    while k < blk.instrs.len() {
+        s.cur_k = k;
+        if k != fused {
+            sel_instr(s, &blk.instrs[k])?;
+        }
+        k += 1;
+    }
+    s.cur_k = blk.instrs.len();
+    sel_term(s, &blk.term)
+}
+
 fn select_function(
     prog: &LowProgram,
     fi: usize,
@@ -3581,6 +4646,7 @@ fn select_function(
         cur_b: 0,
         cur_k: 0,
         next_block: u32::MAX,
+        prims: Vec::new(),
     };
     s.propagate = new_label(&mut s);
     // Prologue: stack-limit check before touching the frame.
@@ -3666,19 +4732,7 @@ fn select_function(
         };
         emit(&mut s, MachOp::Label(b as u32));
         s.det = block_live_detail(f, &lv.live_in, words, b);
-        s.cur_b = b;
-        let blk = &f.blocks[b];
-        let fused = s.plan.fused[b];
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            s.cur_k = k;
-            if k != fused {
-                sel_instr(&mut s, &blk.instrs[k])?;
-            }
-            k += 1;
-        }
-        s.cur_k = blk.instrs.len();
-        sel_term(&mut s, &blk.term)?;
+        select_block(&mut s, b)?;
         if s.sp_next != sp_base[b + 1] {
             sp_ok = false;
         }
@@ -3725,6 +4779,7 @@ fn select_function(
         safepoints,
         regalloc: wit,
         regalloc_source: source,
+        prims: s.prims,
     })
 }
 
@@ -3743,6 +4798,9 @@ pub fn select_and_validate(
         atom_table: prog.atom_table.clone(),
         functions,
         exports: prog.exports.clone(),
+        literals: prog.literals.clone(),
+        on_load: prog.on_load.clone(),
+        records: prog.records.clone(),
     })
 }
 

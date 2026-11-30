@@ -23,14 +23,14 @@
 
 use crate::abi::{
     CTX_OFF_HEAP_TOP, CTX_OFF_REDS_LEFT, CTX_OFF_SAVED_PC, CTX_OFF_SAVED_SP, CTX_OFF_SCHED_OS_SP,
-    CTX_OFF_X_REGS,
+    CTX_OFF_X_REGS, CTX_X_REG_COUNT,
 };
 use crate::encode::{
-    enc_err, finish_program, patch_u32, put_u32, put_u64, CompiledProgram, FuncFixup, FuncLayout,
-    RelocKind, Relocation,
+    enc_err, finish_program, patch_u32, prim_bases, put_u32, put_u64, sym_ref_name,
+    CompiledProgram, FuncFixup, FuncLayout, RelocKind, Relocation,
 };
 use crate::mach::{
-    rt_sym_name, AluOp, Cond, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp, X86_ARGS,
+    rt_sym_name, AluOp, Cond, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp, SymRef, X86_ARGS,
     X86_RETS,
 };
 use crate::{CompileError, Target};
@@ -314,6 +314,9 @@ struct Prog {
     e: X86Emitter,
     relocs: Vec<Relocation>,
     func_fixups: Vec<FuncFixup>,
+    /// `lea rip`-relative references to x-entries / `beamc_xret` (rel32 position, target).
+    sym_fixups: Vec<(u32, SymRef)>,
+    prim_base: u32,
 }
 
 fn rt_call(p: &mut Prog, sym: &str) -> u32 {
@@ -327,7 +330,11 @@ fn rt_call(p: &mut Prog, sym: &str) -> u32 {
     p.e.buf.len() as u32
 }
 
-fn encode_function(p: &mut Prog, f: &PhysMachFunction) -> Result<FuncLayout, CompileError> {
+fn encode_function(
+    p: &mut Prog,
+    prog: &PhysMachProgram,
+    f: &PhysMachFunction,
+) -> Result<FuncLayout, CompileError> {
     while p.e.buf.len() % 16 != 0 {
         p.e.buf.push(0xCC);
     }
@@ -442,6 +449,26 @@ fn encode_function(p: &mut Prog, f: &PhysMachFunction) -> Result<FuncLayout, Com
             MachOp::FrameExit { frame } => p.e.alu_ri(AluOp::Add, RSP, *frame as i32),
             MachOp::Ret => p.e.ret(),
             MachOp::Trap => p.e.ud2(),
+            MachOp::LeaSym { dst, sym } => {
+                let pos = p.e.lea_rip(*dst);
+                match sym {
+                    SymRef::Literal(_) => p.relocs.push(Relocation {
+                        offset: pos as u32,
+                        symbol: sym_ref_name(prog, *sym),
+                        kind: RelocKind::X86Pc32,
+                        addend: -4,
+                    }),
+                    _ => p.sym_fixups.push((pos as u32, *sym)),
+                }
+            }
+            MachOp::PrimDesc { dst, local } => p.e.mov_ri(*dst, (p.prim_base + *local) as u64),
+            MachOp::CallInd { reg, safepoint } => {
+                p.e.op_rr(false, &[0xFF], 2, *reg, false);
+                if (*safepoint as usize) < sp_pcs.len() {
+                    sp_pcs[*safepoint as usize] = p.e.buf.len() as u32;
+                }
+            }
+            MachOp::TailJmpInd { reg } => p.e.op_rr(false, &[0xFF], 4, *reg, false),
         }
         i += 1;
     }
@@ -512,16 +539,57 @@ fn encode_wrapper(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {
     (start, p.e.buf.len() as u32 - start)
 }
 
+/// x-entry: load the BEAM-ABI arguments from `ctx.x_regs` and jump to the function.
+fn encode_xentry(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {
+    while p.e.buf.len() % 16 != 0 {
+        p.e.buf.push(0xCC);
+    }
+    let start = p.e.buf.len() as u32;
+    let n = f.nparams as usize;
+    let nreg = X86_ARGS.len();
+    let mut i = 0;
+    while i < n && i < nreg {
+        p.e.load(X86_ARGS[i], R15, CTX_OFF_X_REGS + 8 * (i as i32));
+        i += 1;
+    }
+    while i < n {
+        p.e.load(R10, R15, CTX_OFF_X_REGS + 8 * (i as i32));
+        p.e.store(R10, R15, CTX_OFF_X_REGS + 8 * ((i - nreg) as i32));
+        i += 1;
+    }
+    let pos = p.e.jmp32();
+    p.func_fixups.push(FuncFixup {
+        pos: pos as u32,
+        func: fi as u32,
+    });
+    (start, p.e.buf.len() as u32 - start)
+}
+
+/// `beamc_xret`: BEAM-ABI return of `ctx.x_regs[0]`.
+fn encode_xret(p: &mut Prog) -> (u32, u32) {
+    while p.e.buf.len() % 16 != 0 {
+        p.e.buf.push(0xCC);
+    }
+    let start = p.e.buf.len() as u32;
+    p.e.load(RAX, R15, CTX_OFF_X_REGS);
+    p.e.ret();
+    (start, p.e.buf.len() as u32 - start)
+}
+
 pub fn encode(prog: &PhysMachProgram) -> Result<CompiledProgram, CompileError> {
     let mut p = Prog {
         e: X86Emitter::new(),
         relocs: Vec::new(),
         func_fixups: Vec::new(),
+        sym_fixups: Vec::new(),
+        prim_base: 0,
     };
+    let bases = prim_bases(prog);
     let mut layouts = Vec::with_capacity(prog.functions.len());
     let mut i = 0;
     while i < prog.functions.len() {
-        layouts.push(encode_function(&mut p, &prog.functions[i])?);
+        p.prim_base = bases[i];
+        layouts.push(encode_function(&mut p, prog, &prog.functions[i])?);
         i += 1;
     }
     let mut wrappers = Vec::new();
@@ -534,6 +602,20 @@ pub fn encode(prog: &PhysMachProgram) -> Result<CompiledProgram, CompileError> {
         }
         i += 1;
     }
+    let mut xentries = Vec::new();
+    let mut xpos: Vec<u32> = Vec::new();
+    xpos.resize(prog.functions.len(), u32::MAX);
+    i = 0;
+    while i < prog.functions.len() {
+        let f = &prog.functions[i];
+        if f.nparams as usize <= CTX_X_REG_COUNT {
+            let (s, l) = encode_xentry(&mut p, i, f);
+            xpos[i] = s;
+            xentries.push((i, s, l));
+        }
+        i += 1;
+    }
+    let xret = encode_xret(&mut p);
     let mut bad = false;
     i = 0;
     while i < p.func_fixups.len() {
@@ -546,8 +628,31 @@ pub fn encode(prog: &PhysMachProgram) -> Result<CompiledProgram, CompileError> {
         }
         i += 1;
     }
+    i = 0;
+    while i < p.sym_fixups.len() {
+        let (pos, r) = p.sym_fixups[i];
+        let t = match r {
+            SymRef::XEntry(f) => {
+                if (f as usize) < xpos.len() {
+                    xpos[f as usize]
+                } else {
+                    u32::MAX
+                }
+            }
+            SymRef::XRet => xret.0,
+            SymRef::Literal(_) => u32::MAX,
+        };
+        if t == u32::MAX {
+            bad = true;
+        } else {
+            patch_u32(&mut p.e.buf, pos as usize, t.wrapping_sub(pos + 4));
+        }
+        i += 1;
+    }
     if bad {
-        return Err(enc_err("x86-64: call to unknown function"));
+        return Err(enc_err(
+            "x86-64: call to unknown function or missing x-entry",
+        ));
     }
     finish_program(
         prog,
@@ -556,5 +661,7 @@ pub fn encode(prog: &PhysMachProgram) -> Result<CompiledProgram, CompileError> {
         p.relocs,
         &layouts,
         &wrappers,
+        &xentries,
+        xret,
     )
 }

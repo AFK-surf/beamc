@@ -33,7 +33,10 @@
 )]
 
 use crate::abi::GcRootKind;
-use crate::ssa::{BlockId, SsaBlock, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
+use crate::ssa::{
+    BlockId, CmpOp, FuncId, LitNode, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaProgram,
+    SsaRecordDef, SsaTerm, TypeTest, ValId, ValType,
+};
 use crate::{CompileError, Target};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -42,7 +45,10 @@ use alloc::vec::Vec;
 pub struct LowProgram {
     pub atom_table: Vec<String>,
     pub functions: Vec<LowFunction>,
-    pub exports: Vec<(u32, u32, u32, crate::ssa::FuncId)>,
+    pub exports: Vec<(u32, u32, u32, FuncId)>,
+    pub literals: Vec<LitNode>,
+    pub on_load: Vec<FuncId>,
+    pub records: Vec<SsaRecordDef>,
 }
 
 /// A GC safepoint inside a lowered function.
@@ -123,7 +129,10 @@ pub fn instr_defs(i: &SsaInstr, out: &mut Vec<ValId>) {
         | SsaInstr::CallBif { dst, .. }
         | SsaInstr::CallApply { dst, .. }
         | SsaInstr::Send { dst, .. } => out.push(*dst),
-        SsaInstr::CallDirect { dsts, .. } => push_all(out, dsts),
+        SsaInstr::CallDirect { dsts, .. } | SsaInstr::Prim { dsts, .. } => push_all(out, dsts),
+        SsaInstr::ConstLiteral { dst, .. }
+        | SsaInstr::MakeFun { dst, .. }
+        | SsaInstr::CallFun { dst, .. } => out.push(*dst),
         SsaInstr::RecvPeek { dst, has_msg } => {
             out.push(*dst);
             out.push(*has_msg);
@@ -186,6 +195,13 @@ pub fn instr_uses(i: &SsaInstr, out: &mut Vec<ValId>) {
                 out.push(*t);
             }
         }
+        SsaInstr::ConstLiteral { .. } => {}
+        SsaInstr::MakeFun { free, .. } => push_all(out, free),
+        SsaInstr::CallFun { fun_val, args, .. } => {
+            out.push(*fun_val);
+            push_all(out, args);
+        }
+        SsaInstr::Prim { args, .. } => push_all(out, args),
     }
 }
 
@@ -200,7 +216,9 @@ pub fn instr_side_exit(i: &SsaInstr) -> Option<BlockId> {
         SsaInstr::IntDiv { fail, .. } | SsaInstr::IntRem { fail, .. } => Some(*fail),
         SsaInstr::CallDirect { exc, .. }
         | SsaInstr::CallBif { exc, .. }
-        | SsaInstr::CallApply { exc, .. } => *exc,
+        | SsaInstr::CallApply { exc, .. }
+        | SsaInstr::CallFun { exc, .. } => *exc,
+        SsaInstr::Prim { fail, .. } => *fail,
         SsaInstr::RecvWait { timeout_bb, .. } => *timeout_bb,
         _ => None,
     }
@@ -220,9 +238,38 @@ pub fn term_uses(t: &SsaTerm, out: &mut Vec<ValId>) {
             push_all(out, then_args);
             push_all(out, else_args);
         }
-        SsaTerm::TailCallDirect { args, .. } => push_all(out, args),
+        SsaTerm::TailCallDirect { args, .. } | SsaTerm::TailCallBif { args, .. } => {
+            push_all(out, args)
+        }
         SsaTerm::Raise { reason, .. } => out.push(*reason),
         SsaTerm::Unreachable => {}
+        SsaTerm::Switch {
+            val,
+            cases,
+            default_args,
+            ..
+        } => {
+            out.push(*val);
+            let mut c = 0;
+            while c < cases.len() {
+                push_all(out, &cases[c].args);
+                c += 1;
+            }
+            push_all(out, default_args);
+        }
+        SsaTerm::TailCallApply {
+            mod_val,
+            fun_val,
+            args,
+        } => {
+            out.push(*mod_val);
+            out.push(*fun_val);
+            push_all(out, args);
+        }
+        SsaTerm::TailCallFun { fun_val, args } => {
+            out.push(*fun_val);
+            push_all(out, args);
+        }
     }
 }
 
@@ -235,10 +282,21 @@ pub fn term_succs(t: &SsaTerm, out: &mut Vec<BlockId>) {
             out.push(*then_bb);
             out.push(*else_bb);
         }
+        SsaTerm::Switch { cases, default, .. } => {
+            let mut c = 0;
+            while c < cases.len() {
+                out.push(cases[c].target);
+                c += 1;
+            }
+            out.push(*default);
+        }
         SsaTerm::Return(_)
         | SsaTerm::TailCallDirect { .. }
         | SsaTerm::Raise { .. }
-        | SsaTerm::Unreachable => {}
+        | SsaTerm::Unreachable
+        | SsaTerm::TailCallApply { .. }
+        | SsaTerm::TailCallFun { .. }
+        | SsaTerm::TailCallBif { .. } => {}
     }
 }
 
@@ -342,65 +400,136 @@ pub fn term_eq_is_pure(f: &SsaFunction, consts: &[Option<u64>], i: &SsaInstr) ->
     }
 }
 
-/// Instructions that may call into compiled code or the runtime (possibly running the GC).
-/// Their live-across values are reported in the safepoint's StackMap.
-pub fn instr_is_safepoint(f: &SsaFunction, consts: &[Option<u64>], i: &SsaInstr) -> bool {
+/// How a `PrimOp` is lowered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrimClass {
+    /// Inline machine code, no runtime call.
+    Pure,
+    /// Inline fast path; cold slow path calls the runtime (register-saving cold safepoint).
+    Cold,
+    /// Always calls the generic runtime helper (`beamrt_prim`).
+    Call,
+}
+
+/// `PrimOp`s that always go through the generic runtime helper.
+pub fn prim_is_call(op: &PrimOp) -> bool {
+    match op {
+        PrimOp::TypeTest(t) => match t {
+            TypeTest::Binary | TypeTest::Bitstring => true,
+            _ => false,
+        },
+        PrimOp::TestArity(_) | PrimOp::IsTaggedTuple { .. } | PrimOp::Cmp(_) => false,
+        _ => true,
+    }
+}
+
+pub fn prim_class(consts: &[Option<u64>], op: &PrimOp, args: &[ValId]) -> PrimClass {
+    if prim_is_call(op) {
+        PrimClass::Call
+    } else {
+        match op {
+            PrimOp::Cmp(c) => match c {
+                CmpOp::EqExact | CmpOp::NeExact => {
+                    if args.len() == 2
+                        && (term_immediate(consts, args[0]).is_some()
+                            || term_immediate(consts, args[1]).is_some())
+                    {
+                        PrimClass::Pure
+                    } else {
+                        PrimClass::Cold
+                    }
+                }
+                _ => PrimClass::Cold,
+            },
+            _ => PrimClass::Pure,
+        }
+    }
+}
+
+/// Number of GC safepoints (runtime or compiled-code calls) inside one instruction. Dynamic
+/// calls have two: the runtime resolver and the indirect call of the resolved entry.
+pub fn instr_safepoint_count(f: &SsaFunction, consts: &[Option<u64>], i: &SsaInstr) -> u32 {
     match i {
+        SsaInstr::CallBif { .. } | SsaInstr::CallApply { .. } | SsaInstr::CallFun { .. } => 2,
         SsaInstr::CallDirect { .. }
-        | SsaInstr::CallBif { .. }
-        | SsaInstr::CallApply { .. }
+        | SsaInstr::MakeFun { .. }
         | SsaInstr::Send { .. }
         | SsaInstr::RecvPeek { .. }
         | SsaInstr::RecvWait { .. }
         | SsaInstr::RecvRemove
         | SsaInstr::RedsCheck { .. }
-        | SsaInstr::HeapCheck { .. } => true,
+        | SsaInstr::HeapCheck { .. } => 1,
         SsaInstr::Add { overflow, .. }
         | SsaInstr::Sub { overflow, .. }
         | SsaInstr::Mul { overflow, .. } => {
-            if overflow.is_some() {
-                false
+            if overflow.is_none() && arith_is_term(f, i) {
+                1
             } else {
-                arith_is_term(f, i)
+                0
             }
         }
         SsaInstr::IntDiv { .. } | SsaInstr::IntRem { .. } | SsaInstr::CmpLt { .. } => {
-            arith_is_term(f, i)
-        }
-        SsaInstr::CmpEq { .. } => {
-            if term_eq_is_pure(f, consts, i) {
-                false
+            if arith_is_term(f, i) {
+                1
             } else {
-                arith_is_term(f, i)
+                0
             }
         }
-        _ => false,
+        SsaInstr::CmpEq { .. } => {
+            if !term_eq_is_pure(f, consts, i) && arith_is_term(f, i) {
+                1
+            } else {
+                0
+            }
+        }
+        SsaInstr::Prim { op, args, .. } => match prim_class(consts, op, args) {
+            PrimClass::Pure => 0,
+            _ => 1,
+        },
+        _ => 0,
     }
 }
 
-/// Safepoints whose runtime call is on the main path (calls, receives, generic division):
-/// every value live across them must live in a stack slot. The remaining *cold* safepoints
-/// (reduction yield, heap-limit GC, Term arithmetic/compare slow paths) save live registers to
-/// the frame's register save area on the slow path only.
+/// Instructions that may call into compiled code or the runtime (possibly running the GC).
+/// Their live-across values are reported in the safepoint's StackMap.
+pub fn instr_is_safepoint(f: &SsaFunction, consts: &[Option<u64>], i: &SsaInstr) -> bool {
+    instr_safepoint_count(f, consts, i) > 0
+}
+
+/// Safepoints whose runtime call is on the main path (calls, receives, generic division and
+/// primitives, closures): every value live across them must live in a stack slot. The remaining
+/// *cold* safepoints (reduction yield, heap-limit GC, Term arithmetic/compare slow paths) save
+/// live registers to the frame's register save area on the slow path only.
 pub fn instr_forces_spill(f: &SsaFunction, i: &SsaInstr) -> bool {
     match i {
         SsaInstr::CallDirect { .. }
         | SsaInstr::CallBif { .. }
         | SsaInstr::CallApply { .. }
+        | SsaInstr::CallFun { .. }
+        | SsaInstr::MakeFun { .. }
         | SsaInstr::Send { .. }
         | SsaInstr::RecvPeek { .. }
         | SsaInstr::RecvWait { .. }
         | SsaInstr::RecvRemove => true,
         SsaInstr::IntDiv { .. } | SsaInstr::IntRem { .. } => arith_is_term(f, i),
+        SsaInstr::Prim { op, .. } => prim_is_call(op),
         _ => false,
     }
 }
 
-pub fn term_is_safepoint(t: &SsaTerm) -> bool {
+/// Safepoints of a terminator (runtime raise / dynamic tail-call resolution).
+pub fn term_safepoint_count(t: &SsaTerm) -> u32 {
     match t {
-        SsaTerm::Raise { .. } => true,
-        _ => false,
+        SsaTerm::Raise { .. }
+        | SsaTerm::TailCallApply { .. }
+        | SsaTerm::TailCallFun { .. }
+        | SsaTerm::TailCallBif { .. } => 1,
+        _ => 0,
     }
+}
+
+pub fn term_is_safepoint(t: &SsaTerm) -> bool {
+    term_safepoint_count(t) > 0
 }
 
 /// Heap words consumed by the bump-pointer fast path of an instruction.
@@ -696,6 +825,24 @@ fn verify_block_shape(f: &SsaFunction, b: usize, def_count: &mut [u8]) -> Result
                 || !check_edge(f, *else_bb, else_args.len())
             {
                 return Err(err("branch target/arity mismatch"));
+            }
+        }
+        SsaTerm::Switch {
+            cases,
+            default,
+            default_args,
+            ..
+        } => {
+            let mut ok = check_edge(f, *default, default_args.len());
+            let mut c = 0;
+            while c < cases.len() {
+                if !check_edge(f, cases[c].target, cases[c].args.len()) {
+                    ok = false;
+                }
+                c += 1;
+            }
+            if !ok {
+                return Err(err("switch target/arity mismatch"));
             }
         }
         _ => {}
@@ -1113,24 +1260,33 @@ pub fn compute_safepoints(f: &SsaFunction, lv: &Liveness) -> Vec<Safepoint> {
             if let SsaInstr::Line { line: l } = ins {
                 line = *l;
             }
-            if instr_is_safepoint(f, &consts, ins) {
+            let n = instr_safepoint_count(f, &consts, ins);
+            if n > 0 {
                 let across = across_set(f, &det, words, b, k);
-                sps.push(Safepoint {
-                    block: b as u32,
-                    instr: k as u32,
-                    line,
-                    roots: roots_of(f, &across, words),
-                });
+                let roots = roots_of(f, &across, words);
+                let mut c = 0;
+                while c < n {
+                    sps.push(Safepoint {
+                        block: b as u32,
+                        instr: k as u32,
+                        line,
+                        roots: roots.clone(),
+                    });
+                    c += 1;
+                }
             }
             k += 1;
         }
-        if term_is_safepoint(&blk.term) {
+        let tn = term_safepoint_count(&blk.term);
+        let mut c = 0;
+        while c < tn {
             sps.push(Safepoint {
                 block: b as u32,
                 instr: blk.instrs.len() as u32,
                 line,
                 roots: Vec::new(),
             });
+            c += 1;
         }
         b += 1;
     }
@@ -1178,5 +1334,8 @@ pub fn lower_program(prog: &SsaProgram, _target: Target) -> Result<LowProgram, C
         atom_table: prog.atom_table.clone(),
         functions,
         exports: prog.exports.clone(),
+        literals: prog.literals.clone(),
+        on_load: prog.on_load.clone(),
+        records: prog.records.clone(),
     })
 }

@@ -9,8 +9,15 @@
 //! - `beamc_atom_table` (rodata): `u32 count, u32 0`, then `count × {u32 offset, u32 len}` into the
 //!   string blob that follows the entries.
 //! - `beamc_export_table` (relro): `u32 count, u32 0`, then `count × {u32 mod_atom, u32 fun_atom,
-//!   u32 arity, u32 flags(bit0 = has C-ABI wrapper), u64 code_addr, u64 cabi_addr}` (32 bytes).
-//! - `beamc_record_table` (rodata): `u32 count, u32 0` (native records are not lowered yet).
+//!   u32 arity, u32 flags(bit0 = has C-ABI wrapper), u64 code_addr, u64 cabi_addr,
+//!   u64 xentry_addr}` (40 bytes; absent addresses are 0).
+//! - `beamc_literals` (relro): static literal objects (layouts in `build_literals`).
+//! - `beamc_record_table` (relro): `u32 count, u32 0`, `count × {u32 mod, u32 name, u32 exported,
+//!   u32 nfields, u32 first_field, u32 0}`, then fields `{u32 atom, u32 has_default, u64 term}`.
+//! - `beamc_on_load_table` (relro): `u32 count, u32 0`, `count × u64 xentry_addr`.
+//! - `beamc_prim_table` (rodata): `u32 count, u32 0`, `count × {u32 opcode, u32 payload_off,
+//!   u32 payload_len, u32 0}`, payload blob (see `serialize_prim`); indexed by the `desc`
+//!   argument of `beamrt_prim(ctx, desc, nargs)`.
 //! - `beamc_stackmap_table` (rodata): `u32 count, u32 nroots`, then `count × {u32 pc_offset,
 //!   u16 frame_size, u16 nroots, u32 first_root, u32 0}` sorted by `pc_offset`, then
 //!   `nroots × {u8 loc_kind, u8 root_kind, i16 reg_or_slot}`.
@@ -40,8 +47,14 @@
 pub mod aarch64;
 pub mod x86_64;
 
+use crate::abi::{
+    encode_atom, encode_small, make_header, HDR_BIGNUM_NEG, HDR_BIGNUM_POS, HDR_EXPORT, HDR_FLOAT,
+    HDR_HEAP_BIN, HDR_MAP, HDR_NATIVE_RECORD, HDR_TUPLE, TAG_PRIMARY_BOXED, TAG_PRIMARY_LIST,
+    TERM_NIL, TERM_THE_NON_VALUE,
+};
 use crate::abi::{PclnEntry, StackMapEntry};
-use crate::mach::{PhysMachFunction, PhysMachProgram};
+use crate::mach::{MachOp, PhysMachFunction, PhysMachProgram, SymRef, SYM_XRET};
+use crate::ssa::{BsKind, CmpOp, FloatOp, LitNode, PrimOp, RecordRef, TypeTest};
 use crate::{CompileError, Target};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -50,6 +63,8 @@ use alloc::vec::Vec;
 pub enum RelocKind {
     /// x86-64 `call rel32` / `jmp rel32` to a symbol (`R_X86_64_PLT32`, addend -4).
     X86PcRel32,
+    /// x86-64 PC-relative data reference (`R_X86_64_PC32`, addend -4).
+    X86Pc32,
     /// AArch64 `bl`/`b` (`R_AARCH64_CALL26` / `ARM64_RELOC_BRANCH26`).
     AArch64Call26,
     /// AArch64 `adrp` (`R_AARCH64_ADR_PREL_PG_HI21` / `ARM64_RELOC_PAGE21`).
@@ -299,6 +314,8 @@ pub fn finish_program(
     relocs: Vec<Relocation>,
     layouts: &[FuncLayout],
     wrappers: &[(usize, u32, u32)],
+    xentries: &[(usize, u32, u32)],
+    xret: (u32, u32),
 ) -> Result<CompiledProgram, CompileError> {
     let mut symbols = Vec::new();
     let mut funcs = Vec::new();
@@ -432,9 +449,6 @@ pub fn finish_program(
     }
     let atom_size = rodata.len() as u32 - atom_off;
     align_to(&mut rodata, 8);
-    let rec_off = rodata.len() as u32;
-    put_u32(&mut rodata, 0);
-    put_u32(&mut rodata, 0);
     let sm_off = rodata.len() as u32;
     let mut total_roots = 0u32;
     let mut e = 0;
@@ -494,14 +508,6 @@ pub fn finish_program(
         is_func: false,
     });
     symbols.push(DefinedSymbol {
-        name: String::from("beamc_record_table"),
-        section: SymSection::Rodata,
-        offset: rec_off,
-        size: 8,
-        global: true,
-        is_func: false,
-    });
-    symbols.push(DefinedSymbol {
         name: String::from("beamc_stackmap_table"),
         section: SymSection::Rodata,
         offset: sm_off,
@@ -550,6 +556,23 @@ pub fn finish_program(
             });
         }
         put_u64(&mut relro, 0);
+        let mut xe = false;
+        let mut q = 0;
+        while q < xentries.len() {
+            if xentries[q].0 == fidx {
+                xe = true;
+            }
+            q += 1;
+        }
+        if xe {
+            relro_relocs.push(Relocation {
+                offset: relro.len() as u32,
+                symbol: xentry_symbol(prog, fidx),
+                kind: RelocKind::Abs64,
+                addend: 0,
+            });
+        }
+        put_u64(&mut relro, 0);
         x += 1;
     }
     symbols.push(DefinedSymbol {
@@ -560,6 +583,34 @@ pub fn finish_program(
         global: true,
         is_func: false,
     });
+    let mut xi = 0;
+    while xi < xentries.len() {
+        symbols.push(DefinedSymbol {
+            name: xentry_symbol(prog, xentries[xi].0),
+            section: SymSection::Text,
+            offset: xentries[xi].1,
+            size: xentries[xi].2,
+            global: false,
+            is_func: true,
+        });
+        xi += 1;
+    }
+    symbols.push(DefinedSymbol {
+        name: String::from(SYM_XRET),
+        section: SymSection::Text,
+        offset: xret.0,
+        size: xret.1,
+        global: true,
+        is_func: true,
+    });
+    emit_data_tables(
+        prog,
+        xentries,
+        &mut rodata,
+        &mut relro,
+        &mut relro_relocs,
+        &mut symbols,
+    )?;
     Ok(CompiledProgram {
         target,
         atom_table: prog.atom_table.clone(),
@@ -573,4 +624,730 @@ pub fn finish_program(
         stack_maps,
         pcln,
     })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Literal area, record table, primitive descriptors (relro / rodata).
+// ---------------------------------------------------------------------------------------------
+
+pub fn literal_symbol(n: u32) -> String {
+    let mut s = String::from("beamc_lit_");
+    push_u64_dec(&mut s, n as u64);
+    s
+}
+
+/// `beamx__<mod>__<fun>__<arity>[__f<id>]`: x-entry (arguments in `ctx.x_regs`).
+pub fn xentry_symbol(prog: &PhysMachProgram, fi: usize) -> String {
+    let f = &prog.functions[fi];
+    let exported = export_of(prog, fi).is_some();
+    let base = func_symbol(prog, f, exported);
+    let mut s = String::from("beamx");
+    let bytes = base.as_bytes();
+    let mut i = 4; // skip "beam"
+    while i < bytes.len() {
+        s.push(bytes[i] as char);
+        i += 1;
+    }
+    s
+}
+
+pub fn sym_ref_name(prog: &PhysMachProgram, r: SymRef) -> String {
+    match r {
+        SymRef::Literal(n) => literal_symbol(n),
+        SymRef::XEntry(f) => xentry_symbol(prog, f as usize),
+        SymRef::XRet => String::from(SYM_XRET),
+    }
+}
+
+/// Static literal objects (BEAM heap layout, 8-byte words). `vals[i]` is the term of node `i`
+/// when `is_ptr[i]` is false; otherwise the term is `area + ptr_off[i]` (offset includes the tag).
+pub struct LitArea {
+    pub words: Vec<u64>,
+    /// `(word index, area-relative target offset incl. tag)` for every pointer word.
+    pub relocs: Vec<(u32, u32)>,
+    pub vals: Vec<u64>,
+    pub is_ptr: Vec<bool>,
+    pub ptr_off: Vec<u32>,
+}
+
+fn lit_child(a: &mut LitArea, parent: usize, c: u32) -> bool {
+    let ci = c as usize;
+    if ci >= parent {
+        false
+    } else {
+        if a.is_ptr[ci] {
+            a.relocs.push((a.words.len() as u32, a.ptr_off[ci]));
+            a.words.push(0);
+        } else {
+            a.words.push(a.vals[ci]);
+        }
+        true
+    }
+}
+
+fn lit_children(a: &mut LitArea, parent: usize, cs: &[u32]) -> bool {
+    let mut ok = true;
+    let mut i = 0;
+    while i < cs.len() {
+        if !lit_child(a, parent, cs[i]) {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+fn lit_obj_start(a: &mut LitArea, i: usize, tag: u64) {
+    a.is_ptr[i] = true;
+    a.ptr_off[i] = (a.words.len() as u32) * 8 + tag as u32;
+}
+
+/// Lay out the literal pool. Layouts (documented for `beamrt`):
+/// Float `[hdr(FLOAT,1), bits]`; bignum `[hdr(BIGNUM_POS|NEG, n), limb0..]` (little-endian u64
+/// limbs); tuple `[hdr(TUPLE,n), e..]`; cons `[head, tail]`; binary `[hdr(HEAP_BIN,1+w),
+/// bit_size, bytes..]`; flatmap `[hdr(MAP,1+2n), n, keys.., values..]`; external fun
+/// `[hdr(EXPORT,3), mod, fun, arity]`; native record `[hdr(NATIVE_RECORD,2+2n), mod, name,
+/// field atoms.., values..]`.
+pub fn build_literals(lits: &[LitNode]) -> Result<LitArea, CompileError> {
+    let n = lits.len();
+    let mut a = LitArea {
+        words: Vec::new(),
+        relocs: Vec::new(),
+        vals: Vec::new(),
+        is_ptr: Vec::new(),
+        ptr_off: Vec::new(),
+    };
+    a.vals.resize(n, 0);
+    a.is_ptr.resize(n, false);
+    a.ptr_off.resize(n, 0);
+    let mut ok = true;
+    let mut i = 0;
+    while i < n {
+        match &lits[i] {
+            LitNode::Small(v) => match encode_small(*v) {
+                Some(b) => a.vals[i] = b,
+                None => ok = false,
+            },
+            LitNode::Atom(x) => a.vals[i] = encode_atom(*x),
+            LitNode::Nil => a.vals[i] = TERM_NIL,
+            LitNode::FloatBits(b) => {
+                lit_obj_start(&mut a, i, TAG_PRIMARY_BOXED);
+                a.words.push(make_header(HDR_FLOAT, 1));
+                a.words.push(*b);
+            }
+            LitNode::BigInt {
+                negative,
+                magnitude_le,
+            } => {
+                lit_obj_start(&mut a, i, TAG_PRIMARY_BOXED);
+                let nl = (magnitude_le.len() + 7) / 8;
+                let st = if *negative {
+                    HDR_BIGNUM_NEG
+                } else {
+                    HDR_BIGNUM_POS
+                };
+                a.words.push(make_header(st, nl as u64));
+                let mut l = 0;
+                while l < nl {
+                    let mut w: u64 = 0;
+                    let mut k = 0;
+                    while k < 8 {
+                        let bi = l * 8 + k;
+                        if bi < magnitude_le.len() {
+                            w |= (magnitude_le[bi] as u64) << (8 * k);
+                        }
+                        k += 1;
+                    }
+                    a.words.push(w);
+                    l += 1;
+                }
+            }
+            LitNode::Tuple(es) => {
+                lit_obj_start(&mut a, i, TAG_PRIMARY_BOXED);
+                a.words.push(make_header(HDR_TUPLE, es.len() as u64));
+                if !lit_children(&mut a, i, es) {
+                    ok = false;
+                }
+            }
+            LitNode::Cons { head, tail } => {
+                lit_obj_start(&mut a, i, TAG_PRIMARY_LIST);
+                if !lit_child(&mut a, i, *head) || !lit_child(&mut a, i, *tail) {
+                    ok = false;
+                }
+            }
+            LitNode::Binary { bytes, bit_size } => {
+                lit_obj_start(&mut a, i, TAG_PRIMARY_BOXED);
+                let nw = (bytes.len() + 7) / 8;
+                a.words.push(make_header(HDR_HEAP_BIN, 1 + nw as u64));
+                a.words.push(*bit_size);
+                let mut l = 0;
+                while l < nw {
+                    let mut w: u64 = 0;
+                    let mut k = 0;
+                    while k < 8 {
+                        let bi = l * 8 + k;
+                        if bi < bytes.len() {
+                            w |= (bytes[bi] as u64) << (8 * k);
+                        }
+                        k += 1;
+                    }
+                    a.words.push(w);
+                    l += 1;
+                }
+            }
+            LitNode::Map { keys, values } => {
+                lit_obj_start(&mut a, i, TAG_PRIMARY_BOXED);
+                a.words
+                    .push(make_header(HDR_MAP, 1 + 2 * keys.len() as u64));
+                a.words.push(keys.len() as u64);
+                if keys.len() != values.len()
+                    || !lit_children(&mut a, i, keys)
+                    || !lit_children(&mut a, i, values)
+                {
+                    ok = false;
+                }
+            }
+            LitNode::ExternalFun {
+                mod_atom,
+                fun_atom,
+                arity,
+            } => {
+                lit_obj_start(&mut a, i, TAG_PRIMARY_BOXED);
+                a.words.push(make_header(HDR_EXPORT, 3));
+                a.words.push(encode_atom(*mod_atom));
+                a.words.push(encode_atom(*fun_atom));
+                match encode_small(*arity as i64) {
+                    Some(b) => a.words.push(b),
+                    None => ok = false,
+                }
+            }
+            LitNode::NativeRecord {
+                mod_atom,
+                name_atom,
+                field_atoms,
+                values,
+            } => {
+                lit_obj_start(&mut a, i, TAG_PRIMARY_BOXED);
+                a.words.push(make_header(
+                    HDR_NATIVE_RECORD,
+                    2 + 2 * field_atoms.len() as u64,
+                ));
+                a.words.push(encode_atom(*mod_atom));
+                a.words.push(encode_atom(*name_atom));
+                let mut k = 0;
+                while k < field_atoms.len() {
+                    a.words.push(encode_atom(field_atoms[k]));
+                    k += 1;
+                }
+                if field_atoms.len() != values.len() || !lit_children(&mut a, i, values) {
+                    ok = false;
+                }
+            }
+        }
+        i += 1;
+    }
+    if ok {
+        Ok(a)
+    } else {
+        Err(enc_err(
+            "malformed literal pool (child after parent, out-of-range small, or arity mismatch)",
+        ))
+    }
+}
+
+fn put_vec_u32(out: &mut Vec<u8>, vs: &[u32]) {
+    put_u32(out, vs.len() as u32);
+    let mut i = 0;
+    while i < vs.len() {
+        put_u32(out, vs[i]);
+        i += 1;
+    }
+}
+
+fn put_bytes_padded(out: &mut Vec<u8>, bs: &[u8]) {
+    put_u32(out, bs.len() as u32);
+    let mut i = 0;
+    while i < bs.len() {
+        out.push(bs[i]);
+        i += 1;
+    }
+    while out.len() % 4 != 0 {
+        out.push(0);
+    }
+}
+
+fn put_record_ref(out: &mut Vec<u8>, r: &Option<RecordRef>) {
+    match r {
+        Some(x) => {
+            put_u32(out, 1);
+            put_u32(out, x.mod_atom);
+            put_u32(out, x.name_atom);
+        }
+        None => {
+            put_u32(out, 0);
+            put_u32(out, 0);
+            put_u32(out, 0);
+        }
+    }
+}
+
+pub fn type_test_code(t: TypeTest) -> u32 {
+    match t {
+        TypeTest::Integer => 0,
+        TypeTest::Float => 1,
+        TypeTest::Number => 2,
+        TypeTest::Atom => 3,
+        TypeTest::Pid => 4,
+        TypeTest::Reference => 5,
+        TypeTest::Port => 6,
+        TypeTest::Nil => 7,
+        TypeTest::Binary => 8,
+        TypeTest::Bitstring => 9,
+        TypeTest::List => 10,
+        TypeTest::NonEmptyList => 11,
+        TypeTest::Tuple => 12,
+        TypeTest::Map => 13,
+        TypeTest::Function => 14,
+        TypeTest::Boolean => 15,
+        TypeTest::AnyNativeRecord => 16,
+    }
+}
+
+pub fn bs_kind_code(k: BsKind) -> u32 {
+    match k {
+        BsKind::Integer => 0,
+        BsKind::Float => 1,
+        BsKind::Binary => 2,
+        BsKind::Utf8 => 3,
+        BsKind::Utf16 => 4,
+        BsKind::Utf32 => 5,
+        BsKind::String => 6,
+        BsKind::Append => 7,
+        BsKind::PrivateAppend => 8,
+    }
+}
+
+/// Primitive descriptor opcodes (stable; `PrimOp` declaration order starting at 1).
+pub const PRIM_GET_EXCEPTION: u32 = 18;
+pub const PRIM_CATCH_VALUE: u32 = 19;
+
+/// Serialize a `PrimOp` payload (u32 little-endian fields; vectors are length-prefixed; byte
+/// strings are length-prefixed and padded to 4). Returns the opcode.
+pub fn serialize_prim(op: &PrimOp, out: &mut Vec<u8>) -> u32 {
+    match op {
+        PrimOp::TypeTest(t) => {
+            put_u32(out, type_test_code(*t));
+            1
+        }
+        PrimOp::IsFunctionArity => 2,
+        PrimOp::TestArity(n) => {
+            put_u32(out, *n);
+            3
+        }
+        PrimOp::IsTaggedTuple { arity, tag_atom } => {
+            put_u32(out, *arity);
+            put_u32(out, *tag_atom);
+            4
+        }
+        PrimOp::IsNativeRecord(r) => {
+            put_u32(out, r.mod_atom);
+            put_u32(out, r.name_atom);
+            5
+        }
+        PrimOp::IsRecordAccessible => 6,
+        PrimOp::Cmp(c) => {
+            let code = match c {
+                CmpOp::EqExact => 0,
+                CmpOp::NeExact => 1,
+                CmpOp::Eq => 2,
+                CmpOp::Ne => 3,
+                CmpOp::Lt => 4,
+                CmpOp::Ge => 5,
+            };
+            put_u32(out, code);
+            7
+        }
+        PrimOp::HasMapFields => 8,
+        PrimOp::TupleSetElement { idx } => {
+            put_u32(out, *idx);
+            9
+        }
+        PrimOp::UpdateRecord {
+            size,
+            idxs,
+            inplace,
+        } => {
+            put_u32(out, *size);
+            put_u32(out, if *inplace { 1 } else { 0 });
+            put_vec_u32(out, idxs);
+            10
+        }
+        PrimOp::MapGetElements => 11,
+        PrimOp::MapPutAssoc => 12,
+        PrimOp::MapPutExact => 13,
+        PrimOp::PutRecord {
+            record,
+            create,
+            keys,
+        } => {
+            put_record_ref(out, record);
+            put_u32(out, if *create { 1 } else { 0 });
+            put_vec_u32(out, keys);
+            14
+        }
+        PrimOp::GetRecordElements { keys } => {
+            put_vec_u32(out, keys);
+            15
+        }
+        PrimOp::GetRecordField { record, field } => {
+            put_record_ref(out, record);
+            put_u32(out, *field);
+            16
+        }
+        PrimOp::GetException => PRIM_GET_EXCEPTION,
+        PrimOp::CatchValue => PRIM_CATCH_VALUE,
+        PrimOp::BuildStacktrace => 20,
+        PrimOp::RawRaise => 21,
+        PrimOp::ReRaise => 22,
+        PrimOp::Raise { class } => {
+            put_u64(out, *class);
+            23
+        }
+        PrimOp::FloatFromTerm => 24,
+        PrimOp::FloatUnbox => 25,
+        PrimOp::FloatBox => 26,
+        PrimOp::FloatArith(f) => {
+            let code = match f {
+                FloatOp::Add => 0,
+                FloatOp::Sub => 1,
+                FloatOp::Mul => 2,
+                FloatOp::Div => 3,
+                FloatOp::Neg => 4,
+            };
+            put_u32(out, code);
+            27
+        }
+        PrimOp::CheckTimeout => 28,
+        PrimOp::RecvNext => 29,
+        PrimOp::RecvTimeout => 30,
+        PrimOp::RecvMarkerReserve => 31,
+        PrimOp::RecvMarkerBind => 32,
+        PrimOp::RecvMarkerUse => 33,
+        PrimOp::RecvMarkerClear => 34,
+        PrimOp::BsStartMatch => 35,
+        PrimOp::BsGetPosition => 36,
+        PrimOp::BsSetPosition => 37,
+        PrimOp::BsGetTail => 38,
+        PrimOp::BsTestTail { bits } => {
+            put_u64(out, *bits);
+            39
+        }
+        PrimOp::BsTestUnit { unit } => {
+            put_u32(out, *unit);
+            40
+        }
+        PrimOp::BsEnsureAtLeast { bits, unit } => {
+            put_u64(out, *bits);
+            put_u32(out, *unit);
+            41
+        }
+        PrimOp::BsEnsureExactly { bits } => {
+            put_u64(out, *bits);
+            42
+        }
+        PrimOp::BsMatchString { bits, bytes } => {
+            put_u64(out, *bits);
+            put_bytes_padded(out, bytes);
+            43
+        }
+        PrimOp::BsEqual { bits, value } => {
+            put_u32(out, *bits);
+            put_u64(out, *value);
+            44
+        }
+        PrimOp::BsGet { kind, unit, flags } => {
+            put_u32(out, bs_kind_code(*kind));
+            put_u32(out, *unit);
+            put_u32(out, *flags);
+            45
+        }
+        PrimOp::BsSkip { kind, unit, flags } => {
+            put_u32(out, bs_kind_code(*kind));
+            put_u32(out, *unit);
+            put_u32(out, *flags);
+            46
+        }
+        PrimOp::BsInitWritable => 47,
+        PrimOp::BsCreateBin { unit, segments } => {
+            put_u32(out, *unit);
+            put_u32(out, segments.len() as u32);
+            let mut i = 0;
+            while i < segments.len() {
+                put_u32(out, bs_kind_code(segments[i].kind));
+                put_u32(out, segments[i].unit);
+                put_u32(out, segments[i].flags);
+                put_bytes_padded(out, &segments[i].bytes);
+                i += 1;
+            }
+            48
+        }
+        PrimOp::NifStart => 49,
+    }
+}
+
+/// Term word for a literal node (immediate, or a relocation against `beamc_literals`).
+fn lit_term_word(
+    lit: &LitArea,
+    node: u32,
+    relro: &mut Vec<u8>,
+    relocs: &mut Vec<Relocation>,
+) -> bool {
+    let n = node as usize;
+    if n >= lit.vals.len() {
+        false
+    } else {
+        if lit.is_ptr[n] {
+            relocs.push(Relocation {
+                offset: relro.len() as u32,
+                symbol: String::from("beamc_literals"),
+                kind: RelocKind::Abs64,
+                addend: lit.ptr_off[n] as i64,
+            });
+            put_u64(relro, 0);
+        } else {
+            put_u64(relro, lit.vals[n]);
+        }
+        true
+    }
+}
+
+/// Literal area, record table and `on_load` table appended to `relro`; primitive descriptor
+/// table appended to `rodata`.
+#[allow(clippy::too_many_arguments)]
+pub fn emit_data_tables(
+    prog: &PhysMachProgram,
+    xentries: &[(usize, u32, u32)],
+    rodata: &mut Vec<u8>,
+    relro: &mut Vec<u8>,
+    relro_relocs: &mut Vec<Relocation>,
+    symbols: &mut Vec<DefinedSymbol>,
+) -> Result<(), CompileError> {
+    // Literal area.
+    let lit = build_literals(&prog.literals)?;
+    align_to(relro, 8);
+    let area = relro.len() as u32;
+    let mut w = 0;
+    while w < lit.words.len() {
+        put_u64(relro, lit.words[w]);
+        w += 1;
+    }
+    let mut r = 0;
+    while r < lit.relocs.len() {
+        let (wi, target) = lit.relocs[r];
+        relro_relocs.push(Relocation {
+            offset: area + 8 * wi,
+            symbol: String::from("beamc_literals"),
+            kind: RelocKind::Abs64,
+            addend: target as i64,
+        });
+        r += 1;
+    }
+    symbols.push(DefinedSymbol {
+        name: String::from("beamc_literals"),
+        section: SymSection::Relro,
+        offset: area,
+        size: 8 * lit.words.len() as u32,
+        global: true,
+        is_func: false,
+    });
+    // Root symbols for literals materialized by code.
+    let mut used: Vec<bool> = Vec::new();
+    used.resize(prog.literals.len(), false);
+    let mut fi = 0;
+    while fi < prog.functions.len() {
+        let ops = &prog.functions[fi].ops;
+        let mut k = 0;
+        while k < ops.len() {
+            if let MachOp::LeaSym {
+                sym: SymRef::Literal(n),
+                ..
+            } = &ops[k]
+            {
+                if (*n as usize) < used.len() {
+                    used[*n as usize] = true;
+                }
+            }
+            k += 1;
+        }
+        fi += 1;
+    }
+    let mut n = 0;
+    while n < used.len() {
+        if used[n] && lit.is_ptr[n] {
+            symbols.push(DefinedSymbol {
+                name: literal_symbol(n as u32),
+                section: SymSection::Relro,
+                offset: area + lit.ptr_off[n],
+                size: 0,
+                global: false,
+                is_func: false,
+            });
+        }
+        n += 1;
+    }
+    // Record table: header, 24-byte entries, then 16-byte fields {u32 atom, u32 has_default,
+    // u64 default term}.
+    align_to(relro, 8);
+    let rec = relro.len() as u32;
+    put_u32(relro, prog.records.len() as u32);
+    put_u32(relro, 0);
+    let mut first = 0u32;
+    let mut i = 0;
+    while i < prog.records.len() {
+        let d = &prog.records[i];
+        put_u32(relro, d.mod_atom);
+        put_u32(relro, d.name_atom);
+        put_u32(relro, if d.exported { 1 } else { 0 });
+        put_u32(relro, d.field_atoms.len() as u32);
+        put_u32(relro, first);
+        put_u32(relro, 0);
+        first += d.field_atoms.len() as u32;
+        i += 1;
+    }
+    let mut ok = true;
+    i = 0;
+    while i < prog.records.len() {
+        let d = &prog.records[i];
+        if d.field_defaults.len() != d.field_atoms.len() {
+            ok = false;
+        }
+        let mut k = 0;
+        while k < d.field_atoms.len() {
+            put_u32(relro, d.field_atoms[k]);
+            let def = if k < d.field_defaults.len() {
+                d.field_defaults[k]
+            } else {
+                None
+            };
+            match def {
+                Some(node) => {
+                    put_u32(relro, 1);
+                    if !lit_term_word(&lit, node, relro, relro_relocs) {
+                        ok = false;
+                    }
+                }
+                None => {
+                    put_u32(relro, 0);
+                    put_u64(relro, TERM_THE_NON_VALUE);
+                }
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    if !ok {
+        return Err(enc_err("malformed record definition"));
+    }
+    symbols.push(DefinedSymbol {
+        name: String::from("beamc_record_table"),
+        section: SymSection::Relro,
+        offset: rec,
+        size: relro.len() as u32 - rec,
+        global: true,
+        is_func: false,
+    });
+    // on_load table: x-entry pointers.
+    let onl = relro.len() as u32;
+    put_u32(relro, prog.on_load.len() as u32);
+    put_u32(relro, 0);
+    i = 0;
+    while i < prog.on_load.len() {
+        let f = prog.on_load[i].0 as usize;
+        let mut has = false;
+        let mut x = 0;
+        while x < xentries.len() {
+            if xentries[x].0 == f {
+                has = true;
+            }
+            x += 1;
+        }
+        if !has {
+            ok = false;
+        } else {
+            relro_relocs.push(Relocation {
+                offset: relro.len() as u32,
+                symbol: xentry_symbol(prog, f),
+                kind: RelocKind::Abs64,
+                addend: 0,
+            });
+        }
+        put_u64(relro, 0);
+        i += 1;
+    }
+    if !ok {
+        return Err(enc_err("on_load function without x-entry"));
+    }
+    symbols.push(DefinedSymbol {
+        name: String::from("beamc_on_load_table"),
+        section: SymSection::Relro,
+        offset: onl,
+        size: relro.len() as u32 - onl,
+        global: true,
+        is_func: false,
+    });
+    // Primitive descriptor table (rodata): header, 16-byte entries {opcode, payload_off,
+    // payload_len, 0}, then the payload blob (offsets relative to the blob start).
+    align_to(rodata, 8);
+    let pt = rodata.len() as u32;
+    let mut total = 0usize;
+    fi = 0;
+    while fi < prog.functions.len() {
+        total += prog.functions[fi].prims.len();
+        fi += 1;
+    }
+    put_u32(rodata, total as u32);
+    put_u32(rodata, 0);
+    let mut blob: Vec<u8> = Vec::new();
+    fi = 0;
+    while fi < prog.functions.len() {
+        let ps = &prog.functions[fi].prims;
+        let mut k = 0;
+        while k < ps.len() {
+            let off = blob.len() as u32;
+            let code = serialize_prim(&ps[k], &mut blob);
+            put_u32(rodata, code);
+            put_u32(rodata, off);
+            put_u32(rodata, blob.len() as u32 - off);
+            put_u32(rodata, 0);
+            k += 1;
+        }
+        fi += 1;
+    }
+    let mut b = 0;
+    while b < blob.len() {
+        rodata.push(blob[b]);
+        b += 1;
+    }
+    symbols.push(DefinedSymbol {
+        name: String::from("beamc_prim_table"),
+        section: SymSection::Rodata,
+        offset: pt,
+        size: rodata.len() as u32 - pt,
+        global: true,
+        is_func: false,
+    });
+    Ok(())
+}
+
+/// Program-global index of the first primitive descriptor of each function.
+pub fn prim_bases(prog: &PhysMachProgram) -> Vec<u32> {
+    let mut out = Vec::with_capacity(prog.functions.len());
+    let mut acc = 0u32;
+    let mut i = 0;
+    while i < prog.functions.len() {
+        out.push(acc);
+        acc += prog.functions[i].prims.len() as u32;
+        i += 1;
+    }
+    out
 }

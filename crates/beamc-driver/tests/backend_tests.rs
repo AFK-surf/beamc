@@ -12,7 +12,7 @@ use beamc_core::encode::CompiledProgram;
 use beamc_core::lower_rt::{self, LowProgram};
 use beamc_core::mach::{self, AluOp, Cond, RegAllocSource, ShiftOp};
 use beamc_core::ssa::{
-    BlockId, CallConv, FuncId, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType,
+    BlockId, CallConv, FuncId, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType,
 };
 use beamc_core::witness::{FuncRegAllocWitness, PhysLoc, ProgramWitness};
 use beamc_core::Target;
@@ -500,8 +500,17 @@ fn test_program() -> SsaProgram {
             },
         );
         f.t(b0, SsaTerm::Return(vec![r]));
-        let a = f.atom(h, 21);
-        f.t(h, SsaTerm::Return(vec![a]));
+        let caught = f.v(T);
+        f.i(
+            h,
+            SsaInstr::Prim {
+                dsts: vec![caught],
+                op: PrimOp::CatchValue,
+                args: vec![],
+                fail: None,
+            },
+        );
+        f.t(h, SsaTerm::Return(vec![caught]));
         fs.push(f.done());
     }
     // F10 sum8(a1..a8)
@@ -687,6 +696,16 @@ fn test_program() -> SsaProgram {
             },
         );
         f.t(b0, SsaTerm::Return(vec![q]));
+        let cv = f.v(T);
+        f.i(
+            b1,
+            SsaInstr::Prim {
+                dsts: vec![cv],
+                op: PrimOp::CatchValue,
+                args: vec![],
+                fail: None,
+            },
+        );
         let e = f.atom(b1, 20);
         f.t(b1, SsaTerm::Return(vec![e]));
         fs.push(f.done());
@@ -960,6 +979,7 @@ fn test_program() -> SsaProgram {
         atom_table: ATOMS.iter().map(|s| s.to_string()).collect(),
         functions: fs,
         exports,
+        ..Default::default()
     }
 }
 
@@ -1066,7 +1086,7 @@ pub fn check_e2e_output(kv: &HashMap<String, String>) {
     assert_eq!(g("raiser_nonvalue"), 1);
     assert_eq!(g("raiser_class"), 1);
     assert_eq!(g("raiser_reason"), 9);
-    assert_eq!(g("catcher"), atom(21));
+    assert_eq!(g("catcher"), (9 << 4) | 0xF, "CatchValue of throw(9) is 9");
     assert_eq!(g("catcher_exc_cleared"), 1);
     assert_eq!(g("callsum8"), 128);
     assert_eq!(g("buildlist_tag"), 1);
@@ -1178,6 +1198,161 @@ fn elf_x86_64_end_to_end_native_execution() {
     })
     .expect("PIE link");
     check_e2e_output(&parse_kv(&run(&mut Command::new(&exe_pie))));
+}
+
+fn arith_fixture() -> Vec<u8> {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/arith.beam");
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// Assertions on `arith_harness.c` output (real OTP 29 `arith.beam`, compiled V1 -> V7).
+pub fn check_arith_output(kv: &HashMap<String, String>) {
+    let g = |k: &str| -> i64 {
+        let v = kv
+            .get(k)
+            .unwrap_or_else(|| panic!("missing {k} in arith output"));
+        match v.strip_prefix("0x") {
+            Some(h) => u64::from_str_radix(h, 16).unwrap() as i64,
+            None => v.parse().unwrap(),
+        }
+    };
+    let atom = |i: i64| (i << 6) | 0xB;
+    assert_eq!(g("add"), 42);
+    assert_eq!(g("add_neg"), -4);
+    assert_eq!(g("add_badarith_nonvalue"), 1);
+    assert_eq!(g("add_badarith_class"), abi::EXC_ERROR as i64);
+    assert_eq!(g("add_badarith_reason"), atom(abi::ATOM_BADARITH as i64));
+    assert_eq!(g("fib0"), 0);
+    assert_eq!(g("fib1"), 1);
+    assert_eq!(g("fib10"), 55);
+    assert_eq!(g("fib30"), 832040);
+    assert!(g("fib30_yields") > 0);
+    assert_eq!(g("fib30_bifs"), 0, "small arithmetic and `>=` stay inline");
+    assert_eq!(g("fib_neg_nonvalue"), 1);
+    assert_eq!(g("fib_neg_class"), abi::EXC_ERROR as i64);
+    assert_eq!(g("fib_neg_reason"), atom(abi::ATOM_FUNCTION_CLAUSE as i64));
+    assert_eq!(g("fib_atom_class"), abi::EXC_ERROR as i64);
+    assert_eq!(g("fib_atom_reason"), atom(abi::ATOM_FUNCTION_CLAUSE as i64));
+    assert_eq!(g("sum_loop"), 500000500000);
+    assert!(
+        g("sum_loop_yields") >= 249,
+        "self tail calls are charged at function entry"
+    );
+    assert_eq!(g("sum_loop_bifs"), 0);
+    assert_eq!(g("fact0"), 1);
+    assert_eq!(g("fact15"), 1307674368000);
+    assert_eq!(g("fact19"), 121645100408832000);
+    assert_eq!(g("fact_bifs"), 0);
+    assert_eq!(
+        g("fact20_bifs"),
+        1,
+        "fixnum overflow goes to the generic multiply BIF"
+    );
+    assert_eq!(g("fact20_nonvalue_without_bignum_rt"), 1);
+    assert_eq!(g("perf_sum_loop_1e8_ok"), 1);
+    assert_eq!(g("done"), 1);
+}
+
+#[test]
+fn real_arith_beam_end_to_end_native_execution() {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        eprintln!("skipping: not an x86-64 Linux host");
+        return;
+    }
+    let beam = arith_fixture();
+    // Full V1 -> V7 pipeline straight from `.beam` bytes.
+    let compiled = beamc_core::compile_program(
+        &[beam.as_slice()],
+        Target::LinuxX86_64,
+        &ProgramWitness::default(),
+    )
+    .unwrap_or_else(|e| panic!("compile arith.beam: [{}] {}", e.stage, e.message));
+    assert!(compiled
+        .funcs
+        .iter()
+        .any(|f| f.cabi_symbol.as_deref() == Some("beamc_cabi__arith__fib__1")));
+    let dir = work_dir("arith_x86_64");
+    let obj = dir.join("arith.o");
+    std::fs::write(&obj, write_object(&compiled).unwrap()).unwrap();
+    let exe = dir.join("arith");
+    beamc_driver::link::link(&beamc_driver::link::LinkOptions {
+        target: Target::LinuxX86_64,
+        inputs: vec![
+            obj,
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/harness/arith_harness.c"),
+        ],
+        runtime_libs: vec![],
+        output: exe.clone(),
+        extra_args: vec!["-O2".into()],
+    })
+    .expect("link arith");
+    let out = run(&mut Command::new(&exe));
+    std::fs::write(dir.join("arith.out"), &out).unwrap();
+    eprintln!("{out}");
+    check_arith_output(&parse_kv(&out));
+}
+
+#[test]
+fn real_fixtures_compile_for_all_targets() {
+    // Every OTP 29 fixture of PR #1 lowers, allocates, encodes and serializes on all targets.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let mut mods = Vec::new();
+    for name in ["arith", "data_ops", "proc_ring", "native_rec"] {
+        mods.push(std::fs::read(root.join(format!("{name}.beam"))).unwrap());
+    }
+    let slices: Vec<&[u8]> = mods.iter().map(|m| m.as_slice()).collect();
+    for target in [
+        Target::LinuxX86_64,
+        Target::LinuxAArch64,
+        Target::MacOSAArch64,
+    ] {
+        let p = beamc_core::compile_program(&slices, target, &ProgramWitness::default())
+            .unwrap_or_else(|e| panic!("{target:?}: [{}] {}", e.stage, e.message));
+        let obj = write_object(&p).unwrap();
+        assert!(obj.len() > p.text.len());
+        assert!(p.symbols.iter().any(|s| s.name == "beamc_record_table"));
+        assert!(p.symbols.iter().any(|s| s.name == "beamc_xret"));
+        if target == Target::MacOSAArch64 {
+            obj_macho::parse_macho(&obj).unwrap();
+        }
+        if target == Target::LinuxAArch64 && have("clang") && have("ld.lld") {
+            let dir = work_dir("fixtures_aarch64");
+            let o = dir.join("fixtures.o");
+            std::fs::write(&o, &obj).unwrap();
+            let stubs = dir.join("stubs.c");
+            std::fs::write(&stubs, AARCH64_STUBS).unwrap();
+            let so = dir.join("stubs.o");
+            run(Command::new("clang")
+                .args([
+                    "--target=aarch64-linux-gnu",
+                    "-ffreestanding",
+                    "-fPIC",
+                    "-O1",
+                    "-c",
+                    "-o",
+                ])
+                .arg(&so)
+                .arg(&stubs));
+            run(Command::new("ld.lld")
+                .args(["-m", "aarch64linux", "-shared", "--no-undefined", "-o"])
+                .arg(dir.join("libfixtures.so"))
+                .arg(&o)
+                .arg(&so));
+        }
+    }
+    // Objects of `arith.beam` alone for the arm64 native runs (macOS Mach-O / Linux ELF).
+    for (target, name) in [
+        (Target::MacOSAArch64, "arith_macos.o"),
+        (Target::LinuxAArch64, "arith_linux_arm64.o"),
+    ] {
+        let p =
+            beamc_core::compile_program(&[slices[0]], target, &ProgramWitness::default()).unwrap();
+        std::fs::write(
+            work_dir("arm64_objects").join(name),
+            write_object(&p).unwrap(),
+        )
+        .unwrap();
+    }
 }
 
 #[test]
@@ -1612,8 +1787,11 @@ u64 beamrt_bif_sub(void *c, u64 a, u64 b) { return 0x13; }
 u64 beamrt_bif_mul(void *c, u64 a, u64 b) { return 0x13; }
 u64 beamrt_bif_int_div(void *c, u64 a, u64 b) { return 0x13; }
 u64 beamrt_bif_rem(void *c, u64 a, u64 b) { return 0x13; }
-long beamrt_bif_cmp(void *c, u64 a, u64 b) { return 0; }
-u64 beamrt_apply_mfa(void *c, u64 m, u64 f, u64 n) { return 0x13; }
+long beamrt_bif_cmp(void *c, u64 a, u64 b, u64 exact) { return 0; }
+u64 beamrt_apply_mfa(void *c, u64 m, u64 f, u64 n) { return 0; }
+u64 beamrt_apply_fun(void *c, u64 fun, u64 n) { return 0; }
+u64 beamrt_make_fun(void *c, u64 xentry, u64 arity, u64 nfree) { return 0x13; }
+u64 beamrt_prim(void *c, u64 desc, u64 nargs) { return 0; }
 u64 beamrt_send(void *c, u64 p, u64 m, u64 u) { return m; }
 u64 beamrt_recv_peek(void *c) { return 0x13; }
 u64 beamrt_recv_wait(void *c, u64 t) { return 1; }
@@ -2054,6 +2232,33 @@ fn regalloc_validator_accepts_valid_and_rejects_invalid_witnesses() {
         let mut w = good.clone();
         w.assignments.remove(2);
         assert!(mach::validate_regalloc(fib, &lv, target, &w).is_err());
+        // 5. FPR locations (canonical `Reg(32..64)`) and out-of-range numbers are rejected.
+        for fr in [
+            mach::FPR_BASE,
+            mach::FPR_BASE + 15,
+            mach::REG_LIMIT - 1,
+            mach::REG_LIMIT,
+            255,
+        ] {
+            let mut w = good.clone();
+            let k = w
+                .assignments
+                .iter()
+                .position(|a| matches!(a.1, PhysLoc::Reg(_)))
+                .unwrap();
+            w.assignments[k].1 = PhysLoc::Reg(fr);
+            assert!(
+                mach::validate_regalloc(fib, &lv, target, &w).is_err(),
+                "Reg({fr}) accepted"
+            );
+            let mut ws3 = ws.clone();
+            ws3[1] = w;
+            let fb = mach::select_and_validate(&low, target, &ws3).unwrap();
+            assert_eq!(
+                fb.functions[1].regalloc_source,
+                RegAllocSource::BaselineAfterRejectedWitness
+            );
+        }
         // A rejected witness falls back to the baseline allocator instead of failing.
         let mut ws2 = ws.clone();
         ws2[1].assignments[0].1 = PhysLoc::Reg(ri.ctx);
@@ -2174,4 +2379,124 @@ fn compiles_with_aarch64_targets_and_x86_identically_shaped_tables() {
     assert_eq!(x.stack_maps.len(), a.stack_maps.len());
     assert_eq!(a.text.len() % 4, 0);
     let _ = Cond::Eq;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Aeneas structural gate for Track 2 core files: no `?` / `return` inside nested loops.
+// ---------------------------------------------------------------------------------------------
+
+fn strip_code(line: &str) -> String {
+    let b = line.as_bytes();
+    let mut out = String::new();
+    let mut in_str = false;
+    let mut i = 0;
+    while i < b.len() {
+        if !in_str && b[i] == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
+            break;
+        }
+        if b[i] == b'"' && (i == 0 || b[i - 1] != b'\\') {
+            in_str = !in_str;
+            out.push(' ');
+        } else if in_str {
+            out.push(' ');
+        } else if b[i] == b'\'' && i + 2 < b.len() && b[i + 2] == b'\'' {
+            out.push_str("   ");
+            i += 2;
+        } else {
+            out.push(b[i] as char);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Returns `file:line` of every `?` / `return` at loop depth >= 2 within a function.
+fn nested_loop_exits(path: &Path) -> Vec<String> {
+    let src = std::fs::read_to_string(path).unwrap();
+    let mut stack: Vec<&str> = Vec::new();
+    let mut pending: Option<&str> = None;
+    let mut found = Vec::new();
+    for (no, raw) in src.lines().enumerate() {
+        let line = strip_code(raw);
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            let rest = &line[i..];
+            let word_start =
+                i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            let kw = |k: &str| {
+                word_start
+                    && rest.starts_with(k)
+                    && rest[k.len()..]
+                        .chars()
+                        .next()
+                        .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+            };
+            if kw("fn") {
+                pending = Some("fn");
+                i += 2;
+                continue;
+            }
+            if kw("while") || kw("loop") || kw("for") {
+                if pending != Some("fn") {
+                    pending = Some("loop");
+                }
+                i += 1;
+                continue;
+            }
+            let exit = (bytes[i] == b'?'
+                && i > 0
+                && (bytes[i - 1] == b')'
+                    || bytes[i - 1] == b']'
+                    || bytes[i - 1].is_ascii_alphanumeric()))
+                || kw("return");
+            match bytes[i] {
+                b'{' => {
+                    stack.push(pending.take().unwrap_or("blk"));
+                }
+                b'}' => {
+                    stack.pop();
+                }
+                _ => {}
+            }
+            if exit {
+                let depth = stack
+                    .iter()
+                    .rev()
+                    .take_while(|k| **k != "fn")
+                    .filter(|k| **k == "loop")
+                    .count();
+                if depth >= 2 {
+                    found.push(format!("{}:{}: {}", path.display(), no + 1, raw.trim()));
+                }
+            }
+            i += 1;
+        }
+    }
+    found
+}
+
+#[test]
+fn aeneas_no_exits_inside_nested_loops() {
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../beamc-core/src");
+    let mut all = Vec::new();
+    for f in [
+        "lower_rt.rs",
+        "mach.rs",
+        "encode/mod.rs",
+        "encode/x86_64.rs",
+        "encode/aarch64.rs",
+    ] {
+        all.extend(nested_loop_exits(&core.join(f)));
+    }
+    assert!(
+        all.is_empty(),
+        "`?`/`return` inside nested loops (Charon/Aeneas):\n{}",
+        all.join("\n")
+    );
+    // The checker itself flags the pattern.
+    let dir = work_dir("aeneas_gate");
+    let probe = dir.join("probe.rs");
+    std::fs::write(&probe, "fn f() -> Result<(), ()> {\n    while a {\n        while b {\n            g()?;\n        }\n    }\n    Ok(())\n}\n").unwrap();
+    assert_eq!(nested_loop_exits(&probe).len(), 1);
 }

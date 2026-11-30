@@ -11,6 +11,7 @@ pub const EM_X86_64: u16 = 62;
 pub const EM_AARCH64: u16 = 183;
 
 pub const R_X86_64_64: u32 = 1;
+pub const R_X86_64_PC32: u32 = 2;
 pub const R_X86_64_PLT32: u32 = 4;
 pub const R_AARCH64_ABS64: u32 = 257;
 pub const R_AARCH64_ADR_PREL_PG_HI21: u32 = 275;
@@ -81,6 +82,7 @@ fn reloc_type(target: Target, k: RelocKind) -> Result<u32, String> {
     match (target, k) {
         (Target::LinuxX86_64, RelocKind::X86PcRel32) => Ok(R_X86_64_PLT32),
         (Target::LinuxX86_64, RelocKind::Abs64) => Ok(R_X86_64_64),
+        (Target::LinuxX86_64, RelocKind::X86Pc32) => Ok(R_X86_64_PC32),
         (Target::LinuxAArch64, RelocKind::AArch64Call26) => Ok(R_AARCH64_CALL26),
         (Target::LinuxAArch64, RelocKind::AArch64AdrpPage21) => Ok(R_AARCH64_ADR_PREL_PG_HI21),
         (Target::LinuxAArch64, RelocKind::AArch64AddLo12) => Ok(R_AARCH64_ADD_ABS_LO12_NC),
