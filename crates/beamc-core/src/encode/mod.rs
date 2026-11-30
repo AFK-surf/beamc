@@ -1282,13 +1282,16 @@ pub fn serialize_prim(op: &PrimOp, out: &mut Vec<u8>) -> u32 {
         PrimOp::FloatFromTerm => 24,
         PrimOp::FloatUnbox => 25,
         PrimOp::FloatBox => 26,
+        // Selected inline only (`mach::sel_float_arith` raises through `FloatArith(Mul)`,
+        // `mach::sel_bif` calls the BIF): never in the table; an unknown opcode is `badarg`.
+        PrimOp::FloatArith(FloatOp::Sqrt) | PrimOp::Bif { .. } => PRIM_OP_CORE_ONLY,
         PrimOp::FloatArith(f) => {
             let code = match f {
                 FloatOp::Add => 0,
                 FloatOp::Sub => 1,
                 FloatOp::Mul => 2,
                 FloatOp::Div => 3,
-                FloatOp::Neg => 4,
+                _ => 4,
             };
             put_u32(out, code);
             27
@@ -1360,6 +1363,9 @@ pub fn serialize_prim(op: &PrimOp, out: &mut Vec<u8>) -> u32 {
         PrimOp::NifStart => 49,
     }
 }
+
+/// Descriptor opcode of primitives that only exist inside `beamc-core` (no `beamrt` handler).
+pub const PRIM_OP_CORE_ONLY: u32 = 0xFFFF_FFFF;
 
 /// Term word for a literal node (immediate, or a relocation against `beamc_literals`).
 fn lit_term_word(

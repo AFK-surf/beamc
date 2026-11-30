@@ -35,7 +35,7 @@
 
 use crate::abi::{GcRootKind, CTX_X_REG_COUNT};
 use crate::ssa::{
-    BlockId, BsKind, BsSegment, CmpOp, FuncId, LitNode, PrimOp, SsaBlock, SsaFunction, SsaInstr,
+    BlockId, BsKind, BsSegment, CmpOp, FloatOp, FuncId, LitNode, PrimOp, SsaBlock, SsaFunction, SsaInstr,
     SsaProgram, SsaRecordDef, SsaTerm, TypeTest, ValId, ValType,
 };
 use crate::{CompileError, Target};
@@ -422,6 +422,9 @@ pub fn prim_is_call(op: &PrimOp) -> bool {
         PrimOp::TestArity(_) | PrimOp::IsTaggedTuple { .. } | PrimOp::Cmp(_) => false,
         // Inline bump allocation / inline header check (`mach::sel_float_box`, `sel_float_unbox`).
         PrimOp::FloatBox | PrimOp::FloatUnbox => false,
+        // Hardware floating point / inline conversion and inline BIF fast paths
+        // (`mach::sel_float_arith`, `sel_float_from_term`, `sel_bif`).
+        PrimOp::FloatArith(_) | PrimOp::FloatFromTerm | PrimOp::Bif { .. } => false,
         _ => true,
     }
 }
@@ -446,6 +449,13 @@ pub fn prim_class(consts: &[Option<u64>], op: &PrimOp, args: &[ValId]) -> PrimCl
             },
             // Non-float operand: cold `beamrt_prim` call that raises `badarith`.
             PrimOp::FloatUnbox => PrimClass::Cold,
+            // `-x` is a sign flip and can never fail.
+            PrimOp::FloatArith(FloatOp::Neg) => PrimClass::Pure,
+            // Non-finite result: cold `beamrt_prim` call that raises `badarith` (never returns
+            // normally). Bignum / non-number operand of `fconv`: cold generic conversion.
+            PrimOp::FloatArith(_) | PrimOp::FloatFromTerm => PrimClass::Cold,
+            // Anything the inline fast path rejects calls the BIF on a cold path.
+            PrimOp::Bif { .. } => PrimClass::Cold,
             _ => PrimClass::Pure,
         }
     }
@@ -508,7 +518,11 @@ pub fn instr_safepoint_count_w(
         }
         SsaInstr::Prim { op, args, .. } => match prim_class(consts, op, args) {
             PrimClass::Pure => 0,
-            _ => 1,
+            // Cold BIF call: the `beamrt_apply_mfa` resolver and the resolved x-entry.
+            _ => match op {
+                PrimOp::Bif { .. } => 2,
+                _ => 1,
+            },
         },
         _ => 0,
     }
@@ -827,11 +841,17 @@ fn uf_find(parent: &mut [u32], v: u32) -> u32 {
     x
 }
 
-fn uf_union(parent: &mut [u32], a: u32, b: u32) {
+/// Merge the webs of `a` and `b`; an escaping (`bad`) web stays escaping whichever root
+/// survives (a web marked bad before a later union must never be silently cleared: the
+/// merged web would be selected inline and its raw bit offset passed on as a Term).
+fn uf_union(parent: &mut [u32], bad: &mut [bool], a: u32, b: u32) {
     let ra = uf_find(parent, a);
     let rb = uf_find(parent, b);
     if ra != rb {
         parent[ra as usize] = rb;
+        if bad[ra as usize] {
+            bad[rb as usize] = true;
+        }
     }
 }
 
@@ -944,7 +964,7 @@ pub fn bs_webs(f: &SsaFunction) -> BsWebs {
             } = &blk.instrs[k]
             {
                 if dsts.len() == 1 && args.len() == 1 && cand[args[0].0 as usize] {
-                    uf_union(&mut parent, dsts[0].0, args[0].0);
+                    uf_union(&mut parent, &mut bad, dsts[0].0, args[0].0);
                 }
             }
             k += 1;
@@ -962,7 +982,7 @@ pub fn bs_webs(f: &SsaFunction) -> BsWebs {
                     let av = args[p].0 as usize;
                     if cand[av] {
                         if cand[ps[p].0 as usize] {
-                            uf_union(&mut parent, ps[p].0, args[p].0);
+                            uf_union(&mut parent, &mut bad, ps[p].0, args[p].0);
                         } else {
                             let r = uf_find(&mut parent, av as u32) as usize;
                             bad[r] = true;

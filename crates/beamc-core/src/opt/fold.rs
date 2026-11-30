@@ -5,13 +5,17 @@
 //! `ConsHead/ConsTail(MakeCons ..)` forwarding (local SROA), and the float box/unbox
 //! cancellations `FloatUnbox(FloatBox x) -> x`, `FloatBox(FloatUnbox t) -> t`,
 //! `FloatFromTerm(FloatBox x) -> x`, `FloatUnbox(float literal) -> ConstFloatBits`.
+//! `CallBif`s of BIFs with an inline machine-code fast path (`erlang:element/2`,
+//! `tuple_size/1`, `hd/1`, `tl/1`, `byte_size/1`, `bit_size/1`, `math:sqrt/1`) become
+//! `PrimOp::Bif` with the same operands, result and exception edge (`exc` -> `fail`).
 
 use super::cfg::{self, DefSite};
 use super::facts::{self, Facts};
 use super::ir;
 use super::rewrite;
-use crate::ssa::{BlockId, CmpOp, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
+use crate::ssa::{BlockId, CmpOp, InlineBif, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
 use crate::witness::ValFact;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 /// Greatest lower bound when both facts are sound for the same value.
@@ -121,7 +125,11 @@ pub fn fold_function(p: &mut SsaProgram, fi: usize, fx: &mut Facts, use_exec: bo
             let ni = p.functions[fi].blocks[b].instrs.len();
             let mut i = 0;
             while i < ni {
-                let ins = p.functions[fi].blocks[b].instrs[i].clone();
+                let mut ins = p.functions[fi].blocks[b].instrs[i].clone();
+                if let Some(bif) = inline_bif(&p.atom_table, &ins) {
+                    p.functions[fi].blocks[b].instrs[i] = bif.clone();
+                    ins = bif;
+                }
                 let new = fold_instr(&p.functions[fi], fi, fx, &ins);
                 if let Some(n) = new {
                     p.functions[fi].blocks[b].instrs[i] = n;
@@ -135,6 +143,64 @@ pub fn fold_function(p: &mut SsaProgram, fi: usize, fx: &mut Facts, use_exec: bo
             }
         }
         b += 1;
+    }
+}
+
+fn atom_is(atoms: &[String], id: u32, name: &str) -> bool {
+    (id as usize) < atoms.len() && atoms[id as usize].as_str() == name
+}
+
+/// The `InlineBif` of `mod_atom:fun_atom/arity`, if any.
+pub fn inline_bif_of(atoms: &[String], mod_atom: u32, fun_atom: u32, arity: usize) -> Option<InlineBif> {
+    if atom_is(atoms, mod_atom, "erlang") {
+        if arity == 2 && atom_is(atoms, fun_atom, "element") {
+            Some(InlineBif::Element)
+        } else if arity != 1 {
+            None
+        } else if atom_is(atoms, fun_atom, "tuple_size") {
+            Some(InlineBif::TupleSize)
+        } else if atom_is(atoms, fun_atom, "hd") {
+            Some(InlineBif::Hd)
+        } else if atom_is(atoms, fun_atom, "tl") {
+            Some(InlineBif::Tl)
+        } else if atom_is(atoms, fun_atom, "byte_size") {
+            Some(InlineBif::ByteSize)
+        } else if atom_is(atoms, fun_atom, "bit_size") {
+            Some(InlineBif::BitSize)
+        } else {
+            None
+        }
+    } else if arity == 1 && atom_is(atoms, mod_atom, "math") && atom_is(atoms, fun_atom, "sqrt") {
+        Some(InlineBif::MathSqrt)
+    } else {
+        None
+    }
+}
+
+/// `CallBif` of an `InlineBif` -> `PrimOp::Bif` (same operands, result and exception edge).
+#[allow(clippy::manual_map)] // explicit `match` (Aeneas subset)
+fn inline_bif(atoms: &[String], ins: &SsaInstr) -> Option<SsaInstr> {
+    match ins {
+        SsaInstr::CallBif {
+            dst,
+            mod_atom,
+            fun_atom,
+            args,
+            exc,
+        } => match inline_bif_of(atoms, *mod_atom, *fun_atom, args.len()) {
+            Some(bif) => Some(SsaInstr::Prim {
+                dsts: alloc::vec![*dst],
+                op: PrimOp::Bif {
+                    bif,
+                    mod_atom: *mod_atom,
+                    fun_atom: *fun_atom,
+                },
+                args: args.clone(),
+                fail: *exc,
+            }),
+            None => None,
+        },
+        _ => None,
     }
 }
 
