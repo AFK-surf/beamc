@@ -92,7 +92,7 @@ const BSK_APPEND: u32 = 7;
 const BSK_PRIVATE_APPEND: u32 = 8;
 
 /// BEAM `field_flags` (`beamc_core::ssa::BS_FLAG_*`) → `binary::BS_FLAG_*`.
-fn rt_flags(f: u32) -> u32 {
+pub(crate) fn rt_flags(f: u32) -> u32 {
     let mut r = 0;
     if f & beamc_core::ssa::BS_FLAG_LITTLE != 0 {
         r |= binary::BS_FLAG_LITTLE;

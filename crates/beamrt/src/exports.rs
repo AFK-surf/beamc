@@ -824,7 +824,9 @@ extern "C" fn bs_match_impl(
 ) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let st = unsafe { &mut *ms };
-    crate::binary::bs_match(p, st, op, size, flags)
+    // Compiled code passes BEAM `field_flags` (`beamc_core::ssa::BS_FLAG_*`), like the generic
+    // primitives: translate them (little-endian unaligned gets were read big-endian before).
+    crate::binary::bs_match(p, st, op, size, crate::prim::rt_flags(flags))
         .map(|t| t.0)
         .unwrap_or(NON_VALUE)
 }

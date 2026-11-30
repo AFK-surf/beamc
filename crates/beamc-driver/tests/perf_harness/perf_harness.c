@@ -82,8 +82,22 @@ void beamrt_yield(ProcessCtx *c) {
     const uint8_t *ents = beamc_stackmap_table + 8;
     const uint8_t *roots = ents + 16 * (size_t)n;
     int found = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        if (rd32(ents + 16 * i) != pc) continue;
+    /* The table is sorted by pc (checked once): binary search like `beamrt::gc::stack_map_for`,
+     * so the per-yield cost does not grow with the program (a linear scan of the ~1000 entries
+     * of this program used to dominate the time of the yielding kernels). */
+    static int checked;
+    if (!checked) {
+        for (uint32_t i = 1; i < n; i++)
+            if (rd32(ents + 16 * (i - 1)) > rd32(ents + 16 * i)) die("StackMap not sorted by pc");
+        checked = 1;
+    }
+    uint32_t lo = 0, hi = n;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (rd32(ents + 16 * mid) < pc) lo = mid + 1; else hi = mid;
+    }
+    for (uint32_t i = lo; i < n; i++) {
+        if (rd32(ents + 16 * i) != pc) break;
         found = 1;
         uint16_t nr = rd16(ents + 16 * i + 6);
         uint32_t first = rd32(ents + 16 * i + 8);
