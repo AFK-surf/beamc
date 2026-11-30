@@ -1000,8 +1000,145 @@ impl Facts {
 
 /// Install the untrusted certificate and re-check it until it is inductive, downgrading
 /// (to all-`Any`) every function whose claims are violated. Never fails: the worst case
-/// is "no facts". Cost: O(N) per round, at most `#functions + 1` rounds.
+/// is "no facts".
+///
+/// Track 8B: a worklist instead of whole-program rounds. The result is the greatest
+/// fixpoint of "downgrade every violated function", which is unique because violations are
+/// monotone in the downgraded set (a downgraded function only has `Any` values/returns and
+/// all blocks executable, so it can only make more claims fail, never fewer). Hence the
+/// output is identical to the round-based reference `check_rounds` (checked by tests), at
+/// O(F + calls) instead of O(F × rounds):
+///  * a function's check reads only its own claims/executable blocks and its direct
+///    callees' parameter claims, return facts and acceptance, so after `g` is downgraded
+///    only `g` and its direct callers (`callers_of[g]`) are re-checked;
+///  * liveness only grows (executable blocks only grow), so it is extended incrementally
+///    from a downgraded live function and every newly live function is queued once.
 pub fn check(p: &SsaProgram, w: &[FuncFactsWitness]) -> Facts {
+    let nf = p.functions.len();
+    let mut facts = install(p, w);
+    let mut defs_all: Vec<Vec<DefSite>> = Vec::with_capacity(nf);
+    let mut i = 0;
+    while i < nf {
+        defs_all.push(cfg::def_sites(&p.functions[i]));
+        i += 1;
+    }
+    // Executable blocks of accepted functions depend only on their own (fixed) claims.
+    i = 0;
+    while i < nf {
+        if facts.accepted.contains(i) {
+            facts.exec[i] = executable(p, i, &defs_all[i], &facts);
+        }
+        i += 1;
+    }
+    let callers = Callers::build(p);
+    let mut wl = Worklist::new(nf);
+    let mut live = BitSet::new(nf);
+    let roots = super::callgraph::address_taken(p);
+    i = 0;
+    while i < nf {
+        if roots.contains(i) {
+            make_live(p, &facts, &mut live, &mut wl, i);
+        }
+        i += 1;
+    }
+    let mut marks = Marks::new(nf);
+    while wl.head < wl.queue.len() {
+        let fi = wl.queue[wl.head] as usize;
+        wl.head += 1;
+        wl.in_queue.clear_bit(fi);
+        marks.reset();
+        check_function(p, fi, &defs_all[fi], &facts, &mut marks);
+        let mut k = 0;
+        while k < marks.list.len() {
+            let g = marks.list[k] as usize;
+            if facts.accepted.contains(g) {
+                facts.downgrade(p, g);
+                if live.contains(g) {
+                    wl.push(g);
+                    // All of `g`'s blocks are executable now: its callees become live.
+                    extend_live(p, &facts, &mut live, &mut wl, g);
+                }
+                let mut c = callers.start[g] as usize;
+                let end = callers.start[g + 1] as usize;
+                while c < end {
+                    let caller = callers.list[c] as usize;
+                    if live.contains(caller) {
+                        wl.push(caller);
+                    }
+                    c += 1;
+                }
+            }
+            k += 1;
+        }
+    }
+    // Values of non-executable blocks carry no verified meaning: reset them to `Any`.
+    i = 0;
+    while i < nf {
+        clear_dead_vals(p, i, &defs_all[i], &mut facts);
+        i += 1;
+    }
+    facts
+}
+
+/// The original round-based checker (whole-program sweeps until no claim fails), kept as
+/// the reference `check` is tested against. Cost: O(N) per round, at most `#functions + 1`
+/// rounds.
+pub fn check_rounds(p: &SsaProgram, w: &[FuncFactsWitness]) -> Facts {
+    let nf = p.functions.len();
+    let mut facts = install(p, w);
+    let mut defs_all: Vec<Vec<DefSite>> = Vec::with_capacity(nf);
+    let mut i = 0;
+    while i < nf {
+        defs_all.push(cfg::def_sites(&p.functions[i]));
+        i += 1;
+    }
+    let mut round = 0;
+    let mut stable = false;
+    let mut marks = Marks::new(nf);
+    while !stable && round <= nf + 1 {
+        marks.reset();
+        i = 0;
+        while i < nf {
+            if facts.accepted.contains(i) {
+                facts.exec[i] = executable(p, i, &defs_all[i], &facts);
+            }
+            i += 1;
+        }
+        let live = live_functions(p, &facts);
+        i = 0;
+        while i < nf {
+            if live.contains(i) {
+                check_function(p, i, &defs_all[i], &facts, &mut marks);
+            }
+            i += 1;
+        }
+        if !marks.list.is_empty() {
+            i = 0;
+            while i < nf {
+                if marks.set.contains(i) {
+                    facts.downgrade(p, i);
+                }
+                i += 1;
+            }
+        } else {
+            stable = true;
+        }
+        round += 1;
+    }
+    if !stable {
+        facts = Facts::all_any(p);
+    }
+    i = 0;
+    while i < nf {
+        clear_dead_vals(p, i, &defs_all[i], &mut facts);
+        i += 1;
+    }
+    facts
+}
+
+/// Install the well-formed, non-duplicated claims of the certificate (exported functions
+/// must claim `Any` parameters, NIF stubs `Any` returns); everything else is all-`Any`.
+fn install(p: &SsaProgram, w: &[FuncFactsWitness]) -> Facts {
     let nf = p.functions.len();
     let mut facts = Facts::all_any(p);
     let mut seen = BitSet::new(nf);
@@ -1067,55 +1204,190 @@ pub fn check(p: &SsaProgram, w: &[FuncFactsWitness]) -> Facts {
         }
         d += 1;
     }
-    let mut defs_all: Vec<Vec<DefSite>> = Vec::with_capacity(nf);
-    let mut i = 0;
-    while i < nf {
-        defs_all.push(cfg::def_sites(&p.functions[i]));
-        i += 1;
-    }
-    let mut round = 0;
-    let mut stable = false;
-    while !stable && round <= nf + 1 {
-        let mut bad = BitSet::new(nf);
-        let mut any_bad = false;
-        i = 0;
-        while i < nf {
-            if facts.accepted.contains(i) {
-                facts.exec[i] = executable(p, i, &defs_all[i], &facts);
-            }
-            i += 1;
-        }
-        let live = live_functions(p, &facts);
-        i = 0;
-        while i < nf {
-            if live.contains(i) && check_function(p, i, &defs_all[i], &facts, &mut bad) {
-                any_bad = true;
-            }
-            i += 1;
-        }
-        if any_bad {
-            i = 0;
-            while i < nf {
-                if bad.contains(i) {
-                    facts.downgrade(p, i);
-                }
-                i += 1;
-            }
-        } else {
-            stable = true;
-        }
-        round += 1;
-    }
-    if !stable {
-        facts = Facts::all_any(p);
-    }
-    // Values of non-executable blocks carry no verified meaning: reset them to `Any`.
-    i = 0;
-    while i < nf {
-        clear_dead_vals(p, i, &defs_all[i], &mut facts);
-        i += 1;
-    }
     facts
+}
+
+/// Functions marked violated by `check_function` (set for dedup, list in marking order).
+struct Marks {
+    set: BitSet,
+    list: Vec<u32>,
+}
+
+impl Marks {
+    fn new(nf: usize) -> Marks {
+        Marks {
+            set: BitSet::new(nf),
+            list: Vec::new(),
+        }
+    }
+
+    fn mark(&mut self, f: usize) {
+        if self.set.insert(f) {
+            self.list.push(f as u32);
+        }
+    }
+
+    fn reset(&mut self) {
+        let mut k = 0;
+        while k < self.list.len() {
+            self.set.clear_bit(self.list[k] as usize);
+            k += 1;
+        }
+        self.list.clear();
+    }
+}
+
+/// FIFO worklist: an append-only queue read through an index cursor (no `pop`), with an
+/// `in_queue` bit so a function is pending at most once.
+struct Worklist {
+    queue: Vec<u32>,
+    head: usize,
+    in_queue: BitSet,
+}
+
+impl Worklist {
+    fn new(nf: usize) -> Worklist {
+        Worklist {
+            queue: Vec::new(),
+            head: 0,
+            in_queue: BitSet::new(nf),
+        }
+    }
+
+    fn push(&mut self, f: usize) {
+        if self.in_queue.insert(f) {
+            self.queue.push(f as u32);
+        }
+    }
+}
+
+/// Reverse direct-call graph in CSR form: the callers of `g` are
+/// `list[start[g]..start[g + 1]]` (each caller once, in increasing order).
+struct Callers {
+    start: Vec<u32>,
+    list: Vec<u32>,
+}
+
+/// Direct callees of every block of `f` (`CallDirect` and `TailCallDirect`), in order.
+fn direct_callees(f: &SsaFunction, out: &mut Vec<u32>) {
+    out.clear();
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            if let SsaInstr::CallDirect { callee, .. } = &blk.instrs[k] {
+                out.push(callee.0);
+            }
+            k += 1;
+        }
+        if let SsaTerm::TailCallDirect { callee, .. } = &blk.term {
+            out.push(callee.0);
+        }
+        b += 1;
+    }
+}
+
+impl Callers {
+    fn build(p: &SsaProgram) -> Callers {
+        let nf = p.functions.len();
+        let mut count: Vec<u32> = Vec::new();
+        count.resize(nf + 1, 0);
+        // `last[g]`: last caller recorded for `g` (+1; 0 = none), to record each caller once.
+        let mut last: Vec<u32> = Vec::new();
+        last.resize(nf, 0);
+        let mut cs: Vec<u32> = Vec::new();
+        let mut fi = 0;
+        while fi < nf {
+            direct_callees(&p.functions[fi], &mut cs);
+            let mut k = 0;
+            while k < cs.len() {
+                let g = cs[k] as usize;
+                if g < nf && last[g] != fi as u32 + 1 {
+                    last[g] = fi as u32 + 1;
+                    count[g + 1] += 1;
+                }
+                k += 1;
+            }
+            fi += 1;
+        }
+        let mut g = 0;
+        while g < nf {
+            count[g + 1] += count[g];
+            g += 1;
+        }
+        let mut list: Vec<u32> = Vec::new();
+        list.resize(count[nf] as usize, 0);
+        let mut fill: Vec<u32> = Vec::new();
+        fill.resize(nf, 0);
+        g = 0;
+        while g < nf {
+            fill[g] = count[g];
+            last[g] = 0;
+            g += 1;
+        }
+        fi = 0;
+        while fi < nf {
+            direct_callees(&p.functions[fi], &mut cs);
+            let mut k = 0;
+            while k < cs.len() {
+                let g = cs[k] as usize;
+                if g < nf && last[g] != fi as u32 + 1 {
+                    last[g] = fi as u32 + 1;
+                    list[fill[g] as usize] = fi as u32;
+                    fill[g] += 1;
+                }
+                k += 1;
+            }
+            fi += 1;
+        }
+        Callers { start: count, list }
+    }
+}
+
+/// Mark `f` live (queueing it) and everything it reaches through executable blocks.
+fn make_live(p: &SsaProgram, facts: &Facts, live: &mut BitSet, wl: &mut Worklist, f: usize) {
+    if live.insert(f) {
+        wl.push(f);
+        extend_live(p, facts, live, wl, f);
+    }
+}
+
+/// `from` is live: mark (and queue) every function newly reachable from its executable
+/// blocks, transitively, as in `live_functions`.
+fn extend_live(p: &SsaProgram, facts: &Facts, live: &mut BitSet, wl: &mut Worklist, from: usize) {
+    let nf = p.functions.len();
+    let mut st: Stack<u32> = Stack::new();
+    st.push(from as u32);
+    while !st.is_empty() {
+        let fi = st.take() as usize;
+        let f = &p.functions[fi];
+        let mut b = 0;
+        while b < f.blocks.len() {
+            if facts.exec[fi].contains(b) {
+                let blk = &f.blocks[b];
+                let mut k = 0;
+                while k < blk.instrs.len() {
+                    if let SsaInstr::CallDirect { callee, .. } = &blk.instrs[k] {
+                        let c = callee.0 as usize;
+                        if c < nf && live.insert(c) {
+                            wl.push(c);
+                            st.push(c as u32);
+                        }
+                    }
+                    k += 1;
+                }
+                if let SsaTerm::TailCallDirect { callee, .. } = &blk.term {
+                    let c = callee.0 as usize;
+                    if c < nf && live.insert(c) {
+                        wl.push(c);
+                        st.push(c as u32);
+                    }
+                }
+            }
+            b += 1;
+        }
+    }
 }
 
 /// Functions that can run at all: address-taken roots plus direct callees from
@@ -1272,7 +1544,7 @@ fn check_function(
     fi: usize,
     defs: &[DefSite],
     facts: &Facts,
-    bad: &mut BitSet,
+    bad: &mut Marks,
 ) -> bool {
     if !facts.accepted.contains(fi) && !any_accepted_callee(p, fi, facts) {
         return false;
@@ -1297,7 +1569,7 @@ fn check_function(
                 while k < ds.len() {
                     let have = if k < out.len() { out[k] } else { ValFact::Any };
                     if !leq(have, get(vals, ds[k])) && facts.accepted.contains(fi) {
-                        bad.insert(fi);
+                        bad.mark(fi);
                         marked = true;
                     }
                     k += 1;
@@ -1308,7 +1580,7 @@ fn check_function(
                         && facts.accepted.contains(c)
                         && !params_ok(p, c, args, vals, facts)
                     {
-                        bad.insert(c);
+                        bad.mark(c);
                         marked = true;
                     }
                 }
@@ -1327,7 +1599,7 @@ fn check_function(
                         None => &[],
                     };
                     if rf.feasible && !edge_ok(f, t.0 as usize, args, Some(&rf), vals) {
-                        bad.insert(fi);
+                        bad.mark(fi);
                         marked = true;
                     }
                     k += 1;
@@ -1338,7 +1610,7 @@ fn check_function(
                     let mut k = 0;
                     while k < vs.len() {
                         if k < facts.rets[fi].len() && !leq(get(vals, vs[k]), facts.rets[fi][k]) {
-                            bad.insert(fi);
+                            bad.mark(fi);
                             marked = true;
                         }
                         k += 1;
@@ -1349,7 +1621,7 @@ fn check_function(
                     let mut k = 0;
                     while k < facts.rets[fi].len() {
                         if facts.rets[fi][k] != ValFact::Any {
-                            bad.insert(fi);
+                            bad.mark(fi);
                             marked = true;
                         }
                         k += 1;
@@ -1359,7 +1631,7 @@ fn check_function(
                     let c = callee.0 as usize;
                     if c < p.functions.len() {
                         if facts.accepted.contains(c) && !params_ok(p, c, args, vals, facts) {
-                            bad.insert(c);
+                            bad.mark(c);
                             marked = true;
                         }
                         let mut k = 0;
@@ -1370,7 +1642,7 @@ fn check_function(
                                 ValFact::Any
                             };
                             if !leq(have, facts.rets[fi][k]) {
-                                bad.insert(fi);
+                                bad.mark(fi);
                                 marked = true;
                             }
                             k += 1;
