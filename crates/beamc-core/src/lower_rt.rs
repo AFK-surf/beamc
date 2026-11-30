@@ -1,38 +1,1341 @@
 //! V4: Soft-RT reduction enforcement, heap/stack checks, GC StackMap computation, LowSSA (Track 2: opus-backend).
+//!
+//! This pass is part of the verified kernel. It
+//! 1. checks the structural well-formedness of every `SsaFunction` (block ids, value ids,
+//!    single definition, edge arities, definite assignment via liveness),
+//! 2. enforces BEAM soft real-time: every CFG cycle contains a `RedsCheck`
+//!    (`insert_cycle_reductions` + the independent checker `verify_cycle_reductions`),
+//!    and every function entry charges one reduction (call-graph cycles),
+//! 3. rebuilds `HeapCheck`s so every heap allocation is covered by a bump-pointer reservation
+//!    with no intervening safepoint (`rebuild_heap_checks` + `verify_heap_checks`),
+//! 4. computes, for every safepoint (call, yield, heap-alloc slow path, runtime helper),
+//!    the precise set of GC roots that are live across it (`TaggedTerm`, `RawHeapPtr`;
+//!    unboxed `I64`/`F64`/`Bool` scalars are omitted).
+//!
+//! The stack-limit prologue check is emitted by `mach` (it depends on the final frame size);
+//! machine-level `StackMapEntry`/`PclnEntry` records are produced by `encode` once
+//! return-address offsets are known, from the `Safepoint`s computed here.
 
-use alloc::vec::Vec;
-use crate::abi::{PclnEntry, StackMapEntry};
-use crate::ssa::{SsaFunction, SsaProgram};
+// The Aeneas-extractable subset is written on purpose with explicit `while` loops, `match`
+// instead of `Option` combinators, comparisons instead of `Range::contains`, and `Vec::resize`.
+#![allow(
+    clippy::slow_vector_initialization,
+    clippy::manual_range_contains,
+    clippy::manual_map,
+    clippy::manual_filter,
+    clippy::manual_is_multiple_of,
+    clippy::manual_div_ceil,
+    clippy::match_like_matches_macro,
+    clippy::collapsible_match,
+    clippy::implicit_saturating_add,
+    clippy::needless_range_loop,
+    clippy::too_many_arguments
+)]
+
+use crate::abi::GcRootKind;
+use crate::ssa::{
+    BlockId, CmpOp, FuncId, LitNode, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaProgram,
+    SsaRecordDef, SsaTerm, TypeTest, ValId, ValType,
+};
 use crate::{CompileError, Target};
+use alloc::string::String;
+use alloc::vec::Vec;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LowProgram {
-    pub atom_table: Vec<alloc::string::String>,
+    pub atom_table: Vec<String>,
     pub functions: Vec<LowFunction>,
-    pub exports: Vec<(u32, u32, u32, crate::ssa::FuncId)>,
+    pub exports: Vec<(u32, u32, u32, FuncId)>,
+    pub literals: Vec<LitNode>,
+    pub on_load: Vec<FuncId>,
+    pub records: Vec<SsaRecordDef>,
+}
+
+/// A GC safepoint inside a lowered function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Safepoint {
+    pub block: u32,
+    /// Instruction index inside the block; `instrs.len()` designates the terminator.
+    pub instr: u32,
+    /// Source line of the nearest preceding `Line` marker in the block (0 = unknown).
+    pub line: u32,
+    /// GC roots live across the safepoint, sorted by `ValId`.
+    pub roots: Vec<(ValId, GcRootKind)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LowFunction {
     pub ssa: SsaFunction,
-    pub stack_maps: Vec<StackMapEntry>,
-    pub pcln: Vec<PclnEntry>,
+    /// Safepoints in (block, instr) order.
+    pub safepoints: Vec<Safepoint>,
+}
+
+/// Upper bound on the words reserved by a single `HeapCheck` (keeps `8 * words` in imm32 range).
+pub const MAX_HEAP_CHECK_WORDS: u32 = 1 << 24;
+/// Reduction cost charged by inserted loop-header and function-entry checks.
+pub const INSERTED_REDS_COST: u32 = 1;
+
+fn err(msg: &str) -> CompileError {
+    CompileError::new("lower_rt", String::from(msg))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Instruction metadata (shared with `mach`).
+// ---------------------------------------------------------------------------------------------
+
+pub fn gc_root_kind(t: ValType) -> Option<GcRootKind> {
+    match t {
+        ValType::Term => Some(GcRootKind::TaggedTerm),
+        ValType::RawHeapPtr => Some(GcRootKind::RawHeapPtr),
+        ValType::I64 => None,
+        ValType::F64 => None,
+        ValType::Bool => None,
+    }
+}
+
+pub fn val_type(f: &SsaFunction, v: ValId) -> ValType {
+    f.val_types[v.0 as usize]
+}
+
+fn push_all(out: &mut Vec<ValId>, vs: &[ValId]) {
+    let mut i = 0;
+    while i < vs.len() {
+        out.push(vs[i]);
+        i += 1;
+    }
+}
+
+/// Values defined by an instruction.
+pub fn instr_defs(i: &SsaInstr, out: &mut Vec<ValId>) {
+    match i {
+        SsaInstr::ConstSmall { dst, .. }
+        | SsaInstr::ConstAtom { dst, .. }
+        | SsaInstr::ConstNil { dst }
+        | SsaInstr::ConstFloatBits { dst, .. }
+        | SsaInstr::BoxI64 { dst, .. }
+        | SsaInstr::UnboxI64 { dst, .. }
+        | SsaInstr::Add { dst, .. }
+        | SsaInstr::Sub { dst, .. }
+        | SsaInstr::Mul { dst, .. }
+        | SsaInstr::IntDiv { dst, .. }
+        | SsaInstr::IntRem { dst, .. }
+        | SsaInstr::CmpEq { dst, .. }
+        | SsaInstr::CmpLt { dst, .. }
+        | SsaInstr::MakeTuple { dst, .. }
+        | SsaInstr::TupleGet { dst, .. }
+        | SsaInstr::MakeCons { dst, .. }
+        | SsaInstr::ConsHead { dst, .. }
+        | SsaInstr::ConsTail { dst, .. }
+        | SsaInstr::CallBif { dst, .. }
+        | SsaInstr::CallApply { dst, .. }
+        | SsaInstr::Send { dst, .. } => out.push(*dst),
+        SsaInstr::CallDirect { dsts, .. } | SsaInstr::Prim { dsts, .. } => push_all(out, dsts),
+        SsaInstr::ConstLiteral { dst, .. }
+        | SsaInstr::MakeFun { dst, .. }
+        | SsaInstr::CallFun { dst, .. } => out.push(*dst),
+        SsaInstr::RecvPeek { dst, has_msg } => {
+            out.push(*dst);
+            out.push(*has_msg);
+        }
+        SsaInstr::RecvWait { .. }
+        | SsaInstr::RecvRemove
+        | SsaInstr::RedsCheck { .. }
+        | SsaInstr::HeapCheck { .. }
+        | SsaInstr::Line { .. } => {}
+    }
+}
+
+/// Values read by an instruction.
+pub fn instr_uses(i: &SsaInstr, out: &mut Vec<ValId>) {
+    match i {
+        SsaInstr::ConstSmall { .. }
+        | SsaInstr::ConstAtom { .. }
+        | SsaInstr::ConstNil { .. }
+        | SsaInstr::ConstFloatBits { .. }
+        | SsaInstr::RecvPeek { .. }
+        | SsaInstr::RecvRemove
+        | SsaInstr::RedsCheck { .. }
+        | SsaInstr::HeapCheck { .. }
+        | SsaInstr::Line { .. } => {}
+        SsaInstr::BoxI64 { src, .. } | SsaInstr::UnboxI64 { src, .. } => out.push(*src),
+        SsaInstr::Add { lhs, rhs, .. }
+        | SsaInstr::Sub { lhs, rhs, .. }
+        | SsaInstr::Mul { lhs, rhs, .. }
+        | SsaInstr::IntDiv { lhs, rhs, .. }
+        | SsaInstr::IntRem { lhs, rhs, .. }
+        | SsaInstr::CmpEq { lhs, rhs, .. }
+        | SsaInstr::CmpLt { lhs, rhs, .. } => {
+            out.push(*lhs);
+            out.push(*rhs);
+        }
+        SsaInstr::MakeTuple { elems, .. } => push_all(out, elems),
+        SsaInstr::TupleGet { tuple, .. } => out.push(*tuple),
+        SsaInstr::MakeCons { head, tail, .. } => {
+            out.push(*head);
+            out.push(*tail);
+        }
+        SsaInstr::ConsHead { list, .. } | SsaInstr::ConsTail { list, .. } => out.push(*list),
+        SsaInstr::CallDirect { args, .. } | SsaInstr::CallBif { args, .. } => push_all(out, args),
+        SsaInstr::CallApply {
+            mod_val,
+            fun_val,
+            args,
+            ..
+        } => {
+            out.push(*mod_val);
+            out.push(*fun_val);
+            push_all(out, args);
+        }
+        SsaInstr::Send { pid, msg, .. } => {
+            out.push(*pid);
+            out.push(*msg);
+        }
+        SsaInstr::RecvWait { timeout, .. } => {
+            if let Some(t) = timeout {
+                out.push(*t);
+            }
+        }
+        SsaInstr::ConstLiteral { .. } => {}
+        SsaInstr::MakeFun { free, .. } => push_all(out, free),
+        SsaInstr::CallFun { fun_val, args, .. } => {
+            out.push(*fun_val);
+            push_all(out, args);
+        }
+        SsaInstr::Prim { args, .. } => push_all(out, args),
+    }
+}
+
+/// Mid-block control-flow edge (failure / overflow / exception / timeout) of an instruction.
+/// Targets of such edges must have zero block parameters.
+pub fn instr_side_exit(i: &SsaInstr) -> Option<BlockId> {
+    match i {
+        SsaInstr::UnboxI64 { fail, .. } => Some(*fail),
+        SsaInstr::Add { overflow, .. }
+        | SsaInstr::Sub { overflow, .. }
+        | SsaInstr::Mul { overflow, .. } => *overflow,
+        SsaInstr::IntDiv { fail, .. } | SsaInstr::IntRem { fail, .. } => Some(*fail),
+        SsaInstr::CallDirect { exc, .. }
+        | SsaInstr::CallBif { exc, .. }
+        | SsaInstr::CallApply { exc, .. }
+        | SsaInstr::CallFun { exc, .. } => *exc,
+        SsaInstr::Prim { fail, .. } => *fail,
+        SsaInstr::RecvWait { timeout_bb, .. } => *timeout_bb,
+        _ => None,
+    }
+}
+
+pub fn term_uses(t: &SsaTerm, out: &mut Vec<ValId>) {
+    match t {
+        SsaTerm::Return(vs) => push_all(out, vs),
+        SsaTerm::Jump { args, .. } => push_all(out, args),
+        SsaTerm::Branch {
+            cond,
+            then_args,
+            else_args,
+            ..
+        } => {
+            out.push(*cond);
+            push_all(out, then_args);
+            push_all(out, else_args);
+        }
+        SsaTerm::TailCallDirect { args, .. } | SsaTerm::TailCallBif { args, .. } => {
+            push_all(out, args)
+        }
+        SsaTerm::Raise { reason, .. } => out.push(*reason),
+        SsaTerm::Unreachable => {}
+        SsaTerm::Switch {
+            val,
+            cases,
+            default_args,
+            ..
+        } => {
+            out.push(*val);
+            let mut c = 0;
+            while c < cases.len() {
+                push_all(out, &cases[c].args);
+                c += 1;
+            }
+            push_all(out, default_args);
+        }
+        SsaTerm::TailCallApply {
+            mod_val,
+            fun_val,
+            args,
+        } => {
+            out.push(*mod_val);
+            out.push(*fun_val);
+            push_all(out, args);
+        }
+        SsaTerm::TailCallFun { fun_val, args } => {
+            out.push(*fun_val);
+            push_all(out, args);
+        }
+    }
+}
+
+pub fn term_succs(t: &SsaTerm, out: &mut Vec<BlockId>) {
+    match t {
+        SsaTerm::Jump { target, .. } => out.push(*target),
+        SsaTerm::Branch {
+            then_bb, else_bb, ..
+        } => {
+            out.push(*then_bb);
+            out.push(*else_bb);
+        }
+        SsaTerm::Switch { cases, default, .. } => {
+            let mut c = 0;
+            while c < cases.len() {
+                out.push(cases[c].target);
+                c += 1;
+            }
+            out.push(*default);
+        }
+        SsaTerm::Return(_)
+        | SsaTerm::TailCallDirect { .. }
+        | SsaTerm::Raise { .. }
+        | SsaTerm::Unreachable
+        | SsaTerm::TailCallApply { .. }
+        | SsaTerm::TailCallFun { .. }
+        | SsaTerm::TailCallBif { .. } => {}
+    }
+}
+
+/// Does a Term-typed arithmetic / comparison use the generic (runtime BIF) slow path?
+pub fn arith_is_term(f: &SsaFunction, i: &SsaInstr) -> bool {
+    match i {
+        SsaInstr::Add { dst, .. } | SsaInstr::Sub { dst, .. } | SsaInstr::Mul { dst, .. } => {
+            val_type(f, *dst) == ValType::Term
+        }
+        SsaInstr::IntDiv { dst, .. } | SsaInstr::IntRem { dst, .. } => {
+            val_type(f, *dst) == ValType::Term
+        }
+        SsaInstr::CmpEq { lhs, .. } | SsaInstr::CmpLt { lhs, .. } => {
+            val_type(f, *lhs) == ValType::Term
+        }
+        _ => false,
+    }
+}
+
+/// Register bit pattern of every value defined by a constant instruction (by its `ValType`),
+/// `None` for non-constants. Used for immediate folding and pure equality tests.
+pub fn const_table(f: &SsaFunction) -> Vec<Option<u64>> {
+    let mut t: Vec<Option<u64>> = Vec::new();
+    t.resize(f.val_types.len(), None);
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            match &blk.instrs[k] {
+                SsaInstr::ConstSmall { dst, val } => {
+                    let bits = match val_type(f, *dst) {
+                        ValType::Term => crate::abi::encode_small(*val),
+                        ValType::I64 | ValType::Bool => Some(*val as u64),
+                        _ => None,
+                    };
+                    t[dst.0 as usize] = bits;
+                }
+                SsaInstr::ConstAtom { dst, atom_id } => {
+                    if val_type(f, *dst) == ValType::Term {
+                        t[dst.0 as usize] = Some(crate::abi::encode_atom(*atom_id));
+                    }
+                }
+                SsaInstr::ConstNil { dst } => {
+                    if val_type(f, *dst) == ValType::Term {
+                        t[dst.0 as usize] = Some(crate::abi::TERM_NIL);
+                    }
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    t
+}
+
+/// The constant as a sign-extended 32-bit immediate, when it fits.
+pub fn imm32(c: Option<u64>) -> Option<i32> {
+    match c {
+        Some(bits) => {
+            let v = bits as i64;
+            if v >= -(1i64 << 31) && v < (1i64 << 31) {
+                Some(v as i32)
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
+/// An immediate Term constant (atom, small, nil, pid/port immediates) fitting imm32: exact
+/// equality against it is a plain bit comparison (no runtime call).
+pub fn term_immediate(consts: &[Option<u64>], v: ValId) -> Option<i32> {
+    match imm32(consts[v.0 as usize]) {
+        Some(x) => {
+            if (x as u64 & crate::abi::TAG_PRIMARY_MASK) == crate::abi::TAG_PRIMARY_IMMED {
+                Some(x)
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
+/// `CmpEq` on Terms where one side is an immediate constant (pure bit comparison).
+pub fn term_eq_is_pure(f: &SsaFunction, consts: &[Option<u64>], i: &SsaInstr) -> bool {
+    match i {
+        SsaInstr::CmpEq { lhs, rhs, .. } => {
+            if val_type(f, *lhs) != ValType::Term {
+                false
+            } else if term_immediate(consts, *rhs).is_some() {
+                true
+            } else {
+                term_immediate(consts, *lhs).is_some()
+            }
+        }
+        _ => false,
+    }
+}
+
+/// How a `PrimOp` is lowered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrimClass {
+    /// Inline machine code, no runtime call.
+    Pure,
+    /// Inline fast path; cold slow path calls the runtime (register-saving cold safepoint).
+    Cold,
+    /// Always calls the generic runtime helper (`beamrt_prim`).
+    Call,
+}
+
+/// `PrimOp`s that always go through the generic runtime helper.
+pub fn prim_is_call(op: &PrimOp) -> bool {
+    match op {
+        PrimOp::TypeTest(t) => match t {
+            TypeTest::Binary | TypeTest::Bitstring => true,
+            _ => false,
+        },
+        PrimOp::TestArity(_) | PrimOp::IsTaggedTuple { .. } | PrimOp::Cmp(_) => false,
+        _ => true,
+    }
+}
+
+pub fn prim_class(consts: &[Option<u64>], op: &PrimOp, args: &[ValId]) -> PrimClass {
+    if prim_is_call(op) {
+        PrimClass::Call
+    } else {
+        match op {
+            PrimOp::Cmp(c) => match c {
+                CmpOp::EqExact | CmpOp::NeExact => {
+                    if args.len() == 2
+                        && (term_immediate(consts, args[0]).is_some()
+                            || term_immediate(consts, args[1]).is_some())
+                    {
+                        PrimClass::Pure
+                    } else {
+                        PrimClass::Cold
+                    }
+                }
+                _ => PrimClass::Cold,
+            },
+            _ => PrimClass::Pure,
+        }
+    }
+}
+
+/// Number of GC safepoints (runtime or compiled-code calls) inside one instruction. Dynamic
+/// calls have two: the runtime resolver and the indirect call of the resolved entry.
+pub fn instr_safepoint_count(f: &SsaFunction, consts: &[Option<u64>], i: &SsaInstr) -> u32 {
+    match i {
+        SsaInstr::CallBif { .. } | SsaInstr::CallApply { .. } | SsaInstr::CallFun { .. } => 2,
+        SsaInstr::CallDirect { .. }
+        | SsaInstr::MakeFun { .. }
+        | SsaInstr::Send { .. }
+        | SsaInstr::RecvPeek { .. }
+        | SsaInstr::RecvWait { .. }
+        | SsaInstr::RecvRemove
+        | SsaInstr::RedsCheck { .. }
+        | SsaInstr::HeapCheck { .. } => 1,
+        SsaInstr::Add { overflow, .. }
+        | SsaInstr::Sub { overflow, .. }
+        | SsaInstr::Mul { overflow, .. } => {
+            if overflow.is_none() && arith_is_term(f, i) {
+                1
+            } else {
+                0
+            }
+        }
+        SsaInstr::IntDiv { .. } | SsaInstr::IntRem { .. } | SsaInstr::CmpLt { .. } => {
+            if arith_is_term(f, i) {
+                1
+            } else {
+                0
+            }
+        }
+        SsaInstr::CmpEq { .. } => {
+            if !term_eq_is_pure(f, consts, i) && arith_is_term(f, i) {
+                1
+            } else {
+                0
+            }
+        }
+        SsaInstr::Prim { op, args, .. } => match prim_class(consts, op, args) {
+            PrimClass::Pure => 0,
+            _ => 1,
+        },
+        _ => 0,
+    }
+}
+
+/// Instructions that may call into compiled code or the runtime (possibly running the GC).
+/// Their live-across values are reported in the safepoint's StackMap.
+pub fn instr_is_safepoint(f: &SsaFunction, consts: &[Option<u64>], i: &SsaInstr) -> bool {
+    instr_safepoint_count(f, consts, i) > 0
+}
+
+/// Safepoints whose runtime call is on the main path (calls, receives, generic division and
+/// primitives, closures): every value live across them must live in a stack slot. The remaining
+/// *cold* safepoints (reduction yield, heap-limit GC, Term arithmetic/compare slow paths) save
+/// live registers to the frame's register save area on the slow path only.
+pub fn instr_forces_spill(f: &SsaFunction, i: &SsaInstr) -> bool {
+    match i {
+        SsaInstr::CallDirect { .. }
+        | SsaInstr::CallBif { .. }
+        | SsaInstr::CallApply { .. }
+        | SsaInstr::CallFun { .. }
+        | SsaInstr::MakeFun { .. }
+        | SsaInstr::Send { .. }
+        | SsaInstr::RecvPeek { .. }
+        | SsaInstr::RecvWait { .. }
+        | SsaInstr::RecvRemove => true,
+        SsaInstr::IntDiv { .. } | SsaInstr::IntRem { .. } => arith_is_term(f, i),
+        SsaInstr::Prim { op, .. } => prim_is_call(op),
+        _ => false,
+    }
+}
+
+/// Safepoints of a terminator (runtime raise / dynamic tail-call resolution).
+pub fn term_safepoint_count(t: &SsaTerm) -> u32 {
+    match t {
+        SsaTerm::Raise { .. }
+        | SsaTerm::TailCallApply { .. }
+        | SsaTerm::TailCallFun { .. }
+        | SsaTerm::TailCallBif { .. } => 1,
+        _ => 0,
+    }
+}
+
+pub fn term_is_safepoint(t: &SsaTerm) -> bool {
+    term_safepoint_count(t) > 0
+}
+
+/// Heap words consumed by the bump-pointer fast path of an instruction.
+pub fn alloc_words(f: &SsaFunction, i: &SsaInstr) -> u32 {
+    match i {
+        SsaInstr::MakeTuple {
+            elems, stack_alloc, ..
+        } => {
+            if *stack_alloc {
+                0
+            } else {
+                (elems.len() as u32) + 1
+            }
+        }
+        SsaInstr::MakeCons { .. } => 2,
+        // Worst case: positive/negative single-limb bignum (header + magnitude).
+        SsaInstr::BoxI64 { .. } => 2,
+        SsaInstr::ConstFloatBits { dst, .. } => {
+            if val_type(f, *dst) == ValType::Term {
+                2
+            } else {
+                0
+            }
+        }
+        _ => 0,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bitsets.
+// ---------------------------------------------------------------------------------------------
+
+pub fn bs_get(bits: &[u64], base: usize, v: u32) -> bool {
+    let w = bits[base + (v as usize) / 64];
+    ((w >> (v % 64)) & 1) == 1
+}
+
+pub fn bs_set(bits: &mut [u64], base: usize, v: u32) {
+    let idx = base + (v as usize) / 64;
+    bits[idx] |= 1u64 << (v % 64);
+}
+
+pub fn bs_clear(bits: &mut [u64], base: usize, v: u32) {
+    let idx = base + (v as usize) / 64;
+    bits[idx] &= !(1u64 << (v % 64));
+}
+
+fn bs_or_into(dst: &mut [u64], dbase: usize, src: &[u64], sbase: usize, words: usize) {
+    let mut i = 0;
+    while i < words {
+        dst[dbase + i] |= src[sbase + i];
+        i += 1;
+    }
+}
+
+fn bs_copy(dst: &mut [u64], dbase: usize, src: &[u64], sbase: usize, words: usize) {
+    let mut i = 0;
+    while i < words {
+        dst[dbase + i] = src[sbase + i];
+        i += 1;
+    }
+}
+
+fn zeros(n: usize) -> Vec<u64> {
+    let mut v = Vec::new();
+    v.resize(n, 0u64);
+    v
+}
+
+// ---------------------------------------------------------------------------------------------
+// Liveness.
+// ---------------------------------------------------------------------------------------------
+
+/// Block-level live-in sets (block parameters excluded), `words` u64 per block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Liveness {
+    pub words: usize,
+    pub live_in: Vec<u64>,
+}
+
+/// Per-instruction liveness of one block.
+/// For instruction `k`:
+/// - `before[k]`: live immediately before `k` (`before[n]` = live before the terminator),
+/// - `after[k]`: live on the fall-through path immediately after `k`,
+/// - `side[k]`: live-in of `k`'s side-exit target (empty when none).
+///
+/// Values that must survive `k` itself are `(after[k] \ defs(k)) ∪ side[k]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockLive {
+    pub before: Vec<u64>,
+    pub after: Vec<u64>,
+    pub side: Vec<u64>,
+}
+
+pub fn block_live_detail(f: &SsaFunction, live_in: &[u64], words: usize, b: usize) -> BlockLive {
+    let blk = &f.blocks[b];
+    let n = blk.instrs.len();
+    let mut before = zeros((n + 1) * words);
+    let mut after = zeros(n * words);
+    let mut side = zeros(n * words);
+    let mut cur = zeros(words);
+    let mut succs = Vec::new();
+    term_succs(&blk.term, &mut succs);
+    let mut s = 0;
+    while s < succs.len() {
+        bs_or_into(&mut cur, 0, live_in, (succs[s].0 as usize) * words, words);
+        s += 1;
+    }
+    let mut tu = Vec::new();
+    term_uses(&blk.term, &mut tu);
+    let mut u = 0;
+    while u < tu.len() {
+        bs_set(&mut cur, 0, tu[u].0);
+        u += 1;
+    }
+    bs_copy(&mut before, n * words, &cur, 0, words);
+    let mut k = n;
+    while k > 0 {
+        k -= 1;
+        let ins = &blk.instrs[k];
+        bs_copy(&mut after, k * words, &cur, 0, words);
+        let mut defs = Vec::new();
+        instr_defs(ins, &mut defs);
+        let mut d = 0;
+        while d < defs.len() {
+            bs_clear(&mut cur, 0, defs[d].0);
+            d += 1;
+        }
+        if let Some(t) = instr_side_exit(ins) {
+            bs_copy(&mut side, k * words, live_in, (t.0 as usize) * words, words);
+            bs_or_into(&mut cur, 0, live_in, (t.0 as usize) * words, words);
+        }
+        let mut uses = Vec::new();
+        instr_uses(ins, &mut uses);
+        let mut j = 0;
+        while j < uses.len() {
+            bs_set(&mut cur, 0, uses[j].0);
+            j += 1;
+        }
+        bs_copy(&mut before, k * words, &cur, 0, words);
+    }
+    BlockLive {
+        before,
+        after,
+        side,
+    }
+}
+
+fn block_live_in(f: &SsaFunction, live_in: &[u64], words: usize, b: usize) -> Vec<u64> {
+    let det = block_live_detail(f, live_in, words, b);
+    let mut out = zeros(words);
+    bs_copy(&mut out, 0, &det.before, 0, words);
+    let params = &f.blocks[b].params;
+    let mut p = 0;
+    while p < params.len() {
+        bs_clear(&mut out, 0, params[p].0);
+        p += 1;
+    }
+    out
+}
+
+/// Iterative backward dataflow to a fixpoint.
+pub fn compute_liveness(f: &SsaFunction) -> Liveness {
+    let words = (f.val_types.len() + 63) / 64;
+    let nb = f.blocks.len();
+    let mut live_in = zeros(nb * words);
+    let mut changed = true;
+    while changed {
+        changed = false;
+        let mut b = nb;
+        while b > 0 {
+            b -= 1;
+            let set = block_live_in(f, &live_in, words, b);
+            let mut w = 0;
+            while w < words {
+                if live_in[b * words + w] != set[w] {
+                    live_in[b * words + w] = set[w];
+                    changed = true;
+                }
+                w += 1;
+            }
+        }
+    }
+    Liveness { words, live_in }
+}
+
+/// `(after[k] \ defs(k)) ∪ side[k]` — the values that must survive instruction `k`.
+pub fn across_set(f: &SsaFunction, det: &BlockLive, words: usize, b: usize, k: usize) -> Vec<u64> {
+    let mut out = zeros(words);
+    bs_copy(&mut out, 0, &det.after, k * words, words);
+    let mut defs = Vec::new();
+    instr_defs(&f.blocks[b].instrs[k], &mut defs);
+    let mut d = 0;
+    while d < defs.len() {
+        bs_clear(&mut out, 0, defs[d].0);
+        d += 1;
+    }
+    bs_or_into(&mut out, 0, &det.side, k * words, words);
+    out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Structural verification.
+// ---------------------------------------------------------------------------------------------
+
+fn check_val(f: &SsaFunction, v: ValId) -> bool {
+    (v.0 as usize) < f.val_types.len()
+}
+
+fn check_vals(f: &SsaFunction, vs: &[ValId]) -> bool {
+    let mut ok = true;
+    let mut i = 0;
+    while i < vs.len() {
+        if !check_val(f, vs[i]) {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+fn check_edge(f: &SsaFunction, target: BlockId, nargs: usize) -> bool {
+    let t = target.0 as usize;
+    if t >= f.blocks.len() {
+        false
+    } else {
+        f.blocks[t].params.len() == nargs
+    }
+}
+
+fn verify_block_shape(f: &SsaFunction, b: usize, def_count: &mut [u8]) -> Result<(), CompileError> {
+    let blk = &f.blocks[b];
+    if blk.id.0 as usize != b {
+        return Err(err("block id does not match its index"));
+    }
+    if !check_vals(f, &blk.params) {
+        return Err(err("block parameter out of range"));
+    }
+    let mut p = 0;
+    while p < blk.params.len() {
+        def_count[blk.params[p].0 as usize] += 1;
+        p += 1;
+    }
+    let mut k = 0;
+    let mut ok = true;
+    while k < blk.instrs.len() {
+        let ins = &blk.instrs[k];
+        let mut defs = Vec::new();
+        instr_defs(ins, &mut defs);
+        let mut uses = Vec::new();
+        instr_uses(ins, &mut uses);
+        if !check_vals(f, &defs) || !check_vals(f, &uses) {
+            ok = false;
+        } else {
+            let mut d = 0;
+            while d < defs.len() {
+                let slot = defs[d].0 as usize;
+                if def_count[slot] < 255 {
+                    def_count[slot] += 1;
+                }
+                d += 1;
+            }
+        }
+        if let Some(t) = instr_side_exit(ins) {
+            if !check_edge(f, t, 0) {
+                ok = false;
+            }
+        }
+        k += 1;
+    }
+    if !ok {
+        return Err(err("instruction operand or side-exit target invalid"));
+    }
+    let mut tu = Vec::new();
+    term_uses(&blk.term, &mut tu);
+    if !check_vals(f, &tu) {
+        return Err(err("terminator operand out of range"));
+    }
+    match &blk.term {
+        SsaTerm::Jump { target, args } => {
+            if !check_edge(f, *target, args.len()) {
+                return Err(err("jump target/arity mismatch"));
+            }
+        }
+        SsaTerm::Branch {
+            then_bb,
+            then_args,
+            else_bb,
+            else_args,
+            ..
+        } => {
+            if !check_edge(f, *then_bb, then_args.len())
+                || !check_edge(f, *else_bb, else_args.len())
+            {
+                return Err(err("branch target/arity mismatch"));
+            }
+        }
+        SsaTerm::Switch {
+            cases,
+            default,
+            default_args,
+            ..
+        } => {
+            let mut ok = check_edge(f, *default, default_args.len());
+            let mut c = 0;
+            while c < cases.len() {
+                if !check_edge(f, cases[c].target, cases[c].args.len()) {
+                    ok = false;
+                }
+                c += 1;
+            }
+            if !ok {
+                return Err(err("switch target/arity mismatch"));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Structural well-formedness of a function (O(N)).
+pub fn verify_function_shape(f: &SsaFunction) -> Result<(), CompileError> {
+    if f.blocks.is_empty() {
+        return Err(err("function has no blocks"));
+    }
+    if f.blocks[0].params.len() != f.param_types.len() {
+        return Err(err("entry block parameters do not match param_types"));
+    }
+    let mut def_count: Vec<u8> = Vec::new();
+    def_count.resize(f.val_types.len(), 0);
+    let mut b = 0;
+    while b < f.blocks.len() {
+        verify_block_shape(f, b, &mut def_count)?;
+        b += 1;
+    }
+    let mut p = 0;
+    let mut ok = true;
+    while p < f.param_types.len() {
+        if val_type(f, f.blocks[0].params[p]) != f.param_types[p] {
+            ok = false;
+        }
+        p += 1;
+    }
+    if !ok {
+        return Err(err("entry parameter type mismatch"));
+    }
+    let mut v = 0;
+    while v < def_count.len() {
+        if def_count[v] > 1 {
+            ok = false;
+        }
+        v += 1;
+    }
+    if !ok {
+        return Err(err("value defined more than once (not SSA)"));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Soft real-time: every CFG cycle must contain a RedsCheck.
+// ---------------------------------------------------------------------------------------------
+
+/// Flat CFG edge list: `(from, to, exit_index)` where `exit_index` is the instruction index of a
+/// side exit or `instrs.len()` for terminator edges.
+struct EdgeList {
+    from: Vec<u32>,
+    to: Vec<u32>,
+    exit: Vec<u32>,
+}
+
+fn collect_edges(f: &SsaFunction) -> EdgeList {
+    let mut e = EdgeList {
+        from: Vec::new(),
+        to: Vec::new(),
+        exit: Vec::new(),
+    };
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            if let Some(t) = instr_side_exit(&blk.instrs[k]) {
+                e.from.push(b as u32);
+                e.to.push(t.0);
+                e.exit.push(k as u32);
+            }
+            k += 1;
+        }
+        let mut succs = Vec::new();
+        term_succs(&blk.term, &mut succs);
+        let mut s = 0;
+        while s < succs.len() {
+            e.from.push(b as u32);
+            e.to.push(succs[s].0);
+            e.exit.push(blk.instrs.len() as u32);
+            s += 1;
+        }
+        b += 1;
+    }
+    e
+}
+
+/// Index of the first `RedsCheck` in a block (`u32::MAX` when none).
+fn first_reds_check(blk: &SsaBlock) -> u32 {
+    let mut k = 0;
+    let mut found = u32::MAX;
+    while k < blk.instrs.len() {
+        if found == u32::MAX {
+            if let SsaInstr::RedsCheck { cost } = &blk.instrs[k] {
+                if *cost > 0 {
+                    found = k as u32;
+                }
+            }
+        }
+        k += 1;
+    }
+    found
+}
+
+/// Independent checker: an edge `b -> s` leaving `b` at exit index `x` is *charged* when `b`
+/// executes a `RedsCheck` (cost > 0) at an index `< x` (or `<= x` for terminator edges) on the
+/// way. Every CFG cycle must contain a charged edge, i.e. the graph of uncharged edges must be
+/// acyclic (Kahn's algorithm, O(V + E)).
+pub fn verify_cycle_reductions(f: &SsaFunction) -> Result<(), CompileError> {
+    let nb = f.blocks.len();
+    let e = collect_edges(f);
+    let mut first = Vec::new();
+    let mut b = 0;
+    while b < nb {
+        first.push(first_reds_check(&f.blocks[b]));
+        b += 1;
+    }
+    // Uncharged edges only.
+    let mut indeg: Vec<u32> = Vec::new();
+    indeg.resize(nb, 0);
+    let mut out_start: Vec<u32> = Vec::new();
+    out_start.resize(nb + 1, 0);
+    let mut keep: Vec<bool> = Vec::new();
+    let mut i = 0;
+    while i < e.from.len() {
+        let charged = first[e.from[i] as usize] < e.exit[i];
+        keep.push(!charged);
+        if !charged {
+            indeg[e.to[i] as usize] += 1;
+            out_start[e.from[i] as usize + 1] += 1;
+        }
+        i += 1;
+    }
+    let mut c = 0;
+    while c < nb {
+        out_start[c + 1] += out_start[c];
+        c += 1;
+    }
+    let mut fill: Vec<u32> = Vec::new();
+    fill.resize(nb, 0);
+    let mut adj: Vec<u32> = Vec::new();
+    adj.resize(out_start[nb] as usize, 0);
+    i = 0;
+    while i < e.from.len() {
+        if keep[i] {
+            let fr = e.from[i] as usize;
+            adj[(out_start[fr] + fill[fr]) as usize] = e.to[i];
+            fill[fr] += 1;
+        }
+        i += 1;
+    }
+    let mut queue: Vec<u32> = Vec::new();
+    b = 0;
+    while b < nb {
+        if indeg[b] == 0 {
+            queue.push(b as u32);
+        }
+        b += 1;
+    }
+    let mut head = 0;
+    while head < queue.len() {
+        let n = queue[head] as usize;
+        head += 1;
+        let mut j = out_start[n] as usize;
+        while j < out_start[n + 1] as usize {
+            let t = adj[j] as usize;
+            indeg[t] -= 1;
+            if indeg[t] == 0 {
+                queue.push(t as u32);
+            }
+            j += 1;
+        }
+    }
+    if queue.len() != nb {
+        return Err(err(
+            "CFG cycle without a reduction check (soft real-time violation)",
+        ));
+    }
+    Ok(())
+}
+
+/// Insert `RedsCheck { cost: 1 }` at the start of the entry block (one reduction per call,
+/// covering call-graph cycles such as recursion and tail calls) and at the start of every
+/// target of a DFS retreating edge (every CFG cycle contains one). Existing checks are kept.
+pub fn insert_cycle_reductions(f: &SsaFunction) -> SsaFunction {
+    let nb = f.blocks.len();
+    let e = collect_edges(f);
+    // CSR adjacency over all edges.
+    let mut out_start: Vec<u32> = Vec::new();
+    out_start.resize(nb + 1, 0);
+    let mut i = 0;
+    while i < e.from.len() {
+        out_start[e.from[i] as usize + 1] += 1;
+        i += 1;
+    }
+    let mut c = 0;
+    while c < nb {
+        out_start[c + 1] += out_start[c];
+        c += 1;
+    }
+    let mut fill: Vec<u32> = Vec::new();
+    fill.resize(nb, 0);
+    let mut adj: Vec<u32> = Vec::new();
+    adj.resize(e.from.len(), 0);
+    i = 0;
+    while i < e.from.len() {
+        let fr = e.from[i] as usize;
+        adj[(out_start[fr] + fill[fr]) as usize] = e.to[i];
+        fill[fr] += 1;
+        i += 1;
+    }
+    let mut needs: Vec<bool> = Vec::new();
+    needs.resize(nb, false);
+    if nb > 0 {
+        needs[0] = true;
+    }
+    // Iterative DFS (0 = white, 1 = on stack, 2 = done).
+    let mut color: Vec<u8> = Vec::new();
+    color.resize(nb, 0);
+    let mut st_node: Vec<u32> = Vec::new();
+    st_node.resize(nb + 1, 0);
+    let mut st_edge: Vec<u32> = Vec::new();
+    st_edge.resize(nb + 1, 0);
+    let mut root = 0;
+    while root < nb {
+        if color[root] == 0 {
+            let mut sp = 1;
+            st_node[0] = root as u32;
+            st_edge[0] = out_start[root];
+            color[root] = 1;
+            while sp > 0 {
+                let n = st_node[sp - 1] as usize;
+                let ei = st_edge[sp - 1];
+                if ei < out_start[n + 1] {
+                    st_edge[sp - 1] = ei + 1;
+                    let s = adj[ei as usize] as usize;
+                    if color[s] == 1 {
+                        needs[s] = true;
+                    } else if color[s] == 0 {
+                        color[s] = 1;
+                        st_node[sp] = s as u32;
+                        st_edge[sp] = out_start[s];
+                        sp += 1;
+                    }
+                } else {
+                    color[n] = 2;
+                    sp -= 1;
+                }
+            }
+        }
+        root += 1;
+    }
+    let mut out = f.clone();
+    let mut b = 0;
+    while b < nb {
+        if needs[b] && first_reds_check(&f.blocks[b]) != 0 {
+            let old = &f.blocks[b].instrs;
+            let mut ni = Vec::with_capacity(old.len() + 1);
+            ni.push(SsaInstr::RedsCheck {
+                cost: INSERTED_REDS_COST,
+            });
+            let mut k = 0;
+            while k < old.len() {
+                ni.push(old[k].clone());
+                k += 1;
+            }
+            out.blocks[b].instrs = ni;
+        }
+        b += 1;
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Heap checks.
+// ---------------------------------------------------------------------------------------------
+
+/// Drop all incoming `HeapCheck`s and re-insert one before the first allocation of every
+/// maximal run of allocations not separated by a safepoint, reserving the run's total words.
+pub fn rebuild_heap_checks(f: &SsaFunction) -> Result<SsaFunction, CompileError> {
+    let consts = const_table(f);
+    let mut out = f.clone();
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let old = &f.blocks[b].instrs;
+        let mut ni: Vec<SsaInstr> = Vec::with_capacity(old.len() + 2);
+        let mut hc_idx: usize = usize::MAX;
+        let mut total: u64 = 0;
+        let mut ok = true;
+        let mut k = 0;
+        while k < old.len() {
+            let ins = &old[k];
+            let is_hc = match ins {
+                SsaInstr::HeapCheck { .. } => true,
+                _ => false,
+            };
+            if !is_hc {
+                if instr_is_safepoint(f, &consts, ins) {
+                    if hc_idx != usize::MAX {
+                        ni[hc_idx] = SsaInstr::HeapCheck {
+                            words: total as u32,
+                        };
+                    }
+                    hc_idx = usize::MAX;
+                    total = 0;
+                }
+                let w = alloc_words(f, ins);
+                if w > 0 {
+                    if hc_idx == usize::MAX {
+                        hc_idx = ni.len();
+                        ni.push(SsaInstr::HeapCheck { words: 0 });
+                    }
+                    total += w as u64;
+                    if total > MAX_HEAP_CHECK_WORDS as u64 {
+                        ok = false;
+                    }
+                }
+                ni.push(ins.clone());
+            }
+            k += 1;
+        }
+        if hc_idx != usize::MAX {
+            ni[hc_idx] = SsaInstr::HeapCheck {
+                words: total as u32,
+            };
+        }
+        if !ok {
+            return Err(err("allocation run exceeds MAX_HEAP_CHECK_WORDS"));
+        }
+        out.blocks[b].instrs = ni;
+        b += 1;
+    }
+    Ok(out)
+}
+
+/// Every allocation must be covered by the reservation of a preceding `HeapCheck` in the same
+/// block with no intervening safepoint.
+pub fn verify_heap_checks(f: &SsaFunction) -> Result<(), CompileError> {
+    let consts = const_table(f);
+    let mut b = 0;
+    let mut ok = true;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut budget: u64 = 0;
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            let ins = &blk.instrs[k];
+            match ins {
+                SsaInstr::HeapCheck { words } => budget = *words as u64,
+                _ => {
+                    if instr_is_safepoint(f, &consts, ins) {
+                        budget = 0;
+                    }
+                    let w = alloc_words(f, ins) as u64;
+                    if w > budget {
+                        ok = false;
+                    } else {
+                        budget -= w;
+                    }
+                }
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    if ok {
+        Ok(())
+    } else {
+        Err(err(
+            "heap allocation not covered by a HeapCheck reservation",
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Safepoints / StackMap roots.
+// ---------------------------------------------------------------------------------------------
+
+fn roots_of(f: &SsaFunction, set: &[u64], words: usize) -> Vec<(ValId, GcRootKind)> {
+    let mut roots = Vec::new();
+    let mut w = 0;
+    while w < words {
+        let mut bits = set[w];
+        let mut bit = 0u32;
+        while bits != 0 {
+            if (bits & 1) == 1 {
+                let v = ValId((w as u32) * 64 + bit);
+                if let Some(kind) = gc_root_kind(val_type(f, v)) {
+                    roots.push((v, kind));
+                }
+            }
+            bits >>= 1;
+            bit += 1;
+        }
+        w += 1;
+    }
+    roots
+}
+
+pub fn compute_safepoints(f: &SsaFunction, lv: &Liveness) -> Vec<Safepoint> {
+    let consts = const_table(f);
+    let words = lv.words;
+    let mut sps = Vec::new();
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let det = block_live_detail(f, &lv.live_in, words, b);
+        let mut line = 0u32;
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            let ins = &blk.instrs[k];
+            if let SsaInstr::Line { line: l } = ins {
+                line = *l;
+            }
+            let n = instr_safepoint_count(f, &consts, ins);
+            if n > 0 {
+                let across = across_set(f, &det, words, b, k);
+                let roots = roots_of(f, &across, words);
+                let mut c = 0;
+                while c < n {
+                    sps.push(Safepoint {
+                        block: b as u32,
+                        instr: k as u32,
+                        line,
+                        roots: roots.clone(),
+                    });
+                    c += 1;
+                }
+            }
+            k += 1;
+        }
+        let tn = term_safepoint_count(&blk.term);
+        let mut c = 0;
+        while c < tn {
+            sps.push(Safepoint {
+                block: b as u32,
+                instr: blk.instrs.len() as u32,
+                line,
+                roots: Vec::new(),
+            });
+            c += 1;
+        }
+        b += 1;
+    }
+    sps
+}
+
+/// Full V4 lowering of one function.
+pub fn lower_function(f: &SsaFunction) -> Result<LowFunction, CompileError> {
+    verify_function_shape(f)?;
+    let with_reds = insert_cycle_reductions(f);
+    verify_cycle_reductions(&with_reds)?;
+    let with_heap = rebuild_heap_checks(&with_reds)?;
+    verify_heap_checks(&with_heap)?;
+    verify_cycle_reductions(&with_heap)?;
+    let lv = compute_liveness(&with_heap);
+    let mut w = 0;
+    let mut defined = true;
+    while w < lv.words {
+        if lv.live_in[w] != 0 {
+            defined = false;
+        }
+        w += 1;
+    }
+    if !defined {
+        return Err(err("value used before definition on some path"));
+    }
+    let safepoints = compute_safepoints(&with_heap, &lv);
+    Ok(LowFunction {
+        ssa: with_heap,
+        safepoints,
+    })
 }
 
 pub fn lower_program(prog: &SsaProgram, _target: Target) -> Result<LowProgram, CompileError> {
     let mut functions = Vec::with_capacity(prog.functions.len());
     let mut i = 0;
     while i < prog.functions.len() {
-        functions.push(LowFunction {
-            ssa: prog.functions[i].clone(),
-            stack_maps: Vec::new(),
-            pcln: Vec::new(),
-        });
+        if prog.functions[i].id.0 as usize != i {
+            return Err(err("function id does not match its index"));
+        }
+        functions.push(lower_function(&prog.functions[i])?);
         i += 1;
     }
     Ok(LowProgram {
         atom_table: prog.atom_table.clone(),
         functions,
         exports: prog.exports.clone(),
+        literals: prog.literals.clone(),
+        on_load: prog.on_load.clone(),
+        records: prog.records.clone(),
     })
 }

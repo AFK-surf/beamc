@@ -1,0 +1,2502 @@
+//! Track 2 backend tests: V4 soft-RT lowering, V5/V6 selection + RegAlloc validation, V7 x86-64 /
+//! AArch64 encoders, ELF64 / Mach-O writers, CAS cache, and native end-to-end execution.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use beamc_core::abi::{self, GcRootKind};
+use beamc_core::encode::aarch64 as a64;
+use beamc_core::encode::x86_64::X86Emitter;
+use beamc_core::encode::CompiledProgram;
+use beamc_core::lower_rt::{self, LowProgram};
+use beamc_core::mach::{self, AluOp, Cond, RegAllocSource, ShiftOp};
+use beamc_core::ssa::{
+    BlockId, CallConv, FuncId, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType,
+};
+use beamc_core::witness::{FuncRegAllocWitness, PhysLoc, ProgramWitness};
+use beamc_core::Target;
+use beamc_driver::cas::{module_key, program_key, Cas, Sha256};
+use beamc_driver::{compile_ssa, obj_elf, obj_macho, write_object};
+
+const T: ValType = ValType::Term;
+const I: ValType = ValType::I64;
+const B: ValType = ValType::Bool;
+
+// ---------------------------------------------------------------------------------------------
+// SSA builder.
+// ---------------------------------------------------------------------------------------------
+
+struct Fb {
+    f: SsaFunction,
+}
+
+impl Fb {
+    fn new(
+        id: u32,
+        fun: u32,
+        params: &[ValType],
+        rets: &[ValType],
+        conv: CallConv,
+    ) -> (Self, BlockId, Vec<ValId>) {
+        let mut fb = Fb {
+            f: SsaFunction {
+                id: FuncId(id),
+                mod_atom: 0,
+                fun_atom: fun,
+                arity: params.len() as u16,
+                conv,
+                param_types: params.to_vec(),
+                ret_types: rets.to_vec(),
+                blocks: Vec::new(),
+                val_types: Vec::new(),
+            },
+        };
+        let (b0, ps) = fb.block(params);
+        (fb, b0, ps)
+    }
+    fn v(&mut self, t: ValType) -> ValId {
+        self.f.val_types.push(t);
+        ValId(self.f.val_types.len() as u32 - 1)
+    }
+    fn block(&mut self, ps: &[ValType]) -> (BlockId, Vec<ValId>) {
+        let params: Vec<ValId> = ps.iter().map(|t| self.v(*t)).collect();
+        let id = BlockId(self.f.blocks.len() as u32);
+        self.f.blocks.push(beamc_core::ssa::SsaBlock {
+            id,
+            params: params.clone(),
+            instrs: Vec::new(),
+            term: SsaTerm::Unreachable,
+        });
+        (id, params)
+    }
+    fn i(&mut self, b: BlockId, ins: SsaInstr) {
+        self.f.blocks[b.0 as usize].instrs.push(ins);
+    }
+    fn t(&mut self, b: BlockId, t: SsaTerm) {
+        self.f.blocks[b.0 as usize].term = t;
+    }
+    fn small(&mut self, b: BlockId, ty: ValType, val: i64) -> ValId {
+        let d = self.v(ty);
+        self.i(b, SsaInstr::ConstSmall { dst: d, val });
+        d
+    }
+    fn atom(&mut self, b: BlockId, id: u32) -> ValId {
+        let d = self.v(T);
+        self.i(
+            b,
+            SsaInstr::ConstAtom {
+                dst: d,
+                atom_id: id,
+            },
+        );
+        d
+    }
+    fn bin(
+        &mut self,
+        b: BlockId,
+        ty: ValType,
+        op: &str,
+        lhs: ValId,
+        rhs: ValId,
+        ovf: Option<BlockId>,
+    ) -> ValId {
+        let dst = self.v(ty);
+        let ins = match op {
+            "add" => SsaInstr::Add {
+                dst,
+                lhs,
+                rhs,
+                overflow: ovf,
+            },
+            "sub" => SsaInstr::Sub {
+                dst,
+                lhs,
+                rhs,
+                overflow: ovf,
+            },
+            "mul" => SsaInstr::Mul {
+                dst,
+                lhs,
+                rhs,
+                overflow: ovf,
+            },
+            _ => unreachable!(),
+        };
+        self.i(b, ins);
+        dst
+    }
+    fn raise(&mut self, b: BlockId, class: u64, atom: u32) {
+        let r = self.atom(b, atom);
+        self.t(b, SsaTerm::Raise { class, reason: r });
+    }
+    fn branch(
+        &mut self,
+        b: BlockId,
+        cond: ValId,
+        then_bb: BlockId,
+        then_args: Vec<ValId>,
+        else_bb: BlockId,
+        else_args: Vec<ValId>,
+    ) {
+        self.t(
+            b,
+            SsaTerm::Branch {
+                cond,
+                then_bb,
+                then_args,
+                else_bb,
+                else_args,
+            },
+        );
+    }
+    fn done(self) -> SsaFunction {
+        self.f
+    }
+}
+
+const ATOMS: &[&str] = &[
+    "bt",
+    "add",
+    "fib",
+    "sumloop",
+    "sumloopterm",
+    "makepair",
+    "pairsum",
+    "divmod",
+    "divmodt",
+    "raiser",
+    "catcher",
+    "sum8",
+    "callsum8",
+    "buildlist",
+    "listsum",
+    "safediv",
+    "apply3",
+    "drain",
+    "mul",
+    "bigbox",
+    "error",
+    "caught",
+    "lt",
+    "eq",
+    "erlang",
+    "plus3",
+    "facttail",
+    "spin",
+    "sendrecv",
+    "ok",
+    "countlt",
+    "eqloop",
+];
+const BADARG: u32 = abi::ATOM_BADARG;
+const BADARITH: u32 = abi::ATOM_BADARITH;
+
+/// The end-to-end test program (FuncId == index; fun atom per `ATOMS`).
+fn test_program() -> SsaProgram {
+    let mut fs: Vec<SsaFunction> = Vec::new();
+    let boxed = CallConv::Boxed;
+    // F0 add(a, b) = a + b
+    {
+        let (mut f, b0, p) = Fb::new(0, 1, &[T, T], &[T], boxed);
+        let c = f.bin(b0, T, "add", p[0], p[1], None);
+        f.t(b0, SsaTerm::Return(vec![c]));
+        fs.push(f.done());
+    }
+    // F1 fib(n) = n < 2 ? n : fib(n-1) + fib(n-2)
+    {
+        let (mut f, b0, p) = Fb::new(1, 2, &[T], &[T], boxed);
+        let n = p[0];
+        let two = f.small(b0, T, 2);
+        let c = f.v(B);
+        f.i(
+            b0,
+            SsaInstr::CmpLt {
+                dst: c,
+                lhs: n,
+                rhs: two,
+            },
+        );
+        let (b1, _) = f.block(&[]);
+        let (b2, _) = f.block(&[]);
+        f.branch(b0, c, b1, vec![], b2, vec![]);
+        f.t(b1, SsaTerm::Return(vec![n]));
+        let one = f.small(b2, T, 1);
+        let two2 = f.small(b2, T, 2);
+        let n1 = f.bin(b2, T, "sub", n, one, None);
+        let n2 = f.bin(b2, T, "sub", n, two2, None);
+        let r1 = f.v(T);
+        f.i(
+            b2,
+            SsaInstr::CallDirect {
+                dsts: vec![r1],
+                callee: FuncId(1),
+                args: vec![n1],
+                exc: None,
+            },
+        );
+        let r2 = f.v(T);
+        f.i(
+            b2,
+            SsaInstr::CallDirect {
+                dsts: vec![r2],
+                callee: FuncId(1),
+                args: vec![n2],
+                exc: None,
+            },
+        );
+        let r = f.bin(b2, T, "add", r1, r2, None);
+        f.t(b2, SsaTerm::Return(vec![r]));
+        fs.push(f.done());
+    }
+    // F2 sumloop(n, acc): unboxed I64 loop
+    {
+        let (mut f, b0, p) = Fb::new(2, 3, &[T, T], &[T], boxed);
+        let (b1, lp) = f.block(&[I, I]);
+        let (bad, _) = f.block(&[]);
+        let (b2, _) = f.block(&[]);
+        let (b3, rp) = f.block(&[I]);
+        let un = f.v(I);
+        f.i(
+            b0,
+            SsaInstr::UnboxI64 {
+                dst: un,
+                src: p[0],
+                fail: bad,
+            },
+        );
+        let ua = f.v(I);
+        f.i(
+            b0,
+            SsaInstr::UnboxI64 {
+                dst: ua,
+                src: p[1],
+                fail: bad,
+            },
+        );
+        f.t(
+            b0,
+            SsaTerm::Jump {
+                target: b1,
+                args: vec![un, ua],
+            },
+        );
+        let (i, s) = (lp[0], lp[1]);
+        let z = f.small(b1, I, 0);
+        let c = f.v(B);
+        f.i(
+            b1,
+            SsaInstr::CmpEq {
+                dst: c,
+                lhs: i,
+                rhs: z,
+            },
+        );
+        f.branch(b1, c, b3, vec![s], b2, vec![]);
+        let s2 = f.bin(b2, I, "add", s, i, Some(bad));
+        let one = f.small(b2, I, 1);
+        let i2 = f.bin(b2, I, "sub", i, one, None);
+        f.t(
+            b2,
+            SsaTerm::Jump {
+                target: b1,
+                args: vec![i2, s2],
+            },
+        );
+        let t = f.v(T);
+        f.i(b3, SsaInstr::BoxI64 { dst: t, src: rp[0] });
+        f.t(b3, SsaTerm::Return(vec![t]));
+        f.raise(bad, abi::EXC_ERROR, BADARG);
+        fs.push(f.done());
+    }
+    // F3 sumloopterm(n, acc): generic tagged loop
+    {
+        let (mut f, b0, p) = Fb::new(3, 4, &[T, T], &[T], boxed);
+        let (b1, lp) = f.block(&[T, T]);
+        let (b2, _) = f.block(&[]);
+        let (b3, rp) = f.block(&[T]);
+        f.t(
+            b0,
+            SsaTerm::Jump {
+                target: b1,
+                args: vec![p[0], p[1]],
+            },
+        );
+        let z = f.small(b1, T, 0);
+        let c = f.v(B);
+        f.i(
+            b1,
+            SsaInstr::CmpEq {
+                dst: c,
+                lhs: lp[0],
+                rhs: z,
+            },
+        );
+        f.branch(b1, c, b3, vec![lp[1]], b2, vec![]);
+        let s2 = f.bin(b2, T, "add", lp[1], lp[0], None);
+        let one = f.small(b2, T, 1);
+        let i2 = f.bin(b2, T, "sub", lp[0], one, None);
+        f.t(
+            b2,
+            SsaTerm::Jump {
+                target: b1,
+                args: vec![i2, s2],
+            },
+        );
+        f.t(b3, SsaTerm::Return(vec![rp[0]]));
+        fs.push(f.done());
+    }
+    // F4 makepair(a, b) = {a, b}
+    {
+        let (mut f, b0, p) = Fb::new(4, 5, &[T, T], &[T], boxed);
+        let t = f.v(T);
+        f.i(
+            b0,
+            SsaInstr::MakeTuple {
+                dst: t,
+                elems: vec![p[0], p[1]],
+                stack_alloc: false,
+            },
+        );
+        f.t(b0, SsaTerm::Return(vec![t]));
+        fs.push(f.done());
+    }
+    // F5 pairsum(a, b) = element(1, T) + element(2, T) with a stack-allocated T
+    {
+        let (mut f, b0, p) = Fb::new(5, 6, &[T, T], &[T], boxed);
+        let t = f.v(T);
+        f.i(
+            b0,
+            SsaInstr::MakeTuple {
+                dst: t,
+                elems: vec![p[0], p[1]],
+                stack_alloc: true,
+            },
+        );
+        let x = f.v(T);
+        f.i(
+            b0,
+            SsaInstr::TupleGet {
+                dst: x,
+                tuple: t,
+                idx: 0,
+            },
+        );
+        let y = f.v(T);
+        f.i(
+            b0,
+            SsaInstr::TupleGet {
+                dst: y,
+                tuple: t,
+                idx: 1,
+            },
+        );
+        let s = f.bin(b0, T, "add", x, y, None);
+        f.t(b0, SsaTerm::Return(vec![s]));
+        fs.push(f.done());
+    }
+    // F6 divmod(a: i64, b: i64) -> (i64, i64)   [unboxed worker, multi-value return]
+    {
+        let (mut f, b0, p) = Fb::new(6, 7, &[I, I], &[I, I], CallConv::UnboxedWorker);
+        let (bad, _) = f.block(&[]);
+        let q = f.v(I);
+        f.i(
+            b0,
+            SsaInstr::IntDiv {
+                dst: q,
+                lhs: p[0],
+                rhs: p[1],
+                fail: bad,
+            },
+        );
+        let r = f.v(I);
+        f.i(
+            b0,
+            SsaInstr::IntRem {
+                dst: r,
+                lhs: p[0],
+                rhs: p[1],
+                fail: bad,
+            },
+        );
+        f.t(b0, SsaTerm::Return(vec![q, r]));
+        f.raise(bad, abi::EXC_ERROR, BADARITH);
+        fs.push(f.done());
+    }
+    // F7 divmodt(a, b) = {Q, R} via the unboxed worker
+    {
+        let (mut f, b0, p) = Fb::new(7, 8, &[T, T], &[T], boxed);
+        let (bad, _) = f.block(&[]);
+        let ua = f.v(I);
+        f.i(
+            b0,
+            SsaInstr::UnboxI64 {
+                dst: ua,
+                src: p[0],
+                fail: bad,
+            },
+        );
+        let ub = f.v(I);
+        f.i(
+            b0,
+            SsaInstr::UnboxI64 {
+                dst: ub,
+                src: p[1],
+                fail: bad,
+            },
+        );
+        let q = f.v(I);
+        let r = f.v(I);
+        f.i(
+            b0,
+            SsaInstr::CallDirect {
+                dsts: vec![q, r],
+                callee: FuncId(6),
+                args: vec![ua, ub],
+                exc: None,
+            },
+        );
+        let tq = f.v(T);
+        f.i(b0, SsaInstr::BoxI64 { dst: tq, src: q });
+        let tr = f.v(T);
+        f.i(b0, SsaInstr::BoxI64 { dst: tr, src: r });
+        let t = f.v(T);
+        f.i(
+            b0,
+            SsaInstr::MakeTuple {
+                dst: t,
+                elems: vec![tq, tr],
+                stack_alloc: false,
+            },
+        );
+        f.t(b0, SsaTerm::Return(vec![t]));
+        f.raise(bad, abi::EXC_ERROR, BADARG);
+        fs.push(f.done());
+    }
+    // F8 raiser(x) = throw(x)
+    {
+        let (mut f, b0, p) = Fb::new(8, 9, &[T], &[T], boxed);
+        f.t(
+            b0,
+            SsaTerm::Raise {
+                class: abi::EXC_THROW,
+                reason: p[0],
+            },
+        );
+        fs.push(f.done());
+    }
+    // F9 catcher(x) = try raiser(x) catch _ -> caught end
+    {
+        let (mut f, b0, p) = Fb::new(9, 10, &[T], &[T], boxed);
+        let (h, _) = f.block(&[]);
+        let r = f.v(T);
+        f.i(
+            b0,
+            SsaInstr::CallDirect {
+                dsts: vec![r],
+                callee: FuncId(8),
+                args: vec![p[0]],
+                exc: Some(h),
+            },
+        );
+        f.t(b0, SsaTerm::Return(vec![r]));
+        let caught = f.v(T);
+        f.i(
+            h,
+            SsaInstr::Prim {
+                dsts: vec![caught],
+                op: PrimOp::CatchValue,
+                args: vec![],
+                fail: None,
+            },
+        );
+        f.t(h, SsaTerm::Return(vec![caught]));
+        fs.push(f.done());
+    }
+    // F10 sum8(a1..a8)
+    {
+        let (mut f, b0, p) = Fb::new(10, 11, &[T; 8], &[T], boxed);
+        let mut acc = p[0];
+        for &x in &p[1..8] {
+            acc = f.bin(b0, T, "add", acc, x, None);
+        }
+        f.t(b0, SsaTerm::Return(vec![acc]));
+        fs.push(f.done());
+    }
+    // F11 callsum8(x) = sum8(x, 1, 2, ..., 7)
+    {
+        let (mut f, b0, p) = Fb::new(11, 12, &[T], &[T], boxed);
+        let mut args = vec![p[0]];
+        for k in 1..8 {
+            args.push(f.small(b0, T, k));
+        }
+        let r = f.v(T);
+        f.i(
+            b0,
+            SsaInstr::CallDirect {
+                dsts: vec![r],
+                callee: FuncId(10),
+                args,
+                exc: None,
+            },
+        );
+        f.t(b0, SsaTerm::Return(vec![r]));
+        fs.push(f.done());
+    }
+    // F12 buildlist(n) = [1, 2, ..., n]
+    {
+        let (mut f, b0, p) = Fb::new(12, 13, &[T], &[T], boxed);
+        let (b1, lp) = f.block(&[I, T]);
+        let (bad, _) = f.block(&[]);
+        let (b2, rp) = f.block(&[T]);
+        let (b4, _) = f.block(&[]);
+        let un = f.v(I);
+        f.i(
+            b0,
+            SsaInstr::UnboxI64 {
+                dst: un,
+                src: p[0],
+                fail: bad,
+            },
+        );
+        let nil = f.v(T);
+        f.i(b0, SsaInstr::ConstNil { dst: nil });
+        f.t(
+            b0,
+            SsaTerm::Jump {
+                target: b1,
+                args: vec![un, nil],
+            },
+        );
+        let z = f.small(b1, I, 0);
+        let c = f.v(B);
+        f.i(
+            b1,
+            SsaInstr::CmpEq {
+                dst: c,
+                lhs: lp[0],
+                rhs: z,
+            },
+        );
+        f.branch(b1, c, b2, vec![lp[1]], b4, vec![]);
+        let ti = f.v(T);
+        f.i(
+            b4,
+            SsaInstr::BoxI64 {
+                dst: ti,
+                src: lp[0],
+            },
+        );
+        let l2 = f.v(T);
+        f.i(
+            b4,
+            SsaInstr::MakeCons {
+                dst: l2,
+                head: ti,
+                tail: lp[1],
+            },
+        );
+        let one = f.small(b4, I, 1);
+        let i2 = f.bin(b4, I, "sub", lp[0], one, None);
+        f.t(
+            b4,
+            SsaTerm::Jump {
+                target: b1,
+                args: vec![i2, l2],
+            },
+        );
+        f.t(b2, SsaTerm::Return(vec![rp[0]]));
+        f.raise(bad, abi::EXC_ERROR, BADARG);
+        fs.push(f.done());
+    }
+    // F13 listsum(l)
+    {
+        let (mut f, b0, p) = Fb::new(13, 14, &[T], &[T], boxed);
+        let (b1, lp) = f.block(&[T, I]);
+        let (b2, rp) = f.block(&[I]);
+        let (b3, _) = f.block(&[]);
+        let (bad, _) = f.block(&[]);
+        let z = f.small(b0, I, 0);
+        f.t(
+            b0,
+            SsaTerm::Jump {
+                target: b1,
+                args: vec![p[0], z],
+            },
+        );
+        let nil = f.v(T);
+        f.i(b1, SsaInstr::ConstNil { dst: nil });
+        let c = f.v(B);
+        f.i(
+            b1,
+            SsaInstr::CmpEq {
+                dst: c,
+                lhs: lp[0],
+                rhs: nil,
+            },
+        );
+        f.branch(b1, c, b2, vec![lp[1]], b3, vec![]);
+        let h = f.v(T);
+        f.i(
+            b3,
+            SsaInstr::ConsHead {
+                dst: h,
+                list: lp[0],
+            },
+        );
+        let uh = f.v(I);
+        f.i(
+            b3,
+            SsaInstr::UnboxI64 {
+                dst: uh,
+                src: h,
+                fail: bad,
+            },
+        );
+        let s2 = f.bin(b3, I, "add", lp[1], uh, None);
+        let tl = f.v(T);
+        f.i(
+            b3,
+            SsaInstr::ConsTail {
+                dst: tl,
+                list: lp[0],
+            },
+        );
+        f.t(
+            b3,
+            SsaTerm::Jump {
+                target: b1,
+                args: vec![tl, s2],
+            },
+        );
+        let tr = f.v(T);
+        f.i(
+            b2,
+            SsaInstr::BoxI64 {
+                dst: tr,
+                src: rp[0],
+            },
+        );
+        f.t(b2, SsaTerm::Return(vec![tr]));
+        f.raise(bad, abi::EXC_ERROR, BADARG);
+        fs.push(f.done());
+    }
+    // F14 safediv(a, b) = try a div b catch _ -> error end
+    {
+        let (mut f, b0, p) = Fb::new(14, 15, &[T, T], &[T], boxed);
+        let (b1, _) = f.block(&[]);
+        let q = f.v(T);
+        f.i(
+            b0,
+            SsaInstr::IntDiv {
+                dst: q,
+                lhs: p[0],
+                rhs: p[1],
+                fail: b1,
+            },
+        );
+        f.t(b0, SsaTerm::Return(vec![q]));
+        let cv = f.v(T);
+        f.i(
+            b1,
+            SsaInstr::Prim {
+                dsts: vec![cv],
+                op: PrimOp::CatchValue,
+                args: vec![],
+                fail: None,
+            },
+        );
+        let e = f.atom(b1, 20);
+        f.t(b1, SsaTerm::Return(vec![e]));
+        fs.push(f.done());
+    }
+    // F15 apply3(x) = erlang:plus3(x, x, x)
+    {
+        let (mut f, b0, p) = Fb::new(15, 16, &[T], &[T], boxed);
+        let r = f.v(T);
+        f.i(
+            b0,
+            SsaInstr::CallBif {
+                dst: r,
+                mod_atom: 24,
+                fun_atom: 25,
+                args: vec![p[0], p[0], p[0]],
+                exc: None,
+            },
+        );
+        f.t(b0, SsaTerm::Return(vec![r]));
+        fs.push(f.done());
+    }
+    // F16 drain(acc): receive loop summing every queued message
+    {
+        let (mut f, b0, p) = Fb::new(16, 17, &[T], &[T], boxed);
+        let (b1, lp) = f.block(&[T]);
+        let (b2, _) = f.block(&[]);
+        let (b3, rp) = f.block(&[T]);
+        f.t(
+            b0,
+            SsaTerm::Jump {
+                target: b1,
+                args: vec![p[0]],
+            },
+        );
+        let m = f.v(T);
+        let has = f.v(B);
+        f.i(
+            b1,
+            SsaInstr::RecvPeek {
+                dst: m,
+                has_msg: has,
+            },
+        );
+        f.branch(b1, has, b2, vec![], b3, vec![lp[0]]);
+        f.i(b2, SsaInstr::RecvRemove);
+        let s2 = f.bin(b2, T, "add", lp[0], m, None);
+        f.t(
+            b2,
+            SsaTerm::Jump {
+                target: b1,
+                args: vec![s2],
+            },
+        );
+        f.t(b3, SsaTerm::Return(vec![rp[0]]));
+        fs.push(f.done());
+    }
+    // F17 mul(a, b)
+    {
+        let (mut f, b0, p) = Fb::new(17, 18, &[T, T], &[T], boxed);
+        let c = f.bin(b0, T, "mul", p[0], p[1], None);
+        f.t(b0, SsaTerm::Return(vec![c]));
+        fs.push(f.done());
+    }
+    // F18 bigbox(a: i64) -> term (fixnum or single-limb bignum)
+    {
+        let (mut f, b0, p) = Fb::new(18, 19, &[I], &[T], CallConv::UnboxedWorker);
+        let t = f.v(T);
+        f.i(b0, SsaInstr::BoxI64 { dst: t, src: p[0] });
+        f.t(b0, SsaTerm::Return(vec![t]));
+        fs.push(f.done());
+    }
+    // F19 lt(a, b) / F20 eq(a, b) -> boolean atoms
+    for (id, fun, lt) in [(19u32, 22u32, true), (20, 23, false)] {
+        let (mut f, b0, p) = Fb::new(id, fun, &[T, T], &[T], boxed);
+        let c = f.v(T);
+        if lt {
+            f.i(
+                b0,
+                SsaInstr::CmpLt {
+                    dst: c,
+                    lhs: p[0],
+                    rhs: p[1],
+                },
+            );
+        } else {
+            f.i(
+                b0,
+                SsaInstr::CmpEq {
+                    dst: c,
+                    lhs: p[0],
+                    rhs: p[1],
+                },
+            );
+        }
+        f.t(b0, SsaTerm::Return(vec![c]));
+        fs.push(f.done());
+    }
+    // F21 facttail(n, acc): tail-recursive factorial (TailCallDirect)
+    {
+        let (mut f, b0, p) = Fb::new(21, 26, &[T, T], &[T], boxed);
+        let z = f.small(b0, T, 0);
+        let c = f.v(B);
+        f.i(
+            b0,
+            SsaInstr::CmpEq {
+                dst: c,
+                lhs: p[0],
+                rhs: z,
+            },
+        );
+        let (b1, _) = f.block(&[]);
+        let (b2, _) = f.block(&[]);
+        f.branch(b0, c, b1, vec![], b2, vec![]);
+        f.t(b1, SsaTerm::Return(vec![p[1]]));
+        let one = f.small(b2, T, 1);
+        let n1 = f.bin(b2, T, "sub", p[0], one, None);
+        let a2 = f.bin(b2, T, "mul", p[1], p[0], None);
+        f.t(
+            b2,
+            SsaTerm::TailCallDirect {
+                callee: FuncId(21),
+                args: vec![n1, a2],
+            },
+        );
+        fs.push(f.done());
+    }
+    // F22 spin(n): tail-recursive countdown with no CFG loop (call-graph cycle only)
+    {
+        let (mut f, b0, p) = Fb::new(22, 27, &[T], &[T], boxed);
+        let z = f.small(b0, T, 0);
+        let c = f.v(B);
+        f.i(
+            b0,
+            SsaInstr::CmpEq {
+                dst: c,
+                lhs: p[0],
+                rhs: z,
+            },
+        );
+        let (b1, _) = f.block(&[]);
+        let (b2, _) = f.block(&[]);
+        f.branch(b0, c, b1, vec![], b2, vec![]);
+        let ok = f.atom(b1, 29);
+        f.t(b1, SsaTerm::Return(vec![ok]));
+        let one = f.small(b2, T, 1);
+        let n1 = f.bin(b2, T, "sub", p[0], one, None);
+        f.t(
+            b2,
+            SsaTerm::TailCallDirect {
+                callee: FuncId(22),
+                args: vec![n1],
+            },
+        );
+        fs.push(f.done());
+    }
+    // F23 sendrecv(x): self ! x, receive M -> M end
+    {
+        let (mut f, b0, p) = Fb::new(23, 28, &[T], &[T], boxed);
+        let d = f.v(T);
+        f.i(
+            b0,
+            SsaInstr::Send {
+                dst: d,
+                pid: p[0],
+                msg: p[0],
+                move_unique: false,
+            },
+        );
+        let m = f.v(T);
+        let has = f.v(B);
+        f.i(
+            b0,
+            SsaInstr::RecvPeek {
+                dst: m,
+                has_msg: has,
+            },
+        );
+        f.i(b0, SsaInstr::RecvRemove);
+        f.t(b0, SsaTerm::Return(vec![m]));
+        fs.push(f.done());
+    }
+    // F24 countlt(n, a, b): counts how often a < b over n iterations (Term `<` slow path inside a
+    // loop with live registers; fused compare+branch). F25 eqloop(n, x, y): same with `=:=`.
+    for (id, fun, lt) in [(24u32, 30u32, true), (25, 31, false)] {
+        let (mut f, b0, p) = Fb::new(id, fun, &[T, T, T], &[T], boxed);
+        let (b1, lp) = f.block(&[I, I]);
+        let (bad, _) = f.block(&[]);
+        let (bdone, rp) = f.block(&[I]);
+        let (b2, _) = f.block(&[]);
+        let (b3, _) = f.block(&[]);
+        let (b4, _) = f.block(&[]);
+        let un = f.v(I);
+        f.i(
+            b0,
+            SsaInstr::UnboxI64 {
+                dst: un,
+                src: p[0],
+                fail: bad,
+            },
+        );
+        let z = f.small(b0, I, 0);
+        f.t(
+            b0,
+            SsaTerm::Jump {
+                target: b1,
+                args: vec![un, z],
+            },
+        );
+        let z1 = f.small(b1, I, 0);
+        let c0 = f.v(B);
+        f.i(
+            b1,
+            SsaInstr::CmpEq {
+                dst: c0,
+                lhs: lp[0],
+                rhs: z1,
+            },
+        );
+        f.branch(b1, c0, bdone, vec![lp[1]], b2, vec![]);
+        let c = f.v(B);
+        if lt {
+            f.i(
+                b2,
+                SsaInstr::CmpLt {
+                    dst: c,
+                    lhs: p[1],
+                    rhs: p[2],
+                },
+            );
+        } else {
+            f.i(
+                b2,
+                SsaInstr::CmpEq {
+                    dst: c,
+                    lhs: p[1],
+                    rhs: p[2],
+                },
+            );
+        }
+        f.branch(b2, c, b3, vec![], b4, vec![]);
+        let one = f.small(b3, I, 1);
+        let i2 = f.bin(b3, I, "sub", lp[0], one, None);
+        let acc2 = f.bin(b3, I, "add", lp[1], one, None);
+        f.t(
+            b3,
+            SsaTerm::Jump {
+                target: b1,
+                args: vec![i2, acc2],
+            },
+        );
+        let one4 = f.small(b4, I, 1);
+        let i3 = f.bin(b4, I, "sub", lp[0], one4, None);
+        f.t(
+            b4,
+            SsaTerm::Jump {
+                target: b1,
+                args: vec![i3, lp[1]],
+            },
+        );
+        let t = f.v(T);
+        f.i(bdone, SsaInstr::BoxI64 { dst: t, src: rp[0] });
+        f.t(bdone, SsaTerm::Return(vec![t]));
+        f.raise(bad, abi::EXC_ERROR, BADARG);
+        fs.push(f.done());
+    }
+    let exports = fs
+        .iter()
+        .map(|f| (0, f.fun_atom, f.arity as u32, f.id))
+        .collect();
+    SsaProgram {
+        atom_table: ATOMS.iter().map(|s| s.to_string()).collect(),
+        functions: fs,
+        exports,
+        ..Default::default()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Helpers.
+// ---------------------------------------------------------------------------------------------
+
+fn work_dir(name: &str) -> PathBuf {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("beamc-backend-tests")
+        .join(name);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn have(tool: &str) -> bool {
+    Command::new(tool)
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+fn run(cmd: &mut Command) -> String {
+    let out = cmd
+        .output()
+        .unwrap_or_else(|e| panic!("spawn {cmd:?}: {e}"));
+    assert!(
+        out.status.success(),
+        "{cmd:?} failed: {}\n{}\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).to_string()
+}
+
+fn compile(target: Target) -> CompiledProgram {
+    compile_ssa(&test_program(), target, &ProgramWitness::default()).expect("compile test program")
+}
+
+fn harness_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/harness/e2e_harness.c")
+}
+
+fn parse_kv(s: &str) -> HashMap<String, String> {
+    s.lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+/// Assert the harness output (shared by the native x86-64 run and the macOS arm64 run).
+pub fn check_e2e_output(kv: &HashMap<String, String>) {
+    let g = |k: &str| -> i64 {
+        let v = kv
+            .get(k)
+            .unwrap_or_else(|| panic!("missing {k} in harness output"));
+        if let Some(h) = v.strip_prefix("0x") {
+            u64::from_str_radix(h, 16).unwrap() as i64
+        } else {
+            v.parse().unwrap()
+        }
+    };
+    let atom = |i: i64| (i << 6) | 0xB;
+    assert_eq!(g("add"), 42);
+    assert_eq!(
+        g("add_bifs"),
+        0,
+        "small+small must stay on the inline fast path"
+    );
+    assert_eq!(g("add_overflow_is_nonvalue"), 1);
+    assert_eq!(g("add_overflow_exc"), 2);
+    assert_eq!(g("add_overflow_bifs"), 1);
+    assert_eq!(g("fib30"), 832040);
+    assert!(
+        g("fib30_yields") > 0,
+        "fib(30) makes 1.6M calls, must yield"
+    );
+    assert_eq!(g("sumloop"), 500000500000);
+    assert!(
+        g("sumloop_yields") >= 249,
+        "1M-iteration loop must hit reduction checks"
+    );
+    assert_eq!(g("sumloopterm"), 500000500000);
+    assert!(g("sumloopterm_yields") >= 249);
+    assert_eq!(g("sumloopterm_bifs"), 0);
+    assert_eq!(g("pair_tag"), 2);
+    assert_eq!(g("pair_header"), 0x80);
+    assert_eq!(g("pair_e0"), 1);
+    assert_eq!(g("pair_e1"), 2);
+    assert_eq!(g("pair_heap_words"), 3);
+    assert_eq!(g("pairsum"), 42);
+    assert_eq!(g("divmod_q"), 3);
+    assert_eq!(g("divmod_r"), 2);
+    assert_eq!(g("divmod_neg_q"), -3);
+    assert_eq!(g("divmod_neg_r"), -2);
+    assert_eq!(g("divmod_zero_exc"), 2);
+    assert_eq!(g("divmodt_q"), 14);
+    assert_eq!(g("divmodt_r"), 2);
+    assert_eq!(g("divmodt_zero_nonvalue"), 1);
+    assert_eq!(g("divmodt_zero_exc"), 2);
+    assert_eq!(g("divmodt_zero_reason"), atom(BADARITH as i64));
+    assert_eq!(g("raiser_nonvalue"), 1);
+    assert_eq!(g("raiser_class"), 1);
+    assert_eq!(g("raiser_reason"), 9);
+    assert_eq!(g("catcher"), (9 << 4) | 0xF, "CatchValue of throw(9) is 9");
+    assert_eq!(g("catcher_exc_cleared"), 1);
+    assert_eq!(g("callsum8"), 128);
+    assert_eq!(g("buildlist_tag"), 1);
+    assert!(g("buildlist_gcs") > 0, "64-word heap must trigger gc_alloc");
+    assert_eq!(
+        g("buildlist_sm_found"),
+        g("buildlist_gcs"),
+        "every GC safepoint pc has a StackMap entry"
+    );
+    assert_eq!(g("buildlist_sm_missing"), 0);
+    assert_eq!(
+        g("buildlist_roots_ok"),
+        g("buildlist_gcs"),
+        "exactly the live list is a root at each GC"
+    );
+    assert_eq!(g("buildlist_roots_bad"), 0);
+    assert_eq!(g("listsum"), 500500);
+    assert_eq!(g("safediv"), 3);
+    assert_eq!(g("safediv_zero"), atom(20));
+    assert_eq!(g("safediv_zero_exc_cleared"), 1);
+    assert_eq!(g("apply3"), 15);
+    assert_eq!(g("apply3_applies"), 1);
+    assert_eq!(g("drain"), 6);
+    assert_eq!(g("drain_left"), 0);
+    assert_eq!(g("sendrecv"), 77);
+    assert_eq!(g("sendrecv_sends"), 1);
+    assert_eq!(g("mul"), 42);
+    assert_eq!(g("mul_bifs"), 0);
+    assert_eq!(g("mul_overflow_exc"), 2);
+    assert_eq!(g("mul_overflow_bifs"), 1);
+    assert_eq!(g("bigbox_small"), -5);
+    assert_eq!(g("bigbox_tag"), 2);
+    assert_eq!(
+        g("bigbox_header"),
+        abi::make_header(abi::HDR_BIGNUM_POS, 1) as i64
+    );
+    assert_eq!(g("bigbox_mag"), 1i64 << 62);
+    assert_eq!(
+        g("bigbox_min_header"),
+        abi::make_header(abi::HDR_BIGNUM_NEG, 1) as i64
+    );
+    assert_eq!(g("bigbox_min_mag") as u64, 1u64 << 63);
+    assert_eq!(g("lt_small"), atom(0));
+    assert_eq!(g("lt_small_bifs"), 0);
+    assert_eq!(g("lt_atoms"), atom(1));
+    assert_eq!(g("lt_atoms_bifs"), 1);
+    assert_eq!(g("eq_same"), atom(1));
+    assert_eq!(g("eq_diff"), atom(0));
+    assert_eq!(g("facttail"), 1307674368000);
+    assert_eq!(g("spin"), atom(29));
+    assert!(
+        g("spin_yields") >= 249,
+        "tail-call cycles are charged at function entry"
+    );
+    assert_eq!(g("growstack_add"), 7);
+    assert_eq!(g("growstack_grows"), 1);
+    assert_eq!(g("countlt_true"), 10000);
+    assert_eq!(g("countlt_true_bifs"), 10000);
+    assert_eq!(g("countlt_false"), 0);
+    assert_eq!(g("countlt_small"), 10000);
+    assert_eq!(g("countlt_small_bifs"), 0);
+    assert_eq!(g("eqloop_same"), 10000);
+    assert_eq!(g("eqloop_same_bifs"), 0);
+    assert_eq!(g("eqloop_diff"), 0);
+    assert_eq!(g("eqloop_diff_bifs"), 10000);
+    assert_eq!(g("export_count"), 26);
+    assert!(g("stackmap_count") > 0);
+    assert!(g("pcln_count") >= 26);
+    assert_eq!(g("perf_sumloop_1e8_value_ok"), 1);
+    assert_eq!(g("done"), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// End-to-end native execution (Linux x86-64 host).
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn elf_x86_64_end_to_end_native_execution() {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        eprintln!("skipping: not an x86-64 Linux host");
+        return;
+    }
+    let dir = work_dir("x86_64");
+    let prog = compile(Target::LinuxX86_64);
+    let obj = write_object(&prog).unwrap();
+    let obj_path = dir.join("beamc_e2e.o");
+    std::fs::write(&obj_path, &obj).unwrap();
+    let exe = dir.join("e2e");
+    beamc_driver::link::link(&beamc_driver::link::LinkOptions {
+        target: Target::LinuxX86_64,
+        inputs: vec![obj_path.clone(), harness_path()],
+        runtime_libs: vec![],
+        output: exe.clone(),
+        extra_args: vec!["-O2".into(), "-no-pie".into()],
+    })
+    .expect("link with system cc");
+    let out = run(&mut Command::new(&exe));
+    std::fs::write(dir.join("e2e.out"), &out).unwrap();
+    eprintln!("{out}");
+    check_e2e_output(&parse_kv(&out));
+    // Also link as PIE (default) to prove relocations are position independent.
+    let exe_pie = dir.join("e2e_pie");
+    beamc_driver::link::link(&beamc_driver::link::LinkOptions {
+        target: Target::LinuxX86_64,
+        inputs: vec![obj_path, harness_path()],
+        runtime_libs: vec![],
+        output: exe_pie.clone(),
+        extra_args: vec!["-O2".into(), "-pie".into()],
+    })
+    .expect("PIE link");
+    check_e2e_output(&parse_kv(&run(&mut Command::new(&exe_pie))));
+}
+
+fn arith_fixture() -> Vec<u8> {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/arith.beam");
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// Assertions on `arith_harness.c` output (real OTP 29 `arith.beam`, compiled V1 -> V7).
+pub fn check_arith_output(kv: &HashMap<String, String>) {
+    let g = |k: &str| -> i64 {
+        let v = kv
+            .get(k)
+            .unwrap_or_else(|| panic!("missing {k} in arith output"));
+        match v.strip_prefix("0x") {
+            Some(h) => u64::from_str_radix(h, 16).unwrap() as i64,
+            None => v.parse().unwrap(),
+        }
+    };
+    let atom = |i: i64| (i << 6) | 0xB;
+    assert_eq!(g("add"), 42);
+    assert_eq!(g("add_neg"), -4);
+    assert_eq!(g("add_badarith_nonvalue"), 1);
+    assert_eq!(g("add_badarith_class"), abi::EXC_ERROR as i64);
+    assert_eq!(g("add_badarith_reason"), atom(abi::ATOM_BADARITH as i64));
+    assert_eq!(g("fib0"), 0);
+    assert_eq!(g("fib1"), 1);
+    assert_eq!(g("fib10"), 55);
+    assert_eq!(g("fib30"), 832040);
+    assert!(g("fib30_yields") > 0);
+    assert_eq!(g("fib30_bifs"), 0, "small arithmetic and `>=` stay inline");
+    assert_eq!(g("fib_neg_nonvalue"), 1);
+    assert_eq!(g("fib_neg_class"), abi::EXC_ERROR as i64);
+    assert_eq!(g("fib_neg_reason"), atom(abi::ATOM_FUNCTION_CLAUSE as i64));
+    assert_eq!(g("fib_atom_class"), abi::EXC_ERROR as i64);
+    assert_eq!(g("fib_atom_reason"), atom(abi::ATOM_FUNCTION_CLAUSE as i64));
+    assert_eq!(g("sum_loop"), 500000500000);
+    assert!(
+        g("sum_loop_yields") >= 249,
+        "self tail calls are charged at function entry"
+    );
+    assert_eq!(g("sum_loop_bifs"), 0);
+    assert_eq!(g("fact0"), 1);
+    assert_eq!(g("fact15"), 1307674368000);
+    assert_eq!(g("fact19"), 121645100408832000);
+    assert_eq!(g("fact_bifs"), 0);
+    assert_eq!(
+        g("fact20_bifs"),
+        1,
+        "fixnum overflow goes to the generic multiply BIF"
+    );
+    assert_eq!(g("fact20_nonvalue_without_bignum_rt"), 1);
+    assert_eq!(g("perf_sum_loop_1e8_ok"), 1);
+    assert_eq!(g("done"), 1);
+}
+
+#[test]
+fn real_arith_beam_end_to_end_native_execution() {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        eprintln!("skipping: not an x86-64 Linux host");
+        return;
+    }
+    let beam = arith_fixture();
+    // Full V1 -> V7 pipeline straight from `.beam` bytes.
+    let compiled = beamc_core::compile_program(
+        &[beam.as_slice()],
+        Target::LinuxX86_64,
+        &ProgramWitness::default(),
+    )
+    .unwrap_or_else(|e| panic!("compile arith.beam: [{}] {}", e.stage, e.message));
+    assert!(compiled
+        .funcs
+        .iter()
+        .any(|f| f.cabi_symbol.as_deref() == Some("beamc_cabi__arith__fib__1")));
+    let dir = work_dir("arith_x86_64");
+    let obj = dir.join("arith.o");
+    std::fs::write(&obj, write_object(&compiled).unwrap()).unwrap();
+    let exe = dir.join("arith");
+    beamc_driver::link::link(&beamc_driver::link::LinkOptions {
+        target: Target::LinuxX86_64,
+        inputs: vec![
+            obj,
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/harness/arith_harness.c"),
+        ],
+        runtime_libs: vec![],
+        output: exe.clone(),
+        extra_args: vec!["-O2".into()],
+    })
+    .expect("link arith");
+    let out = run(&mut Command::new(&exe));
+    std::fs::write(dir.join("arith.out"), &out).unwrap();
+    eprintln!("{out}");
+    check_arith_output(&parse_kv(&out));
+}
+
+#[test]
+fn real_fixtures_compile_for_all_targets() {
+    // Every OTP 29 fixture of PR #1 lowers, allocates, encodes and serializes on all targets.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let mut mods = Vec::new();
+    for name in ["arith", "data_ops", "proc_ring", "native_rec"] {
+        mods.push(std::fs::read(root.join(format!("{name}.beam"))).unwrap());
+    }
+    let slices: Vec<&[u8]> = mods.iter().map(|m| m.as_slice()).collect();
+    for target in [
+        Target::LinuxX86_64,
+        Target::LinuxAArch64,
+        Target::MacOSAArch64,
+    ] {
+        let p = beamc_core::compile_program(&slices, target, &ProgramWitness::default())
+            .unwrap_or_else(|e| panic!("{target:?}: [{}] {}", e.stage, e.message));
+        let obj = write_object(&p).unwrap();
+        assert!(obj.len() > p.text.len());
+        assert!(p.symbols.iter().any(|s| s.name == "beamc_record_table"));
+        assert!(p.symbols.iter().any(|s| s.name == "beamc_xret"));
+        if target == Target::MacOSAArch64 {
+            obj_macho::parse_macho(&obj).unwrap();
+        }
+        if target == Target::LinuxAArch64 && have("clang") && have("ld.lld") {
+            let dir = work_dir("fixtures_aarch64");
+            let o = dir.join("fixtures.o");
+            std::fs::write(&o, &obj).unwrap();
+            let stubs = dir.join("stubs.c");
+            std::fs::write(&stubs, AARCH64_STUBS).unwrap();
+            let so = dir.join("stubs.o");
+            run(Command::new("clang")
+                .args([
+                    "--target=aarch64-linux-gnu",
+                    "-ffreestanding",
+                    "-fPIC",
+                    "-O1",
+                    "-c",
+                    "-o",
+                ])
+                .arg(&so)
+                .arg(&stubs));
+            run(Command::new("ld.lld")
+                .args(["-m", "aarch64linux", "-shared", "--no-undefined", "-o"])
+                .arg(dir.join("libfixtures.so"))
+                .arg(&o)
+                .arg(&so));
+        }
+    }
+    // Objects of `arith.beam` alone for the arm64 native runs (macOS Mach-O / Linux ELF).
+    for (target, name) in [
+        (Target::MacOSAArch64, "arith_macos.o"),
+        (Target::LinuxAArch64, "arith_linux_arm64.o"),
+    ] {
+        let p =
+            beamc_core::compile_program(&[slices[0]], target, &ProgramWitness::default()).unwrap();
+        std::fs::write(
+            work_dir("arm64_objects").join(name),
+            write_object(&p).unwrap(),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn elf_x86_64_readelf_and_objdump() {
+    if !have("readelf") || !have("objdump") {
+        eprintln!("skipping: binutils missing");
+        return;
+    }
+    let dir = work_dir("x86_64_tools");
+    let obj = write_object(&compile(Target::LinuxX86_64)).unwrap();
+    let p = dir.join("t.o");
+    std::fs::write(&p, &obj).unwrap();
+    let re = run(Command::new("readelf").args(["-a", "-W"]).arg(&p));
+    std::fs::write(dir.join("readelf.txt"), &re).unwrap();
+    assert!(re.contains("REL (Relocatable file)"));
+    assert!(re.contains("Advanced Micro Devices X86-64"));
+    assert!(re.contains("R_X86_64_PLT32") && re.contains("beamrt_yield"));
+    assert!(re.contains("R_X86_64_64") && re.contains(".rela.data.rel.ro"));
+    assert!(re.contains("beamc_cabi__bt__fib__1") && re.contains("beam__bt__fib__1"));
+    assert!(
+        re.contains("beamc_stackmap_table")
+            && re.contains("beamc_pcln_table")
+            && re.contains("beamc_export_table")
+    );
+    let od = run(Command::new("objdump")
+        .args(["-d", "-r", "--no-show-raw-insn", "-M", "intel"])
+        .arg(&p));
+    std::fs::write(dir.join("objdump.txt"), &od).unwrap();
+    assert!(!od.contains("(bad)"), "objdump found undecodable bytes");
+    // Soft-RT reduction check: `sub r14, 1` followed by `jle` to the yield stub.
+    assert!(od.contains("sub    r14,0x1"), "reds decrement missing");
+    assert!(od.contains("R_X86_64_PLT32\tbeamrt_yield"));
+    assert!(
+        od.contains("cmp    r10,r11"),
+        "stack/heap limit compare missing"
+    );
+    assert!(od.contains("jo "), "overflow check missing");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Encoders vs. the LLVM integrated assembler.
+// ---------------------------------------------------------------------------------------------
+
+fn assemble(triple: &str, asm: &str, name: &str) -> Vec<u8> {
+    let dir = work_dir("asm");
+    let s = dir.join(format!("{name}.s"));
+    let o = dir.join(format!("{name}.o"));
+    std::fs::write(&s, asm).unwrap();
+    run(Command::new("clang")
+        .arg(format!("--target={triple}"))
+        .args(["-c", "-o"])
+        .arg(&o)
+        .arg(&s));
+    obj_elf::read_section(&std::fs::read(&o).unwrap(), ".text").expect(".text")
+}
+
+#[test]
+fn aarch64_encodings_match_llvm_assembler() {
+    if !have("clang") {
+        eprintln!("skipping: clang missing");
+        return;
+    }
+    use a64::*;
+    let bm = |v: u64| encode_bitmask(v).unwrap_or_else(|| panic!("{v:#x} should be a bitmask imm"));
+    let cases: Vec<(&str, u32)> = vec![
+        ("movz x3, #0x1234, lsl #16", movz(3, 0x1234, 1)),
+        ("movn x5, #0x10", movn(5, 0x10, 0)),
+        ("movk x7, #0xbeef, lsl #48", movk(7, 0xbeef, 3)),
+        (
+            "add x1, x2, #4095",
+            addsub_imm(false, false, 1, 2, 4095, false),
+        ),
+        (
+            "adds x1, x2, #1, lsl #12",
+            addsub_imm(false, true, 1, 2, 1, true),
+        ),
+        (
+            "sub sp, sp, #32",
+            addsub_imm(true, false, SP, SP, 32, false),
+        ),
+        (
+            "subs x27, x27, #1",
+            addsub_imm(true, true, 27, 27, 1, false),
+        ),
+        ("cmp x3, #15", addsub_imm(true, true, XZR, 3, 15, false)),
+        ("cmn x3, #1", addsub_imm(false, true, XZR, 3, 1, false)),
+        (
+            "add x16, sp, #0",
+            addsub_imm(false, false, 16, SP, 0, false),
+        ),
+        (
+            "add sp, x16, #0",
+            addsub_imm(false, false, SP, 16, 0, false),
+        ),
+        (
+            "sub x17, sp, #48",
+            addsub_imm(true, false, 17, SP, 48, false),
+        ),
+        ("adds x1, x2, x3", addsub_reg(false, true, 1, 2, 3, 0, 0)),
+        ("subs x1, x1, x16", addsub_reg(true, true, 1, 1, 16, 0, 0)),
+        ("cmp x17, x15", addsub_reg(true, true, XZR, 17, 15, 0, 0)),
+        (
+            "cmp x16, x3, asr #63",
+            addsub_reg(true, true, XZR, 16, 3, 2, 63),
+        ),
+        ("add x0, sp, x16, uxtx", add_ext(0, SP, 16)),
+        ("and x1, x2, x3", logic_reg(0, 1, 2, 3)),
+        ("mov x1, x3", mov_reg(1, 3)),
+        ("eor x4, x5, x6", logic_reg(2, 4, 5, 6)),
+        ("and x17, x17, #0xf", logic_imm_enc(0, 17, 17, bm(0xf))),
+        ("orr x15, x15, #0xf", logic_imm_enc(1, 15, 15, bm(0xf))),
+        ("and x2, x2, #0x3", logic_imm_enc(0, 2, 2, bm(3))),
+        (
+            "and x2, x2, #0xfffffffffffffff0",
+            logic_imm_enc(0, 2, 2, bm(0xffff_ffff_ffff_fff0)),
+        ),
+        (
+            "eor x3, x3, #0x5555555555555555",
+            logic_imm_enc(2, 3, 3, bm(0x5555_5555_5555_5555)),
+        ),
+        (
+            "orr x0, xzr, #0xff00ff00ff00ff00",
+            logic_imm_enc(1, 0, XZR, bm(0xff00_ff00_ff00_ff00)),
+        ),
+        (
+            "and x9, x9, #0x7fffffffffffffff",
+            logic_imm_enc(0, 9, 9, bm(0x7fff_ffff_ffff_ffff)),
+        ),
+        (
+            "orr x9, x9, #0x0000000300000003",
+            logic_imm_enc(1, 9, 9, bm(0x0000_0003_0000_0003)),
+        ),
+        ("mul x1, x2, x3", madd(1, 2, 3, XZR)),
+        ("msub x17, x16, x15, x17", msub(17, 16, 15, 17)),
+        ("smulh x16, x17, x15", smulh(16, 17, 15)),
+        ("sdiv x16, x17, x15", sdiv(16, 17, 15)),
+        ("lsl x1, x1, #4", ubfm(1, 1, 60, 59)),
+        ("lsl x17, x17, #6", ubfm(17, 17, 58, 57)),
+        ("asr x1, x1, #4", sbfm(1, 1, 4, 63)),
+        ("lsr x1, x1, #4", ubfm(1, 1, 4, 63)),
+        ("cset x3, lt", cset(3, Cond::Lt)),
+        ("cset x17, eq", cset(17, Cond::Eq)),
+        ("cset x17, ne", cset(17, Cond::Ne)),
+        ("ldr x1, [sp, #16]", ldr_uimm(1, SP, 16)),
+        ("ldr x26, [x28]", ldr_uimm(26, 28, 0)),
+        ("str x30, [sp, #24]", str_uimm(30, SP, 24)),
+        ("str x27, [x28, #32]", str_uimm(27, 28, 32)),
+        ("ldur x1, [x2, #-1]", ldur(1, 2, -1)),
+        ("stur x1, [x2, #7]", stur(1, 2, 7)),
+        ("ldr x1, [x2, x16]", ldr_reg(1, 2, 16)),
+        ("str x1, [sp, x16]", str_reg(1, SP, 16)),
+        ("stp x29, x30, [sp, #-96]!", stp_pre(29, 30, SP, -96)),
+        ("stp x19, x20, [sp, #16]", stp_off(19, 20, SP, 16)),
+        ("ldp x29, x30, [sp], #96", ldp_post(29, 30, SP, 96)),
+        ("ldp x2, x3, [sp, #16]", ldp_off(2, 3, SP, 16)),
+        ("ret", RET),
+        ("brk #0", BRK0),
+        ("nop", NOP),
+        ("b .+8", b(2)),
+        ("b .-4", b(-1)),
+        ("bl .+16", bl(4)),
+        ("b.vs .+12", b_cond(Cond::Ovf, 3)),
+        ("b.ne .-8", b_cond(Cond::Ne, -2)),
+        ("b.le .+4", b_cond(Cond::Le, 1)),
+        ("b.hi .+4", b_cond(Cond::Ugt, 1)),
+        ("b.lo .+4", b_cond(Cond::Ult, 1)),
+        ("b.lt .+4", b_cond(Cond::Lt, 1)),
+        ("adr x16, .+20", adr(16, 20)),
+        ("adr x16, .-3", adr(16, -3)),
+    ];
+    let asm: String = cases.iter().map(|(s, _)| format!("    {s}\n")).collect();
+    let bytes = assemble("aarch64-linux-gnu", &asm, "a64_cases");
+    assert_eq!(bytes.len(), cases.len() * 4);
+    for (k, (txt, word)) in cases.iter().enumerate() {
+        let got = u32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap());
+        assert_eq!(
+            *word, got,
+            "`{txt}`: beamc {word:#010x} vs llvm-mc {got:#010x}"
+        );
+    }
+    // Logical immediates: every encodable pattern agrees with LLVM; unencodable ones are rejected.
+    let mut vals = vec![];
+    for size in [2u32, 4, 8, 16, 32, 64] {
+        for ones in 1..size {
+            for rot in [0, 1, size / 2, size - 1] {
+                let elt: u64 = if ones == 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << ones) - 1
+                };
+                let mask = if size == 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << size) - 1
+                };
+                let rotated =
+                    ((elt >> (rot % size)) | (elt << ((size - rot % size) % size))) & mask;
+                let mut v = 0u64;
+                let mut s = 0;
+                while s < 64 {
+                    v |= rotated << s;
+                    s += size;
+                }
+                if !vals.contains(&v) {
+                    vals.push(v);
+                }
+            }
+        }
+    }
+    let asm: String = vals
+        .iter()
+        .map(|v| format!("    and x1, x2, #{v:#x}\n"))
+        .collect();
+    let bytes = assemble("aarch64-linux-gnu", &asm, "a64_bitmask");
+    for (k, v) in vals.iter().enumerate() {
+        let got = u32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap());
+        assert_eq!(logic_imm_enc(0, 1, 2, bm(*v)), got, "bitmask {v:#x}");
+    }
+    for bad in [0u64, u64::MAX, 0x1234, 0x5, 0xF0F0_0000_0000_0001] {
+        assert!(encode_bitmask(bad).is_none(), "{bad:#x} must not encode");
+    }
+}
+
+/// Interpret movz/movn/movk/orr-imm sequences produced by `mov_imm` and check the value.
+#[test]
+fn aarch64_mov_imm_sequences_materialize_exact_values() {
+    let decode_bitmask = |n: u32, immr: u32, imms: u32| -> u64 {
+        let combined = (n << 6) | (!imms & 0x3F);
+        let len = 31 - combined.leading_zeros();
+        let size = 1u32 << len;
+        let s = imms & (size - 1);
+        let r = immr & (size - 1);
+        let elt: u64 = if s + 1 == 64 {
+            u64::MAX
+        } else {
+            (1u64 << (s + 1)) - 1
+        };
+        let mask = if size == 64 {
+            u64::MAX
+        } else {
+            (1u64 << size) - 1
+        };
+        let rot = if r == 0 {
+            elt
+        } else {
+            ((elt >> r) | (elt << (size - r))) & mask
+        };
+        let mut v = 0;
+        let mut k = 0;
+        while k < 64 {
+            v |= rot << k;
+            k += size;
+        }
+        v
+    };
+    let mut rng: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut samples = vec![
+        0u64,
+        1,
+        0xFFFF,
+        0x10000,
+        u64::MAX,
+        u64::MAX - 1,
+        0x13,
+        0x4B,
+        1 << 63,
+        (1 << 63) - 1,
+        0xFFFF_FFFF_0000_0000,
+        0x0000_FFFF_FFFF_0000,
+        0x1234_5678_9ABC_DEF0,
+    ];
+    for _ in 0..2000 {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        samples.push(rng);
+        samples.push(rng & 0xFFFF_0000_FFFF);
+        samples.push(!(rng & 0xFFFF));
+    }
+    for v in samples {
+        let mut e = a64::A64Emitter::new();
+        e.mov_imm(5, v);
+        assert!(e.buf.len() <= 16);
+        let mut x: u64 = 0;
+        for w in e.buf.chunks(4) {
+            let w = u32::from_le_bytes(w.try_into().unwrap());
+            assert_eq!(w & 31, 5);
+            let imm16 = ((w >> 5) & 0xFFFF) as u64;
+            let hw = (w >> 21) & 3;
+            match w & 0xFF80_0000 {
+                0xD280_0000 => x = imm16 << (16 * hw),
+                0x9280_0000 => x = !(imm16 << (16 * hw)),
+                0xF280_0000 => x = (x & !(0xFFFFu64 << (16 * hw))) | (imm16 << (16 * hw)),
+                _ => {
+                    assert_eq!(w & 0xFF80_03E0, 0xB200_03E0, "unexpected word {w:#x}");
+                    x = decode_bitmask((w >> 22) & 1, (w >> 16) & 63, (w >> 10) & 63);
+                }
+            }
+        }
+        assert_eq!(x, v, "mov_imm({v:#x})");
+    }
+}
+
+#[test]
+fn x86_64_encodings_match_llvm_assembler() {
+    if !have("clang") {
+        eprintln!("skipping: clang missing");
+        return;
+    }
+    type Case = (&'static str, Box<dyn Fn(&mut X86Emitter)>);
+    let cases: Vec<Case> = vec![
+        ("mov rax, rbx", Box::new(|e| e.mov_rr(0, 3))),
+        ("mov r10, rdi", Box::new(|e| e.mov_rr(10, 7))),
+        ("mov rsp, r11", Box::new(|e| e.mov_rr(4, 11))),
+        ("mov r10d, 0x13", Box::new(|e| e.mov_ri(10, 0x13))),
+        ("mov rax, -5", Box::new(|e| e.mov_ri(0, (-5i64) as u64))),
+        (
+            "movabs r11, 0x123456789abcdef0",
+            Box::new(|e| e.mov_ri(11, 0x1234_5678_9abc_def0)),
+        ),
+        (
+            "mov rax, qword ptr [rsp + 8]",
+            Box::new(|e| e.load(0, 4, 8)),
+        ),
+        (
+            "mov r14, qword ptr [r15 + 0x20]",
+            Box::new(|e| e.load(14, 15, 0x20)),
+        ),
+        ("mov rcx, qword ptr [r13]", Box::new(|e| e.load(1, 13, 0))),
+        (
+            "mov rdx, qword ptr [r12 + 0x100]",
+            Box::new(|e| e.load(2, 12, 0x100)),
+        ),
+        (
+            "mov rsi, qword ptr [rbp - 8]",
+            Box::new(|e| e.load(6, 5, -8)),
+        ),
+        (
+            "mov r10, qword ptr [rcx - 1]",
+            Box::new(|e| e.load(10, 1, -1)),
+        ),
+        (
+            "mov qword ptr [r15 + 0x58], rsp",
+            Box::new(|e| e.store(4, 15, 0x58)),
+        ),
+        (
+            "mov qword ptr [r13 + 8], r10",
+            Box::new(|e| e.store(10, 13, 8)),
+        ),
+        ("mov qword ptr [rsp], rdi", Box::new(|e| e.store(7, 4, 0))),
+        ("lea r10, [rsp - 24]", Box::new(|e| e.lea(10, 4, -24))),
+        ("lea r10, [r13 + 0x10]", Box::new(|e| e.lea(10, 13, 0x10))),
+        ("lea rax, [r13 + 2]", Box::new(|e| e.lea(0, 13, 2))),
+        ("add r10, r11", Box::new(|e| e.alu_rr(AluOp::Add, 10, 11))),
+        ("sub r11, r10", Box::new(|e| e.alu_rr(AluOp::Sub, 11, 10))),
+        ("and r10, r11", Box::new(|e| e.alu_rr(AluOp::And, 10, 11))),
+        ("or rbx, r12", Box::new(|e| e.alu_rr(AluOp::Or, 3, 12))),
+        ("xor r10, r11", Box::new(|e| e.alu_rr(AluOp::Xor, 10, 11))),
+        ("imul r11, r10", Box::new(|e| e.alu_rr(AluOp::Mul, 11, 10))),
+        ("sub r14, 1", Box::new(|e| e.alu_ri(AluOp::Sub, 14, 1))),
+        ("and r10, 15", Box::new(|e| e.alu_ri(AluOp::And, 10, 15))),
+        ("or r11, 15", Box::new(|e| e.alu_ri(AluOp::Or, 11, 15))),
+        ("add r13, 16", Box::new(|e| e.alu_ri(AluOp::Add, 13, 16))),
+        ("sub rsp, 4104", Box::new(|e| e.alu_ri(AluOp::Sub, 4, 4104))),
+        ("add rsp, 24", Box::new(|e| e.alu_ri(AluOp::Add, 4, 24))),
+        ("cmp r10, 0x13", Box::new(|e| e.cmp_ri(10, 0x13))),
+        ("cmp rax, 0x4b", Box::new(|e| e.cmp_ri(0, 0x4b))),
+        ("cmp r11, -1", Box::new(|e| e.cmp_ri(11, -1))),
+        ("cmp r10, r11", Box::new(|e| e.cmp_rr(10, 11))),
+        ("shl r10, 4", Box::new(|e| e.shift(ShiftOp::Shl, 10, 4))),
+        ("sar r11, 4", Box::new(|e| e.shift(ShiftOp::Sar, 11, 4))),
+        ("shr rax, 6", Box::new(|e| e.shift(ShiftOp::Shr, 0, 6))),
+        (
+            "setl r10b\n movzx r10, r10b",
+            Box::new(|e| e.setcc(Cond::Lt, 10)),
+        ),
+        (
+            "sete sil\n movzx rsi, sil",
+            Box::new(|e| e.setcc(Cond::Eq, 6)),
+        ),
+        (
+            "seto al\n movzx rax, al",
+            Box::new(|e| e.setcc(Cond::Ovf, 0)),
+        ),
+        ("push r12", Box::new(|e| e.push_reg(12))),
+        ("push rbx", Box::new(|e| e.push_reg(3))),
+        ("pop r15", Box::new(|e| e.pop_reg(15))),
+        ("cqo", Box::new(|e| e.cqo())),
+        ("idiv r11", Box::new(|e| e.idiv(11))),
+        ("ret", Box::new(|e| e.ret())),
+        ("ud2", Box::new(|e| e.ud2())),
+    ];
+    let mut mine = Vec::new();
+    let mut asm = String::from(".intel_syntax noprefix\n");
+    for (txt, f) in &cases {
+        let mut e = X86Emitter::new();
+        f(&mut e);
+        mine.push(e.buf);
+        asm.push_str(&format!("    {txt}\n"));
+    }
+    let bytes = assemble("x86_64-linux-gnu", &asm, "x86_cases");
+    let mut off = 0;
+    for (k, (txt, _)) in cases.iter().enumerate() {
+        let n = mine[k].len();
+        assert_eq!(&bytes[off..off + n], &mine[k][..], "`{txt}`");
+        off += n;
+    }
+    assert_eq!(off, bytes.len());
+    // Branch encodings are rel32 by construction.
+    let mut e = X86Emitter::new();
+    let p = e.jcc32(Cond::Ovf);
+    assert_eq!(&e.buf[..p], &[0x0F, 0x80]);
+    let mut e = X86Emitter::new();
+    e.jmp32();
+    e.call32();
+    assert_eq!(e.buf[0], 0xE9);
+    assert_eq!(e.buf[5], 0xE8);
+}
+
+// ---------------------------------------------------------------------------------------------
+// AArch64 objects: ELF via ld.lld, Mach-O structure + ld64.lld.
+// ---------------------------------------------------------------------------------------------
+
+const AARCH64_STUBS: &str = r#"
+typedef unsigned long u64;
+void beamrt_yield(void *c) {}
+void beamrt_gc_alloc(void *c, u64 w) {}
+void beamrt_grow_stack(void *c, u64 b) {}
+void beamrt_raise(void *c, u64 k, u64 r) {}
+u64 beamrt_bif_add(void *c, u64 a, u64 b) { return 0x13; }
+u64 beamrt_bif_sub(void *c, u64 a, u64 b) { return 0x13; }
+u64 beamrt_bif_mul(void *c, u64 a, u64 b) { return 0x13; }
+u64 beamrt_bif_int_div(void *c, u64 a, u64 b) { return 0x13; }
+u64 beamrt_bif_rem(void *c, u64 a, u64 b) { return 0x13; }
+long beamrt_bif_cmp(void *c, u64 a, u64 b, u64 exact) { return 0; }
+u64 beamrt_apply_mfa(void *c, u64 m, u64 f, u64 n) { return 0; }
+u64 beamrt_apply_fun(void *c, u64 fun, u64 n) { return 0; }
+u64 beamrt_make_fun(void *c, u64 xentry, u64 arity, u64 nfree) { return 0x13; }
+u64 beamrt_prim(void *c, u64 desc, u64 nargs) { return 0; }
+u64 beamrt_send(void *c, u64 p, u64 m, u64 u) { return m; }
+u64 beamrt_recv_peek(void *c) { return 0x13; }
+u64 beamrt_recv_wait(void *c, u64 t) { return 1; }
+void beamrt_recv_remove(void *c) {}
+"#;
+
+#[test]
+fn elf_aarch64_object_links_with_lld() {
+    if !have("clang") || !have("ld.lld") {
+        eprintln!("skipping: clang/ld.lld missing");
+        return;
+    }
+    let dir = work_dir("aarch64_elf");
+    let prog = compile(Target::LinuxAArch64);
+    assert!(prog
+        .relocs
+        .iter()
+        .all(|r| r.kind == beamc_core::encode::RelocKind::AArch64Call26));
+    let obj = write_object(&prog).unwrap();
+    let p = dir.join("beamc_e2e.o");
+    std::fs::write(&p, &obj).unwrap();
+    let re = run(Command::new("readelf").args(["-a", "-W"]).arg(&p));
+    std::fs::write(dir.join("readelf.txt"), &re).unwrap();
+    assert!(re.contains("AArch64"));
+    assert!(re.contains("R_AARCH64_CALL26") && re.contains("R_AARCH64_ABS64"));
+    let stubs = dir.join("stubs.c");
+    std::fs::write(&stubs, AARCH64_STUBS).unwrap();
+    let stubs_o = dir.join("stubs.o");
+    run(Command::new("clang")
+        .args([
+            "--target=aarch64-linux-gnu",
+            "-ffreestanding",
+            "-fPIC",
+            "-O1",
+            "-c",
+            "-o",
+        ])
+        .arg(&stubs_o)
+        .arg(&stubs));
+    let so = dir.join("libbeamc_e2e.so");
+    run(Command::new("ld.lld")
+        .args(["-m", "aarch64linux", "-shared", "--no-undefined", "-o"])
+        .arg(&so)
+        .arg(&p)
+        .arg(&stubs_o));
+    let syms = run(Command::new("readelf").args(["--dyn-syms", "-W"]).arg(&so));
+    assert!(syms.contains("beamc_cabi__bt__fib__1"));
+    // Every BL to a runtime helper was resolved by the linker: no remaining zero imm26.
+    let text = obj_elf::read_section(&std::fs::read(&so).unwrap(), ".text").unwrap();
+    let bls = text
+        .chunks(4)
+        .filter(|w| (u32::from_le_bytes((*w).try_into().unwrap()) & 0xFC00_0000) == 0x9400_0000);
+    assert!(bls.clone().count() > 10);
+    assert!(bls
+        .into_iter()
+        .all(|w| u32::from_le_bytes(w.try_into().unwrap()) != 0x9400_0000));
+}
+
+#[test]
+fn macho_arm64_object_structure() {
+    let prog = compile(Target::MacOSAArch64);
+    let obj = write_object(&prog).unwrap();
+    let dir = work_dir("macho");
+    std::fs::write(dir.join("beamc_e2e.o"), &obj).unwrap();
+    let m = obj_macho::parse_macho(&obj).unwrap();
+    assert_eq!(m.cputype, obj_macho::CPU_TYPE_ARM64);
+    assert_eq!(m.filetype, obj_macho::MH_OBJECT);
+    assert_eq!(
+        m.load_commands,
+        vec![
+            obj_macho::LC_SEGMENT_64,
+            obj_macho::LC_BUILD_VERSION,
+            obj_macho::LC_SYMTAB,
+            obj_macho::LC_DYSYMTAB
+        ]
+    );
+    let names: Vec<_> = m
+        .sections
+        .iter()
+        .map(|s| format!("{},{}", s.0, s.1))
+        .collect();
+    assert_eq!(
+        names,
+        vec!["__TEXT,__text", "__TEXT,__const", "__DATA,__const"]
+    );
+    assert_eq!(m.sections[0].3 as usize, prog.text.len());
+    assert!(
+        m.symbols.iter().all(|s| s.0.starts_with('_')),
+        "Darwin symbols need a leading underscore"
+    );
+    let sym = |n: &str| {
+        m.symbols
+            .iter()
+            .position(|s| s.0 == n)
+            .unwrap_or_else(|| panic!("{n} missing")) as u32
+    };
+    let yield_idx = sym("_beamrt_yield");
+    assert!(
+        m.symbols[yield_idx as usize].1 == 0x01,
+        "runtime helper is N_UNDF|N_EXT"
+    );
+    assert_eq!(m.symbols[sym("_beamc_cabi__bt__fib__1") as usize].1, 0x0F);
+    // BRANCH26 (type 2, pcrel, 4 bytes, extern) against helpers; UNSIGNED pointers in __DATA,__const.
+    let br: Vec<_> = m.relocs.iter().filter(|r| r.0 == 1).collect();
+    assert!(br
+        .iter()
+        .all(|r| r.6 == obj_macho::ARM64_RELOC_BRANCH26 && r.3 && r.4 == 2 && r.5));
+    assert!(br.iter().any(|r| r.2 == yield_idx));
+    let ptrs: Vec<_> = m.relocs.iter().filter(|r| r.0 == 3).collect();
+    assert_eq!(ptrs.len(), prog.relro_relocs.len());
+    assert!(ptrs
+        .iter()
+        .all(|r| r.6 == obj_macho::ARM64_RELOC_UNSIGNED && !r.3 && r.4 == 3));
+    // Page/pageoff relocations map to ARM64_RELOC_PAGE21 / PAGEOFF12.
+    let mut p2 = prog.clone();
+    p2.relocs.push(beamc_core::encode::Relocation {
+        offset: 0,
+        symbol: "beamc_atom_table".into(),
+        kind: beamc_core::encode::RelocKind::AArch64AdrpPage21,
+        addend: 0,
+    });
+    p2.relocs.push(beamc_core::encode::Relocation {
+        offset: 4,
+        symbol: "beamc_atom_table".into(),
+        kind: beamc_core::encode::RelocKind::AArch64AddLo12,
+        addend: 0,
+    });
+    let m2 = obj_macho::parse_macho(&write_object(&p2).unwrap()).unwrap();
+    assert!(m2
+        .relocs
+        .iter()
+        .any(|r| r.6 == obj_macho::ARM64_RELOC_PAGE21 && r.3));
+    assert!(m2
+        .relocs
+        .iter()
+        .any(|r| r.6 == obj_macho::ARM64_RELOC_PAGEOFF12 && !r.3));
+    // x18 is never written: no instruction has Rd = x18 (bits 0..4) in a data-processing form.
+    let text = &prog.text;
+    for w in text.chunks(4) {
+        let w = u32::from_le_bytes(w.try_into().unwrap());
+        let is_branch = (w & 0x7C00_0000) == 0x1400_0000 || (w & 0xFF00_0010) == 0x5400_0000;
+        if !is_branch && w != a64::RET && w != a64::BRK0 {
+            assert_ne!(w & 31, 18, "instruction {w:#010x} targets x18");
+        }
+    }
+    if have("ld64.lld") {
+        let out = dir.join("libbeamc_e2e.dylib");
+        let o = Command::new("ld64.lld")
+            .args([
+                "-arch",
+                "arm64",
+                "-platform_version",
+                "macos",
+                "11.0",
+                "11.0",
+                "-dylib",
+                "-undefined",
+                "dynamic_lookup",
+                "-o",
+            ])
+            .arg(&out)
+            .arg(dir.join("beamc_e2e.o"))
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "ld64.lld: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// V4 soft-RT lowering.
+// ---------------------------------------------------------------------------------------------
+
+fn tiny_loop(with_check: bool) -> SsaFunction {
+    let (mut f, b0, p) = Fb::new(0, 0, &[I], &[I], CallConv::UnboxedWorker);
+    let (b1, lp) = f.block(&[I]);
+    let (b2, _) = f.block(&[]);
+    f.t(
+        b0,
+        SsaTerm::Jump {
+            target: b1,
+            args: vec![p[0]],
+        },
+    );
+    if with_check {
+        f.i(b1, SsaInstr::RedsCheck { cost: 1 });
+    }
+    let z = f.small(b1, I, 0);
+    let c = f.v(B);
+    f.i(
+        b1,
+        SsaInstr::CmpEq {
+            dst: c,
+            lhs: lp[0],
+            rhs: z,
+        },
+    );
+    let (b3, _) = f.block(&[]);
+    f.branch(b1, c, b2, vec![], b3, vec![]);
+    let one = f.small(b3, I, 1);
+    let n = f.bin(b3, I, "sub", lp[0], one, None);
+    f.t(
+        b3,
+        SsaTerm::Jump {
+            target: b1,
+            args: vec![n],
+        },
+    );
+    f.t(b2, SsaTerm::Return(vec![lp[0]]));
+    f.done()
+}
+
+#[test]
+fn cycle_reduction_checker_rejects_unchecked_loops_and_inserter_fixes_them() {
+    let raw = tiny_loop(false);
+    assert!(
+        lower_rt::verify_cycle_reductions(&raw).is_err(),
+        "loop without RedsCheck must be rejected"
+    );
+    let fixed = lower_rt::insert_cycle_reductions(&raw);
+    lower_rt::verify_cycle_reductions(&fixed).unwrap();
+    assert!(
+        matches!(fixed.blocks[1].instrs[0], SsaInstr::RedsCheck { cost: 1 }),
+        "loop header gets the check"
+    );
+    assert!(
+        matches!(fixed.blocks[0].instrs[0], SsaInstr::RedsCheck { cost: 1 }),
+        "entry charges one reduction"
+    );
+    // A check placed *after* a side exit does not cover a cycle through that exit.
+    let (mut f, b0, p) = Fb::new(0, 0, &[T], &[T], CallConv::Boxed);
+    let (b1, lp) = f.block(&[T]);
+    f.t(
+        b0,
+        SsaTerm::Jump {
+            target: b1,
+            args: vec![p[0]],
+        },
+    );
+    let u = f.v(I);
+    f.i(
+        b1,
+        SsaInstr::UnboxI64 {
+            dst: u,
+            src: lp[0],
+            fail: b1,
+        },
+    );
+    let _ = u;
+    f.i(b1, SsaInstr::RedsCheck { cost: 1 });
+    f.t(b1, SsaTerm::Return(vec![lp[0]]));
+    // b1 has params, so the self side-exit is structurally invalid; build the zero-param variant.
+    let mut g = f.done();
+    g.blocks[1].params.clear();
+    g.blocks[0].term = SsaTerm::Jump {
+        target: BlockId(1),
+        args: vec![],
+    };
+    g.blocks[1].instrs[0] = SsaInstr::UnboxI64 {
+        dst: u,
+        src: p[0],
+        fail: BlockId(1),
+    };
+    g.blocks[1].term = SsaTerm::Return(vec![p[0]]);
+    assert!(
+        lower_rt::verify_cycle_reductions(&g).is_err(),
+        "check after the side exit must not count"
+    );
+    let g2 = lower_rt::insert_cycle_reductions(&g);
+    lower_rt::verify_cycle_reductions(&g2).unwrap();
+    // Already-checked loop is accepted as-is.
+    lower_rt::verify_cycle_reductions(&lower_rt::insert_cycle_reductions(&tiny_loop(true)))
+        .unwrap();
+}
+
+#[test]
+fn heap_checks_cover_allocation_runs_and_stackmaps_omit_scalars() {
+    let prog = test_program();
+    let low: LowProgram = lower_rt::lower_program(&prog, Target::LinuxX86_64).unwrap();
+    // buildlist loop body: HeapCheck(4) = BoxI64 (2, bignum worst case) + cons (2) before the run.
+    let bl = &low.functions[12].ssa;
+    let body = &bl.blocks[4].instrs;
+    assert!(
+        matches!(body[0], SsaInstr::HeapCheck { words: 4 }),
+        "got {:?}",
+        body[0]
+    );
+    lower_rt::verify_heap_checks(bl).unwrap();
+    let mut broken = bl.clone();
+    broken.blocks[4].instrs[0] = SsaInstr::HeapCheck { words: 3 };
+    assert!(lower_rt::verify_heap_checks(&broken).is_err());
+    // Its HeapCheck safepoint keeps the list (Term) as a root but omits the unboxed counter.
+    let sp = low.functions[12]
+        .safepoints
+        .iter()
+        .find(|s| s.block == 4 && s.instr == 0)
+        .expect("heap safepoint");
+    assert_eq!(sp.roots.len(), 1);
+    assert_eq!(sp.roots[0].1, GcRootKind::TaggedTerm);
+    assert_eq!(bl.val_types[sp.roots[0].0 .0 as usize], ValType::Term);
+    // fib: n is live across the first recursive call (root), r1 across the second.
+    let fib = &low.functions[1];
+    let calls: Vec<_> = fib.safepoints.iter().filter(|s| s.block == 2).collect();
+    assert!(calls
+        .iter()
+        .all(|s| s.roots.iter().all(|r| r.1 == GcRootKind::TaggedTerm)));
+    assert!(calls.iter().any(|s| s.roots.len() == 1));
+    // Use-before-def and non-SSA inputs are rejected.
+    let mut bad = prog.functions[0].clone();
+    bad.blocks[0].instrs.insert(
+        0,
+        SsaInstr::Add {
+            dst: ValId(2),
+            lhs: ValId(0),
+            rhs: ValId(1),
+            overflow: None,
+        },
+    );
+    assert!(lower_rt::lower_function(&bad).is_err());
+    let mut undef = prog.functions[0].clone();
+    undef.val_types.push(T);
+    undef.blocks[0].term = SsaTerm::Return(vec![ValId(3)]);
+    assert!(lower_rt::lower_function(&undef).is_err());
+}
+
+// ---------------------------------------------------------------------------------------------
+// V6 RegAlloc validator.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn regalloc_validator_accepts_valid_and_rejects_invalid_witnesses() {
+    let prog = test_program();
+    let low = lower_rt::lower_program(&prog, Target::LinuxX86_64).unwrap();
+    for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+        let base = mach::select_and_validate(&low, target, &[]).unwrap();
+        assert!(base
+            .functions
+            .iter()
+            .all(|f| f.regalloc_source == RegAllocSource::Baseline));
+        // Feeding the baseline allocation back as an oracle witness is accepted.
+        let ws: Vec<FuncRegAllocWitness> =
+            base.functions.iter().map(|f| f.regalloc.clone()).collect();
+        let with = mach::select_and_validate(&low, target, &ws).unwrap();
+        assert!(with
+            .functions
+            .iter()
+            .all(|f| f.regalloc_source == RegAllocSource::Witness));
+        assert_eq!(with.functions[1].ops, base.functions[1].ops);
+        let fib = &low.functions[1].ssa;
+        let lv = lower_rt::compute_liveness(fib);
+        let good = &ws[1];
+        mach::validate_regalloc(fib, &lv, target, good).unwrap();
+        let ri = mach::reg_info(target);
+        // 1. Pinned register (ctx / reds / heap) is rejected.
+        for pinned in [ri.ctx, ri.reds, ri.heap, ri.s0, ri.s1] {
+            let mut w = good.clone();
+            let k = w
+                .assignments
+                .iter()
+                .position(|a| matches!(a.1, PhysLoc::Reg(_)))
+                .unwrap();
+            w.assignments[k].1 = PhysLoc::Reg(pinned);
+            assert!(
+                mach::validate_regalloc(fib, &lv, target, &w).is_err(),
+                "pinned/scratch r{pinned} accepted"
+            );
+        }
+        if target != Target::LinuxX86_64 {
+            let mut w = good.clone();
+            let k = w
+                .assignments
+                .iter()
+                .position(|a| matches!(a.1, PhysLoc::Reg(_)))
+                .unwrap();
+            w.assignments[k].1 = PhysLoc::Reg(18);
+            assert!(
+                mach::validate_regalloc(fib, &lv, target, &w).is_err(),
+                "x18 accepted"
+            );
+        }
+        // 2. Two simultaneously-live values in one register.
+        let mut w = good.clone();
+        let live_pair = {
+            // n (param) and `two` are both live at the CmpLt.
+            let n = fib.blocks[0].params[0];
+            let two = match fib.blocks[0]
+                .instrs
+                .iter()
+                .find(|i| matches!(i, SsaInstr::ConstSmall { .. }))
+                .unwrap()
+            {
+                SsaInstr::ConstSmall { dst, .. } => *dst,
+                _ => unreachable!(),
+            };
+            (n, two)
+        };
+        let loc_n = w.assignments.iter().find(|a| a.0 == live_pair.0).unwrap().1;
+        let k = w
+            .assignments
+            .iter()
+            .position(|a| a.0 == live_pair.1)
+            .unwrap();
+        w.assignments[k].1 = loc_n;
+        assert!(
+            mach::validate_regalloc(fib, &lv, target, &w).is_err(),
+            "interference accepted"
+        );
+        // 3. Value live across a call kept in a (caller-saved) register: r1 = fib(n-1) is live
+        //    across the second recursive call.
+        let r1 = fib.blocks[2]
+            .instrs
+            .iter()
+            .find_map(|i| match i {
+                SsaInstr::CallDirect { dsts, .. } => Some(dsts[0]),
+                _ => None,
+            })
+            .unwrap();
+        let mut w = good.clone();
+        let k = w.assignments.iter().position(|a| a.0 == r1).unwrap();
+        w.assignments[k].1 = PhysLoc::Reg(ri.alloc[ri.alloc.len() - 1]);
+        assert!(
+            mach::validate_regalloc(fib, &lv, target, &w).is_err(),
+            "value across safepoint in register accepted"
+        );
+        // 4. Spill slot outside the frame / misaligned; unsorted; missing value.
+        let mut w = good.clone();
+        w.assignments[0].1 = PhysLoc::SpillSlot(w.frame_size as i32);
+        assert!(mach::validate_regalloc(fib, &lv, target, &w).is_err());
+        let mut w = good.clone();
+        w.assignments[0].1 = PhysLoc::SpillSlot(4);
+        assert!(mach::validate_regalloc(fib, &lv, target, &w).is_err());
+        let mut w = good.clone();
+        w.assignments.swap(0, 1);
+        assert!(mach::validate_regalloc(fib, &lv, target, &w).is_err());
+        let mut w = good.clone();
+        w.assignments.remove(2);
+        assert!(mach::validate_regalloc(fib, &lv, target, &w).is_err());
+        // 5. FPR locations (canonical `Reg(32..64)`) and out-of-range numbers are rejected.
+        for fr in [
+            mach::FPR_BASE,
+            mach::FPR_BASE + 15,
+            mach::REG_LIMIT - 1,
+            mach::REG_LIMIT,
+            255,
+        ] {
+            let mut w = good.clone();
+            let k = w
+                .assignments
+                .iter()
+                .position(|a| matches!(a.1, PhysLoc::Reg(_)))
+                .unwrap();
+            w.assignments[k].1 = PhysLoc::Reg(fr);
+            assert!(
+                mach::validate_regalloc(fib, &lv, target, &w).is_err(),
+                "Reg({fr}) accepted"
+            );
+            let mut ws3 = ws.clone();
+            ws3[1] = w;
+            let fb = mach::select_and_validate(&low, target, &ws3).unwrap();
+            assert_eq!(
+                fb.functions[1].regalloc_source,
+                RegAllocSource::BaselineAfterRejectedWitness
+            );
+        }
+        // A rejected witness falls back to the baseline allocator instead of failing.
+        let mut ws2 = ws.clone();
+        ws2[1].assignments[0].1 = PhysLoc::Reg(ri.ctx);
+        let fb = mach::select_and_validate(&low, target, &ws2).unwrap();
+        assert_eq!(
+            fb.functions[1].regalloc_source,
+            RegAllocSource::BaselineAfterRejectedWitness
+        );
+        assert_eq!(fb.functions[1].ops, base.functions[1].ops);
+    }
+}
+
+#[test]
+fn stackmaps_and_pcln_are_emitted_per_safepoint() {
+    for target in [
+        Target::LinuxX86_64,
+        Target::LinuxAArch64,
+        Target::MacOSAArch64,
+    ] {
+        let p = compile(target);
+        let mut pcs: Vec<u32> = p.stack_maps.iter().map(|s| s.pc_offset).collect();
+        let n = pcs.len();
+        assert!(n > 40, "{target:?}: {n} stack maps");
+        pcs.dedup();
+        assert_eq!(pcs.len(), n, "pc offsets unique");
+        for sm in &p.stack_maps {
+            assert!((sm.pc_offset as usize) <= p.text.len());
+            for r in &sm.roots {
+                assert_eq!(r.loc_kind, abi::GcLocKind::StackSlot);
+                assert!(r.reg_or_slot >= 0 && (r.reg_or_slot as u16) < sm.frame_size);
+            }
+        }
+        // Every pcln entry after a function start maps a safepoint pc.
+        for pc in p
+            .pcln
+            .iter()
+            .filter(|e| !p.funcs.iter().any(|f| f.text_offset == e.pc_offset))
+        {
+            assert!(p.stack_maps.iter().any(|s| s.pc_offset == pc.pc_offset));
+            assert_eq!(pc.inline_parent, -1);
+        }
+        assert!(p.funcs.iter().all(|f| f.text_len > 0));
+        assert_eq!(
+            p.funcs.iter().filter(|f| f.cabi_symbol.is_some()).count(),
+            25,
+            "sum8 (8 args) has no C wrapper"
+        );
+    }
+}
+
+#[test]
+fn symbol_mangling_is_injective() {
+    let mut s = String::new();
+    beamc_core::encode::mangle_into(&mut s, "Elixir.Foo_bar+");
+    assert_eq!(s, "Elixir_2eFoo_5fbar_2b");
+    assert!(!s.contains("__"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// CAS.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn cas_sha256_vectors_and_roundtrip() {
+    assert_eq!(
+        beamc_driver::cas::hex(&Sha256::digest(b"")),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert_eq!(
+        beamc_driver::cas::hex(&Sha256::digest(b"abc")),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    let long = vec![b'a'; 1_000_000];
+    assert_eq!(
+        beamc_driver::cas::hex(&Sha256::digest(&long)),
+        "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+    );
+    let dir = work_dir("cas");
+    let _ = std::fs::remove_dir_all(&dir);
+    let cas = Cas::open(&dir).unwrap();
+    let k1 = module_key(Target::LinuxX86_64, b"FOR1....BEAM-a", b"spec0");
+    let k2 = module_key(Target::LinuxX86_64, b"FOR1....BEAM-a", b"spec1");
+    let k3 = module_key(Target::LinuxAArch64, b"FOR1....BEAM-a", b"spec0");
+    assert_ne!(k1, k2);
+    assert_ne!(k1, k3);
+    assert_eq!(
+        program_key(Target::LinuxX86_64, &[k1, k2], b""),
+        program_key(Target::LinuxX86_64, &[k2, k1], b"")
+    );
+    let obj = write_object(&compile(Target::LinuxX86_64)).unwrap();
+    let (b, hit) = cas
+        .get_or_build(&k1, || Ok::<_, std::io::Error>(obj.clone()))
+        .unwrap();
+    assert!(!hit);
+    assert_eq!(b, obj);
+    let (b2, hit2) = cas
+        .get_or_build(&k1, || -> Result<Vec<u8>, std::io::Error> {
+            panic!("must hit")
+        })
+        .unwrap();
+    assert!(hit2);
+    assert_eq!(b2, obj);
+    assert!(cas.path_of(&k1).starts_with(&dir));
+    // Deterministic codegen: same input, byte-identical object.
+    assert_eq!(write_object(&compile(Target::LinuxX86_64)).unwrap(), obj);
+}
+
+#[test]
+fn compiles_with_aarch64_targets_and_x86_identically_shaped_tables() {
+    let x = compile(Target::LinuxX86_64);
+    let a = compile(Target::LinuxAArch64);
+    let m = compile(Target::MacOSAArch64);
+    assert_eq!(
+        a.text, m.text,
+        "Linux and macOS AArch64 share code; only object format differs"
+    );
+    assert_eq!(x.funcs.len(), a.funcs.len());
+    assert_eq!(x.stack_maps.len(), a.stack_maps.len());
+    assert_eq!(a.text.len() % 4, 0);
+    let _ = Cond::Eq;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Aeneas structural gate for Track 2 core files: no `?` / `return` inside nested loops.
+// ---------------------------------------------------------------------------------------------
+
+fn strip_code(line: &str) -> String {
+    let b = line.as_bytes();
+    let mut out = String::new();
+    let mut in_str = false;
+    let mut i = 0;
+    while i < b.len() {
+        if !in_str && b[i] == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
+            break;
+        }
+        if b[i] == b'"' && (i == 0 || b[i - 1] != b'\\') {
+            in_str = !in_str;
+            out.push(' ');
+        } else if in_str {
+            out.push(' ');
+        } else if b[i] == b'\'' && i + 2 < b.len() && b[i + 2] == b'\'' {
+            out.push_str("   ");
+            i += 2;
+        } else {
+            out.push(b[i] as char);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Returns `file:line` of every `?` / `return` at loop depth >= 2 within a function.
+fn nested_loop_exits(path: &Path) -> Vec<String> {
+    let src = std::fs::read_to_string(path).unwrap();
+    let mut stack: Vec<&str> = Vec::new();
+    let mut pending: Option<&str> = None;
+    let mut found = Vec::new();
+    for (no, raw) in src.lines().enumerate() {
+        let line = strip_code(raw);
+        let bytes = line.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            let rest = &line[i..];
+            let word_start =
+                i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            let kw = |k: &str| {
+                word_start
+                    && rest.starts_with(k)
+                    && rest[k.len()..]
+                        .chars()
+                        .next()
+                        .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+            };
+            if kw("fn") {
+                pending = Some("fn");
+                i += 2;
+                continue;
+            }
+            if kw("while") || kw("loop") || kw("for") {
+                if pending != Some("fn") {
+                    pending = Some("loop");
+                }
+                i += 1;
+                continue;
+            }
+            let exit = (bytes[i] == b'?'
+                && i > 0
+                && (bytes[i - 1] == b')'
+                    || bytes[i - 1] == b']'
+                    || bytes[i - 1].is_ascii_alphanumeric()))
+                || kw("return");
+            match bytes[i] {
+                b'{' => {
+                    stack.push(pending.take().unwrap_or("blk"));
+                }
+                b'}' => {
+                    stack.pop();
+                }
+                _ => {}
+            }
+            if exit {
+                let depth = stack
+                    .iter()
+                    .rev()
+                    .take_while(|k| **k != "fn")
+                    .filter(|k| **k == "loop")
+                    .count();
+                if depth >= 2 {
+                    found.push(format!("{}:{}: {}", path.display(), no + 1, raw.trim()));
+                }
+            }
+            i += 1;
+        }
+    }
+    found
+}
+
+#[test]
+fn aeneas_no_exits_inside_nested_loops() {
+    let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../beamc-core/src");
+    let mut all = Vec::new();
+    for f in [
+        "lower_rt.rs",
+        "mach.rs",
+        "encode/mod.rs",
+        "encode/x86_64.rs",
+        "encode/aarch64.rs",
+    ] {
+        all.extend(nested_loop_exits(&core.join(f)));
+    }
+    assert!(
+        all.is_empty(),
+        "`?`/`return` inside nested loops (Charon/Aeneas):\n{}",
+        all.join("\n")
+    );
+    // The checker itself flags the pattern.
+    let dir = work_dir("aeneas_gate");
+    let probe = dir.join("probe.rs");
+    std::fs::write(&probe, "fn f() -> Result<(), ()> {\n    while a {\n        while b {\n            g()?;\n        }\n    }\n    Ok(())\n}\n").unwrap();
+    assert_eq!(nested_loop_exits(&probe).len(), 1);
+}

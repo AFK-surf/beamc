@@ -1,25 +1,667 @@
 //! Pure Rust Linux x86-64 (System V AMD64) machine code encoder.
+//!
+//! Encodes `MachOp` into raw bytes (REX, ModR/M, SIB, disp8/disp32, imm8/imm32/imm64,
+//! `call rel32`, `jmp rel32`, `jcc rel32`), resolves local labels and direct calls between
+//! compiled functions, emits `R_X86_64_PLT32` relocations for runtime helpers, and generates
+//! C-ABI entry wrappers (`beamc_cabi__*`) that set up the pinned registers.
 
-use alloc::vec::Vec;
-use crate::encode::CompiledProgram;
-use crate::mach::PhysMachProgram;
+// The Aeneas-extractable subset is written on purpose with explicit `while` loops, `match`
+// instead of `Option` combinators, comparisons instead of `Range::contains`, and `Vec::resize`.
+#![allow(
+    clippy::slow_vector_initialization,
+    clippy::manual_range_contains,
+    clippy::manual_map,
+    clippy::manual_filter,
+    clippy::manual_is_multiple_of,
+    clippy::manual_div_ceil,
+    clippy::match_like_matches_macro,
+    clippy::collapsible_match,
+    clippy::implicit_saturating_add,
+    clippy::needless_range_loop,
+    clippy::too_many_arguments
+)]
+
+use crate::abi::{
+    CTX_OFF_HEAP_TOP, CTX_OFF_REDS_LEFT, CTX_OFF_SAVED_PC, CTX_OFF_SAVED_SP, CTX_OFF_SCHED_OS_SP,
+    CTX_OFF_X_REGS, CTX_X_REG_COUNT,
+};
+use crate::encode::{
+    enc_err, finish_program, patch_u32, prim_bases, put_u32, put_u64, sym_ref_name,
+    CompiledProgram, FuncFixup, FuncLayout, RelocKind, Relocation,
+};
+use crate::mach::{
+    rt_sym_name, AluOp, Cond, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp, SymRef, X86_ARGS,
+    X86_RETS,
+};
 use crate::{CompileError, Target};
+use alloc::string::String;
+use alloc::vec::Vec;
 
-pub fn encode(prog: &PhysMachProgram) -> Result<CompiledProgram, CompileError> {
-    let mut text = Vec::new();
+pub const RAX: u8 = 0;
+pub const RCX: u8 = 1;
+pub const RDX: u8 = 2;
+pub const RBX: u8 = 3;
+pub const RSP: u8 = 4;
+pub const RBP: u8 = 5;
+pub const RSI: u8 = 6;
+pub const RDI: u8 = 7;
+pub const R8: u8 = 8;
+pub const R9: u8 = 9;
+pub const R10: u8 = 10;
+pub const R11: u8 = 11;
+pub const R12: u8 = 12;
+pub const R13: u8 = 13;
+pub const R14: u8 = 14;
+pub const R15: u8 = 15;
+
+pub fn cond_code(c: Cond) -> u8 {
+    match c {
+        Cond::Ovf | Cond::MulOvf => 0x0,
+        Cond::NoOvf => 0x1,
+        Cond::Ult => 0x2,
+        Cond::Uge => 0x3,
+        Cond::Eq => 0x4,
+        Cond::Ne => 0x5,
+        Cond::Ule => 0x6,
+        Cond::Ugt => 0x7,
+        Cond::Lt => 0xC,
+        Cond::Ge => 0xD,
+        Cond::Le => 0xE,
+        Cond::Gt => 0xF,
+    }
+}
+
+/// Raw x86-64 instruction emitter (usable standalone for encoding tests).
+pub struct X86Emitter {
+    pub buf: Vec<u8>,
+}
+
+fn fits_i8(v: i64) -> bool {
+    v >= -128 && v <= 127
+}
+
+impl X86Emitter {
+    pub fn new() -> Self {
+        X86Emitter { buf: Vec::new() }
+    }
+
+    fn b(&mut self, x: u8) {
+        self.buf.push(x);
+    }
+
+    fn rex(&mut self, w: bool, r: u8, x: u8, base: u8, force: bool) {
+        let v = 0x40
+            | (if w { 8 } else { 0 })
+            | (((r >> 3) & 1) << 2)
+            | (((x >> 3) & 1) << 1)
+            | ((base >> 3) & 1);
+        if v != 0x40 || force {
+            self.b(v);
+        }
+    }
+
+    fn opcode(&mut self, op: &[u8]) {
+        let mut i = 0;
+        while i < op.len() {
+            self.b(op[i]);
+            i += 1;
+        }
+    }
+
+    /// `op reg, rm` with a register-direct ModR/M.
+    pub fn op_rr(&mut self, w: bool, op: &[u8], reg: u8, rm: u8, force_rex: bool) {
+        self.rex(w, reg, 0, rm, force_rex);
+        self.opcode(op);
+        self.b(0xC0 | ((reg & 7) << 3) | (rm & 7));
+    }
+
+    /// `op reg, [base + disp]`.
+    pub fn op_mem(&mut self, w: bool, op: &[u8], reg: u8, base: u8, disp: i32) {
+        self.rex(w, reg, 0, base, false);
+        self.opcode(op);
+        let r = (reg & 7) << 3;
+        let bl = base & 7;
+        let d = disp as i64;
+        if d == 0 && bl != 5 {
+            self.b(r | bl);
+            if bl == 4 {
+                self.b(0x24);
+            }
+        } else if fits_i8(d) {
+            self.b(0x40 | r | bl);
+            if bl == 4 {
+                self.b(0x24);
+            }
+            self.b(disp as u8);
+        } else {
+            self.b(0x80 | r | bl);
+            if bl == 4 {
+                self.b(0x24);
+            }
+            put_u32(&mut self.buf, disp as u32);
+        }
+    }
+
+    pub fn mov_rr(&mut self, dst: u8, src: u8) {
+        self.op_rr(true, &[0x89], src, dst, false);
+    }
+
+    pub fn mov_ri(&mut self, dst: u8, imm: u64) {
+        if imm <= 0xFFFF_FFFF {
+            self.rex(false, 0, 0, dst, false);
+            self.b(0xB8 + (dst & 7));
+            put_u32(&mut self.buf, imm as u32);
+        } else if (imm as i64) >= -(1i64 << 31) && (imm as i64) < (1i64 << 31) {
+            self.op_rr(true, &[0xC7], 0, dst, false);
+            put_u32(&mut self.buf, imm as u32);
+        } else {
+            self.rex(true, 0, 0, dst, false);
+            self.b(0xB8 + (dst & 7));
+            put_u64(&mut self.buf, imm);
+        }
+    }
+
+    pub fn load(&mut self, dst: u8, base: u8, disp: i32) {
+        self.op_mem(true, &[0x8B], dst, base, disp);
+    }
+
+    pub fn store(&mut self, src: u8, base: u8, disp: i32) {
+        self.op_mem(true, &[0x89], src, base, disp);
+    }
+
+    pub fn lea(&mut self, dst: u8, base: u8, disp: i32) {
+        self.op_mem(true, &[0x8D], dst, base, disp);
+    }
+
+    pub fn alu_rr(&mut self, op: AluOp, dst: u8, src: u8) {
+        match op {
+            AluOp::Add => self.op_rr(true, &[0x01], src, dst, false),
+            AluOp::Sub => self.op_rr(true, &[0x29], src, dst, false),
+            AluOp::And => self.op_rr(true, &[0x21], src, dst, false),
+            AluOp::Or => self.op_rr(true, &[0x09], src, dst, false),
+            AluOp::Xor => self.op_rr(true, &[0x31], src, dst, false),
+            AluOp::Mul => self.op_rr(true, &[0x0F, 0xAF], dst, src, false),
+        }
+    }
+
+    fn alu_digit_ri(&mut self, digit: u8, dst: u8, imm: i32) {
+        if fits_i8(imm as i64) {
+            self.op_rr(true, &[0x83], digit, dst, false);
+            self.b(imm as u8);
+        } else {
+            self.op_rr(true, &[0x81], digit, dst, false);
+            put_u32(&mut self.buf, imm as u32);
+        }
+    }
+
+    pub fn alu_ri(&mut self, op: AluOp, dst: u8, imm: i32) {
+        let digit = match op {
+            AluOp::Add => 0,
+            AluOp::Or => 1,
+            AluOp::And => 4,
+            AluOp::Sub => 5,
+            AluOp::Xor => 6,
+            AluOp::Mul => 0xFF,
+        };
+        if digit == 0xFF {
+            // Not produced by the selector; encode as `imul dst, dst, imm32`.
+            self.op_rr(true, &[0x69], dst, dst, false);
+            put_u32(&mut self.buf, imm as u32);
+        } else {
+            self.alu_digit_ri(digit, dst, imm);
+        }
+    }
+
+    pub fn shift(&mut self, op: ShiftOp, dst: u8, amt: u8) {
+        let digit = match op {
+            ShiftOp::Shl => 4,
+            ShiftOp::Shr => 5,
+            ShiftOp::Sar => 7,
+        };
+        self.op_rr(true, &[0xC1], digit, dst, false);
+        self.b(amt & 63);
+    }
+
+    /// Flags = `a - b`.
+    pub fn cmp_rr(&mut self, a: u8, b: u8) {
+        self.op_rr(true, &[0x39], b, a, false);
+    }
+
+    pub fn cmp_ri(&mut self, a: u8, imm: i32) {
+        self.alu_digit_ri(7, a, imm);
+    }
+
+    pub fn setcc(&mut self, c: Cond, dst: u8) {
+        self.op_rr(
+            false,
+            &[0x0F, 0x90 + cond_code(c)],
+            0,
+            dst,
+            dst >= 4 && dst < 8,
+        );
+        self.op_rr(true, &[0x0F, 0xB6], dst, dst, false);
+    }
+
+    pub fn push_reg(&mut self, r: u8) {
+        self.rex(false, 0, 0, r, false);
+        self.b(0x50 + (r & 7));
+    }
+
+    pub fn pop_reg(&mut self, r: u8) {
+        self.rex(false, 0, 0, r, false);
+        self.b(0x58 + (r & 7));
+    }
+
+    pub fn cqo(&mut self) {
+        self.b(0x48);
+        self.b(0x99);
+    }
+
+    pub fn idiv(&mut self, r: u8) {
+        self.op_rr(true, &[0xF7], 7, r, false);
+    }
+
+    pub fn ret(&mut self) {
+        self.b(0xC3);
+    }
+
+    pub fn ud2(&mut self) {
+        self.b(0x0F);
+        self.b(0x0B);
+    }
+
+    /// `jmp rel32`; returns the offset of the rel32 field.
+    pub fn jmp32(&mut self) -> usize {
+        self.b(0xE9);
+        let p = self.buf.len();
+        put_u32(&mut self.buf, 0);
+        p
+    }
+
+    pub fn jcc32(&mut self, c: Cond) -> usize {
+        self.b(0x0F);
+        self.b(0x80 + cond_code(c));
+        let p = self.buf.len();
+        put_u32(&mut self.buf, 0);
+        p
+    }
+
+    pub fn call32(&mut self) -> usize {
+        self.b(0xE8);
+        let p = self.buf.len();
+        put_u32(&mut self.buf, 0);
+        p
+    }
+
+    /// `lea dst, [rip + rel32]`; returns the offset of the rel32 field.
+    pub fn lea_rip(&mut self, dst: u8) -> usize {
+        self.rex(true, dst, 0, 0, false);
+        self.b(0x8D);
+        self.b(((dst & 7) << 3) | 5);
+        let p = self.buf.len();
+        put_u32(&mut self.buf, 0);
+        p
+    }
+}
+
+impl Default for X86Emitter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+struct Prog {
+    e: X86Emitter,
+    relocs: Vec<Relocation>,
+    func_fixups: Vec<FuncFixup>,
+    /// `lea rip`-relative references to x-entries / `beamc_xret` (rel32 position, target).
+    sym_fixups: Vec<(u32, SymRef)>,
+    prim_base: u32,
+}
+
+fn rt_call(p: &mut Prog, sym: &str) -> u32 {
+    let pos = p.e.call32();
+    p.relocs.push(Relocation {
+        offset: pos as u32,
+        symbol: String::from(sym),
+        kind: RelocKind::X86PcRel32,
+        addend: -4,
+    });
+    p.e.buf.len() as u32
+}
+
+fn encode_function(
+    p: &mut Prog,
+    prog: &PhysMachProgram,
+    f: &PhysMachFunction,
+) -> Result<FuncLayout, CompileError> {
+    while p.e.buf.len() % 16 != 0 {
+        p.e.buf.push(0xCC);
+    }
+    let start = p.e.buf.len() as u32;
+    let mut labels: Vec<u32> = Vec::new();
+    labels.resize(f.num_labels as usize, u32::MAX);
+    let mut fix_pos: Vec<u32> = Vec::new();
+    let mut fix_label: Vec<u32> = Vec::new();
+    let mut sp_pcs: Vec<u32> = Vec::new();
+    sp_pcs.resize(f.safepoints.len(), u32::MAX);
+    let mut bad = false;
     let mut i = 0;
-    while i < prog.functions.len() {
-        // Minimal `ret` stub (`0xC3`) for skeleton compilation; Track 2 replaces with full encoder.
-        text.push(0xC3);
+    while i < f.ops.len() {
+        match &f.ops[i] {
+            MachOp::Label(l) => {
+                if (*l as usize) < labels.len() {
+                    labels[*l as usize] = p.e.buf.len() as u32;
+                } else {
+                    bad = true;
+                }
+            }
+            MachOp::MovRR { dst, src } => p.e.mov_rr(*dst, *src),
+            MachOp::MovRI { dst, imm } => p.e.mov_ri(*dst, *imm),
+            MachOp::Load { dst, base, off } => p.e.load(*dst, *base, *off),
+            MachOp::Store { src, base, off } => p.e.store(*src, *base, *off),
+            MachOp::Lea { dst, base, off } => p.e.lea(*dst, *base, *off),
+            MachOp::AluRR { op, dst, src } => p.e.alu_rr(*op, *dst, *src),
+            MachOp::AluRI { op, dst, imm } => p.e.alu_ri(*op, *dst, *imm),
+            MachOp::MulOvf { dst, src } => p.e.alu_rr(AluOp::Mul, *dst, *src),
+            MachOp::Shift { op, dst, amt } => p.e.shift(*op, *dst, *amt),
+            MachOp::CmpRR { a, b } => p.e.cmp_rr(*a, *b),
+            MachOp::CmpRI { a, imm } => p.e.cmp_ri(*a, *imm),
+            MachOp::SetCC { cond, dst } => p.e.setcc(*cond, *dst),
+            MachOp::Jmp { label } => {
+                let pos = p.e.jmp32();
+                fix_pos.push(pos as u32);
+                fix_label.push(*label);
+            }
+            MachOp::Jcc { cond, label } => {
+                let pos = p.e.jcc32(*cond);
+                fix_pos.push(pos as u32);
+                fix_label.push(*label);
+            }
+            MachOp::DivRem { rem } => {
+                p.e.push_reg(RAX);
+                p.e.push_reg(RDX);
+                p.e.mov_rr(RAX, R10);
+                p.e.cqo();
+                p.e.idiv(R11);
+                p.e.mov_rr(R10, if *rem { RDX } else { RAX });
+                p.e.pop_reg(RDX);
+                p.e.pop_reg(RAX);
+            }
+            MachOp::CallFunc { func, safepoint } => {
+                let pos = p.e.call32();
+                p.func_fixups.push(FuncFixup {
+                    pos: pos as u32,
+                    func: *func,
+                });
+                if (*safepoint as usize) < sp_pcs.len() {
+                    sp_pcs[*safepoint as usize] = p.e.buf.len() as u32;
+                }
+            }
+            MachOp::CallRt { sym, safepoint } => {
+                p.e.store(R13, R15, CTX_OFF_HEAP_TOP);
+                p.e.store(R14, R15, CTX_OFF_REDS_LEFT);
+                p.e.store(RSP, R15, CTX_OFF_SAVED_SP);
+                let lea_pos = p.e.lea_rip(R11);
+                p.e.store(R11, R15, CTX_OFF_SAVED_PC);
+                p.e.load(RSP, R15, CTX_OFF_SCHED_OS_SP);
+                let after = rt_call(p, rt_sym_name(*sym));
+                patch_u32(
+                    &mut p.e.buf,
+                    lea_pos,
+                    after.wrapping_sub(lea_pos as u32 + 4),
+                );
+                if (*safepoint as usize) < sp_pcs.len() {
+                    sp_pcs[*safepoint as usize] = after;
+                }
+                p.e.load(RSP, R15, CTX_OFF_SAVED_SP);
+                p.e.load(R13, R15, CTX_OFF_HEAP_TOP);
+                p.e.load(R14, R15, CTX_OFF_REDS_LEFT);
+            }
+            MachOp::TailJmpFunc { func } => {
+                let pos = p.e.jmp32();
+                p.func_fixups.push(FuncFixup {
+                    pos: pos as u32,
+                    func: *func,
+                });
+            }
+            MachOp::GrowStack { frame } => {
+                p.e.store(RSP, R15, CTX_OFF_SAVED_SP);
+                p.e.load(RSP, R15, CTX_OFF_SCHED_OS_SP);
+                let mut a = 0;
+                while a < X86_ARGS.len() {
+                    p.e.push_reg(X86_ARGS[a]);
+                    a += 1;
+                }
+                p.e.alu_ri(AluOp::Sub, RSP, 8);
+                p.e.mov_rr(RDI, R15);
+                p.e.mov_ri(RSI, *frame as u64);
+                rt_call(p, crate::abi::SYM_GROW_STACK);
+                p.e.alu_ri(AluOp::Add, RSP, 8);
+                a = X86_ARGS.len();
+                while a > 0 {
+                    a -= 1;
+                    p.e.pop_reg(X86_ARGS[a]);
+                }
+                p.e.load(RSP, R15, CTX_OFF_SAVED_SP);
+            }
+            MachOp::FrameEnter { frame } => p.e.alu_ri(AluOp::Sub, RSP, *frame as i32),
+            MachOp::FrameExit { frame } => p.e.alu_ri(AluOp::Add, RSP, *frame as i32),
+            MachOp::Ret => p.e.ret(),
+            MachOp::Trap => p.e.ud2(),
+            MachOp::LeaSym { dst, sym } => {
+                let pos = p.e.lea_rip(*dst);
+                match sym {
+                    SymRef::Literal(_) => p.relocs.push(Relocation {
+                        offset: pos as u32,
+                        symbol: sym_ref_name(prog, *sym),
+                        kind: RelocKind::X86Pc32,
+                        addend: -4,
+                    }),
+                    _ => p.sym_fixups.push((pos as u32, *sym)),
+                }
+            }
+            MachOp::PrimDesc { dst, local } => p.e.mov_ri(*dst, (p.prim_base + *local) as u64),
+            MachOp::CallInd { reg, safepoint } => {
+                p.e.op_rr(false, &[0xFF], 2, *reg, false);
+                if (*safepoint as usize) < sp_pcs.len() {
+                    sp_pcs[*safepoint as usize] = p.e.buf.len() as u32;
+                }
+            }
+            MachOp::TailJmpInd { reg } => p.e.op_rr(false, &[0xFF], 4, *reg, false),
+        }
         i += 1;
     }
-    Ok(CompiledProgram {
-        target: Target::LinuxX86_64,
-        atom_table: prog.atom_table.clone(),
-        text,
-        relocs: Vec::new(),
-        funcs: Vec::new(),
-        stack_maps: Vec::new(),
-        pcln: Vec::new(),
+    let mut k = 0;
+    while k < fix_pos.len() {
+        let t = labels[fix_label[k] as usize];
+        if t == u32::MAX {
+            bad = true;
+        } else {
+            let pos = fix_pos[k];
+            patch_u32(&mut p.e.buf, pos as usize, t.wrapping_sub(pos + 4));
+        }
+        k += 1;
+    }
+    if bad {
+        return Err(enc_err("x86-64: undefined or out-of-range label"));
+    }
+    Ok(FuncLayout {
+        start,
+        len: p.e.buf.len() as u32 - start,
+        safepoint_pcs: sp_pcs,
     })
+}
+
+/// `uint64_t beamc_cabi__m__f__a(ProcessCtx *ctx, uint64_t a0, ...)`: saves callee-saved
+/// registers, installs the pinned registers from `ctx`, calls the BEAM function, stores the
+/// extra return values to `ctx->x_regs[1..]` and the pinned state back into `ctx`.
+fn encode_wrapper(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {
+    while p.e.buf.len() % 16 != 0 {
+        p.e.buf.push(0xCC);
+    }
+    let start = p.e.buf.len() as u32;
+    let saved = [RBX, RBP, R12, R13, R14, R15];
+    let mut i = 0;
+    while i < saved.len() {
+        p.e.push_reg(saved[i]);
+        i += 1;
+    }
+    p.e.alu_ri(AluOp::Sub, RSP, 8);
+    p.e.mov_rr(R15, RDI);
+    p.e.load(R14, R15, CTX_OFF_REDS_LEFT);
+    p.e.load(R13, R15, CTX_OFF_HEAP_TOP);
+    let c_args = [RSI, RDX, RCX, R8, R9];
+    i = 0;
+    while i < f.nparams as usize {
+        p.e.mov_rr(X86_ARGS[i], c_args[i]);
+        i += 1;
+    }
+    let pos = p.e.call32();
+    p.func_fixups.push(FuncFixup {
+        pos: pos as u32,
+        func: fi as u32,
+    });
+    i = 1;
+    while i < f.nrets as usize {
+        p.e.store(X86_RETS[i], R15, CTX_OFF_X_REGS + 8 * (i as i32));
+        i += 1;
+    }
+    p.e.store(R14, R15, CTX_OFF_REDS_LEFT);
+    p.e.store(R13, R15, CTX_OFF_HEAP_TOP);
+    p.e.alu_ri(AluOp::Add, RSP, 8);
+    i = saved.len();
+    while i > 0 {
+        i -= 1;
+        p.e.pop_reg(saved[i]);
+    }
+    p.e.ret();
+    (start, p.e.buf.len() as u32 - start)
+}
+
+/// x-entry: load the BEAM-ABI arguments from `ctx.x_regs` and jump to the function.
+fn encode_xentry(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {
+    while p.e.buf.len() % 16 != 0 {
+        p.e.buf.push(0xCC);
+    }
+    let start = p.e.buf.len() as u32;
+    let n = f.nparams as usize;
+    let nreg = X86_ARGS.len();
+    let mut i = 0;
+    while i < n && i < nreg {
+        p.e.load(X86_ARGS[i], R15, CTX_OFF_X_REGS + 8 * (i as i32));
+        i += 1;
+    }
+    while i < n {
+        p.e.load(R10, R15, CTX_OFF_X_REGS + 8 * (i as i32));
+        p.e.store(R10, R15, CTX_OFF_X_REGS + 8 * ((i - nreg) as i32));
+        i += 1;
+    }
+    let pos = p.e.jmp32();
+    p.func_fixups.push(FuncFixup {
+        pos: pos as u32,
+        func: fi as u32,
+    });
+    (start, p.e.buf.len() as u32 - start)
+}
+
+/// `beamc_xret`: BEAM-ABI return of `ctx.x_regs[0]`.
+fn encode_xret(p: &mut Prog) -> (u32, u32) {
+    while p.e.buf.len() % 16 != 0 {
+        p.e.buf.push(0xCC);
+    }
+    let start = p.e.buf.len() as u32;
+    p.e.load(RAX, R15, CTX_OFF_X_REGS);
+    p.e.ret();
+    (start, p.e.buf.len() as u32 - start)
+}
+
+pub fn encode(prog: &PhysMachProgram) -> Result<CompiledProgram, CompileError> {
+    let mut p = Prog {
+        e: X86Emitter::new(),
+        relocs: Vec::new(),
+        func_fixups: Vec::new(),
+        sym_fixups: Vec::new(),
+        prim_base: 0,
+    };
+    let bases = prim_bases(prog);
+    let mut layouts = Vec::with_capacity(prog.functions.len());
+    let mut i = 0;
+    while i < prog.functions.len() {
+        p.prim_base = bases[i];
+        layouts.push(encode_function(&mut p, prog, &prog.functions[i])?);
+        i += 1;
+    }
+    let mut wrappers = Vec::new();
+    i = 0;
+    while i < prog.functions.len() {
+        let f = &prog.functions[i];
+        if crate::encode::export_of(prog, i).is_some() && f.nparams <= 5 && f.nrets <= 6 {
+            let (s, l) = encode_wrapper(&mut p, i, f);
+            wrappers.push((i, s, l));
+        }
+        i += 1;
+    }
+    let mut xentries = Vec::new();
+    let mut xpos: Vec<u32> = Vec::new();
+    xpos.resize(prog.functions.len(), u32::MAX);
+    i = 0;
+    while i < prog.functions.len() {
+        let f = &prog.functions[i];
+        if f.nparams as usize <= CTX_X_REG_COUNT {
+            let (s, l) = encode_xentry(&mut p, i, f);
+            xpos[i] = s;
+            xentries.push((i, s, l));
+        }
+        i += 1;
+    }
+    let xret = encode_xret(&mut p);
+    let mut bad = false;
+    i = 0;
+    while i < p.func_fixups.len() {
+        let fx = p.func_fixups[i];
+        if (fx.func as usize) < layouts.len() {
+            let t = layouts[fx.func as usize].start;
+            patch_u32(&mut p.e.buf, fx.pos as usize, t.wrapping_sub(fx.pos + 4));
+        } else {
+            bad = true;
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < p.sym_fixups.len() {
+        let (pos, r) = p.sym_fixups[i];
+        let t = match r {
+            SymRef::XEntry(f) => {
+                if (f as usize) < xpos.len() {
+                    xpos[f as usize]
+                } else {
+                    u32::MAX
+                }
+            }
+            SymRef::XRet => xret.0,
+            SymRef::Literal(_) => u32::MAX,
+        };
+        if t == u32::MAX {
+            bad = true;
+        } else {
+            patch_u32(&mut p.e.buf, pos as usize, t.wrapping_sub(pos + 4));
+        }
+        i += 1;
+    }
+    if bad {
+        return Err(enc_err(
+            "x86-64: call to unknown function or missing x-entry",
+        ));
+    }
+    finish_program(
+        prog,
+        Target::LinuxX86_64,
+        p.e.buf,
+        p.relocs,
+        &layouts,
+        &wrappers,
+        &xentries,
+        xret,
+    )
 }
