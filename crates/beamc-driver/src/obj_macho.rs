@@ -98,11 +98,19 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     }
     extdefs.sort_by(|a, b| a.name.cmp(&b.name));
     let mut undefs: Vec<String> = Vec::new();
-    for r in p.relocs.iter().chain(p.relro_relocs.iter()) {
-        let n = format!("_{}", r.symbol);
-        let defined = locals.iter().chain(extdefs.iter()).any(|s| s.name == n);
-        if !defined && !undefs.contains(&n) {
-            undefs.push(n);
+    {
+        // Hash sets keep this O(symbols + relocations) instead of O(S × R).
+        let defined: std::collections::HashSet<&str> = locals
+            .iter()
+            .chain(extdefs.iter())
+            .map(|s| s.name.as_str())
+            .collect();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for r in p.relocs.iter().chain(p.relro_relocs.iter()) {
+            let n = format!("_{}", r.symbol);
+            if !defined.contains(n.as_str()) && seen.insert(n.clone()) {
+                undefs.push(n);
+            }
         }
     }
     undefs.sort();
@@ -118,9 +126,13 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
             value: 0,
         });
     }
+    let mut index_of: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+    for (i, s) in all.iter().enumerate() {
+        index_of.entry(s.name.as_str()).or_insert(i as u32);
+    }
     let sym_index = |name: &str| -> Option<u32> {
         let n = format!("_{name}");
-        all.iter().position(|s| s.name == n).map(|i| i as u32)
+        index_of.get(n.as_str()).copied()
     };
     // Relocations (implicit addends are written into the section contents).
     let mut text = p.text.clone();

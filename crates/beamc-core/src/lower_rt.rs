@@ -2261,6 +2261,27 @@ fn bs_create_bin_well_formed(segments: &[BsSegment], args_len: usize) -> bool {
     need == args_len
 }
 
+/// `true` iff `split_wide_ops` would rewrite some instruction of `f` (a `Prim` with more
+/// operands or results than the context X registers). Almost no function has one, so V4
+/// checks this first and skips the whole-function copy (Track 7C).
+pub fn has_wide_ops(f: &SsaFunction) -> bool {
+    let mut found = false;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let mut k = 0;
+        while k < f.blocks[b].instrs.len() {
+            if let SsaInstr::Prim { dsts, args, .. } = &f.blocks[b].instrs[k] {
+                if args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT {
+                    found = true;
+                }
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    found
+}
+
 pub fn split_wide_ops(f: &SsaFunction, all_atom_id: u32) -> SsaFunction {
     let mut out = f.clone();
     let mut b = 0;
@@ -2376,9 +2397,18 @@ pub fn lower_function_with_atom(
     f: &SsaFunction,
     all_atom_id: u32,
 ) -> Result<LowFunction, CompileError> {
-    let split = split_wide_ops(f, all_atom_id);
-    verify_function_shape(&split)?;
-    let with_reds = insert_cycle_reductions(&split);
+    if has_wide_ops(f) {
+        let split = split_wide_ops(f, all_atom_id);
+        lower_split_function(&split)
+    } else {
+        lower_split_function(f)
+    }
+}
+
+/// V4 lowering of a function whose wide `Prim`s are already split.
+fn lower_split_function(split: &SsaFunction) -> Result<LowFunction, CompileError> {
+    verify_function_shape(split)?;
+    let with_reds = insert_cycle_reductions(split);
     verify_cycle_reductions(&with_reds)?;
     let with_heap = rebuild_heap_checks(&with_reds)?;
     verify_heap_checks(&with_heap)?;
@@ -2402,8 +2432,39 @@ pub fn lower_function_with_atom(
     })
 }
 
+/// The `all` atom id `lower_function_with_atom` needs for the functions of `prog`.
+pub fn program_all_atom_id(prog: &SsaProgram) -> u32 {
+    find_atom_id(&prog.atom_table, "all").unwrap_or(0)
+}
+
+/// Assemble a `LowProgram` from `prog` and its functions lowered in order (lets the driver
+/// lower functions concurrently; `lower_program` is the sequential reference).
+pub fn low_program_from(
+    prog: &SsaProgram,
+    functions: Vec<LowFunction>,
+) -> Result<LowProgram, CompileError> {
+    if functions.len() != prog.functions.len() {
+        return Err(err("lowered function count does not match the program"));
+    }
+    let mut i = 0;
+    while i < prog.functions.len() {
+        if prog.functions[i].id.0 as usize != i {
+            return Err(err("function id does not match its index"));
+        }
+        i += 1;
+    }
+    Ok(LowProgram {
+        atom_table: prog.atom_table.clone(),
+        functions,
+        exports: prog.exports.clone(),
+        literals: prog.literals.clone(),
+        on_load: prog.on_load.clone(),
+        records: prog.records.clone(),
+    })
+}
+
 pub fn lower_program(prog: &SsaProgram, _target: Target) -> Result<LowProgram, CompileError> {
-    let all_atom_id = find_atom_id(&prog.atom_table, "all").unwrap_or(0);
+    let all_atom_id = program_all_atom_id(prog);
     let mut functions = Vec::with_capacity(prog.functions.len());
     let mut i = 0;
     while i < prog.functions.len() {

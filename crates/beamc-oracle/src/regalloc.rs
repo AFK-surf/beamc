@@ -61,7 +61,22 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
             }
         }
     }
-    let members = |s: &beamc_core::opt::util::BitSet| -> Vec<u32> { (0..nv).filter(|&x| s.contains(x)).map(|x| x as u32).collect() };
+    // Set bits by word scan (Track 7C: was a `0..nv` probe per instruction, i.e.
+    // O(instrs × values) per function — quadratic on large straight-line functions).
+    let members = |s: &beamc_core::opt::util::BitSet| -> Vec<u32> {
+        let mut out = Vec::new();
+        for (w, &word) in s.words.iter().enumerate() {
+            let mut bits = word;
+            while bits != 0 {
+                let x = w * 64 + bits.trailing_zeros() as usize;
+                if x < nv {
+                    out.push(x as u32);
+                }
+                bits &= bits - 1;
+            }
+        }
+        out
+    };
     for &b in &g.rpo {
         let b = b as usize;
         let blk = &f.blocks[b];

@@ -202,6 +202,56 @@ fn oracle_witness_for_other_targets_matches_shared_optimized_program() {
     }
 }
 
+/// Track 7C: the multi-core pipeline (parallel decode, V3 function-local steps on worker
+/// shells, a single shared facts check, parallel V4) must produce exactly the sequential
+/// reference's optimized program, statistics and object bytes.
+#[test]
+fn parallel_pipeline_matches_sequential_reference() {
+    use beamc_driver::pipeline::{optimize_program_par, Timings};
+    let units = bundled_units();
+    let all = units.iter().find(|u| u.name == "all-fixtures").unwrap();
+    let bytes: Vec<Vec<u8>> = all.files.iter().map(|p| std::fs::read(p).unwrap()).collect();
+    let slices: Vec<&[u8]> = bytes.iter().map(|v| v.as_slice()).collect();
+    let beam = BeamProgram {
+        modules: bytes.iter().map(|b| decode_module(b).unwrap()).collect(),
+    };
+    let ssa = beamc_core::ssa::lift_program(&beam).unwrap();
+    eprintln!("functions: {}", ssa.functions.len());
+    assert!(ssa.functions.len() > 32, "needs enough functions for several workers");
+    let w = beamc_oracle::plan_program(&beam, &ssa);
+    let (seq, seq_st) = beamc_core::opt::optimize_program_with_stats(&ssa, &w).unwrap();
+    assert!(!seq_st.fell_back);
+    let fx = beamc_core::opt::facts::check(&ssa, &w.value_facts);
+    for facts in [None, Some(fx)] {
+        let mut t = Timings::new(true);
+        let (par, par_st) = optimize_program_par(&ssa, &w, facts, &mut t).unwrap();
+        assert_eq!(par_st, seq_st, "V3 statistics");
+        assert_eq!(par, seq, "V3 output");
+        assert!(t.ms("V3.scalar_rounds") >= 0.0);
+    }
+    let low_seq = beamc_core::lower_rt::lower_program(&seq, Target::LinuxX86_64).unwrap();
+    let low_par = beamc_driver::pipeline::lower_program_par(&seq).unwrap();
+    assert_eq!(low_par, low_seq, "V4 output");
+    // Whole driver pipeline vs the sequential reference, every target.
+    for target in TARGETS {
+        let mut wt = w.clone();
+        wt.regalloc = seq
+            .functions
+            .iter()
+            .map(|f| beamc_oracle::regalloc::allocate_function(f, target).0)
+            .collect();
+        let low = beamc_core::lower_rt::lower_program(&seq, target).unwrap();
+        let mach = beamc_core::mach::select_and_validate(&low, target, &wt.regalloc).unwrap();
+        let reference = beamc_core::encode::encode_program(&mach, target).unwrap();
+        let ours = beamc_driver::compile_beams(&slices, target, true).unwrap();
+        assert_eq!(
+            beamc_driver::write_object(&ours).unwrap(),
+            beamc_driver::write_object(&reference).unwrap(),
+            "{target:?} object bytes"
+        );
+    }
+}
+
 #[test]
 fn beamc_bench_erl_full_pipeline() {
     if otp29_root().is_none() {

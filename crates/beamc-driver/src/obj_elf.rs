@@ -158,7 +158,9 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
             size: 0,
         });
     }
-    let mut names: Vec<(String, usize)> = Vec::new();
+    // Name -> symbol index (first definition wins, as the former linear `find` did).
+    // A hash map keeps `write_elf` O(symbols + relocations) instead of O(S × R).
+    let mut names: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     // Locals first, then globals.
     for pass_global in [false, true] {
         for d in &p.symbols {
@@ -173,7 +175,7 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
                 STT_OBJECT
             };
             let bind = if d.global { STB_GLOBAL } else { STB_LOCAL };
-            names.push((d.name.clone(), syms.len()));
+            names.entry(d.name.clone()).or_insert(syms.len());
             syms.push(Sym {
                 name: strtab.add(&d.name),
                 info: (bind << 4) | ty,
@@ -187,10 +189,10 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     // Undefined symbols referenced by relocations.
     let lookup = |name: &str,
                   syms: &mut Vec<Sym>,
-                  names: &mut Vec<(String, usize)>,
+                  names: &mut std::collections::HashMap<String, usize>,
                   strtab: &mut StrTab|
      -> usize {
-        if let Some((_, i)) = names.iter().find(|(n, _)| n == name) {
+        if let Some(i) = names.get(name) {
             return *i;
         }
         let i = syms.len();
@@ -201,11 +203,11 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
             value: 0,
             size: 0,
         });
-        names.push((name.to_string(), i));
+        names.insert(name.to_string(), i);
         i
     };
-    let mut rela_text = Vec::new();
-    let mut rela_relro = Vec::new();
+    let mut rela_text = Vec::with_capacity(p.relocs.len() * 24);
+    let mut rela_relro = Vec::with_capacity(p.relro_relocs.len() * 24);
     let emit = |out: &mut Vec<u8>, r: &Relocation, sym: usize, ty: u32| {
         u64le(out, r.offset as u64);
         u64le(out, ((sym as u64) << 32) | ty as u64);
@@ -219,7 +221,7 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
         let s = lookup(&r.symbol, &mut syms, &mut names, &mut strtab);
         emit(&mut rela_relro, r, s, reloc_type(p.target, r.kind)?);
     }
-    let mut symtab = Vec::new();
+    let mut symtab = Vec::with_capacity(syms.len() * 24);
     for s in &syms {
         u32le(&mut symtab, s.name);
         symtab.push(s.info);
@@ -239,7 +241,20 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     let n_strtab = shstr.add(".strtab");
     let n_shstrtab = shstr.add(".shstrtab");
 
-    let mut out = vec![0u8; 64];
+    // One allocation for the whole object (no doubling copies of a 50+ MB `.text`).
+    let cap = 64
+        + p.text.len()
+        + p.rodata.len()
+        + p.relro.len()
+        + rela_text.len()
+        + rela_relro.len()
+        + symtab.len()
+        + strtab.data.len()
+        + shstr.data.len()
+        + 64 * 16
+        + 64;
+    let mut out = Vec::with_capacity(cap);
+    out.resize(64, 0u8);
     align(&mut out, 16);
     let off_text = out.len();
     out.extend_from_slice(&p.text);

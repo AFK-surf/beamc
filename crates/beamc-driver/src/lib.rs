@@ -7,6 +7,9 @@ pub mod incremental;
 pub mod link;
 pub mod obj_elf;
 pub mod obj_macho;
+pub mod pipeline;
+
+pub use pipeline::Timings;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -31,9 +34,23 @@ pub fn compile_ssa(
     target: Target,
     witness: &ProgramWitness,
 ) -> Result<CompiledProgram, CompileError> {
-    let low = beamc_core::lower_rt::lower_program(prog, target)?;
+    compile_ssa_timed(prog, target, witness, &mut Timings::default())
+}
+
+/// `compile_ssa` with each backend stage timed; V4 lowering runs on all cores.
+pub fn compile_ssa_timed(
+    prog: &SsaProgram,
+    target: Target,
+    witness: &ProgramWitness,
+    t: &mut Timings,
+) -> Result<CompiledProgram, CompileError> {
+    let low = pipeline::lower_program_par(prog)?;
+    t.mark("V4.lower_rt");
     let mach = beamc_core::mach::select_and_validate(&low, target, &witness.regalloc)?;
-    beamc_core::encode::encode_program(&mach, target)
+    t.mark("V5.mach");
+    let out = beamc_core::encode::encode_program(&mach, target)?;
+    t.mark("V6.encode");
+    Ok(out)
 }
 
 /// Full pipeline for raw `.beam` files: decode + lift (verified core), untrusted
@@ -63,29 +80,65 @@ pub fn compile_beams_with_cache(
     use_oracle: bool,
     cache: Option<&cas::Cas>,
 ) -> Result<CompiledProgram, CompileError> {
-    let mut modules = Vec::with_capacity(raw.len());
-    for m in raw {
-        modules.push(beamc_core::beam::decode_module(m)?);
-    }
-    let beam = beamc_core::beam::BeamProgram { modules };
+    compile_beams_timed(raw, target, use_oracle, cache, &mut Timings::default()).map(|b| b.program)
+}
+
+/// Result of `compile_beams_timed`.
+#[derive(Debug, Clone)]
+pub struct BuildOutput {
+    pub program: CompiledProgram,
+    /// Per-function IRC CAS hits / misses (both 0 without a cache).
+    pub irc_hits: usize,
+    pub irc_misses: usize,
+    /// Functions of the optimized SSA program.
+    pub ssa_functions: usize,
+}
+
+/// The full multi-core pipeline (`pipeline`), each stage timed into `t`.
+pub fn compile_beams_timed(
+    raw: &[&[u8]],
+    target: Target,
+    use_oracle: bool,
+    cache: Option<&cas::Cas>,
+    t: &mut Timings,
+) -> Result<BuildOutput, CompileError> {
+    let beam = pipeline::decode_all(raw)?;
+    t.mark("decode");
     let ssa = beamc_core::ssa::lift_program(&beam)?;
-    let (opt, mut witness) = if use_oracle {
+    t.mark("lift");
+    let (opt, witness, hits, misses) = if use_oracle {
         // Plan once (no regalloc), then V3 once, then IRC with the optional cache.
-        let mut w = beamc_oracle::plan_program(&beam, &ssa);
-        let opt = beamc_core::opt::optimize_program(&ssa, &w)
-            .unwrap_or_else(|_| ssa.clone());
-        w.regalloc = match cache {
-            Some(c) => allocate_all_cached(&opt, target, c).0,
-            None => beamc_oracle::parallel::allocate_all(&opt, target),
+        let (inf, value_facts) = beamc_oracle::infer_values(&beam, &ssa);
+        t.mark("oracle.type_infer");
+        // The verified core's facts check runs once; the oracle's escape planner reads the
+        // same verified result (it only needs the facts the core will accept).
+        let fx = beamc_core::opt::facts::check(&ssa, &value_facts);
+        t.mark("V3.facts");
+        let mut w =
+            beamc_oracle::plan_with_facts(&ssa, &inf, value_facts, &fx, &mut |s| t.mark(s));
+        let opt = match pipeline::optimize_program_par(&ssa, &w, Some(fx), t) {
+            Ok((p, _)) => p,
+            Err(_) => ssa.clone(),
         };
-        (opt, w)
+        let (regs, hits, misses) = match cache {
+            Some(c) => allocate_all_cached(&opt, target, c),
+            None => (beamc_oracle::parallel::allocate_all(&opt, target), 0, 0),
+        };
+        w.regalloc = regs;
+        t.mark("regalloc");
+        (opt, w, hits, misses)
     } else {
         let w = ProgramWitness::default();
-        let o = beamc_core::opt::optimize_program(&ssa, &w)?;
-        (o, w)
+        let (o, _) = pipeline::optimize_program_par(&ssa, &w, None, t)?;
+        (o, w, 0, 0)
     };
-    let _ = &mut witness; // silence may-be-unused warning on the no-opt arm
-    compile_ssa(&opt, target, &witness)
+    let program = compile_ssa_timed(&opt, target, &witness, t)?;
+    Ok(BuildOutput {
+        program,
+        irc_hits: hits,
+        irc_misses: misses,
+        ssa_functions: opt.functions.len(),
+    })
 }
 
 /// IRC-witness CAS layer. Runs `beamc_oracle::regalloc::allocate_function` behind a
@@ -134,7 +187,7 @@ pub fn allocate_all_cached(
                         None => {
                             let (w, _) =
                                 beamc_oracle::regalloc::allocate_function(f, target);
-                            let _ = cache.put(&key, &incremental::encode_regalloc_witness(&w));
+                            let _ = cache.put_unsynced(&key, &incremental::encode_regalloc_witness(&w));
                             misses.fetch_add(1, Ordering::Relaxed);
                             w
                         }
@@ -142,7 +195,7 @@ pub fn allocate_all_cached(
                 } else {
                     let (w, _) =
                         beamc_oracle::regalloc::allocate_function(f, target);
-                    let _ = cache.put(&key, &incremental::encode_regalloc_witness(&w));
+                    let _ = cache.put_unsynced(&key, &incremental::encode_regalloc_witness(&w));
                     misses.fetch_add(1, Ordering::Relaxed);
                     w
                 };
@@ -183,12 +236,25 @@ pub fn compile_beams_cas(
     cache: &cas::Cas,
     program_salt: &[u8],
 ) -> Result<(Vec<u8>, CacheSummary), String> {
+    compile_beams_cas_timed(raw, target, use_oracle, cache, program_salt, &mut Timings::default())
+}
+
+/// `compile_beams_cas` with each stage timed into `t`.
+pub fn compile_beams_cas_timed(
+    raw: &[&[u8]],
+    target: Target,
+    use_oracle: bool,
+    cache: &cas::Cas,
+    program_salt: &[u8],
+    t: &mut Timings,
+) -> Result<(Vec<u8>, CacheSummary), String> {
     let keys: Vec<cas::CacheKey> = raw
         .iter()
         .map(|m| cas::module_key(target, m, b""))
         .collect();
     let program_key = cas::program_key(target, &keys, program_salt);
     if let Some(bytes) = cache.get(&program_key) {
+        t.mark("cas.program_lookup");
         return Ok((
             bytes,
             CacheSummary {
@@ -197,34 +263,21 @@ pub fn compile_beams_cas(
             },
         ));
     }
-    let mut modules = Vec::with_capacity(raw.len());
-    for m in raw {
-        modules.push(
-            beamc_core::beam::decode_module(m)
-                .map_err(|e| format!("decode: {}", e.message))?,
-        );
-    }
-    let beam = beamc_core::beam::BeamProgram { modules };
-    let ssa = beamc_core::ssa::lift_program(&beam)
-        .map_err(|e| format!("lift: {}", e.message))?;
-    let (opt, witness, irc_hits, irc_misses) = if use_oracle {
-        let mut w = beamc_oracle::plan_program(&beam, &ssa);
-        let opt = beamc_core::opt::optimize_program(&ssa, &w)
-            .unwrap_or_else(|_| ssa.clone());
-        let (regs, hits, misses) = allocate_all_cached(&opt, target, cache);
-        w.regalloc = regs;
-        (opt, w, hits, misses)
-    } else {
-        let w = ProgramWitness::default();
-        let o = beamc_core::opt::optimize_program(&ssa, &w)
-            .map_err(|e| format!("opt: {}", e.message))?;
-        (o, w, 0usize, 0usize)
-    };
-    let total_functions = opt.functions.len();
-    let compiled = compile_ssa(&opt, target, &witness)
-        .map_err(|e| format!("compile_ssa [{}]: {}", e.stage, e.message))?;
-    let bytes = write_object(&compiled)?;
+    t.mark("cas.program_lookup");
+    let built =
+        compile_beams_timed(raw, target, use_oracle, Some(cache), t).map_err(|e| {
+            if e.stage == "decode" || e.stage.starts_with("beam") {
+                format!("decode: {}", e.message)
+            } else {
+                format!("compile [{}]: {}", e.stage, e.message)
+            }
+        })?;
+    let (irc_hits, irc_misses, total_functions) =
+        (built.irc_hits, built.irc_misses, built.ssa_functions);
+    let bytes = write_object(&built.program)?;
+    t.mark("write_object");
     let _ = cache.put(&program_key, &bytes);
+    t.mark("cas.store");
     Ok((
         bytes,
         CacheSummary {

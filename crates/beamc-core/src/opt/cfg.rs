@@ -38,12 +38,55 @@ fn push_unique(v: &mut Vec<u32>, x: u32) {
     }
 }
 
+/// Order-preserving deduplication of node lists in O(1) per push (Track 7C: the former
+/// linear `push_unique` made a `Switch` with `k` arms cost `O(k^2)`, e.g. the Unicode
+/// tables of `unicode_util`). `mark[x] == stamp` iff `x` is already in the current list.
+pub struct Dedup {
+    mark: Vec<u32>,
+    stamp: u32,
+}
+
+impl Dedup {
+    pub fn new(universe: usize) -> Dedup {
+        let mut mark = Vec::new();
+        mark.resize(universe, NONE);
+        Dedup { mark, stamp: 0 }
+    }
+
+    /// Start a new list (forget every node pushed so far).
+    pub fn next_list(&mut self) {
+        self.stamp += 1;
+        if self.stamp == NONE {
+            let mut k = 0;
+            while k < self.mark.len() {
+                self.mark[k] = NONE;
+                k += 1;
+            }
+            self.stamp = 0;
+        }
+    }
+
+    /// Append `x` to `v` unless the current list already has it. `x < universe`.
+    pub fn push(&mut self, v: &mut Vec<u32>, x: u32) {
+        if self.mark[x as usize] != self.stamp {
+            self.mark[x as usize] = self.stamp;
+            v.push(x);
+        }
+    }
+}
+
 /// Successors of block `b` (deduplicated). Out-of-range targets are skipped
 /// (well-formedness reports them separately).
 pub fn block_succs(f: &SsaFunction, b: usize) -> Vec<u32> {
+    let blk = &f.blocks[b];
+    let mut ts: Vec<BlockId> = Vec::new();
+    ir::term_succs(&blk.term, &mut ts);
+    if ts.len() + blk.instrs.len() > 64 {
+        let mut d = Dedup::new(f.blocks.len());
+        return block_succs_dedup(f, b, &mut d);
+    }
     let mut out = Vec::new();
     let nb = f.blocks.len() as u32;
-    let blk = &f.blocks[b];
     let mut i = 0;
     while i < blk.instrs.len() {
         if let Some(t) = ir::instr_side_exit(&blk.instrs[i]) {
@@ -53,8 +96,6 @@ pub fn block_succs(f: &SsaFunction, b: usize) -> Vec<u32> {
         }
         i += 1;
     }
-    let mut ts: Vec<BlockId> = Vec::new();
-    ir::term_succs(&blk.term, &mut ts);
     let mut k = 0;
     while k < ts.len() {
         if ts[k].0 < nb {
@@ -65,12 +106,40 @@ pub fn block_succs(f: &SsaFunction, b: usize) -> Vec<u32> {
     out
 }
 
+/// `block_succs` with a caller-provided `Dedup` over the blocks of `f`.
+pub fn block_succs_dedup(f: &SsaFunction, b: usize, d: &mut Dedup) -> Vec<u32> {
+    let mut out = Vec::new();
+    let nb = f.blocks.len() as u32;
+    let blk = &f.blocks[b];
+    d.next_list();
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        if let Some(t) = ir::instr_side_exit(&blk.instrs[i]) {
+            if t.0 < nb {
+                d.push(&mut out, t.0);
+            }
+        }
+        i += 1;
+    }
+    let mut ts: Vec<BlockId> = Vec::new();
+    ir::term_succs(&blk.term, &mut ts);
+    let mut k = 0;
+    while k < ts.len() {
+        if ts[k].0 < nb {
+            d.push(&mut out, ts[k].0);
+        }
+        k += 1;
+    }
+    out
+}
+
 pub fn build(f: &SsaFunction) -> Cfg {
     let n = f.blocks.len();
     let mut succs = Vec::with_capacity(n);
+    let mut d = Dedup::new(n);
     let mut b = 0;
     while b < n {
-        succs.push(block_succs(f, b));
+        succs.push(block_succs_dedup(f, b, &mut d));
         b += 1;
     }
     build_graph(succs)
@@ -279,20 +348,23 @@ pub fn build_seg(f: &SsaFunction) -> SegCfg {
     }
     let mut succs: Vec<Vec<u32>> = Vec::with_capacity(total as usize);
     let nb = n as u32;
+    let mut d = Dedup::new(total as usize + 1);
     b = 0;
     while b < n {
         let blk = &f.blocks[b];
         let mut cur: Vec<u32> = Vec::new();
+        d.next_list();
         let mut i = 0;
         while i < blk.instrs.len() {
             if let Some(t) = ir::instr_side_exit(&blk.instrs[i]) {
                 if t.0 < nb {
-                    push_unique(&mut cur, seg_start[t.0 as usize]);
+                    d.push(&mut cur, seg_start[t.0 as usize]);
                 }
                 let nxt = instr_seg[b][i] + 1;
-                push_unique(&mut cur, nxt);
+                d.push(&mut cur, nxt);
                 succs.push(cur);
                 cur = Vec::new();
+                d.next_list();
             }
             i += 1;
         }
@@ -301,7 +373,7 @@ pub fn build_seg(f: &SsaFunction) -> SegCfg {
         let mut k = 0;
         while k < ts.len() {
             if ts[k].0 < nb {
-                push_unique(&mut cur, seg_start[ts[k].0 as usize]);
+                d.push(&mut cur, seg_start[ts[k].0 as usize]);
             }
             k += 1;
         }

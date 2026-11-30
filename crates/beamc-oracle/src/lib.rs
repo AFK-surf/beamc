@@ -30,21 +30,73 @@ use beamc_core::Target;
 
 /// Everything except register allocation (it depends on the optimized program).
 pub fn plan_program(beam: &BeamProgram, ssa: &SsaProgram) -> ProgramWitness {
-    let mut seeds = Vec::new();
-    for m in &beam.modules {
-        if let Some(t) = type_chunk::parse(&m.type_chunk) {
-            seeds.extend(t.int_bounds());
-        }
-    }
-    let inf = type_infer::infer(ssa, &seeds);
-    let value_facts = inf.witnesses(ssa);
+    plan_program_timed(beam, ssa, &mut |_| {})
+}
+
+/// `plan_program`, calling `mark(stage)` as each planning stage completes (the driver's
+/// `--timings`): `oracle.type_infer`, `oracle.facts_check`, `oracle.plan` (escape, SROA,
+/// Dual ABI and inline plans, computed concurrently).
+pub fn plan_program_timed(
+    beam: &BeamProgram,
+    ssa: &SsaProgram,
+    mark: &mut dyn FnMut(&'static str),
+) -> ProgramWitness {
+    let (inf, value_facts) = infer_values(beam, ssa);
+    mark("oracle.type_infer");
     // Escape analysis uses the facts the core will accept.
     let fx = facts::check(ssa, &value_facts);
-    let noescape_params = escape::noescape_params(ssa);
-    let escape_hints = escape::escape_hints(ssa, &fx, &noescape_params);
-    let sroa_returns = plan::sroa_returns(ssa);
-    let type_hints = plan::dual_abi(ssa, &inf, &sroa_returns);
-    let inline_sites = plan::inline_sites(ssa, &inf);
+    mark("oracle.facts_check");
+    plan_with_facts(ssa, &inf, value_facts, &fx, mark)
+}
+
+/// Planning step 1: whole-program type/range inference and its `value_facts` certificate.
+pub fn infer_values(
+    beam: &BeamProgram,
+    ssa: &SsaProgram,
+) -> (type_infer::Inference, Vec<beamc_core::witness::FuncFactsWitness>) {
+    // `Type` chunk bounds seed the widening of their own module's functions only
+    // (Track 7C: a program-wide union made widening `O(T^2)` with `T ~ program size`).
+    let mut module_seeds: std::collections::HashMap<u32, Vec<i64>> = Default::default();
+    for m in &beam.modules {
+        if let Some(t) = type_chunk::parse(&m.type_chunk) {
+            if let Some(a) = ssa.atom_table.iter().position(|x| *x == m.name) {
+                module_seeds.entry(a as u32).or_default().extend(t.int_bounds());
+            }
+        }
+    }
+    let inf = type_infer::infer_seeded(ssa, &[], &module_seeds);
+    let value_facts = inf.witnesses(ssa);
+    (inf, value_facts)
+}
+
+/// Planning step 2, given `fx = facts::check(ssa, &value_facts)` (the facts the core will
+/// accept; the driver computes it once and hands the same result to the core):
+/// escape hints, SROA returns, Dual ABI and inline plans. `mark` as in
+/// `plan_program_timed` (`oracle.plan`).
+pub fn plan_with_facts(
+    ssa: &SsaProgram,
+    inf: &type_infer::Inference,
+    value_facts: Vec<beamc_core::witness::FuncFactsWitness>,
+    fx: &facts::Facts,
+    mark: &mut dyn FnMut(&'static str),
+) -> ProgramWitness {
+    // The escape plan, the SROA/Dual ABI plan and the inline plan are independent
+    // read-only analyses of the same program: run them concurrently (Track 7C).
+    let (noescape_params, escape_hints, sroa_returns, type_hints, inline_sites) =
+        std::thread::scope(|s| {
+            let esc = s.spawn(|| {
+                let ne = escape::noescape_params(ssa);
+                let hints = escape::escape_hints(ssa, fx, &ne);
+                (ne, hints)
+            });
+            let inl = s.spawn(|| plan::inline_sites(ssa, inf));
+            let sroa_returns = plan::sroa_returns(ssa);
+            let type_hints = plan::dual_abi(ssa, inf, &sroa_returns);
+            let (ne, hints) = esc.join().expect("escape planner panicked");
+            let inline_sites = inl.join().expect("inline planner panicked");
+            (ne, hints, sroa_returns, type_hints, inline_sites)
+        });
+    mark("oracle.plan");
     ProgramWitness {
         type_hints,
         inline_sites,

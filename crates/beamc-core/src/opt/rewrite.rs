@@ -399,6 +399,10 @@ pub fn add_unreachable_block(f: &mut SsaFunction) -> BlockId {
 /// of `B` are substituted by the jump arguments. Returns #merged.
 pub fn merge_blocks(f: &mut SsaFunction) -> u32 {
     let n = f.blocks.len();
+    // Incoming-edge counts, computed once: merging `b` into its only predecessor `a` moves
+    // `b`'s side exits and terminator to `a` (every other block keeps its count) and leaves
+    // `b` unreachable, so the counts stay exact (was a whole-function scan per `Jump`).
+    let preds = pred_counts(f);
     let mut merged: u32 = 0;
     let mut subst = identity_subst(f.val_types.len());
     let mut a = 0;
@@ -411,7 +415,7 @@ pub fn merge_blocks(f: &mut SsaFunction) -> u32 {
             let t = f.blocks[a].term.clone();
             if let SsaTerm::Jump { target, args } = t {
                 let b = target.0 as usize;
-                if b != 0 && b != a && preds_total(f, b) == 1 {
+                if b != 0 && b != a && preds[b] == 1 {
                     let ps = f.blocks[b].params.clone();
                     let mut k = 0;
                     while k < ps.len() {
@@ -440,17 +444,20 @@ pub fn merge_blocks(f: &mut SsaFunction) -> u32 {
     merged
 }
 
-fn preds_total(f: &SsaFunction, b: usize) -> u32 {
-    let mut c: u32 = 0;
+/// Incoming edges (side exits + terminator arms) of every block, in one pass.
+fn pred_counts(f: &SsaFunction) -> Vec<u32> {
+    let nb = f.blocks.len();
+    let mut c: Vec<u32> = Vec::new();
+    c.resize(nb, 0);
     let mut arms: Vec<(u32, BlockId)> = Vec::new();
     let mut x = 0;
-    while x < f.blocks.len() {
+    while x < nb {
         let blk = &f.blocks[x];
         let mut i = 0;
         while i < blk.instrs.len() {
             if let Some(t) = ir::instr_side_exit(&blk.instrs[i]) {
-                if t.0 as usize == b {
-                    c += 1;
+                if (t.0 as usize) < nb {
+                    c[t.0 as usize] += 1;
                 }
             }
             i += 1;
@@ -459,8 +466,8 @@ fn preds_total(f: &SsaFunction, b: usize) -> u32 {
         ir::term_arms(&blk.term, &mut arms);
         let mut k = 0;
         while k < arms.len() {
-            if arms[k].1 .0 as usize == b {
-                c += 1;
+            if (arms[k].1 .0 as usize) < nb {
+                c[arms[k].1 .0 as usize] += 1;
             }
             k += 1;
         }
@@ -479,11 +486,13 @@ fn preds_total(f: &SsaFunction, b: usize) -> u32 {
 /// branch (e.g. `N >= 2` on the recursive arm of `fib`) that the argument does not have.
 pub fn forward_single_pred_params(f: &mut SsaFunction) -> u32 {
     let edges = in_edges(f);
+    // Rewriting params and edge args never changes the CFG: counts computed once.
+    let preds = pred_counts(f);
     let mut subst = identity_subst(f.val_types.len());
     let mut n: u32 = 0;
     let mut b = 1;
     while b < f.blocks.len() {
-        if !f.blocks[b].params.is_empty() && edges[b].len() == 1 && preds_total(f, b) == 1 {
+        if !f.blocks[b].params.is_empty() && edges[b].len() == 1 && preds[b] == 1 {
             let (pred, arm) = edges[b][0];
             if pred as usize != b {
                 let ps = core::mem::take(&mut f.blocks[b].params);
