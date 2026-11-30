@@ -1,0 +1,9 @@
+[package]
+name = "beamc-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# ZERO external dependencies: beamc-core is #![no_std] + alloc + #![forbid(unsafe_code)]
+# so Charon + Aeneas extracts it cleanly to Lean 4 with zero stubs.
+[dependencies]

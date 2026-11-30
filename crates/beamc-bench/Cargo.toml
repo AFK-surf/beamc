@@ -1,0 +1,10 @@
+[package]
+name = "beamc-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+beamc-core = { path = "../beamc-core" }
+beamc-oracle = { path = "../beamc-oracle" }
+beamrt = { path = "../beamrt" }

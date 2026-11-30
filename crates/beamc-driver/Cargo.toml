@@ -1,0 +1,13 @@
+[package]
+name = "beamc-driver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "beamc"
+path = "src/main.rs"
+
+[dependencies]
+beamc-core = { path = "../beamc-core" }
+beamc-oracle = { path = "../beamc-oracle" }

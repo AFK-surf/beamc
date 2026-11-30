@@ -1,0 +1,8 @@
+[package]
+name = "beamc-oracle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+beamc-core = { path = "../beamc-core" }

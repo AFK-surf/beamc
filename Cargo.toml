@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/beamc-core",
+    "crates/beamc-oracle",
+    "crates/beamc-driver",
+    "crates/beamrt",
+    "crates/beamc-bench",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

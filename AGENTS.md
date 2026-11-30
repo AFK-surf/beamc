@@ -1,0 +1,52 @@
+# AGENTS.md — `AFK-surf/beamc` Engineering & Verification Rules
+
+## 1. Non-Negotiable Architecture Invariants
+1. **Pure Closed-World AOT — ZERO Runtime Interpreter / ZERO JIT**:
+   - Never add a BEAM bytecode interpreter or runtime JIT anywhere in `beamc-core`, `beamc-driver`, or `beamrt`.
+   - Dynamic BEAM code loading (`code:load_binary/3`, hot code upgrade) is explicitly out of scope and returns `{error, dynamic_code_loading_disabled}`.
+   - Dynamic native NIF loading (`erlang:load_nif/2` via `dlopen` `.so` + static `.a` NIFs) IS required and MUST be fully supported with OTP 29 `erl_nif` C ABI.
+2. **Targets**:
+   - Linux x86-64 (ELF64, System V AMD64)
+   - Linux AArch64 (ELF64, AAPCS64)
+   - macOS AArch64 (Mach-O, Darwin AAPCS64)
+3. **Aeneas-Extractable `beamc-core` Discipline (Enforced from Day 1!)**:
+   - `crates/beamc-core` is `#![no_std]` + `extern crate alloc` + `#![forbid(unsafe_code)]` with **ZERO external crate dependencies**.
+   - Even though Lean 4 proof writing starts in Phase 2, **`beamc-core` MUST pass `scripts/check-aeneas-subset.sh` on every PR**:
+     - Use flat index-addressed `Vec<T>` arenas (`FuncId(u32)`, `BlockId(u32)`, `ValId(u32)`).
+     - Use sorted `Vec` + binary search instead of `HashMap`/`BTreeMap` (not in `no_std` core/alloc anyway, and never add `BTreeMap`!).
+     - Avoid `Vec::pop`, `Vec::truncate`, `Vec::remove`, `Vec::swap_remove`, `Vec::drain` inside `beamc-core` (use index cursors or `Vec::resize` per Aeneas stdlib coverage).
+     - No labeled outer-loop breaks (`break 'label` / `continue 'label`) and no `return` from inside nested loops.
+     - No closures / `Fn` / `FnMut` callback parameters in public or core pass functions (use explicit enums/state structs).
+     - No `f32`/`f64` arithmetic in `beamc-core` (represent IEEE-754 float constants strictly as `u64` bit patterns).
+     - No `if c { false } else { !y }` negated-bool branch returns (use literal `true`/`false` to avoid Aeneas `Prop` extraction bugs).
+4. **Oracle Zero-TCB Isolation**:
+   - `beamc-oracle` may freely use `std`, `HashMap`, parallelism, heuristics, and OTP 29 `Type` chunk hints.
+   - `beamc-core` MUST NEVER trust any oracle witness or `.beam` `Type` chunk without O(N) verification; invalid witnesses MUST cleanly fall back or return `CompileError`, never miscompile.
+5. **Strict BEAM Soft Real-Time**:
+   - Every CFG cycle in compiled code MUST decrement `reds_left` (`r14` on x86-64, `x27` on AArch64) and branch to `beamrt_yield` when `<= 0`.
+   - Per-process isolated heaps + per-process generational copying GC driven by `StackMap[pc]` (zero global STW).
+   - Dual-stack execution: BEAM code runs on tiny growable per-process stacks (initial 2 KB); runtime BIF/NIF calls switch to the per-scheduler OS stack.
+
+## 2. Frozen Cross-Crate Contracts
+Do NOT change frozen ABI layouts in `crates/beamc-core/src/abi.rs` or `crates/beamrt/src/term.rs` without Architect (Neon) approval!
+All tracks share:
+- `beamc_core::abi` — 64-bit tagged `Eterm` bit layout, `ProcessCtx` field offsets, pinned registers, runtime helper symbol names, `StackMap` / `Pcln` / `ExportTable` / `RecordTable` binary layouts.
+- `beamc_core::beam` — OTP 29 `BeamModule` / `BeamProgram` AST.
+- `beamc_core::ssa` — `CoreSSA` IR.
+- `beamc_core::witness` — Oracle witness structs.
+
+## 3. Fast-Check & PR Workflow
+- Every track works on its own dedicated branch (`feat/<track>-<topic>`), NEVER force-pushing `main`.
+- Fast inner-loop check (10–20s):
+  ```sh
+  cargo test -p <your-crate> <specific_test>
+  bash scripts/check-aeneas-subset.sh
+  ```
+- Before requesting Neon review:
+  ```sh
+  cargo check --workspace --all-targets
+  cargo test --workspace
+  cargo clippy --workspace --all-targets -- -D warnings
+  bash scripts/check-aeneas-subset.sh
+  ```
+- Report conclusions and evidence separately (`file:line`, exact command output, test names).
