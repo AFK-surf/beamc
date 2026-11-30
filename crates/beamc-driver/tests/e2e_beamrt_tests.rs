@@ -403,20 +403,31 @@ fn e2e_l4h_sandbox_gleam_modules_and_otp29_bifs_match_erl() {
     assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
 }
 
-/// Track 7B acceptance test of the F2 `mach.rs` wire-up: `sbx@config` (l4h-sandbox) has
-/// closures with more than 16 arguments + captures, which `mach` rejects today
-/// ("MakeFun arity mismatch") until it stores x registers >= 16 through
-/// `ProcessCtx.x_extra`. The runtime side (`beamrt_ensure_x_extra`, GC roots, resolvers)
-/// is in place and covered by `beamrt` `runtime_tests::f2_*`.
+/// F2: `sbx@config` (l4h-sandbox) has closures with more than 16 arguments + captures; x
+/// registers >= 16 go through `ProcessCtx.x_extra`. Expected = OTP 29.1.2 `erl`.
 #[test]
-#[ignore = "needs the F2 x_extra wire-up in mach.rs (owned by Track 7A)"]
 fn e2e_l4h_sandbox_f2_sbx_config_match_erl() {
     let mut beams = vec![e2e_fixture("e2e_l4h_f2.beam"), e2e_fixture("otp29_lists.beam")];
     beams.extend(fixture_dir_beams("l4h"));
     beams.extend(fixture_dir_beams("l4h_f2"));
-    let exe = build_exe("e2e_l4h_f2", &beams, "e2e_l4h_f2", true);
+    // Without the oracle for the same reason as `e2e_l4h_sandbox_gleam_modules_*`.
+    let exe = build_exe("e2e_l4h_f2", &beams, "e2e_l4h_f2", false);
     let expected = std::fs::read_to_string(e2e_fixture("e2e_l4h_f2.expected")).unwrap();
     assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
+/// F2: more than 16 x registers end to end (`e2e_f2.erl`): closures with 21 (20 user + 1
+/// free) and 39 (1 + 38) slots, 30-argument local functions with rotating tail calls
+/// (parallel moves through `x_extra`), `apply/2,3`, `spawn/3` with 25 arguments, under GC
+/// pressure; with and without the oracle witnesses. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_f2_more_than_16_x_registers_match_erl() {
+    let beams = [e2e_fixture("e2e_f2.beam"), e2e_fixture("otp29_lists.beam")];
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_f2.expected")).unwrap();
+    for oracle in [true, false] {
+        let exe = build_exe(&format!("e2e_f2_{oracle}"), &beams, "e2e_f2", oracle);
+        assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected), "oracle = {oracle}");
+    }
 }
 
 #[test]

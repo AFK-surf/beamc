@@ -45,7 +45,8 @@
 
 use crate::abi::{
     encode_atom, encode_small, make_header, GcLocKind, GcRootKind, StackMapRoot, CTX_OFF_EXC_CLASS,
-    CTX_OFF_HEAP_LIMIT, CTX_OFF_STACK_LIMIT, CTX_OFF_X_REGS, CTX_X_REG_COUNT, HDR_BIGNUM_NEG,
+    CTX_OFF_HEAP_LIMIT, CTX_OFF_STACK_LIMIT, CTX_OFF_X_EXTRA, CTX_OFF_X_REGS, CTX_X_MAX_ARGS,
+    CTX_X_REG_COUNT, HDR_BIGNUM_NEG,
     HDR_BIGNUM_POS, HDR_EXPORT, HDR_EXT_PID, HDR_EXT_PORT, HDR_EXT_REF, HDR_FLOAT, HDR_FUN,
     HDR_MAP, HDR_NATIVE_RECORD, HDR_REF, HDR_SUBTAG_MASK, HDR_TUPLE, TAG_PRIMARY_BOXED,
     TAG_PRIMARY_LIST, TERM_NIL, TERM_THE_NON_VALUE,
@@ -1043,6 +1044,8 @@ pub enum MLoc {
     Slot(i32),
     /// `[ctx + off]`
     Ctx(i32),
+    /// `[[ctx + CTX_OFF_X_EXTRA] + off]`: overflow x register (F2, `x16..x255`).
+    XExtra(i32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1554,7 +1557,7 @@ fn get(s: &mut Sel, v: ValId, scratch: u8) -> Result<u8, CompileError> {
             );
             Ok(scratch)
         }
-        MLoc::Ctx(_) => Err(err("unexpected ctx location")),
+        MLoc::Ctx(_) | MLoc::XExtra(_) => Err(err("unexpected ctx location")),
     }
 }
 
@@ -1579,7 +1582,7 @@ fn get_into(s: &mut Sel, v: ValId, r: u8) -> Result<(), CompileError> {
             );
             Ok(())
         }
-        MLoc::Ctx(_) => Err(err("unexpected ctx location")),
+        MLoc::Ctx(_) | MLoc::XExtra(_) => Err(err("unexpected ctx location")),
     }
 }
 
@@ -1612,7 +1615,7 @@ fn put(s: &mut Sel, v: ValId, r: u8) -> Result<(), CompileError> {
             );
             Ok(())
         }
-        MLoc::Ctx(_) => Err(err("unexpected ctx location")),
+        MLoc::Ctx(_) | MLoc::XExtra(_) => Err(err("unexpected ctx location")),
     }
 }
 
@@ -1666,6 +1669,33 @@ fn emit_move(s: &mut Sel, src: MLoc, dst: MLoc) {
             );
             s0
         }
+        MLoc::XExtra(o) => {
+            // The loaded base doubles as the destination / `S0` (no extra register).
+            let r = match dst {
+                MLoc::Reg(d) => d,
+                _ => s0,
+            };
+            emit(
+                s,
+                MachOp::Load {
+                    dst: r,
+                    base: ctx,
+                    off: CTX_OFF_X_EXTRA,
+                },
+            );
+            emit(
+                s,
+                MachOp::Load {
+                    dst: r,
+                    base: r,
+                    off: o,
+                },
+            );
+            if let MLoc::Reg(_) = dst {
+                return;
+            }
+            r
+        }
     };
     match dst {
         MLoc::Reg(d) => {
@@ -1695,7 +1725,35 @@ fn emit_move(s: &mut Sel, src: MLoc, dst: MLoc) {
                 off: o,
             },
         ),
+        MLoc::XExtra(o) => store_x_extra(s, src_reg, o),
     }
+}
+
+/// `[[ctx + CTX_OFF_X_EXTRA] + off] = src` through `S1` (`src` is never `S1`: overflow x
+/// register stores are emitted before any parallel-move cycle uses `S1`).
+fn store_x_extra(s: &mut Sel, src: u8, off: i32) {
+    let s1 = s.ri.s1;
+    let ctx = s.ri.ctx;
+    emit(
+        s,
+        MachOp::Load {
+            dst: s1,
+            base: ctx,
+            off: CTX_OFF_X_EXTRA,
+        },
+    );
+    emit(
+        s,
+        MachOp::Store {
+            src,
+            base: s1,
+            off,
+        },
+    );
+}
+
+fn is_x_extra(l: MLoc) -> bool {
+    matches!(l, MLoc::XExtra(_))
 }
 
 fn is_pending_src(srcs: &[MLoc], done: &[bool], loc: MLoc, except: usize) -> bool {
@@ -1724,6 +1782,28 @@ fn parallel_move(s: &mut Sel, srcs_in: &[MLoc], dsts: &[MLoc]) {
         done.push(same);
         if !same {
             remaining += 1;
+        }
+        i += 1;
+    }
+    // Overflow x registers are never both a source and a destination of one move (they are
+    // outgoing arguments or incoming parameters/results only): stores into them go first
+    // (`S1` is still free), loads from them last (their destinations are no longer read).
+    i = 0;
+    while i < n {
+        if !done[i] && is_x_extra(dsts[i]) {
+            emit_move(s, srcs[i], dsts[i]);
+            done[i] = true;
+            remaining -= 1;
+        }
+        i += 1;
+    }
+    let mut deferred: Vec<usize> = Vec::new();
+    i = 0;
+    while i < n {
+        if !done[i] && is_x_extra(srcs[i]) {
+            deferred.push(i);
+            done[i] = true;
+            remaining -= 1;
         }
         i += 1;
     }
@@ -1764,6 +1844,12 @@ fn parallel_move(s: &mut Sel, srcs_in: &[MLoc], dsts: &[MLoc]) {
             }
         }
     }
+    let mut k = 0;
+    while k < deferred.len() {
+        let j = deferred[k];
+        emit_move(s, srcs[j], dsts[j]);
+        k += 1;
+    }
 }
 
 fn arg_loc(ri: &RegInfo, i: usize) -> Result<MLoc, CompileError> {
@@ -1771,6 +1857,8 @@ fn arg_loc(ri: &RegInfo, i: usize) -> Result<MLoc, CompileError> {
         Ok(MLoc::Reg(ri.args[i]))
     } else if i - ri.args.len() < CTX_X_REG_COUNT {
         Ok(MLoc::Ctx(CTX_OFF_X_REGS + 8 * ((i - ri.args.len()) as i32)))
+    } else if i - ri.args.len() < CTX_X_MAX_ARGS {
+        Ok(MLoc::XExtra(8 * ((i - ri.args.len() - CTX_X_REG_COUNT) as i32)))
     } else {
         Err(err("too many arguments for the BEAM register ABI"))
     }
@@ -1781,6 +1869,8 @@ fn ret_loc(ri: &RegInfo, i: usize) -> Result<MLoc, CompileError> {
         Ok(MLoc::Reg(ri.rets[i]))
     } else if i - ri.rets.len() < CTX_X_REG_COUNT {
         Ok(MLoc::Ctx(CTX_OFF_X_REGS + 8 * ((i - ri.rets.len()) as i32)))
+    } else if i - ri.rets.len() < CTX_X_MAX_ARGS {
+        Ok(MLoc::XExtra(8 * ((i - ri.rets.len() - CTX_X_REG_COUNT) as i32)))
     } else {
         Err(err("too many return values for the BEAM register ABI"))
     }
@@ -1833,6 +1923,10 @@ fn move_vals(s: &mut Sel, vals: &[ValId], dsts: &[MLoc]) -> Result<(), CompileEr
             MLoc::Ctx(o) => {
                 emit(s, MachOp::MovRI { dst: s0, imm: cb[i] });
                 emit(s, MachOp::Store { src: s0, base: ctx, off: o });
+            }
+            MLoc::XExtra(o) => {
+                emit(s, MachOp::MovRI { dst: s0, imm: cb[i] });
+                store_x_extra(s, s0, o);
             }
         }
         i += 1;
@@ -2922,7 +3016,7 @@ fn sel_term_cmp(
 /// Store call arguments into `ctx.x_regs[0..n]` (dynamic-call / runtime-helper convention).
 fn store_xargs(s: &mut Sel, args: &[ValId]) -> Result<(), CompileError> {
     require(
-        args.len() <= CTX_X_REG_COUNT,
+        args.len() <= CTX_X_MAX_ARGS,
         "dynamic call arity exceeds the x register file",
     )?;
     let s0 = s.ri.s0;
@@ -2930,14 +3024,18 @@ fn store_xargs(s: &mut Sel, args: &[ValId]) -> Result<(), CompileError> {
     let mut i = 0;
     while i < args.len() {
         let r = get(s, args[i], s0)?;
-        emit(
-            s,
-            MachOp::Store {
-                src: r,
-                base: ctx,
-                off: CTX_OFF_X_REGS + 8 * (i as i32),
-            },
-        );
+        if i < CTX_X_REG_COUNT {
+            emit(
+                s,
+                MachOp::Store {
+                    src: r,
+                    base: ctx,
+                    off: CTX_OFF_X_REGS + 8 * (i as i32),
+                },
+            );
+        } else {
+            store_x_extra(s, r, 8 * ((i - CTX_X_REG_COUNT) as i32));
+        }
         i += 1;
     }
     Ok(())
@@ -3069,7 +3167,7 @@ fn sel_make_fun(
     require(ci < s.prog.functions.len(), "MakeFun of unknown function")?;
     let total = s.prog.functions[ci].ssa.param_types.len();
     require(
-        total >= free.len() && total <= CTX_X_REG_COUNT,
+        total >= free.len() && total < CTX_X_MAX_ARGS,
         "MakeFun arity mismatch",
     )?;
     require(

@@ -389,7 +389,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
             }
             OP_NIF_START => {
                 // The loaded-NIF path passes the stub's arguments on (`lift_nif_start`).
-                if self.fi.arity as usize <= abi::CTX_X_REG_COUNT {
+                if (self.fi.arity as usize) < abi::CTX_X_MAX_ARGS {
                     Self::uses_x_range(&mut e, self.fi.arity);
                 }
             }
@@ -1734,11 +1734,11 @@ impl<'a, 'p> FnLift<'a, 'p> {
     /// through the dynamic resolver (`beamrt_apply_mfa`, which runs NIFs first, including
     /// dirty-NIF migration), otherwise it falls through into the Erlang fallback body. Direct
     /// local calls (`f(X)`), local funs and remote calls thus all reach the loaded NIF.
-    /// Stubs with more arguments than the x register file (or inside a handler region, which
-    /// `nif_start` never is in practice) keep the legacy no-op marker.
+    /// Stubs inside a handler region (which `nif_start` never is in practice) keep the legacy
+    /// no-op marker.
     fn lift_nif_start(&mut self, idx: usize) -> Result<(), CompileError> {
         let arity = self.fi.arity;
-        if arity as usize > abi::CTX_X_REG_COUNT || !self.hstack.is_empty() {
+        if arity as usize >= abi::CTX_X_MAX_ARGS || !self.hstack.is_empty() {
             self.prim0(PrimOp::NifStart, Vec::new(), None);
             return Ok(());
         }

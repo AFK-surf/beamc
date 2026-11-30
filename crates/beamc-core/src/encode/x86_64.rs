@@ -23,7 +23,7 @@
 
 use crate::abi::{
     CTX_OFF_HEAP_TOP, CTX_OFF_REDS_LEFT, CTX_OFF_SAVED_PC, CTX_OFF_SAVED_SP, CTX_OFF_SCHED_OS_SP,
-    CTX_OFF_X_REGS, CTX_X_REG_COUNT,
+    CTX_OFF_X_EXTRA, CTX_OFF_X_REGS, CTX_X_MAX_ARGS, CTX_X_REG_COUNT,
 };
 use crate::encode::{
     enc_err, finish_program, patch_u32, prim_bases, put_u32, put_u64, sym_ref_name,
@@ -593,9 +593,22 @@ fn encode_xentry(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {
         p.e.load(X86_ARGS[i], R15, CTX_OFF_X_REGS + 8 * (i as i32));
         i += 1;
     }
+    // x[i] -> internal parameter slot x[i - nreg] (ascending, so every source is read before
+    // it is overwritten); x[16..] live in `ctx.x_extra` (F2), addressed through R11.
     while i < n {
-        p.e.load(R10, R15, CTX_OFF_X_REGS + 8 * (i as i32));
-        p.e.store(R10, R15, CTX_OFF_X_REGS + 8 * ((i - nreg) as i32));
+        if i < CTX_X_REG_COUNT {
+            p.e.load(R10, R15, CTX_OFF_X_REGS + 8 * (i as i32));
+        } else {
+            p.e.load(R11, R15, CTX_OFF_X_EXTRA);
+            p.e.load(R10, R11, 8 * ((i - CTX_X_REG_COUNT) as i32));
+        }
+        let j = i - nreg;
+        if j < CTX_X_REG_COUNT {
+            p.e.store(R10, R15, CTX_OFF_X_REGS + 8 * (j as i32));
+        } else {
+            p.e.load(R11, R15, CTX_OFF_X_EXTRA);
+            p.e.store(R10, R11, 8 * ((j - CTX_X_REG_COUNT) as i32));
+        }
         i += 1;
     }
     let pos = p.e.jmp32();
@@ -649,7 +662,7 @@ pub fn encode(prog: &PhysMachProgram) -> Result<CompiledProgram, CompileError> {
     i = 0;
     while i < prog.functions.len() {
         let f = &prog.functions[i];
-        if f.nparams as usize <= CTX_X_REG_COUNT {
+        if (f.nparams as usize) < CTX_X_MAX_ARGS {
             let (s, l) = encode_xentry(&mut p, i, f);
             xpos[i] = s;
             xentries.push((i, s, l));

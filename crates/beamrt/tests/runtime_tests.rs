@@ -2663,18 +2663,16 @@ mod f2_xextra {
 fn f2_x_extra_is_lazy_and_ctx_layout_matches_abi() {
     use beamc_core::abi;
     let r = run(|p| {
-        // No overflow buffer until a register >= 16 is touched.
-        assert!(p.process().ctx.x_extra.is_null());
-        assert!(p.process().x_extra_buf.is_none());
-        assert_eq!(p.process().x_capacity(), abi::CTX_X_REG_COUNT);
-        assert_eq!(p.x(200), Eterm::NIL, "absent overflow registers read as []");
-        p.set_x(15, Eterm::small(15));
-        assert!(p.process().ctx.x_extra.is_null(), "x15 is still in the ctx");
-        p.set_x(16, Eterm::small(16));
-        p.set_x(255, Eterm::small(255));
+        // `ctx.x_extra` is the bottom of the process stack reservation: always valid (no
+        // runtime call needed by compiled code), committed by the kernel only when touched.
         let xe = p.process().ctx.x_extra;
         assert!(!xe.is_null());
-        assert_eq!(p.process().x_capacity(), abi::CTX_X_MAX_ARGS);
+        assert_eq!(xe as usize, p.process().stack_lo);
+        p.set_x(15, Eterm::small(15));
+        p.set_x(16, Eterm::small(16));
+        p.set_x(255, Eterm::small(255));
+        assert_eq!(p.x(16), Eterm::small(16));
+        assert_eq!(p.x(255), Eterm::small(255));
         // Raw layout seen by compiled code: ctx.x_extra[i - 16] is x[i].
         unsafe {
             let ctx = p.process().ctx_ptr() as *const u8;
@@ -2683,20 +2681,10 @@ fn f2_x_extra_is_lazy_and_ctx_layout_matches_abi() {
             assert_eq!(*raw, Eterm::small(16).0);
             assert_eq!(*raw.add(255 - 16), Eterm::small(255).0);
         }
-        // `beamrt_ensure_x_extra` returns the same (stable) buffer.
         let ctx = p.process().ctx_ptr();
         let got = unsafe { beamrt::exports::beamrt_ensure_x_extra(ctx) };
         assert_eq!(got as *mut u64, xe);
         assert_eq!(std::mem::size_of::<beamrt::process::ProcessCtx>(), abi::CTX_SIZE_BYTES);
-    });
-    assert_eq!(r, "normal");
-    // A fresh process allocating the buffer only through the thunk.
-    let r = run(|p| {
-        let ctx = p.process().ctx_ptr();
-        let xe = unsafe { beamrt::exports::beamrt_ensure_x_extra(ctx) } as *mut u64;
-        assert!(!xe.is_null());
-        unsafe { *xe.add(4) = Eterm::small(7).0 };
-        assert_eq!(p.x(20), Eterm::small(7));
     });
     assert_eq!(r, "normal");
 }
@@ -2809,6 +2797,88 @@ fn f2_apply_mfa_with_30_args_and_erlang_apply_3() {
             // 256 arguments is beyond the register file: undef, no out-of-bounds access.
             assert_eq!(beamrt_apply_mfa(ctx, a("fake_mod").0, a("sum30").0, 256), 0);
             p.process().ctx.exc_class = beamc_core::abi::EXC_NONE;
+        }
+    });
+    assert_eq!(r, "normal");
+}
+
+/// Track 7B: `bs_skip` of huge variable-size integer/binary segments is an O(1) position
+/// bump with zero heap allocation (CLBG `knucleotide` regression: the skip used to extract
+/// the segment as a bignum / sub-binary), and negative / oversized skips fail cleanly.
+#[test]
+fn bs_skip_large_segments_is_o1_without_heap_allocation() {
+    use beamc_core::encode::serialize_prim;
+    use beamc_core::ssa::{BsKind, PrimOp};
+    use beamrt::prim::beamrt_prim;
+    // Descriptor table in the `beamc_prim_table` layout.
+    let ops = [
+        PrimOp::BsStartMatch,
+        PrimOp::BsSkip { kind: BsKind::Binary, unit: 8, flags: 0 },
+        PrimOp::BsSkip { kind: BsKind::Integer, unit: 1, flags: 0 },
+        PrimOp::BsGetTail,
+    ];
+    let mut entries = Vec::new();
+    let mut blob = Vec::new();
+    for op in &ops {
+        let off = blob.len() as u32;
+        let code = serialize_prim(op, &mut blob);
+        entries.push((code, off, blob.len() as u32 - off));
+    }
+    let mut table: Vec<u8> = Vec::new();
+    table.extend((ops.len() as u32).to_le_bytes());
+    table.extend(0u32.to_le_bytes());
+    for (c, o, l) in entries {
+        for w in [c, o, l, 0] {
+            table.extend(w.to_le_bytes());
+        }
+    }
+    table.extend(blob);
+    beamrt::prim::set_prim_table(Box::leak(table.into_boxed_slice()).as_ptr() as usize);
+    const START: u64 = 0;
+    const SKIP_BIN: u64 = 1;
+    const SKIP_INT: u64 = 2;
+    const TAIL: u64 = 3;
+
+    let r = run(|p| {
+        let ctx = p.process().ctx_ptr();
+        let mut data = vec![7u8; 1 << 20];
+        data.extend_from_slice(b"tail");
+        let bin = p.binary(&data);
+        unsafe {
+            p.set_x(0, bin);
+            assert_eq!(beamrt_prim(ctx, START, 1), 1);
+            let mc = p.x(0);
+            let used = |p: &mut Proc| {
+                let pr = p.process();
+                (pr.ctx.heap_top as usize, pr.heap.overflow.used_words(), pr.heap.frag_words)
+            };
+            let before = used(p);
+            // <<_:Skip/binary, ...>> over 512 KiB, then <<_:N/integer, ...>> over 4 Mbit.
+            p.set_x(0, mc);
+            p.set_x(1, Eterm::small(512 * 1024));
+            assert_eq!(beamrt_prim(ctx, SKIP_BIN, 2), 1);
+            p.set_x(0, mc);
+            p.set_x(1, Eterm::small((512 * 1024 - 1) * 8));
+            assert_eq!(beamrt_prim(ctx, SKIP_INT, 2), 1);
+            assert_eq!(used(p), before, "bs_skip must not allocate");
+            // Negative and oversized sizes fail (no position change).
+            p.set_x(0, mc);
+            p.set_x(1, Eterm::small(-1));
+            assert_eq!(beamrt_prim(ctx, SKIP_BIN, 2), 0);
+            p.set_x(0, mc);
+            p.set_x(1, Eterm::small(1 << 40));
+            assert_eq!(beamrt_prim(ctx, SKIP_INT, 2), 0);
+            p.set_x(0, mc);
+            p.set_x(1, Eterm::small(6));
+            assert_eq!(beamrt_prim(ctx, SKIP_BIN, 2), 0, "only 5 bytes remain");
+            p.process().ctx.exc_class = beamc_core::abi::EXC_NONE;
+            // 1 byte of the skipped range is left, then "tail".
+            p.set_x(0, mc);
+            p.set_x(1, Eterm::small(8));
+            assert_eq!(beamrt_prim(ctx, SKIP_INT, 2), 1);
+            p.set_x(0, mc);
+            assert_eq!(beamrt_prim(ctx, TAIL, 1), 1);
+            assert_eq!(format!("{}", p.x(0)), "<<\"tail\">>");
         }
     });
     assert_eq!(r, "normal");

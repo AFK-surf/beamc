@@ -563,14 +563,17 @@ crate::os_thunk!(
     beamrt_make_fun => make_fun_impl; (ctx: *mut ProcessCtx, xentry: u64, arity: u64, nfree: u64)
 );
 
+// `ctx.x_extra` lives in the bottom of the stack reservation, which the stack never reaches.
+const _: () = assert!(STACK_GUARD >= abi::CTX_X_EXTRA_COUNT * 8);
+
 extern "C" fn ensure_x_extra_impl(ctx: *mut ProcessCtx) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    p.ensure_x_extra().as_mut_ptr() as u64
+    p.x_extra().as_mut_ptr() as u64
 }
 crate::os_thunk!(
-    /// `beamrt_ensure_x_extra(ctx) -> *mut u64` (F2): allocates the process's overflow x
-    /// registers `x[16..256]` on first use and returns `ctx.x_extra` (never null). Compiled
-    /// code calls it before storing an argument / free variable to an x register `>= 16`.
+    /// `beamrt_ensure_x_extra(ctx) -> *mut u64` (F2): the process's overflow x registers
+    /// `x[16..256]` (= `ctx.x_extra`, never null for a process; foreign callers such as C
+    /// hosts may use it instead of reading the field).
     beamrt_ensure_x_extra => ensure_x_extra_impl; (ctx: *mut ProcessCtx)
 );
 
