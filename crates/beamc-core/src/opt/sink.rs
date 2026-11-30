@@ -1,4 +1,5 @@
-//! Sinking of `BoxI64` re-materialisations out of hot blocks.
+//! Sinking of `BoxI64` re-materialisations (and of match-context `BsGetPosition` reads that
+//! only a loop exit needs) out of hot blocks.
 //!
 //! Unboxing passes (`spec`, `unbox`, `dualabi`) keep the original `Term` of an unboxed value
 //! alive by re-boxing it where it was defined, e.g. at a loop header, even when the boxed
@@ -15,7 +16,7 @@
 //! Repeated to a fixpoint (bounded by the block count) so a box sinks along a chain.
 
 use super::ir;
-use crate::ssa::{SsaFunction, SsaInstr, ValId};
+use crate::ssa::{PrimOp, SsaFunction, SsaInstr, ValId};
 use alloc::vec::Vec;
 
 const NO_BLOCK: u32 = u32::MAX;
@@ -111,6 +112,32 @@ fn only_pred_is(f: &SsaFunction, indeg: &[u32], b: usize, t: usize) -> bool {
     found
 }
 
+/// Do the instructions from `from` to the end of the block leave every match context's
+/// position unchanged (so a `BsGetPosition` may move past them to the block's successor)?
+fn rest_keeps_positions(instrs: &[SsaInstr], from: usize) -> bool {
+    let mut ok = true;
+    let mut k = from;
+    while k < instrs.len() {
+        let keeps = match &instrs[k] {
+            SsaInstr::Prim { op, .. } => match op {
+                PrimOp::BsEnsureAtLeast { .. }
+                | PrimOp::BsEnsureExactly { .. }
+                | PrimOp::BsTestTail { .. }
+                | PrimOp::BsTestUnit { .. }
+                | PrimOp::BsGetPosition => true,
+                _ => ir::is_pure(&instrs[k]),
+            },
+            SsaInstr::RedsCheck { .. } | SsaInstr::Line { .. } => true,
+            other => ir::is_pure(other),
+        };
+        if !keeps {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
 /// One sinking sweep; returns the number of moved boxes.
 fn sink_once(f: &mut SsaFunction) -> u32 {
     let indeg = in_degrees(f);
@@ -130,7 +157,23 @@ fn sink_once(f: &mut SsaFunction) -> u32 {
         let mut k = 0;
         while k < old.len() {
             let mut target = usize::MAX;
-            if let SsaInstr::BoxI64 { dst, .. } = &old[k] {
+            let sinkable = match &old[k] {
+                SsaInstr::BoxI64 { dst, .. } => Some(*dst),
+                SsaInstr::Prim {
+                    op: PrimOp::BsGetPosition,
+                    dsts,
+                    fail: None,
+                    ..
+                } => {
+                    if dsts.len() == 1 && rest_keeps_positions(&old, k + 1) {
+                        Some(dsts[0])
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some(dst) = sinkable {
                 let u = site[dst.0 as usize];
                 if u != NO_BLOCK && u != MANY && only_pred_is(f, &indeg, b, u as usize) {
                     target = u as usize;

@@ -489,7 +489,50 @@ fn prim_fact(op: &PrimOp, args: &[ValId], vals: &[ValFact]) -> ValFact {
                 ValFact::Boolean
             }
         }
+        PrimOp::BsGet {
+            kind: crate::ssa::BsKind::Integer,
+            unit,
+            flags,
+        } => bs_int_fact(*unit, *flags, args, vals),
         _ => ValFact::Any,
+    }
+}
+
+/// Range of a `bs_get` integer segment of constant size: `[0, 2^bits)` unsigned,
+/// `[-2^(bits-1), 2^(bits-1))` signed, when that range is inside the fixnum range.
+fn bs_int_fact(unit: u32, flags: u32, args: &[ValId], vals: &[ValFact]) -> ValFact {
+    if args.len() != 2 {
+        return ValFact::Any;
+    }
+    let size = match get(vals, args[1]) {
+        ValFact::SmallInt { lo, hi } => {
+            if lo == hi && lo >= 0 {
+                lo
+            } else {
+                -1
+            }
+        }
+        _ => -1,
+    };
+    if size < 0 || size > 64 || unit > 64 {
+        return ValFact::Any;
+    }
+    let bits = size * unit as i64;
+    let signed = (flags & crate::ssa::BS_FLAG_SIGNED) != 0;
+    if bits == 0 {
+        ValFact::SmallInt { lo: 0, hi: 0 }
+    } else if !signed && bits <= 58 {
+        ValFact::SmallInt {
+            lo: 0,
+            hi: (1i64 << bits) - 1,
+        }
+    } else if signed && bits <= 59 {
+        ValFact::SmallInt {
+            lo: -(1i64 << (bits - 1)),
+            hi: (1i64 << (bits - 1)) - 1,
+        }
+    } else {
+        ValFact::Any
     }
 }
 

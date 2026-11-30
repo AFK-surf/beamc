@@ -20,7 +20,7 @@
 //! loop's `RedsCheck`s, so soft real-time is preserved on both versions.
 
 use alloc::vec::Vec;
-use crate::ssa::{BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
+use crate::ssa::{BlockId, CallConv, FuncId, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
 use crate::witness::ValFact;
 use super::cfg::{self, DefSite};
 use super::facts::{self, Facts};
@@ -37,6 +37,9 @@ enum Kind {
     Const(i64),
     Arith(u8, ValId, ValId),
     Param,
+    /// A `Term` defined in the body by any other instruction (e.g. a `bs_get` integer) whose
+    /// verified fact is a fixnum range: shadowed by `UnboxI64` right after its definition.
+    Fix,
 }
 
 fn replayable(i: &SsaInstr) -> bool {
@@ -144,7 +147,8 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
             if body.contains(b) {
                 let mut i = 0;
                 while i < f.blocks[b].instrs.len() {
-                    if !replayable(&f.blocks[b].instrs[i]) {
+                    let ins = &f.blocks[b].instrs[i];
+                    if !replayable(ins) && !bs_readonly(ins) && bs_mutated_ctx(ins).is_none() {
                         all_replayable = false;
                     }
                     i += 1;
@@ -180,6 +184,13 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
     let defs = cfg::def_sites(f);
     let edges = rewrite::in_edges(f);
     let nv = f.val_types.len();
+    // Match contexts advanced by the body must be the same object on every iteration (a
+    // header param passed back unchanged, or a value from outside the loop): the deopt path
+    // rewinds them to their position at the start of the iteration before replaying it.
+    let restore = match restorable_ctxs(f, &defs, &edges, &body, h) {
+        Some(r) => r,
+        None => return None,
+    };
     // Candidate kinds for Term values defined in the loop body.
     let mut kind: Vec<Kind> = Vec::new();
     kind.resize(nv, Kind::No);
@@ -189,7 +200,9 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
             let blk = &f.blocks[b];
             let mut q = 0;
             while q < blk.params.len() {
-                if f.val_types[blk.params[q].0 as usize] == ValType::Term {
+                if f.val_types[blk.params[q].0 as usize] == ValType::Term
+                    && !used_as_prim_operand(f, blk.params[q])
+                {
                     kind[blk.params[q].0 as usize] = Kind::Param;
                 }
                 q += 1;
@@ -199,7 +212,15 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
                 let mut ds: Vec<ValId> = Vec::new();
                 ir::instr_defs(&blk.instrs[i], &mut ds);
                 if ds.len() == 1 {
-                    kind[ds[0].0 as usize] = arith_kind(&blk.instrs[i], &f.val_types);
+                    let d = ds[0].0 as usize;
+                    kind[d] = arith_kind(&blk.instrs[i], &f.val_types);
+                    if kind[d] == Kind::No
+                        && f.val_types[d] == ValType::Term
+                        && facts::int_range(fx.val(fi, ds[0])).is_some()
+                        && arith_operand_in_body(f, &body, ds[0])
+                    {
+                        kind[d] = Kind::Fix;
+                    }
                 }
                 i += 1;
             }
@@ -517,6 +538,11 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
                 if ds.len() == 1 && s.contains(ds[0].0 as usize) {
                     let d = ds[0].0 as usize;
                     match kind[d] {
+                        Kind::Fix => {
+                            out.push(ins.clone());
+                            out.push(SsaInstr::UnboxI64 { dst: shadow[d], src: ds[0], fail: BlockId(d_blk) });
+                            handled = true;
+                        }
                         Kind::Const(c) => {
                             out.push(ins.clone());
                             out.push(SsaInstr::ConstSmall { dst: shadow[d], val: c });
@@ -548,7 +574,246 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
         }
         b += 1;
     }
+    // Rewind advanced match contexts on deopt: positions read at the top of the header.
+    q = 0;
+    while q < restore.len() {
+        let c = restore[q];
+        let existing = header_position_read(f, h, c);
+        let pos = if existing.0 != u32::MAX {
+            existing
+        } else {
+            let pv = rewrite::new_val(f, fx, fi, ValType::Term, ValFact::Any);
+            insert_position_read(f, h, c, pv);
+            pv
+        };
+        f.blocks[d_blk as usize].instrs.push(SsaInstr::Prim {
+            dsts: Vec::new(),
+            op: PrimOp::BsSetPosition,
+            args: alloc::vec![c, pos],
+            fail: None,
+        });
+        q += 1;
+    }
     Some(gid)
+}
+
+/// Is `v` an operand of a primitive other than a comparison (e.g. a match context)? Such
+/// a param is not an integer worth carrying unboxed.
+fn used_as_prim_operand(f: &SsaFunction, v: ValId) -> bool {
+    let mut hit = false;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let mut i = 0;
+        while i < f.blocks[b].instrs.len() {
+            if let SsaInstr::Prim { op, args, .. } = &f.blocks[b].instrs[i] {
+                let cmp = match op {
+                    PrimOp::Cmp(_) => true,
+                    _ => false,
+                };
+                if !cmp {
+                    let mut k = 0;
+                    while k < args.len() {
+                        if args[k] == v {
+                            hit = true;
+                        }
+                        k += 1;
+                    }
+                }
+            }
+            i += 1;
+        }
+        b += 1;
+    }
+    hit
+}
+
+/// Insert `pos = BsGetPosition(c)` at the top of header `h`, after its re-boxed params.
+fn insert_position_read(f: &mut SsaFunction, h: usize, c: ValId, pos: ValId) {
+    let old = core::mem::take(&mut f.blocks[h].instrs);
+    let mut ni: Vec<SsaInstr> = Vec::with_capacity(old.len() + 1);
+    let mut k = 0;
+    let mut lead = true;
+    while k < old.len() {
+        let is_box = match old[k] {
+            SsaInstr::BoxI64 { .. } => true,
+            _ => false,
+        };
+        if lead && !is_box {
+            ni.push(SsaInstr::Prim {
+                dsts: alloc::vec![pos],
+                op: PrimOp::BsGetPosition,
+                args: alloc::vec![c],
+                fail: None,
+            });
+            lead = false;
+        }
+        ni.push(old[k].clone());
+        k += 1;
+    }
+    if lead {
+        ni.push(SsaInstr::Prim {
+            dsts: alloc::vec![pos],
+            op: PrimOp::BsGetPosition,
+            args: alloc::vec![c],
+            fail: None,
+        });
+    }
+    f.blocks[h].instrs = ni;
+}
+
+/// A `BsGetPosition(c)` of header `h` executed before anything in `h` can move `c`
+/// (`ValId(u32::MAX)` when none).
+fn header_position_read(f: &SsaFunction, h: usize, c: ValId) -> ValId {
+    let mut found = ValId(u32::MAX);
+    let mut clean = true;
+    let mut k = 0;
+    while k < f.blocks[h].instrs.len() {
+        let ins = &f.blocks[h].instrs[k];
+        if clean && found.0 == u32::MAX {
+            if let SsaInstr::Prim { op: PrimOp::BsGetPosition, dsts, args, .. } = ins {
+                if args.len() == 1 && args[0] == c && dsts.len() == 1 {
+                    found = dsts[0];
+                }
+            }
+        }
+        let keeps = match ins {
+            SsaInstr::Prim { .. } => bs_readonly(ins) || ir::is_pure(ins),
+            SsaInstr::RedsCheck { .. } | SsaInstr::Line { .. } | SsaInstr::BoxI64 { .. } => true,
+            other => ir::is_pure(other),
+        };
+        if !keeps {
+            clean = false;
+        }
+        k += 1;
+    }
+    found
+}
+
+/// Binary-match primitives that read but never change a match context.
+fn bs_readonly(i: &SsaInstr) -> bool {
+    match i {
+        SsaInstr::Prim { op, fail: None, .. } => matches!(
+            op,
+            PrimOp::BsGetPosition
+                | PrimOp::BsEnsureAtLeast { .. }
+                | PrimOp::BsEnsureExactly { .. }
+                | PrimOp::BsTestTail { .. }
+                | PrimOp::BsTestUnit { .. }
+        ),
+        _ => false,
+    }
+}
+
+/// The match context a `bs_get` / `bs_skip` (no failure edge) advances.
+fn bs_mutated_ctx(i: &SsaInstr) -> Option<ValId> {
+    match i {
+        SsaInstr::Prim {
+            op: PrimOp::BsGet { .. } | PrimOp::BsSkip { .. },
+            args,
+            fail: None,
+            ..
+        } => {
+            if args.is_empty() {
+                None
+            } else {
+                Some(args[0])
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Contexts advanced in the loop body, each either defined outside the body or a header
+/// param whose every back edge passes the param itself. `None` when some is neither.
+fn restorable_ctxs(
+    f: &SsaFunction,
+    defs: &[DefSite],
+    edges: &[Vec<(u32, u32)>],
+    body: &BitSet,
+    h: usize,
+) -> Option<Vec<ValId>> {
+    let mut out: Vec<ValId> = Vec::new();
+    let mut ok = true;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        if body.contains(b) {
+            let mut i = 0;
+            while i < f.blocks[b].instrs.len() {
+                if let Some(c) = bs_mutated_ctx(&f.blocks[b].instrs[i]) {
+                    let mut seen = false;
+                    let mut k = 0;
+                    while k < out.len() {
+                        if out[k] == c {
+                            seen = true;
+                        }
+                        k += 1;
+                    }
+                    if !seen {
+                        let db = def_block(defs, c);
+                        let good = if db == usize::MAX {
+                            false
+                        } else if !body.contains(db) {
+                            true
+                        } else {
+                            match defs[c.0 as usize] {
+                                DefSite::Param { block, idx } => {
+                                    block as usize == h && self_carried(f, edges, body, h, idx as usize, c)
+                                }
+                                _ => false,
+                            }
+                        };
+                        if good {
+                            out.push(c);
+                        } else {
+                            ok = false;
+                        }
+                    }
+                }
+                i += 1;
+            }
+        }
+        b += 1;
+    }
+    if ok {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+/// Does every back edge (from the loop body) into `h` pass `c` itself at position `idx`?
+fn self_carried(f: &SsaFunction, edges: &[Vec<(u32, u32)>], body: &BitSet, h: usize, idx: usize, c: ValId) -> bool {
+    let es = &edges[h];
+    let mut ok = true;
+    let mut e = 0;
+    while e < es.len() {
+        if body.contains(es[e].0 as usize) && rewrite::edge_arg(f, es[e].0, es[e].1, idx) != Some(c) {
+            ok = false;
+        }
+        e += 1;
+    }
+    ok
+}
+
+/// Is `v` an operand of a `Term` `Add/Sub/Mul` in the loop body?
+fn arith_operand_in_body(f: &SsaFunction, body: &BitSet, v: ValId) -> bool {
+    let mut hit = false;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        if body.contains(b) {
+            let mut i = 0;
+            while i < f.blocks[b].instrs.len() {
+                if let Kind::Arith(_, l, r) = arith_kind(&f.blocks[b].instrs[i], &f.val_types) {
+                    if l == v || r == v {
+                        hit = true;
+                    }
+                }
+                i += 1;
+            }
+        }
+        b += 1;
+    }
+    hit
 }
 
 fn used_by_spec(kind: &[Kind], s: &BitSet, defs: &[DefSite], edges: &[Vec<(u32, u32)>], f: &SsaFunction, v: ValId) -> bool {

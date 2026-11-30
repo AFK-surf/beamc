@@ -1,7 +1,7 @@
 //! Inlining, Dual ABI and SROA planner (heuristics only; core re-validates everything).
 
 use beamc_core::opt::{callgraph, cfg, ir, sroa};
-use beamc_core::ssa::{BlockId, CallConv, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
+use beamc_core::ssa::{BlockId, CallConv, CmpOp, PrimOp, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
 use beamc_core::witness::{FuncTypeWitness, InlineSitePlan, SroaReturnPlan};
 
 use crate::type_infer::Inference;
@@ -51,19 +51,52 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
     out
 }
 
-/// Does `v` feed integer arithmetic / ordering in `f`?
+/// Does `v` feed integer arithmetic / ordering in `f`, directly or through block params
+/// (the lifter passes function params to a clause-dispatch block and guards compare with
+/// `Prim(Cmp(..))`)?
 fn numeric_use(f: &beamc_core::ssa::SsaFunction, v: ValId) -> bool {
-    f.blocks.iter().any(|b| {
-        b.instrs.iter().any(|i| match i {
-            SsaInstr::Add { lhs, rhs, .. }
-            | SsaInstr::Sub { lhs, rhs, .. }
-            | SsaInstr::Mul { lhs, rhs, .. }
-            | SsaInstr::IntDiv { lhs, rhs, .. }
-            | SsaInstr::IntRem { lhs, rhs, .. }
-            | SsaInstr::CmpLt { lhs, rhs, .. } => *lhs == v || *rhs == v,
-            _ => false,
-        })
-    })
+    let mut seen = vec![false; f.val_types.len()];
+    let mut work = vec![v];
+    seen[v.0 as usize] = true;
+    while let Some(x) = work.pop() {
+        for b in &f.blocks {
+            for i in &b.instrs {
+                let hit = match i {
+                    SsaInstr::Add { lhs, rhs, .. }
+                    | SsaInstr::Sub { lhs, rhs, .. }
+                    | SsaInstr::Mul { lhs, rhs, .. }
+                    | SsaInstr::IntDiv { lhs, rhs, .. }
+                    | SsaInstr::IntRem { lhs, rhs, .. }
+                    | SsaInstr::CmpLt { lhs, rhs, .. } => *lhs == x || *rhs == x,
+                    SsaInstr::Prim { op: PrimOp::Cmp(c), args, .. } => {
+                        !matches!(c, CmpOp::EqExact | CmpOp::NeExact | CmpOp::Eq | CmpOp::Ne)
+                            && args.contains(&x)
+                    }
+                    _ => false,
+                };
+                if hit {
+                    return true;
+                }
+            }
+            let mut arms = Vec::new();
+            ir::term_arms(&b.term, &mut arms);
+            for (arm, t) in arms {
+                if let Some(args) = ir::arm_args(&b.term, arm) {
+                    for (k, a) in args.iter().enumerate() {
+                        if *a == x {
+                            if let Some(p) = f.blocks.get(t.0 as usize).and_then(|tb| tb.params.get(k)) {
+                                if !seen[p.0 as usize] {
+                                    seen[p.0 as usize] = true;
+                                    work.push(*p);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Dual ABI candidates: integer-used params become `I64`; returns proven fixnum become
