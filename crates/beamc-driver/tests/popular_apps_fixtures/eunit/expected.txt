@@ -1,0 +1,16 @@
+{cow_base64url,1,0}
+{cow_http1,39,0}
+{cow_http2,6,0}
+{cow_iolists,12,0}
+{cow_uri,24,0}
+{jsx_config,16,0}
+{jsx_encoder,6,0}
+{ra_li,10,0}
+{ra_lol,6,0}
+{ra_server,4,0}
+{ra_log_segment,1,0}
+{cowboy_clock,68,0}
+{cowboy_http,3,0}
+{cowboy_req,2,0}
+{cowboy_stream,1,0}
+{total,199,0}
