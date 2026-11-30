@@ -389,7 +389,7 @@ pub fn make_binary<A: TermAlloc + ?Sized>(a: &mut A, bytes: &[u8]) -> Eterm {
         let p = a.alloc_words(2 + words);
         unsafe {
             *p = header(abi::HDR_HEAP_BIN, 1 + words);
-            *p.add(1) = bytes.len() as u64;
+            *p.add(1) = 8 * bytes.len() as u64;
             if words > 0 {
                 *p.add(1 + words) = 0;
             }

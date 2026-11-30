@@ -220,6 +220,7 @@ static ERL_NIF_TERM yielding_sum_cont(ErlNifEnv *env, int argc, const ERL_NIF_TE
     enif_get_ulong(env, argv[1], &acc);
     for (i = 0; n > 0 && i < 1000; i++, n--) acc += n;
     steps++;
+    (void)steps;
     next[0] = enif_make_ulong(env, n);
     next[1] = enif_make_ulong(env, acc);
     if (n == 0)

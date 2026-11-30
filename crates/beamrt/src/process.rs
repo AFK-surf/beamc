@@ -78,6 +78,8 @@ pub const OFF_RET_VAL: usize = offset_of!(Process, ret_val);
 pub const OFF_STACK_LO: usize = offset_of!(Process, stack_lo);
 pub const OFF_STACK_HI: usize = offset_of!(Process, stack_hi);
 pub const OFF_CS_REGS: usize = offset_of!(Process, cs_regs);
+pub const OFF_RESUME_FN: usize = offset_of!(Process, resume_fn);
+pub const OFF_RESUME_ARGS: usize = offset_of!(Process, resume_args);
 
 /// Process scheduling priority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -253,6 +255,10 @@ pub struct Process {
     pub stack_lo: usize,
     pub stack_hi: usize,
     pub cs_regs: [u64; 8],
+    /// beamc (OS-stack) calling convention: helper to re-invoke when a suspended process is
+    /// resumed, and its saved arguments 1..=3 (argument 0 is always `ctx`).
+    pub resume_fn: usize,
+    pub resume_args: [u64; 3],
     // ---- Rust-only state ----
     pub id: u64,
     pub heap: ProcHeap,
@@ -395,6 +401,8 @@ impl Process {
             stack_lo: lo,
             stack_hi: hi,
             cs_regs: [0; 8],
+            resume_fn: 0,
+            resume_args: [0; 3],
             id,
             heap,
             mbox: MsgQueue::new(),

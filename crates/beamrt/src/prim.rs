@@ -1,0 +1,936 @@
+//! `beamrt_prim(ctx, desc, nargs)`: the generic primitive helper of beamc-compiled code.
+//!
+//! Compiled code stores the operands of a `PrimOp` in `ctx.x_regs[0..nargs]` and passes the
+//! program-global index of its descriptor in `beamc_prim_table` (opcode + serialized payload,
+//! see `beamc_core::encode::serialize_prim`). Boolean tests return 0/1; every other
+//! primitive returns 1 with its results in `x_regs[0..]`, or 0 with an exception pending
+//! (the compiled code then takes the instruction's `fail` edge or propagates it).
+//!
+//! Binary match contexts are ordinary sub-binary objects tagged with [`MATCH_CTX_FLAG`] in
+//! their offset word: `[hdr(SUB_BIN, 3), remaining_bits, position | FLAG, orig_binary]`. They
+//! are created per `bs_start_match` and advanced in place.
+
+use crate::bif::Exc;
+use crate::binary::{self, BsMatchState, BsSegment};
+use crate::exports::fail;
+use crate::heap;
+use crate::process::{from_ctx, Process, ProcessCtx};
+use crate::term::{self, Eterm};
+use crate::{atom, gc, map, record};
+use beamc_core::abi;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Marks a sub-binary as a (mutable, private) binary match context.
+pub const MATCH_CTX_FLAG: u64 = 1 << 62;
+
+static PRIM_TABLE: AtomicUsize = AtomicUsize::new(0);
+
+/// Registers the compiled program's `beamc_prim_table`.
+pub fn set_prim_table(addr: usize) {
+    PRIM_TABLE.store(addr, Ordering::Release);
+}
+
+// Opcodes of `beamc_core::encode::serialize_prim` (`PrimOp` declaration order from 1).
+const OP_TYPE_TEST: u32 = 1;
+const OP_IS_FUNCTION_ARITY: u32 = 2;
+const OP_TEST_ARITY: u32 = 3;
+const OP_IS_TAGGED_TUPLE: u32 = 4;
+const OP_IS_NATIVE_RECORD: u32 = 5;
+const OP_IS_RECORD_ACCESSIBLE: u32 = 6;
+const OP_CMP: u32 = 7;
+const OP_HAS_MAP_FIELDS: u32 = 8;
+const OP_TUPLE_SET_ELEMENT: u32 = 9;
+const OP_UPDATE_RECORD: u32 = 10;
+const OP_MAP_GET_ELEMENTS: u32 = 11;
+const OP_MAP_PUT_ASSOC: u32 = 12;
+const OP_MAP_PUT_EXACT: u32 = 13;
+const OP_PUT_RECORD: u32 = 14;
+const OP_GET_RECORD_ELEMENTS: u32 = 15;
+const OP_GET_RECORD_FIELD: u32 = 16;
+const OP_GET_EXCEPTION: u32 = beamc_core::encode::PRIM_GET_EXCEPTION;
+const OP_CATCH_VALUE: u32 = beamc_core::encode::PRIM_CATCH_VALUE;
+const OP_BUILD_STACKTRACE: u32 = 20;
+const OP_RAW_RAISE: u32 = 21;
+const OP_RE_RAISE: u32 = 22;
+const OP_RAISE: u32 = 23;
+const OP_FLOAT_FROM_TERM: u32 = 24;
+const OP_FLOAT_UNBOX: u32 = 25;
+const OP_FLOAT_BOX: u32 = 26;
+const OP_FLOAT_ARITH: u32 = 27;
+const OP_CHECK_TIMEOUT: u32 = 28;
+const OP_RECV_NEXT: u32 = 29;
+const OP_RECV_TIMEOUT: u32 = 30;
+const OP_RECV_MARKER_RESERVE: u32 = 31;
+const OP_RECV_MARKER_BIND: u32 = 32;
+const OP_RECV_MARKER_USE: u32 = 33;
+const OP_RECV_MARKER_CLEAR: u32 = 34;
+const OP_BS_START_MATCH: u32 = 35;
+const OP_BS_GET_POSITION: u32 = 36;
+const OP_BS_SET_POSITION: u32 = 37;
+const OP_BS_GET_TAIL: u32 = 38;
+const OP_BS_TEST_TAIL: u32 = 39;
+const OP_BS_TEST_UNIT: u32 = 40;
+const OP_BS_ENSURE_AT_LEAST: u32 = 41;
+const OP_BS_ENSURE_EXACTLY: u32 = 42;
+const OP_BS_MATCH_STRING: u32 = 43;
+const OP_BS_EQUAL: u32 = 44;
+const OP_BS_GET: u32 = 45;
+const OP_BS_SKIP: u32 = 46;
+const OP_BS_INIT_WRITABLE: u32 = 47;
+const OP_BS_CREATE_BIN: u32 = 48;
+const OP_NIF_START: u32 = 49;
+
+// `encode::bs_kind_code`.
+const BSK_INTEGER: u32 = 0;
+const BSK_FLOAT: u32 = 1;
+const BSK_BINARY: u32 = 2;
+const BSK_UTF8: u32 = 3;
+const BSK_UTF16: u32 = 4;
+const BSK_UTF32: u32 = 5;
+const BSK_STRING: u32 = 6;
+const BSK_APPEND: u32 = 7;
+const BSK_PRIVATE_APPEND: u32 = 8;
+
+/// BEAM `field_flags` (`beamc_core::ssa::BS_FLAG_*`) → `binary::BS_FLAG_*`.
+fn rt_flags(f: u32) -> u32 {
+    let mut r = 0;
+    if f & beamc_core::ssa::BS_FLAG_LITTLE != 0 {
+        r |= binary::BS_FLAG_LITTLE;
+    }
+    if f & beamc_core::ssa::BS_FLAG_SIGNED != 0 {
+        r |= binary::BS_FLAG_SIGNED;
+    }
+    if f & beamc_core::ssa::BS_FLAG_NATIVE != 0 {
+        r |= binary::BS_FLAG_NATIVE;
+    }
+    r
+}
+
+/// Little-endian payload reader.
+struct Rd {
+    p: *const u8,
+    off: usize,
+}
+
+impl Rd {
+    fn u32(&mut self) -> u32 {
+        let mut b = [0u8; 4];
+        unsafe { core::ptr::copy_nonoverlapping(self.p.add(self.off), b.as_mut_ptr(), 4) };
+        self.off += 4;
+        u32::from_le_bytes(b)
+    }
+    fn u64(&mut self) -> u64 {
+        let mut b = [0u8; 8];
+        unsafe { core::ptr::copy_nonoverlapping(self.p.add(self.off), b.as_mut_ptr(), 8) };
+        self.off += 8;
+        u64::from_le_bytes(b)
+    }
+    fn vec_u32(&mut self) -> Vec<u32> {
+        let n = self.u32() as usize;
+        (0..n).map(|_| self.u32()).collect()
+    }
+    fn bytes(&mut self) -> &'static [u8] {
+        let n = self.u32() as usize;
+        let s = unsafe { core::slice::from_raw_parts(self.p.add(self.off), n) };
+        self.off += n.next_multiple_of(4);
+        s
+    }
+    fn record_ref(&mut self) -> Option<(Eterm, Eterm)> {
+        let has = self.u32();
+        let m = self.u32();
+        let n = self.u32();
+        (has != 0).then(|| (Eterm::from_atom(m), Eterm::from_atom(n)))
+    }
+}
+
+/// `(opcode, payload reader)` of descriptor `desc`.
+fn descriptor(desc: u64) -> Option<(u32, Rd)> {
+    let t = PRIM_TABLE.load(Ordering::Acquire) as *const u8;
+    if t.is_null() {
+        return None;
+    }
+    let rd32 = |off: usize| {
+        let mut b = [0u8; 4];
+        unsafe { core::ptr::copy_nonoverlapping(t.add(off), b.as_mut_ptr(), 4) };
+        u32::from_le_bytes(b)
+    };
+    let count = rd32(0) as u64;
+    if desc >= count {
+        return None;
+    }
+    let e = 8 + 16 * desc as usize;
+    let (op, off) = (rd32(e), rd32(e + 4) as usize);
+    let blob = unsafe { t.add(8 + 16 * count as usize) };
+    Some((op, Rd { p: blob, off }))
+}
+
+#[inline]
+fn b(v: bool) -> u64 {
+    v as u64
+}
+
+fn err(p: &mut Process, e: Exc) -> u64 {
+    fail(p, e);
+    0
+}
+
+fn err_tag(p: &mut Process, tag: Eterm, v: Eterm) -> u64 {
+    let e = Exc::error2(p, tag, v);
+    err(p, e)
+}
+
+fn ok1(p: &mut Process, t: Eterm) -> u64 {
+    p.set_x(0, t);
+    1
+}
+
+// ------------------------------------------------------------------------------------------
+// Exceptions
+// ------------------------------------------------------------------------------------------
+
+fn class_atom(class: u64) -> Eterm {
+    match class {
+        abi::EXC_THROW => Eterm::from_atom(abi::ATOM_THROW),
+        abi::EXC_EXIT => Eterm::from_atom(abi::ATOM_EXIT),
+        _ => Eterm::from_atom(abi::ATOM_ERROR),
+    }
+}
+
+fn class_of_atom(t: Eterm) -> Option<u64> {
+    if t == Eterm::from_atom(abi::ATOM_THROW) {
+        Some(abi::EXC_THROW)
+    } else if t == Eterm::from_atom(abi::ATOM_EXIT) {
+        Some(abi::EXC_EXIT)
+    } else if t == Eterm::from_atom(abi::ATOM_ERROR) {
+        Some(abi::EXC_ERROR)
+    } else {
+        None
+    }
+}
+
+/// Stacktrace term of the pending exception (materialized from the raw return addresses).
+fn current_stacktrace(p: &mut Process) -> Eterm {
+    let t = Eterm(p.ctx.exc_trace);
+    if !t.is_nil() && t.is_list() {
+        return t;
+    }
+    let pcs = p.raw_trace.clone();
+    let st = gc::build_stacktrace(p, &pcs);
+    p.ctx.exc_trace = st.0;
+    st
+}
+
+/// Raw stacktrace handed to compiled code: `{'$beamrt_raw_stacktrace', Class, Stacktrace}`.
+fn raw_stacktrace(p: &mut Process, class: u64) -> Eterm {
+    let st = current_stacktrace(p);
+    let ca = class_atom(class);
+    heap::make_tuple(p, &[atom::atom("$beamrt_raw_stacktrace"), ca, st])
+}
+
+/// `(class, stacktrace)` of a raw stacktrace (a plain stacktrace list means `error`).
+fn unpack_raw(raw: Eterm) -> (u64, Eterm) {
+    if raw.is_tuple() {
+        let e = raw.tuple_elems();
+        if e.len() == 3 && e[0] == atom::atom("$beamrt_raw_stacktrace") {
+            return (class_of_atom(e[1]).unwrap_or(abi::EXC_ERROR), e[2]);
+        }
+    }
+    (abi::EXC_ERROR, if raw.is_list() { raw } else { Eterm::NIL })
+}
+
+fn raise_with(p: &mut Process, class: u64, reason: Eterm, stack: Eterm) -> u64 {
+    p.ctx.exc_class = class;
+    p.ctx.exc_reason = reason.0;
+    p.ctx.exc_trace = stack.0;
+    if stack.is_nil() {
+        p.raw_trace = gc::capture_trace(p);
+    } else {
+        p.raw_trace.clear();
+    }
+    0
+}
+
+// ------------------------------------------------------------------------------------------
+// Binary match contexts
+// ------------------------------------------------------------------------------------------
+
+fn is_match_ctx(t: Eterm) -> bool {
+    t.is_boxed() && t.subtag() == abi::HDR_SUB_BIN && t.word(1) & MATCH_CTX_FLAG != 0
+}
+
+/// `(position, remaining)` of a match context.
+fn mc_pos(mc: Eterm) -> (u64, u64) {
+    (mc.word(1) & !MATCH_CTX_FLAG, mc.word(0))
+}
+
+fn mc_set(mc: Eterm, pos: u64, remaining: u64) {
+    unsafe {
+        *mc.boxed_ptr().add(1) = remaining;
+        *mc.boxed_ptr().add(2) = pos | MATCH_CTX_FLAG;
+    }
+}
+
+/// Temporary `BsMatchState` view of a match context.
+fn mc_state(mc: Eterm) -> BsMatchState {
+    let orig = mc.word_term(2);
+    let (base, off0, _) = binary::parts(orig);
+    let (pos, rem) = mc_pos(mc);
+    BsMatchState {
+        bin: orig.0,
+        base,
+        offset: off0 + pos,
+        end: off0 + pos + rem,
+    }
+}
+
+fn mc_commit(mc: Eterm, st: &BsMatchState) {
+    let (_, off0, _) = binary::parts(mc.word_term(2));
+    mc_set(mc, st.offset - off0, st.end - st.offset);
+}
+
+fn start_match(p: &mut Process, bin: Eterm) -> Option<Eterm> {
+    if is_match_ctx(bin) {
+        return Some(bin);
+    }
+    if !bin.is_bitstring() {
+        return None;
+    }
+    let (orig, pos) = if bin.subtag() == abi::HDR_SUB_BIN {
+        (bin.word_term(2), bin.word(1))
+    } else {
+        (bin, 0)
+    };
+    let size = binary::bit_size(bin);
+    let mc = heap::make_sub_binary(p, orig, pos, size);
+    unsafe { *mc.boxed_ptr().add(2) |= MATCH_CTX_FLAG };
+    Some(mc)
+}
+
+/// Bits named by a `size` operand (`all` = everything that remains).
+fn seg_bits(size: Eterm, unit: u32, rem: u64) -> Option<u64> {
+    if size == atom::atom("all") {
+        return Some(rem);
+    }
+    let s = size.as_small()?;
+    if s < 0 {
+        return None;
+    }
+    (s as u64).checked_mul(unit.max(1) as u64)
+}
+
+fn bs_get(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) -> Option<Eterm> {
+    let mc = args[0];
+    if !is_match_ctx(mc) {
+        return None;
+    }
+    let mut st = mc_state(mc);
+    let rem = st.remaining();
+    let fl = rt_flags(flags);
+    let r = match kind {
+        BSK_INTEGER => {
+            let n = seg_bits(*args.get(1)?, unit, rem)?;
+            binary::bs_match(p, &mut st, binary::BSM_GET_INTEGER, n, fl)
+        }
+        BSK_FLOAT => {
+            let n = seg_bits(*args.get(1)?, unit, rem)?;
+            binary::bs_match(p, &mut st, binary::BSM_GET_FLOAT, n, fl)
+        }
+        BSK_BINARY => {
+            let size = *args.get(1)?;
+            let n = if size == atom::atom("all") {
+                if unit > 1 && !rem.is_multiple_of(unit as u64) {
+                    return None;
+                }
+                binary::BSM_SIZE_ALL
+            } else {
+                seg_bits(size, unit, rem)?
+            };
+            binary::bs_match(p, &mut st, binary::BSM_GET_BINARY, n, fl)
+        }
+        BSK_UTF8 => binary::bs_match(p, &mut st, binary::BSM_GET_UTF8, 0, fl),
+        BSK_UTF16 => binary::bs_match(p, &mut st, binary::BSM_GET_UTF16, 0, fl),
+        BSK_UTF32 => binary::bs_match(p, &mut st, binary::BSM_GET_UTF32, 0, fl),
+        _ => None,
+    }?;
+    mc_commit(mc, &st);
+    Some(r)
+}
+
+fn bs_create(p: &mut Process, rd: &mut Rd, args: &[Eterm]) -> Result<Eterm, Exc> {
+    let _unit = rd.u32();
+    let nseg = rd.u32() as usize;
+    let mut segs = Vec::with_capacity(nseg);
+    let mut ai = 0usize;
+    for _ in 0..nseg {
+        let kind = rd.u32();
+        let unit = rd.u32();
+        let flags = rt_flags(rd.u32());
+        let bytes = rd.bytes();
+        let (k, value, size) = match kind {
+            BSK_STRING => {
+                let v = heap::make_binary(p, bytes);
+                (binary::BS_BINARY, v, atom::atom("all"))
+            }
+            _ => {
+                if ai + 2 > args.len() {
+                    return Err(Exc::badarg());
+                }
+                let (v, s) = (args[ai], args[ai + 1]);
+                ai += 2;
+                let k = match kind {
+                    BSK_APPEND | BSK_PRIVATE_APPEND => binary::BS_BINARY,
+                    BSK_INTEGER => binary::BS_INTEGER,
+                    BSK_FLOAT => binary::BS_FLOAT,
+                    BSK_BINARY => binary::BS_BINARY,
+                    BSK_UTF8 => binary::BS_UTF8,
+                    BSK_UTF16 => binary::BS_UTF16,
+                    BSK_UTF32 => binary::BS_UTF32,
+                    _ => return Err(Exc::badarg()),
+                };
+                let s = if kind == BSK_APPEND || kind == BSK_PRIVATE_APPEND {
+                    atom::atom("all")
+                } else {
+                    s
+                };
+                (k, v, s)
+            }
+        };
+        segs.push(BsSegment {
+            kind: k,
+            flags,
+            value: value.0,
+            size: size.0,
+            unit,
+            _pad: 0,
+        });
+    }
+    binary::bs_create(p, &segs).map_err(|_| Exc::badarg())
+}
+
+// ------------------------------------------------------------------------------------------
+// Records
+// ------------------------------------------------------------------------------------------
+
+fn record_matches(rec: Eterm, r: Option<(Eterm, Eterm)>) -> bool {
+    rec.is_record()
+        && match r {
+            Some((m, n)) => rec.word_term(0) == m && rec.word_term(1) == n,
+            None => true,
+        }
+}
+
+fn badrecord(p: &mut Process, v: Eterm) -> u64 {
+    err_tag(p, Eterm::from_atom(abi::ATOM_BADRECORD), v)
+}
+
+fn badfield(p: &mut Process, rec: Eterm, f: Eterm) -> u64 {
+    let mn = heap::make_tuple(p, &[rec.word_term(0), rec.word_term(1)]);
+    let inner = heap::make_tuple(p, &[mn, f]);
+    err_tag(p, atom::atom("badfield"), inner)
+}
+
+fn put_record(p: &mut Process, rd: &mut Rd, args: &[Eterm]) -> u64 {
+    let r = rd.record_ref();
+    let create = rd.u32() != 0;
+    let keys = rd.vec_u32();
+    if create {
+        let Some((m, n)) = r else {
+            return err(p, Exc::badarg());
+        };
+        let Some(d) = record::find(m, n) else {
+            let mn = heap::make_tuple(p, &[m, n]);
+            return badrecord(p, mn);
+        };
+        let defaults = crate::program::record_defaults(m, n);
+        let mut vals = Vec::with_capacity(d.fields.len());
+        for (i, f) in d.fields.iter().enumerate() {
+            let given = keys.iter().position(|k| Eterm::from_atom(*k) == *f);
+            match given {
+                Some(j) if j < args.len() => vals.push(args[j]),
+                _ => match defaults.as_ref().and_then(|v| v.get(i).copied().flatten()) {
+                    Some(t) => vals.push(t),
+                    None => {
+                        let mn = heap::make_tuple(p, &[m, n]);
+                        let inner = heap::make_tuple(p, &[mn, *f]);
+                        return err_tag(p, atom::atom("novalue"), inner);
+                    }
+                },
+            }
+        }
+        for k in &keys {
+            if d.field_index(Eterm::from_atom(*k)).is_none() {
+                let rec = record::make(p, d, &vals);
+                return badfield(p, rec, Eterm::from_atom(*k));
+            }
+        }
+        let rec = record::make(p, d, &vals);
+        return ok1(p, rec);
+    }
+    let src = args[0];
+    if !record_matches(src, r) {
+        return badrecord(p, src);
+    }
+    let ups: Vec<(Eterm, Eterm)> = keys
+        .iter()
+        .zip(&args[1..])
+        .map(|(k, v)| (Eterm::from_atom(*k), *v))
+        .collect();
+    match record::update(p, src, &ups) {
+        Ok(t) => ok1(p, t),
+        Err(record::RecordError::BadField(f)) => badfield(p, src, f),
+        Err(record::RecordError::BadRecord) => badrecord(p, src),
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// Dispatcher
+// ------------------------------------------------------------------------------------------
+
+fn type_test(code: u32, v: Eterm) -> bool {
+    match code {
+        0 => v.is_integer(),
+        1 => v.is_float(),
+        2 => v.is_number(),
+        3 => v.is_atom(),
+        4 => v.is_pid(),
+        5 => v.is_ref(),
+        6 => v.is_port(),
+        7 => v.is_nil(),
+        8 => v.is_binary() && !is_match_ctx(v),
+        9 => v.is_bitstring() && !is_match_ctx(v),
+        10 => v.is_list(),
+        11 => v.is_cons(),
+        12 => v.is_tuple(),
+        13 => v.is_map(),
+        14 => v.is_fun(),
+        15 => v.is_boolean(),
+        16 => v.is_record(),
+        _ => false,
+    }
+}
+
+fn fun_arity(f: Eterm) -> Option<u32> {
+    if !f.is_fun() {
+        return None;
+    }
+    if f.subtag() == abi::HDR_EXPORT {
+        return Some(f.word_term(2).small_value() as u32);
+    }
+    Some(unsafe { (*(f.word(0) as *const term::FunEntry)).arity })
+}
+
+fn f64_of(t: Eterm) -> Option<f64> {
+    if t.is_float() {
+        Some(t.float_value())
+    } else if t.is_integer() {
+        crate::bignum::to_f64(t)
+    } else {
+        None
+    }
+}
+
+fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
+    let Some((op, mut rd)) = descriptor(desc) else {
+        return err(p, Exc::badarg());
+    };
+    let args: Vec<Eterm> = (0..nargs.min(abi::CTX_X_REG_COUNT))
+        .map(|i| p.x(i))
+        .collect();
+    let a = |i: usize| args.get(i).copied().unwrap_or(Eterm::NIL);
+    match op {
+        OP_TYPE_TEST => b(type_test(rd.u32(), a(0))),
+        OP_IS_FUNCTION_ARITY => b(a(1)
+            .as_small()
+            .is_some_and(|n| fun_arity(a(0)) == Some(n as u32))),
+        OP_TEST_ARITY => {
+            let n = rd.u32() as usize;
+            b(a(0).is_tuple() && a(0).arity() == n)
+        }
+        OP_IS_TAGGED_TUPLE => {
+            let n = rd.u32() as usize;
+            let tag = Eterm::from_atom(rd.u32());
+            let t = a(0);
+            b(t.is_tuple() && t.arity() == n && n > 0 && t.word_term(0) == tag)
+        }
+        OP_IS_NATIVE_RECORD => {
+            let m = Eterm::from_atom(rd.u32());
+            let n = Eterm::from_atom(rd.u32());
+            b(record_matches(a(0), Some((m, n))))
+        }
+        OP_IS_RECORD_ACCESSIBLE => {
+            let r = a(0);
+            b(r.is_record() && {
+                let d = record::desc_of(r);
+                d.exported || d.module == a(1)
+            })
+        }
+        OP_CMP => {
+            let (x, y) = (a(0), a(1));
+            b(match rd.u32() {
+                0 => term::eq_exact(x, y),
+                1 => !term::eq_exact(x, y),
+                2 => term::eq(x, y),
+                3 => !term::eq(x, y),
+                4 => term::cmp(x, y) == core::cmp::Ordering::Less,
+                _ => term::cmp(x, y) != core::cmp::Ordering::Less,
+            })
+        }
+        OP_HAS_MAP_FIELDS => {
+            let m = a(0);
+            b(m.is_map() && args[1..].iter().all(|k| map::get(m, *k).is_some()))
+        }
+        OP_TUPLE_SET_ELEMENT => {
+            let idx = rd.u32() as usize;
+            let t = a(0);
+            if !t.is_tuple() || idx >= t.arity() {
+                return err(p, Exc::badarg());
+            }
+            let mut es = t.tuple_elems().to_vec();
+            es[idx] = a(1);
+            let r = heap::make_tuple(p, &es);
+            ok1(p, r)
+        }
+        OP_UPDATE_RECORD => {
+            let size = rd.u32() as usize;
+            let _inplace = rd.u32();
+            let idxs = rd.vec_u32();
+            let t = a(0);
+            if !t.is_tuple() || t.arity() != size {
+                return err(p, Exc::badarg());
+            }
+            let mut es = t.tuple_elems().to_vec();
+            for (k, i) in idxs.iter().enumerate() {
+                if let Some(e) = es.get_mut(*i as usize) {
+                    *e = a(1 + k);
+                }
+            }
+            let r = heap::make_tuple(p, &es);
+            ok1(p, r)
+        }
+        OP_MAP_GET_ELEMENTS => {
+            let m = a(0);
+            if !m.is_map() {
+                return err_tag(p, Eterm::from_atom(abi::ATOM_BADMAP), m);
+            }
+            let mut vals = Vec::with_capacity(args.len().saturating_sub(1));
+            for k in &args[1..] {
+                match map::get(m, *k) {
+                    Some(v) => vals.push(v),
+                    None => return err_tag(p, Eterm::from_atom(abi::ATOM_BADKEY), *k),
+                }
+            }
+            for (i, v) in vals.into_iter().enumerate() {
+                p.set_x(i, v);
+            }
+            1
+        }
+        OP_MAP_PUT_ASSOC | OP_MAP_PUT_EXACT => {
+            let mut m = a(0);
+            if !m.is_map() {
+                return err_tag(p, Eterm::from_atom(abi::ATOM_BADMAP), m);
+            }
+            let mut i = 1;
+            while i + 1 < args.len() {
+                let (k, v) = (args[i], args[i + 1]);
+                if op == OP_MAP_PUT_EXACT && map::get(m, k).is_none() {
+                    return err_tag(p, Eterm::from_atom(abi::ATOM_BADKEY), k);
+                }
+                m = map::put(p, m, k, v);
+                i += 2;
+            }
+            ok1(p, m)
+        }
+        OP_PUT_RECORD => put_record(p, &mut rd, &args),
+        OP_GET_RECORD_ELEMENTS => {
+            let keys = rd.vec_u32();
+            let r = a(0);
+            if !r.is_record() {
+                return badrecord(p, r);
+            }
+            let mut vals = Vec::with_capacity(keys.len());
+            for k in &keys {
+                match record::get(r, Eterm::from_atom(*k)) {
+                    Ok(v) => vals.push(v),
+                    Err(_) => return badfield(p, r, Eterm::from_atom(*k)),
+                }
+            }
+            for (i, v) in vals.into_iter().enumerate() {
+                p.set_x(i, v);
+            }
+            1
+        }
+        OP_GET_RECORD_FIELD => {
+            let rr = rd.record_ref();
+            let f = Eterm::from_atom(rd.u32());
+            let r = a(0);
+            if !record_matches(r, rr) {
+                return badrecord(p, r);
+            }
+            match record::get(r, f) {
+                Ok(v) => ok1(p, v),
+                Err(_) => badfield(p, r, f),
+            }
+        }
+        OP_GET_EXCEPTION => {
+            let class = p.ctx.exc_class;
+            let reason = Eterm(p.ctx.exc_reason);
+            let raw = raw_stacktrace(p, class);
+            p.set_x(0, class_atom(class));
+            p.set_x(1, reason);
+            p.set_x(2, raw);
+            p.ctx.exc_class = abi::EXC_NONE;
+            1
+        }
+        OP_CATCH_VALUE => {
+            let class = p.ctx.exc_class;
+            let reason = Eterm(p.ctx.exc_reason);
+            let v = match class {
+                abi::EXC_THROW => reason,
+                abi::EXC_EXIT => heap::make_tuple(p, &[atom::atom("EXIT"), reason]),
+                _ => {
+                    let st = current_stacktrace(p);
+                    let inner = heap::make_tuple(p, &[reason, st]);
+                    heap::make_tuple(p, &[atom::atom("EXIT"), inner])
+                }
+            };
+            p.ctx.exc_class = abi::EXC_NONE;
+            ok1(p, v)
+        }
+        OP_BUILD_STACKTRACE => {
+            let (_, st) = unpack_raw(a(0));
+            ok1(p, st)
+        }
+        OP_RAW_RAISE => match class_of_atom(a(0)) {
+            Some(c) => {
+                let (_, st) = unpack_raw(a(2));
+                raise_with(p, c, a(1), st)
+            }
+            None => ok1(p, Eterm::from_atom(abi::ATOM_BADARG)),
+        },
+        OP_RE_RAISE => {
+            let (c, st) = unpack_raw(a(0));
+            raise_with(p, c, a(1), st)
+        }
+        OP_RAISE => {
+            let class = rd.u64();
+            raise_with(p, class, a(0), Eterm::NIL)
+        }
+        OP_FLOAT_FROM_TERM => match f64_of(a(0)) {
+            Some(f) => {
+                p.ctx.x_regs[0] = f.to_bits();
+                1
+            }
+            None => err(p, Exc::badarith()),
+        },
+        OP_FLOAT_UNBOX => {
+            let t = a(0);
+            if !t.is_float() {
+                return err(p, Exc::badarith());
+            }
+            p.ctx.x_regs[0] = t.float_value().to_bits();
+            1
+        }
+        OP_FLOAT_BOX => {
+            let f = f64::from_bits(p.ctx.x_regs[0]);
+            let t = heap::make_float(p, f);
+            ok1(p, t)
+        }
+        OP_FLOAT_ARITH => {
+            let x = f64::from_bits(p.ctx.x_regs[0]);
+            let y = f64::from_bits(p.ctx.x_regs[1]);
+            let r = match rd.u32() {
+                0 => x + y,
+                1 => x - y,
+                2 => x * y,
+                3 => x / y,
+                _ => -x,
+            };
+            if !r.is_finite() {
+                return err(p, Exc::badarith());
+            }
+            p.ctx.x_regs[0] = r.to_bits();
+            1
+        }
+        OP_CHECK_TIMEOUT => {
+            let t = a(0);
+            let ok = t == atom::atom("infinity")
+                || t.as_small().is_some_and(|v| (0..=0xFFFF_FFFF).contains(&v));
+            if ok {
+                1
+            } else {
+                err_tag(p, atom::atom("timeout_value"), t)
+            }
+        }
+        OP_RECV_NEXT => {
+            p.mbox.advance();
+            1
+        }
+        OP_RECV_TIMEOUT => {
+            if p.recv_timer.take().is_some() {
+                p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
+            }
+            p.mbox.reset();
+            1
+        }
+        OP_RECV_MARKER_RESERVE => {
+            crate::scheduler::fetch_signals(p);
+            let m = Eterm::small(p.mbox.marker_reserve() as i64);
+            ok1(p, m)
+        }
+        OP_RECV_MARKER_BIND => {
+            let (m, r) = (a(0), a(1));
+            if r.is_local_ref() && m.is_small() {
+                p.mbox.marker_bind(m.small_value() as u64, r.word(0));
+            }
+            1
+        }
+        OP_RECV_MARKER_USE => {
+            let r = a(0);
+            if r.is_local_ref() {
+                p.mbox.marker_use(r.word(0));
+            }
+            1
+        }
+        OP_RECV_MARKER_CLEAR => {
+            let r = a(0);
+            if r.is_local_ref() {
+                p.mbox.marker_clear(r.word(0));
+            }
+            1
+        }
+        OP_BS_START_MATCH => match start_match(p, a(0)) {
+            Some(mc) => ok1(p, mc),
+            None => err_tag(p, Eterm::from_atom(abi::ATOM_BADMATCH), a(0)),
+        },
+        OP_BS_GET_POSITION => {
+            let mc = a(0);
+            if !is_match_ctx(mc) {
+                return err(p, Exc::badarg());
+            }
+            let pos = Eterm::small(mc_pos(mc).0 as i64);
+            ok1(p, pos)
+        }
+        OP_BS_SET_POSITION => {
+            let (mc, pos) = (a(0), a(1));
+            if !is_match_ctx(mc) || !pos.is_small() {
+                return err(p, Exc::badarg());
+            }
+            let (cur, rem) = mc_pos(mc);
+            let end = cur + rem;
+            let np = (pos.small_value() as u64).min(end);
+            mc_set(mc, np, end - np);
+            1
+        }
+        OP_BS_GET_TAIL => {
+            let mc = a(0);
+            if !is_match_ctx(mc) {
+                return err(p, Exc::badarg());
+            }
+            let mut st = mc_state(mc);
+            match binary::bs_match(p, &mut st, binary::BSM_GET_TAIL, 0, 0) {
+                Some(t) => ok1(p, t),
+                None => err(p, Exc::badarg()),
+            }
+        }
+        OP_BS_TEST_TAIL => {
+            let bits = rd.u64();
+            b(is_match_ctx(a(0)) && mc_pos(a(0)).1 == bits)
+        }
+        OP_BS_TEST_UNIT => {
+            let unit = rd.u32().max(1) as u64;
+            b(is_match_ctx(a(0)) && mc_pos(a(0)).1.is_multiple_of(unit))
+        }
+        OP_BS_ENSURE_AT_LEAST => {
+            let bits = rd.u64();
+            let unit = rd.u32().max(1) as u64;
+            b(is_match_ctx(a(0)) && {
+                let rem = mc_pos(a(0)).1;
+                rem >= bits && (rem - bits).is_multiple_of(unit)
+            })
+        }
+        OP_BS_ENSURE_EXACTLY => {
+            let bits = rd.u64();
+            b(is_match_ctx(a(0)) && mc_pos(a(0)).1 == bits)
+        }
+        OP_BS_MATCH_STRING => {
+            let bits = rd.u64();
+            let bytes = rd.bytes();
+            let mc = a(0);
+            if !is_match_ctx(mc) {
+                return 0;
+            }
+            let st = mc_state(mc);
+            if st.remaining() < bits {
+                return 0;
+            }
+            let mut i = 0u64;
+            while i < bits {
+                let n = (bits - i).min(8) as u32;
+                let have = binary::read_bits(st.base, st.offset + i, n);
+                let want = (bytes[(i / 8) as usize] as u64) >> (8 - n);
+                if have != want {
+                    return 0;
+                }
+                i += 8;
+            }
+            let (pos, rem) = mc_pos(mc);
+            mc_set(mc, pos + bits, rem - bits);
+            1
+        }
+        OP_BS_EQUAL => {
+            let bits = rd.u32();
+            let value = rd.u64();
+            let mc = a(0);
+            if !is_match_ctx(mc) || bits > 64 {
+                return 0;
+            }
+            let st = mc_state(mc);
+            if st.remaining() < bits as u64 || binary::read_bits(st.base, st.offset, bits) != value
+            {
+                return 0;
+            }
+            let (pos, rem) = mc_pos(mc);
+            mc_set(mc, pos + bits as u64, rem - bits as u64);
+            1
+        }
+        OP_BS_GET | OP_BS_SKIP => {
+            let kind = rd.u32();
+            let unit = rd.u32();
+            let flags = rd.u32();
+            match bs_get(p, kind, unit, flags, &args) {
+                Some(v) => {
+                    if op == OP_BS_GET {
+                        ok1(p, v)
+                    } else {
+                        1
+                    }
+                }
+                None => err_tag(p, Eterm::from_atom(abi::ATOM_BADMATCH), a(0)),
+            }
+        }
+        OP_BS_INIT_WRITABLE => {
+            let t = heap::make_binary(p, &[]);
+            ok1(p, t)
+        }
+        OP_BS_CREATE_BIN => match bs_create(p, &mut rd, &args) {
+            Ok(t) => ok1(p, t),
+            Err(e) => err(p, e),
+        },
+        OP_NIF_START => 1,
+        _ => err(p, Exc::badarg()),
+    }
+}
+
+extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
+    let p = unsafe { from_ctx(ctx) };
+    let n = (nargs as usize).min(abi::CTX_X_REG_COUNT);
+    p.live_x = n;
+    let r = dispatch(p, desc, n);
+    p.live_x = abi::CTX_X_REG_COUNT;
+    r
+}
+crate::os_thunk!(
+    /// `beamrt_prim(ctx, desc, nargs)`: executes primitive descriptor `desc` of
+    /// `beamc_prim_table` on `x_regs[0..nargs]` (see the module documentation).
+    beamrt_prim => prim_impl; (ctx: *mut ProcessCtx, desc: u64, nargs: u64)
+);

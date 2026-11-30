@@ -1,8 +1,12 @@
 //! OTP 29 native records (EEP 79): `HDR_NATIVE_RECORD` objects with a captured
 //! definition (`RecordDesc`) looked up by id from a global, append-only registry.
 //!
-//! Layout: `[hdr(HDR_NATIVE_RECORD, 1 + n)][desc id small][v0 .. v(n-1)]`, values in
-//! definition order. `is_tuple/1` is false and `is_record/1` true for these terms.
+//! Layout (shared with beamc's literal pool, `encode::build_literals`):
+//! `[hdr(HDR_NATIVE_RECORD, 2 + 2n)][module atom][name atom][f0 .. f(n-1)][v0 .. v(n-1)]`,
+//! field atoms and values in definition order, so a record is self-describing (literal
+//! records compiled into the program and records built at run time are interchangeable).
+//! The registered `RecordDesc` adds the `exported` flag, defaults and O(log n) field lookup.
+//! `is_tuple/1` is false and `is_record/1` true for these terms.
 
 use crate::heap::TermAlloc;
 use crate::term::{self, header, Eterm};
@@ -90,19 +94,56 @@ pub fn find(module: Eterm, name: Eterm) -> Option<&'static RecordDesc> {
         .copied()
 }
 
+/// Number of fields of a native record term.
+#[inline]
+pub fn field_count(rec: Eterm) -> usize {
+    (rec.arity() - 2) / 2
+}
+
+/// Field atoms of a native record term (definition order).
+pub fn field_atoms(rec: Eterm) -> &'static [u64] {
+    let n = field_count(rec);
+    &rec.payload()[2..2 + n]
+}
+
+/// Value of field `i` (definition order).
+#[inline]
+pub fn value(rec: Eterm, i: usize) -> Eterm {
+    rec.word_term(2 + field_count(rec) + i)
+}
+
+/// The registered definition matching the record's module, name and field list (registered
+/// on first sight, not exported, if the program table did not declare it).
 pub fn desc_of(rec: Eterm) -> &'static RecordDesc {
-    desc(rec.word_term(0).small_value() as u32).expect("record descriptor registered")
+    let (m, n) = (rec.word_term(0), rec.word_term(1));
+    let fields: Vec<Eterm> = field_atoms(rec).iter().map(|&w| Eterm(w)).collect();
+    {
+        let d = DESCS.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(x) = d
+            .iter()
+            .rev()
+            .find(|x| x.module == m && x.name == n && x.fields == fields)
+        {
+            return x;
+        }
+    }
+    let id = register(m, n, false, &fields);
+    desc(id).expect("record descriptor registered")
 }
 
 pub fn make<A: TermAlloc + ?Sized>(a: &mut A, d: &RecordDesc, values: &[Eterm]) -> Eterm {
     debug_assert_eq!(values.len(), d.fields.len());
     let n = values.len();
-    let p = a.alloc_words(2 + n);
+    let p = a.alloc_words(3 + 2 * n);
     unsafe {
-        *p = header(abi::HDR_NATIVE_RECORD, 1 + n);
-        *p.add(1) = Eterm::small(d.id as i64).0;
+        *p = header(abi::HDR_NATIVE_RECORD, 2 + 2 * n);
+        *p.add(1) = d.module.0;
+        *p.add(2) = d.name.0;
+        for (i, f) in d.fields.iter().enumerate() {
+            *p.add(3 + i) = f.0;
+        }
         for (i, v) in values.iter().enumerate() {
-            *p.add(2 + i) = v.0;
+            *p.add(3 + n + i) = v.0;
         }
     }
     Eterm::make_boxed(p)
@@ -122,7 +163,7 @@ pub fn get(rec: Eterm, field: Eterm) -> Result<Eterm, RecordError> {
     }
     let d = desc_of(rec);
     match d.field_index(field) {
-        Some(i) => Ok(rec.word_term(1 + i)),
+        Some(i) => Ok(value(rec, i)),
         None => Err(RecordError::BadField(field)),
     }
 }
@@ -141,12 +182,13 @@ pub fn update<A: TermAlloc + ?Sized>(
     for (f, _) in updates {
         idx.push(d.field_index(*f).ok_or(RecordError::BadField(*f))?);
     }
-    let n = rec.arity();
-    let p = a.alloc_words(1 + n);
+    let words = rec.arity();
+    let nf = field_count(rec);
+    let p = a.alloc_words(1 + words);
     unsafe {
-        std::ptr::copy_nonoverlapping(rec.boxed_ptr(), p, 1 + n);
+        std::ptr::copy_nonoverlapping(rec.boxed_ptr(), p, 1 + words);
         for (i, (_, v)) in idx.iter().zip(updates) {
-            *p.add(2 + i) = v.0;
+            *p.add(3 + nf + i) = v.0;
         }
     }
     Ok(Eterm::make_boxed(p))
@@ -171,11 +213,12 @@ pub fn cmp_records(a: Eterm, b: Eterm, exact: bool) -> Ordering {
             }
         }
     }
-    for i in 1..a.arity() {
+    for i in 0..field_count(a).min(field_count(b)) {
+        let (x, y) = (value(a, i), value(b, i));
         let o = if exact {
-            term::cmp_exact(a.word_term(i), b.word_term(i))
+            term::cmp_exact(x, y)
         } else {
-            term::cmp(a.word_term(i), b.word_term(i))
+            term::cmp(x, y)
         };
         if o != Ordering::Equal {
             return o;

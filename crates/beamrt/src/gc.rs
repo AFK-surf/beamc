@@ -17,7 +17,8 @@
 //!
 //! Frame layout contract (compiled code): at a GC-capable call, `saved_sp` is the caller's
 //! stack pointer after the call returns and `saved_pc` the return address. A frame of
-//! `frame_size` bytes starts at `sp`; `StackSlot(i)` is the word at `sp + 8*i`. The caller's
+//! `frame_size` bytes starts at `sp`; `StackSlot(off)` is the word at byte offset `sp + off`
+//! (beamc `encode` contract). The caller's
 //! return address is at `sp + frame_size` (x86-64; next `sp = sp + frame_size + 8`) or at
 //! `sp + frame_size - 8` (AArch64, saved `x30` at the top of the frame; next
 //! `sp = sp + frame_size`). The walk stops at the first pc without a stack map (process
@@ -438,7 +439,7 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector) -> Vec<(usize, u64, u64)
     walk_frames(p, |e, sp, top| {
         for r in &e.roots {
             let slot: *mut u64 = match r.loc_kind {
-                GcLocKind::StackSlot => (sp + 8 * r.reg_or_slot as usize) as *mut u64,
+                GcLocKind::StackSlot => (sp as isize + r.reg_or_slot as isize) as *mut u64,
                 GcLocKind::PhysReg => {
                     if !top {
                         continue; // contract: only the topmost frame keeps roots in registers

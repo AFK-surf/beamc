@@ -77,3 +77,43 @@ pub fn link(opts: &LinkOptions) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Linker arguments exporting the `enif_*` NIF API dynamically, so `dlopen`ed NIF libraries
+/// resolve it from a standalone executable (like `beam.smp`, linked with `-rdynamic`).
+pub fn nif_export_args(target: Target) -> Vec<String> {
+    match target {
+        Target::MacOSAArch64 => vec!["-Wl,-export_dynamic".into()],
+        Target::LinuxX86_64 | Target::LinuxAArch64 => {
+            vec!["-Wl,--export-dynamic-symbol=enif_*".into()]
+        }
+    }
+}
+
+/// Links a standalone executable: the compiled program object (with its startup glue, see
+/// [`crate::append_entry_glue`]) + `libbeamrt.a` + the system libraries, exporting the NIF API.
+pub fn link_executable(
+    target: Target,
+    object: PathBuf,
+    runtime_lib: PathBuf,
+    output: PathBuf,
+    extra_inputs: Vec<PathBuf>,
+) -> Result<(), String> {
+    let mut inputs = vec![object];
+    inputs.extend(extra_inputs);
+    let mut extra_args = nif_export_args(target);
+    if target == Target::MacOSAArch64 {
+        // libbeamrt.a (Rust std) needs these on Darwin.
+        extra_args.extend([
+            "-lSystem".to_string(),
+            "-framework".into(),
+            "CoreFoundation".into(),
+        ]);
+    }
+    link(&LinkOptions {
+        target,
+        inputs,
+        runtime_libs: vec![runtime_lib],
+        output,
+        extra_args,
+    })
+}

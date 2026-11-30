@@ -1564,6 +1564,280 @@ fn b_load_binary(p: &mut Process, _: &[Eterm]) -> BifResult {
     ))
 }
 
+// ---- NIF loading (dynamic `.so` and static `.a` libraries) ----
+/// Text of a path argument (charlist, binary or atom).
+fn path_text(t: Eterm) -> Option<String> {
+    if t.is_atom() {
+        return atom::name(t.atom_id()).map(str::to_owned);
+    }
+    if t.is_binary() {
+        return String::from_utf8(crate::binary::to_bytes(t)).ok();
+    }
+    let mut out = String::new();
+    for c in t.list_iter() {
+        out.push(char::from_u32(c.as_small()? as u32)?);
+    }
+    (t.proper_list_len().is_some()).then_some(out)
+}
+
+/// `erlang:load_nif(Path, LoadInfo)` for the calling module (found from the caller's
+/// return address): `ok` or `{error, {Reason, Text}}` like ERTS.
+fn b_load_nif(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let Some(path) = path_text(a[0]) else {
+        return Err(Exc::badarg());
+    };
+    let Some(module) = crate::program::module_at(p.ctx.saved_pc) else {
+        return Err(Exc::badarg());
+    };
+    let mname = atom::name(module.atom_id()).unwrap_or("").to_owned();
+    let mut h = crate::nif::heap::Heap::new();
+    let info = crate::nif_bridge::to_nif(a[1], &mut h);
+    match crate::nif::load_nif(&mname, &path, info) {
+        Ok(_) => Ok(Eterm::OK),
+        Err(e) => {
+            let reason = atom::atom(e.reason());
+            let text = heap::make_charlist(p, &e.text());
+            let inner = heap::make_tuple(p, &[reason, text]);
+            Ok(heap::make_tuple(p, &[Eterm::ERROR, inner]))
+        }
+    }
+}
+/// `erlang:nif_error/1,2`: raised by NIF stubs whose library is not loaded.
+fn b_nif_error(_: &mut Process, a: &[Eterm]) -> BifResult {
+    Err(Exc::error(a[0]))
+}
+
+// ---- I/O & system ----
+/// `erlang:display/1`: prints the term (ERTS `display` formatting) and a newline to stdout.
+fn b_display(_: &mut Process, a: &[Eterm]) -> BifResult {
+    use std::io::Write;
+    let s = display_string(a[0]);
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{s}");
+    let _ = out.flush();
+    Ok(Eterm::TRUE)
+}
+/// ERTS `erlang:display/1` text of a term (floats in `%e` notation).
+pub fn display_string(t: Eterm) -> String {
+    let mut out = String::new();
+    display_into(t, &mut out, 0);
+    out
+}
+fn display_into(t: Eterm, out: &mut String, depth: usize) {
+    if depth > 10_000 {
+        out.push_str("...");
+        return;
+    }
+    if t.is_float() {
+        out.push_str(&format_float_e(t.float_value()));
+    } else if t.is_tuple() {
+        out.push('{');
+        for (i, e) in t.tuple_elems().iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            display_into(*e, out, depth + 1);
+        }
+        out.push('}');
+    } else if t.is_cons() && crate::binary::printable_charlist(t).is_none() {
+        out.push('[');
+        let mut cur = t;
+        let mut first = true;
+        while cur.is_cons() {
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            display_into(cur.head(), out, depth + 1);
+            cur = cur.tail();
+        }
+        if !cur.is_nil() {
+            out.push('|');
+            display_into(cur, out, depth + 1);
+        }
+        out.push(']');
+    } else if t.is_map() {
+        out.push_str("#{");
+        for (i, (k, v)) in map::sorted_entries(t).into_iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            display_into(k, out, depth + 1);
+            out.push_str("=>");
+            display_into(v, out, depth + 1);
+        }
+        out.push('}');
+    } else {
+        out.push_str(&format!("{t}"));
+    }
+}
+fn format_float_e(f: f64) -> String {
+    let s = format!("{f:.6e}");
+    match s.split_once('e') {
+        Some((m, e)) => {
+            let (sign, digits) = match e.strip_prefix('-') {
+                Some(d) => ('-', d),
+                None => ('+', e),
+            };
+            format!("{m}e{sign}{digits:0>2}")
+        }
+        None => s,
+    }
+}
+/// `os:getenv/1`: the value as a charlist, or `false`.
+fn b_os_getenv(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let Some(name) = path_text(a[0]) else {
+        return Err(Exc::badarg());
+    };
+    match std::env::var(&name) {
+        Ok(v) => Ok(heap::make_charlist(p, &v)),
+        Err(_) => Ok(Eterm::FALSE),
+    }
+}
+/// `erlang:halt/0,1`: flushes stdout and terminates the OS process.
+fn b_halt(_: &mut Process, a: &[Eterm]) -> BifResult {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let code = a.first().and_then(|t| t.as_small()).unwrap_or(0);
+    std::process::exit(code as i32)
+}
+/// `init:get_plain_arguments/0`.
+fn b_plain_arguments(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let args = crate::exports::PLAIN_ARGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let items: Vec<Eterm> = args.iter().map(|s| heap::make_charlist(p, s)).collect();
+    Ok(heap::make_list(p, &items))
+}
+/// `erlang:get_module_info/1,2` (closed world: only the module name is known at run time).
+fn b_get_module_info(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if a.len() == 2 && a[1] == atom::atom("module") {
+        return Ok(a[0]);
+    }
+    Ok(Eterm::NIL)
+}
+
+/// `erlang:display_string/1,2`: writes a string (charlist or binary) to stdout / stderr.
+fn b_display_string(_: &mut Process, a: &[Eterm]) -> BifResult {
+    use std::io::Write;
+    let (dev, s) = if a.len() == 2 {
+        (a[0], a[1])
+    } else {
+        (atom::atom("stdout"), a[0])
+    };
+    let text = if s.is_binary() {
+        String::from_utf8_lossy(&crate::binary::to_bytes(s)).into_owned()
+    } else {
+        path_text(s).ok_or_else(Exc::badarg)?
+    };
+    if dev == atom::atom("stderr") {
+        let mut e = std::io::stderr().lock();
+        let _ = e.write_all(text.as_bytes());
+        let _ = e.flush();
+    } else if dev == atom::atom("stdout") {
+        let mut o = std::io::stdout().lock();
+        let _ = o.write_all(text.as_bytes());
+        let _ = o.flush();
+    } else {
+        return Err(Exc::badarg());
+    }
+    Ok(Eterm::TRUE)
+}
+/// `erlang:system_info/1` (the items closed-world programs and benchmarks ask for).
+fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let item = a[0];
+    let rt = scheduler::runtime();
+    let n = |v: usize| Eterm::small(v as i64);
+    let cpus = std::thread::available_parallelism()
+        .map(|x| x.get())
+        .unwrap_or(1);
+    if item == atom::atom("schedulers") || item == atom::atom("schedulers_online") {
+        return Ok(n(rt.schedulers.len()));
+    }
+    if item == atom::atom("logical_processors")
+        || item == atom::atom("logical_processors_available")
+        || item == atom::atom("logical_processors_online")
+    {
+        return Ok(n(cpus));
+    }
+    if item == atom::atom("wordsize") {
+        return Ok(n(8));
+    }
+    if item.is_tuple()
+        && item.tuple_elems().len() == 2
+        && item.tuple_elems()[0] == atom::atom("wordsize")
+    {
+        return Ok(n(8));
+    }
+    if item == atom::atom("otp_release") {
+        return Ok(heap::make_charlist(p, "29"));
+    }
+    if item == atom::atom("version") {
+        return Ok(heap::make_charlist(p, "beamrt"));
+    }
+    if item == atom::atom("machine") {
+        return Ok(heap::make_charlist(p, "BEAM"));
+    }
+    if item == atom::atom("system_architecture") {
+        let arch = format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS);
+        return Ok(heap::make_charlist(p, &arch));
+    }
+    if item == atom::atom("process_count") {
+        return Ok(n(rt.process_count()));
+    }
+    if item == atom::atom("atom_count") {
+        return Ok(n(atom::count()));
+    }
+    if item == atom::atom("dirty_cpu_schedulers")
+        || item == atom::atom("dirty_cpu_schedulers_online")
+    {
+        return Ok(n(crate::nif::dirty_scheduler_count(
+            crate::nif::DirtyKind::Cpu,
+        )));
+    }
+    if item == atom::atom("dirty_io_schedulers") {
+        return Ok(n(crate::nif::dirty_scheduler_count(
+            crate::nif::DirtyKind::Io,
+        )));
+    }
+    if item == atom::atom("thread_pool_size") {
+        return Ok(n(0));
+    }
+    if item == atom::atom("emu_flavor") {
+        return Ok(atom::atom("aot"));
+    }
+    Err(Exc::badarg())
+}
+/// `binary:copy/1,2`.
+fn b_binary_copy(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_binary() {
+        return Err(Exc::badarg());
+    }
+    let times = match a.get(1) {
+        Some(t) => t.as_small().filter(|v| *v >= 0).ok_or_else(Exc::badarg)? as usize,
+        None => 1,
+    };
+    let bytes = crate::binary::to_bytes(a[0]);
+    Ok(heap::make_binary_from_vec(p, bytes.repeat(times)))
+}
+/// `erlang:raise(Class, Reason, Stacktrace)`: raises (`badarg` for an invalid class).
+fn b_raise(_: &mut Process, a: &[Eterm]) -> BifResult {
+    let class = if a[0] == Eterm::from_atom(abi::ATOM_ERROR) {
+        abi::EXC_ERROR
+    } else if a[0] == Eterm::from_atom(abi::ATOM_EXIT) {
+        abi::EXC_EXIT
+    } else if a[0] == Eterm::from_atom(abi::ATOM_THROW) {
+        abi::EXC_THROW
+    } else {
+        return Err(Exc::badarg());
+    };
+    Err(Exc {
+        class,
+        reason: a[1],
+    })
+}
+
 // ---- ports ----
 fn b_open_port(p: &mut Process, a: &[Eterm]) -> BifResult {
     crate::port::open_port(p, a[0], a[1])
@@ -1665,6 +1939,14 @@ bifs! {
     "records":"is_exported"/1 => b_records_is_exported, "records":"get_field_names"/1 => b_records_get_field_names,
     "records":"update"/4 => b_records_update, "records":"create"/4 => b_records_create,
     "code":"load_binary"/3 => b_load_binary,
+    "erlang":"load_nif"/2 => b_load_nif, "erlang":"nif_error"/1 => b_nif_error, "erlang":"nif_error"/2 => b_nif_error,
+    "erlang":"display"/1 => b_display, "os":"getenv"/1 => b_os_getenv,
+    "erlang":"halt"/0 => b_halt, "erlang":"halt"/1 => b_halt, "erlang":"halt"/2 => b_halt,
+    "init":"get_plain_arguments"/0 => b_plain_arguments,
+    "erlang":"display_string"/1 => b_display_string, "erlang":"display_string"/2 => b_display_string,
+    "erlang":"system_info"/1 => b_system_info, "binary":"copy"/1 => b_binary_copy, "binary":"copy"/2 => b_binary_copy,
+    "erlang":"raise"/3 => b_raise,
+    "erlang":"get_module_info"/1 => b_get_module_info, "erlang":"get_module_info"/2 => b_get_module_info,
     "erlang":"spawn"/1 => crate::exports::b_spawn, "erlang":"spawn"/3 => crate::exports::b_spawn,
     "erlang":"spawn_link"/1 => crate::exports::b_spawn_link, "erlang":"spawn_link"/3 => crate::exports::b_spawn_link,
     "erlang":"spawn_monitor"/1 => crate::exports::b_spawn_monitor, "erlang":"spawn_monitor"/3 => crate::exports::b_spawn_monitor,
