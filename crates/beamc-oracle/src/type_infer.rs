@@ -7,7 +7,9 @@ use std::collections::{BTreeSet, VecDeque};
 
 use beamc_core::opt::cfg::{self, DefSite};
 use beamc_core::opt::{callgraph, facts, ir};
-use beamc_core::ssa::{SsaInstr, SsaProgram, SsaTerm, ValId};
+use std::collections::HashMap;
+
+use beamc_core::ssa::{SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId};
 use beamc_core::witness::{FuncFactsWitness, ValFact};
 
 /// Number of plain joins on a value before widening kicks in.
@@ -55,29 +57,53 @@ impl Inference {
 }
 
 /// Widening thresholds: fixnum bounds, 0/±1, every compared constant and its ±1, plus
-/// untrusted seeds (e.g. `Type` chunk integer bounds).
+/// untrusted seeds (e.g. `Type` chunk integer bounds). Whole-program union (kept for
+/// callers that want one global set; the solver itself uses `function_thresholds`).
 pub fn thresholds(p: &SsaProgram, seeds: &[i64]) -> Vec<i64> {
     let mut s: BTreeSet<i64> = [facts::FIX_MIN, -1, 0, 1, facts::FIX_MAX].into_iter().collect();
     for f in &p.functions {
-        for b in &f.blocks {
-            for i in &b.instrs {
-                if let SsaInstr::ConstSmall { val, .. } = i {
-                    for d in [-1i64, 0, 1] {
-                        if let Some(x) = val.checked_add(d) {
-                            if (facts::FIX_MIN..=facts::FIX_MAX).contains(&x) {
-                                s.insert(x);
-                            }
+        add_function_constants(f, &mut s);
+    }
+    add_seeds(seeds, &mut s);
+    s.into_iter().collect()
+}
+
+fn add_function_constants(f: &SsaFunction, s: &mut BTreeSet<i64>) {
+    for b in &f.blocks {
+        for i in &b.instrs {
+            if let SsaInstr::ConstSmall { val, .. } = i {
+                for d in [-1i64, 0, 1] {
+                    if let Some(x) = val.checked_add(d) {
+                        if (facts::FIX_MIN..=facts::FIX_MAX).contains(&x) {
+                            s.insert(x);
                         }
                     }
                 }
             }
         }
     }
+}
+
+fn add_seeds(seeds: &[i64], s: &mut BTreeSet<i64>) {
     for &x in seeds {
         if (facts::FIX_MIN..=facts::FIX_MAX).contains(&x) {
             s.insert(x);
         }
     }
+}
+
+/// Per-function widening thresholds (Track 7C): fixnum bounds, 0/±1, the function's own
+/// `ConstSmall`s ±1, the global `seeds` and the seeds of the function's module.
+///
+/// The former whole-program union made every widening step walk thousands of unrelated
+/// constants (and a value could climb through all of them), `O(T^2)` per loop-carried
+/// value with `T ~ program size`; a per-function set keeps `T` proportional to the
+/// function itself, so inference stays linear in the program.
+pub fn function_thresholds(f: &SsaFunction, seeds: &[i64], module_seeds: &[i64]) -> Vec<i64> {
+    let mut s: BTreeSet<i64> = [facts::FIX_MIN, -1, 0, 1, facts::FIX_MAX].into_iter().collect();
+    add_function_constants(f, &mut s);
+    add_seeds(seeds, &mut s);
+    add_seeds(module_seeds, &mut s);
     s.into_iter().collect()
 }
 
@@ -89,7 +115,8 @@ struct Solver<'a> {
     defs: Vec<Vec<DefSite>>,
     rpo: Vec<Vec<u32>>,
     callers: Vec<Vec<usize>>,
-    thresholds: Vec<i64>,
+    /// Per-function widening thresholds (see `function_thresholds`).
+    thresholds: Vec<Vec<i64>>,
     work: VecDeque<usize>,
     queued: Vec<bool>,
 }
@@ -116,7 +143,7 @@ impl<'a> Solver<'a> {
         }
         self.counts[fi][i] += 1;
         let new = if self.counts[fi][i] > WIDEN_AFTER {
-            facts::widen(old, x, &self.thresholds)
+            facts::widen(old, x, &self.thresholds[fi])
         } else {
             facts::join(old, x)
         };
@@ -136,7 +163,7 @@ impl<'a> Solver<'a> {
         }
         self.ret_counts[fi][k] += 1;
         let new = if self.ret_counts[fi][k] > WIDEN_AFTER {
-            facts::widen(old, x, &self.thresholds)
+            facts::widen(old, x, &self.thresholds[fi])
         } else {
             facts::join(old, x)
         };
@@ -367,6 +394,15 @@ impl<'a> Solver<'a> {
 
 /// Run the whole-program inference. `seeds` are extra widening thresholds.
 pub fn infer(p: &SsaProgram, seeds: &[i64]) -> Inference {
+    infer_seeded(p, seeds, &HashMap::new())
+}
+
+/// `infer` with per-module seeds (`mod_atom` -> `Type` chunk integer bounds of that module).
+pub fn infer_seeded(
+    p: &SsaProgram,
+    seeds: &[i64],
+    module_seeds: &HashMap<u32, Vec<i64>>,
+) -> Inference {
     let nf = p.functions.len();
     let mut st = Inference {
         vals: Vec::with_capacity(nf),
@@ -409,7 +445,14 @@ pub fn infer(p: &SsaProgram, seeds: &[i64]) -> Inference {
         defs,
         rpo,
         callers,
-        thresholds: thresholds(p, seeds),
+        thresholds: p
+            .functions
+            .iter()
+            .map(|f| {
+                let ms = module_seeds.get(&f.mod_atom).map(|v| v.as_slice()).unwrap_or(&[]);
+                function_thresholds(f, seeds, ms)
+            })
+            .collect(),
         work: VecDeque::new(),
         queued: vec![false; nf],
     };

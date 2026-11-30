@@ -998,10 +998,6 @@ impl Facts {
     }
 }
 
-fn is_exported(p: &SsaProgram, f: usize) -> bool {
-    super::callgraph::address_taken(p).contains(f)
-}
-
 /// Install the untrusted certificate and re-check it until it is inductive, downgrading
 /// (to all-`Any`) every function whose claims are violated. Never fails: the worst case
 /// is "no facts". Cost: O(N) per round, at most `#functions + 1` rounds.
@@ -1010,6 +1006,7 @@ pub fn check(p: &SsaProgram, w: &[FuncFactsWitness]) -> Facts {
     let mut facts = Facts::all_any(p);
     let mut seen = BitSet::new(nf);
     let mut dup = BitSet::new(nf);
+    let exported = super::callgraph::address_taken(p);
     let mut k = 0;
     while k < w.len() {
         let fi = w[k].func.0 as usize;
@@ -1044,7 +1041,7 @@ pub fn check(p: &SsaProgram, w: &[FuncFactsWitness]) -> Facts {
                         r2 += 1;
                     }
                 }
-                if ok && is_exported(p, fi) && !fun.blocks.is_empty() {
+                if ok && exported.contains(fi) && !fun.blocks.is_empty() {
                     let ps = &fun.blocks[0].params;
                     let mut q = 0;
                     while q < ps.len() {

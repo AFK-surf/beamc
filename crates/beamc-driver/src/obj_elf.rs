@@ -158,7 +158,9 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
             size: 0,
         });
     }
-    let mut names: Vec<(String, usize)> = Vec::new();
+    // Name -> symbol index (first definition wins, as the former linear `find` did).
+    // A hash map keeps `write_elf` O(symbols + relocations) instead of O(S × R).
+    let mut names: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     // Locals first, then globals.
     for pass_global in [false, true] {
         for d in &p.symbols {
@@ -173,7 +175,7 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
                 STT_OBJECT
             };
             let bind = if d.global { STB_GLOBAL } else { STB_LOCAL };
-            names.push((d.name.clone(), syms.len()));
+            names.entry(d.name.clone()).or_insert(syms.len());
             syms.push(Sym {
                 name: strtab.add(&d.name),
                 info: (bind << 4) | ty,
@@ -187,10 +189,10 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     // Undefined symbols referenced by relocations.
     let lookup = |name: &str,
                   syms: &mut Vec<Sym>,
-                  names: &mut Vec<(String, usize)>,
+                  names: &mut std::collections::HashMap<String, usize>,
                   strtab: &mut StrTab|
      -> usize {
-        if let Some((_, i)) = names.iter().find(|(n, _)| n == name) {
+        if let Some(i) = names.get(name) {
             return *i;
         }
         let i = syms.len();
@@ -201,7 +203,7 @@ pub fn write_elf(p: &CompiledProgram) -> Result<Vec<u8>, String> {
             value: 0,
             size: 0,
         });
-        names.push((name.to_string(), i));
+        names.insert(name.to_string(), i);
         i
     };
     let mut rela_text = Vec::new();

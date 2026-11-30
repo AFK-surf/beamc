@@ -30,13 +30,17 @@ use beamc_core::Target;
 
 /// Everything except register allocation (it depends on the optimized program).
 pub fn plan_program(beam: &BeamProgram, ssa: &SsaProgram) -> ProgramWitness {
-    let mut seeds = Vec::new();
+    // `Type` chunk bounds seed the widening of their own module's functions only
+    // (Track 7C: a program-wide union made widening `O(T^2)` with `T ~ program size`).
+    let mut module_seeds: std::collections::HashMap<u32, Vec<i64>> = Default::default();
     for m in &beam.modules {
         if let Some(t) = type_chunk::parse(&m.type_chunk) {
-            seeds.extend(t.int_bounds());
+            if let Some(a) = ssa.atom_table.iter().position(|x| *x == m.name) {
+                module_seeds.entry(a as u32).or_default().extend(t.int_bounds());
+            }
         }
     }
-    let inf = type_infer::infer(ssa, &seeds);
+    let inf = type_infer::infer_seeded(ssa, &[], &module_seeds);
     let value_facts = inf.witnesses(ssa);
     // Escape analysis uses the facts the core will accept.
     let fx = facts::check(ssa, &value_facts);
