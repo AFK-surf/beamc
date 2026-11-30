@@ -6,17 +6,19 @@ use std::path::PathBuf;
 use beamc_driver::cas::Cas;
 use beamc_driver::link::{host_target, link, link_executable, LinkOptions};
 use beamc_driver::{
-    append_entry_glue, compile_beams, compile_beams_cas, compile_beams_with_cache,
-    entry_xentry_symbol, parse_target, write_object,
+    append_entry_glue, compile_beams_cas_timed, compile_beams_timed, entry_xentry_symbol,
+    parse_target, write_object, Timings,
 };
 
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64] [-o out] \
 [--emit obj|exe] [--entry mod:fun[/1]] [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
-[--link-extra file]... <module.beam>...
+[--link-extra file]... [--timings] <module.beam>...
 
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
                                Argv = command-line arguments as strings) in the first process
                                (needs --runtime path/to/libbeamrt.a or $BEAMRT_LIB)
+  --timings                    per-stage wall-time breakdown on stderr (also BEAMC_TIMINGS=1;
+                               BEAMC_THREADS=N caps the worker threads)
   --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
   --cache-dir DIR              CAS of IRC regalloc witnesses + whole-program objects. The
                                regalloc step consults the cache per function (keyed on the
@@ -46,6 +48,7 @@ fn main() {
     let mut inputs = Vec::new();
     let mut entry: Option<(String, String, u16)> = None;
     let mut use_oracle = true;
+    let mut timings = Timings::from_env();
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
@@ -88,6 +91,10 @@ fn main() {
                 entry = Some((m.to_string(), f.to_string(), arity));
                 i += 2;
             }
+            "--timings" => {
+                timings.enabled = true;
+                i += 1;
+            }
             "--no-opt" => {
                 use_oracle = false;
                 i += 1;
@@ -118,6 +125,7 @@ fn main() {
         })
         .collect();
     let slices: Vec<&[u8]> = owned.iter().map(|v| v.as_slice()).collect();
+    timings.mark("read_inputs");
     // `--emit exe` without `--entry` (and without a C harness via `--link-extra`): the first
     // module's exported `main/1` (argv) or `main/0`.
     let default_entry: Option<(String, u16)> = if emit_exe && entry.is_none() && extra.is_empty() {
@@ -159,8 +167,12 @@ fn main() {
                 // Startup-glue appended builds don't share objects with headless ones, so the
                 // IRC-witness cache still helps but the whole-program cache is bypassed —
                 // run the IRC-cache path and append glue by hand.
-                let mut compiled = compile_beams_with_cache(&slices, target, use_oracle, Some(&cas))
-                    .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)));
+                let mut compiled =
+                    compile_beams_timed(&slices, target, use_oracle, Some(&cas), &mut timings)
+                        .unwrap_or_else(|e| {
+                            fail(format!("compile error [{}]: {}", e.stage, e.message))
+                        })
+                        .program;
                 eprintln!(
                     "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {:?}",
                     slices.len(),
@@ -178,10 +190,11 @@ fn main() {
                     append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
                 }
                 let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
+                timings.mark("write_object");
                 (bytes, "cas irc-per-function".to_string())
             } else {
                 let (bytes, summary) =
-                    compile_beams_cas(&slices, target, use_oracle, &cas, &salt)
+                    compile_beams_cas_timed(&slices, target, use_oracle, &cas, &salt, &mut timings)
                         .unwrap_or_else(|e| fail(e));
                 let note = if summary.program_hit {
                     "cas program-hit".to_string()
@@ -196,9 +209,10 @@ fn main() {
             }
         }
         None => {
-            let mut compiled = compile_beams(&slices, target, use_oracle).unwrap_or_else(|e| {
-                fail(format!("compile error [{}]: {}", e.stage, e.message))
-            });
+            let mut compiled =
+                compile_beams_timed(&slices, target, use_oracle, None, &mut timings)
+                    .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)))
+                    .program;
             eprintln!(
                 "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {:?}",
                 slices.len(),
@@ -214,7 +228,9 @@ fn main() {
                     entry_xentry_symbol(&compiled, m, "main", *a).unwrap_or_else(|e| fail(e));
                 append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
             }
-            (write_object(&compiled).unwrap_or_else(|e| fail(e)), "".to_string())
+            let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
+            timings.mark("write_object");
+            (bytes, "".to_string())
         }
     };
     let out = output.unwrap_or_else(|| PathBuf::from(if emit_exe { "a.out" } else { "a.o" }));
@@ -244,6 +260,10 @@ fn main() {
         }
     } else {
         std::fs::write(&out, &object).unwrap_or_else(|e| fail(e));
+    }
+    timings.mark(if emit_exe { "write_link" } else { "write_file" });
+    if timings.enabled {
+        eprint!("{}", timings.report());
     }
     if cache_note.is_empty() {
         eprintln!("beamc: wrote {}", out.display());

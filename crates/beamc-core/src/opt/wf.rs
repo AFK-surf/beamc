@@ -44,6 +44,13 @@ pub fn check_program(p: &SsaProgram) -> Result<(), CompileError> {
         check_function(p, i)?;
         i += 1;
     }
+    check_program_globals(p)
+}
+
+/// The whole-program part of `check_program` (ABI of address-taken / exported
+/// functions); `check_program` = `check_function` on every function, then this. Lets the
+/// driver run the per-function checks on several cores.
+pub fn check_program_globals(p: &SsaProgram) -> Result<(), CompileError> {
     let at = super::callgraph::address_taken(p);
     let mut f = 0;
     while f < p.functions.len() {
