@@ -712,9 +712,10 @@ fn copy_consts(
                 let ty = f.val_types[v.0 as usize];
                 f.val_types.push(ty);
                 let mut c = def.clone();
-                let mut m = identity_subst(v.0 as usize + 1);
-                m[v.0 as usize] = nv;
-                ir::instr_subst_defs(&mut c, &m);
+                match &mut c {
+                    SsaInstr::ConstSmall { dst, .. } | SsaInstr::ConstAtom { dst, .. } | SsaInstr::ConstNil { dst } => *dst = nv,
+                    _ => {}
+                }
                 out.push(c);
                 if subst.len() <= v.0 as usize {
                     let mut z = subst.len();

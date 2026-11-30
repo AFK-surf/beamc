@@ -5396,7 +5396,18 @@ fn forget_slot(held: &mut [i64], off: i32) {
 /// remembered register from its slot just before jumping back. Such a register holds no live
 /// value, and reloading the slot yields exactly what a later load of that slot would, also after
 /// a GC that relocated the slot.
-fn forward_spill_loads(ops: &[MachOp], sp: u8, rejoin: &[(u32, u32)]) -> Vec<MachOp> {
+fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u32)]) -> Vec<MachOp> {
+    let sp = ri.sp;
+    // Only allocatable and scratch registers are ever remembered (and so reloaded on a cold
+    // rejoin): pinned runtime registers (ctx, reds, heap top, sp, fp, lr) never are.
+    let mut trackable: Vec<bool> = Vec::new();
+    trackable.resize(32, false);
+    let mut tr = 0;
+    while tr < 32 {
+        let r = tr as u8;
+        trackable[tr] = reg_allowed(ri, r) || r == ri.s0 || r == ri.s1;
+        tr += 1;
+    }
     let mut held: Vec<i64> = Vec::new();
     held.resize(32, NO_SLOT);
     // Per rejoin label: the state at the label (filled when the label is reached).
@@ -5482,11 +5493,13 @@ fn forward_spill_loads(ops: &[MachOp], sp: u8, rejoin: &[(u32, u32)]) -> Vec<Mac
                     }
                     emitted = true;
                 }
-                held[(*dst & 31) as usize] = *off as i64;
+                held[(*dst & 31) as usize] = if trackable[(*dst & 31) as usize] { *off as i64 } else { NO_SLOT };
             }
             MachOp::Store { src, base, off } if *base == sp => {
                 forget_slot(&mut held, *off);
-                held[(*src & 31) as usize] = *off as i64;
+                if trackable[(*src & 31) as usize] {
+                    held[(*src & 31) as usize] = *off as i64;
+                }
             }
             MachOp::Label(l) => {
                 let ri = rejoin_index(rejoin, *l);
@@ -5850,7 +5863,17 @@ fn evict_phantom(
 
 
 fn recolor(f: &SsaFunction, lv: &Liveness, target: Target, wit: FuncRegAllocWitness, locs: LocTable, phantom: &[bool]) -> (FuncRegAllocWitness, LocTable) {
-    if f.val_types.len() > RECOLOR_MAX_VALUES {
+    // Only unboxed / specialized functions (the hot ones): plain `Term` code keeps the
+    // witness as is, at zero compile-time cost.
+    let mut unboxed = false;
+    let mut t = 0;
+    while t < f.val_types.len() {
+        if f.val_types[t] == ValType::I64 || f.val_types[t] == ValType::F64 {
+            unboxed = true;
+        }
+        t += 1;
+    }
+    if !unboxed || f.val_types.len() > RECOLOR_MAX_VALUES {
         return (wit, locs);
     }
     let ri = reg_info(target);
@@ -6272,7 +6295,7 @@ fn select_function(
         all.push(s.stubs[j].clone());
         j += 1;
     }
-    let mut ops = forward_spill_loads(&peephole(&all), ri.sp, &s.rejoin);
+    let mut ops = forward_spill_loads(&peephole(&all), &ri, &s.rejoin);
     if target == Target::LinuxX86_64 {
         ops = sls_barriers(&ops);
     }
@@ -6316,8 +6339,8 @@ fn instr_nothrow(prog: &LowProgram, nt: &[bool], f: &SsaFunction, i: &SsaInstr) 
         | SsaInstr::Line { .. }
         | SsaInstr::MakeTuple { .. }
         | SsaInstr::MakeCons { .. } => true,
-        SsaInstr::Add { dst, overflow, .. } | SsaInstr::Sub { dst, overflow, .. } | SsaInstr::Mul { dst, overflow, .. } => {
-            f.val_types[dst.0 as usize] == ValType::I64 || overflow.is_some()
+        SsaInstr::Add { dst, .. } | SsaInstr::Sub { dst, .. } | SsaInstr::Mul { dst, .. } => {
+            f.val_types[dst.0 as usize] == ValType::I64
         }
         SsaInstr::CmpEq { lhs, .. } | SsaInstr::CmpLt { lhs, .. } => f.val_types[lhs.0 as usize] == ValType::I64,
         SsaInstr::CallDirect { callee, .. } => {
