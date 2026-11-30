@@ -356,6 +356,44 @@ fn bs_get(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) -> 
     Some(r)
 }
 
+/// `bs_skip`: advances the match context without extracting the segment. Integer and
+/// binary segments (any size, e.g. `<<_:Skip/binary, ...>>` over megabytes) are an O(1)
+/// position bump with no heap allocation; float and UTF segments still validate their
+/// contents (small, bounded) through `bs_get`. `false` = no match (size negative, not a
+/// small, too large or not a multiple of `unit` for `all`).
+fn bs_skip(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) -> bool {
+    let mc = args[0];
+    if !is_match_ctx(mc) {
+        return false;
+    }
+    let (pos, rem) = mc_pos(mc);
+    let n = match kind {
+        BSK_INTEGER => match args.get(1).and_then(|s| seg_bits(*s, unit, rem)) {
+            Some(n) => n,
+            None => return false,
+        },
+        BSK_BINARY => match args.get(1) {
+            Some(&size) if size == atom::atom("all") => {
+                if unit > 1 && !rem.is_multiple_of(unit as u64) {
+                    return false;
+                }
+                rem
+            }
+            Some(&size) => match seg_bits(size, unit, rem) {
+                Some(n) => n,
+                None => return false,
+            },
+            None => return false,
+        },
+        _ => return bs_get(p, kind, unit, flags, args).is_some(),
+    };
+    if n > rem {
+        return false;
+    }
+    mc_set(mc, pos + n, rem - n);
+    true
+}
+
 fn bs_create(p: &mut Process, rd: &mut Rd, args: &[Eterm]) -> Result<Eterm, Exc> {
     let _unit = rd.u32();
     let nseg = rd.u32() as usize;
@@ -893,19 +931,23 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
             mc_set(mc, pos + bits as u64, rem - bits as u64);
             1
         }
-        OP_BS_GET | OP_BS_SKIP => {
+        OP_BS_GET => {
             let kind = rd.u32();
             let unit = rd.u32();
             let flags = rd.u32();
             match bs_get(p, kind, unit, flags, &args) {
-                Some(v) => {
-                    if op == OP_BS_GET {
-                        ok1(p, v)
-                    } else {
-                        1
-                    }
-                }
+                Some(v) => ok1(p, v),
                 None => err_tag(p, Eterm::from_atom(abi::ATOM_BADMATCH), a(0)),
+            }
+        }
+        OP_BS_SKIP => {
+            let kind = rd.u32();
+            let unit = rd.u32();
+            let flags = rd.u32();
+            if bs_skip(p, kind, unit, flags, &args) {
+                1
+            } else {
+                err_tag(p, Eterm::from_atom(abi::ATOM_BADMATCH), a(0))
             }
         }
         OP_BS_INIT_WRITABLE => {
