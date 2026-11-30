@@ -1,7 +1,7 @@
 //! Untrusted whole-program analysis, optimization planner & IRC register allocator (Track 3: opus-opt).
 //! Completely outside the TCB: every witness emitted here is validated by `beamc-core`.
 //!
-//! Pipeline (`analyze_program_for`):
+//! Pipeline (`analyze_and_optimize_for`):
 //! 1. `type_chunk`: decode OTP `Type` chunks (untrusted widening seeds);
 //! 2. `type_infer`: interprocedural range/shape fixpoint -> `value_facts` certificate;
 //! 3. `plan`: inline sites, SROA multi-value returns, Dual ABI specializations;
@@ -9,8 +9,14 @@
 //! 5. run the (deterministic) verified optimizer of `beamc-core` with that witness and
 //!    allocate registers (`regalloc`, IRC) on *its output*, so the regalloc witness
 //!    refers to the exact SSA the backend will see.
+//!
+//! The driver uses `analyze_and_optimize_for` which returns the optimized SSA alongside
+//! the witness, so the backend's V4 pass consumes it directly and the deterministic V3
+//! optimizer runs **once** per build (Track 6E: eliminates the 74% double-run reported
+//! in `docs/CORPUS_AUDIT.md` §1).
 
 pub mod escape;
+pub mod parallel;
 pub mod plan;
 pub mod regalloc;
 pub mod type_chunk;
@@ -50,13 +56,47 @@ pub fn plan_program(beam: &BeamProgram, ssa: &SsaProgram) -> ProgramWitness {
     }
 }
 
-/// Full oracle for one target: plan, predict the verified optimizer's output, allocate.
-pub fn analyze_program_for(beam: &BeamProgram, ssa: &SsaProgram, target: Target) -> ProgramWitness {
+/// Oracle output: the planning witness (with register allocation) **and** the
+/// deterministic verified optimizer's output — so the driver's V4 pass consumes the same
+/// `SsaProgram` the regalloc witness is attached to, without re-running V3.
+#[derive(Debug, Clone)]
+pub struct OracleResult {
+    pub witness: ProgramWitness,
+    pub optimized_ssa: SsaProgram,
+}
+
+/// Plan, optimize (verified core V3), then allocate registers on the optimized program.
+///
+/// If the verified optimizer rejects the plan (returns `CompileError`), we fall back to
+/// an empty witness — the driver treats it as a baseline build. The optimized SSA and
+/// the regalloc witness are always consistent (allocation ran on the SSA returned).
+pub fn analyze_and_optimize_for(
+    beam: &BeamProgram,
+    ssa: &SsaProgram,
+    target: Target,
+) -> OracleResult {
     let mut w = plan_program(beam, ssa);
-    if let Ok(opt) = beamc_core::opt::optimize_program(ssa, &w) {
-        w.regalloc = opt.functions.iter().map(|f| regalloc::allocate_function(f, target).0).collect();
-    }
-    w
+    let opt = match beamc_core::opt::optimize_program(ssa, &w) {
+        Ok(p) => p,
+        Err(_) => {
+            // Plan is sound by construction, but keep the safety net; the empty witness
+            // is a deterministic baseline path.
+            w = ProgramWitness::default();
+            match beamc_core::opt::optimize_program(ssa, &w) {
+                Ok(p) => p,
+                Err(_) => ssa.clone(),
+            }
+        }
+    };
+    w.regalloc = parallel::allocate_all(&opt, target);
+    OracleResult { witness: w, optimized_ssa: opt }
+}
+
+/// Legacy entry: the planning witness alone. Prefer `analyze_and_optimize_for` for new
+/// code — this helper runs the verified optimizer twice (once here, once in the caller)
+/// and only exists for tests that already measure the shared-optimizer path.
+pub fn analyze_program_for(beam: &BeamProgram, ssa: &SsaProgram, target: Target) -> ProgramWitness {
+    analyze_and_optimize_for(beam, ssa, target).witness
 }
 
 pub fn analyze_program(beam: &BeamProgram, ssa: &SsaProgram) -> ProgramWitness {

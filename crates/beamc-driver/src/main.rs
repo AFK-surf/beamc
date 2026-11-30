@@ -3,10 +3,12 @@
 
 use std::path::PathBuf;
 
+use beamc_driver::archive::write_archive;
 use beamc_driver::cas::{module_key, program_key, Cas};
 use beamc_driver::link::{host_target, link, link_executable, LinkOptions};
 use beamc_driver::{
-    append_entry_glue, compile_beams, entry_xentry_symbol, parse_target, write_object,
+    append_entry_glue, compile_beams, compile_incremental, entry_xentry_symbol, parse_target,
+    write_object,
 };
 
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64] [-o out] \
@@ -16,7 +18,13 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
                                Argv = command-line arguments as strings) in the first process
                                (needs --runtime path/to/libbeamrt.a or $BEAMRT_LIB)
-  --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)";
+  --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
+  --cache-dir DIR              CAS of per-module objects: every module compiles in isolation
+                               and is cached under hash(module bytes, target, flags); warm
+                               rebuilds after one-module changes hit the cache on all other
+                               modules (Cue-scale incremental, see CORPUS_AUDIT.md §5). The
+                               output is an ar(1) archive of the module objects when
+                               multiple modules are given, or a single .o otherwise.";
 
 fn fail(msg: impl std::fmt::Display) -> ! {
     eprintln!("beamc: {msg}");
@@ -110,6 +118,51 @@ fn main() {
         })
         .collect();
     let slices: Vec<&[u8]> = owned.iter().map(|v| v.as_slice()).collect();
+    // Per-module CAS path: when `--cache-dir` is set and more than one module is given, we
+    // compile each module in isolation (open world, cross-module calls become `CallApply`
+    // resolved by `beamrt` at run time) and cache each `.o` keyed only on its own bytes +
+    // target + flags. Changing one module out of N invalidates one entry; the other N−1
+    // come straight from CAS. This replaces the earlier program-key CAS (which hashed the
+    // whole program, so any change recompiled everything — see CORPUS_AUDIT.md §5).
+    let incremental = cache_dir.is_some() && inputs.len() > 1 && !emit_exe && entry.is_none();
+    if incremental {
+        let cas = Cas::open(cache_dir.as_ref().unwrap())
+            .unwrap_or_else(|e| fail(format!("cache: {e}")));
+        let modules: Vec<(String, Vec<u8>)> = inputs
+            .iter()
+            .zip(owned.iter())
+            .map(|(p, bytes)| {
+                let name = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("mod")
+                    .to_owned();
+                (name, bytes.clone())
+            })
+            .collect();
+        let report = compile_incremental(&modules, target, use_oracle, &cas);
+        let archive_members: Vec<(String, Vec<u8>)> = report
+            .members
+            .iter()
+            .map(|(name, obj)| (format!("{name}.o"), obj.clone()))
+            .collect();
+        let archive = write_archive(&archive_members);
+        let out = output.unwrap_or_else(|| PathBuf::from("a.a"));
+        std::fs::write(&out, &archive).unwrap_or_else(|e| fail(e));
+        eprintln!(
+            "beamc: cas {} hit / {} miss / {} failed, wrote {} ({} modules, {} bytes)",
+            report.hits,
+            report.misses,
+            report.failures.len(),
+            out.display(),
+            archive_members.len(),
+            archive.len()
+        );
+        for (name, err) in &report.failures {
+            eprintln!("beamc: {name}: {err}");
+        }
+        return;
+    }
     // `--emit exe` without `--entry` (and without a C harness via `--link-extra`): the first
     // module's exported `main/1` (argv) or `main/0`.
     let default_entry: Option<(String, u16)> = if emit_exe && entry.is_none() && extra.is_empty() {

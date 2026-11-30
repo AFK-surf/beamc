@@ -2,6 +2,7 @@
 //! writers (ELF64 / Mach-O), CAS build cache, the standalone-executable startup glue and native
 //! linking against `libbeamrt.a`.
 
+pub mod archive;
 pub mod cas;
 pub mod link;
 pub mod obj_elf;
@@ -36,6 +37,9 @@ pub fn compile_ssa(
 /// `beamc-oracle` analysis (type/escape/inline/SROA plans and register allocation, every
 /// witness re-checked by the core), verified optimizer, lowering, isel and encoding.
 /// `use_oracle = false` (`--no-opt`) compiles with an empty witness (A/B baseline, debugging).
+///
+/// Track 6E: the oracle returns the verified-core optimizer's output (`OracleResult`)
+/// alongside the witness, so V3 never runs twice on a full build.
 pub fn compile_beams(
     raw: &[&[u8]],
     target: Target,
@@ -47,13 +51,115 @@ pub fn compile_beams(
     }
     let beam = beamc_core::beam::BeamProgram { modules };
     let ssa = beamc_core::ssa::lift_program(&beam)?;
-    let witness = if use_oracle {
-        beamc_oracle::analyze_program_for(&beam, &ssa, target)
+    let (opt, witness) = if use_oracle {
+        let r = beamc_oracle::analyze_and_optimize_for(&beam, &ssa, target);
+        (r.optimized_ssa, r.witness)
     } else {
-        ProgramWitness::default()
+        let w = ProgramWitness::default();
+        let o = beamc_core::opt::optimize_program(&ssa, &w)?;
+        (o, w)
     };
-    let opt = beamc_core::opt::optimize_program(&ssa, &witness)?;
     compile_ssa(&opt, target, &witness)
+}
+
+/// Compile ONE module as its own single-module closed world and return the relocatable
+/// object bytes. Cross-module calls become `CallApply`, resolved by `beamrt`'s apply
+/// resolver at runtime — the trade `beamc-driver` makes for per-module caching (Track 6E).
+///
+/// This mirrors the per-unit path exercised by `corpus_tests.rs::bundled_fixtures_full_pipeline_all_targets`
+/// — one `.beam` in, one object out, identical to what the audit's "per-module, 8 threads"
+/// column of `docs/CORPUS_AUDIT.md` §5 measures.
+pub fn compile_module_object(
+    raw: &[u8],
+    target: Target,
+    use_oracle: bool,
+) -> Result<Vec<u8>, String> {
+    let compiled = compile_beams(&[raw], target, use_oracle)
+        .map_err(|e| format!("compile error [{}]: {}", e.stage, e.message))?;
+    write_object(&compiled)
+}
+
+/// Per-module incremental build summary (hits + misses + skipped failures).
+#[derive(Debug, Default)]
+pub struct IncrementalReport {
+    pub members: Vec<(String, Vec<u8>)>,
+    pub hits: usize,
+    pub misses: usize,
+    /// `(module_name, "stage: message")` for modules that failed to compile. These are
+    /// excluded from `members`, so upstream failures (`mach` arity overflow, SROA F3,
+    /// MakeFun arity mismatch) don't break the archive — they show up in the report
+    /// exactly as the audit tool lists them.
+    pub failures: Vec<(String, String)>,
+}
+
+/// Compile a program incrementally: every input module is compiled in isolation
+/// (`compile_module_object`) with its own `.o` cached under `module_key(target, bytes,
+/// spec_signature)`. `members` is in input order, ready for `archive::write_archive` or
+/// direct use as linker inputs.
+///
+/// Cache correctness: because each module compiles open-world (no cross-module witness),
+/// a module's object depends only on its bytes + target + flags, so changing one module
+/// invalidates exactly that module. For Cue's 6,900 modules this flips the audit's "any
+/// change recompiles everything" into "any change recompiles one".
+pub fn compile_incremental(
+    modules: &[(String, Vec<u8>)],
+    target: Target,
+    use_oracle: bool,
+    cache: &cas::Cas,
+) -> IncrementalReport {
+    let salt: &[u8] = if use_oracle { b"opt" } else { b"no-opt" };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    let n = modules.len();
+    let hits = AtomicUsize::new(0);
+    let misses = AtomicUsize::new(0);
+    type Slot = Mutex<Option<Result<Vec<u8>, String>>>;
+    let slots: Vec<Slot> = (0..n).map(|_| Mutex::new(None)).collect();
+    let cursor = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism()
+        .map(|t| t.get())
+        .unwrap_or(1)
+        .min(n.max(1));
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let i = cursor.fetch_add(1, Ordering::Relaxed);
+                if i >= n {
+                    break;
+                }
+                let (_, bytes) = &modules[i];
+                let key = cas::module_key(target, bytes, salt);
+                let r = if let Some(cached) = cache.get(&key) {
+                    hits.fetch_add(1, Ordering::Relaxed);
+                    Ok(cached)
+                } else {
+                    match compile_module_object(bytes, target, use_oracle) {
+                        Ok(obj) => {
+                            let _ = cache.put(&key, &obj);
+                            misses.fetch_add(1, Ordering::Relaxed);
+                            Ok(obj)
+                        }
+                        Err(e) => Err(e),
+                    }
+                };
+                *slots[i].lock().unwrap() = Some(r);
+            });
+        }
+    });
+    let mut out = IncrementalReport::default();
+    for (i, slot) in slots.into_iter().enumerate() {
+        let r = slot
+            .into_inner()
+            .unwrap()
+            .expect("every worker filled its slot");
+        match r {
+            Ok(obj) => out.members.push((modules[i].0.clone(), obj)),
+            Err(e) => out.failures.push((modules[i].0.clone(), e)),
+        }
+    }
+    out.hits = hits.load(Ordering::Relaxed);
+    out.misses = misses.load(Ordering::Relaxed);
+    out
 }
 
 pub fn parse_target(s: &str) -> Option<Target> {
