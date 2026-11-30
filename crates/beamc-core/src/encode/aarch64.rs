@@ -31,7 +31,7 @@ use crate::encode::{
     FuncFixup, FuncLayout, RelocKind, Relocation,
 };
 use crate::mach::{
-    rt_sym_name, AluOp, Cond, FloatBin, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp, A64_ARGS,
+    rt_sym_name, AluOp, Cond, FloatBin, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp, A64_ARGS, FPR_BASE,
 };
 use crate::{CompileError, Target};
 use alloc::string::String;
@@ -47,8 +47,8 @@ pub const REDS: u8 = 27;
 pub const HEAP: u8 = 26;
 pub const LR: u8 = 30;
 pub const FP: u8 = 29;
-/// FP scratch registers of `MachOp::FloatBin` / `FloatSqrt` / `IntToFloat` (`d30`, `d31`;
-/// caller-saved, never allocated).
+/// FP scratch registers (`d30`, `d31`; caller-saved, never allocated). Selection numbers FP
+/// registers `FPR_BASE + n`; the instruction constructors keep the low 5 bits.
 pub const D_FS0: u8 = 30;
 pub const D_FS1: u8 = 31;
 
@@ -66,6 +66,8 @@ pub fn cond_code(c: Cond) -> u32 {
         Cond::Lt => 11,
         Cond::Gt => 12,
         Cond::Le => 13,
+        Cond::Unord => 6,
+        Cond::Ord => 7,
     }
 }
 
@@ -140,6 +142,38 @@ pub fn fmov_d_x(d: u8, n: u8) -> u32 {
 /// `fmov Xd, Dn`.
 pub fn fmov_x_d(d: u8, n: u8) -> u32 {
     0x9E66_0000 | (r(n) << 5) | r(d)
+}
+/// `fmov Dd, Dn`.
+pub fn fmov_d_d(d: u8, n: u8) -> u32 {
+    0x1E60_4000 | (r(n) << 5) | r(d)
+}
+/// `fneg Dd, Dn`.
+pub fn fneg(d: u8, n: u8) -> u32 {
+    0x1E61_4000 | (r(n) << 5) | r(d)
+}
+/// `ldr Dt, [Xn, #off]` (`off` a multiple of 8 below 32768).
+pub fn ldr_d_uimm(t: u8, n: u8, off: u32) -> u32 {
+    0xFD40_0000 | (((off / 8) & 0xFFF) << 10) | (r(n) << 5) | r(t)
+}
+/// `str Dt, [Xn, #off]`.
+pub fn str_d_uimm(t: u8, n: u8, off: u32) -> u32 {
+    0xFD00_0000 | (((off / 8) & 0xFFF) << 10) | (r(n) << 5) | r(t)
+}
+/// `ldur Dt, [Xn, #simm9]`.
+pub fn ldur_d(t: u8, n: u8, off: i32) -> u32 {
+    0xFC40_0000 | (((off as u32) & 0x1FF) << 12) | (r(n) << 5) | r(t)
+}
+/// `stur Dt, [Xn, #simm9]`.
+pub fn stur_d(t: u8, n: u8, off: i32) -> u32 {
+    0xFC00_0000 | (((off as u32) & 0x1FF) << 12) | (r(n) << 5) | r(t)
+}
+/// `ldr Dt, [Xn, Xm]`.
+pub fn ldr_d_reg(t: u8, n: u8, m: u8) -> u32 {
+    0xFC60_6800 | (r(m) << 16) | (r(n) << 5) | r(t)
+}
+/// `str Dt, [Xn, Xm]`.
+pub fn str_d_reg(t: u8, n: u8, m: u8) -> u32 {
+    0xFC20_6800 | (r(m) << 16) | (r(n) << 5) | r(t)
 }
 /// `fadd` / `fsub` / `fmul` / `fdiv Dd, Dn, Dm`.
 pub fn fp_dp2(op: FloatBin, d: u8, n: u8, m: u8) -> u32 {
@@ -428,8 +462,18 @@ impl A64Emitter {
         }
     }
 
+    /// 64-bit load into `t` (a GPR, or an FP register `FPR_BASE + n` as `ldr Dn`).
     pub fn load(&mut self, t: u8, n: u8, off: i32) {
-        if off >= 0 && off % 8 == 0 && off / 8 < 4096 {
+        if t >= FPR_BASE {
+            if off >= 0 && off % 8 == 0 && off / 8 < 4096 {
+                self.w(ldr_d_uimm(t, n, off as u32));
+            } else if off >= -256 && off <= 255 {
+                self.w(ldur_d(t, n, off));
+            } else {
+                self.mov_imm(IP0, off as i64 as u64);
+                self.w(ldr_d_reg(t, n, IP0));
+            }
+        } else if off >= 0 && off % 8 == 0 && off / 8 < 4096 {
             self.w(ldr_uimm(t, n, off as u32));
         } else if off >= -256 && off <= 255 {
             self.w(ldur(t, n, off));
@@ -439,8 +483,18 @@ impl A64Emitter {
         }
     }
 
+    /// 64-bit store of `t` (a GPR, or an FP register `FPR_BASE + n` as `str Dn`).
     pub fn store(&mut self, t: u8, n: u8, off: i32) {
-        if off >= 0 && off % 8 == 0 && off / 8 < 4096 {
+        if t >= FPR_BASE {
+            if off >= 0 && off % 8 == 0 && off / 8 < 4096 {
+                self.w(str_d_uimm(t, n, off as u32));
+            } else if off >= -256 && off <= 255 {
+                self.w(stur_d(t, n, off));
+            } else {
+                self.mov_imm(IP0, off as i64 as u64);
+                self.w(str_d_reg(t, n, IP0));
+            }
+        } else if off >= 0 && off % 8 == 0 && off / 8 < 4096 {
             self.w(str_uimm(t, n, off as u32));
         } else if off >= -256 && off <= 255 {
             self.w(stur(t, n, off));
@@ -673,6 +727,15 @@ fn encode_function(
                     bad = true;
                 }
             }
+            MachOp::MovRR { dst, src } if *dst >= FPR_BASE || *src >= FPR_BASE => {
+                if *dst >= FPR_BASE && *src >= FPR_BASE {
+                    p.e.w(fmov_d_d(*dst, *src));
+                } else if *dst >= FPR_BASE {
+                    p.e.w(fmov_d_x(*dst, *src));
+                } else {
+                    p.e.w(fmov_x_d(*dst, *src));
+                }
+            }
             MachOp::MovRR { dst, src } => {
                 let fused = i + 1 < f.ops.len() && p.e.fuse_mov(*dst, *src, &f.ops[i + 1]);
                 if fused {
@@ -819,30 +882,12 @@ fn encode_function(
             } => p.e.w(ldr_reg_sized(*dst, *base, *index, *size)),
             MachOp::Bswap { dst, wide } => p.e.w(rev(*dst, *dst, *wide)),
             MachOp::RorRI { dst, amt } => p.e.w(ror_imm(*dst, *dst, *amt)),
-            MachOp::FloatBin { op, dst, lhs, rhs } => {
-                p.e.w(fmov_d_x(D_FS0, *lhs));
-                p.e.w(fmov_d_x(D_FS1, *rhs));
-                p.e.w(fp_dp2(*op, D_FS0, D_FS0, D_FS1));
-                p.e.w(fmov_x_d(*dst, D_FS0));
-            }
-            MachOp::FloatSqrt { dst, src } => {
-                p.e.w(fmov_d_x(D_FS0, *src));
-                p.e.w(fsqrt(D_FS0, D_FS0));
-                p.e.w(fmov_x_d(*dst, D_FS0));
-            }
-            MachOp::IntToFloat { dst, src } => {
-                p.e.w(scvtf(D_FS0, *src));
-                p.e.w(fmov_x_d(*dst, D_FS0));
-            }
-            MachOp::FloatToInt { dst, src } => {
-                p.e.w(fmov_d_x(D_FS0, *src));
-                p.e.w(fcvtzs(*dst, D_FS0));
-            }
-            MachOp::FloatCmp { a, b } => {
-                p.e.w(fmov_d_x(D_FS0, *a));
-                p.e.w(fmov_d_x(D_FS1, *b));
-                p.e.w(fcmp(D_FS0, D_FS1));
-            }
+            MachOp::FloatBin { op, dst, lhs, rhs } => p.e.w(fp_dp2(*op, *dst, *lhs, *rhs)),
+            MachOp::FloatSqrt { dst, src } => p.e.w(fsqrt(*dst, *src)),
+            MachOp::FloatNeg { dst, src } => p.e.w(fneg(*dst, *src)),
+            MachOp::IntToFloat { dst, src } => p.e.w(scvtf(*dst, *src)),
+            MachOp::FloatToInt { dst, src } => p.e.w(fcvtzs(*dst, *src)),
+            MachOp::FloatCmp { a, b } => p.e.w(fcmp(*a, *b)),
         }
         i += 1;
     }

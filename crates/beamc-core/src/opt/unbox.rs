@@ -45,8 +45,9 @@ pub fn unbox(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let n = unbox_ints(p, fi, fx);
     let c = unbox_float_conv(p, fi, fx);
     let m = unbox_sqrt(p, fi, fx);
+    let t = unbox_trunc(p, fi, fx);
     let q = unbox_float_cmp(p, fi, fx);
-    n + c + m + q + unbox_floats(p, fi, fx)
+    n + c + m + t + q + unbox_floats(p, fi, fx)
 }
 
 /// Is `v` certainly a float (CF, or a verified `ValFact::Float`)?
@@ -313,6 +314,89 @@ fn sqrt_operand(i: &SsaInstr, cf: &BitSet, fx: &Facts, fi: usize) -> Option<(Val
                 && (cf.contains(args[0].0 as usize) || fx.val(fi, args[0]) == ValFact::Float)
             {
                 Some((args[0], dsts[0], *fail))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `erlang:trunc/1` (`PrimOp::Bif`) of an operand that is certainly a float (CF, or a
+/// verified `ValFact::Float`) becomes `FloatTrunc(FloatUnbox(x))` with the same `fail` edge
+/// (it never fails: a small integer inline, a bignum on a cold path). `fold::peephole`
+/// cancels the `FloatUnbox(FloatBox ..)`, so e.g. `fasta`'s `trunc(Seed / IM * PREC)` no
+/// longer heap-allocates a float per character.
+pub fn unbox_trunc(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
+    let cf = float_certain(&p.functions[fi], &p.literals);
+    let nb = p.functions[fi].blocks.len();
+    let mut n: u32 = 0;
+    let mut b = 0;
+    while b < nb {
+        let mut found = false;
+        let mut k = 0;
+        while k < p.functions[fi].blocks[b].instrs.len() {
+            if trunc_operand(&p.functions[fi].blocks[b].instrs[k], &cf, fx, fi).is_some() {
+                found = true;
+            }
+            k += 1;
+        }
+        if found {
+            let old = core::mem::take(&mut p.functions[fi].blocks[b].instrs);
+            let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len() + 2);
+            let mut i = 0;
+            while i < old.len() {
+                match trunc_operand(&old[i], &cf, fx, fi) {
+                    Some((x, d, fail, mod_atom, fun_atom)) => {
+                        let u = rewrite::new_val(&mut p.functions[fi], fx, fi, ValType::F64, ValFact::Float);
+                        out.push(SsaInstr::Prim {
+                            dsts: alloc::vec![u],
+                            op: PrimOp::FloatUnbox,
+                            args: alloc::vec![x],
+                            fail: None,
+                        });
+                        out.push(SsaInstr::Prim {
+                            dsts: alloc::vec![d],
+                            op: PrimOp::FloatTrunc { mod_atom, fun_atom },
+                            args: alloc::vec![u],
+                            fail,
+                        });
+                        n += 1;
+                    }
+                    None => out.push(old[i].clone()),
+                }
+                i += 1;
+            }
+            p.functions[fi].blocks[b].instrs = out;
+        }
+        b += 1;
+    }
+    n
+}
+
+/// `(operand, result, fail, mod_atom, fun_atom)` of a `trunc/1` whose operand is certainly
+/// a float.
+#[allow(clippy::type_complexity)]
+fn trunc_operand(
+    i: &SsaInstr,
+    cf: &BitSet,
+    fx: &Facts,
+    fi: usize,
+) -> Option<(ValId, ValId, Option<crate::ssa::BlockId>, u32, u32)> {
+    match i {
+        SsaInstr::Prim {
+            dsts,
+            op:
+                PrimOp::Bif {
+                    bif: InlineBif::Trunc,
+                    mod_atom,
+                    fun_atom,
+                },
+            args,
+            fail,
+        } => {
+            if dsts.len() == 1 && args.len() == 1 && certain_float(cf, fx, fi, args[0]) {
+                Some((args[0], dsts[0], *fail, *mod_atom, *fun_atom))
             } else {
                 None
             }

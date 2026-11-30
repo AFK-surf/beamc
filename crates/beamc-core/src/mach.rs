@@ -23,9 +23,13 @@
 //!
 //! Canonical `PhysLoc::Reg` numbering shared with Track 3 (`regalloc.rs`, `opt/regcheck.rs`):
 //! `Reg(0..32)` are GPRs by hardware number, `Reg(32..64)` are FPRs (`xmm0..xmm15` /
-//! `v0..v31` as `32 + n`); `xmm15` / `v31` are reserved FP scratch. This backend keeps
-//! unboxed `F64` values in GPRs (bit patterns), so every FPR location is rejected by the
-//! validator and the function falls back to the built-in allocator.
+//! `v0..v31` as `32 + n`). Unboxed `F64` values are allocated to FP registers (Track 11C):
+//! x86-64 `xmm0..xmm13`, AArch64 `d0..d7 d16..d29` (`d8..d15` are callee-saved in the C ABI);
+//! `xmm14`/`xmm15` resp. `d30`/`d31` are FP scratch. Like the GPRs, every allocatable FPR is
+//! caller-saved: values crossing a call are spilled, cold safepoints save and restore them.
+//! The BEAM call ABI stays GPR-only (an `F64` argument / result is its bit pattern in the
+//! argument / return GPR); an `F64` may also be located in a GPR, and is then moved into an
+//! FP scratch register by the selector (`fget`).
 
 // The Aeneas-extractable subset is written on purpose with explicit `while` loops, `match`
 // instead of `Option` combinators, comparisons instead of `Range::contains`, and `Vec::resize`.
@@ -88,6 +92,10 @@ pub enum Cond {
     NoOvf,
     /// Overflow after `MulOvf` (`jo` on x86-64, `b.ne` after the `smulh` check on AArch64).
     MulOvf,
+    /// Unordered result of a `FloatCmp` (a NaN operand): `jp` / `b.vs`.
+    Unord,
+    /// Ordered result of a `FloatCmp`: `jnp` / `b.vc`.
+    Ord,
 }
 
 pub fn negate_cond(c: Cond) -> Cond {
@@ -105,6 +113,8 @@ pub fn negate_cond(c: Cond) -> Cond {
         Cond::Ovf => Cond::NoOvf,
         Cond::NoOvf => Cond::Ovf,
         Cond::MulOvf => Cond::MulOvf,
+        Cond::Unord => Cond::Ord,
+        Cond::Ord => Cond::Unord,
     }
 }
 
@@ -198,8 +208,11 @@ pub fn rt_sym_name(s: RtSym) -> &'static str {
 pub const NO_SAFEPOINT: u32 = u32::MAX;
 
 /// Physical machine operation. Registers are hardware register numbers of the target
-/// (x86-64: 0..15, `4` = rsp as a base; AArch64: 0..30, `31` = sp as a base).
-/// ALU forms are two-address: `dst = dst op src`.
+/// (x86-64: 0..15, `4` = rsp as a base; AArch64: 0..30, `31` = sp as a base); FP registers
+/// are `FPR_BASE + n` (`xmm n` / `d n`). `MovRR` (GPR/FPR in any combination: `mov`,
+/// `movaps`, `movq`, `fmov`), `Load` and `Store` (`movsd` / `ldr d` / `str d` for an FPR
+/// data register; the base is always a GPR) take either class; every other integer op takes
+/// GPRs only. ALU forms are two-address: `dst = dst op src`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MachOp {
     Label(u32),
@@ -333,36 +346,43 @@ pub enum MachOp {
         dst: u8,
         amt: u8,
     },
-    /// `dst = lhs op rhs` on IEEE-754 doubles whose bit patterns live in GPRs (unboxed `F64`
-    /// values stay in GPRs), through the reserved FP scratch registers `xmm14`/`xmm15`
-    /// (x86-64 SSE2) or `d30`/`d31` (AArch64), never allocated to values. Any register may
-    /// alias any other. Leaves the integer flags unchanged.
+    /// `dst = lhs op rhs` on IEEE-754 doubles in FP registers (`FPR_BASE + n`). Any register
+    /// may alias any other except that on x86-64 (two-address SSE2) `dst == rhs != lhs` is
+    /// only allowed for `Add` / `Mul` (the selector computes into `fs0` otherwise). Leaves the
+    /// integer flags unchanged.
     FloatBin {
         op: FloatBin,
         dst: u8,
         lhs: u8,
         rhs: u8,
     },
-    /// `dst = sqrt(src)` (IEEE-754 double bit patterns in GPRs, FP scratch registers).
+    /// `dst = sqrt(src)` (FP registers).
     FloatSqrt {
         dst: u8,
         src: u8,
     },
-    /// `dst =` bits of the double nearest to the signed 64-bit integer `src`.
+    /// `dst = -src` (sign flip, FP registers; x86-64 builds the sign mask in `fs1`, so
+    /// neither operand is `fs1`).
+    FloatNeg {
+        dst: u8,
+        src: u8,
+    },
+    /// FP register `dst =` the double nearest to the signed 64-bit integer in GPR `src`.
     IntToFloat {
         dst: u8,
         src: u8,
     },
-    /// `dst =` the double with bit pattern `src` truncated toward zero to a signed 64-bit
-    /// integer (`cvttsd2si` / `fcvtzs`). Only emitted for magnitudes below 2^59, where both
-    /// instructions are exact and agree.
+    /// GPR `dst =` the double in FP register `src` truncated toward zero to a signed 64-bit
+    /// integer (`cvttsd2si` / `fcvtzs`). Out of range, x86-64 yields `i64::MIN` and AArch64
+    /// saturates; callers range-check the result (`sel_float_trunc`) or only convert
+    /// magnitudes below 2^59, where both instructions are exact and agree.
     FloatToInt {
         dst: u8,
         src: u8,
     },
-    /// Compare the doubles with bit patterns `a` and `b` (`ucomisd` / `fcmp`) and set the
-    /// flags as an unsigned integer compare would: `a < b` ⇔ `Cond::Ult`, `a >= b` ⇔
-    /// `Cond::Uge` (operands are never NaN: Erlang floats are finite).
+    /// Compare the doubles in FP registers `a` and `b` (`ucomisd` / `fcmp`) and set the flags
+    /// as an unsigned integer compare would: `a < b` ⇔ `Cond::Ult`, `a >= b` ⇔ `Cond::Uge`
+    /// for ordered operands; `Cond::Unord` ⇔ some operand is NaN.
     FloatCmp {
         a: u8,
         b: u8,
@@ -444,6 +464,14 @@ pub struct RegInfo {
     pub cret: u8,
     /// Extra stack bytes below the frame used by encoder expansions (x86 `DivRem` pushes).
     pub stack_slack: i32,
+    /// Allocatable FP registers (`FPR_BASE + n`), holding unboxed `F64` values only.
+    pub falloc: &'static [u8],
+    /// FP scratch registers (`FPR_BASE + n`, never allocated): `fs0` is the selector's
+    /// spill-reload / result temporary, `fs1` its second operand temporary and the only FP
+    /// register encoder expansions may clobber (it is never remembered by
+    /// `forward_spill_loads`).
+    pub fs0: u8,
+    pub fs1: u8,
 }
 
 pub const X86_ALLOC: [u8; 10] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 12];
@@ -453,6 +481,15 @@ pub const A64_ALLOC: [u8; 22] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 19, 20, 21, 22, 23, 24, 25,
 ];
 pub const A64_ARGS: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
+/// x86-64 allocatable FP registers `xmm0..xmm13` (all caller-saved in System V);
+/// `xmm14` / `xmm15` are the FP scratch registers.
+pub const X86_FALLOC: [u8; 14] = [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45];
+/// AArch64 allocatable FP registers `d0..d7`, `d16..d29`. `d8..d15` are callee-saved in
+/// AAPCS64 / Darwin (the C-ABI wrappers that enter BEAM code would have to save them), so
+/// they are never allocated; `d30` / `d31` are the FP scratch registers.
+pub const A64_FALLOC: [u8; 22] = [
+    32, 33, 34, 35, 36, 37, 38, 39, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61,
+];
 
 pub const X86_REGS: RegInfo = RegInfo {
     alloc: &X86_ALLOC,
@@ -466,6 +503,9 @@ pub const X86_REGS: RegInfo = RegInfo {
     heap: 13,
     cret: 0,
     stack_slack: 16,
+    falloc: &X86_FALLOC,
+    fs0: 46,
+    fs1: 47,
 };
 
 pub const A64_REGS: RegInfo = RegInfo {
@@ -480,6 +520,9 @@ pub const A64_REGS: RegInfo = RegInfo {
     heap: 26,
     cret: 0,
     stack_slack: 0,
+    falloc: &A64_FALLOC,
+    fs0: 62,
+    fs1: 63,
 };
 
 pub fn reg_info(t: Target) -> RegInfo {
@@ -513,6 +556,24 @@ fn reg_allowed(ri: &RegInfo, r: u8) -> bool {
         i += 1;
     }
     found
+}
+
+/// Is `r` an allocatable FP register of the target?
+fn freg_allowed(ri: &RegInfo, r: u8) -> bool {
+    let mut i = 0;
+    let mut found = false;
+    while i < ri.falloc.len() {
+        if ri.falloc[i] == r {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Is register number `r` (selection / `MachOp` numbering) an FP register?
+pub fn is_fpr(r: u8) -> bool {
+    r >= FPR_BASE
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -648,10 +709,11 @@ fn pick_slot(st: &mut ScanState, start: u32) -> u32 {
     found
 }
 
-fn pick_reg(st: &mut ScanState, start: u32) -> u32 {
-    let mut i = 0;
+/// Lowest free register of the pool range `lo..hi` (GPRs, or FPRs for `F64` values).
+fn pick_reg(st: &mut ScanState, start: u32, lo: usize, hi: usize) -> u32 {
+    let mut i = lo;
     let mut found = u32::MAX;
-    while i < st.reg_busy.len() {
+    while i < hi {
         if found == u32::MAX && !st.reg_busy[i] && st.reg_free_from[i] <= start {
             found = i as u32;
         }
@@ -745,8 +807,11 @@ pub fn baseline_regalloc_w(
         active: Vec::new(),
         track_slots: !color_slots,
     };
-    st.reg_busy.resize(ri.alloc.len(), false);
-    st.reg_free_from.resize(ri.alloc.len(), 0);
+    // Register pool: the GPRs, then the FPRs (`F64` values only).
+    let ng = ri.alloc.len();
+    let npool = ng + ri.falloc.len();
+    st.reg_busy.resize(npool, false);
+    st.reg_free_from.resize(npool, 0);
     st.kind.resize(nv, 0);
     st.idx.resize(nv, 0);
     let mut oi = 0;
@@ -760,7 +825,9 @@ pub fn baseline_regalloc_w(
                 st.idx[v] = pick_slot(&mut st, s);
             }
         } else {
-            let r = pick_reg(&mut st, s);
+            let fp = f.val_types[v] == ValType::F64;
+            let (lo, hi) = if fp { (ng, npool) } else { (0, ng) };
+            let r = pick_reg(&mut st, s, lo, hi);
             if r != u32::MAX {
                 st.kind[v] = 1;
                 st.idx[v] = r;
@@ -770,7 +837,10 @@ pub fn baseline_regalloc_w(
                 let mut a = 0;
                 while a < st.active.len() {
                     let cand = st.active[a] as usize;
+                    let ci = st.idx[cand] as usize;
                     if st.kind[cand] == 1
+                        && ci >= lo
+                        && ci < hi
                         && (best == u32::MAX || iv.end[cand] > iv.end[best as usize])
                     {
                         best = cand as u32;
@@ -818,7 +888,9 @@ pub fn baseline_regalloc_w(
     let mut v = 0;
     while v < nv {
         if st.kind[v] == 1 {
-            assignments.push((ValId(v as u32), PhysLoc::Reg(ri.alloc[st.idx[v] as usize])));
+            let ix = st.idx[v] as usize;
+            let r = if ix < ng { ri.alloc[ix] } else { ri.falloc[ix - ng] };
+            assignments.push((ValId(v as u32), PhysLoc::Reg(r)));
         } else if st.kind[v] == 2 {
             assignments.push((ValId(v as u32), PhysLoc::SpillSlot((st.idx[v] as i32) * 8)));
         }
@@ -1160,18 +1232,19 @@ pub fn validate_regalloc_w(
     let mut i = 0;
     while i < w.assignments.len() {
         let (v, l) = w.assignments[i];
-        if let PhysLoc::Reg(r) = l {
-            if r >= FPR_BASE {
-                fpr = true;
-            }
-        }
         if (v.0 as i64) <= prev || (v.0 as usize) >= nv {
             ok = false;
         } else {
             prev = v.0 as i64;
             match l {
                 PhysLoc::Reg(r) => {
-                    if !reg_allowed(&ri, r) {
+                    // FP registers hold unboxed `F64` values only; an `F64` value may also
+                    // sit in a GPR (bit pattern: the selector moves it with `movq` / `fmov`).
+                    if is_fpr(r) {
+                        if !freg_allowed(&ri, r) || f.val_types[v.0 as usize] != ValType::F64 {
+                            fpr = true;
+                        }
+                    } else if !reg_allowed(&ri, r) {
                         ok = false;
                     }
                 }
@@ -1187,7 +1260,7 @@ pub fn validate_regalloc_w(
     }
     if fpr {
         return Err(err(
-            "regalloc witness: FPR location Reg(32..64) is not supported (F64 values live in GPRs)",
+            "regalloc witness: FP register that is not allocatable or holds a non-F64 value",
         ));
     }
     if !ok {
@@ -1764,7 +1837,7 @@ struct Sel<'a> {
     leaf_skip: u32,
     /// Labels where a cold runtime path (`sel_cold_runtime`) rejoins, with the registers it
     /// restores (see `forward_spill_loads`).
-    rejoin: Vec<(u32, u32)>,
+    rejoin: Vec<(u32, u64)>,
 }
 
 fn emit(s: &mut Sel, op: MachOp) {
@@ -1877,6 +1950,51 @@ fn put(s: &mut Sel, v: ValId, r: u8) -> Result<(), CompileError> {
     }
 }
 
+/// FP register holding the `F64` value `v`: its own FP register, else `v` loaded (from its
+/// spill slot, or moved from a GPR) into the FP scratch register `fscratch`.
+fn fget(s: &mut Sel, v: ValId, fscratch: u8) -> Result<u8, CompileError> {
+    match vloc(s, v)? {
+        MLoc::Reg(r) if is_fpr(r) => Ok(r),
+        MLoc::Reg(r) => {
+            emit(s, MachOp::MovRR { dst: fscratch, src: r });
+            Ok(fscratch)
+        }
+        MLoc::Slot(o) => {
+            let sp = s.ri.sp;
+            emit(
+                s,
+                MachOp::Load {
+                    dst: fscratch,
+                    base: sp,
+                    off: o,
+                },
+            );
+            Ok(fscratch)
+        }
+        MLoc::Ctx(_) | MLoc::XExtra(_) => Err(err("unexpected ctx location")),
+    }
+}
+
+/// FP register an `F64` result should be computed into (its own FP register, or `fscratch`;
+/// `fput` then stores it).
+fn fdst(s: &Sel, v: ValId, fscratch: u8) -> Result<u8, CompileError> {
+    match vloc(s, v)? {
+        MLoc::Reg(r) if is_fpr(r) => Ok(r),
+        _ => Ok(fscratch),
+    }
+}
+
+/// Materialize the bit pattern `bits` in register `d` (an FPR goes through `S0`).
+fn emit_const_bits(s: &mut Sel, d: u8, bits: u64) {
+    if is_fpr(d) {
+        let s0 = s.ri.s0;
+        emit(s, MachOp::MovRI { dst: s0, imm: bits });
+        emit(s, MachOp::MovRR { dst: d, src: s0 });
+    } else {
+        emit(s, MachOp::MovRI { dst: d, imm: bits });
+    }
+}
+
 fn emit_move(s: &mut Sel, src: MLoc, dst: MLoc) {
     let sp = s.ri.sp;
     let ctx = s.ri.ctx;
@@ -1928,9 +2046,9 @@ fn emit_move(s: &mut Sel, src: MLoc, dst: MLoc) {
             s0
         }
         MLoc::XExtra(o) => {
-            // The loaded base doubles as the destination / `S0` (no extra register).
+            // The loaded base doubles as the GPR destination / `S0` (no extra register).
             let r = match dst {
-                MLoc::Reg(d) => d,
+                MLoc::Reg(d) if !is_fpr(d) => d,
                 _ => s0,
             };
             emit(
@@ -1941,6 +2059,17 @@ fn emit_move(s: &mut Sel, src: MLoc, dst: MLoc) {
                     off: CTX_OFF_X_EXTRA,
                 },
             );
+            if let MLoc::Reg(d) = dst {
+                emit(
+                    s,
+                    MachOp::Load {
+                        dst: d,
+                        base: r,
+                        off: o,
+                    },
+                );
+                return;
+            }
             emit(
                 s,
                 MachOp::Load {
@@ -1949,9 +2078,6 @@ fn emit_move(s: &mut Sel, src: MLoc, dst: MLoc) {
                     off: o,
                 },
             );
-            if let MLoc::Reg(_) = dst {
-                return;
-            }
             r
         }
     };
@@ -2212,7 +2338,7 @@ fn move_vals(s: &mut Sel, vals: &[ValId], dsts: &[MLoc]) -> Result<(), CompileEr
     i = 0;
     while i < cb.len() {
         match cd[i] {
-            MLoc::Reg(r) => emit(s, MachOp::MovRI { dst: r, imm: cb[i] }),
+            MLoc::Reg(r) => emit_const_bits(s, r, cb[i]),
             MLoc::Slot(o) => {
                 emit(s, MachOp::MovRI { dst: s0, imm: cb[i] });
                 emit(s, MachOp::Store { src: s0, base: sp, off: o });
@@ -2489,8 +2615,10 @@ fn emit_compare(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileError> {
                 && (*c == CmpOp::Lt || *c == CmpOp::Ge),
             "FloatCmp type mismatch",
         )?;
-        let ra = get(s, args[0], s1)?;
-        let rb = get(s, args[1], s0)?;
+        let fs0 = s.ri.fs0;
+        let fs1 = s.ri.fs1;
+        let ra = fget(s, args[0], fs0)?;
+        let rb = fget(s, args[1], fs1)?;
         emit(s, MachOp::FloatCmp { a: ra, b: rb });
         return Ok(if *c == CmpOp::Lt { Cond::Ult } else { Cond::Uge });
     }
@@ -3569,9 +3697,10 @@ fn sel_float_box(s: &mut Sel, dsts: &[ValId], args: &[ValId]) -> Result<(), Comp
         "FloatBox type mismatch",
     )?;
     let s0 = s.ri.s0;
-    let s1 = s.ri.s1;
     let heap = s.ri.heap;
-    let r = get(s, args[0], s1)?;
+    // The payload goes straight from its FP register (or GPR / spill reload) to the heap.
+    let fs0 = s.ri.fs0;
+    let r = fget(s, args[0], fs0)?;
     emit(
         s,
         MachOp::Store {
@@ -3690,7 +3819,9 @@ fn sel_float_unbox(
             label: lslow,
         },
     );
-    let d = dst_reg(s, dsts[0], s0)?;
+    // The payload is loaded straight into its FP register (`[ptr + 6]`, 8-byte aligned).
+    let fs0 = s.ri.fs0;
+    let d = fdst(s, dsts[0], fs0)?;
     emit(
         s,
         MachOp::Load {
@@ -3746,38 +3877,34 @@ fn sel_float_unbox(
 /// IEEE-754 bits of `1.0` (cold `badarith` raise: `non_finite * 1.0` is non-finite).
 const F64_ONE_BITS: u64 = 0x3FF0_0000_0000_0000;
 
-/// Branch to `lslow` when the double whose bits are in `r` is not finite (`±Inf` or any NaN):
-/// its 11 exponent bits are all ones. `t` is clobbered (`t != r`).
-fn jump_if_not_finite(s: &mut Sel, r: u8, t: u8, lslow: u32) {
-    emit(s, MachOp::MovRR { dst: t, src: r });
+/// Branch to `lslow` when the double in FP register `d` is not finite (`±Inf` or any NaN).
+/// `d - d` is `+0.0` for every finite double (`±0.0`, subnormals and `±DBL_MAX` included)
+/// and NaN for `±Inf` / NaN, so the unordered self-compare of the difference (`ucomisd` +
+/// `jp` / `fcmp` + `b.vs`) catches exactly the non-finite values without any GPR round trip.
+/// Clobbers `fs1` (`d` is never `fs1`).
+fn jump_if_not_finite(s: &mut Sel, d: u8, lslow: u32) {
+    let fs1 = s.ri.fs1;
     emit(
         s,
-        MachOp::Shift {
-            op: ShiftOp::Shl,
-            dst: t,
-            amt: 1,
+        MachOp::FloatBin {
+            op: FloatBin::Sub,
+            dst: fs1,
+            lhs: d,
+            rhs: d,
         },
     );
-    emit(
-        s,
-        MachOp::Shift {
-            op: ShiftOp::Shr,
-            dst: t,
-            amt: 53,
-        },
-    );
-    emit(s, MachOp::CmpRI { a: t, imm: 0x7FF });
+    emit(s, MachOp::FloatCmp { a: fs1, b: fs1 });
     emit(
         s,
         MachOp::Jcc {
-            cond: Cond::Eq,
+            cond: Cond::Unord,
             label: lslow,
         },
     );
 }
 
-/// `FloatArith`: hardware scalar double arithmetic (`MachOp::FloatBin` / `FloatSqrt`) on the
-/// GPR-resident bit patterns, then an inline finiteness check. A non-finite result (OTP:
+/// `FloatArith`: hardware scalar double arithmetic (`MachOp::FloatBin` / `FloatSqrt` /
+/// `FloatNeg`) on FP registers, then an inline finiteness check. A non-finite result (OTP:
 /// `badarith` on division by zero, overflow to infinity and NaN, e.g. `sqrt` of a negative
 /// number) takes a cold path that raises `badarith` through the generic primitive
 /// (`FloatArith(Mul)` of the result and `1.0`, non-finite again) and goes to `fail` or
@@ -3803,39 +3930,33 @@ fn sel_float_arith(
         "FloatArith type mismatch",
     )?;
     let s0 = s.ri.s0;
-    let s1 = s.ri.s1;
+    let fs0 = s.ri.fs0;
+    let fs1 = s.ri.fs1;
     let bin = match fop {
         FloatOp::Add => FloatBin::Add,
         FloatOp::Sub => FloatBin::Sub,
         FloatOp::Mul => FloatBin::Mul,
         FloatOp::Div => FloatBin::Div,
         FloatOp::Neg => {
-            let x = get(s, args[0], s1)?;
-            emit(
-                s,
-                MachOp::MovRI {
-                    dst: s0,
-                    imm: 1u64 << 63,
-                },
-            );
-            emit(
-                s,
-                MachOp::AluRR {
-                    op: AluOp::Xor,
-                    dst: s0,
-                    src: x,
-                },
-            );
-            return put(s, dsts[0], s0);
+            let x = fget(s, args[0], fs0)?;
+            let d = fdst(s, dsts[0], fs0)?;
+            emit(s, MachOp::FloatNeg { dst: d, src: x });
+            return put(s, dsts[0], d);
         }
         FloatOp::Sqrt => FloatBin::Add,
     };
-    let a = get(s, args[0], s0)?;
-    let d = dst_reg(s, dsts[0], s0)?;
+    let a = fget(s, args[0], fs0)?;
+    let mut d = fdst(s, dsts[0], fs0)?;
     if unary {
         emit(s, MachOp::FloatSqrt { dst: d, src: a });
     } else {
-        let b = get(s, args[1], s1)?;
+        let b = fget(s, args[1], fs1)?;
+        let commutes = bin == FloatBin::Add || bin == FloatBin::Mul;
+        if d == b && d != a && !commutes {
+            // Two-address x86 form `d = a; d op= b` would clobber `b`: compute in `fs0`
+            // (`b` is `d`'s own register here, never `fs0`).
+            d = fs0;
+        }
         emit(
             s,
             MachOp::FloatBin {
@@ -3846,9 +3967,8 @@ fn sel_float_arith(
             },
         );
     }
-    let t = if d == s0 { s1 } else { s0 };
     let lslow = new_label(s);
-    jump_if_not_finite(s, d, t, lslow);
+    jump_if_not_finite(s, d, lslow);
     put(s, dsts[0], d)?;
     // Cold: raise `badarith` (never returns normally), then `fail` / propagate.
     let sp = next_safepoint(s);
@@ -3868,14 +3988,14 @@ fn sel_float_arith(
     emit(
         s,
         MachOp::MovRI {
-            dst: t,
+            dst: s0,
             imm: F64_ONE_BITS,
         },
     );
     emit(
         s,
         MachOp::Store {
-            src: t,
+            src: s0,
             base: ctx,
             off: CTX_OFF_X_REGS + 8,
         },
@@ -3975,8 +4095,9 @@ fn sel_float_from_term(
     let lslow = new_label(s);
     let ldone = new_label(s);
     let r = get(s, args[0], s1)?;
-    let d = dst_reg(s, dsts[0], s0)?;
-    // Small integer: `(r >> 4)` converted (reads `s0` only, so `d` may alias `r`).
+    let fs0 = s.ri.fs0;
+    let d = fdst(s, dsts[0], fs0)?;
+    // Small integer: `(r >> 4)` converted into the FP destination.
     tag_check(s, r, s0, 0xF, 0xF, lfloat);
     emit(s, MachOp::MovRR { dst: s0, src: r });
     emit(
@@ -4338,17 +4459,18 @@ fn bif_fast_path(
         InlineBif::MathSqrt => {
             let x = get(s, args[0], s1)?;
             boxed_subtag_check(s, x, s0, HDR_FLOAT, lslow);
+            let fs0 = s.ri.fs0;
             emit(
                 s,
                 MachOp::Load {
-                    dst: s0,
+                    dst: fs0,
                     base: x,
                     off: 8 - (TAG_PRIMARY_BOXED as i32),
                 },
             );
-            emit(s, MachOp::FloatSqrt { dst: s0, src: s0 });
+            emit(s, MachOp::FloatSqrt { dst: fs0, src: fs0 });
             // `x` is not read again (the slow path reloads the operand from its location).
-            jump_if_not_finite(s, s0, s1, lslow);
+            jump_if_not_finite(s, fs0, lslow);
             // Room for the boxed result: `heap_limit - heap_top >= 16`.
             emit(
                 s,
@@ -4377,7 +4499,7 @@ fn bif_fast_path(
             emit(
                 s,
                 MachOp::Store {
-                    src: s0,
+                    src: fs0,
                     base: heap,
                     off: 8,
                 },
@@ -4417,10 +4539,9 @@ fn bif_fast_path(
             put(s, dst, d)?;
         }
         InlineBif::Trunc => {
-            // Small integer: `trunc(I) == I`. Boxed float with biased exponent < 1023 + 59
-            // (`|x| < 2^59`, which also rejects NaN / ±Inf): truncate in hardware and tag;
-            // the result lies in `(-2^59, 2^59)`, inside the fixnum range. Everything else
-            // (bignum, larger float, non-number) calls `erlang:trunc/1` on the slow path.
+            // Small integer: `trunc(I) == I`. Boxed float: truncate in hardware and tag when
+            // the result is a fixnum (`emit_trunc_fixnum`). Everything else (bignum, larger
+            // float, non-number) calls `erlang:trunc/1` on the slow path.
             let x = get(s, args[0], s1)?;
             let lfloat = new_label(s);
             let lend = new_label(s);
@@ -4433,63 +4554,17 @@ fn bif_fast_path(
             emit(s, MachOp::Jmp { label: lend });
             emit(s, MachOp::Label(lfloat));
             boxed_subtag_check(s, x, s0, HDR_FLOAT, lslow);
+            let fs0 = s.ri.fs0;
             emit(
                 s,
                 MachOp::Load {
-                    dst: s0,
+                    dst: fs0,
                     base: x,
                     off: 8 - (TAG_PRIMARY_BOXED as i32),
                 },
             );
             // `x` is not read again (the slow path reloads the operand from its location).
-            emit(s, MachOp::MovRR { dst: s1, src: s0 });
-            emit(
-                s,
-                MachOp::Shift {
-                    op: ShiftOp::Shl,
-                    dst: s1,
-                    amt: 1,
-                },
-            );
-            emit(
-                s,
-                MachOp::Shift {
-                    op: ShiftOp::Shr,
-                    dst: s1,
-                    amt: 53,
-                },
-            );
-            emit(
-                s,
-                MachOp::CmpRI {
-                    a: s1,
-                    imm: TRUNC_EXP_LIMIT,
-                },
-            );
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Uge,
-                    label: lslow,
-                },
-            );
-            emit(s, MachOp::FloatToInt { dst: s0, src: s0 });
-            emit(
-                s,
-                MachOp::Shift {
-                    op: ShiftOp::Shl,
-                    dst: s0,
-                    amt: 4,
-                },
-            );
-            emit(
-                s,
-                MachOp::AluRI {
-                    op: AluOp::Or,
-                    dst: s0,
-                    imm: 0xF,
-                },
-            );
+            emit_trunc_fixnum(s, fs0, lslow);
             let d2 = dst_reg(s, dst, s0)?;
             if d2 != s0 {
                 emit(s, MachOp::MovRR { dst: d2, src: s0 });
@@ -4574,10 +4649,178 @@ fn bif_fast_path(
     Ok(true)
 }
 
-/// Biased IEEE-754 exponent bound of `trunc/1`'s inline float path: `1023 + 59`, i.e.
-/// `|x| < 2^59` (so `-2^59` itself, the only fixnum-range float at that exponent, goes to the
-/// slow path, which is still exact).
-const TRUNC_EXP_LIMIT: i32 = 1023 + 59;
+/// `S0 =` the small-integer term `trunc(x)` of the finite double in FP register `x`, or a
+/// jump to `lslow` when `trunc(x)` is outside the 60-bit fixnum range `[-2^59, 2^59 - 1]`.
+/// `i = cvttsd2si(x)` / `fcvtzs(x)` is exact whenever `trunc(x)` fits in 64 bits; otherwise
+/// x86-64 yields `i64::MIN` and AArch64 saturates to `i64::MIN` / `i64::MAX` — all outside the
+/// fixnum range, as is every exact `i` with `|trunc(x)| >= 2^59`. `i` is a fixnum iff
+/// `(i << 4) >> 4 == i` (arithmetic shift), so one sign-extension check rejects exactly the
+/// non-fixnum results (`+2^59`, `±2^63`, `±1e308`) and keeps `-2^59` on the fast path.
+/// (Erlang floats are finite: a NaN, which `fcvtzs` maps to 0, never reaches this.)
+/// Clobbers `S0`, `S1`.
+fn emit_trunc_fixnum(s: &mut Sel, x: u8, lslow: u32) {
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    emit(s, MachOp::FloatToInt { dst: s0, src: x });
+    emit(s, MachOp::MovRR { dst: s1, src: s0 });
+    emit(
+        s,
+        MachOp::Shift {
+            op: ShiftOp::Shl,
+            dst: s1,
+            amt: 4,
+        },
+    );
+    emit(
+        s,
+        MachOp::Shift {
+            op: ShiftOp::Sar,
+            dst: s1,
+            amt: 4,
+        },
+    );
+    emit(s, MachOp::CmpRR { a: s1, b: s0 });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Ne,
+            label: lslow,
+        },
+    );
+    emit(
+        s,
+        MachOp::Shift {
+            op: ShiftOp::Shl,
+            dst: s0,
+            amt: 4,
+        },
+    );
+    emit(
+        s,
+        MachOp::AluRI {
+            op: AluOp::Or,
+            dst: s0,
+            imm: 0xF,
+        },
+    );
+}
+
+/// `FloatTrunc`: `trunc/1` of the unboxed float in an FP register, tagged inline when the
+/// result is a fixnum (`emit_trunc_fixnum`, no GPR round trip of the float). A bignum result
+/// (`|x| >= 2^59` but not `-2^59`) takes a cold path: box the float through the generic
+/// primitive (`beamrt_prim` `FloatBox`, which may GC) and call `erlang:trunc/1` through the
+/// resolver exactly like `sel_bif`'s slow path (three safepoints, registers saved around them).
+fn sel_float_trunc(
+    s: &mut Sel,
+    dsts: &[ValId],
+    mod_atom: u32,
+    fun_atom: u32,
+    args: &[ValId],
+    fail: Option<BlockId>,
+) -> Result<(), CompileError> {
+    require(
+        dsts.len() == 1
+            && args.len() == 1
+            && vtype(s, args[0]) == ValType::F64
+            && vtype(s, dsts[0]) == ValType::Term,
+        "FloatTrunc type mismatch",
+    )?;
+    let s0 = s.ri.s0;
+    let fs0 = s.ri.fs0;
+    let lslow = new_label(s);
+    let ldone = new_label(s);
+    // `x` stays intact up to the slow path (`emit_trunc_fixnum` only writes `S0`, `S1`).
+    let x = fget(s, args[0], fs0)?;
+    emit_trunc_fixnum(s, x, lslow);
+    put(s, dsts[0], s0)?;
+    emit(s, MachOp::Label(ldone));
+    let sp1 = next_safepoint(s);
+    let sp2 = next_safepoint(s);
+    let sp3 = next_safepoint(s);
+    let regs = cold_live_regs(s);
+    s.in_cold = true;
+    emit(s, MachOp::Label(lslow));
+    emit_saves(s, &regs);
+    let ctx = s.ri.ctx;
+    emit(
+        s,
+        MachOp::Store {
+            src: x,
+            base: ctx,
+            off: CTX_OFF_X_REGS,
+        },
+    );
+    let local = s.prims.len() as u32;
+    s.prims.push(PrimOp::FloatBox);
+    call_rt(
+        s,
+        RtSym::Prim,
+        &[RtArg::Ctx, RtArg::Desc(local), RtArg::Imm(1)],
+        sp1,
+    )?;
+    let cret = s.ri.cret;
+    let lexc = new_label(s);
+    emit(s, MachOp::CmpRI { a: cret, imm: 0 });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: lexc,
+        },
+    );
+    // `x0` now holds the boxed float: `erlang:trunc/1` of it.
+    call_rt(
+        s,
+        RtSym::ApplyMfa,
+        &[
+            RtArg::Ctx,
+            RtArg::Imm(encode_atom(mod_atom)),
+            RtArg::Imm(encode_atom(fun_atom)),
+            RtArg::Imm(1),
+        ],
+        sp2,
+    )?;
+    emit(s, MachOp::CmpRI { a: cret, imm: 0 });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: lexc,
+        },
+    );
+    emit(
+        s,
+        MachOp::CallInd {
+            reg: cret,
+            safepoint: sp3,
+        },
+    );
+    let r0 = s.ri.rets[0];
+    emit(s, MachOp::MovRR { dst: s0, src: r0 });
+    emit_restores(s, &regs);
+    let target = exc_target(s, fail);
+    emit(
+        s,
+        MachOp::CmpRI {
+            a: s0,
+            imm: TERM_THE_NON_VALUE as i32,
+        },
+    );
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: target,
+        },
+    );
+    put(s, dsts[0], s0)?;
+    emit(s, MachOp::Jmp { label: ldone });
+    emit(s, MachOp::Label(lexc));
+    emit_restores(s, &regs);
+    emit(s, MachOp::Jmp { label: target });
+    s.in_cold = false;
+    Ok(())
+}
 
 /// `PrimOp::Bif`: inline fast path (`bif_fast_path`); every other input calls the BIF itself
 /// on a cold path exactly like `CallBif` (`beamrt_apply_mfa` resolver + indirect call, two
@@ -5019,6 +5262,9 @@ fn sel_prim(
             mod_atom,
             fun_atom,
         } => return sel_bif(s, dsts, *bif, *mod_atom, *fun_atom, args, fail),
+        PrimOp::FloatTrunc { mod_atom, fun_atom } => {
+            return sel_float_trunc(s, dsts, *mod_atom, *fun_atom, args, fail)
+        }
         _ => {}
     }
     let class = prim_class(&s.plan.consts, op, args);
@@ -5948,7 +6194,7 @@ fn sel_const(s: &mut Sel, dst: ValId, bits: u64) -> Result<(), CompileError> {
     }
     let s0 = s.ri.s0;
     let d = dst_reg(s, dst, s0)?;
-    emit(s, MachOp::MovRI { dst: d, imm: bits });
+    emit_const_bits(s, d, bits);
     put(s, dst, d)
 }
 
@@ -6027,10 +6273,10 @@ fn sel_cold_runtime(
     sp: u32,
 ) -> Result<(), CompileError> {
     let regs = cold_live_regs(s);
-    let mut mask: u32 = 0;
+    let mut mask: u64 = 0;
     let mut i = 0;
     while i < regs.len() {
-        mask |= 1u32 << (regs[i] & 31);
+        mask |= 1u64 << (regs[i] & 63);
         i += 1;
     }
     s.rejoin.push((lback, mask));
@@ -6879,6 +7125,7 @@ fn op_writes(op: &MachOp, all: &mut bool) -> Option<u8> {
         | MachOp::RorRI { dst, .. }
         | MachOp::FloatBin { dst, .. }
         | MachOp::FloatSqrt { dst, .. }
+        | MachOp::FloatNeg { dst, .. }
         | MachOp::IntToFloat { dst, .. }
         | MachOp::FloatToInt { dst, .. } => Some(*dst),
         MachOp::FloatCmp { .. } => None,
@@ -6916,21 +7163,24 @@ fn forget_slot(held: &mut [i64], off: i32) {
 /// remembered register from its slot just before jumping back. Such a register holds no live
 /// value, and reloading the slot yields exactly what a later load of that slot would, also after
 /// a GC that relocated the slot.
-fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u32)]) -> Vec<MachOp> {
+fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u64)]) -> Vec<MachOp> {
     let sp = ri.sp;
     let rj_of = rejoin_table(rejoin);
     // Only allocatable and scratch registers are ever remembered (and so reloaded on a cold
     // rejoin): pinned runtime registers (ctx, reds, heap top, sp, fp, lr) never are.
+    // GPRs and FPRs have distinct numbers (`FPR_BASE + n`), so they never alias here. `fs1`
+    // is clobbered inside encoder expansions and is never remembered.
+    let nregs = REG_LIMIT as usize;
     let mut trackable: Vec<bool> = Vec::new();
-    trackable.resize(32, false);
+    trackable.resize(nregs, false);
     let mut tr = 0;
-    while tr < 32 {
+    while tr < nregs {
         let r = tr as u8;
-        trackable[tr] = reg_allowed(ri, r) || r == ri.s0 || r == ri.s1;
+        trackable[tr] = reg_allowed(ri, r) || r == ri.s0 || r == ri.s1 || freg_allowed(ri, r) || r == ri.fs0;
         tr += 1;
     }
     let mut held: Vec<i64> = Vec::new();
-    held.resize(32, NO_SLOT);
+    held.resize(nregs, NO_SLOT);
     // Per rejoin label: the state at the label (filled when the label is reached).
     let mut at_label: Vec<Vec<i64>> = Vec::new();
     at_label.resize(rejoin.len(), Vec::new());
@@ -7014,12 +7264,12 @@ fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u32)]) -> V
                     }
                     emitted = true;
                 }
-                held[(*dst & 31) as usize] = if trackable[(*dst & 31) as usize] { *off as i64 } else { NO_SLOT };
+                held[(*dst & 63) as usize] = if trackable[(*dst & 63) as usize] { *off as i64 } else { NO_SLOT };
             }
             MachOp::Store { src, base, off } if *base == sp => {
                 forget_slot(&mut held, *off);
-                if trackable[(*src & 31) as usize] {
-                    held[(*src & 31) as usize] = *off as i64;
+                if trackable[(*src & 63) as usize] {
+                    held[(*src & 63) as usize] = *off as i64;
                 }
             }
             MachOp::Label(l) => {
@@ -7061,7 +7311,7 @@ fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u32)]) -> V
             _ => {
                 let mut all = false;
                 if let Some(d) = op_writes(op, &mut all) {
-                    held[(d & 31) as usize] = NO_SLOT;
+                    held[(d & 63) as usize] = NO_SLOT;
                 }
                 if all {
                     forget_all(&mut held);
@@ -7086,7 +7336,7 @@ fn forget_all(held: &mut [i64]) {
 
 /// Label -> index of its (last) `rejoin` entry, dense by label (`usize::MAX` = none). Built
 /// once: a scan of `rejoin` per jump was O(ops × cold rejoins) on large functions.
-fn rejoin_table(rejoin: &[(u32, u32)]) -> Vec<usize> {
+fn rejoin_table(rejoin: &[(u32, u64)]) -> Vec<usize> {
     let mut maxl = 0usize;
     let mut k = 0;
     while k < rejoin.len() {
@@ -7426,7 +7676,8 @@ fn recolor(f: &SsaFunction, lv: &Liveness, webs: &BsWebs, target: Target, wit: F
         let (v, r) = hints[h % hints.len()];
         let vi = v.0 as usize;
         let movable = match cur_l[vi] {
-            Some(PhysLoc::Reg(x)) => x != r && reg_allowed(&ri, r),
+            // Hints are GPRs: an `F64` value in an FP register stays in its class.
+            Some(PhysLoc::Reg(x)) => x != r && !is_fpr(x) && reg_allowed(&ri, r),
             _ => false,
         };
         if movable {
@@ -7503,8 +7754,9 @@ fn plan_save_area(
     locs: &LocTable,
     base: u32,
 ) -> (Vec<i32>, u32) {
+    let nregs = REG_LIMIT as usize;
     let mut used: Vec<bool> = Vec::new();
-    used.resize(32, false);
+    used.resize(nregs, false);
     let mut b = 0;
     while b < f.blocks.len() {
         let det = block_live_detail(f, lv, b);
@@ -7515,7 +7767,7 @@ fn plan_save_area(
                 let mut i = 0;
                 while i < across.len() {
                     if let Some(PhysLoc::Reg(r)) = locs[across[i].0 as usize] {
-                        used[(r & 31) as usize] = true;
+                        used[(r & 63) as usize] = true;
                     }
                     i += 1;
                 }
@@ -7525,10 +7777,10 @@ fn plan_save_area(
         b += 1;
     }
     let mut off: Vec<i32> = Vec::new();
-    off.resize(32, -1);
+    off.resize(nregs, -1);
     let mut n = 0u32;
     let mut r = 0;
-    while r < 32 {
+    while r < nregs {
         if used[r] {
             off[r] = (base + 8 * n) as i32;
             n += 1;
@@ -7595,7 +7847,7 @@ fn map_safepoints(
                     reg_or_slot: o as i16,
                 }),
                 Some(PhysLoc::Reg(reg)) => {
-                    let so = save_off[(reg & 31) as usize];
+                    let so = save_off[(reg & 63) as usize];
                     if cold && so >= 0 {
                         roots.push(StackMapRoot {
                             loc_kind: GcLocKind::StackSlot,

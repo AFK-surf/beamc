@@ -427,6 +427,8 @@ pub fn prim_is_call(op: &PrimOp) -> bool {
         PrimOp::FloatArith(_) | PrimOp::FloatFromTerm | PrimOp::Bif { .. } => false,
         // Hardware compare of two unboxed floats (`mach::emit_compare`).
         PrimOp::FloatCmp(_) => false,
+        // Inline truncation of an unboxed float, cold bignum path (`mach::sel_float_trunc`).
+        PrimOp::FloatTrunc { .. } => false,
         _ => true,
     }
 }
@@ -458,6 +460,8 @@ pub fn prim_class(consts: &[Option<u64>], op: &PrimOp, args: &[ValId]) -> PrimCl
             PrimOp::FloatArith(_) | PrimOp::FloatFromTerm => PrimClass::Cold,
             // Anything the inline fast path rejects calls the BIF on a cold path.
             PrimOp::Bif { .. } => PrimClass::Cold,
+            // A bignum result: cold box + `erlang:trunc/1` call.
+            PrimOp::FloatTrunc { .. } => PrimClass::Cold,
             _ => PrimClass::Pure,
         }
     }
@@ -523,6 +527,8 @@ pub fn instr_safepoint_count_w(
             // Cold BIF call: the `beamrt_apply_mfa` resolver and the resolved x-entry.
             _ => match op {
                 PrimOp::Bif { .. } => 2,
+                // `beamrt_prim` (`FloatBox`), the resolver and the resolved x-entry.
+                PrimOp::FloatTrunc { .. } => 3,
                 _ => 1,
             },
         },

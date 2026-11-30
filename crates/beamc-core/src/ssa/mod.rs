@@ -644,6 +644,11 @@ pub enum PrimOp {
     /// are never NaN, so the IEEE order is the term order (`-0.0 < 0.0` is false in both).
     /// Pure, never fails; no other `CmpOp`.
     FloatCmp(CmpOp),
+    /// `[F64]` → Term: `erlang:trunc/1` of an unboxed (finite) float (`opt::unbox` rewrites a
+    /// `Bif { Trunc }` of a certain float). Never fails: a small integer inline
+    /// (`cvttsd2si` / `fcvtzs` + a fixnum range check), a bignum (`|x| >= 2^59`) on a cold
+    /// path that boxes the float and calls `mod_atom:fun_atom/1` (`erlang:trunc/1`).
+    FloatTrunc { mod_atom: u32, fun_atom: u32 },
     // ---- Inline BIFs ----
     /// `CallBif mod_atom:fun_atom(args)` of an `InlineBif` (rewritten by `opt::fold`): `[args]`
     /// → Term. Inline fast path; any other input calls the BIF itself (`beamrt_apply_mfa`) on

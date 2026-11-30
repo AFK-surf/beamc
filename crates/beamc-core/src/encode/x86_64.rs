@@ -30,8 +30,8 @@ use crate::encode::{
     CompiledProgram, FuncCode, FuncFixup, FuncLayout, RelocKind, Relocation,
 };
 use crate::mach::{
-    rt_sym_name, AluOp, Cond, FloatBin, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp, SymRef, X86_ARGS,
-    X86_RETS,
+    rt_sym_name, AluOp, Cond, FloatBin, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp, SymRef, FPR_BASE,
+    X86_ARGS, X86_RETS,
 };
 use crate::{CompileError, Target};
 use alloc::string::String;
@@ -54,9 +54,15 @@ pub const R13: u8 = 13;
 pub const R14: u8 = 14;
 pub const R15: u8 = 15;
 
-/// FP scratch registers of `MachOp::FloatBin` / `FloatSqrt` / `IntToFloat` (never allocated).
+/// FP scratch registers (`xmm14`, `xmm15`; never allocated). Selection numbers FP registers
+/// `FPR_BASE + n`; the encoders below only use the low 4 bits (REX.R/B + ModR/M), so both
+/// numberings encode the same register. Expansions only clobber `xmm15`.
 pub const XMM_FS0: u8 = 14;
 pub const XMM_FS1: u8 = 15;
+
+fn is_x(r: u8) -> bool {
+    r >= FPR_BASE
+}
 
 pub fn cond_code(c: Cond) -> u8 {
     match c {
@@ -72,6 +78,8 @@ pub fn cond_code(c: Cond) -> u8 {
         Cond::Ge => 0xD,
         Cond::Le => 0xE,
         Cond::Gt => 0xF,
+        Cond::Unord => 0xA,
+        Cond::Ord => 0xB,
     }
 }
 
@@ -294,6 +302,74 @@ impl X86Emitter {
         self.sse_rr(0xF2, true, 0x2C, r, x);
     }
 
+    /// `movaps xmm_d, xmm_s` (full register copy, eliminated at rename).
+    pub fn movaps(&mut self, xd: u8, xs: u8) {
+        self.rex(false, xd, 0, xs, false);
+        self.b(0x0F);
+        self.b(0x28);
+        self.b(0xC0 | ((xd & 7) << 3) | (xs & 7));
+    }
+
+    /// `movsd xmm, [base + disp]` (zeroes the upper lane).
+    pub fn movsd_load(&mut self, x: u8, base: u8, disp: i32) {
+        self.b(0xF2);
+        self.op_mem(false, &[0x0F, 0x10], x, base, disp);
+    }
+
+    /// `movsd [base + disp], xmm`.
+    pub fn movsd_store(&mut self, x: u8, base: u8, disp: i32) {
+        self.b(0xF2);
+        self.op_mem(false, &[0x0F, 0x11], x, base, disp);
+    }
+
+    /// `xorpd xmm_d, xmm_s`.
+    pub fn xorpd(&mut self, xd: u8, xs: u8) {
+        self.sse_rr(0x66, false, 0x57, xd, xs);
+    }
+
+    /// `pcmpeqd xmm, xmm` (all ones).
+    pub fn pcmpeqd(&mut self, xd: u8, xs: u8) {
+        self.sse_rr(0x66, false, 0x76, xd, xs);
+    }
+
+    /// `psllq xmm, imm8`.
+    pub fn psllq_ri(&mut self, x: u8, amt: u8) {
+        self.sse_rr(0x66, false, 0x73, 6, x);
+        self.b(amt);
+    }
+
+    /// Register move in any class combination (`mov` / `movaps` / `movq`).
+    pub fn mov_any(&mut self, dst: u8, src: u8) {
+        if is_x(dst) && is_x(src) {
+            self.movaps(dst, src);
+        } else if is_x(dst) {
+            self.movq_x_r(dst, src);
+        } else if is_x(src) {
+            self.movq_r_x(dst, src);
+        } else {
+            self.mov_rr(dst, src);
+        }
+    }
+
+    /// `dst = lhs op rhs` in two-address SSE2 (see `MachOp::FloatBin`).
+    pub fn float_bin(&mut self, op: FloatBin, dst: u8, lhs: u8, rhs: u8) {
+        let commutes = op == FloatBin::Add || op == FloatBin::Mul;
+        if dst == lhs {
+            self.float_sd(op, dst, rhs);
+        } else if dst == rhs && commutes {
+            self.float_sd(op, dst, lhs);
+        } else if dst != rhs {
+            self.movaps(dst, lhs);
+            self.float_sd(op, dst, rhs);
+        } else {
+            // `dst == rhs != lhs`, non-commutative (the selector avoids it): via `xmm15`
+            // (`rhs == dst` is an allocated register or `fs0`, never `xmm15`).
+            self.movaps(XMM_FS1, lhs);
+            self.float_sd(op, XMM_FS1, rhs);
+            self.movaps(dst, XMM_FS1);
+        }
+    }
+
     /// `xorps xmm_d, xmm_s` (breaks the false dependency of `cvtsi2sd` / `sqrtsd`).
     pub fn xorps(&mut self, xd: u8, xs: u8) {
         self.rex(false, xd, 0, xs, false);
@@ -452,10 +528,22 @@ fn encode_function(
                     bad = true;
                 }
             }
-            MachOp::MovRR { dst, src } => p.e.mov_rr(*dst, *src),
+            MachOp::MovRR { dst, src } => p.e.mov_any(*dst, *src),
             MachOp::MovRI { dst, imm } => p.e.mov_ri(*dst, *imm),
-            MachOp::Load { dst, base, off } => p.e.load(*dst, *base, *off),
-            MachOp::Store { src, base, off } => p.e.store(*src, *base, *off),
+            MachOp::Load { dst, base, off } => {
+                if is_x(*dst) {
+                    p.e.movsd_load(*dst, *base, *off);
+                } else {
+                    p.e.load(*dst, *base, *off);
+                }
+            }
+            MachOp::Store { src, base, off } => {
+                if is_x(*src) {
+                    p.e.movsd_store(*src, *base, *off);
+                } else {
+                    p.e.store(*src, *base, *off);
+                }
+            }
             MachOp::Lea { dst, base, off } => p.e.lea(*dst, *base, *off),
             MachOp::AluRR { op, dst, src } => p.e.alu_rr(*op, *dst, *src),
             MachOp::AluRI { op, dst, imm } => p.e.alu_ri(*op, *dst, *imm),
@@ -573,31 +661,28 @@ fn encode_function(
             } => p.e.load_idx(*dst, *base, *index, *size),
             MachOp::Bswap { dst, wide } => p.e.bswap(*dst, *wide),
             MachOp::RorRI { dst, amt } => p.e.ror_ri(*dst, *amt),
-            MachOp::FloatBin { op, dst, lhs, rhs } => {
-                p.e.movq_x_r(XMM_FS0, *lhs);
-                p.e.movq_x_r(XMM_FS1, *rhs);
-                p.e.float_sd(*op, XMM_FS0, XMM_FS1);
-                p.e.movq_r_x(*dst, XMM_FS0);
-            }
+            MachOp::FloatBin { op, dst, lhs, rhs } => p.e.float_bin(*op, *dst, *lhs, *rhs),
             MachOp::FloatSqrt { dst, src } => {
-                p.e.movq_x_r(XMM_FS0, *src);
-                p.e.sqrtsd(XMM_FS0, XMM_FS0);
-                p.e.movq_r_x(*dst, XMM_FS0);
+                // `sqrtsd` merges into `dst`'s upper lane: square-root in place after a copy.
+                if dst != src {
+                    p.e.movaps(*dst, *src);
+                }
+                p.e.sqrtsd(*dst, *dst);
+            }
+            MachOp::FloatNeg { dst, src } => {
+                p.e.pcmpeqd(XMM_FS1, XMM_FS1);
+                p.e.psllq_ri(XMM_FS1, 63);
+                if dst != src {
+                    p.e.movaps(*dst, *src);
+                }
+                p.e.xorpd(*dst, XMM_FS1);
             }
             MachOp::IntToFloat { dst, src } => {
-                p.e.xorps(XMM_FS0, XMM_FS0);
-                p.e.cvtsi2sd(XMM_FS0, *src);
-                p.e.movq_r_x(*dst, XMM_FS0);
+                p.e.xorps(*dst, *dst);
+                p.e.cvtsi2sd(*dst, *src);
             }
-            MachOp::FloatToInt { dst, src } => {
-                p.e.movq_x_r(XMM_FS0, *src);
-                p.e.cvttsd2si(*dst, XMM_FS0);
-            }
-            MachOp::FloatCmp { a, b } => {
-                p.e.movq_x_r(XMM_FS0, *a);
-                p.e.movq_x_r(XMM_FS1, *b);
-                p.e.ucomisd(XMM_FS0, XMM_FS1);
-            }
+            MachOp::FloatToInt { dst, src } => p.e.cvttsd2si(*dst, *src),
+            MachOp::FloatCmp { a, b } => p.e.ucomisd(*a, *b),
         }
         i += 1;
     }
