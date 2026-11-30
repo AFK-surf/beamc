@@ -1041,7 +1041,7 @@ mod tests {
                         _ => rnd(),
                     })
                     .collect();
-                Int { neg: rnd() % 2 == 0, mag }.norm()
+                Int { neg: rnd().is_multiple_of(2), mag }.norm()
             };
             let (a, b, c) = (big(&mut rnd), big(&mut rnd), big(&mut rnd));
             let (ta, tb, tc) = (a.to_term(&mut f), b.to_term(&mut f), c.to_term(&mut f));

@@ -309,10 +309,11 @@ impl HashShard {
             .map(|s| self.slot_key(s))
     }
 
-    /// The live key after `key`: `Err(())` when `key` is not in this shard at all.
-    pub fn next_key(&self, hash: u64, key: Term) -> Result<Option<Term>, ()> {
-        let i = self.find(hash, key).ok_or(())?;
-        Ok(self.first_key_from(i + 1))
+    /// The live key after `key` (`Some(None)` = none): `None` when `key` is not in this
+    /// shard at all.
+    pub fn next_key(&self, hash: u64, key: Term) -> Option<Option<Term>> {
+        let i = self.find(hash, key)?;
+        Some(self.first_key_from(i + 1))
     }
 }
 
@@ -375,12 +376,12 @@ mod tests {
         assert_eq!(s.slots.len(), 2, "dead slots compacted");
         assert_eq!(
             s.next_key(hk(7).0, hk(7).1),
-            Err(()),
+            None,
             "gone after compaction"
         );
         assert_eq!(s.first_key(), Some(k5));
-        assert_eq!(s.next_key(h5, k5), Ok(Some(k9)));
-        assert_eq!(s.next_key(h9, k9), Ok(None));
+        assert_eq!(s.next_key(h5, k5), Some(Some(k9)));
+        assert_eq!(s.next_key(h9, k9), Some(None));
     }
 
     #[test]

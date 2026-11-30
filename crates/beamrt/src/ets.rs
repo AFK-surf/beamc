@@ -1042,7 +1042,7 @@ impl Table {
                     .next_key(h, key)
                     // A key that is not (or no longer) in the table: `badarg`, as in ERTS
                     // for a table that is not fixed.
-                    .map_err(|()| EtsError::Badarg)?
+                    .ok_or(EtsError::Badarg)?
                     .map(|k| heap::copy_term(k, out));
                 after.or_else(|| {
                     shards[start + 1..].iter().find_map(|s| {
