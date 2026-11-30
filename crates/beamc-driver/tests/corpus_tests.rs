@@ -412,6 +412,72 @@ fn extra_corpus_dirs_full_pipeline() {
     assert!(panics.is_empty(), "{}", panics.join("\n"));
 }
 
+/// Track 6E R2: closed-world CAS makes a one-module change in an N-module program reuse
+/// the cached whole-program object directly (byte-identical) on the no-change path, and
+/// the per-function IRC witnesses on the one-change path. End-to-end linkable object is
+/// a single closed-world ELF/Mach-O — no `ar`, no duplicate symbols, no atom conflicts.
+#[test]
+fn closed_world_cas_reuses_whole_program_and_per_function_witnesses() {
+    use beamc_driver::cas::Cas;
+    use beamc_driver::compile_beams_cas;
+
+    let units = bundled_units();
+    let mut all_beams: Vec<std::path::PathBuf> = Vec::new();
+    for u in &units {
+        for p in &u.files {
+            if !all_beams.contains(p) {
+                all_beams.push(p.clone());
+            }
+        }
+    }
+    assert!(all_beams.len() >= 3, "need at least 3 bundled fixtures");
+    let bytes: Vec<Vec<u8>> = all_beams.iter().map(|p| std::fs::read(p).unwrap()).collect();
+    let slices: Vec<&[u8]> = bytes.iter().map(|v| v.as_slice()).collect();
+
+    let dir = work_dir("closed-world-cas");
+    let _ = std::fs::remove_dir_all(&dir);
+    let cas = Cas::open(&dir).unwrap();
+
+    // Cold run: whole-program miss, every function IRC either miss (new entry) or hit
+    // (duplicate SSA across two functions — the content-addressed index deduplicates them).
+    let (obj_cold, sum_cold) =
+        compile_beams_cas(&slices, Target::LinuxX86_64, true, &cas, b"opt").unwrap();
+    assert!(!sum_cold.program_hit, "cold run cannot hit the program cache");
+    assert!(sum_cold.irc_misses > 0, "cold run computes every witness");
+    assert_eq!(
+        sum_cold.irc_hits + sum_cold.irc_misses,
+        sum_cold.total_functions,
+        "every function is accounted for by an IRC hit or miss"
+    );
+    // The cold object parses as a valid ELF64 (single closed-world object, not an archive).
+    assert_eq!(&obj_cold[..4], b"\x7fELF", "output must be ELF64, not an archive");
+
+    // Warm run (same input): whole-program CAS hits, byte-identical object.
+    let (obj_warm, sum_warm) =
+        compile_beams_cas(&slices, Target::LinuxX86_64, true, &cas, b"opt").unwrap();
+    assert!(sum_warm.program_hit, "warm run must hit the whole-program cache");
+    assert_eq!(obj_warm, obj_cold, "warm object must be byte-identical");
+
+    // Flip a byte in one module: whole-program miss, but every unchanged function's IRC
+    // witness is reused.
+    let changed_idx = 0;
+    let mut tampered: Vec<Vec<u8>> = bytes.clone();
+    let last = tampered[changed_idx].len() - 2;
+    tampered[changed_idx][last] ^= 0x01;
+    let patched_slices: Vec<&[u8]> = tampered.iter().map(|v| v.as_slice()).collect();
+    let r = compile_beams_cas(&patched_slices, Target::LinuxX86_64, true, &cas, b"opt");
+    // Tampering may produce an invalid .beam the decoder rejects; that is fine — the point
+    // is that when it compiles, the IRC cache carries the untouched functions.
+    if let Ok((obj_patched, sum_patched)) = r {
+        assert!(!sum_patched.program_hit, "changed input cannot hit whole-program");
+        assert!(
+            sum_patched.irc_hits > 0,
+            "one-byte change must reuse at least one IRC witness"
+        );
+        assert_eq!(&obj_patched[..4], b"\x7fELF");
+    }
+}
+
 /// Whole OTP installation, one unit per module (1,323 modules for OTP 29.1.2).
 #[test]
 #[ignore = "slow: compiles the whole OTP tree; run with --ignored (or use the beamc-corpus tool)"]

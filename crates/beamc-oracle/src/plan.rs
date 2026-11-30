@@ -13,7 +13,12 @@ pub const INLINE_HOT: usize = 64;
 
 pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
     let rec = callgraph::recursive_set(p);
-    let mut ncallers = vec![0u32; p.functions.len()];
+    let nf = p.functions.len();
+    let mut ncallers = vec![0u32; nf];
+    let mut sizes = vec![0usize; nf];
+    for fi in 0..nf {
+        sizes[fi] = ir::instr_count(&p.functions[fi]);
+    }
     for f in &p.functions {
         for b in &f.blocks {
             for i in &b.instrs {
@@ -27,7 +32,7 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
     for (fi, f) in p.functions.iter().enumerate() {
         let g = cfg::build(f);
         let loops = cfg::natural_loops(f, &g);
-        let mut budget = ir::instr_count(f) * 2 + 64;
+        let mut budget = sizes[fi] * 2 + 64;
         for (b, blk) in f.blocks.iter().enumerate() {
             if !inf.exec[fi][b] {
                 continue;
@@ -38,7 +43,7 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
                     if c == fi || rec.contains(c) || dsts.is_empty() {
                         continue;
                     }
-                    let size = ir::instr_count(&p.functions[c]);
+                    let size = sizes[c];
                     let hot = loops.depth[b] > 0 || ncallers[c] == 1;
                     if (size <= INLINE_SMALL || (hot && size <= INLINE_HOT)) && size <= budget {
                         budget -= size;
@@ -146,7 +151,25 @@ pub fn dual_abi(p: &SsaProgram, inf: &Inference, sroa_planned: &[SroaReturnPlan]
 
 /// SROA: functions always returning a fresh k-tuple with at least one caller that only
 /// projects the result.
+///
+/// Scales linearly in the program: one pass builds `callers_of[callee] = [(g, dst), …]`
+/// (previously the whole program was re-scanned for every candidate, so SROA planning
+/// was O(F × program_size); see `docs/CORPUS_AUDIT.md` §4 — plan time grew as ≈F^2.6).
 pub fn sroa_returns(p: &SsaProgram) -> Vec<SroaReturnPlan> {
+    let nf = p.functions.len();
+    let mut callers_of: Vec<Vec<(u32, ValId)>> = (0..nf).map(|_| Vec::new()).collect();
+    for (gi, g) in p.functions.iter().enumerate() {
+        for b in &g.blocks {
+            for i in &b.instrs {
+                if let SsaInstr::CallDirect { callee, dsts, .. } = i {
+                    let c = callee.0 as usize;
+                    if c < nf && dsts.len() == 1 {
+                        callers_of[c].push((gi as u32, dsts[0]));
+                    }
+                }
+            }
+        }
+    }
     let mut out = Vec::new();
     for f in &p.functions {
         let arity = match tuple_arity(f) {
@@ -156,16 +179,14 @@ pub fn sroa_returns(p: &SsaProgram) -> Vec<SroaReturnPlan> {
         if !sroa::returns_fresh_tuple(f, arity) {
             continue;
         }
-        let used = p.functions.iter().any(|g| {
-            g.blocks.iter().any(|b| {
-                b.instrs.iter().any(|i| match i {
-                    SsaInstr::CallDirect { callee, dsts, .. } => {
-                        *callee == f.id && dsts.len() == 1 && sroa::only_tuple_gets(g, dsts[0], arity)
-                    }
-                    _ => false,
-                })
-            })
-        });
+        let sites = &callers_of[f.id.0 as usize];
+        let mut used = false;
+        for &(gi, dst) in sites {
+            if sroa::only_tuple_gets(&p.functions[gi as usize], dst, arity) {
+                used = true;
+                break;
+            }
+        }
         if used {
             out.push(SroaReturnPlan { func: f.id, arity });
         }

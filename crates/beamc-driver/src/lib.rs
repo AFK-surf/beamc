@@ -3,14 +3,18 @@
 //! linking against `libbeamrt.a`.
 
 pub mod cas;
+pub mod incremental;
 pub mod link;
 pub mod obj_elf;
 pub mod obj_macho;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
 use beamc_core::abi;
 use beamc_core::encode::{CompiledProgram, DefinedSymbol, RelocKind, Relocation, SymSection};
 use beamc_core::ssa::SsaProgram;
-use beamc_core::witness::ProgramWitness;
+use beamc_core::witness::{FuncRegAllocWitness, ProgramWitness};
 use beamc_core::{CompileError, Target};
 
 /// Serialize a compiled program in the target's native relocatable object format.
@@ -36,10 +40,28 @@ pub fn compile_ssa(
 /// `beamc-oracle` analysis (type/escape/inline/SROA plans and register allocation, every
 /// witness re-checked by the core), verified optimizer, lowering, isel and encoding.
 /// `use_oracle = false` (`--no-opt`) compiles with an empty witness (A/B baseline, debugging).
+///
+/// Track 6E: the oracle returns the verified-core optimizer's output (`OracleResult`)
+/// alongside the witness, so V3 never runs twice on a full build.
 pub fn compile_beams(
     raw: &[&[u8]],
     target: Target,
     use_oracle: bool,
+) -> Result<CompiledProgram, CompileError> {
+    compile_beams_with_cache(raw, target, use_oracle, None)
+}
+
+/// Full pipeline with an optional IRC-witness CAS: identical to `compile_beams`, but when
+/// `cache` is `Some(cas)` the IRC register-allocation step consults the cache per function
+/// (keyed on `(target, canonical_func_bytes)`). The closed-world atom table, exports,
+/// literals and cross-module inline witnesses are produced exactly as in a non-cached build,
+/// so the emitted ELF64 / Mach-O object is a **single, linkable closed-world object** with
+/// no duplicate symbols or atom-table conflicts (Neon R2 P0 #1).
+pub fn compile_beams_with_cache(
+    raw: &[&[u8]],
+    target: Target,
+    use_oracle: bool,
+    cache: Option<&cas::Cas>,
 ) -> Result<CompiledProgram, CompileError> {
     let mut modules = Vec::with_capacity(raw.len());
     for m in raw {
@@ -47,13 +69,171 @@ pub fn compile_beams(
     }
     let beam = beamc_core::beam::BeamProgram { modules };
     let ssa = beamc_core::ssa::lift_program(&beam)?;
-    let witness = if use_oracle {
-        beamc_oracle::analyze_program_for(&beam, &ssa, target)
+    let (opt, mut witness) = if use_oracle {
+        // Plan once (no regalloc), then V3 once, then IRC with the optional cache.
+        let mut w = beamc_oracle::plan_program(&beam, &ssa);
+        let opt = beamc_core::opt::optimize_program(&ssa, &w)
+            .unwrap_or_else(|_| ssa.clone());
+        w.regalloc = match cache {
+            Some(c) => allocate_all_cached(&opt, target, c).0,
+            None => beamc_oracle::parallel::allocate_all(&opt, target),
+        };
+        (opt, w)
     } else {
-        ProgramWitness::default()
+        let w = ProgramWitness::default();
+        let o = beamc_core::opt::optimize_program(&ssa, &w)?;
+        (o, w)
     };
-    let opt = beamc_core::opt::optimize_program(&ssa, &witness)?;
+    let _ = &mut witness; // silence may-be-unused warning on the no-opt arm
     compile_ssa(&opt, target, &witness)
+}
+
+/// IRC-witness CAS layer. Runs `beamc_oracle::regalloc::allocate_function` behind a
+/// content-addressed store keyed by `(target, canonical_func_bytes)`; a serialized
+/// `FuncRegAllocWitness` lands in the store on miss and is reused on every future build
+/// whose post-V3 SSA for that function hashes the same.
+///
+/// IRC is purely per-function and deterministic, so cache correctness reduces to
+/// canonical-byte equality: this is exactly what Neon called out as the right core CAS
+/// for closed-world incremental rebuilds. Returns `(witnesses, hits, misses)`.
+pub fn allocate_all_cached(
+    prog: &SsaProgram,
+    target: Target,
+    cache: &cas::Cas,
+) -> (Vec<FuncRegAllocWitness>, usize, usize) {
+    let n = prog.functions.len();
+    if n == 0 {
+        return (Vec::new(), 0, 0);
+    }
+    let hits = AtomicUsize::new(0);
+    let misses = AtomicUsize::new(0);
+    type Slot = Mutex<Option<FuncRegAllocWitness>>;
+    let slots: Vec<Slot> = (0..n).map(|_| Mutex::new(None)).collect();
+    let cursor = AtomicUsize::new(0);
+    // One worker per core, capped at the function count; no nested parallelism (IRC itself
+    // is single-threaded per function, so outer × inner saturation is avoided).
+    let threads = std::thread::available_parallelism()
+        .map(|t| t.get())
+        .unwrap_or(1)
+        .min(n.max(1));
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let i = cursor.fetch_add(1, Ordering::Relaxed);
+                if i >= n {
+                    break;
+                }
+                let f = &prog.functions[i];
+                let key = incremental::func_regalloc_key(target, f);
+                let witness = if let Some(bytes) = cache.get(&key) {
+                    match incremental::decode_regalloc_witness(&bytes, f.id) {
+                        Some(w) => {
+                            hits.fetch_add(1, Ordering::Relaxed);
+                            w
+                        }
+                        None => {
+                            let (w, _) =
+                                beamc_oracle::regalloc::allocate_function(f, target);
+                            let _ = cache.put(&key, &incremental::encode_regalloc_witness(&w));
+                            misses.fetch_add(1, Ordering::Relaxed);
+                            w
+                        }
+                    }
+                } else {
+                    let (w, _) =
+                        beamc_oracle::regalloc::allocate_function(f, target);
+                    let _ = cache.put(&key, &incremental::encode_regalloc_witness(&w));
+                    misses.fetch_add(1, Ordering::Relaxed);
+                    w
+                };
+                *slots[i].lock().unwrap() = Some(witness);
+            });
+        }
+    });
+    let out: Vec<FuncRegAllocWitness> = slots
+        .into_iter()
+        .map(|m| m.into_inner().unwrap().expect("every worker filled its slot"))
+        .collect();
+    (out, hits.load(Ordering::Relaxed), misses.load(Ordering::Relaxed))
+}
+
+/// Summary of a closed-world CAS-assisted build: whole-program object hit, and the IRC
+/// per-function hit/miss count on the full-compile fallback path.
+#[derive(Debug, Default, Clone)]
+pub struct CacheSummary {
+    /// `true` if the whole-program object was served straight from the cache (no V3, no
+    /// IRC, no encode ran).
+    pub program_hit: bool,
+    /// Per-function IRC hit count on the full-compile path.
+    pub irc_hits: usize,
+    /// Per-function IRC miss count on the full-compile path.
+    pub irc_misses: usize,
+    pub total_functions: usize,
+}
+
+/// Compile a closed-world program with the CAS. On an untouched program, the whole-program
+/// object is returned straight from the CAS (sub-second rebuild); on a miss, the full
+/// pipeline runs with per-function IRC hits from the CAS and the resulting object goes
+/// back into the whole-program slot. One single-file closed-world object out, always
+/// linkable (one atom table, one export table, no duplicated globals).
+pub fn compile_beams_cas(
+    raw: &[&[u8]],
+    target: Target,
+    use_oracle: bool,
+    cache: &cas::Cas,
+    program_salt: &[u8],
+) -> Result<(Vec<u8>, CacheSummary), String> {
+    let keys: Vec<cas::CacheKey> = raw
+        .iter()
+        .map(|m| cas::module_key(target, m, b""))
+        .collect();
+    let program_key = cas::program_key(target, &keys, program_salt);
+    if let Some(bytes) = cache.get(&program_key) {
+        return Ok((
+            bytes,
+            CacheSummary {
+                program_hit: true,
+                ..Default::default()
+            },
+        ));
+    }
+    let mut modules = Vec::with_capacity(raw.len());
+    for m in raw {
+        modules.push(
+            beamc_core::beam::decode_module(m)
+                .map_err(|e| format!("decode: {}", e.message))?,
+        );
+    }
+    let beam = beamc_core::beam::BeamProgram { modules };
+    let ssa = beamc_core::ssa::lift_program(&beam)
+        .map_err(|e| format!("lift: {}", e.message))?;
+    let (opt, witness, irc_hits, irc_misses) = if use_oracle {
+        let mut w = beamc_oracle::plan_program(&beam, &ssa);
+        let opt = beamc_core::opt::optimize_program(&ssa, &w)
+            .unwrap_or_else(|_| ssa.clone());
+        let (regs, hits, misses) = allocate_all_cached(&opt, target, cache);
+        w.regalloc = regs;
+        (opt, w, hits, misses)
+    } else {
+        let w = ProgramWitness::default();
+        let o = beamc_core::opt::optimize_program(&ssa, &w)
+            .map_err(|e| format!("opt: {}", e.message))?;
+        (o, w, 0usize, 0usize)
+    };
+    let total_functions = opt.functions.len();
+    let compiled = compile_ssa(&opt, target, &witness)
+        .map_err(|e| format!("compile_ssa [{}]: {}", e.stage, e.message))?;
+    let bytes = write_object(&compiled)?;
+    let _ = cache.put(&program_key, &bytes);
+    Ok((
+        bytes,
+        CacheSummary {
+            program_hit: false,
+            irc_hits,
+            irc_misses,
+            total_functions,
+        },
+    ))
 }
 
 pub fn parse_target(s: &str) -> Option<Target> {

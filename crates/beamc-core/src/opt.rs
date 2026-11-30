@@ -241,20 +241,51 @@ pub fn optimize_program_with_stats(
     // 7. SROA multi-value returns.
     let mut done = BitSet::new(p.functions.len());
     let before = p.functions.len();
-    st.sroa_sites = sroa::sroa(&mut p, &mut fx, &witness.sroa_returns, &mut done);
+    let mut sroa_wrappers: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
+    st.sroa_sites = sroa::sroa(
+        &mut p,
+        &mut fx,
+        &witness.sroa_returns,
+        &mut done,
+        &mut sroa_wrappers,
+    );
     i = before;
-    while i < p.functions.len() {
-        // Workers are appended in plan order; record their origin conservatively.
-        origin.push(origin_of_clone(&p, i, &origin));
+    let mut w = 0;
+    while i < p.functions.len() && w < sroa_wrappers.len() {
+        // Each SROA plan appends one worker; its origin is the wrapper the plan was
+        // applied to (wrapper keeps the original FuncId, worker is new). No scanning.
+        let wrapper = sroa_wrappers[w] as usize;
+        let src = if wrapper < origin.len() { origin[wrapper] } else { wrapper as u32 };
+        origin.push(src);
         i += 1;
+        w += 1;
     }
     // 8. Dual ABI worker/wrapper.
     let before = p.functions.len();
     let specs = dualabi::dual_abi(&mut p, &mut fx, &witness.type_hints, &mut done);
     st.dual_abi = specs.len() as u32;
+    // dualabi appends `worker` (and optionally `generic`) per applied spec; both
+    // originate from the wrapper. Fill origin in append order from the specs.
     i = before;
     while i < p.functions.len() {
-        origin.push(origin_of_clone(&p, i, &origin));
+        // Find the spec whose worker or generic equals `i`. Specs are small (O(dualabi
+        // candidates)); linear is fine and stays Aeneas-friendly (no closures).
+        let mut src = i as u32;
+        let mut s = 0;
+        while s < specs.len() {
+            let sp = &specs[s];
+            let is_worker = sp.worker == i;
+            let is_generic = match sp.generic {
+                Some(g) => g == i,
+                None => false,
+            };
+            if is_worker || is_generic {
+                let wi = sp.wrapper;
+                src = if wi < origin.len() { origin[wi] } else { wi as u32 };
+            }
+            s += 1;
+        }
+        origin.push(src);
         i += 1;
     }
     if wf::check_program(&p).is_err() {
@@ -334,33 +365,5 @@ pub fn optimize_program_with_stats(
     Ok((p, st))
 }
 
-/// Origin (input function) of a clone appended by SROA / Dual ABI: the function that
-/// calls it from its wrapper body (wrapper keeps the original `FuncId`).
-fn origin_of_clone(p: &SsaProgram, clone: usize, origin: &[u32]) -> u32 {
-    let mut found = u32::MAX;
-    let mut fi = 0;
-    while fi < origin.len() && fi < p.functions.len() {
-        let f = &p.functions[fi];
-        let mut b = 0;
-        while b < f.blocks.len() {
-            let blk = &f.blocks[b];
-            let mut k = 0;
-            while k < blk.instrs.len() {
-                if let crate::ssa::SsaInstr::CallDirect { callee, .. } = &blk.instrs[k] {
-                    if callee.0 as usize == clone && f.blocks.len() <= 2 && found == u32::MAX {
-                        found = origin[fi];
-                    }
-                }
-                k += 1;
-            }
-            if let crate::ssa::SsaTerm::TailCallDirect { callee, .. } = &blk.term {
-                if callee.0 as usize == clone && f.blocks.len() <= 2 && found == u32::MAX {
-                    found = origin[fi];
-                }
-            }
-            b += 1;
-        }
-        fi += 1;
-    }
-    found
-}
+// `origin_of_clone` was removed in Track 6E R2: SROA/dualabi now report each clone's
+// wrapper directly, so the per-clone O(program_size) scan is gone.
