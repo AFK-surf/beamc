@@ -7,6 +7,7 @@ name = "beamc-bench"
 version = "0.1.0"
 dependencies = [
  "beamc-core",
+ "beamc-driver",
  "beamc-oracle",
  "beamrt",
 ]
