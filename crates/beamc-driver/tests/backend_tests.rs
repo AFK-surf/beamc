@@ -2673,3 +2673,142 @@ fn aeneas_no_exits_inside_nested_loops() {
     std::fs::write(&probe, "fn f() -> Result<(), ()> {\n    while a {\n        while b {\n            g()?;\n        }\n    }\n    Ok(())\n}\n").unwrap();
     assert_eq!(nested_loop_exits(&probe).len(), 1);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Track 10A: function-size scaling, spill-slot reuse, IRC witnesses for split wide ops.
+// ---------------------------------------------------------------------------------------------
+
+fn t10a_fixture(name: &str) -> Vec<u8> {
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/t10a_fixtures").join(name)).unwrap()
+}
+
+/// Oracle result (optimized SSA + witness) for one `.beam`, as the driver builds it.
+fn t10a_oracle(beam: &[u8], target: Target) -> beamc_oracle::OracleResult {
+    let m = beamc_core::beam::decode_module(beam).unwrap();
+    let bp = beamc_core::beam::BeamProgram { modules: vec![m] };
+    let ssa = beamc_core::ssa::lift_program(&bp).unwrap();
+    beamc_oracle::analyze_and_optimize_for(&bp, &ssa, target)
+}
+
+fn t10a_fn<'a>(p: &'a LowProgram, fun: &str) -> (usize, &'a SsaFunction) {
+    let i = p
+        .functions
+        .iter()
+        .position(|lf| p.atom_table[lf.ssa.fun_atom as usize] == fun)
+        .unwrap();
+    (i, &p.functions[i].ssa)
+}
+
+/// V4 + V5 (lowering, liveness, baseline and IRC-witness selection) of the big `select_val`
+/// function, best of 3, and the selected program.
+fn t10a_v4_v5(beam: &[u8], target: Target) -> (std::time::Duration, mach::PhysMachProgram) {
+    let o = t10a_oracle(beam, target);
+    let mut best = std::time::Duration::MAX;
+    let mut out = None;
+    for _ in 0..3 {
+        let t = std::time::Instant::now();
+        let low = lower_rt::lower_program(&o.optimized_ssa, target).unwrap();
+        let base = mach::select_and_validate(&low, target, &[]).unwrap();
+        let with = mach::select_and_validate(&low, target, &o.witness.regalloc).unwrap();
+        best = best.min(t.elapsed());
+        assert_eq!(base.functions.len(), with.functions.len());
+        out = Some(with);
+    }
+    (best, out.unwrap())
+}
+
+/// P2-3: one function with hundreds of binary `select_val` clauses (`cow_mimetypes:all_ext/1`
+/// shape) compiles in time linear in its size. Before Track 10A every binary-match
+/// instruction recomputed the whole-function liveness (`bs_webs` inside `instr_forces_spill` /
+/// `is_call_like`): 2,000 clauses took ~21 s in V5 alone and doubling the size cost ~8x.
+#[test]
+fn t10a_select_val_compile_time_is_linear() {
+    let (small, large) = (t10a_fixture("select300.beam"), t10a_fixture("select600.beam"));
+    for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+        let (t300, _) = t10a_v4_v5(&small, target);
+        let (t600, m) = t10a_v4_v5(&large, target);
+        eprintln!("{target:?}: V4+V5 300 clauses {t300:?}, 600 clauses {t600:?}");
+        // Every function took the oracle's IRC witness.
+        assert!(m.functions.iter().all(|f| f.regalloc_source == RegAllocSource::Witness));
+        // Linear: doubling the clauses roughly doubles the time (cubic was ~8x).
+        assert!(t600 < t300 * 4 + std::time::Duration::from_millis(30), "{t300:?} -> {t600:?}");
+        // Absolute bound (debug build; release is ~10x faster).
+        assert!(t600 < std::time::Duration::from_millis(if cfg!(debug_assertions) { 2000 } else { 200 }), "{t600:?}");
+    }
+}
+
+/// The sparse liveness (path exploration) is exactly the dense least-fixpoint reference on
+/// every function of the real fixtures, the CLBG closed world and the Track 10A fixtures.
+#[test]
+fn t10a_sparse_liveness_equals_reference() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<PathBuf> = Vec::new();
+    for dir in ["../../tests/fixtures", "tests/clbg_fixtures", "tests/clbg_fixtures/otp29", "tests/t10a_fixtures"] {
+        for e in std::fs::read_dir(root.join(dir)).unwrap().flatten() {
+            if e.path().extension().is_some_and(|x| x == "beam") {
+                files.push(e.path());
+            }
+        }
+    }
+    files.sort();
+    let mut n = 0;
+    for p in &files {
+        let o = t10a_oracle(&std::fs::read(p).unwrap(), Target::LinuxX86_64);
+        let low = lower_rt::lower_program(&o.optimized_ssa, Target::LinuxX86_64).unwrap();
+        for lf in &low.functions {
+            let f = &lf.ssa;
+            assert_eq!(lower_rt::compute_liveness(f), lower_rt::compute_liveness_reference(f), "{}", p.display());
+            n += 1;
+        }
+    }
+    assert!(n > 1000, "{n} functions");
+}
+
+/// P1-5: an EEx/HEEx-template-shaped function (`Plug.Debugger.template_html/1`): 2,600 call
+/// results, each live only briefly, but kept apart in linear order by the `badmatch` blocks
+/// laid out at the end. The baseline linear scan's hull intervals needed >13,000 slots
+/// (`invalid spill frame size` past `MAX_SPILL_BYTES`); colouring spilled values by exact
+/// interference reuses dead slots, on all three targets, with and without the oracle.
+#[test]
+fn t10a_eex_template_reuses_spill_slots() {
+    let beam = t10a_fixture("eex_like.beam");
+    for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+        let o = t10a_oracle(&beam, target);
+        let low = lower_rt::lower_program(&o.optimized_ssa, target).unwrap();
+        let (fi, f) = t10a_fn(&low, "render");
+        let lv = lower_rt::compute_liveness(f);
+        let base = mach::baseline_regalloc(f, &lv, target);
+        let slots = base.assignments.iter().filter(|a| matches!(a.1, PhysLoc::SpillSlot(_))).count();
+        assert!(slots > 2_500, "{slots} spilled values");
+        assert!(base.frame_size <= 1024, "baseline spill frame {} B", base.frame_size);
+        mach::validate_regalloc(f, &lv, target, &base).unwrap();
+        let without = mach::select_and_validate(&low, target, &[]).unwrap();
+        assert!(without.functions[fi].frame_size <= 2048, "{}", without.functions[fi].frame_size);
+        let with = mach::select_and_validate(&low, target, &o.witness.regalloc).unwrap();
+        assert_eq!(with.functions[fi].regalloc_source, RegAllocSource::Witness);
+        assert!(with.functions[fi].frame_size <= 2048, "{}", with.functions[fi].frame_size);
+    }
+    // `MAX_SPILL_BYTES` keeps the whole frame (spills + save area + stack tuples + match
+    // states) below the prologue / `i16` StackMap slot bound.
+    assert!(mach::MAX_SPILL_BYTES < mach::MAX_FRAME_BYTES && mach::MAX_FRAME_BYTES < i16::MAX as u32);
+}
+
+/// "defined value without location": V4 `split_wide_ops` rewrites a >16-operand `Prim` into
+/// chunks with fresh intermediate values; the oracle used to allocate the unsplit function,
+/// so the core rejected the whole witness and fell back to linear scan (68 Elixir stdlib + 8
+/// cowlib functions). The IRC witness now covers them and is accepted.
+#[test]
+fn t10a_irc_witness_covers_split_wide_ops() {
+    let beam = t10a_fixture("wide_ops.beam");
+    for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+        let o = t10a_oracle(&beam, target);
+        let low = lower_rt::lower_program(&o.optimized_ssa, target).unwrap();
+        let (fi, f) = t10a_fn(&low, "w");
+        assert!(f.val_types.len() > o.optimized_ssa.functions[fi].val_types.len(), "no split values");
+        let lv = lower_rt::compute_liveness(f);
+        let w = o.witness.regalloc.iter().find(|w| w.func == f.id).unwrap();
+        mach::validate_regalloc(f, &lv, target, w).unwrap();
+        let m = mach::select_and_validate(&low, target, &o.witness.regalloc).unwrap();
+        assert!(m.functions.iter().all(|f| f.regalloc_source == RegAllocSource::Witness));
+    }
+}

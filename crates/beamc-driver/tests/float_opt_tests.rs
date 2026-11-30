@@ -585,6 +585,36 @@ fn t10a_inline_trunc_e2e_matches_otp() {
     assert_matches_otp("trunc_bif", &out);
 }
 
+/// Track 10A end to end: the EEx-template-shaped `eex_like:render/1` (2,600 call results, wide
+/// binary constructions; previously `invalid spill frame size` with and without the oracle)
+/// and `wide_ops` (IRC witness over split >16-operand `Prim`s) run natively, with the oracle's
+/// IRC witnesses and with the baseline allocator, printing exactly what OTP 29 prints.
+#[test]
+fn t10a_eex_like_and_wide_ops_e2e_match_otp() {
+    let dir_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/t10a_fixtures");
+    for module in ["eex_like", "wide_ops"] {
+        let want = std::fs::read_to_string(dir_in.join(format!("{module}.out"))).unwrap();
+        for oracle in [true, false] {
+            let raw = world(dir_in.join(format!("{module}.beam")));
+            let slices: Vec<&[u8]> = raw.iter().map(|v| v.as_slice()).collect();
+            let target = host_target();
+            let mut prog = compile_beams(&slices, target, oracle).unwrap();
+            let x = entry_xentry_symbol(&prog, module, "main", 1).unwrap();
+            append_entry_glue(&mut prog, &x, 1).unwrap();
+            let dir = std::env::temp_dir().join(format!("beamc-t10a-{module}-{oracle}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let exe = dir.join(module);
+            let obj = exe.with_extension("o");
+            std::fs::write(&obj, write_object(&prog).unwrap()).unwrap();
+            link_executable(target, obj, libbeamrt().to_path_buf(), exe.clone(), Vec::new()).unwrap();
+            let out = Command::new(&exe).arg("1").output().unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{module} oracle={oracle}: {}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.status.success());
+        }
+    }
+}
+
 fn b_is_not_entry(f: &SsaFunction, v: ValId) -> bool {
     !f.blocks[0].params.contains(&v)
 }
