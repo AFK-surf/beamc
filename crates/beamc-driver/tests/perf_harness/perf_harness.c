@@ -55,6 +55,7 @@ _Static_assert(sizeof(ProcessCtx) == 0xE8, "abi");
 #define CONTEXT_REDS 4000
 
 static long yields, gcs, bifs, raises, prims, bs_starts, root_ptrs;
+static long bs_matches;
 static ProcessCtx ctx;
 static uint8_t *os_stack;
 
@@ -68,9 +69,35 @@ static uint64_t rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v;
 
 static void die(const char *m) { fprintf(stderr, "perf_harness: %s\n", m); exit(3); }
 
+static long ms_roots;
+static void bin_parts(Eterm t, const uint8_t **base, uint64_t *off, uint64_t *bits, int *ok);
+
+/* Yield: also checks every `BinaryMatchBase` root of the StackMap at this safepoint (a live
+ * inline match context): its `bin` is a binary whose data pointer is the recorded `base`. */
 void beamrt_yield(ProcessCtx *c) {
     yields++;
     c->reds_left = CONTEXT_REDS;
+    uint32_t pc = (uint32_t)(c->saved_pc - (uintptr_t)beamc_code_start);
+    uint32_t n = rd32(beamc_stackmap_table);
+    const uint8_t *ents = beamc_stackmap_table + 8;
+    const uint8_t *roots = ents + 16 * (size_t)n;
+    int found = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (rd32(ents + 16 * i) != pc) continue;
+        found = 1;
+        uint16_t nr = rd16(ents + 16 * i + 6);
+        uint32_t first = rd32(ents + 16 * i + 8);
+        for (uint32_t r = 0; r < nr; r++) {
+            const uint8_t *rt = roots + 4 * (size_t)(first + r);
+            if (rt[1] != 2) continue;
+            const uint64_t *ms = (const uint64_t *)((const uint8_t *)c->saved_sp + (int16_t)rd16(rt + 2));
+            const uint8_t *base; uint64_t off, bits; int ok;
+            bin_parts(ms[0], &base, &off, &bits, &ok);
+            if (!ok || (uint64_t)(uintptr_t)base != ms[1] || ms[3] != off + bits) die("bad match-state root at yield");
+            ms_roots++;
+        }
+    }
+    if (!found) die("yield without a StackMap entry");
 }
 
 /* Two alternating nurseries. A "GC" switches to the other one after checking (via the StackMap
@@ -205,6 +232,46 @@ uint64_t beamrt_bs_start_match(ProcessCtx *c, BsMatchState *ms, Eterm bin) {
     return ATOM_TRUE;
 }
 
+/* `beamrt_bs_match(ctx, ms, op, size_bits, flags)` as exported by beamrt (subset: byte-aligned
+ * integers, skip). Returns the term, or THE_NON_VALUE when the segment does not match. */
+static uint64_t get_bits(const uint8_t *base, uint64_t off, uint32_t bits, int little);
+uint64_t beamrt_bs_match(ProcessCtx *c, BsMatchState *ms, uint32_t op, uint64_t size, uint32_t flags) {
+    (void)c;
+    bs_matches++;
+    uint64_t rem = ms->end - ms->offset;
+    switch (op) {
+    case 0: { /* GET_INTEGER */
+        if (size > rem) return NONV;
+        if (size > 56) die("bs_match: wide integer");
+        uint64_t v = get_bits(ms->base, ms->offset, (uint32_t)size, flags & 2);
+        if ((flags & 4) && size && (v >> (size - 1)) & 1) v |= ~0ULL << size;
+        ms->offset += size;
+        return SMALL((int64_t)v);
+    }
+    case 6: /* SKIP */
+        if (size > rem) return NONV;
+        ms->offset += size;
+        return ATOM_TRUE;
+    case 8: { /* GET_TAIL: the remaining bits as a sub-binary */
+        Eterm orig = ms->bin;
+        const uint64_t *op = (const uint64_t *)(uintptr_t)(orig & ~3ULL);
+        if (((op[0] >> 2) & 0xF) == HDR_SUB_BIN) orig = op[3];
+        if (c->heap_top + 4 > c->heap_limit) die("heap full in bs_match get_tail");
+        uint64_t *hp = c->heap_top;
+        c->heap_top += 4;
+        hp[0] = HDR(HDR_SUB_BIN, 3);
+        hp[1] = rem;
+        hp[2] = ms->offset;
+        hp[3] = orig;
+        ms->offset = ms->end;
+        return (Eterm)(uintptr_t)hp | 2;
+    }
+    default:
+        fprintf(stderr, "perf_harness: unsupported bs_match op %u\n", op);
+        exit(3);
+    }
+}
+
 /* Generic-primitive match contexts: boxed objects `{hdr, BsMatchState}` in a static pool. */
 typedef struct GenCtx { uint64_t hdr; BsMatchState ms; } GenCtx;
 static GenCtx gen_pool[4096];
@@ -216,11 +283,17 @@ static GenCtx *as_gen(Eterm t) {
 }
 
 static uint64_t get_bits(const uint8_t *base, uint64_t off, uint32_t bits, int little) {
+    /* Erlang bit order: most significant bit first; little endian swaps whole bytes. */
     uint64_t v = 0;
-    if ((off & 7) || (bits & 7)) die("unaligned bitstring get");
-    const uint8_t *p = base + off / 8;
-    uint32_t n = bits / 8;
-    for (uint32_t i = 0; i < n; i++) v |= (uint64_t)p[little ? i : n - 1 - i] << (8 * i);
+    for (uint32_t i = 0; i < bits; i++) {
+        uint64_t o = off + i;
+        v = (v << 1) | ((base[o >> 3] >> (7 - (o & 7))) & 1);
+    }
+    if (little && bits % 8 == 0) {
+        uint64_t w = 0;
+        for (uint32_t i = 0; i < bits / 8; i++) w |= ((v >> (8 * i)) & 0xFF) << (8 * (bits / 8 - 1 - i));
+        v = w;
+    }
     return v;
 }
 
@@ -243,6 +316,23 @@ uint64_t beamrt_prim(ProcessCtx *c, uint64_t desc, uint64_t nargs) {
         return 1;
     }
     case 36: g = as_gen(c->x_regs[0]); c->x_regs[0] = SMALL(g->ms.offset); return 1;
+    case 38: { /* BsGetTail: the remaining bits as a sub-binary of the original binary */
+        g = as_gen(c->x_regs[0]);
+        if (!g) die("bs_get_tail on a non-context");
+        Eterm orig = g->ms.bin;
+        const uint64_t *op = (const uint64_t *)(uintptr_t)(orig & ~3ULL);
+        if (((op[0] >> 2) & 0xF) == HDR_SUB_BIN) orig = op[3];
+        if (c->heap_top + 4 > c->heap_limit) die("heap full in bs_get_tail");
+        uint64_t *hp = c->heap_top;
+        c->heap_top += 4;
+        hp[0] = HDR(HDR_SUB_BIN, 3);
+        hp[1] = g->ms.end - g->ms.offset;
+        hp[2] = g->ms.offset;
+        hp[3] = orig;
+        g->ms.offset = g->ms.end;
+        c->x_regs[0] = (Eterm)(uintptr_t)hp | 2;
+        return 1;
+    }
     case 37: g = as_gen(c->x_regs[0]); g->ms.offset = UNSMALL(c->x_regs[1]); return 1;
     case 41: { /* BsEnsureAtLeast {bits, unit} -> bool */
         g = as_gen(c->x_regs[0]);
@@ -288,7 +378,7 @@ static void reset(void) {
     ctx.reds_left = CONTEXT_REDS;
     ctx.sched_os_sp = os_stack + (1 << 20);
     ctx.stack_limit = 0;
-    yields = gcs = bifs = raises = prims = bs_starts = root_ptrs = 0;
+    yields = gcs = bifs = raises = prims = bs_starts = root_ptrs = bs_matches = ms_roots = 0;
 }
 
 static Eterm big_bin;
@@ -315,12 +405,140 @@ static Eterm run_kernel(const char *k) {
     return 0;
 }
 
+/* ---- bs_selftest: bs_kernels.erl against a C reference ---- */
+extern Eterm beamc_cabi__bs_5fkernels__u8__2(ProcessCtx *, Eterm, Eterm);
+extern Eterm beamc_cabi__bs_5fkernels__s8__2(ProcessCtx *, Eterm, Eterm);
+extern Eterm beamc_cabi__bs_5fkernels__u16be__2(ProcessCtx *, Eterm, Eterm);
+extern Eterm beamc_cabi__bs_5fkernels__s16be__2(ProcessCtx *, Eterm, Eterm);
+extern Eterm beamc_cabi__bs_5fkernels__u16le__2(ProcessCtx *, Eterm, Eterm);
+extern Eterm beamc_cabi__bs_5fkernels__u32be__2(ProcessCtx *, Eterm, Eterm);
+extern Eterm beamc_cabi__bs_5fkernels__s32le__2(ProcessCtx *, Eterm, Eterm);
+extern Eterm beamc_cabi__bs_5fkernels__u24__2(ProcessCtx *, Eterm, Eterm);
+extern Eterm beamc_cabi__bs_5fkernels__bits3__2(ProcessCtx *, Eterm, Eterm);
+extern Eterm beamc_cabi__bs_5fkernels__skip16__2(ProcessCtx *, Eterm, Eterm);
+
+typedef Eterm (*BsFn)(ProcessCtx *, Eterm, Eterm);
+typedef struct { const char *name; BsFn fn; uint32_t bits; int little, sign, skip; } BsK;
+
+static Eterm make_sub(Eterm orig, uint64_t bit_off, uint64_t bit_size) {
+    uint64_t *p = malloc(4 * 8);
+    p[0] = HDR(HDR_SUB_BIN, 3); p[1] = bit_size; p[2] = bit_off; p[3] = orig;
+    return (Eterm)(uintptr_t)p | 2;
+}
+
+static Eterm make_refc(uint64_t size, uint32_t seed) {
+    uint8_t *data = malloc(size + 8);
+    for (uint64_t i = 0; i < size; i++) data[i] = (uint8_t)((i * 37 + seed) & 255);
+    RcBin *rc = malloc(sizeof *rc);
+    rc->refc = 1; rc->len = rc->cap = size; rc->data = data;
+    uint64_t *obj = malloc(3 * 8);
+    obj[0] = HDR(HDR_REFC_BIN, 2); obj[1] = size; obj[2] = (uint64_t)(uintptr_t)rc;
+    return (Eterm)(uintptr_t)obj | 2;
+}
+
+/* Reference: sum of the segments of `k` over the whole bitstring; `*clause` is set when it
+ * does not divide evenly (the Erlang function raises function_clause). */
+static int64_t bs_ref_c(const BsK *k, Eterm bin, int *clause) {
+    const uint8_t *base; uint64_t off, bits; int ok;
+    bin_parts(bin, &base, &off, &bits, &ok);
+    uint32_t step = k->bits + (k->skip ? 16 : 0);
+    *clause = bits % step != 0;
+    if (*clause) return 0;
+    int64_t acc = 0;
+    for (uint64_t o = off + (k->skip ? 16 : 0); o < off + bits; o += step) {
+        uint64_t v = get_bits(base, o, k->bits, k->little);
+        if (k->sign && (v >> (k->bits - 1)) & 1) v |= ~0ULL << k->bits;
+        acc += (int64_t)v;
+    }
+    return acc;
+}
+
+static int64_t bs_ref(const BsK *k, Eterm bin) {
+    int clause;
+    return bs_ref_c(k, bin, &clause);
+}
+
+static int bs_selftest(void) {
+    static const BsK ks[] = {
+        {"u8", beamc_cabi__bs_5fkernels__u8__2, 8, 0, 0, 0},
+        {"s8", beamc_cabi__bs_5fkernels__s8__2, 8, 0, 1, 0},
+        {"u16be", beamc_cabi__bs_5fkernels__u16be__2, 16, 0, 0, 0},
+        {"s16be", beamc_cabi__bs_5fkernels__s16be__2, 16, 0, 1, 0},
+        {"u16le", beamc_cabi__bs_5fkernels__u16le__2, 16, 1, 0, 0},
+        {"u32be", beamc_cabi__bs_5fkernels__u32be__2, 32, 0, 0, 0},
+        {"s32le", beamc_cabi__bs_5fkernels__s32le__2, 32, 1, 1, 0},
+        {"u24", beamc_cabi__bs_5fkernels__u24__2, 24, 0, 0, 0},
+        {"bits3", beamc_cabi__bs_5fkernels__bits3__2, 3, 0, 0, 0},
+        {"skip16", beamc_cabi__bs_5fkernels__skip16__2, 8, 0, 0, 1},
+    };
+    /* 4104 bytes: divisible by 1, 2, 3, 4 (and by 3 bytes for skip16). */
+    Eterm refc = make_refc(4104, 11);
+    Eterm big = make_refc(4104 + 64, 29);
+    Eterm odd = make_refc(4103, 5);
+    struct { const char *name; Eterm bin; } inputs[] = {
+        {"refc", refc},
+        {"sub_aligned", make_sub(big, 5 * 8, 4104 * 8)},
+        {"sub_unaligned", make_sub(big, 3, 4104 * 8)},
+        {"odd", odd},
+        {"bits_3000", make_sub(big, 7, 3000)},
+    };
+    int failures = 0;
+    for (size_t i = 0; i < sizeof ks / sizeof ks[0]; i++) {
+        for (size_t j = 0; j < sizeof inputs / sizeof inputs[0]; j++) {
+            reset();
+            int clause;
+            int64_t want = bs_ref_c(&ks[i], inputs[j].bin, &clause);
+            Eterm r = ks[i].fn(&ctx, inputs[j].bin, SMALL(0));
+            int ok;
+            if (clause) ok = r == NONV && ctx.exc_class == 2 && ctx.exc_reason == ATOM(8);
+            else ok = ISSMALL(r) && UNSMALL(r) == want && ctx.exc_class == 0;
+            if (!ok) {
+                failures++;
+                printf("bs_fail=%s/%s want=%lld got=0x%llx exc=%llu\n", ks[i].name, inputs[j].name,
+                       (long long)want, (unsigned long long)r, (unsigned long long)ctx.exc_class);
+            }
+        }
+    }
+    /* A runtime match context (generic primitives) entering an inline match: resumed at its
+     * position through bs_start_match -> get_tail -> bs_start_match. */
+    reset();
+    GenCtx *g = &gen_pool[0];
+    g->hdr = HDR(0x0F, 4);
+    beamrt_bs_start_match(&ctx, &g->ms, refc);
+    g->ms.offset = 16;
+    Eterm r = beamc_cabi__bs_5fkernels__u8__2(&ctx, (Eterm)(uintptr_t)g | 2, SMALL(0));
+    int64_t want = bs_ref(&ks[0], refc) - (int64_t)get_bits(((RcBin *)(uintptr_t)((uint64_t *)(uintptr_t)(refc & ~3ULL))[2])->data, 0, 8, 0)
+                   - (int64_t)get_bits(((RcBin *)(uintptr_t)((uint64_t *)(uintptr_t)(refc & ~3ULL))[2])->data, 8, 8, 0);
+    if (!(ISSMALL(r) && UNSMALL(r) == want)) {
+        failures++;
+        printf("bs_fail=runtime_ctx want=%lld got=0x%llx\n", (long long)want, (unsigned long long)r);
+    }
+    /* Yields with a live inline context report its match state as a StackMap root. */
+    reset();
+    ctx.reds_left = 7;
+    r = beamc_cabi__bs_5fkernels__u32be__2(&ctx, refc, SMALL(0));
+    if (!(ISSMALL(r) && UNSMALL(r) == bs_ref(&ks[5], refc)) || yields == 0 || ms_roots == 0) {
+        failures++;
+        printf("bs_fail=yield_roots yields=%ld ms_roots=%ld\n", yields, ms_roots);
+    }
+    printf("bs_cases=%zu\n", sizeof ks / sizeof ks[0] * (sizeof inputs / sizeof inputs[0]) + 2);
+    printf("bs_failures=%d\n", failures);
+    printf("done=1\n");
+    return failures != 0;
+}
+
 static int cmp_d(const void *a, const void *b) {
     double x = *(const double *)a, y = *(const double *)b;
     return x < y ? -1 : (x > y);
 }
 
 int main(int argc, char **argv) {
+    if (argc >= 2 && !strcmp(argv[1], "bs_selftest")) {
+        os_stack = aligned_alloc(16, 1 << 20);
+        nursery[0] = malloc(NURSERY_WORDS * 8);
+        nursery[1] = malloc(NURSERY_WORDS * 8);
+        return bs_selftest();
+    }
     if (argc < 3) die("usage: perf_harness <kernel> <repeats>");
     const char *k = argv[1];
     int reps = atoi(argv[2]);
@@ -352,6 +570,8 @@ int main(int argc, char **argv) {
     printf("prims=%ld\n", prims);
     printf("bs_starts=%ld\n", bs_starts);
     printf("root_ptrs=%ld\n", root_ptrs);
+    printf("bs_matches=%ld\n", bs_matches);
+    printf("ms_roots=%ld\n", ms_roots);
     printf("done=1\n");
     return 0;
 }

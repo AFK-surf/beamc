@@ -390,7 +390,22 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
         }
         _ => return None,
     };
-    let gid = build_resume(p, fi, fx, h, &region, &outer_list);
+    // Header params that are advanced match contexts travel to the resume function as their
+    // remaining tail.
+    let mut ctx_idx: Vec<usize> = Vec::new();
+    q = 0;
+    while q < f.blocks[h].params.len() {
+        let pv = f.blocks[h].params[q];
+        let mut r = 0;
+        while r < restore.len() {
+            if restore[r] == pv {
+                ctx_idx.push(q);
+            }
+            r += 1;
+        }
+        q += 1;
+    }
+    let gid = build_resume(p, fi, fx, h, &region, &outer_list, &ctx_idx);
     // ---------------- Rewrite the fast version ----------------
     let f = &mut p.functions[fi];
     let mut shadow: Vec<ValId> = Vec::new();
@@ -592,6 +607,33 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
             args: alloc::vec![c, pos],
             fail: None,
         });
+        q += 1;
+    }
+    // Contexts passed to the resume function as tails (after the rewind).
+    q = 0;
+    while q < ctx_idx.len() {
+        let k = ctx_idx[q];
+        let mut bi = 0;
+        while bi < 2 {
+            let blk = if bi == 0 { d_blk as usize } else { pf_blk as usize };
+            let cur = match &f.blocks[blk].term {
+                SsaTerm::TailCallDirect { args, .. } => args[k],
+                _ => ValId(u32::MAX),
+            };
+            if cur.0 != u32::MAX {
+                let t = rewrite::new_val(f, fx, fi, ValType::Term, ValFact::Any);
+                f.blocks[blk].instrs.push(SsaInstr::Prim {
+                    dsts: alloc::vec![t],
+                    op: PrimOp::BsGetTail,
+                    args: alloc::vec![cur],
+                    fail: None,
+                });
+                if let SsaTerm::TailCallDirect { args, .. } = &mut f.blocks[blk].term {
+                    args[k] = t;
+                }
+            }
+            bi += 1;
+        }
         q += 1;
     }
     Some(gid)
@@ -909,7 +951,15 @@ fn mark_outer(defs: &[DefSite], region: &BitSet, outer: &mut BitSet, uses: &[Val
 }
 
 /// Generic resume function: entry `(H params', outer values)` -> clone of the region.
-fn build_resume(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize, region: &BitSet, outer: &[ValId]) -> usize {
+fn build_resume(
+    p: &mut SsaProgram,
+    fi: usize,
+    fx: &mut Facts,
+    h: usize,
+    region: &BitSet,
+    outer: &[ValId],
+    ctx_params: &[usize],
+) -> usize {
     let f = &p.functions[fi];
     let n = f.blocks.len();
     let gid = p.functions.len();
@@ -943,12 +993,32 @@ fn build_resume(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize, region:
         ptypes.push(val_types[params[q].0 as usize]);
         q += 1;
     }
-    let mut blocks: Vec<SsaBlock> = Vec::with_capacity(next as usize);
+    // Match contexts arrive as the remaining tail (a bitstring) and are started again here,
+    // so no context crosses the function boundary (see the deopt block of `spec_one`).
+    let mut entry: Vec<SsaInstr> = Vec::new();
+    let mut jargs = fresh.clone();
+    let unreach = next;
+    q = 0;
+    while q < ctx_params.len() {
+        let k = ctx_params[q];
+        let c2 = ValId(val_types.len() as u32);
+        val_types.push(ValType::Term);
+        vals.push(ValFact::Any);
+        entry.push(SsaInstr::Prim {
+            dsts: alloc::vec![c2],
+            op: PrimOp::BsStartMatch,
+            args: alloc::vec![fresh[k]],
+            fail: Some(BlockId(unreach)),
+        });
+        jargs[k] = c2;
+        q += 1;
+    }
+    let mut blocks: Vec<SsaBlock> = Vec::with_capacity(next as usize + 1);
     blocks.push(SsaBlock {
         id: BlockId(0),
         params: params.clone(),
-        instrs: Vec::new(),
-        term: SsaTerm::Jump { target: BlockId(map[h]), args: fresh },
+        instrs: entry,
+        term: SsaTerm::Jump { target: BlockId(map[h]), args: jargs },
     });
     b = 0;
     while b < n {
@@ -964,6 +1034,14 @@ fn build_resume(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize, region:
             blocks.push(blk);
         }
         b += 1;
+    }
+    if !ctx_params.is_empty() {
+        blocks.push(SsaBlock {
+            id: BlockId(unreach),
+            params: Vec::new(),
+            instrs: Vec::new(),
+            term: SsaTerm::Unreachable,
+        });
     }
     let nf = SsaFunction {
         id: FuncId(gid as u32),

@@ -448,7 +448,26 @@ pub fn prim_class(consts: &[Option<u64>], op: &PrimOp, args: &[ValId]) -> PrimCl
 
 /// Number of GC safepoints (runtime or compiled-code calls) inside one instruction. Dynamic
 /// calls have two: the runtime resolver and the indirect call of the resolved entry.
+/// Binary-match primitives on inline match-context webs follow `bs_inline_class`.
 pub fn instr_safepoint_count(f: &SsaFunction, consts: &[Option<u64>], i: &SsaInstr) -> u32 {
+    if is_bs_prim(i) {
+        let webs = bs_webs(f);
+        instr_safepoint_count_w(f, consts, &webs, i)
+    } else {
+        instr_safepoint_count_w(f, consts, &BsWebs::empty(), i)
+    }
+}
+
+/// `instr_safepoint_count` with the function's match-context webs precomputed.
+pub fn instr_safepoint_count_w(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    webs: &BsWebs,
+    i: &SsaInstr,
+) -> u32 {
+    if let Some((_, n)) = bs_inline_class(webs, i) {
+        return n;
+    }
     match i {
         SsaInstr::CallBif { .. } | SsaInstr::CallApply { .. } | SsaInstr::CallFun { .. } => 2,
         SsaInstr::CallDirect { .. }
@@ -496,11 +515,33 @@ pub fn instr_is_safepoint(f: &SsaFunction, consts: &[Option<u64>], i: &SsaInstr)
     instr_safepoint_count(f, consts, i) > 0
 }
 
+pub fn instr_is_safepoint_w(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    webs: &BsWebs,
+    i: &SsaInstr,
+) -> bool {
+    instr_safepoint_count_w(f, consts, webs, i) > 0
+}
+
 /// Safepoints whose runtime call is on the main path (calls, receives, generic division and
 /// primitives, closures): every value live across them must live in a stack slot. The remaining
 /// *cold* safepoints (reduction yield, heap-limit GC, Term arithmetic/compare slow paths) save
 /// live registers to the frame's register save area on the slow path only.
 pub fn instr_forces_spill(f: &SsaFunction, i: &SsaInstr) -> bool {
+    if is_bs_prim(i) {
+        let webs = bs_webs(f);
+        instr_forces_spill_w(f, &webs, i)
+    } else {
+        instr_forces_spill_w(f, &BsWebs::empty(), i)
+    }
+}
+
+/// `instr_forces_spill` with the function's match-context webs precomputed.
+pub fn instr_forces_spill_w(f: &SsaFunction, webs: &BsWebs, i: &SsaInstr) -> bool {
+    if bs_inline_class(webs, i).is_some() {
+        return false;
+    }
     match i {
         SsaInstr::CallDirect { .. }
         | SsaInstr::CallBif { .. }
@@ -597,6 +638,535 @@ fn zeros(n: usize) -> Vec<u64> {
     let mut v = Vec::new();
     v.resize(n, 0u64);
     v
+}
+
+// ---------------------------------------------------------------------------------------------
+// Inline binary matching: match-context webs.
+// ---------------------------------------------------------------------------------------------
+
+/// No web.
+pub const BS_WEB_NONE: u32 = u32::MAX;
+
+/// Match contexts that compiled code keeps in a frame `BsMatchState` slot (one 32-byte slot
+/// per web, `beamrt::binary::BsMatchState` layout `{bin, base, offset, end}`, GC root kind
+/// `BinaryMatchBase`) instead of runtime match-context terms. A web is a set of `Term`
+/// values (a `BsStartMatch` result plus the block params / resumed starts that carry it)
+/// that never escapes: every use is a supported binary-match primitive on its context
+/// operand or an edge into another web value, and at most one context of the web is alive
+/// at a time (no web value is live across a start that creates a new context).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BsWebs {
+    /// Web id per `ValId` (`BS_WEB_NONE` when the value is not an inline match context).
+    pub web: Vec<u32>,
+    pub count: u32,
+}
+
+impl BsWebs {
+    pub fn empty() -> BsWebs {
+        BsWebs {
+            web: Vec::new(),
+            count: 0,
+        }
+    }
+
+    pub fn of(&self, v: ValId) -> u32 {
+        let i = v.0 as usize;
+        if i < self.web.len() {
+            self.web[i]
+        } else {
+            BS_WEB_NONE
+        }
+    }
+}
+
+/// `beamrt::binary` `bs_match` operation codes (`BSM_*`) used by the inline slow paths.
+pub const BSM_GET_INTEGER: u32 = 0;
+pub const BSM_SKIP: u32 = 6;
+pub const BSM_GET_TAIL: u32 = 8;
+
+pub fn is_bs_op(op: &PrimOp) -> bool {
+    match op {
+        PrimOp::BsStartMatch
+        | PrimOp::BsGetPosition
+        | PrimOp::BsSetPosition
+        | PrimOp::BsGetTail
+        | PrimOp::BsTestTail { .. }
+        | PrimOp::BsTestUnit { .. }
+        | PrimOp::BsEnsureAtLeast { .. }
+        | PrimOp::BsEnsureExactly { .. }
+        | PrimOp::BsMatchString { .. }
+        | PrimOp::BsEqual { .. }
+        | PrimOp::BsGet { .. }
+        | PrimOp::BsSkip { .. } => true,
+        _ => false,
+    }
+}
+
+fn is_bs_prim(i: &SsaInstr) -> bool {
+    match i {
+        SsaInstr::Prim { op, .. } => is_bs_op(op),
+        _ => false,
+    }
+}
+
+fn pow2_log(u: u64) -> u32 {
+    let mut k = 0u32;
+    while k < 63 && (1u64 << k) < u {
+        k += 1;
+    }
+    if (1u64 << k) == u {
+        k
+    } else {
+        u32::MAX
+    }
+}
+
+/// Constant segment size in bits of a `bs_get` / `bs_skip` (`u64::MAX` when not a constant
+/// small, or out of range).
+pub fn bs_const_bits(consts: &[Option<u64>], op: &PrimOp, args: &[ValId]) -> u64 {
+    let unit = match op {
+        PrimOp::BsGet { unit, .. } | PrimOp::BsSkip { unit, .. } => *unit as u64,
+        _ => 0,
+    };
+    if args.len() != 2 || unit == 0 || unit > 256 {
+        return u64::MAX;
+    }
+    match consts[args[1].0 as usize] {
+        Some(t) => {
+            if (t & 0xF) == 0xF {
+                let n = (t as i64) >> 4;
+                if n >= 0 && n <= (1i64 << 32) {
+                    (n as u64) * unit
+                } else {
+                    u64::MAX
+                }
+            } else {
+                u64::MAX
+            }
+        }
+        None => u64::MAX,
+    }
+}
+
+/// `bs_match` operation code of a `bs_get` / `bs_skip` (`u32::MAX` when unsupported).
+pub fn bs_match_code(op: &PrimOp) -> u32 {
+    match op {
+        PrimOp::BsGet { kind, .. } => match kind {
+            crate::ssa::BsKind::Integer => 0,
+            crate::ssa::BsKind::Float => 1,
+            crate::ssa::BsKind::Binary => 2,
+            crate::ssa::BsKind::Utf8 => 3,
+            crate::ssa::BsKind::Utf16 => 4,
+            crate::ssa::BsKind::Utf32 => 5,
+            _ => u32::MAX,
+        },
+        PrimOp::BsSkip { .. } => BSM_SKIP,
+        _ => u32::MAX,
+    }
+}
+
+/// Is `op` (with the context as `args[0]`) supported on an inline web?
+fn bs_op_inline_ok(consts: &[Option<u64>], op: &PrimOp, args: &[ValId], dsts: &[ValId]) -> bool {
+    match op {
+        PrimOp::BsStartMatch => args.len() == 1 && dsts.len() == 1,
+        PrimOp::BsGetPosition => args.len() == 1 && dsts.len() == 1,
+        PrimOp::BsSetPosition => args.len() == 2,
+        PrimOp::BsGetTail => args.len() == 1 && dsts.len() == 1,
+        PrimOp::BsEnsureExactly { .. } | PrimOp::BsTestTail { .. } => {
+            args.len() == 1 && dsts.len() == 1
+        }
+        PrimOp::BsTestUnit { unit } => {
+            args.len() == 1 && dsts.len() == 1 && pow2_log(*unit as u64) != u32::MAX
+        }
+        PrimOp::BsEnsureAtLeast { bits, unit } => {
+            args.len() == 1
+                && dsts.len() == 1
+                && *unit >= 1
+                && pow2_log(*unit as u64) != u32::MAX
+                && *bits < (1u64 << 40)
+        }
+        PrimOp::BsGet { kind, .. } => {
+            let utf = match kind {
+                crate::ssa::BsKind::Utf8 | crate::ssa::BsKind::Utf16 | crate::ssa::BsKind::Utf32 => {
+                    true
+                }
+                _ => false,
+            };
+            dsts.len() == 1
+                && bs_match_code(op) != u32::MAX
+                && if utf {
+                    args.len() == 1
+                } else {
+                    bs_const_bits(consts, op, args) != u64::MAX
+                }
+        }
+        PrimOp::BsSkip { .. } => dsts.is_empty() && bs_const_bits(consts, op, args) != u64::MAX,
+        _ => false,
+    }
+}
+
+fn uf_find(parent: &mut [u32], v: u32) -> u32 {
+    let mut x = v;
+    let mut guard = 0;
+    while parent[x as usize] != x && guard < parent.len() {
+        let gp = parent[parent[x as usize] as usize];
+        parent[x as usize] = gp;
+        x = gp;
+        guard += 1;
+    }
+    x
+}
+
+fn uf_union(parent: &mut [u32], a: u32, b: u32) {
+    let ra = uf_find(parent, a);
+    let rb = uf_find(parent, b);
+    if ra != rb {
+        parent[ra as usize] = rb;
+    }
+}
+
+/// Mark the web of every candidate in `vals` (other than edge arguments) as escaping.
+fn bs_mark_bad(cand: &[bool], parent: &mut [u32], bad: &mut [bool], vals: &[ValId]) {
+    let mut k = 0;
+    while k < vals.len() {
+        let v = vals[k].0 as usize;
+        if cand[v] {
+            let r = uf_find(parent, v as u32) as usize;
+            bad[r] = true;
+        }
+        k += 1;
+    }
+}
+
+/// Compute the inline match-context webs of `f`.
+pub fn bs_webs(f: &SsaFunction) -> BsWebs {
+    let nv = f.val_types.len();
+    let nb = f.blocks.len();
+    let consts = const_table(f);
+    let mut cand: Vec<bool> = Vec::new();
+    cand.resize(nv, false);
+    let mut any = false;
+    let mut b = 0;
+    while b < nb {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            if let SsaInstr::Prim {
+                op: PrimOp::BsStartMatch,
+                dsts,
+                ..
+            } = &blk.instrs[k]
+            {
+                if dsts.len() == 1 && val_type(f, dsts[0]) == ValType::Term {
+                    cand[dsts[0].0 as usize] = true;
+                    any = true;
+                }
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    if !any {
+        return BsWebs::empty();
+    }
+    // Incoming edge arguments per block param (normal edges only; side exits carry none).
+    b = 1;
+    while b < nb {
+        let ps = &f.blocks[b].params;
+        let mut p = 0;
+        while p < ps.len() {
+            if val_type(f, ps[p]) == ValType::Term {
+                cand[ps[p].0 as usize] = true;
+            }
+            p += 1;
+        }
+        b += 1;
+    }
+    let mut changed = true;
+    let mut rounds = 0;
+    while changed && rounds <= nb + 1 {
+        changed = false;
+        rounds += 1;
+        let mut x = 0;
+        while x < nb {
+            let blk = &f.blocks[x];
+            let mut succ: Vec<BlockId> = Vec::new();
+            term_succs(&blk.term, &mut succ);
+            let mut a = 0;
+            while a < succ.len() {
+                let t = succ[a].0 as usize;
+                let args = edge_args_to(&blk.term, a);
+                if t < nb && t > 0 {
+                    let ps = &f.blocks[t].params;
+                    let mut p = 0;
+                    while p < ps.len() && p < args.len() {
+                        if cand[ps[p].0 as usize] && !cand[args[p].0 as usize] {
+                            cand[ps[p].0 as usize] = false;
+                            changed = true;
+                        }
+                        p += 1;
+                    }
+                }
+                a += 1;
+            }
+            x += 1;
+        }
+    }
+    let mut parent: Vec<u32> = Vec::with_capacity(nv);
+    let mut v = 0;
+    while v < nv {
+        parent.push(v as u32);
+        v += 1;
+    }
+    let mut bad: Vec<bool> = Vec::new();
+    bad.resize(nv, false);
+    // Unions: resumed starts and edges into candidate params.
+    b = 0;
+    while b < nb {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            if let SsaInstr::Prim {
+                op: PrimOp::BsStartMatch,
+                dsts,
+                args,
+                ..
+            } = &blk.instrs[k]
+            {
+                if dsts.len() == 1 && args.len() == 1 && cand[args[0].0 as usize] {
+                    uf_union(&mut parent, dsts[0].0, args[0].0);
+                }
+            }
+            k += 1;
+        }
+        let mut succ: Vec<BlockId> = Vec::new();
+        term_succs(&blk.term, &mut succ);
+        let mut a = 0;
+        while a < succ.len() {
+            let t = succ[a].0 as usize;
+            let args = edge_args_to(&blk.term, a);
+            if t < nb {
+                let ps = &f.blocks[t].params;
+                let mut p = 0;
+                while p < ps.len() && p < args.len() {
+                    let av = args[p].0 as usize;
+                    if cand[av] {
+                        if cand[ps[p].0 as usize] {
+                            uf_union(&mut parent, ps[p].0, args[p].0);
+                        } else {
+                            let r = uf_find(&mut parent, av as u32) as usize;
+                            bad[r] = true;
+                        }
+                    }
+                    p += 1;
+                }
+            }
+            a += 1;
+        }
+        b += 1;
+    }
+    // Uses.
+    b = 0;
+    while b < nb {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            let ins = &blk.instrs[k];
+            match ins {
+                SsaInstr::Prim {
+                    op, args, dsts, ..
+                } => {
+                    let mut j = 0;
+                    while j < args.len() {
+                        let av = args[j].0 as usize;
+                        if cand[av] {
+                            let ok = j == 0 && bs_op_inline_ok(&consts, op, args, dsts);
+                            if !ok {
+                                let r = uf_find(&mut parent, av as u32) as usize;
+                                bad[r] = true;
+                            }
+                        }
+                        j += 1;
+                    }
+                    // A start whose result is a candidate but whose operand is not a context
+                    // creates one: its only other requirement is checked below.
+                }
+                _ => {
+                    let mut us: Vec<ValId> = Vec::new();
+                    instr_uses(ins, &mut us);
+                    bs_mark_bad(&cand, &mut parent, &mut bad, &us);
+                }
+            }
+            k += 1;
+        }
+        // Terminator uses other than edge arguments (conditions, returns, tail calls...).
+        let mut tu: Vec<ValId> = Vec::new();
+        match &blk.term {
+            SsaTerm::Jump { .. } => {}
+            SsaTerm::Branch { cond, .. } => tu.push(*cond),
+            SsaTerm::Switch { val, .. } => tu.push(*val),
+            other => term_uses(other, &mut tu),
+        }
+        bs_mark_bad(&cand, &mut parent, &mut bad, &tu);
+        b += 1;
+    }
+    // Single live context per web: nothing of the web is live across a creating start.
+    let lv = compute_liveness(f);
+    let words = lv.words;
+    b = 0;
+    while b < nb {
+        let blk = &f.blocks[b];
+        let mut has_start = false;
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            if let SsaInstr::Prim {
+                op: PrimOp::BsStartMatch,
+                ..
+            } = &blk.instrs[k]
+            {
+                has_start = true;
+            }
+            k += 1;
+        }
+        if has_start {
+            let det = block_live_detail(f, &lv.live_in, words, b);
+            k = 0;
+            while k < blk.instrs.len() {
+                if let SsaInstr::Prim {
+                    op: PrimOp::BsStartMatch,
+                    dsts,
+                    args,
+                    ..
+                } = &blk.instrs[k]
+                {
+                    if dsts.len() == 1 && cand[dsts[0].0 as usize] && !cand[args[0].0 as usize] {
+                        let r = uf_find(&mut parent, dsts[0].0);
+                        let across = across_set(f, &det, words, b, k);
+                        let mut w = 0;
+                        while w < words {
+                            let mut bits = across[w];
+                            let mut bit = 0u32;
+                            while bits != 0 {
+                                if (bits & 1) == 1 {
+                                    let x = (w as u32) * 64 + bit;
+                                    if cand[x as usize] && uf_find(&mut parent, x) == r {
+                                        bad[r as usize] = true;
+                                    }
+                                }
+                                bits >>= 1;
+                                bit += 1;
+                            }
+                            w += 1;
+                        }
+                    }
+                }
+                k += 1;
+            }
+        }
+        b += 1;
+    }
+    // Dense ids for the good webs.
+    let mut id_of_root: Vec<u32> = Vec::new();
+    id_of_root.resize(nv, BS_WEB_NONE);
+    let mut web: Vec<u32> = Vec::new();
+    web.resize(nv, BS_WEB_NONE);
+    let mut count = 0u32;
+    v = 0;
+    while v < nv {
+        if cand[v] {
+            let r = uf_find(&mut parent, v as u32) as usize;
+            if !bad[r] {
+                if id_of_root[r] == BS_WEB_NONE {
+                    id_of_root[r] = count;
+                    count += 1;
+                }
+                web[v] = id_of_root[r];
+            }
+        }
+        v += 1;
+    }
+    BsWebs { web, count }
+}
+
+/// Arguments of the `a`-th successor edge of a terminator (`term_succs` order).
+fn edge_args_to(t: &SsaTerm, a: usize) -> Vec<ValId> {
+    match t {
+        SsaTerm::Jump { args, .. } => args.clone(),
+        SsaTerm::Branch {
+            then_args,
+            else_args,
+            ..
+        } => {
+            if a == 0 {
+                then_args.clone()
+            } else {
+                else_args.clone()
+            }
+        }
+        SsaTerm::Switch {
+            cases,
+            default_args,
+            ..
+        } => {
+            if a < cases.len() {
+                cases[a].args.clone()
+            } else {
+                default_args.clone()
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Classification of a binary-match primitive on an inline web: `(class, safepoints)`, or
+/// `None` when the instruction is not one (generic runtime primitive or other instruction).
+/// * creating `BsStartMatch`: register-saving call of `beamrt_bs_start_match` on the main
+///   path (+ a cold fallback through the generic runtime for runtime match contexts):
+///   4 safepoints; a resuming start (operand in the web) is the identity;
+/// * position / ensure / test primitives: inline, no safepoint;
+/// * `bs_get` / `bs_skip`: inline fast path (byte-aligned 8/16/32-bit integers), cold slow
+///   path `beamrt_bs_match`; other kinds and `bs_get_tail` always call `beamrt_bs_match`
+///   with live registers saved (1 safepoint, never forces spills).
+pub fn bs_inline_class(webs: &BsWebs, i: &SsaInstr) -> Option<(PrimClass, u32)> {
+    if webs.count == 0 {
+        return None;
+    }
+    match i {
+        SsaInstr::Prim {
+            op, args, dsts, ..
+        } => {
+            if !is_bs_op(op) {
+                None
+            } else {
+                match op {
+                    PrimOp::BsStartMatch => {
+                        if dsts.len() == 1 && webs.of(dsts[0]) != BS_WEB_NONE {
+                            if args.len() == 1 && webs.of(args[0]) != BS_WEB_NONE {
+                                Some((PrimClass::Pure, 0))
+                            } else {
+                                Some((PrimClass::Cold, 4))
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                    _ => {
+                        if !args.is_empty() && webs.of(args[0]) != BS_WEB_NONE {
+                            match op {
+                                PrimOp::BsGet { .. } | PrimOp::BsSkip { .. } | PrimOp::BsGetTail => {
+                                    Some((PrimClass::Cold, 1))
+                                }
+                                _ => Some((PrimClass::Pure, 0)),
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                }
+            }
+        }
+        _ => None,
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1172,6 +1742,7 @@ pub fn insert_cycle_reductions(f: &SsaFunction) -> SsaFunction {
 /// maximal run of allocations not separated by a safepoint, reserving the run's total words.
 pub fn rebuild_heap_checks(f: &SsaFunction) -> Result<SsaFunction, CompileError> {
     let consts = const_table(f);
+    let webs = bs_webs(f);
     let mut out = f.clone();
     let mut b = 0;
     while b < f.blocks.len() {
@@ -1188,7 +1759,7 @@ pub fn rebuild_heap_checks(f: &SsaFunction) -> Result<SsaFunction, CompileError>
                 _ => false,
             };
             if !is_hc {
-                if instr_is_safepoint(f, &consts, ins) {
+                if instr_is_safepoint_w(f, &consts, &webs, ins) {
                     if hc_idx != usize::MAX {
                         ni[hc_idx] = SsaInstr::HeapCheck {
                             words: total as u32,
@@ -1230,6 +1801,7 @@ pub fn rebuild_heap_checks(f: &SsaFunction) -> Result<SsaFunction, CompileError>
 /// block with no intervening safepoint.
 pub fn verify_heap_checks(f: &SsaFunction) -> Result<(), CompileError> {
     let consts = const_table(f);
+    let webs = bs_webs(f);
     let mut b = 0;
     let mut ok = true;
     while b < f.blocks.len() {
@@ -1241,7 +1813,7 @@ pub fn verify_heap_checks(f: &SsaFunction) -> Result<(), CompileError> {
             match ins {
                 SsaInstr::HeapCheck { words } => budget = *words as u64,
                 _ => {
-                    if instr_is_safepoint(f, &consts, ins) {
+                    if instr_is_safepoint_w(f, &consts, &webs, ins) {
                         budget = 0;
                     }
                     let w = alloc_words(f, ins) as u64;
@@ -1292,6 +1864,7 @@ fn roots_of(f: &SsaFunction, set: &[u64], words: usize) -> Vec<(ValId, GcRootKin
 
 pub fn compute_safepoints(f: &SsaFunction, lv: &Liveness) -> Vec<Safepoint> {
     let consts = const_table(f);
+    let webs = bs_webs(f);
     let words = lv.words;
     let mut sps = Vec::new();
     let mut b = 0;
@@ -1305,7 +1878,7 @@ pub fn compute_safepoints(f: &SsaFunction, lv: &Liveness) -> Vec<Safepoint> {
             if let SsaInstr::Line { line: l } = ins {
                 line = *l;
             }
-            let n = instr_safepoint_count(f, &consts, ins);
+            let n = instr_safepoint_count_w(f, &consts, &webs, ins);
             if n > 0 {
                 let across = across_set(f, &det, words, b, k);
                 let roots = roots_of(f, &across, words);

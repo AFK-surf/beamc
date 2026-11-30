@@ -80,7 +80,9 @@ fn main() {
         if !fns.iter().any(|x| n.contains(x.as_str())) {
             continue;
         }
-        println!("== {n} ({:?}) frame={}", f.id, mf.frame_size);
+        let webs = beamc_core::lower_rt::bs_webs(&low.functions[i].ssa);
+        println!("== {n} ({:?}) frame={} bs_webs={} {:?}", f.id, mf.frame_size, webs.count,
+            webs.web.iter().enumerate().filter(|(_, w)| **w != u32::MAX).map(|(v, w)| (v, *w)).collect::<Vec<_>>());
         dump(&low.functions[i].ssa);
         if mach {
             for op in &mf.ops {

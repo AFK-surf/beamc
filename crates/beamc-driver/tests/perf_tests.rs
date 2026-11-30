@@ -99,6 +99,20 @@ fn compile_bench_erl() -> Option<Vec<u8>> {
     Some(std::fs::read(dir.join("beamc_bench.beam")).unwrap())
 }
 
+/// `tests/perf_harness/bs_kernels.erl` (binary-matching edge cases), compiled once.
+fn bs_kernels_beam() -> Option<Vec<u8>> {
+    static BEAM: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    BEAM.get_or_init(|| {
+        let erlc = find_tool("BEAMC_ERLC", "erlc")?;
+        let dir = work_dir("erl_bs");
+        run(Command::new(&erlc).arg("-o").arg(&dir).arg(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/perf_harness/bs_kernels.erl"),
+        ));
+        Some(std::fs::read(dir.join("bs_kernels.beam")).unwrap())
+    })
+    .clone()
+}
+
 /// The full oracle-driven pipeline: decode, lift, plan + IRC, verified optimizer, backend.
 fn compile_with_oracle(
     mods: &[&[u8]],
@@ -177,9 +191,21 @@ struct Built {
     exe: PathBuf,
 }
 
-fn build_bench(beam: &[u8]) -> Built {
+/// `beamc_bench` + `bs_kernels` compiled as one closed-world program and linked with the
+/// harness (built once per test binary).
+fn built() -> Option<&'static Built> {
+    static B: std::sync::OnceLock<Option<Built>> = std::sync::OnceLock::new();
+    B.get_or_init(|| {
+        let a = bench_beam()?;
+        let b = bs_kernels_beam()?;
+        Some(build_bench(&[a.as_slice(), b.as_slice()]))
+    })
+    .as_ref()
+}
+
+fn build_bench(mods: &[&[u8]]) -> Built {
     let target = host_target();
-    let (compiled, _) = compile_with_oracle(&[beam], target);
+    let (compiled, _) = compile_with_oracle(mods, target);
     let dir = work_dir("bench");
     let obj = dir.join("beamc_bench.o");
     std::fs::write(&obj, write_object(&compiled).unwrap()).unwrap();
@@ -218,11 +244,10 @@ fn go_level_kernels_from_real_beamc_bench() {
         eprintln!("skipping: unsupported host");
         return;
     }
-    let Some(beam) = bench_beam() else {
+    let Some(built) = built() else {
         eprintln!("skipping: erlc (OTP 29) not found; set BEAMC_ERLC");
         return;
     };
-    let built = build_bench(&beam);
     let repeats: u32 = std::env::var("BEAMC_PERF_REPEATS")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -294,4 +319,30 @@ fn go_level_kernels_from_real_beamc_bench() {
     eprintln!("{table}");
     assert!(failures.is_empty(), "{failures:#?}");
     std::fs::write(work_dir("bench").join("table.md"), &table).unwrap();
+}
+
+/// Inline binary matching (frame match states) against an independent C reference: every
+/// fast-path size / endianness / signedness, a slow-path size, sub-binaries at byte and bit
+/// offsets, bitstrings, a function_clause on a short binary, a runtime match context handed
+/// to inline code, and StackMap match-state roots at yields.
+#[test]
+fn inline_binary_matching_matches_reference() {
+    if !cfg!(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    )) {
+        return;
+    }
+    let Some(built) = built() else {
+        eprintln!("skipping: erlc (OTP 29) not found; set BEAMC_ERLC");
+        return;
+    };
+    let out = Command::new(&built.exe).arg("bs_selftest").output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    eprintln!("{text}{}", String::from_utf8_lossy(&out.stderr));
+    let kv = parse_kv(&text);
+    assert_eq!(kv.get("done").map(String::as_str), Some("1"), "harness crashed");
+    assert_eq!(kv["bs_failures"], "0", "{text}");
+    assert!(out.status.success());
 }
