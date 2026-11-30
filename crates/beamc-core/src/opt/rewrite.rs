@@ -87,6 +87,12 @@ pub fn removable(f: &SsaFunction, i: &SsaInstr) -> bool {
             overflow: None,
             ..
         } => (dst.0 as usize) < f.val_types.len() && f.val_types[dst.0 as usize] == ValType::I64,
+        // `BoxI64` is a pure allocator: its only effect is the heap write at its result; if
+        // the result is dead, no one can observe the allocation. `spec` leaves exactly this
+        // pattern in a hot loop whose back-edge carries only the I64 shadow (the `Term`
+        // sibling is dead) — removing it unlocks adjacent-arith coalescing and shaves two
+        // instructions and a heap-slot per iteration.
+        SsaInstr::BoxI64 { .. } => true,
         _ => false,
     }
 }
@@ -508,4 +514,153 @@ pub fn cleanup(f: &mut SsaFunction) {
     remove_unreachable(f);
     dce(f);
     dce(f);
+    schedule_coalesce_adjacent_arith(f);
+}
+
+/// Pure-arith adjacency: swap `(A, B)` when `B` is a pure arithmetic instruction (`Add`,
+/// `Sub`, `Mul`) that reads a value `v` which `A` *also* reads and `A` never writes `v`,
+/// and `A` is likewise pure arithmetic. Reason: if the schedule is `A ; B`, `v` is live
+/// across `A` (register class, two uses). After the swap, `B` uses `v` first; if `v`'s last
+/// read is `B`, `v`'s register is free for `A`'s destination. Iterated-register coalescing
+/// then folds `A`'s destination into `v`'s physical register, saving the two-operand `mov +
+/// op` prologue on x86-64 (and the back-edge parallel-move when both destinations are
+/// loop-carried, as in the inner tail of `sum_loop`). Idempotent and local: only adjacent
+/// pure instructions are considered, and both sides must agree on the same side exit so
+/// the observable deopt target is unchanged.
+fn is_pure_arith_side_eq(
+    f: &SsaFunction,
+    i: &SsaInstr,
+) -> Option<(ValId, Vec<ValId>, Option<BlockId>)> {
+    let (dst, uses, ovf) = match i {
+        SsaInstr::Add {
+            dst, lhs, rhs, overflow,
+        }
+        | SsaInstr::Sub {
+            dst, lhs, rhs, overflow,
+        }
+        | SsaInstr::Mul {
+            dst, lhs, rhs, overflow,
+        } => (*dst, alloc::vec![*lhs, *rhs], *overflow),
+        _ => return None,
+    };
+    // Reorder only specialized `I64` arith: `Term` arith carries `badarith` /
+    // bignum-slow-path semantics and must not be moved across a sibling in the
+    // same block (observable exception order).
+    let di = dst.0 as usize;
+    if di >= f.val_types.len() || f.val_types[di] != ValType::I64 {
+        return None;
+    }
+    Some((dst, uses, ovf))
+}
+
+fn uses_val(xs: &[ValId], v: ValId) -> bool {
+    let mut i = 0;
+    let mut hit = false;
+    while i < xs.len() {
+        if xs[i] == v {
+            hit = true;
+        }
+        i += 1;
+    }
+    hit
+}
+
+fn is_const_val(f: &SsaFunction, defs: &[cfg::DefSite], v: ValId) -> bool {
+    let i = v.0 as usize;
+    if i >= defs.len() {
+        return false;
+    }
+    match defs[i] {
+        cfg::DefSite::Instr { block, idx } => {
+            let bi = block as usize;
+            let ki = idx as usize;
+            if bi >= f.blocks.len() || ki >= f.blocks[bi].instrs.len() {
+                return false;
+            }
+            matches!(
+                &f.blocks[bi].instrs[ki],
+                SsaInstr::ConstSmall { .. }
+                    | SsaInstr::ConstAtom { .. }
+                    | SsaInstr::ConstNil { .. }
+                    | SsaInstr::ConstFloatBits { .. }
+                    | SsaInstr::ConstLiteral { .. }
+            )
+        }
+        _ => false,
+    }
+}
+
+fn nonconst_exclusive(f: &SsaFunction, defs: &[cfg::DefSite], a: &[ValId], b: &[ValId]) -> usize {
+    // Count values in `b` that are not in `a` and are not simple constants.
+    let mut n = 0;
+    let mut i = 0;
+    while i < b.len() {
+        if !uses_val(a, b[i]) && !is_const_val(f, defs, b[i]) {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+/// Swap adjacent pure-arith pairs `(A, B)` when `B` has a non-constant operand `A` does not
+/// read (and `A` and `B` otherwise share at least one operand). Rationale: moving `B`
+/// earlier lets its exclusive operand's last use fall sooner, freeing that physical
+/// register for IRC to coalesce `A`'s destination into. The filter on "non-const" makes
+/// the heuristic directional — const operands are rematerialisable and don't drive
+/// coalescing — so the pass is idempotent (it won't oscillate between orders).
+fn any_shared(a: &[ValId], b: &[ValId]) -> bool {
+    let mut i = 0;
+    let mut hit = false;
+    while i < b.len() {
+        if uses_val(a, b[i]) {
+            hit = true;
+        }
+        i += 1;
+    }
+    hit
+}
+
+pub fn schedule_coalesce_adjacent_arith(f: &mut SsaFunction) -> u32 {
+    let defs = cfg::def_sites(f);
+    let mut swaps: u32 = 0;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let n = f.blocks[b].instrs.len();
+        if n >= 2 {
+            let mut k = n - 1;
+            while k > 0 {
+                let i0 = k - 1;
+                let i1 = k;
+                let (a0, a1) = {
+                    let s = &f.blocks[b].instrs;
+                    (
+                        is_pure_arith_side_eq(f, &s[i0]),
+                        is_pure_arith_side_eq(f, &s[i1]),
+                    )
+                };
+                if let (Some((d0, u0, s0)), Some((d1, u1, s1))) = (a0, a1) {
+                    if s0 == s1 && !uses_val(&u1, d0) && !uses_val(&u0, d1) && d0 != d1 {
+                        let b_exclusive_nonconst = nonconst_exclusive(f, &defs, &u0, &u1);
+                        let a_exclusive_nonconst = nonconst_exclusive(f, &defs, &u1, &u0);
+                        let shared = any_shared(&u0, &u1);
+                        // Direction: swap only when `B` has a non-const operand that `A`
+                        // doesn't, and `A` does not have a non-const operand that `B`
+                        // doesn't (i.e., `B`'s exclusive side strictly outweighs). This
+                        // avoids the symmetric fire that otherwise oscillates the pair.
+                        if shared
+                            && b_exclusive_nonconst >= 1
+                            && a_exclusive_nonconst == 0
+                        {
+                            f.blocks[b].instrs.swap(i0, i1);
+                            swaps += 1;
+                        }
+                    }
+                }
+                k -= 1;
+            }
+        }
+        b += 1;
+    }
+    swaps
 }

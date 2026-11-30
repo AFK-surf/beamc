@@ -12,7 +12,8 @@ use beamc_core::encode::CompiledProgram;
 use beamc_core::lower_rt::{self, LowProgram};
 use beamc_core::mach::{self, AluOp, Cond, RegAllocSource, ShiftOp};
 use beamc_core::ssa::{
-    BlockId, CallConv, FuncId, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType,
+    BlockId, BsKind, BsSegment, CallConv, FuncId, PrimOp, SsaFunction, SsaInstr, SsaProgram,
+    SsaTerm, ValId, ValType,
 };
 use beamc_core::witness::{FuncRegAllocWitness, PhysLoc, ProgramWitness};
 use beamc_core::Target;
@@ -2483,6 +2484,169 @@ fn nested_loop_exits(path: &Path) -> Vec<String> {
         }
     }
     found
+}
+
+fn count_prim(f: &SsaFunction, want: &PrimOp) -> usize {
+    let mut n = 0;
+    for blk in &f.blocks {
+        for ins in &blk.instrs {
+            if let SsaInstr::Prim { op, .. } = ins {
+                if std::mem::discriminant(op) == std::mem::discriminant(want) {
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
+}
+
+fn largest_prim_args(f: &SsaFunction, want: &PrimOp) -> usize {
+    let mut max = 0;
+    for blk in &f.blocks {
+        for ins in &blk.instrs {
+            if let SsaInstr::Prim { op, args, .. } = ins {
+                if std::mem::discriminant(op) == std::mem::discriminant(want) && args.len() > max {
+                    max = args.len();
+                }
+            }
+        }
+    }
+    max
+}
+
+#[test]
+fn split_wide_map_put_assoc_produces_chained_chunks_under_x_reg_limit() {
+    // One MapPutAssoc with 10 (k,v) pairs → args.len() = 21 > CTX_X_REG_COUNT.
+    let (mut f, b0, p) = Fb::new(0, 1, &[T], &[T], CallConv::Boxed);
+    let mut args: Vec<ValId> = vec![p[0]];
+    for i in 0..10 {
+        let k = f.small(b0, T, 100 + i);
+        let v = f.small(b0, T, 200 + i);
+        args.push(k);
+        args.push(v);
+    }
+    let dst = f.v(T);
+    f.i(
+        b0,
+        SsaInstr::Prim {
+            dsts: vec![dst],
+            op: PrimOp::MapPutAssoc,
+            args,
+            fail: None,
+        },
+    );
+    f.t(b0, SsaTerm::Return(vec![dst]));
+    let orig = f.done();
+    assert_eq!(count_prim(&orig, &PrimOp::MapPutAssoc), 1);
+    assert_eq!(largest_prim_args(&orig, &PrimOp::MapPutAssoc), 21);
+    let split = lower_rt::split_wide_ops(&orig, 0);
+    assert!(count_prim(&split, &PrimOp::MapPutAssoc) >= 2);
+    assert!(largest_prim_args(&split, &PrimOp::MapPutAssoc) <= abi::CTX_X_REG_COUNT);
+    beamc_core::ssa::verify_function(&split).unwrap();
+}
+
+#[test]
+fn split_wide_update_record_produces_chained_chunks_under_x_reg_limit() {
+    // UpdateRecord with 20 field updates → args.len() = 21 > CTX_X_REG_COUNT.
+    let (mut f, b0, p) = Fb::new(0, 1, &[T], &[T], CallConv::Boxed);
+    let mut args: Vec<ValId> = vec![p[0]];
+    let mut idxs: Vec<u32> = Vec::new();
+    for i in 0..20u32 {
+        let v = f.small(b0, T, 1000 + i as i64);
+        args.push(v);
+        idxs.push(i);
+    }
+    let dst = f.v(T);
+    f.i(
+        b0,
+        SsaInstr::Prim {
+            dsts: vec![dst],
+            op: PrimOp::UpdateRecord {
+                size: 24,
+                idxs,
+                inplace: false,
+            },
+            args,
+            fail: None,
+        },
+    );
+    f.t(b0, SsaTerm::Return(vec![dst]));
+    let orig = f.done();
+    let probe = PrimOp::UpdateRecord {
+        size: 0,
+        idxs: Vec::new(),
+        inplace: false,
+    };
+    assert_eq!(count_prim(&orig, &probe), 1);
+    assert_eq!(largest_prim_args(&orig, &probe), 21);
+    let split = lower_rt::split_wide_ops(&orig, 0);
+    assert!(count_prim(&split, &probe) >= 2);
+    assert!(largest_prim_args(&split, &probe) <= abi::CTX_X_REG_COUNT);
+    beamc_core::ssa::verify_function(&split).unwrap();
+}
+
+#[test]
+fn split_wide_bs_create_bin_chains_with_append() {
+    // BsCreateBin with 10 integer segments of (value, size) each → 20 args > CTX_X_REG_COUNT.
+    let (mut f, b0, _p) = Fb::new(0, 1, &[], &[T], CallConv::Boxed);
+    let mut segments: Vec<BsSegment> = Vec::new();
+    let mut args: Vec<ValId> = Vec::new();
+    for i in 0..10 {
+        segments.push(BsSegment {
+            kind: BsKind::Integer,
+            unit: 1,
+            flags: 0,
+            bytes: Vec::new(),
+        });
+        let val = f.small(b0, T, i);
+        let sz = f.small(b0, T, 8);
+        args.push(val);
+        args.push(sz);
+    }
+    let dst = f.v(T);
+    f.i(
+        b0,
+        SsaInstr::Prim {
+            dsts: vec![dst],
+            op: PrimOp::BsCreateBin {
+                unit: 1,
+                segments,
+            },
+            args,
+            fail: None,
+        },
+    );
+    f.t(b0, SsaTerm::Return(vec![dst]));
+    let orig = f.done();
+    let probe = PrimOp::BsCreateBin {
+        unit: 1,
+        segments: Vec::new(),
+    };
+    assert_eq!(count_prim(&orig, &probe), 1);
+    // ATOM_OK id 2 is a safe stand-in (every atom id > 0 just has to exist); split pass only
+    // reads the id as a ConstAtom destination, so any valid id works for a unit test.
+    let split = lower_rt::split_wide_ops(&orig, abi::ATOM_OK);
+    assert!(count_prim(&split, &probe) >= 2);
+    assert!(largest_prim_args(&split, &probe) <= abi::CTX_X_REG_COUNT);
+    // Every chunk after the first starts with an Append segment.
+    let mut append_count = 0;
+    for blk in &split.blocks {
+        for ins in &blk.instrs {
+            if let SsaInstr::Prim {
+                op: PrimOp::BsCreateBin { segments, .. },
+                ..
+            } = ins
+            {
+                if let Some(seg0) = segments.first() {
+                    if seg0.kind == BsKind::Append {
+                        append_count += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(append_count >= 1, "later chunks must be Append-rooted");
+    beamc_core::ssa::verify_function(&split).unwrap();
 }
 
 #[test]

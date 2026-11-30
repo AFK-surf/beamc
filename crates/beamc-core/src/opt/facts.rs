@@ -659,6 +659,10 @@ enum Rel {
     Lt(ValId, ValId, bool),
     /// `x == y` holds.
     Eq(ValId, ValId),
+    /// `x != y` holds. The refinement only tightens the operand ranges when one side
+    /// is a singleton whose value sits at the other side's lower or upper bound —
+    /// a disjoint `[lo+1, hi]` / `[lo, hi-1]` interval covers the surviving case.
+    Ne(ValId, ValId),
 }
 
 fn cond_relation(f: &SsaFunction, defs: &[DefSite], cond: ValId, on_then: bool) -> Rel {
@@ -673,7 +677,7 @@ fn cond_relation(f: &SsaFunction, defs: &[DefSite], cond: ValId, on_then: bool) 
                 if on_then {
                     Rel::Eq(*lhs, *rhs)
                 } else {
-                    Rel::None
+                    Rel::Ne(*lhs, *rhs)
                 }
             }
             SsaInstr::Prim { op: PrimOp::Cmp(c), args, .. } => {
@@ -687,12 +691,12 @@ fn cond_relation(f: &SsaFunction, defs: &[DefSite], cond: ValId, on_then: bool) 
                             if on_then {
                                 Rel::Eq(args[0], args[1])
                             } else {
-                                Rel::None
+                                Rel::Ne(args[0], args[1])
                             }
                         }
                         CmpOp::NeExact | CmpOp::Ne => {
                             if on_then {
-                                Rel::None
+                                Rel::Ne(args[0], args[1])
                             } else {
                                 Rel::Eq(args[0], args[1])
                             }
@@ -767,6 +771,40 @@ pub fn refine_edge(f: &SsaFunction, defs: &[DefSite], vals: &[ValFact], cond: Va
                 } else if x != y {
                     r.add(x, ValFact::SmallInt { lo, hi });
                     r.add(y, ValFact::SmallInt { lo, hi });
+                }
+            }
+        }
+        Rel::Ne(x, y) => {
+            if x == y {
+                r.feasible = false;
+            } else if let (Some((a, b)), Some((c, d))) =
+                (int_range(get(vals, x)), int_range(get(vals, y)))
+            {
+                // y is a singleton: narrow x if the excluded value borders x's range.
+                if c == d {
+                    let excluded = c;
+                    if a > b {
+                        // Empty range already — leave as-is (upstream will flag infeasible).
+                    } else if excluded == a && a < b {
+                        r.add(x, ValFact::SmallInt { lo: a + 1, hi: b });
+                    } else if excluded == b && a < b {
+                        r.add(x, ValFact::SmallInt { lo: a, hi: b - 1 });
+                    } else if excluded == a && a == b {
+                        r.feasible = false;
+                    }
+                }
+                // Symmetric: x is a singleton, narrow y.
+                if a == b {
+                    let excluded = a;
+                    if c > d {
+                        // noop
+                    } else if excluded == c && c < d {
+                        r.add(y, ValFact::SmallInt { lo: c + 1, hi: d });
+                    } else if excluded == d && c < d {
+                        r.add(y, ValFact::SmallInt { lo: c, hi: d - 1 });
+                    } else if excluded == c && c == d {
+                        r.feasible = false;
+                    }
                 }
             }
         }

@@ -29,13 +29,14 @@
     clippy::collapsible_match,
     clippy::implicit_saturating_add,
     clippy::needless_range_loop,
-    clippy::too_many_arguments
+    clippy::too_many_arguments,
+    clippy::vec_init_then_push
 )]
 
-use crate::abi::GcRootKind;
+use crate::abi::{GcRootKind, CTX_X_REG_COUNT};
 use crate::ssa::{
-    BlockId, CmpOp, FuncId, LitNode, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaProgram,
-    SsaRecordDef, SsaTerm, TypeTest, ValId, ValType,
+    BlockId, BsKind, BsSegment, CmpOp, FuncId, LitNode, PrimOp, SsaBlock, SsaFunction, SsaInstr,
+    SsaProgram, SsaRecordDef, SsaTerm, TypeTest, ValId, ValType,
 };
 use crate::{CompileError, Target};
 use alloc::string::String;
@@ -1911,10 +1912,473 @@ pub fn compute_safepoints(f: &SsaFunction, lv: &Liveness) -> Vec<Safepoint> {
     sps
 }
 
+// ---------------------------------------------------------------------------------------------
+// Split primitives whose operand list would overflow the 16-entry x_regs dispatch window
+// (frozen ABI `CTX_X_REG_COUNT`). Each chained chunk carries at most `CTX_X_REG_COUNT`
+// operands and threads the previous chunk's result through x_regs[0], producing the same
+// term as the original monolithic operation would have.
+// ---------------------------------------------------------------------------------------------
+
+fn new_term_val(val_types: &mut Vec<ValType>) -> ValId {
+    let id = ValId(val_types.len() as u32);
+    val_types.push(ValType::Term);
+    id
+}
+
+/// Scan `atom_table` for `name`, returning its id. Lift always registers the `all` atom,
+/// so this lookup succeeds whenever a `BsCreateBin` with an `Append` segment might be
+/// synthesized.
+fn find_atom_id(atom_table: &[String], name: &str) -> Option<u32> {
+    let mut i = 0;
+    while i < atom_table.len() {
+        if atom_table[i].as_str() == name {
+            return Some(i as u32);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `MapPutAssoc` / `MapPutExact`: `[map, k1, v1, …, kN, vN]` → `map'`.
+/// Chain `ceil(N/7)` ≤ 16-arg chunks, each adding up to 7 pairs to the previous result.
+fn split_map_put(
+    val_types: &mut Vec<ValType>,
+    out: &mut Vec<SsaInstr>,
+    final_dst: ValId,
+    op: &PrimOp,
+    args: &[ValId],
+    fail: Option<BlockId>,
+) {
+    let max_pairs = (CTX_X_REG_COUNT - 1) / 2;
+    let n_pairs = (args.len() - 1) / 2;
+    let n_chunks = (n_pairs + max_pairs - 1) / max_pairs;
+    let mut cur = args[0];
+    let mut c = 0;
+    while c < n_chunks {
+        let p0 = c * max_pairs;
+        let p1 = if p0 + max_pairs < n_pairs {
+            p0 + max_pairs
+        } else {
+            n_pairs
+        };
+        let mut chunk_args: Vec<ValId> = Vec::with_capacity(1 + 2 * (p1 - p0));
+        chunk_args.push(cur);
+        let mut p = p0;
+        while p < p1 {
+            chunk_args.push(args[1 + 2 * p]);
+            chunk_args.push(args[2 + 2 * p]);
+            p += 1;
+        }
+        let is_last = c + 1 == n_chunks;
+        let dst = if is_last {
+            final_dst
+        } else {
+            new_term_val(val_types)
+        };
+        let mut chunk_dsts: Vec<ValId> = Vec::new();
+        chunk_dsts.push(dst);
+        out.push(SsaInstr::Prim {
+            dsts: chunk_dsts,
+            op: op.clone(),
+            args: chunk_args,
+            fail,
+        });
+        cur = dst;
+        c += 1;
+    }
+}
+
+/// `UpdateRecord { size, idxs, _ }`: `[tuple, v1, …, vN]` → `tuple'` with `idxs[i]` set to
+/// `v[i]`. Chain `ceil(N/15)` ≤ 16-arg chunks, each applying up to 15 field updates to
+/// the previous result. `inplace` is cleared on every chunk (the hint is advisory and
+/// chunks produce fresh allocations).
+fn split_update_record(
+    val_types: &mut Vec<ValType>,
+    out: &mut Vec<SsaInstr>,
+    final_dst: ValId,
+    size: u32,
+    idxs: &[u32],
+    args: &[ValId],
+    fail: Option<BlockId>,
+) {
+    let max_up = CTX_X_REG_COUNT - 1;
+    let n_up = args.len() - 1;
+    let n_chunks = (n_up + max_up - 1) / max_up;
+    let mut cur = args[0];
+    let mut c = 0;
+    while c < n_chunks {
+        let u0 = c * max_up;
+        let u1 = if u0 + max_up < n_up {
+            u0 + max_up
+        } else {
+            n_up
+        };
+        let mut chunk_args: Vec<ValId> = Vec::with_capacity(1 + (u1 - u0));
+        let mut chunk_idxs: Vec<u32> = Vec::with_capacity(u1 - u0);
+        chunk_args.push(cur);
+        let mut u = u0;
+        while u < u1 {
+            chunk_args.push(args[1 + u]);
+            chunk_idxs.push(idxs[u]);
+            u += 1;
+        }
+        let is_last = c + 1 == n_chunks;
+        let dst = if is_last {
+            final_dst
+        } else {
+            new_term_val(val_types)
+        };
+        let mut chunk_dsts: Vec<ValId> = Vec::new();
+        chunk_dsts.push(dst);
+        out.push(SsaInstr::Prim {
+            dsts: chunk_dsts,
+            op: PrimOp::UpdateRecord {
+                size,
+                idxs: chunk_idxs,
+                inplace: false,
+            },
+            args: chunk_args,
+            fail,
+        });
+        cur = dst;
+        c += 1;
+    }
+}
+
+/// `PutRecord { record, create, keys }`: `[v1, …, vN]` (create) or `[src, v1, …, vN]`
+/// (update). Only the update form can overflow; chain update chunks of ≤ 15 fields each.
+fn split_put_record(
+    val_types: &mut Vec<ValType>,
+    out: &mut Vec<SsaInstr>,
+    final_dst: ValId,
+    record: Option<crate::ssa::RecordRef>,
+    keys: &[u32],
+    args: &[ValId],
+    fail: Option<BlockId>,
+) {
+    let max_up = CTX_X_REG_COUNT - 1;
+    let n_up = args.len() - 1;
+    let n_chunks = (n_up + max_up - 1) / max_up;
+    let mut cur = args[0];
+    let mut c = 0;
+    while c < n_chunks {
+        let u0 = c * max_up;
+        let u1 = if u0 + max_up < n_up {
+            u0 + max_up
+        } else {
+            n_up
+        };
+        let mut chunk_args: Vec<ValId> = Vec::with_capacity(1 + (u1 - u0));
+        let mut chunk_keys: Vec<u32> = Vec::with_capacity(u1 - u0);
+        chunk_args.push(cur);
+        let mut u = u0;
+        while u < u1 {
+            chunk_args.push(args[1 + u]);
+            chunk_keys.push(keys[u]);
+            u += 1;
+        }
+        let is_last = c + 1 == n_chunks;
+        let dst = if is_last {
+            final_dst
+        } else {
+            new_term_val(val_types)
+        };
+        let mut chunk_dsts: Vec<ValId> = Vec::new();
+        chunk_dsts.push(dst);
+        out.push(SsaInstr::Prim {
+            dsts: chunk_dsts,
+            op: PrimOp::PutRecord {
+                record,
+                create: false,
+                keys: chunk_keys,
+            },
+            args: chunk_args,
+            fail,
+        });
+        cur = dst;
+        c += 1;
+    }
+}
+
+/// `MapGetElements`: `[map, k1, …, kN]` → `[v1, …, vN]`. Chain chunks of ≤ 15 keys each.
+fn split_map_get_elements(
+    out: &mut Vec<SsaInstr>,
+    dsts: &[ValId],
+    args: &[ValId],
+    fail: Option<BlockId>,
+) {
+    let max_keys = CTX_X_REG_COUNT - 1;
+    let n_keys = args.len() - 1;
+    let n_chunks = (n_keys + max_keys - 1) / max_keys;
+    let base = args[0];
+    let mut c = 0;
+    while c < n_chunks {
+        let k0 = c * max_keys;
+        let k1 = if k0 + max_keys < n_keys {
+            k0 + max_keys
+        } else {
+            n_keys
+        };
+        let mut chunk_args: Vec<ValId> = Vec::with_capacity(1 + (k1 - k0));
+        let mut chunk_dsts: Vec<ValId> = Vec::with_capacity(k1 - k0);
+        chunk_args.push(base);
+        let mut p = k0;
+        while p < k1 {
+            chunk_args.push(args[1 + p]);
+            chunk_dsts.push(dsts[p]);
+            p += 1;
+        }
+        out.push(SsaInstr::Prim {
+            dsts: chunk_dsts,
+            op: PrimOp::MapGetElements,
+            args: chunk_args,
+            fail,
+        });
+        c += 1;
+    }
+}
+
+fn bs_segment_args(seg: &BsSegment) -> usize {
+    match seg.kind {
+        BsKind::String => 0,
+        _ => 2,
+    }
+}
+
+/// `BsCreateBin { unit, segments }`: chain chunks that each stay within 16 x_regs. Chunks
+/// after the first prepend a synthetic `Append` segment carrying the running bitstring and
+/// the literal `all` atom (two extra args).
+fn split_bs_create_bin(
+    val_types: &mut Vec<ValType>,
+    out: &mut Vec<SsaInstr>,
+    all_atom_id: u32,
+    final_dst: ValId,
+    unit: u32,
+    segments: &[BsSegment],
+    args: &[ValId],
+    fail: Option<BlockId>,
+) {
+    let n = segments.len();
+
+    // Boundary indices into `segments`. `bounds[c]` is the first segment of chunk `c`;
+    // `bounds.last()` is `n` (sentinel).
+    let mut bounds: Vec<usize> = Vec::new();
+    bounds.push(0);
+    let mut cur_args: usize = 0;
+    let mut i = 0;
+    while i < n {
+        let seg_args = bs_segment_args(&segments[i]);
+        let chunk_idx = bounds.len() - 1;
+        let is_first_in_chunk = bounds[chunk_idx] == i;
+        let base = if chunk_idx == 0 { 0 } else { 2 };
+        if is_first_in_chunk {
+            cur_args = base + seg_args;
+            i += 1;
+        } else if cur_args + seg_args <= CTX_X_REG_COUNT {
+            cur_args += seg_args;
+            i += 1;
+        } else {
+            bounds.push(i);
+            cur_args = 0;
+        }
+    }
+    bounds.push(n);
+    let n_chunks = bounds.len() - 1;
+
+    let mut all_val: ValId = ValId(0);
+    if n_chunks > 1 {
+        all_val = new_term_val(val_types);
+        out.push(SsaInstr::ConstAtom {
+            dst: all_val,
+            atom_id: all_atom_id,
+        });
+    }
+
+    let mut cur_bin = ValId(0);
+    let mut arg_cursor: usize = 0;
+    let mut c = 0;
+    while c < n_chunks {
+        let seg0 = bounds[c];
+        let seg1 = bounds[c + 1];
+        let mut chunk_segments: Vec<BsSegment> = Vec::new();
+        let mut chunk_args: Vec<ValId> = Vec::new();
+        if c > 0 {
+            chunk_segments.push(BsSegment {
+                kind: BsKind::Append,
+                unit: 1,
+                flags: 0,
+                bytes: Vec::new(),
+            });
+            chunk_args.push(cur_bin);
+            chunk_args.push(all_val);
+        }
+        let mut s = seg0;
+        while s < seg1 {
+            chunk_segments.push(segments[s].clone());
+            if segments[s].kind != BsKind::String {
+                chunk_args.push(args[arg_cursor]);
+                chunk_args.push(args[arg_cursor + 1]);
+                arg_cursor += 2;
+            }
+            s += 1;
+        }
+        let is_last = c + 1 == n_chunks;
+        let dst = if is_last {
+            final_dst
+        } else {
+            new_term_val(val_types)
+        };
+        let mut chunk_dsts: Vec<ValId> = Vec::new();
+        chunk_dsts.push(dst);
+        out.push(SsaInstr::Prim {
+            dsts: chunk_dsts,
+            op: PrimOp::BsCreateBin {
+                unit,
+                segments: chunk_segments,
+            },
+            args: chunk_args,
+            fail,
+        });
+        cur_bin = dst;
+        c += 1;
+    }
+}
+
+/// Rewrite `Prim` instructions whose operand list would overflow the 16-entry x_regs
+/// dispatch window into chained ≤ 16-operand sub-primitives. Preserves semantics,
+/// `fail` edges, GC safety (each chunk is a distinct safepoint computed by
+/// `compute_safepoints`) and the SSA invariants (every new value is a fresh Term
+/// defined exactly once, before its single use by the next chunk).
+fn bs_create_bin_well_formed(segments: &[BsSegment], args_len: usize) -> bool {
+    let mut need = 0;
+    let mut i = 0;
+    while i < segments.len() {
+        if segments[i].kind != BsKind::String {
+            need += 2;
+        }
+        i += 1;
+    }
+    need == args_len
+}
+
+pub fn split_wide_ops(f: &SsaFunction, all_atom_id: u32) -> SsaFunction {
+    let mut out = f.clone();
+    let mut b = 0;
+    while b < out.blocks.len() {
+        let old = out.blocks[b].instrs.clone();
+        let mut ni: Vec<SsaInstr> = Vec::with_capacity(old.len());
+        let mut k = 0;
+        while k < old.len() {
+            let ins = &old[k];
+            let mut handled = false;
+            if let SsaInstr::Prim {
+                dsts,
+                op,
+                args,
+                fail,
+            } = ins
+            {
+                if args.len() > CTX_X_REG_COUNT && dsts.len() == 1 {
+                    match op {
+                        PrimOp::MapPutAssoc | PrimOp::MapPutExact => {
+                            // Reject malformed args (map + even number of k/v) silently; the
+                            // untouched Prim will fail the regular `mach` arity check below
+                            // with a clean `CompileError` rather than panicking here.
+                            if !args.is_empty() && (args.len() - 1) % 2 == 0 {
+                                split_map_put(
+                                    &mut out.val_types,
+                                    &mut ni,
+                                    dsts[0],
+                                    op,
+                                    args,
+                                    *fail,
+                                );
+                                handled = true;
+                            }
+                        }
+                        PrimOp::UpdateRecord { size, idxs, .. } => {
+                            if !args.is_empty() && idxs.len() == args.len() - 1 {
+                                split_update_record(
+                                    &mut out.val_types,
+                                    &mut ni,
+                                    dsts[0],
+                                    *size,
+                                    idxs,
+                                    args,
+                                    *fail,
+                                );
+                                handled = true;
+                            }
+                        }
+                        PrimOp::PutRecord {
+                            record,
+                            create,
+                            keys,
+                        } => {
+                            if !*create && !args.is_empty() && keys.len() == args.len() - 1 {
+                                split_put_record(
+                                    &mut out.val_types,
+                                    &mut ni,
+                                    dsts[0],
+                                    *record,
+                                    keys,
+                                    args,
+                                    *fail,
+                                );
+                                handled = true;
+                            }
+                        }
+                        PrimOp::BsCreateBin { unit, segments } => {
+                            if bs_create_bin_well_formed(segments, args.len()) {
+                                split_bs_create_bin(
+                                    &mut out.val_types,
+                                    &mut ni,
+                                    all_atom_id,
+                                    dsts[0],
+                                    *unit,
+                                    segments,
+                                    args,
+                                    *fail,
+                                );
+                                handled = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                } else if args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT {
+                    if let PrimOp::MapGetElements = op {
+                        if args.len() == 1 + dsts.len() {
+                            split_map_get_elements(&mut ni, dsts, args, *fail);
+                            handled = true;
+                        }
+                    }
+                }
+            }
+            if !handled {
+                ni.push(ins.clone());
+            }
+            k += 1;
+        }
+        out.blocks[b].instrs = ni;
+        b += 1;
+    }
+    out
+}
+
 /// Full V4 lowering of one function.
 pub fn lower_function(f: &SsaFunction) -> Result<LowFunction, CompileError> {
-    verify_function_shape(f)?;
-    let with_reds = insert_cycle_reductions(f);
+    lower_function_with_atom(f, 0)
+}
+
+/// Full V4 lowering of one function, with the `all` atom id used by any synthesized
+/// `BsCreateBin` `Append` chunks.
+pub fn lower_function_with_atom(
+    f: &SsaFunction,
+    all_atom_id: u32,
+) -> Result<LowFunction, CompileError> {
+    let split = split_wide_ops(f, all_atom_id);
+    verify_function_shape(&split)?;
+    let with_reds = insert_cycle_reductions(&split);
     verify_cycle_reductions(&with_reds)?;
     let with_heap = rebuild_heap_checks(&with_reds)?;
     verify_heap_checks(&with_heap)?;
@@ -1939,13 +2403,14 @@ pub fn lower_function(f: &SsaFunction) -> Result<LowFunction, CompileError> {
 }
 
 pub fn lower_program(prog: &SsaProgram, _target: Target) -> Result<LowProgram, CompileError> {
+    let all_atom_id = find_atom_id(&prog.atom_table, "all").unwrap_or(0);
     let mut functions = Vec::with_capacity(prog.functions.len());
     let mut i = 0;
     while i < prog.functions.len() {
         if prog.functions[i].id.0 as usize != i {
             return Err(err("function id does not match its index"));
         }
-        functions.push(lower_function(&prog.functions[i])?);
+        functions.push(lower_function_with_atom(&prog.functions[i], all_atom_id)?);
         i += 1;
     }
     Ok(LowProgram {
