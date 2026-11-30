@@ -2,7 +2,7 @@
 //! large maps. All payload words are terms so the GC scans maps like tuples.
 //!
 //! Layouts (`HDR_MAP`, `meta` is a small integer `(x << 2) | kind`):
-//! * flat (kind 0):       `[hdr][meta n<<2|0][k0..k(n-1)][v0..v(n-1)]`
+//! * flat (kind 0):       `[hdr][meta n<<2|0][k0..k(n-1)][v0..v(n-1)]` (beamc literals: `[hdr][n][k..][v..]`)
 //! * HAMT root (kind 2):  `[hdr][meta bitmap<<2|2][size][children...]`
 //! * HAMT inner (kind 1): `[hdr][meta bitmap<<2|1][children...]`
 //! * collision (kind 3):  `[hdr][meta n<<2|3][k0 v0 k1 v1 ...]`
@@ -23,10 +23,18 @@ const KIND_COLL: i64 = 3;
 const BITS: u32 = 5;
 const MAX_DEPTH: u32 = 12;
 
+/// `(kind, x)` of a map node. beamc literal flatmaps (`encode::build_literals`) store the raw
+/// key count instead of a small-integer meta word; they live in the read-only literal area
+/// (never copied by the GC), so a raw count is accepted as a flat map.
 #[inline]
 fn meta(m: Eterm) -> (i64, i64) {
-    let v = m.word_term(0).small_value();
-    (v & 3, v >> 2)
+    let w = m.word(0);
+    if w & abi::TAG_SMALL_MASK == abi::TAG_SMALL {
+        let v = Eterm(w).small_value();
+        (v & 3, v >> 2)
+    } else {
+        (KIND_FLAT, w as i64)
+    }
 }
 
 #[inline]

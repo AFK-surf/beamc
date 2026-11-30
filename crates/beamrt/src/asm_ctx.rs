@@ -26,7 +26,10 @@
 //!   (x86-64: `rbx, rbp, r12` = PhysReg 0..2; AArch64: `x19..x25` = PhysReg 0..6) into
 //!   `Process::cs_regs`, reloading them after the GC.
 
-use crate::process::{ProcessCtx, OFF_RET_VAL, OFF_SWITCH_SP, OFF_YIELD_REASON, Y_EXIT};
+use crate::process::{
+    ProcessCtx, OFF_RESUME_ARGS, OFF_RESUME_FN, OFF_RET_VAL, OFF_SWITCH_SP, OFF_YIELD_REASON,
+    Y_EXIT,
+};
 use beamc_core::abi;
 use std::sync::Mutex;
 
@@ -518,11 +521,10 @@ macro_rules! os_thunk {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! gc_thunk {
-    ($(#[$m:meta])* $name:ident => $imp:path; ($($arg:ident : $ty:ty),*)) => {
-        $(#[$m])*
+    ($(#[$m:meta])* $name:ident, $legacy:ident => $imp:path; ($($arg:ident : $ty:ty),*)) => {
         #[unsafe(naked)]
-        #[no_mangle]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> u64 {
+        #[doc(hidden)]
+        pub unsafe extern "C" fn $legacy($($arg: $ty),*) -> u64 {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
                 "mov rax, [rsp]",
@@ -606,6 +608,58 @@ macro_rules! gc_thunk {
                 imp = sym $imp,
             );
         }
+        $(#[$m])*
+        ///
+        /// Dual-mode entry: on the process stack (Rust-native callers) it records the walk
+        /// anchor like the legacy thunk; on the scheduler OS stack (beamc code, which already
+        /// stored `saved_pc`/`saved_sp`) the body runs in place.
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> u64 {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "mov rax, [rdi + {lo}]",
+                "cmp rsp, rax",
+                "jb 2f",
+                "mov rax, [rdi + {hi}]",
+                "cmp rsp, rax",
+                "jae 2f",
+                "jmp {legacy}",
+                "2:",
+                "push rbp",
+                "mov rbp, rsp",
+                "and rsp, -16",
+                "call {imp}",
+                "mov rsp, rbp",
+                "pop rbp",
+                "ret",
+                lo = const $crate::process::OFF_STACK_LO,
+                hi = const $crate::process::OFF_STACK_HI,
+                legacy = sym $legacy,
+                imp = sym $imp,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                "ldr x9, [x0, #{lo}]",
+                "mov x10, sp",
+                "cmp x10, x9",
+                "b.lo 2f",
+                "ldr x9, [x0, #{hi}]",
+                "cmp x10, x9",
+                "b.hs 2f",
+                "b {legacy}",
+                "2:",
+                "stp x29, x30, [sp, #-16]!",
+                "mov x29, sp",
+                "bl {imp}",
+                "ldp x29, x30, [sp], #16",
+                "ret",
+                lo = const $crate::process::OFF_STACK_LO,
+                hi = const $crate::process::OFF_STACK_HI,
+                legacy = sym $legacy,
+                imp = sym $imp,
+            );
+        }
     };
 }
 
@@ -615,11 +669,10 @@ macro_rules! gc_thunk {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! blocking_thunk {
-    ($(#[$m:meta])* $name:ident => $imp:path; ($($arg:ident : $ty:ty),*)) => {
-        $(#[$m])*
+    ($(#[$m:meta])* $name:ident, $legacy:ident => $imp:path; ($($arg:ident : $ty:ty),*)) => {
         #[unsafe(naked)]
-        #[no_mangle]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> u64 {
+        #[doc(hidden)]
+        pub unsafe extern "C" fn $legacy($($arg: $ty),*) -> u64 {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
                 "mov rax, [rsp]",
@@ -725,7 +778,294 @@ macro_rules! blocking_thunk {
                 out = sym $crate::asm_ctx::beamrt_ctx_switch_out,
             );
         }
+        $(#[$m])*
+        ///
+        /// Dual-mode entry: on the process stack (Rust-native callers) it behaves like the
+        /// legacy thunk (switches out on the process stack). On the scheduler OS stack (beamc
+        /// code) the body runs in place; when it returns [`BLOCK`] the process is suspended with
+        /// this helper (and its arguments) as the resume continuation, see
+        /// [`beamrt_t2_suspend`].
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) -> u64 {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "0:",
+                "mov rax, [rdi + {lo}]",
+                "cmp rsp, rax",
+                "jb 2f",
+                "mov rax, [rdi + {hi}]",
+                "cmp rsp, rax",
+                "jae 2f",
+                "jmp {legacy}",
+                "2:",
+                "push rbp",
+                "mov rbp, rsp",
+                "push rbx",
+                "push r12",
+                "mov rbx, rdi",
+                "mov [rdi + {ra}], rsi",
+                "mov [rdi + {ra} + 8], rdx",
+                "mov [rdi + {ra} + 16], rcx",
+                "and rsp, -16",
+                "call {imp}",
+                "lea rsp, [rbp - 16]",
+                "cmp rax, -2",
+                "jne 4f",
+                "lea rax, [rip + 0b]",
+                "mov [rbx + {rf}], rax",
+                "mov rdi, rbx",
+                "pop r12",
+                "pop rbx",
+                "pop rbp",
+                "jmp {suspend}",
+                "4:",
+                "pop r12",
+                "pop rbx",
+                "pop rbp",
+                "ret",
+                lo = const $crate::process::OFF_STACK_LO,
+                hi = const $crate::process::OFF_STACK_HI,
+                ra = const $crate::process::OFF_RESUME_ARGS,
+                rf = const $crate::process::OFF_RESUME_FN,
+                legacy = sym $legacy,
+                imp = sym $imp,
+                suspend = sym $crate::asm_ctx::beamrt_t2_suspend,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                "0:",
+                "ldr x9, [x0, #{lo}]",
+                "mov x10, sp",
+                "cmp x10, x9",
+                "b.lo 2f",
+                "ldr x9, [x0, #{hi}]",
+                "cmp x10, x9",
+                "b.hs 2f",
+                "b {legacy}",
+                "2:",
+                "stp x29, x30, [sp, #-32]!",
+                "mov x29, sp",
+                "str x19, [sp, #16]",
+                "mov x19, x0",
+                "str x1, [x0, #{ra}]",
+                "str x2, [x0, #{ra} + 8]",
+                "str x3, [x0, #{ra} + 16]",
+                "bl {imp}",
+                "cmn x0, #2",
+                "b.ne 4f",
+                "adr x9, 0b",
+                "str x9, [x19, #{rf}]",
+                "mov x0, x19",
+                "ldr x19, [sp, #16]",
+                "ldp x29, x30, [sp], #32",
+                "b {suspend}",
+                "4:",
+                "ldr x19, [sp, #16]",
+                "ldp x29, x30, [sp], #32",
+                "ret",
+                lo = const $crate::process::OFF_STACK_LO,
+                hi = const $crate::process::OFF_STACK_HI,
+                ra = const $crate::process::OFF_RESUME_ARGS,
+                rf = const $crate::process::OFF_RESUME_FN,
+                legacy = sym $legacy,
+                imp = sym $imp,
+                suspend = sym $crate::asm_ctx::beamrt_t2_suspend,
+            );
+        }
     };
+}
+
+// ------------------------------------------------------------------------------------------
+// beamc calling convention (helpers entered on the scheduler OS stack)
+// ------------------------------------------------------------------------------------------
+//
+// beamc-generated code (`MachOp::CallRt`) stores `heap_top`/`reds_left`, `saved_sp` (its own
+// process-stack pointer) and `saved_pc` (the return address of the helper call) into the
+// context, switches to `ctx.sched_os_sp` itself and then calls the helper. On return it
+// reloads `sp` from `ctx.saved_sp` and the pinned registers from the context. Every value
+// live across the call sits in a stack slot of its frame (validated by the register
+// allocation checker), so no register besides the pinned context register survives.
+//
+// A helper that must suspend the process therefore cannot switch out "in place" (its frames
+// live on the shared OS stack). Instead `beamrt_t2_suspend` writes a fake switch frame below
+// `saved_sp` on the process stack whose return address is the resume stub (label `5`): when
+// the scheduler switches the process back in, the stub re-invokes `resume_fn(ctx,
+// resume_args...)` on the (new) OS stack and jumps to `saved_pc` with its result, exactly as
+// if the original call had returned.
+
+/// Suspends the beamc-code process whose helper is running on the OS stack (`rdi`/`x0` =
+/// ctx; `Process::yield_reason`, `resume_fn` and `resume_args` already set). Never returns
+/// to the caller: control goes back to the scheduler inside [`beamrt_ctx_switch_in`].
+#[cfg(target_arch = "x86_64")]
+#[unsafe(naked)]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_t2_suspend(ctx: *mut ProcessCtx) {
+    core::arch::naked_asm!(
+        "mov rax, [rdi + {ssp}]",
+        "sub rax, 56",
+        "mov [rax], rdi",
+        "xor ecx, ecx",
+        "mov [rax + 8], rcx",
+        "mov [rax + 16], rcx",
+        "mov [rax + 24], rcx",
+        "mov [rax + 32], rcx",
+        "mov [rax + 40], rcx",
+        "lea rcx, [rip + 5f]",
+        "mov [rax + 48], rcx",
+        "mov [rdi + {sw_sp}], rax",
+        "mov rsp, [rdi + {os_sp}]",
+        "pop r15",
+        "pop r14",
+        "pop r13",
+        "pop r12",
+        "pop rbx",
+        "pop rbp",
+        "ret",
+        // Resume stub: r15 = ctx, rsp = saved_sp.
+        "5:",
+        "mov rdi, r15",
+        "mov rsi, [r15 + {ra}]",
+        "mov rdx, [r15 + {ra} + 8]",
+        "mov rcx, [r15 + {ra} + 16]",
+        "mov rax, [r15 + {rf}]",
+        "test rax, rax",
+        "jz 6f",
+        "mov rsp, [r15 + {os_sp}]",
+        "call rax",
+        "jmp qword ptr [r15 + {spc}]",
+        // `resume_fn == 0`: plain resumption (yield), the helper "returns" 0.
+        "6:",
+        "xor eax, eax",
+        "jmp qword ptr [r15 + {spc}]",
+        ssp = const abi::CTX_OFF_SAVED_SP,
+        spc = const abi::CTX_OFF_SAVED_PC,
+        os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+        sw_sp = const OFF_SWITCH_SP,
+        ra = const OFF_RESUME_ARGS,
+        rf = const OFF_RESUME_FN,
+    )
+}
+
+#[cfg(target_arch = "aarch64")]
+#[unsafe(naked)]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_t2_suspend(ctx: *mut ProcessCtx) {
+    core::arch::naked_asm!(
+        "ldr x9, [x0, #{ssp}]",
+        "sub x9, x9, #160",
+        "stp xzr, xzr, [x9, #0]",
+        "stp xzr, xzr, [x9, #16]",
+        "stp xzr, xzr, [x9, #32]",
+        "stp xzr, xzr, [x9, #48]",
+        "stp xzr, x0, [x9, #64]",
+        "adr x10, 5f",
+        "stp xzr, x10, [x9, #80]",
+        "stp xzr, xzr, [x9, #96]",
+        "stp xzr, xzr, [x9, #112]",
+        "stp xzr, xzr, [x9, #128]",
+        "stp xzr, xzr, [x9, #144]",
+        "str x9, [x0, #{sw_sp}]",
+        "ldr x9, [x0, #{os_sp}]",
+        "mov sp, x9",
+        a64_restore!(),
+        // Resume stub: x28 = ctx, sp = saved_sp.
+        "5:",
+        "mov x0, x28",
+        "ldr x1, [x28, #{ra}]",
+        "ldr x2, [x28, #{ra} + 8]",
+        "ldr x3, [x28, #{ra} + 16]",
+        "ldr x9, [x28, #{rf}]",
+        "cbz x9, 6f",
+        "ldr x10, [x28, #{os_sp}]",
+        "mov sp, x10",
+        "blr x9",
+        "ldr x9, [x28, #{spc}]",
+        "br x9",
+        // `resume_fn == 0`: plain resumption (yield), the helper "returns" 0.
+        "6:",
+        "mov x0, #0",
+        "ldr x9, [x28, #{spc}]",
+        "br x9",
+        ssp = const abi::CTX_OFF_SAVED_SP,
+        spc = const abi::CTX_OFF_SAVED_PC,
+        os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+        sw_sp = const OFF_SWITCH_SP,
+        ra = const OFF_RESUME_ARGS,
+        rf = const OFF_RESUME_FN,
+    )
+}
+
+/// Calls a beamc BEAM-ABI entry (`x-entry`: arguments in `ctx.x_regs`) from Rust running on
+/// the process stack: installs the pinned registers from `ctx`, calls `entry`, writes
+/// `heap_top`/`reds_left` back and returns the result (THE_NON_VALUE + pending exception on
+/// failure). Every callee-saved register is preserved (BEAM code treats them as scratch).
+#[cfg(target_arch = "x86_64")]
+#[unsafe(naked)]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_call_xentry(ctx: *mut ProcessCtx, entry: usize) -> u64 {
+    core::arch::naked_asm!(
+        "push rbp",
+        "push rbx",
+        "push r12",
+        "push r13",
+        "push r14",
+        "push r15",
+        "sub rsp, 8",
+        "mov r15, rdi",
+        "mov r14, [r15 + {reds}]",
+        "mov r13, [r15 + {htop}]",
+        "call rsi",
+        "mov [r15 + {reds}], r14",
+        "mov [r15 + {htop}], r13",
+        "add rsp, 8",
+        "pop r15",
+        "pop r14",
+        "pop r13",
+        "pop r12",
+        "pop rbx",
+        "pop rbp",
+        "ret",
+        reds = const abi::CTX_OFF_REDS_LEFT,
+        htop = const abi::CTX_OFF_HEAP_TOP,
+    )
+}
+
+#[cfg(target_arch = "aarch64")]
+#[unsafe(naked)]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_call_xentry(ctx: *mut ProcessCtx, entry: usize) -> u64 {
+    core::arch::naked_asm!(
+        a64_save!(),
+        "mov x28, x0",
+        "ldr x27, [x28, #{reds}]",
+        "ldr x26, [x28, #{htop}]",
+        "blr x1",
+        "str x27, [x28, #{reds}]",
+        "str x26, [x28, #{htop}]",
+        a64_restore!(),
+        reds = const abi::CTX_OFF_REDS_LEFT,
+        htop = const abi::CTX_OFF_HEAP_TOP,
+    )
+}
+
+/// Runtime copy of beamc's `beamc_xret` (BEAM-ABI return of `ctx.x_regs[0]`), used when no
+/// compiled program registered its own.
+#[unsafe(naked)]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_xret() {
+    #[cfg(target_arch = "x86_64")]
+    core::arch::naked_asm!(
+        "mov rax, [r15 + {x0}]",
+        "ret",
+        x0 = const abi::CTX_OFF_X_REGS,
+    );
+    #[cfg(target_arch = "aarch64")]
+    core::arch::naked_asm!(
+        "ldr x0, [x28, #{x0}]",
+        "ret",
+        x0 = const abi::CTX_OFF_X_REGS,
+    );
 }
 
 /// Current stack pointer (approximate: address of a local).

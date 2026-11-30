@@ -142,6 +142,39 @@ pub const SYM_BS_CREATE: &str = "beamrt_bs_create";
 pub const SYM_LOAD_NIF: &str = "beamrt_load_nif";
 pub const SYM_ENTRY_MAIN: &str = "beamrt_entry_main";
 
+// ---- Additive (Track 6A): helpers & tables shared by `mach.rs`/`encode` output and `beamrt` ----
+/// Generic primitive helper `beamrt_prim(ctx, desc_index, nargs)`: operands in `x_regs`,
+/// returns the boolean for test primitives, else 1 (results in `x_regs[0..]`) or 0
+/// (exception pending). `desc_index` indexes `beamc_prim_table`.
+pub const SYM_PRIM: &str = "beamrt_prim";
+/// x-entry stub returning `ctx.x_regs[0]` (target of resolvers that executed a BIF/NIF).
+pub const SYM_XRET: &str = "beamc_xret";
+pub const SYM_RECV_NEXT: &str = "beamrt_recv_next";
+pub const SYM_RECV_MARKER_RESERVE: &str = "beamrt_recv_marker_reserve";
+pub const SYM_RECV_MARKER_BIND: &str = "beamrt_recv_marker_bind";
+pub const SYM_RECV_MARKER_USE: &str = "beamrt_recv_marker_use";
+pub const SYM_RECV_MARKER_CLEAR: &str = "beamrt_recv_marker_clear";
+pub const SYM_CALL_BIF: &str = "beamrt_call_bif";
+pub const SYM_BIF_LOOKUP: &str = "beamrt_bif_lookup";
+pub const SYM_BIF_FDIV: &str = "beamrt_bif_fdiv";
+pub const SYM_BIF_EQ_EXACT: &str = "beamrt_bif_eq_exact";
+pub const SYM_BS_START_MATCH: &str = "beamrt_bs_start_match";
+pub const SYM_RECORD_MAKE: &str = "beamrt_record_make";
+pub const SYM_BUILD_STACKTRACE: &str = "beamrt_build_stacktrace";
+pub const SYM_REGISTER_EXPORT: &str = "beamrt_register_export";
+pub const SYM_REGISTER_ATOMS: &str = "beamrt_register_atoms";
+
+/// Compiled-program static tables (symbols defined by `encode`, read by `beamrt` at startup).
+pub const SYM_CODE_START: &str = "beamc_code_start";
+pub const SYM_ATOM_TABLE: &str = "beamc_atom_table";
+pub const SYM_EXPORT_TABLE: &str = "beamc_export_table";
+pub const SYM_RECORD_TABLE: &str = "beamc_record_table";
+pub const SYM_STACKMAP_TABLE: &str = "beamc_stackmap_table";
+pub const SYM_PCLN_TABLE: &str = "beamc_pcln_table";
+pub const SYM_ON_LOAD_TABLE: &str = "beamc_on_load_table";
+pub const SYM_PRIM_TABLE: &str = "beamc_prim_table";
+pub const SYM_LITERALS: &str = "beamc_literals";
+
 /// GC StackMap root classification (supports preemption inside unboxed workers).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]

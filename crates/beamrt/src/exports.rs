@@ -1,16 +1,26 @@
-//! C-ABI runtime helpers called by compiled BEAM code (`beamc_core::abi::SYM_*` plus a few
-//! companions), the export table used by `apply`, the spawn BIFs and `beamrt_entry_main`.
+//! C-ABI runtime helpers called by beamc-compiled BEAM code (`beamc_core::abi::SYM_*`),
+//! the export table used by `apply`, the spawn BIFs, the program registration and
+//! `beamrt_entry_main`.
 //!
-//! Conventions (see `asm_ctx` for the register/stack contract):
-//! * First argument is always the `ProcessCtx*`; every helper runs its Rust body on the
-//!   scheduler OS stack.
-//! * A helper that fails returns `THE_NON_VALUE` with `ctx.exc_class`/`ctx.exc_reason`
-//!   set; compiled code then calls `beamrt_raise(ctx, 0, 0)` to unwind (class 0 = rethrow
-//!   the pending exception).
-//! * Boxed function ABI (exports, closures, spawn entries):
-//!   `extern "C" fn(*mut ProcessCtx) -> u64` with arguments in `x_regs[0..arity]`
-//!   (closures: free variables follow in `x_regs[arity..]`).
-//! * Catch frames: `ctx.catch_sp` points at `[handler_pc, previous_catch_sp, handler_sp]`.
+//! # Calling convention (single source of truth: `beamc_core::mach` / `encode` output)
+//! * Compiled code (`MachOp::CallRt`) stores `heap_top`/`reds_left`, `saved_sp` (its process
+//!   stack pointer) and `saved_pc` (the helper's return address, which is also the
+//!   `StackMap` pc) into the context, switches to `ctx.sched_os_sp` and calls the helper;
+//!   afterwards it reloads `sp`, `heap_top` and `reds_left` from the context. Helpers
+//!   therefore run on the scheduler OS stack and never touch `saved_pc`/`saved_sp`.
+//! * Every helper also keeps working when called from Rust-native code on the process stack
+//!   (runtime tests): the dual-mode thunks (`asm_ctx`) record the walk anchor themselves then.
+//! * Exceptions propagate by return value: a failing helper sets `ctx.exc_class`/
+//!   `exc_reason` (and captures the raw stack trace) and returns THE_NON_VALUE (term
+//!   helpers), 0 (resolvers / `beamrt_prim`) or nothing (`beamrt_raise`); the compiled code
+//!   then branches to its handler or returns THE_NON_VALUE to its caller.
+//! * Boxed function ABI (exports, closures, spawn entries) = beamc x-entries: BEAM-ABI code
+//!   (pinned `ctx`/`reds`/`heap_top` registers) taking its arguments from `x_regs[0..arity]`
+//!   (closures: free variables follow in `x_regs[arity..]`). Resolvers return the x-entry to
+//!   call (or `beamc_xret` after running a BIF/NIF whose result is in `x_regs[0]`).
+//! * Helpers that may suspend the process (yield, receive wait, trapping BIFs) return
+//!   [`BLOCK`] from their Rust body; the process is suspended and the helper re-invoked with
+//!   the same arguments when it is scheduled again (`asm_ctx::beamrt_t2_suspend`).
 
 use crate::asm_ctx::BLOCK;
 use crate::bif::{self, Exc};
@@ -22,15 +32,18 @@ use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, map, record};
 use beamc_core::abi;
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, RwLock};
 
 const NON_VALUE: u64 = abi::TERM_THE_NON_VALUE;
 
+/// Records exception `e` (and the raw stack trace of the compiled frames) in the context.
 #[inline]
-fn fail(p: &mut Process, e: Exc) -> u64 {
+pub(crate) fn fail(p: &mut Process, e: Exc) -> u64 {
     p.ctx.exc_class = e.class;
     p.ctx.exc_reason = e.reason.0;
     p.ctx.exc_trace = Eterm::NIL.0;
+    p.raw_trace = gc::capture_trace(p);
     NON_VALUE
 }
 
@@ -118,17 +131,33 @@ pub extern "C" fn beamrt_bif_lookup(m: u64, f: u64, arity: u32) -> i64 {
 #[no_mangle]
 pub unsafe extern "C" fn beamrt_yield(ctx: *mut ProcessCtx) {
     core::arch::naked_asm!(
+        "mov rax, [rdi + {lo}]",
+        "cmp rsp, rax",
+        "jb 2f",
+        "mov rax, [rdi + {hi}]",
+        "cmp rsp, rax",
+        "jae 2f",
+        // Process stack (Rust-native caller): switch out right here.
         "mov rax, [rsp]",
         "mov [rdi + {spc}], rax",
         "lea rax, [rsp + 8]",
         "mov [rdi + {ssp}], rax",
         "mov qword ptr [rdi + {reason}], {y}",
         "jmp {out}",
+        // OS stack (beamc code): suspend; resumption "returns" to `saved_pc`.
+        "2:",
+        "mov qword ptr [rdi + {reason}], {y}",
+        "mov qword ptr [rdi + {rf}], 0",
+        "jmp {suspend}",
+        lo = const crate::process::OFF_STACK_LO,
+        hi = const crate::process::OFF_STACK_HI,
         spc = const abi::CTX_OFF_SAVED_PC,
         ssp = const abi::CTX_OFF_SAVED_SP,
         reason = const crate::process::OFF_YIELD_REASON,
+        rf = const crate::process::OFF_RESUME_FN,
         y = const Y_YIELD,
         out = sym crate::asm_ctx::beamrt_ctx_switch_out,
+        suspend = sym crate::asm_ctx::beamrt_t2_suspend,
     )
 }
 
@@ -137,37 +166,54 @@ pub unsafe extern "C" fn beamrt_yield(ctx: *mut ProcessCtx) {
 #[no_mangle]
 pub unsafe extern "C" fn beamrt_yield(ctx: *mut ProcessCtx) {
     core::arch::naked_asm!(
+        "ldr x9, [x0, #{lo}]",
+        "mov x10, sp",
+        "cmp x10, x9",
+        "b.lo 2f",
+        "ldr x9, [x0, #{hi}]",
+        "cmp x10, x9",
+        "b.hs 2f",
         "str x30, [x0, #{spc}]",
         "mov x9, sp",
         "str x9, [x0, #{ssp}]",
         "mov x9, #{y}",
         "str x9, [x0, #{reason}]",
         "b {out}",
+        "2:",
+        "mov x9, #{y}",
+        "str x9, [x0, #{reason}]",
+        "str xzr, [x0, #{rf}]",
+        "b {suspend}",
+        lo = const crate::process::OFF_STACK_LO,
+        hi = const crate::process::OFF_STACK_HI,
         spc = const abi::CTX_OFF_SAVED_PC,
         ssp = const abi::CTX_OFF_SAVED_SP,
         reason = const crate::process::OFF_YIELD_REASON,
+        rf = const crate::process::OFF_RESUME_FN,
         y = const Y_YIELD,
         out = sym crate::asm_ctx::beamrt_ctx_switch_out,
+        suspend = sym crate::asm_ctx::beamrt_t2_suspend,
     )
 }
 
-extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64, live: u64) -> u64 {
+extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let need = need as usize;
-    p.live_x = (live as usize).min(abi::CTX_X_REG_COUNT);
+    // beamc keeps every live value in StackMap'd frame slots at a heap check; the x registers
+    // only hold stale call arguments, which must not be resurrected as roots.
+    p.live_x = 0;
+    p.ctx.x_regs = [Eterm::NIL.0; abi::CTX_X_REG_COUNT];
     if p.heap_free() < need || p.gc_wanted() || p.heap.minor_since_major >= p.heap.fullsweep_after {
         gc::collect(p, need, false);
     }
     p.live_x = abi::CTX_X_REG_COUNT;
-    let top = p.ctx.heap_top;
-    p.ctx.heap_top = unsafe { top.add(need) };
-    top as u64
+    p.ctx.heap_top as u64
 }
 crate::gc_thunk!(
-    /// `beamrt_gc_alloc(ctx, need_words, live_x) -> *mut u64`: runs a GC if needed and
-    /// returns `need_words` of young heap (bumping `ctx.heap_top`). Roots: `x_regs[0..live_x]`
-    /// and the stack maps from the call site.
-    beamrt_gc_alloc => gc_alloc_impl; (ctx: *mut ProcessCtx, need: u64, live: u64)
+    /// `beamrt_gc_alloc(ctx, need_words)`: guarantees `heap_top + need_words <= heap_limit`
+    /// (running a per-process GC driven by the caller's stack maps if needed). The caller
+    /// bump-allocates itself after reloading `heap_top`; the current `heap_top` is returned.
+    beamrt_gc_alloc, beamrt_gc_alloc_legacy => gc_alloc_impl; (ctx: *mut ProcessCtx, need: u64)
 );
 
 /// Hard per-process stack ceiling kept below the reservation top.
@@ -180,6 +226,14 @@ extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     let grow = (need as usize).max(used).next_multiple_of(16);
     let new_limit = limit.saturating_sub(grow);
     if new_limit < p.stack_lo + STACK_GUARD {
+        if p.ctx.saved_pc != 0 && !p.is_rust_native() {
+            // beamc code does not check the result: the process cannot continue, so it
+            // exits with `system_limit` (instead of running off its reservation).
+            p.pending_exit = Some(OwnedTerm::immediate(Eterm::from_atom(
+                abi::ATOM_SYSTEM_LIMIT,
+            )));
+            scheduler::die_now(p);
+        }
         fail(p, Exc::system_limit());
         return 0;
     }
@@ -192,21 +246,27 @@ crate::os_thunk!(
     beamrt_grow_stack => grow_stack_impl; (ctx: *mut ProcessCtx, need: u64)
 );
 
-/// Records the exception and returns the catch frame to unwind to; never returns when the
-/// exception is uncaught (the process exits).
 extern "C" fn raise_impl(ctx: *mut ProcessCtx, class: u64, reason: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     if class != abi::EXC_NONE {
         p.ctx.exc_class = class;
         p.ctx.exc_reason = reason;
     }
-    p.raw_trace = gc::capture_trace(p);
     p.ctx.exc_trace = Eterm::NIL.0;
-    if !p.ctx.catch_sp.is_null() {
-        return p.ctx.catch_sp as u64;
-    }
-    // Uncaught: build the exit reason and terminate. `die_now` leaves this frame without
-    // unwinding it, so no heap-owning local may still be alive when it is called.
+    p.raw_trace = gc::capture_trace(p);
+    NON_VALUE
+}
+crate::gc_thunk!(
+    /// `beamrt_raise(ctx, class, reason)`: records the exception (class 0 keeps the pending
+    /// one) and its raw stack trace, and returns THE_NON_VALUE; the compiled caller then
+    /// propagates it by returning THE_NON_VALUE (or branches to its local handler).
+    beamrt_raise, beamrt_raise_legacy => raise_impl; (ctx: *mut ProcessCtx, class: u64, reason: u64)
+);
+
+/// Builds the exit reason of a process whose entry returned with an uncaught exception
+/// (`ctx.exc_class != 0`): `Reason` for `exit`, `{Reason, Stack}` for `error`,
+/// `{{nocatch, Reason}, Stack}` for `throw`.
+pub fn uncaught_exit_reason(p: &mut Process) -> OwnedTerm {
     let r = Eterm(p.ctx.exc_reason);
     let pcs = std::mem::take(&mut p.raw_trace);
     let exit = match p.ctx.exc_class {
@@ -224,90 +284,7 @@ extern "C" fn raise_impl(ctx: *mut ProcessCtx, class: u64, reason: u64) -> u64 {
         }),
     };
     p.raw_trace = pcs;
-    p.pending_exit = Some(exit);
-    scheduler::die_now(p)
-}
-
-#[cfg(target_arch = "x86_64")]
-#[unsafe(naked)]
-#[no_mangle]
-/// `beamrt_raise(ctx, class, reason) -> !` (class 0 rethrows the pending exception).
-/// Unwinds to the innermost catch frame `[handler_pc, prev_catch_sp, handler_sp]`.
-pub unsafe extern "C" fn beamrt_raise(ctx: *mut ProcessCtx, class: u64, reason: u64) -> ! {
-    core::arch::naked_asm!(
-        "mov rax, [rsp]",
-        "mov [rdi + {spc}], rax",
-        "lea rax, [rsp + 8]",
-        "mov [rdi + {ssp}], rax",
-        "mov rbx, rdi",
-        "mov rax, [rdi + {lo}]",
-        "cmp rsp, rax",
-        "jb 2f",
-        "mov rax, [rdi + {hi}]",
-        "cmp rsp, rax",
-        "jae 2f",
-        "mov rax, [rdi + {os_sp}]",
-        "test rax, rax",
-        "jz 2f",
-        "mov rsp, rax",
-        "2:",
-        "and rsp, -16",
-        "call {imp}",
-        "mov rcx, [rax + 8]",
-        "mov [rbx + {catch}], rcx",
-        "mov rsp, [rax + 16]",
-        "jmp qword ptr [rax]",
-        spc = const abi::CTX_OFF_SAVED_PC,
-        ssp = const abi::CTX_OFF_SAVED_SP,
-        lo = const crate::process::OFF_STACK_LO,
-        hi = const crate::process::OFF_STACK_HI,
-        os_sp = const abi::CTX_OFF_SCHED_OS_SP,
-        catch = const abi::CTX_OFF_CATCH_SP,
-        imp = sym raise_impl,
-    )
-}
-
-#[cfg(target_arch = "aarch64")]
-#[unsafe(naked)]
-#[no_mangle]
-/// `beamrt_raise(ctx, class, reason) -> !` (class 0 rethrows the pending exception).
-/// Unwinds to the innermost catch frame `[handler_pc, prev_catch_sp, handler_sp]`.
-pub unsafe extern "C" fn beamrt_raise(ctx: *mut ProcessCtx, class: u64, reason: u64) -> ! {
-    core::arch::naked_asm!(
-        "str x30, [x0, #{spc}]",
-        "mov x9, sp",
-        "str x9, [x0, #{ssp}]",
-        "mov x19, x0",
-        "ldr x9, [x0, #{lo}]",
-        "mov x10, sp",
-        "cmp x10, x9",
-        "b.lo 2f",
-        "ldr x9, [x0, #{hi}]",
-        "cmp x10, x9",
-        "b.hs 2f",
-        "ldr x9, [x0, #{os_sp}]",
-        "cbz x9, 2f",
-        "and x9, x9, #0xfffffffffffffff0",
-        "mov sp, x9",
-        "2:",
-        "mov x9, sp",
-        "and x9, x9, #0xfffffffffffffff0",
-        "mov sp, x9",
-        "bl {imp}",
-        "ldr x9, [x0, #8]",
-        "str x9, [x19, #{catch}]",
-        "ldr x9, [x0, #16]",
-        "mov sp, x9",
-        "ldr x9, [x0]",
-        "br x9",
-        spc = const abi::CTX_OFF_SAVED_PC,
-        ssp = const abi::CTX_OFF_SAVED_SP,
-        lo = const crate::process::OFF_STACK_LO,
-        hi = const crate::process::OFF_STACK_HI,
-        os_sp = const abi::CTX_OFF_SCHED_OS_SP,
-        catch = const abi::CTX_OFF_CATCH_SP,
-        imp = sym raise_impl,
-    )
+    exit
 }
 
 extern "C" fn build_stacktrace_impl(ctx: *mut ProcessCtx) -> u64 {
@@ -350,7 +327,10 @@ arith_helper!(beamrt_bif_int_div, div_impl, bif::int_div, "`A div B`.");
 arith_helper!(beamrt_bif_rem, rem_impl, bif::rem, "`A rem B`.");
 arith_helper!(beamrt_bif_fdiv, fdiv_impl, bif::fdiv, "`A / B`.");
 
-extern "C" fn cmp_impl(_ctx: *mut ProcessCtx, a: u64, b: u64) -> u64 {
+extern "C" fn cmp_impl(_ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64) -> u64 {
+    if exact != 0 {
+        return (!crate::term::eq_exact(Eterm(a), Eterm(b))) as u64;
+    }
     match crate::term::cmp(Eterm(a), Eterm(b)) {
         std::cmp::Ordering::Less => -1i64 as u64,
         std::cmp::Ordering::Equal => 0,
@@ -358,8 +338,9 @@ extern "C" fn cmp_impl(_ctx: *mut ProcessCtx, a: u64, b: u64) -> u64 {
     }
 }
 crate::os_thunk!(
-    /// Total term order (`==` semantics for numbers): returns -1, 0 or 1.
-    beamrt_bif_cmp => cmp_impl; (ctx: *mut ProcessCtx, a: u64, b: u64)
+    /// `beamrt_bif_cmp(ctx, A, B, Exact)`: `Exact == 0` → total term order with `==` number
+    /// semantics (-1, 0, 1); `Exact != 0` → 0 iff `A =:= B` (else 1).
+    beamrt_bif_cmp => cmp_impl; (ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64)
 );
 
 extern "C" fn eq_exact_impl(_ctx: *mut ProcessCtx, a: u64, b: u64) -> u64 {
@@ -393,47 +374,77 @@ extern "C" fn call_bif_impl(ctx: *mut ProcessCtx, idx: u64, args: *const u64) ->
 crate::blocking_thunk!(
     /// `beamrt_call_bif(ctx, bif_index, args) -> result`; long BIFs trap (the process yields
     /// and the BIF continues in the next time slice).
-    beamrt_call_bif => call_bif_impl; (ctx: *mut ProcessCtx, idx: u64, args: *const u64)
+    beamrt_call_bif, beamrt_call_bif_legacy => call_bif_impl; (ctx: *mut ProcessCtx, idx: u64, args: *const u64)
 );
 
-extern "C" fn bif_xregs_impl(ctx: *mut ProcessCtx) -> u64 {
-    let p = unsafe { from_ctx(ctx) };
-    let (idx, n) = p.pending_bif;
-    let argv: Vec<Eterm> = (0..n).map(|i| p.x(i)).collect();
-    match bif::call(p, idx, &argv) {
-        Ok(t) => t.0,
-        Err(e) if e.is_trap() => {
-            p.yield_reason = Y_YIELD;
-            BLOCK
-        }
-        Err(e) => fail(p, e),
+// ------------------------------------------------------------------------------------------
+// apply / funs (resolver protocol)
+// ------------------------------------------------------------------------------------------
+
+/// `beamc_xret` of the registered program (falls back to the runtime's own copy).
+static XRET: AtomicUsize = AtomicUsize::new(0);
+
+/// Address of the BEAM-ABI "return `x_regs[0]`" stub resolvers hand out after running a
+/// BIF or NIF themselves.
+pub fn xret_addr() -> usize {
+    match XRET.load(Ordering::Relaxed) {
+        0 => crate::asm_ctx::beamrt_xret as *const () as usize,
+        a => a,
     }
 }
-crate::blocking_thunk!(
-    /// Boxed-ABI trampoline for BIFs reached through `apply` (arguments in x registers).
-    beamrt_bif_xregs => bif_xregs_impl; (ctx: *mut ProcessCtx)
-);
 
-// ------------------------------------------------------------------------------------------
-// apply / funs
-// ------------------------------------------------------------------------------------------
+/// Registers the compiled program's `beamc_xret`.
+pub fn set_xret(addr: usize) {
+    XRET.store(addr, Ordering::Relaxed);
+}
 
-fn undef(p: &mut Process, m: Eterm, f: Eterm, arity: usize) -> u64 {
-    let _ = (m, f, arity);
+fn undef(p: &mut Process) -> u64 {
     fail(p, Exc::error(Eterm::from_atom(abi::ATOM_UNDEF)));
     0
 }
 
-/// Resolves `{M, F, Arity}` to a boxed entry point (0 + pending exception on failure).
+/// Runs BIF `idx` on `x_regs[0..arity]`: result into `x_regs[0]` and `beamc_xret` returned.
+fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
+    let argv: Vec<Eterm> = (0..arity).map(|i| p.x(i)).collect();
+    p.live_x = arity;
+    let r = bif::call(p, idx, &argv);
+    p.live_x = abi::CTX_X_REG_COUNT;
+    match r {
+        Ok(t) => {
+            p.set_x(0, t);
+            xret_addr() as u64
+        }
+        Err(e) if e.is_trap() => {
+            p.yield_reason = Y_YIELD;
+            BLOCK
+        }
+        Err(e) => {
+            fail(p, e);
+            0
+        }
+    }
+}
+
+/// Resolves `{M, F, Arity}` (arguments in `x_regs`) to an x-entry, or runs a NIF/BIF and
+/// returns `beamc_xret`; 0 with a pending exception on failure.
 extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let (m, f) = (Eterm(m), Eterm(f));
+    if arity as usize > abi::CTX_X_REG_COUNT {
+        return undef(p);
+    }
+    if m.is_atom() && f.is_atom() {
+        if let Some(nif) = crate::nif::lookup(m.atom_id(), f.atom_id(), arity as u32) {
+            return crate::nif_bridge::call_nif_xregs(p, &nif, arity as usize);
+        }
+    }
+    // BIFs win over compiled code of the same MFA (OTP modules such as `lists` export
+    // `nif_error` stubs for their BIFs, e.g. `lists:reverse/2`), like in ERTS.
+    if let Some(idx) = bif::lookup(m, f, arity as usize) {
+        return run_bif_xregs(p, idx, arity as usize);
+    }
     if let Some(code) = lookup_export(m, f, arity as u32) {
         return code as u64;
-    }
-    if let Some(idx) = bif::lookup(m, f, arity as usize) {
-        p.pending_bif = (idx, arity as usize);
-        return beamrt_bif_xregs as *const () as u64;
     }
     if m == atom::atom("erlang") && f == atom::atom("apply") && (arity == 2 || arity == 3) {
         // apply/2,3 through apply: unpack and resolve recursively.
@@ -457,14 +468,17 @@ extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
         }
         return resolve_fun_impl(ctx, tf.0, n as u64);
     }
-    undef(p, m, f, arity as usize)
+    undef(p)
 }
-crate::os_thunk!(
-    /// Resolves `{M, F, A}` to a boxed entry (0 on `undef`).
-    beamrt_resolve_mfa => resolve_mfa_impl; (ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
+crate::blocking_thunk!(
+    /// `beamrt_apply_mfa(ctx, M, F, Arity) -> entry`: resolver for remote calls, `apply` and
+    /// BIF calls (arguments in `x_regs`). Returns the x-entry to call with the BEAM ABI;
+    /// BIFs and NIFs are executed here and `beamc_xret` is returned (result in `x_regs[0]`);
+    /// 0 = exception pending (`undef`, BIF/NIF error).
+    beamrt_apply_mfa, beamrt_apply_mfa_legacy => resolve_mfa_impl; (ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
 );
 
-/// Resolves a fun applied to `arity` args (in `x_regs`) to a boxed entry; loads free vars.
+/// Resolves a fun applied to `arity` args (in `x_regs`) to an x-entry; loads free vars.
 extern "C" fn resolve_fun_impl(ctx: *mut ProcessCtx, fun: u64, arity: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let fun = Eterm(fun);
@@ -502,88 +516,51 @@ fn badarity(p: &mut Process, fun: Eterm, arity: u64) -> u64 {
     fail(p, Exc::error(r));
     0
 }
-crate::os_thunk!(
-    /// Resolves a fun call to a boxed entry (0 on `badfun`/`badarity`), loading free variables.
-    beamrt_resolve_fun => resolve_fun_impl; (ctx: *mut ProcessCtx, fun: u64, arity: u64)
+crate::blocking_thunk!(
+    /// `beamrt_apply_fun(ctx, Fun, Arity) -> entry`: resolver for fun calls (closures load
+    /// their free variables into `x_regs[Arity..]`); 0 on `badfun`/`badarity`.
+    beamrt_apply_fun, beamrt_apply_fun_legacy => resolve_fun_impl; (ctx: *mut ProcessCtx, fun: u64, arity: u64)
 );
 
-/// Generates `beamrt_apply_*`: resolve on the OS stack, then call the target on the
-/// process stack and return its result (THE_NON_VALUE + pending exception on failure).
-macro_rules! apply_helper {
-    ($(#[$m:meta])* $name:ident => $resolve:ident; ($($arg:ident : $ty:ty),*)) => {
-        $(#[$m])*
-        #[cfg(target_arch = "x86_64")]
-        #[unsafe(naked)]
-        #[no_mangle]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> u64 {
-            core::arch::naked_asm!(
-                "push rbx",
-                "mov rbx, rdi",
-                "call {resolve}",
-                "test rax, rax",
-                "jz 2f",
-                "mov rdi, rbx",
-                "pop rbx",
-                "jmp rax",
-                "2:",
-                "mov rax, {nv}",
-                "pop rbx",
-                "ret",
-                resolve = sym $resolve,
-                nv = const abi::TERM_THE_NON_VALUE,
-            )
-        }
-        $(#[$m])*
-        #[cfg(target_arch = "aarch64")]
-        #[unsafe(naked)]
-        #[no_mangle]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> u64 {
-            core::arch::naked_asm!(
-                "stp x19, x30, [sp, #-16]!",
-                "mov x19, x0",
-                "bl {resolve}",
-                "cbz x0, 2f",
-                "mov x9, x0",
-                "mov x0, x19",
-                "ldp x19, x30, [sp], #16",
-                "br x9",
-                "2:",
-                "mov x0, #{nv}",
-                "ldp x19, x30, [sp], #16",
-                "ret",
-                resolve = sym $resolve,
-                nv = const abi::TERM_THE_NON_VALUE,
-            )
-        }
-    };
+type FunKey = (usize, u32, u32);
+static FUN_ENTRIES: Mutex<Option<HashMap<FunKey, &'static FunEntry>>> = Mutex::new(None);
+
+/// Interned closure descriptor for x-entry `code` (`arity` user arguments, `nfree` free vars).
+pub fn fun_entry(code: usize, arity: u32, nfree: u32) -> &'static FunEntry {
+    let mut g = FUN_ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(HashMap::new);
+    m.entry((code, arity, nfree)).or_insert_with(|| {
+        let (module, name) = crate::program::fun_owner(code);
+        Box::leak(Box::new(FunEntry {
+            code,
+            module: module.0,
+            name: name.0,
+            arity,
+            num_free: nfree,
+            index: 0,
+            uniq: 0,
+        }))
+    })
 }
 
-apply_helper!(
-    /// `beamrt_apply_mfa(ctx, M, F, Arity)`: calls `M:F/Arity` (arguments in `x_regs`) and
-    /// returns its result. Tail-jumps into the target on the process stack.
-    beamrt_apply_mfa => beamrt_resolve_mfa; (ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
-);
-apply_helper!(
-    /// `beamrt_apply_fun(ctx, Fun, Arity)`: calls a closure or external fun.
-    beamrt_apply_fun => beamrt_resolve_fun; (ctx: *mut ProcessCtx, fun: u64, arity: u64)
-);
-
-extern "C" fn make_fun_impl(ctx: *mut ProcessCtx, entry: *const FunEntry, free: *const u64) -> u64 {
+extern "C" fn make_fun_impl(ctx: *mut ProcessCtx, xentry: u64, arity: u64, nfree: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    let n = unsafe { (*entry).num_free } as usize;
-    let fv: Vec<Eterm> = (0..n).map(|i| Eterm(unsafe { *free.add(i) })).collect();
-    heap::make_fun(p, entry, &fv).0
+    let nfree = (nfree as usize).min(abi::CTX_X_REG_COUNT);
+    let fe = fun_entry(xentry as usize, arity as u32, nfree as u32);
+    let fv: Vec<Eterm> = (0..nfree).map(|i| p.x(i)).collect();
+    heap::make_fun(p, fe, &fv).0
 }
 crate::os_thunk!(
-    /// `beamrt_make_fun(ctx, entry, free_vars) -> Fun` (`entry.num_free` words read from `free_vars`).
-    beamrt_make_fun => make_fun_impl; (ctx: *mut ProcessCtx, entry: *const FunEntry, free: *const u64)
+    /// `beamrt_make_fun(ctx, xentry, user_arity, nfree) -> Fun`: closure over the free
+    /// variables in `x_regs[0..nfree]` whose code is the x-entry `xentry`.
+    beamrt_make_fun => make_fun_impl; (ctx: *mut ProcessCtx, xentry: u64, arity: u64, nfree: u64)
 );
 
 // ------------------------------------------------------------------------------------------
 // Messaging
 // ------------------------------------------------------------------------------------------
 
-extern "C" fn send_impl(ctx: *mut ProcessCtx, dest: u64, msg: u64) -> u64 {
+extern "C" fn send_impl(ctx: *mut ProcessCtx, dest: u64, msg: u64, _move_unique: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     p.ctx.reds_left -= 1;
     match scheduler::send(Some(p), Eterm(dest), Eterm(msg), false) {
@@ -592,8 +569,9 @@ extern "C" fn send_impl(ctx: *mut ProcessCtx, dest: u64, msg: u64) -> u64 {
     }
 }
 crate::os_thunk!(
-    /// `Dest ! Msg` -> `Msg` (or THE_NON_VALUE with `badarg`).
-    beamrt_send => send_impl; (ctx: *mut ProcessCtx, dest: u64, msg: u64)
+    /// `beamrt_send(ctx, Dest, Msg, MoveUnique) -> Msg` (or THE_NON_VALUE with `badarg`).
+    /// `MoveUnique` is the compiler's hint that `Msg` is not used afterwards (copy anyway).
+    beamrt_send => send_impl; (ctx: *mut ProcessCtx, dest: u64, msg: u64, move_unique: u64)
 );
 
 extern "C" fn recv_peek_impl(ctx: *mut ProcessCtx) -> u64 {
@@ -639,14 +617,30 @@ crate::os_thunk!(
     beamrt_recv_remove => recv_remove_impl; (ctx: *mut ProcessCtx)
 );
 
-extern "C" fn recv_wait_impl(ctx: *mut ProcessCtx, timeout_ms: i64) -> u64 {
+/// Receive timeout term → milliseconds (-1 = infinity).
+fn timeout_ms(t: Eterm) -> i64 {
+    if t.0 == NON_VALUE || t == atom::atom("infinity") {
+        return -1;
+    }
+    match t.as_small() {
+        Some(v) if v >= 0 => v,
+        _ => -1,
+    }
+}
+
+extern "C" fn recv_wait_impl(ctx: *mut ProcessCtx, timeout: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    scheduler::recv_wait_body(p, timeout_ms)
+    match scheduler::recv_wait_body(p, timeout_ms(Eterm(timeout))) {
+        BLOCK => BLOCK,
+        1 => 0,
+        _ => 1,
+    }
 }
 crate::blocking_thunk!(
-    /// `wait`/`wait_timeout`: suspends until a new message (returns 1) or until the receive's
-    /// timeout (`timeout_ms`, -1 = infinity) expires (returns 0, scan reset).
-    beamrt_recv_wait => recv_wait_impl; (ctx: *mut ProcessCtx, timeout_ms: i64)
+    /// `beamrt_recv_wait(ctx, Timeout)`: suspends until a new message arrives (returns 0:
+    /// examine it) or until `Timeout` (a small number of milliseconds, `infinity`, or
+    /// THE_NON_VALUE for none) expires (returns 1, scan reset: take the `after` branch).
+    beamrt_recv_wait, beamrt_recv_wait_legacy => recv_wait_impl; (ctx: *mut ProcessCtx, timeout: u64)
 );
 
 extern "C" fn marker_reserve_impl(ctx: *mut ProcessCtx) -> u64 {
@@ -661,7 +655,7 @@ crate::os_thunk!(
 extern "C" fn marker_bind_impl(ctx: *mut ProcessCtx, marker: u64, r: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let r = Eterm(r);
-    if r.is_local_ref() {
+    if r.is_local_ref() && Eterm(marker).is_small() {
         p.mbox
             .marker_bind(Eterm(marker).small_value() as u64, r.word(0));
     }
@@ -826,27 +820,37 @@ crate::os_thunk!(
 // ------------------------------------------------------------------------------------------
 
 /// Entry of processes spawned through `spawn(Fun)` / `spawn(M, F, Args)`: `x0` holds the
-/// fun or `{M, F, Args}`.
+/// fun or `{M, F, Args}`. Resolves the target like a dynamic call (x-entry, BIF or NIF) and
+/// runs it with the BEAM ABI on this process stack.
 extern "C" fn apply_entry(ctx: *mut ProcessCtx) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let what = p.x(0);
-    unsafe {
-        if what.is_fun() {
-            beamrt_apply_fun(ctx, what.0, 0)
-        } else {
-            let e = what.tuple_elems();
-            let (m, f, args) = (e[0], e[1], e[2]);
-            let n = args
-                .proper_list_len()
-                .unwrap_or(0)
-                .min(abi::CTX_X_REG_COUNT);
-            for (i, a) in args.list_iter().enumerate().take(n) {
-                p.set_x(i, a);
-            }
-            beamrt_apply_mfa(ctx, m.0, f.0, n as u64)
+    let code = if what.is_fun() {
+        resolve_fun_impl(ctx, what.0, 0)
+    } else {
+        let e = what.tuple_elems();
+        let (m, f, args) = (e[0], e[1], e[2]);
+        let n = args
+            .proper_list_len()
+            .unwrap_or(0)
+            .min(abi::CTX_X_REG_COUNT);
+        for (i, a) in args.list_iter().enumerate().take(n) {
+            p.set_x(i, a);
         }
+        resolve_mfa_impl(ctx, m.0, f.0, n as u64)
+    };
+    if code == 0 || code == BLOCK {
+        return NON_VALUE;
     }
+    unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, code as usize) }
 }
+
+/// Virtual stack reservation of processes running compiled code (lazily committed, so only
+/// the depth actually reached costs memory): deep body recursion such as `lists:map/2` over
+/// a few hundred thousand elements must not overflow.
+pub const COMPILED_STACK_RESERVE: usize = 64 << 20;
+/// Reservation of the init process of a standalone executable.
+pub const INIT_STACK_RESERVE: usize = 1 << 30;
 
 fn spawn_common(p: &mut Process, a: &[Eterm], opts: SpawnOpts) -> Result<scheduler::Spawned, Exc> {
     let what = if a.len() == 1 {
@@ -860,6 +864,8 @@ fn spawn_common(p: &mut Process, a: &[Eterm], opts: SpawnOpts) -> Result<schedul
         }
         heap::make_tuple(p, &[a[0], a[1], a[2]])
     };
+    let mut opts = opts;
+    opts.stack_reserve = opts.stack_reserve.max(COMPILED_STACK_RESERVE);
     Ok(scheduler::spawn_compiled(
         apply_entry as *const () as usize,
         &[what],
@@ -944,18 +950,46 @@ pub fn b_function_exported(_p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> 
     ))
 }
 
-/// Program entry: starts the runtime, runs `entry` (boxed ABI) in the first process with
-/// `x0 = [Arg]` (charlists), waits for it and returns the exit status (0 = `normal`).
+/// Init process of a standalone executable: runs the `-on_load` functions, then the entry
+/// x-entry; returns its result (THE_NON_VALUE + pending exception on failure).
+extern "C" fn boot_entry(ctx: *mut ProcessCtx) -> u64 {
+    let Some(prog) = crate::program::current() else {
+        return NON_VALUE;
+    };
+    for f in &prog.on_load {
+        let r = unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, *f) };
+        if r == NON_VALUE {
+            return r;
+        }
+    }
+    if prog.desc.entry_arity == 1 {
+        let p = unsafe { from_ctx(ctx) };
+        let args = PLAIN_ARGS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let items: Vec<Eterm> = args.iter().map(|s| heap::make_charlist(p, s)).collect();
+        let argv = heap::make_list(p, &items);
+        p.set_x(0, argv);
+    }
+    unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, prog.desc.entry) }
+}
+
+/// Program entry called by the `main` that `beamc-driver` links into every standalone
+/// executable: registers the compiled program (atoms first, so program atom ids are
+/// global ids), starts the schedulers, runs the entry function `mod:fun/0` in the first
+/// process and returns the exit status (0 = `normal` exit; otherwise the exit reason is
+/// printed and 1 returned).
 ///
 /// # Safety
-/// `argv` must hold `argc` C strings; `entry` must be a boxed-ABI function.
+/// `argv` must hold `argc` C strings; `desc` must be the program's `beamc_program_desc`.
 #[no_mangle]
 pub unsafe extern "C" fn beamrt_entry_main(
     argc: i32,
     argv: *const *const core::ffi::c_char,
-    entry: extern "C" fn(*mut ProcessCtx) -> u64,
+    desc: *const crate::program::ProgramDesc,
 ) -> i32 {
-    scheduler::runtime();
+    if let Err(e) = crate::program::register(&*desc) {
+        eprintln!("beamrt: cannot register the compiled program: {}", e.0);
+        return 2;
+    }
     let args: Vec<String> = (1..argc.max(0) as usize)
         .map(|i| {
             core::ffi::CStr::from_ptr(*argv.add(i))
@@ -963,12 +997,17 @@ pub unsafe extern "C" fn beamrt_entry_main(
                 .into_owned()
         })
         .collect();
-    let argl = OwnedTerm::build(|f| {
-        let items: Vec<Eterm> = args.iter().map(|s| heap::make_charlist(f, s)).collect();
-        heap::make_list(f, &items)
-    });
-    let reason =
-        scheduler::spawn_compiled_and_wait(entry as usize, &[argl.term], SpawnOpts::default());
+    *PLAIN_ARGS.lock().unwrap_or_else(|e| e.into_inner()) = args;
+    scheduler::runtime();
+    crate::nif_bridge::install_hooks();
+    let reason = scheduler::spawn_compiled_and_wait(
+        boot_entry as *const () as usize,
+        &[],
+        SpawnOpts {
+            stack_reserve: INIT_STACK_RESERVE,
+            ..Default::default()
+        },
+    );
     if reason.term == Eterm::NORMAL {
         0
     } else {
@@ -976,3 +1015,6 @@ pub unsafe extern "C" fn beamrt_entry_main(
         1
     }
 }
+
+/// Command-line arguments after the program name (`init:get_plain_arguments/0`).
+pub static PLAIN_ARGS: Mutex<Vec<String>> = Mutex::new(Vec::new());

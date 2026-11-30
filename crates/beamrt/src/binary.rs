@@ -55,18 +55,14 @@ pub fn new_rc(v: Vec<u8>) -> *mut RcBinary {
 /// `(data base, bit offset, bit size)` of any bitstring term.
 pub fn parts(t: Eterm) -> (*const u8, u64, u64) {
     match t.subtag() {
-        abi::HDR_HEAP_BIN => (
-            unsafe { t.boxed_ptr().add(2) } as *const u8,
-            0,
-            t.word(0) * 8,
-        ),
+        abi::HDR_HEAP_BIN => (unsafe { t.boxed_ptr().add(2) } as *const u8, 0, t.word(0)),
         abi::HDR_REFC_BIN => {
             let rc = t.word(1) as *const RcBinary;
             (unsafe { (*rc).data }, 0, t.word(0) * 8)
         }
         abi::HDR_SUB_BIN => {
             let (b, o, _) = parts(t.word_term(2));
-            (b, o + t.word(1), t.word(0))
+            (b, o + (t.word(1) & !crate::prim::MATCH_CTX_FLAG), t.word(0))
         }
         _ => (core::ptr::null(), 0, 0),
     }

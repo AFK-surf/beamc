@@ -1,0 +1,191 @@
+//! Bridge between the process heap terms of compiled BEAM code (`crate::term`/`crate::heap`)
+//! and the `erl_nif` environment terms of the NIF layer (`crate::nif::heap`), plus the
+//! scheduler hooks the NIF layer needs (`enif_send`, `enif_whereis_pid`, ...).
+//!
+//! Immediates (small integers, atoms — one shared atom table —, local pids/ports, `[]`) have
+//! the same bits on both sides. Boxed terms whose word layouts differ between the two heaps
+//! (binaries, maps, references) are converted structurally when they cross the boundary:
+//! arguments are copied into the NIF environment's arena, the result (or exception reason)
+//! is copied back onto the calling process heap, so a C NIF receives and returns real
+//! `ERL_NIF_TERM`s and compiled code receives real `Eterm`s.
+
+use crate::bif::Exc;
+use crate::exports::{fail, xret_addr};
+use crate::heap::{self, TermAlloc};
+use crate::nif::heap::{self as nh, View};
+use crate::nif::{self, Caller, NifExport, NifOutcome, RuntimeHooks};
+use crate::process::Process;
+use crate::term::Eterm;
+use crate::{binary, map, scheduler};
+use beamc_core::abi;
+use std::sync::Arc;
+
+/// Deep-converts a process-heap term into the NIF arena `h`.
+pub fn to_nif(t: Eterm, h: &mut nh::Heap) -> nh::Term {
+    if t.is_immed() {
+        return t.0;
+    }
+    if t.is_cons() {
+        let mut elems = Vec::new();
+        let mut cur = t;
+        while cur.is_cons() {
+            elems.push(to_nif(cur.head(), h));
+            cur = cur.tail();
+        }
+        let tail = to_nif(cur, h);
+        return h.list_with_tail(&elems, tail);
+    }
+    match t.subtag() {
+        abi::HDR_TUPLE => {
+            let es: Vec<nh::Term> = t.tuple_elems().iter().map(|e| to_nif(*e, h)).collect();
+            h.tuple(&es)
+        }
+        abi::HDR_FLOAT => h.float(t.float_value()),
+        abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG => {
+            h.big_from_mag(t.subtag() == abi::HDR_BIGNUM_NEG, t.payload())
+        }
+        abi::HDR_HEAP_BIN | abi::HDR_REFC_BIN | abi::HDR_SUB_BIN => {
+            let bits = binary::bit_size(t) as usize;
+            let bytes = binary::to_bytes(t);
+            h.bitstring(&bytes, bits)
+        }
+        abi::HDR_MAP => {
+            let mut pairs = Vec::with_capacity(map::size(t));
+            map::for_each(t, &mut |k, v| pairs.push((k, v)));
+            let conv: Vec<(nh::Term, nh::Term)> = pairs
+                .into_iter()
+                .map(|(k, v)| (to_nif(k, h), to_nif(v, h)))
+                .collect();
+            h.map(&conv, false).unwrap_or(nh::NIL)
+        }
+        abi::HDR_EXPORT => h.export(t.word(0), t.word(1), t.word_term(2).small_value() as u8),
+        abi::HDR_REF => {
+            let id = t.word(0);
+            h.local_ref(&[id as u32, (id >> 32) as u32])
+        }
+        // Closures, native records and other runtime-private objects are passed through
+        // opaquely (NIFs may store and return them, not inspect them).
+        _ => t.0,
+    }
+}
+
+/// Deep-converts a NIF environment term onto a process heap / fragment.
+pub fn from_nif<A: TermAlloc + ?Sized>(t: nh::Term, a: &mut A) -> Eterm {
+    match nh::view(t) {
+        View::Small(_) | View::Atom(_) | View::Nil | View::LocalPid(_) | View::LocalPort(_) => {
+            Eterm(t)
+        }
+        View::Cons(_, _) => {
+            let mut elems = Vec::new();
+            let mut cur = t;
+            while let View::Cons(hd, tl) = nh::view(cur) {
+                elems.push(from_nif(hd, a));
+                cur = tl;
+            }
+            let tail = from_nif(cur, a);
+            heap::make_list_with_tail(a, &elems, tail)
+        }
+        View::Tuple(es) => {
+            let v: Vec<Eterm> = es.iter().map(|e| from_nif(*e, a)).collect();
+            heap::make_tuple(a, &v)
+        }
+        View::Float(f) => heap::make_float(a, f),
+        View::Big { neg, limbs } => heap::make_bignum(a, neg, limbs),
+        View::Binary { data, bits, .. } => {
+            let nbytes = bits.div_ceil(8);
+            let bytes = unsafe { core::slice::from_raw_parts(data, nbytes) };
+            let bin = heap::make_binary(a, bytes);
+            if bits % 8 == 0 {
+                bin
+            } else {
+                heap::make_sub_binary(a, bin, 0, bits as u64)
+            }
+        }
+        View::Map { keys, vals } => {
+            let pairs: Vec<(Eterm, Eterm)> = keys
+                .iter()
+                .zip(vals)
+                .map(|(k, v)| (from_nif(*k, a), from_nif(*v, a)))
+                .collect();
+            map::from_pairs(a, &pairs)
+        }
+        View::Export {
+            module,
+            function,
+            arity,
+        } => heap::make_export(a, Eterm(module), Eterm(function), arity as u32),
+        View::LocalRef(words) => {
+            let lo = words.first().copied().unwrap_or(0) & 0xFFFF_FFFF;
+            let hi = words.get(1).copied().unwrap_or(0) & 0xFFFF_FFFF;
+            heap::make_ref(a, lo | (hi << 32), 0)
+        }
+        // Opaque pass-through (runtime objects handed to the NIF unchanged).
+        _ => Eterm(t),
+    }
+}
+
+/// Runs `nif` on `x_regs[0..arity]` for the calling process: the result goes to `x_regs[0]`
+/// and `beamc_xret` is returned; a NIF exception (`enif_raise_exception`, badarg) is
+/// raised as `error:Reason` (returns 0).
+pub fn call_nif_xregs(p: &mut Process, nif: &Arc<NifExport>, arity: usize) -> u64 {
+    let mut h = nh::Heap::new();
+    let args: Vec<nh::Term> = (0..arity).map(|i| to_nif(p.x(i), &mut h)).collect();
+    let pid = p.pid().0;
+    let ctx = p.ctx_ptr();
+    let r = nif::call_nif(
+        nif,
+        &args,
+        Caller {
+            pid: Some(pid),
+            ctx,
+        },
+    );
+    match r.outcome {
+        NifOutcome::Return(t) => {
+            let v = from_nif(t, p);
+            p.set_x(0, v);
+            drop(r);
+            xret_addr() as u64
+        }
+        NifOutcome::Error(reason) => {
+            let v = from_nif(reason, p);
+            drop(r);
+            fail(p, Exc::error(v));
+            0
+        }
+    }
+}
+
+/// Scheduler services for the NIF layer (`enif_send`, `enif_whereis_pid`, ...).
+pub struct SchedulerHooks;
+
+impl RuntimeHooks for SchedulerHooks {
+    fn send(&self, to: nh::Term, msg: nh::OwnedTerm) -> bool {
+        let dest = Eterm(to);
+        let target = if dest.is_atom() {
+            match scheduler::whereis(dest) {
+                Some(d) => d,
+                None => return false,
+            }
+        } else {
+            dest
+        };
+        if !target.is_local_pid() || !scheduler::is_alive(target) {
+            return false;
+        }
+        let m = msg.term();
+        scheduler::send_external(target, |f| from_nif(m, f));
+        true
+    }
+    fn whereis(&self, name: nh::Term) -> Option<nh::Term> {
+        scheduler::whereis(Eterm(name)).map(|t| t.0)
+    }
+    fn is_process_alive(&self, pid: nh::Term) -> bool {
+        Eterm(pid).is_local_pid() && scheduler::is_alive(Eterm(pid))
+    }
+}
+
+/// Installs [`SchedulerHooks`] into the NIF layer (idempotent).
+pub fn install_hooks() {
+    nif::set_runtime_hooks(Arc::new(SchedulerHooks));
+}

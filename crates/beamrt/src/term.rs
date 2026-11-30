@@ -17,10 +17,10 @@
 //! | `HDR_EXPORT` | `[0] = module atom`, `[1] = function atom`, `[2] = arity small` | all |
 //! | `HDR_REFC_BIN` | `[0] = byte size` (raw), `[1] = *const RcBinary` (raw) | none (MSO list) |
 //! | `HDR_RESOURCE_BIN` | `[0] = *const OffHeapHeader` (raw), `[1] = aux` (raw) | none (MSO list) |
-//! | `HDR_HEAP_BIN` | `[0] = byte size` (raw, <= 64), `[1..] = bytes` | none |
+//! | `HDR_HEAP_BIN` | `[0] = bit size` (raw; runtime-built ones are <= 64 bytes, beamc literals may be larger), `[1..] = bytes` | none |
 //! | `HDR_SUB_BIN` | `[0] = bit size`, `[1] = bit offset` (raw), `[2] = orig heap/refc binary term` | `[2]` |
-//! | `HDR_MAP` | `[0] = meta small`, rest see `map.rs` (flat <= 32 keys / HAMT) | all |
-//! | `HDR_NATIVE_RECORD` | `[0] = RecordDesc id small`, `[1..] = field values in definition order` | all |
+//! | `HDR_MAP` | `[0] = meta small` (or a raw key count for beamc literal flatmaps), rest see `map.rs` | all |
+//! | `HDR_NATIVE_RECORD` | `[0] = module atom`, `[1] = name atom`, `[2..2+n] = field atoms`, `[2+n..2+2n] = values` (beamc literal layout) | all |
 //! | `HDR_EXT_PID/PORT` | `[0] = node atom`, `[1] = id small`, `[2] = creation small` | all |
 //! | `HDR_EXT_REF` | `[0] = node atom`, `[1] = creation small`, `[2..] = id words as smalls` | all |
 //!
@@ -701,8 +701,8 @@ pub fn hash_term(t: Eterm, seed: u64) -> u64 {
                 let d = crate::record::desc_of(cur);
                 h = mix(h, hash_term(d.module, seed));
                 h = mix(h, hash_term(d.name, seed));
-                for &w in &cur.payload()[1..] {
-                    h = mix(h, hash_term(Eterm(w), seed));
+                for i in 0..crate::record::field_count(cur) {
+                    h = mix(h, hash_term(crate::record::value(cur, i), seed));
                 }
                 return h;
             }
@@ -949,7 +949,7 @@ fn fmt_term(t: Eterm, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
                     f.write_str(",")?;
                 }
                 write!(f, "{} = ", format_atom(fld.atom_id()))?;
-                fmt_term(t.word_term(1 + i), f, depth + 1)?;
+                fmt_term(crate::record::value(t, i), f, depth + 1)?;
             }
             f.write_str("}")
         }

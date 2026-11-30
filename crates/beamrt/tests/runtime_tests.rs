@@ -740,8 +740,9 @@ mod fake_compiled {
     }
 
     /// `build_list(Tail = x0, N = x1)`: conses N..1 onto Tail, allocating every cell with
-    /// `beamrt_gc_alloc(ctx, 2, live = 0)` — the list survives GCs only through the
-    /// stack-map root in its frame — and calls `beamrt_yield` when reductions run out.
+    /// `beamrt_gc_alloc(ctx, 2)` (which only guarantees the space: the caller bumps `heap_top`,
+    /// like beamc code) — the list survives GCs only through the stack-map root in its
+    /// frame — and calls `beamrt_yield` when reductions run out.
     #[cfg(target_arch = "x86_64")]
     #[unsafe(naked)]
     pub extern "C" fn build_list(ctx: *mut ProcessCtx) -> u64 {
@@ -765,6 +766,8 @@ mod fake_compiled {
             "xor edx, edx",
             "call {gc_alloc}",
             "3:",
+            "lea rcx, [rax + 16]",
+            "mov [r12 + {htop}], rcx",
             "mov rcx, rbx",
             "shl rcx, 4",
             "or rcx, 15",
@@ -788,6 +791,7 @@ mod fake_compiled {
             x0 = const X0,
             x1 = const X1,
             reds = const abi::CTX_OFF_REDS_LEFT,
+            htop = const abi::CTX_OFF_HEAP_TOP,
             register = sym register_site,
             gc_alloc = sym beamrt_gc_alloc,
             yield_ = sym beamrt_yield,
@@ -816,6 +820,8 @@ mod fake_compiled {
             "mov x2, #0",
             "bl {gc_alloc}",
             "3:",
+            "add x9, x0, #16",
+            "str x9, [x19, #{htop}]",
             "lsl x9, x20, #4",
             "orr x9, x9, #15",
             "ldr x10, [sp]",
@@ -839,42 +845,31 @@ mod fake_compiled {
             x0 = const X0,
             x1 = const X1,
             reds = const abi::CTX_OFF_REDS_LEFT,
+            htop = const abi::CTX_OFF_HEAP_TOP,
             register = sym register_site,
             gc_alloc = sym beamrt_gc_alloc,
             yield_ = sym beamrt_yield,
         )
     }
 
-    /// `catch_raise(Reason = x0, Class = x1 as small)`: installs a catch frame, raises, and returns
-    /// the caught reason from the handler.
+    /// `catch_raise(Reason = x0, Class = x1 as small)`: raises through `beamrt_raise` (which
+    /// records the exception and returns, beamc style) and returns the pending reason, as a
+    /// local `try` handler reading the exception would.
     #[cfg(target_arch = "x86_64")]
     #[unsafe(naked)]
     pub extern "C" fn catch_raise(ctx: *mut ProcessCtx) -> u64 {
         core::arch::naked_asm!(
             "push rbx",
-            "sub rsp, 32",
-            "mov [rsp], rdi",
-            "lea rax, [rip + 5f]",
-            "mov [rsp + 8], rax",
-            "mov rax, [rdi + {catch}]",
-            "mov [rsp + 16], rax",
-            "mov [rsp + 24], rsp",
-            "lea rax, [rsp + 8]",
-            "mov [rdi + {catch}], rax",
+            "mov rbx, rdi",
             "mov rsi, [rdi + {x1}]",
             "sar rsi, 4",
             "mov rdx, [rdi + {x0}]",
             "call {raise}",
-            "ud2",
-            "5:",
-            "mov rdi, [rsp]",
-            "mov rax, [rdi + {reason}]",
-            "add rsp, 32",
+            "mov rax, [rbx + {reason}]",
             "pop rbx",
             "ret",
             x0 = const X0,
             x1 = const X1,
-            catch = const abi::CTX_OFF_CATCH_SP,
             reason = const abi::CTX_OFF_EXC_REASON,
             raise = sym beamrt_raise,
         )
@@ -884,37 +879,26 @@ mod fake_compiled {
     #[unsafe(naked)]
     pub extern "C" fn catch_raise(ctx: *mut ProcessCtx) -> u64 {
         core::arch::naked_asm!(
-            "sub sp, sp, #48",
-            "stp x29, x30, [sp, #32]",
-            "str x0, [sp]",
-            "adr x9, 5f",
-            "str x9, [sp, #8]",
-            "ldr x9, [x0, #{catch}]",
-            "str x9, [sp, #16]",
-            "mov x9, sp",
-            "str x9, [sp, #24]",
-            "add x9, sp, #8",
-            "str x9, [x0, #{catch}]",
+            "stp x29, x30, [sp, #-32]!",
+            "str x19, [sp, #16]",
+            "mov x19, x0",
             "ldr x1, [x0, #{x1}]",
             "asr x1, x1, #4",
             "ldr x2, [x0, #{x0}]",
             "bl {raise}",
-            "brk #1",
-            "5:",
-            "ldr x9, [sp]",
-            "ldr x0, [x9, #{reason}]",
-            "ldp x29, x30, [sp, #32]",
-            "add sp, sp, #48",
+            "ldr x0, [x19, #{reason}]",
+            "ldr x19, [sp, #16]",
+            "ldp x29, x30, [sp], #32",
             "ret",
             x0 = const X0,
             x1 = const X1,
-            catch = const abi::CTX_OFF_CATCH_SP,
             reason = const abi::CTX_OFF_EXC_REASON,
             raise = sym beamrt_raise,
         )
     }
 
-    /// `raise_uncaught(Reason = x0, Class = x1 as small)`: raises with no catch frame.
+    /// `raise_uncaught(Reason = x0, Class = x1 as small)`: raises and propagates THE_NON_VALUE
+    /// out of the process entry (uncaught: the process exits with the exception).
     #[cfg(target_arch = "x86_64")]
     #[unsafe(naked)]
     pub extern "C" fn raise_uncaught(ctx: *mut ProcessCtx) -> u64 {
@@ -926,9 +910,12 @@ mod fake_compiled {
             "sar rsi, 4",
             "mov rdx, [rdi + {x0}]",
             "call {raise}",
-            "ud2",
+            "add rsp, 8",
+            "mov eax, {nv}",
+            "ret",
             x0 = const X0,
             x1 = const X1,
+            nv = const abi::TERM_THE_NON_VALUE,
             raise = sym beamrt_raise,
         )
     }
@@ -943,9 +930,12 @@ mod fake_compiled {
             "asr x1, x1, #4",
             "ldr x2, [x0, #{x0}]",
             "bl {raise}",
-            "brk #1",
+            "ldp x29, x30, [sp], #16",
+            "mov x0, #{nv}",
+            "ret",
             x0 = const X0,
             x1 = const X1,
+            nv = const abi::TERM_THE_NON_VALUE,
             raise = sym beamrt_raise,
         )
     }
@@ -1001,11 +991,11 @@ mod fake_compiled {
         unsafe {
             let parent = (*ctx).x_regs[0];
             let ping = beamrt::atom::atom("ping").0;
-            beamrt_send(ctx, parent, beamrt::atom::atom("ready").0);
+            beamrt_send(ctx, parent, beamrt::atom::atom("ready").0, 0);
             loop {
                 let m = beamrt_recv_peek(ctx);
                 if m == abi::TERM_THE_NON_VALUE {
-                    if beamrt_recv_wait(ctx, 5000) == 0 {
+                    if beamrt_recv_wait(ctx, Eterm::small(5000).0) != 0 {
                         return beamrt::atom::atom("timeout").0;
                     }
                     continue;
@@ -1014,7 +1004,7 @@ mod fake_compiled {
                 if t.is_tuple() && t.tuple_elems().len() == 2 && t.tuple_elems()[0].0 == ping {
                     let from = t.tuple_elems()[1];
                     beamrt_recv_remove(ctx);
-                    beamrt_send(ctx, from.0, beamrt::atom::atom("pong").0);
+                    beamrt_send(ctx, from.0, beamrt::atom::atom("pong").0, 0);
                     return Eterm::OK.0;
                 }
                 beamrt_recv_next(ctx);
@@ -1066,7 +1056,11 @@ fn compiled_abi_catch_raise_and_uncaught_stacktrace() {
         let got = Eterm(fake_compiled::catch_raise(ctx));
         assert_eq!(format!("{got}"), "{my_error,7}");
         assert_eq!(p.process().ctx.exc_class, beamc_core::abi::EXC_ERROR);
-        assert!(p.process().ctx.catch_sp.is_null(), "catch frame popped");
+        assert!(
+            p.process().ctx.catch_sp.is_null(),
+            "no catch frames in the beamc ABI"
+        );
+        p.process().ctx.exc_class = beamc_core::abi::EXC_NONE;
     });
     assert_eq!(r, "normal");
     fake_compiled::register_raise_pcln();
@@ -1110,58 +1104,53 @@ fn compiled_abi_apply_funs_spawn_and_receive() {
         1,
         fake_compiled::echo as *const () as usize,
     );
-    static ADD_FREE: beamrt::term::FunEntry = beamrt::term::FunEntry {
-        code: 0,
-        module: 0,
-        name: 0,
-        arity: 1,
-        num_free: 1,
-        index: 0,
-        uniq: 0,
-    };
     let r = run(|p| {
         let ctx = p.process().ctx_ptr();
         unsafe {
-            // apply M:F/A to a compiled export.
+            // Resolver protocol (beamc): apply M:F/A returns the export's boxed entry, which
+            // the caller then calls with the arguments still in the x registers.
             p.set_x(0, Eterm::small(41));
-            assert_eq!(
-                Eterm(beamrt_apply_mfa(ctx, a("fake_mod").0, a("add_one").0, 1)),
-                Eterm::small(42)
-            );
-            // apply to a BIF (boxed trampoline).
+            let code = beamrt_apply_mfa(ctx, a("fake_mod").0, a("add_one").0, 1);
+            assert_eq!(code as usize, fake_compiled::add_one as *const () as usize);
+            assert_eq!(Eterm(fake_compiled::add_one(ctx)), Eterm::small(42));
+            // A BIF runs inside the resolver: result in x0, `beamc_xret` returned.
             let t = p.tuple(&[a("x"), a("y")]);
             p.set_x(0, Eterm::small(2));
             p.set_x(1, t);
-            assert_eq!(
-                Eterm(beamrt_apply_mfa(ctx, a("erlang").0, a("element").0, 2)),
-                a("y")
-            );
+            let code = beamrt_apply_mfa(ctx, a("erlang").0, a("element").0, 2);
+            assert_eq!(code as usize, beamrt::exports::xret_addr());
+            assert_eq!(p.x(0), a("y"));
             // undef.
-            assert_eq!(
-                beamrt_apply_mfa(ctx, a("nope").0, a("nope").0, 0),
-                beamc_core::abi::TERM_THE_NON_VALUE
-            );
+            assert_eq!(beamrt_apply_mfa(ctx, a("nope").0, a("nope").0, 0), 0);
             assert_eq!(Eterm(p.process().ctx.exc_reason), a("undef"));
-            // Closure with one free variable.
-            let entry = beamrt::term::FunEntry {
-                code: fake_compiled::add_free as *const () as usize,
-                module: a("fake_mod").0,
-                ..ADD_FREE
-            };
-            let free = [Eterm::small(100).0];
-            let fun = Eterm(beamrt_make_fun(ctx, &entry, free.as_ptr()));
+            // Closure with one free variable (`beamrt_make_fun(ctx, xentry, arity, nfree)`
+            // takes the free variables from x0..).
+            p.set_x(0, Eterm::small(100));
+            let fun = Eterm(beamrt_make_fun(
+                ctx,
+                fake_compiled::add_free as *const () as u64,
+                1,
+                1,
+            ));
+            assert!(fun.is_fun());
             p.set_x(0, Eterm::small(5));
-            assert_eq!(Eterm(beamrt_apply_fun(ctx, fun.0, 1)), Eterm::small(105));
-            // badarity.
+            let code = beamrt_apply_fun(ctx, fun.0, 1);
+            assert_eq!(code as usize, fake_compiled::add_free as *const () as usize);
             assert_eq!(
-                beamrt_apply_fun(ctx, fun.0, 2),
-                beamc_core::abi::TERM_THE_NON_VALUE
+                p.x(1),
+                Eterm::small(100),
+                "free variable loaded after the args"
             );
+            assert_eq!(Eterm(fake_compiled::add_free(ctx)), Eterm::small(105));
+            // badarity.
+            assert_eq!(beamrt_apply_fun(ctx, fun.0, 2), 0);
             assert!(format!("{}", Eterm(p.process().ctx.exc_reason)).starts_with("{badarity,"));
             // External fun.
             let ext = heap::make_export(p.process(), a("fake_mod"), a("add_one"), 1);
             p.set_x(0, Eterm::small(9));
-            assert_eq!(Eterm(beamrt_apply_fun(ctx, ext.0, 1)), Eterm::small(10));
+            let code = beamrt_apply_fun(ctx, ext.0, 1);
+            assert_eq!(code as usize, fake_compiled::add_one as *const () as usize);
+            assert_eq!(Eterm(fake_compiled::add_one(ctx)), Eterm::small(10));
             // Overflowing arithmetic through the helpers.
             let big = Eterm(beamrt_bif_mul(
                 ctx,
@@ -1174,7 +1163,15 @@ fn compiled_abi_apply_funs_spawn_and_receive() {
                 beamc_core::abi::TERM_THE_NON_VALUE
             );
             assert_eq!(Eterm(p.process().ctx.exc_reason), a("badarith"));
-            assert_eq!(beamrt_bif_cmp(ctx, Eterm::small(1).0, a("a").0) as i64, -1);
+            assert_eq!(
+                beamrt_bif_cmp(ctx, Eterm::small(1).0, a("a").0, 0) as i64,
+                -1
+            );
+            assert_eq!(
+                beamrt_bif_cmp(ctx, Eterm::small(1).0, Eterm::small(1).0, 1),
+                0
+            );
+            assert_ne!(beamrt_bif_cmp(ctx, Eterm::small(1).0, a("a").0, 1), 0);
             // Stack growth is O(1) and bounded.
             let lim0 = p.process().ctx.stack_limit as u64;
             let lim1 = beamrt_grow_stack(ctx, 4096);

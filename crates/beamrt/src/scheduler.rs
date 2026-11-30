@@ -604,10 +604,15 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
     p.reductions += (abi::CONTEXT_REDS - p.ctx.reds_left).max(0) as u64;
     match p.yield_reason {
         Y_EXIT => {
+            // A compiled entry that returned THE_NON_VALUE propagated an uncaught exception.
+            let uncaught = matches!(p.entry, Entry::Compiled(_))
+                && p.ret_val == abi::TERM_THE_NON_VALUE
+                && p.ctx.exc_class != abi::EXC_NONE;
             let r = p
                 .exit_reason
                 .take()
                 .or_else(|| p.pending_exit.take())
+                .or_else(|| uncaught.then(|| crate::exports::uncaught_exit_reason(p)))
                 .unwrap_or_else(|| OwnedTerm::immediate(Eterm::NORMAL));
             finalize(pr, r);
         }

@@ -1,16 +1,22 @@
 //! `beamc` CLI driver: compiles closed-world OTP 29 `.beam` files into ELF64 / Mach-O objects and
-//! standalone executables. (Track 2: opus-backend)
+//! standalone native executables linked against `libbeamrt.a`.
 
 use std::path::PathBuf;
 
-use beamc_core::compile_program;
-use beamc_core::witness::ProgramWitness;
 use beamc_driver::cas::{module_key, program_key, Cas};
-use beamc_driver::link::{host_target, link, LinkOptions};
-use beamc_driver::{parse_target, write_object};
+use beamc_driver::link::{host_target, link, link_executable, LinkOptions};
+use beamc_driver::{
+    append_entry_glue, compile_beams, entry_xentry_symbol, parse_target, write_object,
+};
 
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64] [-o out] \
-[--emit obj|exe] [--cache-dir DIR] [--runtime libbeamrt.a]... [--link-extra file]... <module.beam>...";
+[--emit obj|exe] [--entry mod:fun[/1]] [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
+[--link-extra file]... <module.beam>...
+
+  --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
+                               Argv = command-line arguments as strings) in the first process
+                               (needs --runtime path/to/libbeamrt.a or $BEAMRT_LIB)
+  --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)";
 
 fn fail(msg: impl std::fmt::Display) -> ! {
     eprintln!("beamc: {msg}");
@@ -30,6 +36,8 @@ fn main() {
     let mut runtime_libs = Vec::new();
     let mut extra = Vec::new();
     let mut inputs = Vec::new();
+    let mut entry: Option<(String, String, u16)> = None;
+    let mut use_oracle = true;
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
@@ -55,6 +63,26 @@ fn main() {
                     other => fail(format!("unknown --emit {other}")),
                 };
                 i += 2;
+            }
+            "--entry" => {
+                let v = next();
+                let (mf, arity) = match v.rsplit_once('/') {
+                    Some((mf, a)) => (
+                        mf.to_string(),
+                        a.parse::<u16>()
+                            .unwrap_or_else(|_| fail("--entry expects mod:fun[/0|/1]")),
+                    ),
+                    None => (v.clone(), 0),
+                };
+                let (m, f) = mf
+                    .split_once(':')
+                    .unwrap_or_else(|| fail("--entry expects mod:fun[/0|/1]"));
+                entry = Some((m.to_string(), f.to_string(), arity));
+                i += 2;
+            }
+            "--no-opt" => {
+                use_oracle = false;
+                i += 1;
             }
             "--cache-dir" => {
                 cache_dir = Some(PathBuf::from(next()));
@@ -82,9 +110,8 @@ fn main() {
         })
         .collect();
     let slices: Vec<&[u8]> = owned.iter().map(|v| v.as_slice()).collect();
-    let witness = ProgramWitness::default();
     let build = || -> Result<Vec<u8>, String> {
-        let compiled = compile_program(&slices, target, &witness)
+        let mut compiled = compile_beams(&slices, target, use_oracle)
             .map_err(|e| format!("compile error [{}]: {}", e.stage, e.message))?;
         eprintln!(
             "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {:?}",
@@ -93,13 +120,22 @@ fn main() {
             compiled.stack_maps.len(),
             compiled.target
         );
+        if let Some((m, f, a)) = &entry {
+            let x = entry_xentry_symbol(&compiled, m, f, *a)?;
+            append_entry_glue(&mut compiled, &x, *a)?;
+        }
         write_object(&compiled)
     };
     let object = match &cache_dir {
         Some(dir) => {
             let cas = Cas::open(dir).unwrap_or_else(|e| fail(format!("cache: {e}")));
             let keys: Vec<_> = owned.iter().map(|m| module_key(target, m, b"")).collect();
-            let key = program_key(target, &keys, b"");
+            let mut salt = Vec::new();
+            if let Some((m, f, a)) = &entry {
+                salt.extend_from_slice(format!("entry={m}:{f}/{a};").as_bytes());
+            }
+            salt.extend_from_slice(if use_oracle { b"opt" } else { b"no-opt" });
+            let key = program_key(target, &keys, &salt);
             if let Some(b) = cas.get(&key) {
                 eprintln!("beamc: cache hit {}", key.hex());
                 b
@@ -116,16 +152,28 @@ fn main() {
     if emit_exe {
         let obj = out.with_extension("beamc.o");
         std::fs::write(&obj, &object).unwrap_or_else(|e| fail(e));
-        let mut inputs = vec![obj];
-        inputs.extend(extra);
-        link(&LinkOptions {
-            target,
-            inputs,
-            runtime_libs,
-            output: out.clone(),
-            extra_args: Vec::new(),
-        })
-        .unwrap_or_else(|e| fail(e));
+        if entry.is_some() {
+            let rt = runtime_libs
+                .first()
+                .cloned()
+                .or_else(|| std::env::var_os("BEAMRT_LIB").map(PathBuf::from))
+                .unwrap_or_else(|| {
+                    fail("--emit exe --entry needs --runtime libbeamrt.a (or $BEAMRT_LIB)")
+                });
+            link_executable(target, obj, rt, out.clone(), extra).unwrap_or_else(|e| fail(e));
+        } else {
+            // Legacy harness mode: the caller supplies `main` through --link-extra.
+            let mut inputs = vec![obj];
+            inputs.extend(extra);
+            link(&LinkOptions {
+                target,
+                inputs,
+                runtime_libs,
+                output: out.clone(),
+                extra_args: Vec::new(),
+            })
+            .unwrap_or_else(|e| fail(e));
+        }
     } else {
         std::fs::write(&out, &object).unwrap_or_else(|e| fail(e));
     }
