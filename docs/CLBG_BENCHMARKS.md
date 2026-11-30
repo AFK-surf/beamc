@@ -17,9 +17,9 @@ programs and OTP 29.1.2 BeamAsm.
   shim, `rpc:pmap/3`, gap G6). Run E below is Track 8A on `main` @ `ac796f6` (PRs #16–#18,
   incl. Track 8C's float work), run D the same on `d121a3b`; runs A–C are Track 7D's
   (history, before this work).
-- **Track 9C (runtime hot paths, `beamrt` only):** run F below, `main` @ `30b7268` and the
-  Track 9C branch alternated back to back on the same host: knucleotide 6.8× faster, pidigits
-  2.4×, revcomp 4.9×, fasta 6%, every other program unchanged or faster; what changed and why
+- **Track 9C (runtime hot paths, `beamrt` only):** run F below, `main` @ `e5c1031` and the
+  Track 9C branch alternated back to back on the same host: knucleotide 7.1× faster, pidigits
+  2.2×, revcomp 9.8×, fasta 8%, every other program unchanged or faster; what changed and why
   in §3a.
 
 ```sh
@@ -104,14 +104,31 @@ for `fasta <N>`. `stdout` compares the full output of the last run (`beamc == er
 All runs are shown in full, unedited; treat single numbers as ±50% and the ratios as
 order-of-magnitude. Re-run on a quiet machine before quoting a number.
 
-### Run F — Track 9C vs `main` @ `30b7268`, back to back, all 10
+### Run F — Track 9C rebased on `main` @ `e5c1031`, back to back with `main`, all 10
 
-18:00–18:08 UTC, load 5.8–11.6 (column `load`: the 1-minute load average seen during that
-task's rounds). Unlike runs A–E, the two beamc builds are **alternated** in the same time
-window: for each task, 9 rounds of {main, branch, Go, BeamAsm} (order reversed every other
-round), median wall time per column, the executables built by the bench mode above from each
-tree (`TMPDIR` kept). `stdout`: the full output of every round of both builds is identical to
-`erl`'s.
+`main` @ `e5c1031` already has Tracks 9B, 10A (inline `trunc`/`rem`/`div`, hardware float
+compare) and 7E. 18:14–18:23 UTC, load 6.8–18.8 (column `load`: the 1-minute load average
+seen during that task's rounds). Unlike runs A–E, the two beamc builds are **alternated** in
+the same time window: for each task, 9 rounds of {main, branch, Go, BeamAsm} (order reversed
+every other round), median wall time per column, each tree's executables built by the bench
+mode above (`TMPDIR` kept). `stdout`: the full output of every round of both builds is
+identical to `erl`'s.
+
+| task | N | main e5c1031 (ms) | this branch (ms) | change | Go (ms) | BeamAsm (ms) | branch/Go | branch/BeamAsm | main/BeamAsm | stdout | load |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| binarytrees | 18 | 333.9 | 286.8 | -14.1% | 962.4 | 531.4 | 0.30x | 0.54x | 0.63x | new == base == erl | 17.4–18.8 |
+| fannkuchredux | 10 | 383.5 | 380.8 | -0.7% | 120.1 | 424.9 | 3.17x | 0.90x | 0.90x | new == base == erl | 16.7–18.0 |
+| fasta | 2500000 | 1047.8 | 966.1 | -7.8% | 119.5 | 1824.4 | 8.08x | 0.53x | 0.57x | new == base == erl | 12.4–16.7 |
+| knucleotide | 250000 | 3601.1 | 509.7 | -85.8% | 136.3 | 547.3 | 3.74x | 0.93x | 6.58x | new == base == erl | 9.0–12.4 |
+| mandelbrot | 2000 | 135.1 | 130.6 | -3.3% | 22.5 | 455.0 | 5.80x | 0.29x | 0.30x | new == base == erl | 8.6–10.6 |
+| nbody | 200000 | 314.8 | 302.0 | -4.1% | 12.8 | 404.2 | 23.53x | 0.75x | 0.78x | new == base == erl | 9.9–10.6 |
+| pidigits | 5000 | 936.4 | 420.0 | -55.1% | 314.6 | 832.0 | 1.33x | 0.50x | 1.13x | new == base == erl | 8.2–9.9 |
+| regexredux | 250000 | 139.8 | 125.5 | -10.2% | 448.0 | 524.6 | 0.28x | 0.24x | 0.27x | new == base == erl | 7.2–7.8 |
+| revcomp | 50000 | 211.0 | 21.5 | -89.8% | 4.9 | 160.8 | 4.42x | 0.13x | 1.31x | new == base == erl | 6.8–7.2 |
+| spectralnorm | 1000 | 77.5 | 76.4 | -1.5% | 24.5 | 320.3 | 3.11x | 0.24x | 0.24x | new == base == erl | 6.8–7.2 |
+
+The same comparison before the rebase, against `main` @ `30b7268` (18:00–18:08 UTC, load
+5.8–11.6, 9 rounds):
 
 | task | N | main 30b7268 (ms) | this branch (ms) | change | Go (ms) | BeamAsm (ms) | branch/Go | branch/BeamAsm | main/BeamAsm | stdout | load |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -126,23 +143,23 @@ tree (`TMPDIR` kept). `stdout`: the full output of every round of both builds is
 | revcomp | 50000 | 120.9 | 24.8 | -79.5% | 4.7 | 181.5 | 5.24x | 0.14x | 0.67x | new == base == erl | 6.6–7.0 |
 | spectralnorm | 1000 | 385.4 | 406.5 | +5.5% | 25.5 | 313.6 | 15.94x | 1.30x | 1.23x | new == base == erl | 5.8–6.6 |
 
-Re-run of the two slowest-moving rows with 21 rounds (18:10 UTC, load 4.0–10.1): nbody 574.5 →
+Re-run of two rows of that table with 21 rounds (18:10 UTC, load 4.0–10.1): nbody 574.5 →
 567.0 ms (−1.3%), spectralnorm 624.9 → 600.2 ms (−3.9%; `perf stat -r 15`: 3814 → 3683 ms task
-clock, ±0.8%) — run F's +5.5% for spectralnorm is noise, not a regression.
+clock, ±0.8%): its +5.5% above is noise, not a regression.
 
 Reading run F (all 10, nothing omitted):
 
-- **Changed by this track:** knucleotide 4206 → 618 ms (**−85%**, 5.71× → **0.84× BeamAsm**,
-  34× → 3.4× Go), pidigits 961 → 401 ms (**−58%**, 1.17× → **0.49× BeamAsm**, 1.24× Go),
-  revcomp 121 → 25 ms (**−80%**, 0.14× BeamAsm), fasta 1753 → 1655 ms (−6%, 1.24× BeamAsm).
-- **Unchanged within noise or slightly faster** (shared paths: GC block pool, safepoint
-  collection, atom/code-map caches): binarytrees −6%, fannkuchredux −3%, mandelbrot −4%,
-  nbody −0.3% (−1.3% in 21 rounds), regexredux −6%, spectralnorm (see above).
-- **Targets not reached:** knucleotide ≤ 500 ms (618 ms here; 525 ms in the bench-mode run at
-  18:02, BeamAsm 634 ms there), pidigits ≤ 290 ms (401 ms; Go 322 ms in this run). What is
-  left is mostly on the compiler side (§3a, follow-ups).
-- Score with run F: **≤ 1.0× BeamAsm: 6 / 10** (binarytrees, fannkuchredux, knucleotide,
-  pidigits, regexredux, revcomp); ≤ 1.0× Go: 2 / 10 (binarytrees, regexredux).
+- **Changed by this track:** knucleotide 3601 → 510 ms (**−86%**, 6.58× → **0.93× BeamAsm**,
+  3.7× Go), pidigits 936 → 420 ms (**−55%**, 1.13× → **0.50× BeamAsm**, 1.33× Go), revcomp
+  211 → 22 ms (**−90%**, 1.31× → 0.13× BeamAsm), fasta 1048 → 966 ms (−8%, 0.53× BeamAsm; most
+  of fasta's gain since run E is Track 10A's inline `trunc`/`rem`).
+- **Every other program unchanged within noise or faster** (shared paths: GC block pool,
+  safepoint collection, cached atoms / code map): binarytrees −14%, fannkuchredux −0.7%,
+  mandelbrot −3%, nbody −4%, regexredux −10%, spectralnorm −1.5%.
+- **Targets not reached:** knucleotide ≤ 500 ms (510 ms here), pidigits ≤ 290 ms (420 ms; Go
+  315 ms in this run). What is left is mostly compiler-side (§3a, follow-ups).
+- Score with run F: **≤ 1.0× BeamAsm: 10 / 10**; ≤ 1.0× Go: 2 / 10 (binarytrees,
+  regexredux).
 
 ### Run E — Track 8A rebased on `main` @ `ac796f6` (with Track 8C's float work), all 10
 
@@ -294,7 +311,7 @@ Reading the matrix (all 10, nothing omitted):
 
 ## 3a. Track 9C: runtime hot paths (profiles, causes, changes)
 
-Profiles: `perf record --call-graph dwarf` of the run-E executables at benchmark size, then of
+Profiles: `perf record --call-graph dwarf` of `main` @ `30b7268` executables at benchmark size, then of
 the branch's (percentages are of all samples, children included unless marked *self*).
 
 **knucleotide** (`main`: 3.8–4.9 s). 76% under `ets_update_counter` (via `beamrt_apply_mfa`):
@@ -364,8 +381,9 @@ arithmetic itself (Go: assembly `mulAddVWW`/`addVV`).
 **fasta** (`main`: 1.6–1.9 s). `beamrt_apply_mfa` 43% (`trunc/1` 17% of it, of which
 `Int::from_f64_trunc` building a one-limb `Vec` 8.4%; `rem/2` 6%), GC 20%, `beamrt_prim`
 18% (float primitives), `port_command` + `flatten_iolist` 4.5%. Changed: `trunc`/`round`/
-`floor`/`ceil` of a float in the small range return the small directly. The rest is
-compiler-side (follow-ups).
+`floor`/`ceil` of a float in the small range return the small directly (on `e5c1031`
+Track 10A inlines `trunc`/`rem` in compiled code, which removes most of the rest; fasta then
+gains from the shared GC/dispatch changes).
 
 **revcomp** (`main`: 115–150 ms). `bs_create` → `put_bitstring` → `realloc` 57%, page
 faults 28%: `loop(<<Buf/binary, Line/binary>>)` copied the whole accumulated buffer into a
@@ -381,10 +399,10 @@ as OTP 29.
 
 ### Track 9C follow-ups (compiler side, `beamc-core` / `beamc-oracle`)
 
-1. **Static BIF binding** (P0-c rest): `ets:update_counter/3`, `ets:insert/2`, `trunc/1`,
-   `rem/2` are resolved through `beamrt_apply_mfa` on every call (OS-stack switch + lookup).
-   Calling the BIF entry directly per call site (closed world) is the largest item left in
-   knucleotide and fasta.
+1. **Static BIF binding** (P0-c rest): `ets:update_counter/3` and `ets:insert/2` are
+   resolved through `beamrt_apply_mfa` on every call (OS-stack switch + lookup; Track 10A
+   already inlined `trunc`/`rem`/`div`). Calling the BIF entry directly per call site
+   (closed world) is the largest item left in knucleotide.
 2. **Catch without stacktrace:** `try ... catch error:badarg -> ...` (no `:St`) still calls
    `OP_GET_EXCEPTION`, which builds the raw-stacktrace tuple; it could skip it when the
    handler neither uses nor rethrows it.
@@ -478,7 +496,7 @@ fannkuchredux's `put/2`, `get/1` still go through `beamrt_apply_mfa`.
 **P2. G6: `rpc:pmap/3`** (binarytrees) needs the kernel `rex` server / `erpc` in a standalone
 executable (or a closed-world `rpc` that spawns locally, which is what the shim does).
 
-**knucleotide**: profiled and fixed on the runtime side by Track 9C (§3a: 5.7× → 0.84×
+**knucleotide**: profiled and fixed on the runtime side by Track 9C (§3a: 6.6× → 0.93×
 BeamAsm); the rest is the compiler-side follow-ups listed there.
 
 ### History: the Track 7D gap list
