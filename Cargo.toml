@@ -17,3 +17,15 @@ license = "Apache-2.0"
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+
+# Track 8B: debug builds run the compiler and runtime test suites, which are dominated by
+# `beamc-core` / `beamc-oracle` work; optimize those (and dependencies) even in dev while the
+# crates being edited (`beamc-driver`, `beamrt`, tests) keep fast unoptimized rebuilds.
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.dev.package.beamc-core]
+opt-level = 2
+
+[profile.dev.package.beamc-oracle]
+opt-level = 2
