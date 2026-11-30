@@ -8,7 +8,9 @@
 //!  2. registers are allocatable for the target (Track 2 canonical sets: pinned
 //!     `r13/r14/r15` resp. `x26/x27/x28`, `rsp`, `x18/x29/x30/sp`, scratch `r10/r11`,
 //!     `x15/x16/x17`, `xmm15`/`v31` excluded) and
-//!     of the right class (`F64` in FP registers, everything else in GPRs);
+//!     of the right class: every value, `F64` included, lives in a GPR (the Track 2
+//!     backend keeps unboxed floats as bit patterns in GPRs and its own validator,
+//!     `mach::validate_regalloc`, rejects FP registers), see `value_in_fpr`;
 //!  3. spill slots are 8-aligned and inside `frame_size`;
 //!  4. no two simultaneously live values share a location (SSA interference: a def
 //!     interferes with everything live after it, including the live-in of its side exit);
@@ -37,6 +39,11 @@ pub const AARCH64_FPR: [u8; 31] = [
     32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60,
     61, 62,
 ];
+
+/// Register class of a value as consumed by `mach`: always the GPR class (`false`).
+pub fn value_in_fpr(_t: ValType) -> bool {
+    false
+}
 
 pub fn allocatable(target: Target, fp: bool) -> &'static [u8] {
     match (target, fp) {
@@ -180,7 +187,7 @@ pub fn validate_function(
         if v.0 as usize >= nv {
             return Err(fail("assignment for unknown value", f));
         }
-        let fp = f.val_types[v.0 as usize] == ValType::F64;
+        let fp = value_in_fpr(f.val_types[v.0 as usize]);
         match l {
             PhysLoc::Reg(r) => {
                 if !in_set(allocatable(target, fp), r) {
@@ -269,7 +276,7 @@ pub fn validate_function(
                 d += 1;
             }
             // Values live across a call must be spilled.
-            if ir::is_call_like(ins) {
+            if ir::is_call_like(f, ins) {
                 let mut across = live.clone();
                 if let Some(t) = side {
                     across.union_with(&live_in[t.0 as usize]);

@@ -4192,6 +4192,14 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
                         label: else_bb.0,
                     },
                 );
+            } else if then_args.is_empty() && else_args.is_empty() && else_bb.0 == next {
+                emit(
+                    s,
+                    MachOp::Jcc {
+                        cond: ct,
+                        label: then_bb.0,
+                    },
+                );
             } else if else_args.is_empty() && else_bb.0 == next {
                 // Fall through into `else`; the `then` edge (with its moves) goes out of line.
                 let l = new_label(s);
@@ -4423,6 +4431,90 @@ fn peephole(ops: &[MachOp]) -> Vec<MachOp> {
         i += 1;
     }
     out
+}
+
+/// Blocks ending in `Raise` / `Unreachable` (other than the entry) are laid out last.
+fn is_cold_block(f: &SsaFunction, b: usize) -> bool {
+    match &f.blocks[b].term {
+        SsaTerm::Raise { .. } | SsaTerm::Unreachable => b != 0,
+        _ => false,
+    }
+}
+
+/// Preferred fall-through successor of `b` among unplaced, non-cold blocks: a `Jump` target,
+/// or the `Branch` arm of the deeper loop nest (ties: `else`), so a loop body directly
+/// follows its header and the only taken branch of an iteration is the back edge.
+fn layout_next(f: &SsaFunction, depth: &[u32], placed: &[bool], b: usize) -> usize {
+    let ok = |t: usize| t < f.blocks.len() && !placed[t] && !is_cold_block(f, t);
+    match &f.blocks[b].term {
+        SsaTerm::Jump { target, .. } => {
+            let t = target.0 as usize;
+            if ok(t) {
+                t
+            } else {
+                usize::MAX
+            }
+        }
+        SsaTerm::Branch {
+            then_bb, else_bb, ..
+        } => {
+            let (t, e) = (then_bb.0 as usize, else_bb.0 as usize);
+            let first = if ok(t) && ok(e) {
+                if depth[t] > depth[e] {
+                    t
+                } else {
+                    e
+                }
+            } else if ok(e) {
+                e
+            } else if ok(t) {
+                t
+            } else {
+                usize::MAX
+            };
+            first
+        }
+        _ => usize::MAX,
+    }
+}
+
+/// Block order: greedy fall-through chains starting at the entry (then at the remaining
+/// blocks in index order), cold blocks (ending in `Raise` / `Unreachable`) last.
+fn block_layout(f: &SsaFunction) -> Vec<usize> {
+    let nb = f.blocks.len();
+    let g = crate::opt::cfg::build(f);
+    let loops = crate::opt::cfg::natural_loops(f, &g);
+    let mut depth: Vec<u32> = Vec::new();
+    depth.resize(nb, 0);
+    let mut b = 0;
+    while b < nb && b < loops.depth.len() {
+        depth[b] = loops.depth[b];
+        b += 1;
+    }
+    let mut placed: Vec<bool> = Vec::new();
+    placed.resize(nb, false);
+    let mut order: Vec<usize> = Vec::with_capacity(nb);
+    let mut start = 0;
+    while start < nb {
+        if !placed[start] && !is_cold_block(f, start) {
+            let mut cur = start;
+            while cur != usize::MAX {
+                placed[cur] = true;
+                order.push(cur);
+                cur = layout_next(f, &depth, &placed, cur);
+            }
+        }
+        start += 1;
+    }
+    b = 0;
+    while b < nb {
+        if !placed[b] {
+            placed[b] = true;
+            order.push(b);
+        }
+        b += 1;
+    }
+    order
 }
 
 fn find_witness(ws: &[FuncRegAllocWitness], id: FuncId) -> Option<usize> {
@@ -4690,23 +4782,8 @@ fn select_function(
     s.cold.push(MachOp::Label(lgrow));
     s.cold.push(MachOp::GrowStack { frame });
     s.cold.push(MachOp::Jmp { label: lgrow_back });
-    // Layout: entry first, cold blocks (ending in `Raise` / `Unreachable`) last.
-    let mut order: Vec<usize> = Vec::with_capacity(f.blocks.len());
-    let mut pass = 0;
-    while pass < 2 {
-        let mut b = 0;
-        while b < f.blocks.len() {
-            let cold = match &f.blocks[b].term {
-                SsaTerm::Raise { .. } | SsaTerm::Unreachable => b != 0,
-                _ => false,
-            };
-            if cold == (pass == 1) {
-                order.push(b);
-            }
-            b += 1;
-        }
-        pass += 1;
-    }
+    // Layout: entry first, fall-through chains (see `block_layout`), cold blocks last.
+    let order = block_layout(f);
     // Safepoint indices follow (block, instr) order of `low.safepoints`, independent of layout.
     let mut sp_base: Vec<u32> = Vec::new();
     sp_base.resize(f.blocks.len() + 1, 0);

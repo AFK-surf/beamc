@@ -533,9 +533,39 @@ fn adversarial_regalloc_witnesses_are_rejected() {
             }
         }
     }
-    let bad = collided.expect("need two interfering register values");
-    let e = regcheck::validate_function(f, &bad, Target::LinuxX86_64).unwrap_err();
-    println!("colliding regalloc witness -> {e:?}");
+    match collided {
+        Some(bad) => {
+            let e = regcheck::validate_function(f, &bad, Target::LinuxX86_64).unwrap_err();
+            println!("colliding regalloc witness -> {e:?}");
+        }
+        None => {
+            // fib's worker keeps almost everything spilled across its two calls; forge the
+            // collision on the speculative loop of `sum` instead.
+            let lp = loop_program();
+            let lo = opt::optimize_program(&lp, &oracle_witness(&lp)).unwrap();
+            let mut hit = false;
+            for g in &lo.functions {
+                let (ok, _) = beamc_oracle::regalloc::allocate_function(g, Target::LinuxX86_64);
+                let gig = beamc_oracle::regalloc::build_interference(g);
+                let rs: Vec<(usize, ValId, u8)> = ok.assignments.iter().enumerate().filter_map(|(k, (v, l))| match l {
+                    PhysLoc::Reg(r) => Some((k, *v, *r)),
+                    _ => None,
+                }).collect();
+                for a in &rs {
+                    for b in &rs {
+                        if !hit && a.1 != b.1 && gig.interferes(a.1 .0, b.1 .0) {
+                            let mut bad = ok.clone();
+                            bad.assignments[b.0].1 = PhysLoc::Reg(a.2);
+                            let e = regcheck::validate_function(g, &bad, Target::LinuxX86_64).unwrap_err();
+                            println!("colliding regalloc witness -> {e:?}");
+                            hit = true;
+                        }
+                    }
+                }
+            }
+            assert!(hit, "need two interfering register values");
+        }
+    }
     // (b) pinned register (r14 = reds_left).
     let mut bad = good.clone();
     let k = regs[0].0;

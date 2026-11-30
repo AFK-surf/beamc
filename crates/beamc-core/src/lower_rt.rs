@@ -1027,18 +1027,73 @@ pub fn verify_cycle_reductions(f: &SsaFunction) -> Result<(), CompileError> {
     Ok(())
 }
 
-/// Insert `RedsCheck { cost: 1 }` at the start of the entry block (one reduction per call,
-/// covering call-graph cycles such as recursion and tail calls) and at the start of every
-/// target of a DFS retreating edge (every CFG cycle contains one). Existing checks are kept.
+/// Total cost of the charging (`cost > 0`) `RedsCheck`s of a block.
+fn block_reds_cost(blk: &SsaBlock) -> u32 {
+    let mut total: u32 = 0;
+    let mut k = 0;
+    while k < blk.instrs.len() {
+        if let SsaInstr::RedsCheck { cost } = &blk.instrs[k] {
+            total = total.saturating_add(*cost);
+        }
+        k += 1;
+    }
+    total
+}
+
+/// The block's instructions with every charging `RedsCheck` removed and, when `cost > 0`, one
+/// `RedsCheck { cost }` placed first.
+fn hoist_reds(blk: &SsaBlock, cost: u32) -> Vec<SsaInstr> {
+    let old = &blk.instrs;
+    let mut ni = Vec::with_capacity(old.len() + 1);
+    if cost > 0 {
+        ni.push(SsaInstr::RedsCheck { cost });
+    }
+    let mut k = 0;
+    while k < old.len() {
+        let charging = match &old[k] {
+            SsaInstr::RedsCheck { cost } => *cost > 0,
+            _ => false,
+        };
+        if !charging {
+            ni.push(old[k].clone());
+        }
+        k += 1;
+    }
+    ni
+}
+
+/// Soft-RT placement of reduction checks, at most one per block:
+/// 1. every block's charging `RedsCheck`s are coalesced into a single check of the summed cost
+///    at the start of the block (moving a check earlier only charges more edges; the total
+///    reduction count of every path is unchanged);
+/// 2. the entry block charges one reduction when it had no check (one reduction per call,
+///    covering call-graph cycles such as recursion and tail calls);
+/// 3. a check of cost 1 is added only at the targets of DFS retreating edges of the graph of
+///    *uncharged* edges, i.e. only cycles that no existing check covers get a new one.
+///
+/// So a loop whose header (or any body block) already charges, e.g. the checks `opt::tco` and
+/// `opt::spec` place, gets no second check per iteration.
 pub fn insert_cycle_reductions(f: &SsaFunction) -> SsaFunction {
     let nb = f.blocks.len();
+    let mut cost: Vec<u32> = Vec::new();
+    cost.resize(nb, 0);
+    let mut b = 0;
+    while b < nb {
+        cost[b] = block_reds_cost(&f.blocks[b]);
+        b += 1;
+    }
+    if nb > 0 && cost[0] == 0 {
+        cost[0] = INSERTED_REDS_COST;
+    }
+    // After step 1 a block charges all of its out-edges iff `cost > 0`.
     let e = collect_edges(f);
-    // CSR adjacency over all edges.
     let mut out_start: Vec<u32> = Vec::new();
     out_start.resize(nb + 1, 0);
     let mut i = 0;
     while i < e.from.len() {
-        out_start[e.from[i] as usize + 1] += 1;
+        if cost[e.from[i] as usize] == 0 {
+            out_start[e.from[i] as usize + 1] += 1;
+        }
         i += 1;
     }
     let mut c = 0;
@@ -1049,20 +1104,19 @@ pub fn insert_cycle_reductions(f: &SsaFunction) -> SsaFunction {
     let mut fill: Vec<u32> = Vec::new();
     fill.resize(nb, 0);
     let mut adj: Vec<u32> = Vec::new();
-    adj.resize(e.from.len(), 0);
+    adj.resize(out_start[nb] as usize, 0);
     i = 0;
     while i < e.from.len() {
         let fr = e.from[i] as usize;
-        adj[(out_start[fr] + fill[fr]) as usize] = e.to[i];
-        fill[fr] += 1;
+        if cost[fr] == 0 {
+            adj[(out_start[fr] + fill[fr]) as usize] = e.to[i];
+            fill[fr] += 1;
+        }
         i += 1;
     }
     let mut needs: Vec<bool> = Vec::new();
     needs.resize(nb, false);
-    if nb > 0 {
-        needs[0] = true;
-    }
-    // Iterative DFS (0 = white, 1 = on stack, 2 = done).
+    // Iterative DFS over uncharged edges (0 = white, 1 = on stack, 2 = done).
     let mut color: Vec<u8> = Vec::new();
     color.resize(nb, 0);
     let mut st_node: Vec<u32> = Vec::new();
@@ -1099,21 +1153,12 @@ pub fn insert_cycle_reductions(f: &SsaFunction) -> SsaFunction {
         root += 1;
     }
     let mut out = f.clone();
-    let mut b = 0;
+    b = 0;
     while b < nb {
-        if needs[b] && first_reds_check(&f.blocks[b]) != 0 {
-            let old = &f.blocks[b].instrs;
-            let mut ni = Vec::with_capacity(old.len() + 1);
-            ni.push(SsaInstr::RedsCheck {
-                cost: INSERTED_REDS_COST,
-            });
-            let mut k = 0;
-            while k < old.len() {
-                ni.push(old[k].clone());
-                k += 1;
-            }
-            out.blocks[b].instrs = ni;
+        if needs[b] && cost[b] == 0 {
+            cost[b] = INSERTED_REDS_COST;
         }
+        out.blocks[b].instrs = hoist_reds(&f.blocks[b], cost[b]);
         b += 1;
     }
     out

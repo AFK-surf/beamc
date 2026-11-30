@@ -7,9 +7,9 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use beamc_core::opt::regcheck::{allocatable, liveness};
+use beamc_core::opt::regcheck::{allocatable, liveness, value_in_fpr};
 use beamc_core::opt::{cfg, ir};
-use beamc_core::ssa::{SsaFunction, ValId, ValType};
+use beamc_core::ssa::{SsaFunction, ValId};
 use beamc_core::witness::{FuncRegAllocWitness, PhysLoc};
 use beamc_core::Target;
 
@@ -106,7 +106,7 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
                     ig.add(d.0, e.0);
                 }
             }
-            if ir::is_call_like(ins) {
+            if ir::is_call_like(f, ins) {
                 for &v in &after_m {
                     if !ds.iter().any(|d| d.0 == v) {
                         ig.must_spill[v as usize] = true;
@@ -498,7 +498,7 @@ pub fn allocate_function(f: &SsaFunction, target: Target) -> (FuncRegAllocWitnes
     for fp in [false, true] {
         let regs = allocatable(target, fp);
         let members: Vec<u32> = (0..nv as u32)
-            .filter(|&v| ig.present[v as usize] && !ig.must_spill[v as usize] && (f.val_types[v as usize] == ValType::F64) == fp)
+            .filter(|&v| ig.present[v as usize] && !ig.must_spill[v as usize] && value_in_fpr(f.val_types[v as usize]) == fp)
             .collect();
         let mut irc = Irc::new(&ig, &members, regs.len());
         irc.run();

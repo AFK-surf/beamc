@@ -46,6 +46,7 @@ pub mod ir;
 pub mod licm;
 pub mod regcheck;
 pub mod rewrite;
+pub mod sink;
 pub mod spec;
 pub mod sroa;
 pub mod tco;
@@ -74,6 +75,8 @@ pub struct OptStats {
     pub spec_loops: u32,
     pub escape: escape::EscapeStats,
     pub flags_cleared: u32,
+    /// `BoxI64`s moved out of hot blocks to their only (exit) use (`sink`).
+    pub boxes_sunk: u32,
     /// `true` when a post-pass validation failed and the input was returned unchanged.
     pub fell_back: bool,
 }
@@ -142,6 +145,17 @@ fn track_origins(origin: &mut alloc::vec::Vec<u32>, p: &SsaProgram, src: u32) {
 fn cleanup_all(p: &mut SsaProgram) {
     let mut i = 0;
     while i < p.functions.len() {
+        rewrite::cleanup(&mut p.functions[i]);
+        i += 1;
+    }
+}
+
+/// Final, fact-independent cleanup for the backend: trivial-phi forwarding (see
+/// `rewrite::forward_single_pred_params`), then the standard cleanup.
+fn finish_all(p: &mut SsaProgram) {
+    let mut i = 0;
+    while i < p.functions.len() {
+        rewrite::forward_single_pred_params(&mut p.functions[i]);
         rewrite::cleanup(&mut p.functions[i]);
         i += 1;
     }
@@ -236,7 +250,10 @@ pub fn optimize_program_with_stats(
         st.fell_back = true;
         return Ok((prog.clone(), st));
     }
-    // 9. Scalar optimisation rounds (speculative loop versioning in round 0).
+    // 9. Scalar optimisation rounds. Speculative loop versioning runs in round 1, once
+    //    round 0 has forwarded inlined tuple fields (SROA / folding) to plain arithmetic, so
+    //    every loop-carried integer (e.g. an accumulator fed by inlined record fields) is
+    //    speculated, not only the counters visible before cleanup.
     let mut no_spec = BitSet::new(p.functions.len() + 64);
     i = 0;
     while i < specs.len() {
@@ -257,7 +274,7 @@ pub fn optimize_program_with_stats(
             st.sroa_phis += sroa::sroa_phis(&mut p, i, &mut fx);
             st.unboxed += unbox::unbox(&mut p, i, &mut fx);
             rewrite::cleanup(&mut p.functions[i]);
-            if round == 0 {
+            if round == 1 {
                 let created = spec::spec_loops(&mut p, i, &mut fx, &no_spec);
                 let mut c = 0;
                 while c < created.len() {
@@ -275,12 +292,14 @@ pub fn optimize_program_with_stats(
             rewrite::cleanup(&mut p.functions[i]);
             st.licm_hoisted += licm::licm(&mut p, i, &mut fx);
             rewrite::cleanup(&mut p.functions[i]);
+            st.boxes_sunk += sink::sink_boxes(&mut p.functions[i]);
             i += 1;
         }
         dualabi::redirect_all(&mut p, &mut fx, &specs);
         round += 1;
     }
     cleanup_all(&mut p);
+    finish_all(&mut p);
     st.flags_cleared = escape::sanitize_flags(&mut p, &fx, &witness.noescape_params);
     // 10. Final validation: our IR contract, Track 1's CoreSSA verifier, soft-RT.
     if wf::check_program(&p).is_err() || !verify_all(&p) || !soft_rt_preserved(&input_bad, &p, &origin) {
