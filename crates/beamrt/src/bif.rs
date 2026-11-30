@@ -214,21 +214,25 @@ pub fn bitop<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, op: u8) -> Bi
 
 pub fn bsl<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
     let v = int_of(x)?;
-    let n = match y.as_small() {
-        Some(n) => n,
-        // A bignum shift, as in ERTS: right (negative) gives 0 / -1, left gives 0 for 0
-        // and `system_limit` for anything else (`1 bsl (1 bsl 80)`).
-        None => {
-            let s = int_of(y)?;
-            return if s.neg {
-                Ok(Eterm::small(if v.neg { -1 } else { 0 }))
-            } else if v.is_zero() {
-                Ok(Eterm::small(0))
-            } else {
-                Err(Exc::system_limit())
-            };
-        }
-    };
+    match y.as_small() {
+        Some(n) => shift_by(a, v, n),
+        None => shift_by_bignum(&v, !int_of(y)?.neg),
+    }
+}
+
+pub fn bsr<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
+    let v = int_of(x)?;
+    match y.as_small() {
+        // `-n` as an `i64`, never re-encoded as a small: `-(-2^59)` is outside the small
+        // range, and `1 bsr -2^59` must be `system_limit`, not a shift by `-2^59`.
+        Some(n) => shift_by(a, v, -n),
+        None => shift_by_bignum(&v, int_of(y)?.neg),
+    }
+}
+
+/// `v` shifted left by `n` bits (right for a negative `n`); `system_limit` for a left
+/// shift past the bignum size limit of a non-zero value.
+fn shift_by<A: TermAlloc + ?Sized>(a: &mut A, v: Int, n: i64) -> BifResult {
     if n >= 0 {
         if n > (1 << 26) && !v.is_zero() {
             return Err(Exc::system_limit());
@@ -239,20 +243,15 @@ pub fn bsl<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
     }
 }
 
-pub fn bsr<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
-    match y.as_small() {
-        Some(n) => bsl(a, x, Eterm::small(-n)),
-        // Bignum shift amount: `bsl` by its negation (see `bsl`).
-        None => {
-            let v = int_of(x)?;
-            if !int_of(y)?.neg {
-                Ok(Eterm::small(if v.neg { -1 } else { 0 }))
-            } else if v.is_zero() {
-                Ok(Eterm::small(0))
-            } else {
-                Err(Exc::system_limit())
-            }
-        }
+/// `v` shifted by a bignum amount, as in ERTS: to the left (`left`) 0 stays 0 and anything
+/// else is `system_limit` (`1 bsl (1 bsl 80)`); to the right the result is 0 or -1.
+fn shift_by_bignum(v: &Int, left: bool) -> BifResult {
+    if !left {
+        Ok(Eterm::small(if v.neg { -1 } else { 0 }))
+    } else if v.is_zero() {
+        Ok(Eterm::small(0))
+    } else {
+        Err(Exc::system_limit())
     }
 }
 
@@ -1539,15 +1538,21 @@ fn b_put(p: &mut Process, a: &[Eterm]) -> BifResult {
     // Replacing the value of an existing key in place (Track 12B: fannkuchredux's
     // `put(R, get(R) - 1)` allocated a fresh copy of the dictionary on every call). The
     // dictionary map is reachable from `p.dict` only (`get/0`, `get_keys/0`, `erase/0` build
-    // new terms from it), so nothing can observe the mutation. A young map is copied and
-    // rescanned by the next GC, so any value may go there; a map in the old heap only takes
-    // an immediate (an old-to-young pointer would be missed by a minor GC); anything else
-    // (fragments, a hash-trie map) builds a new map as before.
+    // new terms from it), so nothing can observe the mutation. An immediate value may go into
+    // the map anywhere in the young or old heap. A boxed value only goes into a young map
+    // above the high-water mark (it stays young through the next minor GC, which copies and
+    // rescans it); elsewhere it could end up as an old-to-young pointer a minor GC misses.
+    // Anything else (fragments, a hash-trie map) builds a new map as before.
     if let Some(slot) = crate::map::flat_value_slot(d, a[0]) {
         let addr = d.boxed_ptr() as usize;
-        let young = addr >= p.heap.young.start() as usize && addr < p.ctx.heap_top as usize;
+        let (young_start, htop) = (p.heap.young.start() as usize, p.ctx.heap_top as usize);
+        let young = addr >= young_start && addr < htop;
+        // A young map below the high-water mark is promoted by the next minor GC: a boxed
+        // value written into it now would leave an old-to-young pointer behind after the
+        // following one. Only a map above the mark (it stays young) takes any value.
+        let stays_young = addr >= p.heap.high_water.clamp(young_start, htop) && addr < htop;
         let old_heap = p.heap.old.as_ref().is_some_and(|b| addr >= b.start() as usize && addr < p.heap.old_top);
-        if young || (old_heap && a[1].is_immed()) {
+        if stays_young || ((young || old_heap) && a[1].is_immed()) {
             // SAFETY: `slot` is a value word of the live flat map `d` (`flat_value_slot`).
             let old = Eterm(unsafe { *slot });
             unsafe { *slot = a[1].0 };

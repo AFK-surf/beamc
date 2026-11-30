@@ -3718,6 +3718,15 @@ fn t12b_neg_zero_and_bignum_shifts_match_otp() {
         assert_eq!(bif(p, "erlang", "bsl", &[one, fl]), Err("error:badarith".into()));
         assert_eq!(bif(p, "erlang", "bsl", &[fl, one]), Err("error:badarith".into()));
         assert_eq!(ok(p, "erlang", "bsl", &[big, Eterm::small(-80)]), "1");
+        // The most negative small shift: its negation is not a small (no wrap-around).
+        let min_small = Eterm::small(-576460752303423488);
+        assert_eq!(bif(p, "erlang", "bsr", &[one, min_small]), Err("error:system_limit".into()));
+        assert_eq!(ok(p, "erlang", "bsr", &[zero, min_small]), "0");
+        assert_eq!(ok(p, "erlang", "bsl", &[one, min_small]), "0");
+        assert_eq!(ok(p, "erlang", "bsl", &[m5, min_small]), "-1");
+        let max_small = Eterm::small(576460752303423487);
+        assert_eq!(bif(p, "erlang", "bsl", &[one, max_small]), Err("error:system_limit".into()));
+        assert_eq!(ok(p, "erlang", "bsr", &[m5, max_small]), "-1");
     });
     assert_eq!(r, "normal");
 }
@@ -3754,6 +3763,48 @@ fn t12b_dictionary_put_in_place_survives_gc() {
         assert_eq!(ok(p, "erlang", "erase", &[Eterm::small(3)]), "{<<\"v1992\">>,1992}");
         assert_eq!(ok(p, "erlang", "get", &[Eterm::small(3)]), "undefined");
         assert_eq!(ok(p, "erlang", "put", &[Eterm::small(3), a("x")]), "undefined");
+    });
+    assert_eq!(r, "normal");
+}
+
+/// A boxed value put into a dictionary map that the next minor GC promotes must not end up
+/// as an old-to-young pointer: GC #1 leaves the map below the high-water mark, a fresh
+/// tuple is put, minor GC #2 promotes the map (written in place, it would now point to the
+/// tuple's young copy), later minor GCs recycle young blocks and overwrite them.
+#[test]
+fn t12b_dictionary_put_never_leaves_old_to_young_pointers() {
+    let r = run(|p| {
+        for k in 1..=4 {
+            p.call_bif("erlang", "put", &[Eterm::small(k), Eterm::small(k)]).unwrap();
+        }
+        p.gc(true); // #1: the map is now young, below the high-water mark
+        let pr = p.process();
+        let (hw, d0) = (pr.heap.high_water, pr.dict.boxed_ptr() as usize);
+        assert!(pr.heap.young.contains(d0) && d0 < hw);
+        let b = p.binary(b"canary");
+        let v = p.tuple(&[b, Eterm::small(123)]);
+        p.call_bif("erlang", "put", &[Eterm::small(2), v]).unwrap();
+        p.gc(false); // #2: the map is promoted (if it was written in place)
+        // Generational invariant: a dictionary map in the old heap points to no young object.
+        let pr = p.process();
+        let d = pr.dict;
+        let in_old = pr.heap.old.as_ref().is_some_and(|b| b.contains(d.boxed_ptr() as usize));
+        let val = beamrt::map::get(d, Eterm::small(2)).unwrap();
+        assert!(
+            !(in_old && pr.heap.young.contains(val.boxed_ptr() as usize)),
+            "old-heap dictionary map points into the young heap"
+        );
+        for round in 0..6 {
+            // Garbage of the tuple's shape, then a minor GC reusing the freed blocks.
+            for i in 0..400 {
+                let junk = p.binary(b"XXXXXX");
+                let _ = p.tuple(&[junk, Eterm::small(-i - round)]);
+            }
+            p.gc(false);
+            assert_eq!(ok(p, "erlang", "get", &[Eterm::small(2)]), "{<<\"canary\">>,123}");
+        }
+        assert!(p.process().heap.minor_since_major >= 7, "all collections after #1 must be minor");
+        assert_eq!(ok(p, "erlang", "get", &[Eterm::small(3)]), "3");
     });
     assert_eq!(r, "normal");
 }

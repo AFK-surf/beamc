@@ -384,14 +384,14 @@ pub fn collect_at_call(p: &mut Process, arity: usize) -> bool {
 /// `YOUNG_GROW_GCS_PER_SLICE` times within one scheduling slice gets a young target one
 /// heap-size step larger, up to `YOUNG_ADAPT_MAX`; the first GC of a later slice after a
 /// slice with fewer than two GCs steps it back down (an idle or slow process returns to
-/// `min_heap` as it keeps collecting), and an explicit fullsweep (`garbage_collect/0`,
-/// `fullsweep_after`) resets it. Processes that collect at most once per slice (message
+/// `min_heap` as it keeps collecting), and a requested fullsweep (`garbage_collect/0`, a
+/// forced major collection, `fullsweep_after`) resets it. Processes that collect at most once per slice (message
 /// passing rings, servers) never grow. A GC pause copies live data only, so a larger young
 /// heap never lengthens a pause: soft real-time is unchanged.
-fn adapt_young_target(p: &mut Process) {
+fn adapt_young_target(p: &mut Process, force_major: bool) {
     let slice = p.context_switches;
     let h = &mut p.heap;
-    if h.minor_since_major >= h.fullsweep_after {
+    if force_major || h.minor_since_major >= h.fullsweep_after {
         h.young_target = h.min_heap;
         h.gc_slice = slice;
         h.slice_gcs = 1;
@@ -413,7 +413,7 @@ fn adapt_young_target(p: &mut Process) {
 
 fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) {
     if retries == 0 {
-        adapt_young_target(p);
+        adapt_young_target(p, force_major);
     }
     let young_start = p.heap.young.start() as usize;
     let htop = p.ctx.heap_top as usize;
