@@ -3,8 +3,12 @@
 //!
 //! ```text
 //! cargo run -p beamc-bench --release -- [--out DIR] [--only fib,ring_100k] [--repeat N]
-//!     [--go PATH] [--erl PATH] [--erlc PATH] [--beamc-exe PATH]
+//!     [--go PATH] [--erl PATH] [--erlc PATH]
+//!     [--beamc-exe PATH | --beamc-compile [--beamc PATH] [--beamrt-lib PATH] [--beamc-with lists]]
 //! ```
+//!
+//! All outputs (Go binary, `.beam`, beamc executable and CAS cache, reports) go under `--out`
+//! (default `<workspace>/target/beamc-bench`); directories inside the source tree are refused.
 
 use beamc_bench::*;
 use std::path::PathBuf;
@@ -19,72 +23,75 @@ fn which(name: &str) -> Option<PathBuf> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    // Default to the workspace `target/` so build outputs are never inside a tracked directory.
-    let mut out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/beamc-bench");
-    let mut only: Option<Vec<String>> = None;
-    let mut repeat: Option<u32> = None;
-    let mut go = which("go");
-    let mut erl = which("erl");
-    let mut erlc = which("erlc");
-    let mut beamc_exe = None;
-    let mut i = 0;
-    while i < args.len() {
-        let v = args.get(i + 1).cloned();
-        match args[i].as_str() {
-            "--out" => out = PathBuf::from(v.expect("--out DIR")),
-            "--only" => {
-                only = Some(
-                    v.expect("--only K1,K2")
-                        .split(',')
-                        .map(str::to_owned)
-                        .collect(),
-                )
-            }
-            "--repeat" => repeat = Some(v.expect("--repeat N").parse().expect("number")),
-            "--go" => go = v.map(PathBuf::from),
-            "--erl" => erl = v.map(PathBuf::from),
-            "--erlc" => erlc = v.map(PathBuf::from),
-            "--beamc-exe" => beamc_exe = v.map(PathBuf::from),
-            "-h" | "--help" => {
-                println!("usage: beamc-bench [--out DIR] [--only K1,K2] [--repeat N] [--go P] [--erl P] [--erlc P] [--beamc-exe P]");
-                println!("kernels: {}", KERNELS.join(", "));
-                return;
-            }
-            other => {
-                eprintln!("unknown argument {other}");
-                std::process::exit(2);
-            }
-        }
-        i += 2;
+    let cli = parse_args(&args).unwrap_or_else(|e| {
+        eprintln!("{e}\n{USAGE}");
+        std::process::exit(2);
+    });
+    if cli.help {
+        println!("{USAGE}");
+        println!("kernels: {}", KERNELS.join(", "));
+        return;
     }
-    let (Some(go), Some(erl), Some(erlc)) = (go, erl, erlc) else {
+    if let Err(e) = check_out_dir(&workspace_root(), &cli.out) {
+        eprintln!("{e}");
+        std::process::exit(2);
+    }
+    let (Some(go), Some(erl), Some(erlc)) = (
+        cli.go.clone().or_else(|| which("go")),
+        cli.erl.clone().or_else(|| which("erl")),
+        cli.erlc.clone().or_else(|| which("erlc")),
+    ) else {
         eprintln!("beamc-bench needs `go`, `erl` and `erlc` (on PATH or via --go/--erl/--erlc)");
         std::process::exit(2);
     };
-    let tools = Tools {
+    let mut tools = Tools {
         go,
         erl,
         erlc,
-        beamc_exe,
+        beamc_exe: cli.beamc_exe.clone(),
     };
-    std::fs::create_dir_all(&out).expect("create --out dir");
-    let out = out.canonicalize().expect("canonical --out dir");
-    if let Err(e) = build(&tools, &out) {
-        eprintln!("build failed: {e}");
-        std::process::exit(1);
+    std::fs::create_dir_all(&cli.out).expect("create --out dir");
+    let out = cli.out.canonicalize().expect("canonical --out dir");
+    let bench_beam = match build(&tools, &out) {
+        Ok((_, beam)) => beam,
+        Err(e) => {
+            eprintln!("build failed: {e}");
+            std::process::exit(1);
+        }
+    };
+    // A failed beamc build is reported per kernel; Go and BeamAsm still run.
+    let mut beamc_error = None;
+    if let Some(cfg) = &cli.beamc_compile {
+        eprintln!(
+            "compiling beamc_bench with beamc (closed world: beamc_bench + {})…",
+            cfg.with.join(", ")
+        );
+        match build_beamc_exe(&tools, cfg, &out, &bench_beam) {
+            Ok(exe) => tools.beamc_exe = Some(exe),
+            Err(e) => {
+                eprintln!("beamc compile failed: {e}");
+                beamc_error = Some(format!("beamc compile failed: {e}"));
+            }
+        }
     }
     let host = host_info(&tools);
     let mut results = Vec::new();
     for k in KERNELS {
-        if only.as_ref().is_some_and(|o| !o.iter().any(|x| x == k)) {
+        if cli.only.as_ref().is_some_and(|o| !o.iter().any(|x| x == k)) {
             continue;
         }
-        let reps = repeat.unwrap_or_else(|| default_repeats(k));
+        let reps = cli.repeat.unwrap_or_else(|| default_repeats(k));
         let mut r = KernelResult {
             kernel: k.to_owned(),
             ..Default::default()
         };
         for imp in [Impl::Go, Impl::BeamAsm, Impl::Beamc] {
+            if imp == Impl::Beamc {
+                if let Some(e) = &beamc_error {
+                    r.runs.insert(imp, Err(e.clone()));
+                    continue;
+                }
+            }
             eprintln!("running {k} on {} ({reps} repeats)…", imp.label());
             r.runs.insert(imp, run_kernel(imp, &tools, &out, k, reps));
         }

@@ -3,8 +3,10 @@ name = "beamc-bench"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+default-run = "beamc-bench"
 
 [dependencies]
 beamc-core = { path = "../beamc-core" }
 beamc-oracle = { path = "../beamc-oracle" }
+beamc-driver = { path = "../beamc-driver" }
 beamrt = { path = "../beamrt" }

@@ -2,9 +2,16 @@
 %% tomorrow). Mirrors go/main.go operation for operation and prints one JSON
 %% line with a checksum so the runner can verify equivalence.
 %%
-%% Usage: erl -noshell -pa DIR -eval 'beamc_bench:main(["fib", "5"]), halt().'
+%% Usage:
+%%   BeamAsm: erl -noshell -pa DIR -eval 'beamc_bench:main(["fib", "5"]), halt().'
+%%   beamc:   <exe> fib 5   (entry `beamc_bench:main/1`, argv as a list of strings)
+%%
+%% Standalone-friendly: the only non-BIF dependency is `lists` (seq/foldl/nth/sort/last).
+%% Results are printed with the `erlang:display_string/2` BIF (no `io` server, `io_lib` or
+%% `timer` needed), in exactly the format of `go/main.go`.
 -module(beamc_bench).
 -export([main/1, fib/1, sum_loop/2, bin_u32_sum/2, tuple_pipeline/2, ring/2, busy/1]).
+-export([format_record/5, format_latency/2, fmt1/1]).
 
 -record(point, {x, y}).
 
@@ -61,7 +68,7 @@ pct(Sorted, P) -> lists:nth(trunc((length(Sorted) - 1) * P) + 1, Sorted).
 preempt(Samples) ->
     Cores = erlang:system_info(schedulers_online),
     Hogs = [spawn(fun() -> busy(C) end) || C <- lists:seq(1, Cores)],
-    timer:sleep(50),
+    receive after 50 -> ok end,
     %% 1. Timer wakeup lateness of a 1 ms sleep (BEAM timers have 1 ms granularity).
     Wake = [begin
                 T0 = erlang:monotonic_time(nanosecond),
@@ -124,8 +131,15 @@ time_it(Repeats, F) ->
 main(Args) ->
     {Pid, Ref} = spawn_monitor(fun() -> run(Args) end),
     receive {'DOWN', Ref, process, Pid, normal} -> ok;
-            {'DOWN', Ref, process, Pid, Reason} -> io:format(standard_error, "~p~n", [Reason]), halt(1)
+            {'DOWN', Ref, process, Pid, Reason} ->
+                erlang:display_string(stderr, <<"beamc_bench: kernel process crashed\n">>),
+                erlang:display(Reason),
+                erlang:halt(1)
     end.
+
+usage() ->
+    erlang:display_string(stderr, <<"usage: beamc_bench <kernel> <repeats>\n">>),
+    erlang:halt(2).
 
 run([Kernel, RepeatsS]) ->
     Repeats = list_to_integer(RepeatsS),
@@ -151,15 +165,36 @@ run([Kernel, RepeatsS]) ->
             out("ring_100k", N * (Hops + 1), Ns, R, []);
         "p99_preempt_latency" ->
             {Cores, W, O, T} = preempt(1000),
-            io:format("{\"bench\":\"p99_preempt_latency\",\"cores\":~p,~s,~s,~s,\"result\":\"ok\"}~n",
-                      [Cores, lat("wake", W), lat("oneway", O), lat("rtt", T)])
-    end.
+            emit(["{\"bench\":\"p99_preempt_latency\",\"cores\":", integer_to_list(Cores), ",",
+                  format_latency("wake", W), ",", format_latency("oneway", O), ",",
+                  format_latency("rtt", T), ",\"result\":\"ok\"}\n"]);
+        _ ->
+            usage()
+    end;
+run(_) ->
+    usage().
 
-lat(Name, L) ->
-    io_lib:format("\"~s_p50_us\":~.1f,\"~s_p95_us\":~.1f,\"~s_p99_us\":~.1f,\"~s_max_us\":~.1f",
-                  [Name, pct(L, 0.5), Name, pct(L, 0.95), Name, pct(L, 0.99), Name, lists:last(L)]).
+emit(IoData) ->
+    erlang:display_string(stdout, iolist_to_binary(IoData)).
+
+%% Go `%.1f` (ties may differ in the last digit: Go rounds the exact binary value).
+fmt1(F) ->
+    T = round(F * 10),
+    Sign = if F < 0 -> "-"; true -> "" end,
+    A = abs(T),
+    [Sign, integer_to_list(A div 10), ".", integer_to_list(A rem 10)].
+
+format_latency(Name, L) ->
+    [$", Name, "_p50_us\":", fmt1(pct(L, 0.5)),
+     ",\"", Name, "_p95_us\":", fmt1(pct(L, 0.95)),
+     ",\"", Name, "_p99_us\":", fmt1(pct(L, 0.99)),
+     ",\"", Name, "_max_us\":", fmt1(lists:last(L))].
+
+%% One result line, field for field as `go/main.go` prints it.
+format_record(Name, Ops, Ns, Result, Extra) ->
+    ExtraS = [[",\"", K, "\":", integer_to_list(V)] || {K, V} <- Extra],
+    ["{\"bench\":\"", Name, "\",\"ops\":", integer_to_list(Ops), ExtraS,
+     ",\"median_ns\":", integer_to_list(Ns), ",\"result\":\"", integer_to_list(Result), "\"}\n"].
 
 out(Name, Ops, Ns, Result, Extra) ->
-    ExtraS = [io_lib:format(",\"~s\":~p", [K, V]) || {K, V} <- Extra],
-    io:format("{\"bench\":\"~s\",\"ops\":~p~s,\"median_ns\":~p,\"result\":\"~p\"}~n",
-              [Name, Ops, ExtraS, Ns, Result]).
+    emit(format_record(Name, Ops, Ns, Result, Extra)).
