@@ -1,5 +1,5 @@
 -module(features).
--export([anon/1, rfield/1, access/1, bins/2, mk/1, maps1/2, flt/2, recs/1, nrec/2, catcher/1, tryer/2, recv/1, funs/2, big/0, strs/1, utf/1, setel/2, applyit/3, gr/2, lit/0]).
+-export([tout/1, anon/1, rfield/1, access/1, bins/2, mk/1, maps1/2, flt/2, recs/1, nrec/2, catcher/1, tryer/2, recv/1, funs/2, big/0, strs/1, utf/1, setel/2, applyit/3, gr/2, lit/0]).
 -record(r, {a, b = 2, c}).
 -record #nr{a = 1, b}.
 bins(<<A:8, B:16/little-signed, C:3, Rest/bits>>, X) -> <<X:32, A, B:64/float, C:4, Rest/bitstring, "abc">>;
@@ -27,3 +27,4 @@ lit() -> {#{a => [1,2.5,<<1,2,3:4>>], "k" => {x, -5}}, 1 bsl 100, fun lists:sum/
 anon(R) -> R#_{a = 9}.
 rfield(R) -> R#nr.a.
 access(R) when is_record(R, nr) -> yes; access(_) -> no.
+tout(T) -> try receive _ -> ok after T -> timeout end catch error:timeout_value -> caught end.

@@ -326,11 +326,26 @@ fn check_instr(c: &Ctx, i: usize, entry_arity: &mut [u32]) -> Result<bool, Compi
     Ok(true)
 }
 
+fn check_record_defaults(m: &BeamModule, r: &super::NativeRecordDef) -> Result<(), CompileError> {
+    let mut d = 0;
+    while d < r.field_defaults.len() {
+        if let Some(BeamArg::LiteralRef(l)) = r.field_defaults[d] {
+            if l as usize >= m.literals.len() {
+                return Err(derr("record default literal out of range"));
+            }
+        }
+        d += 1;
+    }
+    Ok(())
+}
+
 pub fn validate_module(m: &BeamModule) -> Result<(), CompileError> {
     if m.atoms.is_empty() {
         return Err(derr("empty atom table"));
     }
-    if m.label_count == 0 || m.label_count > 0x00FF_FFFF {
+    // Every label is a `label` instruction, so the count is bounded by the code size
+    // (an untrusted header value must not drive large allocations).
+    if m.label_count == 0 || m.label_count as usize > m.code.len() + 1 {
         return Err(derr_n("invalid label count", m.label_count as u64));
     }
     // Pass 1: labels.
@@ -415,16 +430,7 @@ pub fn validate_module(m: &BeamModule) -> Result<(), CompileError> {
     }
     t = 0;
     while t < m.records.len() {
-        let r = &m.records[t];
-        let mut d = 0;
-        while d < r.field_defaults.len() {
-            if let Some(BeamArg::LiteralRef(l)) = r.field_defaults[d] {
-                if l as usize >= m.literals.len() {
-                    return Err(derr("record default literal out of range"));
-                }
-            }
-            d += 1;
-        }
+        check_record_defaults(m, &m.records[t])?;
         t += 1;
     }
     t = 0;

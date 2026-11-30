@@ -356,7 +356,13 @@ pub fn zlib_decompress(data: &[u8], expected_len: usize) -> Result<Vec<u8>, Comp
         bitbuf: 0,
         bitcnt: 0,
     };
-    let mut out: Vec<u8> = Vec::with_capacity(expected_len);
+    // `expected_len` is untrusted: it bounds the output but must not drive an upfront allocation.
+    let initial = if expected_len > 65536 {
+        65536
+    } else {
+        expected_len
+    };
+    let mut out: Vec<u8> = Vec::with_capacity(initial);
     let mut last = false;
     while !last {
         last = br.bits(1)? == 1;

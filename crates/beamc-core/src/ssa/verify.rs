@@ -335,20 +335,23 @@ pub fn compact_and_mark_loops(blocks: Vec<SsaBlock>) -> Result<Vec<SsaBlock>, Co
         }
         let mut s = Vec::new();
         block_succs(&blocks[b], &mut s);
+        let mut bad = false;
         let mut k = 0;
         while k < s.len() {
             let t = s[k] as usize;
             if t >= n {
-                return Err(CompileError::new(
-                    "ssa_verify",
-                    String::from("edge to nonexistent block"),
-                ));
-            }
-            if map[t] == NONE {
+                bad = true;
+            } else if map[t] == NONE {
                 map[t] = order.len() as u32;
                 order.push(t as u32);
             }
             k += 1;
+        }
+        if bad {
+            return Err(CompileError::new(
+                "ssa_verify",
+                String::from("edge to nonexistent block"),
+            ));
         }
     }
     // Keep original relative order for readability: renumber reachable blocks by index.
@@ -785,53 +788,83 @@ fn check_reductions(f: &SsaFunction) -> Result<(), CompileError> {
     Ok(())
 }
 
+struct Defs {
+    node: Vec<u32>,
+    pos: Vec<i64>,
+}
+
+fn set_def(
+    f: &SsaFunction,
+    d: &mut Defs,
+    v: ValId,
+    node: u32,
+    pos: i64,
+) -> Result<(), CompileError> {
+    let vi = v.0 as usize;
+    if vi >= d.node.len() || d.node[vi] != NONE {
+        return Err(verr(f, "value out of range or defined twice"));
+    }
+    d.node[vi] = node;
+    d.pos[vi] = pos;
+    Ok(())
+}
+
+/// Record the definitions of instruction `i` of block `b`.
+fn def_instr(
+    f: &SsaFunction,
+    g: &SegGraph,
+    d: &mut Defs,
+    b: usize,
+    i: usize,
+) -> Result<(), CompileError> {
+    let mut defs = Vec::new();
+    instr_defs(&f.blocks[b].instrs[i], &mut defs);
+    let has_edge = instr_edge(&f.blocks[b].instrs[i]).is_some();
+    let seg = g.seg_of[b][i];
+    // A destination of an edge-carrying instruction only exists in the next segment.
+    let (node, pos) = if has_edge {
+        (g.base[b] + seg + 1, -1)
+    } else {
+        (g.base[b] + seg, i as i64)
+    };
+    let mut k = 0;
+    while k < defs.len() {
+        set_def(f, d, defs[k], node, pos)?;
+        k += 1;
+    }
+    Ok(())
+}
+
+fn def_block(f: &SsaFunction, g: &SegGraph, d: &mut Defs, b: usize) -> Result<(), CompileError> {
+    let blk = &f.blocks[b];
+    let mut k = 0;
+    while k < blk.params.len() {
+        set_def(f, d, blk.params[k], g.base[b], -1)?;
+        k += 1;
+    }
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        def_instr(f, g, d, b, i)?;
+        i += 1;
+    }
+    Ok(())
+}
+
 /// Definition site of each value: (segment node, position); position -1 = segment start.
 fn collect_defs(f: &SsaFunction, g: &SegGraph) -> Result<(Vec<u32>, Vec<i64>), CompileError> {
     let nv = f.val_types.len();
-    let mut def_node: Vec<u32> = Vec::new();
-    def_node.resize(nv, NONE);
-    let mut def_pos: Vec<i64> = Vec::new();
-    def_pos.resize(nv, 0);
+    let mut d = Defs {
+        node: Vec::new(),
+        pos: Vec::new(),
+    };
+    d.node.resize(nv, NONE);
+    d.pos.resize(nv, 0);
     let mut b = 0;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut k = 0;
-        while k < blk.params.len() {
-            let v = blk.params[k].0 as usize;
-            if v >= nv || def_node[v] != NONE {
-                return Err(verr(f, "block parameter out of range or defined twice"));
-            }
-            def_node[v] = g.base[b];
-            def_pos[v] = -1;
-            k += 1;
-        }
-        let mut i = 0;
-        let mut defs = Vec::new();
-        while i < blk.instrs.len() {
-            defs.clear();
-            instr_defs(&blk.instrs[i], &mut defs);
-            let has_edge = instr_edge(&blk.instrs[i]).is_some();
-            let seg = g.seg_of[b][i];
-            let mut d = 0;
-            while d < defs.len() {
-                let v = defs[d].0 as usize;
-                if v >= nv || def_node[v] != NONE {
-                    return Err(verr(f, "value out of range or defined twice"));
-                }
-                if has_edge {
-                    def_node[v] = g.base[b] + seg + 1;
-                    def_pos[v] = -1;
-                } else {
-                    def_node[v] = g.base[b] + seg;
-                    def_pos[v] = i as i64;
-                }
-                d += 1;
-            }
-            i += 1;
-        }
+        def_block(f, g, &mut d, b)?;
         b += 1;
     }
-    Ok((def_node, def_pos))
+    Ok((d.node, d.pos))
 }
 
 struct DomInfo {
@@ -867,6 +900,21 @@ fn check_use(
     Ok(())
 }
 
+fn check_uses(
+    f: &SsaFunction,
+    d: &DomInfo,
+    uses: &[ValId],
+    node: u32,
+    pos: i64,
+) -> Result<(), CompileError> {
+    let mut u = 0;
+    while u < uses.len() {
+        check_use(f, d, uses[u], node, pos)?;
+        u += 1;
+    }
+    Ok(())
+}
+
 fn check_block_uses(
     f: &SsaFunction,
     g: &SegGraph,
@@ -880,11 +928,7 @@ fn check_block_uses(
         uses.clear();
         instr_uses(&blk.instrs[i], &mut uses);
         let node = g.base[b] + g.seg_of[b][i];
-        let mut u = 0;
-        while u < uses.len() {
-            check_use(f, d, uses[u], node, i as i64)?;
-            u += 1;
-        }
+        check_uses(f, d, &uses, node, i as i64)?;
         if let Some(t) = instr_edge(&blk.instrs[i]) {
             if t.0 as usize >= f.blocks.len() || !f.blocks[t.0 as usize].params.is_empty() {
                 return Err(verr(

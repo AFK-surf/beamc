@@ -573,6 +573,21 @@ fn native_rec_semantics() {
     assert!(instrs(np).any(|i| matches!(i,
         SsaInstr::Prim { op: PrimOp::PutRecord { record: Some(r), create: true, keys }, args, .. }
             if *r == rec && keys == &vec![x, y] && args.len() == 2)));
+    // Recs definitions survive lifting: #point{x = 0, y = 0}, not exported.
+    assert_eq!(p.records.len(), 1);
+    let rd = &p.records[0];
+    assert_eq!(
+        (rd.mod_atom, rd.name_atom, rd.exported),
+        (rec.mod_atom, rec.name_atom, false)
+    );
+    assert_eq!(rd.field_atoms, vec![x, y]);
+    assert_eq!(rd.field_defaults.len(), 2);
+    for d in &rd.field_defaults {
+        assert_eq!(
+            p.literals[d.expect("default present") as usize],
+            LitNode::Small(0)
+        );
+    }
     let mx = func(&p, "native_rec", "move_x", 2);
     assert!(has_prim(mx, |o| matches!(o, PrimOp::IsNativeRecord(_))));
     assert!(has_prim(mx, |o| matches!(
@@ -704,6 +719,120 @@ fn closed_world_cross_module_resolution() {
         ],
     });
     assert!(dup.is_err());
+}
+
+#[test]
+fn wait_timeout_inside_try_reaches_local_handler() {
+    let p = lift(vec![load(&local_fixture("features.beam"))]);
+    let f = func(&p, "features", "tout", 1);
+    let fail = instrs(f)
+        .find_map(|i| match i {
+            SsaInstr::Prim {
+                op: PrimOp::CheckTimeout,
+                args,
+                fail,
+                ..
+            } if args.len() == 1 => Some(*fail),
+            _ => None,
+        })
+        .expect("CheckTimeout emitted before RecvWait");
+    let tramp = &f.blocks[fail.expect("wired to the local handler").0 as usize];
+    let SsaTerm::Jump { target, .. } = &tramp.term else {
+        panic!("trampoline must jump to the handler")
+    };
+    let handler = &f.blocks[target.0 as usize];
+    assert!(matches!(
+        handler.instrs.first(),
+        Some(SsaInstr::Prim {
+            op: PrimOp::GetException,
+            ..
+        })
+    ));
+    // CheckTimeout directly precedes the RecvWait it guards.
+    let blk = f
+        .blocks
+        .iter()
+        .find(|b| {
+            b.instrs.iter().any(|i| {
+                matches!(
+                    i,
+                    SsaInstr::RecvWait {
+                        timeout: Some(_),
+                        ..
+                    }
+                )
+            })
+        })
+        .unwrap();
+    let w = blk
+        .instrs
+        .iter()
+        .position(|i| matches!(i, SsaInstr::RecvWait { .. }))
+        .unwrap();
+    assert!(matches!(
+        blk.instrs[w - 1],
+        SsaInstr::Prim {
+            op: PrimOp::CheckTimeout,
+            ..
+        }
+    ));
+    // Outside a try region the check propagates to the caller.
+    let r = func(&p, "features", "recv", 1);
+    assert!(instrs(r).any(|i| matches!(
+        i,
+        SsaInstr::Prim {
+            op: PrimOp::CheckTimeout,
+            fail: None,
+            ..
+        }
+    )));
+}
+
+/// Replace the payload of chunk `id` in a BEAM file, rebuilding the IFF sizes.
+fn replace_chunk(beam: &[u8], id: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = b"FOR1\0\0\0\0BEAM".to_vec();
+    let mut pos = 12;
+    while pos + 8 <= beam.len() {
+        let len = u32::from_be_bytes(beam[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        let cid = &beam[pos..pos + 4];
+        let payload = if cid == id {
+            data
+        } else {
+            &beam[pos + 8..pos + 8 + len]
+        };
+        out.extend_from_slice(cid);
+        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        out.extend_from_slice(payload);
+        while !out.len().is_multiple_of(4) {
+            out.push(0);
+        }
+        pos += 8 + len.div_ceil(4) * 4;
+    }
+    let total = (out.len() - 8) as u32;
+    out[4..8].copy_from_slice(&total.to_be_bytes());
+    out
+}
+
+#[test]
+fn litt_declared_size_bomb_is_rejected() {
+    // A tiny valid zlib stream that claims to inflate to 512 MiB.
+    let z = std::fs::read(local_fixture("inflate_fixed.zz")).unwrap();
+    let claimed = 512usize << 20;
+    assert!(zlib_decompress(&z, claimed).is_err());
+    let mut litt = (claimed as u32).to_be_bytes().to_vec();
+    litt.extend_from_slice(&z);
+    let good = std::fs::read(local_fixture("features.beam")).unwrap();
+    // Sanity: rebuilding with the original LitT payload is lossless.
+    let pos = good.windows(4).position(|w| w == b"LitT").unwrap();
+    let len = u32::from_be_bytes(good[pos + 4..pos + 8].try_into().unwrap()) as usize;
+    assert!(decode_module(&replace_chunk(
+        &good,
+        b"LitT",
+        &good[pos + 8..pos + 8 + len]
+    ))
+    .is_ok());
+    let e = decode_module(&replace_chunk(&good, b"LitT", &litt)).unwrap_err();
+    assert_eq!(e.stage, "beam_inflate");
 }
 
 // ---------------------------------------------------------------------------------- verifier

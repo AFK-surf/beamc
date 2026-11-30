@@ -474,6 +474,8 @@ impl<'a, 'p> FnLift<'a, 'p> {
             OP_WAIT_TIMEOUT => {
                 e.edges.push(label_of(&a[0]));
                 self.use_arg(&mut e, &a[1]);
+                // An invalid timeout raises `error:timeout_value` (PrimOp::CheckTimeout).
+                e.raises = true;
             }
             OP_IS_LT
             | OP_IS_GE
@@ -909,6 +911,22 @@ impl<'a, 'p> FnLift<'a, 'p> {
         Ok(())
     }
 
+    fn propagate_edges(
+        &mut self,
+        work: &mut Vec<u32>,
+        edges: &[u32],
+        st: &HStack,
+        at: usize,
+    ) -> Result<(), CompileError> {
+        let mut k = 0;
+        while k < edges.len() {
+            let t = self.block_of_label(edges[k], at)?;
+            self.propagate(work, t, st, at)?;
+            k += 1;
+        }
+        Ok(())
+    }
+
     fn handler_block(&mut self, work: &mut Vec<u32>, b: usize) -> Result<(), CompileError> {
         let mut st = match &self.entry_state[b] {
             Some(s) => s.clone(),
@@ -921,12 +939,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
             if !Self::apply_stack(&mut st, &e) {
                 return Err(self.err("unbalanced try/catch handler stack", i));
             }
-            let mut k = 0;
-            while k < e.edges.len() {
-                let t = self.block_of_label(e.edges[k], i)?;
-                self.propagate(work, t, &st, i)?;
-                k += 1;
-            }
+            self.propagate_edges(work, &e.edges, &st, i)?;
             if let Some((_, lab, _)) = e.push {
                 let t = self.block_of_label(lab, i)?;
                 self.propagate(work, t, &st, i)?;
@@ -1947,6 +1960,10 @@ impl<'a, 'p> FnLift<'a, 'p> {
             }
             OP_WAIT_TIMEOUT => {
                 let tv = self.read(&a[1], idx)?;
+                // Validate the timeout first so a bad value reaches a local try/catch handler;
+                // RecvWait itself never raises.
+                let exc = self.exc_edge(idx)?;
+                self.prim0(PrimOp::CheckTimeout, alloc::vec![tv], exc);
                 let cont = self.new_block();
                 self.emit(SsaInstr::RecvWait {
                     timeout: Some(tv),

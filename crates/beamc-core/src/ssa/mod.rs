@@ -108,6 +108,22 @@ pub struct SsaProgram {
     pub literals: Vec<LitNode>,
     /// `-on_load` functions, in module order (run before the module's exports are callable).
     pub on_load: Vec<FuncId>,
+    /// OTP 29 native record definitions (`Recs` chunks of all modules), for the static
+    /// `RecordTable`, default field values on `PutRecord { create: true, .. }` and
+    /// `records:get_definition/2` / `records:is_exported/1`.
+    pub records: Vec<SsaRecordDef>,
+}
+
+/// One native record definition (EEP-79) lowered to global atoms and literal-pool nodes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SsaRecordDef {
+    pub mod_atom: u32,
+    pub name_atom: u32,
+    pub exported: bool,
+    pub field_atoms: Vec<u32>,
+    /// Default value per field as a root node index into `SsaProgram::literals`
+    /// (`None` = the field has no default and must be given on creation).
+    pub field_defaults: Vec<Option<u32>>,
 }
 
 /// One node of the program literal pool. Child references are node indices.
@@ -307,7 +323,8 @@ pub enum SsaInstr {
     },
     /// Suspend until a new message arrives (then continue with the next instruction / the
     /// block's terminator), or until `timeout` expires (then go to `timeout_bb`, which has no
-    /// parameters). `timeout: None` waits forever.
+    /// parameters). `timeout: None` waits forever. Never raises: the timeout value has already
+    /// been validated by `PrimOp::CheckTimeout`.
     RecvWait {
         timeout: Option<ValId>,
         timeout_bb: Option<BlockId>,
@@ -589,6 +606,9 @@ pub enum PrimOp {
     /// `[F64, F64]` (or `[F64]` for `Neg`) → F64; fails (`badarith`) on non-finite result.
     FloatArith(FloatOp),
     // ---- Receive ----
+    /// `[timeout]`: fails with `error:timeout_value` unless `timeout` is `infinity` or an
+    /// integer in `0..=16#FFFFFFFF`; emitted right before `RecvWait { timeout: Some(_) }`.
+    CheckTimeout,
     /// Advance the save pointer to the next message (`loop_rec_end`).
     RecvNext,
     /// Receive timed out: reset the save pointer (`timeout`).

@@ -556,6 +556,41 @@ fn parse_lines(
     Ok((lines, files))
 }
 
+/// Field names and optional defaults of one `Recs` entry (`[Name, Default, ...]`).
+fn parse_record_fields(
+    list: &[BeamArg],
+    atoms: &[String],
+    at: usize,
+) -> Result<(Vec<u32>, Vec<Option<BeamArg>>), CompileError> {
+    let mut field_atoms = Vec::with_capacity(list.len() / 2);
+    let mut field_defaults = Vec::with_capacity(list.len() / 2);
+    let mut j = 0;
+    while j + 1 < list.len() {
+        match list[j] {
+            BeamArg::Atom(a) if (a as usize) < atoms.len() => field_atoms.push(a),
+            _ => return Err(rd_err("Recs field name must be an atom", at)),
+        }
+        let dv = match &list[j + 1] {
+            BeamArg::Unsigned(0) => None,
+            BeamArg::LiteralInt(v) => Some(BeamArg::LiteralInt(*v)),
+            BeamArg::BigInt(b) => Some(BeamArg::BigInt(b.clone())),
+            BeamArg::Atom(a) => {
+                if *a as usize >= atoms.len() {
+                    return Err(rd_err("Recs default atom out of range", at));
+                }
+                Some(BeamArg::Atom(*a))
+            }
+            BeamArg::Nil => Some(BeamArg::Nil),
+            BeamArg::LiteralRef(l) => Some(BeamArg::LiteralRef(*l)),
+            BeamArg::FloatBits(f) => Some(BeamArg::FloatBits(*f)),
+            _ => return Err(rd_err("invalid Recs default value", at)),
+        };
+        field_defaults.push(dv);
+        j += 2;
+    }
+    Ok((field_atoms, field_defaults))
+}
+
 fn parse_records(
     data: Option<&[u8]>,
     atoms: &[String],
@@ -609,32 +644,7 @@ fn parse_records(
         if list.len() % 2 != 0 {
             return Err(rd_err("Recs field list must have key/value pairs", at));
         }
-        let mut field_atoms = Vec::with_capacity(list.len() / 2);
-        let mut field_defaults = Vec::with_capacity(list.len() / 2);
-        let mut j = 0;
-        while j < list.len() {
-            match list[j] {
-                BeamArg::Atom(a) if (a as usize) < atoms.len() => field_atoms.push(a),
-                _ => return Err(rd_err("Recs field name must be an atom", at)),
-            }
-            let dv = match &list[j + 1] {
-                BeamArg::Unsigned(0) => None,
-                BeamArg::LiteralInt(v) => Some(BeamArg::LiteralInt(*v)),
-                BeamArg::BigInt(b) => Some(BeamArg::BigInt(b.clone())),
-                BeamArg::Atom(a) => {
-                    if *a as usize >= atoms.len() {
-                        return Err(rd_err("Recs default atom out of range", at));
-                    }
-                    Some(BeamArg::Atom(*a))
-                }
-                BeamArg::Nil => Some(BeamArg::Nil),
-                BeamArg::LiteralRef(l) => Some(BeamArg::LiteralRef(*l)),
-                BeamArg::FloatBits(f) => Some(BeamArg::FloatBits(*f)),
-                _ => return Err(rd_err("invalid Recs default value", at)),
-            };
-            field_defaults.push(dv);
-            j += 2;
-        }
+        let (field_atoms, field_defaults) = parse_record_fields(&list, atoms, at)?;
         seen_fields += field_atoms.len() as u64;
         out.push(NativeRecordDef {
             name_atom,
@@ -648,6 +658,17 @@ fn parse_records(
         return Err(derr("Recs field count mismatch"));
     }
     Ok(out)
+}
+
+/// Read `n` compact-term operands.
+fn read_args(r: &mut Reader, n: u8) -> Result<Vec<BeamArg>, CompileError> {
+    let mut args = Vec::with_capacity(n as usize);
+    let mut k = 0;
+    while k < n {
+        args.push(read_arg(r, 0)?);
+        k += 1;
+    }
+    Ok(args)
 }
 
 fn parse_code(data: &[u8]) -> Result<(Vec<BeamInstr>, u32, u32, u32, u32), CompileError> {
@@ -685,12 +706,7 @@ fn parse_code(data: &[u8]) -> Result<(Vec<BeamInstr>, u32, u32, u32, u32), Compi
         if opc > max_opcode {
             return Err(rd_err("opcode exceeds Code header max_opcode", at));
         }
-        let mut args = Vec::with_capacity(info.arity as usize);
-        let mut k = 0;
-        while k < info.arity {
-            args.push(read_arg(&mut r, 0)?);
-            k += 1;
-        }
+        let args = read_args(&mut r, info.arity)?;
         code.push(BeamInstr {
             opcode: opc as u16,
             args,
