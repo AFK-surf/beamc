@@ -12,7 +12,7 @@ use beamc_core::Target;
 use crate::cas::{self, CacheKey, Sha256};
 
 /// Bump when the canonical form or the witness codec changes.
-pub const IRC_CAS_SCHEMA: &str = "beamc-irc-cas-v2";
+pub const IRC_CAS_SCHEMA: &str = "beamc-irc-cas-v3";
 
 fn target_tag(t: Target) -> &'static str {
     match t {
@@ -39,27 +39,12 @@ pub fn func_regalloc_key(target: Target, f: &SsaFunction) -> CacheKey {
     let tt = target_tag(target).as_bytes();
     h.update(&(tt.len() as u64).to_le_bytes());
     h.update(tt);
-    // The function is canonicalized by its derived `Debug` impl (stable across runs — no
-    // address printing, no HashMap iteration), streamed straight into the hasher: no
-    // per-function `String` (Track 7C; v1 formatted the whole body into one allocation).
-    // `FuncId` identity is not part of the text.
-    struct HashWriter<'a>(&'a mut Sha256);
-    impl core::fmt::Write for HashWriter<'_> {
-        fn write_str(&mut self, s: &str) -> core::fmt::Result {
-            self.0.update(s.as_bytes());
-            Ok(())
-        }
-    }
-    use core::fmt::Write as _;
-    let _ = write!(
-        HashWriter(&mut h),
-        "arity={} params={:?} rets={:?} vals={:?} blocks={:?}",
-        f.param_types.len(),
-        f.param_types,
-        f.ret_types,
-        f.val_types,
-        f.blocks,
-    );
+    // Track 11B: the function's canonical binary encoding (`v3_cache::Enc`, exhaustive over
+    // the IR) instead of its `Debug` text (v2), which cost ~0.1 s per build at OTP scale.
+    // `FuncId` identity is not part of the key: the encoding starts with it and it is skipped.
+    let mut e = crate::v3_cache::Enc::default();
+    e.function(f);
+    h.update(&e.out[4..]);
     CacheKey(h.finish())
 }
 

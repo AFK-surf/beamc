@@ -365,11 +365,25 @@ impl Shell {
 
 /// Run `half` of the scalar round on functions `lo..hi` of `run`, concurrently. Equivalent
 /// to the sequential loop because the steps are function-local (`opt::OptRun`).
-fn par_scalar(run: &mut OptRun, pool: &mut ShellPool, lo: usize, hi: usize, half: Half) {
+fn par_scalar(
+    run: &mut OptRun,
+    pool: &mut ShellPool,
+    lo: usize,
+    hi: usize,
+    half: Half,
+    skip: Option<&BitSet>,
+) {
     let n = run.p.functions.len();
-    // Small ranges (the round-1 loop clones, ~100 functions) are cheaper in place than
-    // refreshing a shell per worker.
-    let threads = if hi.saturating_sub(lo) < SMALL_RANGE {
+    let skipped = |i: usize| skip.is_some_and(|s| s.contains(i));
+    // Work left in the range (Track 11B: on a warm rebuild almost every function is a V3
+    // cache hit and skipped).
+    let work = match skip {
+        None => hi.saturating_sub(lo),
+        Some(_) => (lo..hi).filter(|&i| !skipped(i)).count(),
+    };
+    // Small ranges (the round-1 loop clones, ~100 functions; the misses of a warm rebuild)
+    // are cheaper in place than refreshing a shell per worker.
+    let threads = if work < SMALL_RANGE {
         1
     } else {
         worker_threads().min(hi.saturating_sub(lo).div_ceil(CHUNK))
@@ -378,7 +392,9 @@ fn par_scalar(run: &mut OptRun, pool: &mut ShellPool, lo: usize, hi: usize, half
     if threads <= 1 || !shapes_ok {
         let mut st = OptStats::default();
         for i in lo..hi {
-            run_step(&mut run.p, &mut run.fx, i, half, &mut st);
+            if !skipped(i) {
+                run_step(&mut run.p, &mut run.fx, i, half, &mut st);
+            }
         }
         opt::add_scalar_stats(&mut run.st, &st);
         return;
@@ -444,6 +460,9 @@ fn par_scalar(run: &mut OptRun, pool: &mut ShellPool, lo: usize, hi: usize, half
                     let Some((base, fs, vs, es)) = item else { break };
                     for k in 0..fs.len() {
                         let i = base + k;
+                        if skipped(i) {
+                            continue;
+                        }
                         std::mem::swap(&mut sh.p.functions[i], &mut fs[k]);
                         std::mem::swap(&mut sh.fx.vals[i], &mut vs[k]);
                         std::mem::swap(&mut sh.fx.exec[i], &mut es[k]);
@@ -471,39 +490,58 @@ fn par_scalar(run: &mut OptRun, pool: &mut ShellPool, lo: usize, hi: usize, half
 
 /// One scalar round; same result as the sequential `scalar_pre`/`scalar_spec`/
 /// `scalar_post` loop of `opt::optimize_program_with_stats`.
-fn scalar_round_par(run: &mut OptRun, pool: &mut ShellPool, round: u32) {
+///
+/// `skip`: functions whose whole rounds + `finish_one` come from the V3 cache (Track 11B);
+/// `versioned[i]` is set for every function round 1's `scalar_spec` appended clones of, and
+/// every Dual ABI worker round 0's `spec_return` gave an unboxed-return clone (the cache
+/// stores neither: their rounds are not function-local).
+fn scalar_round_par(
+    run: &mut OptRun,
+    pool: &mut ShellPool,
+    round: u32,
+    skip: Option<&BitSet>,
+    versioned: &mut BitSet,
+) {
     let n0 = run.p.functions.len();
     if round == 1 {
-        par_scalar(run, pool, 0, n0, Half::Pre);
+        par_scalar(run, pool, 0, n0, Half::Pre, skip);
         // `scalar_spec` versions the natural loops of one function (it only rewrites that
         // function and appends clones), so a loop-free function is left untouched: find the
         // functions with loops on all cores, then run the order-dependent step on those only
         // (Track 9B; same program as calling it on every function).
         let has_loops = {
             use beamc_core::opt::cfg;
-            par_map(&run.p.functions[..n0], |_, f| {
-                !cfg::natural_loops(f, &cfg::build(f)).headers.is_empty()
+            par_map(&run.p.functions[..n0], |i, f| {
+                !skip.is_some_and(|s| s.contains(i))
+                    && !cfg::natural_loops(f, &cfg::build(f)).headers.is_empty()
             })
         };
         for (i, l) in has_loops.into_iter().enumerate() {
             if l {
+                let before = run.p.functions.len();
                 opt::scalar_spec(run, i);
+                if run.p.functions.len() != before {
+                    versioned.insert(i);
+                }
             }
         }
         // Clones appended by `scalar_spec` run the whole round (they are in `no_spec`, so
         // their own `scalar_spec` is a no-op, but keep the exact sequential order).
         let n1 = run.p.functions.len();
-        par_scalar(run, pool, n0, n1, Half::Pre);
+        par_scalar(run, pool, n0, n1, Half::Pre, None);
         for i in n0..n1 {
             opt::scalar_spec(run, i);
         }
         let n2 = run.p.functions.len();
         debug_assert_eq!(n1, n2, "clones are never specialized again");
-        par_scalar(run, pool, 0, n2, Half::Post);
+        par_scalar(run, pool, 0, n2, Half::Post, skip);
     } else {
-        par_scalar(run, pool, 0, n0, Half::Both);
+        par_scalar(run, pool, 0, n0, Half::Both, skip);
     }
-    opt::opt_end_round(run, round);
+    let none = BitSet::new(0);
+    for wi in opt::opt_end_round_skipping(run, round, skip.unwrap_or(&none)) {
+        versioned.insert(wi);
+    }
 }
 
 /// `wf::check_program` on all cores: `check_function` per function (first error in
@@ -523,18 +561,35 @@ fn checkpoint_par(run: &mut OptRun) {
     }
 }
 
-/// Run `f` on every function of `p` (mutably), on all cores.
-fn par_each_function(p: &mut SsaProgram, f: impl Fn(&mut SsaFunction) + Sync) {
+/// Run `f` on every function of `p` not in `skip` (mutably), on all cores.
+fn par_each_function(p: &mut SsaProgram, skip: Option<&BitSet>, f: impl Fn(&mut SsaFunction) + Sync) {
+    let skipped = |i: usize| skip.is_some_and(|s| s.contains(i));
+    let work = (0..p.functions.len()).filter(|&i| !skipped(i)).count();
+    if work < SMALL_RANGE {
+        for (i, g) in p.functions.iter_mut().enumerate() {
+            if !skipped(i) {
+                f(g);
+            }
+        }
+        return;
+    }
     let threads = worker_threads();
-    let chunks: Vec<&mut [SsaFunction]> = p.functions.chunks_mut(CHUNK).collect();
+    let chunks: Vec<(usize, &mut [SsaFunction])> = p
+        .functions
+        .chunks_mut(CHUNK)
+        .enumerate()
+        .map(|(k, c)| (k * CHUNK, c))
+        .collect();
     let queue = Mutex::new(chunks.into_iter());
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| loop {
                 let item = queue.lock().unwrap().next();
-                let Some(fs) = item else { break };
-                for g in fs.iter_mut() {
-                    f(g);
+                let Some((base, fs)) = item else { break };
+                for (k, g) in fs.iter_mut().enumerate() {
+                    if !skipped(base + k) {
+                        f(g);
+                    }
                 }
             });
         }
@@ -682,7 +737,7 @@ pub fn optimize_program_par(
         }
     };
     let run = opt_begin_par(prog, witness, fx);
-    optimize_from(run, prog, witness, t)
+    optimize_from(run, prog, witness, None, t)
 }
 
 /// `optimize_program_par` given `check = wf_check_par(prog)` and `pre = begin_prepare(prog)`,
@@ -695,54 +750,225 @@ pub fn optimize_program_prepared(
     pre: BeginPre,
     t: &mut Timings,
 ) -> Result<(SsaProgram, OptStats), CompileError> {
+    optimize_program_prepared_cached(prog, witness, fx, check, pre, None, t)
+}
+
+/// The per-function V3 cache of one build (Track 11B, `v3_cache`): the loaded `v3` pack
+/// (new entries are recorded in it; the caller flushes it) and this build's counts.
+pub struct V3Cache<'a> {
+    pub pack: &'a crate::cas::Pack,
+    /// Functions whose rounds + `finish_one` were replayed from the pack.
+    pub hits: usize,
+    /// Functions computed in this build (present at the start of the rounds).
+    pub misses: usize,
+    /// New entries recorded in the pack.
+    pub stored: usize,
+}
+
+impl<'a> V3Cache<'a> {
+    pub fn new(pack: &'a crate::cas::Pack) -> Self {
+        V3Cache {
+            pack,
+            hits: 0,
+            misses: 0,
+            stored: 0,
+        }
+    }
+}
+
+/// `optimize_program_prepared` with the optional per-function V3 cache. Same output.
+pub fn optimize_program_prepared_cached(
+    prog: &SsaProgram,
+    witness: &ProgramWitness,
+    fx: Facts,
+    check: Result<(), CompileError>,
+    pre: BeginPre,
+    cache: Option<&mut V3Cache<'_>>,
+    t: &mut Timings,
+) -> Result<(SsaProgram, OptStats), CompileError> {
     check?;
     let run = opt_begin_from(prog, pre, witness, fx);
-    optimize_from(run, prog, witness, t)
+    optimize_from(run, prog, witness, cache, t)
 }
+
+/// Per-function V3 cache state of one run, decided at the start of the scalar rounds.
+struct V3Plan<'p> {
+    keys: Vec<crate::cas::CacheKey>,
+    /// The cached entry of every hit (decoded while the misses' rounds run).
+    raw: Vec<Option<&'p [u8]>>,
+    hit: BitSet,
+}
+
+fn v3_plan<'p>(run: &OptRun, pack: &'p crate::cas::Pack) -> V3Plan<'p> {
+    use crate::v3_cache;
+    let n = run.p.functions.len();
+    let roles = v3_cache::SpecRoles::new(n, &run.specs);
+    let id = crate::backend_cache::build_id();
+    let keys = par_map(&run.p.functions, |i, _| {
+        v3_cache::v3_key(&run.p, &run.fx, &run.specs, &roles, i, id)
+    });
+    let raw: Vec<Option<&[u8]>> = keys.iter().map(|k| pack.get(k)).collect();
+    let mut hit = BitSet::new(n);
+    for (i, r) in raw.iter().enumerate() {
+        if r.is_some() {
+            hit.insert(i);
+        }
+    }
+    V3Plan { keys, raw, hit }
+}
+
+/// A V3 cache entry that does not decode (a foreign or damaged pack segment): the build is
+/// redone without the cache.
+struct V3CacheCorrupt;
 
 /// V3 after `opt_begin` (each stage timed into `t`).
 fn optimize_from(
+    run: OptRun,
+    prog: &SsaProgram,
+    witness: &ProgramWitness,
+    cache: Option<&mut V3Cache<'_>>,
+    t: &mut Timings,
+) -> Result<(SsaProgram, OptStats), CompileError> {
+    match optimize_from_cached(run, prog, witness, cache, t) {
+        Ok(out) => Ok(out),
+        Err(V3CacheCorrupt) => {
+            // Redo V3 from scratch without the cache (the input was not modified).
+            let fx = beamc_core::opt::facts::check(prog, &witness.value_facts);
+            let run = opt_begin_par(prog, witness, fx);
+            match optimize_from_cached(run, prog, witness, None, t) {
+                Ok(out) => Ok(out),
+                Err(V3CacheCorrupt) => unreachable!("no cache, no cache entries"),
+            }
+        }
+    }
+}
+
+/// V3 from `opt_begin` up to the scalar rounds: fold, inlining, TCO, SROA / Dual ABI and
+/// the round setup, with the core's checkpoints (each stage timed into `t`).
+fn v3_until_rounds(run: &mut OptRun, pool: &mut ShellPool, witness: &ProgramWitness, t: &mut Timings) {
+    t.mark("V3.begin");
+    if opt::rounds_enabled(run) {
+        let n = run.p.functions.len();
+        par_scalar(run, pool, 0, n, Half::Fold, None);
+        opt::opt_fold_done(run);
+    }
+    t.mark("V3.fold");
+    checkpoint_par(run);
+    t.mark("V3.check_stages");
+    opt::opt_inline(run);
+    t.mark("V3.inline");
+    if opt::rounds_enabled(run) {
+        let n = run.p.functions.len();
+        par_scalar(run, pool, 0, n, Half::Tco, None);
+        opt::opt_tco_done(run);
+    }
+    t.mark("V3.tco");
+    checkpoint_par(run);
+    t.mark("V3.check_stages");
+    opt::opt_sroa_dualabi(run, witness);
+    t.mark("V3.sroa_dualabi");
+    checkpoint_par(run);
+    t.mark("V3.check_stages");
+    opt::opt_prepare_rounds(run);
+}
+
+/// Test hook (Track 11B): the V3 state at the start of the scalar rounds, i.e. what the V3
+/// cache keys are computed from (`v3_cache::audit_keyed_context`).
+#[doc(hidden)]
+pub fn v3_rounds_start(prog: &SsaProgram, witness: &ProgramWitness) -> OptRun {
+    let fx = beamc_core::opt::facts::check(prog, &witness.value_facts);
+    let mut run = opt_begin_par(prog, witness, fx);
+    v3_until_rounds(&mut run, &mut ShellPool::default(), witness, &mut Timings::default());
+    run
+}
+
+fn optimize_from_cached(
     mut run: OptRun,
     prog: &SsaProgram,
     witness: &ProgramWitness,
+    mut cache: Option<&mut V3Cache<'_>>,
     t: &mut Timings,
-) -> Result<(SsaProgram, OptStats), CompileError> {
-    t.mark("V3.begin");
+) -> Result<(SsaProgram, OptStats), V3CacheCorrupt> {
     let mut pool = ShellPool::default();
-    if opt::rounds_enabled(&run) {
-        let n = run.p.functions.len();
-        par_scalar(&mut run, &mut pool, 0, n, Half::Fold);
-        opt::opt_fold_done(&mut run);
-    }
-    t.mark("V3.fold");
-    checkpoint_par(&mut run);
-    t.mark("V3.check_stages");
-    opt::opt_inline(&mut run);
-    t.mark("V3.inline");
-    if opt::rounds_enabled(&run) {
-        let n = run.p.functions.len();
-        par_scalar(&mut run, &mut pool, 0, n, Half::Tco);
-        opt::opt_tco_done(&mut run);
-    }
-    t.mark("V3.tco");
-    checkpoint_par(&mut run);
-    t.mark("V3.check_stages");
-    opt::opt_sroa_dualabi(&mut run, witness);
-    t.mark("V3.sroa_dualabi");
-    checkpoint_par(&mut run);
-    t.mark("V3.check_stages");
-    opt::opt_prepare_rounds(&mut run);
-    if opt::rounds_enabled(&run) {
-        for round in 0..opt::SCALAR_ROUNDS {
-            scalar_round_par(&mut run, &mut pool, round);
+    v3_until_rounds(&mut run, &mut pool, witness, t);
+    let plan = match (&cache, opt::rounds_enabled(&run)) {
+        (Some(c), true) => {
+            let pl = v3_plan(&run, c.pack);
+            t.mark("V3.cache_keys");
+            Some(pl)
         }
+        _ => None,
+    };
+    let skip = plan.as_ref().map(|pl| &pl.hit);
+    if let Some(hit) = skip {
+        // A hit's input body is never read again (its steps are skipped and its final body
+        // is installed after the rounds); emptying it keeps `opt_end_round`'s whole-program
+        // `redirect_all` from rewriting stale bodies (~0.4 s at OTP scale). Its signature
+        // (`ret_types`, read when a miss's call to a Dual ABI wrapper is redirected to the
+        // worker) stays.
+        let mut stale: Vec<Vec<beamc_core::ssa::SsaBlock>> = Vec::new();
+        for (i, f) in run.p.functions.iter_mut().enumerate() {
+            if hit.contains(i) {
+                stale.push(std::mem::take(&mut f.blocks));
+            }
+        }
+        crate::drop_in_background(stale);
     }
+    let mut versioned = BitSet::new(0);
+    // The hits decode on the other cores while this thread runs the misses' rounds.
+    let entries: Vec<Option<crate::v3_cache::V3Entry>> = std::thread::scope(|s| {
+        let dec = plan.as_ref().map(|pl| {
+            s.spawn(move || {
+                par_map(&pl.raw, |i, r| r.map(|b| crate::v3_cache::decode_entry(b, i)))
+                    .into_iter()
+                    .map(|e| e.map(|e| e.ok_or(V3CacheCorrupt)).transpose())
+                    .collect::<Result<Vec<_>, V3CacheCorrupt>>()
+            })
+        });
+        if opt::rounds_enabled(&run) {
+            for round in 0..opt::SCALAR_ROUNDS {
+                scalar_round_par(&mut run, &mut pool, round, skip, &mut versioned);
+            }
+        }
+        match dec {
+            Some(h) => h.join().expect("V3 cache decode panicked"),
+            None => Ok(Vec::new()),
+        }
+    })?;
     t.mark("V3.scalar_rounds");
     let mut valid = true;
+    let mut new_entries: Vec<(crate::cas::CacheKey, Vec<u8>)> = Vec::new();
     if opt::rounds_enabled(&run) {
-        par_each_function(&mut run.p, opt::finish_one);
+        par_each_function(&mut run.p, skip, opt::finish_one);
+        if let Some(pl) = plan.as_ref() {
+            // Replay the hits (post-`finish_one` bodies, final facts) and record the misses
+            // whose rounds were function-local (see `v3_cache`).
+            for (i, e) in entries.into_iter().enumerate() {
+                if let Some(e) = e {
+                    run.p.functions[i] = e.f;
+                    run.fx.vals[i] = e.vals;
+                    run.fx.exec[i] = e.exec;
+                }
+            }
+            let store: Vec<usize> = (0..pl.keys.len())
+                .filter(|&i| !pl.hit.contains(i) && !versioned.contains(i))
+                .collect();
+            let r = &run;
+            new_entries = par_map(&store, |_, &i| {
+                (
+                    pl.keys[i],
+                    crate::v3_cache::encode_entry(&r.p.functions[i], &r.fx.vals[i], &r.fx.exec[i]),
+                )
+            });
+            if let Some(c) = cache.as_mut() {
+                let hits = pl.hit.words.iter().map(|w| w.count_ones() as usize).sum::<usize>();
+                c.hits += hits;
+                c.misses += pl.keys.len() - hits;
+            }
+        }
         finish_flags_par(&mut run, witness);
         t.mark("V3.finish");
+        // The verified core's final checks run on every function, cached or not.
         let p = &run.p;
         let idx: Vec<usize> = (0..p.functions.len()).collect();
         let r = &run;
@@ -755,6 +981,14 @@ fn optimize_from(
             .all(|ok| ok);
     }
     let out = opt::opt_result(run, prog, valid);
+    if valid && !out.1.fell_back {
+        if let Some(c) = cache.as_mut() {
+            c.stored += new_entries.len();
+            for (k, b) in new_entries {
+                c.pack.put(k, b);
+            }
+        }
+    }
     t.mark("V3.check_final");
     Ok(out)
 }

@@ -20,7 +20,7 @@ use std::sync::Mutex;
 use beamc_core::Target;
 
 /// Bump when the object layout, ABI or table formats change.
-pub const CACHE_SCHEMA: &str = "beamc-cas-v1";
+pub const CACHE_SCHEMA: &str = "beamc-cas-v2";
 
 // ---------------------------------------------------------------------------------------------
 // SHA-256 (FIPS 180-4), dependency-free.
@@ -199,7 +199,9 @@ impl Sha256 {
     }
 
     fn block(&mut self, blk: &[u8; 64]) {
-        compress(&mut self.h, blk);
+        // Track 11B: buffered blocks (keys are streamed in many small parts) take the SHA
+        // extensions too; v1 sent them through the portable rounds (~7% of a warm rebuild).
+        compress_blocks(&mut self.h, blk);
     }
 
     pub fn update(&mut self, mut data: &[u8]) {
@@ -379,6 +381,34 @@ impl Cas {
         Ok(dst)
     }
 
+    /// Store `bytes` under `key` with a trailing corruption checksum (`pack_sum`) and no
+    /// `fsync` (Track 11B: syncing a ~40 MB whole-program object cost ~0.05–0.1 s per
+    /// rebuild). `get_checked` returns only an intact entry, so a torn or lost write after a
+    /// crash is a miss, never a wrong object.
+    pub fn put_checked(&self, key: &CacheKey, bytes: &[u8]) -> std::io::Result<PathBuf> {
+        let mut v = Vec::with_capacity(bytes.len() + CHECKED_MAGIC.len() + PACK_SUM);
+        v.extend_from_slice(bytes);
+        v.extend_from_slice(CHECKED_MAGIC);
+        let sum = pack_sum(&v);
+        v.extend_from_slice(&sum);
+        self.put_with(key, &v, false)
+    }
+
+    /// The entry `put_checked` stored under `key`, if present and intact.
+    pub fn get_checked(&self, key: &CacheKey) -> Option<Vec<u8>> {
+        let mut v = self.get(key)?;
+        let body = v.len().checked_sub(PACK_SUM)?;
+        if pack_sum(&v[..body]) != v[body..] {
+            return None;
+        }
+        let data = body.checked_sub(CHECKED_MAGIC.len())?;
+        if &v[data..body] != CHECKED_MAGIC {
+            return None;
+        }
+        v.truncate(data);
+        Some(v)
+    }
+
     /// Return the cached object for `key`, or build, store and return it.
     pub fn get_or_build<E>(
         &self,
@@ -407,6 +437,8 @@ impl Cas {
 /// temp file and renamed); entries stay addressed by their SHA-256 keys. v1 segments are
 /// skipped (cache misses).
 const PACK_MAGIC: &[u8] = b"beamc-pack-v2\0";
+/// Trailer magic of `Cas::put_checked` entries (before the checksum).
+const CHECKED_MAGIC: &[u8] = b"beamc-checked-v1";
 const PACK_SUM: usize = 16;
 
 /// Corruption checksum of a pack segment: two multiply-rotate lanes over 8-byte words.
@@ -457,6 +489,7 @@ pub struct Pack {
     data: Vec<Vec<u8>>,
     index: HashMap<CacheKey, (u32, u32, u32)>,
     loaded: Vec<PathBuf>,
+    damaged: Vec<PathBuf>,
     added: Mutex<Vec<(CacheKey, Vec<u8>)>>,
 }
 
@@ -533,11 +566,17 @@ impl Pack {
             data: Vec::new(),
             index: HashMap::new(),
             loaded: Vec::new(),
+            damaged: Vec::new(),
             added: Mutex::new(Vec::new()),
         };
         for p in names {
             let Ok(bytes) = fs::read(&p) else { continue };
-            let Some(entries) = parse_segment(&bytes) else { continue };
+            let Some(entries) = parse_segment(&bytes) else {
+                // Segments are renamed into place complete, so this one is damaged: the next
+                // compaction removes it.
+                pack.damaged.push(p);
+                continue;
+            };
             let seg = pack.data.len() as u32;
             for (k, off, len) in entries {
                 pack.index.entry(k).or_insert((seg, off, len));
@@ -589,10 +628,29 @@ impl Pack {
         }
         fs::create_dir_all(&self.dir)?;
         let compact = self.loaded.len() + 1 >= PACK_MAX_SEGMENTS;
+        // Track 11B: tiered compaction. When the largest segment outweighs all the others
+        // plus this build's entries, only the others are merged (with the new entries) and
+        // the large one stays as is, so a warm rebuild never rewrites the whole namespace
+        // (~60 MB of machine code at OTP scale) just to append a few entries.
+        let added_bytes: usize = added.iter().map(|(_, v)| v.len() + 36).sum();
+        let total: usize = self.data.iter().map(|d| d.len()).sum();
+        let keep: Option<u32> = if compact {
+            let (big, big_len) = self
+                .data
+                .iter()
+                .enumerate()
+                .map(|(i, d)| (i as u32, d.len()))
+                .max_by_key(|&(i, l)| (l, std::cmp::Reverse(i)))
+                .unwrap_or((0, 0));
+            (big_len > total - big_len + added_bytes).then_some(big)
+        } else {
+            None
+        };
         let bytes = if compact {
             let mut old: Vec<(&CacheKey, &[u8])> = self
                 .index
                 .iter()
+                .filter(|(_, &(s, _, _))| Some(s) != keep)
                 .map(|(k, &(s, off, len))| {
                     (k, &self.data[s as usize][off as usize..off as usize + len as usize])
                 })
@@ -620,9 +678,15 @@ impl Pack {
         fs::rename(&tmp, self.dir.join(&name))?;
         r.segments_written = 1;
         if compact {
-            // The new segment holds everything loaded; a concurrent build may already have
-            // removed some of these (or still be reading them: unlinked files stay readable).
-            for p in &self.loaded {
+            // The new segment holds everything loaded except the kept segment; a concurrent
+            // build may already have removed some of these (or still be reading them:
+            // unlinked files stay readable).
+            for (i, p) in self.loaded.iter().enumerate() {
+                if Some(i as u32) != keep {
+                    let _ = fs::remove_file(p);
+                }
+            }
+            for p in &self.damaged {
                 let _ = fs::remove_file(p);
             }
             r.compacted = true;
@@ -703,7 +767,11 @@ mod tests {
             assert_eq!(f.compacted, round as usize + 1 >= PACK_MAX_SEGMENTS);
         }
         let p = Pack::load(&cas, "t");
-        assert_eq!(p.segments(), 1, "compacted into one segment");
+        assert_eq!(
+            p.segments(),
+            2,
+            "tiered compaction: the large first segment stays, the small ones are merged"
+        );
         assert_eq!(p.len(), 100 + PACK_MAX_SEGMENTS - 1);
         for i in 0..100 {
             assert_eq!(p.get(&key(i)).unwrap(), &vec![i as u8; i as usize][..]);
@@ -711,6 +779,64 @@ mod tests {
         assert_eq!(p.get(&key(1003)).unwrap(), &3u32.to_le_bytes()[..]);
         // Other namespaces are separate.
         assert!(Pack::load(&cas, "other").is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pack_compacts_fully_when_no_segment_dominates() {
+        let dir = tmp("full");
+        let cas = Cas::open(&dir).unwrap();
+        // Equal-size segments: the next flush at the limit merges everything into one.
+        for round in 0..PACK_MAX_SEGMENTS as u32 {
+            let p = Pack::load(&cas, "t");
+            p.put(key(round), vec![round as u8; 64]);
+            let f = p.flush().unwrap();
+            assert_eq!(f.compacted, round as usize + 1 >= PACK_MAX_SEGMENTS);
+        }
+        let p = Pack::load(&cas, "t");
+        assert_eq!(p.segments(), 1);
+        for round in 0..PACK_MAX_SEGMENTS as u32 {
+            assert_eq!(p.get(&key(round)).unwrap(), &vec![round as u8; 64][..]);
+        }
+        // A dominant segment is kept as is across later compactions, and every entry stays.
+        let p = Pack::load(&cas, "t");
+        for i in 100..2100 {
+            p.put(key(i), vec![1; 100]);
+        }
+        p.flush().unwrap();
+        for round in 0..2 * PACK_MAX_SEGMENTS as u32 {
+            let p = Pack::load(&cas, "t");
+            assert!(p.segments() < PACK_MAX_SEGMENTS);
+            p.put(key(10_000 + round), vec![2; 8]);
+            p.flush().unwrap();
+        }
+        let p = Pack::load(&cas, "t");
+        assert_eq!(p.len(), PACK_MAX_SEGMENTS + 2000 + 2 * PACK_MAX_SEGMENTS);
+        assert_eq!(p.get(&key(1999)).unwrap(), &[1u8; 100][..]);
+        assert_eq!(p.get(&key(10_003)).unwrap(), &[2u8; 8][..]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checked_entries_round_trip_and_reject_damage() {
+        let dir = tmp("checked");
+        let cas = Cas::open(&dir).unwrap();
+        let k = key(1);
+        assert!(cas.get_checked(&k).is_none());
+        let obj: Vec<u8> = (0..5000u32).map(|i| i as u8).collect();
+        cas.put_checked(&k, &obj).unwrap();
+        assert_eq!(cas.get_checked(&k).unwrap(), obj);
+        // Torn write (truncated) and flipped bytes are misses, never a wrong object.
+        let path = cas.path_of(&k);
+        let full = fs::read(&path).unwrap();
+        fs::write(&path, &full[..full.len() - 7]).unwrap();
+        assert!(cas.get_checked(&k).is_none());
+        let mut bad = full.clone();
+        bad[100] ^= 1;
+        fs::write(&path, &bad).unwrap();
+        assert!(cas.get_checked(&k).is_none());
+        fs::write(&path, &obj).unwrap();
+        assert!(cas.get_checked(&k).is_none(), "an unchecked file is not an entry");
         let _ = fs::remove_dir_all(&dir);
     }
 

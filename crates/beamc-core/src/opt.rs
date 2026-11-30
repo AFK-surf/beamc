@@ -490,20 +490,37 @@ pub fn add_scalar_stats(dst: &mut OptStats, src: &OptStats) {
 /// speculative unboxed returns of recursive Dual ABI workers (`fib`), once their self
 /// calls have been redirected to themselves.
 pub fn opt_end_round(run: &mut OptRun, round: u32) {
+    let none = BitSet::new(0);
+    let _ = opt_end_round_skipping(run, round, &none);
+}
+
+/// `opt_end_round`, leaving the workers in `keep` without a speculative unboxed return (the
+/// driver's V3 cache replays those workers' final bodies, computed by a run in which
+/// `spec_return` declined them). Returns the workers that got one.
+pub fn opt_end_round_skipping(
+    run: &mut OptRun,
+    round: u32,
+    keep: &BitSet,
+) -> alloc::vec::Vec<usize> {
+    let mut given: alloc::vec::Vec<usize> = alloc::vec::Vec::new();
     dualabi::redirect_all(&mut run.p, &mut run.fx, &run.specs);
     if round == 0 {
         let mut i = 0;
         while i < run.specs.len() {
             let wi = run.specs[i].worker;
-            if let Some(si) = specret::spec_return(&mut run.p, &mut run.fx, wi) {
-                let o = run.origin[wi];
-                run.origin.push(o);
-                run.no_spec.insert(si);
-                run.st.spec_returns += 1;
+            if !keep.contains(wi) {
+                if let Some(si) = specret::spec_return(&mut run.p, &mut run.fx, wi) {
+                    let o = run.origin[wi];
+                    run.origin.push(o);
+                    run.no_spec.insert(si);
+                    run.st.spec_returns += 1;
+                    given.push(wi);
+                }
             }
             i += 1;
         }
     }
+    given
 }
 
 /// Final, fact-independent cleanup of one function for the backend: standard cleanup,
