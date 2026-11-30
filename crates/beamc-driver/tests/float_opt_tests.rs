@@ -698,6 +698,40 @@ fn t9a_inline_bif_e2e_matches_otp() {
     assert_matches_otp("inline_bif", &out);
 }
 
+/// Track 11C: `trunc/1` of a certain float is `FloatTrunc` of the unboxed float (no
+/// `FloatBox` feeding it, no inline `Bif { Trunc }` left in those functions; `fasta`'s
+/// `select_random` loop included), and the program prints exactly what OTP 29 prints: the
+/// fixnum boundary on both sides, `±2^63`, `±2^64`, `±DBL_MAX`, `-0.0`, subnormals, bignum
+/// results on the cold path with unboxed floats live in FP registers across it.
+#[test]
+fn t11c_float_trunc_e2e_matches_otp() {
+    let raw = world(float_fixture("float_trunc.beam"));
+    let p = optimized(&raw);
+    for n in ["float_trunc:tf/1", "float_trunc:live_loop/4", "float_trunc:select/3"] {
+        let fs = functions(&p, n);
+        assert!(!fs.is_empty(), "{n}");
+        let truncs = fs.iter().map(|f| prims_of(f).filter(|op| matches!(op, PrimOp::FloatTrunc { .. })).count()).sum::<usize>();
+        assert!(truncs >= 1, "{n}: no FloatTrunc");
+        for f in &fs {
+            assert!(!has_bif(f, InlineBif::Trunc), "{n}: {f:#?}");
+        }
+    }
+    // `select/3`: the loop truncates without boxing a float.
+    for f in functions(&p, "float_trunc:select/3") {
+        for b in loop_blocks(f) {
+            for i in &f.blocks[b].instrs {
+                assert!(!matches!(i, SsaInstr::Prim { op: PrimOp::FloatBox, .. }), "select/3 boxes: {f:#?}");
+            }
+        }
+    }
+    let p = clbg_optimized("fasta");
+    let all: Vec<&SsaFunction> = p.functions.iter().filter(|f| name(&p, f).starts_with("fasta:")).collect();
+    assert!(all.iter().any(|f| prims_of(f).any(|op| matches!(op, PrimOp::FloatTrunc { .. }))), "fasta: no FloatTrunc");
+    assert!(!all.iter().any(|f| has_bif(f, InlineBif::Trunc)), "fasta: boxed trunc left");
+    let out = run_fixture("float_trunc", host_target(), libbeamrt(), &[]);
+    assert_matches_otp("float_trunc", &out);
+}
+
 /// The same fixture compiled for Linux AArch64 and run under `qemu-aarch64` (exercises the
 /// `fmov`/`fadd`/`fsqrt`/`scvtf` encodings, the three-address ALU fusion and every fast path).
 /// Needs `BEAMRT_LIB_AARCH64` (an `aarch64-unknown-linux-gnu` `libbeamrt.a`), `clang`,
@@ -714,7 +748,7 @@ fn t9a_inline_bif_e2e_aarch64_qemu() {
         return;
     }
     let sysroot = std::env::var("QEMU_LD_PREFIX").unwrap_or("/usr/aarch64-linux-gnu".into());
-    for module in ["inline_bif", "float_opt", "trunc_bif"] {
+    for module in ["inline_bif", "float_opt", "trunc_bif", "float_trunc"] {
         let out = run_fixture(module, beamc_core::Target::LinuxAArch64, Path::new(&lib), &["qemu-aarch64", "-L", &sysroot]);
         assert_matches_otp(module, &out);
     }
@@ -792,7 +826,11 @@ fn t9a_mach_selects_hardware_fp_and_inline_bifs() {
         let m = mach::select_and_validate(&low, target, &[]).unwrap();
         let mf = &m.functions[0];
         let count = |pred: &dyn Fn(&MachOp) -> bool| mf.ops.iter().filter(|o| pred(o)).count();
-        assert_eq!(count(&|o| matches!(o, MachOp::FloatBin { .. })), 4, "{target:?}");
+        // The 4 arithmetic ops; each finiteness check is `fs1 = d - d` + `ucomisd fs1, fs1`
+        // (5 `FloatArith` + the `math:sqrt/1` fast path).
+        assert_eq!(count(&|o| matches!(o, MachOp::FloatBin { lhs, rhs, .. } if lhs != rhs)), 4, "{target:?}");
+        assert_eq!(count(&|o| matches!(o, MachOp::FloatBin { lhs, rhs, .. } if lhs == rhs)), 6, "{target:?}");
+        assert_eq!(count(&|o| matches!(o, MachOp::FloatCmp { a, b } if a == b)), 6, "{target:?}");
         // `Sqrt` + the `math:sqrt/1` fast path.
         assert_eq!(count(&|o| matches!(o, MachOp::FloatSqrt { .. })), 2, "{target:?}");
         assert_eq!(count(&|o| matches!(o, MachOp::IntToFloat { .. })), 1, "{target:?}");
@@ -827,8 +865,8 @@ fn clang_text(triple: &str, asm: &str) -> Option<Vec<u8>> {
 /// SSE2 encodings (`movq`, `addsd`..`divsd`, `sqrtsd`, `cvtsi2sd`, `xorps`) agree with LLVM.
 #[test]
 fn t9a_x86_sse_encodings_match_llvm() {
-    use beamc_core::encode::x86_64::X86Emitter;
-    use beamc_core::mach::FloatBin;
+    use beamc_core::encode::x86_64::{cond_code, X86Emitter};
+    use beamc_core::mach::{Cond, FloatBin};
     #[allow(clippy::type_complexity)]
     let cases: Vec<(&str, Box<dyn Fn(&mut X86Emitter)>)> = vec![
         ("movq xmm14, rax", Box::new(|e| e.movq_x_r(14, 0))),
@@ -848,6 +886,34 @@ fn t9a_x86_sse_encodings_match_llvm() {
         ("cvttsd2si r10, xmm14", Box::new(|e| e.cvttsd2si(10, 14))),
         ("cvttsd2si rax, xmm14", Box::new(|e| e.cvttsd2si(0, 14))),
         ("cvttsd2si rbx, xmm15", Box::new(|e| e.cvttsd2si(3, 15))),
+        // Track 11C: FP-register allocation (selection numbers `xmm n` as `32 + n`).
+        ("movaps xmm0, xmm13", Box::new(|e| e.movaps(32, 45))),
+        ("movaps xmm9, xmm2", Box::new(|e| e.movaps(41, 34))),
+        ("movsd xmm3, qword ptr [rsp + 16]", Box::new(|e| e.movsd_load(35, 4, 16))),
+        ("movsd xmm12, qword ptr [rbx + 6]", Box::new(|e| e.movsd_load(44, 3, 6))),
+        ("movsd xmm8, qword ptr [r13 + 8]", Box::new(|e| e.movsd_load(40, 13, 8))),
+        ("movsd xmm1, qword ptr [rsp + 4096]", Box::new(|e| e.movsd_load(33, 4, 4096))),
+        ("movsd qword ptr [r13 + 8], xmm14", Box::new(|e| e.movsd_store(46, 13, 8))),
+        ("movsd qword ptr [rsp], xmm5", Box::new(|e| e.movsd_store(37, 4, 0))),
+        ("movsd qword ptr [r12 + 512], xmm10", Box::new(|e| e.movsd_store(42, 12, 512))),
+        ("xorpd xmm7, xmm15", Box::new(|e| e.xorpd(39, 47))),
+        ("pcmpeqd xmm15, xmm15", Box::new(|e| e.pcmpeqd(47, 47))),
+        ("psllq xmm15, 63", Box::new(|e| e.psllq_ri(47, 63))),
+        ("ucomisd xmm15, xmm15", Box::new(|e| e.ucomisd(47, 47))),
+        ("ucomisd xmm1, xmm11", Box::new(|e| e.ucomisd(33, 43))),
+        ("movq xmm11, rbp", Box::new(|e| e.mov_any(43, 5))),
+        ("movq r9, xmm3", Box::new(|e| e.mov_any(9, 35))),
+        ("movaps xmm4, xmm12", Box::new(|e| e.mov_any(36, 44))),
+        ("addsd xmm4, xmm12", Box::new(|e| e.float_bin(FloatBin::Add, 36, 36, 44))),
+        ("mulsd xmm4, xmm1", Box::new(|e| e.float_bin(FloatBin::Mul, 36, 33, 36))),
+        ("movaps xmm5, xmm1\n    subsd xmm5, xmm2", Box::new(|e| e.float_bin(FloatBin::Sub, 37, 33, 34))),
+        ("movaps xmm15, xmm1\n    divsd xmm15, xmm5\n    movaps xmm5, xmm15", Box::new(|e| e.float_bin(FloatBin::Div, 37, 33, 37))),
+        ("cvtsi2sd xmm9, rax", Box::new(|e| e.cvtsi2sd(41, 0))),
+        ("sqrtsd xmm13, xmm13", Box::new(|e| e.sqrtsd(45, 45))),
+        ("cvttsd2si rax, xmm8", Box::new(|e| e.cvttsd2si(0, 40))),
+        // `Cond::Unord` / `Ord` are `jp` / `jnp` (rel32 to the next instruction).
+        ("{disp32} jp 1f\n1:", Box::new(|e| e.buf.extend([0x0F, 0x80 | cond_code(Cond::Unord), 0, 0, 0, 0]))),
+        ("{disp32} jnp 1f\n1:", Box::new(|e| e.buf.extend([0x0F, 0x80 | cond_code(Cond::Ord), 0, 0, 0, 0]))),
     ];
     let mut mine = Vec::new();
     let mut asm = String::from(".intel_syntax noprefix\n");
@@ -903,6 +969,29 @@ fn t9a_a64_fp_encodings_and_alu_fusion() {
         ("scvtf d30, x17", scvtf(30, 17)),
         ("fcvtzs x17, d30", fcvtzs(17, 30)),
         ("fcvtzs x0, d30", fcvtzs(0, 30)),
+        // Track 11C: FP-register allocation (selection numbers `d n` as `32 + n`).
+        ("fmov d0, d29", fmov_d_d(32, 61)),
+        ("fmov d17, d3", fmov_d_d(49, 35)),
+        ("fneg d5, d16", fneg(37, 48)),
+        ("fadd d1, d2, d29", fp_dp2(FloatBin::Add, 33, 34, 61)),
+        ("fsub d31, d4, d4", fp_dp2(FloatBin::Sub, 63, 36, 36)),
+        ("fcmp d31, d31", fcmp(63, 63)),
+        ("fcmp d0, d21", fcmp(32, 53)),
+        ("fsqrt d7, d16", fsqrt(39, 48)),
+        ("scvtf d20, x9", scvtf(52, 9)),
+        ("fcvtzs x15, d6", fcvtzs(15, 38)),
+        ("fmov d22, x15", fmov_d_x(54, 15)),
+        ("fmov x16, d22", fmov_x_d(16, 54)),
+        ("ldr d3, [sp, #16]", ldr_d_uimm(35, 31, 16)),
+        ("ldr d3, [x5, #32760]", ldr_d_uimm(35, 5, 32760)),
+        ("str d29, [x26, #8]", str_d_uimm(61, 26, 8)),
+        ("ldur d2, [x9, #6]", ldur_d(34, 9, 6)),
+        ("ldur d2, [x9, #-256]", ldur_d(34, 9, -256)),
+        ("stur d18, [x1, #-8]", stur_d(50, 1, -8)),
+        ("ldr d4, [x3, x16]", ldr_d_reg(36, 3, 16)),
+        ("str d4, [sp, x16]", str_d_reg(36, 31, 16)),
+        ("b.vs #0", 0x5400_0000 | cond_code(beamc_core::mach::Cond::Unord)),
+        ("b.vc #0", 0x5400_0000 | cond_code(beamc_core::mach::Cond::Ord)),
         ("adds x1, x2, x3", one(fuse(1, 2, MachOp::AluRR { op: AluOp::Add, dst: 1, src: 3 }))),
         ("subs x1, x2, x3", one(fuse(1, 2, MachOp::AluRR { op: AluOp::Sub, dst: 1, src: 3 }))),
         ("and x1, x2, x3", one(fuse(1, 2, MachOp::AluRR { op: AluOp::And, dst: 1, src: 3 }))),
@@ -1030,5 +1119,27 @@ fn dump_task() {
                 println!("    -> {:?}", b.term);
             }
         }
+    }
+}
+
+/// Track 11C: the oracle's FP register class (`regcheck`) is exactly the backend's
+/// allocatable FPR set, `F64` is the only FPR-class type, and no FP scratch / AAPCS64
+/// callee-saved register (`d8..d15`) is allocatable.
+#[test]
+fn t11c_fpr_sets_agree() {
+    use beamc_core::opt::regcheck;
+    assert_eq!(&regcheck::X86_64_FPR[..], &mach::X86_FALLOC[..]);
+    assert_eq!(&regcheck::AARCH64_FPR[..], &mach::A64_FALLOC[..]);
+    assert!(regcheck::value_in_fpr(ValType::F64));
+    for t in [ValType::Term, ValType::I64, ValType::Bool] {
+        assert!(!regcheck::value_in_fpr(t));
+    }
+    let x = mach::reg_info(beamc_core::Target::LinuxX86_64);
+    assert!(!x.falloc.contains(&x.fs0) && !x.falloc.contains(&x.fs1));
+    assert_eq!((x.fs0, x.fs1), (32 + 14, 32 + 15));
+    for t in [beamc_core::Target::LinuxAArch64, beamc_core::Target::MacOSAArch64] {
+        let a = mach::reg_info(t);
+        assert_eq!((a.fs0, a.fs1), (32 + 30, 32 + 31));
+        assert!(a.falloc.iter().all(|&r| !(40..48).contains(&r) && r != a.fs0 && r != a.fs1));
     }
 }

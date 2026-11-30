@@ -623,6 +623,11 @@ fn put_prim(w: &mut W, p: &PrimOp) {
             w.u8(49);
             put_cmp(w, *c);
         }
+        PrimOp::FloatTrunc { mod_atom, fun_atom } => {
+            w.u8(50);
+            w.u32(*mod_atom);
+            w.u32(*fun_atom);
+        }
         PrimOp::CheckTimeout => w.u8(26),
         PrimOp::RecvNext => w.u8(27),
         PrimOp::RecvTimeout => w.u8(28),
@@ -811,6 +816,10 @@ fn get_prim(r: &mut R) -> Option<PrimOp> {
         }
         47 => PrimOp::NifStart,
         49 => PrimOp::FloatCmp(get_cmp(r)?),
+        50 => PrimOp::FloatTrunc {
+            mod_atom: r.u32()?,
+            fun_atom: r.u32()?,
+        },
         48 => PrimOp::Bif {
             bif: match r.u8()? {
                 0 => InlineBif::Element,

@@ -1284,7 +1284,10 @@ pub fn serialize_prim(op: &PrimOp, out: &mut Vec<u8>) -> u32 {
         PrimOp::FloatBox => 26,
         // Selected inline only (`mach::sel_float_arith` raises through `FloatArith(Mul)`,
         // `mach::sel_bif` calls the BIF): never in the table; an unknown opcode is `badarg`.
-        PrimOp::FloatArith(FloatOp::Sqrt) | PrimOp::Bif { .. } | PrimOp::FloatCmp(_) => {
+        PrimOp::FloatArith(FloatOp::Sqrt)
+        | PrimOp::Bif { .. }
+        | PrimOp::FloatCmp(_)
+        | PrimOp::FloatTrunc { .. } => {
             PRIM_OP_CORE_ONLY
         }
         PrimOp::FloatArith(f) => {

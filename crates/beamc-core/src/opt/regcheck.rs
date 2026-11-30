@@ -7,10 +7,10 @@
 //!     is defined in a reachable block has a location;
 //!  2. registers are allocatable for the target (Track 2 canonical sets: pinned
 //!     `r13/r14/r15` resp. `x26/x27/x28`, `rsp`, `x18/x29/x30/sp`, scratch `r10/r11`,
-//!     `x15/x16/x17`, `xmm15`/`v31` excluded) and
-//!     of the right class: every value, `F64` included, lives in a GPR (the Track 2
-//!     backend keeps unboxed floats as bit patterns in GPRs and its own validator,
-//!     `mach::validate_regalloc`, rejects FP registers), see `value_in_fpr`;
+//!     `x15/x16/x17`, FP scratch `xmm14/xmm15` resp. `d30/d31` and the AAPCS64
+//!     callee-saved `d8..d15` excluded) and of the right class: unboxed `F64` values live
+//!     in FP registers, every other value in a GPR (`value_in_fpr`; Track 11C, matching
+//!     `mach::X86_FALLOC` / `A64_FALLOC`);
 //!  3. spill slots are 8-aligned and inside `frame_size`;
 //!  4. no two simultaneously live values share a location (SSA interference: a def
 //!     interferes with everything live after it, including the live-in of its side exit);
@@ -29,20 +29,24 @@ use alloc::vec::Vec;
 /// x86-64 allocatable GPRs (Track 2 canonical): rax rcx rdx rbx rbp rsi rdi r8 r9 r12.
 /// Pinned r13/r14/r15, rsp; codegen scratch r10/r11.
 pub const X86_64_GPR: [u8; 10] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 12];
-/// xmm0-14 (as 32 + n); xmm15 is codegen scratch.
-pub const X86_64_FPR: [u8; 15] = [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46];
+/// xmm0-13 (as 32 + n); xmm14/xmm15 are codegen FP scratch (`mach::X86_FALLOC`).
+pub const X86_64_FPR: [u8; 14] = [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45];
 /// AArch64 allocatable GPRs (Track 2 canonical): x0-x14, x19-x25. Pinned x26/x27/x28,
 /// reserved x18 (Darwin platform register), x29 (fp), x30 (lr), sp; scratch x15/x16/x17.
 pub const AARCH64_GPR: [u8; 22] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 19, 20, 21, 22, 23, 24, 25];
-/// v0-v30 (as 32 + n); v31 is codegen scratch.
-pub const AARCH64_FPR: [u8; 31] = [
-    32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60,
-    61, 62,
+/// d0-d7, d16-d29 (as 32 + n): d8-d15 are callee-saved in AAPCS64 / Darwin, d30/d31 are
+/// codegen FP scratch (`mach::A64_FALLOC`).
+pub const AARCH64_FPR: [u8; 22] = [
+    32, 33, 34, 35, 36, 37, 38, 39, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61,
 ];
 
-/// Register class of a value as consumed by `mach`: always the GPR class (`false`).
-pub fn value_in_fpr(_t: ValType) -> bool {
-    false
+/// Register class of a value as consumed by `mach`: unboxed `F64` values are allocated to FP
+/// registers, everything else to GPRs.
+pub fn value_in_fpr(t: ValType) -> bool {
+    match t {
+        ValType::F64 => true,
+        _ => false,
+    }
 }
 
 pub fn allocatable(target: Target, fp: bool) -> &'static [u8] {
