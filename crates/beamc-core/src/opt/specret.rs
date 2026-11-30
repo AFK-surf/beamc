@@ -11,6 +11,7 @@
 //!    returns `(0, 0)`;
 //!  * `Return(v)` returns `(shadow(v), 1)`, or `(UnboxI64(v), 1)` with an unbox failure
 //!    returning `(0, 0)`.
+//!
 //! `W` itself becomes `(r, ok) = S(p); ok ? BoxI64(r) : <original body of W>`.
 //!
 //! Correctness: `S` only contains replayable instructions (as `spec`: pure, deterministic,

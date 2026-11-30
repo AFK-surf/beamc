@@ -3636,7 +3636,7 @@ fn bs_emit_test(s: &mut Sel, op: &PrimOp, c: ValId) -> Result<Cond, CompileError
                         emit(s, MachOp::AluRR { op: AluOp::Sub, dst: s0, src: s1 });
                     }
                 }
-                cmp_s0_imm(s, max_q - lo);
+                cmp_s0_imm(s, max_q.wrapping_sub(lo));
                 Ok(Cond::Ule)
             }
         }
@@ -5248,7 +5248,7 @@ fn layout_next(f: &SsaFunction, depth: &[u32], placed: &[bool], b: usize) -> usi
             then_bb, else_bb, ..
         } => {
             let (t, e) = (then_bb.0 as usize, else_bb.0 as usize);
-            let first = if ok(t) && ok(e) {
+            if ok(t) && ok(e) {
                 if depth[t] > depth[e] {
                     t
                 } else {
@@ -5260,8 +5260,7 @@ fn layout_next(f: &SsaFunction, depth: &[u32], placed: &[bool], b: usize) -> usi
                 t
             } else {
                 usize::MAX
-            };
-            first
+            }
         }
         _ => usize::MAX,
     }

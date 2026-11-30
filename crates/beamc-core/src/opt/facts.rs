@@ -514,7 +514,7 @@ fn bs_int_fact(unit: u32, flags: u32, args: &[ValId], vals: &[ValFact]) -> ValFa
         }
         _ => -1,
     };
-    if size < 0 || size > 64 || unit > 64 {
+    if !(0..=64).contains(&size) || unit > 64 {
         return ValFact::Any;
     }
     let bits = size * unit as i64;

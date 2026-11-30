@@ -187,10 +187,7 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
     // Match contexts advanced by the body must be the same object on every iteration (a
     // header param passed back unchanged, or a value from outside the loop): the deopt path
     // rewinds them to their position at the start of the iteration before replaying it.
-    let restore = match restorable_ctxs(f, &defs, &edges, &body, h) {
-        Some(r) => r,
-        None => return None,
-    };
+    let restore = restorable_ctxs(f, &defs, &edges, &body, h)?;
     // Candidate kinds for Term values defined in the loop body.
     let mut kind: Vec<Kind> = Vec::new();
     kind.resize(nv, Kind::No);
