@@ -980,6 +980,18 @@ fn optimize_from_cached(
             .into_iter()
             .all(|ok| ok);
     }
+    // The facts (no longer read) and the worker shells (a copy of the program context each)
+    // are freed off the critical path (Track 11B: tens of milliseconds at OTP scale).
+    let fx = std::mem::replace(
+        &mut run.fx,
+        Facts {
+            vals: Vec::new(),
+            rets: Vec::new(),
+            exec: Vec::new(),
+            accepted: BitSet::new(0),
+        },
+    );
+    crate::drop_in_background((fx, pool));
     let out = opt::opt_result(run, prog, valid);
     if valid && !out.1.fell_back {
         if let Some(c) = cache.as_mut() {
