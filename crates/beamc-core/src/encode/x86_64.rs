@@ -212,6 +212,39 @@ impl X86Emitter {
         }
     }
 
+    /// Zero-extending `size`-byte load `dst = [base + index]` (SIB addressing).
+    pub fn load_idx(&mut self, dst: u8, base: u8, index: u8, size: u8) {
+        self.rex(size == 8, dst, index, base, false);
+        match size {
+            1 => self.opcode(&[0x0F, 0xB6]),
+            2 => self.opcode(&[0x0F, 0xB7]),
+            _ => self.b(0x8B),
+        }
+        let r = (dst & 7) << 3;
+        let sib = ((index & 7) << 3) | (base & 7);
+        if (base & 7) == 5 {
+            // rbp / r13 base: mod=01 with a zero disp8.
+            self.b(0x44 | r);
+            self.b(sib);
+            self.b(0);
+        } else {
+            self.b(0x04 | r);
+            self.b(sib);
+        }
+    }
+
+    /// `bswap r32` (`wide == false`, zero-extends) / `bswap r64`.
+    pub fn bswap(&mut self, dst: u8, wide: bool) {
+        self.rex(wide, 0, 0, dst, false);
+        self.opcode(&[0x0F, 0xC8 + (dst & 7)]);
+    }
+
+    /// `ror r64, imm8`.
+    pub fn ror_ri(&mut self, dst: u8, amt: u8) {
+        self.op_rr(true, &[0xC1], 1, dst, false);
+        self.b(amt & 63);
+    }
+
     pub fn shift(&mut self, op: ShiftOp, dst: u8, amt: u8) {
         let digit = match op {
             ShiftOp::Shl => 4,
@@ -469,6 +502,14 @@ fn encode_function(
                 }
             }
             MachOp::TailJmpInd { reg } => p.e.op_rr(false, &[0xFF], 4, *reg, false),
+            MachOp::LoadIdx {
+                dst,
+                base,
+                index,
+                size,
+            } => p.e.load_idx(*dst, *base, *index, *size),
+            MachOp::Bswap { dst, wide } => p.e.bswap(*dst, *wide),
+            MachOp::RorRI { dst, amt } => p.e.ror_ri(*dst, *amt),
         }
         i += 1;
     }

@@ -1,7 +1,11 @@
 //! Cross-module inlining of oracle-planned `CallDirect` sites. Core re-validates every
 //! site: the callee must not be recursive (so no call-graph cycle loses its call-entry
 //! reduction), the call must have no exception handler (`exc: None`), and the callee must
-//! be small. Callee `Line` metadata and every `RedsCheck` are copied verbatim.
+//! be small. Callee `Line` metadata is copied verbatim, and so is every `RedsCheck` except the
+//! callee's function-entry charge when its entry block is not a loop target: like the OTP
+//! compiler's own inlining, an inlined body is not a call and charges no call reduction (every
+//! cycle through the inlined body still contains the caller's or the callee's loop checks,
+//! re-verified after the pass and again by `lower_rt::verify_cycle_reductions`).
 
 use super::facts::Facts;
 use super::ir;
@@ -207,13 +211,20 @@ pub fn inline_site(p: &mut SsaProgram, fx: &mut Facts, key: &InlineKey) -> bool 
             pi += 1;
         }
         let mut instrs: Vec<SsaInstr> = Vec::with_capacity(cb.instrs.len() + 1);
+        let drop_entry_reds = q == 0 && !entry_has_preds;
         let mut ii = 0;
         while ii < cb.instrs.len() {
-            let mut ins = cb.instrs[ii].clone();
-            ir::instr_subst_uses(&mut ins, &vmap);
-            ir::instr_subst_defs(&mut ins, &vmap);
-            ir::instr_remap_blocks(&mut ins, &bmap);
-            instrs.push(ins);
+            let skip = match cb.instrs[ii] {
+                SsaInstr::RedsCheck { .. } => drop_entry_reds,
+                _ => false,
+            };
+            if !skip {
+                let mut ins = cb.instrs[ii].clone();
+                ir::instr_subst_uses(&mut ins, &vmap);
+                ir::instr_subst_defs(&mut ins, &vmap);
+                ir::instr_remap_blocks(&mut ins, &bmap);
+                instrs.push(ins);
+            }
             ii += 1;
         }
         let mut term = cb.term.clone();

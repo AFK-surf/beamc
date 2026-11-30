@@ -160,6 +160,24 @@ pub fn stur(t: u8, n: u8, off: i32) -> u32 {
 pub fn ldr_reg(t: u8, n: u8, m: u8) -> u32 {
     0xF860_6800 | (r(m) << 16) | (r(n) << 5) | r(t)
 }
+/// Zero-extending register-offset loads `ldrb/ldrh/ldr w/ldr x t, [n, m]` by access size.
+pub fn ldr_reg_sized(t: u8, n: u8, m: u8, size: u8) -> u32 {
+    let base = match size {
+        1 => 0x3860_6800,
+        2 => 0x7860_6800,
+        4 => 0xB860_6800,
+        _ => 0xF860_6800,
+    };
+    base | (r(m) << 16) | (r(n) << 5) | r(t)
+}
+/// `rev wd, wn` (`wide == false`, upper half cleared) / `rev xd, xn`.
+pub fn rev(d: u8, n: u8, wide: bool) -> u32 {
+    (if wide { 0xDAC0_0C00 } else { 0x5AC0_0800 }) | (r(n) << 5) | r(d)
+}
+/// `ror xd, xn, #amt` (`extr xd, xn, xn, #amt`).
+pub fn ror_imm(d: u8, n: u8, amt: u8) -> u32 {
+    0x93C0_0000 | (r(n) << 16) | (((amt as u32) & 63) << 10) | (r(n) << 5) | r(d)
+}
 pub fn str_reg(t: u8, n: u8, m: u8) -> u32 {
     0xF820_6800 | (r(m) << 16) | (r(n) << 5) | r(t)
 }
@@ -693,6 +711,14 @@ fn encode_function(
                 }
             }
             MachOp::TailJmpInd { reg } => p.e.w(br(*reg)),
+            MachOp::LoadIdx {
+                dst,
+                base,
+                index,
+                size,
+            } => p.e.w(ldr_reg_sized(*dst, *base, *index, *size)),
+            MachOp::Bswap { dst, wide } => p.e.w(rev(*dst, *dst, *wide)),
+            MachOp::RorRI { dst, amt } => p.e.w(ror_imm(*dst, *dst, *amt)),
         }
         i += 1;
     }

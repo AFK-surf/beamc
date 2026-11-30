@@ -531,31 +531,14 @@ pub fn is_pure(i: &SsaInstr) -> bool {
     }
 }
 
-/// Instructions that call into the runtime / other code (values live across them must
-/// be spilled: BEAM code keeps no callee-saved registers). Inline guard primitives are
-/// not calls.
-pub fn is_call_like(i: &SsaInstr) -> bool {
-    match i {
-        SsaInstr::CallDirect { .. }
-        | SsaInstr::CallBif { .. }
-        | SsaInstr::CallApply { .. }
-        | SsaInstr::CallFun { .. }
-        | SsaInstr::Send { .. }
-        | SsaInstr::RecvPeek { .. }
-        | SsaInstr::RecvWait { .. }
-        | SsaInstr::RecvRemove => true,
-        SsaInstr::Prim { op, .. } => !matches!(
-            op,
-            PrimOp::TypeTest(_)
-                | PrimOp::IsFunctionArity
-                | PrimOp::TestArity(_)
-                | PrimOp::IsTaggedTuple { .. }
-                | PrimOp::FloatUnbox
-                | PrimOp::FloatArith(_)
-                | PrimOp::Cmp(_)
-        ),
-        _ => false,
-    }
+/// Instructions that call into the runtime / other code on their main path: values live
+/// across them must be spilled (BEAM code keeps no callee-saved registers). This is *exactly*
+/// the backend's `lower_rt::instr_forces_spill` (single source of truth), so register
+/// allocation witnesses computed against it (`regcheck`, `beamc-oracle`'s IRC) agree with
+/// `mach::validate_regalloc`: e.g. `MakeFun`, `FloatUnbox`, `FloatArith`, `IsFunctionArity`,
+/// binary type tests and generic `Term` division are runtime calls there.
+pub fn is_call_like(f: &SsaFunction, i: &SsaInstr) -> bool {
+    crate::lower_rt::instr_forces_spill(f, i)
 }
 
 /// Tail-call terminators whose result is produced by code core cannot see.

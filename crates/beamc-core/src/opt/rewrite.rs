@@ -463,6 +463,43 @@ fn preds_total(f: &SsaFunction, b: usize) -> u32 {
     c
 }
 
+/// Trivial-phi elimination: a non-entry block with exactly one incoming edge (a `Branch` /
+/// `Switch` arm or a `Jump` that `merge_blocks` could not merge) receives the same values as
+/// its edge arguments, which dominate it; its params are replaced by those arguments and the
+/// edge carries none. Keeps a single SSA name per loop variable (e.g. a loop body entered
+/// only from its header), so register allocation needs no copies. Returns #blocks rewritten.
+///
+/// Run only once fact-driven rewriting is over: a param may carry a fact narrowed by its
+/// branch (e.g. `N >= 2` on the recursive arm of `fib`) that the argument does not have.
+pub fn forward_single_pred_params(f: &mut SsaFunction) -> u32 {
+    let edges = in_edges(f);
+    let mut subst = identity_subst(f.val_types.len());
+    let mut n: u32 = 0;
+    let mut b = 1;
+    while b < f.blocks.len() {
+        if !f.blocks[b].params.is_empty() && edges[b].len() == 1 && preds_total(f, b) == 1 {
+            let (pred, arm) = edges[b][0];
+            if pred as usize != b {
+                let ps = core::mem::take(&mut f.blocks[b].params);
+                if let Some(args) = ir::arm_args_mut(&mut f.blocks[pred as usize].term, arm) {
+                    let mut k = 0;
+                    while k < ps.len() && k < args.len() {
+                        subst[ps[k].0 as usize] = args[k];
+                        k += 1;
+                    }
+                    *args = Vec::new();
+                }
+                n += 1;
+            }
+        }
+        b += 1;
+    }
+    if n > 0 {
+        apply_subst(f, &mut subst);
+    }
+    n
+}
+
 /// Standard cleanup: unreachable blocks + block merging + DCE (twice, DCE can expose
 /// dead params).
 pub fn cleanup(f: &mut SsaFunction) {

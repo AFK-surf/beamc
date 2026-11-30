@@ -44,16 +44,18 @@
 )]
 
 use crate::abi::{
-    encode_atom, encode_small, make_header, GcLocKind, StackMapRoot, CTX_OFF_EXC_CLASS,
+    encode_atom, encode_small, make_header, GcLocKind, GcRootKind, StackMapRoot, CTX_OFF_EXC_CLASS,
     CTX_OFF_HEAP_LIMIT, CTX_OFF_STACK_LIMIT, CTX_OFF_X_REGS, CTX_X_REG_COUNT, HDR_BIGNUM_NEG,
     HDR_BIGNUM_POS, HDR_EXPORT, HDR_EXT_PID, HDR_EXT_PORT, HDR_EXT_REF, HDR_FLOAT, HDR_FUN,
     HDR_MAP, HDR_NATIVE_RECORD, HDR_REF, HDR_SUBTAG_MASK, HDR_TUPLE, TAG_PRIMARY_BOXED,
     TAG_PRIMARY_LIST, TERM_NIL, TERM_THE_NON_VALUE,
 };
 use crate::lower_rt::{
-    across_set, block_live_detail, bs_get, compute_liveness, const_table, imm32, instr_defs,
-    instr_forces_spill, instr_is_safepoint, instr_uses, prim_class, term_eq_is_pure,
-    term_immediate, term_uses, BlockLive, Liveness, LowFunction, LowProgram, PrimClass,
+    across_set, block_live_detail, bs_const_bits, bs_get, bs_match_code, bs_webs,
+    compute_liveness, const_table, imm32, instr_defs, instr_forces_spill, instr_forces_spill_w,
+    instr_is_safepoint_w, instr_uses, prim_class, term_eq_is_pure, term_immediate, term_uses,
+    BlockLive, BsWebs, Liveness, LowFunction, LowProgram, PrimClass, BSM_GET_INTEGER,
+    BSM_GET_TAIL, BS_WEB_NONE,
 };
 use crate::ssa::{
     BlockId, CmpOp, FuncId, LitNode, PrimOp, SsaFunction, SsaInstr, SsaRecordDef, SsaTerm,
@@ -144,10 +146,16 @@ pub enum RtSym {
     ApplyFun,
     MakeFun,
     Prim,
+    /// `beamrt_bs_start_match(ctx, ms, bin)` (true/false atom).
+    BsStartMatch,
+    /// `beamrt_bs_match(ctx, ms, op, size_bits, flags)` (term or THE_NON_VALUE).
+    BsMatch,
 }
 
 /// Generic primitive helper (`beamrt_prim(ctx, desc_index, nargs)`); proposed addition to `abi.rs`.
 pub const SYM_PRIM: &str = "beamrt_prim";
+/// `bs_start_match` into a compiled-code `BsMatchState` (exported by `beamrt`).
+pub const SYM_BS_START_MATCH: &str = crate::abi::SYM_BS_START_MATCH;
 /// x-entry stub that returns `ctx.x_regs[0]` (used by resolvers that executed a BIF themselves).
 pub const SYM_XRET: &str = "beamc_xret";
 
@@ -171,6 +179,8 @@ pub fn rt_sym_name(s: RtSym) -> &'static str {
         RtSym::ApplyFun => crate::abi::SYM_APPLY_FUN,
         RtSym::MakeFun => crate::abi::SYM_MAKE_FUN,
         RtSym::Prim => SYM_PRIM,
+        RtSym::BsStartMatch => SYM_BS_START_MATCH,
+        RtSym::BsMatch => crate::abi::SYM_BS_MATCH,
     }
 }
 
@@ -295,6 +305,23 @@ pub enum MachOp {
     /// Indirect tail jump (frame already torn down).
     TailJmpInd {
         reg: u8,
+    },
+    /// `dst = zero-extended load of size (1, 2, 4 or 8) bytes at [base + index]`.
+    LoadIdx {
+        dst: u8,
+        base: u8,
+        index: u8,
+        size: u8,
+    },
+    /// Byte swap of the low 32 bits (upper bits cleared, `wide == false`) or of all 64 bits.
+    Bswap {
+        dst: u8,
+        wide: bool,
+    },
+    /// 64-bit rotate right by an immediate.
+    RorRI {
+        dst: u8,
+        amt: u8,
     },
 }
 
@@ -846,6 +873,7 @@ fn all_in_slots(locs: &LocTable, set: &[u64], words: usize) -> bool {
 fn validate_block(
     f: &SsaFunction,
     lv: &Liveness,
+    webs: &BsWebs,
     locs: &LocTable,
     stamp: &mut Stamp,
     b: usize,
@@ -884,7 +912,7 @@ fn validate_block(
                 ok = false;
             }
         }
-        if instr_forces_spill(f, ins) {
+        if instr_forces_spill_w(f, webs, ins) {
             let across = across_set(f, &det, words, b, k);
             if !all_in_slots(locs, &across, words) {
                 ok = false;
@@ -988,9 +1016,10 @@ pub fn validate_regalloc(
     stamp
         .marks
         .resize(64 + (MAX_SPILL_BYTES as usize) / 8 + 1, 0);
+    let webs = bs_webs(f);
     b = 0;
     while b < f.blocks.len() {
-        if !validate_block(f, lv, &locs, &mut stamp, b) {
+        if !validate_block(f, lv, &webs, &locs, &mut stamp, b) {
             ok = false;
         }
         b += 1;
@@ -1023,6 +1052,10 @@ enum RtArg {
     Ctx,
     Sym(SymRef),
     Desc(u32),
+    /// Address of a byte offset of the current frame (`sp + off`).
+    FrameAddr(i32),
+    /// `ctx.x_regs[i]`.
+    XReg(u32),
 }
 
 const ATOM_TRUE_TERM: u64 = (1u64 << 6) | 0x0B;
@@ -1209,11 +1242,21 @@ fn is_pure_compare(f: &SsaFunction, consts: &[Option<u64>], ins: &SsaInstr) -> b
 struct Plan {
     consts: Vec<Option<u64>>,
     skip_def: Vec<bool>,
+    /// Values that are always fixnums (inline `bs_get` integers of at most 56 bits).
+    small: Vec<bool>,
+    /// Inline `bs_get` result consumed only by the next instruction, an `UnboxI64`: the raw
+    /// integer goes straight into that unbox's result (`ValId(u32::MAX)` = none).
+    bs_raw_into: Vec<ValId>,
+    /// `UnboxI64`s whose work is done by the preceding `bs_get` (see `bs_raw_into`).
+    unbox_noop: Vec<bool>,
+    /// `BsGetPosition` results only used by `BsSetPosition` of their web: kept as the raw bit
+    /// offset (never a GC root).
+    raw_pos: Vec<bool>,
     /// Instruction index fused into the block's `Branch` (`usize::MAX` = none).
     fused: Vec<usize>,
 }
 
-fn make_plan(f: &SsaFunction) -> Plan {
+fn make_plan(f: &SsaFunction, webs: &BsWebs) -> Plan {
     let consts = const_table(f);
     let nv = f.val_types.len();
     let mut total: Vec<u32> = Vec::new();
@@ -1256,6 +1299,10 @@ fn make_plan(f: &SsaFunction) -> Plan {
         if consts[v].is_some() && total[v] == folded[v] {
             skip_def[v] = true;
         }
+        // Inline match contexts live in their frame `BsMatchState`, never in their location.
+        if webs.of(ValId(v as u32)) != BS_WEB_NONE {
+            skip_def[v] = true;
+        }
         v += 1;
     }
     let mut fused: Vec<usize> = Vec::new();
@@ -1280,7 +1327,7 @@ fn make_plan(f: &SsaFunction) -> Plan {
                 if defs.len() == 1
                     && defs[0] == *cond
                     && total[cond.0 as usize] == 1
-                    && is_pure_compare(f, &consts, ins)
+                    && (is_pure_compare(f, &consts, ins) || bs_test_ctx(webs, ins).0 != u32::MAX)
                 {
                     fk = last;
                 }
@@ -1289,9 +1336,108 @@ fn make_plan(f: &SsaFunction) -> Plan {
         fused.push(fk);
         b += 1;
     }
+    let mut small: Vec<bool> = Vec::new();
+    small.resize(nv, false);
+    b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            if let SsaInstr::Prim {
+                op: PrimOp::BsGet {
+                    kind: crate::ssa::BsKind::Integer,
+                    ..
+                },
+                args,
+                dsts,
+                ..
+            } = &blk.instrs[k]
+            {
+                let bits = match &blk.instrs[k] {
+                    SsaInstr::Prim { op, .. } => bs_const_bits(&consts, op, args),
+                    _ => u64::MAX,
+                };
+                if dsts.len() == 1 && !args.is_empty() && webs.of(args[0]) != BS_WEB_NONE && bits <= 56 {
+                    small[dsts[0].0 as usize] = true;
+                }
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    let mut bs_raw_into: Vec<ValId> = Vec::new();
+    bs_raw_into.resize(nv, ValId(u32::MAX));
+    let mut unbox_noop: Vec<bool> = Vec::new();
+    unbox_noop.resize(nv, false);
+    let mut pos_ok: Vec<bool> = Vec::new();
+    pos_ok.resize(nv, false);
+    let mut pos_web: Vec<u32> = Vec::new();
+    pos_web.resize(nv, BS_WEB_NONE);
+    b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            if let SsaInstr::Prim {
+                op, args, dsts, ..
+            } = &blk.instrs[k]
+            {
+                if dsts.len() == 1 && small[dsts[0].0 as usize] && total[dsts[0].0 as usize] == 1 && k + 1 < blk.instrs.len() {
+                    if let SsaInstr::UnboxI64 { dst: u, src, .. } = &blk.instrs[k + 1] {
+                        if *src == dsts[0] {
+                            bs_raw_into[dsts[0].0 as usize] = *u;
+                            unbox_noop[u.0 as usize] = true;
+                        }
+                    }
+                }
+                if let PrimOp::BsGetPosition = op {
+                    if dsts.len() == 1 && args.len() == 1 && webs.of(args[0]) != BS_WEB_NONE {
+                        pos_ok[dsts[0].0 as usize] = true;
+                        pos_web[dsts[0].0 as usize] = webs.of(args[0]);
+                    }
+                }
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    // A position stays raw only if every use is the position operand of a `BsSetPosition`
+    // on its own web.
+    let mut pos_uses: Vec<u32> = Vec::new();
+    pos_uses.resize(nv, 0);
+    b = 0;
+    while b < f.blocks.len() {
+        let blk = &f.blocks[b];
+        let mut k = 0;
+        while k < blk.instrs.len() {
+            if let SsaInstr::Prim {
+                op: PrimOp::BsSetPosition,
+                args,
+                ..
+            } = &blk.instrs[k]
+            {
+                if args.len() == 2 && pos_ok[args[1].0 as usize] && webs.of(args[0]) == pos_web[args[1].0 as usize] && args[0] != args[1] {
+                    pos_uses[args[1].0 as usize] += 1;
+                }
+            }
+            k += 1;
+        }
+        b += 1;
+    }
+    let mut raw_pos: Vec<bool> = Vec::new();
+    raw_pos.resize(nv, false);
+    v = 0;
+    while v < nv {
+        raw_pos[v] = pos_ok[v] && pos_uses[v] == total[v] && total[v] > 0;
+        v += 1;
+    }
     Plan {
         consts,
         skip_def,
+        small,
+        bs_raw_into,
+        unbox_noop,
+        raw_pos,
         fused,
     }
 }
@@ -1320,6 +1466,12 @@ struct Sel<'a> {
     /// Block laid out right after the current one (`u32::MAX` = none).
     next_block: u32,
     prims: Vec<PrimOp>,
+    /// Inline match-context webs and the frame offset of their `BsMatchState` slots.
+    webs: BsWebs,
+    web_base: u32,
+    /// Per web: the location shared by all its values, which then carries the current bit
+    /// offset (the frame `BsMatchState.offset` is only synced around runtime calls).
+    web_loc: Vec<Option<PhysLoc>>,
 }
 
 fn emit(s: &mut Sel, op: MachOp) {
@@ -1671,6 +1823,22 @@ fn call_rt(s: &mut Sel, sym: RtSym, args: &[RtArg], safepoint: u32) -> Result<()
                     local: l,
                 },
             ),
+            RtArg::FrameAddr(off) => emit(
+                s,
+                MachOp::Lea {
+                    dst: ri.args[i],
+                    base: ri.sp,
+                    off,
+                },
+            ),
+            RtArg::XReg(x) => emit(
+                s,
+                MachOp::Load {
+                    dst: ri.args[i],
+                    base: ri.ctx,
+                    off: CTX_OFF_X_REGS + 8 * (x as i32),
+                },
+            ),
             RtArg::Val(_) => {}
         }
         i += 1;
@@ -1842,6 +2010,11 @@ fn types_match(s: &Sel, vals: &[ValId], ts: &[ValType]) -> bool {
 
 /// Emit the flag-setting compare of a pure (or fast-path) comparison; returns the condition.
 fn emit_compare(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileError> {
+    if bs_test_ctx(&s.webs, ins).0 != u32::MAX {
+        if let SsaInstr::Prim { op, args, .. } = ins {
+            return bs_emit_test(s, op, args[0]);
+        }
+    }
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
     let (lt, lhs, rhs) = match ins {
@@ -3185,6 +3358,9 @@ fn sel_prim(
     args: &[ValId],
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
+    if bs_inline_web(s, op, args, dsts) != BS_WEB_NONE {
+        return sel_bs_inline(s, dsts, op, args, fail);
+    }
     let class = prim_class(&s.plan.consts, op, args);
     if class == PrimClass::Call {
         return sel_prim_generic(s, dsts, op, args, fail);
@@ -3252,6 +3428,613 @@ fn sel_prim(
         }
         _ => Err(err("internal: primitive class mismatch")),
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Inline binary matching (match contexts in frame `BsMatchState` slots, see
+// `lower_rt::BsWebs`).
+// ---------------------------------------------------------------------------------------------
+
+/// `BsMatchState` field offsets (`beamrt::binary::BsMatchState`, `#[repr(C)]`).
+const MS_BIN: i32 = 0;
+const MS_BASE: i32 = 8;
+const MS_OFFSET: i32 = 16;
+const MS_END: i32 = 24;
+const ATOM_FALSE_TERM_BITS: u64 = 0x0B;
+
+/// Web of a binary-match primitive selected inline (`BS_WEB_NONE` otherwise).
+fn bs_inline_web(s: &Sel, op: &PrimOp, args: &[ValId], dsts: &[ValId]) -> u32 {
+    if !crate::lower_rt::is_bs_op(op) {
+        return BS_WEB_NONE;
+    }
+    match op {
+        PrimOp::BsStartMatch => {
+            if dsts.len() == 1 {
+                s.webs.of(dsts[0])
+            } else {
+                BS_WEB_NONE
+            }
+        }
+        _ => {
+            if args.is_empty() {
+                BS_WEB_NONE
+            } else {
+                s.webs.of(args[0])
+            }
+        }
+    }
+}
+
+/// `(web, context)` of an inline ensure/test primitive that can feed a branch's flags.
+fn bs_test_ctx(webs: &BsWebs, ins: &SsaInstr) -> (u32, ValId) {
+    match ins {
+        SsaInstr::Prim {
+            op, args, dsts, ..
+        } => {
+            let test = match op {
+                PrimOp::BsEnsureAtLeast { .. }
+                | PrimOp::BsEnsureExactly { .. }
+                | PrimOp::BsTestTail { .. }
+                | PrimOp::BsTestUnit { .. } => true,
+                _ => false,
+            };
+            if test && args.len() == 1 && dsts.len() == 1 && webs.of(args[0]) != BS_WEB_NONE {
+                (webs.of(args[0]), args[0])
+            } else {
+                (u32::MAX, ValId(0))
+            }
+        }
+        _ => (u32::MAX, ValId(0)),
+    }
+}
+
+/// Frame offset of the `BsMatchState` of context `v`.
+fn ms_off(s: &Sel, v: ValId) -> i32 {
+    (s.web_base + 32 * s.webs.of(v)) as i32
+}
+
+fn log2_u64(u: u64) -> u32 {
+    let mut k = 0u32;
+    while k < 63 && (1u64 << k) < u {
+        k += 1;
+    }
+    k
+}
+
+/// Per web: the location shared by all its values (see `Sel::web_loc`).
+fn web_locations(webs: &BsWebs, locs: &LocTable, nv: usize) -> Vec<Option<PhysLoc>> {
+    let mut out: Vec<Option<PhysLoc>> = Vec::new();
+    out.resize(webs.count as usize, None);
+    let mut mixed: Vec<bool> = Vec::new();
+    mixed.resize(webs.count as usize, false);
+    let mut v = 0;
+    while v < nv {
+        let w = webs.of(ValId(v as u32));
+        if w != BS_WEB_NONE {
+            let wi = w as usize;
+            match locs[v] {
+                Some(l) => match out[wi] {
+                    None => out[wi] = Some(l),
+                    Some(o) => {
+                        if o != l {
+                            mixed[wi] = true;
+                        }
+                    }
+                },
+                None => mixed[wi] = true,
+            }
+        }
+        v += 1;
+    }
+    let mut w = 0;
+    while w < out.len() {
+        if mixed[w] {
+            out[w] = None;
+        }
+        w += 1;
+    }
+    out
+}
+
+/// Register holding the current bit offset of context `c` (loaded into `scratch` unless it
+/// lives in a register).
+fn bs_off_reg(s: &mut Sel, c: ValId, scratch: u8) -> u8 {
+    let sp = s.ri.sp;
+    let ms = ms_off(s, c);
+    match s.web_loc[s.webs.of(c) as usize] {
+        Some(PhysLoc::Reg(r)) => r,
+        Some(PhysLoc::SpillSlot(o)) => {
+            emit(s, MachOp::Load { dst: scratch, base: sp, off: o });
+            scratch
+        }
+        None => {
+            emit(s, MachOp::Load { dst: scratch, base: sp, off: ms + MS_OFFSET });
+            scratch
+        }
+    }
+}
+
+/// Set the current bit offset of context `c` from register `r`.
+fn bs_off_set(s: &mut Sel, c: ValId, r: u8) {
+    let sp = s.ri.sp;
+    let ms = ms_off(s, c);
+    match s.web_loc[s.webs.of(c) as usize] {
+        Some(PhysLoc::Reg(x)) => {
+            if x != r {
+                emit(s, MachOp::MovRR { dst: x, src: r });
+            }
+        }
+        Some(PhysLoc::SpillSlot(o)) => emit(s, MachOp::Store { src: r, base: sp, off: o }),
+        None => emit(s, MachOp::Store { src: r, base: sp, off: ms + MS_OFFSET }),
+    }
+}
+
+/// Before a runtime call on context `c`: write a location-resident offset to the frame
+/// `BsMatchState` (uses `s1`).
+fn bs_off_sync_out(s: &mut Sel, c: ValId) {
+    if s.web_loc[s.webs.of(c) as usize].is_some() {
+        let (s1, sp) = (s.ri.s1, s.ri.sp);
+        let ms = ms_off(s, c);
+        let r = bs_off_reg(s, c, s1);
+        emit(s, MachOp::Store { src: r, base: sp, off: ms + MS_OFFSET });
+    }
+}
+
+/// After a runtime call on context `c`: reload a location-resident offset (uses `s1`).
+fn bs_off_sync_in(s: &mut Sel, c: ValId) {
+    if s.web_loc[s.webs.of(c) as usize].is_some() {
+        let (s1, sp) = (s.ri.s1, s.ri.sp);
+        let ms = ms_off(s, c);
+        emit(s, MachOp::Load { dst: s1, base: sp, off: ms + MS_OFFSET });
+        bs_off_set(s, c, s1);
+    }
+}
+
+/// `s0 = end - offset` (remaining bits) of context `c`.
+fn bs_remaining(s: &mut Sel, c: ValId) {
+    let (s0, s1, sp) = (s.ri.s0, s.ri.s1, s.ri.sp);
+    let ms = ms_off(s, c);
+    let r = bs_off_reg(s, c, s1);
+    emit(s, MachOp::Load { dst: s0, base: sp, off: ms + MS_END });
+    emit(s, MachOp::AluRR { op: AluOp::Sub, dst: s0, src: r });
+}
+
+/// Flags for `s0 (unsigned) <op> imm`, materializing large immediates in `s1`.
+fn cmp_s0_imm(s: &mut Sel, imm: u64) {
+    let (s0, s1) = (s.ri.s0, s.ri.s1);
+    if imm < (1u64 << 31) {
+        emit(s, MachOp::CmpRI { a: s0, imm: imm as i32 });
+    } else {
+        emit(s, MachOp::MovRI { dst: s1, imm });
+        emit(s, MachOp::CmpRR { a: s0, b: s1 });
+    }
+}
+
+/// Inline ensure / test on a context: sets the flags, returns the condition that holds when
+/// the test succeeds.
+fn bs_emit_test(s: &mut Sel, op: &PrimOp, c: ValId) -> Result<Cond, CompileError> {
+    let (s0, s1) = (s.ri.s0, s.ri.s1);
+    bs_remaining(s, c);
+    match op {
+        PrimOp::BsEnsureAtLeast { bits, unit } => {
+            let k = log2_u64(*unit as u64);
+            if k == 0 {
+                cmp_s0_imm(s, *bits);
+                Ok(Cond::Uge)
+            } else {
+                // rem >= bits && rem % unit == 0  <=>  ror(rem, k) - lo <= max_q - lo (unsigned):
+                // a non-zero remainder rotates into the top bits (> any quotient).
+                let u = *unit as u64;
+                let lo = (*bits + u - 1) / u;
+                let max_q = (1u64 << 61) >> k;
+                emit(s, MachOp::RorRI { dst: s0, amt: k as u8 });
+                if lo > 0 {
+                    if lo < (1u64 << 31) {
+                        emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s0, imm: lo as i32 });
+                    } else {
+                        emit(s, MachOp::MovRI { dst: s1, imm: lo });
+                        emit(s, MachOp::AluRR { op: AluOp::Sub, dst: s0, src: s1 });
+                    }
+                }
+                cmp_s0_imm(s, max_q.wrapping_sub(lo));
+                Ok(Cond::Ule)
+            }
+        }
+        PrimOp::BsEnsureExactly { bits } | PrimOp::BsTestTail { bits } => {
+            cmp_s0_imm(s, *bits);
+            Ok(Cond::Eq)
+        }
+        PrimOp::BsTestUnit { unit } => {
+            let m = (*unit as u64).wrapping_sub(1);
+            if m < (1u64 << 31) {
+                emit(s, MachOp::AluRI { op: AluOp::And, dst: s0, imm: m as i32 });
+            } else {
+                emit(s, MachOp::MovRI { dst: s1, imm: m });
+                emit(s, MachOp::AluRR { op: AluOp::And, dst: s0, src: s1 });
+            }
+            emit(s, MachOp::CmpRI { a: s0, imm: 0 });
+            Ok(Cond::Eq)
+        }
+        _ => Err(err("internal: not a binary-match test")),
+    }
+}
+
+/// Call `beamrt_bs_match(ctx, ms, op, size_bits, flags)` with the live registers saved; the
+/// result is left in `s0` (THE_NON_VALUE on failure).
+fn bs_match_call(
+    s: &mut Sel,
+    c: ValId,
+    code: u32,
+    bits: u64,
+    flags: u32,
+    sp: u32,
+) -> Result<(), CompileError> {
+    let regs = cold_live_regs(s);
+    let ms = ms_off(s, c);
+    emit_saves(s, &regs);
+    bs_off_sync_out(s, c);
+    call_rt(
+        s,
+        RtSym::BsMatch,
+        &[
+            RtArg::Ctx,
+            RtArg::FrameAddr(ms),
+            RtArg::Imm(code as u64),
+            RtArg::Imm(bits),
+            RtArg::Imm(flags as u64),
+        ],
+        sp,
+    )?;
+    let (s0, cret) = (s.ri.s0, s.ri.cret);
+    emit(s, MachOp::MovRR { dst: s0, src: cret });
+    emit_restores(s, &regs);
+    bs_off_sync_in(s, c);
+    Ok(())
+}
+
+/// `s0 == THE_NON_VALUE` goes to the primitive's failure target, else store `s0` into `dst`.
+fn bs_finish(s: &mut Sel, dst: Option<ValId>, fail: Option<BlockId>) -> Result<(), CompileError> {
+    let s0 = s.ri.s0;
+    let target = exc_target(s, fail);
+    emit(s, MachOp::CmpRI { a: s0, imm: TERM_THE_NON_VALUE as i32 });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: target });
+    match dst {
+        Some(d) => put(s, d, s0),
+        None => Ok(()),
+    }
+}
+
+fn sel_bs_inline(
+    s: &mut Sel,
+    dsts: &[ValId],
+    op: &PrimOp,
+    args: &[ValId],
+    fail: Option<BlockId>,
+) -> Result<(), CompileError> {
+    let (s0, s1, sp) = (s.ri.s0, s.ri.s1, s.ri.sp);
+    match op {
+        PrimOp::BsStartMatch => {
+            if s.webs.of(args[0]) != BS_WEB_NONE {
+                // Resuming a context of the same web: the identity.
+                return Ok(());
+            }
+            sel_bs_start(s, dsts[0], args[0], fail)
+        }
+        PrimOp::BsGetPosition => {
+            let r = bs_off_reg(s, args[0], s0);
+            if s.plan.raw_pos[dsts[0].0 as usize] {
+                return put(s, dsts[0], r);
+            }
+            if r != s0 {
+                emit(s, MachOp::MovRR { dst: s0, src: r });
+            }
+            emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: 4 });
+            emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 15 });
+            put(s, dsts[0], s0)
+        }
+        PrimOp::BsSetPosition => {
+            get_into(s, args[1], s0)?;
+            if !s.plan.raw_pos[args[1].0 as usize] {
+                emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s0, amt: 4 });
+            }
+            bs_off_set(s, args[0], s0);
+            Ok(())
+        }
+        PrimOp::BsEnsureAtLeast { .. }
+        | PrimOp::BsEnsureExactly { .. }
+        | PrimOp::BsTestTail { .. }
+        | PrimOp::BsTestUnit { .. } => {
+            let cond = bs_emit_test(s, op, args[0])?;
+            emit(s, MachOp::SetCC { cond, dst: s0 });
+            finish_bool(s, dsts[0], s0)
+        }
+        PrimOp::BsGetTail => {
+            let sp_i = next_safepoint(s);
+            bs_match_call(s, args[0], BSM_GET_TAIL, 0, 0, sp_i)?;
+            bs_finish(s, Some(dsts[0]), fail)
+        }
+        PrimOp::BsGet { kind, flags, .. } | PrimOp::BsSkip { kind, flags, .. } => {
+            let code = bs_match_code(op);
+            let skip = match op {
+                PrimOp::BsSkip { .. } => true,
+                _ => false,
+            };
+            let bits = match kind {
+                crate::ssa::BsKind::Utf8 | crate::ssa::BsKind::Utf16 | crate::ssa::BsKind::Utf32 => 0,
+                _ => bs_const_bits(&s.plan.consts, op, args),
+            };
+            require(code != u32::MAX && bits != u64::MAX, "internal: unsupported inline bs_get")?;
+            let dst = if skip { None } else { Some(dsts[0]) };
+            let signed = (*flags & crate::ssa::BS_FLAG_SIGNED) != 0;
+            let fast = code == BSM_GET_INTEGER && !skip && (bits == 8 || bits == 16 || bits == 32);
+            let sp_i = next_safepoint(s);
+            let raw = if skip {
+                ValId(u32::MAX)
+            } else {
+                s.plan.bs_raw_into[dsts[0].0 as usize]
+            };
+            if !fast {
+                bs_match_call(s, args[0], code, bits, *flags, sp_i)?;
+                if raw.0 != u32::MAX {
+                    bs_finish(s, None, fail)?;
+                    emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s0, amt: 4 });
+                    return put(s, raw, s0);
+                }
+                return bs_finish(s, dst, fail);
+            }
+            let ms = ms_off(s, args[0]);
+            let lslow = new_label(s);
+            let lback = new_label(s);
+            // Offset: byte aligned, and `bits` available (unless a dominating
+            // `bs_ensure_at_least` already proved it).
+            let r = bs_off_reg(s, args[0], s1);
+            emit(s, MachOp::MovRR { dst: s0, src: r });
+            emit(s, MachOp::AluRI { op: AluOp::And, dst: s0, imm: 7 });
+            // `and` sets no flags on AArch64: compare explicitly.
+            emit(s, MachOp::CmpRI { a: s0, imm: 0 });
+            emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
+            if !bs_bits_ensured(s, args[0], bits) {
+                emit(s, MachOp::Load { dst: s0, base: sp, off: ms + MS_END });
+                emit(s, MachOp::AluRR { op: AluOp::Sub, dst: s0, src: r });
+                emit(s, MachOp::CmpRI { a: s0, imm: bits as i32 });
+                emit(s, MachOp::Jcc { cond: Cond::Ult, label: lslow });
+            }
+            // Byte index, advance, load relative to the (GC-maintained) base.
+            emit(s, MachOp::MovRR { dst: s0, src: r });
+            emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: s0, amt: 3 });
+            emit(s, MachOp::AluRI { op: AluOp::Add, dst: r, imm: bits as i32 });
+            if r == s1 {
+                bs_off_set(s, args[0], s1);
+            }
+            emit(s, MachOp::Load { dst: s1, base: sp, off: ms + MS_BASE });
+            emit(
+                s,
+                MachOp::LoadIdx {
+                    dst: s0,
+                    base: s1,
+                    index: s0,
+                    size: (bits / 8) as u8,
+                },
+            );
+            let little = (*flags & (crate::ssa::BS_FLAG_LITTLE | crate::ssa::BS_FLAG_NATIVE)) != 0;
+            if !little && bits > 8 {
+                emit(s, MachOp::Bswap { dst: s0, wide: false });
+                if bits == 16 {
+                    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: s0, amt: 16 });
+                }
+            }
+            if signed {
+                emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: (64 - bits) as u8 });
+                emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s0, amt: (64 - bits) as u8 });
+            }
+            if raw.0 != u32::MAX {
+                put(s, raw, s0)?;
+            } else {
+                emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: 4 });
+                emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 15 });
+                put(s, dsts[0], s0)?;
+            }
+            emit(s, MachOp::Label(lback));
+            // Cold: unaligned / short -> the runtime (fails without moving the position).
+            let was = s.in_cold;
+            s.in_cold = true;
+            emit(s, MachOp::Label(lslow));
+            bs_match_call(s, args[0], code, bits, *flags, sp_i)?;
+            if raw.0 != u32::MAX {
+                bs_finish(s, None, fail)?;
+                emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s0, amt: 4 });
+                put(s, raw, s0)?;
+            } else {
+                bs_finish(s, dst, fail)?;
+            }
+            emit(s, MachOp::Jmp { label: lback });
+            s.in_cold = was;
+            Ok(())
+        }
+        _ => Err(err("internal: unsupported inline binary-match primitive")),
+    }
+}
+
+/// Does the context of web `w` change at instruction `ins`?
+fn bs_moves_web(webs: &BsWebs, w: u32, ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::Prim {
+            op, args, dsts, ..
+        } => match op {
+            PrimOp::BsGet { .. }
+            | PrimOp::BsSkip { .. }
+            | PrimOp::BsSetPosition
+            | PrimOp::BsGetTail
+            | PrimOp::BsMatchString { .. }
+            | PrimOp::BsEqual { .. } => !args.is_empty() && webs.of(args[0]) == w,
+            PrimOp::BsStartMatch => dsts.len() == 1 && webs.of(dsts[0]) == w,
+            _ => false,
+        },
+        // Calls never see an inline context (webs do not escape).
+        _ => false,
+    }
+}
+
+/// Is `bs_ensure_at_least(c, >= bits)` known true at the current instruction: earlier in
+/// this block, or as the `then` branch condition of this block's only predecessor, with no
+/// move of the context in between?
+fn bs_bits_ensured(s: &Sel, c: ValId, bits: u64) -> bool {
+    let f = s.f;
+    let w = s.webs.of(c);
+    let b = s.cur_b;
+    let blk = &f.blocks[b];
+    // Nothing earlier in this block may move the context.
+    let mut clean = true;
+    let mut k = 0;
+    while k < s.cur_k && k < blk.instrs.len() {
+        if bs_moves_web(&s.webs, w, &blk.instrs[k]) {
+            clean = false;
+        }
+        k += 1;
+    }
+    // Unique predecessor edge, a `Branch` whose `then` arm enters this block.
+    let mut pred = usize::MAX;
+    let mut npred = 0;
+    let mut x = 0;
+    while x < f.blocks.len() {
+        npred += edges_into(&f.blocks[x], b);
+        if edges_into(&f.blocks[x], b) > 0 {
+            pred = x;
+        }
+        x += 1;
+    }
+    if !clean || npred != 1 || pred == b {
+        return false;
+    }
+    let pb = &f.blocks[pred];
+    let cond = match &pb.term {
+        SsaTerm::Branch {
+            cond,
+            then_bb,
+            else_bb,
+            ..
+        } => {
+            if then_bb.0 as usize == b && else_bb.0 as usize != b {
+                *cond
+            } else {
+                ValId(u32::MAX)
+            }
+        }
+        _ => ValId(u32::MAX),
+    };
+    // The ensure defining `cond`, then nothing moving the context up to the terminator.
+    let mut found = false;
+    let mut q = 0;
+    while q < pb.instrs.len() {
+        let ins = &pb.instrs[q];
+        if found && bs_moves_web(&s.webs, w, ins) {
+            found = false;
+        }
+        if let SsaInstr::Prim {
+            op: PrimOp::BsEnsureAtLeast { bits: eb, .. },
+            args,
+            dsts,
+            ..
+        } = ins
+        {
+            if dsts.len() == 1
+                && dsts[0] == cond
+                && *eb >= bits
+                && args.len() == 1
+                && s.webs.of(args[0]) == w
+            {
+                found = true;
+            }
+        }
+        q += 1;
+    }
+    found
+}
+
+/// Number of CFG edges (terminator arms and side exits) from `blk` into block `b`.
+fn edges_into(blk: &crate::ssa::SsaBlock, b: usize) -> u32 {
+    let mut n = 0u32;
+    let mut ts: Vec<BlockId> = Vec::new();
+    crate::lower_rt::term_succs(&blk.term, &mut ts);
+    let mut t = 0;
+    while t < ts.len() {
+        if ts[t].0 as usize == b {
+            n += 1;
+        }
+        t += 1;
+    }
+    let mut q = 0;
+    while q < blk.instrs.len() {
+        if let Some(t) = crate::lower_rt::instr_side_exit(&blk.instrs[q]) {
+            if t.0 as usize == b {
+                n += 1;
+            }
+        }
+        q += 1;
+    }
+    n
+}
+
+/// Start a new inline context: `beamrt_bs_start_match` into the web's frame state. A
+/// runtime match context (from code using the generic primitives) is converted through the
+/// generic runtime: start (resume) it, take its tail, start on the tail.
+fn sel_bs_start(s: &mut Sel, ctx_v: ValId, bin: ValId, fail: Option<BlockId>) -> Result<(), CompileError> {
+    let (s0, cret, ctx) = (s.ri.s0, s.ri.cret, s.ri.ctx);
+    let ms = ms_off(s, ctx_v);
+    let fail_l = exc_target(s, fail);
+    let regs = cold_live_regs(s);
+    // The operand is kept in x0 for the cold conversion path (it may be dead afterwards).
+    store_xargs(s, &[bin])?;
+    emit_saves(s, &regs);
+    let sp0 = next_safepoint(s);
+    let sp1 = next_safepoint(s);
+    let sp2 = next_safepoint(s);
+    let sp3 = next_safepoint(s);
+    call_rt(
+        s,
+        RtSym::BsStartMatch,
+        &[RtArg::Ctx, RtArg::FrameAddr(ms), RtArg::XReg(0)],
+        sp0,
+    )?;
+    let lslow = new_label(s);
+    let lback = new_label(s);
+    emit(s, MachOp::MovRR { dst: s0, src: cret });
+    emit(s, MachOp::CmpRI { a: s0, imm: ATOM_TRUE_TERM as i32 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
+    emit_restores(s, &regs);
+    emit(s, MachOp::Label(lback));
+    bs_off_sync_in(s, ctx_v);
+    let was = s.in_cold;
+    s.in_cold = true;
+    let lfail = new_label(s);
+    emit(s, MachOp::Label(lslow));
+    let start_desc = s.prims.len() as u32;
+    s.prims.push(PrimOp::BsStartMatch);
+    call_rt(s, RtSym::Prim, &[RtArg::Ctx, RtArg::Desc(start_desc), RtArg::Imm(1)], sp1)?;
+    emit(s, MachOp::CmpRI { a: cret, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: lfail });
+    let tail_desc = s.prims.len() as u32;
+    s.prims.push(PrimOp::BsGetTail);
+    call_rt(s, RtSym::Prim, &[RtArg::Ctx, RtArg::Desc(tail_desc), RtArg::Imm(1)], sp2)?;
+    emit(s, MachOp::CmpRI { a: cret, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: lfail });
+    call_rt(
+        s,
+        RtSym::BsStartMatch,
+        &[RtArg::Ctx, RtArg::FrameAddr(ms), RtArg::XReg(0)],
+        sp3,
+    )?;
+    emit(s, MachOp::MovRR { dst: s0, src: cret });
+    emit(s, MachOp::CmpRI { a: s0, imm: ATOM_TRUE_TERM as i32 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: lfail });
+    emit_restores(s, &regs);
+    emit(s, MachOp::Jmp { label: lback });
+    emit(s, MachOp::Label(lfail));
+    emit_restores(s, &regs);
+    emit(s, MachOp::Jmp { label: fail_l });
+    s.in_cold = was;
+    let _ = (ctx, ATOM_FALSE_TERM_BITS, MS_BIN);
+    Ok(())
 }
 
 fn switch_key_bits(kind: SwitchKind, key: SwitchKey) -> Result<u64, CompileError> {
@@ -3487,23 +4270,25 @@ fn sel_unbox(s: &mut Sel, dst: ValId, src: ValId, fail: BlockId) -> Result<(), C
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
     get_into(s, src, s0)?;
-    emit(s, MachOp::MovRR { dst: s1, src: s0 });
-    emit(
-        s,
-        MachOp::AluRI {
-            op: AluOp::And,
-            dst: s1,
-            imm: 15,
-        },
-    );
-    emit(s, MachOp::CmpRI { a: s1, imm: 15 });
-    emit(
-        s,
-        MachOp::Jcc {
-            cond: Cond::Ne,
-            label: fail.0,
-        },
-    );
+    if !s.plan.small[src.0 as usize] {
+        emit(s, MachOp::MovRR { dst: s1, src: s0 });
+        emit(
+            s,
+            MachOp::AluRI {
+                op: AluOp::And,
+                dst: s1,
+                imm: 15,
+            },
+        );
+        emit(s, MachOp::CmpRI { a: s1, imm: 15 });
+        emit(
+            s,
+            MachOp::Jcc {
+                cond: Cond::Ne,
+                label: fail.0,
+            },
+        );
+    }
     emit(
         s,
         MachOp::Shift {
@@ -3687,7 +4472,13 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
             _ => Err(err("ConstFloatBits into unsupported type")),
         },
         SsaInstr::BoxI64 { dst, src } => sel_box(s, *dst, *src),
-        SsaInstr::UnboxI64 { dst, src, fail } => sel_unbox(s, *dst, *src, *fail),
+        SsaInstr::UnboxI64 { dst, src, fail } => {
+            if s.plan.unbox_noop[dst.0 as usize] {
+                Ok(())
+            } else {
+                sel_unbox(s, *dst, *src, *fail)
+            }
+        }
         SsaInstr::Add {
             dst,
             lhs,
@@ -4192,6 +4983,14 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
                         label: else_bb.0,
                     },
                 );
+            } else if then_args.is_empty() && else_args.is_empty() && else_bb.0 == next {
+                emit(
+                    s,
+                    MachOp::Jcc {
+                        cond: ct,
+                        label: then_bb.0,
+                    },
+                );
             } else if else_args.is_empty() && else_bb.0 == next {
                 // Fall through into `else`; the `then` edge (with its moves) goes out of line.
                 let l = new_label(s);
@@ -4425,6 +5224,89 @@ fn peephole(ops: &[MachOp]) -> Vec<MachOp> {
     out
 }
 
+/// Blocks ending in `Raise` / `Unreachable` (other than the entry) are laid out last.
+fn is_cold_block(f: &SsaFunction, b: usize) -> bool {
+    match &f.blocks[b].term {
+        SsaTerm::Raise { .. } | SsaTerm::Unreachable => b != 0,
+        _ => false,
+    }
+}
+
+/// Preferred fall-through successor of `b` among unplaced, non-cold blocks: a `Jump` target,
+/// or the `Branch` arm of the deeper loop nest (ties: `else`), so a loop body directly
+/// follows its header and the only taken branch of an iteration is the back edge.
+fn layout_next(f: &SsaFunction, depth: &[u32], placed: &[bool], b: usize) -> usize {
+    let ok = |t: usize| t < f.blocks.len() && !placed[t] && !is_cold_block(f, t);
+    match &f.blocks[b].term {
+        SsaTerm::Jump { target, .. } => {
+            let t = target.0 as usize;
+            if ok(t) {
+                t
+            } else {
+                usize::MAX
+            }
+        }
+        SsaTerm::Branch {
+            then_bb, else_bb, ..
+        } => {
+            let (t, e) = (then_bb.0 as usize, else_bb.0 as usize);
+            if ok(t) && ok(e) {
+                if depth[t] > depth[e] {
+                    t
+                } else {
+                    e
+                }
+            } else if ok(e) {
+                e
+            } else if ok(t) {
+                t
+            } else {
+                usize::MAX
+            }
+        }
+        _ => usize::MAX,
+    }
+}
+
+/// Block order: greedy fall-through chains starting at the entry (then at the remaining
+/// blocks in index order), cold blocks (ending in `Raise` / `Unreachable`) last.
+fn block_layout(f: &SsaFunction) -> Vec<usize> {
+    let nb = f.blocks.len();
+    let g = crate::opt::cfg::build(f);
+    let loops = crate::opt::cfg::natural_loops(f, &g);
+    let mut depth: Vec<u32> = Vec::new();
+    depth.resize(nb, 0);
+    let mut b = 0;
+    while b < nb && b < loops.depth.len() {
+        depth[b] = loops.depth[b];
+        b += 1;
+    }
+    let mut placed: Vec<bool> = Vec::new();
+    placed.resize(nb, false);
+    let mut order: Vec<usize> = Vec::with_capacity(nb);
+    let mut start = 0;
+    while start < nb {
+        if !placed[start] && !is_cold_block(f, start) {
+            let mut cur = start;
+            while cur != usize::MAX {
+                placed[cur] = true;
+                order.push(cur);
+                cur = layout_next(f, &depth, &placed, cur);
+            }
+        }
+        start += 1;
+    }
+    b = 0;
+    while b < nb {
+        if !placed[b] {
+            placed[b] = true;
+            order.push(b);
+        }
+        b += 1;
+    }
+    order
+}
+
 fn find_witness(ws: &[FuncRegAllocWitness], id: FuncId) -> Option<usize> {
     let mut i = 0;
     let mut found = None;
@@ -4438,12 +5320,18 @@ fn find_witness(ws: &[FuncRegAllocWitness], id: FuncId) -> Option<usize> {
 }
 
 /// Is the instruction at `(b, k)` a cold safepoint (register-saving slow path)?
-fn is_cold_safepoint(f: &SsaFunction, consts: &[Option<u64>], b: usize, k: usize) -> bool {
+fn is_cold_safepoint(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    webs: &BsWebs,
+    b: usize,
+    k: usize,
+) -> bool {
     let blk = &f.blocks[b];
     if k >= blk.instrs.len() {
         false
-    } else if instr_is_safepoint(f, consts, &blk.instrs[k]) {
-        !instr_forces_spill(f, &blk.instrs[k])
+    } else if instr_is_safepoint_w(f, consts, webs, &blk.instrs[k]) {
+        !instr_forces_spill_w(f, webs, &blk.instrs[k])
     } else {
         false
     }
@@ -4455,6 +5343,7 @@ fn plan_save_area(
     f: &SsaFunction,
     lv: &Liveness,
     consts: &[Option<u64>],
+    webs: &BsWebs,
     locs: &LocTable,
     base: u32,
 ) -> (Vec<i32>, u32) {
@@ -4466,7 +5355,7 @@ fn plan_save_area(
         let det = block_live_detail(f, &lv.live_in, words, b);
         let mut k = 0;
         while k < f.blocks[b].instrs.len() {
-            if is_cold_safepoint(f, consts, b, k) {
+            if is_cold_safepoint(f, consts, webs, b, k) {
                 let across = across_set(f, &det, words, b, k);
                 let mut w = 0;
                 while w < words {
@@ -4505,6 +5394,9 @@ fn plan_save_area(
 fn map_safepoints(
     low: &LowFunction,
     consts: &[Option<u64>],
+    raw_pos: &[bool],
+    webs: &BsWebs,
+    web_base: u32,
     locs: &LocTable,
     save_off: &[i32],
     frame: u32,
@@ -4513,20 +5405,41 @@ fn map_safepoints(
     let mut out = Vec::with_capacity(low.safepoints.len());
     let mut i = 0;
     let mut ok = true;
+    let mut web_seen: Vec<bool> = Vec::new();
+    web_seen.resize(webs.count as usize, false);
     while i < low.safepoints.len() {
         let sp = &low.safepoints[i];
-        let cold = is_cold_safepoint(f, consts, sp.block as usize, sp.instr as usize);
+        let cold = is_cold_safepoint(f, consts, webs, sp.block as usize, sp.instr as usize);
         let mut roots = Vec::with_capacity(sp.roots.len());
+        let mut wi = 0;
+        while wi < web_seen.len() {
+            web_seen[wi] = false;
+            wi += 1;
+        }
         let mut r = 0;
         while r < sp.roots.len() {
             let (v, kind) = sp.roots[r];
+            let w = webs.of(v);
+            if w != BS_WEB_NONE {
+                // An inline match context: its frame `BsMatchState` is the root (the GC
+                // relocates `bin` and rebases `base`); the value's own location is unused.
+                if !web_seen[w as usize] {
+                    web_seen[w as usize] = true;
+                    roots.push(StackMapRoot {
+                        loc_kind: GcLocKind::StackSlot,
+                        root_kind: GcRootKind::BinaryMatchBase,
+                        reg_or_slot: (web_base + 32 * w) as i16,
+                    });
+                }
+            }
             // Constants are immediates (never heap pointers) and may never be materialized.
-            let loc = if consts[v.0 as usize].is_some() {
+            let not_root = w != BS_WEB_NONE || raw_pos[v.0 as usize];
+            let loc = if consts[v.0 as usize].is_some() || not_root {
                 None
             } else {
                 locs[v.0 as usize]
             };
-            let is_const = consts[v.0 as usize].is_some();
+            let is_const = consts[v.0 as usize].is_some() || not_root;
             match loc {
                 _ if is_const => {}
                 Some(PhysLoc::SpillSlot(o)) => roots.push(StackMapRoot {
@@ -4609,14 +5522,27 @@ fn select_function(
             (w, locs)
         }
     };
-    let plan = make_plan(f);
+    let webs = bs_webs(f);
+    let plan = make_plan(f, &webs);
     let spill = wit.frame_size;
-    let (save_off, save_bytes) = plan_save_area(f, &lv, &plan.consts, &locs, spill);
+    let (save_off, save_bytes) = plan_save_area(f, &lv, &plan.consts, &webs, &locs, spill);
     let stack_base = spill + save_bytes;
-    let content = stack_base.saturating_add(stack_alloc_bytes(f));
+    // Frame: spill slots | register save area | stack-allocated tuples | match states.
+    let web_base = stack_base.saturating_add(stack_alloc_bytes(f));
+    let content = web_base.saturating_add(32 * webs.count);
     let frame = frame_size_for(target, content);
     require(frame <= MAX_FRAME_BYTES, "stack frame too large")?;
-    let safepoints = map_safepoints(low, &plan.consts, &locs, &save_off, frame)?;
+    let safepoints = map_safepoints(
+        low,
+        &plan.consts,
+        &plan.raw_pos,
+        &webs,
+        web_base,
+        &locs,
+        &save_off,
+        frame,
+    )?;
+    let web_loc = web_locations(&webs, &locs, f.val_types.len());
     let ri = reg_info(target);
     let nb = f.blocks.len() as u32;
     let words = lv.words;
@@ -4647,6 +5573,9 @@ fn select_function(
         cur_k: 0,
         next_block: u32::MAX,
         prims: Vec::new(),
+        webs,
+        web_base,
+        web_loc,
     };
     s.propagate = new_label(&mut s);
     // Prologue: stack-limit check before touching the frame.
@@ -4690,23 +5619,8 @@ fn select_function(
     s.cold.push(MachOp::Label(lgrow));
     s.cold.push(MachOp::GrowStack { frame });
     s.cold.push(MachOp::Jmp { label: lgrow_back });
-    // Layout: entry first, cold blocks (ending in `Raise` / `Unreachable`) last.
-    let mut order: Vec<usize> = Vec::with_capacity(f.blocks.len());
-    let mut pass = 0;
-    while pass < 2 {
-        let mut b = 0;
-        while b < f.blocks.len() {
-            let cold = match &f.blocks[b].term {
-                SsaTerm::Raise { .. } | SsaTerm::Unreachable => b != 0,
-                _ => false,
-            };
-            if cold == (pass == 1) {
-                order.push(b);
-            }
-            b += 1;
-        }
-        pass += 1;
-    }
+    // Layout: entry first, fall-through chains (see `block_layout`), cold blocks last.
+    let order = block_layout(f);
     // Safepoint indices follow (block, instr) order of `low.safepoints`, independent of layout.
     let mut sp_base: Vec<u32> = Vec::new();
     sp_base.resize(f.blocks.len() + 1, 0);

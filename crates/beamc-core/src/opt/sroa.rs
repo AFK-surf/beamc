@@ -261,6 +261,25 @@ fn all_blocks(f: &SsaFunction) -> BitSet {
     e
 }
 
+/// Position of the `CallDirect` of `fi` whose single result is `t`.
+fn find_site(g: &crate::ssa::SsaFunction, fi: usize, t: ValId) -> Option<(usize, usize)> {
+    let mut found: Option<(usize, usize)> = None;
+    let mut b = 0;
+    while b < g.blocks.len() {
+        let mut i = 0;
+        while i < g.blocks[b].instrs.len() {
+            if let SsaInstr::CallDirect { dsts, callee, .. } = &g.blocks[b].instrs[i] {
+                if found.is_none() && callee.0 as usize == fi && dsts.len() == 1 && dsts[0] == t {
+                    found = Some((b, i));
+                }
+            }
+            i += 1;
+        }
+        b += 1;
+    }
+    found
+}
+
 fn rewrite_calls(
     p: &mut SsaProgram,
     fx: &mut Facts,
@@ -292,50 +311,54 @@ fn rewrite_calls(
     }
     let mut s = 0;
     while s < sites.len() {
-        let (b, i, t) = sites[s];
-        let mut es: Vec<ValId> = Vec::with_capacity(arity as usize);
-        let mut q = 0;
-        while q < arity {
-            let fact = fx.rets[wid][q as usize];
-            es.push(rewrite::new_val(
-                &mut p.functions[gi],
-                fx,
-                gi,
-                ValType::Term,
-                fact,
-            ));
-            q += 1;
-        }
-        let g = &mut p.functions[gi];
-        if let SsaInstr::CallDirect { dsts, callee, .. } = &mut g.blocks[b].instrs[i] {
-            *dsts = es.clone();
-            *callee = FuncId(wid as u32);
-        }
-        // Forward every TupleGet on the old tuple to the matching element.
-        let mut subst = rewrite::identity_subst(g.val_types.len());
-        let mut bb = 0;
-        while bb < g.blocks.len() {
-            let old = core::mem::take(&mut g.blocks[bb].instrs);
-            let mut out = Vec::with_capacity(old.len());
-            let mut ii = 0;
-            while ii < old.len() {
-                let mut drop = false;
-                if let SsaInstr::TupleGet { dst, tuple, idx } = &old[ii] {
-                    if *tuple == t {
-                        subst[dst.0 as usize] = es[*idx as usize];
-                        drop = true;
-                    }
-                }
-                if !drop {
-                    out.push(old[ii].clone());
-                }
-                ii += 1;
+        let t = sites[s].2;
+        // Re-locate the call: forwarding the `TupleGet`s of an earlier site deletes
+        // instructions and shifts the recorded indices of later sites in the same block.
+        if let Some((b, i)) = find_site(&p.functions[gi], fi, t) {
+            let mut es: Vec<ValId> = Vec::with_capacity(arity as usize);
+            let mut q = 0;
+            while q < arity {
+                let fact = fx.rets[wid][q as usize];
+                es.push(rewrite::new_val(
+                    &mut p.functions[gi],
+                    fx,
+                    gi,
+                    ValType::Term,
+                    fact,
+                ));
+                q += 1;
             }
-            g.blocks[bb].instrs = out;
-            bb += 1;
+            let g = &mut p.functions[gi];
+            if let SsaInstr::CallDirect { dsts, callee, .. } = &mut g.blocks[b].instrs[i] {
+                *dsts = es.clone();
+                *callee = FuncId(wid as u32);
+            }
+            // Forward every TupleGet on the old tuple to the matching element.
+            let mut subst = rewrite::identity_subst(g.val_types.len());
+            let mut bb = 0;
+            while bb < g.blocks.len() {
+                let old = core::mem::take(&mut g.blocks[bb].instrs);
+                let mut out = Vec::with_capacity(old.len());
+                let mut ii = 0;
+                while ii < old.len() {
+                    let mut drop = false;
+                    if let SsaInstr::TupleGet { dst, tuple, idx } = &old[ii] {
+                        if *tuple == t {
+                            subst[dst.0 as usize] = es[*idx as usize];
+                            drop = true;
+                        }
+                    }
+                    if !drop {
+                        out.push(old[ii].clone());
+                    }
+                    ii += 1;
+                }
+                g.blocks[bb].instrs = out;
+                bb += 1;
+            }
+            rewrite::apply_subst(g, &mut subst);
+            n += 1;
         }
-        rewrite::apply_subst(g, &mut subst);
-        n += 1;
         s += 1;
     }
     n
