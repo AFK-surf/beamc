@@ -1,0 +1,583 @@
+//! Precise per-process generational copying GC (Cheney), compiled-code stack maps,
+//! stack walking and lazy `PclnEntry` stacktraces.
+//!
+//! * Strictly per process: a GC touches only the collecting process's young heap, old heap
+//!   and fragments — no global stop-the-world, no locks besides the read-mostly code map.
+//! * Roots: `ctx.x_regs[0..live_x]`, the Rust root stack, the process dictionary, the
+//!   pending exception, and every compiled frame found by walking the process stack from
+//!   `ctx.saved_pc`/`ctx.saved_sp` with `StackMap[pc]` (`TaggedTerm`, `RawHeapPtr`,
+//!   `BinaryMatchBase` roots; `PhysReg` roots for the topmost frame live in
+//!   `Process::cs_regs`).
+//! * Minor GC: young objects below the high-water mark (survived one GC) and earlier
+//!   spill survivors are promoted to the old heap; the rest is copied into a fresh young
+//!   block. Major GC (fullsweep): everything is copied into a fresh young block and the old
+//!   heap is dropped. Fragments (received messages, BIF overflow) are always evacuated.
+//! * Refc binaries / resources: the MSO list is swept after copying; unreachable handles
+//!   release their off-heap reference.
+//!
+//! Frame layout contract (compiled code): at a GC-capable call, `saved_sp` is the caller's
+//! stack pointer after the call returns and `saved_pc` the return address. A frame of
+//! `frame_size` bytes starts at `sp`; `StackSlot(i)` is the word at `sp + 8*i`. The caller's
+//! return address is at `sp + frame_size` (x86-64; next `sp = sp + frame_size + 8`) or at
+//! `sp + frame_size - 8` (AArch64, saved `x30` at the top of the frame; next
+//! `sp = sp + frame_size`). The walk stops at the first pc without a stack map (process
+//! entry trampoline or Rust code).
+
+use crate::binary::BsMatchState;
+use crate::heap::{self, Block, HeapFrag, TermAlloc};
+use crate::process::{next_heap_size, Process};
+use crate::term::{header_arity, header_subtag, Eterm};
+use beamc_core::abi::{self, GcLocKind, GcRootKind, PclnEntry, StackMapEntry};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+
+/// Global GC statistics (all processes).
+pub static GC_MINOR: AtomicU64 = AtomicU64::new(0);
+pub static GC_MAJOR: AtomicU64 = AtomicU64::new(0);
+pub static GC_WORDS_COPIED: AtomicU64 = AtomicU64::new(0);
+pub static GC_WORDS_RECLAIMED: AtomicU64 = AtomicU64::new(0);
+
+// ------------------------------------------------------------------------------------------
+// Code map (stack maps + pc→line tables per compiled module)
+// ------------------------------------------------------------------------------------------
+
+pub struct CodeModule {
+    pub name: Eterm,
+    pub base: usize,
+    pub len: usize,
+    /// Sorted by `pc_offset` (= return address - base).
+    pub stack_maps: Vec<StackMapEntry>,
+    /// Sorted by `pc_offset`; `inline_parent` indexes this vector (-1 = none).
+    pub pcln: Vec<PclnEntry>,
+}
+
+static CODE: RwLock<Vec<Arc<CodeModule>>> = RwLock::new(Vec::new());
+
+/// Registers a compiled module's code range and tables.
+pub fn register_code_module(mut m: CodeModule) {
+    m.stack_maps.sort_by_key(|e| e.pc_offset);
+    // Keep pcln indices stable (inline_parent refers to them): only sort if already unsorted
+    // would break parents, so require sorted input in debug builds.
+    debug_assert!(m.pcln.windows(2).all(|w| w[0].pc_offset <= w[1].pc_offset));
+    let mut c = CODE.write().unwrap_or_else(|e| e.into_inner());
+    c.push(Arc::new(m));
+    c.sort_by_key(|m| m.base);
+}
+
+fn module_for(mods: &[Arc<CodeModule>], pc: usize) -> Option<&CodeModule> {
+    let i = mods.partition_point(|m| m.base <= pc);
+    if i == 0 {
+        return None;
+    }
+    let m = &mods[i - 1];
+    if pc < m.base + m.len {
+        Some(m)
+    } else {
+        None
+    }
+}
+
+fn stack_map_for(mods: &[Arc<CodeModule>], pc: usize) -> Option<&StackMapEntry> {
+    let m = module_for(mods, pc)?;
+    let off = (pc - m.base) as u32;
+    m.stack_maps
+        .binary_search_by_key(&off, |e| e.pc_offset)
+        .ok()
+        .map(|i| &m.stack_maps[i])
+}
+
+#[inline]
+fn next_frame(sp: usize, frame_size: usize) -> (usize, usize) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let ret = unsafe { *((sp + frame_size) as *const usize) };
+        (ret, sp + frame_size + 8)
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        let ret = unsafe { *((sp + frame_size - 8) as *const usize) };
+        (ret, sp + frame_size)
+    }
+}
+
+/// Visits every compiled frame of `p` from its walk anchor: `f(entry, sp, is_top)`.
+pub fn walk_frames(p: &Process, mut f: impl FnMut(&StackMapEntry, usize, bool)) {
+    if p.ctx.saved_pc == 0 {
+        return;
+    }
+    let mods = CODE.read().unwrap_or_else(|e| e.into_inner());
+    if mods.is_empty() {
+        return;
+    }
+    let (mut pc, mut sp) = (p.ctx.saved_pc, p.ctx.saved_sp);
+    let mut top = true;
+    let (lo, hi) = (p.stack_lo, p.stack_hi);
+    while let Some(e) = stack_map_for(&mods, pc) {
+        if sp < lo || sp >= hi {
+            break;
+        }
+        f(e, sp, top);
+        let (r, s) = next_frame(sp, e.frame_size as usize);
+        pc = r;
+        sp = s;
+        top = false;
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// Collector
+// ------------------------------------------------------------------------------------------
+
+struct ToSpace {
+    block: Block,
+    top: *mut u64,
+    spill: HeapFrag,
+}
+
+impl ToSpace {
+    #[inline]
+    fn alloc(&mut self, words: usize) -> *mut u64 {
+        let free = (self.block.end() as usize - self.top as usize) / 8;
+        if words <= free {
+            let p = self.top;
+            self.top = unsafe { self.top.add(words) };
+            p
+        } else {
+            self.spill.alloc_words(words)
+        }
+    }
+}
+
+struct Collector {
+    /// Sorted from-space ranges `[start, end)`; `bool` = promote objects from this range.
+    from: Vec<(usize, usize, bool)>,
+    high_water: usize,
+    young_start: usize,
+    minor: bool,
+    to: ToSpace,
+    old_top: *mut u64,
+    old_end: *mut u64,
+    copied: usize,
+}
+
+impl Collector {
+    #[inline]
+    fn lookup(&self, addr: usize) -> Option<bool> {
+        let i = self.from.partition_point(|r| r.0 <= addr);
+        if i == 0 {
+            return None;
+        }
+        let r = self.from[i - 1];
+        if addr < r.1 {
+            Some(r.2)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn dest_alloc(&mut self, addr: usize, survivor_range: bool, words: usize) -> *mut u64 {
+        self.copied += words;
+        let promote =
+            self.minor && (survivor_range || (addr >= self.young_start && addr < self.high_water));
+        if promote {
+            let p = self.old_top;
+            self.old_top = unsafe { self.old_top.add(words) };
+            debug_assert!(self.old_top <= self.old_end);
+            p
+        } else {
+            self.to.alloc(words)
+        }
+    }
+
+    /// Evacuates the term stored in `slot`.
+    #[inline]
+    fn evacuate(&mut self, slot: &mut u64) {
+        let t = Eterm(*slot);
+        if t.is_cons() {
+            let src = t.cons_ptr();
+            let Some(surv) = self.lookup(src as usize) else {
+                return;
+            };
+            unsafe {
+                if *src == abi::TERM_THE_NON_VALUE {
+                    *slot = *src.add(1);
+                    return;
+                }
+                let dst = self.dest_alloc(src as usize, surv, 2);
+                *dst = *src;
+                *dst.add(1) = *src.add(1);
+                let nt = Eterm::make_cons(dst).0;
+                *src = abi::TERM_THE_NON_VALUE;
+                *src.add(1) = nt;
+                *slot = nt;
+            }
+        } else if t.is_boxed() {
+            let src = t.boxed_ptr();
+            let Some(surv) = self.lookup(src as usize) else {
+                return;
+            };
+            unsafe {
+                let h = *src;
+                if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
+                    *slot = h; // forwarding pointer
+                    return;
+                }
+                let n = 1 + header_arity(h);
+                let dst = self.dest_alloc(src as usize, surv, n);
+                std::ptr::copy_nonoverlapping(src, dst, n);
+                let nt = Eterm::make_boxed(dst).0;
+                *src = nt;
+                *slot = nt;
+            }
+        }
+    }
+
+    /// Scans all newly copied objects until fixpoint.
+    fn scan(&mut self, old_scan_start: *mut u64) {
+        let mut ys = self.to.block.start();
+        let mut os = old_scan_start;
+        let mut spill_scanned: Vec<usize> = Vec::new();
+        loop {
+            let mut progress = false;
+            while ys < self.to.top {
+                let upto = self.to.top;
+                unsafe { heap::scan_range(ys, upto, &mut |w| self.evacuate(w)) };
+                ys = upto;
+                progress = true;
+            }
+            while os < self.old_top {
+                let upto = self.old_top;
+                unsafe { heap::scan_range(os, upto, &mut |w| self.evacuate(w)) };
+                os = upto;
+                progress = true;
+            }
+            let chunks = self.to.spill.chunks_info();
+            spill_scanned.resize(chunks.len(), 0);
+            for (i, (start, used)) in chunks.into_iter().enumerate() {
+                if spill_scanned[i] < used {
+                    let from = unsafe { start.add(spill_scanned[i]) };
+                    let to = unsafe { start.add(used) };
+                    unsafe { heap::scan_range(from, to, &mut |w| self.evacuate(w)) };
+                    spill_scanned[i] = used;
+                    progress = true;
+                }
+            }
+            if !progress {
+                break;
+            }
+        }
+    }
+
+    fn is_from(&self, addr: usize) -> bool {
+        self.lookup(addr).is_some()
+    }
+}
+
+/// Collects `p`'s heap so that at least `need` words are free in the young heap afterwards.
+pub fn collect(p: &mut Process, need: usize, force_major: bool) {
+    collect_inner(p, need, force_major, false);
+}
+
+fn collect_inner(p: &mut Process, need: usize, force_major: bool, retried: bool) {
+    let young_start = p.heap.young.start() as usize;
+    let htop = p.ctx.heap_top as usize;
+    let high_water = p.heap.high_water.clamp(young_start, htop);
+    let promote_bound = (high_water - young_start) / 8
+        + p.heap
+            .survivors
+            .iter()
+            .map(|f| f.used_words())
+            .sum::<usize>();
+
+    let mut major = force_major || p.heap.minor_since_major >= p.heap.fullsweep_after;
+    if !major && promote_bound > 0 {
+        let free_old = p
+            .heap
+            .old
+            .as_ref()
+            .map(|b| (b.end() as usize - p.heap.old_top) / 8)
+            .unwrap_or(0);
+        if p.heap.old.is_none() {
+            let size = next_heap_size(promote_bound.max(p.heap.young.words()));
+            let b = Block::new(size);
+            p.heap.old_top = b.start() as usize;
+            p.heap.old = Some(b);
+        } else if free_old < promote_bound {
+            major = true;
+        }
+    }
+
+    // From-space ranges.
+    let mut from: Vec<(usize, usize, bool)> = Vec::new();
+    from.push((young_start, htop, false));
+    for f in &p.heap.frags {
+        from.extend(f.ranges().map(|(s, e)| (s, e, false)));
+    }
+    from.extend(p.heap.overflow.ranges().map(|(s, e)| (s, e, false)));
+    for f in &p.heap.survivors {
+        from.extend(f.ranges().map(|(s, e)| (s, e, true)));
+    }
+    if major {
+        if let Some(b) = &p.heap.old {
+            from.push((b.start() as usize, p.heap.old_top, false));
+        }
+    }
+    from.retain(|r| r.1 > r.0);
+    from.sort_unstable_by_key(|r| r.0);
+    let before_words: usize = from.iter().map(|r| (r.1 - r.0) / 8).sum();
+
+    let size = next_heap_size(p.heap.min_heap.max(2 * p.heap.last_live + need));
+    let block = Block::new(size);
+    let top = block.start();
+    let (old_top, old_end) = match (&p.heap.old, major) {
+        (Some(b), false) => (p.heap.old_top as *mut u64, b.end()),
+        _ => (core::ptr::null_mut(), core::ptr::null_mut()),
+    };
+    let mut c = Collector {
+        from,
+        high_water,
+        young_start,
+        minor: !major,
+        to: ToSpace {
+            block,
+            top,
+            spill: HeapFrag::new(),
+        },
+        old_top,
+        old_end,
+        copied: 0,
+    };
+    let old_scan_start = old_top;
+
+    // ---- roots ----
+    let live_x = p.live_x.min(abi::CTX_X_REG_COUNT);
+    for x in p.ctx.x_regs.iter_mut().take(live_x) {
+        c.evacuate(x);
+    }
+    for r in p.roots.iter_mut() {
+        c.evacuate(&mut r.0);
+    }
+    c.evacuate(&mut p.dict.0);
+    c.evacuate(&mut p.ctx.exc_reason);
+    c.evacuate(&mut p.ctx.exc_trace);
+    let rebase = scan_stack_roots(p, &mut c);
+    c.scan(old_scan_start);
+    // Match states are rebased once every object (incl. sub-binary originals) is fixed.
+    for (s, rel, rel_end) in rebase {
+        let ms = unsafe { &mut *(s as *mut BsMatchState) };
+        let (base, off, _) = crate::binary::parts(Eterm(ms.bin));
+        ms.base = base;
+        ms.offset = off + rel;
+        ms.end = off + rel_end;
+    }
+
+    // ---- MSO sweep ----
+    let mut kept = Vec::with_capacity(p.heap.mso.len());
+    for &obj in &p.heap.mso {
+        let a = obj as usize;
+        if !c.is_from(a) {
+            kept.push(obj);
+            continue;
+        }
+        let h = unsafe { *obj };
+        if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
+            kept.push(Eterm(h).boxed_ptr());
+        } else {
+            unsafe { heap::release_offheap_obj(obj) };
+        }
+    }
+    p.heap.mso = kept;
+
+    // ---- install new spaces ----
+    let ToSpace { block, top, spill } = c.to;
+    let young_live = (top as usize - block.start() as usize) / 8;
+    let spill_words = spill.used_words();
+    if major {
+        p.heap.old = None;
+        p.heap.old_top = 0;
+        GC_MAJOR.fetch_add(1, Ordering::Relaxed);
+        p.heap.minor_since_major = 0;
+    } else {
+        if !c.old_top.is_null() {
+            p.heap.old_top = c.old_top as usize;
+        }
+        GC_MINOR.fetch_add(1, Ordering::Relaxed);
+        p.heap.minor_since_major += 1;
+    }
+    p.heap.frags.clear();
+    p.heap.frag_words = 0;
+    p.heap.overflow = HeapFrag::new();
+    p.heap.survivors.clear();
+    if spill_words > 0 {
+        p.heap.survivors.push(spill);
+    }
+    p.ctx.heap_top = top;
+    p.ctx.heap_limit = block.end();
+    p.heap.high_water = top as usize;
+    p.heap.young = block;
+    let live = young_live + spill_words;
+    p.heap.last_live = live;
+    p.heap.gc_count += 1;
+    let reclaimed = before_words.saturating_sub(c.copied) as u64;
+    p.heap.words_reclaimed += reclaimed;
+    GC_WORDS_COPIED.fetch_add(c.copied as u64, Ordering::Relaxed);
+    GC_WORDS_RECLAIMED.fetch_add(reclaimed, Ordering::Relaxed);
+
+    if p.heap_free() < need && !retried {
+        // Survivors spilled or the estimate was low: one exact-size fullsweep.
+        collect_inner(p, need, true, true);
+    }
+}
+
+fn scan_stack_roots(p: &mut Process, c: &mut Collector) -> Vec<(usize, u64, u64)> {
+    let mut cs = p.cs_regs;
+    let mut regs_touched = false;
+    // (slot, relative offset, relative end) of match states to rebase after the scan.
+    let mut rebase: Vec<(usize, u64, u64)> = Vec::new();
+    walk_frames(p, |e, sp, top| {
+        for r in &e.roots {
+            let slot: *mut u64 = match r.loc_kind {
+                GcLocKind::StackSlot => (sp + 8 * r.reg_or_slot as usize) as *mut u64,
+                GcLocKind::PhysReg => {
+                    if !top {
+                        continue; // contract: only the topmost frame keeps roots in registers
+                    }
+                    regs_touched = true;
+                    &mut cs[r.reg_or_slot as usize] as *mut u64
+                }
+            };
+            unsafe {
+                match r.root_kind {
+                    GcRootKind::TaggedTerm => c.evacuate(&mut *slot),
+                    GcRootKind::RawHeapPtr => {
+                        let raw = *slot;
+                        if raw != 0 {
+                            let mut t = Eterm::make_boxed(raw as *const u64).0;
+                            c.evacuate(&mut t);
+                            *slot = Eterm(t).boxed_ptr() as u64;
+                        }
+                    }
+                    GcRootKind::BinaryMatchBase => {
+                        let ms = &mut *(slot as *mut BsMatchState);
+                        let cur = Eterm(ms.bin);
+                        // The object may already be forwarded by an earlier root.
+                        let h = cur.header();
+                        let obj = if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
+                            Eterm(h)
+                        } else {
+                            cur
+                        };
+                        let off0 = if obj.subtag() == abi::HDR_SUB_BIN {
+                            obj.word(1)
+                        } else {
+                            0
+                        };
+                        let mut b = ms.bin;
+                        c.evacuate(&mut b);
+                        ms.bin = b;
+                        rebase.push((slot as usize, ms.offset - off0, ms.end - off0));
+                    }
+                }
+            }
+        }
+    });
+    if regs_touched {
+        p.cs_regs = cs;
+    }
+    rebase
+}
+
+// ------------------------------------------------------------------------------------------
+// Stacktraces
+// ------------------------------------------------------------------------------------------
+
+/// Captures raw return addresses of the compiled frames (cheap; materialized lazily).
+pub fn capture_trace(p: &Process) -> Vec<usize> {
+    let mut v = Vec::new();
+    if p.ctx.saved_pc != 0 {
+        v.push(p.ctx.saved_pc);
+    }
+    walk_frames(p, |e, sp, _| {
+        let (ret, _) = next_frame(sp, e.frame_size as usize);
+        v.push(ret);
+    });
+    v.truncate(64);
+    v
+}
+
+/// A symbolic frame `{Module, Function, Arity, Line}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    pub module: u32,
+    pub function: u32,
+    pub arity: u16,
+    pub line: u32,
+}
+
+/// Resolves raw return addresses to frames, unfolding inlined (virtual) frames.
+pub fn symbolize(pcs: &[usize]) -> Vec<Frame> {
+    let mods = CODE.read().unwrap_or_else(|e| e.into_inner());
+    let mut out = Vec::new();
+    for &pc in pcs {
+        let Some(m) = module_for(&mods, pc.saturating_sub(1)) else {
+            continue;
+        };
+        let off = (pc - 1 - m.base) as u32;
+        let i = m.pcln.partition_point(|e| e.pc_offset <= off);
+        if i == 0 {
+            continue;
+        }
+        let mut idx = (i - 1) as i32;
+        let mut guard = 0;
+        while idx >= 0 && (idx as usize) < m.pcln.len() && guard < 32 {
+            let e = &m.pcln[idx as usize];
+            out.push(Frame {
+                module: e.mod_atom,
+                function: e.fun_atom,
+                arity: e.arity,
+                line: e.line,
+            });
+            idx = e.inline_parent;
+            guard += 1;
+        }
+    }
+    out
+}
+
+/// Builds the Erlang stacktrace term `[{M, F, A, [{line, L}]}]`.
+pub fn build_stacktrace<A: TermAlloc + ?Sized>(a: &mut A, pcs: &[usize]) -> Eterm {
+    let frames = symbolize(pcs);
+    let line = crate::atom!("line");
+    let mut terms = Vec::with_capacity(frames.len());
+    for f in frames {
+        let lt = heap::make_tuple(a, &[line, Eterm::small(f.line as i64)]);
+        let loc = heap::make_list(a, &[lt]);
+        terms.push(heap::make_tuple(
+            a,
+            &[
+                Eterm::from_atom(f.module),
+                Eterm::from_atom(f.function),
+                Eterm::small(f.arity as i64),
+                loc,
+            ],
+        ));
+    }
+    heap::make_list(a, &terms)
+}
+
+/// Heap words currently reachable is not tracked; this reports allocation footprint.
+pub fn heap_object_words(t: Eterm) -> usize {
+    if t.is_boxed() {
+        1 + header_arity(t.header())
+    } else if t.is_cons() {
+        2
+    } else {
+        0
+    }
+}
+
+/// Subtag of a boxed term (debug helper).
+pub fn subtag_of(t: Eterm) -> u64 {
+    header_subtag(t.header())
+}

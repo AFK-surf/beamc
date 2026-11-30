@@ -1,7 +1,25 @@
-//! Per-process isolated execution context (`ProcessCtx`) with compile-time ABI offset checks.
+//! Per-process isolated execution context.
+//!
+//! [`ProcessCtx`] is the frozen, codegen-visible prefix (offsets asserted against
+//! `beamc_core::abi`). [`Process`] embeds it at offset 0 and appends the asm-visible
+//! extension (switch stack pointer, yield reason, callee-saved spill area, stack bounds)
+//! followed by Rust-only state. A `*mut ProcessCtx` handed to compiled code is therefore
+//! also a `*mut Process` and a `*const ProcCell` (all at the same address).
+//!
+//! Memory per process: young heap (bump-allocated upward from `ctx.heap_top` to
+//! `ctx.heap_limit`), old heap (promoted survivors), off-heap fragments (received messages,
+//! BIF overflow), MSO list of refc-binary/resource handles, and a native stack growing
+//! downward from a lazily committed reservation (logical limit starts at 2 KiB).
 
+use crate::asm_ctx::Stack;
+use crate::heap::{Block, HeapFrag, OwnedTerm, TermAlloc};
+use crate::mailbox::{MsgQueue, SignalQueue};
+use crate::term::Eterm;
 use beamc_core::abi;
+use core::cell::UnsafeCell;
 use core::mem::offset_of;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 #[repr(C)]
 pub struct ProcessCtx {
@@ -38,4 +56,671 @@ const _: () = {
     assert!(offset_of!(ProcessCtx, scheduler_ptr) == abi::CTX_OFF_SCHEDULER_PTR as usize);
     assert!(offset_of!(ProcessCtx, x_regs) == abi::CTX_OFF_X_REGS as usize);
     assert!(core::mem::size_of::<ProcessCtx>() == abi::CTX_SIZE_BYTES);
+    // The extension must start right after the frozen prefix and `Process` must start with it.
+    assert!(offset_of!(Process, ctx) == 0);
+    assert!(OFF_SWITCH_SP == abi::CTX_SIZE_BYTES);
+    assert!(OFF_CS_REGS.is_multiple_of(16));
+    assert!(offset_of!(ProcCell, p) == 0);
 };
+
+// Yield reasons (`Process::yield_reason`).
+pub const Y_NONE: u64 = 0;
+pub const Y_YIELD: u64 = 1;
+pub const Y_WAIT: u64 = 2;
+pub const Y_EXIT: u64 = 3;
+pub const Y_DIRTY: u64 = 4;
+pub const Y_DIRTY_DONE: u64 = 5;
+
+// asm-visible extension offsets.
+pub const OFF_SWITCH_SP: usize = offset_of!(Process, switch_sp);
+pub const OFF_YIELD_REASON: usize = offset_of!(Process, yield_reason);
+pub const OFF_RET_VAL: usize = offset_of!(Process, ret_val);
+pub const OFF_STACK_LO: usize = offset_of!(Process, stack_lo);
+pub const OFF_STACK_HI: usize = offset_of!(Process, stack_hi);
+pub const OFF_CS_REGS: usize = offset_of!(Process, cs_regs);
+
+/// Process scheduling priority.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum Priority {
+    Max = 0,
+    High = 1,
+    Normal = 2,
+    Low = 3,
+}
+
+impl Priority {
+    pub fn from_u8(v: u8) -> Priority {
+        match v {
+            0 => Priority::Max,
+            1 => Priority::High,
+            3 => Priority::Low,
+            _ => Priority::Normal,
+        }
+    }
+    pub fn atom(self) -> Eterm {
+        match self {
+            Priority::Max => crate::atom!("max"),
+            Priority::High => crate::atom!("high"),
+            Priority::Normal => crate::atom!("normal"),
+            Priority::Low => crate::atom!("low"),
+        }
+    }
+    pub fn from_atom(t: Eterm) -> Option<Priority> {
+        [
+            Priority::Max,
+            Priority::High,
+            Priority::Normal,
+            Priority::Low,
+        ]
+        .into_iter()
+        .find(|p| p.atom() == t)
+    }
+}
+
+// Process states (`Shared::state`).
+pub const ST_RUNNABLE: u32 = 0;
+pub const ST_RUNNING: u32 = 1;
+pub const ST_WAITING: u32 = 2;
+pub const ST_EXITED: u32 = 3;
+
+/// OTP's heap size progression (words), Fibonacci-like then +20%.
+pub fn next_heap_size(need: usize) -> usize {
+    const SIZES: [usize; 23] = [
+        233, 377, 610, 987, 1597, 2584, 4181, 6765, 10946, 17711, 28657, 46368, 75025, 121393,
+        196418, 317811, 514229, 832040, 1346269, 2178309, 3524578, 5702887, 9227465,
+    ];
+    for s in SIZES {
+        if s >= need {
+            return s;
+        }
+    }
+    let mut s = SIZES[SIZES.len() - 1];
+    while s < need {
+        s += s / 5;
+    }
+    s
+}
+
+/// Default `min_heap_size` (words), as in OTP.
+pub const MIN_HEAP_SIZE: usize = 233;
+
+/// Generational per-process heap.
+pub struct ProcHeap {
+    pub young: Block,
+    /// Address below which young objects have survived one GC (promoted on the next minor).
+    pub high_water: usize,
+    pub old: Option<Block>,
+    pub old_top: usize,
+    /// Fragments attached to the process (received messages).
+    pub frags: Vec<HeapFrag>,
+    /// Overflow allocations made by BIFs while the young heap was full.
+    pub overflow: HeapFrag,
+    /// GC survivors that did not fit the new young block (promoted on the next minor GC).
+    pub survivors: Vec<HeapFrag>,
+    /// Live words after the previous GC (drives heap sizing).
+    pub last_live: usize,
+    pub frag_words: usize,
+    /// Refc-binary / resource objects owned by the heap (young, old or attached fragments).
+    pub mso: Vec<*mut u64>,
+    pub minor_since_major: u32,
+    pub fullsweep_after: u32,
+    pub min_heap: usize,
+    pub gc_count: u64,
+    pub words_reclaimed: u64,
+}
+
+impl ProcHeap {
+    pub fn new(min_heap: usize) -> Self {
+        let young = Block::new(min_heap);
+        let hw = young.start() as usize;
+        ProcHeap {
+            young,
+            high_water: hw,
+            old: None,
+            old_top: 0,
+            frags: Vec::new(),
+            overflow: HeapFrag::new(),
+            survivors: Vec::new(),
+            last_live: 0,
+            frag_words: 0,
+            mso: Vec::new(),
+            minor_since_major: 0,
+            fullsweep_after: 65535,
+            min_heap,
+            gc_count: 0,
+            words_reclaimed: 0,
+        }
+    }
+    /// Releases every off-heap reference (process exit). Memory blocks are freed on drop.
+    pub fn release_all(&mut self) {
+        for &o in &self.mso {
+            unsafe { crate::heap::release_offheap_obj(o) };
+        }
+        self.mso.clear();
+        self.frags.clear();
+        self.survivors.clear();
+        self.overflow = HeapFrag::new();
+        self.old = None;
+    }
+}
+
+impl Drop for ProcHeap {
+    fn drop(&mut self) {
+        self.release_all();
+    }
+}
+
+/// How the process starts.
+pub enum Entry {
+    /// Compiled boxed entry `extern "C" fn(*mut ProcessCtx) -> u64` (args in `x_regs`).
+    Compiled(usize),
+    /// Rust-native process body (runtime services, tests, ports glue).
+    Rust(Option<RustBody>),
+}
+
+/// A Rust-native process body.
+pub type RustBody = Box<dyn FnOnce(&mut Proc) + Send + 'static>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MonEntry {
+    /// This process monitors `target` (we created `ref_id`).
+    Out { ref_id: u64, target: Eterm },
+    /// `watcher` monitors this process.
+    In { ref_id: u64, watcher: Eterm },
+}
+
+/// Saved trap state of a preemptible long-running BIF.
+pub struct Trap {
+    pub bif: usize,
+    pub state: Box<dyn std::any::Any + Send>,
+}
+
+/// A pending dirty-scheduler call.
+pub struct DirtyCall {
+    pub io: bool,
+    pub f: Box<dyn FnOnce(&mut Process) -> u64 + Send>,
+    pub result: u64,
+}
+
+#[repr(C)]
+pub struct Process {
+    pub ctx: ProcessCtx,
+    // ---- asm-visible extension ----
+    pub switch_sp: usize,
+    pub yield_reason: u64,
+    pub ret_val: u64,
+    pub stack_lo: usize,
+    pub stack_hi: usize,
+    pub cs_regs: [u64; 8],
+    // ---- Rust-only state ----
+    pub id: u64,
+    pub heap: ProcHeap,
+    pub mbox: MsgQueue,
+    pub stack: Option<Stack>,
+    pub entry: Entry,
+    pub started: bool,
+    pub links: Vec<Eterm>,
+    pub monitors: Vec<MonEntry>,
+    pub trap_exit: bool,
+    /// Final exit reason (owned off-heap so it survives heap release).
+    pub exit_reason: Option<OwnedTerm>,
+    /// Set when an exit signal killed the process; acted upon at the next safe point.
+    pub pending_exit: Option<OwnedTerm>,
+    pub name: Option<Eterm>,
+    /// Process dictionary as a list of `{Key, Value}` tuples (GC root).
+    pub dict: Eterm,
+    /// Explicit root stack for Rust-native code.
+    pub roots: Vec<Eterm>,
+    /// Number of live x registers at the current GC point.
+    pub live_x: usize,
+    /// Active aliases: `(ref id, priority)`.
+    pub aliases: Vec<(u64, bool)>,
+    /// Generation of the armed `receive ... after` timer.
+    pub recv_timer: Option<u64>,
+    pub trap: Option<Trap>,
+    /// Raw return addresses captured at the last exception (lazy stacktrace).
+    pub raw_trace: Vec<usize>,
+    pub group_leader: Eterm,
+    pub reductions: u64,
+    pub dirty: Option<DirtyCall>,
+    pub ports: Vec<u64>,
+    pub spawned_by: Eterm,
+    pub initial_call: (Eterm, Eterm, u32),
+    pub context_switches: u64,
+    /// BIF selected by `beamrt_apply_mfa` for the x-register BIF trampoline: `(index, arity)`.
+    pub pending_bif: (usize, usize),
+}
+
+unsafe impl Send for Process {}
+
+/// Cross-thread visible part of a process.
+pub struct Shared {
+    pub id: u64,
+    pub state: AtomicU32,
+    pub inbound: SignalQueue,
+    /// Number of EEP-76 priority messages pushed to `inbound` but not yet fetched: lets
+    /// `recv_peek` pull them in immediately (signal order is still `inbound` order).
+    pub prio_hint: AtomicUsize,
+    /// Generation of the receive timer that fired (0 = none).
+    pub timed_out: AtomicU64,
+    pub wait_gen: AtomicU64,
+    pub priority: AtomicU8,
+    /// Scheduler that last ran the process.
+    pub home: AtomicUsize,
+    pub alive: AtomicBool,
+}
+
+/// Heap-allocated process: `Process` at offset 0, shared state after it.
+#[repr(C)]
+pub struct ProcCell {
+    pub p: UnsafeCell<Process>,
+    pub sh: Shared,
+}
+
+unsafe impl Sync for ProcCell {}
+unsafe impl Send for ProcCell {}
+
+pub type ProcRef = Arc<ProcCell>;
+
+impl ProcCell {
+    #[inline]
+    pub fn ctx(&self) -> *mut ProcessCtx {
+        self.p.get() as *mut ProcessCtx
+    }
+    /// # Safety
+    /// Caller must be the thread currently owning the process (running it or creating it).
+    #[allow(clippy::mut_from_ref)]
+    #[inline]
+    pub unsafe fn proc_mut(&self) -> &mut Process {
+        &mut *self.p.get()
+    }
+    pub fn pid(&self) -> Eterm {
+        Eterm::from_pid(self.sh.id)
+    }
+}
+
+impl Drop for ProcCell {
+    fn drop(&mut self) {
+        // Signals that raced with the exit (link/monitor requests) get `noproc` answers.
+        let sigs = self.sh.inbound.take_all();
+        if !sigs.is_empty() {
+            crate::scheduler::answer_dead_signals(self.sh.id, sigs);
+        }
+    }
+}
+
+/// Recovers the process from a context pointer.
+///
+/// # Safety
+/// `ctx` must come from a live process owned by the calling thread.
+#[inline]
+pub unsafe fn from_ctx<'a>(ctx: *mut ProcessCtx) -> &'a mut Process {
+    &mut *(ctx as *mut Process)
+}
+
+/// # Safety
+/// `ctx` must come from a live process.
+#[inline]
+pub unsafe fn cell_from_ctx<'a>(ctx: *mut ProcessCtx) -> &'a ProcCell {
+    &*(ctx as *const ProcCell)
+}
+
+impl Process {
+    pub fn new(id: u64, entry: Entry, min_heap: usize, stack: Stack) -> Self {
+        let heap = ProcHeap::new(min_heap.max(MIN_HEAP_SIZE));
+        let (top, lim) = (heap.young.start(), heap.young.end());
+        let lo = stack.lo;
+        let hi = stack.hi;
+        Process {
+            ctx: ProcessCtx {
+                heap_top: top,
+                heap_limit: lim,
+                stack_limit: ((hi & !15) - crate::asm_ctx::STACK_INITIAL) as *mut u64,
+                sched_os_sp: core::ptr::null_mut(),
+                reds_left: abi::CONTEXT_REDS,
+                pid: Eterm::from_pid(id).0,
+                exc_class: abi::EXC_NONE,
+                exc_reason: Eterm::NIL.0,
+                exc_trace: Eterm::NIL.0,
+                catch_sp: core::ptr::null_mut(),
+                saved_pc: 0,
+                saved_sp: 0,
+                scheduler_ptr: core::ptr::null_mut(),
+                x_regs: [Eterm::NIL.0; abi::CTX_X_REG_COUNT],
+            },
+            switch_sp: 0,
+            yield_reason: Y_NONE,
+            ret_val: 0,
+            stack_lo: lo,
+            stack_hi: hi,
+            cs_regs: [0; 8],
+            id,
+            heap,
+            mbox: MsgQueue::new(),
+            stack: Some(stack),
+            entry,
+            started: false,
+            links: Vec::new(),
+            monitors: Vec::new(),
+            trap_exit: false,
+            exit_reason: None,
+            pending_exit: None,
+            name: None,
+            dict: Eterm::NIL,
+            roots: Vec::new(),
+            live_x: abi::CTX_X_REG_COUNT,
+            aliases: Vec::new(),
+            recv_timer: None,
+            trap: None,
+            raw_trace: Vec::new(),
+            group_leader: Eterm::NIL,
+            reductions: 0,
+            dirty: None,
+            ports: Vec::new(),
+            spawned_by: Eterm::NIL,
+            initial_call: (Eterm::UNDEFINED, Eterm::UNDEFINED, 0),
+            context_switches: 0,
+            pending_bif: (0, 0),
+        }
+    }
+
+    #[inline]
+    pub fn pid(&self) -> Eterm {
+        Eterm::from_pid(self.id)
+    }
+    #[inline]
+    pub fn ctx_ptr(&mut self) -> *mut ProcessCtx {
+        &mut self.ctx as *mut ProcessCtx
+    }
+    /// The shared half of this process. It lives outside the `UnsafeCell<Process>`, so the
+    /// reference does not alias `&mut Process` and stays valid while the process exists.
+    #[inline]
+    pub fn shared<'a>(&self) -> &'a Shared {
+        unsafe { &(*(self as *const Process as *const ProcCell)).sh }
+    }
+    pub fn is_rust_native(&self) -> bool {
+        matches!(self.entry, Entry::Rust(_))
+    }
+    /// True when the young heap was exhausted or fragments grew large: GC at the next safe point.
+    pub fn gc_wanted(&self) -> bool {
+        std::ptr::eq(self.ctx.heap_limit, self.ctx.heap_top)
+            && self.ctx.heap_limit != self.heap.young.end()
+            || self.heap.frag_words + self.heap.overflow.used_words() > self.heap.young.words()
+    }
+    /// Words still free in the young heap.
+    pub fn heap_free(&self) -> usize {
+        (self.ctx.heap_limit as usize - self.ctx.heap_top as usize) / 8
+    }
+    /// Total words owned by the heap (young capacity + old + fragments).
+    pub fn heap_words(&self) -> usize {
+        self.heap.young.words()
+            + self.heap.old.as_ref().map(|b| b.words()).unwrap_or(0)
+            + self.heap.frag_words
+            + self.heap.overflow.used_words()
+    }
+    /// Attaches a received message fragment to the heap.
+    pub fn attach_frag(&mut self, mut frag: HeapFrag) {
+        if frag.is_empty() {
+            return;
+        }
+        self.heap.mso.append(&mut frag.take_mso());
+        self.heap.frag_words += frag.used_words();
+        self.heap.frags.push(frag);
+        if self.heap.frag_words > self.heap.young.words() {
+            // Force compiled code into `beamrt_gc_alloc` at its next allocation.
+            self.ctx.heap_limit = self.ctx.heap_top;
+        }
+    }
+    pub fn x(&self, i: usize) -> Eterm {
+        Eterm(self.ctx.x_regs[i])
+    }
+    pub fn set_x(&mut self, i: usize, t: Eterm) {
+        self.ctx.x_regs[i] = t.0;
+    }
+}
+
+impl TermAlloc for Process {
+    #[inline]
+    fn alloc_words(&mut self, words: usize) -> *mut u64 {
+        let top = self.ctx.heap_top;
+        let avail = (self.ctx.heap_limit as usize - top as usize) / 8;
+        if words <= avail {
+            self.ctx.heap_top = unsafe { top.add(words) };
+            return top;
+        }
+        // Young heap full: allocate in an overflow fragment (never GC inside Rust code);
+        // pull the limit down so compiled code enters `beamrt_gc_alloc` next time.
+        self.ctx.heap_limit = self.ctx.heap_top;
+        self.heap.overflow.alloc_words(words)
+    }
+    fn track_offheap(&mut self, obj: *mut u64) {
+        self.heap.mso.push(obj);
+    }
+}
+
+// ------------------------------------------------------------------------------------------
+// Rust-native process API
+// ------------------------------------------------------------------------------------------
+
+/// Handle given to Rust-native process bodies. Terms obtained from it live on the process
+/// heap/fragments and stay valid until the next GC point (`gc`, `gc_if_needed`); keep terms
+/// that must survive a GC in `x` registers or [`Proc::push_root`].
+pub struct Proc {
+    p: *mut Process,
+}
+
+/// Panic payload used to unwind a Rust-native process that was killed.
+pub struct KillToken;
+
+impl Proc {
+    /// # Safety
+    /// `p` must be the currently running process.
+    pub unsafe fn from_raw(p: *mut Process) -> Proc {
+        Proc { p }
+    }
+    #[inline]
+    #[allow(clippy::mut_from_ref)]
+    pub fn process(&self) -> &mut Process {
+        unsafe { &mut *self.p }
+    }
+    pub fn pid(&self) -> Eterm {
+        self.process().pid()
+    }
+    pub fn id(&self) -> u64 {
+        self.process().id
+    }
+
+    // ---- term building ----
+    pub fn tuple(&mut self, elems: &[Eterm]) -> Eterm {
+        crate::heap::make_tuple(self.process(), elems)
+    }
+    pub fn list(&mut self, elems: &[Eterm]) -> Eterm {
+        crate::heap::make_list(self.process(), elems)
+    }
+    pub fn cons(&mut self, h: Eterm, t: Eterm) -> Eterm {
+        crate::heap::make_cons(self.process(), h, t)
+    }
+    pub fn binary(&mut self, b: &[u8]) -> Eterm {
+        crate::heap::make_binary(self.process(), b)
+    }
+    pub fn int(&mut self, v: i64) -> Eterm {
+        crate::heap::make_int(self.process(), v)
+    }
+    pub fn float(&mut self, f: f64) -> Eterm {
+        crate::heap::make_float(self.process(), f)
+    }
+    pub fn atom(&self, name: &str) -> Eterm {
+        crate::atom::atom(name)
+    }
+    pub fn make_ref(&mut self) -> Eterm {
+        let id = crate::scheduler::new_ref_id();
+        crate::heap::make_ref(self.process(), id, 0)
+    }
+
+    // ---- roots & GC ----
+    pub fn x(&self, i: usize) -> Eterm {
+        self.process().x(i)
+    }
+    pub fn set_x(&mut self, i: usize, t: Eterm) {
+        self.process().set_x(i, t)
+    }
+    pub fn push_root(&mut self, t: Eterm) -> usize {
+        self.process().roots.push(t);
+        self.process().roots.len() - 1
+    }
+    pub fn root(&self, i: usize) -> Eterm {
+        self.process().roots[i]
+    }
+    pub fn pop_root(&mut self) -> Option<Eterm> {
+        self.process().roots.pop()
+    }
+    /// Full-precision GC (roots: x registers, root stack, dictionary).
+    pub fn gc(&mut self, major: bool) {
+        let p = self.process();
+        p.ctx.saved_pc = 0;
+        crate::gc::collect(p, 0, major);
+    }
+    /// GC only when the heap asked for one.
+    pub fn gc_if_needed(&mut self) {
+        if self.process().gc_wanted() {
+            self.gc(false);
+        }
+    }
+
+    // ---- scheduling ----
+    /// Voluntarily ends the time slice.
+    pub fn yield_now(&mut self) {
+        let p = self.process();
+        p.yield_reason = Y_YIELD;
+        unsafe { crate::asm_ctx::beamrt_ctx_switch_out(p.ctx_ptr()) };
+        self.check_kill();
+    }
+    /// Consumes reductions like compiled code does at every call/loop edge.
+    #[inline]
+    pub fn bump_reds(&mut self, n: i64) {
+        let p = self.process();
+        p.ctx.reds_left -= n;
+        if p.ctx.reds_left <= 0 {
+            self.yield_now();
+        }
+    }
+    pub(crate) fn check_kill(&mut self) {
+        if self.process().pending_exit.is_some() {
+            crate::scheduler::die_now(self.process());
+        }
+    }
+
+    // ---- messaging ----
+    pub fn send(&mut self, dest: Eterm, msg: Eterm) {
+        let _ = crate::scheduler::send(Some(self.process()), dest, msg, false);
+    }
+    /// `erlang:send(Alias, Msg, [priority])`.
+    pub fn send_priority(&mut self, alias: Eterm, msg: Eterm) {
+        let _ = crate::scheduler::send(Some(self.process()), alias, msg, true);
+    }
+    /// Selective receive: returns the first message for which `matches` is true, or `None`
+    /// on timeout. The message is attached to the process heap.
+    pub fn receive(
+        &mut self,
+        mut matches: impl FnMut(Eterm) -> bool,
+        timeout: Option<std::time::Duration>,
+    ) -> Option<Eterm> {
+        let deadline = timeout
+            .map(|d| d.as_millis().min(i64::MAX as u128) as i64)
+            .unwrap_or(-1);
+        loop {
+            let p = self.process();
+            crate::scheduler::fetch_signals(p);
+            self.check_kill();
+            let p = self.process();
+            while let Some(m) = p.mbox.peek() {
+                if p.shared().prio_hint.load(Ordering::Relaxed) != 0 {
+                    // A priority message arrived mid-scan: insert it (it is examined next).
+                    crate::scheduler::fetch_signals(p);
+                    p.mbox.reset_to_priority();
+                    continue;
+                }
+                if matches(m) {
+                    return Some(crate::scheduler::recv_remove(p));
+                }
+                p.mbox.advance();
+            }
+            match crate::scheduler::recv_wait_body(p, deadline) {
+                0 => return None,
+                1 => continue,
+                _ => {
+                    unsafe { crate::asm_ctx::beamrt_ctx_switch_out(p.ctx_ptr()) };
+                    self.check_kill();
+                }
+            }
+        }
+    }
+    pub fn receive_any(&mut self, timeout: Option<std::time::Duration>) -> Option<Eterm> {
+        self.receive(|_| true, timeout)
+    }
+
+    // ---- process management ----
+    pub fn spawn(&mut self, f: impl FnOnce(&mut Proc) + Send + 'static) -> Eterm {
+        crate::scheduler::spawn_rust(
+            f,
+            crate::scheduler::SpawnOpts::default(),
+            Some(self.process()),
+        )
+    }
+    pub fn spawn_opt(
+        &mut self,
+        f: impl FnOnce(&mut Proc) + Send + 'static,
+        opts: crate::scheduler::SpawnOpts,
+    ) -> Eterm {
+        crate::scheduler::spawn_rust(f, opts, Some(self.process()))
+    }
+    pub fn link(&mut self, pid: Eterm) {
+        crate::scheduler::link(self.process(), pid);
+    }
+    pub fn unlink(&mut self, pid: Eterm) {
+        crate::scheduler::unlink(self.process(), pid);
+    }
+    pub fn monitor(&mut self, pid: Eterm) -> Eterm {
+        crate::scheduler::monitor(self.process(), pid)
+    }
+    pub fn trap_exit(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.process().trap_exit, on)
+    }
+    pub fn set_priority(&mut self, prio: Priority) {
+        self.process()
+            .shared()
+            .priority
+            .store(prio as u8, Ordering::Relaxed);
+    }
+    /// `alias([priority])` / `alias()`.
+    pub fn alias(&mut self, priority: bool) -> Eterm {
+        crate::scheduler::alias(self.process(), priority)
+    }
+    /// Exits the calling process with `reason` (unwinds the Rust body).
+    pub fn exit(&mut self, reason: Eterm) -> ! {
+        let p = self.process();
+        p.pending_exit = Some(OwnedTerm::copy_of(reason));
+        crate::scheduler::die_now(p)
+    }
+    /// `exit(Pid, Reason)`.
+    pub fn exit_signal(&mut self, pid: Eterm, reason: Eterm) {
+        crate::scheduler::send_exit(self.pid(), pid, reason, false);
+    }
+    pub fn register(&mut self, name: Eterm) -> bool {
+        crate::scheduler::register_name(name, self.pid())
+    }
+    /// Runs `f` on a dirty scheduler thread (`io` selects the Dirty I/O pool); the process
+    /// migrates there and back, normal schedulers keep running other processes meanwhile.
+    pub fn run_dirty(
+        &mut self,
+        io: bool,
+        f: impl FnOnce(&mut Process) -> u64 + Send + 'static,
+    ) -> u64 {
+        crate::scheduler::run_dirty(self.process(), io, Box::new(f))
+    }
+    /// Calls a registered BIF by `{Module, Function, Arity}`.
+    pub fn call_bif(&mut self, m: &str, f: &str, args: &[Eterm]) -> Result<Eterm, crate::bif::Exc> {
+        crate::bif::call_by_name(self, m, f, args)
+    }
+}
