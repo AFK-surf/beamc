@@ -87,7 +87,7 @@ pub type BifFn = fn(&mut Process, &[Eterm]) -> BifResult;
 const ELEMS_PER_RED: usize = 16;
 
 #[inline]
-fn charge(p: &mut Process, reds: i64) {
+pub(crate) fn charge(p: &mut Process, reds: i64) {
     p.ctx.reds_left -= reds;
 }
 
@@ -1995,26 +1995,83 @@ bifs! {
     "unicode":"characters_to_list"/1 => crate::bif_ext::unicode_characters_to_list, "unicode":"characters_to_list"/2 => crate::bif_ext::unicode_characters_to_list, "unicode":"characters_to_binary"/1 => crate::bif_ext::unicode_characters_to_binary,
     "unicode":"characters_to_binary"/2 => crate::bif_ext::unicode_characters_to_binary, "unicode":"characters_to_binary"/3 => crate::bif_ext::unicode_characters_to_binary,
     "os":"system_time"/0 => b_system_time, "os":"timestamp"/0 => b_timestamp,
+    // ---- Track 8A: `re` (pure-Rust regex), group leaders and the `user` I/O server ----
+    "re":"compile"/1 => crate::re::compile, "re":"compile"/2 => crate::re::compile,
+    "re":"run"/2 => crate::re::run, "re":"run"/3 => crate::re::run,
+    "re":"replace"/3 => crate::re::replace, "re":"replace"/4 => crate::re::replace,
+    "re":"split"/2 => crate::re::split, "re":"split"/3 => crate::re::split, "re":"version"/0 => crate::re::version,
+    "erlang":"group_leader"/0 => crate::stdio::group_leader0, "erlang":"group_leader"/2 => crate::stdio::group_leader2,
+    "net_kernel":"dflag_unicode_io"/1 => crate::stdio::dflag_unicode_io, "io":"printable_range"/0 => crate::stdio::printable_range,
 }
 
-fn index() -> &'static HashMap<(u32, u32, u8), usize> {
-    static IDX: OnceLock<HashMap<(u32, u32, u8), usize>> = OnceLock::new();
-    IDX.get_or_init(|| {
-        BIFS.iter()
-            .enumerate()
-            .map(|(i, b)| ((atom::intern(b.module), atom::intern(b.name), b.arity), i))
-            .collect()
-    })
+/// Frozen open-addressing table `{M, F, Arity}` -> BIF index, built once. Every remote /
+/// `apply` / BIF call that is not bound statically goes through [`lookup`]
+/// (`resolve_mfa_impl`), so it is a multiply-shift hash plus (usually) one probe: no lock,
+/// no SipHash.
+struct BifIndex {
+    mask: usize,
+    /// `(module atom id, function atom id, arity, BIF index)`; `idx == u32::MAX` = empty.
+    slots: Box<[(u32, u32, u32, u32)]>,
+}
+
+impl BifIndex {
+    #[inline(always)]
+    fn hash(m: u32, f: u32, a: u32) -> usize {
+        let k = ((m as u64) << 32 | f as u64) ^ ((a as u64) << 56 | a as u64);
+        (k.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize
+    }
+    fn build() -> BifIndex {
+        let n = (BIFS.len() * 2).next_power_of_two().max(16);
+        let mut slots = vec![(0u32, 0u32, 0u32, u32::MAX); n].into_boxed_slice();
+        for (i, b) in BIFS.iter().enumerate() {
+            let (m, f, a) = (atom::intern(b.module), atom::intern(b.name), b.arity as u32);
+            let mut h = Self::hash(m, f, a) & (n - 1);
+            loop {
+                let s = &mut slots[h];
+                if s.3 == u32::MAX {
+                    *s = (m, f, a, i as u32);
+                    break;
+                }
+                if (s.0, s.1, s.2) == (m, f, a) {
+                    s.3 = i as u32; // a later registration of the same MFA wins
+                    break;
+                }
+                h = (h + 1) & (n - 1);
+            }
+        }
+        BifIndex {
+            mask: n - 1,
+            slots,
+        }
+    }
+    #[inline]
+    fn get(&self, m: u32, f: u32, a: u32) -> Option<usize> {
+        let mut h = Self::hash(m, f, a) & self.mask;
+        loop {
+            let s = self.slots[h];
+            if s.3 == u32::MAX {
+                return None;
+            }
+            if s.0 == m && s.1 == f && s.2 == a {
+                return Some(s.3 as usize);
+            }
+            h = (h + 1) & self.mask;
+        }
+    }
+}
+
+fn index() -> &'static BifIndex {
+    static IDX: OnceLock<BifIndex> = OnceLock::new();
+    IDX.get_or_init(BifIndex::build)
 }
 
 /// BIF index for `{M, F, A}` (atoms), used by compiled code through `beamrt_call_bif`.
+#[inline]
 pub fn lookup(m: Eterm, f: Eterm, arity: usize) -> Option<usize> {
     if !m.is_atom() || !f.is_atom() || arity > 255 {
         return None;
     }
-    index()
-        .get(&(m.atom_id(), f.atom_id(), arity as u8))
-        .copied()
+    index().get(m.atom_id(), f.atom_id(), arity as u32)
 }
 
 /// Calls BIF `idx` once (may return a trap request).

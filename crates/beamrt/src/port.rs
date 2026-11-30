@@ -40,6 +40,42 @@ mod sys {
         pub fn write(fd: i32, buf: *const core::ffi::c_void, n: usize) -> isize;
         pub fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     }
+    #[cfg(target_os = "linux")]
+    pub const EINTR: i32 = 4;
+    #[cfg(target_os = "macos")]
+    pub const EINTR: i32 = 4;
+    #[cfg(target_os = "linux")]
+    pub const EAGAIN: i32 = 11;
+    #[cfg(target_os = "macos")]
+    pub const EAGAIN: i32 = 35;
+    pub const POLLOUT_ONLY: i16 = POLLOUT;
+
+    /// Writes all of `data` to `fd` (blocking; retries `EINTR`, waits out `EAGAIN` with
+    /// poll(2) in case the descriptor was left non-blocking by someone else).
+    pub fn write_all(fd: i32, mut data: &[u8]) -> Result<(), i32> {
+        while !data.is_empty() {
+            let w = unsafe { write(fd, data.as_ptr().cast(), data.len()) };
+            if w > 0 {
+                data = &data[w as usize..];
+                continue;
+            }
+            let e = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+            if w < 0 && e == EINTR {
+                continue;
+            }
+            if w < 0 && e == EAGAIN {
+                let mut p = PollFd {
+                    fd,
+                    events: POLLOUT_ONLY,
+                    revents: 0,
+                };
+                unsafe { poll(&mut p, 1, 100) };
+                continue;
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
     pub const POLLIN: i16 = 0x1;
     pub const POLLOUT: i16 = 0x4;
     pub const F_GETFL: i32 = 3;
@@ -77,12 +113,17 @@ struct PortState {
     got_eof: bool,
     closed: bool,
     close_after_flush: bool,
+    /// `{fd, In, Out}` port: OS file descriptor written by `port_command` (blocking
+    /// `write_all` on the caller's scheduler, like `erlang:display_string/2`), if `out`.
+    fd_out: Option<i32>,
 }
 
 pub struct Port {
     pub id: u64,
     opts: PortOpts,
     st: Mutex<PortState>,
+    /// Serialises whole `port_command` writes of an `{fd, In, Out}` port.
+    fd_write: Mutex<()>,
 }
 
 struct PortTable {
@@ -157,12 +198,15 @@ fn text(t: Eterm) -> Result<String, Exc> {
 
 /// `erlang:open_port/2`.
 pub fn open_port(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm, Exc> {
-    if !name.is_tuple() || name.tuple_elems().len() != 2 || opts.proper_list_len().is_none() {
+    if !name.is_tuple()
+        || !matches!(name.tuple_elems().len(), 2 | 3)
+        || opts.proper_list_len().is_none()
+    {
         return Err(Exc::badarg());
     }
     let kind = name.tuple_elems()[0];
-    let target = text(name.tuple_elems()[1])?;
     let mut o = PortOpts::default();
+    let (mut want_in, mut want_out) = (false, false);
     let mut args: Vec<String> = Vec::new();
     let mut arg0 = None;
     let mut cd = None;
@@ -174,7 +218,9 @@ pub fn open_port(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm, Exc
             match crate::atom::name(opt.atom_id()).unwrap_or("") {
                 "binary" => o.binary = true,
                 "exit_status" => o.exit_status = true,
-                "use_stdio" | "stream" | "hide" | "in" | "out" | "overlapped_io" => {}
+                "in" => want_in = true,
+                "out" => want_out = true,
+                "use_stdio" | "stream" | "hide" | "overlapped_io" => {}
                 "eof" => o.eof = true,
                 "stderr_to_stdout" => stderr_to_stdout = true,
                 _ => return Err(Exc::badarg()),
@@ -222,6 +268,32 @@ pub fn open_port(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm, Exc
             return Err(Exc::badarg());
         }
     }
+    if kind == a("fd") {
+        if name.tuple_elems().len() != 3 {
+            return Err(Exc::badarg());
+        }
+        // Neither `in` nor `out` given means both, as in ERTS.
+        if !want_in && !want_out {
+            (want_in, want_out) = (true, true);
+        }
+        let fd = |t: Eterm| {
+            t.as_small()
+                .filter(|n| (0..=i32::MAX as i64).contains(n))
+                .map(|n| n as i32)
+                .ok_or_else(Exc::badarg)
+        };
+        let (fd_in, fd_out) = (fd(name.tuple_elems()[1])?, fd(name.tuple_elems()[2])?);
+        return Ok(open_fd_port(
+            p,
+            o,
+            want_in.then_some(fd_in),
+            want_out.then_some(fd_out),
+        ));
+    }
+    if name.tuple_elems().len() != 2 {
+        return Err(Exc::badarg());
+    }
+    let target = text(name.tuple_elems()[1])?;
     let mut cmd = if kind == a("spawn_executable") {
         // Like OTP, report a missing / non-executable program from `open_port` itself.
         match std::fs::metadata(&target) {
@@ -294,7 +366,9 @@ pub fn open_port(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm, Exc
             got_eof: false,
             closed: false,
             close_after_flush: false,
+            fd_out: None,
         }),
+        fd_write: Mutex::new(()),
     });
     t.ports
         .write()
@@ -305,6 +379,136 @@ pub fn open_port(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm, Exc
     p.ports.push(id);
     wake_io();
     Ok(pt)
+}
+
+/// `open_port({fd, In, Out}, Opts)` (ERTS's fd driver): output goes straight to `Out`
+/// from `port_command`; with `in`, a dedicated reader thread blocks in read(2) on `In` (no
+/// scheduler and no other port waits on it) and delivers `{Port, {data, ...}}` framed like
+/// the spawn driver (`binary`, `{line, L}`, `{packet, N}`), then at end of input
+/// `{Port, eof}` (with `eof`) or closes the port with reason `normal`, which sends the
+/// owner `{'EXIT', Port, normal}`. The descriptors are never closed or made non-blocking:
+/// they are the OS process's own (normally stdin/stdout).
+fn open_fd_port(p: &mut Process, o: PortOpts, fd_in: Option<i32>, fd_out: Option<i32>) -> Eterm {
+    let t = table();
+    let id = t.next.fetch_add(1, Ordering::Relaxed);
+    let port = Arc::new(Port {
+        id,
+        opts: o,
+        st: Mutex::new(PortState {
+            owner: p.pid(),
+            links: vec![p.pid()],
+            stdin: None,
+            stdout: None,
+            child: None,
+            out: VecDeque::new(),
+            inbuf: Vec::new(),
+            got_eof: false,
+            closed: false,
+            close_after_flush: false,
+            fd_out,
+        }),
+        fd_write: Mutex::new(()),
+    });
+    t.ports
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, Arc::clone(&port));
+    if let Some(fd) = fd_in {
+        FD_READERS.fetch_add(1, Ordering::SeqCst);
+        let spawned = std::thread::Builder::new()
+            .name(format!("beamrt-fd{fd}-reader"))
+            .stack_size(256 << 10)
+            .spawn(move || {
+                fd_reader(&port, fd);
+                FD_READERS.fetch_sub(1, Ordering::SeqCst);
+            });
+        if spawned.is_err() {
+            FD_READERS.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    let pt = Eterm::from_port(id);
+    p.links.push(pt);
+    p.ports.push(id);
+    pt
+}
+
+/// Blocking `write_all` on an OS file descriptor (`Err(errno)` on failure, e.g. `EPIPE`).
+pub fn write_fd_all(fd: i32, data: &[u8]) -> Result<(), i32> {
+    ignore_sigpipe();
+    sys::write_all(fd, data)
+}
+
+/// `{fd, In, _}` reader threads still able to deliver input.
+static FD_READERS: AtomicU64 = AtomicU64::new(0);
+
+fn fd_reader(pt: &Arc<Port>, fd: i32) {
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let r = unsafe { sys::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+        if r < 0 {
+            match std::io::Error::last_os_error().raw_os_error() {
+                Some(sys::EINTR) => continue,
+                Some(sys::EAGAIN) => {
+                    let mut pf = sys::PollFd {
+                        fd,
+                        events: sys::POLLIN,
+                        revents: 0,
+                    };
+                    unsafe { sys::poll(&mut pf, 1, 100) };
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
+        if st.closed {
+            return;
+        }
+        if r > 0 {
+            st.inbuf.extend_from_slice(&buf[..r as usize]);
+            drain_input(pt, &mut st);
+            continue;
+        }
+        // End of input (or a read error, reported the same way as by the fd driver).
+        flush_partial_input(pt, &mut st);
+        let owner = st.owner;
+        drop(st);
+        let port = Eterm::from_port(pt.id);
+        if pt.opts.eof {
+            scheduler::send_external(owner, |f| {
+                heap::make_tuple(f, &[port, crate::atom!("eof")])
+            });
+        } else {
+            close(pt, Eterm::NORMAL);
+        }
+        return;
+    }
+}
+
+/// At end of input: an unterminated last line goes out as `{noeol, Line}` (line mode).
+fn flush_partial_input(pt: &Port, st: &mut PortState) {
+    if pt.opts.packet == 0 && pt.opts.line.is_some() && !st.inbuf.is_empty() {
+        let rest = std::mem::take(&mut st.inbuf);
+        deliver_line(pt, st.owner, &rest, false);
+    }
+}
+
+/// True while some port can still deliver a message to a process on its own (a spawned
+/// program's output and exit, an `{fd, In, _}` reader): with none, processes
+/// blocked in `receive` without a timer can never be woken by I/O.
+pub fn may_deliver() -> bool {
+    if FD_READERS.load(Ordering::SeqCst) != 0 {
+        return true;
+    }
+    table()
+        .ports
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .any(|pt| {
+            let st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
+            !st.closed && st.stdout.is_some()
+        })
 }
 
 // ------------------------------------------------------------------------------------------
@@ -331,6 +535,24 @@ fn enqueue_command(port: &Port, data: Eterm) -> Result<(), Exc> {
     crate::binary::flatten_iolist(data, &mut bytes).map_err(|_| Exc::badarg())?;
     let framed = frame_out(&port.opts, &bytes)?;
     let mut st = port.st.lock().unwrap_or_else(|e| e.into_inner());
+    if let (false, Some(fd)) = (st.closed, st.fd_out) {
+        drop(st);
+        let w = port.fd_write.lock().unwrap_or_else(|e| e.into_inner());
+        let r = sys::write_all(fd, &framed);
+        drop(w);
+        if let Err(errno) = r {
+            // Like the fd driver: a failed write (e.g. EPIPE) closes the port.
+            let reason = if errno == 32 {
+                crate::atom!("epipe")
+            } else {
+                crate::atom!("eio")
+            };
+            if let Some(pt) = get(Eterm::from_port(port.id)) {
+                close(&pt, reason);
+            }
+        }
+        return Ok(());
+    }
     if st.closed || st.stdin.is_none() {
         return Err(Exc::badarg());
     }
@@ -687,6 +909,7 @@ fn io_loop(wake_r: PipeReader) {
             if st.closed || !st.got_eof {
                 continue;
             }
+            flush_partial_input(pt, &mut st);
             if pt.opts.eof {
                 let owner = st.owner;
                 st.got_eof = false;

@@ -224,6 +224,16 @@ pub fn unregister_name(name: Eterm) -> bool {
         .is_some()
 }
 
+/// Unregisters `name` if it is registered to `who`.
+pub fn unregister_name_of(name: Eterm, who: Eterm) -> bool {
+    let mut n = runtime().names.lock().unwrap_or_else(|e| e.into_inner());
+    if n.get(&name.atom_id()) == Some(&who) {
+        n.remove(&name.atom_id());
+        return true;
+    }
+    false
+}
+
 pub fn whereis(name: Eterm) -> Option<Eterm> {
     runtime()
         .names
@@ -998,6 +1008,8 @@ fn make_process(
             priority: AtomicU8::new(opts.priority as u8),
             home: AtomicUsize::new(rt.rr.fetch_add(1, Ordering::Relaxed) % rt.schedulers.len()),
             alive: AtomicBool::new(true),
+            system: AtomicBool::new(false),
+            group_leader: AtomicU64::new(0),
         },
     });
     let p = unsafe { cell.proc_mut() };
@@ -1011,6 +1023,8 @@ fn make_process(
     if let Some(parent) = parent {
         p.spawned_by = parent.pid();
         p.group_leader = parent.group_leader;
+        let gl = parent.shared().group_leader.load(Ordering::Acquire);
+        cell.sh.group_leader.store(gl, Ordering::Release);
         if opts.link {
             parent.links.push(p.pid());
             p.links.push(parent.pid());
@@ -1060,6 +1074,23 @@ pub fn spawn_rust_ex(
     Spawned { pid, monitor }
 }
 
+/// Deep-copies `args` into the fresh process's heap and `x_regs[0..]`. Only the arguments
+/// already copied (`x[0..i]`) are GC roots while argument `i` is copied: the `x_extra`
+/// area lives at the bottom of a (possibly reused) process stack, so `x[i..]` may still
+/// hold a previous owner's words.
+fn copy_args(p: &mut Process, args: &[Eterm]) {
+    for (i, a) in args.iter().enumerate().take(abi::CTX_X_MAX_ARGS) {
+        p.live_x = i;
+        let need = heap::size_of_term(*a);
+        if p.heap_free() < need {
+            crate::gc::collect(p, need, false);
+        }
+        let t = heap::copy_term(*a, p);
+        p.set_x(i, t);
+    }
+    p.live_x = abi::CTX_X_REG_COUNT;
+}
+
 /// Spawns compiled code: `entry` is a boxed entry `extern "C" fn(*mut ProcessCtx) -> u64`;
 /// `args` are deep-copied into the new heap and placed in `x_regs[0..]`.
 pub fn spawn_compiled(
@@ -1069,18 +1100,7 @@ pub fn spawn_compiled(
     parent: Option<&mut Process>,
 ) -> Spawned {
     let (cell, monitor) = make_process(Entry::Compiled(entry), &opts, parent);
-    let p = unsafe { cell.proc_mut() };
-    // Arguments copied so far are GC roots (x[16..] included, F2).
-    p.live_x = args.len().min(abi::CTX_X_MAX_ARGS);
-    for (i, a) in args.iter().enumerate().take(abi::CTX_X_MAX_ARGS) {
-        let need = heap::size_of_term(*a);
-        if p.heap_free() < need {
-            crate::gc::collect(p, need, false);
-        }
-        let t = heap::copy_term(*a, p);
-        p.set_x(i, t);
-    }
-    p.live_x = abi::CTX_X_REG_COUNT;
+    copy_args(unsafe { cell.proc_mut() }, args);
     let pid = cell.pid();
     enqueue(cell);
     Spawned { pid, monitor }
@@ -1282,6 +1302,11 @@ fn handle_signal(p: &mut Process, s: Signal) {
             } else if r == Eterm::NORMAL {
                 if from == p.pid() {
                     kill_with(p, reason);
+                } else if link && from.is_port() {
+                    // ERTS: a port that terminates normally (e.g. at end of input) tells the
+                    // linked process with a `{'EXIT', Port, normal}` message even when it
+                    // does not trap exits (CLBG regexredux waits for exactly that).
+                    p.mbox.push(exit_msg(from, r), false);
                 }
             } else {
                 kill_with(p, reason);
@@ -1561,7 +1586,10 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
         .unwrap_or_else(|e| e.into_inner())
         .remove(&p.id);
     if let Some(n) = p.name.take() {
-        unregister_name(n);
+        // Only if the name is still ours: after `unregister(Name)` another process may
+        // already have registered it (CLBG revcomp: each `flush` process re-registers
+        // `collector` right after the previous one unregistered it and exited).
+        unregister_name_of(n, me);
     }
     let r = reason.term;
     for l in std::mem::take(&mut p.links) {
@@ -1611,6 +1639,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     p.stack_lo = 0;
     p.stack_hi = 0;
     rt.live_processes.fetch_sub(1, Ordering::Relaxed);
+    USER_EXIT.ring();
     if let Some(tx) = EXIT_WAITERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -1652,19 +1681,7 @@ pub fn wait_exit_channel(pid: Eterm) -> Option<std::sync::mpsc::Receiver<OwnedTe
 pub fn spawn_compiled_and_wait(entry: usize, args: &[Eterm], opts: SpawnOpts) -> OwnedTerm {
     let (tx, rx) = std::sync::mpsc::channel();
     let (cell, _) = make_process(Entry::Compiled(entry), &opts, None);
-    {
-        let p = unsafe { cell.proc_mut() };
-        p.live_x = args.len().min(abi::CTX_X_MAX_ARGS);
-        for (i, a) in args.iter().enumerate().take(abi::CTX_X_MAX_ARGS) {
-            let need = heap::size_of_term(*a);
-            if p.heap_free() < need {
-                crate::gc::collect(p, need, false);
-            }
-            let t = heap::copy_term(*a, p);
-            p.set_x(i, t);
-        }
-        p.live_x = abi::CTX_X_REG_COUNT;
-    }
+    copy_args(unsafe { cell.proc_mut() }, args);
     EXIT_WAITERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -1672,6 +1689,145 @@ pub fn spawn_compiled_and_wait(entry: usize, args: &[Eterm], opts: SpawnOpts) ->
     enqueue(cell);
     rx.recv().expect("process exit notification")
 }
+
+/// Marks `pid` as a runtime-internal system process (see [`Shared::system`]).
+pub fn set_system_process(pid: Eterm) {
+    if let Some(c) = lookup(pid.pid_id()) {
+        c.sh.system.store(true, Ordering::SeqCst);
+    }
+}
+
+/// What the non-system processes are doing (see [`wait_user_processes`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UserState {
+    /// No non-system process is alive.
+    Done,
+    /// Every non-system process is blocked in `receive` and nothing can ever wake one: no
+    /// armed timer, no message in flight, no port able to deliver input.
+    Stuck,
+    Busy,
+}
+
+/// A timer that can still fire into a live receive or deliver a message.
+fn live_timer_pending(rt: &Runtime) -> bool {
+    let mut recv: Vec<(u64, u64)> = Vec::new();
+    let mut send: Vec<u64> = Vec::new();
+    for s in &rt.schedulers {
+        if s.timer_count.load(Ordering::SeqCst) == 0 {
+            continue;
+        }
+        let w = s.timers.lock().unwrap_or_else(|e| e.into_inner());
+        for t in w.slots.iter().flatten() {
+            match &t.kind {
+                TimerKind::Recv { pid, gen } => recv.push((*pid, *gen)),
+                TimerKind::Send { tref, .. } => send.push(*tref),
+            }
+        }
+    }
+    if !send.is_empty() {
+        let refs = rt.timer_refs.lock().unwrap_or_else(|e| e.into_inner());
+        if send.iter().any(|t| refs.contains_key(t)) {
+            return true;
+        }
+    }
+    recv.into_iter().any(|(pid, gen)| {
+        lookup(pid).is_some_and(|c| {
+            c.sh.alive.load(Ordering::SeqCst) && c.sh.wait_gen.load(Ordering::SeqCst) == gen
+        })
+    })
+}
+
+fn user_state(rt: &Runtime) -> UserState {
+    let mut any = false;
+    let mut all_blocked = true;
+    for shard in rt.registry.iter() {
+        for c in shard.read().unwrap_or_else(|e| e.into_inner()).values() {
+            if c.sh.system.load(Ordering::SeqCst) || !c.sh.alive.load(Ordering::SeqCst) {
+                continue;
+            }
+            any = true;
+            if c.sh.state.load(Ordering::SeqCst) != ST_WAITING || !c.sh.inbound.is_empty() {
+                all_blocked = false;
+            }
+        }
+    }
+    if !any {
+        UserState::Done
+    } else if all_blocked && !live_timer_pending(rt) && !crate::port::may_deliver() {
+        UserState::Stuck
+    } else {
+        UserState::Busy
+    }
+}
+
+/// Activity fingerprint: changes whenever any process runs, is spawned or exits.
+fn activity(rt: &Runtime) -> (u64, u64, usize) {
+    (
+        total_context_switches(),
+        rt.spawned.load(Ordering::SeqCst),
+        rt.live_processes.load(Ordering::SeqCst),
+    )
+}
+
+/// Standalone executables (`beamrt_entry_main`): after the init process returned, the OS
+/// process stays alive like `erl -noshell -run M F` while other processes still work
+/// (CLBG mandelbrot's `main/1` returns right after spawning the process chain whose last
+/// process calls `halt(0)`). Returns when no non-system process is left, or when all of
+/// them are blocked in `receive` with nothing left that could ever wake them (where `erl`
+/// would hang forever, a beamc executable exits); `erlang:halt/0,1` exits directly.
+pub fn wait_user_processes() {
+    let rt = runtime();
+    let mut quiet_since: Option<(u64, u64, usize)> = None;
+    loop {
+        match user_state(rt) {
+            UserState::Done => return,
+            UserState::Busy => quiet_since = None,
+            UserState::Stuck => {
+                // Confirm on a second look with no activity in between (a message sent
+                // by a process that just switched out is then visible as runnable).
+                let a = activity(rt);
+                if quiet_since == Some(a) {
+                    return;
+                }
+                quiet_since = Some(a);
+            }
+        }
+        USER_EXIT.wait(Duration::from_millis(if quiet_since.is_some() { 2 } else { 20 }));
+    }
+}
+
+/// Wakes [`wait_user_processes`] when a process exits.
+struct ExitBell {
+    /// Someone waits (process exits only take the lock then).
+    armed: AtomicBool,
+    m: Mutex<u64>,
+    cv: Condvar,
+}
+
+impl ExitBell {
+    #[inline]
+    fn ring(&self) {
+        if self.armed.load(Ordering::Relaxed) {
+            *self.m.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+            self.cv.notify_all();
+        }
+    }
+    fn wait(&self, d: Duration) {
+        self.armed.store(true, Ordering::SeqCst);
+        let g = self.m.lock().unwrap_or_else(|e| e.into_inner());
+        let start = *g;
+        let _ = self
+            .cv
+            .wait_timeout_while(g, d, |n| *n == start)
+            .unwrap_or_else(|e| e.into_inner());
+    }
+}
+
+static USER_EXIT: ExitBell = ExitBell {
+    armed: AtomicBool::new(false),
+    m: Mutex::new(0),
+    cv: Condvar::new(),
+};
 
 /// Total reductions/context switches across schedulers (observability).
 pub fn total_context_switches() -> u64 {
@@ -1681,3 +1837,4 @@ pub fn total_context_switches() -> u64 {
         .map(|s| s.context_switches.load(Ordering::Relaxed))
         .sum()
 }
+

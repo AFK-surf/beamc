@@ -39,12 +39,20 @@ pure-standard-library one, so `go build` works on any host with Go alone.
 
 - `<task>.erl` → `<task>.beam`: `erlc +deterministic <task>.erl` with OTP 29.1.2.
 - `go/<task>/main.go`: the Go program (`go build -o x go/<task>/main.go`, Go 1.24).
-- `otp29/*.beam`: OTP 29.1.2 `stdlib-8.1.1` `ebin/` files, unchanged (`io_real.beam` is
-  `io.beam`, used only by the ignored fully-unmodified test).
-- `shim/*.erl` → `shim/*.beam` (**not upstream**, `erlc +deterministic`, OTP 29.1.2): `io`,
-  `file`, `rpc` and `clbg_stdin`, standing in for OTP's I/O server stack that beamrt does not
-  have yet (no group leader). Formatting still uses OTP's real `io_lib`/`io_lib_format`; the
-  benchmark `.beam` files are what `erlc` produced.
+- `otp29/*.beam`: OTP 29.1.2 `ebin/` files, unchanged: `stdlib-8.1.1` `lists`, `io_lib`,
+  `io_lib_format`, `io_lib_pretty`, `epp`, `io_real.beam` (= `io.beam`) and `kernel-11.0.4`
+  `file_real.beam` (= `file.beam`). Every closed world uses OTP's real `io` (and `file` for
+  revcomp), served by beamrt's group leader / `user` I/O server.
+- `shim/*.erl` → `shim/*.beam` (**not upstream**, `erlc +deterministic`, OTP 29.1.2):
+  `rpc` is the only shim `clbg_tests.rs` still uses — `rpc:pmap/3` for binarytrees, because
+  OTP's goes through the kernel application's `rex` server / `erpc`, which a standalone
+  executable does not start (gap G6). `io`, `file` and `clbg_stdin` (Track 7D's stand-ins
+  for the I/O server beamrt did not have then) are only used by `float_opt_tests.rs` now.
+- `probe/rt_probe.erl` → `probe/rt_probe.beam` (**not upstream**): runtime semantics the
+  programs rely on (process lifetime after `main/1`, `undef` stack traces, group leader and
+  `io` on stdin/stdout); `probe/<mode>.out` is OTP 29.1.2 `erl -noshell -run rt_probe main
+  <mode>` stdout (`gl` with `probe/gl-input.txt` on stdin; for `chain` and `stuck`, which
+  `erl` never finishes, the stdout it printed before being killed).
 - `expected/<task>.out`: `erl -noshell -run <task> main <N>` (OTP 29.1.2) stdout at the
   official CLBG test sizes (binarytrees 10, fannkuchredux 7, fasta 1000, mandelbrot 200,
   nbody 1000, pidigits 30, spectralnorm 100; knucleotide/regexredux/revcomp on the input file).
@@ -53,5 +61,6 @@ Regenerate the `.beam` files:
 
 ```sh
 cd crates/beamc-driver/tests/clbg_fixtures
-$OTP/bin/erlc +deterministic *.erl && (cd shim && $OTP/bin/erlc +deterministic *.erl)
+$OTP/bin/erlc +deterministic *.erl && (cd shim && $OTP/bin/erlc +deterministic *.erl) \
+  && (cd probe && $OTP/bin/erlc +deterministic *.erl)
 ```

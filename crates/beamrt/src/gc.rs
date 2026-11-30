@@ -181,10 +181,14 @@ impl Collector {
         self.copied += words;
         let promote =
             self.minor && (survivor_range || (addr >= self.young_start && addr < self.high_water));
-        if promote {
+        // Promote only into room the old block really has (checked in release builds too):
+        // otherwise the object stays young in to-space, which can always spill.
+        if promote
+            && !self.old_top.is_null()
+            && (self.old_end as usize - self.old_top as usize) / 8 >= words
+        {
             let p = self.old_top;
             self.old_top = unsafe { self.old_top.add(words) };
-            debug_assert!(self.old_top <= self.old_end);
             p
         } else {
             self.to.alloc(words)
@@ -277,10 +281,10 @@ impl Collector {
 
 /// Collects `p`'s heap so that at least `need` words are free in the young heap afterwards.
 pub fn collect(p: &mut Process, need: usize, force_major: bool) {
-    collect_inner(p, need, force_major, false);
+    collect_inner(p, need, force_major, 0);
 }
 
-fn collect_inner(p: &mut Process, need: usize, force_major: bool, retried: bool) {
+fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) {
     let young_start = p.heap.young.start() as usize;
     let htop = p.ctx.heap_top as usize;
     let high_water = p.heap.high_water.clamp(young_start, htop);
@@ -431,9 +435,13 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retried: bool)
     GC_WORDS_COPIED.fetch_add(c.copied as u64, Ordering::Relaxed);
     GC_WORDS_RECLAIMED.fetch_add(reclaimed, Ordering::Relaxed);
 
-    if p.heap_free() < need && !retried {
-        // Survivors spilled or the estimate was low: one exact-size fullsweep.
-        collect_inner(p, need, true, true);
+    if p.heap_free() < need && retries < 2 {
+        // Survivors spilled or the estimate was low: an exact-size fullsweep. A minor pass
+        // only measures young live data, so the first fullsweep can still spill when the old
+        // heap holds more; the second is sized from the fullsweep's own (complete) live count.
+        // Callers (`beamrt_gc_alloc`) bump-allocate `need` words right after: returning
+        // short would write past the young block.
+        collect_inner(p, need, true, retries + 1);
     }
 }
 

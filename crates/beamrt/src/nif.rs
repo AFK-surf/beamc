@@ -616,13 +616,30 @@ fn install(
         reg.exports
             .insert((mod_atom, x.name, x.arity), Arc::clone(x));
     }
+    if !exports.is_empty() {
+        HAS_LOADED_NIFS.store(true, Ordering::Release);
+    }
     let _ = m.exports.set(exports);
     reg.modules.insert(module.to_owned(), Arc::clone(&m));
     Ok(m)
 }
 
+/// Set once any NIF function has been registered: until then every [`lookup`] (it is on
+/// the path of every dynamic / BIF call, `resolve_mfa_impl`) is a single relaxed load,
+/// no `RwLock`, no hashing.
+static HAS_LOADED_NIFS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Looks up the NIF implementing `module:function/arity`.
+#[inline]
 pub fn lookup(module: u32, function: u32, arity: u32) -> Option<Arc<NifExport>> {
+    if !HAS_LOADED_NIFS.load(Ordering::Relaxed) {
+        return None;
+    }
+    lookup_slow(module, function, arity)
+}
+
+#[inline(never)]
+fn lookup_slow(module: u32, function: u32, arity: u32) -> Option<Arc<NifExport>> {
     registry()
         .read()
         .unwrap_or_else(|e| e.into_inner())

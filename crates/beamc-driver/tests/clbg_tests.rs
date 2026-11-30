@@ -5,14 +5,16 @@
 //! Fixtures (`tests/clbg_fixtures/`, provenance in its `README.md`):
 //! - `<task>.erl` — verbatim upstream source; `<task>.beam` — OTP 29.1.2 `erlc +deterministic`.
 //! - `go/<task>/main.go` — the matching official Go program (benchmark mode only).
-//! - `otp29/*.beam` — OTP 29.1.2's own `stdlib` modules (`lists`, `io_lib`, ...), unchanged.
-//! - `shim/*.erl` — NOT upstream: beamrt has no group leader / `standard_io` server yet, so
-//!   the `io`, `file` and `rpc` modules of the closed world are small shims (formatting still
-//!   goes through OTP's real `io_lib`). The benchmark `.beam` files are untouched.
+//! - `otp29/*.beam` — OTP 29.1.2's own `stdlib`/`kernel` modules (`lists`, `io_lib`, `io`,
+//!   `file`, ...), unchanged: output and input go through OTP's real `io` / `file` to
+//!   beamrt's group leader (`user`, `beamrt::stdio`), `open_port({fd, 0, 1}, _)` ports and
+//!   `re`, exactly as under `erl`.
+//! - `shim/rpc.erl` — NOT upstream, binarytrees only: `rpc:pmap/3` needs the kernel
+//!   application's `rex` server / `erpc` (G6), which a standalone executable does not start.
 //! - `expected/<task>.out` — `erl -noshell -run <task> main <N>` stdout (OTP 29.1.2).
 //!
-//! Programs that cannot run yet are `#[ignore = "gap: ..."]` with the exact missing piece; see
-//! `docs/CLBG_BENCHMARKS.md`. Benchmark mode (beamc vs official CLBG Go vs OTP 29 BeamAsm):
+//! All 10 run; see `docs/CLBG_BENCHMARKS.md`. Benchmark mode (beamc vs official CLBG Go vs
+//! OTP 29 BeamAsm):
 //!
 //! ```sh
 //! BEAMC_CLBG_BENCH=1 cargo test --release -p beamc-driver --test clbg_tests -- --nocapture
@@ -48,19 +50,20 @@ const TASKS: &[(&str, &str, &str)] = &[
 const IO_STDIN: &[&str] = &["knucleotide", "revcomp"];
 
 /// Tasks whose beamc executable runs the correctness input but must not be benchmarked yet.
-const BENCH_SKIP_BEAMC: &[(&str, &str)] = &[(
-    "knucleotide",
-    "gap: variable-size binary match `<<_:Dec/binary, Key:Len/binary, _/binary>>` is O(Dec) \
-     time and heap per match; > 1.5 GB RSS at a 100 KB input, glibc heap-corruption abort at 1 MB",
-)];
+/// (Empty since PR #16 made variable-size `bs_skip` O(1): knucleotide runs at bench size.)
+const BENCH_SKIP_BEAMC: &[(&str, &str)] = &[];
 
-/// OTP 29.1.2 `stdlib` modules every closed world gets (`io:format/2` -> `io_lib:format/2`).
-const OTP_MODULES: &[&str] = &["lists", "io_lib", "io_lib_format"];
+/// OTP 29.1.2 modules every closed world gets: `io` (`otp29/io_real.beam`, OTP's own
+/// `io.beam`) -> group leader, and `io_lib:format/2` (run by the `user` server).
+const OTP_MODULES: &[&str] = &["lists", "io_lib", "io_lib_format", "io_real"];
 /// What `~p` additionally reaches (`io_lib_pretty:print/2` -> `epp:default_encoding/0`).
 const OTP_PRETTY: &[&str] = &["io_lib_pretty", "epp"];
-/// Tasks that format with `~p`.
-const USES_PRETTY: &[&str] = &["fannkuchredux"];
-const SHIM_MODULES: &[&str] = &["io", "file", "rpc", "clbg_stdin"];
+/// Tasks that format with `~p` (regexredux only on its bad-input path).
+const USES_PRETTY: &[&str] = &["fannkuchredux", "regexredux"];
+/// Tasks that read stdin with `file:read(standard_io, N)` (OTP's `file`, `file_real.beam`).
+const USES_FILE: &[&str] = &["revcomp"];
+/// Tasks calling `rpc:pmap/3` (G6: the `rpc` shim, see the module docs).
+const USES_RPC: &[&str] = &["binarytrees"];
 
 fn fixture(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -116,32 +119,24 @@ fn libbeamrt() -> &'static Path {
     })
 }
 
-/// How the closed world around the unmodified benchmark `.beam` provides `io` / `file` / `rpc`.
-#[derive(Clone, Copy, PartialEq)]
-enum Io {
-    /// `shim/*.beam` (see the module docs).
-    Shim,
-    /// OTP 29.1.2's real `io` module and no shims at all: the fully unmodified closed world.
-    RealOtp,
-}
-
-fn world(tasks: &[&str], io: Io) -> Vec<PathBuf> {
+/// The closed world of `tasks`: their unmodified `.beam` files and the OTP 29.1.2 modules
+/// they reach (only `rpc` is a shim, for binarytrees).
+fn world(tasks: &[&str]) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = tasks
         .iter()
         .map(|t| fixture(&format!("{t}.beam")))
         .collect();
-    let pretty = io == Io::RealOtp || tasks.iter().any(|t| USES_PRETTY.contains(t));
-    let otp = OTP_MODULES
-        .iter()
-        .chain(if pretty { OTP_PRETTY } else { &[] });
-    v.extend(otp.map(|m| fixture(&format!("otp29/{m}.beam"))));
-    match io {
-        Io::Shim => v.extend(
-            SHIM_MODULES
-                .iter()
-                .map(|m| fixture(&format!("shim/{m}.beam"))),
-        ),
-        Io::RealOtp => v.push(fixture("otp29/io_real.beam")),
+    let uses = |set: &[&str]| tasks.iter().any(|t| set.contains(t));
+    let mut otp: Vec<&str> = OTP_MODULES.to_vec();
+    if uses(USES_PRETTY) {
+        otp.extend(OTP_PRETTY);
+    }
+    if uses(USES_FILE) {
+        otp.push("file_real");
+    }
+    v.extend(otp.iter().map(|m| fixture(&format!("otp29/{m}.beam"))));
+    if uses(USES_RPC) {
+        v.push(fixture("shim/rpc.beam"));
     }
     v
 }
@@ -203,12 +198,16 @@ fn correctness_n(task: &str) -> &'static str {
     TASKS.iter().find(|t| t.0 == task).unwrap().1
 }
 
-/// The tasks that run today.
+/// The tasks that run today: all 10.
 const RUNNING: &[&str] = &[
     "binarytrees",
     "fannkuchredux",
+    "fasta",
     "knucleotide",
+    "mandelbrot",
     "nbody",
+    "pidigits",
+    "regexredux",
     "revcomp",
     "spectralnorm",
 ];
@@ -232,13 +231,9 @@ fn check_task(task: &str, prog: &CompiledProgram) {
 
 /// Compiles `task` with the oracle in its own closed world, runs it on the correctness input
 /// and asserts byte-for-byte stdout parity with OTP 29.1.2 `erl`.
-fn check_alone(task: &str, io: Io) {
-    check_task(task, &compile(&world(&[task], io), true));
-}
-
 fn check_running(task: &str) {
     assert!(RUNNING.contains(&task));
-    check_alone(task, Io::Shim);
+    check_task(task, &compile(&world(&[task]), true));
 }
 
 #[test]
@@ -252,24 +247,18 @@ fn clbg_fannkuchredux() {
 }
 
 #[test]
-#[ignore = "gap: open_port({fd,0,1}, [out,binary]) -> badarg (beamrt port.rs only has spawn/spawn_executable)"]
 fn clbg_fasta() {
-    check_alone("fasta", Io::Shim);
+    check_running("fasta");
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "the clbg_stdin shim reads /proc/<pid>/fd/0 (Linux)"
-)]
 fn clbg_knucleotide() {
     check_running("knucleotide");
 }
 
 #[test]
-#[ignore = "gap: open_port({fd,0,1}, [out]) -> badarg in the printer process; and the program exits 0 when main/1 returns although OTP keeps running until the chain's halt(0)"]
 fn clbg_mandelbrot() {
-    check_alone("mandelbrot", Io::Shim);
+    check_running("mandelbrot");
 }
 
 #[test]
@@ -278,22 +267,16 @@ fn clbg_nbody() {
 }
 
 #[test]
-#[ignore = "gap: open_port({fd,0,1}, [out]) -> badarg (beamrt port.rs only has spawn/spawn_executable)"]
 fn clbg_pidigits() {
-    check_alone("pidigits", Io::Shim);
+    check_running("pidigits");
 }
 
 #[test]
-#[ignore = "gap: open_port({fd,0,1}, [in,binary,{line,256}]) -> badarg; then re:compile/2, re:run/3, re:replace/4 (no `re` BIFs in beamrt)"]
 fn clbg_regexredux() {
-    check_alone("regexredux", Io::Shim);
+    check_running("regexredux");
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "the clbg_stdin shim reads /proc/<pid>/fd/0 (Linux)"
-)]
 fn clbg_revcomp() {
     check_running("revcomp");
 }
@@ -303,12 +286,59 @@ fn clbg_spectralnorm() {
     check_running("spectralnorm");
 }
 
-/// The fully unmodified closed world: OTP's real `io` (no shims). Tracks the root I/O gap.
+/// Runtime semantics the CLBG programs rely on, on a small probe module
+/// (`clbg_fixtures/probe/rt_probe.erl`, not upstream) in the same unmodified-OTP closed
+/// world, each mode checked against OTP 29.1.2 `erl` stdout (`probe/<mode>.out`):
+/// - `late` / `chain` (G5): the executable outlives `main/1` while other processes work;
+/// - `stuck`: a process blocked forever in `receive` does not hang the executable
+///   (`erl -noshell` would wait for ever; beamc exits 0 once nothing can wake it);
+/// - `undef` (P3): the first stacktrace frame is the missing `{M, F, Args, []}`;
+/// - `gl` (G1): `group_leader/0` is `user` and inherited; `io:put_chars/fwrite/setopts/
+///   get_line/get_chars` through OTP's real `io` on stdin/stdout.
 #[test]
-#[ignore = "gap: erlang:group_leader/0 (io:default_output/0 -> undef) and no standard_io server (OTP `user`) in beamrt; also rpc:pmap/3 (kernel `rex`/`erpc`) and file:read(standard_io, N)"]
-fn clbg_all_with_real_otp_io() {
-    for (task, _, _) in TASKS {
-        check_alone(task, Io::RealOtp);
+fn clbg_runtime_probe() {
+    let mut beams = vec![fixture("probe/rt_probe.beam")];
+    beams.extend(
+        OTP_MODULES
+            .iter()
+            .chain(OTP_PRETTY)
+            .map(|m| fixture(&format!("otp29/{m}.beam"))),
+    );
+    let prog = compile(&beams, true);
+    let exe = out_dir().join("rt_probe");
+    link_entry(&prog, "rt_probe", &exe);
+    for mode in ["late", "chain", "stuck", "undef", "gl"] {
+        let input = (mode == "gl").then(|| fixture("probe/gl-input.txt"));
+        let mut child = Command::new(&exe)
+            .arg(mode)
+            .stdin(match &input {
+                Some(p) => Stdio::from(std::fs::File::open(p).unwrap()),
+                None => Stdio::null(),
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let t = Instant::now();
+        let status = loop {
+            if let Some(s) = child.try_wait().unwrap() {
+                break s;
+            }
+            if t.elapsed() > Duration::from_secs(20) {
+                let _ = child.kill();
+                panic!("rt_probe {mode}: still running after 20 s (hang)");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let out = child.wait_with_output().unwrap();
+        let expected = std::fs::read(fixture(&format!("probe/{mode}.out"))).unwrap();
+        assert!(
+            status.success() && out.stdout == expected,
+            "rt_probe {mode}: {status}\n--- got ---\n{}\n--- expected ---\n{}\nstderr: {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&expected),
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }
 
@@ -449,7 +479,7 @@ fn clbg_bench() {
         let running = RUNNING.contains(task) && skip.is_none();
         let (beamc, compile_ms) = if running {
             let t = Instant::now();
-            let prog = compile(&world(&[task], Io::Shim), true);
+            let prog = compile(&world(&[task]), true);
             let exe = dir.join(task);
             link_entry(&prog, task, &exe);
             let c = t.elapsed();
