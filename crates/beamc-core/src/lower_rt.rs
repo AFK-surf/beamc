@@ -2249,6 +2249,18 @@ fn split_bs_create_bin(
 /// `fail` edges, GC safety (each chunk is a distinct safepoint computed by
 /// `compute_safepoints`) and the SSA invariants (every new value is a fresh Term
 /// defined exactly once, before its single use by the next chunk).
+fn bs_create_bin_well_formed(segments: &[BsSegment], args_len: usize) -> bool {
+    let mut need = 0;
+    let mut i = 0;
+    while i < segments.len() {
+        if segments[i].kind != BsKind::String {
+            need += 2;
+        }
+        i += 1;
+    }
+    need == args_len
+}
+
 pub fn split_wide_ops(f: &SsaFunction, all_atom_id: u32) -> SsaFunction {
     let mut out = f.clone();
     let mut b = 0;
@@ -2269,27 +2281,41 @@ pub fn split_wide_ops(f: &SsaFunction, all_atom_id: u32) -> SsaFunction {
                 if args.len() > CTX_X_REG_COUNT && dsts.len() == 1 {
                     match op {
                         PrimOp::MapPutAssoc | PrimOp::MapPutExact => {
-                            split_map_put(&mut out.val_types, &mut ni, dsts[0], op, args, *fail);
-                            handled = true;
+                            // Reject malformed args (map + even number of k/v) silently; the
+                            // untouched Prim will fail the regular `mach` arity check below
+                            // with a clean `CompileError` rather than panicking here.
+                            if !args.is_empty() && (args.len() - 1) % 2 == 0 {
+                                split_map_put(
+                                    &mut out.val_types,
+                                    &mut ni,
+                                    dsts[0],
+                                    op,
+                                    args,
+                                    *fail,
+                                );
+                                handled = true;
+                            }
                         }
                         PrimOp::UpdateRecord { size, idxs, .. } => {
-                            split_update_record(
-                                &mut out.val_types,
-                                &mut ni,
-                                dsts[0],
-                                *size,
-                                idxs,
-                                args,
-                                *fail,
-                            );
-                            handled = true;
+                            if !args.is_empty() && idxs.len() == args.len() - 1 {
+                                split_update_record(
+                                    &mut out.val_types,
+                                    &mut ni,
+                                    dsts[0],
+                                    *size,
+                                    idxs,
+                                    args,
+                                    *fail,
+                                );
+                                handled = true;
+                            }
                         }
                         PrimOp::PutRecord {
                             record,
                             create,
                             keys,
                         } => {
-                            if !*create && !args.is_empty() {
+                            if !*create && !args.is_empty() && keys.len() == args.len() - 1 {
                                 split_put_record(
                                     &mut out.val_types,
                                     &mut ni,
@@ -2303,17 +2329,19 @@ pub fn split_wide_ops(f: &SsaFunction, all_atom_id: u32) -> SsaFunction {
                             }
                         }
                         PrimOp::BsCreateBin { unit, segments } => {
-                            split_bs_create_bin(
-                                &mut out.val_types,
-                                &mut ni,
-                                all_atom_id,
-                                dsts[0],
-                                *unit,
-                                segments,
-                                args,
-                                *fail,
-                            );
-                            handled = true;
+                            if bs_create_bin_well_formed(segments, args.len()) {
+                                split_bs_create_bin(
+                                    &mut out.val_types,
+                                    &mut ni,
+                                    all_atom_id,
+                                    dsts[0],
+                                    *unit,
+                                    segments,
+                                    args,
+                                    *fail,
+                                );
+                                handled = true;
+                            }
                         }
                         _ => {}
                     }
