@@ -443,8 +443,13 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector) -> Vec<(usize, u64, u64)
                     if !top {
                         continue; // contract: only the topmost frame keeps roots in registers
                     }
-                    regs_touched = true;
-                    &mut cs[r.reg_or_slot as usize] as *mut u64
+                    match cs.get_mut(r.reg_or_slot as usize) {
+                        Some(slot) => {
+                            regs_touched = true;
+                            slot as *mut u64
+                        }
+                        None => continue, // malformed stack map: ignore rather than panic in GC
+                    }
                 }
             };
             unsafe {

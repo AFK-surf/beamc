@@ -118,6 +118,9 @@ struct Pool {
 
 static POOLS: Mutex<Vec<Pool>> = Mutex::new(Vec::new());
 
+/// Number of slab page releases (`madvise`) performed (observability / tests).
+pub static SLAB_RELEASES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Allocates a process stack with at least `reserve` bytes of virtual space.
 pub fn alloc_stack(reserve: usize) -> Stack {
     let reserve = reserve.max(64 * 1024).next_power_of_two();
@@ -187,6 +190,10 @@ pub fn alloc_stack(reserve: usize) -> Stack {
 
 /// Returns a stack to its pool. When a whole slab becomes free and enough warm stacks are
 /// cached, the slab's pages are released to the OS with a single `madvise`.
+///
+/// The pool lock is held across that `madvise`: every stack of the slab is on the free list
+/// at that point, so releasing the lock first would let a concurrent `alloc_stack` hand one
+/// of them to a live process while its pages are being zeroed.
 pub fn free_stack(s: Stack) {
     let mut pools = POOLS.lock().unwrap_or_else(|e| e.into_inner());
     let pool = &mut pools[s.class];
@@ -199,7 +206,8 @@ pub fn free_stack(s: Stack) {
     if slab.free == SLAB_STACKS && slab.touched && hot > HOT_STACKS {
         slab.touched = false;
         let base = slab.base;
-        drop(pools);
+        // `pools` stays locked until the pages are released (see above).
+        SLAB_RELEASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         unsafe {
             sys::madvise(
                 base as *mut core::ffi::c_void,
@@ -208,6 +216,7 @@ pub fn free_stack(s: Stack) {
             )
         };
     }
+    drop(pools);
 }
 
 impl Stack {
@@ -724,4 +733,57 @@ macro_rules! blocking_thunk {
 pub fn current_sp() -> usize {
     let x = 0u8;
     core::hint::black_box(&x) as *const u8 as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    /// Words written at the top, middle and bottom pages of a stack while it is owned.
+    fn pattern_slots(s: &Stack) -> [usize; 3] {
+        [s.hi - 64, s.lo + (s.hi - s.lo) / 2, s.lo + 4096]
+    }
+
+    #[test]
+    fn concurrent_alloc_free_never_zeroes_live_stacks() {
+        // A private size class (128 KiB) so runtime tests do not share the pool.
+        const RESERVE: usize = 128 * 1024;
+        const THREADS: usize = 8;
+        const HELD: usize = 160; // 8 x 160 = 1280 live stacks > HOT_STACKS
+        const ROUNDS: usize = 40;
+        let releases0 = SLAB_RELEASES.load(Ordering::Relaxed);
+        let hs: Vec<_> = (0..THREADS)
+            .map(|t| {
+                std::thread::spawn(move || {
+                    for round in 0..ROUNDS {
+                        let mut held: Vec<(Stack, u64)> = Vec::with_capacity(HELD);
+                        for i in 0..HELD {
+                            let s = alloc_stack(RESERVE);
+                            let tag = ((t as u64) << 48) | ((round as u64) << 24) | i as u64 | 1;
+                            for a in pattern_slots(&s) {
+                                unsafe { *(a as *mut u64) = tag };
+                            }
+                            held.push((s, tag));
+                        }
+                        std::thread::yield_now();
+                        for (s, tag) in held {
+                            for a in pattern_slots(&s) {
+                                let v = unsafe { *(a as *const u64) };
+                                assert_eq!(v, tag, "live stack page was released under its owner");
+                            }
+                            free_stack(s);
+                        }
+                    }
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        assert!(
+            SLAB_RELEASES.load(Ordering::Relaxed) > releases0,
+            "the slab release path must have been exercised"
+        );
+    }
 }

@@ -80,6 +80,7 @@ thread_local! {
 
 /// Starts the runtime with `config` (no-op if already running). Returns the runtime.
 pub fn start(config: Config) -> &'static Runtime {
+    crate::port::ignore_sigpipe();
     let mut fresh = false;
     let rt = RT.get_or_init(|| {
         fresh = true;

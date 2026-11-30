@@ -205,9 +205,10 @@ extern "C" fn raise_impl(ctx: *mut ProcessCtx, class: u64, reason: u64) -> u64 {
     if !p.ctx.catch_sp.is_null() {
         return p.ctx.catch_sp as u64;
     }
-    // Uncaught: build the exit reason and terminate.
+    // Uncaught: build the exit reason and terminate. `die_now` leaves this frame without
+    // unwinding it, so no heap-owning local may still be alive when it is called.
     let r = Eterm(p.ctx.exc_reason);
-    let pcs = p.raw_trace.clone();
+    let pcs = std::mem::take(&mut p.raw_trace);
     let exit = match p.ctx.exc_class {
         abi::EXC_EXIT => OwnedTerm::copy_of(r),
         abi::EXC_THROW => OwnedTerm::build(|f| {
@@ -222,6 +223,7 @@ extern "C" fn raise_impl(ctx: *mut ProcessCtx, class: u64, reason: u64) -> u64 {
             heap::make_tuple(f, &[v, st])
         }),
     };
+    p.raw_trace = pcs;
     p.pending_exit = Some(exit);
     scheduler::die_now(p)
 }

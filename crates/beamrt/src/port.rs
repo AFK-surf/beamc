@@ -31,7 +31,10 @@ mod sys {
     pub type Nfds = u64;
     #[cfg(target_os = "macos")]
     pub type Nfds = u32;
+    pub const SIGPIPE: i32 = 13;
+    pub const SIG_IGN: usize = 1;
     extern "C" {
+        pub fn signal(sig: i32, handler: usize) -> usize;
         pub fn poll(fds: *mut PollFd, n: Nfds, timeout: i32) -> i32;
         pub fn read(fd: i32, buf: *mut core::ffi::c_void, n: usize) -> isize;
         pub fn write(fd: i32, buf: *const core::ffi::c_void, n: usize) -> isize;
@@ -90,8 +93,18 @@ struct PortTable {
     zombies: Mutex<Vec<Child>>,
 }
 
+/// Ignores `SIGPIPE` process-wide (once). A `beamc` binary has no Rust `lang_start` doing
+/// it, and a write to a port whose program exited must fail with `EPIPE`, not kill the node.
+pub fn ignore_sigpipe() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
+        sys::signal(sys::SIGPIPE, sys::SIG_IGN);
+    });
+}
+
 fn table() -> &'static PortTable {
     static T: OnceLock<PortTable> = OnceLock::new();
+    ignore_sigpipe();
     T.get_or_init(|| {
         let (r, w) = std::io::pipe().expect("port wake pipe");
         sys::set_nonblocking(r.as_raw_fd());

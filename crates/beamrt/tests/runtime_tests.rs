@@ -565,6 +565,8 @@ fn open_port(p: &mut Proc, kind: &str, path: &str, opts: &[Eterm]) -> Eterm {
 
 #[test]
 fn port_cat_packet4_roundtrip() {
+    // Allocates refc binaries: keep the global refc counter stable for `gc_stress`.
+    let _g = heavy();
     let r = run(|p| {
         let packet = p.tuple(&[a("packet"), Eterm::small(4)]);
         let port = open_port(
@@ -652,6 +654,45 @@ fn port_cat_packet4_roundtrip() {
             .call_bif("erlang", "open_port", &[name, Eterm::NIL])
             .unwrap_err();
         assert_eq!(e.reason, a("enoent"));
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn port_write_to_closed_pipe_is_epipe_not_sigpipe() {
+    // Allocates refc binaries: keep the global refc counter stable for `gc_stress`.
+    let _g = heavy();
+    let r = run(|p| {
+        // The program closes its stdin at once, then lingers: our writes hit EPIPE.
+        let port = open_port(
+            p,
+            "spawn",
+            "exec 0<&-; sleep 0.3; echo done",
+            &[a("binary"), a("exit_status")],
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        let chunk = p.binary(&vec![b'x'; 256 * 1024]);
+        for _ in 0..8 {
+            if p.call_bif("erlang", "port_command", &[port, chunk])
+                .is_err()
+            {
+                break;
+            }
+        }
+        let mut got = Vec::new();
+        loop {
+            let m = p
+                .receive(
+                    |m| m.is_tuple() && m.tuple_elems()[0] == port,
+                    Some(Duration::from_secs(10)),
+                )
+                .expect("port still reports after EPIPE");
+            got.push(format!("{}", m.tuple_elems()[1]));
+            if got.last().unwrap().starts_with("{exit_status") {
+                break;
+            }
+        }
+        assert_eq!(got, vec!["{data,<<\"done\\n\">>}", "{exit_status,0}"]);
     });
     assert_eq!(r, "normal");
 }
@@ -1255,6 +1296,8 @@ fn links_monitors_and_exit_signals() {
 
 #[test]
 fn dirty_scheduler_does_not_block_normal_schedulers() {
+    // Measures normal-scheduler progress: must not share the cores with the CPU floods.
+    let _g = heavy();
     let r = run(|p| {
         let me = p.pid();
         let ticks = Arc::new(AtomicUsize::new(0));
