@@ -1803,6 +1803,8 @@ u64 beamrt_send(void *c, u64 p, u64 m, u64 u) { return m; }
 u64 beamrt_recv_peek(void *c) { return 0x13; }
 u64 beamrt_recv_wait(void *c, u64 t) { return 1; }
 void beamrt_recv_remove(void *c) {}
+u64 beamrt_bs_start_match(void *c, void *ms, u64 bin) { return 0x0B; }
+u64 beamrt_bs_match(void *c, void *ms, unsigned op, u64 size, unsigned flags) { return 0x13; }
 "#;
 
 #[test]
