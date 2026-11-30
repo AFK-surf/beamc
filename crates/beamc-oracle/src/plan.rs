@@ -104,8 +104,60 @@ fn numeric_use(f: &beamc_core::ssa::SsaFunction, v: ValId) -> bool {
     false
 }
 
-/// Dual ABI candidates: integer-used params become `I64`; returns proven fixnum become
-/// `I64` (only when the function has no tail calls, as core requires).
+/// Does `v` feed a `FloatUnbox` in `f`, directly or through block params (the BEAM compiler
+/// only emits `fmove x, fr` for values its type analysis proved to be floats)? Such params
+/// become `F64` (the core's wrapper still tests `is_float` dynamically).
+fn float_use(f: &beamc_core::ssa::SsaFunction, v: ValId) -> bool {
+    let mut seen = vec![false; f.val_types.len()];
+    let mut work = vec![v];
+    seen[v.0 as usize] = true;
+    while let Some(x) = work.pop() {
+        for b in &f.blocks {
+            for i in &b.instrs {
+                if let SsaInstr::Prim { op: PrimOp::FloatUnbox, args, .. } = i {
+                    if args.contains(&x) {
+                        return true;
+                    }
+                }
+            }
+            let mut arms = Vec::new();
+            ir::term_arms(&b.term, &mut arms);
+            for (arm, t) in arms {
+                if let Some(args) = ir::arm_args(&b.term, arm) {
+                    for (k, a) in args.iter().enumerate() {
+                        if *a == x {
+                            if let Some(p) = f.blocks.get(t.0 as usize).and_then(|tb| tb.params.get(k)) {
+                                if !seen[p.0 as usize] {
+                                    seen[p.0 as usize] = true;
+                                    work.push(*p);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Every `Return` of `f` passes a certainly-float value at position `k` (the core's check).
+fn returns_float(f: &beamc_core::ssa::SsaFunction, cf: &beamc_core::opt::util::BitSet, k: usize) -> bool {
+    let mut any = false;
+    for b in &f.blocks {
+        if let SsaTerm::Return(vs) = &b.term {
+            any = true;
+            if vs.get(k).is_none_or(|v| !cf.contains(v.0 as usize)) {
+                return false;
+            }
+        }
+    }
+    any
+}
+
+/// Dual ABI candidates: integer-used params become `I64`, float-used params `F64`; returns proven fixnum become
+/// `I64`, returns that are certainly floats (`FloatBox` results, float constants and their
+/// phis) `F64` (only when the function has no tail calls, as core requires).
 pub fn dual_abi(p: &SsaProgram, inf: &Inference, sroa_planned: &[SroaReturnPlan]) -> Vec<FuncTypeWitness> {
     let mut out = Vec::new();
     for (fi, f) in p.functions.iter().enumerate() {
@@ -122,6 +174,9 @@ pub fn dual_abi(p: &SsaProgram, inf: &Inference, sroa_planned: &[SroaReturnPlan]
             if f.param_types[k] == ValType::Term && numeric_use(f, *v) {
                 pt[k] = ValType::I64;
                 any = true;
+            } else if f.param_types[k] == ValType::Term && float_use(f, *v) {
+                pt[k] = ValType::F64;
+                any = true;
             }
         }
         // Self tail calls become loops (core TCO runs before Dual ABI); others block I64 returns.
@@ -132,12 +187,16 @@ pub fn dual_abi(p: &SsaProgram, inf: &Inference, sroa_planned: &[SroaReturnPlan]
         });
         let mut rt = f.ret_types.clone();
         if !tail_calls {
+            let cf = beamc_core::opt::unbox::float_certain(f, &p.literals);
             for (k, slot) in rt.iter_mut().enumerate() {
                 if *slot == ValType::Term
                     && inf.rets_known[fi][k]
                     && beamc_core::opt::facts::int_range(inf.rets[fi][k]).is_some()
                 {
                     *slot = ValType::I64;
+                    any = true;
+                } else if *slot == ValType::Term && returns_float(f, &cf, k) {
+                    *slot = ValType::F64;
                     any = true;
                 }
             }

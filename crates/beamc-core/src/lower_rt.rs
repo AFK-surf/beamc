@@ -420,6 +420,8 @@ pub fn prim_is_call(op: &PrimOp) -> bool {
             _ => false,
         },
         PrimOp::TestArity(_) | PrimOp::IsTaggedTuple { .. } | PrimOp::Cmp(_) => false,
+        // Inline bump allocation / inline header check (`mach::sel_float_box`, `sel_float_unbox`).
+        PrimOp::FloatBox | PrimOp::FloatUnbox => false,
         _ => true,
     }
 }
@@ -442,6 +444,8 @@ pub fn prim_class(consts: &[Option<u64>], op: &PrimOp, args: &[ValId]) -> PrimCl
                 }
                 _ => PrimClass::Cold,
             },
+            // Non-float operand: cold `beamrt_prim` call that raises `badarith`.
+            PrimOp::FloatUnbox => PrimClass::Cold,
             _ => PrimClass::Pure,
         }
     }
@@ -587,6 +591,11 @@ pub fn alloc_words(f: &SsaFunction, i: &SsaInstr) -> u32 {
             }
         }
         SsaInstr::MakeCons { .. } => 2,
+        // Boxed float (header + IEEE-754 bits), bump-allocated inline.
+        SsaInstr::Prim {
+            op: PrimOp::FloatBox,
+            ..
+        } => 2,
         // Worst case: positive/negative single-limb bignum (header + magnitude).
         SsaInstr::BoxI64 { .. } => 2,
         SsaInstr::ConstFloatBits { dst, .. } => {

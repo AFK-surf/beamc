@@ -567,13 +567,88 @@ fn f64_of(t: Eterm) -> Option<f64> {
     }
 }
 
+/// Operands held on the stack by `dispatch` (`abi::CTX_X_REG_COUNT`: every operand that
+/// arrives in a hardware-mirrored x register).
+const INLINE_ARGS: usize = abi::CTX_X_REG_COUNT;
+
+/// `FloatArith(op)`: `x0 = x0 <op> x1` on raw IEEE-754 bits; `badarith` on a non-finite result
+/// (OTP: `1.0 / 0.0`, overflow to infinity and NaN all raise).
+#[inline]
+fn float_arith(p: &mut Process, op: u32) -> u64 {
+    let x = f64::from_bits(p.ctx.x_regs[0]);
+    let y = f64::from_bits(p.ctx.x_regs[1]);
+    let r = match op {
+        0 => x + y,
+        1 => x - y,
+        2 => x * y,
+        3 => x / y,
+        _ => -x,
+    };
+    if !r.is_finite() {
+        return err(p, Exc::badarith());
+    }
+    p.ctx.x_regs[0] = r.to_bits();
+    1
+}
+
+/// `FloatUnbox`: boxed float term in `x0` → its bits; `badarith` on anything else.
+#[inline]
+fn float_unbox(p: &mut Process) -> u64 {
+    let t = Eterm(p.ctx.x_regs[0]);
+    if !t.is_float() {
+        return err(p, Exc::badarith());
+    }
+    p.ctx.x_regs[0] = t.float_value().to_bits();
+    1
+}
+
+/// `FloatBox`: bits in `x0` → a fresh boxed float.
+#[inline]
+fn float_box(p: &mut Process) -> u64 {
+    let f = f64::from_bits(p.ctx.x_regs[0]);
+    let t = heap::make_float(p, f);
+    ok1(p, t)
+}
+
+/// `FloatFromTerm` (`fconv`): number in `x0` → float bits; `badarith` on a non-number.
+#[inline]
+fn float_from_term(p: &mut Process) -> u64 {
+    match f64_of(Eterm(p.ctx.x_regs[0])) {
+        Some(f) => {
+            p.ctx.x_regs[0] = f.to_bits();
+            1
+        }
+        None => err(p, Exc::badarith()),
+    }
+}
+
 fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
     let Some((op, mut rd)) = descriptor(desc) else {
         return err(p, Exc::badarg());
     };
-    let args: Vec<Eterm> = (0..nargs.min(abi::CTX_X_MAX_ARGS))
-        .map(|i| p.x(i))
-        .collect();
+    // Float primitives read their unboxed operands straight from `x_regs`: no argument copy.
+    match op {
+        OP_FLOAT_ARITH => return float_arith(p, rd.u32()),
+        OP_FLOAT_UNBOX => return float_unbox(p),
+        OP_FLOAT_BOX => return float_box(p),
+        OP_FLOAT_FROM_TERM => return float_from_term(p),
+        _ => {}
+    }
+    // Operands copied out of the process (the handlers below mutate `p`). Allocation-free for
+    // up to `INLINE_ARGS` operands (every fixed-arity primitive); only long variadic operand
+    // lists (map / record / binary construction) spill to a `Vec`.
+    let n = nargs.min(abi::CTX_X_MAX_ARGS);
+    let mut inline = [Eterm::NIL; INLINE_ARGS];
+    let spilled: Vec<Eterm>;
+    let args: &[Eterm] = if n <= INLINE_ARGS {
+        for (i, slot) in inline.iter_mut().enumerate().take(n) {
+            *slot = p.x(i);
+        }
+        &inline[..n]
+    } else {
+        spilled = (0..n).map(|i| p.x(i)).collect();
+        &spilled
+    };
     let a = |i: usize| args.get(i).copied().unwrap_or(Eterm::NIL);
     match op {
         OP_TYPE_TEST => b(type_test(rd.u32(), a(0))),
@@ -678,7 +753,7 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
             }
             ok1(p, m)
         }
-        OP_PUT_RECORD => put_record(p, &mut rd, &args),
+        OP_PUT_RECORD => put_record(p, &mut rd, args),
         OP_GET_RECORD_ELEMENTS => {
             let keys = rd.vec_u32();
             let r = a(0);
@@ -752,42 +827,6 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
         OP_RAISE => {
             let class = rd.u64();
             raise_with(p, class, a(0), Eterm::NIL)
-        }
-        OP_FLOAT_FROM_TERM => match f64_of(a(0)) {
-            Some(f) => {
-                p.ctx.x_regs[0] = f.to_bits();
-                1
-            }
-            None => err(p, Exc::badarith()),
-        },
-        OP_FLOAT_UNBOX => {
-            let t = a(0);
-            if !t.is_float() {
-                return err(p, Exc::badarith());
-            }
-            p.ctx.x_regs[0] = t.float_value().to_bits();
-            1
-        }
-        OP_FLOAT_BOX => {
-            let f = f64::from_bits(p.ctx.x_regs[0]);
-            let t = heap::make_float(p, f);
-            ok1(p, t)
-        }
-        OP_FLOAT_ARITH => {
-            let x = f64::from_bits(p.ctx.x_regs[0]);
-            let y = f64::from_bits(p.ctx.x_regs[1]);
-            let r = match rd.u32() {
-                0 => x + y,
-                1 => x - y,
-                2 => x * y,
-                3 => x / y,
-                _ => -x,
-            };
-            if !r.is_finite() {
-                return err(p, Exc::badarith());
-            }
-            p.ctx.x_regs[0] = r.to_bits();
-            1
         }
         OP_CHECK_TIMEOUT => {
             let t = a(0);
@@ -935,7 +974,7 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
             let kind = rd.u32();
             let unit = rd.u32();
             let flags = rd.u32();
-            match bs_get(p, kind, unit, flags, &args) {
+            match bs_get(p, kind, unit, flags, args) {
                 Some(v) => ok1(p, v),
                 None => err_tag(p, Eterm::from_atom(abi::ATOM_BADMATCH), a(0)),
             }
@@ -944,7 +983,7 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
             let kind = rd.u32();
             let unit = rd.u32();
             let flags = rd.u32();
-            if bs_skip(p, kind, unit, flags, &args) {
+            if bs_skip(p, kind, unit, flags, args) {
                 1
             } else {
                 err_tag(p, Eterm::from_atom(abi::ATOM_BADMATCH), a(0))
@@ -954,7 +993,7 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
             let t = heap::make_binary(p, &[]);
             ok1(p, t)
         }
-        OP_BS_CREATE_BIN => match bs_create(p, &mut rd, &args) {
+        OP_BS_CREATE_BIN => match bs_create(p, &mut rd, args) {
             Ok(t) => ok1(p, t),
             Err(e) => err(p, e),
         },

@@ -1,4 +1,4 @@
-//! Sinking of `BoxI64` re-materialisations (and of match-context `BsGetPosition` reads that
+//! Sinking of `BoxI64` / `FloatBox` re-materialisations (and of match-context `BsGetPosition` reads that
 //! only a loop exit needs) out of hot blocks.
 //!
 //! Unboxing passes (`spec`, `unbox`, `dualabi`) keep the original `Term` of an unboxed value
@@ -11,7 +11,8 @@
 //!   every use of the result is in `U`;
 //! * frequency: every execution of `U` immediately follows one of `B`, so the box never runs
 //!   more often than before (and runs not at all on paths that do not reach `U`);
-//! * semantics: `BoxI64` is pure (no exception, no observable effect besides allocation).
+//! * semantics: `BoxI64` and `FloatBox` are pure (no exception, no observable effect besides
+//!   allocation).
 //!
 //! Repeated to a fixpoint (bounded by the block count) so a box sinks along a chain.
 
@@ -159,6 +160,18 @@ fn sink_once(f: &mut SsaFunction) -> u32 {
             let mut target = usize::MAX;
             let sinkable = match &old[k] {
                 SsaInstr::BoxI64 { dst, .. } => Some(*dst),
+                SsaInstr::Prim {
+                    op: PrimOp::FloatBox,
+                    dsts,
+                    fail: None,
+                    ..
+                } => {
+                    if dsts.len() == 1 {
+                        Some(dsts[0])
+                    } else {
+                        None
+                    }
+                }
                 SsaInstr::Prim {
                     op: PrimOp::BsGetPosition,
                     dsts,
