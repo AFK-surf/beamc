@@ -128,7 +128,7 @@ pub fn add<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
         }
         return float_result(a, f + g);
     }
-    Ok(int_of(x)?.add(&int_of(y)?).to_term(a))
+    crate::bignum::add_terms(a, x, y, false).ok_or_else(Exc::badarith)
 }
 
 pub fn sub<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
@@ -144,7 +144,7 @@ pub fn sub<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
         };
         return float_result(a, f - g);
     }
-    Ok(int_of(x)?.sub(&int_of(y)?).to_term(a))
+    crate::bignum::add_terms(a, x, y, true).ok_or_else(Exc::badarith)
 }
 
 pub fn mul<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
@@ -160,7 +160,7 @@ pub fn mul<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
         };
         return float_result(a, f * g);
     }
-    Ok(int_of(x)?.mul(&int_of(y)?).to_term(a))
+    crate::bignum::mul_terms(a, x, y).ok_or_else(Exc::badarith)
 }
 
 /// `/` (always float).
@@ -184,8 +184,9 @@ pub fn int_div<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResul
         }
         return Ok(heap::make_int(a, i / j));
     }
-    let (q, _) = int_of(x)?.divrem(&int_of(y)?).ok_or_else(Exc::badarith)?;
-    Ok(q.to_term(a))
+    crate::bignum::divrem_terms(a, x, y, false)
+        .flatten()
+        .ok_or_else(Exc::badarith)
 }
 
 pub fn rem<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
@@ -195,8 +196,9 @@ pub fn rem<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
         }
         return Ok(Eterm::small(i % j));
     }
-    let (_, r) = int_of(x)?.divrem(&int_of(y)?).ok_or_else(Exc::badarith)?;
-    Ok(r.to_term(a))
+    crate::bignum::divrem_terms(a, x, y, true)
+        .flatten()
+        .ok_or_else(Exc::badarith)
 }
 
 pub fn bitop<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, op: u8) -> BifResult {
