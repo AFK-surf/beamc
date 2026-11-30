@@ -1,0 +1,7 @@
+{ok,[{<<"large">>,{size,8,80,32768,200}},{<<"xlarge">>,{size,16,80,65536,400}}]}
+{error,<<"SBX_SANDBOX_SIZES: a name is given twice">>}
+{error,<<"SBX_SANDBOX_SIZES: not NAME=VCPUS/MEM_MIB/DISK_GIB: Large=8/x/200">>}
+{ok,[]}
+{ok,[12,345,6789]}
+{error,<<"SBX_ALLOWED_GITHUB_IDS must contain positive numeric GitHub IDs">>}
+[true,true,false,false]
