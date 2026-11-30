@@ -429,6 +429,10 @@ fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
 /// returns `beamc_xret`; 0 with a pending exception on failure.
 extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
+    if p.nif_call.is_some() {
+        // Re-entered after a dirty-NIF migration step.
+        return crate::nif_bridge::resume_nif_xregs(p);
+    }
     let (m, f) = (Eterm(m), Eterm(f));
     if arity as usize > abi::CTX_X_REG_COUNT {
         return undef(p);
@@ -481,6 +485,9 @@ crate::blocking_thunk!(
 /// Resolves a fun applied to `arity` args (in `x_regs`) to an x-entry; loads free vars.
 extern "C" fn resolve_fun_impl(ctx: *mut ProcessCtx, fun: u64, arity: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
+    if p.nif_call.is_some() {
+        return crate::nif_bridge::resume_nif_xregs(p);
+    }
     let fun = Eterm(fun);
     if !fun.is_fun() {
         let r = heap::make_tuple(p, &[Eterm::from_atom(abi::ATOM_BADFUN), fun]);

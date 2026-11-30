@@ -33,6 +33,9 @@ pub struct Config {
     pub dirty_io: usize,
     /// OS stack size of scheduler threads (BIFs/NIFs run here).
     pub os_stack: usize,
+    /// Short busy-wait window (ns) an idle scheduler spins for before parking on the OS
+    /// (like BEAM's `+sbwt short` / Go's spinning `findrunnable`); `BEAMRT_SPIN_US`.
+    pub spin_ns: u64,
 }
 
 impl Default for Config {
@@ -50,6 +53,11 @@ impl Default for Config {
             dirty_cpu: n.max(1),
             dirty_io: 10,
             os_stack: 16 << 20,
+            spin_ns: std::env::var("BEAMRT_SPIN_US")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(DEFAULT_SPIN_US)
+                * 1000,
         }
     }
 }
@@ -64,11 +72,21 @@ pub struct Runtime {
     pub live_processes: AtomicUsize,
     pub spawned: AtomicU64,
     sleepers: AtomicUsize,
+    /// Idle schedulers currently in their busy-wait window.
+    spinners: AtomicUsize,
     names: Mutex<HashMap<u32, Eterm>>,
     registry: Box<[RwLock<HashMap<u64, ProcRef>>]>,
     rr: AtomicUsize,
     timer_refs: Mutex<HashMap<u64, u64>>,
 }
+
+/// Default idle busy-wait window before an idle scheduler parks.
+pub const DEFAULT_SPIN_US: u64 = 50;
+/// A lone runnable process freshly queued on a *running* scheduler (it was just woken by the
+/// process running there, which is about to block or yield) is not stolen by idle peers for
+/// this long: the owner picks it up from its warm local queue instead of bouncing every
+/// message hop across cores (Go's `runnext` grace, BEAM's local run-queue affinity).
+const STEAL_GRACE_NS: u64 = 10_000;
 
 static RT: OnceLock<Runtime> = OnceLock::new();
 static NEXT_REF: AtomicU64 = AtomicU64::new(1);
@@ -94,6 +112,7 @@ pub fn start(config: Config) -> &'static Runtime {
             live_processes: AtomicUsize::new(0),
             spawned: AtomicU64::new(0),
             sleepers: AtomicUsize::new(0),
+            spinners: AtomicUsize::new(0),
             names: Mutex::new(HashMap::new()),
             registry: (0..REG_SHARDS)
                 .map(|_| RwLock::new(HashMap::new()))
@@ -137,6 +156,10 @@ pub fn new_ref_id() -> u64 {
 impl Runtime {
     pub fn now_ms(&self) -> u64 {
         self.start.elapsed().as_millis() as u64
+    }
+    /// Nanoseconds since the runtime started (never 0 once running).
+    pub fn now_ns(&self) -> u64 {
+        self.start.elapsed().as_nanos() as u64 + 1
     }
     fn shard(&self, id: u64) -> &RwLock<HashMap<u64, ProcRef>> {
         &self.registry[(id as usize) % REG_SHARDS]
@@ -316,6 +339,10 @@ pub struct Scheduler {
     /// Queued `max` + `high` processes (checked by peers for priority stealing).
     urgent: AtomicUsize,
     sleeping: AtomicBool,
+    /// A process is executing on this scheduler right now.
+    running: AtomicBool,
+    /// [`Runtime::now_ns`] of the last push onto this run queue.
+    last_push_ns: AtomicU64,
     thread: OnceLock<Thread>,
     timers: Mutex<TimerWheel>,
     timer_count: AtomicUsize,
@@ -331,6 +358,8 @@ impl Scheduler {
             len: AtomicUsize::new(0),
             urgent: AtomicUsize::new(0),
             sleeping: AtomicBool::new(false),
+            running: AtomicBool::new(false),
+            last_push_ns: AtomicU64::new(0),
             thread: OnceLock::new(),
             timers: Mutex::new(TimerWheel::new()),
             timer_count: AtomicUsize::new(0),
@@ -343,6 +372,8 @@ impl Scheduler {
         let prio = pr.sh.priority.load(Ordering::Relaxed).min(3) as usize;
         let mut rq = self.rq.lock().unwrap_or_else(|e| e.into_inner());
         rq.q[prio].push_back(pr);
+        self.last_push_ns
+            .store(runtime().now_ns(), Ordering::Relaxed);
         self.len.fetch_add(1, Ordering::SeqCst);
         if prio <= 1 {
             self.urgent.fetch_add(1, Ordering::SeqCst);
@@ -387,7 +418,7 @@ impl Scheduler {
             let has = if urgent_only {
                 v.urgent.load(Ordering::Relaxed) > 0
             } else {
-                v.len.load(Ordering::Relaxed) > 0
+                v.stealable(rt.now_ns())
             };
             if !has {
                 continue;
@@ -425,6 +456,47 @@ impl Scheduler {
             return first;
         }
         None
+    }
+
+    /// Whether an idle peer may steal from this queue: a backlog (two or more), or a lone
+    /// process that its own (busy) scheduler has not picked up within [`STEAL_GRACE_NS`] or
+    /// that sits on a scheduler not running anything (parked or about to pop it).
+    fn stealable(&self, now: u64) -> bool {
+        match self.len.load(Ordering::Relaxed) {
+            0 => false,
+            // Queued max/high work is never held back by the locality grace.
+            _ if self.urgent.load(Ordering::Relaxed) > 0 => true,
+            1 => {
+                !self.running.load(Ordering::Relaxed)
+                    || now.saturating_sub(self.last_push_ns.load(Ordering::Relaxed))
+                        >= STEAL_GRACE_NS
+            }
+            _ => true,
+        }
+    }
+
+    /// Remaining locality grace (ns) of a lone process held back from idle peers by
+    /// [`Scheduler::stealable`], if any.
+    fn grace_left(&self, now: u64) -> Option<u64> {
+        if self.len.load(Ordering::SeqCst) != 1
+            || self.urgent.load(Ordering::Relaxed) > 0
+            || !self.running.load(Ordering::Relaxed)
+        {
+            return None;
+        }
+        let age = now.saturating_sub(self.last_push_ns.load(Ordering::Relaxed));
+        (age < STEAL_GRACE_NS).then(|| STEAL_GRACE_NS - age)
+    }
+
+    /// Work this scheduler could run now: its own queue or stealable work on a peer.
+    fn work_available(&self, rt: &Runtime) -> bool {
+        if self.len.load(Ordering::SeqCst) > 0 {
+            return true;
+        }
+        let now = rt.now_ns();
+        rt.schedulers
+            .iter()
+            .any(|s| !std::ptr::eq(s, self) && s.stealable(now))
     }
 
     fn wake(&self) {
@@ -509,6 +581,7 @@ impl Scheduler {
     fn run_loop(&self) {
         SCHED_ID.with(|s| s.set(self.id));
         let rt = runtime();
+        let mut idle_parked = false;
         loop {
             self.run_timers(rt.now_ms());
             // Urgent work queued on a busy peer beats our own normal/low work.
@@ -523,47 +596,85 @@ impl Scheduler {
                 next = self.steal(false);
             }
             if let Some(pr) = next {
+                // Busy until the queue drains: a lone process this scheduler just woke stays
+                // here (warm caches) instead of being stolen mid-hop, see `stealable`.
+                self.running.store(true, Ordering::Relaxed);
+                idle_parked = false;
                 self.run(pr);
                 continue;
             }
-            // Idle: spin briefly, then park until work or the next timer.
-            let mut found = false;
-            for _ in 0..200 {
-                if self.len.load(Ordering::Relaxed) > 0
-                    || rt
-                        .schedulers
-                        .iter()
-                        .any(|s| s.len.load(Ordering::Relaxed) > 0)
-                {
-                    found = true;
-                    break;
-                }
-                std::hint::spin_loop();
-            }
-            if found {
+            self.running.store(false, Ordering::SeqCst);
+            // Idle: busy-wait for a short window (bounded number of concurrent spinners) so
+            // that a wake-up arriving within it costs no OS futex wake / C-state exit, then
+            // park until work or the next timer (idle CPU returns to ~0%).
+            // Only right after running work (not after a timed-out park): a long-idle
+            // scheduler that wakes for its periodic timer check goes straight back to sleep.
+            if !idle_parked && self.spin_for_work(rt) {
                 continue;
             }
             self.sleeping.store(true, Ordering::SeqCst);
             rt.sleepers.fetch_add(1, Ordering::SeqCst);
-            if self.len.load(Ordering::SeqCst) == 0
-                && !rt
-                    .schedulers
-                    .iter()
-                    .any(|s| s.len.load(Ordering::SeqCst) > 0)
-            {
+            if !self.work_available(rt) {
                 let now = rt.now_ms();
-                let wait = match self.next_timer() {
+                let mut wait = match self.next_timer() {
                     Some(d) if d <= now => Duration::ZERO,
                     Some(d) => Duration::from_millis((d - now).min(50)),
                     None => Duration::from_millis(50),
                 };
+                // Work exists but is only held back by a peer's locality grace: nap just
+                // past the grace window instead of the full idle park.
+                let now_ns = rt.now_ns();
+                if let Some(left) = rt
+                    .schedulers
+                    .iter()
+                    .filter_map(|s| s.grace_left(now_ns))
+                    .min()
+                {
+                    wait = wait.min(Duration::from_nanos(left + 1_000));
+                }
                 if !wait.is_zero() {
                     std::thread::park_timeout(wait);
+                    idle_parked = true;
                 }
             }
             rt.sleepers.fetch_sub(1, Ordering::SeqCst);
             self.sleeping.store(false, Ordering::SeqCst);
         }
+    }
+
+    /// Busy-waits up to `config.spin_ns` for runnable work; true when some was found.
+    /// At most half of the schedulers (at least one) spin at a time.
+    fn spin_for_work(&self, rt: &Runtime) -> bool {
+        if rt.config.spin_ns == 0 {
+            return self.work_available(rt);
+        }
+        let max_spinners = (rt.schedulers.len() / 2).max(1);
+        if rt.spinners.fetch_add(1, Ordering::SeqCst) >= max_spinners {
+            rt.spinners.fetch_sub(1, Ordering::SeqCst);
+            return self.work_available(rt);
+        }
+        let deadline = rt.now_ns() + rt.config.spin_ns;
+        let mut found = false;
+        loop {
+            if self.work_available(rt) {
+                found = true;
+                break;
+            }
+            if self.timer_count.load(Ordering::Relaxed) > 0
+                && self.next_timer().is_some_and(|d| d <= rt.now_ms())
+            {
+                found = true;
+                break;
+            }
+            if rt.now_ns() >= deadline {
+                break;
+            }
+            for _ in 0..16 {
+                std::hint::spin_loop();
+            }
+        }
+        rt.spinners.fetch_sub(1, Ordering::SeqCst);
+        found
     }
 
     fn run(&self, pr: ProcRef) {
@@ -662,13 +773,17 @@ pub fn enqueue(pr: ProcRef) {
         )
     };
     let s = &rt.schedulers[idx];
+    let urgent = pr.sh.priority.load(Ordering::Relaxed) <= 1;
     s.push(pr);
     if s.sleeping.load(Ordering::SeqCst) {
         s.wake();
         return;
     }
-    // Backlog (or remote enqueue onto a busy scheduler): let an idle peer steal it.
-    if rt.sleepers.load(Ordering::SeqCst) > 0 && (!local || s.len.load(Ordering::Relaxed) > 1) {
+    // Backlog, urgent work, or a remote enqueue onto a busy scheduler: let an idle peer
+    // steal it.
+    if rt.sleepers.load(Ordering::SeqCst) > 0
+        && (urgent || !local || s.len.load(Ordering::Relaxed) > 1)
+    {
         if let Some(idle) = rt
             .schedulers
             .iter()
@@ -1467,6 +1582,11 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     }
     let sigs = pr.sh.inbound.take_all();
     answer_dead_signals(p.id, sigs);
+    // ETS tables owned by the process are deleted or handed to their heir.
+    for (heir, msg) in crate::ets::on_process_exit(me.0) {
+        let m = msg.term();
+        send_external(Eterm(heir), |f| crate::nif_bridge::from_nif(m, f));
+    }
     for port in std::mem::take(&mut p.ports) {
         crate::port::owner_exited(Eterm::from_port(port), me, r);
     }
@@ -1477,6 +1597,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     p.dict = Eterm::NIL;
     p.trap = None;
     p.dirty = None;
+    p.nif_call = None;
     p.aliases = Vec::new();
     p.exit_reason = None;
     p.pending_exit = None;

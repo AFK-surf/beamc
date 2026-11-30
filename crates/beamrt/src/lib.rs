@@ -18,6 +18,7 @@
 pub mod asm_ctx;
 pub mod atom;
 pub mod bif;
+pub mod bif_ext;
 pub mod bignum;
 pub mod binary;
 pub mod dist;

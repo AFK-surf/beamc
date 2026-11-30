@@ -9,12 +9,14 @@
 //! is copied back onto the calling process heap, so a C NIF receives and returns real
 //! `ERL_NIF_TERM`s and compiled code receives real `Eterm`s.
 
+use crate::asm_ctx::BLOCK;
 use crate::bif::Exc;
 use crate::exports::{fail, xret_addr};
 use crate::heap::{self, TermAlloc};
 use crate::nif::heap::{self as nh, View};
-use crate::nif::{self, Caller, NifExport, NifOutcome, RuntimeHooks};
+use crate::nif::{self, Caller, DirtyKind, NifCall, NifExport, NifOutcome, NifPhase, RuntimeHooks};
 use crate::process::Process;
+use crate::process::{DirtyCall, Y_DIRTY, Y_DIRTY_DONE};
 use crate::term::Eterm;
 use crate::{binary, map, scheduler};
 use beamc_core::abi;
@@ -63,6 +65,12 @@ pub fn to_nif(t: Eterm, h: &mut nh::Heap) -> nh::Term {
             let id = t.word(0);
             h.local_ref(&[id as u32, (id >> 32) as u32])
         }
+        // Resources (NIF resources and runtime magic refs such as `atomics`): the same
+        // off-heap object, one more reference owned by the NIF arena.
+        // SAFETY: the process-heap term keeps the resource alive during the call.
+        abi::HDR_RESOURCE_BIN => unsafe {
+            h.resource(t.word(0) as *mut nif::resource::ResourceHdr)
+        },
         // Closures, native records and other runtime-private objects are passed through
         // opaquely (NIFs may store and return them, not inspect them).
         _ => t.0,
@@ -119,37 +127,136 @@ pub fn from_nif<A: TermAlloc + ?Sized>(t: nh::Term, a: &mut A) -> Eterm {
             let hi = words.get(1).copied().unwrap_or(0) & 0xFFFF_FFFF;
             heap::make_ref(a, lo | (hi << 32), 0)
         }
+        // SAFETY: the NIF term keeps `res` alive during the copy.
+        View::Resource(res) => unsafe { make_resource(a, res) },
         // Opaque pass-through (runtime objects handed to the NIF unchanged).
         _ => Eterm(t),
     }
 }
 
+/// Process-heap `HDR_RESOURCE_BIN` for resource `res` (takes its own reference, released
+/// through the MSO list when the term dies).
+///
+/// # Safety
+/// `res` must be a live resource the caller holds a reference to.
+pub unsafe fn make_resource<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    res: *mut nif::resource::ResourceHdr,
+) -> Eterm {
+    // SAFETY: the caller's reference keeps `res` alive while we take ours.
+    unsafe { nif::resource::keep(res) };
+    let w = a.alloc_words(3);
+    // SAFETY: three words were just allocated.
+    unsafe {
+        *w = crate::term::header(abi::HDR_RESOURCE_BIN, 2);
+        *w.add(1) = res as u64;
+        *w.add(2) = 0;
+    }
+    a.track_offheap(w);
+    Eterm::make_boxed(w)
+}
+
 /// Runs `nif` on `x_regs[0..arity]` for the calling process: the result goes to `x_regs[0]`
 /// and `beamc_xret` is returned; a NIF exception (`enif_raise_exception`, badarg) is
 /// raised as `error:Reason` (returns 0).
+///
+/// Dirty NIFs (`ERL_NIF_DIRTY_JOB_CPU_BOUND` / `IO_BOUND`, including dirty
+/// `enif_schedule_nif` continuations) never block the normal scheduler: the call state is
+/// parked in `Process::nif_call`, the process yields with `Y_DIRTY` (returns [`BLOCK`]) and
+/// is run by the scheduler's dirty CPU/IO pool, where this helper is re-entered (the
+/// blocking-thunk resume protocol) and executes the dirty step; it then yields with
+/// `Y_DIRTY_DONE` and finishes on a normal scheduler. Meanwhile the normal scheduler
+/// thread keeps running other BEAM processes.
 pub fn call_nif_xregs(p: &mut Process, nif: &Arc<NifExport>, arity: usize) -> u64 {
-    let mut h = nh::Heap::new();
-    let args: Vec<nh::Term> = (0..arity).map(|i| to_nif(p.x(i), &mut h)).collect();
-    let pid = p.pid().0;
-    let ctx = p.ctx_ptr();
-    let r = nif::call_nif(
-        nif,
-        &args,
-        Caller {
-            pid: Some(pid),
-            ctx,
+    let call = match p.nif_call.take() {
+        Some(c) => c,
+        None => {
+            let pid = p.pid().0;
+            let ctx = p.ctx_ptr();
+            let mut c = NifCall::new(
+                nif,
+                Caller {
+                    pid: Some(pid),
+                    ctx,
+                },
+            );
+            let args: Vec<nh::Term> = (0..arity)
+                .map(|i| to_nif(p.x(i), &mut c.arg_heap))
+                .collect();
+            c.set_args(args);
+            c
+        }
+    };
+    step_nif(p, call)
+}
+
+/// Continues the NIF call parked in `Process::nif_call` (a resolver re-entered after a
+/// dirty migration: its own arguments may no longer describe the call, e.g. after
+/// `erlang:apply/3` unpacked its argument list into the x registers).
+pub fn resume_nif_xregs(p: &mut Process) -> u64 {
+    match p.nif_call.take() {
+        Some(call) => step_nif(p, call),
+        None => 0,
+    }
+}
+
+fn step_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
+    let here = match call.phase {
+        NifPhase::Normal => None,
+        NifPhase::ToDirty(k) => {
+            // Now running on a dirty thread of pool `k`.
+            p.dirty = None;
+            Some(k)
+        }
+        NifPhase::Back => {
+            let out = call.outcome.take().expect("dirty NIF outcome");
+            return finish_nif(p, call, out);
+        }
+    };
+    match call.run_here(here) {
+        Some(out) if here.is_none() => finish_nif(p, call, out),
+        Some(out) => {
+            // Done on the dirty thread: deliver on a normal scheduler.
+            call.outcome = Some(out);
+            call.phase = NifPhase::Back;
+            p.nif_call = Some(call);
+            p.yield_reason = Y_DIRTY_DONE;
+            BLOCK
+        }
+        None => match call.next_kind() {
+            Some(k) => {
+                call.phase = NifPhase::ToDirty(k);
+                p.nif_call = Some(call);
+                p.dirty = Some(DirtyCall {
+                    io: k == DirtyKind::Io,
+                    f: Box::new(|_| 0),
+                    result: 0,
+                });
+                p.yield_reason = Y_DIRTY;
+                BLOCK
+            }
+            None => {
+                // A dirty step scheduled a normal continuation: migrate back first.
+                call.phase = NifPhase::Normal;
+                p.nif_call = Some(call);
+                p.yield_reason = Y_DIRTY_DONE;
+                BLOCK
+            }
         },
-    );
-    match r.outcome {
+    }
+}
+
+fn finish_nif(p: &mut Process, call: Box<NifCall>, out: NifOutcome) -> u64 {
+    match out {
         NifOutcome::Return(t) => {
             let v = from_nif(t, p);
+            drop(call);
             p.set_x(0, v);
-            drop(r);
             xret_addr() as u64
         }
         NifOutcome::Error(reason) => {
             let v = from_nif(reason, p);
-            drop(r);
+            drop(call);
             fail(p, Exc::error(v));
             0
         }

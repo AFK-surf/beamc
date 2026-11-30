@@ -3,6 +3,7 @@
 use super::env::{EnvKind, ErlNifEnv};
 use super::ffi::*;
 use super::sys;
+use crate::term::OffHeapHeader;
 use core::ffi::{c_int, c_void};
 use core::sync::atomic::{AtomicUsize, Ordering};
 use std::collections::HashMap;
@@ -29,10 +30,16 @@ impl ResourceType {
 }
 
 /// Header preceding every resource object's user data.
+///
+/// It starts with the runtime's generic [`OffHeapHeader`], so the same pointer is a valid
+/// off-heap object for process-heap `HDR_RESOURCE_BIN` terms (`[0] = *OffHeapHeader`):
+/// resource terms cross between process heaps, NIF environments, ETS and
+/// `persistent_term` without conversion, and the process heap's MSO list releases them
+/// through `OffHeapHeader::destroy`.
 #[repr(C, align(16))]
 pub struct ResourceHdr {
+    pub offheap: OffHeapHeader,
     pub rtype: *const ResourceType,
-    refc: AtomicUsize,
     pub size: usize,
     /// Monitors owned by this resource (`enif_monitor_process`).
     pub(crate) monitors: *mut Mutex<Vec<ErlNifMonitor>>,
@@ -40,6 +47,7 @@ pub struct ResourceHdr {
 
 pub const HDR_SIZE: usize = core::mem::size_of::<ResourceHdr>();
 const _: () = assert!(HDR_SIZE.is_multiple_of(16));
+const _: () = assert!(core::mem::offset_of!(ResourceHdr, offheap) == 0);
 
 struct Registry {
     types: HashMap<(String, String), usize>,
@@ -119,8 +127,11 @@ pub unsafe fn alloc(rtype: *const ResourceType, size: usize) -> *mut c_void {
             return core::ptr::null_mut();
         }
         p.write(ResourceHdr {
+            offheap: OffHeapHeader {
+                refc: AtomicUsize::new(1),
+                destroy: destroy_resource,
+            },
             rtype,
-            refc: AtomicUsize::new(1),
             size,
             monitors: core::ptr::null_mut(),
         });
@@ -147,7 +158,7 @@ pub fn obj_of(hdr: *mut ResourceHdr) -> *mut c_void {
 /// `hdr` must be a live resource the caller holds a reference to.
 pub unsafe fn keep(hdr: *mut ResourceHdr) {
     // SAFETY: caller holds a reference.
-    unsafe { (*hdr).refc.fetch_add(1, Ordering::Relaxed) };
+    unsafe { (*hdr).offheap.refc.fetch_add(1, Ordering::Relaxed) };
 }
 
 /// Current refcount.
@@ -156,7 +167,7 @@ pub unsafe fn keep(hdr: *mut ResourceHdr) {
 /// `hdr` must be a live resource.
 pub unsafe fn refcount(hdr: *const ResourceHdr) -> usize {
     // SAFETY: caller holds a reference.
-    unsafe { (*hdr).refc.load(Ordering::Acquire) }
+    unsafe { (*hdr).offheap.refc.load(Ordering::Acquire) }
 }
 
 /// Decrements the refcount; runs the destructor and frees at zero.
@@ -165,11 +176,17 @@ pub unsafe fn refcount(hdr: *const ResourceHdr) -> usize {
 /// The caller must own one reference to the live resource `hdr`.
 pub unsafe fn release(hdr: *mut ResourceHdr) {
     // SAFETY: caller owns one reference.
+    unsafe { crate::heap::offheap_decref(hdr.cast()) }
+}
+
+/// `OffHeapHeader::destroy` of resources: destructor, monitors, free.
+///
+/// # Safety
+/// Called once, when the last reference to resource `h` is dropped.
+unsafe fn destroy_resource(h: *mut OffHeapHeader) {
+    let hdr = h as *mut ResourceHdr;
+    // SAFETY: the last reference is gone; `hdr` came from `alloc`.
     unsafe {
-        if (*hdr).refc.fetch_sub(1, Ordering::Release) != 1 {
-            return;
-        }
-        core::sync::atomic::fence(Ordering::Acquire);
         let rtype = &*(*hdr).rtype;
         if let Some(dtor) = rtype.callbacks().dtor {
             let mut env = ErlNifEnv::new(EnvKind::Callback);

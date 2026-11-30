@@ -275,6 +275,8 @@ fn registry() -> &'static RwLock<Registry> {
 }
 
 static NEXT_TID: AtomicU64 = AtomicU64::new(1);
+/// Number of live tables (lets the per-process exit hook skip the registry scan).
+static LIVE_TABLES: AtomicUsize = AtomicUsize::new(0);
 
 /// `ets:new/2`. `owner` is the creating process.
 pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>, EtsError> {
@@ -318,6 +320,7 @@ pub fn new_table(name: Term, opts: TableOpts, owner: Term) -> Result<Arc<Table>,
         r.by_name.insert(id, Arc::clone(&tab));
     }
     r.by_tid.insert(tab.tid, Arc::clone(&tab));
+    LIVE_TABLES.store(r.by_tid.len(), AO::SeqCst);
     Ok(tab)
 }
 
@@ -330,6 +333,14 @@ pub fn whereis(tab: Term) -> Option<Arc<Table>> {
         let id = u64::try_from(heap::int_value(tab)?).ok()?;
         r.by_tid.get(&id).cloned()
     }
+}
+
+/// Every live table (`ets:all/0`), in creation order.
+pub fn all_tables() -> Vec<Arc<Table>> {
+    let r = registry().read().unwrap_or_else(|e| e.into_inner());
+    let mut v: Vec<Arc<Table>> = r.by_tid.values().cloned().collect();
+    v.sort_by_key(|t| t.tid);
+    v
 }
 
 /// Builds the opaque table identifier term: the name for named tables, else the tid.
@@ -353,11 +364,15 @@ fn drop_table(tab: &Table) {
     if let Some(n) = tab.name {
         r.by_name.remove(&heap::atom_id(n));
     }
+    LIVE_TABLES.store(r.by_tid.len(), AO::SeqCst);
 }
 
 /// Process exit hook: deletes the tables `pid` owns, or hands them to their heir.
 /// Returns the `{'ETS-TRANSFER', Tab, FromPid, HeirData}` notifications to deliver.
 pub fn on_process_exit(pid: Term) -> Vec<(Term, OwnedTerm)> {
+    if LIVE_TABLES.load(AO::SeqCst) == 0 {
+        return Vec::new();
+    }
     let owned: Vec<Arc<Table>> = registry()
         .read()
         .unwrap_or_else(|e| e.into_inner())
@@ -398,6 +413,15 @@ fn shard_of(key: Term, n: usize) -> usize {
 impl Table {
     pub fn owner(&self) -> Term {
         self.owner.load(AO::Acquire)
+    }
+
+    /// The heir pid (`ets:info(T, heir)`), if one is set.
+    pub fn heir_pid(&self) -> Option<Term> {
+        self.heir
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|(pid, _)| pid.term())
     }
 
     /// `ets:give_away/3`.
