@@ -516,7 +516,11 @@ fn bs_append_byte(p: &mut Process, mut rd: Rd, nargs: usize) -> Option<u64> {
     if k0 != BSK_PRIVATE_APPEND && k0 != BSK_APPEND {
         return None;
     }
-    let _ = (rd.u32(), rd.u32());
+    let (u0, _f0) = (rd.u32(), rd.u32());
+    // Any unit other than 0/1/8 requires `(acc_bits % u0) == 0`; fall back to `bs_create`.
+    if u0 > 1 && u0 != 8 {
+        return None;
+    }
     rd.skip_bytes();
     // Any flags: a single byte reads the same in every endianness.
     let (k1, u1) = (rd.u32(), rd.u32());
@@ -1123,3 +1127,86 @@ crate::os_thunk!(
     /// `beamc_prim_table` on `x_regs[0..nargs]` (see the module documentation).
     beamrt_prim => prim_impl; (ctx: *mut ProcessCtx, desc: u64, nargs: u64)
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_append_byte_desc(u0: u32) -> Vec<u8> {
+        let mut d = Vec::new();
+        let push = |v: &mut Vec<u8>, x: u32| v.extend_from_slice(&x.to_le_bytes());
+        push(&mut d, 8); // overall unit
+        push(&mut d, 2); // 2 segments
+        // seg 0: BSK_APPEND, unit = u0, flags = 0, empty bytes
+        push(&mut d, BSK_APPEND);
+        push(&mut d, u0);
+        push(&mut d, 0);
+        push(&mut d, 0);
+        // seg 1: BSK_INTEGER, unit = 1, flags = 0, empty bytes
+        push(&mut d, BSK_INTEGER);
+        push(&mut d, 1);
+        push(&mut d, 0);
+        push(&mut d, 0);
+        d
+    }
+
+    #[test]
+    fn bs_append_byte_checks_acc_unit() {
+        let stack = crate::asm_ctx::alloc_stack(64 * 1024);
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Compiled(0),
+            crate::process::MIN_HEAP_SIZE,
+            stack,
+        );
+        // Build a 65-byte refc binary with spare capacity via make_binary_from_vec.
+        let mut v65 = Vec::with_capacity(128);
+        v65.resize(65, b'a');
+        let acc_odd = heap::make_binary_from_vec(&mut p, v65);
+        p.ctx.x_regs[0] = acc_odd.0;
+        p.ctx.x_regs[1] = crate::atom!("all").0;
+        p.ctx.x_regs[2] = Eterm::small(b'x' as i64).0;
+        p.ctx.x_regs[3] = Eterm::small(8).0;
+
+        // unit=16 must NOT take the fast path, and bs_create must reject odd 65-byte acc.
+        let d16 = make_append_byte_desc(16);
+        let rd16 = Rd {
+            p: d16.as_ptr(),
+            off: 0,
+        };
+        assert!(bs_append_byte(&mut p, rd16, 4).is_none());
+        let mut rd16_slow = rd16;
+        let args = [
+            acc_odd,
+            crate::atom!("all"),
+            Eterm::small(b'x' as i64),
+            Eterm::small(8),
+        ];
+        assert!(bs_create(&mut p, &mut rd16_slow, &args).is_err());
+
+        // Even 66-byte refc binary with unit=16 succeeds via bs_create.
+        let acc_even = heap::make_binary(&mut p, &[b'a'; 66]);
+        let mut rd16_ok = rd16;
+        let args_even = [
+            acc_even,
+            crate::atom!("all"),
+            Eterm::small(b'x' as i64),
+            Eterm::small(8),
+        ];
+        let out = bs_create(&mut p, &mut rd16_ok, &args_even).expect("even 66-byte acc");
+        assert_eq!(binary::byte_size(out), 67);
+
+        // unit=8 takes the fast path in place on the 65-byte refc binary with spare cap.
+        let d8 = make_append_byte_desc(8);
+        let rd8 = Rd {
+            p: d8.as_ptr(),
+            off: 0,
+        };
+        assert_eq!(bs_append_byte(&mut p, rd8, 4), Some(1));
+        assert_eq!(binary::byte_size(Eterm(p.ctx.x_regs[0])), 66);
+
+        if let Some(s) = p.stack.take() {
+            crate::asm_ctx::free_stack(s);
+        }
+    }
+}

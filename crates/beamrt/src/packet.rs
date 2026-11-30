@@ -378,15 +378,26 @@ fn http_parse(p: &mut Process, buf: &[u8], state: &mut bool, bin: bool) -> Eterm
     }
 }
 
-/// Parses decimal digits at `*i`; `None` when there are none.
+/// Parses decimal digits at `*i` as a non-negative `i32` (matching ERTS `int` parsing);
+/// `None` when there are none or the value overflows `i32::MAX`.
 fn digits(s: &[u8], i: &mut usize) -> Option<i64> {
     let start = *i;
     let mut v: i64 = 0;
+    let mut overflow = false;
     while *i < s.len() && s[*i].is_ascii_digit() {
-        v = v.wrapping_mul(10).wrapping_add((s[*i] - b'0') as i64);
+        if !overflow {
+            match v
+                .checked_mul(10)
+                .and_then(|x| x.checked_add((s[*i] - b'0') as i64))
+                .filter(|&x| x <= i32::MAX as i64)
+            {
+                Some(next) => v = next,
+                None => overflow = true,
+            }
+        }
         *i += 1;
     }
-    (*i > start).then_some(v)
+    (*i > start && !overflow).then_some(v)
 }
 
 fn skip_sp(s: &[u8], i: &mut usize) -> bool {
@@ -506,7 +517,7 @@ fn http_parse_inner(p: &mut Process, buf: &[u8], state: &mut bool, bin: bool) ->
             return None;
         }
     }
-    if s[i] != b':' {
+    if i == 0 || s[i] != b':' {
         return None;
     }
     let name_len = i;

@@ -1843,7 +1843,7 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
             "build_type" => return atom("opt"),
             "heap_type" => return atom("private"),
             "kernel_poll" => return Ok(Eterm::TRUE),
-            "nif_version" => return Ok(heap::make_charlist(p, "2.17")),
+            "nif_version" => return Ok(heap::make_charlist(p, "2.18")),
             "driver_version" => return Ok(heap::make_charlist(p, "3.3")),
             "os_version" => return Ok(heap::make_tuple(p, &[n(0), n(0), n(0)])),
             "process_limit" => return Ok(n(1 << 27)),

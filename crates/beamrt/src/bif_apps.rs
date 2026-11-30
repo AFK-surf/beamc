@@ -316,20 +316,27 @@ pub fn localtime(p: &mut Process, _: &[Eterm]) -> BifResult {
 /// `erlang:universaltime_to_localtime/1`.
 pub fn universaltime_to_localtime(p: &mut Process, x: &[Eterm]) -> BifResult {
     let dt = parse_datetime(x[0]).ok_or_else(Exc::badarg)?;
-    let secs = days_from_civil(dt[0], dt[1], dt[2]) * 86_400 + dt[3] * 3600 + dt[4] * 60 + dt[5];
+    let _ = i32::try_from(dt[0].checked_sub(1900).ok_or_else(Exc::badarg)?)
+        .map_err(|_| Exc::badarg())?;
+    let secs = days_from_civil(dt[0], dt[1], dt[2])
+        .checked_mul(86_400)
+        .and_then(|s| s.checked_add(dt[3] * 3600 + dt[4] * 60 + dt[5]))
+        .ok_or_else(Exc::badarg)?;
     Ok(datetime_term(p, local_datetime(secs)))
 }
 
 /// `erlang:localtime_to_universaltime/1,2` (`IsDst`: `true`, `false` or `undefined`).
 pub fn localtime_to_universaltime(p: &mut Process, x: &[Eterm]) -> BifResult {
     let dt = parse_datetime(x[0]).ok_or_else(Exc::badarg)?;
+    let year = i32::try_from(dt[0].checked_sub(1900).ok_or_else(Exc::badarg)?)
+        .map_err(|_| Exc::badarg())?;
     let isdst = match x.get(1) {
         None => -1,
         Some(&t) if t == Eterm::UNDEFINED => -1,
         Some(&t) => bool_arg(t)? as i32,
     };
     let mut tm = Tm {
-        year: (dt[0] - 1900) as i32,
+        year,
         mon: (dt[1] - 1) as i32,
         mday: dt[2] as i32,
         hour: dt[3] as i32,
@@ -701,7 +708,10 @@ pub fn list_to_pid(_: &mut Process, x: &[Eterm]) -> BifResult {
     let inner = s.strip_prefix("<0.").and_then(|r| r.strip_suffix(".0>"));
     inner
         .and_then(|n| n.parse::<u64>().ok())
-        .filter(|_| inner.is_some_and(|n| n.bytes().all(|c| c.is_ascii_digit())))
+        .filter(|&n| {
+            n < (1u64 << (64 - abi::IMMED2_SHIFT))
+                && inner.is_some_and(|s| s.bytes().all(|c| c.is_ascii_digit()))
+        })
         .map(Eterm::from_pid)
         .ok_or_else(Exc::badarg)
 }

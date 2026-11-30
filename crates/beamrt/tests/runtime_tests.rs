@@ -3638,3 +3638,45 @@ fn t11a_undef_stacktrace_head_is_missing_mfa() {
     });
     assert_eq!(r, "normal");
 }
+
+#[test]
+fn t11a_review_boundary_guards() {
+    let r = run(|p| {
+        // 1. OTP 29.1.2 NIF version is 2.18.
+        assert_eq!(
+            ok(p, "erlang", "system_info", &[a("nif_version")]),
+            "\"2.18\""
+        );
+        // 2. list_to_pid rejects ids exceeding immediate pid payload bits.
+        let huge_pid = beamrt::heap::make_charlist(p.process(), "<0.18446744073709551615.0>");
+        assert!(bif(p, "erlang", "list_to_pid", &[huge_pid]).is_err());
+        // 3. Datetime conversions reject huge years without overflow/wrap.
+        let big_d = p.tuple(&[
+            Eterm::small(999_999_999_999_999),
+            Eterm::small(1),
+            Eterm::small(1),
+        ]);
+        let zero_t = p.tuple(&[Eterm::small(0), Eterm::small(0), Eterm::small(0)]);
+        let big_dt = p.tuple(&[big_d, zero_t]);
+        assert!(bif(p, "erlang", "universaltime_to_localtime", &[big_dt]).is_err());
+        assert!(bif(p, "erlang", "localtime_to_universaltime", &[big_dt]).is_err());
+        // 4. decode_packet rejects empty HTTP header name and overflows cleanly without tag corruption.
+        let dp = |p: &mut Proc, ty: Eterm, data: &[u8]| {
+            let b = p.binary(data);
+            let o = p.list(&[]);
+            bif(p, "erlang", "decode_packet", &[ty, b, o]).unwrap()
+        };
+        assert!(dp(p, a("httph"), b": val\r\nX").starts_with("{ok,{http_error,"));
+        assert!(dp(p, a("http"), b"HTTP/99999999999999999999.1 200 OK\r\n")
+            .starts_with("{ok,{http_error,"));
+        assert_eq!(
+            dp(
+                p,
+                a("http"),
+                b"GET http://h:99999999999999999999/p HTTP/1.1\r\n"
+            ),
+            "{ok,{http_request,'GET',{absoluteURI,http,\"h\",undefined,\"/p\"},{1,1}},<<>>}"
+        );
+    });
+    assert_eq!(r, "normal");
+}
