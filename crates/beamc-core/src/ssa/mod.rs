@@ -517,6 +517,12 @@ pub enum InlineBif {
     /// magnitude below 2^59 → the truncated fixnum; bignums, larger floats and non-numbers
     /// take the BIF itself, so bignum results and `badarg` are exactly OTP's).
     Trunc,
+    /// `erlang:'rem'/2` `[dividend, divisor]` (fast path: two small integers, non-zero
+    /// divisor: hardware remainder, sign of the dividend like OTP).
+    Rem,
+    /// `erlang:'div'/2` `[dividend, divisor]` (fast path: two small integers, divisor neither
+    /// 0 nor -1: hardware truncating division).
+    Div,
 }
 
 /// Binary segment kind for matching and construction.

@@ -571,10 +571,11 @@ fn t10a_inline_trunc_e2e_matches_otp() {
     let ours: Vec<&SsaFunction> = p.functions.iter().filter(|f| name(&p, f).starts_with("trunc_bif:")).collect();
     for f in &ours {
         for c in call_bifs(&p, f) {
-            assert_ne!(c, "erlang:trunc/1", "{}: trunc not inlined", name(&p, f));
+            assert!(!["erlang:trunc/1", "erlang:rem/2", "erlang:div/2"].contains(&c.as_str()), "{}: {c} not inlined", name(&p, f));
         }
     }
     assert!(ours.iter().filter(|f| has_bif(f, InlineBif::Trunc)).count() >= 3);
+    assert!(ours.iter().any(|f| has_bif(f, InlineBif::Rem)) && ours.iter().any(|f| has_bif(f, InlineBif::Div)));
     for target in [beamc_core::Target::LinuxX86_64, beamc_core::Target::LinuxAArch64] {
         let low = lower_rt::lower_program(&p, target).unwrap();
         let m = mach::select_and_validate(&low, target, &[]).unwrap();

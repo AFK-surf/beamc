@@ -4406,6 +4406,79 @@ fn bif_fast_path(
             put(s, dst, d2)?;
             emit(s, MachOp::Label(lend));
         }
+        InlineBif::Rem | InlineBif::Div => {
+            // Both operands small (checked one at a time: only `s0` / `s1` are free), divisor
+            // non-zero (and not -1 for `div`, whose `-2^59 div -1` leaves the fixnum range):
+            // hardware truncating division of the untagged values; anything else (bignums,
+            // non-integers, `badarith`) calls the BIF. Operand locations are never written,
+            // so the slow path reloads them unchanged.
+            get_into(s, args[0], s0)?;
+            tag_check(s, s0, s1, 0xF, 0xF, lslow);
+            get_into(s, args[1], s1)?;
+            tag_check(s, s1, s0, 0xF, 0xF, lslow);
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Sar,
+                    dst: s1,
+                    amt: 4,
+                },
+            );
+            emit(s, MachOp::CmpRI { a: s1, imm: 0 });
+            emit(
+                s,
+                MachOp::Jcc {
+                    cond: Cond::Eq,
+                    label: lslow,
+                },
+            );
+            if bif == InlineBif::Div {
+                emit(s, MachOp::CmpRI { a: s1, imm: -1 });
+                emit(
+                    s,
+                    MachOp::Jcc {
+                        cond: Cond::Eq,
+                        label: lslow,
+                    },
+                );
+            }
+            get_into(s, args[0], s0)?;
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Sar,
+                    dst: s0,
+                    amt: 4,
+                },
+            );
+            emit(
+                s,
+                MachOp::DivRem {
+                    rem: bif == InlineBif::Rem,
+                },
+            );
+            emit(
+                s,
+                MachOp::Shift {
+                    op: ShiftOp::Shl,
+                    dst: s0,
+                    amt: 4,
+                },
+            );
+            emit(
+                s,
+                MachOp::AluRI {
+                    op: AluOp::Or,
+                    dst: s0,
+                    imm: 0xF,
+                },
+            );
+            let d = dst_reg(s, dst, s0)?;
+            if d != s0 {
+                emit(s, MachOp::MovRR { dst: d, src: s0 });
+            }
+            put(s, dst, d)?;
+        }
     }
     Ok(true)
 }
@@ -4429,7 +4502,7 @@ fn sel_bif(
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
     let arity = match bif {
-        InlineBif::Element => 2,
+        InlineBif::Element | InlineBif::Rem | InlineBif::Div => 2,
         _ => 1,
     };
     require(
@@ -7304,7 +7377,9 @@ fn recolor(f: &SsaFunction, lv: &Liveness, webs: &BsWebs, target: Target, wit: F
     (cur_w, cur_l)
 }
 
-fn find_witness(ws: &[FuncRegAllocWitness], id: FuncId) -> Option<usize> {
+/// Index of the regalloc witness `select_function` uses for function `id` (the backend cache
+/// keys on the same choice).
+pub fn find_witness(ws: &[FuncRegAllocWitness], id: FuncId) -> Option<usize> {
     // The oracle emits one witness per function in `FuncId` order: O(1) in the usual case
     // (a linear probe per function was O(functions²) on 27k-function programs). Any other
     // layout falls back to the scan; either way the witness is validated, never trusted.

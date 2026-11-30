@@ -8,3 +8,7 @@
 [small,small,small,big,not_a_number,big]
 {15000000000,200,f:1097646295:0}
 2524784263
+[{1,3},{-1,-3},{1,-3},{-1,3},{0,0},{5,0},{1,192153584101141162},{-4,-82351536043346212},{0,576460752303423488},{0,-576460752303423487},{52,1272750402189130710322005854},{100,0},{0,151115727451828646838272}]
+[{error,badarith},{error,badarith},{error,badarith},{error,badarith},{error,badarith}]
+[{error,badarith},{error,badarith},{error,badarith},{error,badarith}]
+{17994,20861559}

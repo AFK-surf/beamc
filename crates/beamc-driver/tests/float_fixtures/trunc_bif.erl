@@ -1,4 +1,4 @@
-%% Track 10A fixture: inline `erlang:trunc/1` (small integer → itself, boxed float with
+%% Track 10A fixture: inline `erlang:trunc/1`, `rem/2` and `div/2` (small integer → itself, boxed float with
 %% |x| < 2^59 → hardware truncation) against OTP semantics: signs, -0.0, the 2^59 fixnum
 %% boundary on both sides, huge floats and bignums (slow path, bignum results), non-numbers
 %% (`badarg` through `try`, `catch` and guard fail edges), and a loop with live values and
@@ -27,7 +27,27 @@ main() ->
     out([guard_t(?MODULE:id(X)) || X <- [3.5, 2.9, -10.1, 1 bsl 80, baz, 4]]),
     out(sum_loop(?MODULE:id(200000), ?MODULE:id(0.75), 0, [])),
     out(mixed_loop(?MODULE:id(5000), 0)),
+    divrem(),
     ok.
+
+%% ---- rem / div (small fast path; zero / -1 divisors, bignums, floats: the BIF) ----
+divrem() ->
+    Ps = [{7, 2}, {-7, 2}, {7, -2}, {-7, -2}, {0, 5}, {5, 7}, {576460752303423487, 3},
+          {-576460752303423488, 7}, {-576460752303423488, -1}, {576460752303423487, -1},
+          {123456789012345678901234567890, 97}, {100, 1 bsl 70}, {-(1 bsl 80), -(1 bsl 3)}],
+    out([{r(?MODULE:id(A), ?MODULE:id(B)), d(?MODULE:id(A), ?MODULE:id(B))} || {A, B} <- Ps]),
+    out([try_any(fun() -> r(?MODULE:id(A), ?MODULE:id(B)) end) || {A, B} <- [{1, 0}, {1.0, 2}, {3, 2.0}, {a, 1}, {0, 0}]]),
+    out([try_any(fun() -> d(?MODULE:id(A), ?MODULE:id(B)) end) || {A, B} <- [{1, 0}, {1.0, 2}, {3, 2.0}, {a, 1}]]),
+    out(lcg(?MODULE:id(42), ?MODULE:id(300000), 0)).
+
+r(A, B) -> A rem B.
+d(A, B) -> A div B.
+
+%% fasta's generator: rem in a hot loop with a live accumulator.
+lcg(S, 0, Acc) -> {S, Acc};
+lcg(S, N, Acc) ->
+    S2 = (S * 3877 + 29573) rem 139968,
+    lcg(S2, N - 1, Acc + S2 div 1000).
 
 t(X) -> trunc(X).
 

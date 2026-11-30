@@ -176,7 +176,7 @@ struct KeyCtx<'a> {
     nothrow: &'a [bool],
     exported: Vec<bool>,
     regalloc: &'a [FuncRegAllocWitness],
-    /// `FuncId` -> index of its first witness (`mach::find_witness`).
+    /// `FuncId` -> index of the witness `mach::find_witness` picks.
     witness_of: HashMap<u32, usize>,
 }
 
@@ -619,6 +619,10 @@ fn put_prim(w: &mut W, p: &PrimOp) {
             w.u8(25);
             put_float_op(w, *o);
         }
+        PrimOp::FloatCmp(c) => {
+            w.u8(49);
+            put_cmp(w, *c);
+        }
         PrimOp::CheckTimeout => w.u8(26),
         PrimOp::RecvNext => w.u8(27),
         PrimOp::RecvTimeout => w.u8(28),
@@ -702,6 +706,9 @@ fn put_prim(w: &mut W, p: &PrimOp) {
                 InlineBif::ByteSize => 4,
                 InlineBif::BitSize => 5,
                 InlineBif::MathSqrt => 6,
+                InlineBif::Trunc => 7,
+                InlineBif::Rem => 8,
+                InlineBif::Div => 9,
             });
             w.u32(*mod_atom);
             w.u32(*fun_atom);
@@ -803,6 +810,7 @@ fn get_prim(r: &mut R) -> Option<PrimOp> {
             PrimOp::BsCreateBin { unit, segments }
         }
         47 => PrimOp::NifStart,
+        49 => PrimOp::FloatCmp(get_cmp(r)?),
         48 => PrimOp::Bif {
             bif: match r.u8()? {
                 0 => InlineBif::Element,
@@ -812,6 +820,9 @@ fn get_prim(r: &mut R) -> Option<PrimOp> {
                 4 => InlineBif::ByteSize,
                 5 => InlineBif::BitSize,
                 6 => InlineBif::MathSqrt,
+                7 => InlineBif::Trunc,
+                8 => InlineBif::Rem,
+                9 => InlineBif::Div,
                 _ => return None,
             },
             mod_atom: r.u32()?,
@@ -1206,8 +1217,10 @@ pub fn compile_ssa_cached(
         }
     }
     let mut witness_of = HashMap::with_capacity(witness.regalloc.len());
-    for (k, w) in witness.regalloc.iter().enumerate() {
-        witness_of.entry(w.func.0).or_insert(k);
+    for lf in &low.functions {
+        if let Some(k) = beamc_core::mach::find_witness(&witness.regalloc, lf.ssa.id) {
+            witness_of.insert(lf.ssa.id.0, k);
+        }
     }
     let kc = KeyCtx {
         target,
