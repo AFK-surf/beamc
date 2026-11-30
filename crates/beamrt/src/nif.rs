@@ -1,1 +1,893 @@
-//! OTP 29 `erl_nif` C ABI (dynamic `dlopen` `.so` + static `.a` NIFs) (Track 5: opus-nif-dist-ets).
+//! OTP 29 `erl_nif` C ABI (NIF API 2.18): dynamic `dlopen` `.so` NIFs and
+//! statically linked `.a` NIFs (Track 5: opus-nif-dist-ets).
+//!
+//! * [`load_nif_dynamic`] — `dlopen(RTLD_NOW | RTLD_LOCAL)`, `nif_init` lookup,
+//!   version / VM-variant / function-table validation, `load` callback, export
+//!   registration (including `ERL_NIF_DIRTY_JOB_{CPU,IO}_BOUND`).
+//! * [`register_static_nif`] / [`load_nif`] — statically linked NIFs whose
+//!   `<lib>_nif_init` was linked into the executable; `erlang:load_nif/2`
+//!   resolves them by module name before trying the filesystem.
+//! * [`call_nif`] — runs a NIF with a process-bound env, executes
+//!   `enif_schedule_nif` continuations and dispatches dirty NIFs onto the dirty
+//!   CPU / IO scheduler pools.
+//! * [`api`] — every `enif_*` symbol of `erl_nif_api_funcs.h` exported with
+//!   `#[no_mangle] extern "C"`, resolvable by `dlopen`ed libraries.
+//!
+//! Executables must export the `enif_*` symbols dynamically
+//! (`-Wl,--export-dynamic-symbol=enif_*` on GNU ld / lld, `-Wl,-export_dynamic`
+//! on Apple ld) — see `.cargo/config.toml` and `beamc-driver`.
+
+pub mod api;
+pub mod atom;
+pub mod env;
+pub mod exports;
+pub mod ffi;
+pub mod heap;
+pub mod ioq;
+pub mod printf;
+pub mod resource;
+pub mod select;
+pub mod sync;
+pub mod sys;
+
+use core::ffi::{c_char, c_int, c_void, CStr};
+use env::{EnvKind, ErlNifEnv, Scheduled};
+use ffi::*;
+use heap::{OwnedTerm, Term, NON_VALUE};
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+
+pub use exports::ENIF_EXPORTS;
+
+// ---------------------------------------------------------------------------
+// Runtime hooks (installed by the scheduler / process subsystem — Track 4)
+// ---------------------------------------------------------------------------
+
+/// Services the NIF layer needs from the scheduler, mailboxes and registry.
+/// Every method has a conservative default so NIFs work before Track 4 lands.
+pub trait RuntimeHooks: Send + Sync {
+    /// Delivers `msg` to the mailbox of `to` (local or external pid). Returns
+    /// `false` when the receiver does not exist.
+    fn send(&self, _to: Term, _msg: OwnedTerm) -> bool {
+        false
+    }
+    /// `erlang:whereis/1` for registered process names.
+    fn whereis(&self, _name: Term) -> Option<Term> {
+        None
+    }
+    fn is_process_alive(&self, _pid: Term) -> bool {
+        true
+    }
+    /// Starts monitoring `pid` on behalf of resource `res`. Returns `false` if
+    /// the process is not alive. On exit call [`resource::deliver_down`].
+    fn monitor_process(
+        &self,
+        _res: *mut resource::ResourceHdr,
+        _pid: Term,
+        _mon: &ErlNifMonitor,
+    ) -> bool {
+        false
+    }
+    fn demonitor_process(&self, _res: *mut resource::ResourceHdr, _mon: &ErlNifMonitor) -> bool {
+        false
+    }
+    fn port_command(&self, _port: Term, _msg: OwnedTerm) -> bool {
+        false
+    }
+    fn is_port_alive(&self, _port: Term) -> bool {
+        false
+    }
+    fn whereis_port(&self, _name: Term) -> Option<Term> {
+        None
+    }
+}
+
+struct NoHooks;
+impl RuntimeHooks for NoHooks {}
+
+fn hooks_cell() -> &'static RwLock<Arc<dyn RuntimeHooks>> {
+    static H: OnceLock<RwLock<Arc<dyn RuntimeHooks>>> = OnceLock::new();
+    H.get_or_init(|| RwLock::new(Arc::new(NoHooks)))
+}
+
+/// Installs the runtime hooks (scheduler integration point).
+pub fn set_runtime_hooks(h: Arc<dyn RuntimeHooks>) {
+    *hooks_cell().write().unwrap_or_else(|e| e.into_inner()) = h;
+}
+
+pub fn hooks() -> Arc<dyn RuntimeHooks> {
+    hooks_cell()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+// ---------------------------------------------------------------------------
+// Scheduler thread types
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    static THREAD_TYPE: Cell<c_int> = const { Cell::new(ERL_NIF_THR_UNDEFINED) };
+}
+
+/// Marks the current OS thread as a scheduler of the given `ERL_NIF_THR_*` type.
+pub fn set_thread_type(t: c_int) {
+    THREAD_TYPE.with(|c| c.set(t));
+}
+
+pub fn thread_type() -> c_int {
+    THREAD_TYPE.with(|c| c.get())
+}
+
+struct ThreadTypeGuard(c_int);
+impl ThreadTypeGuard {
+    fn enter(t: c_int) -> Self {
+        let prev = thread_type();
+        set_thread_type(t);
+        ThreadTypeGuard(prev)
+    }
+}
+impl Drop for ThreadTypeGuard {
+    fn drop(&mut self) {
+        set_thread_type(self.0);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dirty schedulers
+// ---------------------------------------------------------------------------
+
+/// Which dirty pool a job runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirtyKind {
+    Cpu,
+    Io,
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+struct DirtyPool {
+    tx: Mutex<mpsc::Sender<Job>>,
+    threads: usize,
+}
+
+impl DirtyPool {
+    fn start(kind: DirtyKind, threads: usize) -> Self {
+        let (tx, rx) = mpsc::channel::<Job>();
+        let rx = Arc::new(Mutex::new(rx));
+        for i in 0..threads {
+            let rx = Arc::clone(&rx);
+            let name = match kind {
+                DirtyKind::Cpu => format!("dirty_cpu_{}", i + 1),
+                DirtyKind::Io => format!("dirty_io_{}", i + 1),
+            };
+            std::thread::Builder::new()
+                .name(name)
+                .spawn(move || {
+                    set_thread_type(match kind {
+                        DirtyKind::Cpu => ERL_NIF_THR_DIRTY_CPU_SCHEDULER,
+                        DirtyKind::Io => ERL_NIF_THR_DIRTY_IO_SCHEDULER,
+                    });
+                    loop {
+                        let job = rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                        match job {
+                            Ok(j) => j(),
+                            Err(_) => break,
+                        }
+                    }
+                })
+                .expect("spawn dirty scheduler");
+        }
+        DirtyPool {
+            tx: Mutex::new(tx),
+            threads,
+        }
+    }
+}
+
+fn dirty_pool(kind: DirtyKind) -> &'static DirtyPool {
+    static CPU: OnceLock<DirtyPool> = OnceLock::new();
+    static IO: OnceLock<DirtyPool> = OnceLock::new();
+    match kind {
+        DirtyKind::Cpu => CPU.get_or_init(|| {
+            let n = std::thread::available_parallelism().map_or(1, |n| n.get());
+            DirtyPool::start(DirtyKind::Cpu, n)
+        }),
+        DirtyKind::Io => IO.get_or_init(|| DirtyPool::start(DirtyKind::Io, 10)),
+    }
+}
+
+/// Number of dirty scheduler threads of `kind`.
+pub fn dirty_scheduler_count(kind: DirtyKind) -> usize {
+    dirty_pool(kind).threads
+}
+
+/// Submits `job` to a dirty pool (asynchronous; the scheduler suspends the
+/// calling process and resumes it from the job's completion).
+pub fn submit_dirty(kind: DirtyKind, job: impl FnOnce() + Send + 'static) {
+    let tx = dirty_pool(kind)
+        .tx
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    tx.send(Box::new(job)).expect("dirty pool alive");
+}
+
+fn dirty_kind(flags: u32) -> Option<DirtyKind> {
+    if flags & ERL_NIF_DIRTY_JOB_CPU_BOUND != 0 {
+        Some(DirtyKind::Cpu)
+    } else if flags & ERL_NIF_DIRTY_JOB_IO_BOUND != 0 {
+        Some(DirtyKind::Io)
+    } else {
+        None
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Modules and exports
+// ---------------------------------------------------------------------------
+
+/// One exported NIF function.
+pub struct NifExport {
+    pub module: u32,
+    pub name: u32,
+    pub arity: u32,
+    pub fptr: NifFptr,
+    pub flags: u32,
+    pub(crate) module_ptr: *const NifModule,
+}
+
+// SAFETY: function pointers and the leaked module pointer are immutable.
+unsafe impl Send for NifExport {}
+unsafe impl Sync for NifExport {}
+
+impl NifExport {
+    pub fn module(&self) -> &NifModule {
+        // SAFETY: modules are registered for the process lifetime.
+        unsafe { &*self.module_ptr }
+    }
+    pub fn dirty(&self) -> Option<DirtyKind> {
+        dirty_kind(self.flags)
+    }
+}
+
+/// A loaded NIF library bound to an Erlang module.
+pub struct NifModule {
+    pub name: String,
+    pub atom: u32,
+    pub path: Option<PathBuf>,
+    pub entry: *const ErlNifEntry,
+    pub(crate) priv_data: AtomicPtr<c_void>,
+    handle: *mut c_void,
+    pub(crate) on_halt: Mutex<Option<unsafe extern "C" fn(*mut c_void)>>,
+    pub(crate) on_unload_thread: Mutex<Option<unsafe extern "C" fn(*mut c_void)>>,
+    pub(crate) delay_halt: std::sync::atomic::AtomicBool,
+    exports: OnceLock<Vec<Arc<NifExport>>>,
+}
+
+// SAFETY: the entry table and dl handle are immutable after load.
+unsafe impl Send for NifModule {}
+unsafe impl Sync for NifModule {}
+
+impl NifModule {
+    pub fn priv_data(&self) -> *mut c_void {
+        self.priv_data.load(Ordering::Acquire)
+    }
+    pub fn exports(&self) -> &[Arc<NifExport>] {
+        self.exports.get().map_or(&[], |v| v.as_slice())
+    }
+    pub fn is_dynamic(&self) -> bool {
+        !self.handle.is_null()
+    }
+}
+
+/// `erlang:load_nif/2` error reasons (`{error, {Reason, Text}}`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NifLoadError {
+    /// `load_failed`: dlopen / nif_init lookup failed.
+    LoadFailed(String),
+    /// `bad_lib`: version, VM variant, name or function table mismatch.
+    BadLib(String),
+    /// `load`: the library's `load` callback returned non-zero.
+    Load(c_int),
+    /// `reload`: a NIF library is already loaded for this module.
+    Reload,
+    /// `upgrade`: hot upgrade is disabled in closed-world beamc.
+    Upgrade,
+}
+
+impl NifLoadError {
+    /// The `Reason` atom of `{error, {Reason, Text}}`.
+    pub fn reason(&self) -> &'static str {
+        match self {
+            NifLoadError::LoadFailed(_) => "load_failed",
+            NifLoadError::BadLib(_) => "bad_lib",
+            NifLoadError::Load(_) => "load",
+            NifLoadError::Reload => "reload",
+            NifLoadError::Upgrade => "upgrade",
+        }
+    }
+    pub fn text(&self) -> String {
+        match self {
+            NifLoadError::LoadFailed(s) => format!("Failed to load NIF library: '{s}'"),
+            NifLoadError::BadLib(s) => format!("Library {s}"),
+            NifLoadError::Load(rc) => format!("Library load-call unsuccessful ({rc})."),
+            NifLoadError::Reload => {
+                "NIF library already loaded (reload disallowed since OTP 20).".into()
+            }
+            NifLoadError::Upgrade => "Upgrade not supported by closed-world beamc.".into(),
+        }
+    }
+}
+
+impl core::fmt::Display for NifLoadError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}: {}", self.reason(), self.text())
+    }
+}
+
+impl std::error::Error for NifLoadError {}
+
+#[derive(Default)]
+struct Registry {
+    modules: HashMap<String, Arc<NifModule>>,
+    exports: HashMap<(u32, u32, u32), Arc<NifExport>>,
+    statics: HashMap<String, usize>,
+}
+
+fn registry() -> &'static RwLock<Registry> {
+    static R: OnceLock<RwLock<Registry>> = OnceLock::new();
+    R.get_or_init(|| RwLock::new(Registry::default()))
+}
+
+/// The `nif_init` entry point of a NIF library.
+pub type NifInitFn = unsafe extern "C" fn() -> *const ErlNifEntry;
+
+/// Registers a statically linked NIF library (`<lib>_nif_init` from a `.a`).
+/// The library becomes loadable via [`load_nif`] under its `ErlNifEntry::name`.
+pub fn register_static_nif(entry: &'static ErlNifEntry) -> Result<String, NifLoadError> {
+    // SAFETY: `entry.name` is a NUL-terminated static string.
+    let name =
+        unsafe { cstr(entry.name) }.ok_or_else(|| NifLoadError::BadLib("has no name".into()))?;
+    registry()
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .statics
+        .insert(name.clone(), entry as *const ErlNifEntry as usize);
+    Ok(name)
+}
+
+/// Registers a static NIF by its init function.
+///
+/// # Safety
+/// `init` must return a pointer to a static, valid `ErlNifEntry`.
+pub unsafe fn register_static_nif_init(init: NifInitFn) -> Result<String, NifLoadError> {
+    let e = init();
+    if e.is_null() {
+        return Err(NifLoadError::BadLib("init returned NULL".into()));
+    }
+    register_static_nif(&*e)
+}
+
+/// `erlang:load_nif(Path, LoadInfo)` for `module`: statically registered
+/// libraries win; otherwise `Path` (with `.so` appended when missing) is
+/// `dlopen`ed.
+pub fn load_nif(module: &str, path: &str, load_info: Term) -> Result<Arc<NifModule>, NifLoadError> {
+    let stat = registry()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .statics
+        .get(module)
+        .copied();
+    if let Some(entry) = stat {
+        return load_static(module, entry as *const ErlNifEntry, load_info);
+    }
+    let mut p = PathBuf::from(path);
+    if p.extension().is_none() || !p.exists() {
+        let mut s = p.into_os_string();
+        s.push(if cfg!(target_os = "windows") {
+            ".dll"
+        } else {
+            ".so"
+        });
+        p = PathBuf::from(s);
+    }
+    load_nif_dynamic(module, &p, load_info)
+}
+
+/// Loads a statically registered NIF for `module`.
+pub fn load_static_nif(module: &str, load_info: Term) -> Result<Arc<NifModule>, NifLoadError> {
+    let stat = registry()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .statics
+        .get(module)
+        .copied();
+    match stat {
+        Some(entry) => load_static(module, entry as *const ErlNifEntry, load_info),
+        None => Err(NifLoadError::LoadFailed(format!(
+            "no static NIF library registered for {module}"
+        ))),
+    }
+}
+
+fn load_static(
+    module: &str,
+    entry: *const ErlNifEntry,
+    load_info: Term,
+) -> Result<Arc<NifModule>, NifLoadError> {
+    install(module, None, entry, core::ptr::null_mut(), load_info)
+}
+
+/// `dlopen`s a NIF shared library and binds it to `module`.
+pub fn load_nif_dynamic(
+    module: &str,
+    so_path: &Path,
+    load_info: Term,
+) -> Result<Arc<NifModule>, NifLoadError> {
+    // Keep every `enif_*` symbol linked so the library's undefined references resolve.
+    core::hint::black_box(&ENIF_EXPORTS);
+    if registry()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .modules
+        .contains_key(module)
+    {
+        return Err(NifLoadError::Reload);
+    }
+    let cpath = resource::cstring(&so_path.to_string_lossy());
+    // SAFETY: plain dlopen of a caller-chosen library.
+    let handle = unsafe { sys::dlopen(cpath.as_ptr(), sys::RTLD_NOW | sys::RTLD_LOCAL) };
+    if handle.is_null() {
+        return Err(NifLoadError::LoadFailed(sys::last_dl_error()));
+    }
+    let mut init = unsafe { sys::dlsym(handle, c"nif_init".as_ptr()) };
+    if init.is_null() {
+        let alt = resource::cstring(&format!("{module}_nif_init"));
+        init = unsafe { sys::dlsym(handle, alt.as_ptr()) };
+    }
+    if init.is_null() {
+        unsafe { sys::dlclose(handle) };
+        return Err(NifLoadError::LoadFailed(format!(
+            "{}: undefined symbol: nif_init",
+            so_path.display()
+        )));
+    }
+    // SAFETY: `nif_init` has signature `ErlNifEntry* nif_init(void)`.
+    let init: NifInitFn = unsafe { core::mem::transmute::<*mut c_void, NifInitFn>(init) };
+    let entry = unsafe { init() };
+    match install(
+        module,
+        Some(so_path.to_path_buf()),
+        entry,
+        handle,
+        load_info,
+    ) {
+        Ok(m) => Ok(m),
+        Err(e) => {
+            unsafe { sys::dlclose(handle) };
+            Err(e)
+        }
+    }
+}
+
+/// # Safety
+/// `p` must be null or NUL-terminated.
+unsafe fn cstr(p: *const c_char) -> Option<String> {
+    if p.is_null() {
+        None
+    } else {
+        Some(CStr::from_ptr(p).to_string_lossy().into_owned())
+    }
+}
+
+fn validate_entry(
+    module: &str,
+    entry: *const ErlNifEntry,
+) -> Result<Vec<(String, u32, NifFptr, u32)>, NifLoadError> {
+    if entry.is_null() {
+        return Err(NifLoadError::BadLib("nif_init returned NULL".into()));
+    }
+    // SAFETY: entry points at a static `ErlNifEntry` provided by the library.
+    let e = unsafe { &*entry };
+    if e.major < ERL_NIF_MIN_REQUIRED_MAJOR_VERSION_ON_LOAD
+        || e.major > ERL_NIF_MAJOR_VERSION
+        || (e.major == ERL_NIF_MAJOR_VERSION && e.minor > ERL_NIF_MINOR_VERSION)
+    {
+        return Err(NifLoadError::BadLib(format!(
+            "version ({}.{}) does not match (or is not compatible with) the runtime ({}.{})",
+            e.major, e.minor, ERL_NIF_MAJOR_VERSION, ERL_NIF_MINOR_VERSION
+        )));
+    }
+    if e.minor >= 1 {
+        let variant = unsafe { cstr(e.vm_variant) }.unwrap_or_default();
+        if variant != ERL_NIF_VM_VARIANT {
+            return Err(NifLoadError::BadLib(format!(
+                "Library (vm variant {variant}) not compiled for this vm variant ({ERL_NIF_VM_VARIANT})."
+            )));
+        }
+    }
+    let lib_name = unsafe { cstr(e.name) }.unwrap_or_default();
+    if lib_name != module {
+        return Err(NifLoadError::BadLib(format!(
+            "module name '{lib_name}' does not match calling module '{module}'"
+        )));
+    }
+    if e.num_of_funcs < 0 || (e.num_of_funcs > 0 && e.funcs.is_null()) {
+        return Err(NifLoadError::BadLib("Function table is corrupt".into()));
+    }
+    let mut out = Vec::with_capacity(e.num_of_funcs as usize);
+    for i in 0..e.num_of_funcs as usize {
+        // SAFETY: `funcs` has `num_of_funcs` entries.
+        let f = unsafe { *e.funcs.add(i) };
+        let name = unsafe { cstr(f.name) }
+            .ok_or_else(|| NifLoadError::BadLib("Function name missing".into()))?;
+        let fptr = f
+            .fptr
+            .ok_or_else(|| NifLoadError::BadLib(format!("Function {name} has NULL fptr")))?;
+        if f.arity > 255 {
+            return Err(NifLoadError::BadLib(format!(
+                "Function {name}/{} has too large arity",
+                f.arity
+            )));
+        }
+        let flags = if e.minor >= 7 { f.flags } else { 0 };
+        if flags & !(ERL_NIF_DIRTY_JOB_CPU_BOUND | ERL_NIF_DIRTY_JOB_IO_BOUND) != 0
+            || flags == (ERL_NIF_DIRTY_JOB_CPU_BOUND | ERL_NIF_DIRTY_JOB_IO_BOUND)
+        {
+            return Err(NifLoadError::BadLib(format!(
+                "Illegal flags field value {flags} for NIF {name}"
+            )));
+        }
+        if name.is_empty() || name.chars().count() > atom::MAX_ATOM_CHARACTERS {
+            return Err(NifLoadError::BadLib(format!(
+                "Function name '{name}' is not a valid atom"
+            )));
+        }
+        out.push((name, f.arity, fptr, flags));
+    }
+    Ok(out)
+}
+
+fn install(
+    module: &str,
+    path: Option<PathBuf>,
+    entry: *const ErlNifEntry,
+    handle: *mut c_void,
+    load_info: Term,
+) -> Result<Arc<NifModule>, NifLoadError> {
+    let funcs = validate_entry(module, entry)?;
+    let mod_atom = atom::intern(module)
+        .map_err(|_| NifLoadError::BadLib("module name is not an atom".into()))?;
+    let m = Arc::new(NifModule {
+        name: module.to_owned(),
+        atom: mod_atom,
+        path,
+        entry,
+        priv_data: AtomicPtr::new(core::ptr::null_mut()),
+        handle,
+        on_halt: Mutex::new(None),
+        on_unload_thread: Mutex::new(None),
+        delay_halt: std::sync::atomic::AtomicBool::new(false),
+        exports: OnceLock::new(),
+    });
+    // Hold the registry write lock across `load` so concurrent loads of the same module serialize.
+    let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
+    if reg.modules.contains_key(module) {
+        return Err(NifLoadError::Reload);
+    }
+    // SAFETY: entry validated above.
+    let e = unsafe { &*entry };
+    if let Some(load) = e.load {
+        let mut priv_data: *mut c_void = core::ptr::null_mut();
+        let mut env = ErlNifEnv::new(EnvKind::Load);
+        env.module = Arc::as_ptr(&m);
+        env.load_priv = &mut priv_data;
+        drop(reg);
+        // SAFETY: calling the library's load callback per the erl_nif contract.
+        let rc = unsafe { load(&mut env, &mut priv_data, load_info as ErlNifTerm) };
+        reg = registry().write().unwrap_or_else(|e| e.into_inner());
+        if rc != 0 {
+            return Err(NifLoadError::Load(rc));
+        }
+        m.priv_data.store(priv_data, Ordering::Release);
+        if reg.modules.contains_key(module) {
+            return Err(NifLoadError::Reload);
+        }
+    }
+    let exports: Vec<Arc<NifExport>> = funcs
+        .into_iter()
+        .map(|(name, arity, fptr, flags)| {
+            Arc::new(NifExport {
+                module: mod_atom,
+                name: atom::atom(&name),
+                arity,
+                fptr,
+                flags,
+                module_ptr: Arc::as_ptr(&m),
+            })
+        })
+        .collect();
+    for x in &exports {
+        reg.exports
+            .insert((mod_atom, x.name, x.arity), Arc::clone(x));
+    }
+    let _ = m.exports.set(exports);
+    reg.modules.insert(module.to_owned(), Arc::clone(&m));
+    Ok(m)
+}
+
+/// Looks up the NIF implementing `module:function/arity`.
+pub fn lookup(module: u32, function: u32, arity: u32) -> Option<Arc<NifExport>> {
+    registry()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .exports
+        .get(&(module, function, arity))
+        .cloned()
+}
+
+/// Looks up by names.
+pub fn lookup_by_name(module: &str, function: &str, arity: u32) -> Option<Arc<NifExport>> {
+    lookup(atom::lookup(module)?, atom::lookup(function)?, arity)
+}
+
+pub fn loaded_module(module: &str) -> Option<Arc<NifModule>> {
+    registry()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .modules
+        .get(module)
+        .cloned()
+}
+
+/// Runs `on_halt` callbacks of every loaded NIF library (called at `erlang:halt/1`).
+pub fn run_on_halt() {
+    let mods: Vec<Arc<NifModule>> = registry()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .modules
+        .values()
+        .cloned()
+        .collect();
+    for m in mods {
+        let cb = *m.on_halt.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cb) = cb {
+            // SAFETY: callback registered by the library via enif_set_option.
+            unsafe { cb(m.priv_data()) };
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Calling NIFs
+// ---------------------------------------------------------------------------
+
+/// How a NIF call finished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NifOutcome {
+    /// Normal return value.
+    Return(Term),
+    /// `error` exception with this reason (`enif_raise_exception` / `enif_make_badarg`).
+    Error(Term),
+}
+
+/// Result of [`call_nif`]: the outcome's terms live in `env.heap` until the
+/// caller copies them onto the process heap and drops the env.
+pub struct NifCallResult {
+    pub env: Box<ErlNifEnv>,
+    pub outcome: NifOutcome,
+    /// Dirty pool the final step ran on, if any.
+    pub ran_dirty: Option<DirtyKind>,
+    /// Number of `enif_schedule_nif` continuations executed.
+    pub continuations: usize,
+}
+
+/// Calling-process information for a NIF call.
+#[derive(Clone, Copy)]
+pub struct Caller {
+    pub pid: Option<Term>,
+    pub ctx: *mut crate::process::ProcessCtx,
+}
+
+impl Default for Caller {
+    fn default() -> Self {
+        Caller {
+            pid: None,
+            ctx: core::ptr::null_mut(),
+        }
+    }
+}
+
+struct SendPtr<T>(*mut T);
+// SAFETY: the caller blocks until the dirty job finishes, so the pointee is never shared concurrently.
+unsafe impl<T> Send for SendPtr<T> {}
+
+fn invoke(env: &mut ErlNifEnv, fptr: NifFptr, args: &[Term], dirty: Option<DirtyKind>) -> Term {
+    let argc = args.len() as c_int;
+    let argv = args.as_ptr() as *const ErlNifTerm;
+    match dirty {
+        None => {
+            let _g = if thread_type() == ERL_NIF_THR_UNDEFINED {
+                Some(ThreadTypeGuard::enter(ERL_NIF_THR_NORMAL_SCHEDULER))
+            } else {
+                None
+            };
+            // SAFETY: erl_nif calling convention.
+            unsafe { fptr(env, argc, argv) as Term }
+        }
+        Some(kind) => {
+            let (tx, rx) = mpsc::channel::<Term>();
+            let envp = SendPtr(env as *mut ErlNifEnv);
+            let argvp = SendPtr(argv as *mut ErlNifTerm);
+            submit_dirty(kind, move || {
+                let envp = envp;
+                let argvp = argvp;
+                // SAFETY: the submitting thread blocks on `rx` until this returns.
+                let r = unsafe { fptr(envp.0, argc, argvp.0) } as Term;
+                let _ = tx.send(r);
+            });
+            rx.recv().expect("dirty scheduler returned")
+        }
+    }
+}
+
+/// Calls `nif` with `args` (which must stay valid for the call) on behalf of `caller`.
+pub fn call_nif(nif: &NifExport, args: &[Term], caller: Caller) -> NifCallResult {
+    let mut env = Box::new(ErlNifEnv::for_process(
+        nif.module_ptr,
+        caller.pid,
+        caller.ctx,
+    ));
+    let mut fptr = nif.fptr;
+    let mut flags = nif.flags;
+    let mut owned_args: Vec<Term>;
+    let mut cur_args: &[Term] = args;
+    let mut continuations = 0;
+    loop {
+        let dirty = dirty_kind(flags);
+        let r = invoke(&mut env, fptr, cur_args, dirty);
+        if env.has_exception() {
+            let reason = env.exception;
+            return NifCallResult {
+                env,
+                outcome: NifOutcome::Error(reason),
+                ran_dirty: dirty,
+                continuations,
+            };
+        }
+        match env.scheduled.take() {
+            Some(Scheduled {
+                fptr: f,
+                flags: fl,
+                args: a,
+                ..
+            }) => {
+                continuations += 1;
+                fptr = f;
+                flags = fl;
+                owned_args = a;
+                cur_args = &owned_args;
+            }
+            None => {
+                return NifCallResult {
+                    env,
+                    outcome: NifOutcome::Return(r),
+                    ran_dirty: dirty,
+                    continuations,
+                };
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// C entry points for compiled code / generated startup code
+// ---------------------------------------------------------------------------
+
+/// Registers a statically linked NIF library (`beamc-driver` emits one call per
+/// linked `.a` from the program's startup code). Returns 0 on success.
+///
+/// # Safety
+/// `init` must be a valid `nif_init`-style function.
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_register_static_nif(init: Option<NifInitFn>) -> c_int {
+    match init {
+        Some(f) => match register_static_nif_init(f) {
+            Ok(_) => 0,
+            Err(_) => -1,
+        },
+        None => -1,
+    }
+}
+
+/// `erlang:load_nif/2` runtime helper (`abi::SYM_LOAD_NIF`). `path` is a
+/// NUL-terminated file path, `module_atom` the calling module. Returns 0 on
+/// success, otherwise a positive code (1 load_failed, 2 bad_lib, 3 load, 4 reload, 5 upgrade).
+///
+/// # Safety
+/// `path` must be NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_load_nif(
+    module_atom: u64,
+    path: *const c_char,
+    load_info: u64,
+) -> c_int {
+    let Some(module) = heap::atom_text(module_atom) else {
+        return 2;
+    };
+    let path = cstr(path).unwrap_or_default();
+    match load_nif(module, &path, load_info) {
+        Ok(_) => 0,
+        Err(NifLoadError::LoadFailed(_)) => 1,
+        Err(NifLoadError::BadLib(_)) => 2,
+        Err(NifLoadError::Load(_)) => 3,
+        Err(NifLoadError::Reload) => 4,
+        Err(NifLoadError::Upgrade) => 5,
+    }
+}
+
+/// Returns the NIF implementing `module:function/arity` (or null).
+#[no_mangle]
+pub extern "C" fn beamrt_nif_lookup(
+    module_atom: u64,
+    function_atom: u64,
+    arity: u32,
+) -> *const NifExport {
+    if !heap::is_atom(module_atom) || !heap::is_atom(function_atom) {
+        return core::ptr::null();
+    }
+    match lookup(
+        heap::atom_id(module_atom),
+        heap::atom_id(function_atom),
+        arity,
+    ) {
+        Some(e) => Arc::as_ptr(&e),
+        None => core::ptr::null(),
+    }
+}
+
+// Keeps owned terms alive for `beamrt_nif_call` results until the next call on this thread.
+thread_local! {
+    static LAST_RESULT: core::cell::RefCell<Option<Box<ErlNifEnv>>> = const { core::cell::RefCell::new(None) };
+}
+
+/// Calls a NIF from compiled code. The returned term stays valid until the next
+/// `beamrt_nif_call` on the same scheduler thread (the scheduler copies it onto
+/// the process heap). On exception, `ctx.exc_class`/`exc_reason` are set and
+/// `THE_NON_VALUE` is returned.
+///
+/// # Safety
+/// `nif` from `beamrt_nif_lookup`, `argv` with `argc` live terms, `ctx` null or live.
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_nif_call(
+    ctx: *mut crate::process::ProcessCtx,
+    nif: *const NifExport,
+    argc: u32,
+    argv: *const u64,
+) -> u64 {
+    let nif = &*nif;
+    let args = if argc == 0 {
+        &[][..]
+    } else {
+        core::slice::from_raw_parts(argv, argc as usize)
+    };
+    let pid = ctx.as_ref().map(|c| c.pid);
+    let r = call_nif(nif, args, Caller { pid, ctx });
+    let out = match r.outcome {
+        NifOutcome::Return(t) => t,
+        NifOutcome::Error(reason) => {
+            if let Some(c) = ctx.as_mut() {
+                c.exc_class = beamc_core::abi::EXC_ERROR;
+                c.exc_reason = reason;
+            }
+            NON_VALUE
+        }
+    };
+    LAST_RESULT.with(|slot| *slot.borrow_mut() = Some(r.env));
+    out
+}

@@ -1,0 +1,252 @@
+//! NIF resource types and reference-counted resource objects.
+
+use super::env::{EnvKind, ErlNifEnv};
+use super::ffi::*;
+use super::sys;
+use core::ffi::{c_int, c_void};
+use core::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::HashMap;
+use std::ffi::CString;
+use std::sync::{Mutex, OnceLock, RwLock};
+
+/// A registered resource type (`ErlNifResourceType`). Types are never freed
+/// (closed world: NIF modules are never purged).
+pub struct ResourceType {
+    pub module: String,
+    pub name: String,
+    pub(crate) init: RwLock<ErlNifResourceTypeInit>,
+    pub(crate) live: AtomicUsize,
+}
+
+impl ResourceType {
+    pub fn callbacks(&self) -> ErlNifResourceTypeInit {
+        *self.init.read().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Number of live objects of this type.
+    pub fn live_objects(&self) -> usize {
+        self.live.load(Ordering::Acquire)
+    }
+}
+
+/// Header preceding every resource object's user data.
+#[repr(C, align(16))]
+pub struct ResourceHdr {
+    pub rtype: *const ResourceType,
+    refc: AtomicUsize,
+    pub size: usize,
+    /// Monitors owned by this resource (`enif_monitor_process`).
+    pub(crate) monitors: *mut Mutex<Vec<ErlNifMonitor>>,
+}
+
+pub const HDR_SIZE: usize = core::mem::size_of::<ResourceHdr>();
+const _: () = assert!(HDR_SIZE.is_multiple_of(16));
+
+struct Registry {
+    types: HashMap<(String, String), usize>,
+}
+
+fn registry() -> &'static Mutex<Registry> {
+    static R: OnceLock<Mutex<Registry>> = OnceLock::new();
+    R.get_or_init(|| {
+        Mutex::new(Registry {
+            types: HashMap::new(),
+        })
+    })
+}
+
+/// Looks up a resource type by `(module, name)`.
+pub fn find_type(module: &str, name: &str) -> Option<*const ResourceType> {
+    let r = registry().lock().unwrap_or_else(|e| e.into_inner());
+    r.types
+        .get(&(module.to_owned(), name.to_owned()))
+        .map(|&p| p as *const ResourceType)
+}
+
+/// `enif_open_resource_type_x` / `enif_init_resource_type` core.
+pub fn open_type(
+    env: &ErlNifEnv,
+    module: Option<&str>,
+    name: &str,
+    init: ErlNifResourceTypeInit,
+    flags: c_int,
+    tried: Option<&mut c_int>,
+) -> *const ResourceType {
+    if env.kind != EnvKind::Load {
+        return core::ptr::null();
+    }
+    let module = module
+        .map(str::to_owned)
+        .unwrap_or_else(|| env.module_name().to_owned());
+    let mut r = registry().lock().unwrap_or_else(|e| e.into_inner());
+    let key = (module.clone(), name.to_owned());
+    match r.types.get(&key) {
+        Some(&p) if flags & ERL_NIF_RT_TAKEOVER != 0 => {
+            // SAFETY: registered types are leaked and live forever.
+            let ty = unsafe { &*(p as *const ResourceType) };
+            *ty.init.write().unwrap_or_else(|e| e.into_inner()) = init;
+            if let Some(t) = tried {
+                *t = ERL_NIF_RT_TAKEOVER;
+            }
+            p as *const ResourceType
+        }
+        Some(_) => core::ptr::null(),
+        None if flags & ERL_NIF_RT_CREATE != 0 => {
+            let ty = Box::leak(Box::new(ResourceType {
+                module,
+                name: name.to_owned(),
+                init: RwLock::new(init),
+                live: AtomicUsize::new(0),
+            }));
+            r.types.insert(key, ty as *const ResourceType as usize);
+            if let Some(t) = tried {
+                *t = ERL_NIF_RT_CREATE;
+            }
+            ty
+        }
+        None => core::ptr::null(),
+    }
+}
+
+/// Allocates a resource object (refcount 1) and returns its user-data pointer.
+///
+/// # Safety
+/// `rtype` must be a registered resource type.
+pub unsafe fn alloc(rtype: *const ResourceType, size: usize) -> *mut c_void {
+    // SAFETY: malloc returns 16-byte aligned memory on LP64 Linux/macOS.
+    unsafe {
+        let p = sys::malloc(HDR_SIZE + size.max(1)) as *mut ResourceHdr;
+        if p.is_null() {
+            return core::ptr::null_mut();
+        }
+        p.write(ResourceHdr {
+            rtype,
+            refc: AtomicUsize::new(1),
+            size,
+            monitors: core::ptr::null_mut(),
+        });
+        (*rtype).live.fetch_add(1, Ordering::AcqRel);
+        (p as *mut u8).add(HDR_SIZE).cast()
+    }
+}
+
+/// User-data pointer → header.
+///
+/// `obj` must come from [`alloc`].
+pub fn hdr_of(obj: *const c_void) -> *mut ResourceHdr {
+    (obj as *mut u8).wrapping_sub(HDR_SIZE).cast()
+}
+
+/// Header → user-data pointer.
+pub fn obj_of(hdr: *mut ResourceHdr) -> *mut c_void {
+    (hdr as *mut u8).wrapping_add(HDR_SIZE).cast()
+}
+
+/// Increments the refcount (`enif_keep_resource`).
+///
+/// # Safety
+/// `hdr` must be a live resource the caller holds a reference to.
+pub unsafe fn keep(hdr: *mut ResourceHdr) {
+    // SAFETY: caller holds a reference.
+    unsafe { (*hdr).refc.fetch_add(1, Ordering::Relaxed) };
+}
+
+/// Current refcount.
+///
+/// # Safety
+/// `hdr` must be a live resource.
+pub unsafe fn refcount(hdr: *const ResourceHdr) -> usize {
+    // SAFETY: caller holds a reference.
+    unsafe { (*hdr).refc.load(Ordering::Acquire) }
+}
+
+/// Decrements the refcount; runs the destructor and frees at zero.
+///
+/// # Safety
+/// The caller must own one reference to the live resource `hdr`.
+pub unsafe fn release(hdr: *mut ResourceHdr) {
+    // SAFETY: caller owns one reference.
+    unsafe {
+        if (*hdr).refc.fetch_sub(1, Ordering::Release) != 1 {
+            return;
+        }
+        core::sync::atomic::fence(Ordering::Acquire);
+        let rtype = &*(*hdr).rtype;
+        if let Some(dtor) = rtype.callbacks().dtor {
+            let mut env = ErlNifEnv::new(EnvKind::Callback);
+            dtor(&mut env, obj_of(hdr));
+        }
+        if !(*hdr).monitors.is_null() {
+            let mons = Box::from_raw((*hdr).monitors);
+            let h = super::hooks();
+            for m in mons.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+                h.demonitor_process(hdr, m);
+            }
+        }
+        rtype.live.fetch_sub(1, Ordering::AcqRel);
+        sys::free(hdr.cast());
+    }
+}
+
+/// Records a monitor owned by `hdr` (used by `enif_monitor_process`).
+///
+/// # Safety
+/// `hdr` must be a live resource.
+pub unsafe fn add_monitor(hdr: *mut ResourceHdr, mon: ErlNifMonitor) {
+    // SAFETY: caller holds a reference; the monitor list is created lazily.
+    unsafe {
+        if (*hdr).monitors.is_null() {
+            (*hdr).monitors = Box::into_raw(Box::new(Mutex::new(Vec::new())));
+        }
+        (*(*hdr).monitors)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(mon);
+    }
+}
+
+/// Removes a monitor; returns whether it was active.
+///
+/// # Safety
+/// `hdr` must be a live resource.
+pub unsafe fn remove_monitor(hdr: *mut ResourceHdr, mon: &ErlNifMonitor) -> bool {
+    // SAFETY: caller holds a reference.
+    unsafe {
+        if (*hdr).monitors.is_null() {
+            return false;
+        }
+        let mut v = (*(*hdr).monitors).lock().unwrap_or_else(|e| e.into_inner());
+        match v.iter().position(|m| m == mon) {
+            Some(i) => {
+                v.swap_remove(i);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// Delivers a process-down event to a resource's `down` callback (called by the
+/// scheduler when a monitored process exits). Monitors do not keep the resource
+/// alive: releasing the last reference demonitors through the runtime hooks.
+///
+/// # Safety
+/// `hdr` must be a live resource holding monitor `mon`.
+pub unsafe fn deliver_down(hdr: *mut ResourceHdr, pid: ErlNifPid, mon: ErlNifMonitor) {
+    if !remove_monitor(hdr, &mon) {
+        return;
+    }
+    // SAFETY: the monitor held a resource reference (taken in `enif_monitor_process`).
+    unsafe {
+        let rtype = &*(*hdr).rtype;
+        if let Some(down) = rtype.callbacks().down {
+            let mut env = ErlNifEnv::new(EnvKind::Callback);
+            let mut p = pid;
+            let mut m = mon;
+            down(&mut env, obj_of(hdr), &mut p, &mut m);
+        }
+    }
+}
+
+pub(crate) fn cstring(s: &str) -> CString {
+    CString::new(s.replace('\0', "")).expect("no interior NUL")
+}

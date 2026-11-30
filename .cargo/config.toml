@@ -1,0 +1,8 @@
+# Export the `enif_*` NIF API from every executable (tests, benches, beamc-built
+# programs linked through cargo) so `dlopen`ed NIF libraries resolve them, like
+# `beam.smp` which is linked with `-rdynamic`.
+[target.'cfg(target_os = "linux")']
+rustflags = ["-C", "link-arg=-Wl,--export-dynamic-symbol=enif_*"]
+
+[target.'cfg(target_os = "macos")']
+rustflags = ["-C", "link-arg=-Wl,-export_dynamic"]
