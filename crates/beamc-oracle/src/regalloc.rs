@@ -7,7 +7,8 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use beamc_core::opt::regcheck::{allocatable, liveness, value_in_fpr};
+use beamc_core::lower_rt;
+use beamc_core::opt::regcheck::{allocatable, value_in_fpr};
 use beamc_core::opt::{cfg, ir};
 use beamc_core::ssa::{SsaFunction, ValId};
 use beamc_core::witness::{FuncRegAllocWitness, PhysLoc};
@@ -44,8 +45,11 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
     let nv = f.val_types.len();
     let g = cfg::build(f);
     let loops = cfg::natural_loops(f, &g);
-    let live_in = liveness(f);
-    let webs = beamc_core::lower_rt::bs_webs(f);
+    // Exactly the verified core's liveness (`mach::validate_regalloc` checks against it), as
+    // sparse sorted lists: O(blocks + instructions + live volume) instead of dense bitsets
+    // cloned per instruction (Track 10A: quadratic on 2,000-clause `select_val` functions).
+    let lv = lower_rt::compute_liveness(f);
+    let webs = lower_rt::bs_webs_lv(f, &lv);
     let mut ig = Interference {
         edges: HashSet::new(),
         adj: vec![Vec::new(); nv],
@@ -54,43 +58,36 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
         cost: vec![0.0; nv],
         present: vec![false; nv],
     };
+    // Every defined value needs a location — unreachable blocks included: the validator checks
+    // every block (Track 10A: values defined only in unreachable blocks were left without a
+    // location, so the whole witness was rejected with "defined value without location").
     let defs = cfg::def_sites(f);
     for (v, d) in defs.iter().enumerate() {
-        if let cfg::DefSite::Param { block, .. } | cfg::DefSite::Instr { block, .. } = d {
-            if g.reachable(*block as usize) {
-                ig.present[v] = true;
-            }
+        if let cfg::DefSite::Param { .. } | cfg::DefSite::Instr { .. } | cfg::DefSite::Multi = d {
+            ig.present[v] = true;
         }
     }
-    // Set bits by word scan (Track 7C: was a `0..nv` probe per instruction, i.e.
-    // O(instrs × values) per function — quadratic on large straight-line functions).
-    let members = |s: &beamc_core::opt::util::BitSet| -> Vec<u32> {
-        let mut out = Vec::new();
-        for (w, &word) in s.words.iter().enumerate() {
-            let mut bits = word;
-            while bits != 0 {
-                let x = w * 64 + bits.trailing_zeros() as usize;
-                if x < nv {
-                    out.push(x as u32);
-                }
-                bits &= bits - 1;
-            }
+    // Reachable blocks in RPO first (move order drives coalescing), then unreachable ones.
+    let mut order: Vec<usize> = g.rpo.iter().map(|&b| b as usize).collect();
+    let mut in_rpo = vec![false; f.blocks.len()];
+    for &b in &order {
+        in_rpo[b] = true;
+    }
+    for (b, seen) in in_rpo.iter().enumerate() {
+        if !seen {
+            order.push(b);
         }
-        out
-    };
-    for &b in &g.rpo {
-        let b = b as usize;
+    }
+    for &b in &order {
         let blk = &f.blocks[b];
-        let weight = 10f64.powi(loops.depth[b].min(6) as i32);
-        let mut live = beamc_core::opt::util::BitSet::new(nv);
-        let mut succ = Vec::new();
-        ir::term_succs(&blk.term, &mut succ);
-        for s in &succ {
-            live.union_with(&live_in[s.0 as usize]);
-        }
+        // Unreachable blocks only constrain (interference, spills): no cost, no move hints.
+        let weight = if in_rpo[b] { 10f64.powi(loops.depth[b].min(6) as i32) } else { 0.0 };
+        let det = lower_rt::block_live_detail(f, &lv, b);
         // moves: block args -> params
         let mut arms = Vec::new();
-        ir::term_arms(&blk.term, &mut arms);
+        if in_rpo[b] {
+            ir::term_arms(&blk.term, &mut arms);
+        }
         for (arm, tb) in arms {
             if let Some(args) = ir::arm_args(&blk.term, arm) {
                 for (k, a) in args.iter().enumerate() {
@@ -101,51 +98,38 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
         let mut tmp = Vec::new();
         ir::term_uses(&blk.term, &mut tmp);
         for u in &tmp {
-            live.insert(u.0 as usize);
             ig.cost[u.0 as usize] += weight;
         }
-        for ins in blk.instrs.iter().rev() {
-            let side = ir::instr_side_exit(ins);
+        for (k, ins) in blk.instrs.iter().enumerate().rev() {
             let mut ds = Vec::new();
             ir::instr_defs(ins, &mut ds);
-            let mut after = live.clone();
-            if let Some(t) = side {
-                after.union_with(&live_in[t.0 as usize]);
-            }
-            let after_m = members(&after);
+            let after = lower_rt::union_sorted(det.after(k), det.side(k));
             for d in &ds {
                 ig.cost[d.0 as usize] += weight;
-                for &v in &after_m {
-                    ig.add(d.0, v);
+                for &v in &after {
+                    ig.add(d.0, v.0);
                 }
                 for e in &ds {
                     ig.add(d.0, e.0);
                 }
             }
             if ir::is_call_like_w(f, &webs, ins) {
-                for &v in &after_m {
-                    if !ds.iter().any(|d| d.0 == v) {
-                        ig.must_spill[v as usize] = true;
+                for &v in &after {
+                    if !ds.iter().any(|d| d.0 == v.0) {
+                        ig.must_spill[v.0 as usize] = true;
                     }
                 }
-            }
-            for d in &ds {
-                live.clear_bit(d.0 as usize);
             }
             let mut us = Vec::new();
             ir::instr_uses(ins, &mut us);
             for u in &us {
-                live.insert(u.0 as usize);
                 ig.cost[u.0 as usize] += weight;
             }
-            if let Some(t) = side {
-                live.union_with(&live_in[t.0 as usize]);
-            }
         }
-        let top = members(&live);
+        let top = det.before(0);
         for p in &blk.params {
-            for &v in &top {
-                ig.add(p.0, v);
+            for &v in top {
+                ig.add(p.0, v.0);
             }
             for q in &blk.params {
                 ig.add(p.0, q.0);
@@ -507,6 +491,20 @@ pub struct RegAllocStats {
 }
 
 pub fn allocate_function(f: &SsaFunction, target: Target) -> (FuncRegAllocWitness, RegAllocStats) {
+    // The witness is validated against the *lowered* function, whose V4 `split_wide_ops`
+    // rewrites every >16-operand `Prim` into chained chunks with fresh intermediate values
+    // (the other V4 rewrites only add `RedsCheck` / `HeapCheck`, which define nothing).
+    // Allocating on the unsplit function left those values without a location, so the whole
+    // witness was rejected ("defined value without location": 68 Elixir stdlib + 8 cowlib
+    // functions, and `Plug.Debugger.template_html/1` fell back to linear scan). Fresh values
+    // and instruction shapes do not depend on the `all` atom id, so `0` is fine here.
+    let split;
+    let f = if lower_rt::has_wide_ops(f) {
+        split = lower_rt::split_wide_ops(f, 0);
+        &split
+    } else {
+        f
+    };
     let ig = build_interference(f);
     let nv = f.val_types.len();
     let mut loc: Vec<Option<PhysLoc>> = vec![None; nv];
