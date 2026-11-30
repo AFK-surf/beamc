@@ -29,20 +29,53 @@ unsafe impl Send for Block {}
 /// Blocks at least this large (128 KiB: glibc serves them with fresh `mmap`ed or trimmed
 /// pages) are recycled through a per-thread pool instead of being freed.
 const POOL_MIN_WORDS: usize = 16 * 1024;
-/// At most this many pooled blocks per thread...
+/// At most this many pooled large blocks per thread...
 const POOL_MAX_BLOCKS: usize = 8;
 /// ...holding at most this many words (64 MiB).
 const POOL_MAX_WORDS: usize = 8 * 1024 * 1024;
+/// Smaller blocks of the heap-size ladder (young heaps of processes with little live data, collected every few
+/// microseconds in allocation-heavy loops, Track 12B) have a pool of their own, so a
+/// minor GC swaps its from-space for a warm block of the same size instead of a
+/// `malloc` / `free` pair: at most this many per thread...
+const SMALL_POOL_MAX_BLOCKS: usize = 16;
+/// ...holding at most this many words (1 MiB).
+const SMALL_POOL_MAX_WORDS: usize = 128 * 1024;
 
-/// Per-thread pool of freed large blocks, reused by exact size (Track 9C). A GC allocates
-/// a fresh to-space and frees the from-space every cycle; with heap sizes on OTP's
-/// Fibonacci ladder the next cycle usually asks for exactly a size just freed, so a
-/// steady-state GC (pidigits' bignums, any allocation-heavy loop) reuses warm, already
-/// mapped memory instead of page-faulting a new `mmap` (and `munmap`ping the old one,
-/// which IPIs every other scheduler for the TLB shootdown).
+/// Per-thread pool of freed blocks, reused by exact size (Track 9C, small blocks Track
+/// 12B). A GC allocates a fresh to-space and frees the from-space every cycle; with heap
+/// sizes on OTP's Fibonacci ladder the next cycle usually asks for exactly a size just
+/// freed, so a steady-state GC reuses warm, already mapped memory instead of page-faulting
+/// a new `mmap` (and `munmap`ping the old one, which IPIs every other scheduler for the
+/// TLB shootdown) or taking the allocator's locks.
 struct BlockPool {
     blocks: Vec<(usize, *mut u64)>,
     words: usize,
+}
+
+impl BlockPool {
+    const fn new() -> Self {
+        BlockPool { blocks: Vec::new(), words: 0 }
+    }
+    /// A pooled block of exactly `words` words (most recently freed first).
+    fn take(&mut self, words: usize) -> Option<*mut u64> {
+        let i = self.blocks.iter().rposition(|&(w, _)| w == words)?;
+        let (_, ptr) = self.blocks.swap_remove(i);
+        self.words -= words;
+        Some(ptr)
+    }
+    /// Keeps a freed block, dropping the oldest ones beyond the limits.
+    fn put(&mut self, words: usize, ptr: *mut u64, max_blocks: usize, max_words: usize) {
+        while !self.blocks.is_empty()
+            && (self.blocks.len() >= max_blocks || self.words + words > max_words)
+        {
+            let (w, old) = self.blocks.remove(0);
+            self.words -= w;
+            // SAFETY: pooled blocks were allocated by `Block::new` with `w` words.
+            unsafe { dealloc(old as *mut u8, Layout::array::<u64>(w).expect("layout")) }
+        }
+        self.blocks.push((words, ptr));
+        self.words += words;
+    }
 }
 
 impl Drop for BlockPool {
@@ -54,23 +87,29 @@ impl Drop for BlockPool {
     }
 }
 
+/// `(small, large)` pools of this thread.
+type Pools = (BlockPool, BlockPool);
+
 thread_local! {
-    static BLOCK_POOL: core::cell::RefCell<BlockPool> = const {
-        core::cell::RefCell::new(BlockPool { blocks: Vec::new(), words: 0 })
+    static BLOCK_POOL: core::cell::RefCell<Pools> = const {
+        core::cell::RefCell::new((BlockPool::new(), BlockPool::new()))
     };
 }
 
 impl Block {
     pub fn new(words: usize) -> Self {
         let words = words.max(1);
-        if words >= POOL_MIN_WORDS {
+        // Message and BIF fragments (arbitrary small sizes) never touch the pools.
+        let large = words >= POOL_MIN_WORDS;
+        if large || crate::process::is_ladder_size(words) {
             let reused = BLOCK_POOL
                 .try_with(|p| {
                     let mut p = p.try_borrow_mut().ok()?;
-                    let i = p.blocks.iter().rposition(|&(w, _)| w == words)?;
-                    let (_, ptr) = p.blocks.swap_remove(i);
-                    p.words -= words;
-                    Some(ptr)
+                    if large {
+                        p.1.take(words)
+                    } else {
+                        p.0.take(words)
+                    }
                 })
                 .ok()
                 .flatten();
@@ -106,23 +145,21 @@ impl Block {
 impl Drop for Block {
     fn drop(&mut self) {
         let (ptr, words) = (self.ptr, self.words);
-        if (POOL_MIN_WORDS..=POOL_MAX_WORDS).contains(&words) {
+        // Small blocks only when they are heap sizes (young / old heaps): fragment chunks
+        // of arbitrary sizes would only evict reusable blocks.
+        if words <= POOL_MAX_WORDS
+            && (words >= POOL_MIN_WORDS || crate::process::is_ladder_size(words))
+        {
             let pooled = BLOCK_POOL
                 .try_with(|p| {
                     let Ok(mut p) = p.try_borrow_mut() else {
                         return false;
                     };
-                    // Make room: drop the oldest blocks first.
-                    while !p.blocks.is_empty()
-                        && (p.blocks.len() >= POOL_MAX_BLOCKS || p.words + words > POOL_MAX_WORDS)
-                    {
-                        let (w, old) = p.blocks.remove(0);
-                        p.words -= w;
-                        // SAFETY: pooled blocks were allocated by `Block::new` with `w` words.
-                        unsafe { dealloc(old as *mut u8, Layout::array::<u64>(w).expect("layout")) }
+                    if words >= POOL_MIN_WORDS {
+                        p.1.put(words, ptr, POOL_MAX_BLOCKS, POOL_MAX_WORDS);
+                    } else {
+                        p.0.put(words, ptr, SMALL_POOL_MAX_BLOCKS, SMALL_POOL_MAX_WORDS);
                     }
-                    p.blocks.push((words, ptr));
-                    p.words += words;
                     true
                 })
                 .unwrap_or(false);

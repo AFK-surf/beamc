@@ -399,7 +399,8 @@ crate::blocking_thunk!(
 // ------------------------------------------------------------------------------------------
 
 /// `beamc_xret` of the registered program (falls back to the runtime's own copy).
-static XRET: AtomicUsize = AtomicUsize::new(0);
+/// Read by every resolver call that runs a BIF: kept off lines that other globals write.
+static XRET: crate::pad::CachePadded<AtomicUsize> = crate::pad::CachePadded::new(AtomicUsize::new(0));
 
 /// Address of the BEAM-ABI "return `x_regs[0]`" stub resolvers hand out after running a
 /// BIF or NIF themselves.

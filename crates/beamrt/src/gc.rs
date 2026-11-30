@@ -26,17 +26,22 @@
 
 use crate::binary::BsMatchState;
 use crate::heap::{self, Block, HeapFrag, TermAlloc};
-use crate::process::{next_heap_size, Process};
+use crate::pad::StripedCounter;
+use crate::process::{
+    next_heap_size, prev_heap_size, Process, YOUNG_ADAPT_MAX, YOUNG_GROW_GCS_PER_SLICE,
+};
 use crate::term::{header_arity, header_subtag, Eterm};
 use beamc_core::abi::{self, GcLocKind, GcRootKind, PclnEntry, StackMapEntry};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
-/// Global GC statistics (all processes).
-pub static GC_MINOR: AtomicU64 = AtomicU64::new(0);
-pub static GC_MAJOR: AtomicU64 = AtomicU64::new(0);
-pub static GC_WORDS_COPIED: AtomicU64 = AtomicU64::new(0);
-pub static GC_WORDS_RECLAIMED: AtomicU64 = AtomicU64::new(0);
+/// Global GC statistics (all processes). Striped per scheduler thread (Track 12B): a
+/// minor GC is frequent (every few microseconds per scheduler in allocation-heavy loops)
+/// and these used to be four shared atomics every scheduler wrote on every collection.
+pub static GC_MINOR: StripedCounter = StripedCounter::new();
+pub static GC_MAJOR: StripedCounter = StripedCounter::new();
+pub static GC_WORDS_COPIED: StripedCounter = StripedCounter::new();
+pub static GC_WORDS_RECLAIMED: StripedCounter = StripedCounter::new();
 
 // ------------------------------------------------------------------------------------------
 // Code map (stack maps + pc→line tables per compiled module)
@@ -56,7 +61,7 @@ static CODE: RwLock<Option<Arc<Vec<Arc<CodeModule>>>>> = RwLock::new(None);
 /// Bumped by every registration; readers keep a per-thread snapshot of the code map and
 /// only take the lock when it changed (Track 9C: stack walks for GC and exceptions run on
 /// every scheduler, and the `RwLock` reader count was one cache line they all bounced).
-static CODE_GEN: AtomicU64 = AtomicU64::new(1);
+static CODE_GEN: crate::pad::CachePadded<AtomicU64> = crate::pad::CachePadded::new(AtomicU64::new(1));
 
 type CodeMap = Arc<Vec<Arc<CodeModule>>>;
 
@@ -301,6 +306,13 @@ impl Collector {
                 os = upto;
                 progress = true;
             }
+            // No spill (the usual case): no chunk list to build.
+            if self.to.spill.is_empty() {
+                if !progress {
+                    break;
+                }
+                continue;
+            }
             let chunks = self.to.spill.chunks_info();
             spill_scanned.resize(chunks.len(), 0);
             for (i, (start, used)) in chunks.into_iter().enumerate() {
@@ -364,7 +376,45 @@ pub fn collect_at_call(p: &mut Process, arity: usize) -> bool {
     true
 }
 
+/// Allocation-rate adaptation of the young heap (Track 12B). The young heap is normally
+/// sized by live data (`2 * last_live + need`, at least `min_heap`), so a process whose
+/// live set is tiny but which allocates fast (nbody's planet tuples, fannkuchredux's
+/// permutation lists) collected every few hundred words: ~1 us of fixed cost per GC
+/// (stack walk, block swap), 50-70% of their run time. A process that collects
+/// `YOUNG_GROW_GCS_PER_SLICE` times within one scheduling slice gets a young target one
+/// heap-size step larger, up to `YOUNG_ADAPT_MAX`; the first GC of a later slice after a
+/// slice with fewer than two GCs steps it back down (an idle or slow process returns to
+/// `min_heap` as it keeps collecting), and an explicit fullsweep (`garbage_collect/0`,
+/// `fullsweep_after`) resets it. Processes that collect at most once per slice (message
+/// passing rings, servers) never grow. A GC pause copies live data only, so a larger young
+/// heap never lengthens a pause: soft real-time is unchanged.
+fn adapt_young_target(p: &mut Process) {
+    let slice = p.context_switches;
+    let h = &mut p.heap;
+    if h.minor_since_major >= h.fullsweep_after {
+        h.young_target = h.min_heap;
+        h.gc_slice = slice;
+        h.slice_gcs = 1;
+        return;
+    }
+    if h.gc_slice == slice {
+        h.slice_gcs = h.slice_gcs.saturating_add(1);
+        if h.slice_gcs >= YOUNG_GROW_GCS_PER_SLICE && h.young_target < YOUNG_ADAPT_MAX {
+            h.young_target = next_heap_size(h.young_target + 1).min(YOUNG_ADAPT_MAX);
+        }
+    } else {
+        if h.slice_gcs < 2 && h.young_target > h.min_heap {
+            h.young_target = prev_heap_size(h.young_target).max(h.min_heap);
+        }
+        h.gc_slice = slice;
+        h.slice_gcs = 1;
+    }
+}
+
 fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) {
+    if retries == 0 {
+        adapt_young_target(p);
+    }
     let young_start = p.heap.young.start() as usize;
     let htop = p.ctx.heap_top as usize;
     let high_water = p.heap.high_water.clamp(young_start, htop);
@@ -394,7 +444,8 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     }
 
     // From-space ranges.
-    let mut from: Vec<(usize, usize, bool)> = Vec::new();
+    let mut from = std::mem::take(&mut p.heap.gc_from);
+    from.clear();
     from.push((young_start, htop, false));
     for f in &p.heap.frags {
         from.extend(f.ranges().map(|(s, e)| (s, e, false)));
@@ -412,7 +463,12 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     from.sort_unstable_by_key(|r| r.0);
     let before_words: usize = from.iter().map(|r| (r.1 - r.0) / 8).sum();
 
-    let size = next_heap_size(p.heap.min_heap.max(2 * p.heap.last_live + need));
+    let size = next_heap_size(
+        p.heap
+            .min_heap
+            .max(p.heap.young_target)
+            .max(2 * p.heap.last_live + need),
+    );
     let block = Block::new(size);
     let top = block.start();
     let (old_top, old_end) = match (&p.heap.old, major) {
@@ -482,18 +538,21 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
 
     // ---- install new spaces ----
     let ToSpace { block, top, spill } = c.to;
+    let copied = c.copied;
+    let new_old_top = c.old_top;
+    p.heap.gc_from = c.from;
     let young_live = (top as usize - block.start() as usize) / 8;
     let spill_words = spill.used_words();
     if major {
         p.heap.old = None;
         p.heap.old_top = 0;
-        GC_MAJOR.fetch_add(1, Ordering::Relaxed);
+        GC_MAJOR.add(1);
         p.heap.minor_since_major = 0;
     } else {
-        if !c.old_top.is_null() {
-            p.heap.old_top = c.old_top as usize;
+        if !new_old_top.is_null() {
+            p.heap.old_top = new_old_top as usize;
         }
-        GC_MINOR.fetch_add(1, Ordering::Relaxed);
+        GC_MINOR.add(1);
         p.heap.minor_since_major += 1;
     }
     p.heap.frags.clear();
@@ -510,10 +569,10 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     let live = young_live + spill_words;
     p.heap.last_live = live;
     p.heap.gc_count += 1;
-    let reclaimed = before_words.saturating_sub(c.copied) as u64;
+    let reclaimed = before_words.saturating_sub(copied) as u64;
     p.heap.words_reclaimed += reclaimed;
-    GC_WORDS_COPIED.fetch_add(c.copied as u64, Ordering::Relaxed);
-    GC_WORDS_RECLAIMED.fetch_add(reclaimed, Ordering::Relaxed);
+    GC_WORDS_COPIED.add(copied as i64);
+    GC_WORDS_RECLAIMED.add(reclaimed as i64);
 
     if p.heap_free() < need && retries < 2 {
         // Survivors spilled or the estimate was low: an exact-size fullsweep. A minor pass

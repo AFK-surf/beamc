@@ -73,6 +73,18 @@ fn flat_vals(m: Eterm) -> &'static [u64] {
     &m.payload()[1 + n..1 + 2 * n]
 }
 
+/// Address of the value word of key `k` in the flat map `m`, if `m` is a flat map holding
+/// `k` (for in-place updates of a map nobody else can see: the process dictionary).
+pub fn flat_value_slot(m: Eterm, k: Eterm) -> Option<*mut u64> {
+    let (kind, n) = meta(m);
+    if kind != KIND_FLAT {
+        return None;
+    }
+    let i = flat_keys(m).iter().position(|&x| key_eq(Eterm(x), k))?;
+    // Payload word 0 is the meta word, then `n` keys, then `n` values.
+    Some(unsafe { m.boxed_ptr().add(2 + n as usize + i) })
+}
+
 #[inline]
 fn key_eq(a: Eterm, b: Eterm) -> bool {
     a.0 == b.0 || (!a.is_immed() && !b.is_immed() && term::eq_exact(a, b))

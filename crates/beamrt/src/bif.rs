@@ -213,8 +213,22 @@ pub fn bitop<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, op: u8) -> Bi
 }
 
 pub fn bsl<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
-    let n = y.as_small().ok_or_else(Exc::badarith)?;
     let v = int_of(x)?;
+    let n = match y.as_small() {
+        Some(n) => n,
+        // A bignum shift, as in ERTS: right (negative) gives 0 / -1, left gives 0 for 0
+        // and `system_limit` for anything else (`1 bsl (1 bsl 80)`).
+        None => {
+            let s = int_of(y)?;
+            return if s.neg {
+                Ok(Eterm::small(if v.neg { -1 } else { 0 }))
+            } else if v.is_zero() {
+                Ok(Eterm::small(0))
+            } else {
+                Err(Exc::system_limit())
+            };
+        }
+    };
     if n >= 0 {
         if n > (1 << 26) && !v.is_zero() {
             return Err(Exc::system_limit());
@@ -226,11 +240,28 @@ pub fn bsl<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
 }
 
 pub fn bsr<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
-    let n = y.as_small().ok_or_else(Exc::badarith)?;
-    bsl(a, x, Eterm::small(-n))
+    match y.as_small() {
+        Some(n) => bsl(a, x, Eterm::small(-n)),
+        // Bignum shift amount: `bsl` by its negation (see `bsl`).
+        None => {
+            let v = int_of(x)?;
+            if !int_of(y)?.neg {
+                Ok(Eterm::small(if v.neg { -1 } else { 0 }))
+            } else if v.is_zero() {
+                Ok(Eterm::small(0))
+            } else {
+                Err(Exc::system_limit())
+            }
+        }
+    }
 }
 
+/// Unary `-`: a float is negated by its sign bit (`-(0.0) =:= -0.0`, as in ERTS), an
+/// integer is `0 - x`.
 fn neg<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm) -> BifResult {
+    if x.is_float() {
+        return float_result(a, -x.float_value());
+    }
     sub(a, Eterm::small(0), x)
 }
 
@@ -1505,6 +1536,24 @@ fn dict_map(p: &mut Process) -> Eterm {
 }
 fn b_put(p: &mut Process, a: &[Eterm]) -> BifResult {
     let d = dict_map(p);
+    // Replacing the value of an existing key in place (Track 12B: fannkuchredux's
+    // `put(R, get(R) - 1)` allocated a fresh copy of the dictionary on every call). The
+    // dictionary map is reachable from `p.dict` only (`get/0`, `get_keys/0`, `erase/0` build
+    // new terms from it), so nothing can observe the mutation. A young map is copied and
+    // rescanned by the next GC, so any value may go there; a map in the old heap only takes
+    // an immediate (an old-to-young pointer would be missed by a minor GC); anything else
+    // (fragments, a hash-trie map) builds a new map as before.
+    if let Some(slot) = crate::map::flat_value_slot(d, a[0]) {
+        let addr = d.boxed_ptr() as usize;
+        let young = addr >= p.heap.young.start() as usize && addr < p.ctx.heap_top as usize;
+        let old_heap = p.heap.old.as_ref().is_some_and(|b| addr >= b.start() as usize && addr < p.heap.old_top);
+        if young || (old_heap && a[1].is_immed()) {
+            // SAFETY: `slot` is a value word of the live flat map `d` (`flat_value_slot`).
+            let old = Eterm(unsafe { *slot });
+            unsafe { *slot = a[1].0 };
+            return Ok(old);
+        }
+    }
     let old = map::get(d, a[0]).unwrap_or(Eterm::UNDEFINED);
     p.dict = map::put(p, d, a[0], a[1]);
     Ok(old)
@@ -2156,7 +2205,10 @@ impl BifIndex {
 }
 
 fn index() -> &'static BifIndex {
-    static IDX: OnceLock<BifIndex> = OnceLock::new();
+    // Read by every dynamic / BIF call: alone on its cache lines (it used to share one with
+    // the ETS registry lock, written by every `ets:new/2` / `delete/1`).
+    static IDX: crate::pad::CachePadded<OnceLock<BifIndex>> =
+        crate::pad::CachePadded::new(OnceLock::new());
     IDX.get_or_init(BifIndex::build)
 }
 

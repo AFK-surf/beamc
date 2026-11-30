@@ -3680,3 +3680,148 @@ fn t11a_review_boundary_guards() {
     });
     assert_eq!(r, "normal");
 }
+
+// ------------------------------------------------------------------------------------------
+// Track 12B: OTP 29 semantics fixes, process dictionary in place, young heap adaptation
+// ------------------------------------------------------------------------------------------
+
+#[test]
+fn t12b_neg_zero_and_bignum_shifts_match_otp() {
+    let r = run(|p| {
+        // `-(0.0)` is `-0.0` (sign bit set), `-(-0.0)` is `0.0`.
+        let z = p.float(0.0);
+        let nz = p.call_bif("erlang", "-", &[z]).unwrap();
+        assert!(nz.is_float() && nz.float_value() == 0.0 && nz.float_value().is_sign_negative());
+        let pz = p.call_bif("erlang", "-", &[nz]).unwrap();
+        assert!(pz.float_value().is_sign_positive());
+        let f = p.float(2.5);
+        assert_eq!(ok(p, "erlang", "-", &[f]), "-2.5");
+        assert_eq!(ok(p, "erlang", "-", &[Eterm::small(-576460752303423488)]), "576460752303423488");
+        assert_eq!(bif(p, "erlang", "-", &[a("foo")]), Err("error:badarith".into()));
+        // Bignum shift amounts (OTP 29.1.2): left by a huge positive amount is
+        // `system_limit` unless the value is 0; right is 0 / -1.
+        let big = p.call_bif("erlang", "bsl", &[Eterm::small(1), Eterm::small(80)]).unwrap();
+        let nbig = p.call_bif("erlang", "-", &[big]).unwrap();
+        let one = Eterm::small(1);
+        let m5 = Eterm::small(-5);
+        let zero = Eterm::small(0);
+        assert_eq!(bif(p, "erlang", "bsl", &[one, big]), Err("error:system_limit".into()));
+        assert_eq!(ok(p, "erlang", "bsl", &[zero, big]), "0");
+        assert_eq!(ok(p, "erlang", "bsr", &[one, big]), "0");
+        assert_eq!(ok(p, "erlang", "bsr", &[Eterm::small(-1), big]), "-1");
+        assert_eq!(ok(p, "erlang", "bsl", &[one, nbig]), "0");
+        assert_eq!(ok(p, "erlang", "bsl", &[m5, nbig]), "-1");
+        assert_eq!(bif(p, "erlang", "bsr", &[one, nbig]), Err("error:system_limit".into()));
+        assert_eq!(ok(p, "erlang", "bsr", &[zero, nbig]), "0");
+        assert_eq!(bif(p, "erlang", "bsl", &[a("a"), big]), Err("error:badarith".into()));
+        let fl = p.float(1.0);
+        assert_eq!(bif(p, "erlang", "bsl", &[one, fl]), Err("error:badarith".into()));
+        assert_eq!(bif(p, "erlang", "bsl", &[fl, one]), Err("error:badarith".into()));
+        assert_eq!(ok(p, "erlang", "bsl", &[big, Eterm::small(-80)]), "1");
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn t12b_dictionary_put_in_place_survives_gc() {
+    let r = run(|p| {
+        for k in 1..=10 {
+            assert_eq!(ok(p, "erlang", "put", &[Eterm::small(k), Eterm::small(k * 10)]), "undefined");
+        }
+        // Old values come back; immediates and boxed values replace in place; GCs (minor
+        // and major, the map promoted to the old heap) keep every value.
+        for round in 0..2000i64 {
+            let k = Eterm::small(round % 10 + 1);
+            let prev = p.call_bif("erlang", "get", &[k]).unwrap();
+            let v = if round % 3 == 0 {
+                let s = format!("v{round}");
+                let b = p.binary(s.as_bytes());
+                p.tuple(&[b, Eterm::small(round)])
+            } else {
+                Eterm::small(round)
+            };
+            let old = p.call_bif("erlang", "put", &[k, v]).unwrap();
+            assert_eq!(format!("{old}"), format!("{prev}"));
+            if round % 97 == 0 {
+                p.gc(round % 2 == 0);
+            }
+        }
+        let all = ok(p, "erlang", "get", &[]);
+        for round in 1990..2000i64 {
+            let want = if round % 3 == 0 { format!("{{<<\"v{round}\">>,{round}}}") } else { format!("{round}") };
+            assert!(all.contains(&format!(",{want}}}")), "{all} lacks {want}");
+        }
+        assert_eq!(ok(p, "erlang", "erase", &[Eterm::small(3)]), "{<<\"v1992\">>,1992}");
+        assert_eq!(ok(p, "erlang", "get", &[Eterm::small(3)]), "undefined");
+        assert_eq!(ok(p, "erlang", "put", &[Eterm::small(3), a("x")]), "undefined");
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn t12b_young_heap_grows_with_allocation_rate_and_shrinks_back() {
+    use beamrt::process::{MIN_HEAP_SIZE, YOUNG_ADAPT_MAX};
+    let r = run(|p| {
+        let pr = p.process();
+        let slice = pr.context_switches;
+        // Many GCs in one slice: the young heap steps up to the cap.
+        for _ in 0..40 {
+            p.gc(false);
+        }
+        let pr = p.process();
+        assert_eq!(pr.heap.young_target, YOUNG_ADAPT_MAX);
+        assert_eq!(pr.heap.young.words(), YOUNG_ADAPT_MAX);
+        // One GC per slice: back down one step per slice to `min_heap`.
+        for i in 1..=40u64 {
+            p.process().context_switches = slice + i;
+            p.gc(false);
+        }
+        let pr = p.process();
+        assert_eq!(pr.heap.young_target, MIN_HEAP_SIZE);
+        assert_eq!(pr.heap.young.words(), MIN_HEAP_SIZE);
+        // Grown again, an explicit `garbage_collect/0` resets it at once.
+        for _ in 0..10 {
+            p.gc(false);
+        }
+        assert!(p.process().heap.young_target > MIN_HEAP_SIZE);
+        p.call_bif("erlang", "garbage_collect", &[]).unwrap();
+        p.gc(false);
+        assert_eq!(p.process().heap.young_target, MIN_HEAP_SIZE);
+        // Two GCs per slice never grow it.
+        for i in 0..50u64 {
+            p.process().context_switches = slice + 1000 + i;
+            p.gc(false);
+            p.gc(false);
+        }
+        assert_eq!(p.process().heap.young_target, MIN_HEAP_SIZE);
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn t12b_gc_statistics_are_striped_but_exact() {
+    use beamrt::gc::{GC_MAJOR, GC_MINOR};
+    let _g = heavy();
+    let before = GC_MINOR.load(Ordering::Relaxed) + GC_MAJOR.load(Ordering::Relaxed);
+    let n = 8;
+    let done = Arc::new(AtomicUsize::new(0));
+    let mut hs = Vec::new();
+    for _ in 0..n {
+        let d = done.clone();
+        hs.push(std::thread::spawn(move || {
+            let r = run(move |p| {
+                for _ in 0..100 {
+                    p.gc(false);
+                }
+                d.fetch_add(1, Ordering::SeqCst);
+            });
+            assert_eq!(r, "normal");
+        }));
+    }
+    for h in hs {
+        h.join().unwrap();
+    }
+    let after = GC_MINOR.load(Ordering::Relaxed) + GC_MAJOR.load(Ordering::Relaxed);
+    assert_eq!(done.load(Ordering::SeqCst), n);
+    assert!(after - before >= (n * 100) as u64, "{before} -> {after}");
+}

@@ -627,7 +627,11 @@ fn install(
 /// Set once any NIF function has been registered: until then every [`lookup`] (it is on
 /// the path of every dynamic / BIF call, `resolve_mfa_impl`) is a single relaxed load,
 /// no `RwLock`, no hashing.
-static HAS_LOADED_NIFS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Alone on its cache lines (Track 12B): it shared one with the GC statistics, so every
+/// minor GC on any scheduler made this read miss on all the others (fannkuchredux: ~18% of
+/// the CPU in `resolve_mfa`).
+static HAS_LOADED_NIFS: crate::pad::CachePadded<std::sync::atomic::AtomicBool> =
+    crate::pad::CachePadded::new(std::sync::atomic::AtomicBool::new(false));
 
 /// Looks up the NIF implementing `module:function/arity`.
 #[inline]

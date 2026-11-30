@@ -134,11 +134,31 @@ pub const ST_WAITING: u32 = 2;
 pub const ST_EXITED: u32 = 3;
 
 /// OTP's heap size progression (words), Fibonacci-like then +20%.
+const SIZES: [usize; 23] = [
+    233, 377, 610, 987, 1597, 2584, 4181, 6765, 10946, 17711, 28657, 46368, 75025, 121393,
+    196418, 317811, 514229, 832040, 1346269, 2178309, 3524578, 5702887, 9227465,
+];
+
+/// Is `words` one of the heap sizes of [`next_heap_size`]'s ladder (below its open end)?
+#[inline]
+pub fn is_ladder_size(words: usize) -> bool {
+    words >= SIZES[0] && words <= SIZES[SIZES.len() - 1] && SIZES.binary_search(&words).is_ok()
+}
+
+/// The heap size one step below `size` on the same ladder as [`next_heap_size`] (the
+/// smallest size for anything at or below it).
+pub fn prev_heap_size(size: usize) -> usize {
+    let mut prev = SIZES[0];
+    for s in SIZES {
+        if s >= size {
+            return prev;
+        }
+        prev = s;
+    }
+    prev
+}
+
 pub fn next_heap_size(need: usize) -> usize {
-    const SIZES: [usize; 23] = [
-        233, 377, 610, 987, 1597, 2584, 4181, 6765, 10946, 17711, 28657, 46368, 75025, 121393,
-        196418, 317811, 514229, 832040, 1346269, 2178309, 3524578, 5702887, 9227465,
-    ];
     for s in SIZES {
         if s >= need {
             return s;
@@ -153,6 +173,13 @@ pub fn next_heap_size(need: usize) -> usize {
 
 /// Default `min_heap_size` (words), as in OTP.
 pub const MIN_HEAP_SIZE: usize = 233;
+
+/// Largest young heap the allocation-rate adaptation grows to (words, 224 KiB; a heap
+/// sized by live data, `2 * last_live + need`, is not capped).
+pub const YOUNG_ADAPT_MAX: usize = 28657;
+/// A process collecting this many times within one scheduling slice allocates faster than
+/// its young heap can amortise the fixed cost of a collection: its young target grows.
+pub const YOUNG_GROW_GCS_PER_SLICE: u32 = 3;
 
 /// Generational per-process heap.
 pub struct ProcHeap {
@@ -177,6 +204,15 @@ pub struct ProcHeap {
     pub min_heap: usize,
     pub gc_count: u64,
     pub words_reclaimed: u64,
+    /// Young heap size the allocation-rate adaptation asks for (`min_heap` ..=
+    /// `YOUNG_ADAPT_MAX`, see `gc::adapt_young_target`).
+    pub young_target: usize,
+    /// `Process::context_switches` of the slice the last GC ran in, and the number of GCs
+    /// in that slice so far.
+    pub gc_slice: u64,
+    pub slice_gcs: u32,
+    /// Scratch from-space range list reused by every collection (no allocation per GC).
+    pub gc_from: Vec<(usize, usize, bool)>,
 }
 
 impl ProcHeap {
@@ -199,6 +235,10 @@ impl ProcHeap {
             min_heap,
             gc_count: 0,
             words_reclaimed: 0,
+            young_target: min_heap,
+            gc_slice: 0,
+            slice_gcs: 0,
+            gc_from: Vec::new(),
         }
     }
     /// Releases every off-heap reference (process exit). Memory blocks are freed on drop.

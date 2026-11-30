@@ -28,7 +28,7 @@ pub struct RcBinary {
 impl RcBinary {
     /// Takes ownership of `v`; returns a binary with refcount 1.
     pub fn from_vec(v: Vec<u8>) -> *mut RcBinary {
-        LIVE_RC_BINARIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        LIVE_RC_BINARIES.add(1);
         let mut v = std::mem::ManuallyDrop::new(v);
         let rc = Box::new(RcBinary {
             hdr: OffHeapHeader {
@@ -46,12 +46,13 @@ impl RcBinary {
     unsafe fn destroy(oh: *mut OffHeapHeader) {
         let rc = Box::from_raw(oh as *mut RcBinary);
         drop(Vec::from_raw_parts(rc.data, rc.len, rc.cap));
-        LIVE_RC_BINARIES.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        LIVE_RC_BINARIES.add(-1);
     }
 }
 
 /// Number of live refc binaries (leak detection in tests and `erlang:memory(binary)`-like stats).
-pub static LIVE_RC_BINARIES: AtomicUsize = AtomicUsize::new(0);
+/// Striped (Track 12B): every refc binary created or freed on any scheduler updates it.
+pub static LIVE_RC_BINARIES: crate::pad::StripedCounter = crate::pad::StripedCounter::new();
 
 /// Allocates a refc binary payload and tracks it in [`LIVE_RC_BINARIES`].
 pub fn new_rc(v: Vec<u8>) -> *mut RcBinary {
