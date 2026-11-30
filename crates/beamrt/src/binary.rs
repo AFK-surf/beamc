@@ -5,7 +5,7 @@ use crate::heap::{self, TermAlloc};
 use crate::term::{Eterm, OffHeapHeader};
 use beamc_core::abi;
 use core::cmp::Ordering;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering as AO};
 
 /// Invalid argument to a binary operation (mapped to `badarg` by callers).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +18,11 @@ pub struct RcBinary {
     pub len: usize,
     pub cap: usize,
     pub data: *mut u8,
+    /// Bytes `0..used` are written; `used..cap` is room for in-place appends (Track 9C,
+    /// [`bs_create`]): a binary term of exactly `used` bytes may claim the room after it
+    /// with a compare-and-swap, every shorter term over the same buffer keeps seeing only
+    /// its own prefix.
+    pub used: AtomicUsize,
 }
 
 impl RcBinary {
@@ -33,6 +38,7 @@ impl RcBinary {
             len: v.len(),
             cap: v.capacity(),
             data: v.as_mut_ptr(),
+            used: AtomicUsize::new(v.len()),
         });
         Box::into_raw(rc)
     }
@@ -377,7 +383,70 @@ pub struct BsSegment {
 /// Builds a bitstring from segments. `Err(BadArg)` means `badarg` (OTP raises
 /// `{badarg, ...}`-style errors; the caller maps it).
 pub fn bs_create<A: TermAlloc + ?Sized>(a: &mut A, segs: &[BsSegment]) -> Result<Eterm, BadArg> {
+    if let Some(t) = bs_append(a, segs)? {
+        return Ok(t);
+    }
     let mut w = BitWriter::default();
+    write_segments(&mut w, segs)?;
+    Ok(w.finish(a))
+}
+
+/// `<<Bin/binary, Tail...>>` with `Bin` a refc binary and a byte-aligned tail (the
+/// accumulate-a-binary loop: `loop(<<Buf/binary, Line/binary>>)`): the tail is written
+/// right after `Bin`'s bytes in `Bin`'s own buffer when `Bin` is the longest binary over it
+/// and the buffer has room; otherwise `Bin ++ Tail` is copied into a new buffer with as
+/// much room again, so a loop of appends costs amortized O(appended bytes) instead of
+/// O(accumulated size) per append. `Ok(None)` = not this shape (generic path).
+fn bs_append<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    segs: &[BsSegment],
+) -> Result<Option<Eterm>, BadArg> {
+    let [first, rest @ ..] = segs else {
+        return Ok(None);
+    };
+    let bin = Eterm(first.value);
+    if rest.is_empty()
+        || first.kind != BS_BINARY
+        || !bin.is_bitstring()
+        || bin.subtag() != abi::HDR_REFC_BIN
+        || Eterm(first.size).as_small().is_some()
+        || !matches!(first.unit, 0 | 1 | 8)
+    {
+        return Ok(None);
+    }
+    let mut tail = BitWriter::default();
+    write_segments(&mut tail, rest)?;
+    if !tail.bits.is_multiple_of(8) {
+        return Ok(None);
+    }
+    let rc = bin.word(1) as *mut RcBinary;
+    let size = bin.word(0) as usize;
+    let total = size + tail.bytes.len();
+    // SAFETY: a live refc binary term keeps `rc` alive; bytes `size..total` are claimed by
+    // the successful CAS (no other term can see them yet) and lie within `cap`.
+    unsafe {
+        if total <= (*rc).cap
+            && (*rc)
+                .used
+                .compare_exchange(size, total, AO::AcqRel, AO::Relaxed)
+                .is_ok()
+        {
+            core::ptr::copy_nonoverlapping(
+                tail.bytes.as_ptr(),
+                (*rc).data.add(size),
+                tail.bytes.len(),
+            );
+            (*rc).hdr.refc.fetch_add(1, AO::Relaxed);
+            return Ok(Some(heap::make_refc_binary(a, rc, total)));
+        }
+        let mut buf = Vec::with_capacity(total.saturating_mul(2).max(256));
+        buf.extend_from_slice(core::slice::from_raw_parts((*rc).data, size));
+        buf.extend_from_slice(&tail.bytes);
+        Ok(Some(heap::make_binary_from_vec(a, buf)))
+    }
+}
+
+fn write_segments(w: &mut BitWriter, segs: &[BsSegment]) -> Result<(), BadArg> {
     for s in segs {
         let v = Eterm(s.value);
         let little = s.flags & (BS_FLAG_LITTLE | BS_FLAG_NATIVE) != 0;
@@ -459,7 +528,7 @@ pub fn bs_create<A: TermAlloc + ?Sized>(a: &mut A, segs: &[BsSegment]) -> Result
             _ => return Err(BadArg),
         }
     }
-    Ok(w.finish(a))
+    Ok(())
 }
 
 fn f32_to_f16(f: f32) -> u16 {
@@ -774,6 +843,74 @@ fn read_integer<A: TermAlloc + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn whole(t: Eterm) -> BsSegment {
+        BsSegment {
+            kind: BS_BINARY,
+            flags: 0,
+            value: t.0,
+            size: crate::atom!("all").0,
+            unit: 8,
+            _pad: 0,
+        }
+    }
+
+    fn byte(v: i64) -> BsSegment {
+        BsSegment {
+            kind: BS_INTEGER,
+            flags: 0,
+            value: Eterm::small(v).0,
+            size: Eterm::small(8).0,
+            unit: 1,
+            _pad: 0,
+        }
+    }
+
+    /// `<<Acc/binary, Tail/binary>>` appends in place only from the longest binary over a
+    /// buffer: older (shorter) binaries never see later bytes, and a second append to the
+    /// same older binary gets its own copy.
+    #[test]
+    fn bs_append_in_place_keeps_every_binary_immutable() {
+        let mut f = crate::heap::HeapFrag::new();
+        let base_bytes: Vec<u8> = (0..100u8).collect();
+        let base = crate::heap::make_binary(&mut f, &base_bytes);
+        // First append: `base` has no room (exact-size buffer) -> copied with room.
+        let b1 = bs_create(&mut f, &[whole(base), byte(1)]).unwrap();
+        let rc1 = b1.word(1);
+        // Second append from the longest binary: in place, same buffer.
+        let b2 = bs_create(&mut f, &[whole(b1), byte(2), byte(3)]).unwrap();
+        assert_eq!(b2.word(1), rc1, "appended in place");
+        // Appending to `b1` again (no longer the longest): a new buffer.
+        let b3 = bs_create(&mut f, &[whole(b1), byte(9)]).unwrap();
+        assert_ne!(b3.word(1), rc1);
+        let mut want = base_bytes.clone();
+        assert_eq!(as_bytes(base).unwrap(), &want[..]);
+        want.push(1);
+        assert_eq!(as_bytes(b1).unwrap(), &want[..]);
+        let mut w3 = want.clone();
+        w3.push(9);
+        assert_eq!(as_bytes(b3).unwrap(), &w3[..]);
+        want.extend([2, 3]);
+        assert_eq!(as_bytes(b2).unwrap(), &want[..]);
+        // A long chain of appends stays correct (and amortized: few distinct buffers).
+        let mut acc = b2;
+        let mut bufs = std::collections::HashSet::new();
+        for i in 0..2000 {
+            acc = bs_create(&mut f, &[whole(acc), byte(i % 251)]).unwrap();
+            want.push((i % 251) as u8);
+            bufs.insert(acc.word(1));
+        }
+        assert_eq!(as_bytes(acc).unwrap(), &want[..]);
+        assert!(bufs.len() < 12, "{} buffers", bufs.len());
+        // Non-byte-aligned tails take the generic path.
+        let odd = BsSegment {
+            size: Eterm::small(3).0,
+            ..byte(5)
+        };
+        let t = bs_create(&mut f, &[whole(acc), odd]).unwrap();
+        assert_eq!(bit_size(t), 8 * want.len() as u64 + 3);
+    }
+
     use crate::heap::HeapFrag;
 
     fn seg(kind: u32, v: Eterm, size: i64, flags: u32) -> BsSegment {

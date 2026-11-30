@@ -373,7 +373,13 @@ fn rounding(p: &mut Process, x: Eterm, f: fn(f64) -> f64) -> BifResult {
     if !x.is_float() {
         return Err(Exc::badarg());
     }
-    Ok(Int::from_f64_trunc(f(x.float_value())).to_term(p))
+    let r = f(x.float_value());
+    // Integral floats in the small range (|r| < 2^59, exactly representable as i64): no
+    // bignum detour (fasta truncates one float per output character).
+    if r.abs() < (1u64 << 59) as f64 {
+        return Ok(Eterm::small(r as i64));
+    }
+    Ok(Int::from_f64_trunc(r).to_term(p))
 }
 fn b_trunc(p: &mut Process, a: &[Eterm]) -> BifResult {
     rounding(p, a[0], f64::trunc)
