@@ -732,6 +732,39 @@ fn t11c_float_trunc_e2e_matches_otp() {
     assert_matches_otp("float_trunc", &out);
 }
 
+/// Track 12A: every `band`/`bor`/`bxor`/`bnot`/`bsl`/`bsr` of the fixture is an inline
+/// `PrimOp::Bif` (no `CallBif` left), `mandelbrot`'s pixel packing (`Bits bsl 1`) and
+/// `fannkuchredux`'s `Index band 1` are inline too, and the program prints exactly what OTP 29
+/// prints (fixnum boundary, bignum results and operands on the slow path, constant and
+/// variable shift amounts, `badarith` through `try` / `catch` / guards, loops with GC).
+#[test]
+fn t12a_bitwise_bif_e2e_matches_otp() {
+    let raw = world(float_fixture("bitwise_bif.beam"));
+    let p = optimized(&raw);
+    let ours: Vec<&SsaFunction> = p.functions.iter().filter(|f| name(&p, f).starts_with("bitwise_bif:")).collect();
+    let ops = ["band", "bor", "bxor", "bnot", "bsl", "bsr"];
+    for f in &ours {
+        for c in call_bifs(&p, f) {
+            assert!(!ops.iter().any(|o| c.starts_with(&format!("erlang:{o}/"))), "{}: {c} not inlined", name(&p, f));
+        }
+    }
+    for b in [InlineBif::Band, InlineBif::Bor, InlineBif::Bxor, InlineBif::Bnot, InlineBif::Bsl, InlineBif::Bsr] {
+        assert!(ours.iter().any(|f| has_bif(f, b)), "{b:?} missing");
+    }
+    for (task, want) in [("mandelbrot", InlineBif::Bsl), ("fannkuchredux", InlineBif::Band)] {
+        let p = clbg_optimized(task);
+        let fs: Vec<&SsaFunction> = p.functions.iter().filter(|f| name(&p, f).starts_with(&format!("{task}:"))).collect();
+        assert!(fs.iter().any(|f| has_bif(f, want)), "{task}: no inline {want:?}");
+        for f in &fs {
+            for c in call_bifs(&p, f) {
+                assert!(!ops.iter().any(|o| c.starts_with(&format!("erlang:{o}/"))), "{task}: {c} not inlined");
+            }
+        }
+    }
+    let out = run_fixture("bitwise_bif", host_target(), libbeamrt(), &[]);
+    assert_matches_otp("bitwise_bif", &out);
+}
+
 /// The same fixture compiled for Linux AArch64 and run under `qemu-aarch64` (exercises the
 /// `fmov`/`fadd`/`fsqrt`/`scvtf` encodings, the three-address ALU fusion and every fast path).
 /// Needs `BEAMRT_LIB_AARCH64` (an `aarch64-unknown-linux-gnu` `libbeamrt.a`), `clang`,
@@ -748,7 +781,7 @@ fn t9a_inline_bif_e2e_aarch64_qemu() {
         return;
     }
     let sysroot = std::env::var("QEMU_LD_PREFIX").unwrap_or("/usr/aarch64-linux-gnu".into());
-    for module in ["inline_bif", "float_opt", "trunc_bif", "float_trunc"] {
+    for module in ["inline_bif", "float_opt", "trunc_bif", "float_trunc", "bitwise_bif"] {
         let out = run_fixture(module, beamc_core::Target::LinuxAArch64, Path::new(&lib), &["qemu-aarch64", "-L", &sysroot]);
         assert_matches_otp(module, &out);
     }

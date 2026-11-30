@@ -4645,6 +4645,96 @@ fn bif_fast_path(
             }
             put(s, dst, d)?;
         }
+        InlineBif::Band | InlineBif::Bor | InlineBif::Bxor => {
+            // Both operands small: the low nibble of `a & b` is the small tag `0xF` iff both
+            // tags are. `band` / `bor` of two tagged smalls `16x + 15`, `16y + 15` is the
+            // tagged result itself; `bxor` clears the tag, which is or-ed back. Operand
+            // locations are never written (the slow path reloads them).
+            get_into(s, args[0], s0)?;
+            let b = get(s, args[1], s1)?;
+            emit(s, MachOp::AluRR { op: AluOp::And, dst: s0, src: b });
+            if bif == InlineBif::Band {
+                emit(s, MachOp::MovRR { dst: s1, src: s0 });
+                emit(s, MachOp::AluRI { op: AluOp::And, dst: s1, imm: 0xF });
+                emit(s, MachOp::CmpRI { a: s1, imm: 0xF });
+                emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
+            } else {
+                emit(s, MachOp::AluRI { op: AluOp::And, dst: s0, imm: 0xF });
+                emit(s, MachOp::CmpRI { a: s0, imm: 0xF });
+                emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
+                get_into(s, args[0], s0)?;
+                let b2 = get(s, args[1], s1)?;
+                let op = match bif {
+                    InlineBif::Bor => AluOp::Or,
+                    _ => AluOp::Xor,
+                };
+                emit(s, MachOp::AluRR { op, dst: s0, src: b2 });
+                if bif == InlineBif::Bxor {
+                    emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 0xF });
+                }
+            }
+            let d = dst_reg(s, dst, s0)?;
+            if d != s0 {
+                emit(s, MachOp::MovRR { dst: d, src: s0 });
+            }
+            put(s, dst, d)?;
+        }
+        InlineBif::Bnot => {
+            // Small `16x + 15` xor `!0xF` = `16(-x - 1) + 15`: always a fixnum.
+            get_into(s, args[0], s0)?;
+            tag_check(s, s0, s1, 0xF, 0xF, lslow);
+            emit(s, MachOp::AluRI { op: AluOp::Xor, dst: s0, imm: -16 });
+            let d = dst_reg(s, dst, s0)?;
+            if d != s0 {
+                emit(s, MachOp::MovRR { dst: d, src: s0 });
+            }
+            put(s, dst, d)?;
+        }
+        InlineBif::Bsl | InlineBif::Bsr => {
+            // Constant small shift amount only (a variable one always takes the BIF).
+            let k = match s.plan.consts[args[1].0 as usize] {
+                Some(t) => {
+                    if (t & 0xF) == 0xF {
+                        (t as i64) >> 4
+                    } else {
+                        return Ok(false);
+                    }
+                }
+                None => return Ok(false),
+            };
+            // Left shift by `l` (negative: right shift by `-l`).
+            let l = if bif == InlineBif::Bsl { k } else { -k };
+            if l >= 60 {
+                // Every non-zero small overflows the fixnum range: the BIF builds the bignum.
+                return Ok(false);
+            }
+            get_into(s, args[0], s0)?;
+            tag_check(s, s0, s1, 0xF, 0xF, lslow);
+            if l > 0 {
+                // `v << l` is a fixnum iff shifting `16v` left by `l` and back is lossless.
+                let a = l as u8;
+                emit(s, MachOp::AluRI { op: AluOp::And, dst: s0, imm: -16 });
+                emit(s, MachOp::MovRR { dst: s1, src: s0 });
+                emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s1, amt: a });
+                emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s1, amt: a });
+                emit(s, MachOp::CmpRR { a: s1, b: s0 });
+                emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
+                emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: a });
+                emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 0xF });
+            } else if l < 0 {
+                // `(16v + 15) >> (r + 4) == floor(v / 2^r)` (the tag bits never carry into
+                // the quotient); beyond 63 the sign alone is the result (`|v| < 2^59`).
+                let r = if l < -59 { 59u8 } else { (-l) as u8 };
+                emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s0, amt: r + 4 });
+                emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: 4 });
+                emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 0xF });
+            }
+            let d = dst_reg(s, dst, s0)?;
+            if d != s0 {
+                emit(s, MachOp::MovRR { dst: d, src: s0 });
+            }
+            put(s, dst, d)?;
+        }
     }
     Ok(true)
 }
@@ -4836,7 +4926,14 @@ fn sel_bif(
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
     let arity = match bif {
-        InlineBif::Element | InlineBif::Rem | InlineBif::Div => 2,
+        InlineBif::Element
+        | InlineBif::Rem
+        | InlineBif::Div
+        | InlineBif::Band
+        | InlineBif::Bor
+        | InlineBif::Bxor
+        | InlineBif::Bsl
+        | InlineBif::Bsr => 2,
         _ => 1,
     };
     require(

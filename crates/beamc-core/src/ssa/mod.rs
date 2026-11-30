@@ -523,6 +523,22 @@ pub enum InlineBif {
     /// `erlang:'div'/2` `[dividend, divisor]` (fast path: two small integers, divisor neither
     /// 0 nor -1: hardware truncating division).
     Div,
+    /// `erlang:'band'/2` `[a, b]` (fast path: two small integers; the AND of the two tagged
+    /// words is the tagged result).
+    Band,
+    /// `erlang:'bor'/2` `[a, b]` (fast path: two small integers).
+    Bor,
+    /// `erlang:'bxor'/2` `[a, b]` (fast path: two small integers).
+    Bxor,
+    /// `erlang:'bsl'/2` `[int, shift]` (fast path: small `int`, constant small `shift`, result
+    /// still a fixnum; a negative constant shifts right).
+    Bsl,
+    /// `erlang:'bsr'/2` `[int, shift]` (fast path: small `int`, constant small `shift`; a
+    /// negative constant shifts left, with the `bsl` fixnum check).
+    Bsr,
+    /// `erlang:'bnot'/1` `[int]` (fast path: small integer; `bnot X == -X - 1` is always a
+    /// fixnum).
+    Bnot,
 }
 
 /// Binary segment kind for matching and construction.

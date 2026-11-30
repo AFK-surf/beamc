@@ -714,6 +714,12 @@ fn put_prim(w: &mut W, p: &PrimOp) {
                 InlineBif::Trunc => 7,
                 InlineBif::Rem => 8,
                 InlineBif::Div => 9,
+                InlineBif::Band => 10,
+                InlineBif::Bor => 11,
+                InlineBif::Bxor => 12,
+                InlineBif::Bsl => 13,
+                InlineBif::Bsr => 14,
+                InlineBif::Bnot => 15,
             });
             w.u32(*mod_atom);
             w.u32(*fun_atom);
@@ -832,6 +838,12 @@ fn get_prim(r: &mut R) -> Option<PrimOp> {
                 7 => InlineBif::Trunc,
                 8 => InlineBif::Rem,
                 9 => InlineBif::Div,
+                10 => InlineBif::Band,
+                11 => InlineBif::Bor,
+                12 => InlineBif::Bxor,
+                13 => InlineBif::Bsl,
+                14 => InlineBif::Bsr,
+                15 => InlineBif::Bnot,
                 _ => return None,
             },
             mod_atom: r.u32()?,
