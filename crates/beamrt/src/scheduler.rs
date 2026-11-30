@@ -464,6 +464,8 @@ impl Scheduler {
     fn stealable(&self, now: u64) -> bool {
         match self.len.load(Ordering::Relaxed) {
             0 => false,
+            // Queued max/high work is never held back by the locality grace.
+            _ if self.urgent.load(Ordering::Relaxed) > 0 => true,
             1 => {
                 !self.running.load(Ordering::Relaxed)
                     || now.saturating_sub(self.last_push_ns.load(Ordering::Relaxed))
@@ -471,6 +473,19 @@ impl Scheduler {
             }
             _ => true,
         }
+    }
+
+    /// Remaining locality grace (ns) of a lone process held back from idle peers by
+    /// [`Scheduler::stealable`], if any.
+    fn grace_left(&self, now: u64) -> Option<u64> {
+        if self.len.load(Ordering::SeqCst) != 1
+            || self.urgent.load(Ordering::Relaxed) > 0
+            || !self.running.load(Ordering::Relaxed)
+        {
+            return None;
+        }
+        let age = now.saturating_sub(self.last_push_ns.load(Ordering::Relaxed));
+        (age < STEAL_GRACE_NS).then(|| STEAL_GRACE_NS - age)
     }
 
     /// Work this scheduler could run now: its own queue or stealable work on a peer.
@@ -601,11 +616,22 @@ impl Scheduler {
             rt.sleepers.fetch_add(1, Ordering::SeqCst);
             if !self.work_available(rt) {
                 let now = rt.now_ms();
-                let wait = match self.next_timer() {
+                let mut wait = match self.next_timer() {
                     Some(d) if d <= now => Duration::ZERO,
                     Some(d) => Duration::from_millis((d - now).min(50)),
                     None => Duration::from_millis(50),
                 };
+                // Work exists but is only held back by a peer's locality grace: nap just
+                // past the grace window instead of the full idle park.
+                let now_ns = rt.now_ns();
+                if let Some(left) = rt
+                    .schedulers
+                    .iter()
+                    .filter_map(|s| s.grace_left(now_ns))
+                    .min()
+                {
+                    wait = wait.min(Duration::from_nanos(left + 1_000));
+                }
                 if !wait.is_zero() {
                     std::thread::park_timeout(wait);
                     idle_parked = true;
@@ -619,8 +645,11 @@ impl Scheduler {
     /// Busy-waits up to `config.spin_ns` for runnable work; true when some was found.
     /// At most half of the schedulers (at least one) spin at a time.
     fn spin_for_work(&self, rt: &Runtime) -> bool {
+        if rt.config.spin_ns == 0 {
+            return self.work_available(rt);
+        }
         let max_spinners = (rt.schedulers.len() / 2).max(1);
-        if rt.config.spin_ns == 0 || rt.spinners.fetch_add(1, Ordering::SeqCst) >= max_spinners {
+        if rt.spinners.fetch_add(1, Ordering::SeqCst) >= max_spinners {
             rt.spinners.fetch_sub(1, Ordering::SeqCst);
             return self.work_available(rt);
         }
@@ -744,13 +773,17 @@ pub fn enqueue(pr: ProcRef) {
         )
     };
     let s = &rt.schedulers[idx];
+    let urgent = pr.sh.priority.load(Ordering::Relaxed) <= 1;
     s.push(pr);
     if s.sleeping.load(Ordering::SeqCst) {
         s.wake();
         return;
     }
-    // Backlog (or remote enqueue onto a busy scheduler): let an idle peer steal it.
-    if rt.sleepers.load(Ordering::SeqCst) > 0 && (!local || s.len.load(Ordering::Relaxed) > 1) {
+    // Backlog, urgent work, or a remote enqueue onto a busy scheduler: let an idle peer
+    // steal it.
+    if rt.sleepers.load(Ordering::SeqCst) > 0
+        && (urgent || !local || s.len.load(Ordering::Relaxed) > 1)
+    {
         if let Some(idle) = rt
             .schedulers
             .iter()

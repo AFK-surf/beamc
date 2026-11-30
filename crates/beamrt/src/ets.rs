@@ -415,6 +415,15 @@ impl Table {
         self.owner.load(AO::Acquire)
     }
 
+    /// The heir pid (`ets:info(T, heir)`), if one is set.
+    pub fn heir_pid(&self) -> Option<Term> {
+        self.heir
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|(pid, _)| pid.term())
+    }
+
     /// `ets:give_away/3`.
     pub fn give_away(&self, caller: Term, new_owner: Term) -> Result<(), EtsError> {
         if !heap::eq_exact(self.owner(), caller) || !heap::is_pid(new_owner) {

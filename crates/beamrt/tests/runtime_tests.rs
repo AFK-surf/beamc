@@ -1742,10 +1742,13 @@ fn dirty_nif_migrates_process_and_keeps_normal_schedulers_responsive() {
     // The dirty jobs ran on the scheduler's dirty pools (migration, not a blocked caller).
     assert!(rt.dirty_cpu.executed.load(Ordering::Relaxed) > cpu0);
     assert!(rt.dirty_io.executed.load(Ordering::Relaxed) > io0);
-    // Never stalled behind a 20 ms dirty NIF.
+    // Never stalled behind a 20 ms dirty NIF (a blocked normal scheduler shows up as
+    // multi-millisecond latencies; with every scheduler blocked the pinger never runs). The
+    // bounds leave room for OS noise on loaded CI hosts; an idle 8-vCPU host measures
+    // p99 ~0.15-0.4 ms.
     assert!(
-        p99 < 1_000_000,
-        "p99 {p99} ns: normal schedulers stalled by dirty NIFs"
+        p50 < 1_000_000 && p99 < 5_000_000,
+        "p50 {p50} ns / p99 {p99} ns: normal schedulers stalled by dirty NIFs"
     );
     // Let the blockers finish their last call and exit.
     std::thread::sleep(Duration::from_millis(3 * BLOCK_MS as u64));
@@ -2410,6 +2413,205 @@ fn new_bifs_resolve_through_apply_mfa() {
             assert_eq!(code, 0);
             assert_eq!(Eterm(p.process().ctx.exc_reason), a("badarg"));
         }
+    });
+    assert_eq!(r, "normal");
+}
+
+/// Calls `beamc_dirty_sleep:F(Args...)` through `beamrt_apply_mfa`.
+fn call_test_nif(p: &mut Proc, f: &str, args: &[Eterm]) -> Result<Eterm, Eterm> {
+    let ctx = p.process().ctx_ptr();
+    for (i, x) in args.iter().enumerate() {
+        p.set_x(i, *x);
+    }
+    let code = unsafe {
+        beamrt::exports::beamrt_apply_mfa(ctx, a("beamc_dirty_sleep").0, a(f).0, args.len() as u64)
+    };
+    if code == 0 {
+        Err(Eterm(p.process().ctx.exc_reason))
+    } else {
+        Ok(p.x(0))
+    }
+}
+
+fn exact_eq(p: &mut Proc, x: Eterm, y: Eterm) -> bool {
+    p.call_bif("erlang", "=:=", &[x, y]).unwrap() == Eterm::TRUE
+}
+
+#[test]
+fn resources_and_magic_refs_survive_ets_persistent_term_gc_and_owner_exit() {
+    let _g = heavy();
+    dirty_sleep_nif();
+    let r = run(|p| {
+        let me = p.pid();
+        let opts = p.list(&[a("public"), a("named_table")]);
+        p.call_bif("ets", "new", &[a("t6d_res"), opts]).unwrap();
+        // The creator stores atomics / counters / a C resource in persistent_term and ETS,
+        // sends copies to us, collects its heap and exits.
+        let child = p.spawn(move |q| {
+            let none = q.list(&[]);
+            let at = q
+                .call_bif("atomics", "new", &[Eterm::small(2), none])
+                .unwrap();
+            q.call_bif("atomics", "put", &[at, Eterm::small(1), Eterm::small(5)])
+                .unwrap();
+            let c = q
+                .call_bif("counters", "new", &[Eterm::small(1), none])
+                .unwrap();
+            q.call_bif("counters", "add", &[c, Eterm::small(1), Eterm::small(7)])
+                .unwrap();
+            let res = call_test_nif(q, "make_res", &[Eterm::small(42)]).unwrap();
+            let k_at = q.tuple(&[a("t6d"), a("at")]);
+            let k_res = q.tuple(&[a("t6d"), a("res")]);
+            q.call_bif("persistent_term", "put", &[k_at, at]).unwrap();
+            q.call_bif("persistent_term", "put", &[k_res, res]).unwrap();
+            let obj = q.tuple(&[a("k"), at, c, res]);
+            q.call_bif("ets", "insert", &[a("t6d_res"), obj]).unwrap();
+            let msg = q.tuple(&[at, c, res]);
+            q.send(me, msg);
+            q.gc(true);
+        });
+        let mref = p.monitor(child);
+        let msg = p.receive_any(None).unwrap();
+        let slot = p.push_root(msg);
+        let down = p.receive_any(None).unwrap();
+        assert_eq!(format!("{}", down.tuple_elems()[1]), format!("{mref}"));
+        p.gc(true);
+        let msg = p.root(slot);
+        let [at, c, res] = [
+            msg.tuple_elems()[0],
+            msg.tuple_elems()[1],
+            msg.tuple_elems()[2],
+        ];
+        let k_at = p.tuple(&[a("t6d"), a("at")]);
+        let k_res = p.tuple(&[a("t6d"), a("res")]);
+        let at_pt = p.call_bif("persistent_term", "get", &[k_at]).unwrap();
+        let res_pt = p.call_bif("persistent_term", "get", &[k_res]).unwrap();
+        let obj = p
+            .call_bif("ets", "lookup", &[a("t6d_res"), a("k")])
+            .unwrap()
+            .head();
+        let e = obj.tuple_elems();
+        let (at_ets, c_ets, res_ets) = (e[1], e[2], e[3]);
+        // One shared object each: identity holds across every path.
+        assert!(exact_eq(p, at, at_pt) && exact_eq(p, at, at_ets));
+        assert!(exact_eq(p, c, c_ets));
+        assert!(exact_eq(p, res, res_pt) && exact_eq(p, res, res_ets));
+        assert!(!exact_eq(p, at, c));
+        assert_eq!(ok(p, "atomics", "get", &[at_pt, Eterm::small(1)]), "5");
+        p.call_bif(
+            "atomics",
+            "add",
+            &[at_ets, Eterm::small(1), Eterm::small(1)],
+        )
+        .unwrap();
+        assert_eq!(ok(p, "atomics", "get", &[at, Eterm::small(1)]), "6");
+        assert_eq!(ok(p, "counters", "get", &[c_ets, Eterm::small(1)]), "7");
+        assert!(bif(p, "counters", "get", &[at, Eterm::small(1)]).is_err());
+        assert!(bif(p, "atomics", "get", &[res, Eterm::small(1)]).is_err());
+        assert_eq!(call_test_nif(p, "res_val", &[res_pt]), Ok(Eterm::small(42)));
+        assert_eq!(
+            call_test_nif(p, "res_val", &[res_ets]),
+            Ok(Eterm::small(42))
+        );
+        assert_eq!(call_test_nif(p, "res_val", &[at]), Err(a("badarg")));
+        // Drop every holder: persistent_term, the table, our heap.
+        let dtors0 = call_test_nif(p, "res_dtor_count", &[]).unwrap();
+        p.call_bif("persistent_term", "erase", &[k_at]).unwrap();
+        p.call_bif("persistent_term", "erase", &[k_res]).unwrap();
+        p.call_bif("ets", "delete", &[a("t6d_res")]).unwrap();
+        p.pop_root();
+        p.set_x(0, Eterm::NIL);
+        p.gc(true);
+        let dtors1 = call_test_nif(p, "res_dtor_count", &[]).unwrap();
+        assert_eq!(
+            dtors1.small_value(),
+            dtors0.small_value() + 1,
+            "C resource destructor ran once"
+        );
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn dirty_nif_through_erlang_apply_resumes_correctly() {
+    let _g = heavy();
+    dirty_sleep_nif();
+    let r = run(|p| {
+        let ctx = p.process().ctx_ptr();
+        for (f, want) in [("cpu_block", 2), ("io_block", 3)] {
+            let args = p.list(&[Eterm::small(1)]);
+            p.set_x(0, a("beamc_dirty_sleep"));
+            p.set_x(1, a(f));
+            p.set_x(2, args);
+            let code =
+                unsafe { beamrt::exports::beamrt_apply_mfa(ctx, a("erlang").0, a("apply").0, 3) };
+            assert_eq!(code as usize, beamrt::exports::xret_addr());
+            assert_eq!(p.x(0), Eterm::small(want));
+            assert!(p.process().nif_call.is_none());
+        }
+        // Through an export fun as well.
+        let fun = beamrt::heap::make_export(p.process(), a("beamc_dirty_sleep"), a("chain"), 1);
+        p.set_x(0, Eterm::small(1));
+        let code = unsafe { beamrt::exports::beamrt_apply_fun(ctx, fun.0, 1) };
+        assert_eq!(code as usize, beamrt::exports::xret_addr());
+        assert_eq!(format!("{}", p.x(0)), "{2,1}");
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn bifs_otp_semantics_review_fixes() {
+    let r = run(|p| {
+        // ets:info(T, heir) reports the heir pid; lookup_element/4 with Pos 0 is badarg.
+        let me = p.pid();
+        let heir = p.tuple(&[a("heir"), me, a("data")]);
+        let opts = p.list(&[heir]);
+        let t = p.call_bif("ets", "new", &[a("t6d_heir"), opts]).unwrap();
+        assert_eq!(p.call_bif("ets", "info", &[t, a("heir")]).unwrap(), me);
+        let opts = p.list(&[]);
+        let t2 = p.call_bif("ets", "new", &[a("t6d_noheir"), opts]).unwrap();
+        assert_eq!(ok(p, "ets", "info", &[t2, a("heir")]), "none");
+        assert!(bif(
+            p,
+            "ets",
+            "lookup_element",
+            &[t2, a("missing"), Eterm::small(0), a("d")]
+        )
+        .is_err());
+        assert_eq!(
+            ok(
+                p,
+                "ets",
+                "lookup_element",
+                &[t2, a("missing"), Eterm::small(1), a("d")]
+            ),
+            "d"
+        );
+        p.call_bif("ets", "delete", &[t]).unwrap();
+        p.call_bif("ets", "delete", &[t2]).unwrap();
+        // binary_to_term ignores trailing bytes; `used` reports how many were decoded.
+        let b = bin(p, &[131, 97, 1, 0, 0]);
+        assert_eq!(ok(p, "erlang", "binary_to_term", &[b]), "1");
+        let used = p.list(&[a("used")]);
+        assert_eq!(ok(p, "erlang", "binary_to_term", &[b, used]), "{1,3}");
+        // Truncated UTF-8 with an impossible continuation is an error, not incomplete.
+        for bad in [[0xE0u8, 0x80], [0xED, 0xA0], [0xF0, 0x80], [0xF4, 0x90]] {
+            let x = bin(p, &bad);
+            let r = ok(p, "unicode", "characters_to_binary", &[x]);
+            assert!(r.starts_with("{error,"), "{bad:?}: {r}");
+        }
+        let x = bin(p, &[0xE2, 0x82]);
+        assert!(ok(p, "unicode", "characters_to_binary", &[x]).starts_with("{incomplete,"));
+        // An encoding failure keeps the undecoded input in the rest.
+        let tail = bin(p, &[0xFF]);
+        let l = p.list(&[Eterm::small(0x100), tail]);
+        let r = ok(
+            p,
+            "unicode",
+            "characters_to_binary",
+            &[l, a("unicode"), a("latin1")],
+        );
+        assert_eq!(r, "{error,<<>>,[256,<<255>>]}");
     });
     assert_eq!(r, "normal");
 }

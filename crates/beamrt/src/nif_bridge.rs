@@ -65,6 +65,12 @@ pub fn to_nif(t: Eterm, h: &mut nh::Heap) -> nh::Term {
             let id = t.word(0);
             h.local_ref(&[id as u32, (id >> 32) as u32])
         }
+        // Resources (NIF resources and runtime magic refs such as `atomics`): the same
+        // off-heap object, one more reference owned by the NIF arena.
+        // SAFETY: the process-heap term keeps the resource alive during the call.
+        abi::HDR_RESOURCE_BIN => unsafe {
+            h.resource(t.word(0) as *mut nif::resource::ResourceHdr)
+        },
         // Closures, native records and other runtime-private objects are passed through
         // opaquely (NIFs may store and return them, not inspect them).
         _ => t.0,
@@ -121,9 +127,33 @@ pub fn from_nif<A: TermAlloc + ?Sized>(t: nh::Term, a: &mut A) -> Eterm {
             let hi = words.get(1).copied().unwrap_or(0) & 0xFFFF_FFFF;
             heap::make_ref(a, lo | (hi << 32), 0)
         }
+        // SAFETY: the NIF term keeps `res` alive during the copy.
+        View::Resource(res) => unsafe { make_resource(a, res) },
         // Opaque pass-through (runtime objects handed to the NIF unchanged).
         _ => Eterm(t),
     }
+}
+
+/// Process-heap `HDR_RESOURCE_BIN` for resource `res` (takes its own reference, released
+/// through the MSO list when the term dies).
+///
+/// # Safety
+/// `res` must be a live resource the caller holds a reference to.
+pub unsafe fn make_resource<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    res: *mut nif::resource::ResourceHdr,
+) -> Eterm {
+    // SAFETY: the caller's reference keeps `res` alive while we take ours.
+    unsafe { nif::resource::keep(res) };
+    let w = a.alloc_words(3);
+    // SAFETY: three words were just allocated.
+    unsafe {
+        *w = crate::term::header(abi::HDR_RESOURCE_BIN, 2);
+        *w.add(1) = res as u64;
+        *w.add(2) = 0;
+    }
+    a.track_offheap(w);
+    Eterm::make_boxed(w)
 }
 
 /// Runs `nif` on `x_regs[0..arity]` for the calling process: the result goes to `x_regs[0]`
@@ -138,7 +168,7 @@ pub fn from_nif<A: TermAlloc + ?Sized>(t: nh::Term, a: &mut A) -> Eterm {
 /// `Y_DIRTY_DONE` and finishes on a normal scheduler. Meanwhile the normal scheduler
 /// thread keeps running other BEAM processes.
 pub fn call_nif_xregs(p: &mut Process, nif: &Arc<NifExport>, arity: usize) -> u64 {
-    let mut call = match p.nif_call.take() {
+    let call = match p.nif_call.take() {
         Some(c) => c,
         None => {
             let pid = p.pid().0;
@@ -157,6 +187,20 @@ pub fn call_nif_xregs(p: &mut Process, nif: &Arc<NifExport>, arity: usize) -> u6
             c
         }
     };
+    step_nif(p, call)
+}
+
+/// Continues the NIF call parked in `Process::nif_call` (a resolver re-entered after a
+/// dirty migration: its own arguments may no longer describe the call, e.g. after
+/// `erlang:apply/3` unpacked its argument list into the x registers).
+pub fn resume_nif_xregs(p: &mut Process) -> u64 {
+    match p.nif_call.take() {
+        Some(call) => step_nif(p, call),
+        None => 0,
+    }
+}
+
+fn step_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
     let here = match call.phase {
         NifPhase::Normal => None,
         NifPhase::ToDirty(k) => {

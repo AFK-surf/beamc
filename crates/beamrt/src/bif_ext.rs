@@ -16,15 +16,19 @@ use crate::bignum::Int;
 use crate::binary::{self, BitWriter};
 use crate::dist::etf;
 use crate::ets::{self, Access, Atomics, Counters, EtsError, MatchSpec, Table, TableType};
-use crate::heap::{self, TermAlloc};
+use crate::heap;
 use crate::map;
+use crate::nif::env::ErlNifEnv;
+use crate::nif::ffi::ErlNifResourceTypeInit;
 use crate::nif::heap::{self as nh, Heap as NHeap};
+use crate::nif::resource::{self, ResourceHdr, ResourceType};
 use crate::nif_bridge::{from_nif, to_nif};
 use crate::process::Process;
-use crate::term::{self, Eterm, OffHeapHeader};
+use crate::term::Eterm;
 use beamc_core::abi;
+use core::ffi::c_void;
 use std::sync::atomic::AtomicUsize;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[inline]
 fn charge(p: &mut Process, reds: usize) {
@@ -145,6 +149,9 @@ pub fn ets_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
 pub fn ets_lookup_element(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
     let pos = small_usize(x[2])?;
+    if pos == 0 {
+        return Err(Exc::badarg());
+    }
     let mut h = NHeap::new();
     let key = to_nif(x[1], &mut h);
     match tab.lookup_element(caller(p), key, pos, &mut h) {
@@ -387,7 +394,7 @@ fn info_item(p: &mut Process, tab: &Table, item: Eterm) -> Result<Eterm, Exc> {
     } else if item == a("compressed") || item == a("fixed") || item == a("safe_fixed") {
         Eterm::FALSE
     } else if item == a("heir") {
-        a("none")
+        tab.heir_pid().map(Eterm).unwrap_or_else(|| a("none"))
     } else if item == a("node") {
         crate::term::local_node()
     } else {
@@ -494,66 +501,80 @@ pub fn pt_info(p: &mut Process, _: &[Eterm]) -> BifResult {
 }
 
 // ------------------------------------------------------------------------------------------
-// atomics / counters: magic references (process-heap resource objects)
+// atomics / counters: magic references (runtime-internal NIF resource objects)
 // ------------------------------------------------------------------------------------------
 
-/// `aux` word marking a process-heap `HDR_RESOURCE_BIN` as a runtime magic reference.
-const MAGIC_AUX: u64 = 0x6D61_6769_6372_6566; // "magicref"
-
-enum MagicObj {
-    Atomics(Atomics),
-    Counters(Counters),
-}
-
-#[repr(C)]
-struct MagicRef {
-    hdr: OffHeapHeader,
-    obj: MagicObj,
-}
-
-unsafe fn destroy_magic(h: *mut OffHeapHeader) {
-    drop(Box::from_raw(h as *mut MagicRef));
-}
-
-fn make_magic(p: &mut Process, obj: MagicObj) -> Eterm {
-    let m = Box::into_raw(Box::new(MagicRef {
-        hdr: OffHeapHeader {
-            refc: AtomicUsize::new(1),
-            destroy: destroy_magic,
-        },
-        obj,
-    }));
-    let w = p.alloc_words(3);
-    unsafe {
-        *w = term::header(abi::HDR_RESOURCE_BIN, 2);
-        *w.add(1) = m as u64;
-        *w.add(2) = MAGIC_AUX;
+/// A runtime-internal resource type (not registered under any NIF module): the object
+/// payload is a `T` dropped in place by the destructor.
+fn internal_type<T>(name: &str) -> &'static ResourceType {
+    unsafe extern "C" fn dtor<T>(_env: *mut ErlNifEnv, obj: *mut c_void) {
+        // SAFETY: `obj` holds a `T` written by `make_resource_obj`.
+        unsafe { core::ptr::drop_in_place(obj as *mut T) };
     }
-    p.track_offheap(w);
-    Eterm::make_boxed(w)
+    Box::leak(Box::new(ResourceType {
+        module: "beamrt".into(),
+        name: name.into(),
+        init: std::sync::RwLock::new(ErlNifResourceTypeInit {
+            dtor: Some(dtor::<T>),
+            stop: None,
+            down: None,
+            members: 1,
+            dyncall: None,
+        }),
+        live: AtomicUsize::new(0),
+    }))
 }
 
-fn magic_of(t: Eterm) -> Option<&'static MagicObj> {
-    if t.is_boxed() && t.subtag() == abi::HDR_RESOURCE_BIN && t.word(1) == MAGIC_AUX {
-        // SAFETY: the term keeps one reference to the object alive while reachable.
-        Some(unsafe { &(*(t.word(0) as *const MagicRef)).obj })
-    } else {
-        None
+fn atomics_type() -> &'static ResourceType {
+    static T: OnceLock<&'static ResourceType> = OnceLock::new();
+    T.get_or_init(|| internal_type::<Atomics>("atomics"))
+}
+
+fn counters_type() -> &'static ResourceType {
+    static T: OnceLock<&'static ResourceType> = OnceLock::new();
+    T.get_or_init(|| internal_type::<Counters>("counters"))
+}
+
+/// Allocates a resource of type `ty` holding `v` and returns its process-heap term. Like
+/// ERTS magic references, the term is a reference that survives copying, GC, ETS and
+/// `persistent_term` (one shared off-heap object, compared by identity).
+fn make_resource_obj<T>(p: &mut Process, ty: &'static ResourceType, v: T) -> Result<Eterm, Exc> {
+    debug_assert!(core::mem::align_of::<T>() <= 16);
+    // SAFETY: `ty` is a live (leaked) resource type; the payload is initialised below.
+    unsafe {
+        let obj = resource::alloc(ty, core::mem::size_of::<T>());
+        if obj.is_null() {
+            return Err(Exc::system_limit());
+        }
+        (obj as *mut T).write(v);
+        let hdr = resource::hdr_of(obj);
+        let t = crate::nif_bridge::make_resource(p, hdr);
+        resource::release(hdr); // the term now owns the reference
+        Ok(t)
+    }
+}
+
+/// The payload of resource term `t` when it is of type `ty`.
+fn resource_obj<T>(t: Eterm, ty: &'static ResourceType) -> Option<&'static T> {
+    if !(t.is_boxed() && t.subtag() == abi::HDR_RESOURCE_BIN) {
+        return None;
+    }
+    let hdr = t.word(0) as *mut ResourceHdr;
+    // SAFETY: the term holds a reference to the live resource.
+    unsafe {
+        if !core::ptr::eq((*hdr).rtype, ty) {
+            return None;
+        }
+        Some(&*(resource::obj_of(hdr) as *const T))
     }
 }
 
 fn atomics_of(t: Eterm) -> Result<&'static Atomics, Exc> {
-    match magic_of(t) {
-        Some(MagicObj::Atomics(at)) => Ok(at),
-        _ => Err(Exc::badarg()),
-    }
+    resource_obj(t, atomics_type()).ok_or_else(Exc::badarg)
 }
 
 fn counters_of(t: Eterm) -> Result<&'static Counters, Exc> {
-    match magic_of(t) {
-        Some(MagicObj::Counters(c)) => Ok(c),
-        _ => Err(Exc::badarg()),
-    }
+    resource_obj(t, counters_type()).ok_or_else(Exc::badarg)
 }
 
 fn bad(_: ets::counters::Badarg) -> Exc {
@@ -577,7 +598,7 @@ pub fn atomics_new(p: &mut Process, x: &[Eterm]) -> BifResult {
         }
     }
     let at = Atomics::new(n, signed).map_err(bad)?;
-    Ok(make_magic(p, MagicObj::Atomics(at)))
+    make_resource_obj(p, atomics_type(), at)
 }
 
 pub fn atomics_get(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -654,7 +675,7 @@ pub fn counters_new(p: &mut Process, x: &[Eterm]) -> BifResult {
         }
     }
     let c = Counters::new(n, wc).map_err(bad)?;
-    Ok(make_magic(p, MagicObj::Counters(c)))
+    make_resource_obj(p, counters_type(), c)
 }
 pub fn counters_get(p: &mut Process, x: &[Eterm]) -> BifResult {
     let v = counters_of(x[0])?.get(small_usize(x[1])?).map_err(bad)?;
@@ -735,9 +756,7 @@ pub fn binary_to_term(p: &mut Process, x: &[Eterm]) -> BifResult {
     charge(p, data.len());
     let mut h = NHeap::new();
     let (t, n) = etf::decode_prefix(data, &mut h, safe).map_err(|_| Exc::badarg())?;
-    if !used && n != data.len() {
-        return Err(Exc::badarg());
-    }
+    // Like ERTS, bytes after the first complete term are ignored (`used` reports them).
     let v = from_nif(t, p);
     if used {
         return Ok(heap::make_tuple(p, &[v, Eterm::small(n as i64)]));
@@ -1385,18 +1404,25 @@ fn decode_one(b: &[u8], enc: Enc) -> Result<(u32, usize), bool> {
         Enc::Latin1 => Ok((b[0] as u32, 1)),
         Enc::Utf8 => {
             let b0 = b[0];
-            let (len, min) = match b0 {
+            // Valid range of the first continuation byte (Unicode Table 3-7), so that a
+            // truncated sequence is only `incomplete` when it could still become valid.
+            let (len, min, lo, hi) = match b0 {
                 0x00..=0x7F => return Ok((b0 as u32, 1)),
-                0xC2..=0xDF => (2, 0x80),
-                0xE0..=0xEF => (3, 0x800),
-                0xF0..=0xF4 => (4, 0x10000),
+                0xC2..=0xDF => (2, 0x80, 0x80, 0xBF),
+                0xE0 => (3, 0x800, 0xA0, 0xBF),
+                0xED => (3, 0x800, 0x80, 0x9F),
+                0xE1..=0xEF => (3, 0x800, 0x80, 0xBF),
+                0xF0 => (4, 0x10000, 0x90, 0xBF),
+                0xF4 => (4, 0x10000, 0x80, 0x8F),
+                0xF1..=0xF3 => (4, 0x10000, 0x80, 0xBF),
                 _ => return Err(false),
             };
             let mut cp = (b0 as u32) & (0x7F >> len);
             for i in 1..len {
+                let (l, h) = if i == 1 { (lo, hi) } else { (0x80, 0xBF) };
                 match b.get(i) {
                     None => return Err(true),
-                    Some(&c) if c & 0xC0 == 0x80 => cp = (cp << 6) | (c as u32 & 0x3F),
+                    Some(&c) if (l..=h).contains(&c) => cp = (cp << 6) | (c as u32 & 0x3F),
                     Some(_) => return Err(false),
                 }
             }
@@ -1597,7 +1623,11 @@ pub fn unicode_characters_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
             // Not representable in the output encoding (e.g. > 255 in latin1).
             let done = encode_cps(&cps[..i], out_enc).unwrap_or_default();
             let bin = heap::make_binary_from_vec(p, done);
-            let rest: Vec<Eterm> = cps[i..].iter().map(|&c| Eterm::small(c as i64)).collect();
+            let mut rest: Vec<Eterm> = cps[i..].iter().map(|&c| Eterm::small(c as i64)).collect();
+            // Input that was never decoded (invalid/incomplete tail) stays in the rest.
+            if let Some(Stop::Error(r) | Stop::Incomplete(r)) = stop {
+                rest.push(r);
+            }
             let rest = heap::make_list(p, &rest);
             Ok(heap::make_tuple(p, &[a("error"), bin, rest]))
         }
