@@ -1,0 +1,157 @@
+//! Inlining, Dual ABI and SROA planner (heuristics only; core re-validates everything).
+
+use beamc_core::opt::{callgraph, cfg, ir, sroa};
+use beamc_core::ssa::{BlockId, CallConv, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
+use beamc_core::witness::{FuncTypeWitness, InlineSitePlan, SroaReturnPlan};
+
+use crate::type_infer::Inference;
+
+/// Callee size (instructions + terminators) always worth inlining.
+pub const INLINE_SMALL: usize = 24;
+/// Larger callees are inlined only at hot sites (inside loops) or when single-caller.
+pub const INLINE_HOT: usize = 64;
+
+pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
+    let rec = callgraph::recursive_set(p);
+    let mut ncallers = vec![0u32; p.functions.len()];
+    for f in &p.functions {
+        for b in &f.blocks {
+            for i in &b.instrs {
+                if let SsaInstr::CallDirect { callee, .. } = i {
+                    ncallers[callee.0 as usize] += 1;
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (fi, f) in p.functions.iter().enumerate() {
+        let g = cfg::build(f);
+        let loops = cfg::natural_loops(f, &g);
+        let mut budget = ir::instr_count(f) * 2 + 64;
+        for (b, blk) in f.blocks.iter().enumerate() {
+            if !inf.exec[fi][b] {
+                continue;
+            }
+            for (i, ins) in blk.instrs.iter().enumerate() {
+                if let SsaInstr::CallDirect { callee, dsts, exc: None, .. } = ins {
+                    let c = callee.0 as usize;
+                    if c == fi || rec.contains(c) || dsts.is_empty() {
+                        continue;
+                    }
+                    let size = ir::instr_count(&p.functions[c]);
+                    let hot = loops.depth[b] > 0 || ncallers[c] == 1;
+                    if (size <= INLINE_SMALL || (hot && size <= INLINE_HOT)) && size <= budget {
+                        budget -= size;
+                        out.push(InlineSitePlan { caller: f.id, block: BlockId(b as u32), instr_idx: i as u32, callee: *callee });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Does `v` feed integer arithmetic / ordering in `f`?
+fn numeric_use(f: &beamc_core::ssa::SsaFunction, v: ValId) -> bool {
+    f.blocks.iter().any(|b| {
+        b.instrs.iter().any(|i| match i {
+            SsaInstr::Add { lhs, rhs, .. }
+            | SsaInstr::Sub { lhs, rhs, .. }
+            | SsaInstr::Mul { lhs, rhs, .. }
+            | SsaInstr::IntDiv { lhs, rhs, .. }
+            | SsaInstr::IntRem { lhs, rhs, .. }
+            | SsaInstr::CmpLt { lhs, rhs, .. } => *lhs == v || *rhs == v,
+            _ => false,
+        })
+    })
+}
+
+/// Dual ABI candidates: integer-used params become `I64`; returns proven fixnum become
+/// `I64` (only when the function has no tail calls, as core requires).
+pub fn dual_abi(p: &SsaProgram, inf: &Inference, sroa_planned: &[SroaReturnPlan]) -> Vec<FuncTypeWitness> {
+    let mut out = Vec::new();
+    for (fi, f) in p.functions.iter().enumerate() {
+        if f.conv != CallConv::Boxed || f.blocks.is_empty() || !inf.live[fi] {
+            continue;
+        }
+        if sroa_planned.iter().any(|s| s.func == f.id) {
+            continue;
+        }
+        let params = &f.blocks[0].params;
+        let mut pt = f.param_types.clone();
+        let mut any = false;
+        for (k, v) in params.iter().enumerate() {
+            if f.param_types[k] == ValType::Term && numeric_use(f, *v) {
+                pt[k] = ValType::I64;
+                any = true;
+            }
+        }
+        // Self tail calls become loops (core TCO runs before Dual ABI); others block I64 returns.
+        let tail_calls = f.blocks.iter().any(|b| match &b.term {
+            SsaTerm::TailCallDirect { callee, .. } => *callee != f.id,
+            SsaTerm::TailCallApply { .. } | SsaTerm::TailCallFun { .. } | SsaTerm::TailCallBif { .. } => true,
+            _ => false,
+        });
+        let mut rt = f.ret_types.clone();
+        if !tail_calls {
+            for (k, slot) in rt.iter_mut().enumerate() {
+                if *slot == ValType::Term
+                    && inf.rets_known[fi][k]
+                    && beamc_core::opt::facts::int_range(inf.rets[fi][k]).is_some()
+                {
+                    *slot = ValType::I64;
+                    any = true;
+                }
+            }
+        }
+        if any {
+            out.push(FuncTypeWitness { func: f.id, specialize_unboxed: true, param_types: pt, ret_types: rt });
+        }
+    }
+    out
+}
+
+/// SROA: functions always returning a fresh k-tuple with at least one caller that only
+/// projects the result.
+pub fn sroa_returns(p: &SsaProgram) -> Vec<SroaReturnPlan> {
+    let mut out = Vec::new();
+    for f in &p.functions {
+        let arity = match tuple_arity(f) {
+            Some(a) => a,
+            None => continue,
+        };
+        if !sroa::returns_fresh_tuple(f, arity) {
+            continue;
+        }
+        let used = p.functions.iter().any(|g| {
+            g.blocks.iter().any(|b| {
+                b.instrs.iter().any(|i| match i {
+                    SsaInstr::CallDirect { callee, dsts, .. } => {
+                        *callee == f.id && dsts.len() == 1 && sroa::only_tuple_gets(g, dsts[0], arity)
+                    }
+                    _ => false,
+                })
+            })
+        });
+        if used {
+            out.push(SroaReturnPlan { func: f.id, arity });
+        }
+    }
+    out
+}
+
+fn tuple_arity(f: &beamc_core::ssa::SsaFunction) -> Option<u32> {
+    let defs = cfg::def_sites(f);
+    for b in &f.blocks {
+        if let SsaTerm::Return(vs) = &b.term {
+            if vs.len() == 1 {
+                if let cfg::DefSite::Instr { block, idx } = defs[vs[0].0 as usize] {
+                    if let SsaInstr::MakeTuple { elems, .. } = &f.blocks[block as usize].instrs[idx as usize] {
+                        return Some(elems.len() as u32);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
