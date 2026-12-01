@@ -878,7 +878,7 @@ pub fn pt_get(p: &mut Process, x: &[Eterm]) -> BifResult {
     match ets::pterm::get(key) {
         Some(v) => Ok(from_nif(v.term(), p)),
         None if x.len() == 2 => Ok(x[1]),
-        None => Err(Exc::error2(p, Eterm::BADARG, x[0])),
+        None => Err(Exc::badarg()),
     }
 }
 
