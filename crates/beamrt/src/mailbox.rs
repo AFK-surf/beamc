@@ -11,7 +11,7 @@
 //!   ordinary messages in O(1), and OTP 28/29 `recv_marker` reserve/bind/use/clear place the
 //!   cursors at a marker node in O(1) (fixed 8-slot cursor table, oldest evicted).
 
-use crate::heap::OwnedTerm;
+use crate::heap::{HeapFrag, OwnedTerm};
 use crate::term::Eterm;
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
@@ -206,6 +206,8 @@ pub struct MsgQueue {
     ord_tail: u32,
     cur_prio: u32,
     cur_ord: u32,
+    attached_prio: u32,
+    attached_ord: u32,
     peeked: u32,
     len: usize,
     prio_len: usize,
@@ -244,6 +246,8 @@ impl MsgQueue {
             ord_tail: ORD_HEAD,
             cur_prio: PRIO_HEAD,
             cur_ord: ORD_HEAD,
+            attached_prio: PRIO_HEAD,
+            attached_ord: ORD_HEAD,
             peeked: NIL,
             len: 0,
             prio_len: 0,
@@ -271,6 +275,8 @@ impl MsgQueue {
     pub(crate) fn set_data(&mut self, data: MessageQueueData) -> MessageQueueData {
         let old = std::mem::replace(&mut self.data, data);
         if old != data && data == MessageQueueData::OffHeap {
+            self.attached_prio = PRIO_HEAD;
+            self.attached_ord = ORD_HEAD;
             self.visit_messages(|msg| {
                 // The collector already took this fragment. Give the queue its
                 // own copy before the process can collect the old term again.
@@ -291,6 +297,22 @@ impl MsgQueue {
                     visit(msg);
                 }
                 next = node.next;
+            }
+        }
+    }
+
+    /// A collection adopts only the new fragments after its previous visit.
+    pub(crate) fn take_pending_fragments(&mut self, mut take: impl FnMut(HeapFrag)) {
+        for cursor in [&mut self.attached_prio, &mut self.attached_ord] {
+            loop {
+                let next = self.nodes[*cursor as usize].next;
+                let Some(node) = self.nodes.get_mut(next as usize) else {
+                    break;
+                };
+                if let Kind::Msg(msg) = &mut node.kind {
+                    take(std::mem::take(&mut msg.frag));
+                }
+                *cursor = next;
             }
         }
     }
@@ -356,6 +378,12 @@ impl MsgQueue {
         if self.cur_ord == idx {
             self.cur_ord = prev;
         }
+        if self.attached_prio == idx {
+            self.attached_prio = prev;
+        }
+        if self.attached_ord == idx {
+            self.attached_ord = prev;
+        }
         self.nodes[idx as usize] = QNode {
             prev: NIL,
             next: NIL,
@@ -374,39 +402,36 @@ impl MsgQueue {
         }
     }
 
-    fn first_msg_after(&mut self, mut cur: u32) -> (u32, u32) {
-        loop {
-            let nx = self.nodes[cur as usize].next;
-            if nx == NIL {
-                return (cur, NIL);
+    #[inline]
+    fn first_msg_after(nodes: &[QNode], cursor: &mut u32) -> Option<(u32, Eterm)> {
+        let mut next = nodes[*cursor as usize].next;
+        while let Some(node) = nodes.get(next as usize) {
+            if let Kind::Msg(msg) = &node.kind {
+                return Some((next, msg.term));
             }
-            match self.nodes[nx as usize].kind {
-                Kind::Msg(_) => return (cur, nx),
-                // Markers are transparent: step the cursor past them.
-                _ => cur = nx,
-            }
+            // Markers are transparent: step the cursor past them.
+            *cursor = next;
+            next = node.next;
         }
+        None
     }
 
     /// Returns the next unexamined message (priority sub-queue first).
     pub fn peek(&mut self) -> Option<Eterm> {
-        let (c, n) = self.first_msg_after(self.cur_prio);
-        self.cur_prio = c;
-        if n == NIL {
-            let (c2, n2) = self.first_msg_after(self.cur_ord);
-            self.cur_ord = c2;
-            if n2 == NIL {
-                self.peeked = NIL;
-                return None;
-            }
-            self.peeked = n2;
+        let priority = if self.prio_len == 0 {
+            None
         } else {
-            self.peeked = n;
-        }
-        self.examined += 1;
-        match &self.nodes[self.peeked as usize].kind {
-            Kind::Msg(m) => Some(m.term),
-            _ => None,
+            Self::first_msg_after(&self.nodes, &mut self.cur_prio)
+        };
+        if let Some((index, term)) =
+            priority.or_else(|| Self::first_msg_after(&self.nodes, &mut self.cur_ord))
+        {
+            self.peeked = index;
+            self.examined += 1;
+            Some(term)
+        } else {
+            self.peeked = NIL;
+            None
         }
     }
 
@@ -463,12 +488,9 @@ impl MsgQueue {
 
     /// True when a message exists beyond the current cursors.
     pub fn has_unexamined(&mut self) -> bool {
-        let (_, a) = self.first_msg_after(self.cur_prio);
-        if a != NIL {
-            return true;
-        }
-        let (_, b) = self.first_msg_after(self.cur_ord);
-        b != NIL
+        let (mut prio, mut ord) = (self.cur_prio, self.cur_ord);
+        (self.prio_len != 0 && Self::first_msg_after(&self.nodes, &mut prio).is_some())
+            || Self::first_msg_after(&self.nodes, &mut ord).is_some()
     }
 
     // ---- receive markers (OTP 28/29 recv_marker_*) ----
@@ -551,6 +573,8 @@ impl MsgQueue {
         self.free.clear();
         self.prio_tail = PRIO_HEAD;
         self.ord_tail = ORD_HEAD;
+        self.attached_prio = PRIO_HEAD;
+        self.attached_ord = ORD_HEAD;
         self.reset();
         self.len = 0;
         self.prio_len = 0;
@@ -617,6 +641,44 @@ mod tests {
         q.marker_clear(42);
         assert_eq!(q.marker_count(), 0);
         assert_eq!(q.peek(), Some(Eterm::small(0)));
+    }
+
+    #[test]
+    fn pending_fragments_follow_marker_and_queue_changes() {
+        fn message(id: i64) -> OwnedTerm {
+            OwnedTerm::build(|frag| crate::heap::make_tuple(frag, &[Eterm::small(id)]))
+        }
+        let mut queue = MsgQueue::new();
+        let mut heap = Vec::new();
+        queue.push(message(1), false);
+        let marker = queue.marker_reserve();
+        queue.marker_bind(marker, 1);
+        queue.push(message(2), true);
+        queue.take_pending_fragments(|frag| heap.push(frag));
+        assert_eq!(heap.len(), 2);
+        assert!(heap.iter().all(|frag| !frag.is_empty()));
+
+        queue.marker_clear(1);
+        assert!(queue.peek().is_some());
+        assert!(queue.remove().is_some());
+        queue.push(message(3), true);
+        queue.push(message(4), false);
+        queue.take_pending_fragments(|frag| heap.push(frag));
+        assert_eq!(heap.len(), 4);
+        assert!(heap.iter().all(|frag| !frag.is_empty()));
+
+        queue.set_data(MessageQueueData::OffHeap);
+        drop(heap);
+        queue.set_data(MessageQueueData::OnHeap);
+        let mut heap = Vec::new();
+        queue.take_pending_fragments(|frag| heap.push(frag));
+        assert_eq!(heap.len(), 3);
+        assert!(heap.iter().all(|frag| !frag.is_empty()));
+
+        queue.clear();
+        queue.push(message(5), true);
+        queue.take_pending_fragments(|frag| heap.push(frag));
+        assert_eq!(heap.len(), 4);
     }
 
     #[test]

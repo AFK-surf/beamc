@@ -195,7 +195,7 @@ pub struct ProcHeap {
     pub old: Option<Block>,
     pub old_top: usize,
     /// Fragments attached to the process (received messages).
-    pub frags: Vec<HeapFrag>,
+    pub frags: HeapFrag,
     /// Overflow allocations made by BIFs while the young heap was full.
     pub overflow: HeapFrag,
     /// GC survivors that did not fit the new young block (promoted on the next minor GC).
@@ -219,6 +219,8 @@ pub struct ProcHeap {
     pub slice_gcs: u32,
     /// Scratch from-space range list reused by every collection (no allocation per GC).
     pub gc_from: Vec<(usize, usize, bool)>,
+    /// Stack match-state fixups, filled and drained by the collector.
+    pub(crate) gc_rebase: Vec<(usize, u64, u64)>,
 }
 
 impl ProcHeap {
@@ -228,7 +230,7 @@ impl ProcHeap {
         }
         self.mso.append(&mut frag.take_mso());
         self.frag_words += frag.used_words();
-        self.frags.push(frag);
+        self.frags.absorb(frag);
     }
 
     pub fn new(min_heap: usize) -> Self {
@@ -239,7 +241,7 @@ impl ProcHeap {
             high_water: hw,
             old: None,
             old_top: 0,
-            frags: Vec::new(),
+            frags: HeapFrag::new(),
             overflow: HeapFrag::new(),
             survivors: Vec::new(),
             last_live: 0,
@@ -254,6 +256,7 @@ impl ProcHeap {
             gc_slice: 0,
             slice_gcs: 0,
             gc_from: Vec::new(),
+            gc_rebase: Vec::new(),
         }
     }
     /// Releases every off-heap reference (process exit). Memory blocks are freed on drop.
@@ -262,7 +265,7 @@ impl ProcHeap {
             unsafe { crate::heap::release_offheap_obj(o) };
         }
         self.mso.clear();
-        self.frags.clear();
+        self.frags = HeapFrag::new();
         self.survivors.clear();
         self.overflow = HeapFrag::new();
         self.old = None;

@@ -44,6 +44,14 @@ const SMALL_POOL_MAX_BLOCKS: usize = 16;
 /// ...holding at most this many words (1 MiB).
 const SMALL_POOL_MAX_WORDS: usize = 128 * 1024;
 
+// The small pool also reuses size-classed blocks for short-lived fragments.
+const FRAG_POOL_MAX_WORDS: usize = 256;
+
+fn pool_small_block(words: usize) -> bool {
+    (4..=FRAG_POOL_MAX_WORDS).contains(&words) && words.is_power_of_two()
+        || crate::process::is_ladder_size(words)
+}
+
 /// Per-thread pool of freed blocks, reused by exact size (Track 9C, small blocks Track
 /// 12B). A GC allocates a fresh to-space and frees the from-space every cycle; with heap
 /// sizes on OTP's Fibonacci ladder the next cycle usually asks for exactly a size just
@@ -105,9 +113,8 @@ thread_local! {
 impl Block {
     pub fn new(words: usize) -> Self {
         let words = words.max(1);
-        // Message and BIF fragments (arbitrary small sizes) never touch the pools.
         let large = words >= POOL_MIN_WORDS;
-        if large || crate::process::is_ladder_size(words) {
+        if large || pool_small_block(words) {
             let reused = BLOCK_POOL
                 .try_with(|p| {
                     let mut p = p.try_borrow_mut().ok()?;
@@ -130,6 +137,13 @@ impl Block {
         }
         Block { ptr, words }
     }
+    fn new_fragment(words: usize) -> Self {
+        if words <= FRAG_POOL_MAX_WORDS {
+            Self::new(words.max(4).next_power_of_two())
+        } else {
+            Self::new(words)
+        }
+    }
     #[inline]
     pub fn start(&self) -> *mut u64 {
         self.ptr
@@ -151,11 +165,7 @@ impl Block {
 impl Drop for Block {
     fn drop(&mut self) {
         let (ptr, words) = (self.ptr, self.words);
-        // Small blocks only when they are heap sizes (young / old heaps): fragment chunks
-        // of arbitrary sizes would only evict reusable blocks.
-        if words <= POOL_MAX_WORDS
-            && (words >= POOL_MIN_WORDS || crate::process::is_ladder_size(words))
-        {
+        if words <= POOL_MAX_WORDS && (words >= POOL_MIN_WORDS || pool_small_block(words)) {
             let pooled = BLOCK_POOL
                 .try_with(|p| {
                     let Ok(mut p) = p.try_borrow_mut() else {
@@ -188,9 +198,63 @@ pub trait TermAlloc {
 
 /// Off-heap fragment (MBUF). Holds one or more chunks.
 pub struct HeapFrag {
-    chunks: Vec<(Block, usize)>,
+    chunks: FragChunks,
     /// Refc-binary/resource objects living in this fragment that still own a reference.
     pub mso: Vec<*mut u64>,
+}
+
+// Messages and small BIF results usually need only one block.
+enum FragChunks {
+    Empty,
+    One((Block, usize)),
+    Many(Vec<(Block, usize)>),
+}
+
+impl FragChunks {
+    fn as_slice(&self) -> &[(Block, usize)] {
+        match self {
+            Self::Empty => &[],
+            Self::One(chunk) => core::slice::from_ref(chunk),
+            Self::Many(chunks) => chunks,
+        }
+    }
+
+    fn last_mut(&mut self) -> Option<&mut (Block, usize)> {
+        match self {
+            Self::Empty => None,
+            Self::One(chunk) => Some(chunk),
+            Self::Many(chunks) => chunks.last_mut(),
+        }
+    }
+
+    fn push(&mut self, chunk: (Block, usize)) {
+        if let Self::Many(chunks) = self {
+            chunks.push(chunk);
+            return;
+        }
+        if let Self::One(first) = core::mem::replace(self, Self::Empty) {
+            *self = Self::Many(vec![first, chunk]);
+        } else {
+            *self = Self::One(chunk);
+        }
+    }
+
+    fn append(&mut self, other: Self) {
+        match other {
+            Self::Empty => {}
+            Self::One(chunk) => self.push(chunk),
+            Self::Many(mut chunks) => match self {
+                Self::Empty => *self = Self::Many(chunks),
+                Self::Many(current) => current.append(&mut chunks),
+                Self::One(_) => {
+                    if let Self::One(first) = core::mem::replace(self, Self::Empty) {
+                        chunks.insert(0, first);
+                        *self = Self::Many(chunks);
+                    }
+                }
+            },
+        }
+    }
 }
 
 unsafe impl Send for HeapFrag {}
@@ -204,40 +268,54 @@ impl Default for HeapFrag {
 impl HeapFrag {
     pub fn new() -> Self {
         HeapFrag {
-            chunks: Vec::new(),
+            chunks: FragChunks::Empty,
             mso: Vec::new(),
         }
     }
     pub fn with_capacity(words: usize) -> Self {
         let mut f = Self::new();
         if words > 0 {
-            f.chunks.push((Block::new(words), 0));
+            f.chunks.push((Block::new_fragment(words), 0));
         }
         f
     }
     /// Total words in use.
     pub fn used_words(&self) -> usize {
-        self.chunks.iter().map(|(_, u)| *u).sum()
+        self.chunks.as_slice().iter().map(|(_, u)| *u).sum()
     }
     /// Address ranges `[start, start+used)` of all chunks.
     pub fn ranges(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
         self.chunks
+            .as_slice()
             .iter()
             .map(|(b, u)| (b.start() as usize, b.start() as usize + u * 8))
     }
     /// `(start, used words)` of every chunk.
     pub fn chunks_info(&self) -> Vec<(*mut u64, usize)> {
-        self.chunks.iter().map(|(b, u)| (b.start(), *u)).collect()
+        self.chunks.as_slice().iter().map(|(b, u)| (b.start(), *u)).collect()
+    }
+    pub(crate) fn chunk(&self, index: usize) -> Option<(*mut u64, usize)> {
+        self.chunks.as_slice().get(index).map(|(b, u)| (b.start(), *u))
     }
     pub fn contains(&self, addr: usize) -> bool {
         self.ranges().any(|(s, e)| addr >= s && addr < e)
     }
     pub fn is_empty(&self) -> bool {
-        self.chunks.is_empty()
+        self.chunks.as_slice().is_empty()
+    }
+    /// Releases attached blocks, retaining the chunk list for the next collection.
+    /// Their off-heap references have already been transferred to the process.
+    pub(crate) fn clear_attached_chunks(&mut self) {
+        debug_assert!(self.mso.is_empty());
+        if let FragChunks::Many(chunks) = &mut self.chunks {
+            chunks.clear();
+        } else {
+            self.chunks = FragChunks::Empty;
+        }
     }
     /// Moves `other`'s chunks and MSO entries into `self`.
     pub fn absorb(&mut self, mut other: HeapFrag) {
-        self.chunks.append(&mut other.chunks);
+        self.chunks.append(core::mem::replace(&mut other.chunks, FragChunks::Empty));
         self.mso.append(&mut other.mso);
     }
     /// Takes the MSO list (ownership of the off-heap references moves to the caller).
@@ -255,9 +333,9 @@ impl TermAlloc for HeapFrag {
                 return p;
             }
         }
-        let prev = self.chunks.last().map(|(b, _)| b.words()).unwrap_or(0);
+        let prev = self.chunks.as_slice().last().map(|(b, _)| b.words()).unwrap_or(0);
         let size = words.max(prev * 2).max(64);
-        let b = Block::new(size);
+        let b = Block::new_fragment(size);
         let p = b.start();
         self.chunks.push((b, words));
         p
@@ -652,26 +730,37 @@ pub(crate) fn for_each_child(t: Eterm, mut visit: impl FnMut(Eterm)) {
 
 /// Number of words `copy_term` will allocate for `t` (no sharing preservation).
 pub fn size_of_term(t: Eterm) -> usize {
-    let mut total = 0usize;
-    let mut stack = vec![t];
-    while let Some(mut cur) = stack.pop() {
-        loop {
-            if !needs_copy(cur) {
-                break;
-            }
+    let mut total = 0;
+    let mut stack = Vec::new();
+    let mut cur = t;
+    loop {
+        if needs_copy(cur) {
             if cur.is_cons() {
                 total += 2;
-                stack.push(cur.head());
+                let head = cur.head();
+                if needs_copy(head) {
+                    stack.push(head);
+                }
                 cur = cur.tail();
                 continue;
             }
             let hdr = cur.header();
             total += 1 + header_arity(hdr);
-            stack.extend(boxed_children(cur, hdr).iter().copied().map(Eterm));
-            break;
+            let mut children = boxed_children(cur, hdr)
+                .iter()
+                .map(|&word| Eterm(word))
+                .filter(|&child| needs_copy(child));
+            if let Some(first) = children.next() {
+                stack.extend(children);
+                cur = first;
+                continue;
+            }
+        }
+        match stack.pop() {
+            Some(next) => cur = next,
+            None => return total,
         }
     }
-    total
 }
 
 /// Retains and registers an off-heap reference if `dest` is a copied `HDR_REFC_BIN` or
@@ -728,14 +817,14 @@ pub(crate) unsafe fn scan_range(from: *mut u64, to: *mut u64, fix: &mut dyn FnMu
     }
 }
 
-/// Deep-copies `t` into a new exact-size fragment.
+/// Deep-copies `t` into a single pre-sized fragment.
 pub fn copy_to_frag(t: Eterm) -> (Eterm, HeapFrag) {
     let size = size_of_term(t);
     if size == 0 {
         return (t, HeapFrag::new());
     }
     let mut frag = HeapFrag::with_capacity(size);
-    let root = copy_term(t, &mut frag);
+    let root = copy_sized_term(t, &mut frag, size);
     debug_assert_eq!(frag.used_words(), size);
     (root, frag)
 }
@@ -747,13 +836,16 @@ pub fn copy_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
     if !needs_copy(t) {
         return t;
     }
-    let size = size_of_term(t);
+    copy_sized_term(t, a, size_of_term(t))
+}
+
+fn copy_sized_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A, size: usize) -> Eterm {
     // Reserve the region up front, then hand out slices of it from a bump allocator.
     let base = a.alloc_words(size);
     let mut bump = Bump {
         cur: base,
         end: unsafe { base.add(size) },
-        mso: Vec::new(),
+        alloc: a,
     };
     let root = copy_shallow(t, &mut bump);
     unsafe {
@@ -767,18 +859,15 @@ pub fn copy_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
         }
     }
     debug_assert_eq!(bump.cur, bump.end);
-    for o in bump.mso {
-        a.track_offheap(o);
-    }
     root
 }
 
-struct Bump {
+struct Bump<'a, A: ?Sized> {
     cur: *mut u64,
     end: *mut u64,
-    mso: Vec<*mut u64>,
+    alloc: &'a mut A,
 }
-impl TermAlloc for Bump {
+impl<A: TermAlloc + ?Sized> TermAlloc for Bump<'_, A> {
     fn alloc_words(&mut self, words: usize) -> *mut u64 {
         let p = self.cur;
         self.cur = unsafe { self.cur.add(words) };
@@ -786,7 +875,7 @@ impl TermAlloc for Bump {
         p
     }
     fn track_offheap(&mut self, obj: *mut u64) {
-        self.mso.push(obj);
+        self.alloc.track_offheap(obj);
     }
 }
 

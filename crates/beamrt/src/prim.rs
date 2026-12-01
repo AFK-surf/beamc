@@ -755,9 +755,15 @@ fn map_get_elements(p: &mut Process, nargs: usize, branch_only: bool) -> u64 {
     let Some(vals) = vals.get_mut(..nargs.saturating_sub(1)) else {
         return err(p, Exc::badarg());
     };
+    let flat = map::flat_parts(m);
     for (i, out) in vals.iter_mut().enumerate() {
         let key = p.x(i + 1);
-        match map::get(m, key) {
+        let value = if let Some((keys, values)) = flat {
+            map::flat_get(keys, values, key)
+        } else {
+            map::hamt_get(m, key)
+        };
+        match value {
             Some(v) => *out = v,
             None => return match_failure(p, branch_only, abi::ATOM_BADKEY, key),
         }
@@ -768,13 +774,30 @@ fn map_get_elements(p: &mut Process, nargs: usize, branch_only: bool) -> u64 {
     1
 }
 
+fn map_put(p: &mut Process, nargs: usize, exact: bool) -> u64 {
+    let mut m = if nargs == 0 { Eterm::NIL } else { p.x(0) };
+    if !m.is_map() {
+        return err_tag(p, Eterm::from_atom(abi::ATOM_BADMAP), m);
+    }
+    let n = nargs.min(abi::CTX_X_MAX_ARGS);
+    for i in (1..n.saturating_sub(1)).step_by(2) {
+        let (key, value) = (p.x(i), p.x(i + 1));
+        if exact && map::get(m, key).is_none() {
+            return err_tag(p, Eterm::from_atom(abi::ATOM_BADKEY), key);
+        }
+        m = map::put(p, m, key, value);
+    }
+    ok1(p, m)
+}
+
 fn dispatch(p: &mut Process, desc: u64, nargs: usize, branch_only: bool) -> u64 {
     let Some((op, mut rd)) = descriptor(desc) else {
         return err(p, Exc::badarg());
     };
-    // Float primitives read their unboxed operands straight from `x_regs`: no argument copy.
+    // Hot map and float primitives read their operands straight from the x registers.
     match op {
         OP_MAP_GET_ELEMENTS => return map_get_elements(p, nargs, branch_only),
+        OP_MAP_PUT_ASSOC | OP_MAP_PUT_EXACT => return map_put(p, nargs, op == OP_MAP_PUT_EXACT),
         OP_BS_CREATE_BIN => {
             if let Some(r) = bs_append_byte(p, rd, nargs) {
                 return r;
@@ -874,22 +897,6 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize, branch_only: bool) -> u64 
             }
             let r = heap::make_tuple(p, &es);
             ok1(p, r)
-        }
-        OP_MAP_PUT_ASSOC | OP_MAP_PUT_EXACT => {
-            let mut m = a(0);
-            if !m.is_map() {
-                return err_tag(p, Eterm::from_atom(abi::ATOM_BADMAP), m);
-            }
-            let mut i = 1;
-            while i + 1 < args.len() {
-                let (k, v) = (args[i], args[i + 1]);
-                if op == OP_MAP_PUT_EXACT && map::get(m, k).is_none() {
-                    return err_tag(p, Eterm::from_atom(abi::ATOM_BADKEY), k);
-                }
-                m = map::put(p, m, k, v);
-                i += 2;
-            }
-            ok1(p, m)
         }
         OP_PUT_RECORD => put_record(p, &mut rd, args),
         OP_GET_RECORD_ELEMENTS => {

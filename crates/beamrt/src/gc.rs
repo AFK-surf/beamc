@@ -476,6 +476,7 @@ struct Collector {
     from: Vec<(usize, usize, bool)>,
     high_water: usize,
     young_start: usize,
+    young_bytes: usize,
     minor: bool,
     to: ToSpace,
     old_top: *mut u64,
@@ -486,6 +487,9 @@ struct Collector {
 impl Collector {
     #[inline]
     fn lookup(&self, addr: usize) -> Option<bool> {
+        if addr.wrapping_sub(self.young_start) < self.young_bytes {
+            return Some(false);
+        }
         let i = self.from.partition_point(|r| r.0 <= addr);
         if i == 0 {
             return None;
@@ -564,7 +568,8 @@ impl Collector {
     fn scan(&mut self, old_scan_start: *mut u64) {
         let mut ys = self.to.block.start();
         let mut os = old_scan_start;
-        let mut spill_scanned: Vec<usize> = Vec::new();
+        let mut spill_index = 0;
+        let mut spill_words = 0;
         loop {
             let mut progress = false;
             while ys < self.to.top {
@@ -579,22 +584,19 @@ impl Collector {
                 os = upto;
                 progress = true;
             }
-            // No spill (the usual case): no chunk list to build.
-            if self.to.spill.is_empty() {
-                if !progress {
-                    break;
-                }
-                continue;
-            }
-            let chunks = self.to.spill.chunks_info();
-            spill_scanned.resize(chunks.len(), 0);
-            for (i, (start, used)) in chunks.into_iter().enumerate() {
-                if spill_scanned[i] < used {
-                    let from = unsafe { start.add(spill_scanned[i]) };
+            while let Some((start, used)) = self.to.spill.chunk(spill_index) {
+                if spill_words < used {
+                    let from = unsafe { start.add(spill_words) };
                     let to = unsafe { start.add(used) };
                     unsafe { heap::scan_range(from, to, &mut |w| self.evacuate(w)) };
-                    spill_scanned[i] = used;
+                    spill_words = used;
                     progress = true;
+                } else if self.to.spill.chunk(spill_index + 1).is_some() {
+                    // Only the last chunk can grow during evacuation.
+                    spill_index += 1;
+                    spill_words = 0;
+                } else {
+                    break;
                 }
             }
             if !progress {
@@ -691,7 +693,7 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     let mailbox_roots = p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap;
     if mailbox_roots {
         let heap = &mut p.heap;
-        p.mbox.visit_messages(|msg| heap.attach_frag(std::mem::take(&mut msg.frag)));
+        p.mbox.take_pending_fragments(|frag| heap.attach_frag(frag));
     }
     let young_start = p.heap.young.start() as usize;
     let htop = p.ctx.heap_top as usize;
@@ -724,10 +726,7 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     // From-space ranges.
     let mut from = std::mem::take(&mut p.heap.gc_from);
     from.clear();
-    from.push((young_start, htop, false));
-    for f in &p.heap.frags {
-        from.extend(f.ranges().map(|(s, e)| (s, e, false)));
-    }
+    from.extend(p.heap.frags.ranges().map(|(s, e)| (s, e, false)));
     from.extend(p.heap.overflow.ranges().map(|(s, e)| (s, e, false)));
     for f in &p.heap.survivors {
         from.extend(f.ranges().map(|(s, e)| (s, e, true)));
@@ -739,7 +738,8 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     }
     from.retain(|r| r.1 > r.0);
     from.sort_unstable_by_key(|r| r.0);
-    let before_words: usize = from.iter().map(|r| (r.1 - r.0) / 8).sum();
+    let young_bytes = htop - young_start;
+    let before_words = young_bytes / 8 + from.iter().map(|r| (r.1 - r.0) / 8).sum::<usize>();
 
     let size = next_heap_size(
         p.heap
@@ -757,6 +757,7 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
         from,
         high_water,
         young_start,
+        young_bytes,
         minor: !major,
         to: ToSpace {
             block,
@@ -789,10 +790,11 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     c.evacuate(&mut p.dict.0);
     c.evacuate(&mut p.ctx.exc_reason);
     c.evacuate(&mut p.ctx.exc_trace);
-    let rebase = scan_stack_roots(p, &mut c);
+    let mut rebase = std::mem::take(&mut p.heap.gc_rebase);
+    scan_stack_roots(p, &mut c, &mut rebase);
     c.scan(old_scan_start);
     // Match states are rebased once every object (incl. sub-binary originals) is fixed.
-    for (s, rel, rel_end) in rebase {
+    for (s, rel, rel_end) in rebase.drain(..) {
         let ms = unsafe { &mut *(s as *mut BsMatchState) };
         let (base, off, _) = crate::binary::parts(Eterm(ms.bin));
         ms.base = base;
@@ -800,22 +802,22 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
         ms.end = off + rel_end;
     }
 
+    p.heap.gc_rebase = rebase;
+
     // ---- MSO sweep ----
-    let mut kept = Vec::with_capacity(p.heap.mso.len());
-    for &obj in &p.heap.mso {
-        let a = obj as usize;
-        if !c.is_from(a) {
-            kept.push(obj);
-            continue;
+    p.heap.mso.retain_mut(|obj| {
+        if !c.is_from(*obj as usize) {
+            return true;
         }
-        let h = unsafe { *obj };
+        let h = unsafe { **obj };
         if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
-            kept.push(Eterm(h).boxed_ptr());
+            *obj = Eterm(h).boxed_ptr();
+            true
         } else {
-            unsafe { heap::release_offheap_obj(obj) };
+            unsafe { heap::release_offheap_obj(*obj) };
+            false
         }
-    }
-    p.heap.mso = kept;
+    });
 
     // ---- install new spaces ----
     let ToSpace { block, top, spill } = c.to;
@@ -836,7 +838,7 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
         GC_MINOR.add(1);
         p.heap.minor_since_major += 1;
     }
-    p.heap.frags.clear();
+    p.heap.frags.clear_attached_chunks();
     p.heap.frag_words = 0;
     p.heap.overflow = HeapFrag::new();
     p.heap.survivors.clear();
@@ -865,11 +867,10 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     }
 }
 
-fn scan_stack_roots(p: &mut Process, c: &mut Collector) -> Vec<(usize, u64, u64)> {
+fn scan_stack_roots(p: &mut Process, c: &mut Collector, rebase: &mut Vec<(usize, u64, u64)>) {
     let mut cs = p.cs_regs;
     let mut regs_touched = false;
     // (slot, relative offset, relative end) of match states to rebase after the scan.
-    let mut rebase: Vec<(usize, u64, u64)> = Vec::new();
     walk_frame_views(p, |e, sp, top| {
         for r in e.roots() {
             let slot: *mut u64 = match r.loc_kind {
@@ -925,7 +926,6 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector) -> Vec<(usize, u64, u64)
     if regs_touched {
         p.cs_regs = cs;
     }
-    rebase
 }
 
 // ------------------------------------------------------------------------------------------

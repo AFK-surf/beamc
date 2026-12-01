@@ -38,7 +38,7 @@ use heap::{OwnedTerm, Term, NON_VALUE};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
@@ -649,30 +649,37 @@ fn install(
         reg.exports
             .insert((mod_atom, x.name, x.arity), Arc::clone(x));
     }
-    if !exports.is_empty() {
-        HAS_LOADED_NIFS.store(true, Ordering::Release);
-    }
+    let has_exports = !exports.is_empty();
     if overrides != 0 {
         SYNC_BIF_OVERRIDES.fetch_or(overrides, Ordering::Release);
     }
     let _ = m.exports.set(exports);
     reg.modules.insert(module.to_owned(), Arc::clone(&m));
+    if has_exports {
+        let (word, mask) = module_bit(mod_atom);
+        NIF_MODULES[word].fetch_or(mask, Ordering::Release);
+    }
     Ok(m)
 }
 
-/// Set once any NIF function has been registered: until then every [`lookup`] (it is on
-/// the path of every dynamic / BIF call, `resolve_mfa_impl`) is a single relaxed load,
-/// no `RwLock`, no hashing.
-/// Alone on its cache lines (Track 12B): it shared one with the GC statistics, so every
-/// minor GC on any scheduler made this read miss on all the others (fannkuchredux: ~18% of
-/// the CPU in `resolve_mfa`).
-static HAS_LOADED_NIFS: crate::pad::CachePadded<std::sync::atomic::AtomicBool> =
-    crate::pad::CachePadded::new(std::sync::atomic::AtomicBool::new(false));
+// A loaded module and its exports stay registered for the lifetime of the runtime.
+const NIF_MODULE_WORDS: usize = crate::atom::MAX_ATOMS.div_ceil(u64::BITS as usize);
+static NIF_MODULES: crate::pad::CachePadded<[AtomicU64; NIF_MODULE_WORDS]> =
+    crate::pad::CachePadded::new([const { AtomicU64::new(0) }; NIF_MODULE_WORDS]);
+
+#[inline]
+fn module_bit(module: u32) -> (usize, u64) {
+    (
+        module as usize / u64::BITS as usize,
+        1 << (module % u64::BITS),
+    )
+}
 
 /// Looks up the NIF implementing `module:function/arity`.
 #[inline]
 pub fn lookup(module: u32, function: u32, arity: u32) -> Option<Arc<NifExport>> {
-    if !HAS_LOADED_NIFS.load(Ordering::Relaxed) {
+    let (word, mask) = module_bit(module);
+    if NIF_MODULES.get(word)?.load(Ordering::Acquire) & mask == 0 {
         return None;
     }
     lookup_slow(module, function, arity)

@@ -943,17 +943,75 @@ fn b_binary_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(heap::make_bytelist(p, &bytes))
 }
 
+// Most iolists finish within these inline buffers. Deep or large inputs spill
+// into a Vec, which also lets a trapped traversal resume at arbitrary depth.
+struct IoBuffer<T, const N: usize> {
+    inline: [T; N],
+    len: usize,
+    spill: Vec<T>,
+}
+
+impl<T: Copy, const N: usize> IoBuffer<T, N> {
+    fn new(fill: T) -> Self {
+        Self {
+            inline: [fill; N],
+            len: 0,
+            spill: Vec::new(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len == 0 && self.spill.is_empty()
+    }
+
+    fn extend(&mut self, values: &[T]) {
+        if self.spill.capacity() != 0 {
+            self.spill.extend_from_slice(values);
+        } else if values.len() <= N - self.len {
+            self.inline[self.len..self.len + values.len()].copy_from_slice(values);
+            self.len += values.len();
+        } else {
+            self.spill.reserve((self.len + values.len()).max(2 * N));
+            self.spill.extend_from_slice(&self.inline[..self.len]);
+            self.spill.extend_from_slice(values);
+            self.len = 0;
+        }
+    }
+
+    fn push(&mut self, value: T) {
+        self.extend(core::slice::from_ref(&value));
+    }
+
+    fn pop(&mut self) -> Option<T> {
+        if self.len == 0 {
+            self.spill.pop()
+        } else {
+            self.len -= 1;
+            Some(self.inline[self.len])
+        }
+    }
+}
+
 struct IoState {
-    out: Vec<u8>,
-    stack: Vec<Eterm>,
+    out: IoBuffer<u8, 128>,
+    stack: IoBuffer<Eterm, 16>,
     segments: Vec<Eterm>,
 }
 
 impl IoState {
+    fn take_binary(&mut self, p: &mut Process) -> Eterm {
+        if self.out.spill.is_empty() {
+            let len = core::mem::take(&mut self.out.len);
+            heap::make_binary(p, &self.out.inline[..len])
+        } else {
+            heap::make_binary_from_vec(p, core::mem::take(&mut self.out.spill))
+        }
+    }
+
     fn flush(&mut self, p: &mut Process) {
         if !self.out.is_empty() {
-            let bytes = core::mem::take(&mut self.out);
-            self.segments.push(heap::make_binary_from_vec(p, bytes));
+            let binary = self.take_binary(p);
+            self.segments.push(binary);
         }
     }
 }
@@ -986,54 +1044,72 @@ fn iolist_to_output(p: &mut Process, data: Eterm, iovec: bool) -> BifResult {
     }
     let mut st = take_trap::<IoState>(p, BIF_IOLIST)
         .map(|b| *b)
-        .unwrap_or(IoState {
-            out: Vec::new(),
-            stack: vec![data],
-            segments: Vec::new(),
+        .unwrap_or_else(|| {
+            let mut stack = IoBuffer::new(Eterm::NIL);
+            stack.push(data);
+            IoState {
+                out: IoBuffer::new(0),
+                stack,
+                segments: Vec::new(),
+            }
         });
     let mut steps = 0;
-    while let Some(cur) = st.stack.pop() {
-        if cur.is_nil() {
-            continue;
-        }
-        if cur.is_binary() {
-            // OTP copies small segments and unaligned sub-binaries into a common buffer.
-            if iovec
-                && crate::binary::byte_size(cur) > 512
-                && crate::binary::as_bytes(cur).is_some()
-            {
-                st.flush(p);
-                st.segments.push(cur);
-            } else if let Some(bytes) = crate::binary::as_bytes(cur) {
-                st.out.extend_from_slice(bytes);
-            } else {
-                st.out.extend_from_slice(&crate::binary::to_bytes(cur));
-            }
-        } else if cur.is_cons() {
-            st.stack.push(cur.tail());
-            let h = cur.head();
-            if let Some(b) = h.as_small() {
-                if !(0..=255).contains(&b) {
+    while let Some(mut cur) = st.stack.pop() {
+        while !cur.is_nil() {
+            let next = if cur.is_binary() {
+                if let Some(bytes) = crate::binary::as_bytes(cur) {
+                    // OTP copies small segments and unaligned sub-binaries into a common buffer.
+                    if iovec && bytes.len() > 512 {
+                        st.flush(p);
+                        st.segments.push(cur);
+                    } else {
+                        st.out.extend(bytes);
+                    }
+                } else {
+                    let (base, offset, size) = crate::binary::parts(cur);
+                    for i in 0..size / 8 {
+                        st.out.push(crate::binary::read_bits(base, offset + i * 8, 8) as u8);
+                    }
+                }
+                Eterm::NIL
+            } else if cur.is_cons() {
+                let h = cur.head();
+                let tail = cur.tail();
+                if let Some(b) = h.as_small() {
+                    if !(0..=255).contains(&b) {
+                        return Err(Exc::badarg());
+                    }
+                    st.out.push(b as u8);
+                    tail
+                } else if h.is_list() || h.is_binary() {
+                    if h.is_nil() {
+                        tail
+                    } else {
+                        if !tail.is_nil() {
+                            st.stack.push(tail);
+                        }
+                        h
+                    }
+                } else {
                     return Err(Exc::badarg());
                 }
-                st.out.push(b as u8);
-            } else if h.is_list() || h.is_binary() {
-                st.stack.push(h);
             } else {
                 return Err(Exc::badarg());
+            };
+            cur = next;
+            if budget_chunk(p, &mut steps) && (!cur.is_nil() || !st.stack.is_empty()) {
+                if !cur.is_nil() {
+                    st.stack.push(cur);
+                }
+                return Err(set_trap(p, BIF_IOLIST, st));
             }
-        } else {
-            return Err(Exc::badarg());
-        }
-        if budget_chunk(p, &mut steps) && !st.stack.is_empty() {
-            return Err(set_trap(p, BIF_IOLIST, st));
         }
     }
     if iovec {
         st.flush(p);
         Ok(heap::make_list(p, &st.segments))
     } else {
-        Ok(heap::make_binary_from_vec(p, st.out))
+        Ok(st.take_binary(p))
     }
 }
 fn b_iolist_size(_: &mut Process, a: &[Eterm]) -> BifResult {
@@ -1185,17 +1261,25 @@ fn b_maps_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(heap::make_list(p, &ts))
 }
 fn b_maps_from_list(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if a[0].proper_list_len().is_none() {
-        return Err(Exc::badarg());
-    }
-    let mut pairs = Vec::new();
-    for e in a[0].list_iter() {
-        if !e.is_tuple() || e.tuple_elems().len() != 2 {
-            return Err(Exc::badarg());
+    let len = a[0].proper_list_len().ok_or_else(Exc::badarg)?;
+    let pairs = a[0].list_iter().map(|term| {
+        if term.is_tuple() {
+            if let [key, value] = term.tuple_elems() {
+                return Ok((*key, *value));
+            }
         }
-        pairs.push((e.tuple_elems()[0], e.tuple_elems()[1]));
+        Err(Exc::badarg())
+    });
+    if len <= map::FLAT_MAX {
+        let mut inline = [(Eterm::NIL, Eterm::NIL); map::FLAT_MAX];
+        for (pair, value) in inline.iter_mut().zip(pairs) {
+            *pair = value?;
+        }
+        Ok(map::from_pairs(p, &inline[..len]))
+    } else {
+        let pairs: Result<Vec<_>, _> = pairs.collect();
+        Ok(map::from_pairs(p, &pairs?))
     }
-    Ok(map::from_pairs(p, &pairs))
 }
 fn b_maps_new(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(map::empty(p))
@@ -1206,6 +1290,22 @@ fn b_maps_merge(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     if !a[1].is_map() {
         return Err(badmap(p, a[1]));
+    }
+    if let (Some((left_keys, left_values)), Some((right_keys, right_values))) =
+        (map::flat_parts(a[0]), map::flat_parts(a[1]))
+    {
+        let len = left_keys.len() + right_keys.len();
+        if len <= map::FLAT_MAX {
+            let mut pairs = [(Eterm::NIL, Eterm::NIL); map::FLAT_MAX];
+            let entries = left_keys
+                .iter()
+                .zip(left_values)
+                .chain(right_keys.iter().zip(right_values));
+            for (pair, (&key, &value)) in pairs.iter_mut().zip(entries) {
+                *pair = (Eterm(key), Eterm(value));
+            }
+            return Ok(map::from_pairs(p, &pairs[..len]));
+        }
     }
     let mut pairs = map::sorted_entries(a[0]);
     pairs.extend(map::sorted_entries(a[1]));
@@ -2816,6 +2916,47 @@ pub fn call_by_name(h: &mut Proc, m: &str, f: &str, args: &[Eterm]) -> BifResult
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn iolist_inline_spilled_and_trapped_paths_preserve_bytes() {
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let leading_bits = heap::make_binary(&mut p, &[0b1000_0010, 0]);
+        let unaligned = heap::make_sub_binary(&mut p, leading_bits, 1, 8);
+        let small = heap::make_cons(&mut p, Eterm::small(64), unaligned);
+        let bin = b_iolist_to_binary(&mut p, &[small]).expect("valid iolist");
+        assert_eq!(crate::binary::as_bytes(bin), Some(&b"@\x04"[..]));
+
+        let tail = heap::make_binary(&mut p, &[9; 520]);
+        let mut deep = heap::make_list(&mut p, &[Eterm::small(8)]);
+        for _ in 0..(ELEMS_PER_RED * 2) {
+            deep = heap::make_list(&mut p, &[deep, Eterm::small(7)]);
+        }
+        let data = heap::make_cons(&mut p, deep, tail);
+        let mut expected = vec![8];
+        expected.extend(std::iter::repeat_n(7, ELEMS_PER_RED * 2));
+        expected.extend([9; 520]);
+        p.ctx.reds_left = 1;
+        assert_eq!(b_iolist_to_binary(&mut p, &[data]), Err(Exc::trap()));
+        p.ctx.reds_left = abi::CONTEXT_REDS;
+        let out = b_iolist_to_binary(&mut p, &[data]).expect("valid trapped iolist");
+        assert_eq!(crate::binary::as_bytes(out), Some(expected.as_slice()));
+
+        let iovec = b_iolist_to_iovec(&mut p, &[data]).expect("valid iovec");
+        let segments: Vec<_> = iovec.list_iter().collect();
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[1], tail);
+        assert_eq!(
+            crate::binary::as_bytes(segments[0]),
+            Some(&expected[..expected.len() - 520]),
+        );
+        let bad = heap::make_cons(&mut p, Eterm::small(256), Eterm::NIL);
+        assert_eq!(b_iolist_to_binary(&mut p, &[bad]), Err(Exc::badarg()));
+    }
 
     #[test]
     fn display_string_handles_deep_nesting_without_stack_overflow() {
