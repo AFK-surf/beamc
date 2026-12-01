@@ -26,6 +26,7 @@
 
 use crate::binary::BsMatchState;
 use crate::heap::{self, Block, HeapFrag, TermAlloc};
+use crate::ets::pterm;
 use crate::pad::StripedCounter;
 use crate::process::{
     next_heap_size, prev_heap_size, Process, YOUNG_ADAPT_MAX, YOUNG_GROW_GCS_PER_SLICE,
@@ -642,6 +643,23 @@ impl ToSpace {
     }
 }
 
+impl TermAlloc for ToSpace {
+    fn alloc_words(&mut self, words: usize) -> *mut u64 {
+        self.alloc(words)
+    }
+
+    fn track_offheap(&mut self, object: *mut u64) {
+        // The collector transfers these entries to the process MSO before
+        // installing either to-space block.
+        self.spill.track_offheap(object);
+    }
+}
+
+struct RetiredCopies {
+    sweep: pterm::Sweep,
+    forwarded: std::collections::HashMap<usize, Eterm>,
+}
+
 struct Collector {
     /// Sorted from-space ranges `[start, end)`; `bool` = promote objects from this range.
     from: Vec<(usize, usize, bool)>,
@@ -657,6 +675,7 @@ struct Collector {
     old_start: usize,
     old_has_young: bool,
     copied: usize,
+    retired: Option<RetiredCopies>,
 }
 
 impl Collector {
@@ -709,6 +728,9 @@ impl Collector {
         if t.is_cons() {
             let src = t.cons_ptr();
             let Some(surv) = self.lookup(src as usize) else {
+                if self.retired.is_some() {
+                    self.evacuate_retired(slot, t);
+                }
                 return;
             };
             unsafe {
@@ -727,6 +749,9 @@ impl Collector {
         } else if t.is_boxed() {
             let src = t.boxed_ptr();
             let Some(surv) = self.lookup(src as usize) else {
+                if self.retired.is_some() {
+                    self.evacuate_retired(slot, t);
+                }
                 return;
             };
             unsafe {
@@ -743,6 +768,22 @@ impl Collector {
                 *slot = nt;
             }
         }
+    }
+
+    #[cold]
+    fn evacuate_retired(&mut self, slot: &mut u64, term: Eterm) {
+        let Some(retired) = self.retired.as_mut() else { return };
+        let address = term.ptr_addr();
+        if !retired.sweep.contains(address) {
+            return;
+        }
+        let copied = retired.forwarded.entry(address).or_insert_with(|| {
+            self.copied += if term.is_cons() { 2 } else { 1 + header_arity(term.header()) };
+            // The regular scan fixes children in to-space. Only this
+            // collector's forwarding map is mutable.
+            heap::copy_shallow(term, &mut self.to)
+        });
+        *slot = copied.0;
     }
 
     #[inline]
@@ -831,18 +872,7 @@ pub fn collect(p: &mut Process, need: usize, force_major: bool) {
 pub fn collect_at_call(p: &mut Process, arity: usize) -> bool {
     // A BIF continuation (`trap`), dirty call or NIF call in flight keeps terms in Rust
     // state the collector does not scan: the resolver is being re-entered to finish it.
-    if p.ctx.saved_pc == 0 || p.trap.is_some() || p.dirty.is_some() || p.nif_call.is_some() {
-        return false;
-    }
-    let safe = with_code(|generation, mods| {
-        stack_map_for(generation, mods, p.ctx.saved_pc)
-            .is_some_and(|e| e.roots().all(|r| r.loc_kind != GcLocKind::PhysReg))
-    });
-    if !safe {
-        return false;
-    }
-    let (sp, lo, hi) = (p.ctx.saved_sp, p.stack_lo, p.stack_hi);
-    if sp < lo || sp >= hi {
+    if !mapped_stack(p) {
         return false;
     }
     let saved = p.live_x;
@@ -850,6 +880,46 @@ pub fn collect_at_call(p: &mut Process, arity: usize) -> bool {
     collect(p, 0, false);
     p.live_x = saved;
     true
+}
+
+fn mapped_stack(p: &Process) -> bool {
+    if p.ctx.saved_pc == 0 || p.trap.is_some() || p.dirty.is_some() || p.nif_call.is_some() {
+        return false;
+    }
+    let (sp, lo, hi) = (p.ctx.saved_sp, p.stack_lo, p.stack_hi);
+    if sp < lo || sp >= hi {
+        return false;
+    }
+    with_code(|generation, mods| {
+        stack_map_for(generation, mods, p.ctx.saved_pc)
+            .is_some_and(|e| e.roots().all(|r| r.loc_kind != GcLocKind::PhysReg))
+    })
+}
+
+pub(crate) fn sweep_at_suspend(p: &mut Process) {
+    if !p.literal_borrower
+        || p.shared().literal_generation.load(Ordering::Acquire) >= pterm::generation()
+    {
+        p.literal_sweep_requested = false;
+        return;
+    }
+    let suspended_receive = p.yield_reason == crate::process::Y_WAIT
+        && p.resume_fn == crate::exports::beamrt_recv_wait as *const () as usize
+        && Eterm(p.resume_args[0]).is_immed();
+    let reduction_yield = p.yield_reason == crate::process::Y_YIELD && p.resume_fn == 0;
+    // A reduction yield has no helper continuation. A suspended receive
+    // has only an immediate timeout outside mapped roots. Other helpers
+    // may hold opaque arguments, so absorb their request at the next GC.
+    if !(reduction_yield || suspended_receive) || !mapped_stack(p) {
+        p.ctx.heap_limit = p.ctx.heap_top;
+        return;
+    }
+    let saved = p.live_x;
+    p.live_x = 0;
+    // The compiler put live values in the frame at these suspend points.
+    p.ctx.x_regs.fill(Eterm::NIL.0);
+    collect(p, 0, true);
+    p.live_x = saved;
 }
 
 /// Allocation-rate adaptation of the young heap (Track 12B). The young heap is normally
@@ -893,7 +963,20 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
         let heap = &mut p.heap;
         p.mbox.take_pending_fragments(|frag| heap.attach_frag(frag));
     }
-    let force_major = force_major || p.heap.binary_gc_due();
+    let retired = if p.literal_borrower
+        && p.trap.is_none()
+        && p.dirty.is_none()
+        && p.nif_call.is_none()
+    {
+        pterm::Sweep::pending(p.shared().literal_generation.load(Ordering::Acquire))
+            .map(|sweep| RetiredCopies {
+                sweep,
+                forwarded: Default::default(),
+            })
+    } else {
+        None
+    };
+    let force_major = force_major || p.heap.binary_gc_due() || retired.is_some();
     if retries == 0 {
         adapt_young_target(p, force_major);
     }
@@ -986,6 +1069,7 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
         old_start,
         old_has_young: false,
         copied: 0,
+        retired,
     };
     let old_scan_start = old_top;
 
@@ -1019,6 +1103,18 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     c.evacuate(&mut p.dict.0);
     c.evacuate(&mut p.ctx.exc_reason);
     c.evacuate(&mut p.ctx.exc_trace);
+    // Boxed peers continue to be roots after a retired value has moved
+    // from its slab onto the process heap.
+    for link in &mut p.links {
+        c.evacuate(&mut link.peer.0);
+    }
+    for monitor in &mut p.monitors {
+        let term = match monitor {
+            crate::process::MonEntry::Out { target, .. } => target,
+            crate::process::MonEntry::In { watcher, .. } => watcher,
+        };
+        c.evacuate(&mut term.0);
+    }
     let mut rebase = std::mem::take(&mut p.heap.gc_rebase);
     scan_stack_roots(p, &mut c, &mut rebase);
     c.scan(old_scan_start);
@@ -1034,6 +1130,7 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     p.heap.gc_rebase = rebase;
 
     // ---- MSO sweep ----
+    p.heap.mso.extend(c.to.spill.take_mso());
     let mut live_binary_words = 0usize;
     p.heap.mso.retain_mut(|obj| {
         if !c.is_from(*obj as usize) {
@@ -1095,6 +1192,13 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     p.heap.words_reclaimed += reclaimed;
     GC_WORDS_COPIED.add(copied as i64);
     GC_WORDS_RECLAIMED.add(reclaimed as i64);
+
+    if let Some(retired) = c.retired {
+        let generation = retired.sweep.generation;
+        p.shared().literal_generation.store(generation, Ordering::Release);
+        p.literal_sweep_requested = false;
+        pterm::request_reap();
+    }
 
     if (needs_old_rescan || p.heap_free() < need) && retries < 2 {
         // A promotion may leave an old-to-young edge. Fullsweep before exposing the
@@ -1396,6 +1500,7 @@ mod mailbox_collection_tests {
             old_start: old.start() as usize,
             old_has_young: false,
             copied: 0,
+            retired: None,
         };
         let mut root = parent.0;
         c.evacuate(&mut root);

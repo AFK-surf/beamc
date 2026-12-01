@@ -470,6 +470,8 @@ pub struct Process {
     pub nif_call: Option<Box<crate::nif::NifCall>>,
     pub(crate) seq_trace: Option<Box<crate::trace::SeqTrace>>,
     pub(crate) long_message_queue: Option<u64>,
+    pub(crate) literal_borrower: bool,
+    pub(crate) literal_sweep_requested: bool,
 }
 
 unsafe impl Send for Process {}
@@ -492,6 +494,8 @@ pub struct Shared {
     /// Runtime-internal service process (the `user` I/O server, ...): does not keep a
     /// standalone executable alive once every other process is done.
     pub system: AtomicBool,
+    /// Latest swept persistent-term generation, or NO_BORROW before the first shared read.
+    pub(crate) literal_generation: AtomicU64,
     /// Owned group leader pid, including boxed external pids. Unset means `user`.
     pub group_leader: Mutex<Option<OwnedTerm>>,
 }
@@ -623,6 +627,8 @@ impl Process {
             nif_call: None,
             seq_trace: None,
             long_message_queue: None,
+            literal_borrower: false,
+            literal_sweep_requested: false,
         }
     }
 

@@ -10,6 +10,7 @@
 //! signals, links, monitors, aliases (EEP-76 priority aliases) and process exit.
 
 use crate::asm_ctx::{self, beamrt_ctx_switch_in, beamrt_ctx_switch_out, BLOCK};
+use crate::ets::pterm;
 use crate::heap::{self, HeapFrag, OwnedTerm};
 use crate::mailbox::{ExitKind, Signal};
 use crate::process::*;
@@ -187,6 +188,36 @@ pub fn lookup(id: u64) -> Option<ProcRef> {
         .unwrap_or_else(|e| e.into_inner())
         .get(&id)
         .cloned()
+}
+
+pub(crate) fn wake_literal_readers(generation: u64) {
+    let Some(rt) = RT.get() else { return };
+    let mut readers = Vec::new();
+    for shard in &rt.registry {
+        let processes = shard.read().unwrap_or_else(|e| e.into_inner());
+        readers.extend(processes.values().filter(|process| {
+            process.sh.literal_generation.load(Ordering::Acquire) < generation
+        }).cloned());
+    }
+    for reader in readers {
+        push_signal(&reader, Signal::LiteralSweep, false);
+    }
+}
+
+pub(crate) fn oldest_literal_generation(mut generation: u64) -> Option<u64> {
+    if let Some(rt) = RT.get() {
+        for shard in &rt.registry {
+            let processes = match shard.try_read() {
+                Ok(processes) => processes,
+                Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => return None,
+            };
+            for process in processes.values() {
+                generation = generation.min(process.sh.literal_generation.load(Ordering::Acquire));
+            }
+        }
+    }
+    Some(generation)
 }
 
 pub fn is_alive(pid: Eterm) -> bool {
@@ -684,6 +715,7 @@ impl Scheduler {
         let rt = runtime();
         let mut idle_parked = false;
         loop {
+            pterm::reap();
             self.run_controls();
             self.run_timers(rt.now_ms());
             // Urgent work queued on a busy peer beats our own normal/low work.
@@ -787,6 +819,9 @@ impl Scheduler {
         cell.sh.home.store(self.id, Ordering::Relaxed);
         let p = unsafe { cell.proc_mut() };
         fetch_signals(p);
+        if p.literal_sweep_requested && p.pending_exit.is_none() {
+            crate::gc::sweep_at_suspend(p);
+        }
         if p.pending_exit.is_some() && !(p.is_rust_native() && p.started) {
             let r = p.pending_exit.take().expect("pending exit");
             finalize(pr, r);
@@ -1196,6 +1231,7 @@ fn make_process(
             home: AtomicUsize::new(rt.rr.fetch_add(1, Ordering::Relaxed) % rt.schedulers.len()),
             alive: AtomicBool::new(true),
             system: AtomicBool::new(opts.system),
+            literal_generation: AtomicU64::new(pterm::NO_BORROW),
             group_leader: Mutex::new(None),
         },
     });
@@ -1537,6 +1573,7 @@ fn deliver_exit(from: Eterm, to: Eterm, reason: Eterm, kind: ExitKind) {
 
 fn exit_msg(from: Eterm, reason: Eterm) -> OwnedTerm {
     OwnedTerm::build(|f| {
+        let from = heap::copy_term(from, f);
         let r = heap::copy_term(reason, f);
         heap::make_tuple(f, &[crate::atom!("EXIT"), from, r])
     })
@@ -1580,9 +1617,10 @@ fn down_msg(
             Some(t) => heap::copy_term(t.term, f),
             None => crate::atom!("DOWN"),
         };
-        let object = name.map_or(target, |name| {
-            heap::make_tuple(f, &[name, crate::term::local_node()])
-        });
+        let object = match name {
+            Some(name) => heap::make_tuple(f, &[name, crate::term::local_node()]),
+            None => heap::copy_term(target, f),
+        };
         heap::make_tuple(f, &[tag, mref, kind, object, r])
     })
 }
@@ -1657,6 +1695,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
             }
         }
         Signal::SystemTask(task) => p.system_tasks.push(task),
+        Signal::LiteralSweep => p.literal_sweep_requested = true,
         Signal::RequestComplete => {}
         Signal::Msg(m) => {
             if p.pending_exit.is_none() {
@@ -2069,10 +2108,27 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     pr.sh.alive.store(false, Ordering::SeqCst);
     crate::system_logger::process_exited(me);
     crate::trace::system::process_exited(me);
+    if p.literal_borrower {
+        // Death notifications read these terms after removing this
+        // process from the registry and hence from the slab sweep.
+        for link in &mut p.links {
+            link.peer = heap::copy_term(link.peer, &mut p.heap.overflow);
+        }
+        for monitor in &mut p.monitors {
+            let peer = match monitor {
+                MonEntry::Out { target, .. } => target,
+                MonEntry::In { watcher, .. } => watcher,
+            };
+            *peer = heap::copy_term(*peer, &mut p.heap.overflow);
+        }
+    }
     rt.shard(p.id)
         .write()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&p.id);
+    if p.literal_borrower {
+        pterm::request_reap();
+    }
     if let Some(n) = p.name.take() {
         // Only if the name is still ours: after `unregister(Name)` another process may
         // already have registered it (CLBG revcomp: each `flush` process re-registers

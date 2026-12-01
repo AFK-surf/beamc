@@ -669,6 +669,13 @@ fn e2e_monitor_registered_name_on_the_local_node() {
     assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
 }
 
+#[test]
+fn e2e_concurrent_persistent_term_slabs() {
+    let beam = e2e_fixture("persistent_term_slabs.beam");
+    let exe = build_exe("persistent_term_slabs", &[beam], "persistent_term_slabs", true);
+    assert_eq!(lines(&run_exe(&exe, &[("BEAMRT_SCHEDULERS", "4")])), ["ok"]);
+}
+
 /// `.beam`s of `e2e_fixtures/<dir>/`, sorted.
 fn fixture_dir_beams(dir: &str) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(e2e_fixture(dir))

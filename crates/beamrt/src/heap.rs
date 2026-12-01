@@ -824,7 +824,7 @@ pub(crate) unsafe fn retain_copied_offheap<A: TermAlloc + ?Sized>(a: &mut A, des
 }
 
 /// Copies one object shallowly into `a` (children still point at the source).
-fn copy_shallow<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
+pub(crate) fn copy_shallow<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
     if !needs_copy(t) {
         return t;
     }
@@ -886,7 +886,7 @@ pub fn copy_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
     copy_sized_term(t, a, size_of_term(t))
 }
 
-fn copy_sized_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A, size: usize) -> Eterm {
+pub(crate) fn copy_sized_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A, size: usize) -> Eterm {
     // Reserve the region up front, then hand out slices of it from a bump allocator.
     let base = a.alloc_words(size);
     let mut bump = Bump {

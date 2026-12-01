@@ -854,48 +854,35 @@ pub fn ets_all(p: &mut Process, _: &[Eterm]) -> BifResult {
 // ------------------------------------------------------------------------------------------
 
 pub fn pt_get(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let mut h = NHeap::new();
-    let key = to_nif(x[0], &mut h);
-    match ets::pterm::get(key) {
-        Some(v) => Ok(from_nif(v.term(), p)),
+    match ets::pterm::get_for_process(p, x[0]) {
+        Some(value) => Ok(value),
         None if x.len() == 2 => Ok(x[1]),
         None => Err(Exc::badarg()),
     }
 }
 
 pub fn pt_get_all(p: &mut Process, _: &[Eterm]) -> BifResult {
-    let mut h = NHeap::new();
-    let all = ets::pterm::get_all(&mut h);
+    let all = ets::pterm::get_all_terms(p);
     charge(p, all.len());
     let items: Vec<Eterm> = all
         .into_iter()
-        .map(|(k, v)| {
-            let k = from_nif(k, p);
-            let v = from_nif(v, p);
-            heap::make_tuple(p, &[k, v])
-        })
+        .map(|(key, value)| heap::make_tuple(p, &[key, value]))
         .collect();
     Ok(heap::make_list(p, &items))
 }
 
 pub fn pt_put(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let mut h = NHeap::new();
-    let key = to_nif(x[0], &mut h);
-    let val = to_nif(x[1], &mut h);
     charge(p, heap::size_of_term(x[1]));
-    ets::pterm::put(key, val);
+    ets::pterm::put_term(x[0], x[1], false);
     Ok(Eterm::OK)
 }
 
 pub fn pt_erase(_: &mut Process, x: &[Eterm]) -> BifResult {
-    let mut h = NHeap::new();
-    let key = to_nif(x[0], &mut h);
-    Ok(bool_term(ets::pterm::erase(key)))
+    Ok(bool_term(ets::pterm::erase_term(x[0])))
 }
 
 pub fn pt_put_new(_: &mut Process, x: &[Eterm]) -> BifResult {
-    let mut heap = NHeap::new();
-    if ets::pterm::put_new(to_nif(x[0], &mut heap), to_nif(x[1], &mut heap)) {
+    if ets::pterm::put_term(x[0], x[1], true) {
         Ok(Eterm::OK)
     } else {
         Err(Exc::badarg())
