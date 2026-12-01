@@ -671,7 +671,7 @@ fn submit_task(target: Eterm, task: Task, reply: impl FnOnce(Eterm) + Send + 'st
     let request = Request::new(move |target| {
         let result = match (target, task) {
             (Some(target), Task::Collect { major }) => {
-                crate::gc::collect(target, 0, major);
+                crate::gc::collect_at_suspend(target, major);
                 Eterm::TRUE
             }
             // Closed-world AOT code has no previous generation of a module.
