@@ -95,6 +95,76 @@ theorem production_erase_boxed_add {types : Slice ssa.ValType}
     (production_add_key_agrees first second runtime state.currentModule state.process values).symm.trans
       evaluated⟩⟩
 
+/-- The production availability test uses the segment following a side exit
+as the definition point. A same-segment use requires the same block, and
+requires strict instruction order when the definition has no side exit. -/
+theorem production_instruction_availability {segments : opt.cfg.SegCfg} {f : ssa.SsaFunction}
+    {defBlock defIndex useBlock useIndex : Std.U32}
+    (available : segments.available f (.Instr defBlock defIndex) useBlock useIndex = ok true) :
+    ∃ (block : ssa.SsaBlock) (instruction : ssa.SsaInstr) (failure : Option ssa.BlockId)
+      (base offset instructionSegment definitionSegment useSegment : Std.U32),
+      segments.point_seg useBlock useIndex = ok useSegment ∧
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks (UScalar.cast .Usize defBlock) = ok block ∧
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        block.instrs (UScalar.cast .Usize defIndex) = ok instruction ∧
+      opt.ir.instr_side_exit instruction = ok failure ∧
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        segments.ibase (UScalar.cast .Usize defBlock) = ok base ∧
+      base + defIndex = ok offset ∧
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        segments.iseg (UScalar.cast .Usize offset) = ok instructionSegment ∧
+      (if failure.isSome then instructionSegment + 1#u32 else ok instructionSegment) = ok definitionSegment ∧
+      ((definitionSegment = useSegment ∧ defBlock = useBlock ∧ (failure.isSome ∨ defIndex < useIndex)) ∨
+        (definitionSegment ≠ useSegment ∧ segments.dominates (UScalar.cast .Usize definitionSegment)
+          (UScalar.cast .Usize useSegment) = ok true)) := by
+  simp only [opt.cfg.SegCfg.available, lift, bind_ok, bind_eq_ok] at available
+  obtain ⟨useSegment, used, block, blockRead, instruction, instructionRead,
+    failure, sideExit, base, baseRead, offset, added, instructionSegment, segmentRead,
+    definitionSegment, definitionAt, checked⟩ := available
+  refine ⟨block, instruction, failure, base, offset, instructionSegment, definitionSegment, useSegment,
+    used, blockRead, instructionRead, sideExit, baseRead, added, segmentRead, definitionAt, ?_⟩
+  by_cases sameSegment : definitionSegment = useSegment
+  · simp only [sameSegment, ite_true] at checked
+    by_cases sameBlock : defBlock = useBlock
+    · simp only [sameBlock, ite_true] at checked
+      refine .inl ⟨sameSegment, sameBlock, ?_⟩
+      by_cases side : failure.isSome
+      · exact .inl side
+      · change (if failure.isSome then ok true else ok (decide (defIndex < useIndex))) = ok true at checked
+        rw [ite_eq_right side] at checked
+        exact .inr (of_decide_eq_true (Result.ok_injective checked))
+    · simp [sameBlock] at checked
+  · exact .inr ⟨sameSegment, by simpa only [ite_eq_right sameSegment, lift, bind_ok] using checked⟩
+
+/-- The extracted test checks that both segments were numbered and that
+the use's preorder lies in the definition's inclusive dominance interval. -/
+theorem production_segment_dominance {segments : opt.cfg.SegCfg} {definition use : Std.Usize}
+    (checked : segments.dominates definition use = ok true) :
+    ∃ first current last : Std.U32,
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        segments.dom_pre definition = ok first ∧
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        segments.dom_pre use = ok current ∧
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        segments.dom_last definition = ok last ∧
+      first ≠ opt.cfg.NONE ∧ current ≠ opt.cfg.NONE ∧ first ≤ current ∧ current ≤ last := by
+  rw [opt.cfg.SegCfg.dominates, bind_eq_ok] at checked
+  obtain ⟨first, firstRead, checked⟩ := checked
+  by_cases missingDefinition : first = opt.cfg.NONE
+  · simp [missingDefinition] at checked
+  rw [ite_eq_right missingDefinition, bind_eq_ok] at checked
+  obtain ⟨current, currentRead, checked⟩ := checked
+  by_cases missingUse : current = opt.cfg.NONE
+  · simp [missingUse] at checked
+  rw [ite_eq_right missingUse] at checked
+  by_cases ordered : first ≤ current
+  · rw [ite_eq_left ordered, bind_eq_ok] at checked
+    obtain ⟨last, lastRead, checked⟩ := checked
+    exact ⟨first, current, last, firstRead, currentRead, lastRead, missingDefinition, missingUse,
+      ordered, of_decide_eq_true (Result.ok_injective checked)⟩
+  · simp [ordered] at checked
+
 private def functionParts (f : ssa.SsaFunction) :=
   (f.id, f.mod_atom, f.fun_atom, f.arity, f.conv, f.param_types, f.ret_types, f.blocks, f.val_types)
 
