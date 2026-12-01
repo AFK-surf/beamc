@@ -1,11 +1,14 @@
 //! Harness integrity checks, opt-in upstream OTP 29.1.2 smoke test, and live BIF registry dump.
 //! See `docs/OTP29_CONFORMANCE.md` for installation and invocation.
 
+mod common;
+
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::Command;
+
+use common::TempDir;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -125,11 +128,10 @@ fn otp29_official_suite_smoke() {
     let repo = repo_root();
     let beamc = Path::new(env!("CARGO_BIN_EXE_beamc"));
     let runtime = runtime_archive();
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock before Unix epoch")
-        .as_nanos();
-    let output_dir = env::temp_dir().join(format!("beamc-otp29-{}-{nonce}", process::id()));
+    // `run_otp_suites.py` creates `--output` with `mkdir(parents=True)` (no `exist_ok`),
+    // so pass a non-existent child inside an owned `TempDir` that is always cleaned on drop.
+    let scratch = TempDir::new("otp29-smoke");
+    let output_dir = scratch.join("out");
 
     let mut command = Command::new("python3");
     command
@@ -160,12 +162,10 @@ fn otp29_official_suite_smoke() {
     let output = command.output().expect("could not start OTP suite runner");
     assert!(
         output.status.success(),
-        "OTP smoke failed (logs in {})\n{}\n{}",
-        output_dir.display(),
+        "OTP smoke failed\n{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    fs::remove_dir_all(output_dir).expect("cleanup OTP smoke output");
 }
 
 #[test]
@@ -174,12 +174,7 @@ fn otp29_unblock_differential() {
         eprintln!("Set BEAMC_OTP_BIN to the pinned OTP release bin directory");
         return;
     };
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock before Unix epoch")
-        .as_nanos();
-    let output_dir = env::temp_dir().join(format!("beamc-otp29-unblock-{}-{nonce}", process::id()));
-    fs::create_dir(&output_dir).unwrap();
+    let output_dir = TempDir::new("otp29-unblock");
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/e2e_fixtures/otp29_unblock.erl");
     let erl = bin.join("erl");
     let erlc = bin.join("erlc");
@@ -196,11 +191,11 @@ fn otp29_unblock_differential() {
     run(Command::new(erlc)
         .env("ERL_FLAGS", "+S 2:2")
         .arg("-o")
-        .arg(&output_dir)
+        .arg(output_dir.path())
         .arg(source));
     let stock = run(Command::new(&erl)
         .args(["+S", "2:2", "-noshell", "-pa"])
-        .arg(&output_dir)
+        .arg(output_dir.path())
         .args([
             "-eval",
             r#"
@@ -213,7 +208,7 @@ fn otp29_unblock_differential() {
             "#,
             "-extra",
         ])
-        .arg(&output_dir));
+        .arg(output_dir.path()));
     let deps = run(Command::new(erl).args([
         "+S",
         "2:2",
@@ -243,8 +238,8 @@ fn otp29_unblock_differential() {
         .arg(output_dir.join("otp29_unblock.beam"))
         .args(deps));
     let native = run(Command::new(exe)
-        .env("BEAMRT_CODE_PATH", &output_dir)
-        .arg(&output_dir));
+        .env("BEAMRT_CODE_PATH", output_dir.path())
+        .arg(output_dir.path()));
     let sentinel = b"otp29_unblock_ok";
     for output in [&stock, &native] {
         assert!(
@@ -255,7 +250,6 @@ fn otp29_unblock_differential() {
             String::from_utf8_lossy(output)
         );
     }
-    fs::remove_dir_all(output_dir).unwrap();
 }
 
 #[test]

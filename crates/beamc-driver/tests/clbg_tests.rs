@@ -20,10 +20,14 @@
 //! BEAMC_CLBG_BENCH=1 cargo test --release -p beamc-driver --test clbg_tests -- --nocapture
 //! ```
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+
+use common::TempDir;
 
 use beamc_core::encode::CompiledProgram;
 use beamc_driver::link::{host_target, link_executable};
@@ -69,12 +73,6 @@ fn fixture(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/clbg_fixtures")
         .join(rel)
-}
-
-fn out_dir() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("beamc-clbg-{}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 /// The `libbeamrt.a` cargo built for this test run (`beamrt` is a dev-dependency), or
@@ -158,12 +156,13 @@ fn link_entry(prog: &CompiledProgram, task: &str, exe: &Path) {
     std::fs::write(&obj, write_object(&p).unwrap()).unwrap();
     link_executable(
         host_target(),
-        obj,
+        obj.clone(),
         libbeamrt().to_path_buf(),
         exe.to_path_buf(),
         Vec::new(),
     )
     .unwrap_or_else(|e| panic!("link {task}: {e}"));
+    let _ = std::fs::remove_file(&obj);
 }
 
 struct Run {
@@ -213,7 +212,8 @@ const RUNNING: &[&str] = &[
 ];
 
 fn check_task(task: &str, prog: &CompiledProgram) {
-    let exe = out_dir().join(task);
+    let dir = TempDir::new(&format!("clbg-{task}"));
+    let exe = dir.join(task);
     link_entry(prog, task, &exe);
     let mut cmd = Command::new(&exe);
     cmd.arg(correctness_n(task));
@@ -294,7 +294,8 @@ fn clbg_spectralnorm() {
 #[test]
 fn clbg_mandelbrot_trapping_bifs_under_gc_pressure() {
     let prog = compile(&world(&["mandelbrot"]), true);
-    let exe = out_dir().join("mandelbrot_trap");
+    let dir = TempDir::new("clbg-mandelbrot-trap");
+    let exe = dir.join("mandelbrot_trap");
     link_entry(&prog, "mandelbrot", &exe);
     let n = 1600;
     let mut first: Option<Vec<u8>> = None;
@@ -334,7 +335,8 @@ fn clbg_runtime_probe() {
             .map(|m| fixture(&format!("otp29/{m}.beam"))),
     );
     let prog = compile(&beams, true);
-    let exe = out_dir().join("rt_probe");
+    let dir = TempDir::new("clbg-rt-probe");
+    let exe = dir.join("rt_probe");
     link_entry(&prog, "rt_probe", &exe);
     for mode in ["late", "chain", "stuck", "undef", "st", "gl"] {
         let input = (mode == "gl").then(|| fixture("probe/gl-input.txt"));
@@ -447,8 +449,7 @@ fn clbg_bench() {
         eprintln!("clbg_bench: set BEAMC_CLBG_BENCH=1 to run the CLBG benchmarks");
         return;
     }
-    let dir = out_dir().join("bench");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TempDir::new("clbg-bench");
     let erl = erl_bin();
     if erl.is_none() {
         eprintln!("clbg_bench: no OTP `erl` (set BEAMC_CLBG_ERL): BeamAsm column skipped");

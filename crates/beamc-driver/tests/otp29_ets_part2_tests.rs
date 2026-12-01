@@ -2,18 +2,15 @@
 //! BIFs, `erlang:halt/1,2` validation, `erlang:system_flag(max_heap_size, ...)`,
 //! `erlang:system_info({wordsize, ...} | ethread_info | max_heap_size)`, and iterative walkers.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
 use beamc_driver::link::{host_target, link_executable};
 use beamc_driver::{append_entry_glue, compile_beams, entry_xentry_symbol, write_object};
-
-fn out_dir() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("beamc-otp29-ets-part2-{}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d
-}
+use common::TempDir;
 
 fn libbeamrt() -> &'static Path {
     static LIB: OnceLock<PathBuf> = OnceLock::new();
@@ -55,7 +52,7 @@ fn libbeamrt() -> &'static Path {
     })
 }
 
-fn build_exe(name: &str, beams: &[PathBuf], entry: &str, arity: u16) -> PathBuf {
+fn build_exe(dir: &Path, name: &str, beams: &[PathBuf], entry: &str, arity: u16) -> PathBuf {
     let target = host_target();
     let raw: Vec<Vec<u8>> = beams
         .iter()
@@ -66,18 +63,18 @@ fn build_exe(name: &str, beams: &[PathBuf], entry: &str, arity: u16) -> PathBuf 
         .unwrap_or_else(|e| panic!("compile {name}: [{}] {}", e.stage, e.message));
     let x = entry_xentry_symbol(&prog, entry, "main", arity).unwrap();
     append_entry_glue(&mut prog, &x, arity).unwrap();
-    let dir = out_dir();
     let obj = dir.join(format!("{name}.o"));
     std::fs::write(&obj, write_object(&prog).unwrap()).unwrap();
     let exe = dir.join(name);
     link_executable(
         target,
-        obj,
+        obj.clone(),
         libbeamrt().to_path_buf(),
         exe.clone(),
         Vec::new(),
     )
     .unwrap_or_else(|e| panic!("link {name}: {e}"));
+    let _ = std::fs::remove_file(&obj);
     exe
 }
 
@@ -121,7 +118,7 @@ fn otp29_ets_part2_differential() {
         return;
     };
     let root = otp29_root(&bin);
-    let dir = out_dir();
+    let dir = TempDir::new("otp29-ets-part2");
     let module = "otp29_ets_part2";
     let source = include_str!("../../beamrt/tests/otp29/otp29_ets_part2.erl");
     let source_file = format!("{module}.erl");
@@ -169,7 +166,7 @@ fn otp29_ets_part2_differential() {
     let mut beams = vec![dir.join(format!("{module}.beam"))];
     beams.extend(imports.iter().map(|(app, m)| otp29_module(&root, app, m)));
 
-    let exe = build_exe(module, &beams, module, 0);
+    let exe = build_exe(dir.path(), module, &beams, module, 0);
     let actual = Command::new(&exe).current_dir(&dir).output().unwrap();
     assert!(
         actual.status.success(),

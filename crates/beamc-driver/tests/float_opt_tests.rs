@@ -12,6 +12,8 @@
 //!   compiled by beamc and run, byte-for-byte against OTP 29.1.2 `erl`
 //!   (`float_fixtures/float_opt.out`).
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -26,6 +28,7 @@ use beamc_core::ssa::{
 use beamc_core::witness::{FuncTypeWitness, ProgramWitness};
 use beamc_driver::link::{host_target, link_executable};
 use beamc_driver::{append_entry_glue, compile_beams, entry_xentry_symbol, write_object};
+use common::TempDir;
 
 // ---------------------------------------------------------------------------------------------
 // Helpers
@@ -525,19 +528,16 @@ fn run_fixture(module: &str, target: beamc_core::Target, lib: &Path, runner: &[&
     let mut prog = compile_beams(&slices, target, true).unwrap();
     let x = entry_xentry_symbol(&prog, module, "main", 1).unwrap();
     append_entry_glue(&mut prog, &x, 1).unwrap();
-    let dir = std::env::temp_dir().join(format!("beamc-float-{module}-{target:?}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TempDir::new(&format!("float-{module}-{target:?}"));
     let exe = dir.join(module);
     let obj = exe.with_extension("o");
     std::fs::write(&obj, write_object(&prog).unwrap()).unwrap();
     link_executable(target, obj, lib.to_path_buf(), exe.clone(), Vec::new()).unwrap();
-    let out = if runner.is_empty() {
+    if runner.is_empty() {
         Command::new(&exe).arg("1").output().unwrap()
     } else {
         Command::new(runner[0]).args(&runner[1..]).arg(&exe).arg("1").output().unwrap()
-    };
-    let _ = std::fs::remove_dir_all(&dir);
-    out
+    }
 }
 
 fn assert_matches_otp(module: &str, out: &std::process::Output) {
@@ -602,14 +602,12 @@ fn t10a_eex_like_and_wide_ops_e2e_match_otp() {
             let mut prog = compile_beams(&slices, target, oracle).unwrap();
             let x = entry_xentry_symbol(&prog, module, "main", 1).unwrap();
             append_entry_glue(&mut prog, &x, 1).unwrap();
-            let dir = std::env::temp_dir().join(format!("beamc-t10a-{module}-{oracle}-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = TempDir::new(&format!("t10a-{module}-{oracle}"));
             let exe = dir.join(module);
             let obj = exe.with_extension("o");
             std::fs::write(&obj, write_object(&prog).unwrap()).unwrap();
             link_executable(target, obj, libbeamrt().to_path_buf(), exe.clone(), Vec::new()).unwrap();
             let out = Command::new(&exe).arg("1").output().unwrap();
-            let _ = std::fs::remove_dir_all(&dir);
             assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{module} oracle={oracle}: {}", String::from_utf8_lossy(&out.stderr));
             assert!(out.status.success());
         }
@@ -1034,8 +1032,7 @@ fn t12a_bs_var_size_web_e2e_matches_otp() {
 }
 
 fn clang_text(triple: &str, asm: &str) -> Option<Vec<u8>> {
-    let dir = std::env::temp_dir().join(format!("beamc-t9a-asm-{}-{triple}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TempDir::new(&format!("t9a-asm-{triple}"));
     let (src, obj) = (dir.join("a.s"), dir.join("a.o"));
     std::fs::write(&src, asm).unwrap();
     let ok = Command::new("clang")
@@ -1046,9 +1043,7 @@ fn clang_text(triple: &str, asm: &str) -> Option<Vec<u8>> {
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
-    let text = if ok { beamc_driver::obj_elf::read_section(&std::fs::read(&obj).unwrap(), ".text") } else { None };
-    let _ = std::fs::remove_dir_all(&dir);
-    text
+    if ok { beamc_driver::obj_elf::read_section(&std::fs::read(&obj).unwrap(), ".text") } else { None }
 }
 
 /// SSE2 encodings (`movq`, `addsd`..`divsd`, `sqrtsd`, `cvtsi2sd`, `xorps`) agree with LLVM.
