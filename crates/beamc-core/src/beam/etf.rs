@@ -188,6 +188,85 @@ impl<'a> EtfReader<'a> {
         }
     }
 
+    /// `n` consecutive terms (first error wins; no early return from the loop for Aeneas).
+    fn terms(&mut self, n: u32, depth: u32) -> Result<Vec<u32>, CompileError> {
+        let mut out = Vec::with_capacity(n as usize);
+        let mut err: Option<CompileError> = None;
+        let mut i = 0;
+        while i < n {
+            match self.term(depth) {
+                Ok(t) => {
+                    out.push(t);
+                    i += 1;
+                }
+                Err(e) => {
+                    err = Some(e);
+                    i = n;
+                }
+            }
+        }
+        match err {
+            Some(e) => Err(e),
+            None => Ok(out),
+        }
+    }
+
+    /// `n` consecutive atom terms.
+    fn atom_nodes(&mut self, n: u32, depth: u32) -> Result<Vec<u32>, CompileError> {
+        let mut out = Vec::with_capacity(n as usize);
+        let mut err: Option<CompileError> = None;
+        let mut i = 0;
+        while i < n {
+            match self.atom_node(depth) {
+                Ok(t) => {
+                    out.push(t);
+                    i += 1;
+                }
+                Err(e) => {
+                    err = Some(e);
+                    i = n;
+                }
+            }
+        }
+        match err {
+            Some(e) => Err(e),
+            None => Ok(out),
+        }
+    }
+
+    /// `n` consecutive key/value term pairs of a map.
+    fn map_pairs(&mut self, n: u32, depth: u32) -> Result<(Vec<u32>, Vec<u32>), CompileError> {
+        let mut keys = Vec::with_capacity(n as usize);
+        let mut values = Vec::with_capacity(n as usize);
+        let mut err: Option<CompileError> = None;
+        let mut i = 0;
+        while i < n {
+            match self.term(depth) {
+                Ok(k) => {
+                    keys.push(k);
+                    match self.term(depth) {
+                        Ok(v) => {
+                            values.push(v);
+                            i += 1;
+                        }
+                        Err(e) => {
+                            err = Some(e);
+                            i = n;
+                        }
+                    }
+                }
+                Err(e) => {
+                    err = Some(e);
+                    i = n;
+                }
+            }
+        }
+        match err {
+            Some(e) => Err(e),
+            None => Ok((keys, values)),
+        }
+    }
+
     fn term(&mut self, depth: u32) -> Result<u32, CompileError> {
         if depth > MAX_ETF_DEPTH {
             return Err(etf_err("term nesting too deep"));
@@ -224,12 +303,7 @@ impl<'a> EtfReader<'a> {
                     self.u32()?
                 };
                 self.check_count(arity as u64)?;
-                let mut elems = Vec::with_capacity(arity as usize);
-                let mut i = 0;
-                while i < arity {
-                    elems.push(self.term(depth + 1)?);
-                    i += 1;
-                }
+                let elems = self.terms(arity, depth + 1)?;
                 Ok(self.push(EtfNode::Tuple(elems)))
             }
             106 => Ok(self.push(EtfNode::Nil)),
@@ -248,12 +322,7 @@ impl<'a> EtfReader<'a> {
             108 => {
                 let len = self.u32()?;
                 self.check_count(len as u64)?;
-                let mut elems = Vec::with_capacity(len as usize);
-                let mut i = 0;
-                while i < len {
-                    elems.push(self.term(depth + 1)?);
-                    i += 1;
-                }
+                let elems = self.terms(len, depth + 1)?;
                 let mut tail = self.term(depth + 1)?;
                 let mut j = elems.len();
                 while j > 0 {
@@ -318,14 +387,7 @@ impl<'a> EtfReader<'a> {
             116 => {
                 let n = self.u32()?;
                 self.check_count(n as u64)?;
-                let mut keys = Vec::with_capacity(n as usize);
-                let mut values = Vec::with_capacity(n as usize);
-                let mut i = 0;
-                while i < n {
-                    keys.push(self.term(depth + 1)?);
-                    values.push(self.term(depth + 1)?);
-                    i += 1;
-                }
+                let (keys, values) = self.map_pairs(n, depth + 1)?;
                 Ok(self.push(EtfNode::Map { keys, values }))
             }
             67 => {
@@ -334,18 +396,8 @@ impl<'a> EtfReader<'a> {
                 let flags = self.u8()?;
                 let module = self.atom_node(depth + 1)?;
                 let name = self.atom_node(depth + 1)?;
-                let mut keys = Vec::with_capacity(n as usize);
-                let mut i = 0;
-                while i < n {
-                    keys.push(self.atom_node(depth + 1)?);
-                    i += 1;
-                }
-                let mut values = Vec::with_capacity(n as usize);
-                i = 0;
-                while i < n {
-                    values.push(self.term(depth + 1)?);
-                    i += 1;
-                }
+                let keys = self.atom_nodes(n, depth + 1)?;
+                let values = self.terms(n, depth + 1)?;
                 Ok(self.push(EtfNode::NativeRecord {
                     flags,
                     module,
@@ -364,13 +416,8 @@ pub fn latin1_to_string(raw: &[u8]) -> String {
     let mut s = String::with_capacity(raw.len());
     let mut i = 0;
     while i < raw.len() {
-        let b = raw[i];
-        if b < 0x80 {
-            s.push(b as char);
-        } else {
-            // Latin-1 code points 0x80..=0xFF map 1:1 onto U+0080..=U+00FF.
-            s.push(char::from_u32(b as u32).unwrap_or('?'));
-        }
+        // Latin-1 code points 0x00..=0xFF map 1:1 onto U+0000..=U+00FF.
+        s.push(char::from(raw[i]));
         i += 1;
     }
     s

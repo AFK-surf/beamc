@@ -46,13 +46,19 @@ struct BitReader<'a> {
 impl<'a> BitReader<'a> {
     fn bits(&mut self, need: u32) -> Result<u32, CompileError> {
         let mut val = self.bitbuf;
-        while self.bitcnt < need {
+        // No early return from the loop (Aeneas): a short stream sets `short` and stops it.
+        let mut short = false;
+        while !short && self.bitcnt < need {
             if self.pos >= self.data.len() {
-                return Err(inflate_err("unexpected end of deflate stream"));
+                short = true;
+            } else {
+                val |= (self.data[self.pos] as u32) << self.bitcnt;
+                self.pos += 1;
+                self.bitcnt += 8;
             }
-            val |= (self.data[self.pos] as u32) << self.bitcnt;
-            self.pos += 1;
-            self.bitcnt += 8;
+        }
+        if short {
+            return Err(inflate_err("unexpected end of deflate stream"));
         }
         let mask: u32 = if need >= 32 {
             0xFFFF_FFFF
@@ -92,27 +98,36 @@ fn construct(h: &mut Huffman, lengths: &[u8], n: usize) -> Result<i32, CompileEr
         h.count[len] = 0;
         len += 1;
     }
+    let mut bad = false;
     let mut sym = 0;
-    while sym < n {
+    while !bad && sym < n {
         let l = lengths[sym] as usize;
         if l > MAXBITS {
-            return Err(inflate_err("invalid code length"));
+            bad = true;
+        } else {
+            h.count[l] += 1;
+            sym += 1;
         }
-        h.count[l] += 1;
-        sym += 1;
+    }
+    if bad {
+        return Err(inflate_err("invalid code length"));
     }
     if h.count[0] as usize == n {
         return Ok(0);
     }
     let mut left: i32 = 1;
     len = 1;
-    while len <= MAXBITS {
+    while !bad && len <= MAXBITS {
         left <<= 1;
         left -= h.count[len] as i32;
         if left < 0 {
-            return Err(inflate_err("over-subscribed huffman code"));
+            bad = true;
+        } else {
+            len += 1;
         }
-        len += 1;
+    }
+    if bad {
+        return Err(inflate_err("over-subscribed huffman code"));
     }
     let mut offs: [u16; MAXBITS + 1] = [0; MAXBITS + 1];
     len = 1;
@@ -138,22 +153,80 @@ fn decode_sym(br: &mut BitReader, h: &Huffman) -> Result<u16, CompileError> {
     let mut index: i32 = 0;
     let mut len = 1;
     let mut result: Option<u16> = None;
-    while len <= MAXBITS && result.is_none() {
-        code |= br.bits(1)? as i32;
-        let count = h.count[len] as i32;
-        if code - count < first {
-            result = Some(h.symbol[(index + (code - first)) as usize]);
-        } else {
-            index += count;
-            first += count;
-            first <<= 1;
-            code <<= 1;
-            len += 1;
+    let mut err: Option<CompileError> = None;
+    let mut stop = false;
+    while !stop && len <= MAXBITS {
+        match br.bits(1) {
+            Ok(bit) => {
+                code |= bit as i32;
+                let count = h.count[len] as i32;
+                if code - count < first {
+                    result = Some(h.symbol[(index + (code - first)) as usize]);
+                    stop = true;
+                } else {
+                    index += count;
+                    first += count;
+                    first <<= 1;
+                    code <<= 1;
+                    len += 1;
+                }
+            }
+            Err(e) => {
+                err = Some(e);
+                stop = true;
+            }
         }
+    }
+    if let Some(e) = err {
+        return Err(e);
     }
     match result {
         Some(s) => Ok(s),
         None => Err(inflate_err("invalid huffman code")),
+    }
+}
+
+/// Decode one literal/length symbol (and its copy); `Ok(true)` at end-of-block.
+fn inflate_code(
+    br: &mut BitReader,
+    out: &mut Vec<u8>,
+    limit: usize,
+    lencode: &Huffman,
+    distcode: &Huffman,
+) -> Result<bool, CompileError> {
+    let sym = decode_sym(br, lencode)? as usize;
+    if sym < 256 {
+        if out.len() >= limit {
+            return Err(inflate_err("inflated data exceeds declared size"));
+        }
+        out.push(sym as u8);
+        Ok(false)
+    } else if sym == 256 {
+        Ok(true)
+    } else {
+        let li = sym - 257;
+        if li >= 29 {
+            return Err(inflate_err("invalid length symbol"));
+        }
+        let len = LBASE[li] as usize + br.bits(LEXT[li] as u32)? as usize;
+        let ds = decode_sym(br, distcode)? as usize;
+        if ds >= 30 {
+            return Err(inflate_err("invalid distance symbol"));
+        }
+        let dist = DBASE[ds] as usize + br.bits(DEXT[ds] as u32)? as usize;
+        if dist > out.len() {
+            return Err(inflate_err("distance too far back"));
+        }
+        if out.len() + len > limit {
+            return Err(inflate_err("inflated data exceeds declared size"));
+        }
+        let mut k = 0;
+        while k < len {
+            let b = out[out.len() - dist];
+            out.push(b);
+            k += 1;
+        }
+        Ok(false)
     }
 }
 
@@ -164,42 +237,21 @@ fn inflate_codes(
     lencode: &Huffman,
     distcode: &Huffman,
 ) -> Result<(), CompileError> {
+    let mut err: Option<CompileError> = None;
     let mut done = false;
     while !done {
-        let sym = decode_sym(br, lencode)? as usize;
-        if sym < 256 {
-            if out.len() >= limit {
-                return Err(inflate_err("inflated data exceeds declared size"));
-            }
-            out.push(sym as u8);
-        } else if sym == 256 {
-            done = true;
-        } else {
-            let li = sym - 257;
-            if li >= 29 {
-                return Err(inflate_err("invalid length symbol"));
-            }
-            let len = LBASE[li] as usize + br.bits(LEXT[li] as u32)? as usize;
-            let ds = decode_sym(br, distcode)? as usize;
-            if ds >= 30 {
-                return Err(inflate_err("invalid distance symbol"));
-            }
-            let dist = DBASE[ds] as usize + br.bits(DEXT[ds] as u32)? as usize;
-            if dist > out.len() {
-                return Err(inflate_err("distance too far back"));
-            }
-            if out.len() + len > limit {
-                return Err(inflate_err("inflated data exceeds declared size"));
-            }
-            let mut k = 0;
-            while k < len {
-                let b = out[out.len() - dist];
-                out.push(b);
-                k += 1;
+        match inflate_code(br, out, limit, lencode, distcode) {
+            Ok(end) => done = end,
+            Err(e) => {
+                err = Some(e);
+                done = true;
             }
         }
     }
-    Ok(())
+    match err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 fn inflate_stored(br: &mut BitReader, out: &mut Vec<u8>, limit: usize) -> Result<(), CompileError> {
@@ -251,6 +303,49 @@ fn inflate_fixed(br: &mut BitReader, out: &mut Vec<u8>, limit: usize) -> Result<
     inflate_codes(br, out, limit, &lencode, &distcode)
 }
 
+/// Decode one code-length symbol of a dynamic block header into `lengths[index..]`;
+/// returns the next index (`<= total`).
+// `&mut Vec` rather than `&mut [u8]`: Aeneas cannot translate the index-assignment loop
+// below on a mutably borrowed slice parameter ("Unimplemented").
+#[allow(clippy::ptr_arg)]
+fn code_lengths_step(
+    br: &mut BitReader,
+    lencode: &Huffman,
+    lengths: &mut Vec<u8>,
+    index: usize,
+    total: usize,
+) -> Result<usize, CompileError> {
+    let sym = decode_sym(br, lencode)?;
+    if sym < 16 {
+        lengths[index] = sym as u8;
+        return Ok(index + 1);
+    }
+    let mut fill: u8 = 0;
+    let rep: usize;
+    if sym == 16 {
+        if index == 0 {
+            return Err(inflate_err("repeat with no previous length"));
+        }
+        fill = lengths[index - 1];
+        rep = 3 + br.bits(2)? as usize;
+    } else if sym == 17 {
+        rep = 3 + br.bits(3)? as usize;
+    } else {
+        rep = 11 + br.bits(7)? as usize;
+    }
+    if index + rep > total {
+        return Err(inflate_err("too many code lengths"));
+    }
+    let mut i = index;
+    let mut k = 0;
+    while k < rep {
+        lengths[i] = fill;
+        i += 1;
+        k += 1;
+    }
+    Ok(i)
+}
+
 fn inflate_dynamic(
     br: &mut BitReader,
     out: &mut Vec<u8>,
@@ -262,11 +357,24 @@ fn inflate_dynamic(
     if nlen > 286 || ndist > MAXDCODES {
         return Err(inflate_err("bad dynamic block counts"));
     }
-    let mut lengths: [u8; MAXLCODES + MAXDCODES] = [0; MAXLCODES + MAXDCODES];
+    let mut lengths: Vec<u8> = Vec::new();
+    lengths.resize(MAXLCODES + MAXDCODES, 0);
+    let mut err: Option<CompileError> = None;
     let mut index = 0;
     while index < ncode {
-        lengths[CLEN_ORDER[index] as usize] = br.bits(3)? as u8;
-        index += 1;
+        match br.bits(3) {
+            Ok(v) => {
+                lengths[CLEN_ORDER[index] as usize] = v as u8;
+                index += 1;
+            }
+            Err(e) => {
+                err = Some(e);
+                index = ncode;
+            }
+        }
+    }
+    if let Some(e) = err {
+        return Err(e);
     }
     let mut lencode = Huffman::new();
     let left = construct(&mut lencode, &lengths, 19)?;
@@ -275,34 +383,16 @@ fn inflate_dynamic(
     }
     index = 0;
     while index < nlen + ndist {
-        let sym = decode_sym(br, &lencode)?;
-        if sym < 16 {
-            lengths[index] = sym as u8;
-            index += 1;
-        } else {
-            let mut fill: u8 = 0;
-            let rep: usize;
-            if sym == 16 {
-                if index == 0 {
-                    return Err(inflate_err("repeat with no previous length"));
-                }
-                fill = lengths[index - 1];
-                rep = 3 + br.bits(2)? as usize;
-            } else if sym == 17 {
-                rep = 3 + br.bits(3)? as usize;
-            } else {
-                rep = 11 + br.bits(7)? as usize;
-            }
-            if index + rep > nlen + ndist {
-                return Err(inflate_err("too many code lengths"));
-            }
-            let mut k = 0;
-            while k < rep {
-                lengths[index] = fill;
-                index += 1;
-                k += 1;
+        match code_lengths_step(br, &lencode, &mut lengths, index, nlen + ndist) {
+            Ok(next) => index = next,
+            Err(e) => {
+                err = Some(e);
+                index = nlen + ndist;
             }
         }
+    }
+    if let Some(e) = err {
+        return Err(e);
     }
     if lengths[256] == 0 {
         return Err(inflate_err("missing end-of-block code"));
@@ -337,6 +427,26 @@ fn adler32(data: &[u8]) -> u32 {
     (b << 16) | a
 }
 
+/// One DEFLATE block; returns its `BFINAL` bit.
+fn inflate_block(
+    br: &mut BitReader,
+    out: &mut Vec<u8>,
+    limit: usize,
+) -> Result<bool, CompileError> {
+    let last = br.bits(1)? == 1;
+    let btype = br.bits(2)?;
+    if btype == 0 {
+        inflate_stored(br, out, limit)?;
+    } else if btype == 1 {
+        inflate_fixed(br, out, limit)?;
+    } else if btype == 2 {
+        inflate_dynamic(br, out, limit)?;
+    } else {
+        return Err(inflate_err("invalid deflate block type"));
+    }
+    Ok(last)
+}
+
 /// Decompress a zlib stream whose decompressed size must be exactly `expected_len` bytes.
 pub fn zlib_decompress(data: &[u8], expected_len: usize) -> Result<Vec<u8>, CompileError> {
     if data.len() < 6 {
@@ -363,19 +473,19 @@ pub fn zlib_decompress(data: &[u8], expected_len: usize) -> Result<Vec<u8>, Comp
         expected_len
     };
     let mut out: Vec<u8> = Vec::with_capacity(initial);
+    let mut err: Option<CompileError> = None;
     let mut last = false;
     while !last {
-        last = br.bits(1)? == 1;
-        let btype = br.bits(2)?;
-        if btype == 0 {
-            inflate_stored(&mut br, &mut out, expected_len)?;
-        } else if btype == 1 {
-            inflate_fixed(&mut br, &mut out, expected_len)?;
-        } else if btype == 2 {
-            inflate_dynamic(&mut br, &mut out, expected_len)?;
-        } else {
-            return Err(inflate_err("invalid deflate block type"));
+        match inflate_block(&mut br, &mut out, expected_len) {
+            Ok(l) => last = l,
+            Err(e) => {
+                err = Some(e);
+                last = true;
+            }
         }
+    }
+    if let Some(e) = err {
+        return Err(e);
     }
     br.align_to_byte();
     if br.pos + 4 > data.len() {
