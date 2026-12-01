@@ -327,8 +327,7 @@ private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
   | 171, [.Unsigned index, dst, .List captured] => do
     let f ← ctx.module.funs.val[index.val]?
     if captured.length ≠ f.num_free.val then none else
-      let entry ← ctx.pc f.label.val
-      let funRef := FunRef.local ctx.modAtom entry (f.arity.val - f.num_free.val)
+      let funRef := FunRef.local ctx.modAtom f.index.val (f.arity.val - f.num_free.val)
       return .exec (.makeFun funRef) (← captured.val.mapM ctx.src) [← register dst]
   | 173, [marker, reference] => do
     return .exec .recvMarkerBind [← ctx.src marker, ← ctx.src reference] []

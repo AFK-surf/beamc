@@ -84,55 +84,80 @@ theorem dual_abi_not_quiet_refines (runtime : Runtime World) (process : Process 
     rw [sourceStep] at sourceNext
     contradiction
 
-private def closureSource : Program :=
-  functionBody #[
-    .control (.callClosure (.param 1) [] .tail),
-    constant7 0, constant7 1, .control (.ret (.param 2))] 1
-
-private def closureTarget : Program :=
+private def closureCaller : Program :=
   functionBody #[
     .control (.callClosure (.param 1) [] .tail),
     constant7 0, .control (.ret (.param 1))] 1
 
-private def forgedEntry : ExportedCall :=
+private def interiorClosure : ExportedCall :=
   ⟨0, 1, [.fn (.local 0 2 0) [.int 99]]⟩
 
-private def closureStart (process : Process World) : State World :=
-  State.initial ⟨0, 0⟩ { process with reds := 1 } forgedEntry.args
+/-- A boxed value cannot enter the certified call relation if its lambda
+identity is absent from the linked table. -/
+theorem exported_call_rejects_unknown_local_fun :
+    interiorClosure.entry closureCaller = some ⟨0, 0⟩ ∧
+      ¬ interiorClosure.ValidFor closureCaller := by
+  refine ⟨rfl, ?_⟩
+  intro valid
+  have closure := valid (.fn (.local 0 2 0) [.int 99]) (by simp [interiorClosure])
+  cases closure with
+  | localFun found _ => contradiction
 
-/-- An interior code pointer still enters via a callable export: being boxed
-does not make a closure a valid value for the linked program. -/
-theorem gvn_export_with_interior_closure (runtime : Runtime World) (process : Process World) :
-    forgedEntry.entry closureSource = some ⟨0, 0⟩ ∧
-    forgedEntry.entry closureTarget = some ⟨0, 0⟩ ∧
-    ¬ ObservableTraceRefines (executionTraces runtime closureTarget (closureStart process))
-      (executionTraces runtime closureSource (closureStart process)) := by
-  refine ⟨rfl, rfl, ?_⟩
-  intro refines
-  obtain ⟨trace, ⟨fuel, rfl⟩, observed⟩ := refines
-    [.evFunCall (.local 0 2 0) [], .evReturn (.int 99)] ⟨_, ⟨2, rfl⟩, rfl⟩
-  cases fuel with
-  | zero => contradiction
-  | succ fuel =>
-    cases fuel with
-    | zero =>
-      have lengths := congrArg List.length observed
-      change 1 = 2 at lengths
-      omega
-    | succ fuel =>
-      cases fuel with
-      | zero =>
-        have lengths := congrArg List.length observed
-        change 1 = 2 at lengths
-        omega
-      | succ fuel =>
-        change [Event.evFunCall (.local 0 2 0) [], Event.evReturn (.int 7)] =
-          [Event.evFunCall (.local 0 2 0) [], Event.evReturn (.int 99)] at observed
-        have last := congrArg List.tail observed
-        change [Event.evReturn (.int 7)] = [Event.evReturn (.int 99)] at last
-        injection last with returned
-        injection returned with value
-        injection value with integer
-        omega
+private def linkedClosure (pc : Nat) : Program :=
+  { (functionBody #[
+      .control (.callClosure (.param 1) [] .tail),
+      .control (.ret (.constant (.int 7))),
+      .control (.ret (.constant (.int 7)))] 1) with
+    funs := fun modAtom index => if modAtom = 0 ∧ index = 9 then some ⟨pc, ⟨0, 0⟩⟩ else none }
+
+private def linkedCall : ExportedCall := ⟨0, 1, [.fn (.local 0 9 0) []]⟩
+
+/-- Moving the lambda from PC 1 to PC 2 preserves both entry provenance and
+the exact observable call identity. -/
+theorem relocated_lambda_trace (runtime : Runtime World) (process : Process World) :
+    linkedCall.ValidFor (linkedClosure 1) ∧ linkedCall.ValidFor (linkedClosure 2) ∧
+    let initial := State.initial ⟨0, 0⟩ { process with reds := 1 } linkedCall.args
+    let trace := [.evFunCall (.local 0 9 0) [], .evReturn (.int 7)]
+    (TracedStep.run (step runtime (linkedClosure 1)) 2 initial).1 = trace ∧
+    (TracedStep.run (step runtime (linkedClosure 2)) 2 initial).1 = trace := by
+  have valid (pc : Nat) : linkedCall.ValidFor (linkedClosure pc) := by
+    intro value listed
+    have eq : value = .fn (.local 0 9 0) [] := by simpa [linkedCall] using listed
+    subst value
+    exact .localFun rfl (by simp)
+  exact ⟨valid 1, valid 2, rfl, rfl⟩
+
+private def returnProgram : Program :=
+  functionBody #[.control (.ret (.constant .nil))] 0
+
+private def returnFrame : Frame := ⟨⟨0, 0⟩, fun _ => some .nil, [], none⟩
+
+private def returnState (process : Process World) (depth : Nat) : State World :=
+  ⟨returnFrame, List.replicate depth ⟨returnFrame, 0, none⟩, { process with reds := 0 }⟩
+
+private theorem returnStep (runtime : Runtime World) (process : Process World) (depth : Nat) :
+    step runtime returnProgram (returnState process (depth + 1)) =
+      .next [] (returnState process depth) := by
+  have same : returnFrame.regs.write 0 .nil = returnFrame.regs := by
+    funext slot
+    simp [RegFile.write, returnFrame]
+  change returnValues (returnState process (depth + 1)) [.nil] = _
+  simp only [returnValues, returnState, List.replicate_succ, Option.getD_none,
+    RegFile.writeMany, same]
+
+/-- A quiet-run bound for the full state space fails even for a sole return
+block. Arbitrary pre-existing continuations can unwind without charging
+reductions. Intraprocedural bounds need a scope or a separate stack term. -/
+theorem unscoped_return_certificate_impossible (runtime : Runtime World) (process : Process World) :
+    ¬ Nonempty (PreemptionCertificate (step runtime returnProgram)) := by
+  rintro ⟨cert⟩
+  let M := reductionMachine (step runtime returnProgram) cert.pointId cert.edges cert.checks
+  have path (depth : Nat) : QuietRun M depth (returnState process depth) (returnState process 0) := by
+    induction depth with
+    | zero => exact .zero (M := M) _
+    | succ depth ih => exact .succ ⟨[], returnStep runtime process depth, rfl⟩ ih
+  have bounded := cert.bounded (path (cert.rankBound + 1))
+  change cert.rankBound + 1 ≤ 0 * (cert.rankBound + 1) + cert.rankBound at bounded
+  omega
 
 end BeamcProofs.Opt.FullPassSound.Counterexamples

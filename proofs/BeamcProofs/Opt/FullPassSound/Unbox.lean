@@ -45,6 +45,10 @@ theorem unboxLiterals_step (runtime : Runtime World) (program : Program) (state 
     | prim body => exact unboxLiteralPrim_exec runtime state body
     | control term => cases term <;> rfl
 
+theorem unboxLiterals_localPoint (program : Program) :
+    (ssaLocalPoint (unboxLiterals program) : State World → Bool) = ssaLocalPoint program :=
+  ssaLocalPoint_map unboxLiteralBlock (fun _ => rfl) (by intro block; cases block <;> rfl)
+
 def literalUnboxPass : CertifiedPass :=
   CertifiedPass.ofStepEquality unboxLiterals unboxLiterals_step
 

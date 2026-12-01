@@ -63,12 +63,24 @@ structure Program where
   blocks : Nat → Array Block
   exports : Exports
   atomTable : List String := []
+  funs : FunEntries := fun _ _ => none
 
 /-- Caller-sensitive runtime dispatch must use the loader names from the
 same linked atom namespace as the compiler. -/
 def Program.LoaderAtomsAgree (p : Program) (atoms : CallerSensitiveAtoms) : Prop :=
   p.atomTable[atoms.erlang]? = some "erlang" ∧
     p.atomTable[atoms.loadNif]? = some "load_nif"
+
+/-- A linked program and its oracle agree on the caller-sensitive builtin.
+A reference fragment without names can still run, with cross-module copying
+of BIF operations disabled. -/
+def Program.RuntimeLinked (p : Program) (runtime : Runtime World) : Prop :=
+  p.atomTable = [] ∨ p.LoaderAtomsAgree runtime.atoms
+
+theorem Program.runtimeLinked_of_atoms {p q : Program} {runtime : Runtime World}
+    (atoms : q.atomTable = p.atomTable) (linked : p.RuntimeLinked runtime) :
+    q.RuntimeLinked runtime := by
+  simpa only [Program.RuntimeLinked, Program.LoaderAtomsAgree, atoms] using linked
 
 /-- Bind fresh local definitions to the next block's parameter slots. RHS values
 were all evaluated in the previous block; updating the parameter vector can't
@@ -148,7 +160,7 @@ def execTerm (runtime : Runtime World) (p : Program) (s : State World) :
     | none => .stuck
   | .callClosure funOperand args mode =>
     match funOperand.read s.frame.regs, args.mapM (Operand.read s.frame.regs) with
-    | some funVal, some values => callFun runtime p.exports s funVal values mode
+    | some funVal, some values => callFun runtime p.exports p.funs s funVal values mode
     | _, _ => .stuck
   | .callApply modOperand funOperand args mode =>
     match modOperand.read s.frame.regs, funOperand.read s.frame.regs,

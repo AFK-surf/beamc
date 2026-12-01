@@ -85,7 +85,7 @@ private theorem execEdge_correct (runtime : Runtime World) (layout : Placement) 
   rfl
 
 def execTerm (runtime : Runtime World) (exports : FullMachine.Exports)
-    (layout : Placement) (s : State World) : FullSsa.Term → TracedStep (State World)
+    (funs : FullMachine.FunEntries) (layout : Placement) (s : State World) : FullSsa.Term → TracedStep (State World)
   | .branch target => FullMachine.jump runtime s target
   | .condBr condition yes no =>
     match (lowerOperand layout s.currentModule condition).read s layout with
@@ -128,7 +128,7 @@ def execTerm (runtime : Runtime World) (exports : FullMachine.Exports)
     | none => .stuck
   | .callClosure funOperand args mode =>
     match (lowerOperand layout s.currentModule funOperand).read s layout, readOperands layout s args with
-    | some funVal, some values => FullMachine.callFun runtime exports s funVal values mode
+    | some funVal, some values => FullMachine.callFun runtime exports funs s funVal values mode
     | _, _ => .stuck
   | .callApply modOperand funOperand args mode =>
     match (lowerOperand layout s.currentModule modOperand).read s layout,
@@ -158,7 +158,7 @@ def step (runtime : Runtime World) (program : FullSsa.Program) (layout : Placeme
   match (program.blocks s.currentModule)[s.frame.point.pc]? with
   | none => .stuck
   | some (.prim body) => execPrim runtime layout s body
-  | some (.control term) => execTerm runtime program.exports layout s term
+  | some (.control term) => execTerm runtime program.exports program.funs layout s term
 
 theorem execPrim_correct (runtime : Runtime World) (layout : Placement) (s : State World)
     (body : FullSsa.PrimBlock) : execPrim runtime layout s body = FullSsa.execPrim runtime s body := by
@@ -167,7 +167,7 @@ theorem execPrim_correct (runtime : Runtime World) (layout : Placement) (s : Sta
 
 theorem execTerm_correct (runtime : Runtime World) (program : FullSsa.Program)
     (layout : Placement) (s : State World) (term : FullSsa.Term) :
-    execTerm runtime program.exports layout s term = FullSsa.execTerm runtime program s term := by
+    execTerm runtime program.exports program.funs layout s term = FullSsa.execTerm runtime program s term := by
   cases term <;> simp only [execTerm, FullSsa.execTerm, lowered_reads, lowered_read, execEdge_correct] <;> rfl
 
 theorem step_correct (runtime : Runtime World) (program : FullSsa.Program)

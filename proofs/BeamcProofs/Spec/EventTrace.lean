@@ -17,6 +17,7 @@ inductive Event where
   | evBif (callerMod : Option Nat) (modAtom funAtom : Nat) (args : List FullVal)
       (outcome : BifOutcome)
   | evApply (modAtom funAtom : Nat) (args : List FullVal)
+  /-- The target is a language-level identity, independent of code layout. -/
   | evFunCall (target : FunRef) (args : List FullVal)
   | evSend (sender : EntityId) (destination message : FullVal)
   | evRecv (recipient : EntityId) (message : FullVal)

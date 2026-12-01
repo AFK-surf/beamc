@@ -57,10 +57,18 @@ structure EntityId where
   deriving Repr, DecidableEq, BEq
 
 inductive FunRef where
-  | local (modAtom entry arity : Nat)
+  /-- The module-local lambda index stays stable when code locations change. -/
+  | local (modAtom index arity : Nat)
   | exported (modAtom funAtom arity : Nat)
   | legacy (entry : Nat)
   deriving Repr, DecidableEq, BEq
+
+structure FunSignature where
+  arity : Nat
+  captures : Nat
+  deriving DecidableEq, Repr
+
+abbrev FunSignatures := Nat → Nat → Option FunSignature
 
 inductive RecordVisibility where
   | privateFields
@@ -93,6 +101,35 @@ inductive FullVal where
   | f64 (bits : UInt64)
   | bool (value : Bool)
   deriving Repr, Inhabited
+
+/-- External terms contain no machine registers or internal heap handles. A
+local closure carries a linked lambda identity and the matching environment. -/
+inductive ValidEntryValue (funs : FunSignatures) : FullVal → Prop where
+  | int (n : Int) : ValidEntryValue funs (.int n)
+  | floatBits (bits : UInt64) : ValidEntryValue funs (.floatBits bits)
+  | atom (id : Nat) : ValidEntryValue funs (.atom id)
+  | nil : ValidEntryValue funs .nil
+  | cons {head tail : FullVal} :
+      ValidEntryValue funs head → ValidEntryValue funs tail → ValidEntryValue funs (.cons head tail)
+  | tuple {elems : List FullVal} : (∀ value ∈ elems, ValidEntryValue funs value) →
+      ValidEntryValue funs (.tuple elems)
+  | bitstring (slice : BitSlice) : ValidEntryValue funs (.bitstring slice)
+  | map {entries : List (FullVal × FullVal)} :
+      (∀ entry ∈ entries, ValidEntryValue funs entry.1) →
+      (∀ entry ∈ entries, ValidEntryValue funs entry.2) →
+      ValidEntryValue funs (.map entries)
+  | localFun {modAtom index arity : Nat} {captures : List FullVal} :
+      funs modAtom index = some ⟨arity, captures.length⟩ →
+      (∀ value ∈ captures, ValidEntryValue funs value) →
+      ValidEntryValue funs (.fn (.local modAtom index arity) captures)
+  | exportedFun (modAtom funAtom arity : Nat) :
+      ValidEntryValue funs (.fn (.exported modAtom funAtom arity) [])
+  | record {modAtom nameAtom : Nat} {visibility : RecordVisibility}
+      {fields : List (Nat × FullVal)} : (∀ field ∈ fields, ValidEntryValue funs field.2) →
+      ValidEntryValue funs (.record modAtom nameAtom visibility fields)
+  | pid (identity : EntityId) : ValidEntryValue funs (.pid identity)
+  | port (identity : EntityId) : ValidEntryValue funs (.port identity)
+  | ref (identity : EntityId) : ValidEntryValue funs (.ref identity)
 
 namespace FullVal
 
