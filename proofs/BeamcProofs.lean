@@ -23,3 +23,9 @@ import BeamcProofs.Spec.BeamSpec
 import BeamcProofs.Spec.SsaSpec
 import BeamcProofs.Spec.MachSpec
 import BeamcProofs.Frontend
+import BeamcProofs.Ssa.VerifyCommon
+import BeamcProofs.Ssa.VerifyReds
+import BeamcProofs.Ssa.VerifyCert
+import BeamcProofs.Ssa.VerifyEdges
+import BeamcProofs.Ssa.VerifyWF
+import BeamcProofs.Sim.BeamToSsa

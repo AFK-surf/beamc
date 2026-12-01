@@ -14,7 +14,7 @@
 //! 5. `Branch` conditions are `Bool`;
 //! 6. **soft real-time**: every CFG cycle passes through a block containing `RedsCheck`.
 
-use super::{BlockId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+use super::{BlockId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, SwitchCase, ValId, ValType};
 use crate::CompileError;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -724,42 +724,82 @@ fn same_type(a: ValType, b: ValType) -> bool {
     )
 }
 
-fn check_edge_args(f: &SsaFunction, target: BlockId, args: &[ValId]) -> Result<(), CompileError> {
-    if target.0 as usize >= f.blocks.len() {
-        return Err(verr(f, "edge to nonexistent block"));
+// ---- Error codes of the core checker (`verify_code`). `VERIFY_OK` = accepted; every other
+// code is the first violation found, in the order the checks run (`verify_message`). ----
+pub const VERIFY_OK: u8 = 0;
+pub const VERIFY_NO_BLOCKS: u8 = 1;
+pub const VERIFY_BLOCK_ID: u8 = 2;
+pub const VERIFY_ENTRY_ARITY: u8 = 3;
+pub const VERIFY_ENTRY_TYPE: u8 = 4;
+pub const VERIFY_DEF_TWICE: u8 = 5;
+pub const VERIFY_UNDEFINED: u8 = 6;
+pub const VERIFY_USE_BEFORE_DEF: u8 = 7;
+pub const VERIFY_NOT_DOMINATED: u8 = 8;
+pub const VERIFY_EXC_EDGE_PARAMS: u8 = 9;
+pub const VERIFY_EDGE_TARGET: u8 = 10;
+pub const VERIFY_EDGE_ARITY: u8 = 11;
+pub const VERIFY_EDGE_TYPE: u8 = 12;
+pub const VERIFY_BRANCH_COND: u8 = 13;
+pub const VERIFY_CYCLE: u8 = 14;
+
+/// Message of a `verify_code` error code.
+pub fn verify_message(e: u8) -> &'static str {
+    match e {
+        VERIFY_NO_BLOCKS => "function has no blocks",
+        VERIFY_BLOCK_ID => "block id does not match its index",
+        VERIFY_ENTRY_ARITY => "entry block parameters differ from function arity",
+        VERIFY_ENTRY_TYPE => "entry parameter type mismatch",
+        VERIFY_DEF_TWICE => "value out of range or defined twice",
+        VERIFY_UNDEFINED => "use of undefined value",
+        VERIFY_USE_BEFORE_DEF => "use before definition",
+        VERIFY_NOT_DOMINATED => "use not dominated by definition",
+        VERIFY_EXC_EDGE_PARAMS => "exceptional/failure edge targets a block with parameters",
+        VERIFY_EDGE_TARGET => "edge to nonexistent block",
+        VERIFY_EDGE_ARITY => "edge argument count differs from target block parameters",
+        VERIFY_EDGE_TYPE => "edge argument type differs from block parameter type",
+        VERIFY_BRANCH_COND => "branch condition is not Bool",
+        _ => "CFG cycle without RedsCheck",
     }
-    let tb = &f.blocks[target.0 as usize];
-    if tb.params.len() != args.len() {
-        return Err(verr(
-            f,
-            "edge argument count differs from target block parameters",
-        ));
-    }
-    // No `return` inside the loop (Aeneas): a mismatch stops it.
-    let mut bad = false;
-    let mut k = 0;
-    while !bad && k < args.len() {
-        let a = args[k].0 as usize;
-        let p = tb.params[k].0 as usize;
-        if a >= f.val_types.len()
-            || p >= f.val_types.len()
-            || !same_type(f.val_types[a], f.val_types[p])
-        {
-            bad = true;
-        } else {
-            k += 1;
-        }
-    }
-    if bad {
-        return Err(verr(
-            f,
-            "edge argument type differs from block parameter type",
-        ));
-    }
-    Ok(())
 }
 
-fn check_term_edges(f: &SsaFunction, t: &SsaTerm) -> Result<(), CompileError> {
+fn check_edge_args(f: &SsaFunction, target: BlockId, args: &[ValId]) -> u8 {
+    if target.0 as usize >= f.blocks.len() {
+        return VERIFY_EDGE_TARGET;
+    }
+    check_args_types(&f.val_types, &f.blocks[target.0 as usize].params, args)
+}
+
+/// Edge arguments match the target block's parameters in number and type.
+fn check_args_types(val_types: &[ValType], params: &[ValId], args: &[ValId]) -> u8 {
+    if params.len() != args.len() {
+        return VERIFY_EDGE_ARITY;
+    }
+    let mut e = VERIFY_OK;
+    let mut k = 0;
+    while k < args.len() {
+        let a = args[k].0 as usize;
+        let p = params[k].0 as usize;
+        if a >= val_types.len() || p >= val_types.len() || !same_type(val_types[a], val_types[p]) {
+            e = VERIFY_EDGE_TYPE;
+        }
+        k += 1;
+    }
+    e
+}
+
+fn check_switch_edges(f: &SsaFunction, cases: &[SwitchCase]) -> u8 {
+    let mut e = VERIFY_OK;
+    let mut k = 0;
+    while k < cases.len() {
+        if e == VERIFY_OK {
+            e = check_edge_args(f, cases[k].target, &cases[k].args);
+        }
+        k += 1;
+    }
+    e
+}
+
+fn check_term_edges(f: &SsaFunction, t: &SsaTerm) -> u8 {
     match t {
         SsaTerm::Jump { target, args } => check_edge_args(f, *target, args),
         SsaTerm::Branch {
@@ -772,9 +812,12 @@ fn check_term_edges(f: &SsaFunction, t: &SsaTerm) -> Result<(), CompileError> {
             if cond.0 as usize >= f.val_types.len()
                 || !same_type(f.val_types[cond.0 as usize], ValType::Bool)
             {
-                return Err(verr(f, "branch condition is not Bool"));
+                return VERIFY_BRANCH_COND;
             }
-            check_edge_args(f, *then_bb, then_args)?;
+            let e = check_edge_args(f, *then_bb, then_args);
+            if e != VERIFY_OK {
+                return e;
+            }
             check_edge_args(f, *else_bb, else_args)
         }
         SsaTerm::Switch {
@@ -783,73 +826,93 @@ fn check_term_edges(f: &SsaFunction, t: &SsaTerm) -> Result<(), CompileError> {
             default_args,
             ..
         } => {
-            let mut err: Option<CompileError> = None;
-            let mut k = 0;
-            while k < cases.len() {
-                match check_edge_args(f, cases[k].target, &cases[k].args) {
-                    Ok(()) => k += 1,
-                    Err(e) => {
-                        err = Some(e);
-                        k = cases.len();
-                    }
-                }
-            }
-            if let Some(e) = err {
-                return Err(e);
+            let e = check_switch_edges(f, cases);
+            if e != VERIFY_OK {
+                return e;
             }
             check_edge_args(f, *default, default_args)
         }
-        _ => Ok(()),
+        _ => VERIFY_OK,
     }
 }
 
-/// Every cycle must contain a block with `RedsCheck`: the graph restricted to blocks without
-/// one must be acyclic.
-fn check_reductions(f: &SsaFunction) -> Result<(), CompileError> {
+/// Index of the first *charging* `RedsCheck` (`cost > 0`) of a block; `instrs.len()` when
+/// there is none.
+pub fn first_charge(blk: &SsaBlock) -> usize {
+    let n = blk.instrs.len();
+    let mut found = n;
+    let mut k = 0;
+    while k < n {
+        if found == n {
+            if let SsaInstr::RedsCheck { cost } = blk.instrs[k] {
+                if cost > 0 {
+                    found = k;
+                }
+            }
+        }
+        k += 1;
+    }
+    found
+}
+
+/// Uncharged edges of block `b`, appended to `out` as targets: an edge leaving the block at
+/// exit index `x` (instruction `k` for a mid-block edge, `instrs.len()` for a terminator
+/// edge) is *charged* when a charging `RedsCheck` executes before it (`first_charge < x`).
+fn uncharged_succs(b: &SsaBlock, out: &mut Vec<u32>) {
+    let first = first_charge(b);
+    let mut k = 0;
+    while k < b.instrs.len() {
+        if first >= k {
+            if let Some(t) = instr_edge(&b.instrs[k]) {
+                out.push(t.0);
+            }
+        }
+        k += 1;
+    }
+    if first >= b.instrs.len() {
+        let mut ts = Vec::new();
+        term_succs(&b.term, &mut ts);
+        k = 0;
+        while k < ts.len() {
+            out.push(ts[k].0 .0);
+            k += 1;
+        }
+    }
+}
+
+/// Every CFG cycle must execute a `RedsCheck` with `cost > 0`: the graph of uncharged edges
+/// must be acyclic. Kahn's algorithm computes a topological position `pos[b]` of every block;
+/// the result is then re-checked edge by edge (every uncharged edge goes strictly forward in
+/// `pos`), which is the certificate `BeamcProofs.Ssa.Reductions` turns into a ranking.
+fn check_reductions(f: &SsaFunction) -> u8 {
     let n = f.blocks.len();
-    let mut has_check: Vec<bool> = Vec::new();
-    has_check.resize(n, false);
     let mut indeg: Vec<u32> = Vec::new();
     indeg.resize(n, 0);
     let mut succs: Vec<Vec<u32>> = Vec::with_capacity(n);
     let mut b = 0;
     while b < n {
+        let mut s = Vec::new();
+        uncharged_succs(&f.blocks[b], &mut s);
         let mut k = 0;
-        while k < f.blocks[b].instrs.len() {
-            if let SsaInstr::RedsCheck { .. } = f.blocks[b].instrs[k] {
-                has_check[b] = true;
+        while k < s.len() {
+            let t = s[k] as usize;
+            if t < n {
+                indeg[t] += 1;
             }
             k += 1;
         }
-        let mut s = Vec::new();
-        block_succs(&f.blocks[b], &mut s);
         succs.push(s);
         b += 1;
     }
-    b = 0;
-    while b < n {
-        if !has_check[b] {
-            let mut k = 0;
-            while k < succs[b].len() {
-                let t = succs[b][k] as usize;
-                if t < n && !has_check[t] {
-                    indeg[t] += 1;
-                }
-                k += 1;
-            }
-        }
-        b += 1;
-    }
-    // Kahn's algorithm on the restricted graph.
+    // Kahn's algorithm on the uncharged-edge graph.
     let mut queue: Vec<u32> = Vec::new();
-    let mut remaining = 0;
+    let mut pos: Vec<u32> = Vec::new();
+    pos.resize(n, NONE);
     b = 0;
     while b < n {
-        if !has_check[b] {
-            remaining += 1;
-            if indeg[b] == 0 {
-                queue.push(b as u32);
-            }
+        if indeg[b] == 0 {
+            pos[b] = queue.len() as u32;
+            queue.push(b as u32);
         }
         b += 1;
     }
@@ -857,23 +920,47 @@ fn check_reductions(f: &SsaFunction) -> Result<(), CompileError> {
     while qi < queue.len() {
         let v = queue[qi] as usize;
         qi += 1;
-        remaining -= 1;
         let mut k = 0;
         while k < succs[v].len() {
             let t = succs[v][k] as usize;
-            if t < n && !has_check[t] {
+            if t < n {
                 indeg[t] -= 1;
                 if indeg[t] == 0 {
+                    pos[t] = queue.len() as u32;
                     queue.push(t as u32);
                 }
             }
             k += 1;
         }
     }
-    if remaining != 0 {
-        return Err(verr(f, "CFG cycle without RedsCheck"));
+    check_positions(f, &pos)
+}
+
+/// Certificate check of `check_reductions` (what `BeamcProofs.Ssa.VerifyReds` relies on):
+/// every block has a position and every uncharged edge `b -> t` to an existing block goes
+/// strictly forward, `pos[b] < pos[t]`. The uncharged edges are recomputed from the blocks so
+/// that the check depends on nothing else computed by Kahn's algorithm.
+fn check_positions(f: &SsaFunction, pos: &[u32]) -> u8 {
+    let n = f.blocks.len();
+    let mut e = VERIFY_OK;
+    let mut b = 0;
+    while b < n {
+        if pos[b] == NONE {
+            e = VERIFY_CYCLE;
+        }
+        let mut s = Vec::new();
+        uncharged_succs(&f.blocks[b], &mut s);
+        let mut k = 0;
+        while k < s.len() {
+            let t = s[k] as usize;
+            if t < n && pos[b] >= pos[t] {
+                e = VERIFY_CYCLE;
+            }
+            k += 1;
+        }
+        b += 1;
     }
-    Ok(())
+    e
 }
 
 struct Defs {
@@ -881,92 +968,58 @@ struct Defs {
     pos: Vec<i64>,
 }
 
-fn set_def(
-    f: &SsaFunction,
-    d: &mut Defs,
-    v: ValId,
-    node: u32,
-    pos: i64,
-) -> Result<(), CompileError> {
+/// Record the definition of `v` at (`node`, `pos`); `false` if `v` is out of range or
+/// already defined.
+fn set_def(d: &mut Defs, v: ValId, node: u32, pos: i64) -> bool {
     let vi = v.0 as usize;
     if vi >= d.node.len() || d.node[vi] != NONE {
-        return Err(verr(f, "value out of range or defined twice"));
+        return false;
     }
     d.node[vi] = node;
     d.pos[vi] = pos;
-    Ok(())
+    true
+}
+
+/// Record the definitions of `vs` at (`node`, `pos`); `false` on the first failure.
+fn set_defs(d: &mut Defs, vs: &[ValId], node: u32, pos: i64) -> bool {
+    let mut ok = true;
+    let mut k = 0;
+    while k < vs.len() {
+        if ok {
+            ok = set_def(d, vs[k], node, pos);
+        }
+        k += 1;
+    }
+    ok
 }
 
 /// Record the definitions of instruction `i` of block `b`.
-fn def_instr(
-    f: &SsaFunction,
-    g: &SegGraph,
-    d: &mut Defs,
-    b: usize,
-    i: usize,
-) -> Result<(), CompileError> {
+fn def_instr(f: &SsaFunction, g: &SegGraph, d: &mut Defs, b: usize, i: usize) -> bool {
     let mut defs = Vec::new();
     instr_defs(&f.blocks[b].instrs[i], &mut defs);
-    let has_edge = instr_edge(&f.blocks[b].instrs[i]).is_some();
     let seg = g.seg_of(b, i);
     // A destination of an edge-carrying instruction only exists in the next segment.
-    let (node, pos) = if has_edge {
-        (g.base[b] + seg + 1, -1)
-    } else {
-        (g.base[b] + seg, i as i64)
-    };
-    let mut err: Option<CompileError> = None;
-    let mut k = 0;
-    while k < defs.len() {
-        match set_def(f, d, defs[k], node, pos) {
-            Ok(()) => k += 1,
-            Err(e) => {
-                err = Some(e);
-                k = defs.len();
-            }
-        }
-    }
-    match err {
-        Some(e) => Err(e),
-        None => Ok(()),
+    match instr_edge(&f.blocks[b].instrs[i]) {
+        Some(_) => set_defs(d, &defs, g.base[b] + seg + 1, -1),
+        None => set_defs(d, &defs, g.base[b] + seg, i as i64),
     }
 }
 
-fn def_block(f: &SsaFunction, g: &SegGraph, d: &mut Defs, b: usize) -> Result<(), CompileError> {
-    let mut err: Option<CompileError> = None;
-    let np = f.blocks[b].params.len();
-    let mut k = 0;
-    while k < np {
-        match set_def(f, d, f.blocks[b].params[k], g.base[b], -1) {
-            Ok(()) => k += 1,
-            Err(e) => {
-                err = Some(e);
-                k = np;
-            }
-        }
-    }
-    if let Some(e) = err {
-        return Err(e);
-    }
-    let ni = f.blocks[b].instrs.len();
+fn def_block(f: &SsaFunction, g: &SegGraph, d: &mut Defs, b: usize) -> bool {
+    let mut ok = set_defs(d, &f.blocks[b].params, g.base[b], -1);
     let mut i = 0;
-    while i < ni {
-        match def_instr(f, g, d, b, i) {
-            Ok(()) => i += 1,
-            Err(e) => {
-                err = Some(e);
-                i = ni;
-            }
+    while i < f.blocks[b].instrs.len() {
+        if ok {
+            ok = def_instr(f, g, d, b, i);
         }
+        i += 1;
     }
-    match err {
-        Some(e) => Err(e),
-        None => Ok(()),
-    }
+    ok
 }
 
 /// Definition site of each value: (segment node, position); position -1 = segment start.
-fn collect_defs(f: &SsaFunction, g: &SegGraph) -> Result<(Vec<u32>, Vec<i64>), CompileError> {
+/// `None` if a value is out of range or defined twice.
+fn collect_defs(f: &SsaFunction, g: &SegGraph) -> Option<Defs> {
     let nv = f.val_types.len();
     let mut d = Defs {
         node: Vec::new(),
@@ -974,20 +1027,18 @@ fn collect_defs(f: &SsaFunction, g: &SegGraph) -> Result<(Vec<u32>, Vec<i64>), C
     };
     d.node.resize(nv, NONE);
     d.pos.resize(nv, 0);
-    let mut err: Option<CompileError> = None;
+    let mut ok = true;
     let mut b = 0;
     while b < f.blocks.len() {
-        match def_block(f, g, &mut d, b) {
-            Ok(()) => b += 1,
-            Err(e) => {
-                err = Some(e);
-                b = f.blocks.len();
-            }
+        if ok {
+            ok = def_block(f, g, &mut d, b);
         }
+        b += 1;
     }
-    match err {
-        Some(e) => Err(e),
-        None => Ok((d.node, d.pos)),
+    if ok {
+        Some(d)
+    } else {
+        None
     }
 }
 
@@ -998,173 +1049,296 @@ struct DomInfo {
     post: Vec<u32>,
 }
 
-fn check_use(
-    f: &SsaFunction,
-    d: &DomInfo,
-    v: ValId,
-    node: u32,
-    pos: i64,
-) -> Result<(), CompileError> {
+fn check_use(d: &DomInfo, v: ValId, node: u32, pos: i64) -> u8 {
     let vi = v.0 as usize;
     if vi >= d.def_node.len() || d.def_node[vi] == NONE {
-        return Err(verr(f, "use of undefined value"));
+        return VERIFY_UNDEFINED;
     }
     let dn = d.def_node[vi];
     if dn == node {
         if d.def_pos[vi] >= pos {
-            return Err(verr(f, "use before definition"));
+            return VERIFY_USE_BEFORE_DEF;
         }
-        return Ok(());
+        return VERIFY_OK;
     }
-    let (dp, dq) = (d.pre[dn as usize], d.post[dn as usize]);
-    let (up, uq) = (d.pre[node as usize], d.post[node as usize]);
-    if dp == NONE || up == NONE || !(dp < up && uq < dq) {
-        return Err(verr(f, "use not dominated by definition"));
+    let dp = d.pre[dn as usize];
+    let dq = d.post[dn as usize];
+    let up = d.pre[node as usize];
+    let uq = d.post[node as usize];
+    if dp == NONE || up == NONE || dp >= up || uq >= dq {
+        return VERIFY_NOT_DOMINATED;
     }
-    Ok(())
+    VERIFY_OK
 }
 
-fn check_uses(
-    f: &SsaFunction,
-    d: &DomInfo,
-    uses: &[ValId],
-    node: u32,
-    pos: i64,
-) -> Result<(), CompileError> {
-    let mut err: Option<CompileError> = None;
+fn check_uses(d: &DomInfo, uses: &[ValId], node: u32, pos: i64) -> u8 {
+    let mut e = VERIFY_OK;
     let mut u = 0;
     while u < uses.len() {
-        match check_use(f, d, uses[u], node, pos) {
-            Ok(()) => u += 1,
-            Err(e) => {
-                err = Some(e);
-                u = uses.len();
-            }
+        if e == VERIFY_OK {
+            e = check_use(d, uses[u], node, pos);
         }
+        u += 1;
     }
-    match err {
-        Some(e) => Err(e),
-        None => Ok(()),
-    }
+    e
 }
 
-/// Uses and exceptional/failure edge of instruction `i` of block `b`.
-fn check_instr_uses(
-    f: &SsaFunction,
-    g: &SegGraph,
-    d: &DomInfo,
-    b: usize,
-    i: usize,
-) -> Result<(), CompileError> {
+/// Uses of instruction `i` of block `b` (at its segment node) and its failure edge.
+fn check_instr_uses(f: &SsaFunction, g: &SegGraph, d: &DomInfo, b: usize, i: usize) -> u8 {
+    let ins = &f.blocks[b].instrs[i];
     let mut uses = Vec::new();
-    instr_uses(&f.blocks[b].instrs[i], &mut uses);
+    instr_uses(ins, &mut uses);
     let node = g.base[b] + g.seg_of(b, i);
-    check_uses(f, d, &uses, node, i as i64)?;
-    if let Some(t) = instr_edge(&f.blocks[b].instrs[i]) {
-        if t.0 as usize >= f.blocks.len() || !f.blocks[t.0 as usize].params.is_empty() {
-            return Err(verr(
-                f,
-                "exceptional/failure edge targets a block with parameters",
-            ));
-        }
+    let e = check_uses(d, &uses, node, i as i64);
+    if e != VERIFY_OK {
+        return e;
     }
-    Ok(())
-}
-
-fn check_block_uses(
-    f: &SsaFunction,
-    g: &SegGraph,
-    d: &DomInfo,
-    b: usize,
-) -> Result<(), CompileError> {
-    let blk = &f.blocks[b];
-    let mut err: Option<CompileError> = None;
-    let mut i = 0;
-    while i < blk.instrs.len() {
-        match check_instr_uses(f, g, d, b, i) {
-            Ok(()) => i += 1,
-            Err(e) => {
-                err = Some(e);
-                i = blk.instrs.len();
+    match instr_edge(ins) {
+        Some(t) => {
+            if t.0 as usize >= f.blocks.len() || !f.blocks[t.0 as usize].params.is_empty() {
+                VERIFY_EXC_EDGE_PARAMS
+            } else {
+                VERIFY_OK
             }
         }
+        None => VERIFY_OK,
     }
-    if let Some(e) = err {
-        return Err(e);
+}
+
+/// Segment node of a block's terminator.
+fn term_node(g: &SegGraph, blk: &SsaBlock, b: usize) -> u32 {
+    let n = blk.instrs.len();
+    if n == 0 {
+        return g.base[b];
     }
+    match instr_edge(&blk.instrs[n - 1]) {
+        Some(_) => g.base[b] + g.seg_of(b, n - 1) + 1,
+        None => g.base[b] + g.seg_of(b, n - 1),
+    }
+}
+
+fn check_block_uses(f: &SsaFunction, g: &SegGraph, d: &DomInfo, b: usize) -> u8 {
+    let mut e = VERIFY_OK;
+    let mut i = 0;
+    while i < f.blocks[b].instrs.len() {
+        if e == VERIFY_OK {
+            e = check_instr_uses(f, g, d, b, i);
+        }
+        i += 1;
+    }
+    if e != VERIFY_OK {
+        return e;
+    }
+    let blk = &f.blocks[b];
     let mut uses = Vec::new();
     term_uses(&blk.term, &mut uses);
-    let last = g.base[b]
-        + if blk.instrs.is_empty() {
-            0
-        } else {
-            g.seg_of(b, blk.instrs.len() - 1)
-                + if instr_edge(&blk.instrs[blk.instrs.len() - 1]).is_some() {
-                    1
-                } else {
-                    0
-                }
-        };
-    check_uses(f, d, &uses, last, blk.instrs.len() as i64)?;
+    let e = check_uses(d, &uses, term_node(g, blk, b), blk.instrs.len() as i64);
+    if e != VERIFY_OK {
+        return e;
+    }
     check_term_edges(f, &blk.term)
+}
+
+/// Block ids are dense and the entry block's parameters are the typed function arguments.
+fn check_header(f: &SsaFunction) -> u8 {
+    if f.blocks.is_empty() {
+        return VERIFY_NO_BLOCKS;
+    }
+    let mut e = VERIFY_OK;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        if f.blocks[b].id.0 as usize != b {
+            e = VERIFY_BLOCK_ID;
+        }
+        b += 1;
+    }
+    if e != VERIFY_OK {
+        return e;
+    }
+    let params = &f.blocks[0].params;
+    if params.len() != f.arity as usize || f.param_types.len() != f.arity as usize {
+        return VERIFY_ENTRY_ARITY;
+    }
+    check_entry_types(&f.val_types, &f.param_types, params)
+}
+
+/// Entry block parameter `k` has type `param_types[k]`.
+fn check_entry_types(val_types: &[ValType], param_types: &[ValType], params: &[ValId]) -> u8 {
+    let mut e = VERIFY_OK;
+    let mut k = 0;
+    while k < params.len() {
+        let v = params[k].0 as usize;
+        if v >= val_types.len() || !same_type(val_types[v], param_types[k]) {
+            e = VERIFY_ENTRY_TYPE;
+        }
+        k += 1;
+    }
+    e
+}
+
+fn check_all_uses(f: &SsaFunction, g: &SegGraph, d: &DomInfo) -> u8 {
+    let mut e = VERIFY_OK;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        if e == VERIFY_OK {
+            e = check_block_uses(f, g, d, b);
+        }
+        b += 1;
+    }
+    e
+}
+
+/// The core checker: `VERIFY_OK` or the first violation (see module docs). String-free so
+/// that it extracts to Lean (`proofs/BeamcCore/Ssa`).
+pub fn verify_code(f: &SsaFunction) -> u8 {
+    let e = check_header(f);
+    if e != VERIFY_OK {
+        return e;
+    }
+    let g = build_segments(f);
+    let defs = match collect_defs(f, &g) {
+        Some(d) => d,
+        None => return VERIFY_DEF_TWICE,
+    };
+    let (idom, _rpo) = dominators(&g);
+    let (pre, post) = dom_intervals(&idom);
+    let d = DomInfo {
+        def_node: defs.node,
+        def_pos: defs.pos,
+        pre,
+        post,
+    };
+    let e = check_all_uses(f, &g, &d);
+    if e != VERIFY_OK {
+        return e;
+    }
+    check_reductions(f)
 }
 
 /// Verify CoreSSA well-formedness of one function (see module docs).
 pub fn verify_function(f: &SsaFunction) -> Result<(), CompileError> {
-    if f.blocks.is_empty() {
-        return Err(verr(f, "function has no blocks"));
+    let e = verify_code(f);
+    if e == VERIFY_OK {
+        Ok(())
+    } else {
+        Err(verr(f, verify_message(e)))
     }
-    let mut bad = false;
-    let mut b = 0;
-    while !bad && b < f.blocks.len() {
-        if f.blocks[b].id.0 as usize != b {
-            bad = true;
-        } else {
-            b += 1;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ssa::{CallConv, FuncId};
+    use alloc::vec;
+
+    fn blk(id: u32, params: Vec<u32>, instrs: Vec<SsaInstr>, term: SsaTerm) -> SsaBlock {
+        SsaBlock {
+            id: BlockId(id),
+            params: params.into_iter().map(ValId).collect(),
+            instrs,
+            term,
         }
     }
-    if bad {
-        return Err(verr(f, "block id does not match its index"));
-    }
-    let entry = &f.blocks[0];
-    if entry.params.len() != f.arity as usize || f.param_types.len() != f.arity as usize {
-        return Err(verr(f, "entry block parameters differ from function arity"));
-    }
-    let mut k = 0;
-    while !bad && k < entry.params.len() {
-        let v = entry.params[k].0 as usize;
-        if v >= f.val_types.len() || !same_type(f.val_types[v], f.param_types[k]) {
-            bad = true;
-        } else {
-            k += 1;
+
+    fn func(nvals: usize, blocks: Vec<SsaBlock>) -> SsaFunction {
+        SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            blocks,
+            val_types: vec![ValType::Term; nvals],
         }
     }
-    if bad {
-        return Err(verr(f, "entry parameter type mismatch"));
-    }
-    let g = build_segments(f);
-    let (def_node, def_pos) = collect_defs(f, &g)?;
-    let (idom, _rpo) = dominators(&g);
-    let (pre, post) = dom_intervals(&idom);
-    let d = DomInfo {
-        def_node,
-        def_pos,
-        pre,
-        post,
-    };
-    let mut err: Option<CompileError> = None;
-    b = 0;
-    while b < f.blocks.len() {
-        match check_block_uses(f, &g, &d, b) {
-            Ok(()) => b += 1,
-            Err(e) => {
-                err = Some(e);
-                b = f.blocks.len();
-            }
+
+    fn call(dst: u32, exc: Option<u32>) -> SsaInstr {
+        SsaInstr::CallBif {
+            dst: ValId(dst),
+            mod_atom: 0,
+            fun_atom: 0,
+            args: vec![ValId(0)],
+            exc: exc.map(BlockId),
         }
     }
-    if let Some(e) = err {
-        return Err(e);
+
+    /// `b0 -> b1`, `b1` loops to itself through its terminator; `b1` runs `instrs`.
+    fn self_loop(instrs: Vec<SsaInstr>) -> SsaFunction {
+        func(
+            1,
+            vec![
+                blk(
+                    0,
+                    vec![0],
+                    vec![SsaInstr::RedsCheck { cost: 1 }],
+                    SsaTerm::Jump {
+                        target: BlockId(1),
+                        args: vec![],
+                    },
+                ),
+                blk(
+                    1,
+                    vec![],
+                    instrs,
+                    SsaTerm::Jump {
+                        target: BlockId(1),
+                        args: vec![],
+                    },
+                ),
+            ],
+        )
     }
-    check_reductions(f)
+
+    #[test]
+    fn cycle_needs_a_charging_reds_check() {
+        assert_eq!(verify_code(&self_loop(vec![])), VERIFY_CYCLE);
+        assert_eq!(
+            verify_code(&self_loop(vec![SsaInstr::RedsCheck { cost: 1 }])),
+            VERIFY_OK
+        );
+        // `RedsCheck { cost: 0 }` consumes no reductions: the loop could run forever.
+        assert_eq!(
+            verify_code(&self_loop(vec![SsaInstr::RedsCheck { cost: 0 }])),
+            VERIFY_CYCLE
+        );
+    }
+
+    #[test]
+    fn mid_block_edge_before_the_reds_check_is_uncharged() {
+        // `b1: x1 = call(x0) [exc -> b1]; RedsCheck; return x1`: the exception edge leaves
+        // `b1` before its `RedsCheck`, so `b1 -exc-> b1` is a cycle that never charges.
+        let f = |instrs: Vec<SsaInstr>| {
+            func(
+                2,
+                vec![
+                    blk(
+                        0,
+                        vec![0],
+                        vec![SsaInstr::RedsCheck { cost: 1 }],
+                        SsaTerm::Jump {
+                            target: BlockId(1),
+                            args: vec![],
+                        },
+                    ),
+                    blk(1, vec![], instrs, SsaTerm::Return(vec![ValId(1)])),
+                ],
+            )
+        };
+        let late = f(vec![call(1, Some(1)), SsaInstr::RedsCheck { cost: 1 }]);
+        assert_eq!(verify_code(&late), VERIFY_CYCLE);
+        let early = f(vec![SsaInstr::RedsCheck { cost: 1 }, call(1, Some(1))]);
+        assert_eq!(verify_code(&early), VERIFY_OK);
+        assert!(verify_function(&late).is_err());
+        verify_function(&early).unwrap();
+    }
+
+    #[test]
+    fn messages_match_codes() {
+        assert_eq!(verify_message(VERIFY_CYCLE), "CFG cycle without RedsCheck");
+        assert_eq!(verify_message(VERIFY_NO_BLOCKS), "function has no blocks");
+        let empty = func(0, vec![]);
+        assert_eq!(verify_code(&empty), VERIFY_NO_BLOCKS);
+    }
 }
