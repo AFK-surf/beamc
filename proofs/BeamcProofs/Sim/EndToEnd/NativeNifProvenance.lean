@@ -291,7 +291,7 @@ private def sourceEntry : FullMachine.State Nat :=
 
 private def sourceCallee : FullMachine.State Nat :=
   ⟨⟨⟨loaderId, 0⟩, fun _ => none, [], none⟩,
-    [⟨sourceEntry.advance.frame, 0⟩], { sourceEntry.process with reds := 3999 }⟩
+    [⟨sourceEntry.advance.frame, 0, none⟩], { sourceEntry.process with reds := 3999 }⟩
 
 private def sourceResumed : FullMachine.State Nat :=
   { sourceCallee.advance with
