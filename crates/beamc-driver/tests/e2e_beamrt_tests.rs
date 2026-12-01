@@ -676,3 +676,15 @@ fn e2e_entry_with_argv_and_system_bifs() {
         ]
     );
 }
+
+#[test]
+fn e2e_persistent_term_get_raises_badarg_for_absent_key() {
+    let beam = e2e_fixture("persistent_term_missing_key.beam");
+    let exe = build_exe(
+        "persistent_term_missing_key",
+        &[beam],
+        "persistent_term_missing_key",
+        true,
+    );
+    assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
+}
