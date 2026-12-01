@@ -1155,16 +1155,10 @@ fn cmp_impl<const EQUALITY: bool>(
     let mut stack = CompareStack::new();
     let (mut a, mut b, mut exact) = (a0, b0, exact0);
     loop {
-        let resolved = if EQUALITY {
-            match immediate_or_leaf_eq(a, b, exact) {
-                Some(false) => return Ordering::Less,
-                Some(true) => true,
-                None => false,
+        if a != b {
+            if EQUALITY && a.is_immed() && b.is_immed() {
+                return Ordering::Less;
             }
-        } else {
-            a == b
-        };
-        if !resolved {
             let ca = a.class();
             let cb = b.class();
             if ca != cb {
