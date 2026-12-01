@@ -181,6 +181,58 @@ fn e2e_dynamic_apply_precedes_linked_preload_exports() {
 }
 
 #[test]
+fn e2e_hibernate_with_otp_preloaded_erlang() {
+    let exe = build_exe(
+        "hibernate_with_otp_preloaded_erlang",
+        &[
+            e2e_fixture("preloaded_overrides/hibernate_probe.beam"),
+            e2e_fixture("preloaded_overrides/erlang.beam"),
+        ],
+        "hibernate_probe",
+        true,
+    );
+    let out = run_exe(&exe, &[("BEAMRT_SCHEDULERS", "4")]);
+    let [cpu, "ok"] = lines(&out)[..] else {
+        panic!("unexpected output: {out}");
+    };
+    let cpu_ms: u64 = cpu
+        .strip_prefix("{idle_cpu_ms,")
+        .and_then(|text| text.strip_suffix('}'))
+        .expect("idle CPU measurement")
+        .parse()
+        .unwrap();
+    assert!(cpu_ms < 50, "used {cpu_ms} ms of CPU while hibernating");
+}
+
+#[test]
+fn e2e_counters_mix_static_and_dynamic_calls_with_otp_module() {
+    let exe = build_exe(
+        "counter_dispatch",
+        &[
+            e2e_fixture("preloaded_overrides/counter_dispatch_probe.beam"),
+            e2e_fixture("preloaded_overrides/counters.beam"),
+        ],
+        "counter_dispatch_probe",
+        true,
+    );
+    assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
+}
+
+#[test]
+fn e2e_isatty_with_otp_prim_tty() {
+    let exe = build_exe(
+        "tty_dispatch",
+        &[
+            e2e_fixture("preloaded_overrides/tty_dispatch_probe.beam"),
+            e2e_fixture("preloaded_overrides/prim_tty.beam"),
+        ],
+        "tty_dispatch_probe",
+        true,
+    );
+    assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
+}
+
+#[test]
 fn e2e_executable_arguments_precede_linked_init_server_calls() {
     let release = out_dir().join("init-arguments-release");
     std::fs::create_dir_all(release.join("releases")).unwrap();
