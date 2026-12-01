@@ -12,6 +12,8 @@ import BeamcProofs.Opt.Extracted.InstDce
 import BeamcProofs.Opt.Extracted.InstDceLive
 import BeamcProofs.Opt.Extracted.InstDceFull
 import BeamcProofs.Opt.Extracted.CoreToFullSsa
+import BeamcProofs.Opt.Extracted.DceSimulation
+import BeamcProofs.Opt.Extracted.TcoSimulation
 import BeamcProofs.Opt.InlineTrace
 import BeamcProofs.Opt.PassSound.Inline
 import BeamcProofs.Opt.PassSound.Gvn
