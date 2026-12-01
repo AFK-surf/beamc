@@ -485,54 +485,73 @@ extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
         // in the overflow fragment (see `gc::collect_at_call` for when it declines).
         gc::collect_at_call(p, arity as usize);
     }
-    resolve_mfa(ctx, m, f, arity)
+    resolve_call(p, CallTarget::Mfa(Eterm(m), Eterm(f)), arity)
 }
 
-/// [`resolve_mfa_impl`] without the safepoint collection (Rust callers: process entry,
-/// `apply` and export funs re-dispatching).
-fn resolve_mfa(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64) -> u64 {
-    let p = unsafe { from_ctx(ctx) };
+enum CallTarget {
+    Mfa(Eterm, Eterm),
+    Fun(Eterm),
+}
+
+/// Resolve dynamic calls, including chains of apply/2 and apply/3. Each apply
+/// replaces the current target without growing the scheduler's OS stack.
+fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 {
     if p.nif_call.is_some() {
-        // Re-entered after a dirty-NIF migration step.
         return crate::nif_bridge::resume_nif_xregs(p);
     }
-    let (m, f) = (Eterm(m), Eterm(f));
-    if arity as usize >= abi::CTX_X_MAX_ARGS {
+    loop {
+        let (m, f) = match target {
+            CallTarget::Mfa(m, f) => (m, f),
+            CallTarget::Fun(fun) => {
+                if !fun.is_fun() {
+                    let reason = heap::make_tuple(p, &[Eterm::from_atom(abi::ATOM_BADFUN), fun]);
+                    return fail(p, Exc::error(reason));
+                }
+                if fun.subtag() != abi::HDR_EXPORT {
+                    return resolve_local_fun(p, fun, arity);
+                }
+                if fun.word_term(2).small_value() as u64 != arity {
+                    return badarity(p, fun, arity);
+                }
+                (fun.word_term(0), fun.word_term(1))
+            }
+        };
+        if arity as usize >= abi::CTX_X_MAX_ARGS {
+            return undef(p, m, f, arity);
+        }
+        if m.is_atom() && f.is_atom() {
+            if let Some(nif) = crate::nif::lookup(m.atom_id(), f.atom_id(), arity as u32) {
+                return crate::nif_bridge::call_nif_xregs(p, &nif, arity as usize);
+            }
+        }
+        // The preloaded erlang module contains apply wrappers that re-enter the
+        // emulator. Resolve those calls here before consulting its exports.
+        if is_apply(m, f, arity) {
+            let (call, args) = if arity == 3 {
+                (CallTarget::Mfa(p.x(0), p.x(1)), p.x(2))
+            } else {
+                (CallTarget::Fun(p.x(0)), p.x(1))
+            };
+            let Some(n) = args.proper_list_len().filter(|n| *n < abi::CTX_X_MAX_ARGS) else {
+                return fail(p, Exc::badarg());
+            };
+            bif::charge(p, 1);
+            for (i, arg) in args.list_iter().enumerate() {
+                p.set_x(i, arg);
+            }
+            target = call;
+            arity = n as u64;
+            continue;
+        }
+        // OTP modules such as lists export stubs for their BIFs.
+        if let Some(idx) = bif::lookup(m, f, arity as usize) {
+            return run_bif_xregs(p, idx, arity as usize);
+        }
+        if let Some(code) = lookup_export(m, f, arity as u32) {
+            return code as u64;
+        }
         return undef(p, m, f, arity);
     }
-    if m.is_atom() && f.is_atom() {
-        if let Some(nif) = crate::nif::lookup(m.atom_id(), f.atom_id(), arity as u32) {
-            return crate::nif_bridge::call_nif_xregs(p, &nif, arity as usize);
-        }
-    }
-    // BIFs win over compiled code of the same MFA (OTP modules such as `lists` export
-    // `nif_error` stubs for their BIFs, e.g. `lists:reverse/2`), like in ERTS.
-    if let Some(idx) = bif::lookup(m, f, arity as usize) {
-        return run_bif_xregs(p, idx, arity as usize);
-    }
-    if let Some(code) = lookup_export(m, f, arity as u32) {
-        return code as u64;
-    }
-    if is_apply(m, f, arity) {
-        // apply/2,3 through apply: unpack and resolve recursively.
-        let (tm, tf, targs) = if arity == 3 {
-            (p.x(0), p.x(1), p.x(2))
-        } else {
-            (Eterm::NIL, p.x(0), p.x(1))
-        };
-        let Some(n) = targs.proper_list_len().filter(|n| *n < abi::CTX_X_MAX_ARGS) else {
-            fail(p, Exc::badarg());
-            return 0;
-        };
-        for (i, a) in targs.list_iter().enumerate() {
-            p.set_x(i, a);
-        }
-        if arity == 3 {
-            return resolve_mfa(ctx, tm.0, tf.0, n as u64);
-        }
-        return resolve_fun_impl(ctx, tf.0, n as u64);
-    }
-    undef(p, m, f, arity)
 }
 
 pub(crate) fn is_apply(m: Eterm, f: Eterm, arity: u64) -> bool {
@@ -549,22 +568,10 @@ crate::blocking_thunk!(
 /// Resolves a fun applied to `arity` args (in `x_regs`) to an x-entry; loads free vars.
 extern "C" fn resolve_fun_impl(ctx: *mut ProcessCtx, fun: u64, arity: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    if p.nif_call.is_some() {
-        return crate::nif_bridge::resume_nif_xregs(p);
-    }
-    let fun = Eterm(fun);
-    if !fun.is_fun() {
-        let r = heap::make_tuple(p, &[Eterm::from_atom(abi::ATOM_BADFUN), fun]);
-        fail(p, Exc::error(r));
-        return 0;
-    }
-    if fun.subtag() == abi::HDR_EXPORT {
-        let a = fun.word_term(2).small_value() as u64;
-        if a != arity {
-            return badarity(p, fun, arity);
-        }
-        return resolve_mfa(ctx, fun.word(0), fun.word(1), arity);
-    }
+    resolve_call(p, CallTarget::Fun(Eterm(fun)), arity)
+}
+
+fn resolve_local_fun(p: &mut Process, fun: Eterm, arity: u64) -> u64 {
     let fe = unsafe { &*(fun.word(0) as *const FunEntry) };
     if fe.arity as u64 != arity {
         return badarity(p, fun, arity);
