@@ -1788,6 +1788,23 @@ pub fn unlink(p: &mut Process, target: Eterm) {
     }
 }
 
+fn monitored_local_name(target: Eterm) -> Option<Eterm> {
+    if target.is_atom() {
+        return Some(target);
+    }
+    if !target.is_tuple() {
+        return None;
+    }
+    match target.tuple_elems() {
+        [name, node] if name.is_atom() && *node == crate::term::local_node() => Some(*name),
+        _ => None,
+    }
+}
+
+pub(crate) fn is_process_monitor_target(target: Eterm) -> bool {
+    target.is_pid() || monitored_local_name(target).is_some()
+}
+
 /// `monitor(process, Target)`; returns the monitor reference.
 pub fn monitor(p: &mut Process, target: Eterm) -> Eterm {
     monitor_tagged(p, target, None)
@@ -1801,15 +1818,14 @@ pub fn monitor_tagged(p: &mut Process, target: Eterm, tag: Option<Eterm>) -> Ete
         install_monitor_tag(rid, tag);
     }
     let mref = heap::make_ref(p, rid, p.id);
-    let resolved = if target.is_atom() {
-        whereis(target).unwrap_or(target)
-    } else {
-        target
-    };
+    let registered_name = monitored_local_name(target);
+    let resolved = registered_name.map_or(target, |name| {
+        whereis(name).filter(|id| id.is_local_pid()).unwrap_or(name)
+    });
     p.monitors.push(MonEntry::Out {
         ref_id: rid,
         target: resolved,
-        registered_name: target.is_atom().then_some(target),
+        registered_name,
     });
     let alive = if resolved.is_local_port() {
         crate::port::monitor(resolved, p.pid(), rid)
@@ -1830,13 +1846,7 @@ pub fn monitor_tagged(p: &mut Process, target: Eterm, tag: Option<Eterm>) -> Ete
     };
     if !alive {
         p.monitors.pop();
-        let m = down_msg(
-            rid,
-            p.id,
-            resolved,
-            target.is_atom().then_some(target),
-            crate::atom!("noproc"),
-        );
+        let m = down_msg(rid, p.id, resolved, registered_name, crate::atom!("noproc"));
         p.mbox.push(m, false);
     }
     mref
