@@ -522,7 +522,7 @@ arith_helper!(beamrt_bif_int_div, div_impl, bif::int_div, "`A div B`.");
 arith_helper!(beamrt_bif_rem, rem_impl, bif::rem, "`A rem B`.");
 arith_helper!(beamrt_bif_fdiv, fdiv_impl, bif::fdiv, "`A / B`.");
 
-extern "C" fn cmp_impl(_ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64) -> u64 {
+pub(crate) extern "C" fn cmp_impl(_ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64) -> u64 {
     if exact != 0 {
         return (!crate::term::eq_exact(Eterm(a), Eterm(b))) as u64;
     }
@@ -964,7 +964,7 @@ crate::os_thunk!(
     beamrt_send => send_impl; (ctx: *mut ProcessCtx, dest: u64, msg: u64, move_unique: u64)
 );
 
-extern "C" fn recv_peek_impl(ctx: *mut ProcessCtx) -> u64 {
+pub(crate) extern "C" fn recv_peek_impl(ctx: *mut ProcessCtx) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     // Priority messages are visible immediately; ordinary ones when the scan reaches the end.
     if p.shared()
@@ -993,7 +993,7 @@ crate::os_thunk!(
     beamrt_recv_peek => recv_peek_impl; (ctx: *mut ProcessCtx)
 );
 
-extern "C" fn recv_next_impl(ctx: *mut ProcessCtx) -> u64 {
+pub(crate) extern "C" fn recv_next_impl(ctx: *mut ProcessCtx) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     p.mbox.advance();
     0
