@@ -724,3 +724,44 @@ fn otp29_tls13_loopback() {
         reference.stdout.trim_ascii_end()
     );
 }
+
+#[test]
+#[ignore = "requires an installed OTP 27 (BEAMC_OTP27)"]
+fn otp27_socket_options_inventory() {
+    let otp = PathBuf::from(std::env::var_os("BEAMC_OTP27").expect("set BEAMC_OTP27"));
+    let scratch = Scratch::new("otp27-socket-options");
+    let src = scratch.0.join("socket_options_probe.erl");
+    let exe = scratch.0.join("native");
+    std::fs::write(
+        &src,
+        r#"
+-module(socket_options_probe).
+-export([run/0]).
+run() ->
+    true = prim_socket:is_supported(options, {socket, reuseaddr}),
+    true = prim_socket:is_supported(options, {tcp, nodelay}),
+    erlang:display(ok),
+    erlang:halt(0).
+"#,
+    )
+    .unwrap();
+    run(Command::new(otp.join("bin/erlc"))
+        .arg("-o")
+        .arg(&scratch.0)
+        .arg(&src));
+    let reference = run(Command::new(otp.join("bin/erl"))
+        .args(["+S", "2:2", "-noshell", "-pa"])
+        .arg(&scratch.0)
+        .args(["-s", "socket_options_probe", "run"]));
+    run(Command::new(env!("CARGO_BIN_EXE_beamc"))
+        .args(["--emit", "exe", "--entry", "socket_options_probe:run/0", "--runtime"])
+        .arg(runtime_archive())
+        .arg("-o")
+        .arg(&exe)
+        .arg(src.with_extension("beam"))
+        .arg(module(&otp, "erts", "prim_socket"))
+        .arg(module(&otp, "stdlib", "maps"))
+        .arg(module(&otp, "stdlib", "lists")));
+    let native = run(Command::new(&exe).env("BEAMRT_RELEASE_ROOT", &otp));
+    assert_eq!(reference.stdout.trim_ascii_end(), native.stdout.trim_ascii_end());
+}
