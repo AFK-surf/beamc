@@ -142,30 +142,33 @@ pub(crate) fn has_ordered_flat_parts(m: Eterm) -> bool {
         })
 }
 
-/// Address of the value word of key `k` in the flat map `m`, if `m` is a flat map holding
-/// `k` (for in-place updates of a map nobody else can see: the process dictionary).
-pub fn flat_value_slot(m: Eterm, k: Eterm) -> Option<*mut u64> {
-    let (kind, n) = meta(m);
-    if kind != KIND_FLAT {
-        return None;
-    }
-    let i = flat_key_index(flat_keys(m), k)?;
-    // Payload word 0 is the meta word, then `n` keys, then `n` values.
-    Some(unsafe { m.boxed_ptr().add(2 + n as usize + i) })
-}
-
 #[inline]
-fn key_eq(a: Eterm, b: Eterm) -> bool {
-    a.0 == b.0 || (!a.is_immed() && !b.is_immed() && term::eq_exact(a, b))
+pub(crate) fn key_eq(a: Eterm, b: Eterm) -> bool {
+    a.0 == b.0 || (!a.is_word_only_immed() && !b.is_word_only_immed() && term::eq_exact(a, b))
 }
 
 #[inline]
 fn flat_key_index(keys: &[u64], k: Eterm) -> Option<usize> {
-    if k.is_immed() {
+    if k.is_word_only_immed() {
         keys.iter().position(|&word| word == k.0)
     } else {
         keys.iter().position(|&word| key_eq(Eterm(word), k))
     }
+}
+
+#[inline]
+fn small_key_bounds(keys: &[u64]) -> bool {
+    // In exact order, small integers occupy one interval between the negative
+    // bignums and the positive bignums. An ordered map with two small endpoints
+    // therefore consists entirely of small keys.
+    keys.len() >= 16 && Eterm(keys[0]).is_small() && Eterm(keys[keys.len() - 1]).is_small()
+}
+
+#[inline]
+fn ordered_small_key_index(keys: &[u64], k: Eterm) -> Option<usize> {
+    // The signed tagged words have the same order as their small integer values.
+    let index = keys.partition_point(|&word| (word as i64) < k.0 as i64);
+    (keys.get(index) == Some(&k.0)).then_some(index)
 }
 
 #[inline]
@@ -174,9 +177,11 @@ pub(crate) fn flat_get(keys: &[u64], vals: &[u64], k: Eterm) -> Option<Eterm> {
 }
 
 pub fn get(m: Eterm, k: Eterm) -> Option<Eterm> {
-    let (kind, _) = meta(m);
-    if kind == KIND_FLAT {
-        return flat_get(flat_keys(m), flat_vals(m), k);
+    if let Some((keys, values)) = flat_parts(m) {
+        if k.is_small() && small_key_bounds(keys) && !heap::is_literal(m.ptr_addr()) {
+            return ordered_small_key_index(keys, k).map(|i| Eterm(values[i]));
+        }
+        return flat_get(keys, values, k);
     }
     hamt_get(m, k)
 }
@@ -395,6 +400,40 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
         return put_many_large_flat(a, m, pairs, exact);
     }
 
+    if exact && has_ordered_flat_parts(m) {
+        let small_keys = small_key_bounds(keys);
+        let mut values_to_write = [core::mem::MaybeUninit::uninit(); FLAT_MAX];
+        let mut changed = 0u32;
+        for &(key, value) in pairs {
+            let index = if small_keys && key.is_small() {
+                ordered_small_key_index(keys, key)
+            } else {
+                flat_key_index(keys, key)
+            }
+            .ok_or(key)?;
+            let bit = 1 << index;
+            if values[index] == value.0 {
+                changed &= !bit;
+            } else {
+                values_to_write[index].write(value);
+                changed |= bit;
+            }
+        }
+        if changed == 0 {
+            return Ok(m);
+        }
+        let edits = core::iter::from_fn(|| {
+            if changed == 0 {
+                return None;
+            }
+            let index = changed.trailing_zeros() as usize;
+            changed &= changed - 1;
+            // Setting an index's bit follows initialization of its value.
+            Some((index, unsafe { values_to_write[index].assume_init() }))
+        });
+        return Ok(replace_flat(a, m, keys.len(), edits));
+    }
+
     let mut replaced = [None; FLAT_MAX];
     let mut added = [(Eterm::NIL, Eterm::NIL); FLAT_MAX];
     let mut nadded = 0;
@@ -423,8 +462,7 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
         }
     }
 
-    let ordered = has_ordered_flat_parts(m);
-    if ordered {
+    if !exact && has_ordered_flat_parts(m) {
         if nadded == 0 {
             if replaced[..keys.len()]
                 .iter()
@@ -825,6 +863,35 @@ mod tests {
     use crate::heap::HeapFrag;
 
     #[test]
+    fn top_level_local_identifiers_are_exact_keys() {
+        let mut heap = HeapFrag::new();
+        let node = term::local_node();
+        let pid = term::make_ext_pid(&mut heap, node, 17, 0, 0);
+        let port = term::make_ext_port(&mut heap, node, 17, 0);
+        for (local, boxed) in [(Eterm::from_pid(17), pid), (Eterm::from_port(17), port)] {
+            assert!(term::eq_exact(local, boxed));
+            for (key, alias) in [(local, boxed), (boxed, local)] {
+                for extra_keys in [0, FLAT_MAX + 1] {
+                    let map = empty(&mut heap);
+                    let mut map = put(&mut heap, map, key, Eterm::TRUE);
+                    for i in 0..extra_keys {
+                        map = put(&mut heap, map, Eterm::small(i as i64), Eterm::NIL);
+                    }
+                    assert_eq!(flat_parts(map).is_some(), extra_keys == 0);
+                    assert_eq!(get(map, alias), Some(Eterm::TRUE));
+                    let replaced = put(&mut heap, map, alias, Eterm::FALSE);
+                    assert_eq!(size(replaced), extra_keys + 1);
+                    assert_eq!(get(replaced, key), Some(Eterm::FALSE));
+                    let removed = remove(&mut heap, map, alias);
+                    assert_eq!(size(removed), extra_keys);
+                    assert_eq!(get(removed, key), None);
+                    assert_eq!(get(removed, alias), None);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn batch_flat_replacements_allocate_once_and_keep_operand_error_order() {
         let mut heap = HeapFrag::new();
         let key = Eterm::small;
@@ -837,6 +904,11 @@ mod tests {
         assert_eq!(get(original, key(4)), Some(key(-4)));
         assert_eq!(get(result, key(4)), Some(key(700)));
         assert_eq!(get(result, key(1)), Some(key(600)));
+
+        let restore = [(key(4), key(500)), (key(4), key(-4))];
+        let used = heap.used_words();
+        assert_eq!(put_many(&mut heap, original, &restore, true), Ok(original));
+        assert_eq!(heap.used_words(), used);
 
         let missing = [(key(4), key(0)), (key(99), key(0)), (key(31), key(0))];
         let used = heap.used_words();

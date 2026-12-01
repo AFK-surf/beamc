@@ -542,15 +542,14 @@ impl Scheduler {
 
     /// Steals from peers: `urgent_only` takes one queued max/high process; otherwise half of
     /// the victim's highest non-empty queue.
-    fn steal(&self, urgent_only: bool) -> Option<ProcRef> {
-        let rt = runtime();
+    fn steal(&self, rt: &Runtime, urgent_only: bool) -> Option<ProcRef> {
         let n = rt.schedulers.len();
         for k in 1..n {
             let v = &rt.schedulers[(self.id + k) % n];
             let has = if urgent_only {
                 v.urgent.load(Ordering::Relaxed) > 0
             } else {
-                v.stealable(rt.now_ns())
+                v.stealable(rt)
             };
             if !has {
                 continue;
@@ -593,14 +592,16 @@ impl Scheduler {
     /// Whether an idle peer may steal from this queue: a backlog (two or more), or a lone
     /// process that its own (busy) scheduler has not picked up within [`STEAL_GRACE_NS`] or
     /// that sits on a scheduler not running anything (parked or about to pop it).
-    fn stealable(&self, now: u64) -> bool {
+    fn stealable(&self, rt: &Runtime) -> bool {
         match self.len.load(Ordering::Relaxed) {
             0 => false,
             // Queued max/high work is never held back by the locality grace.
             _ if self.urgent.load(Ordering::Relaxed) > 0 => true,
             1 => {
                 !self.running.load(Ordering::Relaxed)
-                    || now.saturating_sub(self.last_push_ns.load(Ordering::Relaxed))
+                    || rt
+                        .now_ns()
+                        .saturating_sub(self.last_push_ns.load(Ordering::Relaxed))
                         >= STEAL_GRACE_NS
             }
             _ => true,
@@ -625,10 +626,9 @@ impl Scheduler {
         if self.len.load(Ordering::SeqCst) > 0 || self.controls_pending.load(Ordering::SeqCst) {
             return true;
         }
-        let now = rt.now_ns();
         rt.schedulers
             .iter()
-            .any(|s| !std::ptr::eq(s, self) && s.stealable(now))
+            .any(|s| !std::ptr::eq(s, self) && s.stealable(rt))
     }
 
     fn wake(&self) {
@@ -662,10 +662,11 @@ impl Scheduler {
         self.wake();
     }
 
-    fn run_timers(&self, now: u64) {
+    fn run_timers(&self, rt: &Runtime) {
         if self.timer_count.load(Ordering::Relaxed) == 0 {
             return;
         }
+        let now = rt.now_ms();
         let mut fired = Vec::new();
         self.timers
             .lock()
@@ -717,17 +718,17 @@ impl Scheduler {
         loop {
             pterm::reap();
             self.run_controls();
-            self.run_timers(rt.now_ms());
+            self.run_timers(rt);
             // Urgent work queued on a busy peer beats our own normal/low work.
             let mut next = None;
             if self.urgent.load(Ordering::Relaxed) == 0 {
-                next = self.steal(true);
+                next = self.steal(rt, true);
             }
             if next.is_none() {
                 next = self.pop();
             }
             if next.is_none() {
-                next = self.steal(false);
+                next = self.steal(rt, false);
             }
             if let Some(pr) = next {
                 // Busy until the queue drains: a lone process this scheduler just woke stays
@@ -2175,10 +2176,10 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     crate::net::prim_socket::owner_exited(me);
     crate::dist::control::owner_exited(me, r);
     // Memory: heap blocks, fragments, MSO references, queued messages, stack.
+    p.dict.clear();
     p.heap = ProcHeap::new(1);
     p.mbox.clear();
     p.roots = Vec::new();
-    p.dict = Eterm::NIL;
     p.trap = None;
     p.dirty = None;
     p.nif_call = None;

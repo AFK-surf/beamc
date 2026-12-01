@@ -3760,13 +3760,12 @@ fn t12b_neg_zero_and_bignum_shifts_match_otp() {
 }
 
 #[test]
-fn t12b_dictionary_put_in_place_survives_gc() {
+fn dictionary_put_returns_old_values_across_collections() {
     let r = run(|p| {
         for k in 1..=10 {
             assert_eq!(ok(p, "erlang", "put", &[Eterm::small(k), Eterm::small(k * 10)]), "undefined");
         }
-        // Old values come back; immediates and boxed values replace in place; GCs (minor
-        // and major, the map promoted to the old heap) keep every value.
+        // Old values come back; minor and major GC keep both immediate and boxed values.
         for round in 0..2000i64 {
             let k = Eterm::small(round % 10 + 1);
             let prev = p.call_bif("erlang", "get", &[k]).unwrap();
@@ -3795,44 +3794,38 @@ fn t12b_dictionary_put_in_place_survives_gc() {
     assert_eq!(r, "normal");
 }
 
-/// A boxed value put into a dictionary map that the next minor GC promotes must not end up
-/// as an old-to-young pointer: GC #1 leaves the map below the high-water mark, a fresh
-/// tuple is put, minor GC #2 promotes the map (written in place, it would now point to the
-/// tuple's young copy), later minor GCs recycle young blocks and overwrite them.
 #[test]
-fn t12b_dictionary_put_never_leaves_old_to_young_pointers() {
+fn dictionary_hash_keys_and_values_survive_relocation() {
     let r = run(|p| {
-        for k in 1..=4 {
-            p.call_bif("erlang", "put", &[Eterm::small(k), Eterm::small(k)]).unwrap();
+        for k in 0..64 {
+            let k = Eterm::small(k);
+            p.call_bif("erlang", "put", &[k, k]).unwrap();
         }
-        p.gc(true); // #1: the map is now young, below the high-water mark
-        let pr = p.process();
-        let (hw, d0) = (pr.heap.high_water, pr.dict.boxed_ptr() as usize);
-        assert!(pr.heap.young.contains(d0) && d0 < hw);
+        let b = p.binary(b"boxed key");
+        let key = p.tuple(&[b, Eterm::small(17)]);
         let b = p.binary(b"canary");
-        let v = p.tuple(&[b, Eterm::small(123)]);
-        p.call_bif("erlang", "put", &[Eterm::small(2), v]).unwrap();
-        p.gc(false); // #2: the map is promoted (if it was written in place)
-        // Generational invariant: a dictionary map in the old heap points to no young object.
-        let pr = p.process();
-        let d = pr.dict;
-        let in_old = pr.heap.old.as_ref().is_some_and(|b| b.contains(d.boxed_ptr() as usize));
-        let val = beamrt::map::get(d, Eterm::small(2)).unwrap();
-        assert!(
-            !(in_old && pr.heap.young.contains(val.boxed_ptr() as usize)),
-            "old-heap dictionary map points into the young heap"
-        );
-        for round in 0..6 {
-            // Garbage of the tuple's shape, then a minor GC reusing the freed blocks.
+        let value = p.tuple(&[b, Eterm::small(123)]);
+        p.call_bif("erlang", "put", &[key, value]).unwrap();
+        p.gc(true);
+
+        for round in 0..7 {
             for i in 0..400 {
                 let junk = p.binary(b"XXXXXX");
                 let _ = p.tuple(&[junk, Eterm::small(-i - round)]);
             }
             p.gc(false);
-            assert_eq!(ok(p, "erlang", "get", &[Eterm::small(2)]), "{<<\"canary\">>,123}");
+            let b = p.binary(b"boxed key");
+            let key = p.tuple(&[b, Eterm::small(17)]);
+            assert_eq!(ok(p, "erlang", "get", &[key]), "{<<\"canary\">>,123}");
         }
-        assert!(p.process().heap.minor_since_major >= 7, "all collections after #1 must be minor");
-        assert_eq!(ok(p, "erlang", "get", &[Eterm::small(3)]), "3");
+        assert!(p.process().heap.minor_since_major >= 7);
+        let b = p.binary(b"boxed key");
+        let key = p.tuple(&[b, Eterm::small(17)]);
+        assert_eq!(ok(p, "erlang", "erase", &[key]), "{<<\"canary\">>,123}");
+        assert_eq!(ok(p, "erlang", "get", &[key]), "undefined");
+        let all = ok(p, "erlang", "erase", &[]);
+        assert!(all.contains("{63,63}"), "{all}");
+        assert_eq!(ok(p, "erlang", "get_keys", &[]), "[]");
     });
     assert_eq!(r, "normal");
 }

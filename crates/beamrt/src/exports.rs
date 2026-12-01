@@ -113,16 +113,23 @@ const EXPORT_CACHE_SIZE: usize = 1024;
 struct CachedExport {
     generation: u64,
     key: ExportKey,
-    code: usize,
-    found: bool,
+    target: CallResolution,
+    with_bifs: bool,
+}
+
+#[derive(Clone, Copy)]
+enum CallResolution {
+    Missing,
+    Export(usize),
+    Bif(usize),
 }
 
 impl CachedExport {
     const EMPTY: Self = Self {
         generation: 0,
         key: (0, 0, 0),
-        code: 0,
-        found: false,
+        target: CallResolution::Missing,
+        with_bifs: false,
     };
 }
 
@@ -202,25 +209,53 @@ pub fn lookup_export(m: Eterm, f: Eterm, arity: u32) -> Option<usize> {
     if !m.is_atom() || !f.is_atom() {
         return None;
     }
-    let key = (m.atom_id(), f.atom_id(), arity);
+    lookup_export_key((m.atom_id(), f.atom_id(), arity))
+}
+
+fn lookup_export_key(key: ExportKey) -> Option<usize> {
+    match lookup_target::<false>(key) {
+        CallResolution::Export(code) => Some(code),
+        _ => None,
+    }
+}
+
+fn lookup_target<const WITH_BIFS: bool>(key: ExportKey) -> CallResolution {
     let generation = EXPORT_GENERATION.load(Ordering::Acquire);
     EXPORT_CACHE
         .try_with(|cache| {
             let slot = &cache[export_cache_index(key)];
             let entry = slot.get();
-            if entry.generation == generation && entry.key == key {
-                return entry.found.then_some(entry.code);
+            if entry.generation == generation
+                && entry.key == key
+                && entry.with_bifs == WITH_BIFS
+            {
+                return entry.target;
             }
-            let (generation, code) = snapshot_export(key, generation);
+            let (generation, target) = lookup_target_miss::<WITH_BIFS>(key, generation);
             slot.set(CachedExport {
                 generation,
                 key,
-                code: code.unwrap_or_default(),
-                found: code.is_some(),
+                target,
+                with_bifs: WITH_BIFS,
             });
-            code
+            target
         })
-        .unwrap_or_else(|_| snapshot_export(key, generation).1)
+        .unwrap_or_else(|_| lookup_target_miss::<WITH_BIFS>(key, generation).1)
+}
+
+#[cold]
+fn lookup_target_miss<const WITH_BIFS: bool>(
+    key: ExportKey,
+    generation: u64,
+) -> (u64, CallResolution) {
+    if WITH_BIFS {
+        // OTP modules such as lists export stubs for their BIFs.
+        if let Some(idx) = bif::lookup_atoms(key.0, key.1, key.2 as usize) {
+            return (generation, CallResolution::Bif(idx));
+        }
+    }
+    let (generation, code) = snapshot_export(key, generation);
+    (generation, code.map_or(CallResolution::Missing, CallResolution::Export))
 }
 
 #[no_mangle]
@@ -586,13 +621,18 @@ fn undef(p: &mut Process, m: Eterm, f: Eterm, arity: u64) -> u64 {
 /// Runs BIF `idx` on `x_regs[0..arity]`: result into `x_regs[0]` and `beamc_xret` returned.
 fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
     // Arguments on the OS stack (no per-call allocation) for the common arities.
-    let mut small = [Eterm::NIL; abi::CTX_X_REG_COUNT];
+    let one;
+    let mut small = [core::mem::MaybeUninit::uninit(); abi::CTX_X_REG_COUNT];
     let heap_argv: Vec<Eterm>;
-    let argv: &[Eterm] = if arity <= small.len() {
-        for (d, x) in small.iter_mut().zip(&p.ctx.x_regs[..arity]) {
-            *d = Eterm(*x);
+    let argv: &[Eterm] = if arity == 1 {
+        one = [p.x(0)];
+        &one
+    } else if arity <= small.len() {
+        for (d, x) in small[..arity].iter_mut().zip(&p.ctx.x_regs[..arity]) {
+            d.write(Eterm(*x));
         }
-        &small[..arity]
+        // Every element in the borrowed prefix was written above.
+        unsafe { core::slice::from_raw_parts(small.as_ptr().cast(), arity) }
     } else {
         heap_argv = (0..arity).map(|i| p.x(i)).collect();
         &heap_argv
@@ -662,11 +702,13 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
         if arity as usize >= abi::CTX_X_MAX_ARGS {
             return undef(p, m, f, arity);
         }
-        if m.is_atom() && f.is_atom() {
-            if let Some(nif) = crate::nif::lookup(m.atom_id(), f.atom_id(), arity as u32) {
-                if crate::on_load::can_call_nif(m, p.pid()) {
-                    return crate::nif_bridge::call_nif_xregs(p, &nif, arity as usize);
-                }
+        if !m.is_atom() || !f.is_atom() {
+            return undef(p, m, f, arity);
+        }
+        let key = (m.atom_id(), f.atom_id(), arity as u32);
+        if let Some(nif) = crate::nif::lookup(key.0, key.1, key.2) {
+            if crate::on_load::can_call_nif(m, p.pid()) {
+                return crate::nif_bridge::call_nif_xregs(p, &nif, arity as usize);
             }
         }
         // The preloaded erlang module contains apply wrappers that re-enter the
@@ -737,22 +779,22 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
                         && arity == 1
                         && !crate::on_load::is_available(p.x(0))));
             if init_call || code_call {
-                if let Some(code) = lookup_export(m, f, arity as u32) {
+                if let Some(code) = lookup_export_key(key) {
                     return code as u64;
                 }
             }
         }
-        // OTP modules such as lists export stubs for their BIFs.
-        if let Some(idx) = bif::lookup(m, f, arity as usize) {
-            return run_bif_xregs(p, idx, arity as usize);
-        }
-        if let Some(code) = lookup_export(m, f, arity as u32) {
-            if !crate::on_load::is_available(m) {
-                return resolve_unloaded_export(p, m, f, arity);
+        return match lookup_target::<true>(key) {
+            CallResolution::Bif(idx) => run_bif_xregs(p, idx, arity as usize),
+            CallResolution::Export(code) => {
+                if crate::on_load::is_available(m) {
+                    code as u64
+                } else {
+                    resolve_unloaded_export(p, m, f, arity)
+                }
             }
-            return code as u64;
-        }
-        return undef(p, m, f, arity);
+            CallResolution::Missing => undef(p, m, f, arity),
+        };
     }
 }
 

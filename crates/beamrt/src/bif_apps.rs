@@ -1436,10 +1436,9 @@ pub fn system_flag(p: &mut Process, x: &[Eterm]) -> BifResult {
 
 /// `erlang:get_keys/1`: the keys whose value is `Value`.
 pub fn get_keys1(p: &mut Process, x: &[Eterm]) -> BifResult {
-    if !p.dict.is_map() {
-        return Ok(Eterm::NIL);
-    }
-    let keys: Vec<Eterm> = map::sorted_entries(p.dict)
+    let keys: Vec<Eterm> = p
+        .dict
+        .sorted_entries()
         .into_iter()
         .filter(|(_, v)| term::eq_exact(*v, x[0]))
         .map(|(k, _)| k)

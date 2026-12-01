@@ -385,8 +385,12 @@ mod tests {
             return Eterm::FALSE.0;
         };
         let name = crate::atom::atom("saved_slab");
-        let pair = heap::make_tuple(p, &[name, value]);
-        p.dict = heap::make_cons(p, pair, Eterm::NIL);
+        // Exercise dictionary relocation in a hashed table with the retired
+        // term as a boxed key as well as a value.
+        for key in 0..9 {
+            p.dict.put(Eterm::small(key), Eterm::NIL);
+        }
+        p.dict.put(value, value);
         let args = heap::make_cons(p, value, Eterm::NIL);
         let _ = crate::exports::hibernate(p, &[name, name, args]);
         // Resume through a test entry that can observe the saved call and dictionary.
@@ -399,11 +403,12 @@ mod tests {
     extern "C" fn resume_hibernation(ctx: *mut ProcessCtx) -> u64 {
         let p = unsafe { from_ctx(ctx) };
         let call = p.x(0);
-        let intact = call.is_tuple()
-            && p.dict.is_cons()
-            && term::eq_exact(call.tuple_elems()[2].head(), p.dict.head().tuple_elems()[1])
-            && heap::binary_bytes(call.tuple_elems()[2].head().tuple_elems()[0])
-                .is_some_and(|bytes| bytes.len() == 4096 && bytes.iter().all(|&byte| byte == 7));
+        let intact = call.is_tuple() && {
+            let value = call.tuple_elems()[2].head();
+            p.dict.get(value).is_some_and(|saved| term::eq_exact(value, saved))
+                && heap::binary_bytes(value.tuple_elems()[0])
+                    .is_some_and(|bytes| bytes.len() == 4096 && bytes.iter().all(|&byte| byte == 7))
+        };
         HIBERNATION_RESULT.store(if intact { 1 } else { 2 }, Ordering::Release);
         Eterm::NORMAL.0
     }

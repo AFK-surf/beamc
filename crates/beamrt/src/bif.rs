@@ -1969,77 +1969,41 @@ fn b_yield(p: &mut Process, _: &[Eterm]) -> BifResult {
     p.ctx.reds_left = 0;
     Ok(Eterm::TRUE)
 }
-// ---- process dictionary (persistent map, GC root) ----
-fn dict_map(p: &mut Process) -> Eterm {
-    if p.dict.is_map() {
-        p.dict
-    } else {
-        let m = map::empty(p);
-        p.dict = m;
-        m
-    }
-}
+// ---- process dictionary ----
+
 fn b_put(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let d = dict_map(p);
-    // Replacing the value of an existing key in place (Track 12B: fannkuchredux's
-    // `put(R, get(R) - 1)` allocated a fresh copy of the dictionary on every call). The
-    // dictionary map is reachable from `p.dict` only (`get/0`, `get_keys/0`, `erase/0` build
-    // new terms from it), so nothing can observe the mutation. An immediate value may go into
-    // the map anywhere in the young or old heap. A boxed value only goes into a young map
-    // above the high-water mark (it stays young through the next minor GC, which copies and
-    // rescans it); elsewhere it could end up as an old-to-young pointer a minor GC misses.
-    // Anything else (fragments, a hash-trie map) builds a new map as before.
-    if let Some(slot) = crate::map::flat_value_slot(d, a[0]) {
-        let addr = d.boxed_ptr() as usize;
-        let (young_start, htop) = (p.heap.young.start() as usize, p.ctx.heap_top as usize);
-        let young = addr >= young_start && addr < htop;
-        // A young map below the high-water mark is promoted by the next minor GC: a boxed
-        // value written into it now would leave an old-to-young pointer behind after the
-        // following one. Only a map above the mark (it stays young) takes any value.
-        let stays_young = addr >= p.heap.high_water.clamp(young_start, htop) && addr < htop;
-        let old_heap = p
-            .heap
-            .old
-            .as_ref()
-            .is_some_and(|b| addr >= b.start() as usize && addr < p.heap.old_top);
-        if stays_young || ((young || old_heap) && a[1].is_immed()) {
-            // SAFETY: `slot` is a value word of the live flat map `d` (`flat_value_slot`).
-            let old = Eterm(unsafe { *slot });
-            unsafe { *slot = a[1].0 };
-            return Ok(old);
-        }
-    }
-    let old = map::get(d, a[0]).unwrap_or(Eterm::UNDEFINED);
-    p.dict = map::put(p, d, a[0], a[1]);
-    Ok(old)
+    Ok(p.dict.put(a[0], a[1]).unwrap_or(Eterm::UNDEFINED))
 }
+
 fn b_get1(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let d = dict_map(p);
-    Ok(map::get(d, a[0]).unwrap_or(Eterm::UNDEFINED))
+    Ok(p.dict.get(a[0]).unwrap_or(Eterm::UNDEFINED))
 }
+
+pub(crate) fn dictionary_list(p: &mut Process) -> Eterm {
+    let mut list = Eterm::NIL;
+    for (key, value) in p.dict.sorted_entries().into_iter().rev() {
+        let item = heap::make_tuple(p, &[key, value]);
+        list = heap::make_cons(p, item, list);
+    }
+    list
+}
+
 fn b_get0(p: &mut Process, _: &[Eterm]) -> BifResult {
-    let d = dict_map(p);
-    let es = map::sorted_entries(d);
-    let ts: Vec<Eterm> = es
-        .into_iter()
-        .map(|(k, v)| heap::make_tuple(p, &[k, v]))
-        .collect();
-    Ok(heap::make_list(p, &ts))
+    Ok(dictionary_list(p))
 }
+
 fn b_get_keys(p: &mut Process, _: &[Eterm]) -> BifResult {
-    let d = dict_map(p);
-    let ks: Vec<Eterm> = map::sorted_entries(d).into_iter().map(|e| e.0).collect();
-    Ok(heap::make_list(p, &ks))
+    let keys: Vec<Eterm> = p.dict.sorted_entries().into_iter().map(|(key, _)| key).collect();
+    Ok(heap::make_list(p, &keys))
 }
+
 fn b_erase1(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let d = dict_map(p);
-    let old = map::get(d, a[0]).unwrap_or(Eterm::UNDEFINED);
-    p.dict = map::remove(p, d, a[0]);
-    Ok(old)
+    Ok(p.dict.erase(a[0]).unwrap_or(Eterm::UNDEFINED))
 }
-fn b_erase0(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let all = b_get0(p, a)?;
-    p.dict = Eterm::NIL;
+
+fn b_erase0(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let all = dictionary_list(p);
+    p.dict.clear();
     Ok(all)
 }
 
@@ -3211,11 +3175,15 @@ fn index() -> &'static BifIndex {
 /// BIF index for `{M, F, A}` (atoms), used by compiled code through `beamrt_call_bif`.
 #[inline]
 pub fn lookup(m: Eterm, f: Eterm, arity: usize) -> Option<usize> {
-    if !m.is_atom() || !f.is_atom() || arity > 255 {
+    if !m.is_atom() || !f.is_atom() {
         return None;
     }
-    let (m, f) = (m.atom_id(), f.atom_id());
-    if (m | f) as u64 >= 1 << BifIndex::ATOM_BITS {
+    lookup_atoms(m.atom_id(), f.atom_id(), arity)
+}
+
+#[inline]
+pub(crate) fn lookup_atoms(m: u32, f: u32, arity: usize) -> Option<usize> {
+    if arity > 255 || (m | f) as u64 >= 1 << BifIndex::ATOM_BITS {
         return None;
     }
     index().get(BifIndex::key(m, f, arity as u8))

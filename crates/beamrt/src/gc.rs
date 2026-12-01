@@ -1112,7 +1112,7 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
             });
         }
     }
-    c.evacuate(&mut p.dict.0);
+    p.dict.visit_roots(|term| c.evacuate(&mut term.0));
     c.evacuate(&mut p.ctx.exc_reason);
     c.evacuate(&mut p.ctx.exc_trace);
     // Boxed peers continue to be roots after a retired value has moved

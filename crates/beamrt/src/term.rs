@@ -217,6 +217,13 @@ impl Eterm {
         self.0 & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_IMMED
     }
 
+    /// Immediate terms whose exact equality is fully determined by their tagged word.
+    /// Local pids and ports can also have an equivalent boxed encoding.
+    #[inline]
+    pub(crate) const fn is_word_only_immed(self) -> bool {
+        self.is_immed() && !self.is_local_pid() && !self.is_local_port()
+    }
+
     // ---- pointers ----
     #[inline]
     pub const fn is_cons(self) -> bool {
@@ -1629,17 +1636,29 @@ fn hash_compound(t: Eterm, init: u64) -> u64 {
             }
             abi::HDR_EXT_PID => {
                 let (node, id, serial, creation) = ext_pid_parts(term);
-                h = mix(h, st);
-                h = hash_atom_into(h, node.atom_id());
-                h = mix(h, ((serial as u64) << 32) | id as u64);
-                h = mix(h, creation as u64);
+                let id = ((serial as u64) << 32) | id as u64;
+                if creation == 0 {
+                    // Creation-zero identifiers can compare equal to immediates.
+                    // Omit the node from this hash so changing the local node
+                    // name also leaves existing hash-table entries reachable.
+                    h = hash_immed(h, Eterm::from_pid(id));
+                } else {
+                    h = mix(h, st);
+                    h = hash_atom_into(h, node.atom_id());
+                    h = mix(h, id);
+                    h = mix(h, creation as u64);
+                }
             }
             abi::HDR_EXT_PORT => {
                 let (node, id, creation) = ext_port_parts(term);
-                h = mix(h, st);
-                h = hash_atom_into(h, node.atom_id());
-                h = mix(h, id);
-                h = mix(h, creation as u64);
+                if creation == 0 {
+                    h = hash_immed(h, Eterm::from_port(id));
+                } else {
+                    h = mix(h, st);
+                    h = hash_atom_into(h, node.atom_id());
+                    h = mix(h, id);
+                    h = mix(h, creation as u64);
+                }
             }
             abi::HDR_EXT_REF => {
                 let (node, creation, words, len) = ext_ref_parts(term);
