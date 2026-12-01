@@ -2055,6 +2055,9 @@ fn b_display_string(_: &mut Process, a: &[Eterm]) -> BifResult {
 /// `erlang:system_info/1` (the items closed-world programs and benchmarks ask for).
 fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     let item = a[0];
+    if item == crate::atom!("system_logger") {
+        return Ok(crate::system_logger::get());
+    }
     if item == crate::atom!("message_queue_data") {
         return Ok(crate::mailbox::MessageQueueData::default().atom());
     }
@@ -2272,6 +2275,8 @@ fn b_system_flag(p: &mut Process, args: &[Eterm]) -> BifResult {
         crate::trace::seq_tracer_set(args[1])
     } else if args[0] == crate::atom!("reset_seq_trace") {
         crate::trace::seq_reset(args[1])
+    } else if args[0] == crate::atom!("system_logger") {
+        crate::system_logger::set(args[1])
     } else {
         crate::bif_apps::system_flag(p, args)
     }

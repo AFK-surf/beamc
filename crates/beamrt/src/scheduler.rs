@@ -843,7 +843,15 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
                 .exit_reason
                 .take()
                 .or_else(|| p.pending_exit.take())
-                .or_else(|| uncaught.then(|| crate::exports::uncaught_exit_reason(p)))
+                .or_else(|| {
+                    uncaught.then(|| {
+                        let reason = crate::exports::uncaught_exit_reason(p);
+                        if p.ctx.exc_class != abi::EXC_EXIT {
+                            crate::system_logger::process_error(p, reason.term);
+                        }
+                        reason
+                    })
+                })
                 .unwrap_or_else(|| OwnedTerm::immediate(Eterm::NORMAL));
             finalize(pr, r);
         }
@@ -2006,6 +2014,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     let me = p.pid();
     pr.sh.state.store(ST_EXITED, Ordering::SeqCst);
     pr.sh.alive.store(false, Ordering::SeqCst);
+    crate::system_logger::process_exited(me);
     rt.shard(p.id)
         .write()
         .unwrap_or_else(|e| e.into_inner())

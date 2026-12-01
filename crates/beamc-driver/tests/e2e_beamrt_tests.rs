@@ -340,6 +340,13 @@ fn e2e_native_records_eep79() {
     );
 }
 
+#[test]
+fn e2e_system_logger_receives_emulator_process_errors() {
+    let beam = e2e_fixture("system_logger_flag.beam");
+    let exe = build_exe("system_logger_flag", &[beam], "system_logger_flag", true);
+    assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
+}
+
 /// Builds `e2e_nif.c` (plain `erl_nif.h` C) into `<dir>/e2e_nif.so`; returns the load path
 /// without extension, as `erlang:load_nif/2` expects.
 fn build_nif_so() -> PathBuf {
