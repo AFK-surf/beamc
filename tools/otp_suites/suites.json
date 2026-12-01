@@ -1,0 +1,24 @@
+{
+  "1": {
+    "erts/emulator/test": [
+      "bif", "num_bif", "float", "list_bif", "tuple", "map", "binary",
+      "bs_construct", "bs_match_int", "bs_match_bin", "bs_match_tail", "bs_bincomp",
+      "guard", "exception", "fun", "receive", "process", "gc", "timer_bif",
+      "persistent_term", "atomics", "counters", "native_record"
+    ],
+    "lib/compiler/test": [
+      "record"
+    ],
+    "lib/stdlib/test": [
+      "lists", "maps", "binary_module", "json", "base64", "re", "unicode", "string", "ets"
+    ]
+  },
+  "2": {
+    "erts/emulator/test": ["ets_bif", "hibernate", "port", "time"],
+    "lib/kernel/test": [
+      "zlib", "prim_file", "os", "file", "gen_tcp_api", "gen_tcp_misc",
+      "gen_udp", "socket", "inet"
+    ],
+    "lib/crypto/test": ["crypto"]
+  }
+}
