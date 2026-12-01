@@ -211,83 +211,9 @@ Eterm beamrt_recv_peek(ProcessCtx *c) { (void)c; return mhead < mtail ? mbox[mhe
 uint64_t beamrt_recv_wait(ProcessCtx *c, Eterm timeout) { (void)c; (void)timeout; return 1; }
 void beamrt_recv_remove(ProcessCtx *c) { (void)c; if (mhead < mtail) mhead++; }
 
-#if defined(__x86_64__) && defined(__linux__)
-/* Model the compiled thunk ABI while leaving the C helper counters and GC
- * assertions in place. The static assertions above pin these offsets. */
-#define BEAMRT_TEST_THUNK(helper) \
-    __asm__(".text\n" \
-            ".globl " #helper "_thunk\n" \
-            #helper "_thunk:\n" \
-            "popq %r11\n" \
-            "movq %r11, 0x50(%r15)\n" \
-            "movq %rsp, 0x58(%r15)\n" \
-            "movq %r13, 0x00(%r15)\n" \
-            "movq %r14, 0x20(%r15)\n" \
-            "movq 0x18(%r15), %rsp\n" \
-            "andq $-16, %rsp\n" \
-            "call " #helper "\n" \
-            "jmp .Lbeamrt_test_return\n");
-
-__asm__(".text\n"
-        ".Lbeamrt_test_return:\n"
-        "movq 0x58(%r15), %rsp\n"
-        "movq 0x00(%r15), %r13\n"
-        "movq 0x20(%r15), %r14\n"
-        "pushq 0x50(%r15)\n"
-        "ret\n"
-        "ud2\n");
-
-BEAMRT_TEST_THUNK(beamrt_yield)
-BEAMRT_TEST_THUNK(beamrt_gc_alloc)
-BEAMRT_TEST_THUNK(beamrt_raise)
-BEAMRT_TEST_THUNK(beamrt_bif_add)
-BEAMRT_TEST_THUNK(beamrt_bif_sub)
-BEAMRT_TEST_THUNK(beamrt_bif_mul)
-BEAMRT_TEST_THUNK(beamrt_bif_int_div)
-BEAMRT_TEST_THUNK(beamrt_bif_rem)
-BEAMRT_TEST_THUNK(beamrt_bif_cmp)
-BEAMRT_TEST_THUNK(beamrt_apply_mfa)
-BEAMRT_TEST_THUNK(beamrt_apply_fun)
-BEAMRT_TEST_THUNK(beamrt_make_fun)
-BEAMRT_TEST_THUNK(beamrt_prim)
-BEAMRT_TEST_THUNK(beamrt_send)
-BEAMRT_TEST_THUNK(beamrt_recv_peek)
-BEAMRT_TEST_THUNK(beamrt_recv_wait)
-BEAMRT_TEST_THUNK(beamrt_recv_remove)
+#include "beamrt_test_thunks.h"
 #undef BEAMRT_TEST_THUNK
-
-/* The harness installs a 16-byte aligned OS stack top. Preserve every
- * argument register because the prologue resumes before assigning them. */
-__asm__(".text\n"
-        ".globl beamrt_grow_stack_thunk\n"
-        "beamrt_grow_stack_thunk:\n"
-        "popq %r11\n"
-        "movq %rsp, 0x58(%r15)\n"
-        "movq 0x18(%r15), %rsp\n"
-        "pushq %rdi\n"
-        "pushq %rsi\n"
-        "pushq %rdx\n"
-        "pushq %rcx\n"
-        "pushq %r8\n"
-        "pushq %r9\n"
-        "pushq %r11\n"
-        "subq $8, %rsp\n"
-        "movq %r15, %rdi\n"
-        "movq %r10, %rsi\n"
-        "call beamrt_grow_stack\n"
-        "addq $8, %rsp\n"
-        "popq %r11\n"
-        "popq %r9\n"
-        "popq %r8\n"
-        "popq %rcx\n"
-        "popq %rdx\n"
-        "popq %rsi\n"
-        "popq %rdi\n"
-        "movq 0x58(%r15), %rsp\n"
-        "pushq %r11\n"
-        "ret\n"
-        "ud2\n");
-#endif
+#undef BEAMRT_TEST_SYMBOL
 
 static void reset(size_t heap_words) {
     memset(&ctx, 0, sizeof ctx);
