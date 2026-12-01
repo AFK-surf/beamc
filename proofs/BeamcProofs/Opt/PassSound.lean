@@ -9,11 +9,15 @@ import BeamcProofs.Opt.Extracted.TcoLayout
 import BeamcProofs.Opt.Extracted.Fold
 import BeamcProofs.Opt.Extracted.Dce
 import BeamcProofs.Opt.Extracted.InstDce
+import BeamcProofs.Opt.Extracted.InstDceLive
+import BeamcProofs.Opt.Extracted.InstDceFull
 import BeamcProofs.Opt.Extracted.CoreToFullSsa
 import BeamcProofs.Opt.InlineTrace
 import BeamcProofs.Opt.PassSound.Inline
 import BeamcProofs.Opt.PassSound.Gvn
 import BeamcProofs.Opt.PassSound.Licm
+import BeamcProofs.Opt.Extracted.Gvn
+import BeamcProofs.Opt.Extracted.Licm
 import BeamcProofs.Opt.PassSound.Sink
 import BeamcProofs.Opt.PassSound.Sroa
 import BeamcProofs.Opt.PassSound.DualAbi

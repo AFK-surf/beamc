@@ -131,6 +131,8 @@ slice_starts() {
       echo "crate::opt::cfg::reachable_set"
       echo "crate::opt::rewrite::remove_unreachable"
       echo "crate::opt::rewrite::dce"
+      echo "crate::opt::gvn::gvn"
+      echo "crate::opt::licm::licm"
       ;;
     beam)
       # V1 frontend: `.beam` container, chunk parsers, compact-term reader, ETF, zlib, and

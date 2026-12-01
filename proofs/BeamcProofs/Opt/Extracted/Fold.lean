@@ -136,7 +136,8 @@ theorem cleared_overflow_step {fi fx} {before after : ssa.SsaInstr}
     simpa only [Ssa.stepInstr, show opInt 2#u8 = (· * ·) from rfl]
       using (checked_small_step (p := p) hsmall hl hr _ _).symm
 
-private def foldDestination : ssa.SsaInstr → Option ssa.ValId
+/-- The single destination for which the production folder can read a singleton fact. -/
+def foldDestination : ssa.SsaInstr → Option ssa.ValId
   | .Add d .. | .Sub d .. | .Mul d .. | .BoxI64 d .. | .UnboxI64 d ..
   | .CmpEq d .. | .CmpLt d .. => some d
   | _ => none
@@ -154,7 +155,8 @@ private theorem singleton_value {fact : witness.ValFact} {value : Std.I64}
       rfl
     · simp [he] at h
 
-private def ConstantFromFact (dst : ssa.ValId) (fact : witness.ValFact) :
+/-- The typed destination and exact scalar fact embodied by a materialized constant. -/
+def ConstantFromFact (dst : ssa.ValId) (fact : witness.ValFact) :
     ssa.SsaInstr → Prop
   | .ConstSmall d value => d = dst ∧ fact = .SmallInt value value
   | .ConstAtom d id => d = dst ∧ fact = .Atom id

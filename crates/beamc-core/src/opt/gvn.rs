@@ -324,7 +324,8 @@ pub fn gvn(p: &mut SsaProgram, fi: usize) -> u32 {
     let mut bb = 0;
     while bb < gone.len() {
         if !gone[bb].is_empty() {
-            let mut old = core::mem::take(&mut f.blocks[bb].instrs);
+            #[allow(clippy::mem_replace_with_default)]
+            let mut old = core::mem::replace(&mut f.blocks[bb].instrs, Vec::new());
             let mut out = Vec::with_capacity(old.len());
             let mut i = 0;
             while i < old.len() {

@@ -140,10 +140,83 @@ pub fn edge_arg(f: &SsaFunction, pred: u32, arm: u32, k: usize) -> Option<ValId>
         None => None,
     }
 }
-
+#[inline(always)]
 fn mark(live: &mut BitSet, st: &mut Stack<u32>, v: ValId) {
     if live.insert(v.0 as usize) {
         st.push(v.0);
+    }
+}
+
+#[inline]
+fn mark_uses(values: &[ValId], live: &mut BitSet, stack: &mut Stack<u32>) {
+    let mut k = 0;
+    while k < values.len() {
+        mark(live, stack, values[k]);
+        k += 1;
+    }
+}
+
+#[inline]
+fn mark_instr_uses(
+    instr: &SsaInstr,
+    uses: &mut Vec<ValId>,
+    live: &mut BitSet,
+    stack: &mut Stack<u32>,
+) {
+    uses.resize(0, ValId(0));
+    ir::instr_uses(instr, uses);
+    mark_uses(uses, live, stack);
+}
+
+fn mark_effect_roots(
+    val_types: &[ValType],
+    instrs: &[SsaInstr],
+    uses: &mut Vec<ValId>,
+    live: &mut BitSet,
+    stack: &mut Stack<u32>,
+) {
+    let mut i = 0;
+    while i < instrs.len() {
+        let instr = &instrs[i];
+        if !removable_with_types(val_types, instr) {
+            mark_instr_uses(instr, uses, live, stack);
+        }
+        i += 1;
+    }
+}
+
+fn mark_term_roots(
+    term: &SsaTerm,
+    uses: &mut Vec<ValId>,
+    live: &mut BitSet,
+    stack: &mut Stack<u32>,
+) {
+    match term {
+        SsaTerm::Jump { .. } => {}
+        SsaTerm::Branch { cond, .. } => mark(live, stack, *cond),
+        SsaTerm::Switch { val, .. } => mark(live, stack, *val),
+        _ => {
+            uses.resize(0, ValId(0));
+            ir::term_uses(term, uses);
+            mark_uses(uses, live, stack);
+        }
+    }
+}
+
+fn mark_incoming_args(
+    f: &SsaFunction,
+    incoming: &[(u32, u32)],
+    param: usize,
+    live: &mut BitSet,
+    stack: &mut Stack<u32>,
+) {
+    let mut k = 0;
+    while k < incoming.len() {
+        let (pred, arm) = incoming[k];
+        if let Some(arg) = edge_arg(f, pred, arm, param) {
+            mark(live, stack, arg);
+        }
+        k += 1;
     }
 }
 
@@ -158,33 +231,8 @@ pub fn dce(f: &mut SsaFunction) {
     let mut b = 0;
     while b < f.blocks.len() {
         let blk = &f.blocks[b];
-        let mut i = 0;
-        while i < blk.instrs.len() {
-            if !removable(f, &blk.instrs[i]) {
-                uses.resize(0, ValId(0));
-                ir::instr_uses(&blk.instrs[i], &mut uses);
-                let mut k = 0;
-                while k < uses.len() {
-                    mark(&mut live, &mut st, uses[k]);
-                    k += 1;
-                }
-            }
-            i += 1;
-        }
-        match &blk.term {
-            SsaTerm::Jump { .. } => {}
-            SsaTerm::Branch { cond, .. } => mark(&mut live, &mut st, *cond),
-            SsaTerm::Switch { val, .. } => mark(&mut live, &mut st, *val),
-            t => {
-                uses.resize(0, ValId(0));
-                ir::term_uses(t, &mut uses);
-                let mut k = 0;
-                while k < uses.len() {
-                    mark(&mut live, &mut st, uses[k]);
-                    k += 1;
-                }
-            }
-        }
+        mark_effect_roots(&f.val_types, &blk.instrs, &mut uses, &mut live, &mut st);
+        mark_term_roots(&blk.term, &mut uses, &mut live, &mut st);
         b += 1;
     }
     // Entry params are the ABI: always live.
@@ -198,23 +246,15 @@ pub fn dce(f: &mut SsaFunction) {
         if v < defs.len() {
             match defs[v] {
                 DefSite::Instr { block, idx } => {
-                    uses.resize(0, ValId(0));
-                    ir::instr_uses(&f.blocks[block as usize].instrs[idx as usize], &mut uses);
-                    let mut k = 0;
-                    while k < uses.len() {
-                        mark(&mut live, &mut st, uses[k]);
-                        k += 1;
-                    }
+                    mark_instr_uses(
+                        &f.blocks[block as usize].instrs[idx as usize],
+                        &mut uses,
+                        &mut live,
+                        &mut st,
+                    );
                 }
                 DefSite::Param { block, idx } => {
-                    let es = &edges[block as usize];
-                    let mut k = 0;
-                    while k < es.len() {
-                        if let Some(a) = edge_arg(f, es[k].0, es[k].1, idx as usize) {
-                            mark(&mut live, &mut st, a);
-                        }
-                        k += 1;
-                    }
+                    mark_incoming_args(f, &edges[block as usize], idx as usize, &mut live, &mut st);
                 }
                 _ => {}
             }

@@ -13,7 +13,7 @@ open BeamcProofs.Opt.Escape (vidx_mut_ok)
 -- The traversal work list can grow even as it makes progress. Reason from
 -- successful results using admissibility of the return-value postcondition.
 unseal Result in
-private theorem loop_partial {α β : Type} (body : α → Result (ControlFlow α β))
+theorem loop_partial {α β : Type} (body : α → Result (ControlFlow α β))
     (inv : α → Prop) (post : β → Prop)
     (hstep : ∀ x, inv x →
       (∀ y, body x = ok (done y) → post y) ∧
@@ -39,10 +39,10 @@ private theorem loop_partial {α β : Type} (body : α → Result (ControlFlow �
       subst out
       exact (hstep x hx).1 y hs
 
-private def pending (st : opt.util.Stack Std.U32) : List Std.U32 :=
+def pending (st : opt.util.Stack Std.U32) : List Std.U32 :=
   st.items.val.take st.len.val
 
-private theorem stack_take_pending {st rest : opt.util.Stack Std.U32} {top : Std.U32}
+theorem stack_take_pending {st rest : opt.util.Stack Std.U32} {top : Std.U32}
     (h : opt.util.Stack.take core.marker.CopyU32 st = ok (top, rest)) :
     rest.len.val ≤ rest.items.val.length ∧ pending st = pending rest ++ [top] := by
   unfold opt.util.Stack.take at h
@@ -60,7 +60,7 @@ private theorem stack_take_pending {st rest : opt.util.Stack Std.U32} {top : Std
   simp only [pending]
   rw [hs, List.take_succ_eq_append_getElem hlt]
 
-private theorem stack_push_pending {st out : opt.util.Stack Std.U32} {value : Std.U32}
+theorem stack_push_pending {st out : opt.util.Stack Std.U32} {value : Std.U32}
     (hb : st.len.val ≤ st.items.val.length)
     (h : opt.util.Stack.push core.marker.CopyU32 st value = ok out) :
     out.len.val ≤ out.items.val.length ∧ pending out = pending st ++ [value] := by

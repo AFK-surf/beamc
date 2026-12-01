@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.Extracted.TcoPass
+import BeamcProofs.Ssa.VerifyCert
 
 open Aeneas Aeneas.Std Result ControlFlow
 
@@ -173,5 +174,32 @@ theorem TcoOutput.header_params {p q : ssa.SsaProgram} {fi : Std.Usize}
     have hp : old.params = entry.params := by simpa [hb] using heq
     obtain ⟨_, out, hout, hrewrite⟩ := run.blockRewrite _ _ hb
     simp [hout, he, hp, hrewrite.keeps_params]
+
+/-- The rewrite loop leaves the freshly spliced entry trampoline in place. -/
+theorem TcoOutput.entry_trampoline {p q : ssa.SsaProgram} {fi : Std.Usize}
+    (run : TcoOutput p q fi) (bound : run.original.blocks.val.length ≤ Std.U32.max) :
+    run.rewritten.blocks.val[0]? =
+      some ⟨0#u32, run.params, alloc.vec.Vec.new ssa.SsaInstr, .Jump run.header run.params⟩ := by
+  have splice := prepend_entry_layout (by simpa only [run.allocatedBlocks] using bound)
+    run.relocation
+  obtain ⟨_, next, placed, untouched⟩ := run.blockRewrite 0 _ splice.2.1
+  have same := untouched.2
+  change next = ⟨0#u32, run.params, alloc.vec.Vec.new ssa.SsaInstr, .Jump run.header run.params⟩
+    at same
+  simpa only [same] using placed
+
+/-- For the checked Rust output, the intraprocedural scheduler bound uses
+the output's own edges and reduction sites. The observable trace projection
+does not participate in the bound. -/
+theorem TcoOutput.bounded_preemption {p q : ssa.SsaProgram} {fi : Std.Usize}
+    (run : TcoOutput p q fi)
+    (verified : ssa.verify.verify_code run.rewritten = ok 0#u8)
+    (machine : Spec.Mach.RedsMachine)
+    (edges : ∀ u v, machine.edge u v → BeamcProofs.Ssa.ppEdge run.rewritten u v)
+    (checks : ∀ u, BeamcProofs.Ssa.ppReds run.rewritten u → machine.isRedsNode u)
+    (contract : Spec.Mach.RedsContract machine) :
+    ∃ bound, ∀ n before after, Spec.Mach.QuietRun machine n before after →
+      n ≤ machine.reds before * (bound + 1) + bound :=
+  BeamcProofs.Ssa.verify_bounded_preemption run.rewritten verified machine edges checks contract
 
 end BeamcProofs.Opt.Extracted
