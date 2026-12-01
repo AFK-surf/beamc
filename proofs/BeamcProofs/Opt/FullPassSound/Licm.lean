@@ -310,6 +310,76 @@ theorem production_only_jump_to {block : ssa.SsaBlock} {header : Std.Usize}
     exact ⟨target, args, rfl, ends⟩
 
 
+noncomputable def reachableOutside (cfg : opt.cfg.Cfg) (loopBody : opt.util.BitSet)
+    (predecessor : Std.U32) : Bool := by
+  classical
+  exact decide
+    (opt.util.BitSet.contains loopBody (UScalar.cast .Usize predecessor) = ok false ∧
+      opt.cfg.Cfg.reachable cfg (UScalar.cast .Usize predecessor) = ok true)
+
+/-- The actual predecessor scan retains exactly the reachable predecessors
+outside the loop and preserves their order in the CFG. -/
+theorem production_preheader_filter {header : Std.Usize} {loopBody : opt.util.BitSet}
+    {cfg : opt.cfg.Cfg} {predecessors outside : alloc.vec.Vec Std.U32}
+    (row : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec Std.U32))
+      cfg.preds header = ok predecessors)
+    (scanned : opt.licm.preheader_loop0 header loopBody cfg (alloc.vec.Vec.new Std.U32) 0#usize =
+      ok outside) :
+    outside.val = predecessors.val.filter (reachableOutside cfg loopBody) := by
+  unfold opt.licm.preheader_loop0 at scanned
+  let filter := reachableOutside cfg loopBody
+  let seen (accumulated : alloc.vec.Vec Std.U32) (count : Nat) : Prop :=
+    accumulated.val = (predecessors.val.take count).filter filter
+  refine loop_ind _ (fun (state : alloc.vec.Vec Std.U32 × Std.Usize) =>
+    predecessors.val.length - state.2.val)
+    (fun (collected, k) => k.val ≤ predecessors.val.length ∧ seen collected k.val)
+    (fun answer => answer.val = predecessors.val.filter filter) ?_ _ _ (by simp [seen]) scanned
+  rintro ⟨collected, index⟩ ⟨bound, earlier⟩
+  constructor
+  · intro result doneAt
+    simp only [opt.licm.preheader_loop0.body, row, bind_ok] at doneAt
+    split at doneAt
+    · simp [bind_eq_ok] at doneAt
+    · rename_i complete
+      have pastEnd : predecessors.val.length ≤ index.val := by simpa using complete
+      have same : collected = result := by simpa using doneAt
+      rw [← same]
+      simpa only [seen, List.take_of_length_le pastEnd] using earlier
+  · intro next step
+    simp only [opt.licm.preheader_loop0.body, row, bind_ok] at step
+    split at step
+    · rw [bind_eq_ok] at step
+      obtain ⟨predecessor, read, step⟩ := step
+      simp only [lift, bind_ok] at step
+      rw [bind_eq_ok] at step
+      obtain ⟨member, inLoop, step⟩ := step
+      rw [bind_eq_ok] at step
+      obtain ⟨updated, added, step⟩ := step
+      rw [bind_eq_ok] at step
+      obtain ⟨nextIndex, advanced, step⟩ := step
+      simp at step
+      subst next
+      obtain ⟨inside, found⟩ := vidx_ok _ _ _ read
+      have nextAt := add1_ok _ _ advanced
+      refine ⟨⟨by omega, ?_⟩, by simp only; omega⟩
+      change updated.val = (predecessors.val.take nextIndex.val).filter filter
+      rw [nextAt, List.take_succ_eq_append_getElem inside, List.filter_append, ← found, ← earlier]
+      cases member with
+      | true =>
+        have same : collected = updated := by simpa using added
+        simp [← same, filter, reachableOutside, inLoop]
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, bind_eq_ok] at added
+        obtain ⟨reachable, checked, added⟩ := added
+        cases reachable with
+        | false =>
+          have same : collected = updated := by simpa using added
+          simp [← same, filter, reachableOutside, checked]
+        | true =>
+          simp only [↓reduceIte] at added
+          simp [push_ok _ _ _ added, filter, reachableOutside, inLoop, checked]
+    · simp at step
+
 /-- If the extracted predecessor scan finds one block and that block
 passes the reuse guard, the optimizer chooses it without editing the CFG. -/
 theorem production_reuses_preheader {program : ssa.SsaProgram} {fi header : Std.Usize}
