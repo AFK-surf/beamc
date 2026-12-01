@@ -109,6 +109,22 @@ private def popHandler (s : State World) (slot : Nat) (kind : HandlerKind) :
 def tryEnd (s : State World) (slot : Nat) : TracedStep (State World) :=
   popHandler s slot .tryHandler
 
+private theorem popHandler_next (s : State World) (slot : Nat) (kind : HandlerKind)
+    (takes : popHandler s slot kind = .next trace after) :
+    after.frame.point = s.advance.frame.point ∧ after.frame.regs = s.frame.regs := by
+  unfold popHandler at takes
+  split at takes
+  · split at takes
+    · obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
+      exact ⟨rfl, rfl⟩
+    · cases takes
+  · cases takes
+
+theorem tryEnd_next (s : State World) (slot : Nat)
+    (takes : tryEnd s slot = .next trace after) :
+    after.frame.point = s.advance.frame.point ∧ after.frame.regs = s.frame.regs :=
+  popHandler_next s slot .tryHandler takes
+
 def tryCase (s : State World) (slot : Nat) : TracedStep (State World) :=
   match s.frame.caught with
   | some (handler, exc) =>
@@ -132,6 +148,11 @@ def catchEnd (runtime : Runtime World) (s : State World) (slot : Nat) :
       .next [] { s.advance with frame := { s.advance.frame with regs, caught := none } }
     else .stuck
   | none => popHandler s slot .catchHandler
+
+theorem catchEnd_uncaught_next (runtime : Runtime World) (s : State World) (slot : Nat)
+    (uncaught : s.frame.caught = none) (takes : catchEnd runtime s slot = .next trace after) :
+    after.frame.point = s.advance.frame.point ∧ after.frame.regs = s.frame.regs :=
+  popHandler_next s slot .catchHandler (by simpa only [catchEnd, uncaught] using takes)
 
 def tryCaseEnd (runtime : Runtime World) (s : State World) (value : FullVal) :
     TracedStep (State World) :=
