@@ -10,9 +10,66 @@ use beamc_core::abi;
 use beamc_core::abi_names::tables::ON_LOAD_DIGEST_LEN;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-static HOOKS: OnceLock<Mutex<Hooks>> = OnceLock::new();
+static HOOKS: OnceLock<Registry> = OnceLock::new();
+
+struct Registry {
+    // Indexed by atom ID. A set bit gates a linked hook until it succeeds.
+    // Failed and unrequested hooks keep their own bits set.
+    blocked: Box<[AtomicU64]>,
+    loading: Mutex<Hooks>,
+}
+
+impl Registry {
+    fn new(hooks: Hooks) -> Self {
+        let words = hooks
+            .modules
+            .last_key_value()
+            .map_or(0, |(&module, _)| module as usize / 64 + 1);
+        let mut blocked: Box<[_]> = (0..words).map(|_| AtomicU64::new(0)).collect();
+        for &module in hooks.modules.keys() {
+            let (word, mask) = Self::slot(module);
+            *blocked[word].get_mut() |= mask;
+        }
+        Self {
+            blocked,
+            loading: Mutex::new(hooks),
+        }
+    }
+
+    fn slot(module: u32) -> (usize, u64) {
+        (module as usize / 64, 1 << (module % 64))
+    }
+
+    #[inline]
+    fn can_call(&self, module: u32, process: Option<Eterm>) -> bool {
+        let (word, mask) = Self::slot(module);
+        if self
+            .blocked
+            .get(word)
+            .is_none_or(|word| word.load(Ordering::Acquire) & mask == 0)
+        {
+            return true;
+        }
+        let Some(process) = process else {
+            return false;
+        };
+        let hooks = self
+            .loading
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        hooks.modules.get(&module).is_some_and(|hook| {
+            hook.state == State::Loaded || hook.state == State::Running(process)
+        })
+    }
+
+    fn publish_loaded(&self, module: u32) {
+        let (word, mask) = Self::slot(module);
+        self.blocked[word].fetch_and(!mask, Ordering::Release);
+    }
+}
 
 #[derive(Default)]
 struct Hooks {
@@ -61,7 +118,7 @@ pub(crate) fn initialize(entries: &[OnLoad]) -> Result<(), &'static str> {
         }
     }
     HOOKS
-        .set(Mutex::new(hooks))
+        .set(Registry::new(hooks))
         .map_err(|_| "on-load registry already initialized")
 }
 
@@ -69,33 +126,25 @@ pub(crate) fn enabled() -> bool {
     HOOKS.get().is_some()
 }
 
+#[inline]
 pub(crate) fn is_available(module: Eterm) -> bool {
     can_call(module, None)
 }
 
+#[inline]
 pub(crate) fn can_call_nif(module: Eterm, process: Eterm) -> bool {
     can_call(module, Some(process))
 }
 
+#[inline]
 fn can_call(module: Eterm, process: Option<Eterm>) -> bool {
-    if !module.is_atom() {
-        return true;
-    }
-    HOOKS.get().is_none_or(|hooks| {
-        let hooks = hooks.lock().unwrap_or_else(|error| error.into_inner());
-        hooks
-            .modules
-            .get(&module.atom_id())
-            .is_none_or(|hook| match hook.state {
-                State::Loaded => true,
-                State::Running(owner) => process == Some(owner),
-                _ => false,
-            })
-    })
+    HOOKS
+        .get()
+        .is_none_or(|hooks| !module.is_atom() || hooks.can_call(module.atom_id(), process))
 }
 
 pub(crate) fn prepare(p: &mut Process, module: Eterm, bytes: &[u8]) -> Option<Eterm> {
-    let hooks = HOOKS.get()?;
+    let hooks = &HOOKS.get()?.loading;
     let id = module.atom_id();
     let accepted = {
         let hooks = hooks.lock().unwrap_or_else(|error| error.into_inner());
@@ -136,7 +185,7 @@ fn reference(term: Eterm) -> Result<u64, Exc> {
 
 pub(crate) fn has_prepared(_: &mut Process, args: &[Eterm]) -> BifResult {
     let reference = reference(args[0])?;
-    let hooks = HOOKS.get().ok_or_else(Exc::badarg)?;
+    let hooks = &HOOKS.get().ok_or_else(Exc::badarg)?.loading;
     let hooks = hooks.lock().unwrap_or_else(|error| error.into_inner());
     if !hooks.prepared.contains_key(&reference) {
         return Err(Exc::badarg());
@@ -146,7 +195,7 @@ pub(crate) fn has_prepared(_: &mut Process, args: &[Eterm]) -> BifResult {
 
 pub(crate) fn queue(p: &mut Process, prepared: Eterm) -> BifResult {
     let reference = reference(prepared)?;
-    let hooks = HOOKS.get().ok_or_else(Exc::badarg)?;
+    let hooks = &HOOKS.get().ok_or_else(Exc::badarg)?.loading;
     let mut hooks = hooks.lock().unwrap_or_else(|error| error.into_inner());
     let module = hooks.prepared.remove(&reference).ok_or_else(Exc::badarg)?;
     hooks
@@ -162,7 +211,7 @@ pub(crate) fn start(module: Eterm, process: Eterm) -> Result<usize, Exc> {
     if !module.is_atom() {
         return Err(Exc::badarg());
     }
-    let hooks = HOOKS.get().ok_or_else(Exc::badarg)?;
+    let hooks = &HOOKS.get().ok_or_else(Exc::badarg)?.loading;
     let mut hooks = hooks.lock().unwrap_or_else(|error| error.into_inner());
     let hook = hooks
         .modules
@@ -182,8 +231,11 @@ pub(crate) fn finish(_: &mut Process, args: &[Eterm]) -> BifResult {
     if !module.is_atom() || (*keep != Eterm::TRUE && *keep != Eterm::FALSE) {
         return Err(Exc::badarg());
     }
-    let hooks = HOOKS.get().ok_or_else(Exc::badarg)?;
-    let mut hooks = hooks.lock().unwrap_or_else(|error| error.into_inner());
+    let registry = HOOKS.get().ok_or_else(Exc::badarg)?;
+    let mut hooks = registry
+        .loading
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let hook = hooks
         .modules
         .get_mut(&module.atom_id())
@@ -191,10 +243,57 @@ pub(crate) fn finish(_: &mut Process, args: &[Eterm]) -> BifResult {
     if !matches!(hook.state, State::Running(_)) {
         return Err(Exc::badarg());
     }
-    hook.state = if *keep == Eterm::TRUE {
-        State::Loaded
+    if *keep == Eterm::TRUE {
+        hook.state = State::Loaded;
+        registry.publish_loaded(module.atom_id());
     } else {
-        State::Failed
-    };
+        hook.state = State::Failed;
+    }
     Ok(Eterm::TRUE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn callable_modules_do_not_wait_for_the_loader() {
+        let mut hooks = Hooks::default();
+        for (module, state) in [
+            (64, State::Loaded),
+            (65, State::Linked),
+            (66, State::Failed),
+        ] {
+            hooks.modules.insert(
+                module,
+                Hook {
+                    entry: 0,
+                    digest: [0; ON_LOAD_DIGEST_LEN],
+                    state,
+                },
+            );
+        }
+        let registry = Registry::new(hooks);
+        registry.publish_loaded(64);
+        let registry = &registry;
+        let loader = registry.loading.lock().unwrap();
+        let (send, received) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let caller = Some(Eterm::from_pid(1));
+                send.send([
+                    registry.can_call(63, caller),
+                    registry.can_call(64, caller),
+                    registry.can_call(65, None),
+                    registry.can_call(66, None),
+                ])
+                .unwrap();
+            });
+            let result = received.recv_timeout(Duration::from_secs(5));
+            drop(loader);
+            assert_eq!(result.unwrap(), [true, true, false, false]);
+        });
+    }
 }
