@@ -19,6 +19,10 @@ pub const MAX_ATOMS: usize = 1_048_576;
 /// Maximum atom length in characters (OTP limit).
 pub const MAX_ATOM_CHARS: usize = 255;
 
+// The prefix is published after the executable's ids have been validated. Its
+// entries borrow the existing atom strings and never need the interning lock.
+static PROGRAM_NAMES: OnceLock<Box<[&'static str]>> = OnceLock::new();
+
 struct Inner {
     names: Vec<&'static str>,
     index: HashMap<&'static str, u32>,
@@ -88,9 +92,22 @@ pub fn lookup(name: &str) -> Option<u32> {
 }
 
 /// Returns the text of atom `id`.
+#[inline]
 pub fn name(id: u32) -> Option<&'static str> {
+    let i = id as usize;
+    if let Some(&name) = PROGRAM_NAMES.get().and_then(|names| names.get(i)) {
+        return Some(name);
+    }
+    if let Some(&name) = WELL_KNOWN_ATOMS.get(i) {
+        return Some(name);
+    }
+    dynamic_name(i)
+}
+
+#[cold]
+fn dynamic_name(i: usize) -> Option<&'static str> {
     let t = table().read().unwrap_or_else(|e| e.into_inner());
-    t.names.get(id as usize).copied()
+    t.names.get(i).copied()
 }
 
 /// Number of atoms currently interned.
@@ -131,11 +148,12 @@ pub fn register_program_atoms(first_id: u32, names: &[&str]) -> Result<(), AtomI
 pub(crate) fn register_static_program_atoms(
     names: impl ExactSizeIterator<Item = &'static str>,
 ) -> Result<(), String> {
-    if names.len() > MAX_ATOMS {
+    let len = names.len();
+    if len > MAX_ATOMS {
         return Err("program atom table exceeds the atom limit".into());
     }
     let mut t = table().write().unwrap_or_else(|e| e.into_inner());
-    let additional = names.len().saturating_sub(t.names.len());
+    let additional = len.saturating_sub(t.names.len());
     t.names.reserve(additional);
     t.index.reserve(additional);
     for (expected, name) in names.enumerate() {
@@ -154,6 +172,7 @@ pub(crate) fn register_static_program_atoms(
             }
         }
     }
+    PROGRAM_NAMES.get_or_init(|| t.names[..len].into());
     Ok(())
 }
 

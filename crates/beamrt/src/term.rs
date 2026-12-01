@@ -827,8 +827,8 @@ fn cmp_atoms(a: Eterm, b: Eterm) -> Ordering {
     na.as_bytes().cmp(nb.as_bytes())
 }
 
-/// Compares two numbers (small, bignum, float). `exact` keeps 1 and 1.0 distinct
-/// (integers order before floats of equal value), as in map key order.
+/// Compares two numbers (small, bignum, float). In exact order all integers
+/// precede all floats, as in OTP's map key order.
 pub fn cmp_numbers(a: Eterm, b: Eterm, exact: bool) -> Ordering {
     if a.is_small() && b.is_small() {
         return a.small_value().cmp(&b.small_value());
@@ -845,22 +845,10 @@ pub fn cmp_numbers(a: Eterm, b: Eterm, exact: bool) -> Ordering {
             x.partial_cmp(&y).unwrap_or(Ordering::Equal)
         }
         (false, false) => crate::bignum::cmp_int_terms(a, b),
-        (true, false) => {
-            let o = crate::bignum::cmp_int_float(b, a.float_value()).reverse();
-            if o == Ordering::Equal && exact {
-                Ordering::Greater
-            } else {
-                o
-            }
-        }
-        (false, true) => {
-            let o = crate::bignum::cmp_int_float(a, b.float_value());
-            if o == Ordering::Equal && exact {
-                Ordering::Less
-            } else {
-                o
-            }
-        }
+        (true, false) if exact => Ordering::Greater,
+        (false, true) if exact => Ordering::Less,
+        (true, false) => crate::bignum::cmp_int_float(b, a.float_value()).reverse(),
+        (false, true) => crate::bignum::cmp_int_float(a, b.float_value()),
     }
 }
 
@@ -869,8 +857,18 @@ pub fn cmp(a: Eterm, b: Eterm) -> Ordering {
     cmp_impl(a, b, false)
 }
 
-/// Total order where numbers compare exactly (map key order: integers before equal floats).
+/// Total order used for map keys, including exact numeric types.
+#[inline]
 pub fn cmp_exact(a: Eterm, b: Eterm) -> Ordering {
+    if a.0 == b.0 {
+        return Ordering::Equal;
+    }
+    if a.is_atom() && b.is_atom() {
+        return cmp_atoms(a, b);
+    }
+    if a.is_small() && b.is_small() {
+        return a.small_value().cmp(&b.small_value());
+    }
     cmp_impl(a, b, true)
 }
 

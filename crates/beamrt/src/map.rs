@@ -39,12 +39,7 @@ fn key_hash(k: Eterm) -> u64 {
 }
 
 pub fn empty<A: TermAlloc + ?Sized>(a: &mut A) -> Eterm {
-    let p = a.alloc_words(2);
-    unsafe {
-        *p = header(abi::HDR_MAP, 1);
-        *p.add(MAP_META) = Eterm::small(KIND_FLAT).0;
-    }
-    Eterm::make_boxed(p)
+    Eterm::make_boxed(alloc_flat(a, 0))
 }
 
 pub fn size(m: Eterm) -> usize {
@@ -149,7 +144,7 @@ pub fn flat_value_slot(m: Eterm, k: Eterm) -> Option<*mut u64> {
     if kind != KIND_FLAT {
         return None;
     }
-    let i = flat_keys(m).iter().position(|&x| key_eq(Eterm(x), k))?;
+    let i = flat_key_index(flat_keys(m), k)?;
     // Payload word 0 is the meta word, then `n` keys, then `n` values.
     Some(unsafe { m.boxed_ptr().add(2 + n as usize + i) })
 }
@@ -159,17 +154,29 @@ fn key_eq(a: Eterm, b: Eterm) -> bool {
     a.0 == b.0 || (!a.is_immed() && !b.is_immed() && term::eq_exact(a, b))
 }
 
+#[inline]
+fn flat_key_index(keys: &[u64], k: Eterm) -> Option<usize> {
+    if k.is_immed() {
+        keys.iter().position(|&word| word == k.0)
+    } else {
+        keys.iter().position(|&word| key_eq(Eterm(word), k))
+    }
+}
+
+#[inline]
+pub(crate) fn flat_get(keys: &[u64], vals: &[u64], k: Eterm) -> Option<Eterm> {
+    flat_key_index(keys, k).map(|i| Eterm(vals[i]))
+}
+
 pub fn get(m: Eterm, k: Eterm) -> Option<Eterm> {
     let (kind, _) = meta(m);
     if kind == KIND_FLAT {
-        let ks = flat_keys(m);
-        for (i, &x) in ks.iter().enumerate() {
-            if key_eq(Eterm(x), k) {
-                return Some(Eterm(flat_vals(m)[i]));
-            }
-        }
-        return None;
+        return flat_get(flat_keys(m), flat_vals(m), k);
     }
+    hamt_get(m, k)
+}
+
+pub(crate) fn hamt_get(m: Eterm, k: Eterm) -> Option<Eterm> {
     let h = key_hash(k);
     let mut node = m;
     let mut level = 0u32;
@@ -245,13 +252,20 @@ pub fn sorted_entries(m: Eterm) -> Vec<(Eterm, Eterm)> {
     v
 }
 
-fn make_flat<A: TermAlloc + ?Sized>(a: &mut A, entries: &[(Eterm, Eterm)]) -> Eterm {
-    let n = entries.len();
+fn alloc_flat(a: &mut (impl TermAlloc + ?Sized), n: usize) -> *mut u64 {
     let p = a.alloc_words(2 + 2 * n);
     unsafe {
         *p = header(abi::HDR_MAP, 1 + 2 * n);
         *p.add(MAP_META) = Eterm::small((n as i64) << MAP_KIND_SHIFT | KIND_FLAT).0;
-        for (i, (k, v)) in entries.iter().enumerate() {
+    }
+    p
+}
+
+fn make_flat<A: TermAlloc + ?Sized>(a: &mut A, entries: &[(Eterm, Eterm)]) -> Eterm {
+    let n = entries.len();
+    let p = alloc_flat(a, n);
+    for (i, (k, v)) in entries.iter().enumerate() {
+        unsafe {
             *p.add(2 + i) = k.0;
             *p.add(2 + n + i) = v.0;
         }
@@ -261,6 +275,23 @@ fn make_flat<A: TermAlloc + ?Sized>(a: &mut A, entries: &[(Eterm, Eterm)]) -> Et
 
 /// Builds a map from pairs (later duplicates win).
 pub fn from_pairs<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) -> Eterm {
+    if pairs.len() <= FLAT_MAX {
+        let mut entries = [(Eterm::NIL, Eterm::NIL); FLAT_MAX];
+        let sorted = &mut entries[..pairs.len()];
+        sorted.copy_from_slice(pairs);
+        // Stable sort keeps the final input value last among equal keys.
+        sorted.sort_by(|left, right| term::cmp_exact(left.0, right.0));
+        let mut kept = 0;
+        for i in 0..sorted.len() {
+            if i + 1 == sorted.len()
+                || term::cmp_exact(sorted[i].0, sorted[i + 1].0) != Ordering::Equal
+            {
+                sorted[kept] = sorted[i];
+                kept += 1;
+            }
+        }
+        return make_flat(a, &sorted[..kept]);
+    }
     let mut v: Vec<(Eterm, Eterm)> = Vec::with_capacity(pairs.len());
     // Stable sort keeps insertion order among equal keys; keep the last of each run.
     let mut idx: Vec<usize> = (0..pairs.len()).collect();
@@ -358,33 +389,37 @@ pub fn put<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, k: Eterm, v: Eterm) -> Et
     if kind == KIND_FLAT {
         let n = n as usize;
         let ks = flat_keys(m);
-        for (i, &x) in ks.iter().enumerate() {
-            if key_eq(Eterm(x), k) {
-                if flat_vals(m)[i] == v.0 {
-                    return m;
-                }
-                let p = a.alloc_words(2 + 2 * n);
-                unsafe {
-                    std::ptr::copy_nonoverlapping(m.boxed_ptr(), p, 2 + 2 * n);
-                    *p.add(2 + n + i) = v.0;
-                }
-                return Eterm::make_boxed(p);
+        let vs = flat_vals(m);
+        if let Some(i) = flat_key_index(ks, k) {
+            if vs[i] == v.0 {
+                return m;
             }
+            let p = a.alloc_words(2 + 2 * n);
+            unsafe {
+                std::ptr::copy_nonoverlapping(m.boxed_ptr(), p, 2 + 2 * n);
+                *p.add(2 + n + i) = v.0;
+            }
+            return Eterm::make_boxed(p);
         }
-        let mut entries: Vec<(Eterm, Eterm)> = ks
-            .iter()
-            .zip(flat_vals(m))
-            .map(|(a, b)| (Eterm(*a), Eterm(*b)))
-            .collect();
-        let pos = entries.partition_point(|e| term::cmp_exact(e.0, k) == Ordering::Less);
-        entries.insert(pos, (k, v));
-        if entries.len() <= FLAT_MAX {
-            return make_flat(a, &entries);
+        let pos = ks.partition_point(|&word| term::cmp_exact(Eterm(word), k) == Ordering::Less);
+        if n < FLAT_MAX {
+            let p = alloc_flat(a, n + 1);
+            unsafe {
+                for (dst, src, word) in [(p.add(2), ks, k.0), (p.add(3 + n), vs, v.0)] {
+                    let (before, after) = src.split_at(pos);
+                    std::ptr::copy_nonoverlapping(before.as_ptr(), dst, before.len());
+                    *dst.add(pos) = word;
+                    std::ptr::copy_nonoverlapping(after.as_ptr(), dst.add(pos + 1), after.len());
+                }
+            }
+            return Eterm::make_boxed(p);
         }
-        let mut hv: Vec<(u64, Eterm, Eterm)> = entries
-            .iter()
-            .map(|&(k, val)| (key_hash(k), k, val))
-            .collect();
+        let mut hv: Vec<(u64, Eterm, Eterm)> = Vec::with_capacity(n + 1);
+        for (&key, &val) in ks.iter().zip(vs) {
+            let key = Eterm(key);
+            hv.push((key_hash(key), key, Eterm(val)));
+        }
+        hv.insert(pos, (key_hash(k), k, v));
         return build_hamt(a, &mut hv, 0, true);
     }
     let h = key_hash(k);
@@ -534,6 +569,42 @@ pub fn hash_map(m: Eterm, seed: u64, h: u64) -> u64 {
 mod tests {
     use super::*;
     use crate::heap::HeapFrag;
+
+    #[test]
+    fn flat_keys_use_exact_equality_and_otp_numeric_order() {
+        let mut a = heap::HeapFrag::new();
+        let positive_zero = heap::make_float(&mut a, 0.0);
+        let negative_zero = heap::make_float(&mut a, -0.0);
+        let negative_float = heap::make_float(&mut a, -10.0);
+        let ten = Eterm::small(10);
+        let minus_one = Eterm::small(-1);
+        let original = from_pairs(
+            &mut a,
+            &[
+                (positive_zero, Eterm::small(1)),
+                (ten, Eterm::small(2)),
+                (negative_zero, Eterm::small(3)),
+                (negative_float, Eterm::small(4)),
+                (ten, Eterm::small(5)),
+            ],
+        );
+        let inserted = put(&mut a, original, minus_one, Eterm::small(6));
+        let other_zero = heap::make_float(&mut a, -0.0);
+        let changed = put(&mut a, inserted, other_zero, Eterm::small(7));
+        assert_eq!(get(original, ten), Some(Eterm::small(5)));
+        assert_eq!(get(original, minus_one), None);
+        assert_eq!(get(changed, negative_zero), Some(Eterm::small(7)));
+        assert_eq!(get(changed, positive_zero), Some(Eterm::small(1)));
+        let float_ten = heap::make_float(&mut a, 10.0);
+        assert_eq!(get(changed, float_ten), None);
+        assert_eq!(
+            sorted_entries(changed)
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect::<Vec<_>>(),
+            [minus_one, ten, negative_float, negative_zero, positive_zero],
+        );
+    }
 
     #[test]
     fn flat_and_hamt_semantics() {
