@@ -683,6 +683,7 @@ fn redirect_calls(p: &mut SsaProgram, fx: &mut Facts, gi: usize, spec: &Spec) {
     let nb = p.functions[gi].blocks.len();
     let mut b = 0;
     while b < nb {
+        #[allow(clippy::mem_replace_with_default)]
         let old = core::mem::replace(&mut p.functions[gi].blocks[b].instrs, Vec::new());
         let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len());
         let mut i = 0;
