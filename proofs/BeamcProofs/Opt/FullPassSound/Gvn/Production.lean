@@ -165,6 +165,133 @@ theorem production_segment_dominance {segments : opt.cfg.SegCfg} {definition use
       ordered, of_decide_eq_true (Result.ok_injective checked)⟩
   · simp [ordered] at checked
 
+/-- When the actual per-instruction Rust loop increments the deletion count,
+its retained table supplies an equal key and an available representative. -/
+theorem production_removal_uses_available_entry {f : ssa.SsaFunction} {segments : opt.cfg.SegCfg}
+    {capacity blockIndex instrCount instrIndex nextIndex : Std.Usize}
+    {table nextTable : alloc.vec.Vec Std.U32} {entries nextEntries : alloc.vec.Vec opt.gvn.Entry}
+    {aliases nextAliases : alloc.vec.Vec ssa.ValId} {removed nextRemoved : Std.U32}
+    {gone nextGone : alloc.vec.Vec (alloc.vec.Vec Bool)} {blocks : alloc.vec.Vec ssa.SsaBlock}
+    (run : opt.gvn.gvn_loop2_loop0.body f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.val_types segments capacity blockIndex instrCount f.blocks
+      table entries aliases removed gone instrIndex =
+        ok (cont (blocks, nextTable, nextEntries, nextAliases, nextRemoved, nextGone, nextIndex)))
+    (deleted : nextRemoved ≠ removed) :
+    ∃ (block : ssa.SsaBlock) (instruction : ssa.SsaInstr) (key : opt.gvn.Key) (dst : ssa.ValId),
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) blocks blockIndex =
+        ok block ∧
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr) block.instrs instrIndex =
+        ok instruction ∧
+      opt.gvn.key_of f.val_types.deref instruction = ok (some (key, dst)) ∧
+      ∃ entry ∈ entries.val, entry.key = key ∧
+        segments.available { f with blocks } (.Instr entry.block entry.idx)
+          (UScalar.cast .U32 blockIndex) (UScalar.cast .U32 instrIndex) = ok true ∧
+        nextAliases.val[dst.val]? = some entry.val ∧
+        ∃ marks : alloc.vec.Vec Bool, nextGone.val[blockIndex.val]? = some marks ∧
+          marks.val[instrIndex.val]? = some true := by
+  simp only [opt.gvn.gvn_loop2_loop0.body] at run
+  split at run
+  · rw [bind_eq_ok] at run
+    obtain ⟨⟨before, setBlock⟩, _, run⟩ := run
+    change Std.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+      before.instrs instrIndex) _ = _ at run
+    rw [bind_eq_ok] at run
+    obtain ⟨⟨original, setInstruction⟩, _, run⟩ := run
+    change Std.bind (opt.ir.instr_subst_uses original aliases.deref) _ = _ at run
+    rw [bind_eq_ok] at run
+    obtain ⟨rewritten, _, run⟩ := run
+    let patched := setBlock { before with instrs := setInstruction rewritten }
+    change Std.bind (alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      patched blockIndex) _ = _ at run
+    rw [bind_eq_ok] at run
+    obtain ⟨block, blockRead, run⟩ := run
+    rw [bind_eq_ok] at run
+    obtain ⟨instruction, instructionRead, run⟩ := run
+    rw [bind_eq_ok] at run
+    obtain ⟨numbered, numberedBy, run⟩ := run
+    cases numbered with
+    | none =>
+      rw [bind_eq_ok] at run
+      obtain ⟨_, _, run⟩ := run
+      simp at run
+      obtain ⟨_, _, _, _, same, _, _⟩ := run
+      exact (deleted same.symm).elim
+    | some pair =>
+      obtain ⟨key, dst⟩ := pair
+      change Std.bind (opt.gvn.hash key) _ = _ at run
+      rw [bind_eq_ok] at run
+      obtain ⟨hash, _, run⟩ := run
+      simp only [lift, bind_ok] at run
+      rw [bind_eq_ok] at run
+      obtain ⟨mask, _, run⟩ := run
+      rw [bind_eq_ok] at run
+      obtain ⟨⟨slot, found⟩, probe, run⟩ := run
+      cases found with
+      | none =>
+        change Std.bind _ _ = _ at run
+        rw [bind_eq_ok] at run
+        obtain ⟨⟨_, _, _, insertedCount, _⟩, inserted, run⟩ := run
+        change Std.bind (instrIndex + 1#usize) _ = _ at run
+        rw [bind_eq_ok] at run
+        obtain ⟨_, _, run⟩ := run
+        simp at run
+        obtain ⟨_, _, _, _, same, _, _⟩ := run
+        simp [bind_eq_ok] at inserted
+        have previous : insertedCount = removed := by aesop
+        exact (deleted (same.symm.trans previous)).elim
+      | some representative =>
+        change opt.gvn.gvn_loop2_loop0_loop0 f.id f.mod_atom f.fun_atom f.arity f.conv
+          f.param_types f.ret_types patched f.val_types segments capacity table entries
+          blockIndex instrIndex key _ none true = ok (slot, some representative) at probe
+        obtain ⟨entry, member, represented, keyMatches, available⟩ :=
+          Extracted.Gvn.probe_replacement (f := { f with blocks := patched }) probe
+        change Std.bind _ _ = _ at run
+        rw [bind_eq_ok] at run
+        obtain ⟨⟨afterTable, afterEntries, afterAliases, afterRemoved, afterGone⟩, writes, run⟩ := run
+        change Std.bind (instrIndex + 1#usize) _ = _ at run
+        rw [bind_eq_ok] at run
+        obtain ⟨_, _, run⟩ := run
+        simp at run
+        obtain ⟨rfl, _, _, rfl, _, rfl, _⟩ := run
+        change Std.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+          aliases (UScalar.cast .Usize dst)) _ = _ at writes
+        rw [bind_eq_ok] at writes
+        obtain ⟨⟨previous, putAlias⟩, aliasRead, writes⟩ := writes
+        obtain ⟨aliasIndex, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ previous putAlias aliasRead
+        change Std.bind (alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec Bool))
+          gone blockIndex) _ = _ at writes
+        rw [bind_eq_ok] at writes
+        obtain ⟨oldMarks, _, writes⟩ := writes
+        rw [bind_eq_ok] at writes
+        obtain ⟨empty, _, writes⟩ := writes
+        rw [bind_eq_ok] at writes
+        obtain ⟨⟨updatedAliases, rows⟩, allocated, writes⟩ := writes
+        have setAlias : updatedAliases = aliases.set (UScalar.cast .Usize dst) representative := by
+          cases empty <;> simp [bind_eq_ok] at allocated
+          all_goals aesop
+        change Std.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec Bool))
+          rows blockIndex) _ = _ at writes
+        rw [bind_eq_ok] at writes
+        obtain ⟨⟨row, putRow⟩, rowRead, writes⟩ := writes
+        obtain ⟨rowIndex, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ row putRow rowRead
+        change Std.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+          row instrIndex) _ = _ at writes
+        rw [bind_eq_ok] at writes
+        obtain ⟨⟨flag, putFlag⟩, flagRead, writes⟩ := writes
+        obtain ⟨flagIndex, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ flag putFlag flagRead
+        change Std.bind (removed + 1#u32) _ = _ at writes
+        rw [bind_eq_ok] at writes
+        obtain ⟨_, _, writes⟩ := writes
+        simp at writes
+        obtain ⟨_, _, rfl, _, rfl⟩ := writes
+        refine ⟨block, instruction, key, dst, blockRead, instructionRead, numberedBy,
+          entry, member, keyMatches, available, ?_, row.set instrIndex true, ?_, ?_⟩
+        · have indexVal : (UScalar.cast .Usize dst).val = dst.val := by simp
+          rw [← indexVal, setAlias, alloc.vec.Vec.set_val_eq, List.getElem?_set_self aliasIndex, represented]
+        · simp only [alloc.vec.Vec.set_val_eq, List.getElem?_set_self rowIndex]
+        · simp only [alloc.vec.Vec.set_val_eq, List.getElem?_set_self flagIndex]
+  · simp at run
+
 private def functionParts (f : ssa.SsaFunction) :=
   (f.id, f.mod_atom, f.fun_atom, f.arity, f.conv, f.param_types, f.ret_types, f.blocks, f.val_types)
 
