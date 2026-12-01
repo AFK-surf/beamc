@@ -470,6 +470,14 @@ impl SegGraph {
     }
 }
 
+/// 1 if the instruction carries an exceptional/failure edge, else 0.
+fn edge_count(ins: &SsaInstr) -> u32 {
+    match instr_edge(ins) {
+        Some(_) => 1,
+        None => 0,
+    }
+}
+
 fn build_segments(f: &SsaFunction) -> SegGraph {
     let nb = f.blocks.len();
     let mut base = Vec::with_capacity(nb);
@@ -486,14 +494,11 @@ fn build_segments(f: &SsaFunction) -> SegGraph {
     while b < nb {
         base.push(total);
         ibase.push(seg.len() as u32);
-        let blk = &f.blocks[b];
         let mut s: u32 = 0;
         let mut k = 0;
-        while k < blk.instrs.len() {
+        while k < f.blocks[b].instrs.len() {
             seg.push(s);
-            if instr_edge(&blk.instrs[k]).is_some() {
-                s += 1;
-            }
+            s += edge_count(&f.blocks[b].instrs[k]);
             k += 1;
         }
         total += s + 1;
@@ -504,7 +509,6 @@ fn build_segments(f: &SsaFunction) -> SegGraph {
     let n = total as usize;
     let mut sstart: Vec<u32> = Vec::with_capacity(n + 1);
     let mut slist: Vec<u32> = Vec::new();
-    let mut ts = Vec::new();
     b = 0;
     while b < nb {
         let blk = &f.blocks[b];
@@ -523,7 +527,7 @@ fn build_segments(f: &SsaFunction) -> SegGraph {
             }
             k += 1;
         }
-        ts.clear();
+        let mut ts = Vec::new();
         term_succs(&blk.term, &mut ts);
         k = 0;
         while k < ts.len() {
@@ -707,6 +711,19 @@ fn dom_intervals(idom: &[u32]) -> (Vec<u32>, Vec<u32>) {
     (pre, postn)
 }
 
+/// `a == b` on value types, without the derived `PartialEq` (its Aeneas translation lives
+/// in the `ValType` namespace, where the `ValType::Bool` constructor shadows Lean's `Bool`).
+fn same_type(a: ValType, b: ValType) -> bool {
+    matches!(
+        (a, b),
+        (ValType::Term, ValType::Term)
+            | (ValType::I64, ValType::I64)
+            | (ValType::F64, ValType::F64)
+            | (ValType::Bool, ValType::Bool)
+            | (ValType::RawHeapPtr, ValType::RawHeapPtr)
+    )
+}
+
 fn check_edge_args(f: &SsaFunction, target: BlockId, args: &[ValId]) -> Result<(), CompileError> {
     if target.0 as usize >= f.blocks.len() {
         return Err(verr(f, "edge to nonexistent block"));
@@ -718,17 +735,26 @@ fn check_edge_args(f: &SsaFunction, target: BlockId, args: &[ValId]) -> Result<(
             "edge argument count differs from target block parameters",
         ));
     }
+    // No `return` inside the loop (Aeneas): a mismatch stops it.
+    let mut bad = false;
     let mut k = 0;
-    while k < args.len() {
+    while !bad && k < args.len() {
         let a = args[k].0 as usize;
         let p = tb.params[k].0 as usize;
-        if a >= f.val_types.len() || p >= f.val_types.len() || f.val_types[a] != f.val_types[p] {
-            return Err(verr(
-                f,
-                "edge argument type differs from block parameter type",
-            ));
+        if a >= f.val_types.len()
+            || p >= f.val_types.len()
+            || !same_type(f.val_types[a], f.val_types[p])
+        {
+            bad = true;
+        } else {
+            k += 1;
         }
-        k += 1;
+    }
+    if bad {
+        return Err(verr(
+            f,
+            "edge argument type differs from block parameter type",
+        ));
     }
     Ok(())
 }
@@ -743,7 +769,8 @@ fn check_term_edges(f: &SsaFunction, t: &SsaTerm) -> Result<(), CompileError> {
             else_bb,
             else_args,
         } => {
-            if cond.0 as usize >= f.val_types.len() || f.val_types[cond.0 as usize] != ValType::Bool
+            if cond.0 as usize >= f.val_types.len()
+                || !same_type(f.val_types[cond.0 as usize], ValType::Bool)
             {
                 return Err(verr(f, "branch condition is not Bool"));
             }
@@ -756,10 +783,19 @@ fn check_term_edges(f: &SsaFunction, t: &SsaTerm) -> Result<(), CompileError> {
             default_args,
             ..
         } => {
+            let mut err: Option<CompileError> = None;
             let mut k = 0;
             while k < cases.len() {
-                check_edge_args(f, cases[k].target, &cases[k].args)?;
-                k += 1;
+                match check_edge_args(f, cases[k].target, &cases[k].args) {
+                    Ok(()) => k += 1,
+                    Err(e) => {
+                        err = Some(e);
+                        k = cases.len();
+                    }
+                }
+            }
+            if let Some(e) = err {
+                return Err(e);
             }
             check_edge_args(f, *default, default_args)
         }
@@ -879,27 +915,54 @@ fn def_instr(
     } else {
         (g.base[b] + seg, i as i64)
     };
+    let mut err: Option<CompileError> = None;
     let mut k = 0;
     while k < defs.len() {
-        set_def(f, d, defs[k], node, pos)?;
-        k += 1;
+        match set_def(f, d, defs[k], node, pos) {
+            Ok(()) => k += 1,
+            Err(e) => {
+                err = Some(e);
+                k = defs.len();
+            }
+        }
     }
-    Ok(())
+    match err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 fn def_block(f: &SsaFunction, g: &SegGraph, d: &mut Defs, b: usize) -> Result<(), CompileError> {
-    let blk = &f.blocks[b];
+    let mut err: Option<CompileError> = None;
+    let np = f.blocks[b].params.len();
     let mut k = 0;
-    while k < blk.params.len() {
-        set_def(f, d, blk.params[k], g.base[b], -1)?;
-        k += 1;
+    while k < np {
+        match set_def(f, d, f.blocks[b].params[k], g.base[b], -1) {
+            Ok(()) => k += 1,
+            Err(e) => {
+                err = Some(e);
+                k = np;
+            }
+        }
     }
+    if let Some(e) = err {
+        return Err(e);
+    }
+    let ni = f.blocks[b].instrs.len();
     let mut i = 0;
-    while i < blk.instrs.len() {
-        def_instr(f, g, d, b, i)?;
-        i += 1;
+    while i < ni {
+        match def_instr(f, g, d, b, i) {
+            Ok(()) => i += 1,
+            Err(e) => {
+                err = Some(e);
+                i = ni;
+            }
+        }
     }
-    Ok(())
+    match err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 /// Definition site of each value: (segment node, position); position -1 = segment start.
@@ -911,12 +974,21 @@ fn collect_defs(f: &SsaFunction, g: &SegGraph) -> Result<(Vec<u32>, Vec<i64>), C
     };
     d.node.resize(nv, NONE);
     d.pos.resize(nv, 0);
+    let mut err: Option<CompileError> = None;
     let mut b = 0;
     while b < f.blocks.len() {
-        def_block(f, g, &mut d, b)?;
-        b += 1;
+        match def_block(f, g, &mut d, b) {
+            Ok(()) => b += 1,
+            Err(e) => {
+                err = Some(e);
+                b = f.blocks.len();
+            }
+        }
     }
-    Ok((d.node, d.pos))
+    match err {
+        Some(e) => Err(e),
+        None => Ok((d.node, d.pos)),
+    }
 }
 
 struct DomInfo {
@@ -959,10 +1031,42 @@ fn check_uses(
     node: u32,
     pos: i64,
 ) -> Result<(), CompileError> {
+    let mut err: Option<CompileError> = None;
     let mut u = 0;
     while u < uses.len() {
-        check_use(f, d, uses[u], node, pos)?;
-        u += 1;
+        match check_use(f, d, uses[u], node, pos) {
+            Ok(()) => u += 1,
+            Err(e) => {
+                err = Some(e);
+                u = uses.len();
+            }
+        }
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// Uses and exceptional/failure edge of instruction `i` of block `b`.
+fn check_instr_uses(
+    f: &SsaFunction,
+    g: &SegGraph,
+    d: &DomInfo,
+    b: usize,
+    i: usize,
+) -> Result<(), CompileError> {
+    let mut uses = Vec::new();
+    instr_uses(&f.blocks[b].instrs[i], &mut uses);
+    let node = g.base[b] + g.seg_of(b, i);
+    check_uses(f, d, &uses, node, i as i64)?;
+    if let Some(t) = instr_edge(&f.blocks[b].instrs[i]) {
+        if t.0 as usize >= f.blocks.len() || !f.blocks[t.0 as usize].params.is_empty() {
+            return Err(verr(
+                f,
+                "exceptional/failure edge targets a block with parameters",
+            ));
+        }
     }
     Ok(())
 }
@@ -974,24 +1078,21 @@ fn check_block_uses(
     b: usize,
 ) -> Result<(), CompileError> {
     let blk = &f.blocks[b];
-    let mut uses = Vec::new();
+    let mut err: Option<CompileError> = None;
     let mut i = 0;
     while i < blk.instrs.len() {
-        uses.clear();
-        instr_uses(&blk.instrs[i], &mut uses);
-        let node = g.base[b] + g.seg_of(b, i);
-        check_uses(f, d, &uses, node, i as i64)?;
-        if let Some(t) = instr_edge(&blk.instrs[i]) {
-            if t.0 as usize >= f.blocks.len() || !f.blocks[t.0 as usize].params.is_empty() {
-                return Err(verr(
-                    f,
-                    "exceptional/failure edge targets a block with parameters",
-                ));
+        match check_instr_uses(f, g, d, b, i) {
+            Ok(()) => i += 1,
+            Err(e) => {
+                err = Some(e);
+                i = blk.instrs.len();
             }
         }
-        i += 1;
     }
-    uses.clear();
+    if let Some(e) = err {
+        return Err(e);
+    }
+    let mut uses = Vec::new();
     term_uses(&blk.term, &mut uses);
     let last = g.base[b]
         + if blk.instrs.is_empty() {
@@ -1004,11 +1105,7 @@ fn check_block_uses(
                     0
                 }
         };
-    let mut u = 0;
-    while u < uses.len() {
-        check_use(f, d, uses[u], last, blk.instrs.len() as i64)?;
-        u += 1;
-    }
+    check_uses(f, d, &uses, last, blk.instrs.len() as i64)?;
     check_term_edges(f, &blk.term)
 }
 
@@ -1017,24 +1114,33 @@ pub fn verify_function(f: &SsaFunction) -> Result<(), CompileError> {
     if f.blocks.is_empty() {
         return Err(verr(f, "function has no blocks"));
     }
+    let mut bad = false;
     let mut b = 0;
-    while b < f.blocks.len() {
+    while !bad && b < f.blocks.len() {
         if f.blocks[b].id.0 as usize != b {
-            return Err(verr(f, "block id does not match its index"));
+            bad = true;
+        } else {
+            b += 1;
         }
-        b += 1;
+    }
+    if bad {
+        return Err(verr(f, "block id does not match its index"));
     }
     let entry = &f.blocks[0];
     if entry.params.len() != f.arity as usize || f.param_types.len() != f.arity as usize {
         return Err(verr(f, "entry block parameters differ from function arity"));
     }
     let mut k = 0;
-    while k < entry.params.len() {
+    while !bad && k < entry.params.len() {
         let v = entry.params[k].0 as usize;
-        if v >= f.val_types.len() || f.val_types[v] != f.param_types[k] {
-            return Err(verr(f, "entry parameter type mismatch"));
+        if v >= f.val_types.len() || !same_type(f.val_types[v], f.param_types[k]) {
+            bad = true;
+        } else {
+            k += 1;
         }
-        k += 1;
+    }
+    if bad {
+        return Err(verr(f, "entry parameter type mismatch"));
     }
     let g = build_segments(f);
     let (def_node, def_pos) = collect_defs(f, &g)?;
@@ -1046,10 +1152,19 @@ pub fn verify_function(f: &SsaFunction) -> Result<(), CompileError> {
         pre,
         post,
     };
+    let mut err: Option<CompileError> = None;
     b = 0;
     while b < f.blocks.len() {
-        check_block_uses(f, &g, &d, b)?;
-        b += 1;
+        match check_block_uses(f, &g, &d, b) {
+            Ok(()) => b += 1,
+            Err(e) => {
+                err = Some(e);
+                b = f.blocks.len();
+            }
+        }
+    }
+    if let Some(e) = err {
+        return Err(e);
     }
     check_reductions(f)
 }
