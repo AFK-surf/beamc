@@ -288,32 +288,7 @@ fn text_bytes(t: Eterm, unicode: bool) -> Result<Vec<u8>, Exc> {
 }
 
 pub(crate) fn chardata_utf8(t: Eterm, out: &mut Vec<u8>) -> Result<(), Exc> {
-    if t.is_binary() {
-        out.extend_from_slice(crate::binary::as_bytes(t).ok_or_else(Exc::badarg)?);
-        return Ok(());
-    }
-    let mut cur = t;
-    while cur.is_list() && !cur.is_nil() {
-        let h = cur.head();
-        if let Some(c) = h.as_small() {
-            let ch = u32::try_from(c)
-                .ok()
-                .and_then(char::from_u32)
-                .ok_or_else(Exc::badarg)?;
-            let mut buf = [0u8; 4];
-            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
-        } else {
-            chardata_utf8(h, out)?;
-        }
-        cur = cur.tail();
-    }
-    if !cur.is_nil() {
-        if cur.is_binary() {
-            return chardata_utf8(cur, out);
-        }
-        return Err(Exc::badarg());
-    }
-    Ok(())
+    crate::bif_ext::chardata_to_utf8(t, out)
 }
 
 /// The compiled pattern of `re` (a compiled pattern or pattern text) with extra compile

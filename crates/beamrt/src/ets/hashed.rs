@@ -419,23 +419,77 @@ impl HashShard {
         })
     }
 
-    /// The first live key.
-    pub fn first_key(&self) -> Option<Term> {
-        self.first_key_from(0)
+    /// Number of slots (live + dead) currently allocated in this shard.
+    pub fn slot_count(&self) -> usize {
+        self.slots.len()
     }
 
-    fn first_key_from(&self, from: usize) -> Option<Term> {
+    /// Live objects at `slot`, if live and in bounds.
+    pub fn live_at(&self, slot: usize) -> Option<&Objs> {
+        match &self.slots.get(slot)?.state {
+            State::Live(o) => Some(o),
+            State::Dead(_) => None,
+        }
+    }
+
+    /// Replaces matching live single objects in place (for `ets:select_replace/2` on `set`).
+    /// Keeps the index's cached root pointers synchronized.
+    pub fn replace_matching<E>(
+        &mut self,
+        mut f: impl FnMut(Term) -> Result<Option<Term>, E>,
+    ) -> Result<usize, E> {
+        let mut replaced = 0usize;
+        for slot_idx in 0..self.slots.len() {
+            let (hash, key, new_obj) = {
+                let slot = &self.slots[slot_idx];
+                let State::Live(Objs::One(o)) = &slot.state else {
+                    continue;
+                };
+                let Some(new_term) = f(o.term())? else {
+                    continue;
+                };
+                (slot.hash, self.slot_key(slot), OwnedTerm::new(new_term))
+            };
+            let pos = self.find(hash, key).map(|(p, _)| p);
+            self.slots[slot_idx].state = State::Live(Objs::One(new_obj));
+            if let Some(pos) = pos {
+                self.index[pos].root = Self::root_of(&self.slots[slot_idx]);
+            }
+            replaced += 1;
+        }
+        Ok(replaced)
+    }
+
+    /// The first live `(key, objects)`.
+    pub fn first_entry(&self) -> Option<(Term, &[OwnedTerm])> {
+        self.first_entry_from(0)
+    }
+
+    fn first_entry_from(&self, from: usize) -> Option<(Term, &[OwnedTerm])> {
         self.slots[from.min(self.slots.len())..]
             .iter()
-            .find(|s| matches!(s.state, State::Live(_)))
-            .map(|s| self.slot_key(s))
+            .find_map(|s| match &s.state {
+                State::Live(o) => Some((self.slot_key(s), o.as_slice())),
+                State::Dead(_) => None,
+            })
+    }
+
+    /// The live `(key, objects)` after `key` (`Some(None)` = none): `None` when `key` is not in
+    /// this shard at all.
+    pub fn next_entry(&self, hash: u64, key: Term) -> Option<Option<(Term, &[OwnedTerm])>> {
+        let (_, i) = self.find(hash, key)?;
+        Some(self.first_entry_from(i + 1))
+    }
+
+    /// The first live key.
+    pub fn first_key(&self) -> Option<Term> {
+        self.first_entry().map(|(k, _)| k)
     }
 
     /// The live key after `key` (`Some(None)` = none): `None` when `key` is not in this
     /// shard at all.
     pub fn next_key(&self, hash: u64, key: Term) -> Option<Option<Term>> {
-        let (_, i) = self.find(hash, key)?;
-        Some(self.first_key_from(i + 1))
+        self.next_entry(hash, key).map(|opt| opt.map(|(k, _)| k))
     }
 
     /// Checks the index against the slots (tests).
