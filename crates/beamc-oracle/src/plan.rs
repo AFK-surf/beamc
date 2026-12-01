@@ -1,6 +1,6 @@
 //! Inlining, Dual ABI and SROA planner (heuristics only; core re-validates everything).
 
-use beamc_core::opt::{callgraph, cfg, ir, sroa};
+use beamc_core::opt::{callgraph, cfg, inline, ir, sroa};
 use beamc_core::ssa::{BlockId, CallConv, CmpOp, PrimOp, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
 use beamc_core::witness::{FuncTypeWitness, InlineSitePlan, SroaReturnPlan};
 
@@ -16,6 +16,9 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
     let nf = p.functions.len();
     let mut ncallers = vec![0u32; nf];
     let sizes = crate::parallel::par_map_n(nf, |fi| ir::instr_count(&p.functions[fi]));
+    let loads_nif = crate::parallel::par_map_n(nf, |fi| {
+        inline::loads_nif(&p.functions[fi], &p.atom_table)
+    });
     for f in &p.functions {
         for b in &f.blocks {
             for i in &b.instrs {
@@ -39,7 +42,11 @@ pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
             for (i, ins) in blk.instrs.iter().enumerate() {
                 if let SsaInstr::CallDirect { callee, dsts, exc: None, .. } = ins {
                     let c = callee.0 as usize;
-                    if c == fi || rec.contains(c) || dsts.is_empty() {
+                    if c == fi
+                        || rec.contains(c)
+                        || dsts.is_empty()
+                        || (p.functions[c].mod_atom != f.mod_atom && loads_nif[c])
+                    {
                         continue;
                     }
                     let size = sizes[c];

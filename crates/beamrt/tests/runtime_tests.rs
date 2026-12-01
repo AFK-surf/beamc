@@ -3263,7 +3263,13 @@ fn t11a_funs_modules_and_system_info() {
         assert_eq!(ok(p, "erlang", "system_info", &[a("endian")]), "little");
         assert_eq!(ok(p, "erlang", "system_info", &[a("smp_support")]), "true");
         // Misc services.
-        assert_eq!(ok(p, "init", "get_arguments", &[]), "[]");
+        let flags = ok(p, "init", "get_arguments", &[]);
+        assert!(flags.contains("{mode,[\"embedded\"]}"), "{flags}");
+        assert!(flags.contains("{noshell,[]}"), "{flags}");
+        assert_eq!(
+            ok(p, "init", "get_argument", &[a("mode")]),
+            "{ok,[[\"embedded\"]]}"
+        );
         assert_eq!(ok(p, "erlang", "dt_spread_tag", &[Eterm::TRUE]), "true");
         assert!(bif(p, "erlang", "dt_spread_tag", &[a("x")]).is_err());
         assert_eq!(ok(p, "erlang", "nodes", &[]), "[]");

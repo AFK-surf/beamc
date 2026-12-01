@@ -392,6 +392,15 @@ fn e2e_dynamic_so_nif_loaded_and_called_from_compiled_beam() {
     );
 }
 
+#[test]
+fn e2e_nif_load_preserves_module_across_optimized_calls() {
+    let path = build_nif_so();
+    let beams = [e2e_fixture("nif_load_caller.beam"), e2e_fixture("e2e_nif.beam")];
+    let exe = build_exe("nif_load_caller", &beams, "nif_load_caller", true);
+    let out = run_exe(&exe, &[("E2E_NIF_PATH", path.to_str().unwrap())]);
+    assert_eq!(lines(&out), ["42"]);
+}
+
 /// Track 7B: `-nifs` stubs reached by *direct local calls* and local funs (no `M:F/A`)
 /// run their Erlang fallback body before `erlang:load_nif/2` and the `.so` NIF after it
 /// (`nif_start` → `beamrt_prim` loaded check → resolver tail call). The dirty CPU/IO NIFs

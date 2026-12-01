@@ -1,5 +1,5 @@
 -module(e2e_nif).
--export([main/0, add/2, reverse_bin/1, describe/1, notify/1, boom/0]).
+-export([main/0, load/1, add/2, reverse_bin/1, describe/1, notify/1, boom/0]).
 -nifs([add/2, reverse_bin/1, describe/1, notify/1, boom/0]).
 
 add(_A, _B) -> erlang:nif_error(not_loaded).
@@ -7,6 +7,12 @@ reverse_bin(_B) -> erlang:nif_error(not_loaded).
 describe(_L) -> erlang:nif_error(not_loaded).
 notify(_T) -> erlang:nif_error(not_loaded).
 boom() -> erlang:nif_error(not_loaded).
+
+load(Path) ->
+    case erlang:load_nif(Path, 0) of
+        {error, {reload, _}} -> ok;
+        Result -> Result
+    end.
 
 main() ->
     Path = os:getenv("E2E_NIF_PATH"),
