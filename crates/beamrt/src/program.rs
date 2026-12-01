@@ -16,13 +16,14 @@
 use crate::heap;
 use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, record};
-use beamc_core::abi::{self, GcLocKind, GcRootKind, PclnEntry, StackMapEntry, StackMapRoot};
+use beamc_core::abi;
 use beamc_core::abi_names::tables::{
     AtomTableEntry, ExportTableEntry, PclnTableEntry, RecordTableEntry, RecordTableField,
     StackMapTableEntry, StackMapTableRoot, TableHeader,
 };
 use core::mem::{offset_of, size_of};
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::RwLock;
 
 pub use beamc_core::abi_names::PROGRAM_DESC_MAGIC;
@@ -81,9 +82,8 @@ const _: () = {
 pub struct Program {
     pub desc: ProgramDesc,
     pub on_load: Vec<usize>,
-    modules: Vec<u32>,
-    /// `(module atom, function atom, arity, xentry)` of every export.
-    pub exports: Vec<(u32, u32, u32, usize)>,
+    modules: Cow<'static, [u32]>,
+    exports: &'static [ExportTableEntry],
 }
 
 static PROGRAM: RwLock<Option<Program>> = RwLock::new(None);
@@ -94,9 +94,6 @@ static RECORD_DECLARATIONS: RwLock<Option<Records>> = RwLock::new(None);
 unsafe fn rd32(p: usize) -> u32 {
     core::ptr::read_unaligned(p as *const u32)
 }
-unsafe fn rd16(p: usize) -> u16 {
-    core::ptr::read_unaligned(p as *const u16)
-}
 unsafe fn rd64(p: usize) -> u64 {
     core::ptr::read_unaligned(p as *const u64)
 }
@@ -104,6 +101,27 @@ unsafe fn rd64(p: usize) -> u64 {
 /// Error from [`register`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisterError(pub String);
+
+// All executable table headers start at 8-byte boundaries. The wire records have
+// only integer fields and the supported targets are little-endian.
+unsafe fn table<T: 'static>(addr: usize) -> (&'static [T], usize, *const u8) {
+    let header = &*(addr as *const TableHeader);
+    let entries = (addr as *const TableHeader).add(1).cast::<T>();
+    (
+        core::slice::from_raw_parts(entries, header.count as usize),
+        header.extra as usize,
+        entries.add(header.count as usize).cast::<u8>(),
+    )
+}
+
+unsafe fn atom_bytes<'a>(
+    entries: &'a [AtomTableEntry],
+    blob: *const u8,
+) -> impl ExactSizeIterator<Item = &'a [u8]> + 'a {
+    entries.iter().map(move |entry| {
+        core::slice::from_raw_parts(blob.add(entry.offset as usize), entry.len as usize)
+    })
+}
 
 /// Reads the atom names of `beamc_atom_table`.
 ///
@@ -128,104 +146,45 @@ pub unsafe fn read_atoms(t: usize) -> Vec<String> {
 /// is interned (it is the first thing `beamrt_entry_main` does).
 ///
 /// # Safety
-/// `d` must describe tables emitted by `beamc_core::encode` for this executable.
+/// `d` must describe well-formed tables emitted by `beamc_core::encode` for this
+/// executable. Their aligned, immutable storage must live for the rest of the process.
 pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     if d.magic != PROGRAM_DESC_MAGIC {
         return Err(RegisterError("bad beamc_program_desc magic".into()));
     }
     // 1. Atoms: program ids are global ids.
-    let names = read_atoms(d.atom_table);
-    let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-    atom::register_program_atoms(0, &refs)
-        .map_err(|e| RegisterError(format!("atom id mismatch: {e:?}")))?;
+    let (atoms, _, strings) = table::<AtomTableEntry>(d.atom_table);
+    // The encoder writes atom names from Rust Strings.
+    let names = atom_bytes(atoms, strings).map(|bytes| core::str::from_utf8_unchecked(bytes));
+    atom::register_static_program_atoms(names).map_err(RegisterError)?;
+
     // 2. Literal area: [beamc_literals, beamc_record_table) never moves and is never copied.
     if d.record_table > d.literals {
         heap::register_literal_area(d.literals, d.record_table - d.literals);
     }
-    // 3. Exports.
-    let mut exports = Vec::new();
-    let n = rd32(d.export_table + offset_of!(TableHeader, count)) as usize;
-    for i in 0..n {
-        let e = d.export_table + size_of::<TableHeader>() + size_of::<ExportTableEntry>() * i;
-        let m = rd32(e + offset_of!(ExportTableEntry, mod_atom));
-        let f = rd32(e + offset_of!(ExportTableEntry, fun_atom));
-        let a = rd32(e + offset_of!(ExportTableEntry, arity));
-        let xentry = rd64(e + offset_of!(ExportTableEntry, xentry)) as usize;
-        if xentry != 0 {
-            crate::exports::register_export(Eterm::from_atom(m), Eterm::from_atom(f), a, xentry);
-            exports.push((m, f, a, xentry));
-        }
-    }
-    // 4. Code module: stack maps + pcln.
-    let mut stack_maps = Vec::new();
-    let sm = d.stackmap_table;
-    let count = rd32(sm + offset_of!(TableHeader, count)) as usize;
-    let entries = sm + size_of::<TableHeader>();
-    let roots_base = entries + size_of::<StackMapTableEntry>() * count;
-    for i in 0..count {
-        let e = entries + size_of::<StackMapTableEntry>() * i;
-        let nroots = rd16(e + offset_of!(StackMapTableEntry, root_count)) as usize;
-        let first = rd32(e + offset_of!(StackMapTableEntry, first_root)) as usize;
-        let roots = (0..nroots)
-            .map(|r| {
-                let rt = roots_base + size_of::<StackMapTableRoot>() * (first + r);
-                let loc = *((rt + offset_of!(StackMapTableRoot, loc_kind)) as *const u8);
-                let kind = *((rt + offset_of!(StackMapTableRoot, root_kind)) as *const u8);
-                StackMapRoot {
-                    loc_kind: if loc == 0 {
-                        GcLocKind::PhysReg
-                    } else {
-                        GcLocKind::StackSlot
-                    },
-                    root_kind: match kind {
-                        1 => GcRootKind::RawHeapPtr,
-                        2 => GcRootKind::BinaryMatchBase,
-                        _ => GcRootKind::TaggedTerm,
-                    },
-                    reg_or_slot: rd16(rt + offset_of!(StackMapTableRoot, reg_or_slot)) as i16,
-                }
-            })
+    // 3. Exports: keep the ELF view for reverse lookup and build the MFA index once.
+    let (exports, _, _) = table::<ExportTableEntry>(d.export_table);
+    crate::exports::register_program_exports(exports);
+    // 4. Code module: stack maps, line info and the compact module inventory.
+    let (stack_maps, root_count, root_data) = table::<StackMapTableEntry>(d.stackmap_table);
+    let roots = core::slice::from_raw_parts(root_data.cast::<StackMapTableRoot>(), root_count);
+    let (pcln, module_count, module_data) = table::<PclnTableEntry>(d.pcln_table);
+    let modules = if module_count == 0 {
+        // Legacy objects have no index. Include modules with code but no public x-entry.
+        let unique: BTreeSet<_> = pcln
+            .iter()
+            .map(|line| line.mod_atom)
+            .chain(exports.iter().filter(|e| e.xentry != 0).map(|e| e.mod_atom))
             .collect();
-        stack_maps.push(StackMapEntry {
-            pc_offset: rd32(e + offset_of!(StackMapTableEntry, pc_offset)),
-            frame_size: rd16(e + offset_of!(StackMapTableEntry, frame_size)),
-            roots,
-        });
-    }
-    let pt = d.pcln_table;
-    let pcount = rd32(pt + offset_of!(TableHeader, count)) as usize;
-    let mut pcln: Vec<PclnEntry> = (0..pcount)
-        .map(|i| {
-            let e = pt + size_of::<TableHeader>() + size_of::<PclnTableEntry>() * i;
-            PclnEntry {
-                pc_offset: rd32(e + offset_of!(PclnTableEntry, pc_offset)),
-                mod_atom: rd32(e + offset_of!(PclnTableEntry, mod_atom)),
-                fun_atom: rd32(e + offset_of!(PclnTableEntry, fun_atom)),
-                arity: rd16(e + offset_of!(PclnTableEntry, arity)),
-                line: rd32(e + offset_of!(PclnTableEntry, line)),
-                inline_parent: rd32(e + offset_of!(PclnTableEntry, inline_parent)) as i32,
-            }
-        })
-        .collect();
-    let mut modules: Vec<_> = pcln
-        .iter()
-        .map(|line| line.mod_atom)
-        .chain(exports.iter().map(|(module, _, _, _)| *module))
-        .collect();
-    modules.sort_unstable();
-    modules.dedup();
-    pcln.sort_by_key(|e| e.pc_offset);
-    let name = pcln
-        .first()
-        .map(|e| Eterm::from_atom(e.mod_atom))
-        .unwrap_or(Eterm::from_atom(abi::ATOM_UNDEFINED));
-    gc::register_code_module(gc::CodeModule {
-        name,
-        base: d.code_start,
-        len: d.text_len as usize,
-        stack_maps,
-        pcln,
-    });
+        Cow::Owned(unique.into_iter().collect())
+    } else {
+        Cow::Borrowed(core::slice::from_raw_parts(
+            module_data.cast::<u32>(),
+            module_count,
+        ))
+    };
+    gc::register_static_code_module(d.code_start, d.text_len as usize, stack_maps, roots, pcln);
+
     // 5. Native record definitions + defaults.
     let rt = d.record_table;
     let rn = rd32(rt + offset_of!(TableHeader, count)) as usize;
@@ -290,8 +249,12 @@ pub(crate) fn record_declaration(module: Eterm, name: Eterm) -> Option<RecordDec
 /// whose x-entry it is, else the module whose code contains it.
 pub fn fun_owner(addr: usize) -> (Eterm, Eterm) {
     if let Some(p) = PROGRAM.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if let Some(e) = p.exports.iter().find(|e| e.3 == addr) {
-            return (Eterm::from_atom(e.0), Eterm::from_atom(e.1));
+        if let Some(e) = p
+            .exports
+            .iter()
+            .find(|e| e.xentry != 0 && e.xentry as usize == addr)
+        {
+            return (Eterm::from_atom(e.mod_atom), Eterm::from_atom(e.fun_atom));
         }
     }
     let frames = gc::symbolize(&[addr + 1]);
@@ -324,7 +287,7 @@ pub(crate) fn modules() -> Vec<u32> {
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-        .map_or_else(Vec::new, |program| program.modules.clone())
+        .map_or_else(Vec::new, |program| program.modules.to_vec())
 }
 
 /// The registered program, if any.

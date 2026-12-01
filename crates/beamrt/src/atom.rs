@@ -6,7 +6,8 @@
 //! into machine code keep the ids the compiler chose. Runtime-internal atoms (e.g.
 //! `'EXIT'`, `'DOWN'`) are interned lazily through [`atom!`] so they never shift program ids.
 //!
-//! Atoms are never garbage collected (same as OTP); names are leaked `&'static str`.
+//! Atoms are never garbage collected (same as OTP). Program names borrow the executable's
+//! string table and names interned at runtime are leaked.
 
 use crate::term::Eterm;
 pub use beamc_core::abi_names::WELL_KNOWN_ATOM_NAMES as WELL_KNOWN_ATOMS;
@@ -21,6 +22,15 @@ pub const MAX_ATOM_CHARS: usize = 255;
 struct Inner {
     names: Vec<&'static str>,
     index: HashMap<&'static str, u32>,
+}
+
+impl Inner {
+    fn insert(&mut self, name: &'static str) -> u32 {
+        let id = self.names.len() as u32;
+        self.names.push(name);
+        self.index.insert(name, id);
+        id
+    }
 }
 
 fn table() -> &'static RwLock<Inner> {
@@ -58,11 +68,7 @@ pub fn try_intern(name: &str) -> Result<u32, AtomLimit> {
     if t.names.len() >= MAX_ATOMS {
         return Err(AtomLimit);
     }
-    let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
-    let id = t.names.len() as u32;
-    t.names.push(leaked);
-    t.index.insert(leaked, id);
-    Ok(id)
+    Ok(t.insert(Box::leak(name.to_owned().into_boxed_str())))
 }
 
 /// Interns `name` (panics only if the atom table overflows, which OTP treats as fatal too).
@@ -116,6 +122,36 @@ pub fn register_program_atoms(first_id: u32, names: &[&str]) -> Result<(), AtomI
                 expected,
                 actual,
             });
+        }
+    }
+    Ok(())
+}
+
+/// Registers executable-backed names with their compiler-assigned ids, starting at zero.
+pub(crate) fn register_static_program_atoms(
+    names: impl ExactSizeIterator<Item = &'static str>,
+) -> Result<(), String> {
+    if names.len() > MAX_ATOMS {
+        return Err("program atom table exceeds the atom limit".into());
+    }
+    let mut t = table().write().unwrap_or_else(|e| e.into_inner());
+    let additional = names.len().saturating_sub(t.names.len());
+    t.names.reserve(additional);
+    t.index.reserve(additional);
+    for (expected, name) in names.enumerate() {
+        if name.chars().count() > MAX_ATOM_CHARS {
+            return Err(format!("program atom {expected} exceeds the length limit"));
+        }
+        match t.index.get(name).copied() {
+            Some(actual) if actual as usize == expected => {}
+            None if t.names.len() == expected => {
+                t.insert(name);
+            }
+            actual => {
+                return Err(format!(
+                    "atom id mismatch for {name:?}: expected {expected}, got {actual:?}"
+                ));
+            }
         }
     }
     Ok(())

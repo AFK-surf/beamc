@@ -5,7 +5,7 @@ use crate::bif::{BifResult, Exc};
 use crate::heap;
 use crate::process::Process;
 use crate::{atom, program, Eterm};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -124,10 +124,27 @@ pub(crate) fn fetch_loaded(p: &mut Process, _: &[Eterm]) -> BifResult {
         return Ok(Eterm::NIL);
     }
     let modules = program::modules();
+    let dirs: Vec<_> = release
+        .path
+        .iter()
+        .map(|dir| (dir, boot_dir_index(dir)))
+        .collect();
     let mut entries = Vec::with_capacity(modules.len());
     for module in modules {
         if let Some(name) = atom::name(module).filter(|name| !OTP_PRELOADS.contains(name)) {
-            let location = module_location(p, name);
+            let path = beam_filename(name).and_then(|file| {
+                let folded = file.to_ascii_lowercase();
+                dirs.iter()
+                    .filter(|(_, index)| {
+                        !file.is_ascii()
+                            || index
+                                .as_ref()
+                                .is_none_or(|files| files.contains(folded.as_bytes()))
+                    })
+                    .map(|(dir, _)| dir.join(&file))
+                    .find(|path| path.is_file())
+            });
+            let location = location_term(p, path);
             if location.is_list() {
                 let entry = heap::make_tuple(p, &[Eterm::from_atom(module), location]);
                 entries.push(entry);
@@ -135,6 +152,26 @@ pub(crate) fn fetch_loaded(p: &mut Process, _: &[Eterm]) -> BifResult {
         }
     }
     Ok(heap::make_list(p, &entries))
+}
+
+// Bootstrap is a one-time snapshot. Inventory names once so every missing .beam
+// need not issue a stat in each directory. Fold ASCII case to keep possible hits
+// on case-insensitive volumes, and use ordinary lookup for non-ASCII or incomplete
+// inventories. The final stat still checks permissions, symlinks and file types.
+fn boot_dir_index(dir: &Path) -> Option<HashSet<Vec<u8>>> {
+    let mut files = HashSet::new();
+    for item in std::fs::read_dir(dir).ok()? {
+        let file = item.ok()?.file_name();
+        let bytes = file.as_encoded_bytes();
+        if !bytes.is_ascii() || bytes.ends_with(b".") || bytes.ends_with(b" ") {
+            return None;
+        }
+        let folded = bytes.to_ascii_lowercase();
+        if folded.ends_with(b".beam") {
+            files.insert(folded);
+        }
+    }
+    Some(files)
 }
 
 fn discover_apps(lib: &Path) -> BTreeMap<String, PathBuf> {
@@ -251,11 +288,16 @@ pub(crate) fn which(p: &mut Process, args: &[Eterm]) -> BifResult {
     ))
 }
 
-fn beam_path(module: &str) -> Option<PathBuf> {
+fn beam_filename(module: &str) -> Option<String> {
     let file = format!("{module}.beam");
     if Path::new(&file).file_name().and_then(|name| name.to_str()) != Some(file.as_str()) {
         return None;
     }
+    Some(file)
+}
+
+fn beam_path(module: &str) -> Option<PathBuf> {
+    let file = beam_filename(module)?;
     RELEASE
         .get()?
         .path
@@ -277,7 +319,11 @@ fn module_location(p: &mut Process, module: &str) -> Eterm {
     if OTP_PRELOADS.contains(&module) {
         return atom::atom("preloaded");
     }
-    match beam_path(module).or_else(|| RELEASE.get()?.executable.clone()) {
+    location_term(p, beam_path(module))
+}
+
+fn location_term(p: &mut Process, path: Option<PathBuf>) -> Eterm {
+    match path.or_else(|| RELEASE.get()?.executable.clone()) {
         Some(path) => heap::make_charlist(p, &path.to_string_lossy()),
         None => atom::atom("embedded"),
     }
