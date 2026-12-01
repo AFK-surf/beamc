@@ -73,6 +73,7 @@ def immediate (link : Linkage) (m : BeamModule) (literals : List (Option FullVal
   | .Atom i => (atomId link m i.val).map .atom
   | .LiteralRef i => literals[i.val]?.join
   | .LiteralInt i => some (.int i.val)
+  | .Unsigned i => if i.val < 2 ^ 63 then some (.int i.val) else none
   | .BigInt bytes => (signedBytes bytes.val).map .int
   | .FloatBits bits => some (.floatBits (UInt64.ofNat bits.val))
   | .Char c => some (.int c.val)

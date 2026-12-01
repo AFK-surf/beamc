@@ -1,19 +1,74 @@
 import BeamcProofs.Spec.FullRuntime
 import BeamcProofs.Spec.FullBinary
+import BeamcProofs.Spec.FullCompare
+import BeamcProofs.Spec.BeamSpec
 
 namespace BeamcProofs.Spec
+
+inductive I64Op where
+  | add | sub | mul
+  deriving Repr
+
+def I64Op.eval : I64Op → Int → Int → Int
+  | .add => (· + ·)
+  | .sub => (· - ·)
+  | .mul => (· * ·)
+
+inductive CallRep where
+  | term | i64 | f64
+  deriving Repr
+
+/-- The boxed entry points accept BEAM terms. The worker receives the raw
+integer and floating representations selected by its signature. -/
+def CallRep.accepts : CallRep → FullVal → Bool
+  | .i64, .i64 _ | .f64, .f64 _ => true
+  | .term, .i64 _ | .term, .f64 _ | .term, .bool _ => false
+  | .term, _ => true
+  | _, _ => false
+
+def CallRep.acceptsAll : List CallRep → List FullVal → Bool
+  | [], [] => true
+  | rep :: reps, value :: values => rep.accepts value && acceptsAll reps values
+  | _, _ => false
+
+inductive Comparison where
+  | lt | ge | eq | ne | neExact
+  deriving Repr
+
+def Comparison.test (names : List String) (lhs rhs : FullVal) :
+    Comparison → Option Bool
+  | .neExact => some (!lhs.exactEq rhs)
+  | op => do
+    let order ← lhs.compareTerm names rhs
+    return match op with
+      | .lt => order == .lt
+      | .ge => order != .lt
+      | .eq => order == .eq
+      | .ne => order != .eq
+      | .neExact => false
 
 /-- Primitive arguments are resolved before evaluation. The enclosing machine determines
 guard and exception control and binds the results. -/
 inductive Prim where
   | move
+  | discard
   | add | sub | mul
   | requireExact
+  | requireComparison (op : Comparison) (atomNames : List String)
+  | boxI64 | unboxI64
+  | floatBox | floatUnbox
+  | checkedI64 (op : I64Op)
+  | cmpI64Lt | cmpI64Eq
+  | reRaise
+  | rawRaise
+  | buildStacktrace
   | bsStartMatch
   | bsEnsure (width : Nat) (unit : Option Nat)
   | bsGetInteger (unit : Nat) (endian : Endian) (signed : Bool)
   | bsGetBinary (unit : Nat)
   | bsGetPosition
+  | bsGetTail
+  | bsMatchBits (expected : BitSlice)
   | bsSetPosition
   | bsSkip (unit : Nat)
   | bsCreateBin (segments : List BinSegment)
@@ -43,6 +98,21 @@ inductive PrimOutcome (World : Type) where
   | malformed
 
 private def badarg : Exception := ⟨.error, .atom atomBadarg, .nil⟩
+
+/-- Plain lists are interpreted as an error-class trace. Other ordinary values
+do not carry a stacktrace. -/
+def unpackStacktrace : FullVal → ExcClass × FullVal
+  | .rawStacktrace cls trace => (cls, trace)
+  | trace@(.cons ..) => (.error, trace)
+  | _ => (.error, .nil)
+
+private def exceptionClass : FullVal → Option ExcClass
+  | .atom id =>
+    if id = Beam.classAtom .error then some .error
+    else if id = Beam.classAtom .exit then some .exit
+    else if id = Beam.classAtom .throw then some .throw
+    else none
+  | _ => none
 
 private def taggedError (tag : Nat) (value : FullVal) : Exception :=
   ⟨.error, .tuple [.atom tag, value], .nil⟩
@@ -120,11 +190,40 @@ private def arithmetic (f : Int → Int → Int) (process : Process World) :
 def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World) :
     Prim → List FullVal → PrimOutcome World
   | .move, [value] => .values [value] process
+  | .discard, [_] => .values [] process
   | .add, args => arithmetic (· + ·) process args
   | .sub, args => arithmetic (· - ·) process args
   | .mul, args => arithmetic (· * ·) process args
+  | .boxI64, [.i64 value] => .values [.int value.toInt] process
+  | .unboxI64, [.int value] =>
+    if fixMin ≤ value ∧ value ≤ fixMax then .values [.i64 (Int64.ofInt value)] process
+    else .failed badarg process
+  | .unboxI64, [_] => .failed badarg process
+  | .floatBox, [.f64 bits] => .values [.floatBits bits] process
+  | .floatUnbox, [.floatBits bits] => .values [.f64 bits] process
+  | .floatUnbox, [_] => .failed badarg process
+  | .checkedI64 op, [.i64 a, .i64 b] =>
+    let result := op.eval a.toInt b.toInt
+    if Int64.minValue.toInt ≤ result ∧ result ≤ Int64.maxValue.toInt then
+      .values [.i64 (Int64.ofInt result)] process
+    else .failed ⟨.error, .atom atomBadarith, .nil⟩ process
+  | .cmpI64Lt, [.i64 a, .i64 b] => .values [.bool (decide (a < b))] process
+  | .cmpI64Eq, [.i64 a, .i64 b] => .values [.bool (a == b)] process
   | .requireExact, [a, b] =>
     if a.exactEq b then .values [] process else .failed badarg process
+  | .requireComparison op atoms, [a, b] =>
+    match op.test atoms a b with
+    | some true => .values [] process
+    | some false => .failed badarg process
+    | none => .malformed
+  | .reRaise, [raw, reason] =>
+    let (cls, trace) := unpackStacktrace raw
+    .failed ⟨cls, reason, trace⟩ process
+  | .rawRaise, [cls, reason, raw] =>
+    match exceptionClass cls with
+    | some cls => .failed ⟨cls, reason, (unpackStacktrace raw).2⟩ process
+    | none => .values [.atom atomBadarg] process
+  | .buildStacktrace, [raw] => .values [(unpackStacktrace raw).2] process
   | .bsStartMatch, [.bitstring slice] =>
     .values [.matchCtx process.heap.size] { process with heap := process.heap.push ⟨slice, 0⟩ }
   | .bsStartMatch, [value] =>
@@ -141,6 +240,21 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
     consume process ref (fun _ => segmentWidth size unit) fun bits => [.int (bits.integer endian signed)]
   | .bsGetBinary unit, [ref, size] =>
     consume process ref (binaryWidth runtime size unit) fun bits => [.bitstring bits]
+  | .bsGetTail, [ref] =>
+    match getCtx process ref with
+    | some (_, ctx) =>
+      .values [.bitstring ⟨ctx.slice.bits.drop ctx.position⟩] process
+    | none => .failed badarg process
+  | .bsMatchBits expected, [ref] =>
+    match getCtx process ref with
+    | some (address, ctx) =>
+      match ctx.take expected.bits.length with
+      | some (part, rest) =>
+        if part == expected then
+          .values [] { process with heap := process.heap.set! address rest }
+        else .failed badarg process
+      | none => .failed badarg process
+    | none => .failed badarg process
   | .bsGetPosition, [ref] =>
     match getCtx process ref with
     | some (_, ctx) => .values [.int ctx.position] process

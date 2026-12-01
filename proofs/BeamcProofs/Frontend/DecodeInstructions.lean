@@ -64,6 +64,17 @@ private def callExt (ctx : Context) (arity index : U64) (mode : CallMode) :
   if arity.val ≠ expected then none else
     return .callExt modAtom funAtom (← arguments expected) mode
 
+private def callLocal (ctx : Context) (arity : U64) (targetArg : BeamArg)
+    (mode : CallMode) : Option FullBeam.Instr := do
+  let .Label label ← some targetArg | none
+  if label.val = 0 then none else
+    let index ← target ctx.module label.val
+    if index = 0 then none else
+      let info ← ctx.module.code.val[index - 1]?
+      let [.Atom _, .Atom _, .Unsigned declared] := info.args.val | none
+      if info.opcode.val ≠ 2 ∨ declared.val ≠ arity.val then none else
+        return .callLocal (← ctx.offsets[index]?) (← arguments arity.val) mode
+
 private def pairs : List α → Option (List (α × α))
   | [] => some []
   | key :: value :: rest => (pairs rest).map ((key, value) :: ·)
@@ -92,6 +103,45 @@ private def bitsFlags (ctx : Context) : BeamArg → Option (Endian × Bool)
     go flags
   | _ => none
 
+private def atomName (m : BeamModule) : BeamArg → Option String
+  | .Atom a => m.atoms.val[a.val]?
+  | _ => none
+
+private def stringBytes (ctx : Context) (offset count : Nat) : Option (List UInt8) :=
+  if offset + count ≤ ctx.module.strings.length then
+    some (((ctx.module.strings.val.drop offset).take count).map fun byte => UInt8.ofNat byte.val)
+  else none
+
+private def lowerBinSegment (ctx : Context) (kind : String) (unit : Nat)
+    (flags value size : BeamArg) : Option (BinSegment × List FullBeam.Src) := do
+  let (endian, _) ← bitsFlags ctx flags
+  match kind with
+  | "string" =>
+    let .Unsigned offset := value | none
+    let .Unsigned length := size | none
+    return (.string (← stringBytes ctx offset.val length.val), [])
+  | "append" | "private_append" =>
+    return (.bits (.defaultSize unit), [← ctx.src value])
+  | "utf8" => return (.utf8, [← ctx.src value])
+  | "utf16" => return (.utf16 endian, [← ctx.src value])
+  | "utf32" => return (.utf32 endian, [← ctx.src value])
+  | "integer" =>
+    return (.integer (.fromOperand unit) endian, [← ctx.src value, ← ctx.src size])
+  | "binary" =>
+    return (.bits (.fromOperand unit), [← ctx.src value, ← ctx.src size])
+  | "float" =>
+    return (.float (.fromOperand unit) endian, [← ctx.src value, ← ctx.src size])
+  | _ => none
+
+private def lowerBinSegments (ctx : Context) :
+    List BeamArg → Option (List BinSegment × List FullBeam.Src)
+  | [] => some ([], [])
+  | kind :: .Unsigned _ :: .Unsigned unit :: flags :: value :: size :: rest => do
+    let (segment, args) ← lowerBinSegment ctx (← atomName ctx.module kind) unit.val flags value size
+    let (tail, restArgs) ← lowerBinSegments ctx rest
+    return (segment :: tail, args ++ restArgs)
+  | _ => none
+
 private def lowerBits (ctx : Context) (op : Nat) (args : List BeamArg) : Option FullBeam.Instr :=
   match op, args with
   | 166, [fail, src, .Unsigned _, dst] => do
@@ -116,10 +166,20 @@ private def lowerBits (ctx : Context) (op : Nat) (args : List BeamArg) : Option 
     return .exec (.bsEnsure width.val none) [← ctx.src ctxArg] [] (← ctx.failTarget fail)
   | 131, [fail, ctxArg, .Unsigned unit] => do
     return .exec (.bsEnsure 0 (some unit.val)) [← ctx.src ctxArg] [] (← ctx.failTarget fail)
+  | 132, [fail, ctxArg, .Unsigned width, .Unsigned offset] => do
+    let byteCount := (width.val + 7) / 8
+    let bytes ← stringBytes ctx offset.val byteCount
+    let expected : BitSlice := ⟨(BitSlice.ofBytes bytes).bits.take width.val⟩
+    return .exec (.bsMatchBits expected) [← ctx.src ctxArg] [] (← ctx.failTarget fail)
+  | 165, [ctxArg, dst, .Unsigned _] => do
+    return .exec .bsGetTail [← ctx.src ctxArg] [← register dst]
   | 167, [ctxArg, dst, .Unsigned _] => do
     return .exec .bsGetPosition [← ctx.src ctxArg] [← register dst]
   | 168, [ctxArg, pos] => do
     return .exec .bsSetPosition [← ctx.src ctxArg, ← ctx.src pos] []
+  | 177, [fail, _, .Unsigned _, .Unsigned _, dst, .List args] => do
+    let (segments, args) ← lowerBinSegments ctx args.val
+    return .exec (.bsCreateBin segments) args [← register dst] (← ctx.failTarget fail)
   | _, _ => none
 
 def Context.recordLayout (ctx : Context) (arg : BeamArg) : Option RecordLayout := do
@@ -181,6 +241,21 @@ private def lowerStructured (ctx : Context) (op : Nat) (args : List BeamArg) :
       ((← ctx.src record) :: (← updates.mapM (ctx.src ∘ Prod.snd))) [← register dst]
   | _, _ => none
 
+private def comparison : Nat → Option Comparison
+  | 39 => some .lt
+  | 40 => some .ge
+  | 41 => some .eq
+  | 42 => some .ne
+  | 44 => some .neExact
+  | _ => none
+
+private def lowerComparison (ctx : Context) (op : Nat) : List BeamArg → Option FullBeam.Instr
+  | [fail, a, b] => do
+    let kind ← comparison op
+    return .exec (.requireComparison kind ctx.link.names)
+      [← ctx.src a, ← ctx.src b] [] (← ctx.failTarget fail)
+  | _ => none
+
 private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
     Option FullBeam.Instr :=
   match op, args with
@@ -192,6 +267,9 @@ private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
   | 2, [.Atom _, .Atom _, .Unsigned _] =>             -- func_info
     some (.raise .error (.lit (.atom atomFunctionClause)) (.lit .nil))
   | 3, [] => some (inert pc)                          -- int_code_end, beyond final instruction
+  | 4, [.Unsigned n, target] => callLocal ctx n target (.keep 0)
+  | 5, [.Unsigned n, target, .Unsigned _] => callLocal ctx n target .tail
+  | 6, [.Unsigned n, target] => callLocal ctx n target .tail
   | 7, [.Unsigned n, .Unsigned i] => callExt ctx n i (.keep 0)
   | 8, [.Unsigned n, .Unsigned i, .Unsigned _] => callExt ctx n i .tail
   | 78, [.Unsigned n, .Unsigned i] => callExt ctx n i .tail
@@ -232,10 +310,14 @@ private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
   | 105, [slot] => return .tryEnd (← register slot)
   | 106, [slot] => return .tryCase (← register slot)
   | 107, [arg] => return .tryCaseEnd (← ctx.src arg)
+  | 108, [trace, reason] =>
+    return .exec .reRaise [← ctx.src trace, ← ctx.src reason] []
   | 112, [.Unsigned n] =>
     return .apply (.reg n.val) (.reg (n.val + 1)) (← arguments n.val) (.keep 0)
   | 113, [.Unsigned n, .Unsigned _] =>
     return .apply (.reg n.val) (.reg (n.val + 1)) (← arguments n.val) .tail
+  | 160, [] => some (.exec .buildStacktrace [.reg 0] [0])
+  | 161, [] => some (.exec .rawRaise [.reg 0, .reg 1, .reg 2] [0])
   | 171, [.Unsigned index, dst, .List captured] => do
     let f ← ctx.module.funs.val[index.val]?
     if captured.length ≠ f.num_free.val then none else
@@ -248,16 +330,76 @@ private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
   | 175, [dst] => return .exec .recvMarkerReserve [] [← register dst]
   | 176, [reference] => return .exec .recvMarkerUse [← ctx.src reference] []
   | 178, [_, .Unsigned n, f] => return .callFun (← ctx.src f) (← arguments n.val) (.keep 0)
-  | _, _ => lowerBits ctx op args <|> lowerStructured ctx op args
+  | _, _ => lowerComparison ctx op args <|> lowerBits ctx op args <|> lowerStructured ctx op args
+
+private inductive MatchCommand where
+  | ensure (width : Nat) (unit : Option Nat)
+  | get (binary : Bool) (flags size : BeamArg) (unit : Nat) (dst : BeamArg)
+  | skip (size : BeamArg)
+  | tail (dst : BeamArg)
+  | equal (width value : Nat)
+
+private def matchCommands (m : BeamModule) : List BeamArg → Option (List MatchCommand)
+  | [] => some []
+  | cmd :: rest =>
+    match atomName m cmd, rest with
+    | some "ensure_at_least", .Unsigned width :: .Unsigned unit :: rest =>
+      (matchCommands m rest).map (.ensure width.val (some unit.val) :: ·)
+    | some "ensure_exactly", .Unsigned width :: rest =>
+      (matchCommands m rest).map (.ensure width.val none :: ·)
+    | some "integer", .Unsigned _ :: flags :: size :: .Unsigned unit :: dst :: rest =>
+      (matchCommands m rest).map (.get false flags size unit.val dst :: ·)
+    | some "binary", .Unsigned _ :: flags :: size :: .Unsigned unit :: dst :: rest =>
+      (matchCommands m rest).map (.get true flags size unit.val dst :: ·)
+    | some "skip", size :: rest =>
+      (matchCommands m rest).map (.skip size :: ·)
+    | some "get_tail", _ :: _ :: dst :: rest =>
+      (matchCommands m rest).map (.tail dst :: ·)
+    | some "=:=", _ :: .Unsigned width :: .Unsigned value :: rest =>
+      if width.val ≤ 64 ∧ value.val < 2 ^ width.val then
+        (matchCommands m rest).map (.equal width.val value.val :: ·)
+      else none
+    | _, _ => none
+termination_by args => args.length
+decreasing_by all_goals (simp only [List.length_cons]; omega)
+
+/-- X and Y register operands address only the first 2048 slots. The scratch
+slot snapshots the match context across writes to operand registers. -/
+private def matchContextSlot : Nat := 2048
+
+private def lowerMatchCommand (ctx : Context) (fail : Option Nat) :
+    MatchCommand → Option FullBeam.Instr
+  | .ensure width unit => some (.exec (.bsEnsure width unit) [.reg matchContextSlot] [] fail)
+  | .get binary flags size unit dst => do
+    let (endian, signed) ← bitsFlags ctx flags
+    let op := if binary then .bsGetBinary unit else .bsGetInteger unit endian signed
+    return .exec op [.reg matchContextSlot, ← ctx.src size] [← register dst]
+  | .skip size => do
+    return .exec (.bsSkip 1) [.reg matchContextSlot, ← ctx.src size] []
+  | .tail dst => do
+    return .exec .bsGetTail [.reg matchContextSlot] [← register dst]
+  | .equal width value =>
+    some (.exec (.bsMatchBits (BitSlice.encodeInteger .big width value))
+      [.reg matchContextSlot] [] fail)
 
 /-- `loop_rec_end` advances the mailbox cursor and then jumps. Its two
-operations occupy consecutive points in the reference program. -/
-def instructionWidth (ins : BeamInstr) : Nat := if ins.opcode.val = 24 then 2 else 1
+operations occupy consecutive points in the reference program. A combined
+bit match similarly reserves one step for its context and one per command. -/
+def instructionWidth (m : BeamModule) (ins : BeamInstr) : Nat :=
+  match ins.opcode.val, ins.args.val with
+  | 24, _ => 2
+  | 182, [_, _, .List args] => 1 + ((matchCommands m args.val).map List.length).getD 0
+  | _, _ => 1
 
 def lowerInstruction (ctx : Context) (pc : Nat) (ins : BeamInstr) :
     Option (List FullBeam.Instr) :=
   match ins.opcode.val, ins.args.val with
   | 24, [target] => return [.exec .recvNext [] [], .jump (← ctx.jumpTarget target)]
+  | 182, [fail, context, .List args] => do
+    let fail ← ctx.failTarget fail
+    let context ← ctx.src context
+    let commands ← matchCommands ctx.module args.val
+    return .exec .move [context] [matchContextSlot] :: (← commands.mapM (lowerMatchCommand ctx fail))
   | op, args => (lowerSingle ctx pc op args).map fun i => [i]
 
 theorem lower_move (ctx : Context) (pc : Nat) (ins : BeamInstr) (src dst : BeamArg)

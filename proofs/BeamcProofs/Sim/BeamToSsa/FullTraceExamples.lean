@@ -127,4 +127,38 @@ theorem constructed_bitstring_survives_map_and_record :
   rw [run_simulates]
   with_unfolding_all rfl
 
+
+private def workerProgram : FullSsa.Program where
+  exports := fun _ _ _ => .undefined
+  blocks := fun _ => #[
+    .control (.callWorker 6 [.i64] [.constant (.i64 5)] (.keepMany [0, 1])),
+    .control (.condBr (.param 2) ⟨2, [(2, .param 1)]⟩ ⟨5, []⟩),
+    .prim ⟨.boxI64, [.param 3], [0], none⟩,
+    .control (.ret (.param 1)),
+    .control (.ret (.constant .nil)),
+    .control (.ret (.constant .nil)),
+    .prim ⟨.checkedI64 .add, [.param 1, .constant (.i64 2)], [0], none⟩,
+    .control (.retMany [.param 1, .constant (.bool true)])]
+
+/-- A worker returns a raw integer and a branch flag. The caller branches on
+the flag, forwards the integer into an edge parameter, and boxes the result. -/
+theorem worker_multi_return_branch :
+    let initial := State.initial ⟨0, 0⟩ (⟨pid, 2, #[], {}, ()⟩ : Process Unit)
+    TracedStep.run (FullSsa.step runtime workerProgram) 7 initial =
+      ([.evReturn (.int 7)], some (.inl (.returned (.int 7)))) := by
+  rfl
+
+private def overflowProgram : FullSsa.Program where
+  exports := fun _ _ _ => .undefined
+  blocks := fun _ => #[
+    .prim ⟨.checkedI64 .add, [.constant (.i64 Int64.maxValue), .constant (.i64 1)], [0], some 2⟩,
+    .control (.ret (.param 1)),
+    .control (.ret (.constant (.atom atomBadarith)))]
+
+theorem checked_i64_overflow_follows_failure_edge :
+    let initial := State.initial ⟨0, 0⟩ (⟨pid, 2, #[], {}, ()⟩ : Process Unit)
+    TracedStep.run (FullSsa.step runtime overflowProgram) 2 initial =
+      ([.evReturn (.atom atomBadarith)], some (.inl (.returned (.atom atomBadarith)))) := by
+  rfl
+
 end BeamcProofs.Sim.BeamToSsa.FullTrace

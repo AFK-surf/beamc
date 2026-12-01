@@ -21,6 +21,8 @@ def lower : FullBeam.Instr → FullSsa.Block
   | .catchEnd slot => .control (.finishCatch slot)
   | .raise cls reason trace =>
     .control (.throwException cls (lowerOperand reason) (lowerOperand trace))
+  | .callLocal target args mode =>
+    .control (.callDirect target (args.map lowerOperand) mode)
   | .callExt modAtom funAtom args mode =>
     .control (.callImport modAtom funAtom (args.map lowerOperand) mode)
   | .callFun funArg args mode =>

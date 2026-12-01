@@ -68,9 +68,29 @@ def execPrim (runtime : Runtime World) (layout : Placement) (s : State World)
         | none => next.raise exception
       transfer.prepend events
 
+private def execEdge (runtime : Runtime World) (layout : Placement) (s : State World)
+    (edge : FullSsa.Edge) : TracedStep (State World) :=
+  match edge.arguments.mapM (fun (dst, operand) =>
+      ((lowerOperand layout s.currentModule operand).read s layout).map (dst, ·)) with
+  | none => .stuck
+  | some args =>
+    let regs := args.foldl (fun regs (dst, value) => FullMachine.RegFile.write regs dst value)
+      s.frame.regs
+    FullMachine.jump runtime (s.withRegs regs) edge.target
+
+private theorem execEdge_correct (runtime : Runtime World) (layout : Placement) (s : State World)
+    (edge : FullSsa.Edge) :
+    execEdge runtime layout s edge = FullSsa.execEdge runtime s edge := by
+  simp only [execEdge, FullSsa.execEdge, lowered_read]
+  rfl
+
 def execTerm (runtime : Runtime World) (exports : FullMachine.Exports)
     (layout : Placement) (s : State World) : FullSsa.Term → TracedStep (State World)
   | .branch target => FullMachine.jump runtime s target
+  | .condBr condition yes no =>
+    match (lowerOperand layout s.currentModule condition).read s layout with
+    | some (.bool value) => execEdge runtime layout s (if value then yes else no)
+    | _ => .stuck
   | .installHandler slot target kind => FullMachine.pushHandler s slot target kind
   | .removeTry slot => FullMachine.tryEnd s slot
   | .landingPad slot => FullMachine.tryCase s slot
@@ -84,6 +104,24 @@ def execTerm (runtime : Runtime World) (exports : FullMachine.Exports)
           (lowerOperand layout s.currentModule stacktrace).read s layout with
     | some v, some tr => s.raise ⟨cls, v, tr⟩
     | _, _ => .stuck
+  | .callDirect target args mode =>
+    match readOperands layout s args with
+    | some values => FullMachine.callLocal runtime s target values mode
+    | none => .stuck
+  | .reenterLocal target args =>
+    match readOperands layout s args with
+    | none => .stuck
+    | some values =>
+      let (trace, next) := s.charge runtime 1
+      let frame : FullMachine.Frame := ⟨⟨s.currentModule, target⟩, fun slot => values[slot]?, [], none⟩
+      .next trace { next with frame }
+  | .callWorker target params args mode =>
+    match readOperands layout s args with
+    | some values =>
+      if CallRep.acceptsAll params values then
+        FullMachine.callLocal runtime s target values mode
+      else .stuck
+    | none => .stuck
   | .callImport modAtom funAtom args mode =>
     match readOperands layout s args with
     | some values => FullMachine.callExt runtime exports s modAtom funAtom values mode
@@ -108,6 +146,10 @@ def execTerm (runtime : Runtime World) (exports : FullMachine.Exports)
     match (lowerOperand layout s.currentModule operand).read s layout with
     | some val => FullMachine.returnValue s val
     | none => .stuck
+  | .retMany operands =>
+    match readOperands layout s operands with
+    | some values => FullMachine.returnValues s values
+    | none => .stuck
 
 /-- The reference Mach effect groups keep the module-local SSA program points.
 Code selection and byte layout subsequently refine these groups. -/
@@ -126,7 +168,7 @@ theorem execPrim_correct (runtime : Runtime World) (layout : Placement) (s : Sta
 theorem execTerm_correct (runtime : Runtime World) (program : FullSsa.Program)
     (layout : Placement) (s : State World) (term : FullSsa.Term) :
     execTerm runtime program.exports layout s term = FullSsa.execTerm runtime program s term := by
-  cases term <;> simp only [execTerm, FullSsa.execTerm, lowered_reads, lowered_read] <;> rfl
+  cases term <;> simp only [execTerm, FullSsa.execTerm, lowered_reads, lowered_read, execEdge_correct] <;> rfl
 
 theorem step_correct (runtime : Runtime World) (program : FullSsa.Program)
     (layout : Placement) (s : State World) :

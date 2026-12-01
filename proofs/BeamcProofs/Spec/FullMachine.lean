@@ -1,5 +1,4 @@
 import BeamcProofs.Spec.FullPrim
-import BeamcProofs.Spec.BeamSpec
 
 namespace BeamcProofs.Spec.FullMachine
 
@@ -40,6 +39,7 @@ structure Frame where
 structure Continuation where
   frame : Frame
   dst : Nat
+  workerDsts : Option (List Nat) := none
 
 structure State (World : Type) where
   frame : Frame
@@ -114,7 +114,7 @@ def tryCase (s : State World) (slot : Nat) : TracedStep (State World) :=
   | some (handler, exc) =>
     if handler.slot == slot && handler.kind == .tryHandler then
       let regs := ((s.frame.regs.write 0 (.atom (Beam.classAtom exc.cls))).write 1
-        exc.reason).write 2 exc.stacktrace
+        exc.reason).write 2 (.rawStacktrace exc.cls exc.stacktrace)
       .next [] { s.advance with frame := { s.advance.frame with regs, caught := none } }
     else .stuck
   | none => .stuck
@@ -137,11 +137,19 @@ def tryCaseEnd (runtime : Runtime World) (s : State World) (value : FullVal) :
     TracedStep (State World) :=
   s.raise ⟨.error, .tuple [.atom runtime.tryClauseAtom, value], .nil⟩
 
-def returnValue (s : State World) (val : FullVal) : TracedStep (State World) :=
+def returnValues (s : State World) (values : List FullVal) : TracedStep (State World) :=
   match s.stack with
-  | [] => .done [.evReturn val] (.returned val)
+  | [] =>
+    match values with
+    | [value] => .done [.evReturn value] (.returned value)
+    | _ => .stuck
   | caller :: stack =>
-    .next [] ⟨{ caller.frame with regs := caller.frame.regs.write caller.dst val }, stack, s.process⟩
+    match caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) values with
+    | some regs => .next [] ⟨{ caller.frame with regs }, stack, s.process⟩
+    | none => .stuck
+
+def returnValue (s : State World) (val : FullVal) : TracedStep (State World) :=
+  returnValues s [val]
 
 /-- An import or dynamic MFA can resolve to an internal function, a BIF or an
 undefined function. The closed-world export table and BIF registry supply it. -/
@@ -155,6 +163,7 @@ abbrev Exports := Nat → Nat → Nat → Export
 
 inductive CallMode where
   | keep (dst : Nat)
+  | keepMany (dsts : List Nat)
   | tail
   deriving Repr
 
@@ -162,14 +171,23 @@ def enterCall (s : State World) (point : Point) (args : List FullVal) (mode : Ca
     TracedStep (State World) :=
   let stack := match mode with
     | .tail => s.stack
-    | .keep dst => ⟨s.advance.frame, dst⟩ :: s.stack
+    | .keep dst => ⟨s.advance.frame, dst, none⟩ :: s.stack
+    | .keepMany dsts => ⟨s.advance.frame, 0, some dsts⟩ :: s.stack
   .next [] ⟨⟨point, fun reg => args[reg]?, [], none⟩, stack, s.process⟩
+
+/-- A direct local call uses a code entry even if the function has no export. -/
+def callLocal (runtime : Runtime World) (s : State World) (pc : Nat)
+    (args : List FullVal) (mode : CallMode) : TracedStep (State World) :=
+  let (tr, next) := s.charge runtime 1
+  (enterCall next ⟨next.currentModule, pc⟩ args mode).prepend tr
 
 private def returnCall (s : State World) (mode : CallMode) (val : FullVal) :
     TracedStep (State World) :=
   match mode with
   | .tail => returnValue s val
   | .keep dst => .next [] (s.advance.withRegs (s.frame.regs.write dst val))
+  | .keepMany [dst] => .next [] (s.advance.withRegs (s.frame.regs.write dst val))
+  | .keepMany _ => .stuck
 
 def invokeExport (runtime : Runtime World) (exports : Exports) (s : State World)
     (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
@@ -255,8 +273,10 @@ theorem returnValue_currentModule (s : State World) (val : FullVal) (caller : Co
     (rest : List Continuation) (h : s.stack = caller :: rest)
     {tr : Trace} {next : State World} (hr : returnValue s val = .next tr next) :
     next.currentModule = caller.frame.point.modAtom := by
-  simp [returnValue, h] at hr
-  obtain ⟨_, rfl⟩ := hr
-  rfl
+  simp only [returnValue, returnValues, h] at hr
+  split at hr
+  · obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl hr
+    rfl
+  · cases hr
 
 end BeamcProofs.Spec.FullMachine
