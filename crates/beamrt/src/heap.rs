@@ -728,38 +728,62 @@ pub(crate) fn for_each_child(t: Eterm, mut visit: impl FnMut(Eterm)) {
     }
 }
 
+#[derive(Clone, Copy)]
+enum SizeFrame {
+    Term(Eterm),
+    Children(&'static [u64]),
+}
+
 /// Number of words `copy_term` will allocate for `t` (no sharing preservation).
 pub fn size_of_term(t: Eterm) -> usize {
     let mut total = 0;
-    let mut stack = Vec::new();
+    let mut stack = term::InlineStack::new();
+    let mut siblings: &[u64] = &[];
     let mut cur = t;
     loop {
         if needs_copy(cur) {
             if cur.is_cons() {
                 total += 2;
                 let head = cur.head();
+                let tail = cur.tail();
                 if needs_copy(head) {
-                    stack.push(head);
+                    if !siblings.is_empty() {
+                        stack.push(SizeFrame::Children(siblings));
+                        siblings = &[];
+                    }
+                    stack.push(SizeFrame::Term(tail));
+                    cur = head;
+                } else {
+                    cur = tail;
                 }
-                cur = cur.tail();
                 continue;
             }
             let hdr = cur.header();
             total += 1 + header_arity(hdr);
-            let mut children = boxed_children(cur, hdr)
-                .iter()
-                .map(|&word| Eterm(word))
-                .filter(|&child| needs_copy(child));
-            if let Some(first) = children.next() {
-                stack.extend(children);
-                cur = first;
+            if let Some((&first, rest)) = boxed_children(cur, hdr).split_first() {
+                if !rest.is_empty() {
+                    // Keep one cursor per level even for wide tuples and flatmaps.
+                    if !siblings.is_empty() {
+                        stack.push(SizeFrame::Children(siblings));
+                    }
+                    siblings = rest;
+                }
+                cur = Eterm(first);
                 continue;
             }
         }
-        match stack.pop() {
-            Some(next) => cur = next,
-            None => return total,
+        if siblings.is_empty() {
+            match stack.pop() {
+                Some(SizeFrame::Term(next)) => {
+                    cur = next;
+                    continue;
+                }
+                Some(SizeFrame::Children(next)) => siblings = next,
+                None => return total,
+            }
         }
+        cur = Eterm(siblings[0]);
+        siblings = &siblings[1..];
     }
 }
 

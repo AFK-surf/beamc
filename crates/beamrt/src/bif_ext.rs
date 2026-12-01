@@ -100,10 +100,9 @@ fn nif_list_out(p: &mut Process, items: &[nh::Term]) -> Eterm {
     heap::make_list(p, &v)
 }
 
-/// A per-thread reusable NIF arena for the ETS BIFs' arguments and results (Track 9C): the
-/// hot calls (`update_counter`, `insert`, `lookup`, ...) no longer allocate and zero a fresh
-/// 8 KiB chunk each. Cleared when the BIF is done (a large arena is freed instead); a nested
-/// use while the thread's arena is taken gets a fresh one of its own.
+/// A reusable arena for ETS BIFs that still use a NIF heap, such as `update_counter`
+/// and match-spec operations. It is cleared when the BIF returns (or freed if it grew
+/// large). A nested call gets its own arena while the thread's slot is in use.
 struct Scratch {
     /// This thread's slot while we hold it, else null (`own` is used).
     slot: *const ScratchSlot,
@@ -195,62 +194,50 @@ pub fn ets_new(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(Eterm(ets::tab_id_term(&tab)))
 }
 
-fn objects(x: Eterm, h: &mut NHeap) -> Result<Vec<nh::Term>, Exc> {
+fn with_objects<R>(x: Eterm, use_objects: impl FnOnce(&[nh::Term]) -> R) -> Result<R, Exc> {
     if x.is_tuple() {
-        return Ok(vec![to_nif(x, h)]);
+        return Ok(use_objects(core::slice::from_ref(&x.0)));
     }
-    let items = list_vec(x)?;
-    Ok(items.into_iter().map(|o| to_nif(o, h)).collect())
+    let len = x.proper_list_len().ok_or_else(Exc::badarg)?;
+    let mut items = Vec::with_capacity(len);
+    items.extend(x.list_iter().map(|o| o.0));
+    Ok(use_objects(&items))
 }
 
 pub fn ets_insert(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let objs = objects(x[1], &mut h)?;
-    charge(p, objs.len());
-    tab.insert(caller(p), &objs).map_err(ets_err)?;
-    Ok(Eterm::TRUE)
+    with_objects(x[1], |objs| {
+        charge(p, objs.len());
+        tab.insert(caller(p), objs).map_err(ets_err)?;
+        Ok(Eterm::TRUE)
+    })?
 }
 
 pub fn ets_insert_new(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let objs = objects(x[1], &mut h)?;
-    charge(p, objs.len());
-    Ok(bool_term(
-        tab.insert_new(caller(p), &objs).map_err(ets_err)?,
-    ))
+    with_objects(x[1], |objs| {
+        charge(p, objs.len());
+        Ok(bool_term(tab.insert_new(caller(p), objs).map_err(ets_err)?))
+    })?
 }
 
 pub fn ets_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let key = to_nif(x[1], &mut h);
-    let objs = tab.lookup(caller(p), key, &mut h).map_err(ets_err)?;
-    Ok(nif_list_out(p, &objs))
+    table(x[0])?
+        .lookup_list(caller(p), x[1].0, p)
+        .map_err(ets_err)
 }
 
 pub fn ets_lookup_element(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
     let pos = small_usize(x[2])?;
-    if pos == 0 {
-        return Err(Exc::badarg());
-    }
-    let mut h = Scratch::take();
-    let key = to_nif(x[1], &mut h);
-    match tab.lookup_element(caller(p), key, pos, &mut h) {
-        Ok(v) => Ok(from_nif(v, p)),
-        // `lookup_element/4`: default when the key is missing.
-        Err(_) if x.len() == 4 && !tab.member(caller(p), key).map_err(ets_err)? => Ok(x[3]),
-        Err(e) => Err(ets_err(e)),
-    }
+    tab.lookup_element_or(caller(p), x[1].0, pos, x.get(3).copied(), p)
+        .map_err(ets_err)
 }
 
 pub fn ets_member(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let key = to_nif(x[1], &mut h);
-    Ok(bool_term(tab.member(caller(p), key).map_err(ets_err)?))
+    Ok(bool_term(
+        table(x[0])?.member(caller(p), x[1].0).map_err(ets_err)?,
+    ))
 }
 
 pub fn ets_delete(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -258,18 +245,14 @@ pub fn ets_delete(p: &mut Process, x: &[Eterm]) -> BifResult {
     if x.len() == 1 {
         ets::delete_table(&tab, caller(p)).map_err(ets_err)?;
     } else {
-        let mut h = Scratch::take();
-        let key = to_nif(x[1], &mut h);
-        tab.delete(caller(p), key).map_err(ets_err)?;
+        tab.delete(caller(p), x[1].0).map_err(ets_err)?;
     }
     Ok(Eterm::TRUE)
 }
 
 pub fn ets_delete_object(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let obj = to_nif(x[1], &mut h);
-    tab.delete_object(caller(p), obj).map_err(ets_err)?;
+    tab.delete_object(caller(p), x[1].0).map_err(ets_err)?;
     Ok(Eterm::TRUE)
 }
 
@@ -281,11 +264,9 @@ pub fn ets_delete_all_objects(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn ets_take(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let tab = table(x[0])?;
-    let mut h = Scratch::take();
-    let key = to_nif(x[1], &mut h);
-    let objs = tab.take(caller(p), key, &mut h).map_err(ets_err)?;
-    Ok(nif_list_out(p, &objs))
+    table(x[0])?
+        .take_list(caller(p), x[1].0, p)
+        .map_err(ets_err)
 }
 
 pub fn ets_update_counter(p: &mut Process, x: &[Eterm]) -> BifResult {

@@ -228,23 +228,38 @@ pub(crate) fn hamt_get(m: Eterm, k: Eterm) -> Option<Eterm> {
     }
 }
 
+/// The entries or child nodes immediately contained in one map node.
+#[derive(Clone, Copy)]
+pub(crate) enum NodeEntries {
+    Flat(&'static [u64], &'static [u64]),
+    Collision(&'static [[u64; 2]]),
+    Children(&'static [u64]),
+}
+
+#[inline]
+pub(crate) fn node_entries(m: Eterm) -> NodeEntries {
+    match meta(m).0 {
+        KIND_FLAT => NodeEntries::Flat(flat_keys(m), flat_vals(m)),
+        KIND_COLL => NodeEntries::Collision(m.payload()[1..].as_chunks::<2>().0),
+        KIND_ROOT => NodeEntries::Children(&m.payload()[2..]),
+        _ => NodeEntries::Children(&m.payload()[1..]),
+    }
+}
+
 pub fn for_each(m: Eterm, f: &mut dyn FnMut(Eterm, Eterm)) {
-    let (kind, x) = meta(m);
-    match kind {
-        KIND_FLAT => {
-            for (k, v) in flat_keys(m).iter().zip(flat_vals(m)) {
-                f(Eterm(*k), Eterm(*v));
+    match node_entries(m) {
+        NodeEntries::Flat(keys, values) => {
+            for (&k, &v) in keys.iter().zip(values) {
+                f(Eterm(k), Eterm(v));
             }
         }
-        KIND_COLL => {
-            let p = &m.payload()[1..];
-            for i in 0..x as usize {
-                f(Eterm(p[2 * i]), Eterm(p[2 * i + 1]));
+        NodeEntries::Collision(entries) => {
+            for &[k, v] in entries {
+                f(Eterm(k), Eterm(v));
             }
         }
-        _ => {
-            let first = if kind == KIND_ROOT { 2 } else { 1 };
-            for &c in &m.payload()[first..] {
+        NodeEntries::Children(children) => {
+            for &c in children {
                 let c = Eterm(c);
                 if c.is_cons() {
                     f(c.head(), c.tail());
