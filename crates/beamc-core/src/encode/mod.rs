@@ -88,8 +88,8 @@ pub enum SymSection {
     Text,
     Rodata,
     Relro,
+    Bss,
 }
-
 /// A symbol defined by the compiled program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefinedSymbol {
@@ -125,7 +125,7 @@ pub struct CompiledProgram {
     pub funcs: Vec<CompiledFunc>,
     pub rodata: Vec<u8>,
     pub relro: Vec<u8>,
-    /// Relocations applied to `relro`.
+    pub literal_bss_size: u32,
     pub relro_relocs: Vec<Relocation>,
     pub symbols: Vec<DefinedSymbol>,
     pub stack_maps: Vec<StackMapEntry>,
@@ -901,7 +901,7 @@ pub fn finish_program(
         global: true,
         is_func: true,
     });
-    emit_data_tables(
+    let literal_bss_size = emit_data_tables(
         prog,
         &mut rodata,
         &mut relro,
@@ -916,6 +916,7 @@ pub fn finish_program(
         funcs,
         rodata,
         relro,
+        literal_bss_size,
         relro_relocs,
         symbols,
         stack_maps,
@@ -1548,200 +1549,7 @@ pub fn serialize_prim(op: &PrimOp, out: &mut Vec<u8>) -> u32 {
 /// Descriptor opcode of primitives that only exist inside `beamc-core` (no `beamrt` handler).
 pub const PRIM_OP_CORE_ONLY: u32 = 0xFFFF_FFFF;
 
-const PURE_LITERALS: &str = "beamc_pure_literals";
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct LiteralRef {
-    offset: u32,
-    readonly: bool,
-}
-
-impl LiteralRef {
-    fn symbol(self) -> &'static str {
-        if self.readonly {
-            PURE_LITERALS
-        } else {
-            abi::SYM_LITERALS
-        }
-    }
-}
-
-struct LiteralObject {
-    word: usize,
-    end: usize,
-    fixups: core::ops::Range<usize>,
-    tag: u32,
-}
-
-/// Lay out immutable objects without pointer fields in shared file-backed storage. Other
-/// objects retain the runtime heap layout and receive native linker relocations. The input
-/// pool is topologically ordered, so children have canonical addresses before their parents.
-fn pack_literals(
-    input: &LitArea,
-    rodata: &mut Vec<u8>,
-    relro: &mut Vec<u8>,
-    relro_relocs: &mut Vec<Relocation>,
-    symbols: &mut Vec<DefinedSymbol>,
-) -> Vec<LiteralRef> {
-    let mut objects: Vec<LiteralObject> = Vec::new();
-    let mut fixup = 0;
-    for (&is_ptr, &offset) in input.is_ptr.iter().zip(&input.ptr_off) {
-        if is_ptr {
-            let word = offset as usize / 8;
-            if let Some(prev) = objects.last_mut() {
-                prev.end = word;
-                while fixup < input.relocs.len() && (input.relocs[fixup].0 as usize) < word {
-                    fixup += 1;
-                }
-                prev.fixups.end = fixup;
-            }
-            objects.push(LiteralObject {
-                word,
-                end: input.words.len(),
-                fixups: fixup..input.relocs.len(),
-                tag: offset % 8,
-            });
-        }
-    }
-    let mut fingerprints = Vec::new();
-    fingerprints.resize(input.words.len(), (0u32, 0u64));
-    let mut order = Vec::with_capacity(objects.len());
-    for (i, obj) in objects.iter().enumerate() {
-        let mut depth = 0;
-        let mut hash = u64::from(obj.tag);
-        let mut fixups = input.relocs[obj.fixups.clone()].iter().peekable();
-        for w in obj.word..obj.end {
-            let value = match fixups.peek() {
-                Some(&&(word, target)) if word as usize == w => {
-                    fixups.next();
-                    let (child_depth, child_hash) = fingerprints[target as usize / 8];
-                    depth = depth.max(child_depth + 1);
-                    child_hash
-                }
-                _ => input.words[w],
-            };
-            hash = (hash.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
-        }
-        fingerprints[obj.word] = (depth, hash);
-        order.push((depth, hash, i));
-    }
-    order.sort_unstable_by_key(|&(depth, hash, _)| (depth, hash));
-
-    let ro_base = rodata.len() as u32;
-    let rel_base = relro.len() as u32;
-    // The descriptor's literal address points to this header. The read-only address
-    // requires one relocation irrespective of how many immutable objects are emitted.
-    relro_relocs.push(Relocation {
-        offset: rel_base,
-        symbol: String::from(PURE_LITERALS),
-        kind: RelocKind::Abs64,
-        addend: 0,
-    });
-    let header_end = relro.len() + core::mem::size_of::<LiteralAreaHeader>();
-    relro.resize(header_end, 0);
-
-    let mut references = Vec::new();
-    references.resize(
-        input.words.len(),
-        LiteralRef {
-            offset: 0,
-            readonly: false,
-        },
-    );
-    let mut previous: Option<(u32, u64, usize)> = None;
-    for (depth, hash, index) in order {
-        let obj = &objects[index];
-        let found = match previous {
-            Some((d, h, last)) if d == depth && h == hash => {
-                let old = &objects[last];
-                let this_words = &input.words[obj.word..obj.end];
-                let old_words = &input.words[old.word..old.end];
-                let this_fixups = &input.relocs[obj.fixups.clone()];
-                let old_fixups = &input.relocs[old.fixups.clone()];
-                if obj.tag == old.tag
-                    && this_words == old_words
-                    && this_fixups.len() == old_fixups.len()
-                    && this_fixups
-                        .iter()
-                        .zip(old_fixups)
-                        .all(|(&(a, x), &(b, y))| {
-                            a as usize - obj.word == b as usize - old.word
-                                && references[x as usize / 8] == references[y as usize / 8]
-                        })
-                {
-                    Some(references[old.word])
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
-        let reference = if let Some(reference) = found {
-            reference
-        } else if obj.fixups.is_empty() {
-            let offset = rodata.len() as u32 - ro_base;
-            for &word in &input.words[obj.word..obj.end] {
-                put_u64(rodata, word);
-            }
-            LiteralRef {
-                offset: offset + obj.tag,
-                readonly: true,
-            }
-        } else {
-            let start = relro.len() as u32;
-            for &word in &input.words[obj.word..obj.end] {
-                put_u64(relro, word);
-            }
-            for &(word, target) in &input.relocs[obj.fixups.clone()] {
-                let child = references[target as usize / 8];
-                relro_relocs.push(Relocation {
-                    offset: start + 8 * (word - obj.word as u32),
-                    symbol: String::from(child.symbol()),
-                    kind: RelocKind::Abs64,
-                    addend: child.offset as i64,
-                });
-            }
-            LiteralRef {
-                offset: start - rel_base + obj.tag,
-                readonly: false,
-            }
-        };
-        references[obj.word] = reference;
-        previous = Some((depth, hash, index));
-    }
-
-    let ro_size = rodata.len() as u32 - ro_base;
-    let rel_size = relro.len() as u32 - rel_base;
-    patch_u32(
-        relro,
-        rel_base as usize + offset_of!(LiteralAreaHeader, ro_len),
-        ro_size,
-    );
-    patch_u32(
-        relro,
-        rel_base as usize + offset_of!(LiteralAreaHeader, relro_len),
-        rel_size,
-    );
-    symbols.push(DefinedSymbol {
-        name: String::from(PURE_LITERALS),
-        section: SymSection::Rodata,
-        offset: ro_base,
-        size: ro_size,
-        global: false,
-        is_func: false,
-    });
-    symbols.push(DefinedSymbol {
-        name: String::from(abi::SYM_LITERALS),
-        section: SymSection::Relro,
-        offset: rel_base,
-        size: rel_size,
-        global: true,
-        is_func: false,
-    });
-    references
-}
-
-/// Emits the two literal areas and the read-only record and primitive tables.
+/// Emits the literal image and the read-only record and primitive tables.
 #[allow(clippy::too_many_arguments)]
 pub fn emit_data_tables(
     prog: &PhysMachProgram,
@@ -1749,14 +1557,12 @@ pub fn emit_data_tables(
     relro: &mut Vec<u8>,
     relro_relocs: &mut Vec<Relocation>,
     symbols: &mut Vec<DefinedSymbol>,
-) -> Result<(), CompileError> {
+) -> Result<u32, CompileError> {
     // Literal area.
     let lit = build_literals(&prog.literals)?;
     align_to(rodata, 8);
     align_to(relro, 8);
-    let ro_base = rodata.len() as u32;
-    let rel_base = relro.len() as u32;
-    let references = pack_literals(&lit, rodata, relro, relro_relocs, symbols);
+    let packed = literals::pack_literals(&lit, rodata, relro, relro_relocs, symbols)?;
     // Root symbols for literals materialized by code.
     let mut used: Vec<bool> = Vec::new();
     used.resize(prog.literals.len(), false);
@@ -1781,11 +1587,11 @@ pub fn emit_data_tables(
     let mut n = 0;
     while n < used.len() {
         if used[n] && lit.is_ptr[n] {
-            let reference = references[lit.ptr_off[n] as usize / 8];
+            let reference = packed.references[lit.ptr_off[n] as usize / 8];
             let (section, base) = if reference.readonly {
-                (SymSection::Rodata, ro_base)
+                (SymSection::Rodata, packed.ro_base)
             } else {
-                (SymSection::Relro, rel_base)
+                (SymSection::Bss, 0)
             };
             symbols.push(DefinedSymbol {
                 name: literal_symbol(n as u32),
@@ -1804,7 +1610,7 @@ pub fn emit_data_tables(
     let rec = rodata.len() as u32;
     TableHeader {
         count: prog.records.len() as u32,
-        extra: LITERAL_OFFSET_TABLE,
+        extra: packed.format(),
     }
     .write_to(rodata);
     let mut first = 0u32;
@@ -1844,7 +1650,7 @@ pub fn emit_data_tables(
                     (0, TERM_THE_NON_VALUE)
                 }
                 Some(node) if lit.is_ptr[node as usize] => {
-                    let reference = references[lit.ptr_off[node as usize] as usize / 8];
+                    let reference = packed.references[lit.ptr_off[node as usize] as usize / 8];
                     let kind = if reference.readonly {
                         RECORD_DEFAULT_RODATA
                     } else {
@@ -1945,7 +1751,7 @@ pub fn emit_data_tables(
         global: true,
         is_func: false,
     });
-    Ok(())
+    Ok(packed.storage_len)
 }
 
 /// Program-global index of the first primitive descriptor of each function.
@@ -1962,11 +1768,12 @@ pub fn prim_bases(prog: &PhysMachProgram) -> Vec<u32> {
 }
 
 use crate::abi_names::tables::{
-    AtomTableEntry, CodeExportEntry, LiteralAreaHeader, OnLoadEntry, PclnFunction, PclnIndexHeader,
+    AtomTableEntry, CodeExportEntry, OnLoadEntry, PclnFunction, PclnIndexHeader,
     PclnLine, PclnParent, PrimTableEntry, RecordTableEntry, RecordTableField, StackMapTableEntry,
-    StackMapTableRoot, TableHeader, CODE_OFFSET_TABLE, COMPACT_PCLN, LITERAL_OFFSET_TABLE,
+    StackMapTableRoot, TableHeader, CODE_OFFSET_TABLE, COMPACT_PCLN,
     ON_LOAD_MODULE_TABLE, RECORD_DEFAULT_IMMEDIATE, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
 use core::mem::{offset_of, size_of};
 
+mod literals;
 mod native;
