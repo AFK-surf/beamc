@@ -5,7 +5,7 @@ use crate::bif::{BifResult, Exc};
 use crate::heap::{self, HeapFrag};
 use crate::process::Process;
 use crate::{gc, scheduler, Eterm};
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{fence, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -18,6 +18,9 @@ static ACTIVE: AtomicU8 = AtomicU8::new(0);
 static LONG_GC: AtomicU64 = AtomicU64::new(0);
 static LARGE_HEAP: AtomicU64 = AtomicU64::new(0);
 static LONG_SCHEDULE: AtomicU64 = AtomicU64::new(0);
+static MQ_LOW: AtomicU64 = AtomicU64::new(0);
+static MQ_HIGH: AtomicU64 = AtomicU64::new(0);
+static MQ_GEN: AtomicU64 = AtomicU64::new(0);
 static MONITOR: Mutex<Registration> = Mutex::new(Registration {
     current: None,
     generation: 0,
@@ -29,13 +32,28 @@ struct Registration {
 }
 
 impl Registration {
-    fn publish_thresholds(&self) {
+    fn replace(&mut self, monitor: Option<(Eterm, Options)>) {
+        self.generation = self.generation.wrapping_add(2);
+        self.current = monitor.map(|(pid, options)| Monitor {
+            pid,
+            generation: self.generation,
+            options,
+        });
         let options = self
             .current
             .map_or_else(Options::default, |monitor| monitor.options);
         LONG_GC.store(options.long_gc, Ordering::Relaxed);
         LARGE_HEAP.store(options.large_heap, Ordering::Relaxed);
         LONG_SCHEDULE.store(options.long_schedule, Ordering::Release);
+
+        // An odd generation marks a threshold update. Readers can skip racing
+        // snapshots without blocking a scheduler on the registration lock.
+        let (low, high) = options.long_message_queue.unwrap_or((0, 0));
+        MQ_GEN.store(self.generation | 1, Ordering::Relaxed);
+        fence(Ordering::Release);
+        MQ_LOW.store(low, Ordering::Relaxed);
+        MQ_HIGH.store(high, Ordering::Relaxed);
+        MQ_GEN.store(self.generation, Ordering::Release);
     }
 }
 
@@ -166,8 +184,7 @@ pub(super) fn legacy(p: &mut Process, args: &[Eterm]) -> BifResult {
             return Err(Exc::badarg());
         }
         if pid == Eterm::UNDEFINED || options.is_nil() {
-            reg.current = None;
-            reg.publish_thresholds();
+            reg.replace(None);
             ACTIVE.store(0, Ordering::Release);
         } else {
             let options = Options::parse(options)?;
@@ -183,13 +200,7 @@ pub(super) fn legacy(p: &mut Process, args: &[Eterm]) -> BifResult {
                 ACTIVE.store(previous_flags, Ordering::Release);
                 return Err(Exc::badarg());
             }
-            reg.generation = reg.generation.wrapping_add(1);
-            reg.current = Some(Monitor {
-                pid,
-                generation: reg.generation,
-                options,
-            });
-            reg.publish_thresholds();
+            reg.replace(Some((pid, options)));
             ACTIVE.store(options.flags(), Ordering::Release);
         }
     }
@@ -203,8 +214,7 @@ pub(crate) fn process_exited(pid: Eterm) {
     }
     let mut reg = registration();
     if reg.current.is_some_and(|monitor| monitor.pid == pid) {
-        reg.current = None;
-        reg.publish_thresholds();
+        reg.replace(None);
         ACTIVE.store(0, Ordering::Release);
     }
 }
@@ -352,9 +362,35 @@ fn location(frag: &mut HeapFrag, pc: usize) -> Eterm {
         })
 }
 
+fn queue_transition(long: bool, length: u64, low: u64, high: u64) -> Option<bool> {
+    if !long && high != 0 && length >= high {
+        Some(true)
+    } else if long && length <= low {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 #[inline]
 pub(crate) fn message_queue_changed(p: &mut Process) {
     if !interested(MESSAGE_QUEUE) {
+        return;
+    }
+    let generation = MQ_GEN.load(Ordering::Acquire);
+    if generation & 1 != 0 {
+        return;
+    }
+    let length = p.mbox.len() as u64;
+    let long = p.long_message_queue == Some(generation);
+    let low = MQ_LOW.load(Ordering::Relaxed);
+    let high = MQ_HIGH.load(Ordering::Relaxed);
+    if queue_transition(long, length, low, high).is_none() {
+        return;
+    }
+    // Pairs with the release fence before the bounds are replaced.
+    fence(Ordering::Acquire);
+    if MQ_GEN.load(Ordering::Relaxed) != generation {
         return;
     }
     let Some(monitor) = monitor(p.pid()) else {
@@ -364,16 +400,10 @@ pub(crate) fn message_queue_changed(p: &mut Process) {
         return;
     };
     let long = p.long_message_queue == Some(monitor.generation);
-    let length = p.mbox.len() as u64;
-    let change = if !long && length >= high {
-        p.long_message_queue = Some(monitor.generation);
-        true
-    } else if long && length <= low {
-        p.long_message_queue = None;
-        false
-    } else {
+    let Some(change) = queue_transition(long, length, low, high) else {
         return;
     };
+    p.long_message_queue = change.then_some(monitor.generation);
     monitor.notify(p.pid(), atom!("long_message_queue"), |_| {
         Eterm::from_bool(change)
     });
