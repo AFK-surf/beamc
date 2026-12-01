@@ -15,7 +15,7 @@ inductive X86Emission : mach.MachOp → Em → OpsState → Em → OpsState → 
       p.val = e.buf.val.length + (x86BranchOpcode cc).length → st'.fix_pos.val = st.fix_pos.val ++ [p] →
       st'.fix_label.val = st.fix_label.val ++ [l] → st'.labels = st.labels → st'.bad = st.bad →
       X86Emission (localBranchOp cc l) e st e' st'
-  | straight {op e st e' bs} : Straight op → BlockX86 bs (effOp op) → bs.length ≤ 10 →
+  | straight {op e st e' bs} : Straight op → BlockX86 bs (effOp op) (EffPre op) → bs.length ≤ 10 →
       e'.buf.val = e.buf.val ++ bs → X86Emission op e st e' st
 
 theorem x86_branch_len (cc : Option mach.Cond) (d : BitVec 32) :

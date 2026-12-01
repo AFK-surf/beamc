@@ -7,6 +7,10 @@ namespace BeamcProofs.Sim
 
 open beamc_core
 
+theorem update_update (f : Nat → BitVec 64) (d : Nat) (a b : BitVec 64) :
+    Function.update (Function.update f d a) d b = Function.update f d b := by
+  funext k; by_cases h : k = d <;> simp [Function.update, h]
+
 def effAluRR3 (op : mach.AluOp) (d n sr : Nat) (m : MState) : MState :=
   (m.set d (aluVal op (m.regs n) (m.regs sr))).setFlags (aluFlags op (m.regs n) (m.regs sr))
 
@@ -24,15 +28,29 @@ def effCmp (a : Nat) (v : BitVec 64) (m : MState) : MState := m.setFlags (some (
 def effOp : mach.MachOp → MState → MState
   | .MovRR d s, m => m.set d.val (m.regs s.val)
   | .MovRI d imm, m => m.set d.val imm.bv
+  | .Load d b off, m => m.load64 d.val b.val off
+  | .Store r b off, m => m.store64 r.val b.val off
+  | .Lea d b off, m => m.set d.val (m.addr b.val off)
   | .AluRR op d s, m => effAluRR op d.val s.val m
   | .AluRI op d imm, m => effAluRI op d.val imm m
+  | .MulOvf d s, m => m.mulOvf d.val s.val
   | .Shift op d amt, m => m.shift op d.val d.val amt
   | .CmpRR a b, m => effCmp a.val (m.regs b.val) m
   | .CmpRI a imm, m => effCmp a.val (imm.bv.signExtend 64) m
+  | .SetCC c d, m =>
+    match m.condition c with
+    | none => m
+    | some r => m.set d.val (boolWord r)
   | _, m => m
 
 @[simp] theorem effOp_pc (op : mach.MachOp) (m : MState) : (effOp op m).pc = m.pc := by
-  cases op <;> rfl
+  cases op <;> first | rfl | (simp only [effOp]; split <;> rfl)
+
+/-- A SetCC source step requires a condition whose truth value is defined. -/
+def EffPre (op : mach.MachOp) (m : MState) : Prop :=
+  match op with
+  | .SetCC c _ => (m.condition c).isSome
+  | _ => True
 
 /-- Straight-line ops (no label, no branch). -/
 def Straight : mach.MachOp → Prop

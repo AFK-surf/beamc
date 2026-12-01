@@ -17,6 +17,13 @@ inductive X86Writes : Inst → BitVec 4 → Prop where
       X86Writes ⟨0, true, [opcode], (aluDigit op).bv.setWidth 4, some (.reg d), bytes⟩ d
   | imulRI {d s bytes} : X86Writes ⟨0, true, [0x69], d, some (.reg s), bytes⟩ d
 
+  | setCC {cc d} : X86Writes ⟨0, false, [0x0F, 0x90#8 + cc], 0, some (.reg d), []⟩ d
+  | movzx8 {d r} : X86Writes ⟨0, true, [0x0F, 0xB6], d, some (.reg r), []⟩ d
+  | load64 {d b off} : X86Writes ⟨0, true, [0x8B], d, some (.mem b off), []⟩ d
+  | lea64 {d b off} : X86Writes ⟨0, true, [0x8D], d, some (.mem b off), []⟩ d
+  | shift {op d amt} :
+      X86Writes ⟨0, true, [0xC1], (shiftDigit op).bv.setWidth 4, some (.reg d), [amt]⟩ d
+
 private theorem write_keep_reds (s : X86St) (d : BitVec 4) (v : BitVec 64) (hd : d ≠ 14) :
     (s.write d v).r 14 = s.r 14 := by
   have hn : 14 ≠ d.toNat := fun h => hd (BitVec.eq_of_toNat_eq h.symm)
@@ -45,6 +52,29 @@ private theorem exec_keep_reds {n s i s'} (he : ExecX86 n s i s') (hi : ¬ X86Wr
     apply write_keep_reds
     rintro rfl
     exact hi .imulRI
+  | setCC =>
+    apply write_keep_reds
+    rintro rfl
+    exact hi .setCC
+  | movzx8 =>
+    apply write_keep_reds
+    rintro rfl
+    exact hi .movzx8
+  | load64 =>
+    apply write_keep_reds
+    rintro rfl
+    exact hi .load64
+  | lea64 =>
+    apply write_keep_reds
+    rintro rfl
+    exact hi .lea64
+  | shift =>
+    simp only [X86St.shift, X86St.adv]
+    split
+    · rfl
+    · apply write_keep_reds
+      rintro rfl
+      exact hi .shift
   | _ => rfl
 
 def X86Ordinary (code : List Std.U8) (s s' : X86St) : Prop :=
@@ -81,6 +111,7 @@ private theorem branch_keep_reds {n s s' d0 d1 d2 d3}
   cases h with
   | movRI hm => rw [← hi] at hm; simp [movImm] at hm
   | @aluRR op r => cases op <;> cases (congrArg Inst.w hi)
+  | setCC => cases (congrArg Inst.rm hi)
   | _ => cases (congrArg Inst.w hi)
 
 private theorem x86_check_debits (code : List Std.U8) (s : X86St) (c : Nat) (s' : X86St)

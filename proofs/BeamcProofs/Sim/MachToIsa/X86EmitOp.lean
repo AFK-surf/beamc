@@ -1,5 +1,9 @@
-/- The extracted x86 emitter emits one decoded instruction per straight-line Mach op. -/
-import BeamcProofs.Sim.MachToIsa.X86Block
+/- The extracted x86 emitter implements each straight-line Mach op with a decoded instruction block. -/
+import BeamcProofs.Sim.MachToIsa.X86BlockMemory
+import BeamcProofs.Sim.MachToIsa.X86BlockShift
+import BeamcProofs.Sim.MachToIsa.X86BlockMul
+import BeamcProofs.Sim.MachToIsa.X86BlockSetCC
+import BeamcProofs.EncodeX86.Memory
 
 open Aeneas Aeneas.Std Result
 
@@ -9,18 +13,22 @@ open beamc_core BeamcProofs BeamcProofs.X86
 
 def FragX86 : mach.MachOp → Prop
   | .Label _ | .Jmp _ => True
-  | .MovRR d s | .AluRR _ d s | .CmpRR d s => d.val < 16 ∧ s.val < 16
-  | .MovRI d _ | .AluRI _ d _ | .CmpRI d _ => d.val < 16
-  | .Jcc c _ => ∀ a b, (cmpCond c a b).isSome
+  | .MovRR d s | .AluRR _ d s | .CmpRR d s | .MulOvf d s => d.val < 16 ∧ s.val < 16
+  | .MovRI d _ | .AluRI _ d _ | .CmpRI d _ | .Shift _ d _ => d.val < 16
+  | .Load d b _ | .Store d b _ | .Lea d b _ => d.val < 16 ∧ b.val < 16
+  | .SetCC c d => d.val < 16 ∧ MachIntCond c
+  | .Jcc c _ => MachIntCond c
   | _ => False
+
+private theorem not_fp_register (r : Std.U8) (hr : r.val < 16) : ¬ r ≥ mach.FPR_BASE := by
+  change ¬ (mach.FPR_BASE : Std.U8).val ≤ r.val
+  rw [show (mach.FPR_BASE : Std.U8).val = 32 by simp [mach.FPR_BASE]]
+  omega
 
 private theorem mov_any_gpr (e : Em) (d s : Std.U8) (hd : d.val < 16) (hs : s.val < 16) :
     encode.x86_64.X86Emitter.mov_any e d s = encode.x86_64.X86Emitter.mov_rr e d s := by
-  have hx (r : Std.U8) (hr : r.val < 16) : ¬ r ≥ mach.FPR_BASE := by
-    change ¬ (mach.FPR_BASE : Std.U8).val ≤ r.val
-    rw [show (mach.FPR_BASE : Std.U8).val = 32 by simp [mach.FPR_BASE]]
-    omega
-  simp only [encode.x86_64.X86Emitter.mov_any, encode.x86_64.is_x, bind_ok, hx d hd, hx s hs,
+  simp only [encode.x86_64.X86Emitter.mov_any, encode.x86_64.is_x, bind_ok,
+    not_fp_register d hd, not_fp_register s hs,
     decide_false, Bool.false_eq_true, ite_false]
 
 private theorem alu_rr_decoded (op : mach.AluOp) (d s : Std.U8) :
@@ -57,7 +65,7 @@ theorem x86_emit_op_straight (e : Em) (st : encode.x86_64.OpsState)
     (hop : ops.val[i.val]? = some op) (hs : Straight op) (hf : FragX86 op)
     (h : e.buf.val.length + 10 ≤ U32.max) :
     ∃ e' bs, encode.x86_64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
-      e'.buf.val = e.buf.val ++ bs ∧ bs.length ≤ 10 ∧ BlockX86 bs (effOp op) := by
+      e'.buf.val = e.buf.val ++ bs ∧ bs.length ≤ 10 ∧ BlockX86 bs (effOp op) (EffPre op) := by
   unfold encode.x86_64.emit_op
   rw [slice_index_ok' ops i op hop, bind_ok]
   cases op with
@@ -68,6 +76,31 @@ theorem x86_emit_op_straight (e : Em) (st : encode.x86_64.OpsState)
   | MovRI d imm =>
     obtain ⟨bs, x, ⟨e', he, hb⟩, hn, hd, hp, hi⟩ := mov_ri_spec e d imm h
     exact ⟨e', bs, by simp only [he, bind_ok], hb, hn, x86_movRI_block hf hd hp hi⟩
+  | Load d b off =>
+    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := load_full_spec e d b off (by omega)
+    exact ⟨e', bs, by simp [encode.x86_64.is_x, not_fp_register d hf.1, he],
+      hb, by omega, x86_load_block hf.1 hf.2 hd⟩
+  | Store d b off =>
+    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := store_full_spec e d b off (by omega)
+    exact ⟨e', bs, by simp [encode.x86_64.is_x, not_fp_register d hf.1, he],
+      hb, by omega, x86_store_block hf.1 hf.2 hd⟩
+  | Lea d b off =>
+    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := lea_full_spec e d b off (by omega)
+    exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega, x86_lea_block hf.1 hf.2 hd⟩
+  | MulOvf d r =>
+    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := BeamcProofs.X86.alu_rr_spec e .Mul d r (by omega)
+    rw [alu_rr_decoded] at hd
+    exact ⟨e', bs, by simp only [he, bind_ok], hb, by simp [hn, aluOpcode],
+      x86_mul_ovf_block hf.1 hf.2 hd⟩
+  | SetCC c d =>
+    obtain ⟨e', he, hb⟩ := setcc_spec e c d (by omega)
+    have h1 : (setCCBytes c d).length ≤ 4 := rr2Bytes_bound _ _ _ _ _
+    have h2 : (movzxBytes d).length ≤ 4 := rr2Bytes_bound _ _ _ _ _
+    exact ⟨e', _, by simp only [he, bind_ok], hb,
+      by rw [List.length_append]; omega, x86_setcc_block c d hf.1⟩
+  | Shift op d amt =>
+    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := shift_spec e op d amt (by omega)
+    exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega, x86_shift_block hf hd⟩
   | AluRR op d s =>
     obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := BeamcProofs.X86.alu_rr_spec e op d s (by omega)
     rw [alu_rr_decoded] at hd

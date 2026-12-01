@@ -14,9 +14,10 @@ abbrev A64PendingMove := Option (Std.U8 × Std.U8)
 /-- A fused move takes a source step without emitting bytes. Its successor then runs
 the instruction block for the pair, starting from the registers before the move. -/
 inductive A64StraightEffect : mach.MachOp → A64PendingMove → A64PendingMove → List (BitVec 32) → Prop
-  | ordinary {op ws} : BlockA64 ws (effOp op) → A64StraightEffect op none none ws
+  | ordinary {op ws} : BlockA64 ws (effOp op) (EffPre op) → A64StraightEffect op none none ws
   | defer {d a} : A64StraightEffect (.MovRR d a) none (some (d, a)) []
-  | fused {op d a ws} : BlockA64 ws (effFusedMove d a op) →
+  | fused {op d a ws} : BlockA64 ws (effFusedMove d a op)
+      (fun m => EffPre op (m.set d.val (m.regs a.val))) →
       A64StraightEffect op (some (d, a)) none ws
 
 /-- One recorded source op, with its exact byte image and changes to the fixup tables. -/
@@ -130,7 +131,7 @@ private theorem a64_emit_next {e0 st0 e st} (ops : Slice mach.MachOp) (pb : Std.
         have he := a64_emit_fused e e' st ops i pb d a next hreg.1 hreg.2 hget hnext hyes
         have defer := A64Emission.straight (e := e) (st := st) (e' := e) (by trivial)
           (A64StraightEffect.defer (d := d) (a := a)) (by decide) (by simp)
-        have fused := A64Emission.straight (st := st) hs (.fused hblock) hlen hbytes
+        have fused := A64Emission.straight (st := st) hs (.fused (fun c p s m hb hp hr _ => hblock c p s m hb hp hr trivial)) hlen hbytes
         exact ⟨2#usize, e', st, he, by decide, by change i.val + 2 ≤ _; omega,
           .snoc (.snoc hprefix hget defer) hnext fused⟩
   · exact one (fun d a _ he _ => False.elim (hm ⟨d, a, he⟩))

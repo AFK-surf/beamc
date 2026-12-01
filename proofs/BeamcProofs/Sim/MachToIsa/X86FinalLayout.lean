@@ -8,7 +8,7 @@ namespace BeamcProofs.Sim
 open beamc_core BeamcProofs BeamcProofs.X86
 
 private theorem straight_emission {op e e' st st'} (h : X86Emission op e st e' st') (hs : Straight op) :
-    ∃ bs, e'.buf.val = e.buf.val ++ bs ∧ BlockX86 bs (effOp op) := by
+    ∃ bs, e'.buf.val = e.buf.val ++ bs ∧ BlockX86 bs (effOp op) (EffPre op) := by
   cases h with
   | label => exact False.elim hs
   | @branch cc _ _ _ _ _ _ _ _ _ _ _ _ => cases cc <;> exact False.elim hs

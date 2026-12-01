@@ -56,9 +56,9 @@ theorem cmp_ri_block (e : encode.aarch64.A64Emitter) (a : Std.U8) (imm : Std.I32
   · obtain ⟨e', w, he, hb, hdw⟩ := cmp_ri_spec e a imm hp.1 hp.2 (by omega)
     refine ⟨e', [w], he, by simp [hb], by simp, block_one hdw fun s m hr => ?_⟩
     refine ⟨_, ExecA64.addSubImm, by simp [A64St.adv, A64St.setF, A64St.wz], ?_⟩
-    simp only [A64St.adv, A64St.setF, A64St.wz, ↓reduceIte, rsp_r5 s a ha.1, hr.1 _ ha,
+    simp only [A64St.adv, A64St.setF, A64St.wz, ↓reduceIte, rsp_r5 s a ha.1, hr.regs _ ha,
       Bool.false_eq_true, BitVec.shiftLeft_zero, imm12_pos imm hp.1 hp.2]
-    exact ⟨hr.1, fun x y hxy => by simp [effCmp, MState.setFlags] at hxy; rw [← hxy.1, ← hxy.2]⟩
+    exact ⟨hr.regs, (fun x y hxy => by simp [effCmp, MState.setFlags] at hxy; rw [← hxy.1, ← hxy.2]), hr.sp, hr.mem, by simp [effCmp, MState.setFlags]⟩
   by_cases hn : imm.val < 0 ∧ -4096 < imm.val
   · obtain ⟨e', w, he, hb, hdw⟩ := cmp_ri_neg_spec e a imm hn.1 hn.2 (by omega)
     refine ⟨e', [w], he, by simp [hb], by simp, block_one hdw fun s m hr => ?_⟩
@@ -66,15 +66,15 @@ theorem cmp_ri_block (e : encode.aarch64.A64Emitter) (a : Std.U8) (imm : Std.I32
     have hkn : ((BitVec.ofNat 12 (-imm.val).toNat).setWidth 64).toNat = (-imm.val).toNat := by
       simp only [BitVec.toNat_setWidth, BitVec.toNat_ofNat]; omega
     refine ⟨_, ExecA64.addSubImm, by simp [A64St.adv, A64St.setF, A64St.wz], ?_⟩
-    simp only [A64St.adv, A64St.setF, A64St.wz, ↓reduceIte, rsp_r5 s a ha.1, hr.1 _ ha,
+    simp only [A64St.adv, A64St.setF, A64St.wz, ↓reduceIte, rsp_r5 s a ha.1, hr.regs _ ha,
       Bool.false_eq_true, BitVec.shiftLeft_zero]
-    refine ⟨hr.1, fun x y hxy => ?_⟩
+    refine ⟨hr.regs, (fun x y hxy => ?_), hr.sp, hr.mem, by simp [effCmp, MState.setFlags]⟩
     simp [effCmp, MState.setFlags] at hxy
     rw [← hxy.1, ← hxy.2, addFlags_eq_subFlags_neg _ _ (by omega) (by omega), hk, BitVec.neg_neg]
   · exact large_block_off (cmp_ri_large_spec e a imm (by omega) h) fun s m hr h16 => by
       refine ⟨_, ExecA64.addSubReg (by decide), by simp [A64St.adv, A64St.setF, A64St.wz], ?_⟩
       simp only [A64St.adv, A64St.setF, A64St.wz, ↓reduceIte, shiftReg_zero, rz16, h16, rel_reg hr ha]
-      exact ⟨hr.1, fun x y hxy => by simp [effCmp, MState.setFlags] at hxy; rw [← hxy.1, ← hxy.2]⟩
+      exact ⟨hr.regs, (fun x y hxy => by simp [effCmp, MState.setFlags] at hxy; rw [← hxy.1, ← hxy.2]), hr.sp, hr.mem, by simp [effCmp, MState.setFlags]⟩
 
 /-- `CmpRR a, b`: `subs xzr, a, b`. -/
 theorem cmp_rr_block (e : encode.aarch64.A64Emitter) (a b : Std.U8) (ha : A64Reg a.val)
@@ -94,7 +94,7 @@ theorem cmp_rr_block (e : encode.aarch64.A64Emitter) (a b : Std.U8) (ha : A64Reg
   simp only [A64St.adv, A64St.setF, hx, A64St.wz, ↓reduceIte, shiftReg_zero,
     show ((0#u32 : Std.U32).bv.setWidth 2 : BitVec 2) = 0 from rfl,
     show ((0#u32 : Std.U32).bv.setWidth 6 : BitVec 6) = 0 from rfl, rel_reg hr ha, rel_reg hr hb]
-  exact ⟨hr.1, fun x y hxy => by simp [effCmp, MState.setFlags] at hxy; rw [← hxy.1, ← hxy.2]⟩
+  exact ⟨hr.regs, (fun x y hxy => by simp [effCmp, MState.setFlags] at hxy; rw [← hxy.1, ← hxy.2]), hr.sp, hr.mem, by simp [effCmp, MState.setFlags]⟩
 
 /-- `MovRR d, s` (GPRs, not fused): `orr d, xzr, s`. -/
 theorem mov_rr_block (e : encode.aarch64.A64Emitter) (d sr : Std.U8) (hd : A64Reg d.val)
@@ -123,7 +123,7 @@ theorem mov_ri_block (e : encode.aarch64.A64Emitter) (d : Std.U8) (imm : Std.U64
       e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ ws.length ≤ 4 ∧
       BlockA64 ws (fun m => m.set d.val imm.bv) := by
   obtain ⟨e', ws, insts, he, hb, hl, hdec, hrd, hrun⟩ := mov_imm_spec e d imm h
-  refine ⟨e', ws, he, hb, hl, fun code p s m hc hp hr => ?_⟩
+  refine ⟨e', ws, he, hb, hl, fun code p s m hc hp hr _ => ?_⟩
   have hd5 := r5_ne31 d hd.1
   have := movrun_exec code (d.bv.setWidth 5) hd5 ws insts s imm.bv (hp ▸ hc) hdec hrd
     ((hrun (s.x (d.bv.setWidth 5).toNat)).1)

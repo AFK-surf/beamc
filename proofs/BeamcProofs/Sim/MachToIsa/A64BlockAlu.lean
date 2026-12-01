@@ -62,9 +62,9 @@ theorem exec_addsub_imm3 (s : A64St) (m : MState) (hr : RegsRel m s) (sub : Bool
       s'.pc = s.pc + 4 ∧ s'.x = Function.update s.x d.val
         (if sub then m.regs n.val - imm12.setWidth 64 else m.regs n.val + imm12.setWidth 64) ∧
       s'.nzcv = (if sub then subFlags (m.regs n.val) (imm12.setWidth 64)
-        else addFlags (m.regs n.val) (imm12.setWidth 64)) := by
-  refine ⟨_, ExecA64.addSubImm, ?_, ?_, ?_⟩ <;>
-    simp [A64St.adv, A64St.setF, wz_r5 s d hd.1, rsp_r5 s n hn.1, hr.1 _ hn]
+        else addFlags (m.regs n.val) (imm12.setWidth 64)) ∧ s'.sp = s.sp ∧ s'.mem = s.mem := by
+  refine ⟨_, ExecA64.addSubImm, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    simp [A64St.adv, A64St.setF, wz_r5 s d hd.1, rsp_r5 s n hn.1, hr.regs _ hn]
 
 /-- `AluRI Add|Sub d, imm` on AArch64 (all three encodings: `imm12`, negated `imm12`, and
 `mov_imm x16` + register form). -/
@@ -80,21 +80,21 @@ theorem alu_ri3_addsub_block (e : encode.aarch64.A64Emitter) (sub : Bool) (d n :
   by_cases hp : 0 ≤ imm.val ∧ imm.val < 4096
   · obtain ⟨e', w, he, hb, hdw⟩ := alu_ri3_addsub_spec e sub d n imm hp.1 hp.2 (by omega)
     refine ⟨e', [w], he, by simp [hb], by simp, block_one hdw fun s m hr => ?_⟩
-    obtain ⟨s', hx, hpc, hxs, hn⟩ := exec_addsub_imm3 s m hr sub d n hd hnreg (imm.bv.setWidth 12)
+    obtain ⟨s', hx, hpc, hxs, hn, hsp, hmem⟩ := exec_addsub_imm3 s m hr sub d n hd hnreg (imm.bv.setWidth 12)
     rw [imm12_pos imm hp.1 hp.2] at hxs hn
-    refine ⟨s', hx, hpc, rel_congr (rel_write hr hd _ _ s'.nzcv ?_) ?_ rfl⟩
+    refine ⟨s', hx, hpc, rel_congr (rel_write hr hd _ _ s'.nzcv ?_) ?_ rfl hsp hmem⟩
     · intro x y hxy; rw [hn]; exact hfl m _ x y hxy
     · rw [hxs]; cases sub <;> simp [aluVal, addSubOp]
   by_cases hn : imm.val < 0 ∧ -4096 < imm.val
   · obtain ⟨e', w, he, hb, hdw⟩ := alu_ri3_addsub_neg_spec e sub d n imm hn.1 hn.2 (by omega)
     refine ⟨e', [w], he, by simp [hb], by simp, block_one hdw fun s m hr => ?_⟩
-    obtain ⟨s', hx, hpc, hxs, hnz⟩ := exec_addsub_imm3 s m hr (!sub) d n hd hnreg
+    obtain ⟨s', hx, hpc, hxs, hnz, hsp, hmem⟩ := exec_addsub_imm3 s m hr (!sub) d n hd hnreg
       (BitVec.ofNat 12 (-imm.val).toNat)
     have hk := imm12_neg imm hn.1 hn.2
     have hkn : ((BitVec.ofNat 12 (-imm.val).toNat).setWidth 64).toNat = (-imm.val).toNat := by
       simp only [BitVec.toNat_setWidth, BitVec.toNat_ofNat]; omega
     rw [hk] at hxs hnz
-    refine ⟨s', hx, hpc, rel_congr (rel_write hr hd _ _ s'.nzcv ?_) ?_ rfl⟩
+    refine ⟨s', hx, hpc, rel_congr (rel_write hr hd _ _ s'.nzcv ?_) ?_ rfl hsp hmem⟩
     · intro x y hxy; rw [hnz]
       cases sub
       · simp [aluFlags, addSubOp] at hxy
