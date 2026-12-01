@@ -8,7 +8,6 @@ use super::resource::{self, ResourceType};
 use crate::bif::Exc;
 use crate::process::Process;
 use crate::term::Eterm;
-use beamc_core::abi;
 use core::ffi::{c_int, c_void};
 use core::marker::PhantomData;
 use std::sync::{atomic::AtomicUsize, RwLock};
@@ -140,10 +139,7 @@ impl<T: Send + Sync> MagicRef<T> {
     }
 
     pub fn get<'a>(&'static self, term: &'a Eterm) -> Option<&'a T> {
-        if !term.is_boxed() || term.subtag() != abi::HDR_RESOURCE_BIN {
-            return None;
-        }
-        let hdr = term.word(0) as *mut resource::ResourceHdr;
+        let hdr = term.resource_ref()?;
         // SAFETY: the term owns a reference and equality verifies the payload type.
         unsafe {
             core::ptr::eq((*hdr).rtype, &self.ty).then(|| &*resource::obj_of(hdr).cast::<T>())

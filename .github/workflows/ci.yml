@@ -17,6 +17,8 @@ jobs:
           components: clippy, rustfmt
       - name: Aeneas subset gate (beamc-core)
         run: bash scripts/check-aeneas-subset.sh
+      - name: Boxed-layout SSOT gate (beamrt)
+        run: bash scripts/check-beamrt-ssot.sh
       - name: Check, test, clippy
         run: |
           cargo check --workspace --all-targets

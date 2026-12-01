@@ -19,9 +19,9 @@
 //! | `HDR_RESOURCE_BIN` | `[0] = *const OffHeapHeader` (raw), `[1] = aux` (raw) | none (MSO list) |
 //! | `HDR_HEAP_BIN` | `[0] = bit size` (raw; runtime-built ones are <= 64 bytes, beamc literals may be larger), `[1..] = bytes` | none |
 //! | `HDR_SUB_BIN` | `[0] = bit size`, `[1] = bit offset` (raw), `[2] = orig heap/refc binary term` | `[2]` |
-//! | `HDR_MAP` | `[0] = meta small` (or a raw key count for beamc literal flatmaps), rest see `map.rs` | all |
+//! | `HDR_MAP` | `[0] = meta small` (`(x << 2) | kind`), rest see `map.rs` | all |
 //! | `HDR_NATIVE_RECORD` | `[0] = module atom`, `[1] = name atom`, `[2..2+n] = field atoms`, `[2+n..2+2n] = values` (beamc literal layout) | all |
-//! | `HDR_EXT_PID/PORT` | `[0] = node atom`, `[1] = id small`, `[2] = creation small` | all |
+//! | `HDR_EXT_PID/PORT` | `[0] = node atom`, `[1] = id small/bignum` (pid packs `serial<<32\|id`), `[2] = creation small` | all |
 //! | `HDR_EXT_REF` | `[0] = node atom`, `[1] = creation small`, `[2..] = id words as smalls` | all |
 //!
 //! Cons cells are two words `[car, cdr]`, `term = ptr | 1`.
@@ -432,6 +432,301 @@ impl Iterator for ListIter {
 }
 
 // ------------------------------------------------------------------------------------------
+// Canonical boxed layout helpers (SSOT for nif/heap, nif_bridge, dist/etf)
+// ------------------------------------------------------------------------------------------
+
+/// Decoded shape of a boxed term, borrowing the term's heap.
+/// Single source of truth for inspecting boxed headers outside the core layout modules.
+#[derive(Debug, Clone, Copy)]
+pub enum BoxedView<'a> {
+    Tuple(&'a [Eterm]),
+    Float(f64),
+    Bignum {
+        neg: bool,
+        limbs: &'a [u64],
+    },
+    Bitstring,
+    Map,
+    Record,
+    LocalRef,
+    ExtRef {
+        node: Eterm,
+        creation: u32,
+        words: [u32; 5],
+        len: usize,
+    },
+    ExtPid {
+        node: Eterm,
+        id: u32,
+        serial: u32,
+        creation: u32,
+    },
+    ExtPort {
+        node: Eterm,
+        id: u64,
+        creation: u32,
+    },
+    Export {
+        module: Eterm,
+        function: Eterm,
+        arity: u8,
+    },
+    Fun {
+        entry: &'static FunEntry,
+        free: &'a [Eterm],
+    },
+    Resource(*mut OffHeapHeader),
+    Unknown(u64),
+}
+
+/// Inspects a boxed term according to the single canonical layout.
+pub fn boxed_view<'a>(t: Eterm) -> BoxedView<'a> {
+    debug_assert!(t.is_boxed());
+    match t.subtag() {
+        abi::HDR_TUPLE => BoxedView::Tuple(t.tuple_elems()),
+        abi::HDR_FLOAT => BoxedView::Float(t.float_value()),
+        abi::HDR_BIGNUM_POS => BoxedView::Bignum {
+            neg: false,
+            limbs: t.payload(),
+        },
+        abi::HDR_BIGNUM_NEG => BoxedView::Bignum {
+            neg: true,
+            limbs: t.payload(),
+        },
+        abi::HDR_HEAP_BIN | abi::HDR_REFC_BIN | abi::HDR_SUB_BIN => BoxedView::Bitstring,
+        abi::HDR_MAP => BoxedView::Map,
+        abi::HDR_NATIVE_RECORD => BoxedView::Record,
+        abi::HDR_REF => BoxedView::LocalRef,
+        abi::HDR_EXT_REF => {
+            let (node, creation, words, len) = ext_ref_parts(t);
+            BoxedView::ExtRef {
+                node,
+                creation,
+                words,
+                len,
+            }
+        }
+        abi::HDR_EXT_PID => {
+            let (node, id, serial, creation) = ext_pid_parts(t);
+            BoxedView::ExtPid {
+                node,
+                id,
+                serial,
+                creation,
+            }
+        }
+        abi::HDR_EXT_PORT => {
+            let (node, id, creation) = ext_port_parts(t);
+            BoxedView::ExtPort { node, id, creation }
+        }
+        abi::HDR_EXPORT => BoxedView::Export {
+            module: t.word_term(0),
+            function: t.word_term(1),
+            arity: t.word_term(2).small_value() as u8,
+        },
+        abi::HDR_FUN => {
+            let entry = unsafe { &*(t.word(0) as *const FunEntry) };
+            let free = unsafe {
+                core::slice::from_raw_parts(
+                    t.boxed_ptr().add(2) as *const Eterm,
+                    t.arity().saturating_sub(1),
+                )
+            };
+            BoxedView::Fun { entry, free }
+        }
+        abi::HDR_RESOURCE_BIN => BoxedView::Resource(t.word(0) as *mut OffHeapHeader),
+        _ => BoxedView::Unknown(t.0),
+    }
+}
+
+/// Extracts an unsigned 64-bit integer from a small or 1-limb positive bignum term.
+#[inline]
+fn term_u64(t: Eterm) -> u64 {
+    if let Some(s) = t.as_small() {
+        s as u64
+    } else if t.is_boxed() && t.subtag() == abi::HDR_BIGNUM_POS && t.arity() >= 1 {
+        t.word(0)
+    } else {
+        0
+    }
+}
+
+/// Extracts the `u32` words (1..=5) of a canonical local `HDR_REF` term.
+///
+/// Supports both the 2-word runtime layout `[unique_id, owner_pid]` and the 4-word
+/// multi-word layout `[w0|(w1<<32), 0, w2|(w3<<32), w4|(len<<32)]` (used when ETF/NIF
+/// supplies 1, 3, 4 or 5 `u32` words).
+pub fn local_ref_words(t: Eterm) -> ([u32; 5], usize) {
+    let a = t.arity();
+    if a == 2 {
+        let id = t.word(0);
+        let owner = t.word(1);
+        if owner == 0 {
+            ([id as u32, (id >> 32) as u32, 0, 0, 0], 2)
+        } else {
+            (
+                [
+                    id as u32,
+                    (id >> 32) as u32,
+                    owner as u32,
+                    (owner >> 32) as u32,
+                    0,
+                ],
+                4,
+            )
+        }
+    } else if a >= 4 {
+        let w01 = t.word(0);
+        let w23 = t.word(2);
+        let w4n = t.word(3);
+        let n = ((w4n >> 32) as usize).clamp(1, 5);
+        (
+            [
+                w01 as u32,
+                (w01 >> 32) as u32,
+                w23 as u32,
+                (w23 >> 32) as u32,
+                w4n as u32,
+            ],
+            n,
+        )
+    } else if a == 1 {
+        ([t.word(0) as u32, 0, 0, 0, 0], 1)
+    } else {
+        ([0; 5], 1)
+    }
+}
+
+/// Builds a canonical `HDR_REF` from 1..=5 `u32` reference words.
+/// 2-word refs use the compact `[id, 0]` layout matching `heap::make_ref(a, id, 0)`.
+pub fn make_local_ref_words<A: crate::heap::TermAlloc + ?Sized>(a: &mut A, words: &[u32]) -> Eterm {
+    let n = words.len().clamp(1, 5);
+    let w0 = words.first().copied().unwrap_or(0) as u64;
+    let w1 = words.get(1).copied().unwrap_or(0) as u64;
+    if n == 2 {
+        return crate::heap::make_ref(a, w0 | (w1 << 32), 0);
+    }
+    let w2 = words.get(2).copied().unwrap_or(0) as u64;
+    let w3 = words.get(3).copied().unwrap_or(0) as u64;
+    let w4 = words.get(4).copied().unwrap_or(0) as u64;
+    let p = a.alloc_words(5);
+    unsafe {
+        *p = header(abi::HDR_REF, 4);
+        *p.add(1) = w0 | (w1 << 32);
+        *p.add(2) = 0; // owner_pid = 0 (not an alias ref)
+        *p.add(3) = w2 | (w3 << 32);
+        *p.add(4) = w4 | ((n as u64) << 32);
+    }
+    Eterm::make_boxed(p)
+}
+
+/// Builds a canonical 3-word `HDR_EXT_PID` (`[node, id_and_serial_int, creation_small]`).
+pub fn make_ext_pid<A: crate::heap::TermAlloc + ?Sized>(
+    a: &mut A,
+    node: Eterm,
+    id: u32,
+    serial: u32,
+    creation: u32,
+) -> Eterm {
+    let combined = ((serial as u64) << 32) | (id as u64);
+    let id_term = crate::heap::make_uint(a, combined);
+    let p = a.alloc_words(4);
+    unsafe {
+        *p = header(abi::HDR_EXT_PID, 3);
+        *p.add(1) = node.0;
+        *p.add(2) = id_term.0;
+        *p.add(3) = Eterm::small(creation as i64).0;
+    }
+    Eterm::make_boxed(p)
+}
+
+/// Decodes a canonical `HDR_EXT_PID` into `(node, id, serial, creation)`.
+pub fn ext_pid_parts(t: Eterm) -> (Eterm, u32, u32, u32) {
+    let node = t.word_term(0);
+    let combined = term_u64(t.word_term(1));
+    let creation = term_u64(t.word_term(2)) as u32;
+    (node, combined as u32, (combined >> 32) as u32, creation)
+}
+
+/// Builds a canonical 3-word `HDR_EXT_PORT` (`[node, id_int, creation_small]`).
+pub fn make_ext_port<A: crate::heap::TermAlloc + ?Sized>(
+    a: &mut A,
+    node: Eterm,
+    id: u64,
+    creation: u32,
+) -> Eterm {
+    let id_term = crate::heap::make_uint(a, id);
+    let p = a.alloc_words(4);
+    unsafe {
+        *p = header(abi::HDR_EXT_PORT, 3);
+        *p.add(1) = node.0;
+        *p.add(2) = id_term.0;
+        *p.add(3) = Eterm::small(creation as i64).0;
+    }
+    Eterm::make_boxed(p)
+}
+
+/// Decodes a canonical `HDR_EXT_PORT` into `(node, id, creation)`.
+pub fn ext_port_parts(t: Eterm) -> (Eterm, u64, u32) {
+    let node = t.word_term(0);
+    let id = term_u64(t.word_term(1));
+    let creation = term_u64(t.word_term(2)) as u32;
+    (node, id, creation)
+}
+
+/// Builds a canonical `HDR_EXT_REF` (`[node, creation_small, w0_small..w(n-1)_small]`).
+pub fn make_ext_ref<A: crate::heap::TermAlloc + ?Sized>(
+    a: &mut A,
+    node: Eterm,
+    creation: u32,
+    words: &[u32],
+) -> Eterm {
+    let n = words.len().clamp(1, 5);
+    let p = a.alloc_words(3 + n);
+    unsafe {
+        *p = header(abi::HDR_EXT_REF, 2 + n);
+        *p.add(1) = node.0;
+        *p.add(2) = Eterm::small(creation as i64).0;
+        for i in 0..n {
+            *p.add(3 + i) = Eterm::small(*words.get(i).unwrap_or(&0) as i64).0;
+        }
+    }
+    Eterm::make_boxed(p)
+}
+
+/// Decodes a canonical `HDR_EXT_REF` into `(node, creation, words, len)`.
+pub fn ext_ref_parts(t: Eterm) -> (Eterm, u32, [u32; 5], usize) {
+    let node = t.word_term(0);
+    let creation = term_u64(t.word_term(1)) as u32;
+    let n = t.arity().saturating_sub(2).clamp(1, 5);
+    let mut words = [0u32; 5];
+    for (i, slot) in words.iter_mut().enumerate().take(n) {
+        if 2 + i < t.arity() {
+            *slot = term_u64(t.word_term(2 + i)) as u32;
+        }
+    }
+    (node, creation, words, n)
+}
+
+/// Builds a canonical 2-word `HDR_RESOURCE_BIN` (`[OffHeapHeader*, 0]`), incrementing its refcount
+/// and registering the object on `a`'s MSO list.
+///
+/// # Safety
+/// `oh` must be a live off-heap resource header the caller holds a reference to.
+pub unsafe fn make_resource_box<A: crate::heap::TermAlloc + ?Sized>(
+    a: &mut A,
+    oh: *mut OffHeapHeader,
+) -> Eterm {
+    crate::heap::offheap_incref(oh);
+    let p = a.alloc_words(3);
+    *p = header(abi::HDR_RESOURCE_BIN, 2);
+    *p.add(1) = oh as u64;
+    *p.add(2) = 0;
+    a.track_offheap(p);
+    Eterm::make_boxed(p)
+}
+
+// ------------------------------------------------------------------------------------------
 // Pid / port / ref identity (local + external), used by ordering and dist.
 // ------------------------------------------------------------------------------------------
 
@@ -448,37 +743,88 @@ pub(crate) fn node_of(t: Eterm) -> Eterm {
     }
 }
 
-fn ident_words(t: Eterm) -> (u64, u64) {
-    if t.is_local_pid() {
-        (t.pid_id(), 0)
-    } else if t.is_local_port() {
-        (t.port_id(), 0)
-    } else if t.is_local_ref() {
-        // The owner is routing metadata for aliases. The global reference ID
-        // survives copying across process, NIF and external-term heaps.
-        (0, t.word(0))
-    } else {
-        match t.subtag() {
-            abi::HDR_EXT_PID | abi::HDR_EXT_PORT => (
-                t.word_term(1).small_value() as u64,
-                t.word_term(2).small_value() as u64,
-            ),
-            abi::HDR_EXT_REF => {
-                let a = t.arity();
-                let hi = if a > 3 {
-                    t.word_term(3).small_value() as u64
-                } else {
-                    0
-                };
-                (hi, t.word_term(2).small_value() as u64)
+fn cmp_ref_words(a: ([u32; 5], usize), b: ([u32; 5], usize)) -> Ordering {
+    a.1.cmp(&b.1).then_with(|| {
+        for i in (0..a.1).rev() {
+            let o = a.0[i].cmp(&b.0[i]);
+            if o != Ordering::Equal {
+                return o;
             }
-            abi::HDR_RESOURCE_BIN => {
-                // The term owns a reference to this resource.
-                let resource = t.word(0) as *const crate::nif::resource::ResourceHdr;
-                (u64::MAX, unsafe { (*resource).ref_id })
-            }
-            _ => (t.word(0), t.word(1)),
         }
+        Ordering::Equal
+    })
+}
+
+fn cmp_ident(a: Eterm, b: Eterm, class: TermClass) -> Ordering {
+    let na = node_of(a);
+    let nb = node_of(b);
+    let o = cmp_atoms(na, nb);
+    if o != Ordering::Equal {
+        return o;
+    }
+    match class {
+        TermClass::Pid => {
+            let (sa, ia, ca) = if a.is_local_pid() {
+                let id = a.pid_id();
+                ((id >> 32) as u32, id as u32, 0u32)
+            } else {
+                let (_, id, serial, creation) = ext_pid_parts(a);
+                (serial, id, creation)
+            };
+            let (sb, ib, cb) = if b.is_local_pid() {
+                let id = b.pid_id();
+                ((id >> 32) as u32, id as u32, 0u32)
+            } else {
+                let (_, id, serial, creation) = ext_pid_parts(b);
+                (serial, id, creation)
+            };
+            (sa, ia, ca).cmp(&(sb, ib, cb))
+        }
+        TermClass::Port => {
+            let (ca, ia) = if a.is_local_port() {
+                (0u32, a.port_id())
+            } else {
+                let (_, id, creation) = ext_port_parts(a);
+                (creation, id)
+            };
+            let (cb, ib) = if b.is_local_port() {
+                (0u32, b.port_id())
+            } else {
+                let (_, id, creation) = ext_port_parts(b);
+                (creation, id)
+            };
+            (ca, ia).cmp(&(cb, ib))
+        }
+        TermClass::Ref => {
+            let kind = |t: Eterm| -> u8 {
+                match t.subtag() {
+                    abi::HDR_REF => 0,
+                    abi::HDR_EXT_REF => 1,
+                    abi::HDR_RESOURCE_BIN => 2,
+                    _ => 3,
+                }
+            };
+            let ka = kind(a);
+            let kb = kind(b);
+            if ka != kb {
+                return ka.cmp(&kb);
+            }
+            match ka {
+                0 => cmp_ref_words(local_ref_words(a), local_ref_words(b)),
+                1 => {
+                    let (_, ca, wa, la) = ext_ref_parts(a);
+                    let (_, cb, wb, lb) = ext_ref_parts(b);
+                    ca.cmp(&cb).then_with(|| cmp_ref_words((wa, la), (wb, lb)))
+                }
+                2 => {
+                    let ra = a.word(0) as *const crate::nif::resource::ResourceHdr;
+                    let rb = b.word(0) as *const crate::nif::resource::ResourceHdr;
+                    unsafe { (*ra).ref_id.cmp(&(*rb).ref_id) }
+                }
+                _ => a.word(0).cmp(&b.word(0)),
+            }
+        }
+        _ => Ordering::Equal,
     }
 }
 
@@ -552,112 +898,207 @@ pub fn eq(a: Eterm, b: Eterm) -> bool {
     a.0 == b.0 || cmp_impl(a, b, false) == Ordering::Equal
 }
 
-fn cmp_impl(mut a: Eterm, mut b: Eterm, exact: bool) -> Ordering {
-    // Loop on the last element of lists/tuples to bound native recursion on long spines.
+fn cmp_impl(a0: Eterm, b0: Eterm, exact0: bool) -> Ordering {
+    // Explicit heap work stack: never recurses on the OS stack even for 200k+ deep
+    // left-nested lists, nested tuples, nested maps, nested records, or nested funs.
+    let mut stack: Vec<(Eterm, Eterm, bool)> = Vec::new();
+    let (mut a, mut b, mut exact) = (a0, b0, exact0);
     loop {
-        if a.0 == b.0 {
-            return Ordering::Equal;
-        }
-        let ca = a.class();
-        let cb = b.class();
-        if ca != cb {
-            return ca.cmp(&cb);
-        }
-        match ca {
-            TermClass::Number => return cmp_numbers(a, b, exact),
-            TermClass::Atom => return cmp_atoms(a, b),
-            TermClass::Nil => return Ordering::Equal,
-            TermClass::Pid | TermClass::Port | TermClass::Ref => {
-                let na = node_of(a);
-                let nb = node_of(b);
-                let o = cmp_atoms(na, nb);
-                if o != Ordering::Equal {
-                    return o;
-                }
-                return ident_words(a).cmp(&ident_words(b));
+        if a.0 != b.0 {
+            let ca = a.class();
+            let cb = b.class();
+            if ca != cb {
+                return ca.cmp(&cb);
             }
-            TermClass::Fun => return cmp_funs(a, b, exact),
-            TermClass::Bitstring => return crate::binary::cmp_bitstrings(a, b),
-            TermClass::Map => return crate::map::cmp_maps(a, b, exact),
-            TermClass::Record => return crate::record::cmp_records(a, b, exact),
-            TermClass::Tuple => {
-                let ea = a.tuple_elems();
-                let eb = b.tuple_elems();
-                if ea.len() != eb.len() {
-                    return ea.len().cmp(&eb.len());
-                }
-                if ea.is_empty() {
-                    return Ordering::Equal;
-                }
-                let last = ea.len() - 1;
-                for i in 0..last {
-                    let o = cmp_impl(ea[i], eb[i], exact);
+            match ca {
+                TermClass::Number => {
+                    let o = cmp_numbers(a, b, exact);
                     if o != Ordering::Equal {
                         return o;
                     }
                 }
-                a = ea[last];
-                b = eb[last];
-            }
-            TermClass::List => {
-                // Walk both spines iteratively.
-                loop {
-                    let o = cmp_impl(a.head(), b.head(), exact);
+                TermClass::Atom => {
+                    let o = cmp_atoms(a, b);
                     if o != Ordering::Equal {
                         return o;
                     }
-                    a = a.tail();
-                    b = b.tail();
-                    if !(a.is_cons() && b.is_cons()) {
+                }
+                TermClass::Nil => {}
+                TermClass::Pid | TermClass::Port | TermClass::Ref => {
+                    let o = cmp_ident(a, b, ca);
+                    if o != Ordering::Equal {
+                        return o;
+                    }
+                }
+                TermClass::Bitstring => {
+                    let o = crate::binary::cmp_bitstrings(a, b);
+                    if o != Ordering::Equal {
+                        return o;
+                    }
+                }
+                TermClass::Fun => {
+                    let ea = a.subtag() == abi::HDR_EXPORT;
+                    let eb = b.subtag() == abi::HDR_EXPORT;
+                    match (ea, eb) {
+                        (true, true) => {
+                            stack.push((a.word_term(2), b.word_term(2), exact));
+                            stack.push((a.word_term(1), b.word_term(1), exact));
+                            a = a.word_term(0);
+                            b = b.word_term(0);
+                            continue;
+                        }
+                        (true, false) => return Ordering::Less,
+                        (false, true) => return Ordering::Greater,
+                        (false, false) => {
+                            let fa = unsafe { &*(a.word(0) as *const FunEntry) };
+                            let fb = unsafe { &*(b.word(0) as *const FunEntry) };
+                            let o = cmp_atoms(Eterm(fa.module), Eterm(fb.module))
+                                .then(fa.index.cmp(&fb.index))
+                                .then(fa.uniq.cmp(&fb.uniq))
+                                .then(fa.code.cmp(&fb.code))
+                                .then(fa.arity.cmp(&fb.arity))
+                                .then(a.arity().cmp(&b.arity()));
+                            if o != Ordering::Equal {
+                                return o;
+                            }
+                            let n = a.arity();
+                            if n > 1 {
+                                for i in (2..n).rev() {
+                                    stack.push((a.word_term(i), b.word_term(i), exact));
+                                }
+                                a = a.word_term(1);
+                                b = b.word_term(1);
+                                continue;
+                            }
+                        }
+                    }
+                }
+                TermClass::Map => {
+                    let sa = crate::map::size(a);
+                    let sb = crate::map::size(b);
+                    if sa != sb {
+                        return sa.cmp(&sb);
+                    }
+                    if sa > 0 {
+                        let ea = crate::map::sorted_entries(a);
+                        let eb = crate::map::sorted_entries(b);
+                        // Values are compared after all keys (LIFO: push values first, then keys).
+                        for i in (0..sa).rev() {
+                            stack.push((ea[i].1, eb[i].1, exact));
+                        }
+                        for i in (1..sa).rev() {
+                            stack.push((ea[i].0, eb[i].0, true));
+                        }
+                        a = ea[0].0;
+                        b = eb[0].0;
+                        exact = true;
+                        continue;
+                    }
+                }
+                TermClass::Record => {
+                    let da = crate::record::desc_of(a);
+                    let db = crate::record::desc_of(b);
+                    if da.id != db.id {
+                        let o = cmp_atoms(da.module, db.module)
+                            .then_with(|| cmp_atoms(da.name, db.name))
+                            .then(da.exported.cmp(&db.exported))
+                            .then(da.fields.len().cmp(&db.fields.len()));
+                        if o != Ordering::Equal {
+                            return o;
+                        }
+                        for (x, y) in da.fields.iter().zip(&db.fields) {
+                            let o = cmp_atoms(*x, *y);
+                            if o != Ordering::Equal {
+                                return o;
+                            }
+                        }
+                    }
+                    let n = crate::record::field_count(a).min(crate::record::field_count(b));
+                    if n > 0 {
+                        for i in (1..n).rev() {
+                            stack.push((
+                                crate::record::value(a, i),
+                                crate::record::value(b, i),
+                                exact,
+                            ));
+                        }
+                        a = crate::record::value(a, 0);
+                        b = crate::record::value(b, 0);
+                        continue;
+                    }
+                }
+                TermClass::Tuple => {
+                    let ea = a.tuple_elems();
+                    let eb = b.tuple_elems();
+                    if ea.len() != eb.len() {
+                        return ea.len().cmp(&eb.len());
+                    }
+                    if !ea.is_empty() {
+                        for i in (1..ea.len()).rev() {
+                            stack.push((ea[i], eb[i], exact));
+                        }
+                        a = ea[0];
+                        b = eb[0];
+                        continue;
+                    }
+                }
+                TermClass::List => {
+                    // Fast path along flat spines of equal or immediate heads without stack growth.
+                    while a.is_cons() && b.is_cons() {
+                        if a.0 == b.0 {
+                            break;
+                        }
+                        let ha = a.head();
+                        let hb = b.head();
+                        if ha.0 == hb.0 {
+                            a = a.tail();
+                            b = b.tail();
+                            continue;
+                        }
+                        if ha.is_immed() && hb.is_immed() {
+                            let ca = ha.class();
+                            let cb = hb.class();
+                            let o = if ca != cb {
+                                ca.cmp(&cb)
+                            } else {
+                                match ca {
+                                    TermClass::Number => ha.small_value().cmp(&hb.small_value()),
+                                    TermClass::Atom => cmp_atoms(ha, hb),
+                                    TermClass::Pid | TermClass::Port => cmp_ident(ha, hb, ca),
+                                    _ => Ordering::Equal,
+                                }
+                            };
+                            if o != Ordering::Equal {
+                                return o;
+                            }
+                            a = a.tail();
+                            b = b.tail();
+                            continue;
+                        }
+                        stack.push((a.tail(), b.tail(), exact));
+                        a = ha;
+                        b = hb;
                         break;
                     }
-                    if a.0 == b.0 {
-                        return Ordering::Equal;
+                    if a.0 != b.0 {
+                        continue;
                     }
                 }
             }
         }
-    }
-}
-
-fn cmp_funs(a: Eterm, b: Eterm, exact: bool) -> Ordering {
-    let ea = a.subtag() == abi::HDR_EXPORT;
-    let eb = b.subtag() == abi::HDR_EXPORT;
-    match (ea, eb) {
-        (true, true) => {
-            for i in 0..3 {
-                let o = cmp_impl(a.word_term(i), b.word_term(i), exact);
-                if o != Ordering::Equal {
-                    return o;
-                }
+        match stack.pop() {
+            Some((na, nb, nex)) => {
+                a = na;
+                b = nb;
+                exact = nex;
             }
-            Ordering::Equal
-        }
-        (true, false) => Ordering::Less,
-        (false, true) => Ordering::Greater,
-        (false, false) => {
-            let fa = unsafe { &*(a.word(0) as *const FunEntry) };
-            let fb = unsafe { &*(b.word(0) as *const FunEntry) };
-            let o = cmp_atoms(Eterm(fa.module), Eterm(fb.module))
-                .then(fa.index.cmp(&fb.index))
-                .then(fa.uniq.cmp(&fb.uniq))
-                .then(a.arity().cmp(&b.arity()));
-            if o != Ordering::Equal {
-                return o;
-            }
-            for i in 1..a.arity() {
-                let o = cmp_impl(a.word_term(i), b.word_term(i), exact);
-                if o != Ordering::Equal {
-                    return o;
-                }
-            }
-            Ordering::Equal
+            None => return Ordering::Equal,
         }
     }
 }
 
 // ------------------------------------------------------------------------------------------
-// Structural hashing (copy-invariant; consistent with `=:=`)
+// Structural hashing (copy-invariant; consistent with `=:=`, strictly iterative)
 // ------------------------------------------------------------------------------------------
 
 #[inline]
@@ -666,82 +1107,243 @@ fn mix(h: u64, v: u64) -> u64 {
     x ^ (x >> 29)
 }
 
+#[inline]
+fn hash_atom_into(mut h: u64, id: u32) -> u64 {
+    let n = atom::name(id).unwrap_or("");
+    h = mix(h, 0xA7);
+    for chunk in n.as_bytes().chunks(8) {
+        let mut w = [0u8; 8];
+        w[..chunk.len()].copy_from_slice(chunk);
+        h = mix(h, u64::from_le_bytes(w));
+    }
+    mix(h, n.len() as u64)
+}
+
+enum HashFrame {
+    Term(Eterm),
+    MapAfterKey {
+        base_h: u64,
+        size: u64,
+        acc: u64,
+        pairs: Vec<(Eterm, Eterm)>,
+        val: Eterm,
+    },
+    MapAfterVal {
+        base_h: u64,
+        size: u64,
+        acc: u64,
+        pairs: Vec<(Eterm, Eterm)>,
+        hk: u64,
+    },
+}
+
 /// Structural 64-bit hash: equal (`=:=`) terms hash equally regardless of heap location.
+/// Strictly iterative on a heap work stack so arbitrary nesting depth never overflows the OS stack.
 pub fn hash_term(t: Eterm, seed: u64) -> u64 {
-    let mut h = seed ^ 0xA076_1D64_78BD_642F;
-    let mut cur = t;
+    let init = seed ^ 0xA076_1D64_78BD_642F;
+    let mut h = init;
+    let mut stack: Vec<HashFrame> = Vec::new();
+    let mut cur = Some(t);
     loop {
-        if cur.is_immed() {
-            if cur.is_atom() {
-                // Atom ids are stable within a node; hash the text so values survive restarts.
-                let n = atom::name(cur.atom_id()).unwrap_or("");
-                h = mix(h, 0xA7);
-                for chunk in n.as_bytes().chunks(8) {
-                    let mut w = [0u8; 8];
-                    w[..chunk.len()].copy_from_slice(chunk);
-                    h = mix(h, u64::from_le_bytes(w));
+        let term = match cur.take() {
+            Some(x) => x,
+            None => match stack.pop() {
+                Some(HashFrame::Term(x)) => x,
+                Some(HashFrame::MapAfterKey {
+                    base_h,
+                    size,
+                    acc,
+                    pairs,
+                    val,
+                }) => {
+                    let hk = h;
+                    stack.push(HashFrame::MapAfterVal {
+                        base_h,
+                        size,
+                        acc,
+                        pairs,
+                        hk,
+                    });
+                    h = init;
+                    cur = Some(val);
+                    continue;
                 }
-                return mix(h, n.len() as u64);
+                Some(HashFrame::MapAfterVal {
+                    base_h,
+                    size,
+                    mut acc,
+                    mut pairs,
+                    hk,
+                }) => {
+                    let hv = h;
+                    acc = acc.wrapping_add(
+                        (hk ^ hv.rotate_left(17)).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                    );
+                    if let Some((k, v)) = pairs.pop() {
+                        stack.push(HashFrame::MapAfterKey {
+                            base_h,
+                            size,
+                            acc,
+                            pairs,
+                            val: v,
+                        });
+                        h = init;
+                        cur = Some(k);
+                    } else {
+                        h = base_h ^ acc ^ size;
+                    }
+                    continue;
+                }
+                None => return h,
+            },
+        };
+        if term.is_immed() {
+            if term.is_atom() {
+                h = hash_atom_into(h, term.atom_id());
+            } else {
+                h = mix(h, term.0);
             }
-            return mix(h, cur.0);
-        }
-        if cur.is_cons() {
-            h = mix(h, 0x11);
-            h = mix(h, hash_term(cur.head(), seed));
-            cur = cur.tail();
             continue;
         }
-        let hdr = cur.header();
-        let st = header_subtag(hdr);
-        h = mix(h, st | ((cur.arity() as u64) << 8));
-        match st {
-            abi::HDR_TUPLE
-            | abi::HDR_EXPORT
-            | abi::HDR_EXT_PID
-            | abi::HDR_EXT_PORT
-            | abi::HDR_EXT_REF => {
-                for &w in cur.payload() {
-                    h = mix(h, hash_term(Eterm(w), seed));
+        if term.is_cons() {
+            // Fast loop along flat spines of immediate heads without pushing to the stack.
+            let mut list = term;
+            loop {
+                h = mix(h, 0x11);
+                let hd = list.head();
+                let tl = list.tail();
+                if hd.is_immed() {
+                    if hd.is_atom() {
+                        h = hash_atom_into(h, hd.atom_id());
+                    } else {
+                        h = mix(h, hd.0);
+                    }
+                    if tl.is_cons() {
+                        list = tl;
+                        continue;
+                    }
+                    cur = Some(tl);
+                    break;
+                } else {
+                    stack.push(HashFrame::Term(tl));
+                    cur = Some(hd);
+                    break;
                 }
-                return h;
+            }
+            continue;
+        }
+        let hdr = term.header();
+        let st = header_subtag(hdr);
+        match st {
+            abi::HDR_TUPLE | abi::HDR_EXPORT => {
+                h = mix(h, st | ((term.arity() as u64) << 8));
+                let payload = term.payload();
+                if let Some((&first, rest)) = payload.split_first() {
+                    for &w in rest.iter().rev() {
+                        stack.push(HashFrame::Term(Eterm(w)));
+                    }
+                    cur = Some(Eterm(first));
+                }
+            }
+            abi::HDR_EXT_PID => {
+                let (node, id, serial, creation) = ext_pid_parts(term);
+                h = mix(h, st);
+                h = hash_atom_into(h, node.atom_id());
+                h = mix(h, ((serial as u64) << 32) | id as u64);
+                h = mix(h, creation as u64);
+            }
+            abi::HDR_EXT_PORT => {
+                let (node, id, creation) = ext_port_parts(term);
+                h = mix(h, st);
+                h = hash_atom_into(h, node.atom_id());
+                h = mix(h, id);
+                h = mix(h, creation as u64);
+            }
+            abi::HDR_EXT_REF => {
+                let (node, creation, words, len) = ext_ref_parts(term);
+                h = mix(h, st | ((len as u64) << 8));
+                h = hash_atom_into(h, node.atom_id());
+                h = mix(h, creation as u64);
+                for &w in &words[..len] {
+                    h = mix(h, w as u64);
+                }
+            }
+            abi::HDR_REF => {
+                let (words, len) = local_ref_words(term);
+                h = mix(h, st | ((len as u64) << 8));
+                for &w in &words[..len] {
+                    h = mix(h, w as u64);
+                }
             }
             abi::HDR_NATIVE_RECORD => {
-                let d = crate::record::desc_of(cur);
-                h = mix(h, hash_term(d.module, seed));
-                h = mix(h, hash_term(d.name, seed));
-                for i in 0..crate::record::field_count(cur) {
-                    h = mix(h, hash_term(crate::record::value(cur, i), seed));
+                let d = crate::record::desc_of(term);
+                let n = crate::record::field_count(term);
+                h = mix(h, st | ((n as u64) << 8));
+                h = hash_atom_into(h, d.module.atom_id());
+                h = hash_atom_into(h, d.name.atom_id());
+                if n > 0 {
+                    for i in (1..n).rev() {
+                        stack.push(HashFrame::Term(crate::record::value(term, i)));
+                    }
+                    cur = Some(crate::record::value(term, 0));
                 }
-                return h;
             }
-            abi::HDR_MAP => return crate::map::hash_map(cur, seed, h),
-            abi::HDR_FUN => {
-                let fe = unsafe { &*(cur.word(0) as *const FunEntry) };
-                h = mix(h, hash_term(Eterm(fe.module), seed));
-                h = mix(h, ((fe.index as u64) << 32) | fe.uniq as u64);
-                for &w in &cur.payload()[1..] {
-                    h = mix(h, hash_term(Eterm(w), seed));
+            abi::HDR_MAP => {
+                let n = crate::map::size(term);
+                h = mix(h, st | ((n as u64) << 8));
+                let mut pairs = Vec::with_capacity(n);
+                crate::map::for_each(term, &mut |k, v| pairs.push((k, v)));
+                if let Some((k, v)) = pairs.pop() {
+                    stack.push(HashFrame::MapAfterKey {
+                        base_h: h,
+                        size: n as u64,
+                        acc: 0,
+                        pairs,
+                        val: v,
+                    });
+                    h = init;
+                    cur = Some(k);
+                } else {
+                    h ^= 0;
                 }
-                return h;
+            }
+            abi::HDR_FUN => {
+                let fe = unsafe { &*(term.word(0) as *const FunEntry) };
+                h = mix(h, st | ((term.arity() as u64) << 8));
+                h = hash_atom_into(h, Eterm(fe.module).atom_id());
+                h = mix(h, ((fe.index as u64) << 32) | fe.uniq as u64);
+                h = mix(h, fe.code as u64);
+                let free = &term.payload()[1..];
+                if let Some((&first, rest)) = free.split_first() {
+                    for &w in rest.iter().rev() {
+                        stack.push(HashFrame::Term(Eterm(w)));
+                    }
+                    cur = Some(Eterm(first));
+                }
             }
             abi::HDR_REFC_BIN | abi::HDR_HEAP_BIN | abi::HDR_SUB_BIN => {
-                let bits = crate::binary::bit_size(cur);
-                let bytes = crate::binary::to_bytes(cur);
+                // Canonical hash independent of heap/refc/sub-binary representation.
+                let bits = crate::binary::bit_size(term);
+                let bytes = crate::binary::to_bytes(term);
+                h = mix(h, abi::HDR_HEAP_BIN);
                 h = mix(h, bits);
                 for chunk in bytes.chunks(8) {
                     let mut w = [0u8; 8];
                     w[..chunk.len()].copy_from_slice(chunk);
                     h = mix(h, u64::from_le_bytes(w));
                 }
-                return h;
             }
-            abi::HDR_REF => return mix(h, cur.word(0)),
+            abi::HDR_RESOURCE_BIN => {
+                let resource = term.word(0) as *const crate::nif::resource::ResourceHdr;
+                h = mix(h, st);
+                h = mix(h, unsafe { (*resource).ref_id });
+            }
             _ => {
-                // Bignums, floats and resources: raw payload identity.
-                for &w in cur.payload() {
+                // Bignums, floats: raw payload identity.
+                h = mix(h, st | ((term.arity() as u64) << 8));
+                for &w in term.payload() {
                     h = mix(h, w);
                 }
-                return h;
             }
         }
     }
@@ -864,7 +1466,8 @@ fn fmt_term(t: Eterm, f: &mut impl fmt::Write, depth: usize, lim: &mut PrintLimi
         return f.write_str("THE_NON_VALUE");
     }
     if t.is_local_pid() {
-        return write!(f, "<0.{}.0>", t.pid_id());
+        let id = t.pid_id();
+        return write!(f, "<0.{}.{}>", id & 0xFFFF_FFFF, id >> 32);
     }
     if t.is_local_port() {
         return write!(f, "#Port<0.{}>", t.port_id());
@@ -932,7 +1535,14 @@ fn fmt_term(t: Eterm, f: &mut impl fmt::Write, depth: usize, lim: &mut PrintLimi
         abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG => {
             f.write_str(&crate::bignum::to_string_radix(t, 10))
         }
-        abi::HDR_REF => write!(f, "#Ref<0.{}.{}>", t.word(1), t.word(0)),
+        abi::HDR_REF => {
+            let (words, len) = local_ref_words(t);
+            f.write_str("#Ref<0")?;
+            for &w in words[..len].iter().rev() {
+                write!(f, ".{w}")?;
+            }
+            f.write_str(">")
+        }
         abi::HDR_FUN => {
             let fe = unsafe { &*(t.word(0) as *const FunEntry) };
             write!(
@@ -1025,17 +1635,27 @@ fn fmt_term(t: Eterm, f: &mut impl fmt::Write, depth: usize, lim: &mut PrintLimi
             f.write_str("}")
         }
         abi::HDR_EXT_PID => {
-            write!(f, "<")?;
-            fmt_term(t.word_term(0), f, depth + 1, lim)?;
+            let (node, id, serial, _) = ext_pid_parts(t);
             write!(
                 f,
-                ".{}.{}>",
-                t.word_term(1).small_value(),
-                t.word_term(2).small_value()
+                "<{}.{}.{}>",
+                atom::name(node.atom_id()).unwrap_or("?"),
+                id,
+                serial
             )
         }
-        abi::HDR_EXT_PORT => write!(f, "#Port<ext.{}>", t.word_term(1).small_value()),
-        abi::HDR_EXT_REF => write!(f, "#Ref<ext.{}>", t.word_term(2).small_value()),
+        abi::HDR_EXT_PORT => {
+            let (node, id, _) = ext_port_parts(t);
+            write!(f, "#Port<{}.{}>", atom::name(node.atom_id()).unwrap_or("?"), id)
+        }
+        abi::HDR_EXT_REF => {
+            let (node, _, words, len) = ext_ref_parts(t);
+            write!(f, "#Ref<{}", atom::name(node.atom_id()).unwrap_or("?"))?;
+            for &w in words[..len].iter().rev() {
+                write!(f, ".{w}")?;
+            }
+            f.write_str(">")
+        }
         abi::HDR_RESOURCE_BIN => {
             let resource = t.word(0) as *const crate::nif::resource::ResourceHdr;
             crate::nif::resource::format_ref(f, unsafe { (*resource).ref_id })

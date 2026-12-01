@@ -1,8 +1,8 @@
 //! Maps: flat small maps (<= 32 keys, keys sorted in map-key order) and persistent HAMT
 //! large maps. All payload words are terms so the GC scans maps like tuples.
 //!
-//! Layouts (`HDR_MAP`, `meta` is a small integer `(x << 2) | kind`):
-//! * flat (kind 0):       `[hdr][meta n<<2|0][k0..k(n-1)][v0..v(n-1)]` (beamc literals: `[hdr][n][k..][v..]`)
+//! Layouts (`HDR_MAP`, `meta` is always a small integer `(x << 2) | kind`):
+//! * flat (kind 0):       `[hdr][meta n<<2|0][k0..k(n-1)][v0..v(n-1)]` (both runtime and beamc literals)
 //! * HAMT root (kind 2):  `[hdr][meta bitmap<<2|2][size][children...]`
 //! * HAMT inner (kind 1): `[hdr][meta bitmap<<2|1][children...]`
 //! * collision (kind 3):  `[hdr][meta n<<2|3][k0 v0 k1 v1 ...]`
@@ -23,18 +23,12 @@ const KIND_COLL: i64 = 3;
 const BITS: u32 = 5;
 const MAX_DEPTH: u32 = 12;
 
-/// `(kind, x)` of a map node. beamc literal flatmaps (`encode::build_literals`) store the raw
-/// key count instead of a small-integer meta word; they live in the read-only literal area
-/// (never copied by the GC), so a raw count is accepted as a flat map.
+/// `(kind, x)` of a map node. Both runtime maps and beamc literal flatmaps
+/// (`encode::build_literals`) store `meta` as the canonical small integer `(x << 2) | kind`.
 #[inline]
 fn meta(m: Eterm) -> (i64, i64) {
-    let w = m.word(0);
-    if w & abi::TAG_SMALL_MASK == abi::TAG_SMALL {
-        let v = Eterm(w).small_value();
-        (v & 3, v >> 2)
-    } else {
-        (KIND_FLAT, w as i64)
-    }
+    let v = m.word_term(0).small_value();
+    (v & 3, v >> 2)
 }
 
 #[inline]
@@ -119,6 +113,19 @@ fn flat_keys(m: Eterm) -> &'static [u64] {
 fn flat_vals(m: Eterm) -> &'static [u64] {
     let n = meta(m).1 as usize;
     &m.payload()[1 + n..1 + 2 * n]
+}
+
+/// Returns `(keys, vals)` slices if `m` is a flat map, or `None` if `m` is a HAMT map.
+pub fn flat_parts(m: Eterm) -> Option<(&'static [u64], &'static [u64])> {
+    if !m.is_map() {
+        return None;
+    }
+    let (kind, _) = meta(m);
+    if kind == KIND_FLAT {
+        Some((flat_keys(m), flat_vals(m)))
+    } else {
+        None
+    }
 }
 
 /// Address of the value word of key `k` in the flat map `m`, if `m` is a flat map holding
@@ -215,7 +222,10 @@ pub fn for_each(m: Eterm, f: &mut dyn FnMut(Eterm, Eterm)) {
 pub fn sorted_entries(m: Eterm) -> Vec<(Eterm, Eterm)> {
     let mut v = Vec::with_capacity(size(m));
     for_each(m, &mut |k, val| v.push((k, val)));
-    if meta(m).0 != KIND_FLAT {
+    let already_sorted = meta(m).0 == KIND_FLAT
+        && v.windows(2)
+            .all(|w| term::cmp_exact(w[0].0, w[1].0) != Ordering::Greater);
+    if !already_sorted {
         v.sort_by(|a, b| term::cmp_exact(a.0, b.0));
     }
     v
