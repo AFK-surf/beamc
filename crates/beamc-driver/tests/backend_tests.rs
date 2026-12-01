@@ -1047,6 +1047,7 @@ fn aarch64_long_calls_and_tail_branches_use_branch_islands() {
                 frame_size: 0,
                 num_labels: 0,
                 ops: vec![MachOp::Ret],
+                jump_tables: Vec::new(),
                 safepoints: Vec::new(),
                 regalloc: FuncRegAllocWitness {
                     func: FuncId(id),
@@ -1920,6 +1921,7 @@ u64 beamrt_make_fun_thunk(void *c, u64 xentry, u64 arity, u64 nfree) { return 0x
 u64 beamrt_prim_thunk(void *c, u64 desc, u64 nargs) { return 0; }
 u64 beamrt_send_thunk(void *c, u64 p, u64 m, u64 u) { return m; }
 u64 beamrt_recv_peek_thunk(void *c) { return 0x13; }
+u64 beamrt_recv_next_thunk(void *c) { return 0; }
 u64 beamrt_recv_wait_thunk(void *c, u64 t) { return 1; }
 void beamrt_recv_remove_thunk(void *c) {}
 u64 beamrt_bs_start_match_thunk(void *c, void *ms, u64 bin) { return 0x0B; }

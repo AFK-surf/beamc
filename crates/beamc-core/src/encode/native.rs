@@ -1,77 +1,116 @@
 //! Lower process-stack runtime calls onto the ordinary call encoder. This
 //! reuses its local branch fixups and return-address safepoint bookkeeping.
 
-use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::abi_names::native_thunk::{A64_GROW_FRAME, A64_GROW_LINK, X86_GROW_FRAME};
+use crate::abi_names::native_thunk::{NativeThunk, A64_GROW_FRAME, A64_GROW_LINK, X86_GROW_FRAME};
 use crate::mach::{MachOp, RtSym, NO_SAFEPOINT};
-use crate::{native_thunks, Target};
 
-use super::{FuncFixup, RelocKind, Relocation};
+use super::{enc_err, patch_u32, FuncFixup, RelocKind, Relocation};
+use crate::CompileError;
 
-macro_rules! thunk_symbols {
-    ($grow:ident => $grow_name:ident; $($rt:ident => $name:ident, $module:ident::$helper:ident;)*) => {
-        const SYMBOLS: [&str; RtSym::BsMatch as usize + 1] = {
-            let mut names = [""; RtSym::BsMatch as usize + 1];
-            names[RtSym::$grow as usize] = stringify!($grow_name);
-            $( names[RtSym::$rt as usize] = stringify!($name); )*
-            names
-        };
-    };
-}
-native_thunks!(thunk_symbols);
-
-const _: () = {
-    let mut i = 0;
-    while i < SYMBOLS.len() {
-        assert!(!SYMBOLS[i].is_empty());
-        i += 1;
-    }
-};
-
-// These ids only live between this lowering and relocation collection. The
-// compact calls never enter the compiled program's internal function fixups.
-const FIRST_NATIVE: u32 = u32::MAX - (SYMBOLS.len() as u32 - 1);
-
-fn thunk_call(sym: RtSym, safepoint: u32) -> MachOp {
+fn thunk_call(sym: NativeThunk, safepoint: u32) -> MachOp {
     MachOp::CallFunc {
-        func: FIRST_NATIVE + sym as u32,
+        func: sym.func_id(),
         safepoint,
     }
 }
 
-pub(super) fn compact_calls(ops: &[MachOp], target: Target) -> Cow<'_, [MachOp]> {
-    let mut start = 0;
-    while start < ops.len() && !matches!(ops[start], MachOp::CallRt { .. } | MachOp::GrowStack { .. }) {
-        start += 1;
-    }
-    if start == ops.len() {
-        return Cow::Borrowed(ops);
-    }
-    let mut lowered = Vec::with_capacity(ops.len());
-    lowered.extend_from_slice(&ops[..start]);
-    for op in &ops[start..] {
-        match *op {
-            MachOp::CallRt { sym, safepoint } => lowered.push(thunk_call(sym, safepoint)),
-            MachOp::GrowStack { frame } => {
-                let dst = if target == Target::LinuxX86_64 {
-                    X86_GROW_FRAME
-                } else {
-                    lowered.push(MachOp::MovRR {
-                        dst: A64_GROW_LINK,
-                        src: 30,
-                    });
-                    A64_GROW_FRAME
-                };
-                lowered.push(MachOp::MovRI { dst, imm: u64::from(frame) });
-                lowered.push(thunk_call(RtSym::GrowStack, NO_SAFEPOINT));
+pub(super) fn runtime_call(sym: RtSym, safepoint: u32) -> MachOp {
+    thunk_call(NativeThunk::from_rt(sym), safepoint)
+}
+
+pub(super) fn x86_grow_stack(frame: u32) -> [MachOp; 2] {
+    [
+        MachOp::MovRI { dst: X86_GROW_FRAME, imm: u64::from(frame) },
+        thunk_call(NativeThunk::GrowStack, NO_SAFEPOINT),
+    ]
+}
+
+pub(super) fn aarch64_grow_stack(frame: u32) -> [MachOp; 3] {
+    [
+        MachOp::MovRR { dst: A64_GROW_LINK, src: 30 },
+        MachOp::MovRI { dst: A64_GROW_FRAME, imm: u64::from(frame) },
+        thunk_call(NativeThunk::GrowStack, NO_SAFEPOINT),
+    ]
+}
+
+// Ordinary operations retain the original slice and its lookahead for
+// AArch64 move fusion. Only the lowered call itself needs temporary storage.
+macro_rules! emit_compact_ops {
+    ($e:expr, $st:expr, $f:expr, $prim_base:expr, $emit:ident, $grow:ident) => {{
+        use $crate::encode::native::{runtime_call, $grow};
+
+        let ops = &$f.ops;
+        let tables = &$f.jump_tables;
+        let mut table_offsets = Vec::with_capacity(tables.len());
+        let mut i = 0;
+        while i < ops.len() {
+            match ops[i] {
+                MachOp::Label(label)
+                    if tables.get(table_offsets.len()).is_some_and(|table| table.dispatch == label) =>
+                {
+                    $emit($e, $st, ops, i, $prim_base);
+                    i += 1;
+                    let Some(MachOp::TailJmpInd { reg }) = ops.get(i) else {
+                        return Err(enc_err("jump table is missing its indirect dispatch"));
+                    };
+                    let size = tables[table_offsets.len()].targets.len();
+                    table_offsets.push(emit_jump_table($e, *reg, size));
+                    i += 1;
+                    if matches!(ops.get(i), Some(MachOp::Trap)) {
+                        i += 1;
+                    }
+                }
+                MachOp::CallRt { sym, safepoint } => {
+                    $emit($e, $st, &[runtime_call(sym, safepoint)], 0, $prim_base);
+                    i += 1;
+                }
+                MachOp::GrowStack { frame } => {
+                    let expanded = $grow(frame);
+                    let mut j = 0;
+                    while j < expanded.len() {
+                        j += $emit($e, $st, &expanded, j, $prim_base);
+                    }
+                    i += 1;
+                }
+                _ => i += $emit($e, $st, ops, i, $prim_base),
             }
-            _ => lowered.push(op.clone()),
         }
+        table_offsets
+    }};
+}
+pub(super) use emit_compact_ops;
+
+// Give each dispatch a local, signed, table-relative displacement. The text
+// can move as a unit without either object or dynamic relocations.
+pub(super) fn patch_jump_tables(
+    text: &mut [u8],
+    offsets: &[u32],
+    tables: &[crate::mach::JumpTable],
+    labels: &[u32],
+) -> Result<(), CompileError> {
+    if offsets.len() != tables.len() {
+        return Err(enc_err("jump table is missing its dispatch label"));
     }
-    Cow::Owned(lowered)
+    for (&base, table) in offsets.iter().zip(tables) {
+        patch_jump_table(text, base, &table.targets, labels)?;
+    }
+    Ok(())
+}
+
+fn patch_jump_table(text: &mut [u8], base: u32, targets: &[u32], labels: &[u32]) -> Result<(), CompileError> {
+    for (i, &label) in targets.iter().enumerate() {
+        let target = labels.get(label as usize).copied().unwrap_or(u32::MAX);
+        if target == u32::MAX {
+            return Err(enc_err("jump table has an undefined target"));
+        }
+        let delta = i32::try_from(i64::from(target) - i64::from(base))
+            .map_err(|_| enc_err("jump table target is out of range"))?;
+        patch_u32(text, base as usize + 4 * i, delta as u32);
+    }
+    Ok(())
 }
 
 pub(super) fn collect_fixups(
@@ -82,10 +121,10 @@ pub(super) fn collect_fixups(
     addend: i64,
 ) {
     for fixup in fixups {
-        if fixup.func >= FIRST_NATIVE {
+        if let Some(symbol) = NativeThunk::func_symbol(fixup.func) {
             relocs.push(Relocation {
                 offset: fixup.pos,
-                symbol: String::from(SYMBOLS[(fixup.func - FIRST_NATIVE) as usize]),
+                symbol: String::from(symbol),
                 kind,
                 addend,
             });

@@ -200,16 +200,28 @@ uint64_t beamrt_prim(ProcessCtx *c, uint64_t desc, uint64_t nargs) {
 }
 
 static Eterm mbox[64];
-static int mhead, mtail;
+static int mscan, mtail;
 Eterm beamrt_send(ProcessCtx *c, Eterm pid, Eterm msg, uint64_t move_unique) {
     (void)c; (void)pid; (void)move_unique;
     sends++;
     mbox[mtail++] = msg;
     return msg;
 }
-Eterm beamrt_recv_peek(ProcessCtx *c) { (void)c; return mhead < mtail ? mbox[mhead] : NONV; }
+Eterm beamrt_recv_peek(ProcessCtx *c) { (void)c; return mscan < mtail ? mbox[mscan] : NONV; }
+uint64_t beamrt_recv_next(ProcessCtx *c) {
+    (void)c;
+    if (mscan < mtail) mscan++;
+    return 0;
+}
 uint64_t beamrt_recv_wait(ProcessCtx *c, Eterm timeout) { (void)c; (void)timeout; return 1; }
-void beamrt_recv_remove(ProcessCtx *c) { (void)c; if (mhead < mtail) mhead++; }
+void beamrt_recv_remove(ProcessCtx *c) {
+    (void)c;
+    if (mscan < mtail) {
+        --mtail;
+        memmove(&mbox[mscan], &mbox[mscan + 1], (size_t)(mtail - mscan) * sizeof mbox[0]);
+    }
+    mscan = 0;
+}
 
 #include "beamrt_test_thunks.h"
 #undef BEAMRT_TEST_THUNK
@@ -225,7 +237,7 @@ static void reset(size_t heap_words) {
     ctx.stack_limit = 0;
     yields = gcs = grows = bifs = raises = applies = sends = 0;
     sm_found = sm_missing = roots_ok = roots_bad = 0;
-    mhead = mtail = 0;
+    mscan = mtail = 0;
     prims = 0;
 }
 

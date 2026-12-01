@@ -139,6 +139,7 @@ BEAMRT_TEST_THUNK(beamrt_make_fun)
 BEAMRT_TEST_THUNK(beamrt_prim)
 BEAMRT_TEST_THUNK(beamrt_send)
 BEAMRT_TEST_THUNK(beamrt_recv_peek)
+BEAMRT_TEST_THUNK(beamrt_recv_next)
 BEAMRT_TEST_THUNK(beamrt_recv_wait)
 BEAMRT_TEST_THUNK(beamrt_recv_remove)
 #endif

@@ -924,7 +924,11 @@ unsafe extern "C" fn return_to_compiled() {
 }
 
 macro_rules! compiled_thunks {
-    ($grow:ident => $grow_name:ident; $($rt:ident => $name:ident, $module:ident::$helper:ident;)*) => {
+    ($grow:ident => $grow_name:ident; $($rt:ident => $name:ident, $module:ident::$helper:ident;)*
+        @native $($native:ident => $native_name:ident, $native_module:ident::$native_helper:ident;)*) => {
+        compiled_thunks!(@emit $grow_name; $($name, $module::$helper;)* $($native_name, $native_module::$native_helper;)*);
+    };
+    (@emit $grow_name:ident; $($name:ident, $module:ident::$helper:ident;)*) => {
         $(
             /// Machine-code entry for a helper called from the BEAM stack.
             ///

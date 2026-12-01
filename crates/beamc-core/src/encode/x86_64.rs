@@ -764,9 +764,31 @@ fn encode_function(
         p.e.buf.push(0xCC);
     }
     let start = p.e.buf.len() as u32;
-    let ops = super::native::compact_calls(&f.ops, Target::LinuxX86_64);
-    let out = emit_ops(&mut p.e, &ops, f.num_labels, f.safepoints.len(), p.prim_base);
-    for req in out.relocs {
+    let mut st = OpsState {
+        labels: alloc::vec![u32::MAX; f.num_labels as usize],
+        fix_pos: Vec::new(),
+        fix_label: Vec::new(),
+        sp_pcs: alloc::vec![u32::MAX; f.safepoints.len()],
+        relocs: Vec::new(),
+        func_fixups: Vec::new(),
+        sym_fixups: Vec::new(),
+        bad: false,
+    };
+    let table_offsets = super::native::emit_compact_ops!(
+        &mut p.e, &mut st, f, p.prim_base, emit_op, x86_grow_stack
+    );
+    if st.bad {
+        return Err(enc_err("x86-64: undefined or out-of-range label"));
+    }
+    for (&pos, &label) in st.fix_pos.iter().zip(&st.fix_label) {
+        let target = st.labels.get(label as usize).copied().unwrap_or(u32::MAX);
+        if target == u32::MAX {
+            return Err(enc_err("x86-64: undefined or out-of-range label"));
+        }
+        patch_u32(&mut p.e.buf, pos as usize, target.wrapping_sub(pos + 4));
+    }
+    super::native::patch_jump_tables(&mut p.e.buf, &table_offsets, &f.jump_tables, &st.labels)?;
+    for req in st.relocs {
         let (offset, symbol, kind) = match req {
             RelocReq::RtCall { pos, sym } => {
                 (pos, String::from(rt_sym_name(sym)), RelocKind::X86PcRel32)
@@ -785,18 +807,31 @@ fn encode_function(
             addend: -4,
         });
     }
-    super::native::collect_fixups(out.func_fixups, &mut p.func_fixups, &mut p.relocs, RelocKind::X86PcRel32, -4);
-    p.sym_fixups.extend(out.sym_fixups);
-    if out.bad {
-        return Err(enc_err("x86-64: undefined or out-of-range label"));
-    }
+    super::native::collect_fixups(st.func_fixups, &mut p.func_fixups, &mut p.relocs, RelocKind::X86PcRel32, -4);
+    p.sym_fixups.extend(st.sym_fixups);
     Ok(FuncLayout {
         start,
         len: p.e.buf.len() as u32 - start,
-        safepoint_pcs: out.safepoint_pcs,
+        safepoint_pcs: st.sp_pcs,
     })
 }
 
+fn emit_jump_table(e: &mut X86Emitter, base: u8, size: usize) -> u32 {
+    let index = crate::mach::reg_info(Target::LinuxX86_64).s0;
+    let lea = e.lea_rip(base);
+    // movsxd index, [base + 4*index]
+    e.rex(true, index, index, base, false);
+    e.b(0x63);
+    e.b(((index & 7) << 3) | 4);
+    e.b(0x80 | ((index & 7) << 3) | (base & 7));
+    e.alu_rr(AluOp::Add, base, index);
+    e.op_rr(false, &[0xFF], 4, base, false);
+    e.ud2();
+    let start = e.buf.len().next_multiple_of(4);
+    e.buf.resize(start + 4 * size, 0);
+    patch_u32(&mut e.buf, lea, (start - (lea + 4)) as u32);
+    start as u32
+}
 
 /// `uint64_t beamc_cabi__m__f__a(ProcessCtx *ctx, uint64_t a0, ...)`: saves callee-saved
 /// registers, installs the pinned registers from `ctx`, calls the BEAM function, stores the

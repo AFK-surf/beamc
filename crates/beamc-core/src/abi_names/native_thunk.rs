@@ -25,9 +25,48 @@ macro_rules! native_thunks {
             Prim => beamrt_prim_thunk, prim::beamrt_prim;
             BsStartMatch => beamrt_bs_start_match_thunk, exports::beamrt_bs_start_match;
             BsMatch => beamrt_bs_match_thunk, exports::beamrt_bs_match;
+            @native
+            RecvNext => beamrt_recv_next_thunk, exports::beamrt_recv_next;
         }
     };
 }
+
+macro_rules! native_thunk_ids {
+    ($grow:ident => $grow_name:ident; $($rt:ident => $name:ident, $module:ident::$helper:ident;)*
+        @native $($native:ident => $native_name:ident, $native_module:ident::$native_helper:ident;)*) => {
+        #[derive(Clone, Copy)]
+        pub(crate) enum NativeThunk {
+            $grow,
+            $($rt,)*
+            $($native,)*
+        }
+
+        impl NativeThunk {
+            const SYMBOLS: &'static [&'static str] =
+                &[stringify!($grow_name), $(stringify!($name),)* $(stringify!($native_name),)*];
+            const FIRST_FUNC_ID: u32 = u32::MAX - (Self::SYMBOLS.len() as u32 - 1);
+
+            pub(crate) fn from_rt(sym: crate::mach::RtSym) -> Self {
+                match sym {
+                    crate::mach::RtSym::$grow => Self::$grow,
+                    $(crate::mach::RtSym::$rt => Self::$rt,)*
+                }
+            }
+
+            /// Reserved call ids are translated to external relocations by the
+            /// production encoder. The extracted `RtSym` stays fixed.
+            pub(crate) fn func_id(self) -> u32 {
+                Self::FIRST_FUNC_ID + self as u32
+            }
+
+            pub(crate) fn func_symbol(func: u32) -> Option<&'static str> {
+                let index = func.checked_sub(Self::FIRST_FUNC_ID)?;
+                Self::SYMBOLS.get(index as usize).copied()
+            }
+        }
+    };
+}
+native_thunks!(native_thunk_ids);
 
 /// Frame size in the x86-64 prologue's scratch register.
 pub const X86_GROW_FRAME: u8 = 10;
