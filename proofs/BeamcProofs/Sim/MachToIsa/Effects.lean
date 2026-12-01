@@ -1,0 +1,73 @@
+/- Shared Mach effects and extracted slice access for both code generators. -/
+import BeamcProofs.Sim.MachToIsa
+
+open Aeneas Aeneas.Std Result
+
+namespace BeamcProofs.Sim
+
+open beamc_core
+
+def effAluRR (op : mach.AluOp) (d sr : Nat) (m : MState) : MState :=
+  (m.set d (aluVal op (m.regs d) (m.regs sr))).setFlags (aluFlags op (m.regs d) (m.regs sr))
+
+def effAluRI (op : mach.AluOp) (d : Nat) (imm : Std.I32) (m : MState) : MState :=
+  (m.set d (aluVal op (m.regs d) (imm.bv.signExtend 64))).setFlags
+    (aluFlags op (m.regs d) (imm.bv.signExtend 64))
+
+def effCmp (a : Nat) (v : BitVec 64) (m : MState) : MState := m.setFlags (some (m.regs a, v))
+
+/-- Effect of a straight-line fragment op on registers and flags. -/
+def effOp : mach.MachOp → MState → MState
+  | .MovRR d s, m => m.set d.val (m.regs s.val)
+  | .MovRI d imm, m => m.set d.val imm.bv
+  | .AluRR op d s, m => effAluRR op d.val s.val m
+  | .AluRI op d imm, m => effAluRI op d.val imm m
+  | .CmpRR a b, m => effCmp a.val (m.regs b.val) m
+  | .CmpRI a imm, m => effCmp a.val (imm.bv.signExtend 64) m
+  | _, m => m
+
+/-- Straight-line ops (no label, no branch). -/
+def Straight : mach.MachOp → Prop
+  | .Label _ | .Jmp _ | .Jcc _ _ => False
+  | _ => True
+
+theorem slice_index_ok' {α} (s : Slice α) (i : Std.Usize) (x : α) (h : s.val[i.val]? = some x) :
+    Slice.index_usize s i = ok x := by
+  unfold Slice.index_usize
+  rw [show s[i]? = s.val[i.val]? from rfl, h]
+
+theorem result_spec_ok {α : Type} {r : Result α} {P : α → Prop} (h : WP.spec r P) :
+    ∃ x, r = ok x ∧ P x := by
+  cases r with
+  | ret x => exact ⟨x, rfl, (WP.spec_ok _).mp h⟩
+  | vis e k => simp at h
+  | div => simp at h
+
+def localBranchOp (c : Option mach.Cond) (l : Std.U32) : mach.MachOp :=
+  match c with
+  | none => .Jmp l
+  | some cc => .Jcc cc l
+
+theorem branch_op_inj {cc cc' l l'} (h : localBranchOp cc l = localBranchOp cc' l') :
+    cc = cc' ∧ l = l' := by
+  cases cc <;> cases cc' <;> simp [localBranchOp] at h ⊢ <;> exact h
+
+/-- Every local branch refers to one source label of a valid table index. -/
+structure LocalLabels (ops : List mach.MachOp) (numLabels : Nat) : Prop where
+  inRange : ∀ i l, LabelAt ops l i → l.val < numLabels
+  unique : ∀ i j l, LabelAt ops l i → LabelAt ops l j → i = j
+  target : ∀ (i : Nat) cc l, ops[i]? = some (localBranchOp cc l) → ∃ j, LabelAt ops l j
+
+theorem getSome_lt {α} {values : List α} {i : Nat} {x : α} (h : values[i]? = some x) :
+    i < values.length := by
+  by_contra hn
+  rw [List.getElem?_eq_none (by omega)] at h
+  cases h
+
+theorem vec_index_at {α} (v : alloc.vec.Vec α) (i : Std.Usize) (x : α)
+    (h : v.val[i.val]? = some x) :
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = ok x := by
+  rw [alloc.vec.Vec.index_slice_index]
+  exact slice_index_ok' v.slice i x h
+
+end BeamcProofs.Sim

@@ -83,7 +83,9 @@ slice_starts() {
       local x86="$CRATE/src/encode/x86_64.rs" a64="$CRATE/src/encode/aarch64.rs"
       impl_methods "$x86" X86Emitter crate::encode::x86_64
       echo "crate::encode::x86_64::cond_code"
-      impl_methods "$a64" A64Emitter crate::encode::aarch64 | grep -v '::fuse_mov$'
+      # The per-op "ops to bytes" core (`emit_ops` -> `emit_op`; names and errors stay outside).
+      echo "crate::encode::x86_64::emit_ops"
+      impl_methods "$a64" A64Emitter crate::encode::aarch64
       free_fns "$a64" crate::encode::aarch64 | grep -vE '::(encode|encode_function_code|assemble_code)$'
       echo "crate::encode::aarch64::RET"
       echo "crate::encode::aarch64::BRK0"

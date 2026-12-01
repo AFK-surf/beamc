@@ -1,0 +1,80 @@
+/- Forward simulation from the byte layout of the x86-64 integer fragment. -/
+import BeamcProofs.Sim.MachToIsa.X86Block
+
+open Aeneas Aeneas.Std
+
+namespace BeamcProofs.Sim
+
+open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec.Mach
+
+def x86BranchOpcode : Option mach.Cond → List (BitVec 8)
+  | none => [0xE9]
+  | some cc => [0x0F, 0x80 ||| condX86 cc]
+
+structure X86Layout (ops : List mach.MachOp) (code : List Std.U8) (addr : Nat → Nat) : Prop where
+  label : ∀ i l, LabelAt ops l i → addr (i + 1) = addr i
+  straight : ∀ i op, ops[i]? = some op → Straight op → ∃ bs,
+    X86BytesAt code (addr i) bs ∧ addr (i + 1) = addr i + bs.length ∧ BlockX86 bs (effOp op)
+  jmp : ∀ i l, ops[i]? = some (.Jmp l) → ∃ bs a b c d,
+    X86BytesAt code (addr i) bs ∧
+    decodeX86 (bs.map (·.bv)) = some ⟨0, false, x86BranchOpcode none, 0, none, [a, b, c, d]⟩ ∧
+    ∀ k, LabelAt ops l k → x86Target (addr i) bs.length (le32val a b c d) = some (addr k)
+  jcc : ∀ i cc l, ops[i]? = some (.Jcc cc l) → ∃ bs a b c d,
+    X86BytesAt code (addr i) bs ∧
+    decodeX86 (bs.map (·.bv)) = some ⟨0, false, x86BranchOpcode (some cc), 0, none, [a, b, c, d]⟩ ∧
+    addr (i + 1) = addr i + bs.length ∧
+    ∀ k, LabelAt ops l k → x86Target (addr i) bs.length (le32val a b c d) = some (addr k)
+
+def X86Match (addr : Nat → Nat) (m : MState) (s : X86St) : Prop :=
+  s.pc = addr m.pc ∧ RegsRelX86 m s
+
+private theorem x86_straight_match {ops code addr} (h : X86Layout ops code addr)
+    {i op} (hi : ops[i]? = some op) (hop : Straight op)
+    {m s} (hm : m.pc = i) (hs : X86Match addr m s) :
+    ∃ s', Star (x86LTS code) s [] s' ∧ s'.pc = addr (i + 1) ∧ RegsRelX86 (effOp op m) s' := by
+  have hpc : s.pc = addr i := hm ▸ hs.1
+  obtain ⟨bs, hcode, hlen, hblock⟩ := h.straight _ _ hi hop
+  obtain ⟨s', hstep, hpc', hr⟩ := hblock code s m (hpc.symm ▸ hcode) hs.2
+  refine ⟨s', by simpa using Star.single hstep, ?_, hr⟩
+  rw [hpc', hpc, hlen]
+
+private theorem cc_bound (c : mach.Cond) : (condX86 c).toNat < 16 := by cases c <;> decide
+
+theorem sim_x86_of_layout {ops code addr} (h : X86Layout ops code addr) :
+    SimMachToIsa (machLTS ops) (x86LTS code) (X86Match addr) := by
+  constructor
+  · intro m s hs e m' he
+    obtain ⟨rfl, hstep⟩ := he
+    cases hstep with
+    | label hl =>
+      exact ⟨s, Star.refl _, hs.1.trans (h.label _ _ hl).symm, hs.2⟩
+    | movRR hl _ _ | movRI hl _ | aluRR hl _ _ | aluRI hl _ | cmpRR hl _ _ | cmpRI hl _ =>
+      exact x86_straight_match h hl trivial (m := m) rfl hs
+    | jmp hj ht =>
+      obtain ⟨bs, a, b, c, d, hf, hd, hb⟩ := h.jmp _ _ hj
+      have hpc := hs.1
+      refine ⟨{ s with pc := _ }, ?_, rfl, hs.2⟩
+      have hex := x86_step (hpc.symm ▸ hf) hd (ExecX86.jmp (hpc.symm ▸ hb _ ht))
+      simpa [MState.goto] using Star.single hex
+    | jccTaken hj hflags hc ht =>
+      obtain ⟨bs, a, b, c, d, hf, hd, _, hb⟩ := h.jcc _ _ _ hj
+      have hpc := hs.1
+      have hc' := x86_cond_sub _ _ _ _ hc
+      rw [← hs.2.2 _ _ hflags] at hc'
+      refine ⟨{ s with pc := _ }, ?_, rfl, hs.2⟩
+      have hex := x86_step (hpc.symm ▸ hf) hd (ExecX86.jccTaken (cc_bound _) hc' (hpc.symm ▸ hb _ ht))
+      simpa [MState.goto] using Star.single hex
+    | jccNot hj hflags hc =>
+      obtain ⟨bs, a, b, c, d, hf, hd, hnext, _⟩ := h.jcc _ _ _ hj
+      have hpc := hs.1
+      have hc' := x86_cond_sub _ _ _ _ hc
+      rw [← hs.2.2 _ _ hflags] at hc'
+      refine ⟨s.adv bs.length, ?_, ?_, hs.2⟩
+      · have hex := x86_step (hpc.symm ▸ hf) hd (ExecX86.jccNot (cc_bound _) hc')
+        simpa [MState.goto] using Star.single hex
+      · change s.pc + bs.length = addr (m.pc + 1)
+        rw [hpc, hnext]
+  · intro _ _ _ _ hfin
+    exact False.elim hfin
+
+end BeamcProofs.Sim

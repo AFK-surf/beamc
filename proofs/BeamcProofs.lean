@@ -10,6 +10,7 @@ import BeamcProofs.EncodeAArch64
 import BeamcProofs.EncodeAArch64.Emitter
 import BeamcProofs.EncodeAArch64.Bitmask
 import BeamcProofs.EncodeAArch64.MovImm
+import BeamcProofs.EncodeAArch64.LeaAlu
 import BeamcProofs.EncodeX86
 import BeamcProofs.EncodeX86.Emitter
 import BeamcProofs.EncodeX86.Complete
@@ -32,3 +33,6 @@ import BeamcProofs.Ssa.VerifyEdges
 import BeamcProofs.Ssa.VerifyWF
 -- Full BEAM reference translation and its forward simulation.
 import BeamcProofs.Sim.BeamToSsa
+import BeamcProofs.Sim.MachToIsa.A64Program
+import BeamcProofs.Sim.MachToIsa.X86Program
+import BeamcProofs.Sim.MachToIsa.RedsBridge

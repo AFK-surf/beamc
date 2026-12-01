@@ -1,0 +1,116 @@
+/- Reduction accounting for the decoded x86-64 counter debit and JLE. -/
+import BeamcProofs.Sim.MachToIsa.X86Block
+import BeamcProofs.Sim.MachToIsa.RedsBackend
+
+open Aeneas Aeneas.Std
+
+namespace BeamcProofs.Sim
+
+open beamc_core BeamcProofs.X86 BeamcProofs.Spec.Mach
+
+/-- Destination operands of the instructions that can write a general-purpose register. -/
+inductive X86Writes : Inst → BitVec 4 → Prop where
+  | movRR {d s} : X86Writes ⟨0, true, [0x89], s, some (.reg d), []⟩ d
+  | movRI {i d v} : movImm i = some (d, v) → X86Writes i d
+  | aluRR {op d s} : X86Writes (x86RegAlu op d s) d
+  | aluRI {op d opcode bytes} :
+      X86Writes ⟨0, true, [opcode], (aluDigit op).bv.setWidth 4, some (.reg d), bytes⟩ d
+  | imulRI {d s bytes} : X86Writes ⟨0, true, [0x69], d, some (.reg s), bytes⟩ d
+
+private theorem write_keep_reds (s : X86St) (d : BitVec 4) (v : BitVec 64) (hd : d ≠ 14) :
+    (s.write d v).r 14 = s.r 14 := by
+  have hn : 14 ≠ d.toNat := fun h => hd (BitVec.eq_of_toNat_eq h.symm)
+  simp [X86St.write, Function.update, hn]
+
+private theorem exec_keep_reds {n s i s'} (he : ExecX86 n s i s') (hi : ¬ X86Writes i 14) :
+    s'.r 14 = s.r 14 := by
+  cases he with
+  | movRR =>
+    apply write_keep_reds
+    rintro rfl
+    exact hi .movRR
+  | movRI _ himm =>
+    apply write_keep_reds
+    rintro rfl
+    exact hi (.movRI himm)
+  | aluRR =>
+    apply write_keep_reds
+    rintro rfl
+    exact hi .aluRR
+  | aluRI =>
+    apply write_keep_reds
+    rintro rfl
+    exact hi .aluRI
+  | imulRI =>
+    apply write_keep_reds
+    rintro rfl
+    exact hi .imulRI
+  | _ => rfl
+
+def X86Ordinary (code : List Std.U8) (s s' : X86St) : Prop :=
+  ∃ bs i, X86BytesAt code s.pc bs ∧ decodeX86 (bs.map (·.bv)) = some i ∧
+    ¬ X86Writes i 14 ∧ ExecX86 bs.length s i s'
+
+private def x86Debit (s : X86St) (c n : Nat) : X86St :=
+  (s.alu .Sub 14 (BitVec.ofNat 64 c)).adv n
+
+def X86Reduction (code : List Std.U8) (s : X86St) (c : Nat) (taken : Bool) (s' : X86St) : Prop :=
+  ∃ (first second : List Std.U8) (opcode : BitVec 8) (imm : List (BitVec 8))
+      (d0 d1 d2 d3 : BitVec 8),
+    c < 4096 ∧ x86Imm opcode imm = some (BitVec.ofNat 64 c) ∧
+    X86BytesAt code s.pc first ∧ decodeX86 (first.map (·.bv)) =
+      some ⟨0, true, [opcode], 5, some (.reg 14), imm⟩ ∧
+    X86BytesAt code (s.pc + first.length) second ∧ decodeX86 (second.map (·.bv)) =
+      some ⟨0, false, [0x0F, 0x8E], 0, none, [d0, d1, d2, d3]⟩ ∧
+    x86CondHolds (x86Debit s c first.length).flags 14 = some taken ∧
+    ExecX86 second.length (x86Debit s c first.length)
+      ⟨0, false, [0x0F, 0x8E], 0, none, [d0, d1, d2, d3]⟩ s'
+
+theorem x86_reduction_steps {code s c taken s'} (h : X86Reduction code s c taken s') :
+    ∃ mid, (x86LTS code).step s none mid ∧ (x86LTS code).step mid none s' := by
+  obtain ⟨first, second, opc, imm, d0, d1, d2, d3, _, hval, hf, hd, hf', hd', _, he⟩ := h
+  exact ⟨x86Debit s c first.length, x86_step hf hd (ExecX86.aluRI (by (intro h; cases h) : mach.AluOp.Sub ≠ .Mul) hval),
+    x86_step hf' hd' he⟩
+
+private theorem branch_keep_reds {n s s' d0 d1 d2 d3}
+    (he : ExecX86 n s ⟨0, false, [0x0F, 0x8E], 0, none, [d0, d1, d2, d3]⟩ s') :
+    s'.r 14 = s.r 14 := by
+  apply exec_keep_reds he
+  intro h
+  generalize hi : (⟨0, false, [0x0F, 0x8E], 0, none, [d0, d1, d2, d3]⟩ : Inst) = i at h
+  cases h with
+  | movRI hm => rw [← hi] at hm; simp [movImm] at hm
+  | @aluRR op r => cases op <;> cases (congrArg Inst.w hi)
+  | _ => cases (congrArg Inst.w hi)
+
+private theorem x86_check_debits (code : List Std.U8) (s : X86St) (c : Nat) (s' : X86St)
+    (h : X86Reduction code s c false s') : redsNat (s'.r 14) + c = redsNat (s.r 14) := by
+  obtain ⟨first, second, opc, imm, d0, d1, d2, d3, hsmall, _, _, _, _, _, hn, hex⟩ := h
+  let a := s.r 14
+  let b := BitVec.ofNat 64 c
+  have hb : b.toInt = c := by
+    rw [BitVec.toInt_ofNat']
+    apply Int.bmod_eq_of_le <;> norm_num at * <;> omega
+  have hcmp := x86_cond_sub .Le a b (a.sle b) rfl
+  change x86CondHolds (x86SubFlags a b) 14 = some false at hn
+  change x86CondHolds (x86SubFlags a b) 14 = some (decide (a.toInt ≤ b.toInt)) at hcmp
+  rw [hn] at hcmp
+  have hlt := lt_of_not_ge (of_decide_eq_false (Option.some.inj hcmp).symm)
+  rw [branch_keep_reds hex]
+  change redsNat (Function.update s.r 14 (a - b) 14) + c = redsNat a
+  simpa only [Function.update_self] using reds_sub a b c hb hlt
+
+def x86RedsBackend (code : List Std.U8) : RedsBackend X86St where
+  pc := X86St.pc
+  counter s := s.r 14
+  ordinary := X86Ordinary code
+  check := X86Reduction code
+  ordinary_preserves := by rintro _ _ ⟨_, _, _, _, hi, he⟩; exact exec_keep_reds he hi
+  check_debits := x86_check_debits code
+
+theorem x86_reds_contract (code : List Std.U8) (costs : Nat → Option Nat)
+    (hc : ∀ p c, costs p = some c → 1 ≤ c) :
+    RedsContractCost ((x86RedsBackend code).machine costs) (fun p => (costs p).getD 0) :=
+  (x86RedsBackend code).contract costs hc
+
+end BeamcProofs.Sim

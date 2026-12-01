@@ -548,6 +548,36 @@ pub fn put_u64(buf: &mut Vec<u8>, v: u64) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// ABI constants used by the per-op emitters (`{x86_64,aarch64}::emit_op`).
+//
+// The Lean proofs translate `crate::abi` / `crate::mach` items in their own `abi` slice, and a
+// slice cannot re-translate them, so the `encode` slice reads these mirrors instead. Each one is
+// checked equal to the ABI original at compile time (and by `rfl` in the proofs).
+// ---------------------------------------------------------------------------------------------
+
+pub const CTX_OFF_HEAP_TOP: i32 = 0x00;
+pub const CTX_OFF_SCHED_OS_SP: i32 = 0x18;
+pub const CTX_OFF_REDS_LEFT: i32 = 0x20;
+pub const CTX_OFF_SAVED_PC: i32 = 0x50;
+pub const CTX_OFF_SAVED_SP: i32 = 0x58;
+/// x86-64 System V integer argument registers (`mach::X86_ARGS`).
+pub const X86_ARGS: [u8; 6] = [7, 6, 2, 1, 8, 9];
+
+const _: () = {
+    assert!(CTX_OFF_HEAP_TOP == crate::abi::CTX_OFF_HEAP_TOP);
+    assert!(CTX_OFF_SCHED_OS_SP == crate::abi::CTX_OFF_SCHED_OS_SP);
+    assert!(CTX_OFF_REDS_LEFT == crate::abi::CTX_OFF_REDS_LEFT);
+    assert!(CTX_OFF_SAVED_PC == crate::abi::CTX_OFF_SAVED_PC);
+    assert!(CTX_OFF_SAVED_SP == crate::abi::CTX_OFF_SAVED_SP);
+    let mut i = 0;
+    while i < X86_ARGS.len() {
+        assert!(X86_ARGS[i] == crate::mach::X86_ARGS[i]);
+        i += 1;
+    }
+    assert!(X86_ARGS.len() == crate::mach::X86_ARGS.len());
+};
+
 pub fn patch_u32(buf: &mut [u8], pos: usize, v: u32) {
     let mut i = 0;
     while i < 4 {
