@@ -25,6 +25,7 @@ const BIND: u32 = 6;
 const SETOPTS: u32 = 7;
 const GETOPTS: u32 = 8;
 const GETSTAT: u32 = 11;
+const GETHOSTNAME: u32 = 12;
 const GETFD: u32 = 14;
 const GETTYPE: u32 = 15;
 const GETSTATUS: u32 = 16;
@@ -448,6 +449,12 @@ impl Driver {
                     self.set_option(&mut st, &mut b)?;
                 }
                 self.schedule_read(&mut st)?;
+            }
+            GETHOSTNAME => {
+                if !bytes.is_empty() {
+                    return Err("einval");
+                }
+                out.extend(socket_result(super::hostname())?);
             }
             GETOPTS => {
                 for &key in bytes {

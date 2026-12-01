@@ -262,6 +262,14 @@ fn set_int(fd: RawFd, level: i32, option: i32, value: i32) -> io::Result<()> {
     .map(|_| ())
 }
 
+fn hostname() -> io::Result<Vec<u8>> {
+    let mut name = [0u8; 256];
+    cv_int(unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) })?;
+    let name = std::ffi::CStr::from_bytes_until_nul(&name)
+        .map_err(|_| io::Error::from_raw_os_error(libc::ENAMETOOLONG))?;
+    Ok(name.to_bytes().to_vec())
+}
+
 fn cv_int(result: i32) -> io::Result<i32> {
     if result >= 0 {
         Ok(result)
@@ -307,6 +315,7 @@ pub(crate) fn errno(e: &io::Error) -> &'static str {
         Some(libc::EISCONN) => "eisconn",
         Some(libc::EMFILE) => "emfile",
         Some(libc::EMSGSIZE) => "emsgsize",
+        Some(libc::ENAMETOOLONG) => "enametoolong",
         Some(libc::ENETDOWN) => "enetdown",
         Some(libc::ENETUNREACH) => "enetunreach",
         Some(libc::ENFILE) => "enfile",
