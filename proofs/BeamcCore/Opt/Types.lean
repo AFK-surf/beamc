@@ -415,6 +415,16 @@ structure mach.NothrowSummary where
   «local» : Bool
   callees : alloc.vec.Vec Std.U32
 
+/-- [beamc_core::opt::cfg::DefSite]
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 820:0-832:1
+    Visibility: public -/
+@[discriminant isize]
+inductive opt.cfg.DefSite where
+| Undef : opt.cfg.DefSite
+| Param : Std.U32 → Std.U32 → opt.cfg.DefSite
+| Instr : Std.U32 → Std.U32 → opt.cfg.DefSite
+| Multi : opt.cfg.DefSite
+
 /-- [beamc_core::witness::ValFact]
     Source: 'crates/beamc-core/src/witness.rs', lines 80:0-96:1
     Visibility: public -/
@@ -428,11 +438,88 @@ inductive witness.ValFact where
 | Tuple : Std.U32 → witness.ValFact
 | Float : witness.ValFact
 
+/-- [beamc_core::ssa::LitNode]
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 132:0-168:1
+    Visibility: public -/
+@[discriminant isize]
+inductive ssa.LitNode where
+| Small : Std.I64 → ssa.LitNode
+| BigInt : Bool → alloc.vec.Vec Std.U8 → ssa.LitNode
+| Atom : Std.U32 → ssa.LitNode
+| Nil : ssa.LitNode
+| FloatBits : Std.U64 → ssa.LitNode
+| Tuple : alloc.vec.Vec Std.U32 → ssa.LitNode
+| Cons : Std.U32 → Std.U32 → ssa.LitNode
+| Binary : alloc.vec.Vec Std.U8 → Std.U64 → ssa.LitNode
+| Map : alloc.vec.Vec Std.U32 → alloc.vec.Vec Std.U32 → ssa.LitNode
+| ExternalFun : Std.U32 → Std.U32 → Std.U32 → ssa.LitNode
+| NativeRecord :
+  Std.U32 →
+  Std.U32 →
+  alloc.vec.Vec Std.U32 →
+  alloc.vec.Vec Std.U32 →
+  ssa.LitNode
+
+/-- [beamc_core::opt::facts::EdgeRefine]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 642:0-647:1
+    Visibility: public -/
+structure opt.facts.EdgeRefine where
+  feasible : Bool
+  n : Std.Usize
+  vals : Array ssa.ValId 3#usize
+  facts : Array witness.ValFact 3#usize
+
+/-- [beamc_core::opt::facts::Rel]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 665:0-675:1 -/
+@[discriminant isize]
+inductive opt.facts.Rel where
+| None : opt.facts.Rel
+| Lt : ssa.ValId → ssa.ValId → Bool → opt.facts.Rel
+| Eq : ssa.ValId → ssa.ValId → opt.facts.Rel
+| Ne : ssa.ValId → ssa.ValId → opt.facts.Rel
+
 /-- [beamc_core::opt::util::BitSet]
     Source: 'crates/beamc-core/src/opt/util.rs', lines 6:0-8:1
     Visibility: public -/
 structure opt.util.BitSet where
   words : alloc.vec.Vec Std.U64
+
+/-- [beamc_core::opt::facts::Facts]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 915:0-922:1
+    Visibility: public -/
+structure opt.facts.Facts where
+  vals : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
+  rets : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
+  exec : alloc.vec.Vec opt.util.BitSet
+  accepted : opt.util.BitSet
+
+/-- [beamc_core::opt::facts::Marks]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1464:0-1468:1 -/
+structure opt.facts.Marks where
+  set : opt.util.BitSet
+  dense : Bool
+  list : alloc.vec.Vec Std.U32
+
+/-- [beamc_core::ssa::SsaRecordDef]
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 120:0-128:1
+    Visibility: public -/
+structure ssa.SsaRecordDef where
+  mod_atom : Std.U32
+  name_atom : Std.U32
+  exported : Bool
+  field_atoms : alloc.vec.Vec Std.U32
+  field_defaults : alloc.vec.Vec (Option Std.U32)
+
+/-- [beamc_core::ssa::SsaProgram]
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 101:0-116:1
+    Visibility: public -/
+structure ssa.SsaProgram where
+  atom_table : alloc.vec.Vec String
+  functions : alloc.vec.Vec ssa.SsaFunction
+  exports : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId)
+  literals : alloc.vec.Vec ssa.LitNode
+  on_load : alloc.vec.Vec ssa.FuncId
+  records : alloc.vec.Vec ssa.SsaRecordDef
 
 /-- [beamc_core::witness::PhysLoc]
     Source: 'crates/beamc-core/src/witness.rs', lines 52:0-55:1

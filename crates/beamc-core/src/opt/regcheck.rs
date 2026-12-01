@@ -117,6 +117,50 @@ pub fn liveness(f: &SsaFunction) -> Vec<BitSet> {
     live_in
 }
 
+/// Is `live_in` a post-fixpoint of the block transfer on the reachable blocks (`rpo`):
+/// `block_live_in(b) ⊆ live_in[b]` for every `b` in `rpo`? (`liveness` stops after
+/// `n + 2` rounds; this re-checks that it converged.)
+fn liveness_is_postfix(f: &SsaFunction, live_in: &[BitSet], rpo: &[u32]) -> bool {
+    let mut ok = true;
+    let mut r = 0;
+    while r < rpo.len() {
+        if !block_is_postfix(f, rpo[r] as usize, live_in) {
+            ok = false;
+        }
+        r += 1;
+    }
+    ok
+}
+
+/// `block_live_in(f, b, live_in) ⊆ live_in[b]`.
+fn block_is_postfix(f: &SsaFunction, b: usize, live_in: &[BitSet]) -> bool {
+    let li = block_live_in(f, b, live_in);
+    li.is_subset(&live_in[b])
+}
+
+/// The block defining a value (`usize::MAX` when undefined).
+fn def_block(d: &cfg::DefSite) -> usize {
+    match d {
+        cfg::DefSite::Param { block, .. } | cfg::DefSite::Instr { block, .. } => *block as usize,
+        _ => usize::MAX,
+    }
+}
+
+/// Does some value `v < nv` defined in a reachable block (`rpo_index[b] != NONE`) have no
+/// location (`loc[v] == LOC_NONE`)?
+fn missing_location(nv: usize, defs: &[cfg::DefSite], rpo_index: &[u32], loc: &[u32]) -> bool {
+    let mut missing = false;
+    let mut v = 0;
+    while v < nv {
+        let blk = def_block(&defs[v]);
+        if blk != usize::MAX && blk < rpo_index.len() && rpo_index[blk] != cfg::NONE && loc[v] == LOC_NONE {
+            missing = true;
+        }
+        v += 1;
+    }
+    missing
+}
+
 fn live_out(f: &SsaFunction, b: usize, live_in: &[BitSet]) -> BitSet {
     let mut s = BitSet::new(f.val_types.len());
     let mut succ: Vec<crate::ssa::BlockId> = Vec::new();
@@ -138,16 +182,16 @@ fn block_live_in(f: &SsaFunction, b: usize, live_in: &[BitSet]) -> BitSet {
     let mut i = blk.instrs.len();
     while i > 0 {
         i -= 1;
-        tmp.clear();
-        ir::instr_defs(&blk.instrs[i], &mut tmp);
+        let mut ds: Vec<ValId> = Vec::new();
+        ir::instr_defs(&blk.instrs[i], &mut ds);
         let mut k = 0;
-        while k < tmp.len() {
-            live.clear_bit(tmp[k].0 as usize);
+        while k < ds.len() {
+            live.clear_bit(ds[k].0 as usize);
             k += 1;
         }
-        tmp.clear();
-        ir::instr_uses(&blk.instrs[i], &mut tmp);
-        insert_all(&mut live, &tmp);
+        let mut us: Vec<ValId> = Vec::new();
+        ir::instr_uses(&blk.instrs[i], &mut us);
+        insert_all(&mut live, &us);
         if let Some(t) = ir::instr_side_exit(&blk.instrs[i]) {
             live.union_with(&live_in[t.0 as usize]);
         }
@@ -250,18 +294,13 @@ pub fn validate_function(
     }
     let g = cfg::build(f);
     let defs = cfg::def_sites(f);
-    let mut v = 0;
-    while v < nv {
-        let blk = match defs[v] {
-            cfg::DefSite::Param { block, .. } | cfg::DefSite::Instr { block, .. } => block as usize,
-            _ => usize::MAX,
-        };
-        if blk != usize::MAX && g.reachable(blk) && loc[v] == LOC_NONE {
-            return Err(fail("defined value has no location", f));
-        }
-        v += 1;
+    if missing_location(nv, &defs, &g.rpo_index, &loc) {
+        return Err(fail("defined value has no location", f));
     }
     let live_in = liveness(f);
+    if !liveness_is_postfix(f, &live_in, &g.rpo) {
+        return Err(fail("block liveness did not reach a fixpoint", f));
+    }
     // Per-instruction "call-like" flags (values live across them must be spilled).
     let mut calls: Vec<Vec<bool>> = Vec::new();
     let mut b = 0;

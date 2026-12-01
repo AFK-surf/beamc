@@ -18,7 +18,7 @@ use super::ir;
 use super::util::{BitSet, Stack};
 use crate::abi::{ATOM_FALSE, ATOM_TRUE};
 use crate::ssa::{
-    BlockId, CmpOp, InlineBif, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, SwitchKey, SwitchKind, TypeTest, ValId, ValType,
+    BlockId, CmpOp, InlineBif, LitNode, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaProgram, SsaTerm, SwitchKey, SwitchKind, TypeTest, ValId, ValType,
 };
 use crate::witness::{FuncFactsWitness, ValFact};
 use alloc::vec::Vec;
@@ -249,8 +249,8 @@ fn div_fact(l: ValFact, r: ValFact) -> ValFact {
                     None => ValFact::Any,
                 }
             } else {
-                let ma = if a < 0 { a.unsigned_abs() } else { a as u64 };
-                let mb = if b < 0 { b.unsigned_abs() } else { b as u64 };
+                let ma = if a < 0 { 0u64.wrapping_sub(a as u64) } else { a as u64 };
+                let mb = if b < 0 { 0u64.wrapping_sub(b as u64) } else { b as u64 };
                 let m = if ma > mb { ma } else { mb };
                 if m <= FIX_MAX as u64 {
                     ValFact::SmallInt {
@@ -370,7 +370,7 @@ pub fn decide_eq(l: ValFact, r: ValFact) -> u8 {
 /// op may only guard 64-bit overflow).
 fn is_term(f: &SsaFunction, v: ValId) -> bool {
     let i = v.0 as usize;
-    i < f.val_types.len() && f.val_types[i] == ValType::Term
+    i < f.val_types.len() && matches!(f.val_types[i], ValType::Term)
 }
 
 fn get(vals: &[ValFact], v: ValId) -> ValFact {
@@ -523,7 +523,7 @@ fn bs_int_fact(unit: u32, flags: u32, args: &[ValId], vals: &[ValFact]) -> ValFa
         }
         _ => -1,
     };
-    if !(0..=64).contains(&size) || unit > 64 {
+    if (size as u64) > 64 || unit > 64 {
         return ValFact::Any;
     }
     let bits = size * unit as i64;
@@ -679,8 +679,8 @@ fn cond_relation(f: &SsaFunction, defs: &[DefSite], cond: ValId, on_then: bool) 
     if ci >= defs.len() {
         return Rel::None;
     }
-    match defs[ci] {
-        DefSite::Instr { block, idx } => match &f.blocks[block as usize].instrs[idx as usize] {
+    match &defs[ci] {
+        DefSite::Instr { block, idx } => match &f.blocks[*block as usize].instrs[*idx as usize] {
             SsaInstr::CmpLt { lhs, rhs, .. } => Rel::Lt(*lhs, *rhs, on_then),
             SsaInstr::CmpEq { lhs, rhs, .. } => {
                 if on_then {
@@ -1786,141 +1786,272 @@ fn check_function(
     facts: &Facts,
     bad: &mut Marks,
 ) -> bool {
-    if !facts.accepted.contains(fi) && !any_accepted_callee(p, fi, facts) {
+    let relevant = facts.accepted.contains(fi) || any_accepted_callee(p, fi, facts);
+    if !relevant {
         return false;
     }
-    let f = &p.functions[fi];
-    let vals = &facts.vals[fi];
+    let n = p.functions[fi].blocks.len();
     let mut marked = false;
-    let mut out: Vec<ValFact> = Vec::new();
-    let mut ds: Vec<ValId> = Vec::new();
     let mut b = 0;
-    while b < f.blocks.len() {
-        if facts.exec[fi].contains(b) {
-            let blk = &f.blocks[b];
-            let mut i = 0;
-            while i < blk.instrs.len() {
-                let ins = &blk.instrs[i];
-                out.clear();
-                ds.clear();
-                transfer(f, &p.literals, ins, vals, &facts.rets, &mut out);
-                ir::instr_defs(ins, &mut ds);
-                let mut k = 0;
-                while k < ds.len() {
-                    let have = if k < out.len() { out[k] } else { ValFact::Any };
-                    if !leq(have, get(vals, ds[k])) && facts.accepted.contains(fi) {
-                        bad.mark(fi);
-                        marked = true;
-                    }
-                    k += 1;
-                }
-                if let SsaInstr::CallDirect { callee, args, .. } = ins {
-                    let c = callee.0 as usize;
-                    if c < p.functions.len()
-                        && facts.accepted.contains(c)
-                        && !params_ok(p, c, args, vals, facts)
-                    {
-                        bad.mark(c);
-                        marked = true;
-                    }
-                }
-                i += 1;
-            }
-            // Normal edges (Jump / Branch / Switch), each refined.
-            if facts.accepted.contains(fi) {
-                let mut arms: Vec<(u32, BlockId)> = Vec::new();
-                ir::term_arms(&blk.term, &mut arms);
-                let mut k = 0;
-                while k < arms.len() {
-                    let (arm, t) = arms[k];
-                    let rf = refine_arm(f, defs, vals, &blk.term, arm);
-                    let args = match ir::arm_args(&blk.term, arm) {
-                        Some(a) => a.as_slice(),
-                        None => &[],
-                    };
-                    if rf.feasible && !edge_ok(f, t.0 as usize, args, Some(&rf), vals) {
-                        bad.mark(fi);
-                        marked = true;
-                    }
-                    k += 1;
-                }
-            }
-            match &blk.term {
-                SsaTerm::Return(vs) => {
-                    let mut k = 0;
-                    while k < vs.len() {
-                        if k < facts.rets[fi].len() && !leq(get(vals, vs[k]), facts.rets[fi][k]) {
-                            bad.mark(fi);
-                            marked = true;
-                        }
-                        k += 1;
-                    }
-                }
-                SsaTerm::TailCallApply { .. } | SsaTerm::TailCallFun { .. } | SsaTerm::TailCallBif { .. } => {
-                    // The result comes from code core cannot see.
-                    let mut k = 0;
-                    while k < facts.rets[fi].len() {
-                        if facts.rets[fi][k] != ValFact::Any {
-                            bad.mark(fi);
-                            marked = true;
-                        }
-                        k += 1;
-                    }
-                }
-                SsaTerm::TailCallDirect { callee, args } => {
-                    let c = callee.0 as usize;
-                    if c < p.functions.len() {
-                        if facts.accepted.contains(c) && !params_ok(p, c, args, vals, facts) {
-                            bad.mark(c);
-                            marked = true;
-                        }
-                        let mut k = 0;
-                        while k < facts.rets[fi].len() {
-                            let have = if k < facts.rets[c].len() {
-                                facts.rets[c][k]
-                            } else {
-                                ValFact::Any
-                            };
-                            if !leq(have, facts.rets[fi][k]) {
-                                bad.mark(fi);
-                                marked = true;
-                            }
-                            k += 1;
-                        }
-                    }
-                }
-                _ => {}
-            }
+    while b < n {
+        if check_block_at(p, fi, b, defs, facts, bad) {
+            marked = true;
         }
         b += 1;
     }
     marked
 }
 
-fn any_accepted_callee(p: &SsaProgram, fi: usize, facts: &Facts) -> bool {
+/// `check_function` on block `b` of function `fi` (only when it is executable).
+fn check_block_at(p: &SsaProgram, fi: usize, b: usize, defs: &[DefSite], facts: &Facts, bad: &mut Marks) -> bool {
+    if facts.exec[fi].contains(b) {
+        check_block_facts(p, fi, &p.functions[fi].blocks[b], defs, facts, bad)
+    } else {
+        false
+    }
+}
+
+/// `edge_ok` of arm `arm` of terminator `t` (into block `target`), with the arm's
+/// arguments (`ir::arm_args`, empty when the arm has none).
+fn arm_edge_ok(f: &SsaFunction, t: &SsaTerm, arm: u32, target: usize, rf: &EdgeRefine, vals: &[ValFact]) -> bool {
+    match t {
+        SsaTerm::Jump { args, .. } => {
+            if arm == ir::ARM_JUMP {
+                edge_ok(f, target, args, Some(rf), vals)
+            } else {
+                no_args_edge_ok(f, target, rf, vals)
+            }
+        }
+        SsaTerm::Branch { then_args, else_args, .. } => {
+            if arm == ir::ARM_THEN {
+                edge_ok(f, target, then_args, Some(rf), vals)
+            } else if arm == ir::ARM_ELSE {
+                edge_ok(f, target, else_args, Some(rf), vals)
+            } else {
+                no_args_edge_ok(f, target, rf, vals)
+            }
+        }
+        SsaTerm::Switch { cases, default_args, .. } => {
+            if arm == ir::ARM_DEFAULT {
+                edge_ok(f, target, default_args, Some(rf), vals)
+            } else if arm >= ir::ARM_CASE0 && ((arm - ir::ARM_CASE0) as usize) < cases.len() {
+                edge_ok(f, target, &cases[(arm - ir::ARM_CASE0) as usize].args, Some(rf), vals)
+            } else {
+                no_args_edge_ok(f, target, rf, vals)
+            }
+        }
+        _ => no_args_edge_ok(f, target, rf, vals),
+    }
+}
+
+/// `edge_ok` with no arguments.
+fn no_args_edge_ok(f: &SsaFunction, target: usize, rf: &EdgeRefine, vals: &[ValFact]) -> bool {
+    let empty: Vec<ValId> = Vec::new();
+    edge_ok(f, target, &empty, Some(rf), vals)
+}
+
+/// `check_function` on one executable block `blk` of function `fi`.
+fn check_block_facts(
+    p: &SsaProgram,
+    fi: usize,
+    blk: &SsaBlock,
+    defs: &[DefSite],
+    facts: &Facts,
+    bad: &mut Marks,
+) -> bool {
     let f = &p.functions[fi];
-    let mut found = false;
-    let mut b = 0;
-    while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut i = 0;
-        while i < blk.instrs.len() {
-            if let SsaInstr::CallDirect { callee, .. } = &blk.instrs[i] {
-                if (callee.0 as usize) < p.functions.len()
-                    && facts.accepted.contains(callee.0 as usize)
-                {
-                    found = true;
+    let vals = &facts.vals[fi];
+    let mut marked = false;
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        if check_instr_facts(p, fi, &blk.instrs[i], facts, bad) {
+            marked = true;
+        }
+        i += 1;
+    }
+    // Normal edges (Jump / Branch / Switch), each refined.
+    if facts.accepted.contains(fi) && check_edges(f, fi, &blk.term, defs, vals, bad) {
+        marked = true;
+    }
+    if check_term_facts(p, fi, &blk.term, facts, bad) {
+        marked = true;
+    }
+    marked
+}
+
+/// `check_function` on one instruction `ins` of function `fi`: its defs against the
+/// transfer of its operands, and a direct call's arguments against the callee's parameters.
+fn check_instr_facts(
+    p: &SsaProgram,
+    fi: usize,
+    ins: &SsaInstr,
+    facts: &Facts,
+    bad: &mut Marks,
+) -> bool {
+    let f = &p.functions[fi];
+    let vals = &facts.vals[fi];
+    let mut marked = false;
+    let mut out: Vec<ValFact> = Vec::new();
+    let mut ds: Vec<ValId> = Vec::new();
+    transfer(f, &p.literals, ins, vals, &facts.rets, &mut out);
+    ir::instr_defs(ins, &mut ds);
+    let mut k = 0;
+    while k < ds.len() {
+        let have = if k < out.len() { out[k] } else { ValFact::Any };
+        if !leq(have, get(vals, ds[k])) && facts.accepted.contains(fi) {
+            bad.mark(fi);
+            marked = true;
+        }
+        k += 1;
+    }
+    if let SsaInstr::CallDirect { callee, args, .. } = ins {
+        let c = callee.0 as usize;
+        if c < p.functions.len()
+            && facts.accepted.contains(c)
+            && !params_ok(p, c, args, vals, facts)
+        {
+            bad.mark(c);
+            marked = true;
+        }
+    }
+    marked
+}
+
+/// `check_function` on the normal (refined) edges of terminator `t` of function `fi`.
+fn check_edges(
+    f: &SsaFunction,
+    fi: usize,
+    t: &SsaTerm,
+    defs: &[DefSite],
+    vals: &[ValFact],
+    bad: &mut Marks,
+) -> bool {
+    let mut marked = false;
+    let mut arms: Vec<(u32, BlockId)> = Vec::new();
+    ir::term_arms(t, &mut arms);
+    let mut k = 0;
+    while k < arms.len() {
+        let (arm, tb) = arms[k];
+        let rf = refine_arm(f, defs, vals, t, arm);
+        if rf.feasible && !arm_edge_ok(f, t, arm, tb.0 as usize, &rf, vals) {
+            bad.mark(fi);
+            marked = true;
+        }
+        k += 1;
+    }
+    marked
+}
+
+/// `check_function` on the returns of terminator `t` of function `fi`.
+fn check_term_facts(
+    p: &SsaProgram,
+    fi: usize,
+    t: &SsaTerm,
+    facts: &Facts,
+    bad: &mut Marks,
+) -> bool {
+    let vals = &facts.vals[fi];
+    let mut marked = false;
+    match t {
+        SsaTerm::Return(vs) => {
+            let mut k = 0;
+            while k < vs.len() {
+                if k < facts.rets[fi].len() && !leq(get(vals, vs[k]), facts.rets[fi][k]) {
+                    bad.mark(fi);
+                    marked = true;
+                }
+                k += 1;
+            }
+        }
+        SsaTerm::TailCallApply { .. }
+        | SsaTerm::TailCallFun { .. }
+        | SsaTerm::TailCallBif { .. } => {
+            // The result comes from code core cannot see.
+            if !all_any(&facts.rets[fi]) {
+                bad.mark(fi);
+                marked = true;
+            }
+        }
+        SsaTerm::TailCallDirect { callee, args } => {
+            let c = callee.0 as usize;
+            if c < p.functions.len() {
+                if facts.accepted.contains(c) && !params_ok(p, c, args, vals, facts) {
+                    bad.mark(c);
+                    marked = true;
+                }
+                let mut k = 0;
+                while k < facts.rets[fi].len() {
+                    let have = if k < facts.rets[c].len() {
+                        facts.rets[c][k]
+                    } else {
+                        ValFact::Any
+                    };
+                    if !leq(have, facts.rets[fi][k]) {
+                        bad.mark(fi);
+                        marked = true;
+                    }
+                    k += 1;
                 }
             }
-            i += 1;
         }
-        if let SsaTerm::TailCallDirect { callee, .. } = &blk.term {
-            if (callee.0 as usize) < p.functions.len() && facts.accepted.contains(callee.0 as usize)
-            {
-                found = true;
-            }
+        _ => {}
+    }
+    marked
+}
+
+fn any_accepted_callee(p: &SsaProgram, fi: usize, facts: &Facts) -> bool {
+    let n = p.functions[fi].blocks.len();
+    let mut found = false;
+    let mut b = 0;
+    while b < n {
+        if block_calls_accepted(p, &p.functions[fi].blocks[b], facts) {
+            found = true;
         }
         b += 1;
+    }
+    found
+}
+
+/// Are all of `rets` `Any`?
+fn all_any(rets: &[ValFact]) -> bool {
+    let mut ok = true;
+    let mut k = 0;
+    while k < rets.len() {
+        if !matches!(rets[k], ValFact::Any) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// Is `c` a function of the program whose facts are accepted?
+fn accepted_callee(p: &SsaProgram, facts: &Facts, c: usize) -> bool {
+    c < p.functions.len() && facts.accepted.contains(c)
+}
+
+/// Is `ins` a direct call of an accepted function of the program?
+fn instr_calls_accepted(p: &SsaProgram, facts: &Facts, ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::CallDirect { callee, .. } => accepted_callee(p, facts, callee.0 as usize),
+        _ => false,
+    }
+}
+
+/// Does `blk` call (directly or by tail call) an accepted function of the program?
+fn block_calls_accepted(p: &SsaProgram, blk: &SsaBlock, facts: &Facts) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        if instr_calls_accepted(p, facts, &blk.instrs[i]) {
+            found = true;
+        }
+        i += 1;
+    }
+    if let SsaTerm::TailCallDirect { callee, .. } = &blk.term {
+        if accepted_callee(p, facts, callee.0 as usize) {
+            found = true;
+        }
     }
     found
 }

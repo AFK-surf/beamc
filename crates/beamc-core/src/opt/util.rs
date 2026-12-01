@@ -60,6 +60,20 @@ impl BitSet {
         changed
     }
 
+    /// `self ⊆ other`.
+    pub fn is_subset(&self, other: &BitSet) -> bool {
+        let mut ok = true;
+        let mut w = 0;
+        while w < self.words.len() {
+            let o = if w < other.words.len() { other.words[w] } else { 0u64 };
+            if self.words[w] & !o != 0 {
+                ok = false;
+            }
+            w += 1;
+        }
+        ok
+    }
+
     pub fn copy_from(&mut self, other: &BitSet) {
         self.words.resize(other.words.len(), 0u64);
         let mut i = 0;
