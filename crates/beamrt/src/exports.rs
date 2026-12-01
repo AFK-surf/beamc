@@ -30,9 +30,10 @@ use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, map, record};
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{CodeExportEntry, ExportTableEntry};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
 const NON_VALUE: u64 = abi::TERM_THE_NON_VALUE;
 
@@ -88,9 +89,79 @@ impl CodeExports {
     }
 }
 
+#[derive(Clone)]
 struct Exports {
     code: Option<CodeExports>,
-    dynamic: Option<HashMap<ExportKey, usize>>,
+    dynamic: Option<Arc<HashMap<ExportKey, usize>>>,
+}
+
+impl Exports {
+    fn lookup(&self, key: ExportKey) -> Option<usize> {
+        self.dynamic
+            .as_ref()
+            .and_then(|table| table.get(&key).copied())
+            .or_else(|| self.code?.lookup(key))
+    }
+}
+
+static EXPORT_GENERATION: crate::pad::CachePadded<AtomicU64> =
+    crate::pad::CachePadded::new(AtomicU64::new(1));
+
+const EXPORT_CACHE_SIZE: usize = 1024;
+
+#[derive(Clone, Copy)]
+struct CachedExport {
+    generation: u64,
+    key: ExportKey,
+    code: usize,
+    found: bool,
+}
+
+impl CachedExport {
+    const EMPTY: Self = Self {
+        generation: 0,
+        key: (0, 0, 0),
+        code: 0,
+        found: false,
+    };
+}
+
+thread_local! {
+    static EXPORT_CACHE: [Cell<CachedExport>; EXPORT_CACHE_SIZE] =
+        const { [const { Cell::new(CachedExport::EMPTY) }; EXPORT_CACHE_SIZE] };
+    static EXPORT_SNAPSHOT: RefCell<Option<(u64, Exports)>> = const { RefCell::new(None) };
+}
+
+#[inline]
+fn export_cache_index(key: ExportKey) -> usize {
+    let hash = key.0.wrapping_mul(0x9E37_79B9) ^ key.1.wrapping_mul(0x85EB_CA6B) ^ key.2;
+    (hash ^ (hash >> 16)) as usize & (EXPORT_CACHE_SIZE - 1)
+}
+
+#[cold]
+fn snapshot_export(key: ExportKey, generation: u64) -> (u64, Option<usize>) {
+    EXPORT_SNAPSHOT
+        .try_with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if let Some((version, tables)) = &*cache {
+                if *version == generation {
+                    return (*version, tables.lookup(key));
+                }
+            }
+            let tables = EXPORTS.read().unwrap_or_else(|e| e.into_inner());
+            // Read the version while holding the same lock as the tables.
+            let version = EXPORT_GENERATION.load(Ordering::Relaxed);
+            let code = tables.lookup(key);
+            *cache = Some((version, tables.clone()));
+            (version, code)
+        })
+        .unwrap_or_else(|_| {
+            let tables = EXPORTS.read().unwrap_or_else(|e| e.into_inner());
+            (
+                EXPORT_GENERATION.load(Ordering::Relaxed),
+                tables.lookup(key),
+            )
+        })
 }
 
 static EXPORTS: RwLock<Exports> = RwLock::new(Exports {
@@ -103,28 +174,28 @@ pub(crate) fn register_program_exports(code: CodeExports) {
     if let Some(dynamic) = &mut exports.dynamic {
         // Preserve registration order: the installed program takes precedence over
         // earlier registrations. Subsequent explicit registrations can override it.
-        dynamic.retain(|&key, _| code.lookup(key).is_none());
+        Arc::make_mut(dynamic).retain(|&key, _| code.lookup(key).is_none());
     }
     exports.code = Some(code);
+    EXPORT_GENERATION.fetch_add(1, Ordering::Release);
 }
 
 pub(crate) fn register_absolute_exports(entries: &[ExportTableEntry]) {
     let mut exports = EXPORTS.write().unwrap_or_else(|e| e.into_inner());
-    let index = exports.dynamic.get_or_insert_with(HashMap::new);
+    let index = Arc::make_mut(exports.dynamic.get_or_insert_with(Default::default));
     index.reserve(entries.len());
     for e in entries.iter().filter(|e| e.xentry != 0) {
         index.insert((e.mod_atom, e.fun_atom, e.arity), e.xentry as usize);
     }
+    EXPORT_GENERATION.fetch_add(1, Ordering::Release);
 }
 
 /// Registers a compiled export (boxed entry point) for `apply`/`spawn`.
 pub fn register_export(m: Eterm, f: Eterm, arity: u32, code: usize) {
-    EXPORTS
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .dynamic
-        .get_or_insert_with(HashMap::new)
+    let mut exports = EXPORTS.write().unwrap_or_else(|e| e.into_inner());
+    Arc::make_mut(exports.dynamic.get_or_insert_with(Default::default))
         .insert((m.atom_id(), f.atom_id(), arity), code);
+    EXPORT_GENERATION.fetch_add(1, Ordering::Release);
 }
 
 pub fn lookup_export(m: Eterm, f: Eterm, arity: u32) -> Option<usize> {
@@ -132,12 +203,24 @@ pub fn lookup_export(m: Eterm, f: Eterm, arity: u32) -> Option<usize> {
         return None;
     }
     let key = (m.atom_id(), f.atom_id(), arity);
-    let exports = EXPORTS.read().unwrap_or_else(|e| e.into_inner());
-    exports
-        .dynamic
-        .as_ref()
-        .and_then(|table| table.get(&key).copied())
-        .or_else(|| exports.code?.lookup(key))
+    let generation = EXPORT_GENERATION.load(Ordering::Acquire);
+    EXPORT_CACHE
+        .try_with(|cache| {
+            let slot = &cache[export_cache_index(key)];
+            let entry = slot.get();
+            if entry.generation == generation && entry.key == key {
+                return entry.found.then_some(entry.code);
+            }
+            let (generation, code) = snapshot_export(key, generation);
+            slot.set(CachedExport {
+                generation,
+                key,
+                code: code.unwrap_or_default(),
+                found: code.is_some(),
+            });
+            code
+        })
+        .unwrap_or_else(|_| snapshot_export(key, generation).1)
 }
 
 #[no_mangle]
@@ -405,11 +488,7 @@ extern "C" fn cmp_impl(_ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64) -> u64
     if exact != 0 {
         return (!crate::term::eq_exact(Eterm(a), Eterm(b))) as u64;
     }
-    match crate::term::cmp(Eterm(a), Eterm(b)) {
-        std::cmp::Ordering::Less => -1i64 as u64,
-        std::cmp::Ordering::Equal => 0,
-        std::cmp::Ordering::Greater => 1,
-    }
+    crate::term::cmp(Eterm(a), Eterm(b)) as i64 as u64
 }
 crate::os_thunk!(
     /// `beamrt_bif_cmp(ctx, A, B, Exact)`: `Exact == 0` → total term order with `==` number
@@ -738,8 +817,33 @@ crate::blocking_thunk!(
 type FunKey = (usize, u32, u32);
 static FUN_ENTRIES: Mutex<Option<HashMap<FunKey, &'static FunEntry>>> = Mutex::new(None);
 
+const FUN_CACHE_SIZE: usize = 512;
+thread_local! {
+    static FUN_CACHE: [Cell<Option<&'static FunEntry>>; FUN_CACHE_SIZE] =
+        const { [const { Cell::new(None) }; FUN_CACHE_SIZE] };
+}
+
 /// Interned closure descriptor for x-entry `code` (`arity` user arguments, `nfree` free vars).
 pub fn fun_entry(code: usize, arity: u32, nfree: u32) -> &'static FunEntry {
+    let hash = (code >> 3) ^ (code >> 16) ^ (arity as usize).wrapping_mul(0x9E37) ^ nfree as usize;
+    FUN_CACHE
+        .try_with(|cache| {
+            let slot = &cache[hash & (FUN_CACHE_SIZE - 1)];
+            if let Some(entry) = slot.get() {
+                if entry.code == code && entry.arity == arity && entry.num_free == nfree {
+                    return entry;
+                }
+            }
+            // Interned descriptors are immutable and never unloaded.
+            let entry = intern_fun_entry(code, arity, nfree);
+            slot.set(Some(entry));
+            entry
+        })
+        .unwrap_or_else(|_| intern_fun_entry(code, arity, nfree))
+}
+
+#[cold]
+fn intern_fun_entry(code: usize, arity: u32, nfree: u32) -> &'static FunEntry {
     let mut g = FUN_ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
     let m = g.get_or_insert_with(HashMap::new);
     m.entry((code, arity, nfree)).or_insert_with(|| {
@@ -814,6 +918,11 @@ extern "C" fn recv_peek_impl(ctx: *mut ProcessCtx) -> u64 {
     if let Some(m) = p.mbox.peek() {
         return m.0;
     }
+    recv_peek_after_signals(p)
+}
+
+#[cold]
+fn recv_peek_after_signals(p: &mut Process) -> u64 {
     scheduler::fetch_signals(p);
     if p.pending_exit.is_some() {
         scheduler::die_now(p);
@@ -1457,6 +1566,45 @@ mod resolve_call_tests {
             crate::process::MIN_HEAP_SIZE,
             crate::asm_ctx::alloc_stack(64 * 1024),
         )
+    }
+
+    #[test]
+    fn export_cache_observes_concurrent_registrations_and_cached_misses() {
+        let m = crate::atom!("export_cache_registration_test");
+        let f = crate::atom!("entry");
+        std::thread::scope(|scope| {
+            let (request, updates) = std::sync::mpsc::channel();
+            let (published, readers) = std::sync::mpsc::channel();
+            let writer = scope.spawn(move || {
+                for code in [0x1000, 0, 0x2000] {
+                    updates.recv().expect("reader primed cached result");
+                    register_export(m, f, 4, code);
+                    published.send(code).expect("live reader");
+                }
+            });
+            let mut previous = None;
+            for _ in 0..3 {
+                assert_eq!(lookup_export(m, f, 4), previous);
+                assert_eq!(lookup_export(m, f, 4), previous);
+                request.send(()).expect("live writer");
+                let code = readers.recv().expect("published registration");
+                assert_eq!(lookup_export(m, f, 4), Some(code));
+                previous = Some(code);
+            }
+            writer.join().expect("writer completed");
+        });
+    }
+
+    #[test]
+    fn fun_cache_preserves_interning_across_threads_and_keys() {
+        let same = fun_entry(0x45670, 2, 3);
+        assert!(std::ptr::eq(same, fun_entry(0x45670, 2, 3)));
+        assert!(!std::ptr::eq(same, fun_entry(0x45670, 2, 4)));
+        assert!(!std::ptr::eq(same, fun_entry(0x45670, 1, 3)));
+        let other = std::thread::spawn(|| fun_entry(0x45670, 2, 3))
+            .join()
+            .expect("interned descriptor");
+        assert!(std::ptr::eq(same, other));
     }
 
     #[test]

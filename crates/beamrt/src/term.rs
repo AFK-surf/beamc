@@ -885,38 +885,114 @@ pub fn eq(a: Eterm, b: Eterm) -> bool {
     eq_impl(a, b, false)
 }
 
+#[inline]
 fn eq_impl(a: Eterm, b: Eterm, exact: bool) -> bool {
-    if a == b {
-        return true;
-    }
-    if word_equality(a, b) {
-        return false;
-    }
-    if a.is_tuple() && b.is_tuple() {
-        match (a.tuple_elems(), b.tuple_elems()) {
-            ([a0, a1], [b0, b1]) => {
-                return eq_part(*a0, *b0, exact) && eq_part(*a1, *b1, exact);
-            }
-            ([a0, a1, a2], [b0, b1, b2]) => {
-                return eq_part(*a0, *b0, exact)
-                    && eq_part(*a1, *b1, exact)
-                    && eq_part(*a2, *b2, exact);
-            }
-            _ => {}
-        }
-    }
-    eq_part(a, b, exact)
+    eq_pair(a, b, exact, equal_tuple)
 }
 
 #[inline]
 fn eq_part(a: Eterm, b: Eterm, exact: bool) -> bool {
-    a == b || !word_equality(a, b) && cmp_impl::<true>(a, b, exact, None) == Ordering::Equal
+    eq_pair(a, b, exact, |a, b, _, exact| equal_compound(a, b, exact))
 }
 
-/// Canonical small integers and atoms compare by word when both terms are immediate.
 #[inline]
-fn word_equality(a: Eterm, b: Eterm) -> bool {
-    a.is_immed() && b.is_immed() && (a.is_small() || b.is_small() || a.is_atom() || b.is_atom())
+fn equal_tuple(a: Eterm, b: Eterm, arity: usize, exact: bool) -> bool {
+    match arity {
+        2 => {
+            eq_part(a.word_term(0), b.word_term(0), exact)
+                && eq_part(a.word_term(1), b.word_term(1), exact)
+        }
+        3 => {
+            eq_part(a.word_term(0), b.word_term(0), exact)
+                && eq_part(a.word_term(1), b.word_term(1), exact)
+                && eq_part(a.word_term(2), b.word_term(2), exact)
+        }
+        _ => equal_compound(a, b, exact),
+    }
+}
+
+fn equal_compound(a: Eterm, b: Eterm, exact: bool) -> bool {
+    cmp_impl::<true>(a, b, exact, None) == Ordering::Equal
+}
+
+/// Resolve equality without classifying both terms or setting up a structural walk.
+/// Only the outer comparison expands short tuples. Nested tuples use the iterative walk.
+#[inline(always)]
+fn eq_pair(
+    a: Eterm,
+    b: Eterm,
+    exact: bool,
+    tuple: impl FnOnce(Eterm, Eterm, usize, bool) -> bool,
+) -> bool {
+    if a == b {
+        return true;
+    }
+    if (a.0 ^ b.0) & abi::TAG_PRIMARY_MASK != 0 {
+        let (boxed, other) = if a.is_boxed() { (a, b) } else { (b, a) };
+        if !boxed.is_boxed() {
+            return false;
+        }
+        // Local and external encodings can denote the same pid or port.
+        if other.is_local_pid() {
+            return boxed.has_subtag(abi::HDR_EXT_PID)
+                && cmp_ident(a, b, TermClass::Pid) == Ordering::Equal;
+        }
+        if other.is_local_port() {
+            return boxed.has_subtag(abi::HDR_EXT_PORT)
+                && cmp_ident(a, b, TermClass::Port) == Ordering::Equal;
+        }
+        return !exact
+            && other.is_small()
+            && boxed.has_subtag(abi::HDR_FLOAT)
+            && cmp_numbers(a, b, false) == Ordering::Equal;
+    }
+    if a.is_immed() {
+        return false;
+    }
+    if !a.is_boxed() {
+        return equal_compound(a, b, exact);
+    }
+
+    let (ha, hb) = (a.header(), b.header());
+    let (ta, tb) = (header_subtag(ha), header_subtag(hb));
+    if ta == abi::HDR_TUPLE {
+        return ha == hb && tuple(a, b, header_arity(ha), exact);
+    }
+    let bitstring = |tag| {
+        matches!(
+            tag,
+            abi::HDR_HEAP_BIN | abi::HDR_REFC_BIN | abi::HDR_SUB_BIN
+        )
+    };
+    if bitstring(ta) {
+        return bitstring(tb) && crate::binary::eq_bitstrings(a, b);
+    }
+    if ta != tb {
+        let is_integer = |tag| matches!(tag, abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG);
+        let numeric =
+            (ta == abi::HDR_FLOAT && is_integer(tb)) || (tb == abi::HDR_FLOAT && is_integer(ta));
+        return !exact && numeric && cmp_numbers(a, b, false) == Ordering::Equal;
+    }
+    match ta {
+        abi::HDR_FLOAT => {
+            let (x, y) = (a.float_value(), b.float_value());
+            // Maintain the comparator's unordered-float policy for internal terms.
+            x.is_nan()
+                || y.is_nan()
+                || if exact {
+                    x.to_bits() == y.to_bits()
+                } else {
+                    x == y
+                }
+        }
+        abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG => ha == hb && a.payload() == b.payload(),
+        abi::HDR_REF if header_arity(ha) == 2 && header_arity(hb) == 2 => {
+            // The other payload word is alias routing state, independent of identity.
+            a.word(0) == b.word(0)
+        }
+        abi::HDR_REF => cmp_ref_words(local_ref_words(a), local_ref_words(b)) == Ordering::Equal,
+        _ => equal_compound(a, b, exact),
+    }
 }
 
 /// Validates adjacent literal keys without entering the compound term walker.
@@ -1085,8 +1161,8 @@ fn cmp_impl<const EQUALITY: bool>(
     let mut stack = CompareStack::new();
     let (mut a, mut b, mut exact) = (a0, b0, exact0);
     loop {
-        if a.0 != b.0 {
-            if EQUALITY && word_equality(a, b) {
+        if a != b {
+            if EQUALITY && a.is_immed() && b.is_immed() {
                 return Ordering::Less;
             }
             let ca = a.class();
@@ -1259,7 +1335,7 @@ fn cmp_impl<const EQUALITY: bool>(
                             continue;
                         }
                         if ha.is_immed() && hb.is_immed() {
-                            if EQUALITY && word_equality(ha, hb) {
+                            if EQUALITY {
                                 return Ordering::Less;
                             }
                             let ca = ha.class();
@@ -1978,6 +2054,80 @@ impl fmt::Display for Eterm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equality_fast_paths_match_the_structural_order() {
+        use crate::heap;
+        let mut heap = heap::HeapFrag::new();
+        let zero = heap::make_float(&mut heap, 0.0);
+        let negative_zero = heap::make_float(&mut heap, -0.0);
+        let positive_one = heap::make_float(&mut heap, 1.0);
+        let nan = heap::make_float(&mut heap, f64::NAN);
+        let big = heap::make_bignum(&mut heap, false, &[1 << 60]);
+        let same_big = heap::make_bignum(&mut heap, false, &[1 << 60]);
+        let big_neg = heap::make_bignum(&mut heap, true, &[1 << 60]);
+        let big_float = heap::make_float(&mut heap, (1u64 << 60) as f64);
+        let ref_a = heap::make_ref(&mut heap, 11, 77);
+        let ref_b = heap::make_ref(&mut heap, 11, 99);
+        let ref_c = make_local_ref_words(&mut heap, &[11, 0, 1]);
+        let a = heap::make_binary(&mut heap, &[42; 4]);
+        let backing = heap::make_binary(&mut heap, &[42; 80]);
+        let sub = heap::make_sub_binary(&mut heap, backing, 8, 32);
+        let shifted = heap::make_sub_binary(&mut heap, backing, 9, 32);
+        let pid = make_ext_pid(&mut heap, local_node(), 17, 0, 0);
+        let port = make_ext_port(&mut heap, local_node(), 17, 0);
+        let tuple = heap::make_tuple(&mut heap, &[a, ref_a]);
+        let same_tuple = heap::make_tuple(&mut heap, &[sub, ref_b]);
+        let shorter = heap::make_tuple(&mut heap, &[a]);
+        let list = heap::make_list(&mut heap, &[tuple, zero]);
+        let same_list = heap::make_list(&mut heap, &[same_tuple, negative_zero]);
+        let terms = [
+            zero,
+            negative_zero,
+            positive_one,
+            nan,
+            big,
+            same_big,
+            big_neg,
+            big_float,
+            ref_a,
+            ref_b,
+            ref_c,
+            tuple,
+            same_tuple,
+            shorter,
+            list,
+            same_list,
+            a,
+            backing,
+            sub,
+            shifted,
+            Eterm::small(0),
+            Eterm::small(1),
+            Eterm::NIL,
+            Eterm::TRUE,
+            Eterm::from_pid(17),
+            Eterm::from_port(17),
+            pid,
+            port,
+        ];
+        assert!(!eq_exact(zero, negative_zero));
+        assert!(eq(zero, negative_zero));
+        assert!(eq_exact(ref_a, ref_b));
+        assert!(eq_exact(a, sub));
+        assert!(!eq_exact(tuple, shorter));
+        for &a in &terms {
+            for &b in &terms {
+                for exact in [false, true] {
+                    assert_eq!(
+                        eq_impl(a, b, exact),
+                        cmp_impl::<false>(a, b, exact, None) == Ordering::Equal,
+                        "a={a:?}, b={b:?}, exact={exact}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn bitstring_hash_matches_packed_byte_hash() {

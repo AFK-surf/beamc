@@ -138,21 +138,25 @@ impl<'a> StackMapFrame<'a> {
 }
 
 impl CodeTables {
-    fn stack_map(&self, off: u32) -> Option<StackMapFrame<'_>> {
+    fn stack_map_index(&self, off: u32) -> Option<usize> {
         match self {
             Self::Owned { stack_maps, .. } => {
-                let i = stack_maps
-                    .binary_search_by_key(&off, |e| e.pc_offset)
-                    .ok()?;
-                Some(StackMapFrame::Owned(&stack_maps[i]))
+                stack_maps.binary_search_by_key(&off, |e| e.pc_offset).ok()
             }
+            Self::Static { stack_maps, .. } => {
+                stack_maps.binary_search_by_key(&off, |e| e.pc_offset).ok()
+            }
+        }
+    }
+
+    #[inline]
+    fn stack_map_at(&self, index: usize) -> Option<StackMapFrame<'_>> {
+        match self {
+            Self::Owned { stack_maps, .. } => Some(StackMapFrame::Owned(stack_maps.get(index)?)),
             Self::Static {
                 stack_maps, roots, ..
             } => {
-                let i = stack_maps
-                    .binary_search_by_key(&off, |e| e.pc_offset)
-                    .ok()?;
-                let entry = &stack_maps[i];
+                let entry = stack_maps.get(index)?;
                 let first = entry.first_root as usize;
                 let roots = roots.get(first..first + entry.root_count as usize)?;
                 Some(StackMapFrame::Static(entry, roots))
@@ -231,6 +235,38 @@ impl CodeTables {
 #[cfg(test)]
 mod code_table_tests {
     use super::*;
+
+    #[test]
+    fn stack_map_cache_tracks_replacement_and_negative_entries() {
+        let storage = Box::leak(Box::new([0u8; 64]));
+        let base = storage.as_ptr() as usize;
+        let module = |frame_size, off| CodeModule {
+            name: crate::atom!("stack_map_cache_test"),
+            base,
+            len: storage.len(),
+            stack_maps: vec![StackMapEntry {
+                pc_offset: off,
+                frame_size,
+                roots: Vec::new(),
+            }],
+            pcln: Vec::new(),
+        };
+        let frame = |off| {
+            with_code(|generation, mods| {
+                stack_map_for(generation, mods, base + off).map(|frame| frame.frame_size())
+            })
+        };
+        register_code_module(module(16, 8));
+        assert_eq!(frame(8), Some(16));
+        assert_eq!(frame(8), Some(16));
+        assert_eq!(frame(16), None);
+        let replacement = module(32, 16);
+        std::thread::spawn(move || register_code_module(replacement))
+            .join()
+            .expect("code published");
+        assert_eq!(frame(8), None);
+        assert_eq!(frame(16), Some(32));
+    }
 
     #[test]
     fn static_table_lookup_preserves_root_kinds_and_inline_parents() {
@@ -327,8 +363,9 @@ mod code_table_tests {
                 roots: ROOTS,
                 pcln,
             };
-            assert!(tables.stack_map(23).is_none());
-            let frame = tables.stack_map(24).expect("safepoint present");
+            assert!(tables.stack_map_index(23).is_none());
+            let index = tables.stack_map_index(24).expect("safepoint present");
+            let frame = tables.stack_map_at(index).expect("valid stack map");
             assert_eq!(frame.frame_size(), 32);
             assert_eq!(
                 frame.roots().collect::<Vec<_>>(),
@@ -387,14 +424,17 @@ thread_local! {
 
 /// Runs `f` on the current code map (sorted by base address), from this thread's snapshot
 /// (no lock and no shared refcount touched unless a module was registered since).
-fn with_code<R>(f: impl FnOnce(&[Arc<RegisteredCodeModule>]) -> R) -> R {
+fn with_code<R>(f: impl FnOnce(u64, &[Arc<RegisteredCodeModule>]) -> R) -> R {
     let gen = CODE_GEN.load(Ordering::Acquire);
-    let fresh = || CODE.read().unwrap_or_else(|e| e.into_inner()).clone();
+    let fresh = || {
+        let modules = CODE.read().unwrap_or_else(|e| e.into_inner());
+        (CODE_GEN.load(Ordering::Relaxed), modules.clone())
+    };
     let mut f = Some(f);
     let r = CODE_SNAPSHOT.try_with(|c| {
         if c.borrow().0 != gen {
             if let Ok(mut c) = c.try_borrow_mut() {
-                *c = (gen, fresh());
+                *c = fresh();
             }
         }
         let c = c.borrow();
@@ -402,14 +442,17 @@ fn with_code<R>(f: impl FnOnce(&[Arc<RegisteredCodeModule>]) -> R) -> R {
             return None;
         }
         let f = f.take().expect("unused");
-        Some(f(c.1.as_deref().map(Vec::as_slice).unwrap_or(&[])))
+        Some(f(c.0, c.1.as_deref().map(Vec::as_slice).unwrap_or(&[])))
     });
     match r {
         Ok(Some(r)) => r,
         _ => {
-            let m = fresh();
+            let (version, modules) = fresh();
             let f = f.take().expect("unused");
-            f(m.as_deref().map(Vec::as_slice).unwrap_or(&[]))
+            f(
+                version,
+                modules.as_deref().map(Vec::as_slice).unwrap_or(&[]),
+            )
         }
     }
 }
@@ -457,22 +500,66 @@ fn register_module(m: RegisteredCodeModule) {
     CODE_GEN.fetch_add(1, Ordering::Release);
 }
 
-fn module_for(mods: &[Arc<RegisteredCodeModule>], pc: usize) -> Option<&RegisteredCodeModule> {
-    let i = mods.partition_point(|m| m.base <= pc);
-    if i == 0 {
-        return None;
-    }
-    let m = &mods[i - 1];
-    if pc < m.base + m.len {
-        Some(m)
-    } else {
-        None
-    }
+fn module_index(mods: &[Arc<RegisteredCodeModule>], pc: usize) -> Option<usize> {
+    let index = mods.partition_point(|m| m.base <= pc).checked_sub(1)?;
+    let m = &mods[index];
+    (pc - m.base < m.len).then_some(index)
 }
 
-fn stack_map_for(mods: &[Arc<RegisteredCodeModule>], pc: usize) -> Option<StackMapFrame<'_>> {
-    let m = module_for(mods, pc)?;
-    m.tables.stack_map((pc - m.base) as u32)
+fn module_for(mods: &[Arc<RegisteredCodeModule>], pc: usize) -> Option<&RegisteredCodeModule> {
+    Some(&mods[module_index(mods, pc)?])
+}
+
+#[derive(Clone, Copy)]
+struct CachedStackMap {
+    generation: u64,
+    pc: usize,
+    indices: Option<(usize, usize)>,
+}
+
+const STACK_MAP_CACHE_SIZE: usize = 1024;
+const EMPTY_STACK_MAP: CachedStackMap = CachedStackMap {
+    generation: 0,
+    pc: 0,
+    indices: None,
+};
+
+thread_local! {
+    static STACK_MAP_CACHE: [std::cell::Cell<CachedStackMap>; STACK_MAP_CACHE_SIZE] =
+        const { [const { std::cell::Cell::new(EMPTY_STACK_MAP) }; STACK_MAP_CACHE_SIZE] };
+}
+
+fn find_stack_map(mods: &[Arc<RegisteredCodeModule>], pc: usize) -> Option<(usize, usize)> {
+    let module = module_index(mods, pc)?;
+    let record = mods[module]
+        .tables
+        .stack_map_index((pc - mods[module].base) as u32)?;
+    Some((module, record))
+}
+
+fn stack_map_for(
+    generation: u64,
+    mods: &[Arc<RegisteredCodeModule>],
+    pc: usize,
+) -> Option<StackMapFrame<'_>> {
+    let (module, record) = STACK_MAP_CACHE
+        .try_with(|cache| {
+            let slot = &cache[((pc >> 3) ^ (pc >> 15)) & (STACK_MAP_CACHE_SIZE - 1)];
+            let entry = slot.get();
+            if entry.generation == generation && entry.pc == pc {
+                return entry.indices;
+            }
+            let indices = find_stack_map(mods, pc);
+            // These indices borrow no storage. Only the matching snapshot may resolve them.
+            slot.set(CachedStackMap {
+                generation,
+                pc,
+                indices,
+            });
+            indices
+        })
+        .unwrap_or_else(|_| find_stack_map(mods, pc))?;
+    mods.get(module)?.tables.stack_map_at(record)
 }
 
 #[inline]
@@ -494,14 +581,14 @@ fn walk_frame_views(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usize, boo
     if p.ctx.saved_pc == 0 {
         return;
     }
-    with_code(|mods| {
+    with_code(|generation, mods| {
         if mods.is_empty() {
             return;
         }
         let (mut pc, mut sp) = (p.ctx.saved_pc, p.ctx.saved_sp);
         let mut top = true;
         let (lo, hi) = (p.stack_lo, p.stack_hi);
-        while let Some(e) = stack_map_for(mods, pc) {
+        while let Some(e) = stack_map_for(generation, mods, pc) {
             if sp < lo || sp >= hi {
                 break;
             }
@@ -558,6 +645,8 @@ impl ToSpace {
 struct Collector {
     /// Sorted from-space ranges `[start, end)`; `bool` = promote objects from this range.
     from: Vec<(usize, usize, bool)>,
+    from_start: usize,
+    from_bytes: usize,
     high_water: usize,
     young_start: usize,
     young_bytes: usize,
@@ -565,6 +654,8 @@ struct Collector {
     to: ToSpace,
     old_top: *mut u64,
     old_end: *mut u64,
+    old_start: usize,
+    old_has_young: bool,
     copied: usize,
 }
 
@@ -573,6 +664,12 @@ impl Collector {
     fn lookup(&self, addr: usize) -> Option<bool> {
         if addr.wrapping_sub(self.young_start) < self.young_bytes {
             return Some(false);
+        }
+        if addr.wrapping_sub(self.from_start) >= self.from_bytes {
+            return None;
+        }
+        if let [range] = self.from.as_slice() {
+            return Some(range.2);
         }
         let i = self.from.partition_point(|r| r.0 <= addr);
         if i == 0 {
@@ -648,6 +745,16 @@ impl Collector {
         }
     }
 
+    #[inline]
+    fn stable_root(&self, term: Eterm) -> bool {
+        if term.is_immed() {
+            return true;
+        }
+        let addr = term.ptr_addr();
+        addr.wrapping_sub(self.old_start) < self.old_top as usize - self.old_start
+            || heap::is_literal(addr)
+    }
+
     /// Scans all newly copied objects until fixpoint.
     fn scan(&mut self, old_scan_start: *mut u64) {
         let mut ys = self.to.block.start();
@@ -664,7 +771,13 @@ impl Collector {
             }
             while os < self.old_top {
                 let upto = self.old_top;
-                unsafe { heap::scan_range(os, upto, &mut |w| self.evacuate(w)) };
+                unsafe {
+                    heap::scan_range(os, upto, &mut |w| {
+                        self.evacuate(w);
+                        // A forwarded child may have reached to-space through another root.
+                        self.old_has_young |= !self.stable_root(Eterm(*w));
+                    })
+                };
                 os = upto;
                 progress = true;
             }
@@ -721,8 +834,8 @@ pub fn collect_at_call(p: &mut Process, arity: usize) -> bool {
     if p.ctx.saved_pc == 0 || p.trap.is_some() || p.dirty.is_some() || p.nif_call.is_some() {
         return false;
     }
-    let safe = with_code(|mods| {
-        stack_map_for(mods, p.ctx.saved_pc)
+    let safe = with_code(|generation, mods| {
+        stack_map_for(generation, mods, p.ctx.saved_pc)
             .is_some_and(|e| e.roots().all(|r| r.loc_kind != GcLocKind::PhysReg))
     });
     if !safe {
@@ -827,6 +940,10 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     }
     from.retain(|r| r.1 > r.0);
     from.sort_unstable_by_key(|r| r.0);
+    let (from_start, from_bytes) = from
+        .first()
+        .zip(from.last())
+        .map_or((0, 0), |(first, last)| (first.0, last.1 - first.0));
     let young_bytes = htop - young_start;
     let before_words = young_bytes / 8 + from.iter().map(|r| (r.1 - r.0) / 8).sum::<usize>();
 
@@ -838,12 +955,14 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     );
     let block = Block::new(size);
     let top = block.start();
-    let (old_top, old_end) = match (&p.heap.old, major) {
-        (Some(b), false) => (p.heap.old_top as *mut u64, b.end()),
-        _ => (core::ptr::null_mut(), core::ptr::null_mut()),
+    let (old_top, old_end, old_start) = match (&p.heap.old, major) {
+        (Some(b), false) => (p.heap.old_top as *mut u64, b.end(), b.start() as usize),
+        _ => (core::ptr::null_mut(), core::ptr::null_mut(), 0),
     };
     let mut c = Collector {
         from,
+        from_start,
+        from_bytes,
         high_water,
         young_start,
         young_bytes,
@@ -855,6 +974,8 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
         },
         old_top,
         old_end,
+        old_start,
+        old_has_young: false,
         copied: 0,
     };
     let old_scan_start = old_top;
@@ -873,8 +994,18 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     for r in p.roots.iter_mut() {
         c.evacuate(&mut r.0);
     }
+    if major {
+        p.mbox.reset_old_prefix();
+    }
     if mailbox_roots {
-        p.mbox.visit_messages(|msg| c.evacuate(&mut msg.term.0));
+        if major {
+            p.mbox.visit_messages(|msg| c.evacuate(&mut msg.term.0));
+        } else {
+            p.mbox.visit_minor_roots(|term| {
+                c.evacuate(&mut term.0);
+                c.stable_root(*term)
+            });
+        }
     }
     c.evacuate(&mut p.dict.0);
     c.evacuate(&mut p.ctx.exc_reason);
@@ -915,6 +1046,10 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     p.heap.resize_binary_heap(live_binary_words);
 
     // ---- install new spaces ----
+    let needs_old_rescan = c.old_has_young;
+    if needs_old_rescan {
+        p.mbox.reset_old_prefix();
+    }
     let ToSpace { block, top, spill } = c.to;
     let copied = c.copied;
     let new_old_top = c.old_top;
@@ -952,8 +1087,11 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     GC_WORDS_COPIED.add(copied as i64);
     GC_WORDS_RECLAIMED.add(reclaimed as i64);
 
-    if p.heap_free() < need && retries < 2 {
-        // Survivors spilled or the estimate was low: an exact-size fullsweep. A minor pass
+    if (needs_old_rescan || p.heap_free() < need) && retries < 2 {
+        // A promotion may leave an old-to-young edge. Fullsweep before exposing the
+        // resulting heap to another minor collection, which does not scan old parents.
+        // Spilled survivors or a low estimate can also require an exact-size fullsweep.
+        // A minor pass
         // only measures young live data, so the first fullsweep can still spill when the old
         // heap holds more; the second is sized from the fullsweep's own (complete) live count.
         // Callers (`beamrt_gc_alloc`) bump-allocate `need` words right after: returning
@@ -1052,7 +1190,7 @@ pub struct Frame {
 
 /// Resolves raw return addresses to frames, unfolding inlined (virtual) frames.
 pub fn symbolize(pcs: &[usize]) -> Vec<Frame> {
-    with_code(|mods| symbolize_in(mods, pcs))
+    with_code(|_, mods| symbolize_in(mods, pcs))
 }
 
 fn symbolize_in(mods: &[Arc<RegisteredCodeModule>], pcs: &[usize]) -> Vec<Frame> {
@@ -1114,4 +1252,149 @@ pub fn heap_object_words(t: Eterm) -> usize {
 /// Subtag of a boxed term (debug helper).
 pub fn subtag_of(t: Eterm) -> u64 {
     header_subtag(t.header())
+}
+
+#[cfg(test)]
+mod mailbox_collection_tests {
+    use super::*;
+    use crate::heap::OwnedTerm;
+    use crate::mailbox::MessageQueueData;
+    use crate::process::{Entry, MIN_HEAP_SIZE};
+
+    fn test_process() -> Process {
+        Process::new(
+            1,
+            Entry::Rust(None),
+            MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        )
+    }
+
+    fn message(id: i64) -> OwnedTerm {
+        OwnedTerm::build(|heap| {
+            let nested = heap::make_tuple(heap, &[Eterm::small(id), Eterm::NIL]);
+            heap::make_tuple(heap, &[nested])
+        })
+    }
+
+    #[test]
+    fn minor_mailbox_prefix_survives_unlink_and_is_revisited_on_fullsweep() {
+        let mut p = test_process();
+        for id in 0..256 {
+            p.mbox.push(message(id), id < 16);
+        }
+        collect(&mut p, 0, false);
+        collect(&mut p, 0, false);
+        let old: Vec<_> = p.mbox.terms().collect();
+        let mut visited = 0;
+        p.mbox.visit_minor_roots(|_| {
+            visited += 1;
+            false
+        });
+        assert_eq!(visited, 0, "all messages are stable after promotion");
+        p.mbox.reset();
+        for _ in 0..80 {
+            assert!(p.mbox.peek().is_some());
+            p.mbox.advance();
+        }
+        assert!(p.mbox.peek().is_some());
+        assert_eq!(p.mbox.remove().expect("middle message").term, old[80]);
+        p.mbox.push(message(256), false);
+        p.mbox.push(message(257), true);
+        for _ in 0..3 {
+            collect(&mut p, 0, false);
+        }
+        let expected: Vec<_> = (0..16).chain([257]).chain(16..80).chain(81..=256).collect();
+        let ids = |p: &Process| {
+            p.mbox
+                .terms()
+                .map(|term| term.word_term(0).word_term(0).small_value())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&p), expected);
+        collect(&mut p, 0, true);
+        assert_eq!(ids(&p), expected);
+        let mut visited = 0;
+        p.mbox.visit_minor_roots(|_| {
+            visited += 1;
+            false
+        });
+        assert_eq!(visited, expected.len());
+    }
+
+    #[test]
+    fn mailbox_storage_changes_invalidate_the_old_prefix() {
+        let mut p = test_process();
+        p.mbox.push(message(42), false);
+        collect(&mut p, 0, false);
+        collect(&mut p, 0, false);
+        p.mbox.set_data(MessageQueueData::OffHeap);
+        collect(&mut p, 0, true);
+        p.mbox.set_data(MessageQueueData::OnHeap);
+        collect(&mut p, 0, false);
+        let term = p.mbox.peek().expect("message after switching");
+        assert_eq!(term.word_term(0).word_term(0), Eterm::small(42));
+        assert_eq!(p.mbox.remove().expect("message").term, term);
+    }
+
+    #[test]
+    fn promoted_parent_with_a_younger_child_forces_a_safe_fullsweep() {
+        let mut p = test_process();
+        let parent = heap::make_tuple(&mut p, &[Eterm::NIL]);
+        p.heap.high_water = p.ctx.heap_top as usize;
+        let child = heap::make_tuple(&mut p, &[Eterm::small(42)]);
+        // Deliberately manufacture a mixed-age reference for this collector test.
+        unsafe { *parent.boxed_ptr().add(1) = child.0 };
+        p.mbox.push(
+            OwnedTerm {
+                term: parent,
+                frag: HeapFrag::new(),
+            },
+            false,
+        );
+        collect(&mut p, 0, false);
+        assert_eq!(p.heap.gc_count, 2);
+        assert!(p.heap.old.is_none());
+        collect(&mut p, 0, false);
+        let live = p.mbox.peek().expect("live composite message");
+        assert_eq!(live.word_term(0).word_term(0), Eterm::small(42));
+    }
+
+    #[test]
+    fn promotion_space_exhaustion_detects_an_old_to_young_edge() {
+        let mut source = HeapFrag::with_capacity(8);
+        let child = heap::make_tuple(&mut source, &[Eterm::small(42)]);
+        let parent = heap::make_tuple(&mut source, &[child]);
+        let (base, words) = source.chunk(0).expect("allocated source chunk");
+        let old = Block::new(2);
+        let block = Block::new(8);
+        let top = block.start();
+        let mut c = Collector {
+            from: Vec::new(),
+            from_start: 0,
+            from_bytes: 0,
+            high_water: base as usize + words * 8,
+            young_start: base as usize,
+            young_bytes: words * 8,
+            minor: true,
+            to: ToSpace {
+                block,
+                top,
+                spill: HeapFrag::new(),
+            },
+            old_top: old.start(),
+            old_end: old.end(),
+            old_start: old.start() as usize,
+            old_has_young: false,
+            copied: 0,
+        };
+        let mut root = parent.0;
+        c.evacuate(&mut root);
+        assert!(c.stable_root(Eterm(root)));
+        c.scan(old.start());
+        assert!(c.old_has_young, "promotion of the child required fallback");
+        let child = Eterm(root).word_term(0);
+        assert!(!c.stable_root(child));
+        assert_eq!(child.word_term(0), Eterm::small(42));
+    }
 }
