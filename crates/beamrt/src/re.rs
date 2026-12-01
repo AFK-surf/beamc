@@ -110,6 +110,7 @@ struct Compiled {
     /// Capture groups (without group 0).
     groups: usize,
     names: Vec<(Vec<u8>, usize)>,
+    final_newline: bool,
 }
 
 type Cache = Mutex<HashMap<(u8, Vec<u8>), Arc<Compiled>>>;
@@ -122,7 +123,7 @@ fn cache() -> &'static Cache {
 /// Pattern text for the `regex` crate: the compile flags as inline flags, PCRE's `\Q...\E`
 /// quoting and `\h`/`\H` rewritten; without `unicode` every non-ASCII pattern byte becomes
 /// `\xNN` (one latin-1 subject byte), with `unicode` the source must be UTF-8.
-fn translate(src: &[u8], f: &Flags) -> Result<String, String> {
+fn translate(src: &[u8], f: &Flags) -> Result<(String, bool), String> {
     let mut out = String::with_capacity(src.len() + 16);
     for (on, flag) in [
         (f.caseless, "(?i)"),
@@ -156,6 +157,7 @@ fn translate(src: &[u8], f: &Flags) -> Result<String, String> {
     let mut class_start = None;
     let mut extended = f.extended;
     let mut groups = Vec::new();
+    let mut final_newline = false;
     while i < chars.len() {
         let c = chars[i];
         if c == '\\' && i + 1 < chars.len() {
@@ -172,6 +174,12 @@ fn translate(src: &[u8], f: &Flags) -> Result<String, String> {
                 'E' => {}
                 'h' => out.push_str("[ \\t]"),
                 'H' => out.push_str("[^ \\t]"),
+                'Z' if class_start.is_none() && groups.is_empty() && i + 2 == chars.len() => {
+                    // A terminal PCRE assertion also matches before the final LF.
+                    // Record that LF separately so its bytes stay outside the match.
+                    out.push_str("(\\n?)\\z");
+                    final_newline = true;
+                }
                 n => {
                     out.push('\\');
                     push(&mut out, n, false);
@@ -221,7 +229,7 @@ fn translate(src: &[u8], f: &Flags) -> Result<String, String> {
         push(&mut out, c, false);
         i += 1;
     }
-    Ok(out)
+    Ok((out, final_newline))
 }
 
 // An inline flag group can change extended mode for its own subexpression or
@@ -258,7 +266,7 @@ fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, String> {
     if let Some(c) = cache().lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return Ok(Arc::clone(c));
     }
-    let text = translate(src, &flags)?;
+    let (text, final_newline) = translate(src, &flags)?;
     let re = RegexBuilder::new(&text)
         .unicode(flags.unicode)
         .size_limit(64 << 20)
@@ -273,7 +281,7 @@ fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, String> {
             regex::Error::CompiledTooBig(_) => "regular expression is too large".to_string(),
             _ => "invalid regular expression".to_string(),
         })?;
-    let groups = re.captures_len().saturating_sub(1);
+    let groups = re.captures_len() - 1 - usize::from(final_newline);
     let mut names: Vec<_> = re
         .capture_names()
         .enumerate()
@@ -285,6 +293,7 @@ fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, String> {
         flags,
         groups,
         names,
+        final_newline,
     });
     let mut g = cache().lock().unwrap_or_else(|e| e.into_inner());
     if g.len() > 4096 {
@@ -638,7 +647,12 @@ fn next_match(c: &Compiled, subj: &[u8], pos: usize, notempty: bool) -> Option<M
         if c.flags.anchored && m.start() != pos {
             return None;
         }
-        if notempty && m.start() == m.end() {
+        let end = if c.final_newline {
+            locs.get(c.groups + 1).map_or(m.end(), |(start, _)| start)
+        } else {
+            m.end()
+        };
+        if notempty && m.start() == end {
             // Try further along (PCRE NOTEMPTY: an empty match is not a match).
             if m.start() >= subj.len() {
                 return None;
@@ -649,7 +663,11 @@ fn next_match(c: &Compiled, subj: &[u8], pos: usize, notempty: bool) -> Option<M
             }
             continue;
         }
-        return Some((0..locs.len()).map(|i| locs.get(i)).collect());
+        return Some(
+            std::iter::once(Some((m.start(), end)))
+                .chain((1..=c.groups).map(|i| locs.get(i)))
+                .collect(),
+        );
     }
     None
 }

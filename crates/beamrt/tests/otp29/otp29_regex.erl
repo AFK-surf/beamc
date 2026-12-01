@@ -16,4 +16,16 @@ main() ->
     catch error:badarg -> erlang:display({crc, badarg})
     end,
     {ok, Exported} = re:compile("a+", [caseless, export]),
-    erlang:display({portable, re:run(<<"AAA">>, re:import(Exported))}), ok.
+    erlang:display({portable, re:run(<<"AAA">>, re:import(Exported))}),
+    Anchor = "\\A(\\d+)\\Z",
+    erlang:display({final_line_feed, re:run(<<"12\n">>, Anchor)}),
+    erlang:display({two_line_feeds, re:run(<<"12\n\n">>, Anchor)}),
+    erlang:display({strict_end, re:run(<<"12\n">>, "\\A\\d+\\z")}),
+    {ok, CompiledAnchor} = re:compile(Anchor),
+    erlang:display({line_feed_in_replace,
+                    re:replace(<<"12\n">>, CompiledAnchor, <<"x">>, [{return, binary}])}),
+    erlang:display({empty_global, re:run(<<"\n">>, "\\Z", [global])}),
+    erlang:display({other_branch, re:run(<<"x\n">>, "x\n|(x)\\Z")}),
+    erlang:display({practical_ipv4, re:run("127.0.0.1", "\\A\\d+\\.\\d+\\.\\d+\\.\\d+\\Z",
+                                         [{capture, none}])}),
+    ok.
