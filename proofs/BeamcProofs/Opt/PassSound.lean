@@ -16,12 +16,15 @@ import BeamcProofs.Opt.Extracted.DceSimulation
 import BeamcProofs.Opt.Extracted.TcoSimulation
 import BeamcProofs.Opt.InlineTrace
 import BeamcProofs.Opt.PassSound.Inline
+import BeamcProofs.Opt.Extracted.Inline
 import BeamcProofs.Opt.PassSound.Gvn
 import BeamcProofs.Opt.PassSound.Licm
 import BeamcProofs.Opt.Extracted.Gvn
 import BeamcProofs.Opt.Extracted.Licm
 import BeamcProofs.Opt.PassSound.Sink
+import BeamcProofs.Opt.Extracted.Sink
 import BeamcProofs.Opt.PassSound.Sroa
+import BeamcProofs.Opt.Extracted.Sroa
 import BeamcProofs.Opt.PassSound.DualAbi
 import BeamcProofs.Opt.Extracted.DualAbi
 import BeamcProofs.Opt.PassSound.Spec
