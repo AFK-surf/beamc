@@ -122,9 +122,14 @@ fn find_call(p: &SsaProgram, key: &InlineKey) -> Option<(usize, usize)> {
     res
 }
 
-fn is_load_nif(atoms: &[String], module: u32, function: u32, arity: usize) -> bool {
+fn bif_may_load_nif(atoms: &[String], module: u32, function: u32, arity: usize) -> bool {
     match (atoms.get(module as usize), atoms.get(function as usize)) {
-        (Some(m), Some(f)) => m == "erlang" && f == "load_nif" && arity == 2,
+        // The resolver follows erlang:apply/2 and /3 in the same module context.
+        (Some(m), Some(f)) => {
+            m == "erlang"
+                && ((f == "load_nif" && arity == 2)
+                    || (f == "apply" && (arity == 2 || arity == 3)))
+        }
         _ => false,
     }
 }
@@ -132,8 +137,9 @@ fn is_load_nif(atoms: &[String], module: u32, function: u32, arity: usize) -> bo
 fn instr_loads_nif(instr: &SsaInstr, atoms: &[String]) -> bool {
     match instr {
         SsaInstr::CallBif { mod_atom, fun_atom, args, .. } => {
-            is_load_nif(atoms, *mod_atom, *fun_atom, args.len())
+            bif_may_load_nif(atoms, *mod_atom, *fun_atom, args.len())
         }
+        SsaInstr::CallApply { .. } | SsaInstr::CallFun { .. } => true,
         _ => false,
     }
 }
@@ -141,8 +147,9 @@ fn instr_loads_nif(instr: &SsaInstr, atoms: &[String]) -> bool {
 fn term_loads_nif(term: &SsaTerm, atoms: &[String]) -> bool {
     match term {
         SsaTerm::TailCallBif { mod_atom, fun_atom, args } => {
-            is_load_nif(atoms, *mod_atom, *fun_atom, args.len())
+            bif_may_load_nif(atoms, *mod_atom, *fun_atom, args.len())
         }
+        SsaTerm::TailCallApply { .. } | SsaTerm::TailCallFun { .. } => true,
         _ => false,
     }
 }
@@ -157,7 +164,7 @@ fn block_loads_nif(block: &SsaBlock, atoms: &[String]) -> bool {
     found
 }
 
-/// Whether cross-module inlining would change the module used by `load_nif/2`.
+/// Whether the function has a call that may invoke `load_nif/2` in its own module context.
 pub fn loads_nif(f: &SsaFunction, atoms: &[String]) -> bool {
     let mut found = false;
     let mut b = 0;
@@ -181,8 +188,8 @@ pub fn inline_site(p: &mut SsaProgram, fx: &mut Facts, key: &InlineKey) -> bool 
     {
         return false;
     }
-    // load_nif/2 takes its module from the call site. Recheck the current
-    // callee, which can already contain other inlined functions.
+    // The loader and its resolver take the module from the call site. Recheck
+    // the current callee, which can already contain other inlined functions.
     if p.functions[ci].mod_atom != p.functions[ce].mod_atom
         && loads_nif(&p.functions[ce], &p.atom_table)
     {

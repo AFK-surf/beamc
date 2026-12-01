@@ -356,7 +356,8 @@ fn e2e_system_logger_receives_emulator_process_errors() {
 /// Builds `e2e_nif.c` (plain `erl_nif.h` C) into `<dir>/e2e_nif.so`; returns the load path
 /// without extension, as `erlang:load_nif/2` expects.
 fn build_nif_so() -> PathBuf {
-    build_named_nif_so("e2e_nif")
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| build_named_nif_so("e2e_nif")).clone()
 }
 
 /// Builds `e2e_fixtures/<name>.c` into `<dir>/<name>.so`; returns the load path.
@@ -412,6 +413,31 @@ fn e2e_nif_load_preserves_module_across_optimized_calls() {
     let exe = build_exe("nif_load_caller", &beams, "nif_load_caller", true);
     let out = run_exe(&exe, &[("E2E_NIF_PATH", path.to_str().unwrap())]);
     assert_eq!(lines(&out), ["42"]);
+}
+
+#[test]
+fn e2e_dynamic_nif_load_preserves_module_across_optimized_calls() {
+    let path = build_nif_so();
+    let beams = [
+        e2e_fixture("nif_load_dynamic_caller.beam"),
+        e2e_fixture("e2e_nif.beam"),
+    ];
+    let exe = build_exe(
+        "nif_load_dynamic_caller",
+        &beams,
+        "nif_load_dynamic_caller",
+        true,
+    );
+    for call in ["mfa", "fun", "apply"] {
+        let out = run_exe(
+            &exe,
+            &[
+                ("E2E_NIF_PATH", path.to_str().unwrap()),
+                ("E2E_NIF_CALL", call),
+            ],
+        );
+        assert_eq!(lines(&out), ["42"], "dynamic NIF load via {call}");
+    }
 }
 
 /// Track 7B: `-nifs` stubs reached by *direct local calls* and local funs (no `M:F/A`)
