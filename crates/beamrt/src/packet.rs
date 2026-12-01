@@ -8,13 +8,13 @@
 //! `asn1`, `cdr` and `ssl_tls` are `badarg` (not used by the apps this runtime targets).
 
 use crate::bif::{BifResult, Exc};
-use crate::heap;
+use crate::heap::{self, TermAlloc};
 use crate::process::Process;
 use crate::term::Eterm;
 use beamc_core::abi;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Ty {
+pub(crate) enum Ty {
     Raw,
     P1,
     P2,
@@ -201,7 +201,7 @@ fn sub(p: &mut Process, bin: Eterm, start: usize, len: usize) -> Eterm {
     heap::make_sub_binary(p, orig, off - orig_off + start as u64 * 8, len as u64 * 8)
 }
 
-enum Length {
+pub(crate) enum Length {
     Error,
     /// `{more, undefined}` (`None`) or `{more, Total}`.
     More(Option<usize>),
@@ -209,7 +209,7 @@ enum Length {
 }
 
 /// `packet_get_length`.
-fn get_length(ty: Ty, d: &[u8], max_plen: u32, trunc_len: u32, delim: u8) -> Length {
+pub(crate) fn get_length(ty: Ty, d: &[u8], max_plen: u32, trunc_len: u32, delim: u8) -> Length {
     let n = d.len();
     let be = |b: &[u8]| b.iter().fold(0u64, |acc, &x| acc << 8 | x as u64);
     let (hlen, plen) = match ty {
@@ -337,7 +337,7 @@ fn http_length(d: &[u8], headers: bool, max_plen: u32, trunc_len: u32) -> Length
 }
 
 /// `packet_get_body`: `(start, len)` of the packet body.
-fn body(ty: Ty, packet: &[u8]) -> (usize, usize) {
+pub(crate) fn body(ty: Ty, packet: &[u8]) -> (usize, usize) {
     let n = packet.len();
     match ty {
         Ty::P1 => (1, n - 1),
@@ -359,7 +359,7 @@ fn is_sp(c: u8) -> bool {
 }
 
 /// An HTTP string: a charlist, or (`http_bin`) a binary.
-fn hstr(p: &mut Process, s: &[u8], bin: bool) -> Eterm {
+fn hstr(p: &mut impl TermAlloc, s: &[u8], bin: bool) -> Eterm {
     if bin {
         heap::make_binary(p, s)
     } else {
@@ -368,7 +368,7 @@ fn hstr(p: &mut Process, s: &[u8], bin: bool) -> Eterm {
 }
 
 /// `packet_parse_http` + the Erlang callbacks of `erl_bif_port.c`.
-fn http_parse(p: &mut Process, buf: &[u8], state: &mut bool, bin: bool) -> Eterm {
+pub(crate) fn http_parse(p: &mut impl TermAlloc, buf: &[u8], state: &mut bool, bin: bool) -> Eterm {
     match http_parse_inner(p, buf, state, bin) {
         Some(t) => t,
         None => {
@@ -423,7 +423,12 @@ fn http_version(s: &[u8], i: &mut usize) -> Option<(i64, i64)> {
     Some((major, minor))
 }
 
-fn http_parse_inner(p: &mut Process, buf: &[u8], state: &mut bool, bin: bool) -> Option<Eterm> {
+fn http_parse_inner(
+    p: &mut impl TermAlloc,
+    buf: &[u8],
+    state: &mut bool,
+    bin: bool,
+) -> Option<Eterm> {
     // Remove the trailing CRLF (or LF).
     let mut n = buf.len();
     if n >= 2 && buf[n - 2] == b'\r' {
@@ -543,7 +548,7 @@ fn http_parse_inner(p: &mut Process, buf: &[u8], state: &mut bool, bin: bool) ->
 }
 
 /// `http_parse_uri` + `http_bld_uri`.
-fn http_uri(p: &mut Process, u: &[u8], bin: bool) -> Eterm {
+fn http_uri(p: &mut impl TermAlloc, u: &[u8], bin: bool) -> Eterm {
     if u == b"*" {
         return a("*");
     }

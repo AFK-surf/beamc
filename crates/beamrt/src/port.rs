@@ -10,6 +10,7 @@
 
 use crate::bif::{BifResult, Exc};
 use crate::heap::{self, HeapFrag, OwnedTerm};
+use crate::net::prim_inet::{Driver, Protocol};
 use crate::process::Process;
 use crate::scheduler;
 use crate::term::Eterm;
@@ -105,8 +106,9 @@ struct PortOpts {
 
 struct PortState {
     owner: Eterm,
-    data: Option<OwnedTerm>,
     links: Vec<Eterm>,
+    monitors: HashMap<u64, Eterm>,
+    data: Option<OwnedTerm>,
     stdin: Option<PipeWriter>,
     stdout: Option<PipeReader>,
     child: Option<Child>,
@@ -126,6 +128,7 @@ pub struct Port {
     bytes_in: AtomicU64,
     bytes_out: AtomicU64,
     opts: PortOpts,
+    inet: Option<Arc<Driver>>,
     st: Mutex<PortState>,
     /// Serialises whole `port_command` writes of an `{fd, In, Out}` port.
     fd_write: Mutex<()>,
@@ -134,7 +137,7 @@ pub struct Port {
 struct PortTable {
     ports: RwLock<HashMap<u64, Arc<Port>>>,
     next: AtomicU64,
-    wake_w: Mutex<PipeWriter>,
+    wake_w: OnceLock<PipeWriter>,
     /// Children of closed ports still to be reaped.
     zombies: Mutex<Vec<Child>>,
 }
@@ -151,7 +154,16 @@ pub fn ignore_sigpipe() {
 fn table() -> &'static PortTable {
     static T: OnceLock<PortTable> = OnceLock::new();
     ignore_sigpipe();
-    T.get_or_init(|| {
+    T.get_or_init(|| PortTable {
+        ports: RwLock::new(HashMap::new()),
+        next: AtomicU64::new(1),
+        wake_w: OnceLock::new(),
+        zombies: Mutex::new(Vec::new()),
+    })
+}
+
+fn wake_io() {
+    let w = table().wake_w.get_or_init(|| {
         let (r, w) = std::io::pipe().expect("port wake pipe");
         sys::set_nonblocking(r.as_raw_fd());
         sys::set_nonblocking(w.as_raw_fd());
@@ -159,17 +171,8 @@ fn table() -> &'static PortTable {
             .name("beamrt-port-io".into())
             .spawn(move || io_loop(r))
             .expect("port I/O thread");
-        PortTable {
-            ports: RwLock::new(HashMap::new()),
-            next: AtomicU64::new(1),
-            wake_w: Mutex::new(w),
-            zombies: Mutex::new(Vec::new()),
-        }
-    })
-}
-
-fn wake_io() {
-    let w = table().wake_w.lock().unwrap_or_else(|e| e.into_inner());
+        w
+    });
     unsafe { sys::write(w.as_raw_fd(), [1u8].as_ptr().cast(), 1) };
 }
 
@@ -341,6 +344,18 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
             return Err(badopt());
         }
     }
+    if kind == a("spawn_driver") && name.tuple_elems().len() == 2 {
+        let protocol = match text(name.tuple_elems()[1])?.as_str() {
+            "tcp_inet" => Protocol::Tcp,
+            "udp_inet" => Protocol::Udp,
+            _ => return Err(Exc::badarg()),
+        };
+        let owner = p.pid();
+        let pt = insert_inet(owner, |tag| Driver::new(tag, owner, protocol));
+        p.add_link(pt, None);
+        p.ports.push(pt.port_id());
+        return Ok(pt);
+    }
     if kind == a("fd") {
         if name.tuple_elems().len() != 3 {
             return Err(Exc::badarg());
@@ -426,10 +441,12 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
         bytes_in: AtomicU64::new(0),
         bytes_out: AtomicU64::new(0),
         opts: o,
+        inet: None,
         st: Mutex::new(PortState {
             owner: p.pid(),
-            data: None,
             links: vec![p.pid()],
+            monitors: HashMap::new(),
+            data: None,
             stdin: Some(in_w),
             stdout: Some(out_r),
             child: Some(child),
@@ -475,10 +492,12 @@ fn open_fd_port(
         bytes_in: AtomicU64::new(0),
         bytes_out: AtomicU64::new(0),
         opts: o,
+        inet: None,
         st: Mutex::new(PortState {
             owner: p.pid(),
-            data: None,
             links: vec![p.pid()],
+            monitors: HashMap::new(),
+            data: None,
             stdin: None,
             stdout: None,
             child: None,
@@ -512,6 +531,94 @@ fn open_fd_port(
     p.add_link(pt, None);
     p.ports.push(id);
     pt
+}
+
+fn insert_inet(owner: Eterm, init: impl FnOnce(Eterm) -> Arc<Driver>) -> Eterm {
+    let t = table();
+    let id = t.next.fetch_add(1, Ordering::Relaxed);
+    let tag = Eterm::from_port(id);
+    let driver = init(tag);
+    let port = Arc::new(Port {
+        id,
+        name: driver.name().to_owned(),
+        bytes_in: AtomicU64::new(0),
+        bytes_out: AtomicU64::new(0),
+        opts: PortOpts::default(),
+        inet: Some(driver),
+        st: Mutex::new(PortState {
+            owner,
+            links: vec![owner],
+            monitors: HashMap::new(),
+            data: None,
+            stdin: None,
+            stdout: None,
+            child: None,
+            out: VecDeque::new(),
+            inbuf: Vec::new(),
+            got_eof: false,
+            closed: false,
+            close_after_flush: false,
+            fd_out: None,
+        }),
+        fd_write: Mutex::new(()),
+    });
+    t.ports
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, port);
+    tag
+}
+
+/// An accepted socket is created on the I/O thread on behalf of the acceptor.
+pub(crate) fn accept_inet(owner: Eterm, init: impl FnOnce(Eterm) -> Arc<Driver>) -> Option<Eterm> {
+    let proc = scheduler::lookup(owner.pid_id())?;
+    let port = insert_inet(owner, init);
+    scheduler::push_signal(&proc, crate::mailbox::Signal::Link { from: port }, false);
+    // Close if the acceptor finished processing its final signal queue between
+    // lookup and insertion.
+    if !scheduler::is_alive(owner) {
+        exit_signal(port, owner, crate::atom!("noproc"));
+        return None;
+    }
+    Some(port)
+}
+
+pub(crate) fn port_control(
+    p: &mut Process,
+    port: Eterm,
+    command: Eterm,
+    data: Eterm,
+) -> Result<Eterm, Exc> {
+    let pt = get(port_id(port)).ok_or_else(Exc::badarg)?;
+    let driver = pt.inet.as_ref().ok_or_else(Exc::badarg)?;
+    let command = command
+        .as_small()
+        .and_then(|x| u32::try_from(x).ok())
+        .ok_or_else(Exc::badarg)?;
+    let mut bytes = Vec::new();
+    crate::binary::flatten_iolist(data, &mut bytes).map_err(|_| Exc::badarg())?;
+    let result = driver.control(p.pid(), command, &bytes);
+    Ok(heap::make_bytelist(p, &result))
+}
+
+pub(crate) fn monitor(port: Eterm, pid: Eterm, reference: u64) -> bool {
+    let Some(pt) = get(port) else { return false };
+    let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
+    if st.closed {
+        return false;
+    }
+    st.monitors.insert(reference, pid);
+    true
+}
+
+pub(crate) fn demonitor(port: Eterm, reference: u64) {
+    if let Some(pt) = get(port) {
+        pt.st
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .monitors
+            .remove(&reference);
+    }
 }
 
 /// Blocking `write_all` on an OS file descriptor (`Err(errno)` on failure, e.g. `EPIPE`).
@@ -585,6 +692,7 @@ pub fn may_deliver() -> bool {
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .values()
+        .filter(|pt| pt.inet.is_none())
         .any(|pt| {
             let st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
             !st.closed && st.stdout.is_some()
@@ -630,17 +738,17 @@ pub fn internal_command(p: &mut Process, args: &[Eterm]) -> BifResult {
         // The supported drivers do not advertise ERL_DRV_FLAG_SOFT_BUSY.
         return Ok(crate::atom!("notsup"));
     }
-    Ok(if port_command(p, port, args[1]).is_ok() {
-        Eterm::TRUE
-    } else {
-        Eterm::BADARG
-    })
+    Ok(port_command_opts(p, port, args[1], args[2]).map_or(Eterm::BADARG, Eterm::from_bool))
 }
 
 /// The runtime's native fd and spawn drivers expose byte I/O and have no call or
 /// control entry point. OTP returns badarg for both operations on these drivers.
 pub fn internal_driver_request(_: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(Eterm::BADARG)
+}
+
+pub(crate) fn internal_control(p: &mut Process, args: &[Eterm]) -> BifResult {
+    Ok(port_control(p, args[0], args[1], args[2]).unwrap_or_else(|err| err.reason))
 }
 
 const INFO_KEYS: &[&str] = &[
@@ -740,9 +848,12 @@ fn frame_out(opts: &PortOpts, data: &[u8]) -> Result<Vec<u8>, Exc> {
     Ok(v)
 }
 
-fn enqueue_command(port: &Port, data: Eterm) -> Result<(), Exc> {
+fn enqueue_command(port: &Port, sender: Eterm, data: Eterm, nosuspend: bool) -> Result<bool, Exc> {
     let mut bytes = Vec::new();
     crate::binary::flatten_iolist(data, &mut bytes).map_err(|_| Exc::badarg())?;
+    if let Some(driver) = &port.inet {
+        return driver.command(sender, &bytes, nosuspend);
+    }
     let framed = frame_out(&port.opts, &bytes)?;
     let mut st = port.st.lock().unwrap_or_else(|e| e.into_inner());
     if let (false, Some(fd)) = (st.closed, st.fd_out) {
@@ -760,7 +871,7 @@ fn enqueue_command(port: &Port, data: Eterm) -> Result<(), Exc> {
             port.bytes_out
                 .fetch_add(bytes.len() as u64, Ordering::Relaxed);
         }
-        return Ok(());
+        return Ok(true);
     }
     if st.closed || st.stdin.is_none() {
         return Err(Exc::badarg());
@@ -770,14 +881,33 @@ fn enqueue_command(port: &Port, data: Eterm) -> Result<(), Exc> {
         .fetch_add(bytes.len() as u64, Ordering::Relaxed);
     drop(st);
     wake_io();
-    Ok(())
+    Ok(true)
 }
 
 /// `port_command(Port, Data)`.
-pub fn port_command(_p: &mut Process, port: Eterm, data: Eterm) -> Result<(), Exc> {
-    let port = port_id(port);
-    let pt = get(port).ok_or_else(Exc::badarg)?;
-    enqueue_command(&pt, data)
+pub fn port_command(p: &mut Process, port: Eterm, data: Eterm) -> Result<(), Exc> {
+    port_command_opts(p, port, data, Eterm::NIL).map(|_| ())
+}
+
+pub(crate) fn port_command_opts(
+    p: &mut Process,
+    port: Eterm,
+    data: Eterm,
+    opts: Eterm,
+) -> Result<bool, Exc> {
+    let pt = get(port_id(port)).ok_or_else(Exc::badarg)?;
+    if opts.proper_list_len().is_none() {
+        return Err(Exc::badarg());
+    }
+    let mut nosuspend = false;
+    for option in opts.list_iter() {
+        match option {
+            a if a == crate::atom!("nosuspend") => nosuspend = true,
+            a if a == crate::atom!("force") => {}
+            _ => return Err(Exc::badarg()),
+        }
+    }
+    enqueue_command(&pt, p.pid(), data, nosuspend)
 }
 
 /// `port_close(Port)`.
@@ -801,20 +931,29 @@ pub fn port_connect(_p: &mut Process, port: Eterm, pid: Eterm) -> Result<(), Exc
     if !pid.is_local_pid() {
         return Err(Exc::badarg());
     }
+    let proc = scheduler::lookup(pid.pid_id()).ok_or_else(Exc::badarg)?;
     let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
+    if st.closed {
+        return Err(Exc::badarg());
+    }
     st.owner = pid;
+    if let Some(inet) = &pt.inet {
+        inet.change_owner(pid);
+    }
     if !st.links.contains(&pid) {
         st.links.push(pid);
     }
     drop(st);
-    if let Some(c) = scheduler::lookup(pid.pid_id()) {
-        scheduler::push_signal(&c, crate::mailbox::Signal::Link { from: port }, false);
+    scheduler::push_signal(&proc, crate::mailbox::Signal::Link { from: port }, false);
+    if !scheduler::is_alive(pid) {
+        exit_signal(port, pid, crate::atom!("noproc"));
+        return Err(Exc::badarg());
     }
     Ok(())
 }
 
 /// `Port ! {Pid, {command, Data}} | {Pid, close} | {Pid, {connect, NewPid}}`.
-pub fn port_message(port: Eterm, _sender: Eterm, msg: Eterm) -> Result<(), crate::binary::BadArg> {
+pub fn port_message(port: Eterm, sender: Eterm, msg: Eterm) -> Result<(), crate::binary::BadArg> {
     let Some(pt) = get(port) else { return Ok(()) };
     if !msg.is_tuple() || msg.tuple_elems().len() != 2 {
         return Err(crate::binary::BadArg);
@@ -833,10 +972,17 @@ pub fn port_message(port: Eterm, _sender: Eterm, msg: Eterm) -> Result<(), crate
     if cmd.is_tuple() && cmd.tuple_elems().len() == 2 {
         let (k, v) = (cmd.tuple_elems()[0], cmd.tuple_elems()[1]);
         if k == a("command") {
-            return enqueue_command(&pt, v).map_err(|_| crate::binary::BadArg);
+            return enqueue_command(&pt, sender, v, false)
+                .map(|_| ())
+                .map_err(|_| crate::binary::BadArg);
         }
         if k == a("connect") && v.is_local_pid() {
-            pt.st.lock().unwrap_or_else(|e| e.into_inner()).owner = v;
+            let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
+            st.owner = v;
+            if let Some(inet) = &pt.inet {
+                inet.change_owner(v);
+            }
+            drop(st);
             scheduler::send_external(owner, |f| heap::make_tuple(f, &[port, a("connected")]));
             return Ok(());
         }
@@ -869,12 +1015,13 @@ pub fn unlink(port: Eterm, pid: Eterm) {
 /// A linked process exited.
 pub fn owner_exited(port: Eterm, pid: Eterm, reason: Eterm) {
     let Some(pt) = get(port) else { return };
-    let is_owner = {
+    let should_close = {
         let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
+        let linked = st.links.contains(&pid);
         st.links.retain(|l| *l != pid);
-        st.owner == pid
+        st.owner == pid || (linked && reason != Eterm::NORMAL)
     };
-    if is_owner || reason != Eterm::NORMAL {
+    if should_close {
         close(&pt, reason);
     }
 }
@@ -890,7 +1037,7 @@ pub fn exit_signal(port: Eterm, from: Eterm, reason: Eterm) {
 
 /// Closes a port: pipes closed, child left to finish and be reaped, links notified.
 fn close(pt: &Arc<Port>, reason: Eterm) {
-    let links = {
+    let (links, monitors) = {
         let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
         if st.closed {
             return;
@@ -906,8 +1053,14 @@ fn close(pt: &Arc<Port>, reason: Eterm) {
                 .unwrap_or_else(|e| e.into_inner())
                 .push(c);
         }
-        std::mem::take(&mut st.links)
+        (
+            std::mem::take(&mut st.links),
+            std::mem::take(&mut st.monitors),
+        )
     };
+    if let Some(inet) = &pt.inet {
+        inet.close();
+    }
     table()
         .ports
         .write()
@@ -920,7 +1073,12 @@ fn close(pt: &Arc<Port>, reason: Eterm) {
     for l in links {
         scheduler::send_exit(me, l, reason, true);
     }
-    wake_io();
+    for (id, pid) in monitors {
+        scheduler::port_down(pid, id, me, reason);
+    }
+    if pt.inet.is_none() && table().wake_w.get().is_some() {
+        wake_io();
+    }
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1035,6 +1193,7 @@ fn io_loop(wake_r: PipeReader) {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .values()
+            .filter(|port| port.inet.is_none())
             .cloned()
             .collect();
         let mut fds = vec![sys::PollFd {

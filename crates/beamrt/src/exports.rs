@@ -406,7 +406,8 @@ crate::blocking_thunk!(
 
 /// `beamc_xret` of the registered program (falls back to the runtime's own copy).
 /// Read by every resolver call that runs a BIF: kept off lines that other globals write.
-static XRET: crate::pad::CachePadded<AtomicUsize> = crate::pad::CachePadded::new(AtomicUsize::new(0));
+static XRET: crate::pad::CachePadded<AtomicUsize> =
+    crate::pad::CachePadded::new(AtomicUsize::new(0));
 
 /// Address of the BEAM-ABI "return `x_regs[0]`" stub resolvers hand out after running a
 /// BIF or NIF themselves.
@@ -1165,8 +1166,15 @@ extern "C" fn boot_entry(ctx: *mut ProcessCtx) -> u64 {
     let Some(prog) = crate::program::current() else {
         return NON_VALUE;
     };
-    for f in &prog.on_load {
-        let r = unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, *f) };
+    // Stock preloaded network modules are initialized by erl_init in OTP,
+    // so their on_load/0 is exported rather than declared as -on_load.
+    let network = ["prim_socket", "prim_net"].into_iter().filter_map(|name| {
+        let module = Eterm::from_atom(crate::atom::lookup(name)?);
+        let fun = Eterm::from_atom(crate::atom::lookup("on_load")?);
+        lookup_export(module, fun, 0)
+    });
+    for entry in network.chain(prog.on_load.iter().copied()) {
+        let r = unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, entry) };
         if r == NON_VALUE {
             return r;
         }

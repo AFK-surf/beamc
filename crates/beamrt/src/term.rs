@@ -454,7 +454,9 @@ fn ident_words(t: Eterm) -> (u64, u64) {
     } else if t.is_local_port() {
         (t.port_id(), 0)
     } else if t.is_local_ref() {
-        (t.word(1), t.word(0))
+        // The owner is routing metadata for aliases. The global reference ID
+        // survives copying across process, NIF and external-term heaps.
+        (0, t.word(0))
     } else {
         match t.subtag() {
             abi::HDR_EXT_PID | abi::HDR_EXT_PORT => (
@@ -733,8 +735,9 @@ pub fn hash_term(t: Eterm, seed: u64) -> u64 {
                 }
                 return h;
             }
+            abi::HDR_REF => return mix(h, cur.word(0)),
             _ => {
-                // Bignums, floats, refs, resources: raw payload identity.
+                // Bignums, floats and resources: raw payload identity.
                 for &w in cur.payload() {
                     h = mix(h, w);
                 }

@@ -89,7 +89,8 @@ pub const DEFAULT_SPIN_US: u64 = 50;
 const STEAL_GRACE_NS: u64 = 10_000;
 
 static RT: OnceLock<Runtime> = OnceLock::new();
-static NEXT_REF: crate::pad::CachePadded<AtomicU64> = crate::pad::CachePadded::new(AtomicU64::new(1));
+static NEXT_REF: crate::pad::CachePadded<AtomicU64> =
+    crate::pad::CachePadded::new(AtomicU64::new(1));
 const REG_SHARDS: usize = 64;
 
 thread_local! {
@@ -1501,6 +1502,10 @@ fn exit_msg(from: Eterm, reason: Eterm) -> OwnedTerm {
     })
 }
 
+pub(crate) fn port_down(pid: Eterm, reference: u64, port: Eterm, reason: Eterm) {
+    deliver_owned(pid, down_msg(reference, pid.pid_id(), port, reason));
+}
+
 fn down_msg(ref_id: u64, watcher: u64, who: Eterm, reason: Eterm) -> OwnedTerm {
     let tag = take_monitor_tag(ref_id);
     OwnedTerm::build(|f| {
@@ -1576,8 +1581,7 @@ fn handle_signal(p: &mut Process, s: Signal) {
             if p.aliases.iter().any(|a| a.0 == alias) {
                 p.mbox.push(msg, false);
                 // `reply_demonitor`: the first reply through the alias ends alias and monitor.
-                if p
-                    .monitor_aliases
+                if p.monitor_aliases
                     .contains(&(alias, AliasMode::ReplyDemonitor))
                 {
                     demonitor_id(p, alias);
@@ -1618,6 +1622,9 @@ fn handle_signal(p: &mut Process, s: Signal) {
             }
         }
         Signal::Link { from } => {
+            if from.is_local_port() && !p.ports.contains(&from.port_id()) {
+                p.ports.push(from.port_id());
+            }
             p.add_link(from, None);
         }
         Signal::Unlink { from } => {
@@ -1709,19 +1716,23 @@ pub fn monitor_tagged(p: &mut Process, target: Eterm, tag: Option<Eterm>) -> Ete
         ref_id: rid,
         target: resolved,
     });
-    let alive = resolved.is_local_pid()
-        && lookup(resolved.pid_id())
-            .map(|c| {
-                push_signal(
-                    &c,
-                    Signal::Monitor {
-                        from: p.pid(),
-                        ref_id: rid,
-                    },
-                    false,
-                )
-            })
-            .is_some();
+    let alive = if resolved.is_local_port() {
+        crate::port::monitor(resolved, p.pid(), rid)
+    } else {
+        resolved.is_local_pid()
+            && lookup(resolved.pid_id())
+                .map(|c| {
+                    push_signal(
+                        &c,
+                        Signal::Monitor {
+                            from: p.pid(),
+                            ref_id: rid,
+                        },
+                        false,
+                    )
+                })
+                .is_some()
+    };
     if !alive {
         p.monitors.pop();
         let m = down_msg(rid, p.id, resolved, crate::atom!("noproc"));
@@ -1762,7 +1773,9 @@ fn demonitor_id(p: &mut Process, rid: u64) -> bool {
         return false;
     };
     if let MonEntry::Out { target, .. } = p.monitors.remove(pos) {
-        if target.is_local_pid() {
+        if target.is_local_port() {
+            crate::port::demonitor(target, rid);
+        } else if target.is_local_pid() {
             if let Some(c) = lookup(target.pid_id()) {
                 push_signal(
                     &c,
@@ -1903,7 +1916,6 @@ pub fn cancel_timer(tref: u64) -> Option<u64> {
     Some(d.saturating_sub(rt.now_ms()))
 }
 
-
 pub fn read_timer(tref: u64) -> Option<u64> {
     let rt = runtime();
     let d = *rt
@@ -1964,7 +1976,9 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
             }
             MonEntry::Out { ref_id, target } => {
                 drop(take_monitor_tag(ref_id));
-                if target.is_local_pid() {
+                if target.is_local_port() {
+                    crate::port::demonitor(target, ref_id);
+                } else if target.is_local_pid() {
                     if let Some(c) = lookup(target.pid_id()) {
                         push_signal(&c, Signal::Demonitor { from: me, ref_id }, false);
                     }
@@ -1986,6 +2000,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     for port in std::mem::take(&mut p.ports) {
         crate::port::owner_exited(Eterm::from_port(port), me, r);
     }
+    crate::net::prim_socket::owner_exited(me);
     // Memory: heap blocks, fragments, MSO references, queued messages, stack.
     p.heap = ProcHeap::new(1);
     p.mbox.clear();
@@ -2119,7 +2134,11 @@ fn user_state(rt: &Runtime) -> UserState {
     }
     if !any {
         UserState::Done
-    } else if all_blocked && !live_timer_pending(rt) && !crate::port::may_deliver() {
+    } else if all_blocked
+        && !live_timer_pending(rt)
+        && !crate::port::may_deliver()
+        && !crate::io_poller::may_deliver()
+    {
         UserState::Stuck
     } else {
         UserState::Busy
@@ -2158,7 +2177,11 @@ pub fn wait_user_processes() {
                 quiet_since = Some(a);
             }
         }
-        USER_EXIT.wait(Duration::from_millis(if quiet_since.is_some() { 2 } else { 20 }));
+        USER_EXIT.wait(Duration::from_millis(if quiet_since.is_some() {
+            2
+        } else {
+            20
+        }));
     }
 }
 

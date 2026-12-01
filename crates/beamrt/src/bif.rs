@@ -1342,11 +1342,11 @@ fn b_unlink(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(Eterm::TRUE)
 }
 fn b_monitor(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if a[0] != crate::atom!("process") {
-        return Err(Exc::badarg());
-    }
-    if !a[1].is_pid() && !a[1].is_atom() {
-        return Err(Exc::badarg());
+    match a {
+        [kind, target]
+            if *kind == crate::atom!("process") && (target.is_pid() || target.is_atom()) => {}
+        [kind, target] if *kind == crate::atom!("port") && target.is_local_port() => {}
+        _ => return Err(Exc::badarg()),
     }
     Ok(scheduler::monitor(p, a[1]))
 }
@@ -1558,33 +1558,28 @@ fn b_read_timer(_: &mut Process, a: &[Eterm]) -> BifResult {
         None => Eterm::FALSE,
     })
 }
-fn time_unit_div(unit: Option<Eterm>) -> Result<u128, Exc> {
-    let Some(u) = unit else { return Ok(1) };
-    let n = atom::name(u.atom_id()).unwrap_or("");
-    if !u.is_atom() {
-        return Err(Exc::badarg());
+fn time_in_unit(p: &mut Process, unit: Option<Eterm>, ns: u128) -> BifResult {
+    let ns = heap::make_int_i128(p, ns as i128);
+    match unit {
+        Some(unit) => crate::bif_apps::convert_time_unit(p, &[ns, crate::atom!("native"), unit]),
+        None => Ok(ns),
     }
-    Ok(match n {
-        "native" | "nanosecond" => 1,
-        "microsecond" => 1_000,
-        "millisecond" => 1_000_000,
-        "second" => 1_000_000_000,
-        _ => return Err(Exc::badarg()),
-    })
 }
+
 fn b_monotonic_time(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let d = time_unit_div(a.first().copied())?;
-    let ns = scheduler::runtime().start.elapsed().as_nanos() / d;
-    Ok(heap::make_int_i128(p, ns as i128))
+    time_in_unit(
+        p,
+        a.first().copied(),
+        scheduler::runtime().start.elapsed().as_nanos(),
+    )
 }
+
 fn b_system_time(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let d = time_unit_div(a.first().copied())?;
     let ns = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
-        .unwrap_or(0)
-        / d;
-    Ok(heap::make_int_i128(p, ns as i128))
+        .unwrap_or(0);
+    time_in_unit(p, a.first().copied(), ns)
 }
 fn b_timestamp(p: &mut Process, _: &[Eterm]) -> BifResult {
     let us = std::time::SystemTime::now()
@@ -1653,7 +1648,11 @@ fn b_put(p: &mut Process, a: &[Eterm]) -> BifResult {
         // value written into it now would leave an old-to-young pointer behind after the
         // following one. Only a map above the mark (it stays young) takes any value.
         let stays_young = addr >= p.heap.high_water.clamp(young_start, htop) && addr < htop;
-        let old_heap = p.heap.old.as_ref().is_some_and(|b| addr >= b.start() as usize && addr < p.heap.old_top);
+        let old_heap = p
+            .heap
+            .old
+            .as_ref()
+            .is_some_and(|b| addr >= b.start() as usize && addr < p.heap.old_top);
         if stays_young || ((young || old_heap) && a[1].is_immed()) {
             // SAFETY: `slot` is a value word of the live flat map `d` (`flat_value_slot`).
             let old = Eterm(unsafe { *slot });
@@ -2066,8 +2065,17 @@ fn b_open_port(p: &mut Process, a: &[Eterm]) -> BifResult {
     crate::port::open_port(p, a[0], a[1])
 }
 fn b_port_command(p: &mut Process, a: &[Eterm]) -> BifResult {
-    crate::port::port_command(p, a[0], a[1])?;
-    Ok(Eterm::TRUE)
+    let opts = a.get(2).copied().unwrap_or(Eterm::NIL);
+    crate::port::port_command_opts(p, a[0], a[1], opts).map(Eterm::from_bool)
+}
+fn b_port_control(p: &mut Process, a: &[Eterm]) -> BifResult {
+    crate::port::port_control(p, a[0], a[1], a[2])
+}
+fn b_port_info(p: &mut Process, a: &[Eterm]) -> BifResult {
+    match crate::port::internal_info(p, a)? {
+        value if value == Eterm::BADARG || value == crate::atom!("badtype") => Err(Exc::badarg()),
+        value => Ok(value),
+    }
 }
 fn b_port_close(p: &mut Process, a: &[Eterm]) -> BifResult {
     crate::port::port_close(p, a[0])?;
@@ -2155,6 +2163,8 @@ bifs! {
     "erlang":"put"/2 => b_put, "erlang":"get"/1 => b_get1, "erlang":"get"/0 => b_get0, "erlang":"get_keys"/0 => b_get_keys,
     "erlang":"erase"/1 => b_erase1, "erlang":"erase"/0 => b_erase0,
     "erlang":"open_port"/2 => b_open_port, "erlang":"port_command"/2 => b_port_command,
+    "erlang":"port_command"/3 => b_port_command, "erlang":"port_control"/3 => b_port_control,
+    "erlang":"port_info"/2 => b_port_info,
     "erlang":"port_close"/1 => b_port_close, "erlang":"port_connect"/2 => b_port_connect,
     "maps":"get"/2 => b_maps_get, "maps":"get"/3 => b_maps_get, "maps":"find"/2 => b_maps_find, "maps":"is_key"/2 => b_is_map_key,
     "maps":"put"/3 => b_maps_put, "maps":"update"/3 => b_maps_update, "maps":"remove"/2 => b_maps_remove, "maps":"take"/2 => b_maps_take,
@@ -2287,7 +2297,7 @@ bifs! {
     "erts_internal":"port_connect"/2 => crate::port::internal_connect,
     "erts_internal":"port_command"/3 => crate::port::internal_command,
     "erts_internal":"port_call"/3 => crate::port::internal_driver_request,
-    "erts_internal":"port_control"/3 => crate::port::internal_driver_request,
+    "erts_internal":"port_control"/3 => crate::port::internal_control,
     "erts_internal":"port_info"/1 => crate::port::internal_info,
     "erts_internal":"port_info"/2 => crate::port::internal_info,
     "erts_internal":"atomics_new"/2 => crate::bif_ext::atomics_new_encoded,
