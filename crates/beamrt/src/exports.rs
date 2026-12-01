@@ -565,7 +565,8 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
             CallTarget::Fun(fun) => {
                 if !fun.is_fun() {
                     let reason = heap::make_tuple(p, &[Eterm::from_atom(abi::ATOM_BADFUN), fun]);
-                    return fail(p, Exc::error(reason));
+                    fail(p, Exc::error(reason));
+                    return 0;
                 }
                 if fun.subtag() != abi::HDR_EXPORT {
                     return resolve_local_fun(p, fun, arity);
@@ -593,7 +594,8 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
                 (CallTarget::Fun(p.x(0)), p.x(1))
             };
             let Some(n) = args.proper_list_len().filter(|n| *n < abi::CTX_X_MAX_ARGS) else {
-                return fail(p, Exc::badarg());
+                fail(p, Exc::badarg());
+                return 0;
             };
             bif::charge(p, 1);
             for (i, arg) in args.list_iter().enumerate() {
@@ -1474,3 +1476,61 @@ pub unsafe extern "C" fn beamrt_entry_main(
 
 /// Command-line arguments after the program name (`init:get_plain_arguments/0`).
 pub static PLAIN_ARGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+mod resolve_call_tests {
+    use super::*;
+    use crate::process::Entry;
+
+    fn test_proc() -> Process {
+        Process::new(
+            1,
+            Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        )
+    }
+
+    #[test]
+    fn resolve_call_badfun_returns_zero_with_badfun_exception() {
+        let mut p = test_proc();
+        let non_fun = Eterm::small(15);
+        p.set_x(0, Eterm::small(2));
+        let entry = resolve_call(&mut p, CallTarget::Fun(non_fun), 1);
+        assert_eq!(entry, 0, "resolve_call must return 0 on badfun, never NON_VALUE");
+        assert_eq!(p.ctx.exc_class, abi::EXC_ERROR);
+        let reason = Eterm(p.ctx.exc_reason);
+        assert!(reason.is_tuple() && reason.arity() == 2);
+        assert_eq!(reason.tuple_elems()[0], Eterm::from_atom(abi::ATOM_BADFUN));
+        assert_eq!(reason.tuple_elems()[1], non_fun);
+    }
+
+    #[test]
+    fn resolve_call_apply_badarg_returns_zero_with_badarg_exception() {
+        let mut p = test_proc();
+        p.set_x(0, Eterm::small(15));
+        p.set_x(1, Eterm::small(42));
+        let entry = resolve_call(
+            &mut p,
+            CallTarget::Mfa(crate::atom!("erlang"), crate::atom!("apply")),
+            2,
+        );
+        assert_eq!(entry, 0, "resolve_call must return 0 on apply/2 non-list args");
+        assert_eq!(p.ctx.exc_class, abi::EXC_ERROR);
+        assert_eq!(Eterm(p.ctx.exc_reason), Eterm::from_atom(abi::ATOM_BADARG));
+
+        let improper = heap::make_cons(&mut p, Eterm::small(1), Eterm::small(2));
+        p.ctx.exc_class = abi::EXC_NONE;
+        p.set_x(0, crate::atom!("erlang"));
+        p.set_x(1, crate::atom!("+"));
+        p.set_x(2, improper);
+        let entry3 = resolve_call(
+            &mut p,
+            CallTarget::Mfa(crate::atom!("erlang"), crate::atom!("apply")),
+            3,
+        );
+        assert_eq!(entry3, 0, "resolve_call must return 0 on apply/3 improper list");
+        assert_eq!(p.ctx.exc_class, abi::EXC_ERROR);
+        assert_eq!(Eterm(p.ctx.exc_reason), Eterm::from_atom(abi::ATOM_BADARG));
+    }
+}
