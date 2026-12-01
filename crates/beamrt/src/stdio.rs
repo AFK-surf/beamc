@@ -46,14 +46,15 @@ pub fn user_pid() -> Eterm {
 /// The group leader of `p` (`user` unless set).
 pub fn group_leader_of(p: &mut Process) -> Eterm {
     let sh = p.shared();
-    let gl = sh.group_leader.load(Ordering::Acquire);
-    if gl != 0 {
-        return Eterm(gl);
+    let leader = sh.group_leader.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(leader) = leader.as_ref() {
+        return heap::copy_term(leader.term, p);
     }
-    let u = user_pid();
-    sh.group_leader.store(u.0, Ordering::Release);
-    p.group_leader = u;
-    u
+    drop(leader);
+    let user = user_pid();
+    let mut leader = sh.group_leader.lock().unwrap_or_else(|e| e.into_inner());
+    let leader = leader.get_or_insert_with(|| heap::OwnedTerm::immediate(user));
+    heap::copy_term(leader.term, p)
 }
 
 /// `erlang:group_leader/0`.
@@ -62,23 +63,26 @@ pub fn group_leader0(p: &mut Process, _: &[Eterm]) -> BifResult {
 }
 
 /// `erlang:group_leader(GroupLeader, Pid)`.
-pub fn group_leader2(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let (gl, pid) = (x[0], x[1]);
-    if !gl.is_pid() || !pid.is_local_pid() {
+pub fn group_leader2(_: &mut Process, args: &[Eterm]) -> BifResult {
+    set_group_leader(args[0], args[1])
+}
+
+pub(crate) fn set_group_leader(leader: Eterm, pid: Eterm) -> BifResult {
+    if !leader.is_pid() || !pid.is_local_pid() {
         return Err(Exc::badarg());
     }
-    if pid == p.pid() {
-        p.group_leader = gl;
-        p.shared().group_leader.store(gl.0, Ordering::Release);
-        return Ok(Eterm::TRUE);
-    }
-    match scheduler::lookup(pid.pid_id()) {
-        Some(c) if c.sh.alive.load(Ordering::SeqCst) => {
-            c.sh.group_leader.store(gl.0, Ordering::Release);
-            Ok(Eterm::TRUE)
-        }
-        _ => Err(Exc::badarg()),
-    }
+    let target = scheduler::lookup(pid.pid_id())
+        .filter(|p| p.sh.alive.load(Ordering::Acquire))
+        .ok_or_else(Exc::badarg)?;
+    install_group_leader(&target.sh, heap::OwnedTerm::copy_of(leader));
+    Ok(Eterm::TRUE)
+}
+
+pub(crate) fn install_group_leader(shared: &crate::process::Shared, leader: heap::OwnedTerm) {
+    *shared
+        .group_leader
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(leader);
 }
 
 /// `net_kernel:dflag_unicode_io/1` (a BIF in OTP): every local I/O server speaks the

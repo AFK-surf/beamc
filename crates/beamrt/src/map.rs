@@ -64,6 +64,54 @@ pub fn size(m: Eterm) -> usize {
     }
 }
 
+pub(crate) fn term_type(m: Eterm) -> &'static str {
+    match meta(m).0 {
+        KIND_FLAT => "flatmap",
+        KIND_ROOT => "hashmap",
+        _ => "hashmap_node",
+    }
+}
+
+pub(crate) fn tuple_keys(p: &mut crate::process::Process, args: &[Eterm]) -> crate::bif::BifResult {
+    let map = args[0];
+    if !map.is_map() {
+        return Err(crate::bif::Exc::error2(p, crate::atom!("badmap"), map));
+    }
+    if meta(map).0 != KIND_FLAT {
+        return Err(crate::bif::Exc::badarg());
+    }
+    let keys: Vec<Eterm> = flat_keys(map).iter().copied().map(Eterm).collect();
+    Ok(crate::heap::make_tuple(p, &keys))
+}
+
+pub(crate) fn hashmap_children(
+    p: &mut crate::process::Process,
+    args: &[Eterm],
+) -> crate::bif::BifResult {
+    let map = args[0];
+    if !map.is_map() {
+        return Err(crate::bif::Exc::error2(p, crate::atom!("badmap"), map));
+    }
+    let children = match meta(map).0 {
+        KIND_ROOT => &map.payload()[2..],
+        KIND_INNER => &map.payload()[1..],
+        KIND_COLL => {
+            let mut children = Eterm::NIL;
+            for &[key, value] in map.payload()[1..].as_chunks::<2>().0 {
+                let child = crate::heap::make_cons(p, Eterm(key), Eterm(value));
+                children = crate::heap::make_cons(p, child, children);
+            }
+            return Ok(children);
+        }
+        _ => return Err(crate::bif::Exc::badarg()),
+    };
+    let mut list = Eterm::NIL;
+    for &child in children {
+        list = crate::heap::make_cons(p, Eterm(child), list);
+    }
+    Ok(list)
+}
+
 fn flat_keys(m: Eterm) -> &'static [u64] {
     let n = meta(m).1 as usize;
     &m.payload()[1..1 + n]

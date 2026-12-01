@@ -1,0 +1,760 @@
+//! Unix implementation of the OTP 29 prim_file NIFs. The Erlang wrappers own
+//! filename conversion, file-descriptor ownership checks and read-ahead logic.
+
+use crate::bif::{BifResult, Exc};
+use crate::nif::builtin::{self, integer, ok};
+use crate::nif::env::ErlNifEnv;
+use crate::nif::ffi::{ErlNifEntry, ERL_NIF_DIRTY_JOB_IO_BOUND as IO};
+use crate::nif::heap::{self, Term};
+use crate::nif::{self, DirtyKind};
+use crate::process::Process;
+use crate::term::Eterm;
+use std::ffi::{CStr, OsStr};
+use std::fs::{self, File, Metadata, OpenOptions, Permissions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{FileExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::Path;
+use std::sync::Mutex;
+
+struct Handle(Mutex<Option<File>>);
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        if let Some(file) = self.0.get_mut().unwrap_or_else(|e| e.into_inner()).take() {
+            // Releasing a file can block, including when GC drops the last term.
+            nif::submit_dirty(DirtyKind::Io, move || drop(file));
+        }
+    }
+}
+
+pub(crate) fn entry() -> &'static ErlNifEntry {
+    builtin::entry!(c"prim_file", Some(builtin::load_resource::<Handle>);
+        c"open_nif"/2 => open, IO;
+        c"close_nif"/1 => close, IO;
+        c"read_nif"/2 => read, IO;
+        c"write_nif"/2 => write, IO;
+        c"pread_nif"/3 => pread, IO;
+        c"pwrite_nif"/3 => pwrite, IO;
+        c"seek_nif"/3 => seek, IO;
+        c"sync_nif"/2 => sync, IO;
+        c"truncate_nif"/1 => truncate, IO;
+        c"allocate_nif"/3 => allocate, IO;
+        c"advise_nif"/4 => advise, IO;
+        c"read_handle_info_nif"/1 => handle_info, IO;
+        c"read_info_nif"/2 => read_info, IO;
+        c"make_hard_link_nif"/2 => hard_link, IO;
+        c"make_soft_link_nif"/2 => soft_link, IO;
+        c"rename_nif"/2 => rename, IO;
+        c"set_permissions_nif"/2 => set_permissions, IO;
+        c"set_owner_nif"/3 => set_owner, IO;
+        c"set_time_nif"/4 => set_time, IO;
+        c"list_dir_nif"/1 => list_dir, IO;
+        c"read_link_nif"/1 => read_link, IO;
+        c"make_dir_nif"/1 => make_dir, IO;
+        c"del_file_nif"/1 => del_file, IO;
+        c"del_dir_nif"/1 => del_dir, IO;
+        c"get_device_cwd_nif"/1 => device_cwd, 0;
+        c"get_cwd_nif"/0 => get_cwd, IO;
+        c"set_cwd_nif"/1 => set_cwd, IO;
+        c"read_file_nif"/1 => read_file, IO;
+        c"ipread_s32bu_p32bu_nif"/3 => ipread, IO;
+        c"get_handle_nif"/1 => get_handle, IO;
+        c"delayed_close_nif"/1 => close, IO;
+        c"altname_nif"/1 => altname, 0;
+        c"file_desc_to_ref_nif"/1 => from_fd, IO;
+    )
+}
+
+type Result = builtin::Result;
+
+fn error(env: &mut ErlNifEnv, reason: &str) -> Term {
+    env.heap
+        .tuple(&[heap::mk_atom("error"), heap::mk_atom(reason)])
+}
+
+fn errno(env: &mut ErlNifEnv, e: io::Error) -> Term {
+    error(env, crate::os_error::atom_name(&e))
+}
+
+fn raw_error(code: i32) -> io::Error {
+    io::Error::from_raw_os_error(code)
+}
+
+fn os_result(result: i32) -> io::Result<()> {
+    if result == -1 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn path(term: &Term) -> io::Result<&CStr> {
+    heap::binary_bytes(*term)
+        .and_then(|bytes| CStr::from_bytes_with_nul(bytes).ok())
+        .ok_or_else(|| raw_error(libc::EINVAL))
+}
+
+fn os_path(path: &CStr) -> &Path {
+    Path::new(OsStr::from_bytes(path.to_bytes()))
+}
+
+fn reply<T>(
+    env: &mut ErlNifEnv,
+    result: io::Result<T>,
+    encode: impl FnOnce(&mut ErlNifEnv, T) -> Term,
+) -> Result {
+    Ok(match result {
+        Ok(value) => encode(env, value),
+        Err(e) => errno(env, e),
+    })
+}
+
+fn status(env: &mut ErlNifEnv, result: io::Result<()>) -> Result {
+    reply(env, result, |_, ()| heap::mk_atom("ok"))
+}
+
+fn binary_reply(env: &mut ErlNifEnv, bytes: &[u8]) -> Term {
+    let binary = env.heap.binary(bytes);
+    ok(env, binary)
+}
+
+fn new_handle(env: &mut ErlNifEnv, file: io::Result<File>) -> Result {
+    match file {
+        Ok(file) => {
+            // This library's load callback registers Handle as its resource.
+            let handle = unsafe { builtin::make_resource(env, Handle(Mutex::new(Some(file)))) }?;
+            Ok(ok(env, handle))
+        }
+        Err(e) => Ok(errno(env, e)),
+    }
+}
+
+fn with_handle<T>(
+    env: &ErlNifEnv,
+    arg: &Term,
+    f: impl FnOnce(&mut File) -> io::Result<T>,
+) -> builtin::Result<io::Result<T>> {
+    let handle = unsafe { builtin::get_resource::<Handle>(env, arg) }?;
+    let mut file = handle.0.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(match file.as_mut() {
+        Some(file) => f(file),
+        None => Err(raw_error(libc::EINVAL)),
+    })
+}
+
+fn open_path(path: &Path, modes: &[Term]) -> io::Result<File> {
+    let has = |name| {
+        modes
+            .iter()
+            .any(|&mode| heap::atom_text(mode) == Some(name))
+    };
+    let exclusive = has("exclusive");
+    let append = has("append");
+    let write = has("write") || append || exclusive;
+    let read = has("read") || !write;
+    let directory = has("directory");
+    let mut flags = 0;
+    if has("sync") {
+        flags |= libc::O_SYNC;
+    }
+    if directory {
+        flags |= libc::O_DIRECTORY;
+    }
+    let file = OpenOptions::new()
+        .read(read)
+        .write(write)
+        .append(append)
+        .create(write)
+        .create_new(exclusive)
+        .truncate(write && !read && !append)
+        .custom_flags(flags)
+        .open(path)?;
+    if !directory && !has("skip_type_check") && file.metadata()?.is_dir() {
+        return Err(raw_error(libc::EISDIR));
+    }
+    Ok(file)
+}
+
+fn open(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let modes = heap::list_to_vec(args[1]).ok_or("badarg")?;
+    new_handle(
+        env,
+        path(&args[0]).and_then(|p| open_path(os_path(p), &modes)),
+    )
+}
+
+fn from_fd(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let fd: i32 = integer(args[0])?;
+    // Duplicate the borrowed OS descriptor so the new resource owns its lifetime.
+    let dup = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
+    let file = os_result(dup).map(|()| unsafe { File::from_raw_fd(dup) });
+    new_handle(env, file)
+}
+
+fn close(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let file = unsafe { builtin::get_resource::<Handle>(env, &args[0]) }?
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    let result = file
+        .ok_or_else(|| raw_error(libc::EINVAL))
+        .and_then(|file| {
+            // On Linux and Darwin a failed close must not be retried.
+            os_result(unsafe { libc::close(file.into_raw_fd()) })
+        });
+    status(env, result)
+}
+
+fn get_handle(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let result = with_handle(env, &args[0], |f| Ok(f.as_raw_fd()))?;
+    reply(env, result, |env, fd| env.heap.binary(&fd.to_ne_bytes()))
+}
+
+// File offsets and sizes that fail integer/range conversion have an errno
+// result when the term is numeric. Other kinds of terms raise badarg.
+fn nonnegative(term: Term) -> builtin::Result<io::Result<i64>> {
+    if !heap::is_number(term) {
+        return Err("badarg");
+    }
+    Ok(integer::<i64>(term)
+        .ok()
+        .filter(|n| *n >= 0)
+        .ok_or_else(|| raw_error(libc::EINVAL)))
+}
+
+fn read_up_to(
+    mut read: impl FnMut(&mut [u8]) -> io::Result<usize>,
+    limit: u64,
+) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut chunk = [0; 16 * 1024];
+    while (bytes.len() as u64) < limit {
+        let len = (limit - bytes.len() as u64).min(chunk.len() as u64) as usize;
+        match read(&mut chunk[..len]) {
+            Ok(0) => break,
+            Ok(n) => {
+                bytes.try_reserve(n).map_err(|_| raw_error(libc::ENOMEM))?;
+                bytes.extend_from_slice(&chunk[..n]);
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(bytes)
+}
+
+fn read_at(file: &File, mut offset: u64, limit: u64) -> io::Result<Vec<u8>> {
+    read_up_to(
+        |out| {
+            let n = file.read_at(out, offset)?;
+            offset += n as u64;
+            Ok(n)
+        },
+        limit,
+    )
+}
+
+fn read_result(env: &mut ErlNifEnv, bytes: &[u8]) -> Term {
+    if bytes.is_empty() {
+        heap::mk_atom("eof")
+    } else {
+        binary_reply(env, bytes)
+    }
+}
+
+fn read(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let limit = nonnegative(args[1])?;
+    let result = with_handle(env, &args[0], |f| {
+        read_up_to(|out| f.read(out), limit? as u64)
+    })?;
+    reply(env, result, |env, bytes| read_result(env, &bytes))
+}
+
+fn pread(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let offset = nonnegative(args[1])?;
+    let limit = nonnegative(args[2])?;
+    let result = with_handle(env, &args[0], |f| read_at(f, offset? as u64, limit? as u64))?;
+    reply(env, result, |env, bytes| read_result(env, &bytes))
+}
+
+fn write(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let data = heap::iodata_bytes(args[1]).ok_or("badarg")?;
+    status(env, with_handle(env, &args[0], |f| f.write_all(&data))?)
+}
+
+fn pwrite(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let offset = nonnegative(args[1])?;
+    let data = heap::iodata_bytes(args[2]).ok_or("badarg")?;
+    status(
+        env,
+        with_handle(env, &args[0], |f| f.write_all_at(&data, offset? as u64))?,
+    )
+}
+
+fn seek(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let offset = integer::<i64>(args[2])?;
+    let position = match heap::atom_text(args[1]) {
+        Some("bof") => u64::try_from(offset).map(SeekFrom::Start).ok(),
+        Some("cur") => Some(SeekFrom::Current(offset)),
+        Some("eof") => Some(SeekFrom::End(offset)),
+        _ => return Err("badarg"),
+    };
+    let result = with_handle(env, &args[0], |f| {
+        f.seek(position.ok_or_else(|| raw_error(libc::EINVAL))?)
+    })?;
+    reply(env, result, |env, position| {
+        let position = env.heap.uint(position);
+        ok(env, position)
+    })
+}
+
+fn sync(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let data_only = integer::<i32>(args[1])? != 0;
+    status(
+        env,
+        with_handle(env, &args[0], |f| sync_file(f, data_only))?,
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn sync_file(file: &File, _: bool) -> io::Result<()> {
+    os_result(unsafe { libc::fcntl(file.as_raw_fd(), libc::F_BARRIERFSYNC) })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sync_file(file: &File, data_only: bool) -> io::Result<()> {
+    if data_only {
+        file.sync_data()
+    } else {
+        file.sync_all()
+    }
+}
+
+fn truncate(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    status(
+        env,
+        with_handle(env, &args[0], |f| {
+            let position = f.stream_position()?;
+            f.set_len(position)
+        })?,
+    )
+}
+
+fn allocate(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let offset = nonnegative(args[1])?;
+    let length = nonnegative(args[2])?;
+    status(
+        env,
+        with_handle(env, &args[0], |f| allocate_file(f, offset?, length?))?,
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn allocate_file(file: &File, offset: i64, length: i64) -> io::Result<()> {
+    loop {
+        let code = unsafe { libc::posix_fallocate(file.as_raw_fd(), offset, length) };
+        match code {
+            0 => return Ok(()),
+            libc::EINTR => continue,
+            code => return Err(raw_error(code)),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn allocate_file(file: &File, offset: i64, length: i64) -> io::Result<()> {
+    let end = offset
+        .checked_add(length)
+        .ok_or_else(|| raw_error(libc::EINVAL))? as u64;
+    let size = file.metadata()?.len();
+    if end <= size {
+        return Ok(());
+    }
+    let fd = file.as_raw_fd();
+    let mut storage = libc::fstore_t {
+        fst_flags: libc::F_ALLOCATECONTIG,
+        fst_posmode: libc::F_PEOFPOSMODE,
+        fst_offset: 0,
+        fst_length: (end - size) as i64,
+        fst_bytesalloc: 0,
+    };
+    if unsafe { libc::fcntl(fd, libc::F_PREALLOCATE, &mut storage) } == -1 {
+        storage.fst_flags = libc::F_ALLOCATEALL;
+        os_result(unsafe { libc::fcntl(fd, libc::F_PREALLOCATE, &mut storage) })?;
+    }
+    file.set_len(end)
+}
+
+enum Advice {
+    Normal,
+    Random,
+    Sequential,
+    WillNeed,
+    DontNeed,
+    NoReuse,
+}
+
+fn advise(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let offset = nonnegative(args[1])?;
+    let length = nonnegative(args[2])?;
+    let advice = match heap::atom_text(args[3]) {
+        Some("normal") => Ok(Advice::Normal),
+        Some("random") => Ok(Advice::Random),
+        Some("sequential") => Ok(Advice::Sequential),
+        Some("will_need") => Ok(Advice::WillNeed),
+        Some("dont_need") => Ok(Advice::DontNeed),
+        Some("no_reuse") => Ok(Advice::NoReuse),
+        _ => Err(raw_error(libc::EINVAL)),
+    };
+    status(
+        env,
+        with_handle(env, &args[0], |f| advise_file(f, offset?, length?, advice?))?,
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn advise_file(file: &File, offset: i64, len: i64, advice: Advice) -> io::Result<()> {
+    let advice = match advice {
+        Advice::Normal => libc::POSIX_FADV_NORMAL,
+        Advice::Random => libc::POSIX_FADV_RANDOM,
+        Advice::Sequential => libc::POSIX_FADV_SEQUENTIAL,
+        Advice::WillNeed => libc::POSIX_FADV_WILLNEED,
+        Advice::DontNeed => libc::POSIX_FADV_DONTNEED,
+        Advice::NoReuse => libc::POSIX_FADV_NOREUSE,
+    };
+    let code = unsafe { libc::posix_fadvise(file.as_raw_fd(), offset, len, advice) };
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(raw_error(code))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn advise_file(_: &File, _: i64, _: i64, _: Advice) -> io::Result<()> {
+    // Darwin has no posix_fadvise; OTP treats the advice as a successful no-op.
+    Ok(())
+}
+
+fn ipread(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let offset = nonnegative(args[1])?;
+    let max = nonnegative(args[2])?;
+    let result = with_handle(env, &args[0], |f| {
+        let limit = i32::try_from(max?).map_err(|_| raw_error(libc::EINVAL))? as u32;
+        let head = read_at(f, offset? as u64, 8)?;
+        let [s0, s1, s2, s3, p0, p1, p2, p3] = head.as_slice() else {
+            return Ok(None);
+        };
+        let size = u32::from_be_bytes([*s0, *s1, *s2, *s3]);
+        let offset = u32::from_be_bytes([*p0, *p1, *p2, *p3]);
+        if size > limit {
+            return Ok(None);
+        }
+        Ok(Some((
+            size,
+            offset,
+            read_at(f, offset.into(), size.into())?,
+        )))
+    })?;
+    reply(env, result, |env, record| {
+        let Some((size, offset, data)) = record else {
+            return heap::mk_atom("eof");
+        };
+        let size = env.heap.uint(size.into());
+        let offset = env.heap.uint(offset.into());
+        let data = if data.is_empty() {
+            heap::mk_atom("eof")
+        } else {
+            env.heap.binary(&data)
+        };
+        let record = env.heap.tuple(&[size, offset, data]);
+        ok(env, record)
+    })
+}
+
+fn read_file(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let result = path(&args[0]).and_then(|p| {
+        let mut file = open_path(os_path(p), &[])?;
+        let size = file.metadata()?.len();
+        read_up_to(
+            |out| file.read(out),
+            if size == 0 { u64::MAX } else { size },
+        )
+    });
+    reply(env, result, |env, bytes| binary_reply(env, &bytes))
+}
+
+fn read_info(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let follow = integer::<i32>(args[1])? != 0;
+    let result = path(&args[0]).and_then(|p| {
+        let metadata = if follow {
+            fs::metadata(os_path(p))
+        } else {
+            fs::symlink_metadata(os_path(p))
+        }?;
+        let read = unsafe { libc::access(p.as_ptr(), libc::R_OK) } == 0;
+        let write = unsafe { libc::access(p.as_ptr(), libc::W_OK) } == 0;
+        Ok((metadata, read, write))
+    });
+    reply(env, result, file_info)
+}
+
+fn handle_info(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let result = with_handle(env, &args[0], |f| {
+        let metadata = f.metadata()?;
+        let shift = if metadata.uid() == unsafe { libc::geteuid() } {
+            6
+        } else if metadata.gid() == unsafe { libc::getegid() } {
+            3
+        } else {
+            0
+        };
+        let mode = metadata.mode() >> shift;
+        Ok((metadata, mode & 4 != 0, mode & 2 != 0))
+    })?;
+    reply(env, result, file_info)
+}
+
+fn file_info(env: &mut ErlNifEnv, (metadata, read, write): (Metadata, bool, bool)) -> Term {
+    let kind = metadata.file_type();
+    let kind = if kind.is_file() {
+        "regular"
+    } else if kind.is_dir() {
+        "directory"
+    } else if kind.is_symlink() {
+        "symlink"
+    } else if kind.is_char_device() || kind.is_block_device() {
+        "device"
+    } else {
+        "other"
+    };
+    let access = match (read, write) {
+        (true, true) => "read_write",
+        (true, false) => "read",
+        (false, true) => "write",
+        (false, false) => "none",
+    };
+    // OTP's Unix file_info tuple uses 32-bit fields for device, inode and links.
+    let heap = &mut env.heap;
+    let fields = [
+        heap::mk_atom("file_info"),
+        heap.uint(metadata.len()),
+        heap::mk_atom(kind),
+        heap::mk_atom(access),
+        heap.int(metadata.atime()),
+        heap.int(metadata.mtime()),
+        heap.int(metadata.ctime()),
+        heap.uint(metadata.mode().into()),
+        heap.uint((metadata.nlink() as u32).into()),
+        heap.uint((metadata.dev() as u32).into()),
+        heap.uint((metadata.rdev() as u32).into()),
+        heap.uint((metadata.ino() as u32).into()),
+        heap.uint(metadata.uid().into()),
+        heap.uint(metadata.gid().into()),
+    ];
+    heap.tuple(&fields)
+}
+
+fn set_permissions(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let mode = integer::<u32>(args[1])? & 0o6777;
+    let result = path(&args[0]).and_then(|p| {
+        let set = |mode| fs::set_permissions(os_path(p), Permissions::from_mode(mode));
+        set(mode).or_else(|_| set(mode & 0o777))
+    });
+    status(env, result)
+}
+
+fn set_owner(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let uid = integer::<i32>(args[1])? as libc::uid_t;
+    let gid = integer::<i32>(args[2])? as libc::gid_t;
+    status(
+        env,
+        path(&args[0]).and_then(|p| os_result(unsafe { libc::chown(p.as_ptr(), uid, gid) })),
+    )
+}
+
+fn set_time(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let times = libc::utimbuf {
+        actime: integer(args[1])?,
+        modtime: integer(args[2])?,
+    };
+    let _: i64 = integer(args[3])?;
+    status(
+        env,
+        path(&args[0]).and_then(|p| os_result(unsafe { libc::utime(p.as_ptr(), &times) })),
+    )
+}
+
+fn list_dir(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let result = path(&args[0]).and_then(|p| {
+        fs::read_dir(os_path(p))?
+            .map(|entry| entry.map(|e| e.file_name()))
+            .collect::<io::Result<Vec<_>>>()
+    });
+    reply(env, result, |env, names| {
+        // The Erlang wrapper reverses this list while decoding the names.
+        let names: Vec<Term> = names
+            .iter()
+            .rev()
+            .map(|name| env.heap.binary(name.as_bytes()))
+            .collect();
+        let list = env.heap.list(&names);
+        ok(env, list)
+    })
+}
+
+fn read_link(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let result = path(&args[0]).and_then(|p| fs::read_link(os_path(p)));
+    reply(env, result, |env, name| {
+        binary_reply(env, name.as_os_str().as_bytes())
+    })
+}
+
+fn two_paths(args: &[Term], f: impl FnOnce(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
+    f(os_path(path(&args[0])?), os_path(path(&args[1])?))
+}
+
+fn hard_link(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    status(env, two_paths(args, |src, dst| fs::hard_link(src, dst)))
+}
+
+fn soft_link(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    status(
+        env,
+        two_paths(args, |src, dst| std::os::unix::fs::symlink(src, dst)),
+    )
+}
+
+fn rename(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    status(
+        env,
+        two_paths(args, |src, dst| fs::rename(src, dst)).map_err(|e| {
+            if e.raw_os_error() == Some(libc::ENOTEMPTY) {
+                raw_error(libc::EEXIST)
+            } else {
+                e
+            }
+        }),
+    )
+}
+
+fn make_dir(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    status(env, path(&args[0]).and_then(|p| fs::create_dir(os_path(p))))
+}
+
+fn del_file(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    status(
+        env,
+        path(&args[0])
+            .and_then(|p| fs::remove_file(os_path(p)))
+            .map_err(|e| {
+                if e.raw_os_error() == Some(libc::EISDIR) {
+                    raw_error(libc::EPERM)
+                } else {
+                    e
+                }
+            }),
+    )
+}
+
+fn del_dir(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    status(env, path(&args[0]).and_then(|p| fs::remove_dir(os_path(p))))
+}
+
+fn set_cwd(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    status(
+        env,
+        path(&args[0]).and_then(|p| std::env::set_current_dir(os_path(p))),
+    )
+}
+
+fn get_cwd(env: &mut ErlNifEnv, _: &[Term]) -> Result {
+    reply(env, std::env::current_dir(), |env, cwd| {
+        binary_reply(env, cwd.as_os_str().as_bytes())
+    })
+}
+
+fn device_cwd(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let _: i32 = integer(args[0])?;
+    Ok(error(env, "enotsup"))
+}
+
+fn altname(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    match path(&args[0]) {
+        Ok(_) => Ok(error(env, "enotsup")),
+        Err(e) => Ok(errno(env, e)),
+    }
+}
+
+pub fn native_name_encoding(_: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(crate::atom!("utf8"))
+}
+
+pub fn name_to_native(p: &mut Process, args: &[Eterm]) -> BifResult {
+    let mut bytes = Vec::new();
+    if args[0].is_binary() {
+        bytes = crate::binary::to_bytes(args[0]);
+    } else {
+        let mut lists = vec![args[0]];
+        while let Some(mut list) = lists.pop() {
+            while list.is_cons() {
+                let item = list.head();
+                list = list.tail();
+                if item.is_cons() {
+                    lists.push(list);
+                    list = item;
+                } else if !item.is_nil() {
+                    let ch = item
+                        .as_small()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .and_then(char::from_u32)
+                        .ok_or_else(Exc::badarg)?;
+                    bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
+                }
+            }
+            if !list.is_nil() {
+                return Err(Exc::badarg());
+            }
+        }
+    }
+    if bytes.contains(&0) {
+        return Err(Exc::badarg());
+    }
+    bytes.push(0);
+    Ok(crate::heap::make_binary(p, &bytes))
+}
+
+fn binary_name(term: Eterm) -> std::result::Result<Vec<u8>, Exc> {
+    if term.is_binary() {
+        Ok(crate::binary::to_bytes(term))
+    } else {
+        Err(Exc::badarg())
+    }
+}
+
+pub fn native_to_name(p: &mut Process, args: &[Eterm]) -> BifResult {
+    let name = binary_name(args[0])?;
+    Ok(match std::str::from_utf8(&name) {
+        Ok(text) => crate::heap::make_charlist(p, text),
+        Err(_) => crate::heap::make_tuple(p, &[Eterm::ERROR, crate::atom!("warning")]),
+    })
+}
+
+pub fn normalize_utf8(p: &mut Process, args: &[Eterm]) -> BifResult {
+    use unicode_normalization::UnicodeNormalization;
+    let name = binary_name(args[0])?;
+    let normalized: String = std::str::from_utf8(&name)
+        .map_err(|_| Exc::badarg())?
+        .nfc()
+        .collect();
+    Ok(crate::heap::make_charlist(p, &normalized))
+}
+
+pub fn is_translatable(_: &mut Process, args: &[Eterm]) -> BifResult {
+    Ok(Eterm::from_bool(
+        std::str::from_utf8(&binary_name(args[0])?).is_ok(),
+    ))
+}

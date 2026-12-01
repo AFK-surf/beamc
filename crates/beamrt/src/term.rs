@@ -328,10 +328,18 @@ impl Eterm {
                 ))
     }
     pub fn is_ref(self) -> bool {
-        self.is_boxed() && matches!(self.subtag(), abi::HDR_REF | abi::HDR_EXT_REF)
+        self.is_boxed()
+            && matches!(
+                self.subtag(),
+                abi::HDR_REF | abi::HDR_EXT_REF | abi::HDR_RESOURCE_BIN
+            )
     }
     pub fn is_local_ref(self) -> bool {
         self.has_subtag(abi::HDR_REF)
+    }
+    pub(crate) fn resource_ref(self) -> Option<*mut crate::nif::resource::ResourceHdr> {
+        self.has_subtag(abi::HDR_RESOURCE_BIN)
+            .then(|| self.word(0) as *mut _)
     }
     pub fn is_fun(self) -> bool {
         self.is_boxed() && matches!(self.subtag(), abi::HDR_FUN | abi::HDR_EXPORT)
@@ -432,8 +440,8 @@ pub fn local_node() -> Eterm {
     crate::atom!("nonode@nohost")
 }
 
-fn node_of(t: Eterm) -> Eterm {
-    if t.is_immed() || t.is_local_ref() {
+pub(crate) fn node_of(t: Eterm) -> Eterm {
+    if t.is_immed() || t.is_local_ref() || t.resource_ref().is_some() {
         local_node()
     } else {
         t.word_term(0)
@@ -461,6 +469,11 @@ fn ident_words(t: Eterm) -> (u64, u64) {
                     0
                 };
                 (hi, t.word_term(2).small_value() as u64)
+            }
+            abi::HDR_RESOURCE_BIN => {
+                // The term owns a reference to this resource.
+                let resource = t.word(0) as *const crate::nif::resource::ResourceHdr;
+                (u64::MAX, unsafe { (*resource).ref_id })
             }
             _ => (t.word(0), t.word(1)),
         }
@@ -558,13 +571,6 @@ fn cmp_impl(mut a: Eterm, mut b: Eterm, exact: bool) -> Ordering {
                 let o = cmp_atoms(na, nb);
                 if o != Ordering::Equal {
                     return o;
-                }
-                if a.is_boxed()
-                    && b.is_boxed()
-                    && a.subtag() == abi::HDR_RESOURCE_BIN
-                    && b.subtag() == abi::HDR_RESOURCE_BIN
-                {
-                    return a.word(0).cmp(&b.word(0));
                 }
                 return ident_words(a).cmp(&ident_words(b));
             }
@@ -812,7 +818,32 @@ pub fn format_float(f: f64) -> String {
     }
 }
 
-fn fmt_term(t: Eterm, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
+struct PrintLimit(Option<usize>);
+
+impl PrintLimit {
+    fn consume(&mut self) -> fmt::Result {
+        if let Some(count) = self.0.as_mut() {
+            if *count == 0 {
+                return Err(fmt::Error);
+            }
+            *count -= 1;
+        }
+        Ok(())
+    }
+
+    fn atom(&mut self, name: u32) -> fmt::Result {
+        if let Some(count) = self.0.as_mut() {
+            *count = count.saturating_sub(atom::name(name).map_or(0, str::len));
+            if *count == 0 {
+                return Err(fmt::Error);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn fmt_term(t: Eterm, f: &mut impl fmt::Write, depth: usize, lim: &mut PrintLimit) -> fmt::Result {
+    lim.consume()?;
     if depth > 200 {
         return f.write_str("...");
     }
@@ -820,7 +851,8 @@ fn fmt_term(t: Eterm, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
         return write!(f, "{v}");
     }
     if t.is_atom() {
-        return f.write_str(&format_atom(t.atom_id()));
+        f.write_str(&format_atom(t.atom_id()))?;
+        return lim.atom(t.atom_id());
     }
     if t.is_nil() {
         return f.write_str("[]");
@@ -837,7 +869,21 @@ fn fmt_term(t: Eterm, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
     if t.is_cons() {
         // Printable strings.
         if let Some(s) = crate::binary::printable_charlist(t) {
-            return write!(f, "{s:?}");
+            if lim.0.is_none() {
+                return write!(f, "{s:?}");
+            }
+            if s.chars().all(|c| u32::from(c) < 256) {
+                f.write_char('"')?;
+                for character in s.chars() {
+                    lim.consume()?;
+                    match character {
+                        '\n' => f.write_str("\\n")?,
+                        '"' => f.write_str("\\\"")?,
+                        other => f.write_char(other)?,
+                    }
+                }
+                return f.write_char('"');
+            }
         }
         f.write_str("[")?;
         let mut cur = t;
@@ -847,12 +893,12 @@ fn fmt_term(t: Eterm, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
                 f.write_str(",")?;
             }
             first = false;
-            fmt_term(cur.head(), f, depth + 1)?;
+            fmt_term(cur.head(), f, depth + 1, lim)?;
             cur = cur.tail();
         }
         if !cur.is_nil() {
             f.write_str("|")?;
-            fmt_term(cur, f, depth + 1)?;
+            fmt_term(cur, f, depth + 1, lim)?;
         }
         return f.write_str("]");
     }
@@ -866,11 +912,20 @@ fn fmt_term(t: Eterm, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
                 if i > 0 {
                     f.write_str(",")?;
                 }
-                fmt_term(*e, f, depth + 1)?;
+                fmt_term(*e, f, depth + 1, lim)?;
             }
             f.write_str("}")
         }
-        abi::HDR_FLOAT => f.write_str(&format_float(t.float_value())),
+        abi::HDR_FLOAT => {
+            if lim.0.is_none() {
+                f.write_str(&format_float(t.float_value()))
+            } else {
+                let rendered = format!("{:.6e}", t.float_value());
+                let (mantissa, exponent) = rendered.split_once('e').ok_or(fmt::Error)?;
+                let exponent: i32 = exponent.parse().map_err(|_| fmt::Error)?;
+                write!(f, "{mantissa}e{exponent:+03}")
+            }
+        }
         abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG => {
             f.write_str(&crate::bignum::to_string_radix(t, 10))
         }
@@ -887,9 +942,9 @@ fn fmt_term(t: Eterm, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
         }
         abi::HDR_EXPORT => {
             write!(f, "fun ")?;
-            fmt_term(t.word_term(0), f, depth + 1)?;
+            fmt_term(t.word_term(0), f, depth + 1, lim)?;
             f.write_str(":")?;
-            fmt_term(t.word_term(1), f, depth + 1)?;
+            fmt_term(t.word_term(1), f, depth + 1, lim)?;
             write!(f, "/{}", t.word_term(2).small_value())
         }
         abi::HDR_REFC_BIN | abi::HDR_HEAP_BIN | abi::HDR_SUB_BIN => {
@@ -899,12 +954,24 @@ fn fmt_term(t: Eterm, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
             let rem = bits % 8;
             if rem == 0
                 && !bytes.is_empty()
-                && bytes
-                    .iter()
-                    .all(|&c| (0x20..0x7f).contains(&c) || c == b'\n' || c == b'\t')
+                && bytes.iter().all(|&c| {
+                    (0x20..0x7f).contains(&c) || lim.0.is_none() && (c == b'\n' || c == b'\t')
+                })
             {
-                let s: String = bytes.iter().map(|&c| c as char).collect();
-                return write!(f, "<<{s:?}>>");
+                if lim.0.is_none() {
+                    let s: String = bytes.iter().map(|&c| c as char).collect();
+                    return write!(f, "<<{s:?}>>");
+                }
+                f.write_str("<<\"")?;
+                for byte in bytes {
+                    let character = char::from(byte);
+                    if character == '"' {
+                        f.write_char('\\')?;
+                    }
+                    f.write_char(character)?;
+                    lim.consume()?;
+                }
+                return f.write_str("\">>");
             }
             f.write_str("<<")?;
             for (i, b) in bytes[..whole].iter().enumerate() {
@@ -912,6 +979,7 @@ fn fmt_term(t: Eterm, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
                     f.write_str(",")?;
                 }
                 write!(f, "{b}")?;
+                lim.consume()?;
             }
             if rem != 0 {
                 if whole > 0 {
@@ -930,9 +998,9 @@ fn fmt_term(t: Eterm, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
                 if i > 0 {
                     f.write_str(",")?;
                 }
-                fmt_term(*k, f, depth + 1)?;
-                f.write_str(" => ")?;
-                fmt_term(*v, f, depth + 1)?;
+                fmt_term(*k, f, depth + 1, lim)?;
+                f.write_str(if lim.0.is_some() { "=>" } else { " => " })?;
+                fmt_term(*v, f, depth + 1, lim)?;
             }
             f.write_str("}")
         }
@@ -949,13 +1017,13 @@ fn fmt_term(t: Eterm, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
                     f.write_str(",")?;
                 }
                 write!(f, "{} = ", format_atom(fld.atom_id()))?;
-                fmt_term(crate::record::value(t, i), f, depth + 1)?;
+                fmt_term(crate::record::value(t, i), f, depth + 1, lim)?;
             }
             f.write_str("}")
         }
         abi::HDR_EXT_PID => {
             write!(f, "<")?;
-            fmt_term(t.word_term(0), f, depth + 1)?;
+            fmt_term(t.word_term(0), f, depth + 1, lim)?;
             write!(
                 f,
                 ".{}.{}>",
@@ -965,14 +1033,26 @@ fn fmt_term(t: Eterm, f: &mut fmt::Formatter<'_>, depth: usize) -> fmt::Result {
         }
         abi::HDR_EXT_PORT => write!(f, "#Port<ext.{}>", t.word_term(1).small_value()),
         abi::HDR_EXT_REF => write!(f, "#Ref<ext.{}>", t.word_term(2).small_value()),
-        abi::HDR_RESOURCE_BIN => write!(f, "#Ref<resource.{:#x}>", t.word(0)),
+        abi::HDR_RESOURCE_BIN => {
+            let resource = t.word(0) as *const crate::nif::resource::ResourceHdr;
+            crate::nif::resource::format_ref(f, unsafe { (*resource).ref_id })
+        }
         st => write!(f, "#Unknown<{st:#x}>"),
     }
 }
 
+pub(crate) fn diagnostic_format(term: Eterm, limit: usize) -> String {
+    let mut output = String::new();
+    let mut limit = PrintLimit(Some(limit));
+    if fmt_term(term, &mut output, 0, &mut limit).is_err() || limit.0 == Some(0) {
+        output.push_str("... ");
+    }
+    output
+}
+
 impl fmt::Display for Eterm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt_term(*self, f, 0)
+        fmt_term(*self, f, 0, &mut PrintLimit(None))
     }
 }
 

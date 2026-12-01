@@ -1334,7 +1334,7 @@ fn ident_key(v: &View) -> (&'static str, u64, u64, u64, Vec<u64>) {
             0,
             words.iter().rev().copied().collect(),
         ),
-        View::Resource(r) => ("", 1, *r as u64, 0, Vec::new()),
+        View::Resource(r) => ("", u64::MAX, unsafe { (**r).ref_id }, 0, Vec::new()),
         View::LocalPid(id) => ("", 0, id >> 32, id & 0xFFFF_FFFF, Vec::new()),
         View::ExtPid {
             node,
@@ -1537,7 +1537,7 @@ pub fn hash_exact(t: Term, salt: u64) -> u64 {
                     }
                 }
             }
-            View::Resource(r) => h = mix(mix(h, 15), r as u64),
+            View::Resource(r) => h = mix(mix(h, 15), unsafe { (*r).ref_id }),
             View::NonValue | View::Unknown(_) => h = mix(h, t),
         }
     }
@@ -1983,7 +1983,7 @@ fn format_into(t: Term, out: &mut String) {
             out.push('>');
         }
         View::Resource(r) => {
-            let _ = write!(out, "#Ref<resource.{:#x}>", r as usize);
+            let _ = super::resource::format_ref(out, unsafe { (*r).ref_id });
         }
         View::Export {
             module,

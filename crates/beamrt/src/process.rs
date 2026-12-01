@@ -19,7 +19,7 @@ use beamc_core::abi;
 use core::cell::UnsafeCell;
 use core::mem::offset_of;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 #[repr(C)]
 pub struct ProcessCtx {
@@ -77,6 +77,7 @@ pub const Y_WAIT: u64 = 2;
 pub const Y_EXIT: u64 = 3;
 pub const Y_DIRTY: u64 = 4;
 pub const Y_DIRTY_DONE: u64 = 5;
+pub const Y_HIBERNATE: u64 = 6;
 
 // asm-visible extension offsets.
 pub const OFF_SWITCH_SP: usize = offset_of!(Process, switch_sp);
@@ -132,6 +133,7 @@ pub const ST_RUNNABLE: u32 = 0;
 pub const ST_RUNNING: u32 = 1;
 pub const ST_WAITING: u32 = 2;
 pub const ST_EXITED: u32 = 3;
+pub const ST_DIRTY_RUNNING: u32 = 4;
 
 /// OTP's heap size progression (words), Fibonacci-like then +20%.
 const SIZES: [usize; 23] = [
@@ -305,6 +307,16 @@ pub struct DirtyCall {
     pub result: u64,
 }
 
+pub(crate) struct CallHistory {
+    pub size: usize,
+    pub calls: std::collections::VecDeque<(&'static str, &'static str, u8)>,
+}
+
+pub(crate) struct Link {
+    pub peer: Eterm,
+    pub priority: bool,
+}
+
 #[repr(C)]
 pub struct Process {
     pub ctx: ProcessCtx,
@@ -328,7 +340,11 @@ pub struct Process {
     pub stack: Option<Stack>,
     pub entry: Entry,
     pub started: bool,
-    pub links: Vec<Eterm>,
+    pub hibernating: bool,
+    pub(crate) links: Vec<Link>,
+    pub(crate) suspensions: Vec<(Eterm, u32)>,
+    pub(crate) suspended_by: Vec<Eterm>,
+    pub(crate) system_tasks: Vec<crate::process_request::Request>,
     pub monitors: Vec<MonEntry>,
     pub trap_exit: bool,
     /// Final exit reason (owned off-heap so it survives heap release).
@@ -348,11 +364,13 @@ pub struct Process {
     pub monitor_aliases: Vec<(u64, AliasMode)>,
     /// Generation of the armed `receive ... after` timer.
     pub recv_timer: Option<u64>,
+    pub(crate) recv_timer_deadline: u64,
+    pub(crate) paused_recv_ms: Option<u64>,
     pub trap: Option<Trap>,
     /// Raw return addresses captured at the last exception (lazy stacktrace).
     pub raw_trace: Vec<usize>,
-    pub group_leader: Eterm,
     pub reductions: u64,
+    pub(crate) call_history: Option<Box<CallHistory>>,
     pub dirty: Option<DirtyCall>,
     pub ports: Vec<u64>,
     pub spawned_by: Eterm,
@@ -384,9 +402,8 @@ pub struct Shared {
     /// Runtime-internal service process (the `user` I/O server, ...): does not keep a
     /// standalone executable alive once every other process is done.
     pub system: AtomicBool,
-    /// Group leader pid (`Eterm` bits; 0 = not set yet: `user`). Shared so that
-    /// `group_leader(GL, Pid)` can set it for another process.
-    pub group_leader: AtomicU64,
+    /// Owned group leader pid, including boxed external pids. Unset means `user`.
+    pub group_leader: Mutex<Option<OwnedTerm>>,
 }
 
 /// Heap-allocated process: `Process` at offset 0, shared state after it.
@@ -483,7 +500,11 @@ impl Process {
             stack: Some(stack),
             entry,
             started: false,
+            hibernating: false,
             links: Vec::new(),
+            suspensions: Vec::new(),
+            suspended_by: Vec::new(),
+            system_tasks: Vec::new(),
             monitors: Vec::new(),
             trap_exit: false,
             exit_reason: None,
@@ -495,10 +516,12 @@ impl Process {
             aliases: Vec::new(),
             monitor_aliases: Vec::new(),
             recv_timer: None,
+            recv_timer_deadline: 0,
+            paused_recv_ms: None,
             trap: None,
             raw_trace: Vec::new(),
-            group_leader: Eterm::NIL,
             reductions: 0,
+            call_history: None,
             dirty: None,
             ports: Vec::new(),
             spawned_by: Eterm::NIL,
@@ -507,6 +530,27 @@ impl Process {
             pending_bif: (0, 0),
             nif_call: None,
         }
+    }
+
+    /// Adds a peer, returning whether a link signal still needs to be sent.
+    /// A remote link signal leaves an existing local priority option alone.
+    pub(crate) fn add_link(&mut self, peer: Eterm, priority: Option<bool>) -> bool {
+        if let Some(link) = self.links.iter_mut().find(|link| link.peer == peer) {
+            if let Some(priority) = priority {
+                link.priority = priority;
+            }
+            return false;
+        }
+        self.links.push(Link {
+            peer,
+            priority: priority.unwrap_or(false),
+        });
+        true
+    }
+
+    pub(crate) fn remove_link(&mut self, peer: Eterm) -> Option<Link> {
+        let index = self.links.iter().position(|link| link.peer == peer)?;
+        Some(self.links.swap_remove(index))
     }
 
     #[inline]
@@ -713,6 +757,13 @@ impl Proc {
         unsafe { crate::asm_ctx::beamrt_ctx_switch_out(p.ctx_ptr()) };
         self.check_kill();
     }
+    pub(crate) fn wait_bif(&mut self) {
+        let process = self.process();
+        process.yield_reason = Y_WAIT;
+        unsafe { crate::asm_ctx::beamrt_ctx_switch_out(process.ctx_ptr()) };
+        self.check_kill();
+    }
+
     /// Consumes reductions like compiled code does at every call/loop edge.
     #[inline]
     pub fn bump_reds(&mut self, n: i64) {

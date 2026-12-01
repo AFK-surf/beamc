@@ -740,6 +740,11 @@ pub struct OwnedTerm {
 unsafe impl Send for OwnedTerm {}
 
 impl OwnedTerm {
+    /// Gets the term while retaining its fragment in closure captures.
+    pub(crate) fn term(&self) -> Eterm {
+        self.term
+    }
+
     pub fn immediate(t: Eterm) -> Self {
         debug_assert!(!needs_copy(t));
         OwnedTerm {

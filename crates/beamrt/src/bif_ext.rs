@@ -18,16 +18,11 @@ use crate::dist::etf;
 use crate::ets::{self, Access, Atomics, Counters, EtsError, MatchSpec, Table, TableType};
 use crate::heap;
 use crate::map;
-use crate::nif::env::ErlNifEnv;
-use crate::nif::ffi::ErlNifResourceTypeInit;
+use crate::nif::builtin::MagicRef;
 use crate::nif::heap::{self as nh, Heap as NHeap};
-use crate::nif::resource::{self, ResourceHdr, ResourceType};
 use crate::nif_bridge::{from_nif, to_nif};
 use crate::process::Process;
 use crate::term::Eterm;
-use beamc_core::abi;
-use core::ffi::c_void;
-use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, OnceLock};
 
 #[inline]
@@ -586,6 +581,20 @@ pub fn pt_erase(_: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(bool_term(ets::pterm::erase(key)))
 }
 
+pub fn pt_put_new(_: &mut Process, x: &[Eterm]) -> BifResult {
+    let mut heap = NHeap::new();
+    if ets::pterm::put_new(to_nif(x[0], &mut heap), to_nif(x[1], &mut heap)) {
+        Ok(Eterm::OK)
+    } else {
+        Err(Exc::badarg())
+    }
+}
+
+pub fn pt_erase_all(_: &mut Process, _: &[Eterm]) -> BifResult {
+    ets::pterm::erase_all();
+    Ok(Eterm::OK)
+}
+
 pub fn pt_info(p: &mut Process, _: &[Eterm]) -> BifResult {
     let (count, mem) = ets::pterm::info();
     let pairs = [
@@ -599,77 +608,22 @@ pub fn pt_info(p: &mut Process, _: &[Eterm]) -> BifResult {
 // atomics / counters: magic references (runtime-internal NIF resource objects)
 // ------------------------------------------------------------------------------------------
 
-/// A runtime-internal resource type (not registered under any NIF module): the object
-/// payload is a `T` dropped in place by the destructor.
-fn internal_type<T>(name: &str) -> &'static ResourceType {
-    unsafe extern "C" fn dtor<T>(_env: *mut ErlNifEnv, obj: *mut c_void) {
-        // SAFETY: `obj` holds a `T` written by `make_resource_obj`.
-        unsafe { core::ptr::drop_in_place(obj as *mut T) };
-    }
-    Box::leak(Box::new(ResourceType {
-        module: "beamrt".into(),
-        name: name.into(),
-        init: std::sync::RwLock::new(ErlNifResourceTypeInit {
-            dtor: Some(dtor::<T>),
-            stop: None,
-            down: None,
-            members: 1,
-            dyncall: None,
-        }),
-        live: AtomicUsize::new(0),
-    }))
+fn atomics_type() -> &'static MagicRef<Atomics> {
+    static TYPE: OnceLock<MagicRef<Atomics>> = OnceLock::new();
+    TYPE.get_or_init(|| MagicRef::new("atomics"))
 }
 
-fn atomics_type() -> &'static ResourceType {
-    static T: OnceLock<&'static ResourceType> = OnceLock::new();
-    T.get_or_init(|| internal_type::<Atomics>("atomics"))
+fn counters_type() -> &'static MagicRef<Counters> {
+    static TYPE: OnceLock<MagicRef<Counters>> = OnceLock::new();
+    TYPE.get_or_init(|| MagicRef::new("counters"))
 }
 
-fn counters_type() -> &'static ResourceType {
-    static T: OnceLock<&'static ResourceType> = OnceLock::new();
-    T.get_or_init(|| internal_type::<Counters>("counters"))
+fn atomics_of(term: &Eterm) -> Result<&Atomics, Exc> {
+    atomics_type().get(term).ok_or_else(Exc::badarg)
 }
 
-/// Allocates a resource of type `ty` holding `v` and returns its process-heap term. Like
-/// ERTS magic references, the term is a reference that survives copying, GC, ETS and
-/// `persistent_term` (one shared off-heap object, compared by identity).
-fn make_resource_obj<T>(p: &mut Process, ty: &'static ResourceType, v: T) -> Result<Eterm, Exc> {
-    debug_assert!(core::mem::align_of::<T>() <= 16);
-    // SAFETY: `ty` is a live (leaked) resource type; the payload is initialised below.
-    unsafe {
-        let obj = resource::alloc(ty, core::mem::size_of::<T>());
-        if obj.is_null() {
-            return Err(Exc::system_limit());
-        }
-        (obj as *mut T).write(v);
-        let hdr = resource::hdr_of(obj);
-        let t = crate::nif_bridge::make_resource(p, hdr);
-        resource::release(hdr); // the term now owns the reference
-        Ok(t)
-    }
-}
-
-/// The payload of resource term `t` when it is of type `ty`.
-fn resource_obj<T>(t: Eterm, ty: &'static ResourceType) -> Option<&'static T> {
-    if !(t.is_boxed() && t.subtag() == abi::HDR_RESOURCE_BIN) {
-        return None;
-    }
-    let hdr = t.word(0) as *mut ResourceHdr;
-    // SAFETY: the term holds a reference to the live resource.
-    unsafe {
-        if !core::ptr::eq((*hdr).rtype, ty) {
-            return None;
-        }
-        Some(&*(resource::obj_of(hdr) as *const T))
-    }
-}
-
-fn atomics_of(t: Eterm) -> Result<&'static Atomics, Exc> {
-    resource_obj(t, atomics_type()).ok_or_else(Exc::badarg)
-}
-
-fn counters_of(t: Eterm) -> Result<&'static Counters, Exc> {
-    resource_obj(t, counters_type()).ok_or_else(Exc::badarg)
+fn counters_of(term: &Eterm) -> Result<&Counters, Exc> {
+    counters_type().get(term).ok_or_else(Exc::badarg)
 }
 
 fn bad(_: ets::counters::Badarg) -> Exc {
@@ -692,52 +646,62 @@ pub fn atomics_new(p: &mut Process, x: &[Eterm]) -> BifResult {
             _ => return Err(Exc::badarg()),
         }
     }
-    let at = Atomics::new(n, signed).map_err(bad)?;
-    make_resource_obj(p, atomics_type(), at)
+    make_atomics(p, n, signed)
+}
+
+pub fn atomics_new_encoded(p: &mut Process, args: &[Eterm]) -> BifResult {
+    let size = small_usize(args[0])?;
+    let options = small_usize(args[1])?;
+    make_atomics(p, size, options & 1 != 0)
+}
+
+fn make_atomics(p: &mut Process, size: usize, signed: bool) -> BifResult {
+    let atomics = Atomics::new(size, signed).map_err(bad)?;
+    atomics_type().make(p, atomics)
 }
 
 pub fn atomics_get(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let v = atomics_of(x[0])?.get(small_usize(x[1])?).map_err(bad)?;
+    let v = atomics_of(&x[0])?.get(small_usize(x[1])?).map_err(bad)?;
     Ok(int_out(p, v))
 }
 pub fn atomics_put(_: &mut Process, x: &[Eterm]) -> BifResult {
-    atomics_of(x[0])?
+    atomics_of(&x[0])?
         .put(small_usize(x[1])?, int_i128(x[2])?)
         .map_err(bad)?;
     Ok(Eterm::OK)
 }
 pub fn atomics_add(_: &mut Process, x: &[Eterm]) -> BifResult {
-    atomics_of(x[0])?
+    atomics_of(&x[0])?
         .add(small_usize(x[1])?, int_i128(x[2])?)
         .map_err(bad)?;
     Ok(Eterm::OK)
 }
 pub fn atomics_add_get(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let v = atomics_of(x[0])?
+    let v = atomics_of(&x[0])?
         .add_get(small_usize(x[1])?, int_i128(x[2])?)
         .map_err(bad)?;
     Ok(int_out(p, v))
 }
 pub fn atomics_sub(_: &mut Process, x: &[Eterm]) -> BifResult {
-    atomics_of(x[0])?
+    atomics_of(&x[0])?
         .sub(small_usize(x[1])?, int_i128(x[2])?)
         .map_err(bad)?;
     Ok(Eterm::OK)
 }
 pub fn atomics_sub_get(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let v = atomics_of(x[0])?
+    let v = atomics_of(&x[0])?
         .sub_get(small_usize(x[1])?, int_i128(x[2])?)
         .map_err(bad)?;
     Ok(int_out(p, v))
 }
 pub fn atomics_exchange(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let v = atomics_of(x[0])?
+    let v = atomics_of(&x[0])?
         .exchange(small_usize(x[1])?, int_i128(x[2])?)
         .map_err(bad)?;
     Ok(int_out(p, v))
 }
 pub fn atomics_compare_exchange(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let r = atomics_of(x[0])?
+    let r = atomics_of(&x[0])?
         .compare_exchange(small_usize(x[1])?, int_i128(x[2])?, int_i128(x[3])?)
         .map_err(bad)?;
     Ok(match r {
@@ -746,7 +710,7 @@ pub fn atomics_compare_exchange(p: &mut Process, x: &[Eterm]) -> BifResult {
     })
 }
 pub fn atomics_info(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let at = atomics_of(x[0])?;
+    let at = atomics_of(&x[0])?;
     let (min, max) = at.bounds();
     let pairs = [
         (a("size"), Eterm::small(at.size() as i64)),
@@ -769,33 +733,41 @@ pub fn counters_new(p: &mut Process, x: &[Eterm]) -> BifResult {
             return Err(Exc::badarg());
         }
     }
-    let c = Counters::new(n, wc).map_err(bad)?;
-    make_resource_obj(p, counters_type(), c)
+    make_counters(p, n, wc)
+}
+
+pub fn counters_new_concurrent(p: &mut Process, args: &[Eterm]) -> BifResult {
+    make_counters(p, small_usize(args[0])?, true)
+}
+
+fn make_counters(p: &mut Process, size: usize, concurrent: bool) -> BifResult {
+    let counters = Counters::new(size, concurrent).map_err(bad)?;
+    counters_type().make(p, counters)
 }
 pub fn counters_get(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let v = counters_of(x[0])?.get(small_usize(x[1])?).map_err(bad)?;
+    let v = counters_of(&x[0])?.get(small_usize(x[1])?).map_err(bad)?;
     Ok(heap::make_int(p, v))
 }
 pub fn counters_put(_: &mut Process, x: &[Eterm]) -> BifResult {
-    counters_of(x[0])?
+    counters_of(&x[0])?
         .put(small_usize(x[1])?, int_i128(x[2])?)
         .map_err(bad)?;
     Ok(Eterm::OK)
 }
 pub fn counters_add(_: &mut Process, x: &[Eterm]) -> BifResult {
-    counters_of(x[0])?
+    counters_of(&x[0])?
         .add(small_usize(x[1])?, int_i128(x[2])?)
         .map_err(bad)?;
     Ok(Eterm::OK)
 }
 pub fn counters_sub(_: &mut Process, x: &[Eterm]) -> BifResult {
-    counters_of(x[0])?
+    counters_of(&x[0])?
         .sub(small_usize(x[1])?, int_i128(x[2])?)
         .map_err(bad)?;
     Ok(Eterm::OK)
 }
 pub fn counters_info(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let c = counters_of(x[0])?;
+    let c = counters_of(&x[0])?;
     let pairs = [
         (a("size"), Eterm::small(c.size() as i64)),
         (a("memory"), Eterm::small(c.memory() as i64)),
@@ -1288,6 +1260,17 @@ pub fn os_getenv0(p: &mut Process, _: &[Eterm]) -> BifResult {
         .map(|(k, v)| {
             let s = format!("{}={}", k.to_string_lossy(), v.to_string_lossy());
             heap::make_charlist(p, &s)
+        })
+        .collect();
+    Ok(heap::make_list(p, &items))
+}
+
+pub fn os_env(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let items: Vec<_> = std::env::vars_os()
+        .map(|(key, val)| {
+            let key = heap::make_charlist(p, &key.to_string_lossy());
+            let val = heap::make_charlist(p, &val.to_string_lossy());
+            heap::make_tuple(p, &[key, val])
         })
         .collect();
     Ok(heap::make_list(p, &items))

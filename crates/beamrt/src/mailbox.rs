@@ -16,9 +16,18 @@ use crate::term::Eterm;
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
+pub enum ExitKind {
+    Link,
+    Direct { kill_self_on_normal: bool },
+    Alias { id: u64, priority: bool },
+}
+
 /// Signals delivered to a process.
 pub enum Signal {
     Msg(OwnedTerm),
+    ProcessRequest(crate::process_request::Request),
+    SystemTask(crate::process_request::Request),
+    RequestComplete,
     /// Message sent to an alias (`ref` id); dropped if the alias is not active.
     AliasMsg {
         alias: u64,
@@ -32,7 +41,7 @@ pub enum Signal {
     Exit {
         from: Eterm,
         reason: OwnedTerm,
-        link: bool,
+        kind: ExitKind,
     },
     Link {
         from: Eterm,

@@ -230,7 +230,8 @@ fn dynamic_so_nif_resources_and_destructors() {
     let NifOutcome::Return(res) = r.outcome else {
         panic!("new_counter failed")
     };
-    assert!(fmt(res).starts_with("#Ref<resource."));
+    assert!(beamrt::term::Eterm(res).is_ref());
+    assert!(fmt(res).starts_with("#Ref<0."));
     // Keep the resource alive in an owned (off-heap) copy, drop the NIF env.
     let owned = OwnedTerm::new(res);
     drop(r);

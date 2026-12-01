@@ -26,7 +26,7 @@ use crate::asm_ctx::BLOCK;
 use crate::bif::{self, Exc};
 use crate::binary::{BsMatchState, BsSegment};
 use crate::heap::{self, OwnedTerm};
-use crate::process::{from_ctx, Process, ProcessCtx, Y_YIELD};
+use crate::process::{from_ctx, Process, ProcessCtx, Y_HIBERNATE, Y_WAIT, Y_YIELD};
 use crate::scheduler::{self, SpawnOpts};
 use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, map, record};
@@ -381,12 +381,18 @@ extern "C" fn call_bif_impl(ctx: *mut ProcessCtx, idx: u64, args: *const u64) ->
     let argv: Vec<Eterm> = (0..n).map(|i| Eterm(unsafe { *args.add(i) })).collect();
     match bif::call(p, idx as usize, &argv) {
         Ok(t) => t.0,
-        Err(e) if e.is_trap() => {
-            p.yield_reason = Y_YIELD;
-            BLOCK
-        }
-        Err(e) => fail(p, e),
+        Err(e) => bif_failure(p, e),
     }
+}
+
+fn bif_failure(p: &mut Process, e: Exc) -> u64 {
+    match e.class {
+        bif::EXC_TRAP => p.yield_reason = Y_YIELD,
+        bif::EXC_WAIT => p.yield_reason = Y_WAIT,
+        bif::EXC_HIBERNATE => p.yield_reason = Y_HIBERNATE,
+        _ => return fail(p, e),
+    }
+    BLOCK
 }
 crate::blocking_thunk!(
     /// `beamrt_call_bif(ctx, bif_index, args) -> result`; long BIFs trap (the process yields
@@ -459,13 +465,12 @@ fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
             p.set_x(0, t);
             xret_addr() as u64
         }
-        Err(e) if e.is_trap() => {
-            p.yield_reason = Y_YIELD;
-            BLOCK
-        }
         Err(e) => {
-            fail(p, e);
-            0
+            if bif_failure(p, e) == BLOCK {
+                BLOCK
+            } else {
+                0
+            }
         }
     }
 }
@@ -507,7 +512,7 @@ fn resolve_mfa(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64) -> u64 {
     if let Some(code) = lookup_export(m, f, arity as u32) {
         return code as u64;
     }
-    if m == crate::atom!("erlang") && f == crate::atom!("apply") && (arity == 2 || arity == 3) {
+    if is_apply(m, f, arity) {
         // apply/2,3 through apply: unpack and resolve recursively.
         let (tm, tf, targs) = if arity == 3 {
             (p.x(0), p.x(1), p.x(2))
@@ -527,6 +532,10 @@ fn resolve_mfa(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64) -> u64 {
         return resolve_fun_impl(ctx, tf.0, n as u64);
     }
     undef(p, m, f, arity)
+}
+
+pub(crate) fn is_apply(m: Eterm, f: Eterm, arity: u64) -> bool {
+    m == crate::atom!("erlang") && f == crate::atom!("apply") && (arity == 2 || arity == 3)
 }
 crate::blocking_thunk!(
     /// `beamrt_apply_mfa(ctx, M, F, Arity) -> entry`: resolver for remote calls, `apply` and
@@ -903,7 +912,7 @@ extern "C" fn apply_entry(ctx: *mut ProcessCtx) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let what = p.x(0);
     let code = if what.is_fun() {
-        resolve_fun_impl(ctx, what.0, 0)
+        unsafe { beamrt_apply_fun_legacy(ctx, what.0, 0) }
     } else {
         let e = what.tuple_elems();
         let (m, f, args) = (e[0], e[1], e[2]);
@@ -914,12 +923,32 @@ extern "C" fn apply_entry(ctx: *mut ProcessCtx) -> u64 {
         for (i, a) in args.list_iter().enumerate().take(n) {
             p.set_x(i, a);
         }
-        resolve_mfa(ctx, m.0, f.0, n as u64)
+        unsafe { beamrt_apply_mfa_legacy(ctx, m.0, f.0, n as u64) }
     };
     if code == 0 || code == BLOCK {
         return NON_VALUE;
     }
     unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, code as usize) }
+}
+
+pub(crate) fn hibernate(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
+    let [m, f, args] = args else {
+        return Err(Exc::badarg());
+    };
+    if !m.is_atom() || !f.is_atom() {
+        return Err(Exc::badarg());
+    }
+    let arity = args.proper_list_len().ok_or_else(Exc::badarg)?;
+    if arity >= abi::CTX_X_MAX_ARGS {
+        return Err(Exc::system_limit());
+    }
+    if p.is_rust_native() {
+        return Err(Exc::badarg());
+    }
+    let call = heap::make_tuple(p, &[*m, *f, *args]);
+    p.set_x(0, call);
+    p.entry = crate::process::Entry::Compiled(apply_entry as *const () as usize);
+    Err(Exc::hibernate())
 }
 
 /// Virtual stack reservation of processes running compiled code (lazily committed, so only
@@ -929,23 +958,39 @@ pub const COMPILED_STACK_RESERVE: usize = 64 << 20;
 /// Reservation of the init process of a standalone executable.
 pub const INIT_STACK_RESERVE: usize = 1 << 30;
 
-fn spawn_common(p: &mut Process, a: &[Eterm], opts: SpawnOpts) -> Result<scheduler::Spawned, Exc> {
-    let what = if a.len() == 1 {
-        if fun_arity_of(a[0]) != Some(0) {
-            return Err(Exc::badarg());
-        }
-        a[0]
-    } else {
-        if !a[0].is_atom() || !a[1].is_atom() || a[2].proper_list_len().is_none() {
-            return Err(Exc::badarg());
-        }
-        heap::make_tuple(p, &[a[0], a[1], a[2]])
-    };
-    let mut opts = opts;
+fn spawn_target(p: &mut Process, args: &[Eterm], opts: &mut SpawnOpts) -> Result<Eterm, Exc> {
     opts.stack_reserve = opts.stack_reserve.max(COMPILED_STACK_RESERVE);
+    if let [fun] = args {
+        if fun_arity_of(*fun) != Some(0) {
+            return Err(Exc::badarg());
+        }
+        opts.initial_call = Some((crate::atom!("erlang"), crate::atom!("apply"), 2));
+        return Ok(*fun);
+    }
+    let [module, function, list] = *args else {
+        return Err(Exc::badarg());
+    };
+    if !module.is_atom() || !function.is_atom() {
+        return Err(Exc::badarg());
+    }
+    let arity = list.proper_list_len().ok_or_else(Exc::badarg)?;
+    opts.initial_call = Some((
+        module,
+        function,
+        u32::try_from(arity).map_err(|_| Exc::system_limit())?,
+    ));
+    Ok(heap::make_tuple(p, args))
+}
+
+fn spawn_common(
+    p: &mut Process,
+    args: &[Eterm],
+    mut opts: SpawnOpts,
+) -> Result<scheduler::Spawned, Exc> {
+    let target = spawn_target(p, args, &mut opts)?;
     Ok(scheduler::spawn_compiled(
         apply_entry as *const () as usize,
-        &[what],
+        &[target],
         opts,
         Some(p),
     ))
@@ -989,35 +1034,122 @@ pub fn b_spawn_monitor(p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> {
         &[s.pid, s.monitor.unwrap_or(Eterm::NIL)],
     ))
 }
-pub fn b_spawn_opt(p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> {
-    let (head, opts_t) = a.split_at(a.len() - 1);
-    let mut o = SpawnOpts::default();
-    for opt in opts_t[0].list_iter() {
-        if opt == crate::atom!("link") {
-            o.link = true;
-        } else if opt == crate::atom!("monitor") {
-            o.monitor = true;
-        } else if opt.is_tuple() && opt.tuple_elems().len() == 2 {
-            let (k, v) = (opt.tuple_elems()[0], opt.tuple_elems()[1]);
-            if k == crate::atom!("priority") {
-                o.priority = crate::process::Priority::from_atom(v).ok_or_else(Exc::badarg)?;
-            } else if k == crate::atom!("min_heap_size") {
-                o.min_heap = v.as_small().ok_or_else(Exc::badarg)?.max(0) as usize;
-            } else if k == crate::atom!("fullsweep_after") {
-                o.fullsweep_after = Some(v.as_small().ok_or_else(Exc::badarg)?.max(0) as u32);
+fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
+    let atom = crate::atom::atom;
+    if term == atom("link") {
+        opts.link = true;
+        return Ok(true);
+    }
+    if term == atom("monitor") {
+        opts.monitor = true;
+        return Ok(true);
+    }
+    if !term.is_tuple() {
+        return Ok(false);
+    }
+    let [key, value] = *term.tuple_elems() else {
+        return Ok(false);
+    };
+    match crate::atom::name(key.atom_id()).filter(|_| key.is_atom()) {
+        Some("priority") => {
+            opts.priority = crate::process::Priority::from_atom(value).ok_or_else(Exc::badarg)?
+        }
+        Some("min_heap_size") => {
+            opts.min_heap = value
+                .as_small()
+                .filter(|size| *size >= 0)
+                .ok_or_else(Exc::badarg)? as usize
+        }
+        Some("fullsweep_after") => {
+            opts.fullsweep_after = Some(
+                value
+                    .as_small()
+                    .and_then(|count| u32::try_from(count).ok())
+                    .ok_or_else(Exc::badarg)?,
+            )
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+pub fn b_spawn_opt(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
+    let (target, options) = args.split_at(args.len() - 1);
+    let mut opts = SpawnOpts::default();
+    for option in options[0].list_iter() {
+        spawn_option(&mut opts, option)?;
+    }
+    let spawned = spawn_common(p, target, opts)?;
+    Ok(match spawned.monitor {
+        Some(reference) => heap::make_tuple(p, &[spawned.pid, reference]),
+        None => spawned.pid,
+    })
+}
+
+pub(crate) fn spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
+    let mut opts = SpawnOpts::default();
+    let target = match spawn_target(p, &args[..3], &mut opts) {
+        Ok(target) => target,
+        Err(error) => return Ok(error.reason),
+    };
+    let mut tag = crate::atom!("spawn_reply");
+    let (mut on_success, mut on_error) = (true, true);
+    let mut badopt = false;
+    let atom = crate::atom::atom;
+    if args[3].proper_list_len().is_none() {
+        return Ok(atom("badopt"));
+    }
+    for option in args[3].list_iter() {
+        if option.is_tuple() {
+            if let &[key, value] = option.tuple_elems() {
+                if key == atom("reply_tag") {
+                    tag = value;
+                    continue;
+                }
+                if key == atom("reply") {
+                    match crate::atom::name(value.atom_id()).filter(|_| value.is_atom()) {
+                        Some("yes") => (on_success, on_error) = (true, true),
+                        Some("no") => (on_success, on_error) = (false, false),
+                        Some("error_only") => (on_success, on_error) = (false, true),
+                        Some("success_only") => (on_success, on_error) = (true, false),
+                        _ => badopt = true,
+                    }
+                    continue;
+                }
             }
         }
+        badopt |= !matches!(spawn_option(&mut opts, option), Ok(true));
     }
-    let monitor = o.monitor;
-    let s = spawn_common(p, head, o)?;
-    if monitor {
-        Ok(heap::make_tuple(
-            p,
-            &[s.pid, s.monitor.unwrap_or(Eterm::NIL)],
-        ))
-    } else {
-        Ok(s.pid)
+    if badopt {
+        let reference = heap::make_ref(p, scheduler::new_ref_id(), 0);
+        if on_error {
+            scheduler::send_spawn_reply(p, tag, reference, Err(atom("badopt")));
+        }
+        return Ok(reference);
     }
+    Ok(scheduler::spawn_compiled_request(
+        apply_entry as *const () as usize,
+        target,
+        opts,
+        p,
+        on_success.then_some(tag),
+    ))
+}
+
+pub(crate) fn spawn_request_abandon(_: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
+    if !args[0].is_ref() {
+        return Err(Exc::badarg());
+    }
+    // Local requests complete before the caller receives their reference.
+    Ok(Eterm::FALSE)
+}
+
+pub(crate) fn spawn_system_process(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
+    let options = SpawnOpts {
+        system: true,
+        ..SpawnOpts::default()
+    };
+    Ok(spawn_common(p, args, options)?.pid)
 }
 pub fn b_function_exported(_p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> {
     let n = a[2].as_small().ok_or_else(Exc::badarg)?;
@@ -1065,6 +1197,10 @@ pub unsafe extern "C" fn beamrt_entry_main(
 ) -> i32 {
     if let Err(e) = crate::program::register(&*desc) {
         eprintln!("beamrt: cannot register the compiled program: {}", e.0);
+        return 2;
+    }
+    if let Err(e) = crate::nif::load_preloaded() {
+        eprintln!("beamrt: cannot load an OTP NIF library: {}", e.text());
         return 2;
     }
     let args: Vec<String> = (1..argc.max(0) as usize)

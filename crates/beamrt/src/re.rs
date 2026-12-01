@@ -19,6 +19,7 @@
 
 use crate::bif::{BifResult, Exc};
 use crate::heap;
+use crate::nif::builtin::MagicRef;
 use crate::process::{Process, Trap};
 use crate::term::Eterm;
 use regex::bytes::{Regex, RegexBuilder};
@@ -203,11 +204,12 @@ fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, String> {
             _ => "invalid regular expression".to_string(),
         })?;
     let groups = re.captures_len().saturating_sub(1);
-    let names = re
+    let mut names: Vec<_> = re
         .capture_names()
         .enumerate()
         .filter_map(|(i, n)| n.map(|n| (n.as_bytes().to_vec(), i)))
         .collect();
+    names.sort();
     let c = Arc::new(Compiled {
         re,
         flags,
@@ -224,13 +226,26 @@ fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, String> {
 
 const MAGIC: &[u8; 8] = b"beamrtRE";
 
-/// `{re_pattern, NumGroups, Unicode, UseCRLF, Bin}` -> the cached compiled pattern.
+fn pattern_type() -> &'static MagicRef<Arc<Compiled>> {
+    static TYPE: OnceLock<MagicRef<Arc<Compiled>>> = OnceLock::new();
+    TYPE.get_or_init(|| MagicRef::new("re_pattern"))
+}
+
+/// `{re_pattern, NumGroups, Unicode, UseCRLF, Ref}` -> the compiled pattern.
 fn from_mp(t: Eterm) -> Option<Arc<Compiled>> {
     if !t.is_tuple() {
         return None;
     }
     let e = t.tuple_elems();
-    if e.len() != 5 || e[0] != a("re_pattern") || !e[4].is_binary() {
+    if e.len() != 5 || e[0] != a("re_pattern") || !e[1..4].iter().all(|t| t.is_small()) {
+        return None;
+    }
+    if let Some(pattern) = pattern_type().get(&e[4]) {
+        return Some(Arc::clone(pattern));
+    }
+    // Patterns created by earlier beamrt releases stored their original source
+    // in a binary. Continue to accept those terms.
+    if !e[4].is_binary() {
         return None;
     }
     let b = crate::binary::as_bytes(e[4])?;
@@ -240,22 +255,14 @@ fn from_mp(t: Eterm) -> Option<Arc<Compiled>> {
     compile_src(&b[9..], Flags::from_bits(b[8])).ok()
 }
 
-fn make_mp(p: &mut Process, src: &[u8], c: &Compiled) -> Eterm {
-    let mut bin = Vec::with_capacity(src.len() + 9);
-    bin.extend_from_slice(MAGIC);
-    bin.push(c.flags.bits());
-    bin.extend_from_slice(src);
-    let b = heap::make_binary(p, &bin);
-    heap::make_tuple(
+fn make_mp(p: &mut Process, c: Arc<Compiled>) -> BifResult {
+    let groups = Eterm::small(c.groups as i64);
+    let unicode = Eterm::small(c.flags.unicode as i64);
+    let reference = pattern_type().make(p, c)?;
+    Ok(heap::make_tuple(
         p,
-        &[
-            a("re_pattern"),
-            Eterm::small(c.groups as i64),
-            Eterm::small(c.flags.unicode as i64),
-            Eterm::small(0),
-            b,
-        ],
-    )
+        &[a("re_pattern"), groups, unicode, Eterm::small(0), reference],
+    ))
 }
 
 /// Pattern / subject text: a binary, or chardata (UTF-8 encoded with `unicode`, else
@@ -323,22 +330,82 @@ fn pattern(re: Eterm, extra: Flags) -> Result<Arc<Compiled>, Exc> {
 // re:compile/1,2
 // ------------------------------------------------------------------------------------------
 
-pub fn compile(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let mut f = Flags::default();
-    if let Some(&opts) = x.get(1) {
-        if opts.proper_list_len().is_none() {
+const EXPORT_HEADER: &[u8; 8] = b"re-PCRE2";
+const PCRE2_EXPORT_VERSION: u8 = 1;
+
+fn compile_flags(opts: Eterm) -> Result<(Flags, bool), Exc> {
+    let mut flags = Flags::default();
+    let mut export = false;
+    if opts.proper_list_len().is_none() {
+        return Err(Exc::badarg());
+    }
+    for option in opts.list_iter() {
+        if option == a("export") {
+            export = true;
+        } else if !flags.apply(option)? {
             return Err(Exc::badarg());
         }
-        for o in opts.list_iter() {
-            if !f.apply(o)? {
-                return Err(Exc::badarg());
-            }
+    }
+    Ok((flags, export))
+}
+
+fn export_pattern(p: &mut Process, src: &[u8], opts: Eterm, flags: Flags) -> Eterm {
+    // Version 0 asks OTP to compile the original source. The serialized PCRE
+    // section is only used when importer and exporter support the same format.
+    let mut header = [0; 14];
+    header[..8].copy_from_slice(EXPORT_HEADER);
+    header[13] = u8::from(flags.unicode);
+    let header = heap::make_binary(p, &header);
+    let source = heap::make_binary(p, src);
+    let encoded = heap::make_binary(p, &[]);
+    heap::make_tuple(
+        p,
+        &[a("re_exported_pattern"), header, source, opts, encoded],
+    )
+}
+
+/// Imports OTP's portable regex representation through its source fallback.
+pub fn import(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if !x[0].is_tuple() {
+        return Err(Exc::badarg());
+    }
+    let [tag, header, source, opts, encoded] = x[0].tuple_elems() else {
+        return Err(Exc::badarg());
+    };
+    if *tag != a("re_exported_pattern") || !header.is_binary() || !source.is_binary() {
+        return Err(Exc::badarg());
+    }
+    let header = crate::binary::to_bytes(*header);
+    if header.len() < 14 || !header.starts_with(EXPORT_HEADER) {
+        return Err(Exc::badarg());
+    }
+    if header[12] == PCRE2_EXPORT_VERSION {
+        if !encoded.is_binary() {
+            return Err(Exc::badarg());
+        }
+        let encoded = crate::binary::to_bytes(*encoded);
+        let checksum = u32::from_be_bytes([header[8], header[9], header[10], header[11]]);
+        if crate::bif_apps::crc32_update(0, &encoded) != checksum {
+            return Err(Exc::badarg());
         }
     }
-    let src = text_bytes(x[0], f.unicode)?;
-    match compile_src(&src, f) {
+    let (flags, _) = compile_flags(*opts)?;
+    let source = text_bytes(*source, flags.unicode)?;
+    let compiled = compile_src(&source, flags).map_err(|_| Exc::badarg())?;
+    make_mp(p, compiled)
+}
+
+pub fn compile(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let opts = x.get(1).copied().unwrap_or(Eterm::NIL);
+    let (flags, export) = compile_flags(opts)?;
+    let src = text_bytes(x[0], flags.unicode)?;
+    match compile_src(&src, flags) {
         Ok(c) => {
-            let mp = make_mp(p, &src, &c);
+            let mp = if export {
+                export_pattern(p, &src, opts, flags)
+            } else {
+                make_mp(p, c)?
+            };
             Ok(heap::make_tuple(p, &[a("ok"), mp]))
         }
         Err(msg) => {
@@ -347,6 +414,20 @@ pub fn compile(p: &mut Process, x: &[Eterm]) -> BifResult {
             Ok(heap::make_tuple(p, &[a("error"), err]))
         }
     }
+}
+
+pub fn inspect(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if x[1] != a("namelist") {
+        return Err(Exc::badarg());
+    }
+    let compiled = from_mp(x[0]).ok_or_else(Exc::badarg)?;
+    let names: Vec<_> = compiled
+        .names
+        .iter()
+        .map(|(name, _)| heap::make_binary(p, name))
+        .collect();
+    let list = heap::make_list(p, &names);
+    Ok(heap::make_tuple(p, &[x[1], list]))
 }
 
 // ------------------------------------------------------------------------------------------
@@ -478,11 +559,7 @@ fn groups_of(spec: &CapSpec, c: &Compiled, named: &[Eterm]) -> Vec<Option<usize>
         CapSpec::AllButFirst => (1..=c.groups).map(Some).collect(),
         CapSpec::First => vec![Some(0)],
         CapSpec::None => Vec::new(),
-        CapSpec::AllNames => {
-            let mut n = c.names.clone();
-            n.sort();
-            n.into_iter().map(|(_, i)| Some(i)).collect()
-        }
+        CapSpec::AllNames => c.names.iter().map(|(_, i)| Some(*i)).collect(),
         CapSpec::List(v) => {
             let mut names = named.iter();
             v.iter()
@@ -744,6 +821,15 @@ pub fn run(p: &mut Process, x: &[Eterm]) -> BifResult {
             Ok(heap::make_tuple(p, &[a("match"), t]))
         }
     }
+}
+
+pub fn internal_run(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if x[3] != Eterm::TRUE && x[3] != Eterm::FALSE {
+        return Err(Exc::badarg());
+    }
+    // OTP's FirstCall flag lets PCRE skip repeated UTF-8 validation. The Rust
+    // matcher validates its input regardless.
+    run(p, &x[..3])
 }
 
 // ------------------------------------------------------------------------------------------

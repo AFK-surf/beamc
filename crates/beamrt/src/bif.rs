@@ -22,6 +22,8 @@ use std::sync::OnceLock;
 
 /// Internal exception class used to request a trap (never visible to Erlang code).
 pub const EXC_TRAP: u64 = 0x7F;
+pub const EXC_HIBERNATE: u64 = 0x7E;
+pub(crate) const EXC_WAIT: u64 = 0x7D;
 
 /// A raised exception (`class` is `abi::EXC_*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +68,12 @@ impl Exc {
     }
     pub fn is_trap(&self) -> bool {
         self.class == EXC_TRAP
+    }
+    pub(crate) fn hibernate() -> Exc {
+        Exc {
+            class: EXC_HIBERNATE,
+            reason: Eterm::NIL,
+        }
     }
     /// `{Tag, Value}` error reason built on the process heap.
     pub fn error2(p: &mut Process, tag: Eterm, v: Eterm) -> Exc {
@@ -576,7 +584,26 @@ fn b_make_tuple(p: &mut Process, a: &[Eterm]) -> BifResult {
     if n > (1 << 24) {
         return Err(Exc::badarg());
     }
-    Ok(heap::make_tuple(p, &vec![a[1]; n]))
+    let mut elements = vec![a[1]; n];
+    if let Some(&init) = a.get(2) {
+        if init.proper_list_len().is_none() {
+            return Err(Exc::badarg());
+        }
+        for pair in init.list_iter() {
+            if !pair.is_tuple() {
+                return Err(Exc::badarg());
+            }
+            let [index, value] = pair.tuple_elems() else {
+                return Err(Exc::badarg());
+            };
+            let slot = as_usize(*index)?
+                .checked_sub(1)
+                .and_then(|i| elements.get_mut(i))
+                .ok_or_else(Exc::badarg)?;
+            *slot = *value;
+        }
+    }
+    Ok(heap::make_tuple(p, &elements))
 }
 fn b_append_element(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_tuple() {
@@ -598,8 +625,9 @@ const BIF_REVERSE: usize = 1;
 const BIF_MEMBER: usize = 2;
 const BIF_KEYFIND: usize = 3;
 const BIF_IOLIST: usize = 4;
+pub(crate) const BIF_PROCESS_INFO: usize = 5;
 
-fn take_trap<T: 'static>(p: &mut Process, id: usize) -> Option<Box<T>> {
+pub(crate) fn take_trap<T: 'static>(p: &mut Process, id: usize) -> Option<Box<T>> {
     match p.trap.take() {
         Some(t) if t.bif == id => t.state.downcast::<T>().ok(),
         other => {
@@ -609,7 +637,7 @@ fn take_trap<T: 'static>(p: &mut Process, id: usize) -> Option<Box<T>> {
     }
 }
 
-fn set_trap<T: Send + 'static>(p: &mut Process, id: usize, st: T) -> Exc {
+pub(crate) fn set_trap<T: Send + 'static>(p: &mut Process, id: usize, st: T) -> Exc {
     p.trap = Some(Trap {
         bif: id,
         state: Box::new(st),
@@ -618,7 +646,7 @@ fn set_trap<T: Send + 'static>(p: &mut Process, id: usize, st: T) -> Exc {
 }
 
 /// Walks up to the reduction budget; returns true when the slice is exhausted.
-fn budget_chunk(p: &mut Process, steps: &mut usize) -> bool {
+pub(crate) fn budget_chunk(p: &mut Process, steps: &mut usize) -> bool {
     *steps += 1;
     if (*steps).is_multiple_of(ELEMS_PER_RED) {
         charge(p, 1);
@@ -872,7 +900,6 @@ fn b_binary_to_float(p: &mut Process, a: &[Eterm]) -> BifResult {
     let f = parse_float_text(&s).ok_or_else(Exc::badarg)?;
     Ok(heap::make_float(p, f))
 }
-
 // ---- binaries ----
 fn b_byte_size(_: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_bitstring() {
@@ -890,25 +917,77 @@ fn b_binary_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_binary() {
         return Err(Exc::badarg());
     }
-    let b = crate::binary::to_bytes(a[0]);
-    charge(p, (b.len() / (ELEMS_PER_RED * 4)) as i64);
-    Ok(heap::make_bytelist(p, &b))
+    let size = crate::binary::byte_size(a[0]) as usize;
+    let (first, end) = if a.len() == 3 {
+        let first = as_usize(a[1])?;
+        let end = as_usize(a[2])?;
+        if first == 0 || end < first || end > size {
+            return Err(Exc::badarg());
+        }
+        (first - 1, end)
+    } else {
+        (0, size)
+    };
+    let bytes = if let Some(bytes) = crate::binary::as_bytes(a[0]) {
+        std::borrow::Cow::Borrowed(&bytes[first..end])
+    } else {
+        let (base, offset, _) = crate::binary::parts(a[0]);
+        let bytes: Vec<u8> = (first..end)
+            .map(|index| crate::binary::read_bits(base, offset + index as u64 * 8, 8) as u8)
+            .collect();
+        std::borrow::Cow::Owned(bytes)
+    };
+    charge(p, (bytes.len() / (ELEMS_PER_RED * 4)) as i64);
+    Ok(heap::make_bytelist(p, &bytes))
 }
 
 struct IoState {
     out: Vec<u8>,
     stack: Vec<Eterm>,
+    segments: Vec<Eterm>,
 }
+
+impl IoState {
+    fn flush(&mut self, p: &mut Process) {
+        if !self.out.is_empty() {
+            let bytes = core::mem::take(&mut self.out);
+            self.segments.push(heap::make_binary_from_vec(p, bytes));
+        }
+    }
+}
+
 /// `iolist_to_binary/1` / `list_to_binary/1` — preemptible.
 fn b_iolist_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if a[0].is_binary() {
-        return Ok(a[0]);
+    iolist_to_output(p, a[0], false)
+}
+
+fn b_binary_list_to_bin(p: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_list() {
+        return Err(Exc::badarg());
+    }
+    b_iolist_to_binary(p, a)
+}
+
+fn b_iolist_to_iovec(p: &mut Process, a: &[Eterm]) -> BifResult {
+    iolist_to_output(p, a[0], true)
+}
+
+fn iolist_to_output(p: &mut Process, data: Eterm, iovec: bool) -> BifResult {
+    if data.is_binary() {
+        return Ok(if !iovec {
+            data
+        } else if crate::binary::byte_size(data) == 0 {
+            Eterm::NIL
+        } else {
+            heap::make_list(p, &[data])
+        });
     }
     let mut st = take_trap::<IoState>(p, BIF_IOLIST)
         .map(|b| *b)
         .unwrap_or(IoState {
             out: Vec::new(),
-            stack: vec![a[0]],
+            stack: vec![data],
+            segments: Vec::new(),
         });
     let mut steps = 0;
     while let Some(cur) = st.stack.pop() {
@@ -916,7 +995,18 @@ fn b_iolist_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
             continue;
         }
         if cur.is_binary() {
-            st.out.extend_from_slice(&crate::binary::to_bytes(cur));
+            // OTP copies small segments and unaligned sub-binaries into a common buffer.
+            if iovec
+                && crate::binary::byte_size(cur) > 512
+                && crate::binary::as_bytes(cur).is_some()
+            {
+                st.flush(p);
+                st.segments.push(cur);
+            } else if let Some(bytes) = crate::binary::as_bytes(cur) {
+                st.out.extend_from_slice(bytes);
+            } else {
+                st.out.extend_from_slice(&crate::binary::to_bytes(cur));
+            }
         } else if cur.is_cons() {
             st.stack.push(cur.tail());
             let h = cur.head();
@@ -937,7 +1027,12 @@ fn b_iolist_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
             return Err(set_trap(p, BIF_IOLIST, st));
         }
     }
-    Ok(heap::make_binary_from_vec(p, st.out))
+    if iovec {
+        st.flush(p);
+        Ok(heap::make_list(p, &st.segments))
+    } else {
+        Ok(heap::make_binary_from_vec(p, st.out))
+    }
 }
 fn b_iolist_size(_: &mut Process, a: &[Eterm]) -> BifResult {
     let mut out = Vec::new();
@@ -1201,11 +1296,8 @@ fn b_node0(_: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(term::local_node())
 }
 fn b_node1(_: &mut Process, a: &[Eterm]) -> BifResult {
-    if a[0].is_immed() || a[0].is_local_ref() {
-        return Ok(term::local_node());
-    }
     if a[0].is_pid() || a[0].is_port() || a[0].is_ref() {
-        return Ok(a[0].word_term(0));
+        return Ok(term::node_of(a[0]));
     }
     Err(Exc::badarg())
 }
@@ -1217,8 +1309,33 @@ fn b_link(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_pid() && !a[0].is_port() {
         return Err(Exc::badarg());
     }
-    scheduler::link(p, a[0]);
+    let target = a[0];
+    let priority = optional_priority(a, 1)?;
+    if !p.trap_exit
+        && ((target.is_local_pid() && !scheduler::is_alive(target))
+            || (target.is_local_port() && !crate::port::is_open(target)))
+    {
+        return Err(Exc::error(crate::atom!("noproc")));
+    }
+    scheduler::link_with_priority(p, target, priority);
     Ok(Eterm::TRUE)
+}
+
+fn optional_priority(args: &[Eterm], index: usize) -> Result<bool, Exc> {
+    let mut options = args.get(index).copied().unwrap_or(Eterm::NIL);
+    let mut priority = false;
+    while options.is_cons() {
+        if options.head() != crate::atom!("priority") {
+            return Err(Exc::badarg());
+        }
+        priority = true;
+        options = options.tail();
+    }
+    if options.is_nil() {
+        Ok(priority)
+    } else {
+        Err(Exc::badarg())
+    }
 }
 fn b_unlink(p: &mut Process, a: &[Eterm]) -> BifResult {
     scheduler::unlink(p, a[0]);
@@ -1238,7 +1355,7 @@ fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     let r = scheduler::demonitor(p, a[0]);
-    if a.len() == 2 && a[1].list_iter().any(|o| o == crate::atom!("flush")) {
+    if a[0].is_local_ref() && a.len() == 2 && a[1].list_iter().any(|o| o == crate::atom!("flush")) {
         // Drop a pending DOWN for this monitor.
         let rid = a[0].word(0);
         while let Some(m) = p.mbox.peek() {
@@ -1260,11 +1377,25 @@ fn b_demonitor(p: &mut Process, a: &[Eterm]) -> BifResult {
 fn b_exit1(_: &mut Process, a: &[Eterm]) -> BifResult {
     Err(Exc::exit(a[0]))
 }
-fn b_exit2(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if !a[0].is_pid() && !a[0].is_port() {
+fn b_exit2(p: &mut Process, args: &[Eterm]) -> BifResult {
+    exit_signal(p, args, true)
+}
+
+fn b_exit_signal(p: &mut Process, args: &[Eterm]) -> BifResult {
+    exit_signal(p, args, false)
+}
+
+fn exit_signal(p: &mut Process, args: &[Eterm], legacy: bool) -> BifResult {
+    let (target, reason) = (args[0], args[1]);
+    if !target.is_pid() && !target.is_local_port() && !target.is_ref() {
         return Err(Exc::badarg());
     }
-    scheduler::send_exit(p.pid(), a[0], a[1], false);
+    let priority = optional_priority(args, 2)?;
+    scheduler::send_exit_signal(p.pid(), target, reason, priority, legacy);
+    if legacy && target == p.pid() && (!p.trap_exit || reason == Eterm::KILL) {
+        scheduler::fetch_signals(p);
+        scheduler::die_now(p);
+    }
     Ok(Eterm::TRUE)
 }
 fn b_error(_: &mut Process, a: &[Eterm]) -> BifResult {
@@ -1297,7 +1428,28 @@ fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
         let old = std::mem::replace(&mut p.heap.min_heap, n.max(crate::process::MIN_HEAP_SIZE));
         return Ok(Eterm::small(old as i64));
     }
-    Err(Exc::badarg())
+    process_flag_shared(p, flag, a[1])
+}
+
+pub(crate) fn process_flag_shared(p: &mut Process, flag: Eterm, value: Eterm) -> BifResult {
+    if flag != crate::atom!("save_calls") {
+        return Err(Exc::badarg());
+    }
+    let size = value
+        .as_small()
+        .filter(|&value| (0..=10_000).contains(&value))
+        .ok_or_else(Exc::badarg)? as usize;
+    let buffer = (size > 0).then(|| {
+        Box::new(crate::process::CallHistory {
+            size,
+            calls: std::collections::VecDeque::with_capacity(size),
+        })
+    });
+    let old = std::mem::replace(&mut p.call_history, buffer);
+    if old.is_none() == (size > 0) {
+        p.ctx.reds_left = 0;
+    }
+    Ok(Eterm::small(old.map_or(0, |history| history.size) as i64))
 }
 fn b_is_process_alive(_: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_pid() {
@@ -1451,19 +1603,21 @@ fn b_timestamp(p: &mut Process, _: &[Eterm]) -> BifResult {
 fn b_unique_integer(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(heap::make_int(p, scheduler::new_ref_id() as i64))
 }
-fn b_phash2(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let range = if a.len() == 2 {
-        as_usize(a[1])?.max(1) as u64
-    } else {
-        1 << 27
-    };
-    let h = term::hash_term(a[0], 0x5048_4153) % range;
-    let _ = p;
-    Ok(Eterm::small(h as i64))
-}
 fn b_garbage_collect(p: &mut Process, _: &[Eterm]) -> BifResult {
-    // Request a fullsweep at the next safe point (BIFs never move the heap).
-    p.heap.minor_since_major = p.heap.fullsweep_after;
+    request_gc(p, true)
+}
+fn internal_garbage_collect(p: &mut Process, args: &[Eterm]) -> BifResult {
+    match args[0] {
+        mode if mode == crate::atom!("major") => request_gc(p, true),
+        mode if mode == crate::atom!("minor") => request_gc(p, false),
+        _ => Err(Exc::badarg()),
+    }
+}
+fn request_gc(p: &mut Process, major: bool) -> BifResult {
+    // Adjust the limit to collect at the next safe point, with the live stack mapped.
+    if major {
+        p.heap.minor_since_major = p.heap.fullsweep_after;
+    }
     p.ctx.heap_limit = p.ctx.heap_top;
     Ok(Eterm::TRUE)
 }
@@ -1471,58 +1625,6 @@ fn b_yield(p: &mut Process, _: &[Eterm]) -> BifResult {
     p.ctx.reds_left = 0;
     Ok(Eterm::TRUE)
 }
-fn b_process_info(p: &mut Process, a: &[Eterm]) -> BifResult {
-    let pid = a[0];
-    if !pid.is_local_pid() {
-        return Err(Exc::badarg());
-    }
-    let key = a[1];
-    let k = atom::name(key.atom_id()).unwrap_or("");
-    let me = pid == p.pid();
-    let val = if me {
-        match k {
-            "message_queue_len" => {
-                scheduler::fetch_signals(p);
-                Eterm::small(p.mbox.len() as i64)
-            }
-            "heap_size" => Eterm::small(p.heap.young.words() as i64),
-            "total_heap_size" => Eterm::small(p.heap_words() as i64),
-            "reductions" => Eterm::small(p.reductions as i64),
-            "trap_exit" => Eterm::from_bool(p.trap_exit),
-            "priority" => crate::process::Priority::from_u8(
-                p.shared()
-                    .priority
-                    .load(std::sync::atomic::Ordering::Relaxed),
-            )
-            .atom(),
-            "registered_name" => p.name.unwrap_or(Eterm::NIL),
-            "links" => {
-                let l = p.links.clone();
-                heap::make_list(p, &l)
-            }
-            "garbage_collection" => {
-                let n = Eterm::small(p.heap.gc_count as i64);
-                let t = heap::make_tuple(p, &[crate::atom!("minor_gcs"), n]);
-                heap::make_list(p, &[t])
-            }
-            _ => return Ok(Eterm::UNDEFINED),
-        }
-    } else {
-        let Some(c) = scheduler::lookup(pid.pid_id()) else {
-            return Ok(Eterm::UNDEFINED);
-        };
-        match k {
-            "message_queue_len" => Eterm::small(c.sh.inbound.approx_len() as i64),
-            "priority" => crate::process::Priority::from_u8(
-                c.sh.priority.load(std::sync::atomic::Ordering::Relaxed),
-            )
-            .atom(),
-            _ => return Ok(Eterm::UNDEFINED),
-        }
-    };
-    Ok(heap::make_tuple(p, &[key, val]))
-}
-
 // ---- process dictionary (persistent map, GC root) ----
 fn dict_map(p: &mut Process) -> Eterm {
     if p.dict.is_map() {
@@ -1891,7 +1993,13 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     if let Some(name) = atom::name(item.atom_id()).filter(|_| item.is_atom()) {
         let atom = |s: &str| Ok(atom::atom(s));
         match name {
-            "endian" => return atom(if cfg!(target_endian = "big") { "big" } else { "little" }),
+            "endian" => {
+                return atom(if cfg!(target_endian = "big") {
+                    "big"
+                } else {
+                    "little"
+                })
+            }
             "smp_support" | "threads" => return Ok(Eterm::TRUE),
             "debug_compiled" | "lock_checking" | "lock_counting" => return Ok(Eterm::FALSE),
             "build_type" => return atom("opt"),
@@ -2008,6 +2116,7 @@ bifs! {
     "erlang":"make_tuple"/2 => b_make_tuple, "erlang":"append_element"/2 => b_append_element,
     "erlang":"length"/1 => b_length, "erlang":"hd"/1 => b_hd, "erlang":"tl"/1 => b_tl,
     "erlang":"++"/2 => b_append, "erlang":"--"/2 => b_subtract,
+    "erlang":"append"/2 => b_append, "erlang":"subtract"/2 => b_subtract,
     "erlang":"atom_to_list"/1 => b_atom_to_list, "erlang":"atom_to_binary"/1 => b_atom_to_binary, "erlang":"atom_to_binary"/2 => b_atom_to_binary,
     "erlang":"list_to_atom"/1 => b_list_to_atom, "erlang":"list_to_existing_atom"/1 => b_list_to_existing_atom,
     "erlang":"binary_to_atom"/1 => b_binary_to_atom, "erlang":"binary_to_atom"/2 => b_binary_to_atom,
@@ -2018,7 +2127,9 @@ bifs! {
     "erlang":"binary_to_integer"/1 => b_binary_to_integer, "erlang":"binary_to_integer"/2 => b_binary_to_integer,
     "erlang":"float_to_list"/1 => crate::bif_apps::float_to_list, "erlang":"float_to_binary"/1 => crate::bif_apps::float_to_binary,
     "erlang":"list_to_float"/1 => b_list_to_float, "erlang":"binary_to_float"/1 => b_binary_to_float,
-    "erlang":"byte_size"/1 => b_byte_size, "erlang":"bit_size"/1 => b_bit_size, "erlang":"binary_to_list"/1 => b_binary_to_list,
+    "erlang":"byte_size"/1 => b_byte_size, "erlang":"bit_size"/1 => b_bit_size,
+    "erlang":"binary_to_list"/1 => b_binary_to_list, "erlang":"binary_to_list"/3 => b_binary_to_list,
+    "binary":"list_to_bin"/1 => b_binary_list_to_bin,
     "erlang":"list_to_binary"/1 => b_iolist_to_binary, "erlang":"iolist_to_binary"/1 => b_iolist_to_binary,
     "erlang":"iolist_size"/1 => b_iolist_size, "erlang":"binary_part"/2 => b_binary_part, "erlang":"binary_part"/3 => b_binary_part,
     "erlang":"split_binary"/2 => b_split_binary,
@@ -2037,9 +2148,10 @@ bifs! {
     "erlang":"monotonic_time"/0 => b_monotonic_time, "erlang":"monotonic_time"/1 => b_monotonic_time,
     "erlang":"system_time"/0 => b_system_time, "erlang":"system_time"/1 => b_system_time, "os":"system_time"/1 => b_system_time,
     "erlang":"timestamp"/0 => b_timestamp, "erlang":"unique_integer"/0 => b_unique_integer, "erlang":"unique_integer"/1 => b_unique_integer,
-    "erlang":"phash2"/1 => b_phash2, "erlang":"phash2"/2 => b_phash2,
+    "erlang":"phash2"/1 => crate::otp_hash::phash2, "erlang":"phash2"/2 => crate::otp_hash::phash2,
     "erlang":"garbage_collect"/0 => b_garbage_collect, "erlang":"yield"/0 => b_yield,
-    "erlang":"process_info"/2 => b_process_info,
+    "erlang":"hibernate"/3 => crate::exports::hibernate,
+    "erlang":"process_info"/2 => crate::process_request::process_info,
     "erlang":"put"/2 => b_put, "erlang":"get"/1 => b_get1, "erlang":"get"/0 => b_get0, "erlang":"get_keys"/0 => b_get_keys,
     "erlang":"erase"/1 => b_erase1, "erlang":"erase"/0 => b_erase0,
     "erlang":"open_port"/2 => b_open_port, "erlang":"port_command"/2 => b_port_command,
@@ -2112,6 +2224,8 @@ bifs! {
     "os":"system_time"/0 => b_system_time, "os":"timestamp"/0 => b_timestamp,
     // ---- Track 8A: `re` (pure-Rust regex), group leaders and the `user` I/O server ----
     "re":"compile"/1 => crate::re::compile, "re":"compile"/2 => crate::re::compile,
+    "re":"import"/1 => crate::re::import,
+    "re":"inspect"/2 => crate::re::inspect, "re":"internal_run"/4 => crate::re::internal_run,
     "re":"run"/2 => crate::re::run, "re":"run"/3 => crate::re::run,
     "re":"replace"/3 => crate::re::replace, "re":"replace"/4 => crate::re::replace,
     "re":"split"/2 => crate::re::split, "re":"split"/3 => crate::re::split, "re":"version"/0 => crate::re::version,
@@ -2131,10 +2245,21 @@ bifs! {
     "erlang":"bitstring_to_list"/1 => crate::bif_apps::bitstring_to_list,
     "binary":"referenced_byte_size"/1 => crate::bif_apps::referenced_byte_size,
     "erlang":"term_to_iovec"/1 => crate::bif_apps::term_to_iovec, "erlang":"term_to_iovec"/2 => crate::bif_apps::term_to_iovec,
+    "erlang":"iolist_to_iovec"/1 => b_iolist_to_iovec,
     "erlang":"external_size"/1 => crate::bif_apps::external_size, "erlang":"external_size"/2 => crate::bif_apps::external_size,
     "erlang":"md5"/1 => crate::bif_apps::md5,
+    "erlang":"md5_init"/0 => crate::bif_apps::md5_init, "erlang":"md5_update"/2 => crate::bif_apps::md5_update,
+    "erlang":"md5_final"/1 => crate::bif_apps::md5_final,
     "erlang":"crc32"/1 => crate::bif_apps::crc32, "erlang":"crc32"/2 => crate::bif_apps::crc32,
     "erlang":"adler32"/1 => crate::bif_apps::adler32, "erlang":"adler32"/2 => crate::bif_apps::adler32,
+    "erlang":"crc32_combine"/3 => crate::bif_apps::crc32_combine,
+    "erlang":"adler32_combine"/3 => crate::bif_apps::adler32_combine,
+    "erlang":"is_builtin"/3 => crate::bif_apps::is_builtin, "erlang":"bump_reductions"/1 => crate::bif_apps::bump_reductions,
+    "erlang":"now"/0 => crate::bif_apps::now,
+    "error_logger":"warning_map"/0 => crate::bif_apps::warning_map,
+    "persistent_term":"put_new"/2 => crate::bif_ext::pt_put_new,
+    "erts_internal":"erase_persistent_terms"/0 => crate::bif_ext::pt_erase_all,
+    "records":"get_definition"/2 => crate::record::get_definition,
     "erlang":"module_loaded"/1 => crate::bif_apps::module_loaded, "erlang":"make_fun"/3 => crate::bif_apps::make_fun,
     "erlang":"fun_info"/1 => crate::bif_apps::fun_info, "erlang":"fun_info"/2 => crate::bif_apps::fun_info,
     "erlang":"fun_info_mfa"/1 => crate::bif_apps::fun_info_mfa, "erlang":"fun_to_list"/1 => crate::bif_apps::fun_to_list,
@@ -2147,6 +2272,70 @@ bifs! {
     "erlang":"monitor_node"/2 => crate::bif_apps::monitor_node, "erlang":"monitor_node"/3 => crate::bif_apps::monitor_node,
     "erlang":"decode_packet"/3 => crate::packet::decode_packet,
     "erlang":"dt_spread_tag"/1 => crate::bif_apps::dt_spread_tag,
+    "erlang":"dt_restore_tag"/1 => crate::bif_apps::dt_restore_tag,
+    "erlang":"make_tuple"/3 => b_make_tuple,
+    "erlang":"link"/2 => b_link, "erlang":"exit"/3 => b_exit2,
+    "erlang":"exit_signal"/2 => b_exit_signal, "erlang":"exit_signal"/3 => b_exit_signal,
+    "erlang":"date"/0 => crate::bif_apps::date, "erlang":"time"/0 => crate::bif_apps::time,
+    "erlang":"posixtime_to_universaltime"/1 => crate::bif_apps::posixtime_to_universaltime,
+    "erlang":"universaltime_to_posixtime"/1 => crate::bif_apps::universaltime_to_posixtime,
+    "os":"env"/0 => crate::bif_ext::os_env, "os":"perf_counter"/0 => b_monotonic_time,
+    "os":"set_signal"/2 => crate::os_signals::set_signal,
+    "unicode":"bin_is_7bit"/1 => crate::bif_apps::bin_is_7bit,
+    "erts_internal":"open_port"/2 => crate::port::internal_open_port,
+    "erts_internal":"port_close"/1 => crate::port::internal_close,
+    "erts_internal":"port_connect"/2 => crate::port::internal_connect,
+    "erts_internal":"port_command"/3 => crate::port::internal_command,
+    "erts_internal":"port_call"/3 => crate::port::internal_driver_request,
+    "erts_internal":"port_control"/3 => crate::port::internal_driver_request,
+    "erts_internal":"port_info"/1 => crate::port::internal_info,
+    "erts_internal":"port_info"/2 => crate::port::internal_info,
+    "erts_internal":"atomics_new"/2 => crate::bif_ext::atomics_new_encoded,
+    "erts_internal":"counters_new"/1 => crate::bif_ext::counters_new_concurrent,
+    "erts_internal":"counters_add"/3 => crate::bif_ext::counters_add,
+    "erts_internal":"counters_get"/2 => crate::bif_ext::counters_get,
+    "erts_internal":"counters_info"/1 => crate::bif_ext::counters_info,
+    "erts_internal":"counters_put"/3 => crate::bif_ext::counters_put,
+    "erts_internal":"binary_to_integer"/2 => crate::bif_apps::binary_to_integer_small,
+    "erts_internal":"garbage_collect"/1 => internal_garbage_collect,
+    "erts_internal":"time_unit"/0 => crate::bif_apps::native_time_unit,
+    "erts_internal":"perf_counter_unit"/0 => crate::bif_apps::native_time_unit,
+    "erts_internal":"term_to_string"/2 => crate::bif_apps::term_to_string,
+    "erts_internal":"term_type"/1 => crate::bif_apps::term_type,
+    "erts_internal":"map_to_tuple_keys"/1 => crate::map::tuple_keys,
+    "erts_internal":"map_hashmap_children"/1 => crate::map::hashmap_children,
+    "erts_internal":"request_system_task"/3 => crate::process_request::request_system_task,
+    "erts_internal":"request_system_task"/4 => crate::process_request::request_system_task,
+    "erts_internal":"dirty_process_handle_signals"/1 => crate::process_request::dirty_process_handle_signals,
+    "erts_internal":"system_check"/1 => crate::scheduler_diag::system_check,
+    "erts_internal":"scheduler_wall_time"/1 => crate::scheduler_diag::set_wall_time,
+    "erts_internal":"processes_next"/1 => crate::scheduler::processes_next,
+    "erts_internal":"no_aux_work_threads"/0 => crate::scheduler::no_aux_work_threads,
+    "erts_internal":"suspend_process"/2 => crate::process_request::suspend_process,
+    "erlang":"resume_process"/1 => crate::process_request::resume_process,
+    "erlang":"spawn_request_abandon"/1 => crate::exports::spawn_request_abandon,
+    "erts_internal":"spawn_request"/4 => crate::exports::spawn_request,
+    "erts_internal":"spawn_system_process"/3 => crate::exports::spawn_system_process,
+    "erlang":"phash"/2 => crate::otp_hash::phash,
+    "erlang":"process_info"/1 => crate::process_request::process_info,
+    "erts_internal":"group_leader"/2 => crate::process_request::group_leader,
+    "erts_internal":"group_leader"/3 => crate::process_request::group_leader,
+    "erts_internal":"is_process_alive"/2 => crate::process_request::is_process_alive,
+    "erts_internal":"process_flag"/3 => crate::process_request::process_flag,
+    "erts_internal":"process_display"/2 => crate::process_request::process_display,
+    "erts_internal":"is_system_process"/1 => crate::scheduler::is_system_process,
+    "erts_internal":"is_process_executing_dirty"/1 => crate::scheduler::is_process_executing_dirty,
+    "erts_internal":"list_to_integer"/2 => crate::bif_apps::list_to_integer_prefix,
+    "string":"list_to_float"/1 => crate::bif_apps::list_to_float_prefix,
+    "prim_tty":"isatty"/1 => crate::bif_apps::isatty,
+    "erlang":"list_to_port"/1 => crate::bif_apps::list_to_port, "erlang":"list_to_ref"/1 => crate::bif_apps::list_to_ref,
+    "erlang":"ports"/0 => crate::port::ports,
+    "erlang":"port_get_data"/1 => crate::port::get_data, "erlang":"port_set_data"/2 => crate::port::set_data,
+    "file":"native_name_encoding"/0 => crate::prim_file::native_name_encoding,
+    "prim_file":"internal_name2native"/1 => crate::prim_file::name_to_native,
+    "prim_file":"internal_native2name"/1 => crate::prim_file::native_to_name,
+    "prim_file":"internal_normalize_utf8"/1 => crate::prim_file::normalize_utf8,
+    "prim_file":"is_translatable"/1 => crate::prim_file::is_translatable,
     "erlang":"statistics"/1 => crate::bif_apps::statistics, "erlang":"system_flag"/2 => crate::bif_apps::system_flag, "erlang":"get_keys"/1 => crate::bif_apps::get_keys1,
     "init":"get_arguments"/0 => crate::bif_apps::init_get_arguments, "init":"get_argument"/1 => crate::bif_apps::init_get_argument,
     "erts_internal":"mc_iterator"/1 => crate::bif_apps::mc_iterator, "erts_internal":"mc_refill"/1 => crate::bif_apps::mc_refill,
@@ -2188,10 +2377,7 @@ impl BifIndex {
                 h = (h + 1) & (n - 1);
             }
         }
-        BifIndex {
-            mask: n - 1,
-            slots,
-        }
+        BifIndex { mask: n - 1, slots }
     }
     #[inline]
     fn get(&self, m: u32, f: u32, a: u32) -> Option<usize> {
@@ -2229,6 +2415,12 @@ pub fn lookup(m: Eterm, f: Eterm, arity: usize) -> Option<usize> {
 /// Calls BIF `idx` once (may return a trap request).
 pub fn call(p: &mut Process, idx: usize, args: &[Eterm]) -> BifResult {
     let b = &BIFS[idx];
+    if let Some(history) = p.call_history.as_mut() {
+        if history.calls.len() == history.size {
+            history.calls.pop_front();
+        }
+        history.calls.push_back((b.module, b.name, b.arity));
+    }
     charge(p, 1);
     (b.f)(p, args)
 }
@@ -2240,6 +2432,7 @@ pub fn call_by_name(h: &mut Proc, m: &str, f: &str, args: &[Eterm]) -> BifResult
     loop {
         match call(h.process(), idx, args) {
             Err(e) if e.is_trap() => h.yield_now(),
+            Err(e) if e.class == EXC_WAIT => h.wait_bif(),
             r => return r,
         }
     }

@@ -1,0 +1,523 @@
+//! OTP 29 zlib NIFs. The original zlib.beam owns the Erlang API, options,
+//! multi-slice loops, and input/output iolist shape.
+
+use crate::bif_apps::adler32_update;
+use crate::nif::api::enif_consume_timeslice;
+use crate::nif::builtin::{self, integer, ok, Result};
+use crate::nif::env::ErlNifEnv;
+use crate::nif::ffi::ErlNifEntry;
+use crate::nif::heap::{self, OwnedTerm, Term, View, NIL};
+use crate::nif::ioq::ErlNifIOQueue;
+use std::ptr::{null, null_mut};
+use std::sync::{Mutex, MutexGuard};
+use zlib_rs::c_api::z_stream;
+use zlib_rs::deflate::{self, DeflateStream};
+use zlib_rs::inflate::{self, InflateStream};
+use zlib_rs::{
+    DeflateConfig, DeflateFlush, InflateConfig, InflateFlush, Method, ReturnCode, Strategy,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Direction {
+    Deflate,
+    Inflate,
+}
+
+#[derive(Clone, Copy)]
+enum EndBehavior {
+    Error,
+    Reset,
+    Cut,
+}
+
+/// Owns the initialized zlib-rs stream, with slices borrowed only during step.
+/// The low-level Rust API exposes the same reset, dictionary, flush and parameter
+/// operations that OTP calls. No zlib symbols are exposed to the host linker.
+struct Codec {
+    raw: z_stream,
+    direction: Direction,
+    end_behavior: EndBehavior,
+    ended: bool,
+    raw_deflate: bool,
+}
+
+// The internal allocation moves with Codec and is exclusively accessed under
+// Stream's mutex. Raw input/output pointers are cleared before each call returns.
+unsafe impl Send for Codec {}
+
+impl Codec {
+    fn new(direction: Direction, end_behavior: EndBehavior) -> Self {
+        Self {
+            raw: z_stream::default(),
+            direction,
+            end_behavior,
+            ended: false,
+            raw_deflate: false,
+        }
+    }
+
+    fn deflater(&mut self) -> Result<&mut DeflateStream<'_>> {
+        if self.direction != Direction::Deflate {
+            return Err("not_initialized");
+        }
+        // Initialization and release are private to Codec.
+        unsafe { DeflateStream::from_stream_mut(&mut self.raw) }.ok_or("stream_error")
+    }
+
+    fn inflater(&mut self) -> Result<&mut InflateStream<'_>> {
+        if self.direction != Direction::Inflate {
+            return Err("not_initialized");
+        }
+        unsafe { InflateStream::from_stream_mut(&mut self.raw) }.ok_or("stream_error")
+    }
+
+    fn reset(&mut self) -> Result<ReturnCode> {
+        let result = match self.direction {
+            Direction::Deflate => deflate::reset(self.deflater()?),
+            Direction::Inflate => inflate::reset(self.inflater()?),
+        };
+        self.ended = false;
+        Ok(result)
+    }
+
+    fn finish(&mut self) -> Result<ReturnCode> {
+        match self.direction {
+            Direction::Deflate => Ok(match deflate::end(self.deflater()?) {
+                Ok(_) => ReturnCode::Ok,
+                Err(_) => ReturnCode::DataError,
+            }),
+            Direction::Inflate => {
+                inflate::end(self.inflater()?);
+                Ok(ReturnCode::Ok)
+            }
+        }
+    }
+
+    fn with_buffers<T>(
+        &mut self,
+        input: &[u8],
+        output: &mut [u8],
+        f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<(T, usize, usize)> {
+        self.raw.next_in = input.as_ptr();
+        self.raw.avail_in = u32::try_from(input.len()).map_err(|_| "stream_error")?;
+        self.raw.next_out = output.as_mut_ptr();
+        self.raw.avail_out = u32::try_from(output.len()).map_err(|_| "stream_error")?;
+        let result = f(self);
+        let consumed = input.len() - self.raw.avail_in as usize;
+        let produced = output.len() - self.raw.avail_out as usize;
+        self.raw.next_in = null();
+        self.raw.next_out = null_mut();
+        self.raw.avail_in = 0;
+        self.raw.avail_out = 0;
+        Ok((result?, consumed, produced))
+    }
+
+    fn step(
+        &mut self,
+        input: &[u8],
+        output: &mut [u8],
+        flush: i32,
+    ) -> Result<(ReturnCode, usize, usize)> {
+        self.with_buffers(input, output, |codec| match codec.direction {
+            Direction::Deflate => {
+                let flush = DeflateFlush::try_from(flush).map_err(|_| "stream_error")?;
+                Ok(deflate::deflate(codec.deflater()?, flush))
+            }
+            Direction::Inflate => {
+                let flush = InflateFlush::try_from(flush).map_err(|_| "stream_error")?;
+                // The borrowed buffers are live through this synchronous call.
+                Ok(unsafe { inflate::inflate(codec.inflater()?, flush) })
+            }
+        })
+    }
+}
+
+impl Drop for Codec {
+    fn drop(&mut self) {
+        if !self.raw.state.is_null() {
+            let _ = self.finish();
+        }
+    }
+}
+
+enum Mode {
+    Idle,
+    Active(Codec),
+    Closed,
+}
+
+struct Stream {
+    owner: Term,
+    mode: Mode,
+    input: ErlNifIOQueue,
+    stash: Option<OwnedTerm>,
+}
+
+impl Stream {
+    fn clear_input(&mut self) {
+        self.input = ErlNifIOQueue::default();
+        self.stash = None;
+    }
+
+    fn active(&mut self, direction: Direction) -> Result<&mut Codec> {
+        match &mut self.mode {
+            Mode::Active(codec) if codec.direction == direction => Ok(codec),
+            _ => Err("not_initialized"),
+        }
+    }
+}
+
+type Resource = Mutex<Stream>;
+
+pub(crate) fn entry() -> &'static ErlNifEntry {
+    builtin::entry!(c"zlib", Some(builtin::load_resource::<Resource>);
+        c"open_nif"/0 => open, 0;
+        c"close_nif"/1 => close, 0;
+        c"set_controller_nif"/2 => set_controller, 0;
+        c"deflateInit_nif"/6 => deflate_init, 0;
+        c"deflateSetDictionary_nif"/2 => deflate_dictionary, 0;
+        c"deflateParams_nif"/3 => deflate_params, 0;
+        c"deflateReset_nif"/1 => deflate_reset, 0;
+        c"deflateEnd_nif"/1 => deflate_end, 0;
+        c"deflate_nif"/4 => deflate_chunk, 0;
+        c"inflateInit_nif"/3 => inflate_init, 0;
+        c"inflateSetDictionary_nif"/2 => inflate_dictionary, 0;
+        c"inflateGetDictionary_nif"/1 => get_dictionary, 0;
+        c"inflateReset_nif"/1 => inflate_reset, 0;
+        c"inflateEnd_nif"/1 => inflate_end, 0;
+        c"inflate_nif"/4 => inflate_chunk, 0;
+        c"enqueue_nif"/2 => enqueue, 0;
+        c"setStash_nif"/2 => set_stash, 0;
+        c"getStash_nif"/1 => get_stash, 0;
+        c"clearStash_nif"/1 => clear_stash, 0;
+    )
+}
+
+fn stream<'a>(env: &ErlNifEnv, arg: &'a Term) -> Result<MutexGuard<'a, Stream>> {
+    // The load callback pairs this library with Resource.
+    let resource = unsafe { builtin::get_resource::<Resource>(env, arg) }?;
+    let guard = resource.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.owner != env.self_pid {
+        return Err("not_on_controlling_process");
+    }
+    Ok(guard)
+}
+
+fn open(env: &mut ErlNifEnv, _: &[Term]) -> Result {
+    let stream = Stream {
+        owner: env.self_pid,
+        mode: Mode::Idle,
+        input: ErlNifIOQueue::default(),
+        stash: None,
+    };
+    unsafe { builtin::make_resource(env, Mutex::new(stream)) }
+}
+
+fn close(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let mut stream = stream(env, &args[0])?;
+    if matches!(stream.mode, Mode::Closed) {
+        return Err("not_initialized");
+    }
+    stream.mode = Mode::Closed;
+    stream.clear_input();
+    Ok(heap::mk_atom("ok"))
+}
+
+fn set_controller(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    if !matches!(heap::view(args[1]), View::LocalPid(_)) {
+        return Err("badarg");
+    }
+    stream(env, &args[0])?.owner = args[1];
+    Ok(heap::mk_atom("ok"))
+}
+
+fn status(code: ReturnCode) -> Result {
+    use ReturnCode::*;
+    match code {
+        Ok => std::result::Result::Ok(heap::mk_atom("ok")),
+        StreamEnd => std::result::Result::Ok(heap::mk_atom("stream_end")),
+        BufError => std::result::Result::Ok(heap::mk_atom("buf_error")),
+        MemError => std::result::Result::Ok(heap::mk_atom("mem_error")),
+        VersionError => std::result::Result::Ok(heap::mk_atom("version_error")),
+        StreamError => Err("stream_error"),
+        DataError => Err("data_error"),
+        _ => std::result::Result::Ok(heap::mk_atom("unknown_error")),
+    }
+}
+
+fn deflate_init(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let method: i32 = integer(args[2])?;
+    if method != 8 {
+        return Err("stream_error");
+    }
+    let config = DeflateConfig {
+        level: integer(args[1])?,
+        method: Method::Deflated,
+        window_bits: integer(args[3])?,
+        mem_level: integer(args[4])?,
+        strategy: Strategy::try_from(integer::<i32>(args[5])?).map_err(|_| "stream_error")?,
+    };
+    let mut stream = stream(env, &args[0])?;
+    if !matches!(stream.mode, Mode::Idle) {
+        return Err("already_initialized");
+    }
+    let mut codec = Codec::new(Direction::Deflate, EndBehavior::Error);
+    let code = deflate::init(&mut codec.raw, config);
+    if code == ReturnCode::Ok {
+        codec.raw_deflate = config.window_bits < 0;
+        stream.mode = Mode::Active(codec);
+    }
+    status(code)
+}
+
+fn inflate_init(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let config = InflateConfig {
+        window_bits: integer(args[1])?,
+    };
+    let end = match integer::<i32>(args[2])? {
+        0 => EndBehavior::Error,
+        1 => EndBehavior::Reset,
+        2 => EndBehavior::Cut,
+        _ => return Err("badarg"),
+    };
+    let mut stream = stream(env, &args[0])?;
+    if !matches!(stream.mode, Mode::Idle) {
+        return Err("already_initialized");
+    }
+    let mut codec = Codec::new(Direction::Inflate, end);
+    let code = inflate::init(&mut codec.raw, config);
+    if code == ReturnCode::Ok {
+        stream.mode = Mode::Active(codec);
+    }
+    status(code)
+}
+
+fn deflate_dictionary(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let dictionary = heap::iodata_bytes(args[1]).ok_or("badarg")?;
+    let mut stream = stream(env, &args[0])?;
+    let codec = stream.active(Direction::Deflate)?;
+    let code = deflate::set_dictionary(codec.deflater()?, &dictionary);
+    if code != ReturnCode::Ok {
+        return status(code);
+    }
+    let adler = if codec.raw_deflate {
+        adler32_update(0, &dictionary).into()
+    } else {
+        codec.raw.adler
+    };
+    Ok(env.heap.uint(adler))
+}
+
+fn inflate_dictionary(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let dictionary = heap::iodata_bytes(args[1]).ok_or("badarg")?;
+    let mut stream = stream(env, &args[0])?;
+    status(inflate::set_dictionary(
+        stream.active(Direction::Inflate)?.inflater()?,
+        &dictionary,
+    ))
+}
+
+fn get_dictionary(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let mut stream = stream(env, &args[0])?;
+    let codec = stream.active(Direction::Inflate)?;
+    let mut dictionary = vec![0; 1 << 15];
+    // One maximum-size deflate dictionary fits in the supplied allocation.
+    let len = unsafe { inflate::get_dictionary(codec.inflater()?, dictionary.as_mut_ptr()) };
+    Ok(env.heap.binary(&dictionary[..len]))
+}
+
+fn deflate_params(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let level = integer(args[1])?;
+    let strategy = Strategy::try_from(integer::<i32>(args[2])?).map_err(|_| "stream_error")?;
+    let mut stream = stream(env, &args[0])?;
+    let codec = stream.active(Direction::Deflate)?;
+    // zlib.beam does a sync flush before calling this NIF. At that point
+    // deflateParams may not emit anything.
+    let (code, _, emitted) = codec.with_buffers(&[], &mut [0], |codec| {
+        Ok(deflate::params(codec.deflater()?, level, strategy))
+    })?;
+    if emitted != 0 {
+        return Err("stream_error");
+    }
+    status(code)
+}
+
+fn reset(env: &mut ErlNifEnv, args: &[Term], direction: Direction) -> Result {
+    let mut stream = stream(env, &args[0])?;
+    let code = stream.active(direction)?.reset()?;
+    stream.clear_input();
+    status(code)
+}
+
+fn end(env: &mut ErlNifEnv, args: &[Term], direction: Direction) -> Result {
+    let mut stream = stream(env, &args[0])?;
+    let codec = stream.active(direction)?;
+    let incomplete = direction == Direction::Inflate && !codec.ended;
+    let mut code = codec.finish()?;
+    if code == ReturnCode::Ok && (incomplete || stream.input.len() != 0) {
+        code = ReturnCode::DataError;
+    }
+    stream.mode = Mode::Idle;
+    stream.clear_input();
+    status(code)
+}
+
+fn deflate_reset(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    reset(env, args, Direction::Deflate)
+}
+
+fn inflate_reset(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    reset(env, args, Direction::Inflate)
+}
+
+fn deflate_end(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    end(env, args, Direction::Deflate)
+}
+
+fn inflate_end(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    end(env, args, Direction::Inflate)
+}
+
+fn deflate_chunk(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    chunk(env, args, Direction::Deflate)
+}
+
+fn inflate_chunk(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    chunk(env, args, Direction::Inflate)
+}
+
+fn chunk(env: &mut ErlNifEnv, args: &[Term], direction: Direction) -> Result {
+    // The Erlang wrapper defines the per-call work budget. Validate it again at
+    // the native boundary, even if an application reaches these private names.
+    let input_limit = integer::<usize>(args[1])?;
+    let output_size = integer::<usize>(args[2])?;
+    if !(1..=8192).contains(&input_limit) || !(1..=16384).contains(&output_size) {
+        return Err("badarg");
+    }
+    let flush = integer(args[3])?;
+    let mut stream = stream(env, &args[0])?;
+    let behavior = {
+        let codec = stream.active(direction)?;
+        (direction == Direction::Inflate && codec.ended).then_some(codec.end_behavior)
+    };
+    if stream.input.len() != 0 {
+        match behavior {
+            Some(EndBehavior::Error) => return Err("data_error"),
+            Some(EndBehavior::Reset) => {
+                let code = stream.active(direction)?.reset()?;
+                if code != ReturnCode::Ok {
+                    return status(code);
+                }
+            }
+            Some(EndBehavior::Cut) => stream.clear_input(),
+            None => {}
+        }
+    }
+    let Stream { mode, input, .. } = &mut *stream;
+    let Mode::Active(codec) = mode else {
+        return Err("not_initialized");
+    };
+    let mut out = vec![0; output_size];
+    let (code, consumed, emitted) = progress(codec, input, input_limit, &mut out, flush)?;
+    if consumed != 0 || emitted != 0 {
+        let percent = (100 * consumed / input_limit).max(1) as i32;
+        unsafe { enif_consume_timeslice(env, percent) };
+    }
+    let remaining = input.len();
+    match code {
+        ReturnCode::Ok | ReturnCode::BufError | ReturnCode::NeedDict => {}
+        ReturnCode::StreamEnd => codec.ended = true,
+        other => return status(other),
+    }
+    if consumed == 0 && emitted == 0 && remaining != 0 && code != ReturnCode::NeedDict {
+        return Err("data_error");
+    }
+    let output = if emitted == 0 {
+        NIL
+    } else {
+        let bytes = env.heap.binary(&out[..emitted]);
+        env.heap.list(&[bytes])
+    };
+    Ok(if code == ReturnCode::NeedDict {
+        let adler = env.heap.uint(codec.raw.adler);
+        env.heap
+            .tuple(&[heap::mk_atom("need_dictionary"), adler, output])
+    } else {
+        let tag = if remaining == 0 && emitted < output_size {
+            "finished"
+        } else {
+            "continue"
+        };
+        env.heap.tuple(&[heap::mk_atom(tag), output])
+    })
+}
+
+fn progress(
+    codec: &mut Codec,
+    input: &mut ErlNifIOQueue,
+    input_limit: usize,
+    out: &mut [u8],
+    flush: i32,
+) -> Result<(ReturnCode, usize, usize)> {
+    let (mut consumed, mut emitted, mut result) = (0, 0, ReturnCode::Ok);
+    while consumed < input_limit && emitted < out.len() {
+        let Some(piece) = input.chunks().next() else {
+            break;
+        };
+        let piece = &piece[..piece.len().min(input_limit - consumed)];
+        let (status, used, made) = codec.step(piece, &mut out[emitted..], 0)?;
+        input.dequeue(used);
+        consumed += used;
+        emitted += made;
+        result = status;
+        if result != ReturnCode::Ok || used == 0 || made != 0 && emitted == out.len() {
+            break;
+        }
+    }
+    if result == ReturnCode::Ok && input.len() == 0 && emitted < out.len() {
+        let (status, _, made) = codec.step(&[], &mut out[emitted..], flush)?;
+        result = status;
+        emitted += made;
+    }
+    Ok((result, consumed, emitted))
+}
+
+fn enqueue(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let mut stream = stream(env, &args[0])?;
+    if !matches!(stream.mode, Mode::Active(_)) {
+        return Err("not_initialized");
+    }
+    let tail = stream.input.enqueue_iovec(args[1], 8192).ok_or("badarg")?;
+    Ok(if tail == NIL {
+        heap::mk_atom("ok")
+    } else {
+        env.heap.tuple(&[heap::mk_atom("continue"), tail])
+    })
+}
+
+fn get_stash(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let stream = stream(env, &args[0])?;
+    Ok(if let Some(stash) = &stream.stash {
+        let term = heap::copy_term(stash.term(), &mut env.heap);
+        ok(env, term)
+    } else {
+        heap::mk_atom("empty")
+    })
+}
+
+fn set_stash(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    let mut stream = stream(env, &args[0])?;
+    if stream.stash.is_some() {
+        return Err("error");
+    }
+    stream.stash = Some(OwnedTerm::new(args[1]));
+    Ok(heap::mk_atom("ok"))
+}
+
+fn clear_stash(env: &mut ErlNifEnv, args: &[Term]) -> Result {
+    if stream(env, &args[0])?.stash.take().is_none() {
+        return Err("error");
+    }
+    Ok(heap::mk_atom("ok"))
+}
