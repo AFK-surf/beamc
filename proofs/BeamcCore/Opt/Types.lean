@@ -402,14 +402,14 @@ structure ssa.SsaFunction where
   val_types : alloc.vec.Vec ssa.ValType
 
 /-- Trait declaration: [beamc_core::mach::FuncTable]
-    Source: 'crates/beamc-core/src/mach.rs', lines 8475:0-8478:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 8476:0-8479:1
     Visibility: public -/
 structure mach.FuncTable (Self : Type _) where
   func_count : Self → Result Std.Usize
   func : Self → Std.Usize → Result ssa.SsaFunction
 
 /-- [beamc_core::mach::NothrowSummary]
-    Source: 'crates/beamc-core/src/mach.rs', lines 8517:0-8520:1
+    Source: 'crates/beamc-core/src/mach.rs', lines 8518:0-8521:1
     Visibility: public -/
 structure mach.NothrowSummary where
   «local» : Bool

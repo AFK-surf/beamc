@@ -431,6 +431,17 @@ fn e2e_f2_more_than_16_x_registers_match_erl() {
 }
 
 #[test]
+fn e2e_magic_resource_is_reference() {
+    let exe = build_exe(
+        "e2e_magic_reference",
+        &[e2e_fixture("e2e_magic_reference.beam")],
+        "e2e_magic_reference",
+        false,
+    );
+    assert_eq!(lines(&run_exe(&exe, &[])), ["true"]);
+}
+
+#[test]
 fn e2e_beamc_cli_emits_standalone_executable() {
     let dir = out_dir();
     let exe = dir.join("cli_arith");

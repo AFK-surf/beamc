@@ -43,6 +43,10 @@ struct Eff {
     edges: Vec<u32>,
     /// May raise to the innermost active handler.
     raises: bool,
+    /// A guard BIF whose failure depends on this register's type.
+    bif_type: Option<(u32, u16)>,
+    /// The operand type proved that this BIF cannot take its failure edge.
+    bif_total: bool,
     /// No fall-through.
     terminator: bool,
     /// `try`/`catch`: push (y reg number, handler label, is_catch).
@@ -62,6 +66,8 @@ impl Eff {
             trim: 0,
             edges: Vec::new(),
             raises: false,
+            bif_type: None,
+            bif_total: false,
             terminator: false,
             push: None,
             pop: None,
@@ -86,6 +92,19 @@ impl Layout {
 }
 
 type HStack = Vec<(u32, u32, bool)>;
+
+// Facts are predicates that hold on every incoming path. Subtype facts include
+// the supertype bits so intersections preserve e.g. Number at an integer/float join.
+const TY_MAP: u16 = 1;
+const TY_TUPLE: u16 = 1 << 1;
+const TY_LIST: u16 = 1 << 2;
+const TY_CONS: u16 = (1 << 3) | TY_LIST;
+const TY_BITSTR: u16 = 1 << 4;
+const TY_BINARY: u16 = (1 << 5) | TY_BITSTR;
+const TY_NUMBER: u16 = 1 << 6;
+const TY_INT: u16 = (1 << 7) | TY_NUMBER;
+const TY_FLOAT: u16 = (1 << 8) | TY_NUMBER;
+const TY_ATOM: u16 = 1 << 9;
 
 fn max_reg_in(a: &BeamArg, mx: &mut u32, my: &mut u32, mf: &mut u32) {
     match a {
@@ -246,6 +265,7 @@ pub fn lift_function(
     l.split_blocks()?;
     l.compute_layout();
     l.compute_effects()?;
+    l.prune_guard_failures()?;
     l.handler_analysis()?;
     l.liveness();
     l.lift_all()?;
@@ -430,18 +450,14 @@ impl<'a, 'p> FnLift<'a, 'p> {
                 e.terminator = true;
             }
             OP_BIF0 => self.def_arg(&mut e, &a[1]),
-            OP_BIF1 | OP_BIF2 | OP_BIF3 => {
+            OP_BIF1 | OP_BIF2 | OP_BIF3 | OP_GC_BIF1 | OP_GC_BIF2 | OP_GC_BIF3 => {
                 self.fail_arg(&mut e, &a[0]);
-                let mut k = 2;
-                while k + 1 < a.len() {
-                    self.use_arg(&mut e, &a[k]);
-                    k += 1;
-                }
-                self.def_arg(&mut e, &a[a.len() - 1]);
-            }
-            OP_GC_BIF1 | OP_GC_BIF2 | OP_GC_BIF3 => {
-                self.fail_arg(&mut e, &a[0]);
-                let mut k = 3;
+                let start = match ins.opcode {
+                    OP_GC_BIF1 | OP_GC_BIF2 | OP_GC_BIF3 => 3,
+                    _ => 2,
+                };
+                e.bif_type = self.bif_operand_type(&a[start - 1], &a[start..a.len() - 1]);
+                let mut k = start;
                 while k + 1 < a.len() {
                     self.use_arg(&mut e, &a[k]);
                     k += 1;
@@ -841,6 +857,216 @@ impl<'a, 'p> FnLift<'a, 'p> {
 
     fn eff(&self, idx: usize) -> &Eff {
         &self.effs[idx - self.fi.start]
+    }
+
+    // ------------------------------------------------------------------ register type facts
+
+    fn bif_operand_type(&self, import: &BeamArg, args: &[BeamArg]) -> Option<(u32, u16)> {
+        let b = self.m.imports.get(uval(import) as usize)?;
+        if self.m.atoms[b.mod_atom as usize] != "erlang" {
+            return None;
+        }
+        // These BIFs succeed on every value of the required input type.
+        let (arg, ty) = match (self.m.atoms[b.fun_atom as usize].as_str(), args) {
+            ("is_map_key", [_, arg]) | ("map_size", [arg]) => (arg, TY_MAP),
+            ("tuple_size", [arg]) => (arg, TY_TUPLE),
+            ("hd" | "tl", [arg]) => (arg, TY_CONS),
+            ("bit_size" | "byte_size", [arg]) => (arg, TY_BITSTR),
+            ("round" | "trunc" | "ceil" | "floor", [arg]) => (arg, TY_NUMBER),
+            ("bnot", [arg]) => (arg, TY_INT),
+            _ => return None,
+        };
+        Some((self.rid(arg)?, ty))
+    }
+
+    fn forget_writes(e: &Eff, types: &mut [u16]) {
+        let mut k = 0;
+        while k < e.kills.len() {
+            types[e.kills[k] as usize] = 0;
+            k += 1;
+        }
+        k = 0;
+        while k < e.defs.len() {
+            types[e.defs[k] as usize] = 0;
+            k += 1;
+        }
+    }
+
+    /// Transfer facts along normal fall-through, including a successful type test.
+    fn transfer_types(&self, idx: usize, e: &Eff, types: &mut [u16]) {
+        let ins = &self.m.code[idx];
+        let nx = self.lay.nx as usize;
+        let ny = self.lay.ny as usize;
+        let moved = if ins.opcode == OP_MOVE {
+            match self.rid(&ins.args[0]) {
+                Some(r) => types[r as usize],
+                None => 0,
+            }
+        } else {
+            0
+        };
+
+        if e.kill_x {
+            let mut x = 0;
+            while x < nx {
+                types[x] = 0;
+                x += 1;
+            }
+        }
+        if e.kill_y || e.trim > 0 {
+            let trim = e.trim as usize;
+            let mut y = 0;
+            while y < ny {
+                types[nx + y] = if !e.kill_y && y + trim < ny {
+                    types[nx + y + trim]
+                } else {
+                    0
+                };
+                y += 1;
+            }
+        }
+        Self::forget_writes(e, types);
+        if ins.opcode == OP_MOVE {
+            if let Some(dst) = self.rid(&ins.args[1]) {
+                types[dst as usize] = moved;
+            }
+        }
+
+        let tested = match ins.opcode {
+            OP_IS_MAP => TY_MAP,
+            OP_IS_TUPLE => TY_TUPLE,
+            OP_IS_NONEMPTY_LIST => TY_CONS,
+            OP_IS_LIST => TY_LIST,
+            OP_IS_BINARY => TY_BINARY,
+            OP_IS_BITSTR => TY_BITSTR,
+            OP_IS_INTEGER => TY_INT,
+            OP_IS_FLOAT => TY_FLOAT,
+            OP_IS_NUMBER => TY_NUMBER,
+            OP_IS_ATOM => TY_ATOM,
+            _ => 0,
+        };
+        if tested != 0 {
+            if let Some(r) = self.rid(&ins.args[1]) {
+                types[r as usize] |= tested;
+            }
+        }
+    }
+
+    fn merge_types(
+        entry: &mut Option<Vec<u16>>,
+        incoming: &[u16],
+        work: &mut Vec<usize>,
+        block: usize,
+    ) {
+        match entry {
+            Some(old) => {
+                let mut changed = false;
+                let mut r = 0;
+                while r < old.len() {
+                    let both = old[r] & incoming[r];
+                    changed |= both != old[r];
+                    old[r] = both;
+                    r += 1;
+                }
+                if changed {
+                    work.push(block);
+                }
+            }
+            None => {
+                *entry = Some(incoming.to_vec());
+                work.push(block);
+            }
+        }
+    }
+
+    /// Forward must-analysis over register types. After a block is first reached,
+    /// its entry can only lose facts. An edge initially ruled out can become
+    /// reachable when a join loses a fact, so prune the effects after convergence.
+    fn prune_guard_failures(&mut self) -> Result<(), CompileError> {
+        let mut g = 0;
+        while g < self.effs.len() && self.effs[g].bif_type.is_none() {
+            g += 1;
+        }
+        if g == self.effs.len() {
+            return Ok(());
+        }
+        let unknown = alloc::vec![0; self.lay.total() as usize];
+        let mut entries = alloc::vec![None; self.bstart.len()];
+        let mut work = Vec::new();
+        let entry_instruction = self.fi.info_idx + 1;
+        let entry_label = uval(&self.m.code[entry_instruction].args[0]) as u32;
+        let entry = self.block_of_label(entry_label, entry_instruction)?;
+        Self::merge_types(&mut entries[0], &unknown, &mut work, 0);
+        Self::merge_types(&mut entries[entry], &unknown, &mut work, entry);
+        let mut wi = 0;
+        while wi < work.len() {
+            let b = work[wi];
+            wi += 1;
+            self.propagate_types(b, &unknown, &mut entries, &mut work)?;
+        }
+        let mut i = 0;
+        while i < self.effs.len() {
+            let e = &mut self.effs[i];
+            if e.bif_total {
+                e.raises = false;
+                e.edges = Vec::new();
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+
+    fn propagate_types(
+        &mut self,
+        b: usize,
+        unknown: &[u16],
+        entries: &mut [Option<Vec<u16>>],
+        work: &mut Vec<usize>,
+    ) -> Result<(), CompileError> {
+        let mut types = entries[b].as_ref().unwrap().clone();
+        let mut i = self.bstart[b];
+        let mut fallthrough = true;
+        while i < self.bend[b] && fallthrough {
+            let ei = i - self.fi.start;
+            let e = &self.effs[ei];
+            let total = match e.bif_type {
+                Some((r, ty)) => types[r as usize] & ty == ty,
+                None => false,
+            };
+            let mut failure = Vec::new();
+            let branch_types = if !total
+                && !e.edges.is_empty()
+                && (!e.defs.is_empty() || !e.kills.is_empty())
+            {
+                // Some instructions can write destinations before failing.
+                failure.extend_from_slice(&types);
+                Self::forget_writes(e, &mut failure);
+                &failure
+            } else {
+                &types
+            };
+            let mut k = 0;
+            while k < e.edges.len() {
+                let target = self.block_of_label(e.edges[k], i)?;
+                if !total {
+                    Self::merge_types(&mut entries[target], branch_types, work, target);
+                }
+                k += 1;
+            }
+            if let Some((_, lab, _)) = e.push {
+                let target = self.block_of_label(lab, i)?;
+                // The handler may be entered from any instruction in the try body.
+                Self::merge_types(&mut entries[target], unknown, work, target);
+            }
+            fallthrough = !e.terminator;
+            self.transfer_types(i, e, &mut types);
+            self.effs[ei].bif_total = total;
+            i += 1;
+        }
+        if fallthrough && b + 1 < entries.len() {
+            Self::merge_types(&mut entries[b + 1], &types, work, b + 1);
+        }
+        Ok(())
     }
 
     fn block_of_label(&self, lab: u32, at: usize) -> Result<usize, CompileError> {
@@ -2752,7 +2978,11 @@ impl<'a, 'p> FnLift<'a, 'p> {
     ) -> Result<(), CompileError> {
         let (mod_atom, fun_atom) = self.bif_mfa(bif, at)?;
         let args = self.read_list(args_a, at)?;
-        let exc = self.fail_edge(fail, at)?;
+        let exc = if self.eff(at).bif_total {
+            None
+        } else {
+            self.fail_edge(fail, at)?
+        };
         let d = self.new_val(ValType::Term);
         // Full Erlang arithmetic on terms (contract: Term + overflow None) when no local
         // handler / fail label needs the failure edge.
