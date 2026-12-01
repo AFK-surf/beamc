@@ -1,9 +1,8 @@
 /-
-  Execution lemmas for the BEAM → CoreSSA simulation: environments (`getVs` / `setVs` /
-  `setV` on the translation's value ids), single SSA steps, `Star` chaining, and block
-  lookup in the translated program.
+  Execution lemmas for the BEAM → CoreSSA simulation: value ids, environments
+  (`getVs` / `setVs` / `setV`), single SSA steps, `Star` chaining, block lookup.
 -/
-import BeamcProofs.Sim.BeamToSsa.Defs
+import BeamcProofs.Sim.BeamToSsa.Enc
 
 namespace BeamcProofs.Sim.BeamToSsa
 
@@ -12,14 +11,13 @@ open BeamcProofs.Spec.Mach (Star ssaLTS Obs)
 
 /-! ## Value ids -/
 
-theorem rid_inj {nx pc i j : Nat} : rid nx pc i = rid nx pc j ↔ i = j := by
-  unfold rid; omega
+theorem rid_inj {p i j : Nat} : rid p i = rid p j ↔ i = j := by
+  simp [rid, Nat.pair_eq_pair]
 
-theorem rid_ne_tmp {nx pc i k : Nat} (h : i < nx) : rid nx pc i ≠ tmp nx pc k := by
-  unfold tmp rid; omega
-
-theorem tmp_ne {nx pc k k' : Nat} (h : k ≠ k') : tmp nx pc k ≠ tmp nx pc k' := by
-  unfold tmp rid; omega
+/-- Discharge `id ≠ id'` between ids of one pc. -/
+macro "ids" : tactic =>
+  `(tactic| (simp only [tmp, fid, retId, eltId, rid, Nat.pair_eq_pair, ne_eq, not_and, true_and,
+    and_true, forall_const]; omega))
 
 theorem setV_same (env : Ssa.Env) (d : Nat) (v : Val) : Ssa.setV env d v d = some v := by
   simp [Ssa.setV]
@@ -27,14 +25,6 @@ theorem setV_same (env : Ssa.Env) (d : Nat) (v : Val) : Ssa.setV env d v d = som
 theorem setV_ne (env : Ssa.Env) {d k : Nat} (v : Val) (h : k ≠ d) :
     Ssa.setV env d v k = env k := by
   simp [Ssa.setV, h]
-
-theorem setV_rid_tmp (env : Ssa.Env) {nx pc i k : Nat} (v : Val) (h : i < nx) :
-    Ssa.setV env (tmp nx pc k) v (rid nx pc i) = env (rid nx pc i) :=
-  setV_ne env v (rid_ne_tmp h)
-
-theorem setV_tmp_tmp (env : Ssa.Env) {nx pc k k' : Nat} (v : Val) (h : k' ≠ k) :
-    Ssa.setV env (tmp nx pc k) v (tmp nx pc k') = env (tmp nx pc k') :=
-  setV_ne env v (tmp_ne h)
 
 /-! ## `getVs` / `setVs` -/
 
@@ -62,6 +52,11 @@ theorem getVs_append (env : Ssa.Env) (xs ys : List Nat) (vs ws : List Val)
         simp [hx, hxs] at h1
         subst h1
         simp [Ssa.getVs, hx, ih vs' hxs]
+
+theorem getVs_cons (env : Ssa.Env) (x : Nat) (xs : List Nat) (v : Val) (vs : List Val)
+    (h1 : env x = some v) (h2 : Ssa.getVs env xs = some vs) :
+    Ssa.getVs env (x :: xs) = some (v :: vs) := by
+  simp [Ssa.getVs, h1, h2]
 
 theorem setVs_other (env env' : Ssa.Env) (k : Nat) :
     ∀ (ds : List Nat) (vs : List Val), Ssa.setVs env ds vs = some env' → k ∉ ds → env' k = env k
@@ -95,18 +90,38 @@ theorem setVs_map {α : Type} (env : Ssa.Env) (g : α → Nat) (f : α → Val) 
       exact setV_same env (g b) (f b)
     · exact h2 b hb
 
-/-- Entering a block of `pc` with the register values `f`. -/
-theorem setVs_regs (env : Ssa.Env) (nx pc : Nat) (f : Nat → Val) :
-    ∃ env', Ssa.setVs env (regs nx pc) ((List.range nx).map f) = some env' ∧
-      ∀ i < nx, env' (rid nx pc i) = some (f i) := by
-  obtain ⟨env', h1, h2⟩ := setVs_map env (rid nx pc) f (List.range nx) List.nodup_range
-    (fun a _ b _ h => rid_inj.mp h)
-  exact ⟨env', h1, fun i hi => h2 i (List.mem_range.mpr hi)⟩
+theorem setVs_append (env : Ssa.Env) :
+    ∀ (xs : List Nat) (vs : List Val) (ys : List Nat) (ws : List Val), xs.length = vs.length →
+      Ssa.setVs env (xs ++ ys) (vs ++ ws) = (Ssa.setVs env xs vs).bind (fun e => Ssa.setVs e ys ws)
+  | [], [], _, _, _ => rfl
+  | [], _ :: _, _, _, h => by simp at h
+  | _ :: _, [], _, _, h => by simp at h
+  | x :: xs, v :: vs, ys, ws, h => by
+    simp only [List.cons_append, Ssa.setVs]
+    exact setVs_append _ xs vs ys ws (by simpa using h)
 
-theorem getVs_regs (env : Ssa.Env) (nx pc : Nat) (f : Nat → Val)
-    (h : ∀ i < nx, env (rid nx pc i) = some (f i)) :
-    Ssa.getVs env (regs nx pc) = some ((List.range nx).map f) :=
-  getVs_map env (rid nx pc) f _ (fun i hi => h i (List.mem_range.mp hi))
+/-- The values of a state vector. -/
+def svVals (nx : Nat) (f : Nat → Val) (F : Val) : List Val := (List.range nx).map f ++ [F]
+
+/-- Reading a state vector whose registers hold `f` and frame value `F`. -/
+theorem getVs_sv (env : Ssa.Env) (nx : Nat) (sv : SV) (f : Nat → Val) (F : Val)
+    (hr : ∀ i < nx, env (sv.r i) = some (f i)) (hf : env sv.f = some F) :
+    Ssa.getVs env (sv.args nx) = some (svVals nx f F) :=
+  getVs_append _ _ _ _ _ (getVs_map env sv.r f _ (fun i hi => hr i (List.mem_range.mp hi)))
+    (by simp [Ssa.getVs, hf])
+
+/-- Binding the parameters of the main block of `pc`. -/
+theorem setVs_sv (env : Ssa.Env) (nx pc : Nat) (f : Nat → Val) (F : Val) :
+    ∃ env', Ssa.setVs env ((svOf nx pc).args nx) (svVals nx f F) = some env' ∧
+      (∀ i < nx, env' (rid pc i) = some (f i)) ∧ env' (fid nx pc) = some F := by
+  obtain ⟨envA, h1, h2⟩ := setVs_map env (rid pc) f (List.range nx) List.nodup_range
+    (fun a _ b _ h => rid_inj.mp h)
+  refine ⟨Ssa.setV envA (fid nx pc) F, ?_, fun i hi => ?_, setV_same _ _ _⟩
+  · simp only [SV.args, svOf, svVals]
+    rw [setVs_append _ _ _ _ _ (by simp), h1]
+    rfl
+  · rw [setV_ne _ _ (by simp [fid, rid_inj]; omega)]
+    exact h2 i (List.mem_range.mpr hi)
 
 /-! ## Steps and `Star` -/
 
@@ -122,69 +137,62 @@ theorem step_term {p : Ssa.Program} {q : Ssa.State} {blk : Ssa.Block}
   have : blk.instrs[q.ip]? = none := by simp [hi]
   simp only [this]; simp [hi]
 
-/-- Observable trace of one SSA step. -/
 abbrev obs (ev : Option Ssa.Event) : List Obs := (ev.map fun _ => Obs.yield).toList
 
 theorem star1 {p : Ssa.Program} {q q' : Ssa.State} {ev : Option Ssa.Event}
     (h : Ssa.stepSsa p q = .next ev q') : Star (ssaLTS p) q (obs ev) q' :=
   Star.single ⟨ev, h, rfl⟩
 
-/-- A silent step in front of a run. -/
 theorem star_cons {p : Ssa.Program} {q q' q'' : Ssa.State} {tr : List Obs}
     (h : Ssa.stepSsa p q = .next none q') (h' : Star (ssaLTS p) q' tr q'') :
     Star (ssaLTS p) q tr q'' := by
   have := Star.trans (star1 h) h'
   simpa [obs] using this
 
-/-- A step with event `ev` in front of a silent run. -/
 theorem star_ev {p : Ssa.Program} {q q' q'' : Ssa.State} {ev : Option Ssa.Event}
     (h : Ssa.stepSsa p q = .next ev q') (h' : Star (ssaLTS p) q' [] q'') :
     Star (ssaLTS p) q (obs ev) q'' := by
   simpa using Star.trans (star1 h) h'
 
-/-! ## Block lookup in the translated program -/
+theorem star_pre {p : Ssa.Program} {q q1 q2 : Ssa.State} {tr : List Obs}
+    (h1 : Star (ssaLTS p) q [] q1) (h2 : Star (ssaLTS p) q1 tr q2) : Star (ssaLTS p) q tr q2 := by
+  simpa using Star.trans h1 h2
+
+/-! ## Block lookup -/
 
 theorem blockOf_body (nx : Nat) (code : Beam.Code) {i : Nat} (h : i < nBlocks code) :
     Ssa.blockOf (prog nx code) 1 i = some (blockAt nx code i) := by
   simp [Ssa.blockOf, prog, bodyFunc, h]
 
-theorem blockOf_root (nx : Nat) (code : Beam.Code) :
-    Ssa.blockOf (prog nx code) 0 0 = some (rootBlk nx) := by
-  simp [Ssa.blockOf, prog, rootFunc]
-
-theorem blockAt_main (nx : Nat) (code : Beam.Code) (pc : Nat) :
-    blockAt nx code (mainIdx pc) = mainBlk nx code pc := by
-  unfold blockAt mainIdx
-  simp only [show (3 * pc + 1 = 0) = False from by simp, show ((3 * pc + 1 - 1) % 3 = 0) = True from by simp, ite_false, ite_true]
-  congr 1; omega
-
-theorem blockAt_aux1 (nx : Nat) (code : Beam.Code) (pc : Nat) :
-    blockAt nx code (aux1Idx pc) = aux1Blk nx code pc := by
-  unfold blockAt aux1Idx
-  simp only [show (3 * pc + 2 = 0) = False from by simp, show ((3 * pc + 2 - 1) % 3 = 0) = False from by simp, show ((3 * pc + 2 - 1) % 3 = 1) = True from by simp, ite_false, ite_true]
-  congr 1; omega
-
-theorem blockAt_aux2 (nx : Nat) (code : Beam.Code) (pc : Nat) :
-    blockAt nx code (aux2Idx pc) = aux2Blk nx code pc := by
-  unfold blockAt aux2Idx
-  simp only [show (3 * pc + 3 = 0) = False from by simp, show ((3 * pc + 3 - 1) % 3 = 0) = False from by simp, show ((3 * pc + 3 - 1) % 3 = 1) = False from by simp, ite_false]
-  congr 1; omega
-
 theorem blockOf_main (nx : Nat) (code : Beam.Code) {pc : Nat} (h : pc ≤ code.size) :
     Ssa.blockOf (prog nx code) 1 (mainIdx pc) = some (mainBlk nx code pc) := by
-  rw [blockOf_body nx code (by unfold mainIdx nBlocks; omega), blockAt_main]
+  rw [blockOf_body nx code (by unfold mainIdx nBlocks; omega)]
+  unfold blockAt mainIdx
+  rw [if_neg (by omega), if_pos (by omega)]
+  congr 2; omega
 
-theorem blockOf_aux1 (nx : Nat) (code : Beam.Code) {pc : Nat} (h : pc ≤ code.size) :
-    Ssa.blockOf (prog nx code) 1 (aux1Idx pc) = some (aux1Blk nx code pc) := by
-  rw [blockOf_body nx code (by unfold aux1Idx nBlocks; omega), blockAt_aux1]
+theorem blockOf_aux (nx : Nat) (code : Beam.Code) {pc j : Nat} (h : pc ≤ code.size) (hj : j < 8) :
+    Ssa.blockOf (prog nx code) 1 (auxIdx pc j) = some (auxBlk nx code pc j) := by
+  rw [blockOf_body nx code (by unfold auxIdx nBlocks; omega)]
+  unfold blockAt auxIdx entryPc
+  have h1 : (9 * pc + 2 + j - 1) / 9 = pc := by omega
+  have h2 : (9 * pc + 2 + j - 1) % 9 - 1 = j := by omega
+  rw [if_neg (by omega), if_neg (by omega), h1, if_neg (by omega), h2]
 
-theorem blockOf_aux2 (nx : Nat) (code : Beam.Code) {pc : Nat} (h : pc ≤ code.size) :
-    Ssa.blockOf (prog nx code) 1 (aux2Idx pc) = some (aux2Blk nx code pc) := by
-  rw [blockOf_body nx code (by unfold aux2Idx nBlocks; omega), blockAt_aux2]
-
-theorem blockOf_dispatch (nx : Nat) (code : Beam.Code) :
-    Ssa.blockOf (prog nx code) 1 0 = some (dispatchBlk nx code) := by
+theorem blockOf_entry (nx : Nat) (code : Beam.Code) :
+    Ssa.blockOf (prog nx code) 1 0 = some (entryBlk nx code) := by
   rw [blockOf_body nx code (by unfold nBlocks; omega)]; rfl
+
+theorem blockOf_entryAux (nx : Nat) (code : Beam.Code) {j : Nat} (hj : j < 8) :
+    Ssa.blockOf (prog nx code) 1 (auxIdx (entryPc code) j) = some (entryAux nx code j) := by
+  rw [blockOf_body nx code (by unfold auxIdx nBlocks entryPc; omega)]
+  unfold blockAt auxIdx
+  have h2 : (9 * entryPc code + 2 + j - 1) % 9 - 1 = j := by omega
+  rw [if_neg (by omega), if_neg (by omega), if_pos (by omega), h2]
+
+theorem blockOf_root (nx : Nat) (code : Beam.Code) (b : Nat) :
+    Ssa.blockOf (prog nx code) 0 b = (rootFunc nx).blocks[b]? := by
+  simp [Ssa.blockOf, prog]
 
 theorem findLabel_lt {code : Beam.Code} {l t : Nat} (h : Beam.findLabel code l = some t) :
     t < code.size := by

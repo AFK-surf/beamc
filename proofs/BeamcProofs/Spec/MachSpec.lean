@@ -201,11 +201,11 @@ structure RedsMachine where
   isRedsNode : Nat → Prop
 
 /-- Behavioural contract of compiled code w.r.t. reductions: steps follow CFG edges; a
-non-yielding step out of a reduction node consumes one reduction; other non-yielding steps
-leave the counter unchanged. -/
+non-yielding step out of a reduction node strictly decreases the remaining budget. Other
+non-yielding steps leave the counter unchanged. -/
 structure RedsContract (M : RedsMachine) : Prop where
   follows : ∀ s e s', M.step s e s' → M.edge (M.pc s) (M.pc s')
-  atReds : ∀ s s', M.step s none s' → M.isRedsNode (M.pc s) → M.reds s' + 1 = M.reds s
+  atReds : ∀ s s', M.step s none s' → M.isRedsNode (M.pc s) → M.reds s' < M.reds s
   notReds : ∀ s s', M.step s none s' → ¬ M.isRedsNode (M.pc s) → M.reds s' = M.reds s
 
 /-- Certificate that **every CFG cycle passes through a reduction node**: a ranking bounded
@@ -232,9 +232,9 @@ theorem potential_decreases (M : RedsMachine) (R : Nat) (c : ReductionCertificat
   unfold potential
   have hr' := c.bounded (M.pc s')
   by_cases hn : M.isRedsNode (M.pc s)
-  · have := hm.atReds s s' h hn
-    have hk : M.reds s = M.reds s' + 1 := this.symm
-    rw [hk, Nat.add_mul, Nat.one_mul]
+  · have hlt := hm.atReds s s' h hn
+    have hk : (M.reds s' + 1) * (R + 1) ≤ M.reds s * (R + 1) := Nat.mul_le_mul_right _ hlt
+    rw [Nat.add_mul, Nat.one_mul] at hk
     omega
   · have hred := hm.notReds s s' h hn
     have hdec := c.decreasing _ _ (hm.follows s none s' h) hn
