@@ -196,6 +196,10 @@ fn gc_info(process: &mut Process) -> Eterm {
 fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option<Eterm> {
     let value = match key {
         "registered_name" => scheduler::registered_name(process.pid()).unwrap_or(Eterm::NIL),
+        "current_stacktrace" => {
+            let frames = crate::gc::capture_trace(process);
+            crate::gc::build_stacktrace(process, &frames)
+        }
         "current_function" | "initial_call" => {
             let frames = (key == "current_function").then(|| {
                 let pcs = crate::gc::capture_trace(process);
@@ -223,6 +227,14 @@ fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option
         } else {
             "runnable"
         }),
+        "messages" => {
+            let messages: Vec<_> = process.mbox.terms().collect();
+            let copies: Vec<_> = messages
+                .into_iter()
+                .map(|message| heap::copy_term(message, process))
+                .collect();
+            heap::make_list(process, &copies)
+        }
         "message_queue_len" => heap::make_int(process, process.mbox.len() as i64),
         "links" => {
             let links: Vec<_> = process.links.iter().map(|link| link.peer).collect();

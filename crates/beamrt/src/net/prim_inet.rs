@@ -148,6 +148,9 @@ struct Write {
 
 impl Write {
     fn reply(self, port: Eterm, result: Result<()>) {
+        if self.who == Eterm::NIL {
+            return;
+        }
         scheduler::send_external(self.who, |f| {
             let reference = heap::make_ref(f, self.reference, 0);
             let result = match result {
@@ -178,6 +181,12 @@ impl Counters {
     }
 }
 
+struct DistributionInput {
+    receiver: Eterm,
+    incoming: VecDeque<Vec<u8>>,
+    closed: bool,
+}
+
 struct State {
     fd: Option<SocketFd>,
     owner: Eterm,
@@ -195,6 +204,7 @@ struct State {
     eof: bool,
     recv_stat: Counters,
     send_stat: Counters,
+    distribution: Option<DistributionInput>,
 }
 
 pub(crate) struct Driver {
@@ -225,6 +235,7 @@ impl Driver {
                 eof: false,
                 recv_stat: Counters::default(),
                 send_stat: Counters::default(),
+                distribution: None,
             }),
         })
     }
@@ -242,6 +253,72 @@ impl Driver {
 
     pub(crate) fn change_owner(&self, owner: Eterm) {
         self.state().owner = owner;
+    }
+
+    pub(crate) fn attach_distribution(&self, receiver: Eterm) -> bool {
+        let mut st = self.state();
+        if self.protocol != Protocol::Tcp
+            || st.phase != Phase::Connected
+            || st.eof
+            || st.opts.packet != 3
+            || st.recv.is_some()
+            || st.distribution.is_some()
+        {
+            return false;
+        }
+        st.distribution = Some(DistributionInput {
+            receiver,
+            incoming: VecDeque::new(),
+            closed: false,
+        });
+        true
+    }
+
+    pub(crate) fn receive_distribution(&self) -> Option<Vec<u8>> {
+        self.state().distribution.as_mut()?.incoming.pop_front()
+    }
+
+    pub(crate) fn distribution_attached(&self) -> bool {
+        self.state()
+            .distribution
+            .as_ref()
+            .is_some_and(|input| !input.closed)
+    }
+
+    pub(crate) fn send_distribution(self: &Arc<Self>, frame: Vec<u8>) -> bool {
+        let mut st = self.state();
+        let Ok(size) = u32::try_from(frame.len()) else {
+            return false;
+        };
+        if st.fd.is_none() || st.distribution.as_ref().is_none_or(|input| input.closed) {
+            return false;
+        }
+        let mut data = Vec::from(size.to_be_bytes());
+        data.extend(frame);
+        st.out.push_back(Write {
+            who: Eterm::NIL,
+            reference: 0,
+            data,
+            sent: 0,
+            destination: None,
+        });
+        if st.out.len() == 1 {
+            self.pump_write(&mut st);
+        }
+        self.schedule_write(&mut st).is_ok()
+            && st.distribution.as_ref().is_some_and(|input| !input.closed)
+    }
+
+    fn disconnect_distribution(st: &mut State) {
+        let Some(input) = &mut st.distribution else {
+            return;
+        };
+        if !std::mem::replace(&mut input.closed, true) {
+            scheduler::deliver_owned(
+                input.receiver,
+                heap::OwnedTerm::immediate(crate::atom!("dist_input")),
+            );
+        }
     }
 
     pub(crate) fn close(&self) {
@@ -718,6 +795,17 @@ impl Driver {
             Payload::Bytes(b) | Payload::Http(b, _) | Payload::Datagram(_, b) => b.len(),
         };
         st.recv_stat.add(size);
+        if let (Some(input), Payload::Bytes(bytes)) = (&mut st.distribution, &payload) {
+            let wake = input.incoming.is_empty();
+            input.incoming.push_back(bytes.to_vec());
+            if wake {
+                scheduler::deliver_owned(
+                    input.receiver,
+                    heap::OwnedTerm::immediate(crate::atom!("dist_input")),
+                );
+            }
+            return;
+        }
         let binary = st.opts.binary;
         let ty = payload.tag();
         if let Some(op) = st.recv.take() {
@@ -765,6 +853,7 @@ impl Driver {
 
     fn fail_read(&self, st: &mut State, reason: &str, notify_active: bool) {
         st.eof = true;
+        Self::disconnect_distribution(st);
         for op in st.accepts.drain(..).chain(st.recv.take()) {
             op.error(self.port, reason);
         }
@@ -877,6 +966,7 @@ impl Driver {
                 }
                 Err(e) if would_block(&e) => break,
                 Err(e) => {
+                    Self::disconnect_distribution(st);
                     if let Some(write) = st.out.pop_front() {
                         write.reply(self.port, Err(errno(&e)));
                     }
@@ -893,6 +983,7 @@ impl Driver {
     }
 
     fn fail_write(&self, st: &mut State, reason: &'static str) {
+        Self::disconnect_distribution(st);
         if let Some(op) = st.connecting.take() {
             op.error(self.port, reason);
         }

@@ -848,6 +848,10 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
             finalize(pr, r);
         }
         Y_WAIT => {
+            if p.hibernating {
+                p.heap.last_live = 0;
+                crate::gc::collect(p, 0, true);
+            }
             let timer = p.recv_timer;
             park_process(pr, false, timer);
         }
@@ -1342,6 +1346,7 @@ pub fn send(
     msg: Eterm,
     priority: bool,
 ) -> Result<(), BadDest> {
+    let sender = from.as_ref().map_or(Eterm::UNDEFINED, |p| p.pid());
     let dest = if dest.is_atom() {
         whereis(dest).ok_or(BadDest)?
     } else if dest.is_tuple() && dest.tuple_elems().len() == 2 && dest.tuple_elems()[0].is_atom() {
@@ -1352,12 +1357,7 @@ pub fn send(
                 None => return Ok(()),
             }
         } else {
-            return EXT_SEND
-                .get()
-                .map(|f| f(dest, msg))
-                .filter(|ok| *ok)
-                .map(|_| ())
-                .ok_or(BadDest);
+            return send_remote(sender, dest, msg);
         }
     } else {
         dest
@@ -1369,7 +1369,6 @@ pub fn send(
         return Ok(());
     }
     if dest.is_local_port() {
-        let sender = from.map(|p| p.pid()).unwrap_or(Eterm::UNDEFINED);
         return crate::port::port_message(dest, sender, msg).map_err(|_| BadDest);
     }
     if dest.is_local_ref() {
@@ -1392,14 +1391,19 @@ pub fn send(
         return Ok(());
     }
     if dest.is_pid() || dest.is_port() || dest.is_ref() {
-        return EXT_SEND
-            .get()
-            .map(|f| f(dest, msg))
-            .filter(|ok| *ok)
-            .map(|_| ())
-            .ok_or(BadDest);
+        return send_remote(sender, dest, msg);
     }
     Err(BadDest)
+}
+
+fn send_remote(sender: Eterm, dest: Eterm, msg: Eterm) -> Result<(), BadDest> {
+    if EXT_SEND.get().is_some_and(|f| f(dest, msg))
+        || crate::dist::control::send_remote(sender, dest, msg)
+    {
+        Ok(())
+    } else {
+        Err(BadDest)
+    }
 }
 
 /// Delivers an already-owned message (timers, ports, external threads).
@@ -2001,6 +2005,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
         crate::port::owner_exited(Eterm::from_port(port), me, r);
     }
     crate::net::prim_socket::owner_exited(me);
+    crate::dist::control::owner_exited(me);
     // Memory: heap blocks, fragments, MSO references, queued messages, stack.
     p.heap = ProcHeap::new(1);
     p.mbox.clear();

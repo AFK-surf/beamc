@@ -23,6 +23,7 @@ pub mod bif_ext;
 pub mod bignum;
 pub mod binary;
 mod closed_world_bifs;
+mod code_reg;
 mod ddll;
 pub mod dist;
 mod erts_debug;

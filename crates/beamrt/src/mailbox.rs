@@ -231,6 +231,18 @@ impl MsgQueue {
         self.prio_len
     }
 
+    pub(crate) fn terms(&self) -> impl Iterator<Item = Eterm> + '_ {
+        [PRIO_HEAD, ORD_HEAD].into_iter().flat_map(|head| {
+            std::iter::successors(self.nodes.get(head as usize), |node| {
+                self.nodes.get(node.next as usize)
+            })
+            .filter_map(|node| match &node.kind {
+                Kind::Msg(message) => Some(message.term),
+                _ => None,
+            })
+        })
+    }
+
     fn alloc(&mut self, kind: Kind) -> u32 {
         let n = QNode {
             prev: NIL,
