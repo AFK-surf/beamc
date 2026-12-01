@@ -21,3 +21,29 @@ jobs:
           cargo check --workspace --all-targets
           cargo test --workspace
           cargo clippy --workspace --all-targets -- -D warnings
+
+  proofs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install elan (Lean toolchain from proofs/lean-toolchain)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Cache Aeneas + Mathlib
+        uses: actions/cache@v4
+        with:
+          path: |
+            proofs/.deps
+            proofs/.lake/packages
+            ~/.cache/mathlib
+          key: proofs-deps-${{ hashFiles('proofs/lean-toolchain', 'proofs/lake-manifest.json', 'proofs/scripts/setup-aeneas.sh') }}
+      - name: Set up Aeneas, Charon and Mathlib
+        run: bash proofs/scripts/setup-aeneas.sh
+      - name: Rust toolchain for Charon
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' proofs/.deps/rust-toolchain)" --profile minimal --component rustc-dev,llvm-tools,rust-src
+      - name: Extracted models are up to date (charon + aeneas)
+        run: bash proofs/scripts/extract.sh --check
+      - name: Build and audit the proofs (no sorry, standard axioms only)
+        run: bash proofs/scripts/audit.sh

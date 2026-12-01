@@ -1,0 +1,18 @@
+name = "beamc_proofs"
+defaultTargets = ["BeamcProofs"]
+
+# Aeneas Lean library (nightly-2026.11.30-b434e6e). `scripts/setup-aeneas.sh` materialises it
+# under `.deps/aeneas` (reflink copy of the local cache, or a download of the release).
+[[require]]
+name = "aeneas"
+path = ".deps/aeneas"
+
+# Aeneas-generated models of `crates/beamc-core` (never edited by hand: `scripts/extract.sh`).
+[[lean_lib]]
+name = "BeamcCore"
+globs = ["BeamcCore.+"]
+
+# Hand-written specifications and proofs about the extracted models.
+[[lean_lib]]
+name = "BeamcProofs"
+globs = ["BeamcProofs", "BeamcProofs.+"]
