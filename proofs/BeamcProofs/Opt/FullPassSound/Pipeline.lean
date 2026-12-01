@@ -6,13 +6,26 @@ import BeamcProofs.Opt.FullPassSound.Tco
 namespace BeamcProofs.Opt.FullPassSound
 
 open Spec FullMachine
-open Sim.BeamToSsa.FullTrace (reductionMachine)
+open Sim.BeamToSsa.FullTrace (reductionMachine schedulerObs)
 open Mach (QuietRun ReductionCertificate RedsContract mach_bounded_preemption)
 
-def InfiniteTraceRefines (target source : StepFn S) (initial : S) : Prop :=
-  ∀ states events, InfiniteRun target initial states events →
-    ∃ originStates originEvents, InfiniteRun source initial originStates originEvents ∧
+def InfiniteTraceRefinesAt (target source : StepFn S) (targetStart sourceStart : S) : Prop :=
+  ∀ states events, InfiniteRun target targetStart states events →
+    ∃ originStates originEvents, InfiniteRun source sourceStart originStates originEvents ∧
       ∀ visible, VisiblePrefix originEvents visible ↔ VisiblePrefix events visible
+
+theorem InfiniteTraceRefinesAt.trans {a b c : StepFn S} {startA startB startC : S}
+    (ab : InfiniteTraceRefinesAt a b startA startB)
+    (bc : InfiniteTraceRefinesAt b c startB startC) :
+    InfiniteTraceRefinesAt a c startA startC := by
+  intro states events run
+  obtain ⟨midStates, midEvents, midRun, midPrefixes⟩ := ab states events run
+  obtain ⟨sourceStates, sourceEvents, sourceRun, sourcePrefixes⟩ := bc midStates midEvents midRun
+  exact ⟨sourceStates, sourceEvents, sourceRun, fun visible =>
+    (sourcePrefixes visible).trans (midPrefixes visible)⟩
+
+def InfiniteTraceRefines (target source : StepFn S) (initial : S) : Prop :=
+  InfiniteTraceRefinesAt target source initial initial
 
 theorem InfiniteTraceRefines.refl (step : StepFn S) (initial : S) :
     InfiniteTraceRefines step step initial :=
@@ -20,12 +33,8 @@ theorem InfiniteTraceRefines.refl (step : StepFn S) (initial : S) :
 
 theorem InfiniteTraceRefines.trans {a b c : StepFn S} {initial : S}
     (ab : InfiniteTraceRefines a b initial) (bc : InfiniteTraceRefines b c initial) :
-    InfiniteTraceRefines a c initial := by
-  intro states events run
-  obtain ⟨midStates, midEvents, midRun, midPrefixes⟩ := ab states events run
-  obtain ⟨sourceStates, sourceEvents, sourceRun, sourcePrefixes⟩ := bc midStates midEvents midRun
-  exact ⟨sourceStates, sourceEvents, sourceRun, fun visible =>
-    (sourcePrefixes visible).trans (midPrefixes visible)⟩
+    InfiniteTraceRefines a c initial :=
+  InfiniteTraceRefinesAt.trans ab bc
 
 def QuietRunRefines (target source : StepFn (State World)) : Prop :=
   ∀ (pointId : State World → Nat) (edges : Nat → Nat → Prop) (checks : Nat → Prop)
@@ -158,5 +167,223 @@ theorem full_opt_pipeline_sound (passes : List CertifiedPass) (runtime : Runtime
     optimize_quiet_refines passes runtime source pointId edges checks run
   exact Nat.le_trans bound
     (mach_bounded_preemption _ rankBound cert contract k before after sourceRun)
+
+/-- A callable MFA and its boxed BEAM arguments. Each program resolves the
+MFA to its own entry PC. Internal PCs and raw worker registers cannot be used
+to launch the same call on both programs. -/
+structure ExportedCall where
+  modAtom : Nat
+  funAtom : Nat
+  args : List FullVal
+
+def ExportedCall.entry (call : ExportedCall) (program : FullSsa.Program) : Option Point :=
+  if call.args.all (CallRep.accepts .term) then
+    match program.exports call.modAtom call.funAtom call.args.length with
+    | .function pc => some ⟨call.modAtom, pc⟩
+    | _ => none
+  else none
+
+/-- A scheduler certificate belongs to one machine. The CFG, reduction sites
+and rank bound may change when an optimizer inserts or moves instructions. -/
+structure PreemptionCertificate (step : StepFn (State World)) where
+  pointId : State World → Nat
+  edges : Nat → Nat → Prop
+  checks : Nat → Prop
+  rankBound : Nat
+  rank : ReductionCertificate (reductionMachine step pointId edges checks) rankBound
+  contract : RedsContract (reductionMachine step pointId edges checks)
+
+theorem PreemptionCertificate.bounded {step : StepFn (State World)}
+    (cert : PreemptionCertificate step) {n : Nat} {before after : State World}
+    (run : QuietRun (reductionMachine step cert.pointId cert.edges cert.checks) n before after) :
+    n ≤ before.process.reds * (cert.rankBound + 1) + cert.rankBound :=
+  mach_bounded_preemption _ cert.rankBound cert.rank cert.contract n before after run
+
+private theorem quietRun_cost {M : Mach.RedsMachine} {bound : Nat}
+    (cert : ReductionCertificate M bound) (contract : RedsContract M)
+    {n : Nat} {before after : M.St} (run : QuietRun M n before after) :
+    M.reds after ≤ M.reds before ∧
+      n + Mach.potential M cert after ≤ Mach.potential M cert before := by
+  induction run with
+  | zero => simp
+  | @succ n before mid after first _ ih =>
+    have cost := Mach.potential_decreases M bound cert contract before mid first
+    have reds : M.reds mid ≤ M.reds before := by
+      by_cases check : M.isRedsNode (M.pc before)
+      · exact Nat.le_of_lt (contract.atReds _ _ first check)
+      · exact Nat.le_of_eq (contract.notReds _ _ first check)
+    refine ⟨Nat.le_trans ih.1 reds, ?_⟩
+    have prior := ih.2
+    omega
+
+private theorem quietStep_cost {target source : StepFn (State World)}
+    (quiet : QuietRunRefines target source) (cert : PreemptionCertificate source)
+    {before after : State World} {trace : Trace} (take : target before = .next trace after)
+    (silent : schedulerObs trace = none) :
+    after.process.reds ≤ before.process.reds ∧
+      (after.process.reds = before.process.reds →
+        cert.rank.rank (cert.pointId after) < cert.rank.rank (cert.pointId before)) := by
+  let M := reductionMachine target cert.pointId cert.edges cert.checks
+  have run : QuietRun M 1 before after := .succ ⟨trace, take, silent⟩ (.zero (M := M) after)
+  obtain ⟨n, positive, path⟩ := quiet cert.pointId cert.edges cert.checks run
+  obtain ⟨reds, cost⟩ := quietRun_cost cert.rank cert.contract path
+  change after.process.reds ≤ before.process.reds at reds
+  change n + (after.process.reds * (cert.rankBound + 1) + cert.rank.rank (cert.pointId after)) ≤
+    before.process.reds * (cert.rankBound + 1) + cert.rank.rank (cert.pointId before) at cost
+  exact ⟨reds, fun eq => by rw [eq] at cost; omega⟩
+
+private def stepCharges (step : StepFn (State World)) (before : State World) : Bool :=
+  match step before with
+  | .next trace after => (schedulerObs trace).isSome || decide (after.process.reds < before.process.reds)
+  | _ => false
+
+/-- An older pass provides a quiet source replay with identical endpoints.
+Use its source rank to build a target certificate over the actual target
+transitions, including any shortcuts around source program points. -/
+def QuietRunRefines.preemption {target source : StepFn (State World)}
+    (quiet : QuietRunRefines target source) (cert : PreemptionCertificate source) :
+    PreemptionCertificate target := by
+  let pointId := fun (s : State World) =>
+    2 * cert.rank.rank (cert.pointId s) + (if stepCharges target s then 1 else 0)
+  let edges := fun u v => ∃ before trace after, target before = .next trace after ∧
+    pointId before = u ∧ pointId after = v
+  let checks := fun pc => pc % 2 = 1
+  let rank := fun pc => min cert.rankBound (pc / 2)
+  have atRank (s : State World) : rank (pointId s) = cert.rank.rank (cert.pointId s) := by
+    have half : pointId s / 2 = cert.rank.rank (cert.pointId s) := by
+      unfold pointId
+      split <;> omega
+    exact (congrArg (min cert.rankBound) half).trans
+      (Nat.min_eq_right (cert.rank.bounded _))
+  have atCheck (s : State World) : checks (pointId s) ↔ stepCharges target s = true := by
+    unfold checks pointId
+    split <;> simp_all <;> omega
+  have quietCheck {before after : State World} {trace : Trace}
+      (take : target before = .next trace after) (silent : schedulerObs trace = none) :
+      checks (pointId before) ↔ after.process.reds < before.process.reds := by
+    rw [atCheck before]
+    simp [stepCharges, take, silent]
+  refine ⟨pointId, edges, checks, cert.rankBound, ⟨rank, fun _ => Nat.min_le_left _ _, ?_⟩, ?_⟩
+  · rintro _ _ ⟨before, trace, after, take, rfl, rfl⟩ nonCheck
+    have silent : schedulerObs trace = none := by
+      cases obs : schedulerObs trace with
+      | none => rfl
+      | some result =>
+        exact (nonCheck ((atCheck before).mpr (by simp [stepCharges, take, obs]))).elim
+    have cost := quietStep_cost quiet cert take silent
+    have equal := Nat.le_antisymm cost.1 (Nat.le_of_not_gt (fun lt =>
+      nonCheck ((quietCheck take silent).mpr lt)))
+    rw [atRank after, atRank before]
+    exact cost.2 equal
+  · constructor
+    · rintro before _ after ⟨trace, take, _⟩
+      exact ⟨before, trace, after, take, rfl, rfl⟩
+    · rintro _ _ ⟨trace, take, silent⟩ checked
+      exact (quietCheck take silent).mp checked
+    · rintro _ _ ⟨trace, take, silent⟩ nonCheck
+      exact Nat.le_antisymm (quietStep_cost quiet cert take silent).1
+        (Nat.le_of_not_gt (fun lt => nonCheck ((quietCheck take silent).mpr lt)))
+
+/-- An optimization can change the representation and location of internal
+states. It must start the simulation on each exported call and carry forward
+the scheduler guarantee using a certificate for the transformed program. -/
+structure ProgramPass where
+  apply : FullSsa.Program → FullSsa.Program
+  simulation : ∀ (runtime : Runtime World) (program : FullSsa.Program),
+    StutteringSimulation (FullSsa.step runtime (apply program)) (FullSsa.step runtime program)
+  exports : ∀ (program : FullSsa.Program) (call : ExportedCall),
+    (call.entry (apply program)).isSome = (call.entry program).isSome
+  initial : ∀ (runtime : Runtime World) (program : FullSsa.Program)
+    (call : ExportedCall) (process : Process World) {target source : Point},
+    call.entry (apply program) = some target → call.entry program = some source →
+    (simulation runtime program).related (State.initial target process call.args)
+      (State.initial source process call.args)
+  preemption : ∀ (runtime : Runtime World) (program : FullSsa.Program),
+    PreemptionCertificate (FullSsa.step runtime program) →
+    PreemptionCertificate (FullSsa.step runtime (apply program))
+
+def CertifiedPass.toProgramPass (pass : CertifiedPass)
+    (sameExports : ∀ program, (pass.apply program).exports = program.exports) : ProgramPass where
+  apply := pass.apply
+  simulation := pass.simulation
+  exports := fun program call => by simp only [ExportedCall.entry, sameExports]
+  initial := by
+    intro World runtime program call process target source ht hs
+    have same : call.entry (pass.apply program) = call.entry program := by
+      simp only [ExportedCall.entry, sameExports]
+    rw [same, hs] at ht
+    cases ht
+    exact pass.initial runtime program _
+  preemption := fun runtime program cert => (pass.quiet runtime program).preemption cert
+
+structure ProgramPipelineSound (runtime : Runtime World) (source target : FullSsa.Program) : Prop where
+  exports : ∀ call : ExportedCall, (call.entry target).isSome = (call.entry source).isSome
+  finite : ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+    call.entry target = some t → call.entry source = some s →
+    ObservableTraceRefines (executionTraces runtime target (State.initial t process call.args))
+      (executionTraces runtime source (State.initial s process call.args))
+  infinite : ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+    call.entry target = some t → call.entry source = some s →
+    InfiniteTraceRefinesAt (FullSsa.step runtime target) (FullSsa.step runtime source)
+      (State.initial t process call.args) (State.initial s process call.args)
+  preemption : PreemptionCertificate (FullSsa.step runtime source) →
+    Nonempty (PreemptionCertificate (FullSsa.step runtime target))
+
+theorem ProgramPass.sound (pass : ProgramPass) (runtime : Runtime World) (source : FullSsa.Program) :
+    ProgramPipelineSound runtime source (pass.apply source) where
+  exports := pass.exports source
+  finite := by
+    intro call process t s ht hs
+    exact (pass.simulation runtime source).finite (pass.initial runtime source call process ht hs)
+  infinite := by
+    intro call process t s ht hs states events run
+    exact (pass.simulation runtime source).infinite (pass.initial runtime source call process ht hs) run
+  preemption := fun cert => ⟨pass.preemption runtime source cert⟩
+
+theorem ProgramPipelineSound.refl (runtime : Runtime World) (program : FullSsa.Program) :
+    ProgramPipelineSound runtime program program where
+  exports := fun _ => rfl
+  finite := by
+    intro call process t s ht hs
+    rw [ht] at hs
+    cases hs
+    exact TraceRefines.refl _
+  infinite := by
+    intro call process t s ht hs
+    rw [ht] at hs
+    cases hs
+    exact InfiniteTraceRefines.refl _ _
+  preemption := fun cert => ⟨cert⟩
+
+private theorem intermediateEntry {middle target : FullSsa.Program} {call : ExportedCall}
+    {t : Point} (ht : call.entry target = some t)
+    (exports : (call.entry target).isSome = (call.entry middle).isSome) :
+    ∃ m, call.entry middle = some m := by
+  cases hm : call.entry middle with
+  | none => simp [ht, hm] at exports
+  | some m => exact ⟨m, rfl⟩
+
+theorem ProgramPipelineSound.trans {runtime : Runtime World} {a b c : FullSsa.Program}
+    (ab : ProgramPipelineSound runtime a b) (bc : ProgramPipelineSound runtime b c) :
+    ProgramPipelineSound runtime a c where
+  exports := fun call => (bc.exports call).trans (ab.exports call)
+  finite := by
+    intro call process t s ht hs
+    obtain ⟨_, hm⟩ := intermediateEntry ht (bc.exports call)
+    exact TraceRefines.trans (bc.finite call process ht hm) (ab.finite call process hm hs)
+  infinite := by
+    intro call process t s ht hs
+    obtain ⟨_, hm⟩ := intermediateEntry ht (bc.exports call)
+    exact (bc.infinite call process ht hm).trans (ab.infinite call process hm hs)
+  preemption := fun cert => (ab.preemption cert).elim bc.preemption
+
+def optimizePrograms (passes : List ProgramPass) (source : FullSsa.Program) : FullSsa.Program :=
+  passes.foldl (fun program pass => pass.apply program) source
+
+theorem optimizePrograms_sound (passes : List ProgramPass) (runtime : Runtime World)
+    (source : FullSsa.Program) : ProgramPipelineSound runtime source (optimizePrograms passes source) := by
+  induction passes generalizing source with
+  | nil => exact ProgramPipelineSound.refl runtime source
+  | cons pass rest ih => exact (pass.sound runtime source).trans (ih (pass.apply source))
 
 end BeamcProofs.Opt.FullPassSound
