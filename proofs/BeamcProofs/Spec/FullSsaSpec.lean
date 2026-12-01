@@ -62,6 +62,13 @@ inductive Block where
 structure Program where
   blocks : Nat → Array Block
   exports : Exports
+  atomTable : List String := []
+
+/-- Caller-sensitive runtime dispatch must use the loader names from the
+same linked atom namespace as the compiler. -/
+def Program.LoaderAtomsAgree (p : Program) (atoms : CallerSensitiveAtoms) : Prop :=
+  p.atomTable[atoms.erlang]? = some "erlang" ∧
+    p.atomTable[atoms.loadNif]? = some "load_nif"
 
 /-- Bind fresh local definitions to the next block's parameter slots. RHS values
 were all evaluated in the previous block; updating the parameter vector can't

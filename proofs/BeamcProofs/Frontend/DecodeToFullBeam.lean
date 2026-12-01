@@ -37,6 +37,7 @@ def projectModule (link : Linkage) (m : BeamModule) (literals : List (Option Ful
       let entries := entries.toArray
       return {
         code := fun atom => if atom = ctx.modAtom then code else #[]
+        atomTable := link.names
         exports := fun modAtom funAtom arity =>
           if modAtom = ctx.modAtom then
             match entries.findSome? (fun (key, pc) =>

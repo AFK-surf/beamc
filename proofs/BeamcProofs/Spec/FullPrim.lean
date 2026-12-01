@@ -53,6 +53,12 @@ inductive Prim where
   | move
   | discard
   | add | sub | mul
+  | intDiv (raw : Bool)
+  | intRem (raw : Bool)
+  | makeTuple
+  | tupleGet (index : Nat)
+  | consHead | consTail
+  | isFloat
   | requireExact
   | requireComparison (op : Comparison) (atomNames : List String)
   | boxI64 | unboxI64
@@ -187,13 +193,41 @@ private def arithmetic (f : Int → Int → Int) (process : Process World) :
   | [_, _] => .failed ⟨.error, .atom atomBadarith, .nil⟩ process
   | _ => .malformed
 
-def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World) :
+private def divRem (rem raw : Bool) (process : Process World) : List FullVal → PrimOutcome World
+  | [.int lhs, .int rhs] =>
+    if raw then .malformed
+    else if rhs = 0 then .failed ⟨.error, .atom atomBadarith, .nil⟩ process
+    else .values [.int (if rem then lhs.tmod rhs else lhs.tdiv rhs)] process
+  | [.i64 lhs, .i64 rhs] =>
+    if !raw then .malformed
+    else if rhs.toInt = 0 ∨
+      (rem = false ∧ lhs.toInt = Int64.minValue.toInt ∧ rhs.toInt = -1) then
+      .failed ⟨.error, .atom atomBadarith, .nil⟩ process
+    else
+      let result := if rem then lhs.toInt.tmod rhs.toInt else lhs.toInt.tdiv rhs.toInt
+      .values [.i64 (Int64.ofInt result)] process
+  | [_, _] =>
+    if raw then .malformed else .failed ⟨.error, .atom atomBadarith, .nil⟩ process
+  | _ => .malformed
+
+@[simp] private def evalIndependent (runtime : Runtime World) (process : Process World) :
     Prim → List FullVal → PrimOutcome World
   | .move, [value] => .values [value] process
   | .discard, [_] => .values [] process
   | .add, args => arithmetic (· + ·) process args
   | .sub, args => arithmetic (· - ·) process args
   | .mul, args => arithmetic (· * ·) process args
+  | .intDiv raw, args => divRem false raw process args
+  | .intRem raw, args => divRem true raw process args
+  | .makeTuple, args => .values [.tuple args] process
+  | .tupleGet index, [.tuple values] =>
+    match values[index]? with
+    | some value => .values [value] process
+    | none => .malformed
+  | .consHead, [.cons head _] => .values [head] process
+  | .consTail, [.cons _ tail] => .values [tail] process
+  | .isFloat, [.floatBits _] => .values [.bool true] process
+  | .isFloat, [_] => .values [.bool false] process
   | .boxI64, [.i64 value] => .values [.int value.toInt] process
   | .unboxI64, [.int value] =>
     if fixMin ≤ value ∧ value ≤ fixMax then .values [.i64 (Int64.ofInt value)] process
@@ -279,19 +313,6 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
     .failed (taggedError atomBadmap value) process
   | .getMapElements, args => mapGetMany true process args
   | .hasMapFields, args => mapGetMany false process args
-  | .putRecord layout true keys, args =>
-    if layout.accessible caller then
-      match updateFields layout.defaults keys args with
-      | some fields => .values [.record layout.modAtom layout.nameAtom layout.visibility fields] process
-      | none => .failed badarg process
-    else .failed badarg process
-  | .putRecord layout false keys, original@(.record modAtom nameAtom visibility fields) :: vals =>
-    if layout.modAtom == modAtom && layout.nameAtom == nameAtom && layout.accessible caller then
-      match updateFields fields keys vals with
-      | some updated => .values [.record modAtom nameAtom visibility updated] process
-      | none => .failed badarg process
-    else .failed (taggedError atomBadrecord original) process
-  | .putRecord _ false _, value :: _ => .failed (taggedError atomBadrecord value) process
   | .updateRecord size indices, .tuple fields :: vals =>
     if fields.length = size then
       match updateTuple fields indices vals with
@@ -299,19 +320,7 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
       | none => .failed badarg process
     else .failed badarg process
   | .updateRecord .., _ :: _ => .failed badarg process
-  | .getRecordElements keys, [.record modAtom _ visibility fields] =>
-    if caller == modAtom || visibility == .exportedFields then
-      match keys.mapM (fun key => fields.findSome? fun (k, v) => if k = key then some v else none) with
-      | some vals => .values vals process
-      | none => .failed badarg process
-    else .failed badarg process
-  | .getRecordElements _, [_] => .failed badarg process
   | .makeFun target, env => .values [.fn target env] process
-  | .callBif modAtom funAtom, args =>
-    let (outcome, updated, ev) := runtime.callBif process caller modAtom funAtom args
-    match outcome with
-    | .returned val => .values [val] updated [ev]
-    | .raised exc => .failed exc updated [ev]
   | .send, [destination, msg] =>
     let (result, world) := runtime.send process.world process.pid destination msg
     match result with
@@ -341,5 +350,44 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
     | none => .malformed
   | .gcSafepoint words, [] => .values [] process [.evGcSafepoint words]
   | _, _ => .malformed
+
+/-- Module identity is observable only to caller-sensitive BIF dispatch and
+operations that access native record fields. -/
+def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (op : Prim) (args : List FullVal) : PrimOutcome World :=
+  match op with
+  | .putRecord layout create keys =>
+    match create, args with
+    | true, vals =>
+      if layout.accessible caller then
+        match updateFields layout.defaults keys vals with
+        | some fields =>
+          .values [.record layout.modAtom layout.nameAtom layout.visibility fields] process
+        | none => .failed badarg process
+      else .failed badarg process
+    | false, original@(.record modAtom nameAtom visibility fields) :: vals =>
+      if layout.modAtom == modAtom && layout.nameAtom == nameAtom && layout.accessible caller then
+        match updateFields fields keys vals with
+        | some updated => .values [.record modAtom nameAtom visibility updated] process
+        | none => .failed badarg process
+      else .failed (taggedError atomBadrecord original) process
+    | false, value :: _ => .failed (taggedError atomBadrecord value) process
+    | false, [] => .malformed
+  | .getRecordElements keys =>
+    match args with
+    | [.record modAtom _ visibility fields] =>
+      if caller == modAtom || visibility == .exportedFields then
+        match keys.mapM (fun key => fields.findSome? fun (k, v) => if k = key then some v else none) with
+        | some vals => .values vals process
+        | none => .failed badarg process
+      else .failed badarg process
+    | [_] => .failed badarg process
+    | _ => .malformed
+  | .callBif modAtom funAtom =>
+    let (outcome, updated, ev) := runtime.callBif process caller modAtom funAtom args
+    match outcome with
+    | .returned val => .values [val] updated [ev]
+    | .raised exc => .failed exc updated [ev]
+  | _ => evalIndependent runtime process op args
 
 end BeamcProofs.Spec

@@ -37,7 +37,7 @@ def lower : FullBeam.Instr → FullSsa.Block
 the register file by its parameter vector. Program points and module ids are retained,
 including those in suspended continuations and handler landing pads. -/
 def compile (p : FullBeam.Program) : FullSsa.Program :=
-  ⟨fun modAtom => (p.code modAtom).map lower, p.exports⟩
+  ⟨fun modAtom => (p.code modAtom).map lower, p.exports, p.atomTable⟩
 
 @[simp] theorem lowerOperand_read (regs : RegFile) (src : FullBeam.Src) :
     (lowerOperand src).read regs = src.read regs := by
