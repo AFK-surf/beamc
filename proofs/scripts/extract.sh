@@ -107,9 +107,12 @@ slice_starts() {
       echo "crate::opt::facts::meet"
       echo "crate::opt::facts::well_formed"
       echo "crate::opt::facts::arith_proven_small"
+      echo "crate::opt::facts::check_function"
       echo "crate::opt::regcheck::check_assignments"
       echo "crate::opt::regcheck::allocatable"
       echo "crate::opt::regcheck::check_interference"
+      echo "crate::opt::regcheck::liveness_is_postfix"
+      echo "crate::opt::regcheck::missing_location"
       # CoreSSA well-formedness checker (`verify_function` without its error string). It
       # lives in this slice because it translates the same `ssa` types (a second slice would
       # clash on Aeneas' global `instDiscriminant*` instance names).

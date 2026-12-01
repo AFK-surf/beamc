@@ -16,8 +16,10 @@ import BeamcProofs.EncodeX86.Complete
 import BeamcProofs.EncodePatch
 import BeamcProofs.Opt.NothrowSound
 import BeamcProofs.Opt.FactsSound
+import BeamcProofs.Opt.FactsCheckSound
 import BeamcProofs.Opt.RegCheckSound
 import BeamcProofs.Opt.RegCheckInterf
+import BeamcProofs.Opt.RegCheckLiveness
 import BeamcProofs.Spec.Value
 import BeamcProofs.Spec.BeamSpec
 import BeamcProofs.Spec.SsaSpec
