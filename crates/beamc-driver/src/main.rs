@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use beamc_driver::cas::Cas;
 use beamc_driver::link::{host_target, link, link_executable, LinkOptions};
 use beamc_driver::{
-    append_entry_glue, compile_beams_cas_timed, compile_beams_timed, entry_xentry_symbol,
-    parse_target, write_object, Timings,
+    append_entry_glue, compile_beams_cas_timed, compile_beams_timed, decode_beam,
+    entry_xentry_symbol, parse_target, write_object, Timings,
 };
 
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64] [-o out] \
@@ -132,7 +132,7 @@ fn main() {
     let default_entry: Option<(String, u16)> = if emit_exe && entry.is_none() && extra.is_empty() {
         slices
             .first()
-            .and_then(|b| beamc_core::beam::decode_module(b).ok())
+            .and_then(|b| decode_beam(b).ok())
             .and_then(|m| {
                 let has = |a: u32| {
                     m.exports.iter().any(|e| {

@@ -12,7 +12,7 @@ use beamc_core::abi;
 use beamc_core::beam::etf::{decode_etf, EtfNode};
 use beamc_core::beam::inflate::zlib_decompress;
 use beamc_core::beam::opcodes::{self, OPCODES};
-use beamc_core::beam::{decode_module, BeamArg, BeamModule, BeamProgram};
+use beamc_core::beam::{decode_module, BeamArg, BeamInstr, BeamModule, BeamProgram};
 use beamc_core::ssa::{
     lift_program, verify_function, BlockId, CallConv, FuncId, LitNode, PrimOp, RecordRef, SsaBlock,
     SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType, WELL_KNOWN_ATOM_NAMES,
@@ -93,6 +93,48 @@ fn term_kind(t: &SsaTerm) -> String {
         .next()
         .unwrap()
         .to_string()
+}
+
+#[test]
+fn lift_guard_bif_failure_uses_proven_operand_types() {
+    let mut module = load(&local_fixture("guard_types.beam"));
+    let ssa = lift(vec![module.clone()]);
+    for (name, bif) in [("guarded", "is_map_key"), ("guarded_size", "tuple_size")] {
+        let function = func(&ssa, &module.name, name, 1);
+        assert!(instrs(function).any(|ins| matches!(ins,
+            SsaInstr::CallBif { fun_atom, exc: None, .. } if *fun_atom == atom(&ssa, bif)
+        )));
+    }
+
+    // The failed type test reaches the same block without proving the map type.
+    let mut joined = module.clone();
+    let guard = joined
+        .code
+        .iter_mut()
+        .find(|i| i.opcode == opcodes::OP_IS_MAP)
+        .unwrap();
+    guard.args[0] = BeamArg::Label(3);
+    let err = lift_program(&BeamProgram { modules: vec![joined] }).unwrap_err();
+    assert_eq!(err.stage, "ssa_lift");
+    assert!(err.message.contains("register undefined on edge"));
+
+    // An overwrite between the branch's type test and its BIF makes the
+    // failure edge reachable. Its destination still reads undefined x1.
+    let bif = module
+        .code
+        .iter()
+        .position(|i| i.opcode == opcodes::OP_BIF2)
+        .unwrap();
+    module.code.insert(
+        bif,
+        BeamInstr {
+            opcode: opcodes::OP_MOVE,
+            args: vec![BeamArg::Nil, BeamArg::XReg(0)],
+        },
+    );
+    let err = lift_program(&BeamProgram { modules: vec![module] }).unwrap_err();
+    assert_eq!(err.stage, "ssa_lift");
+    assert!(err.message.contains("register undefined on edge"));
 }
 
 // ---------------------------------------------------------------------------------- decoder

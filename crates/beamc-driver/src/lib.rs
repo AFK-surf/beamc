@@ -13,14 +13,48 @@ pub mod v3_cache;
 
 pub use pipeline::Timings;
 
+use std::io::Read;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use beamc_core::abi;
+use beamc_core::beam::{self, BeamModule};
 use beamc_core::encode::{CompiledProgram, DefinedSymbol, RelocKind, Relocation, SymSection};
 use beamc_core::ssa::SsaProgram;
 use beamc_core::witness::{FuncRegAllocWitness, ProgramWitness};
 use beamc_core::{CompileError, Target};
+
+/// Decode a BEAM input, including whole-file gzip compression from OTP's `compressed` option.
+/// The core validates the resulting IFF payload in both cases.
+pub fn decode_beam(raw: &[u8]) -> Result<BeamModule, CompileError> {
+    if !raw.starts_with(&[0x1f, 0x8b]) {
+        return beam::decode_module(raw);
+    }
+
+    let mut gzip = flate2::bufread::MultiGzDecoder::new(raw);
+    let mut header = [0; 12];
+    let gzip_error = |e| CompileError::new("decode", format!("gzip BEAM: {e}"));
+    gzip.read_exact(&mut header).map_err(gzip_error)?;
+    if &header[..4] != b"FOR1" || &header[8..] != b"BEAM" {
+        return beam::decode_module(&header);
+    }
+
+    // FOR1 includes the four-byte BEAM tag in its size. Read one byte beyond the
+    // declared payload so the decoder checks the gzip trailer at EOF.
+    let size = u32::from_be_bytes(header[4..8].try_into().unwrap());
+    let payload_len = u64::from(size.saturating_sub(4));
+    let mut bytes = header.to_vec();
+    gzip.take(payload_len + 1)
+        .read_to_end(&mut bytes)
+        .map_err(gzip_error)?;
+    if bytes.len() as u64 != u64::from(size) + 8 {
+        return Err(CompileError::new(
+            "decode",
+            "gzip BEAM: inflated data differs from the FOR1 size".into(),
+        ));
+    }
+    beam::decode_module(&bytes)
+}
 
 /// Serialize a compiled program in the target's native relocatable object format.
 pub fn write_object(p: &CompiledProgram) -> Result<Vec<u8>, String> {

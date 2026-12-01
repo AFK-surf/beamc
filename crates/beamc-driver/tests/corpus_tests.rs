@@ -472,6 +472,28 @@ fn extra_corpus_dirs_full_pipeline() {
     assert!(panics.is_empty(), "{}", panics.join("\n"));
 }
 
+#[test]
+fn gzip_wrapped_beam_emits_the_same_object() {
+    use beamc_driver::{cas::Cas, compile_beams_cas};
+    use flate2::{write::GzEncoder, Compression};
+    use std::io::Write;
+
+    let unit = bundled_units().into_iter().next().unwrap();
+    let raw = std::fs::read(&unit.files[0]).unwrap();
+    let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
+    gzip.write_all(&raw).unwrap();
+    let mut wrapped = gzip.finish().unwrap();
+    let cache = Cas::open(work_dir("gzip-wrapped-beam")).unwrap();
+    let compile = |input: &[u8]| {
+        compile_beams_cas(&[input], Target::LinuxX86_64, true, &cache, b"opt")
+    };
+    assert_eq!(compile(&wrapped).unwrap().0, compile(&raw).unwrap().0);
+
+    let crc = wrapped.len() - 8;
+    wrapped[crc] ^= 1;
+    assert!(compile(&wrapped).is_err());
+}
+
 /// Track 6E R2: closed-world CAS makes a one-module change in an N-module program reuse
 /// the cached whole-program object directly (byte-identical) on the no-change path, and
 /// the per-function IRC witnesses on the one-change path. End-to-end linkable object is

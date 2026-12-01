@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 beamc-core = { path = "../beamc-core" }
 beamc-oracle = { path = "../beamc-oracle" }
+flate2 = "1"
 mimalloc = { version = "0.1", default-features = false }
 
 [dev-dependencies]

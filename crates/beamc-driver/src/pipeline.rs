@@ -212,8 +212,7 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> R + Sync)
 
 /// Decode every `.beam` concurrently (module order preserved; first error wins).
 pub fn decode_all(raw: &[&[u8]]) -> Result<BeamProgram, CompileError> {
-    let decoded: Vec<Result<BeamModule, CompileError>> =
-        par_map(raw, |_, b| beamc_core::beam::decode_module(b));
+    let decoded: Vec<Result<BeamModule, CompileError>> = par_map(raw, |_, b| crate::decode_beam(b));
     let mut modules = Vec::with_capacity(decoded.len());
     for m in decoded {
         modules.push(m?);

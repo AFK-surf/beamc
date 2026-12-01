@@ -52,8 +52,8 @@ use crate::abi::{
     CTX_OFF_HEAP_LIMIT, CTX_OFF_STACK_LIMIT, CTX_OFF_X_EXTRA, CTX_OFF_X_REGS, CTX_X_MAX_ARGS,
     CTX_X_REG_COUNT, HDR_BIGNUM_NEG,
     HDR_BIGNUM_POS, HDR_HEAP_BIN, HDR_REFC_BIN, HDR_SUB_BIN, HDR_EXPORT, HDR_EXT_PID, HDR_EXT_PORT, HDR_EXT_REF, HDR_FLOAT, HDR_FUN,
-    HDR_MAP, HDR_NATIVE_RECORD, HDR_REF, HDR_SUBTAG_MASK, HDR_TUPLE, TAG_PRIMARY_BOXED,
-    TAG_PRIMARY_LIST, TERM_NIL, TERM_THE_NON_VALUE,
+    HDR_MAP, HDR_NATIVE_RECORD, HDR_REF, HDR_RESOURCE_BIN, HDR_SUBTAG_MASK, HDR_TUPLE,
+    TAG_PRIMARY_BOXED, TAG_PRIMARY_LIST, TERM_NIL, TERM_THE_NON_VALUE,
 };
 use crate::lower_rt::{
     across_set, block_live_detail, bs_const_bits, bs_match_code, bs_webs, union_sorted,
@@ -5074,6 +5074,7 @@ fn sel_type_test(s: &mut Sel, t: TypeTest, v: ValId, dst: ValId) -> Result<(), C
         TypeTest::Reference => {
             subtags.push(HDR_REF);
             subtags.push(HDR_EXT_REF);
+            subtags.push(HDR_RESOURCE_BIN);
         }
         TypeTest::Nil => eqs.push(TERM_NIL),
         TypeTest::List => {
