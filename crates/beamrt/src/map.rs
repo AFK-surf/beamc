@@ -169,14 +169,31 @@ fn flat_key_index(keys: &[u64], k: Eterm) -> Option<usize> {
 }
 
 #[inline]
+fn small_key_bounds(keys: &[u64]) -> bool {
+    // In exact order, small integers occupy one interval between the negative
+    // bignums and the positive bignums. An ordered map with two small endpoints
+    // therefore consists entirely of small keys.
+    keys.len() >= 16 && Eterm(keys[0]).is_small() && Eterm(keys[keys.len() - 1]).is_small()
+}
+
+#[inline]
+fn ordered_small_key_index(keys: &[u64], k: Eterm) -> Option<usize> {
+    // The signed tagged words have the same order as their small integer values.
+    let index = keys.partition_point(|&word| (word as i64) < k.0 as i64);
+    (keys.get(index) == Some(&k.0)).then_some(index)
+}
+
+#[inline]
 pub(crate) fn flat_get(keys: &[u64], vals: &[u64], k: Eterm) -> Option<Eterm> {
     flat_key_index(keys, k).map(|i| Eterm(vals[i]))
 }
 
 pub fn get(m: Eterm, k: Eterm) -> Option<Eterm> {
-    let (kind, _) = meta(m);
-    if kind == KIND_FLAT {
-        return flat_get(flat_keys(m), flat_vals(m), k);
+    if let Some((keys, values)) = flat_parts(m) {
+        if k.is_small() && small_key_bounds(keys) && !heap::is_literal(m.ptr_addr()) {
+            return ordered_small_key_index(keys, k).map(|i| Eterm(values[i]));
+        }
+        return flat_get(keys, values, k);
     }
     hamt_get(m, k)
 }
@@ -395,6 +412,40 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
         return put_many_large_flat(a, m, pairs, exact);
     }
 
+    if exact && has_ordered_flat_parts(m) {
+        let small_keys = small_key_bounds(keys);
+        let mut values_to_write = [core::mem::MaybeUninit::uninit(); FLAT_MAX];
+        let mut changed = 0u32;
+        for &(key, value) in pairs {
+            let index = if small_keys && key.is_small() {
+                ordered_small_key_index(keys, key)
+            } else {
+                flat_key_index(keys, key)
+            }
+            .ok_or(key)?;
+            let bit = 1 << index;
+            if values[index] == value.0 {
+                changed &= !bit;
+            } else {
+                values_to_write[index].write(value);
+                changed |= bit;
+            }
+        }
+        if changed == 0 {
+            return Ok(m);
+        }
+        let edits = core::iter::from_fn(|| {
+            if changed == 0 {
+                return None;
+            }
+            let index = changed.trailing_zeros() as usize;
+            changed &= changed - 1;
+            // Setting an index's bit follows initialization of its value.
+            Some((index, unsafe { values_to_write[index].assume_init() }))
+        });
+        return Ok(replace_flat(a, m, keys.len(), edits));
+    }
+
     let mut replaced = [None; FLAT_MAX];
     let mut added = [(Eterm::NIL, Eterm::NIL); FLAT_MAX];
     let mut nadded = 0;
@@ -423,8 +474,7 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
         }
     }
 
-    let ordered = has_ordered_flat_parts(m);
-    if ordered {
+    if !exact && has_ordered_flat_parts(m) {
         if nadded == 0 {
             if replaced[..keys.len()]
                 .iter()
@@ -837,6 +887,11 @@ mod tests {
         assert_eq!(get(original, key(4)), Some(key(-4)));
         assert_eq!(get(result, key(4)), Some(key(700)));
         assert_eq!(get(result, key(1)), Some(key(600)));
+
+        let restore = [(key(4), key(500)), (key(4), key(-4))];
+        let used = heap.used_words();
+        assert_eq!(put_many(&mut heap, original, &restore, true), Ok(original));
+        assert_eq!(heap.used_words(), used);
 
         let missing = [(key(4), key(0)), (key(99), key(0)), (key(31), key(0))];
         let used = heap.used_words();

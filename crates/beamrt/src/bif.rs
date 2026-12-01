@@ -3211,11 +3211,15 @@ fn index() -> &'static BifIndex {
 /// BIF index for `{M, F, A}` (atoms), used by compiled code through `beamrt_call_bif`.
 #[inline]
 pub fn lookup(m: Eterm, f: Eterm, arity: usize) -> Option<usize> {
-    if !m.is_atom() || !f.is_atom() || arity > 255 {
+    if !m.is_atom() || !f.is_atom() {
         return None;
     }
-    let (m, f) = (m.atom_id(), f.atom_id());
-    if (m | f) as u64 >= 1 << BifIndex::ATOM_BITS {
+    lookup_atoms(m.atom_id(), f.atom_id(), arity)
+}
+
+#[inline]
+pub(crate) fn lookup_atoms(m: u32, f: u32, arity: usize) -> Option<usize> {
+    if arity > 255 || (m | f) as u64 >= 1 << BifIndex::ATOM_BITS {
         return None;
     }
     index().get(BifIndex::key(m, f, arity as u8))
