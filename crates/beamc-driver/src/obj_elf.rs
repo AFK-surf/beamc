@@ -2,7 +2,7 @@
 //!
 //! Sections: `.text`, `.rodata`, `.data.rel.ro` (absolute relocations stay out of
 //! read-only memory so PIE links need no text relocations), `.rela.text`, `.rela.data.rel.ro`,
-//! `.note.GNU-stack`, `.symtab`, `.strtab`, `.shstrtab`.
+//! `.note.GNU-stack`, `.symtab`, `.strtab`, `.shstrtab`, and optional literal `.bss`.
 
 use beamc_core::encode::{CompiledProgram, RelocKind, Relocation, SymSection};
 use beamc_core::Target;
@@ -22,6 +22,7 @@ const SHT_PROGBITS: u32 = 1;
 const SHT_SYMTAB: u32 = 2;
 const SHT_STRTAB: u32 = 3;
 const SHT_RELA: u32 = 4;
+const SHT_NOBITS: u32 = 8;
 const SHF_WRITE: u64 = 1;
 const SHF_ALLOC: u64 = 2;
 const SHF_EXECINSTR: u64 = 4;
@@ -44,6 +45,7 @@ const SEC_NOTE: usize = 6;
 const SEC_SYMTAB: usize = 7;
 const SEC_STRTAB: usize = 8;
 const SEC_SHSTRTAB: usize = 9;
+const SEC_LITERAL_BSS: u16 = 10;
 const NUM_SECTIONS: usize = 10;
 
 struct StrTab {
@@ -75,6 +77,7 @@ fn sec_index(s: SymSection) -> u16 {
         SymSection::Text => SEC_TEXT,
         SymSection::Rodata => SEC_RODATA,
         SymSection::Relro => SEC_RELRO,
+        SymSection::Bss => SEC_LITERAL_BSS,
     }
 }
 
@@ -201,7 +204,9 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
         value: 0,
         size: 0,
     });
-    for sec in [SEC_TEXT, SEC_RODATA, SEC_RELRO] {
+    let has_literal_bss = p.literal_bss_size != 0;
+    let sections = [SEC_TEXT, SEC_RODATA, SEC_RELRO, SEC_LITERAL_BSS];
+    for &sec in &sections[..3 + usize::from(has_literal_bss)] {
         syms.push(Sym {
             name: 0,
             info: (STB_LOCAL << 4) | STT_SECTION,
@@ -210,6 +215,7 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
             size: 0,
         });
     }
+    let first_local = syms.len();
     // Name -> symbol index (first definition wins, as the former linear `find` did).
     // A hash map keeps `write_elf` O(symbols + relocations) instead of O(S × R); keys borrow
     // the names from `p` and the table is sized up front (Track 10B: no per-symbol `String`
@@ -242,7 +248,7 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
             });
         }
     }
-    let first_global = 4 + p.symbols.iter().filter(|d| !d.global).count();
+    let first_global = first_local + p.symbols.iter().filter(|d| !d.global).count();
     // Undefined symbols referenced by relocations.
     let lookup = |name: &'p str,
                   syms: &mut Vec<Sym>,
@@ -297,6 +303,7 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     let n_symtab = shstr.add(".symtab");
     let n_strtab = shstr.add(".strtab");
     let n_shstrtab = shstr.add(".shstrtab");
+    let n_literal_bss = has_literal_bss.then(|| shstr.add(".bss.beamc_literals"));
 
     // One allocation for the whole object (no doubling copies of a 50+ MB `.text`).
     let cap = 64
@@ -445,7 +452,22 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
         1,
         0,
     );
-    debug_assert_eq!(sh.len(), NUM_SECTIONS * 64);
+    if let Some(name) = n_literal_bss {
+        shdr(
+            &mut sh,
+            name,
+            SHT_NOBITS,
+            SHF_ALLOC | SHF_WRITE,
+            off_sh as u64,
+            u64::from(p.literal_bss_size),
+            0,
+            0,
+            8,
+            0,
+        );
+    }
+    let num_sections = NUM_SECTIONS + usize::from(has_literal_bss);
+    debug_assert_eq!(sh.len(), num_sections * 64);
     let _ = (SEC_RELA_TEXT, SEC_RELA_RELRO, SEC_NOTE);
     out.extend_from_slice(&sh);
 
@@ -464,7 +486,7 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     u16le(&mut h, 0);
     u16le(&mut h, 0);
     u16le(&mut h, 64);
-    u16le(&mut h, NUM_SECTIONS as u16);
+    u16le(&mut h, num_sections as u16);
     u16le(&mut h, SEC_SHSTRTAB as u16);
     out[..64].copy_from_slice(&h);
     Ok(out)

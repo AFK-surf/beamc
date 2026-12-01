@@ -24,6 +24,7 @@ pub const ARM64_RELOC_PAGE21: u32 = 3;
 pub const ARM64_RELOC_PAGEOFF12: u32 = 4;
 const N_EXT: u8 = 0x01;
 const N_SECT: u8 = 0x0E;
+const S_ZEROFILL: u32 = 1;
 const S_ATTR_PURE_INSTRUCTIONS: u32 = 0x8000_0000;
 const S_ATTR_SOME_INSTRUCTIONS: u32 = 0x0000_0400;
 const PLATFORM_MACOS: u32 = 1;
@@ -70,16 +71,25 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     let text_addr = 0usize;
     let const_addr = align_up(text_addr + p.text.len(), 8);
     let data_addr = align_up(const_addr + p.rodata.len(), 8);
-    let vmsize = data_addr + p.relro.len();
+    let data_end = data_addr + p.relro.len();
+    let literal_addr = align_up(data_end, 8);
+    let has_literal_bss = p.literal_bss_size != 0;
+    let vmsize = if has_literal_bss {
+        literal_addr + p.literal_bss_size as usize
+    } else {
+        data_end
+    };
     let sect_addr = |s: SymSection| match s {
         SymSection::Text => text_addr,
         SymSection::Rodata => const_addr,
         SymSection::Relro => data_addr,
+        SymSection::Bss => literal_addr,
     };
     let sect_ord = |s: SymSection| match s {
         SymSection::Text => 1u8,
         SymSection::Rodata => 2u8,
         SymSection::Relro => 3u8,
+        SymSection::Bss => 4u8,
     };
     // Symbols: locals, external definitions (sorted), undefined (sorted). Names are kept
     // unprefixed (borrowed from `p`): `_` + name orders and compares exactly as name, so
@@ -197,11 +207,11 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
         strtab.push(0);
     }
     // File layout.
-    let nsects = 3usize;
+    let nsects = 3 + usize::from(has_literal_bss);
     let seg_cmd = 72 + 80 * nsects;
     let sizeofcmds = seg_cmd + 24 + 24 + 80;
     let fileoff = align_up(32 + sizeofcmds, 16);
-    let reloc_text_off = align_up(fileoff + vmsize, 8);
+    let reloc_text_off = align_up(fileoff + data_end, 8);
     let reloc_data_off = reloc_text_off + text_relocs.len();
     let symoff = align_up(reloc_data_off + data_relocs.len(), 8);
     let stroff = symoff + nlist.len();
@@ -224,7 +234,7 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     u64le(&mut out, 0);
     u64le(&mut out, vmsize as u64);
     u64le(&mut out, fileoff as u64);
-    u64le(&mut out, vmsize as u64);
+    u64le(&mut out, data_end as u64);
     u32le(&mut out, 7);
     u32le(&mut out, 7);
     u32le(&mut out, nsects as u32);
@@ -291,6 +301,20 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
         data_relocs.len() / 8,
         0,
     );
+    if has_literal_bss {
+        section(
+            &mut out,
+            "__beamc_literals",
+            "__DATA",
+            literal_addr,
+            p.literal_bss_size as usize,
+            0,
+            3,
+            0,
+            0,
+            S_ZEROFILL,
+        );
+    }
     // LC_BUILD_VERSION
     u32le(&mut out, LC_BUILD_VERSION);
     u32le(&mut out, 24);

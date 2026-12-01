@@ -214,3 +214,21 @@ table_record!(PrimTableEntry, 16, {
     payload_len: u32 = 8,
     reserved: u32 = 12,
 });
+
+/// Record defaults refer to the read-only leaf area or the materialized literal area.
+pub const PACKED_LITERAL_OFFSET_TABLE: u32 = 2;
+/// Packed pointer-word flag. Heap object offsets are 8-byte aligned and term tags use
+/// only their bottom two bits. The third bit selects the read-only leaf area.
+pub const PACKED_LITERAL_READONLY: u32 = 4;
+
+// The packed stream follows the leaf bytes at `ro_base + ro_len`. Each group
+// starts with a 64-bit pointer bitmap followed by its words in order. Pointer
+// words use 32 bits and all other words use 64 bits.
+table_record!(PackedLiteralAreaHeader, 32, {
+    ro_base: u64 = 0,
+    storage_base: u64 = 8,
+    ro_len: u32 = 16,
+    storage_len: u32 = 20,
+    encoded_len: u32 = 24,
+    reserved: u32 = 28,
+});

@@ -13,22 +13,23 @@
 //! * `beamc_prim_table`: `beamrt_prim` descriptors. `beamc_literals`: the literal area.
 
 use crate::exports::CodeExports;
-use crate::heap;
 use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, record};
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{
-    AtomTableEntry, CodeExportEntry, ExportTableEntry, LiteralAreaHeader, LocalFunEntry,
+    AtomTableEntry, CodeExportEntry, ExportTableEntry, LocalFunEntry,
     ModuleReflectionEntry, OnLoadEntry, PclnFunction, PclnIndexHeader, PclnLine, PclnParent,
     PclnTableEntry, RecordTableEntry, RecordTableField, StackMapTableEntry, StackMapTableRoot,
     TableHeader, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE, COMPACT_PCLN,
-    LITERAL_OFFSET_TABLE, ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE,
+    ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE,
     RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
 use core::mem::{offset_of, size_of};
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::RwLock;
+
+mod literals;
 
 pub use beamc_core::abi_names::PROGRAM_DESC_MAGIC;
 
@@ -174,7 +175,8 @@ pub unsafe fn read_atoms(t: usize) -> Vec<String> {
 ///
 /// # Safety
 /// `d` must describe well-formed tables emitted by `beamc_core::encode` for this
-/// executable. Their aligned, immutable storage must live for the rest of the process.
+/// executable. The aligned sections must live for the rest of the process. Any packed
+/// literal destination must be writable and unused until this function publishes it.
 pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     if d.magic != PROGRAM_DESC_MAGIC {
         return Err(RegisterError("bad beamc_program_desc magic".into()));
@@ -185,28 +187,9 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     let names = atom_bytes(atoms, strings).map(|bytes| core::str::from_utf8_unchecked(bytes));
     atom::register_static_program_atoms(names).map_err(RegisterError)?;
 
-    // 2. Literal storage: both areas retain native terms for the life of the program.
+    // 2. Publish native literal storage before any compiled entry point can run.
     let record_header = &*(d.record_table as *const TableHeader);
-    let split_literals = record_header.extra == LITERAL_OFFSET_TABLE;
-    let literal_ro_base = if split_literals {
-        let areas = &*(d.literals as *const LiteralAreaHeader);
-        if areas.ro_len != 0 {
-            heap::register_literal_area(areas.ro_base as usize, areas.ro_len as usize);
-        }
-        let header_size = size_of::<LiteralAreaHeader>();
-        if areas.relro_len as usize > header_size {
-            heap::register_literal_area(
-                d.literals + header_size,
-                areas.relro_len as usize - header_size,
-            );
-        }
-        areas.ro_base
-    } else {
-        if d.record_table > d.literals {
-            heap::register_literal_area(d.literals, d.record_table - d.literals);
-        }
-        0
-    };
+    let literals = literals::register(d, record_header.extra)?;
     // 3. Exports: borrow the sorted relative table, or index an older absolute table.
     let export_header = &*(d.export_table as *const TableHeader);
     let reflection = if export_header.extra & CODE_EXPORT_REFLECTION != 0 {
@@ -320,8 +303,8 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
             let value = rd64(f + offset_of!(RecordTableField, default));
             let default = match kind {
                 0 => None,
-                RECORD_DEFAULT_RELRO if split_literals => Some(Eterm(d.literals as u64 + value)),
-                RECORD_DEFAULT_RODATA if split_literals => Some(Eterm(literal_ro_base + value)),
+                RECORD_DEFAULT_RELRO if literals.relative => Some(Eterm(literals.storage + value)),
+                RECORD_DEFAULT_RODATA if literals.relative => Some(Eterm(literals.readonly + value)),
                 _ => Some(Eterm(value)),
             };
             defs.push(default);
