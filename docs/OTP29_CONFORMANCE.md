@@ -1,23 +1,24 @@
 # Erlang/OTP 29.1.2 Common Test conformance
 
-This report compares stock Erlang/OTP 29.1.2 with Linux x86-64 executables built by `beamc` in debug mode. The suite sources are pinned to upstream tag `OTP-29.1.2` (`d199a49a01a2079afb6f2c5c9ae047cd4555e68d`, ERTS 17.1.1). The tables combine the full manifest run on `e4f61d9b` with ten reruns on `d8155678`. Each row identifies the compiler and runtime revision used.
+This report compares stock Erlang/OTP 29.1.2 with Linux x86-64 executables built by `beamc` in debug mode. The suite sources are pinned to upstream tag `OTP-29.1.2` (`d199a49a01a2079afb6f2c5c9ae047cd4555e68d`, ERTS 17.1.1). The tables combine the full manifest run on `e4f61d9b`, the reruns reported in PR #60, and ten new strict reruns on `0b45616`. Each row identifies the compiler and runtime revision used.
 
 ## Harness and reproduction
 
 - Stock `erlc` compiles the upstream suites and their local helpers. The suites and their helpers run in stock OTP (`+S 2:2 +SDcpu 1 +SDio 1`) and in executables linked by `beamc --emit exe --entry beamc_ct_runner:main/1`.
 - Both paths use the serial Common Test subset in `tools/otp_suites`. It expands nested group lists, exposes timetrap information in suite and group hooks, and enforces a 20-second testcase cap. Subgroup property overrides and testcase properties are ignored. The native watchdog gives a stalled executable 35 seconds and starts a fresh process for remaining cases when the 240-second suite budget permits.
-- Standalone executables link OTP's preloaded BEAM dependencies when available and attempt to start the real file server, socket registry, inet database and global name server as needed. The harness supplies a native `application` adapter with the pinned `crypto.app` defaults. The adapter also reports `sasl` as already started for suites that use it as an optional logging dependency. The runner points `BEAMRT_RELEASE_ROOT` at the stock installation so the native executable can load the real `crypto.so`. The inventory omits `zstd.beam` because its on-load hook needs a static NIF. This lets the rest of `file_SUITE` execute and leaves the `zstd` case visible in the results.
+- Standalone executables link OTP's preloaded BEAM dependencies when available and attempt to start the real file server, socket registry, inet database and global name server as needed. The harness supplies a native `application` adapter with the pinned `crypto.app` defaults. The adapter also reports `sasl` as already started for suites that use it as an optional logging dependency. The runner points `BEAMRT_RELEASE_ROOT` at the stock installation so the native executable can load the real `crypto.so`. It supplies the suite and adapter BEAM directories used by stock OTP through `BEAMRT_CODE_PATH` so `code:which/1` can locate the BEAM object for read-only inspection. The inventory resolves static compiler dependencies such as `beam_disasm` from the pinned release. The inventory omits `zstd.beam` because its on-load hook needs a static NIF. This lets the rest of `file_SUITE` execute and leaves the `zstd` case visible in the results.
 - All reported runs use strict mode with the `erts_debug` init shim disabled. Tests that launch OTP peers are excluded in both paths. Additional cases requiring dynamic BEAM loading are listed in `tools/otp_suites/closed_world.json`.
 
 ```sh
 cargo build -p beamc-driver -p beamrt
 cargo test -p beamc-driver --test otp_suites_tests
+BEAMC_OTP_BIN=/path/to/otp-29.1.2/bin cargo test -p beamc-driver --test otp_suites_tests otp29_unblock_differential
 
 python3 tools/otp_suites/run_otp_suites.py --download --layer all --output /tmp/otp29-all --jobs 4
 
 python3 tools/otp_suites/run_otp_suites.py --download \
-  --suites crypto,gen_tcp_api,gen_tcp_misc,gen_udp,socket,inet,hibernate,port,record,native_record \
-  --output /tmp/otp29-rerun --jobs 4
+  --suites gen_tcp_api,gen_tcp_misc,gen_udp,socket,ets,port,record,inet,gc,native_record \
+  --output /tmp/otp29-unblock10 --jobs 4
 
 BEAMC_OTP_BIF_MATRIX=1 cargo test -p beamc-driver --test otp_suites_tests otp29_bif_registry -- --nocapture > /tmp/bifs.txt
 python3 tools/otp_suites/bif_matrix.py /tmp/bifs.txt /tmp/otp29-all/results.json /tmp/bif_matrix.tsv
@@ -29,13 +30,13 @@ The matrix covers all 47 manifest entries. All 46 suites present in the pinned u
 
 The PASS percentages use all enumerated cases in each row. Stock runs use the same Common Test subset and time limits. `SKIP_CW` records an explicit closed-world exclusion and `SKIP` includes skips returned by Common Test hooks. `Harness` counts failures the runner identifies as `HARNESS_LIMITATION`. `CRASH` counts a native executable that exited before reporting the active case.
 
-Layer 1 rose from **332/970 (34.2%)** on `c19ba2e5` to **406/970 (41.9%)**, a gain of **+74 cases**, **+7.6 percentage points** and **+22.3% relative**. The historical baseline recorded 11 native crashes, 17 unrun native cases, and one suite that failed to compile.
+Layer 1 rose from **332/970 (34.2%)** on `c19ba2e5` to **441/970 (45.5%)**, a gain of **+109 cases**, **+11.2 percentage points** and **+32.8% relative**. The historical baseline recorded 11 native crashes, 17 unrun native cases, and one suite that failed to compile.
 
 | Scope | Linked | Cases | Stock PASS | beamc PASS | FAIL | CRASH | TIMEOUT | SKIP_CW | SKIP | Harness | NOT_RUN |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Layer 1 | 33/33 | 970 | 803 (82.8%) | 406 (41.9%) | 464 | 0 | 41 | 40 | 19 | 0 | 0 |
-| Layer 2 | 13/13 | 929 | 606 (65.2%) | 343 (36.9%) | 170 | 0 | 9 | 7 | 398 | 2 | 0 |
-| Combined | 46/46 | 1899 | 1409 (74.2%) | 749 (39.4%) | 634 | 0 | 50 | 47 | 417 | 2 | 0 |
+| Layer 1 | 33/33 | 970 | 765 (78.9%) | 441 (45.5%) | 425 | 0 | 43 | 41 | 20 | 0 | 0 |
+| Layer 2 | 13/13 | 929 | 605 (65.1%) | 364 (39.2%) | 132 | 0 | 10 | 9 | 412 | 2 | 0 |
+| Combined | 46/46 | 1899 | 1370 (72.1%) | 805 (42.4%) | 557 | 0 | 53 | 50 | 432 | 2 | 0 |
 
 ### Layer 1
 
@@ -58,13 +59,13 @@ Layer 1 rose from **332/970 (34.2%)** on `c19ba2e5` to **406/970 (41.9%)**, a ga
 | `fun_SUITE` | 18 | 17 (94.4%) | 13 (72.2%) | 10 | +3 | 3 | 0 | 0 | 2 | 0 | 0 | 0 | `e4f61d9b` |
 | `receive_SUITE` | 25 | 21 (84.0%) | 5 (20.0%) | 5 | 0 | 12 | 0 | 4 | 4 | 0 | 0 | 0 | `e4f61d9b` |
 | `process_SUITE` | 104 | 66 (63.5%) | 13 (12.5%) | 0 | +13 | 59 | 0 | 8 | 19 | 5 | 0 | 0 | `e4f61d9b` |
-| `gc_SUITE` | 10 | 10 (100.0%) | 0 (0.0%) | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 0 | `e4f61d9b` |
+| `gc_SUITE` | 10 | 10 (100.0%) | 3 (30.0%) | 0 | +3 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | `0b45616` |
 | `timer_bif_SUITE` | 23 | 19 (82.6%) | 8 (34.8%) | 0 | +8 | 12 | 0 | 0 | 3 | 0 | 0 | 0 | `e4f61d9b` |
 | `persistent_term_SUITE` | 22 | 15 (68.2%) | 4 (18.2%) | 0 | +4 | 15 | 0 | 3 | 0 | 0 | 0 | 0 | `e4f61d9b` |
 | `atomics_SUITE` | 6 | 6 (100.0%) | 4 (66.7%) | 2 | +2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | `e4f61d9b` |
 | `counters_SUITE` | 6 | 6 (100.0%) | 2 (33.3%) | 2 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | `e4f61d9b` |
-| `native_record_SUITE` | 11 | 10 (90.9%) | 1 (9.1%) | 3 | -2 | 9 | 0 | 0 | 1 | 0 | 0 | 0 | `d8155678` |
-| `record_SUITE` | 14 | 14 (100.0%) | 0 (0.0%) | 0 | 0 | 14 | 0 | 0 | 0 | 0 | 0 | 0 | `d8155678` |
+| `native_record_SUITE` | 11 | 10 (90.9%) | 4 (36.4%) | 3 | +1 | 6 | 0 | 0 | 1 | 0 | 0 | 0 | `0b45616` |
+| `record_SUITE` | 14 | 14 (100.0%) | 12 (85.7%) | 0 | +12 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | `0b45616` |
 | `lists_SUITE` | 78 | 78 (100.0%) | 74 (94.9%) | 66 | +8 | 3 | 0 | 1 | 0 | 0 | 0 | 0 | `e4f61d9b` |
 | `maps_SUITE` | 32 | 32 (100.0%) | 12 (37.5%) | 11 | +1 | 17 | 0 | 3 | 0 | 0 | 0 | 0 | `e4f61d9b` |
 | `binary_module_SUITE` | 19 | 19 (100.0%) | 6 (31.6%) | 6 | 0 | 10 | 0 | 3 | 0 | 0 | 0 | 0 | `e4f61d9b` |
@@ -73,7 +74,7 @@ Layer 1 rose from **332/970 (34.2%)** on `c19ba2e5` to **406/970 (41.9%)**, a ga
 | `re_SUITE` | 37 | 36 (97.3%) | 11 (29.7%) | 9 | +2 | 26 | 0 | 0 | 0 | 0 | 0 | 0 | `e4f61d9b` |
 | `unicode_SUITE` | 20 | 18 (90.0%) | 4 (20.0%) | 2 | +2 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | `e4f61d9b` |
 | `string_SUITE` | 46 | 45 (97.8%) | 43 (93.5%) | 39 | +4 | 2 | 0 | 1 | 0 | 0 | 0 | 0 | `e4f61d9b` |
-| `ets_SUITE` | 162 | 87 (53.7%) | 0 (0.0%) | 0 | 0 | 162 | 0 | 0 | 0 | 0 | 0 | 0 | `e4f61d9b` |
+| `ets_SUITE` | 162 | 49 (30.2%) | 17 (10.5%) | 0 | +17 | 141 | 0 | 2 | 1 | 1 | 0 | 0 | `0b45616` |
 
 ### Layer 2
 
@@ -81,37 +82,56 @@ Layer 1 rose from **332/970 (34.2%)** on `c19ba2e5` to **406/970 (41.9%)**, a ga
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | `ets_bif_SUITE` | 0 | — | — | — | — | — | — | — | — | — | Source absent |
 | `hibernate_SUITE` | 10 | 10 (100.0%) | 4 (40.0%) | 5 | 0 | 1 | 0 | 0 | 0 | 0 | `d8155678` |
-| `port_SUITE` | 74 | 9 (12.2%) | 0 (0.0%) | 74 | 0 | 0 | 0 | 0 | 0 | 0 | `d8155678` |
+| `port_SUITE` | 74 | 9 (12.2%) | 10 (13.5%) | 62 | 0 | 1 | 0 | 1 | 0 | 0 | `0b45616` |
 | `time_SUITE` | 18 | 14 (77.8%) | 8 (44.4%) | 6 | 0 | 1 | 1 | 2 | 0 | 0 | `e4f61d9b` |
 | `zlib_SUITE` | 36 | 36 (100.0%) | 30 (83.3%) | 6 | 0 | 0 | 0 | 0 | 0 | 0 | `e4f61d9b` |
 | `prim_file_SUITE` | 41 | 40 (97.6%) | 36 (87.8%) | 4 | 0 | 1 | 0 | 0 | 0 | 0 | `e4f61d9b` |
 | `os_SUITE` | 21 | 15 (71.4%) | 14 (66.7%) | 5 | 0 | 0 | 2 | 0 | 0 | 0 | `e4f61d9b` |
 | `file_SUITE` | 91 | 83 (91.2%) | 68 (74.7%) | 14 | 0 | 3 | 3 | 3 | 0 | 0 | `e4f61d9b` |
-| `gen_tcp_api_SUITE` | 30 | 24 (80.0%) | 0 (0.0%) | 0 | 0 | 0 | 0 | 30 | 0 | 0 | `d8155678` |
-| `gen_tcp_misc_SUITE` | 90 | 69 (76.7%) | 0 (0.0%) | 0 | 0 | 0 | 0 | 90 | 0 | 0 | `d8155678` |
-| `gen_udp_SUITE` | 47 | 37 (78.7%) | 0 (0.0%) | 0 | 0 | 0 | 0 | 47 | 0 | 0 | `d8155678` |
-| `socket_SUITE` | 98 | 43 (43.9%) | 0 (0.0%) | 0 | 0 | 0 | 0 | 98 | 0 | 0 | `d8155678` |
-| `inet_SUITE` | 36 | 20 (55.6%) | 0 (0.0%) | 36 | 0 | 0 | 0 | 0 | 0 | 0 | `d8155678` |
+| `gen_tcp_api_SUITE` | 30 | 24 (80.0%) | 0 (0.0%) | 0 | 0 | 0 | 0 | 30 | 0 | 0 | `0b45616` |
+| `gen_tcp_misc_SUITE` | 90 | 68 (75.6%) | 0 (0.0%) | 0 | 0 | 0 | 0 | 90 | 0 | 0 | `0b45616` |
+| `gen_udp_SUITE` | 47 | 37 (78.7%) | 0 (0.0%) | 0 | 0 | 0 | 0 | 47 | 0 | 0 | `0b45616` |
+| `socket_SUITE` | 98 | 43 (43.9%) | 0 (0.0%) | 0 | 0 | 0 | 0 | 98 | 0 | 0 | `0b45616` |
+| `inet_SUITE` | 36 | 20 (55.6%) | 11 (30.6%) | 10 | 0 | 0 | 2 | 13 | 0 | 0 | `0b45616` |
 | `crypto_SUITE` | 337 | 206 (61.1%) | 183 (54.3%) | 20 | 0 | 3 | 1 | 128 | 2 | 0 | `d8155678` |
+
+### Ten-suite rerun compared with PR #60
+
+PASS percentages use all enumerated cases. The strict rerun leaves the network boot blockers visible in the SKIP column.
+
+| Suite | Cases | PR #60 PASS | Rerun PASS | Δ PASS |
+| --- | ---: | ---: | ---: | ---: |
+| `gc_SUITE` | 10 | 0 (0.0%) | 3 (30.0%) | +3 |
+| `native_record_SUITE` | 11 | 1 (9.1%) | 4 (36.4%) | +3 |
+| `record_SUITE` | 14 | 0 (0.0%) | 12 (85.7%) | +12 |
+| `ets_SUITE` | 162 | 0 (0.0%) | 17 (10.5%) | +17 |
+| `port_SUITE` | 74 | 0 (0.0%) | 10 (13.5%) | +10 |
+| `gen_tcp_api_SUITE` | 30 | 0 (0.0%) | 0 (0.0%) | +0 |
+| `gen_tcp_misc_SUITE` | 90 | 0 (0.0%) | 0 (0.0%) | +0 |
+| `gen_udp_SUITE` | 47 | 0 (0.0%) | 0 (0.0%) | +0 |
+| `socket_SUITE` | 98 | 0 (0.0%) | 0 (0.0%) | +0 |
+| `inet_SUITE` | 36 | 0 (0.0%) | 11 (30.6%) | +11 |
+| Total | 572 | 1 (0.2%) | 57 (10.0%) | +56 |
 
 ## Remaining failures
 
-The table ranks blockers with concrete case counts. A suite or group setup failure accounts for every case whose body the runner could not reach.
+The table ranks observed outcomes in the strict runs. Suite setup outcomes count each case whose body could not run. The broader suite rows group distinct failures with examples.
 
 | Cases | Outcome | Observed blocker and source |
-|---:|---|---|
-| 265 | SKIP | `gen_tcp_api_SUITE` (30), `gen_tcp_misc_SUITE` (90), `gen_udp_SUITE` (47) and `socket_SUITE` (98) skip in suite setup when the kernel test system monitor fails to start. The helper registers with OTP `global`. The standalone inventory links `global`, whose initialization requires `process_flag(async_dist, true)` and `net_kernel:monitor_nodes/2`. Check the process flag dispatch in `crates/beamrt/src/bif.rs` and distribution monitoring in `crates/beamrt/src/dist`. |
-| 162 | FAIL | `ets_SUITE` stops in setup when `erts_debug:set_internal_state(ets_force_trap, true)` returns `badarg`. The debug-state dispatcher in `crates/beamrt/src/erts_debug.rs` handles `available_internal_state` and lacks an `ets_force_trap` arm. The strict run therefore supplies no testcase-body evidence for this suite. |
-| 88 | FAIL | `port_SUITE` (74) fails in `ignore_cores:init/1` at `code:get_path/0`. `record_SUITE` (14) fails in the disassembly smoke check at `code:which/1`. Check `crates/beamrt/src/code_reg.rs` and the `code` entries in `crates/beamrt/src/bif.rs`. |
-| 36 | FAIL | `inet_SUITE` fails in testcase setup at `process_info(self(), monitors)`. The process info dispatch in `crates/beamrt/src/process_request.rs` lacks the `monitors` selector. |
-| 19 | FAIL | `crypto_SUITE` hash and HMAC cases with long test vectors exit the testcase worker with `system_limit`. All 19 pass on stock OTP. The logs contain the worker exit reason, and the raising operation remains unlocalized. |
-| 10 | FAIL | `gc_SUITE` hits `undef` on `erlang:garbage_collect/1`. The runtime BIF table in `crates/beamrt/src/bif.rs` exposes `garbage_collect/0` and `erts_internal:garbage_collect/1`. |
-| 5 | FAIL | `native_record_SUITE` reports `{novalue, {{native_record_SUITE,a},z}}` in `term_order`, `gc`, `external_term_format`, `messages`, and `records_module`. The exception originates in the record construction primitive in `crates/beamrt/src/prim.rs`. |
+| ---: | --- | --- |
+| 265 | SKIP | The four network suites stop in suite setup while starting the kernel test system monitor. A direct `global:init/1` probe reaches `application:set_env/4` and fails with `undef`. On the normal startup path, `logger:allow/2` is also undefined while `proc_lib` reports the crash. The local monitor then requires the legacy `erlang:system_monitor/2` API and runtime monitor events. |
+| 91 | FAIL | `ets_SUITE` reaches the testcase bodies. This group reports `badarg` in `get_etsmem/0` around the memory-deallocation and allocator queries. |
+| 62 | FAIL | `port_SUITE` reaches the testcase bodies. The failures include unavailable dynamic drivers and port message/exit expectations. Suite teardown also calls the unavailable `code:set_path/1`. |
+| 19 | FAIL | `crypto_SUITE` hash and HMAC cases with long vectors exit their testcase worker with `system_limit`. All 19 pass on stock OTP. The raising operation remains unlocalized. |
+| 6 | SKIP | `inet_SUITE` reaches the testcase bodies. This group is skipped by the upstream suite with "TC failure with system events". |
+| 6 | FAIL | `native_record_SUITE` reaches later checks for record visibility, definition identity, malformed ETF and code deletion. The current term representation cannot distinguish otherwise identical record shapes with different visibility. The former same-name `novalue` failures are absent. |
+| 3 | FAIL | `gc_SUITE` reaches the testcase bodies. This group calls legacy `erlang:trace/3` to observe garbage collection. Other failed cases cover heap limits and signal handling. |
+| 2 | FAIL | `record_SUITE` passes the disassembly check. The remaining cases exercise tuple record tests and guard semantics. |
 | 1 | FAIL | `file_SUITE:zstd` calls the omitted module. Supporting it requires the static `zstd` NIF in `crates/beamrt/src/nif`. |
 
 The stock and native runs both pass the same 183 crypto cases, or 88.8% of the 206 stock passes. Three native AES-GCM bad-key-length cases exceed the testcase timetrap. The `app` and `appup` checks require unsupported `test_server` helpers in both runs. The native `doctests` case reports `FAIL` because `ct_doctest:module/2` is unavailable.
 
-Stock `socket_SUITE` and `port_SUITE` both reach the 240-second wall cap, leaving 33 and 42 stock cases unrun, respectively. The native runs for those suites finish with the setup outcomes shown above.
+The stock rerun left cases unrun after watchdog deadlines in `socket_SUITE` (33 stock cases unrun), `ets_SUITE` (104 stock cases unrun), and `port_SUITE` (41 stock cases unrun). The native rows include testcase and watchdog timeouts where reported.
 
 Other failures span process semantics, exception and stacktrace formatting, regular expressions, Unicode and collection operations. A shared root cause has not been established for those cases. The timeout column includes testcase timetraps and watchdog deadlines. Its counts alone cannot distinguish runtime stalls from cases whose workloads exceed the configured limits.
 

@@ -1080,7 +1080,7 @@ fn close(pt: &Arc<Port>, reason: Eterm) {
     if let Some(name) = scheduler::registered_name(me) {
         scheduler::unregister_name_of(name, me);
     }
-    crate::dist::control::owner_exited(me);
+    crate::dist::control::owner_exited(me, reason);
     for l in links {
         scheduler::send_exit(me, l, reason, true);
     }

@@ -95,9 +95,8 @@ pub fn find(module: Eterm, name: Eterm) -> Option<&'static RecordDesc> {
 }
 
 pub fn get_definition(p: &mut crate::process::Process, args: &[Eterm]) -> crate::bif::BifResult {
-    let desc = find(args[0], args[1]).ok_or_else(crate::bif::Exc::badarg)?;
-    let defaults = crate::program::record_defaults(desc.module, desc.name)
-        .ok_or_else(crate::bif::Exc::badarg)?;
+    let (desc, defaults) =
+        crate::program::record_declaration(args[0], args[1]).ok_or_else(crate::bif::Exc::badarg)?;
     let fields: Vec<_> = desc
         .fields
         .iter()

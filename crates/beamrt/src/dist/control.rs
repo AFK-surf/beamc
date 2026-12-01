@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 struct Table {
     kernel: Option<Eterm>,
     peers: HashMap<Eterm, Entry>,
+    node_monitors: HashMap<Eterm, HashMap<NodeMonitor, u64>>,
 }
 
 #[derive(Default)]
@@ -44,6 +45,167 @@ fn table() -> MutexGuard<'static, Table> {
         .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner())
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+struct NodeMonitor {
+    map: bool,
+    node_type: Option<NodeType>,
+    reason: bool,
+    connection_id: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum NodeType {
+    Visible,
+    Hidden,
+    All,
+}
+
+impl NodeType {
+    fn of(flags: u64) -> Self {
+        if flags & DFLAG_PUBLISHED != 0 {
+            Self::Visible
+        } else {
+            Self::Hidden
+        }
+    }
+
+    fn atom(self) -> Eterm {
+        match self {
+            Self::Visible => atom("visible"),
+            Self::Hidden => atom("hidden"),
+            Self::All => atom("all"),
+        }
+    }
+}
+
+impl NodeMonitor {
+    fn parse(options: Eterm) -> Result<Self, Exc> {
+        let mut monitor = Self::default();
+        if options.is_nil() {
+            return Ok(monitor);
+        }
+        if !options.is_map() {
+            return Err(Exc::badarg());
+        }
+        monitor.map = true;
+        for (key, value) in crate::map::sorted_entries(options) {
+            match crate::atom::name(key.atom_id()).filter(|_| key.is_atom()) {
+                Some("list") if value == Eterm::TRUE => monitor.map = false,
+                Some("connection_id") if value.is_boolean() => {
+                    monitor.connection_id = value == Eterm::TRUE;
+                }
+                Some("nodedown_reason") if value.is_boolean() => {
+                    monitor.reason = value == Eterm::TRUE;
+                }
+                Some("node_type") => {
+                    monitor.node_type = Some(
+                        match crate::atom::name(value.atom_id()).filter(|_| value.is_atom()) {
+                            Some("visible") => NodeType::Visible,
+                            Some("hidden") => NodeType::Hidden,
+                            Some("all") => NodeType::All,
+                            _ => return Err(Exc::badarg()),
+                        },
+                    );
+                }
+                _ => return Err(Exc::badarg()),
+            }
+        }
+        Ok(monitor)
+    }
+
+    fn matches(self, node_type: NodeType) -> bool {
+        let wanted = self.node_type.unwrap_or(NodeType::Visible);
+        wanted == NodeType::All || wanted == node_type
+    }
+
+    fn message(
+        self,
+        heap: &mut heap::HeapFrag,
+        node: Eterm,
+        connection_id: Eterm,
+        node_type: NodeType,
+        reason: Option<Eterm>,
+    ) -> Eterm {
+        let event = if reason.is_some() {
+            atom("nodedown")
+        } else {
+            atom("nodeup")
+        };
+        if self == Self::default() {
+            return heap::make_tuple(heap, &[event, node]);
+        }
+        let mut info = Vec::new();
+        if self.connection_id {
+            info.push((atom("connection_id"), connection_id));
+        }
+        if let Some(reason) = reason.filter(|_| self.reason) {
+            let reason = heap::copy_term(reason, heap);
+            info.push((atom("nodedown_reason"), reason));
+        }
+        if self.node_type.is_some() {
+            info.push((atom("node_type"), node_type.atom()));
+        }
+        let info = if self.map {
+            crate::map::from_pairs(heap, &info)
+        } else {
+            let entries: Vec<_> = info
+                .into_iter()
+                .map(|(key, value)| heap::make_tuple(heap, &[key, value]))
+                .collect();
+            heap::make_list(heap, &entries)
+        };
+        heap::make_tuple(heap, &[event, node, info])
+    }
+}
+
+pub(crate) fn monitor_nodes(p: &mut Process, flag: Eterm, options: Eterm) -> BifResult {
+    if !flag.is_boolean() {
+        return Err(Exc::badarg());
+    }
+    let options = NodeMonitor::parse(options)?;
+    let mut table = table();
+    let pid = p.pid();
+    let previous = if flag == Eterm::TRUE {
+        let count = table
+            .node_monitors
+            .entry(pid)
+            .or_default()
+            .entry(options)
+            .or_default();
+        let previous = *count;
+        *count = count.saturating_add(1);
+        previous
+    } else if let Some(monitors) = table.node_monitors.get_mut(&pid) {
+        let previous = monitors.remove(&options).unwrap_or(0);
+        if monitors.is_empty() {
+            table.node_monitors.remove(&pid);
+        }
+        previous
+    } else {
+        0
+    };
+    Ok(heap::make_int_i128(p, i128::from(previous)))
+}
+
+impl Table {
+    // Publish while holding the table lock so a reconnect cannot overtake a nodedown.
+    fn node_event(
+        &self,
+        node: Eterm,
+        connection_id: Eterm,
+        node_type: NodeType,
+        reason: Option<Eterm>,
+    ) {
+        for (&pid, monitors) in &self.node_monitors {
+            for &monitor in monitors.keys().filter(|monitor| monitor.matches(node_type)) {
+                scheduler::send_external(pid, |heap| {
+                    monitor.message(heap, node, connection_id, node_type, reason)
+                });
+            }
+        }
+    }
 }
 
 impl Entry {
@@ -127,6 +289,7 @@ pub(crate) fn setnode(_: &mut Process, a: &[Eterm]) -> BifResult {
     }
     table.kernel = Some(kernel);
     set_local_node(name, creation.max(4));
+    table.node_event(a[0], Eterm::UNDEFINED, NodeType::Visible, None);
     Ok(Eterm::TRUE)
 }
 
@@ -267,7 +430,14 @@ pub(crate) fn create_channel(p: &mut Process, a: &[Eterm]) -> BifResult {
         entry.pending = false;
         entry.port_receiver = receiver;
         entry.input = receiver.or(Some(controller));
-        !entry.outgoing.is_empty()
+        let queued = !entry.outgoing.is_empty();
+        table.node_event(
+            node,
+            Eterm::small(i64::from(key.1)),
+            NodeType::of(flags),
+            None,
+        );
+        queued
     };
     scheduler::send_external(kernel, |f| {
         heap::make_tuple(f, &[atom("dist_ctrlr"), controller, node, caller])
@@ -812,27 +982,96 @@ pub(crate) fn nodes(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(heap::make_list(p, &terms))
 }
 
-pub(crate) fn owner_exited(who: Eterm) {
+pub(crate) fn owner_exited(who: Eterm, reason: Eterm) {
     let Some(table) = TABLE.get() else { return };
     let mut table = table.lock().unwrap_or_else(|e| e.into_inner());
     let stop_kernel = table.kernel == Some(who);
     let mut ports = Vec::new();
-    if stop_kernel {
-        table.kernel = None;
-        set_local_node("nonode@nohost", 0);
-    }
-    for entry in table.peers.values_mut() {
+    let mut disconnected = Vec::new();
+    table.node_monitors.remove(&who);
+    for (&node, entry) in &mut table.peers {
         if stop_kernel || entry.controller == Some(who) || entry.port_receiver == Some(who) {
             if let Some(port) = entry.controller.filter(|p| p.is_local_port() && *p != who) {
                 ports.push(port);
+            }
+            if entry.controller.is_some() && !entry.pending {
+                disconnected.push((node, entry.generation, entry.flags));
             }
             entry.finish();
         } else if entry.input == Some(who) {
             entry.input = entry.port_receiver.or(entry.controller);
         }
     }
+    for (node, generation, flags) in disconnected {
+        table.node_event(
+            node,
+            Eterm::small(i64::from(generation)),
+            NodeType::of(flags),
+            Some(reason),
+        );
+    }
+    if stop_kernel {
+        let node = Eterm(local_node_identity().0);
+        table.kernel = None;
+        set_local_node("nonode@nohost", 0);
+        table.node_event(node, Eterm::UNDEFINED, NodeType::Visible, Some(reason));
+    }
     drop(table);
     for port in ports {
         crate::port::close_distribution(port);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process::Proc;
+    use crate::scheduler::SpawnOpts;
+    use std::time::Duration;
+
+    #[test]
+    fn node_monitor_notifications_preserve_connection_ids_and_filter_visibility() {
+        let result = scheduler::spawn_and_wait(
+            |proc: &mut Proc| {
+                let monitor = NodeMonitor {
+                    map: true,
+                    node_type: Some(NodeType::Hidden),
+                    reason: true,
+                    connection_id: true,
+                };
+                let mut table = Table::default();
+                table
+                    .node_monitors
+                    .insert(proc.pid(), HashMap::from([(monitor, 2)]));
+                let node = atom("remote@host");
+                let first = Eterm::small(1);
+                let next = Eterm::small(2);
+                table.node_event(node, first, NodeType::Visible, None);
+                table.node_event(node, first, NodeType::Hidden, None);
+                table.node_event(node, first, NodeType::Hidden, Some(atom("closed")));
+                table.node_event(node, next, NodeType::Hidden, None);
+                for (event, id, reason) in [
+                    ("nodeup", first, None),
+                    ("nodedown", first, Some(atom("closed"))),
+                    ("nodeup", next, None),
+                ] {
+                    let message = proc.receive_any(Some(Duration::ZERO)).unwrap();
+                    let &[kind, peer, info] = message.tuple_elems() else {
+                        panic!("{message}")
+                    };
+                    assert_eq!(kind, atom(event));
+                    assert_eq!(peer, node);
+                    assert_eq!(crate::map::get(info, atom("connection_id")), Some(id));
+                    assert_eq!(crate::map::get(info, atom("nodedown_reason")), reason);
+                    assert_eq!(
+                        crate::map::get(info, atom("node_type")),
+                        Some(atom("hidden"))
+                    );
+                }
+                assert_eq!(proc.receive_any(Some(Duration::ZERO)), None);
+            },
+            SpawnOpts::default(),
+        );
+        assert_eq!(result.term, Eterm::NORMAL);
     }
 }

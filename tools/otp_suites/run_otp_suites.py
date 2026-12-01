@@ -374,7 +374,9 @@ def measure_suite(name, args, source, erl, erlc, env, adapters, native_adapter_d
             rec["native"] = {"status": stage, "reason": failure + " (see beamc.log)"}
         return suite | {"stage": stage, "reason": failure, "detail": tail_text(build_log)}
 
-    native_results, notes = native_cases(exe, name, source_file, root, cases, args.case, env, args)
+    # Match stock's -pa directories for metadata lookup and BEAM inspection.
+    native_env = env | {"BEAMRT_CODE_PATH": os.pathsep.join(map(str, (beams, adapters)))}
+    native_results, notes = native_cases(exe, name, source_file, root, cases, args.case, native_env, args)
     suite["notes"]["native"] = notes
     for key, rec in native_results.items():
         suite["cases"][key]["native"] = rec

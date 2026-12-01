@@ -562,9 +562,25 @@ fn badrecord(p: &mut Process, v: Eterm) -> u64 {
 }
 
 fn badfield(p: &mut Process, rec: Eterm, f: Eterm) -> u64 {
-    let mn = heap::make_tuple(p, &[rec.word_term(0), rec.word_term(1)]);
-    let inner = heap::make_tuple(p, &[mn, f]);
-    err_tag(p, crate::atom!("badfield"), inner)
+    record_field_error(
+        p,
+        crate::atom!("badfield"),
+        rec.word_term(0),
+        rec.word_term(1),
+        f,
+    )
+}
+
+fn record_field_error(
+    p: &mut Process,
+    reason: Eterm,
+    module: Eterm,
+    name: Eterm,
+    field: Eterm,
+) -> u64 {
+    let mn = heap::make_tuple(p, &[module, name]);
+    let inner = heap::make_tuple(p, &[mn, field]);
+    err_tag(p, reason, inner)
 }
 
 fn put_record(p: &mut Process, rd: &mut Rd, args: &[Eterm]) -> u64 {
@@ -575,33 +591,26 @@ fn put_record(p: &mut Process, rd: &mut Rd, args: &[Eterm]) -> u64 {
         let Some((m, n)) = r else {
             return err(p, Exc::badarg());
         };
-        let Some(d) = record::find(m, n) else {
+        let Some((d, defaults)) = crate::program::record_declaration(m, n) else {
             let mn = heap::make_tuple(p, &[m, n]);
             return badrecord(p, mn);
         };
-        let defaults = crate::program::record_defaults(m, n);
-        let mut vals = Vec::with_capacity(d.fields.len());
-        for (i, f) in d.fields.iter().enumerate() {
-            let given = keys.iter().position(|k| Eterm::from_atom(*k) == *f);
-            match given {
-                Some(j) if j < args.len() => vals.push(args[j]),
-                _ => match defaults.as_ref().and_then(|v| v.get(i).copied().flatten()) {
-                    Some(t) => vals.push(t),
-                    None => {
-                        let mn = heap::make_tuple(p, &[m, n]);
-                        let inner = heap::make_tuple(p, &[mn, *f]);
-                        return err_tag(p, crate::atom!("novalue"), inner);
-                    }
-                },
-            }
+        let mut vals = defaults;
+        for (&key, &value) in keys.iter().zip(args) {
+            let field = Eterm::from_atom(key);
+            let Some(index) = d.field_index(field) else {
+                return record_field_error(p, crate::atom!("badfield"), m, n, field);
+            };
+            vals[index] = Some(value);
         }
-        for k in &keys {
-            if d.field_index(Eterm::from_atom(*k)).is_none() {
-                let rec = record::make(p, d, &vals);
-                return badfield(p, rec, Eterm::from_atom(*k));
-            }
+        let mut values = Vec::with_capacity(vals.len());
+        for (&field, value) in d.fields.iter().zip(vals) {
+            let Some(value) = value else {
+                return record_field_error(p, crate::atom!("novalue"), m, n, field);
+            };
+            values.push(value);
         }
-        let rec = record::make(p, d, &vals);
+        let rec = record::make(p, d, &values);
         return ok1(p, rec);
     }
     let src = args[0];

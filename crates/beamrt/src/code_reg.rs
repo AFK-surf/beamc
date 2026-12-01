@@ -51,6 +51,7 @@ struct Release {
     root: Option<PathBuf>,
     apps: BTreeMap<String, PathBuf>,
     initial_modules_fetched: AtomicBool,
+    path: Vec<PathBuf>,
 }
 
 pub(crate) fn init() {
@@ -69,11 +70,26 @@ pub(crate) fn init() {
         let apps = root
             .as_deref()
             .map_or_else(BTreeMap::new, |root| discover_apps(&root.join("lib")));
+        let path = std::env::var_os("BEAMRT_CODE_PATH")
+            .into_iter()
+            .flat_map(|value| std::env::split_paths(&value).collect::<Vec<_>>())
+            .chain(std::iter::once(PathBuf::from(".")))
+            .chain(
+                std::env::var_os("ERL_LIBS")
+                    .into_iter()
+                    .flat_map(|value| std::env::split_paths(&value).collect::<Vec<_>>())
+                    .flat_map(|lib| discover_apps(&lib).into_values())
+                    .chain(apps.values().cloned())
+                    .map(|app| app.join("ebin"))
+                    .filter(|dir| dir.is_dir()),
+            )
+            .collect();
         Release {
             executable,
             root,
             apps,
             initial_modules_fetched: AtomicBool::new(false),
+            path,
         }
     });
 }
@@ -87,19 +103,18 @@ pub(crate) fn fetch_loaded(p: &mut Process, _: &[Eterm]) -> BifResult {
     let Some(release) = RELEASE.get() else {
         return Ok(Eterm::NIL);
     };
-    let Some(executable) = &release.executable else {
-        return Ok(Eterm::NIL);
-    };
     if release.initial_modules_fetched.swap(true, Ordering::AcqRel) {
         return Ok(Eterm::NIL);
     }
-    let location = heap::make_charlist(p, &executable.to_string_lossy());
     let modules = program::modules();
     let mut entries = Vec::with_capacity(modules.len());
     for module in modules {
-        if atom::name(module).is_some_and(|name| !OTP_PRELOADS.contains(&name)) {
-            let entry = heap::make_tuple(p, &[Eterm::from_atom(module), location]);
-            entries.push(entry);
+        if let Some(name) = atom::name(module).filter(|name| !OTP_PRELOADS.contains(name)) {
+            let location = module_location(p, name);
+            if location.is_list() {
+                let entry = heap::make_tuple(p, &[Eterm::from_atom(module), location]);
+                entries.push(entry);
+            }
         }
     }
     Ok(heap::make_list(p, &entries))
@@ -194,23 +209,61 @@ pub(crate) fn module_loaded(_: &mut Process, args: &[Eterm]) -> BifResult {
     Ok(Eterm::from_bool(is_available(args[0])))
 }
 
+pub(crate) fn get_path(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let path = RELEASE
+        .get()
+        .map_or(&[][..], |release| release.path.as_slice());
+    let dirs: Vec<_> = path
+        .iter()
+        .map(|dir| heap::make_charlist(p, &dir.to_string_lossy()))
+        .collect();
+    Ok(heap::make_list(p, &dirs))
+}
+
+pub(crate) fn which(p: &mut Process, args: &[Eterm]) -> BifResult {
+    let module = name(args[0]).map_err(|_| Exc::error(atom::atom("function_clause")))?;
+    let loaded = is_loaded(p, args)?;
+    if loaded != Eterm::FALSE {
+        return Ok(loaded.tuple_elems()[1]);
+    }
+    // An OTP release can contain object files for modules excluded from the
+    // executable. Report their location without adding them to the registry.
+    Ok(beam_path(module).map_or_else(
+        || atom::atom("non_existing"),
+        |path| heap::make_charlist(p, &path.to_string_lossy()),
+    ))
+}
+
+fn beam_path(module: &str) -> Option<PathBuf> {
+    let file = format!("{module}.beam");
+    if Path::new(&file).file_name().and_then(|name| name.to_str()) != Some(file.as_str()) {
+        return None;
+    }
+    RELEASE
+        .get()?
+        .path
+        .iter()
+        .map(|dir| dir.join(&file))
+        .find(|path| path.is_file())
+}
+
 pub(crate) fn is_loaded(p: &mut Process, args: &[Eterm]) -> BifResult {
     let module = name(args[0])?;
     if !is_available(args[0]) {
         return Ok(Eterm::FALSE);
     }
-    let location = if OTP_PRELOADS.contains(&module) {
-        atom::atom("preloaded")
-    } else {
-        match RELEASE
-            .get()
-            .and_then(|release| release.executable.as_ref())
-        {
-            Some(exe) => heap::make_charlist(p, &exe.to_string_lossy()),
-            None => atom::atom("embedded"),
-        }
-    };
+    let location = module_location(p, module);
     Ok(heap::make_tuple(p, &[atom::atom("file"), location]))
+}
+
+fn module_location(p: &mut Process, module: &str) -> Eterm {
+    if OTP_PRELOADS.contains(&module) {
+        return atom::atom("preloaded");
+    }
+    match beam_path(module).or_else(|| RELEASE.get()?.executable.clone()) {
+        Some(path) => heap::make_charlist(p, &path.to_string_lossy()),
+        None => atom::atom("embedded"),
+    }
 }
 
 pub(crate) fn ensure_loaded(p: &mut Process, args: &[Eterm]) -> BifResult {

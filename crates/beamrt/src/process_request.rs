@@ -250,7 +250,45 @@ fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option
             }
             list
         }
+        "async_dist" => Eterm::from_bool(process.async_dist),
         "trap_exit" => Eterm::from_bool(process.trap_exit),
+        "monitors" => {
+            let mut list = Eterm::NIL;
+            for index in 0..process.monitors.len() {
+                let crate::process::MonEntry::Out {
+                    target,
+                    registered_name,
+                    ..
+                } = process.monitors[index]
+                else {
+                    continue;
+                };
+                let kind = if target.is_local_port() {
+                    "port"
+                } else {
+                    "process"
+                };
+                let object = if let Some(name) = registered_name {
+                    heap::make_tuple(process, &[name, crate::term::local_node()])
+                } else {
+                    target
+                };
+                let entry = heap::make_tuple(process, &[atom(kind), object]);
+                list = heap::make_cons(process, entry, list);
+            }
+            list
+        }
+        "monitored_by" => {
+            let watchers: Vec<_> = process
+                .monitors
+                .iter()
+                .filter_map(|entry| match entry {
+                    crate::process::MonEntry::In { watcher, .. } => Some(*watcher),
+                    _ => None,
+                })
+                .collect();
+            heap::make_list(process, &watchers)
+        }
         "error_handler" => atom("error_handler"),
         "priority" => Priority::from_u8(process.shared().priority.load(Ordering::Relaxed)).atom(),
         "group_leader" => crate::stdio::group_leader_of(process),
@@ -578,6 +616,81 @@ enum Task {
     CheckCode,
 }
 
+pub(crate) fn garbage_collect(process: &mut Process, args: &[Eterm]) -> BifResult {
+    let target = args[0];
+    if !target.is_local_pid() {
+        return Err(Exc::badarg());
+    }
+    let options = args.get(1).copied().unwrap_or(Eterm::NIL);
+    if options.proper_list_len().is_none() {
+        return Err(Exc::badarg());
+    }
+    let mut mode = atom("major");
+    let mut request_id = None;
+    for option in options.list_iter() {
+        if !option.is_tuple() {
+            return Err(Exc::badarg());
+        }
+        match option.tuple_elems() {
+            [key, value] if *key == atom("type") => mode = *value,
+            [key, value] if *key == atom("async") => request_id = Some(*value),
+            _ => return Err(Exc::badarg()),
+        }
+    }
+    if target == process.pid() && request_id.is_none() {
+        return crate::bif::internal_garbage_collect(process, &[mode]);
+    }
+    let task = Task::collect(mode)?;
+    if let Some(id) = request_id {
+        let requester = process.pid();
+        let id = OwnedTerm::copy_of(id);
+        submit_task(target, task, move |result| {
+            scheduler::send_external(requester, |heap| {
+                let id = heap::copy_term(id.term(), heap);
+                heap::make_tuple(heap, &[atom("garbage_collect"), id, result])
+            });
+        });
+        Ok(atom("async"))
+    } else {
+        wait_for(process, crate::bif::BIF_GARBAGE_COLLECT, move |complete| {
+            submit_task(target, task, move |result| {
+                complete.finish(Ok(OwnedTerm::immediate(result)));
+            });
+        })
+    }
+}
+
+impl Task {
+    fn collect(mode: Eterm) -> Result<Self, Exc> {
+        if mode == atom("major") || mode == atom("minor") {
+            Ok(Self::Collect {
+                major: mode == atom("major"),
+            })
+        } else {
+            Err(Exc::badarg())
+        }
+    }
+}
+
+fn submit_task(target: Eterm, task: Task, reply: impl FnOnce(Eterm) + Send + 'static) {
+    let request = Request::new(move |target| {
+        let result = match (target, task) {
+            (Some(target), Task::Collect { major }) => {
+                crate::gc::collect(target, 0, major);
+                Eterm::TRUE
+            }
+            // Closed-world AOT code has no previous generation of a module.
+            _ => Eterm::FALSE,
+        };
+        reply(result);
+    });
+    if let Some(target) = scheduler::lookup(target.pid_id()) {
+        scheduler::push_signal(&target, Signal::SystemTask(request), false);
+    } else {
+        request.run(None);
+    }
+}
+
 pub(crate) fn request_system_task(process: &mut Process, args: &[Eterm]) -> BifResult {
     let (requester, target, priority, operation) = match *args {
         [pid, priority, operation] => (process.pid(), pid, priority, operation),
@@ -595,48 +708,28 @@ pub(crate) fn request_system_task(process: &mut Process, args: &[Eterm]) -> BifR
         return Err(Exc::badarg());
     };
     let task = if tag == atom("garbage_collect") {
-        if argument == atom("major") {
-            Task::Collect { major: true }
-        } else if argument == atom("minor") {
-            Task::Collect { major: false }
-        } else {
-            return Err(Exc::badarg());
-        }
+        Task::collect(argument)?
     } else if tag == atom("check_process_code") && argument.is_atom() {
         Task::CheckCode
     } else {
         return Err(Exc::badarg());
     };
 
-    let target = scheduler::lookup(target.pid_id());
     if matches!(task, Task::CheckCode)
         && args.len() == 4
-        && target.as_ref().is_some_and(|target| {
+        && scheduler::lookup(target.pid_id()).is_some_and(|target| {
             target.sh.state.load(Ordering::Acquire) == crate::process::ST_DIRTY_RUNNING
         })
     {
         return Ok(atom("dirty_execution"));
     }
     let request_id = OwnedTerm::copy_of(request_id);
-    let request = Request::new(move |target| {
-        let result = match (target, task) {
-            (Some(target), Task::Collect { major }) => {
-                crate::gc::collect(target, 0, major);
-                Eterm::TRUE
-            }
-            // Closed-world AOT code has no previous generation of a module.
-            _ => Eterm::FALSE,
-        };
+    submit_task(target, task, move |result| {
         scheduler::send_external(requester, |heap| {
             let id = heap::copy_term(request_id.term(), heap);
             heap::make_tuple(heap, &[tag, id, result])
         });
     });
-    if let Some(target) = target {
-        scheduler::push_signal(&target, Signal::SystemTask(request), false);
-    } else {
-        request.run(None);
-    }
     Ok(Eterm::OK)
 }
 

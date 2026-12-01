@@ -7,7 +7,7 @@ dependencies([AdapterDir, NativeAdapterDir | Paths]) ->
     %% supplied by the local adapters. Preloaded modules backed by beamrt NIFs/entries
     %% are pulled from erts/ebin; VM BIF modules (erlang, erts_internal, init, ...)
     %% stay supplied by beamrt.
-    Apps = [stdlib, kernel, eunit, crypto],
+    Apps = [stdlib, kernel, compiler, eunit, crypto],
     Preloaded = [prim_file, prim_buffer, zlib, prim_net, prim_socket,
                  prim_inet, socket_registry, prim_zip],
     %% VM boot and code-loading modules require an OTP system. Pulling them
