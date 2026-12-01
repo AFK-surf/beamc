@@ -52,3 +52,32 @@ pub const PROGRAM_DESC_SYMBOL: &str = "beamc_program_desc";
 pub const PROGRAM_DESC_MAGIC: u64 = u64::from_le_bytes(*b"beamc\0\0\x01");
 
 pub mod tables;
+
+
+// These OTP library entry points use the AOT code registry before an OTP code
+// server can exist. Share their MFAs with the runtime registrations.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! closed_world_code_overrides {
+    ($expand:ident, $($other:tt)*) => {
+        $expand! {
+            "code":"load_binary"/3 => b_load_binary,
+            "code":"is_loaded"/1 => code_reg::is_loaded,
+            "code":"ensure_loaded"/1 => code_reg::ensure_loaded,
+            "code":"get_mode"/0 => code_reg::get_mode,
+            "code":"lib_dir"/1 => code_reg::lib_dir,
+            "code":"priv_dir"/1 => code_reg::priv_dir,
+            "code":"purge"/1 => closed_world_bifs::no_old_code;
+            $($other)*
+        }
+    };
+}
+
+pub fn is_closed_world_code_override(module: &str, function: &str, arity: u32) -> bool {
+    macro_rules! matches_override {
+        ($( $m:literal : $f:literal / $a:literal => $implementation:path ),*; ) => {
+            matches!((module, function, arity), $( ($m, $f, $a) )|*)
+        };
+    }
+    crate::closed_world_code_overrides!(matches_override,)
+}

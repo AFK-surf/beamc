@@ -477,7 +477,7 @@ fn otp29_stock_nif_on_load() {
         ("asn1", &["asn1rt_nif"][..]),
         (
             "kernel",
-            &["application", "application_controller", "file", "os"][..],
+            &["application", "application_controller", "code", "file", "os"][..],
         ),
         (
             "stdlib",

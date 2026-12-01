@@ -827,11 +827,13 @@ pub fn is_builtin(_: &mut Process, x: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     let n = arity.small_value();
-    Ok(Eterm::from_bool(
-        (0..=255).contains(&n)
-            && (crate::bif::lookup(module, function, n as usize).is_some()
-                || crate::exports::is_apply(module, function, n as u64)),
-    ))
+    let builtin = match (atom::name(module.atom_id()), atom::name(function.atom_id())) {
+        (Some(module), Some(function)) if (0..=255).contains(&n) => {
+            beamc_core::ssa::bifs::is_otp_bif(module, function, n as u32)
+        }
+        _ => false,
+    };
+    Ok(Eterm::from_bool(builtin))
 }
 
 pub fn bump_reductions(p: &mut Process, x: &[Eterm]) -> BifResult {

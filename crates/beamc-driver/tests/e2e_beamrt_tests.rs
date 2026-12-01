@@ -152,6 +152,20 @@ fn e2e_wide_bitstring_match_sizes_take_the_failure_edge() {
     }
 }
 
+#[test]
+fn e2e_closed_world_code_registry_precedes_linked_code_server_calls() {
+    let exe = build_exe(
+        "closed_world_code_registry",
+        &[
+            e2e_fixture("code_registry/code_registry_probe.beam"),
+            e2e_fixture("code_registry/code.beam"),
+        ],
+        "code_registry_probe",
+        true,
+    );
+    assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
+}
+
 /// Track 6E R2 P0 #1: end-to-end proof that the CAS-assisted closed-world compile
 /// produces a single linkable, runnable executable (one atom table, one export table,
 /// no duplicate globals), and that per-function IRC cache hits cover the unchanged
