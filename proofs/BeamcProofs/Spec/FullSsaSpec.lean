@@ -71,6 +71,17 @@ def Program.LoaderAtomsAgree (p : Program) (atoms : CallerSensitiveAtoms) : Prop
   p.atomTable[atoms.erlang]? = some "erlang" ∧
     p.atomTable[atoms.loadNif]? = some "load_nif"
 
+/-- A linked program and its oracle agree on the caller-sensitive builtin.
+A reference fragment without names can still run, with cross-module copying
+of BIF operations disabled. -/
+def Program.RuntimeLinked (p : Program) (runtime : Runtime World) : Prop :=
+  p.atomTable = [] ∨ p.LoaderAtomsAgree runtime.atoms
+
+theorem Program.runtimeLinked_of_atoms {p q : Program} {runtime : Runtime World}
+    (atoms : q.atomTable = p.atomTable) (linked : p.RuntimeLinked runtime) :
+    q.RuntimeLinked runtime := by
+  simpa only [Program.RuntimeLinked, Program.LoaderAtomsAgree, atoms] using linked
+
 /-- Bind fresh local definitions to the next block's parameter slots. RHS values
 were all evaluated in the previous block; updating the parameter vector can't
 change any operand that this primitive reads. -/

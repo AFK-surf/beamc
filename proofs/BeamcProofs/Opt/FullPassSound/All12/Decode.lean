@@ -49,11 +49,11 @@ private theorem unbox_localQuiet (runtime : Runtime World) (program : FullSsa.Pr
   localQuietOfStepEq (funext (unboxLiterals_step runtime program)) (unboxLiterals_localPoint program)
 
 noncomputable def legacyProgramPasses : List ProgramPass :=
-  [foldPass.toProgramPass (fun _ => rfl) (fun _ => rfl) fold_localQuiet,
-    selfCopyPass.toProgramPass (fun _ => rfl) (fun _ => rfl) selfCopy_localQuiet,
-    localTailCallPass.toProgramPass (fun _ => rfl) (fun _ => rfl) tco_localQuiet,
-    forwardBranchPass.toProgramPass (fun _ => rfl) (fun _ => rfl) forward_localQuiet,
-    literalUnboxPass.toProgramPass (fun _ => rfl) (fun _ => rfl) unbox_localQuiet]
+  [foldPass.toProgramPass (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) fold_localQuiet,
+    selfCopyPass.toProgramPass (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) selfCopy_localQuiet,
+    localTailCallPass.toProgramPass (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) tco_localQuiet,
+    forwardBranchPass.toProgramPass (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) forward_localQuiet,
+    literalUnboxPass.toProgramPass (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) unbox_localQuiet]
 
 def decodeToProgramPipeline (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) :
     Result (core.result.Result (Option FullSsa.Program) CompileError) := do
@@ -67,12 +67,13 @@ structure ByteProgramPipelineSound (link : Linkage) (bytes : Slice U8) (runtime 
   exports : ∀ call : ExportedCall,
     (call.entry target).isSome = (call.entry (compile source)).isSome
   signatures : funSignatures target.funs = funSignatures (compile source).funs
-  finite : ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+  atoms : target.atomTable = (compile source).atomTable
+  finite : (compile source).RuntimeLinked runtime → ∀ (call : ExportedCall) (process : Process World) {t s : Point},
     call.ValidFor (compile source) →
     call.entry target = some t → call.entry (compile source) = some s →
     ObservableTraceRefines (executionTraces runtime target (State.initial t process call.args))
       (byteTraces link bytes runtime (State.initial s process call.args))
-  infinite : ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+  infinite : (compile source).RuntimeLinked runtime → ∀ (call : ExportedCall) (process : Process World) {t s : Point},
     call.ValidFor (compile source) →
     call.entry target = some t → call.entry (compile source) = some s →
     ∀ states events, InfiniteRun (FullSsa.step runtime target)
@@ -80,7 +81,7 @@ structure ByteProgramPipelineSound (link : Linkage) (bytes : Slice U8) (runtime 
       ∃ sourceStates sourceEvents,
         byteInfinite link bytes runtime (State.initial s process call.args) sourceStates sourceEvents ∧
         ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix events visible
-  preemption : PreemptionCertificate (beamLocalStep runtime source) →
+  preemption : (compile source).RuntimeLinked runtime → PreemptionCertificate (beamLocalStep runtime source) →
     Nonempty (PreemptionCertificate (ssaLocalStep runtime target))
 
 theorem beam_bytes_to_program_pipeline_refines (passes : List ProgramPass) (link : Linkage)
@@ -93,17 +94,17 @@ theorem beam_bytes_to_program_pipeline_refines (passes : List ProgramPass) (link
   obtain ⟨source, hbytes, decodeSsa, frontend⟩ :=
     beam_bytes_to_full_ssa_refines link bytes runtime m decoded supported
   have sound := optimizePrograms_sound passes runtime (compile source)
-  refine ⟨source, hbytes, ?_, ⟨sound.exports, sound.signatures, ?_, ?_, ?_⟩⟩
+  refine ⟨source, hbytes, ?_, ⟨sound.exports, sound.signatures, sound.atoms, ?_, ?_, ?_⟩⟩
   · simp only [decodeToProgramPipeline, decodeSsa, bind_ok, Option.map_some]
-  · intro call process t s valid ht hs
-    exact TraceRefines.trans (sound.finite call process valid ht hs)
+  · intro linked call process t s valid ht hs
+    exact TraceRefines.trans (sound.finite linked call process valid ht hs)
       (ObservableTraceRefines.of_traceRefines (frontend.finite _))
-  · intro call process t s valid ht hs states events execution
+  · intro linked call process t s valid ht hs states events execution
     obtain ⟨sourceStates, sourceEvents, sourceExecution, prefixes⟩ :=
-      sound.infinite call process valid ht hs states events execution
+      sound.infinite linked call process valid ht hs states events execution
     exact ⟨sourceStates, sourceEvents, (frontend.infinite _ _ _).mp sourceExecution, prefixes⟩
-  · intro cert
+  · intro linked cert
     rw [← compile_localStep runtime source] at cert
-    exact sound.preemption cert
+    exact sound.preemption linked cert
 
 end BeamcProofs.Opt.FullPassSound
