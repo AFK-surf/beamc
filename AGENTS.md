@@ -26,6 +26,13 @@
    - Every CFG cycle in compiled code MUST decrement `reds_left` (`r14` on x86-64, `x27` on AArch64) and branch to `beamrt_yield` when `<= 0`.
    - Per-process isolated heaps + per-process generational copying GC driven by `StackMap[pc]` (zero global STW).
    - Dual-stack execution: BEAM code runs on tiny growable per-process stacks (initial 2 KB); runtime BIF/NIF calls switch to the per-scheduler OS stack.
+6. **No Unbounded OS-Stack Recursion (Hard Rule Across All Crates)**:
+   - **NEVER** recurse on the OS call stack over arbitrary-depth runtime terms (lists, left-nested cons spines, tuples, maps, iolists/chardata, sub-binary chains, match-specs, ETF streams) or untrusted compiler inputs.
+   - All general term traversals in `beamrt` (`copy_term`, `size_of_term`, `cmp`/`eq`, `hash_term`, `etf::{encode,decode}`, `display`/`fmt`, `iolist`/`chardata`/bitlist walkers, ETS match-spec compile/match/eval, `binary::parts`) MUST be **iterative using an explicit heap work-stack (`Vec<...>`)**, or strictly bounded by a small compile-time structural depth invariant (e.g., HAMT `MAX_DEPTH = 12`). Tail-only loops that still recurse on list heads or tuple elements are NOT sufficient.
+   - Recursive parsers/decoders in `beamc-core` (e.g., `beam::etf`) MUST enforce an explicit compile-time depth cap (`MAX_ETF_DEPTH`) and return `Err`, never stack-overflow.
+7. **Single Source of Truth (SSOT) for Term Layouts & Cross-Crate Contracts**:
+   - Every boxed `HDR_*` layout has **one** canonical definition in `beamrt` (`term.rs` / `heap.rs` / `map.rs` / `binary.rs` / `record.rs`) shared across GC, NIF, ETS, ETF, and BIFs. NEVER introduce a parallel boxed layout, duplicate off-heap binary struct, or tag-guessing heuristic between compiler literals and runtime terms.
+   - Cross-crate ABI constants, well-known atom names, linker symbol names, and shared binary-table structs MUST have a single authoritative source locked by compile-time `size_of`/`offset_of!` assertions.
 
 ## 2. Frozen Cross-Crate Contracts
 Do NOT change frozen ABI layouts in `crates/beamc-core/src/abi.rs` or `crates/beamrt/src/term.rs` without Architect (Neon) approval!

@@ -17,6 +17,9 @@
   - Phase 1: Full end-to-end runnable compiler + runtime + Go-level benchmarks (`l4h-sandbox` Gleam + `Cue` Elixir readiness).
   - Phase 2: Extract **`beamc-core` only** via Charon + Aeneas → Lean 4, proving end-to-end semantic preservation, bounded preemption, GC StackMap soundness, and Oracle zero-TCB isolation.
   - `beamc-core` enforces the Aeneas Rust subset from commit 1 (`scripts/check-aeneas-subset.sh`).
+- **Stack Safety & SSOT Engineering Invariants**:
+  - **No unbounded OS-stack recursion**: All traversals over arbitrary-depth Erlang terms or inputs (`etf`, `cmp`/`eq`, `hash_term`, `copy_term`, `size_of_term`, `display`/`fmt`, `iolist`/`chardata`, ETS match-specs, sub-binary chains) MUST use an explicit heap work-stack (or a proven small constant structural bound such as HAMT `MAX_DEPTH = 12`).
+  - **Single Source of Truth (SSOT)**: Exactly one canonical boxed `HDR_*` word layout is shared across compiler literals, GC, BIFs, NIFs, ETS, and ETF; cross-crate ABI tables and structs are locked by compile-time `size_of`/`offset_of!` assertions.
 
 ## 2. Crate Architecture & Ownership
 - `crates/beamc-core` (`#![no_std]`, `alloc`, `#![forbid(unsafe_code)]`, 0 deps): Verified compiler kernel (V1 `beam` → V2 `ssa` → V3 `opt` → V4 `lower_rt` → V5/V6 `mach` + `regalloc_validate` → V7 `encode/{x86_64,aarch64}`).
