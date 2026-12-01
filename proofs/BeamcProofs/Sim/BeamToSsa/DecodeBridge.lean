@@ -1,11 +1,13 @@
 import BeamcProofs.Frontend.DecodeToFullBeam
 import BeamcProofs.Sim.BeamToSsa.FullPreemption
+import BeamcProofs.Opt.FullPassSound.Pipeline
 
 namespace BeamcProofs.Sim.BeamToSsa
 
 open Aeneas Aeneas.Std Result beamc_core
 open BeamcProofs.Frontend Spec FullMachine
 open FullTrace
+open BeamcProofs.Opt.FullPassSound
 open Mach (QuietRun ReductionCertificate RedsContract)
 
 def decodeToFullSsa (link : Linkage) (bytes : Slice U8) :
@@ -85,5 +87,51 @@ theorem beam_bytes_to_full_ssa_refines (link : Linkage) (bytes : Slice U8)
     rwa [byteProgram_unique hs hbytes] at run
   · intro pointId edges checks rankBound cert contract n s s' run
     exact ssa_bounded_preemption runtime program pointId edges checks rankBound cert contract run
+
+def decodeToOptFullSsa (passes : List ExactPass) (link : Linkage) (bytes : Slice U8) :
+    Result (core.result.Result (Option FullSsa.Program) CompileError) := do
+  let decoded ← decodeToFullSsa link bytes
+  match decoded with
+  | .Err error => ok (.Err error)
+  | .Ok program => ok (.Ok (program.map (optimize passes)))
+
+structure ByteOptTraceRefinement (link : Linkage) (bytes : Slice U8) (runtime : Runtime World)
+    (source : FullBeam.Program) (target : FullSsa.Program) : Prop where
+  finite : ∀ initial, ObservableTraceRefines
+    (executionTraces runtime target initial) (byteTraces link bytes runtime initial)
+  infinite : ∀ initial states events,
+    InfiniteExecution (FullSsa.step runtime target) initial states events ↔
+      byteInfinite link bytes runtime initial states events
+  preemption : ∀ (pointId : State World → Nat) (edges : Nat → Nat → Prop) (checks : Nat → Prop)
+      (rankBound : Nat),
+    ReductionCertificate (reductionMachine (FullBeam.step runtime source) pointId edges checks)
+      rankBound →
+    RedsContract (reductionMachine (FullBeam.step runtime source) pointId edges checks) →
+    ∀ {steps : Nat} {before after : State World},
+      QuietRun (reductionMachine (FullSsa.step runtime target) pointId edges checks)
+        steps before after →
+      steps ≤ before.process.reds * (rankBound + 1) + rankBound
+
+theorem beam_bytes_to_opt_full_ssa_refines (passes : List ExactPass) (link : Linkage)
+    (bytes : Slice U8) (runtime : Runtime World) (m : beam.BeamModule)
+    (decoded : beam.decode_module bytes = ok (.Ok m))
+    (supported : Representable link m) :
+    ∃ source, ByteProgram link bytes source ∧
+      decodeToOptFullSsa passes link bytes = ok (.Ok (some (optimize passes (compile source)))) ∧
+      ByteOptTraceRefinement link bytes runtime source (optimize passes (compile source)) := by
+  obtain ⟨source, hbytes, decodeSsa, frontend⟩ :=
+    beam_bytes_to_full_ssa_refines link bytes runtime m decoded supported
+  have pipeline := full_opt_pipeline_sound passes runtime (compile source)
+  refine ⟨source, hbytes, ?_, ?_⟩
+  · simp only [decodeToOptFullSsa, decodeSsa, bind_ok, Option.map_some]
+  · constructor
+    · intro initial
+      exact (pipeline.finite initial).trans
+        (ObservableTraceRefines.of_traceRefines (frontend.finite initial))
+    · intro initial states events
+      exact (pipeline.infinite initial states events).trans (frontend.infinite initial states events)
+    · intro pointId edges checks rankBound cert contract steps before after run
+      rw [← reductionMachine_simulates runtime source pointId edges checks] at cert contract
+      exact pipeline.preemption pointId edges checks rankBound cert contract run
 
 end BeamcProofs.Sim.BeamToSsa

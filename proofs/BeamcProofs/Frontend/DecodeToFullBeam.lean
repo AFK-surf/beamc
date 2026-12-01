@@ -7,13 +7,13 @@ open Spec FullMachine
 
 /-- The starts of decoded instructions, followed by the end of the program.
 A resolved branch always lands on the first step of its encoded target. -/
-def instructionOffsets (code : List BeamInstr) : Array Nat :=
-  (code.scanl (fun pc ins => pc + instructionWidth ins) 0).toArray
+def instructionOffsets (m : BeamModule) : Array Nat :=
+  (m.code.val.scanl (fun pc ins => pc + instructionWidth m ins) 0).toArray
 
 def moduleContext (link : Linkage) (m : BeamModule) (literals : List (Option FullVal)) :
     Option Context := do
   let modAtom ← atomId link m 0
-  return ⟨link, m, modAtom, literals, instructionOffsets m.code.val⟩
+  return ⟨link, m, modAtom, literals, instructionOffsets m⟩
 
 def instructionPieces (ctx : Context) : Option (List (List FullBeam.Instr)) :=
   ctx.module.code.val.zipIdx.mapM fun (ins, i) => do

@@ -26,20 +26,32 @@ structure PrimBlock where
   failBlock : Option Nat
   deriving Repr
 
+/-- The operands of an edge are read together before its parameter
+replacements are installed. -/
+structure Edge where
+  target : Nat
+  arguments : List (Nat × Operand) := []
+  deriving Repr
+
 inductive Term where
   | branch (target : Nat)
+  | condBr (condition : Operand) (yes no : Edge)
   | installHandler (slot target : Nat) (kind : HandlerKind)
   | removeTry (slot : Nat)
   | landingPad (slot : Nat)
   | raiseTryClause (operand : Operand)
   | finishCatch (slot : Nat)
   | throwException (cls : ExcClass) (reason stacktrace : Operand)
+  | callDirect (target : Nat) (args : List Operand) (mode : CallMode)
+  | reenterLocal (target : Nat) (args : List Operand)
+  | callWorker (target : Nat) (params : List CallRep) (args : List Operand) (mode : CallMode)
   | callImport (modAtom funAtom : Nat) (args : List Operand) (mode : CallMode)
   | callClosure (funOperand : Operand) (args : List Operand) (mode : CallMode)
   | callApply (modOperand funOperand : Operand) (args : List Operand) (mode : CallMode)
   | recvWait (resume : Nat) (timeout : Operand)
   | checkReductions (cost : Nat)
   | ret (operand : Operand)
+  | retMany (operands : List Operand)
   deriving Repr
 
 inductive Block where
@@ -79,9 +91,22 @@ def execPrim (runtime : Runtime World) (s : State World) (block : PrimBlock) :
         | none => next.raise exception
       transition.prepend tr
 
+def execEdge (runtime : Runtime World) (s : State World) (edge : Edge) :
+    TracedStep (State World) :=
+  match edge.arguments.mapM (fun (dst, operand) =>
+      (operand.read s.frame.regs).map (dst, ·)) with
+  | none => .stuck
+  | some args =>
+    let regs := args.foldl (fun regs (dst, value) => regs.write dst value) s.frame.regs
+    jump runtime (s.withRegs regs) edge.target
+
 def execTerm (runtime : Runtime World) (p : Program) (s : State World) :
     Term → TracedStep (State World)
   | .branch target => jump runtime s target
+  | .condBr condition yes no =>
+    match condition.read s.frame.regs with
+    | some (.bool value) => execEdge runtime s (if value then yes else no)
+    | _ => .stuck
   | .installHandler slot target kind => pushHandler s slot target kind
   | .removeTry slot => tryEnd s slot
   | .landingPad slot => tryCase s slot
@@ -94,6 +119,22 @@ def execTerm (runtime : Runtime World) (p : Program) (s : State World) :
     match reason.read s.frame.regs, stacktrace.read s.frame.regs with
     | some reason, some stacktrace => s.raise ⟨cls, reason, stacktrace⟩
     | _, _ => .stuck
+  | .callDirect target args mode =>
+    match args.mapM (Operand.read s.frame.regs) with
+    | some values => callLocal runtime s target values mode
+    | none => .stuck
+  | .reenterLocal target args =>
+    match args.mapM (Operand.read s.frame.regs) with
+    | none => .stuck
+    | some values =>
+      let (trace, next) := s.charge runtime 1
+      let frame : Frame := ⟨⟨s.currentModule, target⟩, fun slot => values[slot]?, [], none⟩
+      .next trace { next with frame }
+  | .callWorker target params args mode =>
+    match args.mapM (Operand.read s.frame.regs) with
+    | some values =>
+      if CallRep.acceptsAll params values then callLocal runtime s target values mode else .stuck
+    | none => .stuck
   | .callImport modAtom funAtom args mode =>
     match args.mapM (Operand.read s.frame.regs) with
     | some values => callExt runtime p.exports s modAtom funAtom values mode
@@ -117,6 +158,10 @@ def execTerm (runtime : Runtime World) (p : Program) (s : State World) :
   | .ret operand =>
     match operand.read s.frame.regs with
     | some val => returnValue s val
+    | none => .stuck
+  | .retMany operands =>
+    match operands.mapM (Operand.read s.frame.regs) with
+    | some values => returnValues s values
     | none => .stuck
 
 def exec (runtime : Runtime World) (p : Program) (s : State World) :

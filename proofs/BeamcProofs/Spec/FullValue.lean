@@ -86,6 +86,12 @@ inductive FullVal where
   | port (identity : EntityId)
   | ref (identity : EntityId)
   | matchCtx (address : Nat)
+  /-- The opaque payload passed by a try landing pad, with its original class. -/
+  | rawStacktrace (cls : ExcClass) (stacktrace : FullVal)
+  /-- Raw CoreSSA registers. These constructors do not denote boxed BEAM terms. -/
+  | i64 (value : Int64)
+  | f64 (bits : UInt64)
+  | bool (value : Bool)
   deriving Repr, Inhabited
 
 namespace FullVal
@@ -133,6 +139,10 @@ def exactEq : FullVal → FullVal → Bool
     m == m' && n == n' && equalFields vs ws
   | .pid a, .pid b | .port a, .port b | .ref a, .ref b => a == b
   | .matchCtx a, .matchCtx b => a == b
+  | .rawStacktrace c t, .rawStacktrace d u => decide (c = d) && exactEq t u
+  | .i64 a, .i64 b => a == b
+  | .f64 a, .f64 b => a == b
+  | .bool a, .bool b => a == b
   | _, _ => false
 termination_by v w => sizeOf v + sizeOf w
 decreasing_by all_goals simp_wf; omega

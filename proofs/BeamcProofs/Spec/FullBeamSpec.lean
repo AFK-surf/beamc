@@ -25,6 +25,7 @@ inductive Instr where
   | catchEnter (slot target : Nat)
   | catchEnd (slot : Nat)
   | raise (cls : ExcClass) (reason stacktrace : Src)
+  | callLocal (target : Nat) (args : List Src) (mode : CallMode)
   | callExt (modAtom funAtom : Nat) (args : List Src) (mode : CallMode)
   | callFun (funArg : Src) (args : List Src) (mode : CallMode)
   | apply (modArg funArg : Src) (args : List Src) (mode : CallMode)
@@ -68,6 +69,10 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
     match reason.read s.frame.regs, stacktrace.read s.frame.regs with
     | some reason, some stacktrace => s.raise ⟨cls, reason, stacktrace⟩
     | _, _ => .stuck
+  | .callLocal target args mode =>
+    match args.mapM (Src.read s.frame.regs) with
+    | some values => FullMachine.callLocal runtime s target values mode
+    | none => .stuck
   | .callExt modAtom funAtom args mode =>
     match args.mapM (Src.read s.frame.regs) with
     | some values => callExt runtime p.exports s modAtom funAtom values mode
