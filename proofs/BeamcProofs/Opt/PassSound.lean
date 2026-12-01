@@ -5,3 +5,11 @@ import BeamcProofs.Opt.PassSound.Fixnum
 import BeamcProofs.Opt.PassSound.Dce
 import BeamcProofs.Opt.PassSound.DceNothrow
 import BeamcProofs.Opt.PassSound.Tco
+import BeamcProofs.Opt.InlineTrace
+import BeamcProofs.Opt.PassSound.Inline
+import BeamcProofs.Opt.PassSound.Gvn
+import BeamcProofs.Opt.PassSound.Licm
+import BeamcProofs.Opt.PassSound.Sink
+import BeamcProofs.Opt.PassSound.Sroa
+import BeamcProofs.Opt.PassSound.DualAbi
+import BeamcProofs.Opt.PassSound.Spec

@@ -129,22 +129,40 @@ fn is_load_nif(atoms: &[String], module: u32, function: u32, arity: usize) -> bo
     }
 }
 
+fn instr_loads_nif(instr: &SsaInstr, atoms: &[String]) -> bool {
+    match instr {
+        SsaInstr::CallBif { mod_atom, fun_atom, args, .. } => {
+            is_load_nif(atoms, *mod_atom, *fun_atom, args.len())
+        }
+        _ => false,
+    }
+}
+
+fn term_loads_nif(term: &SsaTerm, atoms: &[String]) -> bool {
+    match term {
+        SsaTerm::TailCallBif { mod_atom, fun_atom, args } => {
+            is_load_nif(atoms, *mod_atom, *fun_atom, args.len())
+        }
+        _ => false,
+    }
+}
+
+fn block_loads_nif(block: &SsaBlock, atoms: &[String]) -> bool {
+    let mut found = term_loads_nif(&block.term, atoms);
+    let mut i = 0;
+    while i < block.instrs.len() && !found {
+        found = instr_loads_nif(&block.instrs[i], atoms);
+        i += 1;
+    }
+    found
+}
+
 /// Whether cross-module inlining would change the module used by `load_nif/2`.
 pub fn loads_nif(f: &SsaFunction, atoms: &[String]) -> bool {
     let mut found = false;
     let mut b = 0;
     while b < f.blocks.len() && !found {
-        let block = &f.blocks[b];
-        if let SsaTerm::TailCallBif { mod_atom, fun_atom, args } = &block.term {
-            found = is_load_nif(atoms, *mod_atom, *fun_atom, args.len());
-        }
-        let mut i = 0;
-        while i < block.instrs.len() && !found {
-            if let SsaInstr::CallBif { mod_atom, fun_atom, args, .. } = &block.instrs[i] {
-                found = is_load_nif(atoms, *mod_atom, *fun_atom, args.len());
-            }
-            i += 1;
-        }
+        found = block_loads_nif(&f.blocks[b], atoms);
         b += 1;
     }
     found
