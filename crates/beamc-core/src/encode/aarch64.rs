@@ -36,8 +36,6 @@ use crate::{CompileError, Target};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-mod branch_islands;
-
 pub const XZR: u8 = 31;
 pub const SP: u8 = 31;
 pub const IP0: u8 = 16;
@@ -1285,3 +1283,5 @@ pub fn assemble_code(
         prog, target, p.e.buf, p.relocs, &layouts, &wrappers, &xentries, xret, metas,
     )
 }
+
+mod branch_islands;
