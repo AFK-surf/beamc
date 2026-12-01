@@ -1643,7 +1643,7 @@ pub unsafe extern "C" fn enif_system_info(sip: *mut ErlNifSysInfo, si_size: usiz
         thread_support: 1,
         smp_support: 1,
         async_threads: 0,
-        scheduler_threads: std::thread::available_parallelism().map_or(1, |n| n.get()) as c_int,
+        scheduler_threads: crate::bif::logical_cpus() as c_int,
         nif_major_version: ERL_NIF_MAJOR_VERSION,
         nif_minor_version: ERL_NIF_MINOR_VERSION,
         dirty_scheduler_support: 1,

@@ -344,19 +344,22 @@ pub fn to_bytes(t: Eterm) -> Vec<u8> {
 pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
     let (ba, oa, sa) = parts(a);
     let (bb, ob, sb) = parts(b);
+    let mut i = 0;
     if oa % 8 == 0 && ob % 8 == 0 {
         let na = (sa / 8) as usize;
         let nb = (sb / 8) as usize;
         let n = na.min(nb);
-        let xa = unsafe { core::slice::from_raw_parts(ba.add((oa / 8) as usize), n) };
-        let xb = unsafe { core::slice::from_raw_parts(bb.add((ob / 8) as usize), n) };
-        let o = xa.cmp(xb);
-        if o != Ordering::Equal {
-            return o;
+        if n > 0 {
+            let xa = unsafe { core::slice::from_raw_parts(ba.add((oa / 8) as usize), n) };
+            let xb = unsafe { core::slice::from_raw_parts(bb.add((ob / 8) as usize), n) };
+            let o = xa.cmp(xb);
+            if o != Ordering::Equal {
+                return o;
+            }
+            i = n as u64 * 8;
         }
     }
     let n = sa.min(sb);
-    let mut i = 0;
     while i < n {
         let k = (n - i).min(64) as u32;
         let x = read_bits(ba, oa + i, k);
@@ -367,6 +370,13 @@ pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
         i += k as u64;
     }
     sa.cmp(&sb)
+}
+
+pub(crate) fn eq_bitstrings(a: Eterm, b: Eterm) -> bool {
+    match (as_bytes(a), as_bytes(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => cmp_bitstrings(a, b) == Ordering::Equal,
+    }
 }
 
 /// If `t` is a non-empty proper list of printable Latin-1/Unicode characters, returns it.
