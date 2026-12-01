@@ -43,6 +43,46 @@ theorem gvn_not_refines_from_arbitrary_pc (runtime : Runtime World) (process : P
       injection value with integer
       omega
 
+private def interiorDirectCall : Block :=
+  .control (.callDirect 2 [.constant (.int 99)] .tail)
+
+private def interiorDirectSource : Program :=
+  functionBody #[interiorDirectCall, constant7 0, constant7 1, .control (.ret (.param 2))] 0
+
+private def interiorDirectTarget : Program :=
+  functionBody #[interiorDirectCall, constant7 0, .control (.ret (.param 1))] 0
+
+/-- A raw FullSSA direct call can bypass the definition at the callee's
+entry even when the external entry and all its argument values are valid.
+A GVN checker must ensure internal direct calls enter declared functions. -/
+theorem gvn_requires_direct_call_entry (runtime : Runtime World) (process : Process World) :
+    let call : ExportedCall := ⟨0, 1, []⟩
+    let initial := State.initial ⟨0, 0⟩ { process with reds := 2 } call.args
+    call.ValidFor interiorDirectSource ∧
+    call.entry interiorDirectSource = some ⟨0, 0⟩ ∧
+    call.entry interiorDirectTarget = some ⟨0, 0⟩ ∧
+    ¬ ObservableTraceRefines (executionTraces runtime interiorDirectTarget initial)
+      (executionTraces runtime interiorDirectSource initial) := by
+  dsimp only
+  refine ⟨by simp [ExportedCall.ValidFor], rfl, rfl, ?_⟩
+  intro refines
+  obtain ⟨trace, ⟨fuel, rfl⟩, projected⟩ :=
+    refines [.evReturn (.int 99)] ⟨_, ⟨2, rfl⟩, rfl⟩
+  cases fuel with
+  | zero => contradiction
+  | succ fuel =>
+    cases fuel with
+    | zero => contradiction
+    | succ fuel =>
+      cases fuel with
+      | zero => contradiction
+      | succ fuel =>
+        change [Event.evReturn (.int 7)] = [Event.evReturn (.int 99)] at projected
+        injection projected with returned
+        injection returned with value
+        injection value with integer
+        omega
+
 private def dualSource : Program :=
   functionBody #[.control (.ret (.param 1))] 1
 

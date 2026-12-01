@@ -1,0 +1,726 @@
+import BeamcProofs.Opt.FullPassSound.Scope
+
+namespace BeamcProofs.Opt.FullPassSound
+
+open Spec FullMachine FullSsa
+
+/-- Results committed by one function-local transition. The write set is
+specific to the taken edge, so a primitive's side exit never inherits its
+success definitions. -/
+structure RegisterEffect (before after : RegFile) (writes : List Nat) : Prop where
+  unchanged : ∀ slot, slot ∉ writes → after slot = before slot
+  defined : ∀ slot, slot ∈ writes → ∃ value, after slot = some value
+
+theorem RegisterEffect.nil (regs : RegFile) : RegisterEffect regs regs [] :=
+  ⟨fun _ _ => rfl, by simp⟩
+
+theorem RegisterEffect.write (regs : RegFile) (dst : Nat) (value : FullVal) :
+    RegisterEffect regs (regs.write dst value) [dst] := by
+  constructor
+  · intro slot missing
+    have ne : dst ≠ slot := fun eq => missing (by simp [eq])
+    simp [RegFile.write, ne]
+  · intro slot present
+    have eq : slot = dst := by simpa using present
+    subst slot
+    exact ⟨value, by simp [RegFile.write]⟩
+
+theorem RegisterEffect.append {before mid after : RegFile} {first second : List Nat}
+    (a : RegisterEffect before mid first) (b : RegisterEffect mid after second) :
+    RegisterEffect before after (first ++ second) := by
+  constructor
+  · intro slot missing
+    have hm : slot ∉ first ∧ slot ∉ second := by simpa using missing
+    exact (b.unchanged slot hm.2).trans (a.unchanged slot hm.1)
+  · intro slot present
+    by_cases later : slot ∈ second
+    · exact b.defined slot later
+    · have earlier : slot ∈ first := (List.mem_append.mp present).resolve_right later
+      obtain ⟨value, read⟩ := a.defined slot earlier
+      exact ⟨value, (b.unchanged slot later).trans read⟩
+
+theorem RegisterEffect.writeMany {regs result : RegFile} {slots : List Nat}
+    {values : List FullVal} (ok : regs.writeMany slots values = some result) :
+    RegisterEffect regs result slots := by
+  induction slots generalizing regs result values with
+  | nil =>
+    cases values with
+    | nil =>
+      simp only [RegFile.writeMany, Option.some.injEq] at ok
+      subst result
+      exact RegisterEffect.nil regs
+    | cons _ _ => simp [RegFile.writeMany] at ok
+  | cons slot slots ih =>
+    cases values with
+    | nil => simp [RegFile.writeMany] at ok
+    | cons v vs =>
+      exact (RegisterEffect.write regs slot v).append (ih ok)
+
+theorem RegisterEffect.bindResults {regs result : RegFile} {slots : List Nat}
+    {values : List FullVal} (ok : FullSsa.bindResults regs slots values = some result) :
+    RegisterEffect regs result slots := by
+  rw [Sim.BeamToSsa.FullTrace.bindResults_simulates] at ok
+  exact RegisterEffect.writeMany ok
+
+def operandSlots : Operand → List Nat
+  | .param (slot + 1) => [slot]
+  | .param 0 | .constant _ => []
+
+theorem operand_read_of_agreement (operand : Operand) (left right : RegFile)
+    (agreement : ∀ slot ∈ operandSlots operand, left slot = right slot) :
+    operand.read left = operand.read right := by
+  cases operand with
+  | constant _ => rfl
+  | param index =>
+    cases index with
+    | zero => rfl
+    | succ slot => exact agreement slot (by simp [operandSlots])
+
+theorem operands_read_of_agreement (operands : List Operand) (left right : RegFile)
+    (agreement : ∀ slot ∈ operands.flatMap operandSlots, left slot = right slot) :
+    operands.mapM (Operand.read left) = operands.mapM (Operand.read right) := by
+  induction operands with
+  | nil => rfl
+  | cons operand rest ih =>
+    have head := operand_read_of_agreement operand left right
+      (fun slot h => agreement slot (by simp [h]))
+    have tail := ih (fun slot h => agreement slot (by simp [h]))
+    simp only [List.mapM_cons, head, tail]
+
+theorem RegisterEffect.unaffectedOperands {before after : RegFile} {writes : List Nat}
+    (effect : RegisterEffect before after writes) (operands : List Operand)
+    (disjoint : ∀ slot ∈ operands.flatMap operandSlots, slot ∉ writes) :
+    operands.mapM (Operand.read after) = operands.mapM (Operand.read before) :=
+  operands_read_of_agreement operands after before
+    (fun slot read => effect.unchanged slot (disjoint slot read))
+
+/-- A finite source function's instruction interval in a module-wide code
+array. A checked local edge carries only its committed writes. -/
+structure FunctionCfg where
+  modAtom : Nat
+  entry : Nat
+  limit : Nat
+  successors : Nat → List (Nat × List Nat)
+
+def FunctionCfg.contains (cfg : FunctionCfg) (pc : Nat) : Prop :=
+  cfg.entry ≤ pc ∧ pc < cfg.limit
+
+def FunctionCfg.edge (cfg : FunctionCfg) (src dst : Nat) (writes : List Nat) : Prop :=
+  (dst, writes) ∈ cfg.successors src
+
+structure FunctionCfg.Closed (cfg : FunctionCfg) : Prop where
+  entry : cfg.entry < cfg.limit
+  successor : ∀ {src dst writes}, cfg.contains src → cfg.edge src dst writes → cfg.contains dst
+
+def FunctionCfg.checkClosed (cfg : FunctionCfg) : Bool :=
+  decide (cfg.entry < cfg.limit) &&
+    (List.range (cfg.limit - cfg.entry)).all fun offset =>
+      (cfg.successors (cfg.entry + offset)).all fun edge =>
+        decide (cfg.entry ≤ edge.1 ∧ edge.1 < cfg.limit)
+
+theorem FunctionCfg.checkClosed_iff (cfg : FunctionCfg) :
+    cfg.checkClosed = true ↔ cfg.Closed := by
+  unfold FunctionCfg.checkClosed
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range]
+  constructor
+  · rintro ⟨entry, edges⟩
+    refine ⟨entry, ?_⟩
+    intro src dst writes inside edge
+    obtain ⟨lower, upper⟩ := inside
+    have inRange : src - cfg.entry < cfg.limit - cfg.entry := by omega
+    have offset : cfg.entry + (src - cfg.entry) = src := by omega
+    exact edges _ inRange (dst, writes) (by simpa only [offset, FunctionCfg.edge] using edge)
+  · intro closed
+    refine ⟨closed.entry, ?_⟩
+    intro offset inRange edge found
+    have inside : cfg.contains (cfg.entry + offset) := by
+      have entry := closed.entry
+      unfold FunctionCfg.contains
+      omega
+    exact closed.successor (writes := edge.2) inside found
+
+def installedHandlerTargets (blocks : Array Block) (entry limit : Nat) : List Nat :=
+  (List.range (limit - entry)).filterMap fun offset =>
+    match blocks[entry + offset]? with
+    | some (.control (.installHandler _ target _)) => some target
+    | _ => none
+
+theorem handlerTarget_of_install {blocks : Array Block} {entry limit pc slot target : Nat}
+    (lower : entry ≤ pc) (upper : pc < limit)
+    (install : blocks[pc]? = some (.control (.installHandler slot target kind))) :
+    target ∈ installedHandlerTargets blocks entry limit := by
+  apply List.mem_filterMap.mpr
+  refine ⟨pc - entry, List.mem_range.mpr (by omega), ?_⟩
+  have atPc : entry + (pc - entry) = pc := by omega
+  simp only [atPc, install]
+
+/-- The latest definition of a slot names the entry argument or the source
+instruction of the edge that last wrote it. -/
+inductive DefinitionSite where
+  | argument (slot : Nat)
+  | instruction (pc : Nat)
+  deriving DecidableEq, Repr
+
+abbrev ReachingDefs := Nat → Option DefinitionSite
+
+def ReachingDefs.entry (arity : Nat) : ReachingDefs :=
+  fun slot => if slot < arity then some (.argument slot) else none
+
+def ReachingDefs.transfer (defs : ReachingDefs) (pc : Nat) (writes : List Nat) : ReachingDefs :=
+  fun slot => if slot ∈ writes then some (.instruction pc) else defs slot
+
+def ReachingDefs.Sound (defs : ReachingDefs) (regs : RegFile) : Prop :=
+  ∀ slot, (defs slot).isSome = true → (regs slot).isSome = true
+
+theorem ReachingDefs.Sound.transfer {defs : ReachingDefs} {before after : RegFile}
+    (sound : defs.Sound before) (effect : RegisterEffect before after writes) :
+    (defs.transfer pc writes).Sound after := by
+  intro slot found
+  by_cases written : slot ∈ writes
+  · obtain ⟨value, read⟩ := effect.defined slot written
+    simp [read]
+  · rw [effect.unchanged slot written]
+    exact sound slot (by simpa only [ReachingDefs.transfer, ite_eq_right written] using found)
+
+theorem ReachingDefs.entry_sound (point : Point) (process : Process World) (args : List FullVal) :
+    (ReachingDefs.entry args.length).Sound (State.initial point process args).frame.regs := by
+  intro slot found
+  have inside : slot < args.length := by
+    by_cases inside : slot < args.length
+    · exact inside
+    · simp [ReachingDefs.entry, inside] at found
+  simp [State.initial, List.getElem?_eq_getElem inside]
+
+/-- Reachability records the exact abstract definition state after each
+taken intra-function edge. Definitions of untaken edges are absent. -/
+inductive DefinitionWalk (cfg : FunctionCfg) (arity : Nat) : Nat → ReachingDefs → Prop where
+  | entry : DefinitionWalk cfg arity cfg.entry (ReachingDefs.entry arity)
+  | take : DefinitionWalk cfg arity src defs → cfg.edge src dst writes →
+      DefinitionWalk cfg arity dst (defs.transfer src writes)
+
+theorem DefinitionWalk.inFunction {cfg : FunctionCfg} (closed : cfg.Closed)
+    (path : DefinitionWalk cfg arity pc defs) : cfg.contains pc := by
+  induction path with
+  | entry => exact ⟨Nat.le_refl _, closed.entry⟩
+  | take _ edge ih => exact closed.successor ih edge
+
+/-- A dataflow check can establish a fact at a function entry and verify
+its transfer on each graph edge. Every reachable definition state then
+satisfies the checked fact, including at loop headers and joins. -/
+theorem DefinitionWalk.invariant {cfg : FunctionCfg}
+    (path : DefinitionWalk cfg arity pc defs) (fact : Nat → ReachingDefs → Prop)
+    (initial : fact cfg.entry (ReachingDefs.entry arity))
+    (preserved : ∀ {src dst writes reaching}, cfg.edge src dst writes → fact src reaching →
+      fact dst (reaching.transfer src writes)) :
+    fact pc defs := by
+  induction path with
+  | entry => exact initial
+  | take _ edge ih => exact preserved edge ih
+
+/-- A must-definition map records only the slots it can justify uniformly
+across all incoming paths. Unknown slots carry no assertion. -/
+def ReachingDefs.AgreesWith (candidate actual : ReachingDefs) : Prop :=
+  ∀ slot site, candidate slot = some site → actual slot = some site
+
+theorem ReachingDefs.AgreesWith.sound {candidate actual : ReachingDefs} {regs : RegFile}
+    (agrees : candidate.AgreesWith actual) (sound : actual.Sound regs) :
+    candidate.Sound regs := by
+  intro slot found
+  cases site : candidate slot with
+  | none => simp [site] at found
+  | some origin => exact sound slot (congrArg Option.isSome (agrees slot origin site))
+
+/-- Concrete, scoped function transitions carry the dataflow
+facts used by the optimizers. -/
+inductive FunctionRun (cfg : FunctionCfg) (runtime : Runtime World) (program : Program)
+    (process : Process World) (args : List FullVal) : State World → Prop where
+  | entry : FunctionRun cfg runtime program process args
+      (State.initial ⟨cfg.modAtom, cfg.entry⟩ process args)
+  | take : FunctionRun cfg runtime program process args before →
+      ssaLocalStep runtime program before = .next trace after →
+      cfg.edge before.frame.point.pc after.frame.point.pc writes →
+      RegisterEffect before.frame.regs after.frame.regs writes →
+      FunctionRun cfg runtime program process args after
+
+theorem FunctionRun.invariant {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
+    {process : Process World} {args : List FullVal}
+    (run : FunctionRun cfg runtime program process args state) (fact : State World → Prop)
+    (initial : fact (State.initial ⟨cfg.modAtom, cfg.entry⟩ process args))
+    (preserved : ∀ {before after trace writes}, cfg.edge before.frame.point.pc
+      after.frame.point.pc writes → ssaLocalStep runtime program before = .next trace after →
+      RegisterEffect before.frame.regs after.frame.regs writes → fact before → fact after) :
+    fact state := by
+  induction run with
+  | entry => exact initial
+  | take _ step edge effect ih => exact preserved edge step effect ih
+
+theorem FunctionRun.reaching {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
+    {process : Process World} {args : List FullVal} {state : State World}
+    (run : FunctionRun cfg runtime program process args state) :
+    ∃ defs, DefinitionWalk cfg args.length state.frame.point.pc defs ∧ defs.Sound state.frame.regs := by
+  induction run with
+  | entry => exact ⟨_, .entry, ReachingDefs.entry_sound _ _ _⟩
+  | take _ _ edge effect ih =>
+    obtain ⟨defs, reached, sound⟩ := ih
+    exact ⟨_, reached.take edge, sound.transfer effect⟩
+
+theorem FunctionRun.inModule {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
+    (run : FunctionRun cfg runtime program process args state) : state.currentModule = cfg.modAtom := by
+  induction run with
+  | entry => rfl
+  | take _ step _ _ ih => exact (scopedStep_next.mp step).2.2.2.symm.trans ih
+
+theorem FunctionRun.inFunction {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
+    (closed : cfg.Closed) (run : FunctionRun cfg runtime program process args state) :
+    cfg.contains state.frame.point.pc := by
+  obtain ⟨_, path, _⟩ := run.reaching
+  exact path.inFunction closed
+
+theorem FunctionRun.mustDefinition {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
+    (run : FunctionRun cfg runtime program process args state)
+    (annotate : Nat → ReachingDefs)
+    (initial : (annotate cfg.entry).AgreesWith (ReachingDefs.entry args.length))
+    (preserved : ∀ {src dst writes reaching}, cfg.edge src dst writes →
+      (annotate src).AgreesWith reaching →
+      (annotate dst).AgreesWith (reaching.transfer src writes)) :
+    (annotate state.frame.point.pc).Sound state.frame.regs := by
+  obtain ⟨_, path, sound⟩ := run.reaching
+  exact (path.invariant (fun pc => (annotate pc).AgreesWith) initial preserved).sound sound
+
+/-- Each actual function-local transition must be represented by an edge
+with its own write footprint. This is a local graph obligation. -/
+def FunctionCfg.Realizes (cfg : FunctionCfg) (runtime : Runtime World) (program : Program) : Prop :=
+  ∀ {before after : State World} {trace : Trace},
+    before.currentModule = cfg.modAtom → cfg.contains before.frame.point.pc →
+    ssaLocalStep runtime program before = .next trace after →
+    ∃ writes, cfg.edge before.frame.point.pc after.frame.point.pc writes ∧
+      RegisterEffect before.frame.regs after.frame.regs writes
+
+theorem FunctionRun.extend {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
+    (closed : cfg.Closed) (realizes : cfg.Realizes runtime program)
+    (path : Segment (ssaLocalStep runtime program) before steps trace after) :
+    FunctionRun cfg runtime program process args before →
+      FunctionRun cfg runtime program process args after := by
+  induction path with
+  | nil => exact id
+  | cons first _ ih =>
+    intro run
+    obtain ⟨_, edge, effect⟩ := realizes run.inModule (run.inFunction closed) first
+    exact ih (run.take first edge effect)
+
+theorem jump_effect (runtime : Runtime World) (s : State World) (target : Nat)
+    (takes : jump runtime s target = .next trace after) :
+    after.frame.point.pc = target ∧ after.frame.regs = s.frame.regs := by
+  by_cases backward : target ≤ s.frame.point.pc
+  · simp only [jump, ite_eq_left backward, State.charge, TracedStep.next.injEq] at takes
+    obtain ⟨_, rfl⟩ := takes
+    exact ⟨rfl, rfl⟩
+  · simp only [jump, ite_eq_right backward, TracedStep.next.injEq] at takes
+    obtain ⟨_, rfl⟩ := takes
+    exact ⟨rfl, rfl⟩
+
+private theorem readEdgeArgs_destinations (regs : RegFile) {arguments : List (Nat × Operand)}
+    {moves : List (Nat × FullVal)}
+    (read : arguments.mapM (fun (dst, operand) => (operand.read regs).map (dst, ·)) = some moves) :
+    moves.map Prod.fst = arguments.map Prod.fst := by
+  induction arguments generalizing moves with
+  | nil => simpa using congrArg (Option.map (List.map Prod.fst)) read.symm
+  | cons a args ih =>
+    rcases a with ⟨dst, operand⟩
+    cases head : operand.read regs with
+    | none => simp [List.mapM_cons, head] at read
+    | some value =>
+      cases tail : args.mapM (fun (d, op) => (op.read regs).map (d, ·)) with
+      | none => simp [List.mapM_cons, head, tail] at read
+      | some rest =>
+        have found : (dst, value) :: rest = moves := by
+          simpa [List.mapM_cons, head, tail] using read
+        subst moves
+        simp only [List.map_cons, ih tail]
+
+private theorem RegisterEffect.moves (regs : RegFile) (values : List (Nat × FullVal)) :
+    RegisterEffect regs (values.foldl (fun r pair => r.write pair.1 pair.2) regs)
+      (values.map Prod.fst) := by
+  induction values generalizing regs with
+  | nil => exact RegisterEffect.nil regs
+  | cons pair values ih =>
+    exact (RegisterEffect.write regs pair.1 pair.2).append (ih _)
+
+theorem execEdge_effect (runtime : Runtime World) (s : State World) (edge : Edge)
+    (takes : execEdge runtime s edge = .next trace after) :
+    after.frame.point.pc = edge.target ∧
+      RegisterEffect s.frame.regs after.frame.regs (edge.arguments.map Prod.fst) := by
+  unfold execEdge at takes
+  cases read : edge.arguments.mapM
+      (fun (dst, operand) => (operand.read s.frame.regs).map (dst, ·)) with
+  | none => simp [read] at takes
+  | some values =>
+    simp only [read] at takes
+    obtain ⟨target, regs⟩ := jump_effect _ _ _ takes
+    refine ⟨target, ?_⟩
+    rw [regs, ← readEdgeArgs_destinations s.frame.regs read]
+    exact RegisterEffect.moves s.frame.regs values
+
+theorem execPrim_success_effect (runtime : Runtime World) (s : State World) (body : PrimBlock)
+    (reads : body.args.mapM (Operand.read s.frame.regs) = some operands)
+    (evaluates : body.op.eval runtime s.currentModule s.process operands = .values results process trace)
+    (takes : execPrim runtime s body = .next emitted after) :
+    after.frame.point.pc = s.frame.point.pc + 1 ∧
+      RegisterEffect s.frame.regs after.frame.regs body.replacements := by
+  simp only [execPrim, reads, evaluates] at takes
+  cases binds : bindResults s.frame.regs body.replacements results with
+  | none => simp [binds] at takes
+  | some regs =>
+    simp only [binds, TracedStep.next.injEq] at takes
+    obtain ⟨_, rfl⟩ := takes
+    exact ⟨rfl, RegisterEffect.bindResults binds⟩
+
+theorem execPrim_sideExit_effect (runtime : Runtime World) (s : State World) (body : PrimBlock)
+    (reads : body.args.mapM (Operand.read s.frame.regs) = some operands)
+    (evaluates : body.op.eval runtime s.currentModule s.process operands = .failed exc process trace)
+    (fail : body.failBlock = some target)
+    (takes : execPrim runtime s body = .next emitted after) :
+    after.frame.point.pc = target ∧ RegisterEffect s.frame.regs after.frame.regs [] := by
+  simp only [execPrim, reads, evaluates, fail] at takes
+  by_cases backward : target ≤ s.frame.point.pc
+  · simp only [jump, ite_eq_left backward, State.charge, TracedStep.prepend,
+      TracedStep.next.injEq] at takes
+    obtain ⟨_, rfl⟩ := takes
+    exact ⟨rfl, RegisterEffect.nil _⟩
+  · simp only [jump, ite_eq_right backward, TracedStep.prepend, TracedStep.next.injEq] at takes
+    obtain ⟨_, rfl⟩ := takes
+    exact ⟨rfl, RegisterEffect.nil _⟩
+
+private theorem unwind_stack_length_le (process : Process World) (exc : Exception)
+    (frame : Frame) (stack : List Continuation)
+    (takes : unwind process exc frame stack = .next trace after) :
+    after.stack.length ≤ stack.length := by
+  induction stack generalizing frame with
+  | nil =>
+    cases handlers : frame.handlers with
+    | nil => simp [unwind, handlers] at takes
+    | cons handler rest =>
+      simp only [unwind, handlers, TracedStep.next.injEq] at takes
+      obtain ⟨_, rfl⟩ := takes
+      exact Nat.le_refl _
+  | cons caller rest ih =>
+    cases handlers : frame.handlers with
+    | nil =>
+      have popped : unwind process exc caller.frame rest = .next trace after := by
+        simpa only [unwind, handlers] using takes
+      exact Nat.le_succ_of_le (ih caller.frame popped)
+    | cons handler restHandlers =>
+      simp only [unwind, handlers, TracedStep.next.injEq] at takes
+      obtain ⟨_, rfl⟩ := takes
+      exact Nat.le_refl _
+
+/-- A raise that stays in its activation only transfers control to a handler
+in the active frame. The landing pad commits the exception's registers on
+its own subsequent edge. -/
+theorem raise_local_effect (s : State World) (exc : Exception)
+    (takes : s.raise exc = .next trace after) (stack : after.stack = s.stack) :
+    ∃ handler ∈ s.frame.handlers, after.frame.point.pc = handler.target ∧
+      RegisterEffect s.frame.regs after.frame.regs [] := by
+  cases handlers : s.frame.handlers with
+  | nil =>
+    cases callers : s.stack with
+    | nil => simp [State.raise, unwind, handlers, callers] at takes
+    | cons caller rest =>
+      have popped : unwind s.process exc caller.frame rest = .next trace after := by
+        simpa only [State.raise, unwind, handlers, callers] using takes
+      have depth := unwind_stack_length_le s.process exc caller.frame rest popped
+      rw [stack, callers] at depth
+      simp only [List.length_cons] at depth
+      omega
+  | cons handler rest =>
+    cases callers : s.stack <;>
+      simp only [State.raise, unwind, callers, handlers, TracedStep.next.injEq] at takes <;>
+      obtain ⟨_, rfl⟩ := takes <;>
+      exact ⟨handler, by simp, rfl, RegisterEffect.nil _⟩
+
+/-- The function graph records one edge for success and the explicit side
+exit or the reachable handler entries for failure. -/
+def primitiveSuccessors (pc : Nat) (handlers : List Nat) (body : PrimBlock) :
+    List (Nat × List Nat) :=
+  (pc + 1, body.replacements) ::
+    match body.failBlock with
+    | some exit => [(exit, [])]
+    | none => handlers.map (·, [])
+
+theorem execPrim_on_successor (runtime : Runtime World) (s : State World) (body : PrimBlock)
+    (handlers : ∀ h ∈ s.frame.handlers, h.target ∈ handlerTargets)
+    (takes : execPrim runtime s body = .next emitted after) (stack : after.stack = s.stack) :
+    ∃ writes, (after.frame.point.pc, writes) ∈ primitiveSuccessors s.frame.point.pc handlerTargets body ∧
+      RegisterEffect s.frame.regs after.frame.regs writes := by
+  cases reads : body.args.mapM (Operand.read s.frame.regs) with
+  | none => simp [execPrim, reads] at takes
+  | some operands =>
+    cases evaluates : body.op.eval runtime s.currentModule s.process operands with
+    | malformed => simp [execPrim, reads, evaluates] at takes
+    | values results process trace =>
+      obtain ⟨pc, effect⟩ := execPrim_success_effect runtime s body reads evaluates takes
+      exact ⟨body.replacements, by simp [primitiveSuccessors, pc], effect⟩
+    | failed exc process trace =>
+      cases fail : body.failBlock with
+      | some target =>
+        obtain ⟨pc, effect⟩ := execPrim_sideExit_effect runtime s body reads evaluates fail takes
+        exact ⟨[], by simp [primitiveSuccessors, fail, pc], effect⟩
+      | none =>
+        let raised : State World := { s with process }
+        have emits : (raised.raise exc).prepend trace = .next emitted after := by
+          simpa only [execPrim, reads, evaluates, fail] using takes
+        cases step : raised.raise exc with
+        | stuck | done | blocked => simp [step, TracedStep.prepend] at emits
+        | next more resumed =>
+          simp only [step, TracedStep.prepend, TracedStep.next.injEq] at emits
+          obtain ⟨_, rfl⟩ := emits
+          obtain ⟨handler, found, pc, effect⟩ := raise_local_effect raised exc step stack
+          exact ⟨[], by simp [primitiveSuccessors, fail, pc, handlers handler found], effect⟩
+
+private def handlerSuccessors (handlers : List Nat) : List (Nat × List Nat) :=
+  handlers.map (·, [])
+
+/-- Enumerate all within-activation exit edges of a control operation.
+Calls, returns and tail reentries finish the current dataflow segment. -/
+def controlSuccessors (pc : Nat) (handlers : List Nat) : Term → List (Nat × List Nat)
+  | .branch target => [(target, [])]
+  | .condBr _ yes no =>
+    [(yes.target, yes.arguments.map Prod.fst), (no.target, no.arguments.map Prod.fst)]
+  | .installHandler .. | .removeTry .. | .checkReductions .. => [(pc + 1, [])]
+  | .landingPad .. => [(pc + 1, [0, 1, 2])]
+  | .finishCatch .. => [(pc + 1, []), (pc + 1, [0])]
+  | .raiseTryClause .. | .throwException .. => handlerSuccessors handlers
+  | .recvWait resume _ => (resume, []) :: (pc + 1, []) :: handlerSuccessors handlers
+  | _ => []
+
+private theorem raise_on_handler (state : State World) (exc : Exception)
+    (handlers : ∀ h ∈ state.frame.handlers, h.target ∈ handlerTargets)
+    (takes : state.raise exc = .next trace after) (stack : after.stack = state.stack) :
+    (after.frame.point.pc, []) ∈ handlerSuccessors handlerTargets ∧
+      RegisterEffect state.frame.regs after.frame.regs [] := by
+  obtain ⟨handler, found, pc, effect⟩ := raise_local_effect state exc takes stack
+  exact ⟨by simp [handlerSuccessors, pc, handlers handler found], effect⟩
+
+private theorem waitTimeout_on_successor (runtime : Runtime World) (state : State World)
+    (resume : Nat) (value : FullVal)
+    (handlers : ∀ h ∈ state.frame.handlers, h.target ∈ handlerTargets)
+    (takes : waitTimeout runtime state resume value = .next trace after)
+    (stack : after.stack = state.stack) :
+    (after.frame.point.pc, []) ∈
+        (resume, []) :: (state.frame.point.pc + 1, []) :: handlerSuccessors handlerTargets ∧
+      RegisterEffect state.frame.regs after.frame.regs [] := by
+  unfold waitTimeout at takes
+  cases decoded : timeoutValue runtime value with
+  | none =>
+    simp only [decoded] at takes
+    obtain ⟨edge, effect⟩ := raise_on_handler state _ handlers takes stack
+    exact ⟨by simp [edge], effect⟩
+  | some duration =>
+    simp only [decoded] at takes
+    split at takes
+    · obtain ⟨target, regs⟩ := jump_effect _ _ _ takes
+      exact ⟨by simp [target], regs ▸ RegisterEffect.nil _⟩
+    · split at takes
+      · obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
+        exact ⟨by simp [State.advance, State.atPc], RegisterEffect.nil _⟩
+      · rcases oracle : runtime.wait state.process.world state.process.pid duration
+          with ⟨result, world⟩
+        cases result with
+        | arrived messages =>
+          simp only [oracle] at takes
+          let process := { state.process with world }
+          let mailbox := messages.foldl
+            (fun mailbox (priority, message) => mailbox.enqueue priority message) process.mailbox
+          let next := { state with process := { process with mailbox } }
+          change (jump runtime next resume).prepend [.evYield] = .next trace after at takes
+          cases step : jump runtime next resume with
+          | stuck | done | blocked => simp [step, TracedStep.prepend] at takes
+          | next events resumed =>
+            simp only [step, TracedStep.prepend, TracedStep.next.injEq] at takes
+            obtain ⟨_, rfl⟩ := takes
+            obtain ⟨target, regs⟩ := jump_effect _ _ _ step
+            exact ⟨by simp [target], regs ▸ RegisterEffect.nil _⟩
+        | timedOut =>
+          simp only [oracle] at takes
+          split at takes
+          · obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
+            exact ⟨by simp [State.advance, State.atPc], RegisterEffect.nil _⟩
+          · cases takes
+        | blocked => simp [oracle] at takes
+
+private theorem execTerm_on_successor (runtime : Runtime World) (program : Program)
+    (state : State World) (term : Term)
+    (scope : ssaLocalBlock (.control term) = true)
+    (handlers : ∀ h ∈ state.frame.handlers, h.target ∈ handlerTargets)
+    (takes : execTerm runtime program state term = .next trace after)
+    (stack : after.stack = state.stack) :
+    ∃ writes, (after.frame.point.pc, writes) ∈
+        controlSuccessors state.frame.point.pc handlerTargets term ∧
+      RegisterEffect state.frame.regs after.frame.regs writes := by
+  cases term <;> try contradiction
+  case branch target =>
+    obtain ⟨pc, regs⟩ := jump_effect _ _ _ takes
+    exact ⟨[], by simp [controlSuccessors, pc], regs ▸ RegisterEffect.nil _⟩
+  case condBr condition yes no =>
+    cases read : condition.read state.frame.regs with
+    | none => simp [execTerm, read] at takes
+    | some value =>
+      cases value <;> simp only [execTerm, read, reduceCtorEq] at takes
+      case bool value =>
+        cases value <;> simp only [Bool.false_eq_true, ite_false, ite_true] at takes
+        · obtain ⟨pc, effect⟩ := execEdge_effect _ _ _ takes
+          exact ⟨_, by simp [controlSuccessors, pc], effect⟩
+        · obtain ⟨pc, effect⟩ := execEdge_effect _ _ _ takes
+          exact ⟨_, by simp [controlSuccessors, pc], effect⟩
+  case installHandler =>
+    obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
+    exact ⟨[], by simp [controlSuccessors, State.advance, State.atPc], RegisterEffect.nil _⟩
+  case removeTry slot =>
+    obtain ⟨point, regs⟩ := tryEnd_next state slot takes
+    exact ⟨[], by simp [controlSuccessors, point, State.advance, State.atPc],
+      regs ▸ RegisterEffect.nil _⟩
+  case landingPad slot =>
+    change tryCase state slot = .next trace after at takes
+    unfold tryCase at takes
+    split at takes
+    · split at takes
+      · obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
+        refine ⟨[0, 1, 2], by simp [controlSuccessors, State.advance, State.atPc], ?_⟩
+        exact ((RegisterEffect.write _ 0 _).append (RegisterEffect.write _ 1 _)).append
+          (RegisterEffect.write _ 2 _)
+      · cases takes
+    · cases takes
+  case raiseTryClause operand =>
+    simp only [execTerm] at takes
+    split at takes
+    · exact ⟨[], raise_on_handler state _ handlers takes stack⟩
+    · cases takes
+  case finishCatch slot =>
+    change catchEnd runtime state slot = .next trace after at takes
+    cases caught : state.frame.caught with
+    | some result =>
+      rcases result with ⟨handler, exc⟩
+      simp only [catchEnd, caught] at takes
+      split at takes
+      · obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
+        exact ⟨[0], by simp [controlSuccessors, State.advance, State.atPc],
+          RegisterEffect.write _ 0 _⟩
+      · cases takes
+    | none =>
+      obtain ⟨point, regs⟩ := catchEnd_uncaught_next runtime state slot caught takes
+      exact ⟨[], by simp [controlSuccessors, point, State.advance, State.atPc],
+        regs ▸ RegisterEffect.nil _⟩
+  case throwException =>
+    simp only [execTerm] at takes
+    split at takes
+    · exact ⟨[], raise_on_handler state _ handlers takes stack⟩
+    · cases takes
+  case recvWait =>
+    simp only [execTerm] at takes
+    split at takes
+    · exact ⟨[], waitTimeout_on_successor runtime state _ _ handlers takes stack⟩
+    · cases takes
+  case checkReductions =>
+    obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
+    exact ⟨[], by simp [controlSuccessors, State.advance, State.atPc],
+      RegisterEffect.nil _⟩
+
+/-- The graph reads the actual FullSSA block at each PC. Handler targets
+describe the allowed active catch and try entries for the activation. -/
+def FunctionCfg.ofProgram (program : Program) (modAtom entry limit : Nat)
+    (handlers : List Nat) : FunctionCfg where
+  modAtom := modAtom
+  entry := entry
+  limit := limit
+  successors := fun pc =>
+    match (program.blocks modAtom)[pc]? with
+    | none => []
+    | some (.prim body) => primitiveSuccessors pc handlers body
+    | some (.control term) => controlSuccessors pc handlers term
+
+theorem FunctionCfg.ofProgram_step (runtime : Runtime World) (program : Program)
+    (modAtom entry limit : Nat) (handlerTargets : List Nat)
+    (current : before.currentModule = modAtom)
+    (handlers : ∀ h ∈ before.frame.handlers, h.target ∈ handlerTargets)
+    (takes : ssaLocalStep runtime program before = .next trace after) :
+    ∃ writes, (FunctionCfg.ofProgram program modAtom entry limit handlerTargets).edge
+        before.frame.point.pc after.frame.point.pc writes ∧
+      RegisterEffect before.frame.regs after.frame.regs writes := by
+  obtain ⟨actual, scope, stack, _⟩ := scopedStep_next.mp takes
+  cases block : (program.blocks before.currentModule)[before.frame.point.pc]? with
+  | none => simp [FullSsa.step, block] at actual
+  | some instruction =>
+    have lookup : (program.blocks modAtom)[before.frame.point.pc]? = some instruction :=
+      current ▸ block
+    cases instruction with
+    | prim body =>
+      simp only [FullSsa.step, block, FullSsa.exec] at actual
+      simpa only [FunctionCfg.edge, FunctionCfg.ofProgram, lookup] using
+        execPrim_on_successor runtime before body handlers actual stack.symm
+    | control term =>
+      simp only [FullSsa.step, block, FullSsa.exec] at actual
+      simp only [ssaLocalPoint, block, Option.any_some] at scope
+      simpa only [FunctionCfg.edge, FunctionCfg.ofProgram, lookup] using
+        execTerm_on_successor runtime program before term scope handlers actual stack.symm
+
+/-- A code interval and the argument slots supplied on entry. Logical
+lambda captures occupy additional argument slots after the call arguments. -/
+structure FunctionRegion where
+  graph : FunctionCfg
+  arity : Nat
+
+def functionEntry (regions : List FunctionRegion) (modAtom pc arity : Nat) : Prop :=
+  ∃ region ∈ regions, region.graph.modAtom = modAtom ∧ region.graph.entry = pc ∧
+    region.arity = arity
+
+def directCallee : Block → Option (Nat × Nat)
+  | .control (.callDirect pc args _) | .control (.callWorker pc _ args _) |
+    .control (.reenterLocal pc args) => some (pc, args.length)
+  | _ => none
+
+/-- Every way of starting a new activation enters a declared function.
+Local calls target the beginning of a region in the current module.
+Imported and closure calls resolve through the linked tables. -/
+structure FunctionEntries (program : Program) (regions : List FunctionRegion) : Prop where
+  exported : ∀ {m f arity pc}, program.exports m f arity = .function pc →
+    functionEntry regions m pc arity
+  closure : ∀ {m index entry}, program.funs m index = some entry →
+    functionEntry regions m entry.pc (entry.signature.arity + entry.signature.captures)
+  direct : ∀ {region m pc body target arity}, region ∈ regions → region.graph.modAtom = m →
+    region.graph.contains pc → (program.blocks m)[pc]? = some body →
+    directCallee body = some (target, arity) → functionEntry regions m target arity
+
+theorem FunctionEntries.callDirect {program : Program} {regions : List FunctionRegion}
+    (entries : FunctionEntries program regions) (region : FunctionRegion)
+    (member : region ∈ regions) (moduleId : region.graph.modAtom = modAtom)
+    (inside : region.graph.contains pc)
+    (block : (program.blocks modAtom)[pc]? = some (.control (.callDirect target args mode))) :
+    functionEntry regions modAtom target args.length :=
+  entries.direct member moduleId inside block rfl
+
+/-- A return into a saved continuation resumes at its saved point. Only
+the call's declared result slots receive new reaching definitions. -/
+theorem returnValues_register_effect (before : State World) (values : List FullVal)
+    (saved : before.stack = caller :: rest)
+    (takes : returnValues before values = .next trace after) :
+    after.frame.point = caller.frame.point ∧ after.stack = rest ∧
+      RegisterEffect caller.frame.regs after.frame.regs (caller.workerDsts.getD [caller.dst]) := by
+  simp only [returnValues, saved] at takes
+  cases written : caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) values with
+  | none => simp [written] at takes
+  | some regs =>
+    simp only [written, TracedStep.next.injEq] at takes
+    obtain ⟨_, rfl⟩ := takes
+    exact ⟨rfl, rfl, RegisterEffect.writeMany written⟩
+
+/-- Callee entry registers have only their argument definitions, including
+when the callee is entered without pushing a continuation. -/
+theorem enterCall_entryDefinitions (before : State World) (point : Point) (args : List FullVal)
+    (mode : CallMode) (takes : enterCall before point args mode = .next trace after) :
+    after.frame.point = point ∧ after.frame.handlers = [] ∧
+      (ReachingDefs.entry args.length).Sound after.frame.regs := by
+  simp only [enterCall, TracedStep.next.injEq] at takes
+  obtain ⟨_, rfl⟩ := takes
+  exact ⟨rfl, rfl, ReachingDefs.entry_sound point before.process args⟩
+
+end BeamcProofs.Opt.FullPassSound

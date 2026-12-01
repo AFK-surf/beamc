@@ -428,4 +428,58 @@ theorem Prim.eval_callBitstringSize (runtime : Runtime World) (caller : Nat)
       Prim.eval runtime caller process (.callBif modAtom funAtom) (bitstringSizeArgs process args) :=
   rfl
 
+/-- FullSSA forms of the deterministic expressions keyed by CoreSSA GVN.
+Literal definitions are represented by moves. Checked operations enter the
+table only through their success edges. -/
+def Prim.valueNumberable : Prim → Bool
+  | .move | .add | .sub | .mul | .intDiv .. | .intRem .. | .unboxI64 |
+    .checkedI64 .. | .cmpI64Eq | .cmpI64Lt | .tupleGet .. | .consHead | .consTail => true
+  | _ => false
+
+private def PrimOutcome.withProcess (process : Process World) :
+    PrimOutcome World → PrimOutcome World
+  | .values vals _ trace => .values vals process trace
+  | .failed exception _ trace => .failed exception process trace
+  | .malformed => .malformed
+
+private theorem arithmetic_withProcess (f : Int → Int → Int)
+    (before after : Process World) (args : List FullVal) :
+    (arithmetic f before args).withProcess after = arithmetic f after args := by
+  unfold arithmetic
+  split <;> rfl
+
+private theorem divRem_withProcess (rem raw : Bool)
+    (before after : Process World) (args : List FullVal) :
+    (divRem rem raw before args).withProcess after = divRem rem raw after args := by
+  unfold divRem
+  split <;> first
+    | rfl
+    | split <;> first
+      | rfl
+      | split <;> rfl
+
+private theorem Prim.eval_numbered_withProcess (op : Prim) (eligible : op.valueNumberable = true)
+    (runtime : Runtime World) (caller : Nat) (before after : Process World) (args : List FullVal) :
+    (op.eval runtime caller before args).withProcess after = op.eval runtime caller after args := by
+  cases op <;> simp only [Prim.valueNumberable, Bool.false_eq_true] at eligible
+  case add => exact arithmetic_withProcess _ before after args
+  case sub => exact arithmetic_withProcess _ before after args
+  case mul => exact arithmetic_withProcess _ before after args
+  case intDiv => exact divRem_withProcess _ _ before after args
+  case intRem => exact divRem_withProcess _ _ before after args
+  all_goals simp only [Prim.eval, evalIndependent]
+  all_goals
+    split
+    all_goals first | contradiction | rfl | (split <;> first | contradiction | rfl)
+
+/-- A successful numbered expression can be replayed after unrelated
+process activity, because its result depends only on its operands. -/
+theorem Prim.replay_numbered_success (op : Prim) (eligible : op.valueNumberable = true)
+    (runtime : Runtime World) (caller : Nat) (before after : Process World)
+    (args values : List FullVal)
+    (success : op.eval runtime caller before args = .values values before []) :
+    op.eval runtime caller after args = .values values after [] := by
+  rw [← op.eval_numbered_withProcess eligible runtime caller before after args, success]
+  rfl
+
 end BeamcProofs.Spec
