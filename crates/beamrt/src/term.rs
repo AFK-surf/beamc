@@ -887,15 +887,15 @@ pub fn eq(a: Eterm, b: Eterm) -> bool {
 
 #[inline]
 fn eq_impl(a: Eterm, b: Eterm, exact: bool) -> bool {
-    eq_pair(a, b, exact, equal_tuple)
+    eq_pair::<true>(a, b, exact)
 }
 
 #[inline]
 fn eq_part(a: Eterm, b: Eterm, exact: bool) -> bool {
-    eq_pair(a, b, exact, |a, b, _, exact| equal_compound(a, b, exact))
+    eq_pair::<false>(a, b, exact)
 }
 
-#[inline]
+#[inline(always)]
 fn equal_tuple(a: Eterm, b: Eterm, arity: usize, exact: bool) -> bool {
     match arity {
         2 => {
@@ -918,12 +918,7 @@ fn equal_compound(a: Eterm, b: Eterm, exact: bool) -> bool {
 /// Resolve equality without classifying both terms or setting up a structural walk.
 /// Only the outer comparison expands short tuples. Nested tuples use the iterative walk.
 #[inline(always)]
-fn eq_pair(
-    a: Eterm,
-    b: Eterm,
-    exact: bool,
-    tuple: impl FnOnce(Eterm, Eterm, usize, bool) -> bool,
-) -> bool {
+fn eq_pair<const OUTER: bool>(a: Eterm, b: Eterm, exact: bool) -> bool {
     if a == b {
         return true;
     }
@@ -956,7 +951,12 @@ fn eq_pair(
     let (ha, hb) = (a.header(), b.header());
     let (ta, tb) = (header_subtag(ha), header_subtag(hb));
     if ta == abi::HDR_TUPLE {
-        return ha == hb && tuple(a, b, header_arity(ha), exact);
+        return ha == hb
+            && if OUTER {
+                equal_tuple(a, b, header_arity(ha), exact)
+            } else {
+                equal_compound(a, b, exact)
+            };
     }
     let bitstring = |tag| {
         matches!(

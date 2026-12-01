@@ -456,38 +456,39 @@ pub fn printable_charlist(t: Eterm) -> Option<String> {
 // iolists
 // ------------------------------------------------------------------------------------------
 
-/// Flattens an iolist (bytes 0..255, binaries, nested lists) into `out`. Bitstrings with
-/// non-byte sizes are rejected (`iolist_to_binary`); `allow_bits` admits them for
-/// `list_to_bitstring` (returns the trailing bit count via `out_bits`).
+/// Flattens iodata into `out`, rejecting non-byte-aligned bit lengths.
 pub fn flatten_iolist(t: Eterm, out: &mut Vec<u8>) -> Result<(), BadArg> {
-    let mut stack = vec![t];
-    while let Some(cur) = stack.pop() {
-        if cur.is_nil() {
-            continue;
-        }
-        if cur.is_binary() {
-            out.extend_from_slice(&borrow_or_pack(cur));
-            continue;
-        }
-        if cur.is_cons() {
+    let mut cur = t;
+    let mut tails = crate::term::InlineStack::new();
+    loop {
+        while cur.is_cons() {
             let h = cur.head();
-            let tl = cur.tail();
-            stack.push(tl);
+            cur = cur.tail();
             if let Some(b) = h.as_small() {
-                if !(0..=255).contains(&b) {
-                    return Err(BadArg);
+                out.push(u8::try_from(b).map_err(|_| BadArg)?);
+            } else if !h.is_nil() {
+                if !cur.is_nil() {
+                    tails.push(cur);
                 }
-                out.push(b as u8);
-            } else if h.is_cons() || h.is_nil() || h.is_binary() {
-                stack.push(h);
-            } else {
+                cur = h;
+            }
+        }
+        if !cur.is_nil() {
+            if !cur.is_binary() {
                 return Err(BadArg);
             }
-            continue;
+            if let Some(bytes) = as_bytes(cur) {
+                out.extend_from_slice(bytes);
+            } else {
+                let (base, offset, size) = parts(cur);
+                out.extend((0..size / 8).map(|i| read_bits(base, offset + i * 8, 8) as u8));
+            }
         }
-        return Err(BadArg);
+        let Some(next) = tails.pop() else {
+            return Ok(());
+        };
+        cur = next;
     }
-    Ok(())
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1440,6 +1441,23 @@ mod tests {
             unit: 1,
             _pad: 0,
         }
+    }
+
+    #[test]
+    fn flatten_iodata_keeps_order_across_nested_tails_and_unaligned_binaries() {
+        let mut heap = heap::HeapFrag::new();
+        let backing = heap::make_binary(&mut heap, &[0x95, 0x5e]);
+        let shifted = heap::make_sub_binary(&mut heap, backing, 4, 8);
+        let bitstring = heap::make_sub_binary(&mut heap, backing, 4, 7);
+        let mut data = heap::make_cons(&mut heap, Eterm::small(33), shifted);
+        for _ in 0..80 {
+            data = heap::make_list(&mut heap, &[data, Eterm::small(46)]);
+        }
+        let mut bytes = vec![0];
+        flatten_iolist(data, &mut bytes).expect("valid iodata");
+        assert_eq!(&bytes[..3], &[0, b'!', 0x55]);
+        assert_eq!(&bytes[3..], &[b'.'; 80]);
+        assert_eq!(flatten_iolist(bitstring, &mut bytes), Err(BadArg));
     }
 
     /// `<<Acc/binary, Tail/binary>>` appends in place only from the longest binary over a

@@ -77,9 +77,11 @@ fn name_cache_index(name: &str) -> usize {
     for &word in words {
         hash = (hash.rotate_left(5) ^ u64::from_le_bytes(word)).wrapping_mul(MIX);
     }
-    let mut last = [0; 8];
-    last[..rest.len()].copy_from_slice(rest);
-    hash = (hash.rotate_left(5) ^ u64::from_le_bytes(last)).wrapping_mul(MIX);
+    let last = rest
+        .iter()
+        .rev()
+        .fold(0u64, |word, &byte| (word << 8) | u64::from(byte));
+    hash = (hash.rotate_left(5) ^ last).wrapping_mul(MIX);
     (hash >> (64 - NAME_CACHE_SIZE.ilog2())) as usize
 }
 

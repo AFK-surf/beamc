@@ -1164,16 +1164,19 @@ const INLINE_IOLIST_STEPS: usize = 3 * ELEMS_PER_RED;
 /// Size and validate short iodata before writing each piece directly into the result.
 /// Larger inputs and inputs that can exhaust the current slice use the resumable walker.
 fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> Option<Eterm> {
-    let mut tails = IoBuffer::<Eterm, 16>::new();
-    let mut parts = IoBuffer::<IolistPiece, INLINE_IOLIST_STEPS>::new();
+    let mut tails = [Eterm::NIL; 16];
+    let mut tail_count = 0;
+    let mut parts = [core::mem::MaybeUninit::<IolistPiece>::uninit(); INLINE_IOLIST_STEPS];
+    let mut part_count = 0;
     let mut len = 0usize;
     let mut steps = 0;
     loop {
         if cur.is_nil() {
-            match tails.pop() {
-                Some(next) => cur = next,
-                None => break,
+            if tail_count == 0 {
+                break;
             }
+            tail_count -= 1;
+            cur = tails[tail_count];
             continue;
         }
         if steps == INLINE_IOLIST_STEPS {
@@ -1185,28 +1188,29 @@ fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> Option<Eterm> {
             cur = cur.tail();
             if let Some(byte) = head.as_small() {
                 let byte = u8::try_from(byte).ok()?;
-                parts.push(IolistPiece::Byte(byte));
+                parts[part_count].write(IolistPiece::Byte(byte));
+                part_count += 1;
                 len = len.checked_add(1)?;
             } else if !head.is_nil() {
                 if !cur.is_nil() {
-                    if tails.len == tails.inline.len() {
-                        return None;
-                    }
-                    tails.push(cur);
+                    *tails.get_mut(tail_count)? = cur;
+                    tail_count += 1;
                 }
                 cur = head;
             }
         } else if cur.is_bitstring() {
             let bytes = crate::binary::as_bytes(cur)?;
             len = len.checked_add(bytes.len())?;
-            parts.push(IolistPiece::Bytes(bytes));
+            parts[part_count].write(IolistPiece::Bytes(bytes));
+            part_count += 1;
             cur = Eterm::NIL;
         } else {
             return None;
         }
     }
     charge(p, (steps / ELEMS_PER_RED) as i64);
-    let pieces = parts.inline_values();
+    // Each step appends at most one piece, and only the initialized prefix is read.
+    let pieces = unsafe { core::slice::from_raw_parts(parts.as_ptr().cast(), part_count) };
     let result = if len <= crate::term::HEAP_BIN_LIMIT {
         let (term, mut dst) = crate::binary::alloc_heap_binary(p, len);
         // Each piece was validated and its length counted above. The new binary

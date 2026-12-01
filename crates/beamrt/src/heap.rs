@@ -886,7 +886,11 @@ pub fn copy_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
     copy_sized_term(t, a, size_of_term(t))
 }
 
+/// Copies a term using the exact word count returned by `size_of_term`.
 pub(crate) fn copy_sized_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A, size: usize) -> Eterm {
+    if size == 0 {
+        return t;
+    }
     // Reserve the region up front, then hand out slices of it from a bump allocator.
     let base = a.alloc_words(size);
     let mut bump = Bump {

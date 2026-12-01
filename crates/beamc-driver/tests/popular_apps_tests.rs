@@ -283,12 +283,50 @@ fn gap_p1_missing_bifs() {
     check_gap("pa_gap_bifs", &["lists", "binary", "maps"]);
 }
 
-/// Regression guard for P2-1: `<<Acc/binary, C>>` builds 64 KB in < 50 ms, also in debug
-/// builds (in-place refc append, Track 9C; allocation-free `bs_create_bin` byte append,
-/// Track 11A).
+/// Regression guard for P2-1: four times the input takes about four times the
+/// work. Copying the accumulator at every step would take about sixteen times
+/// the work. The wall-clock cap also catches a large slowdown at both sizes.
 #[test]
 fn gap_p2_binary_append_quadratic() {
-    check_gap("pa_gap_bin_append", &["lists", "binary"]);
+    let name = "pa_gap_bin_append";
+    let mut beams = vec![fixture("gaps/pa_gap_bin_append.beam")];
+    beams.extend(otp(&["lists", "binary"]));
+    let exe = build_exe(name, &beams, name, 1);
+    let sizes = ["16384", "65536"];
+    let order = [0, 1, 1, 0, 0, 1];
+    let args = order.map(|index| sizes[index]);
+    let (out, ok) = run(&exe, &args);
+    assert!(ok, "{name}: native run failed\n{out}");
+    let mut lines = out.lines();
+    let mut samples = [[0; 3]; 2];
+    for (sample, index) in order.into_iter().enumerate() {
+        let line = lines
+            .next()
+            .expect("an append timing for each requested size");
+        let (size, elapsed) = line
+            .strip_prefix("{append,")
+            .and_then(|line| line.strip_suffix('}'))
+            .and_then(|line| line.split_once(','))
+            .unwrap_or_else(|| panic!("invalid append timing: {line}"));
+        assert_eq!(size, sizes[index], "unexpected append size");
+        let ns = elapsed.parse::<u64>().expect("elapsed nanoseconds");
+        assert!(ns > 0, "append timer did not advance");
+        samples[index][sample / 2] = ns;
+    }
+    assert!(lines.next().is_none(), "unexpected append output\n{out}");
+    let [small_ns, large_ns] = samples.map(|mut values| {
+        values.sort_unstable();
+        values[1]
+    });
+    let limit_ns = if cfg!(debug_assertions) {
+        750_000_000
+    } else {
+        250_000_000
+    };
+    assert!(
+        large_ns <= limit_ns && large_ns <= small_ns.saturating_mul(8),
+        "append medians for 16 and 64 KiB: {small_ns} and {large_ns} ns, limit {limit_ns} ns\n{out}"
+    );
 }
 
 // Set BEAMC_OTP29_BIN to the bin directory of a stock OTP 29 installation to
