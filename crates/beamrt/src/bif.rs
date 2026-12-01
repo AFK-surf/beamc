@@ -16,6 +16,7 @@ use crate::process::{Proc, Process, Trap};
 use crate::record;
 use crate::scheduler;
 use crate::term::{self, Eterm};
+use crate::{closed_world_bifs, code_reg};
 use beamc_core::abi;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -2292,12 +2293,18 @@ pub struct BifEntry {
 }
 
 macro_rules! bifs {
-    ($( $m:literal : $n:literal / $a:literal => $f:path ),* $(,)?) => {
-        pub static BIFS: &[BifEntry] = &[ $( BifEntry { module: $m, name: $n, arity: $a, f: $f } ),* ];
+    (
+        $( $m:literal : $n:literal / $a:literal => $f:path ),*;
+        $( $om:literal : $on:literal / $oa:literal => $of:path ),* $(,)?
+    ) => {
+        pub static BIFS: &[BifEntry] = &[
+            $( BifEntry { module: $m, name: $n, arity: $a, f: $f }, )*
+            $( BifEntry { module: $om, name: $on, arity: $oa, f: $of }, )*
+        ];
     };
 }
 
-bifs! {
+beamc_core::closed_world_code_overrides! { bifs,
     "erlang":"+"/2 => b_add, "erlang":"-"/2 => b_sub, "erlang":"*"/2 => b_mul, "erlang":"/"/2 => b_fdiv,
     "erlang":"div"/2 => b_div, "erlang":"rem"/2 => b_rem, "erlang":"band"/2 => b_band, "erlang":"bor"/2 => b_bor,
     "erlang":"bxor"/2 => b_bxor, "erlang":"bsl"/2 => b_bsl, "erlang":"bsr"/2 => b_bsr, "erlang":"bnot"/1 => b_bnot,
@@ -2370,12 +2377,6 @@ bifs! {
     "records":"get"/2 => b_records_get, "records":"get_module"/1 => b_records_get_module, "records":"get_name"/1 => b_records_get_name,
     "records":"is_exported"/1 => b_records_is_exported, "records":"get_field_names"/1 => b_records_get_field_names,
     "records":"update"/4 => b_records_update, "records":"create"/4 => b_records_create,
-    "code":"load_binary"/3 => b_load_binary,
-    "code":"is_loaded"/1 => crate::code_reg::is_loaded,
-    "code":"ensure_loaded"/1 => crate::code_reg::ensure_loaded,
-    "code":"get_mode"/0 => crate::code_reg::get_mode,
-    "code":"lib_dir"/1 => crate::code_reg::lib_dir,
-    "code":"priv_dir"/1 => crate::code_reg::priv_dir,
     "code":"coverage_support"/0 => crate::code_reg::coverage_support,
     "code":"get_coverage_mode"/0 => crate::code_reg::coverage_mode,
     "code":"get_coverage_mode"/1 => crate::code_reg::coverage_mode,

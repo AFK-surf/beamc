@@ -1,11 +1,12 @@
 //! Program-level lifting: global atom table, function table, literal pool, closed-world
 //! call resolution and export table.
 
-use super::atoms::{cmp_bytes, find_pair, sort_pairs, AtomCollector, AtomTable};
-use super::bifs::BIFS;
+use super::atoms::{find_pair, sort_pairs, AtomCollector, AtomTable};
+use super::bifs::is_otp_bif;
 use super::{
     lift, verify, FuncId, LitNode, SsaFunction, SsaProgram, SsaRecordDef, WELL_KNOWN_ATOM_NAMES,
 };
+use crate::abi_names::is_closed_world_code_override;
 use crate::beam::etf::{decode_etf, EtfNode, EtfTerm};
 use crate::beam::opcodes::{
     OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE,
@@ -90,36 +91,6 @@ fn pack_mfa(m: u32, f: u32, a: u32) -> Result<u64, CompileError> {
         return Err(lerr("atom table or arity exceeds packing limits"));
     }
     Ok(((m as u64) << 36) | ((f as u64) << 8) | a as u64)
-}
-
-fn is_bif(m: &str, f: &str, a: u32) -> bool {
-    let mut lo = 0;
-    let mut hi = BIFS.len();
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        let e = BIFS[mid];
-        let mut c = cmp_bytes(e.0.as_bytes(), m.as_bytes());
-        if c == 0 {
-            c = cmp_bytes(e.1.as_bytes(), f.as_bytes());
-        }
-        if c == 0 {
-            c = if (e.2 as u32) < a {
-                -1
-            } else if (e.2 as u32) > a {
-                1
-            } else {
-                0
-            };
-        }
-        if c < 0 {
-            lo = mid + 1;
-        } else if c > 0 {
-            hi = mid;
-        } else {
-            return true;
-        }
-    }
-    false
 }
 
 fn collect_etf_atoms(t: &EtfTerm, c: &mut AtomCollector) {
@@ -489,12 +460,15 @@ fn resolve_imports(
         let im = m.imports[t];
         let mg = mc.atom_map[im.mod_atom as usize];
         let fg = mc.atom_map[im.fun_atom as usize];
-        let callee = if is_bif(
-            &m.atoms[im.mod_atom as usize],
-            &m.atoms[im.fun_atom as usize],
-            im.arity,
-        ) {
+        let module = &m.atoms[im.mod_atom as usize];
+        let function = &m.atoms[im.fun_atom as usize];
+        let callee = if is_otp_bif(module, function, im.arity) {
             Callee::Bif {
+                mod_atom: mg,
+                fun_atom: fg,
+            }
+        } else if is_closed_world_code_override(module, function, im.arity) {
+            Callee::Apply {
                 mod_atom: mg,
                 fun_atom: fg,
             }

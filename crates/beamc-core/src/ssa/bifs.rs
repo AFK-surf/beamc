@@ -5,6 +5,8 @@
 //! of these MFAs is lifted to `SsaInstr::CallBif` (implemented by `beamrt`), even when the
 //! module is part of the closed world (its Erlang definition is only a stub).
 
+use super::atoms::cmp_bytes;
+
 pub const BIFS: &[(&str, &str, u8)] = &[
     ("atomics", "add", 3),
     ("atomics", "add_get", 3),
@@ -563,3 +565,34 @@ pub const BIFS: &[(&str, &str, u8)] = &[
     ("unicode", "characters_to_binary", 2),
     ("unicode", "characters_to_list", 2),
 ];
+
+/// Whether OTP registers the MFA as a built-in function.
+pub fn is_otp_bif(m: &str, f: &str, a: u32) -> bool {
+    let mut lo = 0;
+    let mut hi = BIFS.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let e = BIFS[mid];
+        let mut c = cmp_bytes(e.0.as_bytes(), m.as_bytes());
+        if c == 0 {
+            c = cmp_bytes(e.1.as_bytes(), f.as_bytes());
+        }
+        if c == 0 {
+            c = if (e.2 as u32) < a {
+                -1
+            } else if (e.2 as u32) > a {
+                1
+            } else {
+                0
+            };
+        }
+        if c < 0 {
+            lo = mid + 1;
+        } else if c > 0 {
+            hi = mid;
+        } else {
+            return true;
+        }
+    }
+    false
+}
