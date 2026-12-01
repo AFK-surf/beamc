@@ -476,12 +476,27 @@ structure opt.cfg.Loops where
   bodies : alloc.vec.Vec opt.util.BitSet
   depth : alloc.vec.Vec Std.U32
 
-/-- [beamc_core::witness::NoEscapeParam]
-    Source: 'crates/beamc-core/src/witness.rs', lines 117:0-120:1
+/-- [beamc_core::witness::ValFact]
+    Source: 'crates/beamc-core/src/witness.rs', lines 80:0-96:1
     Visibility: public -/
-structure witness.NoEscapeParam where
+@[discriminant isize]
+inductive witness.ValFact where
+| Any : witness.ValFact
+| SmallInt : Std.I64 → Std.I64 → witness.ValFact
+| Atom : Std.U32 → witness.ValFact
+| Boolean : witness.ValFact
+| Nil : witness.ValFact
+| Tuple : Std.U32 → witness.ValFact
+| Float : witness.ValFact
+
+/-- [beamc_core::witness::FuncTypeWitness]
+    Source: 'crates/beamc-core/src/witness.rs', lines 22:0-27:1
+    Visibility: public -/
+structure witness.FuncTypeWitness where
   func : ssa.FuncId
-  param : Std.U32
+  specialize_unboxed : Bool
+  param_types : alloc.vec.Vec ssa.ValType
+  ret_types : alloc.vec.Vec ssa.ValType
 
 /-- [beamc_core::ssa::LitNode]
     Source: 'crates/beamc-core/src/ssa/mod.rs', lines 132:0-168:1
@@ -526,6 +541,43 @@ structure ssa.SsaProgram where
   on_load : alloc.vec.Vec ssa.FuncId
   records : alloc.vec.Vec ssa.SsaRecordDef
 
+/-- [beamc_core::opt::unbox::FKind]
+    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 711:0-716:1 -/
+@[discriminant isize]
+inductive opt.unbox.FKind where
+| No : opt.unbox.FKind
+| Box : ssa.ValId → opt.unbox.FKind
+| Lit : Std.U64 → opt.unbox.FKind
+| Param : opt.unbox.FKind
+
+/-- [beamc_core::opt::facts::Facts]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 915:0-922:1
+    Visibility: public -/
+structure opt.facts.Facts where
+  vals : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
+  rets : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
+  exec : alloc.vec.Vec opt.util.BitSet
+  accepted : opt.util.BitSet
+
+/-- [beamc_core::opt::dualabi::Spec]
+    Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 173:0-182:1
+    Visibility: public -/
+structure opt.dualabi.Spec where
+  wrapper : Std.Usize
+  worker : Std.Usize
+  params : alloc.vec.Vec ssa.ValType
+  rets : alloc.vec.Vec ssa.ValType
+  orig_params : alloc.vec.Vec ssa.ValType
+  orig_rets : alloc.vec.Vec ssa.ValType
+  generic : Option Std.Usize
+
+/-- [beamc_core::witness::NoEscapeParam]
+    Source: 'crates/beamc-core/src/witness.rs', lines 117:0-120:1
+    Visibility: public -/
+structure witness.NoEscapeParam where
+  func : ssa.FuncId
+  param : Std.U32
+
 /-- [beamc_core::opt::escape::NoescapeRun]
     Source: 'crates/beamc-core/src/opt/escape.rs', lines 224:0-234:1
     Visibility: public -/
@@ -552,28 +604,6 @@ structure opt.escape.ClaimCheck where
 structure opt.escape.CallTargets where
   fi : Std.U32
   list : alloc.vec.Vec Std.U32
-
-/-- [beamc_core::witness::ValFact]
-    Source: 'crates/beamc-core/src/witness.rs', lines 80:0-96:1
-    Visibility: public -/
-@[discriminant isize]
-inductive witness.ValFact where
-| Any : witness.ValFact
-| SmallInt : Std.I64 → Std.I64 → witness.ValFact
-| Atom : Std.U32 → witness.ValFact
-| Boolean : witness.ValFact
-| Nil : witness.ValFact
-| Tuple : Std.U32 → witness.ValFact
-| Float : witness.ValFact
-
-/-- [beamc_core::opt::facts::Facts]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 915:0-922:1
-    Visibility: public -/
-structure opt.facts.Facts where
-  vals : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
-  rets : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
-  exec : alloc.vec.Vec opt.util.BitSet
-  accepted : opt.util.BitSet
 
 /-- [beamc_core::opt::facts::EdgeRefine]
     Source: 'crates/beamc-core/src/opt/facts.rs', lines 642:0-647:1

@@ -133,6 +133,8 @@ slice_starts() {
       echo "crate::opt::rewrite::dce"
       echo "crate::opt::gvn::gvn"
       echo "crate::opt::licm::licm"
+      echo "crate::opt::dualabi::dual_abi"
+      echo "crate::opt::dualabi::redirect_all"
       ;;
     beam)
       # V1 frontend: `.beam` container, chunk parsers, compact-term reader, ETF, zlib, and
@@ -176,6 +178,10 @@ for s in "${SLICES[@]}"; do
   dir="$(slice_dir "$s")"
   starts=()
   while IFS= read -r p; do starts+=(--start-from "$p"); done < <(slice_starts "$s")
+  if [ "$s" = opt ]; then
+    # The derived clones of SSA instructions call this standard-library body.
+    starts+=(--include 'core::option::{impl core::clone::Clone for core::option::Option<_>}::clone')
+  fi
   llbc="$WORK/$s.llbc"
   log="$WORK/$s.log"
   t0=$(date +%s.%N)
@@ -192,6 +198,13 @@ for s in "${SLICES[@]}"; do
     grep -A3 'Error' "$log" >&2 || cat "$log" >&2
     echo "extract.sh: aeneas reported errors on slice '$s'" >&2
     exit 1
+  fi
+  if [ "$s" = opt ]; then
+    # The generated equality lives next to ValType.Bool, which shadows Lean's Bool.
+    funs="$out/BeamcCore/$dir/Funs.lean"
+    sed '/^def ssa\.ValType\.Insts\.CoreCmpPartialEqValType\.eq$/,/^[[:space:]]*let self1/ s/: Result Bool :=/: Result _root_.Bool :=/' \
+      "$funs" >"$funs.tmp"
+    mv "$funs.tmp" "$funs"
   fi
   dst="$HERE/BeamcCore/$dir"
   for tmpl in "$out/BeamcCore/$dir"/FunsExternal_Template.lean "$out/BeamcCore/$dir"/TypesExternal_Template.lean; do

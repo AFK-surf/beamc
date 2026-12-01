@@ -23,4 +23,5 @@ import BeamcProofs.Opt.Extracted.Licm
 import BeamcProofs.Opt.PassSound.Sink
 import BeamcProofs.Opt.PassSound.Sroa
 import BeamcProofs.Opt.PassSound.DualAbi
+import BeamcProofs.Opt.Extracted.DualAbi
 import BeamcProofs.Opt.PassSound.Spec
