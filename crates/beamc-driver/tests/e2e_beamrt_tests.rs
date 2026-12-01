@@ -7,6 +7,8 @@
 //! `.beam` files in `tests/e2e_fixtures/` (and `tests/fixtures/` at the repository root);
 //! `otp29_lists.beam` is OTP 29.1.2's own `stdlib` `lists` module, compiled in unchanged.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -16,6 +18,7 @@ use beamc_driver::link::{host_target, link_executable};
 use beamc_driver::{
     append_entry_glue, compile_beams, compile_beams_with_cache, entry_xentry_symbol, write_object,
 };
+use common::{shared_dir, BuiltExe, TempDir};
 
 fn repo_fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -27,12 +30,6 @@ fn e2e_fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/e2e_fixtures")
         .join(name)
-}
-
-fn out_dir() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("beamc-e2e-{}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 /// The `libbeamrt.a` cargo built for this test run (`beamrt` is a dev-dependency, built with
@@ -78,7 +75,7 @@ fn libbeamrt() -> &'static Path {
 }
 
 /// Compiles `beams` into a standalone executable whose init process runs `entry:main/0`.
-fn build_exe(name: &str, beams: &[PathBuf], entry: &str, use_oracle: bool) -> PathBuf {
+fn build_exe(name: &str, beams: &[PathBuf], entry: &str, use_oracle: bool) -> BuiltExe {
     let target = host_target();
     let raw: Vec<Vec<u8>> = beams.iter().map(|p| std::fs::read(p).unwrap()).collect();
     let slices: Vec<&[u8]> = raw.iter().map(|v| v.as_slice()).collect();
@@ -87,19 +84,20 @@ fn build_exe(name: &str, beams: &[PathBuf], entry: &str, use_oracle: bool) -> Pa
     let x = entry_xentry_symbol(&prog, entry, "main", 0).unwrap();
     append_entry_glue(&mut prog, &x, 0).unwrap();
     let obj_bytes = write_object(&prog).unwrap();
-    let dir = out_dir();
+    let dir = TempDir::new(&format!("e2e-{name}"));
     let obj = dir.join(format!("{name}.o"));
     std::fs::write(&obj, obj_bytes).unwrap();
     let exe = dir.join(name);
     link_executable(
         target,
-        obj,
+        obj.clone(),
         libbeamrt().to_path_buf(),
         exe.clone(),
         Vec::new(),
     )
     .unwrap_or_else(|e| panic!("link {name}: {e}"));
-    exe
+    let _ = std::fs::remove_file(&obj);
+    BuiltExe::new(dir, exe)
 }
 
 fn run_exe(exe: &Path, envs: &[(&str, &str)]) -> String {
@@ -198,7 +196,7 @@ fn e2e_check_io_reports_the_inherited_file_descriptor_limit() {
         let output = Command::new("sh")
             .args(["-c", "ulimit -n \"$1\" && exec \"$2\"", "beamc-check-io"])
             .arg(limit.to_string())
-            .arg(&exe)
+            .arg(exe.path())
             .output()
             .unwrap();
         assert!(
@@ -354,7 +352,7 @@ fn e2e_isatty_with_otp_prim_tty() {
 
 #[test]
 fn e2e_executable_arguments_precede_linked_init_server_calls() {
-    let release = out_dir().join("init-arguments-release");
+    let release = TempDir::new("e2e-init-arguments-release");
     std::fs::create_dir_all(release.join("releases")).unwrap();
     std::fs::create_dir_all(release.join("erts-17.1.1/bin")).unwrap();
     std::fs::create_dir_all(release.join("erts-99.0/bin")).unwrap();
@@ -387,8 +385,8 @@ fn e2e_cas_assisted_multi_module_compile_links_and_runs() {
     let raw: Vec<Vec<u8>> = beams.iter().map(|p| std::fs::read(p).unwrap()).collect();
     let slices: Vec<&[u8]> = raw.iter().map(|v| v.as_slice()).collect();
 
-    let dir = out_dir().join("cas-irc-e2e");
-    let _ = std::fs::remove_dir_all(&dir);
+    let work = TempDir::new("e2e-cas-irc");
+    let dir = work.join("cas-irc-e2e");
     let cas = Cas::open(&dir).unwrap();
 
     // Cold compile, through the IRC-CAS path. Produces a single closed-world .o.
@@ -397,9 +395,9 @@ fn e2e_cas_assisted_multi_module_compile_links_and_runs() {
     let x = entry_xentry_symbol(&prog, "e2e_data", "main", 0).unwrap();
     append_entry_glue(&mut prog, &x, 0).unwrap();
     let obj_bytes = write_object(&prog).unwrap();
-    let obj = out_dir().join("e2e_cas_cold.o");
+    let obj = work.join("e2e_cas_cold.o");
     std::fs::write(&obj, obj_bytes).unwrap();
-    let exe = out_dir().join("e2e_cas_cold");
+    let exe = work.join("e2e_cas_cold");
     link_executable(
         target,
         obj,
@@ -436,9 +434,9 @@ fn e2e_cas_assisted_multi_module_compile_links_and_runs() {
     let x = entry_xentry_symbol(&prog2, "e2e_data", "main", 0).unwrap();
     append_entry_glue(&mut prog2, &x, 0).unwrap();
     let obj_bytes2 = write_object(&prog2).unwrap();
-    let obj2 = out_dir().join("e2e_cas_warm.o");
+    let obj2 = work.join("e2e_cas_warm.o");
     std::fs::write(&obj2, obj_bytes2).unwrap();
-    let exe2 = out_dir().join("e2e_cas_warm");
+    let exe2 = work.join("e2e_cas_warm");
     link_executable(
         target,
         obj2,
@@ -534,8 +532,7 @@ fn build_nif_so() -> PathBuf {
 
 /// Builds `e2e_fixtures/<name>.c` into `<dir>/<name>.so`; returns the load path.
 fn build_named_nif_so(name: &str) -> PathBuf {
-    let dir = out_dir().join("nif");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = shared_dir("e2e-nif");
     let so = dir.join(format!("{name}.so"));
     let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
     let mut cmd = Command::new(cc);
@@ -746,7 +743,7 @@ fn e2e_magic_resource_is_reference() {
 
 #[test]
 fn e2e_beamc_cli_emits_standalone_executable() {
-    let dir = out_dir();
+    let dir = TempDir::new("e2e-cli-arith");
     let exe = dir.join("cli_arith");
     let out = Command::new(env!("CARGO_BIN_EXE_beamc"))
         .args(["--emit", "exe", "--entry", "e2e_arith:main", "--runtime"])
@@ -770,7 +767,7 @@ fn e2e_uncaught_exception_exits_nonzero_with_reason() {
     // `arith:fib(a)` fails in a guard-less clause chain: function_clause, uncaught.
     let beams = [repo_fixture("arith.beam"), e2e_fixture("e2e_crash.beam")];
     let exe = build_exe("e2e_crash", &beams, "e2e_crash", true);
-    let out = Command::new(&exe).output().unwrap();
+    let out = Command::new(exe.path()).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "before\n");
     let err = String::from_utf8_lossy(&out.stderr);
@@ -787,7 +784,7 @@ fn e2e_entry_with_argv_and_system_bifs() {
     let mut prog = compile_beams(&[raw.as_slice()], target, true).unwrap();
     let x = entry_xentry_symbol(&prog, "e2e_argv", "main", 1).unwrap();
     append_entry_glue(&mut prog, &x, 1).unwrap();
-    let dir = out_dir();
+    let dir = TempDir::new("e2e-argv");
     let obj = dir.join("e2e_argv.o");
     std::fs::write(&obj, write_object(&prog).unwrap()).unwrap();
     let exe = dir.join("e2e_argv");
@@ -828,4 +825,26 @@ fn e2e_persistent_term_get_raises_badarg_for_absent_key() {
         true,
     );
     assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
+}
+
+#[test]
+fn e2e_temp_dir_reclaims_on_drop_and_panic() {
+    let normal_path = {
+        let dir = TempDir::new("reclaim-normal");
+        let file = dir.join("probe.bin");
+        std::fs::write(&file, b"ok").unwrap();
+        assert!(file.is_file());
+        dir.path().to_path_buf()
+    };
+    assert!(!normal_path.exists(), "TempDir leaked after normal drop: {}", normal_path.display());
+
+    let mut panic_path = PathBuf::new();
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let dir = TempDir::new("reclaim-panic");
+        panic_path = dir.path().to_path_buf();
+        std::fs::write(dir.join("probe.bin"), b"boom").unwrap();
+        panic!("simulated test failure");
+    }));
+    assert!(res.is_err());
+    assert!(!panic_path.exists(), "TempDir leaked after panic unwind: {}", panic_path.display());
 }

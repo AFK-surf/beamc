@@ -16,23 +16,20 @@
 //! 6. `repro_ets_mixed_boxed`: ETS `ordered_set` with closures, HAMT maps, refc binaries,
 //!    unaligned sub-binaries, refs, GC, `ets:select`, `ets:first`/`ets:next` (no 17.5 TB OOM).
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
 use beamc_driver::link::{host_target, link_executable};
 use beamc_driver::{append_entry_glue, compile_beams, entry_xentry_symbol, write_object};
+use common::TempDir;
 
 fn p0_fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/p0_fixtures")
         .join(name)
-}
-
-fn out_dir() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("beamc-p0-e2e-{}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 fn libbeamrt() -> &'static Path {
@@ -95,18 +92,19 @@ fn build_and_run_native(module: &str) -> String {
     let x = entry_xentry_symbol(&prog, module, "main", 0).unwrap();
     append_entry_glue(&mut prog, &x, 0).unwrap();
     let obj_bytes = write_object(&prog).unwrap();
-    let dir = out_dir();
+    let dir = TempDir::new(&format!("p0-e2e-{module}"));
     let obj = dir.join(format!("{module}.o"));
     std::fs::write(&obj, obj_bytes).unwrap();
     let exe = dir.join(module);
     link_executable(
         target,
-        obj,
+        obj.clone(),
         libbeamrt().to_path_buf(),
         exe.clone(),
         Vec::new(),
     )
     .unwrap_or_else(|e| panic!("link {module}: {e}"));
+    let _ = std::fs::remove_file(&obj);
     let out = Command::new(&exe).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();

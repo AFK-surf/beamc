@@ -699,15 +699,47 @@ impl Pack {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ops::Deref;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TempDir(PathBuf);
+
+    impl Deref for TempDir {
+        type Target = Path;
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for TempDir {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     fn key(i: u32) -> CacheKey {
         keyed(&[b"pack-test", &i.to_le_bytes()])
     }
 
-    fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("beamc-pack-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        d
+    fn tmp(name: &str) -> TempDir {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let base = std::env::temp_dir();
+        let pid = std::process::id();
+        loop {
+            let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+            let d = base.join(format!("beamc-pack-{name}-{pid}-{seq}"));
+            match fs::create_dir(&d) {
+                Ok(()) => return TempDir(d),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("create temp dir {}: {e}", d.display()),
+            }
+        }
     }
 
     #[test]
@@ -780,7 +812,6 @@ mod tests {
         assert_eq!(p.get(&key(1003)).unwrap(), &3u32.to_le_bytes()[..]);
         // Other namespaces are separate.
         assert!(Pack::load(&cas, "other").is_empty());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -815,7 +846,6 @@ mod tests {
         assert_eq!(p.len(), PACK_MAX_SEGMENTS + 2000 + 2 * PACK_MAX_SEGMENTS);
         assert_eq!(p.get(&key(1999)).unwrap(), &[1u8; 100][..]);
         assert_eq!(p.get(&key(10_003)).unwrap(), &[2u8; 8][..]);
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -838,7 +868,6 @@ mod tests {
         assert!(cas.get_checked(&k).is_none());
         fs::write(&path, &obj).unwrap();
         assert!(cas.get_checked(&k).is_none(), "an unchecked file is not an entry");
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -867,6 +896,5 @@ mod tests {
         let p = Pack::load(&cas, "t");
         assert_eq!(p.segments(), 0);
         assert!(p.get(&key(1)).is_none() && p.get(&key(2)).is_none());
-        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -18,23 +18,20 @@
 //! `erl -noshell -pa eunit -pa otp -eval 'pa_ci:main(["cow_uri"]), halt().'`, and for a gap
 //! module `erl -noshell -pa gaps -pa otp -s pa_gap_bifs main -s init stop`.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
 use beamc_driver::link::{host_target, link_executable};
 use beamc_driver::{append_entry_glue, compile_beams, entry_xentry_symbol, write_object};
+use common::{shared_dir, BuiltExe, TempDir};
 
 fn fixture(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/popular_apps_fixtures")
         .join(rel)
-}
-
-fn out_dir() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("beamc-popular-{}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 /// The `libbeamrt.a` cargo built for this test run (`beamrt` is a dev-dependency), or `$BEAMRT_LIB`.
@@ -83,8 +80,8 @@ fn libbeamrt() -> &'static Path {
 /// the oracle on (`beamc` CLI, release; see `docs/POPULAR_APPS_AUDIT.md` §2).
 const ORACLE: bool = false;
 
-/// Compiles `beams` (closed world) into an executable running `entry:main/arity`.
-fn build_exe(name: &str, beams: &[PathBuf], entry: &str, arity: u16) -> PathBuf {
+/// Compiles `beams` (closed world) into an executable in `dir` running `entry:main/arity`.
+fn build_exe_in(dir: &Path, name: &str, beams: &[PathBuf], entry: &str, arity: u16) -> PathBuf {
     let target = host_target();
     let raw: Vec<Vec<u8>> = beams
         .iter()
@@ -95,19 +92,26 @@ fn build_exe(name: &str, beams: &[PathBuf], entry: &str, arity: u16) -> PathBuf 
         .unwrap_or_else(|e| panic!("compile {name}: [{}] {}", e.stage, e.message));
     let x = entry_xentry_symbol(&prog, entry, "main", arity).unwrap();
     append_entry_glue(&mut prog, &x, arity).unwrap();
-    let dir = out_dir();
     let obj = dir.join(format!("{name}.o"));
     std::fs::write(&obj, write_object(&prog).unwrap()).unwrap();
     let exe = dir.join(name);
     link_executable(
         target,
-        obj,
+        obj.clone(),
         libbeamrt().to_path_buf(),
         exe.clone(),
         Vec::new(),
     )
     .unwrap_or_else(|e| panic!("link {name}: {e}"));
+    let _ = std::fs::remove_file(&obj);
     exe
+}
+
+/// Compiles `beams` (closed world) into a per-test executable deleted on drop.
+fn build_exe(name: &str, beams: &[PathBuf], entry: &str, arity: u16) -> BuiltExe {
+    let dir = TempDir::new(&format!("popular-{name}"));
+    let exe = build_exe_in(dir.path(), name, beams, entry, arity);
+    BuiltExe::new(dir, exe)
 }
 
 fn otp(mods: &[&str]) -> Vec<PathBuf> {
@@ -175,13 +179,22 @@ fn eunit_beams(sets: &[&[&str]], otp_sets: &[&[&str]]) -> Vec<PathBuf> {
 
 fn fast_exe() -> &'static Path {
     static EXE: OnceLock<PathBuf> = OnceLock::new();
-    EXE.get_or_init(|| build_exe("pa_ci_fast", &eunit_beams(&[FAST], &[FAST_OTP]), "pa_ci", 1))
+    EXE.get_or_init(|| {
+        build_exe_in(
+            &shared_dir("popular-fast"),
+            "pa_ci_fast",
+            &eunit_beams(&[FAST], &[FAST_OTP]),
+            "pa_ci",
+            1,
+        )
+    })
 }
 
 fn full_exe() -> &'static Path {
     static EXE: OnceLock<PathBuf> = OnceLock::new();
     EXE.get_or_init(|| {
-        build_exe(
+        build_exe_in(
+            &shared_dir("popular-full"),
             "pa_ci_full",
             &eunit_beams(&[FAST, SLOW], &[FAST_OTP, SLOW_OTP]),
             "pa_ci",
@@ -357,8 +370,7 @@ fn otp29_differential(module: &str, source: &str, imports: &[(&str, &str)], prep
         return;
     };
     let root = otp29_root(&bin);
-    let dir = out_dir().join(format!("{module}-fixture"));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TempDir::new(&format!("popular-{module}-fixture"));
     let erl = |eval: &str| {
         Command::new(bin.join("erl")).current_dir(&dir)
             .env("ERL_CRASH_DUMP", "/dev/null")
@@ -385,8 +397,8 @@ fn otp29_differential(module: &str, source: &str, imports: &[(&str, &str)], prep
     assert!(!expected.is_empty());
     let mut beams = vec![dir.join(format!("{module}.beam"))];
     beams.extend(imports.iter().map(|(app, m)| otp29_module(&root, app, m)));
-    let executable = build_exe(module, &beams, module, 0);
-    let actual = Command::new(executable).current_dir(&dir).output().unwrap();
+    let executable = build_exe_in(dir.path(), module, &beams, module, 0);
+    let actual = Command::new(&executable).current_dir(&dir).output().unwrap();
     assert!(actual.status.success(), "{actual:?}");
     assert_eq!(
         String::from_utf8(actual.stdout).unwrap(),
