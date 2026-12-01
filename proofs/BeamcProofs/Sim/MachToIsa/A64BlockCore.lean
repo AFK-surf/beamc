@@ -18,14 +18,21 @@ def A64Reg (r : Nat) : Prop := r < 31 ∧ r ≠ 16 ∧ r ≠ 17
 
 /-- The ISA state agrees on fragment registers, SP and byte-addressed memory.
 NZCV records a readable comparison, or NE records the checked multiplication result. -/
+def A64Fpr (r : Nat) : Prop := 32 ≤ r ∧ r < 64
+
+def A64Tracked (r : Nat) : Prop := A64Reg r ∨ A64Fpr r
+
 def RegsRel (m : MState) (s : A64St) : Prop :=
-  (∀ r, A64Reg r → s.x r = m.regs r) ∧
+  (∀ r, A64Tracked r → s.x r = m.regs r) ∧
   (∀ a b, m.flags = some (a, b) → s.nzcv = subFlags a b) ∧
   s.sp = m.regs 31 ∧ s.mem = m.mem ∧
   (∀ ov, m.mulOverflow = some ov → (!s.nzcv.z) = ov)
 
-theorem RegsRel.regs {m s} (h : RegsRel m s) (r : Nat) (hr : A64Reg r) :
+theorem RegsRel.tracked {m s} (h : RegsRel m s) (r : Nat) (hr : A64Tracked r) :
     s.x r = m.regs r := h.1 r hr
+
+theorem RegsRel.regs {m s} (h : RegsRel m s) (r : Nat) (hr : A64Reg r) :
+    s.x r = m.regs r := h.tracked r (.inl hr)
 
 theorem RegsRel.cmp {m s} (h : RegsRel m s) (a b : BitVec 64) (hab : m.flags = some (a, b)) :
     s.nzcv = subFlags a b := h.2.1 a b hab
@@ -68,41 +75,57 @@ theorem rel_write {m s} (h : RegsRel m s) {d : Nat} (hd : A64Reg d) (v : BitVec 
   refine ⟨fun r hr => ?_, hf, ?_, h.mem, by simp [MState.setFlags]⟩
   · by_cases hrd : r = d
     · subst hrd; simp [MState.set, MState.setFlags]
-    · simp [MState.set, MState.setFlags, Function.update, hrd, h.regs r hr]
+    · simp [MState.set, MState.setFlags, Function.update, hrd, h.tracked r hr]
   · have hne : 31 ≠ d := by have := hd.1; omega
     simp [MState.set, MState.setFlags, Function.update, hne, h.sp]
 
-theorem rel_write_keep {m s} (h : RegsRel m s) {d : Nat} (hd : A64Reg d) (v : BitVec 64) :
+theorem rel_write_keep {m s} (h : RegsRel m s) {d : Nat} (hd : A64Tracked d) (v : BitVec 64) :
     RegsRel (m.set d v) { s with x := Function.update s.x d v } := by
   refine ⟨fun r hr => ?_, h.cmp, ?_, h.mem, h.overflow⟩
   · by_cases hrd : r = d
     · subst hrd; simp [MState.set]
-    · simp [MState.set, Function.update, hrd, h.regs r hr]
-  · have hne : 31 ≠ d := by have := hd.1; omega
+    · simp [MState.set, Function.update, hrd, h.tracked r hr]
+  · have hne : 31 ≠ d := by
+      rcases hd with hg | hf
+      · have := hg.1
+        omega
+      · have := hf.1
+        omega
     simp [MState.set, Function.update, hne, h.sp]
 
 /-- Writes to a non-fragment register (the scratch `x16`) keep the relation. -/
 theorem rel_scratch {m s} (h : RegsRel m s) {d : Nat} (hd : ¬ A64Reg d) (hd31 : d < 31)
     (v : BitVec 64) : RegsRel m { s with x := Function.update s.x d v } := by
   refine ⟨fun r hr => ?_, h.cmp, h.sp, h.mem, h.overflow⟩
-  have : r ≠ d := fun e => hd (e ▸ hr)
-  simp [Function.update, this, h.regs r hr]
+  have : r ≠ d := by
+    intro e
+    rcases hr with hg | hf
+    · exact hd (e ▸ hg)
+    · have := hf.1
+      omega
+  simp [Function.update, this, h.tracked r hr]
 
 theorem rel_congr {m s1 s2} (h : RegsRel m s1) (hx : s2.x = s1.x) (hn : s2.nzcv = s1.nzcv)
     (hsp : s2.sp = s1.sp := by rfl) (hm : s2.mem = s1.mem := by rfl) : RegsRel m s2 := by
   refine ⟨fun r hr => ?_, fun a b hab => ?_, hsp.trans h.sp, hm.trans h.mem, fun ov hov => ?_⟩
-  · rw [hx]; exact h.regs r hr
+  · rw [hx]; exact h.tracked r hr
   · rw [hn]; exact h.cmp a b hab
   · rw [hn]; exact h.overflow ov hov
 
 /-! ## One-word blocks -/
 
+theorem block_one_when {w : BitVec 32} {i : Inst} (hd : decodeA64 w = some i)
+    {eff : MState → MState} {enabled : MState → Prop}
+    (hex : ∀ (s : A64St) m, RegsRel m s → enabled m → ∃ s', ExecA64 s i s' ∧ s'.pc = s.pc + 4 ∧
+      RegsRel (eff m) s') : BlockA64 [w] eff enabled := by
+  intro code p s m hc hp hr hen
+  obtain ⟨s', hx, hpc, hr'⟩ := hex s m hr hen
+  exact ⟨s', star_one (a64_step (hp ▸ codeAt_head hc) hd hx), by rw [hpc, hp]; rfl, hr'⟩
+
 theorem block_one {w : BitVec 32} {i : Inst} (hd : decodeA64 w = some i) {eff : MState → MState}
     (hex : ∀ (s : A64St) m, RegsRel m s → ∃ s', ExecA64 s i s' ∧ s'.pc = s.pc + 4 ∧
-      RegsRel (eff m) s') : BlockA64 [w] eff := by
-  intro code p s m hc hp hr _
-  obtain ⟨s', hx, hpc, hr'⟩ := hex s m hr
-  exact ⟨s', star_one (a64_step (hp ▸ codeAt_head hc) hd hx), by rw [hpc, hp]; rfl, hr'⟩
+      RegsRel (eff m) s') : BlockA64 [w] eff :=
+  block_one_when hd (fun s m h _ => hex s m h)
 
 theorem wz_r5 (s : A64St) (d : Std.U8) (h : d.val < 31) (v : BitVec 64) :
     s.wz (d.bv.setWidth 5) v = { s with x := Function.update s.x d.val v } := by

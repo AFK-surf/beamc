@@ -2,9 +2,9 @@
 `SimMachToIsa`: the bridge from the abstract machine code (`mach::MachOp` sequences, the input
 of the encoders) to the encoded ISA bytes.
 
-* `MachStep` / `machLTS`: small-step semantics of a function's `MachOp`s (the **integer
-  fragment**: `Label`, GPR `MovRR`, `MovRI`, `Load`, `Store`, `Lea`, `AluRR`, `AluRI`, `Shift`, `MulOvf`, `CmpRR`, `CmpRI`, `SetCC`, `Jmp`, `Jcc`
-  with the integer conditions). Every other op is outside this fragment.
+* `MachStep` / `machLTS`: small-step semantics of local `MachOp`s, including
+  integer operations and branches, bit-preserving scalar floating moves and
+  spills, portable integer/binary64 conversions, and scalar binary64 arithmetic.
 * Flags are the operands of the last compare / subtraction (`cmpCond`), which is how both
   backends' condition codes are read (`Flags.condHolds_sub`).
 * `RedsContractCost` / `mach_bounded_preemption_cost`: the reduction contract with the real
@@ -14,6 +14,7 @@ of the encoders) to the encoded ISA bytes.
 import BeamcProofs.Spec.MachSpec
 import BeamcProofs.Sim.MachToIsa.Flags
 import BeamcProofs.Sim.MachToIsa.Memory
+import BeamcProofs.Sim.MachToIsa.FloatArithmetic
 import BeamcProofs.Sim.MachToIsa.SignedMultiply
 
 open Aeneas Aeneas.Std
@@ -22,7 +23,7 @@ namespace BeamcProofs.Sim
 
 open beamc_core BeamcProofs.Spec.Mach
 
-/-! ## Machine-level semantics (integer fragment) -/
+/-! ## Machine-level semantics -/
 
 /-- Machine state: op index, physical registers (by encoder register number), and the operands
 of the last flag-setting compare/subtraction (`none`: flags unknown). -/
@@ -102,16 +103,29 @@ def LabelAt (ops : List mach.MachOp) (l : Std.U32) (k : Nat) : Prop :=
 /-- General-purpose registers (`< FPR_BASE = 32`). -/
 def IsGpr (r : Std.U8) : Prop := r.val < 32
 
-/-- One step of the machine code `ops` (integer fragment). -/
+/-- Mach register numbers encode scalar floating lanes above the GPR file. -/
+def IsFpr (r : Std.U8) : Prop := 32 ≤ r.val ∧ r.val < 64
+
+/-- One step of a local machine program. -/
 inductive MachStep (ops : List mach.MachOp) : MState → MState → Prop where
   | label {m l} : ops[m.pc]? = some (.Label l) → MachStep ops m m.adv
   | movRR {m d s} : ops[m.pc]? = some (.MovRR d s) → IsGpr d → IsGpr s →
+      MachStep ops m (m.set d.val (m.regs s.val)).adv
+  | movFF {m d s} : ops[m.pc]? = some (.MovRR d s) → IsFpr d → IsFpr s →
+      MachStep ops m (m.set d.val (m.regs s.val)).adv
+  | movFG {m d s} : ops[m.pc]? = some (.MovRR d s) → IsFpr d → IsGpr s →
+      MachStep ops m (m.set d.val (m.regs s.val)).adv
+  | movGF {m d s} : ops[m.pc]? = some (.MovRR d s) → IsGpr d → IsFpr s →
       MachStep ops m (m.set d.val (m.regs s.val)).adv
   | movRI {m d imm} : ops[m.pc]? = some (.MovRI d imm) → IsGpr d →
       MachStep ops m (m.set d.val imm.bv).adv
   | load {m d b off} : ops[m.pc]? = some (.Load d b off) → IsGpr d → IsGpr b →
       MachStep ops m (m.load64 d.val b.val off).adv
   | store {m r b off} : ops[m.pc]? = some (.Store r b off) → IsGpr r → IsGpr b →
+      MachStep ops m (m.store64 r.val b.val off).adv
+  | loadF {m d b off} : ops[m.pc]? = some (.Load d b off) → IsFpr d → IsGpr b →
+      MachStep ops m (m.load64 d.val b.val off).adv
+  | storeF {m r b off} : ops[m.pc]? = some (.Store r b off) → IsFpr r → IsGpr b →
       MachStep ops m (m.store64 r.val b.val off).adv
   | lea {m d b off} : ops[m.pc]? = some (.Lea d b off) → IsGpr d → IsGpr b →
       MachStep ops m (m.set d.val (m.addr b.val off)).adv
@@ -125,6 +139,17 @@ inductive MachStep (ops : List mach.MachOp) : MState → MState → Prop where
       MachStep ops m (m.mulOvf d.val r.val).adv
   | shift {m op d amt} : ops[m.pc]? = some (.Shift op d amt) → IsGpr d →
       MachStep ops m (m.shift op d.val d.val amt).adv
+  | floatBin {m op d a b} : ops[m.pc]? = some (.FloatBin op d a b) →
+      IsFpr d → IsFpr a → IsFpr b → F64.binEnabled op (m.regs a.val) (m.regs b.val) →
+      MachStep ops m (m.set d.val (F64.binWord op (m.regs a.val) (m.regs b.val))).adv
+  | floatSqrt {m d a} : ops[m.pc]? = some (.FloatSqrt d a) →
+      IsFpr d → IsFpr a → F64.sqrtEnabled (m.regs a.val) →
+      MachStep ops m (m.set d.val (F64.sqrtWord (m.regs a.val))).adv
+  | intToFloat {m d s} : ops[m.pc]? = some (.IntToFloat d s) → IsFpr d → IsGpr s →
+      MachStep ops m (m.set d.val (F64.ofSigned (m.regs s.val))).adv
+  | floatToInt {m d s} : ops[m.pc]? = some (.FloatToInt d s) → IsGpr d → IsFpr s →
+      F64.truncInRange (m.regs s.val) →
+      MachStep ops m (m.set d.val (F64.truncWord (m.regs s.val))).adv
   | cmpRR {m a b} : ops[m.pc]? = some (.CmpRR a b) → IsGpr a → IsGpr b →
       MachStep ops m (m.setFlags (some (m.regs a.val, m.regs b.val))).adv
   | cmpRI {m a imm} : ops[m.pc]? = some (.CmpRI a imm) → IsGpr a →
@@ -137,8 +162,7 @@ inductive MachStep (ops : List mach.MachOp) : MState → MState → Prop where
   | jccNot {m c l} : ops[m.pc]? = some (.Jcc c l) → m.condition c = some false →
       MachStep ops m m.adv
 
-/-- The machine code of one function as an LTS (no observable events and no final states in
-the integer fragment). -/
+/-- The local machine program as an LTS. Return and scheduler observations enter at its boundary. -/
 def machLTS (ops : List mach.MachOp) : LTS where
   St := MState
   step m e m' := e = none ∧ MachStep ops m m'

@@ -4,6 +4,7 @@ import BeamcProofs.Sim.MachToIsa.X86BlockShift
 import BeamcProofs.Sim.MachToIsa.X86BlockMul
 import BeamcProofs.Sim.MachToIsa.X86BlockSetCC
 import BeamcProofs.EncodeX86.Memory
+import BeamcProofs.Sim.MachToIsa.X86BlockFloat
 
 open Aeneas Aeneas.Std Result
 
@@ -13,9 +14,15 @@ open beamc_core BeamcProofs BeamcProofs.X86
 
 def FragX86 : mach.MachOp → Prop
   | .Label _ | .Jmp _ => True
-  | .MovRR d s | .AluRR _ d s | .CmpRR d s | .MulOvf d s => d.val < 16 ∧ s.val < 16
+  | .MovRR d s => X86Tracked d.val ∧ X86Tracked s.val
+  | .AluRR _ d s | .CmpRR d s | .MulOvf d s => d.val < 16 ∧ s.val < 16
   | .MovRI d _ | .AluRI _ d _ | .CmpRI d _ | .Shift _ d _ => d.val < 16
-  | .Load d b _ | .Store d b _ | .Lea d b _ => d.val < 16 ∧ b.val < 16
+  | .Load d b _ | .Store d b _ => X86Tracked d.val ∧ b.val < 16
+  | .Lea d b _ => d.val < 16 ∧ b.val < 16
+  | .FloatBin op d a b => X86Fpr d.val ∧ X86Fpr a.val ∧ X86Fpr b.val ∧ X86FloatBinLegal op d a b
+  | .FloatSqrt d a => X86Fpr d.val ∧ X86Fpr a.val
+  | .IntToFloat d s => X86Fpr d.val ∧ s.val < 16
+  | .FloatToInt d s => d.val < 16 ∧ X86Fpr s.val
   | .SetCC c d => d.val < 16 ∧ MachIntCond c
   | .Jcc c _ => MachIntCond c
   | _ => False
@@ -24,6 +31,10 @@ private theorem not_fp_register (r : Std.U8) (hr : r.val < 16) : ¬ r ≥ mach.F
   change ¬ (mach.FPR_BASE : Std.U8).val ≤ r.val
   rw [show (mach.FPR_BASE : Std.U8).val = 32 by simp [mach.FPR_BASE]]
   omega
+
+private theorem fp_register (r : Std.U8) (hr : X86Fpr r.val) : r ≥ mach.FPR_BASE := by
+  change (mach.FPR_BASE : Std.U8).val ≤ r.val
+  simpa [mach.FPR_BASE] using hr.1
 
 private theorem mov_any_gpr (e : Em) (d s : Std.U8) (hd : d.val < 16) (hs : s.val < 16) :
     encode.x86_64.X86Emitter.mov_any e d s = encode.x86_64.X86Emitter.mov_rr e d s := by
@@ -70,20 +81,45 @@ theorem x86_emit_op_straight (e : Em) (st : encode.x86_64.OpsState)
   rw [slice_index_ok' ops i op hop, bind_ok]
   cases op with
   | MovRR d s =>
-    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := mov_rr_spec e d s (by omega)
-    refine ⟨e', bs, ?_, hb, by omega, x86_movRR_block hf.1 hf.2 hd⟩
-    simp only [mov_any_gpr e d s hf.1 hf.2, he, bind_ok]
+    rcases hf.1 with dg | df <;> rcases hf.2 with sg | sf
+    · obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := mov_rr_spec e d s (by omega)
+      refine ⟨e', bs, ?_, hb, by omega, x86_movRR_block dg sg hd⟩
+      simp only [mov_any_gpr e d s dg sg, he, bind_ok]
+    · obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ :=
+        sse_rr_spec e 102#u8 true 126#u8 s d (by decide) (by decide) (by omega)
+      exact ⟨e', bs, by simp only [encode.x86_64.X86Emitter.mov_any, encode.x86_64.is_x,
+        not_fp_register d dg, fp_register s sf, encode.x86_64.X86Emitter.movq_r_x, bind_ok,
+        decide_false, decide_true, Bool.false_eq_true, ↓reduceIte, he],
+        hb, by omega, x86_movq_gf_block dg sf hd⟩
+    · obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ :=
+        sse_rr_spec e 102#u8 true 110#u8 d s (by decide) (by decide) (by omega)
+      exact ⟨e', bs, by simp only [encode.x86_64.X86Emitter.mov_any, encode.x86_64.is_x,
+        fp_register d df, not_fp_register s sg, encode.x86_64.X86Emitter.movq_x_r, bind_ok,
+        decide_true, decide_false, Bool.false_eq_true, ↓reduceIte, he],
+        hb, by omega, x86_movq_fg_block df sg hd⟩
+    · obtain ⟨⟨e', he, hb⟩, hd⟩ := movaps_spec e d s (by omega)
+      have hn := rr2Bytes_bound false 40#u8 d s false
+      exact ⟨e', _, by simp [encode.x86_64.X86Emitter.mov_any, encode.x86_64.is_x,
+        fp_register d df, fp_register s sf, he], hb, by omega, x86_movaps_block df sf hd⟩
   | MovRI d imm =>
     obtain ⟨bs, x, ⟨e', he, hb⟩, hn, hd, hp, hi⟩ := mov_ri_spec e d imm h
     exact ⟨e', bs, by simp only [he, bind_ok], hb, hn, x86_movRI_block hf hd hp hi⟩
   | Load d b off =>
-    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := load_full_spec e d b off (by omega)
-    exact ⟨e', bs, by simp [encode.x86_64.is_x, not_fp_register d hf.1, he],
-      hb, by omega, x86_load_block hf.1 hf.2 hd⟩
+    rcases hf.1 with hg | hp
+    · obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := load_full_spec e d b off (by omega)
+      exact ⟨e', bs, by simp [encode.x86_64.is_x, not_fp_register d hg, he],
+        hb, by omega, x86_load_block hg hf.2 hd⟩
+    · obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := movsd_load_spec e d b off h
+      exact ⟨e', bs, by simp [encode.x86_64.is_x, fp_register d hp, he],
+        hb, hn, x86_load_sd_block hp hf.2 hd⟩
   | Store d b off =>
-    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := store_full_spec e d b off (by omega)
-    exact ⟨e', bs, by simp [encode.x86_64.is_x, not_fp_register d hf.1, he],
-      hb, by omega, x86_store_block hf.1 hf.2 hd⟩
+    rcases hf.1 with hg | hp
+    · obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := store_full_spec e d b off (by omega)
+      exact ⟨e', bs, by simp [encode.x86_64.is_x, not_fp_register d hg, he],
+        hb, by omega, x86_store_block hg hf.2 hd⟩
+    · obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := movsd_store_spec e d b off h
+      exact ⟨e', bs, by simp [encode.x86_64.is_x, fp_register d hp, he],
+        hb, hn, x86_store_sd_block hp hf.2 hd⟩
   | Lea d b off =>
     obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := lea_full_spec e d b off (by omega)
     exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega, x86_lea_block hf.1 hf.2 hd⟩
@@ -116,6 +152,29 @@ theorem x86_emit_op_straight (e : Em) (st : encode.x86_64.OpsState)
       have hlen : (immForm imm).2.length ≤ 4 := by unfold immForm; split <;> simp [le32]
       exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega,
         x86_aluRI_block hf hmul hd (x86_immForm imm)⟩
+  | FloatBin bin d a b =>
+    obtain ⟨bs, ⟨e', he, hb⟩, hn, hblock⟩ := x86_float_bin_block e bin d a b hf.1 hf.2.1 hf.2.2.1 hf.2.2.2 h
+    exact ⟨e', bs, by simp only [he, bind_ok], hb, hn, hblock⟩
+  | FloatSqrt d a =>
+    by_cases halias : d = a
+    · subst a
+      obtain ⟨bs, ⟨e', he, hbytes⟩, hlen, hdec⟩ := sqrtsd_spec e d d (by omega)
+      exact ⟨e', bs, by simp [he], hbytes, by omega, x86_float_in_place_sqrt_block hf.1 hdec⟩
+    · obtain ⟨⟨mid, hm, hmid⟩, hd1⟩ := movaps_spec e d a (by omega)
+      have hl := rr2Bytes_bound false 40#u8 d a false
+      obtain ⟨bs, ⟨e', he, hbytes⟩, hlen, hd2⟩ := sqrtsd_spec mid d d (by
+        rw [hmid, List.length_append]; omega)
+      exact ⟨e', _, by simp [halias, hm, he], by simp [hbytes, hmid, List.append_assoc],
+        by rw [List.length_append]; omega, x86_float_copy_sqrt_block hf.1 hf.2 hd1 hd2⟩
+  | IntToFloat d s =>
+    obtain ⟨⟨e1, he1, hb1⟩, hd1⟩ := xorps_self_spec e d (by omega)
+    have hlen := rr2Bytes_bound false 87#u8 d d false
+    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := cvtsi2sd_spec e1 d s (by rw [hb1, List.length_append]; omega)
+    exact ⟨e', _, by simp only [he1, he, bind_ok], by simp [hb, hb1, List.append_assoc],
+      by rw [List.length_append]; omega, x86_cleared_int_to_float_block hf.1 hf.2 hd1 hd⟩
+  | FloatToInt d s =>
+    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := cvttsd2si_spec e d s (by omega)
+    exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega, x86_float_to_int_block hf.1 hf.2 hd⟩
   | CmpRR a b =>
     obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := cmp_rr_spec e a b (by omega)
     exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega, x86_cmpRR_block hf.1 hf.2 hd⟩

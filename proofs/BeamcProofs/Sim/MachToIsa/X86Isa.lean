@@ -1,6 +1,7 @@
 /- Register and local-branch semantics for the x86-64 integer fragment. -/
 import BeamcProofs.EncodeX86.MovImm
 import BeamcProofs.EncodeX86.Shift
+import BeamcProofs.EncodeX86.Emitter
 import BeamcProofs.Sim.MachToIsa
 
 open Aeneas Aeneas.Std
@@ -53,6 +54,7 @@ theorem x86_cond_sub (c : mach.Cond) (a b : BitVec 64) (r : Bool)
     simpa [x86CondHolds, condX86, x86SubFlags, condHolds, a64Cond, Bool.and_comm,
       Bool.or_comm] using congrArg some hc
 
+/-- Architectural registers use Mach numbering: GPRs 0–15, XMM low lanes 32–47. -/
 structure X86St where
   pc : Nat
   r : Nat → BitVec 64
@@ -63,6 +65,11 @@ def X86St.adv (s : X86St) (n : Nat) : X86St := { s with pc := s.pc + n }
 
 def X86St.write (s : X86St) (r : BitVec 4) (v : BitVec 64) : X86St :=
   { s with r := Function.update s.r r.toNat v }
+
+def X86St.xmm (s : X86St) (r : BitVec 4) : BitVec 64 := s.r (32 + r.toNat)
+
+def X86St.writeXmm (s : X86St) (r : BitVec 4) (v : BitVec 64) : X86St :=
+  { s with r := Function.update s.r (32 + r.toNat) v }
 
 def X86St.writeLow8 (s : X86St) (d : BitVec 4) (v : BitVec 8) : X86St :=
   s.write d ((s.r d.toNat &&& ~~~(255#64)) ||| v.setWidth 64)
@@ -109,6 +116,25 @@ are irrelevant to every related source state because its Mach comparison is forg
 inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
   | movRR {n s d r} : ExecX86 n s ⟨0, true, [0x89], r, some (.reg d), []⟩
       ((s.write d (s.r r.toNat)).adv n)
+  | floatSD {n s op d r} : F64.binEnabled op (s.xmm d) (s.xmm r) →
+      ExecX86 n s ⟨0xF2, false, [0x0F, sdOpcode op], d, some (.reg r), []⟩
+        ((s.writeXmm d (F64.binWord op (s.xmm d) (s.xmm r))).adv n)
+  | sqrtSD {n s d r} : F64.sqrtEnabled (s.xmm r) →
+      ExecX86 n s ⟨0xF2, false, [0x0F, 0x51], d, some (.reg r), []⟩
+        ((s.writeXmm d (F64.sqrtWord (s.xmm r))).adv n)
+  | xorpsSelf {n s d} : ExecX86 n s ⟨0, false, [0x0F, 0x57], d, some (.reg d), []⟩
+      ((s.writeXmm d 0).adv n)
+  | cvtsi2sd {n s d r} : ExecX86 n s ⟨0xF2, true, [0x0F, 0x2A], d, some (.reg r), []⟩
+      ((s.writeXmm d (F64.ofSigned (s.r r.toNat))).adv n)
+  | cvttsd2si {n s d r} : F64.truncInRange (s.xmm r) →
+      ExecX86 n s ⟨0xF2, true, [0x0F, 0x2C], d, some (.reg r), []⟩
+        ((s.write d (F64.truncWord (s.xmm r))).adv n)
+  | movaps {n s d r} : ExecX86 n s ⟨0, false, [0x0F, 0x28], d, some (.reg r), []⟩
+      ((s.writeXmm d (s.xmm r)).adv n)
+  | movqFG {n s d r} : ExecX86 n s ⟨0x66, true, [0x0F, 0x6E], d, some (.reg r), []⟩
+      ((s.writeXmm d (s.r r.toNat)).adv n)
+  | movqGF {n s d r} : ExecX86 n s ⟨0x66, true, [0x0F, 0x7E], r, some (.reg d), []⟩
+      ((s.write d (s.xmm r)).adv n)
   | movRI {n s i d v} : i.pfx = 0 → movImm i = some (d, v) →
       ExecX86 n s i ((s.write d v).adv n)
   | aluRR {n s op d r} :
@@ -136,6 +162,12 @@ inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
   | store64 {n s r b off} :
       ExecX86 n s ⟨0, true, [0x89], r, some (.mem b off), []⟩
         (({ s with mem := s.mem.write64 (s.addr b off) (s.r r.toNat) }).adv n)
+  | loadSD {n s d b off} :
+      ExecX86 n s ⟨0xF2, false, [0x0F, 0x10], d, some (.mem b off), []⟩
+        ((s.writeXmm d (s.mem.read64 (s.addr b off))).adv n)
+  | storeSD {n s r b off} :
+      ExecX86 n s ⟨0xF2, false, [0x0F, 0x11], r, some (.mem b off), []⟩
+        (({ s with mem := s.mem.write64 (s.addr b off) (s.xmm r) }).adv n)
   | lea64 {n s d b off} :
       ExecX86 n s ⟨0, true, [0x8D], d, some (.mem b off), []⟩
         ((s.write d (s.addr b off)).adv n)

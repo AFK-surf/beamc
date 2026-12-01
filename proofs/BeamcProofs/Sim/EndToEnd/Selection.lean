@@ -15,8 +15,14 @@ def integerBits : Val → Option (BitVec 64)
   | .atom a => if a = atomTrue then some 1 else if a = atomFalse then some 0 else none
   | _ => none
 
-/-- Live locations are legal GPRs. The pinned register carries the budget plus
-one: the SSA check yields below cost, whereas native subtraction branches at zero too. -/
+/-- A floating lane stores the binary64 payload verbatim. -/
+def floatingBits : Val → Option (BitVec 64)
+  | .floatBits bits => some bits.toBitVec
+  | _ => none
+
+/-- The pinned register carries the budget plus one: the SSA check yields
+below cost, whereas native subtraction branches at zero too. Floating
+register numbers use the encoder's offset of 32. -/
 structure Selection (legal : Nat → Prop) where
   index : SsaToMach.Point → Nat
   live : SsaToMach.Point → Nat → Prop
@@ -25,10 +31,32 @@ structure Selection (legal : Nat → Prop) where
   liveLegal : ∀ pt r, live pt r → legal r ∧ r ≠ redsReg
   exit : Nat
   quietRange : Nat → Nat → Prop
+  liveFp : SsaToMach.Point → Nat → Prop := fun _ _ => False
+  fpLegal : ∀ pt r, liveFp pt r → 32 ≤ r ∧ r < 64 ∧ r ≠ redsReg := by
+    intro _ _ h
+    exact False.elim h
+  liveSlot : SsaToMach.Point → Nat → Prop := fun _ _ => False
+  slotAddress : MState → Nat → BitVec 64 := fun _ k => BitVec.ofNat 64 k
+  slotBits : Val → Option (BitVec 64) := fun v => (integerBits v).orElse (fun _ => floatingBits v)
+  entryMemory : SsaToMach.State → Memory := fun _ _ => 0
+
+def initialMachine {legal} (sel : Selection legal) (s : SsaToMach.State) : MState :=
+  { pc := sel.index s.point
+    regs := fun r =>
+      if r = sel.redsReg then BitVec.ofNat 64 (s.redsLeft + 1)
+      else if r < 32 then ((s.bank (.gpr r)).bind integerBits).getD 0
+      else ((s.bank (.fpr (r - 32))).bind floatingBits).getD 0
+    flags := none
+    mem := sel.entryMemory s }
 
 def Representable {legal} (sel : Selection legal) (s : SsaToMach.State) : Prop :=
-  s.redsLeft + 1 < 2^63 ∧ ∀ r, sel.live s.point r → ∀ v,
-    s.bank (.gpr r) = some v → ∃ bits, integerBits v = some bits
+  s.redsLeft + 1 < 2^63 ∧
+    (∀ r, sel.live s.point r → r < 32 ∧ ∀ v,
+      s.bank (.gpr r) = some v → ∃ bits, integerBits v = some bits) ∧
+    (∀ r, sel.liveFp s.point r → ∀ v,
+      s.bank (.fpr (r - 32)) = some v → ∃ bits, floatingBits v = some bits) ∧
+    (∀ k, sel.liveSlot s.point k → ∀ v, s.bank (.slot k) = some v →
+      sel.slotBits v = some ((sel.entryMemory s).read64 (sel.slotAddress (initialMachine sel s) k)))
 
 structure Aligned {legal} (sel : Selection legal) (s : SsaToMach.State) (m : MState) : Prop where
   pc : m.pc = sel.index s.point
@@ -36,25 +64,29 @@ structure Aligned {legal} (sel : Selection legal) (s : SsaToMach.State) (m : MSt
   reds : m.regs sel.redsReg = BitVec.ofNat 64 (s.redsLeft + 1)
   bank : ∀ r, sel.live s.point r → ∀ v, s.bank (.gpr r) = some v →
     integerBits v = some (m.regs r)
-
-def initialMachine {legal} (sel : Selection legal) (s : SsaToMach.State) : MState :=
-  { pc := sel.index s.point
-    regs := fun r =>
-      if r = sel.redsReg then BitVec.ofNat 64 (s.redsLeft + 1)
-      else ((s.bank (.gpr r)).bind integerBits).getD 0
-    flags := none }
+  fp : ∀ r, sel.liveFp s.point r → ∀ v, s.bank (.fpr (r - 32)) = some v →
+    floatingBits v = some (m.regs r)
+  spill : ∀ k, sel.liveSlot s.point k → ∀ v, s.bank (.slot k) = some v →
+    sel.slotBits v = some (m.mem.read64 (sel.slotAddress m k))
 
 theorem initialMachine_aligned {legal} {sel : Selection legal} {s} (h : Representable sel s) :
     Aligned sel s (initialMachine sel s) := by
-  refine ⟨rfl, h.1, ?_, ?_⟩
-  · exact if_pos rfl
+  refine ⟨rfl, h.1, ?_, ?_, ?_, h.2.2.2⟩
+  · exact ite_eq_left rfl
   · intro r hr v hv
-    obtain ⟨bits, hbits⟩ := h.2 r hr v hv
-    simpa only [initialMachine, if_neg (sel.liveLegal _ _ hr).2, hv,
-      Option.bind_some, hbits, Option.getD_some] using hbits
+    obtain ⟨hg, hword⟩ := h.2.1 r hr
+    obtain ⟨bits, hbits⟩ := hword v hv
+    simp only [initialMachine, ite_eq_right (sel.liveLegal _ _ hr).2,
+      ite_eq_left hg, hv, Option.bind_some, hbits, Option.getD_some]
+  · intro r hr v hv
+    obtain ⟨hlo, _, hred⟩ := sel.fpLegal _ _ hr
+    obtain ⟨bits, hbits⟩ := h.2.2.1 r hr v hv
+    have hg : ¬ r < 32 := by omega
+    simp only [initialMachine, ite_eq_right hred, ite_eq_right hg, hv,
+      Option.bind_some, hbits, Option.getD_some]
 
-/-- A local certificate relates each reachable allocated step to concrete integer
-ops. Its invariant can include reference-only entry and return administration. -/
+/-- A local certificate relates each reachable allocated step to concrete
+physical ops. Its invariant can include reference-only entry and return administration. -/
 structure Selected {legal} (p : SsaToMach.Program) (ops : List beamc_core.mach.MachOp)
     (sel : Selection legal) (inv : SsaToMach.State → Prop) : Prop where
   next : ∀ s m, inv s → Aligned sel s m → ∀ ev s',

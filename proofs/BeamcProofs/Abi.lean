@@ -477,4 +477,111 @@ theorem a64_roles_sound : RolesSound mach.A64_REGS := by
     mach.A64_ALLOC, mach.A64_ARGS, mach.A64_FALLOC]
   decide
 
+
+/-! ## Linked program tables
+
+These byte offsets model the wire records in `abi_names/tables.rs` and the
+14-word descriptor in `beamc_driver::append_entry_glue`. The scalar fields of
+the extracted StackMap and Pcln entries supply the width constraints. -/
+
+/-- The eleven descriptor relocations start after the magic and text length. -/
+def descriptorRelocs : List Nat := (List.range 11).map (fun i => 16 + 8 * i)
+
+theorem descriptor_relocation_layout (start : Nat) (aligned : start % 8 = 0) :
+    (∀ off ∈ descriptorRelocs, (start + off) % 8 = 0 ∧ 16 ≤ off ∧ off + 8 ≤ 104) ∧
+    descriptorRelocs.Pairwise (fun a b => a + 8 ≤ b) := by
+  constructor
+  · intro off ho
+    obtain ⟨i, hi, rfl⟩ := List.mem_map.mp ho
+    have hi' := List.mem_range.mp hi
+    omega
+  · decide
+
+/-- Relocations in an export row address the code, C ABI and x-entry words. -/
+theorem export_relocation_layout {start rows i : Nat} (aligned : start % 8 = 0)
+    (hi : i < rows) :
+    ∀ off ∈ [16, 24, 32], (start + 8 + 40 * i + off) % 8 = 0 ∧
+      start + 8 + 40 * i ≤ start + 8 + 40 * i + off ∧
+      start + 8 + 40 * i + off + 8 ≤ start + 8 + 40 * rows := by
+  intro off ho
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
+  rcases ho with rfl | rfl | rfl <;> omega
+
+/-- Each record field starts on an eight-byte boundary after the fixed-width
+record rows. Its default value occupies the second word of that field. -/
+theorem record_default_relocation_layout {start rows fields i : Nat}
+    (aligned : start % 8 = 0) (hi : i < fields) :
+    (start + 8 + 24 * rows + 16 * i + 8) % 8 = 0 ∧
+    start + 8 + 24 * rows + 16 * i + 16 ≤ start + 8 + 24 * rows + 16 * fields := by
+  omega
+
+/-- Offset/count pairs for the contiguous payloads of the wire table rows.
+The Rust record and StackMap emitters advance a running 'first' counter. -/
+def tableRanges (first : Nat) : List Nat → List (Nat × Nat)
+  | [] => []
+  | count :: rest => (first, count) :: tableRanges (first + count) rest
+
+theorem table_ranges_bounds (first : Nat) (counts : List Nat) :
+    (∀ row ∈ tableRanges first counts, first ≤ row.1 ∧ row.1 + row.2 ≤ first + counts.sum) ∧
+    (tableRanges first counts).Pairwise (fun a b => a.1 + a.2 ≤ b.1) := by
+  induction counts generalizing first with
+  | nil => simp [tableRanges]
+  | cons count counts ih =>
+    obtain ⟨hb, hs⟩ := ih (first + count)
+    constructor
+    · intro row hr
+      simp only [tableRanges, List.mem_cons] at hr
+      rcases hr with rfl | hr
+      · simp
+      · have := hb row hr
+        simp only [List.sum_cons]
+        omega
+    · exact List.pairwise_cons.mpr ⟨fun row hr => (hb row hr).1, hs⟩
+
+theorem stack_map_root_layout (entries : List abi.StackMapEntry) :
+    let counts := entries.map (fun e => e.roots.val.length)
+    let payload := 8 + 16 * entries.length
+    (∀ row ∈ tableRanges 0 counts,
+      (payload + 4 * row.1) % 4 = 0 ∧
+      payload + 4 * row.1 + 4 * row.2 ≤ payload + 4 * counts.sum) ∧
+    (tableRanges 0 counts).Pairwise (fun a b => a.1 + a.2 ≤ b.1) := by
+  dsimp only
+  obtain ⟨hb, hs⟩ := table_ranges_bounds 0 (entries.map (fun e => e.roots.val.length))
+  refine ⟨?_, hs⟩
+  intro row hr
+  have := (hb row hr).2
+  omega
+
+theorem pcln_row_layout {start : Nat} (entries : List abi.PclnEntry)
+    (aligned : start % 8 = 0) {i : Nat} (hi : i < entries.length) :
+    (start + 8 + 24 * i) % 8 = 0 ∧
+    start + 8 + 24 * i + 24 ≤ start + 8 + 24 * entries.length := by
+  omega
+
+/-- A local PC translated by the function's text base stays inside that
+function's linked extent and the enclosing text section. -/
+theorem linked_pc_bounds {base size text offset : Nat} (hlocal : offset < size)
+    (htext : base + size ≤ text) :
+    base ≤ base + offset ∧ base + offset < text := by
+  omega
+
+/-- Relocation by a function base preserves the order used by the StackMap
+and Pcln lookups. Equal PCs can occur in the wire tables. -/
+theorem linked_pc_order (base : Nat) (pcs : List Nat)
+    (h : pcs.Pairwise (· ≤ ·)) :
+    (pcs.map (base + ·)).Pairwise (· ≤ ·) := by
+  rw [List.pairwise_map]
+  exact h.imp (fun h => Nat.add_le_add_left h base)
+
+/-- The descriptor stores offsets and symbol addresses as u32 and u64 in
+different parts of the file. This bound ensures that the last table byte
+and every relocation position fit in the object writer's u32 offset. -/
+theorem descriptor_offsets_fit {start sectionBytes : Nat}
+    (hEnd : start + 112 ≤ sectionBytes) (hSize : sectionBytes ≤ 2 ^ 32) :
+    ∀ off ∈ descriptorRelocs, start + off < 2 ^ 32 := by
+  intro off ho
+  obtain ⟨i, hi, rfl⟩ := List.mem_map.mp ho
+  have hi' := List.mem_range.mp hi
+  omega
+
 end BeamcProofs.Abi

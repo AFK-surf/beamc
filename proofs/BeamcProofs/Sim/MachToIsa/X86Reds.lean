@@ -10,6 +10,8 @@ open beamc_core BeamcProofs.X86 BeamcProofs.Spec.Mach
 
 /-- Destination operands of the instructions that can write a general-purpose register. -/
 inductive X86Writes : Inst → BitVec 4 → Prop where
+  | movqGF {d s} : X86Writes ⟨0x66, true, [0x0F, 0x7E], s, some (.reg d), []⟩ d
+  | cvttsd2si {d s} : X86Writes ⟨0xF2, true, [0x0F, 0x2C], d, some (.reg s), []⟩ d
   | movRR {d s} : X86Writes ⟨0, true, [0x89], s, some (.reg d), []⟩ d
   | movRI {i d v} : movImm i = some (d, v) → X86Writes i d
   | aluRR {op d s} : X86Writes (x86RegAlu op d s) d
@@ -75,6 +77,17 @@ private theorem exec_keep_reds {n s i s'} (he : ExecX86 n s i s') (hi : ¬ X86Wr
     · apply write_keep_reds
       rintro rfl
       exact hi .shift
+  | movqGF =>
+    apply write_keep_reds
+    rintro rfl
+    exact hi .movqGF
+  | cvttsd2si =>
+    apply write_keep_reds
+    rintro rfl
+    exact hi .cvttsd2si
+  | movaps | movqFG | loadSD | xorpsSelf | cvtsi2sd | floatSD | sqrtSD =>
+    simp only [X86St.adv, X86St.writeXmm]
+    rw [Function.update_of_ne (by omega : 14 ≠ 32 + _)]
   | _ => rfl
 
 def X86Ordinary (code : List Std.U8) (s s' : X86St) : Prop :=

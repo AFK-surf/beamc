@@ -8,13 +8,20 @@ namespace BeamcProofs.Sim
 
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec.Mach
 
+def X86Fpr (r : Nat) : Prop := 32 ≤ r ∧ r < 48
+
+def X86Tracked (r : Nat) : Prop := r < 16 ∨ X86Fpr r
+
 def RegsRelX86 (m : MState) (s : X86St) : Prop :=
-  (∀ r, r < 16 → s.r r = m.regs r) ∧
+  (∀ r, X86Tracked r → s.r r = m.regs r) ∧
   (∀ a b, m.flags = some (a, b) → s.flags = x86SubFlags a b) ∧ s.mem = m.mem ∧
   (∀ ov, m.mulOverflow = some ov → s.flags.overflow = ov)
 
-theorem RegsRelX86.regs {m s} (h : RegsRelX86 m s) (r : Nat) (hr : r < 16) :
+theorem RegsRelX86.tracked {m s} (h : RegsRelX86 m s) (r : Nat) (hr : X86Tracked r) :
     s.r r = m.regs r := h.1 r hr
+
+theorem RegsRelX86.regs {m s} (h : RegsRelX86 m s) (r : Nat) (hr : r < 16) :
+    s.r r = m.regs r := h.tracked r (.inl hr)
 
 theorem RegsRelX86.cmp {m s} (h : RegsRelX86 m s) (a b : BitVec 64) (hab : m.flags = some (a, b)) :
     s.flags = x86SubFlags a b := h.2.1 a b hab
@@ -33,10 +40,10 @@ theorem x86_reg4 (d : Std.U8) (hd : d.val < 16) : (d.bv.setWidth 4).toNat = d.va
   rw [BitVec.toNat_setWidth]; exact Nat.mod_eq_of_lt hd
 
 theorem x86_write_regs {m s} (h : RegsRelX86 m s) (d : Std.U8) (v : BitVec 64)
-    (hd : d.val < 16) (r : Nat) (hr : r < 16) :
+    (hd : d.val < 16) (r : Nat) (hr : X86Tracked r) :
     (s.write (d.bv.setWidth 4) v).r r = (m.set d.val v).regs r := by
   simp only [X86St.write, MState.set, x86_reg4 d hd]
-  by_cases hrd : r = d.val <;> simp [Function.update, hrd, h.regs r hr]
+  by_cases hrd : r = d.val <;> simp [Function.update, hrd, h.tracked r hr]
 
 theorem x86_step {code s s' bs i}
     (hf : X86BytesAt code s.pc bs) (hd : decodeX86 (bs.map (·.bv)) = some i)
@@ -109,7 +116,7 @@ private theorem x86_cmp_rel {m s} (h : RegsRelX86 m s) (a : Std.U8)
     (ha : a.val < 16) (b : BitVec 64) (n : Nat) :
     RegsRelX86 (effCmp a.val b m)
       (({ s with flags := x86SubFlags (s.r (a.bv.setWidth 4).toNat) b }).adv n) := by
-  refine ⟨h.regs, ?_, h.mem, by simp [effCmp, MState.setFlags]⟩
+  refine ⟨h.tracked, ?_, h.mem, by simp [effCmp, MState.setFlags]⟩
   intro u v hv
   change some (m.regs a.val, b) = some (u, v) at hv
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hv)

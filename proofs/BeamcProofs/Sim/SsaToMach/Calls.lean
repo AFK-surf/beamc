@@ -1,5 +1,6 @@
 /- Calls save caller locations, returns write result locations, and throws search saved handlers. -/
 import BeamcProofs.Sim.SsaToMach.Bind
+import BeamcProofs.Abi
 
 namespace BeamcProofs.Sim.SsaToMach
 
@@ -76,5 +77,60 @@ theorem unwind_correct {p : Ssa.Program} {a : Layout} {s : Ssa.State} {m : State
     (hR : Rel p a s m) (cls : ExcClass) (v : Val) :
     Matches p a (Ssa.propagate p s cls v) (unwind (lower p a.place) m.redsLeft cls v m.stack) :=
   unwind_correct_go p a s m.redsLeft hR.reds cls v hR.stack
+
+
+open beamc_core in
+/-- Read from the inline x register array or the overflow array, using the
+same index split as the x-entry ABI. -/
+def readXArgument {α : Type} (inline extra : List α) (i : Nat) : Option α :=
+  if i < abi.CTX_X_REG_COUNT.val then inline[i]?
+  else extra[i - abi.CTX_X_REG_COUNT.val]?
+
+open beamc_core in
+theorem read_packed_x_argument {α : Type} (args : List α) (i : Nat) :
+    readXArgument (args.take abi.CTX_X_REG_COUNT.val) (args.drop abi.CTX_X_REG_COUNT.val) i = args[i]? := by
+  unfold readXArgument
+  split
+  · rename_i h
+    exact List.getElem?_take_of_lt h
+  · rename_i h
+    rw [List.getElem?_drop, show abi.CTX_X_REG_COUNT.val + (i - abi.CTX_X_REG_COUNT.val) = i by omega]
+
+open beamc_core in
+theorem packed_x_extra_capacity {α : Type} (args : List α)
+    (h : args.length ≤ abi.CTX_X_MAX_ARGS.val) :
+    (args.drop abi.CTX_X_REG_COUNT.val).length ≤ 240 := by
+  simp only [abi.CTX_X_MAX_ARGS] at h
+  rw [List.length_drop, abi.CTX_X_REG_COUNT]
+  change args.length ≤ 256 at h
+  change args.length - 16 ≤ 240
+  omega
+
+open beamc_core in
+/-- Both direct calls and tail calls consume the argument order reconstructed
+from the inline and extra arrays. The continuation option selects whether to
+preserve the caller bank or reuse the current activation. -/
+theorem enter_packed_x_arguments {p : Ssa.Program} {a : Layout} {s : Ssa.State} {m : State}
+    (hR : Rel p a s m) (f : Ssa.FuncId) (vs : List Val)
+    (r : Option (List Ssa.ValId × Option Ssa.BlockId))
+    (h : EffectOK p a (SsaPoint s) (.ok (.call f vs r))) :
+    Matches p a (sourceEnter p s f vs r)
+      (enter (lower p a.place) m f
+        (vs.take abi.CTX_X_REG_COUNT.val ++ vs.drop abi.CTX_X_REG_COUNT.val)
+        (r.map fun (ds, exc) => (ds.map (a.place s.func), exc))) := by
+  rw [List.take_append_drop]
+  exact enter_correct hR f vs r h
+
+open beamc_core in
+/-- The ABI exception sentinel cannot be returned as a successfully encoded
+small integer, even if the result register is shared. -/
+theorem small_return_distinct_from_exception {v : Aeneas.Std.I64} {word : Aeneas.Std.U64}
+    (h : abi.encode_small v = .ok (some word)) : word ≠ abi.TERM_THE_NON_VALUE := by
+  intro hw
+  have ht := (BeamcProofs.Abi.encode_small_roundtrip v word h).1
+  rw [hw] at ht
+  revert ht
+  simp only [BeamcProofs.Abi.isSmall, abi.TERM_THE_NON_VALUE, abi.TAG_SMALL_MASK, abi.TAG_SMALL]
+  decide
 
 end BeamcProofs.Sim.SsaToMach

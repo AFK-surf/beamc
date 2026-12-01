@@ -8,6 +8,7 @@ import BeamcProofs.Sim.SsaToMach.Initial
 import BeamcProofs.Sim.SsaToMach.Preemption
 import BeamcProofs.Sim.SsaToMach.GC
 import BeamcProofs.Sim.SsaToMach.RegCheck
+import BeamcProofs.Sim.SsaToMach.Fixnum
 import BeamcProofs.Sim.BeamToSsa
 
 namespace BeamcProofs.Sim.SsaToMach
