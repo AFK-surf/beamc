@@ -8,8 +8,12 @@ import BeamcProofs.EmitCommon
 import BeamcProofs.Abi
 import BeamcProofs.EncodeAArch64
 import BeamcProofs.EncodeAArch64.Emitter
+import BeamcProofs.EncodeAArch64.Bitmask
+import BeamcProofs.EncodeAArch64.MovImm
 import BeamcProofs.EncodeX86
 import BeamcProofs.EncodeX86.Emitter
+import BeamcProofs.EncodeX86.Complete
+import BeamcProofs.EncodePatch
 import BeamcProofs.Opt.NothrowSound
 import BeamcProofs.Opt.FactsSound
 import BeamcProofs.Opt.RegCheckSound

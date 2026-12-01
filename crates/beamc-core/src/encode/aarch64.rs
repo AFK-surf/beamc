@@ -320,7 +320,68 @@ fn clo(x: u64) -> u32 {
     n
 }
 
+/// Arm `DecodeBitMasks(N, imms, immr)` for a 64-bit logical immediate `N:immr:imms` (13 bits):
+/// the replicated, rotated run of ones it denotes, or `None` for a reserved encoding.
+/// Straight-line (no loops), so that its Lean model is checked bit by bit against the Arm
+/// pseudocode.
+pub fn decode_bitmask(bm: u32) -> Option<u64> {
+    let n = (bm >> 12) & 1;
+    let immr = (bm >> 6) & 63;
+    let imms = bm & 63;
+    let l = (n << 6) | (!imms & 63);
+    let esize: u32 = if l >= 64 {
+        64
+    } else if l >= 32 {
+        32
+    } else if l >= 16 {
+        16
+    } else if l >= 8 {
+        8
+    } else if l >= 4 {
+        4
+    } else if l >= 2 {
+        2
+    } else {
+        0
+    };
+    if esize == 0 {
+        return None;
+    }
+    let levels = esize - 1;
+    let s = imms & levels;
+    let r = immr & levels;
+    if s == levels {
+        return None;
+    }
+    // `Ones(s + 1)` rotated right by `r` within an `esize`-bit element.
+    let welem: u64 = u64::MAX >> (63 - s);
+    let emask: u64 = u64::MAX >> (64 - esize);
+    let elem: u64 = ((welem >> r) | welem.wrapping_shl(esize - r)) & emask;
+    // Replicate the element over 64 bits.
+    let mut v = elem;
+    if esize <= 32 {
+        v |= v << esize;
+    }
+    if esize <= 16 {
+        v |= v << (2 * esize);
+    }
+    if esize <= 8 {
+        v |= v << (4 * esize);
+    }
+    if esize <= 4 {
+        v |= v << (8 * esize);
+    }
+    if esize <= 2 {
+        v |= v << (16 * esize);
+    }
+    Some(v)
+}
+
 /// Encode a 64-bit logical immediate as `N:immr:imms` (13 bits), if representable.
+///
+/// The candidate found by the search is validated with `decode_bitmask` before it is returned
+/// (translation validation: a `Some(bm)` always decodes back to `imm`); the search arithmetic
+/// wraps instead of panicking, so the function is total.
 pub fn encode_bitmask(imm: u64) -> Option<u32> {
     if imm == 0 || imm == u64::MAX {
         return None;
@@ -329,8 +390,8 @@ pub fn encode_bitmask(imm: u64) -> Option<u32> {
     let mut searching = true;
     while searching && size > 2 {
         let half = size / 2;
-        let mask = (1u64 << half) - 1;
-        if (imm & mask) != ((imm >> half) & mask) {
+        let mask = 1u64.wrapping_shl(half).wrapping_sub(1);
+        if (imm & mask) != (imm.wrapping_shr(half) & mask) {
             searching = false;
         } else {
             size = half;
@@ -339,28 +400,38 @@ pub fn encode_bitmask(imm: u64) -> Option<u32> {
     let mask: u64 = if size == 64 {
         u64::MAX
     } else {
-        (1u64 << size) - 1
+        1u64.wrapping_shl(size).wrapping_sub(1)
     };
     let mut elt = imm & mask;
     let i: u32;
     let ones: u32;
     if is_shifted_mask(elt) {
         i = ctz(elt);
-        ones = cto(elt >> i);
+        ones = cto(elt.wrapping_shr(i));
     } else {
         elt |= !mask;
         if !is_shifted_mask(!elt) {
             return None;
         }
         let lead = clo(elt);
-        i = 64 - lead;
-        ones = lead + cto(elt) - (64 - size);
+        i = 64u32.wrapping_sub(lead);
+        ones = lead.wrapping_add(cto(elt)).wrapping_sub(64u32.wrapping_sub(size));
     }
-    let immr = (size - i) & (size - 1);
-    let mut nimms: u32 = (!(size - 1)) << 1;
-    nimms |= ones - 1;
+    let immr = size.wrapping_sub(i) & size.wrapping_sub(1);
+    let mut nimms: u32 = (!size.wrapping_sub(1)) << 1;
+    nimms |= ones.wrapping_sub(1);
     let n = ((nimms >> 6) & 1) ^ 1;
-    Some((n << 12) | (immr << 6) | (nimms & 0x3F))
+    let bm = (n << 12) | (immr << 6) | (nimms & 0x3F);
+    let valid = bm < 0x2000
+        && match decode_bitmask(bm) {
+            Some(v) => v == imm,
+            None => false,
+        };
+    if valid {
+        Some(bm)
+    } else {
+        None
+    }
 }
 
 /// Index of the highest 16-bit halfword of `imm` that differs from `v` (0 if there is none).

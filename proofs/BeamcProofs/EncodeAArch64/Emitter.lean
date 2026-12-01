@@ -235,4 +235,272 @@ theorem shift3_right_spec (e : encode.aarch64.A64Emitter) (arith : Bool) (d n am
     emit_one sbfm_spec d n (UScalar.cast .U32 amt &&& 63#u32) 63#u32
     rw [hs]; rfl
 
+/-- `lsl d, n, #s` (`s = amt mod 64`) is the alias `ubfm d, n, #(-s mod 64), #(63 - s)`. -/
+theorem shift3_lsl_spec (e : encode.aarch64.A64Emitter) (d n amt : Std.U8)
+    (h : e.buf.val.length + 4 ≤ U32.max) :
+    ∃ e' w, encode.aarch64.A64Emitter.shift3 e .Shl d n amt = ok e' ∧
+      e'.buf.val = e.buf.val ++ le32 w ∧
+      decodeA64 w = some (.bitfield false (d.bv.setWidth 5) (n.bv.setWidth 5)
+        (0#6 - amt.bv.setWidth 6) (63#6 - amt.bv.setWidth 6)) := by
+  unfold encode.aarch64.A64Emitter.shift3
+  simp only [lift, bind_ok]
+  set s : Std.U32 := UScalar.cast .U32 amt &&& 63#u32 with hs
+  have hsv : s.val = amt.val % 64 := by
+    rw [hs]; simp only [UScalar.val_and, UScalar.cast_val_eq]
+    rw [show (63#u32 : Std.U32).val = 2 ^ 6 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+    have := amt.hBounds
+    simp only [UScalarTy.U32_numBits_eq, UScalarTy.U8_numBits_eq] at *
+    omega
+  obtain ⟨a, ha, va⟩ := usub_ok (64#u32 : Std.U32) s (by simp; omega)
+  obtain ⟨b, hb, vb⟩ := usub_ok (63#u32 : Std.U32) s (by simp; omega)
+  simp only [ha, hb, bind_ok]
+  emit_one ubfm_spec d n (a &&& 63#u32) b
+  simp only [Option.some.injEq, Inst.bitfield.injEq, true_and]
+  have ha' : (a &&& 63#u32).val = a.val % 64 := by
+    simp only [UScalar.val_and]
+    rw [show (63#u32 : Std.U32).val = 2 ^ 6 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+  have hav : (a &&& 63#u32).bv.toNat = (a &&& 63#u32).val := rfl
+  have hbv : b.bv.toNat = b.val := rfl
+  have hamt : amt.bv.toNat = amt.val := rfl
+  constructor <;> apply BitVec.eq_of_toNat_eq <;>
+    simp only [BitVec.toNat_setWidth, BitVec.toNat_sub, hav, hbv, ha', hamt,
+      BitVec.toNat_ofNat] <;>
+    simp at va vb <;> omega
+
+/-! ### Load / store offset dispatch -/
+
+theorem i32_rem8_val (x : Std.I32) : ∃ r, x % 8#i32 = ok r ∧ r.val = x.val.tmod 8 := by
+  have e : x % 8#i32 = ok ⟨x.bv.srem 8#32⟩ := by
+    show IScalar.rem x 8#i32 = _
+    unfold IScalar.rem
+    have h8 : (8#i32 : Std.I32).val = 8 := by decide
+    have hb : (8#i32 : Std.I32).bv = 8#32 := by decide
+    simp [h8, hb]
+  have sp := IScalar.rem_spec x (y := 8#i32) (by decide)
+  rw [e, WP.spec_ok] at sp
+  exact ⟨_, e, by rw [sp]; rfl⟩
+
+theorem i32_div8_val (x : Std.I32) : ∃ q, x / 8#i32 = ok q ∧ q.val = x.val.tdiv 8 := by
+  obtain ⟨z, hz, hv⟩ := IScalar.div_spec (x := x) (y := 8#i32) (by decide)
+    (fun hc => by have h8 : (8#i32 : Std.I32).val = 8 := by decide
+                  rw [h8] at hc; exact absurd hc.2 (by decide))
+  exact ⟨z, hz, by rw [hv]; rfl⟩
+
+/-- Offsets encodable as a scaled unsigned `imm12` (`ldr/str Xt, [Xn, #off]`). -/
+def ScaledOff (off : Std.I32) : Prop := 0 ≤ off.val ∧ off.val % 8 = 0 ∧ off.val / 8 < 4096
+
+/-- Facts that resolve the dispatch conditions of `load`/`store`. -/
+theorem scaled_conds (off : Std.I32) (hs : ScaledOff off) :
+    (off >= 0#i32) ∧ ∃ r q, off % 8#i32 = ok r ∧ r = 0#i32 ∧ off / 8#i32 = ok q ∧ q < 4096#i32 := by
+  obtain ⟨h0, h8, h12⟩ := hs
+  obtain ⟨r, hr, vr⟩ := i32_rem8_val off
+  obtain ⟨q, hq, vq⟩ := i32_div8_val off
+  rw [Int.tmod_eq_emod_of_nonneg h0] at vr
+  rw [Int.tdiv_eq_ediv_of_nonneg h0] at vq
+  refine ⟨?_, r, q, hr, ?_, hq, ?_⟩
+  · show (0#i32 : Std.I32).val ≤ off.val; simpa using h0
+  · apply IScalar.eq_of_val_eq; rw [vr, h8]; rfl
+  · show q.val < (4096#i32 : Std.I32).val; rw [vq]; simpa using h12
+
+theorem scaled_field (off : Std.I32) (hs : ScaledOff off) :
+    ((U32.bv (IScalar.hcast .U32 off)) >>> 3).setWidth 12 = BitVec.ofNat 12 (off.val.toNat / 8) := by
+  obtain ⟨h0, h8, h12⟩ := hs
+  have hb : U32.bv (IScalar.hcast .U32 off) = off.bv := by
+    simp only [IScalar.hcast]; exact BitVec.signExtend_eq off.bv
+  rw [hb]
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_setWidth, BitVec.toNat_ushiftRight, BitVec.toNat_ofNat, Nat.shiftRight_eq_div_pow]
+  have hv : off.val = off.bv.toInt := rfl
+  rw [hv, BitVec.toInt_eq_toNat_cond] at h0 h12 ⊢
+  have := off.bv.isLt
+  try simp only [IScalarTy.I32_numBits_eq] at *
+  split_ifs at h0 h12 ⊢ <;> omega
+
+theorem load_scaled_spec (e : encode.aarch64.A64Emitter) (t n : Std.U8) (off : Std.I32)
+    (ht : t.val < 32) (hs : ScaledOff off) (h : e.buf.val.length + 4 ≤ U32.max) :
+    ∃ e' w, encode.aarch64.A64Emitter.load e t n off = ok e' ∧
+      e'.buf.val = e.buf.val ++ le32 w ∧
+      decodeA64 w = some (.ldStImm true false (t.bv.setWidth 5) (n.bv.setWidth 5)
+        (BitVec.ofNat 12 (off.val.toNat / 8))) := by
+  obtain ⟨c0, r, q, hr, r0, hq, q12⟩ := scaled_conds off hs
+  have hf : ¬ (t >= mach.FPR_BASE) := by
+    intro hc; have : (mach.FPR_BASE : Std.U8).val ≤ t.val := hc
+    simp only [mach.FPR_BASE] at this; simp at this; omega
+  unfold encode.aarch64.A64Emitter.load
+  simp only [hf, ite_false, c0, ite_true, hr, bind_ok, r0, hq, q12, lift]
+  emit_one ldr_uimm_spec t n (IScalar.hcast .U32 off)
+  rw [scaled_field off hs]
+
+theorem unscaled_conds (off : Std.I32) (hu : -256 ≤ off.val ∧ off.val ≤ 255) :
+    (off >= (-256)#i32) ∧ (off <= 255#i32) := by
+  have a : ((-256)#i32 : Std.I32).val = -256 := by decide
+  have b : (255#i32 : Std.I32).val = 255 := by decide
+  exact ⟨by show ((-256)#i32 : Std.I32).val ≤ off.val; rw [a]; exact hu.1,
+    by show off.val ≤ (255#i32 : Std.I32).val; rw [b]; exact hu.2⟩
+
+theorem not_scaled_bits (off : Std.I32) (r q : Std.I32) (hns : ¬ ScaledOff off)
+    (g0 : off >= 0#i32) (vr : r.val = off.val.tmod 8) (g8 : r = 0#i32)
+    (vq : q.val = off.val.tdiv 8) : ¬ (q < 4096#i32) := by
+  intro hc
+  apply hns
+  have h0 : 0 ≤ off.val := by
+    have : (0#i32 : Std.I32).val ≤ off.val := g0
+    simpa using this
+  have hr0 : r.val = 0 := by rw [g8]; rfl
+  have hq' : q.val < 4096 := by
+    have : q.val < (4096#i32 : Std.I32).val := hc
+    simpa using this
+  rw [Int.tmod_eq_emod_of_nonneg h0] at vr
+  rw [Int.tdiv_eq_ediv_of_nonneg h0] at vq
+  exact ⟨h0, by omega, by omega⟩
+
+theorem load_unscaled_spec (e : encode.aarch64.A64Emitter) (t n : Std.U8) (off : Std.I32)
+    (ht : t.val < 32) (hns : ¬ ScaledOff off) (hu : -256 ≤ off.val ∧ off.val ≤ 255)
+    (h : e.buf.val.length + 4 ≤ U32.max) :
+    ∃ e' w, encode.aarch64.A64Emitter.load e t n off = ok e' ∧
+      e'.buf.val = e.buf.val ++ le32 w ∧
+      decodeA64 w = some (.ldStUnscaled true false (t.bv.setWidth 5) (n.bv.setWidth 5)
+        (off.bv.setWidth 9)) := by
+  obtain ⟨c1, c2⟩ := unscaled_conds off hu
+  have hf : ¬ (t >= mach.FPR_BASE) := by
+    intro hc; have : (mach.FPR_BASE : Std.U8).val ≤ t.val := hc
+    simp only [mach.FPR_BASE] at this; simp at this; omega
+  unfold encode.aarch64.A64Emitter.load
+  simp only [hf, ite_false, c1, c2, ite_true]
+  by_cases g0 : off >= 0#i32
+  · obtain ⟨r, hr, vr⟩ := i32_rem8_val off
+    simp only [g0, ite_true, hr, bind_ok]
+    by_cases g8 : r = 0#i32
+    · obtain ⟨q, hq, vq⟩ := i32_div8_val off
+      simp only [g8, ite_true, hq, bind_ok,
+        not_scaled_bits off r q hns g0 vr g8 vq, ite_false]
+      emit_one ldur_spec t n off
+    · simp only [g8, ite_false]
+      emit_one ldur_spec t n off
+  · simp only [g0, ite_false]
+    emit_one ldur_spec t n off
+
+theorem store_scaled_spec (e : encode.aarch64.A64Emitter) (t n : Std.U8) (off : Std.I32)
+    (ht : t.val < 32) (hs : ScaledOff off) (h : e.buf.val.length + 4 ≤ U32.max) :
+    ∃ e' w, encode.aarch64.A64Emitter.store e t n off = ok e' ∧
+      e'.buf.val = e.buf.val ++ le32 w ∧
+      decodeA64 w = some (.ldStImm false false (t.bv.setWidth 5) (n.bv.setWidth 5)
+        (BitVec.ofNat 12 (off.val.toNat / 8))) := by
+  obtain ⟨c0, r, q, hr, r0, hq, q12⟩ := scaled_conds off hs
+  have hf : ¬ (t >= mach.FPR_BASE) := by
+    intro hc; have : (mach.FPR_BASE : Std.U8).val ≤ t.val := hc
+    simp only [mach.FPR_BASE] at this; simp at this; omega
+  unfold encode.aarch64.A64Emitter.store
+  simp only [hf, ite_false, c0, ite_true, hr, bind_ok, r0, hq, q12, lift]
+  emit_one str_uimm_spec t n (IScalar.hcast .U32 off)
+  rw [scaled_field off hs]
+
+theorem store_unscaled_spec (e : encode.aarch64.A64Emitter) (t n : Std.U8) (off : Std.I32)
+    (ht : t.val < 32) (hns : ¬ ScaledOff off) (hu : -256 ≤ off.val ∧ off.val ≤ 255)
+    (h : e.buf.val.length + 4 ≤ U32.max) :
+    ∃ e' w, encode.aarch64.A64Emitter.store e t n off = ok e' ∧
+      e'.buf.val = e.buf.val ++ le32 w ∧
+      decodeA64 w = some (.ldStUnscaled false false (t.bv.setWidth 5) (n.bv.setWidth 5)
+        (off.bv.setWidth 9)) := by
+  obtain ⟨c1, c2⟩ := unscaled_conds off hu
+  have hf : ¬ (t >= mach.FPR_BASE) := by
+    intro hc; have : (mach.FPR_BASE : Std.U8).val ≤ t.val := hc
+    simp only [mach.FPR_BASE] at this; simp at this; omega
+  unfold encode.aarch64.A64Emitter.store
+  simp only [hf, ite_false, c1, c2, ite_true]
+  by_cases g0 : off >= 0#i32
+  · obtain ⟨r, hr, vr⟩ := i32_rem8_val off
+    simp only [g0, ite_true, hr, bind_ok]
+    by_cases g8 : r = 0#i32
+    · obtain ⟨q, hq, vq⟩ := i32_div8_val off
+      simp only [g8, ite_true, hq, bind_ok,
+        not_scaled_bits off r q hns g0 vr g8 vq, ite_false]
+      emit_one stur_spec t n off
+    · simp only [g8, ite_false]
+      emit_one stur_spec t n off
+  · simp only [g0, ite_false]
+    emit_one stur_spec t n off
+
+theorem load_d_scaled_spec (e : encode.aarch64.A64Emitter) (t n : Std.U8) (off : Std.I32)
+    (ht : 32 ≤ t.val) (hs : ScaledOff off) (h : e.buf.val.length + 4 ≤ U32.max) :
+    ∃ e' w, encode.aarch64.A64Emitter.load e t n off = ok e' ∧
+      e'.buf.val = e.buf.val ++ le32 w ∧
+      decodeA64 w = some (.ldStImm true true (t.bv.setWidth 5) (n.bv.setWidth 5)
+        (BitVec.ofNat 12 (off.val.toNat / 8))) := by
+  obtain ⟨c0, r, q, hr, r0, hq, q12⟩ := scaled_conds off hs
+  have hf : t >= mach.FPR_BASE := by
+    show (mach.FPR_BASE : Std.U8).val ≤ t.val
+    simp only [mach.FPR_BASE]; simp; omega
+  unfold encode.aarch64.A64Emitter.load
+  simp only [hf, ite_true, c0, ite_true, hr, bind_ok, r0, hq, q12, lift]
+  emit_one ldr_d_uimm_spec t n (IScalar.hcast .U32 off)
+  rw [scaled_field off hs]
+
+theorem load_d_unscaled_spec (e : encode.aarch64.A64Emitter) (t n : Std.U8) (off : Std.I32)
+    (ht : 32 ≤ t.val) (hns : ¬ ScaledOff off) (hu : -256 ≤ off.val ∧ off.val ≤ 255)
+    (h : e.buf.val.length + 4 ≤ U32.max) :
+    ∃ e' w, encode.aarch64.A64Emitter.load e t n off = ok e' ∧
+      e'.buf.val = e.buf.val ++ le32 w ∧
+      decodeA64 w = some (.ldStUnscaled true true (t.bv.setWidth 5) (n.bv.setWidth 5)
+        (off.bv.setWidth 9)) := by
+  obtain ⟨c1, c2⟩ := unscaled_conds off hu
+  have hf : t >= mach.FPR_BASE := by
+    show (mach.FPR_BASE : Std.U8).val ≤ t.val
+    simp only [mach.FPR_BASE]; simp; omega
+  unfold encode.aarch64.A64Emitter.load
+  simp only [hf, ite_true, c1, c2, ite_true]
+  by_cases g0 : off >= 0#i32
+  · obtain ⟨r, hr, vr⟩ := i32_rem8_val off
+    simp only [g0, ite_true, hr, bind_ok]
+    by_cases g8 : r = 0#i32
+    · obtain ⟨q, hq, vq⟩ := i32_div8_val off
+      simp only [g8, ite_true, hq, bind_ok,
+        not_scaled_bits off r q hns g0 vr g8 vq, ite_false]
+      emit_one ldur_d_spec t n off
+    · simp only [g8, ite_false]
+      emit_one ldur_d_spec t n off
+  · simp only [g0, ite_false]
+    emit_one ldur_d_spec t n off
+
+theorem store_d_scaled_spec (e : encode.aarch64.A64Emitter) (t n : Std.U8) (off : Std.I32)
+    (ht : 32 ≤ t.val) (hs : ScaledOff off) (h : e.buf.val.length + 4 ≤ U32.max) :
+    ∃ e' w, encode.aarch64.A64Emitter.store e t n off = ok e' ∧
+      e'.buf.val = e.buf.val ++ le32 w ∧
+      decodeA64 w = some (.ldStImm false true (t.bv.setWidth 5) (n.bv.setWidth 5)
+        (BitVec.ofNat 12 (off.val.toNat / 8))) := by
+  obtain ⟨c0, r, q, hr, r0, hq, q12⟩ := scaled_conds off hs
+  have hf : t >= mach.FPR_BASE := by
+    show (mach.FPR_BASE : Std.U8).val ≤ t.val
+    simp only [mach.FPR_BASE]; simp; omega
+  unfold encode.aarch64.A64Emitter.store
+  simp only [hf, ite_true, c0, ite_true, hr, bind_ok, r0, hq, q12, lift]
+  emit_one str_d_uimm_spec t n (IScalar.hcast .U32 off)
+  rw [scaled_field off hs]
+
+theorem store_d_unscaled_spec (e : encode.aarch64.A64Emitter) (t n : Std.U8) (off : Std.I32)
+    (ht : 32 ≤ t.val) (hns : ¬ ScaledOff off) (hu : -256 ≤ off.val ∧ off.val ≤ 255)
+    (h : e.buf.val.length + 4 ≤ U32.max) :
+    ∃ e' w, encode.aarch64.A64Emitter.store e t n off = ok e' ∧
+      e'.buf.val = e.buf.val ++ le32 w ∧
+      decodeA64 w = some (.ldStUnscaled false true (t.bv.setWidth 5) (n.bv.setWidth 5)
+        (off.bv.setWidth 9)) := by
+  obtain ⟨c1, c2⟩ := unscaled_conds off hu
+  have hf : t >= mach.FPR_BASE := by
+    show (mach.FPR_BASE : Std.U8).val ≤ t.val
+    simp only [mach.FPR_BASE]; simp; omega
+  unfold encode.aarch64.A64Emitter.store
+  simp only [hf, ite_true, c1, c2, ite_true]
+  by_cases g0 : off >= 0#i32
+  · obtain ⟨r, hr, vr⟩ := i32_rem8_val off
+    simp only [g0, ite_true, hr, bind_ok]
+    by_cases g8 : r = 0#i32
+    · obtain ⟨q, hq, vq⟩ := i32_div8_val off
+      simp only [g8, ite_true, hq, bind_ok,
+        not_scaled_bits off r q hns g0 vr g8 vq, ite_false]
+      emit_one stur_d_spec t n off
+    · simp only [g8, ite_false]
+      emit_one stur_d_spec t n off
+  · simp only [g0, ite_false]
+    emit_one stur_d_spec t n off
+
 end BeamcProofs.A64

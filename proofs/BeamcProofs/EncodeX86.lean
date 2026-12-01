@@ -485,4 +485,69 @@ theorem decode_rex_op_mem (rx op m : BitVec 8) (disp : List (BitVec 8))
       decode_with hM
       rfl
 
+theorem list_len1 {α} (l : List α) (h : l.length = 1) : ∃ a, l = [a] := by
+  rcases l with _ | ⟨a, _ | ⟨b, l⟩⟩ <;> simp at h ⊢
+
+theorem list_len4 {α} (l : List α) (h : l.length = 4) : ∃ a b c d, l = [a, b, c, d] := by
+  rcases l with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, l⟩⟩⟩⟩⟩ <;> simp at h ⊢
+
+theorem list_len8 {α} (l : List α) (h : l.length = 8) :
+    ∃ a b c d e f g k, l = [a, b, c, d, e, f, g, k] := by
+  rcases l with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, _ | ⟨f, _ | ⟨g, _ | ⟨k, _ | ⟨x, l⟩⟩⟩⟩⟩⟩⟩⟩⟩ <;>
+    simp at h ⊢
+
+/-- `REX B8+r imm` (`mov r, imm32` zero-extending / `movabs r64, imm64` with `REX.W`). -/
+theorem decode_rex_plusR (rx b : BitVec 8) (imm : List (BitVec 8))
+    (hR : rx &&& 0xF0#8 = 0x40#8) (hB : b &&& 0xF8#8 = 0xB8#8)
+    (hl : imm.length = if (rx.setWidth 4).getLsbD 3 then 8 else 4) :
+    decodeX86 ([rx, b] ++ imm) = some ⟨0#8, (rx.setWidth 4).getLsbD 3, [0xB8#8],
+      (rx.setWidth 4).extractLsb' 0 1 ++ b.extractLsb' 0 3, none, imm⟩ := by
+  have hne : imm ≠ [] := by
+    intro h; subst h; simp at hl; split at hl <;> simp at hl
+  obtain ⟨c, r, rfl⟩ := List.exists_cons_of_ne_nil hne
+  simp only [decodeX86, kind, List.cons_append, List.nil_append]
+  decode_with2 hR, hB
+  simp only [hl, List.length_cons, ite_true]
+  simp [hB]
+
+/-- `B8+r imm32` without REX (`mov r32, imm32`, zero-extending to 64 bits). -/
+theorem decode_plusR (b : BitVec 8) (imm : List (BitVec 8))
+    (hB : b &&& 0xF8#8 = 0xB8#8) (hl : imm.length = 4) :
+    decodeX86 (b :: imm) = some ⟨0#8, false, [0xB8#8], 0#1 ++ b.extractLsb' 0 3, none, imm⟩ := by
+  obtain ⟨c0, c1, c2, c3, rfl⟩ := list_len4 imm hl
+  simp only [decodeX86, kind]
+  decode_with hB
+  simp [hB]
+
+/-- `REX.W op /r` with any memory form `beamc` emits: `[base]` (`mod = 00`, `r/m ≠ 101`),
+`[base + disp8]`, `[base + disp32]`, each with the no-index SIB byte `0x24` when the low base
+bits are `100` (`rsp`/`r12`). -/
+theorem decode_rex_op_mem_any (rx op m : BitVec 8) (sib disp : List (BitVec 8))
+    (hR : rx &&& 0xF8#8 = 0x48#8)
+    (hop : op &&& 0xFF#8 ≠ 0x0F#8) (hk : kind true [op] = some (.modrm 0))
+    (hsib : (m &&& 0x07#8 = 0x04#8 ∧ sib = [0x24#8]) ∨ (¬ (m &&& 0x07#8 = 0x04#8) ∧ sib = []))
+    (hM : (m &&& 0xC0#8 = 0x00#8 ∧ ¬ (m &&& 0x07#8 = 0x05#8) ∧ disp = []) ∨
+      (m &&& 0xC0#8 = 0x40#8 ∧ ∃ d, disp = [d]) ∨
+      (m &&& 0xC0#8 = 0x80#8 ∧ ∃ d0 d1 d2 d3, disp = [d0, d1, d2, d3])) :
+    decodeX86 ([rx, op, m] ++ sib ++ disp) = some ⟨0#8, true, [op],
+      (rx.setWidth 4).extractLsb' 2 1 ++ m.extractLsb' 3 3,
+      some (.mem ((rx.setWidth 4).extractLsb' 0 1 ++ m.extractLsb' 0 3) (dispVal disp)), []⟩ := by
+  have hw := rex_w_bit hR
+  have h4 : ∀ (b : BitVec 8), b &&& 0x07#8 = 0x04#8 → b.extractLsb' 0 3 = 4#3 := by
+    intro b hb
+    rw [show b.extractLsb' 0 3 = (b &&& 0x07#8).extractLsb' 0 3 by bitblast, hb]; rfl
+  have h3 : ∀ (b : BitVec 8), ¬ (b &&& 0x07#8 = 0x04#8) → (b &&& 0x07#8 = 0x04#8) = False :=
+    fun _ h => eq_false h
+  rcases hsib with ⟨hs, rfl⟩ | ⟨hs, rfl⟩ <;>
+  rcases hM with ⟨hM, h5, rfl⟩ | ⟨hM, d, rfl⟩ | ⟨hM, d0, d1, d2, d3, rfl⟩
+  all_goals
+    simp only [decodeX86, List.cons_append, List.nil_append, List.append_nil]
+    decode_with2 hR, hM
+    simp (config := {decide := true}) only [hop, ite_false, ite_true, hw, hk, modrm, hs]
+    decode_with hM
+    try simp only [maskRest, h5, ite_false]
+    try simp only [hs, ite_true, ite_false]
+    try simp (config := {decide := true}) only [ite_true, ite_false]
+  all_goals simp [dispVal, h4, hs]
+
 end BeamcProofs.X86
