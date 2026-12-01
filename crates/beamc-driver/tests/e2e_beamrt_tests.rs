@@ -153,6 +153,33 @@ fn e2e_legacy_system_monitor() {
     assert_eq!(lines(&output), &["ok"]);
 }
 
+#[test]
+fn e2e_check_io_reports_the_inherited_file_descriptor_limit() {
+    let exe = build_exe(
+        "check_io_stats",
+        &[e2e_fixture("check_io_stats.beam")],
+        "check_io_stats",
+        true,
+    );
+    for limit in [256, 512] {
+        let output = Command::new("sh")
+            .args(["-c", "ulimit -n \"$1\" && exec \"$2\"", "beamc-check-io"])
+            .arg(limit.to_string())
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            format!("{{max_fds,{limit}}}")
+        );
+    }
+}
+
 const ARITH_EXPECTED: &[&str] = &[
     "42",
     "832040",
