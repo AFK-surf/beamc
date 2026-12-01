@@ -40,6 +40,11 @@ pub(super) fn branches(
 ) -> Result<(), CompileError> {
     require(vtype(s, val) == ValType::Term, "type test on non-Term")?;
     let reg = get(s, val, s.ri.s1)?;
+    branches_reg(s, test, reg, yes, no, next);
+    Ok(())
+}
+
+pub(super) fn branches_reg(s: &mut Sel, test: TypeTest, reg: u8, yes: u32, no: u32, next: u32) {
     let tmp = s.ri.s0;
     let (mask, immediate, subtags): (u64, u64, &[u64]) = match test {
         TypeTest::Integer => (TAG_SMALL_MASK, TAG_SMALL, &[HDR_BIGNUM_POS, HDR_BIGNUM_NEG]),
@@ -52,7 +57,7 @@ pub(super) fn branches(
         TypeTest::Nil => (u64::MAX, TERM_NIL, &[]),
         TypeTest::Binary | TypeTest::Bitstring => {
             binary(s, test, reg, tmp, yes, no, next);
-            return Ok(());
+            return;
         }
         TypeTest::List => {
             emit(s, MachOp::CmpRI { a: reg, imm: TERM_NIL as i32 });
@@ -81,7 +86,7 @@ pub(super) fn branches(
         emit(s, MachOp::CmpRI { a: tested, imm: immediate as i32 });
         if subtags.is_empty() {
             branch_eq(s, yes, no, next);
-            return Ok(());
+            return;
         }
         emit(s, MachOp::Jcc { cond: Cond::Eq, label: yes });
     }
@@ -95,7 +100,6 @@ pub(super) fn branches(
     }
     emit(s, MachOp::CmpRI { a: tmp, imm: subtags[i] as i32 });
     branch_eq(s, yes, no, next);
-    Ok(())
 }
 
 fn boxed_tag(s: &mut Sel, reg: u8, tmp: u8, no: u32) {

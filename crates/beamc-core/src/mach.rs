@@ -60,7 +60,7 @@ use crate::lower_rt::{
     bs_webs_lv, compute_liveness, const_table, imm32, instr_defs, instr_forces_spill_w,
     instr_is_safepoint_w, instr_uses, prim_class, term_eq_is_pure, term_immediate, term_uses,
     BlockLive, BsWebs, Liveness, LowFunction, LowProgram, PrimClass, BSM_GET_BINARY,
-    BSM_GET_INTEGER, BSM_GET_TAIL, BS_WEB_NONE, bs_var_size_ok,
+    BSM_GET_TAIL, BS_WEB_NONE, bs_var_size_ok,
 };
 use crate::ssa::{
     BlockId, CmpOp, FloatOp, FuncId, InlineBif, LitNode, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaRecordDef, SsaTerm,
@@ -1598,8 +1598,14 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs) -> Plan {
                     folded[c.0 as usize] += 1;
                 }
             }
-            if let SsaInstr::CallDirect { args, .. } = ins {
-                count_imm_moves(&consts, args, &mut folded);
+            match ins {
+                SsaInstr::CallDirect { args, .. } => count_imm_moves(&consts, args, &mut folded),
+                SsaInstr::Prim { op: PrimOp::MapGetElements, args, dsts, .. }
+                    if flatmap::immediate_keys(&consts, args, dsts.len()) =>
+                {
+                    count_imm_moves(&consts, &args[1..], &mut folded);
+                }
+                _ => {}
             }
             k += 1;
         }
@@ -1833,12 +1839,16 @@ struct Sel<'a> {
     /// Per web: the location shared by all its values, which then carries the current bit
     /// offset (the frame `BsMatchState.offset` is only synced around runtime calls).
     web_loc: Vec<Option<PhysLoc>>,
+    /// Remaining bits established on this block's only incoming edge.
+    bs_bound: Option<(u32, u64)>,
     /// Per program function: can never raise (`compute_nothrow`), so calls to it need no
     /// exception protocol.
     nothrow: &'a [bool],
     /// Leaf block of a leaf fast path whose test block 0 may skip (`u32::MAX` = none): block 0
-    /// is only entered from the fast path's failed test (see `emit_leaf_fast_path`).
+    /// is only entered from the fast path's failed test (see `emit_entry_fast_return`).
     leaf_skip: u32,
+    /// No framed control-flow edge can reach that leaf.
+    elide_leaf: bool,
     /// Labels where a cold runtime path (`sel_cold_runtime`) rejoins, with the registers it
     /// restores (see `forward_spill_loads`).
     rejoin: Vec<(u32, u64)>,
@@ -2381,18 +2391,19 @@ fn call_rt(s: &mut Sel, sym: RtSym, args: &[RtArg], safepoint: u32) -> Result<()
     if args.len() > ri.args.len() {
         return Err(err("too many runtime helper arguments"));
     }
-    let mut srcs = Vec::new();
-    let mut dsts = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        if let RtArg::Val(v) = args[i] {
-            srcs.push(vloc(s, v)?);
-            dsts.push(MLoc::Reg(ri.args[i]));
+    const MAX_ARGS: usize = if X86_ARGS.len() > A64_ARGS.len() { X86_ARGS.len() } else { A64_ARGS.len() };
+    let mut srcs = [MLoc::Reg(0); MAX_ARGS];
+    let mut dsts = [MLoc::Reg(0); MAX_ARGS];
+    let mut n = 0;
+    for (i, arg) in args.iter().enumerate() {
+        if let RtArg::Val(v) = *arg {
+            srcs[n] = vloc(s, v)?;
+            dsts[n] = MLoc::Reg(ri.args[i]);
+            n += 1;
         }
-        i += 1;
     }
-    parallel_move(s, &srcs, &dsts);
-    i = 0;
+    parallel_move(s, &srcs[..n], &dsts[..n]);
+    let mut i = 0;
     while i < args.len() {
         match args[i] {
             RtArg::Imm(x) => emit(
@@ -3651,13 +3662,20 @@ fn sel_prim_generic(
     args: &[ValId],
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
-    require(
-        dsts.len() <= CTX_X_REG_COUNT,
-        "primitive result count exceeds the x register file",
-    )?;
-    let local = register_primitive(s, op);
     store_xargs(s, args)?;
     let nargs = hot_path::prim_nargs(s, op, args.len(), fail);
+    sel_prim_staged(s, dsts, op, nargs, fail)
+}
+
+fn sel_prim_staged(
+    s: &mut Sel,
+    dsts: &[ValId],
+    op: &PrimOp,
+    nargs: u64,
+    fail: Option<BlockId>,
+) -> Result<(), CompileError> {
+    require(dsts.len() <= CTX_X_REG_COUNT, "primitive result count exceeds the x register file")?;
+    let local = register_primitive(s, op);
     let sp = next_safepoint(s);
     call_rt(
         s,
@@ -5600,7 +5618,7 @@ fn sel_bs_inline(
     args: &[ValId],
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
-    let (s0, s1, sp) = (s.ri.s0, s.ri.s1, s.ri.sp);
+    let s0 = s.ri.s0;
     match op {
         PrimOp::BsStartMatch => {
             if s.webs.of(args[0]) != BS_WEB_NONE {
@@ -5651,8 +5669,8 @@ fn sel_bs_inline(
             if skip {
                 return sel_bs_skip(s, op, args, fail);
             }
-            if *kind == crate::ssa::BsKind::Binary && bs_const_bits(&s.plan.consts, op, args) == u64::MAX {
-                return sel_bs_get_binary_var(s, dsts, op, args, *flags, fail);
+            if *kind == crate::ssa::BsKind::Binary {
+                return sel_bs_slice(s, dsts[0], op, args, *flags, fail);
             }
             let bits = match kind {
                 crate::ssa::BsKind::Utf8 | crate::ssa::BsKind::Utf16 | crate::ssa::BsKind::Utf32 => 0,
@@ -5660,15 +5678,14 @@ fn sel_bs_inline(
             };
             require(code != u32::MAX && bits != u64::MAX, "internal: unsupported inline bs_get")?;
             let dst = if skip { None } else { Some(dsts[0]) };
-            let signed = (*flags & crate::ssa::BS_FLAG_SIGNED) != 0;
-            let fast = code == BSM_GET_INTEGER && !skip && (bits == 8 || bits == 16 || bits == 32);
+            let read = match_read::Read::for_get(*kind, bits, *flags);
             let sp_i = next_safepoint(s);
             let raw = if skip {
                 ValId(u32::MAX)
             } else {
                 s.plan.bs_raw_into[dsts[0].0 as usize]
             };
-            if !fast {
+            let Some(read) = read else {
                 bs_match_call(s, args[0], code, bits, *flags, sp_i)?;
                 if raw.0 != u32::MAX {
                     bs_finish(s, None, fail)?;
@@ -5676,59 +5693,12 @@ fn sel_bs_inline(
                     return put(s, raw, s0);
                 }
                 return bs_finish(s, dst, fail);
-            }
-            let ms = ms_off(s, args[0]);
+            };
             let lslow = new_label(s);
             let lback = new_label(s);
-            // Offset: byte aligned, and `bits` available (unless a dominating
-            // `bs_ensure_at_least` already proved it).
-            let r = bs_off_reg(s, args[0], s1);
-            emit(s, MachOp::MovRR { dst: s0, src: r });
-            emit(s, MachOp::AluRI { op: AluOp::And, dst: s0, imm: 7 });
-            // `and` sets no flags on AArch64: compare explicitly.
-            emit(s, MachOp::CmpRI { a: s0, imm: 0 });
-            emit(s, MachOp::Jcc { cond: Cond::Ne, label: lslow });
-            if !bs_bits_ensured(s, args[0], bits) {
-                emit(s, MachOp::Load { dst: s0, base: sp, off: ms + MS_END });
-                emit(s, MachOp::AluRR { op: AluOp::Sub, dst: s0, src: r });
-                emit(s, MachOp::CmpRI { a: s0, imm: bits as i32 });
-                emit(s, MachOp::Jcc { cond: Cond::Ult, label: lslow });
-            }
-            // Byte index, advance, load relative to the (GC-maintained) base.
-            emit(s, MachOp::MovRR { dst: s0, src: r });
-            emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: s0, amt: 3 });
-            emit(s, MachOp::AluRI { op: AluOp::Add, dst: r, imm: bits as i32 });
-            if r == s1 {
-                bs_off_set(s, args[0], s1);
-            }
-            emit(s, MachOp::Load { dst: s1, base: sp, off: ms + MS_BASE });
-            emit(
-                s,
-                MachOp::LoadIdx {
-                    dst: s0,
-                    base: s1,
-                    index: s0,
-                    size: (bits / 8) as u8,
-                },
-            );
-            let little = (*flags & (crate::ssa::BS_FLAG_LITTLE | crate::ssa::BS_FLAG_NATIVE)) != 0;
-            if !little && bits > 8 {
-                emit(s, MachOp::Bswap { dst: s0, wide: false });
-                if bits == 16 {
-                    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: s0, amt: 16 });
-                }
-            }
-            if signed {
-                emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: (64 - bits) as u8 });
-                emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: s0, amt: (64 - bits) as u8 });
-            }
-            if raw.0 != u32::MAX {
-                put(s, raw, s0)?;
-            } else {
-                emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: 4 });
-                emit(s, MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 15 });
-                put(s, dsts[0], s0)?;
-            }
+            let failed = exc_target(s, fail);
+            let (result, raw_result) = if raw.0 == u32::MAX { (dsts[0], false) } else { (raw, true) };
+            match_read::stack(s, read, args[0], result, raw_result, failed, lslow)?;
             emit(s, MachOp::Label(lback));
             // Cold: unaligned / short -> the runtime (fails without moving the position).
             let was = s.in_cold;
@@ -5764,7 +5734,7 @@ fn bs_var_bits(s: &mut Sel, c: ValId, size: ValId, unit: u32, lfail: u32) -> Res
     tag_check(s, s1, s0, 0xF, 0xF, lfail);
     emit(s, MachOp::CmpRI { a: s1, imm: 0 });
     emit(s, MachOp::Jcc { cond: Cond::Lt, label: lfail });
-    bs_remaining(s, c);
+    stack_remaining(s, c, lfail);
     if k > 0 {
         emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: s0, amt: k });
     }
@@ -5778,61 +5748,150 @@ fn bs_var_bits(s: &mut Sel, c: ValId, size: ValId, unit: u32, lfail: u32) -> Res
     Ok(())
 }
 
-/// `bs_skip` on an inline web: the offset advances inline, no runtime call. A constant size
-/// fails when fewer bits remain; a run-time size goes through `bs_var_bits`. Exactly the
-/// generic primitive's `bs_skip` (which never reads the skipped bits).
+/// Remaining bits and unit validation for a suffix of a stack match.
+fn stack_rest_bits(s: &mut Sel, c: ValId, unit: u32, fail: u32) {
+    let (s0, s1) = (s.ri.s0, s.ri.s1);
+    stack_remaining(s, c, fail);
+    if unit > 1 {
+        emit(s, MachOp::MovRR { dst: s1, src: s0 });
+        emit(s, MachOp::AluRI { op: AluOp::And, dst: s1, imm: (unit - 1) as i32 });
+        emit(s, MachOp::CmpRI { a: s1, imm: 0 });
+        emit(s, MachOp::Jcc { cond: Cond::Ne, label: fail });
+    }
+}
+
+fn stack_remaining(s: &mut Sel, c: ValId, fail: u32) {
+    let (s0, s1, sp) = (s.ri.s0, s.ri.s1, s.ri.sp);
+    let offset = bs_off_reg(s, c, s1);
+    emit(s, MachOp::Load { dst: s0, base: sp, off: ms_off(s, c) + MS_END });
+    emit(s, MachOp::CmpRR { a: s0, b: offset });
+    emit(s, MachOp::Jcc { cond: Cond::Ult, label: fail });
+    emit(s, MachOp::AluRR { op: AluOp::Sub, dst: s0, src: offset });
+}
+
 fn sel_bs_skip(s: &mut Sel, op: &PrimOp, args: &[ValId], fail: Option<BlockId>) -> Result<(), CompileError> {
     let (s0, s1) = (s.ri.s0, s.ri.s1);
-    let target = exc_target(s, fail);
+    let failed = exc_target(s, fail);
     let c = args[0];
-    let bits = bs_const_bits(&s.plan.consts, op, args);
-    if bits != u64::MAX {
-        if bits == 0 {
-            return Ok(());
+    let size = match_segment::Size::of(s, op, args).ok_or_else(|| err("unsupported stack skip"))?;
+    match size {
+        match_segment::Size::Bits(0) => return Ok(()),
+        match_segment::Size::Bits(bits) => {
+            if !bs_bits_ensured(s, c, bits) {
+                stack_remaining(s, c, failed);
+                cmp_s0_imm(s, bits);
+                emit(s, MachOp::Jcc { cond: Cond::Ult, label: failed });
+            }
+            emit_const_bits(s, s1, bits);
         }
-        bs_remaining(s, c);
-        cmp_s0_imm(s, bits);
-        emit(s, MachOp::Jcc { cond: Cond::Ult, label: target });
-        emit(s, MachOp::MovRI { dst: s1, imm: bits });
-    } else {
-        let unit = match op {
-            PrimOp::BsSkip { unit, .. } => *unit,
-            _ => 0,
-        };
-        require(bs_var_size_ok(op, args), "internal: unsupported inline bs_skip")?;
-        bs_var_bits(s, c, args[1], unit, target)?;
+        match_segment::Size::Rest(unit) => {
+            stack_rest_bits(s, c, unit, failed);
+            emit(s, MachOp::MovRR { dst: s1, src: s0 });
+        }
+        match_segment::Size::Variable(unit) => bs_var_bits(s, c, args[1], unit, failed)?,
     }
     let r = bs_off_reg(s, c, s0);
     emit(s, MachOp::AluRR { op: AluOp::Add, dst: r, src: s1 });
     if r == s0 {
-        bs_off_set(s, c, s0);
+        bs_off_set(s, c, r);
     }
     Ok(())
 }
 
-/// `bs_get` of a binary segment with a run-time size on an inline web: the size check is
-/// inline (`bs_var_bits`), the sub-binary comes from `beamrt_bs_match` with the bit count in
-/// a register (one safepoint, as for a constant size).
-fn sel_bs_get_binary_var(
+/// Direct-root slices share their backing store except for byte-aligned
+/// small copies. Changes to the match position commit only after all guards.
+fn sel_bs_slice(
     s: &mut Sel,
-    dsts: &[ValId],
+    dst: ValId,
     op: &PrimOp,
     args: &[ValId],
     flags: u32,
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
-    require(dsts.len() == 1 && bs_var_size_ok(op, args), "internal: unsupported inline bs_get")?;
-    let (s0, s1) = (s.ri.s0, s.ri.s1);
-    let unit = match op {
-        PrimOp::BsGet { unit, .. } => *unit,
-        _ => 1,
-    };
-    let target = exc_target(s, fail);
+    use match_segment::{Size, COPY_BITS};
+    use crate::abi_names::term_layout::SUB_BIN_WORDS;
+    let size = Size::of(s, op, args).ok_or_else(|| err("unsupported stack slice"))?;
     let c = args[0];
-    bs_var_bits(s, c, args[1], unit, target)?;
-    // `s1` = bits; `bs_off_sync_out` uses `s1`, so the count travels in `s0`.
-    emit(s, MachOp::MovRR { dst: s0, src: s1 });
     let sp_i = next_safepoint(s);
+    if size.always_copies() {
+        let Size::Bits(bits) = size else { return Err(err("expected fixed binary slice")); };
+        bs_match_call(s, c, BSM_GET_BINARY, bits, flags, sp_i)?;
+        return bs_finish(s, Some(dst), fail);
+    }
+    let (s0, s1, sp) = (s.ri.s0, s.ri.s1, s.ri.sp);
+    let failed = exc_target(s, fail);
+    let ms = ms_off(s, c);
+    let slow = new_label(s);
+    let done = new_label(s);
+    emit(s, MachOp::Load { dst: s0, base: sp, off: ms + MS_BIN });
+    match_segment::direct_origin(s, s0, s1, slow);
+    hot_path::check_heap(s, s0, s1, SUB_BIN_WORDS as i32, slow);
+    match size {
+        Size::Bits(bits) => {
+            if !bs_bits_ensured(s, c, bits) {
+                stack_remaining(s, c, failed);
+                cmp_s0_imm(s, bits);
+                emit(s, MachOp::Jcc { cond: Cond::Ult, label: failed });
+            }
+            emit_const_bits(s, s0, bits);
+        }
+        Size::Rest(unit) => stack_rest_bits(s, c, unit, failed),
+        Size::Variable(unit) => {
+            bs_var_bits(s, c, args[1], unit, failed)?;
+            emit(s, MachOp::MovRR { dst: s0, src: s1 });
+        }
+    }
+    if !matches!(size, Size::Bits(_)) {
+        let large = new_label(s);
+        emit(s, MachOp::CmpRI { a: s0, imm: COPY_BITS as i32 });
+        emit(s, MachOp::Jcc { cond: Cond::Ugt, label: large });
+        let r = bs_off_reg(s, c, s1);
+        if r != s1 {
+            emit(s, MachOp::MovRR { dst: s1, src: r });
+        }
+        emit(s, MachOp::AluRR { op: AluOp::Or, dst: s1, src: s0 });
+        emit(s, MachOp::AluRI { op: AluOp::And, dst: s1, imm: 7 });
+        emit(s, MachOp::CmpRI { a: s1, imm: 0 });
+        emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
+        emit(s, MachOp::Label(large));
+    }
+    match_segment::write_size(s, s0);
+    let r = bs_off_reg(s, c, s1);
+    match_segment::write_offset(s, r);
+    emit(s, MachOp::AluRR { op: AluOp::Add, dst: r, src: s0 });
+    if r == s1 {
+        bs_off_set(s, c, r);
+    }
+    emit(s, MachOp::Load { dst: s0, base: sp, off: ms + MS_BIN });
+    match_segment::write_origin(s, s0);
+    match_segment::write_header(s, s0);
+    hot_path::finish_sub_binary(s, s0, dst)?;
+    emit(s, MachOp::Label(done));
+
+    let was = s.in_cold;
+    s.in_cold = true;
+    emit(s, MachOp::Label(slow));
+    match size {
+        Size::Bits(bits) => bs_match_call(s, c, BSM_GET_BINARY, bits, flags, sp_i)?,
+        Size::Rest(unit) => {
+            stack_rest_bits(s, c, unit, failed);
+            bs_call_slice(s, c, flags, sp_i)?;
+        }
+        Size::Variable(unit) => {
+            bs_var_bits(s, c, args[1], unit, failed)?;
+            emit(s, MachOp::MovRR { dst: s0, src: s1 });
+            bs_call_slice(s, c, flags, sp_i)?;
+        }
+    }
+    bs_finish(s, Some(dst), fail)?;
+    emit(s, MachOp::Jmp { label: done });
+    s.in_cold = was;
+    Ok(())
+}
+
+/// The count in s0 survives offset sync, which uses s1 before the call.
+fn bs_call_slice(s: &mut Sel, c: ValId, flags: u32, sp_i: u32) -> Result<(), CompileError> {
+    let s0 = s.ri.s0;
     let regs = cold_live_regs(s);
     let ms = ms_off(s, c);
     emit_saves(s, &regs);
@@ -5849,11 +5908,10 @@ fn sel_bs_get_binary_var(
         ],
         sp_i,
     )?;
-    let cret = s.ri.cret;
-    emit(s, MachOp::MovRR { dst: s0, src: cret });
+    emit(s, MachOp::MovRR { dst: s0, src: s.ri.cret });
     emit_restores(s, &regs);
     bs_off_sync_in(s, c);
-    bs_finish(s, Some(dsts[0]), fail)
+    Ok(())
 }
 
 /// Does the context of web `w` change at instruction `ins`?
@@ -5876,86 +5934,58 @@ fn bs_moves_web(webs: &BsWebs, w: u32, ins: &SsaInstr) -> bool {
     }
 }
 
-/// Is `bs_ensure_at_least(c, >= bits)` known true at the current instruction: earlier in
-/// this block, or as the `then` branch condition of this block's only predecessor, with no
-/// move of the context in between?
-fn bs_bits_ensured(s: &Sel, c: ValId, bits: u64) -> bool {
-    let f = s.f;
-    let w = s.webs.of(c);
-    let b = s.cur_b;
-    let blk = &f.blocks[b];
-    // Earlier in this block the context may only move by fixed-size gets / skips (which
-    // cannot fail here: no failure edge, or one taken without moving), consuming `used` bits.
-    let mut clean = true;
-    let mut used: u64 = 0;
-    let mut k = 0;
-    while k < s.cur_k && k < blk.instrs.len() {
-        let ins = &blk.instrs[k];
-        if bs_moves_web(&s.webs, w, ins) {
-            match ins {
-                SsaInstr::Prim { op: op @ (PrimOp::BsGet { kind: crate::ssa::BsKind::Integer, .. } | PrimOp::BsSkip { kind: crate::ssa::BsKind::Integer, .. }), args, .. } => {
-                    let b = bs_const_bits(&s.plan.consts, op, args);
-                    if b == u64::MAX || b > (1u64 << 32) {
-                        clean = false;
-                    } else {
-                        used += b;
-                    }
-                }
-                _ => clean = false,
-            }
-        }
-        k += 1;
-    }
-    let bits = bits.saturating_add(used);
-    // Unique predecessor edge, a `Branch` whose `then` arm enters this block.
+/// A true `bs_ensure_at_least` leading to this block certifies a lower
+/// bound on remaining bits. Each predecessor can supply at most one
+/// bound, to its unique then-edge successor.
+fn entry_bs_bound(s: &Sel, b: usize) -> Option<(u32, u64)> {
     let pred = s.plan.last_pred[b];
-    let npred = s.plan.npred[b];
-    if !clean || npred != 1 || pred == b {
-        return false;
+    if s.webs.count == 0 || s.plan.npred[b] != 1 || pred == b {
+        return None;
     }
-    let pb = &f.blocks[pred];
-    let cond = match &pb.term {
-        SsaTerm::Branch {
-            cond,
-            then_bb,
-            else_bb,
-            ..
-        } => {
-            if then_bb.0 as usize == b && else_bb.0 as usize != b {
-                *cond
-            } else {
-                ValId(u32::MAX)
-            }
-        }
-        _ => ValId(u32::MAX),
+    let block = &s.f.blocks[pred];
+    let SsaTerm::Branch { cond, then_bb, else_bb, .. } = block.term else {
+        return None;
     };
-    // The ensure defining `cond`, then nothing moving the context up to the terminator.
-    let mut found = false;
-    let mut q = 0;
-    while q < pb.instrs.len() {
-        let ins = &pb.instrs[q];
-        if found && bs_moves_web(&s.webs, w, ins) {
-            found = false;
-        }
-        if let SsaInstr::Prim {
-            op: PrimOp::BsEnsureAtLeast { bits: eb, .. },
-            args,
-            dsts,
-            ..
-        } = ins
-        {
-            if dsts.len() == 1
-                && dsts[0] == cond
-                && *eb >= bits
-                && args.len() == 1
-                && s.webs.of(args[0]) == w
-            {
-                found = true;
+    if then_bb.0 as usize != b || else_bb.0 as usize == b {
+        return None;
+    }
+    let mut bound = None;
+    for ins in &block.instrs {
+        if let Some((web, _)) = bound {
+            if bs_moves_web(&s.webs, web, ins) {
+                bound = None;
             }
         }
-        q += 1;
+        if let SsaInstr::Prim { op: PrimOp::BsEnsureAtLeast { bits, .. }, args, dsts, .. } = ins {
+            if dsts == &[cond] && args.len() == 1 {
+                let web = s.webs.of(args[0]);
+                if web != BS_WEB_NONE {
+                    bound = Some((web, *bits));
+                }
+            }
+        }
     }
-    found
+    bound
+}
+
+fn bs_bits_ensured(s: &Sel, c: ValId, bits: u64) -> bool {
+    s.bs_bound.is_some_and(|(web, remaining)| web == s.webs.of(c) && bits <= remaining)
+}
+
+fn update_bs_bound(s: &mut Sel, ins: &SsaInstr) {
+    let Some((web, bits)) = s.bs_bound else { return };
+    if !bs_moves_web(&s.webs, web, ins) {
+        return;
+    }
+    s.bs_bound = match ins {
+        SsaInstr::Prim { op: op @ (PrimOp::BsGet { kind: crate::ssa::BsKind::Integer, .. }
+            | PrimOp::BsSkip { kind: crate::ssa::BsKind::Integer, .. }), args, .. } =>
+        {
+            let used = bs_const_bits(&s.plan.consts, op, args);
+            bits.checked_sub(used).map(|left| (web, left))
+        }
+        _ => None,
+    };
 }
 
 /// Start a new inline context: `beamrt_bs_start_match` into the web's frame state. A
@@ -7218,175 +7248,147 @@ fn op_writes(op: &MachOp, all: &mut bool) -> Option<u8> {
 }
 
 const NO_SLOT: i64 = i64::MIN;
+const NO_RESTORE: usize = usize::MAX;
+
+struct SpillRestore {
+    reg: u8,
+    offset: i32,
+    previous: usize,
+    used: bool,
+}
 
 fn forget_slot(held: &mut [i64], off: i32) {
-    let mut r = 0;
-    while r < held.len() {
-        if held[r] != NO_SLOT && held[r] > (off as i64) - 8 && held[r] < (off as i64) + 8 {
-            held[r] = NO_SLOT;
+    for offset in held {
+        if *offset > (off as i64) - 8 && *offset < (off as i64) + 8 {
+            *offset = NO_SLOT;
         }
-        r += 1;
     }
 }
 
-/// Spill-slot load forwarding (local "available copies"): within straight-line code (no label,
-/// call, frame change or other write in between), a register that was just stored to or loaded
-/// from `[sp + off]` still holds that slot's value, so a later `Load` of the slot becomes a
-/// register move (or disappears). Removes the store-to-load round trip on paths like `fib`'s
-/// `n`, which lives in a slot because it crosses the recursive calls. Calls, jumps and stack
-/// pointer changes forget everything (GC may relocate slot contents only inside calls).
-///
-/// A label is a join and forgets everything too, except the rejoin label of a cold runtime path
-/// (`rejoin`: yield / GC slow path of a `RedsCheck` / `HeapCheck`, only entered by fall-through
-/// and by that path's final `Jmp`): there the state survives, minus the registers the cold path
-/// restores (locations of live values), and the cold path re-establishes it by reloading each
-/// remembered register from its slot just before jumping back. Such a register holds no live
-/// value, and reloading the slot yields exactly what a later load of that slot would, also after
-/// a GC that relocated the slot.
-fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u64)]) -> Vec<MachOp> {
+/// When a load uses a carried copy, every cold continuation on its chain
+/// must restore it. Each restore is marked at most once.
+fn require_copy(mut previous: usize, restores: &mut [SpillRestore]) {
+    while previous != NO_RESTORE && !restores[previous].used {
+        let r = &mut restores[previous];
+        r.used = true;
+        previous = r.previous;
+    }
+}
+
+/// Forward a stack-slot load from a register that holds the same value in
+/// straight-line code. Calls, stack changes and joins forget the copies.
+/// A fall-through continuation of a cold GC or yield can keep a copy
+/// by reloading the slot before the cold jump. Only copies used for later
+/// forwarded loads need this repair. Registers used by the continuation
+/// itself are saved and restored independently by the selector.
+fn forward_spill_loads(
+    ops: &[MachOp],
+    ri: &RegInfo,
+    rejoin: &[(u32, u64)],
+    num_labels: u32,
+) -> Vec<MachOp> {
     let sp = ri.sp;
     let rj_of = rejoin_table(rejoin);
-    // Only allocatable and scratch registers are ever remembered (and so reloaded on a cold
-    // rejoin): pinned runtime registers (ctx, reds, heap top, sp, fp, lr) never are.
-    // GPRs and FPRs have distinct numbers (`FPR_BASE + n`), so they never alias here. `fs1`
-    // is clobbered inside encoder expansions and is never remembered.
-    let nregs = REG_LIMIT as usize;
-    let mut trackable: Vec<bool> = Vec::new();
-    trackable.resize(nregs, false);
-    let mut tr = 0;
-    while tr < nregs {
-        let r = tr as u8;
-        trackable[tr] = reg_allowed(ri, r) || r == ri.s0 || r == ri.s1 || freg_allowed(ri, r) || r == ri.fs0;
-        tr += 1;
+    // Never reload a pinned register or fs1, which encoder expansions can clobber.
+    let mut trackable = [false; REG_LIMIT as usize];
+    for (i, track) in trackable.iter_mut().enumerate() {
+        let r = i as u8;
+        *track = reg_allowed(ri, r) || r == ri.s0 || r == ri.s1 || freg_allowed(ri, r) || r == ri.fs0;
     }
-    let mut held: Vec<i64> = Vec::new();
-    held.resize(nregs, NO_SLOT);
-    // Per rejoin label: the state at the label (filled when the label is reached).
-    let mut at_label: Vec<Vec<i64>> = Vec::new();
-    at_label.resize(rejoin.len(), Vec::new());
-    // A rejoin label whose jump comes first in the op order cannot keep a state.
-    let mut reached: Vec<bool> = Vec::new();
-    reached.resize(rejoin.len(), false);
-    let mut poisoned: Vec<bool> = Vec::new();
-    poisoned.resize(rejoin.len(), false);
-    // Only labels targeted by exactly one `Jmp` (and no conditional jump) qualify.
-    let mut jmps: Vec<u32> = Vec::new();
-    jmps.resize(rejoin.len(), 0);
-    let mut q = 0;
-    while q < ops.len() {
-        match &ops[q] {
+    let mut held = [NO_SLOT; REG_LIMIT as usize];
+    // A stale link is ignored when its register has no copy.
+    let mut previous = [NO_RESTORE; REG_LIMIT as usize];
+    let mut restores: Vec<SpillRestore> = Vec::new();
+    // A rejoin is eligible if the only branch to it is its cold jump.
+    let mut ranges = alloc::vec![None; rejoin.len()];
+    let mut poisoned = alloc::vec![false; rejoin.len()];
+    let mut jmps = alloc::vec![0u32; rejoin.len()];
+    let mut targeted = alloc::vec![false; num_labels as usize];
+    for op in ops {
+        match op {
             MachOp::Jmp { label } => {
-                let ri = rejoin_lookup(&rj_of, *label);
-                if ri != usize::MAX {
-                    jmps[ri] += 1;
+                targeted[*label as usize] = true;
+                let i = rejoin_lookup(&rj_of, *label);
+                if i != usize::MAX {
+                    jmps[i] += 1;
                 }
             }
             MachOp::Jcc { label, .. } => {
-                let ri = rejoin_lookup(&rj_of, *label);
-                if ri != usize::MAX {
-                    poisoned[ri] = true;
+                targeted[*label as usize] = true;
+                let i = rejoin_lookup(&rj_of, *label);
+                if i != usize::MAX {
+                    poisoned[i] = true;
                 }
             }
             _ => {}
         }
-        q += 1;
-    }
-    q = 0;
-    while q < jmps.len() {
-        if jmps[q] != 1 {
-            poisoned[q] = true;
-        }
-        q += 1;
-    }
-    // Labels no jump targets are reached by fall-through only (e.g. a block whose only
-    // predecessor was laid out right before it): the state flows through them.
-    let mut max_label: usize = 0;
-    q = 0;
-    while q < ops.len() {
-        match &ops[q] {
-            MachOp::Label(l) | MachOp::Jmp { label: l } | MachOp::Jcc { label: l, .. } => {
-                if (*l as usize) + 1 > max_label {
-                    max_label = *l as usize + 1;
-                }
-            }
-            _ => {}
-        }
-        q += 1;
-    }
-    let mut targeted: Vec<bool> = Vec::new();
-    targeted.resize(max_label, false);
-    q = 0;
-    while q < ops.len() {
-        match &ops[q] {
-            MachOp::Jmp { label: l } | MachOp::Jcc { label: l, .. } => targeted[*l as usize] = true,
-            _ => {}
-        }
-        q += 1;
     }
     let mut out = Vec::with_capacity(ops.len());
-    let mut i = 0;
-    while i < ops.len() {
-        let op = &ops[i];
+    for op in ops {
         let mut emitted = false;
         match op {
             MachOp::Load { dst, base, off } if *base == sp => {
-                let mut src = u8::MAX;
-                let mut r = 0;
-                while r < held.len() {
-                    if held[r] == *off as i64 && src == u8::MAX {
-                        src = r as u8;
-                    }
-                    r += 1;
-                }
-                if src != u8::MAX {
-                    if src != *dst {
-                        out.push(MachOp::MovRR { dst: *dst, src });
+                if let Some(src) = held.iter().position(|&offset| offset == *off as i64) {
+                    require_copy(previous[src], &mut restores);
+                    if src != *dst as usize {
+                        out.push(MachOp::MovRR { dst: *dst, src: src as u8 });
                     }
                     emitted = true;
                 }
-                held[(*dst & 63) as usize] = if trackable[(*dst & 63) as usize] { *off as i64 } else { NO_SLOT };
+                let dst = (*dst & 63) as usize;
+                held[dst] = if trackable[dst] { *off as i64 } else { NO_SLOT };
+                previous[dst] = NO_RESTORE;
             }
             MachOp::Store { src, base, off } if *base == sp => {
-                forget_slot(&mut held, *off);
-                if trackable[(*src & 63) as usize] {
-                    held[(*src & 63) as usize] = *off as i64;
+                let src = (*src & 63) as usize;
+                emitted = held[src] == *off as i64 && previous[src] == NO_RESTORE;
+                if !emitted {
+                    forget_slot(&mut held, *off);
+                    if trackable[src] {
+                        held[src] = *off as i64;
+                        previous[src] = NO_RESTORE;
+                    }
                 }
             }
-            MachOp::Label(l) => {
-                let ri = rejoin_lookup(&rj_of, *l);
-                if ri != usize::MAX && !poisoned[ri] && !reached[ri] {
-                    reached[ri] = true;
-                    let mask = rejoin[ri].1;
-                    let mut r = 0;
-                    while r < held.len() {
-                        if (mask >> r) & 1 == 1 {
-                            held[r] = NO_SLOT;
+            MachOp::Label(label) => {
+                let i = rejoin_lookup(&rj_of, *label);
+                if i != usize::MAX && !poisoned[i] && jmps[i] == 1 && ranges[i].is_none() {
+                    let first = restores.len();
+                    let mask = rejoin[i].1;
+                    for (reg, offset) in held.iter_mut().enumerate() {
+                        if mask & (1u64 << reg) != 0 {
+                            *offset = NO_SLOT;
+                        } else if *offset != NO_SLOT {
+                            restores.push(SpillRestore {
+                                reg: reg as u8,
+                                offset: *offset as i32,
+                                previous: previous[reg],
+                                used: false,
+                            });
+                            previous[reg] = restores.len() - 1;
                         }
-                        r += 1;
                     }
-                    at_label[ri] = held.clone();
-                } else if (*l as usize) < targeted.len() && !targeted[*l as usize] && ri == usize::MAX {
-                    // Fall-through only: keep the state.
-                } else {
-                    forget_all(&mut held);
+                    ranges[i] = Some((first, restores.len()));
+                } else if targeted[*label as usize] || i != usize::MAX {
+                    held.fill(NO_SLOT);
                 }
             }
             MachOp::Jmp { label } => {
-                let ri = rejoin_lookup(&rj_of, *label);
-                if ri != usize::MAX && !reached[ri] {
-                    poisoned[ri] = true;
-                }
-                if ri != usize::MAX && reached[ri] && !poisoned[ri] {
-                    let st = &at_label[ri];
-                    let mut r = 0;
-                    while r < st.len() {
-                        if st[r] != NO_SLOT {
-                            out.push(MachOp::Load { dst: r as u8, base: sp, off: st[r] as i32 });
+                let i = rejoin_lookup(&rj_of, *label);
+                if i != usize::MAX {
+                    if let Some((first, end)) = ranges[i] {
+                        for restore in &restores[first..end] {
+                            if restore.used {
+                                out.push(MachOp::Load {
+                                    dst: restore.reg, base: sp, off: restore.offset,
+                                });
+                            }
                         }
-                        r += 1;
+                    } else {
+                        poisoned[i] = true;
                     }
                 }
-                forget_all(&mut held);
+                held.fill(NO_SLOT);
             }
             _ => {
                 let mut all = false;
@@ -7394,24 +7396,15 @@ fn forward_spill_loads(ops: &[MachOp], ri: &RegInfo, rejoin: &[(u32, u64)]) -> V
                     held[(d & 63) as usize] = NO_SLOT;
                 }
                 if all {
-                    forget_all(&mut held);
+                    held.fill(NO_SLOT);
                 }
             }
         }
         if !emitted {
             out.push(op.clone());
         }
-        i += 1;
     }
     out
-}
-
-fn forget_all(held: &mut [i64]) {
-    let mut r = 0;
-    while r < held.len() {
-        held[r] = NO_SLOT;
-        r += 1;
-    }
 }
 
 /// Label -> index of its (last) `rejoin` entry, dense by label (`usize::MAX` = none). Built
@@ -7457,7 +7450,11 @@ fn sls_barriers(ops: &[MachOp]) -> Vec<MachOp> {
             MachOp::Ret | MachOp::Jmp { .. } | MachOp::TailJmpFunc { .. } | MachOp::TailJmpInd { .. } => true,
             _ => false,
         };
-        let next_trap = i + 1 < ops.len() && ops[i + 1] == MachOp::Trap;
+        let mut next = i + 1;
+        while transfer && matches!(ops.get(next), Some(MachOp::Label(_))) {
+            next += 1;
+        }
+        let next_trap = matches!(ops.get(next), Some(MachOp::Trap));
         if transfer && !next_trap {
             out.push(MachOp::Trap);
         }
@@ -7466,25 +7463,35 @@ fn sls_barriers(ops: &[MachOp]) -> Vec<MachOp> {
     out
 }
 
-/// Drop `Jmp L` immediately followed by `Label L`.
-fn peephole(ops: &[MachOp]) -> Vec<MachOp> {
+/// Remove control transfers to the next instruction and redundant copies.
+fn peephole(ops: &[MachOp], target: Target) -> Vec<MachOp> {
     let mut out = Vec::with_capacity(ops.len());
-    let mut i = 0;
-    while i < ops.len() {
-        let mut skip = false;
-        if let MachOp::Jmp { label } = &ops[i] {
-            if i + 1 < ops.len() {
-                if let MachOp::Label(l) = &ops[i + 1] {
-                    if *l == *label {
-                        skip = true;
-                    }
+    for (i, op) in ops.iter().enumerate() {
+        let skip = match op {
+            MachOp::Jmp { label } => {
+                let mut found = false;
+                let mut next = i + 1;
+                while let Some(MachOp::Label(l)) = ops.get(next) {
+                    found |= label == l;
+                    next += 1;
                 }
+                found
             }
-        }
+            MachOp::MovRR { dst, src } => dst == src,
+            MachOp::CmpRI { a, imm: 0 } if target == Target::LinuxX86_64 => {
+                // Logical instructions already set the same tested flags as
+                // a compare with zero. AArch64's logical ops do not do this.
+                matches!(
+                    out.last(),
+                    Some(MachOp::AluRI { op: AluOp::And | AluOp::Or | AluOp::Xor, dst, .. }
+                        | MachOp::AluRR { op: AluOp::And | AluOp::Or | AluOp::Xor, dst, .. }) if a == dst
+                )
+            }
+            _ => false,
+        };
         if !skip {
-            out.push(ops[i].clone());
+            out.push(op.clone());
         }
-        i += 1;
     }
     out
 }
@@ -7535,7 +7542,7 @@ fn layout_next(f: &SsaFunction, depth: &[u32], placed: &[bool], b: usize) -> usi
 
 /// Block order: greedy fall-through chains starting at the entry (then at the remaining
 /// blocks in index order), cold blocks (ending in `Raise` / `Unreachable`) last.
-fn block_layout(f: &SsaFunction, extra_cold: u32) -> Vec<usize> {
+fn block_layout(f: &SsaFunction, extra_cold: u32, elide: bool) -> Vec<usize> {
     let nb = f.blocks.len();
     let g = crate::opt::cfg::build(f);
     let loops = crate::opt::cfg::natural_loops(f, &g);
@@ -7567,7 +7574,7 @@ fn block_layout(f: &SsaFunction, extra_cold: u32) -> Vec<usize> {
     }
     b = 0;
     while b < nb {
-        if !placed[b] || b as u32 == extra_cold {
+        if !placed[b] || (!elide && b as u32 == extra_cold) {
             placed[b] = true;
             order.push(b);
         }
@@ -7961,11 +7968,13 @@ fn select_block(s: &mut Sel, b: usize) -> Result<(), CompileError> {
     let f = s.f;
     let blk = &f.blocks[b];
     let fused = s.plan.fused[b];
+    s.bs_bound = entry_bs_bound(s, b);
     let mut k = 0;
     while k < blk.instrs.len() {
         s.cur_k = k;
         if k != fused {
             sel_instr(s, &blk.instrs[k])?;
+            update_bs_bound(s, &blk.instrs[k]);
         }
         k += 1;
     }
@@ -8062,13 +8071,14 @@ pub fn select_function(
         webs,
         web_base,
         web_loc,
+        bs_bound: None,
         nothrow,
         leaf_skip: u32::MAX,
+        elide_leaf: false,
         rejoin: Vec::new(),
     };
     s.propagate = new_label(&mut s);
-    // Frameless fast path of a leaf base case (before the stack check and the frame).
-    emit_leaf_fast_path(&mut s)?;
+    emit_entry_fast_return(&mut s);
     // Prologue: stack-limit check before touching the frame.
     let lgrow = new_label(&mut s);
     let lgrow_back = new_label(&mut s);
@@ -8111,7 +8121,7 @@ pub fn select_function(
     s.cold.push(MachOp::GrowStack { frame });
     s.cold.push(MachOp::Jmp { label: lgrow_back });
     // Layout: entry first, fall-through chains (see `block_layout`), cold blocks last.
-    let order = block_layout(f, s.leaf_skip);
+    let order = block_layout(f, s.leaf_skip, s.elide_leaf);
     // Safepoint indices follow (block, instr) order of `low.safepoints`, independent of layout.
     let mut sp_base: Vec<u32> = Vec::new();
     sp_base.resize(f.blocks.len() + 1, 0);
@@ -8157,7 +8167,7 @@ pub fn select_function(
         all.push(MachOp::FrameExit { frame });
         all.push(MachOp::Ret);
     }
-    let mut ops = forward_spill_loads(&peephole(&all), &ri, &s.rejoin);
+    let mut ops = forward_spill_loads(&peephole(&all, target), &ri, &s.rejoin, s.next_label);
     if target == Target::LinuxX86_64 {
         ops = sls_barriers(&ops);
     }
@@ -8179,213 +8189,203 @@ pub fn select_function(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Leaf base-case fast path.
+// Shrink-wrap the frame around an entry guard's non-leaf path.
 // ---------------------------------------------------------------------------------------------
 
-/// Is `v` a parameter of block 0 (`Some(index)`)?
-fn entry_param_index(f: &SsaFunction, v: ValId) -> Option<usize> {
-    let ps = &f.blocks[0].params;
-    let mut k = 0;
-    let mut r = None;
-    while k < ps.len() {
-        if ps[k] == v {
-            r = Some(k);
-        }
-        k += 1;
-    }
-    r
+#[derive(Clone, Copy)]
+enum EntryValue {
+    Arg(u8),
+    Imm(u64),
 }
 
-/// A leaf base case: block 0 is `[RedsCheck{c}] consts* (CmpLt|CmpEq)(param, imm)` + `Branch`,
-/// and one arm goes (without arguments) to a block of constants that returns parameters and
-/// constants only. Returns `(cost, param, imm, cond under which the leaf is taken, leaf)`.
-fn leaf_base_case(s: &Sel) -> Option<(u32, usize, i32, Cond, usize)> {
-    let f = s.f;
-    let b0 = &f.blocks[0];
-    let n = b0.instrs.len();
-    if n < 2 { return None; }
-    let cost = match &b0.instrs[0] {
-        SsaInstr::RedsCheck { cost } => *cost,
-        _ => return None,
-    };
-    if cost == 0 || cost > 4095 {
-        return None;
-    }
-    let mut k = 1;
-    let mut ok = true;
-    while k + 1 < n {
-        match &b0.instrs[k] {
-            SsaInstr::ConstSmall { .. } | SsaInstr::ConstAtom { .. } | SsaInstr::ConstNil { .. } | SsaInstr::Line { .. } => {}
-            _ => ok = false,
-        }
-        k += 1;
-    }
-    if !ok {
-        return None;
-    }
-    let cmp = &b0.instrs[n - 1];
+#[derive(Clone, Copy)]
+enum EntryGuard {
+    Compare(EntryValue, EntryValue, Cond),
+    Type(TypeTest, u8),
+}
 
-    let (t, lhs, rhs, lt) = match cmp {
-        SsaInstr::CmpLt { dst, lhs, rhs } => (*dst, *lhs, *rhs, true),
-        SsaInstr::CmpEq { dst, lhs, rhs } => (*dst, *lhs, *rhs, false),
-        _ => return None,
-    };
-    if vtype(s, lhs) != ValType::I64 || vtype(s, rhs) != ValType::I64 {
+/// Only registers and immediate constants are available before the frame and parameter moves.
+fn entry_value(s: &Sel, v: ValId) -> Option<EntryValue> {
+    let params = &s.f.blocks[0].params;
+    if let Some(i) = params.iter().position(|p| *p == v) {
+        return s.ri.args.get(i).copied().map(EntryValue::Arg);
+    }
+    s.plan.consts[v.0 as usize].map(EntryValue::Imm)
+}
+
+fn entry_guard(s: &Sel, ins: &SsaInstr) -> Option<EntryGuard> {
+    if let Some((test, v)) = type_guard::candidate(ins) {
+        if let EntryValue::Arg(reg) = entry_value(s, v)? {
+            return Some(EntryGuard::Type(test, reg));
+        }
         return None;
     }
-    // `param <op> imm` or `imm <op> param`.
-    let (pi, imm, cond) = match (entry_param_index(f, lhs), imm32(s.plan.consts[rhs.0 as usize])) {
-        (Some(p), Some(x)) => (p, x, if lt { Cond::Lt } else { Cond::Eq }),
-        _ => match (entry_param_index(f, rhs), imm32(s.plan.consts[lhs.0 as usize])) {
-            (Some(p), Some(x)) => (p, x, if lt { Cond::Gt } else { Cond::Eq }),
-            _ => return None,
-        },
-    };
-    let (leaf, taken) = match &b0.term {
-        SsaTerm::Branch { cond, then_bb, then_args, else_bb, else_args } => {
-            if *cond != t {
-                return None;
-            }
-            if leaf_block_ok(s, then_bb.0 as usize) && then_args.is_empty() {
-                (then_bb.0 as usize, true)
-            } else if leaf_block_ok(s, else_bb.0 as usize) && else_args.is_empty() {
-                (else_bb.0 as usize, false)
+    let (a, b, cmp) = match ins {
+        SsaInstr::CmpEq { lhs, rhs, .. } => (*lhs, *rhs, Cond::Eq),
+        SsaInstr::CmpLt { lhs, rhs, .. } if vtype(s, *lhs) == ValType::I64 => (*lhs, *rhs, Cond::Lt),
+        SsaInstr::Prim { op: PrimOp::Cmp(CmpOp::EqExact | CmpOp::NeExact), args, fail: None, .. }
+            if args.len() == 2 =>
+        {
+            let cmp = if matches!(ins, SsaInstr::Prim { op: PrimOp::Cmp(CmpOp::NeExact), .. }) {
+                Cond::Ne
             } else {
-                return None;
-            }
+                Cond::Eq
+            };
+            (args[0], args[1], cmp)
         }
         _ => return None,
     };
-    let c = if taken { cond } else { negate_cond(cond) };
-    Some((cost, pi, imm, c, leaf))
+    if !matches!(vtype(s, a), ValType::I64 | ValType::Term) || vtype(s, a) != vtype(s, b) {
+        return None;
+    }
+    if vtype(s, a) == ValType::Term && folded_operand(s.f, &s.plan.consts, ins).is_none() {
+        return None;
+    }
+    let lhs = entry_value(s, a)?;
+    let rhs = entry_value(s, b)?;
+    if matches!((lhs, rhs), (EntryValue::Imm(_), EntryValue::Imm(_))) {
+        return None;
+    }
+    Some(EntryGuard::Compare(lhs, rhs, cmp))
 }
 
-/// Block `b` (not the entry, no parameters) only defines constants and returns parameters of
-/// block 0 or constants, in return registers.
-fn leaf_block_ok(s: &Sel, b: usize) -> bool {
-    let f = s.f;
-    if b == 0 || b >= f.blocks.len() || !f.blocks[b].params.is_empty() {
-        return false;
+fn entry_constant(ins: &SsaInstr, consts: &[Option<u64>]) -> bool {
+    match ins {
+        SsaInstr::Line { .. } => true,
+        SsaInstr::ConstSmall { dst, .. }
+        | SsaInstr::ConstAtom { dst, .. }
+        | SsaInstr::ConstNil { dst }
+        | SsaInstr::ConstLiteral { dst, .. } => consts[dst.0 as usize].is_some(),
+        _ => false,
     }
-    let blk = &f.blocks[b];
-    let mut ok = true;
-    let mut k = 0;
-    while k < blk.instrs.len() {
-        match &blk.instrs[k] {
-            SsaInstr::ConstSmall { .. } | SsaInstr::ConstAtom { .. } | SsaInstr::ConstNil { .. } | SsaInstr::Line { .. } => {}
-            _ => ok = false,
-        }
-        k += 1;
-    }
-    match &blk.term {
-        SsaTerm::Return(vals) => {
-            if vals.len() > s.ri.rets.len() {
-                ok = false;
-            }
-            let mut i = 0;
-            while i < vals.len() {
-                let v = vals[i];
-                let is_param = entry_param_index(f, v).is_some();
-                if !is_param && s.plan.consts[v.0 as usize].is_none() {
-                    ok = false;
-                }
-                if is_param {
-                    match arg_loc(&s.ri, entry_param_index(f, v).unwrap_or(0)) {
-                        Ok(MLoc::Reg(_)) => {}
-                        _ => ok = false,
-                    }
-                }
-                i += 1;
-            }
-        }
-        _ => ok = false,
-    }
-    ok
 }
 
-/// Frameless fast path for a leaf base case (e.g. `fib(N) when N < 2 -> N`): compare the
-/// argument register with the immediate and return the base-case results. Emitted before the
-/// stack check, the frame, the spills and block 0's `RedsCheck`; every other path falls into
-/// the normal prologue and block 0, which re-tests the condition and charges as usual.
-///
-/// Soft real-time: the leaf path is straight-line code (constants and a return, see
-/// `leaf_block_ok`), so it is on no CFG or call-graph cycle; every cycle runs through the
-/// non-leaf path and its `RedsCheck`, and between two charged checks at most a constant number
-/// of leaf bodies execute. Leaf calls are not charged (measured: charging them costs ~10% of
-/// `fib(38)` through the `reds_left` dependency chain), so such a function yields once per
-/// `CONTEXT_REDS` non-leaf calls.
-fn emit_leaf_fast_path(s: &mut Sel) -> Result<(), CompileError> {
-    let (_cost, pi, imm, cond, leaf) = match leaf_base_case(s) {
-        Some(x) => x,
-        None => return Ok(()),
-    };
-    let preg = match arg_loc(&s.ri, pi)? {
-        MLoc::Reg(r) => r,
-        _ => return Ok(()),
-    };
-    let vals = match &s.f.blocks[leaf].term {
-        SsaTerm::Return(v) => v.clone(),
-        _ => return Ok(()),
-    };
-    let lfull = new_label(s);
-    emit(s, MachOp::CmpRI { a: preg, imm });
-    emit(s, MachOp::Jcc { cond: negate_cond(cond), label: lfull });
-    // Results: parameters (argument registers, parallel move), then constants.
-    let mut srcs: Vec<MLoc> = Vec::new();
-    let mut dsts: Vec<MLoc> = Vec::new();
-    let mut i = 0;
-    while i < vals.len() {
-        if let Some(p) = entry_param_index(s.f, vals[i]) {
-            srcs.push(arg_loc(&s.ri, p)?);
-            dsts.push(ret_loc(&s.ri, i)?);
+/// A return block with no stack/heap effects. Its arguments may be passed
+/// through a block parameter, resolved here back to their incoming values.
+fn entry_leaf(s: &Sel, bb: BlockId, args: &[ValId]) -> Option<Vec<EntryValue>> {
+    if bb.0 == 0 {
+        return None;
+    }
+    let block = s.f.blocks.get(bb.0 as usize)?;
+    let SsaTerm::Return(vals) = &block.term else { return None };
+    if vals.len() > s.ri.rets.len() || !block.instrs.iter().all(|ins| entry_constant(ins, &s.plan.consts)) {
+        return None;
+    }
+    vals.iter().map(|&v| {
+        match block.params.iter().position(|p| *p == v) {
+            Some(i) => entry_value(s, *args.get(i)?),
+            None => entry_value(s, v),
         }
-        i += 1;
+    }).collect()
+}
+
+fn emit_entry_guard(s: &mut Sel, guard: EntryGuard, taken: bool, full: u32) {
+    match guard {
+        EntryGuard::Type(test, reg) => {
+            let leaf = new_label(s);
+            let (yes, no) = if taken { (leaf, full) } else { (full, leaf) };
+            type_guard::branches_reg(s, test, reg, yes, no, leaf);
+            emit(s, MachOp::Label(leaf));
+        }
+        EntryGuard::Compare(a, b, cond) => {
+            let mut fail = if taken { negate_cond(cond) } else { cond };
+            match (a, b) {
+                (EntryValue::Arg(a), EntryValue::Arg(b)) => emit(s, MachOp::CmpRR { a, b }),
+                (EntryValue::Arg(reg), EntryValue::Imm(bits)) =>
+                    emit_entry_immediate(s, reg, bits),
+                (EntryValue::Imm(bits), EntryValue::Arg(reg)) => {
+                    emit_entry_immediate(s, reg, bits);
+                    fail = match fail {
+                        Cond::Lt => Cond::Gt,
+                        Cond::Ge => Cond::Le,
+                        eq => eq,
+                    };
+                }
+                // Two constants never form an entry guard.
+                (EntryValue::Imm(_), EntryValue::Imm(_)) => {}
+            }
+            emit(s, MachOp::Jcc { cond: fail, label: full });
+        }
+    }
+}
+
+fn emit_entry_immediate(s: &mut Sel, reg: u8, bits: u64) {
+    if let Some(imm) = imm32(Some(bits)) {
+        emit(s, MachOp::CmpRI { a: reg, imm });
+    } else {
+        let tmp = s.ri.s0;
+        emit_const_bits(s, tmp, bits);
+        emit(s, MachOp::CmpRR { a: reg, b: tmp });
+    }
+}
+
+/// Move arguments in parallel before materializing constants, since some
+/// argument and return registers overlap.
+fn emit_entry_return(s: &mut Sel, vals: &[EntryValue]) {
+    let mut srcs = Vec::new();
+    let mut dsts = Vec::new();
+    for (i, &value) in vals.iter().enumerate() {
+        if let EntryValue::Arg(reg) = value {
+            srcs.push(MLoc::Reg(reg));
+            dsts.push(MLoc::Reg(s.ri.rets[i]));
+        }
     }
     parallel_move(s, &srcs, &dsts);
-    i = 0;
-    while i < vals.len() {
-        if entry_param_index(s.f, vals[i]).is_none() {
-            let bits = s.plan.consts[vals[i].0 as usize].unwrap_or_default();
-            let r = match ret_loc(&s.ri, i)? {
-                MLoc::Reg(r) => r,
-                _ => return Err(err("leaf fast path: return not in a register")),
-            };
-            emit(s, MachOp::MovRI { dst: r, imm: bits });
+    for (i, &value) in vals.iter().enumerate() {
+        if let EntryValue::Imm(bits) = value {
+            emit_const_bits(s, s.ri.rets[i], bits);
         }
-        i += 1;
     }
     emit(s, MachOp::Ret);
-    emit(s, MachOp::Label(lfull));
-    // Block 0 is entered only through `lfull` (the leaf test failed) unless something jumps
-    // back to it (a self tail call loops to label 0; no CFG edge may target block 0): then its
-    // own test is statically false and is not re-emitted.
-    let f = s.f;
-    let n = f.blocks[0].instrs.len();
-    let mut reentered = false;
-    let mut b = 0;
-    while b < f.blocks.len() {
-        let mut succ: Vec<BlockId> = Vec::new();
-        term_succs_of(&f.blocks[b].term, &mut succ);
-        let mut k = 0;
-        while k < succ.len() {
-            if succ[k].0 == 0 {
-                reentered = true;
-            }
-            k += 1;
-        }
-        if let SsaTerm::TailCallDirect { callee, .. } = &f.blocks[b].term {
-            if callee.0 == f.id.0 {
-                reentered = true;
-            }
-        }
-        b += 1;
-    }
-    if !reentered && s.plan.fused[0] == n - 1 {
-        s.leaf_skip = leaf as u32;
-    }
-    Ok(())
 }
 
+/// Before entering the frame, run a pure entry test and its leaf return.
+/// The non-leaf path retains the regular entry reduction charge. The leaf
+/// executes straight-line, allocation-free code and cannot close a cycle.
+fn emit_entry_fast_return(s: &mut Sel) {
+    let entry = &s.f.blocks[0];
+    let test = s.plan.fused[0];
+    if test == usize::MAX || test == 0
+        || !matches!(entry.instrs[0], SsaInstr::RedsCheck { cost: 1..=4095 })
+        || !entry.instrs[1..test].iter().all(|ins| entry_constant(ins, &s.plan.consts))
+    {
+        return;
+    }
+    let Some(guard) = entry_guard(s, &entry.instrs[test]) else {
+        return;
+    };
+    let SsaTerm::Branch {
+        then_bb,
+        then_args,
+        else_bb,
+        else_args,
+        ..
+    } = &entry.term else {
+        return;
+    };
+    if then_bb == else_bb { return; }
+    let (leaf, taken, vals) = if let Some(vals) = entry_leaf(s, *then_bb, then_args) {
+        (*then_bb, true, vals)
+    } else if let Some(vals) = entry_leaf(s, *else_bb, else_args) {
+        (*else_bb, false, vals)
+    } else {
+        return;
+    };
+    let full = new_label(s);
+    emit_entry_guard(s, guard, taken, full);
+    emit_entry_return(s, &vals);
+    emit(s, MachOp::Label(full));
+
+    // The framed test is dead when only the prologue can enter block 0.
+    // The predecessor counts already include exceptional control-flow edges.
+    let self_tail_call = s.f.blocks.iter().any(|b| {
+        matches!(b.term, SsaTerm::TailCallDirect { callee, .. } if callee == s.f.id)
+    });
+    if s.plan.npred[0] == 0 && !self_tail_call {
+        s.leaf_skip = leaf.0;
+        s.elide_leaf = s.plan.npred[leaf.0 as usize] == 1;
+    }
+}
 // ---------------------------------------------------------------------------------------------
 // Exception-free functions.
 // ---------------------------------------------------------------------------------------------
@@ -8665,10 +8665,6 @@ pub fn compute_nothrow_from_summaries(sums: &[NothrowSummary]) -> Vec<bool> {
     nt
 }
 
-fn term_succs_of(t: &SsaTerm, out: &mut Vec<BlockId>) {
-    crate::opt::ir::term_succs(t, out);
-}
-
 pub fn select_and_validate(
     prog: &LowProgram,
     target: Target,
@@ -8697,8 +8693,11 @@ pub fn live_in_contains(lv: &Liveness, b: usize, v: ValId) -> bool {
 }
 
 mod binary_part;
+mod flatmap;
 mod heap_match;
 mod hot_path;
+mod match_read;
+mod match_segment;
 mod switch_opt;
 mod type_guard;
 
