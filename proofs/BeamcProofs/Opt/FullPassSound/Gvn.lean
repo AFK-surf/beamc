@@ -233,4 +233,54 @@ theorem erase_duplicate_at_pc (runtime : Runtime World) (program : Program) (sta
   change Compaction.position keep (state.frame.point.pc + 1) = _
   simp [Compaction.position_next, removed]
 
+
+/-- A register whose only remaining reads use its representative can be
+forgotten when relating an original frame to a compacted one. -/
+def forgetRegister (redundant : Nat) (regs : RegFile) : RegFile :=
+  fun slot => if slot = redundant then none else regs slot
+
+theorem read_substituted_after_forgetting (regs : RegFile) {redundant representative : Nat}
+    (distinct : representative ≠ redundant) (operand : Operand) :
+    (substituteOperand redundant representative operand).read (forgetRegister redundant regs) =
+      operand.read (restoreAlias regs redundant representative) := by
+  cases operand with
+  | constant _ => rfl
+  | param index =>
+    cases index with
+    | zero => rfl
+    | succ slot =>
+      by_cases sameSlot : slot = redundant <;>
+        simp [substituteOperand, Operand.read, forgetRegister, restoreAlias, sameSlot, distinct]
+
+/-- The written result of an omitted duplicate is invisible to the
+compacted frame once the redundant register is forgotten. -/
+theorem erase_duplicate_projected_at_pc (runtime : Runtime World) (program : Program) (state : State World)
+    (body : PrimBlock) (redundant representative : Nat) (keep : Nat → Nat → Bool)
+    (lookup : (program.blocks state.currentModule)[state.frame.point.pc]? = some (.prim body))
+    (output : body.replacements = [redundant]) (eligible : body.op.valueNumberable = true)
+    (available : Available runtime state.currentModule state.frame.regs representative body.op body.args)
+    (removed : keep state.currentModule state.frame.point.pc = false) :
+    let layout : PcLayout := fun modAtom => Compaction.position (keep modAtom)
+    let project := fun (source : State World) =>
+      layout.state (source.withRegs (forgetRegister redundant source.frame.regs))
+    ∃ after, step runtime program state = .next [] after ∧ project after = project state ∧
+      after.currentModule = state.currentModule ∧ after.frame.point.pc = state.frame.point.pc + 1 := by
+  rcases body with ⟨op, args, destinations, failure⟩
+  change destinations = [redundant] at output
+  subst destinations
+  let restored := restoreAlias state.frame.regs redundant representative
+  let after := state.advance.withRegs restored
+  have replay := erase_duplicate runtime state op args redundant representative failure eligible available
+  have takes : step runtime program state = .next [] after := by
+    simpa only [step, lookup, exec, after, restored] using replay
+  have forgotten : forgetRegister redundant restored = forgetRegister redundant state.frame.regs := by
+    funext slot
+    by_cases sameSlot : slot = redundant <;> simp [forgetRegister, restored, restoreAlias, sameSlot]
+  refine ⟨after, takes, ?_, rfl, rfl⟩
+  let layout : PcLayout := fun modAtom => Compaction.position (keep modAtom)
+  change layout.state (state.advance.withRegs (forgetRegister redundant restored)) =
+    layout.state (state.withRegs (forgetRegister redundant state.frame.regs))
+  rw [forgotten]
+  exact Compaction.omitted_advance keep (state.withRegs (forgetRegister redundant state.frame.regs)) removed
+
 end BeamcProofs.Opt.FullPassSound.Gvn
