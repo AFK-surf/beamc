@@ -16,7 +16,7 @@ use crate::process::{Proc, Process, Trap};
 use crate::record;
 use crate::scheduler;
 use crate::term::{self, Eterm};
-use crate::{bif_apps, closed_world_bifs, code_reg};
+use crate::{bif_apps, closed_world_bifs, code_reg, process_request};
 use beamc_core::abi;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -627,6 +627,7 @@ const BIF_MEMBER: usize = 2;
 const BIF_KEYFIND: usize = 3;
 const BIF_IOLIST: usize = 4;
 pub(crate) const BIF_PROCESS_INFO: usize = 5;
+pub(crate) const BIF_GARBAGE_COLLECT: usize = 6;
 
 pub(crate) fn take_trap<T: 'static>(p: &mut Process, id: usize) -> Option<Box<T>> {
     match p.trap.take() {
@@ -1407,6 +1408,20 @@ fn b_throw(_: &mut Process, a: &[Eterm]) -> BifResult {
 }
 fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
     let flag = a[0];
+    if flag == crate::atom!("monitor_nodes") {
+        return crate::dist::control::monitor_nodes(p, a[1], Eterm::NIL);
+    }
+    if flag.is_tuple() {
+        if let [kind, options] = flag.tuple_elems() {
+            if *kind == crate::atom!("monitor_nodes") {
+                return crate::dist::control::monitor_nodes(p, a[1], *options);
+            }
+        }
+    }
+    if flag == crate::atom!("async_dist") {
+        let new = bool_arg(a[1])?;
+        return Ok(Eterm::from_bool(std::mem::replace(&mut p.async_dist, new)));
+    }
     if flag == crate::atom!("trap_exit") {
         let new = bool_arg(a[1])?;
         return Ok(Eterm::from_bool(std::mem::replace(&mut p.trap_exit, new)));
@@ -1602,7 +1617,7 @@ fn b_unique_integer(p: &mut Process, _: &[Eterm]) -> BifResult {
 fn b_garbage_collect(p: &mut Process, _: &[Eterm]) -> BifResult {
     request_gc(p, true)
 }
-fn internal_garbage_collect(p: &mut Process, args: &[Eterm]) -> BifResult {
+pub(crate) fn internal_garbage_collect(p: &mut Process, args: &[Eterm]) -> BifResult {
     match args[0] {
         mode if mode == crate::atom!("major") => request_gc(p, true),
         mode if mode == crate::atom!("minor") => request_gc(p, false),

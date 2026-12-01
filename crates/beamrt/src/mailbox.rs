@@ -53,6 +53,11 @@ pub enum Signal {
         from: Eterm,
         ref_id: u64,
     },
+    MonitorDown {
+        ref_id: u64,
+        target: Eterm,
+        reason: OwnedTerm,
+    },
     Demonitor {
         from: Eterm,
         ref_id: u64,

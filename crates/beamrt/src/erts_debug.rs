@@ -292,6 +292,8 @@ pub(crate) fn set_internal_state(p: &mut Process, args: &[Eterm]) -> BifResult {
         return Err(Exc::error(atom("undef")));
     }
     match option {
+        // OTP release builds omit the compile-time ETS forced-trap facility.
+        "ets_force_trap" => Ok(atom("notsup")),
         "reds_left" => {
             let n = crate::bignum::Int::from_term(value)
                 .and_then(|n| n.to_i64())

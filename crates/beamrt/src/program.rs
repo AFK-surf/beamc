@@ -87,8 +87,9 @@ pub struct Program {
 }
 
 static PROGRAM: RwLock<Option<Program>> = RwLock::new(None);
-type Defaults = HashMap<(u64, u64), Vec<Option<Eterm>>>;
-static RECORD_DEFAULTS: RwLock<Option<Defaults>> = RwLock::new(None);
+type RecordDeclaration = (&'static record::RecordDesc, Vec<Option<Eterm>>);
+type Records = HashMap<(u64, u64), RecordDeclaration>;
+static RECORD_DECLARATIONS: RwLock<Option<Records>> = RwLock::new(None);
 
 unsafe fn rd32(p: usize) -> u32 {
     core::ptr::read_unaligned(p as *const u32)
@@ -230,7 +231,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     let rn = rd32(rt + offset_of!(TableHeader, count)) as usize;
     let entries = rt + size_of::<TableHeader>();
     let fields_base = entries + size_of::<RecordTableEntry>() * rn;
-    let mut defaults: Defaults = HashMap::new();
+    let mut declarations = Records::new();
     for i in 0..rn {
         let e = entries + size_of::<RecordTableEntry>() * i;
         let m = rd32(e + offset_of!(RecordTableEntry, mod_atom));
@@ -249,10 +250,13 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
             defs.push(has.then(|| Eterm(rd64(f + offset_of!(RecordTableField, default)))));
         }
         let (me, ne) = (Eterm::from_atom(m), Eterm::from_atom(name));
-        record::register(me, ne, exported, &fields);
-        defaults.insert((me.0, ne.0), defs);
+        let id = record::register(me, ne, exported, &fields);
+        let desc = record::desc(id).expect("record descriptor registered");
+        declarations.insert((me.0, ne.0), (desc, defs));
     }
-    *RECORD_DEFAULTS.write().unwrap_or_else(|e| e.into_inner()) = Some(defaults);
+    *RECORD_DECLARATIONS
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = Some(declarations);
     // 6. Primitive descriptors, `beamc_xret`.
     crate::prim::set_prim_table(d.prim_table);
     crate::exports::set_xret(d.xret);
@@ -271,10 +275,10 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     Ok(prog)
 }
 
-/// Default values (definition order) of native record `module:name`, if the program
-/// declared it.
-pub fn record_defaults(module: Eterm, name: Eterm) -> Option<Vec<Option<Eterm>>> {
-    RECORD_DEFAULTS
+/// The definition and its defaults from the linked module. ETF and
+/// records:create/4 can intern different shapes with the same qualified name.
+pub(crate) fn record_declaration(module: Eterm, name: Eterm) -> Option<RecordDeclaration> {
+    RECORD_DECLARATIONS
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()?

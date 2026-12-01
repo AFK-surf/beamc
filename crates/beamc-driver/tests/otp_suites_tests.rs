@@ -169,6 +169,96 @@ fn otp29_official_suite_smoke() {
 }
 
 #[test]
+fn otp29_unblock_differential() {
+    let Some(bin) = env::var_os("BEAMC_OTP_BIN").map(PathBuf::from) else {
+        eprintln!("Set BEAMC_OTP_BIN to the pinned OTP release bin directory");
+        return;
+    };
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock before Unix epoch")
+        .as_nanos();
+    let output_dir = env::temp_dir().join(format!("beamc-otp29-unblock-{}-{nonce}", process::id()));
+    fs::create_dir(&output_dir).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/e2e_fixtures/otp29_unblock.erl");
+    let erl = bin.join("erl");
+    let erlc = bin.join("erlc");
+    let run = |command: &mut Command| {
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{command:?}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+    run(Command::new(erlc)
+        .env("ERL_FLAGS", "+S 2:2")
+        .arg("-o")
+        .arg(&output_dir)
+        .arg(source));
+    let stock = run(Command::new(&erl)
+        .args(["+S", "2:2", "-noshell", "-pa"])
+        .arg(&output_dir)
+        .args([
+            "-eval",
+            r#"
+                Root = code:root_dir(),
+                {ok, <<"29.1.2\n">>} =
+                    file:read_file(filename:join([Root,"releases","29","OTP_VERSION"])),
+                [Dir] = init:get_plain_arguments(),
+                otp29_unblock:main([Dir]),
+                halt().
+            "#,
+            "-extra",
+        ])
+        .arg(&output_dir));
+    let deps = run(Command::new(erl).args([
+        "+S",
+        "2:2",
+        "-noshell",
+        "-eval",
+        r#"lists:foreach(fun(M) -> io:format("beam=~s~n", [code:which(M)]) end,
+                             [net_kernel, lists, maps]), halt()."#,
+    ]));
+    let deps = String::from_utf8(deps).unwrap();
+    let deps: Vec<_> = deps
+        .lines()
+        .filter_map(|line| line.strip_prefix("beam="))
+        .collect();
+    assert_eq!(deps.len(), 3);
+    let exe = output_dir.join("otp29_unblock");
+    run(Command::new(env!("CARGO_BIN_EXE_beamc"))
+        .args([
+            "--emit",
+            "exe",
+            "--entry",
+            "otp29_unblock:main/1",
+            "--runtime",
+        ])
+        .arg(runtime_archive())
+        .arg("-o")
+        .arg(&exe)
+        .arg(output_dir.join("otp29_unblock.beam"))
+        .args(deps));
+    let native = run(Command::new(exe)
+        .env("BEAMRT_CODE_PATH", &output_dir)
+        .arg(&output_dir));
+    let sentinel = b"otp29_unblock_ok";
+    for output in [&stock, &native] {
+        assert!(
+            output
+                .split(|&byte| byte == b'\n')
+                .any(|line| line.strip_suffix(b"\r").unwrap_or(line) == sentinel),
+            "{}",
+            String::from_utf8_lossy(output)
+        );
+    }
+    fs::remove_dir_all(output_dir).unwrap();
+}
+
+#[test]
 fn otp29_bif_registry() {
     if env::var_os("BEAMC_OTP_BIF_MATRIX").is_none_or(|value| value != "1") {
         return;

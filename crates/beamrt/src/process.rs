@@ -276,7 +276,11 @@ pub type RustBody = Box<dyn FnOnce(&mut Proc) + Send + 'static>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MonEntry {
     /// This process monitors `target` (we created `ref_id`).
-    Out { ref_id: u64, target: Eterm },
+    Out {
+        ref_id: u64,
+        target: Eterm,
+        registered_name: Option<Eterm>,
+    },
     /// `watcher` monitors this process.
     In { ref_id: u64, watcher: Eterm },
 }
@@ -347,6 +351,7 @@ pub struct Process {
     pub(crate) system_tasks: Vec<crate::process_request::Request>,
     pub monitors: Vec<MonEntry>,
     pub trap_exit: bool,
+    pub(crate) async_dist: bool,
     /// Final exit reason (owned off-heap so it survives heap release).
     pub exit_reason: Option<OwnedTerm>,
     /// Set when an exit signal killed the process; acted upon at the next safe point.
@@ -508,6 +513,7 @@ impl Process {
             system_tasks: Vec::new(),
             monitors: Vec::new(),
             trap_exit: false,
+            async_dist: false,
             exit_reason: None,
             pending_exit: None,
             name: None,

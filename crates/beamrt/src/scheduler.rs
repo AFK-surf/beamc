@@ -1205,6 +1205,7 @@ fn make_process(
             parent.monitors.push(MonEntry::Out {
                 ref_id: rid,
                 target: p.pid(),
+                registered_name: None,
             });
             p.monitors.push(MonEntry::In {
                 ref_id: rid,
@@ -1507,15 +1508,35 @@ fn exit_msg(from: Eterm, reason: Eterm) -> OwnedTerm {
 }
 
 pub(crate) fn port_down(pid: Eterm, reference: u64, port: Eterm, reason: Eterm) {
-    deliver_owned(pid, down_msg(reference, pid.pid_id(), port, reason));
+    send_monitor_down(pid, reference, port, reason);
 }
 
-fn down_msg(ref_id: u64, watcher: u64, who: Eterm, reason: Eterm) -> OwnedTerm {
+fn send_monitor_down(watcher: Eterm, ref_id: u64, target: Eterm, reason: Eterm) {
+    if let Some(process) = lookup(watcher.pid_id()) {
+        push_signal(
+            &process,
+            Signal::MonitorDown {
+                ref_id,
+                target,
+                reason: OwnedTerm::copy_of(reason),
+            },
+            false,
+        );
+    }
+}
+
+fn down_msg(
+    ref_id: u64,
+    watcher: u64,
+    target: Eterm,
+    name: Option<Eterm>,
+    reason: Eterm,
+) -> OwnedTerm {
     let tag = take_monitor_tag(ref_id);
     OwnedTerm::build(|f| {
         let r = heap::copy_term(reason, f);
         let mref = heap::make_ref(f, ref_id, watcher);
-        let kind = if who.is_port() {
+        let kind = if target.is_port() {
             crate::atom!("port")
         } else {
             crate::atom!("process")
@@ -1524,7 +1545,10 @@ fn down_msg(ref_id: u64, watcher: u64, who: Eterm, reason: Eterm) -> OwnedTerm {
             Some(t) => heap::copy_term(t.term, f),
             None => crate::atom!("DOWN"),
         };
-        heap::make_tuple(f, &[tag, mref, kind, who, r])
+        let object = name.map_or(target, |name| {
+            heap::make_tuple(f, &[name, crate::term::local_node()])
+        });
+        heap::make_tuple(f, &[tag, mref, kind, object, r])
     })
 }
 
@@ -1638,6 +1662,19 @@ fn handle_signal(p: &mut Process, s: Signal) {
             ref_id,
             watcher: from,
         }),
+        Signal::MonitorDown {
+            ref_id,
+            target,
+            reason,
+        } => {
+            if let Some(MonEntry::Out {
+                registered_name, ..
+            }) = remove_monitor(p, ref_id)
+            {
+                let msg = down_msg(ref_id, p.id, target, registered_name, reason.term);
+                p.mbox.push(msg, false);
+            }
+        }
         Signal::Demonitor { ref_id, .. } => p
             .monitors
             .retain(|m| !matches!(m, MonEntry::In { ref_id: r, .. } if *r == ref_id)),
@@ -1653,7 +1690,7 @@ pub fn answer_dead_signals(id: u64, sigs: Vec<Signal>) {
             Signal::ProcessRequest(request) | Signal::SystemTask(request) => request.run(None),
             Signal::Link { from } => send_exit(me, from, noproc, true),
             Signal::Monitor { from, ref_id } if from.is_local_pid() => {
-                deliver_owned(from, down_msg(ref_id, from.pid_id(), me, noproc));
+                send_monitor_down(from, ref_id, me, noproc);
             }
             _ => {}
         }
@@ -1719,6 +1756,7 @@ pub fn monitor_tagged(p: &mut Process, target: Eterm, tag: Option<Eterm>) -> Ete
     p.monitors.push(MonEntry::Out {
         ref_id: rid,
         target: resolved,
+        registered_name: target.is_atom().then_some(target),
     });
     let alive = if resolved.is_local_port() {
         crate::port::monitor(resolved, p.pid(), rid)
@@ -1739,7 +1777,13 @@ pub fn monitor_tagged(p: &mut Process, target: Eterm, tag: Option<Eterm>) -> Ete
     };
     if !alive {
         p.monitors.pop();
-        let m = down_msg(rid, p.id, resolved, crate::atom!("noproc"));
+        let m = down_msg(
+            rid,
+            p.id,
+            resolved,
+            target.is_atom().then_some(target),
+            crate::atom!("noproc"),
+        );
         p.mbox.push(m, false);
     }
     mref
@@ -1760,7 +1804,7 @@ pub fn has_monitor(p: &Process, rid: u64) -> bool {
         .any(|m| matches!(m, MonEntry::Out { ref_id, .. } if *ref_id == rid))
 }
 
-fn demonitor_id(p: &mut Process, rid: u64) -> bool {
+fn remove_monitor(p: &mut Process, rid: u64) -> Option<MonEntry> {
     // A `monitor/3` alias in `demonitor` / `reply_demonitor` mode goes with the monitor.
     if let Some(i) = p.monitor_aliases.iter().position(|m| m.0 == rid) {
         if p.monitor_aliases[i].1 != AliasMode::ExplicitUnalias {
@@ -1768,15 +1812,16 @@ fn demonitor_id(p: &mut Process, rid: u64) -> bool {
             p.aliases.retain(|a| a.0 != rid);
         }
     }
-    drop(take_monitor_tag(rid));
-    let Some(pos) = p
+    let pos = p
         .monitors
         .iter()
-        .position(|m| matches!(m, MonEntry::Out { ref_id, .. } if *ref_id == rid))
-    else {
-        return false;
-    };
-    if let MonEntry::Out { target, .. } = p.monitors.remove(pos) {
+        .position(|m| matches!(m, MonEntry::Out { ref_id, .. } if *ref_id == rid))?;
+    Some(p.monitors.remove(pos))
+}
+
+fn demonitor_id(p: &mut Process, rid: u64) -> bool {
+    drop(take_monitor_tag(rid));
+    if let Some(MonEntry::Out { target, .. }) = remove_monitor(p, rid) {
         if target.is_local_port() {
             crate::port::demonitor(target, rid);
         } else if target.is_local_pid() {
@@ -1791,8 +1836,9 @@ fn demonitor_id(p: &mut Process, rid: u64) -> bool {
                 );
             }
         }
+        return true;
     }
-    true
+    false
 }
 
 /// `alias()` / `alias([priority])`.
@@ -1975,10 +2021,10 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
         match m {
             MonEntry::In { ref_id, watcher } => {
                 if watcher.is_local_pid() {
-                    deliver_owned(watcher, down_msg(ref_id, watcher.pid_id(), me, r));
+                    send_monitor_down(watcher, ref_id, me, r);
                 }
             }
-            MonEntry::Out { ref_id, target } => {
+            MonEntry::Out { ref_id, target, .. } => {
                 drop(take_monitor_tag(ref_id));
                 if target.is_local_port() {
                     crate::port::demonitor(target, ref_id);
@@ -2005,7 +2051,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
         crate::port::owner_exited(Eterm::from_port(port), me, r);
     }
     crate::net::prim_socket::owner_exited(me);
-    crate::dist::control::owner_exited(me);
+    crate::dist::control::owner_exited(me, r);
     // Memory: heap blocks, fragments, MSO references, queued messages, stack.
     p.heap = ProcHeap::new(1);
     p.mbox.clear();
