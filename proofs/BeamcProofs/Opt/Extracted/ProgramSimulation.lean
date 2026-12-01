@@ -1,9 +1,11 @@
-import BeamcProofs.Opt.Extracted.CoreToFullSsa
+import BeamcProofs.Opt.Extracted.InstDceFull
 
 namespace BeamcProofs.Opt.Extracted.ProgramSimulation
 
 open Spec FullMachine FullSsa FullPassSound
-open CoreToFullSsa (codeAt)
+open BeamcCore.Opt
+open CoreToFullSsa (codeAt operand slot slot_injective)
+open InstDceFull (readArguments writeArguments)
 
 /-- A finite sequence of continuing steps, with the events in execution order. -/
 inductive Steps (step : State World → TracedStep (State World)) :
@@ -136,6 +138,49 @@ theorem read_operands {mapping : Nat → Option Nat} {source target : RegFile}
   | nil => rfl
   | cons operand _ ih => simp only [List.mapM_cons, operand.read registers, ih]
 
+/-- Give each retained Rust value the slots chosen by the two actual bridge
+layouts. A register with no retained source value has no correspondence. -/
+noncomputable def valueSlots (sourceEntry targetEntry : List ssa.ValId) (retain : ssa.ValId → Prop)
+    (sourceReg : Nat) : Option Nat := by
+  classical
+  exact if chosen : ∃ id, slot sourceEntry id = sourceReg ∧ retain id then
+    some (slot targetEntry (Classical.choose chosen)) else none
+
+theorem valueSlots_spec (sourceEntry targetEntry : List ssa.ValId) (retain : ssa.ValId → Prop)
+    (sourceReg targetReg : Nat) :
+    valueSlots sourceEntry targetEntry retain sourceReg = some targetReg ↔
+      ∃ id, retain id ∧ slot sourceEntry id = sourceReg ∧ slot targetEntry id = targetReg := by
+  classical
+  unfold valueSlots
+  split
+  · rename_i chosen
+    obtain ⟨sourceSlot, kept⟩ := Classical.choose_spec chosen
+    constructor
+    · exact fun landed => ⟨Classical.choose chosen, kept, sourceSlot, Option.some.inj landed⟩
+    · rintro ⟨id, _, left, right⟩
+      have same := slot_injective sourceEntry (sourceSlot.trans left.symm)
+      exact congrArg some (by simpa only [same] using right)
+  · rename_i missing
+    constructor
+    · intro impossible
+      cases impossible
+    · rintro ⟨id, kept, left, _⟩
+      exact False.elim (missing ⟨id, left, kept⟩)
+
+theorem valueSlots_injective (sourceEntry targetEntry : List ssa.ValId) (retain : ssa.ValId → Prop)
+    {left right dest : Nat} (first : valueSlots sourceEntry targetEntry retain left = some dest)
+    (second : valueSlots sourceEntry targetEntry retain right = some dest) : left = right := by
+  obtain ⟨a, _, fromA, toA⟩ := (valueSlots_spec sourceEntry targetEntry retain left dest).mp first
+  obtain ⟨b, _, fromB, toB⟩ := (valueSlots_spec sourceEntry targetEntry retain right dest).mp second
+  have same := slot_injective targetEntry (toA.trans toB.symm)
+  exact fromA.symm.trans ((congrArg (slot sourceEntry) same).trans fromB)
+
+theorem operand_agreement_of_retained {sourceEntry targetEntry : List ssa.ValId}
+    {retain : ssa.ValId → Prop} {id : ssa.ValId} (kept : retain id) :
+    OperandAgreement (valueSlots sourceEntry targetEntry retain)
+      (operand sourceEntry id) (operand targetEntry id) :=
+  .register ((valueSlots_spec sourceEntry targetEntry retain _ _).mpr ⟨id, kept, rfl, rfl⟩)
+
 structure FrameAgreement (layout : Relocation) (source target : Frame) : Prop where
   location : layout.points source.point target.point
   regs : Registers (layout.slots source.point target.point) source.regs target.regs
@@ -236,45 +281,65 @@ theorem return_values {layout : Relocation} {s t : State World}
         · exact ⟨{ saved.frame with regs := regs }, rest, related.process⟩
       · exact True.intro
 
-private theorem charge_events (slice budget : Nat) :
-    eraseRuntimeEvents (charge slice budget 1).1 = [] := by
+private theorem charge_events (slice budget cost : Nat) :
+    eraseRuntimeEvents (charge slice budget cost).1 = [] := by
   unfold charge
   split <;> simp [yieldTrace, eraseRuntimeEvents]
 
-/-- Call entry stores a continuation at the relocated return PC. This also
+/-- The stack installed by a call. The caller resumes at the instruction
+after the call with the original destination convention. -/
+def callStack (s : State World) : CallMode → List Continuation
+  | .tail => s.stack
+  | .keep dst => ⟨s.advance.frame, dst, none⟩ :: s.stack
+  | .keepMany dsts => ⟨s.advance.frame, 0, some dsts⟩ :: s.stack
+
+private theorem charged_entry (runtime : Runtime World) {layout : Relocation} {s t : State World}
+    {sourceStep : State World → TracedStep (State World)} {sp tp : Point} {args : List FullVal}
+    {sm tm : CallMode} {events : Trace} (related : StateAgreement layout s t)
+    (entry : FrameAgreement layout ⟨sp, fun i => args[i]?, [], none⟩
+      ⟨tp, fun i => args[i]?, [], none⟩)
+    (saved : List.Forall₂ (ContinuationAgreement layout) (callStack s sm) (callStack t tm))
+    (left : sourceStep s = ((enterCall (s.charge runtime 1).2 sp args sm).prepend events).prepend
+      (s.charge runtime 1).1) :
+    MatchStep sourceStep (StateAgreement layout) s
+      (((enterCall (t.charge runtime 1).2 tp args tm).prepend events).prepend (t.charge runtime 1).1) := by
+  let sb := charge runtime.sliceReds s.process.reds 1
+  let tb := charge runtime.sliceReds t.process.reds 1
+  let sn : State World := ⟨⟨sp, fun i => args[i]?, [], none⟩, callStack s sm,
+    { s.process with reds := sb.2 }⟩
+  let tn : State World := ⟨⟨tp, fun i => args[i]?, [], none⟩, callStack t tm,
+    { t.process with reds := tb.2 }⟩
+  have sourceRun : sourceStep s = .next (sb.1 ++ (events ++ [])) sn := by
+    cases sm <;> simpa only [enterCall, State.charge, State.advance, State.atPc,
+      TracedStep.prepend, callStack, sn, sb] using left
+  have targetRun : ((enterCall (t.charge runtime 1).2 tp args tm).prepend events).prepend
+      (t.charge runtime 1).1 = .next (tb.1 ++ (events ++ [])) tn := by
+    cases tm <;> rfl
+  rw [targetRun]
+  refine ⟨_, sn, by simpa only [List.append_nil] using Steps.next sourceRun (.refl sn),
+    ?_, ⟨entry, saved, related.process⟩⟩
+  simp only [List.append_nil, eraseRuntimeEvents_append, sb, tb, charge_events, List.nil_append]
+
+private theorem prepend_nil (step : TracedStep α) : step.prepend [] = step := by
+  cases step <;> rfl
+
+/-- A local call stores a continuation at the relocated return PC. This also
 applies to a worker once its argument representations have been checked. -/
-theorem call_local_many {layout : Relocation} {s t : State World}
+theorem call_local {layout : Relocation} {s t : State World}
     {sourceStep : State World → TracedStep (State World)} (runtime : Runtime World)
     (related : StateAgreement layout s t) (sourcePc targetPc : Nat) (args : List FullVal)
-    (sourceDsts targetDsts : List Nat)
+    (sm tm : CallMode)
     (entry : FrameAgreement layout
       ⟨⟨s.currentModule, sourcePc⟩, fun index => args[index]?, [], none⟩
       ⟨⟨t.currentModule, targetPc⟩, fun index => args[index]?, [], none⟩)
-    (saved : ContinuationAgreement layout
-      ⟨s.advance.frame, 0, some sourceDsts⟩ ⟨t.advance.frame, 0, some targetDsts⟩)
-    (source : sourceStep s = callLocal runtime s sourcePc args (.keepMany sourceDsts)) :
-    MatchStep sourceStep (StateAgreement layout) s
-      (callLocal runtime t targetPc args (.keepMany targetDsts)) := by
-  let chargeSource := charge runtime.sliceReds s.process.reds 1
-  let chargeTarget := charge runtime.sliceReds t.process.reds 1
-  let sourceNext : State World :=
-    ⟨⟨⟨s.currentModule, sourcePc⟩, fun index => args[index]?, [], none⟩,
-      ⟨s.advance.frame, 0, some sourceDsts⟩ :: s.stack, { s.process with reds := chargeSource.2 }⟩
-  let targetNext : State World :=
-    ⟨⟨⟨t.currentModule, targetPc⟩, fun index => args[index]?, [], none⟩,
-      ⟨t.advance.frame, 0, some targetDsts⟩ :: t.stack, { t.process with reds := chargeTarget.2 }⟩
-  have left : sourceStep s = .next chargeSource.1 sourceNext := by
-    simpa [callLocal, enterCall, State.charge, State.advance, State.atPc, State.currentModule, TracedStep.prepend,
-      sourceNext, chargeSource] using source
-  have right : callLocal runtime t targetPc args (.keepMany targetDsts) =
-      .next chargeTarget.1 targetNext := by
-    simp [callLocal, enterCall, State.charge, State.advance, State.atPc, State.currentModule, TracedStep.prepend,
-      targetNext, chargeTarget]
-  rw [right]
-  refine ⟨chargeSource.1, sourceNext, ?_, ?_, ⟨entry, .cons saved related.stack, ?_⟩⟩
-  · simpa only [List.append_nil] using Steps.next left (.refl sourceNext)
-  · exact (charge_events _ _).trans (charge_events _ _).symm
-  · exact related.process
+    (saved : List.Forall₂ (ContinuationAgreement layout) (callStack s sm) (callStack t tm))
+    (source : sourceStep s = callLocal runtime s sourcePc args sm) :
+    MatchStep sourceStep (StateAgreement layout) s (callLocal runtime t targetPc args tm) := by
+  have left : sourceStep s = ((enterCall (s.charge runtime 1).2
+      ⟨s.currentModule, sourcePc⟩ args sm).prepend []).prepend (s.charge runtime 1).1 := by
+    simpa only [callLocal, State.charge, State.currentModule, prepend_nil] using source
+  have matched := charged_entry runtime related entry saved left
+  simpa only [callLocal, State.charge, State.currentModule, prepend_nil] using matched
 
 /-- The translated return uses the frame's relocated operand slots, then
 restores the continuation through its own resumption layout. -/
@@ -302,38 +367,37 @@ theorem return_match (runtime : Runtime World) (source target : Program)
       | some block => FullSsa.exec runtime source s block) = _
     simp only [sourceCode, FullSsa.exec, FullSsa.execTerm, reads, evaluated]
 
-def localMany (pc : Nat) (reps : Option (List CallRep)) (args : List Operand)
-    (destinations : List Nat) : Term :=
+def localCallTerm (pc : Nat) (reps : Option (List CallRep)) (args : List Operand)
+    (mode : CallMode) : Term :=
   match reps with
-  | none => .callDirect pc args (.keepMany destinations)
-  | some parameters => .callWorker pc parameters args (.keepMany destinations)
+  | none => .callDirect pc args mode
+  | some parameters => .callWorker pc parameters args mode
 
 /-- Boxed direct calls and workers read the same arguments before saving the
 relocated caller. The same worker signature accepts or rejects both reads. -/
 theorem local_call_match (runtime : Runtime World) (source target : Program)
     {layout : Relocation} {s t : State World} (related : StateAgreement layout s t)
     {sourcePc targetPc : Nat} {reps : Option (List CallRep)} {before after : List Operand}
-    {sourceDsts targetDsts : List Nat}
+    {sm tm : CallMode}
     (operands : List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point))
       before after)
-    (sourceCode : codeAt source s = some (.control (localMany sourcePc reps before sourceDsts)))
-    (targetCode : codeAt target t = some (.control (localMany targetPc reps after targetDsts)))
+    (sourceCode : codeAt source s = some (.control (localCallTerm sourcePc reps before sm)))
+    (targetCode : codeAt target t = some (.control (localCallTerm targetPc reps after tm)))
     (entry : ∀ args : List FullVal, FrameAgreement layout
       ⟨⟨s.currentModule, sourcePc⟩, fun index => args[index]?, [], none⟩
       ⟨⟨t.currentModule, targetPc⟩, fun index => args[index]?, [], none⟩)
-    (saved : ContinuationAgreement layout
-      ⟨s.advance.frame, 0, some sourceDsts⟩ ⟨t.advance.frame, 0, some targetDsts⟩) :
+    (saved : List.Forall₂ (ContinuationAgreement layout) (callStack s sm) (callStack t tm)) :
     MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
       (FullSsa.step runtime target t) := by
   have reads := read_operands operands related.frame.regs
   have left : FullSsa.step runtime source s =
-      FullSsa.execTerm runtime source s (localMany sourcePc reps before sourceDsts) := by
+      FullSsa.execTerm runtime source s (localCallTerm sourcePc reps before sm) := by
     change (match codeAt source s with
       | none => TracedStep.stuck
       | some block => FullSsa.exec runtime source s block) = _
     simp only [sourceCode, FullSsa.exec]
   have right : FullSsa.step runtime target t =
-      FullSsa.execTerm runtime target t (localMany targetPc reps after targetDsts) := by
+      FullSsa.execTerm runtime target t (localCallTerm targetPc reps after tm) := by
     change (match codeAt target t with
       | none => TracedStep.stuck
       | some block => FullSsa.exec runtime target t block) = _
@@ -342,19 +406,505 @@ theorem local_call_match (runtime : Runtime World) (source target : Program)
   cases reps with
   | none =>
     cases evaluated : after.mapM (Operand.read t.frame.regs) with
-    | none => simp [localMany, FullSsa.execTerm, evaluated, MatchStep]
+    | none => simp [localCallTerm, FullSsa.execTerm, evaluated, MatchStep]
     | some args =>
-      simp only [localMany, FullSsa.execTerm, evaluated]
-      apply call_local_many runtime related _ _ args _ _ (entry args) saved
-      simpa only [localMany, FullSsa.execTerm, reads, evaluated] using left
+      simp only [localCallTerm, FullSsa.execTerm, evaluated]
+      apply call_local runtime related _ _ args _ _ (entry args) saved
+      simpa only [localCallTerm, FullSsa.execTerm, reads, evaluated] using left
   | some parameters =>
     cases evaluated : after.mapM (Operand.read t.frame.regs) with
-    | none => simp [localMany, FullSsa.execTerm, evaluated, MatchStep]
+    | none => simp [localCallTerm, FullSsa.execTerm, evaluated, MatchStep]
     | some args =>
       by_cases accepted : CallRep.acceptsAll parameters args = true
-      · simp only [localMany, FullSsa.execTerm, evaluated, accepted, ↓reduceIte]
-        apply call_local_many runtime related _ _ args _ _ (entry args) saved
-        simpa only [localMany, FullSsa.execTerm, reads, evaluated, accepted, ↓reduceIte] using left
-      · simp [localMany, FullSsa.execTerm, evaluated, accepted, MatchStep]
+      · simp only [localCallTerm, FullSsa.execTerm, evaluated, accepted, ↓reduceIte]
+        apply call_local runtime related _ _ args _ _ (entry args) saved
+        simpa only [localCallTerm, FullSsa.execTerm, reads, evaluated, accepted, ↓reduceIte] using left
+      · simp [localCallTerm, FullSsa.execTerm, evaluated, accepted, MatchStep]
+
+/-- A first-class local function keeps its identity and captures even when
+the entry PC resolved through the linked fun table changes. -/
+theorem closure_call_match (runtime : Runtime World) (source target : Program)
+    {layout : Relocation} {s t : State World} (related : StateAgreement layout s t)
+    {sf tf : Operand} {sa ta : List Operand} {sm tm : CallMode}
+    {modAtom index arity : Nat} {args captures : List FullVal} {sourceEntry targetEntry : LocalFunEntry}
+    (sourceCode : codeAt source s = some (.control (.callClosure sf sa sm)))
+    (targetCode : codeAt target t = some (.control (.callClosure tf ta tm)))
+    (funCorresponds : OperandAgreement (layout.slots s.frame.point t.frame.point) sf tf)
+    (operands : List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point)) sa ta)
+    (funRead : tf.read t.frame.regs = some (.fn (.local modAtom index arity) captures))
+    (argRead : ta.mapM (Operand.read t.frame.regs) = some args)
+    (correctArity : args.length = arity)
+    (sourceFun : source.funs modAtom index = some sourceEntry)
+    (targetFun : target.funs modAtom index = some targetEntry)
+    (ss : sourceEntry.signature = ⟨arity, captures.length⟩)
+    (ts : targetEntry.signature = ⟨arity, captures.length⟩)
+    (entry : FrameAgreement layout
+      ⟨⟨modAtom, sourceEntry.pc⟩, fun reg => (args ++ captures)[reg]?, [], none⟩
+      ⟨⟨modAtom, targetEntry.pc⟩, fun reg => (args ++ captures)[reg]?, [], none⟩)
+    (saved : List.Forall₂ (ContinuationAgreement layout) (callStack s sm) (callStack t tm)) :
+    MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
+      (FullSsa.step runtime target t) := by
+  have srcFun := (funCorresponds.read related.frame.regs).trans funRead
+  have srcArgs := (read_operands operands related.frame.regs).trans argRead
+  let events : Trace := [.evFunCall (.local modAtom index arity) args]
+  have left : FullSsa.step runtime source s =
+      TracedStep.prepend (s.charge runtime 1).1 (TracedStep.prepend events
+        (enterCall (s.charge runtime 1).2 ⟨modAtom, sourceEntry.pc⟩ (args ++ captures) sm)) := by
+    change (match codeAt source s with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime source s block) = _
+    simp [sourceCode, FullSsa.exec, FullSsa.execTerm, srcFun, srcArgs, callFun, correctArity,
+      sourceFun, ss, events]
+  have right : FullSsa.step runtime target t =
+      TracedStep.prepend (t.charge runtime 1).1 (TracedStep.prepend events
+        (enterCall (t.charge runtime 1).2 ⟨modAtom, targetEntry.pc⟩ (args ++ captures) tm)) := by
+    change (match codeAt target t with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime target t block) = _
+    simp [targetCode, FullSsa.exec, FullSsa.execTerm, funRead, argRead, callFun, correctArity,
+      targetFun, ts, events]
+  rw [right]
+  exact charged_entry runtime related entry saved left
+
+/-- A direct call to a different linked module resolves the same export
+identity and can enter a different module-local PC on each side. -/
+theorem import_call_match (runtime : Runtime World) (source target : Program)
+    {layout : Relocation} {s t : State World} (related : StateAgreement layout s t)
+    {m n sp tp : Nat} {sa ta : List Operand} {sm tm : CallMode} {args : List FullVal}
+    (sourceCode : codeAt source s = some (.control (.callImport m n sa sm)))
+    (targetCode : codeAt target t = some (.control (.callImport m n ta tm)))
+    (operands : List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point)) sa ta)
+    (argRead : ta.mapM (Operand.read t.frame.regs) = some args)
+    (sourceExport : source.exports m n args.length = .function sp)
+    (targetExport : target.exports m n args.length = .function tp)
+    (entry : FrameAgreement layout ⟨⟨m, sp⟩, fun reg => args[reg]?, [], none⟩
+      ⟨⟨m, tp⟩, fun reg => args[reg]?, [], none⟩)
+    (saved : List.Forall₂ (ContinuationAgreement layout) (callStack s sm) (callStack t tm)) :
+    MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
+      (FullSsa.step runtime target t) := by
+  have srcArgs := (read_operands operands related.frame.regs).trans argRead
+  have left : FullSsa.step runtime source s =
+      TracedStep.prepend (s.charge runtime 1).1 (TracedStep.prepend []
+        (enterCall (s.charge runtime 1).2 ⟨m, sp⟩ args sm)) := by
+    change (match codeAt source s with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime source s block) = _
+    cases sm <;> simp [sourceCode, FullSsa.exec, FullSsa.execTerm, srcArgs, callExt,
+      invokeExport, sourceExport, enterCall, State.charge, TracedStep.prepend]
+  have right : FullSsa.step runtime target t =
+      TracedStep.prepend (t.charge runtime 1).1 (TracedStep.prepend []
+        (enterCall (t.charge runtime 1).2 ⟨m, tp⟩ args tm)) := by
+    change (match codeAt target t with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime target t block) = _
+    cases tm <;> simp [targetCode, FullSsa.exec, FullSsa.execTerm, argRead, callExt,
+      invokeExport, targetExport, enterCall, State.charge, TracedStep.prepend]
+  rw [right]
+  exact charged_entry runtime related entry saved left
+
+private theorem write_many_eq_bind (regs : RegFile) (destinations : List Nat)
+    (values : List FullVal) : regs.writeMany destinations values =
+      bindResults regs destinations values := by
+  induction destinations generalizing regs values with
+  | nil => cases values <;> rfl
+  | cons dest rest ih =>
+    cases values with
+    | nil => rfl
+    | cons value remaining =>
+      have same := ih (regs.write dest value) remaining
+      simpa only [RegFile.writeMany, bindResults, List.length_cons, Nat.add_right_cancel_iff,
+        List.zip_cons_cons, List.foldl_cons] using same
+
+/-- A shared primitive advances past a potentially relocated instruction.
+The runtime results witness the checked operation, and paired writes install
+its definitions in the successor's live register slots. -/
+theorem primitive_match (runtime : Runtime World) (source target : Program)
+    {layout : Relocation} {s t : State World} (related : StateAgreement layout s t)
+    {before after : PrimBlock} {args results : List FullVal} {first last : Trace}
+    {sourceProcess targetProcess : Process World} {written : RegFile}
+    (sourceCode : codeAt source s = some (.prim before))
+    (targetCode : codeAt target t = some (.prim after))
+    (operands : List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point))
+      before.args after.args)
+    (operandsRead : after.args.mapM (Operand.read t.frame.regs) = some args)
+    (sourceEval : before.op.eval runtime s.currentModule s.process args =
+      .values results sourceProcess first)
+    (targetEval : after.op.eval runtime t.currentModule t.process args =
+      .values results targetProcess last)
+    (observed : eraseRuntimeEvents first = eraseRuntimeEvents last)
+    (sameProcess : SameProcess sourceProcess targetProcess)
+    (advanced : layout.points s.advance.frame.point t.advance.frame.point)
+    (preserved : Registers (layout.slots s.advance.frame.point t.advance.frame.point)
+      s.frame.regs t.frame.regs)
+    (destinations : List.Forall₂ (fun left right =>
+      layout.slots s.advance.frame.point t.advance.frame.point left = some right)
+      before.replacements after.replacements)
+    (targetWrite : t.frame.regs.writeMany after.replacements results = some written) :
+    MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
+      (FullSsa.step runtime target t) := by
+  have sourceRead := (read_operands operands related.frame.regs).trans operandsRead
+  obtain ⟨sourceRegs, installed, regs⟩ := preserved.writeMany
+    (layout.injective _ _) destinations targetWrite
+  rw [write_many_eq_bind] at targetWrite installed
+  let sn := ({ s with process := sourceProcess }).advance.withRegs sourceRegs
+  let tn := ({ t with process := targetProcess }).advance.withRegs written
+  have left : FullSsa.step runtime source s = .next first sn := by
+    change (match codeAt source s with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime source s block) = _
+    simp only [sourceCode, FullSsa.exec, execPrim, sourceRead, sourceEval, installed, sn]
+  have right : FullSsa.step runtime target t = .next last tn := by
+    change (match codeAt target t with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime target t block) = _
+    simp only [targetCode, FullSsa.exec, execPrim, operandsRead, targetEval, targetWrite, tn]
+  rw [right]
+  refine ⟨first, sn, by simpa only [List.append_nil] using Steps.next left (.refl sn), observed,
+    ⟨⟨advanced, regs, related.frame.sourceHandlers, related.frame.targetHandlers,
+      related.frame.sourceCaught, related.frame.targetCaught⟩, related.stack, sameProcess⟩⟩
+
+private theorem unwind_no_handlers (process : Process World) (exc : Exception)
+    (frame : Frame) (stack : List Continuation) (noneHere : frame.handlers = [])
+    (noneSaved : ∀ c ∈ stack, c.frame.handlers = []) :
+    unwind process exc frame stack = .done [.evExit exc] (.exited exc) := by
+  induction stack generalizing frame with
+  | nil => rw [unwind, noneHere]
+  | cons caller rest ih =>
+    rw [unwind, noneHere]
+    exact ih caller.frame (noneSaved caller (List.mem_cons_self ..))
+      (fun c member => noneSaved c (List.mem_cons_of_mem caller member))
+
+private theorem saved_handlers_empty {layout : Relocation} {left right : List Continuation}
+    (saved : List.Forall₂ (ContinuationAgreement layout) left right) :
+    (∀ c ∈ left, c.frame.handlers = []) ∧ (∀ c ∈ right, c.frame.handlers = []) := by
+  induction saved with
+  | nil => simp
+  | cons paired _ ih =>
+    obtain ⟨lh, rh⟩ := ih
+    exact ⟨fun c member => (List.mem_cons.mp member).elim
+      (fun same => same ▸ paired.frame.sourceHandlers) (lh c),
+      fun c member => (List.mem_cons.mp member).elim
+        (fun same => same ▸ paired.frame.targetHandlers) (rh c)⟩
+
+/-- A failure without a local failure edge unwinds all saved continuations.
+In the translated fragment none of those frames installs exception handlers. -/
+theorem primitive_raise_match (runtime : Runtime World) (source target : Program)
+    {layout : Relocation} {s t : State World} (related : StateAgreement layout s t)
+    {before after : PrimBlock} {args : List FullVal} {first last : Trace} {exc : Exception}
+    {sp tp : Process World}
+    (sourceCode : codeAt source s = some (.prim before))
+    (targetCode : codeAt target t = some (.prim after))
+    (operands : List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point))
+      before.args after.args)
+    (operandsRead : after.args.mapM (Operand.read t.frame.regs) = some args)
+    (sourceEval : before.op.eval runtime s.currentModule s.process args = .failed exc sp first)
+    (targetEval : after.op.eval runtime t.currentModule t.process args = .failed exc tp last)
+    (noSourceEdge : before.failBlock = none) (noTargetEdge : after.failBlock = none)
+    (observed : eraseRuntimeEvents first = eraseRuntimeEvents last) :
+    MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
+      (FullSsa.step runtime target t) := by
+  have sourceRead := (read_operands operands related.frame.regs).trans operandsRead
+  obtain ⟨sourceStack, targetStack⟩ := saved_handlers_empty related.stack
+  have left : FullSsa.step runtime source s = .done (first ++ [.evExit exc]) (.exited exc) := by
+    change (match codeAt source s with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime source s block) = _
+    simp only [sourceCode, FullSsa.exec, execPrim, sourceRead, sourceEval, noSourceEdge,
+      State.raise, unwind_no_handlers sp exc s.frame s.stack related.frame.sourceHandlers sourceStack,
+      TracedStep.prepend]
+  have right : FullSsa.step runtime target t = .done (last ++ [.evExit exc]) (.exited exc) := by
+    change (match codeAt target t with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime target t block) = _
+    simp only [targetCode, FullSsa.exec, execPrim, operandsRead, targetEval, noTargetEdge,
+      State.raise, unwind_no_handlers tp exc t.frame t.stack related.frame.targetHandlers targetStack,
+      TracedStep.prepend]
+  rw [right]
+  refine ⟨[], first ++ [.evExit exc], s, .refl s, left, ?_⟩
+  simp only [List.nil_append, eraseRuntimeEvents_append, observed]
+
+/-- Explicit reduction checks keep their scheduling behavior outside the
+observable trace and advance the two relocated program points. -/
+theorem check_reductions_match (runtime : Runtime World) (source target : Program)
+    {layout : Relocation} {s t : State World} (related : StateAgreement layout s t)
+    (sourceCost targetCost : Nat)
+    (sourceCode : codeAt source s = some (.control (.checkReductions sourceCost)))
+    (targetCode : codeAt target t = some (.control (.checkReductions targetCost)))
+    (advanced : layout.points s.advance.frame.point t.advance.frame.point)
+    (preserved : Registers (layout.slots s.advance.frame.point t.advance.frame.point)
+      s.frame.regs t.frame.regs) :
+    MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
+      (FullSsa.step runtime target t) := by
+  let sb := charge runtime.sliceReds s.process.reds sourceCost
+  let tb := charge runtime.sliceReds t.process.reds targetCost
+  let sn := ({ s with process := { s.process with reds := sb.2 } }).advance
+  let tn := ({ t with process := { t.process with reds := tb.2 } }).advance
+  have left : FullSsa.step runtime source s = .next sb.1 sn := by
+    change (match codeAt source s with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime source s block) = _
+    simp only [sourceCode, FullSsa.exec, FullSsa.execTerm, State.charge, sn, sb]
+  have right : FullSsa.step runtime target t = .next tb.1 tn := by
+    change (match codeAt target t with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime target t block) = _
+    simp only [targetCode, FullSsa.exec, FullSsa.execTerm, State.charge, tn, tb]
+  rw [right]
+  refine ⟨sb.1, sn, by simpa only [List.append_nil] using Steps.next left (.refl sn),
+    (charge_events _ _ _).trans (charge_events _ _ _).symm,
+    ⟨⟨advanced, preserved, related.frame.sourceHandlers, related.frame.targetHandlers,
+      related.frame.sourceCaught, related.frame.targetCaught⟩, related.stack, related.process⟩⟩
+
+private theorem readArguments_cons (regs : RegFile) (dst : Nat) (arg : Operand) (rest : List (Nat × Operand)) :
+    readArguments regs ((dst, arg) :: rest) =
+      (arg.read regs).bind (fun value => (readArguments regs rest).map ((dst, value) :: ·)) := by
+  unfold readArguments
+  simp only [List.mapM_cons, Option.bind_eq_bind]
+  cases head : arg.read regs with
+  | none => rfl
+  | some value =>
+    cases suffix : rest.mapM (fun (dst, arg) => (arg.read regs).map (dst, ·)) <;> rfl
+
+private theorem edge_bindings {readMap writeMap : Nat → Option Nat}
+    {source target : RegFile} {left right : List (Nat × Operand)}
+    (bindings : List.Forall₂ (fun a b => writeMap a.1 = some b.1 ∧
+      OperandAgreement readMap a.2 b.2) left right)
+    (reads : Registers readMap source target) {ys : List (Nat × FullVal)}
+    (evaluated : readArguments target right = some ys) :
+    ∃ xs, readArguments source left = some xs ∧ List.Forall₂
+      (fun a b => writeMap a.1 = some b.1 ∧ a.2 = b.2) xs ys := by
+  induction bindings generalizing ys with
+  | nil =>
+    have eq := Option.some.inj evaluated
+    subst ys
+    exact ⟨[], rfl, .nil⟩
+  | @cons a b left right paired rest ih =>
+    rcases a with ⟨sd, sa⟩
+    rcases b with ⟨td, ta⟩
+    obtain ⟨slot, operand⟩ := paired
+    have agree := operand.read reads
+    cases valueAt : ta.read target with
+    | none => simp [readArguments_cons, valueAt] at evaluated
+    | some v =>
+      cases tailAt : readArguments target right with
+      | none => simp [readArguments_cons, valueAt, tailAt] at evaluated
+      | some tail =>
+        have targetRow : (td, v) :: tail = ys := by
+          simpa [readArguments_cons, valueAt, tailAt] using evaluated
+        subst ys
+        obtain ⟨xs, sourceAt, updates⟩ := ih tailAt
+        refine ⟨(sd, v) :: xs, ?_, .cons ⟨slot, rfl⟩ updates⟩
+        simp [readArguments_cons, agree, valueAt, sourceAt]
+
+private theorem edge_writes_agree {mapping : Nat → Option Nat}
+    {source target : RegFile} {xs ys : List (Nat × FullVal)}
+    (updates : List.Forall₂ (fun a b => mapping a.1 = some b.1 ∧ a.2 = b.2) xs ys)
+    (initial : Registers mapping source target)
+    (injective : ∀ left right mapped, mapping left = some mapped →
+      mapping right = some mapped → left = right) :
+    Registers mapping (writeArguments source xs) (writeArguments target ys) := by
+  induction updates generalizing source target with
+  | nil => exact initial
+  | @cons a b xs ys same _ ih =>
+    rcases a with ⟨sd, sv⟩
+    rcases b with ⟨td, tv⟩
+    obtain ⟨slot, rfl⟩ := same
+    exact ih (initial.write injective slot sv)
+
+private theorem jump_frame (runtime : Runtime World) (s : State World) (pc : Nat) :
+    ∃ trace next, jump runtime s pc = .next trace next ∧ eraseRuntimeEvents trace = [] ∧
+      next.frame = (s.atPc pc).frame ∧ next.stack = s.stack ∧ SameProcess next.process s.process := by
+  unfold jump
+  split
+  · generalize chargeEq : charge runtime.sliceReds s.process.reds 1 = budget
+    cases budget with
+    | mk trace reds =>
+      let next := ({ s with process := { s.process with reds := reds } }).atPc pc
+      refine ⟨trace, next, ?_, ?_, rfl, rfl, ?_⟩
+      · simp only [State.charge, chargeEq, next]
+      · simpa only [chargeEq] using charge_events runtime.sliceReds s.process.reds 1
+      · rfl
+  · exact ⟨[], s.atPc pc, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Matching branch arms may install arguments at different slots and may
+charge different reductions. Edge operands are read before either frame changes. -/
+theorem conditional_jump_match (runtime : Runtime World) (source target : Program)
+    {layout : Relocation} {s t : State World} (related : StateAgreement layout s t)
+    {sourceCond targetCond : Operand} {sourceYes sourceNo targetYes targetNo : Edge}
+    {choose : Bool} {targetArgs : List (Nat × FullVal)}
+    (sourceCode : codeAt source s = some (.control (.condBr sourceCond sourceYes sourceNo)))
+    (targetCode : codeAt target t = some (.control (.condBr targetCond targetYes targetNo)))
+    (test : OperandAgreement (layout.slots s.frame.point t.frame.point) sourceCond targetCond)
+    (selected : targetCond.read t.frame.regs = some (.bool choose)) :
+    let left := if choose then sourceYes else sourceNo
+    let right := if choose then targetYes else targetNo
+    let srcPoint := (s.atPc left.target).frame.point
+    let dstPoint := (t.atPc right.target).frame.point
+    readArguments t.frame.regs right.arguments = some targetArgs →
+    List.Forall₂ (fun a b => layout.slots srcPoint dstPoint a.1 = some b.1 ∧
+      OperandAgreement (layout.slots s.frame.point t.frame.point) a.2 b.2)
+      left.arguments right.arguments →
+    layout.points srcPoint dstPoint →
+    Registers (layout.slots srcPoint dstPoint) s.frame.regs t.frame.regs →
+    MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
+      (FullSsa.step runtime target t) := by
+  intro left right srcPoint dstPoint read paired landed preserved
+  have sourceSelected := (test.read related.frame.regs).trans selected
+  obtain ⟨xs, leftRead, values⟩ := edge_bindings paired related.frame.regs read
+  have regs := edge_writes_agree values preserved (layout.injective srcPoint dstPoint)
+  obtain ⟨st, sn, leftJump, leftObs, leftFrame, leftStack, leftProcess⟩ :=
+    jump_frame runtime (s.withRegs (writeArguments s.frame.regs xs)) left.target
+  obtain ⟨tt, tn, rightJump, rightObs, rightFrame, rightStack, rightProcess⟩ :=
+    jump_frame runtime (t.withRegs (writeArguments t.frame.regs targetArgs)) right.target
+  have sourceStep : FullSsa.step runtime source s = .next st sn := by
+    change (match codeAt source s with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime source s block) = _
+    simp only [sourceCode, FullSsa.exec, FullSsa.execTerm, sourceSelected]
+    change (match readArguments s.frame.regs left.arguments with
+      | none => TracedStep.stuck
+      | some vals => jump runtime (s.withRegs (writeArguments s.frame.regs vals)) left.target) = _
+    rw [leftRead]
+    exact leftJump
+  have targetStep : FullSsa.step runtime target t = .next tt tn := by
+    change (match codeAt target t with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime target t block) = _
+    simp only [targetCode, FullSsa.exec, FullSsa.execTerm, selected]
+    change (match readArguments t.frame.regs right.arguments with
+      | none => TracedStep.stuck
+      | some vals => jump runtime (t.withRegs (writeArguments t.frame.regs vals)) right.target) = _
+    rw [read]
+    exact rightJump
+  rw [targetStep]
+  refine ⟨st, sn, by simpa only [List.append_nil] using Steps.next sourceStep (.refl sn),
+    leftObs.trans rightObs.symm, ⟨?_, ?_, ?_⟩⟩
+  · rw [leftFrame, rightFrame]
+    exact ⟨landed, regs, related.frame.sourceHandlers, related.frame.targetHandlers,
+      related.frame.sourceCaught, related.frame.targetCaught⟩
+  · simpa only [leftStack, rightStack, State.withRegs] using related.stack
+  · exact leftProcess.trans (related.process.trans rightProcess.symm)
+
+/-- Local facts at unchanged operations in a relocated program. Coverage of
+reachable points is a separate obligation for each production transform. -/
+inductive Site (runtime : Runtime World) (source target : Program) (layout : Relocation)
+    (s t : State World) : Prop where
+  | missing : codeAt target t = none → Site runtime source target layout s t
+  | returns {before after : List Operand} :
+      codeAt source s = some (.control (.retMany before)) →
+      codeAt target t = some (.control (.retMany after)) →
+      List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point)) before after →
+      Site runtime source target layout s t
+  | reductions {sourceCost targetCost : Nat} :
+      codeAt source s = some (.control (.checkReductions sourceCost)) →
+      codeAt target t = some (.control (.checkReductions targetCost)) →
+      layout.points s.advance.frame.point t.advance.frame.point →
+      Registers (layout.slots s.advance.frame.point t.advance.frame.point) s.frame.regs t.frame.regs →
+      Site runtime source target layout s t
+  | localCall {sp tp : Nat} {reps : Option (List CallRep)} {before after : List Operand}
+      {sm tm : CallMode} :
+      codeAt source s = some (.control (localCallTerm sp reps before sm)) →
+      codeAt target t = some (.control (localCallTerm tp reps after tm)) →
+      List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point)) before after →
+      (∀ args : List FullVal, FrameAgreement layout
+        ⟨⟨s.currentModule, sp⟩, fun index => args[index]?, [], none⟩
+        ⟨⟨t.currentModule, tp⟩, fun index => args[index]?, [], none⟩) →
+      List.Forall₂ (ContinuationAgreement layout) (callStack s sm) (callStack t tm) →
+      Site runtime source target layout s t
+  | closureCall {sf tf : Operand} {sa ta : List Operand} {sm tm : CallMode}
+      {m i a : Nat} {args captures : List FullVal} {se te : LocalFunEntry} :
+      codeAt source s = some (.control (.callClosure sf sa sm)) →
+      codeAt target t = some (.control (.callClosure tf ta tm)) →
+      OperandAgreement (layout.slots s.frame.point t.frame.point) sf tf →
+      List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point)) sa ta →
+      tf.read t.frame.regs = some (.fn (.local m i a) captures) →
+      ta.mapM (Operand.read t.frame.regs) = some args → args.length = a →
+      source.funs m i = some se → target.funs m i = some te →
+      se.signature = ⟨a, captures.length⟩ → te.signature = ⟨a, captures.length⟩ →
+      FrameAgreement layout ⟨⟨m, se.pc⟩, fun reg => (args ++ captures)[reg]?, [], none⟩
+        ⟨⟨m, te.pc⟩, fun reg => (args ++ captures)[reg]?, [], none⟩ →
+      List.Forall₂ (ContinuationAgreement layout) (callStack s sm) (callStack t tm) →
+      Site runtime source target layout s t
+  | importCall {m n sp tp : Nat} {sa ta : List Operand} {sm tm : CallMode} {args : List FullVal} :
+      codeAt source s = some (.control (.callImport m n sa sm)) →
+      codeAt target t = some (.control (.callImport m n ta tm)) →
+      List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point)) sa ta →
+      ta.mapM (Operand.read t.frame.regs) = some args →
+      source.exports m n args.length = .function sp → target.exports m n args.length = .function tp →
+      FrameAgreement layout ⟨⟨m, sp⟩, fun reg => args[reg]?, [], none⟩
+        ⟨⟨m, tp⟩, fun reg => args[reg]?, [], none⟩ →
+      List.Forall₂ (ContinuationAgreement layout) (callStack s sm) (callStack t tm) →
+      Site runtime source target layout s t
+  | primitive {before after : PrimBlock} {args results : List FullVal} {first last : Trace}
+      {sourceProcess targetProcess : Process World} {written : RegFile} :
+      codeAt source s = some (.prim before) → codeAt target t = some (.prim after) →
+      List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point)) before.args after.args →
+      after.args.mapM (Operand.read t.frame.regs) = some args →
+      before.op.eval runtime s.currentModule s.process args = .values results sourceProcess first →
+      after.op.eval runtime t.currentModule t.process args = .values results targetProcess last →
+      eraseRuntimeEvents first = eraseRuntimeEvents last → SameProcess sourceProcess targetProcess →
+      layout.points s.advance.frame.point t.advance.frame.point →
+      Registers (layout.slots s.advance.frame.point t.advance.frame.point) s.frame.regs t.frame.regs →
+      List.Forall₂ (fun l r => layout.slots s.advance.frame.point t.advance.frame.point l = some r)
+        before.replacements after.replacements →
+      t.frame.regs.writeMany after.replacements results = some written →
+      Site runtime source target layout s t
+  | raisePrimitive {before after : PrimBlock} {args : List FullVal} {first last : Trace} {exc : Exception}
+      {sp tp : Process World} :
+      codeAt source s = some (.prim before) → codeAt target t = some (.prim after) →
+      List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point)) before.args after.args →
+      after.args.mapM (Operand.read t.frame.regs) = some args →
+      before.op.eval runtime s.currentModule s.process args = .failed exc sp first →
+      after.op.eval runtime t.currentModule t.process args = .failed exc tp last →
+      before.failBlock = none → after.failBlock = none → eraseRuntimeEvents first = eraseRuntimeEvents last →
+      Site runtime source target layout s t
+  | conditional {sourceCond targetCond : Operand} {sy sn ty tn : Edge} {choose : Bool}
+      {read : List (Nat × FullVal)} :
+      codeAt source s = some (.control (.condBr sourceCond sy sn)) →
+      codeAt target t = some (.control (.condBr targetCond ty tn)) →
+      OperandAgreement (layout.slots s.frame.point t.frame.point) sourceCond targetCond →
+      targetCond.read t.frame.regs = some (.bool choose) →
+      (let left := if choose then sy else sn
+       let right := if choose then ty else tn
+       let src := (s.atPc left.target).frame.point
+       let dst := (t.atPc right.target).frame.point
+       readArguments t.frame.regs right.arguments = some read ∧
+       List.Forall₂ (fun a b => layout.slots src dst a.1 = some b.1 ∧
+         OperandAgreement (layout.slots s.frame.point t.frame.point) a.2 b.2)
+         left.arguments right.arguments ∧
+       layout.points src dst ∧ Registers (layout.slots src dst) s.frame.regs t.frame.regs) →
+      Site runtime source target layout s t
+
+theorem Site.match_step {runtime : Runtime World} {source target : Program} {layout : Relocation}
+    {s t : State World} (site : Site runtime source target layout s t)
+    (related : StateAgreement layout s t) :
+    MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
+      (FullSsa.step runtime target t) := by
+  cases site with
+  | missing absent =>
+    change MatchStep _ _ s (match codeAt target t with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime target t block)
+    simp only [absent, MatchStep]
+  | returns before after operands => exact return_match runtime source target related operands before after
+  | reductions before after advance regs =>
+    exact check_reductions_match runtime source target related _ _ before after advance regs
+  | localCall before after operands entry saved =>
+    exact local_call_match runtime source target related operands before after entry saved
+  | closureCall before after funCorresponds operands funRead argRead arity sf tf ss ts entry saved =>
+    exact closure_call_match runtime source target related before after funCorresponds operands funRead argRead
+      arity sf tf ss ts entry saved
+  | importCall before after operands args sourceExport targetExport entry saved =>
+    exact import_call_match runtime source target related before after operands args
+      sourceExport targetExport entry saved
+  | primitive before after operands read evaluated projected events process pc regs defs written =>
+    exact primitive_match runtime source target related before after operands read evaluated projected
+      events process pc regs defs written
+  | raisePrimitive before after operands read evaluated projected sourceEdge targetEdge events =>
+    exact primitive_raise_match runtime source target related before after operands read evaluated projected
+      sourceEdge targetEdge events
+  | conditional before after test selected edge =>
+    obtain ⟨read, bindings, landed, regs⟩ := edge
+    exact conditional_jump_match runtime source target related before after test selected read bindings landed regs
 
 end BeamcProofs.Opt.Extracted.ProgramSimulation

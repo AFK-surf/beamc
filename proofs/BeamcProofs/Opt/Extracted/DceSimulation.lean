@@ -49,9 +49,10 @@ theorem RemovedPrefix.execute {runtime : Runtime World} {source : Program}
       Agree (liveSlot entry live) finish.frame.regs regs ∧
       finish.frame.point.modAtom = start.frame.point.modAtom ∧
       finish.frame.point.pc = start.frame.point.pc + rust.length ∧
+      finish.frame.handlers = start.frame.handlers ∧ finish.frame.caught = start.frame.caught ∧
       finish.stack = start.stack ∧ finish.process = start.process := by
   induction removed with
-  | nil state => exact ⟨.refl state, agreement, rfl, by simp, rfl, rfl⟩
+  | nil state => exact ⟨.refl state, agreement, rfl, by simp, rfl, rfl, rfl, rfl⟩
   | @cons rust rest start finish body defs id args value omitted enumerated defined
       translated placed resultSlot evaluated successful _ ih =>
     have dead : liveSlot entry live (slot entry id) = false := by
@@ -61,8 +62,9 @@ theorem RemovedPrefix.execute {runtime : Runtime World} {source : Program}
       · exact False.elim (omitted (.inr ⟨defs, id, enumerated, defined, marked⟩))
     obtain ⟨one, preserved⟩ := skipped_primitive runtime start body
       agreement dead resultSlot evaluated successful
-    obtain ⟨steps, regs, modAtom, pc, stack, process⟩ := ih preserved
-    refine ⟨.next (first := []) (rest := []) ?_ steps, regs, modAtom, ?_, stack, process⟩
+    obtain ⟨steps, regs, modAtom, pc, handlers, caught, stack, process⟩ := ih preserved
+    refine ⟨.next (first := []) (rest := []) ?_ steps, regs, modAtom, ?_, handlers, caught, stack,
+      process⟩
     · unfold FullSsa.step
       change (match codeAt source start with
         | none => TracedStep.stuck
@@ -185,5 +187,109 @@ theorem jump_match (runtime : Runtime World) (source target : Program)
     exact regs a marked
   · simpa only [ss, ts] using related.stack
   · exact sw.trans (related.process.trans tw.symm)
+
+/-- Facts for the corresponding unfiltered and filtered jumps at two
+translated PCs. The successful Rust argument filter is part of the witness. -/
+structure FilteredJump (source target : Program) (layout : Relocation) (s t : State World) where
+  before : Edge
+  after : Edge
+  live : opt.util.BitSet
+  entry : List ssa.ValId
+  params : List ssa.ValId
+  args : alloc.vec.Vec ssa.ValId
+  mask : Slice Bool
+  destination : ssa.BlockId
+  out : ssa.SsaTerm
+  values : List (Nat × FullVal)
+  run : opt.rewrite.filter_edge_args (.Jump destination args) opt.ir.ARM_JUMP mask = ok out
+  arity : params.length = args.val.length
+  maskBits : mask.val = params.map (fun id => InterfProofs.bmem live id.val)
+  bindings : before.arguments = (params.zip args.val).map
+    (fun (dst, arg) => (slot entry dst, operand entry arg))
+  filtered : ∀ kept, out = .Jump destination kept →
+    after.arguments = ((params.filter (fun id => InterfProofs.bmem live id.val)).zip kept.val).map
+      (fun (dst, arg) => (slot entry dst, operand entry arg))
+  sourceCode : codeAt source s = some (.control (.condBr (.constant (.bool true)) before before))
+  targetCode : codeAt target t = some (.control (.condBr (.constant (.bool true)) after after))
+  sameSlots : Agree (liveSlot entry live) s.frame.regs t.frame.regs
+  evaluated : readArguments s.frame.regs before.arguments = some values
+  liveOperands : ∀ dst arg, (dst, arg) ∈ params.zip args.val →
+    InterfProofs.bmem live dst.val = true → InterfProofs.bmem live arg.val = true
+  landed : layout.points ⟨s.currentModule, before.target⟩ ⟨t.currentModule, after.target⟩
+  needed : ∀ left right, layout.slots ⟨s.currentModule, before.target⟩
+    ⟨t.currentModule, after.target⟩ left = some right → left = right ∧ liveSlot entry live left = true
+
+inductive AlignedSite (runtime : Runtime World) (source target : Program) (layout : Relocation)
+    (s t : State World) : Prop where
+  | ordinary : Site runtime source target layout s t → AlignedSite runtime source target layout s t
+  | jump : FilteredJump source target layout s t → AlignedSite runtime source target layout s t
+
+private theorem AlignedSite.match_step {runtime : Runtime World} {source target : Program}
+    {layout : Relocation} {s t : State World}
+    (site : AlignedSite runtime source target layout s t) (related : StateAgreement layout s t) :
+    MatchStep (FullSsa.step runtime source) (StateAgreement layout) s (FullSsa.step runtime target t) := by
+  cases site with
+  | ordinary site => exact site.match_step related
+  | jump j =>
+    exact jump_match runtime source target related j.before j.after j.live j.entry j.params
+      j.run j.arity j.maskBits j.bindings j.filtered j.sourceCode j.targetCode j.sameSlots j.evaluated
+      j.liveOperands j.landed j.needed
+
+/-- Every function in the destination is the result of the production DCE
+run at the same function-table index or is left untouched. -/
+structure ProgramOutput (p q : ssa.SsaProgram) : Prop where
+  sameLength : p.functions.val.length = q.functions.val.length
+  functions : ∀ (i : Nat) (f : ssa.SsaFunction), p.functions.val[i]? = some f → ∃ out,
+    q.functions.val[i]? = some out ∧ (out = f ∨ opt.rewrite.dce f = ok out)
+  atoms : p.atom_table = q.atom_table
+  exports : p.exports = q.exports
+  literals : p.literals = q.literals
+
+/-- An aligned operation may follow a sequence of source-only primitives
+from a row of the actual extracted DCE pass. -/
+inductive DceSite (runtime : Runtime World) (p q : ssa.SsaProgram)
+    (source target : Program) (layout : Relocation) (s t : State World) : Prop where
+  | aligned : AlignedSite runtime source target layout s t →
+      DceSite runtime p q source target layout s t
+  | removed {fi bi : Nat} {f out : ssa.SsaFunction} {old row : ssa.SsaBlock}
+      {base : Nat} {entry : List ssa.ValId} {live : opt.util.BitSet}
+      {before dead after : List ssa.SsaInstr} {middle : State World} :
+      p.functions.val[fi]? = some f → q.functions.val[fi]? = some out →
+      opt.rewrite.dce f = ok out →
+      f.blocks.val[bi]? = some old → out.blocks.val[bi]? = some row →
+      old.instrs.val = before ++ dead ++ after →
+      row.instrs.val = InstDce.requiredInstructions f.val_types.deref live old.instrs.val →
+      RemovedPrefix runtime source f base entry (programLink p) live dead s middle →
+      Agree (liveSlot entry live) s.frame.regs t.frame.regs →
+      layout.points middle.frame.point t.frame.point →
+      (∀ left right, layout.slots middle.frame.point t.frame.point left = some right →
+        left = right ∧ liveSlot entry live left = true) →
+      AlignedSite runtime source target layout middle t →
+      DceSite runtime p q source target layout s t
+
+/-- Finite observable trace refinement for linked Rust DCE output on programs
+whose relocated sites satisfy the instruction and liveness certificates. -/
+theorem dce_program_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgram}
+    {external : Exports} {source target : Program} (_output : ProgramOutput p q)
+    (_source : program p external = some source) (_target : program q external = some target)
+    (layout : Relocation) (s₀ t₀ : State World) (start : StateAgreement layout s₀ t₀)
+    (covered : ∀ s t, StateAgreement layout s t → DceSite runtime p q source target layout s t) :
+    FullPassSound.ObservableTraceRefines (FullPassSound.executionTraces runtime target t₀)
+      (FullPassSound.executionTraces runtime source s₀) := by
+  apply observable_trace_refines runtime source target (StateAgreement layout) s₀ t₀ start
+  intro s t related
+  cases covered s t related with
+  | aligned site => exact site.match_step related
+  | @removed _ _ _ _ _ _ _ _ _ _ _ _ middle _ _ _ _ _ _ _ removed input landed necessary site =>
+    obtain ⟨finite, regs, _, _, handlers, caught, stk, proc⟩ := removed.execute input
+    have frame : FrameAgreement layout middle.frame t.frame := by
+      refine ⟨landed, ?_, handlers.trans related.frame.sourceHandlers, related.frame.targetHandlers,
+        caught.trans related.frame.sourceCaught, related.frame.targetCaught⟩
+      intro left right selected
+      obtain ⟨rfl, live⟩ := necessary left right selected
+      exact regs left live
+    have next : StateAgreement layout middle t :=
+      ⟨frame, by simpa only [stk] using related.stack, by simpa only [proc] using related.process⟩
+    exact (site.match_step next).prepend_silent finite
 
 end BeamcProofs.Opt.Extracted.DceSimulation

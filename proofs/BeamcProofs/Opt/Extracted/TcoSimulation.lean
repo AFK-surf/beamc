@@ -2,7 +2,7 @@ import BeamcProofs.Opt.Extracted.ProgramSimulation
 
 namespace BeamcProofs.Opt.Extracted.TcoSimulation
 
-open Aeneas Aeneas.Std
+open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa FullPassSound
 open CoreToFullSsa ProgramSimulation
@@ -65,35 +65,50 @@ theorem header_registers {p q : ssa.SsaProgram} {fi : Std.Usize} (output : TcoOu
     simpa only [List.getElem?_map] using selected
   exact (writeParams_read regs (unique.map (slot_injective entry)) (by simpa using arity) reads).symm
 
-/-- The Rust tail-edge rewrite preserves the saved continuations and the
-process state. The layout relates the fresh source frame to the header's
-parameter assignments in the target frame. -/
-theorem tail_match (runtime : Runtime World) (source target : Program)
-    {p q : ssa.SsaProgram} {fi : Std.Usize} (output : TcoOutput p q fi)
+/-- The real Rust tail edge and the linked code at the two relocated points. -/
+structure TailSite (source target : Program) {p q : ssa.SsaProgram} {fi : Std.Usize}
+    (output : TcoOutput p q fi) (layout : Relocation) (s t : State World) where
+  index : Nat
+  old : ssa.SsaBlock
+  originalEntry : ssa.SsaBlock
+  header : ssa.SsaBlock
+  args : alloc.vec.Vec ssa.ValId
+  sourceArgs : List Operand
+  values : List FullVal
+  sourcePc : Nat
+  base : Nat
+  entry : List ssa.ValId
+  localEntry : ssa.FuncId → Option Nat
+  sourceCode : codeAt source s = some (.control (.callDirect sourcePc sourceArgs .tail))
+  sourceRead : sourceArgs.mapM (Operand.read s.frame.regs) = some values
+  blockAt : output.relocated.blocks.val[index]? = some old
+  selfTail : old.term = .TailCallDirect output.original.id args
+  headerAt : output.rewritten.blocks.val[output.header.val]? = some header
+  arity : header.params.val.length = args.val.length
+  targetRead : (args.val.map (operand entry)).mapM (Operand.read t.frame.regs) = some values
+  targetCode : codeAt target t = (output.rewritten.blocks.val[index]?.bind fun b =>
+    (term output.rewritten base entry localEntry b.term).map Block.control)
+  bound : output.original.blocks.val.length ≤ Std.U32.max
+  entryAt : output.original.blocks.val[0]? = some originalEntry
+  distinct : originalEntry.params.val.Nodup
+  argumentArity : originalEntry.params.val.length = values.length
+  points : layout.points ⟨s.currentModule, sourcePc⟩
+    ⟨t.currentModule, blockPc output.rewritten base output.header.val⟩
+  slots : layout.slots ⟨s.currentModule, sourcePc⟩
+    ⟨t.currentModule, blockPc output.rewritten base output.header.val⟩ =
+    fun index => originalEntry.params.val[index]?.map (slot entry)
+
+/-- The rewrite preserves the saved continuations and relates the fresh
+source frame to the header's parameter assignments. -/
+theorem tail_match (runtime : Runtime World) {source target : Program}
+    {p q : ssa.SsaProgram} {fi : Std.Usize} {output : TcoOutput p q fi}
     {layout : Relocation} {s t : State World} (related : StateAgreement layout s t)
-    {index : Nat} {old originalEntry header : ssa.SsaBlock} {args : alloc.vec.Vec ssa.ValId}
-    {sourceArgs : List Operand} {values : List FullVal} {sourcePc base : Nat}
-    {entry : List ssa.ValId} (localEntry : ssa.FuncId → Option Nat)
-    (sourceCode : codeAt source s = some (.control (.callDirect sourcePc sourceArgs .tail)))
-    (sourceRead : sourceArgs.mapM (Operand.read s.frame.regs) = some values)
-    (blockAt : output.relocated.blocks.val[index]? = some old)
-    (selfTail : old.term = .TailCallDirect output.original.id args)
-    (headerAt : output.rewritten.blocks.val[output.header.val]? = some header)
-    (arity : header.params.val.length = args.val.length)
-    (targetRead : (args.val.map (operand entry)).mapM (Operand.read t.frame.regs) = some values)
-    (targetCode : codeAt target t = (output.rewritten.blocks.val[index]?.bind fun b =>
-      (term output.rewritten base entry localEntry b.term).map Block.control))
-    (bound : output.original.blocks.val.length ≤ Std.U32.max)
-    (entryAt : output.original.blocks.val[0]? = some originalEntry)
-    (distinct : originalEntry.params.val.Nodup)
-    (argumentArity : originalEntry.params.val.length = values.length)
-    (points : layout.points ⟨s.currentModule, sourcePc⟩
-      ⟨t.currentModule, blockPc output.rewritten base output.header.val⟩)
-    (slots : layout.slots ⟨s.currentModule, sourcePc⟩
-      ⟨t.currentModule, blockPc output.rewritten base output.header.val⟩ =
-      fun index => originalEntry.params.val[index]?.map (slot entry)) :
+    (site : TailSite source target output layout s t) :
     MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
       (FullSsa.step runtime target t) := by
+  rcases site with ⟨index, old, originalEntry, header, args, sourceArgs, values, sourcePc,
+    base, entry, localEntry, sourceCode, sourceRead, blockAt, selfTail, headerAt, arity, targetRead,
+    targetCode, bound, entryAt, distinct, argumentArity, points, slots⟩
   obtain ⟨st, tt, sn, tn, oldStep, newStep, observations, oldStack, newStack,
     oldFrame, newFrame, oldProcess, newProcess⟩ :=
     tco_tail_steps runtime source target s t output localEntry sourceCode sourceRead blockAt
@@ -114,33 +129,41 @@ theorem tail_match (runtime : Runtime World) (source target : Program)
       let reset := fun process : Process World => { process with reds := 0 }
       exact (congrArg reset oldProcess).trans (related.process.trans (congrArg reset newProcess).symm)
 
-/-- The inserted entry trampoline is a target-only step. Its writes install
-the ABI values in the original entry's relocated parameter slots. -/
-theorem entry_match (runtime : Runtime World) (source target : Program)
-    (s t : State World) {p q : ssa.SsaProgram} {fi : Std.Usize} (output : TcoOutput p q fi)
-    {layout : Relocation} (related : StateAgreement layout s t)
-    {header : ssa.SsaBlock} {base : Nat} {values : List FullVal}
-    (localEntry : ssa.FuncId → Option Nat)
-    (bound : output.original.blocks.val.length ≤ Std.U32.max)
-    (pc : t.frame.point.pc = base)
-    (headerAt : output.rewritten.blocks.val[output.header.val]? = some header)
-    (arity : header.params.val.length = output.params.val.length)
-    (evaluated : (output.params.val.map (operand output.params.val)).mapM
-      (Operand.read t.frame.regs) = some values)
-    (placed : codeAt target t = (output.rewritten.blocks.val[0]?.bind fun b =>
-      (term output.rewritten base output.params.val localEntry b.term).map Block.control))
-    {originalEntry : ssa.SsaBlock}
-    (entryAt : output.original.blocks.val[0]? = some originalEntry)
-    (distinct : originalEntry.params.val.Nodup)
-    (argumentArity : originalEntry.params.val.length = values.length)
-    (entryRegs : ∀ index, index < values.length → s.frame.regs index = values[index]?)
-    (points : layout.points s.frame.point
-      ⟨t.currentModule, blockPc output.rewritten base output.header.val⟩)
-    (slots : layout.slots s.frame.point
-      ⟨t.currentModule, blockPc output.rewritten base output.header.val⟩ =
-      fun index => originalEntry.params.val[index]?.map (slot output.params.val)) :
+/-- A relocated entry with its actual predecessor ABI and header parameter rows. -/
+structure EntrySite (target : Program) {p q : ssa.SsaProgram} {fi : Std.Usize}
+    (output : TcoOutput p q fi) (layout : Relocation) (s t : State World) where
+  header : ssa.SsaBlock
+  base : Nat
+  values : List FullVal
+  localEntry : ssa.FuncId → Option Nat
+  bound : output.original.blocks.val.length ≤ Std.U32.max
+  pc : t.frame.point.pc = base
+  headerAt : output.rewritten.blocks.val[output.header.val]? = some header
+  arity : header.params.val.length = output.params.val.length
+  evaluated : (output.params.val.map (operand output.params.val)).mapM
+    (Operand.read t.frame.regs) = some values
+  placed : codeAt target t = (output.rewritten.blocks.val[0]?.bind fun b =>
+    (term output.rewritten base output.params.val localEntry b.term).map Block.control)
+  originalEntry : ssa.SsaBlock
+  entryAt : output.original.blocks.val[0]? = some originalEntry
+  distinct : originalEntry.params.val.Nodup
+  argumentArity : originalEntry.params.val.length = values.length
+  entryRegs : ∀ index, index < values.length → s.frame.regs index = values[index]?
+  points : layout.points s.frame.point
+    ⟨t.currentModule, blockPc output.rewritten base output.header.val⟩
+  slots : layout.slots s.frame.point
+    ⟨t.currentModule, blockPc output.rewritten base output.header.val⟩ =
+    fun index => originalEntry.params.val[index]?.map (slot output.params.val)
+
+/-- The trampoline installs the ABI values and takes a target-only step. -/
+theorem entry_match (runtime : Runtime World) (source : Program) {target : Program}
+    {p q : ssa.SsaProgram} {fi : Std.Usize} {output : TcoOutput p q fi}
+    {layout : Relocation} {s t : State World} (related : StateAgreement layout s t)
+    (site : EntrySite target output layout s t) :
     MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
       (FullSsa.step runtime target t) := by
+  rcases site with ⟨header, base, values, localEntry, bound, pc, headerAt, arity, evaluated, placed,
+    originalEntry, entryAt, distinct, argumentArity, entryRegs, points, slots⟩
   rw [tco_entry_step runtime target t output localEntry bound pc headerAt arity evaluated placed]
   refine ⟨[], s, .refl s, rfl, ⟨?_, related.stack, related.process⟩⟩
   refine ⟨points, ?_, related.frame.sourceHandlers, related.frame.targetHandlers,
@@ -157,5 +180,40 @@ theorem entry_match (runtime : Runtime World) (source target : Program)
   exact (entryRegs index inside).trans
     (header_registers output bound entryAt headerAt distinct argumentArity output.params.val
       index dst selected)
+
+/-- The transformed function's entry and self-tail sites are distinguished
+from the ordinary linked operations used by the rest of the program. -/
+inductive TcoSite (runtime : Runtime World) (source target : Program)
+    {p q : ssa.SsaProgram} {fi : Std.Usize} (output : TcoOutput p q fi)
+    (layout : Relocation) (s t : State World) : Prop where
+  | ordinary : Site runtime source target layout s t → TcoSite runtime source target output layout s t
+  | entry : EntrySite target output layout s t → TcoSite runtime source target output layout s t
+  | tail : TailSite source target output layout s t → TcoSite runtime source target output layout s t
+
+/-- The successful extracted pass yields either the original program or the
+entry relocation and actual tail rewrites. The coverage certificate records
+linked PCs and argument availability across all reachable frames. -/
+theorem tco_program_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgram}
+    {fi : Std.Usize} {before after : opt.facts.Facts} {count : Std.U32}
+    (run : opt.tco.tco p fi before = ok (count, q, after))
+    {external : Exports} {source target : Program}
+    (sourceLink : program p external = some source) (targetLink : program q external = some target)
+    (layout : Relocation) (s₀ t₀ : State World) (start : StateAgreement layout s₀ t₀)
+    (initialSame : q = p → s₀ = t₀)
+    (covered : ∀ (output : TcoOutput p q fi) s t, StateAgreement layout s t →
+      TcoSite runtime source target output layout s t) :
+    ObservableTraceRefines (executionTraces runtime target t₀) (executionTraces runtime source s₀) := by
+  rcases tco_output run with ⟨_, same, _⟩ | changed
+  · have code : source = target := Option.some.inj
+      (sourceLink.symm.trans (by simpa only [same] using targetLink))
+    rw [code, initialSame same]
+    exact fun _ trace => trace
+  · obtain ⟨output⟩ := changed
+    apply observable_trace_refines runtime source target (StateAgreement layout) s₀ t₀ start
+    intro s t related
+    cases covered output s t related with
+    | ordinary site => exact site.match_step related
+    | entry site => exact entry_match runtime source related site
+    | tail site => exact tail_match runtime related site
 
 end BeamcProofs.Opt.Extracted.TcoSimulation

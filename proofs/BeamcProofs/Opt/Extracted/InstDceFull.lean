@@ -28,21 +28,21 @@ private theorem agree_skip {live source target}
   have ne : dest ≠ slot := fun same => by simp [same, needed] at dead
   simpa [RegFile.write, ne] using related slot needed
 
-private def writes (regs : RegFile) (pairs : List (Nat × FullVal)) : RegFile :=
+def writeArguments (regs : RegFile) (pairs : List (Nat × FullVal)) : RegFile :=
   pairs.foldl (fun current (dest, value) => current.write dest value) regs
 
 /-- Simultaneous bindings commit in the original order. A dropped parameter
 write cannot change any register still read by the transformed program. -/
 theorem filtered_writes {live source target} (related : Agree live source target)
     (pairs : List (Nat × FullVal)) :
-    Agree live (writes source pairs) (writes target (pairs.filter (fun pair => live pair.1))) := by
+    Agree live (writeArguments source pairs) (writeArguments target (pairs.filter (fun pair => live pair.1))) := by
   induction pairs generalizing source target with
   | nil => exact related
   | cons pair rest ih =>
     rcases pair with ⟨dest, value⟩
     cases kept : live dest
-    · simpa [writes, kept] using ih (agree_skip related kept value)
-    · simpa [writes, kept] using ih (agree_write related dest value)
+    · simpa [writeArguments, kept] using ih (agree_skip related kept value)
+    · simpa [writeArguments, kept] using ih (agree_write related dest value)
 
 def readArguments (regs : RegFile) (pairs : List (Nat × Operand)) :
     Option (List (Nat × FullVal)) :=
@@ -136,26 +136,26 @@ theorem filtered_edge_step (runtime : Runtime World) (s t : State World)
   have targetRead := filtered_argument_reads live read arguments
   rw [← mask] at targetRead
   have sourceExec : execEdge runtime s before =
-      jump runtime (s.withRegs (writes s.frame.regs values)) before.target := by
+      jump runtime (s.withRegs (writeArguments s.frame.regs values)) before.target := by
     unfold execEdge
     change (match readArguments s.frame.regs before.arguments with
       | none => TracedStep.stuck
-      | some values => jump runtime (s.withRegs (writes s.frame.regs values)) before.target) = _
+      | some values => jump runtime (s.withRegs (writeArguments s.frame.regs values)) before.target) = _
     rw [read]
   have targetExec : execEdge runtime t after =
-      jump runtime (t.withRegs (writes t.frame.regs (values.filter (fun pair => live pair.1))))
+      jump runtime (t.withRegs (writeArguments t.frame.regs (values.filter (fun pair => live pair.1))))
         after.target := by
     unfold execEdge
     change (match readArguments t.frame.regs after.arguments with
       | none => TracedStep.stuck
-      | some values => jump runtime (t.withRegs (writes t.frame.regs values)) after.target) = _
+      | some values => jump runtime (t.withRegs (writeArguments t.frame.regs values)) after.target) = _
     rw [targetRead]
   rw [sourceExec, targetExec]
   obtain ⟨st, sn, sourceStep, noSource, pcSource, regsSource⟩ :=
-    jump_observation runtime (s.withRegs (writes s.frame.regs values)) before.target
+    jump_observation runtime (s.withRegs (writeArguments s.frame.regs values)) before.target
   obtain ⟨tt, tn, targetStep, noTarget, pcTarget, regsTarget⟩ :=
     jump_observation runtime
-      (t.withRegs (writes t.frame.regs (values.filter (fun pair => live pair.1)))) after.target
+      (t.withRegs (writeArguments t.frame.regs (values.filter (fun pair => live pair.1)))) after.target
   refine ⟨st, tt, sn, tn, sourceStep, targetStep, noSource.trans noTarget.symm,
     pcSource, pcTarget, ?_⟩
   rw [regsSource, regsTarget]

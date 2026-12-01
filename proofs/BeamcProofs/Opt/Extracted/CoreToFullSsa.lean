@@ -158,6 +158,16 @@ private def directCall (caller : Nat) (entry : List ssa.ValId) (link : Link)
     let params ← callee.param_types.val.mapM callRep
     return .callWorker pc params operands mode
 
+private def divide (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
+    (remainder : Bool) (dst lhs rhs : ssa.ValId) (fail : ssa.BlockId) : Option Block := do
+  let raw ← match valueType f dst, valueType f lhs, valueType f rhs with
+    | some .Term, some .Term, some .Term => some false
+    | some .I64, some .I64, some .I64 => some true
+    | _, _, _ => none
+  let exit ← continuation f base (some fail)
+  let prim := if remainder then Prim.intRem raw else Prim.intDiv raw
+  return operation entry prim dst [operand entry lhs, operand entry rhs] exit
+
 /-- CoreSSA primitives whose argument and result shapes are represented by
 the reference machine. The compiler-only tuple reuse hint has no result effect. -/
 def prim : ssa.PrimOp → Option Prim
@@ -207,6 +217,8 @@ def instr (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) :
   | .Add dst lhs rhs fail, _ => arith f base entry .add dst lhs rhs fail
   | .Sub dst lhs rhs fail, _ => arith f base entry .sub dst lhs rhs fail
   | .Mul dst lhs rhs fail, _ => arith f base entry .mul dst lhs rhs fail
+  | .IntDiv dst lhs rhs fail, _ => divide f base entry false dst lhs rhs fail
+  | .IntRem dst lhs rhs fail, _ => divide f base entry true dst lhs rhs fail
   | .CmpEq dst lhs rhs, _ =>
     if isI64 f lhs && isI64 f rhs then
       some (operation entry .cmpI64Eq dst [operand entry lhs, operand entry rhs])
@@ -242,6 +254,8 @@ def instr (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) :
   | .TupleGet dst src index, _ => some (operation entry (.tupleGet index.val) dst [operand entry src])
   | .ConsHead dst src, _ => some (operation entry .consHead dst [operand entry src])
   | .ConsTail dst src, _ => some (operation entry .consTail dst [operand entry src])
+  | .Send dst pid msg _, _ => some (operation entry .send dst [operand entry pid, operand entry msg])
+  | .RecvRemove, _ => some (.prim ⟨.removeMessage, [], [], none⟩)
   | .RedsCheck cost, _ => some (.control (.checkReductions cost.val))
   | .HeapCheck words, _ => some (.prim ⟨.gcSafepoint words.val, [], [], none⟩)
   | .Line _, _ => some (.prim ⟨.discard, [.constant .nil], [], none⟩)
@@ -312,6 +326,8 @@ private def captureCounts (p : ssa.SsaProgram) : List (Nat × Nat) :=
     | .MakeFun _ id free => some (id.val, free.val.length)
     | _ => none
 
+/-- At the SSA stage a local closure names a function-table index. The
+loader's original BEAM reflection metadata is carried outside `SsaProgram`. -/
 private def closureEntries (p : ssa.SsaProgram) : FunEntries :=
   let captures := captureCounts p
   fun m index => do
