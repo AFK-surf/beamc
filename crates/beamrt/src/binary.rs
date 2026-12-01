@@ -30,6 +30,47 @@ pub enum BlobOwner {
     Static,
 }
 
+/// Published byte length of a refc binary, with an exclusive append bit.
+#[repr(transparent)]
+pub struct BinaryUsage(AtomicUsize);
+
+impl BinaryUsage {
+    // Rust-owned allocations have a capacity of at most isize::MAX bytes.
+    const APPENDING: usize = 1 << (usize::BITS - 1);
+
+    const fn new(size: usize) -> Self {
+        Self(AtomicUsize::new(size))
+    }
+
+    #[inline]
+    pub fn load(&self, order: AO) -> usize {
+        self.0.load(order) & !Self::APPENDING
+    }
+
+    #[inline(always)]
+    fn begin_append(&self, size: usize) -> Option<AppendReservation<'_>> {
+        self.0
+            .compare_exchange(size, size | Self::APPENDING, AO::AcqRel, AO::Relaxed)
+            .ok()?;
+        Some(AppendReservation {
+            usage: self,
+            end: size,
+        })
+    }
+}
+
+struct AppendReservation<'a> {
+    usage: &'a BinaryUsage,
+    end: usize,
+}
+
+impl Drop for AppendReservation<'_> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        self.usage.0.store(self.end, AO::Release);
+    }
+}
+
 /// Off-heap reference-counted binary payload (> 64 bytes, or NIF-allocated / resource binary).
 /// Single source of truth shared by compiled BEAM code, GC MSO list, ETS, and `erl_nif` (`BinBlob`).
 #[repr(C)]
@@ -38,11 +79,9 @@ pub struct RcBinary {
     pub len: usize,
     pub cap: usize,
     pub data: *mut u8,
-    /// Bytes `0..used` are written; `used..cap` is room for in-place appends (Track 9C,
-    /// [`bs_create`]): a binary term of exactly `used` bytes may claim the room after it
-    /// with a compare-and-swap, every shorter term over the same buffer keeps seeing only
-    /// its own prefix. Only used when `owner == BlobOwner::Vec`.
-    pub used: AtomicUsize,
+    /// A term covering the published prefix of a Vec-owned payload may claim spare
+    /// capacity with a compare-and-swap. Existing terms keep their own lengths.
+    pub used: BinaryUsage,
     pub owner: BlobOwner,
 }
 
@@ -73,7 +112,7 @@ impl RcBinary {
             len: v.len(),
             cap: v.capacity(),
             data: v.as_mut_ptr(),
-            used: AtomicUsize::new(v.len()),
+            used: BinaryUsage::new(v.len()),
             owner: BlobOwner::Vec,
         });
         Box::into_raw(rc)
@@ -97,7 +136,7 @@ impl RcBinary {
             len: size,
             cap,
             data,
-            used: AtomicUsize::new(size),
+            used: BinaryUsage::new(size),
             owner: BlobOwner::Malloc,
         })))
     }
@@ -134,7 +173,7 @@ impl RcBinary {
             len: size,
             cap: size,
             data: data as *mut u8,
-            used: AtomicUsize::new(size),
+            used: BinaryUsage::new(size),
             owner: BlobOwner::Resource(res),
         }))
     }
@@ -157,7 +196,7 @@ impl RcBinary {
             blob.cap = size;
         }
         blob.len = size;
-        blob.used.store(size, AO::Relaxed);
+        blob.used.0.store(size, AO::Relaxed);
         true
     }
 
@@ -665,13 +704,6 @@ impl BsSegment {
     };
 }
 
-/// A segment from an ABI array or inline bytes borrowed from a primitive descriptor.
-#[derive(Clone, Copy)]
-pub(crate) enum BsInput {
-    Term(BsSegment),
-    Literal { bytes: &'static [u8], unit: u32 },
-}
-
 pub(crate) enum BsOutput {
     Owned(BitWriter),
     Appended { original: Eterm, len: usize },
@@ -693,127 +725,127 @@ impl BsOutput {
 
 /// Builds a bitstring from segments. `Err(BadArg)` means `badarg`.
 pub fn bs_create<A: TermAlloc + ?Sized>(a: &mut A, segs: &[BsSegment]) -> Result<Eterm, BadArg> {
-    let input = segs.iter().copied().map(|s| Ok(BsInput::Term(s)));
+    let input = segs.iter().copied().map(EncodedSegment::parse);
     Ok(bs_prepare(input)?.finish(a))
 }
 
 /// Reads and validates immutable inputs before allocating the result on the process heap.
+#[inline(always)]
 pub(crate) fn bs_prepare(
-    mut inputs: impl Iterator<Item = Result<BsInput, BadArg>> + Clone,
+    mut inputs: impl Iterator<Item = Result<EncodedSegment, BadArg>> + Clone,
 ) -> Result<BsOutput, BadArg> {
-    let Some(first) = inputs.next().transpose()? else {
-        return Ok(BsOutput::Owned(BitWriter::default()));
+    let first = match inputs.next() {
+        Some(first) => first?,
+        None => return Ok(BsOutput::Owned(BitWriter::default())),
     };
-    if let BsInput::Term(first) = first {
-        let bin = Eterm(first.value);
-        if first.kind == BS_BINARY
-            && is_default_size(Eterm(first.size))
-            && bin.is_boxed()
-            && bin.subtag() == abi::HDR_REFC_BIN
-        {
-            if let Some(out) = bs_append(first, inputs.clone())? {
-                return Ok(out);
-            }
+    if let EncodedSegment::WholeRefc(bin, size) = first {
+        if let Some(out) = bs_append(bin, size, inputs.clone())? {
+            return Ok(out);
         }
     }
     let mut w = BitWriter::default();
-    EncodedSegment::parse(first)?.write_bits(&mut w);
+    first.write_bits(&mut w);
     for input in inputs {
-        EncodedSegment::parse(input?)?.write_bits(&mut w);
+        input?.write_bits(&mut w);
     }
     Ok(BsOutput::Owned(w))
 }
 
-/// Builds a byte-aligned append in its final buffer. Every segment is validated before
-/// the suffix is claimed, so a bad segment cannot consume the accumulator's spare room.
+/// Appends into the exclusively reserved suffix when aligned data fits there.
+#[inline(always)]
 fn bs_append(
-    first: BsSegment,
-    tail: impl Iterator<Item = Result<BsInput, BadArg>> + Clone,
+    bin: Eterm,
+    size: usize,
+    tail: impl Iterator<Item = Result<EncodedSegment, BadArg>> + Clone,
 ) -> Result<Option<BsOutput>, BadArg> {
-    // Reuse decoded segments when they fit inline. Longer tails are replayed
-    // from the immutable input stream without allocating a descriptor array.
-    let mut inline = [MaybeUninit::<EncodedSegment>::uninit(); 8];
-    let mut count = 0;
+    let rc = bin.word(REFC_BIN_BLOB - 1) as *mut RcBinary;
+    // The source term keeps rc live. The reservation grants sole access to its
+    // unpublished suffix. It publishes the resulting length only after success
+    // and restores the old length on error or fallback.
+    unsafe {
+        if (*rc).owner == BlobOwner::Vec && size < (*rc).cap {
+            if let Some(mut reservation) = (*rc).used.begin_append(size) {
+                let dst =
+                    core::slice::from_raw_parts_mut((*rc).data.add(size).cast(), (*rc).cap - size);
+                if let Some(written) = write_aligned_tail(tail.clone(), dst)? {
+                    let len = size + written;
+                    reservation.end = len;
+                    return Ok(Some(BsOutput::Appended { original: bin, len }));
+                }
+            }
+        }
+    }
+    copy_append(bin, size, tail)
+}
+
+/// Grow once into the final buffer. Bit segments that together make whole bytes
+/// retain amortized append growth through the bit writer.
+#[cold]
+fn copy_append(
+    bin: Eterm,
+    size: usize,
+    tail: impl Iterator<Item = Result<EncodedSegment, BadArg>> + Clone,
+) -> Result<Option<BsOutput>, BadArg> {
     let mut tail_bits = 0u64;
     let mut all_aligned = true;
     for input in tail.clone() {
-        let segment = EncodedSegment::parse(input?)?;
-        if count < inline.len() {
-            inline[count].write(segment);
-        }
-        count += 1;
-        let bits = segment.bits();
+        let bits = input?.bits();
         all_aligned &= bits.is_multiple_of(8);
         tail_bits = tail_bits.checked_add(bits).ok_or(BadArg)?;
     }
-    if count == 0 || !tail_bits.is_multiple_of(8) {
+    if !tail_bits.is_multiple_of(8) {
         return Ok(None);
     }
     let extra = (tail_bits / 8) as usize;
-    // Preserve amortized append for bit segments that together form whole bytes.
-    let write = |dst: &mut [MaybeUninit<u8>]| {
-        if all_aligned {
-            if count <= inline.len() {
-                let mut offset = 0;
-                for slot in &inline[..count] {
-                    // The validation loop initialized these slots.
-                    let segment = unsafe { slot.assume_init_read() };
-                    let end = offset + (segment.bits() / 8) as usize;
-                    segment.write_bytes(&mut dst[offset..end]);
-                    offset = end;
-                }
-                Ok(())
-            } else {
-                write_aligned_tail(tail.map(|input| EncodedSegment::parse(input?)), dst)
-            }
-        } else {
-            let mut packed = BitWriter::default();
-            for input in tail {
-                EncodedSegment::parse(input?)?.write_bits(&mut packed);
-            }
-            copy_bytes(&packed.bytes, dst);
-            Ok(())
-        }
-    };
-    let bin = Eterm(first.value);
-    let size = bin.word(0) as usize;
-    whole_binary_size((size as u64).checked_mul(8).ok_or(BadArg)?, first.unit.max(1) as u64)?;
     let total = size.checked_add(extra).ok_or(BadArg)?;
     let bits = (total as u64).checked_mul(8).ok_or(BadArg)?;
+    let packed = if all_aligned {
+        None
+    } else {
+        // An unaligned intermediate segment may still end the tail on a byte boundary.
+        let mut packed = BitWriter::default();
+        for input in tail.clone() {
+            input?.write_bits(&mut packed);
+        }
+        if let Some(len) = append_packed_tail(bin, size, &packed.bytes) {
+            return Ok(Some(BsOutput::Appended { original: bin, len }));
+        }
+        Some(packed.bytes)
+    };
     let rc = bin.word(REFC_BIN_BLOB - 1) as *mut RcBinary;
-    // A live term owns a reference to rc. A successful CAS exclusively claims
-    // size..total. All existing aliases can only read prefixes of that range's start.
-    unsafe {
-        if (*rc).owner == BlobOwner::Vec
-            && total <= (*rc).cap
-            && (*rc)
-                .used
-                .compare_exchange(size, total, AO::AcqRel, AO::Relaxed)
-                .is_ok()
-        {
-            let dst = core::slice::from_raw_parts_mut((*rc).data.add(size).cast(), extra);
-            if let Err(e) = write(dst) {
-                // No term for total has been published, so no other append can claim it.
-                (*rc).used.store(size, AO::Release);
-                return Err(e);
-            }
-            return Ok(Some(BsOutput::Appended {
-                original: bin,
-                len: total,
-            }));
-        }
-
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(total.saturating_mul(2).max(256).min(isize::MAX as usize))
-            .map_err(|_| BadArg)?;
-        if size != 0 {
-            bytes.extend_from_slice(core::slice::from_raw_parts((*rc).data, size));
-        }
-        write(&mut bytes.spare_capacity_mut()[..extra])?;
-        bytes.set_len(total);
-        Ok(Some(BsOutput::Owned(BitWriter { bytes, bits })))
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(total.saturating_mul(2).clamp(256, isize::MAX as usize))
+        .map_err(|_| BadArg)?;
+    if size != 0 {
+        // Only an initialized prefix is read, even if another process is appending.
+        bytes.extend_from_slice(unsafe { core::slice::from_raw_parts((*rc).data, size) });
     }
+    let dst = &mut bytes.spare_capacity_mut()[..extra];
+    if let Some(packed) = packed {
+        copy_bytes(&packed, dst);
+    } else if write_aligned_tail(tail, dst)? != Some(extra) {
+        return Err(BadArg);
+    }
+    // The prefix and every appended byte have now been initialized.
+    unsafe { bytes.set_len(total) };
+    Ok(Some(BsOutput::Owned(BitWriter { bytes, bits })))
+}
+
+#[cold]
+fn append_packed_tail(bin: Eterm, size: usize, packed: &[u8]) -> Option<usize> {
+    let rc = bin.word(REFC_BIN_BLOB - 1) as *mut RcBinary;
+    let len = size.checked_add(packed.len())?;
+    // A successful reservation exclusively owns this suffix.
+    unsafe {
+        if (*rc).owner == BlobOwner::Vec && len <= (*rc).cap {
+            let mut reservation = (*rc).used.begin_append(size)?;
+            core::ptr::copy_nonoverlapping(packed.as_ptr(), (*rc).data.add(size), packed.len());
+            reservation.end = len;
+            return Some(len);
+        }
+    }
+    None
 }
 
 #[inline(always)]
@@ -821,31 +853,33 @@ fn copy_bytes(src: &[u8], dst: &mut [MaybeUninit<u8>]) {
     dst.write_copy_of_slice(src);
 }
 
+#[inline(always)]
 fn write_aligned_tail(
     tail: impl Iterator<Item = Result<EncodedSegment, BadArg>>,
-    mut dst: &mut [MaybeUninit<u8>],
-) -> Result<(), BadArg> {
-    for segment in tail {
-        let segment = segment?;
+    dst: &mut [MaybeUninit<u8>],
+) -> Result<Option<usize>, BadArg> {
+    let mut offset = 0usize;
+    for input in tail {
+        let segment = input?;
         let bits = segment.bits();
         if !bits.is_multiple_of(8) {
-            return Err(BadArg);
+            return Ok(None);
         }
         let len = (bits / 8) as usize;
-        let (out, rest) = dst.split_at_mut_checked(len).ok_or(BadArg)?;
+        let end = offset.checked_add(len).ok_or(BadArg)?;
+        let Some(out) = dst.get_mut(offset..end) else {
+            return Ok(None);
+        };
         segment.write_bytes(out);
-        dst = rest;
+        offset = end;
     }
-    if dst.is_empty() {
-        Ok(())
-    } else {
-        Err(BadArg)
-    }
+    Ok(Some(offset))
 }
 
 /// A segment size meaning "the default / the whole value": `all` or `undefined`.
+#[inline(always)]
 fn is_default_size(t: Eterm) -> bool {
-    t == crate::atom!("all") || t == crate::atom!("undefined")
+    t == Eterm::from_atom(abi::ATOM_UNDEFINED) || t == crate::atom!("all")
 }
 
 #[inline(always)]
@@ -861,22 +895,21 @@ fn whole_binary_size(bits: u64, unit: u64) -> Result<u64, BadArg> {
 const MAX_INT_SEG_BYTES: usize = 1 << 30;
 
 #[derive(Clone, Copy)]
-enum EncodedSegment {
+pub(crate) enum EncodedSegment {
     Bits(u64, u32),
     Integer(Eterm, u64, bool),
     Binary(*const u8, u64, u64),
+    WholeRefc(Eterm, usize),
 }
 
 impl EncodedSegment {
+    pub(crate) fn literal(bytes: &'static [u8], unit: u32) -> Result<Self, BadArg> {
+        let bits = (bytes.len() as u64).checked_mul(8).ok_or(BadArg)?;
+        Self::binary(bytes.as_ptr(), 0, bits, None, unit.max(1) as u64)
+    }
+
     #[inline(always)]
-    fn parse(input: BsInput) -> Result<Self, BadArg> {
-        let s = match input {
-            BsInput::Term(s) => s,
-            BsInput::Literal { bytes, unit } => {
-                let bits = (bytes.len() as u64).checked_mul(8).ok_or(BadArg)?;
-                return Self::binary(bytes.as_ptr(), 0, bits, None, unit.max(1) as u64);
-            }
-        };
+    pub(crate) fn parse(s: BsSegment) -> Result<Self, BadArg> {
         let v = Eterm(s.value);
         let little = s.flags & (BS_FLAG_LITTLE | BS_FLAG_NATIVE) != 0;
         let size_t = Eterm(s.size);
@@ -942,6 +975,11 @@ impl EncodedSegment {
                 }
             }
             BS_BINARY => {
+                if explicit.is_none() && v.is_boxed() && v.subtag() == abi::HDR_REFC_BIN {
+                    let size = v.word(0) as usize;
+                    whole_binary_size((size as u64).checked_mul(8).ok_or(BadArg)?, unit)?;
+                    return Ok(Self::WholeRefc(v, size));
+                }
                 if !v.is_bitstring() {
                     return Err(BadArg);
                 }
@@ -994,6 +1032,7 @@ impl EncodedSegment {
         match *self {
             Self::Bits(_, n) => u64::from(n),
             Self::Integer(_, n, _) | Self::Binary(_, _, n) => n,
+            Self::WholeRefc(_, size) => size as u64 * 8,
         }
     }
 
@@ -1002,6 +1041,7 @@ impl EncodedSegment {
             Self::Bits(v, n) => writer.put_bits(v, n),
             Self::Integer(v, n, little) => writer.put_integer(v, n, little),
             Self::Binary(base, off, n) => writer.put_bitstring(base, off, n),
+            Self::WholeRefc(bin, n) => writer.put_bitstring(refc_data(bin), 0, n as u64 * 8),
         }
     }
 
@@ -1016,6 +1056,18 @@ impl EncodedSegment {
         match self {
             Self::Bits(v, n) => copy_bytes(&v.to_be_bytes()[8 - (n / 8) as usize..], out),
             Self::Integer(v, n, little) => integer_chunks(v, n, little, emit),
+            Self::WholeRefc(bin, _) => {
+                if !out.is_empty() {
+                    // Live refc terms can only access bytes in their own published prefix.
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(
+                            refc_data(bin),
+                            out.as_mut_ptr().cast(),
+                            out.len(),
+                        );
+                    }
+                }
+            }
             Self::Binary(base, off, _) => {
                 if !out.is_empty() && off.is_multiple_of(8) {
                     // The live source is fully before any claimed destination suffix.
@@ -1034,6 +1086,12 @@ impl EncodedSegment {
             }
         }
     }
+}
+
+#[inline(always)]
+fn refc_data(bin: Eterm) -> *const u8 {
+    let rc = bin.word(REFC_BIN_BLOB - 1) as *const RcBinary;
+    unsafe { (*rc).data }
 }
 
 fn f32_to_f16(f: f32) -> u16 {
@@ -1449,6 +1507,21 @@ mod tests {
             unit: 1,
             _pad: 0,
         }
+    }
+
+    #[test]
+    fn append_reservation_keeps_the_published_size_until_commit() {
+        let usage = BinaryUsage::new(96);
+        let reservation = usage.begin_append(96).expect("first writer");
+        assert_eq!(usage.load(AO::Acquire), 96);
+        assert!(usage.begin_append(96).is_none());
+        drop(reservation);
+        let mut reservation = usage.begin_append(96).expect("aborted writer released");
+        reservation.end = 100;
+        assert_eq!(usage.load(AO::Acquire), 96);
+        drop(reservation);
+        assert_eq!(usage.load(AO::Acquire), 100);
+        assert!(usage.begin_append(96).is_none());
     }
 
     #[test]

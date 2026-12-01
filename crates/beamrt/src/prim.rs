@@ -11,7 +11,7 @@
 //! are created per `bs_start_match` and advanced in place.
 
 use crate::bif::Exc;
-use crate::binary::{self, BadArg, BsInput, BsMatchState, BsSegment};
+use crate::binary::{self, BadArg, BsMatchState, BsSegment, EncodedSegment};
 use crate::exports::fail;
 use crate::heap;
 use crate::process::{from_ctx, Process, ProcessCtx};
@@ -120,9 +120,8 @@ struct Rd {
 }
 
 impl Rd {
-    // The readers are `inline(always)` and avoid `core::ptr` helpers: `beamrt_prim` runs once
-    // per appended byte in `<<Acc/binary, C>>` loops, and unoptimized test builds would
-    // otherwise pay a call (plus a UB-check call) per descriptor field.
+    // Inline descriptor reads even in unoptimized builds. Construction primitives
+    // stream these fields directly from the table.
     #[inline(always)]
     fn u32(&mut self) -> u32 {
         // SAFETY: `p + off` lies in the descriptor blob (4-byte fields, see `serialize_prim`).
@@ -168,10 +167,8 @@ impl Rd {
 /// `q..q + 4` must be readable.
 #[inline(always)]
 unsafe fn rd_u32(q: *const u8) -> u32 {
-    *q as u32
-        | (*q.wrapping_add(1) as u32) << 8
-        | (*q.wrapping_add(2) as u32) << 16
-        | (*q.wrapping_add(3) as u32) << 24
+    // A byte array has alignment one, including when the descriptor is unaligned.
+    u32::from_le_bytes(*q.cast::<[u8; 4]>())
 }
 
 /// `(opcode, payload reader)` of descriptor `desc`.
@@ -468,7 +465,7 @@ struct BsInputs<'a> {
 }
 
 impl Iterator for BsInputs<'_> {
-    type Item = Result<BsInput, BadArg>;
+    type Item = Result<EncodedSegment, BadArg>;
 
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
@@ -480,10 +477,7 @@ impl Iterator for BsInputs<'_> {
         let unit = self.rd.u32();
         let flags = rt_flags(self.rd.u32());
         if kind == BSK_STRING {
-            return Some(Ok(BsInput::Literal {
-                bytes: self.rd.bytes(),
-                unit,
-            }));
+            return Some(EncodedSegment::literal(self.rd.bytes(), unit));
         }
         self.rd.skip_bytes();
         let i = self.next_arg;
@@ -491,9 +485,16 @@ impl Iterator for BsInputs<'_> {
             return Some(Err(BadArg));
         }
         self.next_arg = i + 2;
-        let (value, size) = (self.proc.x(i), self.proc.x(i + 1));
+        let registers = &self.proc.ctx.x_regs;
+        let (value, size) = if i + 1 < registers.len() {
+            (Eterm(registers[i]), Eterm(registers[i + 1]))
+        } else {
+            (self.proc.x(i), self.proc.x(i + 1))
+        };
         let (kind, size) = match kind {
-            BSK_APPEND | BSK_PRIVATE_APPEND => (binary::BS_BINARY, crate::atom!("all")),
+            BSK_APPEND | BSK_PRIVATE_APPEND => {
+                (binary::BS_BINARY, Eterm::from_atom(abi::ATOM_UNDEFINED))
+            }
             BSK_INTEGER => (binary::BS_INTEGER, size),
             BSK_FLOAT => (binary::BS_FLOAT, size),
             BSK_BINARY => (binary::BS_BINARY, size),
@@ -502,14 +503,14 @@ impl Iterator for BsInputs<'_> {
             BSK_UTF32 => (binary::BS_UTF32, size),
             _ => return Some(Err(BadArg)),
         };
-        Some(Ok(BsInput::Term(BsSegment {
+        Some(EncodedSegment::parse(BsSegment {
             kind,
             flags,
             value: value.0,
             size: size.0,
             unit,
             _pad: 0,
-        })))
+        }))
     }
 }
 
