@@ -1,0 +1,29 @@
+//! Runtime MFA resolution from a compiled OS-stack thunk.
+//!
+//! The ordinary resolver gives an installed NIF precedence using the module
+//! bitmap, then consults the single BIF registry. Most calls return without
+//! writing resume state. A blocking result records precisely the arguments of
+//! the call that produced it, so the same resolver resumes its trap or NIF.
+
+use crate::asm_ctx::{beamrt_t2_suspend, BLOCK};
+use crate::exports::resolve_mfa_impl;
+use crate::process::{from_ctx, ProcessCtx};
+
+pub(crate) extern "C" fn apply_mfa(ctx: *mut ProcessCtx, module: u64, name: u64, arity: u64) -> u64 {
+    let entry = resolve_mfa_impl(ctx, module, name, arity);
+    if entry == BLOCK {
+        suspend(ctx, [module, name, arity]);
+    }
+    entry
+}
+
+#[cold]
+fn suspend(ctx: *mut ProcessCtx, args: [u64; 3]) -> ! {
+    // The compiled thunk has recorded this call's stack-walk anchor.
+    unsafe {
+        let p = from_ctx(ctx);
+        p.resume_fn = apply_mfa as *const () as usize;
+        p.resume_args = args;
+        beamrt_t2_suspend(ctx)
+    }
+}

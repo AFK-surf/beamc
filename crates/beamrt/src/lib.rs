@@ -20,6 +20,7 @@ pub mod atom;
 pub mod bif;
 pub mod bif_apps;
 pub mod bif_ext;
+mod bif_fast;
 pub mod bignum;
 pub mod binary;
 mod closed_world_bifs;

@@ -6685,7 +6685,7 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
             // Static MFAs can take a direct BIF path. The fallback retains the
             // ordinary resolver and its exception and suspension protocol.
             // Keep the two safepoints reserved by lowering for BIF calls.
-            hot_path::sel_call_bif(
+            inline_bif::sel_call_bif(
                 s,
                 *dst,
                 *mod_atom,
@@ -8696,6 +8696,7 @@ mod binary_part;
 mod flatmap;
 mod heap_match;
 mod hot_path;
+mod inline_bif;
 mod match_read;
 mod match_segment;
 mod switch_opt;

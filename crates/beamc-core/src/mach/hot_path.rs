@@ -1,111 +1,13 @@
-//! Instruction selection for heap match contexts and statically named BIFs.
+//! Instruction selection for heap match contexts and primitive slow paths.
 
 use super::*;
 use super::match_read::{self, Read};
 use crate::ssa::BsKind;
-use crate::abi_names::sync_bif::{SyncBif, CALL_SYNC_BIF, CALL_SYNC_BIF_FALLBACK, NIF_OVERRIDE_MASK_PTR};
 use crate::abi_names::term_layout::{
-    HEAP_BIN_DATA, MAP_KIND_FLAT, MAP_KIND_MASK, MAP_KIND_ROOT, MAP_KIND_SHIFT, MAP_META, MAP_ROOT_SIZE,
+    HEAP_BIN_DATA,
     MATCH_CTX_FLAG, MATCH_CTX_FLAG_BIT, RC_BINARY_DATA_OFFSET, REFC_BIN_BLOB, SUB_BIN_OFFSET, SUB_BIN_ORIG,
     SUB_BIN_SIZE, SUB_BIN_WORDS,
 };
-
-fn named_sync_bif(s: &Sel, module: u32, function: u32, arity: usize) -> Option<SyncBif> {
-    let module = s.prog.atom_table.get(module as usize)?;
-    let function = s.prog.atom_table.get(function as usize)?;
-    SyncBif::of(module, function, arity)
-}
-
-pub(super) fn sel_call_bif(
-    s: &mut Sel,
-    dst: ValId,
-    module: u32,
-    function: u32,
-    args: &[ValId],
-    exc: Option<BlockId>,
-) -> Result<(), CompileError> {
-    let resolver_args = [
-        RtArg::Ctx,
-        RtArg::Imm(encode_atom(module)),
-        RtArg::Imm(encode_atom(function)),
-        RtArg::Imm(args.len() as u64),
-    ];
-    let Some(bif) = named_sync_bif(s, module, function, args.len()) else {
-        return sel_dyn_call(s, RtSym::ApplyMfa, &resolver_args, args, exc, dst);
-    };
-    require(
-        vtype(s, dst) == ValType::Term && all_type(s, args, ValType::Term),
-        "BIF operands must be Term",
-    )?;
-    if bif == SyncBif::MapSize || bif == SyncBif::BinaryPart {
-        let slow = new_label(s);
-        let done = new_label(s);
-        if bif == SyncBif::MapSize {
-            sel_map_size(s, dst, args[0], slow)?;
-        } else {
-            super::binary_part::select(s, dst, args, slow)?;
-        }
-        emit(s, MachOp::Label(done));
-        let was_cold = s.in_cold;
-        s.in_cold = true;
-        emit(s, MachOp::Label(slow));
-        if bif == SyncBif::MapSize {
-            sel_dyn_call(s, RtSym::ApplyMfa, &resolver_args, args, exc, dst)?;
-        } else {
-            sel_sync_bif(s, bif, dst, &resolver_args, args, exc)?;
-        }
-        emit(s, MachOp::Jmp { label: done });
-        s.in_cold = was_cold;
-        return Ok(());
-    }
-    sel_sync_bif(s, bif, dst, &resolver_args, args, exc)
-}
-
-fn sel_sync_bif(
-    s: &mut Sel,
-    bif: SyncBif,
-    dst: ValId,
-    resolver_args: &[RtArg; 4],
-    args: &[ValId],
-    exc: Option<BlockId>,
-) -> Result<(), CompileError> {
-    let slow = new_label(s);
-    let finish = new_label(s);
-    store_xargs(s, args)?;
-    let mut direct_args = *resolver_args;
-    direct_args[3] = RtArg::Imm(CALL_SYNC_BIF | bif as u64);
-    let sp = next_safepoint(s);
-    call_rt(s, RtSym::ApplyMfa, &direct_args, sp)?;
-    let result = s.ri.cret;
-    emit(s, MachOp::CmpRI { a: result, imm: 0 });
-    let was_cold = s.in_cold;
-    if was_cold {
-        emit(s, MachOp::Jcc { cond: Cond::Ne, label: finish });
-    } else {
-        emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
-    }
-
-    s.in_cold = true;
-    emit(s, MachOp::Label(slow));
-    direct_args[3] = RtArg::Imm(CALL_SYNC_BIF_FALLBACK | bif as u64);
-    let sp = next_safepoint(s);
-    call_rt(s, RtSym::ApplyMfa, &direct_args, sp)?;
-    if !was_cold {
-        emit(s, MachOp::Jmp { label: finish });
-    }
-    s.in_cold = was_cold;
-    emit(s, MachOp::Label(finish));
-    exc_check(s, Some(result), exc);
-    put(s, dst, result)
-}
-
-pub(super) fn check_nif_override(s: &mut Sel, bif: SyncBif, t: u8, slow: u32) {
-    emit(s, MachOp::Load { dst: t, base: s.ri.ctx, off: NIF_OVERRIDE_MASK_PTR });
-    emit(s, MachOp::Load { dst: t, base: t, off: 0 });
-    emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: bif.mask() as i32 });
-    emit(s, MachOp::CmpRI { a: t, imm: 0 });
-    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
-}
 
 pub(super) fn check_heap(s: &mut Sel, scratch: u8, limit: u8, words: i32, slow: u32) {
     emit(s, MachOp::Lea { dst: scratch, base: s.ri.heap, off: words * 8 });
@@ -126,38 +28,6 @@ pub(super) fn finish_sub_binary(s: &mut Sel, scratch: u8, dst: ValId) -> Result<
     emit(s, MachOp::Lea { dst: scratch, base: heap, off: TAG_PRIMARY_BOXED as i32 });
     emit(s, MachOp::AluRI { op: AluOp::Add, dst: heap, imm: (SUB_BIN_WORDS * 8) as i32 });
     put(s, dst, scratch)
-}
-
-fn sel_map_size(s: &mut Sel, dst: ValId, arg: ValId, slow: u32) -> Result<(), CompileError> {
-    let map = get(s, arg, s.ri.s1)?;
-    let t = s.ri.s0;
-    // The resolver is also a GC safepoint when runtime-only allocation fills
-    // the heap. Keep it reachable even in loops with no inline allocations.
-    emit(s, MachOp::Load { dst: t, base: s.ri.ctx, off: CTX_OFF_HEAP_LIMIT });
-    emit(s, MachOp::CmpRR { a: t, b: s.ri.heap });
-    emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
-    check_nif_override(s, SyncBif::MapSize, t, slow);
-    boxed_subtag_check(s, map, t, HDR_MAP, slow);
-
-    let flat = new_label(s);
-    let done = new_label(s);
-    emit(s, MachOp::Load { dst: t, base: map, off: boxed_word_offset(MAP_META) });
-    emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: (MAP_KIND_MASK << crate::abi::SMALL_SHIFT) as i32 });
-    emit(s, MachOp::CmpRI { a: t, imm: (MAP_KIND_FLAT << crate::abi::SMALL_SHIFT) as i32 });
-    emit(s, MachOp::Jcc { cond: Cond::Eq, label: flat });
-    emit(s, MachOp::CmpRI { a: t, imm: (MAP_KIND_ROOT << crate::abi::SMALL_SHIFT) as i32 });
-    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
-    // HAMT roots store size as an already tagged small integer.
-    emit(s, MachOp::Load { dst: t, base: map, off: boxed_word_offset(MAP_ROOT_SIZE) });
-    emit(s, MachOp::Jmp { label: done });
-    emit(s, MachOp::Label(flat));
-    emit(s, MachOp::Load { dst: t, base: map, off: boxed_word_offset(MAP_META) });
-    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: t, amt: MAP_KIND_SHIFT });
-    emit(s, MachOp::AluRI { op: AluOp::Or, dst: t, imm: crate::abi::TAG_SMALL as i32 });
-    emit(s, MachOp::Label(done));
-    // Preserve the one reduction charged by the ordinary BIF invocation.
-    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
-    put(s, dst, t)
 }
 
 /// A `Prim` exception edge from label zero may also have a local target. Catch

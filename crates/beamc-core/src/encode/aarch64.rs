@@ -1036,7 +1036,8 @@ fn encode_function(
         p.e.w(BRK0);
     }
     let start = p.e.pos();
-    let out = emit_ops(&mut p.e, &f.ops, f.num_labels, f.safepoints.len(), p.prim_base);
+    let ops = super::native::compact_calls(&f.ops, Target::LinuxAArch64);
+    let out = emit_ops(&mut p.e, &ops, f.num_labels, f.safepoints.len(), p.prim_base);
     for req in out.relocs {
         let (offset, symbol, kind) = match req {
             RelocReq::RtCall { pos, sym } => {
@@ -1061,7 +1062,7 @@ fn encode_function(
             addend: 0,
         });
     }
-    p.func_fixups.extend(out.func_fixups);
+    super::native::collect_fixups(out.func_fixups, &mut p.func_fixups, &mut p.relocs, RelocKind::AArch64Call26, 0);
     if out.bad {
         return Err(enc_err("aarch64: undefined or out-of-range label"));
     }

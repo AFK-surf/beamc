@@ -1495,7 +1495,7 @@ fn elf_x86_64_readelf_and_objdump() {
     std::fs::write(dir.join("readelf.txt"), &re).unwrap();
     assert!(re.contains("REL (Relocatable file)"));
     assert!(re.contains("Advanced Micro Devices X86-64"));
-    assert!(re.contains("R_X86_64_PLT32") && re.contains("beamrt_yield"));
+    assert!(re.contains("R_X86_64_PLT32") && re.contains("beamrt_yield_thunk"));
     assert!(re.contains("R_X86_64_64") && re.contains(".rela.data.rel.ro"));
     assert!(re.contains("beamc_cabi__bt__fib__1") && re.contains("beam__bt__fib__1"));
     assert!(
@@ -1510,7 +1510,7 @@ fn elf_x86_64_readelf_and_objdump() {
     assert!(!od.contains("(bad)"), "objdump found undecodable bytes");
     // Soft-RT reduction check: `sub r14, 1` followed by `jle` to the yield stub.
     assert!(od.contains("sub    r14,0x1"), "reds decrement missing");
-    assert!(od.contains("R_X86_64_PLT32\tbeamrt_yield"));
+    assert!(od.contains("R_X86_64_PLT32\tbeamrt_yield_thunk"));
     assert!(
         od.contains("cmp    r10,r11"),
         "stack/heap limit compare missing"
@@ -1904,26 +1904,26 @@ fn x86_64_encodings_match_llvm_assembler() {
 
 const AARCH64_STUBS: &str = r#"
 typedef unsigned long u64;
-void beamrt_yield(void *c) {}
-void beamrt_gc_alloc(void *c, u64 w) {}
-void beamrt_grow_stack(void *c, u64 b) {}
-void beamrt_raise(void *c, u64 k, u64 r) {}
-u64 beamrt_bif_add(void *c, u64 a, u64 b) { return 0x13; }
-u64 beamrt_bif_sub(void *c, u64 a, u64 b) { return 0x13; }
-u64 beamrt_bif_mul(void *c, u64 a, u64 b) { return 0x13; }
-u64 beamrt_bif_int_div(void *c, u64 a, u64 b) { return 0x13; }
-u64 beamrt_bif_rem(void *c, u64 a, u64 b) { return 0x13; }
-long beamrt_bif_cmp(void *c, u64 a, u64 b, u64 exact) { return 0; }
-u64 beamrt_apply_mfa(void *c, u64 m, u64 f, u64 n) { return 0; }
-u64 beamrt_apply_fun(void *c, u64 fun, u64 n) { return 0; }
-u64 beamrt_make_fun(void *c, u64 xentry, u64 arity, u64 nfree) { return 0x13; }
-u64 beamrt_prim(void *c, u64 desc, u64 nargs) { return 0; }
-u64 beamrt_send(void *c, u64 p, u64 m, u64 u) { return m; }
-u64 beamrt_recv_peek(void *c) { return 0x13; }
-u64 beamrt_recv_wait(void *c, u64 t) { return 1; }
-void beamrt_recv_remove(void *c) {}
-u64 beamrt_bs_start_match(void *c, void *ms, u64 bin) { return 0x0B; }
-u64 beamrt_bs_match(void *c, void *ms, unsigned op, u64 size, unsigned flags) { return 0x13; }
+void beamrt_yield_thunk(void *c) {}
+void beamrt_gc_alloc_thunk(void *c, u64 w) {}
+void beamrt_grow_stack_thunk(void *c, u64 b) {}
+void beamrt_raise_thunk(void *c, u64 k, u64 r) {}
+u64 beamrt_bif_add_thunk(void *c, u64 a, u64 b) { return 0x13; }
+u64 beamrt_bif_sub_thunk(void *c, u64 a, u64 b) { return 0x13; }
+u64 beamrt_bif_mul_thunk(void *c, u64 a, u64 b) { return 0x13; }
+u64 beamrt_bif_int_div_thunk(void *c, u64 a, u64 b) { return 0x13; }
+u64 beamrt_bif_rem_thunk(void *c, u64 a, u64 b) { return 0x13; }
+long beamrt_bif_cmp_thunk(void *c, u64 a, u64 b, u64 exact) { return 0; }
+u64 beamrt_apply_mfa_thunk(void *c, u64 m, u64 f, u64 n) { return 0; }
+u64 beamrt_apply_fun_thunk(void *c, u64 fun, u64 n) { return 0; }
+u64 beamrt_make_fun_thunk(void *c, u64 xentry, u64 arity, u64 nfree) { return 0x13; }
+u64 beamrt_prim_thunk(void *c, u64 desc, u64 nargs) { return 0; }
+u64 beamrt_send_thunk(void *c, u64 p, u64 m, u64 u) { return m; }
+u64 beamrt_recv_peek_thunk(void *c) { return 0x13; }
+u64 beamrt_recv_wait_thunk(void *c, u64 t) { return 1; }
+void beamrt_recv_remove_thunk(void *c) {}
+u64 beamrt_bs_start_match_thunk(void *c, void *ms, u64 bin) { return 0x0B; }
+u64 beamrt_bs_match_thunk(void *c, void *ms, unsigned op, u64 size, unsigned flags) { return 0x13; }
 "#;
 
 #[test]
@@ -2016,7 +2016,7 @@ fn macho_arm64_object_structure() {
             .position(|s| s.0 == n)
             .unwrap_or_else(|| panic!("{n} missing")) as u32
     };
-    let yield_idx = sym("_beamrt_yield");
+    let yield_idx = sym("_beamrt_yield_thunk");
     assert!(
         m.symbols[yield_idx as usize].1 == 0x01,
         "runtime helper is N_UNDF|N_EXT"

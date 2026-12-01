@@ -1,0 +1,109 @@
+//! Local machine selection of BIFs whose operands admit an exact inline path.
+
+use super::hot_path::boxed_word_offset;
+use super::*;
+use crate::abi_names::nif::{module_bit, NIF_MODULES_PTR};
+use crate::abi_names::term_layout::{
+    MAP_KIND_FLAT, MAP_KIND_MASK, MAP_KIND_ROOT, MAP_KIND_SHIFT, MAP_META, MAP_ROOT_SIZE,
+};
+
+enum InlineCall {
+    MapSize,
+    BinaryPart,
+}
+
+fn inline_call(s: &Sel, module: u32, function: u32, arity: usize) -> Option<InlineCall> {
+    let module = s.prog.atom_table.get(module as usize)?;
+    let function = s.prog.atom_table.get(function as usize)?;
+    match (module.as_str(), function.as_str(), arity) {
+        ("erlang", "map_size", 1) => Some(InlineCall::MapSize),
+        ("erlang", "binary_part", 3) => Some(InlineCall::BinaryPart),
+        _ => None,
+    }
+}
+
+pub(super) fn sel_call_bif(
+    s: &mut Sel,
+    dst: ValId,
+    module: u32,
+    function: u32,
+    args: &[ValId],
+    exc: Option<BlockId>,
+) -> Result<(), CompileError> {
+    let resolver_args = [
+        RtArg::Ctx,
+        RtArg::Imm(encode_atom(module)),
+        RtArg::Imm(encode_atom(function)),
+        RtArg::Imm(args.len() as u64),
+    ];
+    let Some(bif) = inline_call(s, module, function, args.len()) else {
+        return sel_dyn_call(s, RtSym::ApplyMfa, &resolver_args, args, exc, dst);
+    };
+    require(
+        vtype(s, dst) == ValType::Term && all_type(s, args, ValType::Term),
+        "BIF operands must be Term",
+    )?;
+    let slow = new_label(s);
+    let done = new_label(s);
+    match bif {
+        InlineCall::MapSize => sel_map_size(s, dst, args[0], module, slow)?,
+        InlineCall::BinaryPart => super::binary_part::select(s, dst, args, module, slow)?,
+    }
+    emit(s, MachOp::Label(done));
+    let was_cold = s.in_cold;
+    s.in_cold = true;
+    emit(s, MachOp::Label(slow));
+    sel_dyn_call(s, RtSym::ApplyMfa, &resolver_args, args, exc, dst)?;
+    emit(s, MachOp::Jmp { label: done });
+    s.in_cold = was_cold;
+    Ok(())
+}
+
+pub(super) fn check_nif_override(s: &mut Sel, module: u32, t: u8, slow: u32) {
+    let (word, bit) = module_bit(module);
+    // Program registration seeds the compiler's atom ids and rejects a table
+    // larger than the runtime's atom space before executing compiled code.
+    emit(s, MachOp::Load { dst: t, base: s.ri.ctx, off: NIF_MODULES_PTR });
+    emit(s, MachOp::Load { dst: t, base: t, off: (word * 8) as i32 });
+    let mask = if bit <= 30 {
+        1 << bit
+    } else {
+        emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: t, amt: bit as u8 });
+        1
+    };
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: mask });
+    emit(s, MachOp::CmpRI { a: t, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+}
+
+fn sel_map_size(s: &mut Sel, dst: ValId, arg: ValId, module: u32, slow: u32) -> Result<(), CompileError> {
+    let map = get(s, arg, s.ri.s1)?;
+    let t = s.ri.s0;
+    // The resolver is also a GC safepoint when runtime-only allocation fills
+    // the heap. Keep it reachable even in loops with no inline allocations.
+    emit(s, MachOp::Load { dst: t, base: s.ri.ctx, off: CTX_OFF_HEAP_LIMIT });
+    emit(s, MachOp::CmpRR { a: t, b: s.ri.heap });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
+    check_nif_override(s, module, t, slow);
+    boxed_subtag_check(s, map, t, HDR_MAP, slow);
+
+    let flat = new_label(s);
+    let done = new_label(s);
+    emit(s, MachOp::Load { dst: t, base: map, off: boxed_word_offset(MAP_META) });
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: (MAP_KIND_MASK << crate::abi::SMALL_SHIFT) as i32 });
+    emit(s, MachOp::CmpRI { a: t, imm: (MAP_KIND_FLAT << crate::abi::SMALL_SHIFT) as i32 });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: flat });
+    emit(s, MachOp::CmpRI { a: t, imm: (MAP_KIND_ROOT << crate::abi::SMALL_SHIFT) as i32 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+    // HAMT roots store size as an already tagged small integer.
+    emit(s, MachOp::Load { dst: t, base: map, off: boxed_word_offset(MAP_ROOT_SIZE) });
+    emit(s, MachOp::Jmp { label: done });
+    emit(s, MachOp::Label(flat));
+    emit(s, MachOp::Load { dst: t, base: map, off: boxed_word_offset(MAP_META) });
+    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: t, amt: MAP_KIND_SHIFT });
+    emit(s, MachOp::AluRI { op: AluOp::Or, dst: t, imm: crate::abi::TAG_SMALL as i32 });
+    emit(s, MachOp::Label(done));
+    // Preserve the one reduction charged by the ordinary BIF invocation.
+    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
+    put(s, dst, t)
+}

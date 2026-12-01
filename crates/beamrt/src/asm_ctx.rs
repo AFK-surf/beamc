@@ -6,20 +6,17 @@
 //! # Register / stack contract with compiled code
 //! * Pinned while BEAM code runs: x86-64 `r15 = ProcessCtx*`, `r14 = reds_left`,
 //!   `r13 = heap_top`; AArch64 `x28`, `x27`, `x26`. All are callee-saved in the platform
-//!   ABI, so every helper preserves them. Before calling a helper that may allocate, GC or
-//!   yield, compiled code stores `r13 -> ctx.heap_top` / `r14 -> ctx.reds_left` and reloads
-//!   both from `ctx` after the call (the helper may have run a GC or a new time slice).
+//!   ABI. Compiled thunks store the heap and reductions in the context on entry and
+//!   reload them before returning, after any GC or rescheduling.
 //! * BEAM code runs on the process stack: initial logical size 2 KiB (`ctx.stack_limit`),
 //!   inside a lazily committed virtual reservation (default 1 MiB, see
 //!   [`STACK_RESERVE_DEFAULT`]). `beamrt_grow_stack` lowers the limit in O(1) — no copying,
 //!   so frames may hold stack addresses (catch frames, frame pointers).
-//! * Every C-ABI helper is entered on the process stack and immediately moves to the
-//!   per-scheduler OS stack (`ctx.sched_os_sp`) with a 3-instruction switch
-//!   (`mov rbp, rsp; mov rsp, [ctx+0x18]; call impl`), so Rust BIFs/NIFs never run on the
-//!   tiny process stack. Helpers called while already on an OS stack run in place.
+//! * Shared compiled thunks switch to the scheduler OS stack (`ctx.sched_os_sp`).
+//!   Native Rust callers use the legacy C entries, which detect the current stack.
 //! * Helpers that can suspend the process (yield, receive-wait, trapping BIFs) return the
-//!   [`BLOCK`] sentinel from their Rust body; the thunk then switches out *on the process
-//!   stack* and re-invokes the body with the same arguments when resumed.
+//!   [`BLOCK`] sentinel from their Rust body. Compiled thunks resume via the saved
+//!   scheduler continuation and native Rust callers switch out on their own stack.
 //! * GC-capable helpers record `ctx.saved_pc` (return address into compiled code) and
 //!   `ctx.saved_sp` (caller's stack pointer after return) as the stack-walk anchor, and
 //!   spill the callee-saved registers that may hold `GcLocKind::PhysReg` roots
@@ -880,19 +877,177 @@ macro_rules! blocking_thunk {
 // beamc calling convention (helpers entered on the scheduler OS stack)
 // ------------------------------------------------------------------------------------------
 //
-// beamc-generated code (`MachOp::CallRt`) stores `heap_top`/`reds_left`, `saved_sp` (its own
-// process-stack pointer) and `saved_pc` (the return address of the helper call) into the
-// context, switches to `ctx.sched_os_sp` itself and then calls the helper. On return it
-// reloads `sp` from `ctx.saved_sp` and the pinned registers from the context. Every value
-// live across the call sits in a stack slot of its frame (validated by the register
-// allocation checker), so no register besides the pinned context register survives.
+// A compiled call enters a shared thunk with the native ABI argument registers already
+// set. The thunk saves heap_top/reds_left and records the process SP and the compiled
+// call's return address. The latter identifies the exact StackMap and Pcln entry.
+// Every value live across the call occupies a frame slot, as checked by regalloc.
 //
 // A helper that must suspend the process therefore cannot switch out "in place" (its frames
 // live on the shared OS stack). Instead `beamrt_t2_suspend` writes a fake switch frame below
 // `saved_sp` on the process stack whose return address is the resume stub (label `5`): when
 // the scheduler switches the process back in, the stub re-invokes `resume_fn(ctx,
-// resume_args...)` on the (new) OS stack and jumps to `saved_pc` with its result, exactly as
-// if the original call had returned.
+// resume_args...)` on the new OS stack, then uses the ordinary compiled return path.
+
+#[cfg(target_arch = "x86_64")]
+#[unsafe(naked)]
+unsafe extern "C" fn return_to_compiled() {
+    core::arch::naked_asm!(
+        "mov rsp, [r15 + {ssp}]",
+        "mov r13, [r15 + {heap}]",
+        "mov r14, [r15 + {reds}]",
+        "push qword ptr [r15 + {spc}]",
+        "ret",
+        "ud2",
+        ssp = const abi::CTX_OFF_SAVED_SP,
+        spc = const abi::CTX_OFF_SAVED_PC,
+        heap = const abi::CTX_OFF_HEAP_TOP,
+        reds = const abi::CTX_OFF_REDS_LEFT,
+    )
+}
+
+#[cfg(target_arch = "aarch64")]
+#[unsafe(naked)]
+unsafe extern "C" fn return_to_compiled() {
+    core::arch::naked_asm!(
+        "ldr x9, [x28, #{ssp}]",
+        "mov sp, x9",
+        "ldr x26, [x28, #{heap}]",
+        "ldr x27, [x28, #{reds}]",
+        "ldr x30, [x28, #{spc}]",
+        "ret",
+        "brk #0",
+        ssp = const abi::CTX_OFF_SAVED_SP,
+        spc = const abi::CTX_OFF_SAVED_PC,
+        heap = const abi::CTX_OFF_HEAP_TOP,
+        reds = const abi::CTX_OFF_REDS_LEFT,
+    )
+}
+
+macro_rules! compiled_thunks {
+    ($grow:ident => $grow_name:ident; $($rt:ident => $name:ident, $module:ident::$helper:ident;)*) => {
+        $(
+            /// Machine-code entry for a helper called from the BEAM stack.
+            ///
+            /// # Safety
+            /// Requires the pinned BEAM registers and the helper's arguments
+            /// in the platform registers. Call through the compiler ABI.
+            #[unsafe(naked)]
+            #[no_mangle]
+            pub unsafe extern "C" fn $name() {
+                #[cfg(target_arch = "x86_64")]
+                core::arch::naked_asm!(
+                    "pop r11",
+                    "mov [r15 + {spc}], r11",
+                    "mov [r15 + {ssp}], rsp",
+                    "mov [r15 + {heap}], r13",
+                    "mov [r15 + {reds}], r14",
+                    "mov rsp, [r15 + {os_sp}]",
+                    "and rsp, -16",
+                    "call {helper}",
+                    "jmp {resume}",
+                    spc = const abi::CTX_OFF_SAVED_PC,
+                    ssp = const abi::CTX_OFF_SAVED_SP,
+                    heap = const abi::CTX_OFF_HEAP_TOP,
+                    reds = const abi::CTX_OFF_REDS_LEFT,
+                    os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+                    helper = sym crate::$module::$helper,
+                    resume = sym return_to_compiled,
+                );
+                #[cfg(target_arch = "aarch64")]
+                core::arch::naked_asm!(
+                    "str x30, [x28, #{spc}]",
+                    "mov x9, sp",
+                    "str x9, [x28, #{ssp}]",
+                    "str x26, [x28, #{heap}]",
+                    "str x27, [x28, #{reds}]",
+                    "ldr x9, [x28, #{os_sp}]",
+                    "mov sp, x9",
+                    "bl {helper}",
+                    "b {resume}",
+                    spc = const abi::CTX_OFF_SAVED_PC,
+                    ssp = const abi::CTX_OFF_SAVED_SP,
+                    heap = const abi::CTX_OFF_HEAP_TOP,
+                    reds = const abi::CTX_OFF_REDS_LEFT,
+                    os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+                    helper = sym crate::$module::$helper,
+                    resume = sym return_to_compiled,
+                );
+            }
+        )*
+
+        /// Stack growth runs before a frame exists. Keep the original return
+        /// address and the function arguments across the call on the OS stack.
+        ///
+        /// # Safety
+        /// Requires the pre-prologue compiler ABI, including the frame size
+        /// and the incoming link register on AArch64.
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $grow_name() {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "pop r11",
+                "mov [r15 + {ssp}], rsp",
+                "mov rsp, [r15 + {os_sp}]",
+                "push rdi",
+                "push rsi",
+                "push rdx",
+                "push rcx",
+                "push r8",
+                "push r9",
+                "push r11",
+                "mov rdi, r15",
+                "mov rsi, r{frame}",
+                "call {grow}",
+                "pop r11",
+                "pop r9",
+                "pop r8",
+                "pop rcx",
+                "pop rdx",
+                "pop rsi",
+                "pop rdi",
+                "mov rsp, [r15 + {ssp}]",
+                "push r11",
+                "ret",
+                "ud2",
+                ssp = const abi::CTX_OFF_SAVED_SP,
+                os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+                frame = const beamc_core::abi_names::native_thunk::X86_GROW_FRAME,
+                grow = sym crate::exports::beamrt_grow_stack,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                "mov x11, sp",
+                "str x11, [x28, #{ssp}]",
+                "ldr x11, [x28, #{os_sp}]",
+                "mov sp, x11",
+                "stp x0, x1, [sp, #-80]!",
+                "stp x2, x3, [sp, #16]",
+                "stp x4, x5, [sp, #32]",
+                "stp x6, x7, [sp, #48]",
+                "stp x30, x{link}, [sp, #64]",
+                "mov x0, x28",
+                "mov x1, x{frame}",
+                "bl {grow}",
+                "ldp x17, x30, [sp, #64]",
+                "ldp x6, x7, [sp, #48]",
+                "ldp x4, x5, [sp, #32]",
+                "ldp x2, x3, [sp, #16]",
+                "ldp x0, x1, [sp], #80",
+                "ldr x11, [x28, #{ssp}]",
+                "mov sp, x11",
+                "br x17",
+                "brk #0",
+                ssp = const abi::CTX_OFF_SAVED_SP,
+                os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+                frame = const beamc_core::abi_names::native_thunk::A64_GROW_FRAME,
+                link = const beamc_core::abi_names::native_thunk::A64_GROW_LINK,
+                grow = sym crate::exports::beamrt_grow_stack,
+            );
+        }
+    };
+}
+beamc_core::native_thunks!(compiled_thunks);
 
 /// Suspends the beamc-code process whose helper is running on the OS stack (`rdi`/`x0` =
 /// ctx; `Process::yield_reason`, `resume_fn` and `resume_args` already set). Never returns
@@ -900,7 +1055,7 @@ macro_rules! blocking_thunk {
 #[cfg(target_arch = "x86_64")]
 #[unsafe(naked)]
 #[no_mangle]
-pub unsafe extern "C" fn beamrt_t2_suspend(ctx: *mut ProcessCtx) {
+pub unsafe extern "C" fn beamrt_t2_suspend(ctx: *mut ProcessCtx) -> ! {
     core::arch::naked_asm!(
         "mov rax, [rdi + {ssp}]",
         "sub rax, 56",
@@ -932,25 +1087,28 @@ pub unsafe extern "C" fn beamrt_t2_suspend(ctx: *mut ProcessCtx) {
         "test rax, rax",
         "jz 6f",
         "mov rsp, [r15 + {os_sp}]",
+        // The saved scheduler frame has a return-address bias. The resumed
+        // helper may be an ordinary C function, so align before calling it.
+        "and rsp, -16",
         "call rax",
-        "jmp qword ptr [r15 + {spc}]",
+        "jmp {resume}",
         // `resume_fn == 0`: plain resumption (yield), the helper "returns" 0.
         "6:",
         "xor eax, eax",
-        "jmp qword ptr [r15 + {spc}]",
+        "jmp {resume}",
         ssp = const abi::CTX_OFF_SAVED_SP,
-        spc = const abi::CTX_OFF_SAVED_PC,
         os_sp = const abi::CTX_OFF_SCHED_OS_SP,
         sw_sp = const OFF_SWITCH_SP,
         ra = const OFF_RESUME_ARGS,
         rf = const OFF_RESUME_FN,
+        resume = sym return_to_compiled,
     )
 }
 
 #[cfg(target_arch = "aarch64")]
 #[unsafe(naked)]
 #[no_mangle]
-pub unsafe extern "C" fn beamrt_t2_suspend(ctx: *mut ProcessCtx) {
+pub unsafe extern "C" fn beamrt_t2_suspend(ctx: *mut ProcessCtx) -> ! {
     core::arch::naked_asm!(
         "ldr x9, [x0, #{ssp}]",
         "sub x9, x9, #160",
@@ -980,19 +1138,17 @@ pub unsafe extern "C" fn beamrt_t2_suspend(ctx: *mut ProcessCtx) {
         "ldr x10, [x28, #{os_sp}]",
         "mov sp, x10",
         "blr x9",
-        "ldr x9, [x28, #{spc}]",
-        "br x9",
+        "b {resume}",
         // `resume_fn == 0`: plain resumption (yield), the helper "returns" 0.
         "6:",
         "mov x0, #0",
-        "ldr x9, [x28, #{spc}]",
-        "br x9",
+        "b {resume}",
         ssp = const abi::CTX_OFF_SAVED_SP,
-        spc = const abi::CTX_OFF_SAVED_PC,
         os_sp = const abi::CTX_OFF_SCHED_OS_SP,
         sw_sp = const OFF_SWITCH_SP,
         ra = const OFF_RESUME_ARGS,
         rf = const OFF_RESUME_FN,
+        resume = sym return_to_compiled,
     )
 }
 

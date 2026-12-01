@@ -764,7 +764,8 @@ fn encode_function(
         p.e.buf.push(0xCC);
     }
     let start = p.e.buf.len() as u32;
-    let out = emit_ops(&mut p.e, &f.ops, f.num_labels, f.safepoints.len(), p.prim_base);
+    let ops = super::native::compact_calls(&f.ops, Target::LinuxX86_64);
+    let out = emit_ops(&mut p.e, &ops, f.num_labels, f.safepoints.len(), p.prim_base);
     for req in out.relocs {
         let (offset, symbol, kind) = match req {
             RelocReq::RtCall { pos, sym } => {
@@ -784,7 +785,7 @@ fn encode_function(
             addend: -4,
         });
     }
-    p.func_fixups.extend(out.func_fixups);
+    super::native::collect_fixups(out.func_fixups, &mut p.func_fixups, &mut p.relocs, RelocKind::X86PcRel32, -4);
     p.sym_fixups.extend(out.sym_fixups);
     if out.bad {
         return Err(enc_err("x86-64: undefined or out-of-range label"));

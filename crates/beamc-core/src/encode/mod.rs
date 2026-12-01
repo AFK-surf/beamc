@@ -1965,3 +1965,5 @@ use crate::abi_names::tables::{
     ON_LOAD_MODULE_TABLE, RECORD_DEFAULT_IMMEDIATE, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
 use core::mem::{offset_of, size_of};
+
+mod native;
