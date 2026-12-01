@@ -1,5 +1,4 @@
 import BeamcProofs.Opt.FullPassSound.ReachingDefs
-import Mathlib.Data.Nat.Find
 
 namespace BeamcProofs.Opt.FullPassSound
 
@@ -865,13 +864,12 @@ private theorem position_omitted_prefix (keep : Nat → Bool) (start count : Nat
 private theorem first_retained_after (keep : Nat → Bool) (start : Nat)
     (existsLater : ∃ n, keep (start + n) = true) :
     ∃ distance, keep (start + distance) = true ∧ ∀ i < distance, keep (start + i) = false := by
-  classical
-  let distance := Nat.find existsLater
-  refine ⟨distance, Nat.find_spec existsLater, ?_⟩
+  obtain ⟨distance, retained, least⟩ := exists_least_nat existsLater
+  refine ⟨distance, retained, ?_⟩
   intro i earlier
   cases found : keep (start + i) with
   | false => rfl
-  | true => exact (Nat.not_le_of_gt earlier (Nat.find_min' existsLater found)).elim
+  | true => exact (Nat.not_le_of_gt earlier (least i found)).elim
 
 private theorem retained_after (keep : Nat → Bool) (start : Nat) (existsLater : ∃ n, keep (start + n) = true) :
     ∃ pc, keep pc = true ∧ position keep pc = position keep start := by

@@ -2,7 +2,6 @@ import BeamcProofs.Opt.FullPassSound.Dce
 import BeamcProofs.Opt.FullPassSound.Fold
 import BeamcProofs.Opt.FullPassSound.ForwardBranch
 import BeamcProofs.Opt.FullPassSound.Tco
-import Mathlib.Data.Nat.Find
 
 namespace BeamcProofs.Opt.FullPassSound
 
@@ -360,6 +359,17 @@ def PreemptionCertificate.ofQuietReplay {target source : StepFn (State World)}
     exact Nat.lt_of_lt_of_le atNextRank
       (Nat.le_trans (Nat.mul_le_mul_left weight falls) (Nat.le_add_right _ _))
 
+theorem exists_least_nat {holds : Nat → Prop} (witness : ∃ n, holds n) :
+    ∃ n, holds n ∧ ∀ m, holds m → n ≤ m := by
+  classical
+  obtain ⟨bound, accepted⟩ := witness
+  induction bound using Nat.strongRecOn with
+  | ind n ih =>
+    by_cases earlier : ∃ m, m < n ∧ holds m
+    · obtain ⟨m, before, valid⟩ := earlier
+      exact ih m before valid
+    · exact ⟨n, accepted, fun m valid => Nat.le_of_not_gt (fun before => earlier ⟨m, before, valid⟩)⟩
+
 /-- Transfer a source scheduler certificate through a relation that may
 merge different source states. Replay is required from every related
 source, including the one with the least rank. A target-only step must
@@ -384,11 +394,13 @@ noncomputable def PreemptionCertificate.ofRelationalQuietReplay
   have existsRank (state : State World) : ∃ rank, attainable state rank := by
     obtain ⟨origin, rel⟩ := covered state
     exact ⟨sourceRank origin, origin, rel, rfl⟩
-  let rank := fun state => Nat.find (existsRank state)
-  have least (state : State World) : attainable state (rank state) := Nat.find_spec (existsRank state)
+  let leastRank := fun state => exists_least_nat (existsRank state)
+  let rank := fun state => Classical.choose (leastRank state)
+  have least (state : State World) : attainable state (rank state) :=
+    (Classical.choose_spec (leastRank state)).1
   have lower (state : State World) (origin : State World) (rel : related state origin) :
       rank state ≤ sourceRank origin :=
-    Nat.find_min' (existsRank state) ⟨origin, rel, rfl⟩
+    (Classical.choose_spec (leastRank state)).2 _ ⟨origin, rel, rfl⟩
   let weight := limit + 1
   refine .ofBoundedRank (fun state => weight * rank state + phase state)
     (weight * cert.rankBound + limit) ?_ ?_
