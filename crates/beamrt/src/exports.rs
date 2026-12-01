@@ -1219,6 +1219,10 @@ fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
         return Ok(false);
     };
     match crate::atom::name(key.atom_id()).filter(|_| key.is_atom()) {
+        Some("message_queue_data") => {
+            opts.message_queue_data =
+                crate::mailbox::MessageQueueData::from_atom(value).ok_or_else(Exc::badarg)?;
+        }
         Some("priority") => {
             opts.priority = crate::process::Priority::from_atom(value).ok_or_else(Exc::badarg)?
         }

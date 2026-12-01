@@ -55,6 +55,7 @@ pub mod record;
 pub mod scheduler;
 mod scheduler_diag;
 pub mod stdio;
+mod system_logger;
 pub mod term;
 mod trace;
 mod zlib;

@@ -182,6 +182,11 @@ fn e2e_dynamic_apply_precedes_linked_preload_exports() {
 
 #[test]
 fn e2e_executable_arguments_precede_linked_init_server_calls() {
+    let release = out_dir().join("init-arguments-release");
+    std::fs::create_dir_all(release.join("releases")).unwrap();
+    std::fs::create_dir_all(release.join("erts-17.1.1/bin")).unwrap();
+    std::fs::create_dir_all(release.join("erts-99.0/bin")).unwrap();
+    std::fs::write(release.join("releases/start_erl.data"), "17.1.1 1.0\n").unwrap();
     let exe = build_exe(
         "closed_world_init_arguments",
         &[
@@ -191,7 +196,8 @@ fn e2e_executable_arguments_precede_linked_init_server_calls() {
         "init_arguments_probe",
         true,
     );
-    assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
+    let out = run_exe(&exe, &[("BEAMRT_RELEASE_ROOT", release.to_str().unwrap())]);
+    assert_eq!(lines(&out), ["ok"]);
 }
 
 /// Track 6E R2 P0 #1: end-to-end proof that the CAS-assisted closed-world compile
@@ -340,6 +346,13 @@ fn e2e_native_records_eep79() {
     );
 }
 
+#[test]
+fn e2e_system_logger_receives_emulator_process_errors() {
+    let beam = e2e_fixture("system_logger_flag.beam");
+    let exe = build_exe("system_logger_flag", &[beam], "system_logger_flag", true);
+    assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
+}
+
 /// Builds `e2e_nif.c` (plain `erl_nif.h` C) into `<dir>/e2e_nif.so`; returns the load path
 /// without extension, as `erlang:load_nif/2` expects.
 fn build_nif_so() -> PathBuf {
@@ -435,6 +448,13 @@ fn e2e_nif_start_direct_local_call_and_dirty_nifs() {
             "true",
         ]
     );
+}
+
+#[test]
+fn e2e_message_queue_data_survives_storage_changes_and_gc() {
+    let beam = e2e_fixture("message_queue_data.beam");
+    let exe = build_exe("message_queue_data", &[beam], "message_queue_data", true);
+    assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
 }
 
 /// `.beam`s of `e2e_fixtures/<dir>/`, sorted.

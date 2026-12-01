@@ -1,0 +1,210 @@
+import BeamcProofs.Spec.Value
+
+namespace BeamcProofs.Spec
+
+/-! Additional preassigned atom ids from the compiler/runtime ABI. -/
+def atomUndefined : Nat := 4
+def atomUndef : Nat := 11
+def atomBadarity : Nat := 12
+def atomBadfun : Nat := 13
+def atomBadmap : Nat := 14
+def atomBadkey : Nat := 15
+def atomBadrecord : Nat := 16
+
+/-- The immutable contents of a bitstring, in network bit order. A binary is a
+byte-aligned bitstring. -/
+structure BitSlice where
+  bits : List Bool
+  deriving Repr, DecidableEq, BEq, Inhabited
+
+namespace BitSlice
+
+def ofBytes (bytes : List UInt8) : BitSlice :=
+  ⟨bytes.flatMap fun byte => (List.range 8).map fun i => byte.toNat.testBit (7 - i)⟩
+
+def isBinary (slice : BitSlice) : Bool := slice.bits.length % 8 == 0
+
+def extract (slice : BitSlice) (offset length : Nat) : Option BitSlice :=
+  if offset + length ≤ slice.bits.length then some ⟨(slice.bits.drop offset).take length⟩
+  else none
+
+theorem extract_length {slice : BitSlice} {offset length : Nat} {part : BitSlice}
+    (h : slice.extract offset length = some part) : part.bits.length = length := by
+  unfold extract at h
+  split at h
+  · next bound =>
+    cases h
+    simp
+    omega
+  · contradiction
+
+@[simp] theorem length_ofBytes (bytes : List UInt8) :
+    (ofBytes bytes).bits.length = 8 * bytes.length := by
+  induction bytes with
+  | nil => rfl
+  | cons x xs ih =>
+    simp [ofBytes] at ih ⊢
+    omega
+
+end BitSlice
+
+/-- Node creation distinguishes incarnations of the same node. -/
+structure EntityId where
+  node : Nat
+  creation : Nat
+  id : Nat
+  serial : Nat
+  deriving Repr, DecidableEq, BEq
+
+inductive FunRef where
+  | local (modAtom entry arity : Nat)
+  | exported (modAtom funAtom arity : Nat)
+  | legacy (entry : Nat)
+  deriving Repr, DecidableEq, BEq
+
+inductive RecordVisibility where
+  | privateFields
+  | exportedFields
+  deriving Repr, DecidableEq, BEq
+
+/-- Mathematical BEAM values. `IsFixnum` distinguishes immediate integers and bignums.
+Map entries model flatmaps and HAMTs through their finite bindings.
+`matchCtx` is a process-local reference to a mutable heap slot. -/
+inductive FullVal where
+  | int (n : Int)
+  | floatBits (bits : UInt64)
+  | atom (id : Nat)
+  | nil
+  | cons (head tail : FullVal)
+  | tuple (elems : List FullVal)
+  | bitstring (slice : BitSlice)
+  | map (entries : List (FullVal × FullVal))
+  | fn (target : FunRef) (env : List FullVal)
+  | record (modAtom nameAtom : Nat) (visibility : RecordVisibility)
+      (fields : List (Nat × FullVal))
+  | pid (identity : EntityId)
+  | port (identity : EntityId)
+  | ref (identity : EntityId)
+  | matchCtx (address : Nat)
+  deriving Repr, Inhabited
+
+namespace FullVal
+
+mutual
+
+/-- The existing term universe mapped into the extended one. -/
+def ofVal : Val → FullVal
+  | .int n => .int n
+  | .floatBits bits => .floatBits bits
+  | .atom id => .atom id
+  | .nil => .nil
+  | .cons h t => .cons (ofVal h) (ofVal t)
+  | .tuple es => .tuple (ofVals es)
+  | .binary bytes => .bitstring (BitSlice.ofBytes bytes)
+  | .map entries => .map (ofPairs entries)
+  | .pid id => .pid ⟨0, 0, id, 0⟩
+  | .fn entry env => .fn (.legacy entry) (ofVals env)
+
+def ofVals : List Val → List FullVal
+  | [] => []
+  | v :: vs => ofVal v :: ofVals vs
+
+def ofPairs : List (Val × Val) → List (FullVal × FullVal)
+  | [] => []
+  | (k, v) :: rest => (ofVal k, ofVal v) :: ofPairs rest
+
+end
+
+mutual
+
+/-- Exact term equality for well-formed values. In particular, maps compare
+extensionally regardless of their storage order. Valid maps have unique keys. -/
+def exactEq : FullVal → FullVal → Bool
+  | .int a, .int b => a == b
+  | .floatBits a, .floatBits b => a == b
+  | .atom a, .atom b => a == b
+  | .nil, .nil => true
+  | .cons h t, .cons h' t' => exactEq h h' && exactEq t t'
+  | .tuple vs, .tuple ws => exactEqList vs ws
+  | .bitstring a, .bitstring b => a == b
+  | .map vs, .map ws => vs.length == ws.length && equalBindings vs ws
+  | .fn f vs, .fn g ws => f == g && exactEqList vs ws
+  | .record m n _ vs, .record m' n' _ ws =>
+    m == m' && n == n' && equalFields vs ws
+  | .pid a, .pid b | .port a, .port b | .ref a, .ref b => a == b
+  | .matchCtx a, .matchCtx b => a == b
+  | _, _ => false
+termination_by v w => sizeOf v + sizeOf w
+decreasing_by all_goals simp_wf; omega
+
+private def exactEqList : List FullVal → List FullVal → Bool
+  | [], [] => true
+  | v :: vs, w :: ws => exactEq v w && exactEqList vs ws
+  | _, _ => false
+termination_by vs ws => sizeOf vs + sizeOf ws
+decreasing_by all_goals simp_wf; omega
+
+private def equalBinding (key value : FullVal) : List (FullVal × FullVal) → Bool
+  | [] => false
+  | (k, v) :: rest =>
+    if exactEq key k then exactEq value v else equalBinding key value rest
+termination_by entries => sizeOf key + sizeOf value + sizeOf entries + 1
+decreasing_by all_goals simp_wf; omega
+
+private def equalBindings : List (FullVal × FullVal) → List (FullVal × FullVal) → Bool
+  | [], _ => true
+  | (k, v) :: rest, other => equalBinding k v other && equalBindings rest other
+termination_by xs ys => sizeOf xs + sizeOf ys
+decreasing_by all_goals simp_wf; omega
+
+private def equalFields : List (Nat × FullVal) → List (Nat × FullVal) → Bool
+  | [], [] => true
+  | (k, v) :: vs, (l, w) :: ws => k == l && exactEq v w && equalFields vs ws
+  | _, _ => false
+termination_by xs ys => sizeOf xs + sizeOf ys
+decreasing_by all_goals simp_wf; omega
+
+end
+
+end FullVal
+
+/-- A mutable match cursor over an immutable bitstring. Aliases share a heap slot. -/
+structure MatchCtx where
+  slice : BitSlice
+  position : Nat
+  deriving Repr, DecidableEq, Inhabited
+
+namespace MatchCtx
+
+def remaining (ctx : MatchCtx) : Nat := ctx.slice.bits.length - ctx.position
+
+def seek (ctx : MatchCtx) (position : Nat) : Option MatchCtx :=
+  if position ≤ ctx.slice.bits.length then some { ctx with position } else none
+
+def take (ctx : MatchCtx) (width : Nat) : Option (BitSlice × MatchCtx) := do
+  let part ← ctx.slice.extract ctx.position width
+  return (part, { ctx with position := ctx.position + width })
+
+theorem take_position {ctx ctx' : MatchCtx} {width : Nat} {part : BitSlice}
+    (h : ctx.take width = some (part, ctx')) :
+    ctx'.position = ctx.position + width ∧ ctx'.slice = ctx.slice := by
+  unfold take at h
+  cases hpart : ctx.slice.extract ctx.position width <;> simp [hpart] at h
+  rcases h with ⟨_, rfl⟩
+  exact ⟨rfl, rfl⟩
+
+end MatchCtx
+
+/-- Logical process heap. Immutable objects are represented by their content in `FullVal`.
+Mutable match contexts have stable, process-local addresses. -/
+abbrev FullHeap := Array MatchCtx
+
+/-- The extended interpretation of tagged words covered by Phase 2. -/
+def RefinesLegacyWord (mem : Mem) (word : UInt64) (v : FullVal) : Prop :=
+  ∃ old, RefinesVal mem word old ∧ FullVal.ofVal old = v
+
+theorem refinesLegacyWord_of_refinesVal {mem : Mem} {word : UInt64} {val : Val}
+    (h : RefinesVal mem word val) : RefinesLegacyWord mem word (FullVal.ofVal val) :=
+  ⟨val, h, rfl⟩
+
+end BeamcProofs.Spec

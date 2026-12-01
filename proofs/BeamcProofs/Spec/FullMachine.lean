@@ -1,0 +1,262 @@
+import BeamcProofs.Spec.FullPrim
+import BeamcProofs.Spec.BeamSpec
+
+namespace BeamcProofs.Spec.FullMachine
+
+/-- Program points are local to a module. Call frames retain the defining module
+when a callee returns or an exception unwinds to a caller. -/
+structure Point where
+  modAtom : Nat
+  pc : Nat
+  deriving Repr, DecidableEq, Inhabited
+
+abbrev RegFile := Nat → Option FullVal
+
+def RegFile.write (regs : RegFile) (slot : Nat) (value : FullVal) : RegFile :=
+  fun queried => if slot = queried then some value else regs queried
+
+def RegFile.writeMany (regs : RegFile) : List Nat → List FullVal → Option RegFile
+  | [], [] => some regs
+  | d :: ds, v :: vs => (regs.write d v).writeMany ds vs
+  | _, _ => none
+
+inductive HandlerKind where
+  | tryHandler
+  | catchHandler
+  deriving Repr, DecidableEq
+
+structure Handler where
+  slot : Nat
+  target : Nat
+  kind : HandlerKind
+  deriving Repr
+
+structure Frame where
+  point : Point
+  regs : RegFile
+  handlers : List Handler := []
+  caught : Option (Handler × Exception) := none
+
+structure Continuation where
+  frame : Frame
+  dst : Nat
+
+structure State (World : Type) where
+  frame : Frame
+  stack : List Continuation
+  process : Process World
+
+def State.currentModule (s : State World) : Nat := s.frame.point.modAtom
+
+def State.atPc (s : State World) (pc : Nat) : State World :=
+  { s with frame := { s.frame with point := { s.frame.point with pc } } }
+
+def State.advance (s : State World) : State World := s.atPc (s.frame.point.pc + 1)
+
+def State.withRegs (s : State World) (regs : RegFile) : State World :=
+  { s with frame := { s.frame with regs } }
+
+def State.initial (point : Point) (process : Process World) (args : List FullVal := []) :
+    State World :=
+  ⟨⟨point, fun n => args[n]?, [], none⟩, [], process⟩
+
+def State.charge (s : State World) (runtime : Runtime World) (cost : Nat) :
+    Trace × State World :=
+  let (tr, reds) := Spec.charge runtime.sliceReds s.process.reds cost
+  (tr, { s with process := { s.process with reds } })
+
+def jump (runtime : Runtime World) (s : State World) (target : Nat) :
+    TracedStep (State World) :=
+  if target ≤ s.frame.point.pc then
+    let (tr, next) := s.charge runtime 1
+    .next tr (next.atPc target)
+  else .next [] (s.atPc target)
+
+def badarg : Exception := ⟨.error, .atom atomBadarg, .nil⟩
+
+def unwind (process : Process World) (exc : Exception) :
+    Frame → List Continuation → TracedStep (State World)
+  | frame, stack =>
+    match frame.handlers with
+    | handler :: handlers =>
+      .next [] ⟨
+        { frame with point := { frame.point with pc := handler.target }, handlers,
+                     caught := some (handler, exc) },
+        stack, process⟩
+    | [] =>
+      match stack with
+      | [] => .done [.evExit exc] (.exited exc)
+      | caller :: rest => unwind process exc caller.frame rest
+termination_by _ stack => stack.length
+
+def State.raise (s : State World) (exc : Exception) : TracedStep (State World) :=
+  unwind s.process exc s.frame s.stack
+
+def pushHandler (s : State World) (slot target : Nat) (kind : HandlerKind) :
+    TracedStep (State World) :=
+  .next [] { s.advance with frame :=
+    { s.advance.frame with handlers := ⟨slot, target, kind⟩ :: s.frame.handlers } }
+
+private def popHandler (s : State World) (slot : Nat) (kind : HandlerKind) :
+    TracedStep (State World) :=
+  match s.frame.handlers with
+  | handler :: rest =>
+    if handler.slot == slot && handler.kind == kind then
+      .next [] { s.advance with frame := { s.advance.frame with handlers := rest } }
+    else .stuck
+  | [] => .stuck
+
+def tryEnd (s : State World) (slot : Nat) : TracedStep (State World) :=
+  popHandler s slot .tryHandler
+
+def tryCase (s : State World) (slot : Nat) : TracedStep (State World) :=
+  match s.frame.caught with
+  | some (handler, exc) =>
+    if handler.slot == slot && handler.kind == .tryHandler then
+      let regs := ((s.frame.regs.write 0 (.atom (Beam.classAtom exc.cls))).write 1
+        exc.reason).write 2 exc.stacktrace
+      .next [] { s.advance with frame := { s.advance.frame with regs, caught := none } }
+    else .stuck
+  | none => .stuck
+
+def catchEnd (runtime : Runtime World) (s : State World) (slot : Nat) :
+    TracedStep (State World) :=
+  match s.frame.caught with
+  | some (handler, exc) =>
+    if handler.slot == slot && handler.kind == .catchHandler then
+      let value := match exc.cls with
+        | .throw => exc.reason
+        | .exit => .tuple [.atom runtime.exceptionExitAtom, exc.reason]
+        | .error => .tuple [.atom runtime.exceptionExitAtom, .tuple [exc.reason, exc.stacktrace]]
+      let regs := s.frame.regs.write 0 value
+      .next [] { s.advance with frame := { s.advance.frame with regs, caught := none } }
+    else .stuck
+  | none => popHandler s slot .catchHandler
+
+def tryCaseEnd (runtime : Runtime World) (s : State World) (value : FullVal) :
+    TracedStep (State World) :=
+  s.raise ⟨.error, .tuple [.atom runtime.tryClauseAtom, value], .nil⟩
+
+def returnValue (s : State World) (val : FullVal) : TracedStep (State World) :=
+  match s.stack with
+  | [] => .done [.evReturn val] (.returned val)
+  | caller :: stack =>
+    .next [] ⟨{ caller.frame with regs := caller.frame.regs.write caller.dst val }, stack, s.process⟩
+
+/-- An import or dynamic MFA can resolve to an internal function, a BIF or an
+undefined function. The closed-world export table and BIF registry supply it. -/
+inductive Export where
+  | function (pc : Nat)
+  | builtin
+  | undefined
+  deriving Repr
+
+abbrev Exports := Nat → Nat → Nat → Export
+
+inductive CallMode where
+  | keep (dst : Nat)
+  | tail
+  deriving Repr
+
+def enterCall (s : State World) (point : Point) (args : List FullVal) (mode : CallMode) :
+    TracedStep (State World) :=
+  let stack := match mode with
+    | .tail => s.stack
+    | .keep dst => ⟨s.advance.frame, dst⟩ :: s.stack
+  .next [] ⟨⟨point, fun reg => args[reg]?, [], none⟩, stack, s.process⟩
+
+private def returnCall (s : State World) (mode : CallMode) (val : FullVal) :
+    TracedStep (State World) :=
+  match mode with
+  | .tail => returnValue s val
+  | .keep dst => .next [] (s.advance.withRegs (s.frame.regs.write dst val))
+
+def invokeExport (runtime : Runtime World) (exports : Exports) (s : State World)
+    (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
+    TracedStep (State World) :=
+  match exports modAtom funAtom args.length with
+  | .function pc => enterCall s ⟨modAtom, pc⟩ args mode
+  | .builtin =>
+    let (outcome, process, ev) := runtime.callBif s.process s.currentModule modAtom funAtom args
+    let next := { s with process }
+    TracedStep.prepend [ev] <| match outcome with
+    | .returned val => returnCall next mode val
+    | .raised exc => next.raise exc
+  | .undefined => s.raise ⟨.error, .atom atomUndef, .nil⟩
+
+def callExt (runtime : Runtime World) (exports : Exports) (s : State World)
+    (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode) :
+    TracedStep (State World) :=
+  let (tr, next) := s.charge runtime 1
+  (invokeExport runtime exports next modAtom funAtom args mode).prepend tr
+
+def apply (runtime : Runtime World) (exports : Exports) (s : State World)
+    (modVal funVal : FullVal) (args : List FullVal) (mode : CallMode) :
+    TracedStep (State World) :=
+  let (tr, next) := s.charge runtime 1
+  TracedStep.prepend tr <| match modVal, funVal with
+  | .atom modAtom, .atom funAtom =>
+    (invokeExport runtime exports next modAtom funAtom args mode).prepend [.evApply modAtom funAtom args]
+  | _, _ => next.raise badarg
+
+def callFun (runtime : Runtime World) (exports : Exports) (s : State World)
+    (funVal : FullVal) (args : List FullVal) (mode : CallMode) :
+    TracedStep (State World) :=
+  let (tr, next) := s.charge runtime 1
+  TracedStep.prepend tr <| match funVal with
+  | .fn target captures =>
+    let argList := args.foldr FullVal.cons .nil
+    let badArity := next.raise ⟨.error, .tuple [.atom atomBadarity, .tuple [funVal, argList]], .nil⟩
+    TracedStep.prepend [.evFunCall target args] <| match target with
+    | .local modAtom pc arity =>
+      if args.length = arity then enterCall next ⟨modAtom, pc⟩ (args ++ captures) mode else badArity
+    | .exported modAtom funAtom arity =>
+      if args.length = arity then invokeExport runtime exports next modAtom funAtom args mode
+      else badArity
+    | .legacy _ => .stuck
+  | _ => next.raise ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩
+
+def timeoutValue (runtime : Runtime World) : FullVal → Option (Option Nat)
+  | .atom a => if a = runtime.infinityAtom then some none else none
+  | .int t => if 0 ≤ t ∧ t ≤ 0xFFFF_FFFF then some (some t.toNat) else none
+  | _ => none
+
+def waitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (timeout : FullVal) :
+    TracedStep (State World) :=
+  match timeoutValue runtime timeout with
+  | none => s.raise ⟨.error, .tuple [.atom runtime.timeoutValueAtom, timeout], .nil⟩
+  | some duration =>
+    if s.process.mailbox.peek.isSome then jump runtime s resume
+    else if duration = some 0 then
+      .next [] { s.advance with process := { s.process with mailbox := s.process.mailbox.reset } }
+    else
+      let (outcome, world) := runtime.wait s.process.world s.process.pid duration
+      let next := { s with process := { s.process with world } }
+      match outcome with
+      | .arrived messages =>
+        let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg)
+          s.process.mailbox
+        let next := { next with process := { next.process with mailbox } }
+        (jump runtime next resume).prepend [.evYield]
+      | .timedOut =>
+        if duration.isSome then
+          .next [.evYield] { next.advance with process := { next.process with
+            mailbox := next.process.mailbox.reset } }
+        else .stuck
+      | .blocked => .blocked [.evYield] next
+
+theorem enterCall_currentModule (s : State World) (point : Point) (args : List FullVal)
+    (mode : CallMode) {tr : Trace} {next : State World}
+    (h : enterCall s point args mode = .next tr next) :
+    next.currentModule = point.modAtom := by
+  cases mode <;> simp [enterCall] at h <;> obtain ⟨_, rfl⟩ := h <;> rfl
+
+theorem returnValue_currentModule (s : State World) (val : FullVal) (caller : Continuation)
+    (rest : List Continuation) (h : s.stack = caller :: rest)
+    {tr : Trace} {next : State World} (hr : returnValue s val = .next tr next) :
+    next.currentModule = caller.frame.point.modAtom := by
+  simp [returnValue, h] at hr
+  obtain ⟨_, rfl⟩ := hr
+  rfl
+
+end BeamcProofs.Spec.FullMachine

@@ -124,6 +124,8 @@ slice_starts() {
       # lives in this slice because it translates the same `ssa` types (a second slice would
       # clash on Aeneas' global `instDiscriminant*` instance names).
       echo "crate::ssa::verify::verify_code"
+      # Module-sensitive BIF guard used by cross-module inlining.
+      echo "crate::opt::inline::loads_nif"
       ;;
     beam)
       # V1 frontend: `.beam` container, chunk parsers, compact-term reader, ETF, zlib, and
@@ -148,7 +150,7 @@ slice_aeneas_flags() {
 # Slices that commit hand-written external models (see the header).
 slice_externals() {
   case "$1" in
-    beam) return 0 ;;
+    beam|opt) return 0 ;;
     *) return 1 ;;
   esac
 }

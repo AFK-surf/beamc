@@ -1256,6 +1256,9 @@ fn init_flags() -> Vec<(&'static str, Vec<String>)> {
     if let Some(root) = crate::code_reg::root_dir() {
         flags.push(("root", vec![root.to_string_lossy().into_owned()]));
     }
+    if let Some(bindir) = crate::code_reg::bindir() {
+        flags.push(("bindir", vec![bindir.to_string_lossy().into_owned()]));
+    }
     if let Ok(home) = std::env::var("HOME") {
         flags.push(("home", vec![home]));
     }

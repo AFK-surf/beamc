@@ -1426,6 +1426,10 @@ fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
         let new = bool_arg(a[1])?;
         return Ok(Eterm::from_bool(std::mem::replace(&mut p.trap_exit, new)));
     }
+    if flag == crate::atom!("message_queue_data") {
+        let data = crate::mailbox::MessageQueueData::from_atom(a[1]).ok_or_else(Exc::badarg)?;
+        return Ok(p.mbox.set_data(data).atom());
+    }
     if flag == crate::atom!("priority") {
         let pr = crate::process::Priority::from_atom(a[1]).ok_or_else(Exc::badarg)?;
         let old = p
@@ -2051,6 +2055,12 @@ fn b_display_string(_: &mut Process, a: &[Eterm]) -> BifResult {
 /// `erlang:system_info/1` (the items closed-world programs and benchmarks ask for).
 fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     let item = a[0];
+    if item == crate::atom!("system_logger") {
+        return Ok(crate::system_logger::get());
+    }
+    if item == crate::atom!("message_queue_data") {
+        return Ok(crate::mailbox::MessageQueueData::default().atom());
+    }
     let rt = scheduler::runtime();
     let n = |v: usize| Eterm::small(v as i64);
     let cpus = std::thread::available_parallelism()
@@ -2265,6 +2275,8 @@ fn b_system_flag(p: &mut Process, args: &[Eterm]) -> BifResult {
         crate::trace::seq_tracer_set(args[1])
     } else if args[0] == crate::atom!("reset_seq_trace") {
         crate::trace::seq_reset(args[1])
+    } else if args[0] == crate::atom!("system_logger") {
+        crate::system_logger::set(args[1])
     } else {
         crate::bif_apps::system_flag(p, args)
     }
