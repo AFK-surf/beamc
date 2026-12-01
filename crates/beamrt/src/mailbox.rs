@@ -27,6 +27,7 @@ pub enum Signal {
     Msg(OwnedTerm),
     ProcessRequest(crate::process_request::Request),
     SystemTask(crate::process_request::Request),
+    LiteralSweep,
     RequestComplete,
     /// Message sent to an alias (`ref` id); dropped if the alias is not active.
     AliasMsg {
