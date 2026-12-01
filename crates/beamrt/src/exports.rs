@@ -582,7 +582,9 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
         }
         if m.is_atom() && f.is_atom() {
             if let Some(nif) = crate::nif::lookup(m.atom_id(), f.atom_id(), arity as u32) {
-                return crate::nif_bridge::call_nif_xregs(p, &nif, arity as usize);
+                if crate::on_load::can_call_nif(m, p.pid()) {
+                    return crate::nif_bridge::call_nif_xregs(p, &nif, arity as usize);
+                }
             }
         }
         // The preloaded erlang module contains apply wrappers that re-enter the
@@ -605,15 +607,89 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
             arity = n as u64;
             continue;
         }
+        if crate::on_load::enabled() {
+            if m == crate::atom!("erlang")
+                && f == crate::atom!("call_on_load_function")
+                && arity == 1
+            {
+                return match crate::on_load::start(p.x(0), p.pid()) {
+                    Ok(entry) => entry as u64,
+                    Err(error) => {
+                        fail(p, error);
+                        0
+                    }
+                };
+            }
+            let lifecycle_bif = if m == crate::atom!("erlang") {
+                if f == crate::atom!("has_prepared_code_on_load") && arity == 1 {
+                    Some(crate::on_load::has_prepared as bif::BifFn)
+                } else if f == crate::atom!("finish_after_on_load") && arity == 2 {
+                    Some(crate::on_load::finish as bif::BifFn)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(call) = lifecycle_bif {
+                let args = [p.x(0), p.x(1)];
+                return match call(p, &args[..arity as usize]) {
+                    Ok(result) => {
+                        p.set_x(0, result);
+                        xret_addr() as u64
+                    }
+                    Err(error) => {
+                        fail(p, error);
+                        0
+                    }
+                };
+            }
+            let init_call = m == crate::atom!("init")
+                && ((f == crate::atom!("get_argument") && arity == 1)
+                    || ((f == crate::atom!("get_arguments")
+                        || f == crate::atom!("get_plain_arguments"))
+                        && arity == 0));
+            let code_call = m == crate::atom!("code")
+                && ((f == crate::atom!("get_mode") && arity == 0)
+                    || (f == crate::atom!("ensure_loaded")
+                        && arity == 1
+                        && !crate::on_load::is_available(p.x(0))));
+            if init_call || code_call {
+                if let Some(code) = lookup_export(m, f, arity as u32) {
+                    return code as u64;
+                }
+            }
+        }
         // OTP modules such as lists export stubs for their BIFs.
         if let Some(idx) = bif::lookup(m, f, arity as usize) {
             return run_bif_xregs(p, idx, arity as usize);
         }
         if let Some(code) = lookup_export(m, f, arity as u32) {
+            if !crate::on_load::is_available(m) {
+                return resolve_unloaded_export(p, m, f, arity);
+            }
             return code as u64;
         }
         return undef(p, m, f, arity);
     }
+}
+
+#[cold]
+fn resolve_unloaded_export(p: &mut Process, m: Eterm, f: Eterm, arity: u64) -> u64 {
+    let handler = lookup_export(
+        crate::atom!("error_handler"),
+        crate::atom!("undefined_function"),
+        3,
+    );
+    let Some(handler) = handler else {
+        return undef(p, m, f, arity);
+    };
+    let args: Vec<_> = (0..arity as usize).map(|index| p.x(index)).collect();
+    let args = heap::make_list(p, &args);
+    p.set_x(0, m);
+    p.set_x(1, f);
+    p.set_x(2, args);
+    handler as u64
 }
 
 pub(crate) fn is_apply(m: Eterm, f: Eterm, arity: u64) -> bool {
@@ -1387,7 +1463,7 @@ pub(crate) fn spawn_system_process(p: &mut Process, args: &[Eterm]) -> Result<Et
 pub fn b_function_exported(_p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> {
     let n = a[2].as_small().ok_or_else(Exc::badarg)?;
     Ok(Eterm::from_bool(
-        lookup_export(a[0], a[1], n as u32).is_some()
+        (lookup_export(a[0], a[1], n as u32).is_some() && crate::on_load::is_available(a[0]))
             || bif::lookup(a[0], a[1], n as usize).is_some(),
     ))
 }
@@ -1405,16 +1481,40 @@ extern "C" fn boot_entry(ctx: *mut ProcessCtx) -> u64 {
         let fun = Eterm::from_atom(crate::atom::lookup("on_load")?);
         lookup_export(module, fun, 0)
     });
-    for entry in network.chain(prog.on_load.iter().copied()) {
+    let eager = prog.on_load.iter().filter(|_| !crate::on_load::enabled());
+    for entry in network.chain(eager.map(|hook| hook.entry)) {
         let r = unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, entry) };
         if r == NON_VALUE {
             return r;
         }
     }
+    if prog.otp_boot {
+        let module = crate::atom!("erts_code_purger");
+        let start = crate::atom!("start");
+        if lookup_export(module, start, 0).is_some() {
+            let p = unsafe { from_ctx(ctx) };
+            let mfa = heap::make_tuple(p, &[module, start, Eterm::NIL]);
+            scheduler::spawn_compiled(
+                apply_entry as *const () as usize,
+                &[mfa],
+                SpawnOpts {
+                    system: true,
+                    ..Default::default()
+                },
+                Some(p),
+            );
+        }
+    }
     if prog.desc.entry_arity == 1 {
         let p = unsafe { from_ctx(ctx) };
         let args = PLAIN_ARGS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let items: Vec<Eterm> = args.iter().map(|s| heap::make_charlist(p, s)).collect();
+        let items: Vec<Eterm> = if crate::on_load::enabled() {
+            args.iter()
+                .map(|s| heap::make_binary(p, s.as_bytes()))
+                .collect()
+        } else {
+            args.iter().map(|s| heap::make_charlist(p, s)).collect()
+        };
         let argv = heap::make_list(p, &items);
         p.set_x(0, argv);
     }
@@ -1435,9 +1535,18 @@ pub unsafe extern "C" fn beamrt_entry_main(
     argv: *const *const core::ffi::c_char,
     desc: *const crate::program::ProgramDesc,
 ) -> i32 {
-    if let Err(e) = crate::program::register(&*desc) {
-        eprintln!("beamrt: cannot register the compiled program: {}", e.0);
-        return 2;
+    let prog = match crate::program::register(&*desc) {
+        Ok(prog) => prog,
+        Err(e) => {
+            eprintln!("beamrt: cannot register the compiled program: {}", e.0);
+            return 2;
+        }
+    };
+    if prog.otp_boot {
+        if let Err(error) = crate::on_load::initialize(&prog.on_load) {
+            eprintln!("beamrt: cannot initialize the OTP boot lifecycle: {error}");
+            return 2;
+        }
     }
     if let Err(e) = crate::nif::load_preloaded() {
         eprintln!("beamrt: cannot load an OTP NIF library: {}", e.text());

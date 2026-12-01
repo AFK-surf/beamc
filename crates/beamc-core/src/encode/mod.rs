@@ -14,7 +14,7 @@
 //! - `beamc_literals` (relro) and `beamc_pure_literals` (rodata): static literal objects.
 //! - `beamc_record_table` (rodata): a header, `count × {u32 mod, u32 name, u32 exported,
 //!   u32 nfields, u32 first_field, u32 0}`, then fields `{u32 atom, u32 has_default, u64 term}`.
-//! - `beamc_on_load_table` (rodata): a header followed by u32 x-entry offsets in load order.
+//! - `beamc_on_load_table` (rodata): a header followed by module IDs and x-entry offsets.
 //! - `beamc_prim_table` (rodata): `u32 count, u32 0`, `count × {u32 opcode, u32 payload_off,
 //!   u32 payload_len, u32 0}`, payload blob (see `serialize_prim`); indexed by the `desc`
 //!   argument of `beamrt_prim(ctx, desc, nargs)`.
@@ -849,12 +849,17 @@ pub fn finish_program(
     let on_load_offset = rodata.len() as u32;
     TableHeader {
         count: prog.on_load.len() as u32,
-        extra: CODE_OFFSET_TABLE,
+        extra: ON_LOAD_MODULE_TABLE,
     }
     .write_to(&mut rodata);
     for fid in &prog.on_load {
-        match xentry_offsets.get(fid.0 as usize) {
-            Some(&offset) if offset != 0 => put_u32(&mut rodata, offset),
+        let index = fid.0 as usize;
+        match xentry_offsets.get(index) {
+            Some(&xentry) if xentry != 0 => OnLoadEntry {
+                mod_atom: prog.functions[index].mod_atom,
+                xentry,
+            }
+            .write_to(&mut rodata),
             _ => return Err(enc_err("on_load function without x-entry")),
         }
     }
@@ -1954,9 +1959,9 @@ pub fn prim_bases(prog: &PhysMachProgram) -> Vec<u32> {
 }
 
 use crate::abi_names::tables::{
-    AtomTableEntry, CodeExportEntry, LiteralAreaHeader, PclnFunction, PclnIndexHeader, PclnLine,
-    PclnParent, PrimTableEntry, RecordTableEntry, RecordTableField, StackMapTableEntry,
+    AtomTableEntry, CodeExportEntry, LiteralAreaHeader, OnLoadEntry, PclnFunction, PclnIndexHeader,
+    PclnLine, PclnParent, PrimTableEntry, RecordTableEntry, RecordTableField, StackMapTableEntry,
     StackMapTableRoot, TableHeader, CODE_OFFSET_TABLE, COMPACT_PCLN, LITERAL_OFFSET_TABLE,
-    RECORD_DEFAULT_IMMEDIATE, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
+    ON_LOAD_MODULE_TABLE, RECORD_DEFAULT_IMMEDIATE, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
 use core::mem::{offset_of, size_of};

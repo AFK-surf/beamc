@@ -97,7 +97,7 @@ table_record!(ExportTableEntry, 40, {
     xentry: u64 = 32,
 });
 
-/// Export and on-load tables containing offsets relative to `beamc_code_start`.
+/// Export tables and legacy on-load tables containing offsets relative to `beamc_code_start`.
 pub const CODE_OFFSET_TABLE: u32 = 1;
 
 table_record!(CodeExportEntry, 24, {
@@ -114,6 +114,17 @@ impl CodeExportEntry {
         (self.mod_atom, self.fun_atom, self.arity)
     }
 }
+
+/// On-load callbacks keyed by their linked module, with a code-relative offset.
+pub const ON_LOAD_MODULE_TABLE: u32 = 2;
+table_record!(OnLoadEntry, 8, {
+    mod_atom: u32 = 0,
+    xentry: u32 = 4,
+});
+
+/// Module-aware callbacks followed by one SHA-256 digest per linked original object.
+pub const ON_LOAD_OTP_BOOT_TABLE: u32 = 3;
+pub const ON_LOAD_DIGEST_LEN: usize = 32;
 
 table_record!(RecordTableEntry, 24, {
     mod_atom: u32 = 0,

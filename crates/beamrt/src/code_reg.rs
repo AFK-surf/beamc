@@ -142,6 +142,9 @@ pub(crate) fn fetch_loaded(p: &mut Process, _: &[Eterm]) -> BifResult {
         .collect();
     let mut entries = Vec::with_capacity(modules.len());
     for module in modules {
+        if !crate::on_load::is_available(Eterm::from_atom(module)) {
+            continue;
+        }
         if let Some(name) = atom::name(module).filter(|name| !OTP_PRELOADS.contains(name)) {
             let path = beam_filename(name).and_then(|file| {
                 let folded = file.to_ascii_lowercase();
@@ -240,8 +243,10 @@ fn name(term: Eterm) -> Result<&'static str, Exc> {
 }
 
 fn is_available(module: Eterm) -> bool {
-    name(module)
-        .is_ok_and(|s| NATIVE_PRELOADS.contains(&s) || program::has_module(module.atom_id()))
+    name(module).is_ok_and(|s| {
+        NATIVE_PRELOADS.contains(&s)
+            || (program::has_module(module.atom_id()) && crate::on_load::is_available(module))
+    })
 }
 
 pub(crate) fn loaded(p: &mut Process, _: &[Eterm]) -> BifResult {
@@ -249,7 +254,11 @@ pub(crate) fn loaded(p: &mut Process, _: &[Eterm]) -> BifResult {
     modules.extend(NATIVE_PRELOADS.iter().map(|module| atom::intern(module)));
     modules.sort_unstable();
     modules.dedup();
-    let terms: Vec<_> = modules.into_iter().map(Eterm::from_atom).collect();
+    let terms: Vec<_> = modules
+        .into_iter()
+        .map(Eterm::from_atom)
+        .filter(|&module| crate::on_load::is_available(module))
+        .collect();
     Ok(heap::make_list(p, &terms))
 }
 

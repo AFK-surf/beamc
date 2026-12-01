@@ -34,16 +34,24 @@ pub(crate) fn prepare_loading(p: &mut Process, args: &[Eterm]) -> BifResult {
     if !args[0].is_atom() || !args[1].is_binary() {
         return Err(Exc::badarg());
     }
+    if crate::on_load::enabled() {
+        if let Some(bytes) = crate::binary::as_bytes(args[1]) {
+            if let Some(prepared) = crate::on_load::prepare(p, args[0], bytes) {
+                return Ok(prepared);
+            }
+        }
+    }
     Ok(make_tuple(
         p,
         &[Eterm::ERROR, atom("dynamic_code_loading_disabled")],
     ))
 }
 
-pub(crate) fn finish_loading(_: &mut Process, args: &[Eterm]) -> BifResult {
-    // The empty batch needs no code, and this runtime never issues a prepared code handle.
+pub(crate) fn finish_loading(p: &mut Process, args: &[Eterm]) -> BifResult {
     if args[0].is_nil() {
         Ok(Eterm::OK)
+    } else if args[0].is_cons() && args[0].tail().is_nil() {
+        crate::on_load::queue(p, args[0].head())
     } else {
         Err(Exc::badarg())
     }

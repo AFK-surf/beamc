@@ -38,6 +38,7 @@ pub mod map;
 mod net;
 pub mod nif;
 pub mod nif_bridge;
+mod on_load;
 mod os_error;
 mod os_signals;
 mod otp_hash;
