@@ -49,6 +49,7 @@ const NATIVE_PRELOADS: &[&str] = &[
 struct Release {
     executable: Option<PathBuf>,
     root: Option<PathBuf>,
+    bindir: Option<PathBuf>,
     apps: BTreeMap<String, PathBuf>,
     initial_modules_fetched: AtomicBool,
     path: Vec<PathBuf>,
@@ -67,6 +68,7 @@ pub(crate) fn init() {
             }
         });
         let root = configured.or_else(|| inferred.map(Path::to_path_buf));
+        let bindir = root.as_deref().and_then(release_bindir);
         let apps = root
             .as_deref()
             .map_or_else(BTreeMap::new, |root| discover_apps(&root.join("lib")));
@@ -87,6 +89,7 @@ pub(crate) fn init() {
         Release {
             executable,
             root,
+            bindir,
             apps,
             initial_modules_fetched: AtomicBool::new(false),
             path,
@@ -96,6 +99,20 @@ pub(crate) fn init() {
 
 pub(crate) fn root_dir() -> Option<&'static Path> {
     RELEASE.get()?.root.as_deref()
+}
+
+pub(crate) fn bindir() -> Option<&'static Path> {
+    RELEASE.get()?.bindir.as_deref()
+}
+
+fn release_bindir(root: &Path) -> Option<PathBuf> {
+    let data = std::fs::read_to_string(root.join("releases/start_erl.data")).ok()?;
+    let version = data.split_whitespace().next()?;
+    if version.contains(['/', '\\']) || matches!(version, "." | "..") {
+        return None;
+    }
+    let bin = root.join(format!("erts-{version}")).join("bin");
+    bin.is_dir().then_some(bin)
 }
 
 /// OTP's code server takes the initial module locations once at startup.

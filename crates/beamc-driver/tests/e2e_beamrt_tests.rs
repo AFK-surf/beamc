@@ -182,6 +182,11 @@ fn e2e_dynamic_apply_precedes_linked_preload_exports() {
 
 #[test]
 fn e2e_executable_arguments_precede_linked_init_server_calls() {
+    let release = out_dir().join("init-arguments-release");
+    std::fs::create_dir_all(release.join("releases")).unwrap();
+    std::fs::create_dir_all(release.join("erts-17.1.1/bin")).unwrap();
+    std::fs::create_dir_all(release.join("erts-99.0/bin")).unwrap();
+    std::fs::write(release.join("releases/start_erl.data"), "17.1.1 1.0\n").unwrap();
     let exe = build_exe(
         "closed_world_init_arguments",
         &[
@@ -191,7 +196,8 @@ fn e2e_executable_arguments_precede_linked_init_server_calls() {
         "init_arguments_probe",
         true,
     );
-    assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
+    let out = run_exe(&exe, &[("BEAMRT_RELEASE_ROOT", release.to_str().unwrap())]);
+    assert_eq!(lines(&out), ["ok"]);
 }
 
 /// Track 6E R2 P0 #1: end-to-end proof that the CAS-assisted closed-world compile
