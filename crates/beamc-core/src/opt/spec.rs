@@ -1066,23 +1066,25 @@ fn build_resume(
 // A single-block body `B` of a speculated loop with header
 // `H(n, ..) { RedsCheck{c}; t = CmpEq(n, c0); Branch t -> exit | B }` whose instructions are
 // plain `I64` arithmetic (side exits only to one deopt block `D` that reads nothing but
-// `H`'s parameters and values from outside the loop) and that steps `n' = Sub(n, 1)` is
+// `H`'s parameters and values from outside the loop) and that steps by a nonzero constant
+// delta is
 // given an unrolled copy in front of it:
 //
-//   H4(n, ..) { t4 = CmpLt(n, c0 + K); Branch t4 -> H(n, ..) | B4 }
+//   H4(n, ..) { guard n and the exit value; Branch remainder -> H(n, ..) | B4 }
 //   B4        { RedsCheck{c * K}; B[iter 0]; ..; B[iter K-1]; Jump H4(..) }
 //   D4        = D with H's parameters replaced by H4's
 //
-// * `n >= c0 + K` makes the `K` exit tests `n - j == c0` (`j < K`) all false and the `K`
-//   counter steps overflow-free, so the copies drop the tests and use `overflow: None`
-//   for the counter; every other checked op keeps its overflow exit, now to `D4`.
+// * For a descending counter, `n >= c0 - K*delta` puts the entire group at or above
+//   `c0`, with equality permitted only after the final step. The ascending guard is
+//   `n <= c0 - K*delta`. Both guards make the omitted tests false and the steps safe.
+//   Other checked ops keep their overflow exits to `D4`.
 // * `D4` restarts the whole group in the generic code from the state at the start of the
 //   group: the body is pure arithmetic, so the replay is unobservable except for charging
 //   up to `K` reductions twice (same argument as the speculation itself).
 // * Reductions: one `RedsCheck{c * K}` per group charges exactly what the `K` original
 //   iterations charge, so preemption points (`yields`) are preserved; every cycle through
 //   `B4` passes the check, the remainder loop keeps `H`'s own check.
-// * Inside `B4` the counter of copy `j` is `n - j` computed from the group start (no chain
+// * Inside `B4` the counter of copy `j` is `n + j*delta` computed from the group start (no chain
 //   of dependent steps), and loop-carried sums `acc' = acc + x` (`reductions`) add their `K`
 //   addends pairwise and the total once (`tree_sum`): with checked adds any intermediate
 //   overflow deopts to the group start (exact), with unchecked ones two's-complement addition
@@ -1177,8 +1179,11 @@ struct Counted {
     b: usize,
     /// Index of the counter among `H`'s parameters.
     j: usize,
-    /// Exit value of the counter.
-    c0: i64,
+    /// Boundary at which the entire group can still execute.
+    group_limit: i64,
+    descending: bool,
+    /// Operand of the original addition or subtraction.
+    step_amount: i64,
     /// `H`'s `RedsCheck` cost.
     cost: u32,
     /// Counter step instruction index in `B`.
@@ -1378,7 +1383,9 @@ fn bs_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> Option
         h,
         b,
         j: pc,
-        c0: 0,
+        group_limit: 0,
+        descending: false,
+        step_amount: 1,
         cost,
         step: usize::MAX,
         d,
@@ -1475,7 +1482,7 @@ fn counted_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> O
         }
         q += 1;
     }
-    if j == usize::MAX || f.val_types[n.0 as usize] != ValType::I64 || c0 > i64::MAX - UNROLL_K {
+    if j == usize::MAX || f.val_types[n.0 as usize] != ValType::I64 {
         return None;
     }
     let bb = &f.blocks[b];
@@ -1488,9 +1495,11 @@ fn counted_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> O
         }
         _ => return None,
     };
-    // Body: pure I64 arithmetic, side exits to a single deopt block; the step `n - 1`.
+    // Body: pure I64 arithmetic with side exits to a single deopt block.
     let mut d = usize::MAX;
     let mut step = usize::MAX;
+    let mut step_amount = 0;
+    let mut subtract = false;
     let mut ok = true;
     let mut i = 0;
     while i < bb.instrs.len() {
@@ -1514,16 +1523,30 @@ fn counted_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> O
             }
             k += 1;
         }
-        if let SsaInstr::Sub { dst, lhs, rhs, .. } = ins {
-            if *dst == jargs[j] && *lhs == n && i64_const(f, defs, *rhs) == Some(1) {
-                step = i;
+        let amount = match ins {
+            SsaInstr::Sub { dst, lhs, rhs, .. } if *dst == jargs[j] && *lhs == n => {
+                subtract = true;
+                i64_const(f, defs, *rhs)
             }
+            SsaInstr::Add { dst, lhs, rhs, .. } if *dst == jargs[j] => {
+                if *lhs == n { i64_const(f, defs, *rhs) }
+                else if *rhs == n { i64_const(f, defs, *lhs) }
+                else { None }
+            }
+            _ => None,
+        };
+        if let Some(amount) = amount {
+            step = i;
+            step_amount = amount;
         }
         i += 1;
     }
-    if !ok || step == usize::MAX {
+    if !ok || step == usize::MAX || step_amount == 0 {
         return None;
     }
+    let group_step = step_amount.checked_mul(UNROLL_K)?;
+    let group_limit = if subtract { c0.checked_add(group_step)? } else { c0.checked_sub(group_step)? };
+    let descending = if subtract { group_step > 0 } else { group_step < 0 };
     let mut allowed = hb.params.clone();
     q = 1;
     while q + 1 < ni {
@@ -1533,7 +1556,10 @@ fn counted_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> O
     if d != usize::MAX && !deopt_reads_ok(f, defs, body, &allowed, d) {
         return None;
     }
-    Some(Counted { h, b, j, c0, cost, step, d, bs_ctx: usize::MAX, bs_bits: 0, bs_unit: 0, bs_step: 0 })
+    Some(Counted {
+        h, b, j, group_limit, descending, step_amount, cost, step, d,
+        bs_ctx: usize::MAX, bs_bits: 0, bs_unit: 0, bs_step: 0,
+    })
 }
 
 /// A fresh value of type `ty`. Unrolling runs after all fact-driven passes (see
@@ -1678,7 +1704,7 @@ fn unroll_one(f: &mut SsaFunction, c: &Counted) {
         p4.push(v);
         q += 1;
     }
-    // H4: H's constants (fresh), the step constants `2..=K`, the guard.
+    // H4: H's constants (fresh), cumulative step constants, and the guard.
     let mut hmap = rewrite::identity_subst(n0);
     q = 0;
     while q < hp.len() {
@@ -1712,7 +1738,7 @@ fn unroll_one(f: &mut SsaFunction, c: &Counted) {
     let mut it: i64 = 1;
     while it <= UNROLL_K {
         let kv = push_val(f, ValType::I64);
-        h4i.push(SsaInstr::ConstSmall { dst: kv, val: it });
+        h4i.push(SsaInstr::ConstSmall { dst: kv, val: it * c.step_amount });
         steps.push(kv);
         it += 1;
     }
@@ -1733,10 +1759,11 @@ fn unroll_one(f: &mut SsaFunction, c: &Counted) {
     } else {
         let kc = push_val(f, ValType::I64);
         t4 = push_val(f, cmp_ty);
-        h4i.push(SsaInstr::ConstSmall { dst: kc, val: c.c0 + UNROLL_K });
-        h4i.push(SsaInstr::CmpLt { dst: t4, lhs: p4[c.j], rhs: kc });
+        h4i.push(SsaInstr::ConstSmall { dst: kc, val: c.group_limit });
+        let (lhs, rhs) = if c.descending { (p4[c.j], kc) } else { (kc, p4[c.j]) };
+        h4i.push(SsaInstr::CmpLt { dst: t4, lhs, rhs });
     }
-    // Unrolled body: iteration `it` sees the counter as `n - it` (one `Sub` from the group
+    // Unrolled body: iteration `it` sees the counter after `it` steps (one op from the group
     // start, no chain); reductions collect their addends and are summed pairwise at the end.
     let mut map = hmap.clone();
     let mut cur = p4.clone();
@@ -1765,7 +1792,9 @@ fn unroll_one(f: &mut SsaFunction, c: &Counted) {
         while i < body_instrs.len() {
             let mut ni = clone_with_fresh_defs(f, &body_instrs[i], &mut map);
             if i == c.step {
-                if let SsaInstr::Sub { lhs, rhs, overflow, .. } = &mut ni {
+                if let SsaInstr::Add { lhs, rhs, overflow, .. }
+                | SsaInstr::Sub { lhs, rhs, overflow, .. } = &mut ni
+                {
                     *lhs = p4[c.j];
                     *rhs = steps[iu];
                     *overflow = None;
@@ -1773,7 +1802,7 @@ fn unroll_one(f: &mut SsaFunction, c: &Counted) {
                 if iu + 1 == UNROLL_K as usize && !step_read {
                     // The group's last counter value is computed after everything else, once
                     // the group-start counter is dead (also for the deopt), so it can take
-                    // over its register (`sub n, K` in place, no back-edge copy).
+                    // over its register in place without a back-edge copy.
                     last_step = Some(ni);
                 } else {
                     instrs.push(ni);
