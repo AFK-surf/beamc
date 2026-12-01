@@ -363,6 +363,15 @@ pub fn encode_bitmask(imm: u64) -> Option<u32> {
     Some((n << 12) | (immr << 6) | (nimms & 0x3F))
 }
 
+/// Index of the highest 16-bit halfword of `imm` that differs from `v` (0 if there is none).
+fn last_hw_not(imm: u64, v: u64) -> u32 {
+    let mut hw: u32 = 3;
+    while hw > 0 && ((imm >> (16 * hw)) & 0xFFFF) == v {
+        hw -= 1;
+    }
+    hw
+}
+
 /// Raw AArch64 instruction emitter.
 pub struct A64Emitter {
     pub buf: Vec<u8>,
@@ -409,33 +418,11 @@ impl A64Emitter {
         }
         if zero_hw >= 3 {
             // movz of the single (or no) non-zero halfword.
-            let mut hw = 0;
-            let mut chosen = 0;
-            while hw < 4 {
-                if ((imm >> (16 * hw)) & 0xFFFF) != 0 {
-                    chosen = hw;
-                }
-                hw += 1;
-            }
-            self.w(movz(
-                d,
-                ((imm >> (16 * chosen)) & 0xFFFF) as u32,
-                chosen as u32,
-            ));
+            let chosen = last_hw_not(imm, 0);
+            self.w(movz(d, ((imm >> (16 * chosen)) & 0xFFFF) as u32, chosen));
         } else if ones_hw >= 3 {
-            let mut hw = 0;
-            let mut chosen = 0;
-            while hw < 4 {
-                if ((imm >> (16 * hw)) & 0xFFFF) != 0xFFFF {
-                    chosen = hw;
-                }
-                hw += 1;
-            }
-            self.w(movn(
-                d,
-                ((!imm >> (16 * chosen)) & 0xFFFF) as u32,
-                chosen as u32,
-            ));
+            let chosen = last_hw_not(imm, 0xFFFF);
+            self.w(movn(d, ((!imm >> (16 * chosen)) & 0xFFFF) as u32, chosen));
         } else if let Some(bm) = encode_bitmask(imm) {
             self.w(logic_imm_enc(1, d, XZR, bm));
         } else {
