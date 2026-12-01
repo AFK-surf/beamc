@@ -13,12 +13,14 @@
 use crate::heap::{self, TermAlloc};
 use crate::term::{self, header, Eterm};
 use beamc_core::abi;
+use beamc_core::abi_names::term_layout::{
+    MAP_KIND_FLAT as KIND_FLAT, MAP_KIND_MASK, MAP_KIND_ROOT as KIND_ROOT, MAP_KIND_SHIFT,
+    MAP_META, MAP_ROOT_SIZE,
+};
 use core::cmp::Ordering;
 
 pub const FLAT_MAX: usize = 32;
-const KIND_FLAT: i64 = 0;
 const KIND_INNER: i64 = 1;
-const KIND_ROOT: i64 = 2;
 const KIND_COLL: i64 = 3;
 const BITS: u32 = 5;
 const MAX_DEPTH: u32 = 12;
@@ -27,8 +29,8 @@ const MAX_DEPTH: u32 = 12;
 /// (`encode::build_literals`) store `meta` as the canonical small integer `(x << 2) | kind`.
 #[inline]
 fn meta(m: Eterm) -> (i64, i64) {
-    let v = m.word_term(0).small_value();
-    (v & 3, v >> 2)
+    let v = m.word_term(MAP_META - 1).small_value();
+    (v & MAP_KIND_MASK, v >> MAP_KIND_SHIFT)
 }
 
 #[inline]
@@ -40,7 +42,7 @@ pub fn empty<A: TermAlloc + ?Sized>(a: &mut A) -> Eterm {
     let p = a.alloc_words(2);
     unsafe {
         *p = header(abi::HDR_MAP, 1);
-        *p.add(1) = Eterm::small(KIND_FLAT).0;
+        *p.add(MAP_META) = Eterm::small(KIND_FLAT).0;
     }
     Eterm::make_boxed(p)
 }
@@ -49,13 +51,25 @@ pub fn size(m: Eterm) -> usize {
     let (kind, x) = meta(m);
     match kind {
         KIND_FLAT => x as usize,
-        KIND_ROOT => m.word_term(1).small_value() as usize,
+        KIND_ROOT => m.word_term(MAP_ROOT_SIZE - 1).small_value() as usize,
         _ => {
             let mut n = 0;
             for_each(m, &mut |_, _| n += 1);
             n
         }
     }
+}
+
+/// Keys of a flat map small enough for bounded direct BIF dispatch.
+pub(crate) fn small_flat_keys(m: Eterm, limit: usize) -> Option<&'static [u64]> {
+    if !m.is_map() {
+        return None;
+    }
+    let (kind, size) = meta(m);
+    if kind != KIND_FLAT || size as usize > limit {
+        return None;
+    }
+    Some(flat_keys(m))
 }
 
 pub(crate) fn term_type(m: Eterm) -> &'static str {
@@ -236,7 +250,7 @@ fn make_flat<A: TermAlloc + ?Sized>(a: &mut A, entries: &[(Eterm, Eterm)]) -> Et
     let p = a.alloc_words(2 + 2 * n);
     unsafe {
         *p = header(abi::HDR_MAP, 1 + 2 * n);
-        *p.add(1) = Eterm::small((n as i64) << 2 | KIND_FLAT).0;
+        *p.add(MAP_META) = Eterm::small((n as i64) << MAP_KIND_SHIFT | KIND_FLAT).0;
         for (i, (k, v)) in entries.iter().enumerate() {
             *p.add(2 + i) = k.0;
             *p.add(2 + n + i) = v.0;
@@ -278,7 +292,7 @@ fn build_hamt<A: TermAlloc + ?Sized>(
         let p = a.alloc_words(2 + 2 * n);
         unsafe {
             *p = header(abi::HDR_MAP, 1 + 2 * n);
-            *p.add(1) = Eterm::small((n as i64) << 2 | KIND_COLL).0;
+            *p.add(MAP_META) = Eterm::small((n as i64) << MAP_KIND_SHIFT | KIND_COLL).0;
             for (i, (_, k, v)) in entries.iter().enumerate() {
                 *p.add(2 + 2 * i) = k.0;
                 *p.add(3 + 2 * i) = v.0;
@@ -327,9 +341,9 @@ fn emit_node<A: TermAlloc + ?Sized>(
         } else {
             KIND_INNER
         };
-        *p.add(1) = Eterm::small(((bitmap as i64) << 2) | kind).0;
+        *p.add(MAP_META) = Eterm::small(((bitmap as i64) << MAP_KIND_SHIFT) | kind).0;
         if let Some(s) = root_size {
-            *p.add(2) = Eterm::small(s as i64).0;
+            *p.add(MAP_ROOT_SIZE) = Eterm::small(s as i64).0;
         }
         for (i, c) in children.iter().enumerate() {
             *p.add(1 + extra + i) = c.0;
@@ -376,8 +390,8 @@ pub fn put<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, k: Eterm, v: Eterm) -> Et
     let h = key_hash(k);
     let (node, added) = hamt_put(a, m, k, v, h, 0);
     if added {
-        let s = m.word_term(1).small_value() + 1;
-        unsafe { *node.boxed_ptr().add(2) = Eterm::small(s).0 };
+        let s = m.word_term(MAP_ROOT_SIZE - 1).small_value() + 1;
+        unsafe { *node.boxed_ptr().add(MAP_ROOT_SIZE) = Eterm::small(s).0 };
     }
     node
 }
@@ -416,7 +430,7 @@ fn hamt_put<A: TermAlloc + ?Sized>(
     let idx = ((h >> (level * BITS)) & 31) as u32;
     let pos = (bitmap & ((1u32 << idx) - 1)).count_ones() as usize;
     let root_size = if kind == KIND_ROOT {
-        Some(node.word_term(1).small_value() as usize)
+        Some(node.word_term(MAP_ROOT_SIZE - 1).small_value() as usize)
     } else {
         None
     };

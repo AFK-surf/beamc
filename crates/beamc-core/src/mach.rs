@@ -3650,9 +3650,9 @@ fn sel_prim_generic(
         dsts.len() <= CTX_X_REG_COUNT,
         "primitive result count exceeds the x register file",
     )?;
+    let local = register_primitive(s, op);
     store_xargs(s, args)?;
-    let local = s.prims.len() as u32;
-    s.prims.push(op.clone());
+    let nargs = hot_path::prim_nargs(s, op, args.len(), fail);
     let sp = next_safepoint(s);
     call_rt(
         s,
@@ -3660,7 +3660,7 @@ fn sel_prim_generic(
         &[
             RtArg::Ctx,
             RtArg::Desc(local),
-            RtArg::Imm(args.len() as u64),
+            RtArg::Imm(nargs),
         ],
         sp,
     )?;
@@ -5385,7 +5385,7 @@ fn sel_prim(
     }
     let class = prim_class(&s.plan.consts, op, args);
     if class == PrimClass::Call {
-        return sel_prim_generic(s, dsts, op, args, fail);
+        return hot_path::sel_prim_fallback(s, dsts, op, args, fail);
     }
     require(dsts.len() == 1, "inline primitive must have one result")?;
     match op {
@@ -6171,9 +6171,9 @@ fn sel_bs_start(s: &mut Sel, ctx_v: ValId, bin: ValId, fail: Option<BlockId>) ->
     s.in_cold = true;
     let lfail = new_label(s);
     emit(s, MachOp::Label(lslow));
-    let start_desc = s.prims.len() as u32;
-    s.prims.push(PrimOp::BsStartMatch);
-    call_rt(s, RtSym::Prim, &[RtArg::Ctx, RtArg::Desc(start_desc), RtArg::Imm(1)], sp1)?;
+    let start_desc = register_primitive(s, &PrimOp::BsStartMatch);
+    let nargs = hot_path::prim_nargs(s, &PrimOp::BsStartMatch, 1, fail);
+    call_rt(s, RtSym::Prim, &[RtArg::Ctx, RtArg::Desc(start_desc), RtArg::Imm(nargs)], sp1)?;
     emit(s, MachOp::CmpRI { a: cret, imm: 0 });
     emit(s, MachOp::Jcc { cond: Cond::Eq, label: lfail });
     let tail_desc = s.prims.len() as u32;
@@ -6851,19 +6851,19 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
             fun_atom,
             args,
             exc,
-        } => sel_dyn_call(
-            s,
-            RtSym::ApplyMfa,
-            &[
-                RtArg::Ctx,
-                RtArg::Imm(encode_atom(*mod_atom)),
-                RtArg::Imm(encode_atom(*fun_atom)),
-                RtArg::Imm(args.len() as u64),
-            ],
-            args,
-            *exc,
-            *dst,
-        ),
+        } => {
+            // Static MFAs can take a direct BIF path. The fallback retains the
+            // ordinary resolver and its exception and suspension protocol.
+            // Keep the two safepoints reserved by lowering for BIF calls.
+            hot_path::sel_call_bif(
+                s,
+                *dst,
+                *mod_atom,
+                *fun_atom,
+                args,
+                *exc,
+            )
+        }
         SsaInstr::CallApply {
             dst,
             mod_val,
@@ -8905,3 +8905,10 @@ pub fn live_in_contains(lv: &Liveness, b: usize, v: ValId) -> bool {
     lv.contains(b, v)
 }
 
+mod hot_path;
+
+fn register_primitive(s: &mut Sel, op: &PrimOp) -> u32 {
+    let local = s.prims.len() as u32;
+    s.prims.push(op.clone());
+    local
+}

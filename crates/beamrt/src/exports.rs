@@ -31,6 +31,7 @@ use crate::scheduler::{self, SpawnOpts};
 use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, map, record};
 use beamc_core::abi;
+use beamc_core::abi_names::sync_bif::{SyncBif, CALL_SYNC_BIF_BIT, CALL_SYNC_BIF_FALLBACK_BIT};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, RwLock};
@@ -562,8 +563,154 @@ crate::blocking_thunk!(
     /// BIF calls (arguments in `x_regs`). Returns the x-entry to call with the BEAM ABI;
     /// BIFs and NIFs are executed here and `beamc_xret` is returned (result in `x_regs[0]`);
     /// 0 = exception pending (`undef`, BIF/NIF error).
-    beamrt_apply_mfa, beamrt_apply_mfa_legacy => resolve_mfa_impl; (ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
+    beamrt_apply_mfa_blocking, beamrt_apply_mfa_legacy => resolve_mfa_impl; (ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64)
 );
+
+// The direct path runs only bounded cases of these BIFs. Larger inputs keep the
+// resolver's blocking thunk, as do any calls that can reach a NIF.
+fn direct_binary(t: Eterm) -> bool {
+    t.is_boxed() && matches!(t.subtag(), abi::HDR_HEAP_BIN | abi::HDR_REFC_BIN)
+}
+
+fn bounded_binary(t: Eterm) -> bool {
+    direct_binary(t)
+        || (t.is_boxed()
+            && t.subtag() == abi::HDR_SUB_BIN
+            && direct_binary(t.word_term(beamc_core::abi_names::term_layout::SUB_BIN_ORIG - 1)))
+}
+
+fn bounded_map_key(t: Eterm) -> bool {
+    t.is_atom() || t.is_small() || (bounded_binary(t) && crate::binary::bit_size(t) <= 512)
+}
+
+fn bounded_map_pairs(mut list: Eterm) -> bool {
+    for _ in 0..8 {
+        if !list.is_cons() {
+            return list.is_nil();
+        }
+        let pair = list.head();
+        if !pair.is_tuple() || pair.arity() != 2 || !bounded_map_key(pair.word_term(0)) {
+            return false;
+        }
+        list = list.tail();
+    }
+    list.is_nil()
+}
+
+fn sync_bif_eligible(bif: SyncBif, args: &[Eterm; 3]) -> bool {
+    match bif {
+        SyncBif::MapSize => false, // selected inline with its own NIF guard
+        SyncBif::BinaryPart => bounded_binary(args[0]),
+        SyncBif::IntegerToBinary => args[0].is_small(),
+        SyncBif::BinaryToInteger => {
+            bounded_binary(args[0]) && crate::binary::bit_size(args[0]) <= 512
+        }
+        SyncBif::MapsFromList => bounded_map_pairs(args[0]),
+        SyncBif::MapsMerge => args[..2].iter().all(|&m| {
+            map::small_flat_keys(m, 8)
+                .is_some_and(|keys| keys.iter().all(|&k| bounded_map_key(Eterm(k))))
+        }),
+    }
+}
+
+/// Returns zero to request the ordinary blocking resolver; any other value is
+/// the term result, including THE_NON_VALUE with an exception pending.
+extern "C" fn sync_bif_impl(ctx: *mut ProcessCtx, _m: u64, _f: u64, mode: u64) -> u64 {
+    let Some(bif) = SyncBif::from_id(mode as u8) else {
+        return 0;
+    };
+    let p = unsafe { from_ctx(ctx) };
+    if p.nif_override_mask.load(Ordering::Acquire) & bif.mask() != 0
+        || p.nif_call.is_some()
+        || p.trap.is_some()
+    {
+        return 0;
+    }
+    let args = [p.x(0), p.x(1), p.x(2)];
+    if !sync_bif_eligible(bif, &args) {
+        return 0;
+    }
+    let n = bif.arity();
+    let Some(index) = bif::direct_index(bif) else {
+        return 0;
+    };
+    let gc_ran = p.gc_wanted() && gc::collect_at_call(p, n);
+    let args = if gc_ran {
+        [p.x(0), p.x(1), p.x(2)]
+    } else {
+        args
+    };
+    p.live_x = n;
+    let result = bif::call(p, index, &args[..n]);
+    p.live_x = abi::CTX_X_REG_COUNT;
+    ret(p, result)
+}
+
+crate::os_thunk!(
+    beamrt_call_bif_sync => sync_bif_impl; (ctx: *mut ProcessCtx, m: u64, f: u64, mode: u64)
+);
+
+extern "C" fn sync_bif_fallback_impl(ctx: *mut ProcessCtx, m: u64, f: u64, mode: u64) -> u64 {
+    let Some(bif) = SyncBif::from_id(mode as u8) else {
+        return fail(unsafe { from_ctx(ctx) }, Exc::badarg());
+    };
+    match resolve_mfa_impl(ctx, m, f, bif.arity() as u64) {
+        0 => NON_VALUE,
+        BLOCK => BLOCK,
+        // These statically known MFAs are runtime BIFs or their NIF overrides.
+        _ => unsafe { from_ctx(ctx) }.x(0).0,
+    }
+}
+
+crate::blocking_thunk!(
+    beamrt_call_bif_sync_fallback, beamrt_call_bif_sync_fallback_legacy => sync_bif_fallback_impl;
+        (ctx: *mut ProcessCtx, m: u64, f: u64, mode: u64)
+);
+
+/// Resolves a remote MFA with the ordinary ABI, or returns a term for the
+/// compiler's statically selected BIF modes. The lightweight branch happens
+/// before entering the blocking thunk.
+#[unsafe(naked)]
+#[no_mangle]
+pub unsafe extern "C" fn beamrt_apply_mfa(
+    _ctx: *mut ProcessCtx,
+    _m: u64,
+    _f: u64,
+    _arity: u64,
+) -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    core::arch::naked_asm!(
+        "bt rcx, {sync_bit}",
+        "jc 2f",
+        "bt rcx, {fallback_bit}",
+        "jc 3f",
+        "jmp {resolve}",
+        "2:",
+        "jmp {sync}",
+        "3:",
+        "jmp {fallback}",
+        sync_bit = const CALL_SYNC_BIF_BIT,
+        fallback_bit = const CALL_SYNC_BIF_FALLBACK_BIT,
+        resolve = sym beamrt_apply_mfa_blocking,
+        sync = sym beamrt_call_bif_sync,
+        fallback = sym beamrt_call_bif_sync_fallback,
+    );
+    #[cfg(target_arch = "aarch64")]
+    core::arch::naked_asm!(
+        "tbnz x3, #{sync_bit}, 2f",
+        "tbnz x3, #{fallback_bit}, 3f",
+        "b {resolve}",
+        "2:",
+        "b {sync}",
+        "3:",
+        "b {fallback}",
+        sync_bit = const CALL_SYNC_BIF_BIT,
+        fallback_bit = const CALL_SYNC_BIF_FALLBACK_BIT,
+        resolve = sym beamrt_apply_mfa_blocking,
+        sync = sym beamrt_call_bif_sync,
+        fallback = sym beamrt_call_bif_sync_fallback,
+    );
+}
 
 /// Resolves a fun applied to `arity` args (in `x_regs`) to an x-entry; loads free vars.
 extern "C" fn resolve_fun_impl(ctx: *mut ProcessCtx, fun: u64, arity: u64) -> u64 {

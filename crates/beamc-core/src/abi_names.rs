@@ -52,6 +52,12 @@ pub const PROGRAM_DESC_SYMBOL: &str = "beamc_program_desc";
 pub const PROGRAM_DESC_MAGIC: u64 = u64::from_le_bytes(*b"beamc\0\0\x01");
 
 pub mod tables;
+pub mod term_layout;
+pub mod sync_bif;
+
+/// High bit of the primitive argument-count word. A failed match goes to a
+/// regular CFG edge without materializing an exception.
+pub const PRIM_BRANCH_ONLY: u64 = 1 << 32;
 
 
 // These OTP entry points use native metadata inside a closed-world program.

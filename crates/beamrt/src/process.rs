@@ -83,6 +83,10 @@ pub const Y_HIBERNATE: u64 = 6;
 pub const OFF_SWITCH_SP: usize = offset_of!(Process, switch_sp);
 pub const OFF_YIELD_REASON: usize = offset_of!(Process, yield_reason);
 pub const OFF_RET_VAL: usize = offset_of!(Process, ret_val);
+const _: () = assert!(
+    core::mem::offset_of!(Process, nif_override_mask)
+        == beamc_core::abi_names::sync_bif::NIF_OVERRIDE_MASK_PTR as usize
+);
 pub const OFF_STACK_LO: usize = offset_of!(Process, stack_lo);
 pub const OFF_STACK_HI: usize = offset_of!(Process, stack_hi);
 pub const OFF_CS_REGS: usize = offset_of!(Process, cs_regs);
@@ -339,8 +343,9 @@ pub struct Process {
     pub ret_val: u64,
     pub stack_lo: usize,
     pub stack_hi: usize,
-    /// Keeps `cs_regs` 16-byte aligned.
-    pub _pad0: u64,
+    /// Read by compiled code before inlining a potentially overridden BIF.
+    /// This pointer also keeps `cs_regs` 16-byte aligned.
+    pub(crate) nif_override_mask: &'static core::sync::atomic::AtomicU64,
     pub cs_regs: [u64; 8],
     /// beamc (OS-stack) calling convention: helper to re-invoke when a suspended process is
     /// resumed, and its saved arguments 1..=3 (argument 0 is always `ctx`).
@@ -505,7 +510,7 @@ impl Process {
             ret_val: 0,
             stack_lo: lo,
             stack_hi: hi,
-            _pad0: 0,
+            nif_override_mask: &crate::nif::SYNC_BIF_OVERRIDES,
             cs_regs: [0; 8],
             resume_fn: 0,
             resume_args: [0; 3],

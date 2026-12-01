@@ -1124,7 +1124,7 @@ pub fn build_literals(lits: &[LitNode]) -> Result<LitArea, CompileError> {
                 lit_obj_start(&mut a, i, TAG_PRIMARY_BOXED);
                 a.words
                     .push(make_header(HDR_MAP, 1 + 2 * keys.len() as u64));
-                match encode_small((keys.len() as i64) << 2) {
+                match encode_small((keys.len() as i64) << crate::abi_names::term_layout::MAP_KIND_SHIFT) {
                     Some(b) => a.words.push(b),
                     None => ok = false,
                 }
