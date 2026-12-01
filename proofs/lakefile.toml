@@ -16,3 +16,15 @@ globs = ["BeamcCore.+"]
 [[lean_lib]]
 name = "BeamcProofs"
 globs = ["BeamcProofs", "BeamcProofs.+"]
+
+[[lean_exe]]
+name = "x86_diff_runner"
+root = "BeamcProofs.DiffFuzz.X86Runner"
+
+[[lean_exe]]
+name = "a64_diff_runner"
+root = "BeamcProofs.DiffFuzz.A64Runner"
+
+[[lean_exe]]
+name = "beam_diff_runner"
+root = "BeamcProofs.DiffFuzz.BeamRunner"
