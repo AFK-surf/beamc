@@ -110,6 +110,10 @@ slice_starts() {
       echo "crate::opt::regcheck::check_assignments"
       echo "crate::opt::regcheck::allocatable"
       echo "crate::opt::regcheck::check_interference"
+      # CoreSSA well-formedness checker (`verify_function` without its error string). It
+      # lives in this slice because it translates the same `ssa` types (a second slice would
+      # clash on Aeneas' global `instDiscriminant*` instance names).
+      echo "crate::ssa::verify::verify_code"
       ;;
     beam)
       # V1 frontend: `.beam` container, chunk parsers, compact-term reader, ETF, zlib, and

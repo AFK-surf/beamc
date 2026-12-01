@@ -450,4 +450,29 @@ structure witness.FuncRegAllocWitness where
   frame_size : Std.U32
   assignments : alloc.vec.Vec (ssa.ValId × witness.PhysLoc)
 
+/-- [beamc_core::ssa::verify::SegGraph]
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 450:0-461:1 -/
+structure ssa.verify.SegGraph where
+  base : alloc.vec.Vec Std.U32
+  ibase : alloc.vec.Vec Std.U32
+  seg : alloc.vec.Vec Std.U32
+  sstart : alloc.vec.Vec Std.U32
+  slist : alloc.vec.Vec Std.U32
+  pstart : alloc.vec.Vec Std.U32
+  plist : alloc.vec.Vec Std.U32
+
+/-- [beamc_core::ssa::verify::Defs]
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 966:0-969:1 -/
+structure ssa.verify.Defs where
+  node : alloc.vec.Vec Std.U32
+  pos : alloc.vec.Vec Std.I64
+
+/-- [beamc_core::ssa::verify::DomInfo]
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1045:0-1050:1 -/
+structure ssa.verify.DomInfo where
+  def_node : alloc.vec.Vec Std.U32
+  def_pos : alloc.vec.Vec Std.I64
+  pre : alloc.vec.Vec Std.U32
+  post : alloc.vec.Vec Std.U32
+
 end BeamcCore.Opt
