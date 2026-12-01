@@ -1460,7 +1460,7 @@ pub fn push_signal(c: &ProcRef, sig: Signal, priority: bool) {
     // fetch them before scanning further.
     c.sh.inbound.push(sig);
     if priority {
-        c.sh.prio_hint.fetch_add(1, Ordering::SeqCst);
+        c.sh.prio_hint.store(1, Ordering::SeqCst);
     }
     wake_process(c);
 }
@@ -1615,9 +1615,16 @@ fn take_monitor_tag(ref_id: u64) -> Option<OwnedTerm> {
 /// applied). Must run in the process's own context.
 pub fn fetch_signals(p: &mut Process) {
     let sh = p.shared();
-    if !sh.inbound.is_empty() {
+    // A consumer can drain a priority signal before its producer publishes the
+    // hint. Clear that late hint even if the queue looks empty, then recheck the
+    // queue so a signal published before the clear is still processed.
+    if !sh.inbound.is_empty() || sh.prio_hint.load(Ordering::SeqCst) != 0 {
         sh.prio_hint.store(0, Ordering::SeqCst);
-        for s in sh.inbound.take_all() {
+        let signals = sh.inbound.take_all();
+        if signals.is_empty() {
+            return;
+        }
+        for s in signals {
             handle_signal(p, s);
         }
         crate::trace::system::message_queue_changed(p);
@@ -2315,4 +2322,46 @@ pub fn total_context_switches() -> u64 {
         .iter()
         .map(|s| s.context_switches.load(Ordering::Relaxed))
         .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drains_priority_hint_published_after_its_signal_was_taken() {
+        let port = Eterm::from_port(1);
+        let result = spawn_and_wait(
+            move |proc| {
+                let p = proc.process();
+                p.mbox
+                    .push(OwnedTerm::immediate(Eterm::small(42)), false);
+                assert!(p.add_link(port, Some(false)));
+
+                // Interleave the consumer between the producer's signal and hint.
+                p.shared().inbound.push(Signal::Exit {
+                    from: port,
+                    reason: OwnedTerm::immediate(Eterm::NORMAL),
+                    kind: ExitKind::Link,
+                });
+                fetch_signals(p);
+                assert!(p.shared().inbound.is_empty());
+                p.shared().prio_hint.store(1, Ordering::SeqCst);
+                assert_eq!(p.mbox.peek(), Some(Eterm::small(42)));
+
+                fetch_signals(p);
+                assert_eq!(p.shared().prio_hint.load(Ordering::SeqCst), 0);
+                p.mbox.reset_to_priority();
+                let exit = proc
+                    .receive(
+                        |t| t.is_tuple() && t.tuple_elems().get(1) == Some(&port),
+                        Some(std::time::Duration::ZERO),
+                    )
+                    .expect("the linked port exit is reachable after the ordinary message");
+                assert_eq!(exit.tuple_elems()[2], Eterm::NORMAL);
+            },
+            SpawnOpts::default(),
+        );
+        assert_eq!(result.term, Eterm::NORMAL);
+    }
 }
