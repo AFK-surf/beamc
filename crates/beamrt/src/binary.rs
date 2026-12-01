@@ -335,6 +335,16 @@ pub fn as_bytes(t: Eterm) -> Option<&'static [u8]> {
     Some(unsafe { core::slice::from_raw_parts(b.add((off / 8) as usize), (size / 8) as usize) })
 }
 
+/// Use an aligned binary's existing storage and pack only when bytes cross bit boundaries.
+/// A borrowed view is valid while the caller keeps the term live and its storage stationary.
+#[inline]
+pub(crate) fn borrow_or_pack(t: Eterm) -> std::borrow::Cow<'static, [u8]> {
+    match as_bytes(t) {
+        Some(bytes) => std::borrow::Cow::Borrowed(bytes),
+        None => std::borrow::Cow::Owned(to_bytes(t)),
+    }
+}
+
 #[inline]
 fn get_bit(base: *const u8, bit: u64) -> u8 {
     unsafe { (*base.add((bit / 8) as usize) >> (7 - (bit % 8))) & 1 }
@@ -456,7 +466,7 @@ pub fn flatten_iolist(t: Eterm, out: &mut Vec<u8>) -> Result<(), BadArg> {
             continue;
         }
         if cur.is_binary() {
-            out.extend_from_slice(&to_bytes(cur));
+            out.extend_from_slice(&borrow_or_pack(cur));
             continue;
         }
         if cur.is_cons() {

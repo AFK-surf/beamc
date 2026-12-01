@@ -757,11 +757,14 @@ pub fn size_of_term(t: Eterm) -> usize {
                 let head = cur.head();
                 let tail = cur.tail();
                 if needs_copy(head) {
-                    if !siblings.is_empty() {
-                        stack.push(SizeFrame::Children(siblings));
-                        siblings = &[];
+                    // Immediate tails need no space and no continuation.
+                    if tail.is_cons() || tail.is_boxed() {
+                        if !siblings.is_empty() {
+                            stack.push(SizeFrame::Children(siblings));
+                            siblings = &[];
+                        }
+                        stack.push(SizeFrame::Term(tail));
                     }
-                    stack.push(SizeFrame::Term(tail));
                     cur = head;
                 } else {
                     cur = tail;

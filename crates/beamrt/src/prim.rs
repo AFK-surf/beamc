@@ -282,7 +282,7 @@ fn unpack_raw(p: &mut Process, raw: Eterm) -> (u64, Eterm) {
             if !st.is_bitstring() {
                 return (class, st);
             }
-            let bytes = binary::to_bytes(st);
+            let bytes = binary::borrow_or_pack(st);
             let pcs: Vec<usize> = bytes
                 .as_chunks::<8>()
                 .0
@@ -752,19 +752,21 @@ fn map_get_elements(p: &mut Process, nargs: usize, branch_only: bool) -> u64 {
 }
 
 fn map_put(p: &mut Process, nargs: usize, exact: bool) -> u64 {
-    let mut m = if nargs == 0 { Eterm::NIL } else { p.x(0) };
+    let m = if nargs == 0 { Eterm::NIL } else { p.x(0) };
     if !m.is_map() {
         return err_tag(p, Eterm::from_atom(abi::ATOM_BADMAP), m);
     }
-    let n = nargs.min(abi::CTX_X_MAX_ARGS);
-    for i in (1..n.saturating_sub(1)).step_by(2) {
-        let (key, value) = (p.x(i), p.x(i + 1));
-        if exact && map::get(m, key).is_none() {
-            return err_tag(p, Eterm::from_atom(abi::ATOM_BADKEY), key);
-        }
-        m = map::put(p, m, key, value);
+    let n = nargs.min(abi::CTX_X_MAX_ARGS).saturating_sub(1) / 2;
+    let mut pairs = [core::mem::MaybeUninit::uninit(); (abi::CTX_X_MAX_ARGS - 1) / 2];
+    for (i, slot) in pairs[..n].iter_mut().enumerate() {
+        slot.write((p.x(2 * i + 1), p.x(2 * i + 2)));
     }
-    ok1(p, m)
+    // The descriptor's operand count bounds n, and every slot in 0..n was initialized.
+    let pairs = unsafe { core::slice::from_raw_parts(pairs.as_ptr().cast(), n) };
+    match map::put_many(p, m, pairs, exact) {
+        Ok(m) => ok1(p, m),
+        Err(key) => err_tag(p, Eterm::from_atom(abi::ATOM_BADKEY), key),
+    }
 }
 
 fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: bool) -> u64 {

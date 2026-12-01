@@ -23,6 +23,7 @@ use crate::nif::builtin::MagicRef;
 use crate::process::{Process, Trap};
 use crate::term::Eterm;
 use regex::bytes::{Regex, RegexBuilder};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -346,24 +347,24 @@ fn make_mp(p: &mut Process, c: Arc<Compiled>) -> BifResult {
 
 /// Pattern / subject text: a binary, or chardata (UTF-8 encoded with `unicode`, else
 /// latin-1 bytes).
-fn text_bytes(t: Eterm, unicode: bool) -> Result<Vec<u8>, Exc> {
+fn text_bytes(t: Eterm, unicode: bool) -> Result<Cow<'static, [u8]>, Exc> {
     if let Some(b) = t.is_binary().then(|| crate::binary::as_bytes(t)).flatten() {
         // Like PCRE's UTF check in OTP: invalid UTF-8 with `unicode` is badarg.
         if unicode && std::str::from_utf8(b).is_err() {
             return Err(Exc::badarg());
         }
-        return Ok(b.to_vec());
+        return Ok(Cow::Borrowed(b));
     }
     let mut v = Vec::new();
     if crate::binary::flatten_iolist(t, &mut v).is_ok() && (!unicode || v.is_ascii()) {
-        return Ok(v);
+        return Ok(Cow::Owned(v));
     }
     if !unicode {
         return Err(Exc::badarg());
     }
     let mut out = Vec::new();
     chardata_utf8(t, &mut out)?;
-    Ok(out)
+    Ok(Cow::Owned(out))
 }
 
 pub(crate) fn chardata_utf8(t: Eterm, out: &mut Vec<u8>) -> Result<(), Exc> {
@@ -429,7 +430,7 @@ pub fn import(p: &mut Process, x: &[Eterm]) -> BifResult {
     if *tag != a("re_exported_pattern") || !header.is_binary() || !source.is_binary() {
         return Err(Exc::badarg());
     }
-    let header = crate::binary::to_bytes(*header);
+    let header = crate::binary::borrow_or_pack(*header);
     if header.len() < 14 || !header.starts_with(EXPORT_HEADER) {
         return Err(Exc::badarg());
     }
@@ -437,7 +438,7 @@ pub fn import(p: &mut Process, x: &[Eterm]) -> BifResult {
         if !encoded.is_binary() {
             return Err(Exc::badarg());
         }
-        let encoded = crate::binary::to_bytes(*encoded);
+        let encoded = crate::binary::borrow_or_pack(*encoded);
         let checksum = u32::from_be_bytes([header[8], header[9], header[10], header[11]]);
         if crate::bif_apps::crc32_update(0, &encoded) != checksum {
             return Err(Exc::badarg());
@@ -622,11 +623,14 @@ fn groups_of(spec: &CapSpec, c: &Compiled, named: &[Eterm]) -> Vec<Option<usize>
                     None => {
                         let n = names.next()?;
                         let name = if n.is_atom() {
-                            atom_name(*n).as_bytes().to_vec()
+                            Cow::Borrowed(atom_name(*n).as_bytes())
                         } else {
                             text_bytes(*n, true).ok()?
                         };
-                        c.names.iter().find(|(k, _)| *k == name).map(|(_, i)| *i)
+                        c.names
+                            .iter()
+                            .find(|(k, _)| k.as_slice() == name.as_ref())
+                            .map(|(_, i)| *i)
                     }
                 })
                 .collect()
@@ -750,7 +754,7 @@ fn global_all(
     p: &mut Process,
     id: usize,
     c: &Compiled,
-    subj: impl FnOnce() -> Result<Vec<u8>, Exc>,
+    subj: impl FnOnce() -> Result<Cow<'static, [u8]>, Exc>,
     offset: usize,
     notempty: bool,
 ) -> Result<Option<GlobalState>, Exc> {
@@ -762,7 +766,8 @@ fn global_all(
                 return Err(Exc::badarg());
             }
             GlobalState {
-                subj: Arc::new(subj),
+                // A global search can trap. The subject must survive heap moves.
+                subj: Arc::new(subj.into_owned()),
                 pos: offset,
                 after_empty: false,
                 found: Vec::new(),
@@ -1005,7 +1010,9 @@ pub fn replace(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tmpl = parse_template(&text_bytes(x[2], unicode)?);
     crate::bif::charge(p, 10);
     let subj_t = x[0];
-    let (subj, found): (Arc<Vec<u8>>, Vec<Match>) = if ro.global {
+    let global_subject;
+    let local_subject;
+    let (subj, found): (&[u8], Vec<Match>) = if ro.global {
         let Some(st) = global_all(
             p,
             TRAP_RE_REPLACE,
@@ -1017,14 +1024,15 @@ pub fn replace(p: &mut Process, x: &[Eterm]) -> BifResult {
         else {
             return Err(Exc::trap());
         };
-        (st.subj, st.found)
+        global_subject = st.subj;
+        (&global_subject, st.found)
     } else {
-        let s = text_bytes(subj_t, unicode)?;
-        if ro.offset > s.len() {
+        local_subject = text_bytes(subj_t, unicode)?;
+        if ro.offset > local_subject.len() {
             return Err(Exc::badarg());
         }
-        let m = next_match(&c, &s, ro.offset, ro.notempty);
-        (Arc::new(s), m.into_iter().collect())
+        let m = next_match(&c, &local_subject, ro.offset, ro.notempty);
+        (&local_subject, m.into_iter().collect())
     };
     let mut out = Vec::with_capacity(subj.len());
     let mut last = 0;
