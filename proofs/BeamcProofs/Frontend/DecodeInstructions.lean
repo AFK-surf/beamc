@@ -305,6 +305,12 @@ private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
   | 62, [slot, target] => return .catchEnter (← register slot) (← ctx.jumpTarget target)
   | 63, [slot] => return .catchEnd (← register slot)
   | 64, [src, dst] => return .exec .move [← ctx.src src] [← register dst]
+  | 66, [src, .Unsigned index, dst] =>
+    return .exec (.tupleGet index.val) [← ctx.src src] [← register dst]
+  | 162, [src, dst] => return .exec .consHead [← ctx.src src] [← register dst]
+  | 163, [src, dst] => return .exec .consTail [← ctx.src src] [← register dst]
+  | 164, [dst, .List values] =>
+    return .exec .makeTuple (← values.val.mapM ctx.src) [← register dst]
   | 75, [.Unsigned n] => return .callFun (.reg n.val) (← arguments n.val) (.keep 0)
   | 104, [slot, target] => return .tryEnter (← register slot) (← ctx.jumpTarget target)
   | 105, [slot] => return .tryEnd (← register slot)

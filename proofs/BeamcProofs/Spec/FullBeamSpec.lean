@@ -37,6 +37,7 @@ inductive Instr where
 structure Program where
   code : Nat → Array Instr
   exports : Exports
+  atomTable : List String := []
 
 def exec (runtime : Runtime World) (p : Program) (s : State World) :
     Instr → TracedStep (State World)
