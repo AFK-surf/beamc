@@ -1,8 +1,6 @@
-%% P2 (Track 7E): byte-at-a-time binary append (`<<Acc/binary, C>>`, OTP `private_append`) is
-%% O(N^2) on beamc (`beamrt` copies the whole accumulator per append): 100 KB takes ~19 s and
-%% ~5 GB RSS vs 2 ms on BeamAsm. Prints `fast` when 64 KB is built in < 50 ms.
+%% P2 (Track 7E): guard against copying the entire accumulator on every append.
 -module(pa_gap_bin_append).
--export([main/0]).
+-export([main/0, main/1]).
 app(<<C, R/binary>>, Acc) -> app(R, <<Acc/binary, C>>);
 app(<<>>, Acc) -> Acc.
 main() ->
@@ -12,3 +10,16 @@ main() ->
     Ms = erlang:monotonic_time(millisecond) - T0,
     erlang:display({append_64k, if Ms < 50 -> fast; true -> slow end}),
     ok.
+
+main(Sizes) ->
+    Warmup = binary:copy(<<"x">>, 4096),
+    Warmup = app(Warmup, <<>>),
+    lists:foreach(fun(Size) -> measure(list_to_integer(Size)) end, Sizes).
+
+measure(Size) ->
+    Input = binary:copy(<<"x">>, Size),
+    Start = erlang:monotonic_time(nanosecond),
+    Result = app(Input, <<>>),
+    Elapsed = erlang:monotonic_time(nanosecond) - Start,
+    Input = Result,
+    erlang:display({append, Size, Elapsed}).

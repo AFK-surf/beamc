@@ -114,11 +114,21 @@ struct Compiled {
     final_newline: bool,
 }
 
-type Cache = Mutex<HashMap<(u8, Vec<u8>), Arc<Compiled>>>;
+type PatternBucket = HashMap<Vec<u8>, Arc<Compiled>>;
 
-fn cache() -> &'static Cache {
-    static C: OnceLock<Cache> = OnceLock::new();
-    C.get_or_init(|| Mutex::new(HashMap::new()))
+struct PatternCache {
+    buckets: [Option<PatternBucket>; 256],
+    len: usize,
+}
+
+fn cache() -> &'static Mutex<PatternCache> {
+    static C: OnceLock<Mutex<PatternCache>> = OnceLock::new();
+    C.get_or_init(|| {
+        Mutex::new(PatternCache {
+            buckets: std::array::from_fn(|_| None),
+            len: 0,
+        })
+    })
 }
 
 /// Pattern text for the `regex` crate: the compile flags as inline flags, PCRE's `\Q...\E`
@@ -263,8 +273,11 @@ fn posix_class_len(chars: &[char]) -> Option<usize> {
 }
 
 fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, String> {
-    let key = (flags.bits(), src.to_vec());
-    if let Some(c) = cache().lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+    let bucket = usize::from(flags.bits());
+    if let Some(c) = cache().lock().unwrap_or_else(|e| e.into_inner()).buckets[bucket]
+        .as_ref()
+        .and_then(|patterns| patterns.get(src))
+    {
         return Ok(Arc::clone(c));
     }
     let (text, final_newline) = translate(src, &flags)?;
@@ -297,10 +310,21 @@ fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, String> {
         final_newline,
     });
     let mut g = cache().lock().unwrap_or_else(|e| e.into_inner());
-    if g.len() > 4096 {
-        g.clear();
+    // Another scheduler may have compiled the same pattern while we built it.
+    if let Some(existing) = g.buckets[bucket]
+        .as_ref()
+        .and_then(|patterns| patterns.get(src))
+    {
+        return Ok(Arc::clone(existing));
     }
-    g.insert(key, Arc::clone(&c));
+    if g.len > 4096 {
+        g.buckets.fill_with(|| None);
+        g.len = 0;
+    }
+    g.buckets[bucket]
+        .get_or_insert_with(HashMap::new)
+        .insert(src.to_vec(), Arc::clone(&c));
+    g.len += 1;
     Ok(c)
 }
 
@@ -1137,4 +1161,25 @@ pub fn split(p: &mut Process, x: &[Eterm]) -> BifResult {
 /// `re:version/0`.
 pub fn version(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(heap::make_binary(p, b"10.45 beamrt-regex"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pattern_cache_reuses_byte_keys_within_each_flag_set() {
+        let source = b"^beamrt_cache_test$";
+        let exact = compile_src(source, Flags::default()).expect("valid pattern");
+        let flags = Flags {
+            caseless: true,
+            ..Flags::default()
+        };
+        let insensitive = compile_src(source, flags).expect("valid pattern");
+        let owned_source = source.to_vec();
+        let cached = compile_src(&owned_source, flags).expect("cached pattern");
+        assert!(Arc::ptr_eq(&insensitive, &cached));
+        assert!(!exact.re.is_match(b"BEAMRT_CACHE_TEST"));
+        assert!(insensitive.re.is_match(b"BEAMRT_CACHE_TEST"));
+    }
 }

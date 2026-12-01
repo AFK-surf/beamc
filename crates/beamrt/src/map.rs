@@ -293,13 +293,19 @@ fn make_flat_from<A: TermAlloc + ?Sized>(
 ) -> Eterm {
     let n = entries.len();
     let p = alloc_flat(a, n);
-    for (i, (k, v)) in entries.enumerate() {
-        unsafe {
-            *p.add(2 + i) = k.0;
-            *p.add(2 + n + i) = v.0;
-        }
+    for (i, entry) in entries.enumerate() {
+        unsafe { write_flat_entry(p, n, i, entry) };
     }
     Eterm::make_boxed(p)
+}
+
+/// Writes entry `i < n` into a flat map allocated for `n` entries.
+#[inline]
+unsafe fn write_flat_entry(map: *mut u64, n: usize, i: usize, (k, v): (Eterm, Eterm)) {
+    unsafe {
+        *map.add(2 + i) = k.0;
+        *map.add(2 + n + i) = v.0;
+    }
 }
 
 /// Builds a map from pairs (later duplicates win).
@@ -418,19 +424,27 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
     }
 
     let ordered = has_ordered_flat_parts(m);
-    if nadded == 0 && ordered {
-        if replaced[..keys.len()]
-            .iter()
-            .zip(values)
-            .all(|(new, &old)| new.is_none_or(|value| value.0 == old))
-        {
-            return Ok(m);
+    if ordered {
+        if nadded == 0 {
+            if replaced[..keys.len()]
+                .iter()
+                .zip(values)
+                .all(|(new, &old)| new.is_none_or(|value| value.0 == old))
+            {
+                return Ok(m);
+            }
+            let edits = replaced[..keys.len()]
+                .iter()
+                .enumerate()
+                .filter_map(|(i, v)| Some((i, (*v)?)));
+            return Ok(replace_flat(a, m, keys.len(), edits));
         }
-        let edits = replaced[..keys.len()]
-            .iter()
-            .enumerate()
-            .filter_map(|(i, v)| Some((i, (*v)?)));
-        return Ok(replace_flat(a, m, keys.len(), edits));
+        return Ok(merge_flat(
+            a,
+            keys,
+            updated_pairs(keys, values, &replaced),
+            &mut added[..nadded],
+        ));
     }
 
     let mut entries = [(Eterm::NIL, Eterm::NIL); FLAT_MAX];
@@ -445,6 +459,41 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
     let entries = &mut entries[..n];
     entries.sort_unstable_by(|left, right| term::cmp_exact(left.0, right.0));
     Ok(make_flat(a, entries))
+}
+
+/// Merges newly inserted entries with the existing sorted keys directly in the result.
+fn merge_flat(
+    a: &mut (impl TermAlloc + ?Sized),
+    mut keys: &[u64],
+    mut old: impl ExactSizeIterator<Item = (Eterm, Eterm)>,
+    added: &mut [(Eterm, Eterm)],
+) -> Eterm {
+    added.sort_unstable_by(|left, right| term::cmp_exact(left.0, right.0));
+    let n = old.len() + added.len();
+    let p = alloc_flat(a, n);
+    let mut index = 0;
+    let mut write = |entry| {
+        // The two input sequences provide exactly n entries.
+        unsafe { write_flat_entry(p, n, index, entry) };
+        index += 1;
+    };
+    for &new in added.iter() {
+        let goes_before = |&key: &u64| term::cmp_exact(Eterm(key), new.0) != Ordering::Greater;
+        let prefix = if keys.last().is_some_and(goes_before) {
+            keys.len()
+        } else {
+            keys.partition_point(goes_before)
+        };
+        for entry in old.by_ref().take(prefix) {
+            write(entry);
+        }
+        keys = &keys[prefix..];
+        write(new);
+    }
+    for entry in old {
+        write(entry);
+    }
+    Eterm::make_boxed(p)
 }
 
 fn updated_pairs<'a>(
@@ -812,6 +861,22 @@ mod tests {
         }
         assert_eq!(size(batch), 34);
         assert!(term::eq_exact(batch, scalar));
+    }
+
+    #[test]
+    fn batch_assoc_merges_insertions_before_between_and_after_old_keys() {
+        let mut heap = HeapFrag::new();
+        let pairs = [(0, 10), (2, 20), (4, 30)].map(|(k, v)| (Eterm::small(k), Eterm::small(v)));
+        let original = from_pairs(&mut heap, &pairs);
+        let changes = [(3, 7), (5, 8), (-1, 9), (2, 100), (3, 200)]
+            .map(|(k, v)| (Eterm::small(k), Eterm::small(v)));
+        let used = heap.used_words();
+        let result = put_many(&mut heap, original, &changes, false).expect("assoc");
+        let expected = [(-1, 9), (0, 10), (2, 100), (3, 200), (4, 30), (5, 8)]
+            .map(|(k, v)| (Eterm::small(k), Eterm::small(v)));
+        assert_eq!(heap.used_words() - used, 2 + 2 * expected.len());
+        assert_eq!(entries(result), expected);
+        assert_eq!(entries(original), pairs);
     }
 
     #[test]

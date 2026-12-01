@@ -975,8 +975,9 @@ impl OwnedTerm {
             let root = rt_heap::make_tuple(&mut heap, elems).0;
             return OwnedTerm { heap, root };
         }
-        let mut heap = Heap::with_capacity(size_words(t));
-        let root = copy_term(t, &mut heap);
+        let size = size_words(t);
+        let mut heap = Heap::with_capacity(size);
+        let root = rt_heap::copy_sized_term(e, &mut heap, size).0;
         OwnedTerm { heap, root }
     }
 
