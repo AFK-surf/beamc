@@ -28,7 +28,10 @@ jobs:
   proofs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
+    concurrency:
+      group: ci-proofs-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
       - name: Free runner disk (Mathlib cache + Aeneas + rustc-dev need ~10 GB)
@@ -45,6 +48,13 @@ jobs:
             proofs/.lake/packages
             ~/.cache/mathlib
           key: proofs-deps-${{ hashFiles('proofs/lean-toolchain', 'proofs/lake-manifest.json', 'proofs/scripts/setup-aeneas.sh') }}
+      - name: Cache Lean proof build artifacts
+        uses: actions/cache@v4
+        with:
+          path: proofs/.lake/build
+          key: proofs-build-${{ hashFiles('proofs/lean-toolchain', 'proofs/lake-manifest.json', 'proofs/lakefile.toml') }}-${{ hashFiles('proofs/BeamcCore/**', 'proofs/BeamcProofs.lean', 'proofs/BeamcProofs/**') }}
+          restore-keys: |
+            proofs-build-${{ hashFiles('proofs/lean-toolchain', 'proofs/lake-manifest.json', 'proofs/lakefile.toml') }}-
       - name: Set up Aeneas, Charon and Mathlib
         run: bash proofs/scripts/setup-aeneas.sh
       - name: Rust toolchain for Charon
