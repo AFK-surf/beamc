@@ -455,6 +455,77 @@ theorem keptPrimitive_step (keep : Nat → Nat → Bool) (use : Nat → Nat → 
   · intro target _
     exact jump_direction (keep state.currentModule) _ target retained
 
+/-- Reaching the next retained instruction replays the finite interval of
+omitted source instructions in order. Each omission preserves the projected
+state while advancing the concrete source PC. -/
+theorem replayOmitted (source : StepFn (State World)) (keep : Nat → Nat → Bool)
+    (project : State World → State World) (valid : State World → Prop)
+    (erase : ∀ state, valid state → keep state.currentModule state.frame.point.pc = false →
+      ∃ after, source state = .next [] after ∧ valid after ∧ project after = project state ∧
+        after.currentModule = state.currentModule ∧ after.frame.point.pc = state.frame.point.pc + 1)
+    (steps : Nat) (state : State World) (validBefore : valid state)
+    (omitted : ∀ i < steps, keep state.currentModule (state.frame.point.pc + i) = false) :
+    ∃ ready, Segment source state steps [] ready ∧ valid ready ∧ project ready = project state ∧
+      ready.currentModule = state.currentModule ∧ ready.frame.point.pc = state.frame.point.pc + steps := by
+  induction steps generalizing state with
+  | zero => exact ⟨state, .nil state, validBefore, rfl, rfl, rfl⟩
+  | succ steps ih =>
+    have first := omitted 0 (Nat.zero_lt_succ _)
+    obtain ⟨middle, step, validMiddle, projected, sameModule, nextPc⟩ := erase state validBefore first
+    have remaining : ∀ i < steps, keep middle.currentModule (middle.frame.point.pc + i) = false := by
+      intro i inside
+      rw [sameModule, nextPc, Nat.add_assoc, Nat.add_comm 1 i]
+      exact omitted (i + 1) (by omega)
+    obtain ⟨ready, rest, validReady, sameProject, atModule, readyPc⟩ := ih middle validMiddle remaining
+    refine ⟨ready, .cons step rest, validReady, sameProject.trans projected, atModule.trans sameModule, ?_⟩
+    omega
+
 end Compaction
+
+/-- Exact replay of a retained instruction may first skip any number of
+silent source instructions. Each continuing target step still executes a
+retained source instruction, so an infinite target run has an infinite source run. -/
+def StutteringSimulation.ofSourceReplay {sourceFn targetFn : StepFn (State World)}
+    (project : State World → State World) (valid : State World → Prop)
+    (replay : ∀ state, valid state →
+      ∃ steps ready, Segment sourceFn state steps [] ready ∧
+        match sourceFn ready with
+        | .next trace after => targetFn (project state) = .next trace (project after) ∧ valid after
+        | .done trace final => targetFn (project state) = .done trace final
+        | .blocked trace after => targetFn (project state) = .blocked trace (project after) ∧ valid after
+        | .stuck => targetFn (project state) = .stuck) :
+    StutteringSimulation targetFn sourceFn where
+  related := fun target source => target = project source ∧ valid source
+  rank := fun _ _ => 0
+  continuing := by
+    rintro _ source ⟨rfl, validBefore⟩ observed targetAfter takes
+    obtain ⟨count, ready, silentPath, agrees⟩ := replay source validBefore
+    cases step : sourceFn ready <;>
+      simp only [step, takes, reduceCtorEq, false_and, TracedStep.next.injEq] at agrees
+    case next trace after =>
+      obtain ⟨⟨sameTrace, sameTarget⟩, validAfter⟩ := agrees
+      refine ⟨count + 1, trace, after, ?_, ⟨sameTarget, validAfter⟩,
+        congrArg eraseRuntimeEvents sameTrace.symm, by omega⟩
+      have retained : Segment sourceFn ready 1 trace after := by
+        simpa only [List.append_nil] using Segment.cons step (.nil after)
+      exact silentPath.append retained
+  finished := by
+    rintro _ source ⟨rfl, validBefore⟩ observed targetFinal takes
+    obtain ⟨count, ready, silentPath, agrees⟩ := replay source validBefore
+    cases step : sourceFn ready <;>
+      simp only [step, takes, reduceCtorEq, false_and, TracedStep.done.injEq] at agrees
+    case done trace final =>
+      obtain ⟨sameTrace, sameFinal⟩ := agrees
+      exact ⟨count, [], trace, ready, silentPath, by simpa only [sameFinal] using step,
+        congrArg eraseRuntimeEvents sameTrace.symm⟩
+  suspended := by
+    rintro _ source ⟨rfl, validBefore⟩ observed targetAfter takes
+    obtain ⟨count, ready, silentPath, agrees⟩ := replay source validBefore
+    cases step : sourceFn ready <;>
+      simp only [step, takes, reduceCtorEq, false_and, TracedStep.blocked.injEq] at agrees
+    case blocked trace after =>
+      obtain ⟨⟨sameTrace, sameTarget⟩, validAfter⟩ := agrees
+      exact ⟨count, [], trace, ready, after, silentPath, step, ⟨sameTarget, validAfter⟩,
+        congrArg eraseRuntimeEvents sameTrace.symm⟩
 
 end BeamcProofs.Opt.FullPassSound
