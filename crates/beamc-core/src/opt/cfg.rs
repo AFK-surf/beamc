@@ -852,7 +852,7 @@ pub fn def_sites(f: &SsaFunction) -> Vec<DefSite> {
         }
         let mut i = 0;
         while i < blk.instrs.len() {
-            defs.clear();
+            defs.resize(0, ValId(0));
             ir::instr_defs(&blk.instrs[i], &mut defs);
             let mut k = 0;
             while k < defs.len() {
