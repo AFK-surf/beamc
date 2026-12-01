@@ -535,6 +535,13 @@ fn e2e_message_queue_data_survives_storage_changes_and_gc() {
     assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
 }
 
+#[test]
+fn e2e_spawn_opt_installs_tagged_monitors_and_aliases() {
+    let beam = e2e_fixture("spawn_monitor_options.beam");
+    let exe = build_exe("spawn_monitor_options", &[beam], "spawn_monitor_options", true);
+    assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
+}
+
 /// `.beam`s of `e2e_fixtures/<dir>/`, sorted.
 fn fixture_dir_beams(dir: &str) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(e2e_fixture(dir))

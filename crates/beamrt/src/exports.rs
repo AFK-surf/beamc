@@ -1271,6 +1271,8 @@ fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
     }
     if term == atom("monitor") {
         opts.monitor = true;
+        opts.monitor_alias = None;
+        opts.monitor_tag = None;
         return Ok(true);
     }
     if !term.is_tuple() {
@@ -1280,6 +1282,12 @@ fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
         return Ok(false);
     };
     match crate::atom::name(key.atom_id()).filter(|_| key.is_atom()) {
+        Some("monitor") => {
+            let (alias, tag) = crate::bif_apps::parse_monitor_options(value)?;
+            opts.monitor = true;
+            opts.monitor_alias = alias;
+            opts.monitor_tag = tag;
+        }
         Some("message_queue_data") => {
             opts.message_queue_data =
                 crate::mailbox::MessageQueueData::from_atom(value).ok_or_else(Exc::badarg)?;
