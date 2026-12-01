@@ -151,18 +151,26 @@ const PRIO_HEAD: u32 = 0;
 const ORD_HEAD: u32 = 1;
 const MARKER_SLOTS: usize = 8;
 
-enum Kind {
-    Head,
-    Msg(OwnedTerm),
-    Marker,
-    Free,
-}
-
 struct QNode {
     prev: u32,
     next: u32,
-    prio: bool,
-    kind: Kind,
+    // Heads, markers and free slots use THE_NON_VALUE, which cannot be sent
+    // as an Erlang message. Scanning checks the term word directly.
+    message: OwnedTerm,
+}
+
+impl QNode {
+    fn new(message: OwnedTerm) -> Self {
+        Self {
+            prev: NIL,
+            next: NIL,
+            message,
+        }
+    }
+
+    fn empty() -> Self {
+        Self::new(OwnedTerm::immediate(Eterm::THE_NON_VALUE))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -232,20 +240,7 @@ impl Default for MsgQueue {
 impl MsgQueue {
     pub fn new() -> Self {
         MsgQueue {
-            nodes: vec![
-                QNode {
-                    prev: NIL,
-                    next: NIL,
-                    prio: true,
-                    kind: Kind::Head,
-                },
-                QNode {
-                    prev: NIL,
-                    next: NIL,
-                    prio: false,
-                    kind: Kind::Head,
-                },
-            ],
+            nodes: vec![QNode::empty(), QNode::empty()],
             free: Vec::new(),
             prio_tail: PRIO_HEAD,
             ord_tail: ORD_HEAD,
@@ -270,10 +265,11 @@ impl MsgQueue {
         self.len
     }
     pub(crate) fn allocated_bytes(&self) -> usize {
-        let message_bytes = self.nodes.iter().map(|node| match &node.kind {
-            Kind::Msg(message) => message.frag.allocated_bytes(),
-            _ => 0,
-        }).sum::<usize>();
+        let message_bytes = self
+            .nodes
+            .iter()
+            .map(|node| node.message.frag.allocated_bytes())
+            .sum::<usize>();
         message_bytes
             + self.nodes.capacity() * core::mem::size_of::<QNode>()
             + self.free.capacity() * core::mem::size_of::<u32>()
@@ -315,8 +311,8 @@ impl MsgQueue {
             let mut next = self.nodes[head as usize].next;
             while next != NIL {
                 let node = &mut self.nodes[next as usize];
-                if let Kind::Msg(msg) = &mut node.kind {
-                    visit(msg);
+                if !node.message.term.is_non_value() {
+                    visit(&mut node.message);
                 }
                 next = node.next;
             }
@@ -335,8 +331,8 @@ impl MsgQueue {
             let mut next = self.nodes[*cursor as usize].next;
             let mut contiguous = true;
             while let Some(node) = self.nodes.get_mut(next as usize) {
-                if let Kind::Msg(msg) = &mut node.kind {
-                    let stable = visit(&mut msg.term);
+                if !node.message.term.is_non_value() {
+                    let stable = visit(&mut node.message.term);
                     contiguous &= stable;
                 }
                 if contiguous {
@@ -355,8 +351,8 @@ impl MsgQueue {
                 let Some(node) = self.nodes.get_mut(next as usize) else {
                     break;
                 };
-                if let Kind::Msg(msg) = &mut node.kind {
-                    take(std::mem::take(&mut msg.frag));
+                if !node.message.term.is_non_value() {
+                    take(std::mem::take(&mut node.message.frag));
                 }
                 *cursor = next;
             }
@@ -368,25 +364,17 @@ impl MsgQueue {
             std::iter::successors(self.nodes.get(head as usize), |node| {
                 self.nodes.get(node.next as usize)
             })
-            .filter_map(|node| match &node.kind {
-                Kind::Msg(message) => Some(message.term),
-                _ => None,
-            })
+            .map(|node| node.message.term)
+            .filter(|term| !term.is_non_value())
         })
     }
 
-    fn alloc(&mut self, kind: Kind) -> u32 {
-        let n = QNode {
-            prev: NIL,
-            next: NIL,
-            prio: false,
-            kind,
-        };
+    fn alloc(&mut self, node: QNode) -> u32 {
         if let Some(i) = self.free.pop() {
-            self.nodes[i as usize] = n;
+            self.nodes[i as usize] = node;
             i
         } else {
-            self.nodes.push(n);
+            self.nodes.push(node);
             (self.nodes.len() - 1) as u32
         }
     }
@@ -395,7 +383,6 @@ impl MsgQueue {
         let tail = if prio { self.prio_tail } else { self.ord_tail };
         self.nodes[tail as usize].next = idx;
         self.nodes[idx as usize].prev = tail;
-        self.nodes[idx as usize].prio = prio;
         if prio {
             self.prio_tail = idx;
         } else {
@@ -403,7 +390,7 @@ impl MsgQueue {
         }
     }
 
-    fn unlink(&mut self, idx: u32) {
+    fn unlink(&mut self, idx: u32) -> OwnedTerm {
         let (prev, next) = {
             let n = &self.nodes[idx as usize];
             (n.prev, n.next)
@@ -436,17 +423,14 @@ impl MsgQueue {
         if self.old_ord == idx {
             self.old_ord = prev;
         }
-        self.nodes[idx as usize] = QNode {
-            prev: NIL,
-            next: NIL,
-            prio: false,
-            kind: Kind::Free,
-        };
+        let node = std::mem::replace(&mut self.nodes[idx as usize], QNode::empty());
         self.free.push(idx);
+        node.message
     }
 
     pub fn push(&mut self, msg: OwnedTerm, priority: bool) {
-        let i = self.alloc(Kind::Msg(msg));
+        debug_assert!(!msg.term.is_non_value());
+        let i = self.alloc(QNode::new(msg));
         self.link_after_tail(priority, i);
         self.len += 1;
         if priority {
@@ -458,8 +442,9 @@ impl MsgQueue {
     fn first_msg_after(nodes: &[QNode], cursor: &mut u32) -> Option<(u32, Eterm)> {
         let mut next = nodes[*cursor as usize].next;
         while let Some(node) = nodes.get(next as usize) {
-            if let Kind::Msg(msg) = &node.kind {
-                return Some((next, msg.term));
+            let term = node.message.term;
+            if !term.is_non_value() {
+                return Some((next, term));
             }
             // Markers are transparent: step the cursor past them.
             *cursor = next;
@@ -510,17 +495,13 @@ impl MsgQueue {
             return None;
         }
         let prio = self.peeked_prio;
-        let kind = std::mem::replace(&mut self.nodes[idx as usize].kind, Kind::Free);
-        self.unlink(idx);
+        let message = self.unlink(idx);
         self.len -= 1;
         if prio {
             self.prio_len -= 1;
         }
         self.reset();
-        match kind {
-            Kind::Msg(m) => Some(m),
-            _ => None,
-        }
+        Some(message)
     }
 
     /// Resets the scan to the beginning (after a timeout or a completed receive).
@@ -552,9 +533,9 @@ impl MsgQueue {
             self.unlink(old.prio);
             self.unlink(old.ord);
         }
-        let p = self.alloc(Kind::Marker);
+        let p = self.alloc(QNode::empty());
         self.link_after_tail(true, p);
-        let o = self.alloc(Kind::Marker);
+        let o = self.alloc(QNode::empty());
         self.link_after_tail(false, o);
         let id = self.next_marker;
         self.next_marker += 1;
@@ -608,18 +589,8 @@ impl MsgQueue {
     /// Drains every message (process exit).
     pub fn clear(&mut self) {
         self.nodes.truncate(2);
-        self.nodes[0] = QNode {
-            prev: NIL,
-            next: NIL,
-            prio: true,
-            kind: Kind::Head,
-        };
-        self.nodes[1] = QNode {
-            prev: NIL,
-            next: NIL,
-            prio: false,
-            kind: Kind::Head,
-        };
+        self.nodes[0] = QNode::empty();
+        self.nodes[1] = QNode::empty();
         self.free.clear();
         self.prio_tail = PRIO_HEAD;
         self.ord_tail = ORD_HEAD;
@@ -660,6 +631,30 @@ mod tests {
         q.remove();
         assert_eq!(q.peek(), Some(Eterm::small(0)));
         assert_eq!(q.len(), 4);
+    }
+
+    #[test]
+    fn empty_list_messages_remain_visible_across_markers() {
+        let mut q = MsgQueue::new();
+        q.push(OwnedTerm::immediate(Eterm::NIL), false);
+        let marker = q.marker_reserve();
+        q.marker_bind(marker, 42);
+        q.push(OwnedTerm::immediate(Eterm::NIL), true);
+
+        assert!(q.marker_use(42));
+        assert_eq!(q.peek(), Some(Eterm::NIL));
+        q.advance();
+        assert_eq!(q.peek(), None);
+
+        q.reset();
+        assert_eq!(q.peek(), Some(Eterm::NIL));
+        assert_eq!(q.remove().map(|msg| msg.term), Some(Eterm::NIL));
+        assert_eq!(q.peek(), Some(Eterm::NIL));
+        assert_eq!(q.remove().map(|msg| msg.term), Some(Eterm::NIL));
+        assert_eq!(q.peek(), None);
+        q.marker_clear(42);
+        q.push(m(7), false);
+        assert_eq!(q.peek(), Some(Eterm::small(7)));
     }
 
     #[test]
