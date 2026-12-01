@@ -887,66 +887,77 @@ pub fn eq(a: Eterm, b: Eterm) -> bool {
 
 #[inline]
 fn eq_impl(a: Eterm, b: Eterm, exact: bool) -> bool {
-    if let Some(equal) = immediate_or_leaf_eq(a, b, exact) {
-        return equal;
-    }
-    if a.is_tuple() {
-        // The fast path has already established that both tuples have the same arity.
-        match (a.tuple_elems(), b.tuple_elems()) {
-            ([a0, a1], [b0, b1]) => {
-                return eq_part(*a0, *b0, exact) && eq_part(*a1, *b1, exact);
-            }
-            ([a0, a1, a2], [b0, b1, b2]) => {
-                return eq_part(*a0, *b0, exact)
-                    && eq_part(*a1, *b1, exact)
-                    && eq_part(*a2, *b2, exact);
-            }
-            _ => {}
-        }
-    }
-    cmp_impl::<true>(a, b, exact, None) == Ordering::Equal
+    eq_pair(a, b, exact, equal_tuple)
 }
 
 #[inline]
 fn eq_part(a: Eterm, b: Eterm, exact: bool) -> bool {
-    immediate_or_leaf_eq(a, b, exact)
-        .unwrap_or_else(|| cmp_impl::<true>(a, b, exact, None) == Ordering::Equal)
+    eq_pair(a, b, exact, |a, b, _, exact| equal_compound(a, b, exact))
+}
+
+#[inline]
+fn equal_tuple(a: Eterm, b: Eterm, arity: usize, exact: bool) -> bool {
+    match arity {
+        2 => {
+            eq_part(a.word_term(0), b.word_term(0), exact)
+                && eq_part(a.word_term(1), b.word_term(1), exact)
+        }
+        3 => {
+            eq_part(a.word_term(0), b.word_term(0), exact)
+                && eq_part(a.word_term(1), b.word_term(1), exact)
+                && eq_part(a.word_term(2), b.word_term(2), exact)
+        }
+        _ => equal_compound(a, b, exact),
+    }
+}
+
+fn equal_compound(a: Eterm, b: Eterm, exact: bool) -> bool {
+    cmp_impl::<true>(a, b, exact, None) == Ordering::Equal
 }
 
 /// Resolve equality without classifying both terms or setting up a structural walk.
-#[inline]
-fn immediate_or_leaf_eq(a: Eterm, b: Eterm, exact: bool) -> Option<bool> {
+/// Only the outer comparison expands short tuples. Nested tuples use the iterative walk.
+#[inline(always)]
+fn eq_pair(
+    a: Eterm,
+    b: Eterm,
+    exact: bool,
+    tuple: impl FnOnce(Eterm, Eterm, usize, bool) -> bool,
+) -> bool {
     if a == b {
-        return Some(true);
+        return true;
     }
     if (a.0 ^ b.0) & abi::TAG_PRIMARY_MASK != 0 {
         let (boxed, other) = if a.is_boxed() { (a, b) } else { (b, a) };
-        if boxed.is_boxed() && other.is_immed() {
-            match boxed.subtag() {
-                abi::HDR_FLOAT if !exact && other.is_small() => {
-                    return Some(cmp_numbers(a, b, false) == Ordering::Equal);
-                }
-                // Local and external encodings can denote the same pid or port.
-                abi::HDR_EXT_PID if other.is_local_pid() => {
-                    return Some(cmp_ident(a, b, TermClass::Pid) == Ordering::Equal);
-                }
-                abi::HDR_EXT_PORT if other.is_local_port() => {
-                    return Some(cmp_ident(a, b, TermClass::Port) == Ordering::Equal);
-                }
-                _ => {}
-            }
+        if !boxed.is_boxed() {
+            return false;
         }
-        return Some(false);
+        // Local and external encodings can denote the same pid or port.
+        if other.is_local_pid() {
+            return boxed.has_subtag(abi::HDR_EXT_PID)
+                && cmp_ident(a, b, TermClass::Pid) == Ordering::Equal;
+        }
+        if other.is_local_port() {
+            return boxed.has_subtag(abi::HDR_EXT_PORT)
+                && cmp_ident(a, b, TermClass::Port) == Ordering::Equal;
+        }
+        return !exact
+            && other.is_small()
+            && boxed.has_subtag(abi::HDR_FLOAT)
+            && cmp_numbers(a, b, false) == Ordering::Equal;
     }
     if a.is_immed() {
-        return Some(false);
+        return false;
     }
     if !a.is_boxed() {
-        return None;
+        return equal_compound(a, b, exact);
     }
 
     let (ha, hb) = (a.header(), b.header());
     let (ta, tb) = (header_subtag(ha), header_subtag(hb));
+    if ta == abi::HDR_TUPLE {
+        return ha == hb && tuple(a, b, header_arity(ha), exact);
+    }
     let bitstring = |tag| {
         matches!(
             tag,
@@ -954,38 +965,33 @@ fn immediate_or_leaf_eq(a: Eterm, b: Eterm, exact: bool) -> Option<bool> {
         )
     };
     if bitstring(ta) {
-        return Some(bitstring(tb) && crate::binary::eq_bitstrings(a, b));
+        return bitstring(tb) && crate::binary::eq_bitstrings(a, b);
     }
     if ta != tb {
         let is_integer = |tag| matches!(tag, abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG);
         let numeric =
             (ta == abi::HDR_FLOAT && is_integer(tb)) || (tb == abi::HDR_FLOAT && is_integer(ta));
-        return Some(!exact && numeric && cmp_numbers(a, b, false) == Ordering::Equal);
+        return !exact && numeric && cmp_numbers(a, b, false) == Ordering::Equal;
     }
     match ta {
-        abi::HDR_TUPLE if ha != hb => Some(false),
         abi::HDR_FLOAT => {
             let (x, y) = (a.float_value(), b.float_value());
             // Maintain the comparator's unordered-float policy for internal terms.
-            Some(
-                x.is_nan()
-                    || y.is_nan()
-                    || if exact {
-                        x.to_bits() == y.to_bits()
-                    } else {
-                        x == y
-                    },
-            )
+            x.is_nan()
+                || y.is_nan()
+                || if exact {
+                    x.to_bits() == y.to_bits()
+                } else {
+                    x == y
+                }
         }
-        abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG => Some(ha == hb && a.payload() == b.payload()),
+        abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG => ha == hb && a.payload() == b.payload(),
         abi::HDR_REF if header_arity(ha) == 2 && header_arity(hb) == 2 => {
             // The other payload word is alias routing state, independent of identity.
-            Some(a.word(0) == b.word(0))
+            a.word(0) == b.word(0)
         }
-        abi::HDR_REF => {
-            Some(cmp_ref_words(local_ref_words(a), local_ref_words(b)) == Ordering::Equal)
-        }
-        _ => None,
+        abi::HDR_REF => cmp_ref_words(local_ref_words(a), local_ref_words(b)) == Ordering::Equal,
+        _ => equal_compound(a, b, exact),
     }
 }
 
