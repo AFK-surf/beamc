@@ -819,21 +819,30 @@ fn supports(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
                 h.tuple(&[atom(flag), n])
             })
             .collect(),
-        Some("options") => LEVELS
-            .iter()
-            .map(|(level, name, specs)| {
-                let opts: Vec<_> = specs
-                    .iter()
-                    .map(|(n, name, _)| {
-                        let n = h.int(i64::from(*n));
-                        h.tuple(&[atom(name), n])
-                    })
-                    .collect();
-                let opts = h.list(&opts);
-                let level = h.int(i64::from(*level));
-                h.tuple(&[atom(name), level, opts])
-            })
-            .collect(),
+        Some("options") => {
+            // ERTS 16 changed the socket option level to a name/number pair.
+            let legacy = crate::code_reg::erts_major().is_some_and(|major| major < 16);
+            LEVELS
+                .iter()
+                .map(|(level, name, specs)| {
+                    let opts: Vec<_> = specs
+                        .iter()
+                        .map(|(n, name, _)| {
+                            let n = h.int(i64::from(*n));
+                            h.tuple(&[atom(name), n])
+                        })
+                        .collect();
+                    let opts = h.list(&opts);
+                    let level = h.int(i64::from(*level));
+                    if legacy {
+                        let key = if *name == "socket" { atom(name) } else { level };
+                        h.tuple(&[key, opts])
+                    } else {
+                        h.tuple(&[atom(name), level, opts])
+                    }
+                })
+                .collect()
+        }
         _ => Vec::new(),
     };
     Ok(h.list(&entries))
