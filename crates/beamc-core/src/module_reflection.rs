@@ -5,7 +5,10 @@ use alloc::vec::Vec;
 use core::mem::{offset_of, take};
 
 use crate::abi::SYM_EXPORT_TABLE;
-use crate::abi_names::tables::{ModuleReflectionEntry, TableHeader, CODE_EXPORT_REFLECTION};
+use crate::abi_names::tables::{
+    LocalFunEntry, ModuleReflectionEntry, TableHeader, CODE_EXPORT_LOCAL_FUNS,
+    CODE_EXPORT_REFLECTION,
+};
 use crate::beam::BeamModule;
 use crate::beam_md5::module_digest;
 use crate::encode::CompiledProgram;
@@ -16,19 +19,77 @@ pub struct ModuleReflection {
     attributes: Vec<u8>,
     compile: Vec<u8>,
     md5: [u8; 16],
+    funs: Vec<OriginalFun>,
+}
+
+struct OriginalFun {
+    name: String,
+    arity: u32,
+    num_free: u32,
+    old_index: u32,
+    new_index: u32,
+    old_uniq: u32,
 }
 
 impl ModuleReflection {
     /// Preserve the original metadata before the lifted program discards BEAM chunks.
     pub fn from_module(module: &mut BeamModule, original: &[u8]) -> Self {
+        let mut funs = Vec::with_capacity(module.funs.len());
+        for (position, entry) in module.funs.iter().enumerate() {
+            funs.push(OriginalFun {
+                name: module.atoms[entry.fun_atom as usize].clone(),
+                arity: entry.arity,
+                num_free: entry.num_free,
+                old_index: position as u32,
+                new_index: entry.index,
+                old_uniq: entry.old_uniq,
+            });
+        }
+        funs.sort_unstable_by(|a, b| (&a.name, a.arity).cmp(&(&b.name, b.arity)));
         Self {
             name: module.name.clone(),
             attributes: take(&mut module.attr_chunk),
             compile: take(&mut module.cinf_chunk),
             // Some compiler-only fixtures omit the BEAM import or export chunk.
             md5: module_digest(original).unwrap_or_default(),
+            funs,
         }
     }
+}
+
+fn linked_funs(program: &CompiledProgram, modules: &[ModuleReflection]) -> Vec<LocalFunEntry> {
+    let mut rows = Vec::new();
+    for func in &program.funcs {
+        if func.xentry == 0 {
+            continue;
+        }
+        let module = &program.atom_table[func.mod_atom as usize];
+        let Ok(index) = modules.binary_search_by(|info| info.name.cmp(module)) else {
+            continue;
+        };
+        let funs = &modules[index].funs;
+        let key = (
+            &program.atom_table[func.fun_atom as usize],
+            u32::from(func.arity),
+        );
+        let first = funs.partition_point(|fun| (&fun.name, fun.arity) < key);
+        for fun in &funs[first..] {
+            if (&fun.name, fun.arity) != key {
+                break;
+            }
+            rows.push(LocalFunEntry {
+                xentry: func.xentry,
+                num_free: fun.num_free,
+                mod_atom: func.mod_atom,
+                fun_atom: func.fun_atom,
+                old_index: fun.old_index,
+                new_index: fun.new_index,
+                old_uniq: fun.old_uniq,
+            });
+        }
+    }
+    rows.sort_unstable_by_key(LocalFunEntry::key);
+    rows
 }
 
 /// Add the data to .rodata and link it via a displacement in the export header.
@@ -46,6 +107,10 @@ pub fn attach(
     let marker = export_offset + offset_of!(TableHeader, extra);
 
     modules.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+    let funs = linked_funs(program, &modules);
+    if funs.windows(2).any(|pair| pair[0].key() == pair[1].key()) {
+        return Err(error("ambiguous local fun metadata"));
+    }
     let len32 = |len| u32::try_from(len).map_err(|_| error("reflection table is too large"));
 
     let aligned = (program.rodata.len() + 7) & !7;
@@ -70,8 +135,11 @@ pub fn attach(
             blob_offset += module.attributes.len() + module.compile.len();
         }
     }
-    program.rodata[marker..marker + 4]
-        .copy_from_slice(&(CODE_EXPORT_REFLECTION | displacement).to_le_bytes());
+    let mut format = CODE_EXPORT_REFLECTION | displacement;
+    if !funs.is_empty() {
+        format |= CODE_EXPORT_LOCAL_FUNS;
+    }
+    program.rodata[marker..marker + 4].copy_from_slice(&format.to_le_bytes());
     TableHeader {
         count: len32(entries.len())?,
         extra: len32(blob_offset)?,
@@ -83,6 +151,18 @@ pub fn attach(
     for (_, module) in entries {
         program.rodata.extend_from_slice(&module.attributes);
         program.rodata.extend_from_slice(&module.compile);
+    }
+    if !funs.is_empty() {
+        let aligned = (program.rodata.len() + 7) & !7;
+        program.rodata.resize(aligned, 0);
+        TableHeader {
+            count: len32(funs.len())?,
+            extra: 0,
+        }
+        .write_to(&mut program.rodata);
+        for fun in funs {
+            fun.write_to(&mut program.rodata);
+        }
     }
     Ok(())
 }

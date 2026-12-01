@@ -109,6 +109,8 @@ pub struct CompiledFunc {
     pub arity: u16,
     pub text_offset: u32,
     pub text_len: u32,
+    /// Code-relative x-entry offset, or zero when this function has no x-entry.
+    pub xentry: u32,
     /// C-ABI entry wrapper (`uint64_t sym(ProcessCtx*, args...)`), when generated.
     pub cabi_symbol: Option<String>,
 }
@@ -718,6 +720,7 @@ pub fn finish_program(
             arity: f.arity,
             text_offset: lay.start,
             text_len: lay.len,
+            xentry: xentry_offsets[fi],
             cabi_symbol: cabi,
         });
         modules.push(f.mod_atom);

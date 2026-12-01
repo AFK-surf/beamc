@@ -934,12 +934,20 @@ fn fun_item(p: &mut Process, f: Eterm, item: Eterm) -> Result<Eterm, Exc> {
             Some(_) => Eterm::from_pid(0),
             None => Eterm::UNDEFINED,
         },
-        Some("index") | Some("new_index") => match local {
-            Some((fe, _)) => Eterm::small(fe.index as i64),
+        Some("index") => match local {
+            Some((fe, _)) => {
+                let index = crate::program::local_fun(fe.code, fe.num_free)
+                    .map_or(fe.index, |fun| fun.old_index);
+                Eterm::small(index as i64)
+            }
+            None => Eterm::UNDEFINED,
+        },
+        Some("new_index") => match local {
+            Some((fe, _)) => Eterm::small(fe.index as i32 as i64),
             None => Eterm::UNDEFINED,
         },
         Some("uniq") => match local {
-            Some((fe, _)) => Eterm::small(fe.uniq as i64),
+            Some((fe, _)) => Eterm::small(fe.uniq as i32 as i64),
             None => Eterm::UNDEFINED,
         },
         Some("new_uniq") => match local {

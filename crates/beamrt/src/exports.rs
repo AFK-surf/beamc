@@ -847,15 +847,26 @@ fn intern_fun_entry(code: usize, arity: u32, nfree: u32) -> &'static FunEntry {
     let mut g = FUN_ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
     let m = g.get_or_insert_with(HashMap::new);
     m.entry((code, arity, nfree)).or_insert_with(|| {
-        let (module, name) = crate::program::fun_owner(code);
+        let (module, name, index, uniq) = match crate::program::local_fun(code, nfree) {
+            Some(fun) => (
+                Eterm::from_atom(fun.mod_atom),
+                Eterm::from_atom(fun.fun_atom),
+                fun.new_index,
+                fun.old_uniq,
+            ),
+            None => {
+                let (module, name) = crate::program::fun_owner(code);
+                (module, name, 0, 0)
+            }
+        };
         Box::leak(Box::new(FunEntry {
             code,
             module: module.0,
             name: name.0,
             arity,
             num_free: nfree,
-            index: 0,
-            uniq: 0,
+            index,
+            uniq,
         }))
     })
 }
