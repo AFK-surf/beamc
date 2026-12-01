@@ -1099,7 +1099,7 @@ pub fn list_to_pid(_: &mut Process, x: &[Eterm]) -> BifResult {
 
 /// `erlang:monitor(Type, Item, Options)`: `{alias, Mode}` and `{tag, Tag}`.
 pub fn monitor3(p: &mut Process, x: &[Eterm]) -> BifResult {
-    if x[0] != a("process") || !(x[1].is_pid() || x[1].is_atom()) {
+    if x[0] != a("process") || !scheduler::is_process_monitor_target(x[1]) {
         return Err(Exc::badarg());
     }
     let (alias, tag) = parse_monitor_options(x[2])?;

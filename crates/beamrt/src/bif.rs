@@ -1542,7 +1542,7 @@ fn b_unlink(p: &mut Process, a: &[Eterm]) -> BifResult {
 fn b_monitor(p: &mut Process, a: &[Eterm]) -> BifResult {
     match a {
         [kind, target]
-            if *kind == crate::atom!("process") && (target.is_pid() || target.is_atom()) => {}
+            if *kind == crate::atom!("process") && scheduler::is_process_monitor_target(*target) => {}
         [kind, target] if *kind == crate::atom!("port") && target.is_local_port() => {}
         _ => return Err(Exc::badarg()),
     }
