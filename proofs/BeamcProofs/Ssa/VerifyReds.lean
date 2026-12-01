@@ -369,6 +369,10 @@ theorem verify_code_reds (f : ssa.SsaFunction) (h : ssa.verify.verify_code f = o
       rw [bind_eq_ok] at h; obtain ⟨e1, he1, h⟩ := h
       split at h
       · rename_i hne; simp at h; subst h; simp [c_ok] at hne
-      · exact check_reductions_ok f h
+      · change Std.bind (ssa.verify.check_dom_certificate _ _ _ _) _ = ok 0#u8 at h
+        rw [bind_eq_ok] at h; obtain ⟨valid, _, h⟩ := h
+        cases valid
+        · simp [ssa.verify.VERIFY_DOM_CERTIFICATE] at h
+        · exact check_reductions_ok f h
 
 end BeamcProofs.Ssa

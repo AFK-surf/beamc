@@ -4,7 +4,7 @@
 //!   passed to a verified non-escaping parameter of a direct, non-tail call.
 //! * `MoveOnSend`: a `Send` whose message is a fresh tuple/cons tree used exactly once
 //!   (by that `Send`), each inner node used exactly once (by its parent), all leaves
-//!   immediates. Nothing else can reference the tree, so the runtime may move it.
+//!   immediates, and the message returned by `Send` is unused.
 //! * `InPlaceReuse { dead_src }`: verified (fresh, same arity, every other use of the
 //!   source precedes the reuse in the same block); the IR has no reuse instruction yet,
 //!   so accepted reuse sites are only counted (see PR notes for the proposed variant).
@@ -13,7 +13,7 @@
 use super::cfg::{self, DefSite};
 use super::facts::Facts;
 use super::ir;
-use crate::ssa::{SsaFunction, SsaInstr, SsaProgram, ValId};
+use crate::ssa::{SsaBlock, SsaFunction, SsaInstr, SsaProgram, ValId};
 use crate::witness::{EscapeKind, EscapeWitness, NoEscapeParam, ValFact};
 use alloc::vec::Vec;
 
@@ -62,7 +62,9 @@ pub fn full_claim_index(claims: &[NoEscapeParam], nf: usize) -> ClaimIndex {
 /// Build the per-function claim index. `claim_at(claims, nf)[f][i] = (param, claim_idx)`.
 pub fn build_claim_index(claims: &[NoEscapeParam], nf: usize) -> ClaimIndex {
     let mut idx: ClaimIndex = alloc::vec::Vec::new();
-    idx.resize(nf, alloc::vec::Vec::new());
+    while idx.len() < nf {
+        idx.push(Vec::new());
+    }
     let mut c = 0;
     while c < claims.len() {
         let fi = claims[c].func.0 as usize;
@@ -92,104 +94,108 @@ fn claim_holds_idx(idx: &ClaimIndex, live: &[bool], f: u32, k: u32) -> bool {
     found
 }
 
-/// Are all uses of `v` in `f` read-only (or passes into verified no-escape params)?
-///
-/// Slow public shim: builds a one-off claim index per call. Hot paths (`verify_noescape`
-/// and `apply`) must call `read_only_uses_idx` with a pre-built index.
-pub fn read_only_uses(f: &SsaFunction, v: ValId, claims: &[NoEscapeParam], live: &[bool]) -> bool {
-    // The claim index we need is sized by the program's function count; here we only
-    // know the current function, so use the slow O(claims) `claim_holds` directly.
-    read_only_uses_slow(f, v, claims, live)
-}
-
-fn read_only_uses_slow(
-    f: &SsaFunction,
+fn direct_args_read_only(
+    args: &[ValId],
     v: ValId,
+    callee: u32,
     claims: &[NoEscapeParam],
+    idx: &ClaimIndex,
+    indexed: bool,
     live: &[bool],
 ) -> bool {
     let mut ok = true;
-    let mut uses: Vec<ValId> = Vec::new();
+    let mut k = 0;
+    while k < args.len() {
+        if args[k] == v {
+            let holds = if indexed {
+                claim_holds_idx(idx, live, callee, k as u32)
+            } else {
+                claim_holds(claims, live, callee, k as u32)
+            };
+            ok &= holds;
+        }
+        k += 1;
+    }
+    ok
+}
+
+fn read_only_instr(
+    ins: &SsaInstr,
+    v: ValId,
+    claims: &[NoEscapeParam],
+    idx: &ClaimIndex,
+    indexed: bool,
+    live: &[bool],
+    mut uses: Vec<ValId>,
+) -> (bool, Vec<ValId>) {
+    match ins {
+        SsaInstr::TupleGet { .. } | SsaInstr::CmpEq { .. } | SsaInstr::CmpLt { .. } => (true, uses),
+        SsaInstr::CallDirect { callee, args, .. } => {
+            (direct_args_read_only(args, v, callee.0, claims, idx, indexed, live), uses)
+        }
+        other => {
+            uses.resize(0, ValId(0));
+            ir::instr_uses(other, &mut uses);
+            (!has(&uses, v), uses)
+        }
+    }
+}
+
+fn read_only_block(
+    blk: &SsaBlock,
+    v: ValId,
+    claims: &[NoEscapeParam],
+    idx: &ClaimIndex,
+    indexed: bool,
+    live: &[bool],
+    mut uses: Vec<ValId>,
+) -> (bool, Vec<ValId>) {
+    let mut ok = true;
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        let (allowed, buffer) = read_only_instr(&blk.instrs[i], v, claims, idx, indexed, live, uses);
+        ok &= allowed;
+        uses = buffer;
+        i += 1;
+    }
+    uses.resize(0, ValId(0));
+    ir::term_uses(&blk.term, &mut uses);
+    (ok & !has(&uses, v), uses)
+}
+
+fn read_only_uses_with(
+    f: &SsaFunction,
+    v: ValId,
+    claims: &[NoEscapeParam],
+    idx: &ClaimIndex,
+    indexed: bool,
+    live: &[bool],
+) -> bool {
+    let mut ok = true;
+    let mut uses = Vec::new();
     let mut b = 0;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut i = 0;
-        while i < blk.instrs.len() {
-            match &blk.instrs[i] {
-                SsaInstr::TupleGet { .. } | SsaInstr::CmpEq { .. } | SsaInstr::CmpLt { .. } => {}
-                SsaInstr::CallDirect { callee, args, .. } => {
-                    let mut k = 0;
-                    while k < args.len() {
-                        if args[k] == v && !claim_holds(claims, live, callee.0, k as u32) {
-                            ok = false;
-                        }
-                        k += 1;
-                    }
-                }
-                other => {
-                    uses.clear();
-                    ir::instr_uses(other, &mut uses);
-                    if has(&uses, v) {
-                        ok = false;
-                    }
-                }
-            }
-            i += 1;
-        }
-        uses.clear();
-        ir::term_uses(&blk.term, &mut uses);
-        if has(&uses, v) {
-            ok = false;
-        }
+        let (allowed, buffer) = read_only_block(&f.blocks[b], v, claims, idx, indexed, live, uses);
+        ok &= allowed;
+        uses = buffer;
         b += 1;
     }
     ok
 }
 
-/// `read_only_uses` with a pre-built per-function claim index; `claim_holds_idx` is O(1)
-/// amortized (bucket size = claims on one function, typically 2-3).
+/// Are all uses of `v` in `f` read-only (or passes into verified no-escape params)?
+pub fn read_only_uses(f: &SsaFunction, v: ValId, claims: &[NoEscapeParam], live: &[bool]) -> bool {
+    read_only_uses_with(f, v, claims, &Vec::new(), false, live)
+}
+
+/// `read_only_uses` with a pre-built per-function claim index.
 pub fn read_only_uses_idx(
     f: &SsaFunction,
     v: ValId,
     idx: &ClaimIndex,
     live: &[bool],
 ) -> bool {
-    let mut ok = true;
-    let mut uses: Vec<ValId> = Vec::new();
-    let mut b = 0;
-    while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut i = 0;
-        while i < blk.instrs.len() {
-            match &blk.instrs[i] {
-                SsaInstr::TupleGet { .. } | SsaInstr::CmpEq { .. } | SsaInstr::CmpLt { .. } => {}
-                SsaInstr::CallDirect { callee, args, .. } => {
-                    let mut k = 0;
-                    while k < args.len() {
-                        if args[k] == v && !claim_holds_idx(idx, live, callee.0, k as u32) {
-                            ok = false;
-                        }
-                        k += 1;
-                    }
-                }
-                other => {
-                    uses.clear();
-                    ir::instr_uses(other, &mut uses);
-                    if has(&uses, v) {
-                        ok = false;
-                    }
-                }
-            }
-            i += 1;
-        }
-        uses.clear();
-        ir::term_uses(&blk.term, &mut uses);
-        if has(&uses, v) {
-            ok = false;
-        }
-        b += 1;
-    }
-    ok
+    read_only_uses_with(f, v, &[], idx, true, live)
 }
 
 fn has(v: &[ValId], x: ValId) -> bool {
@@ -247,20 +253,29 @@ pub fn call_targets(p: &SsaProgram, fi: usize) -> CallTargets {
     let mut list: Vec<u32> = Vec::new();
     let mut b = 0;
     while b < g.blocks.len() {
-        let blk = &g.blocks[b];
-        let mut i = 0;
-        while i < blk.instrs.len() {
-            if let SsaInstr::CallDirect { callee, .. } = &blk.instrs[i] {
-                list.push(callee.0);
-            }
-            i += 1;
-        }
+        list = block_call_targets(&g.blocks[b], list);
         b += 1;
     }
     CallTargets {
         fi: fi as u32,
         list,
     }
+}
+
+fn block_call_targets(blk: &SsaBlock, mut list: Vec<u32>) -> Vec<u32> {
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        list = add_call_target(&blk.instrs[i], list);
+        i += 1;
+    }
+    list
+}
+
+fn add_call_target(ins: &SsaInstr, mut list: Vec<u32>) -> Vec<u32> {
+    if let SsaInstr::CallDirect { callee, .. } = ins {
+        list.push(callee.0);
+    }
+    list
 }
 
 impl NoescapeRun {
@@ -367,40 +382,50 @@ impl NoescapeRun {
             // Re-enqueue every claim owned by a function that calls `fi` directly: the
             // claim at that caller may have relied on `fi` holding its own parameters
             // non-escaping, so we must re-check it under the shrunken `live`.
-            let cs: &[u32] = if fi < self.callers_of_fn.len() {
-                &self.callers_of_fn[fi]
-            } else {
-                &[]
-            };
-            let mut j = 0;
-            while j < cs.len() {
-                let caller_fi = cs[j] as usize;
-                if caller_fi < self.dirty.len() {
-                    self.dirty[caller_fi] = true;
-                }
-                if caller_fi < self.idx.len() {
-                    let b = &self.idx[caller_fi];
-                    let mut m = 0;
-                    while m < b.len() {
-                        let (_, oth) = b[m];
-                        let o = oth as usize;
-                        if self.live[o] && !self.queued[o] {
-                            self.queued[o] = true;
-                            if self.tail < self.work.len() {
-                                self.work[self.tail] = oth;
-                                self.tail += 1;
-                            } else {
-                                self.work.push(oth);
-                                self.tail += 1;
-                            }
-                        }
-                        m += 1;
-                    }
-                }
-                j += 1;
-            }
+            self.recheck_callers(fi);
         }
         true
+    }
+
+    fn recheck_callers(&mut self, fi: usize) {
+        if fi >= self.callers_of_fn.len() {
+            return;
+        }
+        let mut j = 0;
+        while j < self.callers_of_fn[fi].len() {
+            let caller = self.callers_of_fn[fi][j] as usize;
+            self.recheck_caller(caller);
+            j += 1;
+        }
+    }
+
+    fn recheck_caller(&mut self, caller: usize) {
+        if caller < self.dirty.len() {
+            self.dirty[caller] = true;
+        }
+        if caller >= self.idx.len() {
+            return;
+        }
+        let mut k = 0;
+        while k < self.idx[caller].len() {
+            let (_, claim) = self.idx[caller][k];
+            self.enqueue_live_claim(claim);
+            k += 1;
+        }
+    }
+
+    fn enqueue_live_claim(&mut self, claim: u32) {
+        let cid = claim as usize;
+        if !self.live[cid] || self.queued[cid] {
+            return;
+        }
+        self.queued[cid] = true;
+        if self.tail < self.work.len() {
+            self.work[self.tail] = claim;
+        } else {
+            self.work.push(claim);
+        }
+        self.tail += 1;
     }
 
     /// Run the worklist to the end: the live claims.
@@ -409,8 +434,65 @@ impl NoescapeRun {
         while more {
             more = self.step(p, claims, None);
         }
-        self.live
+        close_live_claims(p, claims, &self.idx, self.live)
     }
+}
+
+/// Recheck a surviving claim against the current set, clearing it if it no longer holds.
+fn prune_live_claim(
+    p: &SsaProgram,
+    claims: &[NoEscapeParam],
+    idx: &ClaimIndex,
+    live: &mut [bool],
+    c: usize,
+) -> bool {
+    if !live[c] {
+        return false;
+    }
+    let claim = &claims[c];
+    let fi = claim.func.0 as usize;
+    let param = claim.param as usize;
+    if fi < p.functions.len() {
+        let f = &p.functions[fi];
+        if !f.blocks.is_empty()
+            && param < f.blocks[0].params.len()
+            && read_only_uses_idx(f, f.blocks[0].params[param], idx, live)
+        {
+            return false;
+        }
+    }
+    live[c] = false;
+    true
+}
+
+fn prune_live_round(
+    p: &SsaProgram,
+    claims: &[NoEscapeParam],
+    idx: &ClaimIndex,
+    mut live: Vec<bool>,
+) -> (bool, Vec<bool>) {
+    let mut changed = false;
+    let mut c = 0;
+    while c < live.len() {
+        changed |= prune_live_claim(p, claims, idx, &mut live, c);
+        c += 1;
+    }
+    (changed, live)
+}
+
+/// Confirm the worklist result against itself. A correct worklist needs one scan.
+/// A failed scan removes at least one live bit, so the fallback converges.
+fn close_live_claims(
+    p: &SsaProgram,
+    claims: &[NoEscapeParam],
+    idx: &ClaimIndex,
+    mut live: Vec<bool>,
+) -> Vec<bool> {
+    let mut changed = true;
+    while changed {
+        (changed, live) = prune_live_round(p, claims, idx, live);
+    }
+    live
 }
 
 /// `callers_of_fn[fi]` = functions that CallDirect `fi` (deduplicated, in increasing
@@ -419,60 +501,66 @@ impl NoescapeRun {
 fn callers_from_targets(p: &SsaProgram, calls: Vec<CallTargets>) -> Vec<Vec<u32>> {
     let nf = p.functions.len();
     let mut out: Vec<Vec<u32>> = Vec::new();
-    out.resize(nf, Vec::new());
+    while out.len() < nf {
+        out.push(Vec::new());
+    }
     let mut gi = 0;
     while gi < nf {
-        let own;
-        let list: &[u32] = if gi < calls.len() && calls[gi].fi as usize == gi {
-            &calls[gi].list
+        if gi < calls.len() && calls[gi].fi as usize == gi {
+            add_callers(&mut out, &calls[gi].list, gi);
         } else {
-            own = call_targets(p, gi);
-            &own.list
-        };
-        let mut k = 0;
-        while k < list.len() {
-            let c = list[k] as usize;
-            if c < nf {
-                let last = out[c].last().copied();
-                if last != Some(gi as u32) {
-                    out[c].push(gi as u32);
-                }
-            }
-            k += 1;
+            let own = call_targets(p, gi);
+            add_callers(&mut out, &own.list, gi);
         }
         gi += 1;
     }
     out
 }
 
+fn add_callers(out: &mut [Vec<u32>], callees: &[u32], caller: usize) {
+    let mut k = 0;
+    while k < callees.len() {
+        let callee = callees[k] as usize;
+        if callee < out.len() {
+            let n = out[callee].len();
+            if n == 0 || out[callee][n - 1] != caller as u32 {
+                out[callee].push(caller as u32);
+            }
+        }
+        k += 1;
+    }
+}
+
+fn count_uses(uses: &[ValId], v: ValId, mut n: u32) -> u32 {
+    let mut k = 0;
+    while k < uses.len() {
+        if uses[k] == v {
+            n += 1;
+        }
+        k += 1;
+    }
+    n
+}
+
+fn block_use_count(blk: &SsaBlock, v: ValId, mut n: u32, mut uses: Vec<ValId>) -> (u32, Vec<ValId>) {
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        uses.resize(0, ValId(0));
+        ir::instr_uses(&blk.instrs[i], &mut uses);
+        n = count_uses(&uses, v, n);
+        i += 1;
+    }
+    uses.resize(0, ValId(0));
+    ir::term_uses(&blk.term, &mut uses);
+    (count_uses(&uses, v, n), uses)
+}
+
 fn use_count(f: &SsaFunction, v: ValId) -> u32 {
-    let mut n: u32 = 0;
-    let mut uses: Vec<ValId> = Vec::new();
+    let mut n = 0;
+    let mut uses = Vec::new();
     let mut b = 0;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut i = 0;
-        while i < blk.instrs.len() {
-            uses.clear();
-            ir::instr_uses(&blk.instrs[i], &mut uses);
-            let mut k = 0;
-            while k < uses.len() {
-                if uses[k] == v {
-                    n += 1;
-                }
-                k += 1;
-            }
-            i += 1;
-        }
-        uses.clear();
-        ir::term_uses(&blk.term, &mut uses);
-        let mut k = 0;
-        while k < uses.len() {
-            if uses[k] == v {
-                n += 1;
-            }
-            k += 1;
-        }
+        (n, uses) = block_use_count(&f.blocks[b], v, n, uses);
         b += 1;
     }
     n
@@ -481,9 +569,9 @@ fn use_count(f: &SsaFunction, v: ValId) -> u32 {
 fn is_immediate(f: &SsaFunction, defs: &[DefSite], fx: &Facts, fi: usize, v: ValId) -> bool {
     match fx.val(fi, v) {
         ValFact::SmallInt { .. } | ValFact::Atom { .. } | ValFact::Boolean | ValFact::Nil => true,
-        _ => match defs[v.0 as usize] {
+        _ => match &defs[v.0 as usize] {
             DefSite::Instr { block, idx } => matches!(
-                f.blocks[block as usize].instrs[idx as usize],
+                f.blocks[*block as usize].instrs[*idx as usize],
                 SsaInstr::ConstSmall { .. }
                     | SsaInstr::ConstAtom { .. }
                     | SsaInstr::ConstNil { .. }
@@ -493,9 +581,82 @@ fn is_immediate(f: &SsaFunction, defs: &[DefSite], fx: &Facts, fi: usize, v: Val
     }
 }
 
-/// Is `msg` the root of a unique, fresh, immediates-only tree (used once by its Send)?
+fn send_result(ins: &SsaInstr, msg: ValId, previous: Option<ValId>) -> Option<ValId> {
+    match ins {
+        SsaInstr::Send { dst, msg: sent, .. } if *sent == msg => Some(*dst),
+        _ => previous,
+    }
+}
+
+fn block_send_result(blk: &SsaBlock, msg: ValId, mut result: Option<ValId>) -> Option<ValId> {
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        result = send_result(&blk.instrs[i], msg, result);
+        i += 1;
+    }
+    result
+}
+
+/// A send returns its message, so its result must also be unused to transfer ownership.
+fn unused_send_result(f: &SsaFunction, msg: ValId) -> bool {
+    let mut result = None;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        result = block_send_result(&f.blocks[b], msg, result);
+        b += 1;
+    }
+    match result {
+        Some(dst) => use_count(f, dst) == 0,
+        None => false,
+    }
+}
+
+fn add_tree_child(
+    f: &SsaFunction,
+    defs: &[DefSite],
+    fx: &Facts,
+    fi: usize,
+    child: ValId,
+    work: &mut Vec<ValId>,
+) {
+    if !is_immediate(f, defs, fx, fi, child) {
+        work.push(child);
+    }
+}
+
+fn add_tree_children(
+    f: &SsaFunction,
+    defs: &[DefSite],
+    fx: &Facts,
+    fi: usize,
+    v: ValId,
+    work: &mut Vec<ValId>,
+) -> bool {
+    let DefSite::Instr { block, idx } = &defs[v.0 as usize] else {
+        return false;
+    };
+    match &f.blocks[*block as usize].instrs[*idx as usize] {
+        SsaInstr::MakeTuple { elems, stack_alloc: false, .. } => {
+            let mut k = 0;
+            while k < elems.len() {
+                add_tree_child(f, defs, fx, fi, elems[k], work);
+                k += 1;
+            }
+            true
+        }
+        SsaInstr::MakeCons { head, tail, .. } => {
+            add_tree_child(f, defs, fx, fi, *head, work);
+            add_tree_child(f, defs, fx, fi, *tail, work);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Is `msg` the root of a fresh, immediates-only tree consumed by a single send?
 pub fn unique_tree(f: &SsaFunction, defs: &[DefSite], fx: &Facts, fi: usize, msg: ValId) -> bool {
-    let mut work: Vec<ValId> = alloc::vec![msg];
+    let mut work = Vec::new();
+    work.push(msg);
     let mut cur = 0;
     let mut ok = true;
     while ok && cur < work.len() && cur <= f.val_types.len() {
@@ -504,38 +665,87 @@ pub fn unique_tree(f: &SsaFunction, defs: &[DefSite], fx: &Facts, fi: usize, msg
         if use_count(f, v) != 1 {
             ok = false;
         } else {
-            match defs[v.0 as usize] {
-                DefSite::Instr { block, idx } => {
-                    match &f.blocks[block as usize].instrs[idx as usize] {
-                        SsaInstr::MakeTuple {
-                            elems,
-                            stack_alloc: false,
-                            ..
-                        } => {
-                            let mut k = 0;
-                            while k < elems.len() {
-                                if !is_immediate(f, defs, fx, fi, elems[k]) {
-                                    work.push(elems[k]);
-                                }
-                                k += 1;
-                            }
-                        }
-                        SsaInstr::MakeCons { head, tail, .. } => {
-                            if !is_immediate(f, defs, fx, fi, *head) {
-                                work.push(*head);
-                            }
-                            if !is_immediate(f, defs, fx, fi, *tail) {
-                                work.push(*tail);
-                            }
-                        }
-                        _ => ok = false,
-                    }
-                }
-                _ => ok = false,
-            }
+            ok = add_tree_children(f, defs, fx, fi, v, &mut work);
         }
     }
-    ok && cur == work.len()
+    ok && cur == work.len() && unused_send_result(f, msg)
+}
+
+fn heap_tuple(
+    f: &SsaFunction,
+    site: &DefSite,
+    forbidden_elem: Option<ValId>,
+) -> Option<(u32, u32, usize)> {
+    let DefSite::Instr { block, idx } = site else {
+        return None;
+    };
+    match &f.blocks[*block as usize].instrs[*idx as usize] {
+        SsaInstr::MakeTuple { elems, stack_alloc: false, .. } => {
+            if let Some(v) = forbidden_elem {
+                if has(elems, v) {
+                    return None;
+                }
+            }
+            Some((*block, *idx, elems.len()))
+        }
+        _ => None,
+    }
+}
+
+fn reuse_use_allowed(
+    ins: &SsaInstr,
+    dead_src: ValId,
+    b: usize,
+    i: usize,
+    rb: u32,
+    ri: u32,
+    mut uses: Vec<ValId>,
+) -> (bool, Vec<ValId>) {
+    uses.resize(0, ValId(0));
+    ir::instr_uses(ins, &mut uses);
+    if !has(&uses, dead_src) {
+        return (true, uses);
+    }
+    if b as u32 != rb || i as u32 >= ri {
+        return (false, uses);
+    }
+    let read = matches!(ins, SsaInstr::TupleGet { .. } | SsaInstr::CmpEq { .. } | SsaInstr::CmpLt { .. });
+    (read, uses)
+}
+
+fn reuse_block(
+    blk: &SsaBlock,
+    dead_src: ValId,
+    b: usize,
+    rb: u32,
+    ri: u32,
+    mut uses: Vec<ValId>,
+) -> (bool, Vec<ValId>) {
+    let mut ok = true;
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        let (allowed, buffer) = reuse_use_allowed(&blk.instrs[i], dead_src, b, i, rb, ri, uses);
+        ok &= allowed;
+        uses = buffer;
+        i += 1;
+    }
+    uses.resize(0, ValId(0));
+    ir::term_uses(&blk.term, &mut uses);
+    (ok & !has(&uses, dead_src), uses)
+}
+
+fn reuse_reads(f: &SsaFunction, dead_src: ValId, rb: u32, ri: u32) -> bool {
+    // Every use of dead_src: a read in block rb strictly before the reuse.
+    let mut ok = true;
+    let mut uses = Vec::new();
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let (allowed, buffer) = reuse_block(&f.blocks[b], dead_src, b, rb, ri, uses);
+        ok &= allowed;
+        uses = buffer;
+        b += 1;
+    }
+    ok
 }
 
 /// Verify the in-place reuse of `dead_src` by the `MakeTuple` defining `val`.
@@ -543,65 +753,16 @@ pub fn reuse_ok(f: &SsaFunction, defs: &[DefSite], val: ValId, dead_src: ValId) 
     if val == dead_src || val.0 as usize >= defs.len() || dead_src.0 as usize >= defs.len() {
         return false;
     }
-    let (rb, ri, arity) = match defs[val.0 as usize] {
-        DefSite::Instr { block, idx } => match &f.blocks[block as usize].instrs[idx as usize] {
-            SsaInstr::MakeTuple {
-                elems,
-                stack_alloc: false,
-                ..
-            } => {
-                if has(elems, dead_src) {
-                    return false;
-                }
-                (block, idx, elems.len())
-            }
-            _ => return false,
-        },
-        _ => return false,
+    let Some((rb, ri, arity)) = heap_tuple(f, &defs[val.0 as usize], Some(dead_src)) else {
+        return false;
     };
-    let src_ok = match defs[dead_src.0 as usize] {
-        DefSite::Instr { block, idx } => match &f.blocks[block as usize].instrs[idx as usize] {
-            SsaInstr::MakeTuple {
-                elems,
-                stack_alloc: false,
-                ..
-            } => elems.len() == arity && block == rb && idx < ri,
-            _ => false,
-        },
-        _ => false,
+    let Some((sb, si, src_arity)) = heap_tuple(f, &defs[dead_src.0 as usize], None) else {
+        return false;
     };
-    if !src_ok {
+    if src_arity != arity || sb != rb || si >= ri {
         return false;
     }
-    // Every use of dead_src: a read in block rb strictly before the reuse.
-    let mut ok = true;
-    let mut uses: Vec<ValId> = Vec::new();
-    let mut b = 0;
-    while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut i = 0;
-        while i < blk.instrs.len() {
-            uses.clear();
-            ir::instr_uses(&blk.instrs[i], &mut uses);
-            if has(&uses, dead_src) {
-                let read = matches!(
-                    blk.instrs[i],
-                    SsaInstr::TupleGet { .. } | SsaInstr::CmpEq { .. } | SsaInstr::CmpLt { .. }
-                );
-                if !(read && b as u32 == rb && (i as u32) < ri) {
-                    ok = false;
-                }
-            }
-            i += 1;
-        }
-        uses.clear();
-        ir::term_uses(&blk.term, &mut uses);
-        if has(&uses, dead_src) {
-            ok = false;
-        }
-        b += 1;
-    }
-    ok
+    reuse_reads(f, dead_src, rb, ri)
 }
 
 /// Validate and apply escape witnesses on the (input-numbered) program.

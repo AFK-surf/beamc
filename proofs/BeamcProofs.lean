@@ -21,6 +21,9 @@ import BeamcProofs.Opt.FactsCheckSound
 import BeamcProofs.Opt.RegCheckSound
 import BeamcProofs.Opt.RegCheckInterf
 import BeamcProofs.Opt.RegCheckLiveness
+import BeamcProofs.Opt.EscapeNoEscape
+import BeamcProofs.Opt.EscapeReuse
+import BeamcProofs.Opt.EscapeUnique
 import BeamcProofs.Spec.Value
 import BeamcProofs.Spec.BeamSpec
 import BeamcProofs.Spec.SsaSpec
@@ -32,6 +35,7 @@ import BeamcProofs.Ssa.VerifyReds
 import BeamcProofs.Ssa.VerifyCert
 import BeamcProofs.Ssa.VerifyEdges
 import BeamcProofs.Ssa.VerifyWF
+import BeamcProofs.Ssa.VerifyDom
 -- Full BEAM reference translation and its forward simulation.
 import BeamcProofs.Sim.BeamToSsa
 import BeamcProofs.Sim.MachToIsa.A64Program
