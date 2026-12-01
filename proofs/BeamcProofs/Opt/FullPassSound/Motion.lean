@@ -111,16 +111,48 @@ theorem condBr_commute_write (runtime : Runtime World) (program : Program) (stat
       exact execEdge_commute_write runtime state edge slot value
         (notRead edge listed) (notWritten edge listed) takes
 
-private theorem jump_preserves_module (runtime : Runtime World) (state : State World) (target : Nat)
+private theorem jump_preserves_context (runtime : Runtime World) (state : State World) (target : Nat)
     (takes : jump runtime state target = .next trace after) :
-    after.currentModule = state.currentModule := by
+    after.currentModule = state.currentModule ∧ after.process.heap = state.process.heap := by
   by_cases backward : target ≤ state.frame.point.pc
   · simp only [jump, ite_eq_left backward, State.charge, TracedStep.next.injEq] at takes
     obtain ⟨_, rfl⟩ := takes
-    rfl
+    exact ⟨rfl, rfl⟩
   · simp only [jump, ite_eq_right backward, TracedStep.next.injEq] at takes
     obtain ⟨_, rfl⟩ := takes
-    rfl
+    exact ⟨rfl, rfl⟩
+
+private theorem execEdge_preserves_context (runtime : Runtime World) (state : State World)
+    (edge : Edge) (takes : execEdge runtime state edge = .next trace after) :
+    after.currentModule = state.currentModule ∧ after.process.heap = state.process.heap := by
+  change (match edgeValues state.frame.regs edge.arguments with
+    | none => TracedStep.stuck
+    | some moves => jump runtime (state.withRegs
+      (moves.foldl (fun regs (pair : Nat × FullVal) => regs.write pair.1 pair.2) state.frame.regs))
+      edge.target) = .next trace after at takes
+  cases result : edgeValues state.frame.regs edge.arguments with
+  | none => simp [result] at takes
+  | some _ =>
+    simp only [result] at takes
+    have same := jump_preserves_context runtime _ edge.target takes
+    exact same
+
+/-- A pure expression can be moved onto an edge that keeps its inputs.
+BoxI64 and FloatBox are instances with a single raw input. -/
+theorem replay_pure_after_edge (runtime : Runtime World) (state : State World)
+    (edge : Edge) (op : Prim) (args : List Operand)
+    (reads : args.mapM (Operand.read state.frame.regs) = some inputs)
+    (computes : ∀ process : Process World, op.eval runtime state.currentModule process inputs =
+      .values [value] process [])
+    (keepsInputs : ∀ slot ∈ args.flatMap operandSlots, slot ∉ edge.arguments.map Prod.fst)
+    (takes : execEdge runtime state edge = .next trace after) :
+    args.mapM (Operand.read after.frame.regs) = some inputs ∧
+      op.eval runtime after.currentModule after.process inputs = .values [value] after.process [] := by
+  obtain ⟨_, effect⟩ := execEdge_effect runtime state edge takes
+  have sameModule := (execEdge_preserves_context runtime state edge takes).1
+  exact ⟨(effect.unaffectedOperands args keepsInputs).trans reads, by
+    rw [sameModule]
+    exact computes after.process⟩
 
 /-- A successful pure calculation can be placed on the selected edge
 when the parallel copies preserve its inputs. Replaying it there
@@ -134,23 +166,30 @@ theorem replay_numbered_after_edge (runtime : Runtime World) (state : State Worl
     (takes : execEdge runtime state edge = .next trace after) :
     args.mapM (Operand.read after.frame.regs) = some inputs ∧
       op.eval runtime after.currentModule after.process inputs =
-        .values [value] after.process [] := by
+        .values [value] after.process [] :=
+  replay_pure_after_edge runtime state edge op args reads
+    (fun process => op.replay_numbered_success eligible runtime state.currentModule state.process
+      process inputs [value] computes) keepsInputs takes
+
+/-- BsGetPosition can move past an edge that preserves the reference.
+The branch does not change the live context or advance its cursor. -/
+theorem cursor_position_after_edge (runtime : Runtime World) (state : State World)
+    (edge : Edge) (operand : Operand)
+    (reads : operand.read state.frame.regs = some (.matchCtx address))
+    (live : state.process.heap[address]? = some ctx)
+    (keepsOperand : ∀ slot ∈ operandSlots operand, slot ∉ edge.arguments.map Prod.fst)
+    (takes : execEdge runtime state edge = .next trace after) :
+    operand.read after.frame.regs = some (.matchCtx address) ∧
+      Prim.eval runtime after.currentModule after.process .bsGetPosition [.matchCtx address] =
+        .values [.int ctx.position] after.process [] := by
   obtain ⟨_, effect⟩ := execEdge_effect runtime state edge takes
-  have sameModule : after.currentModule = state.currentModule := by
-    change (match edgeValues state.frame.regs edge.arguments with
-      | none => TracedStep.stuck
-      | some moves => jump runtime (state.withRegs
-        (moves.foldl (fun regs (pair : Nat × FullVal) => regs.write pair.1 pair.2) state.frame.regs))
-        edge.target) = .next trace after at takes
-    cases result : edgeValues state.frame.regs edge.arguments with
-    | none => simp [result] at takes
-    | some _ =>
-      simp only [result] at takes
-      have same := jump_preserves_module runtime _ edge.target takes
-      exact same
-  exact ⟨(effect.unaffectedOperands args keepsInputs).trans reads, by
-    rw [sameModule]
-    exact op.replay_numbered_success eligible runtime state.currentModule state.process
-      after.process inputs [value] computes⟩
+  have same := operand_read_of_agreement operand after.frame.regs state.frame.regs
+    (fun slot used => effect.unchanged slot (keepsOperand slot used))
+  refine ⟨same.trans reads, ?_⟩
+  have heap := (execEdge_preserves_context runtime state edge takes).2
+  change (match after.process.heap[address]?.map (address, ·) with
+    | some (_, context) => PrimOutcome.values [.int context.position] after.process []
+    | none => .failed badarg after.process []) = _
+  simp [heap, live]
 
 end BeamcProofs.Opt.FullPassSound
