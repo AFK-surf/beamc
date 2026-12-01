@@ -1,8 +1,40 @@
-import BeamcProofs.Opt.FullPassSound.Pipeline
+import BeamcProofs.Opt.FullPassSound.ReachingDefs
 
 namespace BeamcProofs.Opt.FullPassSound.Sroa
 
 open Spec FullSsa FullMachine
+
+/-- A redirected caller reads the same field from the worker's continuation
+slot that it formerly read by projecting the returned tuple. -/
+theorem worker_return_projection (runtime : Runtime World) (source callee : State World)
+    (tupleSlot resultSlot index : Nat) (values : List FullVal)
+    {saved : Continuation}
+    (tupleRead : source.frame.regs tupleSlot = some (.tuple values))
+    (fieldRead : values[index]? = some value)
+    (paired : (resultSlot, value) ∈ (saved.workerDsts.getD [saved.dst]).zip values)
+    (unique : (saved.workerDsts.getD [saved.dst]).Nodup)
+    (stack : callee.stack = saved :: rest)
+    (returned : returnValues callee values = .next trace resumed) :
+    Prim.eval runtime source.currentModule source.process (.tupleGet index) [.tuple values] =
+      .values [value] source.process [] ∧
+    (Operand.param (tupleSlot + 1)).read source.frame.regs = some (.tuple values) ∧
+    resumed.frame.regs resultSlot = some value := by
+  refine ⟨by simp [Prim.eval, fieldRead], tupleRead, ?_⟩
+  simp only [returnValues, stack] at returned
+  cases write : saved.frame.regs.writeMany (saved.workerDsts.getD [saved.dst]) values with
+  | none => simp [write] at returned
+  | some regs =>
+    simp only [write, TracedStep.next.injEq] at returned
+    obtain ⟨_, rfl⟩ := returned
+    exact writeMany_read_result write unique paired
+
+/-- Reboxing at the original entry adds an internal heap-check event and
+then builds the original tuple from the worker's returned fields. -/
+theorem wrapper_heap_check (runtime : Runtime World) (state : State World) (words : Nat) :
+    execPrim runtime state ⟨.gcSafepoint words, [], [], none⟩ =
+      .next [.evGcSafepoint words] state.advance ∧
+    eraseRuntimeEvents [.evGcSafepoint words] = [] :=
+  ⟨rfl, rfl⟩
 
 private def code (body : Array Block) (callerEntry : Nat) : Program where
   blocks := fun modAtom => if modAtom = 0 then body else #[]

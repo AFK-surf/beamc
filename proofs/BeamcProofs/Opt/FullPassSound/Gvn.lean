@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.ReachingDefs
+import BeamcProofs.Opt.FullPassSound.Layout
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
 
@@ -42,6 +43,42 @@ theorem available_of_success (runtime : Runtime World) (state : State World)
     have eq : slot = representative := by simpa using hit
     exact freshForOperands (eq ▸ used))
   exact ⟨⟨args, value, state.process, unmodified.trans reads, by simp [RegFile.write], evaluated⟩⟩
+
+/-- A successful concrete primitive step generates an available expression
+at its successor. Its failure edge never generates the expression. -/
+theorem available_of_success_step (runtime : Runtime World) (state : State World)
+    (op : Prim) (operands : List Operand) (representative : Nat) (failure : Option Nat)
+    (reads : operands.mapM (Operand.read state.frame.regs) = some inputs)
+    (evaluated : op.eval runtime state.currentModule state.process inputs = .values [value] state.process [])
+    (fresh : representative ∉ operands.flatMap operandSlots)
+    (takes : execPrim runtime state ⟨op, operands, [representative], failure⟩ = .next trace after) :
+    Available runtime after.currentModule after.frame.regs representative op operands := by
+  simp only [execPrim, reads, evaluated, bindResults] at takes
+  change TracedStep.next [] (state.advance.withRegs (state.frame.regs.write representative value)) =
+    .next trace after at takes
+  obtain ⟨_, rfl⟩ := TracedStep.next.inj takes
+  exact available_of_success runtime state op operands representative reads evaluated fresh
+
+/-- At a marked point, each incoming execution either establishes the
+expression or preserves a previous occurrence without clobbering it. -/
+theorem available_on_function_run {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
+    {state : State World} (run : FunctionRun cfg runtime program process args callers state)
+    (op : Prim) (operands : List Operand) (representative : Nat)
+    (marked : Nat → Prop) (initial : ¬marked cfg.entry)
+    (incoming : ∀ {before after writes}, cfg.edge before.frame.point.pc after.frame.point.pc writes →
+      FunctionTransfer runtime program before after writes → marked after.frame.point.pc →
+      Available runtime after.currentModule after.frame.regs representative op operands ∨
+        (marked before.frame.point.pc ∧ representative ∉ writes ∧
+          ∀ slot ∈ operands.flatMap operandSlots, slot ∉ writes)) :
+    marked state.frame.point.pc → Available runtime state.currentModule state.frame.regs representative op operands := by
+  apply run.invariant (fun s => marked s.frame.point.pc →
+    Available runtime s.currentModule s.frame.regs representative op operands)
+  · exact fun entry => (initial entry).elim
+  · intro before after writes edge transfer known markedAfter
+    rcases incoming edge transfer markedAfter with generated | ⟨markedBefore, keepsResult, keepsOperands⟩
+    · exact generated
+    · rw [← transfer.module]
+      exact (known markedBefore).transfer transfer.registers keepsResult keepsOperands
 
 /-- The register-preserving form of eliminating a redundant calculation
 reads the already available result. The final substitution/compaction
@@ -131,5 +168,28 @@ theorem erase_duplicate (runtime : Runtime World) (state : State World)
   simp only [execPrim, reads, replay, bindResults]
   change TracedStep.next [] (state.advance.withRegs (state.frame.regs.write redundant result)) = _
   rw [restored]
+
+/-- Compaction skips the deleted duplicate at the same target address.
+The source contributes one silent step, and the alias supplies its result
+for every subsequent operand read. -/
+theorem erase_duplicate_at_pc (runtime : Runtime World) (program : Program) (state : State World)
+    (body : PrimBlock) (redundant representative : Nat) (keep : Nat → Bool)
+    (lookup : (program.blocks state.currentModule)[state.frame.point.pc]? = some (.prim body))
+    (output : body.replacements = [redundant]) (eligible : body.op.valueNumberable = true)
+    (available : Available runtime state.currentModule state.frame.regs representative body.op body.args)
+    (removed : keep state.frame.point.pc = false) :
+    let after := state.advance.withRegs (restoreAlias state.frame.regs redundant representative)
+    Segment (step runtime program) state 1 [] after ∧
+      Compaction.position keep after.frame.point.pc = Compaction.position keep state.frame.point.pc := by
+  rcases body with ⟨op, args, destinations, failure⟩
+  change destinations = [redundant] at output
+  subst destinations
+  have next := erase_duplicate runtime state op args redundant representative failure eligible available
+  have sourceStep : step runtime program state =
+      .next [] (state.advance.withRegs (restoreAlias state.frame.regs redundant representative)) := by
+    simpa only [step, lookup, exec] using next
+  refine ⟨Segment.cons sourceStep (.nil _), ?_⟩
+  change Compaction.position keep (state.frame.point.pc + 1) = _
+  simp [Compaction.position_next, removed]
 
 end BeamcProofs.Opt.FullPassSound.Gvn

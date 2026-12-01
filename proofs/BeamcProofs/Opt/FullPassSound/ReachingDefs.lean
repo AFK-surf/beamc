@@ -865,6 +865,53 @@ theorem FunctionEntries.callLocal_region {program : Program} {regions : List Fun
     entries.direct member moduleId inside lookup direct
   exact enteredRegion_of_enterCall declared (callLocal_enterCall runtime before pc args mode takes)
 
+private theorem operands_read_length (regs : RegFile) (operands : List Operand)
+    (reads : operands.mapM (Operand.read regs) = some values) :
+    operands.length = values.length := by
+  induction operands generalizing values with
+  | nil => simpa using congrArg (Option.map List.length) reads
+  | cons operand rest ih =>
+    cases head : operand.read regs with
+    | none => simp [List.mapM_cons, head] at reads
+    | some value =>
+      cases tail : rest.mapM (Operand.read regs) with
+      | none => simp [List.mapM_cons, head, tail] at reads
+      | some arguments =>
+        simp [List.mapM_cons, head, tail] at reads
+        subst values
+        simp [ih tail]
+
+theorem FunctionEntries.callWorker_region {program : Program} {regions : List FunctionRegion}
+    (entries : FunctionEntries program regions) (runtime : Runtime World) (before : State World)
+    (region : FunctionRegion) (member : region ∈ regions)
+    (inside : region.graph.contains before.frame.point.pc)
+    (moduleId : region.graph.modAtom = before.currentModule)
+    (lookup : (program.blocks before.currentModule)[before.frame.point.pc]? =
+      some (.control (.callWorker pc reps operands mode)))
+    (reads : operands.mapM (Operand.read before.frame.regs) = some values)
+    (accepts : CallRep.acceptsAll reps values = true)
+    (takes : execTerm runtime program before (.callWorker pc reps operands mode) = .next trace after) :
+    EnteredRegion regions runtime program values after := by
+  simp only [execTerm, reads, accepts, ite_true] at takes
+  exact entries.callLocal_region runtime before region member inside moduleId lookup
+    (by simp [directCallee, operands_read_length _ _ reads]) takes
+
+theorem FunctionEntries.reenterLocal_region {program : Program} {regions : List FunctionRegion}
+    (entries : FunctionEntries program regions) (runtime : Runtime World) (before : State World)
+    (region : FunctionRegion) (member : region ∈ regions)
+    (inside : region.graph.contains before.frame.point.pc)
+    (moduleId : region.graph.modAtom = before.currentModule)
+    (lookup : (program.blocks before.currentModule)[before.frame.point.pc]? =
+      some (.control (.reenterLocal pc operands)))
+    (reads : operands.mapM (Operand.read before.frame.regs) = some values)
+    (takes : execTerm runtime program before (.reenterLocal pc operands) = .next trace after) :
+    EnteredRegion regions runtime program values after := by
+  have declared : functionEntry regions before.currentModule pc values.length :=
+    entries.direct member moduleId inside lookup (by simp [directCallee, operands_read_length _ _ reads])
+  simp only [execTerm, reads, TracedStep.next.injEq] at takes
+  obtain ⟨_, rfl⟩ := takes
+  exact enteredRegion_atInitial declared rfl
+
 /-- Loading an exported entry starts its region with exactly the arity
 used to resolve the export. Builtin returns follow a different transition. -/
 theorem FunctionEntries.invokeExport_region {program : Program} {regions : List FunctionRegion}

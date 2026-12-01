@@ -297,6 +297,57 @@ def QuietRunRefines.preemption {target source : StepFn (State World)}
     cert.rankBound (fun state => cert.rank.bounded (cert.pointId state))
     (quietStep_cost quiet cert)
 
+private theorem quietRun_same_endpoint {machine : Mach.RedsMachine} {before after : machine.St}
+    (run : QuietRun machine 0 before after) : before = after := by
+  cases run
+  rfl
+
+/-- Transfer a source scheduler certificate across relocated states. A
+target-only quiet step decreases the bounded local phase, so it cannot
+delay the next source reduction indefinitely. -/
+def PreemptionCertificate.ofQuietReplay {target source : StepFn (State World)}
+    (cert : PreemptionCertificate source) (embed : State World → State World)
+    (sameReds : ∀ state, (embed state).process.reds = state.process.reds)
+    (phase : State World → Nat) (limit : Nat) (phaseBound : ∀ state, phase state ≤ limit)
+    (replay : ∀ {before trace after}, target before = .next trace after →
+      schedulerObs trace = none →
+      ∃ steps, QuietRun (reductionMachine source cert.pointId cert.edges cert.checks)
+        steps (embed before) (embed after) ∧ (steps = 0 → phase after < phase before)) :
+    PreemptionCertificate target := by
+  let origin := fun state => cert.rank.rank (cert.pointId (embed state))
+  let weight := limit + 1
+  let remaining := fun state => weight * origin state + phase state
+  refine .ofBoundedRank remaining (weight * cert.rankBound + limit) (fun state =>
+    Nat.add_le_add (Nat.mul_le_mul_left _ (cert.rank.bounded _)) (phaseBound state)) ?_
+  intro before trace after take quiet
+  obtain ⟨steps, path, localProgress⟩ := replay take quiet
+  have cost := quietRun_cost cert.rank cert.contract path
+  have reds : after.process.reds ≤ before.process.reds := by
+    have sourceReds := cost.1
+    change (embed after).process.reds ≤ (embed before).process.reds at sourceReds
+    simpa only [sameReds] using sourceReds
+  refine ⟨reds, fun equal => ?_⟩
+  by_cases empty : steps = 0
+  · subst steps
+    have atSameSource : embed before = embed after := quietRun_same_endpoint path
+    have sameRank : origin before = origin after := congrArg (cert.rank.rank ∘ cert.pointId) atSameSource
+    have falls := localProgress rfl
+    change weight * origin after + phase after < weight * origin before + phase before
+    rw [sameRank]
+    omega
+  · have potential := cost.2
+    change steps + ((embed after).process.reds * (cert.rankBound + 1) + origin after) ≤
+      (embed before).process.reds * (cert.rankBound + 1) + origin before at potential
+    rw [sameReds, sameReds, equal] at potential
+    have falls : origin after + 1 ≤ origin before := by omega
+    have atNextRank : weight * origin after + phase after < weight * (origin after + 1) := by
+      rw [Nat.mul_add, Nat.mul_one]
+      have bound := phaseBound after
+      change weight * origin after + phase after < weight * origin after + (limit + 1)
+      omega
+    exact Nat.lt_of_lt_of_le atNextRank
+      (Nat.le_trans (Nat.mul_le_mul_left weight falls) (Nat.le_add_right _ _))
+
 /-- An optimization can change the representation and location of internal
 states. It must start the simulation on each exported call and carry forward
 the scheduler guarantee using a certificate for the transformed program. -/

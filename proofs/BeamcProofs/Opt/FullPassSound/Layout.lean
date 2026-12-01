@@ -135,4 +135,114 @@ theorem PcLayout.exportedCall_entry (layout : PcLayout) (call : ExportedCall)
       simp [boxed, PcLayout.exports, PcLayout.point, found]
   · simp [boxed]
 
+private def rewriteEdge (pc : Nat → Nat) (read : Operand → Operand) (edge : Edge) : Edge :=
+  ⟨pc edge.target, edge.arguments.map fun (slot, value) => (slot, read value)⟩
+
+private def rewriteControl (pc : Nat → Nat) (read : Operand → Operand) : Term → Term
+  | .branch target => .branch (pc target)
+  | .condBr condition yes no => .condBr (read condition) (rewriteEdge pc read yes) (rewriteEdge pc read no)
+  | .installHandler slot target kind => .installHandler slot (pc target) kind
+  | .raiseTryClause value => .raiseTryClause (read value)
+  | .throwException cls reason trace => .throwException cls (read reason) (read trace)
+  | .callDirect target args mode => .callDirect (pc target) (args.map read) mode
+  | .reenterLocal target args => .reenterLocal (pc target) (args.map read)
+  | .callWorker target params args mode => .callWorker (pc target) params (args.map read) mode
+  | .callImport m f args mode => .callImport m f (args.map read) mode
+  | .callClosure closure args mode => .callClosure (read closure) (args.map read) mode
+  | .callApply m f args mode => .callApply (read m) (read f) (args.map read) mode
+  | .recvWait resume timeout => .recvWait (pc resume) (read timeout)
+  | .ret value => .ret (read value)
+  | .retMany values => .retMany (values.map read)
+  | term@(.removeTry ..) | term@(.landingPad ..) | term@(.finishCatch ..) |
+    term@(.checkReductions ..) => term
+
+/-- Relocate all control addresses and rewrite operand uses. Definition
+slots and logical closure identities keep their original meaning. -/
+def rewriteBlock (pc : Nat → Nat) (read : Operand → Operand) : Block → Block
+  | .prim body => .prim { body with args := body.args.map read, failBlock := body.failBlock.map pc }
+  | .control term => .control (rewriteControl pc read term)
+
+namespace Compaction
+
+/-- The new address of an instruction counts the retained instructions
+strictly before it. The same map relocates edges entering removed code. -/
+def position (keep : Nat → Bool) : Nat → Nat
+  | 0 => 0
+  | pc + 1 => (if keep 0 then 1 else 0) + position (fun i => keep (i + 1)) pc
+
+def compact (keep : Nat → Bool) : List α → List α
+  | [] => []
+  | head :: tail =>
+    let rest := compact (fun i => keep (i + 1)) tail
+    if keep 0 then head :: rest else rest
+
+/-- The new code lookup finds the original instruction at every
+retained program point. -/
+theorem compact_lookup (keep : Nat → Bool) (code : List α) (pc : Nat)
+    (retained : keep pc = true) :
+    (compact keep code)[position keep pc]? = code[pc]? := by
+  induction code generalizing keep pc with
+  | nil => simp [compact]
+  | cons head tail ih =>
+    cases pc with
+    | zero => simp [compact, position, retained]
+    | succ pc =>
+      have rest := ih (fun i => keep (i + 1)) pc retained
+      by_cases first : keep 0
+      · simpa [compact, position, first, Nat.one_add] using rest
+      · simpa [compact, position, first] using rest
+
+theorem position_next (keep : Nat → Bool) (pc : Nat) :
+    position keep (pc + 1) = position keep pc + if keep pc then 1 else 0 := by
+  induction pc generalizing keep with
+  | zero => simp [position]
+  | succ pc ih =>
+    change (if keep 0 then 1 else 0) + position (fun i => keep (i + 1)) (pc + 1) =
+      (if keep 0 then 1 else 0) + position (fun i => keep (i + 1)) pc +
+        (if keep (pc + 1) then 1 else 0)
+    rw [ih]
+    omega
+
+theorem position_mono (keep : Nat → Bool) {lower upper : Nat} (ordered : lower ≤ upper) :
+    position keep lower ≤ position keep upper := by
+  induction ordered with
+  | refl => exact Nat.le_refl _
+  | step _ ih =>
+    rw [position_next]
+    omega
+
+/-- Layout compaction preserves the jump's reduction behavior at a
+retained branch, even when its destination is a removed instruction. -/
+theorem jump_direction (keep : Nat → Bool) (source target : Nat) (branch : keep source = true) :
+    position keep target ≤ position keep source ↔ target ≤ source := by
+  refine ⟨fun ordered => ?_, position_mono keep⟩
+  by_cases beyond : target ≤ source
+  · exact beyond
+  · have ahead : source + 1 ≤ target := by omega
+    have later := position_mono keep ahead
+    simp only [position_next, branch, ite_true] at later
+    omega
+
+/-- Compact each module once after use substitutions are known, and
+update the locations referenced by exports, lambdas, and instructions. -/
+def apply (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand → Operand)
+    (program : Program) : Program :=
+  let layout : PcLayout := fun modAtom => position (keep modAtom)
+  { program with
+    blocks := fun modAtom =>
+      let rewritten := (program.blocks modAtom).mapIdx fun pc =>
+        rewriteBlock (layout modAtom) (use modAtom pc)
+      (compact (keep modAtom) rewritten.toList).toArray
+    exports := layout.exports program.exports
+    funs := layout.closures program.funs }
+
+theorem apply_lookup (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand → Operand)
+    (program : Program) (modAtom pc : Nat) (retained : keep modAtom pc = true) :
+    ((apply keep use program).blocks modAtom)[position (keep modAtom) pc]? =
+      ((program.blocks modAtom)[pc]?).map (rewriteBlock (position (keep modAtom)) (use modAtom pc)) := by
+  simp only [apply, List.getElem?_toArray, compact_lookup _ _ _ retained,
+    Array.getElem?_toList, Array.getElem?_mapIdx]
+
+end Compaction
+
 end BeamcProofs.Opt.FullPassSound
