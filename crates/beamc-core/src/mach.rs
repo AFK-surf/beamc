@@ -1657,7 +1657,9 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs) -> Plan {
                 if defs.len() == 1
                     && defs[0] == *cond
                     && total[cond.0 as usize] == 1
-                    && (is_pure_compare(f, &consts, ins) || bs_test_ctx(webs, ins).0 != u32::MAX)
+                    && (is_pure_compare(f, &consts, ins)
+                        || bs_test_ctx(webs, ins).0 != u32::MAX
+                        || type_guard::candidate(ins).is_some())
                 {
                     fk = last;
                 }
@@ -1810,13 +1812,13 @@ struct Sel<'a> {
     plan: Plan,
     ops: Vec<MachOp>,
     cold: Vec<MachOp>,
-    stubs: Vec<MachOp>,
     in_cold: bool,
     next_label: u32,
     frame: u32,
     stack_base: u32,
     stack_cursor: u32,
     propagate: u32,
+    propagate_used: bool,
     sp_next: u32,
     save_off: Vec<i32>,
     det: BlockLive,
@@ -1843,6 +1845,9 @@ struct Sel<'a> {
 }
 
 fn emit(s: &mut Sel, op: MachOp) {
+    if matches!(op, MachOp::Jmp { label } | MachOp::Jcc { label, .. } if label == s.propagate) {
+        s.propagate_used = true;
+    }
     if s.in_cold {
         s.cold.push(op);
     } else {
@@ -5028,191 +5033,6 @@ fn sel_bif(
     Ok(())
 }
 
-/// Inline type test on `v` (`TypeTest` other than binaries): immediate tag checks and boxed
-/// header subtag checks.
-fn sel_type_test(s: &mut Sel, t: TypeTest, v: ValId, dst: ValId) -> Result<(), CompileError> {
-    require(vtype(s, v) == ValType::Term, "type test on non-Term")?;
-    let s0 = s.ri.s0;
-    let s1 = s.ri.s1;
-    let r = get(s, v, s1)?;
-    let ltrue = new_label(s);
-    let lbool = new_label(s);
-    // (mask, value) immediate checks, exact-value checks and boxed subtags per test.
-    let mut imm_mask: u64 = 0;
-    let mut imm_val: u64 = 0;
-    let mut eqs: Vec<u64> = Vec::new();
-    let mut subtags: Vec<u64> = Vec::new();
-    match t {
-        TypeTest::Integer => {
-            imm_mask = 15;
-            imm_val = 15;
-            subtags.push(HDR_BIGNUM_POS);
-            subtags.push(HDR_BIGNUM_NEG);
-        }
-        TypeTest::Float => subtags.push(HDR_FLOAT),
-        TypeTest::Number => {
-            imm_mask = 15;
-            imm_val = 15;
-            subtags.push(HDR_BIGNUM_POS);
-            subtags.push(HDR_BIGNUM_NEG);
-            subtags.push(HDR_FLOAT);
-        }
-        TypeTest::Atom => {
-            imm_mask = 0x3F;
-            imm_val = 0x0B;
-        }
-        TypeTest::Pid => {
-            imm_mask = 0x3F;
-            imm_val = 0x03;
-            subtags.push(HDR_EXT_PID);
-        }
-        TypeTest::Port => {
-            imm_mask = 0x3F;
-            imm_val = 0x07;
-            subtags.push(HDR_EXT_PORT);
-        }
-        TypeTest::Reference => {
-            subtags.push(HDR_REF);
-            subtags.push(HDR_EXT_REF);
-            subtags.push(HDR_RESOURCE_BIN);
-        }
-        TypeTest::Nil => eqs.push(TERM_NIL),
-        TypeTest::List => {
-            eqs.push(TERM_NIL);
-            imm_mask = 3;
-            imm_val = 1;
-        }
-        TypeTest::NonEmptyList => {
-            imm_mask = 3;
-            imm_val = 1;
-        }
-        TypeTest::Tuple => subtags.push(HDR_TUPLE),
-        TypeTest::Map => subtags.push(HDR_MAP),
-        TypeTest::Function => {
-            subtags.push(HDR_FUN);
-            subtags.push(HDR_EXPORT);
-        }
-        TypeTest::Boolean => {
-            eqs.push(ATOM_TRUE_TERM);
-            eqs.push(0x0B);
-        }
-        TypeTest::AnyNativeRecord => subtags.push(HDR_NATIVE_RECORD),
-        TypeTest::Binary | TypeTest::Bitstring => {
-            return Err(err("internal: binary type test is not inline"))
-        }
-    }
-    let mut i = 0;
-    while i < eqs.len() {
-        emit(
-            s,
-            MachOp::CmpRI {
-                a: r,
-                imm: eqs[i] as i32,
-            },
-        );
-        emit(
-            s,
-            MachOp::Jcc {
-                cond: Cond::Eq,
-                label: ltrue,
-            },
-        );
-        i += 1;
-    }
-    if imm_mask != 0 {
-        emit(s, MachOp::MovRR { dst: s0, src: r });
-        emit(
-            s,
-            MachOp::AluRI {
-                op: AluOp::And,
-                dst: s0,
-                imm: imm_mask as i32,
-            },
-        );
-        emit(
-            s,
-            MachOp::CmpRI {
-                a: s0,
-                imm: imm_val as i32,
-            },
-        );
-        emit(
-            s,
-            MachOp::Jcc {
-                cond: Cond::Eq,
-                label: ltrue,
-            },
-        );
-    }
-    let lfalse = new_label(s);
-    if !subtags.is_empty() {
-        emit(s, MachOp::MovRR { dst: s0, src: r });
-        emit(
-            s,
-            MachOp::AluRI {
-                op: AluOp::And,
-                dst: s0,
-                imm: 3,
-            },
-        );
-        emit(
-            s,
-            MachOp::CmpRI {
-                a: s0,
-                imm: TAG_PRIMARY_BOXED as i32,
-            },
-        );
-        emit(
-            s,
-            MachOp::Jcc {
-                cond: Cond::Ne,
-                label: lfalse,
-            },
-        );
-        emit(
-            s,
-            MachOp::Load {
-                dst: s0,
-                base: r,
-                off: -(TAG_PRIMARY_BOXED as i32),
-            },
-        );
-        emit(
-            s,
-            MachOp::AluRI {
-                op: AluOp::And,
-                dst: s0,
-                imm: HDR_SUBTAG_MASK as i32,
-            },
-        );
-        i = 0;
-        while i < subtags.len() {
-            emit(
-                s,
-                MachOp::CmpRI {
-                    a: s0,
-                    imm: subtags[i] as i32,
-                },
-            );
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Eq,
-                    label: ltrue,
-                },
-            );
-            i += 1;
-        }
-    }
-    emit(s, MachOp::Label(lfalse));
-    emit(s, MachOp::MovRI { dst: s0, imm: 0 });
-    emit(s, MachOp::Jmp { label: lbool });
-    emit(s, MachOp::Label(ltrue));
-    emit(s, MachOp::MovRI { dst: s0, imm: 1 });
-    emit(s, MachOp::Label(lbool));
-    finish_bool(s, dst, s0)
-}
-
 fn sel_tuple_tests(s: &mut Sel, op: &PrimOp, v: ValId, dst: ValId) -> Result<(), CompileError> {
     require(vtype(s, v) == ValType::Term, "tuple test on non-Term")?;
     let s0 = s.ri.s0;
@@ -5391,7 +5211,7 @@ fn sel_prim(
     match op {
         PrimOp::TypeTest(t) => {
             require(args.len() == 1, "type test arity")?;
-            sel_type_test(s, *t, args[0], dsts[0])
+            type_guard::select(s, *t, args[0], dsts[0])
         }
         PrimOp::TestArity(_) | PrimOp::IsTaggedTuple { .. } => {
             require(args.len() == 1, "tuple test arity")?;
@@ -6252,6 +6072,9 @@ fn sel_switch(
             s1
         }
     };
+    if switch_opt::select(s, key_reg, kind, cases, default, default_args)? {
+        return Ok(());
+    }
     let mut c = 0;
     while c < cases.len() {
         let bits = switch_key_bits(kind, cases[c].key)?;
@@ -6262,31 +6085,8 @@ fn sel_switch(
                 emit(s, MachOp::CmpRR { a: key_reg, b: s0 });
             }
         }
-        let target = cases[c].target;
-        if cases[c].args.is_empty() {
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Eq,
-                    label: target.0,
-                },
-            );
-        } else {
-            let l = new_label(s);
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Eq,
-                    label: l,
-                },
-            );
-            let was = s.in_cold;
-            s.in_cold = true;
-            emit(s, MachOp::Label(l));
-            edge_moves(s, target, &cases[c].args)?;
-            emit(s, MachOp::Jmp { label: target.0 });
-            s.in_cold = was;
-        }
+        let label = switch_opt::switch_edge(s, cases[c].target, &cases[c].args)?;
+        emit(s, MachOp::Jcc { cond: Cond::Eq, label });
         c += 1;
     }
     edge_moves(s, default, default_args)?;
@@ -7120,6 +6920,11 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
             let ct = if fk != usize::MAX {
                 let f = s.f;
                 let ins = &f.blocks[s.cur_b].instrs[fk];
+                if let Some((test, val)) = type_guard::candidate(ins) {
+                    let yes = switch_opt::switch_edge(s, *then_bb, then_args)?;
+                    let no = switch_opt::switch_edge(s, *else_bb, else_args)?;
+                    return type_guard::branches(s, test, val, yes, no, s.next_block);
+                }
                 let term_lt = match ins {
                     SsaInstr::CmpLt { lhs, .. } => vtype(s, *lhs) == ValType::Term,
                     SsaInstr::Prim {
@@ -8240,13 +8045,13 @@ pub fn select_function(
         plan,
         ops: Vec::new(),
         cold: Vec::new(),
-        stubs: Vec::new(),
         in_cold: false,
         next_label: nb,
         frame,
         stack_base,
         stack_cursor: 0,
         propagate: 0,
+        propagate_used: false,
         sp_next: 0,
         save_off,
         det: BlockLive::empty(),
@@ -8338,32 +8143,19 @@ pub fn select_function(
         }
         oi += 1;
     }
-    let p = s.propagate;
-    s.stubs.push(MachOp::Label(p));
-    s.stubs.push(MachOp::MovRI {
-        dst: ri.rets[0],
-        imm: TERM_THE_NON_VALUE,
-    });
-    s.stubs.push(MachOp::FrameExit { frame });
-    s.stubs.push(MachOp::Ret);
     if !sp_ok || sp_base[f.blocks.len()] as usize != safepoints.len() {
         return Err(err("internal: safepoint numbering mismatch"));
     }
-    let mut all = Vec::with_capacity(s.ops.len() + s.cold.len() + s.stubs.len());
-    let mut j = 0;
-    while j < s.ops.len() {
-        all.push(s.ops[j].clone());
-        j += 1;
-    }
-    j = 0;
-    while j < s.cold.len() {
-        all.push(s.cold[j].clone());
-        j += 1;
-    }
-    j = 0;
-    while j < s.stubs.len() {
-        all.push(s.stubs[j].clone());
-        j += 1;
+    let mut all = s.ops;
+    all.append(&mut s.cold);
+    if s.propagate_used {
+        all.push(MachOp::Label(s.propagate));
+        all.push(MachOp::MovRI {
+            dst: ri.rets[0],
+            imm: TERM_THE_NON_VALUE,
+        });
+        all.push(MachOp::FrameExit { frame });
+        all.push(MachOp::Ret);
     }
     let mut ops = forward_spill_loads(&peephole(&all), &ri, &s.rejoin);
     if target == Target::LinuxX86_64 {
@@ -8384,6 +8176,214 @@ pub fn select_function(
         regalloc_source: source,
         prims: s.prims,
     })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Leaf base-case fast path.
+// ---------------------------------------------------------------------------------------------
+
+/// Is `v` a parameter of block 0 (`Some(index)`)?
+fn entry_param_index(f: &SsaFunction, v: ValId) -> Option<usize> {
+    let ps = &f.blocks[0].params;
+    let mut k = 0;
+    let mut r = None;
+    while k < ps.len() {
+        if ps[k] == v {
+            r = Some(k);
+        }
+        k += 1;
+    }
+    r
+}
+
+/// A leaf base case: block 0 is `[RedsCheck{c}] consts* (CmpLt|CmpEq)(param, imm)` + `Branch`,
+/// and one arm goes (without arguments) to a block of constants that returns parameters and
+/// constants only. Returns `(cost, param, imm, cond under which the leaf is taken, leaf)`.
+fn leaf_base_case(s: &Sel) -> Option<(u32, usize, i32, Cond, usize)> {
+    let f = s.f;
+    let b0 = &f.blocks[0];
+    let n = b0.instrs.len();
+    if n < 2 { return None; }
+    let cost = match &b0.instrs[0] {
+        SsaInstr::RedsCheck { cost } => *cost,
+        _ => return None,
+    };
+    if cost == 0 || cost > 4095 {
+        return None;
+    }
+    let mut k = 1;
+    let mut ok = true;
+    while k + 1 < n {
+        match &b0.instrs[k] {
+            SsaInstr::ConstSmall { .. } | SsaInstr::ConstAtom { .. } | SsaInstr::ConstNil { .. } | SsaInstr::Line { .. } => {}
+            _ => ok = false,
+        }
+        k += 1;
+    }
+    if !ok {
+        return None;
+    }
+    let cmp = &b0.instrs[n - 1];
+
+    let (t, lhs, rhs, lt) = match cmp {
+        SsaInstr::CmpLt { dst, lhs, rhs } => (*dst, *lhs, *rhs, true),
+        SsaInstr::CmpEq { dst, lhs, rhs } => (*dst, *lhs, *rhs, false),
+        _ => return None,
+    };
+    if vtype(s, lhs) != ValType::I64 || vtype(s, rhs) != ValType::I64 {
+        return None;
+    }
+    // `param <op> imm` or `imm <op> param`.
+    let (pi, imm, cond) = match (entry_param_index(f, lhs), imm32(s.plan.consts[rhs.0 as usize])) {
+        (Some(p), Some(x)) => (p, x, if lt { Cond::Lt } else { Cond::Eq }),
+        _ => match (entry_param_index(f, rhs), imm32(s.plan.consts[lhs.0 as usize])) {
+            (Some(p), Some(x)) => (p, x, if lt { Cond::Gt } else { Cond::Eq }),
+            _ => return None,
+        },
+    };
+    let (leaf, taken) = match &b0.term {
+        SsaTerm::Branch { cond, then_bb, then_args, else_bb, else_args } => {
+            if *cond != t {
+                return None;
+            }
+            if leaf_block_ok(s, then_bb.0 as usize) && then_args.is_empty() {
+                (then_bb.0 as usize, true)
+            } else if leaf_block_ok(s, else_bb.0 as usize) && else_args.is_empty() {
+                (else_bb.0 as usize, false)
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    let c = if taken { cond } else { negate_cond(cond) };
+    Some((cost, pi, imm, c, leaf))
+}
+
+/// Block `b` (not the entry, no parameters) only defines constants and returns parameters of
+/// block 0 or constants, in return registers.
+fn leaf_block_ok(s: &Sel, b: usize) -> bool {
+    let f = s.f;
+    if b == 0 || b >= f.blocks.len() || !f.blocks[b].params.is_empty() {
+        return false;
+    }
+    let blk = &f.blocks[b];
+    let mut ok = true;
+    let mut k = 0;
+    while k < blk.instrs.len() {
+        match &blk.instrs[k] {
+            SsaInstr::ConstSmall { .. } | SsaInstr::ConstAtom { .. } | SsaInstr::ConstNil { .. } | SsaInstr::Line { .. } => {}
+            _ => ok = false,
+        }
+        k += 1;
+    }
+    match &blk.term {
+        SsaTerm::Return(vals) => {
+            if vals.len() > s.ri.rets.len() {
+                ok = false;
+            }
+            let mut i = 0;
+            while i < vals.len() {
+                let v = vals[i];
+                let is_param = entry_param_index(f, v).is_some();
+                if !is_param && s.plan.consts[v.0 as usize].is_none() {
+                    ok = false;
+                }
+                if is_param {
+                    match arg_loc(&s.ri, entry_param_index(f, v).unwrap_or(0)) {
+                        Ok(MLoc::Reg(_)) => {}
+                        _ => ok = false,
+                    }
+                }
+                i += 1;
+            }
+        }
+        _ => ok = false,
+    }
+    ok
+}
+
+/// Frameless fast path for a leaf base case (e.g. `fib(N) when N < 2 -> N`): compare the
+/// argument register with the immediate and return the base-case results. Emitted before the
+/// stack check, the frame, the spills and block 0's `RedsCheck`; every other path falls into
+/// the normal prologue and block 0, which re-tests the condition and charges as usual.
+///
+/// Soft real-time: the leaf path is straight-line code (constants and a return, see
+/// `leaf_block_ok`), so it is on no CFG or call-graph cycle; every cycle runs through the
+/// non-leaf path and its `RedsCheck`, and between two charged checks at most a constant number
+/// of leaf bodies execute. Leaf calls are not charged (measured: charging them costs ~10% of
+/// `fib(38)` through the `reds_left` dependency chain), so such a function yields once per
+/// `CONTEXT_REDS` non-leaf calls.
+fn emit_leaf_fast_path(s: &mut Sel) -> Result<(), CompileError> {
+    let (_cost, pi, imm, cond, leaf) = match leaf_base_case(s) {
+        Some(x) => x,
+        None => return Ok(()),
+    };
+    let preg = match arg_loc(&s.ri, pi)? {
+        MLoc::Reg(r) => r,
+        _ => return Ok(()),
+    };
+    let vals = match &s.f.blocks[leaf].term {
+        SsaTerm::Return(v) => v.clone(),
+        _ => return Ok(()),
+    };
+    let lfull = new_label(s);
+    emit(s, MachOp::CmpRI { a: preg, imm });
+    emit(s, MachOp::Jcc { cond: negate_cond(cond), label: lfull });
+    // Results: parameters (argument registers, parallel move), then constants.
+    let mut srcs: Vec<MLoc> = Vec::new();
+    let mut dsts: Vec<MLoc> = Vec::new();
+    let mut i = 0;
+    while i < vals.len() {
+        if let Some(p) = entry_param_index(s.f, vals[i]) {
+            srcs.push(arg_loc(&s.ri, p)?);
+            dsts.push(ret_loc(&s.ri, i)?);
+        }
+        i += 1;
+    }
+    parallel_move(s, &srcs, &dsts);
+    i = 0;
+    while i < vals.len() {
+        if entry_param_index(s.f, vals[i]).is_none() {
+            let bits = s.plan.consts[vals[i].0 as usize].unwrap_or_default();
+            let r = match ret_loc(&s.ri, i)? {
+                MLoc::Reg(r) => r,
+                _ => return Err(err("leaf fast path: return not in a register")),
+            };
+            emit(s, MachOp::MovRI { dst: r, imm: bits });
+        }
+        i += 1;
+    }
+    emit(s, MachOp::Ret);
+    emit(s, MachOp::Label(lfull));
+    // Block 0 is entered only through `lfull` (the leaf test failed) unless something jumps
+    // back to it (a self tail call loops to label 0; no CFG edge may target block 0): then its
+    // own test is statically false and is not re-emitted.
+    let f = s.f;
+    let n = f.blocks[0].instrs.len();
+    let mut reentered = false;
+    let mut b = 0;
+    while b < f.blocks.len() {
+        let mut succ: Vec<BlockId> = Vec::new();
+        term_succs_of(&f.blocks[b].term, &mut succ);
+        let mut k = 0;
+        while k < succ.len() {
+            if succ[k].0 == 0 {
+                reentered = true;
+            }
+            k += 1;
+        }
+        if let SsaTerm::TailCallDirect { callee, .. } = &f.blocks[b].term {
+            if callee.0 == f.id.0 {
+                reentered = true;
+            }
+        }
+        b += 1;
+    }
+    if !reentered && s.plan.fused[0] == n - 1 {
+        s.leaf_skip = leaf as u32;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -8665,215 +8665,6 @@ pub fn compute_nothrow_from_summaries(sums: &[NothrowSummary]) -> Vec<bool> {
     nt
 }
 
-// ---------------------------------------------------------------------------------------------
-// Leaf base-case fast path.
-// ---------------------------------------------------------------------------------------------
-
-/// Is `v` a parameter of block 0 (`Some(index)`)?
-fn entry_param_index(f: &SsaFunction, v: ValId) -> Option<usize> {
-    let ps = &f.blocks[0].params;
-    let mut k = 0;
-    let mut r = None;
-    while k < ps.len() {
-        if ps[k] == v {
-            r = Some(k);
-        }
-        k += 1;
-    }
-    r
-}
-
-/// A leaf base case: block 0 is `[RedsCheck{c}] consts* (CmpLt|CmpEq)(param, imm)` + `Branch`,
-/// and one arm goes (without arguments) to a block of constants that returns parameters and
-/// constants only. Returns `(cost, param, imm, cond under which the leaf is taken, leaf)`.
-fn leaf_base_case(s: &Sel) -> Option<(u32, usize, i32, Cond, usize)> {
-    let f = s.f;
-    let b0 = &f.blocks[0];
-    let n = b0.instrs.len();
-    if n < 2 {
-        return None;
-    }
-    let cost = match &b0.instrs[0] {
-        SsaInstr::RedsCheck { cost } => *cost,
-        _ => return None,
-    };
-    if cost == 0 || cost > 4095 {
-        return None;
-    }
-    let mut k = 1;
-    let mut ok = true;
-    while k + 1 < n {
-        match &b0.instrs[k] {
-            SsaInstr::ConstSmall { .. } | SsaInstr::ConstAtom { .. } | SsaInstr::ConstNil { .. } | SsaInstr::Line { .. } => {}
-            _ => ok = false,
-        }
-        k += 1;
-    }
-    if !ok {
-        return None;
-    }
-    let cmp = &b0.instrs[n - 1];
-    let (t, lhs, rhs, lt) = match cmp {
-        SsaInstr::CmpLt { dst, lhs, rhs } => (*dst, *lhs, *rhs, true),
-        SsaInstr::CmpEq { dst, lhs, rhs } => (*dst, *lhs, *rhs, false),
-        _ => return None,
-    };
-    if vtype(s, lhs) != ValType::I64 || vtype(s, rhs) != ValType::I64 {
-        return None;
-    }
-    // `param <op> imm` or `imm <op> param`.
-    let (pi, imm, cond) = match (entry_param_index(f, lhs), imm32(s.plan.consts[rhs.0 as usize])) {
-        (Some(p), Some(x)) => (p, x, if lt { Cond::Lt } else { Cond::Eq }),
-        _ => match (entry_param_index(f, rhs), imm32(s.plan.consts[lhs.0 as usize])) {
-            (Some(p), Some(x)) => (p, x, if lt { Cond::Gt } else { Cond::Eq }),
-            _ => return None,
-        },
-    };
-    let (leaf, taken) = match &b0.term {
-        SsaTerm::Branch { cond, then_bb, then_args, else_bb, else_args } => {
-            if *cond != t {
-                return None;
-            }
-            if leaf_block_ok(s, then_bb.0 as usize) && then_args.is_empty() {
-                (then_bb.0 as usize, true)
-            } else if leaf_block_ok(s, else_bb.0 as usize) && else_args.is_empty() {
-                (else_bb.0 as usize, false)
-            } else {
-                return None;
-            }
-        }
-        _ => return None,
-    };
-    let c = if taken { cond } else { negate_cond(cond) };
-    Some((cost, pi, imm, c, leaf))
-}
-
-/// Block `b` (not the entry, no parameters) only defines constants and returns parameters of
-/// block 0 or constants, in return registers.
-fn leaf_block_ok(s: &Sel, b: usize) -> bool {
-    let f = s.f;
-    if b == 0 || b >= f.blocks.len() || !f.blocks[b].params.is_empty() {
-        return false;
-    }
-    let blk = &f.blocks[b];
-    let mut ok = true;
-    let mut k = 0;
-    while k < blk.instrs.len() {
-        match &blk.instrs[k] {
-            SsaInstr::ConstSmall { .. } | SsaInstr::ConstAtom { .. } | SsaInstr::ConstNil { .. } | SsaInstr::Line { .. } => {}
-            _ => ok = false,
-        }
-        k += 1;
-    }
-    match &blk.term {
-        SsaTerm::Return(vals) => {
-            if vals.len() > s.ri.rets.len() {
-                ok = false;
-            }
-            let mut i = 0;
-            while i < vals.len() {
-                let v = vals[i];
-                let is_param = entry_param_index(f, v).is_some();
-                if !is_param && s.plan.consts[v.0 as usize].is_none() {
-                    ok = false;
-                }
-                if is_param {
-                    match arg_loc(&s.ri, entry_param_index(f, v).unwrap_or(0)) {
-                        Ok(MLoc::Reg(_)) => {}
-                        _ => ok = false,
-                    }
-                }
-                i += 1;
-            }
-        }
-        _ => ok = false,
-    }
-    ok
-}
-
-/// Frameless fast path for a leaf base case (e.g. `fib(N) when N < 2 -> N`): compare the
-/// argument register with the immediate and return the base-case results. Emitted before the
-/// stack check, the frame, the spills and block 0's `RedsCheck`; every other path falls into
-/// the normal prologue and block 0, which re-tests the condition and charges as usual.
-///
-/// Soft real-time: the leaf path is straight-line code (constants and a return, see
-/// `leaf_block_ok`), so it is on no CFG or call-graph cycle; every cycle runs through the
-/// non-leaf path and its `RedsCheck`, and between two charged checks at most a constant number
-/// of leaf bodies execute. Leaf calls are not charged (measured: charging them costs ~10% of
-/// `fib(38)` through the `reds_left` dependency chain), so such a function yields once per
-/// `CONTEXT_REDS` non-leaf calls.
-fn emit_leaf_fast_path(s: &mut Sel) -> Result<(), CompileError> {
-    let (_cost, pi, imm, cond, leaf) = match leaf_base_case(s) {
-        Some(x) => x,
-        None => return Ok(()),
-    };
-    let preg = match arg_loc(&s.ri, pi)? {
-        MLoc::Reg(r) => r,
-        _ => return Ok(()),
-    };
-    let vals = match &s.f.blocks[leaf].term {
-        SsaTerm::Return(v) => v.clone(),
-        _ => return Ok(()),
-    };
-    let lfull = new_label(s);
-    emit(s, MachOp::CmpRI { a: preg, imm });
-    emit(s, MachOp::Jcc { cond: negate_cond(cond), label: lfull });
-    // Results: parameters (argument registers, parallel move), then constants.
-    let mut srcs: Vec<MLoc> = Vec::new();
-    let mut dsts: Vec<MLoc> = Vec::new();
-    let mut i = 0;
-    while i < vals.len() {
-        if let Some(p) = entry_param_index(s.f, vals[i]) {
-            srcs.push(arg_loc(&s.ri, p)?);
-            dsts.push(ret_loc(&s.ri, i)?);
-        }
-        i += 1;
-    }
-    parallel_move(s, &srcs, &dsts);
-    i = 0;
-    while i < vals.len() {
-        if entry_param_index(s.f, vals[i]).is_none() {
-            let bits = s.plan.consts[vals[i].0 as usize].unwrap_or_default();
-            let r = match ret_loc(&s.ri, i)? {
-                MLoc::Reg(r) => r,
-                _ => return Err(err("leaf fast path: return not in a register")),
-            };
-            emit(s, MachOp::MovRI { dst: r, imm: bits });
-        }
-        i += 1;
-    }
-    emit(s, MachOp::Ret);
-    emit(s, MachOp::Label(lfull));
-    // Block 0 is entered only through `lfull` (the leaf test failed) unless something jumps
-    // back to it (a self tail call loops to label 0; no CFG edge may target block 0): then its
-    // own test is statically false and is not re-emitted.
-    let f = s.f;
-    let n = f.blocks[0].instrs.len();
-    let mut reentered = false;
-    let mut b = 0;
-    while b < f.blocks.len() {
-        let mut succ: Vec<BlockId> = Vec::new();
-        term_succs_of(&f.blocks[b].term, &mut succ);
-        let mut k = 0;
-        while k < succ.len() {
-            if succ[k].0 == 0 {
-                reentered = true;
-            }
-            k += 1;
-        }
-        if let SsaTerm::TailCallDirect { callee, .. } = &f.blocks[b].term {
-            if callee.0 == f.id.0 {
-                reentered = true;
-            }
-        }
-        b += 1;
-    }
-    if !reentered && s.plan.fused[0] == n - 1 {
-        s.leaf_skip = leaf as u32;
-    }
-    Ok(())
-}
-
 fn term_succs_of(t: &SsaTerm, out: &mut Vec<BlockId>) {
     crate::opt::ir::term_succs(t, out);
 }
@@ -8905,7 +8696,11 @@ pub fn live_in_contains(lv: &Liveness, b: usize, v: ValId) -> bool {
     lv.contains(b, v)
 }
 
+mod binary_part;
+mod heap_match;
 mod hot_path;
+mod switch_opt;
+mod type_guard;
 
 fn register_primitive(s: &mut Sel, op: &PrimOp) -> u32 {
     let local = s.prims.len() as u32;

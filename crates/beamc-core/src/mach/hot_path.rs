@@ -1,13 +1,11 @@
 //! Instruction selection for heap match contexts and statically named BIFs.
 
 use super::*;
-use crate::abi_names::sync_bif::{
-    SyncBif, CALL_SYNC_BIF, CALL_SYNC_BIF_FALLBACK, NIF_OVERRIDE_MASK_PTR,
-};
+use crate::abi_names::sync_bif::{SyncBif, CALL_SYNC_BIF, CALL_SYNC_BIF_FALLBACK, NIF_OVERRIDE_MASK_PTR};
 use crate::abi_names::term_layout::{
-    HEAP_BIN_DATA, MAP_KIND_FLAT, MAP_KIND_MASK, MAP_KIND_ROOT, MAP_KIND_SHIFT, MAP_META,
-    MAP_ROOT_SIZE, MATCH_CTX_FLAG, MATCH_CTX_FLAG_BIT, RC_BINARY_DATA_OFFSET, REFC_BIN_BLOB,
-    SUB_BIN_OFFSET, SUB_BIN_ORIG, SUB_BIN_SIZE,
+    HEAP_BIN_DATA, MAP_KIND_FLAT, MAP_KIND_MASK, MAP_KIND_ROOT, MAP_KIND_SHIFT, MAP_META, MAP_ROOT_SIZE,
+    MATCH_CTX_FLAG, MATCH_CTX_FLAG_BIT, RC_BINARY_DATA_OFFSET, REFC_BIN_BLOB, SUB_BIN_OFFSET, SUB_BIN_ORIG,
+    SUB_BIN_SIZE, SUB_BIN_WORDS,
 };
 
 fn named_sync_bif(s: &Sel, module: u32, function: u32, arity: usize) -> Option<SyncBif> {
@@ -37,38 +35,97 @@ pub(super) fn sel_call_bif(
         vtype(s, dst) == ValType::Term && all_type(s, args, ValType::Term),
         "BIF operands must be Term",
     )?;
-    let slow = new_label(s);
-    let done = new_label(s);
-    if bif == SyncBif::MapSize {
-        sel_map_size(s, dst, args[0], slow)?;
+    if bif == SyncBif::MapSize || bif == SyncBif::BinaryPart {
+        let slow = new_label(s);
+        let done = new_label(s);
+        if bif == SyncBif::MapSize {
+            sel_map_size(s, dst, args[0], slow)?;
+        } else {
+            super::binary_part::select(s, dst, args, slow)?;
+        }
         emit(s, MachOp::Label(done));
+        let was_cold = s.in_cold;
         s.in_cold = true;
         emit(s, MachOp::Label(slow));
-        sel_dyn_call(s, RtSym::ApplyMfa, &resolver_args, args, exc, dst)?;
-    } else {
-        store_xargs(s, args)?;
-        let mut direct_args = resolver_args;
-        direct_args[3] = RtArg::Imm(CALL_SYNC_BIF | bif as u64);
-        let sp = next_safepoint(s);
-        call_rt(s, RtSym::ApplyMfa, &direct_args, sp)?;
-        let result = s.ri.cret;
-        emit(s, MachOp::CmpRI { a: result, imm: 0 });
-        emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
-        exc_check(s, Some(result), exc);
-        put(s, dst, result)?;
-        emit(s, MachOp::Label(done));
-        s.in_cold = true;
-        emit(s, MachOp::Label(slow));
-        // A rejected direct call leaves the original x register arguments intact.
-        direct_args[3] = RtArg::Imm(CALL_SYNC_BIF_FALLBACK | bif as u64);
-        let sp = next_safepoint(s);
-        call_rt(s, RtSym::ApplyMfa, &direct_args, sp)?;
-        exc_check(s, Some(result), exc);
-        put(s, dst, result)?;
+        if bif == SyncBif::MapSize {
+            sel_dyn_call(s, RtSym::ApplyMfa, &resolver_args, args, exc, dst)?;
+        } else {
+            sel_sync_bif(s, bif, dst, &resolver_args, args, exc)?;
+        }
+        emit(s, MachOp::Jmp { label: done });
+        s.in_cold = was_cold;
+        return Ok(());
     }
-    emit(s, MachOp::Jmp { label: done });
-    s.in_cold = false;
-    Ok(())
+    sel_sync_bif(s, bif, dst, &resolver_args, args, exc)
+}
+
+fn sel_sync_bif(
+    s: &mut Sel,
+    bif: SyncBif,
+    dst: ValId,
+    resolver_args: &[RtArg; 4],
+    args: &[ValId],
+    exc: Option<BlockId>,
+) -> Result<(), CompileError> {
+    let slow = new_label(s);
+    let finish = new_label(s);
+    store_xargs(s, args)?;
+    let mut direct_args = *resolver_args;
+    direct_args[3] = RtArg::Imm(CALL_SYNC_BIF | bif as u64);
+    let sp = next_safepoint(s);
+    call_rt(s, RtSym::ApplyMfa, &direct_args, sp)?;
+    let result = s.ri.cret;
+    emit(s, MachOp::CmpRI { a: result, imm: 0 });
+    let was_cold = s.in_cold;
+    if was_cold {
+        emit(s, MachOp::Jcc { cond: Cond::Ne, label: finish });
+    } else {
+        emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
+    }
+
+    s.in_cold = true;
+    emit(s, MachOp::Label(slow));
+    direct_args[3] = RtArg::Imm(CALL_SYNC_BIF_FALLBACK | bif as u64);
+    let sp = next_safepoint(s);
+    call_rt(s, RtSym::ApplyMfa, &direct_args, sp)?;
+    if !was_cold {
+        emit(s, MachOp::Jmp { label: finish });
+    }
+    s.in_cold = was_cold;
+    emit(s, MachOp::Label(finish));
+    exc_check(s, Some(result), exc);
+    put(s, dst, result)
+}
+
+pub(super) fn check_nif_override(s: &mut Sel, bif: SyncBif, t: u8, slow: u32) {
+    emit(s, MachOp::Load { dst: t, base: s.ri.ctx, off: NIF_OVERRIDE_MASK_PTR });
+    emit(s, MachOp::Load { dst: t, base: t, off: 0 });
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: bif.mask() as i32 });
+    emit(s, MachOp::CmpRI { a: t, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+}
+
+pub(super) fn check_heap(s: &mut Sel, scratch: u8, limit: u8, words: i32, slow: u32) {
+    emit(s, MachOp::Lea { dst: scratch, base: s.ri.heap, off: words * 8 });
+    emit(s, MachOp::Load { dst: limit, base: s.ri.ctx, off: CTX_OFF_HEAP_LIMIT });
+    emit(s, MachOp::CmpRR { a: scratch, b: limit });
+    emit(s, MachOp::Jcc { cond: Cond::Ugt, label: slow });
+}
+
+pub(super) fn write_sub_binary(s: &mut Sel, scratch: u8, origin: u8, offset: u8, size: u8) {
+    let heap = s.ri.heap;
+    emit(s, MachOp::MovRI { dst: scratch, imm: make_header(HDR_SUB_BIN, (SUB_BIN_WORDS - 1) as u64) });
+    emit(s, MachOp::Store { src: scratch, base: heap, off: 0 });
+    emit(s, MachOp::Store { src: size, base: heap, off: (SUB_BIN_SIZE * 8) as i32 });
+    emit(s, MachOp::Store { src: offset, base: heap, off: (SUB_BIN_OFFSET * 8) as i32 });
+    emit(s, MachOp::Store { src: origin, base: heap, off: (SUB_BIN_ORIG * 8) as i32 });
+}
+
+pub(super) fn finish_sub_binary(s: &mut Sel, scratch: u8, dst: ValId) -> Result<(), CompileError> {
+    let heap = s.ri.heap;
+    emit(s, MachOp::Lea { dst: scratch, base: heap, off: TAG_PRIMARY_BOXED as i32 });
+    emit(s, MachOp::AluRI { op: AluOp::Add, dst: heap, imm: (SUB_BIN_WORDS * 8) as i32 });
+    put(s, dst, scratch)
 }
 
 fn sel_map_size(s: &mut Sel, dst: ValId, arg: ValId, slow: u32) -> Result<(), CompileError> {
@@ -79,24 +136,13 @@ fn sel_map_size(s: &mut Sel, dst: ValId, arg: ValId, slow: u32) -> Result<(), Co
     emit(s, MachOp::Load { dst: t, base: s.ri.ctx, off: CTX_OFF_HEAP_LIMIT });
     emit(s, MachOp::CmpRR { a: t, b: s.ri.heap });
     emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
-    emit(s, MachOp::Load { dst: t, base: s.ri.ctx, off: NIF_OVERRIDE_MASK_PTR });
-    emit(s, MachOp::Load { dst: t, base: t, off: 0 });
-    emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: SyncBif::MapSize.mask() as i32 });
-    emit(s, MachOp::CmpRI { a: t, imm: 0 });
-    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+    check_nif_override(s, SyncBif::MapSize, t, slow);
     boxed_subtag_check(s, map, t, HDR_MAP, slow);
 
     let flat = new_label(s);
     let done = new_label(s);
     emit(s, MachOp::Load { dst: t, base: map, off: boxed_word_offset(MAP_META) });
-    emit(
-        s,
-        MachOp::AluRI {
-            op: AluOp::And,
-            dst: t,
-            imm: (MAP_KIND_MASK << crate::abi::SMALL_SHIFT) as i32,
-        },
-    );
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: (MAP_KIND_MASK << crate::abi::SMALL_SHIFT) as i32 });
     emit(s, MachOp::CmpRI { a: t, imm: (MAP_KIND_FLAT << crate::abi::SMALL_SHIFT) as i32 });
     emit(s, MachOp::Jcc { cond: Cond::Eq, label: flat });
     emit(s, MachOp::CmpRI { a: t, imm: (MAP_KIND_ROOT << crate::abi::SMALL_SHIFT) as i32 });
@@ -160,11 +206,95 @@ pub(super) fn prim_nargs(s: &Sel, op: &PrimOp, nargs: usize, fail: Option<BlockI
     }
 }
 
-const fn boxed_word_offset(word: usize) -> i32 {
+pub(super) const fn boxed_word_offset(word: usize) -> i32 {
     (word * core::mem::size_of::<u64>()) as i32 - TAG_PRIMARY_BOXED as i32
 }
 
-fn heap_bs_context(s: &mut Sel, value: ValId, slow: u32) -> Result<u8, CompileError> {
+/// Select an otherwise dead allocatable GPR across a generic primitive or BIF.
+/// The ordinary call allocation already spills live values across the operation.
+pub(super) fn call_scratch(s: &Sel, args: &[ValId], avoid: &[u8]) -> Result<u8, CompileError> {
+    for &reg in s.ri.alloc {
+        if !avoid.contains(&reg)
+            && !args
+                .iter()
+                .any(|v| s.locs[v.0 as usize] == Some(PhysLoc::Reg(reg)))
+        {
+            return Ok(reg);
+        }
+    }
+    Err(err("missing fast-path scratch register"))
+}
+
+fn sel_flatmap_get(
+    s: &mut Sel,
+    dsts: &[ValId],
+    op: &PrimOp,
+    args: &[ValId],
+    fail: Option<BlockId>,
+    key: i32,
+) -> Result<(), CompileError> {
+    let slow = new_label(s);
+    let done = new_label(s);
+    let search = new_label(s);
+    let hit = new_label(s);
+    let map = get(s, args[0], s.ri.s1)?;
+    let index = s.ri.s0;
+    let keys = s.ri.s1;
+    let key_bytes = call_scratch(s, args, &[])?;
+    let entry = call_scratch(s, args, &[key_bytes])?;
+    boxed_subtag_check(s, map, index, HDR_MAP, slow);
+    emit(s, MachOp::Load { dst: key_bytes, base: map, off: boxed_word_offset(MAP_META) });
+    tag_check(
+        s,
+        key_bytes,
+        index,
+        (MAP_KIND_MASK << crate::abi::SMALL_SHIFT) as i32,
+        (MAP_KIND_FLAT << crate::abi::SMALL_SHIFT) as i32,
+        slow,
+    );
+    // The untagged count times eight is both the end of the key scan
+    // and the distance from each key to its corresponding value.
+    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: key_bytes, amt: MAP_KIND_SHIFT + crate::abi::SMALL_SHIFT as u8 });
+    emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: key_bytes, amt: 3 });
+    emit(s, MachOp::Lea { dst: keys, base: map, off: boxed_word_offset(MAP_META + 1) });
+    emit(s, MachOp::CmpRI { a: key_bytes, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
+    emit(s, MachOp::MovRI { dst: index, imm: 0 });
+    emit(s, MachOp::Label(search));
+    emit(s, MachOp::LoadIdx { dst: entry, base: keys, index, size: 8 });
+    emit(s, MachOp::CmpRI { a: entry, imm: key });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: hit });
+    emit(s, MachOp::AluRI { op: AluOp::Add, dst: index, imm: 8 });
+    emit(s, MachOp::CmpRR { a: index, b: key_bytes });
+    emit(s, MachOp::Jcc { cond: Cond::Ult, label: search });
+    emit(s, MachOp::Jmp { label: slow });
+    emit(s, MachOp::Label(hit));
+    emit(s, MachOp::AluRR { op: AluOp::Add, dst: index, src: key_bytes });
+    emit(s, MachOp::LoadIdx { dst: entry, base: keys, index, size: 8 });
+    put(s, dsts[0], entry)?;
+    emit_prim_slow(s, dsts, op, args, fail, slow, done)
+}
+
+pub(super) fn emit_prim_slow(
+    s: &mut Sel,
+    dsts: &[ValId],
+    op: &PrimOp,
+    args: &[ValId],
+    fail: Option<BlockId>,
+    slow: u32,
+    done: u32,
+) -> Result<(), CompileError> {
+    emit(s, MachOp::Label(done));
+    let was_cold = s.in_cold;
+    s.in_cold = true;
+    emit(s, MachOp::Label(slow));
+    sel_prim_generic(s, dsts, op, args, fail)?;
+    emit(s, MachOp::Jmp { label: done });
+    s.in_cold = was_cold;
+    Ok(())
+}
+
+pub(super) fn heap_bs_context(s: &mut Sel, value: ValId, slow: u32) -> Result<u8, CompileError> {
     let c = get(s, value, s.ri.s1)?;
     let t = s.ri.s0;
     boxed_subtag_check(s, c, t, HDR_SUB_BIN, slow);
@@ -176,11 +306,16 @@ fn heap_bs_context(s: &mut Sel, value: ValId, slow: u32) -> Result<u8, CompileEr
     Ok(c)
 }
 
-fn heap_bs_get_byte(s: &mut Sel, c: u8, dst: ValId, slow: u32) -> Result<(), CompileError> {
+fn heap_bs_get_byte(
+    s: &mut Sel,
+    c: u8,
+    dst: ValId,
+    args: &[ValId],
+    ascii_only: bool,
+    slow: u32,
+) -> Result<(), CompileError> {
     let t = s.ri.s0;
-    // The generic call's allocation already spills every live-across value.
-    // With the context as our only non-constant operand, a different GPR is free.
-    let base = s.ri.alloc[usize::from(c == s.ri.alloc[0])];
+    let base = call_scratch(s, args, &[])?;
     let pos_off = boxed_word_offset(SUB_BIN_OFFSET);
     let rem_off = boxed_word_offset(SUB_BIN_SIZE);
 
@@ -218,6 +353,10 @@ fn heap_bs_get_byte(s: &mut Sel, c: u8, dst: ValId, slow: u32) -> Result<(), Com
     emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: t, amt: clear });
     emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: t, amt: clear + 3 });
     emit(s, MachOp::LoadIdx { dst: base, base, index: t, size: 1 });
+    if ascii_only {
+        emit(s, MachOp::CmpRI { a: base, imm: 0x80 });
+        emit(s, MachOp::Jcc { cond: Cond::Uge, label: slow });
+    }
 
     emit(s, MachOp::Load { dst: t, base: c, off: pos_off });
     emit(s, MachOp::AluRI { op: AluOp::Add, dst: t, imm: 8 });
@@ -276,10 +415,13 @@ fn sel_heap_bs(
 ) -> Result<(), CompileError> {
     let slow = new_label(s);
     let done = new_label(s);
+    if *op == PrimOp::BsStartMatch {
+        super::heap_match::start(s, dsts[0], args, slow)?;
+        return emit_prim_slow(s, dsts, op, args, fail, slow, done);
+    }
     let c = heap_bs_context(s, args[0], slow)?;
     let t = s.ri.s0;
     match op {
-        PrimOp::BsStartMatch => put(s, dsts[0], c)?,
         PrimOp::BsGetPosition => {
             emit(s, MachOp::Load { dst: t, base: c, off: boxed_word_offset(SUB_BIN_OFFSET) });
             // Tagging shifts the flag out of the word.
@@ -308,22 +450,18 @@ fn sel_heap_bs(
             }
             put(s, dsts[0], t)?;
         }
-        PrimOp::BsEnsureExactly { bits } => {
+        PrimOp::BsEnsureExactly { bits } | PrimOp::BsTestTail { bits } => {
             emit(s, MachOp::Load { dst: t, base: c, off: boxed_word_offset(SUB_BIN_SIZE) });
             emit(s, MachOp::CmpRI { a: t, imm: *bits as i32 });
             emit(s, MachOp::SetCC { cond: Cond::Eq, dst: t });
             put(s, dsts[0], t)?;
         }
-        PrimOp::BsGet { .. } => heap_bs_get_byte(s, c, dsts[0], slow)?,
+        PrimOp::BsGet { kind, .. } => {
+            heap_bs_get_byte(s, c, dsts[0], args, *kind == crate::ssa::BsKind::Utf8, slow)?;
+        }
         _ => return Err(err("internal: unsupported heap binary primitive")),
     }
-    emit(s, MachOp::Label(done));
-    s.in_cold = true;
-    emit(s, MachOp::Label(slow));
-    sel_prim_generic(s, dsts, op, args, fail)?;
-    emit(s, MachOp::Jmp { label: done });
-    s.in_cold = false;
-    Ok(())
+    emit_prim_slow(s, dsts, op, args, fail, slow, done)
 }
 
 fn can_inline_heap_bs(s: &Sel, op: &PrimOp, args: &[ValId], dsts: &[ValId]) -> bool {
@@ -331,25 +469,25 @@ fn can_inline_heap_bs(s: &Sel, op: &PrimOp, args: &[ValId], dsts: &[ValId]) -> b
         PrimOp::BsStartMatch | PrimOp::BsGetPosition => args.len() == 1 && dsts.len() == 1,
         PrimOp::BsSetPosition => args.len() == 2 && dsts.is_empty(),
         PrimOp::BsEnsureAtLeast { bits, unit } => {
-            args.len() == 1
-                && dsts.len() == 1
-                && *bits <= i32::MAX as u64
-                && (*unit).max(1).is_power_of_two()
+            args.len() == 1 && dsts.len() == 1 && *bits <= i32::MAX as u64 && (*unit).max(1).is_power_of_two()
         }
-        PrimOp::BsEnsureExactly { bits } => {
+        PrimOp::BsEnsureExactly { bits } | PrimOp::BsTestTail { bits } => {
             args.len() == 1 && dsts.len() == 1 && *bits <= i32::MAX as u64
         }
-        PrimOp::BsGet { kind: crate::ssa::BsKind::Integer, unit, flags } => {
+        PrimOp::BsGet {
+            kind: crate::ssa::BsKind::Integer,
+            unit,
+            flags,
+        } => {
             args.len() == 2
                 && dsts.len() == 1
                 && (1..=8).contains(unit)
                 && *flags
-                    & (crate::ssa::BS_FLAG_LITTLE
-                        | crate::ssa::BS_FLAG_SIGNED
-                        | crate::ssa::BS_FLAG_NATIVE)
+                    & (crate::ssa::BS_FLAG_LITTLE | crate::ssa::BS_FLAG_SIGNED | crate::ssa::BS_FLAG_NATIVE)
                     == 0
                 && bs_const_bits(&s.plan.consts, op, args) == 8
         }
+        PrimOp::BsGet { kind: crate::ssa::BsKind::Utf8, .. } => args.len() == 1 && dsts.len() == 1,
         _ => false,
     }
 }
@@ -361,6 +499,14 @@ pub(super) fn sel_prim_fallback(
     args: &[ValId],
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
+    if matches!(op, PrimOp::MapGetElements) && args.len() == 2 && dsts.len() == 1 {
+        if let Some(key) = term_immediate(&s.plan.consts, args[1]) {
+            return sel_flatmap_get(s, dsts, op, args, fail, key);
+        }
+    }
+    if super::heap_match::select(s, dsts, op, args, fail)? {
+        return Ok(());
+    }
     if can_inline_heap_bs(s, op, args, dsts) {
         sel_heap_bs(s, dsts, op, args, fail)
     } else {

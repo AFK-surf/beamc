@@ -36,7 +36,7 @@
 use crate::abi::{GcRootKind, CTX_X_REG_COUNT};
 use crate::ssa::{
     BlockId, BsKind, BsSegment, CmpOp, FloatOp, FuncId, LitNode, PrimOp, SsaBlock, SsaFunction, SsaInstr,
-    SsaProgram, SsaRecordDef, SsaTerm, TypeTest, ValId, ValType,
+    SsaProgram, SsaRecordDef, SsaTerm, ValId, ValType,
 };
 use crate::{CompileError, Target};
 use alloc::string::String;
@@ -415,11 +415,11 @@ pub enum PrimClass {
 /// `PrimOp`s that always go through the generic runtime helper.
 pub fn prim_is_call(op: &PrimOp) -> bool {
     match op {
-        PrimOp::TypeTest(t) => match t {
-            TypeTest::Binary | TypeTest::Bitstring => true,
-            _ => false,
-        },
-        PrimOp::TestArity(_) | PrimOp::IsTaggedTuple { .. } | PrimOp::Cmp(_) => false,
+        // Bitstring and binary tests join the other pure type guards.
+        PrimOp::TypeTest(_)
+        | PrimOp::TestArity(_)
+        | PrimOp::IsTaggedTuple { .. }
+        | PrimOp::Cmp(_) => false,
         // Inline bump allocation / inline header check (`mach::sel_float_box`, `sel_float_unbox`).
         PrimOp::FloatBox | PrimOp::FloatUnbox => false,
         // Hardware floating point / inline conversion and inline BIF fast paths
