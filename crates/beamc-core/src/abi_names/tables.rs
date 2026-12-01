@@ -103,6 +103,9 @@ pub const CODE_OFFSET_TABLE: u32 = 1;
 /// If set in the export header's extra word, the other bits are the byte
 /// displacement from that header to the linked module reflection table.
 pub const CODE_EXPORT_REFLECTION: u32 = 1 << 31;
+/// The reflection displacement is 8-byte aligned. Bit zero marks an aligned
+/// local fun table following the reflection ETF blob.
+pub const CODE_EXPORT_LOCAL_FUNS: u32 = 1;
 
 /// Rows sorted by module atom, followed by concatenated Attr and CInf ETF data.
 /// The header's extra word is the length of the blob following the rows.
@@ -134,6 +137,23 @@ const _: () = {
     assert!(offset_of!(ModuleReflectionEntry, compile_len) == 12);
     assert!(offset_of!(ModuleReflectionEntry, md5) == 16);
 };
+
+// Identities of linked closures, sorted by (x-entry offset, free variable count).
+table_record!(LocalFunEntry, 28, {
+    xentry: u32 = 0,
+    num_free: u32 = 4,
+    mod_atom: u32 = 8,
+    fun_atom: u32 = 12,
+    old_index: u32 = 16,
+    new_index: u32 = 20,
+    old_uniq: u32 = 24,
+});
+
+impl LocalFunEntry {
+    pub fn key(&self) -> (u32, u32) {
+        (self.xentry, self.num_free)
+    }
+}
 
 table_record!(CodeExportEntry, 24, {
     mod_atom: u32 = 0,

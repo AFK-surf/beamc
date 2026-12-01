@@ -18,11 +18,12 @@ use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, record};
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{
-    AtomTableEntry, CodeExportEntry, ExportTableEntry, LiteralAreaHeader, ModuleReflectionEntry, OnLoadEntry,
-    PclnFunction, PclnIndexHeader, PclnLine, PclnParent, PclnTableEntry, RecordTableEntry,
-    RecordTableField, StackMapTableEntry, StackMapTableRoot, TableHeader, CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE,
-    COMPACT_PCLN, LITERAL_OFFSET_TABLE, ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE,
-    ON_LOAD_OTP_BOOT_TABLE, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
+    AtomTableEntry, CodeExportEntry, ExportTableEntry, LiteralAreaHeader, LocalFunEntry,
+    ModuleReflectionEntry, OnLoadEntry, PclnFunction, PclnIndexHeader, PclnLine, PclnParent,
+    PclnTableEntry, RecordTableEntry, RecordTableField, StackMapTableEntry, StackMapTableRoot,
+    TableHeader, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE, COMPACT_PCLN,
+    LITERAL_OFFSET_TABLE, ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE,
+    RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
 use core::mem::{offset_of, size_of};
 use std::borrow::Cow;
@@ -96,6 +97,7 @@ pub struct Program {
 struct ReflectionTable {
     entries: &'static [ModuleReflectionEntry],
     data: &'static [u8],
+    local_funs: &'static [LocalFunEntry],
 }
 
 pub(crate) struct ModuleReflection {
@@ -208,11 +210,19 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     // 3. Exports: borrow the sorted relative table, or index an older absolute table.
     let export_header = &*(d.export_table as *const TableHeader);
     let reflection = if export_header.extra & CODE_EXPORT_REFLECTION != 0 {
-        let offset = (export_header.extra & !CODE_EXPORT_REFLECTION) as usize;
+        let flags = CODE_EXPORT_REFLECTION | CODE_EXPORT_LOCAL_FUNS;
+        let offset = (export_header.extra & !flags) as usize;
         let (entries, len, data) = table(d.export_table + offset);
+        let local_funs = if export_header.extra & CODE_EXPORT_LOCAL_FUNS != 0 {
+            let start = (data as usize + len).next_multiple_of(8);
+            table::<LocalFunEntry>(start).0
+        } else {
+            &[][..]
+        };
         Some(ReflectionTable {
             entries,
             data: core::slice::from_raw_parts(data, len),
+            local_funs,
         })
     } else {
         None
@@ -415,6 +425,18 @@ pub fn fun_owner(addr: usize) -> (Eterm, Eterm) {
         Some(f) => (Eterm::from_atom(f.module), crate::atom!("-fun-")),
         None => (Eterm::from_atom(abi::ATOM_UNDEFINED), crate::atom!("-fun-")),
     }
+}
+
+/// Look up the original identity of a closure by its exact x-entry.
+pub(crate) fn local_fun(code: usize, nfree: u32) -> Option<&'static LocalFunEntry> {
+    let guard = PROGRAM.read().unwrap_or_else(|e| e.into_inner());
+    let program = guard.as_ref()?;
+    let offset = u32::try_from(code.checked_sub(program.desc.code_start)?).ok()?;
+    let rows = program.reflection?.local_funs;
+    let index = rows
+        .binary_search_by_key(&(offset, nfree), LocalFunEntry::key)
+        .ok()?;
+    rows.get(index)
 }
 
 /// Module atom of the compiled code at return address `pc` (e.g. `ctx.saved_pc` of the

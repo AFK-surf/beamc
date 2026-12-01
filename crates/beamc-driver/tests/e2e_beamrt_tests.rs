@@ -180,6 +180,26 @@ fn e2e_linked_module_reflection() {
 }
 
 #[test]
+fn e2e_local_fun_identity_across_linked_modules() {
+    let exe = build_exe(
+        "local_fun_identity",
+        &[
+            e2e_fixture("local_fun_identity.beam"),
+            e2e_fixture("local_fun_neighbor.beam"),
+        ],
+        "local_fun_identity",
+        true,
+    );
+    assert_eq!(
+        lines(&run_exe(&exe, &[])),
+        &[
+            "{local_fun_identity,'-first/1-fun-0-',0,0,128122996,[244,96,14,153,107,130,30,54,124,12,47,13,155,90,69,69]}",
+            "{local_fun_identity,'-second/1-fun-0-',1,1,128122996,[244,96,14,153,107,130,30,54,124,12,47,13,155,90,69,69]}",
+        ]
+    );
+}
+
+#[test]
 fn e2e_wide_bitstring_match_sizes_take_the_failure_edge() {
     for oracle in [false, true] {
         let exe = build_exe(
