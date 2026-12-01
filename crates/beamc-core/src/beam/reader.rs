@@ -124,8 +124,23 @@ pub enum RawVal {
     Small(u64),
     /// Signed value (tag `i`) that fits in `i64`.
     Signed(i64),
-    /// Tag `i` value outside the `i64` range: big-endian two's-complement bytes (minimal).
+    /// Wide integer as minimal big-endian two's-complement bytes.
     Big(Vec<u8>),
+}
+
+fn wide_integer(bytes: &[u8], first: usize, unsigned: bool) -> RawVal {
+    let pad = unsigned && bytes[first] & 0x80 != 0;
+    let len = bytes.len() - first;
+    let mut out = Vec::with_capacity(if pad { len + 1 } else { len });
+    if pad {
+        out.push(0);
+    }
+    let mut i = first;
+    while i < bytes.len() {
+        out.push(bytes[i]);
+        i += 1;
+    }
+    RawVal::Big(out)
 }
 
 /// Decode the integer payload of a compact term whose first byte `b` was already consumed.
@@ -211,20 +226,18 @@ fn read_int_payload_at(
             }
             return Ok(RawVal::Signed(v as i64));
         }
-        let mut out = Vec::with_capacity(n);
-        let mut i = first;
-        while i < bytes.len() {
-            out.push(bytes[i]);
-            i += 1;
-        }
-        Ok(RawVal::Big(out))
+        Ok(wide_integer(bytes, first, false))
     } else {
-        // Unsigned: strip leading zero bytes; must fit in 64 bits.
+        // Untagged integers in operand lists can exceed a machine word.
+        // Other tags identify bounded structural operands.
         let mut first = 0;
         while first < bytes.len() && bytes[first] == 0 {
             first += 1;
         }
         if bytes.len() - first > 8 {
+            if tag == TAG_U {
+                return Ok(wide_integer(bytes, first, true));
+            }
             return Err(rd_err("unsigned operand exceeds 64 bits", start));
         }
         let mut v: u64 = 0;
@@ -388,6 +401,7 @@ pub fn read_arg(r: &mut Reader, depth: u32) -> Result<BeamArg, CompileError> {
         }
         let v = match raw {
             RawVal::Small(v) => v,
+            RawVal::Big(bytes) if tag == TAG_U => return Ok(BeamArg::BigInt(bytes)),
             _ => return Err(rd_err("invalid operand payload", at)),
         };
         match tag {

@@ -152,6 +152,15 @@ fn list_of(a: &BeamArg) -> &[BeamArg] {
     }
 }
 
+fn unsigned_overflow(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::BigInt(bytes) if bytes.len() > 8 && bytes[0] & 0x80 == 0 => {
+            bytes.len() > 9 || bytes[0] != 0
+        }
+        _ => false,
+    }
+}
+
 fn implicit_x(ins: &BeamInstr) -> u32 {
     let a0 = if ins.args.is_empty() {
         0
@@ -2883,21 +2892,30 @@ impl<'a, 'p> FnLift<'a, 'p> {
                 return Err(self.err("truncated bs_match command", idx));
             }
             let name = self.atom_name(&l[k]);
-            if name == "ensure_at_least" {
-                let pop = PrimOp::BsEnsureAtLeast {
-                    bits: self.uarg(&l[k + 1], idx)?,
-                    unit: self.uarg(&l[k + 2], idx)? as u32,
+            if name == "ensure_at_least" || name == "ensure_exactly" {
+                let size = &l[k + 1];
+                let unit = if name == "ensure_at_least" {
+                    Some(self.uarg(&l[k + 2], idx)? as u32)
+                } else {
+                    None
                 };
-                self.test(pop, alloc::vec![ctx_v], fail_lab, idx)?;
-            } else if name == "ensure_exactly" {
-                self.test(
-                    PrimOp::BsEnsureExactly {
-                        bits: self.uarg(&l[k + 1], idx)?,
-                    },
-                    alloc::vec![ctx_v],
-                    fail_lab,
-                    idx,
-                )?;
+                if unsigned_overflow(size) {
+                    // No bitstring can contain this many bits on the target.
+                    let zero = self.const_small(0);
+                    self.test(
+                        PrimOp::Cmp(CmpOp::NeExact),
+                        alloc::vec![zero, zero],
+                        fail_lab,
+                        idx,
+                    )?;
+                } else {
+                    let bits = self.uarg(size, idx)?;
+                    let op = match unit {
+                        Some(unit) => PrimOp::BsEnsureAtLeast { bits, unit },
+                        None => PrimOp::BsEnsureExactly { bits },
+                    };
+                    self.test(op, alloc::vec![ctx_v], fail_lab, idx)?;
+                }
             } else if name == "integer" || name == "binary" {
                 let kind = if name == "integer" {
                     BsKind::Integer

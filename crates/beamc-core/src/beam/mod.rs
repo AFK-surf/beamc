@@ -122,7 +122,7 @@ pub struct LineEntry {
 pub enum BeamArg {
     /// `i` tag: signed integer that fits in `i64`.
     LiteralInt(i64),
-    /// `i` tag: integer outside `i64`; minimal big-endian two's-complement bytes.
+    /// Integer outside the compact `i64`/`u64` range, as minimal big-endian two's complement.
     BigInt(Vec<u8>),
     /// `a` tag (non-zero): 0-based index into `BeamModule::atoms`.
     Atom(u32),
@@ -933,7 +933,11 @@ fn read_args(r: &mut Reader, n: u8) -> Result<Vec<BeamArg>, CompileError> {
 }
 
 /// One generic instruction of the `Code` chunk.
-fn parse_instr(r: &mut Reader, max_opcode: u32) -> Result<BeamInstr, CompileError> {
+fn parse_instr(
+    r: &mut Reader,
+    max_opcode: u32,
+    has_line_table: bool,
+) -> Result<BeamInstr, CompileError> {
     let at = r.pos;
     let opc = r.u8()? as u32;
     let info = match opcodes::op_info(opc) {
@@ -943,7 +947,18 @@ fn parse_instr(r: &mut Reader, max_opcode: u32) -> Result<BeamInstr, CompileErro
     if opc > max_opcode {
         return Err(rd_err("opcode exceeds Code header max_opcode", at));
     }
-    let args = read_args(r, info.arity)?;
+    let mut args = read_args(r, info.arity)?;
+    // OTP stripping can remove the Line chunk while leaving its indices in Code.
+    if !has_line_table {
+        let spec = info.spec.as_bytes();
+        let mut i = 0;
+        while i < spec.len() {
+            if spec[i] == b'N' && matches!(args[i], BeamArg::Unsigned(_)) {
+                args[i] = BeamArg::Unsigned(0);
+            }
+            i += 1;
+        }
+    }
     Ok(BeamInstr {
         opcode: opc as u16,
         args,
@@ -954,18 +969,22 @@ fn parse_instr(r: &mut Reader, max_opcode: u32) -> Result<BeamInstr, CompileErro
 fn parse_code_step(
     r: &mut Reader,
     max_opcode: u32,
+    has_line_table: bool,
     code: &mut Vec<BeamInstr>,
 ) -> Result<bool, CompileError> {
     if r.at_end() {
         return Err(derr("Code chunk ends without int_code_end"));
     }
-    let ins = parse_instr(r, max_opcode)?;
+    let ins = parse_instr(r, max_opcode, has_line_table)?;
     let end = ins.opcode == opcodes::OP_INT_CODE_END;
     code.push(ins);
     Ok(end)
 }
 
-fn parse_code(data: &[u8]) -> Result<(Vec<BeamInstr>, u32, u32, u32, u32), CompileError> {
+fn parse_code(
+    data: &[u8],
+    has_line_table: bool,
+) -> Result<(Vec<BeamInstr>, u32, u32, u32, u32), CompileError> {
     let mut r = Reader::new(data);
     let header_size = r.u32()? as usize;
     if header_size < 16 || header_size > r.remaining() {
@@ -989,7 +1008,7 @@ fn parse_code(data: &[u8]) -> Result<(Vec<BeamInstr>, u32, u32, u32, u32), Compi
     let mut err: Option<CompileError> = None;
     let mut ended = false;
     while !ended {
-        match parse_code_step(&mut r, max_opcode, &mut code) {
+        match parse_code_step(&mut r, max_opcode, has_line_table, &mut code) {
             Ok(end) => ended = end,
             Err(e) => {
                 err = Some(e);
@@ -1179,7 +1198,8 @@ pub fn decode_module(bytes: &[u8]) -> Result<BeamModule, CompileError> {
     if chunks.impt.is_none() || chunks.expt.is_none() {
         return Err(derr("missing ImpT/ExpT chunk"));
     }
-    let (code, max_opcode, label_count, function_count, code_format) = parse_code(code_data)?;
+    let (code, max_opcode, label_count, function_count, code_format) =
+        parse_code(code_data, chunks.line.is_some())?;
     let exports = parse_exports(chunk_data(bytes, chunks.expt), &atoms)?;
     let locals = parse_exports(chunk_data(bytes, chunks.loct), &atoms)?;
     let imports = parse_imports(chunk_data(bytes, chunks.impt), &atoms)?;
