@@ -24,6 +24,7 @@ import BeamcProofs.Spec.Value
 import BeamcProofs.Spec.BeamSpec
 import BeamcProofs.Spec.SsaSpec
 import BeamcProofs.Spec.MachSpec
+import BeamcProofs.Sim.SsaToMach
 import BeamcProofs.Frontend
 import BeamcProofs.Ssa.VerifyCommon
 import BeamcProofs.Ssa.VerifyReds
