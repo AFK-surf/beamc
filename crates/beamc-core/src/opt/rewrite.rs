@@ -347,7 +347,9 @@ pub fn remove_unreachable(f: &mut SsaFunction) {
     if next as usize == n {
         return;
     }
-    let mut old = core::mem::take(&mut f.blocks);
+    // Aeneas models `replace` and `Vec::new`.
+    #[allow(clippy::mem_replace_with_default)]
+    let mut old = core::mem::replace(&mut f.blocks, Vec::new());
     let mut nb = Vec::with_capacity(next as usize);
     b = 0;
     while b < n {

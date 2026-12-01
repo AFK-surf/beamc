@@ -126,6 +126,10 @@ slice_starts() {
       echo "crate::ssa::verify::verify_code"
       # Module-sensitive BIF guard used by cross-module inlining.
       echo "crate::opt::inline::loads_nif"
+      echo "crate::opt::tco::tco"
+      echo "crate::opt::fold::fold_instr"
+      echo "crate::opt::cfg::reachable_set"
+      echo "crate::opt::rewrite::remove_unreachable"
       ;;
     beam)
       # V1 frontend: `.beam` container, chunk parsers, compact-term reader, ETF, zlib, and
