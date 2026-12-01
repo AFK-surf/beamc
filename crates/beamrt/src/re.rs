@@ -154,6 +154,8 @@ fn translate(src: &[u8], f: &Flags) -> Result<String, String> {
     };
     let mut i = 0;
     let mut class_start = None;
+    let mut extended = f.extended;
+    let mut groups = Vec::new();
     while i < chars.len() {
         let c = chars[i];
         if c == '\\' && i + 1 < chars.len() {
@@ -196,17 +198,49 @@ fn translate(src: &[u8], f: &Flags) -> Result<String, String> {
             }
         } else if c == '[' {
             class_start = Some(i + 1 + usize::from(chars.get(i + 1) == Some(&'^')));
-        } else if c == '#' && f.extended {
+        } else if c == '#' && extended {
             while i < chars.len() && chars[i] != '\n' {
                 push(&mut out, chars[i], false);
                 i += 1;
             }
             continue;
+        } else if c == '(' {
+            if let Some((len, scoped, mode)) = inline_extended(&chars[i..], extended) {
+                if scoped {
+                    groups.push(extended);
+                }
+                extended = mode;
+                out.extend(&chars[i..i + len]);
+                i += len;
+                continue;
+            }
+            groups.push(extended);
+        } else if c == ')' {
+            extended = groups.pop().unwrap_or(extended);
         }
         push(&mut out, c, false);
         i += 1;
     }
     Ok(out)
+}
+
+// An inline flag group can change extended mode for its own subexpression or
+// for the rest of the enclosing group. Brackets inside its comments are text.
+fn inline_extended(chars: &[char], mut extended: bool) -> Option<(usize, bool, bool)> {
+    if !chars.starts_with(&['(', '?']) {
+        return None;
+    }
+    let mut enable = true;
+    for (i, flag) in chars.iter().enumerate().skip(2) {
+        match flag {
+            'x' => extended = enable,
+            '-' => enable = false,
+            'i' | 'm' | 's' | 'U' | 'u' | 'R' => {}
+            ':' | ')' if i > 2 => return Some((i + 1, *flag == ':', extended)),
+            _ => return None,
+        }
+    }
+    None
 }
 
 fn posix_class_len(chars: &[char]) -> Option<usize> {
