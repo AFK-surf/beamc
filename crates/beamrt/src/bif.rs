@@ -16,7 +16,7 @@ use crate::process::{Proc, Process, Trap};
 use crate::record;
 use crate::scheduler;
 use crate::term::{self, Eterm};
-use crate::{bif_apps, closed_world_bifs, code_reg, process_request};
+use crate::{bif_apps, bif_ext, closed_world_bifs, code_reg, exports, process_request};
 use beamc_core::abi;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -2386,7 +2386,6 @@ beamc_core::closed_world_overrides! { bifs,
     "erlang":"timestamp"/0 => b_timestamp, "erlang":"unique_integer"/0 => b_unique_integer, "erlang":"unique_integer"/1 => b_unique_integer,
     "erlang":"phash2"/1 => crate::otp_hash::phash2, "erlang":"phash2"/2 => crate::otp_hash::phash2,
     "erlang":"garbage_collect"/0 => b_garbage_collect, "erlang":"yield"/0 => b_yield,
-    "erlang":"hibernate"/0 => crate::exports::hibernate_wait,
     "erlang":"hibernate"/3 => crate::exports::hibernate,
     "erlang":"process_info"/2 => crate::process_request::process_info,
     "erlang":"put"/2 => b_put, "erlang":"get"/1 => b_get1, "erlang":"get"/0 => b_get0, "erlang":"get_keys"/0 => b_get_keys,
@@ -2457,9 +2456,8 @@ beamc_core::closed_world_overrides! { bifs,
     "persistent_term":"info"/0 => crate::bif_ext::pt_info, "atomics":"new"/2 => crate::bif_ext::atomics_new, "atomics":"get"/2 => crate::bif_ext::atomics_get,
     "atomics":"put"/3 => crate::bif_ext::atomics_put, "atomics":"add"/3 => crate::bif_ext::atomics_add, "atomics":"add_get"/3 => crate::bif_ext::atomics_add_get,
     "atomics":"sub"/3 => crate::bif_ext::atomics_sub, "atomics":"sub_get"/3 => crate::bif_ext::atomics_sub_get, "atomics":"exchange"/3 => crate::bif_ext::atomics_exchange,
-    "atomics":"compare_exchange"/4 => crate::bif_ext::atomics_compare_exchange, "atomics":"info"/1 => crate::bif_ext::atomics_info, "counters":"new"/2 => crate::bif_ext::counters_new,
-    "counters":"get"/2 => crate::bif_ext::counters_get, "counters":"put"/3 => crate::bif_ext::counters_put, "counters":"add"/3 => crate::bif_ext::counters_add,
-    "counters":"sub"/3 => crate::bif_ext::counters_sub, "counters":"info"/1 => crate::bif_ext::counters_info, "erlang":"term_to_binary"/1 => crate::bif_ext::term_to_binary,
+    "atomics":"compare_exchange"/4 => crate::bif_ext::atomics_compare_exchange, "atomics":"info"/1 => crate::bif_ext::atomics_info,
+    "erlang":"term_to_binary"/1 => crate::bif_ext::term_to_binary,
     "erlang":"term_to_binary"/2 => crate::bif_ext::term_to_binary, "erlang":"binary_to_term"/1 => crate::bif_ext::binary_to_term, "erlang":"binary_to_term"/2 => crate::bif_ext::binary_to_term,
     "erlang":"error"/2 => crate::bif_ext::error_2, "erlang":"error"/3 => crate::bif_ext::error_2, "erlang":"list_to_bitstring"/1 => crate::bif_ext::list_to_bitstring,
     "binary":"split"/2 => crate::bif_ext::binary_split, "binary":"split"/3 => crate::bif_ext::binary_split, "binary":"match"/2 => crate::bif_ext::binary_match, "binary":"compile_pattern"/1 => crate::bif_ext::binary_compile_pattern,
@@ -2603,7 +2601,6 @@ beamc_core::closed_world_overrides! { bifs,
     "erts_internal":"is_process_executing_dirty"/1 => crate::scheduler::is_process_executing_dirty,
     "erts_internal":"list_to_integer"/2 => crate::bif_apps::list_to_integer_prefix,
     "string":"list_to_float"/1 => crate::bif_apps::list_to_float_prefix,
-    "prim_tty":"isatty"/1 => crate::bif_apps::isatty,
     "erlang":"list_to_port"/1 => crate::bif_apps::list_to_port, "erlang":"list_to_ref"/1 => crate::bif_apps::list_to_ref,
     "erlang":"ports"/0 => crate::port::ports,
     "erlang":"port_get_data"/1 => crate::port::get_data, "erlang":"port_set_data"/2 => crate::port::set_data,

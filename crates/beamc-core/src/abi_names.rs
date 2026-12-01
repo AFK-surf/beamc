@@ -60,7 +60,8 @@ pub mod sync_bif;
 pub const PRIM_BRANCH_ONLY: u64 = 1 << 32;
 
 
-// These OTP entry points use native metadata inside a closed-world program.
+// These OTP entry points must use the runtime implementation even when their
+// Erlang definitions are linked into a closed-world program.
 // Share the overridden MFAs between the compiler and the runtime registry.
 #[doc(hidden)]
 #[macro_export]
@@ -81,6 +82,17 @@ macro_rules! closed_world_overrides {
             "init":"get_arguments"/0 => bif_apps::init_get_arguments,
             "init":"get_argument"/1 => bif_apps::init_get_argument,
             "init":"get_plain_arguments"/0 => b_plain_arguments,
+            // The ERTS loader rewrites hibernate/0's recursive BEAM stub.
+            "erlang":"hibernate"/0 => exports::hibernate_wait,
+            // A built-in runtime fallback for the preloaded module's NIF stub.
+            "prim_tty":"isatty"/1 => bif_apps::isatty,
+            // All callers must use the same runtime representation of a counter.
+            "counters":"add"/3 => bif_ext::counters_add,
+            "counters":"get"/2 => bif_ext::counters_get,
+            "counters":"info"/1 => bif_ext::counters_info,
+            "counters":"new"/2 => bif_ext::counters_new,
+            "counters":"put"/3 => bif_ext::counters_put,
+            "counters":"sub"/3 => bif_ext::counters_sub,
             "init":"fetch_loaded"/0 => code_reg::fetch_loaded;
             $($other)*
         }
