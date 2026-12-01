@@ -223,6 +223,19 @@ fn decode_real_otp29_fixtures() {
 }
 
 #[test]
+fn on_load_marker_registers_the_function_in_the_startup_table() {
+    let module = load(&local_fixture("on_load_code.beam"));
+    let (fun, arity) = module.on_load.expect("decode the Code on_load marker");
+    assert_eq!((module.atoms[fun as usize].as_str(), arity), ("init", 0));
+
+    let program = lift(vec![module]);
+    assert_eq!(
+        program.on_load,
+        [func(&program, "on_load_code", "init", 0).id]
+    );
+}
+
+#[test]
 fn native_record_recs_chunk_eep79() {
     let m = load(&root_fixture("native_rec"));
     assert_eq!(m.records.len(), 1);
