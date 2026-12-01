@@ -6,6 +6,8 @@ import BeamcProofs.ScalarEval
 import BeamcProofs.BitDecode
 import BeamcProofs.EmitCommon
 import BeamcProofs.Abi
+import BeamcProofs.Abi.PclnLookup
+import BeamcProofs.Abi.StackMapLookup
 import BeamcProofs.EncodeAArch64
 import BeamcProofs.EncodeAArch64.Emitter
 import BeamcProofs.EncodeAArch64.Bitmask
@@ -51,6 +53,8 @@ import BeamcProofs.Sim.MachToIsa.X86Program
 import BeamcProofs.Sim.MachToIsa.RedsBridge
 import BeamcProofs.Sim.EndToEnd
 import BeamcProofs.Sim.EndToEnd.FullTrace
+import BeamcProofs.Sim.EndToEnd.NativeNifProvenance
+import BeamcProofs.Sim.MachToIsa.A64BranchIsland
 import BeamcProofs.Sim.EndToEnd.LinkedExamples
 import BeamcProofs.Sim.MachToIsa.FunctionFixup
 import BeamcProofs.Sim.MachToIsa.FloatSlowPath
