@@ -775,7 +775,7 @@ fn encode_function(
         bad: false,
     };
     let table_offsets = super::native::emit_compact_ops!(
-        &mut p.e, &mut st, f, p.prim_base, emit_native_op, x86_grow_stack
+        &mut p.e, &mut st, f, p.prim_base, emit_op, x86_grow_stack
     );
     if st.bad {
         return Err(enc_err("x86-64: undefined or out-of-range label"));
@@ -831,31 +831,6 @@ fn emit_jump_table(e: &mut X86Emitter, base: u8, size: usize) -> u32 {
     e.buf.resize(start + 4 * size, 0);
     patch_u32(&mut e.buf, lea, (start - (lea + 4)) as u32);
     start as u32
-}
-
-/// A backward branch can use its exact distance as soon as its label is bound.
-/// Forward branches keep the fixed-width encoding used by the label fixups.
-fn emit_native_op(
-    e: &mut X86Emitter,
-    st: &mut OpsState,
-    ops: &[MachOp],
-    i: usize,
-    prim_base: u32,
-) -> usize {
-    let (label, opcode) = match ops[i] {
-        MachOp::Jmp { label } => (label, 0xEB),
-        MachOp::Jcc { cond, label } => (label, 0x70 | cond_code(cond)),
-        _ => return emit_op(e, st, ops, i, prim_base),
-    };
-    let offset = st.labels.get(label as usize)
-        .filter(|&&target| target != u32::MAX)
-        .and_then(|&target| i8::try_from(i64::from(target) - (e.buf.len() as i64 + 2)).ok());
-    if let Some(offset) = offset {
-        e.b(opcode);
-        e.b(offset as u8);
-        return 1;
-    }
-    emit_op(e, st, ops, i, prim_base)
 }
 
 /// `uint64_t beamc_cabi__m__f__a(ProcessCtx *ctx, uint64_t a0, ...)`: saves callee-saved
