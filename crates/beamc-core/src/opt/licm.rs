@@ -39,13 +39,27 @@ fn speculatable(p: &SsaProgram, fi: usize, fx: &Facts, i: &SsaInstr) -> bool {
             dst,
             overflow: None,
             ..
-        } => f.val_types[dst.0 as usize] == ValType::I64,
+        } => matches!(f.val_types[dst.0 as usize], ValType::I64),
         SsaInstr::TupleGet { tuple, idx, .. } => match fx.val(fi, *tuple) {
             ValFact::Tuple { arity } => *idx < arity,
             _ => false,
         },
         _ => false,
     }
+}
+
+fn only_jump_to(block: &SsaBlock, header: usize) -> bool {
+    let jump_only =
+        matches!(&block.term, SsaTerm::Jump { target, .. } if target.0 as usize == header);
+    let mut side_exit = false;
+    let mut i = 0;
+    while i < block.instrs.len() {
+        if let Some(target) = ir::instr_side_exit(&block.instrs[i]) {
+            side_exit |= target.0 as usize == header;
+        }
+        i += 1;
+    }
+    jump_only && !side_exit
 }
 
 /// Find or create a preheader for loop header `h` with body `body`; returns its index.
@@ -71,20 +85,7 @@ pub fn preheader(
     }
     if outside.len() == 1 {
         let pr = outside[0] as usize;
-        let f = &p.functions[fi];
-        let jump_only =
-            matches!(&f.blocks[pr].term, SsaTerm::Jump { target, .. } if target.0 as usize == h);
-        let mut side_to_h = false;
-        let mut i = 0;
-        while i < f.blocks[pr].instrs.len() {
-            if let Some(t) = ir::instr_side_exit(&f.blocks[pr].instrs[i]) {
-                if t.0 as usize == h {
-                    side_to_h = true;
-                }
-            }
-            i += 1;
-        }
-        if jump_only && !side_to_h {
+        if only_jump_to(&p.functions[fi].blocks[pr], h) {
             return Some(pr);
         }
     }
@@ -207,14 +208,18 @@ pub fn licm(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
                     let mut c = 0;
                     while c < candidates.len() {
                         let (b, i) = candidates[c];
-                        taken.push(f.blocks[b as usize].instrs[i as usize].clone());
+                        taken.push(core::mem::replace(
+                            &mut f.blocks[b as usize].instrs[i as usize],
+                            SsaInstr::RecvRemove,
+                        ));
                         c += 1;
                     }
                     // Remove from their blocks (rebuild lists without the moved indices).
                     let mut b = 0;
                     while b < f.blocks.len() {
                         if body.contains(b) {
-                            let old = core::mem::take(&mut f.blocks[b].instrs);
+                            #[allow(clippy::mem_replace_with_default)]
+                            let mut old = core::mem::replace(&mut f.blocks[b].instrs, Vec::new());
                             let mut keep = Vec::with_capacity(old.len());
                             let mut i = 0;
                             while i < old.len() {
@@ -229,7 +234,7 @@ pub fn licm(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
                                     q += 1;
                                 }
                                 if !is_c {
-                                    keep.push(old[i].clone());
+                                    keep.push(core::mem::replace(&mut old[i], SsaInstr::RecvRemove));
                                 }
                                 i += 1;
                             }
@@ -239,7 +244,9 @@ pub fn licm(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
                     }
                     let mut q = 0;
                     while q < taken.len() {
-                        f.blocks[ph].instrs.push(taken[q].clone());
+                        f.blocks[ph]
+                            .instrs
+                            .push(core::mem::replace(&mut taken[q], SsaInstr::RecvRemove));
                         q += 1;
                     }
                     hoisted += taken.len() as u32;
@@ -250,6 +257,15 @@ pub fn licm(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     hoisted
 }
 
+fn defined_in_loop(definition: &DefSite, body: &BitSet) -> bool {
+    match *definition {
+        DefSite::Param { block, .. } | DefSite::Instr { block, .. } => {
+            body.contains(block as usize)
+        }
+        _ => true,
+    }
+}
+
 fn operands_invariant(defs: &[DefSite], body: &BitSet, moved: &BitSet, i: &SsaInstr) -> bool {
     let mut uses: Vec<ValId> = Vec::new();
     ir::instr_uses(i, &mut uses);
@@ -257,15 +273,8 @@ fn operands_invariant(defs: &[DefSite], body: &BitSet, moved: &BitSet, i: &SsaIn
     let mut k = 0;
     while k < uses.len() {
         let v = uses[k].0 as usize;
-        if !moved.contains(v) {
-            let inside = match defs[v] {
-                DefSite::Param { block, .. } => body.contains(block as usize),
-                DefSite::Instr { block, .. } => body.contains(block as usize),
-                _ => true,
-            };
-            if inside {
-                ok = false;
-            }
+        if !moved.contains(v) && defined_in_loop(&defs[v], body) {
+            ok = false;
         }
         k += 1;
     }

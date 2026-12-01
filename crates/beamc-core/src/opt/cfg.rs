@@ -544,9 +544,7 @@ pub fn build_seg(f: &SsaFunction) -> SegCfg {
         let mut i = 0;
         while i < blk.instrs.len() {
             iseg.push(cur);
-            if ir::instr_side_exit(&blk.instrs[i]).is_some() {
-                cur += 1;
-            }
+            cur += ir::instr_side_exit(&blk.instrs[i]).is_some() as u32;
             i += 1;
         }
         total = cur + 1;

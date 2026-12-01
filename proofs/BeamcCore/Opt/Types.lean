@@ -415,6 +415,18 @@ structure mach.NothrowSummary where
   «local» : Bool
   callees : alloc.vec.Vec Std.U32
 
+/-- [beamc_core::opt::cfg::Cfg]
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 12:0-25:1
+    Visibility: public -/
+structure opt.cfg.Cfg where
+  succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)
+  preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)
+  rpo : alloc.vec.Vec Std.U32
+  rpo_index : alloc.vec.Vec Std.U32
+  idom : alloc.vec.Vec Std.U32
+  dom_pre : alloc.vec.Vec Std.U32
+  dom_last : alloc.vec.Vec Std.U32
+
 /-- [beamc_core::opt::cfg::Dedup]
     Source: 'crates/beamc-core/src/opt/cfg.rs', lines 44:0-47:1
     Visibility: public -/
@@ -435,8 +447,19 @@ structure opt.util.Stack (T : Type _) where
 structure opt.util.BitSet where
   words : alloc.vec.Vec Std.U64
 
+/-- [beamc_core::opt::cfg::SegCfg]
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 475:0-487:1
+    Visibility: public -/
+structure opt.cfg.SegCfg where
+  seg_start : alloc.vec.Vec Std.U32
+  ibase : alloc.vec.Vec Std.U32
+  iseg : alloc.vec.Vec Std.U32
+  total : Std.U32
+  dom_pre : alloc.vec.Vec Std.U32
+  dom_last : alloc.vec.Vec Std.U32
+
 /-- [beamc_core::opt::cfg::DefSite]
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 820:0-832:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 818:0-830:1
     Visibility: public -/
 @[discriminant isize]
 inductive opt.cfg.DefSite where
@@ -444,6 +467,14 @@ inductive opt.cfg.DefSite where
 | Param : Std.U32 → Std.U32 → opt.cfg.DefSite
 | Instr : Std.U32 → Std.U32 → opt.cfg.DefSite
 | Multi : opt.cfg.DefSite
+
+/-- [beamc_core::opt::cfg::Loops]
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 922:0-927:1
+    Visibility: public -/
+structure opt.cfg.Loops where
+  headers : alloc.vec.Vec Std.U32
+  bodies : alloc.vec.Vec opt.util.BitSet
+  depth : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::witness::NoEscapeParam]
     Source: 'crates/beamc-core/src/witness.rs', lines 117:0-120:1
@@ -568,6 +599,23 @@ structure opt.facts.Marks where
   set : opt.util.BitSet
   dense : Bool
   list : alloc.vec.Vec Std.U32
+
+/-- [beamc_core::opt::gvn::Key]
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 12:0-18:1 -/
+structure opt.gvn.Key where
+  op : Std.U8
+  ty : Std.U8
+  a : Std.U64
+  b : Std.U64
+  c : Std.U64
+
+/-- [beamc_core::opt::gvn::Entry]
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 228:0-233:1 -/
+structure opt.gvn.Entry where
+  key : opt.gvn.Key
+  val : ssa.ValId
+  block : Std.U32
+  idx : Std.U32
 
 /-- [beamc_core::witness::PhysLoc]
     Source: 'crates/beamc-core/src/witness.rs', lines 52:0-55:1

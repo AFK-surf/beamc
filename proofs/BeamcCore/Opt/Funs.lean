@@ -1606,6 +1606,22 @@ def opt.cfg.all_succs
   opt.cfg.all_succs_loop f.id f.mod_atom f.fun_atom f.arity f.conv
     f.param_types f.ret_types f.blocks f.val_types n succs d 0#usize
 
+/-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::top_mut]:
+    Source: 'crates/beamc-core/src/opt/util.rs', lines 121:4-123:5
+    Visibility: public -/
+def opt.util.Stack.top_mut
+  {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
+  (self : opt.util.Stack T) :
+  Result (T × (T → opt.util.Stack T))
+  := do
+  let i ← self.len - 1#usize
+  let (t, index_mut_back) ←
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice T)
+      self.items i
+  let back := fun t1 => let v := index_mut_back t1
+                        { self with items := v }
+  ok (t, back)
+
 /-- [beamc_core::opt::util::{beamc_core::opt::util::Stack<T>}::take]:
     Source: 'crates/beamc-core/src/opt/util.rs', lines 116:4-119:5
     Visibility: public -/
@@ -1659,6 +1675,139 @@ def opt.util.Stack.new
   := do
   ok { items := (alloc.vec.Vec.new T), len := 0#usize }
 
+/-- [beamc_core::opt::cfg::intersect]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 442:8-444:9 -/
+@[rust_loop_body]
+def opt.cfg.intersect_loop0_loop0.body
+  (idom : Slice Std.U32) (rpo_index : Slice Std.U32) (y : Std.U32)
+  (x : Std.U32) :
+  Result (ControlFlow Std.U32 Std.U32)
+  := do
+  let i ← lift (UScalar.cast .Usize x)
+  let i1 ← Slice.index_usize rpo_index i
+  let i2 ← lift (UScalar.cast .Usize y)
+  let i3 ← Slice.index_usize rpo_index i2
+  if i1 > i3
+  then
+    let i4 ← lift (UScalar.cast .Usize x)
+    let x1 ← Slice.index_usize idom i4
+    ok (cont x1)
+  else ok (done x)
+
+/-- [beamc_core::opt::cfg::intersect]: loop 1:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 442:8-444:9 -/
+@[rust_loop]
+def opt.cfg.intersect_loop0_loop0
+  (idom : Slice Std.U32) (rpo_index : Slice Std.U32) (x : Std.U32)
+  (y : Std.U32) :
+  Result Std.U32
+  := do
+  loop
+    (fun x1 => opt.cfg.intersect_loop0_loop0.body idom rpo_index y x1)
+    x
+
+/-- [beamc_core::opt::cfg::intersect]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 445:8-447:9 -/
+@[rust_loop_body]
+def opt.cfg.intersect_loop0_loop1.body
+  (idom : Slice Std.U32) (rpo_index : Slice Std.U32) (x : Std.U32)
+  (y : Std.U32) :
+  Result (ControlFlow Std.U32 Std.U32)
+  := do
+  let i ← lift (UScalar.cast .Usize y)
+  let i1 ← Slice.index_usize rpo_index i
+  let i2 ← lift (UScalar.cast .Usize x)
+  let i3 ← Slice.index_usize rpo_index i2
+  if i1 > i3
+  then
+    let i4 ← lift (UScalar.cast .Usize y)
+    let y1 ← Slice.index_usize idom i4
+    ok (cont y1)
+  else ok (done y)
+
+/-- [beamc_core::opt::cfg::intersect]: loop 2:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 445:8-447:9 -/
+@[rust_loop]
+def opt.cfg.intersect_loop0_loop1
+  (idom : Slice Std.U32) (rpo_index : Slice Std.U32) (x : Std.U32)
+  (y : Std.U32) :
+  Result Std.U32
+  := do
+  loop
+    (fun y1 => opt.cfg.intersect_loop0_loop1.body idom rpo_index x y1)
+    y
+
+/-- [beamc_core::opt::cfg::intersect]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 441:4-448:5 -/
+@[rust_loop_body]
+def opt.cfg.intersect_loop0.body
+  (idom : Slice Std.U32) (rpo_index : Slice Std.U32) (x : Std.U32)
+  (y : Std.U32) :
+  Result (ControlFlow (Std.U32 × Std.U32) Std.U32)
+  := do
+  if x != y
+  then
+    let x1 ← opt.cfg.intersect_loop0_loop0 idom rpo_index x y
+    let y1 ← opt.cfg.intersect_loop0_loop1 idom rpo_index x1 y
+    ok (cont (x1, y1))
+  else ok (done x)
+
+/-- [beamc_core::opt::cfg::intersect]: loop 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 441:4-448:5 -/
+@[rust_loop]
+def opt.cfg.intersect_loop0
+  (idom : Slice Std.U32) (rpo_index : Slice Std.U32) (x : Std.U32)
+  (y : Std.U32) :
+  Result Std.U32
+  := do
+  loop
+    (fun (x1, y1) => opt.cfg.intersect_loop0.body idom rpo_index x1 y1)
+    (x, y)
+
+/-- [beamc_core::opt::cfg::intersect]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 438:0-450:1 -/
+@[reducible]
+def opt.cfg.intersect
+  (idom : Slice Std.U32) (rpo_index : Slice Std.U32) (a : Std.U32)
+  (b : Std.U32) :
+  Result Std.U32
+  := do
+  opt.cfg.intersect_loop0 idom rpo_index a b
+
+/-- [beamc_core::opt::cfg::reverse_in_place]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 220:4-223:5 -/
+@[rust_loop_body]
+def opt.cfg.reverse_in_place_loop.body
+  (m : Std.Usize) (v : Slice Std.U32) (i : Std.Usize) :
+  Result (ControlFlow ((Slice Std.U32) × Std.Usize) (Slice Std.U32))
+  := do
+  let i1 ← m / 2#usize
+  if i < i1
+  then
+    let i2 ← m - 1#usize
+    let i3 ← i2 - i
+    let v1 ← core.slice.Slice.swap v i i3
+    let i4 ← i + 1#usize
+    ok (cont (v1, i4))
+  else ok (done v)
+
+/-- [beamc_core::opt::cfg::reverse_in_place]: loop 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 220:4-223:5 -/
+@[rust_loop]
+def opt.cfg.reverse_in_place_loop
+  (v : Slice Std.U32) (m : Std.Usize) (i : Std.Usize) :
+  Result (Slice Std.U32)
+  := do
+  loop
+    (fun (v1, i1) => opt.cfg.reverse_in_place_loop.body m v1 i1)
+    (v, i)
+
+/-- [beamc_core::opt::cfg::reverse_in_place]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 217:0-224:1 -/
+def opt.cfg.reverse_in_place (v : Slice Std.U32) : Result (Slice Std.U32) := do
+  let m := Slice.len v
+  opt.cfg.reverse_in_place_loop v m 0#usize
+
 /-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::insert]:
     Source: 'crates/beamc-core/src/opt/util.rs', lines 27:4-36:5
     Visibility: public -/
@@ -1695,6 +1844,1196 @@ def opt.util.BitSet.new (n : Std.Usize) : Result opt.util.BitSet := do
     alloc.vec.Vec.resize core.clone.CloneU64 (alloc.vec.Vec.new Std.U64) i
       0#u64
   ok { words }
+
+/-- [beamc_core::opt::cfg::post_order]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 198:8-211:9 -/
+@[rust_loop_body]
+def opt.cfg.post_order_loop.body
+  (succs : Slice (alloc.vec.Vec Std.U32)) (post : alloc.vec.Vec Std.U32)
+  (visited : opt.util.BitSet) (st : opt.util.Stack (Std.U32 × Std.U32)) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × opt.util.BitSet ×
+    (opt.util.Stack (Std.U32 × Std.U32))) (alloc.vec.Vec Std.U32))
+  := do
+  let b ← opt.util.Stack.is_empty (BuiltinCopy (Std.U32 × Std.U32)) st
+  if b
+  then ok (done post)
+  else
+    let ((blk, k), top_mut_back) ←
+      opt.util.Stack.top_mut (BuiltinCopy (Std.U32 × Std.U32)) st
+    let i ← lift (UScalar.cast .Usize k)
+    let i1 ← lift (UScalar.cast .Usize blk)
+    let v ← Slice.index_usize succs i1
+    let i2 := alloc.vec.Vec.len v
+    if i < i2
+    then
+      let i3 ← k + 1#u32
+      let i4 ← lift (UScalar.cast .Usize blk)
+      let v1 ← Slice.index_usize succs i4
+      let i5 ← lift (UScalar.cast .Usize k)
+      let s ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v1
+          i5
+      let i6 ← lift (UScalar.cast .Usize s)
+      let (b1, visited1) ← opt.util.BitSet.insert visited i6
+      if b1
+      then
+        let st1 := top_mut_back (blk, i3)
+        let st2 ←
+          opt.util.Stack.push (BuiltinCopy (Std.U32 × Std.U32)) st1 (s, 0#u32)
+        ok (cont (post, visited1, st2))
+      else let st1 := top_mut_back (blk, i3)
+           ok (cont (post, visited1, st1))
+    else
+      let post1 ← alloc.vec.Vec.push post blk
+      let st1 := top_mut_back (blk, k)
+      let (_, st2) ←
+        opt.util.Stack.take (BuiltinCopy (Std.U32 × Std.U32)) st1
+      ok (cont (post1, visited, st2))
+
+/-- [beamc_core::opt::cfg::post_order]: loop 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 198:8-211:9 -/
+@[rust_loop]
+def opt.cfg.post_order_loop
+  (succs : Slice (alloc.vec.Vec Std.U32)) (post : alloc.vec.Vec Std.U32)
+  (visited : opt.util.BitSet) (st : opt.util.Stack (Std.U32 × Std.U32)) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (post1, visited1, st1) => opt.cfg.post_order_loop.body succs post1
+      visited1 st1)
+    (post, visited, st)
+
+/-- [beamc_core::opt::cfg::post_order]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 190:0-214:1 -/
+def opt.cfg.post_order
+  (succs : Slice (alloc.vec.Vec Std.U32)) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  let n := Slice.len succs
+  let post := alloc.vec.Vec.with_capacity Std.U32 n
+  let visited ← opt.util.BitSet.new n
+  if n > 0#usize
+  then
+    let st ← opt.util.Stack.new (BuiltinCopy (Std.U32 × Std.U32))
+    let (_, visited1) ← opt.util.BitSet.insert visited 0#usize
+    let st1 ←
+      opt.util.Stack.push (BuiltinCopy (Std.U32 × Std.U32)) st (0#u32, 0#u32)
+    opt.cfg.post_order_loop succs post visited1 st1
+  else ok post
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 302:8-305:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop0_loop0.body
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (b : Std.Usize)
+  (indeg : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let v ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      Std.U32)) succs b
+  let i := alloc.vec.Vec.len v
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v k
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let (i3, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        indeg i2
+    let i4 ← i3 + 1#u32
+    let k1 ← k + 1#usize
+    let indeg1 := index_mut_back i4
+    ok (cont (indeg1, k1))
+  else ok (done indeg)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 1:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 302:8-305:9
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop0_loop0
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (indeg1, k1) => opt.cfg.build_graph_loop0_loop0.body succs b indeg1
+      k1)
+    (indeg, k)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 300:4-307:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop0.body
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (n : Std.Usize)
+  (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if b < n
+  then
+    let indeg1 ← opt.cfg.build_graph_loop0_loop0 succs indeg b 0#usize
+    let b1 ← b + 1#usize
+    ok (cont (indeg1, b1))
+  else ok (done indeg)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 300:4-307:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop0
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (n : Std.Usize)
+  (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (indeg1, b1) => opt.cfg.build_graph_loop0.body succs n indeg1 b1)
+    (indeg, b)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 310:4-313:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop1.body
+  (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize)
+  (preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec (alloc.vec.Vec Std.U32)))
+    (alloc.vec.Vec (alloc.vec.Vec Std.U32)))
+  := do
+  if b < n
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) indeg
+        b
+    let i1 ← lift (UScalar.cast .Usize i)
+    let v := alloc.vec.Vec.with_capacity Std.U32 i1
+    let preds1 ← alloc.vec.Vec.push preds v
+    let b1 ← b + 1#usize
+    ok (cont (b1, preds1))
+  else ok (done preds)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 2:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 310:4-313:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop1
+  (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize)
+  (preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)) :
+  Result (alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (b1, preds1) => opt.cfg.build_graph_loop1.body n indeg b1 preds1)
+    (b, preds)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 4:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 317:8-321:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop2_loop0.body
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (b : Std.Usize)
+  (preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (alloc.vec.Vec Std.U32)) × Std.Usize)
+    (alloc.vec.Vec (alloc.vec.Vec Std.U32)))
+  := do
+  let v ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      Std.U32)) succs b
+  let i := alloc.vec.Vec.len v
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v k
+    let s ← lift (UScalar.cast .Usize i1)
+    let (v1, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        (alloc.vec.Vec Std.U32)) preds s
+    let i2 ← lift (UScalar.cast .U32 b)
+    let v2 ← alloc.vec.Vec.push v1 i2
+    let k1 ← k + 1#usize
+    let preds1 := index_mut_back v2
+    ok (cont (preds1, k1))
+  else ok (done preds)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 4:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 317:8-321:9
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop2_loop0
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (b : Std.Usize)
+  (preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (k : Std.Usize) :
+  Result (alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (preds1, k1) => opt.cfg.build_graph_loop2_loop0.body succs b preds1
+      k1)
+    (preds, k)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 3:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 315:4-323:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop2.body
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (n : Std.Usize)
+  (b : Std.Usize) (preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec (alloc.vec.Vec Std.U32)))
+    (alloc.vec.Vec (alloc.vec.Vec Std.U32)))
+  := do
+  if b < n
+  then
+    let preds1 ← opt.cfg.build_graph_loop2_loop0 succs b preds 0#usize
+    let b1 ← b + 1#usize
+    ok (cont (b1, preds1))
+  else ok (done preds)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 3:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 315:4-323:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop2
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (n : Std.Usize)
+  (b : Std.Usize) (preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)) :
+  Result (alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (b1, preds1) => opt.cfg.build_graph_loop2.body succs n b1 preds1)
+    (b, preds)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 5:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 329:4-332:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop3.body
+  (rpo : alloc.vec.Vec Std.U32) (rpo_index : alloc.vec.Vec Std.U32)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i1 := alloc.vec.Vec.len rpo
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) rpo i
+    let i3 ← lift (UScalar.cast .Usize i2)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        rpo_index i3
+    let i4 ← lift (UScalar.cast .U32 i)
+    let i5 ← i + 1#usize
+    let rpo_index1 := index_mut_back i4
+    ok (cont (rpo_index1, i5))
+  else ok (done rpo_index)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 5:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 329:4-332:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop3
+  (rpo : alloc.vec.Vec Std.U32) (rpo_index : alloc.vec.Vec Std.U32)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (rpo_index1, i1) => opt.cfg.build_graph_loop3.body rpo rpo_index1 i1)
+    (rpo_index, i)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 8:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 346:16-356:17
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop4_loop0_loop0.body
+  (preds : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (rpo_index : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (blk : Std.Usize) (new_idom : Std.U32) (p : Std.Usize) :
+  Result (ControlFlow (Std.U32 × Std.Usize) Std.U32)
+  := do
+  let v ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      Std.U32)) preds blk
+  let i := alloc.vec.Vec.len v
+  if p < i
+  then
+    let pr ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v p
+    let i1 ← lift (UScalar.cast .Usize pr)
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) idom
+        i1
+    let new_idom1 ←
+      if i2 != opt.cfg.NONE
+      then
+        if new_idom = opt.cfg.NONE
+        then ok pr
+        else
+          let s := alloc.vec.Vec.deref idom
+          let s1 := alloc.vec.Vec.deref rpo_index
+          opt.cfg.intersect s s1 pr new_idom
+      else ok new_idom
+    let p1 ← p + 1#usize
+    ok (cont (new_idom1, p1))
+  else ok (done new_idom)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 8:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 346:16-356:17
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop4_loop0_loop0
+  (preds : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (rpo_index : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (blk : Std.Usize) (new_idom : Std.U32) (p : Std.Usize) :
+  Result Std.U32
+  := do
+  loop
+    (fun (new_idom1, p1) => opt.cfg.build_graph_loop4_loop0_loop0.body preds
+      rpo_index idom blk new_idom1 p1)
+    (new_idom, p)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 7:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 342:12-362:13
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop4_loop0.body
+  (preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (rpo : alloc.vec.Vec Std.U32)
+  (rpo_index : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (changed : Bool) (r : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Bool × Std.Usize)
+    ((alloc.vec.Vec Std.U32) × Bool))
+  := do
+  let i := alloc.vec.Vec.len rpo
+  if r < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) rpo r
+    let blk ← lift (UScalar.cast .Usize i1)
+    let new_idom ←
+      opt.cfg.build_graph_loop4_loop0_loop0 preds rpo_index idom blk
+        opt.cfg.NONE 0#usize
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) idom
+        blk
+    let (idom1, changed1) ←
+      if new_idom != i2
+      then
+        do
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) idom blk
+        let idom2 := index_mut_back new_idom
+        ok (idom2, true)
+      else ok (idom, changed)
+    let r1 ← r + 1#usize
+    ok (cont (idom1, changed1, r1))
+  else ok (done (idom, changed))
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 7:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 342:12-362:13
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop4_loop0
+  (preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (rpo : alloc.vec.Vec Std.U32)
+  (rpo_index : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (changed : Bool) (r : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × Bool)
+  := do
+  loop
+    (fun (idom1, changed1, r1) => opt.cfg.build_graph_loop4_loop0.body preds
+      rpo rpo_index idom1 changed1 r1)
+    (idom, changed, r)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 6:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 339:8-363:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop4.body
+  (preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (rpo : alloc.vec.Vec Std.U32)
+  (rpo_index : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (changed : Bool) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Bool) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if changed
+  then
+    let (idom1, changed1) ←
+      opt.cfg.build_graph_loop4_loop0 preds rpo rpo_index idom false 1#usize
+    ok (cont (idom1, changed1))
+  else ok (done idom)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 6:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 339:8-363:9
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop4
+  (preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (rpo : alloc.vec.Vec Std.U32)
+  (rpo_index : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (changed : Bool) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (idom1, changed1) => opt.cfg.build_graph_loop4.body preds rpo
+      rpo_index idom1 changed1)
+    (idom, changed)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 9:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 370:4-376:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop5.body
+  (rpo : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32) (i : Std.Usize)
+  (kid_start : alloc.vec.Vec Std.U32) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32)) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i1 := alloc.vec.Vec.len rpo
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) rpo i
+    let i3 ← lift (UScalar.cast .Usize i2)
+    let d ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) idom
+        i3
+    let kid_start1 ←
+      if d != opt.cfg.NONE
+      then
+        do
+        let i4 ← lift (UScalar.cast .Usize d)
+        let i5 ← i4 + 1#usize
+        let (i6, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) kid_start i5
+        let i7 ← i6 + 1#u32
+        ok (index_mut_back i7)
+      else ok kid_start
+    let i4 ← i + 1#usize
+    ok (cont (i4, kid_start1))
+  else ok (done kid_start)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 9:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 370:4-376:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop5
+  (rpo : alloc.vec.Vec Std.U32) (i : Std.Usize) (idom : alloc.vec.Vec Std.U32)
+  (kid_start : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (i1, kid_start1) => opt.cfg.build_graph_loop5.body rpo idom i1
+      kid_start1)
+    (i, kid_start)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 10:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 378:4-381:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop6.body
+  (n : Std.Usize) (b : Std.Usize) (kid_start : alloc.vec.Vec Std.U32) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32)) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if b < n
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start b
+    let i1 ← b + 1#usize
+    let (i2, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start i1
+    let i3 ← i2 + i
+    let kid_start1 := index_mut_back i3
+    ok (cont (i1, kid_start1))
+  else ok (done kid_start)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 10:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 378:4-381:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop6
+  (n : Std.Usize) (b : Std.Usize) (kid_start : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (b1, kid_start1) => opt.cfg.build_graph_loop6.body n b1 kid_start1)
+    (b, kid_start)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 11:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 384:4-387:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop7.body
+  (n : Std.Usize) (kid_start : alloc.vec.Vec Std.U32)
+  (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if b < n
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start b
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        indeg b
+    let b1 ← b + 1#usize
+    let indeg1 := index_mut_back i
+    ok (cont (indeg1, b1))
+  else ok (done indeg)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 11:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 384:4-387:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop7
+  (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize)
+  (kid_start : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (indeg1, b1) => opt.cfg.build_graph_loop7.body n kid_start indeg1 b1)
+    (indeg, b)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 12:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 391:4-399:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop8.body
+  (rpo : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (indeg : alloc.vec.Vec Std.U32) (i : Std.Usize)
+  (kids : alloc.vec.Vec Std.U32) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize × (alloc.vec.Vec
+    Std.U32)) (alloc.vec.Vec Std.U32))
+  := do
+  let i1 := alloc.vec.Vec.len rpo
+  if i < i1
+  then
+    let blk ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) rpo i
+    let i2 ← lift (UScalar.cast .Usize blk)
+    let d ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) idom
+        i2
+    let (indeg1, kids1) ←
+      if d != opt.cfg.NONE
+      then
+        do
+        let i3 ← lift (UScalar.cast .Usize d)
+        let i4 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            indeg i3
+        let i5 ← lift (UScalar.cast .Usize i4)
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) kids i5
+        let i6 ← lift (UScalar.cast .Usize d)
+        let (i7, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) indeg i6
+        let i8 ← i7 + 1#u32
+        let indeg2 := index_mut_back1 i8
+        let kids2 := index_mut_back blk
+        ok (indeg2, kids2)
+      else ok (indeg, kids)
+    let i3 ← i + 1#usize
+    ok (cont (indeg1, i3, kids1))
+  else ok (done kids)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 12:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 391:4-399:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop8
+  (indeg : alloc.vec.Vec Std.U32) (rpo : alloc.vec.Vec Std.U32) (i : Std.Usize)
+  (idom : alloc.vec.Vec Std.U32) (kids : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (indeg1, i1, kids1) => opt.cfg.build_graph_loop8.body rpo idom indeg1
+      i1 kids1)
+    (indeg, i, kids)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 13:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 410:8-425:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop9.body
+  (kid_start : alloc.vec.Vec Std.U32) (kids : alloc.vec.Vec Std.U32)
+  (dom_pre : alloc.vec.Vec Std.U32) (dom_last : alloc.vec.Vec Std.U32)
+  (counter : Std.U32) (st : opt.util.Stack (Std.U32 × Std.U32)) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.U32 × (opt.util.Stack (Std.U32 × Std.U32))) ((alloc.vec.Vec Std.U32)
+    × (alloc.vec.Vec Std.U32)))
+  := do
+  let b ← opt.util.Stack.is_empty (BuiltinCopy (Std.U32 × Std.U32)) st
+  if b
+  then ok (done (dom_pre, dom_last))
+  else
+    let ((blk, k), top_mut_back) ←
+      opt.util.Stack.top_mut (BuiltinCopy (Std.U32 × Std.U32)) st
+    let i ← lift (UScalar.cast .Usize blk)
+    let lo ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start i
+    let i1 ← lift (UScalar.cast .Usize blk)
+    let i2 ← i1 + 1#usize
+    let hi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start i2
+    let i3 ← lo + k
+    if i3 < hi
+    then
+      let i4 ← k + 1#u32
+      let i5 ← lift (UScalar.cast .Usize i3)
+      let c ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          kids i5
+      let i6 ← lift (UScalar.cast .Usize c)
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          dom_pre i6
+      let counter1 ← counter + 1#u32
+      let st1 := top_mut_back (blk, i4)
+      let st2 ←
+        opt.util.Stack.push (BuiltinCopy (Std.U32 × Std.U32)) st1 (c, 0#u32)
+      let dom_pre1 := index_mut_back counter
+      ok (cont (dom_pre1, dom_last, counter1, st2))
+    else
+      let i4 ← counter - 1#u32
+      let i5 ← lift (UScalar.cast .Usize blk)
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          dom_last i5
+      let st1 := top_mut_back (blk, k)
+      let (_, st2) ←
+        opt.util.Stack.take (BuiltinCopy (Std.U32 × Std.U32)) st1
+      let dom_last1 := index_mut_back i4
+      ok (cont (dom_pre, dom_last1, counter, st2))
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 13:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 410:8-425:9
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop9
+  (kid_start : alloc.vec.Vec Std.U32) (kids : alloc.vec.Vec Std.U32)
+  (dom_pre : alloc.vec.Vec Std.U32) (dom_last : alloc.vec.Vec Std.U32)
+  (counter : Std.U32) (st : opt.util.Stack (Std.U32 × Std.U32)) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (dom_pre1, dom_last1, counter1, st1) => opt.cfg.build_graph_loop9.body
+      kid_start kids dom_pre1 dom_last1 counter1 st1)
+    (dom_pre, dom_last, counter, st)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 14:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 370:4-376:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop10.body
+  (rpo : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32) (i : Std.Usize)
+  (kid_start : alloc.vec.Vec Std.U32) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32)) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i1 := alloc.vec.Vec.len rpo
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) rpo i
+    let i3 ← lift (UScalar.cast .Usize i2)
+    let d ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) idom
+        i3
+    let kid_start1 ←
+      if d != opt.cfg.NONE
+      then
+        do
+        let i4 ← lift (UScalar.cast .Usize d)
+        let i5 ← i4 + 1#usize
+        let (i6, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) kid_start i5
+        let i7 ← i6 + 1#u32
+        ok (index_mut_back i7)
+      else ok kid_start
+    let i4 ← i + 1#usize
+    ok (cont (i4, kid_start1))
+  else ok (done kid_start)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 14:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 370:4-376:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop10
+  (rpo : alloc.vec.Vec Std.U32) (i : Std.Usize) (idom : alloc.vec.Vec Std.U32)
+  (kid_start : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (i1, kid_start1) => opt.cfg.build_graph_loop10.body rpo idom i1
+      kid_start1)
+    (i, kid_start)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 15:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 378:4-381:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop11.body
+  (n : Std.Usize) (b : Std.Usize) (kid_start : alloc.vec.Vec Std.U32) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32)) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if b < n
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start b
+    let i1 ← b + 1#usize
+    let (i2, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start i1
+    let i3 ← i2 + i
+    let kid_start1 := index_mut_back i3
+    ok (cont (i1, kid_start1))
+  else ok (done kid_start)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 15:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 378:4-381:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop11
+  (n : Std.Usize) (b : Std.Usize) (kid_start : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (b1, kid_start1) => opt.cfg.build_graph_loop11.body n b1 kid_start1)
+    (b, kid_start)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 16:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 384:4-387:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop12.body
+  (n : Std.Usize) (kid_start : alloc.vec.Vec Std.U32)
+  (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if b < n
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start b
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        indeg b
+    let b1 ← b + 1#usize
+    let indeg1 := index_mut_back i
+    ok (cont (indeg1, b1))
+  else ok (done indeg)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 16:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 384:4-387:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop12
+  (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize)
+  (kid_start : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (indeg1, b1) => opt.cfg.build_graph_loop12.body n kid_start indeg1 b1)
+    (indeg, b)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 17:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 391:4-399:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop13.body
+  (rpo : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (indeg : alloc.vec.Vec Std.U32) (i : Std.Usize)
+  (kids : alloc.vec.Vec Std.U32) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize × (alloc.vec.Vec
+    Std.U32)) (alloc.vec.Vec Std.U32))
+  := do
+  let i1 := alloc.vec.Vec.len rpo
+  if i < i1
+  then
+    let blk ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) rpo i
+    let i2 ← lift (UScalar.cast .Usize blk)
+    let d ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) idom
+        i2
+    let (indeg1, kids1) ←
+      if d != opt.cfg.NONE
+      then
+        do
+        let i3 ← lift (UScalar.cast .Usize d)
+        let i4 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            indeg i3
+        let i5 ← lift (UScalar.cast .Usize i4)
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) kids i5
+        let i6 ← lift (UScalar.cast .Usize d)
+        let (i7, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) indeg i6
+        let i8 ← i7 + 1#u32
+        let indeg2 := index_mut_back1 i8
+        let kids2 := index_mut_back blk
+        ok (indeg2, kids2)
+      else ok (indeg, kids)
+    let i3 ← i + 1#usize
+    ok (cont (indeg1, i3, kids1))
+  else ok (done kids)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 17:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 391:4-399:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop13
+  (indeg : alloc.vec.Vec Std.U32) (rpo : alloc.vec.Vec Std.U32) (i : Std.Usize)
+  (idom : alloc.vec.Vec Std.U32) (kids : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (indeg1, i1, kids1) => opt.cfg.build_graph_loop13.body rpo idom indeg1
+      i1 kids1)
+    (indeg, i, kids)
+
+/-- [beamc_core::opt::cfg::build_graph]: loop body 18:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 410:8-425:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_graph_loop14.body
+  (kid_start : alloc.vec.Vec Std.U32) (kids : alloc.vec.Vec Std.U32)
+  (dom_pre : alloc.vec.Vec Std.U32) (dom_last : alloc.vec.Vec Std.U32)
+  (counter : Std.U32) (st : opt.util.Stack (Std.U32 × Std.U32)) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.U32 × (opt.util.Stack (Std.U32 × Std.U32))) ((alloc.vec.Vec Std.U32)
+    × (alloc.vec.Vec Std.U32)))
+  := do
+  let b ← opt.util.Stack.is_empty (BuiltinCopy (Std.U32 × Std.U32)) st
+  if b
+  then ok (done (dom_pre, dom_last))
+  else
+    let ((blk, k), top_mut_back) ←
+      opt.util.Stack.top_mut (BuiltinCopy (Std.U32 × Std.U32)) st
+    let i ← lift (UScalar.cast .Usize blk)
+    let lo ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start i
+    let i1 ← lift (UScalar.cast .Usize blk)
+    let i2 ← i1 + 1#usize
+    let hi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start i2
+    let i3 ← lo + k
+    if i3 < hi
+    then
+      let i4 ← k + 1#u32
+      let i5 ← lift (UScalar.cast .Usize i3)
+      let c ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          kids i5
+      let i6 ← lift (UScalar.cast .Usize c)
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          dom_pre i6
+      let counter1 ← counter + 1#u32
+      let st1 := top_mut_back (blk, i4)
+      let st2 ←
+        opt.util.Stack.push (BuiltinCopy (Std.U32 × Std.U32)) st1 (c, 0#u32)
+      let dom_pre1 := index_mut_back counter
+      ok (cont (dom_pre1, dom_last, counter1, st2))
+    else
+      let i4 ← counter - 1#u32
+      let i5 ← lift (UScalar.cast .Usize blk)
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          dom_last i5
+      let st1 := top_mut_back (blk, k)
+      let (_, st2) ←
+        opt.util.Stack.take (BuiltinCopy (Std.U32 × Std.U32)) st1
+      let dom_last1 := index_mut_back i4
+      ok (cont (dom_pre, dom_last1, counter, st2))
+
+/-- [beamc_core::opt::cfg::build_graph]: loop 18:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 410:8-425:9
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_graph_loop14
+  (kid_start : alloc.vec.Vec Std.U32) (kids : alloc.vec.Vec Std.U32)
+  (dom_pre : alloc.vec.Vec Std.U32) (dom_last : alloc.vec.Vec Std.U32)
+  (counter : Std.U32) (st : opt.util.Stack (Std.U32 × Std.U32)) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (dom_pre1, dom_last1, counter1, st1) =>
+      opt.cfg.build_graph_loop14.body kid_start kids dom_pre1 dom_last1
+      counter1 st1)
+    (dom_pre, dom_last, counter, st)
+
+/-- [beamc_core::opt::cfg::build_graph]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 294:0-436:1
+    Visibility: public -/
+def opt.cfg.build_graph
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) : Result opt.cfg.Cfg := do
+  let n := alloc.vec.Vec.len succs
+  let indeg ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      0#u32
+  let indeg1 ← opt.cfg.build_graph_loop0 succs n indeg 0#usize
+  let preds := alloc.vec.Vec.with_capacity (alloc.vec.Vec Std.U32) n
+  let preds1 ← opt.cfg.build_graph_loop1 n indeg1 0#usize preds
+  let preds2 ← opt.cfg.build_graph_loop2 succs n 0#usize preds1
+  let s := alloc.vec.Vec.deref succs
+  let rpo ← opt.cfg.post_order s
+  let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut rpo)
+  let s2 ← opt.cfg.reverse_in_place s1
+  let rpo_index ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      opt.cfg.NONE
+  let rpo1 := deref_mut_back s2
+  let rpo_index1 ← opt.cfg.build_graph_loop3 rpo1 rpo_index 0#usize
+  let idom ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      opt.cfg.NONE
+  if n > 0#usize
+  then
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        idom 0#usize
+    let idom1 := index_mut_back 0#u32
+    let idom2 ← opt.cfg.build_graph_loop4 preds2 rpo1 rpo_index1 idom1 true
+    let i ← n + 1#usize
+    let kid_start ←
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i
+        0#u32
+    let kid_start1 ← opt.cfg.build_graph_loop5 rpo1 1#usize idom2 kid_start
+    let kid_start2 ← opt.cfg.build_graph_loop6 n 0#usize kid_start1
+    let indeg2 ← opt.cfg.build_graph_loop7 n indeg1 0#usize kid_start2
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start2 n
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let kids ←
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i2
+        0#u32
+    let kids1 ← opt.cfg.build_graph_loop8 indeg2 rpo1 1#usize idom2 kids
+    let dom_pre ←
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+        opt.cfg.NONE
+    if n > 0#usize
+    then
+      let st ← opt.util.Stack.new (BuiltinCopy (Std.U32 × Std.U32))
+      let (_, index_mut_back1) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          dom_pre 0#usize
+      let counter ← 0#u32 + 1#u32
+      let st1 ←
+        opt.util.Stack.push (BuiltinCopy (Std.U32 × Std.U32)) st (0#u32,
+          0#u32)
+      let dom_pre1 := index_mut_back1 0#u32
+      let (dom_pre2, dom_last) ←
+        opt.cfg.build_graph_loop9 kid_start2 kids1 dom_pre1 dom_pre counter st1
+      ok
+        {
+          succs,
+          preds := preds2,
+          rpo := rpo1,
+          rpo_index := rpo_index1,
+          idom := idom2,
+          dom_pre := dom_pre2,
+          dom_last
+        }
+    else
+      ok
+        {
+          succs,
+          preds := preds2,
+          rpo := rpo1,
+          rpo_index := rpo_index1,
+          idom := idom2,
+          dom_pre,
+          dom_last := dom_pre
+        }
+  else
+    let i ← n + 1#usize
+    let kid_start ←
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i
+        0#u32
+    let kid_start1 ← opt.cfg.build_graph_loop10 rpo1 1#usize idom kid_start
+    let kid_start2 ← opt.cfg.build_graph_loop11 n 0#usize kid_start1
+    let indeg2 ← opt.cfg.build_graph_loop12 n indeg1 0#usize kid_start2
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start2 n
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let kids ←
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i2
+        0#u32
+    let kids1 ← opt.cfg.build_graph_loop13 indeg2 rpo1 1#usize idom kids
+    let dom_pre ←
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+        opt.cfg.NONE
+    if n > 0#usize
+    then
+      let st ← opt.util.Stack.new (BuiltinCopy (Std.U32 × Std.U32))
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          dom_pre 0#usize
+      let counter ← 0#u32 + 1#u32
+      let st1 ←
+        opt.util.Stack.push (BuiltinCopy (Std.U32 × Std.U32)) st (0#u32,
+          0#u32)
+      let dom_pre1 := index_mut_back 0#u32
+      let (dom_pre2, dom_last) ←
+        opt.cfg.build_graph_loop14 kid_start2 kids1 dom_pre1 dom_pre counter
+          st1
+      ok
+        {
+          succs,
+          preds := preds2,
+          rpo := rpo1,
+          rpo_index := rpo_index1,
+          idom,
+          dom_pre := dom_pre2,
+          dom_last
+        }
+    else
+      ok
+        {
+          succs,
+          preds := preds2,
+          rpo := rpo1,
+          rpo_index := rpo_index1,
+          idom,
+          dom_pre,
+          dom_last := dom_pre
+        }
+
+/-- [beamc_core::opt::cfg::build]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 185:0-187:1
+    Visibility: public -/
+def opt.cfg.build (f : ssa.SsaFunction) : Result opt.cfg.Cfg := do
+  let v ← opt.cfg.all_succs f
+  opt.cfg.build_graph v
+
+/-- [beamc_core::opt::cfg::rpo]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 228:0-232:1
+    Visibility: public -/
+def opt.cfg.rpo (f : ssa.SsaFunction) : Result (alloc.vec.Vec Std.U32) := do
+  let v ← opt.cfg.all_succs f
+  let s := alloc.vec.Vec.deref v
+  let r ← opt.cfg.post_order s
+  let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut r)
+  let s2 ← opt.cfg.reverse_in_place s1
+  ok (deref_mut_back s2)
+
+/-- [beamc_core::opt::cfg::has_retreating_edge]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 248:8-264:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.has_retreating_edge_loop.body
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (found : Bool)
+  (state : alloc.vec.Vec Std.U8) (st : opt.util.Stack (Std.U32 × Std.U32)) :
+  Result (ControlFlow (Bool × (alloc.vec.Vec Std.U8) × (opt.util.Stack
+    (Std.U32 × Std.U32))) Bool)
+  := do
+  let b ← opt.util.Stack.is_empty (BuiltinCopy (Std.U32 × Std.U32)) st
+  if b
+  then ok (done found)
+  else
+    let ((blk, k), top_mut_back) ←
+      opt.util.Stack.top_mut (BuiltinCopy (Std.U32 × Std.U32)) st
+    let i ← lift (UScalar.cast .Usize k)
+    let i1 ← lift (UScalar.cast .Usize blk)
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Std.U32)) succs i1
+    let i2 := alloc.vec.Vec.len v
+    if i < i2
+    then
+      let i3 ← k + 1#u32
+      let i4 ← lift (UScalar.cast .Usize blk)
+      let v1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          (alloc.vec.Vec Std.U32)) succs i4
+      let i5 ← lift (UScalar.cast .Usize k)
+      let i6 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v1
+          i5
+      let s ← lift (UScalar.cast .Usize i6)
+      let i7 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+          state s
+      if i7 = 0#u8
+      then
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U8) state s
+        let st1 := top_mut_back (blk, i3)
+        let i8 ← lift (UScalar.cast .U32 s)
+        let st2 ←
+          opt.util.Stack.push (BuiltinCopy (Std.U32 × Std.U32)) st1 (i8,
+            0#u32)
+        let state1 := index_mut_back 1#u8
+        ok (cont (found, state1, st2))
+      else
+        if i7 = 1#u8
+        then let st1 := top_mut_back (blk, i3)
+             ok (cont (true, state, st1))
+        else let st1 := top_mut_back (blk, i3)
+             ok (cont (found, state, st1))
+    else
+      let i3 ← lift (UScalar.cast .Usize blk)
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8)
+          state i3
+      let st1 := top_mut_back (blk, k)
+      let (_, st2) ←
+        opt.util.Stack.take (BuiltinCopy (Std.U32 × Std.U32)) st1
+      let state1 := index_mut_back 2#u8
+      ok (cont (found, state1, st2))
+
+/-- [beamc_core::opt::cfg::has_retreating_edge]: loop 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 248:8-264:9
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.has_retreating_edge_loop
+  (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (found : Bool)
+  (state : alloc.vec.Vec Std.U8) (st : opt.util.Stack (Std.U32 × Std.U32)) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, state1, st1) => opt.cfg.has_retreating_edge_loop.body succs
+      found1 state1 st1)
+    (found, state, st)
+
+/-- [beamc_core::opt::cfg::has_retreating_edge]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 237:0-267:1
+    Visibility: public -/
+def opt.cfg.has_retreating_edge (f : ssa.SsaFunction) : Result Bool := do
+  let succs ← opt.cfg.all_succs f
+  let n := alloc.vec.Vec.len succs
+  if n > 0#usize
+  then
+    let state ←
+      alloc.vec.Vec.resize core.clone.CloneU8 (alloc.vec.Vec.new Std.U8) n 0#u8
+    let st ← opt.util.Stack.new (BuiltinCopy (Std.U32 × Std.U32))
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U8)
+        state 0#usize
+    let st1 ←
+      opt.util.Stack.push (BuiltinCopy (Std.U32 × Std.U32)) st (0#u32, 0#u32)
+    let state1 := index_mut_back 1#u8
+    opt.cfg.has_retreating_edge_loop succs false state1 st1
+  else ok false
 
 /-- [beamc_core::opt::cfg::reachable_set]: loop body 1:
     Source: 'crates/beamc-core/src/opt/cfg.rs', lines 281:12-287:13
@@ -1786,15 +3125,1295 @@ def opt.cfg.reachable_set (f : ssa.SsaFunction) : Result opt.util.BitSet := do
     opt.cfg.reachable_set_loop0 succs seen1 st1
   else ok seen
 
+/-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::Cfg}::reachable]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 453:4-455:5
+    Visibility: public -/
+def opt.cfg.Cfg.reachable
+  (self : opt.cfg.Cfg) (b : Std.Usize) : Result Bool := do
+  let i := alloc.vec.Vec.len self.rpo_index
+  if b < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        self.rpo_index b
+    ok (i1 != opt.cfg.NONE)
+  else ok false
+
+/-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::Cfg}::dominates]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 458:4-464:5
+    Visibility: public -/
+def opt.cfg.Cfg.dominates
+  (self : opt.cfg.Cfg) (a : Std.Usize) (b : Std.Usize) : Result Bool := do
+  let b1 ← opt.cfg.Cfg.reachable self a
+  if b1
+  then
+    let b2 ← opt.cfg.Cfg.reachable self b
+    if b2
+    then
+      let i ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          self.dom_pre a
+      let i1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          self.dom_pre b
+      if i <= i1
+      then
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            self.dom_last a
+        ok (i1 <= i2)
+      else ok false
+    else ok false
+  else ok false
+
+/-- [beamc_core::opt::cfg::push_term_segs]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 511:12-517:13 -/
+@[rust_loop_body]
+def opt.cfg.push_term_segs_loop.body
+  (cases : alloc.vec.Vec ssa.SwitchCase) (nb : Std.U32)
+  (seg_start : Slice Std.U32) (d : opt.cfg.Dedup) (out : alloc.vec.Vec Std.U32)
+  (k : Std.Usize) :
+  Result (ControlFlow (opt.cfg.Dedup × (alloc.vec.Vec Std.U32) × Std.Usize)
+    (opt.cfg.Dedup × (alloc.vec.Vec Std.U32)))
+  := do
+  let i := alloc.vec.Vec.len cases
+  if k < i
+  then
+    let sc ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        ssa.SwitchCase) cases k
+    let c := sc.target
+    let (d1, out1) ←
+      if c < nb
+      then
+        do
+        let i1 ← lift (UScalar.cast .Usize c)
+        let i2 ← Slice.index_usize seg_start i1
+        opt.cfg.Dedup.push d out i2
+      else ok (d, out)
+    let k1 ← k + 1#usize
+    ok (cont (d1, out1, k1))
+  else ok (done (d, out))
+
+/-- [beamc_core::opt::cfg::push_term_segs]: loop 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 511:12-517:13 -/
+@[rust_loop]
+def opt.cfg.push_term_segs_loop
+  (cases : alloc.vec.Vec ssa.SwitchCase) (nb : Std.U32)
+  (seg_start : Slice Std.U32) (d : opt.cfg.Dedup) (out : alloc.vec.Vec Std.U32)
+  (k : Std.Usize) :
+  Result (opt.cfg.Dedup × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (d1, out1, k1) => opt.cfg.push_term_segs_loop.body cases nb seg_start
+      d1 out1 k1)
+    (d, out, k)
+
+/-- [beamc_core::opt::cfg::push_term_segs]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 492:0-524:1 -/
+def opt.cfg.push_term_segs
+  (t : ssa.SsaTerm) (nb : Std.U32) (seg_start : Slice Std.U32)
+  (d : opt.cfg.Dedup) (out : alloc.vec.Vec Std.U32) :
+  Result (opt.cfg.Dedup × (alloc.vec.Vec Std.U32))
+  := do
+  match t with
+  | ssa.SsaTerm.Return _ => ok (d, out)
+  | ssa.SsaTerm.Jump target _ =>
+    if target < nb
+    then
+      let i ← lift (UScalar.cast .Usize target)
+      let i1 ← Slice.index_usize seg_start i
+      opt.cfg.Dedup.push d out i1
+    else ok (d, out)
+  | ssa.SsaTerm.Branch _ then_bb _ else_bb _ =>
+    let (d1, out1) ←
+      if then_bb < nb
+      then
+        do
+        let i ← lift (UScalar.cast .Usize then_bb)
+        let i1 ← Slice.index_usize seg_start i
+        opt.cfg.Dedup.push d out i1
+      else ok (d, out)
+    if else_bb < nb
+    then
+      let i ← lift (UScalar.cast .Usize else_bb)
+      let i1 ← Slice.index_usize seg_start i
+      opt.cfg.Dedup.push d1 out1 i1
+    else ok (d1, out1)
+  | ssa.SsaTerm.TailCallDirect _ _ => ok (d, out)
+  | ssa.SsaTerm.Raise _ _ => ok (d, out)
+  | ssa.SsaTerm.Unreachable => ok (d, out)
+  | ssa.SsaTerm.Switch _ _ cases default _ =>
+    let (d1, out1) ←
+      opt.cfg.push_term_segs_loop cases nb seg_start d out 0#usize
+    if default < nb
+    then
+      let i ← lift (UScalar.cast .Usize default)
+      let i1 ← Slice.index_usize seg_start i
+      opt.cfg.Dedup.push d1 out1 i1
+    else ok (d1, out1)
+  | ssa.SsaTerm.TailCallApply _ _ _ => ok (d, out)
+  | ssa.SsaTerm.TailCallFun _ _ => ok (d, out)
+  | ssa.SsaTerm.TailCallBif _ _ _ => ok (d, out)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 610:4-623:5 -/
+@[rust_loop_body]
+def opt.cfg.dom_intervals_loop0.body
+  (sstart : Slice Std.U32) (slist : Slice Std.U32)
+  (post : alloc.vec.Vec Std.U32) (visited : opt.util.BitSet)
+  (st : opt.util.Stack (Std.U32 × Std.U32)) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × opt.util.BitSet ×
+    (opt.util.Stack (Std.U32 × Std.U32))) (alloc.vec.Vec Std.U32))
+  := do
+  let b ← opt.util.Stack.is_empty (BuiltinCopy (Std.U32 × Std.U32)) st
+  if b
+  then ok (done post)
+  else
+    let ((x, k), top_mut_back) ←
+      opt.util.Stack.top_mut (BuiltinCopy (Std.U32 × Std.U32)) st
+    let i ← lift (UScalar.cast .Usize x)
+    let i1 ← i + 1#usize
+    let i2 ← Slice.index_usize sstart i1
+    if k < i2
+    then
+      let i3 ← k + 1#u32
+      let i4 ← lift (UScalar.cast .Usize k)
+      let s ← Slice.index_usize slist i4
+      let i5 ← lift (UScalar.cast .Usize s)
+      let (b1, visited1) ← opt.util.BitSet.insert visited i5
+      if b1
+      then
+        let st1 := top_mut_back (x, i3)
+        let i6 ← lift (UScalar.cast .Usize s)
+        let i7 ← Slice.index_usize sstart i6
+        let st2 ←
+          opt.util.Stack.push (BuiltinCopy (Std.U32 × Std.U32)) st1 (s, i7)
+        ok (cont (post, visited1, st2))
+      else let st1 := top_mut_back (x, i3)
+           ok (cont (post, visited1, st1))
+    else
+      let post1 ← alloc.vec.Vec.push post x
+      let st1 := top_mut_back (x, k)
+      let (_, st2) ←
+        opt.util.Stack.take (BuiltinCopy (Std.U32 × Std.U32)) st1
+      ok (cont (post1, visited, st2))
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 610:4-623:5 -/
+@[rust_loop]
+def opt.cfg.dom_intervals_loop0
+  (sstart : Slice Std.U32) (slist : Slice Std.U32)
+  (post : alloc.vec.Vec Std.U32) (visited : opt.util.BitSet)
+  (st : opt.util.Stack (Std.U32 × Std.U32)) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (post1, visited1, st1) => opt.cfg.dom_intervals_loop0.body sstart
+      slist post1 visited1 st1)
+    (post, visited, st)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 628:4-631:5 -/
+@[rust_loop_body]
+def opt.cfg.dom_intervals_loop1.body
+  (post : alloc.vec.Vec Std.U32) (m : Std.Usize)
+  (rpo_index : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if i < m
+  then
+    let i1 ← m - 1#usize
+    let i2 ← i1 - i
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) post
+        i2
+    let i4 ← lift (UScalar.cast .Usize i3)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        rpo_index i4
+    let i5 ← lift (UScalar.cast .U32 i)
+    let i6 ← i + 1#usize
+    let rpo_index1 := index_mut_back i5
+    ok (cont (rpo_index1, i6))
+  else ok (done rpo_index)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop 1:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 628:4-631:5 -/
+@[rust_loop]
+def opt.cfg.dom_intervals_loop1
+  (post : alloc.vec.Vec Std.U32) (m : Std.Usize)
+  (rpo_index : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (rpo_index1, i1) => opt.cfg.dom_intervals_loop1.body post m rpo_index1
+      i1)
+    (rpo_index, i)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop body 3:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 639:12-642:13 -/
+@[rust_loop_body]
+def opt.cfg.dom_intervals_loop2_loop0.body
+  (sstart : Slice Std.U32) (slist : Slice Std.U32) (x : Std.Usize)
+  (pstart : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i ← x + 1#usize
+  let i1 ← Slice.index_usize sstart i
+  let i2 ← lift (UScalar.cast .Usize i1)
+  if k < i2
+  then
+    let i3 ← Slice.index_usize slist k
+    let i4 ← lift (UScalar.cast .Usize i3)
+    let i5 ← i4 + 1#usize
+    let (i6, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        pstart i5
+    let i7 ← i6 + 1#u32
+    let k1 ← k + 1#usize
+    let pstart1 := index_mut_back i7
+    ok (cont (pstart1, k1))
+  else ok (done pstart)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop 3:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 639:12-642:13 -/
+@[rust_loop]
+def opt.cfg.dom_intervals_loop2_loop0
+  (sstart : Slice Std.U32) (slist : Slice Std.U32)
+  (pstart : alloc.vec.Vec Std.U32) (x : Std.Usize) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (pstart1, k1) => opt.cfg.dom_intervals_loop2_loop0.body sstart slist x
+      pstart1 k1)
+    (pstart, k)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 636:4-645:5 -/
+@[rust_loop_body]
+def opt.cfg.dom_intervals_loop2.body
+  (n : Std.Usize) (sstart : Slice Std.U32) (slist : Slice Std.U32)
+  (rpo_index : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
+  (x : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if x < n
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        rpo_index x
+    if i != opt.cfg.NONE
+    then
+      let i1 ← Slice.index_usize sstart x
+      let k ← lift (UScalar.cast .Usize i1)
+      let pstart1 ← opt.cfg.dom_intervals_loop2_loop0 sstart slist pstart x k
+      let x1 ← x + 1#usize
+      ok (cont (pstart1, x1))
+    else let x1 ← x + 1#usize
+         ok (cont (pstart, x1))
+  else ok (done pstart)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop 2:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 636:4-645:5 -/
+@[rust_loop]
+def opt.cfg.dom_intervals_loop2
+  (n : Std.Usize) (sstart : Slice Std.U32) (slist : Slice Std.U32)
+  (rpo_index : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
+  (x : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (pstart1, x1) => opt.cfg.dom_intervals_loop2.body n sstart slist
+      rpo_index pstart1 x1)
+    (pstart, x)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop body 4:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 647:4-650:5 -/
+@[rust_loop_body]
+def opt.cfg.dom_intervals_loop3.body
+  (n : Std.Usize) (pstart : alloc.vec.Vec Std.U32) (x : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if x < n
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        pstart x
+    let i1 ← x + 1#usize
+    let (i2, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        pstart i1
+    let i3 ← i2 + i
+    let pstart1 := index_mut_back i3
+    ok (cont (pstart1, i1))
+  else ok (done pstart)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop 4:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 647:4-650:5 -/
+@[rust_loop]
+def opt.cfg.dom_intervals_loop3
+  (n : Std.Usize) (pstart : alloc.vec.Vec Std.U32) (x : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (pstart1, x1) => opt.cfg.dom_intervals_loop3.body n pstart1 x1)
+    (pstart, x)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop body 6:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 659:12-664:13 -/
+@[rust_loop_body]
+def opt.cfg.dom_intervals_loop4_loop0.body
+  (sstart : Slice Std.U32) (slist : Slice Std.U32)
+  (pstart : alloc.vec.Vec Std.U32) (x : Std.Usize)
+  (fill : alloc.vec.Vec Std.U32) (plist : alloc.vec.Vec Std.U32)
+  (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  let i ← x + 1#usize
+  let i1 ← Slice.index_usize sstart i
+  let i2 ← lift (UScalar.cast .Usize i1)
+  if k < i2
+  then
+    let i3 ← Slice.index_usize slist k
+    let t ← lift (UScalar.cast .Usize i3)
+    let i4 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        pstart t
+    let i5 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) fill
+        t
+    let i6 ← i4 + i5
+    let i7 ← lift (UScalar.cast .Usize i6)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        plist i7
+    let i8 ← lift (UScalar.cast .U32 x)
+    let (i9, index_mut_back1) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        fill t
+    let i10 ← i9 + 1#u32
+    let k1 ← k + 1#usize
+    let fill1 := index_mut_back1 i10
+    let plist1 := index_mut_back i8
+    ok (cont (fill1, plist1, k1))
+  else ok (done (fill, plist))
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop 6:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 659:12-664:13 -/
+@[rust_loop]
+def opt.cfg.dom_intervals_loop4_loop0
+  (sstart : Slice Std.U32) (slist : Slice Std.U32)
+  (pstart : alloc.vec.Vec Std.U32) (x : Std.Usize)
+  (fill : alloc.vec.Vec Std.U32) (plist : alloc.vec.Vec Std.U32)
+  (k : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (fill1, plist1, k1) => opt.cfg.dom_intervals_loop4_loop0.body sstart
+      slist pstart x fill1 plist1 k1)
+    (fill, plist, k)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop body 5:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 656:4-667:5 -/
+@[rust_loop_body]
+def opt.cfg.dom_intervals_loop4.body
+  (n : Std.Usize) (sstart : Slice Std.U32) (slist : Slice Std.U32)
+  (rpo_index : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
+  (x : Std.Usize) (fill : alloc.vec.Vec Std.U32)
+  (plist : alloc.vec.Vec Std.U32) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32)) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  if x < n
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        rpo_index x
+    if i != opt.cfg.NONE
+    then
+      let i1 ← Slice.index_usize sstart x
+      let k ← lift (UScalar.cast .Usize i1)
+      let (fill1, plist1) ←
+        opt.cfg.dom_intervals_loop4_loop0 sstart slist pstart x fill plist k
+      let x1 ← x + 1#usize
+      ok (cont (x1, fill1, plist1))
+    else let x1 ← x + 1#usize
+         ok (cont (x1, fill, plist))
+  else ok (done (fill, plist))
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop 5:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 656:4-667:5 -/
+@[rust_loop]
+def opt.cfg.dom_intervals_loop4
+  (n : Std.Usize) (sstart : Slice Std.U32) (slist : Slice Std.U32)
+  (rpo_index : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
+  (x : Std.Usize) (fill : alloc.vec.Vec Std.U32)
+  (plist : alloc.vec.Vec Std.U32) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (x1, fill1, plist1) => opt.cfg.dom_intervals_loop4.body n sstart slist
+      rpo_index pstart x1 fill1 plist1)
+    (x, fill, plist)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop body 9:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 679:12-689:13 -/
+@[rust_loop_body]
+def opt.cfg.dom_intervals_loop5_loop0_loop0.body
+  (rpo_index : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
+  (plist : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (blk : Std.Usize) (new_idom : Std.U32) (k : Std.Usize) :
+  Result (ControlFlow (Std.U32 × Std.Usize) Std.U32)
+  := do
+  let i ← blk + 1#usize
+  let i1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) pstart
+      i
+  let i2 ← lift (UScalar.cast .Usize i1)
+  if k < i2
+  then
+    let pr ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) plist
+        k
+    let i3 ← lift (UScalar.cast .Usize pr)
+    let i4 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) idom
+        i3
+    let new_idom1 ←
+      if i4 != opt.cfg.NONE
+      then
+        if new_idom = opt.cfg.NONE
+        then ok pr
+        else
+          let s := alloc.vec.Vec.deref idom
+          let s1 := alloc.vec.Vec.deref rpo_index
+          opt.cfg.intersect s s1 pr new_idom
+      else ok new_idom
+    let k1 ← k + 1#usize
+    ok (cont (new_idom1, k1))
+  else ok (done new_idom)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop 9:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 679:12-689:13 -/
+@[rust_loop]
+def opt.cfg.dom_intervals_loop5_loop0_loop0
+  (rpo_index : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
+  (plist : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (blk : Std.Usize) (new_idom : Std.U32) (k : Std.Usize) :
+  Result Std.U32
+  := do
+  loop
+    (fun (new_idom1, k1) => opt.cfg.dom_intervals_loop5_loop0_loop0.body
+      rpo_index pstart plist idom blk new_idom1 k1)
+    (new_idom, k)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop body 8:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 675:8-695:9 -/
+@[rust_loop_body]
+def opt.cfg.dom_intervals_loop5_loop0.body
+  (post : alloc.vec.Vec Std.U32) (m : Std.Usize)
+  (rpo_index : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
+  (plist : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (changed : Bool) (r : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Bool × Std.Usize)
+    ((alloc.vec.Vec Std.U32) × Bool))
+  := do
+  if r < m
+  then
+    let i ← m - 1#usize
+    let i1 ← i - r
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) post
+        i1
+    let blk ← lift (UScalar.cast .Usize i2)
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        pstart blk
+    let k ← lift (UScalar.cast .Usize i3)
+    let new_idom ←
+      opt.cfg.dom_intervals_loop5_loop0_loop0 rpo_index pstart plist idom blk
+        opt.cfg.NONE k
+    let i4 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) idom
+        blk
+    let (idom1, changed1) ←
+      if new_idom != i4
+      then
+        do
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) idom blk
+        let idom2 := index_mut_back new_idom
+        ok (idom2, true)
+      else ok (idom, changed)
+    let r1 ← r + 1#usize
+    ok (cont (idom1, changed1, r1))
+  else ok (done (idom, changed))
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop 8:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 675:8-695:9 -/
+@[rust_loop]
+def opt.cfg.dom_intervals_loop5_loop0
+  (post : alloc.vec.Vec Std.U32) (m : Std.Usize)
+  (rpo_index : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
+  (plist : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (changed : Bool) (r : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × Bool)
+  := do
+  loop
+    (fun (idom1, changed1, r1) => opt.cfg.dom_intervals_loop5_loop0.body post m
+      rpo_index pstart plist idom1 changed1 r1)
+    (idom, changed, r)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop body 7:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 672:4-696:5 -/
+@[rust_loop_body]
+def opt.cfg.dom_intervals_loop5.body
+  (post : alloc.vec.Vec Std.U32) (m : Std.Usize)
+  (rpo_index : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
+  (plist : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (changed : Bool) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Bool) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if changed
+  then
+    let (idom1, changed1) ←
+      opt.cfg.dom_intervals_loop5_loop0 post m rpo_index pstart plist idom
+        false 1#usize
+    ok (cont (idom1, changed1))
+  else ok (done idom)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop 7:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 672:4-696:5 -/
+@[rust_loop]
+def opt.cfg.dom_intervals_loop5
+  (post : alloc.vec.Vec Std.U32) (m : Std.Usize)
+  (rpo_index : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
+  (plist : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (changed : Bool) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (idom1, changed1) => opt.cfg.dom_intervals_loop5.body post m rpo_index
+      pstart plist idom1 changed1)
+    (idom, changed)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop body 10:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 701:4-707:5 -/
+@[rust_loop_body]
+def opt.cfg.dom_intervals_loop6.body
+  (post : alloc.vec.Vec Std.U32) (m : Std.Usize) (idom : alloc.vec.Vec Std.U32)
+  (i : Std.Usize) (kid_start : alloc.vec.Vec Std.U32) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32)) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if i < m
+  then
+    let i1 ← m - 1#usize
+    let i2 ← i1 - i
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) post
+        i2
+    let i4 ← lift (UScalar.cast .Usize i3)
+    let d ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) idom
+        i4
+    let kid_start1 ←
+      if d != opt.cfg.NONE
+      then
+        do
+        let i5 ← lift (UScalar.cast .Usize d)
+        let i6 ← i5 + 1#usize
+        let (i7, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) kid_start i6
+        let i8 ← i7 + 1#u32
+        ok (index_mut_back i8)
+      else ok kid_start
+    let i5 ← i + 1#usize
+    ok (cont (i5, kid_start1))
+  else ok (done kid_start)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop 10:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 701:4-707:5 -/
+@[rust_loop]
+def opt.cfg.dom_intervals_loop6
+  (post : alloc.vec.Vec Std.U32) (m : Std.Usize) (i : Std.Usize)
+  (idom : alloc.vec.Vec Std.U32) (kid_start : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (i1, kid_start1) => opt.cfg.dom_intervals_loop6.body post m idom i1
+      kid_start1)
+    (i, kid_start)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop body 11:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 709:4-713:5 -/
+@[rust_loop_body]
+def opt.cfg.dom_intervals_loop7.body
+  (n : Std.Usize) (x : Std.Usize) (fill : alloc.vec.Vec Std.U32)
+  (kid_start : alloc.vec.Vec Std.U32) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32)) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
+  := do
+  if x < n
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start x
+    let i1 ← x + 1#usize
+    let (i2, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start i1
+    let i3 ← i2 + i
+    let kid_start1 := index_mut_back i3
+    let i4 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start1 x
+    let (_, index_mut_back1) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        fill x
+    let fill1 := index_mut_back1 i4
+    ok (cont (i1, fill1, kid_start1))
+  else ok (done (fill, kid_start))
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop 11:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 709:4-713:5 -/
+@[rust_loop]
+def opt.cfg.dom_intervals_loop7
+  (n : Std.Usize) (x : Std.Usize) (fill : alloc.vec.Vec Std.U32)
+  (kid_start : alloc.vec.Vec Std.U32) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (x1, fill1, kid_start1) => opt.cfg.dom_intervals_loop7.body n x1 fill1
+      kid_start1)
+    (x, fill, kid_start)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop body 12:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 717:4-725:5 -/
+@[rust_loop_body]
+def opt.cfg.dom_intervals_loop8.body
+  (post : alloc.vec.Vec Std.U32) (m : Std.Usize) (idom : alloc.vec.Vec Std.U32)
+  (i : Std.Usize) (fill : alloc.vec.Vec Std.U32) (kids : alloc.vec.Vec Std.U32)
+  :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32)) (alloc.vec.Vec Std.U32))
+  := do
+  if i < m
+  then
+    let i1 ← m - 1#usize
+    let i2 ← i1 - i
+    let c ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) post
+        i2
+    let i3 ← lift (UScalar.cast .Usize c)
+    let d ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) idom
+        i3
+    let (fill1, kids1) ←
+      if d != opt.cfg.NONE
+      then
+        do
+        let i4 ← lift (UScalar.cast .Usize d)
+        let i5 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            fill i4
+        let i6 ← lift (UScalar.cast .Usize i5)
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) kids i6
+        let i7 ← lift (UScalar.cast .Usize d)
+        let (i8, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) fill i7
+        let i9 ← i8 + 1#u32
+        let fill2 := index_mut_back1 i9
+        let kids2 := index_mut_back c
+        ok (fill2, kids2)
+      else ok (fill, kids)
+    let i4 ← i + 1#usize
+    ok (cont (i4, fill1, kids1))
+  else ok (done kids)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop 12:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 717:4-725:5 -/
+@[rust_loop]
+def opt.cfg.dom_intervals_loop8
+  (post : alloc.vec.Vec Std.U32) (m : Std.Usize) (i : Std.Usize)
+  (fill : alloc.vec.Vec Std.U32) (idom : alloc.vec.Vec Std.U32)
+  (kids : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (i1, fill1, kids1) => opt.cfg.dom_intervals_loop8.body post m idom i1
+      fill1 kids1)
+    (i, fill, kids)
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop body 13:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 731:4-746:5 -/
+@[rust_loop_body]
+def opt.cfg.dom_intervals_loop9.body
+  (kid_start : alloc.vec.Vec Std.U32) (kids : alloc.vec.Vec Std.U32)
+  (dom_pre : alloc.vec.Vec Std.U32) (dom_last : alloc.vec.Vec Std.U32)
+  (counter : Std.U32) (st2 : opt.util.Stack (Std.U32 × Std.U32)) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.U32 × (opt.util.Stack (Std.U32 × Std.U32))) ((alloc.vec.Vec Std.U32)
+    × (alloc.vec.Vec Std.U32)))
+  := do
+  let b ← opt.util.Stack.is_empty (BuiltinCopy (Std.U32 × Std.U32)) st2
+  if b
+  then ok (done (dom_pre, dom_last))
+  else
+    let ((blk, k), top_mut_back) ←
+      opt.util.Stack.top_mut (BuiltinCopy (Std.U32 × Std.U32)) st2
+    let i ← lift (UScalar.cast .Usize blk)
+    let lo ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start i
+    let i1 ← lift (UScalar.cast .Usize blk)
+    let i2 ← i1 + 1#usize
+    let hi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start i2
+    let i3 ← lo + k
+    if i3 < hi
+    then
+      let i4 ← k + 1#u32
+      let i5 ← lift (UScalar.cast .Usize i3)
+      let c ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          kids i5
+      let i6 ← lift (UScalar.cast .Usize c)
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          dom_pre i6
+      let counter1 ← counter + 1#u32
+      let st21 := top_mut_back (blk, i4)
+      let st22 ←
+        opt.util.Stack.push (BuiltinCopy (Std.U32 × Std.U32)) st21 (c, 0#u32)
+      let dom_pre1 := index_mut_back counter
+      ok (cont (dom_pre1, dom_last, counter1, st22))
+    else
+      let i4 ← counter - 1#u32
+      let i5 ← lift (UScalar.cast .Usize blk)
+      let (_, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          dom_last i5
+      let st21 := top_mut_back (blk, k)
+      let (_, st22) ←
+        opt.util.Stack.take (BuiltinCopy (Std.U32 × Std.U32)) st21
+      let dom_last1 := index_mut_back i4
+      ok (cont (dom_pre, dom_last1, counter, st22))
+
+/-- [beamc_core::opt::cfg::dom_intervals]: loop 13:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 731:4-746:5 -/
+@[rust_loop]
+def opt.cfg.dom_intervals_loop9
+  (dom_pre : alloc.vec.Vec Std.U32) (dom_last : alloc.vec.Vec Std.U32)
+  (kid_start : alloc.vec.Vec Std.U32) (kids : alloc.vec.Vec Std.U32)
+  (counter : Std.U32) (st2 : opt.util.Stack (Std.U32 × Std.U32)) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (dom_pre1, dom_last1, counter1, st21) =>
+      opt.cfg.dom_intervals_loop9.body kid_start kids dom_pre1 dom_last1
+      counter1 st21)
+    (dom_pre, dom_last, counter, st2)
+
+/-- [beamc_core::opt::cfg::dom_intervals]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 596:0-748:1 -/
+def opt.cfg.dom_intervals
+  (n : Std.Usize) (sstart : Slice Std.U32) (slist : Slice Std.U32) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  let dom_pre ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      opt.cfg.NONE
+  if n = 0#usize
+  then ok (dom_pre, dom_pre)
+  else
+    let post := alloc.vec.Vec.with_capacity Std.U32 n
+    let visited ← opt.util.BitSet.new n
+    let st ← opt.util.Stack.new (BuiltinCopy (Std.U32 × Std.U32))
+    let (_, visited1) ← opt.util.BitSet.insert visited 0#usize
+    let i ← Slice.index_usize sstart 0#usize
+    let st1 ←
+      opt.util.Stack.push (BuiltinCopy (Std.U32 × Std.U32)) st (0#u32, i)
+    let post1 ← opt.cfg.dom_intervals_loop0 sstart slist post visited1 st1
+    let m := alloc.vec.Vec.len post1
+    let rpo_index ←
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+        opt.cfg.NONE
+    let rpo_index1 ← opt.cfg.dom_intervals_loop1 post1 m rpo_index 0#usize
+    let i1 ← n + 1#usize
+    let pstart ←
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i1
+        0#u32
+    let pstart1 ←
+      opt.cfg.dom_intervals_loop2 n sstart slist rpo_index1 pstart 0#usize
+    let pstart2 ← opt.cfg.dom_intervals_loop3 n pstart1 0#usize
+    let fill ←
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+        0#u32
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        pstart2 n
+    let i3 ← lift (UScalar.cast .Usize i2)
+    let plist ←
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i3
+        0#u32
+    let (fill1, plist1) ←
+      opt.cfg.dom_intervals_loop4 n sstart slist rpo_index1 pstart2 0#usize
+        fill plist
+    let idom ←
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+        opt.cfg.NONE
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        idom 0#usize
+    let idom1 := index_mut_back 0#u32
+    let idom2 ←
+      opt.cfg.dom_intervals_loop5 post1 m rpo_index1 pstart2 plist1 idom1 true
+    let i4 ← n + 1#usize
+    let kid_start ←
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i4
+        0#u32
+    let kid_start1 ←
+      opt.cfg.dom_intervals_loop6 post1 m 1#usize idom2 kid_start
+    let (fill2, kid_start2) ←
+      opt.cfg.dom_intervals_loop7 n 0#usize fill1 kid_start1
+    let i5 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        kid_start2 n
+    let i6 ← lift (UScalar.cast .Usize i5)
+    let kids ←
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) i6
+        0#u32
+    let kids1 ← opt.cfg.dom_intervals_loop8 post1 m 1#usize fill2 idom2 kids
+    let (_, index_mut_back1) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        dom_pre 0#usize
+    let counter ← 0#u32 + 1#u32
+    let st2 ←
+      opt.util.Stack.push (BuiltinCopy (Std.U32 × Std.U32)) st (0#u32, 0#u32)
+    let dom_pre1 := index_mut_back1 0#u32
+    opt.cfg.dom_intervals_loop9 dom_pre1 dom_pre kid_start2 kids1 counter st2
+
+/-- [beamc_core::opt::cfg::build_seg]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 532:4-535:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_seg_loop0.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize) (ninstr : Std.Usize)
+  (b : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  if b < n
+  then
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v b
+    let i := alloc.vec.Vec.len sb.instrs
+    let ninstr1 ← ninstr + i
+    let b1 ← b + 1#usize
+    ok (cont (ninstr1, b1))
+  else ok (done ninstr)
+
+/-- [beamc_core::opt::cfg::build_seg]: loop 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 532:4-535:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_seg_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize) (ninstr : Std.Usize)
+  (b : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (ninstr1, b1) => opt.cfg.build_seg_loop0.body v n ninstr1 b1)
+    (ninstr, b)
+
+/-- [beamc_core::opt::cfg::build_seg]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 545:8-549:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_seg_loop1_loop0.body
+  (blk : ssa.SsaBlock) (iseg : alloc.vec.Vec Std.U32) (cur : Std.U32)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.U32 × Std.Usize)
+    ((alloc.vec.Vec Std.U32) × Std.U32))
+  := do
+  let i1 := alloc.vec.Vec.len blk.instrs
+  if i < i1
+  then
+    let iseg1 ← alloc.vec.Vec.push iseg cur
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        blk.instrs i
+    let o ← opt.ir.instr_side_exit si
+    let b := core.option.Option.is_some o
+    let i2 ← lift (UScalar.cast_fromBool .U32 b)
+    let cur1 ← cur + i2
+    let i3 ← i + 1#usize
+    ok (cont (iseg1, cur1, i3))
+  else ok (done (iseg, cur))
+
+/-- [beamc_core::opt::cfg::build_seg]: loop 2:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 545:8-549:9
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_seg_loop1_loop0
+  (iseg : alloc.vec.Vec Std.U32) (blk : ssa.SsaBlock) (cur : Std.U32)
+  (i : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × Std.U32)
+  := do
+  loop
+    (fun (iseg1, cur1, i1) => opt.cfg.build_seg_loop1_loop0.body blk iseg1 cur1
+      i1)
+    (iseg, cur, i)
+
+/-- [beamc_core::opt::cfg::build_seg]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 539:4-552:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_seg_loop1.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
+  (seg_start : alloc.vec.Vec Std.U32) (ibase : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) (iseg : alloc.vec.Vec Std.U32) (total : Std.U32) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    Std.Usize × (alloc.vec.Vec Std.U32) × Std.U32) ((alloc.vec.Vec Std.U32)
+    × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × Std.U32))
+  := do
+  if b < n
+  then
+    let seg_start1 ← alloc.vec.Vec.push seg_start total
+    let i := alloc.vec.Vec.len iseg
+    let i1 ← lift (UScalar.cast .U32 i)
+    let ibase1 ← alloc.vec.Vec.push ibase i1
+    let blk ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v b
+    let (iseg1, cur) ← opt.cfg.build_seg_loop1_loop0 iseg blk total 0#usize
+    let total1 ← cur + 1#u32
+    let b1 ← b + 1#usize
+    ok (cont (seg_start1, ibase1, b1, iseg1, total1))
+  else ok (done (seg_start, ibase, iseg, total))
+
+/-- [beamc_core::opt::cfg::build_seg]: loop 1:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 539:4-552:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_seg_loop1
+  (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
+  (seg_start : alloc.vec.Vec Std.U32) (ibase : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) (iseg : alloc.vec.Vec Std.U32) (total : Std.U32) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32) × Std.U32)
+  := do
+  loop
+    (fun (seg_start1, ibase1, b1, iseg1, total1) =>
+      opt.cfg.build_seg_loop1.body v n seg_start1 ibase1 b1 iseg1 total1)
+    (seg_start, ibase, b, iseg, total)
+
+/-- [beamc_core::opt::cfg::build_seg]: loop body 4:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 566:8-577:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_seg_loop2_loop0.body
+  (seg_start : alloc.vec.Vec Std.U32) (ibase : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) (iseg : alloc.vec.Vec Std.U32) (nb : Std.U32)
+  (blk : ssa.SsaBlock) (sstart : alloc.vec.Vec Std.U32)
+  (slist : alloc.vec.Vec Std.U32) (d : opt.cfg.Dedup) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    opt.cfg.Dedup × Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32) × opt.cfg.Dedup × ssa.SsaTerm))
+  := do
+  let i1 := alloc.vec.Vec.len blk.instrs
+  if i < i1
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        blk.instrs i
+    let o ← opt.ir.instr_side_exit si
+    let (sstart1, slist1, d1) ←
+      match o with
+      | none => ok (sstart, slist, d)
+      | some t =>
+        do
+        let (slist2, d2) ←
+          if t < nb
+          then
+            do
+            let i2 ← lift (UScalar.cast .Usize t)
+            let i3 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U32) seg_start i2
+            let (d3, slist3) ← opt.cfg.Dedup.push d slist i3
+            ok (slist3, d3)
+          else ok (slist, d)
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            ibase b
+        let i3 ← lift (UScalar.cast .Usize i2)
+        let i4 ← i3 + i
+        let i5 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            iseg i4
+        let nxt ← i5 + 1#u32
+        let (d3, slist3) ← opt.cfg.Dedup.push d2 slist2 nxt
+        let i6 := alloc.vec.Vec.len slist3
+        let i7 ← lift (UScalar.cast .U32 i6)
+        let sstart2 ← alloc.vec.Vec.push sstart i7
+        let d4 ← opt.cfg.Dedup.next_list d3
+        ok (sstart2, slist3, d4)
+    let i2 ← i + 1#usize
+    ok (cont (sstart1, slist1, d1, i2))
+  else ok (done (sstart, slist, d, blk.term))
+
+/-- [beamc_core::opt::cfg::build_seg]: loop 4:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 566:8-577:9
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_seg_loop2_loop0
+  (seg_start : alloc.vec.Vec Std.U32) (ibase : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) (iseg : alloc.vec.Vec Std.U32)
+  (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32)
+  (nb : Std.U32) (d : opt.cfg.Dedup) (blk : ssa.SsaBlock) (i : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × opt.cfg.Dedup
+    × ssa.SsaTerm)
+  := do
+  loop
+    (fun (sstart1, slist1, d1, i1) => opt.cfg.build_seg_loop2_loop0.body
+      seg_start ibase b iseg nb blk sstart1 slist1 d1 i1)
+    (sstart, slist, d, i)
+
+/-- [beamc_core::opt::cfg::build_seg]: loop body 3:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 561:4-580:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.build_seg_loop2.body
+  (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
+  (seg_start : alloc.vec.Vec Std.U32) (ibase : alloc.vec.Vec Std.U32)
+  (iseg : alloc.vec.Vec Std.U32) (nb : Std.U32) (b : Std.Usize)
+  (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32)
+  (d : opt.cfg.Dedup) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32) × opt.cfg.Dedup) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32)))
+  := do
+  if b < n
+  then
+    let blk ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v b
+    let i := alloc.vec.Vec.len slist
+    let i1 ← lift (UScalar.cast .U32 i)
+    let sstart1 ← alloc.vec.Vec.push sstart i1
+    let d1 ← opt.cfg.Dedup.next_list d
+    let (sstart2, slist1, d2, st) ←
+      opt.cfg.build_seg_loop2_loop0 seg_start ibase b iseg sstart1 slist nb d1
+        blk 0#usize
+    let s := alloc.vec.Vec.deref seg_start
+    let (d3, slist2) ← opt.cfg.push_term_segs st nb s d2 slist1
+    let b1 ← b + 1#usize
+    ok (cont (b1, sstart2, slist2, d3))
+  else ok (done (sstart, slist))
+
+/-- [beamc_core::opt::cfg::build_seg]: loop 3:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 561:4-580:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.build_seg_loop2
+  (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
+  (seg_start : alloc.vec.Vec Std.U32) (ibase : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) (iseg : alloc.vec.Vec Std.U32)
+  (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32)
+  (nb : Std.U32) (d : opt.cfg.Dedup) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (b1, sstart1, slist1, d1) => opt.cfg.build_seg_loop2.body v n
+      seg_start ibase iseg nb b1 sstart1 slist1 d1)
+    (b, sstart, slist, d)
+
+/-- [beamc_core::opt::cfg::build_seg]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 526:0-591:1
+    Visibility: public -/
+def opt.cfg.build_seg (f : ssa.SsaFunction) : Result opt.cfg.SegCfg := do
+  let n := alloc.vec.Vec.len f.blocks
+  let seg_start := alloc.vec.Vec.with_capacity Std.U32 n
+  let i ← n + 1#usize
+  let ibase := alloc.vec.Vec.with_capacity Std.U32 i
+  let ninstr ← opt.cfg.build_seg_loop0 f.blocks n 0#usize 0#usize
+  let iseg := alloc.vec.Vec.with_capacity Std.U32 ninstr
+  let (seg_start1, ibase1, iseg1, total) ←
+    opt.cfg.build_seg_loop1 f.blocks n seg_start ibase 0#usize iseg 0#u32
+  let i1 := alloc.vec.Vec.len iseg1
+  let i2 ← lift (UScalar.cast .U32 i1)
+  let ibase2 ← alloc.vec.Vec.push ibase1 i2
+  let ns ← lift (UScalar.cast .Usize total)
+  let i3 ← ns + 1#usize
+  let sstart := alloc.vec.Vec.with_capacity Std.U32 i3
+  let nb ← lift (UScalar.cast .U32 n)
+  let d ← opt.cfg.Dedup.new i3
+  let (sstart1, slist) ←
+    opt.cfg.build_seg_loop2 f.blocks n seg_start1 ibase2 0#usize iseg1 sstart
+      (alloc.vec.Vec.new Std.U32) nb d
+  let i4 := alloc.vec.Vec.len slist
+  let i5 ← lift (UScalar.cast .U32 i4)
+  let sstart2 ← alloc.vec.Vec.push sstart1 i5
+  let s := alloc.vec.Vec.deref sstart2
+  let s1 := alloc.vec.Vec.deref slist
+  let (dom_pre, dom_last) ← opt.cfg.dom_intervals ns s s1
+  ok
+    {
+      seg_start := seg_start1,
+      ibase := ibase2,
+      iseg := iseg1,
+      total,
+      dom_pre,
+      dom_last
+    }
+
+/-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::SegCfg}::last_seg]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 767:4-774:5 -/
+def opt.cfg.SegCfg.last_seg
+  (self : opt.cfg.SegCfg) (block : Std.U32) : Result Std.U32 := do
+  let b ← lift (UScalar.cast .Usize block)
+  let i ← b + 1#usize
+  let i1 := alloc.vec.Vec.len self.seg_start
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        self.seg_start i
+    i2 - 1#u32
+  else self.total - 1#u32
+
+/-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::SegCfg}::point_seg]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 752:4-765:5
+    Visibility: public -/
+def opt.cfg.SegCfg.point_seg
+  (self : opt.cfg.SegCfg) (block : Std.U32) (idx : Std.U32) :
+  Result Std.U32
+  := do
+  let b ← lift (UScalar.cast .Usize block)
+  let lo ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+      self.ibase b
+  let i ← b + 1#usize
+  let i1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+      self.ibase i
+  let len ← i1 - lo
+  if idx < len
+  then
+    let i2 ← lo + idx
+    let i3 ← lift (UScalar.cast .Usize i2)
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+      self.iseg i3
+  else
+    if len = 0#u32
+    then
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        self.seg_start b
+    else opt.cfg.SegCfg.last_seg self block
+
+/-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::SegCfg}::dominates]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 783:4-789:5 -/
+def opt.cfg.SegCfg.dominates
+  (self : opt.cfg.SegCfg) (a : Std.Usize) (b : Std.Usize) : Result Bool := do
+  let i ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+      self.dom_pre a
+  if i = opt.cfg.NONE
+  then ok false
+  else
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        self.dom_pre b
+    if i1 = opt.cfg.NONE
+    then ok false
+    else
+      if i <= i1
+      then
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            self.dom_last a
+        ok (i1 <= i2)
+      else ok false
+
+/-- [beamc_core::opt::cfg::{beamc_core::opt::cfg::SegCfg}::available]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 792:4-813:5
+    Visibility: public -/
+def opt.cfg.SegCfg.available
+  (self : opt.cfg.SegCfg) (f : ssa.SsaFunction) («def» : opt.cfg.DefSite)
+  (ub : Std.U32) (ui : Std.U32) :
+  Result Bool
+  := do
+  let useg ← opt.cfg.SegCfg.point_seg self ub ui
+  match «def» with
+  | opt.cfg.DefSite.Undef => ok false
+  | opt.cfg.DefSite.Param block _ =>
+    let i ← lift (UScalar.cast .Usize block)
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        self.seg_start i
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let i3 ← lift (UScalar.cast .Usize useg)
+    opt.cfg.SegCfg.dominates self i2 i3
+  | opt.cfg.DefSite.Instr block idx =>
+    let i ← lift (UScalar.cast .Usize block)
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks i
+    let i1 ← lift (UScalar.cast .Usize idx)
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        sb.instrs i1
+    let o ← opt.ir.instr_side_exit si
+    let side := core.option.Option.is_some o
+    let i2 ← lift (UScalar.cast .Usize block)
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        self.ibase i2
+    let i4 ← i3 + idx
+    let i5 ← lift (UScalar.cast .Usize i4)
+    let «at» ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        self.iseg i5
+    let dseg ← if side
+                 then «at» + 1#u32
+                 else ok «at»
+    if dseg = useg
+    then
+      if block = ub
+      then if side
+           then ok true
+           else ok (idx < ui)
+      else ok false
+    else
+      let i6 ← lift (UScalar.cast .Usize dseg)
+      let i7 ← lift (UScalar.cast .Usize useg)
+      opt.cfg.SegCfg.dominates self i6 i7
+  | opt.cfg.DefSite.Multi => ok false
+
 /-- [beamc_core::opt::cfg::{impl core::clone::Clone for beamc_core::opt::cfg::DefSite}::clone]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 819:16-819:21
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 817:16-817:21
     Visibility: public -/
 def opt.cfg.DefSite.Insts.CoreCloneClone.clone
   (self : opt.cfg.DefSite) : Result opt.cfg.DefSite := do
   ok self
 
 /-- Trait implementation: [beamc_core::opt::cfg::{impl core::clone::Clone for beamc_core::opt::cfg::DefSite}]
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 819:16-819:21 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 817:16-817:21 -/
 @[reducible]
 def opt.cfg.DefSite.Insts.CoreCloneClone : core.clone.Clone opt.cfg.DefSite
   := {
@@ -1802,7 +4421,7 @@ def opt.cfg.DefSite.Insts.CoreCloneClone : core.clone.Clone opt.cfg.DefSite
 }
 
 /-- [beamc_core::opt::cfg::{impl core::cmp::PartialEq<beamc_core::opt::cfg::DefSite> for beamc_core::opt::cfg::DefSite}::eq]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 819:29-819:38
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 817:29-817:38
     Visibility: public -/
 def opt.cfg.DefSite.Insts.CoreCmpPartialEqDefSite.eq
   (self : opt.cfg.DefSite) (other : opt.cfg.DefSite) : Result Bool := do
@@ -1934,7 +4553,7 @@ def opt.ir.instr_defs
     opt.ir.push_all s out
 
 /-- [beamc_core::opt::cfg::set_def]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 876:0-886:1 -/
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 874:0-884:1 -/
 def opt.cfg.set_def
   (d : alloc.vec.Vec opt.cfg.DefSite) (v : ssa.ValId) (s : opt.cfg.DefSite) :
   Result (alloc.vec.Vec opt.cfg.DefSite)
@@ -1970,7 +4589,7 @@ def opt.cfg.set_def
       ok (index_mut_back opt.cfg.DefSite.Multi)
 
 /-- [beamc_core::opt::cfg::def_sites]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 842:8-852:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 840:8-850:9
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.def_sites_loop0_loop0.body
@@ -1993,7 +4612,7 @@ def opt.cfg.def_sites_loop0_loop0.body
   else ok (done (d, blk.instrs))
 
 /-- [beamc_core::opt::cfg::def_sites]: loop 1:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 842:8-852:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 840:8-850:9
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.def_sites_loop0_loop0
@@ -2006,7 +4625,7 @@ def opt.cfg.def_sites_loop0_loop0
     (d, p)
 
 /-- [beamc_core::opt::cfg::def_sites]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 858:12-868:13
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 856:12-866:13
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.def_sites_loop0_loop1_loop0.body
@@ -2029,7 +4648,7 @@ def opt.cfg.def_sites_loop0_loop1_loop0.body
   else ok (done d)
 
 /-- [beamc_core::opt::cfg::def_sites]: loop 3:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 858:12-868:13
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 856:12-866:13
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.def_sites_loop0_loop1_loop0
@@ -2042,7 +4661,7 @@ def opt.cfg.def_sites_loop0_loop1_loop0
     (d, k)
 
 /-- [beamc_core::opt::cfg::def_sites]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 854:8-870:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 852:8-868:9
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.def_sites_loop0_loop1.body
@@ -2068,7 +4687,7 @@ def opt.cfg.def_sites_loop0_loop1.body
   else ok (done (d, defs))
 
 /-- [beamc_core::opt::cfg::def_sites]: loop 2:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 854:8-870:9
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 852:8-868:9
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.def_sites_loop0_loop1
@@ -2082,7 +4701,7 @@ def opt.cfg.def_sites_loop0_loop1
     (d, defs, i)
 
 /-- [beamc_core::opt::cfg::def_sites]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 839:4-872:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 837:4-870:5
     Visibility: public -/
 @[rust_loop_body]
 def opt.cfg.def_sites_loop0.body
@@ -2104,7 +4723,7 @@ def opt.cfg.def_sites_loop0.body
   else ok (done d)
 
 /-- [beamc_core::opt::cfg::def_sites]: loop 0:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 839:4-872:5
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 837:4-870:5
     Visibility: public -/
 @[rust_loop]
 def opt.cfg.def_sites_loop0
@@ -2117,7 +4736,7 @@ def opt.cfg.def_sites_loop0
     (d, b, defs)
 
 /-- [beamc_core::opt::cfg::def_sites]:
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 834:0-874:1
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 832:0-872:1
     Visibility: public -/
 def opt.cfg.def_sites
   (f : ssa.SsaFunction) : Result (alloc.vec.Vec opt.cfg.DefSite) := do
@@ -2126,6 +4745,439 @@ def opt.cfg.def_sites
     alloc.vec.Vec.resize opt.cfg.DefSite.Insts.CoreCloneClone
       (alloc.vec.Vec.new opt.cfg.DefSite) i opt.cfg.DefSite.Undef
   opt.cfg.def_sites_loop0 f.blocks d 0#usize (alloc.vec.Vec.new ssa.ValId)
+
+/-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::contains]:
+    Source: 'crates/beamc-core/src/opt/util.rs', lines 17:4-24:5
+    Visibility: public -/
+def opt.util.BitSet.contains
+  (self : opt.util.BitSet) (i : Std.Usize) : Result Bool := do
+  let w ← i / 64#usize
+  let i1 := alloc.vec.Vec.len self.words
+  if w >= i1
+  then ok false
+  else
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64)
+        self.words w
+    let i3 ← i % 64#usize
+    let i4 ← i2 >>> i3
+    let i5 ← lift (i4 &&& 1#u64)
+    ok (i5 = 1#u64)
+
+/-- [beamc_core::opt::cfg::natural_loops]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 941:8-947:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.natural_loops_loop0_loop0.body
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (v1 : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (v2 : alloc.vec.Vec Std.U32)
+  (v3 : alloc.vec.Vec Std.U32) (v4 : alloc.vec.Vec Std.U32)
+  (v5 : alloc.vec.Vec Std.U32) (v6 : alloc.vec.Vec Std.U32) (h : Std.Usize)
+  (is_header : Bool) (p : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let v7 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      Std.U32)) v1 h
+  let i := alloc.vec.Vec.len v7
+  if p < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v7 p
+    let t ← lift (UScalar.cast .Usize i1)
+    let b ←
+      opt.cfg.Cfg.reachable
+        {
+          succs := v,
+          preds := v1,
+          rpo := v2,
+          rpo_index := v3,
+          idom := v4,
+          dom_pre := v5,
+          dom_last := v6
+        } t
+    let is_header1 ←
+      if b
+      then
+        do
+        let b1 ←
+          opt.cfg.Cfg.dominates
+            {
+              succs := v,
+              preds := v1,
+              rpo := v2,
+              rpo_index := v3,
+              idom := v4,
+              dom_pre := v5,
+              dom_last := v6
+            } h t
+        if b1
+        then ok true
+        else ok is_header
+      else ok is_header
+    let p1 ← p + 1#usize
+    ok (cont (is_header1, p1))
+  else ok (done is_header)
+
+/-- [beamc_core::opt::cfg::natural_loops]: loop 1:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 941:8-947:9
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.natural_loops_loop0_loop0
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (v1 : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (v2 : alloc.vec.Vec Std.U32)
+  (v3 : alloc.vec.Vec Std.U32) (v4 : alloc.vec.Vec Std.U32)
+  (v5 : alloc.vec.Vec Std.U32) (v6 : alloc.vec.Vec Std.U32) (h : Std.Usize)
+  (is_header : Bool) (p : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (is_header1, p1) => opt.cfg.natural_loops_loop0_loop0.body v v1 v2 v3
+      v4 v5 v6 h is_header1 p1)
+    (is_header, p)
+
+/-- [beamc_core::opt::cfg::natural_loops]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 951:12-957:13
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.natural_loops_loop0_loop1.body
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (v1 : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (v2 : alloc.vec.Vec Std.U32)
+  (v3 : alloc.vec.Vec Std.U32) (v4 : alloc.vec.Vec Std.U32)
+  (v5 : alloc.vec.Vec Std.U32) (v6 : alloc.vec.Vec Std.U32) (h : Std.Usize)
+  (st : opt.util.Stack Std.U32) (p : Std.Usize) (body : opt.util.BitSet) :
+  Result (ControlFlow ((opt.util.Stack Std.U32) × Std.Usize ×
+    opt.util.BitSet) ((opt.util.Stack Std.U32) × opt.util.BitSet))
+  := do
+  let v7 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      Std.U32)) v1 h
+  let i := alloc.vec.Vec.len v7
+  if p < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v7 p
+    let t ← lift (UScalar.cast .Usize i1)
+    let b ←
+      opt.cfg.Cfg.reachable
+        {
+          succs := v,
+          preds := v1,
+          rpo := v2,
+          rpo_index := v3,
+          idom := v4,
+          dom_pre := v5,
+          dom_last := v6
+        } t
+    let (st1, body1) ←
+      if b
+      then
+        do
+        let b1 ←
+          opt.cfg.Cfg.dominates
+            {
+              succs := v,
+              preds := v1,
+              rpo := v2,
+              rpo_index := v3,
+              idom := v4,
+              dom_pre := v5,
+              dom_last := v6
+            } h t
+        if b1
+        then
+          if t != h
+          then
+            let (b2, body2) ← opt.util.BitSet.insert body t
+            let s ←
+              if b2
+              then
+                do
+                let i2 ← lift (UScalar.cast .U32 t)
+                opt.util.Stack.push core.marker.CopyU32 st i2
+              else ok st
+            ok (s, body2)
+          else ok (st, body)
+        else ok (st, body)
+      else ok (st, body)
+    let p1 ← p + 1#usize
+    ok (cont (st1, p1, body1))
+  else ok (done (st, body))
+
+/-- [beamc_core::opt::cfg::natural_loops]: loop 2:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 951:12-957:13
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.natural_loops_loop0_loop1
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (v1 : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (v2 : alloc.vec.Vec Std.U32)
+  (v3 : alloc.vec.Vec Std.U32) (v4 : alloc.vec.Vec Std.U32)
+  (v5 : alloc.vec.Vec Std.U32) (v6 : alloc.vec.Vec Std.U32)
+  (st : opt.util.Stack Std.U32) (h : Std.Usize) (p : Std.Usize)
+  (body : opt.util.BitSet) :
+  Result ((opt.util.Stack Std.U32) × opt.util.BitSet)
+  := do
+  loop
+    (fun (st1, p1, body1) => opt.cfg.natural_loops_loop0_loop1.body v v1 v2 v3
+      v4 v5 v6 h st1 p1 body1)
+    (st, p, body)
+
+/-- [beamc_core::opt::cfg::natural_loops]: loop body 4:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 962:16-968:17
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.natural_loops_loop0_loop2_loop0.body
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (v1 : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (v2 : alloc.vec.Vec Std.U32)
+  (v3 : alloc.vec.Vec Std.U32) (v4 : alloc.vec.Vec Std.U32)
+  (v5 : alloc.vec.Vec Std.U32) (v6 : alloc.vec.Vec Std.U32) (x : Std.Usize)
+  (st : opt.util.Stack Std.U32) (body : opt.util.BitSet) (q : Std.Usize) :
+  Result (ControlFlow ((opt.util.Stack Std.U32) × opt.util.BitSet ×
+    Std.Usize) ((opt.util.Stack Std.U32) × opt.util.BitSet))
+  := do
+  let v7 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      Std.U32)) v1 x
+  let i := alloc.vec.Vec.len v7
+  if q < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v7 q
+    let y ← lift (UScalar.cast .Usize i1)
+    let b ←
+      opt.cfg.Cfg.reachable
+        {
+          succs := v,
+          preds := v1,
+          rpo := v2,
+          rpo_index := v3,
+          idom := v4,
+          dom_pre := v5,
+          dom_last := v6
+        } y
+    let (st1, body1) ←
+      if b
+      then
+        do
+        let (b1, body2) ← opt.util.BitSet.insert body y
+        let s ←
+          if b1
+          then
+            do
+            let i2 ← lift (UScalar.cast .U32 y)
+            opt.util.Stack.push core.marker.CopyU32 st i2
+          else ok st
+        ok (s, body2)
+      else ok (st, body)
+    let q1 ← q + 1#usize
+    ok (cont (st1, body1, q1))
+  else ok (done (st, body))
+
+/-- [beamc_core::opt::cfg::natural_loops]: loop 4:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 962:16-968:17
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.natural_loops_loop0_loop2_loop0
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (v1 : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (v2 : alloc.vec.Vec Std.U32)
+  (v3 : alloc.vec.Vec Std.U32) (v4 : alloc.vec.Vec Std.U32)
+  (v5 : alloc.vec.Vec Std.U32) (v6 : alloc.vec.Vec Std.U32)
+  (st : opt.util.Stack Std.U32) (body : opt.util.BitSet) (x : Std.Usize)
+  (q : Std.Usize) :
+  Result ((opt.util.Stack Std.U32) × opt.util.BitSet)
+  := do
+  loop
+    (fun (st1, body1, q1) => opt.cfg.natural_loops_loop0_loop2_loop0.body v v1
+      v2 v3 v4 v5 v6 x st1 body1 q1)
+    (st, body, q)
+
+/-- [beamc_core::opt::cfg::natural_loops]: loop body 3:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 959:12-969:13
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.natural_loops_loop0_loop2.body
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (v1 : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (v2 : alloc.vec.Vec Std.U32)
+  (v3 : alloc.vec.Vec Std.U32) (v4 : alloc.vec.Vec Std.U32)
+  (v5 : alloc.vec.Vec Std.U32) (v6 : alloc.vec.Vec Std.U32)
+  (st : opt.util.Stack Std.U32) (body : opt.util.BitSet) :
+  Result (ControlFlow ((opt.util.Stack Std.U32) × opt.util.BitSet)
+    ((opt.util.Stack Std.U32) × opt.util.BitSet))
+  := do
+  let b ← opt.util.Stack.is_empty core.marker.CopyU32 st
+  if b
+  then ok (done (st, body))
+  else
+    let (i, st1) ← opt.util.Stack.take core.marker.CopyU32 st
+    let x ← lift (UScalar.cast .Usize i)
+    let (st2, body1) ←
+      opt.cfg.natural_loops_loop0_loop2_loop0 v v1 v2 v3 v4 v5 v6 st1 body x
+        0#usize
+    ok (cont (st2, body1))
+
+/-- [beamc_core::opt::cfg::natural_loops]: loop 3:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 959:12-969:13
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.natural_loops_loop0_loop2
+  (v : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (v1 : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (v2 : alloc.vec.Vec Std.U32)
+  (v3 : alloc.vec.Vec Std.U32) (v4 : alloc.vec.Vec Std.U32)
+  (v5 : alloc.vec.Vec Std.U32) (v6 : alloc.vec.Vec Std.U32)
+  (st : opt.util.Stack Std.U32) (body : opt.util.BitSet) :
+  Result ((opt.util.Stack Std.U32) × opt.util.BitSet)
+  := do
+  loop
+    (fun (st1, body1) => opt.cfg.natural_loops_loop0_loop2.body v v1 v2 v3 v4
+      v5 v6 st1 body1)
+    (st, body)
+
+/-- [beamc_core::opt::cfg::natural_loops]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 935:4-974:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.natural_loops_loop0.body
+  (cfg : opt.cfg.Cfg) (n : Std.Usize) (headers : alloc.vec.Vec Std.U32)
+  (bodies : alloc.vec.Vec opt.util.BitSet) (st : opt.util.Stack Std.U32)
+  (r : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    opt.util.BitSet) × (opt.util.Stack Std.U32) × Std.Usize) ((alloc.vec.Vec
+    Std.U32) × (alloc.vec.Vec opt.util.BitSet)))
+  := do
+  let i := alloc.vec.Vec.len cfg.rpo
+  if r < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        cfg.rpo r
+    let h ← lift (UScalar.cast .Usize i1)
+    let is_header ←
+      opt.cfg.natural_loops_loop0_loop0 cfg.succs cfg.preds cfg.rpo
+        cfg.rpo_index cfg.idom cfg.dom_pre cfg.dom_last h false 0#usize
+    if is_header
+    then
+      let body ← opt.util.BitSet.new n
+      let (st1, body1) ←
+        opt.cfg.natural_loops_loop0_loop1 cfg.succs cfg.preds cfg.rpo
+          cfg.rpo_index cfg.idom cfg.dom_pre cfg.dom_last st h 0#usize body
+      let (_, body2) ← opt.util.BitSet.insert body1 h
+      let (st2, body3) ←
+        opt.cfg.natural_loops_loop0_loop2 cfg.succs cfg.preds cfg.rpo
+          cfg.rpo_index cfg.idom cfg.dom_pre cfg.dom_last st1 body2
+      let i2 ← lift (UScalar.cast .U32 h)
+      let headers1 ← alloc.vec.Vec.push headers i2
+      let bodies1 ← alloc.vec.Vec.push bodies body3
+      let r1 ← r + 1#usize
+      ok (cont (headers1, bodies1, st2, r1))
+    else let r1 ← r + 1#usize
+         ok (cont (headers, bodies, st, r1))
+  else ok (done (headers, bodies))
+
+/-- [beamc_core::opt::cfg::natural_loops]: loop 0:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 935:4-974:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.natural_loops_loop0
+  (cfg : opt.cfg.Cfg) (n : Std.Usize) (headers : alloc.vec.Vec Std.U32)
+  (bodies : alloc.vec.Vec opt.util.BitSet) (st : opt.util.Stack Std.U32)
+  (r : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec opt.util.BitSet))
+  := do
+  loop
+    (fun (headers1, bodies1, st1, r1) => opt.cfg.natural_loops_loop0.body cfg n
+      headers1 bodies1 st1 r1)
+    (headers, bodies, st, r)
+
+/-- [beamc_core::opt::cfg::natural_loops]: loop body 6:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 980:8-985:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.natural_loops_loop1_loop0.body
+  (n : Std.Usize) (bodies : alloc.vec.Vec opt.util.BitSet) (k : Std.Usize)
+  (depth : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  if b < n
+  then
+    let bs ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        opt.util.BitSet) bodies k
+    let b1 ← opt.util.BitSet.contains bs b
+    let depth1 ←
+      if b1
+      then
+        do
+        let (i, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) depth b
+        let i1 ← i + 1#u32
+        ok (index_mut_back i1)
+      else ok depth
+    let b2 ← b + 1#usize
+    ok (cont (depth1, b2))
+  else ok (done depth)
+
+/-- [beamc_core::opt::cfg::natural_loops]: loop 6:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 980:8-985:9
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.natural_loops_loop1_loop0
+  (n : Std.Usize) (bodies : alloc.vec.Vec opt.util.BitSet)
+  (depth : alloc.vec.Vec Std.U32) (k : Std.Usize) (b : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (depth1, b1) => opt.cfg.natural_loops_loop1_loop0.body n bodies k
+      depth1 b1)
+    (depth, b)
+
+/-- [beamc_core::opt::cfg::natural_loops]: loop body 5:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 978:4-987:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.cfg.natural_loops_loop1.body
+  (n : Std.Usize) (bodies : alloc.vec.Vec opt.util.BitSet)
+  (depth : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i := alloc.vec.Vec.len bodies
+  if k < i
+  then
+    let depth1 ← opt.cfg.natural_loops_loop1_loop0 n bodies depth k 0#usize
+    let k1 ← k + 1#usize
+    ok (cont (depth1, k1))
+  else ok (done depth)
+
+/-- [beamc_core::opt::cfg::natural_loops]: loop 5:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 978:4-987:5
+    Visibility: public -/
+@[rust_loop]
+def opt.cfg.natural_loops_loop1
+  (n : Std.Usize) (bodies : alloc.vec.Vec opt.util.BitSet)
+  (depth : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (depth1, k1) => opt.cfg.natural_loops_loop1.body n bodies depth1 k1)
+    (depth, k)
+
+/-- [beamc_core::opt::cfg::natural_loops]:
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 929:0-993:1
+    Visibility: public -/
+def opt.cfg.natural_loops
+  (f : ssa.SsaFunction) (cfg : opt.cfg.Cfg) : Result opt.cfg.Loops := do
+  let n := alloc.vec.Vec.len f.blocks
+  let st ← opt.util.Stack.new core.marker.CopyU32
+  let (headers, bodies) ←
+    opt.cfg.natural_loops_loop0 cfg n (alloc.vec.Vec.new Std.U32)
+      (alloc.vec.Vec.new opt.util.BitSet) st 0#usize
+  let depth ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      0#u32
+  let depth1 ← opt.cfg.natural_loops_loop1 n bodies depth 0#usize
+  ok { headers, bodies, depth := depth1 }
 
 /-- [beamc_core::opt::escape::claim_holds]: loop body 0:
     Source: 'crates/beamc-core/src/opt/escape.rs', lines 31:4-36:5 -/
@@ -7094,24 +10146,6 @@ def opt.facts.edge_ok
     let i2 := Slice.len args
     opt.facts.edge_ok_loop args r vals sb.params (i1 = i2) 0#usize
 
-/-- [beamc_core::opt::util::{beamc_core::opt::util::BitSet}::contains]:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 17:4-24:5
-    Visibility: public -/
-def opt.util.BitSet.contains
-  (self : opt.util.BitSet) (i : Std.Usize) : Result Bool := do
-  let w ← i / 64#usize
-  let i1 := alloc.vec.Vec.len self.words
-  if w >= i1
-  then ok false
-  else
-    let i2 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64)
-        self.words w
-    let i3 ← i % 64#usize
-    let i4 ← i2 >>> i3
-    let i5 ← lift (i4 &&& 1#u64)
-    ok (i5 = 1#u64)
-
 /-- [beamc_core::opt::facts::accepted_callee]:
     Source: 'crates/beamc-core/src/opt/facts.rs', lines 2029:0-2031:1 -/
 def opt.facts.accepted_callee
@@ -8336,6 +11370,1136 @@ def opt.fold.fold_instr
     | none => ok o
     | some _ => ok o1
 
+/-- [beamc_core::opt::gvn::{impl core::cmp::PartialEq<beamc_core::opt::gvn::Key> for beamc_core::opt::gvn::Key}::eq]:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 11:29-11:38
+    Visibility: public -/
+def opt.gvn.Key.Insts.CoreCmpPartialEqKey.eq
+  (self : opt.gvn.Key) (other : opt.gvn.Key) : Result Bool := do
+  if self.op = other.op
+  then
+    if self.ty = other.ty
+    then
+      if self.a = other.a
+      then if self.b = other.b
+           then ok (self.c = other.c)
+           else ok false
+      else ok false
+    else ok false
+  else ok false
+
+/-- [beamc_core::opt::gvn::ty_code]:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 20:0-28:1 -/
+def opt.gvn.ty_code (t : ssa.ValType) : Result Std.U8 := do
+  match t with
+  | ssa.ValType.Term => ok 0#u8
+  | ssa.ValType.I64 => ok 1#u8
+  | ssa.ValType.F64 => ok 2#u8
+  | ssa.ValType.Bool => ok 3#u8
+  | ssa.ValType.RawHeapPtr => ok 4#u8
+
+/-- [beamc_core::opt::gvn::tc]:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 30:0-32:1 -/
+def opt.gvn.tc (tys : Slice ssa.ValType) (v : ssa.ValId) : Result Std.U8 := do
+  let i ← lift (UScalar.cast .Usize v)
+  let vt ← Slice.index_usize tys i
+  opt.gvn.ty_code vt
+
+/-- [beamc_core::opt::gvn::ordered]:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 34:0-40:1 -/
+def opt.gvn.ordered
+  (x : ssa.ValId) (y : ssa.ValId) : Result (Std.U64 × Std.U64) := do
+  if x <= y
+  then
+    let i ← lift (UScalar.cast .U64 x)
+    let i1 ← lift (UScalar.cast .U64 y)
+    ok (i, i1)
+  else
+    let i ← lift (UScalar.cast .U64 y)
+    let i1 ← lift (UScalar.cast .U64 x)
+    ok (i, i1)
+
+/-- [beamc_core::opt::gvn::key_of]:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 43:0-213:1 -/
+def opt.gvn.key_of
+  (tys : Slice ssa.ValType) (i : ssa.SsaInstr) :
+  Result (Option (opt.gvn.Key × ssa.ValId))
+  := do
+  match i with
+  | ssa.SsaInstr.ConstSmall dst val =>
+    let i1 ← opt.gvn.tc tys dst
+    let i2 ← lift (IScalar.hcast .U64 val)
+    ok (some ({ op := 1#u8, ty := i1, a := i2, b := 0#u64, c := 0#u64 }, dst))
+  | ssa.SsaInstr.ConstAtom dst atom_id =>
+    let i1 ← opt.gvn.tc tys dst
+    let i2 ← lift (UScalar.cast .U64 atom_id)
+    ok (some ({ op := 2#u8, ty := i1, a := i2, b := 0#u64, c := 0#u64 }, dst))
+  | ssa.SsaInstr.ConstNil dst =>
+    let i1 ← opt.gvn.tc tys dst
+    ok (some ({ op := 3#u8, ty := i1, a := 0#u64, b := 0#u64, c := 0#u64 },
+      dst))
+  | ssa.SsaInstr.ConstFloatBits dst bits =>
+    let i1 ← opt.gvn.tc tys dst
+    ok (some ({ op := 4#u8, ty := i1, a := bits, b := 0#u64, c := 0#u64 },
+      dst))
+  | ssa.SsaInstr.BoxI64 _ _ => ok none
+  | ssa.SsaInstr.UnboxI64 dst src _ =>
+    let i1 ← lift (UScalar.cast .U64 src)
+    ok (some ({ op := 6#u8, ty := 1#u8, a := i1, b := 0#u64, c := 0#u64 },
+      dst))
+  | ssa.SsaInstr.Add dst lhs rhs _ =>
+    let (a, b) ← opt.gvn.ordered lhs rhs
+    let i1 ← opt.gvn.tc tys dst
+    ok (some ({ op := 7#u8, ty := i1, a, b, c := 0#u64 }, dst))
+  | ssa.SsaInstr.Sub dst lhs rhs _ =>
+    let i1 ← opt.gvn.tc tys dst
+    let i2 ← lift (UScalar.cast .U64 lhs)
+    let i3 ← lift (UScalar.cast .U64 rhs)
+    ok (some ({ op := 8#u8, ty := i1, a := i2, b := i3, c := 0#u64 }, dst))
+  | ssa.SsaInstr.Mul dst lhs rhs _ =>
+    let (a, b) ← opt.gvn.ordered lhs rhs
+    let i1 ← opt.gvn.tc tys dst
+    ok (some ({ op := 9#u8, ty := i1, a, b, c := 0#u64 }, dst))
+  | ssa.SsaInstr.IntDiv dst lhs rhs _ =>
+    let i1 ← opt.gvn.tc tys dst
+    let i2 ← lift (UScalar.cast .U64 lhs)
+    let i3 ← lift (UScalar.cast .U64 rhs)
+    ok (some ({ op := 10#u8, ty := i1, a := i2, b := i3, c := 0#u64 }, dst))
+  | ssa.SsaInstr.IntRem dst lhs rhs _ =>
+    let i1 ← opt.gvn.tc tys dst
+    let i2 ← lift (UScalar.cast .U64 lhs)
+    let i3 ← lift (UScalar.cast .U64 rhs)
+    ok (some ({ op := 11#u8, ty := i1, a := i2, b := i3, c := 0#u64 }, dst))
+  | ssa.SsaInstr.CmpEq dst lhs rhs =>
+    let (a, b) ← opt.gvn.ordered lhs rhs
+    let i1 ← opt.gvn.tc tys dst
+    ok (some ({ op := 12#u8, ty := i1, a, b, c := 0#u64 }, dst))
+  | ssa.SsaInstr.CmpLt dst lhs rhs =>
+    let i1 ← opt.gvn.tc tys dst
+    let i2 ← lift (UScalar.cast .U64 lhs)
+    let i3 ← lift (UScalar.cast .U64 rhs)
+    ok (some ({ op := 13#u8, ty := i1, a := i2, b := i3, c := 0#u64 }, dst))
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok none
+  | ssa.SsaInstr.TupleGet dst tuple idx =>
+    let i1 ← lift (UScalar.cast .U64 tuple)
+    let i2 ← lift (UScalar.cast .U64 idx)
+    ok (some ({ op := 14#u8, ty := 0#u8, a := i1, b := i2, c := 0#u64 }, dst))
+  | ssa.SsaInstr.MakeCons _ _ _ => ok none
+  | ssa.SsaInstr.ConsHead dst list =>
+    let i1 ← lift (UScalar.cast .U64 list)
+    ok (some ({ op := 15#u8, ty := 0#u8, a := i1, b := 0#u64, c := 0#u64 },
+      dst))
+  | ssa.SsaInstr.ConsTail dst list =>
+    let i1 ← lift (UScalar.cast .U64 list)
+    ok (some ({ op := 16#u8, ty := 0#u8, a := i1, b := 0#u64, c := 0#u64 },
+      dst))
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok none
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok none
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok none
+  | ssa.SsaInstr.Send _ _ _ _ => ok none
+  | ssa.SsaInstr.RecvPeek _ _ => ok none
+  | ssa.SsaInstr.RecvWait _ _ => ok none
+  | ssa.SsaInstr.RecvRemove => ok none
+  | ssa.SsaInstr.RedsCheck _ => ok none
+  | ssa.SsaInstr.HeapCheck _ => ok none
+  | ssa.SsaInstr.Line _ => ok none
+  | ssa.SsaInstr.ConstLiteral dst lit =>
+    let i1 ← opt.gvn.tc tys dst
+    let i2 ← lift (UScalar.cast .U64 lit)
+    ok (some ({ op := 17#u8, ty := i1, a := i2, b := 0#u64, c := 0#u64 }, dst))
+  | ssa.SsaInstr.MakeFun _ _ _ => ok none
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok none
+  | ssa.SsaInstr.Prim _ _ _ _ => ok none
+
+/-- [beamc_core::opt::gvn::hash]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 219:4-224:5 -/
+@[rust_loop_body]
+def opt.gvn.hash_loop.body
+  (parts : Array Std.U64 5#usize) (h : Std.U64) (i : Std.Usize) :
+  Result (ControlFlow (Std.U64 × Std.Usize) Std.U64)
+  := do
+  if i < 5#usize
+  then
+    let i1 ← Array.index_usize parts i
+    let h1 ← lift (h ^^^ i1)
+    let h2 ← lift (core.num.U64.wrapping_mul h1 1099511628211#u64)
+    let i2 ← h2 >>> 29#i32
+    let h3 ← lift (h2 ^^^ i2)
+    let i3 ← i + 1#usize
+    ok (cont (h3, i3))
+  else ok (done h)
+
+/-- [beamc_core::opt::gvn::hash]: loop 0:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 219:4-224:5 -/
+@[rust_loop]
+def opt.gvn.hash_loop
+  (h : Std.U64) (parts : Array Std.U64 5#usize) (i : Std.Usize) :
+  Result Std.U64
+  := do
+  loop
+    (fun (h1, i1) => opt.gvn.hash_loop.body parts h1 i1)
+    (h, i)
+
+/-- [beamc_core::opt::gvn::hash]:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 215:0-226:1 -/
+def opt.gvn.hash (k : opt.gvn.Key) : Result Std.U64 := do
+  let i ← lift (UScalar.cast .U64 k.op)
+  let i1 ← lift (UScalar.cast .U64 k.ty)
+  opt.gvn.hash_loop 14695981039346656037#u64
+    (Array.make 5#usize [ i, i1, k.a, k.b, k.c ]) 0#usize
+
+/-- [beamc_core::opt::rewrite::resolve_subst]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 46:8-49:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.rewrite.resolve_subst_loop0_loop0.body
+  (s : Slice ssa.ValId) (n : Std.Usize) (cur : ssa.ValId) (steps : Std.Usize) :
+  Result (ControlFlow (ssa.ValId × Std.Usize) Std.U32)
+  := do
+  let i ← lift (UScalar.cast .Usize cur)
+  if i < n
+  then
+    let i1 ← lift (UScalar.cast .Usize cur)
+    let vi ← Slice.index_usize s i1
+    let b ←
+      core.cmp.PartialEq.ne.trait_default ssa.ValId.Insts.CoreCmpPartialEqValId
+        vi cur
+    if b
+    then
+      if steps < n
+      then
+        let i2 ← lift (UScalar.cast .Usize cur)
+        let cur1 ← Slice.index_usize s i2
+        let steps1 ← steps + 1#usize
+        ok (cont (cur1, steps1))
+      else ok (done cur)
+    else ok (done cur)
+  else ok (done cur)
+
+/-- [beamc_core::opt::rewrite::resolve_subst]: loop 1:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 46:8-49:9
+    Visibility: public -/
+@[rust_loop]
+def opt.rewrite.resolve_subst_loop0_loop0
+  (s : Slice ssa.ValId) (n : Std.Usize) (cur : ssa.ValId) (steps : Std.Usize) :
+  Result Std.U32
+  := do
+  loop
+    (fun (cur1, steps1) => opt.rewrite.resolve_subst_loop0_loop0.body s n cur1
+      steps1)
+    (cur, steps)
+
+/-- [beamc_core::opt::rewrite::resolve_subst]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 43:4-52:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.rewrite.resolve_subst_loop0.body
+  (n : Std.Usize) (s : Slice ssa.ValId) (i : Std.Usize) :
+  Result (ControlFlow ((Slice ssa.ValId) × Std.Usize) (Slice ssa.ValId))
+  := do
+  if i < n
+  then
+    let cur ← Slice.index_usize s i
+    let i1 ← opt.rewrite.resolve_subst_loop0_loop0 s n cur 0#usize
+    let s1 ← Slice.update s i i1
+    let i2 ← i + 1#usize
+    ok (cont (s1, i2))
+  else ok (done s)
+
+/-- [beamc_core::opt::rewrite::resolve_subst]: loop 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 43:4-52:5
+    Visibility: public -/
+@[rust_loop]
+def opt.rewrite.resolve_subst_loop0
+  (s : Slice ssa.ValId) (n : Std.Usize) (i : Std.Usize) :
+  Result (Slice ssa.ValId)
+  := do
+  loop
+    (fun (s1, i1) => opt.rewrite.resolve_subst_loop0.body n s1 i1)
+    (s, i)
+
+/-- [beamc_core::opt::rewrite::resolve_subst]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 40:0-53:1
+    Visibility: public -/
+def opt.rewrite.resolve_subst
+  (s : Slice ssa.ValId) : Result (Slice ssa.ValId) := do
+  let n := Slice.len s
+  opt.rewrite.resolve_subst_loop0 s n 0#usize
+
+/-- [beamc_core::opt::ir::r]:
+    Source: 'crates/beamc-core/src/opt/ir.rs', lines 351:0-356:1 -/
+def opt.ir.r (v : ssa.ValId) (subst : Slice ssa.ValId) : Result ssa.ValId := do
+  let i ← lift (UScalar.cast .Usize v)
+  let i1 := Slice.len subst
+  if i < i1
+  then Slice.index_usize subst i
+  else ok v
+
+/-- [beamc_core::opt::ir::r_all]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/ir.rs', lines 360:4-363:5 -/
+@[rust_loop_body]
+def opt.ir.r_all_loop.body
+  (subst : Slice ssa.ValId) (v : Slice ssa.ValId) (k : Std.Usize) :
+  Result (ControlFlow ((Slice ssa.ValId) × Std.Usize) (Slice ssa.ValId))
+  := do
+  let i := Slice.len v
+  if k < i
+  then
+    let (vi, index_mut_back) ← Slice.index_mut_usize v k
+    let vi1 ← opt.ir.r vi subst
+    let k1 ← k + 1#usize
+    let s := index_mut_back vi1
+    ok (cont (s, k1))
+  else ok (done v)
+
+/-- [beamc_core::opt::ir::r_all]: loop 0:
+    Source: 'crates/beamc-core/src/opt/ir.rs', lines 360:4-363:5 -/
+@[rust_loop]
+def opt.ir.r_all_loop
+  (v : Slice ssa.ValId) (subst : Slice ssa.ValId) (k : Std.Usize) :
+  Result (Slice ssa.ValId)
+  := do
+  loop
+    (fun (v1, k1) => opt.ir.r_all_loop.body subst v1 k1)
+    (v, k)
+
+/-- [beamc_core::opt::ir::r_all]:
+    Source: 'crates/beamc-core/src/opt/ir.rs', lines 358:0-364:1 -/
+@[reducible]
+def opt.ir.r_all
+  (v : Slice ssa.ValId) (subst : Slice ssa.ValId) :
+  Result (Slice ssa.ValId)
+  := do
+  opt.ir.r_all_loop v subst 0#usize
+
+/-- [beamc_core::opt::ir::term_subst_uses]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/ir.rs', lines 434:12-437:13
+    Visibility: public -/
+@[rust_loop_body]
+def opt.ir.term_subst_uses_loop.body
+  (subst : Slice ssa.ValId) (cases : alloc.vec.Vec ssa.SwitchCase)
+  (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SwitchCase) × Std.Usize)
+    (alloc.vec.Vec ssa.SwitchCase))
+  := do
+  let i := alloc.vec.Vec.len cases
+  if k < i
+  then
+    let (sc, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SwitchCase) cases k
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut sc.args)
+    let s1 ← opt.ir.r_all s subst
+    let k1 ← k + 1#usize
+    let v := deref_mut_back s1
+    let cases1 := index_mut_back { sc with args := v }
+    ok (cont (cases1, k1))
+  else ok (done cases)
+
+/-- [beamc_core::opt::ir::term_subst_uses]: loop 0:
+    Source: 'crates/beamc-core/src/opt/ir.rs', lines 434:12-437:13
+    Visibility: public -/
+@[rust_loop]
+def opt.ir.term_subst_uses_loop
+  (subst : Slice ssa.ValId) (cases : alloc.vec.Vec ssa.SwitchCase)
+  (k : Std.Usize) :
+  Result (alloc.vec.Vec ssa.SwitchCase)
+  := do
+  loop
+    (fun (cases1, k1) => opt.ir.term_subst_uses_loop.body subst cases1 k1)
+    (cases, k)
+
+/-- [beamc_core::opt::ir::term_subst_uses]:
+    Source: 'crates/beamc-core/src/opt/ir.rs', lines 422:0-453:1
+    Visibility: public -/
+def opt.ir.term_subst_uses
+  (t : ssa.SsaTerm) (subst : Slice ssa.ValId) : Result ssa.SsaTerm := do
+  match t with
+  | ssa.SsaTerm.Return v =>
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut v)
+    let s1 ← opt.ir.r_all s subst
+    let v1 := deref_mut_back s1
+    ok (ssa.SsaTerm.Return v1)
+  | ssa.SsaTerm.Jump bi args =>
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut args)
+    let s1 ← opt.ir.r_all s subst
+    let args1 := deref_mut_back s1
+    ok (ssa.SsaTerm.Jump bi args1)
+  | ssa.SsaTerm.Branch cond bi then_args bi1 else_args =>
+    let cond1 ← opt.ir.r cond subst
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut then_args)
+    let s1 ← opt.ir.r_all s subst
+    let (s2, deref_mut_back1) ← lift (alloc.vec.Vec.deref_mut else_args)
+    let s3 ← opt.ir.r_all s2 subst
+    let then_args1 := deref_mut_back s1
+    let else_args1 := deref_mut_back1 s3
+    ok (ssa.SsaTerm.Branch cond1 bi then_args1 bi1 else_args1)
+  | ssa.SsaTerm.TailCallDirect fi args =>
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut args)
+    let s1 ← opt.ir.r_all s subst
+    let args1 := deref_mut_back s1
+    ok (ssa.SsaTerm.TailCallDirect fi args1)
+  | ssa.SsaTerm.Raise i reason =>
+    let reason1 ← opt.ir.r reason subst
+    ok (ssa.SsaTerm.Raise i reason1)
+  | ssa.SsaTerm.Unreachable => ok ssa.SsaTerm.Unreachable
+  | ssa.SsaTerm.Switch val sk cases bi default_args =>
+    let val1 ← opt.ir.r val subst
+    let cases1 ← opt.ir.term_subst_uses_loop subst cases 0#usize
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut default_args)
+    let s1 ← opt.ir.r_all s subst
+    let default_args1 := deref_mut_back s1
+    ok (ssa.SsaTerm.Switch val1 sk cases1 bi default_args1)
+  | ssa.SsaTerm.TailCallApply mod_val fun_val args =>
+    let mod_val1 ← opt.ir.r mod_val subst
+    let fun_val1 ← opt.ir.r fun_val subst
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut args)
+    let s1 ← opt.ir.r_all s subst
+    let args1 := deref_mut_back s1
+    ok (ssa.SsaTerm.TailCallApply mod_val1 fun_val1 args1)
+  | ssa.SsaTerm.TailCallFun fun_val args =>
+    let fun_val1 ← opt.ir.r fun_val subst
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut args)
+    let s1 ← opt.ir.r_all s subst
+    let args1 := deref_mut_back s1
+    ok (ssa.SsaTerm.TailCallFun fun_val1 args1)
+  | ssa.SsaTerm.TailCallBif i i1 args =>
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut args)
+    let s1 ← opt.ir.r_all s subst
+    let args1 := deref_mut_back s1
+    ok (ssa.SsaTerm.TailCallBif i i1 args1)
+
+/-- [beamc_core::opt::ir::instr_subst_uses]:
+    Source: 'crates/beamc-core/src/opt/ir.rs', lines 367:0-420:1
+    Visibility: public -/
+def opt.ir.instr_subst_uses
+  (i : ssa.SsaInstr) (subst : Slice ssa.ValId) : Result ssa.SsaInstr := do
+  match i with
+  | ssa.SsaInstr.ConstSmall _ _ => ok i
+  | ssa.SsaInstr.ConstAtom _ _ => ok i
+  | ssa.SsaInstr.ConstNil _ => ok i
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok i
+  | ssa.SsaInstr.BoxI64 vi src =>
+    let src1 ← opt.ir.r src subst
+    ok (ssa.SsaInstr.BoxI64 vi src1)
+  | ssa.SsaInstr.UnboxI64 vi src bi =>
+    let src1 ← opt.ir.r src subst
+    ok (ssa.SsaInstr.UnboxI64 vi src1 bi)
+  | ssa.SsaInstr.Add vi lhs rhs o =>
+    let lhs1 ← opt.ir.r lhs subst
+    let rhs1 ← opt.ir.r rhs subst
+    ok (ssa.SsaInstr.Add vi lhs1 rhs1 o)
+  | ssa.SsaInstr.Sub vi lhs rhs o =>
+    let lhs1 ← opt.ir.r lhs subst
+    let rhs1 ← opt.ir.r rhs subst
+    ok (ssa.SsaInstr.Sub vi lhs1 rhs1 o)
+  | ssa.SsaInstr.Mul vi lhs rhs o =>
+    let lhs1 ← opt.ir.r lhs subst
+    let rhs1 ← opt.ir.r rhs subst
+    ok (ssa.SsaInstr.Mul vi lhs1 rhs1 o)
+  | ssa.SsaInstr.IntDiv vi lhs rhs bi =>
+    let lhs1 ← opt.ir.r lhs subst
+    let rhs1 ← opt.ir.r rhs subst
+    ok (ssa.SsaInstr.IntDiv vi lhs1 rhs1 bi)
+  | ssa.SsaInstr.IntRem vi lhs rhs bi =>
+    let lhs1 ← opt.ir.r lhs subst
+    let rhs1 ← opt.ir.r rhs subst
+    ok (ssa.SsaInstr.IntRem vi lhs1 rhs1 bi)
+  | ssa.SsaInstr.CmpEq vi lhs rhs =>
+    let lhs1 ← opt.ir.r lhs subst
+    let rhs1 ← opt.ir.r rhs subst
+    ok (ssa.SsaInstr.CmpEq vi lhs1 rhs1)
+  | ssa.SsaInstr.CmpLt vi lhs rhs =>
+    let lhs1 ← opt.ir.r lhs subst
+    let rhs1 ← opt.ir.r rhs subst
+    ok (ssa.SsaInstr.CmpLt vi lhs1 rhs1)
+  | ssa.SsaInstr.MakeTuple vi elems b =>
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut elems)
+    let s1 ← opt.ir.r_all s subst
+    let elems1 := deref_mut_back s1
+    ok (ssa.SsaInstr.MakeTuple vi elems1 b)
+  | ssa.SsaInstr.TupleGet vi tuple i1 =>
+    let tuple1 ← opt.ir.r tuple subst
+    ok (ssa.SsaInstr.TupleGet vi tuple1 i1)
+  | ssa.SsaInstr.MakeCons vi head tail =>
+    let head1 ← opt.ir.r head subst
+    let tail1 ← opt.ir.r tail subst
+    ok (ssa.SsaInstr.MakeCons vi head1 tail1)
+  | ssa.SsaInstr.ConsHead vi list =>
+    let list1 ← opt.ir.r list subst
+    ok (ssa.SsaInstr.ConsHead vi list1)
+  | ssa.SsaInstr.ConsTail vi list =>
+    let list1 ← opt.ir.r list subst
+    ok (ssa.SsaInstr.ConsTail vi list1)
+  | ssa.SsaInstr.CallDirect v fi args o =>
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut args)
+    let s1 ← opt.ir.r_all s subst
+    let args1 := deref_mut_back s1
+    ok (ssa.SsaInstr.CallDirect v fi args1 o)
+  | ssa.SsaInstr.CallBif vi i1 i2 args o =>
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut args)
+    let s1 ← opt.ir.r_all s subst
+    let args1 := deref_mut_back s1
+    ok (ssa.SsaInstr.CallBif vi i1 i2 args1 o)
+  | ssa.SsaInstr.CallApply vi mod_val fun_val args o =>
+    let mod_val1 ← opt.ir.r mod_val subst
+    let fun_val1 ← opt.ir.r fun_val subst
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut args)
+    let s1 ← opt.ir.r_all s subst
+    let args1 := deref_mut_back s1
+    ok (ssa.SsaInstr.CallApply vi mod_val1 fun_val1 args1 o)
+  | ssa.SsaInstr.Send vi pid msg b =>
+    let pid1 ← opt.ir.r pid subst
+    let msg1 ← opt.ir.r msg subst
+    ok (ssa.SsaInstr.Send vi pid1 msg1 b)
+  | ssa.SsaInstr.RecvPeek _ _ => ok i
+  | ssa.SsaInstr.RecvWait timeout o =>
+    match timeout with
+    | none => ok i
+    | some t =>
+      let t1 ← opt.ir.r t subst
+      ok (ssa.SsaInstr.RecvWait (some t1) o)
+  | ssa.SsaInstr.RecvRemove => ok ssa.SsaInstr.RecvRemove
+  | ssa.SsaInstr.RedsCheck _ => ok i
+  | ssa.SsaInstr.HeapCheck _ => ok i
+  | ssa.SsaInstr.Line _ => ok i
+  | ssa.SsaInstr.ConstLiteral _ _ => ok i
+  | ssa.SsaInstr.MakeFun vi fi free =>
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut free)
+    let s1 ← opt.ir.r_all s subst
+    let free1 := deref_mut_back s1
+    ok (ssa.SsaInstr.MakeFun vi fi free1)
+  | ssa.SsaInstr.CallFun vi fun_val args o =>
+    let fun_val1 ← opt.ir.r fun_val subst
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut args)
+    let s1 ← opt.ir.r_all s subst
+    let args1 := deref_mut_back s1
+    ok (ssa.SsaInstr.CallFun vi fun_val1 args1 o)
+  | ssa.SsaInstr.Prim v po args o =>
+    let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut args)
+    let s1 ← opt.ir.r_all s subst
+    let args1 := deref_mut_back s1
+    ok (ssa.SsaInstr.Prim v po args1 o)
+
+/-- [beamc_core::opt::rewrite::apply_subst]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 60:8-63:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.rewrite.apply_subst_loop0_loop0.body
+  (s : Slice ssa.ValId) (b : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SsaBlock) × Std.Usize)
+    (alloc.vec.Vec ssa.SsaBlock))
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) v
+      b
+  let i1 := alloc.vec.Vec.len sb.instrs
+  if i < i1
+  then
+    let (sb1, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaBlock) v b
+    let (si, index_mut_back1) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaInstr) sb1.instrs i
+    let si1 ← opt.ir.instr_subst_uses si s
+    let i2 ← i + 1#usize
+    let v1 := index_mut_back1 si1
+    let v2 := index_mut_back { sb1 with instrs := v1 }
+    ok (cont (v2, i2))
+  else ok (done v)
+
+/-- [beamc_core::opt::rewrite::apply_subst]: loop 1:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 60:8-63:9
+    Visibility: public -/
+@[rust_loop]
+def opt.rewrite.apply_subst_loop0_loop0
+  (v : alloc.vec.Vec ssa.SsaBlock) (s : Slice ssa.ValId) (b : Std.Usize)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec ssa.SsaBlock)
+  := do
+  loop
+    (fun (v1, i1) => opt.rewrite.apply_subst_loop0_loop0.body s b v1 i1)
+    (v, i)
+
+/-- [beamc_core::opt::rewrite::apply_subst]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 58:4-66:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.rewrite.apply_subst_loop0.body
+  (s : Slice ssa.ValId) (f : ssa.SsaFunction) (b : Std.Usize) :
+  Result (ControlFlow (ssa.SsaFunction × Std.Usize) (ssa.FuncId × Std.U32 ×
+    Std.U32 × Std.U16 × ssa.CallConv × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.SsaBlock) ×
+    (alloc.vec.Vec ssa.ValType)))
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    let v ← opt.rewrite.apply_subst_loop0_loop0 f.blocks s b 0#usize
+    let (sb, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaBlock) v b
+    let st ← opt.ir.term_subst_uses sb.term s
+    let b1 ← b + 1#usize
+    let v1 := index_mut_back { sb with term := st }
+    ok (cont ({ f with blocks := v1 }, b1))
+  else
+    ok (done (f.id, f.mod_atom, f.fun_atom, f.arity, f.conv, f.param_types,
+      f.ret_types, f.blocks, f.val_types))
+
+/-- [beamc_core::opt::rewrite::apply_subst]: loop 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 58:4-66:5
+    Visibility: public -/
+@[rust_loop]
+def opt.rewrite.apply_subst_loop0
+  (f : ssa.SsaFunction) (s : Slice ssa.ValId) (b : Std.Usize) :
+  Result (ssa.FuncId × Std.U32 × Std.U32 × Std.U16 × ssa.CallConv ×
+    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType))
+  := do
+  loop
+    (fun (f1, b1) => opt.rewrite.apply_subst_loop0.body s f1 b1)
+    (f, b)
+
+/-- [beamc_core::opt::rewrite::apply_subst]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 55:0-67:1
+    Visibility: public -/
+def opt.rewrite.apply_subst
+  (f : ssa.SsaFunction) (s : Slice ssa.ValId) :
+  Result (ssa.SsaFunction × (Slice ssa.ValId))
+  := do
+  let s1 ← opt.rewrite.resolve_subst s
+  let (fi, i, i1, i2, cc, v, v1, v2, v3) ←
+    opt.rewrite.apply_subst_loop0 f s1 0#usize
+  ok
+    ({
+       id := fi,
+       mod_atom := i,
+       fun_atom := i1,
+       arity := i2,
+       conv := cc,
+       param_types := v,
+       ret_types := v1,
+       blocks := v2,
+       val_types := v3
+     }, s1)
+
+/-- [beamc_core::opt::rewrite::identity_subst]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 31:4-34:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.rewrite.identity_subst_loop.body
+  (n : Std.Usize) (s : alloc.vec.Vec ssa.ValId) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.ValId) × Std.Usize) (alloc.vec.Vec
+    ssa.ValId))
+  := do
+  if i < n
+  then
+    let i1 ← lift (UScalar.cast .U32 i)
+    let s1 ← alloc.vec.Vec.push s i1
+    let i2 ← i + 1#usize
+    ok (cont (s1, i2))
+  else ok (done s)
+
+/-- [beamc_core::opt::rewrite::identity_subst]: loop 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 31:4-34:5
+    Visibility: public -/
+@[rust_loop]
+def opt.rewrite.identity_subst_loop
+  (n : Std.Usize) (s : alloc.vec.Vec ssa.ValId) (i : Std.Usize) :
+  Result (alloc.vec.Vec ssa.ValId)
+  := do
+  loop
+    (fun (s1, i1) => opt.rewrite.identity_subst_loop.body n s1 i1)
+    (s, i)
+
+/-- [beamc_core::opt::rewrite::identity_subst]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 28:0-36:1
+    Visibility: public -/
+def opt.rewrite.identity_subst
+  (n : Std.Usize) : Result (alloc.vec.Vec ssa.ValId) := do
+  let s := alloc.vec.Vec.with_capacity ssa.ValId n
+  opt.rewrite.identity_subst_loop n s 0#usize
+
+/-- [beamc_core::opt::gvn::gvn]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 243:4-246:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.gvn.gvn_loop0.body
+  (f : ssa.SsaFunction) (total : Std.Usize) (b : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) (ssa.FuncId × Std.U32 ×
+    Std.U32 × Std.U16 × ssa.CallConv × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.SsaBlock) ×
+    (alloc.vec.Vec ssa.ValType) × Std.Usize))
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks b
+    let i1 := alloc.vec.Vec.len sb.instrs
+    let total1 ← total + i1
+    let b1 ← b + 1#usize
+    ok (cont (total1, b1))
+  else
+    ok (done (f.id, f.mod_atom, f.fun_atom, f.arity, f.conv, f.param_types,
+      f.ret_types, f.blocks, f.val_types, total))
+
+/-- [beamc_core::opt::gvn::gvn]: loop 0:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 243:4-246:5
+    Visibility: public -/
+@[rust_loop]
+def opt.gvn.gvn_loop0
+  (f : ssa.SsaFunction) (total : Std.Usize) (b : Std.Usize) :
+  Result (ssa.FuncId × Std.U32 × Std.U32 × Std.U16 × ssa.CallConv ×
+    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) × Std.Usize)
+  := do
+  loop
+    (fun (total1, b1) => opt.gvn.gvn_loop0.body f total1 b1)
+    (total, b)
+
+/-- [beamc_core::opt::gvn::gvn]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 247:4-249:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.gvn.gvn_loop1.body
+  (total : Std.Usize) (cap : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i ← total * 2#usize
+  let i1 ← i + 2#usize
+  if cap < i1
+  then let cap1 ← cap * 2#usize
+       ok (cont cap1)
+  else ok (done cap)
+
+/-- [beamc_core::opt::gvn::gvn]: loop 1:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 247:4-249:5
+    Visibility: public -/
+@[rust_loop]
+def opt.gvn.gvn_loop1
+  (cap : Std.Usize) (total : Std.Usize) : Result Std.Usize := do
+  loop
+    (fun cap1 => opt.gvn.gvn_loop1.body total cap1)
+    cap
+
+/-- [beamc_core::opt::gvn::gvn]: loop body 4:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 274:16-299:17
+    Visibility: public -/
+@[rust_loop_body]
+def opt.gvn.gvn_loop2_loop0_loop0.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (sg : opt.cfg.SegCfg) (cap : Std.Usize)
+  (table : alloc.vec.Vec Std.U32) (entries : alloc.vec.Vec opt.gvn.Entry)
+  (blk_i : Std.Usize) (i3 : Std.Usize) (k : opt.gvn.Key) (slot : Std.Usize)
+  (found : Option ssa.ValId) (probing : Bool) :
+  Result (ControlFlow (Std.Usize × (Option ssa.ValId) × Bool) (Std.Usize ×
+    (Option ssa.ValId)))
+  := do
+  if probing
+  then
+    let e ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) table
+        slot
+    if e = 0#u32
+    then ok (cont (slot, found, false))
+    else
+      let i4 ← e - 1#u32
+      let i5 ← lift (UScalar.cast .Usize i4)
+      let en ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          opt.gvn.Entry) entries i5
+      let b ← opt.gvn.Key.Insts.CoreCmpPartialEqKey.eq en.key k
+      if b
+      then
+        let i6 ← lift (UScalar.cast .U32 blk_i)
+        let i7 ← lift (UScalar.cast .U32 i3)
+        let b1 ←
+          opt.cfg.SegCfg.available sg
+            {
+              id := fi,
+              mod_atom := i,
+              fun_atom := i1,
+              arity := i2,
+              conv := cc,
+              param_types := v,
+              ret_types := v1,
+              blocks := v2,
+              val_types := v3
+            } (opt.cfg.DefSite.Instr en.block en.idx) i6 i7
+        if b1
+        then ok (cont (slot, some en.val, false))
+        else
+          let i8 ← slot + 1#usize
+          let i9 ← cap - 1#usize
+          let slot1 ← lift (i8 &&& i9)
+          ok (cont (slot1, found, probing))
+      else
+        let i6 ← slot + 1#usize
+        let i7 ← cap - 1#usize
+        let slot1 ← lift (i6 &&& i7)
+        ok (cont (slot1, found, probing))
+  else ok (done (slot, found))
+
+/-- [beamc_core::opt::gvn::gvn]: loop 4:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 274:16-299:17
+    Visibility: public -/
+@[rust_loop]
+def opt.gvn.gvn_loop2_loop0_loop0
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (sg : opt.cfg.SegCfg) (cap : Std.Usize)
+  (table : alloc.vec.Vec Std.U32) (entries : alloc.vec.Vec opt.gvn.Entry)
+  (blk_i : Std.Usize) (i3 : Std.Usize) (k : opt.gvn.Key) (slot : Std.Usize)
+  (found : Option ssa.ValId) (probing : Bool) :
+  Result (Std.Usize × (Option ssa.ValId))
+  := do
+  loop
+    (fun (slot1, found1, probing1) => opt.gvn.gvn_loop2_loop0_loop0.body fi i
+      i1 i2 cc v v1 v2 v3 sg cap table entries blk_i i3 k slot1 found1
+      probing1)
+    (slot, found, probing)
+
+/-- [beamc_core::opt::gvn::gvn]: loop body 3:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 267:8-321:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.gvn.gvn_loop2_loop0.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.ValType)
+  (sg : opt.cfg.SegCfg) (cap : Std.Usize) (blk_i : Std.Usize)
+  (n_ins : Std.Usize) (v3 : alloc.vec.Vec ssa.SsaBlock)
+  (table : alloc.vec.Vec Std.U32) (entries : alloc.vec.Vec opt.gvn.Entry)
+  (subst : alloc.vec.Vec ssa.ValId) (removed : Std.U32)
+  (gone : alloc.vec.Vec (alloc.vec.Vec Bool)) (i3 : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec Std.U32)
+    × (alloc.vec.Vec opt.gvn.Entry) × (alloc.vec.Vec ssa.ValId) × Std.U32 ×
+    (alloc.vec.Vec (alloc.vec.Vec Bool)) × Std.Usize) ((alloc.vec.Vec
+    ssa.SsaBlock) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec opt.gvn.Entry)
+    × (alloc.vec.Vec ssa.ValId) × Std.U32 × (alloc.vec.Vec (alloc.vec.Vec
+    Bool))))
+  := do
+  if i3 < n_ins
+  then
+    let (sb, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaBlock) v3 blk_i
+    let (si, index_mut_back1) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaInstr) sb.instrs i3
+    let s := alloc.vec.Vec.deref subst
+    let si1 ← opt.ir.instr_subst_uses si s
+    let s1 := alloc.vec.Vec.deref v2
+    let v4 := index_mut_back1 si1
+    let v5 := index_mut_back { sb with instrs := v4 }
+    let sb1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v5 blk_i
+    let si2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        sb1.instrs i3
+    let o ← opt.gvn.key_of s1 si2
+    match o with
+    | none =>
+      let i4 ← i3 + 1#usize
+      ok (cont (v5, table, entries, subst, removed, gone, i4))
+    | some p =>
+      let (k, dst) := p
+      let i4 ← opt.gvn.hash k
+      let i5 ← lift (UScalar.cast .Usize i4)
+      let i6 ← cap - 1#usize
+      let h ← lift (i5 &&& i6)
+      let (slot, found) ←
+        opt.gvn.gvn_loop2_loop0_loop0 fi i i1 i2 cc v v1 v5 v2 sg cap table
+          entries blk_i i3 k h none true
+      let (table1, entries1, subst1, removed1, gone1) ←
+        match found with
+        | none =>
+          do
+          let i7 ← lift (UScalar.cast .U32 blk_i)
+          let i8 ← lift (UScalar.cast .U32 i3)
+          let entries2 ←
+            alloc.vec.Vec.push entries
+              ({ key := k, val := dst, block := i7, idx := i8 } :
+              opt.gvn.Entry)
+          let i9 := alloc.vec.Vec.len entries2
+          let (_, index_mut_back2) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U32) table slot
+          let i10 ← lift (UScalar.cast .U32 i9)
+          let table2 := index_mut_back2 i10
+          ok (table2, entries2, subst, removed, gone)
+        | some v6 =>
+          do
+          let i7 ← lift (UScalar.cast .Usize dst)
+          let (_, index_mut_back2) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              ssa.ValId) subst i7
+          let v7 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              (alloc.vec.Vec Bool)) gone blk_i
+          let b ← alloc.vec.Vec.is_empty v7
+          let (subst2, gone2) ←
+            if b
+            then
+              do
+              let (v8, index_mut_back3) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  (alloc.vec.Vec Bool)) gone blk_i
+              let v9 ←
+                alloc.vec.Vec.resize core.clone.CloneBool v8 n_ins false
+              let gone3 := index_mut_back3 v9
+              let subst3 := index_mut_back2 v6
+              ok (subst3, gone3)
+            else let subst3 := index_mut_back2 v6
+                 ok (subst3, gone)
+          let (v8, index_mut_back3) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              (alloc.vec.Vec Bool)) gone2 blk_i
+          let (_, index_mut_back4) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Bool) v8 i3
+          let removed2 ← removed + 1#u32
+          let v9 := index_mut_back4 true
+          let gone3 := index_mut_back3 v9
+          ok (table, entries, subst2, removed2, gone3)
+      let i7 ← i3 + 1#usize
+      ok (cont (v5, table1, entries1, subst1, removed1, gone1, i7))
+  else ok (done (v3, table, entries, subst, removed, gone))
+
+/-- [beamc_core::opt::gvn::gvn]: loop 3:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 267:8-321:9
+    Visibility: public -/
+@[rust_loop]
+def opt.gvn.gvn_loop2_loop0
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (sg : opt.cfg.SegCfg) (cap : Std.Usize)
+  (table : alloc.vec.Vec Std.U32) (entries : alloc.vec.Vec opt.gvn.Entry)
+  (subst : alloc.vec.Vec ssa.ValId) (removed : Std.U32)
+  (gone : alloc.vec.Vec (alloc.vec.Vec Bool)) (blk_i : Std.Usize)
+  (n_ins : Std.Usize) (i3 : Std.Usize) :
+  Result ((alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec opt.gvn.Entry) × (alloc.vec.Vec ssa.ValId) × Std.U32 ×
+    (alloc.vec.Vec (alloc.vec.Vec Bool)))
+  := do
+  loop
+    (fun (v4, table1, entries1, subst1, removed1, gone1, i4) =>
+      opt.gvn.gvn_loop2_loop0.body fi i i1 i2 cc v v1 v3 sg cap blk_i n_ins v4
+      table1 entries1 subst1 removed1 gone1 i4)
+    (v2, table, entries, subst, removed, gone, i3)
+
+/-- [beamc_core::opt::gvn::gvn]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 263:4-323:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.gvn.gvn_loop2.body
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.ValType)
+  (rpo : alloc.vec.Vec Std.U32) (sg : opt.cfg.SegCfg) (cap : Std.Usize)
+  (v3 : alloc.vec.Vec ssa.SsaBlock) (table : alloc.vec.Vec Std.U32)
+  (entries : alloc.vec.Vec opt.gvn.Entry) (subst : alloc.vec.Vec ssa.ValId)
+  (removed : Std.U32) (gone : alloc.vec.Vec (alloc.vec.Vec Bool))
+  (r : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec Std.U32)
+    × (alloc.vec.Vec opt.gvn.Entry) × (alloc.vec.Vec ssa.ValId) × Std.U32 ×
+    (alloc.vec.Vec (alloc.vec.Vec Bool)) × Std.Usize) ((alloc.vec.Vec
+    ssa.SsaBlock) × (alloc.vec.Vec ssa.ValId) × Std.U32 × (alloc.vec.Vec
+    (alloc.vec.Vec Bool))))
+  := do
+  let i3 := alloc.vec.Vec.len rpo
+  if r < i3
+  then
+    let i4 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) rpo r
+    let blk_i ← lift (UScalar.cast .Usize i4)
+    let sb ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        v3 blk_i
+    let n_ins := alloc.vec.Vec.len sb.instrs
+    let (v4, table1, entries1, subst1, removed1, gone1) ←
+      opt.gvn.gvn_loop2_loop0 fi i i1 i2 cc v v1 v3 v2 sg cap table entries
+        subst removed gone blk_i n_ins 0#usize
+    let r1 ← r + 1#usize
+    ok (cont (v4, table1, entries1, subst1, removed1, gone1, r1))
+  else ok (done (v3, subst, removed, gone))
+
+/-- [beamc_core::opt::gvn::gvn]: loop 2:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 263:4-323:5
+    Visibility: public -/
+@[rust_loop]
+def opt.gvn.gvn_loop2
+  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
+  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
+  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
+  (v3 : alloc.vec.Vec ssa.ValType) (rpo : alloc.vec.Vec Std.U32)
+  (sg : opt.cfg.SegCfg) (cap : Std.Usize) (table : alloc.vec.Vec Std.U32)
+  (entries : alloc.vec.Vec opt.gvn.Entry) (subst : alloc.vec.Vec ssa.ValId)
+  (removed : Std.U32) (gone : alloc.vec.Vec (alloc.vec.Vec Bool))
+  (r : Std.Usize) :
+  Result ((alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValId) × Std.U32
+    × (alloc.vec.Vec (alloc.vec.Vec Bool)))
+  := do
+  loop
+    (fun (v4, table1, entries1, subst1, removed1, gone1, r1) =>
+      opt.gvn.gvn_loop2.body fi i i1 i2 cc v v1 v3 rpo sg cap v4 table1
+      entries1 subst1 removed1 gone1 r1)
+    (v2, table, entries, subst, removed, gone, r)
+
+/-- [beamc_core::opt::gvn::gvn]: loop body 6:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 331:12-336:13
+    Visibility: public -/
+@[rust_loop_body]
+def opt.gvn.gvn_loop3_loop0.body
+  (gone : alloc.vec.Vec (alloc.vec.Vec Bool)) (bb : Std.Usize)
+  (old : alloc.vec.Vec ssa.SsaInstr) (out : alloc.vec.Vec ssa.SsaInstr)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SsaInstr) × (alloc.vec.Vec
+    ssa.SsaInstr) × Std.Usize) (alloc.vec.Vec ssa.SsaInstr))
+  := do
+  let i1 := alloc.vec.Vec.len old
+  if i < i1
+  then
+    let v ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Bool)) gone bb
+    let b ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) v i
+    let (old1, out1) ←
+      if b
+      then ok (old, out)
+      else
+        do
+        let (si, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaInstr) old i
+        let (si1, si2) := core.mem.replace si ssa.SsaInstr.RecvRemove
+        let out2 ← alloc.vec.Vec.push out si1
+        let old2 := index_mut_back si2
+        ok (old2, out2)
+    let i2 ← i + 1#usize
+    ok (cont (old1, out1, i2))
+  else ok (done out)
+
+/-- [beamc_core::opt::gvn::gvn]: loop 6:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 331:12-336:13
+    Visibility: public -/
+@[rust_loop]
+def opt.gvn.gvn_loop3_loop0
+  (gone : alloc.vec.Vec (alloc.vec.Vec Bool)) (bb : Std.Usize)
+  (old : alloc.vec.Vec ssa.SsaInstr) (out : alloc.vec.Vec ssa.SsaInstr)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec ssa.SsaInstr)
+  := do
+  loop
+    (fun (old1, out1, i1) => opt.gvn.gvn_loop3_loop0.body gone bb old1 out1 i1)
+    (old, out, i)
+
+/-- [beamc_core::opt::gvn::gvn]: loop body 5:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 325:4-340:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.gvn.gvn_loop3.body
+  (gone : alloc.vec.Vec (alloc.vec.Vec Bool)) (v : alloc.vec.Vec ssa.SsaBlock)
+  (bb : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SsaBlock) × Std.Usize)
+    (alloc.vec.Vec ssa.SsaBlock))
+  := do
+  let i := alloc.vec.Vec.len gone
+  if bb < i
+  then
+    let v1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+        Bool)) gone bb
+    let b ← alloc.vec.Vec.is_empty v1
+    if b
+    then let bb1 ← bb + 1#usize
+         ok (cont (v, bb1))
+    else
+      let (sb, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) v bb
+      let (old, v2) :=
+        core.mem.replace sb.instrs (alloc.vec.Vec.new ssa.SsaInstr)
+      let i1 := alloc.vec.Vec.len old
+      let out := alloc.vec.Vec.with_capacity ssa.SsaInstr i1
+      let v3 := index_mut_back { sb with instrs := v2 }
+      let out1 ← opt.gvn.gvn_loop3_loop0 gone bb old out 0#usize
+      let (sb1, index_mut_back1) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) v3 bb
+      let bb1 ← bb + 1#usize
+      let v4 := index_mut_back1 { sb1 with instrs := out1 }
+      ok (cont (v4, bb1))
+  else ok (done v)
+
+/-- [beamc_core::opt::gvn::gvn]: loop 5:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 325:4-340:5
+    Visibility: public -/
+@[rust_loop]
+def opt.gvn.gvn_loop3
+  (v : alloc.vec.Vec ssa.SsaBlock) (gone : alloc.vec.Vec (alloc.vec.Vec Bool))
+  (bb : Std.Usize) :
+  Result (alloc.vec.Vec ssa.SsaBlock)
+  := do
+  loop
+    (fun (v1, bb1) => opt.gvn.gvn_loop3.body gone v1 bb1)
+    (v, bb)
+
+/-- [beamc_core::opt::gvn::gvn]:
+    Source: 'crates/beamc-core/src/opt/gvn.rs', lines 235:0-343:1
+    Visibility: public -/
+def opt.gvn.gvn
+  (p : ssa.SsaProgram) (fi : Std.Usize) :
+  Result (Std.U32 × ssa.SsaProgram)
+  := do
+  let (f, index_mut_back) ←
+    alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+      ssa.SsaFunction) p.functions fi
+  let rpo ← opt.cfg.rpo f
+  let sg ← opt.cfg.build_seg f
+  let (fi1, i, i1, i2, cc, v, v1, v2, v3, total) ←
+    opt.gvn.gvn_loop0 f 0#usize 0#usize
+  let cap ← opt.gvn.gvn_loop1 16#usize total
+  let table ←
+    alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) cap
+      0#u32
+  let i3 := alloc.vec.Vec.len v3
+  let subst ← opt.rewrite.identity_subst i3
+  let i4 := alloc.vec.Vec.len v2
+  let gone ←
+    alloc.vec.Vec.resize (core.clone.CloneallocvecVec core.clone.CloneBool)
+      (alloc.vec.Vec.new (alloc.vec.Vec Bool)) i4 (alloc.vec.Vec.new Bool)
+  let (v4, subst1, removed, gone1) ←
+    opt.gvn.gvn_loop2 fi1 i i1 i2 cc v v1 v2 v3 rpo sg cap table
+      (alloc.vec.Vec.new opt.gvn.Entry) subst 0#u32 gone 0#usize
+  let v5 ← opt.gvn.gvn_loop3 v4 gone1 0#usize
+  let (s, _) ← lift (alloc.vec.Vec.deref_mut subst1)
+  let (f1, _) ←
+    opt.rewrite.apply_subst
+      {
+        id := fi1,
+        mod_atom := i,
+        fun_atom := i1,
+        arity := i2,
+        conv := cc,
+        param_types := v,
+        ret_types := v1,
+        blocks := v5,
+        val_types := v3
+      } s
+  let v6 := index_mut_back f1
+  ok (removed, { p with functions := v6 })
+
 /-- [beamc_core::opt::inline::bif_may_load_nif]:
     Source: 'crates/beamc-core/src/opt/inline.rs', lines 125:0-135:1 -/
 def opt.inline.bif_may_load_nif
@@ -8783,6 +12947,109 @@ def opt.ir.term_succs
   let arms ← opt.ir.term_arms t (alloc.vec.Vec.new (Std.U32 × ssa.BlockId))
   opt.ir.term_succs_loop out arms 0#usize
 
+/-- [beamc_core::ssa::{impl core::cmp::PartialEq<beamc_core::ssa::BlockId> for beamc_core::ssa::BlockId}::eq]:
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 50:29-50:38
+    Visibility: public -/
+def ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq
+  (self : ssa.BlockId) (other : ssa.BlockId) : Result Bool := do
+  ok (self = other)
+
+/-- [beamc_core::opt::ir::term_retarget]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/ir.rs', lines 303:12-308:13
+    Visibility: public -/
+@[rust_loop_body]
+def opt.ir.term_retarget_loop.body
+  («from» : ssa.BlockId) («to» : ssa.BlockId)
+  (cases : alloc.vec.Vec ssa.SwitchCase) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SwitchCase) × Std.Usize)
+    (alloc.vec.Vec ssa.SwitchCase))
+  := do
+  let i := alloc.vec.Vec.len cases
+  if k < i
+  then
+    let sc ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        ssa.SwitchCase) cases k
+    let b ← ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq sc.target «from»
+    let cases1 ←
+      if b
+      then
+        do
+        let (sc1, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            ssa.SwitchCase) cases k
+        ok (index_mut_back { sc1 with target := «to» })
+      else ok cases
+    let k1 ← k + 1#usize
+    ok (cont (cases1, k1))
+  else ok (done cases)
+
+/-- [beamc_core::opt::ir::term_retarget]: loop 0:
+    Source: 'crates/beamc-core/src/opt/ir.rs', lines 303:12-308:13
+    Visibility: public -/
+@[rust_loop]
+def opt.ir.term_retarget_loop
+  («from» : ssa.BlockId) («to» : ssa.BlockId)
+  (cases : alloc.vec.Vec ssa.SwitchCase) (k : Std.Usize) :
+  Result (alloc.vec.Vec ssa.SwitchCase)
+  := do
+  loop
+    (fun (cases1, k1) => opt.ir.term_retarget_loop.body «from» «to» cases1
+      k1)
+    (cases, k)
+
+/-- [beamc_core::opt::ir::term_retarget]:
+    Source: 'crates/beamc-core/src/opt/ir.rs', lines 286:0-315:1
+    Visibility: public -/
+def opt.ir.term_retarget
+  (t : ssa.SsaTerm) («from» : ssa.BlockId) («to» : ssa.BlockId) :
+  Result ssa.SsaTerm
+  := do
+  match t with
+  | ssa.SsaTerm.Return _ => ok t
+  | ssa.SsaTerm.Jump target v =>
+    let b ← ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq target «from»
+    if b
+    then ok (ssa.SsaTerm.Jump «to» v)
+    else ok t
+  | ssa.SsaTerm.Branch vi then_bb v else_bb v1 =>
+    let b ← ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq then_bb «from»
+    let then_bb1 ← if b
+                     then ok «to»
+                     else ok then_bb
+    let b1 ← ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq else_bb «from»
+    if b1
+    then ok (ssa.SsaTerm.Branch vi then_bb1 v «to» v1)
+    else ok (ssa.SsaTerm.Branch vi then_bb1 v else_bb v1)
+  | ssa.SsaTerm.TailCallDirect _ _ => ok t
+  | ssa.SsaTerm.Raise _ _ => ok t
+  | ssa.SsaTerm.Unreachable => ok ssa.SsaTerm.Unreachable
+  | ssa.SsaTerm.Switch vi sk cases default v =>
+    let cases1 ← opt.ir.term_retarget_loop «from» «to» cases 0#usize
+    let b ← ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq default «from»
+    if b
+    then ok (ssa.SsaTerm.Switch vi sk cases1 «to» v)
+    else ok (ssa.SsaTerm.Switch vi sk cases1 default v)
+  | ssa.SsaTerm.TailCallApply _ _ _ => ok t
+  | ssa.SsaTerm.TailCallFun _ _ => ok t
+  | ssa.SsaTerm.TailCallBif _ _ _ => ok t
+
+/-- [beamc_core::opt::ir::instr_retarget]:
+    Source: 'crates/beamc-core/src/opt/ir.rs', lines 317:0-323:1
+    Visibility: public -/
+def opt.ir.instr_retarget
+  (i : ssa.SsaInstr) («from» : ssa.BlockId) («to» : ssa.BlockId) :
+  Result ssa.SsaInstr
+  := do
+  let o ← opt.ir.instr_side_exit i
+  match o with
+  | none => ok i
+  | some b =>
+    let b1 ← ssa.BlockId.Insts.CoreCmpPartialEqBlockId.eq b «from»
+    if b1
+    then opt.ir.set_side_exit i «to»
+    else ok i
+
 /-- [beamc_core::opt::ir::instr_remap_blocks]:
     Source: 'crates/beamc-core/src/opt/ir.rs', lines 326:0-330:1
     Visibility: public -/
@@ -8963,6 +13230,1277 @@ def opt.ir.is_pure (i : ssa.SsaInstr) : Result Bool := do
     match o with
     | none => opt.ir.is_pure_prim op
     | some _ => ok false
+
+/-- [beamc_core::opt::licm::speculatable]:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 16:0-49:1 -/
+def opt.licm.speculatable
+  (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts)
+  (i : ssa.SsaInstr) :
+  Result Bool
+  := do
+  let f ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaFunction)
+      p.functions fi
+  match i with
+  | ssa.SsaInstr.ConstSmall _ _ => ok true
+  | ssa.SsaInstr.ConstAtom _ _ => ok true
+  | ssa.SsaInstr.ConstNil _ => ok true
+  | ssa.SsaInstr.ConstFloatBits _ _ => ok true
+  | ssa.SsaInstr.BoxI64 _ src =>
+    let vf ← opt.facts.Facts.val fx fi src
+    let o ← opt.facts.int_range vf
+    ok (core.option.Option.is_some o)
+  | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+  | ssa.SsaInstr.Add dst _ _ o =>
+    match o with
+    | none =>
+      let i1 ← lift (UScalar.cast .Usize dst)
+      let vt ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+          f.val_types i1
+      match vt with
+      | ssa.ValType.Term => ok false
+      | ssa.ValType.I64 => ok true
+      | ssa.ValType.F64 => ok false
+      | ssa.ValType.Bool => ok false
+      | ssa.ValType.RawHeapPtr => ok false
+    | some _ => ok false
+  | ssa.SsaInstr.Sub dst _ _ o =>
+    match o with
+    | none =>
+      let i1 ← lift (UScalar.cast .Usize dst)
+      let vt ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+          f.val_types i1
+      match vt with
+      | ssa.ValType.Term => ok false
+      | ssa.ValType.I64 => ok true
+      | ssa.ValType.F64 => ok false
+      | ssa.ValType.Bool => ok false
+      | ssa.ValType.RawHeapPtr => ok false
+    | some _ => ok false
+  | ssa.SsaInstr.Mul dst _ _ o =>
+    match o with
+    | none =>
+      let i1 ← lift (UScalar.cast .Usize dst)
+      let vt ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+          f.val_types i1
+      match vt with
+      | ssa.ValType.Term => ok false
+      | ssa.ValType.I64 => ok true
+      | ssa.ValType.F64 => ok false
+      | ssa.ValType.Bool => ok false
+      | ssa.ValType.RawHeapPtr => ok false
+    | some _ => ok false
+  | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+  | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+  | ssa.SsaInstr.CmpEq _ _ _ => ok true
+  | ssa.SsaInstr.CmpLt _ _ _ => ok true
+  | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+  | ssa.SsaInstr.TupleGet _ tuple idx =>
+    let vf ← opt.facts.Facts.val fx fi tuple
+    match vf with
+    | witness.ValFact.Any => ok false
+    | witness.ValFact.SmallInt _ _ => ok false
+    | witness.ValFact.Atom _ => ok false
+    | witness.ValFact.Boolean => ok false
+    | witness.ValFact.Nil => ok false
+    | witness.ValFact.Tuple arity => ok (idx < arity)
+    | witness.ValFact.Float => ok false
+  | ssa.SsaInstr.MakeCons _ _ _ => ok false
+  | ssa.SsaInstr.ConsHead _ _ => ok false
+  | ssa.SsaInstr.ConsTail _ _ => ok false
+  | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+  | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+  | ssa.SsaInstr.Send _ _ _ _ => ok false
+  | ssa.SsaInstr.RecvPeek _ _ => ok false
+  | ssa.SsaInstr.RecvWait _ _ => ok false
+  | ssa.SsaInstr.RecvRemove => ok false
+  | ssa.SsaInstr.RedsCheck _ => ok false
+  | ssa.SsaInstr.HeapCheck _ => ok false
+  | ssa.SsaInstr.Line _ => ok false
+  | ssa.SsaInstr.ConstLiteral _ _ => ok true
+  | ssa.SsaInstr.MakeFun _ _ _ => ok false
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+  | ssa.SsaInstr.Prim _ _ _ _ => ok false
+
+/-- [beamc_core::opt::licm::only_jump_to]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 56:4-61:5 -/
+@[rust_loop_body]
+def opt.licm.only_jump_to_loop.body
+  (v : alloc.vec.Vec ssa.SsaInstr) (header : Std.Usize) (side_exit : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if i < i1
+  then
+    let si ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        v i
+    let o ← opt.ir.instr_side_exit si
+    let side_exit1 ←
+      match o with
+      | none => ok side_exit
+      | some target =>
+        do
+        let i2 ← lift (UScalar.cast .Usize target)
+        ok (side_exit || (i2 = header))
+    let i2 ← i + 1#usize
+    ok (cont (side_exit1, i2))
+  else ok (done side_exit)
+
+/-- [beamc_core::opt::licm::only_jump_to]: loop 0:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 56:4-61:5 -/
+@[rust_loop]
+def opt.licm.only_jump_to_loop
+  (v : alloc.vec.Vec ssa.SsaInstr) (header : Std.Usize) (side_exit : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (side_exit1, i1) => opt.licm.only_jump_to_loop.body v header
+      side_exit1 i1)
+    (side_exit, i)
+
+/-- [beamc_core::opt::licm::only_jump_to]:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 51:0-63:1 -/
+def opt.licm.only_jump_to
+  (block : ssa.SsaBlock) (header : Std.Usize) : Result Bool := do
+  let jump_only ←
+    match block.term with
+    | ssa.SsaTerm.Return _ => ok false
+    | ssa.SsaTerm.Jump target _ =>
+      do
+      let i ← lift (UScalar.cast .Usize target)
+      if i = header
+      then ok true
+      else ok false
+    | ssa.SsaTerm.Branch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallDirect _ _ => ok false
+    | ssa.SsaTerm.Raise _ _ => ok false
+    | ssa.SsaTerm.Unreachable => ok false
+    | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
+    | ssa.SsaTerm.TailCallApply _ _ _ => ok false
+    | ssa.SsaTerm.TailCallFun _ _ => ok false
+    | ssa.SsaTerm.TailCallBif _ _ _ => ok false
+  let side_exit ←
+    opt.licm.only_jump_to_loop block.instrs header false 0#usize
+  if jump_only
+  then ok (¬ side_exit)
+  else ok false
+
+/-- [beamc_core::opt::rewrite::new_val]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 14:0-25:1
+    Visibility: public -/
+def opt.rewrite.new_val
+  (f : ssa.SsaFunction) (facts : opt.facts.Facts) (fi : Std.Usize)
+  (ty : ssa.ValType) (fact : witness.ValFact) :
+  Result (ssa.ValId × ssa.SsaFunction × opt.facts.Facts)
+  := do
+  let i := alloc.vec.Vec.len f.val_types
+  let i1 ← lift (UScalar.cast .U32 i)
+  let v ← alloc.vec.Vec.push f.val_types ty
+  let facts1 ← opt.facts.Facts.push_val facts fi fact
+  ok (i1, { f with val_types := v }, facts1)
+
+/-- [beamc_core::opt::licm::preheader]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 76:4-82:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.preheader_loop0.body
+  (h : Std.Usize) (body : opt.util.BitSet) (g : opt.cfg.Cfg)
+  (outside : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let v ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      Std.U32)) g.preds h
+  let i := alloc.vec.Vec.len v
+  if k < i
+  then
+    let pr ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v k
+    let i1 ← lift (UScalar.cast .Usize pr)
+    let b ← opt.util.BitSet.contains body i1
+    let outside1 ←
+      if b
+      then ok outside
+      else
+        do
+        let i2 ← lift (UScalar.cast .Usize pr)
+        let b1 ← opt.cfg.Cfg.reachable g i2
+        if b1
+        then alloc.vec.Vec.push outside pr
+        else ok outside
+    let k1 ← k + 1#usize
+    ok (cont (outside1, k1))
+  else ok (done outside)
+
+/-- [beamc_core::opt::licm::preheader]: loop 0:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 76:4-82:5
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.preheader_loop0
+  (h : Std.Usize) (body : opt.util.BitSet) (g : opt.cfg.Cfg)
+  (outside : alloc.vec.Vec Std.U32) (k : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (outside1, k1) => opt.licm.preheader_loop0.body h body g outside1 k1)
+    (outside, k)
+
+/-- [beamc_core::opt::licm::preheader]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 101:4-107:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.preheader_loop1.body
+  (fi : Std.Usize) (hp : alloc.vec.Vec ssa.ValId)
+  (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts) (k : Std.Usize)
+  (np : alloc.vec.Vec ssa.ValId) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SsaFunction) × opt.facts.Facts ×
+    Std.Usize × (alloc.vec.Vec ssa.ValId)) ((alloc.vec.Vec ssa.SsaFunction) ×
+    opt.facts.Facts × (alloc.vec.Vec ssa.ValId)))
+  := do
+  let i := alloc.vec.Vec.len hp
+  if k < i
+  then
+    let sf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaFunction) v fi
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId) hp
+        k
+    let i1 ← lift (UScalar.cast .Usize vi)
+    let t ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+        sf.val_types i1
+    let fact ← opt.facts.Facts.val fx fi vi
+    let (f, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaFunction) v fi
+    let (vi1, f1, fx1) ← opt.rewrite.new_val f fx fi t fact
+    let np1 ← alloc.vec.Vec.push np vi1
+    let k1 ← k + 1#usize
+    let v1 := index_mut_back f1
+    ok (cont (v1, fx1, k1, np1))
+  else ok (done (v, fx, np))
+
+/-- [beamc_core::opt::licm::preheader]: loop 1:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 101:4-107:5
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.preheader_loop1
+  (v : alloc.vec.Vec ssa.SsaFunction) (fi : Std.Usize) (fx : opt.facts.Facts)
+  (k : Std.Usize) (hp : alloc.vec.Vec ssa.ValId) (np : alloc.vec.Vec ssa.ValId)
+  :
+  Result ((alloc.vec.Vec ssa.SsaFunction) × opt.facts.Facts × (alloc.vec.Vec
+    ssa.ValId))
+  := do
+  loop
+    (fun (v1, fx1, k1, np1) => opt.licm.preheader_loop1.body fi hp v1 fx1 k1
+      np1)
+    (v, fx, k, np)
+
+/-- [beamc_core::opt::licm::preheader]: loop body 3:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 128:8-135:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.preheader_loop2_loop0.body
+  (h : Std.Usize) (ph : Std.Usize) (pr : Std.Usize)
+  (v : alloc.vec.Vec ssa.SsaBlock) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SsaBlock) × Std.Usize)
+    (alloc.vec.Vec ssa.SsaBlock))
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) v
+      pr
+  let i1 := alloc.vec.Vec.len sb.instrs
+  if i < i1
+  then
+    let (sb1, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaBlock) v pr
+    let (si, index_mut_back1) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaInstr) sb1.instrs i
+    let i2 ← lift (UScalar.cast .U32 h)
+    let i3 ← lift (UScalar.cast .U32 ph)
+    let si1 ← opt.ir.instr_retarget si i2 i3
+    let i4 ← i + 1#usize
+    let v1 := index_mut_back1 si1
+    let v2 := index_mut_back { sb1 with instrs := v1 }
+    ok (cont (v2, i4))
+  else ok (done v)
+
+/-- [beamc_core::opt::licm::preheader]: loop 3:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 128:8-135:9
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.preheader_loop2_loop0
+  (h : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock) (ph : Std.Usize)
+  (pr : Std.Usize) (i : Std.Usize) :
+  Result (alloc.vec.Vec ssa.SsaBlock)
+  := do
+  loop
+    (fun (v1, i1) => opt.licm.preheader_loop2_loop0.body h ph pr v1 i1)
+    (v, i)
+
+/-- [beamc_core::opt::licm::preheader]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 120:4-137:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.preheader_loop2.body
+  (h : Std.Usize) (outside : alloc.vec.Vec Std.U32) (ph : Std.Usize)
+  (k : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec ssa.SsaBlock))
+    (alloc.vec.Vec ssa.SsaBlock))
+  := do
+  let i := alloc.vec.Vec.len outside
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        outside k
+    let pr ← lift (UScalar.cast .Usize i1)
+    let (sb, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaBlock) v pr
+    let i2 ← lift (UScalar.cast .U32 h)
+    let i3 ← lift (UScalar.cast .U32 ph)
+    let st ← opt.ir.term_retarget sb.term i2 i3
+    let v1 := index_mut_back { sb with term := st }
+    let v2 ← opt.licm.preheader_loop2_loop0 h v1 ph pr 0#usize
+    let k1 ← k + 1#usize
+    ok (cont (k1, v2))
+  else ok (done v)
+
+/-- [beamc_core::opt::licm::preheader]: loop 2:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 120:4-137:5
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.preheader_loop2
+  (h : Std.Usize) (outside : alloc.vec.Vec Std.U32) (k : Std.Usize)
+  (v : alloc.vec.Vec ssa.SsaBlock) (ph : Std.Usize) :
+  Result (alloc.vec.Vec ssa.SsaBlock)
+  := do
+  loop
+    (fun (k1, v1) => opt.licm.preheader_loop2.body h outside ph k1 v1)
+    (k, v)
+
+/-- [beamc_core::opt::licm::preheader]: loop body 4:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 101:4-107:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.preheader_loop3.body
+  (fi : Std.Usize) (hp : alloc.vec.Vec ssa.ValId)
+  (v : alloc.vec.Vec ssa.SsaFunction) (fx : opt.facts.Facts) (k : Std.Usize)
+  (np : alloc.vec.Vec ssa.ValId) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SsaFunction) × opt.facts.Facts ×
+    Std.Usize × (alloc.vec.Vec ssa.ValId)) ((alloc.vec.Vec ssa.SsaFunction) ×
+    opt.facts.Facts × (alloc.vec.Vec ssa.ValId)))
+  := do
+  let i := alloc.vec.Vec.len hp
+  if k < i
+  then
+    let sf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaFunction) v fi
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId) hp
+        k
+    let i1 ← lift (UScalar.cast .Usize vi)
+    let t ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
+        sf.val_types i1
+    let fact ← opt.facts.Facts.val fx fi vi
+    let (f, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaFunction) v fi
+    let (vi1, f1, fx1) ← opt.rewrite.new_val f fx fi t fact
+    let np1 ← alloc.vec.Vec.push np vi1
+    let k1 ← k + 1#usize
+    let v1 := index_mut_back f1
+    ok (cont (v1, fx1, k1, np1))
+  else ok (done (v, fx, np))
+
+/-- [beamc_core::opt::licm::preheader]: loop 4:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 101:4-107:5
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.preheader_loop3
+  (v : alloc.vec.Vec ssa.SsaFunction) (fi : Std.Usize) (fx : opt.facts.Facts)
+  (k : Std.Usize) (hp : alloc.vec.Vec ssa.ValId) (np : alloc.vec.Vec ssa.ValId)
+  :
+  Result ((alloc.vec.Vec ssa.SsaFunction) × opt.facts.Facts × (alloc.vec.Vec
+    ssa.ValId))
+  := do
+  loop
+    (fun (v1, fx1, k1, np1) => opt.licm.preheader_loop3.body fi hp v1 fx1 k1
+      np1)
+    (v, fx, k, np)
+
+/-- [beamc_core::opt::licm::preheader]: loop body 6:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 128:8-135:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.preheader_loop4_loop0.body
+  (h : Std.Usize) (ph : Std.Usize) (pr : Std.Usize)
+  (v : alloc.vec.Vec ssa.SsaBlock) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SsaBlock) × Std.Usize)
+    (alloc.vec.Vec ssa.SsaBlock))
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) v
+      pr
+  let i1 := alloc.vec.Vec.len sb.instrs
+  if i < i1
+  then
+    let (sb1, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaBlock) v pr
+    let (si, index_mut_back1) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaInstr) sb1.instrs i
+    let i2 ← lift (UScalar.cast .U32 h)
+    let i3 ← lift (UScalar.cast .U32 ph)
+    let si1 ← opt.ir.instr_retarget si i2 i3
+    let i4 ← i + 1#usize
+    let v1 := index_mut_back1 si1
+    let v2 := index_mut_back { sb1 with instrs := v1 }
+    ok (cont (v2, i4))
+  else ok (done v)
+
+/-- [beamc_core::opt::licm::preheader]: loop 6:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 128:8-135:9
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.preheader_loop4_loop0
+  (h : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock) (ph : Std.Usize)
+  (pr : Std.Usize) (i : Std.Usize) :
+  Result (alloc.vec.Vec ssa.SsaBlock)
+  := do
+  loop
+    (fun (v1, i1) => opt.licm.preheader_loop4_loop0.body h ph pr v1 i1)
+    (v, i)
+
+/-- [beamc_core::opt::licm::preheader]: loop body 5:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 120:4-137:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.preheader_loop4.body
+  (h : Std.Usize) (outside : alloc.vec.Vec Std.U32) (ph : Std.Usize)
+  (k : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock) :
+  Result (ControlFlow (Std.Usize × (alloc.vec.Vec ssa.SsaBlock))
+    (alloc.vec.Vec ssa.SsaBlock))
+  := do
+  let i := alloc.vec.Vec.len outside
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        outside k
+    let pr ← lift (UScalar.cast .Usize i1)
+    let (sb, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaBlock) v pr
+    let i2 ← lift (UScalar.cast .U32 h)
+    let i3 ← lift (UScalar.cast .U32 ph)
+    let st ← opt.ir.term_retarget sb.term i2 i3
+    let v1 := index_mut_back { sb with term := st }
+    let v2 ← opt.licm.preheader_loop4_loop0 h v1 ph pr 0#usize
+    let k1 ← k + 1#usize
+    ok (cont (k1, v2))
+  else ok (done v)
+
+/-- [beamc_core::opt::licm::preheader]: loop 5:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 120:4-137:5
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.preheader_loop4
+  (h : Std.Usize) (outside : alloc.vec.Vec Std.U32) (k : Std.Usize)
+  (v : alloc.vec.Vec ssa.SsaBlock) (ph : Std.Usize) :
+  Result (alloc.vec.Vec ssa.SsaBlock)
+  := do
+  loop
+    (fun (k1, v1) => opt.licm.preheader_loop4.body h outside ph k1 v1)
+    (k, v)
+
+/-- [beamc_core::opt::licm::preheader]:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 66:0-139:1
+    Visibility: public -/
+def opt.licm.preheader
+  (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) (h : Std.Usize)
+  (body : opt.util.BitSet) :
+  Result ((Option Std.Usize) × ssa.SsaProgram × opt.facts.Facts)
+  := do
+  let sf ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaFunction)
+      p.functions fi
+  let g ← opt.cfg.build sf
+  let outside ←
+    opt.licm.preheader_loop0 h body g (alloc.vec.Vec.new Std.U32) 0#usize
+  let b ← alloc.vec.Vec.is_empty outside
+  if b
+  then ok (none, p, fx)
+  else
+    let i := alloc.vec.Vec.len outside
+    if i = 1#usize
+    then
+      let i1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+          outside 0#usize
+      let pr ← lift (UScalar.cast .Usize i1)
+      let sf1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaFunction) p.functions fi
+      let sb ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) sf1.blocks pr
+      let b1 ← opt.licm.only_jump_to sb h
+      if b1
+      then ok (some pr, p, fx)
+      else
+        if h = 0#usize
+        then ok (none, p, fx)
+        else
+          let sb1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.SsaBlock) sf1.blocks h
+          let hp ←
+            alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone sb1.params
+          let i2 := alloc.vec.Vec.len hp
+          let np := alloc.vec.Vec.with_capacity ssa.ValId i2
+          let (v, fx1, np1) ←
+            opt.licm.preheader_loop1 p.functions fi fx 0#usize hp np
+          let (f, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              ssa.SsaFunction) v fi
+          let ph := alloc.vec.Vec.len f.blocks
+          let i3 ← lift (UScalar.cast .U32 ph)
+          let v1 ←
+            alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone np1
+          let i4 ← lift (UScalar.cast .U32 h)
+          let v2 ←
+            alloc.vec.Vec.push f.blocks
+              ({
+                 id := i3,
+                 params := v1,
+                 instrs := (alloc.vec.Vec.new ssa.SsaInstr),
+                 term := (ssa.SsaTerm.Jump i4 np1)
+               } : ssa.SsaBlock)
+          let v3 ← opt.licm.preheader_loop2 h outside 0#usize v2 ph
+          let v4 := index_mut_back { f with blocks := v3 }
+          ok (some ph, { p with functions := v4 }, fx1)
+    else
+      if h = 0#usize
+      then ok (none, p, fx)
+      else
+        let sf1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaFunction) p.functions fi
+        let sb ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaBlock) sf1.blocks h
+        let hp ←
+          alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone sb.params
+        let i1 := alloc.vec.Vec.len hp
+        let np := alloc.vec.Vec.with_capacity ssa.ValId i1
+        let (v, fx1, np1) ←
+          opt.licm.preheader_loop3 p.functions fi fx 0#usize hp np
+        let (f, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaFunction) v fi
+        let ph := alloc.vec.Vec.len f.blocks
+        let i2 ← lift (UScalar.cast .U32 ph)
+        let v1 ← alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone np1
+        let i3 ← lift (UScalar.cast .U32 h)
+        let v2 ←
+          alloc.vec.Vec.push f.blocks
+            ({
+               id := i2,
+               params := v1,
+               instrs := (alloc.vec.Vec.new ssa.SsaInstr),
+               term := (ssa.SsaTerm.Jump i3 np1)
+             } : ssa.SsaBlock)
+        let v3 ← opt.licm.preheader_loop4 h outside 0#usize v2 ph
+        let v4 := index_mut_back { f with blocks := v3 }
+        ok (some ph, { p with functions := v4 }, fx1)
+
+/-- [beamc_core::opt::util::{impl core::clone::Clone for beamc_core::opt::util::BitSet}::clone]:
+    Source: 'crates/beamc-core/src/opt/util.rs', lines 5:16-5:21
+    Visibility: public -/
+def opt.util.BitSet.Insts.CoreCloneClone.clone
+  (self : opt.util.BitSet) : Result opt.util.BitSet := do
+  let v ← alloc.vec.CloneVec.clone core.clone.CloneU64 self.words
+  ok { words := v }
+
+/-- [beamc_core::opt::licm::defined_in_loop]:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 260:0-267:1 -/
+def opt.licm.defined_in_loop
+  (definition : opt.cfg.DefSite) (body : opt.util.BitSet) : Result Bool := do
+  match definition with
+  | opt.cfg.DefSite.Undef => ok true
+  | opt.cfg.DefSite.Param block _ =>
+    let i ← lift (UScalar.cast .Usize block)
+    opt.util.BitSet.contains body i
+  | opt.cfg.DefSite.Instr block _ =>
+    let i ← lift (UScalar.cast .Usize block)
+    opt.util.BitSet.contains body i
+  | opt.cfg.DefSite.Multi => ok true
+
+/-- [beamc_core::opt::licm::operands_invariant]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 274:4-280:5 -/
+@[rust_loop_body]
+def opt.licm.operands_invariant_loop.body
+  (defs : Slice opt.cfg.DefSite) (body : opt.util.BitSet)
+  (moved : opt.util.BitSet) (uses : alloc.vec.Vec ssa.ValId) (ok1 : Bool)
+  (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len uses
+  if k < i
+  then
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
+        uses k
+    let v ← lift (UScalar.cast .Usize vi)
+    let b ← opt.util.BitSet.contains moved v
+    let ok2 ←
+      if b
+      then ok ok1
+      else
+        do
+        let ds ← Slice.index_usize defs v
+        let b1 ← opt.licm.defined_in_loop ds body
+        if b1
+        then ok false
+        else ok ok1
+    let k1 ← k + 1#usize
+    ok (cont (ok2, k1))
+  else ok (done ok1)
+
+/-- [beamc_core::opt::licm::operands_invariant]: loop 0:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 274:4-280:5 -/
+@[rust_loop]
+def opt.licm.operands_invariant_loop
+  (defs : Slice opt.cfg.DefSite) (body : opt.util.BitSet)
+  (moved : opt.util.BitSet) (uses : alloc.vec.Vec ssa.ValId) (ok1 : Bool)
+  (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => opt.licm.operands_invariant_loop.body defs body moved
+      uses ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::opt::licm::operands_invariant]:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 269:0-282:1 -/
+def opt.licm.operands_invariant
+  (defs : Slice opt.cfg.DefSite) (body : opt.util.BitSet)
+  (moved : opt.util.BitSet) (i : ssa.SsaInstr) :
+  Result Bool
+  := do
+  let uses ← opt.ir.instr_uses i (alloc.vec.Vec.new ssa.ValId)
+  opt.licm.operands_invariant_loop defs body moved uses true 0#usize
+
+/-- [beamc_core::opt::licm::licm]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 166:8-171:9
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.licm_loop0_loop0.body
+  (loops : opt.cfg.Loops) (h : Std.Usize) (li : Std.Usize) (k : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) ((alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec opt.util.BitSet) × (alloc.vec.Vec Std.U32) × Std.Usize))
+  := do
+  let i := alloc.vec.Vec.len loops.headers
+  if k < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        loops.headers k
+    let i2 ← lift (UScalar.cast .Usize i1)
+    let li1 ← if i2 = h
+                then ok k
+                else ok li
+    let k1 ← k + 1#usize
+    ok (cont (li1, k1))
+  else ok (done (loops.headers, loops.bodies, loops.depth, li))
+
+/-- [beamc_core::opt::licm::licm]: loop 1:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 166:8-171:9
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.licm_loop0_loop0
+  (loops : opt.cfg.Loops) (h : Std.Usize) (li : Std.Usize) (k : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec opt.util.BitSet) ×
+    (alloc.vec.Vec Std.U32) × Std.Usize)
+  := do
+  loop
+    (fun (li1, k1) => opt.licm.licm_loop0_loop0.body loops h li1 k1)
+    (li, k)
+
+/-- [beamc_core::opt::licm::licm]: loop body 4:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 192:28-195:29
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.licm_loop0_loop1_loop0_loop0.body
+  (ds : alloc.vec.Vec ssa.ValId) (moved : opt.util.BitSet) (q : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × Std.Usize) opt.util.BitSet)
+  := do
+  let i := alloc.vec.Vec.len ds
+  if q < i
+  then
+    let vi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId) ds
+        q
+    let i1 ← lift (UScalar.cast .Usize vi)
+    let (_, moved1) ← opt.util.BitSet.insert moved i1
+    let q1 ← q + 1#usize
+    ok (cont (moved1, q1))
+  else ok (done moved)
+
+/-- [beamc_core::opt::licm::licm]: loop 4:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 192:28-195:29
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.licm_loop0_loop1_loop0_loop0
+  (moved : opt.util.BitSet) (ds : alloc.vec.Vec ssa.ValId) (q : Std.Usize) :
+  Result opt.util.BitSet
+  := do
+  loop
+    (fun (moved1, q1) => opt.licm.licm_loop0_loop1_loop0_loop0.body ds moved1
+      q1)
+    (moved, q)
+
+/-- [beamc_core::opt::licm::licm]: loop body 3:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 184:20-199:21
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.licm_loop0_loop1_loop0.body
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (fi : Std.Usize) (fx : opt.facts.Facts)
+  (body : opt.util.BitSet) (defs : alloc.vec.Vec opt.cfg.DefSite)
+  (b : Std.Usize) (f : ssa.SsaFunction) (moved : opt.util.BitSet)
+  (candidates : alloc.vec.Vec (Std.U32 × Std.U32)) (i : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × (alloc.vec.Vec (Std.U32 × Std.U32))
+    × Std.Usize) (opt.util.BitSet × (alloc.vec.Vec (Std.U32 × Std.U32))))
+  := do
+  let sb ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      f.blocks b
+  let i1 := alloc.vec.Vec.len sb.instrs
+  if i < i1
+  then
+    let ins ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        sb.instrs i
+    let b1 ←
+      opt.licm.speculatable
+        {
+          atom_table := v,
+          functions := v1,
+          exports := v2,
+          literals := v3,
+          on_load := v4,
+          records := v5
+        } fi fx ins
+    if b1
+    then
+      let s := alloc.vec.Vec.deref defs
+      let b2 ← opt.licm.operands_invariant s body moved ins
+      if b2
+      then
+        let ds ← opt.ir.instr_defs ins (alloc.vec.Vec.new ssa.ValId)
+        let moved1 ← opt.licm.licm_loop0_loop1_loop0_loop0 moved ds 0#usize
+        let i2 ← lift (UScalar.cast .U32 b)
+        let i3 ← lift (UScalar.cast .U32 i)
+        let candidates1 ← alloc.vec.Vec.push candidates (i2, i3)
+        let i4 ← i + 1#usize
+        ok (cont (moved1, candidates1, i4))
+      else let i2 ← i + 1#usize
+           ok (cont (moved, candidates, i2))
+    else let i2 ← i + 1#usize
+         ok (cont (moved, candidates, i2))
+  else ok (done (moved, candidates))
+
+/-- [beamc_core::opt::licm::licm]: loop 3:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 184:20-199:21
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.licm_loop0_loop1_loop0
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (fi : Std.Usize) (fx : opt.facts.Facts)
+  (body : opt.util.BitSet) (defs : alloc.vec.Vec opt.cfg.DefSite)
+  (moved : opt.util.BitSet) (candidates : alloc.vec.Vec (Std.U32 × Std.U32))
+  (b : Std.Usize) (f : ssa.SsaFunction) (i : Std.Usize) :
+  Result (opt.util.BitSet × (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  loop
+    (fun (moved1, candidates1, i1) => opt.licm.licm_loop0_loop1_loop0.body v v1
+      v2 v3 v4 v5 fi fx body defs b f moved1 candidates1 i1)
+    (moved, candidates, i)
+
+/-- [beamc_core::opt::licm::licm]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 179:12-202:13
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.licm_loop0_loop1.body
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (fi : Std.Usize) (fx : opt.facts.Facts)
+  (g : opt.cfg.Cfg) (body : opt.util.BitSet)
+  (defs : alloc.vec.Vec opt.cfg.DefSite) (moved : opt.util.BitSet)
+  (candidates : alloc.vec.Vec (Std.U32 × Std.U32)) (r : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × (alloc.vec.Vec (Std.U32 × Std.U32))
+    × Std.Usize) ((alloc.vec.Vec (alloc.vec.Vec Std.U32)) × (alloc.vec.Vec
+    (alloc.vec.Vec Std.U32)) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec (Std.U32 × Std.U32))))
+  := do
+  let i := alloc.vec.Vec.len g.rpo
+  if r < i
+  then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) 
+        g.rpo r
+    let b ← lift (UScalar.cast .Usize i1)
+    let b1 ← opt.util.BitSet.contains body b
+    if b1
+    then
+      let f ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaFunction) v1 fi
+      let (moved1, candidates1) ←
+        opt.licm.licm_loop0_loop1_loop0 v v1 v2 v3 v4 v5 fi fx body defs moved
+          candidates b f 0#usize
+      let r1 ← r + 1#usize
+      ok (cont (moved1, candidates1, r1))
+    else let r1 ← r + 1#usize
+         ok (cont (moved, candidates, r1))
+  else
+    ok (done (g.succs, g.preds, g.rpo, g.rpo_index, g.idom, g.dom_pre,
+      g.dom_last, candidates))
+
+/-- [beamc_core::opt::licm::licm]: loop 2:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 179:12-202:13
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.licm_loop0_loop1
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (fi : Std.Usize) (fx : opt.facts.Facts)
+  (g : opt.cfg.Cfg) (body : opt.util.BitSet)
+  (defs : alloc.vec.Vec opt.cfg.DefSite) (moved : opt.util.BitSet)
+  (candidates : alloc.vec.Vec (Std.U32 × Std.U32)) (r : Std.Usize) :
+  Result ((alloc.vec.Vec (alloc.vec.Vec Std.U32)) × (alloc.vec.Vec
+    (alloc.vec.Vec Std.U32)) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  loop
+    (fun (moved1, candidates1, r1) => opt.licm.licm_loop0_loop1.body v v1 v2 v3
+      v4 v5 fi fx g body defs moved1 candidates1 r1)
+    (moved, candidates, r)
+
+/-- [beamc_core::opt::licm::licm]: loop body 5:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 209:20-216:21
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.licm_loop0_loop2.body
+  (candidates : alloc.vec.Vec (Std.U32 × Std.U32)) (f : ssa.SsaFunction)
+  (taken : alloc.vec.Vec ssa.SsaInstr) (c : Std.Usize) :
+  Result (ControlFlow (ssa.SsaFunction × (alloc.vec.Vec ssa.SsaInstr) ×
+    Std.Usize) (ssa.SsaFunction × (alloc.vec.Vec ssa.SsaInstr)))
+  := do
+  let i := alloc.vec.Vec.len candidates
+  if c < i
+  then
+    let (b, i1) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32)) candidates c
+    let i2 ← lift (UScalar.cast .Usize b)
+    let (sb, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaBlock) f.blocks i2
+    let i3 ← lift (UScalar.cast .Usize i1)
+    let (si, index_mut_back1) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaInstr) sb.instrs i3
+    let (si1, si2) := core.mem.replace si ssa.SsaInstr.RecvRemove
+    let taken1 ← alloc.vec.Vec.push taken si1
+    let c1 ← c + 1#usize
+    let v := index_mut_back1 si2
+    let v1 := index_mut_back { sb with instrs := v }
+    ok (cont ({ f with blocks := v1 }, taken1, c1))
+  else ok (done (f, taken))
+
+/-- [beamc_core::opt::licm::licm]: loop 5:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 209:20-216:21
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.licm_loop0_loop2
+  (candidates : alloc.vec.Vec (Std.U32 × Std.U32)) (f : ssa.SsaFunction)
+  (taken : alloc.vec.Vec ssa.SsaInstr) (c : Std.Usize) :
+  Result (ssa.SsaFunction × (alloc.vec.Vec ssa.SsaInstr))
+  := do
+  loop
+    (fun (f1, taken1, c1) => opt.licm.licm_loop0_loop2.body candidates f1
+      taken1 c1)
+    (f, taken, c)
+
+/-- [beamc_core::opt::licm::licm]: loop body 8:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 228:32-235:33
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.licm_loop0_loop3_loop0_loop0.body
+  (candidates : alloc.vec.Vec (Std.U32 × Std.U32)) (b : Std.Usize)
+  (i : Std.Usize) (is_c : Bool) (q : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len candidates
+  if q < i1
+  then
+    let (i2, i3) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32)) candidates q
+    let i4 ← lift (UScalar.cast .Usize i2)
+    let is_c1 ←
+      if i4 = b
+      then
+        do
+        let i5 ← lift (UScalar.cast .Usize i3)
+        if i5 = i
+        then ok true
+        else ok is_c
+      else ok is_c
+    let q1 ← q + 1#usize
+    ok (cont (is_c1, q1))
+  else ok (done is_c)
+
+/-- [beamc_core::opt::licm::licm]: loop 8:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 228:32-235:33
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.licm_loop0_loop3_loop0_loop0
+  (candidates : alloc.vec.Vec (Std.U32 × Std.U32)) (b : Std.Usize)
+  (i : Std.Usize) (is_c : Bool) (q : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (is_c1, q1) => opt.licm.licm_loop0_loop3_loop0_loop0.body candidates b
+      i is_c1 q1)
+    (is_c, q)
+
+/-- [beamc_core::opt::licm::licm]: loop body 7:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 225:28-240:29
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.licm_loop0_loop3_loop0.body
+  (candidates : alloc.vec.Vec (Std.U32 × Std.U32)) (b : Std.Usize)
+  (old : alloc.vec.Vec ssa.SsaInstr) (keep : alloc.vec.Vec ssa.SsaInstr)
+  (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SsaInstr) × (alloc.vec.Vec
+    ssa.SsaInstr) × Std.Usize) (alloc.vec.Vec ssa.SsaInstr))
+  := do
+  let i1 := alloc.vec.Vec.len old
+  if i < i1
+  then
+    let is_c ←
+      opt.licm.licm_loop0_loop3_loop0_loop0 candidates b i false 0#usize
+    let (old1, keep1) ←
+      if is_c
+      then ok (old, keep)
+      else
+        do
+        let (si, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaInstr) old i
+        let (si1, si2) := core.mem.replace si ssa.SsaInstr.RecvRemove
+        let keep2 ← alloc.vec.Vec.push keep si1
+        let old2 := index_mut_back si2
+        ok (old2, keep2)
+    let i2 ← i + 1#usize
+    ok (cont (old1, keep1, i2))
+  else ok (done keep)
+
+/-- [beamc_core::opt::licm::licm]: loop 7:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 225:28-240:29
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.licm_loop0_loop3_loop0
+  (candidates : alloc.vec.Vec (Std.U32 × Std.U32)) (b : Std.Usize)
+  (old : alloc.vec.Vec ssa.SsaInstr) (keep : alloc.vec.Vec ssa.SsaInstr)
+  (i : Std.Usize) :
+  Result (alloc.vec.Vec ssa.SsaInstr)
+  := do
+  loop
+    (fun (old1, keep1, i1) => opt.licm.licm_loop0_loop3_loop0.body candidates b
+      old1 keep1 i1)
+    (old, keep, i)
+
+/-- [beamc_core::opt::licm::licm]: loop body 6:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 219:20-244:21
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.licm_loop0_loop3.body
+  (body : opt.util.BitSet) (candidates : alloc.vec.Vec (Std.U32 × Std.U32))
+  (f : ssa.SsaFunction) (b : Std.Usize) :
+  Result (ControlFlow (ssa.SsaFunction × Std.Usize) (ssa.FuncId × Std.U32 ×
+    Std.U32 × Std.U16 × ssa.CallConv × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.SsaBlock) ×
+    (alloc.vec.Vec ssa.ValType)))
+  := do
+  let i := alloc.vec.Vec.len f.blocks
+  if b < i
+  then
+    let b1 ← opt.util.BitSet.contains body b
+    if b1
+    then
+      let (sb, index_mut_back) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) f.blocks b
+      let (old, v) :=
+        core.mem.replace sb.instrs (alloc.vec.Vec.new ssa.SsaInstr)
+      let i1 := alloc.vec.Vec.len old
+      let keep := alloc.vec.Vec.with_capacity ssa.SsaInstr i1
+      let v1 := index_mut_back { sb with instrs := v }
+      let keep1 ←
+        opt.licm.licm_loop0_loop3_loop0 candidates b old keep 0#usize
+      let (sb1, index_mut_back1) ←
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaBlock) v1 b
+      let b2 ← b + 1#usize
+      let v2 := index_mut_back1 { sb1 with instrs := keep1 }
+      ok (cont ({ f with blocks := v2 }, b2))
+    else let b2 ← b + 1#usize
+         ok (cont (f, b2))
+  else
+    ok (done (f.id, f.mod_atom, f.fun_atom, f.arity, f.conv, f.param_types,
+      f.ret_types, f.blocks, f.val_types))
+
+/-- [beamc_core::opt::licm::licm]: loop 6:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 219:20-244:21
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.licm_loop0_loop3
+  (body : opt.util.BitSet) (candidates : alloc.vec.Vec (Std.U32 × Std.U32))
+  (f : ssa.SsaFunction) (b : Std.Usize) :
+  Result (ssa.FuncId × Std.U32 × Std.U32 × Std.U16 × ssa.CallConv ×
+    (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec ssa.ValType) ×
+    (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType))
+  := do
+  loop
+    (fun (f1, b1) => opt.licm.licm_loop0_loop3.body body candidates f1 b1)
+    (f, b)
+
+/-- [beamc_core::opt::licm::licm]: loop body 9:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 246:20-251:21
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.licm_loop0_loop4.body
+  (ph : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock)
+  (taken : alloc.vec.Vec ssa.SsaInstr) (q : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec
+    ssa.SsaInstr) × Std.Usize) ((alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec
+    ssa.SsaInstr)))
+  := do
+  let i := alloc.vec.Vec.len taken
+  if q < i
+  then
+    let (sb, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaBlock) v ph
+    let (si, index_mut_back1) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaInstr) taken q
+    let (si1, si2) := core.mem.replace si ssa.SsaInstr.RecvRemove
+    let v1 ← alloc.vec.Vec.push sb.instrs si1
+    let q1 ← q + 1#usize
+    let taken1 := index_mut_back1 si2
+    let v2 := index_mut_back { sb with instrs := v1 }
+    ok (cont (v2, taken1, q1))
+  else ok (done (v, taken))
+
+/-- [beamc_core::opt::licm::licm]: loop 9:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 246:20-251:21
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.licm_loop0_loop4
+  (ph : Std.Usize) (v : alloc.vec.Vec ssa.SsaBlock)
+  (taken : alloc.vec.Vec ssa.SsaInstr) (q : Std.Usize) :
+  Result ((alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.SsaInstr))
+  := do
+  loop
+    (fun (v1, taken1, q1) => opt.licm.licm_loop0_loop4.body ph v1 taken1 q1)
+    (v, taken, q)
+
+/-- [beamc_core::opt::licm::licm]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 156:4-256:5
+    Visibility: public -/
+@[rust_loop_body]
+def opt.licm.licm_loop0.body
+  (fi : Std.Usize) (headers : alloc.vec.Vec Std.U32) (p : ssa.SsaProgram)
+  (fx : opt.facts.Facts) (g : opt.cfg.Cfg) (v : alloc.vec.Vec Std.U32)
+  (v1 : alloc.vec.Vec opt.util.BitSet) (v2 : alloc.vec.Vec Std.U32)
+  (hoisted : Std.U32) (dirty : Bool) (hk : Std.Usize) :
+  Result (ControlFlow (ssa.SsaProgram × opt.facts.Facts × opt.cfg.Cfg ×
+    (alloc.vec.Vec Std.U32) × (alloc.vec.Vec opt.util.BitSet) ×
+    (alloc.vec.Vec Std.U32) × Std.U32 × Bool × Std.Usize) (Std.U32 ×
+    ssa.SsaProgram × opt.facts.Facts))
+  := do
+  if hk > 0#usize
+  then
+    let hk1 ← hk - 1#usize
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        headers hk1
+    let h ← lift (UScalar.cast .Usize i)
+    let (p1, g1, loops, dirty1) ←
+      if dirty
+      then
+        do
+        let sf ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            ssa.SsaFunction) p.functions fi
+        let g2 ← opt.cfg.build sf
+        let loops1 ← opt.cfg.natural_loops sf g2
+        ok (p, g2, loops1, false)
+      else
+        ok (p, g, ({ headers := v, bodies := v1, depth := v2 } :
+          opt.cfg.Loops), dirty)
+    let (v3, v4, v5, li) ←
+      opt.licm.licm_loop0_loop0 loops h core.num.Usize.MAX 0#usize
+    if li != core.num.Usize.MAX
+    then
+      let bs ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          opt.util.BitSet) v4 li
+      let body ← opt.util.BitSet.Insts.CoreCloneClone.clone bs
+      let sf ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaFunction) p1.functions fi
+      let defs ← opt.cfg.def_sites sf
+      let i1 := alloc.vec.Vec.len sf.val_types
+      let moved ← opt.util.BitSet.new i1
+      let (v6, v7, v8, v9, v10, v11, v12, candidates) ←
+        opt.licm.licm_loop0_loop1 p1.atom_table p1.functions p1.exports
+          p1.literals p1.on_load p1.records fi fx g1 body defs moved
+          (alloc.vec.Vec.new (Std.U32 × Std.U32)) 0#usize
+      let b ← alloc.vec.Vec.is_empty candidates
+      if b
+      then
+        ok (cont (p1, fx,
+          {
+            succs := v6,
+            preds := v7,
+            rpo := v8,
+            rpo_index := v9,
+            idom := v10,
+            dom_pre := v11,
+            dom_last := v12
+          }, v3, v4, v5, hoisted, dirty1, hk1))
+      else
+        let (o, p2, fx1) ← opt.licm.preheader p1 fi fx h body
+        match o with
+        | none =>
+          ok (cont (p2, fx1,
+            {
+              succs := v6,
+              preds := v7,
+              rpo := v8,
+              rpo_index := v9,
+              idom := v10,
+              dom_pre := v11,
+              dom_last := v12
+            }, v3, v4, v5, hoisted, dirty1, hk1))
+        | some ph =>
+          let (f, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              ssa.SsaFunction) p2.functions fi
+          let i2 := alloc.vec.Vec.len candidates
+          let taken := alloc.vec.Vec.with_capacity ssa.SsaInstr i2
+          let (f1, taken1) ←
+            opt.licm.licm_loop0_loop2 candidates f taken 0#usize
+          let (fi1, i3, i4, i5, cc, v13, v14, v15, v16) ←
+            opt.licm.licm_loop0_loop3 body candidates f1 0#usize
+          let (v17, taken2) ← opt.licm.licm_loop0_loop4 ph v15 taken1 0#usize
+          let i6 := alloc.vec.Vec.len taken2
+          let i7 ← lift (UScalar.cast .U32 i6)
+          let hoisted1 ← hoisted + i7
+          let v18 :=
+            index_mut_back
+              {
+                id := fi1,
+                mod_atom := i3,
+                fun_atom := i4,
+                arity := i5,
+                conv := cc,
+                param_types := v13,
+                ret_types := v14,
+                blocks := v17,
+                val_types := v16
+              }
+          ok (cont ({ p2 with functions := v18 }, fx1,
+            {
+              succs := v6,
+              preds := v7,
+              rpo := v8,
+              rpo_index := v9,
+              idom := v10,
+              dom_pre := v11,
+              dom_last := v12
+            }, v3, v4, v5, hoisted1, true, hk1))
+    else ok (cont (p1, fx, g1, v3, v4, v5, hoisted, dirty1, hk1))
+  else ok (done (hoisted, p, fx))
+
+/-- [beamc_core::opt::licm::licm]: loop 0:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 156:4-256:5
+    Visibility: public -/
+@[rust_loop]
+def opt.licm.licm_loop0
+  (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts)
+  (g : opt.cfg.Cfg) (v : alloc.vec.Vec Std.U32)
+  (v1 : alloc.vec.Vec opt.util.BitSet) (v2 : alloc.vec.Vec Std.U32)
+  (headers : alloc.vec.Vec Std.U32) (hoisted : Std.U32) (dirty : Bool)
+  (hk : Std.Usize) :
+  Result (Std.U32 × ssa.SsaProgram × opt.facts.Facts)
+  := do
+  loop
+    (fun (p1, fx1, g1, v3, v4, v5, hoisted1, dirty1, hk1) =>
+      opt.licm.licm_loop0.body fi headers p1 fx1 g1 v3 v4 v5 hoisted1 dirty1
+      hk1)
+    (p, fx, g, v, v1, v2, hoisted, dirty, hk)
+
+/-- [beamc_core::opt::licm::licm]:
+    Source: 'crates/beamc-core/src/opt/licm.rs', lines 142:0-258:1
+    Visibility: public -/
+def opt.licm.licm
+  (p : ssa.SsaProgram) (fi : Std.Usize) (fx : opt.facts.Facts) :
+  Result (Std.U32 × ssa.SsaProgram × opt.facts.Facts)
+  := do
+  let sf ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaFunction)
+      p.functions fi
+  let b ← opt.cfg.has_retreating_edge sf
+  if b
+  then
+    let g ← opt.cfg.build sf
+    let loops ← opt.cfg.natural_loops sf g
+    let headers ← alloc.vec.CloneVec.clone core.clone.CloneU32 loops.headers
+    let hk := alloc.vec.Vec.len headers
+    opt.licm.licm_loop0 p fi fx g loops.headers loops.bodies loops.depth
+      headers 0#u32 false hk
+  else ok (0#u32, p, fx)
 
 /-- [beamc_core::opt::regcheck::X86_64_GPR]
     Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 31:0-31:65
@@ -9952,14 +15490,6 @@ def opt.regcheck.check_params
   := do
   opt.regcheck.check_params_loop0 params loc occ opt.regcheck.INTERF_OK 0#usize
 
-/-- [beamc_core::opt::util::{impl core::clone::Clone for beamc_core::opt::util::BitSet}::clone]:
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 5:16-5:21
-    Visibility: public -/
-def opt.util.BitSet.Insts.CoreCloneClone.clone
-  (self : opt.util.BitSet) : Result opt.util.BitSet := do
-  let v ← alloc.vec.CloneVec.clone core.clone.CloneU64 self.words
-  ok { words := v }
-
 /-- [beamc_core::opt::regcheck::collides]: loop body 0:
     Source: 'crates/beamc-core/src/opt/regcheck.rs', lines 559:4-564:5 -/
 @[rust_loop_body]
@@ -10620,20 +16150,6 @@ def opt.regcheck.check_interference
   opt.regcheck.check_interference_loop f nlocs loc is_spill live_in rpo calls
     opt.regcheck.INTERF_OK 0#usize
 
-/-- [beamc_core::opt::rewrite::new_val]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 14:0-25:1
-    Visibility: public -/
-def opt.rewrite.new_val
-  (f : ssa.SsaFunction) (facts : opt.facts.Facts) (fi : Std.Usize)
-  (ty : ssa.ValType) (fact : witness.ValFact) :
-  Result (ssa.ValId × ssa.SsaFunction × opt.facts.Facts)
-  := do
-  let i := alloc.vec.Vec.len f.val_types
-  let i1 ← lift (UScalar.cast .U32 i)
-  let v ← alloc.vec.Vec.push f.val_types ty
-  let facts1 ← opt.facts.Facts.push_val facts fi fact
-  ok (i1, { f with val_types := v }, facts1)
-
 /-- [beamc_core::opt::rewrite::removable_with_types]:
     Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 74:0-102:1 -/
 def opt.rewrite.removable_with_types
@@ -10723,14 +16239,6 @@ def opt.rewrite.removable_with_types
     | ssa.SsaInstr.MakeFun _ _ _ => ok false
     | ssa.SsaInstr.CallFun _ _ _ _ => ok false
     | ssa.SsaInstr.Prim _ _ _ _ => ok false
-
-/-- [beamc_core::opt::rewrite::removable]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 70:0-72:1
-    Visibility: public -/
-def opt.rewrite.removable
-  (f : ssa.SsaFunction) (i : ssa.SsaInstr) : Result Bool := do
-  let s := alloc.vec.Vec.deref f.val_types
-  opt.rewrite.removable_with_types s i
 
 /-- [beamc_core::opt::rewrite::in_edges]: loop body 0:
     Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 108:4-111:5
@@ -10900,8 +16408,231 @@ def opt.rewrite.mark
        ok (live1, st1)
   else ok (live1, st)
 
+/-- [beamc_core::opt::rewrite::mark_uses]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 153:4-156:5 -/
+@[rust_loop_body]
+def opt.rewrite.mark_uses_loop.body
+  (values : Slice ssa.ValId) (live : opt.util.BitSet)
+  (stack : opt.util.Stack Std.U32) (k : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
+    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
+  := do
+  let i := Slice.len values
+  if k < i
+  then
+    let vi ← Slice.index_usize values k
+    let (live1, stack1) ← opt.rewrite.mark live stack vi
+    let k1 ← k + 1#usize
+    ok (cont (live1, stack1, k1))
+  else ok (done (live, stack))
+
+/-- [beamc_core::opt::rewrite::mark_uses]: loop 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 153:4-156:5 -/
+@[rust_loop]
+def opt.rewrite.mark_uses_loop
+  (values : Slice ssa.ValId) (live : opt.util.BitSet)
+  (stack : opt.util.Stack Std.U32) (k : Std.Usize) :
+  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
+  := do
+  loop
+    (fun (live1, stack1, k1) => opt.rewrite.mark_uses_loop.body values live1
+      stack1 k1)
+    (live, stack, k)
+
+/-- [beamc_core::opt::rewrite::mark_uses]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 151:0-157:1 -/
+@[reducible]
+def opt.rewrite.mark_uses
+  (values : Slice ssa.ValId) (live : opt.util.BitSet)
+  (stack : opt.util.Stack Std.U32) :
+  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
+  := do
+  opt.rewrite.mark_uses_loop values live stack 0#usize
+
+/-- [beamc_core::opt::rewrite::mark_instr_uses]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 160:0-169:1 -/
+def opt.rewrite.mark_instr_uses
+  (instr : ssa.SsaInstr) (uses : alloc.vec.Vec ssa.ValId)
+  (live : opt.util.BitSet) (stack : opt.util.Stack Std.U32) :
+  Result ((alloc.vec.Vec ssa.ValId) × opt.util.BitSet × (opt.util.Stack
+    Std.U32))
+  := do
+  let uses1 ←
+    alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+  let uses2 ← opt.ir.instr_uses instr uses1
+  let s := alloc.vec.Vec.deref uses2
+  let (live1, stack1) ← opt.rewrite.mark_uses s live stack
+  ok (uses2, live1, stack1)
+
+/-- [beamc_core::opt::rewrite::mark_effect_roots]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 179:4-185:5 -/
+@[rust_loop_body]
+def opt.rewrite.mark_effect_roots_loop.body
+  (val_types : Slice ssa.ValType) (instrs : Slice ssa.SsaInstr)
+  (uses : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet)
+  (stack : opt.util.Stack Std.U32) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.ValId) × opt.util.BitSet ×
+    (opt.util.Stack Std.U32) × Std.Usize) ((alloc.vec.Vec ssa.ValId) ×
+    opt.util.BitSet × (opt.util.Stack Std.U32)))
+  := do
+  let i1 := Slice.len instrs
+  if i < i1
+  then
+    let instr ← Slice.index_usize instrs i
+    let b ← opt.rewrite.removable_with_types val_types instr
+    let (uses1, live1, stack1) ←
+      if b
+      then ok (uses, live, stack)
+      else opt.rewrite.mark_instr_uses instr uses live stack
+    let i2 ← i + 1#usize
+    ok (cont (uses1, live1, stack1, i2))
+  else ok (done (uses, live, stack))
+
+/-- [beamc_core::opt::rewrite::mark_effect_roots]: loop 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 179:4-185:5 -/
+@[rust_loop]
+def opt.rewrite.mark_effect_roots_loop
+  (val_types : Slice ssa.ValType) (instrs : Slice ssa.SsaInstr)
+  (uses : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet)
+  (stack : opt.util.Stack Std.U32) (i : Std.Usize) :
+  Result ((alloc.vec.Vec ssa.ValId) × opt.util.BitSet × (opt.util.Stack
+    Std.U32))
+  := do
+  loop
+    (fun (uses1, live1, stack1, i1) => opt.rewrite.mark_effect_roots_loop.body
+      val_types instrs uses1 live1 stack1 i1)
+    (uses, live, stack, i)
+
+/-- [beamc_core::opt::rewrite::mark_effect_roots]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 171:0-186:1 -/
+@[reducible]
+def opt.rewrite.mark_effect_roots
+  (val_types : Slice ssa.ValType) (instrs : Slice ssa.SsaInstr)
+  (uses : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet)
+  (stack : opt.util.Stack Std.U32) :
+  Result ((alloc.vec.Vec ssa.ValId) × opt.util.BitSet × (opt.util.Stack
+    Std.U32))
+  := do
+  opt.rewrite.mark_effect_roots_loop val_types instrs uses live stack 0#usize
+
+/-- [beamc_core::opt::rewrite::mark_term_roots]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 188:0-204:1 -/
+def opt.rewrite.mark_term_roots
+  (term : ssa.SsaTerm) (uses : alloc.vec.Vec ssa.ValId)
+  (live : opt.util.BitSet) (stack : opt.util.Stack Std.U32) :
+  Result ((alloc.vec.Vec ssa.ValId) × opt.util.BitSet × (opt.util.Stack
+    Std.U32))
+  := do
+  match term with
+  | ssa.SsaTerm.Return _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.term_uses term uses1
+    let s := alloc.vec.Vec.deref uses2
+    let (live1, stack1) ← opt.rewrite.mark_uses s live stack
+    ok (uses2, live1, stack1)
+  | ssa.SsaTerm.Jump _ _ => ok (uses, live, stack)
+  | ssa.SsaTerm.Branch cond _ _ _ _ =>
+    let (live1, stack1) ← opt.rewrite.mark live stack cond
+    ok (uses, live1, stack1)
+  | ssa.SsaTerm.TailCallDirect _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.term_uses term uses1
+    let s := alloc.vec.Vec.deref uses2
+    let (live1, stack1) ← opt.rewrite.mark_uses s live stack
+    ok (uses2, live1, stack1)
+  | ssa.SsaTerm.Raise _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.term_uses term uses1
+    let s := alloc.vec.Vec.deref uses2
+    let (live1, stack1) ← opt.rewrite.mark_uses s live stack
+    ok (uses2, live1, stack1)
+  | ssa.SsaTerm.Unreachable =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.term_uses ssa.SsaTerm.Unreachable uses1
+    let s := alloc.vec.Vec.deref uses2
+    let (live1, stack1) ← opt.rewrite.mark_uses s live stack
+    ok (uses2, live1, stack1)
+  | ssa.SsaTerm.Switch val _ _ _ _ =>
+    let (live1, stack1) ← opt.rewrite.mark live stack val
+    ok (uses, live1, stack1)
+  | ssa.SsaTerm.TailCallApply _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.term_uses term uses1
+    let s := alloc.vec.Vec.deref uses2
+    let (live1, stack1) ← opt.rewrite.mark_uses s live stack
+    ok (uses2, live1, stack1)
+  | ssa.SsaTerm.TailCallFun _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.term_uses term uses1
+    let s := alloc.vec.Vec.deref uses2
+    let (live1, stack1) ← opt.rewrite.mark_uses s live stack
+    ok (uses2, live1, stack1)
+  | ssa.SsaTerm.TailCallBif _ _ _ =>
+    let uses1 ←
+      alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
+    let uses2 ← opt.ir.term_uses term uses1
+    let s := alloc.vec.Vec.deref uses2
+    let (live1, stack1) ← opt.rewrite.mark_uses s live stack
+    ok (uses2, live1, stack1)
+
+/-- [beamc_core::opt::rewrite::mark_incoming_args]: loop body 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 214:4-220:5 -/
+@[rust_loop_body]
+def opt.rewrite.mark_incoming_args_loop.body
+  (f : ssa.SsaFunction) (incoming : Slice (Std.U32 × Std.U32))
+  (param : Std.Usize) (live : opt.util.BitSet) (stack : opt.util.Stack Std.U32)
+  (k : Std.Usize) :
+  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
+    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
+  := do
+  let i := Slice.len incoming
+  if k < i
+  then
+    let p ← Slice.index_usize incoming k
+    let (pred, _) := p
+    let (_, arm) := p
+    let o ← opt.rewrite.edge_arg f pred arm param
+    let (live1, stack1) ←
+      match o with
+      | none => ok (live, stack)
+      | some arg => opt.rewrite.mark live stack arg
+    let k1 ← k + 1#usize
+    ok (cont (live1, stack1, k1))
+  else ok (done (live, stack))
+
+/-- [beamc_core::opt::rewrite::mark_incoming_args]: loop 0:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 214:4-220:5 -/
+@[rust_loop]
+def opt.rewrite.mark_incoming_args_loop
+  (f : ssa.SsaFunction) (incoming : Slice (Std.U32 × Std.U32))
+  (param : Std.Usize) (live : opt.util.BitSet) (stack : opt.util.Stack Std.U32)
+  (k : Std.Usize) :
+  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
+  := do
+  loop
+    (fun (live1, stack1, k1) => opt.rewrite.mark_incoming_args_loop.body f
+      incoming param live1 stack1 k1)
+    (live, stack, k)
+
+/-- [beamc_core::opt::rewrite::mark_incoming_args]:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 206:0-221:1 -/
+@[reducible]
+def opt.rewrite.mark_incoming_args
+  (f : ssa.SsaFunction) (incoming : Slice (Std.U32 × Std.U32))
+  (param : Std.Usize) (live : opt.util.BitSet) (stack : opt.util.Stack Std.U32)
+  :
+  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
+  := do
+  opt.rewrite.mark_incoming_args_loop f incoming param live stack 0#usize
+
 /-- [beamc_core::opt::rewrite::filter]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 324:4-329:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 364:4-369:5 -/
 @[rust_loop_body]
 def opt.rewrite.filter_loop.body
   (v : Slice ssa.ValId) (keep : Slice Bool) (out : alloc.vec.Vec ssa.ValId)
@@ -10928,7 +16659,7 @@ def opt.rewrite.filter_loop.body
   else ok (done out)
 
 /-- [beamc_core::opt::rewrite::filter]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 324:4-329:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 364:4-369:5 -/
 @[rust_loop]
 def opt.rewrite.filter_loop
   (v : Slice ssa.ValId) (keep : Slice Bool) (out : alloc.vec.Vec ssa.ValId)
@@ -10940,7 +16671,7 @@ def opt.rewrite.filter_loop
     (out, k)
 
 /-- [beamc_core::opt::rewrite::filter]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 321:0-331:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 361:0-371:1 -/
 @[reducible]
 def opt.rewrite.filter
   (v : Slice ssa.ValId) (keep : Slice Bool) :
@@ -10949,7 +16680,7 @@ def opt.rewrite.filter
   opt.rewrite.filter_loop v keep (alloc.vec.Vec.new ssa.ValId) 0#usize
 
 /-- [beamc_core::opt::rewrite::filter_edge_args]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 333:0-338:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 373:0-378:1 -/
 def opt.rewrite.filter_edge_args
   (t : ssa.SsaTerm) (arm : Std.U32) (keep : Slice Bool) :
   Result ssa.SsaTerm
@@ -10963,7 +16694,7 @@ def opt.rewrite.filter_edge_args
     ok (arm_args_mut_back (some n))
 
 /-- [beamc_core::opt::rewrite::dce_keeps]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 276:4-281:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 316:4-321:5 -/
 @[rust_loop_body]
 def opt.rewrite.dce_keeps_loop.body
   (live : opt.util.BitSet) (ds : alloc.vec.Vec ssa.ValId) (keep : Bool)
@@ -10986,7 +16717,7 @@ def opt.rewrite.dce_keeps_loop.body
   else ok (done keep)
 
 /-- [beamc_core::opt::rewrite::dce_keeps]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 276:4-281:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 316:4-321:5 -/
 @[rust_loop]
 def opt.rewrite.dce_keeps_loop
   (live : opt.util.BitSet) (ds : alloc.vec.Vec ssa.ValId) (keep : Bool)
@@ -10998,7 +16729,7 @@ def opt.rewrite.dce_keeps_loop
     (keep, k)
 
 /-- [beamc_core::opt::rewrite::dce_keeps]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 268:0-283:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 308:0-323:1 -/
 def opt.rewrite.dce_keeps
   (val_types : Slice ssa.ValType) (ins : ssa.SsaInstr) (live : opt.util.BitSet)
   (ds : alloc.vec.Vec ssa.ValId) :
@@ -11015,7 +16746,7 @@ def opt.rewrite.dce_keeps
   else ok (true, ds)
 
 /-- [beamc_core::opt::rewrite::dce_instrs]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 298:4-305:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 338:4-345:5 -/
 @[rust_loop_body]
 def opt.rewrite.dce_instrs_loop0.body
   (val_types : Slice ssa.ValType) (instrs : alloc.vec.Vec ssa.SsaInstr)
@@ -11040,7 +16771,7 @@ def opt.rewrite.dce_instrs_loop0.body
   else ok (done (ds, dead, n_dead))
 
 /-- [beamc_core::opt::rewrite::dce_instrs]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 298:4-305:5 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 338:4-345:5 -/
 @[rust_loop]
 def opt.rewrite.dce_instrs_loop0
   (val_types : Slice ssa.ValType) (instrs : alloc.vec.Vec ssa.SsaInstr)
@@ -11055,7 +16786,7 @@ def opt.rewrite.dce_instrs_loop0
     (ds, dead, n_dead, i)
 
 /-- [beamc_core::opt::rewrite::dce_instrs]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 311:8-316:9 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 351:8-356:9 -/
 @[rust_loop_body]
 def opt.rewrite.dce_instrs_loop1.body
   (dead : alloc.vec.Vec Bool) (n_ins : Std.Usize) (i : Std.Usize)
@@ -11084,7 +16815,7 @@ def opt.rewrite.dce_instrs_loop1.body
   else ok (done kept)
 
 /-- [beamc_core::opt::rewrite::dce_instrs]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 311:8-316:9 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 351:8-356:9 -/
 @[rust_loop]
 def opt.rewrite.dce_instrs_loop1
   (dead : alloc.vec.Vec Bool) (n_ins : Std.Usize) (i : Std.Usize)
@@ -11097,7 +16828,7 @@ def opt.rewrite.dce_instrs_loop1
     (i, old, kept)
 
 /-- [beamc_core::opt::rewrite::dce_instrs]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 287:0-319:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 327:0-359:1 -/
 def opt.rewrite.dce_instrs
   (val_types : Slice ssa.ValType) (instrs : alloc.vec.Vec ssa.SsaInstr)
   (live : opt.util.BitSet) (ds : alloc.vec.Vec ssa.ValId)
@@ -11119,460 +16850,51 @@ def opt.rewrite.dce_instrs
     ok (kept1, ds1, dead2)
   else ok (instrs, ds1, dead2)
 
-/-- [beamc_core::opt::rewrite::dce]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 167:16-170:17
-    Visibility: public -/
-@[rust_loop_body]
-def opt.rewrite.dce_loop0_loop0_loop0.body
-  (uses : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) (k : Std.Usize) :
-  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
-    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
-  := do
-  let i := alloc.vec.Vec.len uses
-  if k < i
-  then
-    let vi ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
-        uses k
-    let (live1, st1) ← opt.rewrite.mark live st vi
-    let k1 ← k + 1#usize
-    ok (cont (live1, st1, k1))
-  else ok (done (live, st))
-
-/-- [beamc_core::opt::rewrite::dce]: loop 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 167:16-170:17
-    Visibility: public -/
-@[rust_loop]
-def opt.rewrite.dce_loop0_loop0_loop0
-  (live : opt.util.BitSet) (st : opt.util.Stack Std.U32)
-  (uses : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
-  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
-  := do
-  loop
-    (fun (live1, st1, k1) => opt.rewrite.dce_loop0_loop0_loop0.body uses live1
-      st1 k1)
-    (live, st, k)
-
-/-- [beamc_core::opt::rewrite::dce]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 162:8-173:9
-    Visibility: public -/
-@[rust_loop_body]
-def opt.rewrite.dce_loop0_loop0.body
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (blk : ssa.SsaBlock)
-  (live : opt.util.BitSet) (st : opt.util.Stack Std.U32)
-  (uses : alloc.vec.Vec ssa.ValId) (i3 : Std.Usize) :
-  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
-    (alloc.vec.Vec ssa.ValId) × Std.Usize) (opt.util.BitSet × (opt.util.Stack
-    Std.U32) × (alloc.vec.Vec ssa.ValId) × ssa.SsaTerm))
-  := do
-  let i4 := alloc.vec.Vec.len blk.instrs
-  if i3 < i4
-  then
-    let si ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
-        blk.instrs i3
-    let b ←
-      opt.rewrite.removable
-        {
-          id := fi,
-          mod_atom := i,
-          fun_atom := i1,
-          arity := i2,
-          conv := cc,
-          param_types := v,
-          ret_types := v1,
-          blocks := v2,
-          val_types := v3
-        } si
-    if b
-    then let i5 ← i3 + 1#usize
-         ok (cont (live, st, uses, i5))
-    else
-      let uses1 ←
-        alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize 0#u32
-      let uses2 ← opt.ir.instr_uses si uses1
-      let (live1, st1) ←
-        opt.rewrite.dce_loop0_loop0_loop0 live st uses2 0#usize
-      let i5 ← i3 + 1#usize
-      ok (cont (live1, st1, uses2, i5))
-  else ok (done (live, st, uses, blk.term))
-
-/-- [beamc_core::opt::rewrite::dce]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 162:8-173:9
-    Visibility: public -/
-@[rust_loop]
-def opt.rewrite.dce_loop0_loop0
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (live : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) (uses : alloc.vec.Vec ssa.ValId)
-  (blk : ssa.SsaBlock) (i3 : Std.Usize) :
-  Result (opt.util.BitSet × (opt.util.Stack Std.U32) × (alloc.vec.Vec
-    ssa.ValId) × ssa.SsaTerm)
-  := do
-  loop
-    (fun (live1, st1, uses1, i4) => opt.rewrite.dce_loop0_loop0.body fi i i1 i2
-      cc v v1 v2 v3 blk live1 st1 uses1 i4)
-    (live, st, uses, i3)
-
-/-- [beamc_core::opt::rewrite::dce]: loop body 3:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 182:16-185:17
-    Visibility: public -/
-@[rust_loop_body]
-def opt.rewrite.dce_loop0_loop1.body
-  (uses : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) (k : Std.Usize) :
-  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
-    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
-  := do
-  let i := alloc.vec.Vec.len uses
-  if k < i
-  then
-    let vi ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
-        uses k
-    let (live1, st1) ← opt.rewrite.mark live st vi
-    let k1 ← k + 1#usize
-    ok (cont (live1, st1, k1))
-  else ok (done (live, st))
-
-/-- [beamc_core::opt::rewrite::dce]: loop 3:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 182:16-185:17
-    Visibility: public -/
-@[rust_loop]
-def opt.rewrite.dce_loop0_loop1
-  (live : opt.util.BitSet) (st : opt.util.Stack Std.U32)
-  (uses : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
-  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
-  := do
-  loop
-    (fun (live1, st1, k1) => opt.rewrite.dce_loop0_loop1.body uses live1 st1
-      k1)
-    (live, st, k)
-
-/-- [beamc_core::opt::rewrite::dce]: loop body 4:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 182:16-185:17
-    Visibility: public -/
-@[rust_loop_body]
-def opt.rewrite.dce_loop0_loop2.body
-  (uses : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) (k : Std.Usize) :
-  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
-    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
-  := do
-  let i := alloc.vec.Vec.len uses
-  if k < i
-  then
-    let vi ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
-        uses k
-    let (live1, st1) ← opt.rewrite.mark live st vi
-    let k1 ← k + 1#usize
-    ok (cont (live1, st1, k1))
-  else ok (done (live, st))
-
-/-- [beamc_core::opt::rewrite::dce]: loop 4:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 182:16-185:17
-    Visibility: public -/
-@[rust_loop]
-def opt.rewrite.dce_loop0_loop2
-  (live : opt.util.BitSet) (st : opt.util.Stack Std.U32)
-  (uses : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
-  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
-  := do
-  loop
-    (fun (live1, st1, k1) => opt.rewrite.dce_loop0_loop2.body uses live1 st1
-      k1)
-    (live, st, k)
-
-/-- [beamc_core::opt::rewrite::dce]: loop body 5:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 182:16-185:17
-    Visibility: public -/
-@[rust_loop_body]
-def opt.rewrite.dce_loop0_loop3.body
-  (uses : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) (k : Std.Usize) :
-  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
-    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
-  := do
-  let i := alloc.vec.Vec.len uses
-  if k < i
-  then
-    let vi ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
-        uses k
-    let (live1, st1) ← opt.rewrite.mark live st vi
-    let k1 ← k + 1#usize
-    ok (cont (live1, st1, k1))
-  else ok (done (live, st))
-
-/-- [beamc_core::opt::rewrite::dce]: loop 5:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 182:16-185:17
-    Visibility: public -/
-@[rust_loop]
-def opt.rewrite.dce_loop0_loop3
-  (live : opt.util.BitSet) (st : opt.util.Stack Std.U32)
-  (uses : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
-  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
-  := do
-  loop
-    (fun (live1, st1, k1) => opt.rewrite.dce_loop0_loop3.body uses live1 st1
-      k1)
-    (live, st, k)
-
-/-- [beamc_core::opt::rewrite::dce]: loop body 6:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 182:16-185:17
-    Visibility: public -/
-@[rust_loop_body]
-def opt.rewrite.dce_loop0_loop4.body
-  (uses : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) (k : Std.Usize) :
-  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
-    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
-  := do
-  let i := alloc.vec.Vec.len uses
-  if k < i
-  then
-    let vi ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
-        uses k
-    let (live1, st1) ← opt.rewrite.mark live st vi
-    let k1 ← k + 1#usize
-    ok (cont (live1, st1, k1))
-  else ok (done (live, st))
-
-/-- [beamc_core::opt::rewrite::dce]: loop 6:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 182:16-185:17
-    Visibility: public -/
-@[rust_loop]
-def opt.rewrite.dce_loop0_loop4
-  (live : opt.util.BitSet) (st : opt.util.Stack Std.U32)
-  (uses : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
-  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
-  := do
-  loop
-    (fun (live1, st1, k1) => opt.rewrite.dce_loop0_loop4.body uses live1 st1
-      k1)
-    (live, st, k)
-
-/-- [beamc_core::opt::rewrite::dce]: loop body 7:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 182:16-185:17
-    Visibility: public -/
-@[rust_loop_body]
-def opt.rewrite.dce_loop0_loop5.body
-  (uses : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) (k : Std.Usize) :
-  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
-    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
-  := do
-  let i := alloc.vec.Vec.len uses
-  if k < i
-  then
-    let vi ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
-        uses k
-    let (live1, st1) ← opt.rewrite.mark live st vi
-    let k1 ← k + 1#usize
-    ok (cont (live1, st1, k1))
-  else ok (done (live, st))
-
-/-- [beamc_core::opt::rewrite::dce]: loop 7:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 182:16-185:17
-    Visibility: public -/
-@[rust_loop]
-def opt.rewrite.dce_loop0_loop5
-  (live : opt.util.BitSet) (st : opt.util.Stack Std.U32)
-  (uses : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
-  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
-  := do
-  loop
-    (fun (live1, st1, k1) => opt.rewrite.dce_loop0_loop5.body uses live1 st1
-      k1)
-    (live, st, k)
-
-/-- [beamc_core::opt::rewrite::dce]: loop body 8:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 182:16-185:17
-    Visibility: public -/
-@[rust_loop_body]
-def opt.rewrite.dce_loop0_loop6.body
-  (uses : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) (k : Std.Usize) :
-  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
-    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
-  := do
-  let i := alloc.vec.Vec.len uses
-  if k < i
-  then
-    let vi ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
-        uses k
-    let (live1, st1) ← opt.rewrite.mark live st vi
-    let k1 ← k + 1#usize
-    ok (cont (live1, st1, k1))
-  else ok (done (live, st))
-
-/-- [beamc_core::opt::rewrite::dce]: loop 8:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 182:16-185:17
-    Visibility: public -/
-@[rust_loop]
-def opt.rewrite.dce_loop0_loop6
-  (live : opt.util.BitSet) (st : opt.util.Stack Std.U32)
-  (uses : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
-  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
-  := do
-  loop
-    (fun (live1, st1, k1) => opt.rewrite.dce_loop0_loop6.body uses live1 st1
-      k1)
-    (live, st, k)
-
-/-- [beamc_core::opt::rewrite::dce]: loop body 9:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 182:16-185:17
-    Visibility: public -/
-@[rust_loop_body]
-def opt.rewrite.dce_loop0_loop7.body
-  (uses : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) (k : Std.Usize) :
-  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
-    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
-  := do
-  let i := alloc.vec.Vec.len uses
-  if k < i
-  then
-    let vi ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
-        uses k
-    let (live1, st1) ← opt.rewrite.mark live st vi
-    let k1 ← k + 1#usize
-    ok (cont (live1, st1, k1))
-  else ok (done (live, st))
-
-/-- [beamc_core::opt::rewrite::dce]: loop 9:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 182:16-185:17
-    Visibility: public -/
-@[rust_loop]
-def opt.rewrite.dce_loop0_loop7
-  (live : opt.util.BitSet) (st : opt.util.Stack Std.U32)
-  (uses : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
-  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
-  := do
-  loop
-    (fun (live1, st1, k1) => opt.rewrite.dce_loop0_loop7.body uses live1 st1
-      k1)
-    (live, st, k)
-
 /-- [beamc_core::opt::rewrite::dce]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 159:4-189:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 232:4-237:5
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop0.body
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (live : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) (uses : alloc.vec.Vec ssa.ValId)
-  (b : Std.Usize) :
+  (v : alloc.vec.Vec ssa.SsaBlock) (v1 : alloc.vec.Vec ssa.ValType)
+  (live : opt.util.BitSet) (st : opt.util.Stack Std.U32)
+  (uses : alloc.vec.Vec ssa.ValId) (b : Std.Usize) :
   Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
     (alloc.vec.Vec ssa.ValId) × Std.Usize) (opt.util.BitSet × (opt.util.Stack
     Std.U32) × (alloc.vec.Vec ssa.ValId)))
   := do
-  let i3 := alloc.vec.Vec.len v2
-  if b < i3
+  let i := alloc.vec.Vec.len v
+  if b < i
   then
     let blk ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-        v2 b
-    let (live1, st1, uses1, st2) ←
-      opt.rewrite.dce_loop0_loop0 fi i i1 i2 cc v v1 v2 v3 live st uses blk
-        0#usize
-    match st2 with
-    | ssa.SsaTerm.Return _ =>
-      let uses2 ←
-        alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses1 0#usize 0#u32
-      let uses3 ← opt.ir.term_uses st2 uses2
-      let (live2, st3) ← opt.rewrite.dce_loop0_loop1 live1 st1 uses3 0#usize
-      let b1 ← b + 1#usize
-      ok (cont (live2, st3, uses3, b1))
-    | ssa.SsaTerm.Jump _ _ =>
-      let b1 ← b + 1#usize
-      ok (cont (live1, st1, uses1, b1))
-    | ssa.SsaTerm.Branch cond _ _ _ _ =>
-      let (live2, st3) ← opt.rewrite.mark live1 st1 cond
-      let b1 ← b + 1#usize
-      ok (cont (live2, st3, uses1, b1))
-    | ssa.SsaTerm.TailCallDirect _ _ =>
-      let uses2 ←
-        alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses1 0#usize 0#u32
-      let uses3 ← opt.ir.term_uses st2 uses2
-      let (live2, st3) ← opt.rewrite.dce_loop0_loop2 live1 st1 uses3 0#usize
-      let b1 ← b + 1#usize
-      ok (cont (live2, st3, uses3, b1))
-    | ssa.SsaTerm.Raise _ _ =>
-      let uses2 ←
-        alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses1 0#usize 0#u32
-      let uses3 ← opt.ir.term_uses st2 uses2
-      let (live2, st3) ← opt.rewrite.dce_loop0_loop3 live1 st1 uses3 0#usize
-      let b1 ← b + 1#usize
-      ok (cont (live2, st3, uses3, b1))
-    | ssa.SsaTerm.Unreachable =>
-      let uses2 ←
-        alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses1 0#usize 0#u32
-      let uses3 ← opt.ir.term_uses ssa.SsaTerm.Unreachable uses2
-      let (live2, st3) ← opt.rewrite.dce_loop0_loop4 live1 st1 uses3 0#usize
-      let b1 ← b + 1#usize
-      ok (cont (live2, st3, uses3, b1))
-    | ssa.SsaTerm.Switch val _ _ _ _ =>
-      let (live2, st3) ← opt.rewrite.mark live1 st1 val
-      let b1 ← b + 1#usize
-      ok (cont (live2, st3, uses1, b1))
-    | ssa.SsaTerm.TailCallApply _ _ _ =>
-      let uses2 ←
-        alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses1 0#usize 0#u32
-      let uses3 ← opt.ir.term_uses st2 uses2
-      let (live2, st3) ← opt.rewrite.dce_loop0_loop5 live1 st1 uses3 0#usize
-      let b1 ← b + 1#usize
-      ok (cont (live2, st3, uses3, b1))
-    | ssa.SsaTerm.TailCallFun _ _ =>
-      let uses2 ←
-        alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses1 0#usize 0#u32
-      let uses3 ← opt.ir.term_uses st2 uses2
-      let (live2, st3) ← opt.rewrite.dce_loop0_loop6 live1 st1 uses3 0#usize
-      let b1 ← b + 1#usize
-      ok (cont (live2, st3, uses3, b1))
-    | ssa.SsaTerm.TailCallBif _ _ _ =>
-      let uses2 ←
-        alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses1 0#usize 0#u32
-      let uses3 ← opt.ir.term_uses st2 uses2
-      let (live2, st3) ← opt.rewrite.dce_loop0_loop7 live1 st1 uses3 0#usize
-      let b1 ← b + 1#usize
-      ok (cont (live2, st3, uses3, b1))
+        v b
+    let s := alloc.vec.Vec.deref v1
+    let s1 := alloc.vec.Vec.deref blk.instrs
+    let (uses1, live1, st1) ← opt.rewrite.mark_effect_roots s s1 uses live st
+    let (uses2, live2, st2) ←
+      opt.rewrite.mark_term_roots blk.term uses1 live1 st1
+    let b1 ← b + 1#usize
+    ok (cont (live2, st2, uses2, b1))
   else ok (done (live, st, uses))
 
 /-- [beamc_core::opt::rewrite::dce]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 159:4-189:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 232:4-237:5
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop0
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (live : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) (uses : alloc.vec.Vec ssa.ValId)
-  (b : Std.Usize) :
+  (v : alloc.vec.Vec ssa.SsaBlock) (v1 : alloc.vec.Vec ssa.ValType)
+  (live : opt.util.BitSet) (st : opt.util.Stack Std.U32)
+  (uses : alloc.vec.Vec ssa.ValId) (b : Std.Usize) :
   Result (opt.util.BitSet × (opt.util.Stack Std.U32) × (alloc.vec.Vec
     ssa.ValId))
   := do
   loop
-    (fun (live1, st1, uses1, b1) => opt.rewrite.dce_loop0.body fi i i1 i2 cc v
-      v1 v2 v3 live1 st1 uses1 b1)
+    (fun (live1, st1, uses1, b1) => opt.rewrite.dce_loop0.body v v1 live1 st1
+      uses1 b1)
     (live, st, uses, b)
 
-/-- [beamc_core::opt::rewrite::dce]: loop body 10:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 192:4-195:5
+/-- [beamc_core::opt::rewrite::dce]: loop body 1:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 240:4-243:5
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop1.body
@@ -11595,8 +16917,8 @@ def opt.rewrite.dce_loop1.body
     ok (cont (live1, st1, p1))
   else ok (done (live, st))
 
-/-- [beamc_core::opt::rewrite::dce]: loop 10:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 192:4-195:5
+/-- [beamc_core::opt::rewrite::dce]: loop 1:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 240:4-243:5
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop1
@@ -11608,103 +16930,8 @@ def opt.rewrite.dce_loop1
     (fun (live1, st1, p1) => opt.rewrite.dce_loop1.body v live1 st1 p1)
     (live, st, p)
 
-/-- [beamc_core::opt::rewrite::dce]: loop body 12:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 212:20-217:21
-    Visibility: public -/
-@[rust_loop_body]
-def opt.rewrite.dce_loop2_loop0.body
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (idx : Std.U32)
-  (es : alloc.vec.Vec (Std.U32 × Std.U32)) (live : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) (k : Std.Usize) :
-  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
-    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
-  := do
-  let i3 := alloc.vec.Vec.len es
-  if k < i3
-  then
-    let (i4, i5) ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
-        Std.U32)) es k
-    let i6 ← lift (UScalar.cast .Usize idx)
-    let o ←
-      opt.rewrite.edge_arg
-        {
-          id := fi,
-          mod_atom := i,
-          fun_atom := i1,
-          arity := i2,
-          conv := cc,
-          param_types := v,
-          ret_types := v1,
-          blocks := v2,
-          val_types := v3
-        } i4 i5 i6
-    let (live1, st1) ←
-      match o with
-      | none => ok (live, st)
-      | some a => opt.rewrite.mark live st a
-    let k1 ← k + 1#usize
-    ok (cont (live1, st1, k1))
-  else ok (done (live, st))
-
-/-- [beamc_core::opt::rewrite::dce]: loop 12:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 212:20-217:21
-    Visibility: public -/
-@[rust_loop]
-def opt.rewrite.dce_loop2_loop0
-  (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
-  (cc : ssa.CallConv) (v : alloc.vec.Vec ssa.ValType)
-  (v1 : alloc.vec.Vec ssa.ValType) (v2 : alloc.vec.Vec ssa.SsaBlock)
-  (v3 : alloc.vec.Vec ssa.ValType) (live : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) (idx : Std.U32)
-  (es : alloc.vec.Vec (Std.U32 × Std.U32)) (k : Std.Usize) :
-  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
-  := do
-  loop
-    (fun (live1, st1, k1) => opt.rewrite.dce_loop2_loop0.body fi i i1 i2 cc v
-      v1 v2 v3 idx es live1 st1 k1)
-    (live, st, k)
-
-/-- [beamc_core::opt::rewrite::dce]: loop body 13:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 204:20-207:21
-    Visibility: public -/
-@[rust_loop_body]
-def opt.rewrite.dce_loop2_loop1.body
-  (uses : alloc.vec.Vec ssa.ValId) (live : opt.util.BitSet)
-  (st : opt.util.Stack Std.U32) (k : Std.Usize) :
-  Result (ControlFlow (opt.util.BitSet × (opt.util.Stack Std.U32) ×
-    Std.Usize) (opt.util.BitSet × (opt.util.Stack Std.U32)))
-  := do
-  let i := alloc.vec.Vec.len uses
-  if k < i
-  then
-    let vi ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
-        uses k
-    let (live1, st1) ← opt.rewrite.mark live st vi
-    let k1 ← k + 1#usize
-    ok (cont (live1, st1, k1))
-  else ok (done (live, st))
-
-/-- [beamc_core::opt::rewrite::dce]: loop 13:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 204:20-207:21
-    Visibility: public -/
-@[rust_loop]
-def opt.rewrite.dce_loop2_loop1
-  (live : opt.util.BitSet) (st : opt.util.Stack Std.U32)
-  (uses : alloc.vec.Vec ssa.ValId) (k : Std.Usize) :
-  Result (opt.util.BitSet × (opt.util.Stack Std.U32))
-  := do
-  loop
-    (fun (live1, st1, k1) => opt.rewrite.dce_loop2_loop1.body uses live1 st1
-      k1)
-    (live, st, k)
-
-/-- [beamc_core::opt::rewrite::dce]: loop body 11:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 196:4-222:5
+/-- [beamc_core::opt::rewrite::dce]: loop body 2:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 244:4-262:5
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop2.body
@@ -11734,17 +16961,26 @@ def opt.rewrite.dce_loop2.body
       | opt.cfg.DefSite.Undef => ok (cont (live, st1, uses))
       | opt.cfg.DefSite.Param block idx =>
         let i5 ← lift (UScalar.cast .Usize block)
-        let es ←
+        let v5 ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
             (alloc.vec.Vec (Std.U32 × Std.U32))) edges i5
+        let s := alloc.vec.Vec.deref v5
+        let i6 ← lift (UScalar.cast .Usize idx)
         let (live1, st2) ←
-          opt.rewrite.dce_loop2_loop0 fi i i1 i2 cc v v1 v2 v3 live st1 idx es
-            0#usize
+          opt.rewrite.mark_incoming_args
+            {
+              id := fi,
+              mod_atom := i,
+              fun_atom := i1,
+              arity := i2,
+              conv := cc,
+              param_types := v,
+              ret_types := v1,
+              blocks := v2,
+              val_types := v3
+            } s i6 live st1
         ok (cont (live1, st2, uses))
       | opt.cfg.DefSite.Instr block idx =>
-        let uses1 ←
-          alloc.vec.Vec.resize ssa.ValId.Insts.CoreCloneClone uses 0#usize
-            0#u32
         let i5 ← lift (UScalar.cast .Usize block)
         let sb ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
@@ -11753,14 +16989,14 @@ def opt.rewrite.dce_loop2.body
         let si ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
             ssa.SsaInstr) sb.instrs i6
-        let uses2 ← opt.ir.instr_uses si uses1
-        let (live1, st2) ← opt.rewrite.dce_loop2_loop1 live st1 uses2 0#usize
-        ok (cont (live1, st2, uses2))
+        let (uses1, live1, st2) ←
+          opt.rewrite.mark_instr_uses si uses live st1
+        ok (cont (live1, st2, uses1))
       | opt.cfg.DefSite.Multi => ok (cont (live, st1, uses))
     else ok (cont (live, st1, uses))
 
-/-- [beamc_core::opt::rewrite::dce]: loop 11:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 196:4-222:5
+/-- [beamc_core::opt::rewrite::dce]: loop 2:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 244:4-262:5
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop2
@@ -11778,8 +17014,8 @@ def opt.rewrite.dce_loop2
       v2 v3 defs edges live1 st1 uses1)
     (live, st, uses)
 
-/-- [beamc_core::opt::rewrite::dce]: loop body 14:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 226:4-229:5
+/-- [beamc_core::opt::rewrite::dce]: loop body 3:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 266:4-269:5
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop3.body
@@ -11803,8 +17039,8 @@ def opt.rewrite.dce_loop3.body
     ok (cont (v3, b1, ds1, dead1))
   else ok (done v1)
 
-/-- [beamc_core::opt::rewrite::dce]: loop 14:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 226:4-229:5
+/-- [beamc_core::opt::rewrite::dce]: loop 3:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 266:4-269:5
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop3
@@ -11818,8 +17054,8 @@ def opt.rewrite.dce_loop3
       dead1)
     (v, b, ds, dead)
 
-/-- [beamc_core::opt::rewrite::dce]: loop body 16:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 236:8-241:9
+/-- [beamc_core::opt::rewrite::dce]: loop body 5:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 276:8-281:9
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop4_loop0.body
@@ -11845,8 +17081,8 @@ def opt.rewrite.dce_loop4_loop0.body
     ok (cont (any_dead1, k1))
   else ok (done any_dead)
 
-/-- [beamc_core::opt::rewrite::dce]: loop 16:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 236:8-241:9
+/-- [beamc_core::opt::rewrite::dce]: loop 5:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 276:8-281:9
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop4_loop0
@@ -11859,8 +17095,8 @@ def opt.rewrite.dce_loop4_loop0
       k1)
     (any_dead, k)
 
-/-- [beamc_core::opt::rewrite::dce]: loop body 17:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 248:12-255:13
+/-- [beamc_core::opt::rewrite::dce]: loop body 6:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 288:12-295:13
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop4_loop1.body
@@ -11886,8 +17122,8 @@ def opt.rewrite.dce_loop4_loop1.body
     ok (cont (keep_mask1, k1, np1))
   else ok (done (keep_mask, np))
 
-/-- [beamc_core::opt::rewrite::dce]: loop 17:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 248:12-255:13
+/-- [beamc_core::opt::rewrite::dce]: loop 6:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 288:12-295:13
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop4_loop1
@@ -11900,8 +17136,8 @@ def opt.rewrite.dce_loop4_loop1
       keep_mask1 k1 np1)
     (keep_mask, k, np)
 
-/-- [beamc_core::opt::rewrite::dce]: loop body 18:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 259:12-262:13
+/-- [beamc_core::opt::rewrite::dce]: loop body 7:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 299:12-302:13
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop4_loop2.body
@@ -11927,8 +17163,8 @@ def opt.rewrite.dce_loop4_loop2.body
     ok (cont (v1, e1))
   else ok (done v)
 
-/-- [beamc_core::opt::rewrite::dce]: loop 18:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 259:12-262:13
+/-- [beamc_core::opt::rewrite::dce]: loop 7:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 299:12-302:13
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop4_loop2
@@ -11940,8 +17176,8 @@ def opt.rewrite.dce_loop4_loop2
     (fun (v1, e1) => opt.rewrite.dce_loop4_loop2.body keep_mask es v1 e1)
     (v, e)
 
-/-- [beamc_core::opt::rewrite::dce]: loop body 15:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 233:4-265:5
+/-- [beamc_core::opt::rewrite::dce]: loop body 4:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 273:4-305:5
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.dce_loop4.body
@@ -11981,8 +17217,8 @@ def opt.rewrite.dce_loop4.body
          ok (cont (v, b1, keep_mask))
   else ok (done v)
 
-/-- [beamc_core::opt::rewrite::dce]: loop 15:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 233:4-265:5
+/-- [beamc_core::opt::rewrite::dce]: loop 4:
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 273:4-305:5
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.dce_loop4
@@ -11997,7 +17233,7 @@ def opt.rewrite.dce_loop4
     (v, b, keep_mask)
 
 /-- [beamc_core::opt::rewrite::dce]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 151:0-266:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 224:0-306:1
     Visibility: public -/
 def opt.rewrite.dce (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
   let n := alloc.vec.Vec.len f.val_types
@@ -12006,8 +17242,7 @@ def opt.rewrite.dce (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
   let live ← opt.util.BitSet.new n
   let st ← opt.util.Stack.new core.marker.CopyU32
   let (live1, st1, uses) ←
-    opt.rewrite.dce_loop0 f.id f.mod_atom f.fun_atom f.arity f.conv
-      f.param_types f.ret_types f.blocks f.val_types live st (alloc.vec.Vec.new
+    opt.rewrite.dce_loop0 f.blocks f.val_types live st (alloc.vec.Vec.new
       ssa.ValId) 0#usize
   let (live2, st2) ← opt.rewrite.dce_loop1 f.blocks live1 st1 0#usize
   let live3 ←
@@ -12021,7 +17256,7 @@ def opt.rewrite.dce (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
   ok { f with blocks := v1 }
 
 /-- [beamc_core::opt::rewrite::empty_block]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 341:0-348:1 -/
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 381:0-388:1 -/
 def opt.rewrite.empty_block : Result ssa.SsaBlock := do
   ok
     {
@@ -12032,7 +17267,7 @@ def opt.rewrite.empty_block : Result ssa.SsaBlock := do
     }
 
 /-- [beamc_core::opt::rewrite::remove_unreachable]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 359:4-365:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 399:4-405:5
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.remove_unreachable_loop0.body
@@ -12060,7 +17295,7 @@ def opt.rewrite.remove_unreachable_loop0.body
   else ok (done (map, next))
 
 /-- [beamc_core::opt::rewrite::remove_unreachable]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 359:4-365:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 399:4-405:5
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.remove_unreachable_loop0
@@ -12074,7 +17309,7 @@ def opt.rewrite.remove_unreachable_loop0
     (map, next, b)
 
 /-- [beamc_core::opt::rewrite::remove_unreachable]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 379:12-382:13
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 419:12-422:13
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.remove_unreachable_loop1_loop0.body
@@ -12097,7 +17332,7 @@ def opt.rewrite.remove_unreachable_loop1_loop0.body
   else ok (done v)
 
 /-- [beamc_core::opt::rewrite::remove_unreachable]: loop 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 379:12-382:13
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 419:12-422:13
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.remove_unreachable_loop1_loop0
@@ -12110,7 +17345,7 @@ def opt.rewrite.remove_unreachable_loop1_loop0
     (v, i)
 
 /-- [beamc_core::opt::rewrite::remove_unreachable]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 374:4-387:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 414:4-427:5
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.remove_unreachable_loop1.body
@@ -12147,7 +17382,7 @@ def opt.rewrite.remove_unreachable_loop1.body
   else ok (done nb)
 
 /-- [beamc_core::opt::rewrite::remove_unreachable]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 374:4-387:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 414:4-427:5
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.remove_unreachable_loop1
@@ -12162,7 +17397,7 @@ def opt.rewrite.remove_unreachable_loop1
     (b, old, nb)
 
 /-- [beamc_core::opt::rewrite::remove_unreachable]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 351:0-389:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 391:0-429:1
     Visibility: public -/
 def opt.rewrite.remove_unreachable
   (f : ssa.SsaFunction) : Result ssa.SsaFunction := do
@@ -12184,7 +17419,7 @@ def opt.rewrite.remove_unreachable
     ok { f with blocks := nb1 }
 
 /-- [beamc_core::opt::rewrite::prepend_entry]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 405:4-408:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 445:4-448:5
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.prepend_entry_loop0.body
@@ -12208,7 +17443,7 @@ def opt.rewrite.prepend_entry_loop0.body
   else ok (done map)
 
 /-- [beamc_core::opt::rewrite::prepend_entry]: loop 0:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 405:4-408:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 445:4-448:5
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.prepend_entry_loop0
@@ -12221,7 +17456,7 @@ def opt.rewrite.prepend_entry_loop0
     (map, b)
 
 /-- [beamc_core::opt::rewrite::prepend_entry]: loop body 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 413:8-416:9
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 453:8-456:9
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.prepend_entry_loop1_loop0.body
@@ -12243,7 +17478,7 @@ def opt.rewrite.prepend_entry_loop1_loop0.body
   else ok (done (blk.id, blk.params, blk.instrs, blk.term))
 
 /-- [beamc_core::opt::rewrite::prepend_entry]: loop 2:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 413:8-416:9
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 453:8-456:9
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.prepend_entry_loop1_loop0
@@ -12256,7 +17491,7 @@ def opt.rewrite.prepend_entry_loop1_loop0
     (blk, i)
 
 /-- [beamc_core::opt::rewrite::prepend_entry]: loop body 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 410:4-419:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 450:4-459:5
     Visibility: public -/
 @[rust_loop_body]
 def opt.rewrite.prepend_entry_loop1.body
@@ -12281,7 +17516,7 @@ def opt.rewrite.prepend_entry_loop1.body
   else ok (done v)
 
 /-- [beamc_core::opt::rewrite::prepend_entry]: loop 1:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 410:4-419:5
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 450:4-459:5
     Visibility: public -/
 @[rust_loop]
 def opt.rewrite.prepend_entry_loop1
@@ -12294,7 +17529,7 @@ def opt.rewrite.prepend_entry_loop1
     (v, b)
 
 /-- [beamc_core::opt::rewrite::prepend_entry]:
-    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 395:0-433:1
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 435:0-473:1
     Visibility: public -/
 def opt.rewrite.prepend_entry
   (f : ssa.SsaFunction) (params : alloc.vec.Vec ssa.ValId)

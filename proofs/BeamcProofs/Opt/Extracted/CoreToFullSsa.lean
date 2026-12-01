@@ -16,11 +16,70 @@ def slot (entry : List ssa.ValId) (id : ssa.ValId) : Nat :=
   | some i => i
   | none => entry.length + id.val
 
+/-- The ABI interval and the shifted SSA ids are disjoint. Every mapping
+chosen by the bridge is injective, even if an invalid entry repeats a value. -/
+theorem slot_injective (entry : List ssa.ValId) : Function.Injective (slot entry) := by
+  intro left right equal
+  unfold slot at equal
+  cases atLeft : entry.idxOf? left <;> cases atRight : entry.idxOf? right
+  · simp only [atLeft, atRight] at equal
+    apply le_antisymm
+    · change left.val ≤ right.val
+      omega
+    · change right.val ≤ left.val
+      omega
+  · rename_i index
+    obtain ⟨inside, _, _⟩ := List.idxOf?_eq_some_iff.mp atRight
+    simp only [atLeft, atRight] at equal
+    omega
+  · rename_i index
+    obtain ⟨inside, _, _⟩ := List.idxOf?_eq_some_iff.mp atLeft
+    simp only [atLeft, atRight] at equal
+    omega
+  · rename_i i j
+    obtain ⟨hi, atI, _⟩ := List.idxOf?_eq_some_iff.mp atLeft
+    obtain ⟨hj, atJ, _⟩ := List.idxOf?_eq_some_iff.mp atRight
+    have same : i = j := by simpa only [atLeft, atRight] using equal
+    subst j
+    exact atI.symm.trans atJ
+
 def operand (entry : List ssa.ValId) (id : ssa.ValId) : Operand :=
   .param (slot entry id + 1)
 
+/-- Relocating the ABI slots preserves each paired write and each other
+SSA value that was already related. -/
+theorem write_renamed_slot (sourceEntry targetEntry : List ssa.ValId)
+    (source target : RegFile) (dest read : ssa.ValId) (value : FullVal)
+    (agree : source (slot sourceEntry read) = target (slot targetEntry read)) :
+    (source.write (slot sourceEntry dest) value) (slot sourceEntry read) =
+      (target.write (slot targetEntry dest) value) (slot targetEntry read) := by
+  by_cases same : dest = read
+  · simp [same, RegFile.write]
+  · have before : slot sourceEntry dest ≠ slot sourceEntry read :=
+      fun h => same (slot_injective sourceEntry h)
+    have after : slot targetEntry dest ≠ slot targetEntry read :=
+      fun h => same (slot_injective targetEntry h)
+    simpa [RegFile.write, before, after] using agree
+
 def blockPc (f : ssa.SsaFunction) (base index : Nat) : Nat :=
   (f.blocks.val.take index).foldl (fun pc b => pc + b.instrs.val.length + 1) base
+
+theorem blockPc_pos {f : ssa.SsaFunction} {base index : Nat}
+    (positive : 0 < index) (within : index ≤ f.blocks.val.length) :
+    base < blockPc f base index := by
+  induction index with
+  | zero => omega
+  | succ index ih =>
+    have inside : index < f.blocks.val.length := by omega
+    unfold blockPc
+    rw [List.take_succ_eq_append_getElem inside, List.foldl_append]
+    have grows : base ≤ (f.blocks.val.take index).foldl
+        (fun pc b => pc + b.instrs.val.length + 1) base := by
+      cases index with
+      | zero => simp
+      | succ n => exact Nat.le_of_lt (ih (by omega) (by omega))
+    simp only [List.foldl_cons, List.foldl_nil]
+    omega
 
 def edge (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (target : ssa.BlockId) (args : List ssa.ValId) : Option Edge := do
@@ -158,6 +217,7 @@ def program (p : ssa.SsaProgram) (external : Exports) : Option Program := do
   let code ← modules.mapM (moduleCode p)
   return {
     blocks := fun m => (code.lookup m).getD #[]
+    atomTable := p.atom_table.val
     exports := fun m n a =>
       match p.exports.val.findSome? (fun (modAtom, funAtom, arity, id) =>
         if modAtom.val = m ∧ funAtom.val = n ∧ arity.val = a then some id else none) with
@@ -248,6 +308,21 @@ theorem callBif_set_reds (runtime : Runtime World) (process : Process World)
   cases runtime.invokeBif process.world (BifRequest.at runtime.atoms caller m n args)
   rfl
 
+/-- Counter differences left by TCO survive a caller-sensitive BIF without
+changing its values, exceptions, external event, or world update. -/
+theorem eval_callBif_set_reds (runtime : Runtime World) (process : Process World)
+    (reds caller m n : Nat) (args : List FullVal) :
+    Prim.eval runtime caller { process with reds } (.callBif m n) args =
+      match Prim.eval runtime caller process (.callBif m n) args with
+      | .values values updated trace => .values values { updated with reds } trace
+      | .failed exc updated trace => .failed exc { updated with reds } trace
+      | .malformed => .malformed := by
+  simp only [Prim.eval]
+  rw [callBif_set_reds]
+  generalize runtime.callBif process caller m n args = response
+  rcases response with ⟨outcome, updated, event⟩
+  cases outcome <;> rfl
+
 private theorem read_edge_arguments (regs : RegFile) (destinations : List Nat)
     (operands : List Operand) {values : List FullVal}
     (lengths : destinations.length = operands.length)
@@ -276,6 +351,36 @@ private theorem read_edge_arguments (regs : RegFile) (destinations : List Nat)
           have restLength : rest.length = args.length := by simpa using lengths
           simp [ih args restLength argsVal]
 
+private theorem translated_jump_step (runtime : Runtime World) (target : Program)
+    (state : State World) {f : ssa.SsaFunction} {entry : List ssa.ValId}
+    {header : ssa.SsaBlock} {base : Nat} {dest : ssa.BlockId} {args : alloc.vec.Vec ssa.ValId}
+    {values : List FullVal} (localEntry : ssa.FuncId → Option Nat)
+    (headerAt : f.blocks.val[dest.val]? = some header)
+    (arity : header.params.val.length = args.val.length)
+    (evaluated : (args.val.map (operand entry)).mapM (Operand.read state.frame.regs) = some values)
+    (placed : (target.blocks state.currentModule)[state.frame.point.pc]? =
+      (term f base entry localEntry (.Jump dest args)).map Block.control) :
+    step runtime target state = jump runtime
+      (state.withRegs (((header.params.val.map (slot entry)).zip values).foldl
+        (fun regs (dest, value) => regs.write dest value) state.frame.regs))
+      (blockPc f base dest.val) := by
+  have zipMap (destinations sources : List ssa.ValId) :
+      (destinations.zip sources).map (fun (dest, src) => (slot entry dest, operand entry src)) =
+        (destinations.map (slot entry)).zip (sources.map (operand entry)) := by
+    induction destinations generalizing sources with
+    | nil => simp
+    | cons dest rest ih =>
+      cases sources with
+      | nil => simp
+      | cons src srcs => simp [List.zip_cons_cons, ih srcs]
+  have pairMap := zipMap header.params.val args.val
+  have lengths : (header.params.val.map (slot entry)).length =
+      (args.val.map (operand entry)).length := by simpa using arity
+  have read := read_edge_arguments state.frame.regs (header.params.val.map (slot entry))
+    (args.val.map (operand entry)) lengths evaluated
+  simp [step, placed, term, edge, headerAt, arity, exec, execTerm, Operand.read, pairMap]
+  rw [execEdge, read]
+
 /-- The actual Rust TCO emits a jump to the relocated header. FullSsa's edge
 reads the same argument tuple before committing the parameter writes, even
 when argument and destination registers overlap. This theorem describes the
@@ -299,22 +404,310 @@ theorem tco_backedge_step (runtime : Runtime World) (target : Program)
         (fun regs (dest, value) => regs.write dest value) state.frame.regs))
       (blockPc output.rewritten base output.header.val) := by
   obtain ⟨out, rewrittenAt, jumpTerm, _⟩ := output.tail_charge blockAt selfTail
-  have zipMap (destinations sources : List ssa.ValId) :
-      (destinations.zip sources).map (fun (dest, src) => (slot entry dest, operand entry src)) =
-        (destinations.map (slot entry)).zip (sources.map (operand entry)) := by
-    induction destinations generalizing sources with
-    | nil => simp
-    | cons dest rest ih =>
-      cases sources with
-      | nil => simp
-      | cons src srcs => simp [List.zip_cons_cons, ih srcs]
-  have pairMap := zipMap header.params.val args.val
-  have lengths : (header.params.val.map (slot entry)).length =
-      (args.val.map (operand entry)).length := by simpa using arity
-  have read := read_edge_arguments state.frame.regs (header.params.val.map (slot entry))
-    (args.val.map (operand entry)) lengths evaluated
-  simp [step, placed, rewrittenAt, jumpTerm, term, edge, headerAt, arity,
-    exec, execTerm, Operand.read, pairMap]
-  rw [execEdge, read]
+  exact translated_jump_step runtime target state localEntry headerAt arity evaluated
+    (by simpa only [rewrittenAt, Option.bind_some, jumpTerm] using placed)
+
+/-- The actual fresh entry forwards its ABI tuple to the relocated header
+in one silent forward jump, so the trampoline does not charge reductions. -/
+theorem tco_entry_step (runtime : Runtime World) (target : Program) (state : State World)
+    {p q : ssa.SsaProgram} {fi : Std.Usize} (output : TcoOutput p q fi)
+    {header : ssa.SsaBlock} {base : Nat} {values : List FullVal}
+    (localEntry : ssa.FuncId → Option Nat)
+    (bound : output.original.blocks.val.length ≤ Std.U32.max)
+    (pc : state.frame.point.pc = base)
+    (headerAt : output.rewritten.blocks.val[output.header.val]? = some header)
+    (arity : header.params.val.length = output.params.val.length)
+    (evaluated : (output.params.val.map (operand output.params.val)).mapM
+      (Operand.read state.frame.regs) = some values)
+    (placed : (target.blocks state.currentModule)[state.frame.point.pc]? =
+      (output.rewritten.blocks.val[0]?.bind fun b =>
+        (term output.rewritten base output.params.val localEntry b.term).map Block.control)) :
+    step runtime target state = .next []
+      ((state.withRegs (((header.params.val.map (slot output.params.val)).zip values).foldl
+        (fun regs (dest, value) => regs.write dest value) state.frame.regs)).atPc
+        (blockPc output.rewritten base output.header.val)) := by
+  have entry := output.entry_trampoline bound
+  rw [translated_jump_step runtime target state localEntry headerAt arity evaluated
+    (by simpa only [entry, Option.bind_some] using placed)]
+  have headerPos : 0 < output.header.val := by
+    have splice := prepend_entry_layout (by simpa only [output.allocatedBlocks] using bound)
+      output.relocation
+    obtain ⟨_, originalEntry, _⟩ := output.guard
+    have nonempty := (List.getElem?_eq_some_iff.mp originalEntry).1
+    rw [splice.1, output.allocatedBlocks]
+    exact nonempty
+  have headerIn := (List.getElem?_eq_some_iff.mp headerAt).1
+  have forward := blockPc_pos (base := base) headerPos (Nat.le_of_lt headerIn)
+  simp [jump, State.withRegs, pc, Nat.not_le.mpr forward]
+
+private theorem charge_unobservable (slice budget cost : Nat) :
+    FullPassSound.eraseRuntimeEvents (Spec.charge slice budget cost).1 = [] := by
+  unfold Spec.charge
+  split <;> simp [Spec.yieldTrace, FullPassSound.eraseRuntimeEvents]
+
+/-- Both sides of a rewritten self tail call reach the corresponding entry
+without any language-level event. Only the scheduler counter can differ
+from the process data before either transition. -/
+theorem tail_call_and_jump (runtime : Runtime World) (s t : State World)
+    (sourcePc targetPc : Nat) (args : List FullVal) (regs : RegFile) :
+    ∃ sourceTrace targetTrace sourceNext targetNext,
+      callLocal runtime s sourcePc args .tail = .next sourceTrace sourceNext ∧
+      jump runtime (t.withRegs regs) targetPc = .next targetTrace targetNext ∧
+      FullPassSound.eraseRuntimeEvents sourceTrace = [] ∧
+      FullPassSound.eraseRuntimeEvents targetTrace = [] ∧
+      sourceNext.stack = s.stack ∧ targetNext.stack = t.stack ∧
+      sourceNext.frame.regs = (fun n => args[n]?) ∧ targetNext.frame.regs = regs ∧
+      { sourceNext.process with reds := s.process.reds } = s.process ∧
+      { targetNext.process with reds := t.process.reds } = t.process := by
+  let sourceCharge := Spec.charge runtime.sliceReds s.process.reds 1
+  let sourceNext : State World :=
+    { frame := ⟨⟨s.currentModule, sourcePc⟩, fun n => args[n]?, [], none⟩
+      stack := s.stack
+      process := { s.process with reds := sourceCharge.2 } }
+  have source :
+      callLocal runtime s sourcePc args .tail = .next sourceCharge.1 sourceNext := by
+    simp [callLocal, State.charge, enterCall, TracedStep.prepend, sourceNext, sourceCharge,
+      State.currentModule]
+  have reset (process : Process World) (reds : Nat) :
+      { { process with reds } with reds := process.reds } = process := by
+    cases process
+    rfl
+  by_cases back : targetPc ≤ t.frame.point.pc
+  · let targetCharge := Spec.charge runtime.sliceReds t.process.reds 1
+    let targetNext := { ((t.withRegs regs).atPc targetPc) with
+      process := { t.process with reds := targetCharge.2 } }
+    refine ⟨sourceCharge.1, targetCharge.1, sourceNext, targetNext, source, ?_,
+      charge_unobservable _ _ _, charge_unobservable _ _ _, rfl, rfl, rfl, rfl,
+      reset s.process _, reset t.process _⟩
+    simp [jump, State.charge, State.withRegs, State.atPc, back, targetNext, targetCharge]
+  · refine ⟨sourceCharge.1, [], sourceNext, (t.withRegs regs).atPc targetPc, source, ?_,
+      charge_unobservable _ _ _, rfl, rfl, rfl, rfl, rfl,
+      reset s.process _, reset t.process t.process.reds⟩
+    simp [jump, State.withRegs, back]
+
+/-- The actual rewritten tail terminator and its old direct call have the
+same visible trace for any reduction budgets. The argument reads can use
+different SSA slots on the two sides. -/
+theorem tco_tail_steps (runtime : Runtime World) (source target : Program)
+    (s t : State World) {p q : ssa.SsaProgram} {fi : Std.Usize}
+    (output : TcoOutput p q fi) {index : Nat} {old header : ssa.SsaBlock}
+    {args : alloc.vec.Vec ssa.ValId} {sourceArgs : List Operand} {values : List FullVal}
+    {sourcePc base : Nat} {entry : List ssa.ValId}
+    (localEntry : ssa.FuncId → Option Nat)
+    (sourceCode : (source.blocks s.currentModule)[s.frame.point.pc]? =
+      some (.control (.callDirect sourcePc sourceArgs .tail)))
+    (sourceRead : sourceArgs.mapM (Operand.read s.frame.regs) = some values)
+    (blockAt : output.relocated.blocks.val[index]? = some old)
+    (selfTail : old.term = .TailCallDirect output.original.id args)
+    (headerAt : output.rewritten.blocks.val[output.header.val]? = some header)
+    (arity : header.params.val.length = args.val.length)
+    (targetRead : (args.val.map (operand entry)).mapM (Operand.read t.frame.regs) = some values)
+    (targetCode : (target.blocks t.currentModule)[t.frame.point.pc]? =
+      (output.rewritten.blocks.val[index]?.bind fun b =>
+        (term output.rewritten base entry localEntry b.term).map Block.control)) :
+    ∃ sourceTrace targetTrace sourceNext targetNext,
+      step runtime source s = .next sourceTrace sourceNext ∧
+      step runtime target t = .next targetTrace targetNext ∧
+      FullPassSound.eraseRuntimeEvents sourceTrace =
+        FullPassSound.eraseRuntimeEvents targetTrace ∧
+      sourceNext.stack = s.stack ∧ targetNext.stack = t.stack ∧
+      sourceNext.frame.regs = (fun n => values[n]?) ∧
+      targetNext.frame.regs = (((header.params.val.map (slot entry)).zip values).foldl
+        (fun regs (dest, value) => regs.write dest value) t.frame.regs) ∧
+      { sourceNext.process with reds := s.process.reds } = s.process ∧
+      { targetNext.process with reds := t.process.reds } = t.process := by
+  have oldStep : step runtime source s = callLocal runtime s sourcePc values .tail := by
+    simp only [step, sourceCode, exec, execTerm, sourceRead]
+  rw [oldStep, tco_backedge_step runtime target t output localEntry
+    blockAt selfTail headerAt arity targetRead targetCode]
+  obtain ⟨st, tt, sn, tn, hSource, hTarget, erasedSource, erasedTarget, related⟩ :=
+    tail_call_and_jump runtime s t sourcePc (blockPc output.rewritten base output.header.val)
+      values (((header.params.val.map (slot entry)).zip values).foldl
+        (fun regs (dest, value) => regs.write dest value) t.frame.regs)
+  exact ⟨st, tt, sn, tn, hSource, hTarget, erasedSource.trans erasedTarget.symm, related⟩
+
+private inductive FoldRewrite (fi : Std.Usize) (facts : opt.facts.Facts)
+    (ins out : ssa.SsaInstr) : Prop
+  | edge : ClearedOverflow fi facts ins out → FoldRewrite fi facts ins out
+  | constant (dst : ssa.ValId) (fact : witness.ValFact) :
+    foldDestination ins = some dst →
+    opt.facts.Facts.val facts fi dst = ok fact →
+    ConstantFromFact dst fact out →
+    FoldRewrite fi facts ins out
+
+private theorem fold_rewrite {f fi facts ins out}
+    (run : opt.fold.fold_instr f fi facts ins = ok (some out)) :
+    FoldRewrite fi facts ins out := by
+  unfold opt.fold.fold_instr at run
+  rw [BeamcProofs.Ssa.bind_eq_ok] at run
+  obtain ⟨middle, check, run⟩ := run
+  cases middle with
+  | none =>
+    change opt.fold.materialize_constant f fi facts ins = ok (some out) at run
+    obtain ⟨dst, fact, definition, value, translation⟩ := materialize_constant_sound run
+    exact .constant dst fact definition value translation
+  | some changed =>
+    have changedBy := without_overflow_sound check
+    have sameDst : foldDestination changed = foldDestination ins := by cases changedBy <;> rfl
+    change Std.bind (opt.fold.materialize_constant f fi facts changed) _ = _ at run
+    rw [BeamcProofs.Ssa.bind_eq_ok] at run
+    obtain ⟨constant, materialized, run⟩ := run
+    cases constant with
+    | none =>
+      have eq : changed = out := by simpa using run
+      subst out
+      exact .edge changedBy
+    | some value =>
+      have eq : value = out := by simpa using run
+      subst out
+      obtain ⟨dst, fact, definition, known, replaces⟩ := materialize_constant_sound materialized
+      exact .constant dst fact (sameDst ▸ definition) known replaces
+
+/-- A singleton integer fact denotes a tagged or raw value according to the
+destination type. Atoms always retain their linked atom id. -/
+def singletonValue (f : ssa.SsaFunction) (dst : ssa.ValId) :
+    witness.ValFact → Option FullVal
+  | .SmallInt lower upper => if lower = upper then smallValue f dst lower.val else none
+  | .Atom id => some (.atom id.val)
+  | _ => none
+
+/-- The result fact used by the actual folder holds at the current state
+and the defining operation has no observable effect other than the write. -/
+def SingletonResult (runtime : Runtime World) (state : State World)
+    (f : ssa.SsaFunction) (fi : Std.Usize) (facts : opt.facts.Facts)
+    (entry : List ssa.ValId) (ins : ssa.SsaInstr) (body : PrimBlock) : Prop :=
+  ∀ dst fact value, foldDestination ins = some dst →
+    opt.facts.Facts.val facts fi dst = ok fact → singletonValue f dst fact = some value →
+      body.replacements = [slot entry dst] ∧
+        ∃ args, body.args.mapM (Operand.read state.frame.regs) = some args ∧
+          body.op.eval runtime state.currentModule state.process args =
+            .values [value] state.process []
+
+private theorem constant_translation {f base entry dst fact out target}
+    (constant : ConstantFromFact dst fact out)
+    (translated : instr f base entry out = some (.prim target)) :
+    ∃ value, singletonValue f dst fact = some value ∧
+      Block.prim target = operation entry .move dst [.constant value] := by
+  cases out <;> try exact False.elim constant
+  case ConstSmall d n =>
+    obtain ⟨rfl, rfl⟩ := constant
+    cases eq : smallValue f d n.val with
+    | none => simp [instr, eq] at translated
+    | some value =>
+      refine ⟨value, by simp [singletonValue, eq], ?_⟩
+      simpa [instr, eq] using translated.symm
+  case ConstAtom d a =>
+    obtain ⟨rfl, rfl⟩ := constant
+    exact ⟨.atom a.val, rfl, Option.some.inj translated.symm⟩
+
+private theorem singleton_step (runtime : Runtime World) (state : State World)
+    {f fi facts base entry ins out before after dst fact}
+    (assumes : SingletonResult runtime state f fi facts entry ins before)
+    (definition : foldDestination ins = some dst)
+    (known : opt.facts.Facts.val facts fi dst = ok fact)
+    (constant : ConstantFromFact dst fact out)
+    (translation : instr f base entry out = some (.prim after)) :
+    execPrim runtime state after = execPrim runtime state before := by
+  obtain ⟨value, shape, result⟩ := constant_translation constant translation
+  obtain ⟨bindTo, args, read, evaluated⟩ := assumes dst fact value definition known shape
+  unfold operation at result
+  have same := Block.prim.inj result
+  subst after
+  have moveRead : [Operand.constant value].mapM (Operand.read state.frame.regs) =
+      some [value] := rfl
+  have moveEval : Prim.eval runtime state.currentModule state.process .move [value] =
+      .values [value] state.process [] := rfl
+  simp only [execPrim, read, moveRead, moveEval, evaluated, bindTo]
+
+/-- The executable Rust fold preserves the reference instruction step when
+the source operand and singleton-result facts used at this site hold. -/
+theorem fold_instr_full_step (runtime : Runtime World) (state : State World)
+    {f fi facts ins out base entry before after}
+    (run : opt.fold.fold_instr f fi facts ins = ok (some out))
+    (sourceCode : instr f base entry ins = some (.prim before))
+    (targetCode : instr f base entry out = some (.prim after))
+    (success : ∀ changed, ClearedOverflow fi facts ins changed →
+      ∃ args values process trace,
+        before.args.mapM (Operand.read state.frame.regs) = some args ∧
+        before.op.eval runtime state.currentModule state.process args = .values values process trace)
+    (singleton : SingletonResult runtime state f fi facts entry ins before) :
+    execPrim runtime state after = execPrim runtime state before := by
+  cases fold_rewrite run with
+  | edge shape =>
+    have values := success _ shape
+    cases shape <;> exact arith_failure_edge_inactive runtime state sourceCode targetCode values
+  | constant d fact definition known materialized =>
+    exact singleton_step runtime state singleton definition known materialized targetCode
+
+/-- The Rust input, output and fact obligations at a replaced instruction PC. -/
+structure FoldSite (runtime : Runtime World) (state : State World) (source target : Block) where
+  function : ssa.SsaFunction
+  functionIndex : Std.Usize
+  facts : opt.facts.Facts
+  base : Nat
+  entry : List ssa.ValId
+  input : ssa.SsaInstr
+  output : ssa.SsaInstr
+  before : PrimBlock
+  after : PrimBlock
+  run : opt.fold.fold_instr function functionIndex facts input = ok (some output)
+  sourceCode : instr function base entry input = some source
+  targetCode : instr function base entry output = some target
+  sourcePrimitive : source = .prim before
+  targetPrimitive : target = .prim after
+  success : ∀ changed, ClearedOverflow functionIndex facts input changed →
+    ∃ args values process trace,
+      before.args.mapM (Operand.read state.frame.regs) = some args ∧
+      before.op.eval runtime state.currentModule state.process args = .values values process trace
+  singleton : SingletonResult runtime state function functionIndex facts entry input before
+
+def codeAt (program : Program) (state : State World) : Option Block :=
+  (program.blocks state.currentModule)[state.frame.point.pc]?
+
+/-- A linked program obtained by applying the Rust folder at its changed
+instruction PCs preserves complete observable traces. The source invariant
+supplies the checked facts for each reachable replacement. -/
+theorem fold_program_trace_refine (runtime : Runtime World) (source target : Program)
+    (initial : State World) (invariant : State World → Prop)
+    (start : invariant initial)
+    (closed : ∀ s s' trace, invariant s → step runtime source s = .next trace s' → invariant s')
+    (exports : target.exports = source.exports)
+    (funEntries : target.funs = source.funs)
+    (covered : ∀ s, invariant s → codeAt target s = codeAt source s ∨
+      ∃ before after, codeAt source s = some before ∧ codeAt target s = some after ∧
+        Nonempty (FoldSite runtime s before after)) :
+    FullPassSound.ObservableTraceRefines (FullPassSound.executionTraces runtime target initial)
+      (FullPassSound.executionTraces runtime source initial) := by
+  have equalStep (s : State World) (within : invariant s) :
+      step runtime target s = step runtime source s := by
+    change (match codeAt target s with
+      | none => TracedStep.stuck | some b => exec runtime target s b) =
+      (match codeAt source s with
+      | none => TracedStep.stuck | some b => exec runtime source s b)
+    rcases covered s within with unchanged | ⟨before, after, origin, optimized, ⟨site⟩⟩
+    · rw [unchanged]
+      cases codeAt source s with
+      | none => rfl
+      | some body =>
+        cases body with
+        | prim _ => rfl
+        | control term => cases term <;> simp [exec, execTerm, exports, funEntries]
+    · have sourceCode := site.sourceCode.trans (congrArg some site.sourcePrimitive)
+      have targetCode := site.targetCode.trans (congrArg some site.targetPrimitive)
+      simp only [origin, optimized, site.sourcePrimitive, site.targetPrimitive, exec]
+      exact fold_instr_full_step runtime s site.run sourceCode targetCode site.success site.singleton
+  have sameRun (fuel : Nat) (s : State World) (within : invariant s) :
+      TracedStep.run (step runtime target) fuel s = TracedStep.run (step runtime source) fuel s := by
+    induction fuel generalizing s with
+    | zero => rfl
+    | succ fuel ih =>
+      simp only [TracedStep.run, equalStep s within]
+      cases result : step runtime source s <;> simp only
+      rename_i event s'
+      rw [ih s' (closed s s' event within result)]
+  apply FullPassSound.ObservableTraceRefines.of_traceRefines
+  rintro trace ⟨fuel, run⟩
+  rw [sameRun fuel initial start] at run
+  exact ⟨fuel, run⟩
 
 end BeamcProofs.Opt.Extracted.CoreToFullSsa

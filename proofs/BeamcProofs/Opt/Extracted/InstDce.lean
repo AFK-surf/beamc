@@ -8,7 +8,7 @@ namespace BeamcProofs.Opt.Extracted.InstDce
 open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.Opt
 open BeamcCore.Opt.InterfProofs (bmem contains_eq)
-open BeamcProofs.Ssa (add1_ok bind_eq_ok loop_ind vidx_ok)
+open BeamcProofs.Ssa (add1_ok bind_eq_ok loop_ind sidx_ok vidx_ok)
 
 private theorem keeps_scan (live : opt.util.BitSet) (defs : alloc.vec.Vec ssa.ValId)
     {keep : Bool}
@@ -131,22 +131,36 @@ theorem required_is_kept {types ins live scratch keep out}
   · exact nonremovable_is_kept run effect
   · exact live_result_is_kept run enumeration defined used
 
+private theorem kept_is_required {types ins live scratch out}
+    (run : opt.rewrite.dce_keeps types ins live scratch = ok (true, out)) :
+    Required types live ins := by
+  rcases keep_decision types ins live scratch out true run with ⟨effect, _⟩ |
+    ⟨_, enumerate, hasLive⟩
+  · exact .inl effect
+  · obtain ⟨id, defined, marked⟩ := List.any_eq_true.mp hasLive.symm
+    exact .inr ⟨out, id, enumerate, defined, marked⟩
+
+private def MaskDecisions (types : Slice ssa.ValType) (live : opt.util.BitSet)
+    (instructions : List ssa.SsaInstr) (flags : List Bool) (cursor : Nat) : Prop :=
+  ∀ j, j < cursor → ∀ ins, instructions[j]? = some ins →
+    (flags[j]? = some false ↔ Required types live ins)
+
 private theorem scan_mask {types live} (instrs : alloc.vec.Vec ssa.SsaInstr)
     (scratch defs : alloc.vec.Vec ssa.ValId) (empty mask : alloc.vec.Vec Bool)
     (count : Std.Usize) (emptyMask : empty.val = [])
     (run : opt.rewrite.dce_instrs_loop0 types instrs live scratch empty
       instrs.len 0#usize 0#usize = ok (defs, mask, count)) :
-    mask.val.length = instrs.val.length ∧
-      ∀ (j : Nat) ins, instrs.val[j]? = some ins → Required types live ins → mask.val[j]? = some false := by
+    mask.val.length = instrs.val.length ∧ count.val = mask.val.count true ∧
+      MaskDecisions types live instrs.val mask.val instrs.val.length := by
   unfold opt.rewrite.dce_instrs_loop0 at run
   refine loop_ind _ (fun (_, _, _, i) => instrs.val.length - i.val)
-    (fun (_, flags, _, i) => i.val ≤ instrs.val.length ∧ flags.val.length = i.val ∧
-      ∀ (j : Nat), j < i.val → ∀ ins, instrs.val[j]? = some ins → Required types live ins →
-        flags.val[j]? = some false)
-    (fun (_, flags, _) => flags.val.length = instrs.val.length ∧
-      ∀ (j : Nat) ins, instrs.val[j]? = some ins → Required types live ins → flags.val[j]? = some false)
-    ?_ _ _ (by simp [emptyMask]) run
-  rintro ⟨ds, flags, deadCount, i⟩ ⟨bound, hLen, seen⟩
+    (fun (_, flags, deadCount, i) => i.val ≤ instrs.val.length ∧ flags.val.length = i.val ∧
+      deadCount.val = flags.val.count true ∧ MaskDecisions types live instrs.val flags.val i.val)
+    (fun (_, flags, deadCount) => flags.val.length = instrs.val.length ∧
+      deadCount.val = flags.val.count true ∧
+        MaskDecisions types live instrs.val flags.val instrs.val.length)
+    ?_ _ _ (by simp [emptyMask, MaskDecisions]) run
+  rintro ⟨ds, flags, deadCount, i⟩ ⟨bound, hLen, countBits, seen⟩
   constructor
   · intro out step
     simp only [opt.rewrite.dce_instrs_loop0.body] at step
@@ -162,12 +176,7 @@ private theorem scan_mask {types live} (instrs : alloc.vec.Vec ssa.SsaInstr)
         omega
       have eq : (ds, flags, deadCount) = out := by simpa using step
       subst out
-      refine ⟨hLen.trans hEnd, ?_⟩
-      intro k ins atIns required
-      have hlt : k < i.val := by
-        rw [hEnd]
-        exact (List.getElem?_eq_some_iff.mp atIns).1
-      exact seen k hlt ins atIns required
+      exact ⟨hLen.trans hEnd, countBits, hEnd ▸ seen⟩
   · intro next step
     simp only [opt.rewrite.dce_instrs_loop0.body] at step
     split at step
@@ -184,19 +193,25 @@ private theorem scan_mask {types live} (instrs : alloc.vec.Vec ssa.SsaInstr)
       rw [bind_eq_ok] at step
       obtain ⟨flags', push, step⟩ := step
       rw [bind_eq_ok] at step
-      obtain ⟨count', _, step⟩ := step
+      obtain ⟨count', countStep, step⟩ := step
       rw [bind_eq_ok] at step
       obtain ⟨i', advance, step⟩ := step
       simp at step
       subst next
       have nextIndex := add1_ok _ _ advance
       have newMask := BeamcProofs.Ssa.push_ok _ _ _ push
-      refine ⟨⟨by omega, by simp [newMask, hLen, nextIndex], ?_⟩, by simp only; omega⟩
-      intro k hk j hAt req
+      refine ⟨⟨by omega, by simp [newMask, hLen, nextIndex], ?_, ?_⟩, by simp only; omega⟩
+      · cases keep
+        · have countNext := add1_ok _ _ countStep
+          simp [newMask, List.count_append, countNext, countBits]
+        · have same : deadCount = count' := Result.ok_injective countStep
+          subst count'
+          simp [newMask, List.count_append, countBits]
+      intro k hk j hAt
       have hk' : k < i.val + 1 := by simpa only [nextIndex] using hk
       by_cases earlier : k < i.val
       · rw [newMask, List.getElem?_append_left (by omega)]
-        exact seen k earlier j hAt req
+        exact seen k earlier j hAt
       · have atCursor : k = i.val := by omega
         subst k
         have eqIns : ins = j := by
@@ -204,12 +219,59 @@ private theorem scan_mask {types live} (instrs : alloc.vec.Vec ssa.SsaInstr)
           exact Option.some.inj ((List.getElem?_eq_getElem inside).symm.trans hAt)
         subst j
         rw [newMask, ← hLen, List.getElem?_concat_length]
-        simp [required_is_kept decision req]
+        constructor
+        · intro kept
+          have yes : keep = true := by simpa using kept
+          subst keep
+          exact kept_is_required decision
+        · intro required
+          simp [required_is_kept decision required]
     · simp at step
 
 private def selected (source : List ssa.SsaInstr) (mask : List Bool) (n : Nat) :
     List ssa.SsaInstr :=
   (List.range n).filterMap (fun j => if mask[j]? = some false then source[j]? else none)
+
+private theorem selected_cons (instructions : List ssa.SsaInstr) (flags : List Bool)
+    (ins : ssa.SsaInstr) (drop : Bool) (n : Nat) :
+    selected (ins :: instructions) (drop :: flags) (n + 1) =
+      (if drop then [] else [ins]) ++ selected instructions flags n := by
+  unfold selected
+  rw [List.range_succ_eq_map, List.filterMap_cons, List.filterMap_map]
+  cases drop <;> simp
+
+/-- The specification of the compactor. This is used only in the proof,
+where the predicate is expressed with the executable Rust def enumeration. -/
+noncomputable def requiredInstructions (types : Slice ssa.ValType) (live : opt.util.BitSet)
+    (instructions : List ssa.SsaInstr) : List ssa.SsaInstr := by
+  classical
+  exact instructions.filter (fun ins => decide (Required types live ins))
+
+private theorem selected_exact {types live} {instructions : List ssa.SsaInstr} {flags : List Bool}
+    (lengths : flags.length = instructions.length)
+    (decisions : MaskDecisions types live instructions flags instructions.length) :
+    selected instructions flags instructions.length = requiredInstructions types live instructions := by
+  classical
+  induction instructions generalizing flags with
+  | nil => rfl
+  | cons ins rest ih =>
+    cases flags with
+    | nil => simp at lengths
+    | cons bit flags =>
+      have head : bit = false ↔ Required types live ins := by
+        simpa using decisions 0 (by simp) ins rfl
+      have tail : MaskDecisions types live rest flags rest.length := by
+        intro j inside next read
+        exact decisions (j + 1) (by simpa using inside) next read
+      have same := ih (by simpa using lengths) tail
+      rw [List.length_cons, selected_cons, same]
+      cases bit
+      · have keep := head.mp rfl
+        simp [requiredInstructions, keep]
+      · have drop : ¬ Required types live ins := by
+          intro keep
+          cases head.mpr keep
+        simp [requiredInstructions, drop]
 
 private theorem compact_mask (instrs : alloc.vec.Vec ssa.SsaInstr) (mask : alloc.vec.Vec Bool)
     (capacity : Std.Usize) {output : alloc.vec.Vec ssa.SsaInstr}
@@ -297,7 +359,7 @@ and emits the kept instructions in source order. -/
 theorem sweep_output {types live} {instrs result : alloc.vec.Vec ssa.SsaInstr}
     {scratch defs : alloc.vec.Vec ssa.ValId} {flags mask : alloc.vec.Vec Bool}
     (run : opt.rewrite.dce_instrs types instrs live scratch flags = ok (result, defs, mask)) :
-    (result = instrs ∨ result.val = selected instrs.val mask.val instrs.val.length) ∧
+    result.val = requiredInstructions types live instrs.val ∧
       ∀ (j : Nat) ins, instrs.val[j]? = some ins → Required types live ins → ins ∈ result.val := by
   unfold opt.rewrite.dce_instrs at run
   rw [bind_eq_ok] at run
@@ -324,14 +386,34 @@ theorem sweep_output {types live} {instrs result : alloc.vec.Vec ssa.SsaInstr}
     simp at run
     obtain ⟨rfl, rfl, rfl⟩ := run
     have output := compact_mask instrs scannedFlags capacity compacted
-    refine ⟨.inr output, ?_⟩
+    refine ⟨output.trans (selected_exact keptFlags.1 keptFlags.2.2), ?_⟩
     intro j ins atIns required
     rw [output, selected, List.mem_filterMap]
     exact ⟨j, List.mem_range.mpr ((List.getElem?_eq_some_iff.mp atIns).1),
-      by simp [keptFlags.2 j ins atIns required, atIns]⟩
-  · simp at run
+      by simp [(keptFlags.2.2 j ((List.getElem?_eq_some_iff.mp atIns).1) ins atIns).mpr required,
+        atIns]⟩
+  · rename_i zeroCount
+    simp at run
     obtain ⟨rfl, rfl, rfl⟩ := run
-    exact ⟨.inl rfl, fun _ _ atIns _ => List.mem_of_getElem? atIns⟩
+    refine ⟨?_, fun _ _ atIns _ => List.mem_of_getElem? atIns⟩
+    have zero : count.val = 0 := by
+      have : ¬ 0 < count.val := by simpa using zeroCount
+      omega
+    have noDead : true ∉ scannedFlags.val := by
+      apply List.not_mem_of_count_eq_zero
+      rw [← keptFlags.2.1, zero]
+    classical
+    symm
+    unfold requiredInstructions
+    apply List.filter_eq_self.mpr
+    intro ins member
+    obtain ⟨i, atIns⟩ := List.mem_iff_getElem?.mp member
+    have inside := (List.getElem?_eq_some_iff.mp atIns).1
+    have bitInside : i < scannedFlags.val.length := by rwa [keptFlags.1]
+    have bit := List.getElem?_eq_getElem bitInside
+    cases checked : scannedFlags.val[i] with
+    | false => simpa using (keptFlags.2.2 i inside ins atIns).mp (bit.trans (congrArg some checked))
+    | true => exact (noDead (by simpa only [checked] using List.getElem_mem bitInside)).elim
 
 /-- The instruction phase of the production pass sweeps each original block
 at its original index. Any block rebuilt by the sweep changes only its
@@ -342,15 +424,13 @@ theorem sweep_blocks {source out : alloc.vec.Vec ssa.SsaBlock} {types live scrat
       ∀ (i : Nat) b, source.val[i]? = some b →
         ∃ swept, out.val[i]? = some swept ∧
           swept = { b with instrs := swept.instrs } ∧
-          ∀ (j : Nat) ins, b.instrs.val[j]? = some ins → Required types.deref live ins →
-            ins ∈ swept.instrs.val := by
+          swept.instrs.val = requiredInstructions types.deref live b.instrs.val := by
   unfold opt.rewrite.dce_loop3 at run
   let post (blocks : alloc.vec.Vec ssa.SsaBlock) (cursor : Nat) : Prop :=
     ∀ (i : Nat), i < cursor → ∀ b, source.val[i]? = some b →
       ∃ swept, blocks.val[i]? = some swept ∧
         swept = { b with instrs := swept.instrs } ∧
-        ∀ (j : Nat) ins, b.instrs.val[j]? = some ins → Required types.deref live ins →
-          ins ∈ swept.instrs.val
+        swept.instrs.val = requiredInstructions types.deref live b.instrs.val
   suffices complete : out.val.length = source.val.length ∧ post out source.val.length by
     refine ⟨complete.1, ?_⟩
     intro i b read
@@ -411,7 +491,7 @@ theorem sweep_blocks {source out : alloc.vec.Vec ssa.SsaBlock} {types live scrat
           have bEq : block = b := Option.some.inj ((congrArg some eq).trans
             ((List.getElem?_eq_getElem inside).symm.trans ((unread _ (Nat.le_refl _)).trans read)))
           subst b
-          refine ⟨{ block with instrs }, ?_, rfl, (sweep_output sweep).2⟩
+          refine ⟨{ block with instrs }, ?_, rfl, (sweep_output sweep).1⟩
           simp only [alloc.vec.Vec.set_val_eq, List.getElem?_set_self inside]
     · simp at step
 
@@ -427,8 +507,7 @@ theorem dce_sweep_stage {source out : ssa.SsaFunction}
         ∀ (i : Nat) b, source.blocks.val[i]? = some b →
           ∃ kept, swept.val[i]? = some kept ∧
             kept = { b with instrs := kept.instrs } ∧
-            ∀ (j : Nat) ins, b.instrs.val[j]? = some ins →
-              Required source.val_types.deref live ins → ins ∈ kept.instrs.val) ∧
+            kept.instrs.val = requiredInstructions source.val_types.deref live b.instrs.val) ∧
       opt.rewrite.dce_loop4 swept edges live 1#usize (alloc.vec.Vec.new Bool) = ok out.blocks ∧
       out = { source with blocks := out.blocks } := by
   unfold opt.rewrite.dce at run
@@ -470,6 +549,65 @@ theorem dce_sweep_stage {source out : ssa.SsaFunction}
   have frame := Result.ok_injective run
   subst out
   exact ⟨live, edges, swept, edgeRun, sweep_blocks sweep, params, rfl⟩
+
+private theorem any_dead_parameter {blocks : alloc.vec.Vec ssa.SsaBlock}
+    {b : Std.Usize} {block : ssa.SsaBlock} {live : opt.util.BitSet} {anyDead : Bool}
+    (read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) blocks b =
+      ok block)
+    (run : opt.rewrite.dce_loop4_loop0 blocks live b false 0#usize = ok anyDead) :
+    anyDead = block.params.val.any (fun id => !bmem live id.val) := by
+  unfold opt.rewrite.dce_loop4_loop0 at run
+  refine loop_ind _ (fun (state : Bool × Std.Usize) => block.params.val.length - state.2.val)
+    (fun (seen, cursor) => cursor.val ≤ block.params.val.length ∧
+      seen = (block.params.val.take cursor.val).any (fun id => !bmem live id.val))
+    (fun seen => seen = block.params.val.any (fun id => !bmem live id.val)) ?_ _ _ (by simp) run
+  rintro ⟨seen, i⟩ ⟨bound, scanned⟩
+  constructor
+  · intro out step
+    simp only [opt.rewrite.dce_loop4_loop0.body, read, bind_ok] at step
+    split at step
+    · simp [bind_eq_ok, contains_eq] at step
+    · rename_i finish
+      have beyond : block.params.val.length ≤ i.val := by simpa using finish
+      have atEnd : i.val = block.params.val.length := by omega
+      have same : seen = out := by simpa using step
+      simpa only [same, atEnd, List.take_length] using scanned
+  · rintro ⟨nextSeen, j⟩ step
+    simp only [opt.rewrite.dce_loop4_loop0.body, read, bind_ok] at step
+    split at step
+    · rw [bind_eq_ok] at step
+      obtain ⟨id, get, step⟩ := step
+      obtain ⟨inside, rfl⟩ := vidx_ok _ _ _ get
+      simp only [lift, bind_ok, contains_eq, BeamcProofs.Ssa.cast_usize] at step
+      cases hit : bmem live block.params.val[i.val].val <;>
+        simp only [hit, Bool.false_eq_true, ↓reduceIte, bind_ok, bind_eq_ok,
+          Result.ok.injEq, cont.injEq, Prod.mk.injEq] at step
+      all_goals
+        obtain ⟨next, advance, rfl, rfl⟩ := step
+        have nextIndex := add1_ok _ _ advance
+        refine ⟨⟨by omega, ?_⟩, by simp only; omega⟩
+        simp only [nextIndex, List.take_succ_eq_append_getElem inside, List.any_append,
+          List.any_cons, List.any_nil, hit, Bool.not_false, Bool.not_true,
+          Bool.or_false, Bool.or_true, scanned]
+    · simp at step
+
+/-- Skipping the parameter rewrite is valid precisely when every
+destination parameter is already live. -/
+theorem all_parameters_live {blocks : alloc.vec.Vec ssa.SsaBlock}
+    {b : Std.Usize} {block : ssa.SsaBlock} {live : opt.util.BitSet}
+    (read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) blocks b =
+      ok block)
+    (run : opt.rewrite.dce_loop4_loop0 blocks live b false 0#usize = ok false) :
+    block.params.val.filter (fun id => bmem live id.val) = block.params.val := by
+  apply List.filter_eq_self.mpr
+  intro id member
+  cases marked : bmem live id.val
+  · have found : block.params.val.any (fun id => !bmem live id.val) = true :=
+      List.any_eq_true.mpr ⟨id, member, by simp [marked]⟩
+    have exactScan := any_dead_parameter read run
+    rw [found] at exactScan
+    contradiction
+  · rfl
 
 /-- The Rust parameter sweep selects live destinations in their original
 order and emits a corresponding mask for incoming arguments. -/
@@ -529,6 +667,156 @@ theorem parameter_keep_mask (live : opt.util.BitSet) (params : alloc.vec.Vec ssa
           simp [BeamcProofs.Ssa.push_ok _ _ _ update, prefixNext, keep, outputPrefix]
     · simp at step
 
+/-- The arguments retained at positions selected by the destination mask. -/
+def selectArguments (args : List ssa.ValId) (keep : List Bool) (len : Nat) :
+    List ssa.ValId :=
+  (List.range len).filterMap fun j => if keep[j]? = some true then args[j]? else none
+
+private theorem selectArguments_succ (args : List ssa.ValId) (keep : List Bool) (i : Nat) :
+    selectArguments args keep (i + 1) =
+      selectArguments args keep i ++
+        (if keep[i]? = some true then args[i]? else none).toList := by
+  unfold selectArguments
+  rw [List.range_succ, List.filterMap_append]
+  cases h : (if keep[i]? = some true then args[i]? else none) <;> simp [h]
+
+/-- The executable edge filter reads original argument positions until the
+end of the argument vector, preserving the order of all chosen arguments. -/
+theorem filter_arguments {args : Slice ssa.ValId} {keep : Slice Bool}
+    {out : alloc.vec.Vec ssa.ValId}
+    (run : opt.rewrite.filter args keep = ok out) :
+    out.val = selectArguments args.val keep.val args.val.length := by
+  unfold opt.rewrite.filter opt.rewrite.filter_loop at run
+  refine loop_ind _ (fun (_, i) => args.val.length - i.val)
+    (fun (kept, i) => i.val ≤ args.val.length ∧
+      kept.val = selectArguments args.val keep.val i.val)
+    (fun output => output.val = selectArguments args.val keep.val args.val.length)
+    ?_ _ _ (by simp [selectArguments, alloc.vec.Vec.new]) run
+  rintro ⟨kept, i⟩ ⟨bound, selected⟩
+  constructor
+  · intro result step
+    simp only [opt.rewrite.filter_loop.body] at step
+    split at step
+    · simp [bind_eq_ok] at step
+    · rename_i finished
+      have enough : args.val.length ≤ i.val := by simpa using finished
+      have equal : i.val = args.val.length := by omega
+      have same : kept = result := Result.ok_injective (by simpa using step)
+      simpa only [same, equal] using selected
+  · intro result step
+    simp only [opt.rewrite.filter_loop.body] at step
+    split at step
+    · rename_i more
+      have inside : i.val < args.val.length := by simpa using more
+      rw [bind_eq_ok] at step
+      obtain ⟨next, update, step⟩ := step
+      rw [bind_eq_ok] at step
+      obtain ⟨j, incr, step⟩ := step
+      simp at step
+      subst result
+      have advance := add1_ok _ _ incr
+      refine ⟨⟨by omega, ?_⟩, by simp only; omega⟩
+      rw [advance, selectArguments_succ]
+      split at update
+      · rw [bind_eq_ok] at update
+        obtain ⟨bit, atBit, update⟩ := update
+        obtain ⟨hasBit, bitEq⟩ := sidx_ok _ _ _ atBit
+        have readBit : keep.val[i.val]? = some bit :=
+          (List.getElem?_eq_getElem hasBit).trans (congrArg some bitEq.symm)
+        cases bit
+        · simp at update
+          subst next
+          simp [selected, readBit]
+        · simp only [↓reduceIte] at update
+          rw [bind_eq_ok] at update
+          obtain ⟨value, atArg, push⟩ := update
+          obtain ⟨hasArg, argEq⟩ := sidx_ok _ _ _ atArg
+          have readArg : args.val[i.val]? = some value :=
+            (List.getElem?_eq_getElem hasArg).trans (congrArg some argEq.symm)
+          simp [BeamcProofs.Ssa.push_ok _ _ _ push, selected, readBit, readArg]
+      · rename_i pastMask
+        have past : keep.val.length ≤ i.val := by simpa using pastMask
+        have same := Result.ok_injective update
+        subst next
+        simp [selected, List.getElem?_eq_none past]
+    · simp at step
+
+private theorem selectArguments_cons (args : List ssa.ValId) (keep : List Bool)
+    (arg : ssa.ValId) (head : Bool) (n : Nat) :
+    selectArguments (arg :: args) (head :: keep) (n + 1) =
+      (if head then [arg] else []) ++ selectArguments args keep n := by
+  unfold selectArguments
+  rw [List.range_succ_eq_map, List.filterMap_cons, List.filterMap_map]
+  cases head <;> simp
+
+/-- Applying the Rust mask to the source edge produces exactly the same
+ordered argument/parameter pairs as filtering the original bindings. -/
+theorem filter_edge_bindings (live : opt.util.BitSet)
+    {params : List ssa.ValId} {args : Slice ssa.ValId} {mask : Slice Bool}
+    {out : alloc.vec.Vec ssa.ValId}
+    (arity : params.length = args.val.length)
+    (maskBits : mask.val = params.map (fun id => bmem live id.val))
+    (run : opt.rewrite.filter args mask = ok out) :
+    (params.filter (fun id => bmem live id.val)).zip out.val =
+      (params.zip args.val).filter (fun pair => bmem live pair.1.val) := by
+  rw [filter_arguments run, maskBits]
+  clear run maskBits
+  generalize args.val = values at *
+  induction params generalizing values with
+  | nil =>
+    cases values with
+    | nil => rfl
+    | cons => simp at arity
+  | cons param rest ih =>
+    cases values with
+    | nil => simp at arity
+    | cons arg tail =>
+      have h : rest.length = tail.length := by simpa using arity
+      simp only [List.length_cons, List.map_cons, selectArguments_cons, List.zip_cons_cons]
+      cases marked : bmem live param.val <;> simp [marked, ih tail h]
+
+/-- Every editable Rust edge arm uses its destination's mask. This
+preserves argument order for jumps, branches and switch arms. -/
+theorem filter_arm_bindings (live : opt.util.BitSet)
+    {params : List ssa.ValId} {args : alloc.vec.Vec ssa.ValId} {mask : Slice Bool}
+    {before out : ssa.SsaTerm} {arm : Std.U32}
+    {set : Option (alloc.vec.Vec ssa.ValId) → ssa.SsaTerm}
+    (selected : opt.ir.arm_args_mut before arm = ok (some args, set))
+    (arity : params.length = args.val.length)
+    (maskBits : mask.val = params.map (fun id => bmem live id.val))
+    (run : opt.rewrite.filter_edge_args before arm mask = ok out) :
+    ∃ kept : alloc.vec.Vec ssa.ValId, out = set (some kept) ∧
+      (params.filter (fun id => bmem live id.val)).zip kept.val =
+        (params.zip args.val).filter (fun pair => bmem live pair.1.val) := by
+  simp only [opt.rewrite.filter_edge_args, selected, bind_ok] at run
+  change Std.bind (opt.rewrite.filter args.deref mask)
+    (fun kept => ok (set (some kept))) = ok out at run
+  rw [bind_eq_ok] at run
+  obtain ⟨kept, filtered, equal⟩ := run
+  have arity' : params.length = args.deref.val.length := by
+    simpa only [BeamcProofs.Ssa.deref_val] using arity
+  refine ⟨kept, (Result.ok_injective equal).symm, ?_⟩
+  simpa only [BeamcProofs.Ssa.deref_val] using filter_edge_bindings live arity' maskBits filtered
+
+/-- On a direct jump the selected setter leaves the destination unchanged. -/
+theorem filter_jump_bindings (live : opt.util.BitSet) {target : ssa.BlockId}
+    {params : List ssa.ValId} {args : alloc.vec.Vec ssa.ValId} {mask : Slice Bool}
+    {out : ssa.SsaTerm} (arity : params.length = args.val.length)
+    (maskBits : mask.val = params.map (fun id => bmem live id.val))
+    (run : opt.rewrite.filter_edge_args (.Jump target args) opt.ir.ARM_JUMP mask = ok out) :
+    ∃ kept : alloc.vec.Vec ssa.ValId, out = .Jump target kept ∧
+      (params.filter (fun id => bmem live id.val)).zip kept.val =
+        (params.zip args.val).filter (fun pair => bmem live pair.1.val) := by
+  have selected :
+      opt.ir.arm_args_mut (.Jump target args) opt.ir.ARM_JUMP =
+        ok (some args, fun input => .Jump target (match input with
+          | some kept => kept
+          | none => args)) := by
+    simp only [opt.ir.arm_args_mut, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, true_and]
+    funext input
+    cases input <;> rfl
+  exact filter_arm_bindings live selected arity maskBits run
+
 private def instructionRows (blocks : alloc.vec.Vec ssa.SsaBlock) :=
   blocks.val.map fun b => (b.id, b.instrs)
 
@@ -544,14 +832,17 @@ private theorem instructionRows_set {blocks : alloc.vec.Vec ssa.SsaBlock} {i : S
     simp only [List.getElem_map, read]
   rw [shape, List.set_getElem_self idx]
 
-private theorem edge_rewrite_frame {source out : alloc.vec.Vec ssa.SsaBlock}
+private theorem edge_rewrite_projection {α : Type}
+    (project : ssa.SsaBlock → α)
+    (frame : ∀ b term, project { b with term } = project b)
+    {source out : alloc.vec.Vec ssa.SsaBlock}
     {mask : alloc.vec.Vec Bool} {edges : alloc.vec.Vec (Std.U32 × Std.U32)}
     (run : opt.rewrite.dce_loop4_loop2 source mask edges 0#usize = ok out) :
-    instructionRows out = instructionRows source := by
+    out.val.map project = source.val.map project := by
   unfold opt.rewrite.dce_loop4_loop2 at run
   refine loop_ind _ (fun (_, i) => edges.val.length - i.val)
-    (fun (blocks, _) => instructionRows blocks = instructionRows source)
-    (fun blocks => instructionRows blocks = instructionRows source) ?_ _ _ rfl run
+    (fun (blocks, _) => blocks.val.map project = source.val.map project)
+    (fun blocks => blocks.val.map project = source.val.map project) ?_ _ _ rfl run
   rintro ⟨blocks, i⟩ prior
   constructor
   · intro result step
@@ -590,21 +881,63 @@ private theorem edge_rewrite_frame {source out : alloc.vec.Vec ssa.SsaBlock}
       simp at step
       subst next
       have nextIndex := add1_ok _ _ incr
-      exact ⟨(instructionRows_set (next := { block with term }) inside eq rfl).trans prior,
-        by simp only; omega⟩
+      refine ⟨?_, by simp only; omega⟩
+      simp only [alloc.vec.Vec.set_val_eq, List.map_set, frame]
+      have index : (UScalar.cast .Usize pred).val < (blocks.val.map project).length := by
+        simpa using inside
+      have atBlock := congrArg project eq
+      rw [atBlock, ← List.getElem_map project (h := index), List.set_getElem_self]
+      exact prior
     · simp at step
 
+private def parameterRow (live : opt.util.BitSet) (cursor index : Nat) (block : ssa.SsaBlock) :
+    List ssa.ValId :=
+  if index = 0 ∨ cursor ≤ index then block.params.val
+  else block.params.val.filter (fun id => bmem live id.val)
+
+private def ParameterRows (live : opt.util.BitSet) (source out : alloc.vec.Vec ssa.SsaBlock)
+    (cursor : Nat) : Prop :=
+  ∀ index, (out.val[index]?).map (·.params.val) =
+    (source.val[index]?).map (parameterRow live cursor index)
+
+private theorem ParameterRows.advance {live source current next cursor}
+    (positive : 0 < cursor)
+    (prior : ParameterRows live source current cursor)
+    (replacement : (next.val[cursor]?).map (·.params.val) =
+      ((current.val[cursor]?).map (·.params.val)).map (List.filter (fun id => bmem live id.val)))
+    (other : ∀ i, i ≠ cursor →
+      (next.val[i]?).map (·.params.val) = (current.val[i]?).map (·.params.val)) :
+    ParameterRows live source next (cursor + 1) := by
+  intro index
+  by_cases same : index = cursor
+  · subst index
+    rw [replacement, prior cursor]
+    cases source.val[cursor]? <;> simp [parameterRow, Nat.ne_of_gt positive]
+  · rw [other index same, prior index]
+    have beyond : cursor ≤ index ↔ cursor + 1 ≤ index := by omega
+    cases source.val[index]? <;> simp [parameterRow, beyond]
+
 /-- Rewriting parameters and incoming arguments preserves the instruction
-list at every block index. -/
-theorem parameter_rewrite_frame {source out : alloc.vec.Vec ssa.SsaBlock}
+list and filters exactly the non-ABI parameter rows. -/
+private theorem parameter_rewrite_layout {source out : alloc.vec.Vec ssa.SsaBlock}
     {edges live flags}
     (run : opt.rewrite.dce_loop4 source edges live 1#usize flags = ok out) :
-    instructionRows out = instructionRows source := by
+    instructionRows out = instructionRows source ∧
+      ParameterRows live source out source.val.length := by
   unfold opt.rewrite.dce_loop4 at run
   refine loop_ind _ (fun (blocks, i, _) => blocks.val.length - i.val)
-    (fun (blocks, _, _) => instructionRows blocks = instructionRows source)
-    (fun blocks => instructionRows blocks = instructionRows source) ?_ _ _ rfl run
-  rintro ⟨blocks, i, mask⟩ prior
+    (fun (blocks, i, _) => instructionRows blocks = instructionRows source ∧
+      0 < i.val ∧ ParameterRows live source blocks i.val)
+    (fun blocks => instructionRows blocks = instructionRows source ∧
+      ParameterRows live source blocks source.val.length) ?_ _ _ ?_ run
+  swap
+  · refine ⟨rfl, by simp, ?_⟩
+    intro index
+    have present : index = 0 ∨ 1 ≤ index := by omega
+    cases source.val[index]? <;> simp [parameterRow, present]
+  rintro ⟨blocks, i, mask⟩ ⟨prior, positive, rows⟩
+  have lengthEq : blocks.val.length = source.val.length :=
+    by simpa [instructionRows] using congrArg List.length prior
   constructor
   · intro result step
     simp only [opt.rewrite.dce_loop4.body] at step
@@ -612,15 +945,26 @@ theorem parameter_rewrite_frame {source out : alloc.vec.Vec ssa.SsaBlock}
     · rw [bind_eq_ok] at step
       obtain ⟨dead, _, step⟩ := step
       cases dead <;> simp [bind_eq_ok] at step
-    · have eq : blocks = result := by simpa using step
-      exact eq ▸ prior
+    · rename_i finish
+      have eq : blocks = result := by simpa using step
+      subst result
+      have endBound : blocks.val.length ≤ i.val := by simpa using finish
+      refine ⟨prior, ?_⟩
+      intro index
+      rw [rows index]
+      cases atSource : source.val[index]? with
+      | none => rfl
+      | some old =>
+        have inside := (List.getElem?_eq_some_iff.mp atSource).1
+        have processed : ¬ i.val ≤ index := by omega
+        simp [parameterRow, processed, Nat.not_le.mpr inside]
   · intro next step
     simp only [opt.rewrite.dce_loop4.body] at step
     split at step
     · rename_i hit
       have hlt : i.val < blocks.val.length := by simpa using hit
       rw [bind_eq_ok] at step
-      obtain ⟨dead, _, step⟩ := step
+      obtain ⟨dead, scan, step⟩ := step
       cases dead
       · simp only [Bool.false_eq_true, ↓reduceIte] at step
         rw [bind_eq_ok] at step
@@ -628,7 +972,17 @@ theorem parameter_rewrite_frame {source out : alloc.vec.Vec ssa.SsaBlock}
         simp at step
         subst next
         have nextIndex := add1_ok _ _ incr
-        exact ⟨prior, by simp only; omega⟩
+        let block := blocks.val[i.val]
+        have read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+            blocks i = ok block := by
+          simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize,
+            List.getElem?_eq_getElem hlt, block]
+        have allLive := all_parameters_live read scan
+        refine ⟨⟨prior, by omega, ?_⟩, by simp only; omega⟩
+        rw [nextIndex]
+        apply ParameterRows.advance positive rows _ (fun _ _ => rfl)
+        simp only [List.getElem?_eq_getElem hlt, Option.map_some]
+        exact congrArg some allLive.symm
       · simp only [↓reduceIte] at step
         rw [bind_eq_ok] at step
         obtain ⟨⟨block, put⟩, read, step⟩ := step
@@ -645,9 +999,9 @@ theorem parameter_rewrite_frame {source out : alloc.vec.Vec ssa.SsaBlock}
           let i' ← i + 1#usize
           ok (cont (out, i', flags'))) = ok (cont next) at step
         rw [bind_eq_ok] at step
-        obtain ⟨empty, _, step⟩ := step
+        obtain ⟨empty, reset, step⟩ := step
         rw [bind_eq_ok] at step
-        obtain ⟨⟨mask', params⟩, _, step⟩ := step
+        obtain ⟨⟨mask', params⟩, prune, step⟩ := step
         change (do
           let (b, put) ← alloc.vec.Vec.index_mut
             (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock) cleared i
@@ -673,14 +1027,68 @@ theorem parameter_rewrite_frame {source out : alloc.vec.Vec ssa.SsaBlock}
         simp at step
         subst next
         have nextIndex := add1_ok _ _ incr
-        have frame := (edge_rewrite_frame rewrite).trans
+        have frame := (edge_rewrite_projection (fun b => (b.id, b.instrs))
+            (fun _ _ => rfl) rewrite).trans
           ((instructionRows_set (next := { b with params }) inside' eq' rfl).trans
             (instructionRows_set (next := { block with params := alloc.vec.Vec.new ssa.ValId })
               inside eq rfl))
         have sameLength : updated.val.length = blocks.val.length := by
           simpa [instructionRows] using congrArg List.length frame
-        exact ⟨frame.trans prior, by simp only; omega⟩
+        have emptyMask : empty.val = [] := by
+          have spec := alloc.vec.Vec.resize_spec core.clone.CloneBool mask 0#usize false rfl
+          rw [reset] at spec
+          simpa [List.resize] using (WP.spec_ok empty).mp spec
+        have filtered := (parameter_keep_mask live block.params emptyMask prune).2
+        have argsFrame := edge_rewrite_projection (fun b => b.params.val) (fun _ _ => rfl) rewrite
+        have atIndex (j : Nat) : (updated.val[j]?).map (·.params.val) =
+            (rebound.val[j]?).map (·.params.val) := by
+          simpa only [List.getElem?_map] using congrArg (fun ls : List (List ssa.ValId) => ls[j]?) argsFrame
+        refine ⟨⟨frame.trans prior, by omega, ?_⟩, by simp only; omega⟩
+        rw [nextIndex]
+        apply ParameterRows.advance positive rows
+        · rw [atIndex]
+          simp only [rebound, alloc.vec.Vec.set_val_eq, List.getElem?_set_self inside',
+            List.getElem?_eq_getElem inside, Option.map_some, ← eq, filtered]
+        · intro j other
+          rw [atIndex]
+          have away : i.val ≠ j := Ne.symm other
+          simp only [rebound, cleared, alloc.vec.Vec.set_val_eq, List.getElem?_set_ne away]
     · simp at step
+
+/-- Rewriting parameters and incoming arguments preserves the instruction
+list at every block index. -/
+theorem parameter_rewrite_frame {source out : alloc.vec.Vec ssa.SsaBlock} {edges live flags}
+    (run : opt.rewrite.dce_loop4 source edges live 1#usize flags = ok out) :
+    instructionRows out = instructionRows source :=
+  (parameter_rewrite_layout run).1
+
+theorem rewritten_parameter_row {source out : alloc.vec.Vec ssa.SsaBlock} {edges live flags}
+    (run : opt.rewrite.dce_loop4 source edges live 1#usize flags = ok out)
+    {index : Nat} {old : ssa.SsaBlock} (atSource : source.val[index]? = some old) :
+    (out.val[index]?).map (·.params.val) = some
+      (if index = 0 then old.params.val else old.params.val.filter (fun id => bmem live id.val)) := by
+  have inRange := (List.getElem?_eq_some_iff.mp atSource).1
+  have same := (parameter_rewrite_layout run).2 index
+  simpa [atSource, parameterRow, Nat.not_le.mpr inRange] using same
+
+/-- Parameter filtering preserves the instruction compactor's output at
+each block index. -/
+theorem parameters_keep_instruction_row {swept out : alloc.vec.Vec ssa.SsaBlock}
+    {edges live flags} {i : Nat} {kept : ssa.SsaBlock}
+    (run : opt.rewrite.dce_loop4 swept edges live 1#usize flags = ok out)
+    (atSweep : swept.val[i]? = some kept) :
+    ∃ final, out.val[i]? = some final ∧ final.instrs = kept.instrs := by
+  have rows := parameter_rewrite_frame run
+  have eq := congrArg (fun (entries : List (ssa.BlockId × alloc.vec.Vec ssa.SsaInstr)) =>
+    entries[i]?) rows
+  simp only [instructionRows, List.getElem?_map, atSweep, Option.map_some] at eq
+  cases seen : out.val[i]? with
+  | none => simp [seen] at eq
+  | some final =>
+    have instructionsEq : final.instrs = kept.instrs := by
+      rw [seen] at eq
+      exact congrArg Prod.snd (Option.some.inj eq)
+    exact ⟨final, rfl, instructionsEq⟩
 
 /-- The actual DCE result retains required instructions at their original
 block index. This includes side-effecting instructions and every definition
@@ -692,21 +1100,15 @@ theorem dce_keeps_required {source out : ssa.SsaFunction}
         ∃ final, out.blocks.val[i]? = some final ∧
           ∀ (j : Nat) ins, b.instrs.val[j]? = some ins → Required source.val_types.deref live ins →
             ins ∈ final.instrs.val := by
-  obtain ⟨live, edges, instructions, _, sweep, params, _⟩ := dce_sweep_stage run
-  have rows := parameter_rewrite_frame params
+  obtain ⟨live, _, _, _, sweep, params, _⟩ := dce_sweep_stage run
   refine ⟨live, ?_⟩
   intro i b atSource
   obtain ⟨kept, atSweep, _, retained⟩ := sweep.2 i b atSource
-  have eq := congrArg (fun (entries : List (ssa.BlockId × alloc.vec.Vec ssa.SsaInstr)) =>
-    entries[i]?) rows
-  simp only [instructionRows, List.getElem?_map, atSweep, Option.map_some] at eq
-  cases seen : out.blocks.val[i]? with
-  | none => simp [seen] at eq
-  | some final =>
-    have instructionsEq : final.instrs = kept.instrs := by
-      rw [seen] at eq
-      exact congrArg Prod.snd (Option.some.inj eq)
-    exact ⟨final, rfl, by simpa only [instructionsEq] using retained⟩
+  obtain ⟨final, atFinal, instructionsEq⟩ := parameters_keep_instruction_row params atSweep
+  refine ⟨final, atFinal, fun j ins atIns required => ?_⟩
+  rw [instructionsEq, retained]
+  classical
+  exact List.mem_filter.mpr ⟨List.mem_of_getElem? atIns, by simp [required]⟩
 
 section Execution
 
