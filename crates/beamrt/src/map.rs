@@ -144,12 +144,12 @@ pub(crate) fn has_ordered_flat_parts(m: Eterm) -> bool {
 
 #[inline]
 pub(crate) fn key_eq(a: Eterm, b: Eterm) -> bool {
-    a.0 == b.0 || (!a.is_immed() && !b.is_immed() && term::eq_exact(a, b))
+    a.0 == b.0 || (!a.is_word_only_immed() && !b.is_word_only_immed() && term::eq_exact(a, b))
 }
 
 #[inline]
 fn flat_key_index(keys: &[u64], k: Eterm) -> Option<usize> {
-    if k.is_immed() {
+    if k.is_word_only_immed() {
         keys.iter().position(|&word| word == k.0)
     } else {
         keys.iter().position(|&word| key_eq(Eterm(word), k))
@@ -861,6 +861,35 @@ pub fn hash_map(m: Eterm, seed: u64, h: u64) -> u64 {
 mod tests {
     use super::*;
     use crate::heap::HeapFrag;
+
+    #[test]
+    fn top_level_local_identifiers_are_exact_keys() {
+        let mut heap = HeapFrag::new();
+        let node = term::local_node();
+        let pid = term::make_ext_pid(&mut heap, node, 17, 0, 0);
+        let port = term::make_ext_port(&mut heap, node, 17, 0);
+        for (local, boxed) in [(Eterm::from_pid(17), pid), (Eterm::from_port(17), port)] {
+            assert!(term::eq_exact(local, boxed));
+            for (key, alias) in [(local, boxed), (boxed, local)] {
+                for extra_keys in [0, FLAT_MAX + 1] {
+                    let map = empty(&mut heap);
+                    let mut map = put(&mut heap, map, key, Eterm::TRUE);
+                    for i in 0..extra_keys {
+                        map = put(&mut heap, map, Eterm::small(i as i64), Eterm::NIL);
+                    }
+                    assert_eq!(flat_parts(map).is_some(), extra_keys == 0);
+                    assert_eq!(get(map, alias), Some(Eterm::TRUE));
+                    let replaced = put(&mut heap, map, alias, Eterm::FALSE);
+                    assert_eq!(size(replaced), extra_keys + 1);
+                    assert_eq!(get(replaced, key), Some(Eterm::FALSE));
+                    let removed = remove(&mut heap, map, alias);
+                    assert_eq!(size(removed), extra_keys);
+                    assert_eq!(get(removed, key), None);
+                    assert_eq!(get(removed, alias), None);
+                }
+            }
+        }
+    }
 
     #[test]
     fn batch_flat_replacements_allocate_once_and_keep_operand_error_order() {

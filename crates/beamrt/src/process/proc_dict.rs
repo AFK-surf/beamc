@@ -9,9 +9,9 @@ const HASH_SEED: u64 = 0x6469_6374;
 
 #[inline]
 fn key_hash(key: Eterm) -> u64 {
-    if key.is_immed() {
-        // Immediate keys compare by their tagged word. Fold the high bits so
-        // fixed low tag bits don't concentrate keys into the same probe chain.
+    if key.is_word_only_immed() {
+        // Fold the high bits so fixed low tag bits don't concentrate keys
+        // into the same probe chain.
         let mixed = key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         mixed ^ (mixed >> 32)
     } else {
@@ -206,6 +206,35 @@ impl ProcDict {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn top_level_local_identifiers_are_exact_keys() {
+        let mut heap = crate::heap::HeapFrag::new();
+        let node = term::local_node();
+        let pid = term::make_ext_pid(&mut heap, node, 17, 0, 0);
+        let port = term::make_ext_port(&mut heap, node, 17, 0);
+        for (local, boxed) in [(Eterm::from_pid(17), pid), (Eterm::from_port(17), port)] {
+            assert!(term::eq_exact(local, boxed));
+            for (key, alias) in [(local, boxed), (boxed, local)] {
+                for extra_keys in [0, 2 * SMALL_CAPACITY] {
+                    let mut dict = ProcDict::default();
+                    assert_eq!(dict.put(key, Eterm::TRUE), None);
+                    for i in 0..extra_keys {
+                        dict.put(Eterm::small(i as i64), Eterm::NIL);
+                    }
+                    assert_eq!(dict.is_small(), extra_keys == 0);
+                    assert_eq!(dict.get(alias), Some(Eterm::TRUE));
+                    assert_eq!(dict.put(alias, Eterm::FALSE), Some(Eterm::TRUE));
+                    assert_eq!(dict.len, extra_keys + 1);
+                    assert_eq!(dict.get(key), Some(Eterm::FALSE));
+                    assert_eq!(dict.erase(alias), Some(Eterm::FALSE));
+                    assert_eq!(dict.len, extra_keys);
+                    assert_eq!(dict.get(key), None);
+                    assert_eq!(dict.get(alias), None);
+                }
+            }
+        }
+    }
 
     #[test]
     fn compound_keys_with_equivalent_local_identifiers_survive_growth() {

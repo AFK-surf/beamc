@@ -217,6 +217,13 @@ impl Eterm {
         self.0 & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_IMMED
     }
 
+    /// Immediate terms whose exact equality is fully determined by their tagged word.
+    /// Local pids and ports can also have an equivalent boxed encoding.
+    #[inline]
+    pub(crate) const fn is_word_only_immed(self) -> bool {
+        self.is_immed() && !self.is_local_pid() && !self.is_local_port()
+    }
+
     // ---- pointers ----
     #[inline]
     pub const fn is_cons(self) -> bool {
