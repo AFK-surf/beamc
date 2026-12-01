@@ -1,5 +1,6 @@
 /- Forward simulation from the byte layout of the AArch64 integer fragment. -/
-import BeamcProofs.Sim.MachToIsa.A64EmitOp
+import BeamcProofs.Sim.MachToIsa.A64EmitPass
+import BeamcProofs.Sim.MachToIsa.A64Cond
 
 open Aeneas Aeneas.Std
 
@@ -7,16 +8,19 @@ namespace BeamcProofs.Sim
 
 open beamc_core BeamcProofs.A64 BeamcProofs.Spec.Mach
 
-/-- The byte layout used by the simulation. Each local branch targets every matching
-source label, so distinct label occurrences cannot silently introduce nondeterminism. -/
-structure A64Layout (ops : List mach.MachOp) (code : List Std.U8) (addr : Nat → Nat) : Prop where
-  label : ∀ i l, LabelAt ops l i → addr (i + 1) = addr i
+/-- The byte layout after branch fixups, with a deferred move at the second
+source instruction of each fused pair. -/
+structure A64Layout (ops : List mach.MachOp) (code : List Std.U8)
+    (addr : Nat → Nat) (pending : Nat → A64PendingMove) : Prop where
+  label : ∀ i l, LabelAt ops l i →
+    pending i = none ∧ pending (i + 1) = none ∧ addr (i + 1) = addr i
   straight : ∀ i op, ops[i]? = some op → Straight op → ∃ ws,
-    CodeAt code (addr i) ws ∧ addr (i + 1) = addr i + 4 * ws.length ∧ BlockA64 ws (effOp op)
-  jmp : ∀ i l, ops[i]? = some (.Jmp l) → ∃ w d,
+    CodeAt code (addr i) ws ∧ addr (i + 1) = addr i + 4 * ws.length ∧
+    A64StraightEffect op (pending i) (pending (i + 1)) ws
+  jmp : ∀ i l, ops[i]? = some (.Jmp l) → pending i = none ∧ ∃ w d,
     fetch32 code (addr i) = some w ∧ decodeA64 w = some (.branch false d) ∧
     ∀ k, LabelAt ops l k → brTarget (addr i) d.toInt = some (addr k)
-  jcc : ∀ i c l, ops[i]? = some (.Jcc c l) → ∃ w d,
+  jcc : ∀ i c l, ops[i]? = some (.Jcc c l) → pending i = none ∧ pending (i + 1) = none ∧ ∃ w d,
     fetch32 code (addr i) = some w ∧ decodeA64 w = some (.bcond (condBits c) d) ∧
     addr (i + 1) = addr i + 4 ∧
     ∀ k, LabelAt ops l k → brTarget (addr i) d.toInt = some (addr k)
@@ -25,47 +29,81 @@ structure A64Layout (ops : List mach.MachOp) (code : List Std.U8) (addr : Nat �
 def A64Match (addr : Nat → Nat) (m : MState) (s : A64St) : Prop :=
   s.pc = addr m.pc ∧ RegsRel m s
 
-private theorem a64_straight_match {ops code addr} (h : A64Layout ops code addr)
-    {i op} (hi : ops[i]? = some op) (hop : Straight op)
-    {m s} (hm : m.pc = i) (hs : A64Match addr m s) :
-    ∃ s', Star (a64LTS code) s [] s' ∧ s'.pc = addr (i + 1) ∧ RegsRel (effOp op m) s' := by
+def A64RegsAt (p : A64PendingMove) (m : MState) (s : A64St) : Prop :=
+  match p with
+  | none => RegsRel m s
+  | some (d, a) => ∃ before : MState, RegsRel before s ∧ m = before.set d.val (before.regs a.val)
+
+/-- At the second source op of a fused pair, the source has already performed
+the move and the target registers still contain their pre-move values. -/
+def A64FusedMatch (addr : Nat → Nat) (pending : Nat → A64PendingMove) (m : MState) (s : A64St) : Prop :=
+  s.pc = addr m.pc ∧ A64RegsAt (pending m.pc) m s
+
+theorem a64_fused_match_boundary {addr pending m s} (h : pending m.pc = none) :
+    A64FusedMatch addr pending m s ↔ A64Match addr m s := by
+  simp [A64FusedMatch, A64Match, A64RegsAt, h]
+
+private theorem a64_run_straight {code p ws op before after m s}
+    (h : A64StraightEffect op before after ws) (hc : CodeAt code p ws) (hp : s.pc = p)
+    (hr : A64RegsAt before m s) (hen : EffPre op m) :
+    ∃ s', Star (a64LTS code) s [] s' ∧ s'.pc = p + 4 * ws.length ∧
+      A64RegsAt after ((effOp op m).adv) s' := by
+  cases h with
+  | ordinary h => exact h code p s m hc hp hr hen
+  | defer => exact ⟨s, Star.refl _, by simpa using hp, m.adv, hr, rfl⟩
+  | fused h =>
+    obtain ⟨pre, hpre, rfl⟩ := hr
+    exact h code p s pre hc hp hpre hen
+
+private theorem a64_straight_match {ops code addr pending} (h : A64Layout ops code addr pending)
+    {op m s} (hi : ops[m.pc]? = some op) (hop : Straight op)
+    (hs : A64FusedMatch addr pending m s) (hen : EffPre op m) :
+    ∃ s', Star (a64LTS code) s [] s' ∧ A64FusedMatch addr pending ((effOp op m).adv) s' := by
   obtain ⟨ws, hcode, hlen, hblock⟩ := h.straight _ _ hi hop
-  obtain ⟨s', hrun, hpc, hr⟩ := hblock code (addr i) s m hcode (hm ▸ hs.1) hs.2
-  exact ⟨s', hrun, hpc.trans hlen.symm, hr⟩
+  obtain ⟨s', hrun, hpc, hr⟩ := a64_run_straight hblock hcode hs.1 hs.2 hen
+  have hp : ((effOp op m).adv).pc = m.pc + 1 := by simp [MState.adv]
+  exact ⟨s', hrun, hp.symm ▸ hpc.trans hlen.symm, hp.symm ▸ hr⟩
 
-private theorem condBits_eq {c a b r} (h : cmpCond c a b = some r) :
-    condBits c = a64Cond c := by
-  cases c <;> first | rfl | cases h
-
-theorem sim_a64_of_layout {ops code addr} (h : A64Layout ops code addr) :
-    SimMachToIsa (machLTS ops) (a64LTS code) (A64Match addr) := by
+theorem sim_a64_of_layout {ops code addr pending} (h : A64Layout ops code addr pending) :
+    SimMachToIsa (machLTS ops) (a64LTS code) (A64FusedMatch addr pending) := by
   constructor
   · intro m s hs e m' he
     obtain ⟨rfl, hstep⟩ := he
     cases hstep with
     | label hl =>
-      exact ⟨s, Star.refl _, hs.1.trans (h.label _ _ hl).symm, hs.2⟩
-    | movRR hl _ _ | movRI hl _ | aluRR hl _ _ | aluRI hl _ | cmpRR hl _ _ | cmpRI hl _ =>
-      exact a64_straight_match h hl trivial (m := m) rfl hs
+      obtain ⟨hb, ha, haddr⟩ := h.label _ _ hl
+      have hr := (a64_fused_match_boundary hb).mp hs
+      exact ⟨s, Star.refl _, (a64_fused_match_boundary ha).mpr ⟨hr.1.trans haddr.symm, hr.2⟩⟩
+    | movRR hl _ _ | movRI hl _ | aluRR hl _ _ | aluRI hl _ | shift hl _ | load hl _ _ | store hl _ _ | lea hl _ _
+    | cmpRR hl _ _ | cmpRI hl _ | mulOvf hl _ _ =>
+      exact a64_straight_match h hl trivial hs trivial
+    | setCC hl _ hc =>
+      obtain ⟨s', run, rel⟩ := a64_straight_match h hl trivial hs (by simp [EffPre, hc])
+      simp only [effOp, hc] at rel
+      exact ⟨s', run, rel⟩
     | jmp hj ht =>
-      obtain ⟨w, d, hf, hd, hb⟩ := h.jmp _ _ hj
-      have hpc := hs.1
+      obtain ⟨hb, w, d, hf, hd, htgt⟩ := h.jmp _ _ hj
+      have hr := (a64_fused_match_boundary hb).mp hs
+      have hpc := hr.1
       exact ⟨{ s with pc := _ }, star_one (a64_step (hpc.symm ▸ hf) hd
-        (ExecA64.branch (hpc.symm ▸ hb _ ht))), rfl, hs.2⟩
-    | jccTaken hj hflags hc ht =>
-      obtain ⟨w, d, hf, hd, _, hb⟩ := h.jcc _ _ _ hj
-      have hpc := hs.1
-      have hc' := condHolds_sub _ _ _ _ hc
-      rw [← hs.2.2 _ _ hflags, ← condBits_eq hc] at hc'
+        (ExecA64.branch (hpc.symm ▸ htgt _ ht))),
+        (a64_fused_match_boundary (h.label _ _ ht).1).mpr ⟨rfl, hr.2⟩⟩
+    | jccTaken hj hc ht =>
+      obtain ⟨hb, _, w, d, hf, hd, _, htgt⟩ := h.jcc _ _ _ hj
+      have hr := (a64_fused_match_boundary hb).mp hs
+      have hpc := hr.1
+      have hc' := a64_condition hr.2 hc
       exact ⟨{ s with pc := _ }, star_one (a64_step (hpc.symm ▸ hf) hd
-        (ExecA64.bcondTaken hc' (hpc.symm ▸ hb _ ht))), rfl, hs.2⟩
-    | jccNot hj hflags hc =>
-      obtain ⟨w, d, hf, hd, hnext, _⟩ := h.jcc _ _ _ hj
-      have hpc := hs.1
-      have hc' := condHolds_sub _ _ _ _ hc
-      rw [← hs.2.2 _ _ hflags, ← condBits_eq hc] at hc'
+        (ExecA64.bcondTaken hc' (hpc.symm ▸ htgt _ ht))),
+        (a64_fused_match_boundary (h.label _ _ ht).1).mpr ⟨rfl, hr.2⟩⟩
+    | jccNot hj hc =>
+      obtain ⟨hb, ha, w, d, hf, hd, hnext, _⟩ := h.jcc _ _ _ hj
+      have hr := (a64_fused_match_boundary hb).mp hs
+      have hpc := hr.1
+      have hc' := a64_condition hr.2 hc
       exact ⟨s.adv, star_one (a64_step (hpc.symm ▸ hf) hd (ExecA64.bcondNot hc')),
-        by change s.pc + 4 = addr (m.pc + 1); rw [hpc, hnext], hs.2⟩
+        (a64_fused_match_boundary ha).mpr
+          ⟨by change s.pc + 4 = addr (m.pc + 1); rw [hpc, hnext], hr.2⟩⟩
   · intro _ _ _ _ hfin
     exact False.elim hfin
 

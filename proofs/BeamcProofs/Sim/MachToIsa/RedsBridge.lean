@@ -21,7 +21,7 @@ theorem a64_quiet_instructions {code costs R addr m s s' n}
     (by rintro _ _ ⟨w, i, hf, hd, _, he⟩; exact a64_step hf hd he)
     (fun _ _ _ he => a64_reduction_steps he) h
   change n ≤ redsNat (s.x 27) * (R + 1) + R at hn
-  rw [hmatch.2.1 27 (by norm_num [A64Reg])] at hn
+  rw [hmatch.2.regs 27 (by norm_num [A64Reg])] at hn
   exact ⟨insns, by omega, hr⟩
 
 theorem x86_quiet_instructions {code costs R addr m s s' n}
@@ -35,7 +35,7 @@ theorem x86_quiet_instructions {code costs R addr m s s' n}
     (by rintro _ _ ⟨bs, i, hf, hd, _, he⟩; exact x86_step hf hd he)
     (fun _ _ _ he => x86_reduction_steps he) h
   change n ≤ redsNat (s.r 14) * (R + 1) + R at hn
-  rw [hmatch.2.1 14 (by decide)] at hn
+  rw [hmatch.2.regs 14 (by decide)] at hn
   exact ⟨insns, by omega, hr⟩
 
 end BeamcProofs.Sim

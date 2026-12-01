@@ -13,7 +13,7 @@ namespace BeamcProofs.Sim
 open beamc_core
 
 /-- Machine-level meaning of the integer conditions after comparing `a` with `b`
-(`CmpRR`/`CmpRI`, or `AluRR`/`AluRI` `Sub`). Float/overflow conditions are not defined here. -/
+(`CmpRR`/`CmpRI`, or `AluRR`/`AluRI` `Sub`). -/
 def cmpCond : mach.Cond → BitVec 64 → BitVec 64 → Option Bool
   | .Eq, a, b => some (decide (a = b))
   | .Ne, a, b => some (decide (a ≠ b))
@@ -25,6 +25,8 @@ def cmpCond : mach.Cond → BitVec 64 → BitVec 64 → Option Bool
   | .Ule, a, b => some (a.ule b)
   | .Ugt, a, b => some (b.ult a)
   | .Uge, a, b => some (b.ule a)
+  | .Ovf, a, b => some (decide ((a - b).toInt ≠ a.toInt - b.toInt))
+  | .NoOvf, a, b => some (decide ((a - b).toInt = a.toInt - b.toInt))
   | _, _, _ => none
 
 /-- NZCV condition flags. -/
@@ -76,6 +78,8 @@ def a64Cond : mach.Cond → BitVec 4
   | .Lt => 11
   | .Gt => 12
   | .Le => 13
+  | .Ovf => 6
+  | .NoOvf => 7
   | _ => 14
 
 theorem toInt_cond (x : BitVec 64) :
@@ -95,6 +99,17 @@ theorem subFlags_z (a b : BitVec 64) : (subFlags a b).z = decide (a = b) := by
   · have : a - b ≠ 0#64 := fun h' => h (by
       have := congrArg (· + b) h'; simpa using this)
     simp [h, this]
+
+theorem subFlags_v (a b : BitVec 64) :
+    (subFlags a b).v = decide ((a - b).toInt ≠ a.toInt - b.toInt) := by
+  have hb : (~~~b).toInt = -b.toInt - 1 := by
+    rw [toInt_cond (~~~b), toInt_cond b, BitVec.toNat_not]
+    have := b.isLt
+    split_ifs <;> omega
+  simp only [subFlags, awcFlags, ↓reduceIte, sub_res, hb]
+  congr 1
+  apply propext
+  omega
 
 theorem subFlags_c (a b : BitVec 64) : (subFlags a b).c = decide (b.toNat ≤ a.toNat) := by
   simp only [subFlags, awcFlags, ↓reduceIte, BitVec.toNat_not]
@@ -119,21 +134,32 @@ theorem subFlags_nv (a b : BitVec 64) :
 `mach::Cond` holds exactly when the machine-level comparison does. -/
 theorem condHolds_sub (c : mach.Cond) (a b : BitVec 64) (r : Bool) (h : cmpCond c a b = some r) :
     condHolds (subFlags a b) (a64Cond c) = r := by
-  have nv := subFlags_nv a b
-  have nv' := subFlags_nv b a
-  cases c <;> simp only [cmpCond, reduceCtorEq, Option.some.injEq] at h <;> subst h <;>
-    simp only [condHolds, a64Cond] <;> norm_num <;>
-    simp only [subFlags_z, subFlags_c, Bool.beq_eq_decide_eq, BitVec.slt, BitVec.sle, BitVec.ult,
-      BitVec.ule, nv] <;>
-    (by_cases hab : a = b
-     · subst hab; simp
-     · have h1 : a.toInt ≠ b.toInt := fun h => hab (BitVec.toInt_inj.mp h)
-       have h2 : a.toNat ≠ b.toNat := fun h => hab (BitVec.eq_of_toNat_eq h)
-       try simp only [hab, decide_false, Bool.false_or, Bool.not_false, Bool.true_and]
-       rw [Bool.eq_iff_iff]
-       simp only [Bool.not_eq_true', decide_eq_true_eq, decide_eq_false_iff_not, Bool.or_false,
-         Bool.and_true]
-       omega)
+  cases c with
+  | Ovf =>
+    change (subFlags a b).v = r
+    exact (subFlags_v a b).trans (Option.some.inj h)
+  | NoOvf =>
+    change (!(subFlags a b).v) = r
+    have hn : (!(subFlags a b).v) = decide ((a - b).toInt = a.toInt - b.toInt) := by
+      by_cases hz : (a - b).toInt = a.toInt - b.toInt <;> simp [subFlags_v, hz]
+    exact hn.trans (Option.some.inj h)
+  | _ =>
+    have nv := subFlags_nv a b
+    have nv' := subFlags_nv b a
+    simp only [cmpCond, reduceCtorEq, Option.some.injEq] at h <;> subst h <;>
+      simp only [condHolds, a64Cond] <;> norm_num <;>
+      simp only [subFlags_z, subFlags_c, Bool.beq_eq_decide_eq, BitVec.slt, BitVec.sle, BitVec.ult,
+        BitVec.ule, nv]
+    all_goals
+      by_cases hab : a = b
+      · subst hab; simp
+      · have h1 : a.toInt ≠ b.toInt := fun h => hab (BitVec.toInt_inj.mp h)
+        have h2 : a.toNat ≠ b.toNat := fun h => hab (BitVec.eq_of_toNat_eq h)
+        try simp only [hab, decide_false, Bool.false_or, Bool.not_false, Bool.true_and]
+        rw [Bool.eq_iff_iff]
+        simp only [Bool.not_eq_true', decide_eq_true_eq, decide_eq_false_iff_not, Bool.or_false,
+          Bool.and_true]
+        omega
 
 /-- `cmn a, #k` / `adds _, a, #k` sets the same flags as `cmp a, #-k` for `0 < k < 2^63`. -/
 theorem addFlags_eq_subFlags_neg (a k : BitVec 64) (hk0 : 0 < k.toNat) (hk : k.toNat < 2 ^ 63) :

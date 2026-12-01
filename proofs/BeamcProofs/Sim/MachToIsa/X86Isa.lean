@@ -1,5 +1,6 @@
 /- Register and local-branch semantics for the x86-64 integer fragment. -/
 import BeamcProofs.EncodeX86.MovImm
+import BeamcProofs.EncodeX86.Shift
 import BeamcProofs.Sim.MachToIsa
 
 open Aeneas Aeneas.Std
@@ -25,7 +26,7 @@ def x86AluFlags (op : mach.AluOp) (a b : BitVec 64) : X86Flags :=
   match op with
   | .Add => let f := addFlags a b; ⟨f.n, f.z, f.c, f.v⟩
   | .Sub => x86SubFlags a b
-  | .Mul => let ov := decide (r.toInt ≠ a.toInt * b.toInt); ⟨false, false, ov, ov⟩
+  | .Mul => let ov := mulOverflow64 a b; ⟨false, false, ov, ov⟩
   | _ => ⟨r.msb, decide (r = 0), false, false⟩
 
 /-- Branch conditions for the modeled flags. The parity-dependent conditions are omitted. -/
@@ -56,11 +57,32 @@ structure X86St where
   pc : Nat
   r : Nat → BitVec 64
   flags : X86Flags
+  mem : Memory := fun _ => 0
 
 def X86St.adv (s : X86St) (n : Nat) : X86St := { s with pc := s.pc + n }
 
 def X86St.write (s : X86St) (r : BitVec 4) (v : BitVec 64) : X86St :=
   { s with r := Function.update s.r r.toNat v }
+
+def X86St.writeLow8 (s : X86St) (d : BitVec 4) (v : BitVec 8) : X86St :=
+  s.write d ((s.r d.toNat &&& ~~~(255#64)) ||| v.setWidth 64)
+
+def X86St.addr (s : X86St) (base : BitVec 4) (off : BitVec 32) : BitVec 64 :=
+  s.r base.toNat + off.signExtend 64
+
+def X86St.shift (s : X86St) (op : mach.ShiftOp) (d : BitVec 4) (amt : BitVec 8) : X86St :=
+  let n := amt.toNat % 64
+  let a := s.r d.toNat
+  let r := shiftVal op a n
+  if n = 0 then s else
+    let cf := match op with
+      | .Shl => a.getLsbD (64 - n)
+      | _ => a.getLsbD (n - 1)
+    let ov := n == 1 && (match op with
+      | .Shl => r.msb != cf
+      | .Shr => a.msb
+      | .Sar => false)
+    { s.write d r with flags := ⟨r.msb, decide (r = 0), cf, ov⟩ }
 
 def X86St.alu (s : X86St) (op : mach.AluOp) (d : BitVec 4) (b : BitVec 64) : X86St :=
   let a := s.r d.toNat
@@ -102,6 +124,24 @@ inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
   | cmpRI {n s a v opcode bytes} : x86Imm opcode bytes = some v →
       ExecX86 n s ⟨0, true, [opcode], 7, some (.reg a), bytes⟩
         (({ s with flags := x86SubFlags (s.r a.toNat) v }).adv n)
+  | setCC {n s cc d r} : cc.toNat < 16 → (d.toNat < 4 ∨ 8 ≤ d.toNat ∨ n = 4) →
+      x86CondHolds s.flags cc = some r →
+      ExecX86 n s ⟨0, false, [0x0F, 0x90#8 + cc], 0, some (.reg d), []⟩
+        ((s.writeLow8 d (if r then 1 else 0)).adv n)
+  | movzx8 {n s d r} : ExecX86 n s ⟨0, true, [0x0F, 0xB6], d, some (.reg r), []⟩
+      ((s.write d (((s.r r.toNat).setWidth 8).setWidth 64)).adv n)
+  | load64 {n s d b off} :
+      ExecX86 n s ⟨0, true, [0x8B], d, some (.mem b off), []⟩
+        ((s.write d (s.mem.read64 (s.addr b off))).adv n)
+  | store64 {n s r b off} :
+      ExecX86 n s ⟨0, true, [0x89], r, some (.mem b off), []⟩
+        (({ s with mem := s.mem.write64 (s.addr b off) (s.r r.toNat) }).adv n)
+  | lea64 {n s d b off} :
+      ExecX86 n s ⟨0, true, [0x8D], d, some (.mem b off), []⟩
+        ((s.write d (s.addr b off)).adv n)
+  | shift {n s op d amt} :
+      ExecX86 n s ⟨0, true, [0xC1], (shiftDigit op).bv.setWidth 4, some (.reg d), [amt]⟩
+        ((s.shift op d amt).adv n)
   | jmp {n s a b c d t} : x86Target s.pc n (le32val a b c d) = some t →
       ExecX86 n s ⟨0, false, [0xE9], 0, none, [a, b, c, d]⟩ { s with pc := t }
   | jccTaken {n s cc a b c d t} : cc.toNat < 16 → x86CondHolds s.flags cc = some true →

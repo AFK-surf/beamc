@@ -25,9 +25,9 @@ theorem example_x86_correct :
     hf example_labels (by change 10 < U32.max; scalar_tac) (by decide)
   let i0 := x86Init (fun _ => 0) exampleMachine
   have hi : X86Match addr exampleMachine i0 := by
-    refine ⟨hzero.symm, (x86Init_match (fun _ => 0) exampleMachine).2⟩
+    refine ⟨hzero.symm, (x86Init_match (fun _ => 0) exampleMachine rfl).2⟩
   obtain ⟨t, ht, hreg⟩ := hsim.trace_preserved example_op_run i0 hi
-  have hv : t.r 0 = 42 := hreg.2.1 0 (by decide)
+  have hv : t.r 0 = 42 := hreg.2.regs 0 (by decide)
   exact ⟨out, e, t.pc, he, hb, example_raw_correct (I := x86LTS e.buf.val) X86St.pc (fun (s : X86St) => s.r 0) ht hv⟩
 
 end BeamcProofs.Sim.EndToEnd

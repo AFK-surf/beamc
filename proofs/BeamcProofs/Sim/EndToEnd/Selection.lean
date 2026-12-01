@@ -38,16 +38,20 @@ structure Aligned {legal} (sel : Selection legal) (s : SsaToMach.State) (m : MSt
     integerBits v = some (m.regs r)
 
 def initialMachine {legal} (sel : Selection legal) (s : SsaToMach.State) : MState :=
-  ⟨sel.index s.point, fun r =>
-    if r = sel.redsReg then BitVec.ofNat 64 (s.redsLeft + 1)
-    else ((s.bank (.gpr r)).bind integerBits).getD 0, none⟩
+  { pc := sel.index s.point
+    regs := fun r =>
+      if r = sel.redsReg then BitVec.ofNat 64 (s.redsLeft + 1)
+      else ((s.bank (.gpr r)).bind integerBits).getD 0
+    flags := none }
 
 theorem initialMachine_aligned {legal} {sel : Selection legal} {s} (h : Representable sel s) :
     Aligned sel s (initialMachine sel s) := by
-  refine ⟨rfl, h.1, by simp [initialMachine], ?_⟩
-  intro r hr v hv
-  obtain ⟨bits, hbits⟩ := h.2 r hr v hv
-  simp [initialMachine, (sel.liveLegal _ _ hr).2, hv, hbits]
+  refine ⟨rfl, h.1, ?_, ?_⟩
+  · exact if_pos rfl
+  · intro r hr v hv
+    obtain ⟨bits, hbits⟩ := h.2 r hr v hv
+    simpa only [initialMachine, if_neg (sel.liveLegal _ _ hr).2, hv,
+      Option.bind_some, hbits, Option.getD_some] using hbits
 
 /-- A local certificate relates each reachable allocated step to concrete integer
 ops. Its invariant can include reference-only entry and return administration. -/

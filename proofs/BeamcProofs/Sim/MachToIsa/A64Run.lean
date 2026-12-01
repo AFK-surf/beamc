@@ -4,6 +4,7 @@ steps from decoded words, and the `mov_imm` materialisation sequence (`MovRun`) 
 the machine.
 -/
 import BeamcProofs.Sim.MachToIsa.A64Isa
+import BeamcProofs.Sim.MachToIsa.Effects
 
 open Aeneas Aeneas.Std
 
@@ -44,10 +45,6 @@ theorem star_trans0 {L : LTS} {s1 s2 s3 : L.St} (h1 : Star L s1 [] s2) (h2 : Sta
   simpa using Star.trans h1 h2
 
 /-! ## `mov_imm` on the machine -/
-
-theorem update_update (f : Nat → BitVec 64) (d : Nat) (a b : BitVec 64) :
-    Function.update (Function.update f d a) d b = Function.update f d b := by
-  funext k; by_cases h : k = d <;> simp [Function.update, h]
 
 /-- Executing the `mov_imm` words (`movz`/`movn`/`movk`/`orr Xd, xzr, #bm`, all writing `Xd`,
 `d ≠ 31`) leaves exactly the `MovRun` value in `Xd` and touches nothing else (no flags). -/

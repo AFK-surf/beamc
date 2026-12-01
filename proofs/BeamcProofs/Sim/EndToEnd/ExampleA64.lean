@@ -22,16 +22,16 @@ theorem example_a64_correct :
     change A64Reg 0
     unfold A64Reg
     decide
-  have hn : ∀ (i : Nat) d s, exampleOps.val[i]? = some (.MovRR d s) → NoFuse d (exampleOps.val[i + 1]?) := by
-    intro i d s h
-    cases example_ops_get h
-  obtain ⟨out, e, addr, he, hb, hzero, hsim⟩ := a64_emit_ops_sim e0 exampleOps 0#u32 0#usize 0#u32
-    hf example_labels hn (by change 20 < U32.max; scalar_tac) (by decide)
+  obtain ⟨out, e, addr, pending, he, hb, hzero, hfirst, hlast, hsim⟩ :=
+    a64_emit_ops_sim e0 exampleOps 0#u32 0#usize 0#u32
+      hf example_labels (by change 20 < U32.max; scalar_tac) (by decide)
   let i0 := a64Init (fun _ => 0) exampleMachine
-  have hi : A64Match addr exampleMachine i0 := by
-    refine ⟨hzero.symm, (a64Init_match (fun _ => 0) exampleMachine).2⟩
+  have hi : A64FusedMatch addr pending exampleMachine i0 :=
+    (a64_fused_match_boundary hfirst).mpr ⟨hzero.symm, (a64Init_match (fun _ => 0) exampleMachine rfl).2⟩
   obtain ⟨t, ht, hreg⟩ := hsim.trace_preserved example_op_run i0 hi
-  have hv : t.x 0 = 42 := hreg.2.1 0 (by unfold A64Reg; decide)
+  have hout : A64Match addr (exampleMachine.set 0 42).adv t :=
+    (a64_fused_match_boundary hlast).mp hreg
+  have hv : t.x 0 = 42 := hout.2.regs 0 (by unfold A64Reg; decide)
   exact ⟨out, e, t.pc, he, hb, example_raw_correct (I := a64LTS e.buf.val) A64St.pc (fun (s : A64St) => s.x 0) ht hv⟩
 
 end BeamcProofs.Sim.EndToEnd

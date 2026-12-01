@@ -20,6 +20,7 @@ structure A64St where
   x : Nat → BitVec 64
   sp : BitVec 64
   nzcv : NZCV
+  mem : Memory := fun _ => 0
 
 namespace A64St
 
@@ -35,6 +36,10 @@ def wsp (s : A64St) (r : Reg) (v : BitVec 64) : A64St :=
   if r = 31 then { s with sp := v } else { s with x := Function.update s.x r.toNat v }
 def adv (s : A64St) : A64St := { s with pc := s.pc + 4 }
 def setF (s : A64St) (f : NZCV) : A64St := { s with nzcv := f }
+
+def transfer64 (s : A64St) (load : Bool) (rt : Reg) (p : BitVec 64) : A64St :=
+  if load then s.wz rt (s.mem.read64 p)
+  else { s with mem := s.mem.write64 p (s.rz rt) }
 
 end A64St
 
@@ -90,6 +95,22 @@ inductive ExecA64 : A64St → Inst → A64St → Prop where
   | mulAdd {s sub rd rn rm ra} :
       ExecA64 s (.mulAdd sub rd rn rm ra)
         (s.wz rd (if sub then s.rz ra - s.rz rn * s.rz rm else s.rz ra + s.rz rn * s.rz rm)).adv
+  | smulh {s rd rn rm} : ExecA64 s (.smulh rd rn rm)
+      (s.wz rd (signedHigh64 (s.rz rn) (s.rz rm))).adv
+  | csinc {s rd rn rm c} : ExecA64 s (.csinc rd rn rm c)
+      (s.wz rd (if condHolds s.nzcv c then s.rz rn else s.rz rm + 1)).adv
+  | ldStImm {s load rt rn off} :
+      ExecA64 s (.ldStImm load false rt rn off) (s.transfer64 load rt (s.rsp rn + off.setWidth 64 * 8)).adv
+  | ldStUnscaled {s load rt rn off} :
+      ExecA64 s (.ldStUnscaled load false rt rn off)
+        (s.transfer64 load rt (s.rsp rn + off.signExtend 64)).adv
+  | ldStReg {s load rt rn rm} :
+      ExecA64 s (.ldStReg load false rt rn rm) (s.transfer64 load rt (s.rsp rn + s.rz rm)).adv
+  | bitfieldLsl {s rd rn n} :
+      ExecA64 s (.bitfield false rd rn (0#6 - n) (63#6 - n)) (s.wz rd (s.rz rn <<< n.toNat)).adv
+  | bitfieldRight {s signed rd rn n} :
+      ExecA64 s (.bitfield signed rd rn n 63)
+        (s.wz rd (if signed then (s.rz rn).sshiftRight n.toNat else s.rz rn >>> n.toNat)).adv
   | branch {s imm26 t} : brTarget s.pc imm26.toInt = some t →
       ExecA64 s (.branch false imm26) { s with pc := t }
   | bcondTaken {s cond imm19 t} : condHolds s.nzcv cond = true →

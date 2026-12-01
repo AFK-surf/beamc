@@ -3,10 +3,8 @@
 of the encoders) to the encoded ISA bytes.
 
 * `MachStep` / `machLTS`: small-step semantics of a function's `MachOp`s (the **integer
-  fragment**: `Label`, GPR `MovRR`, `MovRI`, `AluRR`, `AluRI`, `CmpRR`, `CmpRI`, `Jmp`, `Jcc`
-  with the integer conditions). Every other op (memory, calls, runtime calls, floats, shifts,
-  ...) has no step in this model yet, so the simulation obligation for it is vacuous: the
-  theorems built on this file cover exactly the fragment above.
+  fragment**: `Label`, GPR `MovRR`, `MovRI`, `Load`, `Store`, `Lea`, `AluRR`, `AluRI`, `Shift`, `MulOvf`, `CmpRR`, `CmpRI`, `SetCC`, `Jmp`, `Jcc`
+  with the integer conditions). Every other op is outside this fragment.
 * Flags are the operands of the last compare / subtraction (`cmpCond`), which is how both
   backends' condition codes are read (`Flags.condHolds_sub`).
 * `RedsContractCost` / `mach_bounded_preemption_cost`: the reduction contract with the real
@@ -15,6 +13,8 @@ of the encoders) to the encoded ISA bytes.
 -/
 import BeamcProofs.Spec.MachSpec
 import BeamcProofs.Sim.MachToIsa.Flags
+import BeamcProofs.Sim.MachToIsa.Memory
+import BeamcProofs.Sim.MachToIsa.SignedMultiply
 
 open Aeneas Aeneas.Std
 
@@ -30,6 +30,8 @@ structure MState where
   pc : Nat
   regs : Nat → BitVec 64
   flags : Option (BitVec 64 × BitVec 64)
+  mem : Memory := fun _ => 0
+  mulOverflow : Option Bool := none
 
 def MState.set (m : MState) (r : Nat) (v : BitVec 64) : MState :=
   { m with regs := Function.update m.regs r v }
@@ -38,7 +40,7 @@ def MState.set (m : MState) (r : Nat) (v : BitVec 64) : MState :=
 def MState.adv (m : MState) : MState := { m with pc := m.pc + 1 }
 
 def MState.setFlags (m : MState) (f : Option (BitVec 64 × BitVec 64)) : MState :=
-  { m with flags := f }
+  { m with flags := f, mulOverflow := none }
 
 def MState.goto (m : MState) (k : Nat) : MState := { m with pc := k }
 
@@ -56,6 +58,43 @@ def aluFlags : mach.AluOp → BitVec 64 → BitVec 64 → Option (BitVec 64 × B
   | .Sub, a, b => some (a, b)
   | _, _, _ => none
 
+def MState.addr (m : MState) (base : Nat) (off : Std.I32) : BitVec 64 :=
+  m.regs base + off.bv.signExtend 64
+
+def MState.load64 (m : MState) (d base : Nat) (off : Std.I32) : MState :=
+  m.set d (m.mem.read64 (m.addr base off))
+
+def MState.store64 (m : MState) (src base : Nat) (off : Std.I32) : MState :=
+  { m with mem := m.mem.write64 (m.addr base off) (m.regs src) }
+
+/-- Both encoders mask the shift count to six bits for 64-bit operands. -/
+def shiftVal : mach.ShiftOp → BitVec 64 → Nat → BitVec 64
+  | .Shl, a, n => a <<< n
+  | .Shr, a, n => a >>> n
+  | .Sar, a, n => a.sshiftRight n
+
+def MState.shift (m : MState) (op : mach.ShiftOp) (d n : Nat) (amt : Std.U8) : MState :=
+  (m.set d (shiftVal op (m.regs n) (amt.val % 64))).setFlags none
+
+def MState.mulOvf (m : MState) (d src : Nat) : MState :=
+  let result := m.set d (m.regs d * m.regs src)
+  { result with
+    flags := none
+    mulOverflow := some (mulOverflow64 (m.regs d) (m.regs src)) }
+
+def MState.condition (m : MState) : mach.Cond → Option Bool
+  | .MulOvf => m.mulOverflow
+  | c => m.flags.bind (fun (a, b) => cmpCond c a b)
+
+theorem MState.condition_cmp (m : MState) (c : mach.Cond) (h : c ≠ .MulOvf) :
+    m.condition c = m.flags.bind (fun (a, b) => cmpCond c a b) := by
+  cases c <;> first | rfl | contradiction
+
+def MachIntCond (c : mach.Cond) : Prop :=
+  c = .MulOvf ∨ ∀ a b, (cmpCond c a b).isSome
+
+def boolWord (r : Bool) : BitVec 64 := if r then 1 else 0
+
 /-- `ops[k]` is `Label l`. -/
 def LabelAt (ops : List mach.MachOp) (l : Std.U32) (k : Nat) : Prop :=
   ops[k]? = some (.Label l)
@@ -70,21 +109,33 @@ inductive MachStep (ops : List mach.MachOp) : MState → MState → Prop where
       MachStep ops m (m.set d.val (m.regs s.val)).adv
   | movRI {m d imm} : ops[m.pc]? = some (.MovRI d imm) → IsGpr d →
       MachStep ops m (m.set d.val imm.bv).adv
+  | load {m d b off} : ops[m.pc]? = some (.Load d b off) → IsGpr d → IsGpr b →
+      MachStep ops m (m.load64 d.val b.val off).adv
+  | store {m r b off} : ops[m.pc]? = some (.Store r b off) → IsGpr r → IsGpr b →
+      MachStep ops m (m.store64 r.val b.val off).adv
+  | lea {m d b off} : ops[m.pc]? = some (.Lea d b off) → IsGpr d → IsGpr b →
+      MachStep ops m (m.set d.val (m.addr b.val off)).adv
   | aluRR {m op d s} : ops[m.pc]? = some (.AluRR op d s) → IsGpr d → IsGpr s →
       MachStep ops m ((m.set d.val (aluVal op (m.regs d.val) (m.regs s.val))).setFlags
         (aluFlags op (m.regs d.val) (m.regs s.val))).adv
   | aluRI {m op d imm} : ops[m.pc]? = some (.AluRI op d imm) → IsGpr d →
       MachStep ops m ((m.set d.val (aluVal op (m.regs d.val) (imm.bv.signExtend 64))).setFlags
         (aluFlags op (m.regs d.val) (imm.bv.signExtend 64))).adv
+  | mulOvf {m d r} : ops[m.pc]? = some (.MulOvf d r) → IsGpr d → IsGpr r →
+      MachStep ops m (m.mulOvf d.val r.val).adv
+  | shift {m op d amt} : ops[m.pc]? = some (.Shift op d amt) → IsGpr d →
+      MachStep ops m (m.shift op d.val d.val amt).adv
   | cmpRR {m a b} : ops[m.pc]? = some (.CmpRR a b) → IsGpr a → IsGpr b →
       MachStep ops m (m.setFlags (some (m.regs a.val, m.regs b.val))).adv
   | cmpRI {m a imm} : ops[m.pc]? = some (.CmpRI a imm) → IsGpr a →
       MachStep ops m (m.setFlags (some (m.regs a.val, imm.bv.signExtend 64))).adv
+  | setCC {m c d r} : ops[m.pc]? = some (.SetCC c d) → IsGpr d → m.condition c = some r →
+      MachStep ops m (m.set d.val (boolWord r)).adv
   | jmp {m l k} : ops[m.pc]? = some (.Jmp l) → LabelAt ops l k → MachStep ops m (m.goto k)
-  | jccTaken {m c l k a b} : ops[m.pc]? = some (.Jcc c l) → m.flags = some (a, b) →
-      cmpCond c a b = some true → LabelAt ops l k → MachStep ops m (m.goto k)
-  | jccNot {m c l a b} : ops[m.pc]? = some (.Jcc c l) → m.flags = some (a, b) →
-      cmpCond c a b = some false → MachStep ops m m.adv
+  | jccTaken {m c l k} : ops[m.pc]? = some (.Jcc c l) → m.condition c = some true →
+      LabelAt ops l k → MachStep ops m (m.goto k)
+  | jccNot {m c l} : ops[m.pc]? = some (.Jcc c l) → m.condition c = some false →
+      MachStep ops m m.adv
 
 /-- The machine code of one function as an LTS (no observable events and no final states in
 the integer fragment). -/

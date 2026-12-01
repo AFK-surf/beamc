@@ -13,7 +13,7 @@ structure A64Recorded (st : OpsState) (k : Nat) (p l : Std.U32) (cc : Option mac
   label : st.fix_label.val[k]? = some l
   kind : st.fix_kind.val[k]? = some (a64FixKind cc)
 
-theorem A64Emission.fix_arrays {op e st e' st'} (h : A64Emission op e st e' st') :
+theorem A64Emission.fix_arrays {op e st e' st' phaseIn phaseOut} (h : A64Emission op e st e' st' phaseIn phaseOut) :
     ∃ pos labels kinds, st'.fix_pos.val = st.fix_pos.val ++ pos ∧
       st'.fix_label.val = st.fix_label.val ++ labels ∧ st'.fix_kind.val = st.fix_kind.val ++ kinds ∧
       pos.length = labels.length ∧ pos.length = kinds.length := by
@@ -22,8 +22,8 @@ theorem A64Emission.fix_arrays {op e st e' st'} (h : A64Emission op e st e' st')
   | straight => exact ⟨[], [], [], by simp⟩
   | branch _ _ hp hl hk _ _ _ _ _ => exact ⟨[_], [_], [_], hp, hl, hk, rfl, rfl⟩
 
-theorem A64Recorded.extend {e e' op st st' k p l cc} (old : A64Recorded st k p l cc)
-    (h : A64Emission op e st e' st') : A64Recorded st' k p l cc := by
+theorem A64Recorded.extend {e e' op st st' k p l cc phaseIn phaseOut} (old : A64Recorded st k p l cc)
+    (h : A64Emission op e st e' st' phaseIn phaseOut) : A64Recorded st' k p l cc := by
   obtain ⟨pos, labels, kinds, hp, hl, hk, _, _⟩ := h.fix_arrays
   have get_lt {α} {xs : List α} {x : α} (hx : xs[k]? = some x) : k < xs.length := by
     by_contra hn
@@ -57,7 +57,7 @@ theorem A64History.keep_fix {ops start finish} (h : A64History ops ops.length st
     have hlt : j < ops.length := by omega
     exact (ih (by omega)).extend (h.step j ops[j] hlt (List.getElem?_eq_getElem hlt))
 
-private theorem branch_emission {e st e' st' cc l} (he : A64Emission (localBranchOp cc l) e st e' st') :
+private theorem branch_emission {e st e' st' cc l phaseIn phaseOut} (he : A64Emission (localBranchOp cc l) e st e' st' phaseIn phaseOut) :
     ∃ p : Std.U32, p.val = e.buf.val.length ∧ e'.buf.val = e.buf.val ++ le32 (a64Placeholder cc) ∧
       st'.fix_pos.val = st.fix_pos.val ++ [p] ∧ st'.fix_label.val = st.fix_label.val ++ [l] ∧
       st'.fix_kind.val = st.fix_kind.val ++ [a64FixKind cc] := by
@@ -69,7 +69,7 @@ private theorem branch_emission {e st e' st' cc l} (he : A64Emission (localBranc
     obtain ⟨rfl, rfl⟩ := branch_op_inj heq
     exact ⟨p, vp, hb, hp, hl, hk⟩
 
-private theorem fix_pos_update {op e st e' st'} (he : A64Emission op e st e' st') :
+private theorem fix_pos_update {op e st e' st' phaseIn phaseOut} (he : A64Emission op e st e' st' phaseIn phaseOut) :
     st'.fix_pos.val = st.fix_pos.val ∨
       ∃ cc l p, op = localBranchOp cc l ∧ st'.fix_pos.val = st.fix_pos.val ++ [p] := by
   cases he with

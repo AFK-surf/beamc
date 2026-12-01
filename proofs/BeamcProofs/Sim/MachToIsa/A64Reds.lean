@@ -12,7 +12,8 @@ open beamc_core BeamcProofs.A64 BeamcProofs.Spec.Mach
 def a64WrittenReg : Inst → Option Reg
   | .movWide _ d _ _ | .addSubImm _ _ _ d _ _ | .addSubReg _ _ _ d _ _ _
   | .addExt d _ _ | .logicReg _ _ d _ _ _ | .logicImm _ d _ _
-  | .mulAdd _ d _ _ _ => some d
+  | .mulAdd _ d _ _ _ | .bitfield _ d _ _ _ | .smulh d _ _ | .csinc d _ _ _ => some d
+  | .ldStImm true false d _ _ | .ldStUnscaled true false d _ _ | .ldStReg true false d _ _ => some d
   | _ => none
 
 private theorem wz_keep_reds (s : A64St) (d : Reg) (v : BitVec 64) (hd : d ≠ 27) :
@@ -27,6 +28,12 @@ private theorem wsp_keep_reds (s : A64St) (d : Reg) (v : BitVec 64) (hd : d ≠ 
   unfold A64St.wsp
   split <;> simp [Function.update, hn]
 
+private theorem transfer_keep_reds (s : A64St) (load : Bool) (rt : Reg) (p : BitVec 64)
+    (h : load = true → rt ≠ 27) : (s.transfer64 load rt p).x 27 = s.x 27 := by
+  cases load
+  · rfl
+  · exact wz_keep_reds _ _ _ (h rfl)
+
 private theorem exec_keep_reds {s i s'} (he : ExecA64 s i s') (hi : a64WrittenReg i ≠ some 27) :
     s'.x 27 = s.x 27 := by
   cases he <;> simp only [a64WrittenReg, ne_eq, Option.some.injEq] at hi <;>
@@ -35,6 +42,9 @@ private theorem exec_keep_reds {s i s'} (he : ExecA64 s i s') (hi : a64WrittenRe
     | rfl
     | exact wz_keep_reds _ _ _ hi
     | exact wsp_keep_reds _ _ _ hi
+    | (apply transfer_keep_reds
+       intro h; subst_vars
+       simpa [a64WrittenReg] using hi)
     | (split <;> first | exact wz_keep_reds _ _ _ hi | exact wsp_keep_reds _ _ _ hi)
 
 private def a64Debit (s : A64St) (imm : BitVec 12) : A64St :=

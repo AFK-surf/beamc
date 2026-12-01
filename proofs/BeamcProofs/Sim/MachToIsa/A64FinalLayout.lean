@@ -8,8 +8,8 @@ namespace BeamcProofs.Sim
 
 open beamc_core BeamcProofs BeamcProofs.A64
 
-private theorem straight_emission {op e e' st st'} (h : A64Emission op e st e' st') (hs : Straight op) :
-    ∃ ws, e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ BlockA64 ws (effOp op) := by
+private theorem straight_emission {op e e' st st' phaseIn phaseOut} (h : A64Emission op e st e' st' phaseIn phaseOut) (hs : Straight op) :
+    ∃ ws, e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ A64StraightEffect op phaseIn phaseOut ws := by
   cases h with
   | label => exact False.elim hs
   | @branch cc _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => cases cc <;> exact False.elim hs
@@ -33,9 +33,10 @@ theorem a64_layout_after_patch {ops start finish} (h : A64History ops ops.length
     (hl : start.2.fix_label.val.length = start.2.fix_pos.val.length)
     (hk : start.2.fix_kind.val.length = start.2.fix_pos.val.length)
     (r : A64Plan h) {code : List Std.U8} (hp : A64Patched r.fixups finish.2.fix_pos.val.length code) :
-    A64Layout ops code h.addr := by
+    A64Layout ops code h.addr h.pending := by
   have branch (i : Nat) (cc : Option mach.Cond) (l : Std.U32)
       (hop : ops[i]? = some (localBranchOp cc l)) :
+      h.pending i = none ∧ h.pending (i + 1) = none ∧
       ∃ b : Fin finish.2.fix_pos.val.length,
         (r b).pos.val = h.addr i ∧ (r b).cond = cc ∧ (r b).label = l ∧
         h.addr (i + 1) = h.addr i + 4 ∧
@@ -50,12 +51,14 @@ theorem a64_layout_after_patch {ops start finish} (h : A64History ops ops.length
     have hcode := hp.words b.val b.isLt
     have hb : b.val < finish.2.fix_pos.val.length := b.isLt
     simp only [A64Fixups.word, A64Plan.fixups, dite_eq_left hb, hc, hv, vp] at hcode
-    exact ⟨b, hv.trans vp, hc, hla, hn, hcode⟩
+    have phase := (h.step i _ hi hop).control_phase (by cases cc <;> exact id)
+    exact ⟨phase.1, phase.2, b, hv.trans vp, hc, hla, hn, hcode⟩
   constructor
   · intro i l hget
     obtain ⟨_, _, _, hsame⟩ := h.label_at hget
       (fun j hj => hlabels.unique _ _ _ hj hget) (hlabels.inRange _ _ hget)
-    exact hsame
+    have phase := (h.step i _ (getSome_lt hget) hget).control_phase id
+    exact ⟨phase.1, phase.2, hsame⟩
   · intro i op hget hs
     have hi := getSome_lt hget
     obtain ⟨ws, hb, hblock⟩ := straight_emission (h.step i op hi hget) hs
@@ -88,9 +91,9 @@ theorem a64_layout_after_patch {ops start finish} (h : A64History ops ops.length
       rw [hn, ← b.addrPos] at hm
       omega
   · intro i l hj
-    obtain ⟨b, vp, hc, hl, _, hw⟩ := branch i none l hj
+    obtain ⟨hbefore, _, b, vp, hc, hl, _, hw⟩ := branch i none l hj
     let d := BitVec.ofInt 32 (r b).disp
-    refine ⟨a64PatchedWord none d, d.setWidth 26, codeAt_head hw, decode_patched_b d, ?_⟩
+    refine ⟨hbefore, a64PatchedWord none d, d.setWidth 26, codeAt_head hw, decode_patched_b d, ?_⟩
     intro j hj'
     have htarget := hlabels.unique _ _ l (hl ▸ (r b).targetLabel) hj'
     have hrange := (r b).valid.range
@@ -100,9 +103,9 @@ theorem a64_layout_after_patch {ops start finish} (h : A64History ops ops.length
     rw [← htarget, ← (r b).addrDest, ← vp]
     exact (r b).valid.aligned
   · intro i c l hj
-    obtain ⟨b, vp, hc, hl, hn, hw⟩ := branch i (some c) l hj
+    obtain ⟨hbefore, hafter, b, vp, hc, hl, hn, hw⟩ := branch i (some c) l hj
     let d := BitVec.ofInt 32 (r b).disp
-    refine ⟨a64PatchedWord (some c) d, d.setWidth 19, codeAt_head hw, decode_patched_bcond c d, hn, ?_⟩
+    refine ⟨hbefore, hafter, a64PatchedWord (some c) d, d.setWidth 19, codeAt_head hw, decode_patched_bcond c d, hn, ?_⟩
     intro j hj'
     have htarget := hlabels.unique _ _ l (hl ▸ (r b).targetLabel) hj'
     have hrange := (r b).valid.range

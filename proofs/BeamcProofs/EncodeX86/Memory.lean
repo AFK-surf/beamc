@@ -20,7 +20,7 @@ theorem u8_eq_bv {x y : Std.U8} : x = y ↔ x.bv = y.bv := UScalar.eq_equiv_bv_e
 
 theorem op_mem_spec (e : Em) (a reg base : Std.U8) (disp : Std.I32)
     (hop : a.bv &&& 0xFF#8 ≠ 0x0F#8) (hk : kind true [a.bv] = some (.modrm 0))
-    (h : e.buf.val.length + 11 ≤ U32.max) :
+    (h : e.buf.val.length + 8 ≤ U32.max) :
     ∃ bs, Emits (encode.x86_64.X86Emitter.op_mem e true (Array.to_slice (Array.make 1#usize [a]))
       reg base disp) e bs ∧ bs.length ≤ 8 ∧
       decodeX86 (bs.map (·.bv)) = some ⟨0, true, [a.bv], reg.bv.setWidth 4,
@@ -183,7 +183,7 @@ theorem op_mem_spec (e : Em) (a reg base : Std.U8) (disp : Std.I32)
 
 /-- `load dst, [base + disp]` for every base register and displacement: `REX.W 8B /r`. -/
 theorem load_full_spec (e : Em) (dst base : Std.U8) (disp : Std.I32)
-    (h : e.buf.val.length + 11 ≤ U32.max) :
+    (h : e.buf.val.length + 8 ≤ U32.max) :
     ∃ bs, Emits (encode.x86_64.X86Emitter.load e dst base disp) e bs ∧ bs.length ≤ 8 ∧
       decodeX86 (bs.map (·.bv)) = some ⟨0, true, [0x8B], dst.bv.setWidth 4,
         some (.mem (base.bv.setWidth 4) disp.bv), []⟩ := by
@@ -193,7 +193,7 @@ theorem load_full_spec (e : Em) (dst base : Std.U8) (disp : Std.I32)
 
 /-- `store src, [base + disp]` for every base register and displacement: `REX.W 89 /r`. -/
 theorem store_full_spec (e : Em) (src base : Std.U8) (disp : Std.I32)
-    (h : e.buf.val.length + 11 ≤ U32.max) :
+    (h : e.buf.val.length + 8 ≤ U32.max) :
     ∃ bs, Emits (encode.x86_64.X86Emitter.store e src base disp) e bs ∧ bs.length ≤ 8 ∧
       decodeX86 (bs.map (·.bv)) = some ⟨0, true, [0x89], src.bv.setWidth 4,
         some (.mem (base.bv.setWidth 4) disp.bv), []⟩ := by
@@ -203,7 +203,7 @@ theorem store_full_spec (e : Em) (src base : Std.U8) (disp : Std.I32)
 
 /-- `lea dst, [base + disp]` for every base register and displacement: `REX.W 8D /r`. -/
 theorem lea_full_spec (e : Em) (dst base : Std.U8) (disp : Std.I32)
-    (h : e.buf.val.length + 11 ≤ U32.max) :
+    (h : e.buf.val.length + 8 ≤ U32.max) :
     ∃ bs, Emits (encode.x86_64.X86Emitter.lea e dst base disp) e bs ∧ bs.length ≤ 8 ∧
       decodeX86 (bs.map (·.bv)) = some ⟨0, true, [0x8D], dst.bv.setWidth 4,
         some (.mem (base.bv.setWidth 4) disp.bv), []⟩ := by
