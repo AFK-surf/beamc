@@ -426,14 +426,6 @@ pub struct PhysMachProgram {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JumpTable {
-    /// Label of the indirect dispatch, with its index in the first scratch register.
-    pub dispatch: u32,
-    /// Labels indexed by the checked selector value.
-    pub targets: Vec<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhysMachFunction {
     pub id: FuncId,
     pub mod_atom: u32,
@@ -453,7 +445,6 @@ pub struct PhysMachFunction {
     /// Primitive descriptors referenced by `MachOp::PrimDesc { local }`.
     pub prims: Vec<PrimOp>,
 }
-
 // ---------------------------------------------------------------------------------------------
 // Register conventions.
 // ---------------------------------------------------------------------------------------------
@@ -1888,11 +1879,6 @@ fn next_safepoint(s: &mut Sel) -> u32 {
     let i = s.sp_next;
     s.sp_next += 1;
     i
-}
-
-fn skip_safepoint(s: &mut Sel) {
-    let index = next_safepoint(s);
-    s.skipped_safepoints.push(index);
 }
 
 fn vloc(s: &Sel, v: ValId) -> Result<MLoc, CompileError> {
@@ -5207,16 +5193,7 @@ fn sel_prim(
         return sel_bs_inline(s, dsts, op, args, fail);
     }
     match op {
-        PrimOp::RecvNext => {
-            require(dsts.is_empty() && args.is_empty() && fail.is_none(), "RecvNext shape")?;
-            let safepoint = next_safepoint(s);
-            emit(s, MachOp::MovRR { dst: s.ri.args[0], src: s.ri.ctx });
-            emit(s, MachOp::CallFunc {
-                func: crate::abi_names::native_thunk::NativeThunk::RecvNext.func_id(),
-                safepoint,
-            });
-            return Ok(());
-        }
+        PrimOp::RecvNext => return sel_recv_next(s, dsts, args, fail),
         PrimOp::FloatBox => return sel_float_box(s, dsts, args),
         PrimOp::FloatUnbox => return sel_float_unbox(s, dsts, op, args, fail),
         PrimOp::FloatCmp(_) => {
@@ -7999,28 +7976,6 @@ fn map_safepoints(
     Ok(out)
 }
 
-/// Select one block (instructions, then terminator). Kept separate so no `?` sits inside a
-/// nested loop (Charon/Aeneas restriction).
-fn select_block(s: &mut Sel, b: usize) -> Result<(), CompileError> {
-    s.cur_b = b;
-    let f = s.f;
-    let blk = &f.blocks[b];
-    let fused = s.plan.fused[b];
-    s.bs_bound = entry_bs_bound(s, b);
-    s.heap_context = None;
-    let mut k = 0;
-    while k < blk.instrs.len() {
-        s.cur_k = k;
-        if k != fused {
-            sel_instr(s, &blk.instrs[k])?;
-            update_bs_bound(s, &blk.instrs[k]);
-        }
-        k += 1;
-    }
-    s.cur_k = blk.instrs.len();
-    sel_term(s, &blk.term)
-}
-
 /// Select and validate function `fi` (one step of `select_and_validate`; reads `prog` only,
 /// so the driver can run it per function on all cores).
 pub fn select_function(
@@ -8236,37 +8191,7 @@ pub fn select_function(
     })
 }
 
-/// Register allocation keeps the original safepoint numbering. Once selection
-/// proves a slow call unreachable, compact its maps and rewrite call indices.
-fn omit_safepoints(ops: &mut [MachOp], safepoints: &mut Vec<MachSafepoint>, skipped: &[u32]) {
-    let mut remap = alloc::vec![0; safepoints.len()];
-    for &index in skipped {
-        remap[index as usize] = NO_SAFEPOINT;
-    }
-    let original = core::mem::take(safepoints);
-    safepoints.reserve_exact(original.len() - skipped.len());
-    for (index, map) in original.into_iter().enumerate() {
-        if remap[index] != NO_SAFEPOINT {
-            remap[index] = safepoints.len() as u32;
-            safepoints.push(map);
-        }
-    }
-    for op in ops {
-        match op {
-            MachOp::CallFunc { safepoint, .. }
-            | MachOp::CallRt { safepoint, .. }
-            | MachOp::CallInd { safepoint, .. } if *safepoint != NO_SAFEPOINT => {
-                *safepoint = remap[*safepoint as usize];
-            }
-            _ => {}
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
 // Shrink-wrap the frame around an entry guard's non-leaf path.
-// ---------------------------------------------------------------------------------------------
-
 #[derive(Clone, Copy)]
 enum EntryValue {
     Arg(u8),
@@ -8781,4 +8706,77 @@ fn register_primitive(s: &mut Sel, op: &PrimOp) -> u32 {
     let local = s.prims.len() as u32;
     s.prims.push(op.clone());
     local
+}
+
+/// Select one block (instructions, then terminator). Kept separate so no `?` sits inside a
+/// nested loop (Charon/Aeneas restriction).
+fn select_block(s: &mut Sel, b: usize) -> Result<(), CompileError> {
+    s.cur_b = b;
+    let f = s.f;
+    let blk = &f.blocks[b];
+    let fused = s.plan.fused[b];
+    s.bs_bound = entry_bs_bound(s, b);
+    s.heap_context = None;
+    let mut k = 0;
+    while k < blk.instrs.len() {
+        s.cur_k = k;
+        if k != fused {
+            sel_instr(s, &blk.instrs[k])?;
+            update_bs_bound(s, &blk.instrs[k]);
+        }
+        k += 1;
+    }
+    s.cur_k = blk.instrs.len();
+    sel_term(s, &blk.term)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JumpTable {
+    /// Label of the indirect dispatch, with its index in the first scratch register.
+    pub dispatch: u32,
+    /// Labels indexed by the checked selector value.
+    pub targets: Vec<u32>,
+}
+
+fn skip_safepoint(s: &mut Sel) {
+    let index = next_safepoint(s);
+    s.skipped_safepoints.push(index);
+}
+
+/// Register allocation keeps the original safepoint numbering. Once selection
+/// proves a slow call unreachable, compact its maps and rewrite call indices.
+fn omit_safepoints(ops: &mut [MachOp], safepoints: &mut Vec<MachSafepoint>, skipped: &[u32]) {
+    let mut remap = alloc::vec![0; safepoints.len()];
+    for &index in skipped {
+        remap[index as usize] = NO_SAFEPOINT;
+    }
+    let original = core::mem::take(safepoints);
+    safepoints.reserve_exact(original.len() - skipped.len());
+    for (index, map) in original.into_iter().enumerate() {
+        if remap[index] != NO_SAFEPOINT {
+            remap[index] = safepoints.len() as u32;
+            safepoints.push(map);
+        }
+    }
+    for op in ops {
+        match op {
+            MachOp::CallFunc { safepoint, .. }
+            | MachOp::CallRt { safepoint, .. }
+            | MachOp::CallInd { safepoint, .. } if *safepoint != NO_SAFEPOINT => {
+                *safepoint = remap[*safepoint as usize];
+            }
+            _ => {}
+        }
+    }
+}
+
+fn sel_recv_next(s: &mut Sel, dsts: &[ValId], args: &[ValId], fail: Option<BlockId>) -> Result<(), CompileError> {
+    require(dsts.is_empty() && args.is_empty() && fail.is_none(), "RecvNext shape")?;
+    let safepoint = next_safepoint(s);
+    emit(s, MachOp::MovRR { dst: s.ri.args[0], src: s.ri.ctx });
+    emit(s, MachOp::CallFunc {
+        func: crate::abi_names::native_thunk::NativeThunk::RecvNext.func_id(),
+        safepoint,
+    });
+    Ok(())
 }
