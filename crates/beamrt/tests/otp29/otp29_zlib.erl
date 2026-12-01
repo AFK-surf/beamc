@@ -1,4 +1,4 @@
--module(cue_zlib).
+-module(otp29_zlib).
 -export([main/0]).
 
 main() ->

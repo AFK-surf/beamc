@@ -1,4 +1,4 @@
--module(cue_core).
+-module(otp29_core).
 -export([main/0]).
 
 main() ->

@@ -1,6 +1,6 @@
--module(cue_regex).
+-module(otp29_regex).
 -export([main/0]).
--include("cue_regex_export.hrl").
+-include("otp29_regex_export.hrl").
 
 main() ->
     Pattern = re:import(?OTP_EXPORTED),

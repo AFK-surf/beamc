@@ -1,4 +1,4 @@
--module(cue_process).
+-module(otp29_process).
 -export([main/0, child/1]).
 
 main() ->

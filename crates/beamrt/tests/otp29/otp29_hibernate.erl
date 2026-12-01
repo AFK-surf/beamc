@@ -1,4 +1,4 @@
--module(cue_hibernate).
+-module(otp29_hibernate).
 -export([main/0, awake/2]).
 
 main() ->

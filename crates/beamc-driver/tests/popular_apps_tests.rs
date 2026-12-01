@@ -293,7 +293,7 @@ fn gap_p2_binary_append_quadratic() {
 
 // Set BEAMC_OTP29_BIN to the bin directory of a stock OTP 29 installation to
 // run these tests. They compile the shipped .beam files without rewriting them.
-fn cue_otp29_root(bin: &Path) -> PathBuf {
+fn otp29_root(bin: &Path) -> PathBuf {
     let output = Command::new(bin.join("erl"))
         .args(["+S", "2:2", "-noshell", "-eval",
             "true = erlang:system_info(otp_release) =:= \"29\", io:format(\"OTP_ROOT=~s~n\", [code:root_dir()]), halt()."])
@@ -304,7 +304,7 @@ fn cue_otp29_root(bin: &Path) -> PathBuf {
     PathBuf::from(text.lines().find_map(|line| line.strip_prefix("OTP_ROOT=")).unwrap())
 }
 
-fn cue_otp_module(root: &Path, app: &str, module: &str) -> PathBuf {
+fn otp29_module(root: &Path, app: &str, module: &str) -> PathBuf {
     let prefix = format!("{app}-");
     root.join("lib").read_dir().unwrap().filter_map(Result::ok)
         .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
@@ -313,13 +313,13 @@ fn cue_otp_module(root: &Path, app: &str, module: &str) -> PathBuf {
         .unwrap_or_else(|| panic!("OTP distribution is missing {app}/{module}.beam"))
 }
 
-fn cue_otp_differential(module: &str, source: &str, imports: &[(&str, &str)], prepare_regex: bool) {
+fn otp29_differential(module: &str, source: &str, imports: &[(&str, &str)], prepare_regex: bool) {
     let Some(bin) = std::env::var_os("BEAMC_OTP29_BIN").map(PathBuf::from) else {
         eprintln!("Set BEAMC_OTP29_BIN to exercise this OTP differential test");
         return;
     };
-    let root = cue_otp29_root(&bin);
-    let dir = out_dir().join(format!("otp29-{module}"));
+    let root = otp29_root(&bin);
+    let dir = out_dir().join(format!("{module}-fixture"));
     std::fs::create_dir_all(&dir).unwrap();
     let erl = |eval: &str| {
         Command::new(bin.join("erl")).current_dir(&dir)
@@ -329,7 +329,7 @@ fn cue_otp_differential(module: &str, source: &str, imports: &[(&str, &str)], pr
     };
     if prepare_regex {
         let output = erl(r#" {ok, Exp} = re:compile("(?<z>b+)(?<a>a+)", [caseless, unicode, export]),
-            ok = file:write_file("cue_regex_export.hrl", io_lib:format("-define(OTP_EXPORTED, ~w).~n", [Exp])), halt()."#);
+            ok = file:write_file("otp29_regex_export.hrl", io_lib:format("-define(OTP_EXPORTED, ~w).~n", [Exp])), halt()."#);
         assert!(output.status.success(), "{output:?}");
     }
     let source_file = format!("{module}.erl");
@@ -346,7 +346,7 @@ fn cue_otp_differential(module: &str, source: &str, imports: &[(&str, &str)], pr
         .flat_map(|line| line.iter().copied().chain(*b"\n")).collect();
     assert!(!expected.is_empty());
     let mut beams = vec![dir.join(format!("{module}.beam"))];
-    beams.extend(imports.iter().map(|(app, m)| cue_otp_module(&root, app, m)));
+    beams.extend(imports.iter().map(|(app, m)| otp29_module(&root, app, m)));
     let executable = build_exe(module, &beams, module, 0);
     let actual = Command::new(executable).current_dir(&dir).output().unwrap();
     assert!(actual.status.success(), "{actual:?}");
@@ -357,10 +357,10 @@ fn cue_otp_differential(module: &str, source: &str, imports: &[(&str, &str)], pr
 }
 
 #[test]
-fn cue_otp_file() {
-    cue_otp_differential(
-        "cue_file",
-        include_str!("../../beamrt/tests/otp29/cue_file.erl"),
+fn otp29_file() {
+    otp29_differential(
+        "otp29_file",
+        include_str!("../../beamrt/tests/otp29/otp29_file.erl"),
         &[
             ("erts", "prim_file"), ("erts", "prim_buffer"),
             ("kernel", "file"), ("kernel", "file_server"), ("kernel", "file_io_server"), ("kernel", "raw_file_io"),
@@ -373,50 +373,50 @@ fn cue_otp_file() {
 }
 
 #[test]
-fn cue_otp_zlib() {
-    cue_otp_differential(
-        "cue_zlib",
-        include_str!("../../beamrt/tests/otp29/cue_zlib.erl"),
+fn otp29_zlib() {
+    otp29_differential(
+        "otp29_zlib",
+        include_str!("../../beamrt/tests/otp29/otp29_zlib.erl"),
         &[("erts", "zlib"), ("stdlib", "lists")],
         false,
     );
 }
 
 #[test]
-fn cue_otp_regex() {
-    cue_otp_differential(
-        "cue_regex",
-        include_str!("../../beamrt/tests/otp29/cue_regex.erl"),
+fn otp29_regex() {
+    otp29_differential(
+        "otp29_regex",
+        include_str!("../../beamrt/tests/otp29/otp29_regex.erl"),
         &[("stdlib", "re")],
         true,
     );
 }
 
 #[test]
-fn cue_otp_hibernate() {
-    cue_otp_differential(
-        "cue_hibernate",
-        include_str!("../../beamrt/tests/otp29/cue_hibernate.erl"),
+fn otp29_hibernate() {
+    otp29_differential(
+        "otp29_hibernate",
+        include_str!("../../beamrt/tests/otp29/otp29_hibernate.erl"),
         &[],
         false,
     );
 }
 
 #[test]
-fn cue_otp_process() {
-    cue_otp_differential(
-        "cue_process",
-        include_str!("../../beamrt/tests/otp29/cue_process.erl"),
+fn otp29_process() {
+    otp29_differential(
+        "otp29_process",
+        include_str!("../../beamrt/tests/otp29/otp29_process.erl"),
         &[("stdlib", "lists")],
         false,
     );
 }
 
 #[test]
-fn cue_otp_core() {
-    cue_otp_differential(
-        "cue_core",
-        include_str!("../../beamrt/tests/otp29/cue_core.erl"),
+fn otp29_core() {
+    otp29_differential(
+        "otp29_core",
+        include_str!("../../beamrt/tests/otp29/otp29_core.erl"),
         &[("stdlib", "lists")],
         false,
     );
