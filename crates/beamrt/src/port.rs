@@ -8,6 +8,8 @@
 //! `{Port, {exit_status, Status}}` (if requested) and closes, sending exit signals to its
 //! links (reason `normal`). Port commands are queued and written as the pipe drains.
 
+mod ram_file;
+
 use crate::bif::{BifResult, Exc};
 use crate::heap::{self, HeapFrag, OwnedTerm};
 use crate::net::prim_inet::{Driver, Protocol};
@@ -120,6 +122,28 @@ struct PortState {
     /// `{fd, In, Out}` port: OS file descriptor written by `port_command` (blocking
     /// `write_all` on the caller's scheduler, like `erlang:display_string/2`), if `out`.
     fd_out: Option<i32>,
+    ram_file: Option<Box<ram_file::RamFile>>,
+}
+
+impl PortState {
+    fn new(owner: Eterm) -> Self {
+        Self {
+            owner,
+            links: vec![owner],
+            monitors: HashMap::new(),
+            data: None,
+            stdin: None,
+            stdout: None,
+            child: None,
+            out: VecDeque::new(),
+            inbuf: Vec::new(),
+            got_eof: false,
+            closed: false,
+            close_after_flush: false,
+            fd_out: None,
+            ram_file: None,
+        }
+    }
 }
 
 pub struct Port {
@@ -354,18 +378,6 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
             return Err(badopt());
         }
     }
-    if kind == a("spawn_driver") && name.tuple_elems().len() == 2 {
-        let protocol = match text(name.tuple_elems()[1])?.as_str() {
-            "tcp_inet" => Protocol::Tcp,
-            "udp_inet" => Protocol::Udp,
-            _ => return Err(Exc::badarg()),
-        };
-        let owner = p.pid();
-        let pt = insert_inet(owner, |tag| Driver::new(tag, owner, protocol));
-        p.add_link(pt, None);
-        p.ports.push(pt.port_id());
-        return Ok(pt);
-    }
     if kind == a("fd") {
         if name.tuple_elems().len() != 3 {
             return Err(Exc::badarg());
@@ -393,6 +405,25 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
         return Err(Exc::badarg());
     }
     let target = text(name.tuple_elems()[1])?;
+    let spawn_driver = kind == a("spawn_driver");
+    if (kind == a("spawn") || spawn_driver) && target.split(' ').next() == Some(ram_file::NAME) {
+        if o.exit_status {
+            return Err(badopt());
+        }
+        return Ok(open_ram_file(p, o, target));
+    }
+    if spawn_driver {
+        let protocol = match target.as_str() {
+            "tcp_inet" => Protocol::Tcp,
+            "udp_inet" => Protocol::Udp,
+            _ => return Err(Exc::badarg()),
+        };
+        let owner = p.pid();
+        let pt = insert_inet(owner, |tag| Driver::new(tag, owner, protocol));
+        p.add_link(pt, None);
+        p.ports.push(pt.port_id());
+        return Ok(pt);
+    }
     let mut cmd = if kind == a("spawn_executable") {
         // Like OTP, report a missing / non-executable program from `open_port` itself.
         match std::fs::metadata(&target) {
@@ -453,19 +484,10 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
         opts: o,
         inet: None,
         st: Mutex::new(PortState {
-            owner: p.pid(),
-            links: vec![p.pid()],
-            monitors: HashMap::new(),
-            data: None,
             stdin: Some(in_w),
             stdout: Some(out_r),
             child: Some(child),
-            out: VecDeque::new(),
-            inbuf: Vec::new(),
-            got_eof: false,
-            closed: false,
-            close_after_flush: false,
-            fd_out: None,
+            ..PortState::new(p.pid())
         }),
         fd_write: Mutex::new(()),
     });
@@ -504,19 +526,8 @@ fn open_fd_port(
         opts: o,
         inet: None,
         st: Mutex::new(PortState {
-            owner: p.pid(),
-            links: vec![p.pid()],
-            monitors: HashMap::new(),
-            data: None,
-            stdin: None,
-            stdout: None,
-            child: None,
-            out: VecDeque::new(),
-            inbuf: Vec::new(),
-            got_eof: false,
-            closed: false,
-            close_after_flush: false,
             fd_out,
+            ..PortState::new(p.pid())
         }),
         fd_write: Mutex::new(()),
     });
@@ -543,6 +554,32 @@ fn open_fd_port(
     pt
 }
 
+fn open_ram_file(p: &mut Process, opts: PortOpts, name: String) -> Eterm {
+    let t = table();
+    let id = t.next.fetch_add(1, Ordering::Relaxed);
+    let port = Arc::new(Port {
+        id,
+        name,
+        bytes_in: AtomicU64::new(0),
+        bytes_out: AtomicU64::new(0),
+        opts,
+        inet: None,
+        st: Mutex::new(PortState {
+            ram_file: Some(Box::default()),
+            ..PortState::new(p.pid())
+        }),
+        fd_write: Mutex::new(()),
+    });
+    t.ports
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, port);
+    let tag = Eterm::from_port(id);
+    p.add_link(tag, None);
+    p.ports.push(id);
+    tag
+}
+
 fn insert_inet(owner: Eterm, init: impl FnOnce(Eterm) -> Arc<Driver>) -> Eterm {
     let t = table();
     let id = t.next.fetch_add(1, Ordering::Relaxed);
@@ -555,21 +592,7 @@ fn insert_inet(owner: Eterm, init: impl FnOnce(Eterm) -> Arc<Driver>) -> Eterm {
         bytes_out: AtomicU64::new(0),
         opts: PortOpts::default(),
         inet: Some(driver),
-        st: Mutex::new(PortState {
-            owner,
-            links: vec![owner],
-            monitors: HashMap::new(),
-            data: None,
-            stdin: None,
-            stdout: None,
-            child: None,
-            out: VecDeque::new(),
-            inbuf: Vec::new(),
-            got_eof: false,
-            closed: false,
-            close_after_flush: false,
-            fd_out: None,
-        }),
+        st: Mutex::new(PortState::new(owner)),
         fd_write: Mutex::new(()),
     });
     t.ports
@@ -864,12 +887,34 @@ fn enqueue_command(port: &Port, sender: Eterm, data: Eterm, nosuspend: bool) -> 
     if let Some(driver) = &port.inet {
         return driver.command(sender, &bytes, nosuspend);
     }
-    let framed = frame_out(&port.opts, &bytes)?;
     let mut st = port.st.lock().unwrap_or_else(|e| e.into_inner());
-    if let (false, Some(fd)) = (st.closed, st.fd_out) {
+    if st.closed {
+        return Err(Exc::badarg());
+    }
+    let owner = st.owner;
+    if let Some(file) = &mut st.ram_file {
+        port.bytes_out
+            .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        if let Some(reply) = file.command(&bytes) {
+            let tag = Eterm::from_port(port.id);
+            scheduler::send_external(owner, |heap| {
+                let (data, len) = reply.encode(heap, port.opts.binary);
+                port.bytes_in.fetch_add(len as u64, Ordering::Relaxed);
+                let data = heap::make_tuple(heap, &[crate::atom!("data"), data]);
+                heap::make_tuple(heap, &[tag, data])
+            });
+        }
+        return Ok(true);
+    }
+    let framed = if port.opts.packet == 0 {
+        bytes.as_slice()
+    } else {
+        &frame_out(&port.opts, &bytes)?
+    };
+    if let Some(fd) = st.fd_out {
         drop(st);
         let w = port.fd_write.lock().unwrap_or_else(|e| e.into_inner());
-        let r = sys::write_all(fd, &framed);
+        let r = sys::write_all(fd, framed);
         drop(w);
         if let Err(errno) = r {
             // Like the fd driver: a failed write (e.g. EPIPE) closes the port.
@@ -883,10 +928,10 @@ fn enqueue_command(port: &Port, sender: Eterm, data: Eterm, nosuspend: bool) -> 
         }
         return Ok(true);
     }
-    if st.closed || st.stdin.is_none() {
+    if st.stdin.is_none() {
         return Err(Exc::badarg());
     }
-    st.out.extend(framed);
+    st.out.extend(framed.iter().copied());
     port.bytes_out
         .fetch_add(bytes.len() as u64, Ordering::Relaxed);
     drop(st);
@@ -1054,6 +1099,7 @@ fn close(pt: &Arc<Port>, reason: Eterm) {
         }
         st.closed = true;
         st.data = None;
+        st.ram_file = None;
         st.stdin = None;
         st.stdout = None;
         if let Some(c) = st.child.take() {

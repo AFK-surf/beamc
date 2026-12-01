@@ -139,6 +139,17 @@ fn e2e_min_bin_vheap_size() {
 }
 
 #[test]
+fn e2e_ram_file_driver() {
+    let exe = build_exe(
+        "ram_file_driver",
+        &[e2e_fixture("ram_file_driver.beam")],
+        "ram_file_driver",
+        true,
+    );
+    assert_eq!(lines(&run_exe(&exe, &[])), &["ok"]);
+}
+
+#[test]
 fn e2e_legacy_system_monitor() {
     let exe = build_exe(
         "system_monitor",
