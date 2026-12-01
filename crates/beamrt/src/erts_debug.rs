@@ -25,29 +25,6 @@ fn object_words(term: Eterm) -> usize {
     }
 }
 
-fn visit_children(term: Eterm, mut visit: impl FnMut(Eterm)) {
-    if term.is_cons() {
-        visit(term.head());
-        visit(term.tail());
-        return;
-    }
-    let children = match term.subtag() {
-        abi::HDR_TUPLE
-        | abi::HDR_NATIVE_RECORD
-        | abi::HDR_EXPORT
-        | abi::HDR_EXT_PID
-        | abi::HDR_EXT_PORT
-        | abi::HDR_EXT_REF => term.payload(),
-        // The first word of a literal flatmap is an untagged key count.
-        abi::HDR_MAP | abi::HDR_FUN => &term.payload()[1..],
-        abi::HDR_SUB_BIN => &term.payload()[2..3],
-        _ => return,
-    };
-    for &child in children {
-        visit(Eterm(child));
-    }
-}
-
 fn heap_size(root: Eterm, shared: bool) -> Option<(u64, usize)> {
     // Work in postorder so a shared subtree can be counted repeatedly without
     // traversing it repeatedly. An expanded node has all its child sizes available.
@@ -60,18 +37,18 @@ fn heap_size(root: Eterm, shared: bool) -> Option<(u64, usize)> {
         }
         if !expanded && !shared {
             stack.push((term, true));
-            visit_children(term, |child| stack.push((child, false)));
+            heap::for_each_child(term, |child| stack.push((child, false)));
             continue;
         }
 
         let words = object_words(term) as u64;
         if shared {
             total = total.checked_add(words)?;
-            visit_children(term, |child| stack.push((child, false)));
+            heap::for_each_child(term, |child| stack.push((child, false)));
             sizes.insert(term, words);
         } else {
             let mut size = Some(words);
-            visit_children(term, |child| {
+            heap::for_each_child(term, |child| {
                 size =
                     size.and_then(|size| size.checked_add(sizes.get(&child).copied().unwrap_or(0)));
             });
@@ -208,9 +185,6 @@ pub(crate) fn map_info(p: &mut Process, args: &[Eterm]) -> BifResult {
     if !map.is_map() {
         return Err(Exc::error2(p, atom("badmap"), map));
     }
-    if !map.word_term(0).is_small() || map.word_term(0).small_value() & 3 == 0 {
-        return Err(Exc::badarg());
-    }
     let mut stack = vec![(map, 0)];
     let mut depth = 0;
     let mut bitmaps = [0; 32];
@@ -219,21 +193,44 @@ pub(crate) fn map_info(p: &mut Process, args: &[Eterm]) -> BifResult {
     while let Some((node, level)) = stack.pop() {
         depth = depth.max(level);
         if node.is_cons() {
-            leaves[level] += 1;
+            *leaves.get_mut(level).ok_or_else(Exc::badarg)? += 1;
             continue;
         }
-        let meta = node.word_term(0).small_value();
+        if !node.is_map() {
+            return Err(Exc::badarg());
+        }
+        let [meta, payload @ ..] = node.payload() else {
+            return Err(Exc::badarg());
+        };
+        let meta = Eterm(*meta)
+            .as_small()
+            .filter(|meta| *meta >= 0)
+            .ok_or_else(Exc::badarg)?;
         let kind = meta & 3;
+        let next_level = level + 1;
+        let next_leaves = leaves.get_mut(next_level).ok_or_else(Exc::badarg)?;
         if kind == 3 {
             let len = (meta >> 2) as usize;
+            if len == 0 || len.checked_mul(2) != Some(payload.len()) {
+                return Err(Exc::badarg());
+            }
             collisions[len.min(16) - 1] += 1;
-            depth = depth.max(level + 1);
-            leaves[level + 1] += len as u64;
+            depth = depth.max(next_level);
+            *next_leaves += len as u64;
             continue;
         }
-        let children = &node.payload()[if kind == 2 { 2 } else { 1 }..];
-        bitmaps[children.len() - 1] += 1;
-        stack.extend(children.iter().map(|&child| (Eterm(child), level + 1)));
+        let children = match kind {
+            1 => payload,
+            2 => payload.get(1..).ok_or_else(Exc::badarg)?,
+            _ => return Err(Exc::badarg()),
+        };
+        let bucket = children
+            .len()
+            .checked_sub(1)
+            .and_then(|index| bitmaps.get_mut(index))
+            .ok_or_else(Exc::badarg)?;
+        *bucket += 1;
+        stack.extend(children.iter().map(|&child| (Eterm(child), next_level)));
     }
     let buckets = bitmaps
         .iter()

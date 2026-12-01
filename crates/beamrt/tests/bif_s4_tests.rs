@@ -2,6 +2,7 @@
 
 use beamrt::atom::atom;
 use beamrt::bif::{BifResult, Exc};
+use beamrt::heap::TermAlloc;
 use beamrt::term::{self, Eterm as E};
 use beamrt::{spawn_and_wait, Proc, SpawnOpts};
 use std::path::PathBuf;
@@ -152,6 +153,52 @@ fn debug_decodes_cache_refs_and_reports_the_real_hamt() {
             p.call_bif("erts_debug", "map_info", &[flat]),
             Err(Exc::badarg())
         );
+    });
+}
+
+#[test]
+fn map_info_rejects_malformed_hamt_nodes() {
+    run(|p| {
+        let node = |p: &mut Proc, payload: &[E]| {
+            let words = p.process().alloc_words(1 + payload.len());
+            // Give the diagnostic a real boxed allocation with an invalid
+            // HAMT shape. Every word it can read is initialized.
+            unsafe {
+                *words = term::header(beamc_core::abi::HDR_MAP, payload.len());
+                for (index, field) in payload.iter().enumerate() {
+                    *words.add(1 + index) = field.raw();
+                }
+            }
+            E::make_boxed(words)
+        };
+        let missing_meta = node(p, &[]);
+        let missing_root_size = node(p, &[E::small(2)]);
+        let empty_bitmap = node(p, &[E::small(2), E::small(0)]);
+        let mut fields = vec![E::small(2), E::small(33)];
+        fields.extend([E::NIL; 33]);
+        let oversized_bitmap = node(p, &fields);
+        // Collision metadata with a zero pair count.
+        let empty_collision = node(p, &[E::small(3)]);
+        let unexpected_child = node(p, &[E::small(6), E::small(1), E::TRUE]);
+        let mut child = p.cons(E::small(1), E::small(2));
+        for _ in 0..18 {
+            child = node(p, &[E::small(5), child]);
+        }
+        let too_deep = node(p, &[E::small(6), E::small(1), child]);
+        for malformed in [
+            missing_meta,
+            missing_root_size,
+            empty_bitmap,
+            oversized_bitmap,
+            empty_collision,
+            unexpected_child,
+            too_deep,
+        ] {
+            assert_eq!(
+                p.call_bif("erts_debug", "map_info", &[malformed]),
+                Err(Exc::badarg())
+            );
+        }
     });
 }
 

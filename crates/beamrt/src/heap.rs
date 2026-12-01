@@ -54,7 +54,10 @@ struct BlockPool {
 
 impl BlockPool {
     const fn new() -> Self {
-        BlockPool { blocks: Vec::new(), words: 0 }
+        BlockPool {
+            blocks: Vec::new(),
+            words: 0,
+        }
     }
     /// A pooled block of exactly `words` words (most recently freed first).
     fn take(&mut self, words: usize) -> Option<*mut u64> {
@@ -568,6 +571,40 @@ fn needs_copy(t: Eterm) -> bool {
     (t.is_cons() || t.is_boxed()) && !is_literal(t.ptr_addr())
 }
 
+/// Payload indices that hold terms. Map metadata is a small integer or a raw
+/// key count in a read-only literal, and fun entry pointers are also raw words.
+#[inline]
+fn boxed_child_words(header: u64) -> core::ops::Range<usize> {
+    match header_subtag(header) {
+        abi::HDR_TUPLE
+        | abi::HDR_NATIVE_RECORD
+        | abi::HDR_EXPORT
+        | abi::HDR_EXT_PID
+        | abi::HDR_EXT_PORT
+        | abi::HDR_EXT_REF => 0..header_arity(header),
+        abi::HDR_MAP | abi::HDR_FUN => 1..header_arity(header),
+        abi::HDR_SUB_BIN => 2..3,
+        _ => 0..0,
+    }
+}
+
+#[inline]
+fn boxed_children(t: Eterm, header: u64) -> &'static [u64] {
+    &t.payload()[boxed_child_words(header)]
+}
+
+/// Visits the direct term children of an object without modifying its storage.
+pub(crate) fn for_each_child(t: Eterm, mut visit: impl FnMut(Eterm)) {
+    if t.is_cons() {
+        visit(t.head());
+        visit(t.tail());
+    } else if t.is_boxed() {
+        for &word in boxed_children(t, t.header()) {
+            visit(Eterm(word));
+        }
+    }
+}
+
 /// Number of words `copy_term` will allocate for `t` (no sharing preservation).
 pub fn size_of_term(t: Eterm) -> usize {
     let mut total = 0usize;
@@ -584,22 +621,8 @@ pub fn size_of_term(t: Eterm) -> usize {
                 continue;
             }
             let hdr = cur.header();
-            let n = header_arity(hdr);
-            total += 1 + n;
-            match header_subtag(hdr) {
-                abi::HDR_TUPLE
-                | abi::HDR_MAP
-                | abi::HDR_NATIVE_RECORD
-                | abi::HDR_EXPORT
-                | abi::HDR_EXT_PID
-                | abi::HDR_EXT_PORT
-                | abi::HDR_EXT_REF => {
-                    stack.extend(cur.payload().iter().map(|&w| Eterm(w)));
-                }
-                abi::HDR_FUN => stack.extend(cur.payload()[1..].iter().map(|&w| Eterm(w))),
-                abi::HDR_SUB_BIN => stack.push(cur.word_term(2)),
-                _ => {}
-            }
+            total += 1 + header_arity(hdr);
+            stack.extend(boxed_children(cur, hdr).iter().copied().map(Eterm));
             break;
         }
     }
@@ -640,28 +663,10 @@ pub(crate) unsafe fn scan_range(from: *mut u64, to: *mut u64, fix: &mut dyn FnMu
     while p < to {
         let w = *p;
         if is_header_word(w) {
-            let n = header_arity(w);
-            match header_subtag(w) {
-                abi::HDR_TUPLE
-                | abi::HDR_MAP
-                | abi::HDR_NATIVE_RECORD
-                | abi::HDR_EXPORT
-                | abi::HDR_EXT_PID
-                | abi::HDR_EXT_PORT
-                | abi::HDR_EXT_REF => {
-                    for i in 1..=n {
-                        fix(&mut *p.add(i));
-                    }
-                }
-                abi::HDR_FUN => {
-                    for i in 2..=n {
-                        fix(&mut *p.add(i));
-                    }
-                }
-                abi::HDR_SUB_BIN => fix(&mut *p.add(3)),
-                _ => {}
+            for i in boxed_child_words(w) {
+                fix(&mut *p.add(1 + i));
             }
-            p = p.add(1 + n);
+            p = p.add(1 + header_arity(w));
         } else {
             fix(&mut *p);
             p = p.add(1);
