@@ -125,72 +125,179 @@ private def arith (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     | .mul => .mul
   return operation entry prim dst [operand entry lhs, operand entry rhs] exit
 
+/-- The functions and closure identities available at a linked call site. -/
+structure Link where
+  callee : ssa.FuncId → Option (ssa.SsaFunction × Nat) := fun _ => none
+  exportId : Nat → Nat → Nat → Option ssa.FuncId := fun _ _ _ => none
+  funs : FunEntries := fun _ _ => none
+
+private def callRep : ssa.ValType → Option CallRep
+  | .Term => some .term
+  | .I64 => some .i64
+  | .F64 => some .f64
+  | _ => none
+
+private def directCall (caller : Nat) (entry : List ssa.ValId) (link : Link)
+    (id : ssa.FuncId) (args : List ssa.ValId) (mode : CallMode) : Option Term := do
+  let (callee, pc) ← link.callee id
+  if callee.param_types.val.length ≠ args.length then none else
+  let returnsMatch := match mode with
+    | .keep _ => callee.ret_types.val.length == 1
+    | .keepMany dsts => callee.ret_types.val.length == dsts.length
+    | .tail => true
+  if !returnsMatch then none else
+  let operands := args.map (operand entry)
+  match callee.conv with
+  | .Boxed =>
+    if callee.mod_atom.val = caller then some (.callDirect pc operands mode)
+    else if link.exportId callee.mod_atom.val callee.fun_atom.val args.length = some id then
+      some (.callImport callee.mod_atom.val callee.fun_atom.val operands mode)
+    else none
+  | .UnboxedWorker => do
+    if callee.mod_atom.val ≠ caller then none else
+    let params ← callee.param_types.val.mapM callRep
+    return .callWorker pc params operands mode
+
+private def divide (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
+    (remainder : Bool) (dst lhs rhs : ssa.ValId) (fail : ssa.BlockId) : Option Block := do
+  let raw ← match valueType f dst, valueType f lhs, valueType f rhs with
+    | some .Term, some .Term, some .Term => some false
+    | some .I64, some .I64, some .I64 => some true
+    | _, _, _ => none
+  let exit ← continuation f base (some fail)
+  let prim := if remainder then Prim.intRem raw else Prim.intDiv raw
+  return operation entry prim dst [operand entry lhs, operand entry rhs] exit
+
+/-- CoreSSA primitives whose argument and result shapes are represented by
+the reference machine. The compiler-only tuple reuse hint has no result effect. -/
+def prim : ssa.PrimOp → Option Prim
+  | .TypeTest .Float => some .isFloat
+  | .FloatBox => some .floatBox
+  | .FloatUnbox => some .floatUnbox
+  | .MapGetElements => some .getMapElements
+  | .MapPutAssoc => some .putMapAssoc
+  | .MapPutExact => some .putMapExact
+  | .UpdateRecord size indices _ => some (.updateRecord size.val (indices.val.map (·.val)))
+  | .GetRecordElements keys => some (.getRecordElements (keys.val.map (·.val)))
+  | .BuildStacktrace => some .buildStacktrace
+  | .RawRaise => some .rawRaise
+  | .ReRaise => some .reRaise
+  | .BsStartMatch => some .bsStartMatch
+  | .BsGetPosition => some .bsGetPosition
+  | .BsSetPosition => some .bsSetPosition
+  | .BsGetTail => some .bsGetTail
+  | .RecvNext => some .recvNext
+  | .RecvMarkerReserve => some .recvMarkerReserve
+  | .RecvMarkerBind => some .recvMarkerBind
+  | .RecvMarkerUse => some .recvMarkerUse
+  | .RecvMarkerClear => some .recvMarkerClear
+  | _ => none
+
 /-- The reference forms used by the bridge. The arithmetic preservation
 lemma below applies on successful reference steps, where the Rust operand
 facts exclude overflow. Raw arithmetic with no Rust overflow exit uses the
 checked reference primitive on that successful fragment. -/
 def instr (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) :
-    ssa.SsaInstr → Option Block
-  | .ConstSmall dst n => do
+    ssa.SsaInstr → (link : Link := {}) → Option Block
+  | .ConstSmall dst n, _ => do
     let value ← smallValue f dst n.val
     return operation entry .move dst [.constant value]
-  | .ConstAtom dst atom => some (operation entry .move dst [.constant (.atom atom.val)])
-  | .ConstNil dst => some (operation entry .move dst [.constant .nil])
-  | .ConstFloatBits dst bits =>
+  | .ConstAtom dst atom, _ => some (operation entry .move dst [.constant (.atom atom.val)])
+  | .ConstNil dst, _ => some (operation entry .move dst [.constant .nil])
+  | .ConstFloatBits dst bits, _ =>
     let bits := UInt64.ofNat bits.val
     match valueType f dst with
     | some .Term => some (operation entry .move dst [.constant (.floatBits bits)])
     | some .F64 => some (operation entry .move dst [.constant (.f64 bits)])
     | _ => none
-  | .BoxI64 dst src => some (operation entry .boxI64 dst [operand entry src])
-  | .UnboxI64 dst src fail => do
+  | .BoxI64 dst src, _ => some (operation entry .boxI64 dst [operand entry src])
+  | .UnboxI64 dst src fail, _ => do
     let exit ← continuation f base (some fail)
     return operation entry .unboxI64 dst [operand entry src] exit
-  | .Add dst lhs rhs fail => arith f base entry .add dst lhs rhs fail
-  | .Sub dst lhs rhs fail => arith f base entry .sub dst lhs rhs fail
-  | .Mul dst lhs rhs fail => arith f base entry .mul dst lhs rhs fail
-  | .CmpEq dst lhs rhs =>
+  | .Add dst lhs rhs fail, _ => arith f base entry .add dst lhs rhs fail
+  | .Sub dst lhs rhs fail, _ => arith f base entry .sub dst lhs rhs fail
+  | .Mul dst lhs rhs fail, _ => arith f base entry .mul dst lhs rhs fail
+  | .IntDiv dst lhs rhs fail, _ => divide f base entry false dst lhs rhs fail
+  | .IntRem dst lhs rhs fail, _ => divide f base entry true dst lhs rhs fail
+  | .CmpEq dst lhs rhs, _ =>
     if isI64 f lhs && isI64 f rhs then
       some (operation entry .cmpI64Eq dst [operand entry lhs, operand entry rhs])
     else none
-  | .CmpLt dst lhs rhs =>
+  | .CmpLt dst lhs rhs, _ =>
     if isI64 f lhs && isI64 f rhs then
       some (operation entry .cmpI64Lt dst [operand entry lhs, operand entry rhs])
     else none
-  | .RedsCheck cost => some (.control (.checkReductions cost.val))
-  | .HeapCheck words => some (.prim ⟨.gcSafepoint words.val, [], [], none⟩)
-  | .Line _ => some (.prim ⟨.discard, [.constant .nil], [], none⟩)
-  | _ => none
+  | .Prim dsts op args fail, _ => do
+    let translated ← prim op
+    let exit ← continuation f base fail
+    return .prim ⟨translated, args.val.map (operand entry), dsts.val.map (slot entry), exit⟩
+  | .CallDirect dsts id args none, link =>
+    (directCall f.mod_atom.val entry link id args.val (.keepMany (dsts.val.map (slot entry)))).map
+      Block.control
+  | .CallBif dst modAtom funAtom args none, _ =>
+    some (.control (.callImport modAtom.val funAtom.val (args.val.map (operand entry))
+      (.keep (slot entry dst))))
+  | .CallApply dst modValue funValue args none, _ =>
+    some (.control (.callApply (operand entry modValue) (operand entry funValue)
+      (args.val.map (operand entry)) (.keep (slot entry dst))))
+  | .CallFun dst funId args none, _ =>
+    some (.control (.callClosure (operand entry funId) (args.val.map (operand entry))
+      (.keep (slot entry dst))))
+  | .MakeFun dst id free, link => do
+    let (callee, _) ← link.callee id
+    let fnEntry ← link.funs callee.mod_atom.val id.val
+    if fnEntry.signature.captures = free.val.length then
+      some (operation entry (.makeFun (.local callee.mod_atom.val id.val fnEntry.signature.arity))
+        dst (free.val.map (operand entry)))
+    else none
+  | .MakeTuple dst args _, _ => some (operation entry .makeTuple dst (args.val.map (operand entry)))
+  | .TupleGet dst src index, _ => some (operation entry (.tupleGet index.val) dst [operand entry src])
+  | .ConsHead dst src, _ => some (operation entry .consHead dst [operand entry src])
+  | .ConsTail dst src, _ => some (operation entry .consTail dst [operand entry src])
+  | .Send dst pid msg _, _ => some (operation entry .send dst [operand entry pid, operand entry msg])
+  | .RecvRemove, _ => some (.prim ⟨.removeMessage, [], [], none⟩)
+  | .RedsCheck cost, _ => some (.control (.checkReductions cost.val))
+  | .HeapCheck words, _ => some (.prim ⟨.gcSafepoint words.val, [], [], none⟩)
+  | .Line _, _ => some (.prim ⟨.discard, [.constant .nil], [], none⟩)
+  | _, _ => none
 
 def term (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
-    (localEntry : ssa.FuncId → Option Nat) : ssa.SsaTerm → Option Term
-  | .Return values => some (.retMany (values.val.map (operand entry)))
-  | .Jump dst args => do
+    (localEntry : ssa.FuncId → Option Nat) : ssa.SsaTerm → (link : Link := {}) → Option Term
+  | .Return values, _ => some (.retMany (values.val.map (operand entry)))
+  | .Jump dst args, _ => do
     let destination ← edge f base entry dst args.val
     return .condBr (.constant (.bool true)) destination destination
-  | .Branch cond yes ys no ns => do
+  | .Branch cond yes ys no ns, _ => do
     let yes ← edge f base entry yes ys.val
     let no ← edge f base entry no ns.val
     return .condBr (operand entry cond) yes no
-  | .TailCallDirect callee args => do
-    let target ← localEntry callee
-    return .callDirect target (args.val.map (operand entry)) .tail
-  | .Unreachable => some (.ret (.param 0))
-  | _ => none
+  | .TailCallDirect callee args, link =>
+    match link.callee callee with
+    | some _ => directCall f.mod_atom.val entry link callee args.val .tail
+    | none => (localEntry callee).map fun target =>
+      .callDirect target (args.val.map (operand entry)) .tail
+  | .TailCallBif modAtom funAtom args, _ =>
+    some (.callImport modAtom.val funAtom.val (args.val.map (operand entry)) .tail)
+  | .TailCallFun id args, _ => some (.callClosure (operand entry id) (args.val.map (operand entry)) .tail)
+  | .TailCallApply modId funId args, _ =>
+    some (.callApply (operand entry modId) (operand entry funId) (args.val.map (operand entry)) .tail)
+  | .Unreachable, _ => some (.ret (.param 0))
+  | _, _ => none
 
 def block (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
-    (localEntry : ssa.FuncId → Option Nat) (b : ssa.SsaBlock) : Option (List Block) := do
-  let body ← b.instrs.val.mapM (instr f base entry)
-  let last ← term f base entry localEntry b.term
+    (localEntry : ssa.FuncId → Option Nat) (b : ssa.SsaBlock) (link : Link := {}) :
+    Option (List Block) := do
+  let body ← b.instrs.val.mapM fun i => instr f base entry i link
+  let last ← term f base entry localEntry b.term link
   return body ++ [.control last]
 
 /-- Translate a function at a supplied module-local base PC. The resolver
 contains only functions in that module. An unsupported instruction, missing
 target, or wrong edge arity fails the translation. -/
 def function (f : ssa.SsaFunction) (base : Nat)
-    (localEntry : ssa.FuncId → Option Nat) : Option (Array Block) := do
+    (localEntry : ssa.FuncId → Option Nat) (link : Link := {}) : Option (Array Block) := do
   let entry ← f.blocks.val.head?
-  let blocks ← f.blocks.val.mapM (block f base entry.params.val localEntry)
+  let blocks ← f.blocks.val.mapM fun b => block f base entry.params.val localEntry b link
   return blocks.flatten.toArray
 
 private def placeFunctions : List ssa.SsaFunction → Nat → List (ssa.SsaFunction × Nat)
@@ -204,9 +311,43 @@ private def moduleLayout (p : ssa.SsaProgram) (modAtom : Nat) :
 private def findEntry (layout : List (ssa.SsaFunction × Nat)) (id : ssa.FuncId) : Option Nat :=
   layout.findSome? fun (f, base) => if f.id.val = id.val then some base else none
 
-private def moduleCode (p : ssa.SsaProgram) (modAtom : Nat) : Option (Nat × Array Block) := do
+private def exportId (p : ssa.SsaProgram) (m n a : Nat) : Option ssa.FuncId :=
+  p.exports.val.findSome? fun (modAtom, funAtom, arity, id) =>
+    if modAtom.val = m ∧ funAtom.val = n ∧ arity.val = a then some id else none
+
+private def callee (p : ssa.SsaProgram) (id : ssa.FuncId) : Option (ssa.SsaFunction × Nat) := do
+  let f ← p.functions.val[id.val]?
+  if f.id.val ≠ id.val then none else
+  let pc ← findEntry (moduleLayout p f.mod_atom.val) id
+  return (f, pc)
+
+private def captureCounts (p : ssa.SsaProgram) : List (Nat × Nat) :=
+  p.functions.val.flatMap fun f => f.blocks.val.flatMap fun b => b.instrs.val.filterMap fun
+    | .MakeFun _ id free => some (id.val, free.val.length)
+    | _ => none
+
+/-- At the SSA stage a local closure names a function-table index. The
+loader's original BEAM reflection metadata is carried outside `SsaProgram`. -/
+private def closureEntries (p : ssa.SsaProgram) : FunEntries :=
+  let captures := captureCounts p
+  fun m index => do
+    let f ← p.functions.val[index]?
+    if f.id.val ≠ index ∨ f.mod_atom.val ≠ m then none else
+    let n ← captures.lookup index
+    if n > f.param_types.val.length then none else
+    match f.conv with
+    | .UnboxedWorker => none
+    | .Boxed => do
+      let pc ← findEntry (moduleLayout p m) f.id
+      return ⟨pc, ⟨f.param_types.val.length - n, n⟩⟩
+
+def programLink (p : ssa.SsaProgram) : Link :=
+  ⟨callee p, exportId p, closureEntries p⟩
+
+private def moduleCode (p : ssa.SsaProgram) (link : Link) (modAtom : Nat) :
+    Option (Nat × Array Block) := do
   let layout := moduleLayout p modAtom
-  let members ← layout.mapM fun (f, base) => function f base (findEntry layout)
+  let members ← layout.mapM fun (f, base) => function f base (fun _ => none) link
   return (modAtom, members.foldl (· ++ ·) #[])
 
 /-- Translate all functions in the supported fragment with module-local pc
@@ -214,16 +355,54 @@ spaces. The external resolver supplies BIFs and declarations outside this
 closed-world program. -/
 def program (p : ssa.SsaProgram) (external : Exports) : Option Program := do
   let modules := (p.functions.val.map (·.mod_atom.val)).eraseDups
-  let code ← modules.mapM (moduleCode p)
+  let link := programLink p
+  let code ← modules.mapM (moduleCode p link)
   return {
     blocks := fun m => (code.lookup m).getD #[]
     atomTable := p.atom_table.val
+    funs := link.funs
     exports := fun m n a =>
-      match p.exports.val.findSome? (fun (modAtom, funAtom, arity, id) =>
-        if modAtom.val = m ∧ funAtom.val = n ∧ arity.val = a then some id else none) with
+      match link.exportId m n a with
       | some id => ((findEntry (moduleLayout p m) id).map Export.function).getD .undefined
       | none => external m n a
   }
+
+theorem program_tables {p : ssa.SsaProgram} {external : Exports} {code : Program}
+    (built : program p external = some code) :
+    code.atomTable = p.atom_table.val ∧ code.funs = (programLink p).funs := by
+  let rows := (p.functions.val.map (·.mod_atom.val)).eraseDups
+  change (do
+    let runs ← rows.mapM (moduleCode p (programLink p))
+    some { blocks := fun m => (runs.lookup m).getD #[]
+           atomTable := p.atom_table.val
+           funs := (programLink p).funs
+           exports := fun m n a =>
+             match (programLink p).exportId m n a with
+             | some id => ((findEntry (moduleLayout p m) id).map Export.function).getD .undefined
+             | none => external m n a }) = some code at built
+  cases encoded : rows.mapM (moduleCode p (programLink p)) with
+  | none =>
+    rw [encoded] at built
+    change (none : Option Program) = some code at built
+    cases built
+  | some runs =>
+    rw [encoded] at built
+    have same := Option.some.inj built
+    cases same
+    exact ⟨rfl, rfl⟩
+
+theorem instr_worker_call {f worker : ssa.SsaFunction} {base pc : Nat} {entry : List ssa.ValId}
+    {link : Link} {id : ssa.FuncId} {args dsts : alloc.vec.Vec ssa.ValId}
+    {params : List CallRep} (resolved : link.callee id = some (worker, pc))
+    (sameModule : worker.mod_atom.val = f.mod_atom.val)
+    (workerConv : worker.conv = .UnboxedWorker)
+    (arity : worker.param_types.val.length = args.val.length)
+    (results : worker.ret_types.val.length = dsts.val.length)
+    (signature : worker.param_types.val.mapM callRep = some params) :
+    instr f base entry (.CallDirect dsts id args none) link =
+      some (.control (.callWorker pc params (args.val.map (operand entry))
+        (.keepMany (dsts.val.map (slot entry))))) := by
+  simp [instr, directCall, resolved, arity, results, workerConv, sameModule, signature]
 
 /-- A translated instruction executes through the actual FullSsa instruction
 lookup, using the register slots selected by the bridge. -/
@@ -456,7 +635,8 @@ theorem tail_call_and_jump (runtime : Runtime World) (s t : State World)
       FullPassSound.eraseRuntimeEvents sourceTrace = [] ∧
       FullPassSound.eraseRuntimeEvents targetTrace = [] ∧
       sourceNext.stack = s.stack ∧ targetNext.stack = t.stack ∧
-      sourceNext.frame.regs = (fun n => args[n]?) ∧ targetNext.frame.regs = regs ∧
+      sourceNext.frame = ⟨⟨s.currentModule, sourcePc⟩, fun n => args[n]?, [], none⟩ ∧
+      targetNext.frame = ((t.withRegs regs).atPc targetPc).frame ∧
       { sourceNext.process with reds := s.process.reds } = s.process ∧
       { targetNext.process with reds := t.process.reds } = t.process := by
   let sourceCharge := Spec.charge runtime.sliceReds s.process.reds 1
@@ -511,9 +691,10 @@ theorem tco_tail_steps (runtime : Runtime World) (source target : Program)
       FullPassSound.eraseRuntimeEvents sourceTrace =
         FullPassSound.eraseRuntimeEvents targetTrace ∧
       sourceNext.stack = s.stack ∧ targetNext.stack = t.stack ∧
-      sourceNext.frame.regs = (fun n => values[n]?) ∧
-      targetNext.frame.regs = (((header.params.val.map (slot entry)).zip values).foldl
-        (fun regs (dest, value) => regs.write dest value) t.frame.regs) ∧
+      sourceNext.frame = ⟨⟨s.currentModule, sourcePc⟩, fun n => values[n]?, [], none⟩ ∧
+      targetNext.frame = ((t.withRegs (((header.params.val.map (slot entry)).zip values).foldl
+        (fun regs (dest, value) => regs.write dest value) t.frame.regs)).atPc
+          (blockPc output.rewritten base output.header.val)).frame ∧
       { sourceNext.process with reds := s.process.reds } = s.process ∧
       { targetNext.process with reds := t.process.reds } = t.process := by
   have oldStep : step runtime source s = callLocal runtime s sourcePc values .tail := by
