@@ -204,6 +204,62 @@ theorem PcLayout.invokeFunction (layout : PcLayout) (runtime : Runtime World) (e
   simpa only [invokeExport, PcLayout.exports, PcLayout.point, found] using
     layout.enterCall state ⟨modAtom, target⟩ args mode adjacent
 
+/-- Export dispatch commutes with relocation on resolved calls, BIFs and
+undefined exports. The BIF sees the original caller module and arguments. -/
+theorem PcLayout.invokeExport (layout : PcLayout) (runtime : Runtime World) (exports : Exports)
+    (state : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
+    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+      layout state.currentModule state.frame.point.pc + 1) :
+    FullMachine.invokeExport runtime (layout.exports exports) (layout.state state) modAtom funAtom args mode =
+      layout.result (FullMachine.invokeExport runtime exports state modAtom funAtom args mode) := by
+  cases found : exports modAtom funAtom args.length with
+  | function target =>
+    exact layout.invokeFunction runtime exports state modAtom funAtom args mode found adjacent
+  | undefined =>
+    simp only [FullMachine.invokeExport, PcLayout.exports, found]
+    exact layout.raise state ⟨.error, .atom atomUndef, .nil⟩
+  | builtin =>
+    have evaluates :
+        runtime.callBif (layout.state state).process (layout.state state).currentModule modAtom funAtom args =
+          runtime.callBif state.process state.currentModule modAtom funAtom args := rfl
+    simp only [FullMachine.invokeExport, PcLayout.exports, found, evaluates]
+    obtain ⟨outcome, process, event⟩ := runtime.callBif state.process state.currentModule modAtom funAtom args
+    let updated := { state with process }
+    rw [layout.prepend]
+    apply congrArg (TracedStep.prepend [event])
+    cases outcome with
+    | raised exception => exact layout.raise updated exception
+    | returned value =>
+      have kept (dst : Nat) :
+          TracedStep.next [] ((layout.state updated).advance.withRegs (updated.frame.regs.write dst value)) =
+            TracedStep.next [] (layout.state (updated.advance.withRegs (updated.frame.regs.write dst value))) :=
+        congrArg (fun next => TracedStep.next [] (next.withRegs (updated.frame.regs.write dst value)))
+          (layout.advance updated adjacent)
+      cases mode with
+      | tail => exact layout.returnValues updated [value]
+      | keep dst => exact kept dst
+      | keepMany dsts =>
+        cases dsts with
+        | nil => rfl
+        | cons dst rest =>
+          cases rest with
+          | nil => exact kept dst
+          | cons _ _ => rfl
+
+theorem PcLayout.callExt (layout : PcLayout) (runtime : Runtime World) (exports : Exports)
+    (state : State World) (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
+    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+      layout state.currentModule state.frame.point.pc + 1) :
+    FullMachine.callExt runtime (layout.exports exports) (layout.state state) modAtom funAtom args mode =
+      layout.result (FullMachine.callExt runtime exports state modAtom funAtom args mode) := by
+  let charged := (state.charge runtime 1).2
+  let trace := (state.charge runtime 1).1
+  change (FullMachine.invokeExport runtime (layout.exports exports) (layout.state charged)
+      modAtom funAtom args mode).prepend trace =
+    layout.result ((FullMachine.invokeExport runtime exports charged
+      modAtom funAtom args mode).prepend trace)
+  rw [layout.prepend, layout.invokeExport runtime exports charged modAtom funAtom args mode adjacent]
+
 /-- A local closure call still reports the same logical function identity
 and appends the same capture values after moving the callee's PC. -/
 theorem PcLayout.callLocalClosure (layout : PcLayout) (runtime : Runtime World) (state : State World)
@@ -226,6 +282,119 @@ theorem PcLayout.callLocalClosure (layout : PcLayout) (runtime : Runtime World) 
     layout.result (((FullMachine.enterCall charged ⟨modAtom, entry.pc⟩
       (args ++ captures) mode).prepend event).prepend trace)
   rw [layout.prepend, layout.prepend, layout.enterCall charged _ _ mode adjacent]
+
+/-- Closure lookup and dynamic dispatch preserve their events and failures,
+including arity and capture checks before entering the relocated body. -/
+theorem PcLayout.callFun (layout : PcLayout) (runtime : Runtime World) (state : State World)
+    (exports : Exports) (funs : FunEntries) (funVal : FullVal) (args : List FullVal)
+    (mode : CallMode)
+    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+      layout state.currentModule state.frame.point.pc + 1) :
+    FullMachine.callFun runtime (layout.exports exports) (layout.closures funs)
+      (layout.state state) funVal args mode =
+    layout.result (FullMachine.callFun runtime exports funs state funVal args mode) := by
+  let charged := (state.charge runtime 1).2
+  let trace := (state.charge runtime 1).1
+  have charge_trace : ((layout.state state).charge runtime 1).1 = trace := rfl
+  have charge_state : ((layout.state state).charge runtime 1).2 = layout.state charged := rfl
+  simp only [FullMachine.callFun, charge_trace, charge_state, layout.prepend]
+  apply congrArg (TracedStep.prepend trace)
+  cases funVal <;> try exact layout.raise charged _
+  case fn target captures =>
+    rw [layout.prepend]
+    apply congrArg (TracedStep.prepend [.evFunCall target args])
+    cases target with
+    | legacy _ => rfl
+    | exported modAtom funAtom arity =>
+      by_cases count : args.length = arity
+      · simp only [count, ite_true]
+        exact layout.invokeExport runtime exports charged modAtom funAtom args mode adjacent
+      · simp only [count, ite_false]
+        exact layout.raise charged _
+    | «local» modAtom index arity =>
+      by_cases count : args.length = arity
+      · simp only [count, ne_eq, not_true_eq_false, ite_false]
+        cases found : funs modAtom index with
+        | none => simp only [PcLayout.closures, found, Option.map_none, PcLayout.result]
+        | some entry =>
+          simp only [PcLayout.closures, found, Option.map_some]
+          by_cases signature : entry.signature = ⟨arity, captures.length⟩
+          · simp only [signature, ite_true]
+            exact layout.enterCall charged ⟨modAtom, entry.pc⟩ (args ++ captures) mode adjacent
+          · simp only [signature, ite_false, PcLayout.result]
+      · simp only [count, ne_eq, not_false_eq_true, ite_true]
+        exact layout.raise charged _
+
+theorem PcLayout.applyCall (layout : PcLayout) (runtime : Runtime World) (exports : Exports)
+    (state : State World) (modVal funVal : FullVal) (args : List FullVal) (mode : CallMode)
+    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+      layout state.currentModule state.frame.point.pc + 1) :
+    FullMachine.apply runtime (layout.exports exports) (layout.state state) modVal funVal args mode =
+      layout.result (FullMachine.apply runtime exports state modVal funVal args mode) := by
+  let charged := (state.charge runtime 1).2
+  let trace := (state.charge runtime 1).1
+  have charge_trace : ((layout.state state).charge runtime 1).1 = trace := rfl
+  have charge_state : ((layout.state state).charge runtime 1).2 = layout.state charged := rfl
+  simp only [FullMachine.apply, charge_trace, charge_state, layout.prepend]
+  apply congrArg (TracedStep.prepend trace)
+  cases modVal <;> try exact layout.raise charged _
+  case atom modAtom =>
+    cases funVal <;> try exact layout.raise charged _
+    case atom funAtom =>
+      rw [layout.prepend]
+      exact congrArg (TracedStep.prepend [.evApply modAtom funAtom args])
+        (layout.invokeExport runtime exports charged modAtom funAtom args mode adjacent)
+
+/-- A relocated receive uses the same mailbox and world. It resumes at
+the relocated edge or advances at the relocated timeout continuation. -/
+theorem PcLayout.waitTimeout (layout : PcLayout) (runtime : Runtime World) (state : State World)
+    (resume : Nat) (timeout : FullVal)
+    (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
+      layout state.currentModule state.frame.point.pc + 1)
+    (direction : layout state.currentModule resume ≤ layout state.currentModule state.frame.point.pc ↔
+      resume ≤ state.frame.point.pc) :
+    FullMachine.waitTimeout runtime (layout.state state) (layout state.currentModule resume) timeout =
+      layout.result (FullMachine.waitTimeout runtime state resume timeout) := by
+  have samePeek : (layout.state state).process.mailbox.peek = state.process.mailbox.peek := rfl
+  have sameWait (duration : Option Nat) :
+      runtime.wait (layout.state state).process.world (layout.state state).process.pid duration =
+        runtime.wait state.process.world state.process.pid duration := rfl
+  have resetMailbox (process : Process World) (events : Trace) :
+      let next := { state with process }
+      let reset := { process with mailbox := process.mailbox.reset }
+      TracedStep.next events { (layout.state next).advance with process := reset } =
+        layout.result (TracedStep.next events { next.advance with process := reset }) :=
+    congrArg (fun next => TracedStep.next events
+      { next with process := { process with mailbox := process.mailbox.reset } })
+      (layout.advance { state with process } adjacent)
+  simp only [FullMachine.waitTimeout, samePeek, sameWait]
+  cases FullMachine.timeoutValue runtime timeout with
+  | none => exact layout.raise state _
+  | some duration =>
+    by_cases pending : state.process.mailbox.peek.isSome
+    · simp only [ite_eq_left pending]
+      exact layout.jump runtime state resume direction
+    · simp only [ite_eq_right pending]
+      by_cases immediate : duration = some 0
+      · simp only [ite_eq_left immediate]
+        exact resetMailbox state.process []
+      · simp only [ite_eq_right immediate]
+        cases waited : runtime.wait state.process.world state.process.pid duration with
+        | mk outcome world =>
+          simp only [waited]
+          cases outcome with
+          | blocked => rfl
+          | timedOut =>
+            by_cases finite : duration.isSome
+            · simp only [ite_eq_left finite]
+              exact resetMailbox { state.process with world } [.evYield]
+            · simp only [ite_eq_right finite, PcLayout.result]
+          | arrived messages =>
+            let mailbox := messages.foldl (fun mb (priority, message) => mb.enqueue priority message)
+              state.process.mailbox
+            let next := { state with process := { state.process with world, mailbox } }
+            rw [layout.prepend]
+            exact congrArg (TracedStep.prepend [.evYield]) (layout.jump runtime next resume direction)
 
 /-- Closure identities and arities come from the linked function table.
 Only the executable PC moves with the new layout. -/
