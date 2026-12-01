@@ -21,7 +21,7 @@ set_option maxRecDepth 2048
 namespace BeamcCore.Opt
 
 /-- [beamc_core::Target]
-    Source: 'crates/beamc-core/src/lib.rs', lines 19:0-23:1
+    Source: 'crates/beamc-core/src/lib.rs', lines 22:0-26:1
     Visibility: public -/
 @[discriminant isize]
 inductive Target where

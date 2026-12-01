@@ -52,7 +52,7 @@ structure beam.etf.EtfTerm where
   root : Std.U32
 
 /-- [beamc_core::CompileError]
-    Source: 'crates/beamc-core/src/lib.rs', lines 26:0-29:1
+    Source: 'crates/beamc-core/src/lib.rs', lines 29:0-32:1
     Visibility: public -/
 structure CompileError where
   stage : Str
