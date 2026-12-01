@@ -241,16 +241,7 @@ fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option
             let links: Vec<_> = process.links.iter().map(|link| link.peer).collect();
             heap::make_list(process, &links)
         }
-        "dictionary" => {
-            let mut list = Eterm::NIL;
-            if process.dict.is_map() {
-                for (key, value) in crate::map::sorted_entries(process.dict).into_iter().rev() {
-                    let item = heap::make_tuple(process, &[key, value]);
-                    list = heap::make_cons(process, item, list);
-                }
-            }
-            list
-        }
+        "dictionary" => crate::bif::dictionary_list(process),
         "async_dist" => Eterm::from_bool(process.async_dist),
         "trap_exit" => Eterm::from_bool(process.trap_exit),
         "monitors" => {

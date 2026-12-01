@@ -21,6 +21,9 @@ use core::mem::offset_of;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod proc_dict;
+pub use proc_dict::ProcDict;
+
 #[repr(C)]
 pub struct ProcessCtx {
     pub heap_top: *mut u64,
@@ -440,8 +443,8 @@ pub struct Process {
     /// Set when an exit signal killed the process; acted upon at the next safe point.
     pub pending_exit: Option<OwnedTerm>,
     pub name: Option<Eterm>,
-    /// Process dictionary as a list of `{Key, Value}` tuples (GC root).
-    pub dict: Eterm,
+    /// Process-private dictionary whose keys and values are GC roots.
+    pub dict: ProcDict,
     /// Explicit root stack for Rust-native code.
     pub roots: Vec<Eterm>,
     /// Number of live x registers at the current GC point.
@@ -606,7 +609,7 @@ impl Process {
             exit_reason: None,
             pending_exit: None,
             name: None,
-            dict: Eterm::NIL,
+            dict: ProcDict::default(),
             roots: Vec::new(),
             live_x: abi::CTX_X_REG_COUNT,
             aliases: Vec::new(),
@@ -700,6 +703,7 @@ impl Process {
         });
         core::mem::size_of::<ProcCell>() + block_bytes + fragment_bytes + stack_bytes
             + self.mbox.allocated_bytes()
+            + self.dict.allocated_bytes()
     }
 
     /// Attaches a received message fragment to the heap.

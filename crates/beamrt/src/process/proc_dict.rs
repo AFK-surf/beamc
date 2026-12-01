@@ -1,0 +1,269 @@
+//! Process-private dictionary storage. The collector relocates keys and values
+//! in their slots, so the index hashes term contents independently of their
+//! addresses. Erlang sees fresh lists when enumerating the dictionary.
+
+use crate::term::{self, Eterm};
+
+const SMALL_CAPACITY: usize = 8;
+const HASH_SEED: u64 = 0x6469_6374;
+
+#[inline]
+fn key_hash(key: Eterm) -> u64 {
+    if key.is_immed() {
+        // Immediate keys compare by their tagged word. Fold the high bits so
+        // fixed low tag bits don't concentrate keys into the same probe chain.
+        let mixed = key.0.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        mixed ^ (mixed >> 32)
+    } else {
+        term::hash_term(key, HASH_SEED)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Slot {
+    key: Eterm,
+    value: Eterm,
+    hash: u64,
+}
+
+impl Slot {
+    const EMPTY: Self = Self {
+        key: Eterm::THE_NON_VALUE,
+        value: Eterm::NIL,
+        hash: 0,
+    };
+
+    fn is_empty(self) -> bool {
+        self.key.is_non_value()
+    }
+}
+
+#[derive(Default)]
+pub struct ProcDict {
+    slots: Box<[Slot]>,
+    len: usize,
+}
+
+impl ProcDict {
+    fn is_small(&self) -> bool {
+        self.slots.len() <= SMALL_CAPACITY
+    }
+
+    fn small_index(&self, key: Eterm) -> Option<usize> {
+        self.slots[..self.len]
+            .iter()
+            .position(|slot| crate::map::key_eq(slot.key, key))
+    }
+
+    // Returns an occupied slot for this key or the first free slot in its probe
+    // sequence. A hashed table always has at least one free slot.
+    fn find_slot(&self, key: Eterm, hash: u64) -> usize {
+        let mask = self.slots.len() - 1;
+        let mut i = hash as usize & mask;
+        loop {
+            let slot = self.slots[i];
+            if slot.is_empty() || (slot.hash == hash && crate::map::key_eq(slot.key, key)) {
+                return i;
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    pub fn get(&self, key: Eterm) -> Option<Eterm> {
+        if self.is_small() {
+            return self.small_index(key).map(|i| self.slots[i].value);
+        }
+        let index = self.find_slot(key, key_hash(key));
+        let slot = self.slots[index];
+        (!slot.is_empty()).then_some(slot.value)
+    }
+
+    pub fn put(&mut self, key: Eterm, value: Eterm) -> Option<Eterm> {
+        debug_assert!(!key.is_non_value());
+        if self.is_small() {
+            if let Some(i) = self.small_index(key) {
+                return Some(core::mem::replace(&mut self.slots[i].value, value));
+            }
+            if self.len == self.slots.len() {
+                self.resize((self.slots.len() * 2).max(4));
+            }
+            if self.is_small() {
+                self.slots[self.len] = Slot {
+                    key,
+                    value,
+                    hash: 0,
+                };
+                self.len += 1;
+                return None;
+            }
+        }
+        let hash = key_hash(key);
+        let mut i = self.find_slot(key, hash);
+        if !self.slots[i].is_empty() {
+            return Some(core::mem::replace(&mut self.slots[i].value, value));
+        }
+        if self.len == self.slots.len() - self.slots.len() / 4 {
+            self.resize(self.slots.len() * 2);
+            i = self.find_slot(key, hash);
+        }
+        self.slots[i] = Slot { key, value, hash };
+        self.len += 1;
+        None
+    }
+
+    #[cold]
+    fn resize(&mut self, capacity: usize) {
+        let small = self.is_small();
+        let old = core::mem::replace(
+            &mut self.slots,
+            vec![Slot::EMPTY; capacity].into_boxed_slice(),
+        );
+        let live = old.iter().copied().filter(|slot| !slot.is_empty());
+        if self.is_small() {
+            for (dst, src) in self.slots[..self.len].iter_mut().zip(live) {
+                *dst = src;
+            }
+            return;
+        }
+        for mut slot in live {
+            if small {
+                slot.hash = key_hash(slot.key);
+            }
+            let i = self.find_slot(slot.key, slot.hash);
+            self.slots[i] = slot;
+        }
+    }
+
+    pub fn erase(&mut self, key: Eterm) -> Option<Eterm> {
+        if self.is_small() {
+            let i = self.small_index(key)?;
+            let value = self.slots[i].value;
+            self.len -= 1;
+            self.slots[i] = self.slots[self.len];
+            self.slots[self.len] = Slot::EMPTY;
+            return Some(value);
+        }
+        let i = self.find_slot(key, key_hash(key));
+        let slot = self.slots[i];
+        if slot.is_empty() {
+            return None;
+        }
+        self.remove_slot(i);
+        self.len -= 1;
+        // Bound the space and GC root scan after many erases. The gap between
+        // growing and shrinking thresholds avoids rebuilding on every update.
+        if self.len <= self.slots.len() / 4 {
+            self.resize(self.slots.len() / 2);
+        }
+        Some(slot.value)
+    }
+
+    fn remove_slot(&mut self, mut gap: usize) {
+        let mask = self.slots.len() - 1;
+        let mut i = (gap + 1) & mask;
+        while !self.slots[i].is_empty() {
+            let slot = self.slots[i];
+            let home = slot.hash as usize & mask;
+            // Fill the gap if it lies on this key's probe path, including
+            // clusters that wrap around the end of the table.
+            if (gap.wrapping_sub(home) & mask) < (i.wrapping_sub(home) & mask) {
+                self.slots[gap] = slot;
+                gap = i;
+            }
+            i = (i + 1) & mask;
+        }
+        self.slots[gap] = Slot::EMPTY;
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(crate) fn sorted_entries(&self) -> Vec<(Eterm, Eterm)> {
+        let mut entries = Vec::with_capacity(self.len);
+        entries.extend(
+            self.slots
+                .iter()
+                .filter(|slot| !slot.is_empty())
+                .map(|slot| (slot.key, slot.value)),
+        );
+        term::sort_map_entries(&mut entries);
+        entries
+    }
+
+    pub(crate) fn visit_roots(&mut self, mut visit: impl FnMut(&mut Eterm)) {
+        for slot in self.slots.iter_mut().filter(|slot| !slot.is_empty()) {
+            visit(&mut slot.key);
+            visit(&mut slot.value);
+        }
+    }
+
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        core::mem::size_of_val(&*self.slots)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compound_keys_with_equivalent_local_identifiers_survive_growth() {
+        let mut heap = crate::heap::HeapFrag::new();
+        let node = term::local_node();
+        let pid = term::make_ext_pid(&mut heap, node, 17, 0, 0);
+        let port = term::make_ext_port(&mut heap, node, 17, 0);
+        let boxed = crate::heap::make_tuple(&mut heap, &[pid, port]);
+        let local = crate::heap::make_tuple(&mut heap, &[Eterm::from_pid(17), Eterm::from_port(17)]);
+        assert!(term::eq_exact(boxed, local));
+
+        let mut dict = ProcDict::default();
+        assert_eq!(dict.put(boxed, Eterm::TRUE), None);
+        assert_eq!(dict.get(local), Some(Eterm::TRUE));
+        for i in 0..32 {
+            dict.put(Eterm::small(i), Eterm::NIL);
+        }
+        assert_eq!(dict.get(local), Some(Eterm::TRUE));
+        assert_eq!(dict.erase(local), Some(Eterm::TRUE));
+        assert_eq!(dict.get(boxed), None);
+    }
+
+    #[test]
+    fn deleting_from_wrapped_probe_chains_keeps_surviving_keys() {
+        let mut dict = ProcDict {
+            slots: vec![Slot::EMPTY; 16].into_boxed_slice(),
+            len: 0,
+        };
+        let keys: Vec<_> = (0..)
+            .map(Eterm::small)
+            .filter(|&key| key_hash(key) & 15 == 15)
+            .take(8)
+            .collect();
+        for &key in &keys {
+            assert_eq!(dict.put(key, key), None);
+        }
+        assert_eq!(dict.erase(keys[1]), Some(keys[1]));
+        assert_eq!(dict.erase(keys[0]), Some(keys[0]));
+        for &key in &keys[2..] {
+            assert_eq!(dict.get(key), Some(key));
+        }
+        assert_eq!(dict.get(keys[1]), None);
+        assert_eq!(dict.put(keys[1], Eterm::TRUE), None);
+        assert_eq!(dict.get(keys[1]), Some(Eterm::TRUE));
+    }
+
+    #[test]
+    fn erasing_many_keys_returns_to_small_storage() {
+        let mut dict = ProcDict::default();
+        for i in 0..128 {
+            assert_eq!(dict.put(Eterm::small(i), Eterm::small(-i)), None);
+        }
+        for i in 0..125 {
+            assert_eq!(dict.erase(Eterm::small(i)), Some(Eterm::small(-i)));
+        }
+        assert!(dict.is_small());
+        for i in 125..128 {
+            assert_eq!(dict.get(Eterm::small(i)), Some(Eterm::small(-i)));
+        }
+    }
+}

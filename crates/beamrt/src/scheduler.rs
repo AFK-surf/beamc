@@ -2176,10 +2176,10 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     crate::net::prim_socket::owner_exited(me);
     crate::dist::control::owner_exited(me, r);
     // Memory: heap blocks, fragments, MSO references, queued messages, stack.
+    p.dict.clear();
     p.heap = ProcHeap::new(1);
     p.mbox.clear();
     p.roots = Vec::new();
-    p.dict = Eterm::NIL;
     p.trap = None;
     p.dirty = None;
     p.nif_call = None;
