@@ -54,8 +54,13 @@ def lowerBif (ctx : Context) (fail : Option Nat) (i : U64)
   if args.length ≠ arity then none else
     let modName ← ctx.link.names[modAtom]?
     let funName ← ctx.link.names[funAtom]?
-    let op := if arity = 2 then (arithmetic modName funName).getD (.callBif modAtom funAtom)
-              else .callBif modAtom funAtom
+    let op :=
+      if arity = 2 then
+        (arithmetic modName funName).getD (.callBif modAtom funAtom)
+      else if arity = 1 && modName == "erlang" && (funName == "bit_size" || funName == "byte_size") then
+        .callBitstringSize modAtom funAtom
+      else
+        .callBif modAtom funAtom
     return .exec op (← args.mapM ctx.src) [← register dst] fail
 
 private def callExt (ctx : Context) (arity index : U64) (mode : CallMode) :
@@ -112,14 +117,19 @@ private def stringBytes (ctx : Context) (offset count : Nat) : Option (List UInt
     some (((ctx.module.strings.val.drop offset).take count).map fun byte => UInt8.ofNat byte.val)
   else none
 
+private def nonnegativeImmediate : BeamArg → Option Nat
+  | .Unsigned value => some value.val
+  | .LiteralInt value => if 0 ≤ value.val then some value.val.toNat else none
+  | _ => none
+
 private def lowerBinSegment (ctx : Context) (kind : String) (unit : Nat)
     (flags value size : BeamArg) : Option (BinSegment × List FullBeam.Src) := do
   let (endian, _) ← bitsFlags ctx flags
   match kind with
   | "string" =>
-    let .Unsigned offset := value | none
-    let .Unsigned length := size | none
-    return (.string (← stringBytes ctx offset.val length.val), [])
+    let offset ← nonnegativeImmediate value
+    let length ← nonnegativeImmediate size
+    return (.string (← stringBytes ctx offset length), [])
   | "append" | "private_append" =>
     return (.bits (.defaultSize unit), [← ctx.src value])
   | "utf8" => return (.utf8, [← ctx.src value])
@@ -132,6 +142,16 @@ private def lowerBinSegment (ctx : Context) (kind : String) (unit : Nat)
   | "float" =>
     return (.float (.fromOperand unit) endian, [← ctx.src value, ← ctx.src size])
   | _ => none
+
+/-- OTP emits the byte count of a string segment as an integer literal.
+A nonnegative literal still denotes a slice of the module string table. -/
+theorem lower_string_segment_literal_size (ctx : Context) (offset : U64) (size : I64)
+    (nonnegative : 0 ≤ size.val)
+    (inBounds : offset.val + size.val.toNat ≤ ctx.module.strings.length) :
+    lowerBinSegment ctx "string" 8 .Nil (.Unsigned offset) (.LiteralInt size) =
+      some (.string (((ctx.module.strings.val.drop offset.val).take size.val.toNat).map
+        fun byte => UInt8.ofNat byte.val), []) := by
+  simp [lowerBinSegment, bitsFlags, nonnegativeImmediate, nonnegative, stringBytes, inBounds]
 
 private def lowerBinSegments (ctx : Context) :
     List BeamArg → Option (List BinSegment × List FullBeam.Src)

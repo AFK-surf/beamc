@@ -87,6 +87,7 @@ inductive Prim where
   | getRecordElements (keys : List Nat)
   | makeFun (target : FunRef)
   | callBif (modAtom funAtom : Nat)
+  | callBitstringSize (modAtom funAtom : Nat)
   | send
   | recvMarkerReserve
   | recvMarkerBind
@@ -126,6 +127,31 @@ private def taggedError (tag : Nat) (value : FullVal) : Exception :=
 private def getCtx (process : Process World) : FullVal → Option (Nat × MatchCtx)
   | .matchCtx address => process.heap[address]?.map (address, ·)
   | _ => none
+
+/-- OTP's size BIF instructions can consume a match context in place of a
+materialized tail. Read the remaining bits without moving the cursor. -/
+def bitstringSizeArgs (process : Process World) (args : List FullVal) : List FullVal :=
+  match args with
+  | [arg@(.matchCtx address)] =>
+    [match process.heap[address]? with
+    | some ctx => .bitstring ⟨ctx.slice.bits.drop ctx.position⟩
+    | none => arg]
+  | _ => args
+
+@[simp] theorem bitstringSizeArgs_length (process : Process World) (args : List FullVal) :
+    (bitstringSizeArgs process args).length = args.length := by
+  cases args with
+  | nil => rfl
+  | cons arg rest =>
+    cases rest with
+    | nil => cases arg <;> rfl
+    | cons _ _ => cases arg <;> rfl
+
+theorem bitstringSizeArgs_matchCtx (process : Process World)
+    (lookup : process.heap[address]? = some ctx) :
+    bitstringSizeArgs process [.matchCtx address] =
+      [.bitstring ⟨ctx.slice.bits.drop ctx.position⟩] := by
+  simp [bitstringSizeArgs, lookup]
 
 private def consume (process : Process World) (ref : FullVal) (width : MatchCtx → Option Nat)
     (read : BitSlice → List FullVal) : PrimOutcome World :=
@@ -388,6 +414,18 @@ def Prim.eval (runtime : Runtime World) (caller : Nat) (process : Process World)
     match outcome with
     | .returned val => .values [val] updated [ev]
     | .raised exc => .failed exc updated [ev]
+  | .callBitstringSize modAtom funAtom =>
+    let (outcome, updated, ev) :=
+      runtime.callBif process caller modAtom funAtom (bitstringSizeArgs process args)
+    match outcome with
+    | .returned val => .values [val] updated [ev]
+    | .raised exc => .failed exc updated [ev]
   | _ => evalIndependent runtime process op args
+
+theorem Prim.eval_callBitstringSize (runtime : Runtime World) (caller : Nat)
+    (process : Process World) (modAtom funAtom : Nat) (args : List FullVal) :
+    Prim.eval runtime caller process (.callBitstringSize modAtom funAtom) args =
+      Prim.eval runtime caller process (.callBif modAtom funAtom) (bitstringSizeArgs process args) :=
+  rfl
 
 end BeamcProofs.Spec
