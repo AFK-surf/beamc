@@ -608,6 +608,11 @@ impl Process {
         self.heap.mso.append(&mut frag.take_mso());
         self.heap.frag_words += frag.used_words();
         self.heap.frags.push(frag);
+        // Use the same exhausted-heap signal as overflow allocations so
+        // compiled safepoints also notice pressure from received fragments.
+        if self.heap.frag_words > self.heap.young.words() {
+            self.ctx.heap_limit = self.ctx.heap_top;
+        }
         if self.heap.frag_words > self.heap.young.words() {
             // Force compiled code into `beamrt_gc_alloc` at its next allocation.
             self.ctx.heap_limit = self.ctx.heap_top;

@@ -74,6 +74,11 @@ pub(super) fn sel_call_bif(
 fn sel_map_size(s: &mut Sel, dst: ValId, arg: ValId, slow: u32) -> Result<(), CompileError> {
     let map = get(s, arg, s.ri.s1)?;
     let t = s.ri.s0;
+    // The resolver is also a GC safepoint when runtime-only allocation fills
+    // the heap. Keep it reachable even in loops with no inline allocations.
+    emit(s, MachOp::Load { dst: t, base: s.ri.ctx, off: CTX_OFF_HEAP_LIMIT });
+    emit(s, MachOp::CmpRR { a: t, b: s.ri.heap });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
     emit(s, MachOp::Load { dst: t, base: s.ri.ctx, off: NIF_OVERRIDE_MASK_PTR });
     emit(s, MachOp::Load { dst: t, base: t, off: 0 });
     emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: SyncBif::MapSize.mask() as i32 });
