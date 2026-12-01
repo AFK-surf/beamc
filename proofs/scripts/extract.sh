@@ -30,7 +30,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-ALL_SLICES=(abi encode)
+ALL_SLICES=(abi encode opt)
 if [ ${#SLICES[@]} -eq 0 ]; then SLICES=("${ALL_SLICES[@]}"); fi
 
 # --- Slice definitions: output directory + Charon start points. ---------------------------
@@ -50,7 +50,17 @@ slice_dir() {
   case "$1" in
     abi) echo "Abi" ;;
     encode) echo "Encode" ;;
+    opt) echo "Opt" ;;
     *) echo "extract.sh: unknown slice '$1' (known: ${ALL_SLICES[*]})" >&2; exit 2 ;;
+  esac
+}
+
+# Lean namespace of a slice. Slices are imported together by `BeamcProofs.lean`, so two
+# slices must not translate the same Rust type (Aeneas' generated instance names are global).
+slice_ns() {
+  case "$1" in
+    opt) echo "BeamcCore.Opt" ;;
+    *) echo "beamc_core" ;;
   esac
 }
 
@@ -80,6 +90,23 @@ slice_starts() {
       echo "crate::encode::patch_u32"
       echo "crate::encode::read_u32"
       ;;
+    opt)
+      # The O(N) witness checkers of `beamc-core`: exception-freedom analysis of the backend
+      # (whole-program and cached-summary forms), the fact lattice + interval arithmetic of
+      # the facts checker, and the register-allocation witness validator (table check +
+      # SSA interference / call-spill check).
+      echo "crate::mach::compute_nothrow_in"
+      echo "crate::mach::compute_nothrow_from_summaries"
+      echo "crate::mach::nothrow_summary"
+      echo "crate::opt::facts::leq"
+      echo "crate::opt::facts::join"
+      echo "crate::opt::facts::meet"
+      echo "crate::opt::facts::well_formed"
+      echo "crate::opt::facts::arith_proven_small"
+      echo "crate::opt::regcheck::check_assignments"
+      echo "crate::opt::regcheck::allocatable"
+      echo "crate::opt::regcheck::check_interference"
+      ;;
   esac
 }
 
@@ -104,7 +131,7 @@ for s in "${SLICES[@]}"; do
       --dest-file "$llbc" ) >"$log" 2>&1 || { cat "$log" >&2; echo "extract.sh: charon failed on '$s'" >&2; exit 1; }
   out="$WORK/out-$s"
   rm -rf "$out"
-  aeneas -backend lean -split-files -no-progress-bar -dest "$out" -subdir "BeamcCore/$dir" \
+  aeneas -backend lean -split-files -no-progress-bar -dest "$out" -subdir "BeamcCore/$dir" -namespace "$(slice_ns "$s")" \
     "$llbc" >>"$log" 2>&1 || true
   if grep -q 'Error' "$log" || [ ! -f "$out/BeamcCore/$dir/Funs.lean" ]; then
     grep -A3 'Error' "$log" >&2 || cat "$log" >&2

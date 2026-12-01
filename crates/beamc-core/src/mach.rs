@@ -63,7 +63,7 @@ use crate::lower_rt::{
     BSM_GET_INTEGER, BSM_GET_TAIL, BS_WEB_NONE, bs_var_size_ok,
 };
 use crate::ssa::{
-    BlockId, CmpOp, FloatOp, FuncId, InlineBif, LitNode, PrimOp, SsaFunction, SsaInstr, SsaRecordDef, SsaTerm,
+    BlockId, CmpOp, FloatOp, FuncId, InlineBif, LitNode, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaRecordDef, SsaTerm,
     SwitchCase, SwitchKey, SwitchKind, TypeTest, ValId, ValType,
 };
 use crate::witness::{FuncRegAllocWitness, PhysLoc};
@@ -8394,7 +8394,7 @@ pub fn select_function(
 /// or GC never raises into compiled code: beamrt kills a process instead of resuming it with
 /// an exception, and stack exhaustion ends the process), boxing, tuples, direct calls to
 /// exception-free functions.
-fn instr_nothrow(prog: &LowProgram, nt: &[bool], f: &SsaFunction, i: &SsaInstr) -> bool {
+fn instr_nothrow(nf: usize, nt: &[bool], f: &SsaFunction, i: &SsaInstr) -> bool {
     match i {
         SsaInstr::ConstSmall { .. }
         | SsaInstr::ConstAtom { .. }
@@ -8409,41 +8409,54 @@ fn instr_nothrow(prog: &LowProgram, nt: &[bool], f: &SsaFunction, i: &SsaInstr) 
         | SsaInstr::MakeTuple { .. }
         | SsaInstr::MakeCons { .. } => true,
         SsaInstr::Add { dst, .. } | SsaInstr::Sub { dst, .. } | SsaInstr::Mul { dst, .. } => {
-            f.val_types[dst.0 as usize] == ValType::I64
+            is_i64(&f.val_types[dst.0 as usize])
         }
-        SsaInstr::CmpEq { lhs, .. } | SsaInstr::CmpLt { lhs, .. } => f.val_types[lhs.0 as usize] == ValType::I64,
+        SsaInstr::CmpEq { lhs, .. } | SsaInstr::CmpLt { lhs, .. } => is_i64(&f.val_types[lhs.0 as usize]),
         SsaInstr::CallDirect { callee, .. } => {
             let c = callee.0 as usize;
-            c < prog.functions.len() && nt[c]
+            c < nf && nt[c]
         }
         _ => false,
     }
 }
 
-fn term_nothrow(prog: &LowProgram, nt: &[bool], t: &SsaTerm) -> bool {
+/// `t == ValType::I64` (a `match`, so the extracted model needs no `PartialEq` instance).
+fn is_i64(t: &ValType) -> bool {
+    matches!(t, ValType::I64)
+}
+
+fn term_nothrow(nf: usize, nt: &[bool], t: &SsaTerm) -> bool {
     match t {
         SsaTerm::Return(_) | SsaTerm::Jump { .. } | SsaTerm::Branch { .. } | SsaTerm::Unreachable => true,
         SsaTerm::TailCallDirect { callee, .. } => {
             let c = callee.0 as usize;
-            c < prog.functions.len() && nt[c]
+            c < nf && nt[c]
         }
         _ => false,
     }
 }
 
-fn function_nothrow(prog: &LowProgram, nt: &[bool], f: &SsaFunction) -> bool {
+/// `function_nothrow` of one block (its instructions and terminator).
+fn block_nothrow(nf: usize, nt: &[bool], f: &SsaFunction, blk: &SsaBlock) -> bool {
+    let mut ok = true;
+    let mut k = 0;
+    while k < blk.instrs.len() {
+        if !instr_nothrow(nf, nt, f, &blk.instrs[k]) {
+            ok = false;
+        }
+        k += 1;
+    }
+    if !term_nothrow(nf, nt, &blk.term) {
+        ok = false;
+    }
+    ok
+}
+
+fn function_nothrow(nf: usize, nt: &[bool], f: &SsaFunction) -> bool {
     let mut ok = true;
     let mut b = 0;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            if !instr_nothrow(prog, nt, f, &blk.instrs[k]) {
-                ok = false;
-            }
-            k += 1;
-        }
-        if !term_nothrow(prog, nt, &blk.term) {
+        if !block_nothrow(nf, nt, f, &f.blocks[b]) {
             ok = false;
         }
         b += 1;
@@ -8454,7 +8467,28 @@ fn function_nothrow(prog: &LowProgram, nt: &[bool], f: &SsaFunction) -> bool {
 /// Greatest fixpoint of `function_nothrow` over the call graph (a recursive function whose
 /// own code cannot raise cannot raise: every exception starts at a raising instruction).
 pub fn compute_nothrow(prog: &LowProgram) -> Vec<bool> {
-    let n = prog.functions.len();
+    compute_nothrow_in(prog)
+}
+
+/// Read access to the functions of a program, for `compute_nothrow_in` (keeps the verified
+/// fixpoint independent of the lowered-program layout).
+pub trait FuncTable {
+    fn func_count(&self) -> usize;
+    fn func(&self, i: usize) -> &SsaFunction;
+}
+
+impl FuncTable for LowProgram {
+    fn func_count(&self) -> usize {
+        self.functions.len()
+    }
+    fn func(&self, i: usize) -> &SsaFunction {
+        &self.functions[i].ssa
+    }
+}
+
+/// `compute_nothrow` over any function table (`fs.func(i)` = function `i`).
+pub fn compute_nothrow_in<T: FuncTable>(fs: &T) -> Vec<bool> {
+    let n = fs.func_count();
     let mut nt: Vec<bool> = Vec::new();
     nt.resize(n, true);
     let mut changed = true;
@@ -8463,7 +8497,7 @@ pub fn compute_nothrow(prog: &LowProgram) -> Vec<bool> {
         changed = false;
         let mut i = 0;
         while i < n {
-            if nt[i] && !function_nothrow(prog, &nt, &prog.functions[i].ssa) {
+            if nt[i] && !function_nothrow(n, &nt, fs.func(i)) {
                 nt[i] = false;
                 changed = true;
             }
@@ -8491,27 +8525,36 @@ pub fn nothrow_summary(f: &SsaFunction) -> NothrowSummary {
     let mut callees: Vec<u32> = Vec::new();
     let mut b = 0;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            match &blk.instrs[k] {
-                SsaInstr::CallDirect { callee, .. } => callees.push(callee.0),
-                ins => {
-                    if !instr_nothrow_local(f, ins) {
-                        local = false;
-                    }
-                }
-            }
-            k += 1;
-        }
-        match &blk.term {
-            SsaTerm::TailCallDirect { callee, .. } => callees.push(callee.0),
-            SsaTerm::Return(_) | SsaTerm::Jump { .. } | SsaTerm::Branch { .. } | SsaTerm::Unreachable => {}
-            _ => local = false,
+        if !block_summary(f, &f.blocks[b], &mut callees) {
+            local = false;
         }
         b += 1;
     }
     NothrowSummary { local, callees }
+}
+
+/// `nothrow_summary` of one block: appends its direct callees (in code order) to `callees`
+/// and returns whether its own code cannot raise.
+fn block_summary(f: &SsaFunction, blk: &SsaBlock, callees: &mut Vec<u32>) -> bool {
+    let mut local = true;
+    let mut k = 0;
+    while k < blk.instrs.len() {
+        match &blk.instrs[k] {
+            SsaInstr::CallDirect { callee, .. } => callees.push(callee.0),
+            ins => {
+                if !instr_nothrow_local(f, ins) {
+                    local = false;
+                }
+            }
+        }
+        k += 1;
+    }
+    match &blk.term {
+        SsaTerm::TailCallDirect { callee, .. } => callees.push(callee.0),
+        SsaTerm::Return(_) | SsaTerm::Jump { .. } | SsaTerm::Branch { .. } | SsaTerm::Unreachable => {}
+        _ => local = false,
+    }
+    local
 }
 
 /// `instr_nothrow` of an instruction that is not a `CallDirect` (no `nt` read).
@@ -8530,9 +8573,9 @@ fn instr_nothrow_local(f: &SsaFunction, i: &SsaInstr) -> bool {
         | SsaInstr::MakeTuple { .. }
         | SsaInstr::MakeCons { .. } => true,
         SsaInstr::Add { dst, .. } | SsaInstr::Sub { dst, .. } | SsaInstr::Mul { dst, .. } => {
-            f.val_types[dst.0 as usize] == ValType::I64
+            is_i64(&f.val_types[dst.0 as usize])
         }
-        SsaInstr::CmpEq { lhs, .. } | SsaInstr::CmpLt { lhs, .. } => f.val_types[lhs.0 as usize] == ValType::I64,
+        SsaInstr::CmpEq { lhs, .. } | SsaInstr::CmpLt { lhs, .. } => is_i64(&f.val_types[lhs.0 as usize]),
         _ => false,
     }
 }

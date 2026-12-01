@@ -20,7 +20,7 @@
 use super::cfg;
 use super::ir;
 use super::util::BitSet;
-use crate::ssa::{SsaFunction, ValId, ValType};
+use crate::ssa::{SsaBlock, SsaFunction, SsaInstr, ValId, ValType};
 use crate::witness::{FuncRegAllocWitness, PhysLoc};
 use crate::{CompileError, Target};
 use alloc::string::String;
@@ -168,6 +168,55 @@ fn insert_all(s: &mut BitSet, v: &[ValId]) {
     }
 }
 
+const ASSIGN_OK: u8 = 0;
+const ASSIGN_UNSORTED: u8 = 1;
+const ASSIGN_UNKNOWN: u8 = 2;
+const ASSIGN_BAD_REG: u8 = 3;
+const ASSIGN_BAD_SLOT: u8 = 4;
+
+/// Check of one assignment `(v, l)` (index `k`) of the table (`ASSIGN_*`).
+fn check_assignment(val_types: &[ValType], w: &FuncRegAllocWitness, target: Target, k: usize) -> u8 {
+    let (v, l) = w.assignments[k];
+    if k > 0 && w.assignments[k - 1].0 .0 >= v.0 {
+        ASSIGN_UNSORTED
+    } else if v.0 as usize >= val_types.len() {
+        ASSIGN_UNKNOWN
+    } else {
+        let fp = value_in_fpr(val_types[v.0 as usize]);
+        match l {
+            PhysLoc::Reg(r) => {
+                if in_set(allocatable(target, fp), r) {
+                    ASSIGN_OK
+                } else {
+                    ASSIGN_BAD_REG
+                }
+            }
+            PhysLoc::SpillSlot(off) => {
+                if off < 0 || off % 8 != 0 || (off as u64) + 8 > w.frame_size as u64 {
+                    ASSIGN_BAD_SLOT
+                } else {
+                    ASSIGN_OK
+                }
+            }
+        }
+    }
+}
+
+/// First failing assignment of the table, in table order (`ASSIGN_OK` if none): strictly
+/// sorted by `ValId`, known values, allocatable registers of the value's class, 8-aligned
+/// spill slots inside the frame.
+fn check_assignments(val_types: &[ValType], w: &FuncRegAllocWitness, target: Target) -> u8 {
+    let mut res = ASSIGN_OK;
+    let mut k = 0;
+    while k < w.assignments.len() {
+        if res == ASSIGN_OK {
+            res = check_assignment(val_types, w, target, k);
+        }
+        k += 1;
+    }
+    res
+}
+
 /// Validate one function's witness. O(N · live) with dense tables (no hashing).
 pub fn validate_function(
     f: &SsaFunction,
@@ -179,6 +228,13 @@ pub fn validate_function(
     }
     let webs = crate::lower_rt::bs_webs(f);
     let nv = f.val_types.len();
+    match check_assignments(&f.val_types, w, target) {
+        ASSIGN_OK => {}
+        ASSIGN_UNSORTED => return Err(fail("assignments not strictly sorted by ValId", f)),
+        ASSIGN_UNKNOWN => return Err(fail("assignment for unknown value", f)),
+        ASSIGN_BAD_REG => return Err(fail("register not allocatable for this value/target", f)),
+        _ => return Err(fail("spill slot outside frame", f)),
+    }
     let mut loc: Vec<u32> = Vec::new();
     loc.resize(nv, LOC_NONE);
     let mut is_spill: Vec<bool> = Vec::new();
@@ -186,25 +242,8 @@ pub fn validate_function(
     let mut k = 0;
     while k < w.assignments.len() {
         let (v, l) = w.assignments[k];
-        if k > 0 && w.assignments[k - 1].0 .0 >= v.0 {
-            return Err(fail("assignments not strictly sorted by ValId", f));
-        }
-        if v.0 as usize >= nv {
-            return Err(fail("assignment for unknown value", f));
-        }
-        let fp = value_in_fpr(f.val_types[v.0 as usize]);
-        match l {
-            PhysLoc::Reg(r) => {
-                if !in_set(allocatable(target, fp), r) {
-                    return Err(fail("register not allocatable for this value/target", f));
-                }
-            }
-            PhysLoc::SpillSlot(off) => {
-                if off < 0 || off % 8 != 0 || (off as u64) + 8 > w.frame_size as u64 {
-                    return Err(fail("spill slot outside frame", f));
-                }
-                is_spill[v.0 as usize] = true;
-            }
+        if let PhysLoc::SpillSlot(_) = l {
+            is_spill[v.0 as usize] = true;
         }
         loc[v.0 as usize] = loc_index(l);
         k += 1;
@@ -223,138 +262,256 @@ pub fn validate_function(
         v += 1;
     }
     let live_in = liveness(f);
-    // First error wins; loops stop once set (no early return from nested loops).
-    let mut e: Option<&'static str> = None;
-    let nlocs = 64 + (w.frame_size as usize) / 8 + 1;
-    let mut occ: Vec<u32> = Vec::new();
-    occ.resize(nlocs, LOC_NONE);
-    let mut tmp: Vec<ValId> = Vec::new();
-    let mut r = 0;
-    while r < g.rpo.len() && e.is_none() {
-        let b = g.rpo[r] as usize;
+    // Per-instruction "call-like" flags (values live across them must be spilled).
+    let mut calls: Vec<Vec<bool>> = Vec::new();
+    let mut b = 0;
+    while b < f.blocks.len() {
         let blk = &f.blocks[b];
-        let mut live = live_out(f, b, &live_in);
-        // occupancy from scratch for this block
-        let mut q = 0;
-        while q < occ.len() {
-            occ[q] = LOC_NONE;
-            q += 1;
+        let mut cb: Vec<bool> = Vec::new();
+        let mut i = 0;
+        while i < blk.instrs.len() {
+            cb.push(ir::is_call_like_w(f, &webs, &blk.instrs[i]));
+            i += 1;
         }
-        if !occupy_all(&live, &loc, &mut occ) && e.is_none() {
-            e = Some("two values live out of a block share a location");
-        }
-        tmp.clear();
-        ir::term_uses(&blk.term, &mut tmp);
-        if !add_live(&mut live, &tmp, &loc, &mut occ) && e.is_none() {
-            e = Some("terminator operands collide with a live value");
-        }
-        let mut i = blk.instrs.len();
-        while i > 0 && e.is_none() {
-            i -= 1;
-            let ins = &blk.instrs[i];
-            let side = ir::instr_side_exit(ins);
-            let mut ds: Vec<ValId> = Vec::new();
-            ir::instr_defs(ins, &mut ds);
-            // Defs vs. everything live after (and live into the side exit).
-            let mut d = 0;
-            while d < ds.len() {
-                let dv = ds[d].0 as usize;
-                let dl = loc[dv];
-                if dl != LOC_NONE {
-                    let o = occ[dl as usize];
-                    if o != LOC_NONE && o as usize != dv && e.is_none() {
-                        e = Some("definition clobbers a live value");
-                    }
-                    if let Some(t) = side {
-                        if collides(&live_in[t.0 as usize], dv, dl, &loc) && e.is_none() {
-                            e = Some("definition clobbers a value live into its side exit");
-                        }
-                    }
-                    let mut e2 = d + 1;
-                    while e2 < ds.len() {
-                        if loc[ds[e2].0 as usize] == dl && e.is_none() {
-                            e = Some("two results of one instruction share a location");
-                        }
-                        e2 += 1;
-                    }
-                }
-                d += 1;
-            }
-            // Values live across a call must be spilled.
-            if ir::is_call_like_w(f, &webs, ins) {
-                let mut across = live.clone();
-                if let Some(t) = side {
-                    across.union_with(&live_in[t.0 as usize]);
-                }
-                d = 0;
-                while d < ds.len() {
-                    across.clear_bit(ds[d].0 as usize);
-                    d += 1;
-                }
-                let mut x = 0;
-                while x < nv {
-                    if across.contains(x) && !is_spill[x] && e.is_none() {
-                        e = Some("value live across a call is not spilled");
-                    }
-                    x += 1;
-                }
-            }
-            d = 0;
-            while d < ds.len() {
-                let dv = ds[d].0 as usize;
-                if live.contains(dv) {
-                    live.clear_bit(dv);
-                    if loc[dv] != LOC_NONE && occ[loc[dv] as usize] == dv as u32 {
-                        occ[loc[dv] as usize] = LOC_NONE;
-                    }
-                }
-                d += 1;
-            }
-            tmp.clear();
-            ir::instr_uses(ins, &mut tmp);
-            if !add_live(&mut live, &tmp, &loc, &mut occ) && e.is_none() {
-                e = Some("operand collides with a live value");
-            }
-            if let Some(t) = side {
-                let mut extra: Vec<ValId> = Vec::new();
-                let mut x = 0;
-                while x < nv {
-                    if live_in[t.0 as usize].contains(x) {
-                        extra.push(ValId(x as u32));
-                    }
-                    x += 1;
-                }
-                if !add_live(&mut live, &extra, &loc, &mut occ) && e.is_none() {
-                    e = Some("side-exit live value collides");
-                }
-            }
-        }
-        // Block parameters: defined in parallel at block entry.
-        let mut pi = 0;
-        while pi < blk.params.len() {
-            let pv = blk.params[pi].0 as usize;
-            let pl = loc[pv];
-            if pl != LOC_NONE {
-                let o = occ[pl as usize];
-                if o != LOC_NONE && o as usize != pv && e.is_none() {
-                    e = Some("block parameter clobbers a live value");
-                }
-                let mut pj = pi + 1;
-                while pj < blk.params.len() {
-                    if loc[blk.params[pj].0 as usize] == pl && e.is_none() {
-                        e = Some("two block parameters share a location");
-                    }
-                    pj += 1;
-                }
-            }
-            pi += 1;
+        calls.push(cb);
+        b += 1;
+    }
+    let nlocs = 64 + (w.frame_size as usize) / 8 + 1;
+    let e = check_interference(f, nlocs, &loc, &is_spill, &live_in, &g.rpo, &calls);
+    if e != INTERF_OK {
+        return Err(fail(interference_message(e), f));
+    }
+    Ok(())
+}
+
+const INTERF_OK: u8 = 0;
+const INTERF_LIVE_OUT: u8 = 1;
+const INTERF_TERM: u8 = 2;
+const INTERF_DEF_LIVE: u8 = 3;
+const INTERF_DEF_SIDE: u8 = 4;
+const INTERF_DEF_DEF: u8 = 5;
+const INTERF_CALL: u8 = 6;
+const INTERF_OPERAND: u8 = 7;
+const INTERF_SIDE: u8 = 8;
+const INTERF_PARAM_LIVE: u8 = 9;
+const INTERF_PARAM_PARAM: u8 = 10;
+
+fn interference_message(e: u8) -> &'static str {
+    match e {
+        INTERF_LIVE_OUT => "two values live out of a block share a location",
+        INTERF_TERM => "terminator operands collide with a live value",
+        INTERF_DEF_LIVE => "definition clobbers a live value",
+        INTERF_DEF_SIDE => "definition clobbers a value live into its side exit",
+        INTERF_DEF_DEF => "two results of one instruction share a location",
+        INTERF_CALL => "value live across a call is not spilled",
+        INTERF_OPERAND => "operand collides with a live value",
+        INTERF_SIDE => "side-exit live value collides",
+        INTERF_PARAM_LIVE => "block parameter clobbers a live value",
+        _ => "two block parameters share a location",
+    }
+}
+
+/// SSA interference / spill check over the reachable blocks (`rpo`), given the dense
+/// locations (`loc[v]`, `LOC_NONE` = unassigned, else `< nlocs`), the spilled values, the
+/// block live-in sets and the per-instruction call-like flags. Returns the first violation
+/// (`INTERF_*`, in the order the checks run) or `INTERF_OK`.
+fn check_interference(
+    f: &SsaFunction,
+    nlocs: usize,
+    loc: &[u32],
+    is_spill: &[bool],
+    live_in: &[BitSet],
+    rpo: &[u32],
+    calls: &[Vec<bool>],
+) -> u8 {
+    let mut e = INTERF_OK;
+    let mut r = 0;
+    while r < rpo.len() {
+        if e == INTERF_OK {
+            let b = rpo[r] as usize;
+            e = check_block(f, &f.blocks[b], b, nlocs, loc, is_spill, live_in, &calls[b]);
         }
         r += 1;
     }
-    if let Some(m) = e {
-        return Err(fail(m, f));
+    e
+}
+
+/// `check_interference` of one block: walks it backwards from its live-out set, keeping
+/// `occ[l]` = the live value at location `l`.
+#[allow(clippy::too_many_arguments)]
+fn check_block(
+    f: &SsaFunction,
+    blk: &SsaBlock,
+    b: usize,
+    nlocs: usize,
+    loc: &[u32],
+    is_spill: &[bool],
+    live_in: &[BitSet],
+    calls: &[bool],
+) -> u8 {
+    let mut e = INTERF_OK;
+    let mut occ: Vec<u32> = Vec::new();
+    occ.resize(nlocs, LOC_NONE);
+    let mut live = live_out(f, b, live_in);
+    if !occupy_all(&live, loc, &mut occ) {
+        e = INTERF_LIVE_OUT;
     }
-    Ok(())
+    let mut tmp: Vec<ValId> = Vec::new();
+    ir::term_uses(&blk.term, &mut tmp);
+    let term_ok = add_live(&mut live, &tmp, loc, &mut occ);
+    if !term_ok && e == INTERF_OK {
+        e = INTERF_TERM;
+    }
+    if e == INTERF_OK {
+        e = check_instrs(f, &blk.instrs, loc, is_spill, live_in, calls, &mut live, &mut occ);
+    }
+    if e == INTERF_OK {
+        e = check_params(&blk.params, loc, &occ);
+    }
+    e
+}
+
+/// The instructions of a block, last to first (`check_instr`), until the first violation.
+#[allow(clippy::too_many_arguments)]
+fn check_instrs(
+    f: &SsaFunction,
+    instrs: &[SsaInstr],
+    loc: &[u32],
+    is_spill: &[bool],
+    live_in: &[BitSet],
+    calls: &[bool],
+    live: &mut BitSet,
+    occ: &mut [u32],
+) -> u8 {
+    let mut e = INTERF_OK;
+    let mut i = instrs.len();
+    while i > 0 {
+        i -= 1;
+        if e == INTERF_OK {
+            e = check_instr(f, &instrs[i], loc, is_spill, live_in, calls[i], live, occ);
+        }
+    }
+    e
+}
+
+/// One instruction of the backward walk: its defs against what is live after it, the
+/// call-spill rule, then the defs leave and the operands (and the side exit's live-in)
+/// enter the live set.
+#[allow(clippy::too_many_arguments)]
+fn check_instr(
+    f: &SsaFunction,
+    ins: &SsaInstr,
+    loc: &[u32],
+    is_spill: &[bool],
+    live_in: &[BitSet],
+    call: bool,
+    live: &mut BitSet,
+    occ: &mut [u32],
+) -> u8 {
+    let nv = f.val_types.len();
+    let mut e = INTERF_OK;
+    let side = ir::instr_side_exit(ins);
+    let mut ds: Vec<ValId> = Vec::new();
+    ir::instr_defs(ins, &mut ds);
+    // Defs vs. everything live after (and live into the side exit).
+    let mut d = 0;
+    while d < ds.len() {
+        let dv = ds[d].0 as usize;
+        let dl = loc[dv];
+        if dl != LOC_NONE {
+            let o = occ[dl as usize];
+            if o != LOC_NONE && o as usize != dv && e == INTERF_OK {
+                e = INTERF_DEF_LIVE;
+            }
+            if let Some(t) = side {
+                if collides(&live_in[t.0 as usize], dv, dl, loc) && e == INTERF_OK {
+                    e = INTERF_DEF_SIDE;
+                }
+            }
+            let mut e2 = d + 1;
+            while e2 < ds.len() {
+                if loc[ds[e2].0 as usize] == dl && e == INTERF_OK {
+                    e = INTERF_DEF_DEF;
+                }
+                e2 += 1;
+            }
+        }
+        d += 1;
+    }
+    // Values live across a call must be spilled.
+    if call {
+        let mut across = live.clone();
+        if let Some(t) = side {
+            across.union_with(&live_in[t.0 as usize]);
+        }
+        d = 0;
+        while d < ds.len() {
+            across.clear_bit(ds[d].0 as usize);
+            d += 1;
+        }
+        let mut x = 0;
+        while x < nv {
+            if across.contains(x) && !is_spill[x] && e == INTERF_OK {
+                e = INTERF_CALL;
+            }
+            x += 1;
+        }
+    }
+    d = 0;
+    while d < ds.len() {
+        let dv = ds[d].0 as usize;
+        if live.contains(dv) {
+            live.clear_bit(dv);
+            if loc[dv] != LOC_NONE && occ[loc[dv] as usize] == dv as u32 {
+                occ[loc[dv] as usize] = LOC_NONE;
+            }
+        }
+        d += 1;
+    }
+    let mut uses: Vec<ValId> = Vec::new();
+    ir::instr_uses(ins, &mut uses);
+    if !add_live(live, &uses, loc, occ) && e == INTERF_OK {
+        e = INTERF_OPERAND;
+    }
+    if let Some(t) = side {
+        let mut extra: Vec<ValId> = Vec::new();
+        let mut x = 0;
+        while x < nv {
+            if live_in[t.0 as usize].contains(x) {
+                extra.push(ValId(x as u32));
+            }
+            x += 1;
+        }
+        if !add_live(live, &extra, loc, occ) && e == INTERF_OK {
+            e = INTERF_SIDE;
+        }
+    }
+    e
+}
+
+/// Block parameters: defined in parallel at block entry.
+fn check_params(params: &[ValId], loc: &[u32], occ: &[u32]) -> u8 {
+    let mut e = INTERF_OK;
+    let mut pi = 0;
+    while pi < params.len() {
+        let pv = params[pi].0 as usize;
+        let pl = loc[pv];
+        if pl != LOC_NONE {
+            let o = occ[pl as usize];
+            if o != LOC_NONE && o as usize != pv && e == INTERF_OK {
+                e = INTERF_PARAM_LIVE;
+            }
+            let mut pj = pi + 1;
+            while pj < params.len() {
+                if loc[params[pj].0 as usize] == pl && e == INTERF_OK {
+                    e = INTERF_PARAM_PARAM;
+                }
+                pj += 1;
+            }
+        }
+        pi += 1;
+    }
+    e
 }
 
 fn collides(s: &BitSet, dv: usize, dl: u32, loc: &[u32]) -> bool {

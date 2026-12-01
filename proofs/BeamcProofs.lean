@@ -10,3 +10,7 @@ import BeamcProofs.EncodeAArch64
 import BeamcProofs.EncodeAArch64.Emitter
 import BeamcProofs.EncodeX86
 import BeamcProofs.EncodeX86.Emitter
+import BeamcProofs.Opt.NothrowSound
+import BeamcProofs.Opt.FactsSound
+import BeamcProofs.Opt.RegCheckSound
+import BeamcProofs.Opt.RegCheckInterf
