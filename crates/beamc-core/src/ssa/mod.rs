@@ -68,34 +68,34 @@ pub enum ValType {
     RawHeapPtr,
 }
 
-/// Names of the frozen well-known atoms (`abi::ATOM_*`), indexed by atom id.
-pub const WELL_KNOWN_ATOM_NAMES: [&str; 25] = [
-    "false",
-    "true",
-    "ok",
-    "error",
-    "undefined",
-    "badarg",
-    "badarith",
-    "badmatch",
-    "function_clause",
-    "case_clause",
-    "if_clause",
-    "undef",
-    "badarity",
-    "badfun",
-    "badmap",
-    "badkey",
-    "badrecord",
-    "system_limit",
-    "normal",
-    "kill",
-    "killed",
-    "exit",
-    "throw",
-    "nil",
-    "dynamic_code_loading_disabled",
-];
+pub use crate::abi_names::WELL_KNOWN_ATOM_NAMES;
+
+/*
+* The former atom table occupied this space. Preserve the source locations
+* of the SSA definitions below, which appear in the checked-in Lean output.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+*/
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SsaProgram {

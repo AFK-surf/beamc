@@ -18,6 +18,8 @@ use crate::process::{from_ctx, Process, ProcessCtx};
 use crate::term::{self, Eterm};
 use crate::{gc, map, record};
 use beamc_core::abi;
+use beamc_core::abi_names::tables::{PrimTableEntry, TableHeader};
+use core::mem::{offset_of, size_of};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Marks a sub-binary as a (mutable, private) binary match context.
@@ -178,13 +180,19 @@ fn descriptor(desc: u64) -> Option<(u32, Rd)> {
         return None;
     }
     // SAFETY: the header and entry table of `beamc_prim_table` are 4-byte fields.
-    let count = unsafe { rd_u32(t) } as u64;
+    let count = unsafe { rd_u32(t.wrapping_add(offset_of!(TableHeader, count))) } as u64;
     if desc >= count {
         return None;
     }
-    let e = t.wrapping_add(8 + 16 * desc as usize);
-    let (op, off) = unsafe { (rd_u32(e), rd_u32(e.wrapping_add(4)) as usize) };
-    let blob = t.wrapping_add(8 + 16 * count as usize);
+    let entries = t.wrapping_add(size_of::<TableHeader>());
+    let e = entries.wrapping_add(size_of::<PrimTableEntry>() * desc as usize);
+    let (op, off) = unsafe {
+        (
+            rd_u32(e.wrapping_add(offset_of!(PrimTableEntry, opcode))),
+            rd_u32(e.wrapping_add(offset_of!(PrimTableEntry, payload_offset))) as usize,
+        )
+    };
+    let blob = entries.wrapping_add(size_of::<PrimTableEntry>() * count as usize);
     Some((op, Rd { p: blob, off }))
 }
 

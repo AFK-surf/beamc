@@ -173,11 +173,11 @@ pub enum RtSym {
 }
 
 /// Generic primitive helper (`beamrt_prim(ctx, desc_index, nargs)`); proposed addition to `abi.rs`.
-pub const SYM_PRIM: &str = "beamrt_prim";
+pub use crate::abi::SYM_PRIM;
 /// `bs_start_match` into a compiled-code `BsMatchState` (exported by `beamrt`).
 pub const SYM_BS_START_MATCH: &str = crate::abi::SYM_BS_START_MATCH;
 /// x-entry stub that returns `ctx.x_regs[0]` (used by resolvers that executed a BIF themselves).
-pub const SYM_XRET: &str = "beamc_xret";
+pub use crate::abi::SYM_XRET;
 
 pub fn rt_sym_name(s: RtSym) -> &'static str {
     match s {

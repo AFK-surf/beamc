@@ -5,6 +5,7 @@ use crate::heap::{self, TermAlloc};
 use crate::term::{Eterm, OffHeapHeader};
 use beamc_core::abi;
 use core::cmp::Ordering;
+use core::mem::{offset_of, size_of};
 use std::sync::atomic::{AtomicUsize, Ordering as AO};
 
 /// Invalid argument to a binary operation (mapped to `badarg` by callers).
@@ -40,6 +41,20 @@ pub struct RcBinary {
     pub used: AtomicUsize,
     pub owner: BlobOwner,
 }
+
+const _: () = {
+    assert!(size_of::<OffHeapHeader>() == 16);
+    assert!(offset_of!(OffHeapHeader, refc) == 0);
+    assert!(offset_of!(OffHeapHeader, destroy) == 8);
+
+    assert!(size_of::<RcBinary>() == 64);
+    assert!(offset_of!(RcBinary, hdr) == 0);
+    assert!(offset_of!(RcBinary, len) == 16);
+    assert!(offset_of!(RcBinary, cap) == 24);
+    assert!(offset_of!(RcBinary, data) == 32);
+    assert!(offset_of!(RcBinary, used) == 40);
+    assert!(offset_of!(RcBinary, owner) == 48);
+};
 
 impl RcBinary {
     /// Takes ownership of `v`; returns a binary with refcount 1.
@@ -563,6 +578,16 @@ pub struct BsSegment {
     pub _pad: u32,
 }
 
+const _: () = {
+    assert!(size_of::<BsSegment>() == 32);
+    assert!(offset_of!(BsSegment, kind) == 0);
+    assert!(offset_of!(BsSegment, flags) == 4);
+    assert!(offset_of!(BsSegment, value) == 8);
+    assert!(offset_of!(BsSegment, size) == 16);
+    assert!(offset_of!(BsSegment, unit) == 24);
+    assert!(offset_of!(BsSegment, _pad) == 28);
+};
+
 impl BsSegment {
     /// Placeholder for stack-allocated segment arrays (an empty binary segment).
     pub const EMPTY: BsSegment = BsSegment {
@@ -898,6 +923,14 @@ pub struct BsMatchState {
     /// Absolute bit offset one past the last bit.
     pub end: u64,
 }
+
+const _: () = {
+    assert!(size_of::<BsMatchState>() == 32);
+    assert!(offset_of!(BsMatchState, bin) == 0);
+    assert!(offset_of!(BsMatchState, base) == 8);
+    assert!(offset_of!(BsMatchState, offset) == 16);
+    assert!(offset_of!(BsMatchState, end) == 24);
+};
 
 impl BsMatchState {
     pub fn start(t: Eterm) -> Option<Self> {

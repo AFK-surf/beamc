@@ -9,7 +9,7 @@
 //! Atoms are never garbage collected (same as OTP); names are leaked `&'static str`.
 
 use crate::term::Eterm;
-use beamc_core::abi;
+pub use beamc_core::abi_names::WELL_KNOWN_ATOM_NAMES as WELL_KNOWN_ATOMS;
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
@@ -17,35 +17,6 @@ use std::sync::{OnceLock, RwLock};
 pub const MAX_ATOMS: usize = 1_048_576;
 /// Maximum atom length in characters (OTP limit).
 pub const MAX_ATOM_CHARS: usize = 255;
-
-/// Names of the well-known atoms, indexed by their `beamc_core::abi::ATOM_*` id.
-pub const WELL_KNOWN_ATOMS: [&str; abi::WELL_KNOWN_ATOM_COUNT as usize] = [
-    "false",
-    "true",
-    "ok",
-    "error",
-    "undefined",
-    "badarg",
-    "badarith",
-    "badmatch",
-    "function_clause",
-    "case_clause",
-    "if_clause",
-    "undef",
-    "badarity",
-    "badfun",
-    "badmap",
-    "badkey",
-    "badrecord",
-    "system_limit",
-    "normal",
-    "kill",
-    "killed",
-    "exit",
-    "throw",
-    "nil",
-    "dynamic_code_loading_disabled",
-];
 
 struct Inner {
     names: Vec<&'static str>,
@@ -162,6 +133,7 @@ macro_rules! atom {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use beamc_core::abi;
 
     #[test]
     fn well_known_ids_match_abi() {

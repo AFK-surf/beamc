@@ -719,45 +719,20 @@ pub fn external_size(p: &mut Process, x: &[Eterm]) -> BifResult {
 // Checksums
 // ------------------------------------------------------------------------------------------
 
-/// IEEE 802.3 CRC-32 (zlib `crc32`, reflected polynomial `0xEDB88320`).
-pub fn crc32_update(crc: u32, data: &[u8]) -> u32 {
-    static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
-    let t = TABLE.get_or_init(|| {
-        let mut t = [0u32; 256];
-        for (i, e) in t.iter_mut().enumerate() {
-            let mut c = i as u32;
-            for _ in 0..8 {
-                c = if c & 1 != 0 {
-                    0xEDB8_8320 ^ (c >> 1)
-                } else {
-                    c >> 1
-                };
-            }
-            *e = c;
-        }
-        t
-    });
-    let mut c = !crc;
-    for &b in data {
-        c = t[((c ^ b as u32) & 0xff) as usize] ^ (c >> 8);
-    }
-    !c
-}
+/// IEEE 802.3 CRC-32 (zlib `crc32`).
+pub use zlib_rs::crc32::crc32 as crc32_update;
 
 /// RFC 1950 Adler-32 (zlib `adler32`).
 pub fn adler32_update(adler: u32, data: &[u8]) -> u32 {
-    const MOD: u32 = 65_521;
-    let (mut s1, mut s2) = (adler & 0xffff, adler >> 16);
-    // 5552: the largest n with 255 n (n + 1) / 2 + (n + 1) (MOD - 1) < 2^32 (zlib NMAX).
-    for chunk in data.chunks(5552) {
-        for &b in chunk {
-            s1 += b as u32;
-            s2 += s1;
-        }
-        s1 %= MOD;
-        s2 %= MOD;
+    if data.is_empty() {
+        return adler;
     }
-    s2 << 16 | s1
+    // Erlang accepts any u32 seed. Normalize both sums before the library's
+    // chunked implementation, which assumes each is below the modulus.
+    const MOD: u32 = 65_521;
+    let sum1 = (adler & 0xffff) % MOD;
+    let sum2 = (adler >> 16) % MOD;
+    zlib_rs::adler32::adler32(sum2 << 16 | sum1, data)
 }
 
 /// The `OldCrc` / `OldAdler` argument: an integer in `0..2^32`.
@@ -1557,6 +1532,8 @@ mod tests {
         assert_eq!(adler32_update(1, b"abc"), 38_600_999);
         assert_eq!(adler32_update(adler32_update(1, b"ab"), b"c"), 38_600_999);
         assert_eq!(adler32_update(1, b""), 1);
+        assert_eq!(adler32_update(u32::MAX, b""), u32::MAX);
+        assert_eq!(adler32_update(u32::MAX, b"x"), 0x0094_0086);
         assert_eq!(adler32_update(1, b"Wikipedia"), 0x11E6_0398);
         let big = vec![0xffu8; 100_000];
         // Reference: zlib adler32 of 100 000 bytes 0xff.

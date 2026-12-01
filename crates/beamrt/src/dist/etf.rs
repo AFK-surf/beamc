@@ -106,7 +106,7 @@ pub fn encode_with(t: Term, opts: EncodeOpts) -> Result<Vec<u8>, EtfError> {
     let mut out = Vec::with_capacity(body.len() + 6);
     out.push(VERSION);
     if opts.compressed {
-        let z = zlib::deflate(&body);
+        let z = zlib::deflate(&body).map_err(|_| EtfError::BadCompressed)?;
         if z.len() + 5 < body.len() {
             out.push(COMPRESSED);
             out.extend_from_slice(&(body.len() as u32).to_be_bytes());

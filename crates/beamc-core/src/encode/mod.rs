@@ -52,7 +52,7 @@ use crate::abi::{
     HDR_HEAP_BIN, HDR_MAP, HDR_NATIVE_RECORD, HDR_TUPLE, TAG_PRIMARY_BOXED, TAG_PRIMARY_LIST,
     TERM_NIL, TERM_THE_NON_VALUE,
 };
-use crate::abi::{PclnEntry, StackMapEntry};
+use crate::abi::{self, PclnEntry, StackMapEntry};
 use crate::mach::{MachOp, PhysMachFunction, PhysMachProgram, SymRef, SYM_XRET};
 use crate::ssa::{BsKind, CmpOp, FloatOp, LitNode, PrimOp, RecordRef, TypeTest};
 use crate::{CompileError, Target};
@@ -639,7 +639,7 @@ pub fn finish_program(
     let mut stack_maps = Vec::new();
     let mut pcln = Vec::new();
     symbols.push(DefinedSymbol {
-        name: String::from("beamc_code_start"),
+        name: String::from(abi::SYM_CODE_START),
         section: SymSection::Text,
         offset: 0,
         size: 0,
@@ -722,14 +722,20 @@ pub fn finish_program(
     // --- rodata: atom table, record table, stack maps, pcln.
     let mut rodata = Vec::new();
     let atom_off = rodata.len() as u32;
-    put_u32(&mut rodata, prog.atom_table.len() as u32);
-    put_u32(&mut rodata, 0);
+    TableHeader {
+        count: prog.atom_table.len() as u32,
+        extra: 0,
+    }
+    .write_to(&mut rodata);
     let mut blob_off = 0u32;
     let mut a = 0;
     while a < prog.atom_table.len() {
         let len = prog.atom_table[a].len() as u32;
-        put_u32(&mut rodata, blob_off);
-        put_u32(&mut rodata, len);
+        AtomTableEntry {
+            offset: blob_off,
+            len,
+        }
+        .write_to(&mut rodata);
         blob_off += len;
         a += 1;
     }
@@ -752,16 +758,22 @@ pub fn finish_program(
         total_roots += stack_maps[e].roots.len() as u32;
         e += 1;
     }
-    put_u32(&mut rodata, stack_maps.len() as u32);
-    put_u32(&mut rodata, total_roots);
+    TableHeader {
+        count: stack_maps.len() as u32,
+        extra: total_roots,
+    }
+    .write_to(&mut rodata);
     let mut first = 0u32;
     e = 0;
     while e < stack_maps.len() {
-        put_u32(&mut rodata, stack_maps[e].pc_offset);
-        put_u16(&mut rodata, stack_maps[e].frame_size);
-        put_u16(&mut rodata, stack_maps[e].roots.len() as u16);
-        put_u32(&mut rodata, first);
-        put_u32(&mut rodata, 0);
+        StackMapTableEntry {
+            pc_offset: stack_maps[e].pc_offset,
+            frame_size: stack_maps[e].frame_size,
+            root_count: stack_maps[e].roots.len() as u16,
+            first_root: first,
+            reserved: 0,
+        }
+        .write_to(&mut rodata);
         first += stack_maps[e].roots.len() as u32;
         e += 1;
     }
@@ -770,9 +782,13 @@ pub fn finish_program(
         let roots = &stack_maps[e].roots;
         let mut r = 0;
         while r < roots.len() {
-            rodata.push(roots[r].loc_kind as u8);
-            rodata.push(roots[r].root_kind as u8);
-            put_u16(&mut rodata, roots[r].reg_or_slot as u16);
+            let root = &roots[r];
+            StackMapTableRoot {
+                loc_kind: root.loc_kind as u8,
+                root_kind: root.root_kind as u8,
+                reg_or_slot: root.reg_or_slot,
+            }
+            .write_to(&mut rodata);
             r += 1;
         }
         e += 1;
@@ -780,23 +796,29 @@ pub fn finish_program(
     let sm_size = rodata.len() as u32 - sm_off;
     align_to(&mut rodata, 8);
     let pc_off = rodata.len() as u32;
-    put_u32(&mut rodata, pcln.len() as u32);
-    put_u32(&mut rodata, 0);
+    TableHeader {
+        count: pcln.len() as u32,
+        extra: 0,
+    }
+    .write_to(&mut rodata);
     e = 0;
     while e < pcln.len() {
         let p = &pcln[e];
-        put_u32(&mut rodata, p.pc_offset);
-        put_u32(&mut rodata, p.mod_atom);
-        put_u32(&mut rodata, p.fun_atom);
-        put_u16(&mut rodata, p.arity);
-        put_u16(&mut rodata, 0);
-        put_u32(&mut rodata, p.line);
-        put_u32(&mut rodata, p.inline_parent as u32);
+        PclnTableEntry {
+            pc_offset: p.pc_offset,
+            mod_atom: p.mod_atom,
+            fun_atom: p.fun_atom,
+            arity: p.arity,
+            reserved: 0,
+            line: p.line,
+            inline_parent: p.inline_parent,
+        }
+        .write_to(&mut rodata);
         e += 1;
     }
     let pc_size = rodata.len() as u32 - pc_off;
     symbols.push(DefinedSymbol {
-        name: String::from("beamc_atom_table"),
+        name: String::from(abi::SYM_ATOM_TABLE),
         section: SymSection::Rodata,
         offset: atom_off,
         size: atom_size,
@@ -804,7 +826,7 @@ pub fn finish_program(
         is_func: false,
     });
     symbols.push(DefinedSymbol {
-        name: String::from("beamc_stackmap_table"),
+        name: String::from(abi::SYM_STACKMAP_TABLE),
         section: SymSection::Rodata,
         offset: sm_off,
         size: sm_size,
@@ -812,7 +834,7 @@ pub fn finish_program(
         is_func: false,
     });
     symbols.push(DefinedSymbol {
-        name: String::from("beamc_pcln_table"),
+        name: String::from(abi::SYM_PCLN_TABLE),
         section: SymSection::Rodata,
         offset: pc_off,
         size: pc_size,
@@ -822,8 +844,11 @@ pub fn finish_program(
     // --- relro: export table with absolute code pointers.
     let mut relro = Vec::new();
     let mut relro_relocs = Vec::new();
-    put_u32(&mut relro, prog.exports.len() as u32);
-    put_u32(&mut relro, 0);
+    TableHeader {
+        count: prog.exports.len() as u32,
+        extra: 0,
+    }
+    .write_to(&mut relro);
     let mut x = 0;
     while x < prog.exports.len() {
         let (m, fu, ar, fid) = prog.exports[x];
@@ -832,39 +857,43 @@ pub fn finish_program(
             return Err(enc_err("export of unknown function"));
         }
         let has_cabi = funcs[fidx].cabi_symbol.is_some();
-        put_u32(&mut relro, m);
-        put_u32(&mut relro, fu);
-        put_u32(&mut relro, ar);
-        put_u32(&mut relro, if has_cabi { 1 } else { 0 });
+        let entry_off = relro.len() as u32;
+        ExportTableEntry {
+            mod_atom: m,
+            fun_atom: fu,
+            arity: ar,
+            flags: u32::from(has_cabi),
+            code: 0,
+            cabi: 0,
+            xentry: 0,
+        }
+        .write_to(&mut relro);
         relro_relocs.push(Relocation {
-            offset: relro.len() as u32,
+            offset: entry_off + offset_of!(ExportTableEntry, code) as u32,
             symbol: funcs[fidx].symbol.clone(),
             kind: RelocKind::Abs64,
             addend: 0,
         });
-        put_u64(&mut relro, 0);
         if let Some(cs) = &funcs[fidx].cabi_symbol {
             relro_relocs.push(Relocation {
-                offset: relro.len() as u32,
+                offset: entry_off + offset_of!(ExportTableEntry, cabi) as u32,
                 symbol: cs.clone(),
                 kind: RelocKind::Abs64,
                 addend: 0,
             });
         }
-        put_u64(&mut relro, 0);
         if has_xentry[fidx] {
             relro_relocs.push(Relocation {
-                offset: relro.len() as u32,
+                offset: entry_off + offset_of!(ExportTableEntry, xentry) as u32,
                 symbol: xentry_symbol_of(prog, fidx, exp[fidx] != u32::MAX),
                 kind: RelocKind::Abs64,
                 addend: 0,
             });
         }
-        put_u64(&mut relro, 0);
         x += 1;
     }
     symbols.push(DefinedSymbol {
-        name: String::from("beamc_export_table"),
+        name: String::from(abi::SYM_EXPORT_TABLE),
         section: SymSection::Relro,
         offset: 0,
         size: relro.len() as u32,
@@ -1410,25 +1439,22 @@ pub const PRIM_OP_CORE_ONLY: u32 = 0xFFFF_FFFF;
 fn lit_term_word(
     lit: &LitArea,
     node: u32,
-    relro: &mut Vec<u8>,
+    offset: u32,
     relocs: &mut Vec<Relocation>,
-) -> bool {
+) -> Option<u64> {
     let n = node as usize;
     if n >= lit.vals.len() {
-        false
+        None
+    } else if lit.is_ptr[n] {
+        relocs.push(Relocation {
+            offset,
+            symbol: String::from(abi::SYM_LITERALS),
+            kind: RelocKind::Abs64,
+            addend: lit.ptr_off[n] as i64,
+        });
+        Some(0)
     } else {
-        if lit.is_ptr[n] {
-            relocs.push(Relocation {
-                offset: relro.len() as u32,
-                symbol: String::from("beamc_literals"),
-                kind: RelocKind::Abs64,
-                addend: lit.ptr_off[n] as i64,
-            });
-            put_u64(relro, 0);
-        } else {
-            put_u64(relro, lit.vals[n]);
-        }
-        true
+        Some(lit.vals[n])
     }
 }
 
@@ -1457,14 +1483,14 @@ pub fn emit_data_tables(
         let (wi, target) = lit.relocs[r];
         relro_relocs.push(Relocation {
             offset: area + 8 * wi,
-            symbol: String::from("beamc_literals"),
+            symbol: String::from(abi::SYM_LITERALS),
             kind: RelocKind::Abs64,
             addend: target as i64,
         });
         r += 1;
     }
     symbols.push(DefinedSymbol {
-        name: String::from("beamc_literals"),
+        name: String::from(abi::SYM_LITERALS),
         section: SymSection::Relro,
         offset: area,
         size: 8 * lit.words.len() as u32,
@@ -1510,18 +1536,24 @@ pub fn emit_data_tables(
     // u64 default term}.
     align_to(relro, 8);
     let rec = relro.len() as u32;
-    put_u32(relro, prog.records.len() as u32);
-    put_u32(relro, 0);
+    TableHeader {
+        count: prog.records.len() as u32,
+        extra: 0,
+    }
+    .write_to(relro);
     let mut first = 0u32;
     let mut i = 0;
     while i < prog.records.len() {
         let d = &prog.records[i];
-        put_u32(relro, d.mod_atom);
-        put_u32(relro, d.name_atom);
-        put_u32(relro, if d.exported { 1 } else { 0 });
-        put_u32(relro, d.field_atoms.len() as u32);
-        put_u32(relro, first);
-        put_u32(relro, 0);
+        RecordTableEntry {
+            mod_atom: d.mod_atom,
+            name_atom: d.name_atom,
+            exported: u32::from(d.exported),
+            field_count: d.field_atoms.len() as u32,
+            first_field: first,
+            reserved: 0,
+        }
+        .write_to(relro);
         first += d.field_atoms.len() as u32;
         i += 1;
     }
@@ -1534,23 +1566,25 @@ pub fn emit_data_tables(
         }
         let mut k = 0;
         while k < d.field_atoms.len() {
-            put_u32(relro, d.field_atoms[k]);
             let def = if k < d.field_defaults.len() {
                 d.field_defaults[k]
             } else {
                 None
             };
-            match def {
-                Some(node) => {
-                    put_u32(relro, 1);
-                    if !lit_term_word(&lit, node, relro, relro_relocs) {
-                        ok = false;
-                    }
+            let default_offset = relro.len() as u32 + offset_of!(RecordTableField, default) as u32;
+            let word = match def {
+                Some(node) => lit_term_word(&lit, node, default_offset, relro_relocs),
+                None => Some(TERM_THE_NON_VALUE),
+            };
+            if let Some(default) = word {
+                RecordTableField {
+                    atom: d.field_atoms[k],
+                    has_default: u32::from(def.is_some()),
+                    default,
                 }
-                None => {
-                    put_u32(relro, 0);
-                    put_u64(relro, TERM_THE_NON_VALUE);
-                }
+                .write_to(relro);
+            } else {
+                ok = false;
             }
             k += 1;
         }
@@ -1560,7 +1594,7 @@ pub fn emit_data_tables(
         return Err(enc_err("malformed record definition"));
     }
     symbols.push(DefinedSymbol {
-        name: String::from("beamc_record_table"),
+        name: String::from(abi::SYM_RECORD_TABLE),
         section: SymSection::Relro,
         offset: rec,
         size: relro.len() as u32 - rec,
@@ -1569,8 +1603,11 @@ pub fn emit_data_tables(
     });
     // on_load table: x-entry pointers.
     let onl = relro.len() as u32;
-    put_u32(relro, prog.on_load.len() as u32);
-    put_u32(relro, 0);
+    TableHeader {
+        count: prog.on_load.len() as u32,
+        extra: 0,
+    }
+    .write_to(relro);
     i = 0;
     while i < prog.on_load.len() {
         let f = prog.on_load[i].0 as usize;
@@ -1599,7 +1636,7 @@ pub fn emit_data_tables(
         return Err(enc_err("on_load function without x-entry"));
     }
     symbols.push(DefinedSymbol {
-        name: String::from("beamc_on_load_table"),
+        name: String::from(abi::SYM_ON_LOAD_TABLE),
         section: SymSection::Relro,
         offset: onl,
         size: relro.len() as u32 - onl,
@@ -1616,8 +1653,11 @@ pub fn emit_data_tables(
         total += prog.functions[fi].prims.len();
         fi += 1;
     }
-    put_u32(rodata, total as u32);
-    put_u32(rodata, 0);
+    TableHeader {
+        count: total as u32,
+        extra: 0,
+    }
+    .write_to(rodata);
     let mut blob: Vec<u8> = Vec::new();
     fi = 0;
     while fi < prog.functions.len() {
@@ -1626,10 +1666,13 @@ pub fn emit_data_tables(
         while k < ps.len() {
             let off = blob.len() as u32;
             let code = serialize_prim(&ps[k], &mut blob);
-            put_u32(rodata, code);
-            put_u32(rodata, off);
-            put_u32(rodata, blob.len() as u32 - off);
-            put_u32(rodata, 0);
+            PrimTableEntry {
+                opcode: code,
+                payload_offset: off,
+                payload_len: blob.len() as u32 - off,
+                reserved: 0,
+            }
+            .write_to(rodata);
             k += 1;
         }
         fi += 1;
@@ -1640,7 +1683,7 @@ pub fn emit_data_tables(
         b += 1;
     }
     symbols.push(DefinedSymbol {
-        name: String::from("beamc_prim_table"),
+        name: String::from(abi::SYM_PRIM_TABLE),
         section: SymSection::Rodata,
         offset: pt,
         size: rodata.len() as u32 - pt,
@@ -1662,3 +1705,9 @@ pub fn prim_bases(prog: &PhysMachProgram) -> Vec<u32> {
     }
     out
 }
+
+use crate::abi_names::tables::{
+    AtomTableEntry, ExportTableEntry, PclnTableEntry, PrimTableEntry, RecordTableEntry,
+    RecordTableField, StackMapTableEntry, StackMapTableRoot, TableHeader,
+};
+use core::mem::offset_of;

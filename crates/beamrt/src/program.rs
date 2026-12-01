@@ -17,11 +17,15 @@ use crate::heap;
 use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, record};
 use beamc_core::abi::{self, GcLocKind, GcRootKind, PclnEntry, StackMapEntry, StackMapRoot};
+use beamc_core::abi_names::tables::{
+    AtomTableEntry, ExportTableEntry, PclnTableEntry, RecordTableEntry, RecordTableField,
+    StackMapTableEntry, StackMapTableRoot, TableHeader,
+};
+use core::mem::{offset_of, size_of};
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-/// `beamc_program_desc` magic (`beamc_driver::PROGRAM_DESC_MAGIC`).
-pub const PROGRAM_DESC_MAGIC: u64 = 0x0100_0063_6d61_6562;
+pub use beamc_core::abi_names::PROGRAM_DESC_MAGIC;
 
 /// Program descriptor emitted by `beamc_driver::append_entry_glue` (all addresses absolute).
 #[repr(C)]
@@ -43,6 +47,34 @@ pub struct ProgramDesc {
     /// 0: `mod:fun()`; 1: `mod:fun(Argv)` (argv strings as charlists).
     pub entry_arity: u64,
 }
+
+// The driver emits this descriptor as fourteen consecutive 64-bit words.
+const _: () = {
+    assert!(size_of::<ProgramDesc>() == 112);
+    assert!(offset_of!(ProgramDesc, magic) == 0);
+    assert!(offset_of!(ProgramDesc, text_len) == 8);
+    assert!(offset_of!(ProgramDesc, code_start) == 16);
+    assert!(offset_of!(ProgramDesc, atom_table) == 24);
+    assert!(offset_of!(ProgramDesc, export_table) == 32);
+    assert!(offset_of!(ProgramDesc, record_table) == 40);
+    assert!(offset_of!(ProgramDesc, stackmap_table) == 48);
+    assert!(offset_of!(ProgramDesc, pcln_table) == 56);
+    assert!(offset_of!(ProgramDesc, on_load_table) == 64);
+    assert!(offset_of!(ProgramDesc, prim_table) == 72);
+    assert!(offset_of!(ProgramDesc, literals) == 80);
+    assert!(offset_of!(ProgramDesc, xret) == 88);
+    assert!(offset_of!(ProgramDesc, entry) == 96);
+    assert!(offset_of!(ProgramDesc, entry_arity) == 104);
+
+    assert!(size_of::<FunEntry>() == 40);
+    assert!(offset_of!(FunEntry, code) == 0);
+    assert!(offset_of!(FunEntry, module) == 8);
+    assert!(offset_of!(FunEntry, name) == 16);
+    assert!(offset_of!(FunEntry, arity) == 24);
+    assert!(offset_of!(FunEntry, num_free) == 28);
+    assert!(offset_of!(FunEntry, index) == 32);
+    assert!(offset_of!(FunEntry, uniq) == 36);
+};
 
 /// A registered program (what the runtime needs after startup).
 #[derive(Debug, Clone)]
@@ -76,12 +108,14 @@ pub struct RegisterError(pub String);
 /// # Safety
 /// `t` must point to a well-formed atom table.
 pub unsafe fn read_atoms(t: usize) -> Vec<String> {
-    let n = rd32(t) as usize;
-    let blob = t + 8 + 8 * n;
+    let n = rd32(t + offset_of!(TableHeader, count)) as usize;
+    let entries = t + size_of::<TableHeader>();
+    let blob = entries + size_of::<AtomTableEntry>() * n;
     (0..n)
         .map(|i| {
-            let off = rd32(t + 8 + 8 * i) as usize;
-            let len = rd32(t + 12 + 8 * i) as usize;
+            let entry = entries + size_of::<AtomTableEntry>() * i;
+            let off = rd32(entry + offset_of!(AtomTableEntry, offset)) as usize;
+            let len = rd32(entry + offset_of!(AtomTableEntry, len)) as usize;
             let s = core::slice::from_raw_parts((blob + off) as *const u8, len);
             String::from_utf8_lossy(s).into_owned()
         })
@@ -108,11 +142,13 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     }
     // 3. Exports.
     let mut exports = Vec::new();
-    let n = rd32(d.export_table) as usize;
+    let n = rd32(d.export_table + offset_of!(TableHeader, count)) as usize;
     for i in 0..n {
-        let e = d.export_table + 8 + 40 * i;
-        let (m, f, a) = (rd32(e), rd32(e + 4), rd32(e + 8));
-        let xentry = rd64(e + 32) as usize;
+        let e = d.export_table + size_of::<TableHeader>() + size_of::<ExportTableEntry>() * i;
+        let m = rd32(e + offset_of!(ExportTableEntry, mod_atom));
+        let f = rd32(e + offset_of!(ExportTableEntry, fun_atom));
+        let a = rd32(e + offset_of!(ExportTableEntry, arity));
+        let xentry = rd64(e + offset_of!(ExportTableEntry, xentry)) as usize;
         if xentry != 0 {
             crate::exports::register_export(Eterm::from_atom(m), Eterm::from_atom(f), a, xentry);
             exports.push((m, f, a, xentry));
@@ -121,17 +157,18 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     // 4. Code module: stack maps + pcln.
     let mut stack_maps = Vec::new();
     let sm = d.stackmap_table;
-    let count = rd32(sm) as usize;
-    let roots_base = sm + 8 + 16 * count;
+    let count = rd32(sm + offset_of!(TableHeader, count)) as usize;
+    let entries = sm + size_of::<TableHeader>();
+    let roots_base = entries + size_of::<StackMapTableEntry>() * count;
     for i in 0..count {
-        let e = sm + 8 + 16 * i;
-        let nroots = rd16(e + 6) as usize;
-        let first = rd32(e + 8) as usize;
+        let e = entries + size_of::<StackMapTableEntry>() * i;
+        let nroots = rd16(e + offset_of!(StackMapTableEntry, root_count)) as usize;
+        let first = rd32(e + offset_of!(StackMapTableEntry, first_root)) as usize;
         let roots = (0..nroots)
             .map(|r| {
-                let rt = roots_base + 4 * (first + r);
-                let loc = *(rt as *const u8);
-                let kind = *((rt + 1) as *const u8);
+                let rt = roots_base + size_of::<StackMapTableRoot>() * (first + r);
+                let loc = *((rt + offset_of!(StackMapTableRoot, loc_kind)) as *const u8);
+                let kind = *((rt + offset_of!(StackMapTableRoot, root_kind)) as *const u8);
                 StackMapRoot {
                     loc_kind: if loc == 0 {
                         GcLocKind::PhysReg
@@ -143,28 +180,28 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
                         2 => GcRootKind::BinaryMatchBase,
                         _ => GcRootKind::TaggedTerm,
                     },
-                    reg_or_slot: rd16(rt + 2) as i16,
+                    reg_or_slot: rd16(rt + offset_of!(StackMapTableRoot, reg_or_slot)) as i16,
                 }
             })
             .collect();
         stack_maps.push(StackMapEntry {
-            pc_offset: rd32(e),
-            frame_size: rd16(e + 4),
+            pc_offset: rd32(e + offset_of!(StackMapTableEntry, pc_offset)),
+            frame_size: rd16(e + offset_of!(StackMapTableEntry, frame_size)),
             roots,
         });
     }
     let pt = d.pcln_table;
-    let pcount = rd32(pt) as usize;
+    let pcount = rd32(pt + offset_of!(TableHeader, count)) as usize;
     let mut pcln: Vec<PclnEntry> = (0..pcount)
         .map(|i| {
-            let e = pt + 8 + 24 * i;
+            let e = pt + size_of::<TableHeader>() + size_of::<PclnTableEntry>() * i;
             PclnEntry {
-                pc_offset: rd32(e),
-                mod_atom: rd32(e + 4),
-                fun_atom: rd32(e + 8),
-                arity: rd16(e + 12),
-                line: rd32(e + 16),
-                inline_parent: rd32(e + 20) as i32,
+                pc_offset: rd32(e + offset_of!(PclnTableEntry, pc_offset)),
+                mod_atom: rd32(e + offset_of!(PclnTableEntry, mod_atom)),
+                fun_atom: rd32(e + offset_of!(PclnTableEntry, fun_atom)),
+                arity: rd16(e + offset_of!(PclnTableEntry, arity)),
+                line: rd32(e + offset_of!(PclnTableEntry, line)),
+                inline_parent: rd32(e + offset_of!(PclnTableEntry, inline_parent)) as i32,
             }
         })
         .collect();
@@ -182,21 +219,26 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     });
     // 5. Native record definitions + defaults.
     let rt = d.record_table;
-    let rn = rd32(rt) as usize;
-    let fields_base = rt + 8 + 24 * rn;
+    let rn = rd32(rt + offset_of!(TableHeader, count)) as usize;
+    let entries = rt + size_of::<TableHeader>();
+    let fields_base = entries + size_of::<RecordTableEntry>() * rn;
     let mut defaults: Defaults = HashMap::new();
     for i in 0..rn {
-        let e = rt + 8 + 24 * i;
-        let (m, name, exported) = (rd32(e), rd32(e + 4), rd32(e + 8) != 0);
-        let nf = rd32(e + 12) as usize;
-        let first = rd32(e + 16) as usize;
+        let e = entries + size_of::<RecordTableEntry>() * i;
+        let m = rd32(e + offset_of!(RecordTableEntry, mod_atom));
+        let name = rd32(e + offset_of!(RecordTableEntry, name_atom));
+        let exported = rd32(e + offset_of!(RecordTableEntry, exported)) != 0;
+        let nf = rd32(e + offset_of!(RecordTableEntry, field_count)) as usize;
+        let first = rd32(e + offset_of!(RecordTableEntry, first_field)) as usize;
         let mut fields = Vec::with_capacity(nf);
         let mut defs = Vec::with_capacity(nf);
         for k in 0..nf {
-            let f = fields_base + 16 * (first + k);
-            fields.push(Eterm::from_atom(rd32(f)));
-            let has = rd32(f + 4) != 0;
-            defs.push(has.then(|| Eterm(rd64(f + 8))));
+            let f = fields_base + size_of::<RecordTableField>() * (first + k);
+            fields.push(Eterm::from_atom(rd32(
+                f + offset_of!(RecordTableField, atom),
+            )));
+            let has = rd32(f + offset_of!(RecordTableField, has_default)) != 0;
+            defs.push(has.then(|| Eterm(rd64(f + offset_of!(RecordTableField, default)))));
         }
         let (me, ne) = (Eterm::from_atom(m), Eterm::from_atom(name));
         record::register(me, ne, exported, &fields);
@@ -208,8 +250,8 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     crate::exports::set_xret(d.xret);
     // 7. on_load functions.
     let on = d.on_load_table;
-    let on_load = (0..rd32(on) as usize)
-        .map(|i| rd64(on + 8 + 8 * i) as usize)
+    let on_load = (0..rd32(on + offset_of!(TableHeader, count)) as usize)
+        .map(|i| rd64(on + size_of::<TableHeader>() + size_of::<u64>() * i) as usize)
         .collect();
     let prog = Program {
         desc: *d,

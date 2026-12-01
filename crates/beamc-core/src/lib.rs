@@ -54,3 +54,5 @@ pub fn compile_program(
     let mach_prog = mach::select_and_validate(&low_ssa, target, &program_witness.regalloc)?;
     encode::encode_program(&mach_prog, target)
 }
+
+pub mod abi_names;
