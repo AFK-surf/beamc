@@ -1,4 +1,4 @@
-import BeamcProofs.Opt.FullPassSound.Scope
+import BeamcProofs.Opt.FullPassSound.Pipeline
 
 namespace BeamcProofs.Opt.FullPassSound
 
@@ -258,54 +258,100 @@ theorem ReachingDefs.AgreesWith.sound {candidate actual : ReachingDefs} {regs : 
   | none => simp [site] at found
   | some origin => exact sound slot (congrArg Option.isSome (agrees slot origin site))
 
+/-- A return into a saved continuation resumes at its saved point. Only
+the call's declared result slots receive new reaching definitions. -/
+theorem returnValues_register_effect (before : State World) (values : List FullVal)
+    (saved : before.stack = caller :: rest)
+    (takes : returnValues before values = .next trace after) :
+    after.frame.point = caller.frame.point ∧ after.stack = rest ∧
+      RegisterEffect caller.frame.regs after.frame.regs (caller.workerDsts.getD [caller.dst]) := by
+  simp only [returnValues, saved] at takes
+  cases written : caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) values with
+  | none => simp [written] at takes
+  | some regs =>
+    simp only [written, TracedStep.next.injEq] at takes
+    obtain ⟨_, rfl⟩ := takes
+    exact ⟨rfl, rfl, RegisterEffect.writeMany written⟩
+
+/-- A local step or a successful return transfers definitions within one
+activation. The return uses the caller's saved registers, not the callee's. -/
+inductive FunctionTransfer (runtime : Runtime World) (program : Program) :
+    State World → State World → List Nat → Prop where
+  | step : ssaLocalStep runtime program before = .next trace after →
+      RegisterEffect before.frame.regs after.frame.regs writes →
+      FunctionTransfer runtime program before after writes
+  | resumed {callee : State World} :
+      callee.stack = saved :: before.stack → saved.frame = before.advance.frame →
+      returnValues callee values = .next trace after →
+      FunctionTransfer runtime program before after (saved.workerDsts.getD [saved.dst])
+
+theorem FunctionTransfer.registers {runtime : Runtime World} {program : Program}
+    (transfer : FunctionTransfer runtime program before after writes) :
+    RegisterEffect before.frame.regs after.frame.regs writes := by
+  cases transfer with
+  | step _ effect => exact effect
+  | resumed stack frame returned =>
+    have effect := (returnValues_register_effect _ _ stack returned).2.2
+    rw [frame] at effect
+    exact effect
+
+theorem FunctionTransfer.module {runtime : Runtime World} {program : Program}
+    (transfer : FunctionTransfer runtime program before after writes) :
+    before.currentModule = after.currentModule := by
+  cases transfer with
+  | step take _ => exact (scopedStep_next.mp take).2.2.2
+  | resumed stack frame returned =>
+    have point := (returnValues_register_effect _ _ stack returned).1
+    rw [frame] at point
+    exact (congrArg Point.modAtom point).symm
+
 /-- Concrete, scoped function transitions carry the dataflow
 facts used by the optimizers. -/
 inductive FunctionRun (cfg : FunctionCfg) (runtime : Runtime World) (program : Program)
-    (process : Process World) (args : List FullVal) : State World → Prop where
-  | entry : FunctionRun cfg runtime program process args
-      (State.initial ⟨cfg.modAtom, cfg.entry⟩ process args)
-  | take : FunctionRun cfg runtime program process args before →
-      ssaLocalStep runtime program before = .next trace after →
+    (process : Process World) (args : List FullVal) (callers : List Continuation) : State World → Prop where
+  | entry : FunctionRun cfg runtime program process args callers
+      { State.initial ⟨cfg.modAtom, cfg.entry⟩ process args with stack := callers }
+  | take : FunctionRun cfg runtime program process args callers before →
+      FunctionTransfer runtime program before after writes →
       cfg.edge before.frame.point.pc after.frame.point.pc writes →
-      RegisterEffect before.frame.regs after.frame.regs writes →
-      FunctionRun cfg runtime program process args after
+      FunctionRun cfg runtime program process args callers after
 
 theorem FunctionRun.invariant {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
     {process : Process World} {args : List FullVal}
-    (run : FunctionRun cfg runtime program process args state) (fact : State World → Prop)
-    (initial : fact (State.initial ⟨cfg.modAtom, cfg.entry⟩ process args))
-    (preserved : ∀ {before after trace writes}, cfg.edge before.frame.point.pc
-      after.frame.point.pc writes → ssaLocalStep runtime program before = .next trace after →
-      RegisterEffect before.frame.regs after.frame.regs writes → fact before → fact after) :
+    (run : FunctionRun cfg runtime program process args callers state) (fact : State World → Prop)
+    (initial : fact { State.initial ⟨cfg.modAtom, cfg.entry⟩ process args with stack := callers })
+    (preserved : ∀ {before after writes}, cfg.edge before.frame.point.pc
+      after.frame.point.pc writes → FunctionTransfer runtime program before after writes →
+      fact before → fact after) :
     fact state := by
   induction run with
   | entry => exact initial
-  | take _ step edge effect ih => exact preserved edge step effect ih
+  | take _ transfer edge ih => exact preserved edge transfer ih
 
 theorem FunctionRun.reaching {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
     {process : Process World} {args : List FullVal} {state : State World}
-    (run : FunctionRun cfg runtime program process args state) :
+    (run : FunctionRun cfg runtime program process args callers state) :
     ∃ defs, DefinitionWalk cfg args.length state.frame.point.pc defs ∧ defs.Sound state.frame.regs := by
   induction run with
-  | entry => exact ⟨_, .entry, ReachingDefs.entry_sound _ _ _⟩
-  | take _ _ edge effect ih =>
+  | entry => exact ⟨_, .entry, ReachingDefs.entry_sound _ process args⟩
+  | take _ transfer edge ih =>
     obtain ⟨defs, reached, sound⟩ := ih
-    exact ⟨_, reached.take edge, sound.transfer effect⟩
+    exact ⟨_, reached.take edge, sound.transfer transfer.registers⟩
 
 theorem FunctionRun.inModule {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
-    (run : FunctionRun cfg runtime program process args state) : state.currentModule = cfg.modAtom := by
+    (run : FunctionRun cfg runtime program process args callers state) : state.currentModule = cfg.modAtom := by
   induction run with
   | entry => rfl
-  | take _ step _ _ ih => exact (scopedStep_next.mp step).2.2.2.symm.trans ih
+  | take _ transfer _ ih => exact transfer.module.symm.trans ih
 
 theorem FunctionRun.inFunction {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
-    (closed : cfg.Closed) (run : FunctionRun cfg runtime program process args state) :
+    (closed : cfg.Closed) (run : FunctionRun cfg runtime program process args callers state) :
     cfg.contains state.frame.point.pc := by
   obtain ⟨_, path, _⟩ := run.reaching
   exact path.inFunction closed
 
 theorem FunctionRun.mustDefinition {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
-    (run : FunctionRun cfg runtime program process args state)
+    (run : FunctionRun cfg runtime program process args callers state)
     (annotate : Nat → ReachingDefs)
     (initial : (annotate cfg.entry).AgreesWith (ReachingDefs.entry args.length))
     (preserved : ∀ {src dst writes reaching}, cfg.edge src dst writes →
@@ -327,14 +373,14 @@ def FunctionCfg.Realizes (cfg : FunctionCfg) (runtime : Runtime World) (program 
 theorem FunctionRun.extend {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
     (closed : cfg.Closed) (realizes : cfg.Realizes runtime program)
     (path : Segment (ssaLocalStep runtime program) before steps trace after) :
-    FunctionRun cfg runtime program process args before →
-      FunctionRun cfg runtime program process args after := by
+    FunctionRun cfg runtime program process args callers before →
+      FunctionRun cfg runtime program process args callers after := by
   induction path with
   | nil => exact id
   | cons first _ ih =>
     intro run
     obtain ⟨_, edge, effect⟩ := realizes run.inModule (run.inFunction closed) first
-    exact ih (run.take first edge effect)
+    exact ih (run.take (.step first effect) edge)
 
 theorem jump_effect (runtime : Runtime World) (s : State World) (target : Nat)
     (takes : jump runtime s target = .next trace after) :
@@ -508,8 +554,15 @@ theorem execPrim_on_successor (runtime : Runtime World) (s : State World) (body 
 private def handlerSuccessors (handlers : List Nat) : List (Nat × List Nat) :=
   handlers.map (·, [])
 
-/-- Enumerate all within-activation exit edges of a control operation.
-Calls, returns and tail reentries finish the current dataflow segment. -/
+private def callSuccessors (pc : Nat) (handlers : List Nat) (mode : CallMode) :
+    List (Nat × List Nat) :=
+  match mode with
+  | .keep dst => (pc + 1, [dst]) :: handlerSuccessors handlers
+  | .keepMany dsts => (pc + 1, dsts) :: handlerSuccessors handlers
+  | .tail => []
+
+/-- Enumerate control exits within an activation. Non-tail calls also
+contribute their continuation and exception edges for the resumed frame. -/
 def controlSuccessors (pc : Nat) (handlers : List Nat) : Term → List (Nat × List Nat)
   | .branch target => [(target, [])]
   | .condBr _ yes no =>
@@ -519,6 +572,8 @@ def controlSuccessors (pc : Nat) (handlers : List Nat) : Term → List (Nat × L
   | .finishCatch .. => [(pc + 1, []), (pc + 1, [0])]
   | .raiseTryClause .. | .throwException .. => handlerSuccessors handlers
   | .recvWait resume _ => (resume, []) :: (pc + 1, []) :: handlerSuccessors handlers
+  | .callDirect _ _ mode | .callWorker _ _ _ mode | .callImport _ _ _ mode |
+    .callClosure _ _ mode | .callApply _ _ _ mode => callSuccessors pc handlers mode
   | _ => []
 
 private theorem raise_on_handler (state : State World) (exc : Exception)
@@ -666,6 +721,27 @@ def FunctionCfg.ofProgram (program : Program) (modAtom entry limit : Nat)
     | some (.prim body) => primitiveSuccessors pc handlers body
     | some (.control term) => controlSuccessors pc handlers term
 
+/-- Resume the caller's original definition walk after the callee returns.
+The continuation edge records the slots written by the actual return. -/
+theorem FunctionRun.resumeAtCall {runtime : Runtime World} {program : Program}
+    {modAtom entry limit : Nat} {handlers : List Nat}
+    {before after callee : State World}
+    (run : FunctionRun (FunctionCfg.ofProgram program modAtom entry limit handlers)
+      runtime program process args callers before)
+    (lookup : (program.blocks modAtom)[before.frame.point.pc]? = some (.control term))
+    (continuation : (before.frame.point.pc + 1, saved.workerDsts.getD [saved.dst]) ∈
+      controlSuccessors before.frame.point.pc handlers term)
+    (stack : callee.stack = saved :: before.stack)
+    (frame : saved.frame = before.advance.frame)
+    (returned : returnValues callee values = .next trace after) :
+    FunctionRun (FunctionCfg.ofProgram program modAtom entry limit handlers)
+      runtime program process args callers after := by
+  have point := congrArg Point.pc (returnValues_register_effect _ _ stack returned).1
+  rw [frame] at point
+  change after.frame.point.pc = before.frame.point.pc + 1 at point
+  exact run.take (.resumed stack frame returned) (by
+    simpa only [FunctionCfg.edge, FunctionCfg.ofProgram, lookup, point] using continuation)
+
 theorem FunctionCfg.ofProgram_step (runtime : Runtime World) (program : Program)
     (modAtom entry limit : Nat) (handlerTargets : List Nat)
     (current : before.currentModule = modAtom)
@@ -718,6 +794,37 @@ structure FunctionEntries (program : Program) (regions : List FunctionRegion) : 
     region.graph.contains pc → (program.blocks m)[pc]? = some body →
     directCallee body = some (target, arity) → functionEntry regions m target arity
 
+/-- Starting an activation supplies the declared arguments and keeps the
+caller stack. The resulting state starts the region's concrete dataflow walk. -/
+def EnteredRegion (regions : List FunctionRegion) (runtime : Runtime World) (program : Program)
+    (args : List FullVal) (state : State World) : Prop :=
+  ∃ region ∈ regions, region.arity = args.length ∧ region.graph.entry = state.frame.point.pc ∧
+    FunctionRun region.graph runtime program state.process args state.stack state
+
+private theorem enteredRegion_atInitial {runtime : Runtime World} {program : Program}
+    {point : Point} {process : Process World} {state : State World}
+    (declared : functionEntry regions point.modAtom point.pc args.length)
+    (initial : state = { State.initial point process args with stack := callers }) :
+    EnteredRegion regions runtime program args state := by
+  obtain ⟨region, member, sameModule, samePc, arity⟩ := declared
+  cases point with
+  | mk modAtom pc =>
+    change region.graph.modAtom = modAtom at sameModule
+    change region.graph.entry = pc at samePc
+    subst modAtom
+    subst pc
+    subst state
+    exact ⟨region, member, arity, rfl, .entry⟩
+
+private theorem enteredRegion_of_enterCall {runtime : Runtime World} {program : Program}
+    {point : Point}
+    (declared : functionEntry regions point.modAtom point.pc args.length)
+    (takes : enterCall before point args mode = .next trace after) :
+    EnteredRegion regions runtime program args after := by
+  simp only [enterCall, TracedStep.next.injEq] at takes
+  obtain ⟨_, rfl⟩ := takes
+  exact enteredRegion_atInitial declared rfl
+
 theorem FunctionEntries.callDirect {program : Program} {regions : List FunctionRegion}
     (entries : FunctionEntries program regions) (region : FunctionRegion)
     (member : region ∈ regions) (moduleId : region.graph.modAtom = modAtom)
@@ -725,21 +832,6 @@ theorem FunctionEntries.callDirect {program : Program} {regions : List FunctionR
     (block : (program.blocks modAtom)[pc]? = some (.control (.callDirect target args mode))) :
     functionEntry regions modAtom target args.length :=
   entries.direct member moduleId inside block rfl
-
-/-- A return into a saved continuation resumes at its saved point. Only
-the call's declared result slots receive new reaching definitions. -/
-theorem returnValues_register_effect (before : State World) (values : List FullVal)
-    (saved : before.stack = caller :: rest)
-    (takes : returnValues before values = .next trace after) :
-    after.frame.point = caller.frame.point ∧ after.stack = rest ∧
-      RegisterEffect caller.frame.regs after.frame.regs (caller.workerDsts.getD [caller.dst]) := by
-  simp only [returnValues, saved] at takes
-  cases written : caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) values with
-  | none => simp [written] at takes
-  | some regs =>
-    simp only [written, TracedStep.next.injEq] at takes
-    obtain ⟨_, rfl⟩ := takes
-    exact ⟨rfl, rfl, RegisterEffect.writeMany written⟩
 
 /-- Callee entry registers have only their argument definitions, including
 when the callee is entered without pushing a continuation. -/
@@ -751,18 +843,12 @@ theorem enterCall_entryDefinitions (before : State World) (point : Point) (args 
   obtain ⟨_, rfl⟩ := takes
   exact ⟨rfl, rfl, ReachingDefs.entry_sound point before.process args⟩
 
-/-- Charging the caller's reductions leaves the callee entry registers
-unchanged. This applies to both ordinary and worker calls. -/
-theorem callLocal_entryDefinitions (runtime : Runtime World) (before : State World)
+private theorem callLocal_enterCall (runtime : Runtime World) (before : State World)
     (pc : Nat) (args : List FullVal) (mode : CallMode)
     (takes : callLocal runtime before pc args mode = .next trace after) :
-    after.frame.point = ⟨before.currentModule, pc⟩ ∧ after.frame.handlers = [] ∧
-      (ReachingDefs.entry args.length).Sound after.frame.regs := by
-  have entered : enterCall (before.charge runtime 1).2 ⟨before.currentModule, pc⟩ args mode =
-      .next [] after := by
-    simp only [callLocal, enterCall, TracedStep.prepend, TracedStep.next.injEq] at takes
-    exact congrArg (TracedStep.next []) takes.2
-  exact enterCall_entryDefinitions _ _ _ _ entered
+    enterCall (before.charge runtime 1).2 ⟨before.currentModule, pc⟩ args mode = .next [] after := by
+  simp only [callLocal, enterCall, TracedStep.prepend, TracedStep.next.injEq] at takes
+  exact congrArg (TracedStep.next []) takes.2
 
 /-- A recognized direct call to a function starts a fresh dataflow walk
 with the region's declared arity, even in tail position. -/
@@ -774,14 +860,52 @@ theorem FunctionEntries.callLocal_region {program : Program} {regions : List Fun
     (lookup : (program.blocks before.currentModule)[before.frame.point.pc]? = some body)
     (direct : directCallee body = some (pc, args.length))
     (takes : callLocal runtime before pc args mode = .next trace after) :
-    ∃ callee ∈ regions, callee.graph.modAtom = after.currentModule ∧
-      after.frame.point.pc = callee.graph.entry ∧
-      (ReachingDefs.entry callee.arity).Sound after.frame.regs := by
-  obtain ⟨callee, declared, modEq, pcEq, arityEq⟩ :=
+    EnteredRegion regions runtime program args after := by
+  have declared : functionEntry regions before.currentModule pc args.length :=
     entries.direct member moduleId inside lookup direct
-  obtain ⟨reply, _, sound⟩ := callLocal_entryDefinitions runtime before pc args mode takes
-  have sameModule := congrArg Point.modAtom reply
-  have samePc := congrArg Point.pc reply
-  exact ⟨callee, declared, modEq.trans sameModule.symm, samePc.trans pcEq.symm, arityEq ▸ sound⟩
+  exact enteredRegion_of_enterCall declared (callLocal_enterCall runtime before pc args mode takes)
+
+/-- Loading an exported entry starts its region with exactly the arity
+used to resolve the export. Builtin returns follow a different transition. -/
+theorem FunctionEntries.invokeExport_region {program : Program} {regions : List FunctionRegion}
+    (entries : FunctionEntries program regions) (runtime : Runtime World) (before : State World)
+    (modAtom funAtom : Nat) (args : List FullVal) (mode : CallMode)
+    (resolved : program.exports modAtom funAtom args.length = .function pc)
+    (takes : invokeExport runtime program.exports before modAtom funAtom args mode = .next trace after) :
+    EnteredRegion regions runtime program args after := by
+  have entered : enterCall before ⟨modAtom, pc⟩ args mode = .next trace after := by
+    simpa only [invokeExport, resolved] using takes
+  exact enteredRegion_of_enterCall (entries.exported resolved) entered
+
+/-- Resolving a local closure by logical index adds its captures after
+the ordinary arguments, including when the callee runs in another module. -/
+theorem FunctionEntries.callClosure_region {program : Program} {regions : List FunctionRegion}
+    (entries : FunctionEntries program regions) (runtime : Runtime World) (before : State World)
+    (modAtom index arity : Nat) (args captures : List FullVal) (mode : CallMode)
+    (resolved : program.funs modAtom index = some entry) (count : args.length = arity)
+    (signature : entry.signature = ⟨arity, captures.length⟩)
+    (takes : callFun runtime program.exports program.funs before
+      (.fn (.local modAtom index arity) captures) args mode = .next trace after) :
+    EnteredRegion regions runtime program (args ++ captures) after := by
+  have entered : enterCall (before.charge runtime 1).2 ⟨modAtom, entry.pc⟩ (args ++ captures) mode =
+      .next [] after := by
+    simp only [callFun, count, ne_eq, not_true_eq_false, ite_false, resolved, signature,
+      ite_true, enterCall, TracedStep.prepend, TracedStep.next.injEq] at takes
+    exact congrArg (TracedStep.next []) takes.2
+  apply enteredRegion_of_enterCall _ entered
+  simpa only [signature, List.length_append, count] using entries.closure resolved
+
+theorem FunctionEntries.exportedCall_region {program : Program} {regions : List FunctionRegion}
+    (entries : FunctionEntries program regions) (runtime : Runtime World) (process : Process World)
+    (call : ExportedCall) (found : call.entry program = some point) :
+    EnteredRegion regions runtime program call.args (State.initial point process call.args) := by
+  by_cases boxed : call.args.all (CallRep.accepts .term)
+  · cases resolved : program.exports call.modAtom call.funAtom call.args.length with
+    | function pc =>
+      simp only [ExportedCall.entry, boxed, ite_true, resolved, Option.some.injEq] at found
+      subst point
+      exact enteredRegion_atInitial (entries.exported resolved) rfl
+    | builtin | undefined => simp [ExportedCall.entry, boxed, resolved] at found
+  · simp [ExportedCall.entry, boxed] at found
 
 end BeamcProofs.Opt.FullPassSound
