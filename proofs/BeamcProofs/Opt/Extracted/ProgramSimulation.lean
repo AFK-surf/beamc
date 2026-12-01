@@ -23,6 +23,18 @@ theorem Steps.append {step : State World → TracedStep (State World)}
   | refl => exact suffix
   | next step _ ih => simpa only [List.append_assoc] using Steps.next step (ih suffix)
 
+/-- A state occurring along a finite prefix of continuing steps from the entry. -/
+def Reachable (step : State World → TracedStep (State World))
+    (entry state : State World) : Prop :=
+  ∃ trace, Steps step entry trace state
+
+theorem Reachable.extend {step : State World → TracedStep (State World)}
+    {entry current next : State World} {trace : Trace}
+    (reached : Reachable step entry current) (suffix : Steps step current trace next) :
+    Reachable step entry next := by
+  obtain ⟨initial, steps⟩ := reached
+  exact ⟨initial ++ trace, steps.append suffix⟩
+
 theorem Steps.run_before {step : State World → TracedStep (State World)}
     {start finish : State World} {events : Trace} (steps : Steps step start events finish)
     (fuel : Nat) :
@@ -67,26 +79,35 @@ theorem MatchStep.prepend_silent {step : State World → TracedStep (State World
     obtain ⟨observed, last, finish, suspended, suffix, terminal, observation, agreement⟩ := matched
     exact ⟨observed, last, finish, suspended, initialSteps.append suffix, terminal, observation, agreement⟩
 
-theorem observable_trace_refines (runtime : Runtime World) (source target : Program)
+/-- Simulation obligations need only be supplied where both executions can
+arrive from their respective entry states. -/
+theorem observable_trace_refines_reachable (runtime : Runtime World) (source target : Program)
     (related : State World → State World → Prop) (startSource startTarget : State World)
     (entry : related startSource startTarget)
-    (step : ∀ s t, related s t → MatchStep (FullSsa.step runtime source) related s
-      (FullSsa.step runtime target t)) :
+    (step : ∀ s t, Reachable (FullSsa.step runtime source) startSource s →
+      Reachable (FullSsa.step runtime target) startTarget t → related s t →
+      MatchStep (FullSsa.step runtime source) related s (FullSsa.step runtime target t)) :
     ObservableTraceRefines (executionTraces runtime target startTarget)
       (executionTraces runtime source startSource) := by
-  have matchRun (fuel : Nat) (s t : State World) (rel : related s t) :
+  have matchRun (fuel : Nat) (s t : State World)
+      (sourceReached : Reachable (FullSsa.step runtime source) startSource s)
+      (targetReached : Reachable (FullSsa.step runtime target) startTarget t)
+      (rel : related s t) :
       ∃ total, eraseRuntimeEvents (TracedStep.run (FullSsa.step runtime source) total s).1 =
         eraseRuntimeEvents (TracedStep.run (FullSsa.step runtime target) fuel t).1 := by
     induction fuel generalizing s t with
     | zero => exact ⟨0, rfl⟩
     | succ fuel ih =>
-      have one := step s t rel
+      have one := step s t sourceReached targetReached rel
       cases outcome : FullSsa.step runtime target t with
       | stuck => exact ⟨0, by simp only [TracedStep.run, outcome]⟩
       | next observed targetNext =>
         rw [outcome] at one
         obtain ⟨actual, sourceNext, steps, events, next⟩ := one
-        obtain ⟨rest, restEvents⟩ := ih sourceNext targetNext next
+        have targetSuffix : Steps (FullSsa.step runtime target) t observed targetNext := by
+          simpa only [List.append_nil] using Steps.next outcome (.refl targetNext)
+        obtain ⟨rest, restEvents⟩ := ih sourceNext targetNext (sourceReached.extend steps)
+          (targetReached.extend targetSuffix) next
         obtain ⟨total, run⟩ := steps.run_before rest
         exact ⟨total, by simp only [TracedStep.run, outcome, run, eraseRuntimeEvents_append,
           events, restEvents]⟩
@@ -103,8 +124,18 @@ theorem observable_trace_refines (runtime : Runtime World) (source target : Prog
         refine ⟨total, ?_⟩
         simpa only [TracedStep.run, outcome, run, terminal] using events
   rintro visible ⟨trace, ⟨fuel, run⟩, projection⟩
-  obtain ⟨total, same⟩ := matchRun fuel startSource startTarget entry
+  obtain ⟨total, same⟩ := matchRun fuel startSource startTarget ⟨[], .refl _⟩ ⟨[], .refl _⟩ entry
   exact ⟨_, ⟨total, rfl⟩, same.trans ((congrArg eraseRuntimeEvents run).trans projection)⟩
+
+theorem observable_trace_refines (runtime : Runtime World) (source target : Program)
+    (related : State World → State World → Prop) (startSource startTarget : State World)
+    (entry : related startSource startTarget)
+    (step : ∀ s t, related s t → MatchStep (FullSsa.step runtime source) related s
+      (FullSsa.step runtime target t)) :
+    ObservableTraceRefines (executionTraces runtime target startTarget)
+      (executionTraces runtime source startSource) :=
+  observable_trace_refines_reachable runtime source target related startSource startTarget entry
+    (fun s t _ _ => step s t)
 
 /-- The slot map is partial to permit dead registers to disappear from either
 frame. Its image is injective so writes to different live slots commute with
@@ -1028,6 +1059,22 @@ inductive Site (runtime : Runtime World) (source target : Program) (layout : Rel
          left.arguments right.arguments ∧
        layout.points src dst ∧ Registers (layout.slots src dst) s.frame.regs t.frame.regs) →
       Site runtime source target layout s t
+
+/-- A constant load needs only code placement and the relocated destination.
+Its operand, result, process state and trace follow from the instruction. -/
+theorem Site.constant_move {runtime : Runtime World} {source target : Program} {layout : Relocation}
+    {s t : State World} {value : FullVal} {left right : Nat}
+    (related : StateAgreement layout s t)
+    (before : codeAt source s = some (.prim ⟨.move, [.constant value], [left], none⟩))
+    (after : codeAt target t = some (.prim ⟨.move, [.constant value], [right], none⟩))
+    (advanced : layout.points s.advance.frame.point t.advance.frame.point)
+    (preserved : Registers (layout.slots s.advance.frame.point t.advance.frame.point)
+      s.frame.regs t.frame.regs)
+    (destination : layout.slots s.advance.frame.point t.advance.frame.point left = some right) :
+    Site runtime source target layout s t :=
+  .primitive (args := [value]) (results := [value]) (first := []) (last := [])
+    before after (.cons (.constant value) .nil) rfl rfl rfl rfl related.process advanced preserved
+    (.cons destination .nil) rfl
 
 theorem Site.match_step {runtime : Runtime World} {source target : Program} {layout : Relocation}
     {s t : State World} (site : Site runtime source target layout s t)

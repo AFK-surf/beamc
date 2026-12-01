@@ -163,6 +163,10 @@ slots and cannot be read by later nodes. A child must already have a slot. -/
 def literalTable (p : ssa.SsaProgram) : Array (Option FullVal) :=
   p.literals.val.foldl (fun values node => values.push (literalNode p.records.val values node)) #[]
 
+theorem literalTable_congr {p q : ssa.SsaProgram} (literals : p.literals = q.literals)
+    (records : p.records = q.records) : literalTable p = literalTable q := by
+  simp only [literalTable, literals, records]
+
 theorem literalTable_size (p : ssa.SsaProgram) : (literalTable p).size = p.literals.val.length := by
   have count (nodes : List ssa.LitNode) (values : Array (Option FullVal)) :
       (nodes.foldl (fun es node => es.push (literalNode p.records.val es node)) values).size =
@@ -484,11 +488,28 @@ theorem instr_worker_call {f worker : ssa.SsaFunction} {base pc : Nat} {entry : 
 /-- A translated instruction executes through the actual FullSsa instruction
 lookup, using the register slots selected by the bridge. -/
 theorem step_instr (runtime : Runtime World) (code : Program) (state : State World)
-    {f base entry i body} (translated : instr f base entry i = some body)
+    {f base entry i body link} (translated : instr f base entry i link = some body)
     (placed : (code.blocks state.currentModule)[state.frame.point.pc]? =
-      instr f base entry i) :
+      instr f base entry i link) :
     step runtime code state = exec runtime code state body := by
   simp [step, placed, translated]
+
+/-- Loading a resolved production literal writes its value and advances
+without a runtime event. -/
+theorem step_literal (runtime : Runtime World) (code : Program) (state : State World)
+    {p : ssa.SsaProgram} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {dst : ssa.ValId} {id : U32} {body : Block}
+    (translated : instr f base entry (.ConstLiteral dst id) (programLink p) = some body)
+    (placed : (code.blocks state.currentModule)[state.frame.point.pc]? =
+      instr f base entry (.ConstLiteral dst id) (programLink p)) :
+    ∃ value, (literalTable p)[id.val]? = some (some value) ∧
+      step runtime code state =
+        .next [] (state.advance.withRegs (state.frame.regs.write (slot entry dst) value)) := by
+  obtain ⟨value, decoded, rfl⟩ := instr_literal_resolved translated
+  refine ⟨value, decoded, ?_⟩
+  rw [step_instr runtime code state translated placed]
+  cases state
+  simp [operation, FullSsa.exec, execPrim, Operand.read, Prim.eval, bindResults]
 
 private theorem arith_failure_edge_inactive (runtime : Runtime World) (state : State World)
     {f base entry op dst lhs rhs fail source target}
