@@ -41,3 +41,5 @@ import BeamcProofs.Sim.BeamToSsa
 import BeamcProofs.Sim.MachToIsa.A64Program
 import BeamcProofs.Sim.MachToIsa.X86Program
 import BeamcProofs.Sim.MachToIsa.RedsBridge
+import BeamcProofs.Sim.EndToEnd
+import BeamcProofs.Opt.PassSound

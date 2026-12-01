@@ -1,0 +1,64 @@
+/- Locally checked integer operation selection and physical register agreement. -/
+import BeamcProofs.Sim.EndToEnd.Selection
+
+namespace BeamcProofs.Sim.EndToEnd
+
+open Aeneas.Std
+open beamc_core
+open Spec
+open Spec.Mach (Star Loc)
+open SsaToMach (writeOne)
+
+theorem aligned_write {legal sel s m d v w}
+    (h : @Aligned legal sel s m) (hreds : d ≠ sel.redsReg) (hv : integerBits v = some w)
+    (hpc : m.pc + 1 = sel.index s.point.next)
+    (hlive : ∀ r, sel.live s.point.next r → r ≠ d → sel.live s.point r) :
+    Aligned sel {s with point := s.point.next, bank := writeOne s.bank (.gpr d) v} (m.set d w).adv := by
+  refine ⟨hpc, h.bounded, ?_, ?_⟩
+  · simp [MState.adv, MState.set, Function.update, Ne.symm hreds, h.reds]
+  · intro r hr vr hvr
+    by_cases he : r = d
+    · subst r
+      have heq : v = vr := by simpa [writeOne] using hvr
+      simpa [MState.adv, MState.set, ← heq] using hv
+    · have hbank : s.bank (.gpr r) = some vr := by simpa [writeOne, he] using hvr
+      simpa [MState.adv, MState.set, Function.update, he] using h.bank r (hlive r hr he) vr hbank
+
+theorem select_constant {ops : List mach.MachOp} {m : MState} {d : U8} {imm : U64}
+    (h : ops[m.pc]? = some (mach.MachOp.MovRI d imm)) (hd : IsGpr d) :
+    Star (machLTS ops) m [] (m.set d.val imm.bv).adv :=
+  Star.single (e := none) ⟨rfl, .movRI h hd⟩
+
+theorem select_move {ops : List mach.MachOp} {m : MState} {d a : U8}
+    (h : ops[m.pc]? = some (mach.MachOp.MovRR d a)) (hd : IsGpr d) (ha : IsGpr a) :
+    Star (machLTS ops) m [] (m.set d.val (m.regs a.val)).adv :=
+  Star.single (e := none) ⟨rfl, .movRR h hd ha⟩
+
+/-- The copy and two-address ALU sequence uses the original RHS. Allocation
+must therefore keep the destination separate from the RHS. -/
+theorem select_alu {ops : List mach.MachOp} {m : MState} {d a b : U8} {op : mach.AluOp}
+    (h0 : ops[m.pc]? = some (.MovRR d a)) (h1 : ops[m.pc + 1]? = some (.AluRR op d b))
+    (hd : IsGpr d) (ha : IsGpr a) (hb : IsGpr b) (hn : b.val ≠ d.val) :
+    let x := m.regs a.val
+    let y := m.regs b.val
+    Star (machLTS ops) m [] (((m.set d.val (aluVal op x y)).setFlags (aluFlags op x y)).adv.adv) := by
+  let mid := (m.set d.val (m.regs a.val)).adv
+  have hm : (machLTS ops).step m none mid := ⟨rfl, .movRR h0 hd ha⟩
+  have hh : MachStep ops mid _ := MachStep.aluRR h1 hd hb
+  refine Star.step (e := none) hm (Star.single (e := none) ⟨rfl, ?_⟩)
+  simpa [mid, MState.adv, MState.set, MState.setFlags, Function.update, hn] using hh
+
+theorem select_cmp_branch {ops : List mach.MachOp} {m : MState} {a b : U8}
+    {c : mach.Cond} {label : U32} {target : Nat} {take : Bool}
+    (h0 : ops[m.pc]? = some (.CmpRR a b)) (h1 : ops[m.pc + 1]? = some (.Jcc c label))
+    (ha : IsGpr a) (hb : IsGpr b) (hl : LabelAt ops label target)
+    (hc : cmpCond c (m.regs a.val) (m.regs b.val) = some take) :
+    let mid := (m.setFlags (some (m.regs a.val, m.regs b.val))).adv
+    Star (machLTS ops) m [] (if take then mid.goto target else mid.adv) := by
+  let mid := (m.setFlags (some (m.regs a.val, m.regs b.val))).adv
+  have hs : (machLTS ops).step m none mid := ⟨rfl, .cmpRR h0 ha hb⟩
+  cases take
+  · exact Star.step (e := none) hs (Star.single (e := none) ⟨rfl, .jccNot h1 rfl hc⟩)
+  · exact Star.step (e := none) hs (Star.single (e := none) ⟨rfl, .jccTaken h1 rfl hc hl⟩)
+
+end BeamcProofs.Sim.EndToEnd
