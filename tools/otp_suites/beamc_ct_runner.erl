@@ -14,26 +14,39 @@ main([Mode, Name, DataDir, PrivDir, Limit | Selected]) ->
             put(beamc_suite_cap, Cap),
             SuiteInfo = optional(Suite, suite, [], []),
             Default = timeout(SuiteInfo, Cap, Cap),
-            run_scope(Suite, init_per_suite, end_per_suite, [], Config,
-                      select(Tree, Selected), Default, Cap)
+            StartedServices = ensure_kernel_services(),
+            try
+                run_scope(Suite, init_per_suite, end_per_suite, [], Config,
+                          select(Tree, Selected), Default, Cap)
+            after
+                stop_kernel_services(StartedServices)
+            end
     end,
-    emit(done).
+    emit(done),
+    erlang:halt(0).
 
 plan({skip, Reason}, _, _) -> {suite_skip, Reason};
 plan(Items, Groups, Path) ->
-    [plan_item(Item, Groups, Path) || Item <- Items].
+    lists:append([plan_item(Item, Groups, Path) || Item <- Items]).
 
-plan_item(Case, _, Path) when is_atom(Case) -> {test, Path ++ [Case], Case};
+plan_item(List, Groups, Path) when is_list(List) ->
+    plan(List, Groups, Path);
+plan_item(Case, _, Path) when is_atom(Case) ->
+    [{test, Path ++ [Case], Case}];
+plan_item({testcase, Case, _Props}, _, Path) when is_atom(Case) ->
+    [{test, Path ++ [Case], Case}];
 plan_item({group, Group}, Groups, Path) ->
-    plan_item({group, Group, default}, Groups, Path);
+    plan_item({group, Group, default, []}, Groups, Path);
 plan_item({group, Group, Override}, Groups, Path) ->
+    plan_item({group, Group, Override, []}, Groups, Path);
+plan_item({group, Group, Override, _SubGroupProps}, Groups, Path) ->
     false = lists:member(Group, Path),
     {Props, Items} = case lists:keyfind(Group, 1, Groups) of
         {Group, Tests} -> {[], Tests};
         {Group, Properties, Tests} -> {Properties, Tests}
     end,
     GroupProps = case Override of default -> Props; _ -> Override end,
-    {group, Group, GroupProps, plan(Items, Groups, Path ++ [Group])};
+    [{group, Group, GroupProps, plan(Items, Groups, Path ++ [Group])}];
 plan_item(Item, _, _) -> error({unsupported_ct_item, Item}).
 
 select(Tree, []) -> Tree;
@@ -66,11 +79,13 @@ key([Group | Rest]) -> atom_to_list(Group) ++ "/" ++ key(Rest).
 run_scope(_, _, _, _, _, {suite_skip, Reason}, _, _) ->
     emit({suite_skip, Reason});
 run_scope(Suite, Init, End, Args, Config, Tests, Default, Cap) ->
-    case setup(Suite, Init, Args, Config) of
+    case with_scope_timetrap(Default, Cap, fun() -> setup(Suite, Init, Args, Config) end) of
         {ok, Inner} ->
             try run_items(Suite, Tests, Inner, Default, Cap, false)
             after
-                report_cleanup(End, Args, attempt(Suite, End, Args, Inner, ok))
+                Cleanup = with_scope_timetrap(
+                    Default, Cap, fun() -> attempt(Suite, End, Args, Inner, ok) end),
+                report_cleanup(End, Args, Cleanup)
             end;
         {Status, Detail} ->
             walk_cases(fun(Key) -> result(Key, Status, Detail) end, Tests)
@@ -102,13 +117,15 @@ run_item(Suite, {group, Group, Props, Tests}, Config, Default, Cap) ->
     GroupInfo = optional(Suite, group, [Group], []),
     Limit = timeout(GroupInfo, Default, Cap),
     GroupConfig = [{tc_group_properties, [{name, Group} | Props]} | Config],
-    case setup(Suite, init_per_group, [Group], GroupConfig) of
+    case with_scope_timetrap(
+             Limit, Cap, fun() -> setup(Suite, init_per_group, [Group], GroupConfig) end) of
         {ok, Inner} ->
             try run_items(Suite, Tests, Inner, Limit, Cap,
                           lists:member(sequence, Props))
             after
-                report_cleanup(end_per_group, [Group],
-                               attempt(Suite, end_per_group, [Group], Inner, ok))
+                Cleanup = with_scope_timetrap(
+                    Limit, Cap, fun() -> attempt(Suite, end_per_group, [Group], Inner, ok) end),
+                report_cleanup(end_per_group, [Group], Cleanup)
             end;
         {Status, Detail} ->
             walk_cases(fun(Key) -> result(Key, Status, Detail) end, Tests),
@@ -215,21 +232,116 @@ milliseconds({seconds, N}) -> trunc(N * 1000);
 milliseconds(infinity) -> infinity;
 milliseconds(N) when is_number(N), N >= 0 -> trunc(N).
 
+with_scope_timetrap(Limit, Cap, Fun) ->
+    Prev = put(beamc_timetrap, {scope, make_ref(), Limit, Cap}),
+    try Fun()
+    after
+        case Prev of
+            undefined -> erase(beamc_timetrap);
+            _ -> put(beamc_timetrap, Prev)
+        end
+    end.
+
 timetrap(Time) ->
     case get(beamc_timetrap) of
+        {scope, Tag, _, Cap} ->
+            Ms = min(milliseconds(Time), Cap),
+            put(beamc_timetrap, {scope, Tag, Ms, Cap}),
+            Tag;
         {Parent, Tag, _, Cap} ->
             Ms = min(milliseconds(Time), Cap),
             put(beamc_timetrap, {Parent, Tag, Ms, Cap}),
             Parent ! {Tag, {set_timetrap, now_ms(), Ms}},
             Tag;
-        undefined -> error({unsupported_ct, timetrap_outside_testcase})
+        undefined ->
+            Ms = milliseconds(Time),
+            Tag = make_ref(),
+            put(beamc_timetrap, {scope, Tag, Ms, Ms}),
+            Tag
     end.
 
 timetrap_info() ->
     case get(beamc_timetrap) of
         {_, _, Time, _} -> {Time, {false, 1}};
-        undefined -> error({unsupported_ct, get_timetrap_info_outside_testcase})
+        undefined ->
+            Cap = case get(beamc_suite_cap) of
+                undefined -> 20000;
+                V -> V
+            end,
+            {Cap, {false, 1}}
     end.
+
+%% Standalone AOT executables do not boot OTP's kernel supervision tree, so
+%% start real OTP kernel services on demand when their BEAM modules are linked
+%% and stop them cleanly after the suite finishes so wait_user_processes exits.
+ensure_kernel_services() ->
+    init_os_cmd_shell(),
+    lists:flatten([
+        start_gen_service(file_server_2, file_server),
+        start_socket_registry(),
+        start_gen_service(inet_db, inet_db),
+        start_gen_service(global_name_server, global)
+    ]).
+
+init_os_cmd_shell() ->
+    case persistent_term:get(kernel_os_cmd_shell, undefined) of
+        undefined ->
+            case erlang:function_exported(os, internal_init_cmd_shell, 0) of
+                true -> _ = (catch apply(os, internal_init_cmd_shell, [])), ok;
+                false -> ok
+            end;
+        _ -> ok
+    end.
+
+start_gen_service(RegName, Mod) ->
+    case whereis(RegName) of
+        undefined ->
+            case erlang:function_exported(Mod, start, 0) of
+                true ->
+                    try apply(Mod, start, []) of
+                        {ok, Pid} when is_pid(Pid) -> [{RegName, Pid}];
+                        _ -> []
+                    catch
+                        _:_ -> []
+                    end;
+                false -> []
+            end;
+        _ -> []
+    end.
+
+start_socket_registry() ->
+    case whereis(socket_registry) of
+        undefined ->
+            case erlang:function_exported(socket_registry, start, 0) of
+                true ->
+                    Pid = spawn(fun() -> apply(socket_registry, start, []) end),
+                    wait_registered(socket_registry, 50),
+                    [{socket_registry, Pid}];
+                false -> []
+            end;
+        _ -> []
+    end.
+
+wait_registered(_, 0) -> ok;
+wait_registered(Name, N) ->
+    case whereis(Name) of
+        undefined ->
+            receive after 1 -> wait_registered(Name, N - 1) end;
+        _ -> ok
+    end.
+
+stop_kernel_services(Services) ->
+    lists:foreach(fun({_, Pid}) ->
+        case is_pid(Pid) andalso is_process_alive(Pid) of
+            true ->
+                Mon = erlang:monitor(process, Pid),
+                exit(Pid, kill),
+                receive {'DOWN', Mon, process, Pid, _} -> ok
+                after 1000 -> erlang:demonitor(Mon, [flush])
+                end;
+            false -> ok
+        end
+    end, lists:reverse(Services)).
 
 now_ms() -> erlang:monotonic_time(millisecond).
 
