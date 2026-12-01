@@ -236,6 +236,7 @@ fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option
             heap::make_list(process, &copies)
         }
         "message_queue_len" => heap::make_int(process, process.mbox.len() as i64),
+        "message_queue_data" => process.mbox.data().atom(),
         "links" => {
             let links: Vec<_> = process.links.iter().map(|link| link.peer).collect();
             heap::make_list(process, &links)

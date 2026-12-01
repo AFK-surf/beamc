@@ -415,6 +415,11 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     if retries == 0 {
         adapt_young_target(p, force_major);
     }
+    let mailbox_roots = p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap;
+    if mailbox_roots {
+        let heap = &mut p.heap;
+        p.mbox.visit_messages(|msg| heap.attach_frag(std::mem::take(&mut msg.frag)));
+    }
     let young_start = p.heap.young.start() as usize;
     let htop = p.ctx.heap_top as usize;
     let high_water = p.heap.high_water.clamp(young_start, htop);
@@ -504,6 +509,9 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     }
     for r in p.roots.iter_mut() {
         c.evacuate(&mut r.0);
+    }
+    if mailbox_roots {
+        p.mbox.visit_messages(|msg| c.evacuate(&mut msg.term.0));
     }
     c.evacuate(&mut p.dict.0);
     c.evacuate(&mut p.ctx.exc_reason);

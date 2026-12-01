@@ -173,6 +173,32 @@ struct MarkerSlot {
     ord: u32,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MessageQueueData {
+    #[default]
+    OnHeap,
+    OffHeap,
+}
+
+impl MessageQueueData {
+    pub(crate) fn from_atom(value: Eterm) -> Option<Self> {
+        if value == crate::atom!("on_heap") {
+            Some(Self::OnHeap)
+        } else if value == crate::atom!("off_heap") {
+            Some(Self::OffHeap)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn atom(self) -> Eterm {
+        match self {
+            Self::OnHeap => crate::atom!("on_heap"),
+            Self::OffHeap => crate::atom!("off_heap"),
+        }
+    }
+}
+
 pub struct MsgQueue {
     nodes: Vec<QNode>,
     free: Vec<u32>,
@@ -185,6 +211,7 @@ pub struct MsgQueue {
     prio_len: usize,
     markers: Vec<MarkerSlot>,
     next_marker: u64,
+    data: MessageQueueData,
     /// Total messages examined by `peek` (selective-receive cost accounting).
     pub examined: u64,
 }
@@ -222,6 +249,7 @@ impl MsgQueue {
             prio_len: 0,
             markers: Vec::new(),
             next_marker: 1,
+            data: MessageQueueData::default(),
             examined: 0,
         }
     }
@@ -234,6 +262,37 @@ impl MsgQueue {
     }
     pub fn prio_len(&self) -> usize {
         self.prio_len
+    }
+
+    pub(crate) fn data(&self) -> MessageQueueData {
+        self.data
+    }
+
+    pub(crate) fn set_data(&mut self, data: MessageQueueData) -> MessageQueueData {
+        let old = std::mem::replace(&mut self.data, data);
+        if old != data && data == MessageQueueData::OffHeap {
+            self.visit_messages(|msg| {
+                // The collector already took this fragment. Give the queue its
+                // own copy before the process can collect the old term again.
+                if msg.frag.is_empty() {
+                    *msg = OwnedTerm::copy_of(msg.term);
+                }
+            });
+        }
+        old
+    }
+
+    pub(crate) fn visit_messages(&mut self, mut visit: impl FnMut(&mut OwnedTerm)) {
+        for head in [PRIO_HEAD, ORD_HEAD] {
+            let mut next = self.nodes[head as usize].next;
+            while next != NIL {
+                let node = &mut self.nodes[next as usize];
+                if let Kind::Msg(msg) = &mut node.kind {
+                    visit(msg);
+                }
+                next = node.next;
+            }
+        }
     }
 
     pub(crate) fn terms(&self) -> impl Iterator<Item = Eterm> + '_ {
