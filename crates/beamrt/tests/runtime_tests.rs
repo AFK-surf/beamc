@@ -40,6 +40,28 @@ fn process_runs_and_exits_normally() {
 }
 
 #[test]
+fn refc_binary_pressure_requests_collection() {
+    assert_eq!(
+        run(|p| {
+            let bytes = vec![0; 400_000];
+            let live = p.binary(&bytes);
+            assert!(p.process().gc_wanted());
+            p.push_root(live);
+            p.gc_if_needed();
+            assert!(!p.process().gc_wanted());
+            assert_eq!(p.process().heap.mso.len(), 1);
+
+            let _ = p.pop_root();
+            let _ = p.binary(&bytes);
+            assert!(p.process().gc_wanted());
+            p.gc_if_needed();
+            assert!(p.process().heap.mso.is_empty());
+        }),
+        "normal"
+    );
+}
+
+#[test]
 fn panic_becomes_exit_reason() {
     let r = run(|_| panic!("boom"));
     assert_eq!(r, "{rust_panic,<<\"boom\">>}");

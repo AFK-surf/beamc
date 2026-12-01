@@ -771,13 +771,14 @@ fn adapt_young_target(p: &mut Process, force_major: bool) {
 }
 
 fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) {
-    if retries == 0 {
-        adapt_young_target(p, force_major);
-    }
     let mailbox_roots = p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap;
     if mailbox_roots {
         let heap = &mut p.heap;
         p.mbox.take_pending_fragments(|frag| heap.attach_frag(frag));
+    }
+    let force_major = force_major || p.heap.binary_gc_due();
+    if retries == 0 {
+        adapt_young_target(p, force_major);
     }
     let young_start = p.heap.young.start() as usize;
     let htop = p.ctx.heap_top as usize;
@@ -889,19 +890,25 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     p.heap.gc_rebase = rebase;
 
     // ---- MSO sweep ----
+    let mut live_binary_words = 0usize;
     p.heap.mso.retain_mut(|obj| {
         if !c.is_from(*obj as usize) {
+            live_binary_words =
+                live_binary_words.saturating_add(unsafe { heap::offheap_binary_words(*obj) });
             return true;
         }
         let h = unsafe { **obj };
         if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
             *obj = Eterm(h).boxed_ptr();
+            live_binary_words =
+                live_binary_words.saturating_add(unsafe { heap::offheap_binary_words(*obj) });
             true
         } else {
             unsafe { heap::release_offheap_obj(*obj) };
             false
         }
     });
+    p.heap.resize_binary_heap(live_binary_words);
 
     // ---- install new spaces ----
     let ToSpace { block, top, spill } = c.to;

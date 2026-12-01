@@ -180,6 +180,10 @@ fn gc_info(process: &mut Process) -> Eterm {
     let settings = [
         (atom("min_heap_size"), process.heap.min_heap as i64),
         (
+            atom("min_bin_vheap_size"),
+            process.heap.min_bin_vheap_size as i64,
+        ),
+        (
             atom("fullsweep_after"),
             i64::from(process.heap.fullsweep_after),
         ),
@@ -310,6 +314,7 @@ fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option
             }
         }
         "heap_size" => heap::make_int(process, process.heap.young.words() as i64),
+        "min_bin_vheap_size" => heap::make_uint(process, process.heap.min_bin_vheap_size as u64),
         "stack_size" => {
             let sp = if process.ctx.saved_sp == 0 {
                 process.switch_sp

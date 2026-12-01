@@ -127,6 +127,17 @@ fn lines(s: &str) -> Vec<&str> {
     s.lines().collect()
 }
 
+#[test]
+fn e2e_min_bin_vheap_size() {
+    let exe = build_exe(
+        "min_bin_vheap_size",
+        &[e2e_fixture("min_bin_vheap_size.beam")],
+        "min_bin_vheap_size",
+        true,
+    );
+    assert_eq!(lines(&run_exe(&exe, &[])), &["ok"]);
+}
+
 const ARITH_EXPECTED: &[&str] = &[
     "42",
     "832040",

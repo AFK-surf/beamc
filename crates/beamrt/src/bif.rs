@@ -1644,6 +1644,14 @@ fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
         let old = std::mem::replace(&mut p.heap.min_heap, n.max(crate::process::MIN_HEAP_SIZE));
         return Ok(Eterm::small(old as i64));
     }
+    if flag == crate::atom!("min_bin_vheap_size") {
+        let min = crate::process::binary_heap_floor(as_usize(a[1])?);
+        let old = p.heap.set_binary_heap_floor(min);
+        if p.heap.binary_gc_due() {
+            p.ctx.heap_limit = p.ctx.heap_top;
+        }
+        return Ok(heap::make_uint(p, old as u64));
+    }
     process_flag_shared(p, flag, a[1])
 }
 
@@ -2434,6 +2442,10 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
             "min_heap_size" => {
                 let v = n(crate::process::MIN_HEAP_SIZE);
                 return Ok(heap::make_tuple(p, &[crate::atom!("min_heap_size"), v]));
+            }
+            "min_bin_vheap_size" => {
+                let v = n(crate::process::MIN_BIN_VHEAP_SIZE);
+                return Ok(heap::make_tuple(p, &[crate::atom!("min_bin_vheap_size"), v]));
             }
             _ => {}
         }
