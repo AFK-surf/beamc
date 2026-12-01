@@ -14,6 +14,47 @@ structure Available (runtime : Runtime World) (modAtom : Nat) (regs : RegFile)
     regs representative = some value ∧
     op.eval runtime modAtom process args = .values [value] process []
 
+/-- The GVN key sorts the operands of boxed addition and multiplication.
+Their results, process and events agree under that ordering. -/
+theorem boxed_add_mul_operand_order (runtime : Runtime World) (modAtom : Nat)
+    (process : Process World) (left right : Int) :
+    Prim.eval runtime modAtom process .add [.int left, .int right] =
+      Prim.eval runtime modAtom process .add [.int right, .int left] ∧
+    Prim.eval runtime modAtom process .mul [.int left, .int right] =
+      Prim.eval runtime modAtom process .mul [.int right, .int left] := by
+  constructor
+  · change PrimOutcome.values [.int (left + right)] process [] =
+      PrimOutcome.values [.int (right + left)] process []
+    rw [Int.add_comm]
+  · change PrimOutcome.values [.int (left * right)] process [] =
+      PrimOutcome.values [.int (right * left)] process []
+    rw [Int.mul_comm]
+
+theorem checked_add_mul_operand_order (runtime : Runtime World) (modAtom : Nat)
+    (process : Process World) (op : I64Op) (left right : Int64)
+    (commutative : op = .add ∨ op = .mul) :
+    Prim.eval runtime modAtom process (.checkedI64 op) [.i64 left, .i64 right] =
+      Prim.eval runtime modAtom process (.checkedI64 op) [.i64 right, .i64 left] := by
+  let finish (value : Int) : PrimOutcome World :=
+    if Int64.minValue.toInt ≤ value ∧ value ≤ Int64.maxValue.toInt then
+      .values [.i64 (Int64.ofInt value)] process []
+    else .failed ⟨.error, .atom atomBadarith, .nil⟩ process []
+  change finish (op.eval left.toInt right.toInt) = finish (op.eval right.toInt left.toInt)
+  apply congrArg finish
+  rcases commutative with rfl | rfl
+  · exact Int.add_comm _ _
+  · exact Int.mul_comm _ _
+
+theorem raw_eq_operand_order (runtime : Runtime World) (modAtom : Nat)
+    (process : Process World) (left right : Int64) :
+    Prim.eval runtime modAtom process .cmpI64Eq [.i64 left, .i64 right] =
+      Prim.eval runtime modAtom process .cmpI64Eq [.i64 right, .i64 left] := by
+  change PrimOutcome.values [.bool (left == right)] process [] =
+    PrimOutcome.values [.bool (right == left)] process []
+  by_cases equal : left = right
+  · rw [equal]
+  · simp [BEq.beq, equal, Ne.symm equal]
+
 /-- Passing an edge preserves a cached result when the edge redefines
 neither the representative nor an operand. -/
 theorem Available.transfer {runtime : Runtime World}
