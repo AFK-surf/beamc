@@ -107,15 +107,7 @@ impl Options {
 }
 
 fn uint(value: Eterm) -> Result<u64, Exc> {
-    if let Some(small) = value.as_small() {
-        return u64::try_from(small).map_err(|_| Exc::badarg());
-    }
-    if value.is_bignum() && value.subtag() == beamc_core::abi::HDR_BIGNUM_POS {
-        if let [word] = value.payload() {
-            return Ok(*word);
-        }
-    }
-    Err(Exc::badarg())
+    value.unsigned_u64().ok_or_else(Exc::badarg)
 }
 
 fn signed_uint(value: Eterm) -> Result<u64, Exc> {
