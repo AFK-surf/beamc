@@ -160,10 +160,12 @@ for s in "${SLICES[@]}"; do
       --dest-file "$llbc" ) >"$log" 2>&1 || { cat "$log" >&2; echo "extract.sh: charon failed on '$s'" >&2; exit 1; }
   out="$WORK/out-$s"
   rm -rf "$out"
+  rc=0
   # shellcheck disable=SC2046
   aeneas -backend lean -split-files -no-progress-bar $(slice_aeneas_flags "$s") -dest "$out" \
-    -subdir "BeamcCore/$dir" -namespace "$(slice_ns "$s")" "$llbc" >>"$log" 2>&1 || true
-  if grep -q 'Error' "$log" || [ ! -f "$out/BeamcCore/$dir/Funs.lean" ]; then
+    -subdir "BeamcCore/$dir" -namespace "$(slice_ns "$s")" "$llbc" >>"$log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ] || grep -q 'Error' "$log" || [ ! -f "$out/BeamcCore/$dir/Funs.lean" ]; then
+    echo "extract.sh: aeneas exit status $rc" >&2
     grep -A3 'Error' "$log" >&2 || cat "$log" >&2
     echo "extract.sh: aeneas reported errors on slice '$s'" >&2
     exit 1

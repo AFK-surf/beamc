@@ -52,7 +52,7 @@ inductive mach.FloatBin where
 | Div : mach.FloatBin
 
 /-- [beamc_core::encode::aarch64::A64Emitter]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 376:0-378:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 447:0-449:1
     Visibility: public -/
 structure encode.aarch64.A64Emitter where
   buf : alloc.vec.Vec Std.U8

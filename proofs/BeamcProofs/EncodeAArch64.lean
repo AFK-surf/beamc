@@ -82,6 +82,8 @@ inductive Inst where
   | ldrRegNarrow (size : BitVec 2) (rt rn rm : Reg)
   /-- `rev Wd, Wn` / `rev Xd, Xn`. -/
   | rev (wide : Bool) (rd rn : Reg)
+  /-- `stp`/`ldp Xt1, Xt2, [Xn|SP, #imm7*8]`; `mode` 1 post-index, 2 signed offset, 3 pre-index. -/
+  | pair (load : Bool) (mode : BitVec 2) (rt1 rt2 rn : Reg) (imm7 : BitVec 7)
   /-- `adr`/`adrp Xd, #(immhi:immlo)`. -/
   | adr (page : Bool) (rd : Reg) (immlo : BitVec 2) (immhi : BitVec 19)
   deriving DecidableEq
@@ -129,7 +131,7 @@ def decodeA64 (w : BitVec 32) : Option Inst :=
     some (.bcond (w.extractLsb' 0 4) (w.extractLsb' 5 19))
   else if w &&& 0xFB800000#32 = 0xF9000000#32 then
     some (.ldStImm (w.getLsbD 22) (w.getLsbD 26) (w.extractLsb' 0 5) (w.extractLsb' 5 5) (w.extractLsb' 10 12))
-  else if w &&& 0xFB800C00#32 = 0xF8000000#32 then
+  else if w &&& 0xFBA00C00#32 = 0xF8000000#32 then
     some (.ldStUnscaled (w.getLsbD 22) (w.getLsbD 26) (w.extractLsb' 0 5) (w.extractLsb' 5 5) (w.extractLsb' 12 9))
   else if w &&& 0xFBA0FC00#32 = 0xF8206800#32 then
     some (.ldStReg (w.getLsbD 22) (w.getLsbD 26) (w.extractLsb' 0 5) (w.extractLsb' 5 5) (w.extractLsb' 16 5))
@@ -137,6 +139,9 @@ def decodeA64 (w : BitVec 32) : Option Inst :=
     some (.ldrRegNarrow (w.extractLsb' 30 2) (w.extractLsb' 0 5) (w.extractLsb' 5 5) (w.extractLsb' 16 5))
   else if w &&& 0xFFFFFC00#32 = 0xDAC00C00#32 then some (.rev true (w.extractLsb' 0 5) (w.extractLsb' 5 5))
   else if w &&& 0xFFFFFC00#32 = 0x5AC00800#32 then some (.rev false (w.extractLsb' 0 5) (w.extractLsb' 5 5))
+  else if w &&& 0xFE000000#32 = 0xA8000000#32 then
+    some (.pair (w.getLsbD 22) (w.extractLsb' 23 2) (w.extractLsb' 0 5) (w.extractLsb' 10 5)
+      (w.extractLsb' 5 5) (w.extractLsb' 15 7))
   else if w &&& 0x1F000000#32 = 0x10000000#32 then
     some (.adr (w.getLsbD 31) (w.extractLsb' 0 5) (w.extractLsb' 29 2) (w.extractLsb' 5 19))
   else none
@@ -172,7 +177,7 @@ macro "fields" : tactic => `(tactic| (
     Inst.scvtf.injEq, Inst.fcmp.injEq, Inst.fpBin.injEq, Inst.csinc.injEq, Inst.branch.injEq,
     Inst.bcond.injEq, Inst.br.injEq, Inst.blr.injEq, Inst.ldStImm.injEq,
     Inst.ldStUnscaled.injEq, Inst.ldStReg.injEq, Inst.ldrRegNarrow.injEq, Inst.rev.injEq,
-    Inst.adr.injEq, and_true, true_and]
+    Inst.adr.injEq, Inst.pair.injEq, and_true, true_and]
   try simp only [fpOpcode]
   repeat' constructor
   all_goals first
@@ -186,6 +191,7 @@ constructor whose definition has been unfolded, given its fixed-bit mask/pattern
 macro "word_spec " M:term ", " P:term : tactic => `(tactic| (
   simp (disch := decide) only [encode.aarch64.r, cond_code_spec, ushl_lit, ushr_lit, lift,
     bind_ok, IScalar.hcast, UScalar.cast, Bool.false_eq_true, ite_true, ite_false, u32_div8,
+    i32_div8,
     encode.aarch64.XZR, encode.aarch64.logic_reg]
   refine ⟨_, rfl, ?_⟩
   refine (decode_fixed (M := $M) (P := $P) (fun w hM => by
@@ -542,5 +548,37 @@ theorem cset_spec (d : Std.U8) (c : mach.Cond) :
       decodeA64 w.bv = some (.csinc (d.bv.setWidth 5) 31 31 (condBits c ^^^ 1)) := by
   unfold encode.aarch64.cset
   word_spec 0xFFFF0FE0#32, 0x9A9F07E0#32
+
+/-- `stp t1, t2, [n, #off]!` (pre-index; `imm7 = off / 8`, truncating). -/
+theorem stp_pre_spec (t1 t2 n : Std.U8) (off : Std.I32) :
+    ∃ w, encode.aarch64.stp_pre t1 t2 n off = ok w ∧
+      decodeA64 w.bv = some (.pair false 3 (t1.bv.setWidth 5) (t2.bv.setWidth 5)
+        (n.bv.setWidth 5) ((off.bv.sdiv 8#32).setWidth 7)) := by
+  unfold encode.aarch64.stp_pre
+  word_spec 0xFFC00000#32, 0xA9800000#32
+
+/-- `stp t1, t2, [n, #off]` (signed offset). -/
+theorem stp_off_spec (t1 t2 n : Std.U8) (off : Std.I32) :
+    ∃ w, encode.aarch64.stp_off t1 t2 n off = ok w ∧
+      decodeA64 w.bv = some (.pair false 2 (t1.bv.setWidth 5) (t2.bv.setWidth 5)
+        (n.bv.setWidth 5) ((off.bv.sdiv 8#32).setWidth 7)) := by
+  unfold encode.aarch64.stp_off
+  word_spec 0xFFC00000#32, 0xA9000000#32
+
+/-- `ldp t1, t2, [n], #off` (post-index). -/
+theorem ldp_post_spec (t1 t2 n : Std.U8) (off : Std.I32) :
+    ∃ w, encode.aarch64.ldp_post t1 t2 n off = ok w ∧
+      decodeA64 w.bv = some (.pair true 1 (t1.bv.setWidth 5) (t2.bv.setWidth 5)
+        (n.bv.setWidth 5) ((off.bv.sdiv 8#32).setWidth 7)) := by
+  unfold encode.aarch64.ldp_post
+  word_spec 0xFFC00000#32, 0xA8C00000#32
+
+/-- `ldp t1, t2, [n, #off]` (signed offset). -/
+theorem ldp_off_spec (t1 t2 n : Std.U8) (off : Std.I32) :
+    ∃ w, encode.aarch64.ldp_off t1 t2 n off = ok w ∧
+      decodeA64 w.bv = some (.pair true 2 (t1.bv.setWidth 5) (t2.bv.setWidth 5)
+        (n.bv.setWidth 5) ((off.bv.sdiv 8#32).setWidth 7)) := by
+  unfold encode.aarch64.ldp_off
+  word_spec 0xFFC00000#32, 0xA9400000#32
 
 end BeamcProofs.A64

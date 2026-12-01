@@ -68,6 +68,14 @@ theorem u32_div8 (x : Std.U32) : x / 8#u32 = ok ⟨x.bv >>> 3⟩ := by
   congr 2
   exact BitVec.udiv_twoPow_eq_of_lt (by decide)
 
+/-- `x / 8` on `i32` (truncating signed division; never overflows). -/
+theorem i32_div8 (x : Std.I32) : x / 8#i32 = ok ⟨x.bv.sdiv 8#32⟩ := by
+  show IScalar.div x 8#i32 = _
+  unfold IScalar.div
+  have h8 : (8#i32 : Std.I32).val = 8 := by decide
+  have hb : (8#i32 : Std.I32).bv = 8#32 := by decide
+  simp [h8, hb]
+
 /-! Checked arithmetic that stays in range succeeds. -/
 
 theorem uadd_ok {ty} (x y : UScalar ty) (h : x.val + y.val ≤ UScalar.max ty) :
@@ -106,6 +114,24 @@ theorem ineg_ok {ty} (x : IScalar ty) (h : IScalar.inBounds ty (-x.val)) :
   split at e
   · rename_i z hz; exact ⟨z, Result.match.isOk.mp hz, e.1⟩
   · exact absurd h e
+  · exact e.elim
+
+theorem iadd_ok {ty} (x y : IScalar ty) (h : IScalar.inBounds ty (x.val + y.val)) :
+    ∃ z, x + y = ok z ∧ z.val = x.val + y.val := by
+  have e := IScalar.add_equiv x y
+  split at e
+  · rename_i z hz; exact ⟨z, Result.match.isOk.mp hz, e.2.1⟩
+  · exact absurd h e
+  · exact e.elim
+
+theorem imul_ok {ty} (x y : IScalar ty) (h1 : IScalar.min ty ≤ x.val * y.val)
+    (h2 : x.val * y.val ≤ IScalar.max ty) : ∃ z, x * y = ok z ∧ z.val = x.val * y.val := by
+  have e := IScalar.mul_equiv x y
+  have hm : x * y = IScalar.mul x y := rfl
+  rw [hm]
+  split at e
+  · rename_i z hz; exact ⟨z, Result.match.isOk.mp hz, e.2.2.1⟩
+  · exact absurd ⟨h1, h2⟩ e
   · exact e.elim
 
 theorem usize_max_ge : 4294967295 ≤ UScalar.max .Usize := by
