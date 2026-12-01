@@ -5748,32 +5748,36 @@ fn bs_var_bits(s: &mut Sel, c: ValId, size: ValId, unit: u32, lfail: u32) -> Res
     Ok(())
 }
 
-/// Remaining bits and unit validation for a suffix of a stack match.
-fn stack_rest_bits(s: &mut Sel, c: ValId, unit: u32, fail: u32) {
-    let (s0, s1) = (s.ri.s0, s.ri.s1);
-    stack_remaining(s, c, fail);
-    if unit > 1 {
-        emit(s, MachOp::MovRR { dst: s1, src: s0 });
-        emit(s, MachOp::AluRI { op: AluOp::And, dst: s1, imm: (unit - 1) as i32 });
-        emit(s, MachOp::CmpRI { a: s1, imm: 0 });
-        emit(s, MachOp::Jcc { cond: Cond::Ne, label: fail });
-    }
-}
-
 fn stack_remaining(s: &mut Sel, c: ValId, fail: u32) {
     let (s0, s1, sp) = (s.ri.s0, s.ri.s1, s.ri.sp);
     let offset = bs_off_reg(s, c, s1);
-    emit(s, MachOp::Load { dst: s0, base: sp, off: ms_off(s, c) + MS_END });
+    emit(
+        s,
+        MachOp::Load {
+            dst: s0,
+            base: sp,
+            off: ms_off(s, c) + MS_END,
+        },
+    );
     emit(s, MachOp::CmpRR { a: s0, b: offset });
-    emit(s, MachOp::Jcc { cond: Cond::Ult, label: fail });
+    emit(s, MachOp::Jcc {
+        cond: Cond::Ult,
+        label: fail,
+    });
     emit(s, MachOp::AluRR { op: AluOp::Sub, dst: s0, src: offset });
 }
 
-fn sel_bs_skip(s: &mut Sel, op: &PrimOp, args: &[ValId], fail: Option<BlockId>) -> Result<(), CompileError> {
+fn sel_bs_skip(
+    s: &mut Sel,
+    op: &PrimOp,
+    args: &[ValId],
+    fail: Option<BlockId>,
+) -> Result<(), CompileError> {
     let (s0, s1) = (s.ri.s0, s.ri.s1);
     let failed = exc_target(s, fail);
     let c = args[0];
-    let size = match_segment::Size::of(s, op, args).ok_or_else(|| err("unsupported stack skip"))?;
+    let size = match_segment::Size::of(s, op, args)
+        .ok_or_else(|| err("unsupported stack skip"))?;
     match size {
         match_segment::Size::Bits(0) => return Ok(()),
         match_segment::Size::Bits(bits) => {
@@ -5784,11 +5788,11 @@ fn sel_bs_skip(s: &mut Sel, op: &PrimOp, args: &[ValId], fail: Option<BlockId>) 
             }
             emit_const_bits(s, s1, bits);
         }
-        match_segment::Size::Rest(unit) => {
-            stack_rest_bits(s, c, unit, failed);
-            emit(s, MachOp::MovRR { dst: s1, src: s0 });
+        // An atom in an SSA size value may be a folded variable. Stack
+        // segment operands still obey the dynamic small-integer size rule.
+        match_segment::Size::Rest(unit) | match_segment::Size::Variable(unit) => {
+            bs_var_bits(s, c, args[1], unit, failed)?;
         }
-        match_segment::Size::Variable(unit) => bs_var_bits(s, c, args[1], unit, failed)?,
     }
     let r = bs_off_reg(s, c, s0);
     emit(s, MachOp::AluRR { op: AluOp::Add, dst: r, src: s1 });
@@ -5835,8 +5839,8 @@ fn sel_bs_slice(
             }
             emit_const_bits(s, s0, bits);
         }
-        Size::Rest(unit) => stack_rest_bits(s, c, unit, failed),
-        Size::Variable(unit) => {
+        // Only the distinct BsGetTail operation guarantees suffix semantics.
+        Size::Rest(unit) | Size::Variable(unit) => {
             bs_var_bits(s, c, args[1], unit, failed)?;
             emit(s, MachOp::MovRR { dst: s0, src: s1 });
         }
@@ -5873,11 +5877,7 @@ fn sel_bs_slice(
     emit(s, MachOp::Label(slow));
     match size {
         Size::Bits(bits) => bs_match_call(s, c, BSM_GET_BINARY, bits, flags, sp_i)?,
-        Size::Rest(unit) => {
-            stack_rest_bits(s, c, unit, failed);
-            bs_call_slice(s, c, flags, sp_i)?;
-        }
-        Size::Variable(unit) => {
+        Size::Rest(unit) | Size::Variable(unit) => {
             bs_var_bits(s, c, args[1], unit, failed)?;
             emit(s, MachOp::MovRR { dst: s0, src: s1 });
             bs_call_slice(s, c, flags, sp_i)?;
