@@ -1022,6 +1022,124 @@ fn compile(target: Target) -> CompiledProgram {
     compile_ssa(&test_program(), target, &ProgramWitness::default()).expect("compile test program")
 }
 
+#[test]
+fn aarch64_long_calls_and_tail_branches_use_branch_islands() {
+    use beamc_core::encode::{assemble_program, encode_context, encode_function_code, FuncFixup};
+    use beamc_core::mach::{MachOp, PhysMachFunction, PhysMachProgram};
+
+    let target = if cfg!(target_os = "macos") {
+        Target::MacOSAArch64
+    } else {
+        Target::LinuxAArch64
+    };
+    let prog = PhysMachProgram {
+        atom_table: ["long_layout", "entry", "padding", "answer", "tail"]
+            .map(str::to_owned)
+            .to_vec(),
+        functions: (0..4)
+            .map(|id| PhysMachFunction {
+                id: FuncId(id),
+                mod_atom: 0,
+                fun_atom: id + 1,
+                arity: 0,
+                nparams: 0,
+                nrets: 1,
+                frame_size: 0,
+                num_labels: 0,
+                ops: vec![MachOp::Ret],
+                safepoints: Vec::new(),
+                regalloc: FuncRegAllocWitness {
+                    func: FuncId(id),
+                    frame_size: 0,
+                    assignments: Vec::new(),
+                },
+                regalloc_source: RegAllocSource::Baseline,
+                prims: Vec::new(),
+            })
+            .collect(),
+        exports: vec![(0, 1, 0, FuncId(0)), (0, 4, 0, FuncId(3))],
+        literals: Vec::new(),
+        on_load: Vec::new(),
+        records: Vec::new(),
+    };
+    let ctx = encode_context(&prog);
+    let mut codes: Vec<_> = (0..4)
+        .map(|i| encode_function_code(&prog, &ctx, i, target).unwrap())
+        .collect();
+    let entry = [
+        a64::stp_pre(a64::FP, a64::LR, a64::SP, -16),
+        a64::bl(0),
+        a64::bl(0),
+        a64::addsub_imm(false, false, 0, 0, 1, false),
+        a64::ldp_post(a64::FP, a64::LR, a64::SP, 16),
+        a64::RET,
+    ];
+    codes[0].text = entry.into_iter().flat_map(u32::to_le_bytes).collect();
+    codes[0].layout.len = codes[0].text.len() as u32;
+    codes[0].func_fixups = vec![
+        FuncFixup { pos: 4, func: 2 },
+        FuncFixup { pos: 8, func: 2 },
+    ];
+    codes[1].text.resize(128 * 1024 * 1024, 0);
+    codes[1].layout.len = codes[1].text.len() as u32;
+    codes[2].text = [a64::movz(0, 41, 0), a64::RET]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    codes[2].layout.len = codes[2].text.len() as u32;
+    codes[3].text = a64::b(0).to_le_bytes().to_vec();
+    codes[3].layout.len = 4;
+    codes[3].func_fixups = vec![FuncFixup { pos: 0, func: 0 }];
+
+    let object = assemble_program(&prog, target, codes).unwrap();
+    let word = |pos: u32| {
+        u32::from_le_bytes(object.text[pos as usize..pos as usize + 4].try_into().unwrap())
+    };
+    let branch_to = |pos: u32| {
+        let delta_words = ((word(pos) as i32) << 6) >> 6;
+        (i64::from(pos) + 4 * i64::from(delta_words)) as u32
+    };
+    let veneer_target = |pos: u32| {
+        let veneer = branch_to(pos);
+        assert_eq!(word(veneer), a64::adr(a64::IP0, 0));
+        assert_eq!(word(veneer + 12), a64::br(a64::IP0));
+        (i64::from(veneer) + i64::from(word(veneer + 16) as i32)) as u32
+    };
+    let entry = object.funcs[0].text_offset;
+    let tail = object.funcs[3].text_offset;
+    assert_eq!(branch_to(entry + 4), branch_to(entry + 8));
+    assert_eq!(veneer_target(entry + 4), object.funcs[2].text_offset);
+    assert_eq!(veneer_target(tail), entry);
+    assert_eq!(word(entry + 4) & 0xFC00_0000, a64::bl(0));
+    assert_eq!(word(tail) & 0xFC00_0000, a64::b(0));
+
+    if cfg!(target_arch = "aarch64") {
+        let dir = work_dir("aarch64-branch-islands");
+        let obj = dir.join("long-layout.o");
+        let source = dir.join("driver.c");
+        let exe = dir.join("driver");
+        let entry_sym = &object.funcs[0].symbol;
+        let tail_sym = &object.funcs[3].symbol;
+        std::fs::write(
+            &source,
+            format!(
+                "extern long {entry_sym}(void), {tail_sym}(void);\n\
+                 int main(void) {{\n\
+                     long (*volatile entry)(void) = {entry_sym};\n\
+                     long (*volatile tail)(void) = {tail_sym};\n\
+                     return entry() != 42 || tail() != 42;\n\
+                 }}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(&obj, write_object(&object).unwrap()).unwrap();
+        run(Command::new("cc").arg(&source).arg(&obj).arg("-o").arg(&exe));
+        run(&mut Command::new(&exe));
+        std::fs::remove_file(&obj).unwrap();
+        std::fs::remove_file(&exe).unwrap();
+    }
+}
+
 fn harness_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/harness/e2e_harness.c")
 }
