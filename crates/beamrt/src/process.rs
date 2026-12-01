@@ -179,6 +179,24 @@ pub fn next_heap_size(need: usize) -> usize {
 
 /// Default `min_heap_size` (words), as in OTP.
 pub const MIN_HEAP_SIZE: usize = 233;
+pub(crate) const MIN_BIN_VHEAP_SIZE: usize = 46_422;
+
+/// OTP rounds the configured minimum to its virtual heap size ladder. The
+/// runtime's block allocator uses its own size classes for actual heap blocks.
+pub(crate) fn binary_heap_floor(words: usize) -> usize {
+    let words = words.max(MIN_BIN_VHEAP_SIZE);
+    let (mut prev, mut size) = (12, 38);
+    for _ in 2..23 {
+        if size >= words {
+            return size;
+        }
+        (prev, size) = (size, size + prev + 1);
+    }
+    while size < words {
+        size = size.saturating_add(size / 5);
+    }
+    size
+}
 
 /// Largest young heap the allocation-rate adaptation grows to (words, 224 KiB; a heap
 /// sized by live data, `2 * last_live + need`, is not capped).
@@ -205,6 +223,9 @@ pub struct ProcHeap {
     pub frag_words: usize,
     /// Refc-binary / resource objects owned by the heap (young, old or attached fragments).
     pub mso: Vec<*mut u64>,
+    pub(crate) min_bin_vheap_size: usize,
+    bin_vheap_words: usize,
+    bin_vheap_limit: usize,
     pub minor_since_major: u32,
     pub fullsweep_after: u32,
     pub min_heap: usize,
@@ -228,7 +249,11 @@ impl ProcHeap {
         if frag.is_empty() {
             return;
         }
-        self.mso.append(&mut frag.take_mso());
+        let mut objects = frag.take_mso();
+        for &obj in &objects {
+            self.charge_binary(obj);
+        }
+        self.mso.append(&mut objects);
         self.frag_words += frag.used_words();
         self.frags.absorb(frag);
     }
@@ -247,6 +272,9 @@ impl ProcHeap {
             last_live: 0,
             frag_words: 0,
             mso: Vec::new(),
+            min_bin_vheap_size: MIN_BIN_VHEAP_SIZE,
+            bin_vheap_words: 0,
+            bin_vheap_limit: MIN_BIN_VHEAP_SIZE,
             minor_since_major: 0,
             fullsweep_after: 65535,
             min_heap,
@@ -259,12 +287,45 @@ impl ProcHeap {
             gc_rebase: Vec::new(),
         }
     }
+
+    pub(crate) fn set_binary_heap_floor(&mut self, min: usize) -> usize {
+        let old = std::mem::replace(&mut self.min_bin_vheap_size, min);
+        self.bin_vheap_limit = if self.bin_vheap_limit == old {
+            min
+        } else {
+            self.bin_vheap_limit.max(min)
+        };
+        old
+    }
+
+    fn charge_binary(&mut self, obj: *mut u64) {
+        let words = unsafe { crate::heap::offheap_binary_words(obj) };
+        self.bin_vheap_words = self.bin_vheap_words.saturating_add(words);
+    }
+
+    pub(crate) fn binary_gc_due(&self) -> bool {
+        self.bin_vheap_words > self.bin_vheap_limit
+    }
+
+    pub(crate) fn resize_binary_heap(&mut self, live: usize) {
+        self.bin_vheap_words = live;
+        let limit = self.bin_vheap_limit;
+        self.bin_vheap_limit = if live < limit / 4 {
+            (limit / 2).max(self.min_bin_vheap_size)
+        } else if live > limit - limit / 4 {
+            // Keep headroom above the surviving binaries to amortize collections.
+            live.saturating_add(live / 2).max(self.min_bin_vheap_size)
+        } else {
+            limit
+        };
+    }
     /// Releases every off-heap reference (process exit). Memory blocks are freed on drop.
     pub fn release_all(&mut self) {
         for &o in &self.mso {
             unsafe { crate::heap::release_offheap_obj(o) };
         }
         self.mso.clear();
+        self.bin_vheap_words = 0;
         self.frags = HeapFrag::new();
         self.survivors.clear();
         self.overflow = HeapFrag::new();
@@ -600,6 +661,7 @@ impl Process {
         std::ptr::eq(self.ctx.heap_limit, self.ctx.heap_top)
             && self.ctx.heap_limit != self.heap.young.end()
             || self.heap.frag_words + self.heap.overflow.used_words() > self.heap.young.words()
+            || self.heap.binary_gc_due()
     }
     /// Words still free in the young heap.
     pub fn heap_free(&self) -> usize {
@@ -615,7 +677,7 @@ impl Process {
     /// Attaches a received message fragment to the heap.
     pub fn attach_frag(&mut self, frag: HeapFrag) {
         self.heap.attach_frag(frag);
-        if self.heap.frag_words > self.heap.young.words() {
+        if self.heap.frag_words > self.heap.young.words() || self.heap.binary_gc_due() {
             // Force compiled code into `beamrt_gc_alloc` at its next allocation.
             self.ctx.heap_limit = self.ctx.heap_top;
         }
@@ -677,6 +739,10 @@ impl TermAlloc for Process {
     }
     fn track_offheap(&mut self, obj: *mut u64) {
         self.heap.mso.push(obj);
+        self.heap.charge_binary(obj);
+        if self.heap.binary_gc_due() {
+            self.ctx.heap_limit = self.ctx.heap_top;
+        }
     }
 }
 

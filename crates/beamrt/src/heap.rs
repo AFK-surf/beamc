@@ -366,6 +366,16 @@ pub unsafe fn offheap_of(obj: *const u64) -> *mut OffHeapHeader {
     }
 }
 
+/// Virtual heap words charged by a live refc binary; other off-heap objects are
+/// tracked for reference counting without charging the binary heap.
+pub(crate) unsafe fn offheap_binary_words(obj: *const u64) -> usize {
+    if header_subtag(*obj) == abi::HDR_REFC_BIN {
+        Eterm::make_boxed(obj).word(0) as usize / std::mem::size_of::<Eterm>()
+    } else {
+        0
+    }
+}
+
 /// Increments an off-heap reference count.
 ///
 /// # Safety
