@@ -70,4 +70,28 @@ theorem a64_float_to_int_block {w d r} (hd : A64Reg d.val) (hr : A64Fpr r.val)
     simpa only [RegsRel, effOp, A64St.adv, wz_r5 s d hd.1, d_rel h hr] using
       rel_write_keep h (.inl hd) (F64.truncWord (m.regs r.val))
 
+
+theorem a64_float_bin_block {w op d a b} (hd : A64Fpr d.val) (ha : A64Fpr a.val) (hb : A64Fpr b.val)
+    (dec : decodeA64 w = some (.fpBin (fpOpcode op) (d.bv.setWidth 5) (a.bv.setWidth 5) (b.bv.setWidth 5))) :
+    BlockA64 [w] (effOp (.FloatBin op d a b)) (EffPre (.FloatBin op d a b)) :=
+  block_one_when dec fun s m h hv => by
+    have hvalid : F64.binEnabled op (s.d (a.bv.setWidth 5)) (s.d (b.bv.setWidth 5)) := by
+      rw [d_rel h ha, d_rel h hb]
+      exact hv
+    refine ⟨_, ExecA64.fpBin hvalid, rfl, ?_⟩
+    simpa only [RegsRel, effOp, A64St.adv, A64St.wd, d_reg5 d hd, d_rel h ha, d_rel h hb] using
+      rel_write_keep h (.inr hd) (F64.binWord op (m.regs a.val) (m.regs b.val))
+
+
+theorem a64_float_sqrt_block {w d a} (hd : A64Fpr d.val) (ha : A64Fpr a.val)
+    (dec : decodeA64 w = some (.fsqrt (d.bv.setWidth 5) (a.bv.setWidth 5))) :
+    BlockA64 [w] (effOp (.FloatSqrt d a)) (EffPre (.FloatSqrt d a)) :=
+  block_one_when dec fun s m h hv => by
+    have hvalid : F64.sqrtEnabled (s.d (a.bv.setWidth 5)) := by
+      rw [d_rel h ha]
+      exact hv
+    refine ⟨_, ExecA64.fsqrt hvalid, rfl, ?_⟩
+    simpa only [RegsRel, effOp, A64St.adv, A64St.wd, d_reg5 d hd, d_rel h ha] using
+      rel_write_keep h (.inr hd) (F64.sqrtWord (m.regs a.val))
+
 end BeamcProofs.Sim

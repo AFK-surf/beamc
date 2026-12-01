@@ -28,6 +28,8 @@ def FragA64 : mach.MachOp → Prop
   | .CmpRR a b => A64Reg a.val ∧ A64Reg b.val
   | .CmpRI a _ => A64Reg a.val
   | .Jmp _ => True
+  | .FloatBin _ d a b => A64Fpr d.val ∧ A64Fpr a.val ∧ A64Fpr b.val
+  | .FloatSqrt d a => A64Fpr d.val ∧ A64Fpr a.val
   | .IntToFloat d s => A64Fpr d.val ∧ A64Reg s.val
   | .FloatToInt d s => A64Reg d.val ∧ A64Fpr s.val
   | .SetCC c d => A64Reg d.val ∧ MachIntCond c
@@ -103,6 +105,16 @@ theorem emit_op_straight (e : encode.aarch64.A64Emitter) (st : encode.aarch64.Op
   | Shift op d amt =>
     obtain ⟨e', w, he, hb, hblk⟩ := shift3_block e op d d amt hf hf (by omega)
     exact ⟨e', [w], by simp [encode.aarch64.A64Emitter.shift, he], by simp [hb], by simp, hblk⟩
+  | FloatBin bin d a b =>
+    obtain ⟨e', w, he, bytes, dec⟩ := float_emit_op_spec e st ops i pb _ _ hop
+      (rfl : floatInst (.FloatBin bin d a b) = some _) (by omega)
+    refine ⟨e', [w], ?_, by simpa using bytes, by simp, a64_float_bin_block hf.1 hf.2.1 hf.2.2 dec⟩
+    simpa only [encode.aarch64.emit_op, slice_index_ok' ops i _ hop, bind_ok] using he
+  | FloatSqrt d a =>
+    obtain ⟨e', w, he, bytes, dec⟩ := float_emit_op_spec e st ops i pb _ _ hop
+      (rfl : floatInst (.FloatSqrt d a) = some _) (by omega)
+    refine ⟨e', [w], ?_, by simpa using bytes, by simp, a64_float_sqrt_block hf.1 hf.2 dec⟩
+    simpa only [encode.aarch64.emit_op, slice_index_ok' ops i _ hop, bind_ok] using he
   | IntToFloat d s =>
     obtain ⟨e', w, he, bytes, dec⟩ := float_emit_op_spec e st ops i pb _ _ hop
       (rfl : floatInst (.IntToFloat d s) = some _) (by omega)

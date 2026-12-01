@@ -85,7 +85,7 @@ private theorem exec_keep_reds {n s i s'} (he : ExecX86 n s i s') (hi : ¬ X86Wr
     apply write_keep_reds
     rintro rfl
     exact hi .cvttsd2si
-  | movaps | movqFG | loadSD | xorpsSelf | cvtsi2sd =>
+  | movaps | movqFG | loadSD | xorpsSelf | cvtsi2sd | floatSD | sqrtSD =>
     simp only [X86St.adv, X86St.writeXmm]
     rw [Function.update_of_ne (by omega : 14 ≠ 32 + _)]
   | _ => rfl

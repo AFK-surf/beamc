@@ -122,6 +122,11 @@ inductive ExecA64 : A64St → Inst → A64St → Prop where
         (s.transferD load rt (s.rsp rn + off.signExtend 64)).adv
   | ldStRegD {s load rt rn rm} :
       ExecA64 s (.ldStReg load true rt rn rm) (s.transferD load rt (s.rsp rn + s.rz rm)).adv
+  | fpBin {s op rd rn rm} : F64.binEnabled op (s.d rn) (s.d rm) →
+      ExecA64 s (.fpBin (fpOpcode op) rd rn rm)
+        (s.wd rd (F64.binWord op (s.d rn) (s.d rm))).adv
+  | fsqrt {s rd rn} : F64.sqrtEnabled (s.d rn) →
+      ExecA64 s (.fsqrt rd rn) (s.wd rd (F64.sqrtWord (s.d rn))).adv
   | scvtf {s rd rn} : ExecA64 s (.scvtf rd rn) (s.wd rd (F64.ofSigned (s.rz rn))).adv
   | fcvtzs {s rd rn} : F64.truncInRange (s.d rn) →
       ExecA64 s (.fcvtzs rd rn) (s.wz rd (F64.truncWord (s.d rn))).adv

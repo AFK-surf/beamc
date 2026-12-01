@@ -4,7 +4,7 @@ of the encoders) to the encoded ISA bytes.
 
 * `MachStep` / `machLTS`: small-step semantics of local `MachOp`s, including
   integer operations and branches, bit-preserving scalar floating moves and
-  spills, and the portable integer/binary64 conversions.
+  spills, portable integer/binary64 conversions, and scalar binary64 arithmetic.
 * Flags are the operands of the last compare / subtraction (`cmpCond`), which is how both
   backends' condition codes are read (`Flags.condHolds_sub`).
 * `RedsContractCost` / `mach_bounded_preemption_cost`: the reduction contract with the real
@@ -14,7 +14,7 @@ of the encoders) to the encoded ISA bytes.
 import BeamcProofs.Spec.MachSpec
 import BeamcProofs.Sim.MachToIsa.Flags
 import BeamcProofs.Sim.MachToIsa.Memory
-import BeamcProofs.Sim.MachToIsa.F64
+import BeamcProofs.Sim.MachToIsa.FloatArithmetic
 import BeamcProofs.Sim.MachToIsa.SignedMultiply
 
 open Aeneas Aeneas.Std
@@ -139,6 +139,12 @@ inductive MachStep (ops : List mach.MachOp) : MState → MState → Prop where
       MachStep ops m (m.mulOvf d.val r.val).adv
   | shift {m op d amt} : ops[m.pc]? = some (.Shift op d amt) → IsGpr d →
       MachStep ops m (m.shift op d.val d.val amt).adv
+  | floatBin {m op d a b} : ops[m.pc]? = some (.FloatBin op d a b) →
+      IsFpr d → IsFpr a → IsFpr b → F64.binEnabled op (m.regs a.val) (m.regs b.val) →
+      MachStep ops m (m.set d.val (F64.binWord op (m.regs a.val) (m.regs b.val))).adv
+  | floatSqrt {m d a} : ops[m.pc]? = some (.FloatSqrt d a) →
+      IsFpr d → IsFpr a → F64.sqrtEnabled (m.regs a.val) →
+      MachStep ops m (m.set d.val (F64.sqrtWord (m.regs a.val))).adv
   | intToFloat {m d s} : ops[m.pc]? = some (.IntToFloat d s) → IsFpr d → IsGpr s →
       MachStep ops m (m.set d.val (F64.ofSigned (m.regs s.val))).adv
   | floatToInt {m d s} : ops[m.pc]? = some (.FloatToInt d s) → IsGpr d → IsFpr s →

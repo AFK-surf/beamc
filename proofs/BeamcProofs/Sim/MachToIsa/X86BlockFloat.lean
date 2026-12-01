@@ -91,4 +91,152 @@ theorem x86_cleared_int_to_float_block {first second d r} (hd : X86Fpr d.val) (h
   have hne : r.val ≠ d.val := by have := hd.1; omega
   simpa only [effOp, MState.set, Function.update_of_ne hne, update_update] using hrel
 
+
+/-- The selector places a noncommutative op in a separate destination when
+its right operand would otherwise be overwritten. -/
+def X86FloatBinLegal (op : mach.FloatBin) (d a b : Std.U8) : Prop :=
+  d = a ∨ d ≠ b ∨ floatCommutes op = true
+
+private theorem bin_commute (op : mach.FloatBin) (a b : BitVec 64) (h : floatCommutes op = true) :
+    F64.binWord op a b = F64.binWord op b a ∧
+      (F64.binEnabled op a b ↔ F64.binEnabled op b a) := by
+  cases op
+  · exact ⟨F64.binWord_add_comm a b, by simp [F64.binEnabled, and_comm]⟩
+  · cases h
+  · exact ⟨F64.binWord_mul_comm a b, by simp [F64.binEnabled, and_comm]⟩
+  · cases h
+
+private theorem x86_float_sd_block {bs op d r} (hd : X86Fpr d.val) (hr : X86Fpr r.val)
+    (dec : decodeX86 (bs.map (·.bv)) = some (floatSDInst op d r)) :
+    BlockX86 bs (effOp (.FloatBin op d d r)) (EffPre (.FloatBin op d d r)) := by
+  intro code s m hf h hv
+  have hvalid : F64.binEnabled op (s.xmm (d.bv.setWidth 4)) (s.xmm (r.bv.setWidth 4)) := by
+    rw [xmm_rel h hd, xmm_rel h hr]
+    exact hv
+  refine ⟨_, x86_run_one hf dec (ExecX86.floatSD hvalid), rfl, ?_⟩
+  simpa only [RegsRelX86, effOp, xmm_rel h hd, xmm_rel h hr, X86St.adv] using
+    xmm_write_keep h d (F64.binWord op (m.regs d.val) (m.regs r.val)) hd
+
+private theorem x86_float_copy_sd_block {first second op d a b}
+    (hd : X86Fpr d.val) (ha : X86Fpr a.val) (hb : X86Fpr b.val) (hne : d ≠ b)
+    (hfirst : decodeX86 (first.map (·.bv)) = some (movapsInst d a))
+    (hsecond : decodeX86 (second.map (·.bv)) = some (floatSDInst op d b)) :
+    BlockX86 (first ++ second) (effOp (.FloatBin op d a b)) (EffPre (.FloatBin op d a b)) := by
+  intro code s m hall h hv
+  obtain ⟨pre, post, hcode, hpc⟩ := hall
+  have h1 : X86BytesAt code s.pc first :=
+    ⟨pre, second ++ post, by simpa [List.append_assoc] using hcode, hpc⟩
+  let mid := m.set d.val (m.regs a.val)
+  obtain ⟨t, hrun, ht, hrel⟩ := x86_movaps_block hd ha hfirst code s m h1 h trivial
+  have h2 : X86BytesAt code t.pc second :=
+    ⟨pre ++ first, post, by simpa [List.append_assoc] using hcode, by simp [ht, hpc]⟩
+  have hne' : b.val ≠ d.val := fun he => hne (UScalar.eq_of_val_eq he.symm)
+  have hvalid : EffPre (.FloatBin op d d b) mid := by
+    simpa only [EffPre, mid, MState.set, Function.update_self, Function.update_of_ne hne'] using hv
+  obtain ⟨u, hr, hu, hfin⟩ :=
+    x86_float_sd_block hd hb hsecond code t mid h2 hrel hvalid
+  refine ⟨u, hrun.trans hr, by rw [hu, ht, List.length_append, Nat.add_assoc], ?_⟩
+  simpa only [effOp, mid, MState.set, Function.update_self, Function.update_of_ne hne',
+    update_update] using hfin
+
+private theorem float_bin_paths (e : Em) (op : mach.FloatBin) (d a b : Std.U8)
+    (h : X86FloatBinLegal op d a b) :
+    e.float_bin op d a b =
+      if d = a then e.float_sd op d b
+      else if d = b then e.float_sd op d a
+      else Aeneas.Std.bind (e.movaps d a) (fun mid => mid.float_sd op d b) := by
+  let isAdd := match op with | .Add => true | _ => false
+  have hAdd : mach.FloatBin.Insts.CoreCmpPartialEqFloatBin.eq op .Add = ok isAdd := by
+    cases op <;>
+      simp (config := {decide := true}) [isAdd, mach.FloatBin.Insts.CoreCmpPartialEqFloatBin.eq,
+        mach.FloatBin.read_discriminant]
+  have hComm : (if isAdd then ok true else mach.FloatBin.Insts.CoreCmpPartialEqFloatBin.eq op .Mul) =
+      ok (floatCommutes op) := by
+    cases op <;>
+      simp (config := {decide := true}) [isAdd, floatCommutes, mach.FloatBin.Insts.CoreCmpPartialEqFloatBin.eq,
+        mach.FloatBin.read_discriminant]
+  unfold encode.x86_64.X86Emitter.float_bin
+  rw [hAdd, bind_ok, hComm, bind_ok]
+  by_cases ha : d = a
+  · simp only [ite_eq_left ha]
+  · by_cases hb : d = b
+    · have comm := (h.resolve_left ha).resolve_left (fun hne => hne hb)
+      simp only [ite_eq_right ha, ite_eq_left hb, comm, ↓reduceIte]
+    · simp only [ite_eq_right ha, ite_eq_right hb, bne_iff_ne.mpr hb, ↓reduceIte]
+
+/-- The emitted SSE2 sequence implements all selector-legal destination
+alias cases, including the commutative operation with the operands swapped. -/
+theorem x86_float_bin_block (e : Em) (op : mach.FloatBin) (d a b : Std.U8)
+    (hd : X86Fpr d.val) (ha : X86Fpr a.val) (hb : X86Fpr b.val) (hlegal : X86FloatBinLegal op d a b)
+    (h : e.buf.val.length + 10 ≤ U32.max) :
+    ∃ bs, Emits (e.float_bin op d a b) e bs ∧ bs.length ≤ 10 ∧
+      BlockX86 bs (effOp (.FloatBin op d a b)) (EffPre (.FloatBin op d a b)) := by
+  rw [float_bin_paths e op d a b hlegal]
+  by_cases hda : d = a
+  · subst a
+    rw [ite_eq_left (rfl : d = d)]
+    obtain ⟨bs, he, hl, hdec⟩ := float_sd_spec e op d b (by omega)
+    exact ⟨bs, he, by omega, x86_float_sd_block hd hb hdec⟩
+  · rw [ite_eq_right hda]
+    by_cases hdb : d = b
+    · have hcomm := (hlegal.resolve_left hda).resolve_left (fun hne => hne hdb)
+      subst b
+      rw [ite_eq_left (rfl : d = d)]
+      obtain ⟨bs, he, hl, hdec⟩ := float_sd_spec e op d a (by omega)
+      refine ⟨bs, he, by omega, ?_⟩
+      intro code s m hbytes hr hv
+      obtain ⟨u, hrun, hu, hfin⟩ := x86_float_sd_block hd ha hdec code s m hbytes hr
+        ((bin_commute op (m.regs a.val) (m.regs d.val) hcomm).2.mp hv)
+      exact ⟨u, hrun, hu, by
+        simpa only [effOp, (bin_commute op (m.regs d.val) (m.regs a.val) hcomm).1] using hfin⟩
+    · rw [ite_eq_right hdb]
+      let first := rr2Bytes false 40#u8 d a false
+      have hl := rr2Bytes_bound false 40#u8 d a false
+      obtain ⟨⟨mid, hm, hmid⟩, hd1⟩ := movaps_spec e d a (by omega)
+      obtain ⟨second, ⟨e', he, hbytes⟩, hl2, hd2⟩ := float_sd_spec mid op d b (by
+        rw [hmid, List.length_append]; omega)
+      exact ⟨first ++ second, ⟨e', by rw [hm, bind_ok, he], by simp [first, hbytes, hmid, List.append_assoc]⟩,
+        by simp only [first, List.length_append]; omega, x86_float_copy_sd_block hd ha hb hdb hd1 hd2⟩
+
+
+private theorem x86_sqrt_sd_block {bs d a} (hd : X86Fpr d.val) (ha : X86Fpr a.val)
+    (dec : decodeX86 (bs.map (·.bv)) = some
+      ⟨0xF2, false, [0x0F, 0x51], d.bv.setWidth 4, some (.reg (a.bv.setWidth 4)), []⟩) :
+    BlockX86 bs (effOp (.FloatSqrt d a)) (EffPre (.FloatSqrt d a)) := by
+  intro code s m hf h hv
+  have hvalid : F64.sqrtEnabled (s.xmm (a.bv.setWidth 4)) := by
+    rw [xmm_rel h ha]
+    exact hv
+  refine ⟨_, x86_run_one hf dec (ExecX86.sqrtSD hvalid), rfl, ?_⟩
+  simpa only [RegsRelX86, effOp, xmm_rel h ha, X86St.adv] using
+    xmm_write_keep h d (F64.sqrtWord (m.regs a.val)) hd
+
+/-- The two-instruction alias-free SQRTSD sequence copies the source lane
+before taking the square root in place. -/
+theorem x86_float_copy_sqrt_block {first second d a}
+    (hd : X86Fpr d.val) (ha : X86Fpr a.val)
+    (hfirst : decodeX86 (first.map (·.bv)) = some (movapsInst d a))
+    (hsecond : decodeX86 (second.map (·.bv)) = some
+      ⟨0xF2, false, [0x0F, 0x51], d.bv.setWidth 4, some (.reg (d.bv.setWidth 4)), []⟩) :
+    BlockX86 (first ++ second) (effOp (.FloatSqrt d a)) (EffPre (.FloatSqrt d a)) := by
+  intro code s m hall h hv
+  obtain ⟨pre, post, hcode, hpc⟩ := hall
+  have h1 : X86BytesAt code s.pc first :=
+    ⟨pre, second ++ post, by simpa [List.append_assoc] using hcode, hpc⟩
+  let mid := m.set d.val (m.regs a.val)
+  obtain ⟨t, hrun, ht, hrel⟩ := x86_movaps_block hd ha hfirst code s m h1 h trivial
+  have h2 : X86BytesAt code t.pc second :=
+    ⟨pre ++ first, post, by simpa [List.append_assoc] using hcode, by simp [ht, hpc]⟩
+  have hvalid : EffPre (.FloatSqrt d d) mid := by
+    simpa only [EffPre, mid, MState.set, Function.update_self] using hv
+  obtain ⟨u, hr, hu, hfin⟩ := x86_sqrt_sd_block hd hd hsecond code t mid h2 hrel hvalid
+  refine ⟨u, hrun.trans hr, by rw [hu, ht, List.length_append, Nat.add_assoc], ?_⟩
+  simpa only [effOp, mid, MState.set, Function.update_self, update_update] using hfin
+
+theorem x86_float_in_place_sqrt_block {bs d} (hd : X86Fpr d.val)
+    (dec : decodeX86 (bs.map (·.bv)) = some
+      ⟨0xF2, false, [0x0F, 0x51], d.bv.setWidth 4, some (.reg (d.bv.setWidth 4)), []⟩) :
+    BlockX86 bs (effOp (.FloatSqrt d d)) (EffPre (.FloatSqrt d d)) :=
+  x86_sqrt_sd_block hd hd dec
+
 end BeamcProofs.Sim

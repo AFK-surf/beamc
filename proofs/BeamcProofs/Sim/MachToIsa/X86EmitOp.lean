@@ -19,6 +19,8 @@ def FragX86 : mach.MachOp → Prop
   | .MovRI d _ | .AluRI _ d _ | .CmpRI d _ | .Shift _ d _ => d.val < 16
   | .Load d b _ | .Store d b _ => X86Tracked d.val ∧ b.val < 16
   | .Lea d b _ => d.val < 16 ∧ b.val < 16
+  | .FloatBin op d a b => X86Fpr d.val ∧ X86Fpr a.val ∧ X86Fpr b.val ∧ X86FloatBinLegal op d a b
+  | .FloatSqrt d a => X86Fpr d.val ∧ X86Fpr a.val
   | .IntToFloat d s => X86Fpr d.val ∧ s.val < 16
   | .FloatToInt d s => d.val < 16 ∧ X86Fpr s.val
   | .SetCC c d => d.val < 16 ∧ MachIntCond c
@@ -150,6 +152,20 @@ theorem x86_emit_op_straight (e : Em) (st : encode.x86_64.OpsState)
       have hlen : (immForm imm).2.length ≤ 4 := by unfold immForm; split <;> simp [le32]
       exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega,
         x86_aluRI_block hf hmul hd (x86_immForm imm)⟩
+  | FloatBin bin d a b =>
+    obtain ⟨bs, ⟨e', he, hb⟩, hn, hblock⟩ := x86_float_bin_block e bin d a b hf.1 hf.2.1 hf.2.2.1 hf.2.2.2 h
+    exact ⟨e', bs, by simp only [he, bind_ok], hb, hn, hblock⟩
+  | FloatSqrt d a =>
+    by_cases halias : d = a
+    · subst a
+      obtain ⟨bs, ⟨e', he, hbytes⟩, hlen, hdec⟩ := sqrtsd_spec e d d (by omega)
+      exact ⟨e', bs, by simp [he], hbytes, by omega, x86_float_in_place_sqrt_block hf.1 hdec⟩
+    · obtain ⟨⟨mid, hm, hmid⟩, hd1⟩ := movaps_spec e d a (by omega)
+      have hl := rr2Bytes_bound false 40#u8 d a false
+      obtain ⟨bs, ⟨e', he, hbytes⟩, hlen, hd2⟩ := sqrtsd_spec mid d d (by
+        rw [hmid, List.length_append]; omega)
+      exact ⟨e', _, by simp [halias, hm, he], by simp [hbytes, hmid, List.append_assoc],
+        by rw [List.length_append]; omega, x86_float_copy_sqrt_block hf.1 hf.2 hd1 hd2⟩
   | IntToFloat d s =>
     obtain ⟨⟨e1, he1, hb1⟩, hd1⟩ := xorps_self_spec e d (by omega)
     have hlen := rr2Bytes_bound false 87#u8 d d false

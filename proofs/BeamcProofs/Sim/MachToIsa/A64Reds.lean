@@ -50,7 +50,7 @@ private theorem exec_keep_reds {s i s'} (he : ExecA64 s i s') (hi : a64WrittenRe
   cases he
   case ldStImmD | ldStUnscaledD | ldStRegD =>
     exact transferD_keep_reds _ _ _ _
-  case fmovDD | fmovDX | scvtf =>
+  case fmovDD | fmovDX | scvtf | fpBin | fsqrt =>
     exact wd_keep_reds _ _ _
   case fmovXD | fcvtzs =>
     exact wz_keep_reds _ _ _ (fun h => hi (congrArg some h))

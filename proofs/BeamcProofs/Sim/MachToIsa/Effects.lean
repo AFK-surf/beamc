@@ -35,6 +35,8 @@ def effOp : mach.MachOp → MState → MState
   | .AluRI op d imm, m => effAluRI op d.val imm m
   | .MulOvf d s, m => m.mulOvf d.val s.val
   | .Shift op d amt, m => m.shift op d.val d.val amt
+  | .FloatBin op d a b, m => m.set d.val (F64.binWord op (m.regs a.val) (m.regs b.val))
+  | .FloatSqrt d a, m => m.set d.val (F64.sqrtWord (m.regs a.val))
   | .IntToFloat d s, m => m.set d.val (F64.ofSigned (m.regs s.val))
   | .FloatToInt d s, m => m.set d.val (F64.truncWord (m.regs s.val))
   | .CmpRR a b, m => effCmp a.val (m.regs b.val) m
@@ -52,6 +54,8 @@ def effOp : mach.MachOp → MState → MState
 def EffPre (op : mach.MachOp) (m : MState) : Prop :=
   match op with
   | .SetCC c _ => (m.condition c).isSome
+  | .FloatBin op _ a b => F64.binEnabled op (m.regs a.val) (m.regs b.val)
+  | .FloatSqrt _ a => F64.sqrtEnabled (m.regs a.val)
   | .FloatToInt _ s => F64.truncInRange (m.regs s.val)
   | _ => True
 

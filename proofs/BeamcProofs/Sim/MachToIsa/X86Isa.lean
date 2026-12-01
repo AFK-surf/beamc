@@ -1,6 +1,7 @@
 /- Register and local-branch semantics for the x86-64 integer fragment. -/
 import BeamcProofs.EncodeX86.MovImm
 import BeamcProofs.EncodeX86.Shift
+import BeamcProofs.EncodeX86.Emitter
 import BeamcProofs.Sim.MachToIsa
 
 open Aeneas Aeneas.Std
@@ -115,6 +116,12 @@ are irrelevant to every related source state because its Mach comparison is forg
 inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
   | movRR {n s d r} : ExecX86 n s ⟨0, true, [0x89], r, some (.reg d), []⟩
       ((s.write d (s.r r.toNat)).adv n)
+  | floatSD {n s op d r} : F64.binEnabled op (s.xmm d) (s.xmm r) →
+      ExecX86 n s ⟨0xF2, false, [0x0F, sdOpcode op], d, some (.reg r), []⟩
+        ((s.writeXmm d (F64.binWord op (s.xmm d) (s.xmm r))).adv n)
+  | sqrtSD {n s d r} : F64.sqrtEnabled (s.xmm r) →
+      ExecX86 n s ⟨0xF2, false, [0x0F, 0x51], d, some (.reg r), []⟩
+        ((s.writeXmm d (F64.sqrtWord (s.xmm r))).adv n)
   | xorpsSelf {n s d} : ExecX86 n s ⟨0, false, [0x0F, 0x57], d, some (.reg d), []⟩
       ((s.writeXmm d 0).adv n)
   | cvtsi2sd {n s d r} : ExecX86 n s ⟨0xF2, true, [0x0F, 0x2A], d, some (.reg r), []⟩

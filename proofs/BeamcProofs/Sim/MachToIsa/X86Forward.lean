@@ -52,6 +52,10 @@ theorem sim_x86_of_layout {ops code addr} (h : X86Layout ops code addr) :
     | movRI hl _ | aluRR hl _ _ | aluRI hl _ | shift hl _ | load hl _ _ | store hl _ _ | loadF hl _ _ | storeF hl _ _ | lea hl _ _
     | cmpRR hl _ _ | cmpRI hl _ | mulOvf hl _ _ =>
       exact x86_straight_match h hl trivial (m := m) rfl hs trivial
+    | floatBin hl _ _ _ hen =>
+      exact x86_straight_match h hl trivial (m := m) rfl hs hen
+    | floatSqrt hl _ _ hen =>
+      exact x86_straight_match h hl trivial (m := m) rfl hs hen
     | intToFloat hl _ _ =>
       exact x86_straight_match h hl trivial (m := m) rfl hs trivial
     | floatToInt hl _ _ hvalid =>
