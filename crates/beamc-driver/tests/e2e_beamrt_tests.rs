@@ -437,6 +437,13 @@ fn e2e_nif_start_direct_local_call_and_dirty_nifs() {
     );
 }
 
+#[test]
+fn e2e_message_queue_data_survives_storage_changes_and_gc() {
+    let beam = e2e_fixture("message_queue_data.beam");
+    let exe = build_exe("message_queue_data", &[beam], "message_queue_data", true);
+    assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
+}
+
 /// `.beam`s of `e2e_fixtures/<dir>/`, sorted.
 fn fixture_dir_beams(dir: &str) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(e2e_fixture(dir))

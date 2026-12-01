@@ -1091,6 +1091,7 @@ pub struct SpawnOpts {
     pub trap_exit: bool,
     pub name: Option<Eterm>,
     pub fullsweep_after: Option<u32>,
+    pub message_queue_data: crate::mailbox::MessageQueueData,
     pub system: bool,
     pub initial_call: Option<(Eterm, Eterm, u32)>,
 }
@@ -1106,6 +1107,7 @@ impl Default for SpawnOpts {
             trap_exit: false,
             name: None,
             fullsweep_after: None,
+            message_queue_data: crate::mailbox::MessageQueueData::default(),
             system: false,
             initial_call: None,
         }
@@ -1178,6 +1180,7 @@ fn make_process(
     let ctx = p.ctx_ptr();
     p.switch_sp = unsafe { asm_ctx::init_stack(p.stack.as_ref().expect("stack"), ctx, code) };
     p.trap_exit = opts.trap_exit;
+    p.mbox.set_data(opts.message_queue_data);
     if let Some(call) = opts.initial_call {
         p.initial_call = call;
     }

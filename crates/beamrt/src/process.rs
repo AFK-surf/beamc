@@ -218,6 +218,15 @@ pub struct ProcHeap {
 }
 
 impl ProcHeap {
+    pub(crate) fn attach_frag(&mut self, mut frag: HeapFrag) {
+        if frag.is_empty() {
+            return;
+        }
+        self.mso.append(&mut frag.take_mso());
+        self.frag_words += frag.used_words();
+        self.frags.push(frag);
+    }
+
     pub fn new(min_heap: usize) -> Self {
         let young = Block::new(min_heap);
         let hw = young.start() as usize;
@@ -596,13 +605,8 @@ impl Process {
             + self.heap.overflow.used_words()
     }
     /// Attaches a received message fragment to the heap.
-    pub fn attach_frag(&mut self, mut frag: HeapFrag) {
-        if frag.is_empty() {
-            return;
-        }
-        self.heap.mso.append(&mut frag.take_mso());
-        self.heap.frag_words += frag.used_words();
-        self.heap.frags.push(frag);
+    pub fn attach_frag(&mut self, frag: HeapFrag) {
+        self.heap.attach_frag(frag);
         if self.heap.frag_words > self.heap.young.words() {
             // Force compiled code into `beamrt_gc_alloc` at its next allocation.
             self.ctx.heap_limit = self.ctx.heap_top;
