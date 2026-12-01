@@ -1761,57 +1761,87 @@ fn b_display(_: &mut Process, a: &[Eterm]) -> BifResult {
 /// ERTS `erlang:display/1` text of a term (floats in `%e` notation).
 pub fn display_string(t: Eterm) -> String {
     let mut out = String::new();
-    display_into(t, &mut out, 0);
+    display_into(t, &mut out);
     out
 }
-fn display_into(t: Eterm, out: &mut String, depth: usize) {
-    if depth > 10_000 {
-        out.push_str("...");
-        return;
-    }
-    if t.is_float() {
-        out.push_str(&format_float_e(t.float_value()));
-    } else if t.is_bitstring() {
-        display_bitstring(t, out);
-    } else if t.is_tuple() {
-        out.push('{');
-        for (i, e) in t.tuple_elems().iter().enumerate() {
-            if i > 0 {
-                out.push(',');
+
+enum DisplayTask {
+    Term(Eterm),
+    Text(&'static str),
+    ListTail(Eterm),
+}
+
+fn display_into(root: Eterm, out: &mut String) {
+    use std::fmt::Write;
+    let mut stack = vec![DisplayTask::Term(root)];
+    while let Some(task) = stack.pop() {
+        match task {
+            DisplayTask::Text(s) => out.push_str(s),
+            DisplayTask::ListTail(cur) => {
+                if cur.is_nil() {
+                    continue;
+                }
+                if cur.is_cons() {
+                    out.push(',');
+                    stack.push(DisplayTask::ListTail(cur.tail()));
+                    stack.push(DisplayTask::Term(cur.head()));
+                } else {
+                    out.push('|');
+                    stack.push(DisplayTask::Term(cur));
+                }
             }
-            display_into(*e, out, depth + 1);
-        }
-        out.push('}');
-    } else if t.is_cons() && crate::binary::printable_charlist(t).is_none() {
-        out.push('[');
-        let mut cur = t;
-        let mut first = true;
-        while cur.is_cons() {
-            if !first {
-                out.push(',');
+            DisplayTask::Term(t) => {
+                if t.is_float() {
+                    out.push_str(&format_float_e(t.float_value()));
+                } else if t.is_bitstring() {
+                    display_bitstring(t, out);
+                } else if t.is_tuple() {
+                    out.push('{');
+                    stack.push(DisplayTask::Text("}"));
+                    let elems = t.tuple_elems();
+                    for (i, &e) in elems.iter().enumerate().rev() {
+                        stack.push(DisplayTask::Term(e));
+                        if i > 0 {
+                            stack.push(DisplayTask::Text(","));
+                        }
+                    }
+                } else if t.is_cons() && crate::binary::printable_charlist(t).is_none() {
+                    out.push('[');
+                    stack.push(DisplayTask::Text("]"));
+                    stack.push(DisplayTask::ListTail(t.tail()));
+                    stack.push(DisplayTask::Term(t.head()));
+                } else if t.is_map() {
+                    out.push_str("#{");
+                    stack.push(DisplayTask::Text("}"));
+                    for (i, (k, v)) in map::sorted_entries(t).into_iter().enumerate().rev() {
+                        stack.push(DisplayTask::Term(v));
+                        stack.push(DisplayTask::Text("=>"));
+                        stack.push(DisplayTask::Term(k));
+                        if i > 0 {
+                            stack.push(DisplayTask::Text(","));
+                        }
+                    }
+                } else if t.is_record() {
+                    let d = record::desc_of(t);
+                    let _ = write!(out, "#");
+                    stack.push(DisplayTask::Text("}"));
+                    for i in (0..d.fields.len()).rev() {
+                        stack.push(DisplayTask::Term(record::value(t, i)));
+                        stack.push(DisplayTask::Text(" = "));
+                        stack.push(DisplayTask::Term(d.fields[i]));
+                        if i > 0 {
+                            stack.push(DisplayTask::Text(","));
+                        }
+                    }
+                    stack.push(DisplayTask::Text("{"));
+                    stack.push(DisplayTask::Term(d.name));
+                    stack.push(DisplayTask::Text(":"));
+                    stack.push(DisplayTask::Term(d.module));
+                } else {
+                    let _ = write!(out, "{t}");
+                }
             }
-            first = false;
-            display_into(cur.head(), out, depth + 1);
-            cur = cur.tail();
         }
-        if !cur.is_nil() {
-            out.push('|');
-            display_into(cur, out, depth + 1);
-        }
-        out.push(']');
-    } else if t.is_map() {
-        out.push_str("#{");
-        for (i, (k, v)) in map::sorted_entries(t).into_iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            display_into(k, out, depth + 1);
-            out.push_str("=>");
-            display_into(v, out, depth + 1);
-        }
-        out.push('}');
-    } else {
-        out.push_str(&format!("{t}"));
     }
 }
 /// ERTS `erl_printf_term` binaries: a string only when every byte is printable ASCII
@@ -1871,12 +1901,93 @@ fn b_os_getenv(p: &mut Process, a: &[Eterm]) -> BifResult {
         Err(_) => Ok(Eterm::FALSE),
     }
 }
-/// `erlang:halt/0,1`: flushes stdout and terminates the OS process.
+#[derive(Debug, PartialEq, Eq)]
+enum HaltStatus {
+    Code(i32),
+    Abort,
+    Slogan(String),
+}
+
+fn parse_halt_args(a: &[Eterm]) -> Result<(HaltStatus, bool), Exc> {
+    let status = match a.first().copied() {
+        None => HaltStatus::Code(0),
+        Some(t) if t == crate::atom!("abort") => HaltStatus::Abort,
+        Some(t) if t.is_small() => {
+            let n = t.small_value();
+            if n < 0 {
+                return Err(Exc::badarg());
+            }
+            HaltStatus::Code(n as i32)
+        }
+        Some(t) if t.is_integer() => {
+            let i = crate::bignum::Int::from_term(t).ok_or_else(Exc::badarg)?;
+            if i.neg {
+                return Err(Exc::badarg());
+            }
+            HaltStatus::Code(i.mag.first().copied().unwrap_or(0) as i32)
+        }
+        Some(t) if t.is_list() => {
+            let mut s = String::new();
+            let mut cur = t;
+            while cur.is_cons() {
+                let cp = cur
+                    .head()
+                    .as_small()
+                    .and_then(|v| u32::try_from(v).ok())
+                    .and_then(char::from_u32)
+                    .ok_or_else(Exc::badarg)?;
+                s.push(cp);
+                cur = cur.tail();
+            }
+            if !cur.is_nil() {
+                return Err(Exc::badarg());
+            }
+            HaltStatus::Slogan(s)
+        }
+        Some(_) => return Err(Exc::badarg()),
+    };
+    let mut flush = true;
+    if let Some(&opts) = a.get(1) {
+        let mut cur = opts;
+        while cur.is_cons() {
+            let opt = cur.head();
+            if !opt.is_tuple() {
+                return Err(Exc::badarg());
+            }
+            let [k, v] = opt.tuple_elems() else {
+                return Err(Exc::badarg());
+            };
+            if *k != crate::atom!("flush") || !v.is_boolean() {
+                return Err(Exc::badarg());
+            }
+            flush = *v == Eterm::TRUE;
+            cur = cur.tail();
+        }
+        if !cur.is_nil() {
+            return Err(Exc::badarg());
+        }
+    }
+    Ok((status, flush))
+}
+
+/// `erlang:halt/0,1,2`: validates status and options, flushes if requested, and terminates.
 fn b_halt(_: &mut Process, a: &[Eterm]) -> BifResult {
     use std::io::Write;
-    let _ = std::io::stdout().flush();
-    let code = a.first().and_then(|t| t.as_small()).unwrap_or(0);
-    std::process::exit(code as i32)
+    let (status, flush) = parse_halt_args(a)?;
+    if flush {
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
+    }
+    match status {
+        HaltStatus::Code(code) => std::process::exit(code),
+        HaltStatus::Abort => std::process::abort(),
+        HaltStatus::Slogan(msg) => {
+            if !msg.is_empty() {
+                let _ = writeln!(std::io::stderr(), "{msg}");
+            }
+            std::process::exit(1)
+        }
+    }
 }
 /// `init:get_plain_arguments/0`.
 fn b_plain_arguments(p: &mut Process, _: &[Eterm]) -> BifResult {
@@ -1951,7 +2062,74 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
         && item.tuple_elems().len() == 2
         && item.tuple_elems()[0] == crate::atom!("wordsize")
     {
-        return Ok(n(8));
+        let which = item.tuple_elems()[1];
+        if which == crate::atom!("internal") || which == crate::atom!("external") {
+            return Ok(n(8));
+        }
+        return Err(Exc::badarg());
+    }
+    if item == crate::atom!("max_heap_size") {
+        return Ok(crate::bif_apps::max_heap_size_info(p));
+    }
+    if item == crate::atom!("ethread_info") {
+        let mk_str = |p: &mut Process, s: &str| heap::make_charlist(p, s);
+        let mk_3 = |p: &mut Process, k: &str, v: &str, ops: &[&str]| {
+            let ks = mk_str(p, k);
+            let vs = mk_str(p, v);
+            let list: Vec<Eterm> = ops.iter().map(|s| mk_str(p, s)).collect();
+            let ls = heap::make_list(p, &list);
+            heap::make_tuple(p, &[ks, vs, ls])
+        };
+        let mk_2 = |p: &mut Process, k: &str, v: &str| {
+            let ks = mk_str(p, k);
+            let vs = mk_str(p, v);
+            heap::make_tuple(p, &[ks, vs])
+        };
+        let items = [
+            mk_3(
+                p,
+                "32-bit native atomics",
+                "ethread",
+                &[
+                    "ethr_native_atomic32_dec_mb()",
+                    "ethr_native_atomic32_inc_mb()",
+                    "ethr_native_atomic32_add_mb()",
+                    "ethr_native_atomic32_read()",
+                    "ethr_native_atomic32_add_return_mb()",
+                    "ethr_native_atomic32_set_mb()",
+                    "ethr_native_atomic32_set_relb()",
+                    "ethr_native_atomic32_set()",
+                    "ethr_native_atomic32_xchg_mb()",
+                    "ethr_native_atomic32_cmpxchg_mb()",
+                ],
+            ),
+            mk_3(
+                p,
+                "64-bit native atomics",
+                "ethread",
+                &[
+                    "ethr_native_atomic64_dec_mb()",
+                    "ethr_native_atomic64_inc_mb()",
+                    "ethr_native_atomic64_add_mb()",
+                    "ethr_native_atomic64_read()",
+                    "ethr_native_atomic64_add_return_mb()",
+                    "ethr_native_atomic64_set_mb()",
+                    "ethr_native_atomic64_set_relb()",
+                    "ethr_native_atomic64_set()",
+                    "ethr_native_atomic64_xchg_mb()",
+                    "ethr_native_atomic64_cmpxchg_mb()",
+                ],
+            ),
+            mk_3(
+                p,
+                "Double word native atomics",
+                "ethread",
+                &["ethr_native_dw_atomic_cmpxchg_mb()"],
+            ),
+            mk_2(p, "Native spinlocks", "ethread"),
+            mk_2(p, "Native rw-spinlocks", "ethread"),
+        ];
+        return Ok(heap::make_list(p, &items));
     }
     if item == crate::atom!("otp_release") {
         return Ok(heap::make_charlist(p, "29"));
@@ -2213,9 +2391,23 @@ bifs! {
     "ets":"update_counter"/3 => crate::bif_ext::ets_update_counter, "ets":"update_counter"/4 => crate::bif_ext::ets_update_counter, "ets":"update_element"/3 => crate::bif_ext::ets_update_element,
     "ets":"update_element"/4 => crate::bif_ext::ets_update_element, "ets":"info"/1 => crate::bif_ext::ets_info, "ets":"info"/2 => crate::bif_ext::ets_info,
     "ets":"tab2list"/1 => crate::bif_ext::ets_tab2list, "ets":"first"/1 => crate::bif_ext::ets_first, "ets":"last"/1 => crate::bif_ext::ets_last,
-    "ets":"next"/2 => crate::bif_ext::ets_next, "ets":"prev"/2 => crate::bif_ext::ets_prev, "ets":"select"/2 => crate::bif_ext::ets_select,
-    "ets":"select_count"/2 => crate::bif_ext::ets_select_count, "ets":"select_delete"/2 => crate::bif_ext::ets_select_delete, "ets":"match"/2 => crate::bif_ext::ets_match,
-    "ets":"match_object"/2 => crate::bif_ext::ets_match_object, "ets":"whereis"/1 => crate::bif_ext::ets_whereis, "ets":"give_away"/3 => crate::bif_ext::ets_give_away,
+    "ets":"next"/2 => crate::bif_ext::ets_next, "ets":"prev"/2 => crate::bif_ext::ets_prev,
+    "ets":"first_lookup"/1 => crate::bif_ext::ets_first_lookup, "ets":"last_lookup"/1 => crate::bif_ext::ets_last_lookup,
+    "ets":"next_lookup"/2 => crate::bif_ext::ets_next_lookup, "ets":"prev_lookup"/2 => crate::bif_ext::ets_prev_lookup,
+    "ets":"select"/1 => crate::bif_ext::ets_select_cont, "ets":"select"/2 => crate::bif_ext::ets_select, "ets":"select"/3 => crate::bif_ext::ets_select3,
+    "ets":"select_reverse"/1 => crate::bif_ext::ets_select_cont, "ets":"select_reverse"/2 => crate::bif_ext::ets_select_reverse2, "ets":"select_reverse"/3 => crate::bif_ext::ets_select_reverse3,
+    "ets":"select_replace"/2 => crate::bif_ext::ets_select_replace,
+    "ets":"select_count"/2 => crate::bif_ext::ets_select_count, "ets":"select_delete"/2 => crate::bif_ext::ets_select_delete, "ets":"internal_select_delete"/2 => crate::bif_ext::ets_select_delete,
+    "ets":"match"/1 => crate::bif_ext::ets_select_cont, "ets":"match"/2 => crate::bif_ext::ets_match, "ets":"match"/3 => crate::bif_ext::ets_match3,
+    "ets":"match_object"/1 => crate::bif_ext::ets_select_cont, "ets":"match_object"/2 => crate::bif_ext::ets_match_object, "ets":"match_object"/3 => crate::bif_ext::ets_match_object3,
+    "ets":"match_spec_compile"/1 => crate::bif_ext::ets_match_spec_compile, "ets":"is_compiled_ms"/1 => crate::bif_ext::ets_is_compiled_ms, "ets":"match_spec_run_r"/3 => crate::bif_ext::ets_match_spec_run_r,
+    "ets":"internal_delete_all"/2 => crate::bif_ext::ets_internal_delete_all, "ets":"internal_request_all"/0 => crate::bif_ext::ets_internal_request_all,
+    "ets":"rename"/2 => crate::bif_ext::ets_rename, "ets":"setopts"/2 => crate::bif_ext::ets_setopts, "ets":"slot"/2 => crate::bif_ext::ets_slot,
+    "erlang":"match_spec_test"/3 => crate::bif_ext::erlang_match_spec_test,
+    "erts_internal":"ets_lookup_binary_info"/2 => crate::bif_ext::erts_internal_ets_lookup_binary_info,
+    "erts_internal":"ets_raw_first"/1 => crate::bif_ext::ets_first, "erts_internal":"ets_raw_next"/2 => crate::bif_ext::ets_next,
+    "erts_internal":"ets_super_user"/1 => crate::bif_ext::erts_internal_ets_super_user,
+    "ets":"whereis"/1 => crate::bif_ext::ets_whereis, "ets":"give_away"/3 => crate::bif_ext::ets_give_away,
     "ets":"all"/0 => crate::bif_ext::ets_all, "persistent_term":"get"/1 => crate::bif_ext::pt_get, "persistent_term":"get"/2 => crate::bif_ext::pt_get,
     "persistent_term":"get"/0 => crate::bif_ext::pt_get_all, "persistent_term":"put"/2 => crate::bif_ext::pt_put, "persistent_term":"erase"/1 => crate::bif_ext::pt_erase,
     "persistent_term":"info"/0 => crate::bif_ext::pt_info, "atomics":"new"/2 => crate::bif_ext::atomics_new, "atomics":"get"/2 => crate::bif_ext::atomics_get,
@@ -2540,6 +2732,88 @@ pub fn call_by_name(h: &mut Proc, m: &str, f: &str, args: &[Eterm]) -> BifResult
             Err(e) if e.is_trap() => h.yield_now(),
             Err(e) if e.class == EXC_WAIT => h.wait_bif(),
             r => return r,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_string_handles_deep_nesting_without_stack_overflow() {
+        let mut f = heap::HeapFrag::new();
+        let mut t = Eterm::small(1);
+        for _ in 0..10_000 {
+            t = heap::make_tuple(&mut f, &[t]);
+        }
+        let s = display_string(t);
+        assert_eq!(s.len(), 20_001);
+        assert!(s.starts_with("{{{"));
+        assert!(s.ends_with("}}}"));
+
+        // Deeply nested left-recursive list [[[[1]]]].
+        let mut l = Eterm::small(1);
+        for _ in 0..10_000 {
+            l = heap::make_cons(&mut f, l, Eterm::NIL);
+        }
+        let sl = display_string(l);
+        assert_eq!(sl.len(), 20_001);
+        assert!(sl.starts_with("[[["));
+        assert!(sl.ends_with("]]]"));
+    }
+
+    #[test]
+    fn parse_halt_args_validates_status_and_options() {
+        let mut f = heap::HeapFrag::new();
+        assert_eq!(parse_halt_args(&[]).unwrap(), (HaltStatus::Code(0), true));
+        assert_eq!(
+            parse_halt_args(&[Eterm::small(0)]).unwrap(),
+            (HaltStatus::Code(0), true)
+        );
+        assert_eq!(
+            parse_halt_args(&[Eterm::small(42)]).unwrap(),
+            (HaltStatus::Code(42), true)
+        );
+        assert_eq!(
+            parse_halt_args(&[crate::atom!("abort")]).unwrap(),
+            (HaltStatus::Abort, true)
+        );
+        let slogan = heap::make_charlist(&mut f, "bye");
+        assert_eq!(
+            parse_halt_args(&[slogan]).unwrap(),
+            (HaltStatus::Slogan("bye".into()), true)
+        );
+        let opt_flush_false = heap::make_tuple(&mut f, &[crate::atom!("flush"), Eterm::FALSE]);
+        let opt_no_flush = heap::make_list(&mut f, &[opt_flush_false]);
+        assert_eq!(
+            parse_halt_args(&[Eterm::small(0), opt_no_flush]).unwrap(),
+            (HaltStatus::Code(0), false)
+        );
+
+        // Invalid statuses must raise badarg, never exit(0).
+        for bad in [
+            Eterm::UNDEFINED,
+            Eterm::small(-1),
+            crate::atom!("bogus"),
+            heap::make_float(&mut f, 1.0),
+            heap::make_tuple(&mut f, &[Eterm::small(1)]),
+            heap::make_cons(&mut f, Eterm::small(97), crate::atom!("b")),
+            heap::make_list(&mut f, &[Eterm::small(-1)]),
+            heap::make_list(&mut f, &[Eterm::small(0x110000)]),
+        ] {
+            assert_eq!(parse_halt_args(&[bad]), Err(Exc::badarg()));
+        }
+
+        // Invalid options must raise badarg.
+        let bad_opt1 = heap::make_list(&mut f, &[crate::atom!("bogus")]);
+        let bad_flush_tup = heap::make_tuple(&mut f, &[crate::atom!("flush"), crate::atom!("nope")]);
+        let bad_opt2 = heap::make_list(&mut f, &[bad_flush_tup]);
+        for bad_opts in [bad_opt1, bad_opt2, crate::atom!("not_a_list")] {
+            assert_eq!(
+                parse_halt_args(&[Eterm::small(0), bad_opts]),
+                Err(Exc::badarg())
+            );
         }
     }
 }

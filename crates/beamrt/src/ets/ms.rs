@@ -1,34 +1,59 @@
-//! Bounded match-specification evaluator (`ets:select/2`, `ets:match/2`,
-//! `ets:match_object/2`, `ets:select_count/2`, `ets:select_delete/2`).
+//! Unified iterative match-specification compiler & evaluator for ETS and
+//! `erlang:match_spec_test/3` (`ets:select/1,2,3`, `ets:select_reverse/1,2,3`,
+//! `ets:select_count/2`, `ets:select_delete/2`, `ets:select_replace/2`,
+//! `ets:match/1,2,3`, `ets:match_object/1,2,3`, `ets:match_spec_compile/1`,
+//! `ets:match_spec_run_r/3`, `erlang:match_spec_test/3`).
 //!
-//! Evaluation is purely data-driven (no compilation, no interpreter of BEAM
-//! code) and bounded by [`STEP_LIMIT`] steps and [`DEPTH_LIMIT`] nesting per
-//! object, so a hostile match spec cannot stall a scheduler.
+//! All traversals (head variable collection, groundness checks, guard/body
+//! validation, pattern matching, and expression evaluation) use explicit heap
+//! work stacks with zero OS-stack recursion and a per-object step budget.
 
 use crate::nif::atom;
 use crate::nif::heap::{self, Heap, OwnedTerm, Term, View, NIL};
 use core::cmp::Ordering;
+use std::collections::HashSet;
 
-pub const STEP_LIMIT: usize = 100_000;
-pub const DEPTH_LIMIT: usize = 256;
+pub const STEP_LIMIT: usize = 1_000_000;
+
+/// Match-specification context (`table` for ETS, `trace` for `match_spec_test/3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MatchSpecMode {
+    Table,
+    Trace,
+}
 
 #[derive(Debug)]
 struct Clause {
     head: OwnedTerm,
     guards: Vec<OwnedTerm>,
     body: Vec<OwnedTerm>,
-    nvars: usize,
-    /// Variable numbers bound by the head, ascending (`'$$'` order).
+    /// Compact mapping from original `$N` variable number to dense slot index,
+    /// sorted ascending by variable number (`'$$'` order).
     head_vars: Vec<usize>,
+}
+
+impl Clause {
+    fn var_slot(&self, var: usize) -> Option<usize> {
+        self.head_vars.binary_search(&var).ok()
+    }
 }
 
 /// A validated match specification.
 #[derive(Debug)]
 pub struct MatchSpec {
     clauses: Vec<Clause>,
+    mode: MatchSpecMode,
 }
 
-/// Why a match spec was rejected.
+/// Result of running a match specification against a single input term.
+#[derive(Debug)]
+pub struct MatchOutcome {
+    pub matched: bool,
+    pub result: Term,
+    pub flags: Vec<&'static str>,
+}
+
+/// Why a match spec was rejected at compile time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BadMatchSpec(pub String);
 
@@ -38,75 +63,302 @@ fn var_index(t: Term) -> Option<usize> {
     if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
+    // OTP treats '$0' as variable 0, '$1'..'$100000000' as variables; leading zeroes like '$01' are plain atoms.
+    if n.len() > 1 && n.starts_with('0') {
+        return None;
+    }
     n.parse::<usize>().ok().filter(|&i| i <= 100_000_000)
 }
 
-fn collect_vars(t: Term, acc: &mut Vec<usize>) {
-    if let Some(i) = var_index(t) {
-        acc.push(i);
-        return;
-    }
-    match heap::view(t) {
-        View::Tuple(e) => e.iter().for_each(|&x| collect_vars(x, acc)),
-        View::Cons(h, tl) => {
-            collect_vars(h, acc);
-            collect_vars(tl, acc);
+fn is_ground(root: Term) -> bool {
+    let mut stack = vec![root];
+    while let Some(t) = stack.pop() {
+        if var_index(t).is_some() || heap::atom_text(t) == Some("_") {
+            return false;
         }
-        View::Map { keys, vals } => {
-            keys.iter().for_each(|&x| collect_vars(x, acc));
-            vals.iter().for_each(|&x| collect_vars(x, acc));
+        match heap::view(t) {
+            View::Tuple(elems) => stack.extend_from_slice(elems),
+            View::Cons(h, tl) => {
+                stack.push(tl);
+                stack.push(h);
+            }
+            View::Map { keys, vals } => {
+                stack.extend_from_slice(keys);
+                stack.extend_from_slice(vals);
+            }
+            _ => {}
         }
-        _ => {}
     }
+    true
+}
+
+fn collect_head_vars(root: Term, acc: &mut Vec<usize>) -> Result<(), BadMatchSpec> {
+    let mut stack = vec![root];
+    while let Some(t) = stack.pop() {
+        if let Some(i) = var_index(t) {
+            acc.push(i);
+            continue;
+        }
+        match heap::view(t) {
+            View::Tuple(elems) => stack.extend_from_slice(elems),
+            View::Cons(h, tl) => {
+                stack.push(tl);
+                stack.push(h);
+            }
+            View::Map { keys, vals } => {
+                for &k in keys {
+                    if !is_ground(k) {
+                        return Err(BadMatchSpec(
+                            "Map key in match head must be a ground term.".into(),
+                        ));
+                    }
+                }
+                stack.extend_from_slice(vals);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn is_valid_guard_bif(f: &str, arity: usize) -> bool {
+    matches!(
+        (f, arity),
+        (
+            "is_atom"
+                | "is_float"
+                | "is_integer"
+                | "is_list"
+                | "is_number"
+                | "is_pid"
+                | "is_port"
+                | "is_reference"
+                | "is_tuple"
+                | "is_map"
+                | "is_binary"
+                | "is_bitstring"
+                | "is_boolean"
+                | "is_function"
+                | "not"
+                | "+"
+                | "-"
+                | "bnot"
+                | "abs"
+                | "hd"
+                | "tl"
+                | "length"
+                | "tuple_size"
+                | "size"
+                | "byte_size"
+                | "bit_size"
+                | "map_size"
+                | "float"
+                | "trunc"
+                | "round"
+                | "ceil"
+                | "floor"
+                | "node",
+            1,
+        ) | ("self" | "node", 0)
+            | (
+                "<" | ">"
+                    | "=<"
+                    | ">="
+                    | "=="
+                    | "/="
+                    | "=:="
+                    | "=/="
+                    | "and"
+                    | "or"
+                    | "xor"
+                    | "+"
+                    | "-"
+                    | "*"
+                    | "/"
+                    | "div"
+                    | "rem"
+                    | "band"
+                    | "bor"
+                    | "bxor"
+                    | "bsl"
+                    | "bsr"
+                    | "element"
+                    | "map_get"
+                    | "is_map_key"
+                    | "is_function"
+                    | "is_record"
+                    | "min"
+                    | "max"
+                    | "binary_part",
+                2,
+            )
+            | ("is_record" | "is_integer" | "binary_part", 3)
+            | ("andalso" | "orelse", 1..)
+    )
+}
+
+fn is_valid_trace_action(f: &str, arity: usize) -> bool {
+    matches!(
+        (f, arity),
+        (
+            "return_trace"
+                | "exception_trace"
+                | "caller"
+                | "caller_line"
+                | "current_stacktrace"
+                | "process_dump"
+                | "get_seq_token"
+                | "get_tcw",
+            0,
+        ) | (
+            "message"
+                | "silent"
+                | "display"
+                | "enable_trace"
+                | "disable_trace"
+                | "set_tcw"
+                | "current_stacktrace",
+            1,
+        ) | ("enable_trace" | "disable_trace" | "set_seq_token" | "trace", 2)
+            | ("trace", 3)
+    )
+}
+
+fn validate_expr(
+    root: Term,
+    bound: &HashSet<usize>,
+    in_body: bool,
+    mode: MatchSpecMode,
+) -> Result<(), BadMatchSpec> {
+    let mut stack = vec![root];
+    while let Some(e) = stack.pop() {
+        if let Some(i) = var_index(e) {
+            if !bound.contains(&i) {
+                return Err(BadMatchSpec(format!("Variable ${i} is unbound.")));
+            }
+            continue;
+        }
+        match heap::view(e) {
+            View::Tuple(el) => {
+                if el.is_empty() {
+                    return Err(BadMatchSpec(
+                        "Empty tuple is not allowed as a match spec expression.".into(),
+                    ));
+                }
+                if el.len() == 1 {
+                    if let Some(inner) = heap::tuple_elems(el[0]) {
+                        // {{E1, E2, ...}} constructs a tuple.
+                        stack.extend_from_slice(inner);
+                        continue;
+                    }
+                    let Some(f) = heap::atom_text(el[0]) else {
+                        return Err(BadMatchSpec(
+                            "Tuple of arity 1 must contain a tuple or a 0-arity function name."
+                                .into(),
+                        ));
+                    };
+                    if is_valid_guard_bif(f, 0)
+                        || (in_body && mode == MatchSpecMode::Trace && is_valid_trace_action(f, 0))
+                    {
+                        continue;
+                    }
+                    return Err(BadMatchSpec(format!("Function {f}/0 does_not_exist.")));
+                }
+                let Some(f) = heap::atom_text(el[0]) else {
+                    return Err(BadMatchSpec(
+                        "Function name in match spec expression must be an atom.".into(),
+                    ));
+                };
+                if f == "const" && el.len() == 2 {
+                    // `{const, Term}` quotes any term literally.
+                    continue;
+                }
+                let arity = el.len() - 1;
+                if !is_valid_guard_bif(f, arity)
+                    && !(in_body && mode == MatchSpecMode::Trace && is_valid_trace_action(f, arity))
+                {
+                    return Err(BadMatchSpec(format!(
+                        "Function {f}/{arity} does_not_exist."
+                    )));
+                }
+                stack.extend_from_slice(&el[1..]);
+            }
+            View::Cons(..) => {
+                let mut cur = e;
+                while heap::is_list(cur) {
+                    let (h, tl) = heap::cons_parts(cur);
+                    stack.push(h);
+                    cur = tl;
+                }
+                if cur != NIL {
+                    stack.push(cur);
+                }
+            }
+            View::Map { keys, vals } => {
+                stack.extend_from_slice(keys);
+                stack.extend_from_slice(vals);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 impl MatchSpec {
-    /// Validates `[{Head, Guards, Body}]`.
+    /// Validates `[{Head, Guards, Body}]` in `table` (ETS) mode.
     pub fn compile(ms: Term) -> Result<MatchSpec, BadMatchSpec> {
-        let items =
-            heap::list_to_vec(ms).ok_or_else(|| BadMatchSpec("not a proper list".into()))?;
+        Self::compile_with_mode(ms, MatchSpecMode::Table)
+    }
+
+    /// Validates `[{Head, Guards, Body}]` in `table` or `trace` mode.
+    pub fn compile_with_mode(ms: Term, mode: MatchSpecMode) -> Result<MatchSpec, BadMatchSpec> {
+        let items = heap::list_to_vec(ms)
+            .ok_or_else(|| BadMatchSpec("Match specification is not a proper list.".into()))?;
         let mut clauses = Vec::with_capacity(items.len());
         for c in items {
             let Some([head, guards, body]) = heap::tuple_elems(c) else {
-                return Err(BadMatchSpec(format!(
-                    "clause {} is not a 3-tuple",
-                    heap::format_term(c)
-                )));
+                return Err(BadMatchSpec(
+                    "Match program part is not a tuple of arity 3.".into(),
+                ));
             };
             let guards = heap::list_to_vec(*guards)
-                .ok_or_else(|| BadMatchSpec("guards not a list".into()))?;
-            let body =
-                heap::list_to_vec(*body).ok_or_else(|| BadMatchSpec("body not a list".into()))?;
+                .ok_or_else(|| BadMatchSpec("Match guard part is not a proper list.".into()))?;
+            let body = heap::list_to_vec(*body)
+                .ok_or_else(|| BadMatchSpec("Match body part is not a proper list.".into()))?;
             if body.is_empty() {
-                return Err(BadMatchSpec("empty body".into()));
+                return Err(BadMatchSpec("Match body part cannot be empty.".into()));
             }
-            let is_var_or_wild = var_index(*head).is_some() || heap::atom_text(*head) == Some("_");
-            if !is_var_or_wild && heap::tuple_elems(*head).is_none() {
-                return Err(BadMatchSpec(
-                    "head must be a tuple, '_' or a variable".into(),
-                ));
+            if mode == MatchSpecMode::Trace {
+                let is_var_or_wild =
+                    var_index(*head).is_some() || heap::atom_text(*head) == Some("_");
+                if !is_var_or_wild && heap::list_to_vec(*head).is_none() {
+                    return Err(BadMatchSpec(
+                        "Trace match head must be a proper list, '_' or a variable.".into(),
+                    ));
+                }
             }
             let mut head_vars = Vec::new();
-            collect_vars(*head, &mut head_vars);
+            collect_head_vars(*head, &mut head_vars)?;
             head_vars.sort_unstable();
             head_vars.dedup();
-            let mut all = head_vars.clone();
-            for x in guards.iter().chain(body.iter()) {
-                collect_vars(*x, &mut all);
+            let bound: HashSet<usize> = head_vars.iter().copied().collect();
+            for &g in &guards {
+                validate_expr(g, &bound, false, mode)?;
             }
-            let nvars = all.iter().max().map_or(0, |m| m + 1);
+            for &b in &body {
+                validate_expr(b, &bound, true, mode)?;
+            }
             clauses.push(Clause {
                 head: OwnedTerm::new(*head),
                 guards: guards.into_iter().map(OwnedTerm::new).collect(),
                 body: body.into_iter().map(OwnedTerm::new).collect(),
-                nvars,
                 head_vars,
             });
         }
-        Ok(MatchSpec { clauses })
+        Ok(MatchSpec { clauses, mode })
     }
 
-    /// `[{Pattern, [], ['$$']}]` (`ets:match/2`).
+    /// `[{Pattern, [], ['$$']}]` (`ets:match/2,3`).
     pub fn from_match_pattern(pattern: Term) -> Result<MatchSpec, BadMatchSpec> {
         let mut h = Heap::new();
         let body = h.list(&[heap::mk_atom("$$")]);
@@ -115,7 +367,7 @@ impl MatchSpec {
         Self::compile(ms)
     }
 
-    /// `[{Pattern, [], ['$_']}]` (`ets:match_object/2`).
+    /// `[{Pattern, [], ['$_']}]` (`ets:match_object/2,3`).
     pub fn from_object_pattern(pattern: Term) -> Result<MatchSpec, BadMatchSpec> {
         let mut h = Heap::new();
         let body = h.list(&[heap::mk_atom("$_")]);
@@ -127,33 +379,54 @@ impl MatchSpec {
     /// If every clause head fixes the key at `keypos` (1-based) to a ground
     /// term, returns those keys (enables key lookups instead of a full scan).
     pub fn bound_keys(&self, keypos: usize) -> Option<Vec<Term>> {
-        let mut out = Vec::new();
+        if self.clauses.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut out = Vec::with_capacity(self.clauses.len());
         for c in &self.clauses {
             let e = heap::tuple_elems(c.head.term())?;
             let k = *e.get(keypos - 1)?;
             if !is_ground(k) {
                 return None;
             }
-            out.push(k);
+            // Deduplicate exact keys so multi-clause specs on the same key don't scan twice.
+            if !out.iter().any(|&prev| heap::eq_exact(prev, k)) {
+                out.push(k);
+            }
         }
         Some(out)
     }
 
     /// Runs the spec against `obj`; returns the body result of the first matching clause.
     pub fn run(&self, obj: Term, out: &mut Heap) -> Option<Term> {
+        self.run_with_pid(obj, out, 0)
+    }
+
+    /// Runs the spec against `obj` with caller `self_pid`.
+    pub fn run_with_pid(&self, obj: Term, out: &mut Heap, self_pid: Term) -> Option<Term> {
+        let outcome = self.run_outcome(obj, out, self_pid);
+        outcome.matched.then_some(outcome.result)
+    }
+
+    /// Full execution returning match status, result, and trace flags (`erlang:match_spec_test/3`).
+    pub fn run_outcome(&self, obj: Term, out: &mut Heap, self_pid: Term) -> MatchOutcome {
         for c in &self.clauses {
             let mut ev = Eval {
-                vars: vec![None; c.nvars],
-                head_vars: &c.head_vars,
+                clause: c,
+                vars: vec![None; c.head_vars.len()],
                 obj,
+                self_pid,
+                mode: self.mode,
                 steps: 0,
+                flags: Vec::new(),
+                trace_message: None,
             };
-            if !ev.matches(c.head.term(), obj, 0) {
+            if !ev.matches(c.head.term(), obj) {
                 continue;
             }
             let mut ok = true;
             for g in &c.guards {
-                match ev.eval(g.term(), out, 0) {
+                match ev.eval(g.term(), out, false) {
                     Some(t) if t == heap::true_term() => {}
                     _ => {
                         ok = false;
@@ -164,179 +437,358 @@ impl MatchSpec {
             if !ok {
                 continue;
             }
-            let mut result = NIL;
+            let mut result = heap::true_term();
             for b in &c.body {
-                match ev.eval(b.term(), out, 0) {
+                match ev.eval(b.term(), out, true) {
                     Some(t) => result = t,
-                    None => return Some(heap::mk_atom("EXIT")),
+                    None => {
+                        return MatchOutcome {
+                            matched: true,
+                            result: heap::mk_atom("EXIT"),
+                            flags: ev.flags,
+                        };
+                    }
                 }
             }
-            return Some(result);
+            if self.mode == MatchSpecMode::Trace {
+                if let Some(msg) = ev.trace_message {
+                    result = msg;
+                } else {
+                    result = heap::true_term();
+                }
+            }
+            return MatchOutcome {
+                matched: true,
+                result,
+                flags: ev.flags,
+            };
         }
-        None
+        MatchOutcome {
+            matched: false,
+            result: heap::false_term(),
+            flags: Vec::new(),
+        }
     }
 }
 
-fn is_ground(t: Term) -> bool {
-    if var_index(t).is_some() || heap::atom_text(t) == Some("_") {
-        return false;
-    }
-    match heap::view(t) {
-        View::Tuple(e) => e.iter().all(|&x| is_ground(x)),
-        View::Cons(h, tl) => is_ground(h) && is_ground(tl),
-        View::Map { keys, vals } => {
-            keys.iter().all(|&x| is_ground(x)) && vals.iter().all(|&x| is_ground(x))
-        }
-        _ => true,
-    }
+enum EvalFrame<'a> {
+    Eval(Term),
+    BuildTuple(usize),
+    BuildList(usize),
+    BuildMap(usize),
+    Call { f: &'a str, arity: usize },
+    TraceAction { f: &'a str, arity: usize },
+    AndAlso(Vec<Term>),
+    OrElse(Vec<Term>),
 }
 
 struct Eval<'c> {
+    clause: &'c Clause,
     vars: Vec<Option<Term>>,
-    head_vars: &'c [usize],
     obj: Term,
+    self_pid: Term,
+    mode: MatchSpecMode,
     steps: usize,
+    flags: Vec<&'static str>,
+    trace_message: Option<Term>,
 }
 
 impl Eval<'_> {
+    #[inline]
     fn tick(&mut self) -> bool {
         self.steps += 1;
         self.steps <= STEP_LIMIT
     }
 
-    fn matches(&mut self, pat: Term, t: Term, depth: usize) -> bool {
-        if !self.tick() || depth > DEPTH_LIMIT {
-            return false;
-        }
-        if heap::atom_text(pat) == Some("_") {
-            return true;
-        }
-        if let Some(i) = var_index(pat) {
-            return match self.vars[i] {
-                Some(b) => heap::eq_exact(b, t),
-                None => {
-                    self.vars[i] = Some(t);
-                    true
-                }
-            };
-        }
-        match (heap::view(pat), heap::view(t)) {
-            (View::Tuple(pe), View::Tuple(te)) => {
-                pe.len() == te.len()
-                    && pe
-                        .iter()
-                        .zip(te.iter())
-                        .all(|(&p, &x)| self.matches(p, x, depth + 1))
+    /// Iterative pattern matching using an explicit heap work stack.
+    fn matches(&mut self, root_pat: Term, root_t: Term) -> bool {
+        let mut stack = vec![(root_pat, root_t)];
+        while let Some((pat, t)) = stack.pop() {
+            if !self.tick() {
+                return false;
             }
-            (View::Cons(ph, pt), View::Cons(th, tt)) => {
-                self.matches(ph, th, depth + 1) && self.matches(pt, tt, depth + 1)
+            if heap::atom_text(pat) == Some("_") {
+                continue;
             }
-            (View::Map { keys: pk, vals: pv }, View::Map { .. }) => {
-                pk.iter()
-                    .zip(pv.iter())
-                    .all(|(&k, &v)| match heap::map_get(t, k) {
-                        Some(x) => self.matches(v, x, depth + 1),
-                        None => false,
-                    })
-            }
-            _ => heap::eq_exact(pat, t),
-        }
-    }
-
-    fn eval(&mut self, e: Term, out: &mut Heap, depth: usize) -> Option<Term> {
-        if !self.tick() || depth > DEPTH_LIMIT {
-            return None;
-        }
-        if let Some(name) = heap::atom_text(e) {
-            return match name {
-                "$_" => Some(self.obj),
-                "$$" => {
-                    let b: Vec<Term> = self
-                        .head_vars
-                        .iter()
-                        .map(|&i| self.vars[i].unwrap_or(NIL))
-                        .collect();
-                    Some(out.list(&b))
-                }
-                _ => match var_index(e) {
-                    Some(i) => self.vars.get(i).copied().flatten(),
-                    None => Some(e),
-                },
-            };
-        }
-        match heap::view(e) {
-            View::Tuple(el) => {
-                if el.len() == 1 {
-                    // {{A, B, ...}} constructs a tuple.
-                    let inner = heap::tuple_elems(el[0])?;
-                    let mut v = Vec::with_capacity(inner.len());
-                    for &x in inner {
-                        v.push(self.eval(x, out, depth + 1)?);
+            if let Some(i) = var_index(pat) {
+                let Some(slot) = self.clause.var_slot(i) else {
+                    return false;
+                };
+                match self.vars[slot] {
+                    Some(b) => {
+                        if !heap::eq_exact(b, t) {
+                            return false;
+                        }
                     }
-                    return Some(out.tuple(&v));
+                    None => self.vars[slot] = Some(t),
                 }
-                let f = heap::atom_text(el[0])?;
-                if f == "const" && el.len() == 2 {
-                    return Some(el[1]);
-                }
-                self.call(f, &el[1..], out, depth)
+                continue;
             }
-            View::Cons(..) => {
-                let mut items = Vec::new();
-                let mut cur = e;
-                while heap::is_list(cur) {
-                    let (h, tl) = heap::cons_parts(cur);
-                    items.push(self.eval(h, out, depth + 1)?);
-                    cur = tl;
+            match (heap::view(pat), heap::view(t)) {
+                (View::Tuple(pe), View::Tuple(te)) => {
+                    if pe.len() != te.len() {
+                        return false;
+                    }
+                    // Push in reverse so matching proceeds left-to-right.
+                    for (&p, &x) in pe.iter().zip(te.iter()).rev() {
+                        stack.push((p, x));
+                    }
                 }
-                let tail = self.eval(cur, out, depth + 1)?;
-                Some(out.list_with_tail(&items, tail))
-            }
-            View::Map { keys, vals } => {
-                let mut pairs = Vec::with_capacity(keys.len());
-                for (&k, &v) in keys.iter().zip(vals.iter()) {
-                    pairs.push((self.eval(k, out, depth + 1)?, self.eval(v, out, depth + 1)?));
+                (View::Cons(ph, pt), View::Cons(th, tt)) => {
+                    stack.push((pt, tt));
+                    stack.push((ph, th));
                 }
-                out.map(&pairs, false)
+                (View::Map { keys: pk, vals: pv }, View::Map { .. }) => {
+                    for (&k, &v) in pk.iter().zip(pv.iter()).rev() {
+                        match heap::map_get(t, k) {
+                            Some(x) => stack.push((v, x)),
+                            None => return false,
+                        }
+                    }
+                }
+                _ => {
+                    if !heap::eq_exact(pat, t) {
+                        return false;
+                    }
+                }
             }
-            _ => Some(e),
         }
+        true
     }
 
-    fn call(&mut self, f: &str, args: &[Term], out: &mut Heap, depth: usize) -> Option<Term> {
-        // Short-circuit operators evaluate lazily.
-        match (f, args.len()) {
-            ("andalso", _) => {
-                for &a in args {
-                    let v = self.eval(a, out, depth + 1)?;
+    /// Iterative guard/body evaluator using explicit frame and value stacks.
+    fn eval(&mut self, root: Term, out: &mut Heap, in_body: bool) -> Option<Term> {
+        let mut frames: Vec<EvalFrame<'_>> = vec![EvalFrame::Eval(root)];
+        let mut vals: Vec<Term> = Vec::new();
+        while let Some(frame) = frames.pop() {
+            if !self.tick() {
+                return None;
+            }
+            match frame {
+                EvalFrame::Eval(e) => {
+                    if let Some(name) = heap::atom_text(e) {
+                        let v = match name {
+                            "$_" => self.obj,
+                            "$$" => {
+                                let b: Vec<Term> =
+                                    self.vars.iter().map(|v| v.unwrap_or(NIL)).collect();
+                                out.list(&b)
+                            }
+                            _ => match var_index(e) {
+                                Some(i) => {
+                                    let slot = self.clause.var_slot(i)?;
+                                    self.vars[slot]?
+                                }
+                                None => e,
+                            },
+                        };
+                        vals.push(v);
+                        continue;
+                    }
+                    match heap::view(e) {
+                        View::Tuple(el) => {
+                            if el.is_empty() {
+                                return None;
+                            }
+                            if el.len() == 1 {
+                                if let Some(inner) = heap::tuple_elems(el[0]) {
+                                    frames.push(EvalFrame::BuildTuple(inner.len()));
+                                    for &x in inner.iter().rev() {
+                                        frames.push(EvalFrame::Eval(x));
+                                    }
+                                    continue;
+                                }
+                                let f = heap::atom_text(el[0])?;
+                                if in_body
+                                    && self.mode == MatchSpecMode::Trace
+                                    && is_valid_trace_action(f, 0)
+                                {
+                                    vals.push(self.run_trace_action(f, &[], out)?);
+                                } else {
+                                    vals.push(bif(f, &[], out, self.self_pid)?);
+                                }
+                                continue;
+                            }
+                            let f = heap::atom_text(el[0])?;
+                            if f == "const" && el.len() == 2 {
+                                vals.push(el[1]);
+                                continue;
+                            }
+                            let args = &el[1..];
+                            match f {
+                                "andalso" => {
+                                    if args.is_empty() {
+                                        return None;
+                                    }
+                                    let rest: Vec<Term> = args[1..].iter().rev().copied().collect();
+                                    frames.push(EvalFrame::AndAlso(rest));
+                                    frames.push(EvalFrame::Eval(args[0]));
+                                }
+                                "orelse" => {
+                                    if args.is_empty() {
+                                        return None;
+                                    }
+                                    let rest: Vec<Term> = args[1..].iter().rev().copied().collect();
+                                    frames.push(EvalFrame::OrElse(rest));
+                                    frames.push(EvalFrame::Eval(args[0]));
+                                }
+                                _ => {
+                                    if in_body
+                                        && self.mode == MatchSpecMode::Trace
+                                        && is_valid_trace_action(f, args.len())
+                                    {
+                                        frames.push(EvalFrame::TraceAction {
+                                            f,
+                                            arity: args.len(),
+                                        });
+                                    } else {
+                                        frames.push(EvalFrame::Call {
+                                            f,
+                                            arity: args.len(),
+                                        });
+                                    }
+                                    for &a in args.iter().rev() {
+                                        frames.push(EvalFrame::Eval(a));
+                                    }
+                                }
+                            }
+                        }
+                        View::Cons(..) => {
+                            let mut heads = Vec::new();
+                            let mut cur = e;
+                            while heap::is_list(cur) {
+                                if !self.tick() {
+                                    return None;
+                                }
+                                let (h, tl) = heap::cons_parts(cur);
+                                heads.push(h);
+                                cur = tl;
+                            }
+                            frames.push(EvalFrame::BuildList(heads.len()));
+                            frames.push(EvalFrame::Eval(cur));
+                            for h in heads.into_iter().rev() {
+                                frames.push(EvalFrame::Eval(h));
+                            }
+                        }
+                        View::Map { keys, vals: mvals } => {
+                            frames.push(EvalFrame::BuildMap(keys.len()));
+                            for (&k, &v) in keys.iter().zip(mvals.iter()).rev() {
+                                frames.push(EvalFrame::Eval(v));
+                                frames.push(EvalFrame::Eval(k));
+                            }
+                        }
+                        _ => vals.push(e),
+                    }
+                }
+                EvalFrame::BuildTuple(n) => {
+                    let start = vals.len().checked_sub(n)?;
+                    let t = out.tuple(&vals[start..]);
+                    vals.truncate(start);
+                    vals.push(t);
+                }
+                EvalFrame::BuildList(n) => {
+                    let tail = vals.pop()?;
+                    let start = vals.len().checked_sub(n)?;
+                    let l = out.list_with_tail(&vals[start..], tail);
+                    vals.truncate(start);
+                    vals.push(l);
+                }
+                EvalFrame::BuildMap(n) => {
+                    let start = vals.len().checked_sub(n * 2)?;
+                    let mut pairs = Vec::with_capacity(n);
+                    let mut i = start;
+                    while i < vals.len() {
+                        pairs.push((vals[i], vals[i + 1]));
+                        i += 2;
+                    }
+                    vals.truncate(start);
+                    vals.push(out.map(&pairs, false)?);
+                }
+                EvalFrame::Call { f, arity } => {
+                    let start = vals.len().checked_sub(arity)?;
+                    let r = bif(f, &vals[start..], out, self.self_pid)?;
+                    vals.truncate(start);
+                    vals.push(r);
+                }
+                EvalFrame::TraceAction { f, arity } => {
+                    let start = vals.len().checked_sub(arity)?;
+                    let args: Vec<Term> = vals.drain(start..).collect();
+                    let r = self.run_trace_action(f, &args, out)?;
+                    vals.push(r);
+                }
+                EvalFrame::AndAlso(mut rest) => {
+                    let v = vals.pop()?;
                     if v == heap::false_term() {
-                        return Some(v);
-                    }
-                    if v != heap::true_term() {
+                        vals.push(v);
+                    } else if v != heap::true_term() {
                         return None;
+                    } else if let Some(next) = rest.pop() {
+                        frames.push(EvalFrame::AndAlso(rest));
+                        frames.push(EvalFrame::Eval(next));
+                    } else {
+                        vals.push(heap::true_term());
                     }
                 }
-                return Some(heap::true_term());
-            }
-            ("orelse", _) => {
-                for &a in args {
-                    let v = self.eval(a, out, depth + 1)?;
+                EvalFrame::OrElse(mut rest) => {
+                    let v = vals.pop()?;
                     if v == heap::true_term() {
-                        return Some(v);
-                    }
-                    if v != heap::false_term() {
+                        vals.push(v);
+                    } else if v != heap::false_term() {
                         return None;
+                    } else if let Some(next) = rest.pop() {
+                        frames.push(EvalFrame::OrElse(rest));
+                        frames.push(EvalFrame::Eval(next));
+                    } else {
+                        vals.push(heap::false_term());
                     }
                 }
-                return Some(heap::false_term());
             }
-            _ => {}
         }
-        let mut a = Vec::with_capacity(args.len());
-        for &x in args {
-            a.push(self.eval(x, out, depth + 1)?);
+        vals.pop()
+    }
+
+    fn run_trace_action(&mut self, f: &str, args: &[Term], out: &mut Heap) -> Option<Term> {
+        match (f, args) {
+            ("return_trace", []) => {
+                if !self.flags.contains(&"return_trace") {
+                    self.flags.push("return_trace");
+                }
+                Some(heap::true_term())
+            }
+            ("exception_trace", []) => {
+                if !self.flags.contains(&"exception_trace") {
+                    self.flags.push("exception_trace");
+                }
+                Some(heap::true_term())
+            }
+            ("message", [msg]) => {
+                self.trace_message = Some(*msg);
+                Some(heap::true_term())
+            }
+            ("silent", [flag]) => {
+                as_bool(*flag)?;
+                Some(heap::true_term())
+            }
+            ("caller", []) => Some(heap::mk_atom("undefined")),
+            ("caller_line", []) => Some(heap::mk_atom("undefined")),
+            ("current_stacktrace", []) | ("current_stacktrace", [_]) => Some(NIL),
+            ("display", [_]) => Some(heap::true_term()),
+            ("process_dump", []) => Some(out.binary(b"")),
+            ("enable_trace", [_])
+            | ("enable_trace", [_, _])
+            | ("disable_trace", [_])
+            | ("disable_trace", [_, _])
+            | ("trace", [_, _])
+            | ("trace", [_, _, _])
+            | ("set_seq_token", [_, _]) => Some(heap::true_term()),
+            ("get_seq_token", []) => Some(NIL),
+            ("get_tcw", []) => Some(heap::small(0)),
+            ("set_tcw", [v]) => {
+                int(*v)?;
+                Some(heap::small(0))
+            }
+            _ => None,
         }
-        bif(f, &a, out)
     }
 }
 
@@ -356,17 +808,23 @@ fn int(t: Term) -> Option<i128> {
 
 fn arith(op: &str, a: Term, b: Term, out: &mut Heap) -> Option<Term> {
     if let (Some(x), Some(y)) = (int(a), int(b)) {
+        if op == "/" {
+            let r = (x as f64) / (y as f64);
+            return r.is_finite().then(|| out.float(r));
+        }
         let r = match op {
             "+" => x.checked_add(y)?,
             "-" => x.checked_sub(y)?,
             "*" => x.checked_mul(y)?,
-            "div" if y != 0 => x / y,
-            "rem" if y != 0 => x % y,
+            "div" if y != 0 => x.checked_div(y)?,
+            "rem" if y != 0 => x.checked_rem(y)?,
             "band" => x & y,
             "bor" => x | y,
             "bxor" => x ^ y,
             "bsl" if (0..120).contains(&y) => x.checked_mul(1i128 << y)?,
+            "bsl" if (-127..0).contains(&y) => x >> (-y),
             "bsr" if (0..128).contains(&y) => x >> y,
+            "bsr" if (-119..0).contains(&y) => x.checked_mul(1i128 << (-y))?,
             _ => return None,
         };
         return Some(out.int128(r));
@@ -386,12 +844,16 @@ fn arith(op: &str, a: Term, b: Term, out: &mut Heap) -> Option<Term> {
     Some(out.float(r))
 }
 
-fn bif(f: &str, a: &[Term], out: &mut Heap) -> Option<Term> {
+fn bif(f: &str, a: &[Term], out: &mut Heap, self_pid: Term) -> Option<Term> {
     let b = heap::bool_term;
     Some(match (f, a) {
         ("is_atom", [x]) => b(heap::is_atom(*x)),
         ("is_float", [x]) => b(heap::float_value(*x).is_some()),
         ("is_integer", [x]) => b(heap::is_integer(*x)),
+        ("is_integer", [x, lb, ub]) => {
+            let (l, u) = (int(*lb)?, int(*ub)?);
+            b(int(*x).is_some_and(|v| v >= l && v <= u))
+        }
         ("is_number", [x]) => b(heap::is_number(*x)),
         ("is_list", [x]) => b(heap::is_list(*x) || *x == NIL),
         ("is_tuple", [x]) => b(heap::tuple_elems(*x).is_some()),
@@ -400,16 +862,42 @@ fn bif(f: &str, a: &[Term], out: &mut Heap) -> Option<Term> {
         ("is_port", [x]) => b(heap::is_port(*x)),
         ("is_reference", [x]) => b(heap::is_ref(*x)),
         ("is_function", [x]) => b(heap::is_fun(*x)),
+        ("is_function", [x, ar]) => {
+            let n = int(*ar).filter(|&v| v >= 0)?;
+            let matched = match heap::view(*x) {
+                View::Export { arity, .. } => i128::from(arity) == n,
+                View::Fun { words } if !words.is_empty() => {
+                    let fe = words[0] as *const crate::term::FunEntry;
+                    // SAFETY: `FunEntry` is a static descriptor in the program image.
+                    i128::from(unsafe { (*fe).arity }) == n
+                }
+                _ => false,
+            };
+            b(matched)
+        }
         ("is_binary", [x]) => b(matches!(heap::binary_data(*x), Some((_, bits)) if bits % 8 == 0)),
         ("is_bitstring", [x]) => b(heap::binary_data(*x).is_some()),
         ("is_boolean", [x]) => b(as_bool(*x).is_some()),
-        ("is_record", [x, tag, size]) => b(match heap::tuple_elems(*x) {
-            Some(e) => {
-                !e.is_empty() && heap::eq_exact(e[0], *tag) && int(*size) == Some(e.len() as i128)
+        ("is_record", [x, tag]) => {
+            if !heap::is_atom(*tag) {
+                return None;
             }
-            None => false,
-        }),
-        ("is_map_key", [k, m]) => b(heap::map_get(*m, *k).is_some()),
+            b(matches!(heap::tuple_elems(*x), Some(e) if !e.is_empty() && heap::eq_exact(e[0], *tag)))
+        }
+        ("is_record", [x, tag, size]) => {
+            if !heap::is_atom(*tag) {
+                return None;
+            }
+            let sz = int(*size)?;
+            b(match heap::tuple_elems(*x) {
+                Some(e) => !e.is_empty() && heap::eq_exact(e[0], *tag) && sz == e.len() as i128,
+                None => false,
+            })
+        }
+        ("is_map_key", [k, m]) => {
+            heap::map_parts(*m)?;
+            b(heap::map_get(*m, *k).is_some())
+        }
         ("<", [x, y]) => b(heap::compare(*x, *y) == Ordering::Less),
         (">", [x, y]) => b(heap::compare(*x, *y) == Ordering::Greater),
         ("=<", [x, y]) => b(heap::compare(*x, *y) != Ordering::Greater),
@@ -459,6 +947,14 @@ fn bif(f: &str, a: &[Term], out: &mut Heap) -> Option<Term> {
             Some(fl) => out.int128(fl.round() as i128),
             None => out.int128(int(*x)?),
         },
+        ("ceil", [x]) => match heap::float_value(*x) {
+            Some(fl) => out.int128(fl.ceil() as i128),
+            None => out.int128(int(*x)?),
+        },
+        ("floor", [x]) => match heap::float_value(*x) {
+            Some(fl) => out.int128(fl.floor() as i128),
+            None => out.int128(int(*x)?),
+        },
         ("min", [x, y]) => {
             if heap::compare(*x, *y) == Ordering::Greater {
                 *y
@@ -473,17 +969,171 @@ fn bif(f: &str, a: &[Term], out: &mut Heap) -> Option<Term> {
                 *x
             }
         }
-        ("node", []) => crate::dist::local_node_identity().0,
-        ("binary_part", [bin, start, len]) => {
-            let s = usize::try_from(int(*start)?).ok()?;
-            let l = usize::try_from(int(*len)?).ok()?;
-            out.slice_binary(*bin, s, l)?
+        ("self", []) => {
+            if self_pid == 0 {
+                return None;
+            }
+            self_pid
         }
+        ("node", []) => crate::dist::local_node_identity().0,
+        ("node", [x]) => match heap::view(*x) {
+            View::LocalPid(_) | View::LocalPort(_) | View::LocalRef(_) | View::Resource(_) => {
+                crate::dist::local_node_identity().0
+            }
+            View::ExtPid { node, .. } | View::ExtPort { node, .. } | View::ExtRef { node, .. } => {
+                node
+            }
+            _ => return None,
+        },
+        ("binary_part", [bin, pos_len]) => {
+            let [pos, len] = heap::tuple_elems(*pos_len)? else {
+                return None;
+            };
+            binary_part_slice(*bin, *pos, *len, out)?
+        }
+        ("binary_part", [bin, start, len]) => binary_part_slice(*bin, *start, *len, out)?,
         _ => return None,
     })
+}
+
+fn binary_part_slice(bin: Term, pos: Term, len: Term, out: &mut Heap) -> Option<Term> {
+    let (_, bits) = heap::binary_data(bin)?;
+    if !bits.is_multiple_of(8) {
+        return None;
+    }
+    let size = (bits / 8) as i128;
+    let p = int(pos)?;
+    let l = int(len)?;
+    let (s, e) = if l >= 0 {
+        (p, p.checked_add(l)?)
+    } else {
+        (p.checked_add(l)?, p)
+    };
+    if s < 0 || e < s || e > size {
+        return None;
+    }
+    out.slice_binary(bin, s as usize, (e - s) as usize)
 }
 
 /// Helper used by tests and BIF glue: the text of an atom created from `s`.
 pub fn atom(s: &str) -> Term {
     heap::atom_term(atom::atom(s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iterative_match_spec_handles_deep_nesting_without_stack_overflow() {
+        // 1. Direct iterative engine test at 10,000-deep nesting (bypasses `nif::heap::copy_term`,
+        //    which is being de-recursed separately by SSOT-P0, proving `ets/ms.rs` itself uses
+        //    zero OS-stack recursion across collect/validate/match/eval).
+        let mut h = Heap::new();
+        let deep = 10_000usize;
+        let mut deep_pat = atom("$1");
+        let mut deep_val = heap::small(42);
+        for _ in 0..deep {
+            deep_pat = h.tuple(&[deep_pat]);
+            deep_val = h.tuple(&[deep_val]);
+        }
+        assert!(!is_ground(deep_pat));
+        assert!(is_ground(deep_val));
+        let mut vars = Vec::new();
+        collect_head_vars(deep_pat, &mut vars).expect("collect deep head vars");
+        assert_eq!(vars, vec![1]);
+
+        let mut deep_expr = heap::small(0);
+        for _ in 0..5_000 {
+            deep_expr = h.tuple(&[atom("+"), heap::small(1), deep_expr]);
+        }
+        let bound: HashSet<usize> = [1].into_iter().collect();
+        validate_expr(deep_expr, &bound, true, MatchSpecMode::Table).expect("validate deep expr");
+
+        let dummy_clause = Clause {
+            head: OwnedTerm::new(atom("_")),
+            guards: Vec::new(),
+            body: Vec::new(),
+            head_vars: vec![1],
+        };
+        let mut ev = Eval {
+            clause: &dummy_clause,
+            vars: vec![None],
+            obj: deep_val,
+            self_pid: 0,
+            mode: MatchSpecMode::Table,
+            steps: 0,
+            flags: Vec::new(),
+            trace_message: None,
+        };
+        assert!(ev.matches(deep_pat, deep_val));
+        assert_eq!(ev.vars[0], Some(heap::small(42)));
+        let mut out_deep = Heap::new();
+        assert_eq!(ev.eval(deep_expr, &mut out_deep, true), Some(heap::small(5_000)));
+
+        // 2. Full `MatchSpec::compile` + `run` well beyond the old 256 depth limit.
+        let mut pat = atom("$1");
+        let mut val = heap::small(42);
+        for _ in 0..1_000 {
+            pat = h.tuple(&[pat]);
+            val = h.tuple(&[val]);
+        }
+        let body = h.list(&[atom("$1")]);
+        let clause = h.tuple(&[pat, NIL, body]);
+        let ms = h.list(&[clause]);
+        let compiled = MatchSpec::compile(ms).expect("deep match spec compiles");
+        let mut out = Heap::new();
+        assert_eq!(compiled.run(val, &mut out), Some(heap::small(42)));
+
+        let mut expr = heap::small(0);
+        for _ in 0..1_000 {
+            expr = h.tuple(&[atom("+"), heap::small(1), expr]);
+        }
+        let body2 = h.list(&[expr]);
+        let clause2 = h.tuple(&[atom("_"), NIL, body2]);
+        let ms2 = h.list(&[clause2]);
+        let compiled2 = MatchSpec::compile(ms2).expect("deep expr compiles");
+        assert_eq!(compiled2.run(heap::small(0), &mut out), Some(heap::small(1_000)));
+    }
+
+    #[test]
+    fn compile_rejects_unbound_vars_and_unknown_bifs() {
+        let mut h = Heap::new();
+        let head = h.tuple(&[atom("$1")]);
+        let bad_body = h.list(&[atom("$2")]);
+        let c1 = h.tuple(&[head, NIL, bad_body]);
+        let ms_unbound = h.list(&[c1]);
+        assert!(MatchSpec::compile(ms_unbound)
+            .unwrap_err()
+            .0
+            .contains("unbound"));
+
+        let bad_call = h.tuple(&[atom("bogus_bif"), atom("$1")]);
+        let bad_guard = h.list(&[bad_call]);
+        let ok_body = h.list(&[atom("$1")]);
+        let c2 = h.tuple(&[head, bad_guard, ok_body]);
+        let ms_bad_bif = h.list(&[c2]);
+        assert!(MatchSpec::compile(ms_bad_bif)
+            .unwrap_err()
+            .0
+            .contains("does_not_exist"));
+    }
+
+    #[test]
+    fn trace_mode_flags_and_message_override() {
+        let mut h = Heap::new();
+        let head = h.list(&[atom("$1"), atom("$2")]);
+        let msg = h.tuple(&[atom("message"), atom("$1")]);
+        let ret = h.tuple(&[atom("return_trace")]);
+        let body = h.list(&[msg, ret]);
+        let c = h.tuple(&[head, NIL, body]);
+        let ms = h.list(&[c]);
+        let spec = MatchSpec::compile_with_mode(ms, MatchSpecMode::Trace).unwrap();
+        let input = h.list(&[heap::small(7), heap::small(8)]);
+        let mut out = Heap::new();
+        let outcome = spec.run_outcome(input, &mut out, 0);
+        assert!(outcome.matched);
+        assert_eq!(outcome.result, heap::small(7));
+        assert_eq!(outcome.flags, vec!["return_trace"]);
+    }
 }

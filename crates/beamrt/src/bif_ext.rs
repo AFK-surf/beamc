@@ -15,7 +15,10 @@ use crate::bif::{BifResult, Exc};
 use crate::bignum::Int;
 use crate::binary::{self, BitWriter};
 use crate::dist::etf;
-use crate::ets::{self, Access, Atomics, Counters, EtsError, MatchSpec, Table, TableType};
+use crate::ets::{
+    self, Access, Atomics, Counters, EtsError, MatchSpec, MatchSpecMode, SelectChunk, SelectCont,
+    Table, TableType,
+};
 use crate::heap;
 use crate::map;
 use crate::nif::builtin::MagicRef;
@@ -23,6 +26,7 @@ use crate::nif::heap::{self as nh, Heap as NHeap};
 use crate::nif_bridge::{from_nif, to_nif};
 use crate::process::Process;
 use crate::term::Eterm;
+use beamc_core::abi;
 use std::sync::{Arc, OnceLock};
 
 #[inline]
@@ -365,8 +369,136 @@ pub fn ets_prev(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(key_or_end(p, k))
 }
 
+fn compiled_ms_type() -> &'static MagicRef<Arc<MatchSpec>> {
+    static T: OnceLock<MagicRef<Arc<MatchSpec>>> = OnceLock::new();
+    T.get_or_init(|| MagicRef::new("ets_compiled_ms"))
+}
+
+fn select_cont_type() -> &'static MagicRef<SelectCont> {
+    static T: OnceLock<MagicRef<SelectCont>> = OnceLock::new();
+    T.get_or_init(|| MagicRef::new("ets_select_cont"))
+}
+
 fn match_spec(ms: Eterm, h: &mut NHeap) -> Result<MatchSpec, Exc> {
     MatchSpec::compile(to_nif(ms, h)).map_err(|_| Exc::badarg())
+}
+
+fn lookup_pair_or_end(p: &mut Process, entry: Option<(nh::Term, Vec<nh::Term>)>) -> Eterm {
+    match entry {
+        Some((k, objs)) => {
+            let kt = from_nif(k, p);
+            let list = nif_list_out(p, &objs);
+            heap::make_tuple(p, &[kt, list])
+        }
+        None => a("$end_of_table"),
+    }
+}
+
+fn chunk_out(p: &mut Process, chunk: SelectChunk) -> BifResult {
+    Ok(match chunk {
+        SelectChunk::EndOfTable => a("$end_of_table"),
+        SelectChunk::Done(items) => {
+            let list = nif_list_out(p, &items);
+            heap::make_tuple(p, &[list, a("$end_of_table")])
+        }
+        SelectChunk::More(items, cont) => {
+            let list = nif_list_out(p, &items);
+            let cont_term = select_cont_type().make(p, cont)?;
+            heap::make_tuple(p, &[list, cont_term])
+        }
+    })
+}
+
+pub fn ets_first_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let tab = table(x[0])?;
+    let mut h = Scratch::take();
+    let entry = tab.first_lookup(caller(p), &mut h).map_err(ets_err)?;
+    Ok(lookup_pair_or_end(p, entry))
+}
+
+pub fn ets_last_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let tab = table(x[0])?;
+    let mut h = Scratch::take();
+    let entry = tab.last_lookup(caller(p), &mut h).map_err(ets_err)?;
+    Ok(lookup_pair_or_end(p, entry))
+}
+
+pub fn ets_next_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let tab = table(x[0])?;
+    let mut h = Scratch::take();
+    let key = to_nif(x[1], &mut h);
+    let entry = tab.next_lookup(caller(p), key, &mut h).map_err(ets_err)?;
+    Ok(lookup_pair_or_end(p, entry))
+}
+
+pub fn ets_prev_lookup(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let tab = table(x[0])?;
+    let mut h = Scratch::take();
+    let key = to_nif(x[1], &mut h);
+    let entry = tab.prev_lookup(caller(p), key, &mut h).map_err(ets_err)?;
+    Ok(lookup_pair_or_end(p, entry))
+}
+
+pub fn ets_match_spec_compile(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let mut h = Scratch::take();
+    let spec = Arc::new(match_spec(x[0], &mut h)?);
+    compiled_ms_type().make(p, spec)
+}
+
+pub fn ets_is_compiled_ms(_: &mut Process, x: &[Eterm]) -> BifResult {
+    Ok(bool_term(compiled_ms_type().get(&x[0]).is_some()))
+}
+
+pub fn ets_match_spec_run_r(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let items = list_vec(x[0])?;
+    let spec = Arc::clone(compiled_ms_type().get(&x[1]).ok_or_else(Exc::badarg)?);
+    let mut acc = x[2];
+    charge(p, items.len());
+    let pid = caller(p);
+    let mut h = Scratch::take();
+    for item in items {
+        let term = to_nif(item, &mut h);
+        if let Some(res) = spec.run_with_pid(term, &mut h, pid) {
+            let out = from_nif(res, p);
+            acc = heap::make_cons(p, out, acc);
+        }
+        h.clear();
+    }
+    Ok(acc)
+}
+
+pub fn erlang_match_spec_test(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let mode = if x[2] == a("table") {
+        MatchSpecMode::Table
+    } else if x[2] == a("trace") {
+        MatchSpecMode::Trace
+    } else {
+        return Err(Exc::badarg());
+    };
+    if mode == MatchSpecMode::Trace && x[0].proper_list_len().is_none() {
+        return Err(Exc::badarg());
+    }
+    let mut h = Scratch::take();
+    let ms = to_nif(x[1], &mut h);
+    match MatchSpec::compile_with_mode(ms, mode) {
+        Err(err) => {
+            let msg = heap::make_charlist(p, &err.0);
+            let entry = heap::make_tuple(p, &[Eterm::ERROR, msg]);
+            let list = heap::make_list(p, &[entry]);
+            Ok(heap::make_tuple(p, &[Eterm::ERROR, list]))
+        }
+        Ok(spec) => {
+            let target = to_nif(x[0], &mut h);
+            let outcome = spec.run_outcome(target, &mut h, caller(p));
+            let result = from_nif(outcome.result, p);
+            let flags: Vec<Eterm> = outcome.flags.into_iter().map(a).collect();
+            let flags_list = heap::make_list(p, &flags);
+            Ok(heap::make_tuple(
+                p,
+                &[Eterm::OK, result, flags_list, Eterm::NIL],
+            ))
+        }
+    }
 }
 
 pub fn ets_select(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -376,6 +508,63 @@ pub fn ets_select(p: &mut Process, x: &[Eterm]) -> BifResult {
     charge(p, tab.size());
     let res = tab.select(caller(p), &spec, &mut h).map_err(ets_err)?;
     Ok(nif_list_out(p, &res))
+}
+
+pub fn ets_select3(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let tab = table(x[0])?;
+    let limit = small_usize(x[2])?;
+    let mut h = Scratch::take();
+    let spec = Arc::new(match_spec(x[1], &mut h)?);
+    charge(p, limit);
+    let chunk = tab
+        .select_chunk_start(caller(p), spec, limit, false, &mut h)
+        .map_err(ets_err)?;
+    chunk_out(p, chunk)
+}
+
+pub fn ets_select_cont(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if x[0] == a("$end_of_table") {
+        return Ok(a("$end_of_table"));
+    }
+    let cont = select_cont_type()
+        .get(&x[0])
+        .ok_or_else(Exc::badarg)?
+        .clone();
+    let mut h = Scratch::take();
+    let chunk = cont.step(caller(p), &mut h).map_err(ets_err)?;
+    chunk_out(p, chunk)
+}
+
+pub fn ets_select_reverse2(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let tab = table(x[0])?;
+    let mut h = Scratch::take();
+    let spec = match_spec(x[1], &mut h)?;
+    charge(p, tab.size());
+    let res = tab
+        .select_reverse(caller(p), &spec, &mut h)
+        .map_err(ets_err)?;
+    Ok(nif_list_out(p, &res))
+}
+
+pub fn ets_select_reverse3(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let tab = table(x[0])?;
+    let limit = small_usize(x[2])?;
+    let mut h = Scratch::take();
+    let spec = Arc::new(match_spec(x[1], &mut h)?);
+    charge(p, limit);
+    let chunk = tab
+        .select_chunk_start(caller(p), spec, limit, true, &mut h)
+        .map_err(ets_err)?;
+    chunk_out(p, chunk)
+}
+
+pub fn ets_select_replace(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let tab = table(x[0])?;
+    let mut h = Scratch::take();
+    let spec = match_spec(x[1], &mut h)?;
+    charge(p, tab.size());
+    let n = tab.select_replace(caller(p), &spec).map_err(ets_err)?;
+    Ok(Eterm::small(n as i64))
 }
 
 pub fn ets_select_count(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -405,6 +594,19 @@ pub fn ets_match(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(nif_list_out(p, &res))
 }
 
+pub fn ets_match3(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let tab = table(x[0])?;
+    let limit = small_usize(x[2])?;
+    let mut h = Scratch::take();
+    let pat = to_nif(x[1], &mut h);
+    let spec = Arc::new(MatchSpec::from_match_pattern(pat).map_err(|_| Exc::badarg())?);
+    charge(p, limit);
+    let chunk = tab
+        .select_chunk_start(caller(p), spec, limit, false, &mut h)
+        .map_err(ets_err)?;
+    chunk_out(p, chunk)
+}
+
 pub fn ets_match_object(p: &mut Process, x: &[Eterm]) -> BifResult {
     let tab = table(x[0])?;
     let mut h = Scratch::take();
@@ -414,12 +616,141 @@ pub fn ets_match_object(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(nif_list_out(p, &res))
 }
 
+pub fn ets_match_object3(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let tab = table(x[0])?;
+    let limit = small_usize(x[2])?;
+    let mut h = Scratch::take();
+    let pat = to_nif(x[1], &mut h);
+    let spec = Arc::new(MatchSpec::from_object_pattern(pat).map_err(|_| Exc::badarg())?);
+    charge(p, limit);
+    let chunk = tab
+        .select_chunk_start(caller(p), spec, limit, false, &mut h)
+        .map_err(ets_err)?;
+    chunk_out(p, chunk)
+}
+
+pub fn ets_internal_delete_all(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let tab = table(x[0])?;
+    if x[1] != Eterm::UNDEFINED {
+        return Ok(x[1]);
+    }
+    charge(p, tab.size());
+    let n = tab.delete_all_objects_count(caller(p)).map_err(ets_err)?;
+    Ok(Eterm::small(n as i64))
+}
+
+/// `ets:internal_request_all/0`: sends one `{Ref, Tabs}` message per normal scheduler
+/// to `self()` (matching OTP 29 `ets:all/0`'s `receive_all(Ref, schedulers, [])` loop).
+pub fn ets_internal_request_all(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let ref_term = heap::make_ref(p, crate::scheduler::new_ref_id(), 0);
+    let ids: Vec<Eterm> = ets::all_tables()
+        .iter()
+        .map(|t| Eterm(ets::tab_id_term(t)))
+        .collect();
+    let list = heap::make_list(p, &ids);
+    let schedulers = crate::scheduler::runtime().schedulers.len().max(1);
+    let self_pid = p.pid();
+    let first_msg = heap::make_tuple(p, &[ref_term, list]);
+    let _ = crate::scheduler::send(Some(p), self_pid, first_msg, false);
+    if schedulers > 1 {
+        let empty_msg = heap::make_tuple(p, &[ref_term, Eterm::NIL]);
+        for _ in 1..schedulers {
+            let _ = crate::scheduler::send(Some(p), self_pid, empty_msg, false);
+        }
+    }
+    Ok(ref_term)
+}
+
+pub fn ets_rename(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let tab = table(x[0])?;
+    let res = tab.rename(caller(p), x[1].0).map_err(ets_err)?;
+    Ok(Eterm(res))
+}
+
+pub fn ets_setopts(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let tab = table(x[0])?;
+    let mut h = Scratch::take();
+    let opts = to_nif(x[1], &mut h);
+    tab.setopts(caller(p), opts).map_err(ets_err)?;
+    Ok(Eterm::TRUE)
+}
+
+pub fn ets_slot(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let tab = table(x[0])?;
+    let idx = small_usize(x[1])?;
+    let mut h = Scratch::take();
+    match tab.slot(caller(p), idx, &mut h).map_err(ets_err)? {
+        Some(objs) => Ok(nif_list_out(p, &objs)),
+        None => Ok(a("$end_of_table")),
+    }
+}
+
+pub fn erts_internal_ets_lookup_binary_info(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let tab = table(x[0])?;
+    let mut h = Scratch::take();
+    let key = to_nif(x[1], &mut h);
+    let objs = tab.lookup(caller(p), key, &mut h).map_err(ets_err)?;
+    let mut stack: Vec<Eterm> = objs.iter().map(|&t| from_nif(t, p)).collect();
+    let mut infos: Vec<Eterm> = Vec::new();
+    while let Some(t) = stack.pop() {
+        if t.is_cons() {
+            stack.push(t.tail());
+            stack.push(t.head());
+        } else if t.is_tuple() {
+            stack.extend_from_slice(t.tuple_elems());
+        } else if t.is_map() {
+            for (k, v) in map::sorted_entries(t) {
+                stack.push(v);
+                stack.push(k);
+            }
+        } else if t.is_record() {
+            let n = crate::record::desc_of(t).fields.len();
+            for i in 0..n {
+                stack.push(crate::record::value(t, i));
+            }
+        } else if t.is_boxed() {
+            let rc_bin = match t.subtag() {
+                abi::HDR_REFC_BIN => Some(t),
+                abi::HDR_SUB_BIN => {
+                    let orig = t.word_term(2);
+                    (orig.is_boxed() && orig.subtag() == abi::HDR_REFC_BIN).then_some(orig)
+                }
+                _ => None,
+            };
+            if let Some(bin) = rc_bin {
+                let rc = bin.word(1) as *const binary::RcBinary;
+                // SAFETY: `bin` is a live `HDR_REFC_BIN` on `p`'s heap keeping `rc` alive.
+                let (id, size, refc) = unsafe {
+                    (
+                        rc as u64,
+                        (*rc).len as u64,
+                        (*rc).hdr.refc.load(core::sync::atomic::Ordering::Relaxed) as u64,
+                    )
+                };
+                let id_t = heap::make_int_i128(p, i128::from(id));
+                let sz_t = heap::make_int_i128(p, i128::from(size));
+                let rc_t = heap::make_int_i128(p, i128::from(refc));
+                infos.push(heap::make_tuple(p, &[id_t, sz_t, rc_t]));
+            }
+        }
+    }
+    Ok(heap::make_list(p, &infos))
+}
+
+pub fn erts_internal_ets_super_user(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if !x[0].is_boolean() {
+        return Err(Exc::badarg());
+    }
+    ets::set_super_user(caller(p), x[0] == Eterm::TRUE);
+    Ok(Eterm::OK)
+}
+
 pub fn ets_whereis(_: &mut Process, x: &[Eterm]) -> BifResult {
     if !x[0].is_atom() {
         return Err(Exc::badarg());
     }
     Ok(match ets::whereis(x[0].0) {
-        Some(t) if t.name.is_some() => Eterm::small(t.tid as i64),
+        Some(t) if t.opts.named_table => Eterm::small(t.tid as i64),
         _ => Eterm::UNDEFINED,
     })
 }
@@ -454,11 +785,11 @@ fn info_item(p: &mut Process, tab: &Table, item: Eterm) -> Result<Eterm, Exc> {
     } else if item == a("owner") {
         Eterm(owner)
     } else if item == a("name") {
-        Eterm(tab.name.unwrap_or_else(|| a("undefined").0))
+        Eterm(tab.name())
     } else if item == a("id") {
         Eterm(ets::tab_id_term(tab))
     } else if item == a("protection") {
-        a(match tab.opts.access {
+        a(match tab.access() {
             Access::Public => "public",
             Access::Protected => "protected",
             Access::Private => "private",
@@ -836,33 +1167,39 @@ pub fn error_2(_: &mut Process, x: &[Eterm]) -> BifResult {
     Err(Exc::error(x[0]))
 }
 
-fn put_bitlist(w: &mut BitWriter, t: Eterm, depth: usize) -> Result<(), Exc> {
-    if depth > 100_000 {
-        return Err(Exc::system_limit());
-    }
-    let mut cur = t;
-    while cur.is_cons() {
-        let h = cur.head();
-        if let Some(b) = h.as_small() {
-            if !(0..=255).contains(&b) {
+fn put_bitlist(w: &mut BitWriter, root: Eterm) -> Result<(), Exc> {
+    let mut stack = vec![root];
+    while let Some(mut cur) = stack.pop() {
+        while cur.is_cons() {
+            let h = cur.head();
+            let tail = cur.tail();
+            if let Some(b) = h.as_small() {
+                if !(0..=255).contains(&b) {
+                    return Err(Exc::badarg());
+                }
+                w.put_bits(b as u64, 8);
+                cur = tail;
+            } else if h.is_bitstring() {
+                let (base, off, n) = binary::parts(h);
+                w.put_bitstring(base, off, n);
+                cur = tail;
+            } else if h.is_cons() {
+                if !tail.is_nil() {
+                    stack.push(tail);
+                }
+                cur = h;
+            } else if h.is_nil() {
+                cur = tail;
+            } else {
                 return Err(Exc::badarg());
             }
-            w.put_bits(b as u64, 8);
-        } else if h.is_bitstring() {
-            let (base, off, n) = binary::parts(h);
+        }
+        if cur.is_bitstring() {
+            let (base, off, n) = binary::parts(cur);
             w.put_bitstring(base, off, n);
-        } else if h.is_cons() || h.is_nil() {
-            put_bitlist(w, h, depth + 1)?;
-        } else {
+        } else if !cur.is_nil() {
             return Err(Exc::badarg());
         }
-        cur = cur.tail();
-    }
-    if cur.is_bitstring() {
-        let (base, off, n) = binary::parts(cur);
-        w.put_bitstring(base, off, n);
-    } else if !cur.is_nil() {
-        return Err(Exc::badarg());
     }
     Ok(())
 }
@@ -872,7 +1209,7 @@ pub fn list_to_bitstring(p: &mut Process, x: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     let mut w = BitWriter::default();
-    put_bitlist(&mut w, x[0], 0)?;
+    put_bitlist(&mut w, x[0])?;
     charge(p, w.bytes.len());
     Ok(w.finish(p))
 }
@@ -1576,79 +1913,121 @@ enum Stop {
     Incomplete(Eterm),
 }
 
+/// Unified iterative chardata walker (SSOT for `unicode` and `re`/`stdio`):
+/// flattens `t` (binary or arbitrarily deep improper/proper chardata list) using an
+/// explicit heap stack with zero OS-stack recursion.
+///
+/// When `p` is `Some(proc)`, invalid code points or malformed/truncated binaries return
+/// `Ok(Some(Stop))` with the unconverted tail reconstructed onto `proc`'s heap.
+/// When `p` is `None`, any invalid/incomplete data immediately returns `Err(Exc::badarg())`.
+fn walk_chardata(
+    mut p: Option<&mut Process>,
+    t: Eterm,
+    enc: Enc,
+    mut emit: impl FnMut(u32),
+) -> Result<Option<Stop>, Exc> {
+    if !(t.is_binary() || t.is_cons() || t.is_nil()) {
+        return Err(Exc::badarg());
+    }
+    let unwind = |proc: &mut Process, mut rest: Eterm, tails: &[Eterm]| -> Eterm {
+        for &tail in tails.iter().rev() {
+            rest = heap::make_cons(proc, rest, tail);
+        }
+        rest
+    };
+    let mut tails: Vec<Eterm> = Vec::new();
+    let mut cur = t;
+    loop {
+        if cur.is_binary() {
+            let bytes = match binary::as_bytes(cur) {
+                Some(b) => std::borrow::Cow::Borrowed(b),
+                None => std::borrow::Cow::Owned(binary::to_bytes(cur)),
+            };
+            let mut i = 0;
+            while i < bytes.len() {
+                match decode_one(&bytes[i..], enc) {
+                    Ok((cp, n)) => {
+                        emit(cp);
+                        i += n;
+                    }
+                    Err(incomplete) => {
+                        let Some(proc) = p.as_deref_mut() else {
+                            return Err(Exc::badarg());
+                        };
+                        let rest = heap::make_binary(proc, &bytes[i..]);
+                        let wrapped = unwind(proc, rest, &tails);
+                        return Ok(Some(if incomplete {
+                            Stop::Incomplete(wrapped)
+                        } else {
+                            Stop::Error(wrapped)
+                        }));
+                    }
+                }
+            }
+            match tails.pop() {
+                Some(next) => cur = next,
+                None => return Ok(None),
+            }
+            continue;
+        }
+        if cur.is_cons() {
+            let h = cur.head();
+            let tail = cur.tail();
+            if let Some(c) = h.as_small() {
+                let ok = (0..=0x10FFFF).contains(&c)
+                    && !(0xD800..=0xDFFF).contains(&c)
+                    && (enc != Enc::Latin1 || c <= 255);
+                if !ok {
+                    let Some(proc) = p.as_deref_mut() else {
+                        return Err(Exc::badarg());
+                    };
+                    let wrapped = unwind(proc, cur, &tails);
+                    return Ok(Some(Stop::Error(wrapped)));
+                }
+                emit(c as u32);
+                cur = tail;
+            } else if h.is_binary() || h.is_cons() {
+                if !tail.is_nil() {
+                    tails.push(tail);
+                }
+                cur = h;
+            } else if h.is_nil() {
+                cur = tail;
+            } else {
+                return Err(Exc::badarg());
+            }
+            continue;
+        }
+        if cur.is_nil() {
+            match tails.pop() {
+                Some(next) => cur = next,
+                None => return Ok(None),
+            }
+            continue;
+        }
+        return Err(Exc::badarg());
+    }
+}
+
+/// Flattens UTF-8 chardata into UTF-8 bytes iteratively (shared by `re` and `stdio`).
+pub(crate) fn chardata_to_utf8(t: Eterm, out: &mut Vec<u8>) -> Result<(), Exc> {
+    walk_chardata(None, t, Enc::Utf8, |cp| {
+        if let Some(ch) = char::from_u32(cp) {
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+        }
+    })?;
+    Ok(())
+}
+
 /// Flattens chardata into code points; `Err(Exc)` for non-chardata (badarg).
 fn decode_chardata(
     p: &mut Process,
     t: Eterm,
     enc: Enc,
     out: &mut Vec<u32>,
-    depth: usize,
 ) -> Result<Option<Stop>, Exc> {
-    if depth > 100_000 {
-        return Err(Exc::system_limit());
-    }
-    if t.is_binary() {
-        let b = binary::as_bytes(t).ok_or_else(Exc::badarg)?;
-        let mut i = 0;
-        while i < b.len() {
-            match decode_one(&b[i..], enc) {
-                Ok((cp, n)) => {
-                    out.push(cp);
-                    i += n;
-                }
-                Err(incomplete) => {
-                    let rest = heap::make_binary(p, &b[i..]);
-                    return Ok(Some(if incomplete {
-                        Stop::Incomplete(rest)
-                    } else {
-                        Stop::Error(rest)
-                    }));
-                }
-            }
-        }
-        return Ok(None);
-    }
-    if !(t.is_cons() || t.is_nil()) {
-        return Err(Exc::badarg());
-    }
-    let mut cur = t;
-    while cur.is_cons() {
-        let h = cur.head();
-        if let Some(c) = h.as_small() {
-            let ok = (0..=0x10FFFF).contains(&c)
-                && !(0xD800..=0xDFFF).contains(&c)
-                && (enc != Enc::Latin1 || c <= 255);
-            if !ok {
-                return Ok(Some(Stop::Error(cur)));
-            }
-            out.push(c as u32);
-        } else if h.is_binary() || h.is_cons() || h.is_nil() {
-            if let Some(stop) = decode_chardata(p, h, enc, out, depth + 1)? {
-                let tail = cur.tail();
-                let wrap = |p: &mut Process, r: Eterm| {
-                    if tail.is_nil() {
-                        r
-                    } else {
-                        heap::make_list_with_tail(p, &[r], tail)
-                    }
-                };
-                return Ok(Some(match stop {
-                    Stop::Error(r) => Stop::Error(wrap(p, r)),
-                    Stop::Incomplete(r) => Stop::Incomplete(wrap(p, r)),
-                }));
-            }
-        } else {
-            return Err(Exc::badarg());
-        }
-        cur = cur.tail();
-    }
-    if !cur.is_nil() {
-        if cur.is_binary() {
-            return decode_chardata(p, cur, enc, out, depth + 1);
-        }
-        return Err(Exc::badarg());
-    }
-    Ok(None)
+    walk_chardata(Some(p), t, enc, |cp| out.push(cp))
 }
 
 fn encode_cps(cps: &[u32], enc: Enc) -> Result<Vec<u8>, usize> {
@@ -1697,7 +2076,7 @@ fn stop_tuple(p: &mut Process, stop: Stop, converted: Eterm) -> Eterm {
 pub fn unicode_characters_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
     let enc = encoding(x.get(1))?;
     let mut cps = Vec::new();
-    let stop = decode_chardata(p, x[0], enc, &mut cps, 0)?;
+    let stop = decode_chardata(p, x[0], enc, &mut cps)?;
     charge(p, cps.len());
     let items: Vec<Eterm> = cps.iter().map(|&c| Eterm::small(c as i64)).collect();
     let list = heap::make_list(p, &items);
@@ -1711,7 +2090,7 @@ pub fn unicode_characters_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
     let in_enc = encoding(x.get(1))?;
     let out_enc = encoding(x.get(2))?;
     let mut cps = Vec::new();
-    let stop = decode_chardata(p, x[0], in_enc, &mut cps, 0)?;
+    let stop = decode_chardata(p, x[0], in_enc, &mut cps)?;
     charge(p, cps.len());
     match encode_cps(&cps, out_enc) {
         Ok(bytes) => {
@@ -1808,5 +2187,34 @@ mod tests {
         assert_eq!(num(atom::atom("foo")).unwrap_err(), Exc::badarg());
         let fits = heap::make_bignum(&mut f, false, &[0, 1]);
         assert_eq!(num(fits).unwrap(), 2f64.powi(64));
+    }
+
+    #[test]
+    fn iterative_put_bitlist_and_chardata_handle_deep_nesting() {
+        let mut f = heap::HeapFrag::new();
+        let mut deep_bits = heap::make_list(&mut f, &[Eterm::small(b'a' as i64)]);
+        for _ in 0..10_000 {
+            deep_bits = heap::make_cons(&mut f, deep_bits, Eterm::NIL);
+        }
+        let mut w = BitWriter::default();
+        put_bitlist(&mut w, deep_bits).expect("deep bitlist");
+        assert_eq!(w.bytes, b"a");
+
+        // Shared iterative chardata walker (used by both unicode and re).
+        let mut deep_utf8 = heap::make_binary(&mut f, "λ".as_bytes());
+        for _ in 0..10_000 {
+            deep_utf8 = heap::make_cons(&mut f, deep_utf8, Eterm::NIL);
+        }
+        let mut out = Vec::new();
+        chardata_to_utf8(deep_utf8, &mut out).expect("deep chardata utf8");
+        assert_eq!(out, "λ".as_bytes());
+
+        // Invalid UTF-8 buried deeply inside chardata returns badarg cleanly.
+        let mut bad_utf8 = heap::make_binary(&mut f, &[0xFF]);
+        for _ in 0..10_000 {
+            bad_utf8 = heap::make_cons(&mut f, bad_utf8, Eterm::NIL);
+        }
+        let mut out2 = Vec::new();
+        assert_eq!(chardata_to_utf8(bad_utf8, &mut out2), Err(Exc::badarg()));
     }
 }
