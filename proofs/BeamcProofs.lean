@@ -40,6 +40,9 @@ import BeamcProofs.Ssa.VerifyWF
 import BeamcProofs.Ssa.VerifyDom
 -- Full BEAM reference translation and its forward simulation.
 import BeamcProofs.Sim.BeamToSsa
+import BeamcProofs.Sim.BeamToSsa.FullPreemption
+import BeamcProofs.Sim.BeamToSsa.FullTraceExamples
+import BeamcProofs.Sim.BeamToSsa.LegacyTrace
 import BeamcProofs.Sim.MachToIsa.A64Program
 import BeamcProofs.Sim.MachToIsa.X86Program
 import BeamcProofs.Sim.MachToIsa.RedsBridge
