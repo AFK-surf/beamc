@@ -345,6 +345,9 @@ extern "C" fn gc_alloc_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
     p.ctx.x_regs = [Eterm::NIL.0; abi::CTX_X_REG_COUNT];
     if p.heap_free() < need || p.gc_wanted() || p.heap.minor_since_major >= p.heap.fullsweep_after {
         gc::collect(p, need, false);
+        if p.pending_exit.is_some() {
+            scheduler::die_now(p);
+        }
         if p.heap_free() < need {
             // The caller bump-allocates `need` words next: never let it write past the block.
             eprintln!(
@@ -620,6 +623,9 @@ pub(crate) extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, 
         // Entered from compiled code at a call safepoint: collect what runtime calls left
         // in the overflow fragment (see `gc::collect_at_call` for when it declines).
         gc::collect_at_call(p, arity as usize);
+        if p.pending_exit.is_some() {
+            scheduler::die_now(p);
+        }
     }
     resolve_call(p, CallTarget::Mfa(Eterm(m), Eterm(f)), arity)
 }

@@ -2,7 +2,7 @@
 
 use crate::bif::{BifResult, Exc};
 use crate::process::Process;
-use crate::{heap, map, scheduler, Eterm};
+use crate::{Eterm, heap, map, scheduler};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -37,6 +37,35 @@ pub(crate) fn process_exited(pid: Eterm) {
 }
 
 pub(crate) fn process_error(process: &mut Process, reason: Eterm) {
+    let pid = process.pid();
+    report_error(
+        process,
+        "Error in process ~p with exit value:~n~p~n",
+        |heap| {
+            let reason = heap::copy_term(reason, heap);
+            heap::make_list(heap, &[pid, reason])
+        },
+    );
+}
+
+pub(crate) fn max_heap_reached(process: &mut Process, limit: usize, words: usize, kill: bool) {
+    let pid = process.pid();
+    report_error(
+        process,
+        "Maximum heap size reached in process ~p: ~p words (limit ~p), kill: ~p~n",
+        |heap| {
+            let words = heap::make_uint(heap, words as u64);
+            let limit = heap::make_uint(heap, limit as u64);
+            heap::make_list(heap, &[pid, words, limit, Eterm::from_bool(kill)])
+        },
+    );
+}
+
+fn report_error(
+    process: &mut Process,
+    message: &str,
+    arguments: impl FnOnce(&mut heap::HeapFrag) -> Eterm,
+) {
     let mut receiver = get();
     if receiver == crate::atom!("logger") {
         let Some(pid) = scheduler::whereis(receiver) else {
@@ -53,9 +82,8 @@ pub(crate) fn process_error(process: &mut Process, reason: Eterm) {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |time| time.as_micros() as i64);
     scheduler::send_external(receiver, |frag| {
-        let format = heap::make_charlist(frag, "Error in process ~p with exit value:~n~p~n");
-        let reason = heap::copy_term(reason, frag);
-        let args = heap::make_list(frag, &[pid, reason]);
+        let format = heap::make_charlist(frag, message);
+        let args = arguments(frag);
         let group_leader = heap::copy_term(group_leader, frag);
         let time = heap::make_int(frag, time);
         let error_logger = map::from_pairs(

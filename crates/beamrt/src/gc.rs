@@ -908,6 +908,7 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
             .sum::<usize>();
 
     let mut major = force_major || p.heap.minor_since_major >= p.heap.fullsweep_after;
+    let mut new_old_words = 0;
     if !major && promote_bound > 0 {
         let free_old = p
             .heap
@@ -916,13 +917,27 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
             .map(|b| (b.end() as usize - p.heap.old_top) / 8)
             .unwrap_or(0);
         if p.heap.old.is_none() {
-            let size = next_heap_size(promote_bound.max(p.heap.young.words()));
-            let b = Block::new(size);
-            p.heap.old_top = b.start() as usize;
-            p.heap.old = Some(b);
+            new_old_words = next_heap_size(promote_bound.max(p.heap.young.words()));
         } else if free_old < promote_bound {
             major = true;
         }
+    }
+
+    let size = next_heap_size(
+        p.heap
+            .min_heap
+            .max(p.heap.young_target)
+            .max(2 * p.heap.last_live + need),
+    );
+    if p.max_heap.size() != 0
+        && !p.max_heap.allow_collection(p, size.saturating_add(new_old_words))
+    {
+        return;
+    }
+    if new_old_words != 0 {
+        let block = Block::new(new_old_words);
+        p.heap.old_top = block.start() as usize;
+        p.heap.old = Some(block);
     }
 
     // From-space ranges.
@@ -947,12 +962,6 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     let young_bytes = htop - young_start;
     let before_words = young_bytes / 8 + from.iter().map(|r| (r.1 - r.0) / 8).sum::<usize>();
 
-    let size = next_heap_size(
-        p.heap
-            .min_heap
-            .max(p.heap.young_target)
-            .max(2 * p.heap.last_live + need),
-    );
     let block = Block::new(size);
     let top = block.start();
     let (old_top, old_end, old_start) = match (&p.heap.old, major) {
