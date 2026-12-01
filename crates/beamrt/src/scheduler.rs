@@ -1093,6 +1093,8 @@ crate::os_thunk!(
 pub struct SpawnOpts {
     pub link: bool,
     pub monitor: bool,
+    pub monitor_alias: Option<AliasMode>,
+    pub monitor_tag: Option<Eterm>,
     pub priority: Priority,
     pub min_heap: usize,
     pub stack_reserve: usize,
@@ -1109,6 +1111,8 @@ impl Default for SpawnOpts {
         SpawnOpts {
             link: false,
             monitor: false,
+            monitor_alias: None,
+            monitor_tag: None,
             priority: Priority::Normal,
             min_heap: MIN_HEAP_SIZE,
             stack_reserve: asm_ctx::STACK_RESERVE_DEFAULT,
@@ -1213,6 +1217,12 @@ fn make_process(
         }
         if opts.monitor {
             let rid = new_ref_id();
+            if let Some(tag) = opts.monitor_tag {
+                install_monitor_tag(rid, tag);
+            }
+            if let Some(mode) = opts.monitor_alias {
+                install_monitor_alias(parent, rid, mode);
+            }
             parent.monitors.push(MonEntry::Out {
                 ref_id: rid,
                 target: p.pid(),
@@ -1563,11 +1573,26 @@ fn down_msg(
     })
 }
 
-/// Custom `'DOWN'` tags of `monitor/3` (`{tag, Tag}`), by monitor ref id. Looked up when
+/// Custom `'DOWN'` tags (`{tag, Tag}`), by monitor ref id. Looked up when
 /// the `'DOWN'` message is built (by whichever process detects the exit); `MON_TAGS_N`
 /// keeps the common tag-less case lock-free.
 static MON_TAGS: Mutex<Option<HashMap<u64, OwnedTerm>>> = Mutex::new(None);
 static MON_TAGS_N: AtomicUsize = AtomicUsize::new(0);
+
+fn install_monitor_tag(ref_id: u64, tag: Eterm) {
+    let previous = MON_TAGS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(ref_id, OwnedTerm::copy_of(tag));
+    debug_assert!(previous.is_none(), "a monitor ref can only be installed once");
+    MON_TAGS_N.fetch_add(1, Ordering::AcqRel);
+}
+
+pub(crate) fn install_monitor_alias(process: &mut Process, ref_id: u64, mode: AliasMode) {
+    process.aliases.push((ref_id, false));
+    process.monitor_aliases.push((ref_id, mode));
+}
 
 fn take_monitor_tag(ref_id: u64) -> Option<OwnedTerm> {
     if MON_TAGS_N.load(Ordering::Acquire) == 0 {
@@ -1750,13 +1775,8 @@ pub fn monitor(p: &mut Process, target: Eterm) -> Eterm {
 /// `{tag, Tag}`) instead of `'DOWN'`.
 pub fn monitor_tagged(p: &mut Process, target: Eterm, tag: Option<Eterm>) -> Eterm {
     let rid = new_ref_id();
-    if let Some(t) = tag {
-        MON_TAGS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_or_insert_with(HashMap::new)
-            .insert(rid, OwnedTerm::copy_of(t));
-        MON_TAGS_N.fetch_add(1, Ordering::AcqRel);
+    if let Some(tag) = tag {
+        install_monitor_tag(rid, tag);
     }
     let mref = heap::make_ref(p, rid, p.id);
     let resolved = if target.is_atom() {

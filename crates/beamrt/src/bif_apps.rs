@@ -1089,8 +1089,21 @@ pub fn monitor3(p: &mut Process, x: &[Eterm]) -> BifResult {
     if x[0] != a("process") || !(x[1].is_pid() || x[1].is_atom()) {
         return Err(Exc::badarg());
     }
+    let (alias, tag) = parse_monitor_options(x[2])?;
+    let mref = scheduler::monitor_tagged(p, x[1], tag);
+    if let Some(mode) = alias {
+        let rid = mref.word(0);
+        // A monitor that ended at once (`noproc`) leaves only an `explicit_unalias` alias.
+        if mode == AliasMode::ExplicitUnalias || scheduler::has_monitor(p, rid) {
+            scheduler::install_monitor_alias(p, rid, mode);
+        }
+    }
+    Ok(mref)
+}
+
+pub(crate) fn parse_monitor_options(options: Eterm) -> Result<(Option<AliasMode>, Option<Eterm>), Exc> {
     let (mut alias, mut tag) = (None, None);
-    for o in list(x[2])? {
+    for o in list(options)? {
         match pair(o) {
             Some((k, v)) if k == a("alias") => {
                 alias = Some(match atom::name(v.atom_id()).filter(|_| v.is_atom()) {
@@ -1104,16 +1117,7 @@ pub fn monitor3(p: &mut Process, x: &[Eterm]) -> BifResult {
             _ => return Err(Exc::badarg()),
         }
     }
-    let mref = scheduler::monitor_tagged(p, x[1], tag);
-    if let Some(mode) = alias {
-        let rid = mref.word(0);
-        // A monitor that ended at once (`noproc`) leaves only an `explicit_unalias` alias.
-        if mode == AliasMode::ExplicitUnalias || scheduler::has_monitor(p, rid) {
-            p.aliases.push((rid, false));
-            p.monitor_aliases.push((rid, mode));
-        }
-    }
-    Ok(mref)
+    Ok((alias, tag))
 }
 
 /// `{async, Bool}` / `{info, Bool}` timer options (`cancel_timer/2`, `read_timer/2`).
