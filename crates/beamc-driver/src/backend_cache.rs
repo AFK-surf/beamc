@@ -43,7 +43,7 @@ use beamc_core::encode::{
 };
 use beamc_core::lower_rt::{LowFunction, LowProgram};
 use beamc_core::mach::{
-    MachOp, NothrowSummary, PhysMachFunction, PhysMachProgram, RegAllocSource, SymRef,
+    JumpTable, MachOp, NothrowSummary, PhysMachFunction, PhysMachProgram, RegAllocSource, SymRef,
 };
 use beamc_core::ssa::{
     BsKind, BsSegment, CallConv, CmpOp, FloatOp, FuncId, InlineBif, PrimOp, RecordRef,
@@ -57,7 +57,7 @@ use crate::pipeline::{par_map, Timings};
 use crate::v3_cache::Enc;
 
 /// Bump when the key derivation or the entry codec changes.
-pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v2";
+pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v3";
 /// Pack namespace: selection key -> primitive-descriptor count.
 pub const SEL_PACK: &str = "bk-sel";
 /// Pack namespace: code key -> encoded function.
@@ -1055,7 +1055,7 @@ fn get_regalloc_source(r: &mut R) -> Option<RegAllocSource> {
     })
 }
 
-const ENTRY_MAGIC: &[u8] = b"bk1\0";
+const ENTRY_MAGIC: &[u8] = b"bk2\0";
 
 /// A cached function: the parts of its `PhysMachFunction` assembly reads (scalars, primitive
 /// descriptors, and its literal `LeaSym`s as the only ops), and its code.
@@ -1081,6 +1081,11 @@ fn encode_entry(f: &PhysMachFunction, c: &FuncCode) -> Vec<u8> {
     w.u32(f.prims.len() as u32);
     for p in &f.prims {
         put_prim(&mut w, p);
+    }
+    w.u32(f.jump_tables.len() as u32);
+    for table in &f.jump_tables {
+        w.u32(table.dispatch);
+        w.u32s(&table.targets);
     }
     // Literals the code materializes (`LeaSym` of a literal): assembly emits a root symbol for
     // each of them, and is the only reader of the selected ops besides the encoder.
@@ -1200,6 +1205,16 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
     for _ in 0..n {
         prims.push(get_prim(&mut r)?);
     }
+    let n = r.len()?;
+    let mut jump_tables = Vec::with_capacity(n);
+    for _ in 0..n {
+        let dispatch = r.u32()?;
+        let targets = r.u32s()?;
+        if dispatch >= num_labels || targets.is_empty() || targets.iter().any(|&label| label >= num_labels) {
+            return None;
+        }
+        jump_tables.push(JumpTable { dispatch, targets });
+    }
     let lits = r.u32s()?;
     let stub = PhysMachFunction {
         id,
@@ -1210,6 +1225,7 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
         nrets,
         frame_size,
         num_labels,
+        jump_tables,
         ops: lits
             .into_iter()
             .map(|n| MachOp::LeaSym {
@@ -1652,6 +1668,7 @@ mod tests {
             frame_size: 48,
             num_labels: 7,
             ops: Vec::new(),
+            jump_tables: vec![JumpTable { dispatch: 6, targets: vec![1, 0, 4, 1] }],
             safepoints: Vec::new(),
             regalloc: FuncRegAllocWitness {
                 func: FuncId(9),
@@ -1761,6 +1778,7 @@ mod tests {
         let d = decode_entry(&b).unwrap();
         assert_eq!(d.code, c);
         assert_eq!(d.stub.prims, f.prims);
+        assert_eq!(d.stub.jump_tables, f.jump_tables);
         assert_eq!(
             (
                 d.stub.id,

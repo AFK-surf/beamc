@@ -116,6 +116,9 @@ pub(super) fn emit_prim_slow(
 
 pub(super) fn heap_bs_context(s: &mut Sel, value: ValId, slow: u32) -> Result<u8, CompileError> {
     let c = get(s, value, s.ri.s1)?;
+    if s.heap_context == Some(value) {
+        return Ok(c);
+    }
     let t = s.ri.s0;
     boxed_subtag_check(s, c, t, HDR_SUB_BIN, slow);
     emit(s, MachOp::Load { dst: t, base: c, off: boxed_word_offset(SUB_BIN_OFFSET) });
@@ -227,6 +230,12 @@ fn sel_heap_bs(
     args: &[ValId],
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
+    let known_context = s.heap_context == Some(args[0]);
+    if *op == PrimOp::BsStartMatch && known_context {
+        let c = get(s, args[0], s.ri.s1)?;
+        skip_safepoint(s);
+        return put(s, dsts[0], c);
+    }
     let slow = new_label(s);
     let done = new_label(s);
     if *op == PrimOp::BsStartMatch {
@@ -292,7 +301,20 @@ fn sel_heap_bs(
         }
         _ => return Err(err("internal: unsupported heap binary primitive")),
     }
-    emit_prim_slow(s, dsts, op, args, fail, slow, done)
+    if known_context
+        && matches!(
+            op,
+            PrimOp::BsGetPosition
+                | PrimOp::BsEnsureAtLeast { .. }
+                | PrimOp::BsEnsureExactly { .. }
+                | PrimOp::BsTestTail { .. }
+        )
+    {
+        skip_safepoint(s);
+        Ok(())
+    } else {
+        emit_prim_slow(s, dsts, op, args, fail, slow, done)
+    }
 }
 
 fn can_inline_heap_bs(s: &Sel, op: &PrimOp, args: &[ValId], dsts: &[ValId]) -> bool {
@@ -328,7 +350,23 @@ pub(super) fn sel_prim_fallback(
         return Ok(());
     }
     if can_inline_heap_bs(s, op, args, dsts) {
-        sel_heap_bs(s, dsts, op, args, fail)
+        sel_heap_bs(s, dsts, op, args, fail)?;
+        // Start always produces a heap match context. Position operations
+        // can continue in this block only if the input is such a context.
+        // SSA values keep their identity across calls and GC.
+        match op {
+            PrimOp::BsStartMatch if vtype(s, dsts[0]) == ValType::Term => {
+                s.heap_context = Some(dsts[0]);
+            }
+            PrimOp::BsSetPosition => s.heap_context = Some(args[0]),
+            PrimOp::BsGetPosition | PrimOp::BsGet { .. }
+                if vtype(s, dsts[0]) == ValType::Term =>
+            {
+                s.heap_context = Some(args[0]);
+            }
+            _ => {}
+        }
+        Ok(())
     } else {
         sel_prim_generic(s, dsts, op, args, fail)
     }

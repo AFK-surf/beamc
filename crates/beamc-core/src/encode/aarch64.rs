@@ -1046,8 +1046,8 @@ fn encode_function(
         func_fixups: Vec::new(),
         bad: false,
     };
-    super::native::emit_compact_ops!(
-        &mut p.e, &mut st, &f.ops, p.prim_base, emit_op, aarch64_grow_stack
+    let table_offsets = super::native::emit_compact_ops!(
+        &mut p.e, &mut st, f, p.prim_base, emit_op, aarch64_grow_stack
     );
     if st.bad {
         return Err(enc_err("aarch64: undefined or out-of-range label"));
@@ -1072,6 +1072,7 @@ fn encode_function(
         };
         p.e.patch(pos, patched);
     }
+    super::native::patch_jump_tables(&mut p.e.buf, &table_offsets, &f.jump_tables, &st.labels)?;
     for req in st.relocs {
         let (offset, symbol, kind) = match req {
             RelocReq::RtCall { pos, sym } => {
@@ -1104,6 +1105,20 @@ fn encode_function(
     })
 }
 
+fn emit_jump_table(e: &mut A64Emitter, base: u8, size: usize) -> u32 {
+    let index = crate::mach::reg_info(Target::LinuxAArch64).s0;
+    let adr_pos = e.pos();
+    e.w(adr(base, 0));
+    // ldrsw index, [base, index, lsl #2]
+    e.w(0xB8A0_7800 | (r(index) << 16) | (r(base) << 5) | r(index));
+    e.alu_rr(AluOp::Add, base, index);
+    e.w(br(base));
+    e.w(BRK0);
+    let start = e.pos();
+    e.patch(adr_pos, adr(base, (start - adr_pos) as i32));
+    e.buf.resize(start as usize + 4 * size, 0);
+    start
+}
 
 /// C-ABI entry wrapper (see `x86_64::encode_wrapper`); saves x19–x30, installs x26/x27/x28.
 fn encode_wrapper(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {

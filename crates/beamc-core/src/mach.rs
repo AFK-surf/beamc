@@ -426,6 +426,14 @@ pub struct PhysMachProgram {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JumpTable {
+    /// Label of the indirect dispatch, with its index in the first scratch register.
+    pub dispatch: u32,
+    /// Labels indexed by the checked selector value.
+    pub targets: Vec<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhysMachFunction {
     pub id: FuncId,
     pub mod_atom: u32,
@@ -437,6 +445,7 @@ pub struct PhysMachFunction {
     pub frame_size: u32,
     pub num_labels: u32,
     pub ops: Vec<MachOp>,
+    pub jump_tables: Vec<JumpTable>,
     /// Indexed by the `safepoint` field of `CallFunc` / `CallRt`.
     pub safepoints: Vec<MachSafepoint>,
     pub regalloc: FuncRegAllocWitness,
@@ -1826,6 +1835,7 @@ struct Sel<'a> {
     propagate: u32,
     propagate_used: bool,
     sp_next: u32,
+    skipped_safepoints: Vec<u32>,
     save_off: Vec<i32>,
     det: BlockLive,
     cur_b: usize,
@@ -1833,6 +1843,7 @@ struct Sel<'a> {
     /// Block laid out right after the current one (`u32::MAX` = none).
     next_block: u32,
     prims: Vec<PrimOp>,
+    jump_tables: Vec<JumpTable>,
     /// Inline match-context webs and the frame offset of their `BsMatchState` slots.
     webs: BsWebs,
     web_base: u32,
@@ -1841,6 +1852,8 @@ struct Sel<'a> {
     web_loc: Vec<Option<PhysLoc>>,
     /// Remaining bits established on this block's only incoming edge.
     bs_bound: Option<(u32, u64)>,
+    /// Heap match context established by a successful instruction in this block.
+    heap_context: Option<ValId>,
     /// Per program function: can never raise (`compute_nothrow`), so calls to it need no
     /// exception protocol.
     nothrow: &'a [bool],
@@ -1875,6 +1888,11 @@ fn next_safepoint(s: &mut Sel) -> u32 {
     let i = s.sp_next;
     s.sp_next += 1;
     i
+}
+
+fn skip_safepoint(s: &mut Sel) {
+    let index = next_safepoint(s);
+    s.skipped_safepoints.push(index);
 }
 
 fn vloc(s: &Sel, v: ValId) -> Result<MLoc, CompileError> {
@@ -7296,6 +7314,7 @@ fn forward_spill_loads(
     ri: &RegInfo,
     rejoin: &[(u32, u64)],
     num_labels: u32,
+    jump_tables: &[JumpTable],
 ) -> Vec<MachOp> {
     let sp = ri.sp;
     let rj_of = rejoin_table(rejoin);
@@ -7314,6 +7333,15 @@ fn forward_spill_loads(
     let mut poisoned = alloc::vec![false; rejoin.len()];
     let mut jmps = alloc::vec![0u32; rejoin.len()];
     let mut targeted = alloc::vec![false; num_labels as usize];
+    for table in jump_tables {
+        for &label in &table.targets {
+            targeted[label as usize] = true;
+            let i = rejoin_lookup(&rj_of, label);
+            if i != usize::MAX {
+                poisoned[i] = true;
+            }
+        }
+    }
     for op in ops {
         match op {
             MachOp::Jmp { label } => {
@@ -7979,6 +8007,7 @@ fn select_block(s: &mut Sel, b: usize) -> Result<(), CompileError> {
     let blk = &f.blocks[b];
     let fused = s.plan.fused[b];
     s.bs_bound = entry_bs_bound(s, b);
+    s.heap_context = None;
     let mut k = 0;
     while k < blk.instrs.len() {
         s.cur_k = k;
@@ -8043,7 +8072,7 @@ pub fn select_function(
     let content = web_base.saturating_add(32 * webs.count);
     let frame = frame_size_for(target, content);
     require(frame <= MAX_FRAME_BYTES, "stack frame too large")?;
-    let safepoints = map_safepoints(
+    let mut safepoints = map_safepoints(
         low,
         &plan.consts,
         &plan.raw_pos,
@@ -8072,16 +8101,19 @@ pub fn select_function(
         propagate: 0,
         propagate_used: false,
         sp_next: 0,
+        skipped_safepoints: Vec::new(),
         save_off,
         det: BlockLive::empty(),
         cur_b: 0,
         cur_k: 0,
         next_block: u32::MAX,
         prims: Vec::new(),
+        jump_tables: Vec::new(),
         webs,
         web_base,
         web_loc,
         bs_bound: None,
+        heap_context: None,
         nothrow,
         leaf_skip: u32::MAX,
         elide_leaf: false,
@@ -8177,7 +8209,12 @@ pub fn select_function(
         all.push(MachOp::FrameExit { frame });
         all.push(MachOp::Ret);
     }
-    let mut ops = forward_spill_loads(&peephole(&all, target), &ri, &s.rejoin, s.next_label);
+    if !s.skipped_safepoints.is_empty() {
+        omit_safepoints(&mut all, &mut safepoints, &s.skipped_safepoints);
+    }
+    let mut ops = forward_spill_loads(
+        &peephole(&all, target), &ri, &s.rejoin, s.next_label, &s.jump_tables,
+    );
     if target == Target::LinuxX86_64 {
         ops = sls_barriers(&ops);
     }
@@ -8191,11 +8228,39 @@ pub fn select_function(
         frame_size: frame,
         num_labels: s.next_label,
         ops,
+        jump_tables: s.jump_tables,
         safepoints,
         regalloc: wit,
         regalloc_source: source,
         prims: s.prims,
     })
+}
+
+/// Register allocation keeps the original safepoint numbering. Once selection
+/// proves a slow call unreachable, compact its maps and rewrite call indices.
+fn omit_safepoints(ops: &mut [MachOp], safepoints: &mut Vec<MachSafepoint>, skipped: &[u32]) {
+    let mut remap = alloc::vec![0; safepoints.len()];
+    for &index in skipped {
+        remap[index as usize] = NO_SAFEPOINT;
+    }
+    let original = core::mem::take(safepoints);
+    safepoints.reserve_exact(original.len() - skipped.len());
+    for (index, map) in original.into_iter().enumerate() {
+        if remap[index] != NO_SAFEPOINT {
+            remap[index] = safepoints.len() as u32;
+            safepoints.push(map);
+        }
+    }
+    for op in ops {
+        match op {
+            MachOp::CallFunc { safepoint, .. }
+            | MachOp::CallRt { safepoint, .. }
+            | MachOp::CallInd { safepoint, .. } if *safepoint != NO_SAFEPOINT => {
+                *safepoint = remap[*safepoint as usize];
+            }
+            _ => {}
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

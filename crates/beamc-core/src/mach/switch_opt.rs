@@ -1,4 +1,4 @@
-//! Pool adjacent switch edges and select compact, balanced comparisons for dense ranges.
+//! Pool adjacent switch edges, then select a jump table or balanced comparisons.
 
 use super::*;
 
@@ -61,8 +61,8 @@ pub(super) fn select(
     };
     let first = runs[0].first;
     let last = runs[runs.len() - 1].last;
-    let step = if kind == SwitchKind::Exact { 1 << crate::abi::SMALL_SHIFT } else { 1 };
-    let span = (i64::from(last) - i64::from(first)) as u64 / step + 1;
+    let shift = if kind == SwitchKind::Exact { crate::abi::SMALL_SHIFT } else { 0 };
+    let span = ((i64::from(last) - i64::from(first)) as u64 >> shift) + 1;
     let dense = span <= 2 * cases.len() as u64 && cases.len() >= 16;
     let full = dense && span == cases.len() as u64 && runs.len() > 4;
     let compressed = runs.len() <= cases.len() / 2;
@@ -71,6 +71,11 @@ pub(super) fn select(
     }
 
     let default_label = switch_edge(s, default, default_args)?;
+    // Charge four bytes per entry plus the bounds and dispatch sequence.
+    // Keep runs with few destinations on the comparison path.
+    if dense && 4 * span + 40 <= 9 * runs.len() as u64 {
+        return jump_table(s, cases, &runs, key, shift as u8, span as usize, default_label);
+    }
     let tmp = s.ri.s0;
     if kind == SwitchKind::Exact && (full || runs.len() < cases.len()) {
         tag_check(
@@ -120,6 +125,52 @@ pub(super) fn select(
         start = next_start;
         end = next_end;
     }
+    Ok(true)
+}
+
+fn jump_table(
+    s: &mut Sel,
+    cases: &[SwitchCase],
+    runs: &[Run],
+    key: u8,
+    shift: u8,
+    span: usize,
+    default: u32,
+) -> Result<bool, CompileError> {
+    let first = runs[0].first;
+    let index = s.ri.s0;
+    if shift != 0 {
+        tag_check(s, key, index, crate::abi::TAG_SMALL_MASK as i32, crate::abi::TAG_SMALL as i32, default);
+    }
+    emit(s, MachOp::MovRR { dst: index, src: key });
+    if first != 0 {
+        emit(s, MachOp::AluRI { op: AluOp::Sub, dst: index, imm: first });
+    }
+    let end = i64::from(runs[runs.len() - 1].last) - i64::from(first);
+    if end <= i64::from(i32::MAX) {
+        emit(s, MachOp::CmpRI { a: index, imm: end as i32 });
+    } else {
+        emit(s, MachOp::MovRI { dst: s.ri.s1, imm: end as u64 });
+        emit(s, MachOp::CmpRR { a: index, b: s.ri.s1 });
+    }
+    // Unsigned bounds on the unshifted difference reject lower values as
+    // well as upper values. Holes point to the ordinary default edge.
+    emit(s, MachOp::Jcc { cond: Cond::Ugt, label: default });
+    if shift != 0 {
+        emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: index, amt: shift });
+    }
+    let mut targets = alloc::vec![default; span];
+    for run in runs {
+        let case = &cases[run.case];
+        let label = switch_edge(s, case.target, &case.args)?;
+        let lo = ((i64::from(run.first) - i64::from(first)) >> shift) as usize;
+        let hi = ((i64::from(run.last) - i64::from(first)) >> shift) as usize;
+        targets[lo..=hi].fill(label);
+    }
+    let dispatch = new_label(s);
+    emit(s, MachOp::Label(dispatch));
+    emit(s, MachOp::TailJmpInd { reg: s.ri.s1 });
+    s.jump_tables.push(JumpTable { dispatch, targets });
     Ok(true)
 }
 
