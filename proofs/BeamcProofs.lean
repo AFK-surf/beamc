@@ -14,3 +14,8 @@ import BeamcProofs.Opt.NothrowSound
 import BeamcProofs.Opt.FactsSound
 import BeamcProofs.Opt.RegCheckSound
 import BeamcProofs.Opt.RegCheckInterf
+import BeamcProofs.Spec.Value
+import BeamcProofs.Spec.BeamSpec
+import BeamcProofs.Spec.SsaSpec
+import BeamcProofs.Spec.MachSpec
+import BeamcProofs.Frontend

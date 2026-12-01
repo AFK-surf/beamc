@@ -175,40 +175,131 @@ pub(crate) fn derr_n(msg: &str, n: u64) -> CompileError {
     CompileError::new("beam_decode", s)
 }
 
-struct RawChunks<'a> {
-    atu8: Option<&'a [u8]>,
-    atom: Option<&'a [u8]>,
-    code: Option<&'a [u8]>,
-    impt: Option<&'a [u8]>,
-    expt: Option<&'a [u8]>,
-    loct: Option<&'a [u8]>,
-    funt: Option<&'a [u8]>,
-    strt: Option<&'a [u8]>,
-    litt: Option<&'a [u8]>,
-    line: Option<&'a [u8]>,
-    recs: Option<&'a [u8]>,
-    meta: Option<&'a [u8]>,
-    attr: Option<&'a [u8]>,
-    cinf: Option<&'a [u8]>,
-    type_: Option<&'a [u8]>,
+/// Byte ranges `(start, len)` of the chunks the compiler reads, inside the `.beam` file.
+/// (Ranges instead of borrowed slices keep the chunk table free of borrows for Aeneas.)
+struct RawChunks {
+    atu8: Option<(usize, usize)>,
+    atom: Option<(usize, usize)>,
+    code: Option<(usize, usize)>,
+    impt: Option<(usize, usize)>,
+    expt: Option<(usize, usize)>,
+    loct: Option<(usize, usize)>,
+    funt: Option<(usize, usize)>,
+    strt: Option<(usize, usize)>,
+    litt: Option<(usize, usize)>,
+    line: Option<(usize, usize)>,
+    recs: Option<(usize, usize)>,
+    meta: Option<(usize, usize)>,
+    attr: Option<(usize, usize)>,
+    cinf: Option<(usize, usize)>,
+    type_: Option<(usize, usize)>,
 }
 
-fn set_chunk<'a>(slot: &mut Option<&'a [u8]>, data: &'a [u8]) -> Result<(), CompileError> {
+/// The bytes of a chunk range recorded by `split_chunks` (always in bounds).
+fn chunk_data(bytes: &[u8], c: Option<(usize, usize)>) -> Option<&[u8]> {
+    match c {
+        Some((start, len)) => Some(&bytes[start..start + len]),
+        None => None,
+    }
+}
+
+fn set_chunk(
+    slot: &mut Option<(usize, usize)>,
+    start: usize,
+    len: usize,
+) -> Result<(), CompileError> {
     if slot.is_some() {
         return Err(derr("duplicate chunk"));
     }
-    *slot = Some(data);
+    *slot = Some((start, len));
     Ok(())
 }
 
-fn split_chunks(bytes: &[u8]) -> Result<RawChunks<'_>, CompileError> {
-    if bytes.len() < 12 || &bytes[0..4] != b"FOR1" || &bytes[8..12] != b"BEAM" {
+/// Big-endian `u32` at `bytes[pos..pos + 4]` (caller guarantees `pos + 4 <= bytes.len()`).
+fn be32(bytes: &[u8], pos: usize) -> u32 {
+    ((bytes[pos] as u32) << 24)
+        | ((bytes[pos + 1] as u32) << 16)
+        | ((bytes[pos + 2] as u32) << 8)
+        | (bytes[pos + 3] as u32)
+}
+
+// IFF chunk identifiers as big-endian `u32`s.
+const ID_FOR1: u32 = 0x464F_5231; // "FOR1"
+const ID_BEAM: u32 = 0x4245_414D; // "BEAM"
+const ID_ATU8: u32 = 0x4174_5538; // "AtU8"
+const ID_ATOM: u32 = 0x4174_6F6D; // "Atom"
+const ID_CODE: u32 = 0x436F_6465; // "Code"
+const ID_IMPT: u32 = 0x496D_7054; // "ImpT"
+const ID_EXPT: u32 = 0x4578_7054; // "ExpT"
+const ID_LOCT: u32 = 0x4C6F_6354; // "LocT"
+const ID_FUNT: u32 = 0x4675_6E54; // "FunT"
+const ID_STRT: u32 = 0x5374_7254; // "StrT"
+const ID_LITT: u32 = 0x4C69_7454; // "LitT"
+const ID_LINE: u32 = 0x4C69_6E65; // "Line"
+const ID_RECS: u32 = 0x5265_6373; // "Recs"
+const ID_META: u32 = 0x4D65_7461; // "Meta"
+const ID_ATTR: u32 = 0x4174_7472; // "Attr"
+const ID_CINF: u32 = 0x4349_6E66; // "CInf"
+const ID_TYPE: u32 = 0x5479_7065; // "Type"
+
+/// Record the chunk whose header starts at `pos` (`pos < end`); returns the next position.
+fn split_chunk_at(
+    bytes: &[u8],
+    end: usize,
+    pos: usize,
+    chunks: &mut RawChunks,
+) -> Result<usize, CompileError> {
+    if end - pos < 8 {
+        return Err(rd_err("truncated chunk header", pos));
+    }
+    let id = be32(bytes, pos);
+    let len = be32(bytes, pos + 4) as usize;
+    let data_start = pos + 8;
+    if len > end - data_start {
+        return Err(rd_err("chunk size exceeds container", pos));
+    }
+    if id == ID_ATU8 {
+        set_chunk(&mut chunks.atu8, data_start, len)?;
+    } else if id == ID_ATOM {
+        set_chunk(&mut chunks.atom, data_start, len)?;
+    } else if id == ID_CODE {
+        set_chunk(&mut chunks.code, data_start, len)?;
+    } else if id == ID_IMPT {
+        set_chunk(&mut chunks.impt, data_start, len)?;
+    } else if id == ID_EXPT {
+        set_chunk(&mut chunks.expt, data_start, len)?;
+    } else if id == ID_LOCT {
+        set_chunk(&mut chunks.loct, data_start, len)?;
+    } else if id == ID_FUNT {
+        set_chunk(&mut chunks.funt, data_start, len)?;
+    } else if id == ID_STRT {
+        set_chunk(&mut chunks.strt, data_start, len)?;
+    } else if id == ID_LITT {
+        set_chunk(&mut chunks.litt, data_start, len)?;
+    } else if id == ID_LINE {
+        set_chunk(&mut chunks.line, data_start, len)?;
+    } else if id == ID_RECS {
+        set_chunk(&mut chunks.recs, data_start, len)?;
+    } else if id == ID_META {
+        set_chunk(&mut chunks.meta, data_start, len)?;
+    } else if id == ID_ATTR {
+        set_chunk(&mut chunks.attr, data_start, len)?;
+    } else if id == ID_CINF {
+        set_chunk(&mut chunks.cinf, data_start, len)?;
+    } else if id == ID_TYPE {
+        set_chunk(&mut chunks.type_, data_start, len)?;
+    }
+    // Other chunks (Dbgi, DbgB, Docs, ExCk, ...) carry no semantics for AOT compilation.
+    let padded = (len + 3) & !3usize;
+    let next = data_start + padded;
+    Ok(if next > end { end } else { next })
+}
+
+fn split_chunks(bytes: &[u8]) -> Result<RawChunks, CompileError> {
+    if bytes.len() < 12 || be32(bytes, 0) != ID_FOR1 || be32(bytes, 8) != ID_BEAM {
         return Err(derr("invalid FOR1/BEAM header"));
     }
-    let form_len = ((bytes[4] as usize) << 24)
-        | ((bytes[5] as usize) << 16)
-        | ((bytes[6] as usize) << 8)
-        | (bytes[7] as usize);
+    let form_len = be32(bytes, 4) as usize;
     if form_len < 4 || form_len > bytes.len() - 8 {
         return Err(derr("FOR1 size field exceeds file size"));
     }
@@ -230,62 +321,55 @@ fn split_chunks(bytes: &[u8]) -> Result<RawChunks<'_>, CompileError> {
         cinf: None,
         type_: None,
     };
+    // No `?` inside loops (Aeneas: no early return from loops): the first error is recorded
+    // and ends the loop. The same pattern is used by every loop of this module.
+    let mut err: Option<CompileError> = None;
     let mut pos = 12;
     while pos < end {
-        if end - pos < 8 {
-            return Err(rd_err("truncated chunk header", pos));
+        match split_chunk_at(bytes, end, pos, &mut chunks) {
+            Ok(next) => pos = next,
+            Err(e) => {
+                err = Some(e);
+                pos = end;
+            }
         }
-        let id = &bytes[pos..pos + 4];
-        let len = ((bytes[pos + 4] as usize) << 24)
-            | ((bytes[pos + 5] as usize) << 16)
-            | ((bytes[pos + 6] as usize) << 8)
-            | (bytes[pos + 7] as usize);
-        let data_start = pos + 8;
-        if len > end - data_start {
-            return Err(rd_err("chunk size exceeds container", pos));
-        }
-        let data = &bytes[data_start..data_start + len];
-        if id == b"AtU8" {
-            set_chunk(&mut chunks.atu8, data)?;
-        } else if id == b"Atom" {
-            set_chunk(&mut chunks.atom, data)?;
-        } else if id == b"Code" {
-            set_chunk(&mut chunks.code, data)?;
-        } else if id == b"ImpT" {
-            set_chunk(&mut chunks.impt, data)?;
-        } else if id == b"ExpT" {
-            set_chunk(&mut chunks.expt, data)?;
-        } else if id == b"LocT" {
-            set_chunk(&mut chunks.loct, data)?;
-        } else if id == b"FunT" {
-            set_chunk(&mut chunks.funt, data)?;
-        } else if id == b"StrT" {
-            set_chunk(&mut chunks.strt, data)?;
-        } else if id == b"LitT" {
-            set_chunk(&mut chunks.litt, data)?;
-        } else if id == b"Line" {
-            set_chunk(&mut chunks.line, data)?;
-        } else if id == b"Recs" {
-            set_chunk(&mut chunks.recs, data)?;
-        } else if id == b"Meta" {
-            set_chunk(&mut chunks.meta, data)?;
-        } else if id == b"Attr" {
-            set_chunk(&mut chunks.attr, data)?;
-        } else if id == b"CInf" {
-            set_chunk(&mut chunks.cinf, data)?;
-        } else if id == b"Type" {
-            set_chunk(&mut chunks.type_, data)?;
-        }
-        // Other chunks (Dbgi, DbgB, Docs, ExCk, ...) carry no semantics for AOT compilation.
-        let padded = (len + 3) & !3usize;
-        let next = data_start + padded;
-        pos = if next > end { end } else { next };
     }
-    Ok(chunks)
+    match err {
+        Some(e) => Err(e),
+        None => Ok(chunks),
+    }
 }
 
-fn parse_atoms(chunks: &RawChunks) -> Result<Vec<String>, CompileError> {
-    let (data, utf8) = match (chunks.atu8, chunks.atom) {
+/// One atom-table entry.
+fn parse_atom(r: &mut Reader, compact: bool, utf8: bool) -> Result<String, CompileError> {
+    let len = if compact {
+        match read_arg(r, 0)? {
+            BeamArg::Unsigned(n) => n as usize,
+            _ => return Err(rd_err("atom length must be u-tagged", r.pos)),
+        }
+    } else {
+        r.u8()? as usize
+    };
+    if len > 255 * 4 {
+        return Err(rd_err("atom too long", r.pos));
+    }
+    let raw = r.take(len)?;
+    if utf8 {
+        let v = to_vec(Some(raw));
+        match String::from_utf8(v) {
+            Ok(s) => Ok(s),
+            Err(_) => Err(rd_err("atom is not valid UTF-8", r.pos)),
+        }
+    } else {
+        Ok(etf::latin1_to_string(raw))
+    }
+}
+
+fn parse_atoms(bytes: &[u8], chunks: &RawChunks) -> Result<Vec<String>, CompileError> {
+    let (data, utf8) = match (
+        chunk_data(bytes, chunks.atu8),
+        chunk_data(bytes, chunks.atom),
+    ) {
         (Some(d), _) => (d, true),
         (None, Some(d)) => (d, false),
         (None, None) => return Err(derr("missing AtU8/Atom chunk")),
@@ -306,38 +390,24 @@ fn parse_atoms(chunks: &RawChunks) -> Result<Vec<String>, CompileError> {
         return Err(derr_n("invalid atom count", count));
     }
     let mut atoms = Vec::with_capacity(count as usize);
+    let mut err: Option<CompileError> = None;
     let mut i = 0;
     while i < count {
-        let len = if compact {
-            match read_arg(&mut r, 0)? {
-                BeamArg::Unsigned(n) => n as usize,
-                _ => return Err(rd_err("atom length must be u-tagged", r.pos)),
+        match parse_atom(&mut r, compact, utf8) {
+            Ok(s) => {
+                atoms.push(s);
+                i += 1;
             }
-        } else {
-            r.u8()? as usize
-        };
-        if len > 255 * 4 {
-            return Err(rd_err("atom too long", r.pos));
+            Err(e) => {
+                err = Some(e);
+                i = count;
+            }
         }
-        let raw = r.take(len)?;
-        let s = if utf8 {
-            let mut v = Vec::with_capacity(len);
-            let mut k = 0;
-            while k < raw.len() {
-                v.push(raw[k]);
-                k += 1;
-            }
-            match String::from_utf8(v) {
-                Ok(s) => s,
-                Err(_) => return Err(rd_err("atom is not valid UTF-8", r.pos)),
-            }
-        } else {
-            etf::latin1_to_string(raw)
-        };
-        atoms.push(s);
-        i += 1;
     }
-    Ok(atoms)
+    match err {
+        Some(e) => Err(e),
+        None => Ok(atoms),
+    }
 }
 
 fn atom_ref(raw: u32, atoms: &[String]) -> Result<u32, CompileError> {
@@ -347,57 +417,124 @@ fn atom_ref(raw: u32, atoms: &[String]) -> Result<u32, CompileError> {
     Ok(raw - 1)
 }
 
-fn parse_triples(data: &[u8], atoms: &[String]) -> Result<Vec<(u32, u32, u32)>, CompileError> {
+fn read_triple(r: &mut Reader) -> Result<(u32, u32, u32), CompileError> {
+    let a = r.u32()?;
+    let b = r.u32()?;
+    let c = r.u32()?;
+    Ok((a, b, c))
+}
+
+fn parse_triples(data: &[u8]) -> Result<Vec<(u32, u32, u32)>, CompileError> {
     let mut r = Reader::new(data);
     let n = r.u32()? as usize;
     if n > r.remaining() / 12 {
         return Err(derr("table count exceeds chunk size"));
     }
     let mut out = Vec::with_capacity(n);
+    let mut err: Option<CompileError> = None;
     let mut i = 0;
     while i < n {
-        let a = r.u32()?;
-        let b = r.u32()?;
-        let c = r.u32()?;
-        out.push((a, b, c));
-        i += 1;
+        match read_triple(&mut r) {
+            Ok(t) => {
+                out.push(t);
+                i += 1;
+            }
+            Err(e) => {
+                err = Some(e);
+                i = n;
+            }
+        }
     }
-    let _ = atoms;
-    Ok(out)
+    match err {
+        Some(e) => Err(e),
+        None => Ok(out),
+    }
+}
+
+fn export_entry(t: (u32, u32, u32), atoms: &[String]) -> Result<ExportEntry, CompileError> {
+    Ok(ExportEntry {
+        fun_atom: atom_ref(t.0, atoms)?,
+        arity: t.1,
+        label: t.2,
+    })
 }
 
 fn parse_exports(data: Option<&[u8]>, atoms: &[String]) -> Result<Vec<ExportEntry>, CompileError> {
     let mut out = Vec::new();
     if let Some(d) = data {
-        let t = parse_triples(d, atoms)?;
+        let t = parse_triples(d)?;
+        let mut err: Option<CompileError> = None;
         let mut i = 0;
         while i < t.len() {
-            out.push(ExportEntry {
-                fun_atom: atom_ref(t[i].0, atoms)?,
-                arity: t[i].1,
-                label: t[i].2,
-            });
-            i += 1;
+            match export_entry(t[i], atoms) {
+                Ok(e) => {
+                    out.push(e);
+                    i += 1;
+                }
+                Err(e) => {
+                    err = Some(e);
+                    i = t.len();
+                }
+            }
+        }
+        if let Some(e) = err {
+            return Err(e);
         }
     }
     Ok(out)
 }
 
+fn import_entry(t: (u32, u32, u32), atoms: &[String]) -> Result<ImportEntry, CompileError> {
+    Ok(ImportEntry {
+        mod_atom: atom_ref(t.0, atoms)?,
+        fun_atom: atom_ref(t.1, atoms)?,
+        arity: t.2,
+    })
+}
+
 fn parse_imports(data: Option<&[u8]>, atoms: &[String]) -> Result<Vec<ImportEntry>, CompileError> {
     let mut out = Vec::new();
     if let Some(d) = data {
-        let t = parse_triples(d, atoms)?;
+        let t = parse_triples(d)?;
+        let mut err: Option<CompileError> = None;
         let mut i = 0;
         while i < t.len() {
-            out.push(ImportEntry {
-                mod_atom: atom_ref(t[i].0, atoms)?,
-                fun_atom: atom_ref(t[i].1, atoms)?,
-                arity: t[i].2,
-            });
-            i += 1;
+            match import_entry(t[i], atoms) {
+                Ok(e) => {
+                    out.push(e);
+                    i += 1;
+                }
+                Err(e) => {
+                    err = Some(e);
+                    i = t.len();
+                }
+            }
+        }
+        if let Some(e) = err {
+            return Err(e);
         }
     }
     Ok(out)
+}
+
+fn read_fun_entry(r: &mut Reader, atoms: &[String]) -> Result<FunEntry, CompileError> {
+    let f = r.u32()?;
+    let arity = r.u32()?;
+    let label = r.u32()?;
+    let index = r.u32()?;
+    let num_free = r.u32()?;
+    let old_uniq = r.u32()?;
+    if num_free > arity {
+        return Err(derr("FunT entry has more free variables than arity"));
+    }
+    Ok(FunEntry {
+        fun_atom: atom_ref(f, atoms)?,
+        arity,
+        label,
+        index,
+        num_free,
+        old_uniq,
+    })
 }
 
 fn parse_funs(data: Option<&[u8]>, atoms: &[String]) -> Result<Vec<FunEntry>, CompileError> {
@@ -408,72 +545,121 @@ fn parse_funs(data: Option<&[u8]>, atoms: &[String]) -> Result<Vec<FunEntry>, Co
         if n > r.remaining() / 24 {
             return Err(derr("FunT count exceeds chunk size"));
         }
+        let mut err: Option<CompileError> = None;
         let mut i = 0;
         while i < n {
-            let f = r.u32()?;
-            let arity = r.u32()?;
-            let label = r.u32()?;
-            let index = r.u32()?;
-            let num_free = r.u32()?;
-            let old_uniq = r.u32()?;
-            if num_free > arity {
-                return Err(derr("FunT entry has more free variables than arity"));
+            match read_fun_entry(&mut r, atoms) {
+                Ok(f) => {
+                    out.push(f);
+                    i += 1;
+                }
+                Err(e) => {
+                    err = Some(e);
+                    i = n;
+                }
             }
-            out.push(FunEntry {
-                fun_atom: atom_ref(f, atoms)?,
-                arity,
-                label,
-                index,
-                num_free,
-                old_uniq,
-            });
-            i += 1;
+        }
+        if let Some(e) = err {
+            return Err(e);
         }
     }
     Ok(out)
 }
 
-fn parse_literals(data: Option<&[u8]>) -> Result<Vec<Vec<u8>>, CompileError> {
+fn read_literal(t: &mut Reader) -> Result<Vec<u8>, CompileError> {
+    let sz = t.u32()? as usize;
+    let bytes = t.take(sz)?;
+    Ok(to_vec(Some(bytes)))
+}
+
+/// The (uncompressed) literal table: `u32` count, then `u32`-size-prefixed ETF terms.
+fn parse_literal_table(table: &[u8]) -> Result<Vec<Vec<u8>>, CompileError> {
     let mut out = Vec::new();
-    let d = match data {
-        Some(d) => d,
-        None => return Ok(out),
-    };
-    let mut r = Reader::new(d);
-    let uncompressed_size = r.u32()? as usize;
-    let rest = r.take(r.remaining())?;
-    let owned: Vec<u8>;
-    let table: &[u8] = if uncompressed_size == 0 {
-        rest
-    } else {
-        if uncompressed_size > (1usize << 30) {
-            return Err(derr("LitT declared size too large"));
-        }
-        owned = inflate::zlib_decompress(rest, uncompressed_size)?;
-        &owned
-    };
     let mut t = Reader::new(table);
     let n = t.u32()? as usize;
     if n > t.remaining() / 4 {
         return Err(derr("LitT count exceeds chunk size"));
     }
+    let mut err: Option<CompileError> = None;
     let mut i = 0;
     while i < n {
-        let sz = t.u32()? as usize;
-        let bytes = t.take(sz)?;
-        let mut v = Vec::with_capacity(sz);
-        let mut k = 0;
-        while k < bytes.len() {
-            v.push(bytes[k]);
-            k += 1;
+        match read_literal(&mut t) {
+            Ok(v) => {
+                out.push(v);
+                i += 1;
+            }
+            Err(e) => {
+                err = Some(e);
+                i = n;
+            }
         }
-        out.push(v);
-        i += 1;
+    }
+    if let Some(e) = err {
+        return Err(e);
     }
     if !t.at_end() {
         return Err(derr("trailing bytes in LitT"));
     }
     Ok(out)
+}
+
+fn parse_literals(data: Option<&[u8]>) -> Result<Vec<Vec<u8>>, CompileError> {
+    let d = match data {
+        Some(d) => d,
+        None => return Ok(Vec::new()),
+    };
+    let mut r = Reader::new(d);
+    let uncompressed_size = r.u32()? as usize;
+    let rest = r.take(r.remaining())?;
+    if uncompressed_size == 0 {
+        parse_literal_table(rest)
+    } else {
+        if uncompressed_size > (1usize << 30) {
+            return Err(derr("LitT declared size too large"));
+        }
+        let owned = inflate::zlib_decompress(rest, uncompressed_size)?;
+        parse_literal_table(&owned)
+    }
+}
+
+/// One `Line` chunk item: updates the current file, or appends a line entry (`Ok(true)`).
+fn line_item(
+    r: &mut Reader,
+    cur_file: &mut u32,
+    lines: &mut Vec<LineEntry>,
+) -> Result<bool, CompileError> {
+    let at = r.pos;
+    match read_arg(r, 0)? {
+        BeamArg::Atom(f) => {
+            // `a`-tagged file index (1-based atom decoding turned it into f = idx - 1).
+            *cur_file = f + 1;
+            Ok(false)
+        }
+        BeamArg::Nil => {
+            *cur_file = 0;
+            Ok(false)
+        }
+        BeamArg::LiteralInt(l) => {
+            if l < 0 || l > u32::MAX as i64 {
+                return Err(rd_err("invalid line number", at));
+            }
+            lines.push(LineEntry {
+                file_idx: *cur_file,
+                line: l as u32,
+            });
+            Ok(true)
+        }
+        _ => Err(rd_err("invalid Line item", at)),
+    }
+}
+
+fn line_file_name(r: &mut Reader) -> Result<String, CompileError> {
+    let len = r.u16()? as usize;
+    let raw = r.take(len)?;
+    match String::from_utf8(to_vec(Some(raw))) {
+        Ok(s) => Ok(s),
+        Err(_) => Err(derr("Line file name is not valid UTF-8")),
+    }
 }
 
 fn parse_lines(
@@ -506,54 +692,94 @@ fn parse_lines(
         return Err(derr("Line chunk counts exceed chunk size"));
     }
     let mut cur_file: u32 = 0;
+    let mut err: Option<CompileError> = None;
     let mut got: u64 = 0;
     while got < num_lines {
-        let at = r.pos;
-        match read_arg(&mut r, 0)? {
-            BeamArg::Atom(f) => {
-                // `a`-tagged file index (1-based atom decoding turned it into f = idx - 1).
-                cur_file = f + 1;
+        match line_item(&mut r, &mut cur_file, &mut lines) {
+            Ok(true) => got += 1,
+            Ok(false) => {}
+            Err(e) => {
+                err = Some(e);
+                got = num_lines;
             }
-            BeamArg::Nil => {
-                cur_file = 0;
-            }
-            BeamArg::LiteralInt(l) => {
-                if l < 0 || l > u32::MAX as i64 {
-                    return Err(rd_err("invalid line number", at));
-                }
-                lines.push(LineEntry {
-                    file_idx: cur_file,
-                    line: l as u32,
-                });
-                got += 1;
-            }
-            _ => return Err(rd_err("invalid Line item", at)),
         }
+    }
+    if let Some(e) = err {
+        return Err(e);
     }
     let mut k = 0;
     while k < num_fnames {
-        let len = r.u16()? as usize;
-        let raw = r.take(len)?;
-        let mut v = Vec::with_capacity(len);
-        let mut j = 0;
-        while j < raw.len() {
-            v.push(raw[j]);
-            j += 1;
+        match line_file_name(&mut r) {
+            Ok(s) => {
+                files.push(s);
+                k += 1;
+            }
+            Err(e) => {
+                err = Some(e);
+                k = num_fnames;
+            }
         }
-        match String::from_utf8(v) {
-            Ok(s) => files.push(s),
-            Err(_) => return Err(derr("Line file name is not valid UTF-8")),
-        }
-        k += 1;
     }
+    if let Some(e) = err {
+        return Err(e);
+    }
+    let mut bad = false;
     let mut i = 0;
     while i < lines.len() {
         if lines[i].file_idx as usize >= files.len() {
-            return Err(derr("Line item references unknown file"));
+            bad = true;
+            i = lines.len();
+        } else {
+            i += 1;
         }
-        i += 1;
+    }
+    if bad {
+        return Err(derr("Line item references unknown file"));
     }
     Ok((lines, files))
+}
+
+/// Field `j / 2` of a `Recs` entry: its name atom and optional default value.
+// Match guards are avoided on purpose (Charon/Aeneas cannot expand them on borrowed enums).
+#[allow(clippy::collapsible_match)]
+fn record_field(
+    list: &[BeamArg],
+    j: usize,
+    atoms: &[String],
+    at: usize,
+) -> Result<(u32, Option<BeamArg>), CompileError> {
+    let name = match &list[j] {
+        BeamArg::Atom(a) => {
+            if (*a as usize) < atoms.len() {
+                *a
+            } else {
+                return Err(rd_err("Recs field name must be an atom", at));
+            }
+        }
+        _ => return Err(rd_err("Recs field name must be an atom", at)),
+    };
+    let dv = match &list[j + 1] {
+        BeamArg::Unsigned(u) => {
+            if *u == 0 {
+                None
+            } else {
+                return Err(rd_err("invalid Recs default value", at));
+            }
+        }
+        BeamArg::LiteralInt(v) => Some(BeamArg::LiteralInt(*v)),
+        BeamArg::BigInt(b) => Some(BeamArg::BigInt(b.clone())),
+        BeamArg::Atom(a) => {
+            if *a as usize >= atoms.len() {
+                return Err(rd_err("Recs default atom out of range", at));
+            }
+            Some(BeamArg::Atom(*a))
+        }
+        BeamArg::Nil => Some(BeamArg::Nil),
+        BeamArg::LiteralRef(l) => Some(BeamArg::LiteralRef(*l)),
+        BeamArg::FloatBits(f) => Some(BeamArg::FloatBits(*f)),
+        _ => return Err(rd_err("invalid Recs default value", at)),
+    };
+    Ok((name, dv))
 }
 
 /// Field names and optional defaults of one `Recs` entry (`[Name, Default, ...]`).
@@ -564,31 +790,79 @@ fn parse_record_fields(
 ) -> Result<(Vec<u32>, Vec<Option<BeamArg>>), CompileError> {
     let mut field_atoms = Vec::with_capacity(list.len() / 2);
     let mut field_defaults = Vec::with_capacity(list.len() / 2);
+    let mut err: Option<CompileError> = None;
     let mut j = 0;
     while j + 1 < list.len() {
-        match list[j] {
-            BeamArg::Atom(a) if (a as usize) < atoms.len() => field_atoms.push(a),
-            _ => return Err(rd_err("Recs field name must be an atom", at)),
-        }
-        let dv = match &list[j + 1] {
-            BeamArg::Unsigned(0) => None,
-            BeamArg::LiteralInt(v) => Some(BeamArg::LiteralInt(*v)),
-            BeamArg::BigInt(b) => Some(BeamArg::BigInt(b.clone())),
-            BeamArg::Atom(a) => {
-                if *a as usize >= atoms.len() {
-                    return Err(rd_err("Recs default atom out of range", at));
-                }
-                Some(BeamArg::Atom(*a))
+        match record_field(list, j, atoms, at) {
+            Ok((name, dv)) => {
+                field_atoms.push(name);
+                field_defaults.push(dv);
+                j += 2;
             }
-            BeamArg::Nil => Some(BeamArg::Nil),
-            BeamArg::LiteralRef(l) => Some(BeamArg::LiteralRef(*l)),
-            BeamArg::FloatBits(f) => Some(BeamArg::FloatBits(*f)),
-            _ => return Err(rd_err("invalid Recs default value", at)),
-        };
-        field_defaults.push(dv);
-        j += 2;
+            Err(e) => {
+                err = Some(e);
+                j = list.len();
+            }
+        }
     }
-    Ok((field_atoms, field_defaults))
+    match err {
+        Some(e) => Err(e),
+        None => Ok((field_atoms, field_defaults)),
+    }
+}
+
+/// Is `a` an in-range atom naming `true` (`Ok(true)`) or `false` (`Ok(false)`)?
+fn record_exported_flag(a: &BeamArg, atoms: &[String], at: usize) -> Result<bool, CompileError> {
+    if let BeamArg::Atom(i) = a {
+        if (*i as usize) < atoms.len() {
+            if atoms[*i as usize] == "true" {
+                return Ok(true);
+            }
+            if atoms[*i as usize] == "false" {
+                return Ok(false);
+            }
+        }
+    }
+    Err(rd_err("Recs exported flag must be a boolean", at))
+}
+
+/// One `Recs` entry (encoded as a `call_last` instruction).
+// Match guards are avoided on purpose (Charon/Aeneas cannot expand them on borrowed enums).
+#[allow(clippy::collapsible_match)]
+fn parse_record(r: &mut Reader, atoms: &[String]) -> Result<NativeRecordDef, CompileError> {
+    let at = r.pos;
+    let opc = r.u8()?;
+    if opc as u16 != opcodes::OP_CALL_LAST {
+        return Err(rd_err("Recs entry must be encoded as call_last", at));
+    }
+    let name = read_arg(r, 0)?;
+    let exp = read_arg(r, 0)?;
+    let fields = read_arg(r, 0)?;
+    let name_atom = match name {
+        BeamArg::Atom(a) => {
+            if (a as usize) < atoms.len() {
+                a
+            } else {
+                return Err(rd_err("Recs record name must be an atom", at));
+            }
+        }
+        _ => return Err(rd_err("Recs record name must be an atom", at)),
+    };
+    let exported = record_exported_flag(&exp, atoms, at)?;
+    let list = match fields {
+        BeamArg::List(l) => l,
+        _ => return Err(rd_err("Recs field list missing", at)),
+    };
+    if list.len() % 2 != 0 {
+        return Err(rd_err("Recs field list must have key/value pairs", at));
+    }
+    let (field_atoms, field_defaults) = parse_record_fields(&list, atoms, at)?;
+    Ok(NativeRecordDef {
+        name_atom,
+        exported,
+        field_atoms,
+        field_defaults,
+    })
 }
 
 fn parse_records(
@@ -611,48 +885,23 @@ fn parse_records(
         return Err(derr("Recs counts exceed chunk size"));
     }
     let mut seen_fields: u64 = 0;
+    let mut err: Option<CompileError> = None;
     let mut i = 0;
     while i < n {
-        let at = r.pos;
-        let opc = r.u8()?;
-        if opc as u16 != opcodes::OP_CALL_LAST {
-            return Err(rd_err("Recs entry must be encoded as call_last", at));
-        }
-        let name = read_arg(&mut r, 0)?;
-        let exp = read_arg(&mut r, 0)?;
-        let fields = read_arg(&mut r, 0)?;
-        let name_atom = match name {
-            BeamArg::Atom(a) if (a as usize) < atoms.len() => a,
-            _ => return Err(rd_err("Recs record name must be an atom", at)),
-        };
-        let exported = match exp {
-            BeamArg::Atom(a) if (a as usize) < atoms.len() => {
-                if atoms[a as usize] == "true" {
-                    true
-                } else if atoms[a as usize] == "false" {
-                    false
-                } else {
-                    return Err(rd_err("Recs exported flag must be a boolean", at));
-                }
+        match parse_record(&mut r, atoms) {
+            Ok(record) => {
+                seen_fields += record.field_atoms.len() as u64;
+                out.push(record);
+                i += 1;
             }
-            _ => return Err(rd_err("Recs exported flag must be a boolean", at)),
-        };
-        let list = match fields {
-            BeamArg::List(l) => l,
-            _ => return Err(rd_err("Recs field list missing", at)),
-        };
-        if list.len() % 2 != 0 {
-            return Err(rd_err("Recs field list must have key/value pairs", at));
+            Err(e) => {
+                err = Some(e);
+                i = n;
+            }
         }
-        let (field_atoms, field_defaults) = parse_record_fields(&list, atoms, at)?;
-        seen_fields += field_atoms.len() as u64;
-        out.push(NativeRecordDef {
-            name_atom,
-            exported,
-            field_atoms,
-            field_defaults,
-        });
-        i += 1;
+    }
+    if let Some(e) = err {
+        return Err(e);
     }
     if seen_fields != total_fields {
         return Err(derr("Recs field count mismatch"));
@@ -663,12 +912,57 @@ fn parse_records(
 /// Read `n` compact-term operands.
 fn read_args(r: &mut Reader, n: u8) -> Result<Vec<BeamArg>, CompileError> {
     let mut args = Vec::with_capacity(n as usize);
+    let mut err: Option<CompileError> = None;
     let mut k = 0;
     while k < n {
-        args.push(read_arg(r, 0)?);
-        k += 1;
+        match read_arg(r, 0) {
+            Ok(a) => {
+                args.push(a);
+                k += 1;
+            }
+            Err(e) => {
+                err = Some(e);
+                k = n;
+            }
+        }
     }
-    Ok(args)
+    match err {
+        Some(e) => Err(e),
+        None => Ok(args),
+    }
+}
+
+/// One generic instruction of the `Code` chunk.
+fn parse_instr(r: &mut Reader, max_opcode: u32) -> Result<BeamInstr, CompileError> {
+    let at = r.pos;
+    let opc = r.u8()? as u32;
+    let info = match opcodes::op_info(opc) {
+        Some(i) => i,
+        None => return Err(rd_err("unknown opcode", at)),
+    };
+    if opc > max_opcode {
+        return Err(rd_err("opcode exceeds Code header max_opcode", at));
+    }
+    let args = read_args(r, info.arity)?;
+    Ok(BeamInstr {
+        opcode: opc as u16,
+        args,
+    })
+}
+
+/// Append the next instruction of the `Code` chunk; `Ok(true)` after `int_code_end`.
+fn parse_code_step(
+    r: &mut Reader,
+    max_opcode: u32,
+    code: &mut Vec<BeamInstr>,
+) -> Result<bool, CompileError> {
+    if r.at_end() {
+        return Err(derr("Code chunk ends without int_code_end"));
+    }
+    let ins = parse_instr(r, max_opcode)?;
+    let end = ins.opcode == opcodes::OP_INT_CODE_END;
+    code.push(ins);
+    Ok(end)
 }
 
 fn parse_code(data: &[u8]) -> Result<(Vec<BeamInstr>, u32, u32, u32, u32), CompileError> {
@@ -692,45 +986,63 @@ fn parse_code(data: &[u8]) -> Result<(Vec<BeamInstr>, u32, u32, u32, u32), Compi
     }
     r.pos = 4 + header_size;
     let mut code = Vec::new();
+    let mut err: Option<CompileError> = None;
     let mut ended = false;
     while !ended {
-        if r.at_end() {
-            return Err(derr("Code chunk ends without int_code_end"));
-        }
-        let at = r.pos;
-        let opc = r.u8()? as u32;
-        let info = match opcodes::op_info(opc) {
-            Some(i) => i,
-            None => return Err(rd_err("unknown opcode", at)),
-        };
-        if opc > max_opcode {
-            return Err(rd_err("opcode exceeds Code header max_opcode", at));
-        }
-        let args = read_args(&mut r, info.arity)?;
-        code.push(BeamInstr {
-            opcode: opc as u16,
-            args,
-        });
-        if opc as u16 == opcodes::OP_INT_CODE_END {
-            ended = true;
+        match parse_code_step(&mut r, max_opcode, &mut code) {
+            Ok(end) => ended = end,
+            Err(e) => {
+                err = Some(e);
+                ended = true;
+            }
         }
     }
-    // Only alignment padding may follow int_code_end.
-    while !r.at_end() {
-        if r.u8()? != 0 {
-            return Err(rd_err("non-padding bytes after int_code_end", r.pos - 1));
+    if let Some(e) = err {
+        return Err(e);
+    }
+    // Only alignment padding may follow int_code_end (`r` is not at its end inside the
+    // loop, so the byte is read directly).
+    let mut bad = false;
+    while !bad && !r.at_end() {
+        if r.data[r.pos] != 0 {
+            bad = true;
         }
+        r.pos += 1;
+    }
+    if bad {
+        return Err(rd_err("non-padding bytes after int_code_end", r.pos - 1));
     }
     Ok((code, max_opcode, label_count, function_count, format))
 }
 
 fn find_atom(atoms: &[String], name: &str) -> Option<u32> {
+    let mut found = None;
     let mut i = 0;
     while i < atoms.len() {
         if atoms[i] == name {
-            return Some(i as u32);
+            found = Some(i as u32);
+            i = atoms.len();
+        } else {
+            i += 1;
         }
-        i += 1;
+    }
+    found
+}
+
+/// `{F, A}` with `F` an atom of the module and `0 <= A <= 255`, as `(atom index, A)`.
+fn fa_pair(t: &etf::EtfTerm, node: u32, atoms: &[String]) -> Option<(u32, u32)> {
+    if let etf::EtfNode::Tuple(el) = &t.nodes[node as usize] {
+        if el.len() == 2 {
+            if let etf::EtfNode::Atom(f) = &t.nodes[el[0] as usize] {
+                if let etf::EtfNode::Int(a) = &t.nodes[el[1] as usize] {
+                    if *a >= 0 && *a <= 255 {
+                        if let Some(fi) = find_atom(atoms, f) {
+                            return Some((fi, *a as u32));
+                        }
+                    }
+                }
+            }
+        }
     }
     None
 }
@@ -744,38 +1056,63 @@ fn fa_list(
 ) -> Result<(), CompileError> {
     let mut cur = list;
     let mut steps: usize = 0;
+    let mut bad = false;
     let mut done = false;
     while !done {
         steps += 1;
         if steps > t.nodes.len() {
-            return Err(derr("malformed attribute list"));
-        }
-        match &t.nodes[cur as usize] {
-            etf::EtfNode::Nil => done = true,
-            etf::EtfNode::Cons { head, tail } => {
-                if let etf::EtfNode::Tuple(el) = &t.nodes[*head as usize] {
-                    if el.len() == 2 {
-                        if let (etf::EtfNode::Atom(f), etf::EtfNode::Int(a)) =
-                            (&t.nodes[el[0] as usize], &t.nodes[el[1] as usize])
-                        {
-                            if *a >= 0 && *a <= 255 {
-                                if let Some(fi) = find_atom(atoms, f) {
-                                    out.push((fi, *a as u32));
-                                }
-                            }
-                        }
+            bad = true;
+            done = true;
+        } else {
+            match &t.nodes[cur as usize] {
+                etf::EtfNode::Nil => done = true,
+                etf::EtfNode::Cons { head, tail } => {
+                    if let Some(p) = fa_pair(t, *head, atoms) {
+                        out.push(p);
                     }
+                    cur = *tail;
                 }
-                cur = *tail;
+                _ => {
+                    bad = true;
+                    done = true;
+                }
             }
-            _ => return Err(derr("malformed attribute list")),
         }
+    }
+    if bad {
+        return Err(derr("malformed attribute list"));
     }
     Ok(())
 }
 
 /// `(on_load, nifs)` extracted from the `Attr` chunk.
 type AttrScan = (Option<(u32, u32)>, Vec<(u32, u32)>);
+
+/// One `{Key, Value}` element of the `Attr` proplist: records `on_load` / `nifs`.
+fn scan_attribute(
+    t: &etf::EtfTerm,
+    node: u32,
+    atoms: &[String],
+    on_load: &mut Option<(u32, u32)>,
+    nifs: &mut Vec<(u32, u32)>,
+) -> Result<(), CompileError> {
+    if let etf::EtfNode::Tuple(el) = &t.nodes[node as usize] {
+        if el.len() == 2 {
+            if let etf::EtfNode::Atom(k) = &t.nodes[el[0] as usize] {
+                if k == "on_load" {
+                    let mut v = Vec::new();
+                    fa_list(t, el[1], atoms, &mut v)?;
+                    if !v.is_empty() {
+                        *on_load = Some(v[0]);
+                    }
+                } else if k == "nifs" {
+                    fa_list(t, el[1], atoms, nifs)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Scan the `Attr` proplist for `on_load` and `nifs`.
 fn scan_attributes(attr: &[u8], atoms: &[String]) -> Result<AttrScan, CompileError> {
@@ -787,36 +1124,36 @@ fn scan_attributes(attr: &[u8], atoms: &[String]) -> Result<AttrScan, CompileErr
     let t = etf::decode_etf(attr)?;
     let mut cur = t.root;
     let mut steps: usize = 0;
+    let mut err: Option<CompileError> = None;
     let mut done = false;
     while !done {
         steps += 1;
         if steps > t.nodes.len() {
-            return Err(derr("malformed Attr chunk"));
-        }
-        match &t.nodes[cur as usize] {
-            etf::EtfNode::Nil => done = true,
-            etf::EtfNode::Cons { head, tail } => {
-                if let etf::EtfNode::Tuple(el) = &t.nodes[*head as usize] {
-                    if el.len() == 2 {
-                        if let etf::EtfNode::Atom(k) = &t.nodes[el[0] as usize] {
-                            if k == "on_load" {
-                                let mut v = Vec::new();
-                                fa_list(&t, el[1], atoms, &mut v)?;
-                                if !v.is_empty() {
-                                    on_load = Some(v[0]);
-                                }
-                            } else if k == "nifs" {
-                                fa_list(&t, el[1], atoms, &mut nifs)?;
-                            }
+            err = Some(derr("malformed Attr chunk"));
+            done = true;
+        } else {
+            match &t.nodes[cur as usize] {
+                etf::EtfNode::Nil => done = true,
+                etf::EtfNode::Cons { head, tail } => {
+                    match scan_attribute(&t, *head, atoms, &mut on_load, &mut nifs) {
+                        Ok(()) => cur = *tail,
+                        Err(e) => {
+                            err = Some(e);
+                            done = true;
                         }
                     }
                 }
-                cur = *tail;
+                _ => {
+                    err = Some(derr("malformed Attr chunk"));
+                    done = true;
+                }
             }
-            _ => return Err(derr("malformed Attr chunk")),
         }
     }
-    Ok((on_load, nifs))
+    match err {
+        Some(e) => Err(e),
+        None => Ok((on_load, nifs)),
+    }
 }
 
 fn to_vec(d: Option<&[u8]>) -> Vec<u8> {
@@ -834,8 +1171,8 @@ fn to_vec(d: Option<&[u8]>) -> Vec<u8> {
 /// Decode an OTP 29 `.beam` IFF file into a validated `BeamModule`.
 pub fn decode_module(bytes: &[u8]) -> Result<BeamModule, CompileError> {
     let chunks = split_chunks(bytes)?;
-    let atoms = parse_atoms(&chunks)?;
-    let code_data = match chunks.code {
+    let atoms = parse_atoms(bytes, &chunks)?;
+    let code_data = match chunk_data(bytes, chunks.code) {
         Some(c) => c,
         None => return Err(derr("missing Code chunk")),
     };
@@ -843,16 +1180,16 @@ pub fn decode_module(bytes: &[u8]) -> Result<BeamModule, CompileError> {
         return Err(derr("missing ImpT/ExpT chunk"));
     }
     let (code, max_opcode, label_count, function_count, code_format) = parse_code(code_data)?;
-    let exports = parse_exports(chunks.expt, &atoms)?;
-    let locals = parse_exports(chunks.loct, &atoms)?;
-    let imports = parse_imports(chunks.impt, &atoms)?;
-    let funs = parse_funs(chunks.funt, &atoms)?;
-    let literals = parse_literals(chunks.litt)?;
-    let (lines, line_files) = parse_lines(chunks.line, &atoms[0])?;
-    let records = parse_records(chunks.recs, &atoms)?;
-    let meta_chunk = to_vec(chunks.meta);
-    let attr_chunk = to_vec(chunks.attr);
-    let cinf_chunk = to_vec(chunks.cinf);
+    let exports = parse_exports(chunk_data(bytes, chunks.expt), &atoms)?;
+    let locals = parse_exports(chunk_data(bytes, chunks.loct), &atoms)?;
+    let imports = parse_imports(chunk_data(bytes, chunks.impt), &atoms)?;
+    let funs = parse_funs(chunk_data(bytes, chunks.funt), &atoms)?;
+    let literals = parse_literals(chunk_data(bytes, chunks.litt))?;
+    let (lines, line_files) = parse_lines(chunk_data(bytes, chunks.line), &atoms[0])?;
+    let records = parse_records(chunk_data(bytes, chunks.recs), &atoms)?;
+    let meta_chunk = to_vec(chunk_data(bytes, chunks.meta));
+    let attr_chunk = to_vec(chunk_data(bytes, chunks.attr));
+    let cinf_chunk = to_vec(chunk_data(bytes, chunks.cinf));
     if !meta_chunk.is_empty() {
         etf::decode_etf(&meta_chunk)?;
     }
@@ -869,13 +1206,13 @@ pub fn decode_module(bytes: &[u8]) -> Result<BeamModule, CompileError> {
         literals,
         records,
         lines,
-        type_chunk: to_vec(chunks.type_),
+        type_chunk: to_vec(chunk_data(bytes, chunks.type_)),
         code,
         max_opcode,
         label_count,
         function_count,
         locals,
-        strings: to_vec(chunks.strt),
+        strings: to_vec(chunk_data(bytes, chunks.strt)),
         line_files,
         meta_chunk,
         attr_chunk,

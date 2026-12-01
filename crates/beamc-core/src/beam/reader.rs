@@ -42,13 +42,30 @@ pub fn push_u64(s: &mut String, v: u64) {
         return;
     }
     while x > 0 {
-        digits[n] = b'0' + (x % 10) as u8;
+        digits[n] = (x % 10) as u8;
         x /= 10;
         n += 1;
     }
     while n > 0 {
-        s.push(digits[n - 1] as char);
+        s.push(digit_char(digits[n - 1]));
         n -= 1;
+    }
+}
+
+/// ASCII character of a decimal digit `d` (`d <= 9`); an explicit `match` instead of a
+/// `u8 as char` cast keeps the function inside the Charon/Aeneas-extractable subset.
+fn digit_char(d: u8) -> char {
+    match d {
+        0 => '0',
+        1 => '1',
+        2 => '2',
+        3 => '3',
+        4 => '4',
+        5 => '5',
+        6 => '6',
+        7 => '7',
+        8 => '8',
+        _ => '9',
     }
 }
 
@@ -113,6 +130,19 @@ pub enum RawVal {
 
 /// Decode the integer payload of a compact term whose first byte `b` was already consumed.
 pub fn read_int_payload(r: &mut Reader, b: u8, tag: u8) -> Result<RawVal, CompileError> {
+    read_int_payload_at(r, b, tag, false)
+}
+
+/// `read_int_payload`; `nested` is set while decoding the `u`-tagged byte count of a
+/// bignum, which must itself be a short (non-bignum) encoding: `beam_asm` always emits it
+/// that way, and allowing a nested bignum would let a hostile chain of `0xF8` bytes recurse
+/// once per input byte (stack exhaustion).
+fn read_int_payload_at(
+    r: &mut Reader,
+    b: u8,
+    tag: u8,
+    nested: bool,
+) -> Result<RawVal, CompileError> {
     if (b & 0x08) == 0 {
         let v = (b >> 4) as u64;
         return Ok(if tag == TAG_I {
@@ -133,11 +163,14 @@ pub fn read_int_payload(r: &mut Reader, b: u8, tag: u8) -> Result<RawVal, Compil
     let len_code = (b >> 5) as usize;
     let len: usize = if len_code == 7 {
         let start = r.pos;
+        if nested {
+            return Err(rd_err("invalid bignum length", start));
+        }
         let lb = r.u8()?;
         if (lb & 0x07) != TAG_U {
             return Err(rd_err("bignum length must be u-tagged", start));
         }
-        let inner = read_int_payload(r, lb, TAG_U)?;
+        let inner = read_int_payload_at(r, lb, TAG_U, true)?;
         match inner {
             RawVal::Small(n) => {
                 if n > (1u64 << 24) {
@@ -224,6 +257,16 @@ fn to_u32(v: u64, at: usize) -> Result<u32, CompileError> {
     }
 }
 
+/// One `(kind, count)` item of an extended allocation list.
+fn read_alloc_item(r: &mut Reader, at: usize) -> Result<(u32, u32), CompileError> {
+    let kind = read_u_small(r)?;
+    let count = read_u_small(r)?;
+    if kind > 2 {
+        return Err(rd_err("invalid allocation list kind", at));
+    }
+    Ok((kind as u32, to_u32(count, at)?))
+}
+
 /// Decode one compact-term operand. Atom operands are converted to **0-based** indices into
 /// `BeamModule::atoms` (BEAM atom index 0 is `[]` and becomes `BeamArg::Nil`).
 pub fn read_arg(r: &mut Reader, depth: u32) -> Result<BeamArg, CompileError> {
@@ -255,12 +298,26 @@ pub fn read_arg(r: &mut Reader, depth: u32) -> Result<BeamArg, CompileError> {
                     return Err(rd_err("extended list length exceeds code size", at));
                 }
                 let mut elems = Vec::with_capacity(n as usize);
+                // No `?` inside the loop (Aeneas: no early return from loops): the first
+                // error is recorded and stops the loop.
+                let mut err: Option<CompileError> = None;
                 let mut i = 0;
                 while i < n {
-                    elems.push(read_arg(r, depth + 1)?);
-                    i += 1;
+                    match read_arg(r, depth + 1) {
+                        Ok(a) => {
+                            elems.push(a);
+                            i += 1;
+                        }
+                        Err(e) => {
+                            err = Some(e);
+                            i = n;
+                        }
+                    }
                 }
-                Ok(BeamArg::List(elems))
+                match err {
+                    Some(e) => Err(e),
+                    None => Ok(BeamArg::List(elems)),
+                }
             }
             2 => {
                 let v = read_u_small(r)?;
@@ -272,23 +329,35 @@ pub fn read_arg(r: &mut Reader, depth: u32) -> Result<BeamArg, CompileError> {
                     return Err(rd_err("allocation list length exceeds code size", at));
                 }
                 let mut items = Vec::with_capacity(n as usize);
+                let mut err: Option<CompileError> = None;
                 let mut i = 0;
                 while i < n {
-                    let kind = read_u_small(r)?;
-                    let count = read_u_small(r)?;
-                    if kind > 2 {
-                        return Err(rd_err("invalid allocation list kind", at));
+                    match read_alloc_item(r, at) {
+                        Ok(item) => {
+                            items.push(item);
+                            i += 1;
+                        }
+                        Err(e) => {
+                            err = Some(e);
+                            i = n;
+                        }
                     }
-                    items.push((kind as u32, to_u32(count, at)?));
-                    i += 1;
                 }
-                Ok(BeamArg::AllocList(items))
+                match err {
+                    Some(e) => Err(e),
+                    None => Ok(BeamArg::AllocList(items)),
+                }
             }
             4 => {
                 let v = read_u_small(r)?;
                 Ok(BeamArg::LiteralRef(to_u32(v, at)?))
             }
             5 => {
+                // Same nesting guard as extended lists: a hostile chain of `z`/5 prefixes
+                // would otherwise recurse once per input byte (stack exhaustion).
+                if depth >= MAX_ARG_DEPTH {
+                    return Err(rd_err("type-tagged operand nested too deeply", at));
+                }
                 let inner = read_arg(r, depth + 1)?;
                 let ty = read_u_small(r)?;
                 let type_idx = to_u32(ty, at)?;
@@ -335,5 +404,59 @@ pub fn read_arg(r: &mut Reader, depth: u32) -> Result<BeamArg, CompileError> {
             TAG_F => Ok(BeamArg::Label(to_u32(v, at)?)),
             _ => Ok(BeamArg::Char(to_u32(v, at)?)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    /// A chain of `z`/5 (type-tagged register) prefixes must be rejected, not recursed into
+    /// once per byte (stack exhaustion on hostile input).
+    #[test]
+    fn typed_register_chain_is_bounded() {
+        let data = vec![0x57u8; 1 << 20];
+        let mut r = Reader::new(&data);
+        assert!(read_arg(&mut r, 0).is_err());
+    }
+
+    /// A chain of nested bignum length prefixes (`0xF8`) must be rejected, not recursed into.
+    #[test]
+    fn nested_bignum_length_is_rejected() {
+        let data = vec![0xF8u8; 1 << 20];
+        let mut r = Reader::new(&data);
+        assert!(read_arg(&mut r, 0).is_err());
+    }
+
+    /// The legitimate encodings still decode: `{x,0}` typed as type 3, and a 9-byte bignum.
+    #[test]
+    fn typed_register_and_bignum_still_decode() {
+        let data = [0x57u8, 0x03, 0x30];
+        let mut r = Reader::new(&data);
+        assert_eq!(
+            read_arg(&mut r, 0).ok(),
+            Some(BeamArg::TypedReg {
+                reg: 0,
+                is_y: false,
+                type_idx: 3
+            })
+        );
+        // `i` tag, len_code 7, nested count `u`=0 -> 9 bytes: 0x01 followed by eight 0x00.
+        let mut big = vec![0xF9u8, 0x00, 0x01];
+        big.resize(11, 0);
+        let mut r = Reader::new(&big);
+        let mut want = vec![0x01u8];
+        want.resize(9, 0);
+        assert_eq!(read_arg(&mut r, 0).ok(), Some(BeamArg::BigInt(want)));
+    }
+
+    #[test]
+    fn push_u64_renders_decimal() {
+        let mut s = String::new();
+        push_u64(&mut s, 0);
+        s.push(' ');
+        push_u64(&mut s, u64::MAX);
+        assert_eq!(s, "0 18446744073709551615");
     }
 }

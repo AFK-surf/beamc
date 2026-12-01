@@ -8,8 +8,11 @@
 # Every slice is a `charon cargo --preset=aeneas --start-from ...` call graph (so it extracts
 # in seconds instead of translating the whole crate), translated by
 # `aeneas -backend lean -split-files` into `proofs/BeamcCore/<Slice>/{Types,Funs}.lean`.
-# A slice must extract with zero Aeneas errors and no `FunsExternal` stubs; both are fatal.
-# The generated files are never edited by hand.
+# A slice must extract with zero Aeneas errors; both are fatal. External stubs are fatal too,
+# except for slices listed in `slice_externals`: those commit hand-written, axiom-free
+# `FunsExternal.lean` / `TypesExternal.lean` models of the Rust std functions/types Aeneas does not
+# model yet, and every symbol Aeneas asks for must be *defined* there (no `axiom`; `audit.sh`
+# also rejects `axiom`/`sorry` in `BeamcCore/**`). The generated files are never edited by hand.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,7 +33,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-ALL_SLICES=(abi encode opt)
+ALL_SLICES=(abi encode opt beam)
 if [ ${#SLICES[@]} -eq 0 ]; then SLICES=("${ALL_SLICES[@]}"); fi
 
 # --- Slice definitions: output directory + Charon start points. ---------------------------
@@ -51,6 +54,7 @@ slice_dir() {
     abi) echo "Abi" ;;
     encode) echo "Encode" ;;
     opt) echo "Opt" ;;
+    beam) echo "Beam" ;;
     *) echo "extract.sh: unknown slice '$1' (known: ${ALL_SLICES[*]})" >&2; exit 2 ;;
   esac
 }
@@ -107,6 +111,31 @@ slice_starts() {
       echo "crate::opt::regcheck::allocatable"
       echo "crate::opt::regcheck::check_interference"
       ;;
+    beam)
+      # V1 frontend: `.beam` container, chunk parsers, compact-term reader, ETF, zlib, and
+      # the structural validator (everything reachable from `decode_module`).
+      echo "crate::beam::decode_module"
+      echo "crate::beam::reader"
+      ;;
+  esac
+}
+
+# Extra `aeneas` flags per slice. `beam` needs `-loops-to-rec`: its loops are mutually
+# recursive with functions (`read_arg`, `etf::term`), which the default `loop` combinator
+# translation cannot express (`partial_fixpoint` monotonicity fails); `-sequential` keeps
+# the translation time predictable on loaded machines.
+slice_aeneas_flags() {
+  case "$1" in
+    beam) echo "-loops-to-rec -sequential" ;;
+    *) echo "" ;;
+  esac
+}
+
+# Slices that commit hand-written external models (see the header).
+slice_externals() {
+  case "$1" in
+    beam) return 0 ;;
+    *) return 1 ;;
   esac
 }
 
@@ -131,20 +160,44 @@ for s in "${SLICES[@]}"; do
       --dest-file "$llbc" ) >"$log" 2>&1 || { cat "$log" >&2; echo "extract.sh: charon failed on '$s'" >&2; exit 1; }
   out="$WORK/out-$s"
   rm -rf "$out"
-  aeneas -backend lean -split-files -no-progress-bar -dest "$out" -subdir "BeamcCore/$dir" -namespace "$(slice_ns "$s")" \
-    "$llbc" >>"$log" 2>&1 || true
+  # shellcheck disable=SC2046
+  aeneas -backend lean -split-files -no-progress-bar $(slice_aeneas_flags "$s") -dest "$out" \
+    -subdir "BeamcCore/$dir" -namespace "$(slice_ns "$s")" "$llbc" >>"$log" 2>&1 || true
   if grep -q 'Error' "$log" || [ ! -f "$out/BeamcCore/$dir/Funs.lean" ]; then
     grep -A3 'Error' "$log" >&2 || cat "$log" >&2
     echo "extract.sh: aeneas reported errors on slice '$s'" >&2
     exit 1
   fi
-  if ls "$out/BeamcCore/$dir"/FunsExternal* >/dev/null 2>&1 || ls "$out/BeamcCore/$dir"/TypesExternal* >/dev/null 2>&1; then
-    echo "extract.sh: slice '$s' needs external stubs:" >&2
-    ls "$out/BeamcCore/$dir" >&2
-    exit 1
-  fi
-  t1=$(date +%s.%N)
   dst="$HERE/BeamcCore/$dir"
+  for tmpl in "$out/BeamcCore/$dir"/FunsExternal_Template.lean "$out/BeamcCore/$dir"/TypesExternal_Template.lean; do
+    [ -f "$tmpl" ] || continue
+    model="$(basename "$tmpl" _Template.lean).lean"
+    if ! slice_externals "$s"; then
+      echo "extract.sh: slice '$s' needs external stubs:" >&2
+      ls "$out/BeamcCore/$dir" >&2
+      exit 1
+    fi
+    if [ ! -f "$dst/$model" ]; then
+      echo "extract.sh: slice '$s' needs a hand-written proofs/BeamcCore/$dir/$model" >&2
+      exit 1
+    fi
+    # Every external Aeneas asks for must be defined (not postulated) by the committed model.
+    for name in $(sed -n 's/^axiom \([^ ]*\).*/\1/p' "$tmpl"); do
+      if ! grep -qE "^(def|structure|abbrev|inductive) $(printf '%s' "$name" | sed 's/[.]/[.]/g')( |$)" "$dst/$model"; then
+        echo "extract.sh: proofs/BeamcCore/$dir/$model does not define $name" >&2
+        exit 1
+      fi
+    done
+    rm "$tmpl"
+    cp "$dst/$model" "$out/BeamcCore/$dir/$model"
+  done
+  for model in FunsExternal.lean TypesExternal.lean; do
+    if [ -f "$dst/$model" ] && [ ! -f "$out/BeamcCore/$dir/$model" ]; then
+      echo "extract.sh: proofs/BeamcCore/$dir/$model is no longer needed: delete it" >&2
+      exit 1
+    fi
+  done
+  t1=$(date +%s.%N)
   if [ "$CHECK" -eq 1 ]; then
     if diff -r "$out/BeamcCore/$dir" "$dst" >"$WORK/$s.diff" 2>&1; then
       printf 'extract.sh: %-7s up to date (%.1fs)\n' "$s" "$(awk -v a="$t0" -v b="$t1" 'BEGIN{print b-a}')"
