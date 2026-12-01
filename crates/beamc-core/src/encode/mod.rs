@@ -21,8 +21,8 @@
 //! - `beamc_stackmap_table` (rodata): `u32 count, u32 nroots`, then `count × {u32 pc_offset,
 //!   u16 frame_size, u16 nroots, u32 first_root, u32 0}` sorted by `pc_offset`, then
 //!   `nroots × {u8 loc_kind, u8 root_kind, i16 reg_or_slot}`.
-//! - `beamc_pcln_table` (rodata): `u32 count, u32 0`, then `count × {u32 pc_offset, u32 mod_atom,
-//!   u32 fun_atom, u16 arity, u16 0, u32 line, i32 inline_parent}` (24 bytes) sorted by `pc_offset`.
+//! - `beamc_pcln_table` (rodata): `u32 count, u32 module_count`, then `count × {u32 pc_offset, u32 mod_atom,
+//!   u32 fun_atom, u16 arity, u16 0, u32 line, i32 inline_parent}` sorted by PC, then sorted unique module IDs.
 //!
 //! `pc_offset`s are relative to the `beamc_code_start` symbol (offset 0 of `.text`); a StackMap
 //! `pc_offset` is the return address of the call (`ctx.saved_pc` for runtime calls), and every
@@ -620,6 +620,8 @@ pub struct FuncLayout {
 }
 
 /// Build symbols, StackMap/Pcln entries and the static tables once code layout is known.
+/// The Pcln module index appends `module_count` little-endian u32 atom IDs after the rows.
+/// Older objects omit it and store zero in the count field.
 pub fn finish_program(
     prog: &PhysMachProgram,
     target: Target,
@@ -638,6 +640,7 @@ pub fn finish_program(
     let mut funcs = Vec::new();
     let mut stack_maps = Vec::new();
     let mut pcln = Vec::new();
+    let mut modules = Vec::with_capacity(prog.functions.len());
     symbols.push(DefinedSymbol {
         name: String::from(abi::SYM_CODE_START),
         section: SymSection::Text,
@@ -708,6 +711,7 @@ pub fn finish_program(
             text_len: lay.len,
             cabi_symbol: cabi,
         });
+        modules.push(f.mod_atom);
         let m = &mut metas[fi];
         if m.missing_safepoint {
             missing = true;
@@ -766,6 +770,9 @@ pub fn finish_program(
     let mut first = 0u32;
     e = 0;
     while e < stack_maps.len() {
+        if e > 0 && stack_maps[e - 1].pc_offset >= stack_maps[e].pc_offset {
+            return Err(enc_err("stack map PCs must be strictly increasing"));
+        }
         StackMapTableEntry {
             pc_offset: stack_maps[e].pc_offset,
             frame_size: stack_maps[e].frame_size,
@@ -796,14 +803,25 @@ pub fn finish_program(
     let sm_size = rodata.len() as u32 - sm_off;
     align_to(&mut rodata, 8);
     let pc_off = rodata.len() as u32;
+    for &(module, _, _, fid) in &prog.exports {
+        if has_xentry.get(fid.0 as usize) == Some(&true) {
+            modules.push(module);
+        }
+    }
+    modules.sort_unstable();
+    modules.dedup();
     TableHeader {
         count: pcln.len() as u32,
-        extra: 0,
+        extra: modules.len() as u32,
     }
     .write_to(&mut rodata);
     e = 0;
     while e < pcln.len() {
         let p = &pcln[e];
+        // Keep equal-PC rows in emission order for partition_point and inline_parent.
+        if e > 0 && pcln[e - 1].pc_offset > p.pc_offset {
+            return Err(enc_err("line table PCs out of order"));
+        }
         PclnTableEntry {
             pc_offset: p.pc_offset,
             mod_atom: p.mod_atom,
@@ -815,6 +833,9 @@ pub fn finish_program(
         }
         .write_to(&mut rodata);
         e += 1;
+    }
+    for module in modules {
+        put_u32(&mut rodata, module);
     }
     let pc_size = rodata.len() as u32 - pc_off;
     symbols.push(DefinedSymbol {

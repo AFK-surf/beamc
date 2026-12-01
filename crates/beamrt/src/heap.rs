@@ -18,8 +18,8 @@ use beamc_core::abi_names::term_layout::{
     HEAP_BIN_DATA, REFC_BIN_BLOB, SUB_BIN_OFFSET, SUB_BIN_ORIG, SUB_BIN_SIZE,
 };
 use std::alloc::{alloc, dealloc, Layout};
-use std::sync::atomic::Ordering;
-use std::sync::RwLock;
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::Mutex;
 
 /// Raw, uninitialised, 8-byte aligned block of `words` machine words.
 pub struct Block {
@@ -319,22 +319,64 @@ pub unsafe fn release_offheap_obj(obj: *mut u64) {
 // Literal areas: static constant pools emitted by the compiler. Never copied or collected.
 // ------------------------------------------------------------------------------------------
 
-static LITERALS: RwLock<Vec<(usize, usize)>> = RwLock::new(Vec::new());
+struct LiteralArea {
+    start: usize,
+    end: usize,
+    next: Option<&'static LiteralArea>,
+}
+
+// Literal pools live for the life of the process. Keep their descriptors for that
+// long too, so readers can follow a published list without locking or reclamation.
+static LITERALS: AtomicPtr<LiteralArea> = AtomicPtr::new(core::ptr::null_mut());
+static LITERAL_WRITER: Mutex<()> = Mutex::new(());
 
 /// Registers a read-only literal area `[start, start+len_bytes)` (compiled constant pool).
 pub fn register_literal_area(start: usize, len_bytes: usize) {
-    let mut l = LITERALS.write().unwrap_or_else(|e| e.into_inner());
-    l.push((start, start + len_bytes));
-    l.sort_unstable();
+    let Some(end) = start.checked_add(len_bytes).filter(|&end| end > start) else {
+        return;
+    };
+    let _writer = LITERAL_WRITER.lock().unwrap_or_else(|e| e.into_inner());
+    let next = unsafe { LITERALS.load(Ordering::Relaxed).as_ref() };
+    let area = Box::new(LiteralArea { start, end, next });
+    LITERALS.store(Box::into_raw(area), Ordering::Release);
 }
 
+#[inline]
 pub fn is_literal(addr: usize) -> bool {
-    let l = LITERALS.read().unwrap_or_else(|e| e.into_inner());
-    if l.is_empty() {
-        return false;
+    // An acquire load sees the fully initialized immutable chain.
+    let mut area = unsafe { LITERALS.load(Ordering::Acquire).as_ref() };
+    while let Some(range) = area {
+        if addr >= range.start && addr < range.end {
+            return true;
+        }
+        area = range.next;
     }
-    let i = l.partition_point(|&(s, _)| s <= addr);
-    i > 0 && addr < l[i - 1].1
+    false
+}
+
+#[cfg(test)]
+mod literal_tests {
+    use super::*;
+
+    #[test]
+    fn literal_ranges_keep_gaps_and_publish_concurrent_registrations() {
+        const FIRST: usize = 0x1000;
+        const SECOND: usize = 0x2000;
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                register_literal_area(FIRST, 0x100);
+                register_literal_area(FIRST + 0x20, 0x20);
+            });
+            threads.spawn(|| register_literal_area(SECOND, 0x100));
+        });
+        assert!(is_literal(FIRST));
+        assert!(is_literal(FIRST + 0xff));
+        assert!(!is_literal(FIRST + 0x100));
+        assert!(!is_literal(SECOND - 1));
+        assert!(is_literal(SECOND));
+        assert!(is_literal(SECOND + 0xff));
+        assert!(!is_literal(SECOND + 0x100));
+    }
 }
 
 // ------------------------------------------------------------------------------------------

@@ -31,7 +31,8 @@ use crate::process::{
     next_heap_size, prev_heap_size, Process, YOUNG_ADAPT_MAX, YOUNG_GROW_GCS_PER_SLICE,
 };
 use crate::term::{header_arity, header_subtag, Eterm};
-use beamc_core::abi::{self, GcLocKind, GcRootKind, PclnEntry, StackMapEntry};
+use beamc_core::abi::{self, GcLocKind, GcRootKind, PclnEntry, StackMapEntry, StackMapRoot};
+use beamc_core::abi_names::tables::{PclnTableEntry, StackMapTableEntry, StackMapTableRoot};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
@@ -57,13 +58,243 @@ pub struct CodeModule {
     pub pcln: Vec<PclnEntry>,
 }
 
-static CODE: RwLock<Option<Arc<Vec<Arc<CodeModule>>>>> = RwLock::new(None);
+enum CodeTables {
+    Owned {
+        stack_maps: Vec<StackMapEntry>,
+        pcln: Vec<PclnEntry>,
+    },
+    Static {
+        stack_maps: &'static [StackMapTableEntry],
+        roots: &'static [StackMapTableRoot],
+        pcln: &'static [PclnTableEntry],
+    },
+}
+
+struct RegisteredCodeModule {
+    base: usize,
+    len: usize,
+    tables: CodeTables,
+}
+
+enum FrameRoots<'a> {
+    Owned(core::slice::Iter<'a, StackMapRoot>),
+    Static(core::slice::Iter<'a, StackMapTableRoot>),
+}
+
+impl Iterator for FrameRoots<'_> {
+    type Item = StackMapRoot;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Owned(roots) => roots.next().copied(),
+            Self::Static(roots) => roots.next().map(|raw| StackMapRoot {
+                loc_kind: if raw.loc_kind == GcLocKind::PhysReg as u8 {
+                    GcLocKind::PhysReg
+                } else {
+                    GcLocKind::StackSlot
+                },
+                root_kind: match raw.root_kind {
+                    k if k == GcRootKind::RawHeapPtr as u8 => GcRootKind::RawHeapPtr,
+                    k if k == GcRootKind::BinaryMatchBase as u8 => GcRootKind::BinaryMatchBase,
+                    _ => GcRootKind::TaggedTerm,
+                },
+                reg_or_slot: raw.reg_or_slot,
+            }),
+        }
+    }
+}
+
+enum StackMapFrame<'a> {
+    Owned(&'a StackMapEntry),
+    Static(&'a StackMapTableEntry, &'a [StackMapTableRoot]),
+}
+
+impl<'a> StackMapFrame<'a> {
+    fn frame_size(&self) -> usize {
+        match self {
+            Self::Owned(entry) => entry.frame_size as usize,
+            Self::Static(entry, _) => entry.frame_size as usize,
+        }
+    }
+
+    fn roots(&self) -> FrameRoots<'a> {
+        match self {
+            Self::Owned(entry) => FrameRoots::Owned(entry.roots.iter()),
+            Self::Static(_, roots) => FrameRoots::Static(roots.iter()),
+        }
+    }
+}
+
+impl CodeTables {
+    fn stack_map(&self, off: u32) -> Option<StackMapFrame<'_>> {
+        match self {
+            Self::Owned { stack_maps, .. } => {
+                let i = stack_maps
+                    .binary_search_by_key(&off, |e| e.pc_offset)
+                    .ok()?;
+                Some(StackMapFrame::Owned(&stack_maps[i]))
+            }
+            Self::Static {
+                stack_maps, roots, ..
+            } => {
+                let i = stack_maps
+                    .binary_search_by_key(&off, |e| e.pc_offset)
+                    .ok()?;
+                let entry = &stack_maps[i];
+                let first = entry.first_root as usize;
+                let roots = roots.get(first..first + entry.root_count as usize)?;
+                Some(StackMapFrame::Static(entry, roots))
+            }
+        }
+    }
+
+    fn line_index(&self, off: u32) -> Option<usize> {
+        match self {
+            Self::Owned { pcln, .. } => pcln.partition_point(|e| e.pc_offset <= off),
+            Self::Static { pcln, .. } => pcln.partition_point(|e| e.pc_offset <= off),
+        }
+        .checked_sub(1)
+    }
+
+    fn line(&self, idx: usize) -> Option<(Frame, i32)> {
+        let (module, function, arity, line, parent) = match self {
+            Self::Owned { pcln, .. } => {
+                let e = pcln.get(idx)?;
+                (e.mod_atom, e.fun_atom, e.arity, e.line, e.inline_parent)
+            }
+            Self::Static { pcln, .. } => {
+                let e = pcln.get(idx)?;
+                (e.mod_atom, e.fun_atom, e.arity, e.line, e.inline_parent)
+            }
+        };
+        Some((
+            Frame {
+                module,
+                function,
+                arity,
+                line,
+            },
+            parent,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod code_table_tests {
+    use super::*;
+
+    #[test]
+    fn static_table_lookup_preserves_root_kinds_and_inline_parents() {
+        static MAPS: &[StackMapTableEntry] = &[
+            StackMapTableEntry {
+                pc_offset: 8,
+                frame_size: 16,
+                root_count: 1,
+                first_root: 0,
+                reserved: 0,
+            },
+            StackMapTableEntry {
+                pc_offset: 24,
+                frame_size: 32,
+                root_count: 2,
+                first_root: 1,
+                reserved: 0,
+            },
+        ];
+        static ROOTS: &[StackMapTableRoot] = &[
+            StackMapTableRoot {
+                loc_kind: GcLocKind::StackSlot as u8,
+                root_kind: GcRootKind::TaggedTerm as u8,
+                reg_or_slot: 8,
+            },
+            StackMapTableRoot {
+                loc_kind: GcLocKind::PhysReg as u8,
+                root_kind: GcRootKind::RawHeapPtr as u8,
+                reg_or_slot: 3,
+            },
+            StackMapTableRoot {
+                loc_kind: GcLocKind::StackSlot as u8,
+                root_kind: GcRootKind::BinaryMatchBase as u8,
+                reg_or_slot: -16,
+            },
+        ];
+        static LINES: &[PclnTableEntry] = &[
+            PclnTableEntry {
+                pc_offset: 8,
+                mod_atom: 10,
+                fun_atom: 11,
+                arity: 0,
+                reserved: 0,
+                line: 4,
+                inline_parent: -1,
+            },
+            PclnTableEntry {
+                pc_offset: 8,
+                mod_atom: 12,
+                fun_atom: 13,
+                arity: 2,
+                reserved: 0,
+                line: 5,
+                inline_parent: 0,
+            },
+        ];
+        let tables = CodeTables::Static {
+            stack_maps: MAPS,
+            roots: ROOTS,
+            pcln: LINES,
+        };
+        assert!(tables.stack_map(23).is_none());
+        let frame = tables.stack_map(24).expect("safepoint present");
+        assert_eq!(frame.frame_size(), 32);
+        assert_eq!(
+            frame.roots().collect::<Vec<_>>(),
+            [
+                StackMapRoot {
+                    loc_kind: GcLocKind::PhysReg,
+                    root_kind: GcRootKind::RawHeapPtr,
+                    reg_or_slot: 3,
+                },
+                StackMapRoot {
+                    loc_kind: GcLocKind::StackSlot,
+                    root_kind: GcRootKind::BinaryMatchBase,
+                    reg_or_slot: -16,
+                },
+            ]
+        );
+        let mods = [Arc::new(RegisteredCodeModule {
+            base: 128,
+            len: 64,
+            tables,
+        })];
+        let frames = symbolize_in(&mods, &[137]);
+        assert_eq!(
+            frames,
+            [
+                Frame {
+                    module: 12,
+                    function: 13,
+                    arity: 2,
+                    line: 5
+                },
+                Frame {
+                    module: 10,
+                    function: 11,
+                    arity: 0,
+                    line: 4
+                },
+            ]
+        );
+    }
+}
+
+static CODE: RwLock<Option<CodeMap>> = RwLock::new(None);
 /// Bumped by every registration; readers keep a per-thread snapshot of the code map and
 /// only take the lock when it changed (Track 9C: stack walks for GC and exceptions run on
 /// every scheduler, and the `RwLock` reader count was one cache line they all bounced).
 static CODE_GEN: crate::pad::CachePadded<AtomicU64> = crate::pad::CachePadded::new(AtomicU64::new(1));
 
-type CodeMap = Arc<Vec<Arc<CodeModule>>>;
+type CodeMap = Arc<Vec<Arc<RegisteredCodeModule>>>;
 
 thread_local! {
     static CODE_SNAPSHOT: std::cell::RefCell<(u64, Option<CodeMap>)> =
@@ -72,7 +303,7 @@ thread_local! {
 
 /// Runs `f` on the current code map (sorted by base address), from this thread's snapshot
 /// (no lock and no shared refcount touched unless a module was registered since).
-fn with_code<R>(f: impl FnOnce(&[Arc<CodeModule>]) -> R) -> R {
+fn with_code<R>(f: impl FnOnce(&[Arc<RegisteredCodeModule>]) -> R) -> R {
     let gen = CODE_GEN.load(Ordering::Acquire);
     let fresh = || CODE.read().unwrap_or_else(|e| e.into_inner()).clone();
     let mut f = Some(f);
@@ -102,18 +333,47 @@ fn with_code<R>(f: impl FnOnce(&[Arc<CodeModule>]) -> R) -> R {
 /// Registers a compiled module's code range and tables.
 pub fn register_code_module(mut m: CodeModule) {
     m.stack_maps.sort_by_key(|e| e.pc_offset);
-    // Keep pcln indices stable (inline_parent refers to them): only sort if already unsorted
-    // would break parents, so require sorted input in debug builds.
+    // Keep pcln indices stable because inline_parent refers to them.
     debug_assert!(m.pcln.windows(2).all(|w| w[0].pc_offset <= w[1].pc_offset));
+    register_module(RegisteredCodeModule {
+        base: m.base,
+        len: m.len,
+        tables: CodeTables::Owned {
+            stack_maps: m.stack_maps,
+            pcln: m.pcln,
+        },
+    });
+}
+
+/// Registers executable tables already ordered by the encoder.
+pub(crate) fn register_static_code_module(
+    base: usize,
+    len: usize,
+    stack_maps: &'static [StackMapTableEntry],
+    roots: &'static [StackMapTableRoot],
+    pcln: &'static [PclnTableEntry],
+) {
+    register_module(RegisteredCodeModule {
+        base,
+        len,
+        tables: CodeTables::Static {
+            stack_maps,
+            roots,
+            pcln,
+        },
+    });
+}
+
+fn register_module(m: RegisteredCodeModule) {
     let mut c = CODE.write().unwrap_or_else(|e| e.into_inner());
-    let mut v: Vec<Arc<CodeModule>> = c.as_deref().cloned().unwrap_or_default();
+    let mut v = c.as_deref().cloned().unwrap_or_default();
     v.push(Arc::new(m));
     v.sort_by_key(|m| m.base);
     *c = Some(Arc::new(v));
     CODE_GEN.fetch_add(1, Ordering::Release);
 }
 
-fn module_for(mods: &[Arc<CodeModule>], pc: usize) -> Option<&CodeModule> {
+fn module_for(mods: &[Arc<RegisteredCodeModule>], pc: usize) -> Option<&RegisteredCodeModule> {
     let i = mods.partition_point(|m| m.base <= pc);
     if i == 0 {
         return None;
@@ -126,13 +386,9 @@ fn module_for(mods: &[Arc<CodeModule>], pc: usize) -> Option<&CodeModule> {
     }
 }
 
-fn stack_map_for(mods: &[Arc<CodeModule>], pc: usize) -> Option<&StackMapEntry> {
+fn stack_map_for(mods: &[Arc<RegisteredCodeModule>], pc: usize) -> Option<StackMapFrame<'_>> {
     let m = module_for(mods, pc)?;
-    let off = (pc - m.base) as u32;
-    m.stack_maps
-        .binary_search_by_key(&off, |e| e.pc_offset)
-        .ok()
-        .map(|i| &m.stack_maps[i])
+    m.tables.stack_map((pc - m.base) as u32)
 }
 
 #[inline]
@@ -150,7 +406,7 @@ fn next_frame(sp: usize, frame_size: usize) -> (usize, usize) {
 }
 
 /// Visits every compiled frame of `p` from its walk anchor: `f(entry, sp, is_top)`.
-pub fn walk_frames(p: &Process, mut f: impl FnMut(&StackMapEntry, usize, bool)) {
+fn walk_frame_views(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usize, bool)) {
     if p.ctx.saved_pc == 0 {
         return;
     }
@@ -165,13 +421,30 @@ pub fn walk_frames(p: &Process, mut f: impl FnMut(&StackMapEntry, usize, bool)) 
             if sp < lo || sp >= hi {
                 break;
             }
+            let frame_size = e.frame_size();
             f(e, sp, top);
-            let (r, s) = next_frame(sp, e.frame_size as usize);
+            let (r, s) = next_frame(sp, frame_size);
             pc = r;
             sp = s;
             top = false;
         }
     })
+}
+
+/// Visits every compiled frame, materializing its roots for the caller.
+pub fn walk_frames(p: &Process, mut f: impl FnMut(&StackMapEntry, usize, bool)) {
+    walk_frame_views(p, |frame, sp, top| match frame {
+        StackMapFrame::Owned(entry) => f(entry, sp, top),
+        StackMapFrame::Static(entry, _) => f(
+            &StackMapEntry {
+                pc_offset: entry.pc_offset,
+                frame_size: entry.frame_size,
+                roots: frame.roots().collect(),
+            },
+            sp,
+            top,
+        ),
+    });
 }
 
 // ------------------------------------------------------------------------------------------
@@ -360,7 +633,7 @@ pub fn collect_at_call(p: &mut Process, arity: usize) -> bool {
     }
     let safe = with_code(|mods| {
         stack_map_for(mods, p.ctx.saved_pc)
-            .is_some_and(|e| e.roots.iter().all(|r| r.loc_kind != GcLocKind::PhysReg))
+            .is_some_and(|e| e.roots().all(|r| r.loc_kind != GcLocKind::PhysReg))
     });
     if !safe {
         return false;
@@ -597,8 +870,8 @@ fn scan_stack_roots(p: &mut Process, c: &mut Collector) -> Vec<(usize, u64, u64)
     let mut regs_touched = false;
     // (slot, relative offset, relative end) of match states to rebase after the scan.
     let mut rebase: Vec<(usize, u64, u64)> = Vec::new();
-    walk_frames(p, |e, sp, top| {
-        for r in &e.roots {
+    walk_frame_views(p, |e, sp, top| {
+        for r in e.roots() {
             let slot: *mut u64 = match r.loc_kind {
                 GcLocKind::StackSlot => (sp as isize + r.reg_or_slot as isize) as *mut u64,
                 GcLocKind::PhysReg => {
@@ -665,8 +938,8 @@ pub fn capture_trace(p: &Process) -> Vec<usize> {
     if p.ctx.saved_pc != 0 {
         v.push(p.ctx.saved_pc);
     }
-    walk_frames(p, |e, sp, _| {
-        let (ret, _) = next_frame(sp, e.frame_size as usize);
+    walk_frame_views(p, |e, sp, _| {
+        let (ret, _) = next_frame(sp, e.frame_size());
         v.push(ret);
     });
     v.truncate(64);
@@ -687,29 +960,25 @@ pub fn symbolize(pcs: &[usize]) -> Vec<Frame> {
     with_code(|mods| symbolize_in(mods, pcs))
 }
 
-fn symbolize_in(mods: &[Arc<CodeModule>], pcs: &[usize]) -> Vec<Frame> {
+fn symbolize_in(mods: &[Arc<RegisteredCodeModule>], pcs: &[usize]) -> Vec<Frame> {
     let mut out = Vec::new();
     for &pc in pcs {
         let Some(m) = module_for(mods, pc.saturating_sub(1)) else {
             continue;
         };
         let off = (pc - 1 - m.base) as u32;
-        let i = m.pcln.partition_point(|e| e.pc_offset <= off);
-        if i == 0 {
+        let Some(mut idx) = m.tables.line_index(off) else {
             continue;
-        }
-        let mut idx = (i - 1) as i32;
-        let mut guard = 0;
-        while idx >= 0 && (idx as usize) < m.pcln.len() && guard < 32 {
-            let e = &m.pcln[idx as usize];
-            out.push(Frame {
-                module: e.mod_atom,
-                function: e.fun_atom,
-                arity: e.arity,
-                line: e.line,
-            });
-            idx = e.inline_parent;
-            guard += 1;
+        };
+        for _ in 0..32 {
+            let Some((frame, parent)) = m.tables.line(idx) else {
+                break;
+            };
+            out.push(frame);
+            let Ok(parent) = usize::try_from(parent) else {
+                break;
+            };
+            idx = parent;
         }
     }
     out

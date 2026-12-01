@@ -3,10 +3,11 @@
 use alloc::vec::Vec;
 use core::mem::{offset_of, size_of};
 
-// Declare each field once for both the encoder and the runtime's offset-based
-// reads. Spell out padding as wire fields so it is emitted as zero.
+// Declare each field once for the encoder and the runtime's table views.
+// Spell out padding as wire fields so it is emitted as zero.
 macro_rules! table_record {
     ($name:ident, $size:literal, { $($field:ident: $ty:ty = $offset:literal),+ $(,)? }) => {
+        #[derive(Debug)]
         #[repr(C)]
         pub struct $name {
             $(pub $field: $ty),+

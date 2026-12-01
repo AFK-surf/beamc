@@ -32,6 +32,7 @@ use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, map, record};
 use beamc_core::abi;
 use beamc_core::abi_names::sync_bif::{SyncBif, CALL_SYNC_BIF_BIT, CALL_SYNC_BIF_FALLBACK_BIT};
+use beamc_core::abi_names::tables::ExportTableEntry;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, RwLock};
@@ -62,6 +63,15 @@ fn ret(p: &mut Process, r: Result<Eterm, Exc>) -> u64 {
 
 type ExportTable = HashMap<(u32, u32, u32), usize>;
 static EXPORTS: RwLock<Option<ExportTable>> = RwLock::new(None);
+
+pub(crate) fn register_program_exports(entries: &[ExportTableEntry]) {
+    let mut exports = EXPORTS.write().unwrap_or_else(|e| e.into_inner());
+    let index = exports.get_or_insert_with(HashMap::new);
+    index.reserve(entries.len());
+    for e in entries.iter().filter(|e| e.xentry != 0) {
+        index.insert((e.mod_atom, e.fun_atom, e.arity), e.xentry as usize);
+    }
+}
 
 /// Registers a compiled export (boxed entry point) for `apply`/`spawn`.
 pub fn register_export(m: Eterm, f: Eterm, arity: u32, code: usize) {
