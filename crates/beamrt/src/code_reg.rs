@@ -443,37 +443,8 @@ pub(crate) fn beamfile_chunk(p: &mut Process, args: &[Eterm]) -> BifResult {
     Ok(chunk.map_or(Eterm::UNDEFINED, |chunk| heap::make_binary(p, chunk)))
 }
 
-fn module_digest(bytes: &[u8]) -> Option<[u8; 16]> {
-    let parts = chunks(bytes)?;
-    let atoms = parts.get(b"AtU8").or_else(|| parts.get(b"Atom"))?;
-    let mut material = atoms.to_vec();
-    for tag in [b"Code", b"StrT", b"ImpT", b"ExpT"] {
-        material.extend_from_slice(parts.get(tag)?);
-    }
-    if let Some(funs) = parts.get(b"FunT").filter(|funs| !funs.is_empty()) {
-        let (count, records) = funs.split_at_checked(4)?;
-        let (entries, remainder) = records.as_chunks::<24>();
-        if !remainder.is_empty()
-            || u32::from_be_bytes(count.try_into().ok()?) as usize != entries.len()
-        {
-            return None;
-        }
-        material.extend_from_slice(count);
-        for entry in entries {
-            material.extend_from_slice(&entry[..20]);
-            // OTP ignores the legacy endian-dependent OldUniq field.
-            material.extend_from_slice(&[0; 4]);
-        }
-    }
-    for tag in [b"LitT", b"Meta", b"Recs", b"DbgB"] {
-        if let Some(extra) = parts.get(tag) {
-            material.extend_from_slice(extra);
-        }
-    }
-    Some(crate::dist::md5::md5(&material))
-}
-
 pub(crate) fn beamfile_module_md5(p: &mut Process, args: &[Eterm]) -> BifResult {
     let bytes = crate::binary::as_bytes(args[0]).ok_or_else(Exc::badarg)?;
-    Ok(module_digest(bytes).map_or(Eterm::UNDEFINED, |digest| heap::make_binary(p, &digest)))
+    Ok(beamc_core::beam_md5::module_digest(bytes)
+        .map_or(Eterm::UNDEFINED, |digest| heap::make_binary(p, &digest)))
 }

@@ -2222,12 +2222,79 @@ fn b_plain_arguments(p: &mut Process, _: &[Eterm]) -> BifResult {
     let items: Vec<Eterm> = args.iter().map(|s| heap::make_charlist(p, s)).collect();
     Ok(heap::make_list(p, &items))
 }
-/// `erlang:get_module_info/1,2` (closed world: only the module name is known at run time).
-fn b_get_module_info(_: &mut Process, a: &[Eterm]) -> BifResult {
-    if a.len() == 2 && a[1] == crate::atom!("module") {
-        return Ok(a[0]);
+/// Read an ETF term directly from the linked BEAM metadata.
+fn module_info_etf(p: &mut Process, bytes: &[u8]) -> BifResult {
+    if bytes.is_empty() {
+        return Ok(Eterm::NIL);
     }
-    Ok(Eterm::NIL)
+    charge(p, (bytes.len() / 16) as i64);
+    let mut scratch = crate::nif::heap::Heap::new();
+    let term = crate::dist::etf::decode(bytes, &mut scratch).map_err(|_| Exc::badarg())?;
+    Ok(crate::nif_bridge::from_nif(term, p))
+}
+
+/// `erlang:get_module_info/1,2`.
+fn b_get_module_info(p: &mut Process, a: &[Eterm]) -> BifResult {
+    let module = a[0];
+    if !module.is_atom() || !crate::on_load::is_available(module) {
+        return Err(Exc::badarg());
+    }
+    let id = module.atom_id();
+    let data = crate::program::module_reflection(id);
+    if data.is_none() && !crate::program::has_module(id) {
+        return Err(Exc::badarg());
+    }
+    let value = |p: &mut Process, item: Eterm| {
+        Ok(
+            match item
+                .is_atom()
+                .then(|| crate::atom::name(item.atom_id()))
+                .flatten()
+            {
+                Some("module") => module,
+                Some("attributes") => {
+                    module_info_etf(p, data.as_ref().map_or(&[], |data| data.attributes))?
+                }
+                Some("compile") => {
+                    module_info_etf(p, data.as_ref().map_or(&[], |data| data.compile))?
+                }
+                Some("md5") => data
+                    .as_ref()
+                    .map_or(Eterm::NIL, |data| heap::make_binary(p, data.md5)),
+                Some("exports") => {
+                    let exports: Vec<_> = crate::program::module_exports(id)
+                        .into_iter()
+                        .map(|(fun, arity)| {
+                            heap::make_tuple(
+                                p,
+                                &[Eterm::from_atom(fun), Eterm::small(arity as i64)],
+                            )
+                        })
+                        .collect();
+                    heap::make_list(p, &exports)
+                }
+                Some("native") => Eterm::FALSE,
+                Some("functions" | "native_addresses" | "nifs") => Eterm::NIL,
+                _ => return Err(Exc::badarg()),
+            },
+        )
+    };
+    if let Some(&item) = a.get(1) {
+        return value(p, item);
+    }
+    let keys = [
+        crate::atom!("module"),
+        crate::atom!("exports"),
+        crate::atom!("attributes"),
+        crate::atom!("compile"),
+        crate::atom!("md5"),
+    ];
+    let mut result = Vec::with_capacity(keys.len());
+    for key in keys {
+        let item = value(p, key)?;
+        result.push(heap::make_tuple(p, &[key, item]));
+    }
+    Ok(heap::make_list(p, &result))
 }
 
 /// `erlang:display_string/1,2`: writes a string (charlist or binary) to stdout / stderr.

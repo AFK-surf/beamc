@@ -18,9 +18,9 @@ use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, record};
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{
-    AtomTableEntry, CodeExportEntry, ExportTableEntry, LiteralAreaHeader, OnLoadEntry,
+    AtomTableEntry, CodeExportEntry, ExportTableEntry, LiteralAreaHeader, ModuleReflectionEntry, OnLoadEntry,
     PclnFunction, PclnIndexHeader, PclnLine, PclnParent, PclnTableEntry, RecordTableEntry,
-    RecordTableField, StackMapTableEntry, StackMapTableRoot, TableHeader, CODE_OFFSET_TABLE,
+    RecordTableField, StackMapTableEntry, StackMapTableRoot, TableHeader, CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE,
     COMPACT_PCLN, LITERAL_OFFSET_TABLE, ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE,
     ON_LOAD_OTP_BOOT_TABLE, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
@@ -89,6 +89,19 @@ pub struct Program {
     modules: Cow<'static, [u32]>,
     code_exports: Option<CodeExports>,
     absolute_exports: &'static [ExportTableEntry],
+    reflection: Option<ReflectionTable>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ReflectionTable {
+    entries: &'static [ModuleReflectionEntry],
+    data: &'static [u8],
+}
+
+pub(crate) struct ModuleReflection {
+    pub attributes: &'static [u8],
+    pub compile: &'static [u8],
+    pub md5: &'static [u8; 16],
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -194,7 +207,18 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     };
     // 3. Exports: borrow the sorted relative table, or index an older absolute table.
     let export_header = &*(d.export_table as *const TableHeader);
-    let (code_exports, absolute_exports) = if export_header.extra == CODE_OFFSET_TABLE {
+    let reflection = if export_header.extra & CODE_EXPORT_REFLECTION != 0 {
+        let offset = (export_header.extra & !CODE_EXPORT_REFLECTION) as usize;
+        let (entries, len, data) = table(d.export_table + offset);
+        Some(ReflectionTable {
+            entries,
+            data: core::slice::from_raw_parts(data, len),
+        })
+    } else {
+        None
+    };
+    let (code_exports, absolute_exports) = if export_header.extra == CODE_OFFSET_TABLE
+        || reflection.is_some() {
         let (entries, _, _) = table::<CodeExportEntry>(d.export_table);
         let code = CodeExports {
             base: d.code_start,
@@ -352,6 +376,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         modules,
         code_exports,
         absolute_exports,
+        reflection,
     };
     *PROGRAM.write().unwrap_or_else(|e| e.into_inner()) = Some(prog.clone());
     Ok(prog)
@@ -416,6 +441,51 @@ pub(crate) fn modules() -> Vec<u32> {
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .map_or_else(Vec::new, |program| program.modules.to_vec())
+}
+
+/// Borrow a linked module's immutable metadata without copying or decoding ETF.
+pub(crate) fn module_reflection(module: u32) -> Option<ModuleReflection> {
+    let table = PROGRAM
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()?
+        .reflection?;
+    let index = table
+        .entries
+        .binary_search_by_key(&module, |entry| entry.mod_atom)
+        .ok()?;
+    let entry = &table.entries[index];
+    let start = entry.offset as usize;
+    let compile = start + entry.attributes_len as usize;
+    let end = compile + entry.compile_len as usize;
+    Some(ModuleReflection {
+        attributes: table.data.get(start..compile)?,
+        compile: table.data.get(compile..end)?,
+        md5: &entry.md5,
+    })
+}
+
+pub(crate) fn module_exports(module: u32) -> Vec<(u32, u32)> {
+    let guard = PROGRAM.read().unwrap_or_else(|e| e.into_inner());
+    let Some(program) = guard.as_ref() else {
+        return Vec::new();
+    };
+    if let Some(code) = program.code_exports {
+        let first = code
+            .entries
+            .partition_point(|entry| entry.mod_atom < module);
+        return code.entries[first..]
+            .iter()
+            .take_while(|entry| entry.mod_atom == module)
+            .map(|entry| (entry.fun_atom, entry.arity))
+            .collect();
+    }
+    program
+        .absolute_exports
+        .iter()
+        .filter(|entry| entry.mod_atom == module)
+        .map(|entry| (entry.fun_atom, entry.arity))
+        .collect()
 }
 
 /// The registered program, if any.
