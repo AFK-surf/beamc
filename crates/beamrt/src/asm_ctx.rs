@@ -928,56 +928,71 @@ macro_rules! compiled_thunks {
         @native $($native:ident => $native_name:ident, $native_module:ident::$native_helper:ident;)*) => {
         compiled_thunks!(@emit $grow_name; $($name, $module::$helper;)* $($native_name, $native_module::$native_helper;)*);
     };
+    // These helpers are called after the compiled thunk has switched to the
+    // OS stack. The exported C ABI entry points still support either stack.
+    (@callee $name:ident, exports::beamrt_recv_peek) => {
+        compiled_thunks!(@os $name, crate::exports::recv_peek_impl);
+    };
+    (@callee $name:ident, exports::beamrt_recv_next) => {
+        compiled_thunks!(@os $name, crate::exports::recv_next_impl);
+    };
+    (@callee $name:ident, exports::beamrt_bif_cmp) => {
+        compiled_thunks!(@os $name, crate::exports::cmp_impl);
+    };
+    (@callee $name:ident, $module:ident::$helper:ident) => {
+        compiled_thunks!(@os $name, crate::$module::$helper);
+    };
+    (@os $name:ident, $helper:path) => {
+        /// Machine-code entry for a helper called from the BEAM stack.
+        ///
+        /// # Safety
+        /// Requires the pinned BEAM registers and the helper's arguments
+        /// in the platform registers. Call through the compiler ABI.
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $name() {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "pop r11",
+                "mov [r15 + {spc}], r11",
+                "mov [r15 + {ssp}], rsp",
+                "mov [r15 + {heap}], r13",
+                "mov [r15 + {reds}], r14",
+                "mov rsp, [r15 + {os_sp}]",
+                "and rsp, -16",
+                "call {helper}",
+                "jmp {resume}",
+                spc = const abi::CTX_OFF_SAVED_PC,
+                ssp = const abi::CTX_OFF_SAVED_SP,
+                heap = const abi::CTX_OFF_HEAP_TOP,
+                reds = const abi::CTX_OFF_REDS_LEFT,
+                os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+                helper = sym $helper,
+                resume = sym return_to_compiled,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                "str x30, [x28, #{spc}]",
+                "mov x9, sp",
+                "str x9, [x28, #{ssp}]",
+                "str x26, [x28, #{heap}]",
+                "str x27, [x28, #{reds}]",
+                "ldr x9, [x28, #{os_sp}]",
+                "mov sp, x9",
+                "bl {helper}",
+                "b {resume}",
+                spc = const abi::CTX_OFF_SAVED_PC,
+                ssp = const abi::CTX_OFF_SAVED_SP,
+                heap = const abi::CTX_OFF_HEAP_TOP,
+                reds = const abi::CTX_OFF_REDS_LEFT,
+                os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+                helper = sym $helper,
+                resume = sym return_to_compiled,
+            );
+        }
+    };
     (@emit $grow_name:ident; $($name:ident, $module:ident::$helper:ident;)*) => {
-        $(
-            /// Machine-code entry for a helper called from the BEAM stack.
-            ///
-            /// # Safety
-            /// Requires the pinned BEAM registers and the helper's arguments
-            /// in the platform registers. Call through the compiler ABI.
-            #[unsafe(naked)]
-            #[no_mangle]
-            pub unsafe extern "C" fn $name() {
-                #[cfg(target_arch = "x86_64")]
-                core::arch::naked_asm!(
-                    "pop r11",
-                    "mov [r15 + {spc}], r11",
-                    "mov [r15 + {ssp}], rsp",
-                    "mov [r15 + {heap}], r13",
-                    "mov [r15 + {reds}], r14",
-                    "mov rsp, [r15 + {os_sp}]",
-                    "and rsp, -16",
-                    "call {helper}",
-                    "jmp {resume}",
-                    spc = const abi::CTX_OFF_SAVED_PC,
-                    ssp = const abi::CTX_OFF_SAVED_SP,
-                    heap = const abi::CTX_OFF_HEAP_TOP,
-                    reds = const abi::CTX_OFF_REDS_LEFT,
-                    os_sp = const abi::CTX_OFF_SCHED_OS_SP,
-                    helper = sym crate::$module::$helper,
-                    resume = sym return_to_compiled,
-                );
-                #[cfg(target_arch = "aarch64")]
-                core::arch::naked_asm!(
-                    "str x30, [x28, #{spc}]",
-                    "mov x9, sp",
-                    "str x9, [x28, #{ssp}]",
-                    "str x26, [x28, #{heap}]",
-                    "str x27, [x28, #{reds}]",
-                    "ldr x9, [x28, #{os_sp}]",
-                    "mov sp, x9",
-                    "bl {helper}",
-                    "b {resume}",
-                    spc = const abi::CTX_OFF_SAVED_PC,
-                    ssp = const abi::CTX_OFF_SAVED_SP,
-                    heap = const abi::CTX_OFF_HEAP_TOP,
-                    reds = const abi::CTX_OFF_REDS_LEFT,
-                    os_sp = const abi::CTX_OFF_SCHED_OS_SP,
-                    helper = sym crate::$module::$helper,
-                    resume = sym return_to_compiled,
-                );
-            }
-        )*
+        $(compiled_thunks!(@callee $name, $module::$helper);)*
 
         /// Stack growth runs before a frame exists. Keep the original return
         /// address and the function arguments across the call on the OS stack.
