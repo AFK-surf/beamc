@@ -42,7 +42,7 @@ use crate::CompileError;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-pub use verify::verify_function;
+pub use {program::lift_prepare_with_on_load, verify::verify_function};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FuncId(pub u32);

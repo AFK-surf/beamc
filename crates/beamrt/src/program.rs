@@ -18,10 +18,11 @@ use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, record};
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{
-    AtomTableEntry, CodeExportEntry, ExportTableEntry, LiteralAreaHeader, PclnFunction,
-    PclnIndexHeader, PclnLine, PclnParent, PclnTableEntry, RecordTableEntry, RecordTableField,
-    StackMapTableEntry, StackMapTableRoot, TableHeader, CODE_OFFSET_TABLE, COMPACT_PCLN,
-    LITERAL_OFFSET_TABLE, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
+    AtomTableEntry, CodeExportEntry, ExportTableEntry, LiteralAreaHeader, OnLoadEntry,
+    PclnFunction, PclnIndexHeader, PclnLine, PclnParent, PclnTableEntry, RecordTableEntry,
+    RecordTableField, StackMapTableEntry, StackMapTableRoot, TableHeader, CODE_OFFSET_TABLE,
+    COMPACT_PCLN, LITERAL_OFFSET_TABLE, ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE,
+    ON_LOAD_OTP_BOOT_TABLE, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
 use core::mem::{offset_of, size_of};
 use std::borrow::Cow;
@@ -83,10 +84,18 @@ const _: () = {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub desc: ProgramDesc,
-    pub on_load: Vec<usize>,
+    pub on_load: Vec<OnLoad>,
+    pub otp_boot: bool,
     modules: Cow<'static, [u32]>,
     code_exports: Option<CodeExports>,
     absolute_exports: &'static [ExportTableEntry],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct OnLoad {
+    pub module: Option<u32>,
+    pub entry: usize,
+    pub digest: Option<[u8; ON_LOAD_DIGEST_LEN]>,
 }
 
 static PROGRAM: RwLock<Option<Program>> = RwLock::new(None);
@@ -296,19 +305,50 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     crate::exports::set_xret(d.xret);
     // 7. on_load functions.
     let on = d.on_load_table;
-    let on_load = if (*(on as *const TableHeader)).extra == CODE_OFFSET_TABLE {
-        let (offsets, _, _) = table::<u32>(on);
-        offsets
-            .iter()
-            .map(|&off| d.code_start + off as usize)
-            .collect()
-    } else {
-        let (addresses, _, _) = table::<u64>(on);
-        addresses.iter().map(|&addr| addr as usize).collect()
+    let on_load_format = (*(on as *const TableHeader)).extra;
+    let otp_boot = on_load_format == ON_LOAD_OTP_BOOT_TABLE;
+    let on_load = match on_load_format {
+        ON_LOAD_MODULE_TABLE | ON_LOAD_OTP_BOOT_TABLE => {
+            let (entries, _, extra) = table::<OnLoadEntry>(on);
+            entries
+                .iter()
+                .enumerate()
+                .map(|(i, row)| OnLoad {
+                    module: Some(row.mod_atom),
+                    entry: d.code_start + row.xentry as usize,
+                    digest: otp_boot.then(|| {
+                        *(extra.add(i * ON_LOAD_DIGEST_LEN) as *const [u8; ON_LOAD_DIGEST_LEN])
+                    }),
+                })
+                .collect()
+        }
+        CODE_OFFSET_TABLE => {
+            let (offsets, _, _) = table::<u32>(on);
+            offsets
+                .iter()
+                .map(|&off| OnLoad {
+                    module: None,
+                    entry: d.code_start + off as usize,
+                    digest: None,
+                })
+                .collect()
+        }
+        _ => {
+            let (addresses, _, _) = table::<u64>(on);
+            addresses
+                .iter()
+                .map(|&addr| OnLoad {
+                    module: None,
+                    entry: addr as usize,
+                    digest: None,
+                })
+                .collect()
+        }
     };
     let prog = Program {
         desc: *d,
         on_load,
+        otp_boot,
         modules,
         code_exports,
         absolute_exports,

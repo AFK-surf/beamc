@@ -8,7 +8,7 @@ use beamc_driver::cas::Cas;
 use beamc_driver::link::{host_target, link, nif_export_args, LinkOptions};
 use beamc_driver::obj_elf::prune_executable_symbols;
 use beamc_driver::{
-    append_entry_glue, compile_beams_cas_timed, compile_beams_timed, decode_beam,
+    append_entry_glue, compile_beams_cas_timed, compile_beams_timed_with_mode, decode_beam,
     entry_xentry_symbol, parse_target, write_object, Timings,
 };
 
@@ -179,6 +179,9 @@ fn main() {
     }
     salt.extend_from_slice(if use_oracle { b"opt" } else { b"no-opt" });
     let standalone = emit_exe && (entry.is_some() || default_entry.is_some());
+    let defer_on_load = entry.as_ref().is_some_and(|(module, function, arity)| {
+        (module.as_str(), function.as_str(), *arity) == ("init", "boot", 1)
+    });
     let (object, cache_note) = match &cache_dir {
         Some(dir) => {
             let cas = Cas::open(dir).unwrap_or_else(|e| fail(format!("cache: {e}")));
@@ -186,12 +189,16 @@ fn main() {
                 // Startup-glue appended builds don't share objects with headless ones, so the
                 // IRC-witness cache still helps but the whole-program cache is bypassed —
                 // run the IRC-cache path and append glue by hand.
-                let mut compiled =
-                    compile_beams_timed(&slices, target, use_oracle, Some(&cas), &mut timings)
-                        .unwrap_or_else(|e| {
-                            fail(format!("compile error [{}]: {}", e.stage, e.message))
-                        })
-                        .program;
+                let mut compiled = compile_beams_timed_with_mode(
+                    &slices,
+                    target,
+                    use_oracle,
+                    Some(&cas),
+                    defer_on_load,
+                    &mut timings,
+                )
+                .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)))
+                .program;
                 eprintln!(
                     "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {:?}",
                     slices.len(),
@@ -234,9 +241,16 @@ fn main() {
             }
         }
         None => {
-            let mut compiled = compile_beams_timed(&slices, target, use_oracle, None, &mut timings)
-                .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)))
-                .program;
+            let mut compiled = compile_beams_timed_with_mode(
+                &slices,
+                target,
+                use_oracle,
+                None,
+                defer_on_load,
+                &mut timings,
+            )
+            .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)))
+            .program;
             eprintln!(
                 "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {:?}",
                 slices.len(),

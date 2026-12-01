@@ -453,6 +453,7 @@ fn resolve_imports(
     m: &BeamModule,
     mc: &ModCtx,
     exp_keys: &[(u64, u32)],
+    deferred_modules: &[u32],
 ) -> Result<Vec<Callee>, CompileError> {
     let mut imports = Vec::with_capacity(m.imports.len());
     let mut t = 0;
@@ -467,7 +468,9 @@ fn resolve_imports(
                 mod_atom: mg,
                 fun_atom: fg,
             }
-        } else if is_closed_world_override(module, function, im.arity) {
+        } else if is_closed_world_override(module, function, im.arity)
+            || deferred_modules.binary_search(&mg).is_ok()
+        {
             Callee::Apply {
                 mod_atom: mg,
                 fun_atom: fg,
@@ -590,6 +593,13 @@ impl LiftPlan<'_> {
 }
 
 pub fn lift_prepare(prog: &BeamProgram) -> Result<LiftPlan<'_>, CompileError> {
+    lift_prepare_with_on_load(prog, false)
+}
+
+pub fn lift_prepare_with_on_load(
+    prog: &BeamProgram,
+    defer_on_load: bool,
+) -> Result<LiftPlan<'_>, CompileError> {
     let nmods = prog.modules.len();
     // ---- Phase 1: collect atom appearances and decode literals ----
     let mut col = AtomCollector::new();
@@ -661,10 +671,22 @@ pub fn lift_prepare(prog: &BeamProgram) -> Result<LiftPlan<'_>, CompileError> {
     sort_pairs(&mut exp_keys);
     let mut literals = tab.literals;
     // ---- Phase 3: closed-world import resolution, native record table ----
+    let mut deferred_modules = Vec::new();
+    if defer_on_load {
+        mi = 0;
+        while mi < nmods {
+            if prog.modules[mi].on_load.is_some() {
+                deferred_modules.push(mods[mi].mod_atom);
+            }
+            mi += 1;
+        }
+        deferred_modules.sort_unstable();
+    }
     let mut records = Vec::new();
     mi = 0;
     while mi < nmods {
-        mods[mi].imports = resolve_imports(&prog.modules[mi], &mods[mi], &exp_keys)?;
+        mods[mi].imports =
+            resolve_imports(&prog.modules[mi], &mods[mi], &exp_keys, &deferred_modules)?;
         lower_module_records(&prog.modules[mi], &mods[mi], &mut literals, &mut records)?;
         mi += 1;
     }

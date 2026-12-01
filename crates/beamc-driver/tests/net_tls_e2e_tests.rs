@@ -765,3 +765,130 @@ run() ->
     let native = run(Command::new(&exe).env("BEAMRT_RELEASE_ROOT", &otp));
     assert_eq!(reference.stdout.trim_ascii_end(), native.stdout.trim_ascii_end());
 }
+
+const RELEASE_FIXTURE: &str = r#"
+-module(release_on_load_probe).
+-export([build/0, ready/0]).
+
+build() ->
+    [Release] = init:get_plain_arguments(),
+    Applications = [{App, version(App)} || App <- [kernel, stdlib, crypto]],
+    Rel = {release, {"beamc-on-load-probe", "1"},
+           {erts, erlang:system_info(version)}, Applications},
+    ok = file:write_file(Release ++ ".rel", io_lib:format("~p.~n", [Rel])),
+    {ok, _, _} = systools:make_script(Release, [silent, local]),
+    {ok, [{script, Id, Commands}]} = file:consult(Release ++ ".script"),
+    %% zstd is a statically linked OTP NIF outside this fixture's closure.
+    Selected = lists:flatmap(
+        fun({primLoad, Modules}) -> [{primLoad, lists:delete(zstd, Modules)}];
+           ({progress, modules_loaded} = Step) ->
+                [{primLoad, [?MODULE]}, Step];
+           (Step) -> [Step]
+        end, Commands),
+    ok = file:write_file(Release ++ ".boot", term_to_binary({script, Id, Selected})),
+    erlang:halt(0).
+
+version(App) ->
+    _ = application:load(App),
+    {ok, Version} = application:get_key(App, vsn),
+    Version.
+
+ready() ->
+    true = is_pid(whereis(application_controller)),
+    true = erlang:module_loaded(crypto),
+    true = lists:keymember(crypto, 1, application:which_applications()),
+    <<16#ba,16#78,16#16,16#bf,16#8f,16#01,16#cf,16#ea,
+      16#41,16#41,16#40,16#de,16#5d,16#ae,16#22,16#23,
+      16#b0,16#03,16#61,16#a3,16#96,16#17,16#7a,16#9c,
+      16#b4,16#10,16#ff,16#61,16#f2,16#00,16#15,16#ad>> = crypto:hash(sha256, <<"abc">>),
+    erlang:display({otp_release_on_load, ok}),
+    erlang:halt(0).
+"#;
+
+#[test]
+#[ignore = "requires an installed OTP 29.1.2 with crypto (BEAMC_OTP29)"]
+fn otp29_release_runs_on_load_after_application_controller() {
+    let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
+    let scratch = Scratch::new("otp-release-on-load");
+    let fixture = scratch.0.join("release_on_load_probe.erl");
+    let beam = fixture.with_extension("beam");
+    let release = scratch.0.join("probe");
+    let exe = scratch.0.join("native");
+    let erl = otp.join("bin/erl");
+    let bindir = std::fs::read_dir(&otp)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path().join("bin"))
+        .find(|dir| dir.join("beam.smp").is_file())
+        .expect("OTP ERTS bin directory");
+    std::fs::write(&fixture, RELEASE_FIXTURE).unwrap();
+    run(Command::new(otp.join("bin/erlc"))
+        .arg("-o")
+        .arg(&scratch.0)
+        .arg(&fixture));
+    run(Command::new(&erl)
+        .args(["+S", "2:2", "-noshell", "-pa"])
+        .arg(&scratch.0)
+        .args(["-s", "release_on_load_probe", "build", "-extra"])
+        .arg(&release));
+    let reference = run(Command::new(&erl)
+        .args([
+            "+S", "2:2", "-noshell", "-nouser", "-mode", "embedded", "-pa",
+        ])
+        .arg(&scratch.0)
+        .arg("-boot")
+        .arg(&release)
+        .args(["-s", "release_on_load_probe", "ready"]));
+    let mut compiler = Command::new(env!("CARGO_BIN_EXE_beamc"));
+    compiler
+        .args(["--emit", "exe", "--entry", "init:boot/1", "--runtime"])
+        .arg(runtime_archive())
+        .arg("-o")
+        .arg(&exe)
+        .arg(&beam);
+    for app in ["kernel", "stdlib", "erts", "crypto"] {
+        let mut modules: Vec<_> = std::fs::read_dir(app_ebin(&otp, app))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension().is_some_and(|ext| ext == "beam")
+                    && path.file_stem().is_some_and(|stem| stem != "zstd")
+            })
+            .collect();
+        modules.sort_unstable();
+        compiler.args(modules);
+    }
+    run(&mut compiler);
+    let native = run(Command::new(exe)
+        .env("BEAMRT_RELEASE_ROOT", &otp)
+        .env("BEAMRT_SCHEDULERS", "2")
+        .args(["--", "-root"])
+        .arg(&otp)
+        .arg("-bindir")
+        .arg(&bindir)
+        .arg("-pa")
+        .arg(&scratch.0)
+        .arg("-boot")
+        .arg(&release)
+        .args([
+            "-mode",
+            "embedded",
+            "-noshell",
+            "-nouser",
+            "-s",
+            "release_on_load_probe",
+            "ready",
+        ]));
+    let native = String::from_utf8(native.stdout).unwrap();
+    assert_eq!(
+        native
+            .lines()
+            .find(|line| line.starts_with("{otp_release_on_load,")),
+        Some(
+            std::str::from_utf8(&reference.stdout)
+                .unwrap()
+                .trim_ascii_end()
+        )
+    );
+}

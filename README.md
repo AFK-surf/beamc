@@ -113,6 +113,23 @@ Useful CLI flags:
 - `--no-opt` — skip `beamc-oracle` witnesses (A/B baseline and debugging)
 - `--link-extra FILE` — pass extra static archives / object files (e.g. static NIF `.a` libraries) to the linker
 
+### Boot an OTP release
+
+Compile the release's BEAM modules with `--emit exe --entry init:boot/1`. Run the
+executable with the release root, ERTS bin directory and boot script as OTP
+arguments. The `.boot` script controls when the linked modules' on-load functions
+run.
+
+```sh
+BEAMRT_RELEASE_ROOT="$release_root" ./my_release \
+  -- -root "$release_root" -bindir "$erts_bin_dir" \
+  -boot "$release_root/releases/1.0/start" -mode embedded -noshell
+```
+
+Keep the original release objects available on the OTP code path. During the
+boot sequence, the loader verifies each on-load object's digest against the
+linked input before activating its native callback.
+
 ### Tests & Subset Check
 
 ```sh

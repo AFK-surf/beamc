@@ -8,11 +8,13 @@ pub mod incremental;
 pub mod link;
 pub mod obj_elf;
 pub mod obj_macho;
+mod otp_boot;
 pub mod pipeline;
 pub mod v3_cache;
 
 pub use pipeline::Timings;
 
+use std::borrow::Cow;
 use std::io::Read;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -27,8 +29,12 @@ use beamc_core::{CompileError, Target};
 /// Decode a BEAM input, including whole-file gzip compression from OTP's `compressed` option.
 /// The core validates the resulting IFF payload in both cases.
 pub fn decode_beam(raw: &[u8]) -> Result<BeamModule, CompileError> {
+    beam::decode_module(beam_bytes(raw)?.as_ref())
+}
+
+fn beam_bytes(raw: &[u8]) -> Result<Cow<'_, [u8]>, CompileError> {
     if !raw.starts_with(&[0x1f, 0x8b]) {
-        return beam::decode_module(raw);
+        return Ok(Cow::Borrowed(raw));
     }
 
     let mut gzip = flate2::bufread::MultiGzDecoder::new(raw);
@@ -36,7 +42,7 @@ pub fn decode_beam(raw: &[u8]) -> Result<BeamModule, CompileError> {
     let gzip_error = |e| CompileError::new("decode", format!("gzip BEAM: {e}"));
     gzip.read_exact(&mut header).map_err(gzip_error)?;
     if &header[..4] != b"FOR1" || &header[8..] != b"BEAM" {
-        return beam::decode_module(&header);
+        return Ok(Cow::Owned(header.to_vec()));
     }
 
     // FOR1 includes the four-byte BEAM tag in its size. Read one byte beyond the
@@ -53,7 +59,7 @@ pub fn decode_beam(raw: &[u8]) -> Result<BeamModule, CompileError> {
             "gzip BEAM: inflated data differs from the FOR1 size".into(),
         ));
     }
-    beam::decode_module(&bytes)
+    Ok(Cow::Owned(bytes))
 }
 
 /// Serialize a compiled program in the target's native relocatable object format.
@@ -183,7 +189,19 @@ pub fn compile_beams_timed(
     cache: Option<&cas::Cas>,
     t: &mut Timings,
 ) -> Result<BuildOutput, CompileError> {
-    let (out, flushes) = compile_beams_deferred(raw, target, use_oracle, cache, t)?;
+    compile_beams_timed_with_mode(raw, target, use_oracle, cache, false, t)
+}
+
+/// The executable boot path defers calls into modules whose on-load hook has not run.
+pub fn compile_beams_timed_with_mode(
+    raw: &[&[u8]],
+    target: Target,
+    use_oracle: bool,
+    cache: Option<&cas::Cas>,
+    defer_on_load: bool,
+    t: &mut Timings,
+) -> Result<BuildOutput, CompileError> {
+    let (out, flushes) = compile_beams_deferred(raw, target, use_oracle, cache, defer_on_load, t)?;
     for h in flushes {
         let _ = h.join();
     }
@@ -198,6 +216,7 @@ fn compile_beams_deferred(
     target: Target,
     use_oracle: bool,
     cache: Option<&cas::Cas>,
+    defer_on_load: bool,
     t: &mut Timings,
 ) -> Result<(BuildOutput, Vec<std::thread::JoinHandle<()>>), CompileError> {
     let mut v3s = V3CacheStats::default();
@@ -209,8 +228,11 @@ fn compile_beams_deferred(
         std::thread::spawn(move || backend_cache::BackendPacks::load(&c))
     });
     let beam = pipeline::decode_all(raw)?;
+    let on_load_sources = defer_on_load
+        .then(|| otp_boot::source_digests(&beam, raw))
+        .transpose()?;
     t.mark("decode");
-    let ssa = pipeline::lift_program_par_timed(&beam, t)?;
+    let ssa = pipeline::lift_program_par_timed_with_mode(&beam, defer_on_load, t)?;
     let (opt, witness, hits, misses) = if use_oracle {
         // Plan once (no regalloc), then V3 once, then IRC with the optional cache.
         // Track 9B: the oracle's whole-program type inference is a sequential fixpoint;
@@ -298,7 +320,7 @@ fn compile_beams_deferred(
         drop_in_background((beam, ssa));
         (o, w, 0, 0)
     };
-    let (program, backend) = match backend_packs {
+    let (mut program, backend) = match backend_packs {
         Some(h) => {
             let packs = h.join().expect("pack load panicked");
             let r = backend_cache::compile_ssa_with_packs(&opt, target, &witness, &packs, t);
@@ -312,6 +334,9 @@ fn compile_beams_deferred(
     };
     let ssa_functions = opt.functions.len();
     drop_in_background((opt, witness));
+    if let Some(sources) = on_load_sources {
+        otp_boot::attach_source_digests(&mut program, &sources)?;
+    }
     Ok((
         BuildOutput {
             program,
@@ -456,14 +481,14 @@ pub fn compile_beams_cas_timed(
         ));
     }
     t.mark("cas.program_lookup");
-    let (built, flushes) =
-        compile_beams_deferred(raw, target, use_oracle, Some(cache), t).map_err(|e| {
-            if e.stage == "decode" || e.stage.starts_with("beam") {
-                format!("decode: {}", e.message)
-            } else {
-                format!("compile [{}]: {}", e.stage, e.message)
-            }
-        })?;
+    let (built, flushes) = compile_beams_deferred(raw, target, use_oracle, Some(cache), false, t)
+        .map_err(|e| {
+        if e.stage == "decode" || e.stage.starts_with("beam") {
+            format!("decode: {}", e.message)
+        } else {
+            format!("compile [{}]: {}", e.stage, e.message)
+        }
+    })?;
     let (irc_hits, irc_misses, total_functions) =
         (built.irc_hits, built.irc_misses, built.ssa_functions);
     let bytes = write_object(&built.program)?;

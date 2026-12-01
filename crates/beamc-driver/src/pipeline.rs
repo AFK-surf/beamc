@@ -238,7 +238,15 @@ pub fn lift_program_par_timed(
     beam: &BeamProgram,
     t: &mut Timings,
 ) -> Result<SsaProgram, CompileError> {
-    let plan = beamc_core::ssa::lift_prepare(beam)?;
+    lift_program_par_timed_with_mode(beam, false, t)
+}
+
+pub(crate) fn lift_program_par_timed_with_mode(
+    beam: &BeamProgram,
+    defer_on_load: bool,
+    t: &mut Timings,
+) -> Result<SsaProgram, CompileError> {
+    let plan = beamc_core::ssa::lift_prepare_with_on_load(beam, defer_on_load)?;
     t.mark("lift.prepare");
     let idx: Vec<usize> = (0..plan.function_count()).collect();
     let lifted = par_map(&idx, |_, &f| beamc_core::ssa::lift_planned(&plan, f));
