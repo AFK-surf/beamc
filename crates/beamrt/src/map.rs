@@ -403,10 +403,10 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
         {
             entry.1 = value;
         } else if keys.len() + nadded == FLAT_MAX {
-            let mut entries: Vec<_> = updated_pairs(keys, values, &replaced).collect();
-            entries.extend_from_slice(&added[..nadded]);
-            entries.push((key, value));
-            let mut result = from_pairs(a, &entries);
+            let entries = updated_pairs(keys, values, &replaced)
+                .chain(added[..nadded].iter().copied())
+                .chain(core::iter::once((key, value)));
+            let mut result = promote_flat(a, entries);
             for &(key, value) in &pairs[pos + 1..] {
                 result = put(a, result, key, value);
             }
@@ -493,13 +493,24 @@ fn put_many_large_flat<A: TermAlloc + ?Sized>(
         }
     }
     if entries.len() > size(m) {
-        Ok(from_pairs(a, &entries))
+        Ok(promote_flat(a, entries.into_iter()))
     } else {
         if !has_ordered_flat_parts(m) {
             term::sort_map_entries(&mut entries);
         }
         Ok(make_flat(a, &entries))
     }
+}
+
+fn promote_flat(
+    a: &mut (impl TermAlloc + ?Sized),
+    entries: impl Iterator<Item = (Eterm, Eterm)>,
+) -> Eterm {
+    // The update already resolved duplicate keys by flatmap lookup semantics.
+    let mut entries: Vec<_> = entries
+        .map(|(key, value)| (key_hash(key), key, value))
+        .collect();
+    build_hamt(a, &mut entries, 0, true)
 }
 
 fn build_hamt<A: TermAlloc + ?Sized>(
@@ -801,6 +812,35 @@ mod tests {
         }
         assert_eq!(size(batch), 34);
         assert!(term::eq_exact(batch, scalar));
+    }
+
+    #[test]
+    fn batch_updates_order_compiled_literals_before_copying() {
+        let mut heap = HeapFrag::new();
+        for n in [3usize, FLAT_MAX + 1] {
+            let old_values: Vec<_> = (1..=n)
+                .rev()
+                .map(|i| (Eterm::small(i as i64), Eterm::NIL))
+                .collect();
+            let literal = make_flat(&mut heap, &old_values);
+            let literal_words = literal.payload().len() + 1;
+            // Literal registration is permanent, so use equally long-lived storage.
+            let words = unsafe { core::slice::from_raw_parts(literal.boxed_ptr(), literal_words) };
+            let storage = Box::leak(words.to_vec().into_boxed_slice());
+            heap::register_literal_area(storage.as_ptr() as usize, core::mem::size_of_val(storage));
+            let literal = Eterm::make_boxed(storage.as_ptr());
+            assert!(!has_ordered_flat_parts(literal));
+            let changes = [
+                (Eterm::small(2), Eterm::TRUE),
+                (Eterm::small(1), Eterm::FALSE),
+            ];
+            let new = put_many(&mut heap, literal, &changes, true).expect("literal keys exist");
+            assert!(has_ordered_flat_parts(new));
+            let keys: Vec<_> = (1..=n).map(|i| Eterm::small(i as i64).0).collect();
+            assert_eq!(flat_keys(new), &keys);
+            assert_eq!(get(literal, Eterm::small(1)), Some(Eterm::NIL));
+            assert_eq!(get(new, Eterm::small(1)), Some(Eterm::FALSE));
+        }
     }
 
     #[test]
