@@ -698,22 +698,25 @@ pub fn bs_create<A: TermAlloc + ?Sized>(a: &mut A, segs: &[BsSegment]) -> Result
 
 /// Reads and validates immutable inputs before allocating the result on the process heap.
 pub(crate) fn bs_prepare(
-    inputs: impl Iterator<Item = Result<BsInput, BadArg>> + Clone,
+    mut inputs: impl Iterator<Item = Result<BsInput, BadArg>> + Clone,
 ) -> Result<BsOutput, BadArg> {
-    let mut tail = inputs.clone();
-    if let Some(Ok(BsInput::Term(first))) = tail.next() {
+    let mut w = BitWriter::default();
+    let Some(first) = inputs.next().transpose()? else {
+        return Ok(BsOutput::Owned(w));
+    };
+    if let BsInput::Term(first) = first {
         let bin = Eterm(first.value);
         if first.kind == BS_BINARY
             && is_default_size(Eterm(first.size))
             && bin.is_boxed()
             && bin.subtag() == abi::HDR_REFC_BIN
         {
-            if let Some(out) = bs_append(first, tail)? {
+            if let Some(out) = bs_append(first, inputs.clone())? {
                 return Ok(out);
             }
         }
     }
-    let mut w = BitWriter::default();
+    EncodedSegment::parse(first)?.write_bits(&mut w);
     for input in inputs {
         EncodedSegment::parse(input?)?.write_bits(&mut w);
     }
@@ -786,7 +789,9 @@ fn bs_append(
         bytes
             .try_reserve_exact(total.saturating_mul(2).max(256).min(isize::MAX as usize))
             .map_err(|_| BadArg)?;
-        bytes.extend_from_slice(core::slice::from_raw_parts((*rc).data, size));
+        if size != 0 {
+            bytes.extend_from_slice(core::slice::from_raw_parts((*rc).data, size));
+        }
         write(&mut bytes.spare_capacity_mut()[..extra])?;
         bytes.set_len(total);
         Ok(Some(BsOutput::Owned(BitWriter { bytes, bits })))
