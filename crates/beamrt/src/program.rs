@@ -6,20 +6,22 @@
 //!
 //! * `beamc_atom_table`: `u32 count, u32 0, count × {u32 off, u32 len}`, string blob — the
 //!   program's atom ids, registered verbatim so atom immediates in machine code are valid.
-//! * `beamc_export_table`: `u32 count, u32 0, count × {u32 mod, u32 fun, u32 arity,
-//!   u32 flags, u64 code, u64 cabi, u64 xentry}` — `apply`/`spawn` targets.
+//! * `beamc_export_table`: sorted `apply`/`spawn` targets with offsets from the code base.
 //! * `beamc_stackmap_table` / `beamc_pcln_table` — per-pc GC roots and line info.
 //! * `beamc_record_table`: native record definitions with default values.
 //! * `beamc_on_load_table`: x-entries of `-on_load` functions (run before the entry).
 //! * `beamc_prim_table`: `beamrt_prim` descriptors. `beamc_literals`: the literal area.
 
+use crate::exports::CodeExports;
 use crate::heap;
 use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, record};
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{
-    AtomTableEntry, ExportTableEntry, PclnTableEntry, RecordTableEntry, RecordTableField,
-    StackMapTableEntry, StackMapTableRoot, TableHeader,
+    AtomTableEntry, CodeExportEntry, ExportTableEntry, LiteralAreaHeader, PclnFunction,
+    PclnIndexHeader, PclnLine, PclnParent, PclnTableEntry, RecordTableEntry, RecordTableField,
+    StackMapTableEntry, StackMapTableRoot, TableHeader, CODE_OFFSET_TABLE, COMPACT_PCLN,
+    LITERAL_OFFSET_TABLE, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
 use core::mem::{offset_of, size_of};
 use std::borrow::Cow;
@@ -83,7 +85,8 @@ pub struct Program {
     pub desc: ProgramDesc,
     pub on_load: Vec<usize>,
     modules: Cow<'static, [u32]>,
-    exports: &'static [ExportTableEntry],
+    code_exports: Option<CodeExports>,
+    absolute_exports: &'static [ExportTableEntry],
 }
 
 static PROGRAM: RwLock<Option<Program>> = RwLock::new(None);
@@ -158,36 +161,101 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     let names = atom_bytes(atoms, strings).map(|bytes| core::str::from_utf8_unchecked(bytes));
     atom::register_static_program_atoms(names).map_err(RegisterError)?;
 
-    // 2. Literal area: [beamc_literals, beamc_record_table) never moves and is never copied.
-    if d.record_table > d.literals {
-        heap::register_literal_area(d.literals, d.record_table - d.literals);
-    }
-    // 3. Exports: keep the ELF view for reverse lookup and build the MFA index once.
-    let (exports, _, _) = table::<ExportTableEntry>(d.export_table);
-    crate::exports::register_program_exports(exports);
+    // 2. Literal storage: both areas retain native terms for the life of the program.
+    let record_header = &*(d.record_table as *const TableHeader);
+    let split_literals = record_header.extra == LITERAL_OFFSET_TABLE;
+    let literal_ro_base = if split_literals {
+        let areas = &*(d.literals as *const LiteralAreaHeader);
+        if areas.ro_len != 0 {
+            heap::register_literal_area(areas.ro_base as usize, areas.ro_len as usize);
+        }
+        let header_size = size_of::<LiteralAreaHeader>();
+        if areas.relro_len as usize > header_size {
+            heap::register_literal_area(
+                d.literals + header_size,
+                areas.relro_len as usize - header_size,
+            );
+        }
+        areas.ro_base
+    } else {
+        if d.record_table > d.literals {
+            heap::register_literal_area(d.literals, d.record_table - d.literals);
+        }
+        0
+    };
+    // 3. Exports: borrow the sorted relative table, or index an older absolute table.
+    let export_header = &*(d.export_table as *const TableHeader);
+    let (code_exports, absolute_exports) = if export_header.extra == CODE_OFFSET_TABLE {
+        let (entries, _, _) = table::<CodeExportEntry>(d.export_table);
+        let code = CodeExports {
+            base: d.code_start,
+            entries,
+        };
+        crate::exports::register_program_exports(code);
+        (Some(code), &[][..])
+    } else {
+        let (entries, _, _) = table::<ExportTableEntry>(d.export_table);
+        crate::exports::register_absolute_exports(entries);
+        (None, entries)
+    };
     // 4. Code module: stack maps, line info and the compact module inventory.
     let (stack_maps, root_count, root_data) = table::<StackMapTableEntry>(d.stackmap_table);
     let roots = core::slice::from_raw_parts(root_data.cast::<StackMapTableRoot>(), root_count);
-    let (pcln, module_count, module_data) = table::<PclnTableEntry>(d.pcln_table);
-    let modules = if module_count == 0 {
-        // Legacy objects have no index. Include modules with code but no public x-entry.
-        let unique: BTreeSet<_> = pcln
-            .iter()
-            .map(|line| line.mod_atom)
-            .chain(exports.iter().filter(|e| e.xentry != 0).map(|e| e.mod_atom))
-            .collect();
-        Cow::Owned(unique.into_iter().collect())
+    let header = &*(d.pcln_table as *const TableHeader);
+    let (pcln, modules) = if header.extra & COMPACT_PCLN != 0 {
+        let index = (d.pcln_table as *const TableHeader)
+            .add(1)
+            .cast::<PclnIndexHeader>();
+        let lines =
+            core::slice::from_raw_parts(index.add(1).cast::<PclnLine>(), header.count as usize);
+        let functions = core::slice::from_raw_parts(
+            lines.as_ptr().add(lines.len()).cast::<PclnFunction>(),
+            (*index).function_count as usize,
+        );
+        let parents = core::slice::from_raw_parts(
+            functions.as_ptr().add(functions.len()).cast::<PclnParent>(),
+            (*index).parent_count as usize,
+        );
+        let modules = core::slice::from_raw_parts(
+            parents.as_ptr().add(parents.len()).cast::<u32>(),
+            (header.extra & !COMPACT_PCLN) as usize,
+        );
+        (
+            gc::PclnTable::Compact {
+                lines,
+                functions,
+                parents,
+            },
+            Cow::Borrowed(modules),
+        )
     } else {
-        Cow::Borrowed(core::slice::from_raw_parts(
-            module_data.cast::<u32>(),
-            module_count,
-        ))
+        let (rows, module_count, module_data) = table::<PclnTableEntry>(d.pcln_table);
+        let modules = if module_count == 0 {
+            // Older objects omit the module inventory.
+            let unique: BTreeSet<_> = rows
+                .iter()
+                .map(|line| line.mod_atom)
+                .chain(
+                    absolute_exports
+                        .iter()
+                        .filter(|e| e.xentry != 0)
+                        .map(|e| e.mod_atom),
+                )
+                .collect();
+            Cow::Owned(unique.into_iter().collect())
+        } else {
+            Cow::Borrowed(core::slice::from_raw_parts(
+                module_data.cast::<u32>(),
+                module_count,
+            ))
+        };
+        (gc::PclnTable::Flat(rows), modules)
     };
     gc::register_static_code_module(d.code_start, d.text_len as usize, stack_maps, roots, pcln);
 
     // 5. Native record definitions + defaults.
     let rt = d.record_table;
-    let rn = rd32(rt + offset_of!(TableHeader, count)) as usize;
+    let rn = record_header.count as usize;
     let entries = rt + size_of::<TableHeader>();
     let fields_base = entries + size_of::<RecordTableEntry>() * rn;
     let mut declarations = Records::new();
@@ -205,8 +273,15 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
             fields.push(Eterm::from_atom(rd32(
                 f + offset_of!(RecordTableField, atom),
             )));
-            let has = rd32(f + offset_of!(RecordTableField, has_default)) != 0;
-            defs.push(has.then(|| Eterm(rd64(f + offset_of!(RecordTableField, default)))));
+            let kind = rd32(f + offset_of!(RecordTableField, has_default));
+            let value = rd64(f + offset_of!(RecordTableField, default));
+            let default = match kind {
+                0 => None,
+                RECORD_DEFAULT_RELRO if split_literals => Some(Eterm(d.literals as u64 + value)),
+                RECORD_DEFAULT_RODATA if split_literals => Some(Eterm(literal_ro_base + value)),
+                _ => Some(Eterm(value)),
+            };
+            defs.push(default);
         }
         let (me, ne) = (Eterm::from_atom(m), Eterm::from_atom(name));
         let id = record::register(me, ne, exported, &fields);
@@ -221,14 +296,22 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     crate::exports::set_xret(d.xret);
     // 7. on_load functions.
     let on = d.on_load_table;
-    let on_load = (0..rd32(on + offset_of!(TableHeader, count)) as usize)
-        .map(|i| rd64(on + size_of::<TableHeader>() + size_of::<u64>() * i) as usize)
-        .collect();
+    let on_load = if (*(on as *const TableHeader)).extra == CODE_OFFSET_TABLE {
+        let (offsets, _, _) = table::<u32>(on);
+        offsets
+            .iter()
+            .map(|&off| d.code_start + off as usize)
+            .collect()
+    } else {
+        let (addresses, _, _) = table::<u64>(on);
+        addresses.iter().map(|&addr| addr as usize).collect()
+    };
     let prog = Program {
         desc: *d,
         on_load,
         modules,
-        exports,
+        code_exports,
+        absolute_exports,
     };
     *PROGRAM.write().unwrap_or_else(|e| e.into_inner()) = Some(prog.clone());
     Ok(prog)
@@ -249,12 +332,17 @@ pub(crate) fn record_declaration(module: Eterm, name: Eterm) -> Option<RecordDec
 /// whose x-entry it is, else the module whose code contains it.
 pub fn fun_owner(addr: usize) -> (Eterm, Eterm) {
     if let Some(p) = PROGRAM.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if let Some(e) = p
-            .exports
-            .iter()
-            .find(|e| e.xentry != 0 && e.xentry as usize == addr)
-        {
-            return (Eterm::from_atom(e.mod_atom), Eterm::from_atom(e.fun_atom));
+        let owner = p
+            .code_exports
+            .and_then(|code| code.owner(addr))
+            .or_else(|| {
+                p.absolute_exports
+                    .iter()
+                    .find(|e| e.xentry != 0 && e.xentry as usize == addr)
+                    .map(|e| (e.mod_atom, e.fun_atom))
+            });
+        if let Some((module, function)) = owner {
+            return (Eterm::from_atom(module), Eterm::from_atom(function));
         }
     }
     let frames = gc::symbolize(&[addr + 1]);

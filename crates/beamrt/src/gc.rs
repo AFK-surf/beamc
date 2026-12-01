@@ -32,7 +32,9 @@ use crate::process::{
 };
 use crate::term::{header_arity, header_subtag, Eterm};
 use beamc_core::abi::{self, GcLocKind, GcRootKind, PclnEntry, StackMapEntry, StackMapRoot};
-use beamc_core::abi_names::tables::{PclnTableEntry, StackMapTableEntry, StackMapTableRoot};
+use beamc_core::abi_names::tables::{
+    PclnFunction, PclnLine, PclnParent, PclnTableEntry, StackMapTableEntry, StackMapTableRoot,
+};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
@@ -58,6 +60,15 @@ pub struct CodeModule {
     pub pcln: Vec<PclnEntry>,
 }
 
+pub(crate) enum PclnTable {
+    Flat(&'static [PclnTableEntry]),
+    Compact {
+        lines: &'static [PclnLine],
+        functions: &'static [PclnFunction],
+        parents: &'static [PclnParent],
+    },
+}
+
 enum CodeTables {
     Owned {
         stack_maps: Vec<StackMapEntry>,
@@ -66,7 +77,7 @@ enum CodeTables {
     Static {
         stack_maps: &'static [StackMapTableEntry],
         roots: &'static [StackMapTableRoot],
-        pcln: &'static [PclnTableEntry],
+        pcln: PclnTable,
     },
 }
 
@@ -152,7 +163,14 @@ impl CodeTables {
     fn line_index(&self, off: u32) -> Option<usize> {
         match self {
             Self::Owned { pcln, .. } => pcln.partition_point(|e| e.pc_offset <= off),
-            Self::Static { pcln, .. } => pcln.partition_point(|e| e.pc_offset <= off),
+            Self::Static {
+                pcln: PclnTable::Flat(rows),
+                ..
+            } => rows.partition_point(|e| e.pc_offset <= off),
+            Self::Static {
+                pcln: PclnTable::Compact { lines, .. },
+                ..
+            } => lines.partition_point(|e| e.pc_offset <= off),
         }
         .checked_sub(1)
     }
@@ -163,9 +181,39 @@ impl CodeTables {
                 let e = pcln.get(idx)?;
                 (e.mod_atom, e.fun_atom, e.arity, e.line, e.inline_parent)
             }
-            Self::Static { pcln, .. } => {
-                let e = pcln.get(idx)?;
+            Self::Static {
+                pcln: PclnTable::Flat(rows),
+                ..
+            } => {
+                let e = rows.get(idx)?;
                 (e.mod_atom, e.fun_atom, e.arity, e.line, e.inline_parent)
+            }
+            Self::Static {
+                pcln:
+                    PclnTable::Compact {
+                        lines,
+                        functions,
+                        parents,
+                    },
+                ..
+            } => {
+                let row = lines.get(idx)?;
+                let index = idx as u32;
+                let function = functions.get(
+                    functions
+                        .partition_point(|f| f.first_row <= index)
+                        .checked_sub(1)?,
+                )?;
+                let parent = parents
+                    .binary_search_by_key(&index, |e| e.row)
+                    .map_or(-1, |i| parents[i].parent);
+                (
+                    function.mod_atom,
+                    function.fun_atom,
+                    function.arity,
+                    row.line,
+                    parent,
+                )
             }
         };
         Some((
@@ -239,52 +287,88 @@ mod code_table_tests {
                 inline_parent: 0,
             },
         ];
-        let tables = CodeTables::Static {
-            stack_maps: MAPS,
-            roots: ROOTS,
-            pcln: LINES,
-        };
-        assert!(tables.stack_map(23).is_none());
-        let frame = tables.stack_map(24).expect("safepoint present");
-        assert_eq!(frame.frame_size(), 32);
-        assert_eq!(
-            frame.roots().collect::<Vec<_>>(),
-            [
-                StackMapRoot {
-                    loc_kind: GcLocKind::PhysReg,
-                    root_kind: GcRootKind::RawHeapPtr,
-                    reg_or_slot: 3,
-                },
-                StackMapRoot {
-                    loc_kind: GcLocKind::StackSlot,
-                    root_kind: GcRootKind::BinaryMatchBase,
-                    reg_or_slot: -16,
-                },
-            ]
-        );
-        let mods = [Arc::new(RegisteredCodeModule {
-            base: 128,
-            len: 64,
-            tables,
-        })];
-        let frames = symbolize_in(&mods, &[137]);
-        assert_eq!(
-            frames,
-            [
-                Frame {
-                    module: 12,
-                    function: 13,
-                    arity: 2,
-                    line: 5
-                },
-                Frame {
-                    module: 10,
-                    function: 11,
-                    arity: 0,
-                    line: 4
-                },
-            ]
-        );
+        static COMPACT_LINES: &[PclnLine] = &[
+            PclnLine {
+                pc_offset: 8,
+                line: 4,
+            },
+            PclnLine {
+                pc_offset: 8,
+                line: 5,
+            },
+        ];
+        static FUNCTIONS: &[PclnFunction] = &[
+            PclnFunction {
+                first_row: 0,
+                mod_atom: 10,
+                fun_atom: 11,
+                arity: 0,
+                reserved: 0,
+            },
+            PclnFunction {
+                first_row: 1,
+                mod_atom: 12,
+                fun_atom: 13,
+                arity: 2,
+                reserved: 0,
+            },
+        ];
+        static PARENTS: &[PclnParent] = &[PclnParent { row: 1, parent: 0 }];
+        for pcln in [
+            PclnTable::Flat(LINES),
+            PclnTable::Compact {
+                lines: COMPACT_LINES,
+                functions: FUNCTIONS,
+                parents: PARENTS,
+            },
+        ] {
+            let tables = CodeTables::Static {
+                stack_maps: MAPS,
+                roots: ROOTS,
+                pcln,
+            };
+            assert!(tables.stack_map(23).is_none());
+            let frame = tables.stack_map(24).expect("safepoint present");
+            assert_eq!(frame.frame_size(), 32);
+            assert_eq!(
+                frame.roots().collect::<Vec<_>>(),
+                [
+                    StackMapRoot {
+                        loc_kind: GcLocKind::PhysReg,
+                        root_kind: GcRootKind::RawHeapPtr,
+                        reg_or_slot: 3,
+                    },
+                    StackMapRoot {
+                        loc_kind: GcLocKind::StackSlot,
+                        root_kind: GcRootKind::BinaryMatchBase,
+                        reg_or_slot: -16,
+                    },
+                ]
+            );
+            let mods = [Arc::new(RegisteredCodeModule {
+                base: 128,
+                len: 64,
+                tables,
+            })];
+            let frames = symbolize_in(&mods, &[137]);
+            assert_eq!(
+                frames,
+                [
+                    Frame {
+                        module: 12,
+                        function: 13,
+                        arity: 2,
+                        line: 5
+                    },
+                    Frame {
+                        module: 10,
+                        function: 11,
+                        arity: 0,
+                        line: 4
+                    },
+                ]
+            );
+        }
     }
 }
 
@@ -351,7 +435,7 @@ pub(crate) fn register_static_code_module(
     len: usize,
     stack_maps: &'static [StackMapTableEntry],
     roots: &'static [StackMapTableRoot],
-    pcln: &'static [PclnTableEntry],
+    pcln: PclnTable,
 ) {
     register_module(RegisteredCodeModule {
         base,

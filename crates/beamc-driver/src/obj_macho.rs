@@ -1,7 +1,7 @@
 //! Pure-Rust Mach-O 64-bit relocatable object writer (`CPU_TYPE_ARM64`, `MH_OBJECT`).
 //!
 //! One unnamed `LC_SEGMENT_64` holding `__TEXT,__text`, `__TEXT,__const` (pure tables) and
-//! `__DATA,__const` (export table with `ARM64_RELOC_UNSIGNED` pointers), plus `LC_BUILD_VERSION`,
+//! `__DATA,__const` (tables with `ARM64_RELOC_UNSIGNED` pointers), plus `LC_BUILD_VERSION`,
 //! `LC_SYMTAB` and `LC_DYSYMTAB`. Calls to runtime helpers use `ARM64_RELOC_BRANCH26`;
 //! `ARM64_RELOC_PAGE21` / `ARM64_RELOC_PAGEOFF12` are supported for `adrp`/`add` pairs.
 //! All symbol names get the Darwin leading `_`.
