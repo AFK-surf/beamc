@@ -5189,6 +5189,16 @@ fn sel_prim(
         return sel_bs_inline(s, dsts, op, args, fail);
     }
     match op {
+        PrimOp::RecvNext => {
+            require(dsts.is_empty() && args.is_empty() && fail.is_none(), "RecvNext shape")?;
+            let safepoint = next_safepoint(s);
+            emit(s, MachOp::MovRR { dst: s.ri.args[0], src: s.ri.ctx });
+            emit(s, MachOp::CallFunc {
+                func: crate::abi_names::native_thunk::NativeThunk::RecvNext.func_id(),
+                safepoint,
+            });
+            return Ok(());
+        }
         PrimOp::FloatBox => return sel_float_box(s, dsts, args),
         PrimOp::FloatUnbox => return sel_float_unbox(s, dsts, op, args, fail),
         PrimOp::FloatCmp(_) => {

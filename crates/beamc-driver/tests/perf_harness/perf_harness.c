@@ -222,6 +222,7 @@ uintptr_t beamrt_apply_fun(ProcessCtx *c, Eterm f, uint64_t a) { (void)f; (void)
 Eterm beamrt_make_fun(ProcessCtx *c, uintptr_t x, uint64_t a, uint64_t n) { (void)x; (void)a; (void)n; unsupported(c); return NONV; }
 Eterm beamrt_send(ProcessCtx *c, Eterm p, Eterm m, uint64_t u) { (void)p; (void)u; unsupported(c); (void)m; return NONV; }
 Eterm beamrt_recv_peek(ProcessCtx *c) { (void)c; return NONV; }
+uint64_t beamrt_recv_next(ProcessCtx *c) { (void)c; return 0; }
 uint64_t beamrt_recv_wait(ProcessCtx *c, Eterm t) { (void)c; (void)t; return 1; }
 void beamrt_recv_remove(ProcessCtx *c) { (void)c; }
 

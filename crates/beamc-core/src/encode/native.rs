@@ -5,39 +5,15 @@ use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::abi_names::native_thunk::{A64_GROW_FRAME, A64_GROW_LINK, X86_GROW_FRAME};
+use crate::abi_names::native_thunk::{NativeThunk, A64_GROW_FRAME, A64_GROW_LINK, X86_GROW_FRAME};
 use crate::mach::{MachOp, RtSym, NO_SAFEPOINT};
-use crate::{native_thunks, Target};
+use crate::Target;
 
 use super::{FuncFixup, RelocKind, Relocation};
 
-macro_rules! thunk_symbols {
-    ($grow:ident => $grow_name:ident; $($rt:ident => $name:ident, $module:ident::$helper:ident;)*) => {
-        const SYMBOLS: [&str; RtSym::BsMatch as usize + 1] = {
-            let mut names = [""; RtSym::BsMatch as usize + 1];
-            names[RtSym::$grow as usize] = stringify!($grow_name);
-            $( names[RtSym::$rt as usize] = stringify!($name); )*
-            names
-        };
-    };
-}
-native_thunks!(thunk_symbols);
-
-const _: () = {
-    let mut i = 0;
-    while i < SYMBOLS.len() {
-        assert!(!SYMBOLS[i].is_empty());
-        i += 1;
-    }
-};
-
-// These ids only live between this lowering and relocation collection. The
-// compact calls never enter the compiled program's internal function fixups.
-const FIRST_NATIVE: u32 = u32::MAX - (SYMBOLS.len() as u32 - 1);
-
 fn thunk_call(sym: RtSym, safepoint: u32) -> MachOp {
     MachOp::CallFunc {
-        func: FIRST_NATIVE + sym as u32,
+        func: NativeThunk::from_rt(sym).func_id(),
         safepoint,
     }
 }
@@ -82,10 +58,10 @@ pub(super) fn collect_fixups(
     addend: i64,
 ) {
     for fixup in fixups {
-        if fixup.func >= FIRST_NATIVE {
+        if let Some(symbol) = NativeThunk::func_symbol(fixup.func) {
             relocs.push(Relocation {
                 offset: fixup.pos,
-                symbol: String::from(SYMBOLS[(fixup.func - FIRST_NATIVE) as usize]),
+                symbol: String::from(symbol),
                 kind,
                 addend,
             });

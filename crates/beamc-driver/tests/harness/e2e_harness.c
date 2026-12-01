@@ -151,7 +151,7 @@ int main(void) {
     mbox[mtail++] = SMALL(3);
     r = beamc_cabi__bt__drain__1(&ctx, SMALL(0));
     OUT("drain", UNSMALL(r));
-    OUT("drain_left", mtail - mhead);
+    OUT("drain_left", mtail);
     r = beamc_cabi__bt__sendrecv__1(&ctx, SMALL(77));
     OUT("sendrecv", UNSMALL(r));
     OUT("sendrecv_sends", sends);
