@@ -68,6 +68,10 @@ pub fn apply_subst(f: &mut SsaFunction, s: &mut [ValId]) {
 
 /// Instructions DCE may delete when all their results are dead.
 pub fn removable(f: &SsaFunction, i: &SsaInstr) -> bool {
+    removable_with_types(&f.val_types, i)
+}
+
+fn removable_with_types(val_types: &[ValType], i: &SsaInstr) -> bool {
     if ir::is_pure(i) {
         return true;
     }
@@ -86,7 +90,7 @@ pub fn removable(f: &SsaFunction, i: &SsaInstr) -> bool {
             dst,
             overflow: None,
             ..
-        } => (dst.0 as usize) < f.val_types.len() && f.val_types[dst.0 as usize] == ValType::I64,
+        } => (dst.0 as usize) < val_types.len() && matches!(val_types[dst.0 as usize], ValType::I64),
         // `BoxI64` is a pure allocator: its only effect is the heap write at its result; if
         // the result is dead, no one can observe the allocation. `spec` leaves exactly this
         // pattern in a hot loop whose back-edge carries only the I64 shadow (the `Term`
@@ -108,7 +112,7 @@ pub fn in_edges(f: &SsaFunction) -> Vec<Vec<(u32, u32)>> {
     let mut arms: Vec<(u32, BlockId)> = Vec::new();
     b = 0;
     while b < f.blocks.len() {
-        arms.clear();
+        arms.resize(0, (0, BlockId(0)));
         ir::term_arms(&f.blocks[b].term, &mut arms);
         let mut k = 0;
         while k < arms.len() {
@@ -157,7 +161,7 @@ pub fn dce(f: &mut SsaFunction) {
         let mut i = 0;
         while i < blk.instrs.len() {
             if !removable(f, &blk.instrs[i]) {
-                uses.clear();
+                uses.resize(0, ValId(0));
                 ir::instr_uses(&blk.instrs[i], &mut uses);
                 let mut k = 0;
                 while k < uses.len() {
@@ -172,7 +176,7 @@ pub fn dce(f: &mut SsaFunction) {
             SsaTerm::Branch { cond, .. } => mark(&mut live, &mut st, *cond),
             SsaTerm::Switch { val, .. } => mark(&mut live, &mut st, *val),
             t => {
-                uses.clear();
+                uses.resize(0, ValId(0));
                 ir::term_uses(t, &mut uses);
                 let mut k = 0;
                 while k < uses.len() {
@@ -194,7 +198,7 @@ pub fn dce(f: &mut SsaFunction) {
         if v < defs.len() {
             match defs[v] {
                 DefSite::Instr { block, idx } => {
-                    uses.clear();
+                    uses.resize(0, ValId(0));
                     ir::instr_uses(&f.blocks[block as usize].instrs[idx as usize], &mut uses);
                     let mut k = 0;
                     while k < uses.len() {
@@ -216,50 +220,11 @@ pub fn dce(f: &mut SsaFunction) {
             }
         }
     }
-    // Delete dead removable instructions. A block without dead instructions is left as
-    // is; otherwise the survivors are moved (not cloned) into the new list (Track 10B:
-    // cloning every instruction of every block was most of `dce`).
     let mut ds: Vec<ValId> = Vec::new();
     let mut dead: Vec<bool> = Vec::new();
     b = 0;
     while b < f.blocks.len() {
-        let n_ins = f.blocks[b].instrs.len();
-        dead.clear();
-        let mut n_dead = 0usize;
-        let mut i = 0;
-        while i < n_ins {
-            let ins = &f.blocks[b].instrs[i];
-            let mut keep = true;
-            if removable(f, ins) {
-                ds.clear();
-                ir::instr_defs(ins, &mut ds);
-                keep = false;
-                let mut k = 0;
-                while k < ds.len() {
-                    if live.contains(ds[k].0 as usize) {
-                        keep = true;
-                    }
-                    k += 1;
-                }
-            }
-            dead.push(!keep);
-            if !keep {
-                n_dead += 1;
-            }
-            i += 1;
-        }
-        if n_dead > 0 {
-            let mut old = core::mem::take(&mut f.blocks[b].instrs);
-            let mut kept = Vec::with_capacity(n_ins - n_dead);
-            i = 0;
-            while i < n_ins {
-                if !dead[i] {
-                    kept.push(core::mem::replace(&mut old[i], SsaInstr::RecvRemove));
-                }
-                i += 1;
-            }
-            f.blocks[b].instrs = kept;
-        }
+        dce_instrs(&f.val_types, &mut f.blocks[b].instrs, &live, &mut ds, &mut dead);
         b += 1;
     }
     // Delete dead parameters of non-entry blocks (and the matching edge arguments).
@@ -275,8 +240,9 @@ pub fn dce(f: &mut SsaFunction) {
             k += 1;
         }
         if any_dead {
-            let ps = core::mem::take(&mut f.blocks[b].params);
-            keep_mask.clear();
+            #[allow(clippy::mem_replace_with_default)]
+            let ps = core::mem::replace(&mut f.blocks[b].params, Vec::new());
+            keep_mask.resize(0, false);
             let mut np = Vec::new();
             k = 0;
             while k < ps.len() {
@@ -296,6 +262,59 @@ pub fn dce(f: &mut SsaFunction) {
             }
         }
         b += 1;
+    }
+}
+
+fn dce_keeps(val_types: &[ValType], ins: &SsaInstr, live: &BitSet, ds: &mut Vec<ValId>) -> bool {
+    if !removable_with_types(val_types, ins) {
+        return true;
+    }
+    ds.resize(0, ValId(0));
+    ir::instr_defs(ins, ds);
+    let mut keep = false;
+    let mut k = 0;
+    while k < ds.len() {
+        if live.contains(ds[k].0 as usize) {
+            keep = true;
+        }
+        k += 1;
+    }
+    keep
+}
+
+/// Compact one block's instruction list using the completed DCE live set.
+/// Keep the original allocation when every instruction survives.
+fn dce_instrs(
+    val_types: &[ValType],
+    instrs: &mut Vec<SsaInstr>,
+    live: &BitSet,
+    ds: &mut Vec<ValId>,
+    dead: &mut Vec<bool>,
+) {
+    let n_ins = instrs.len();
+    dead.resize(0, false);
+    let mut n_dead = 0usize;
+    let mut i = 0;
+    while i < n_ins {
+        let keep = dce_keeps(val_types, &instrs[i], live, ds);
+        dead.push(!keep);
+        if !keep {
+            n_dead += 1;
+        }
+        i += 1;
+    }
+    if n_dead > 0 {
+        #[allow(clippy::mem_replace_with_default)]
+        let mut old = core::mem::replace(instrs, Vec::new());
+        let mut kept = Vec::with_capacity(n_ins - n_dead);
+        i = 0;
+        while i < n_ins {
+            if !dead[i] {
+                kept.push(core::mem::replace(&mut old[i], SsaInstr::RecvRemove));
+            }
+            i += 1;
+        }
+        *instrs = kept;
     }
 }
 

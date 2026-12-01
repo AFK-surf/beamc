@@ -130,6 +130,7 @@ slice_starts() {
       echo "crate::opt::fold::fold_instr"
       echo "crate::opt::cfg::reachable_set"
       echo "crate::opt::rewrite::remove_unreachable"
+      echo "crate::opt::rewrite::dce"
       ;;
     beam)
       # V1 frontend: `.beam` container, chunk parsers, compact-term reader, ETF, zlib, and
