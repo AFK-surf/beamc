@@ -9,7 +9,7 @@ use beamc_core::abi_names::term_layout::{
     SUB_BIN_ORIG, SUB_BIN_SIZE,
 };
 use core::cmp::Ordering;
-use core::mem::{offset_of, size_of};
+use core::mem::{offset_of, size_of, MaybeUninit};
 use std::sync::atomic::{AtomicUsize, Ordering as AO};
 
 /// Invalid argument to a binary operation (mapped to `badarg` by callers).
@@ -30,6 +30,47 @@ pub enum BlobOwner {
     Static,
 }
 
+/// Published byte length of a refc binary, with an exclusive append bit.
+#[repr(transparent)]
+pub struct BinaryUsage(AtomicUsize);
+
+impl BinaryUsage {
+    // Rust-owned allocations have a capacity of at most isize::MAX bytes.
+    const APPENDING: usize = 1 << (usize::BITS - 1);
+
+    const fn new(size: usize) -> Self {
+        Self(AtomicUsize::new(size))
+    }
+
+    #[inline]
+    pub fn load(&self, order: AO) -> usize {
+        self.0.load(order) & !Self::APPENDING
+    }
+
+    #[inline(always)]
+    fn begin_append(&self, size: usize) -> Option<AppendReservation<'_>> {
+        self.0
+            .compare_exchange(size, size | Self::APPENDING, AO::AcqRel, AO::Relaxed)
+            .ok()?;
+        Some(AppendReservation {
+            usage: self,
+            end: size,
+        })
+    }
+}
+
+struct AppendReservation<'a> {
+    usage: &'a BinaryUsage,
+    end: usize,
+}
+
+impl Drop for AppendReservation<'_> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        self.usage.0.store(self.end, AO::Release);
+    }
+}
+
 /// Off-heap reference-counted binary payload (> 64 bytes, or NIF-allocated / resource binary).
 /// Single source of truth shared by compiled BEAM code, GC MSO list, ETS, and `erl_nif` (`BinBlob`).
 #[repr(C)]
@@ -38,11 +79,9 @@ pub struct RcBinary {
     pub len: usize,
     pub cap: usize,
     pub data: *mut u8,
-    /// Bytes `0..used` are written; `used..cap` is room for in-place appends (Track 9C,
-    /// [`bs_create`]): a binary term of exactly `used` bytes may claim the room after it
-    /// with a compare-and-swap, every shorter term over the same buffer keeps seeing only
-    /// its own prefix. Only used when `owner == BlobOwner::Vec`.
-    pub used: AtomicUsize,
+    /// A term covering the published prefix of a Vec-owned payload may claim spare
+    /// capacity with a compare-and-swap. Existing terms keep their own lengths.
+    pub used: BinaryUsage,
     pub owner: BlobOwner,
 }
 
@@ -73,7 +112,7 @@ impl RcBinary {
             len: v.len(),
             cap: v.capacity(),
             data: v.as_mut_ptr(),
-            used: AtomicUsize::new(v.len()),
+            used: BinaryUsage::new(v.len()),
             owner: BlobOwner::Vec,
         });
         Box::into_raw(rc)
@@ -97,7 +136,7 @@ impl RcBinary {
             len: size,
             cap,
             data,
-            used: AtomicUsize::new(size),
+            used: BinaryUsage::new(size),
             owner: BlobOwner::Malloc,
         })))
     }
@@ -134,7 +173,7 @@ impl RcBinary {
             len: size,
             cap: size,
             data: data as *mut u8,
-            used: AtomicUsize::new(size),
+            used: BinaryUsage::new(size),
             owner: BlobOwner::Resource(res),
         }))
     }
@@ -157,7 +196,7 @@ impl RcBinary {
             blob.cap = size;
         }
         blob.len = size;
-        blob.used.store(size, AO::Relaxed);
+        blob.used.0.store(size, AO::Relaxed);
         true
     }
 
@@ -344,19 +383,22 @@ pub fn to_bytes(t: Eterm) -> Vec<u8> {
 pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
     let (ba, oa, sa) = parts(a);
     let (bb, ob, sb) = parts(b);
+    let mut i = 0;
     if oa % 8 == 0 && ob % 8 == 0 {
         let na = (sa / 8) as usize;
         let nb = (sb / 8) as usize;
         let n = na.min(nb);
-        let xa = unsafe { core::slice::from_raw_parts(ba.add((oa / 8) as usize), n) };
-        let xb = unsafe { core::slice::from_raw_parts(bb.add((ob / 8) as usize), n) };
-        let o = xa.cmp(xb);
-        if o != Ordering::Equal {
-            return o;
+        if n > 0 {
+            let xa = unsafe { core::slice::from_raw_parts(ba.add((oa / 8) as usize), n) };
+            let xb = unsafe { core::slice::from_raw_parts(bb.add((ob / 8) as usize), n) };
+            let o = xa.cmp(xb);
+            if o != Ordering::Equal {
+                return o;
+            }
+            i = n as u64 * 8;
         }
     }
     let n = sa.min(sb);
-    let mut i = 0;
     while i < n {
         let k = (n - i).min(64) as u32;
         let x = read_bits(ba, oa + i, k);
@@ -367,6 +409,13 @@ pub fn cmp_bitstrings(a: Eterm, b: Eterm) -> Ordering {
         i += k as u64;
     }
     sa.cmp(&sb)
+}
+
+pub(crate) fn eq_bitstrings(a: Eterm, b: Eterm) -> bool {
+    match (as_bytes(a), as_bytes(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => cmp_bitstrings(a, b) == Ordering::Equal,
+    }
 }
 
 /// If `t` is a non-empty proper list of printable Latin-1/Unicode characters, returns it.
@@ -470,6 +519,9 @@ impl BitWriter {
 
     #[allow(clippy::not_unsafe_ptr_arg_deref)]
     pub fn put_bitstring(&mut self, base: *const u8, off: u64, n: u64) {
+        if n == 0 {
+            return;
+        }
         if self.bits.is_multiple_of(8) && off.is_multiple_of(8) && n.is_multiple_of(8) {
             let s = unsafe {
                 core::slice::from_raw_parts(base.add((off / 8) as usize), (n / 8) as usize)
@@ -486,50 +538,17 @@ impl BitWriter {
         }
     }
 
-    /// Writes integer `t` (small or bignum) as `size` bits (two's complement), big or little endian.
+    /// Writes integer `t` (small or bignum) as `size` bits (two's complement).
     pub fn put_integer(&mut self, t: Eterm, size: u64, little: bool) {
-        // Little-endian: least significant byte first; a trailing partial byte holds the top bits.
-        let bytes_le = crate::bignum::to_twos_complement_le(t, size.div_ceil(8) as usize + 1);
-        if size <= 64 && !little {
-            let v = u64::from_le_bytes(bytes_le[..8].try_into().unwrap_or([0; 8]));
-            let v = if size < 64 {
-                v & ((1u64 << size) - 1)
-            } else {
-                v
-            };
-            self.put_bits(v, size as u32);
-            return;
-        }
-        if !little {
-            // Big-endian: most significant bits first.
-            let r = (size % 8) as u32;
-            let full = (size / 8) as usize;
-            if r != 0 {
-                self.put_bits((bytes_le[full] & ((1u16 << r) - 1) as u8) as u64, r);
-            }
-            for i in (0..full).rev() {
-                self.put_bits(bytes_le[i] as u64, 8);
-            }
-        } else {
-            let full = (size / 8) as usize;
-            for &b in &bytes_le[..full] {
-                self.put_bits(b as u64, 8);
-            }
-            let r = (size % 8) as u32;
-            if r != 0 {
-                self.put_bits((bytes_le[full] & ((1u16 << r) - 1) as u8) as u64, r);
-            }
-        }
+        integer_chunks(t, size, little, |v, n| self.put_bits(v, n));
     }
 
     pub fn put_utf8(&mut self, cp: u32) -> bool {
         let Some(c) = char::from_u32(cp) else {
             return false;
         };
-        let mut buf = [0u8; 4];
-        for &b in c.encode_utf8(&mut buf).as_bytes() {
-            self.put_bits(b as u64, 8);
-        }
+        let (value, bits) = utf8_bits(c);
+        self.put_bits(value, bits);
         true
     }
 
@@ -537,11 +556,8 @@ impl BitWriter {
         let Some(c) = char::from_u32(cp) else {
             return false;
         };
-        let mut buf = [0u16; 2];
-        for &u in c.encode_utf16(&mut buf).iter() {
-            let u = if little { u.swap_bytes() } else { u };
-            self.put_bits(u as u64, 16);
-        }
+        let (value, bits) = utf16_bits(c, little);
+        self.put_bits(value, bits);
         true
     }
 
@@ -554,6 +570,90 @@ impl BitWriter {
         let orig = heap::make_binary_from_vec(a, self.bytes);
         heap::make_sub_binary(a, orig, 0, bits)
     }
+}
+
+/// Emits integer chunks in the same order for aligned and bit-level writers.
+fn integer_chunks(t: Eterm, size: u64, little: bool, mut emit: impl FnMut(u64, u32)) {
+    use crate::term::{boxed_view, BoxedView};
+
+    let small = t.as_small().unwrap_or(0);
+    let (limbs, negative_word) = if t.is_bignum() {
+        match boxed_view(t) {
+            BoxedView::Bignum { neg, limbs } => {
+                let first_nonzero = if neg {
+                    limbs.iter().position(|&w| w != 0)
+                } else {
+                    None
+                };
+                (Some(limbs), first_nonzero)
+            }
+            _ => (None, None),
+        }
+    } else {
+        (None, None)
+    };
+    let word = |i: usize| {
+        if let Some(limbs) = limbs {
+            let w = limbs.get(i).copied().unwrap_or(0);
+            match negative_word {
+                Some(first) if i == first => w.wrapping_neg(),
+                Some(first) if i > first => !w,
+                _ => w,
+            }
+        } else if i == 0 {
+            small as u64
+        } else {
+            (small >> 63) as u64
+        }
+    };
+    if !little && size <= 64 {
+        emit(word(0), size as u32);
+        return;
+    }
+    let full_words = (size / 64) as usize;
+    let tail_bytes = (size % 64 / 8) as u32;
+    let partial = (size % 8) as u32;
+    let tail = word(full_words);
+    let partial_word = tail >> (tail_bytes * 8);
+    if little {
+        for i in 0..full_words {
+            emit(word(i).swap_bytes(), 64);
+        }
+        if tail_bytes != 0 {
+            emit(tail.swap_bytes() >> ((8 - tail_bytes) * 8), tail_bytes * 8);
+        }
+        if partial != 0 {
+            emit(partial_word, partial);
+        }
+    } else {
+        if partial != 0 {
+            emit(partial_word, partial);
+        }
+        if tail_bytes != 0 {
+            emit(tail, tail_bytes * 8);
+        }
+        for i in (0..full_words).rev() {
+            emit(word(i), 64);
+        }
+    }
+}
+
+fn utf8_bits(c: char) -> (u64, u32) {
+    let mut buf = [0u8; 4];
+    let bytes = c.encode_utf8(&mut buf).as_bytes();
+    let value = bytes
+        .iter()
+        .fold(0, |value, &b| (value << 8) | u64::from(b));
+    (value, (bytes.len() as u32) * 8)
+}
+
+fn utf16_bits(c: char, little: bool) -> (u64, u32) {
+    let mut buf = [0u16; 2];
+    let words = c.encode_utf16(&mut buf);
+    let value = words.iter().fold(0, |value, &w| {
+        (value << 16) | u64::from(if little { w.swap_bytes() } else { w })
+    });
+    (value, (words.len() as u32) * 16)
 }
 
 /// Segment kinds for [`BsSegment`].
@@ -604,185 +704,216 @@ impl BsSegment {
     };
 }
 
-/// Bytes of a short byte-aligned append tail, built without touching the allocator.
-const SMALL_TAIL: usize = 64;
-
-/// Writes `segs` into `buf` when every segment is a byte-sized big-endian integer (`C`,
-/// `C:16`, ...) or a byte-aligned binary and the total fits in `buf`: the shapes of
-/// `<<Acc/binary, C>>` and `<<Acc/binary, Chunk/binary>>` with a short chunk. Returns the
-/// byte count, or `None` (the caller takes the general [`BitWriter`] path, which also
-/// reports `badarg`).
-fn small_tail(segs: &[BsSegment], buf: &mut [u8; SMALL_TAIL]) -> Option<usize> {
-    let mut n = 0usize;
-    for s in segs {
-        let v = Eterm(s.value);
-        let size = Eterm(s.size);
-        match s.kind {
-            BS_INTEGER => {
-                let bits = if is_default_size(size) {
-                    8
-                } else {
-                    u64::try_from(size.as_small()?)
-                        .ok()?
-                        .checked_mul(s.unit.max(1) as u64)?
-                };
-                let x = v.as_small()?;
-                if s.flags & !BS_FLAG_SIGNED != 0
-                    || bits == 0
-                    || !bits.is_multiple_of(8)
-                    || bits > 64
-                {
-                    return None;
-                }
-                let k = (bits / 8) as usize;
-                if n + k > SMALL_TAIL {
-                    return None;
-                }
-                let be = (x as u64).to_be_bytes();
-                buf[n..n + k].copy_from_slice(&be[8 - k..]);
-                n += k;
-            }
-            BS_BINARY if is_default_size(size) && v.is_bitstring() => {
-                let src = as_bytes(v)?;
-                let src_bits = (src.len() as u64).checked_mul(8)?;
-                if n.checked_add(src.len())? > SMALL_TAIL
-                    || !src_bits.is_multiple_of(s.unit.max(1) as u64)
-                {
-                    return None;
-                }
-                buf[n..n + src.len()].copy_from_slice(src);
-                n += src.len();
-            }
-            _ => return None,
-        }
-    }
-    Some(n)
+pub(crate) enum BsOutput {
+    Owned(BitWriter),
+    Appended { original: Eterm, len: usize },
 }
 
-/// Builds a bitstring from segments. `Err(BadArg)` means `badarg` (OTP raises
-/// `{badarg, ...}`-style errors; the caller maps it).
+impl BsOutput {
+    #[inline(always)]
+    pub(crate) fn finish(self, a: &mut (impl TermAlloc + ?Sized)) -> Eterm {
+        match self {
+            Self::Owned(w) => w.finish(a),
+            Self::Appended { original, len } => {
+                let rc = original.word(REFC_BIN_BLOB - 1) as *mut RcBinary;
+                unsafe { RcBinary::inc(rc) };
+                heap::make_refc_binary(a, rc, len)
+            }
+        }
+    }
+}
+
+/// Builds a bitstring from segments. `Err(BadArg)` means `badarg`.
 pub fn bs_create<A: TermAlloc + ?Sized>(a: &mut A, segs: &[BsSegment]) -> Result<Eterm, BadArg> {
-    if let Some(t) = bs_append(a, segs)? {
-        return Ok(t);
+    let input = segs.iter().copied().map(EncodedSegment::parse);
+    Ok(bs_prepare(input)?.finish(a))
+}
+
+/// Reads and validates immutable inputs before allocating the result on the process heap.
+#[inline(always)]
+pub(crate) fn bs_prepare(
+    mut inputs: impl Iterator<Item = Result<EncodedSegment, BadArg>> + Clone,
+) -> Result<BsOutput, BadArg> {
+    let first = match inputs.next() {
+        Some(first) => first?,
+        None => return Ok(BsOutput::Owned(BitWriter::default())),
+    };
+    if let EncodedSegment::WholeRefc(bin, size) = first {
+        if let Some(out) = bs_append(bin, size, inputs.clone())? {
+            return Ok(out);
+        }
     }
     let mut w = BitWriter::default();
-    write_segments(&mut w, segs)?;
-    Ok(w.finish(a))
+    first.write_bits(&mut w);
+    for input in inputs {
+        input?.write_bits(&mut w);
+    }
+    Ok(BsOutput::Owned(w))
 }
 
-/// `<<Bin/binary, Tail...>>` with `Bin` a refc binary and a byte-aligned tail (the
-/// accumulate-a-binary loop: `loop(<<Buf/binary, Line/binary>>)`): the tail is written
-/// right after `Bin`'s bytes in `Bin`'s own buffer when `Bin` is the longest binary over it
-/// and the buffer has room; otherwise `Bin ++ Tail` is copied into a new buffer with as
-/// much room again, so a loop of appends costs amortized O(appended bytes) instead of
-/// O(accumulated size) per append. `Ok(None)` = not this shape (generic path).
-fn bs_append<A: TermAlloc + ?Sized>(
-    a: &mut A,
-    segs: &[BsSegment],
-) -> Result<Option<Eterm>, BadArg> {
-    let [first, rest @ ..] = segs else {
-        return Ok(None);
-    };
-    let bin = Eterm(first.value);
-    if rest.is_empty()
-        || first.kind != BS_BINARY
-        || !bin.is_bitstring()
-        || bin.subtag() != abi::HDR_REFC_BIN
-        || !is_default_size(Eterm(first.size))
-        || !matches!(first.unit, 0 | 1 | 8)
-    {
-        return Ok(None);
-    }
-    // Short tails (one byte per call in a byte-at-a-time loop) are built on the stack.
-    let mut small = [0u8; SMALL_TAIL];
-    let spill: BitWriter;
-    let tail: &[u8] = match small_tail(rest, &mut small) {
-        Some(n) => &small[..n],
-        None => {
-            let mut w = BitWriter::default();
-            write_segments(&mut w, rest)?;
-            if !w.bits.is_multiple_of(8) {
-                return Ok(None);
-            }
-            spill = w;
-            &spill.bytes
-        }
-    };
-    let rc = bin.word(1) as *mut RcBinary;
-    let size = bin.word(0) as usize;
-    let Some(total) = size.checked_add(tail.len()) else {
-        return Err(BadArg);
-    };
-    // SAFETY: a live refc binary term keeps `rc` alive; bytes `size..total` are claimed by
-    // the successful CAS (no other term can see them yet) and lie within `cap`.
-    unsafe {
-        if (*rc).owner == BlobOwner::Vec
-            && total <= (*rc).cap
-            && (*rc)
-                .used
-                .compare_exchange(size, total, AO::AcqRel, AO::Relaxed)
-                .is_ok()
-        {
-            core::ptr::copy_nonoverlapping(tail.as_ptr(), (*rc).data.add(size), tail.len());
-            (*rc).hdr.refc.fetch_add(1, AO::Relaxed);
-            return Ok(Some(heap::make_refc_binary(a, rc, total)));
-        }
-        let mut buf = Vec::with_capacity(total.saturating_mul(2).max(256));
-        buf.extend_from_slice(core::slice::from_raw_parts((*rc).data, size));
-        buf.extend_from_slice(tail);
-        Ok(Some(heap::make_binary_from_vec(a, buf)))
-    }
-}
-
-/// `<<Bin/binary, Byte>>` written in place (the byte-at-a-time accumulate loop, P2-1):
-/// `Some` when `bin` is a refc binary that is the longest term over its buffer and the
-/// buffer has room (see [`bs_append`]); `None` sends the caller down the general path.
-#[inline]
-pub fn append_byte_in_place<A: TermAlloc + ?Sized>(
-    a: &mut A,
+/// Appends into the exclusively reserved suffix when aligned data fits there.
+#[inline(always)]
+fn bs_append(
     bin: Eterm,
-    byte: u8,
-) -> Option<Eterm> {
-    if !bin.is_boxed() || bin.subtag() != abi::HDR_REFC_BIN {
-        return None;
-    }
-    let rc = bin.word(1) as *mut RcBinary;
-    let size = bin.word(0) as usize;
-    let next = size.checked_add(1)?;
-    // SAFETY: as in `bs_append`: the live term keeps `rc` alive and the CAS claims byte
-    // `size < cap` for this term alone.
+    size: usize,
+    tail: impl Iterator<Item = Result<EncodedSegment, BadArg>> + Clone,
+) -> Result<Option<BsOutput>, BadArg> {
+    let rc = bin.word(REFC_BIN_BLOB - 1) as *mut RcBinary;
+    // The source term keeps rc live. The reservation grants sole access to its
+    // unpublished suffix. It publishes the resulting length only after success
+    // and restores the old length on error or fallback.
     unsafe {
-        if (*rc).owner != BlobOwner::Vec
-            || size >= (*rc).cap
-            || (*rc)
-                .used
-                .compare_exchange(size, next, AO::AcqRel, AO::Relaxed)
-                .is_err()
-        {
-            return None;
+        if (*rc).owner == BlobOwner::Vec && size < (*rc).cap {
+            if let Some(mut reservation) = (*rc).used.begin_append(size) {
+                let dst =
+                    core::slice::from_raw_parts_mut((*rc).data.add(size).cast(), (*rc).cap - size);
+                if let Some(written) = write_aligned_tail(tail.clone(), dst)? {
+                    let len = size + written;
+                    reservation.end = len;
+                    return Ok(Some(BsOutput::Appended { original: bin, len }));
+                }
+            }
         }
-        *(*rc).data.add(size) = byte;
-        (*rc).hdr.refc.fetch_add(1, AO::Relaxed);
     }
-    Some(heap::make_refc_binary(a, rc, next))
+    copy_append(bin, size, tail)
+}
+
+/// Grow once into the final buffer. Bit segments that together make whole bytes
+/// retain amortized append growth through the bit writer.
+#[cold]
+fn copy_append(
+    bin: Eterm,
+    size: usize,
+    tail: impl Iterator<Item = Result<EncodedSegment, BadArg>> + Clone,
+) -> Result<Option<BsOutput>, BadArg> {
+    let mut tail_bits = 0u64;
+    let mut all_aligned = true;
+    for input in tail.clone() {
+        let bits = input?.bits();
+        all_aligned &= bits.is_multiple_of(8);
+        tail_bits = tail_bits.checked_add(bits).ok_or(BadArg)?;
+    }
+    if !tail_bits.is_multiple_of(8) {
+        return Ok(None);
+    }
+    let extra = (tail_bits / 8) as usize;
+    let total = size.checked_add(extra).ok_or(BadArg)?;
+    let bits = (total as u64).checked_mul(8).ok_or(BadArg)?;
+    let packed = if all_aligned {
+        None
+    } else {
+        // An unaligned intermediate segment may still end the tail on a byte boundary.
+        let mut packed = BitWriter::default();
+        for input in tail.clone() {
+            input?.write_bits(&mut packed);
+        }
+        if let Some(len) = append_packed_tail(bin, size, &packed.bytes) {
+            return Ok(Some(BsOutput::Appended { original: bin, len }));
+        }
+        Some(packed.bytes)
+    };
+    let rc = bin.word(REFC_BIN_BLOB - 1) as *mut RcBinary;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(total.saturating_mul(2).clamp(256, isize::MAX as usize))
+        .map_err(|_| BadArg)?;
+    if size != 0 {
+        // Only an initialized prefix is read, even if another process is appending.
+        bytes.extend_from_slice(unsafe { core::slice::from_raw_parts((*rc).data, size) });
+    }
+    let dst = &mut bytes.spare_capacity_mut()[..extra];
+    if let Some(packed) = packed {
+        copy_bytes(&packed, dst);
+    } else if write_aligned_tail(tail, dst)? != Some(extra) {
+        return Err(BadArg);
+    }
+    // The prefix and every appended byte have now been initialized.
+    unsafe { bytes.set_len(total) };
+    Ok(Some(BsOutput::Owned(BitWriter { bytes, bits })))
+}
+
+#[cold]
+fn append_packed_tail(bin: Eterm, size: usize, packed: &[u8]) -> Option<usize> {
+    let rc = bin.word(REFC_BIN_BLOB - 1) as *mut RcBinary;
+    let len = size.checked_add(packed.len())?;
+    // A successful reservation exclusively owns this suffix.
+    unsafe {
+        if (*rc).owner == BlobOwner::Vec && len <= (*rc).cap {
+            let mut reservation = (*rc).used.begin_append(size)?;
+            core::ptr::copy_nonoverlapping(packed.as_ptr(), (*rc).data.add(size), packed.len());
+            reservation.end = len;
+            return Some(len);
+        }
+    }
+    None
+}
+
+#[inline(always)]
+fn copy_bytes(src: &[u8], dst: &mut [MaybeUninit<u8>]) {
+    dst.write_copy_of_slice(src);
+}
+
+#[inline(always)]
+fn write_aligned_tail(
+    tail: impl Iterator<Item = Result<EncodedSegment, BadArg>>,
+    dst: &mut [MaybeUninit<u8>],
+) -> Result<Option<usize>, BadArg> {
+    let mut offset = 0usize;
+    for input in tail {
+        let segment = input?;
+        let bits = segment.bits();
+        if !bits.is_multiple_of(8) {
+            return Ok(None);
+        }
+        let len = (bits / 8) as usize;
+        let end = offset.checked_add(len).ok_or(BadArg)?;
+        let Some(out) = dst.get_mut(offset..end) else {
+            return Ok(None);
+        };
+        segment.write_bytes(out);
+        offset = end;
+    }
+    Ok(Some(offset))
 }
 
 /// A segment size meaning "the default / the whole value": `all` or `undefined`.
+#[inline(always)]
 fn is_default_size(t: Eterm) -> bool {
-    t == crate::atom!("all") || t == crate::atom!("undefined")
+    t == Eterm::from_atom(abi::ATOM_UNDEFINED) || t == crate::atom!("all")
+}
+
+#[inline(always)]
+fn whole_binary_size(bits: u64, unit: u64) -> Result<u64, BadArg> {
+    if bits.is_multiple_of(unit) {
+        Ok(bits)
+    } else {
+        Err(BadArg)
+    }
 }
 
 /// Maximum single integer segment size in bytes (1 GiB) to prevent OOM aborts on huge sizes.
 const MAX_INT_SEG_BYTES: usize = 1 << 30;
 
-fn write_segments(w: &mut BitWriter, segs: &[BsSegment]) -> Result<(), BadArg> {
-    for s in segs {
+#[derive(Clone, Copy)]
+pub(crate) enum EncodedSegment {
+    Bits(u64, u32),
+    Integer(Eterm, u64, bool),
+    Binary(*const u8, u64, u64),
+    WholeRefc(Eterm, usize),
+}
+
+impl EncodedSegment {
+    pub(crate) fn literal(bytes: &'static [u8], unit: u32) -> Result<Self, BadArg> {
+        let bits = (bytes.len() as u64).checked_mul(8).ok_or(BadArg)?;
+        Self::binary(bytes.as_ptr(), 0, bits, None, unit.max(1) as u64)
+    }
+
+    #[inline(always)]
+    pub(crate) fn parse(s: BsSegment) -> Result<Self, BadArg> {
         let v = Eterm(s.value);
         let little = s.flags & (BS_FLAG_LITTLE | BS_FLAG_NATIVE) != 0;
         let size_t = Eterm(s.size);
         let unit = s.unit.max(1) as u64;
-        // A size is a non-negative small or the default: `<<B:foo/binary>>`, a negative size,
-        // a bignum size, or a size * unit overflow is `badarg` (sizes of UTF segments are unused).
         let explicit = if matches!(s.kind, BS_INTEGER | BS_FLOAT | BS_BINARY) {
             if let Some(x) = size_t.as_small() {
                 let ux = u64::try_from(x).map_err(|_| BadArg)?;
@@ -795,84 +926,172 @@ fn write_segments(w: &mut BitWriter, segs: &[BsSegment]) -> Result<(), BadArg> {
         } else {
             None
         };
-        match s.kind {
+
+        Ok(match s.kind {
             BS_INTEGER => {
-                if !v.is_integer() {
-                    return Err(BadArg);
-                }
                 let bits = explicit.unwrap_or(8);
-                let nbytes = usize::try_from(bits.div_ceil(8)).map_err(|_| BadArg)?;
-                if nbytes > MAX_INT_SEG_BYTES {
+                if let Some(small) = v.as_small() {
+                    if bits <= 64 && (!little || bits.is_multiple_of(8)) {
+                        let word = small as u64;
+                        let encoded = if little && bits != 0 {
+                            word.swap_bytes() >> (64 - bits)
+                        } else {
+                            word
+                        };
+                        return Ok(Self::Bits(encoded, bits as u32));
+                    }
+                } else if !v.is_bignum() {
                     return Err(BadArg);
                 }
-                w.put_integer(v, bits, little);
+                if bits.div_ceil(8) > MAX_INT_SEG_BYTES as u64 {
+                    return Err(BadArg);
+                }
+                Self::Integer(v, bits, little)
             }
             BS_FLOAT => {
                 let f = if v.is_float() {
                     v.float_value()
-                } else if v.is_integer() {
-                    crate::bignum::to_f64(v).ok_or(BadArg)?
                 } else {
-                    return Err(BadArg);
+                    crate::bignum::to_f64(v).ok_or(BadArg)?
                 };
                 match explicit.unwrap_or(64) {
                     64 => {
                         let b = f.to_bits();
-                        w.put_bits(if little { b.swap_bytes() } else { b }, 64)
+                        Self::Bits(if little { b.swap_bytes() } else { b }, 64)
                     }
                     32 => {
-                        let b = (f as f32).to_bits();
-                        if (f as f32).is_infinite() && f.is_finite() {
+                        let value = f as f32;
+                        if value.is_infinite() && f.is_finite() {
                             return Err(BadArg);
                         }
-                        w.put_bits(if little { b.swap_bytes() } else { b } as u64, 32)
+                        let b = value.to_bits();
+                        Self::Bits(if little { b.swap_bytes() } else { b } as u64, 32)
                     }
                     16 => {
-                        let h = f32_to_f16(f as f32);
-                        w.put_bits(if little { h.swap_bytes() } else { h } as u64, 16)
+                        let b = f32_to_f16(f as f32);
+                        Self::Bits(if little { b.swap_bytes() } else { b } as u64, 16)
                     }
                     _ => return Err(BadArg),
                 }
             }
             BS_BINARY => {
+                if explicit.is_none() && v.is_boxed() && v.subtag() == abi::HDR_REFC_BIN {
+                    let size = v.word(0) as usize;
+                    whole_binary_size((size as u64).checked_mul(8).ok_or(BadArg)?, unit)?;
+                    return Ok(Self::WholeRefc(v, size));
+                }
                 if !v.is_bitstring() {
                     return Err(BadArg);
                 }
-                let (b, off, n) = parts(v);
-                let take = match explicit {
-                    Some(k) if k > n => return Err(BadArg),
-                    Some(k) => k,
-                    None => n,
+                let (base, off, bits) = parts(v);
+                return Self::binary(base, off, bits, explicit, unit);
+            }
+            BS_UTF8 | BS_UTF16 | BS_UTF32 => {
+                let codepoint = v
+                    .as_small()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or(BadArg)?;
+                let c = char::from_u32(codepoint).ok_or(BadArg)?;
+                let (value, bits) = match s.kind {
+                    BS_UTF8 => utf8_bits(c),
+                    BS_UTF16 => utf16_bits(c, little),
+                    _ => (
+                        if little {
+                            codepoint.swap_bytes()
+                        } else {
+                            codepoint
+                        } as u64,
+                        32,
+                    ),
                 };
-                if explicit.is_none() && unit > 1 && n % unit != 0 {
-                    return Err(BadArg);
-                }
-                w.put_bitstring(b, off, take);
-            }
-            BS_UTF8 => {
-                let cp = v.as_small().ok_or(BadArg)?;
-                if !(0..=0x10FFFF).contains(&cp) || !w.put_utf8(cp as u32) {
-                    return Err(BadArg);
-                }
-            }
-            BS_UTF16 => {
-                let cp = v.as_small().ok_or(BadArg)?;
-                if !(0..=0x10FFFF).contains(&cp) || !w.put_utf16(cp as u32, little) {
-                    return Err(BadArg);
-                }
-            }
-            BS_UTF32 => {
-                let cp = v.as_small().ok_or(BadArg)?;
-                if char::from_u32(u32::try_from(cp).map_err(|_| BadArg)?).is_none() {
-                    return Err(BadArg);
-                }
-                let x = cp as u32;
-                w.put_bits(if little { x.swap_bytes() } else { x } as u64, 32);
+                Self::Bits(value, bits)
             }
             _ => return Err(BadArg),
+        })
+    }
+
+    /// Whole binary segments must satisfy their declared unit. Explicit sizes
+    /// have already multiplied by unit and must fit in the source.
+    fn binary(
+        base: *const u8,
+        off: u64,
+        bits: u64,
+        explicit: Option<u64>,
+        unit: u64,
+    ) -> Result<Self, BadArg> {
+        let take = match explicit {
+            Some(take) if take <= bits => take,
+            None => whole_binary_size(bits, unit)?,
+            _ => return Err(BadArg),
+        };
+        Ok(Self::Binary(base, off, take))
+    }
+
+    #[inline(always)]
+    fn bits(&self) -> u64 {
+        match *self {
+            Self::Bits(_, n) => u64::from(n),
+            Self::Integer(_, n, _) | Self::Binary(_, _, n) => n,
+            Self::WholeRefc(_, size) => size as u64 * 8,
         }
     }
-    Ok(())
+
+    fn write_bits(self, writer: &mut BitWriter) {
+        match self {
+            Self::Bits(v, n) => writer.put_bits(v, n),
+            Self::Integer(v, n, little) => writer.put_integer(v, n, little),
+            Self::Binary(base, off, n) => writer.put_bitstring(base, off, n),
+            Self::WholeRefc(bin, n) => writer.put_bitstring(refc_data(bin), 0, n as u64 * 8),
+        }
+    }
+
+    #[inline(always)]
+    fn write_bytes(self, mut out: &mut [MaybeUninit<u8>]) {
+        let emit = |v: u64, bits: u32| {
+            let len = (bits / 8) as usize;
+            let (dst, rest) = core::mem::take(&mut out).split_at_mut(len);
+            copy_bytes(&v.to_be_bytes()[8 - len..], dst);
+            out = rest;
+        };
+        match self {
+            Self::Bits(v, n) => copy_bytes(&v.to_be_bytes()[8 - (n / 8) as usize..], out),
+            Self::Integer(v, n, little) => integer_chunks(v, n, little, emit),
+            Self::WholeRefc(bin, _) => {
+                if !out.is_empty() {
+                    // Live refc terms can only access bytes in their own published prefix.
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(
+                            refc_data(bin),
+                            out.as_mut_ptr().cast(),
+                            out.len(),
+                        );
+                    }
+                }
+            }
+            Self::Binary(base, off, _) => {
+                if !out.is_empty() && off.is_multiple_of(8) {
+                    // The live source is fully before any claimed destination suffix.
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(
+                            base.add((off / 8) as usize),
+                            out.as_mut_ptr().cast(),
+                            out.len(),
+                        );
+                    }
+                } else {
+                    for (i, byte) in out.iter_mut().enumerate() {
+                        byte.write(read_bits(base, off + i as u64 * 8, 8) as u8);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn refc_data(bin: Eterm) -> *const u8 {
+    let rc = bin.word(REFC_BIN_BLOB - 1) as *const RcBinary;
+    unsafe { (*rc).data }
 }
 
 fn f32_to_f16(f: f32) -> u16 {
@@ -1288,6 +1507,73 @@ mod tests {
             unit: 1,
             _pad: 0,
         }
+    }
+
+    #[test]
+    fn append_reservation_keeps_the_published_size_until_commit() {
+        let usage = BinaryUsage::new(96);
+        let reservation = usage.begin_append(96).expect("first writer");
+        assert_eq!(usage.load(AO::Acquire), 96);
+        assert!(usage.begin_append(96).is_none());
+        drop(reservation);
+        let mut reservation = usage.begin_append(96).expect("aborted writer released");
+        reservation.end = 100;
+        assert_eq!(usage.load(AO::Acquire), 96);
+        drop(reservation);
+        assert_eq!(usage.load(AO::Acquire), 100);
+        assert!(usage.begin_append(96).is_none());
+    }
+
+    #[test]
+    fn mixed_aligned_append_streams_into_the_reserved_suffix() {
+        let mut f = HeapFrag::new();
+        let mut bytes = Vec::with_capacity(512);
+        bytes.resize(96, b'a');
+        let acc = heap::make_binary_from_vec(&mut f, bytes);
+        let backing = heap::make_binary(&mut f, &[0x9a, 0x19, 0]);
+        let shifted = heap::make_sub_binary(&mut f, backing, 1, 16);
+        let big = heap::make_bignum(&mut f, true, &[0, 1]);
+        let large = heap::make_binary(&mut f, &[7; 128]);
+
+        let invalid = seg(BS_UTF8, Eterm::small(0xd800), 0, 0);
+        assert_eq!(
+            bs_create(&mut f, &[whole(acc), whole(large), invalid]),
+            Err(BadArg)
+        );
+
+        let mut segments = vec![
+            whole(acc),
+            seg(BS_INTEGER, Eterm::small(0x1234), 16, BS_FLAG_LITTLE),
+            seg(BS_INTEGER, Eterm::small(0x12345678), 32, 0),
+            seg(BS_INTEGER, Eterm::small(-2), 64, BS_FLAG_LITTLE),
+            seg(BS_INTEGER, big, 80, 0),
+            seg(BS_INTEGER, big, 80, BS_FLAG_LITTLE),
+            seg(BS_BINARY, shifted, 16, 0),
+            seg(BS_UTF8, Eterm::small(0x1f680), 0, 0),
+            whole(large),
+            whole(acc),
+        ];
+        segments.extend([byte(0x5a); 20]);
+        let out = bs_create(&mut f, &segments).expect("valid aligned segments");
+        assert_eq!(out.word(1), acc.word(1));
+        assert_eq!(as_bytes(acc), Some(&[b'a'; 96][..]));
+
+        let mut expected = vec![b'a'; 96];
+        expected.extend([0x34, 0x12, 0x12, 0x34, 0x56, 0x78]);
+        expected.extend((-2i64).to_le_bytes());
+        expected.extend([0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0]);
+        expected.extend([0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff]);
+        expected.extend(b"42");
+        expected.extend("🚀".as_bytes());
+        expected.extend([7; 128]);
+        expected.extend([b'a'; 96]);
+        expected.extend([0x5a; 20]);
+        assert_eq!(as_bytes(out), Some(expected.as_slice()));
+        let low5 = seg(BS_INTEGER, Eterm::small(0x1a), 5, 0);
+        let high3 = seg(BS_INTEGER, Eterm::small(2), 3, 0);
+        let packed = bs_create(&mut f, &[whole(out), high3, low5]).expect("whole-byte tail");
+        assert_eq!(packed.word(1), out.word(1));
+        assert_eq!(as_bytes(packed).and_then(|b| b.last()), Some(&0x5a));
     }
 
     #[test]

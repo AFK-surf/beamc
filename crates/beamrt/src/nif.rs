@@ -195,7 +195,7 @@ fn dirty_pool(kind: DirtyKind) -> &'static DirtyPool {
     static IO: OnceLock<DirtyPool> = OnceLock::new();
     match kind {
         DirtyKind::Cpu => CPU.get_or_init(|| {
-            let n = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let n = crate::bif::logical_cpus();
             DirtyPool::start(DirtyKind::Cpu, n)
         }),
         DirtyKind::Io => IO.get_or_init(|| DirtyPool::start(DirtyKind::Io, 10)),

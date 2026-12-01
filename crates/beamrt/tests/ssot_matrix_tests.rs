@@ -514,12 +514,14 @@ fn deep_200k_left_nested_list_and_tuple_zero_stack_overflow() {
         left_list
     ));
 
-    // 2. 200,000-deep nested 1-tuple: `{{{{42}}}}`
+    // 2. A distinct boxed sibling at each level forces the tuple comparison
+    // to spill pending work and then drain it when comparing the equal copy.
+    let sibling = heap::make_float(&mut frag, 1.25);
     let mut deep_tup = Eterm::small(42);
     let mut deep_tup_bigger = Eterm::small(43);
     for _ in 0..DEPTH {
-        deep_tup = heap::make_tuple(&mut frag, &[deep_tup]);
-        deep_tup_bigger = heap::make_tuple(&mut frag, &[deep_tup_bigger]);
+        deep_tup = heap::make_tuple(&mut frag, &[deep_tup, sibling]);
+        deep_tup_bigger = heap::make_tuple(&mut frag, &[deep_tup_bigger, sibling]);
     }
     assert_eq!(term::cmp(deep_tup, deep_tup_bigger), Ordering::Less);
     assert!(term::eq_exact(deep_tup, deep_tup));
@@ -527,6 +529,7 @@ fn deep_200k_left_nested_list_and_tuple_zero_stack_overflow() {
     let mut dec_h2 = NHeap::new();
     let dec_tup = etf::decode(&enc_tup, &mut dec_h2).unwrap();
     assert!(term::eq_exact(deep_tup, Eterm(dec_tup)));
+    assert_eq!(term::cmp(deep_tup, Eterm(dec_tup)), Ordering::Equal);
     assert_eq!(
         term::hash_term(deep_tup, 123),
         term::hash_term(Eterm(dec_tup), 123)

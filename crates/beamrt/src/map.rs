@@ -137,6 +137,23 @@ pub fn flat_parts(m: Eterm) -> Option<(&'static [u64], &'static [u64])> {
     }
 }
 
+/// Runtime flatmaps are ordered. Verify simple keys in compiled literals,
+/// which retain the order of the serialized entries.
+pub(crate) fn has_ordered_flat_parts(m: Eterm) -> bool {
+    let (kind, n) = meta(m);
+    if kind != KIND_FLAT {
+        return false;
+    }
+    n <= 1
+        || !heap::is_literal(m.ptr_addr())
+        || flat_keys(m).windows(2).all(|keys| {
+            matches!(
+                term::simple_key_order(Eterm(keys[0]), Eterm(keys[1])),
+                Some(Ordering::Less | Ordering::Equal)
+            )
+        })
+}
+
 /// Address of the value word of key `k` in the flat map `m`, if `m` is a flat map holding
 /// `k` (for in-place updates of a map nobody else can see: the process dictionary).
 pub fn flat_value_slot(m: Eterm, k: Eterm) -> Option<*mut u64> {
@@ -239,15 +256,17 @@ pub fn for_each(m: Eterm, f: &mut dyn FnMut(Eterm, Eterm)) {
     }
 }
 
-/// Entries sorted in map-key order.
-pub fn sorted_entries(m: Eterm) -> Vec<(Eterm, Eterm)> {
+pub(crate) fn entries(m: Eterm) -> Vec<(Eterm, Eterm)> {
     let mut v = Vec::with_capacity(size(m));
     for_each(m, &mut |k, val| v.push((k, val)));
-    let already_sorted = meta(m).0 == KIND_FLAT
-        && v.windows(2)
-            .all(|w| term::cmp_exact(w[0].0, w[1].0) != Ordering::Greater);
-    if !already_sorted {
-        v.sort_by(|a, b| term::cmp_exact(a.0, b.0));
+    v
+}
+
+/// Entries sorted in map-key order.
+pub fn sorted_entries(m: Eterm) -> Vec<(Eterm, Eterm)> {
+    let mut v = entries(m);
+    if !has_ordered_flat_parts(m) {
+        term::sort_map_entries(&mut v);
     }
     v
 }
@@ -387,6 +406,12 @@ fn emit_node<A: TermAlloc + ?Sized>(
 pub fn put<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, k: Eterm, v: Eterm) -> Eterm {
     let (kind, n) = meta(m);
     if kind == KIND_FLAT {
+        let m = if has_ordered_flat_parts(m) {
+            m
+        } else {
+            // A copy of a literal becomes a runtime map, so order its keys first.
+            make_flat(a, &sorted_entries(m))
+        };
         let n = n as usize;
         let ks = flat_keys(m);
         let vs = flat_vals(m);
@@ -503,12 +528,15 @@ pub fn remove<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, k: Eterm) -> Eterm {
     }
     let (kind, _) = meta(m);
     if kind == KIND_FLAT {
-        let entries: Vec<(Eterm, Eterm)> = flat_keys(m)
+        let mut entries: Vec<(Eterm, Eterm)> = flat_keys(m)
             .iter()
             .zip(flat_vals(m))
             .map(|(a, b)| (Eterm(*a), Eterm(*b)))
             .filter(|e| !key_eq(e.0, k))
             .collect();
+        if !has_ordered_flat_parts(m) {
+            term::sort_map_entries(&mut entries);
+        }
         return make_flat(a, &entries);
     }
     let n = size(m) - 1;

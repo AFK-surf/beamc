@@ -30,6 +30,9 @@ use crate::atom;
 use beamc_core::abi;
 use core::cmp::Ordering;
 use core::fmt;
+use core::mem::MaybeUninit;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(transparent)]
@@ -854,7 +857,7 @@ pub fn cmp_numbers(a: Eterm, b: Eterm, exact: bool) -> Ordering {
 
 /// Erlang total term order with `==` semantics for numbers (`1 == 1.0`).
 pub fn cmp(a: Eterm, b: Eterm) -> Ordering {
-    cmp_impl(a, b, false)
+    cmp_impl::<false>(a, b, false, None)
 }
 
 /// Total order used for map keys, including exact numeric types.
@@ -869,26 +872,217 @@ pub fn cmp_exact(a: Eterm, b: Eterm) -> Ordering {
     if a.is_small() && b.is_small() {
         return a.small_value().cmp(&b.small_value());
     }
-    cmp_impl(a, b, true)
+    cmp_impl::<false>(a, b, true, None)
 }
 
 /// `=:=`
 pub fn eq_exact(a: Eterm, b: Eterm) -> bool {
-    a.0 == b.0 || cmp_impl(a, b, true) == Ordering::Equal
+    eq_impl(a, b, true)
 }
 
 /// `==`
 pub fn eq(a: Eterm, b: Eterm) -> bool {
-    a.0 == b.0 || cmp_impl(a, b, false) == Ordering::Equal
+    eq_impl(a, b, false)
 }
 
-fn cmp_impl(a0: Eterm, b0: Eterm, exact0: bool) -> Ordering {
-    // Explicit heap work stack: never recurses on the OS stack even for 200k+ deep
-    // left-nested lists, nested tuples, nested maps, nested records, or nested funs.
-    let mut stack: Vec<(Eterm, Eterm, bool)> = Vec::new();
+fn eq_impl(a: Eterm, b: Eterm, exact: bool) -> bool {
+    if a == b {
+        return true;
+    }
+    if word_equality(a, b) {
+        return false;
+    }
+    if a.is_tuple() && b.is_tuple() {
+        match (a.tuple_elems(), b.tuple_elems()) {
+            ([a0, a1], [b0, b1]) => {
+                return eq_part(*a0, *b0, exact) && eq_part(*a1, *b1, exact);
+            }
+            ([a0, a1, a2], [b0, b1, b2]) => {
+                return eq_part(*a0, *b0, exact)
+                    && eq_part(*a1, *b1, exact)
+                    && eq_part(*a2, *b2, exact);
+            }
+            _ => {}
+        }
+    }
+    eq_part(a, b, exact)
+}
+
+#[inline]
+fn eq_part(a: Eterm, b: Eterm, exact: bool) -> bool {
+    a == b || !word_equality(a, b) && cmp_impl::<true>(a, b, exact, None) == Ordering::Equal
+}
+
+/// Canonical small integers and atoms compare by word when both terms are immediate.
+#[inline]
+fn word_equality(a: Eterm, b: Eterm) -> bool {
+    a.is_immed() && b.is_immed() && (a.is_small() || b.is_small() || a.is_atom() || b.is_atom())
+}
+
+/// Validates adjacent literal keys without entering the compound term walker.
+pub(crate) fn simple_key_order(a: Eterm, b: Eterm) -> Option<Ordering> {
+    if a == b {
+        return Some(Ordering::Equal);
+    }
+    let ca = a.class();
+    let cb = b.class();
+    if ca != cb {
+        return Some(ca.cmp(&cb));
+    }
+    match ca {
+        TermClass::Number => Some(cmp_numbers(a, b, true)),
+        TermClass::Atom => Some(cmp_atoms(a, b)),
+        TermClass::Bitstring => Some(crate::binary::cmp_bitstrings(a, b)),
+        _ => None,
+    }
+}
+
+type MapOrders = HashMap<Eterm, Vec<(Eterm, Eterm)>>;
+
+/// A key's structure can contain maps that themselves need sorting. Compute
+/// those orders bottom-up so the sort comparator never starts another sort.
+pub(crate) fn sort_map_entries(entries: &mut [(Eterm, Eterm)]) {
+    let mut pending: Vec<_> = entries
+        .iter()
+        .filter(|(key, _)| key.is_boxed() || key.is_cons())
+        .map(|&(key, _)| (key, false))
+        .collect();
+    let mut visited = HashSet::new();
+    let mut orders = MapOrders::new();
+    while let Some((t, after_children)) = pending.pop() {
+        if after_children {
+            let mut nested = crate::map::entries(t);
+            nested.sort_by(|a, b| cmp_impl::<false>(a.0, b.0, true, Some(&orders)));
+            orders.insert(t, nested);
+        } else if (t.is_boxed() || t.is_cons()) && visited.insert(t) {
+            if t.is_map() {
+                if !crate::map::has_ordered_flat_parts(t) {
+                    pending.push((t, true));
+                }
+                crate::map::for_each(t, &mut |key, value| {
+                    pending.extend([(key, false), (value, false)]);
+                });
+            } else {
+                crate::heap::for_each_child(t, |child| pending.push((child, false)));
+            }
+        }
+    }
+    entries.sort_by(|a, b| cmp_impl::<false>(a.0, b.0, true, Some(&orders)));
+}
+
+#[cold]
+fn entries_in_order(m: Eterm, orders: Option<&MapOrders>) -> Cow<'_, [(Eterm, Eterm)]> {
+    match orders {
+        Some(orders) => match orders.get(&m) {
+            Some(entries) => Cow::Borrowed(entries),
+            // A map absent from this cache is an already ordered flatmap.
+            None => Cow::Owned(crate::map::entries(m)),
+        },
+        None => Cow::Owned(crate::map::sorted_entries(m)),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum CompareFrame {
+    Pair(Eterm, Eterm, bool),
+    FlatMap {
+        a: Eterm,
+        b: Eterm,
+        next: usize,
+        exact: bool,
+    },
+}
+
+struct CompareStack {
+    inline: [MaybeUninit<CompareFrame>; 16],
+    len: usize,
+    spill: Vec<CompareFrame>,
+}
+
+impl CompareStack {
+    fn new() -> Self {
+        Self {
+            inline: [MaybeUninit::uninit(); 16],
+            len: 0,
+            spill: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, frame: CompareFrame) {
+        if self.len < self.inline.len() {
+            self.inline[self.len].write(frame);
+            self.len += 1;
+        } else {
+            self.spill.push(frame);
+        }
+    }
+
+    #[inline]
+    fn push_pair(&mut self, a: Eterm, b: Eterm, exact: bool) {
+        if a != b {
+            self.push(CompareFrame::Pair(a, b, exact));
+        }
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<CompareFrame> {
+        if let Some(last) = self.spill.pop() {
+            Some(last)
+        } else if self.len > 0 {
+            self.len -= 1;
+            // push initialized every slot below the previous length.
+            Some(unsafe { self.inline[self.len].assume_init_read() })
+        } else {
+            None
+        }
+    }
+
+    /// Compare the keys before the values, holding just one continuation per flatmap.
+    fn flat_map_pair(
+        &mut self,
+        a: Eterm,
+        b: Eterm,
+        mut next: usize,
+        exact: bool,
+    ) -> Option<(Eterm, Eterm, bool)> {
+        let (ka, va) = crate::map::flat_parts(a)?;
+        let (kb, vb) = crate::map::flat_parts(b)?;
+        let n = ka.len();
+        while next < 2 * n {
+            let is_key = next < n;
+            let (x, y) = if is_key {
+                (ka[next], kb[next])
+            } else {
+                (va[next - n], vb[next - n])
+            };
+            next += 1;
+            if x != y {
+                if next < 2 * n {
+                    self.push(CompareFrame::FlatMap { a, b, next, exact });
+                }
+                return Some((Eterm(x), Eterm(y), is_key || exact));
+            }
+        }
+        None
+    }
+}
+
+fn cmp_impl<const EQUALITY: bool>(
+    a0: Eterm,
+    b0: Eterm,
+    exact0: bool,
+    orders: Option<&MapOrders>,
+) -> Ordering {
+    // Keep shallow comparisons off the allocator and spill when the pending work
+    // no longer fits. Neither nested terms nor wide terms use the OS call stack.
+    let mut stack = CompareStack::new();
     let (mut a, mut b, mut exact) = (a0, b0, exact0);
     loop {
         if a.0 != b.0 {
+            if EQUALITY && word_equality(a, b) {
+                return Ordering::Less;
+            }
             let ca = a.class();
             let cb = b.class();
             if ca != cb {
@@ -915,7 +1109,15 @@ fn cmp_impl(a0: Eterm, b0: Eterm, exact0: bool) -> Ordering {
                     }
                 }
                 TermClass::Bitstring => {
-                    let o = crate::binary::cmp_bitstrings(a, b);
+                    let o = if EQUALITY {
+                        if crate::binary::eq_bitstrings(a, b) {
+                            Ordering::Equal
+                        } else {
+                            Ordering::Less
+                        }
+                    } else {
+                        crate::binary::cmp_bitstrings(a, b)
+                    };
                     if o != Ordering::Equal {
                         return o;
                     }
@@ -925,8 +1127,8 @@ fn cmp_impl(a0: Eterm, b0: Eterm, exact0: bool) -> Ordering {
                     let eb = b.subtag() == abi::HDR_EXPORT;
                     match (ea, eb) {
                         (true, true) => {
-                            stack.push((a.word_term(2), b.word_term(2), exact));
-                            stack.push((a.word_term(1), b.word_term(1), exact));
+                            stack.push_pair(a.word_term(2), b.word_term(2), exact);
+                            stack.push_pair(a.word_term(1), b.word_term(1), exact);
                             a = a.word_term(0);
                             b = b.word_term(0);
                             continue;
@@ -948,7 +1150,7 @@ fn cmp_impl(a0: Eterm, b0: Eterm, exact0: bool) -> Ordering {
                             let n = a.arity();
                             if n > 1 {
                                 for i in (2..n).rev() {
-                                    stack.push((a.word_term(i), b.word_term(i), exact));
+                                    stack.push_pair(a.word_term(i), b.word_term(i), exact);
                                 }
                                 a = a.word_term(1);
                                 b = b.word_term(1);
@@ -963,15 +1165,26 @@ fn cmp_impl(a0: Eterm, b0: Eterm, exact0: bool) -> Ordering {
                     if sa != sb {
                         return sa.cmp(&sb);
                     }
-                    if sa > 0 {
-                        let ea = crate::map::sorted_entries(a);
-                        let eb = crate::map::sorted_entries(b);
+                    let same_flat_keys = EQUALITY
+                        && matches!((crate::map::flat_parts(a), crate::map::flat_parts(b)),
+                            (Some((ka, _)), Some((kb, _))) if ka == kb);
+                    if same_flat_keys
+                        || crate::map::has_ordered_flat_parts(a)
+                            && crate::map::has_ordered_flat_parts(b)
+                    {
+                        if let Some(pair) = stack.flat_map_pair(a, b, 0, exact) {
+                            (a, b, exact) = pair;
+                            continue;
+                        }
+                    } else if sa > 0 {
+                        let ea = entries_in_order(a, orders);
+                        let eb = entries_in_order(b, orders);
                         // Values are compared after all keys (LIFO: push values first, then keys).
                         for i in (0..sa).rev() {
-                            stack.push((ea[i].1, eb[i].1, exact));
+                            stack.push_pair(ea[i].1, eb[i].1, exact);
                         }
                         for i in (1..sa).rev() {
-                            stack.push((ea[i].0, eb[i].0, true));
+                            stack.push_pair(ea[i].0, eb[i].0, true);
                         }
                         a = ea[0].0;
                         b = eb[0].0;
@@ -1000,11 +1213,11 @@ fn cmp_impl(a0: Eterm, b0: Eterm, exact0: bool) -> Ordering {
                     let n = crate::record::field_count(a).min(crate::record::field_count(b));
                     if n > 0 {
                         for i in (1..n).rev() {
-                            stack.push((
+                            stack.push_pair(
                                 crate::record::value(a, i),
                                 crate::record::value(b, i),
                                 exact,
-                            ));
+                            );
                         }
                         a = crate::record::value(a, 0);
                         b = crate::record::value(b, 0);
@@ -1019,7 +1232,7 @@ fn cmp_impl(a0: Eterm, b0: Eterm, exact0: bool) -> Ordering {
                     }
                     if !ea.is_empty() {
                         for i in (1..ea.len()).rev() {
-                            stack.push((ea[i], eb[i], exact));
+                            stack.push_pair(ea[i], eb[i], exact);
                         }
                         a = ea[0];
                         b = eb[0];
@@ -1040,6 +1253,9 @@ fn cmp_impl(a0: Eterm, b0: Eterm, exact0: bool) -> Ordering {
                             continue;
                         }
                         if ha.is_immed() && hb.is_immed() {
+                            if EQUALITY && word_equality(ha, hb) {
+                                return Ordering::Less;
+                            }
                             let ca = ha.class();
                             let cb = hb.class();
                             let o = if ca != cb {
@@ -1059,7 +1275,7 @@ fn cmp_impl(a0: Eterm, b0: Eterm, exact0: bool) -> Ordering {
                             b = b.tail();
                             continue;
                         }
-                        stack.push((a.tail(), b.tail(), exact));
+                        stack.push_pair(a.tail(), b.tail(), exact);
                         a = ha;
                         b = hb;
                         break;
@@ -1070,13 +1286,25 @@ fn cmp_impl(a0: Eterm, b0: Eterm, exact0: bool) -> Ordering {
                 }
             }
         }
-        match stack.pop() {
-            Some((na, nb, nex)) => {
-                a = na;
-                b = nb;
-                exact = nex;
+        loop {
+            match stack.pop() {
+                Some(CompareFrame::Pair(na, nb, nex)) => {
+                    (a, b, exact) = (na, nb, nex);
+                    break;
+                }
+                Some(CompareFrame::FlatMap {
+                    a: ma,
+                    b: mb,
+                    next,
+                    exact: map_exact,
+                }) => {
+                    if let Some(pair) = stack.flat_map_pair(ma, mb, next, map_exact) {
+                        (a, b, exact) = pair;
+                        break;
+                    }
+                }
+                None => return Ordering::Equal,
             }
-            None => return Ordering::Equal,
         }
     }
 }
@@ -1671,6 +1899,82 @@ impl fmt::Display for Eterm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn map_comparison_preserves_key_order_and_exactness() {
+        use crate::{heap, map};
+        use beamc_core::abi_names::term_layout::MAP_KIND_SHIFT;
+
+        let mut heap = heap::HeapFrag::new();
+        let a = Eterm::small(1);
+        let b = Eterm::small(2);
+        let c = Eterm::small(3);
+        let f = heap::make_float(&mut heap, 1.0);
+
+        // Compiled flatmaps preserve their serialized order. Give a literal
+        // deliberately reversed keys and register its backing memory.
+        let literal = Box::leak(Box::new([
+            header(abi::HDR_MAP, 7),
+            Eterm::small(3 << MAP_KIND_SHIFT).0,
+            c.0,
+            b.0,
+            a.0,
+            a.0,
+            b.0,
+            c.0,
+        ]));
+        heap::register_literal_area(literal.as_ptr() as usize, core::mem::size_of_val(literal));
+        let literal = Eterm::make_boxed(literal.as_mut_ptr());
+        let sorted = map::from_pairs(&mut heap, &[(a, c), (b, b), (c, a)]);
+        assert!(eq_exact(literal, sorted));
+        assert_eq!(cmp(literal, sorted), Ordering::Equal);
+        let by_value = map::from_pairs(&mut heap, &[(a, b), (b, b), (c, c)]);
+        assert_eq!(cmp(literal, by_value), Ordering::Greater);
+        let removed = map::remove(&mut heap, literal, c);
+        let expected = map::from_pairs(&mut heap, &[(a, c), (b, b)]);
+        assert!(eq_exact(removed, expected));
+        let updated = map::put(&mut heap, literal, a, f);
+        let expected = map::from_pairs(&mut heap, &[(a, f), (b, b), (c, a)]);
+        assert!(eq_exact(updated, expected));
+
+        let left = map::from_pairs(&mut heap, &[(a, a)]);
+        let right = map::from_pairs(&mut heap, &[(a, f)]);
+        let other_key = map::from_pairs(&mut heap, &[(f, a)]);
+        assert!(eq(left, right));
+        assert!(!eq_exact(left, right));
+        assert!(!eq(left, other_key));
+        assert_eq!(cmp(left, other_key), Ordering::Less);
+        let left = map::from_pairs(&mut heap, &[(a, c), (b, b)]);
+        let right = map::from_pairs(&mut heap, &[(a, a), (c, b)]);
+        assert_eq!(cmp(left, right), Ordering::Less); // key b precedes key c
+    }
+
+    #[test]
+    fn hamt_order_sorts_nested_maps_in_compound_keys() {
+        use crate::{heap, map};
+
+        let mut heap = heap::HeapFrag::new();
+        let padding: Vec<_> = (0..map::FLAT_MAX as i64)
+            .map(|i| (Eterm::small(i), Eterm::NIL))
+            .collect();
+        let mut left = Eterm::small(0);
+        let mut right = Eterm::small(1);
+        for _ in 0..12 {
+            let left_key = heap::make_tuple(&mut heap, &[left]);
+            let right_key = heap::make_tuple(&mut heap, &[right]);
+            let mut left_entries = padding.clone();
+            left_entries.extend([(right_key, Eterm::NIL), (left_key, Eterm::NIL)]);
+            let mut right_entries = padding.clone();
+            right_entries.extend([(right_key, Eterm::OK), (left_key, Eterm::NIL)]);
+            left = map::from_pairs(&mut heap, &left_entries);
+            right = map::from_pairs(&mut heap, &right_entries);
+        }
+        let (copy, _storage) = heap::copy_to_frag(left);
+        assert_eq!(cmp(left, copy), Ordering::Equal);
+        assert!(eq_exact(left, copy));
+        assert!(!eq_exact(left, right));
+        assert_eq!(cmp(left, right), Ordering::Greater);
+    }
 
     #[test]
     fn small_int_roundtrip() {

@@ -859,35 +859,131 @@ fn radix_arg(a: &[Eterm]) -> Result<u32, Exc> {
         Err(Exc::badarg())
     }
 }
+// Space for the sign and up to 64 digits at the smallest supported radix.
+const SMALL_INT_TEXT: usize = i64::BITS as usize + 1;
+
+#[inline(always)]
+fn write_small_int(i: i64, radix: u64, buf: &mut [u8; SMALL_INT_TEXT]) -> &[u8] {
+    let digits = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let mut n = i.unsigned_abs();
+    let mut start = buf.len();
+    loop {
+        start -= 1;
+        buf[start] = digits[(n % radix) as usize];
+        n /= radix;
+        if n == 0 {
+            break;
+        }
+    }
+    if i < 0 {
+        start -= 1;
+        buf[start] = b'-';
+    }
+    &buf[start..]
+}
+
+fn small_int_text(i: i64, radix: u32, buf: &mut [u8; SMALL_INT_TEXT]) -> &[u8] {
+    if radix == 10 {
+        write_small_int(i, 10, buf)
+    } else {
+        write_small_int(i, u64::from(radix), buf)
+    }
+}
+
 fn b_integer_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
     let r = radix_arg(a)?;
+    if let Some(i) = a[0].as_small() {
+        let mut buf = [0; SMALL_INT_TEXT];
+        return Ok(heap::make_bytelist(p, small_int_text(i, r, &mut buf)));
+    }
     let i = Int::from_term(a[0]).ok_or_else(Exc::badarg)?;
     let s = i.to_string_radix(r);
     Ok(heap::make_charlist(p, &s))
 }
 fn b_integer_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
     let r = radix_arg(a)?;
+    if let Some(i) = a[0].as_small() {
+        let mut buf = [0; SMALL_INT_TEXT];
+        return Ok(heap::make_binary(p, small_int_text(i, r, &mut buf)));
+    }
     let i = Int::from_term(a[0]).ok_or_else(Exc::badarg)?;
     let s = i.to_string_radix(r);
     Ok(heap::make_binary(p, s.as_bytes()))
 }
 fn parse_int(p: &mut Process, s: &str, r: u32) -> BifResult {
+    if s.len() <= SMALL_INT_TEXT {
+        use std::num::IntErrorKind::{NegOverflow, PosOverflow};
+        let parsed = if r == 10 {
+            s.parse::<i64>()
+        } else {
+            i64::from_str_radix(s, r)
+        };
+        match parsed {
+            Ok(i) => {
+                if let Some(t) = Eterm::from_small(i) {
+                    return Ok(t);
+                }
+            }
+            Err(e) if matches!(e.kind(), PosOverflow | NegOverflow) => {}
+            Err(_) => return Err(Exc::badarg()),
+        }
+    }
     Int::parse(s, r)
         .map(|i| i.to_term(p))
         .ok_or_else(Exc::badarg)
 }
 fn b_list_to_integer(p: &mut Process, a: &[Eterm]) -> BifResult {
     let r = radix_arg(a)?;
+    let mut cur = a[0];
+    let mut buf = [0; SMALL_INT_TEXT];
+    let mut len = 0;
+    while len < buf.len() && cur.is_cons() {
+        buf[len] = cur
+            .head()
+            .as_small()
+            .and_then(|n| u8::try_from(n).ok())
+            .ok_or_else(Exc::badarg)?;
+        len += 1;
+        cur = cur.tail();
+    }
+    if cur.is_nil() {
+        return parse_integer_bytes(p, &buf[..len], r);
+    }
     let s = charlist_to_string(a[0]).ok_or_else(Exc::badarg)?;
     parse_int(p, &s, r)
 }
+fn parse_integer_bytes(p: &mut Process, bytes: &[u8], radix: u32) -> BifResult {
+    let text = std::str::from_utf8(bytes).map_err(|_| Exc::badarg())?;
+    parse_int(p, text, radix)
+}
+
 fn b_binary_to_integer(p: &mut Process, a: &[Eterm]) -> BifResult {
     let r = radix_arg(a)?;
-    if !a[0].is_binary() {
+    let bin = a[0];
+    if !bin.is_bitstring() {
         return Err(Exc::badarg());
     }
-    let s = String::from_utf8(crate::binary::to_bytes(a[0])).map_err(|_| Exc::badarg())?;
-    parse_int(p, &s, r)
+    if let Some(bytes) = crate::binary::as_bytes(bin) {
+        return parse_integer_bytes(p, bytes, r);
+    }
+    parse_unaligned_binary_int(p, bin, r)
+}
+
+#[cold]
+fn parse_unaligned_binary_int(p: &mut Process, bin: Eterm, r: u32) -> BifResult {
+    let (base, off, bits) = crate::binary::parts(bin);
+    if !bits.is_multiple_of(8) {
+        return Err(Exc::badarg());
+    }
+    let len = (bits / 8) as usize;
+    let mut scratch = [0; SMALL_INT_TEXT];
+    if let Some(bytes) = scratch.get_mut(..len) {
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            *byte = crate::binary::read_bits(base, off + 8 * i as u64, 8) as u8;
+        }
+        return parse_integer_bytes(p, bytes, r);
+    }
+    parse_integer_bytes(p, &crate::binary::to_bytes(bin), r)
 }
 fn b_list_to_float(p: &mut Process, a: &[Eterm]) -> BifResult {
     let s = charlist_to_string(a[0]).ok_or_else(Exc::badarg)?;
@@ -2152,6 +2248,12 @@ fn b_display_string(_: &mut Process, a: &[Eterm]) -> BifResult {
     }
     Ok(Eterm::TRUE)
 }
+/// CPU availability is fixed for the life of the runtime, like its scheduler set.
+pub(crate) fn logical_cpus() -> usize {
+    static LOGICAL_CPUS: OnceLock<usize> = OnceLock::new();
+    *LOGICAL_CPUS.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+}
+
 /// `erlang:system_info/1` (the items closed-world programs and benchmarks ask for).
 fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     let item = a[0];
@@ -2163,9 +2265,6 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     }
     let rt = scheduler::runtime();
     let n = |v: usize| Eterm::small(v as i64);
-    let cpus = std::thread::available_parallelism()
-        .map(|x| x.get())
-        .unwrap_or(1);
     if item == crate::atom!("sequential_tracer") {
         return crate::trace::seq_tracer_info(p, item);
     }
@@ -2179,7 +2278,7 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
         || item == crate::atom!("logical_processors_available")
         || item == crate::atom!("logical_processors_online")
     {
-        return Ok(n(cpus));
+        return Ok(n(logical_cpus()));
     }
     if item == crate::atom!("wordsize") {
         return Ok(n(8));
@@ -2805,62 +2904,72 @@ beamc_core::closed_world_overrides! { bifs,
     "erts_literal_area_collector":"send_copy_request"/3 => crate::closed_world_bifs::notsup,
 }
 
-/// Frozen open-addressing table `{M, F, Arity}` -> BIF index, built once. Every remote /
-/// `apply` / BIF call that is not bound statically goes through [`lookup`]
-/// (`resolve_mfa_impl`), so it is a multiply-shift hash plus (usually) one probe: no lock,
-/// no SipHash.
+/// Read-only open-addressing table. Each probe loads a full MFA and its BIF
+/// index in one word. The upper bits encode the index plus one (zero is empty).
 struct BifIndex {
-    mask: usize,
+    shift: u32,
     direct: [Option<usize>; beamc_core::abi_names::sync_bif::SyncBif::COUNT],
-    /// `(module atom id, function atom id, arity, BIF index)`; `idx == u32::MAX` = empty.
-    slots: Box<[(u32, u32, u32, u32)]>,
+    slots: Box<[u64]>,
 }
 
 impl BifIndex {
-    #[inline(always)]
-    fn hash(m: u32, f: u32, a: u32) -> usize {
-        let k = ((m as u64) << 32 | f as u64) ^ ((a as u64) << 56 | a as u64);
-        (k.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize
+    const ATOM_BITS: u32 = usize::BITS - (atom::MAX_ATOMS - 1).leading_zeros();
+    const KEY_BITS: u32 = 2 * Self::ATOM_BITS + u8::BITS;
+    const KEY_MASK: u64 = (1 << Self::KEY_BITS) - 1;
+
+    #[inline]
+    fn key(m: u32, f: u32, a: u8) -> u64 {
+        u64::from(f) | (u64::from(m) << Self::ATOM_BITS) | (u64::from(a) << (2 * Self::ATOM_BITS))
     }
+
+    #[inline]
+    fn hash(key: u64, shift: u32) -> usize {
+        (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> shift) as usize
+    }
+
     fn build() -> BifIndex {
         use beamc_core::abi_names::sync_bif::SyncBif;
 
+        const { assert!(BIFS.len() as u64 <= u64::MAX >> BifIndex::KEY_BITS) };
         let n = (BIFS.len() * 2).next_power_of_two().max(16);
-        let mut slots = vec![(0u32, 0u32, 0u32, u32::MAX); n].into_boxed_slice();
+        let shift = u64::BITS - n.ilog2();
+        let mut slots = vec![0u64; n].into_boxed_slice();
         let mut direct = [None; SyncBif::COUNT];
         for (i, b) in BIFS.iter().enumerate() {
             if let Some(id) = SyncBif::of(b.module, b.name, b.arity as usize) {
                 direct[id as usize] = Some(i);
             }
-            let (m, f, a) = (atom::intern(b.module), atom::intern(b.name), b.arity as u32);
-            let mut h = Self::hash(m, f, a) & (n - 1);
+            let key = Self::key(atom::intern(b.module), atom::intern(b.name), b.arity);
+            let mut h = Self::hash(key, shift);
             loop {
                 let s = &mut slots[h];
-                if s.3 == u32::MAX {
-                    *s = (m, f, a, i as u32);
-                    break;
-                }
-                if (s.0, s.1, s.2) == (m, f, a) {
-                    s.3 = i as u32; // a later registration of the same MFA wins
-                    break;
+                if *s == 0 || *s & Self::KEY_MASK == key {
+                    *s = key | (((i + 1) as u64) << Self::KEY_BITS);
+                    break; // a later registration of the same MFA wins
                 }
                 h = (h + 1) & (n - 1);
             }
         }
-        BifIndex { mask: n - 1, direct, slots }
+        BifIndex {
+            shift,
+            direct,
+            slots,
+        }
     }
+
     #[inline]
-    fn get(&self, m: u32, f: u32, a: u32) -> Option<usize> {
-        let mut h = Self::hash(m, f, a) & self.mask;
+    fn get(&self, key: u64) -> Option<usize> {
+        let mut h = Self::hash(key, self.shift);
+        let mask = self.slots.len() - 1;
         loop {
-            let s = self.slots[h];
-            if s.3 == u32::MAX {
+            let slot = self.slots[h];
+            if slot == 0 {
                 return None;
             }
-            if s.0 == m && s.1 == f && s.2 == a {
-                return Some(s.3 as usize);
+            if slot & Self::KEY_MASK == key {
+                return Some((slot >> Self::KEY_BITS) as usize - 1);
             }
-            h = (h + 1) & self.mask;
+            h = (h + 1) & mask;
         }
     }
 }
@@ -2879,7 +2988,11 @@ pub fn lookup(m: Eterm, f: Eterm, arity: usize) -> Option<usize> {
     if !m.is_atom() || !f.is_atom() || arity > 255 {
         return None;
     }
-    index().get(m.atom_id(), f.atom_id(), arity as u32)
+    let (m, f) = (m.atom_id(), f.atom_id());
+    if (m | f) as u64 >= 1 << BifIndex::ATOM_BITS {
+        return None;
+    }
+    index().get(BifIndex::key(m, f, arity as u8))
 }
 
 /// Index of a statically named BIF in the same registry used by dynamic calls.
@@ -2916,6 +3029,85 @@ pub fn call_by_name(h: &mut Proc, m: &str, f: &str, args: &[Eterm]) -> BifResult
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bif_index_matches_all_registry_entries() {
+        for (i, entry) in BIFS.iter().enumerate() {
+            let m = atom::atom(entry.module);
+            let f = atom::atom(entry.name);
+            let index = lookup(m, f, entry.arity as usize).expect("registered MFA");
+            assert!(index >= i);
+            let found = &BIFS[index];
+            assert_eq!(
+                (found.module, found.name, found.arity),
+                (entry.module, entry.name, entry.arity)
+            );
+        }
+        assert_eq!(
+            lookup(crate::atom!("erlang"), crate::atom!("length"), 256),
+            None
+        );
+        assert_eq!(
+            lookup(Eterm::from_atom(u32::MAX), crate::atom!("length"), 1),
+            None
+        );
+    }
+
+    #[test]
+    fn integer_text_fast_paths_preserve_boundaries() {
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        for value in [0, 1, -1, 35, -1295, term::MIN_SMALL, term::MAX_SMALL] {
+            let input = Eterm::small(value);
+            for radix in 2..=36 {
+                let args = [input, Eterm::small(radix as i64)];
+                let expected = Int::from_i64(value).to_string_radix(radix);
+                let bin = b_integer_to_binary(&mut p, &args).expect("valid integer");
+                assert_eq!(crate::binary::as_bytes(bin), Some(expected.as_bytes()));
+                assert_eq!(b_binary_to_integer(&mut p, &[bin, args[1]]), Ok(input));
+                let list = b_integer_to_list(&mut p, &args).expect("valid integer");
+                assert_eq!(charlist_to_string(list).as_deref(), Some(expected.as_str()));
+                assert_eq!(b_list_to_integer(&mut p, &[list, args[1]]), Ok(input));
+            }
+        }
+        for (text, expected) in [
+            ("+00042", "42"),
+            ("-0", "0"),
+            ("576460752303423488", "576460752303423488"),
+            ("-576460752303423489", "-576460752303423489"),
+            ("9223372036854775808", "9223372036854775808"),
+            ("000000000000000000000000042", "42"),
+        ] {
+            let bin = heap::make_binary(&mut p, text.as_bytes());
+            let list = heap::make_charlist(&mut p, text);
+            for got in [
+                b_binary_to_integer(&mut p, &[bin]),
+                b_list_to_integer(&mut p, &[list]),
+            ] {
+                assert_eq!(got.expect("valid decimal").to_string(), expected);
+            }
+        }
+        for text in ["", "+", "-", "++1", " 42", "42 ", "4_2", "４２", "12\0"] {
+            let bin = heap::make_binary(&mut p, text.as_bytes());
+            let list = heap::make_charlist(&mut p, text);
+            assert_eq!(b_binary_to_integer(&mut p, &[bin]), Err(Exc::badarg()));
+            assert_eq!(b_list_to_integer(&mut p, &[list]), Err(Exc::badarg()));
+        }
+        let backing = heap::make_binary(&mut p, &[0x9a, 0x19, 0]);
+        let unaligned = heap::make_sub_binary(&mut p, backing, 1, 16);
+        assert_eq!(
+            b_binary_to_integer(&mut p, &[unaligned]),
+            Ok(Eterm::small(42))
+        );
+        let partial = heap::make_sub_binary(&mut p, backing, 1, 15);
+        assert_eq!(b_binary_to_integer(&mut p, &[partial]), Err(Exc::badarg()));
+        let improper = heap::make_cons(&mut p, Eterm::small(49), Eterm::small(50));
+        assert_eq!(b_list_to_integer(&mut p, &[improper]), Err(Exc::badarg()));
+    }
 
     #[test]
     fn iolist_inline_spilled_and_trapped_paths_preserve_bytes() {
