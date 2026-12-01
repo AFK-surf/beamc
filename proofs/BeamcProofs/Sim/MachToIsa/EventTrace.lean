@@ -1,0 +1,124 @@
+/- Event-producing ABI boundaries over an instruction-level execution. -/
+import BeamcProofs.Spec.FullRuntime
+import BeamcProofs.Sim.MachToIsa.RedsBackend
+
+namespace BeamcProofs.Sim
+
+open BeamcProofs.Spec
+open BeamcProofs.Spec.Mach (LTS QuietRun ReductionCertificate)
+
+/-- The code address identifies the defining module of a helper call. The
+argument list, imported atom ids and result are carried by the runtime ABI. -/
+structure BifCall where
+  modAtom : Nat
+  funAtom : Nat
+  args : List FullVal
+
+structure EventABI (S World : Type) where
+  definingModule : S → Nat
+  bifAt : S → Option BifCall
+  resumeBif : S → BifOutcome → S → Prop
+  gcAt : S → Nat → S → Prop
+  exitAt : S → Exception → Prop
+  returnAt : S → FullVal → Prop
+  otherEvent : S → Event → World → World → S → Prop
+
+structure EventState (S World : Type) where
+  cpu : S
+  world : World
+
+/-- Architectural steps stay inside the code section. Runtime steps describe
+the effect of leaving that section through an ABI boundary and resuming. -/
+inductive EventEdge (I : LTS) (abi : EventABI I.St World) (runtime : Runtime World)
+    (reds : RedsBackend I.St) (costs : Nat → Option Nat) :
+    EventState I.St World → Trace → EventState I.St World → Prop where
+  | instruction {s t world} :
+      costs (reds.pc s) = none → I.step s none t →
+      EventEdge I abi runtime reds costs ⟨s, world⟩ [] ⟨t, world⟩
+  | reduction {s t world cost taken} :
+      costs (reds.pc s) = some cost → reds.check s cost taken t →
+      EventEdge I abi runtime reds costs ⟨s, world⟩ (yieldTrace taken) ⟨t, world⟩
+  | bif {s t world next call req outcome} :
+      abi.bifAt s = some call →
+      BifRequest.at runtime.atoms (abi.definingModule s) call.modAtom call.funAtom call.args = req →
+      runtime.invokeBif world req = (outcome, next) →
+      abi.resumeBif s outcome t →
+      EventEdge I abi runtime reds costs ⟨s, world⟩ [req.event outcome] ⟨t, next⟩
+  | gc {s t world words} :
+      abi.gcAt s words t →
+      EventEdge I abi runtime reds costs ⟨s, world⟩ [.evGcSafepoint words] ⟨t, world⟩
+  | observable {s t world next event} :
+      (match event with
+        | .evApply .. | .evFunCall .. | .evSend .. | .evRecv .. => True
+        | _ => False) →
+      abi.otherEvent s event world next t →
+      EventEdge I abi runtime reds costs ⟨s, world⟩ [event] ⟨t, next⟩
+
+inductive EventFinal (abi : EventABI S World) : EventState S World → Trace → Final → Prop where
+  | exited {s exception} : abi.exitAt s.cpu exception →
+      EventFinal abi s [.evExit exception] (.exited exception)
+  | returned {s value} : abi.returnAt s.cpu value →
+      EventFinal abi s [.evReturn value] (.returned value)
+
+/-- A decoded native path can emit several runtime observations over one
+source effect group. -/
+inductive EventPath (edge : S → Trace → S → Prop) : S → Trace → S → Prop where
+  | refl (s) : EventPath edge s [] s
+  | step {s mid t first rest} : edge s first mid → EventPath edge mid rest t →
+      EventPath edge s (first ++ rest) t
+
+theorem EventPath.trans {edge : S → Trace → S → Prop} {s t u a b}
+    (first : EventPath edge s a t) (rest : EventPath edge t b u) :
+    EventPath edge s (a ++ b) u := by
+  induction first with
+  | refl => exact rest
+  | step h _ ih => simpa only [List.append_assoc] using EventPath.step h (ih rest)
+
+/-- Caller-sensitive identities are built before calling the oracle, from
+the defining module at the call address on either architecture. -/
+theorem native_load_nif_event {I : LTS} {abi : EventABI I.St World} {runtime : Runtime World}
+    {reds : RedsBackend I.St} {costs : Nat → Option Nat} {s t world path info}
+    (atPC : abi.bifAt s = some ⟨runtime.atoms.erlang, runtime.atoms.loadNif, [path, info]⟩)
+    (resume : abi.resumeBif s
+      (runtime.invokeBif world ⟨some (abi.definingModule s), runtime.atoms.erlang,
+        runtime.atoms.loadNif, [path, info]⟩).1 t) :
+    let reply := runtime.invokeBif world ⟨some (abi.definingModule s), runtime.atoms.erlang,
+      runtime.atoms.loadNif, [path, info]⟩
+    EventEdge I abi runtime reds costs ⟨s, world⟩
+      [.evBif (some (abi.definingModule s)) runtime.atoms.erlang runtime.atoms.loadNif
+        [path, info] reply.1] ⟨t, reply.2⟩ := by
+  have request : BifRequest.at runtime.atoms (abi.definingModule s) runtime.atoms.erlang
+      runtime.atoms.loadNif [path, info] =
+      ⟨some (abi.definingModule s), runtime.atoms.erlang, runtime.atoms.loadNif, [path, info]⟩ := by
+    simp [BifRequest.at]
+  dsimp only
+  exact EventEdge.bif atPC request rfl resume
+
+/-- The full trace labels scheduler transfers with the same yield event used
+by the source while retaining the decoded cost proof. -/
+inductive EventReductionRun (reds : RedsBackend S) (costs : Nat → Option Nat) :
+    Nat → S → Trace → S → Prop where
+  | nil (s) : EventReductionRun reds costs 0 s [] s
+  | cons {s mid t n taken tr} : RedsStep reds costs s (redsEvent taken) mid →
+      EventReductionRun reds costs n mid tr t →
+      EventReductionRun reds costs (n + 1) s (yieldTrace taken ++ tr) t
+
+theorem EventReductionRun.quiet {reds : RedsBackend S} {costs n s tr t}
+    (run : EventReductionRun reds costs n s tr t) (noYield : Event.evYield ∉ tr) :
+    QuietRun (reds.machine costs) n s t := by
+  induction run with
+  | nil => exact .zero _
+  | @cons s mid t n taken tr step _ ih =>
+    have hn : Event.evYield ∉ tr := fun h => noYield (List.mem_append_right _ h)
+    cases taken with
+    | false => exact .succ step (ih hn)
+    | true => exact (noYield (by simp [yieldTrace])).elim
+
+theorem EventReductionRun.bounded {reds : RedsBackend S} {costs n s tr t R}
+    (run : EventReductionRun reds costs n s tr t) (noYield : Event.evYield ∉ tr)
+    (positive : ∀ p c, costs p = some c → 1 ≤ c)
+    (cert : ReductionCertificate (reds.machine costs) R) :
+    n ≤ redsNat (reds.counter s) * (R + 1) + R :=
+  reds.quiet_bound costs positive R cert n s t (run.quiet noYield)
+
+end BeamcProofs.Sim

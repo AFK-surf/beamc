@@ -85,9 +85,11 @@ private theorem exec_keep_reds {n s i s'} (he : ExecX86 n s i s') (hi : ¬ X86Wr
     apply write_keep_reds
     rintro rfl
     exact hi .cvttsd2si
-  | movaps | movqFG | loadSD | xorpsSelf | cvtsi2sd | floatSD | sqrtSD =>
+  | movaps | movqFG | loadSD | xorpsSelf | cvtsi2sd | floatSD | sqrtSD | subSDNonfiniteSelf =>
     simp only [X86St.adv, X86St.writeXmm]
     rw [Function.update_of_ne (by omega : 14 ≠ 32 + _)]
+  | call => simp [X86St.call, X86St.write, Function.update]
+  | ret => simp [X86St.ret, X86St.write, Function.update]
   | _ => rfl
 
 def X86Ordinary (code : List Std.U8) (s s' : X86St) : Prop :=
@@ -134,7 +136,7 @@ private theorem x86_check_debits (code : List Std.U8) (s : X86St) (c : Nat) (s' 
   let b := BitVec.ofNat 64 c
   have hb : b.toInt = c := by
     rw [BitVec.toInt_ofNat']
-    apply Int.bmod_eq_of_le <;> norm_num at * <;> omega
+    apply Int.bmod_eq_of_le <;> norm_num at *; omega
   have hcmp := x86_cond_sub .Le a b (a.sle b) rfl
   change x86CondHolds (x86SubFlags a b) 14 = some false at hn
   change x86CondHolds (x86SubFlags a b) 14 = some (decide (a.toInt ≤ b.toInt)) at hcmp

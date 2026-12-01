@@ -239,4 +239,75 @@ theorem x86_float_in_place_sqrt_block {bs d} (hd : X86Fpr d.val)
     BlockX86 bs (effOp (.FloatSqrt d d)) (EffPre (.FloatSqrt d d)) :=
   x86_sqrt_sd_block hd hd dec
 
+theorem x86_float_condition {order : F64.Comparison} {c : mach.Cond} {r : Bool}
+    (h : order.condition c = some r) :
+    x86CondHolds (x86FloatFlags order) (condX86 c) = some r := by
+  cases order <;> cases c <;> simp [F64.Comparison.condition] at h <;> cases h <;> decide
+
+/-- The extracted comparison leaves the operand registers intact and sets the
+x86 condition consumed by the floating branch or SETcc. -/
+theorem x86_emit_float_cmp (e : Em) (st : encode.x86_64.OpsState)
+    (ops : Slice mach.MachOp) (i : Std.Usize) (pb : Std.U32) (a b : Std.U8)
+    (hop : ops.val[i.val]? = some (.FloatCmp a b)) (ha : X86Fpr a.val) (hb : X86Fpr b.val)
+    (bound : e.buf.val.length + 5 ≤ U32.max) :
+    ∃ e' bytes, encode.x86_64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
+      e'.buf.val = e.buf.val ++ bytes ∧
+      ∀ code (s : X86St) (m : MState), X86BytesAt code s.pc bytes → RegsRelX86 m s →
+        let order := F64.compareWords (m.regs a.val) (m.regs b.val)
+        let next := ({ s with flags := x86FloatFlags order }).adv bytes.length
+        (x86LTS code).step s none next ∧
+          ∀ c r, order.condition c = some r → x86CondHolds next.flags (condX86 c) = some r := by
+  obtain ⟨bytes, ⟨e', he, hbytes⟩, _, dec⟩ := ucomisd_spec e a b bound
+  refine ⟨e', bytes, ?_, hbytes, ?_⟩
+  · simp only [encode.x86_64.emit_op, slice_index_ok' ops i _ hop, bind_ok, he]
+  · intro code s m atPC related order next
+    refine ⟨?_, fun _ _ h => x86_float_condition h⟩
+    have step := x86_step atPC dec ExecX86.ucomisd
+    simpa only [next, order, xmm_rel related ha, xmm_rel related hb] using step
+
+/-- SUBSD after the selector's MOVAPS copy implements self-subtraction.
+The scratch and input must be distinct because both are named in SUBSD. -/
+theorem x86_run_self_difference {code s first second} (dst src : Std.U8)
+    (hd : X86Fpr dst.val) (hs : X86Fpr src.val) (different : dst ≠ src)
+    (atPC : X86BytesAt code s.pc (first ++ second))
+    (copy : decodeX86 (first.map (·.bv)) = some (movapsInst dst src))
+    (sub : decodeX86 (second.map (·.bv)) = some (floatSDInst .Sub dst src)) :
+    ∃ result, F64.SelfDifference (s.xmm (src.bv.setWidth 4)) result ∧
+      Star (x86LTS code) s []
+        (((s.writeXmm (dst.bv.setWidth 4) (s.xmm (src.bv.setWidth 4))).adv first.length
+          |>.writeXmm (dst.bv.setWidth 4) result).adv second.length) := by
+  obtain ⟨pre, post, hcode, hpc⟩ := atPC
+  let d := dst.bv.setWidth 4
+  let r := src.bv.setWidth 4
+  let input := s.xmm r
+  let mid := (s.writeXmm d input).adv first.length
+  have atCopy : X86BytesAt code s.pc first :=
+    ⟨pre, second ++ post, by simpa [List.append_assoc] using hcode, hpc⟩
+  have atSub : X86BytesAt code mid.pc second :=
+    ⟨pre ++ first, post, by simpa [List.append_assoc] using hcode, by simp [mid, X86St.adv, X86St.writeXmm, hpc]⟩
+  have copyRun : Star (x86LTS code) s [] mid := x86_run_one atCopy copy ExecX86.movaps
+  have same : mid.xmm d = input := by
+    simp [mid, X86St.xmm, X86St.writeXmm, X86St.adv]
+  have distinct : 32 + r.toNat ≠ 32 + d.toNat := by
+    dsimp [r, d]
+    rw [xmm_reg4 src hs, xmm_reg4 dst hd]
+    exact fun h => different (UScalar.eq_of_val_eq h.symm)
+  have saved : mid.xmm r = input := by
+    simp [mid, X86St.xmm, X86St.writeXmm, X86St.adv, Function.update_of_ne distinct, input]
+  by_cases finite : F64.finite input
+  · have enabled : F64.binEnabled .Sub (mid.xmm d) (mid.xmm r) := by
+      rw [same, saved]
+      exact ⟨finite, finite, trivial⟩
+    have run := x86_run_one atSub sub (ExecX86.floatSD enabled)
+    rw [same, saved, F64.binWord_sub_self] at run
+    exact ⟨0, by change F64.SelfDifference input 0; simp [F64.SelfDifference, finite], copyRun.trans run⟩
+  · let nan : BitVec 64 := 0x7FF8000000000000
+    have nanBits : F64.isNaN nan := by decide
+    have nonfinite : ¬ F64.finite (mid.xmm d) := same.symm ▸ finite
+    have run := x86_run_one atSub sub
+      (ExecX86.subSDNonfiniteSelf (same.trans saved.symm) nonfinite nanBits)
+    exact ⟨nan, by
+      change F64.SelfDifference input nan
+      simpa only [F64.SelfDifference, ite_eq_right finite] using nanBits, copyRun.trans run⟩
+
 end BeamcProofs.Sim
