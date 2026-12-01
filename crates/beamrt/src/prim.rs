@@ -767,10 +767,7 @@ fn map_put(p: &mut Process, nargs: usize, exact: bool) -> u64 {
     ok1(p, m)
 }
 
-fn dispatch(p: &mut Process, desc: u64, nargs: usize, branch_only: bool) -> u64 {
-    let Some((op, mut rd)) = descriptor(desc) else {
-        return err(p, Exc::badarg());
-    };
+fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: bool) -> u64 {
     // Construction and hot map/float primitives read operands straight from the x registers.
     match op {
         OP_MAP_GET_ELEMENTS => return map_get_elements(p, nargs, branch_only),
@@ -961,10 +958,6 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize, branch_only: bool) -> u64 
                 err_tag(p, crate::atom!("timeout_value"), t)
             }
         }
-        OP_RECV_NEXT => {
-            p.mbox.advance();
-            1
-        }
         OP_RECV_TIMEOUT => {
             if p.recv_timer.take().is_some() {
                 p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
@@ -1135,9 +1128,18 @@ fn nif_loaded(m: Eterm, f: Eterm, arity: Eterm) -> bool {
 
 extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
+    let desc = descriptor(desc);
+    if matches!(desc, Some((OP_RECV_NEXT, _))) {
+        // Advancing a receive cursor cannot allocate, raise, or read any operands.
+        p.mbox.advance();
+        return 1;
+    }
     let n = ((nargs & !PRIM_BRANCH_ONLY) as usize).min(abi::CTX_X_MAX_ARGS);
     p.live_x = n;
-    let r = dispatch(p, desc, n, nargs & PRIM_BRANCH_ONLY != 0);
+    let r = match desc {
+        Some((op, rd)) => dispatch(p, op, rd, n, nargs & PRIM_BRANCH_ONLY != 0),
+        None => err(p, Exc::badarg()),
+    };
     p.live_x = abi::CTX_X_REG_COUNT;
     r
 }

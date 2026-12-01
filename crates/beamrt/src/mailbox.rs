@@ -208,7 +208,11 @@ pub struct MsgQueue {
     cur_ord: u32,
     attached_prio: u32,
     attached_ord: u32,
+    // Last root in each lane known to be stable until the next major collection.
+    old_prio: u32,
+    old_ord: u32,
     peeked: u32,
+    peeked_prio: bool,
     len: usize,
     prio_len: usize,
     markers: Vec<MarkerSlot>,
@@ -248,7 +252,10 @@ impl MsgQueue {
             cur_ord: ORD_HEAD,
             attached_prio: PRIO_HEAD,
             attached_ord: ORD_HEAD,
+            old_prio: PRIO_HEAD,
+            old_ord: ORD_HEAD,
             peeked: NIL,
+            peeked_prio: false,
             len: 0,
             prio_len: 0,
             markers: Vec::new(),
@@ -274,6 +281,9 @@ impl MsgQueue {
 
     pub(crate) fn set_data(&mut self, data: MessageQueueData) -> MessageQueueData {
         let old = std::mem::replace(&mut self.data, data);
+        if old != data {
+            self.reset_old_prefix();
+        }
         if old != data && data == MessageQueueData::OffHeap {
             self.attached_prio = PRIO_HEAD;
             self.attached_ord = ORD_HEAD;
@@ -295,6 +305,30 @@ impl MsgQueue {
                 let node = &mut self.nodes[next as usize];
                 if let Kind::Msg(msg) = &mut node.kind {
                     visit(msg);
+                }
+                next = node.next;
+            }
+        }
+    }
+
+    pub(crate) fn reset_old_prefix(&mut self) {
+        self.old_prio = PRIO_HEAD;
+        self.old_ord = ORD_HEAD;
+    }
+
+    /// Visit roots whose storage may change during a minor collection. The collector
+    /// must reset the prefix before a major sweep or if an old object acquired a young edge.
+    pub(crate) fn visit_minor_roots(&mut self, mut visit: impl FnMut(&mut Eterm) -> bool) {
+        for cursor in [&mut self.old_prio, &mut self.old_ord] {
+            let mut next = self.nodes[*cursor as usize].next;
+            let mut contiguous = true;
+            while let Some(node) = self.nodes.get_mut(next as usize) {
+                if let Kind::Msg(msg) = &mut node.kind {
+                    let stable = visit(&mut msg.term);
+                    contiguous &= stable;
+                }
+                if contiguous {
+                    *cursor = next;
                 }
                 next = node.next;
             }
@@ -384,6 +418,12 @@ impl MsgQueue {
         if self.attached_ord == idx {
             self.attached_ord = prev;
         }
+        if self.old_prio == idx {
+            self.old_prio = prev;
+        }
+        if self.old_ord == idx {
+            self.old_ord = prev;
+        }
         self.nodes[idx as usize] = QNode {
             prev: NIL,
             next: NIL,
@@ -417,16 +457,19 @@ impl MsgQueue {
     }
 
     /// Returns the next unexamined message (priority sub-queue first).
+    #[inline]
     pub fn peek(&mut self) -> Option<Eterm> {
-        let priority = if self.prio_len == 0 {
-            None
-        } else {
-            Self::first_msg_after(&self.nodes, &mut self.cur_prio)
-        };
-        if let Some((index, term)) =
-            priority.or_else(|| Self::first_msg_after(&self.nodes, &mut self.cur_ord))
-        {
+        if self.prio_len != 0 {
+            if let Some((index, term)) = Self::first_msg_after(&self.nodes, &mut self.cur_prio) {
+                self.peeked = index;
+                self.peeked_prio = true;
+                self.examined += 1;
+                return Some(term);
+            }
+        }
+        if let Some((index, term)) = Self::first_msg_after(&self.nodes, &mut self.cur_ord) {
             self.peeked = index;
+            self.peeked_prio = false;
             self.examined += 1;
             Some(term)
         } else {
@@ -435,22 +478,17 @@ impl MsgQueue {
         }
     }
 
-    fn in_prio(&self, idx: u32) -> bool {
-        self.nodes[idx as usize].prio
-    }
-
     /// Marks the peeked message as examined (not matched).
+    #[inline]
     pub fn advance(&mut self) {
-        if self.peeked == NIL {
-            return;
+        let index = std::mem::replace(&mut self.peeked, NIL);
+        if index != NIL {
+            if self.peeked_prio {
+                self.cur_prio = index;
+            } else {
+                self.cur_ord = index;
+            }
         }
-        // The peeked node directly follows exactly one of the cursors.
-        if self.in_prio(self.peeked) {
-            self.cur_prio = self.peeked;
-        } else {
-            self.cur_ord = self.peeked;
-        }
-        self.peeked = NIL;
     }
 
     /// Removes the peeked message and resets the cursors (receive completed).
@@ -459,7 +497,7 @@ impl MsgQueue {
         if idx == NIL {
             return None;
         }
-        let prio = self.in_prio(idx);
+        let prio = self.peeked_prio;
         let kind = std::mem::replace(&mut self.nodes[idx as usize].kind, Kind::Free);
         self.unlink(idx);
         self.len -= 1;
@@ -575,6 +613,7 @@ impl MsgQueue {
         self.ord_tail = ORD_HEAD;
         self.attached_prio = PRIO_HEAD;
         self.attached_ord = ORD_HEAD;
+        self.reset_old_prefix();
         self.reset();
         self.len = 0;
         self.prio_len = 0;
