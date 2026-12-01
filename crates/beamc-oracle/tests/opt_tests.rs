@@ -402,6 +402,27 @@ fn escape_stack_alloc_and_move_on_send_are_applied_when_valid() {
 }
 
 #[test]
+fn move_on_send_requires_an_unused_send_result() {
+    let mut p = escape_program();
+    let echo = &mut p.functions[3].blocks[0];
+    let (msg, dst) = echo.instrs.iter().find_map(|ins| match ins {
+        SsaInstr::Send { msg, dst, .. } => Some((*msg, *dst)),
+        _ => None,
+    }).unwrap();
+    echo.term = SsaTerm::Return(vec![dst]);
+
+    let mut w = oracle_witness(&p);
+    w.inline_sites.clear();
+    w.escape_hints = vec![EscapeWitness { func: FuncId(3), val: msg, kind: EscapeKind::MoveOnSend }];
+    let (out, st) = check_equiv("escape/send_result", &p, &inputs_of("escape"), &w);
+    assert_eq!(st.escape.move_on_send, 0);
+    assert_eq!(st.escape.rejected, 1);
+    assert!(out.functions[3].blocks.iter().flat_map(|b| &b.instrs).any(|ins| {
+        matches!(ins, SsaInstr::Send { move_unique: false, .. })
+    }));
+}
+
+#[test]
 fn inlining_cross_function_preserves_semantics() {
     for c in cases() {
         let w = oracle_witness(&c.prog);

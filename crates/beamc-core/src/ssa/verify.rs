@@ -711,6 +711,133 @@ fn dom_intervals(idom: &[u32]) -> (Vec<u32>, Vec<u32>) {
     (pre, postn)
 }
 
+/// Register the two Euler events of each numbered segment. Each event has a unique slot.
+fn record_dom_interval(
+    events: &mut [u32],
+    idom: &[u32],
+    pre: &[u32],
+    post: &[u32],
+    node: usize,
+) -> bool {
+    let first = pre[node];
+    let last = post[node];
+    if first == NONE {
+        return last == NONE && idom[node] == NONE;
+    }
+    if last == NONE || first >= last || last as usize >= events.len() {
+        return false;
+    }
+    if events[first as usize] != NONE || events[last as usize] != NONE {
+        return false;
+    }
+    events[first as usize] = node as u32;
+    events[last as usize] = node as u32;
+    true
+}
+
+/// Validate one Euler event. The parent checked at entry restores the top at exit.
+fn check_dom_event(
+    top: u32,
+    node: u32,
+    time: usize,
+    idom: &[u32],
+    pre: &[u32],
+    post: &[u32],
+) -> (u32, bool) {
+    if node == NONE {
+        return (top, true);
+    }
+    let ni = node as usize;
+    if pre[ni] as usize == time {
+        if top == NONE {
+            return (node, node == 0 && idom[ni] == 0);
+        }
+        return (node, node != 0 && idom[ni] == top);
+    }
+    if top != node {
+        return (top, false);
+    }
+    if node == 0 {
+        (NONE, true)
+    } else {
+        let parent = idom[ni];
+        let pi = parent as usize;
+        (parent, pi < post.len() && time < post[pi] as usize)
+    }
+}
+
+fn check_dom_tree(idom: &[u32], pre: &[u32], post: &[u32]) -> bool {
+    let n = idom.len();
+    if n == 0 || n > NONE as usize || pre.len() != n || post.len() != n || pre[0] != 0 {
+        return false;
+    }
+    let mut events = Vec::new();
+    events.resize(n + n, NONE);
+    let mut ok = true;
+    let mut node = 0;
+    while node < n {
+        ok &= record_dom_interval(&mut events, idom, pre, post, node);
+        node += 1;
+    }
+    if !ok {
+        return false;
+    }
+    let mut top = NONE;
+    let mut time = 0;
+    while time < events.len() {
+        let (next, valid) = check_dom_event(top, events[time], time, idom, pre, post);
+        top = next;
+        ok &= valid;
+        time += 1;
+    }
+    ok && top == NONE
+}
+
+/// The parent of every non-entry target must enclose its reachable predecessor.
+fn check_dom_edge(idom: &[u32], pre: &[u32], post: &[u32], from: usize, to: usize) -> bool {
+    if to >= pre.len() || pre[to] == NONE {
+        return false;
+    }
+    if to == 0 {
+        return true;
+    }
+    let parent = idom[to] as usize;
+    if parent >= pre.len() {
+        return false;
+    }
+    if parent == from {
+        return true;
+    }
+    pre[parent] < pre[from] && post[from] < post[parent]
+}
+
+fn check_dom_successors(g: &SegGraph, idom: &[u32], pre: &[u32], post: &[u32], from: usize) -> bool {
+    if pre[from] == NONE {
+        return true;
+    }
+    let mut ok = true;
+    let mut edge = g.sstart[from] as usize;
+    while edge < g.sstart[from + 1] as usize {
+        ok &= check_dom_edge(idom, pre, post, from, g.slist[edge] as usize);
+        edge += 1;
+    }
+    ok
+}
+
+/// Independently check the tree and its dominance over the segment CFG in O(V+E).
+fn check_dom_certificate(g: &SegGraph, idom: &[u32], pre: &[u32], post: &[u32]) -> bool {
+    if idom.len() != g.nodes() || !check_dom_tree(idom, pre, post) {
+        return false;
+    }
+    let mut ok = true;
+    let mut node = 0;
+    while node < idom.len() {
+        ok &= check_dom_successors(g, idom, pre, post, node);
+        node += 1;
+    }
+    ok
+}
+
 /// `a == b` on value types, without the derived `PartialEq` (its Aeneas translation lives
 /// in the `ValType` namespace, where the `ValType::Bool` constructor shadows Lean's `Bool`).
 fn same_type(a: ValType, b: ValType) -> bool {
@@ -741,6 +868,7 @@ pub const VERIFY_EDGE_ARITY: u8 = 11;
 pub const VERIFY_EDGE_TYPE: u8 = 12;
 pub const VERIFY_BRANCH_COND: u8 = 13;
 pub const VERIFY_CYCLE: u8 = 14;
+pub const VERIFY_DOM_CERTIFICATE: u8 = 15;
 
 /// Message of a `verify_code` error code.
 pub fn verify_message(e: u8) -> &'static str {
@@ -758,6 +886,7 @@ pub fn verify_message(e: u8) -> &'static str {
         VERIFY_EDGE_ARITY => "edge argument count differs from target block parameters",
         VERIFY_EDGE_TYPE => "edge argument type differs from block parameter type",
         VERIFY_BRANCH_COND => "branch condition is not Bool",
+        VERIFY_DOM_CERTIFICATE => "invalid dominator certificate",
         _ => "CFG cycle without RedsCheck",
     }
 }
@@ -1212,6 +1341,9 @@ pub fn verify_code(f: &SsaFunction) -> u8 {
     if e != VERIFY_OK {
         return e;
     }
+    if !check_dom_certificate(&g, &idom, &d.pre, &d.post) {
+        return VERIFY_DOM_CERTIFICATE;
+    }
     check_reductions(f)
 }
 
@@ -1332,6 +1464,38 @@ mod tests {
         assert_eq!(verify_code(&early), VERIFY_OK);
         assert!(verify_function(&late).is_err());
         verify_function(&early).unwrap();
+    }
+
+    #[test]
+    fn dominance_certificate_checks_tree_events_and_reachable_edges() {
+        // Segment 2 is reachable both directly and through 1. Segment 3 is dead.
+        let graph = SegGraph {
+            base: vec![],
+            ibase: vec![],
+            seg: vec![],
+            sstart: vec![0, 2, 3, 3, 4],
+            slist: vec![1, 2, 2, 2],
+            pstart: vec![0, 0, 1, 4, 4],
+            plist: vec![0, 0, 1, 3],
+        };
+        assert!(check_dom_certificate(
+            &graph,
+            &[0, 0, 0, NONE],
+            &[0, 1, 3, NONE],
+            &[5, 2, 4, NONE],
+        ));
+        assert!(!check_dom_certificate(
+            &graph,
+            &[0, 0, 1, NONE],
+            &[0, 1, 2, NONE],
+            &[5, 4, 3, NONE],
+        ));
+        assert!(!check_dom_certificate(
+            &graph,
+            &[0, 0, 1, NONE],
+            &[0, 1, 2, NONE],
+            &[5, 3, 4, NONE],
+        ));
     }
 
     #[test]

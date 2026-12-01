@@ -425,18 +425,12 @@ inductive opt.cfg.DefSite where
 | Instr : Std.U32 → Std.U32 → opt.cfg.DefSite
 | Multi : opt.cfg.DefSite
 
-/-- [beamc_core::witness::ValFact]
-    Source: 'crates/beamc-core/src/witness.rs', lines 80:0-96:1
+/-- [beamc_core::witness::NoEscapeParam]
+    Source: 'crates/beamc-core/src/witness.rs', lines 117:0-120:1
     Visibility: public -/
-@[discriminant isize]
-inductive witness.ValFact where
-| Any : witness.ValFact
-| SmallInt : Std.I64 → Std.I64 → witness.ValFact
-| Atom : Std.U32 → witness.ValFact
-| Boolean : witness.ValFact
-| Nil : witness.ValFact
-| Tuple : Std.U32 → witness.ValFact
-| Float : witness.ValFact
+structure witness.NoEscapeParam where
+  func : ssa.FuncId
+  param : Std.U32
 
 /-- [beamc_core::ssa::LitNode]
     Source: 'crates/beamc-core/src/ssa/mod.rs', lines 132:0-168:1
@@ -460,46 +454,6 @@ inductive ssa.LitNode where
   alloc.vec.Vec Std.U32 →
   ssa.LitNode
 
-/-- [beamc_core::opt::facts::EdgeRefine]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 642:0-647:1
-    Visibility: public -/
-structure opt.facts.EdgeRefine where
-  feasible : Bool
-  n : Std.Usize
-  vals : Array ssa.ValId 3#usize
-  facts : Array witness.ValFact 3#usize
-
-/-- [beamc_core::opt::facts::Rel]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 665:0-675:1 -/
-@[discriminant isize]
-inductive opt.facts.Rel where
-| None : opt.facts.Rel
-| Lt : ssa.ValId → ssa.ValId → Bool → opt.facts.Rel
-| Eq : ssa.ValId → ssa.ValId → opt.facts.Rel
-| Ne : ssa.ValId → ssa.ValId → opt.facts.Rel
-
-/-- [beamc_core::opt::util::BitSet]
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 6:0-8:1
-    Visibility: public -/
-structure opt.util.BitSet where
-  words : alloc.vec.Vec Std.U64
-
-/-- [beamc_core::opt::facts::Facts]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 915:0-922:1
-    Visibility: public -/
-structure opt.facts.Facts where
-  vals : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
-  rets : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
-  exec : alloc.vec.Vec opt.util.BitSet
-  accepted : opt.util.BitSet
-
-/-- [beamc_core::opt::facts::Marks]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1464:0-1468:1 -/
-structure opt.facts.Marks where
-  set : opt.util.BitSet
-  dense : Bool
-  list : alloc.vec.Vec Std.U32
-
 /-- [beamc_core::ssa::SsaRecordDef]
     Source: 'crates/beamc-core/src/ssa/mod.rs', lines 120:0-128:1
     Visibility: public -/
@@ -520,6 +474,86 @@ structure ssa.SsaProgram where
   literals : alloc.vec.Vec ssa.LitNode
   on_load : alloc.vec.Vec ssa.FuncId
   records : alloc.vec.Vec ssa.SsaRecordDef
+
+/-- [beamc_core::opt::escape::NoescapeRun]
+    Source: 'crates/beamc-core/src/opt/escape.rs', lines 224:0-234:1
+    Visibility: public -/
+structure opt.escape.NoescapeRun where
+  live : alloc.vec.Vec Bool
+  idx : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Std.U32))
+  callers_of_fn : alloc.vec.Vec (alloc.vec.Vec Std.U32)
+  queued : alloc.vec.Vec Bool
+  work : alloc.vec.Vec Std.U32
+  head : Std.Usize
+  tail : Std.Usize
+  dirty : alloc.vec.Vec Bool
+
+/-- [beamc_core::opt::escape::ClaimCheck]
+    Source: 'crates/beamc-core/src/opt/escape.rs', lines 238:0-241:1
+    Visibility: public -/
+structure opt.escape.ClaimCheck where
+  cid : Std.U32
+  ok : Bool
+
+/-- [beamc_core::opt::escape::CallTargets]
+    Source: 'crates/beamc-core/src/opt/escape.rs', lines 245:0-248:1
+    Visibility: public -/
+structure opt.escape.CallTargets where
+  fi : Std.U32
+  list : alloc.vec.Vec Std.U32
+
+/-- [beamc_core::witness::ValFact]
+    Source: 'crates/beamc-core/src/witness.rs', lines 80:0-96:1
+    Visibility: public -/
+@[discriminant isize]
+inductive witness.ValFact where
+| Any : witness.ValFact
+| SmallInt : Std.I64 → Std.I64 → witness.ValFact
+| Atom : Std.U32 → witness.ValFact
+| Boolean : witness.ValFact
+| Nil : witness.ValFact
+| Tuple : Std.U32 → witness.ValFact
+| Float : witness.ValFact
+
+/-- [beamc_core::opt::util::BitSet]
+    Source: 'crates/beamc-core/src/opt/util.rs', lines 6:0-8:1
+    Visibility: public -/
+structure opt.util.BitSet where
+  words : alloc.vec.Vec Std.U64
+
+/-- [beamc_core::opt::facts::Facts]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 915:0-922:1
+    Visibility: public -/
+structure opt.facts.Facts where
+  vals : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
+  rets : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
+  exec : alloc.vec.Vec opt.util.BitSet
+  accepted : opt.util.BitSet
+
+/-- [beamc_core::opt::facts::EdgeRefine]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 642:0-647:1
+    Visibility: public -/
+structure opt.facts.EdgeRefine where
+  feasible : Bool
+  n : Std.Usize
+  vals : Array ssa.ValId 3#usize
+  facts : Array witness.ValFact 3#usize
+
+/-- [beamc_core::opt::facts::Rel]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 665:0-675:1 -/
+@[discriminant isize]
+inductive opt.facts.Rel where
+| None : opt.facts.Rel
+| Lt : ssa.ValId → ssa.ValId → Bool → opt.facts.Rel
+| Eq : ssa.ValId → ssa.ValId → opt.facts.Rel
+| Ne : ssa.ValId → ssa.ValId → opt.facts.Rel
+
+/-- [beamc_core::opt::facts::Marks]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 1464:0-1468:1 -/
+structure opt.facts.Marks where
+  set : opt.util.BitSet
+  dense : Bool
+  list : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::witness::PhysLoc]
     Source: 'crates/beamc-core/src/witness.rs', lines 52:0-55:1
@@ -549,13 +583,13 @@ structure ssa.verify.SegGraph where
   plist : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::ssa::verify::Defs]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 966:0-969:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1095:0-1098:1 -/
 structure ssa.verify.Defs where
   node : alloc.vec.Vec Std.U32
   pos : alloc.vec.Vec Std.I64
 
 /-- [beamc_core::ssa::verify::DomInfo]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1045:0-1050:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1174:0-1179:1 -/
 structure ssa.verify.DomInfo where
   def_node : alloc.vec.Vec Std.U32
   def_pos : alloc.vec.Vec Std.I64
