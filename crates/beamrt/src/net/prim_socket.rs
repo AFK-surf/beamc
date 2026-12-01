@@ -1,0 +1,938 @@
+//! Native entries called by OTP 29's prim_socket module. The BEAM code
+//! supplies the deadlines and continuation protocol. Each fd has one
+//! ordered queue per direction, driven by the shared readiness poller.
+
+use super::{
+    atom, atom_or_int, builtin_nif, family_name, int, kind_name, map, nh, ok, would_block,
+};
+use super::{Address, Failure, NifResult, SocketFd, Term};
+use crate::io_poller::Interest;
+use crate::nif::env::ErlNifEnv;
+use crate::nif::ffi::{ErlNifResourceTypeInit, ErlNifTerm, ERL_NIF_RT_CREATE};
+use crate::nif::{self, resource, DirtyKind};
+use crate::{scheduler, Eterm};
+use std::collections::{HashMap, VecDeque};
+use std::ffi::c_void;
+use std::io;
+use std::mem::size_of;
+use std::os::fd::AsRawFd;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+
+builtin_nif!("prim_socket", Some(load), {
+    "nif_info"/0 => info;
+    "nif_info"/1 => info;
+    "nif_command"/1 => command;
+    "nif_supports"/0 => supports;
+    "nif_supports"/1 => supports;
+    "nif_open"/2 => open_existing;
+    "nif_open"/4 => open;
+    "nif_bind"/2 => bind;
+    "nif_listen"/2 => listen;
+    "nif_accept"/2 => accept;
+    "nif_connect"/1 => connect;
+    "nif_connect"/3 => connect;
+    "nif_send"/4 => send;
+    "nif_sendto"/5 => sendto;
+    "nif_recv"/4 => recv;
+    "nif_recvfrom"/4 => recvfrom;
+    "nif_shutdown"/2 => shutdown;
+    "nif_close"/1 => close;
+    "nif_finalize_close"/1 => finalize_close, io;
+    "nif_getopt"/3 => getopt;
+    "nif_getopt"/5 => getopt;
+    "nif_setopt"/5 => setopt;
+    "nif_sockname"/1 => sockname;
+    "nif_peername"/1 => peername;
+    "nif_cancel"/3 => cancel;
+});
+
+const READ: usize = 0;
+const WRITE: usize = 1;
+const DEFAULT_BUFFER: usize = 65536;
+
+fn interest(direction: usize) -> Interest {
+    if direction == READ {
+        Interest::Read
+    } else {
+        Interest::Write
+    }
+}
+
+struct Request {
+    id: u64,
+    who: Term,
+    op: &'static str,
+    handle: nh::OwnedTerm,
+    message: nh::OwnedTerm,
+    notified: bool,
+}
+
+struct State {
+    fd: Option<SocketFd>,
+    closing: bool,
+    owner: Term,
+    buffer: usize,
+    meta: nh::OwnedTerm,
+    pending: [VecDeque<Request>; 2],
+}
+
+struct Socket {
+    id: u64,
+    domain: i32,
+    kind: i32,
+    protocol: i32,
+    state: Mutex<State>,
+}
+
+type Owners = HashMap<Term, HashMap<u64, Weak<Socket>>>;
+
+static REGISTRY: OnceLock<Mutex<Owners>> = OnceLock::new();
+
+fn owners() -> &'static Mutex<Owners> {
+    REGISTRY.get_or_init(Mutex::default)
+}
+
+fn remove_owner(owners: &mut Owners, owner: Term, id: u64) {
+    if let Some(sockets) = owners.get_mut(&owner) {
+        sockets.remove(&id);
+        if sockets.is_empty() {
+            owners.remove(&owner);
+        }
+    }
+}
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
+        if let Some(fd) = state.fd.take() {
+            release(fd);
+        }
+        remove_owner(
+            &mut owners().lock().unwrap_or_else(|e| e.into_inner()),
+            state.owner,
+            self.id,
+        );
+    }
+}
+
+fn release(mut fd: SocketFd) {
+    fd.detach();
+    // SO_LINGER can block close even when all normal socket calls are
+    // nonblocking. Keep both resource destruction and owner exit off that path.
+    if fd
+        .get_linger()
+        .is_ok_and(|l| l.l_onoff != 0 && l.l_linger > 0)
+    {
+        nif::submit_dirty(DirtyKind::Io, move || drop(fd));
+    }
+}
+
+pub(crate) fn owner_exited(pid: Eterm) {
+    let Some(registry) = REGISTRY.get() else {
+        return;
+    };
+    let removed = registry
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&pid.0);
+    for sock in removed
+        .into_iter()
+        .flat_map(HashMap::into_values)
+        .filter_map(|s| s.upgrade())
+    {
+        let mut st = sock.lock();
+        if st.owner == pid.0 {
+            st.stop();
+            if let Some(fd) = st.fd.take() {
+                release(fd);
+            }
+        }
+    }
+}
+
+impl Socket {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn change_owner(self: &Arc<Self>, st: &mut State, pid: Term) -> Result<(), Failure> {
+        let mut registry = owners().lock().unwrap_or_else(|e| e.into_inner());
+        if !Eterm(pid).is_local_pid() || !nif::hooks().is_process_alive(pid) {
+            return Err(Failure::Error("noproc"));
+        }
+        remove_owner(&mut registry, st.owner, self.id);
+        registry
+            .entry(pid)
+            .or_default()
+            .insert(self.id, Arc::downgrade(self));
+        st.owner = pid;
+        Ok(())
+    }
+
+    fn arm(self: &Arc<Self>, st: &mut State, direction: usize) -> io::Result<()> {
+        let Some(req) = st.pending[direction].front() else {
+            return Ok(());
+        };
+        let Some(fd) = st.fd.as_mut() else {
+            return Ok(());
+        };
+        let id = req.id;
+        let sock = Arc::downgrade(self);
+        fd.watch(
+            interest(direction),
+            Box::new(move || {
+                if let Some(sock) = sock.upgrade() {
+                    sock.ready(direction, id);
+                }
+            }),
+        )
+    }
+
+    fn ready(self: &Arc<Self>, direction: usize, id: u64) {
+        let mut st = self.lock();
+        let q = &mut st.pending[direction];
+        if q.front().is_none_or(|r| r.id != id) {
+            return;
+        }
+        let hooks = nif::hooks();
+        while let Some(req) = q.front_mut() {
+            req.notified = true;
+            if hooks.send(req.who, req.message.clone()) {
+                break;
+            }
+            q.pop_front();
+        }
+    }
+
+    fn advance(self: &Arc<Self>, st: &mut State, dir: usize) {
+        if let Err(error) = self.arm(st, dir) {
+            for req in st.pending[dir].drain(..) {
+                req.abort(super::errno(&error));
+            }
+        }
+    }
+}
+
+impl State {
+    fn fd(&self) -> Result<&SocketFd, Failure> {
+        self.fd
+            .as_ref()
+            .filter(|_| !self.closing)
+            .ok_or(Failure::Error("closed"))
+    }
+
+    fn stop(&mut self) {
+        self.closing = true;
+        if let Some(fd) = self.fd.as_mut() {
+            fd.detach();
+        }
+        for req in self.pending.iter_mut().flat_map(|q| q.drain(..)) {
+            req.abort("closed");
+        }
+    }
+}
+
+impl Request {
+    fn new(env: &ErlNifEnv, sock: Term, op: &'static str, handle: Term) -> Self {
+        let mut h = nh::Heap::new();
+        let socket = nh::copy_term(sock, &mut h);
+        let socket = h.tuple(&[atom("$socket"), socket]);
+        let reference = nh::copy_term(handle, &mut h);
+        let msg = h.tuple(&[atom("$socket"), socket, atom("select"), reference]);
+        Self {
+            id: scheduler::new_ref_id(),
+            who: env.self_pid,
+            op,
+            handle: nh::OwnedTerm::new(handle),
+            message: nh::OwnedTerm::from_heap(h, msg),
+            notified: false,
+        }
+    }
+
+    fn abort(self, reason: &str) {
+        let mut heap = nh::Heap::new();
+        let Some(sock) = self.message.tuple_elem(1) else {
+            return;
+        };
+        let socket = nh::copy_term(sock, &mut heap);
+        let handle = nh::copy_term(self.handle.term(), &mut heap);
+        let data = heap.tuple(&[handle, atom(reason)]);
+        let msg = heap.tuple(&[atom("$socket"), socket, atom("abort"), data]);
+        nif::hooks().send(self.who, nh::OwnedTerm::from_heap(heap, msg));
+    }
+}
+
+unsafe extern "C" fn load(env: *mut ErlNifEnv, private: *mut *mut c_void, _: ErlNifTerm) -> i32 {
+    let Some(env) = env.as_ref() else { return 1 };
+    let Some(private) = private.as_mut() else {
+        return 1;
+    };
+    let ty = resource::open_type(
+        env,
+        None,
+        "socket",
+        ErlNifResourceTypeInit {
+            dtor: Some(destroy),
+            stop: None,
+            down: None,
+            members: 1,
+            dyncall: None,
+        },
+        ERL_NIF_RT_CREATE,
+        None,
+    );
+    *private = ty.cast_mut().cast();
+    i32::from(ty.is_null())
+}
+
+unsafe extern "C" fn destroy(_: *mut ErlNifEnv, obj: *mut c_void) {
+    // The resource user area was initialized with one Arc in make_socket.
+    unsafe { obj.cast::<Arc<Socket>>().drop_in_place() };
+}
+
+fn socket_type(env: &ErlNifEnv) -> Result<*const resource::ResourceType, Failure> {
+    env.module()
+        .map(|m| m.priv_data().cast_const().cast())
+        .filter(|p: &*const resource::ResourceType| !p.is_null())
+        .ok_or(Failure::Badarg)
+}
+
+fn socket(env: &ErlNifEnv, t: Term) -> Result<&Arc<Socket>, Failure> {
+    let nh::View::Resource(hdr) = nh::view(t) else {
+        return Err(Failure::Badarg);
+    };
+    // The call args keep this resource alive. Check its type before reading it.
+    unsafe {
+        if (*hdr).rtype != socket_type(env)? {
+            return Err(Failure::Badarg);
+        }
+        Ok(&*resource::obj_of(hdr).cast())
+    }
+}
+
+fn make_socket(
+    env: &mut ErlNifEnv,
+    fd: SocketFd,
+    domain: i32,
+    kind: i32,
+    protocol: i32,
+) -> NifResult {
+    let ty = socket_type(env)?;
+    let sock = Arc::new(Socket {
+        id: scheduler::new_ref_id(),
+        domain,
+        kind,
+        protocol,
+        state: Mutex::new(State {
+            fd: Some(fd),
+            closing: false,
+            owner: nh::NON_VALUE,
+            buffer: DEFAULT_BUFFER,
+            meta: nh::OwnedTerm::new(atom("undefined")),
+            pending: Default::default(),
+        }),
+    });
+    sock.change_owner(&mut sock.lock(), env.self_pid)?;
+    unsafe {
+        let obj = resource::alloc(ty, size_of::<Arc<Socket>>()).cast::<Arc<Socket>>();
+        if obj.is_null() {
+            return Err(Failure::Error("enomem"));
+        }
+        obj.write(sock);
+        let hdr = resource::hdr_of(obj.cast());
+        let term = env.heap.resource(hdr);
+        resource::release(hdr);
+        Ok(ok(&mut env.heap, term))
+    }
+}
+
+fn open(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    let domain = match nh::atom_text(a[0]) {
+        Some("inet") => libc::AF_INET,
+        Some("inet6") => libc::AF_INET6,
+        Some("local") => libc::AF_UNIX,
+        Some("unspec") => libc::AF_UNSPEC,
+        _ => int(a[0]).map_err(|_| Failure::Invalid("domain"))?,
+    };
+    let kind = match nh::atom_text(a[1]) {
+        Some("stream") => libc::SOCK_STREAM,
+        Some("dgram") => libc::SOCK_DGRAM,
+        Some("raw") => libc::SOCK_RAW,
+        Some("seqpacket") => libc::SOCK_SEQPACKET,
+        _ => int(a[1]).map_err(|_| Failure::Invalid("type"))?,
+    };
+    if nh::map_get(a[3], atom("netns")).is_some() {
+        return Err(Failure::Error("enotsup"));
+    }
+    let requested = int(a[2])?;
+    let fd = SocketFd::open(domain, kind, requested)?;
+    let protocol = if requested == 0 {
+        default_protocol(domain, kind)
+    } else {
+        requested
+    };
+    make_socket(env, fd, domain, kind, protocol)
+}
+
+fn open_existing(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    let duplicate = nh::map_get(a[1], atom("dup")) != Some(atom("false"));
+    let fd = SocketFd::from_existing(int(a[0])?, duplicate)?;
+    let kind = fd.get_int(libc::SOL_SOCKET, libc::SO_TYPE)?;
+    let domain = match fd.name(false)? {
+        Address::Ip(std::net::SocketAddr::V4(_)) => libc::AF_INET,
+        Address::Ip(std::net::SocketAddr::V6(_)) => libc::AF_INET6,
+        Address::Local(_) => libc::AF_UNIX,
+    };
+    #[cfg(target_os = "linux")]
+    let reported = fd.get_int(libc::SOL_SOCKET, libc::SO_PROTOCOL).ok();
+    #[cfg(target_os = "macos")]
+    let reported = None;
+    let protocol = reported
+        .or(nh::map_get(a[1], atom("protocol")).map(int).transpose()?)
+        .unwrap_or_else(|| default_protocol(domain, kind));
+    make_socket(env, fd, domain, kind, protocol)
+}
+
+fn default_protocol(domain: i32, kind: i32) -> i32 {
+    match (domain, kind) {
+        (libc::AF_INET | libc::AF_INET6, libc::SOCK_STREAM) => libc::IPPROTO_TCP,
+        (libc::AF_INET | libc::AF_INET6, libc::SOCK_DGRAM) => libc::IPPROTO_UDP,
+        _ => 0,
+    }
+}
+
+fn bind(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    let addr = Address::from_term(a[1])?;
+    socket(env, a[0])?.lock().fd()?.bind(&addr)?;
+    Ok(atom("ok"))
+}
+
+fn listen(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    socket(env, a[0])?.lock().fd()?.listen(int(a[1])?)?;
+    Ok(atom("ok"))
+}
+
+enum Progress<T> {
+    Done(T),
+    Wait(Option<T>),
+}
+
+fn retry<T>(res: io::Result<T>) -> Result<Progress<T>, Failure> {
+    match res {
+        Ok(value) => Ok(Progress::Done(value)),
+        Err(err) if would_block(&err) => Ok(Progress::Wait(None)),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn operate<T>(
+    env: &ErlNifEnv,
+    term: Term,
+    handle: Term,
+    op: &'static str,
+    direction: usize,
+    run: impl FnOnce(&State, &SocketFd) -> Result<Progress<T>, Failure>,
+) -> Result<Progress<T>, Failure> {
+    let poll = handle == atom("zero");
+    if !poll && !nh::is_ref(handle) {
+        return Err(Failure::Badarg);
+    }
+    let sock = socket(env, term)?;
+    let mut st = sock.lock();
+    st.fd()?;
+    let req = st.pending[direction].front();
+    if req.is_some_and(|r| r.who != env.self_pid || r.op != op) {
+        if !poll {
+            st.pending[direction].push_back(Request::new(env, term, op, handle));
+        }
+        return Ok(Progress::Wait(None));
+    }
+    if st.pending[direction].pop_front().is_some() {
+        st.fd()?.cancel(interest(direction));
+    }
+    let result = run(&st, st.fd()?);
+    if matches!(result, Ok(Progress::Wait(_))) && !poll {
+        st.pending[direction].push_front(Request::new(env, term, op, handle));
+        if let Err(err) = sock.arm(&mut st, direction) {
+            st.pending[direction].pop_front();
+            sock.advance(&mut st, direction);
+            return Err(err.into());
+        }
+    } else {
+        sock.advance(&mut st, direction);
+    }
+    result
+}
+
+fn accept(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    let sock = socket(env, a[0])?;
+    let (domain, kind, protocol) = (sock.domain, sock.kind, sock.protocol);
+    match operate(env, a[0], a[1], "accept", READ, |_, fd| retry(fd.accept()))? {
+        Progress::Done(fd) => make_socket(env, fd, domain, kind, protocol),
+        Progress::Wait(_) => Ok(atom("select")),
+    }
+}
+
+fn connect(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    if a.len() == 1 {
+        let sock = socket(env, a[0])?;
+        let mut st = sock.lock();
+        if st.pending[WRITE]
+            .front()
+            .is_some_and(|r| r.who == env.self_pid && r.op == "connect")
+        {
+            st.pending[WRITE].pop_front();
+            st.fd()?.cancel(Interest::Write);
+        }
+        let result = st.fd()?.connect_result();
+        sock.advance(&mut st, WRITE);
+        result?;
+        return Ok(atom("ok"));
+    }
+    let addr = Address::from_term(a[2])?;
+    match operate(env, a[0], a[1], "connect", WRITE, |_, fd| {
+        retry(fd.connect(&addr))
+    })? {
+        Progress::Done(()) => Ok(atom("ok")),
+        Progress::Wait(_) => Ok(atom("select")),
+    }
+}
+
+fn send(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    send_common(env, a[0], a[1], a[2], a[3], None)
+}
+
+fn sendto(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    send_common(env, a[0], a[1], a[3], a[4], Some(Address::from_term(a[2])?))
+}
+
+fn send_common(
+    env: &mut ErlNifEnv,
+    sock: Term,
+    data: Term,
+    flags: Term,
+    handle: Term,
+    to: Option<Address>,
+) -> NifResult {
+    let bytes = nh::binary_bytes(data).ok_or(Failure::Badarg)?;
+    let flags = int(flags)?;
+    let op = if to.is_some() { "sendto" } else { "send" };
+    let result = operate(env, sock, handle, op, WRITE, |_, fd| {
+        match retry(fd.send(bytes, flags, to.as_ref()))? {
+            Progress::Done(n) if n < bytes.len() => Ok(Progress::Wait(Some(n))),
+            other => Ok(other),
+        }
+    })?;
+    match result {
+        Progress::Done(_) => Ok(atom("ok")),
+        Progress::Wait(None) => Ok(atom("select")),
+        Progress::Wait(Some(n)) => {
+            let n = env.heap.uint(n as u64);
+            Ok(env.heap.tuple(&[atom("select"), n]))
+        }
+    }
+}
+
+fn recv(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    let kind = socket(env, a[0])?.kind;
+    let len: usize = int(a[1])?;
+    let flags = int(a[2])?;
+    let result = operate(env, a[0], a[3], "recv", READ, |st, fd| {
+        let cap = if len == 0 {
+            st.buffer
+        } else {
+            len.min(st.buffer)
+        };
+        let mut data = buffer(cap)?;
+        match retry(fd.recv(&mut data, flags))? {
+            Progress::Done(0) if kind == libc::SOCK_STREAM => Err(Failure::Error("closed")),
+            Progress::Done(n) => {
+                data.truncate(n);
+                if len > n && kind == libc::SOCK_STREAM {
+                    Ok(Progress::Wait(Some(data)))
+                } else {
+                    Ok(Progress::Done(data))
+                }
+            }
+            Progress::Wait(_) => Ok(Progress::Wait(None)),
+        }
+    })?;
+    let wait = if a[3] == atom("zero") {
+        "timeout"
+    } else {
+        "select"
+    };
+    match result {
+        Progress::Done(data) => {
+            let data = env.heap.binary(&data);
+            Ok(ok(&mut env.heap, data))
+        }
+        Progress::Wait(Some(data)) => {
+            let data = env.heap.binary(&data);
+            Ok(env.heap.tuple(&[atom(wait), data]))
+        }
+        Progress::Wait(None) => Ok(atom(wait)),
+    }
+}
+
+fn buffer(len: usize) -> Result<Vec<u8>, Failure> {
+    let mut data = Vec::new();
+    data.try_reserve_exact(len)
+        .map_err(|_| Failure::Error("enomem"))?;
+    data.resize(len, 0);
+    Ok(data)
+}
+
+fn recvfrom(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    let len: usize = int(a[1])?;
+    let flags = int(a[2])?;
+    let result = operate(env, a[0], a[3], "recvfrom", READ, |st, fd| {
+        let mut data = buffer(if len == 0 { st.buffer } else { len })?;
+        match retry(fd.recvfrom(&mut data, flags))? {
+            Progress::Done((n, addr)) => {
+                data.truncate(n);
+                Ok(Progress::Done((data, addr)))
+            }
+            Progress::Wait(_) => Ok(Progress::Wait(None)),
+        }
+    })?;
+    match result {
+        Progress::Done((data, addr)) => {
+            let data = env.heap.binary(&data);
+            let addr = addr.term(&mut env.heap);
+            let tuple = env.heap.tuple(&[addr, data]);
+            Ok(ok(&mut env.heap, tuple))
+        }
+        Progress::Wait(_) => Ok(atom(if a[3] == atom("zero") {
+            "timeout"
+        } else {
+            "select"
+        })),
+    }
+}
+
+fn shutdown(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    let how = match nh::atom_text(a[1]) {
+        Some("read") => libc::SHUT_RD,
+        Some("write") => libc::SHUT_WR,
+        Some("read_write") => libc::SHUT_RDWR,
+        _ => return Err(Failure::Badarg),
+    };
+    socket(env, a[0])?.lock().fd()?.shutdown(how)?;
+    Ok(atom("ok"))
+}
+
+fn close(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    let mut st = socket(env, a[0])?.lock();
+    st.fd()?;
+    st.stop();
+    Ok(atom("ok"))
+}
+
+fn finalize_close(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    let fd = {
+        let mut st = socket(env, a[0])?.lock();
+        if !st.closing {
+            return Err(Failure::Error("einval"));
+        }
+        st.fd.take().ok_or(Failure::Error("closed"))?
+    };
+    drop(fd);
+    Ok(atom("ok"))
+}
+
+fn name(env: &mut ErlNifEnv, t: Term, peer: bool) -> NifResult {
+    let name = socket(env, t)?.lock().fd()?.name(peer)?;
+    let name = name.term(&mut env.heap);
+    Ok(ok(&mut env.heap, name))
+}
+
+fn sockname(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    name(env, a[0], false)
+}
+
+fn peername(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    name(env, a[0], true)
+}
+
+fn cancel(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    let sock = socket(env, a[0])?;
+    let op = nh::atom_text(a[1]).ok_or(Failure::Badarg)?;
+    let dir = match op {
+        "accept" | "recv" | "recvfrom" => READ,
+        "connect" | "send" | "sendto" => WRITE,
+        _ => return Err(Failure::Badarg),
+    };
+    let mut st = sock.lock();
+    let q = &mut st.pending[dir];
+    let Some(index) = q
+        .iter()
+        .position(|r| r.op == op && r.who == env.self_pid && nh::eq_exact(r.handle.term(), a[2]))
+    else {
+        return Ok(atom("not_found"));
+    };
+    let Some(req) = q.remove(index) else {
+        return Ok(atom("not_found"));
+    };
+    if index == 0 {
+        st.fd()?.cancel(interest(dir));
+        sock.advance(&mut st, dir);
+    }
+    Ok(atom(if req.notified { "select_sent" } else { "ok" }))
+}
+
+type SockOpt = (i32, &'static str, bool);
+type SockOptLevel = (i32, &'static str, &'static [SockOpt]);
+
+const LEVELS: &[SockOptLevel] = &[
+    (
+        libc::SOL_SOCKET,
+        "socket",
+        &[
+            (libc::SO_REUSEADDR, "reuseaddr", true),
+            (libc::SO_REUSEPORT, "reuseport", true),
+            (libc::SO_KEEPALIVE, "keepalive", true),
+            (libc::SO_LINGER, "linger", false),
+            (libc::SO_ERROR, "error", false),
+            (libc::SO_TYPE, "type", false),
+            #[cfg(target_os = "linux")]
+            (libc::SO_PROTOCOL, "protocol", false),
+            (libc::SO_BROADCAST, "broadcast", true),
+            (libc::SO_DONTROUTE, "dontroute", true),
+            (libc::SO_OOBINLINE, "oobinline", true),
+            (libc::SO_RCVBUF, "rcvbuf", false),
+            (libc::SO_SNDBUF, "sndbuf", false),
+            (libc::SO_RCVLOWAT, "rcvlowat", false),
+        ],
+    ),
+    (
+        libc::IPPROTO_TCP,
+        "tcp",
+        &[(libc::TCP_NODELAY, "nodelay", true)],
+    ),
+    (
+        libc::IPPROTO_IP,
+        "ip",
+        &[(libc::IP_TOS, "tos", false), (libc::IP_TTL, "ttl", false)],
+    ),
+    (
+        libc::IPPROTO_IPV6,
+        "ipv6",
+        &[(libc::IPV6_V6ONLY, "v6only", true)],
+    ),
+];
+
+const PROTOCOLS: &[(i32, &str)] = &[
+    (libc::IPPROTO_IP, "ip"),
+    (libc::IPPROTO_TCP, "tcp"),
+    (libc::IPPROTO_UDP, "udp"),
+    (libc::IPPROTO_IPV6, "ipv6"),
+    (libc::IPPROTO_ICMP, "icmp"),
+    (libc::IPPROTO_ICMPV6, "icmpv6"),
+    (libc::IPPROTO_SCTP, "sctp"),
+];
+
+const MSG_FLAGS: &[(i32, &str)] = &[
+    (libc::MSG_OOB, "oob"),
+    (libc::MSG_PEEK, "peek"),
+    (libc::MSG_DONTROUTE, "dontroute"),
+    (libc::MSG_TRUNC, "trunc"),
+    (libc::MSG_CTRUNC, "ctrunc"),
+    (libc::MSG_EOR, "eor"),
+    #[cfg(target_os = "linux")]
+    (libc::MSG_NOSIGNAL, "nosignal"),
+    #[cfg(target_os = "linux")]
+    (libc::MSG_MORE, "more"),
+];
+
+fn info(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    if a.is_empty() {
+        return Ok(map(
+            &mut env.heap,
+            &[
+                ("iov_max", nh::small(1024)),
+                ("use_registry", atom("false")),
+            ],
+        ));
+    }
+    let (domain, kind, protocol, owner, nr, nw, closed) = {
+        let sock = socket(env, a[0])?;
+        let st = sock.lock();
+        (
+            sock.domain,
+            sock.kind,
+            sock.protocol,
+            st.owner,
+            st.pending[READ].len(),
+            st.pending[WRITE].len(),
+            st.closing,
+        )
+    };
+    let domain = atom_or_int(&mut env.heap, family_name(domain), domain);
+    let kind = atom_or_int(&mut env.heap, kind_name(kind), kind);
+    let protocol = env.heap.int(i64::from(protocol));
+    let nr = env.heap.uint(nr as u64);
+    let nw = env.heap.uint(nw as u64);
+    let states = if closed {
+        env.heap.list(&[atom("closed")])
+    } else {
+        nh::NIL
+    };
+    let counters = map(&mut env.heap, &[]);
+    Ok(map(
+        &mut env.heap,
+        &[
+            ("domain", domain),
+            ("type", kind),
+            ("protocol", protocol),
+            ("owner", owner),
+            ("ctype", atom("normal")),
+            ("num_acceptors", nh::small(0)),
+            ("num_readers", nr),
+            ("num_writers", nw),
+            ("rstates", states),
+            ("wstates", states),
+            ("counters", counters),
+        ],
+    ))
+}
+
+fn command(_: &mut ErlNifEnv, _: &[Term]) -> NifResult {
+    Ok(atom("ok"))
+}
+
+fn supports(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    let h = &mut env.heap;
+    let entries = match a.first().and_then(|t| nh::atom_text(*t)) {
+        Some("protocols") => PROTOCOLS
+            .iter()
+            .map(|(n, p)| {
+                let names = h.list(&[atom(p)]);
+                let n = h.int(i64::from(*n));
+                h.tuple(&[names, n])
+            })
+            .collect::<Vec<_>>(),
+        Some("msg_flags") => MSG_FLAGS
+            .iter()
+            .map(|(n, flag)| {
+                let n = h.int(i64::from(*n));
+                h.tuple(&[atom(flag), n])
+            })
+            .collect(),
+        Some("options") => LEVELS
+            .iter()
+            .map(|(level, name, specs)| {
+                let opts: Vec<_> = specs
+                    .iter()
+                    .map(|(n, name, _)| {
+                        let n = h.int(i64::from(*n));
+                        h.tuple(&[atom(name), n])
+                    })
+                    .collect();
+                let opts = h.list(&opts);
+                let level = h.int(i64::from(*level));
+                h.tuple(&[atom(name), level, opts])
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    Ok(h.list(&entries))
+}
+
+fn level(t: Term) -> Result<i32, Failure> {
+    if t == atom("socket") {
+        Ok(libc::SOL_SOCKET)
+    } else {
+        int(t)
+    }
+}
+
+fn getopt(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    let sock = Arc::clone(socket(env, a[0])?);
+    let st = sock.lock();
+    let fd = st.fd()?;
+    let option = int(a[2])?;
+    let h = &mut env.heap;
+    let value = if a[1] == atom("otp") {
+        match option {
+            1003 => st.owner,
+            1004 => h.uint(st.buffer as u64),
+            1008 => h.int(i64::from(fd.as_raw_fd())),
+            1009 => nh::copy_term(st.meta.term(), h),
+            1010 | 1011 => atom("false"),
+            1999 => atom_or_int(h, family_name(sock.domain), sock.domain),
+            _ => return Err(Failure::Invalid("socket_option")),
+        }
+    } else {
+        let level = level(a[1])?;
+        if level == libc::SOL_SOCKET && option == libc::SO_LINGER && a.len() == 3 {
+            let linger = fd.get_linger()?;
+            let onoff = atom(if linger.l_onoff == 0 { "false" } else { "true" });
+            let linger = h.int(i64::from(linger.l_linger));
+            map(h, &[("onoff", onoff), ("linger", linger)])
+        } else {
+            let n = fd.get_int(level, option)?;
+            let boolean = if a.len() == 3 {
+                LEVELS.iter().any(|(l, _, values)| {
+                    *l == level && values.iter().any(|(v, _, b)| *v == option && *b)
+                })
+            } else {
+                a[4] == atom("boolean")
+            };
+            if a.len() == 3 && level == libc::SOL_SOCKET && option == libc::SO_TYPE {
+                atom_or_int(h, kind_name(n), n)
+            } else if boolean {
+                atom(if n == 0 { "false" } else { "true" })
+            } else {
+                h.int(i64::from(n))
+            }
+        }
+    };
+    Ok(ok(h, value))
+}
+
+fn setopt(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
+    let sock = Arc::clone(socket(env, a[0])?);
+    let mut st = sock.lock();
+    st.fd()?;
+    let option = int(a[2])?;
+    if a[1] == atom("otp") {
+        match option {
+            1003 if env.self_pid == st.owner => sock.change_owner(&mut st, a[3])?,
+            1003 => return Err(Failure::Error("not_owner")),
+            1004 => {
+                let value: usize = int(a[3])?;
+                if value == 0 {
+                    return Err(Failure::Invalid("value"));
+                }
+                st.buffer = value;
+            }
+            1009 => st.meta = nh::OwnedTerm::new(a[3]),
+            _ => return Err(Failure::Invalid("socket_option")),
+        }
+    } else {
+        let level = level(a[1])?;
+        if level == libc::SOL_SOCKET && option == libc::SO_LINGER && a[4] == nh::small(0) {
+            let invalid = || Failure::Invalid("value");
+            let enabled = match nh::map_get(a[3], atom("onoff")).and_then(nh::atom_text) {
+                Some("true") => true,
+                Some("false") => false,
+                _ => return Err(invalid()),
+            };
+            let seconds = int::<i32>(nh::map_get(a[3], atom("linger")).ok_or_else(invalid)?)
+                .map_err(|_| invalid())?;
+            if seconds < 0 {
+                return Err(invalid());
+            }
+            st.fd()?.set_linger(enabled, seconds)?;
+        } else {
+            let value = match nh::atom_text(a[3]) {
+                Some("true") => 1,
+                Some("false") => 0,
+                _ => int(a[3]).map_err(|_| Failure::Invalid("value"))?,
+            };
+            st.fd()?.set_int(level, option, value)?;
+        }
+    }
+    Ok(atom("ok"))
+}

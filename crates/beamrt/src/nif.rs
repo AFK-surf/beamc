@@ -387,6 +387,9 @@ pub fn load_nif(module: &str, path: &str, load_info: Term) -> Result<Arc<NifModu
     if let Some(entry) = stat {
         return load_static(module, entry as *const ErlNifEntry, load_info);
     }
+    if let Some(entry) = crate::net::builtin(module) {
+        return load_static(module, entry, load_info);
+    }
     let mut p = PathBuf::from(path);
     if p.extension().is_none() || !p.exists() {
         let mut s = p.into_os_string();

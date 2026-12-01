@@ -1,0 +1,1225 @@
+//! Driver control bytes and asynchronous messages used by OTP 29 prim_inet.
+//! The stock Erlang module owns the public API; this driver owns its fd,
+//! framing and pending operations.
+
+use super::{errno, would_block, Address, SocketFd};
+use crate::bif::Exc;
+use crate::heap::{self, HeapFrag};
+use crate::io_poller::{self, Interest, Timer};
+use crate::nif::heap::{self as nh, View};
+use crate::packet::{self, Length, Ty};
+use crate::{scheduler, Eterm};
+use std::collections::{HashMap, VecDeque};
+use std::io;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
+use std::os::fd::AsRawFd;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+const CONTROL_MAGIC: u32 = 0x03f1_a300;
+const OPEN: u32 = 1;
+const CONNECT: u32 = 3;
+const PEER: u32 = 4;
+const NAME: u32 = 5;
+const BIND: u32 = 6;
+const SETOPTS: u32 = 7;
+const GETOPTS: u32 = 8;
+const GETSTAT: u32 = 11;
+const GETFD: u32 = 14;
+const GETTYPE: u32 = 15;
+const GETSTATUS: u32 = 16;
+const SUBSCRIBE: u32 = 24;
+const ACCEPT: u32 = 26;
+const LISTEN: u32 = 27;
+const GETLADDRS: u32 = 29;
+const GETPADDRS: u32 = 30;
+const TCP_RECV: u32 = 42;
+const TCP_UNRECV: u32 = 43;
+const TCP_SHUTDOWN: u32 = 44;
+const UDP_RECV: u32 = 60;
+
+const ACTIVE: u8 = 22;
+const PACKET: u8 = 23;
+const MODE: u8 = 24;
+const LINGER: u8 = 3;
+const PACKET_SIZE: u8 = 32;
+const LINE_DELIMITER: u8 = 40;
+
+type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Protocol {
+    Tcp,
+    Udp,
+}
+
+impl Protocol {
+    fn kind(self) -> i32 {
+        match self {
+            Self::Tcp => libc::SOCK_STREAM,
+            Self::Udp => libc::SOCK_DGRAM,
+        }
+    }
+
+    fn passive(self) -> Eterm {
+        match self {
+            Self::Tcp => crate::atom!("tcp_passive"),
+            Self::Udp => crate::atom!("udp_passive"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Unopened,
+    Open,
+    Bound,
+    Listen,
+    Connecting,
+    Connected,
+    Closed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Active {
+    No,
+    Yes,
+    Once,
+    Count(i16),
+}
+
+#[derive(Clone)]
+struct Options {
+    numeric: HashMap<u8, u32>,
+    active: Active,
+    packet: u32,
+    binary: bool,
+    linger: (u32, u32),
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            numeric: HashMap::new(),
+            active: Active::No,
+            packet: 0,
+            binary: false,
+            linger: (0, 0),
+        }
+    }
+}
+
+struct Operation {
+    reference: u16,
+    serial: u64,
+    caller: Eterm,
+    length: usize,
+    _timer: Option<Timer>,
+}
+
+impl Operation {
+    fn send(&self, port: Eterm, status: impl FnOnce(&mut HeapFrag) -> Eterm) {
+        scheduler::send_external(self.caller, |f| {
+            let status = status(f);
+            heap::make_tuple(
+                f,
+                &[
+                    crate::atom!("inet_async"),
+                    port,
+                    Eterm::small(i64::from(self.reference)),
+                    status,
+                ],
+            )
+        });
+    }
+
+    fn error(self, port: Eterm, reason: &str) {
+        self.send(port, |f| error_term(f, reason));
+    }
+}
+
+struct Write {
+    who: Eterm,
+    reference: u64,
+    data: Vec<u8>,
+    sent: usize,
+    destination: Option<Address>,
+}
+
+impl Write {
+    fn reply(self, port: Eterm, result: Result<()>) {
+        scheduler::send_external(self.who, |f| {
+            let reference = heap::make_ref(f, self.reference, 0);
+            let result = match result {
+                Ok(()) => Eterm::OK,
+                Err(reason) => error_term(f, reason),
+            };
+            heap::make_tuple(f, &[crate::atom!("inet_reply"), port, result, reference])
+        });
+    }
+}
+
+#[derive(Default)]
+struct Counters {
+    count: u32,
+    max: u32,
+    bytes: u64,
+}
+
+impl Counters {
+    fn add(&mut self, size: usize) {
+        self.count = self.count.saturating_add(1);
+        self.max = self.max.max(size.min(u32::MAX as usize) as u32);
+        self.bytes = self.bytes.saturating_add(size as u64);
+    }
+
+    fn average(&self) -> u32 {
+        self.bytes.checked_div(u64::from(self.count)).unwrap_or(0) as u32
+    }
+}
+
+struct State {
+    fd: Option<SocketFd>,
+    owner: Eterm,
+    phase: Phase,
+    family: u8,
+    opts: Options,
+    next_ref: u16,
+    accepts: VecDeque<Operation>,
+    recv: Option<Operation>,
+    connecting: Option<Operation>,
+    out: VecDeque<Write>,
+    flush_waiters: Vec<Eterm>,
+    inbuf: Vec<u8>,
+    http_headers: bool,
+    eof: bool,
+    recv_stat: Counters,
+    send_stat: Counters,
+}
+
+pub(crate) struct Driver {
+    port: Eterm,
+    protocol: Protocol,
+    state: Mutex<State>,
+}
+
+impl Driver {
+    pub(crate) fn new(port: Eterm, owner: Eterm, protocol: Protocol) -> Arc<Self> {
+        Arc::new(Self {
+            port,
+            protocol,
+            state: Mutex::new(State {
+                fd: None,
+                owner,
+                phase: Phase::Unopened,
+                family: 0,
+                opts: Options::default(),
+                next_ref: 0,
+                accepts: VecDeque::new(),
+                recv: None,
+                connecting: None,
+                out: VecDeque::new(),
+                flush_waiters: Vec::new(),
+                inbuf: Vec::new(),
+                http_headers: false,
+                eof: false,
+                recv_stat: Counters::default(),
+                send_stat: Counters::default(),
+            }),
+        })
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn name(&self) -> &'static str {
+        match self.protocol {
+            Protocol::Tcp => "tcp_inet",
+            Protocol::Udp => "udp_inet",
+        }
+    }
+
+    pub(crate) fn change_owner(&self, owner: Eterm) {
+        self.state().owner = owner;
+    }
+
+    pub(crate) fn close(&self) {
+        let mut st = self.state();
+        st.phase = Phase::Closed;
+        if let Some(mut fd) = st.fd.take() {
+            fd.detach();
+            if st.opts.linger.0 != 0 && st.opts.linger.1 != 0 {
+                crate::nif::submit_dirty(crate::nif::DirtyKind::Io, move || drop(fd));
+            }
+        }
+        self.fail_read(&mut st, "closed", false);
+        self.fail_write(&mut st, "closed");
+        st.flush_waiters.clear();
+    }
+
+    pub(crate) fn control(self: &Arc<Self>, caller: Eterm, command: u32, bytes: &[u8]) -> Vec<u8> {
+        let mut out = vec![1]; // INET_REP_OK
+        let result = command
+            .checked_sub(CONTROL_MAGIC)
+            .ok_or("einval")
+            .and_then(|command| self.control_inner(caller, command, bytes, &mut out));
+        if let Err(error) = result {
+            out.clear();
+            out.push(0); // INET_REP_ERROR
+            out.extend(error.bytes());
+        }
+        out
+    }
+
+    fn control_inner(
+        self: &Arc<Self>,
+        caller: Eterm,
+        command: u32,
+        bytes: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
+        let mut b = Bytes(bytes);
+        let mut st = self.state();
+        if st.phase == Phase::Closed {
+            return Err("closed");
+        }
+        match command {
+            OPEN => {
+                let [family, kind, proto] = b.fixed()?;
+                let domain = match family {
+                    1 => libc::AF_INET,
+                    2 => libc::AF_INET6,
+                    5 => libc::AF_UNIX,
+                    _ => return Err("eafnosupport"),
+                };
+                if st.phase != Phase::Unopened || kind != self.protocol.kind() as u8 {
+                    return Err("einval");
+                }
+                let protocol = match (domain, self.protocol, proto) {
+                    (libc::AF_UNIX, _, 0..=2) | (_, _, 0) => 0,
+                    (_, Protocol::Tcp, 1) => libc::IPPROTO_TCP,
+                    (_, Protocol::Udp, 2) => libc::IPPROTO_UDP,
+                    _ => return Err("eprotonosupport"),
+                };
+                let fd = socket_result(SocketFd::open(domain, self.protocol.kind(), protocol))?;
+                for (&key, &val) in &st.opts.numeric {
+                    apply_opt(&fd, key, val)?;
+                }
+                socket_result(fd.set_linger(st.opts.linger.0 != 0, st.opts.linger.1 as i32))?;
+                st.fd = Some(fd);
+                st.phase = Phase::Open;
+                st.family = family;
+            }
+            BIND => {
+                let addr = b.address(st.family)?;
+                let fd = st.fd()?;
+                socket_result(fd.bind(&addr))?;
+                let port = match socket_result(fd.name(false))? {
+                    Address::Ip(a) => a.port(),
+                    Address::Local(_) => 0,
+                };
+                st.phase = Phase::Bound;
+                out.extend(port.to_be_bytes());
+                self.schedule_read(&mut st)?;
+            }
+            LISTEN => {
+                socket_result(st.fd()?.listen(i32::from(u16::from_be_bytes(b.fixed()?))))?;
+                st.phase = Phase::Listen;
+            }
+            CONNECT => {
+                let time = b.u32()?;
+                let address = b.address(st.family)?;
+                match st.fd()?.connect(&address) {
+                    Ok(()) => {
+                        st.phase = Phase::Connected;
+                        self.schedule_read(&mut st)?;
+                    }
+                    Err(e) if would_block(&e) && self.protocol == Protocol::Tcp => {
+                        let op = self.operation(&mut st, caller, 0, time)?;
+                        out.extend(op.reference.to_be_bytes());
+                        st.connecting = Some(op);
+                        st.phase = Phase::Connecting;
+                        self.schedule_write(&mut st)?;
+                    }
+                    Err(e) => return Err(errno(&e)),
+                }
+            }
+            NAME | PEER | GETLADDRS | GETPADDRS => {
+                let peer = matches!(command, PEER | GETPADDRS);
+                let name = socket_result(st.fd()?.name(peer))?;
+                address_bytes(&name, out);
+            }
+            GETFD => out.extend(st.fd()?.as_raw_fd().to_be_bytes()),
+            GETTYPE => {
+                out.extend(i32::from(st.family).to_be_bytes());
+                out.extend(self.protocol.kind().to_be_bytes());
+            }
+            GETSTATUS => {
+                let status: u32 = match st.phase {
+                    Phase::Unopened | Phase::Closed => 0,
+                    Phase::Open => 1,
+                    Phase::Bound => 3,
+                    Phase::Listen => 3 | 8,
+                    Phase::Connecting => 3 | 16,
+                    Phase::Connected => 3 | 4,
+                };
+                out.extend(status.to_be_bytes());
+            }
+            SETOPTS => {
+                while !b.0.is_empty() {
+                    self.set_option(&mut st, &mut b)?;
+                }
+                self.schedule_read(&mut st)?;
+            }
+            GETOPTS => {
+                for &key in bytes {
+                    st.option(key, out)?;
+                }
+            }
+            SUBSCRIBE => {
+                for &key in bytes {
+                    if key != 1 {
+                        return Err("einval");
+                    }
+                    let remaining = st.write_size();
+                    if remaining != 0 && !st.flush_waiters.contains(&caller) {
+                        st.flush_waiters.push(caller);
+                    }
+                    out.push(key);
+                    out.extend(remaining.to_be_bytes());
+                }
+            }
+            GETSTAT => st.stats(bytes, out)?,
+            ACCEPT => {
+                if st.phase != Phase::Listen {
+                    return Err("einval");
+                }
+                let time = b.u32()?;
+                let op = self.operation(&mut st, caller, 0, time)?;
+                out.extend(op.reference.to_be_bytes());
+                st.accepts.push_back(op);
+                if time == 0 {
+                    self.accept_ready(&mut st);
+                }
+                self.schedule_read(&mut st)?;
+            }
+            TCP_RECV | UDP_RECV => {
+                if st.opts.active != Active::No || st.recv.is_some() {
+                    return Err("einval");
+                }
+                if !st.can_read(self.protocol) {
+                    return Err("enotconn");
+                }
+                let time = b.u32()?;
+                let length = b.u32()? as usize;
+                let op = self.operation(&mut st, caller, length, time)?;
+                out.extend(op.reference.to_be_bytes());
+                st.recv = Some(op);
+                self.pump_read(&mut st);
+                self.schedule_read(&mut st)?;
+            }
+            TCP_UNRECV => {
+                let mut unread = bytes.to_vec();
+                unread.append(&mut st.inbuf);
+                st.inbuf = unread;
+                self.schedule_read(&mut st)?;
+            }
+            TCP_SHUTDOWN => {
+                let how = i32::from(b.byte()?);
+                if !(0..=2).contains(&how) {
+                    return Err("einval");
+                }
+                socket_result(st.fd()?.shutdown(how))?;
+            }
+            _ => return Err("einval"),
+        }
+        Ok(())
+    }
+
+    fn operation(
+        self: &Arc<Self>,
+        st: &mut State,
+        caller: Eterm,
+        length: usize,
+        time: u32,
+    ) -> Result<Operation> {
+        if st.accepts.len() == usize::from(u16::MAX) {
+            return Err("system_limit");
+        }
+        loop {
+            st.next_ref = st.next_ref.wrapping_add(1);
+            if !st
+                .accepts
+                .iter()
+                .chain(st.recv.iter())
+                .chain(st.connecting.iter())
+                .any(|x| x.reference == st.next_ref)
+            {
+                break;
+            }
+        }
+        let serial = scheduler::new_ref_id();
+        let timer = if time == u32::MAX {
+            None
+        } else {
+            let driver = Arc::downgrade(self);
+            let poller = io_poller::shared().map_err(|e| errno(&e))?;
+            Some(poller.timeout(
+                Duration::from_millis(u64::from(time)),
+                Box::new(move || {
+                    if let Some(driver) = driver.upgrade() {
+                        driver.timed_out(serial);
+                    }
+                }),
+            ))
+        };
+        Ok(Operation {
+            reference: st.next_ref,
+            serial,
+            caller,
+            length,
+            _timer: timer,
+        })
+    }
+
+    fn timed_out(&self, serial: u64) {
+        let mut st = self.state();
+        if st.recv.as_ref().is_some_and(|x| x.serial == serial) {
+            if let Some(op) = st.recv.take() {
+                op.error(self.port, "timeout");
+            }
+            if let Some(fd) = &st.fd {
+                fd.cancel(Interest::Read);
+            }
+        } else if st.connecting.as_ref().is_some_and(|x| x.serial == serial) {
+            if let Some(op) = st.connecting.take() {
+                op.error(self.port, "timeout");
+            }
+            st.phase = Phase::Bound;
+            if let Some(fd) = &st.fd {
+                fd.cancel(Interest::Write);
+            }
+        } else if let Some(i) = st.accepts.iter().position(|x| x.serial == serial) {
+            if let Some(op) = st.accepts.remove(i) {
+                op.error(self.port, "timeout");
+            }
+            if st.accepts.is_empty() {
+                if let Some(fd) = &st.fd {
+                    fd.cancel(Interest::Read);
+                }
+            }
+        }
+    }
+
+    fn schedule_read(self: &Arc<Self>, st: &mut State) -> Result<()> {
+        let listen = st.phase == Phase::Listen;
+        let ready = if listen {
+            !st.accepts.is_empty()
+        } else {
+            st.can_read(self.protocol)
+                && !st.eof
+                && (st.recv.is_some() || st.opts.active != Active::No)
+        };
+        // A previous active read may have buffered additional frames after
+        // active:once or active:N became passive.
+        if ready && !listen && !st.inbuf.is_empty() {
+            self.deliver_frames(st);
+        }
+        let ready = ready && (listen || st.recv.is_some() || st.opts.active != Active::No);
+        self.watch(st, Interest::Read, ready)
+    }
+
+    fn schedule_write(self: &Arc<Self>, st: &mut State) -> Result<()> {
+        self.watch(
+            st,
+            Interest::Write,
+            st.connecting.is_some() || !st.out.is_empty(),
+        )
+    }
+
+    fn watch(self: &Arc<Self>, st: &mut State, interest: Interest, needed: bool) -> Result<()> {
+        let Some(fd) = st.fd.as_mut() else {
+            return Ok(());
+        };
+        if !needed {
+            fd.cancel(interest);
+            return Ok(());
+        }
+        let driver = Arc::downgrade(self);
+        socket_result(fd.watch(
+            interest,
+            Box::new(move || {
+                if let Some(driver) = driver.upgrade() {
+                    driver.ready(interest);
+                }
+            }),
+        ))
+    }
+
+    fn ready(self: &Arc<Self>, interest: Interest) {
+        let mut st = self.state();
+        if matches!(interest, Interest::Read) {
+            if st.phase == Phase::Listen {
+                self.accept_ready(&mut st);
+            } else {
+                self.pump_read(&mut st);
+            }
+            if let Err(reason) = self.schedule_read(&mut st) {
+                self.fail_read(&mut st, reason, true);
+            }
+        } else {
+            if let Some(op) = st.connecting.take() {
+                let result = st.fd().and_then(|fd| socket_result(fd.connect_result()));
+                if result.is_ok() {
+                    st.phase = Phase::Connected;
+                    if let Err(reason) = self.schedule_read(&mut st) {
+                        self.fail_read(&mut st, reason, true);
+                    }
+                } else {
+                    st.phase = Phase::Bound;
+                }
+                match result {
+                    Ok(()) => op.send(self.port, |_| Eterm::OK),
+                    Err(reason) => op.error(self.port, reason),
+                }
+            }
+            self.pump_write(&mut st);
+            if let Err(reason) = self.schedule_write(&mut st) {
+                self.fail_write(&mut st, reason);
+            }
+        }
+    }
+
+    fn accept_ready(&self, st: &mut State) {
+        // A bounded batch lets other readable fds and timers make progress.
+        for _ in 0..32 {
+            if st.accepts.is_empty() {
+                break;
+            }
+            let Some(fd) = st.fd.as_ref() else { break };
+            let accepted = fd.accept();
+            if accepted.as_ref().is_err_and(would_block) {
+                break;
+            }
+            let Some(op) = st.accepts.pop_front() else {
+                break;
+            };
+            match accepted {
+                Ok(fd) => {
+                    let owner = op.caller;
+                    let port = crate::port::accept_inet(owner, |tag| {
+                        let driver = Self::new(tag, owner, self.protocol);
+                        let mut child = driver.state();
+                        child.fd = Some(fd);
+                        child.phase = Phase::Connected;
+                        child.family = st.family;
+                        // prim_inet:accept_opts/3 installs active and socket
+                        // options after receiving the newly accepted port.
+                        child.opts = st.opts.clone();
+                        child.opts.active = Active::No;
+                        drop(child);
+                        driver
+                    });
+                    if let Some(child) = port {
+                        op.send(self.port, |f| heap::make_tuple(f, &[Eterm::OK, child]));
+                    }
+                }
+                Err(error) => op.error(self.port, errno(&error)),
+            }
+        }
+    }
+
+    fn pump_read(&self, st: &mut State) {
+        if st.recv.is_none() && st.opts.active == Active::No {
+            return;
+        }
+        self.deliver_frames(st);
+        if st.recv.is_none() && st.opts.active == Active::No {
+            return;
+        }
+        if st.eof {
+            self.fail_read(st, "closed", true);
+            return;
+        }
+        let Some(fd) = st.fd.as_ref() else { return };
+        let mut buffer = [0u8; 65536];
+        if self.protocol == Protocol::Udp {
+            match fd.recvfrom(&mut buffer, 0) {
+                Ok((n, addr)) => self.deliver(st, Payload::Datagram(addr, &buffer[..n])),
+                Err(e) if would_block(&e) => {}
+                Err(e) => self.fail_read(st, errno(&e), true),
+            }
+        } else {
+            match fd.recv(&mut buffer[..16384], 0) {
+                Ok(0) => self.fail_read(st, "closed", true),
+                Ok(n) => {
+                    st.inbuf.extend_from_slice(&buffer[..n]);
+                    self.deliver_frames(st);
+                }
+                Err(e) if would_block(&e) => {}
+                Err(e) => self.fail_read(st, errno(&e), true),
+            }
+        }
+    }
+
+    fn deliver_frames(&self, st: &mut State) {
+        if st.inbuf.is_empty() {
+            return;
+        }
+        let mut remaining = std::mem::take(&mut st.inbuf);
+        let mut offset = 0;
+        while offset < remaining.len() && (st.recv.is_some() || st.opts.active != Active::No) {
+            let bytes = &remaining[offset..];
+            let ty = st.packet();
+            let len = if ty == Ty::Raw {
+                st.recv.as_ref().map_or(0, |op| op.length)
+            } else {
+                0
+            };
+            let total = if len != 0 {
+                if bytes.len() < len {
+                    break;
+                }
+                len
+            } else {
+                match packet::get_length(
+                    ty,
+                    bytes,
+                    st.opts.numeric.get(&PACKET_SIZE).copied().unwrap_or(0),
+                    0,
+                    st.opts.numeric.get(&LINE_DELIMITER).copied().unwrap_or(10) as u8,
+                ) {
+                    Length::Packet(n) if n <= bytes.len() => n,
+                    Length::Error => {
+                        self.fail_read(st, "emsgsize", true);
+                        offset = remaining.len();
+                        break;
+                    }
+                    _ => break,
+                }
+            };
+            let frame = &bytes[..total];
+            match ty {
+                Ty::Http { bin, .. } => self.deliver(st, Payload::Http(frame, bin)),
+                _ => {
+                    let (start, len) = packet::body(ty, frame);
+                    self.deliver(st, Payload::Bytes(&frame[start..start + len]));
+                }
+            }
+            offset += total;
+        }
+        remaining.drain(..offset);
+        st.inbuf = remaining;
+    }
+
+    fn deliver(&self, st: &mut State, payload: Payload<'_>) {
+        let size = match &payload {
+            Payload::Bytes(b) | Payload::Http(b, _) | Payload::Datagram(_, b) => b.len(),
+        };
+        st.recv_stat.add(size);
+        let binary = st.opts.binary;
+        let ty = payload.tag();
+        if let Some(op) = st.recv.take() {
+            op.send(self.port, |f| {
+                let data = payload.term(f, st, binary, false);
+                heap::make_tuple(f, &[Eterm::OK, data])
+            });
+            return;
+        }
+        scheduler::send_external(st.owner, |f| {
+            if let Payload::Datagram(Address::Ip(addr), bytes) = payload {
+                let ip = ip_term(f, addr);
+                let data = data_term(f, bytes, binary);
+                heap::make_tuple(
+                    f,
+                    &[
+                        ty,
+                        self.port,
+                        ip,
+                        Eterm::small(i64::from(addr.port())),
+                        data,
+                    ],
+                )
+            } else {
+                let data = payload.term(f, st, binary, true);
+                heap::make_tuple(f, &[ty, self.port, data])
+            }
+        });
+        match st.opts.active {
+            Active::Once => st.opts.active = Active::No,
+            Active::Count(n) if n <= 1 => {
+                st.opts.active = Active::No;
+                self.passive(st.owner);
+            }
+            Active::Count(n) => st.opts.active = Active::Count(n - 1),
+            _ => {}
+        }
+    }
+
+    fn passive(&self, to: Eterm) {
+        scheduler::send_external(to, |f| {
+            heap::make_tuple(f, &[self.protocol.passive(), self.port])
+        });
+    }
+
+    fn fail_read(&self, st: &mut State, reason: &str, notify_active: bool) {
+        st.eof = true;
+        for op in st.accepts.drain(..).chain(st.recv.take()) {
+            op.error(self.port, reason);
+        }
+        if notify_active && st.opts.active != Active::No {
+            let (closed, error) = if self.protocol == Protocol::Tcp {
+                (crate::atom!("tcp_closed"), crate::atom!("tcp_error"))
+            } else {
+                (crate::atom!("udp_closed"), crate::atom!("udp_error"))
+            };
+            if reason != "closed" {
+                scheduler::send_external(st.owner, |f| {
+                    heap::make_tuple(f, &[error, self.port, crate::atom::atom(reason)])
+                });
+            }
+            scheduler::send_external(st.owner, |f| heap::make_tuple(f, &[closed, self.port]));
+            st.opts.active = Active::No;
+        }
+    }
+
+    pub(crate) fn command(
+        self: &Arc<Self>,
+        who: Eterm,
+        bytes: &[u8],
+        nosuspend: bool,
+    ) -> std::result::Result<bool, Exc> {
+        let mut st = self.state();
+        if st.phase == Phase::Closed {
+            return Err(Exc::badarg());
+        }
+        if nosuspend && st.write_size() >= st.opts.numeric.get(&27).copied().unwrap_or(8192) {
+            return Ok(false);
+        }
+        let mut b = Bytes(bytes);
+        let header = u16::from_be_bytes(b.fixed().map_err(|_| Exc::badarg())?);
+        let header = b.take(usize::from(header)).map_err(|_| Exc::badarg())?;
+        let mut heap = nh::Heap::new();
+        let reference = crate::dist::etf::decode(header, &mut heap).map_err(|_| Exc::badarg())?;
+        let View::LocalRef(words) = nh::view(reference) else {
+            return Err(Exc::badarg());
+        };
+        let lo = words.first().copied().unwrap_or(0);
+        let hi = words.get(1).copied().unwrap_or(0);
+        let reference = (lo & 0xffff_ffff) | ((hi & 0xffff_ffff) << 32);
+        let destination = if self.protocol == Protocol::Udp {
+            let addr = b.address(st.family).map_err(|_| Exc::badarg())?;
+            let ancillary = b.u32().map_err(|_| Exc::badarg())?;
+            if ancillary != 0 {
+                return Err(Exc::badarg());
+            }
+            Some(addr)
+        } else {
+            None
+        };
+        let mut data = Vec::new();
+        let len = b.0.len();
+        match st.opts.packet {
+            1 if len <= u8::MAX as usize => data.push(len as u8),
+            2 if len <= u16::MAX as usize => data.extend((len as u16).to_be_bytes()),
+            3 if len <= u32::MAX as usize => data.extend((len as u32).to_be_bytes()),
+            1..=3 => {
+                Write {
+                    who,
+                    reference,
+                    data,
+                    sent: 0,
+                    destination,
+                }
+                .reply(self.port, Err("emsgsize"));
+                return Ok(true);
+            }
+            _ => {}
+        }
+        data.extend_from_slice(b.0);
+        let immediate = st.out.is_empty() && st.connecting.is_none();
+        st.out.push_back(Write {
+            who,
+            reference,
+            data,
+            sent: 0,
+            destination,
+        });
+        if immediate {
+            // The common write fits in the kernel buffer. Retry or a short
+            // write leaves the rest in the queue for EPOLLOUT / EVFILT_WRITE.
+            self.pump_write(&mut st);
+        }
+        if let Err(reason) = self.schedule_write(&mut st) {
+            self.fail_write(&mut st, reason);
+        } else if st.fd.is_none() {
+            self.fail_write(&mut st, "enotconn");
+        }
+        Ok(true)
+    }
+
+    fn pump_write(&self, st: &mut State) {
+        for _ in 0..32 {
+            let (Some(fd), Some(packet)) = (&st.fd, st.out.front_mut()) else {
+                break;
+            };
+            match fd.send(&packet.data[packet.sent..], 0, packet.destination.as_ref()) {
+                Ok(n) => {
+                    packet.sent += n;
+                    if packet.sent < packet.data.len() {
+                        break;
+                    }
+                    if let Some(write) = st.out.pop_front() {
+                        st.send_stat.add(write.data.len());
+                        write.reply(self.port, Ok(()));
+                    }
+                }
+                Err(e) if would_block(&e) => break,
+                Err(e) => {
+                    if let Some(write) = st.out.pop_front() {
+                        write.reply(self.port, Err(errno(&e)));
+                    }
+                }
+            }
+        }
+        if st.out.is_empty() {
+            for pid in st.flush_waiters.drain(..) {
+                scheduler::send_external(pid, |f| {
+                    heap::make_tuple(f, &[crate::atom!("empty_out_q"), self.port])
+                });
+            }
+        }
+    }
+
+    fn fail_write(&self, st: &mut State, reason: &'static str) {
+        if let Some(op) = st.connecting.take() {
+            op.error(self.port, reason);
+        }
+        for write in st.out.drain(..) {
+            write.reply(self.port, Err(reason));
+        }
+    }
+
+    fn set_option(&self, st: &mut State, b: &mut Bytes<'_>) -> Result<()> {
+        let key = b.byte()?;
+        let value = b.u32()?;
+        match key {
+            ACTIVE => {
+                st.opts.active = match value {
+                    0 => Active::No,
+                    1 => Active::Yes,
+                    2 => Active::Once,
+                    3 => {
+                        let next = i16::from_be_bytes(b.fixed()?);
+                        let old = if let Active::Count(n) = st.opts.active {
+                            n
+                        } else {
+                            0
+                        };
+                        let n = next.checked_add(old).ok_or("einval")?;
+                        if n <= 0 {
+                            self.passive(st.owner);
+                            Active::No
+                        } else {
+                            Active::Count(n)
+                        }
+                    }
+                    _ => return Err("einval"),
+                }
+            }
+            MODE if value <= 1 => st.opts.binary = value == 1,
+            PACKET if matches!(value, 0..=3 | 8 | 10 | 11 | 13 | 14) => {
+                st.opts.packet = value;
+                st.http_headers = matches!(value, 11 | 14);
+            }
+            MODE | PACKET => return Err("einval"),
+            LINGER => {
+                let linger = (value, b.u32()?);
+                if let Some(fd) = &st.fd {
+                    socket_result(fd.set_linger(linger.0 != 0, linger.1 as i32))?;
+                }
+                st.opts.linger = linger;
+            }
+            key if kernel_opt(key).is_some() || local_opt(key).is_some() => {
+                if let Some(fd) = &st.fd {
+                    apply_opt(fd, key, value)?;
+                }
+                st.opts.numeric.insert(key, value);
+            }
+            _ => return Err("einval"),
+        }
+        Ok(())
+    }
+}
+
+impl State {
+    fn fd(&self) -> Result<&SocketFd> {
+        self.fd.as_ref().ok_or("exbadport")
+    }
+
+    fn can_read(&self, proto: Protocol) -> bool {
+        self.phase == Phase::Connected || (self.phase == Phase::Bound && proto == Protocol::Udp)
+    }
+
+    fn packet(&self) -> Ty {
+        match self.opts.packet {
+            1 => Ty::P1,
+            2 => Ty::P2,
+            3 => Ty::P4,
+            8 => Ty::Line,
+            10 | 11 | 13 | 14 => Ty::Http {
+                headers: self.http_headers,
+                bin: self.opts.packet >= 13,
+            },
+            _ => Ty::Raw,
+        }
+    }
+
+    fn write_size(&self) -> u32 {
+        self.out.iter().fold(0u32, |total, p| {
+            total.saturating_add((p.data.len() - p.sent).min(u32::MAX as usize) as u32)
+        })
+    }
+
+    fn stats(&self, keys: &[u8], out: &mut Vec<u8>) -> Result<()> {
+        for &key in keys {
+            out.push(key);
+            let value = match key {
+                1 => self.recv_stat.count,
+                2 => self.recv_stat.max,
+                3 => self.recv_stat.average(),
+                4 => 0,
+                5 => self.send_stat.count,
+                6 => self.send_stat.max,
+                7 => self.send_stat.average(),
+                8 => self.write_size(),
+                9 | 10 => {
+                    let bytes = if key == 9 {
+                        self.recv_stat.bytes
+                    } else {
+                        self.send_stat.bytes
+                    };
+                    out.extend(bytes.to_be_bytes());
+                    continue;
+                }
+                _ => return Err("einval"),
+            };
+            out.extend(value.to_be_bytes());
+        }
+        Ok(())
+    }
+
+    fn option(&self, key: u8, out: &mut Vec<u8>) -> Result<()> {
+        let value = match key {
+            LINGER => self.opts.linger.0,
+            ACTIVE => match self.opts.active {
+                Active::No => 0,
+                Active::Yes => 1,
+                Active::Once => 2,
+                Active::Count(_) => 3,
+            },
+            MODE => u32::from(self.opts.binary),
+            PACKET => self.opts.packet,
+            key => {
+                if let Some(&value) = self.opts.numeric.get(&key) {
+                    value
+                } else if let Some(value) = local_opt(key) {
+                    value
+                } else if let Some((level, option)) = kernel_opt(key) {
+                    self.fd
+                        .as_ref()
+                        .and_then(|fd| fd.get_int(level, option).ok())
+                        .unwrap_or(0) as u32
+                } else {
+                    return Err("einval");
+                }
+            }
+        };
+        out.push(key);
+        out.extend(value.to_be_bytes());
+        if key == LINGER {
+            out.extend(self.opts.linger.1.to_be_bytes());
+        } else if key == ACTIVE {
+            if let Active::Count(n) = self.opts.active {
+                out.extend(n.to_be_bytes());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn error_term(f: &mut HeapFrag, reason: &str) -> Eterm {
+    heap::make_tuple(f, &[Eterm::ERROR, crate::atom::atom(reason)])
+}
+
+fn data_term(f: &mut HeapFrag, bytes: &[u8], binary: bool) -> Eterm {
+    if binary {
+        heap::make_binary(f, bytes)
+    } else {
+        heap::make_bytelist(f, bytes)
+    }
+}
+
+fn ip_term(f: &mut HeapFrag, address: SocketAddr) -> Eterm {
+    let nums: Vec<Eterm> = match address {
+        SocketAddr::V4(a) => a.ip().octets().map(|b| Eterm::small(i64::from(b))).into(),
+        SocketAddr::V6(a) => a.ip().segments().map(|b| Eterm::small(i64::from(b))).into(),
+    };
+    heap::make_tuple(f, &nums)
+}
+
+enum Payload<'a> {
+    Bytes(&'a [u8]),
+    Http(&'a [u8], bool),
+    Datagram(Address, &'a [u8]),
+}
+
+impl Payload<'_> {
+    fn tag(&self) -> Eterm {
+        match self {
+            Self::Bytes(_) => crate::atom!("tcp"),
+            Self::Http(..) => crate::atom!("http"),
+            Self::Datagram(..) => crate::atom!("udp"),
+        }
+    }
+
+    fn term(self, f: &mut HeapFrag, st: &mut State, binary: bool, active: bool) -> Eterm {
+        match self {
+            Self::Bytes(b) => data_term(f, b, binary),
+            Self::Http(b, bin) => packet::http_parse(f, b, &mut st.http_headers, bin),
+            Self::Datagram(addr, bytes) => {
+                let data = data_term(f, bytes, binary);
+                if active {
+                    return data;
+                }
+                let mut header = Vec::new();
+                address_bytes(&addr, &mut header);
+                let fields: Vec<_> = header
+                    .into_iter()
+                    .map(|b| Eterm::small(i64::from(b)))
+                    .collect();
+                heap::make_list_with_tail(f, &fields, data)
+            }
+        }
+    }
+}
+
+fn socket_result<T>(r: io::Result<T>) -> Result<T> {
+    r.map_err(|e| errno(&e))
+}
+
+fn apply_opt(fd: &SocketFd, key: u8, value: u32) -> Result<()> {
+    if let Some((level, option)) = kernel_opt(key) {
+        socket_result(fd.set_int(level, option, value as i32))?;
+    }
+    Ok(())
+}
+
+fn kernel_opt(key: u8) -> Option<(i32, i32)> {
+    Some(match key {
+        0 => (libc::SOL_SOCKET, libc::SO_REUSEADDR),
+        1 => (libc::SOL_SOCKET, libc::SO_KEEPALIVE),
+        2 => (libc::SOL_SOCKET, libc::SO_DONTROUTE),
+        4 => (libc::SOL_SOCKET, libc::SO_BROADCAST),
+        5 => (libc::SOL_SOCKET, libc::SO_OOBINLINE),
+        6 => (libc::SOL_SOCKET, libc::SO_SNDBUF),
+        7 => (libc::SOL_SOCKET, libc::SO_RCVBUF),
+        #[cfg(target_os = "linux")]
+        8 => (libc::SOL_SOCKET, libc::SO_PRIORITY),
+        9 => (libc::IPPROTO_IP, libc::IP_TOS),
+        10 => (libc::IPPROTO_TCP, libc::TCP_NODELAY),
+        12 => (libc::IPPROTO_IP, libc::IP_MULTICAST_TTL),
+        13 => (libc::IPPROTO_IP, libc::IP_MULTICAST_LOOP),
+        16 => (libc::IPPROTO_IPV6, libc::IPV6_V6ONLY),
+        17 => (libc::SOL_SOCKET, libc::SO_REUSEPORT),
+        41 => (libc::IPPROTO_IPV6, libc::IPV6_TCLASS),
+        43 => (libc::IPPROTO_IP, libc::IP_RECVTOS),
+        44 => (libc::IPPROTO_IPV6, libc::IPV6_RECVTCLASS),
+        46 => (libc::IPPROTO_IP, libc::IP_TTL),
+        47 => (libc::IPPROTO_IP, libc::IP_RECVTTL),
+        _ => return None,
+    })
+}
+
+fn local_opt(key: u8) -> Option<u32> {
+    Some(match key {
+        #[cfg(target_os = "macos")]
+        8 => 0,
+        20 => 1460,
+        21 | 28 | 31 | 32 | 35 | 39 | 49 | 50 => 0,
+        25 | 26 => 1,
+        27 => 8192,
+        30 => u32::MAX,
+        33 => 5,
+        40 => 10,
+        _ => return None,
+    })
+}
+
+struct Bytes<'a>(&'a [u8]);
+
+impl<'a> Bytes<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
+        let (head, tail) = self.0.split_at_checked(n).ok_or("einval")?;
+        self.0 = tail;
+        Ok(head)
+    }
+
+    fn fixed<const N: usize>(&mut self) -> Result<[u8; N]> {
+        self.take(N)?.try_into().map_err(|_| "einval")
+    }
+
+    fn byte(&mut self) -> Result<u8> {
+        let [byte] = self.fixed()?;
+        Ok(byte)
+    }
+
+    fn u32(&mut self) -> Result<u32> {
+        Ok(u32::from_be_bytes(self.fixed()?))
+    }
+
+    fn address(&mut self, domain: u8) -> Result<Address> {
+        let family = self.byte()?;
+        if family == 5 {
+            let size = self.byte()?;
+            return Ok(Address::Local(self.take(usize::from(size))?.to_vec()));
+        }
+        let port = u16::from_be_bytes(self.fixed()?);
+        let addr = match family {
+            1 => SocketAddr::new(Ipv4Addr::from(self.fixed::<4>()?).into(), port),
+            2 => SocketAddrV6::new(
+                Ipv6Addr::from(self.fixed::<16>()?),
+                port,
+                self.u32()?,
+                self.u32()?,
+            )
+            .into(),
+            3 if domain == 1 => SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port),
+            3 if domain == 2 => SocketAddr::new(Ipv6Addr::UNSPECIFIED.into(), port),
+            4 if domain == 1 => SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port),
+            4 if domain == 2 => SocketAddr::new(Ipv6Addr::LOCALHOST.into(), port),
+            _ => return Err("eafnosupport"),
+        };
+        Ok(Address::Ip(addr))
+    }
+}
+
+fn address_bytes(address: &Address, out: &mut Vec<u8>) {
+    match address {
+        Address::Ip(SocketAddr::V4(a)) => {
+            out.push(1);
+            out.extend(a.port().to_be_bytes());
+            out.extend(a.ip().octets());
+        }
+        Address::Ip(SocketAddr::V6(a)) => {
+            out.push(2);
+            out.extend(a.port().to_be_bytes());
+            out.extend(a.ip().octets());
+        }
+        Address::Local(path) => {
+            out.extend([5, path.len() as u8]);
+            out.extend_from_slice(path);
+        }
+    }
+}

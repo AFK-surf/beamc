@@ -1,6 +1,5 @@
-//! Minimal POSIX FFI used by the NIF runtime (no `libc` crate dependency, so
-//! `crates/beamrt/Cargo.toml` stays untouched). Linux and macOS share these
-//! signatures; platform-specific constants are `cfg`-gated.
+//! POSIX FFI used by the NIF runtime. Linux and macOS share these signatures;
+//! platform-specific constants are `cfg`-gated.
 
 #![allow(non_camel_case_types)]
 
@@ -14,26 +13,6 @@ pub struct timespec {
     pub tv_sec: i64,
     pub tv_nsec: c_long,
 }
-
-/// `nfds_t` (`unsigned long` on Linux, `unsigned int` on Darwin).
-#[cfg(target_os = "macos")]
-pub type Nfds = u32;
-#[cfg(not(target_os = "macos"))]
-pub type Nfds = u64;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct pollfd {
-    pub fd: c_int,
-    pub events: i16,
-    pub revents: i16,
-}
-
-pub const POLLIN: i16 = 0x001;
-pub const POLLOUT: i16 = 0x004;
-pub const POLLERR: i16 = 0x008;
-pub const POLLHUP: i16 = 0x010;
-pub const POLLNVAL: i16 = 0x020;
 
 pub const RTLD_LAZY: c_int = 0x1;
 pub const RTLD_NOW: c_int = 0x2;
@@ -115,10 +94,6 @@ extern "C" {
 
     pub fn clock_gettime(clk: c_int, ts: *mut timespec) -> c_int;
 
-    pub fn poll(fds: *mut pollfd, nfds: Nfds, timeout: c_int) -> c_int;
-    pub fn pipe(fds: *mut c_int) -> c_int;
-    pub fn read(fd: c_int, buf: *mut c_void, n: usize) -> isize;
-    pub fn write(fd: c_int, buf: *const c_void, n: usize) -> isize;
     pub fn close(fd: c_int) -> c_int;
 
     pub fn snprintf(buf: *mut c_char, n: usize, fmt: *const c_char, ...) -> c_int;

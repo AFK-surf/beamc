@@ -1,226 +1,57 @@
-//! `enif_select` / `enif_select_x`: one-shot readiness notifications delivered
-//! as messages, backed by a pluggable [`SelectBackend`]. The default backend is
-//! a `poll(2)` netpoll thread; the scheduler (Track 4) can install its own
-//! epoll/kqueue netpoller with [`set_select_backend`].
+//! OTP NIF event ownership and messages on the shared I/O poller.
 
 #![allow(clippy::missing_safety_doc)]
 
 use super::env::{env_mut, t, EnvKind, ErlNifEnv};
 use super::ffi::*;
-use super::heap::{self, Heap, OwnedTerm, Term, NON_VALUE};
+use super::heap::{self, Heap, OwnedTerm, NON_VALUE};
+use super::hooks;
 use super::resource::{self, ResourceHdr};
-use super::{hooks, sys};
+use crate::io_poller::{self, Interest, Watches};
 use beamc_core::abi;
 use core::ffi::{c_int, c_void};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Mutex, OnceLock};
 
-/// Which readiness a registration waits for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Interest {
-    Read,
-    Write,
-    Error,
+struct EventResource {
+    resource: *mut ResourceHdr,
+    stopping: bool,
 }
 
-/// A pending one-shot notification.
-pub struct Notify {
-    pub pid: Term,
-    pub msg: OwnedTerm,
-}
+// SAFETY: the event table owns a counted reference until STOP completes.
+unsafe impl Send for EventResource {}
 
-/// Pluggable netpoll backend.
-pub trait SelectBackend: Send + Sync {
-    /// Arms a one-shot interest; replaces an existing one of the same kind.
-    ///
-    /// # Safety
-    /// `res` must be a live resource; the backend takes its own reference.
-    unsafe fn arm(&self, fd: c_int, res: *mut ResourceHdr, which: Interest, notify: Notify);
-    /// Cancels an interest; returns whether one was armed.
-    fn cancel(&self, fd: c_int, which: Interest) -> bool;
-    /// Drops every interest for `fd` (`ERL_NIF_SELECT_STOP`); returns whether any existed.
-    fn stop(&self, fd: c_int) -> bool;
-}
-
-struct Reg {
-    res: *mut ResourceHdr,
-    pending: HashMap<Interest, Notify>,
-}
-
-// SAFETY: the registration holds a counted resource reference.
-unsafe impl Send for Reg {}
-
-impl Drop for Reg {
+impl Drop for EventResource {
     fn drop(&mut self) {
-        // SAFETY: the registration owns one reference.
-        unsafe { resource::release(self.res) };
+        unsafe { resource::release(self.resource) };
     }
 }
 
-/// Default backend: a dedicated `poll(2)` thread with a self-pipe for wakeups.
-pub struct PollThread {
-    regs: Mutex<HashMap<c_int, Reg>>,
-    wake_w: c_int,
+fn events() -> &'static Mutex<HashMap<c_int, EventResource>> {
+    static EVENTS: OnceLock<Mutex<HashMap<c_int, EventResource>>> = OnceLock::new();
+    EVENTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-impl PollThread {
-    fn start() -> Arc<PollThread> {
-        let mut fds = [0 as c_int; 2];
-        // SAFETY: valid out-array.
-        if unsafe { sys::pipe(fds.as_mut_ptr()) } != 0 {
-            panic!("enif_select: pipe() failed");
-        }
-        let me = Arc::new(PollThread {
-            regs: Mutex::new(HashMap::new()),
-            wake_w: fds[1],
-        });
-        let worker = Arc::clone(&me);
-        let wake_r = fds[0];
-        std::thread::Builder::new()
-            .name("beamrt_netpoll".into())
-            .spawn(move || worker.run(wake_r))
-            .expect("spawn netpoll thread");
-        me
-    }
-
-    fn wake(&self) {
-        let b = [1u8];
-        // SAFETY: writing one byte to our own pipe.
-        unsafe { sys::write(self.wake_w, b.as_ptr().cast(), 1) };
-    }
-
-    fn run(&self, wake_r: c_int) {
-        let mut buf = [0u8; 64];
-        loop {
-            let mut pfds = vec![sys::pollfd {
-                fd: wake_r,
-                events: sys::POLLIN,
-                revents: 0,
-            }];
-            {
-                let regs = self.regs.lock().unwrap_or_else(|e| e.into_inner());
-                for (&fd, reg) in regs.iter() {
-                    let mut ev = 0i16;
-                    if reg.pending.contains_key(&Interest::Read) {
-                        ev |= sys::POLLIN;
-                    }
-                    if reg.pending.contains_key(&Interest::Write) {
-                        ev |= sys::POLLOUT;
-                    }
-                    if ev != 0 || reg.pending.contains_key(&Interest::Error) {
-                        pfds.push(sys::pollfd {
-                            fd,
-                            events: ev,
-                            revents: 0,
-                        });
-                    }
-                }
-            }
-            // SAFETY: valid pollfd array.
-            let n = unsafe { sys::poll(pfds.as_mut_ptr(), pfds.len() as sys::Nfds, -1) };
-            if n <= 0 {
-                continue;
-            }
-            if pfds[0].revents != 0 {
-                // SAFETY: draining our own pipe.
-                unsafe { sys::read(wake_r, buf.as_mut_ptr().cast(), buf.len()) };
-            }
-            let mut fire: Vec<Notify> = Vec::new();
-            {
-                let mut regs = self.regs.lock().unwrap_or_else(|e| e.into_inner());
-                for p in &pfds[1..] {
-                    let rev = p.revents;
-                    if rev == 0 || rev & sys::POLLNVAL != 0 {
-                        continue;
-                    }
-                    let Some(reg) = regs.get_mut(&p.fd) else {
-                        continue;
-                    };
-                    let err = rev & (sys::POLLERR | sys::POLLHUP) != 0;
-                    if rev & sys::POLLIN != 0 || err {
-                        fire.extend(reg.pending.remove(&Interest::Read));
-                    }
-                    if rev & sys::POLLOUT != 0 || err {
-                        fire.extend(reg.pending.remove(&Interest::Write));
-                    }
-                    if rev & sys::POLLERR != 0 {
-                        fire.extend(reg.pending.remove(&Interest::Error));
-                    }
-                    if reg.pending.is_empty() {
-                        regs.remove(&p.fd);
-                    }
-                }
-            }
-            let h = hooks();
-            for n in fire {
-                h.send(n.pid, n.msg);
-            }
-        }
-    }
-}
-
-impl SelectBackend for PollThread {
-    unsafe fn arm(&self, fd: c_int, res: *mut ResourceHdr, which: Interest, notify: Notify) {
-        let mut regs = self.regs.lock().unwrap_or_else(|e| e.into_inner());
-        let reg = regs.entry(fd).or_insert_with(|| {
-            // SAFETY: `res` is live (the caller holds the NIF object).
-            unsafe { resource::keep(res) };
-            Reg {
-                res,
-                pending: HashMap::new(),
-            }
-        });
-        reg.pending.insert(which, notify);
-        drop(regs);
-        self.wake();
-    }
-    fn cancel(&self, fd: c_int, which: Interest) -> bool {
-        let mut regs = self.regs.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(reg) = regs.get_mut(&fd) else {
-            return false;
-        };
-        let had = reg.pending.remove(&which).is_some();
-        if reg.pending.is_empty() {
-            regs.remove(&fd);
-        }
-        drop(regs);
-        self.wake();
-        had
-    }
-    fn stop(&self, fd: c_int) -> bool {
-        let had = self
-            .regs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&fd)
-            .is_some();
-        self.wake();
-        had
-    }
-}
-
-fn backend_cell() -> &'static RwLock<Option<Arc<dyn SelectBackend>>> {
-    static B: OnceLock<RwLock<Option<Arc<dyn SelectBackend>>>> = OnceLock::new();
-    B.get_or_init(|| RwLock::new(None))
-}
-
-/// Installs a scheduler-integrated netpoll backend.
-pub fn set_select_backend(b: Arc<dyn SelectBackend>) {
-    *backend_cell().write().unwrap_or_else(|e| e.into_inner()) = Some(b);
-}
-
-fn backend() -> Arc<dyn SelectBackend> {
-    if let Some(b) = backend_cell()
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-    {
-        return b;
-    }
-    let mut w = backend_cell().write().unwrap_or_else(|e| e.into_inner());
-    w.get_or_insert_with(|| PollThread::start() as Arc<dyn SelectBackend>)
-        .clone()
-}
+const KINDS: [(c_int, Interest, c_int, &str); 3] = [
+    (
+        ERL_NIF_SELECT_READ,
+        Interest::Read,
+        ERL_NIF_SELECT_READ_CANCELLED,
+        "ready_input",
+    ),
+    (
+        ERL_NIF_SELECT_WRITE,
+        Interest::Write,
+        ERL_NIF_SELECT_WRITE_CANCELLED,
+        "ready_output",
+    ),
+    (
+        ERL_NIF_SELECT_ERROR,
+        Interest::Error,
+        ERL_NIF_SELECT_ERROR_CANCELLED,
+        "ready_error",
+    ),
+];
 
 const FAIL: c_int = i32::MIN;
 
@@ -243,45 +74,53 @@ unsafe fn do_select(
     }
     let hdr = resource::hdr_of(obj);
     let cbs = (*(*hdr).rtype).callbacks();
-    let be = backend();
+    let Ok(poller) = io_poller::shared() else {
+        return FAIL | ERL_NIF_SELECT_FAILED;
+    };
+    let mut selected = events().lock().unwrap_or_else(|e| e.into_inner());
+    if selected
+        .get(&e)
+        .is_some_and(|reg| reg.resource != hdr || reg.stopping)
+    {
+        return FAIL | ERL_NIF_SELECT_INVALID_EVENT;
+    }
     if mode & ERL_NIF_SELECT_STOP != 0 {
-        be.stop(e);
+        match selected.entry(e) {
+            std::collections::hash_map::Entry::Occupied(mut reg) => {
+                reg.get_mut().stopping = true;
+                poller.stop(e);
+            }
+            std::collections::hash_map::Entry::Vacant(reg) => {
+                resource::keep(hdr);
+                reg.insert(EventResource {
+                    resource: hdr,
+                    stopping: true,
+                });
+            }
+        }
+        drop(selected);
         if let Some(stop) = cbs.stop {
             let mut cenv = ErlNifEnv::new(EnvKind::Callback);
             stop(&mut cenv, obj, e, 1);
         }
+        let mut selected = events().lock().unwrap_or_else(|e| e.into_inner());
+        let removed = selected.remove(&e);
+        drop(selected);
+        drop(removed);
         return ERL_NIF_SELECT_STOP_CALLED;
     }
-    let kinds: Vec<(c_int, Interest, c_int, &str)> = vec![
-        (
-            ERL_NIF_SELECT_READ,
-            Interest::Read,
-            ERL_NIF_SELECT_READ_CANCELLED,
-            "ready_input",
-        ),
-        (
-            ERL_NIF_SELECT_WRITE,
-            Interest::Write,
-            ERL_NIF_SELECT_WRITE_CANCELLED,
-            "ready_output",
-        ),
-        (
-            ERL_NIF_SELECT_ERROR,
-            Interest::Error,
-            ERL_NIF_SELECT_ERROR_CANCELLED,
-            "ready_error",
-        ),
-    ];
     if mode & ERL_NIF_SELECT_CANCEL != 0 {
         let mut out = 0;
-        for (bit, which, cancelled, _) in kinds {
-            if mode & bit != 0 && be.cancel(e, which) {
-                out |= cancelled;
+        if selected.contains_key(&e) {
+            for (bit, which, cancelled, _) in KINDS {
+                if mode & bit != 0 && poller.cancel(e, which) {
+                    out |= cancelled;
+                }
             }
         }
         return out;
     }
-    if cbs.stop.is_none() {
+    if cbs.stop.is_none() || KINDS.iter().all(|(bit, _, _, _)| mode & bit == 0) {
         return FAIL | ERL_NIF_SELECT_INVALID_EVENT;
     }
     let target = match pid.as_ref() {
@@ -291,24 +130,15 @@ unsafe fn do_select(
             _ => return FAIL | ERL_NIF_SELECT_FAILED,
         },
     };
-    let custom_msg: Option<OwnedTerm> = if custom {
-        Some(match env_mut(msg_env) {
-            Some(me) => {
-                let h = core::mem::take(&mut me.heap);
-                me.clear();
-                OwnedTerm::from_heap(h, t(msg))
-            }
-            None => OwnedTerm::new(t(msg)),
-        })
-    } else {
-        None
-    };
+    // Copy first. An unsuccessful registration must leave msg_env intact.
+    let custom_msg = custom.then(|| OwnedTerm::new(t(msg)));
     let reference = if custom {
         heap::atom_term(abi::ATOM_UNDEFINED)
     } else {
         t(msg)
     };
-    for (bit, which, _, tag) in kinds {
+    let mut watches = Watches::default();
+    for (bit, which, _, tag) in KINDS {
         if mode & bit == 0 {
             continue;
         }
@@ -322,15 +152,28 @@ unsafe fn do_select(
                 OwnedTerm::from_heap(h, tuple)
             }
         };
-        be.arm(
-            e,
-            hdr,
-            which,
-            Notify {
-                pid: target,
-                msg: owned,
-            },
-        );
+        watches[which as usize] = Some(Box::new(move || {
+            hooks().send(target, owned);
+        }));
+    }
+    if let Err(err) = poller.arm(e, watches) {
+        let reason = match err.raw_os_error() {
+            Some(libc::EBADF | libc::EINVAL | libc::EPERM) => ERL_NIF_SELECT_INVALID_EVENT,
+            _ => ERL_NIF_SELECT_FAILED,
+        };
+        return FAIL | reason;
+    }
+    selected.entry(e).or_insert_with(|| {
+        resource::keep(hdr);
+        EventResource {
+            resource: hdr,
+            stopping: false,
+        }
+    });
+    if custom {
+        if let Some(me) = env_mut(msg_env) {
+            me.clear();
+        }
     }
     0
 }
