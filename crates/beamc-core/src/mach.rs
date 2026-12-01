@@ -7995,7 +7995,7 @@ pub fn select_function(
         match validate_regalloc_w(f, &lv, &webs, target, &regalloc[wi]) {
             Ok(locs) => {
                 source = RegAllocSource::Witness;
-                chosen = Some((regalloc[wi].clone(), locs));
+                chosen = Some(compact_witness_spills(f, &lv, &webs, target, &regalloc[wi], locs));
             }
             Err(_) => source = RegAllocSource::BaselineAfterRejectedWitness,
         }
@@ -8779,4 +8779,51 @@ fn sel_recv_next(s: &mut Sel, dsts: &[ValId], args: &[ValId], fail: Option<Block
         safepoint,
     });
     Ok(())
+}
+/// Keep the oracle's register choices. Large spill frames can come from
+/// overlapping linear live ranges even when most values are on disjoint
+/// paths. Reuse the baseline CFG slot coloring for those frames and verify
+/// the new assignment with the same checker used for the incoming witness.
+fn compact_witness_spills(
+    f: &SsaFunction,
+    lv: &Liveness,
+    webs: &BsWebs,
+    target: Target,
+    witness: &FuncRegAllocWitness,
+    locs: LocTable,
+) -> (FuncRegAllocWitness, LocTable) {
+    // Limit the extra coloring pass to functions with substantial spill
+    // storage. Small frames already fit the normal process stack budget.
+    if witness.frame_size < 256 * 8 {
+        return (witness.clone(), locs);
+    }
+    let kinds: Vec<u8> = locs
+        .iter()
+        .map(|loc| u8::from(matches!(loc, Some(PhysLoc::SpillSlot(_)))) * 2)
+        .collect();
+    let (slots, count) = color_spill_slots(f, lv, &kinds);
+    if count >= witness.frame_size / 8 {
+        return (witness.clone(), locs);
+    }
+    let assignments = witness
+        .assignments
+        .iter()
+        .map(|&(value, loc)| {
+            let compact = match loc {
+                PhysLoc::SpillSlot(_) => PhysLoc::SpillSlot((slots[value.0 as usize] * 8) as i32),
+                PhysLoc::Reg(_) => loc,
+            };
+            (value, compact)
+        })
+        .collect();
+    let compact = FuncRegAllocWitness {
+        func: witness.func,
+        frame_size: count * 8,
+        assignments,
+    };
+    if let Ok(compact_locs) = validate_regalloc_w(f, lv, webs, target, &compact) {
+        (compact, compact_locs)
+    } else {
+        (witness.clone(), locs)
+    }
 }

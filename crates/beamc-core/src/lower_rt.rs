@@ -42,6 +42,8 @@ use crate::{CompileError, Target};
 use alloc::string::String;
 use alloc::vec::Vec;
 
+mod literal_placement;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LowProgram {
     pub atom_table: Vec<String>,
@@ -3179,7 +3181,8 @@ fn lower_split_function(split: &SsaFunction) -> Result<LowFunction, CompileError
     verify_function_shape(split)?;
     let with_reds = insert_cycle_reductions(split);
     verify_cycle_reductions(&with_reds)?;
-    let with_heap = elide_float_checks(&rebuild_heap_checks(&with_reds)?);
+    let mut with_heap = elide_float_checks(&rebuild_heap_checks(&with_reds)?);
+    literal_placement::sink(&mut with_heap);
     verify_cycle_reductions(&with_heap)?;
     let lv = compute_liveness(&with_heap);
     let webs = bs_webs_lv(&with_heap, &lv);
