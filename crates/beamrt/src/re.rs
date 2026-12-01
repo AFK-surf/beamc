@@ -153,6 +153,7 @@ fn translate(src: &[u8], f: &Flags) -> Result<String, String> {
         }
     };
     let mut i = 0;
+    let mut class_start = None;
     while i < chars.len() {
         let c = chars[i];
         if c == '\\' && i + 1 < chars.len() {
@@ -177,10 +178,45 @@ fn translate(src: &[u8], f: &Flags) -> Result<String, String> {
             i += 2;
             continue;
         }
+        if let Some(start) = class_start {
+            if c == '[' {
+                if let Some(len) = posix_class_len(&chars[i..]) {
+                    out.extend(&chars[i..i + len]);
+                    i += len;
+                    continue;
+                }
+                // PCRE treats an opening bracket inside a class as a literal.
+                out.push('\\');
+            } else if c == ']' {
+                if i == start {
+                    out.push('\\');
+                } else {
+                    class_start = None;
+                }
+            }
+        } else if c == '[' {
+            class_start = Some(i + 1 + usize::from(chars.get(i + 1) == Some(&'^')));
+        } else if c == '#' && f.extended {
+            while i < chars.len() && chars[i] != '\n' {
+                push(&mut out, chars[i], false);
+                i += 1;
+            }
+            continue;
+        }
         push(&mut out, c, false);
         i += 1;
     }
     Ok(out)
+}
+
+fn posix_class_len(chars: &[char]) -> Option<usize> {
+    if !chars.starts_with(&['[', ':']) {
+        return None;
+    }
+    let start = 2 + usize::from(chars.get(2) == Some(&'^'));
+    let len = chars[start..].iter().position(|c| !c.is_ascii_alphabetic())?;
+    let end = start + len;
+    (len > 0 && chars.get(end..end + 2) == Some(&[':', ']'])).then_some(end + 2)
 }
 
 fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, String> {
