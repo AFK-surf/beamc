@@ -138,6 +138,21 @@ fn e2e_min_bin_vheap_size() {
     assert_eq!(lines(&run_exe(&exe, &[])), &["ok"]);
 }
 
+#[test]
+fn e2e_legacy_system_monitor() {
+    let exe = build_exe(
+        "system_monitor",
+        &[
+            e2e_fixture("system_monitor.beam"),
+            e2e_fixture("otp29_lists.beam"),
+        ],
+        "system_monitor",
+        true,
+    );
+    let output = run_exe(&exe, &[("BEAMRT_SCHEDULERS", "2")]);
+    assert_eq!(lines(&output), &["ok"]);
+}
+
 const ARITH_EXPECTED: &[&str] = &[
     "42",
     "832040",

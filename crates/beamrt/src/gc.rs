@@ -696,6 +696,10 @@ impl Collector {
 
 /// Collects `p`'s heap so that at least `need` words are free in the young heap afterwards.
 pub fn collect(p: &mut Process, need: usize, force_major: bool) {
+    if crate::trace::system::gc_enabled() {
+        crate::trace::system::collect(p, |p| collect_inner(p, need, force_major, 0));
+        return;
+    }
     collect_inner(p, need, force_major, 0);
 }
 

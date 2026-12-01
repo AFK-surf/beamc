@@ -890,7 +890,10 @@ impl Driver {
         if st.phase == Phase::Closed {
             return Err(Exc::badarg());
         }
-        if nosuspend && st.write_size() >= st.opts.numeric.get(&27).copied().unwrap_or(8192) {
+        let monitoring = crate::trace::system::port_enabled();
+        let busy = (nosuspend || monitoring)
+            && st.write_size() >= st.opts.numeric.get(&27).copied().unwrap_or(8192);
+        if nosuspend && busy {
             return Ok(false);
         }
         let mut b = Bytes(bytes);
@@ -947,10 +950,18 @@ impl Driver {
             // write leaves the rest in the queue for EPOLLOUT / EVFILT_WRITE.
             self.pump_write(&mut st);
         }
-        if let Err(reason) = self.schedule_write(&mut st) {
+        let queued = if let Err(reason) = self.schedule_write(&mut st) {
             self.fail_write(&mut st, reason);
+            false
         } else if st.fd.is_none() {
             self.fail_write(&mut st, "enotconn");
+            false
+        } else {
+            true
+        };
+        drop(st);
+        if busy && queued {
+            crate::trace::system::port_backpressure(who, self.port);
         }
         Ok(true)
     }
