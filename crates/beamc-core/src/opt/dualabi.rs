@@ -670,7 +670,7 @@ fn specialize(
     let _ = spec;
     wid
 }
-
+#[allow(clippy::mem_replace_with_default)] // Keep the modeled Aeneas replacement.
 fn redirect_calls(p: &mut SsaProgram, fx: &mut Facts, gi: usize, spec: &Spec) {
     let fi = spec.wrapper;
     let wid = spec.worker;
