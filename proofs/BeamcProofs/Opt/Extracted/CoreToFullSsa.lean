@@ -125,11 +125,65 @@ private def arith (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     | .mul => .mul
   return operation entry prim dst [operand entry lhs, operand entry rhs] exit
 
+private def literalNode (records : List ssa.SsaRecordDef) (earlier : Array (Option FullVal)) :
+    ssa.LitNode → Option FullVal :=
+  let child := fun id : U32 => earlier[id.val]?.join
+  fun node => do
+    match node with
+    | .Small n => return .int n.val
+    | .BigInt negative bytes =>
+      let magnitude : Nat := bytes.val.foldr (fun byte total => total * 256 + byte.val) 0
+      let value : Int := magnitude
+      return .int (if negative then -value else value)
+    | .Atom id => return .atom id.val
+    | .Nil => return .nil
+    | .FloatBits bits => return .floatBits (UInt64.ofNat bits.val)
+    | .Tuple ids => return .tuple (← ids.val.mapM child)
+    | .Cons head tail => return .cons (← child head) (← child tail)
+    | .Binary bytes size =>
+      let bits := BitSlice.ofBytes (bytes.val.map fun byte => UInt8.ofNat byte.val)
+      return .bitstring (← bits.extract 0 size.val)
+    | .Map keys values =>
+      if keys.val.length ≠ values.val.length then none else
+      return .map (← (keys.val.zip values.val).mapM fun (key, value) => do
+        return (← child key, ← child value))
+    | .ExternalFun m n arity => return .fn (.exported m.val n.val arity.val) []
+    | .NativeRecord m n names values =>
+      let layout ← records.find? fun r => r.mod_atom == m && r.name_atom == n
+      if names.val.length ≠ values.val.length then
+        none
+      else
+        let fields ← (names.val.zip values.val).mapM fun (fieldId, value) => do
+          return (fieldId.val, ← child value)
+        let visibility := if layout.exported then RecordVisibility.exportedFields else .privateFields
+        return .record m.val n.val visibility fields
+
+/-- Translate the literal arena in index order. Failed nodes preserve their
+slots and cannot be read by later nodes. A child must already have a slot. -/
+def literalTable (p : ssa.SsaProgram) : Array (Option FullVal) :=
+  p.literals.val.foldl (fun values node => values.push (literalNode p.records.val values node)) #[]
+
+theorem literalTable_congr {p q : ssa.SsaProgram} (literals : p.literals = q.literals)
+    (records : p.records = q.records) : literalTable p = literalTable q := by
+  simp only [literalTable, literals, records]
+
+theorem literalTable_size (p : ssa.SsaProgram) : (literalTable p).size = p.literals.val.length := by
+  have count (nodes : List ssa.LitNode) (values : Array (Option FullVal)) :
+      (nodes.foldl (fun es node => es.push (literalNode p.records.val es node)) values).size =
+        values.size + nodes.length := by
+    induction nodes generalizing values with
+    | nil => simp
+    | cons node rest ih =>
+        simp only [List.foldl_cons, ih, Array.size_push, List.length_cons, Nat.add_assoc,
+          Nat.add_comm 1 rest.length]
+  simpa [literalTable] using count p.literals.val #[]
+
 /-- The functions and closure identities available at a linked call site. -/
 structure Link where
   callee : ssa.FuncId → Option (ssa.SsaFunction × Nat) := fun _ => none
   exportId : Nat → Nat → Nat → Option ssa.FuncId := fun _ _ _ => none
   funs : FunEntries := fun _ _ => none
+  literal : Nat → Option FullVal := fun _ => none
 
 private def callRep : ssa.ValType → Option CallRep
   | .Term => some .term
@@ -204,6 +258,10 @@ def instr (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) :
     return operation entry .move dst [.constant value]
   | .ConstAtom dst atom, _ => some (operation entry .move dst [.constant (.atom atom.val)])
   | .ConstNil dst, _ => some (operation entry .move dst [.constant .nil])
+  | .ConstLiteral dst id, link => do
+    let .Term ← valueType f dst | none
+    let value ← link.literal id.val
+    return operation entry .move dst [.constant value]
   | .ConstFloatBits dst bits, _ =>
     let bits := UInt64.ofNat bits.val
     match valueType f dst with
@@ -342,7 +400,30 @@ private def closureEntries (p : ssa.SsaProgram) : FunEntries :=
       return ⟨pc, ⟨f.param_types.val.length - n, n⟩⟩
 
 def programLink (p : ssa.SsaProgram) : Link :=
-  ⟨callee p, exportId p, closureEntries p⟩
+  let literals := literalTable p
+  ⟨callee p, exportId p, closureEntries p, fun id => literals[id]?.join⟩
+
+/-- A translated literal instruction necessarily refers to a successfully
+decoded slot in the production Rust program's literal arena. -/
+theorem instr_literal_resolved {p : ssa.SsaProgram} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {dst : ssa.ValId} {id : U32} {code : Block}
+    (translated : instr f base entry (.ConstLiteral dst id) (programLink p) = some code) :
+    ∃ value, (literalTable p)[id.val]? = some (some value) ∧
+      code = operation entry .move dst [.constant value] := by
+  unfold instr at translated
+  cases typed : valueType f dst with
+  | none => simp [typed] at translated
+  | some ty =>
+      cases ty <;> simp only [typed] at translated
+      all_goals try contradiction
+      cases found : (literalTable p)[id.val]? with
+      | none => simp [programLink, found] at translated
+      | some candidate =>
+          cases candidate with
+          | none => simp [programLink, found] at translated
+          | some value =>
+              refine ⟨value, rfl, ?_⟩
+              simpa [programLink, found] using translated.symm
 
 private def moduleCode (p : ssa.SsaProgram) (link : Link) (modAtom : Nat) :
     Option (Nat × Array Block) := do
@@ -407,11 +488,28 @@ theorem instr_worker_call {f worker : ssa.SsaFunction} {base pc : Nat} {entry : 
 /-- A translated instruction executes through the actual FullSsa instruction
 lookup, using the register slots selected by the bridge. -/
 theorem step_instr (runtime : Runtime World) (code : Program) (state : State World)
-    {f base entry i body} (translated : instr f base entry i = some body)
+    {f base entry i body link} (translated : instr f base entry i link = some body)
     (placed : (code.blocks state.currentModule)[state.frame.point.pc]? =
-      instr f base entry i) :
+      instr f base entry i link) :
     step runtime code state = exec runtime code state body := by
   simp [step, placed, translated]
+
+/-- Loading a resolved production literal writes its value and advances
+without a runtime event. -/
+theorem step_literal (runtime : Runtime World) (code : Program) (state : State World)
+    {p : ssa.SsaProgram} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {dst : ssa.ValId} {id : U32} {body : Block}
+    (translated : instr f base entry (.ConstLiteral dst id) (programLink p) = some body)
+    (placed : (code.blocks state.currentModule)[state.frame.point.pc]? =
+      instr f base entry (.ConstLiteral dst id) (programLink p)) :
+    ∃ value, (literalTable p)[id.val]? = some (some value) ∧
+      step runtime code state =
+        .next [] (state.advance.withRegs (state.frame.regs.write (slot entry dst) value)) := by
+  obtain ⟨value, decoded, rfl⟩ := instr_literal_resolved translated
+  refine ⟨value, decoded, ?_⟩
+  rw [step_instr runtime code state translated placed]
+  cases state
+  simp [operation, FullSsa.exec, execPrim, Operand.read, Prim.eval, bindResults]
 
 private theorem arith_failure_edge_inactive (runtime : Runtime World) (state : State World)
     {f base entry op dst lhs rhs fail source target}

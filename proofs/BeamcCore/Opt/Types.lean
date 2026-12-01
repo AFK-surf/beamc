@@ -647,6 +647,23 @@ structure opt.gvn.Entry where
   block : Std.U32
   idx : Std.U32
 
+/-- [beamc_core::opt::inline::InlineKey]
+    Source: 'crates/beamc-core/src/opt/inline.rs', lines 25:0-29:1
+    Visibility: public -/
+structure opt.inline.InlineKey where
+  caller : ssa.FuncId
+  dst0 : ssa.ValId
+  callee : ssa.FuncId
+
+/-- [beamc_core::witness::InlineSitePlan]
+    Source: 'crates/beamc-core/src/witness.rs', lines 30:0-35:1
+    Visibility: public -/
+structure witness.InlineSitePlan where
+  caller : ssa.FuncId
+  block : ssa.BlockId
+  instr_idx : Std.U32
+  callee : ssa.FuncId
+
 /-- [beamc_core::witness::PhysLoc]
     Source: 'crates/beamc-core/src/witness.rs', lines 52:0-55:1
     Visibility: public -/
@@ -662,6 +679,13 @@ structure witness.FuncRegAllocWitness where
   func : ssa.FuncId
   frame_size : Std.U32
   assignments : alloc.vec.Vec (ssa.ValId × witness.PhysLoc)
+
+/-- [beamc_core::witness::SroaReturnPlan]
+    Source: 'crates/beamc-core/src/witness.rs', lines 110:0-113:1
+    Visibility: public -/
+structure witness.SroaReturnPlan where
+  func : ssa.FuncId
+  arity : Std.U32
 
 /-- [beamc_core::ssa::verify::SegGraph]
     Source: 'crates/beamc-core/src/ssa/verify.rs', lines 450:0-461:1 -/

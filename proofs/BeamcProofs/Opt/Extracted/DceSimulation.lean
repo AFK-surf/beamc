@@ -285,18 +285,20 @@ inductive DceSite (runtime : Runtime World) (p q : ssa.SsaProgram)
       AlignedSite runtime source target layout middle t →
       DceSite runtime p q source target layout s t
 
-/-- Finite observable trace refinement for linked Rust DCE output on programs
-whose relocated sites satisfy the instruction and liveness certificates. -/
-theorem dce_program_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgram}
+/-- Finite observable trace refinement for linked Rust DCE output whose
+reachable relocated sites satisfy the instruction and liveness certificates. -/
+theorem dce_reachable_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgram}
     {external : Exports} {source target : Program} (_output : ProgramOutput p q)
     (_source : program p external = some source) (_target : program q external = some target)
     (layout : Relocation) (s₀ t₀ : State World) (start : StateAgreement layout s₀ t₀)
-    (covered : ∀ s t, StateAgreement layout s t → DceSite runtime p q source target layout s t) :
+    (covered : ∀ s t, Reachable (FullSsa.step runtime source) s₀ s →
+      Reachable (FullSsa.step runtime target) t₀ t →
+      StateAgreement layout s t → DceSite runtime p q source target layout s t) :
     FullPassSound.ObservableTraceRefines (FullPassSound.executionTraces runtime target t₀)
       (FullPassSound.executionTraces runtime source s₀) := by
-  apply observable_trace_refines runtime source target (StateAgreement layout) s₀ t₀ start
-  intro s t related
-  cases covered s t related with
+  apply observable_trace_refines_reachable runtime source target (StateAgreement layout) s₀ t₀ start
+  intro s t sourceReached targetReached related
+  cases covered s t sourceReached targetReached related with
   | aligned site => exact site.match_step related
   | @removed _ _ _ _ _ _ _ _ _ _ _ _ middle _ _ _ _ _ _ _ removed input landed necessary site =>
     obtain ⟨finite, regs, _, _, handlers, caught, stk, proc⟩ := removed.execute input
@@ -309,5 +311,15 @@ theorem dce_program_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgram
     have next : StateAgreement layout middle t :=
       ⟨frame, by simpa only [stk] using related.stack, by simpa only [proc] using related.process⟩
     exact (site.match_step next).prepend_silent finite
+
+theorem dce_program_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgram}
+    {external : Exports} {source target : Program} (output : ProgramOutput p q)
+    (sourceLink : program p external = some source) (targetLink : program q external = some target)
+    (layout : Relocation) (s₀ t₀ : State World) (start : StateAgreement layout s₀ t₀)
+    (covered : ∀ s t, StateAgreement layout s t → DceSite runtime p q source target layout s t) :
+    FullPassSound.ObservableTraceRefines (FullPassSound.executionTraces runtime target t₀)
+      (FullPassSound.executionTraces runtime source s₀) :=
+  dce_reachable_trace_refine runtime output sourceLink targetLink layout s₀ t₀ start
+    (fun s t _ _ => covered s t)
 
 end BeamcProofs.Opt.Extracted.DceSimulation

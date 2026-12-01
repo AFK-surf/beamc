@@ -124,8 +124,9 @@ slice_starts() {
       # lives in this slice because it translates the same `ssa` types (a second slice would
       # clash on Aeneas' global `instDiscriminant*` instance names).
       echo "crate::ssa::verify::verify_code"
-      # Module-sensitive BIF guard used by cross-module inlining.
-      echo "crate::opt::inline::loads_nif"
+      # Inlining plan validation and application include the module-sensitive BIF guard.
+      echo "crate::opt::inline::resolve"
+      echo "crate::opt::inline::inline_site"
       echo "crate::opt::tco::tco"
       echo "crate::opt::fold::fold_instr"
       echo "crate::opt::cfg::reachable_set"
@@ -135,6 +136,9 @@ slice_starts() {
       echo "crate::opt::licm::licm"
       echo "crate::opt::dualabi::dual_abi"
       echo "crate::opt::dualabi::redirect_all"
+      echo "crate::opt::sink::sink_boxes"
+      echo "crate::opt::sroa::sroa"
+      echo "crate::opt::sroa::sroa_phis"
       ;;
     beam)
       # V1 frontend: `.beam` container, chunk parsers, compact-term reader, ETF, zlib, and

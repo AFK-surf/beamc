@@ -75,7 +75,7 @@ pub fn resolve(p: &SsaProgram, plans: &[InlineSitePlan], recursive: &BitSet) -> 
                         let mut dup = false;
                         let mut q = 0;
                         while q < bucket.len() {
-                            if bucket[q] == entry {
+                            if bucket[q].0 == entry.0 && bucket[q].1 == entry.1 {
                                 dup = true;
                             }
                             q += 1;
@@ -97,29 +97,51 @@ pub fn resolve(p: &SsaProgram, plans: &[InlineSitePlan], recursive: &BitSet) -> 
     out
 }
 
+fn matches_call(instr: &SsaInstr, target: FuncId, first_dst: ValId) -> bool {
+    match instr {
+        SsaInstr::CallDirect {
+            dsts,
+            callee,
+            exc: None,
+            ..
+        } => *callee == target && !dsts.is_empty() && dsts[0] == first_dst,
+        _ => false,
+    }
+}
+
+fn last_matching_instr(instrs: &[SsaInstr], callee: FuncId, first_dst: ValId) -> usize {
+    let mut found = usize::MAX;
+    let mut i = 0;
+    while i < instrs.len() {
+        let matches = matches_call(&instrs[i], callee, first_dst);
+        found = if matches { i } else { found };
+        i += 1;
+    }
+    found
+}
+
+fn update_call_site(
+    previous: Option<(usize, usize)>,
+    block: usize,
+    found: usize,
+) -> Option<(usize, usize)> {
+    if found == usize::MAX {
+        previous
+    } else {
+        Some((block, found))
+    }
+}
+
 fn find_call(p: &SsaProgram, key: &InlineKey) -> Option<(usize, usize)> {
     let f = &p.functions[key.caller.0 as usize];
-    let mut res: Option<(usize, usize)> = None;
+    let mut site = None;
     let mut b = 0;
     while b < f.blocks.len() {
-        let mut i = 0;
-        while i < f.blocks[b].instrs.len() {
-            if let SsaInstr::CallDirect {
-                dsts,
-                callee,
-                exc: None,
-                ..
-            } = &f.blocks[b].instrs[i]
-            {
-                if *callee == key.callee && !dsts.is_empty() && dsts[0] == key.dst0 {
-                    res = Some((b, i));
-                }
-            }
-            i += 1;
-        }
+        let found = last_matching_instr(&f.blocks[b].instrs, key.callee, key.dst0);
+        site = update_call_site(site, b, found);
         b += 1;
     }
-    res
+    site
 }
 
 fn bif_may_load_nif(atoms: &[String], module: u32, function: u32, arity: usize) -> bool {
@@ -175,7 +197,14 @@ pub fn loads_nif(f: &SsaFunction, atoms: &[String]) -> bool {
     found
 }
 
+fn single_result(dst: ValId) -> Vec<ValId> {
+    let mut dsts = Vec::with_capacity(1);
+    dsts.resize(1, dst);
+    dsts
+}
+
 /// Inline one site. Returns `true` on success.
+#[allow(clippy::mem_replace_with_default)]
 pub fn inline_site(p: &mut SsaProgram, fx: &mut Facts, key: &InlineKey) -> bool {
     let ci = key.caller.0 as usize;
     let ce = key.callee.0 as usize;
@@ -245,7 +274,7 @@ pub fn inline_site(p: &mut SsaProgram, fx: &mut Facts, key: &InlineKey) -> bool 
     // Split the caller block: [..i] | call | [i+1..] -> continuation block.
     let cont = f.blocks.len() as u32;
     let base = cont + 1;
-    let mut head = core::mem::take(&mut f.blocks[b].instrs);
+    let mut head = core::mem::replace(&mut f.blocks[b].instrs, Vec::new());
     let mut tail: Vec<SsaInstr> = Vec::new();
     let mut k = i + 1;
     while k < head.len() {
@@ -341,15 +370,15 @@ pub fn inline_site(p: &mut SsaProgram, fx: &mut Facts, key: &InlineKey) -> bool 
             }
             SsaTerm::TailCallApply { mod_val, fun_val, args: targs } => {
                 let d = rewrite::new_val(&mut p.functions[ci], fx, ci, ValType::Term, ValFact::Any);
-                Some((SsaInstr::CallApply { dst: d, mod_val, fun_val, args: targs, exc: None }, alloc::vec![d]))
+                Some((SsaInstr::CallApply { dst: d, mod_val, fun_val, args: targs, exc: None }, single_result(d)))
             }
             SsaTerm::TailCallFun { fun_val, args: targs } => {
                 let d = rewrite::new_val(&mut p.functions[ci], fx, ci, ValType::Term, ValFact::Any);
-                Some((SsaInstr::CallFun { dst: d, fun_val, args: targs, exc: None }, alloc::vec![d]))
+                Some((SsaInstr::CallFun { dst: d, fun_val, args: targs, exc: None }, single_result(d)))
             }
             SsaTerm::TailCallBif { mod_atom, fun_atom, args: targs } => {
                 let d = rewrite::new_val(&mut p.functions[ci], fx, ci, ValType::Term, ValFact::Any);
-                Some((SsaInstr::CallBif { dst: d, mod_atom, fun_atom, args: targs, exc: None }, alloc::vec![d]))
+                Some((SsaInstr::CallBif { dst: d, mod_atom, fun_atom, args: targs, exc: None }, single_result(d)))
             }
             _ => None,
         };

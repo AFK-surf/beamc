@@ -74,7 +74,7 @@ fn use_blocks(f: &SsaFunction) -> Vec<u32> {
         let blk = &f.blocks[b];
         let mut k = 0;
         while k < blk.instrs.len() {
-            us.clear();
+            us.resize(0, ValId(0));
             ir::instr_uses(&blk.instrs[k], &mut us);
             let mut j = 0;
             while j < us.len() {
@@ -83,7 +83,7 @@ fn use_blocks(f: &SsaFunction) -> Vec<u32> {
             }
             k += 1;
         }
-        us.clear();
+        us.resize(0, ValId(0));
         ir::term_uses(&blk.term, &mut us);
         let mut j = 0;
         while j < us.len() {
@@ -119,19 +119,7 @@ fn rest_keeps_positions(instrs: &[SsaInstr], from: usize) -> bool {
     let mut ok = true;
     let mut k = from;
     while k < instrs.len() {
-        let keeps = match &instrs[k] {
-            SsaInstr::Prim { op, .. } => match op {
-                PrimOp::BsEnsureAtLeast { .. }
-                | PrimOp::BsEnsureExactly { .. }
-                | PrimOp::BsTestTail { .. }
-                | PrimOp::BsTestUnit { .. }
-                | PrimOp::BsGetPosition => true,
-                _ => ir::is_pure(&instrs[k]),
-            },
-            SsaInstr::RedsCheck { .. } | SsaInstr::Line { .. } => true,
-            other => ir::is_pure(other),
-        };
-        if !keeps {
+        if !keeps_position(&instrs[k]) {
             ok = false;
         }
         k += 1;
@@ -139,7 +127,68 @@ fn rest_keeps_positions(instrs: &[SsaInstr], from: usize) -> bool {
     ok
 }
 
+fn keeps_position(instr: &SsaInstr) -> bool {
+    matches!(
+        instr,
+        SsaInstr::RedsCheck { .. }
+            | SsaInstr::Line { .. }
+            | SsaInstr::Prim {
+                op: PrimOp::BsEnsureAtLeast { .. }
+                    | PrimOp::BsEnsureExactly { .. }
+                    | PrimOp::BsTestTail { .. }
+                    | PrimOp::BsTestUnit { .. }
+                    | PrimOp::BsGetPosition,
+                ..
+            }
+    ) || ir::is_pure(instr)
+}
+
+fn sinkable_dst(instr: &SsaInstr) -> Option<ValId> {
+    match instr {
+        SsaInstr::BoxI64 { dst, .. } => Some(*dst),
+        SsaInstr::Prim {
+            op: PrimOp::FloatBox | PrimOp::BsGetPosition,
+            dsts,
+            fail: None,
+            ..
+        } => {
+            if dsts.len() == 1 {
+                Some(dsts[0])
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn sink_target(
+    f: &SsaFunction,
+    indeg: &[u32],
+    site: &[u32],
+    b: usize,
+    instrs: &[SsaInstr],
+    k: usize,
+) -> usize {
+    let dst = match sinkable_dst(&instrs[k]) {
+        Some(dst) => dst,
+        None => return usize::MAX,
+    };
+    if matches!(&instrs[k], SsaInstr::Prim { op: PrimOp::BsGetPosition, .. })
+        && !rest_keeps_positions(instrs, k + 1)
+    {
+        return usize::MAX;
+    }
+    let u = site[dst.0 as usize];
+    if u != NO_BLOCK && u != MANY && only_pred_is(f, indeg, b, u as usize) {
+        u as usize
+    } else {
+        usize::MAX
+    }
+}
+
 /// One sinking sweep; returns the number of moved boxes.
+#[allow(clippy::mem_replace_with_default)]
 fn sink_once(f: &mut SsaFunction) -> u32 {
     let indeg = in_degrees(f);
     let site = use_blocks(f);
@@ -153,45 +202,11 @@ fn sink_once(f: &mut SsaFunction) -> u32 {
     let mut n = 0u32;
     b = 0;
     while b < nb {
-        let old = core::mem::take(&mut f.blocks[b].instrs);
+        let old = core::mem::replace(&mut f.blocks[b].instrs, Vec::new());
         let mut keep: Vec<SsaInstr> = Vec::with_capacity(old.len());
         let mut k = 0;
         while k < old.len() {
-            let mut target = usize::MAX;
-            let sinkable = match &old[k] {
-                SsaInstr::BoxI64 { dst, .. } => Some(*dst),
-                SsaInstr::Prim {
-                    op: PrimOp::FloatBox,
-                    dsts,
-                    fail: None,
-                    ..
-                } => {
-                    if dsts.len() == 1 {
-                        Some(dsts[0])
-                    } else {
-                        None
-                    }
-                }
-                SsaInstr::Prim {
-                    op: PrimOp::BsGetPosition,
-                    dsts,
-                    fail: None,
-                    ..
-                } => {
-                    if dsts.len() == 1 && rest_keeps_positions(&old, k + 1) {
-                        Some(dsts[0])
-                    } else {
-                        None
-                    }
-                }
-                _ => None,
-            };
-            if let Some(dst) = sinkable {
-                let u = site[dst.0 as usize];
-                if u != NO_BLOCK && u != MANY && only_pred_is(f, &indeg, b, u as usize) {
-                    target = u as usize;
-                }
-            }
+            let target = sink_target(f, &indeg, &site, b, &old, k);
             if target == usize::MAX {
                 keep.push(old[k].clone());
             } else {
@@ -206,8 +221,8 @@ fn sink_once(f: &mut SsaFunction) -> u32 {
     b = 0;
     while b < nb {
         if !moved_to[b].is_empty() {
-            let mut ni = core::mem::take(&mut moved_to[b]);
-            let old = core::mem::take(&mut f.blocks[b].instrs);
+            let mut ni = core::mem::replace(&mut moved_to[b], Vec::new());
+            let old = core::mem::replace(&mut f.blocks[b].instrs, Vec::new());
             let mut k = 0;
             while k < old.len() {
                 ni.push(old[k].clone());
