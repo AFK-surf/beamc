@@ -7,7 +7,7 @@ namespace BeamcProofs.Opt.FullPassSound.Licm
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa
-open BeamcProofs.Ssa (add1_ok bind_eq_ok push_ok vidx_ok)
+open BeamcProofs.Ssa (add1_ok bind_eq_ok loop_ind push_ok vidx_ok)
 
 private theorem checked_small_integer_range {lo hi : Std.I64}
     (checked : opt.facts.well_formed (.SmallInt lo hi) = ok true) :
@@ -216,5 +216,126 @@ theorem production_appended_candidate {program : ssa.SsaProgram} {fi : Std.Usize
           candidate, operands, Extracted.Licm.speculatable_no_side_exit candidate,
           push_ok _ _ _ pushed, add1_ok _ _ advance⟩
   · simp at scan
+
+
+private theorem no_loop_header_exit {instructions : alloc.vec.Vec ssa.SsaInstr}
+    {header : Std.Usize}
+    (scan : opt.licm.only_jump_to_loop instructions header false 0#usize = ok false) :
+    ∀ (index : Nat) instruction target, instructions.val[index]? = some instruction →
+      opt.ir.instr_side_exit instruction = ok (some target) →
+      UScalar.cast .Usize target ≠ header := by
+  unfold opt.licm.only_jump_to_loop at scan
+  let noExitThrough (found : Bool) (k : Nat) : Prop :=
+    found = false → ∀ (index : Nat), index < k → ∀ instruction target,
+      instructions.val[index]? = some instruction →
+      opt.ir.instr_side_exit instruction = ok (some target) →
+      UScalar.cast .Usize target ≠ header
+  have complete : noExitThrough false instructions.val.length := by
+    refine loop_ind _ (fun (state : Bool × Std.Usize) => instructions.val.length - state.2.val)
+      (fun (found, k) => k.val ≤ instructions.val.length ∧ noExitThrough found k.val)
+      (fun found => noExitThrough found instructions.val.length) ?_ _ _ (by simp [noExitThrough]) scan
+    rintro ⟨found, k⟩ ⟨bound, earlier⟩
+    constructor
+    · intro result finished
+      simp only [opt.licm.only_jump_to_loop.body] at finished
+      split at finished
+      · simp [bind_eq_ok] at finished
+      · rename_i endOfCode
+        have beyond : instructions.val.length ≤ k.val := by simpa using endOfCode
+        have exactEnd : k.val = instructions.val.length := by omega
+        have same : found = result := by simpa using finished
+        simpa only [same, exactEnd] using earlier
+    · intro next step
+      simp only [opt.licm.only_jump_to_loop.body] at step
+      split at step
+      · rw [bind_eq_ok] at step
+        obtain ⟨instruction, instrRead, step⟩ := step
+        rw [bind_eq_ok] at step
+        obtain ⟨exit, exitRead, step⟩ := step
+        rw [bind_eq_ok] at step
+        obtain ⟨nextFlag, flag, step⟩ := step
+        rw [bind_eq_ok] at step
+        obtain ⟨j, advanced, step⟩ := step
+        have nextIndex := add1_ok _ _ advanced
+        obtain ⟨inside, instrAt⟩ := vidx_ok _ _ _ instrRead
+        simp at step
+        subst next
+        refine ⟨⟨by omega, ?_⟩, by simp only; omega⟩
+        intro clear index before selected target lookup sideExit
+        subst nextFlag
+        have foundClear : found = false := by
+          cases exit with
+          | none => simpa only [Result.ok.injEq] using flag
+          | some exitTarget =>
+            have both : (found || decide (UScalar.cast .Usize exitTarget = header)) = false := by
+              simpa only [lift, bind_ok, Result.ok.injEq] using flag
+            exact (Bool.or_eq_false_iff.mp both).1
+        by_cases prior : index < k.val
+        · exact earlier foundClear index prior selected target lookup sideExit
+        · have here : index = k.val := by omega
+          subst index
+          have same : some instruction = some selected :=
+            (congrArg some instrAt).trans ((List.getElem?_eq_getElem inside).symm.trans lookup)
+          have chosen := Option.some.inj same
+          subst selected
+          rw [sideExit] at exitRead
+          have chosenExit := Result.ok_injective exitRead
+          subst exit
+          have both : (found || decide (UScalar.cast .Usize target = header)) = false := by
+            simpa only [lift, bind_ok, Result.ok.injEq] using flag
+          exact of_decide_eq_false (Bool.or_eq_false_iff.mp both).2
+      · simp at step
+  intro index instruction target lookup sideExit
+  obtain ⟨inside, _⟩ := List.getElem?_eq_some_iff.mp lookup
+  exact complete rfl index inside instruction target lookup sideExit
+
+/-- An existing block is reusable as a production preheader only when
+its terminator jumps to the header and none of its instructions bypasses
+the terminator by taking a side exit directly to that header. -/
+theorem production_only_jump_to {block : ssa.SsaBlock} {header : Std.Usize}
+    (accepted : opt.licm.only_jump_to block header = ok true) :
+    (∃ target args, block.term = .Jump target args ∧ target.val = header.val) ∧
+    ∀ (index : Nat) instruction target, block.instrs.val[index]? = some instruction →
+      opt.ir.instr_side_exit instruction = ok (some target) →
+      UScalar.cast .Usize target ≠ header := by
+  simp only [opt.licm.only_jump_to, bind_eq_ok] at accepted
+  obtain ⟨terminal, ends, sideExit, scans, checked⟩ := accepted
+  have endsWithJump : terminal = true := by cases terminal <;> simp_all
+  subst terminal
+  have noExit : sideExit = false := by cases sideExit <;> simp_all
+  subst sideExit
+  refine ⟨?_, no_loop_header_exit scans⟩
+  cases term : block.term <;> simp [term, lift, bind_ok] at ends
+  case Jump target args =>
+    exact ⟨target, args, rfl, ends⟩
+
+
+/-- If the extracted predecessor scan finds one block and that block
+passes the reuse guard, the optimizer chooses it without editing the CFG. -/
+theorem production_reuses_preheader {program : ssa.SsaProgram} {fi header : Std.Usize}
+    {facts : opt.facts.Facts} {loopBody : opt.util.BitSet}
+    {function : ssa.SsaFunction} {cfg : opt.cfg.Cfg}
+    {outside : alloc.vec.Vec Std.U32} {predecessor : Std.U32} {block : ssa.SsaBlock}
+    (functionAt : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaFunction)
+      program.functions fi = ok function)
+    (built : opt.cfg.build function = ok cfg)
+    (scanned : opt.licm.preheader_loop0 header loopBody cfg (alloc.vec.Vec.new Std.U32) 0#usize =
+      ok outside)
+    (one : outside.val = [predecessor])
+    (blockAt : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+      function.blocks (UScalar.cast .Usize predecessor) = ok block)
+    (onlyJump : opt.licm.only_jump_to block header = ok true) :
+    opt.licm.preheader program fi facts header loopBody =
+      ok (some (UScalar.cast .Usize predecessor), program, facts) := by
+  have nonempty : alloc.vec.Vec.is_empty outside = ok false := by simp [alloc.vec.Vec.is_empty, one]
+  have length : outside.len = 1#usize := by
+    apply UScalar.eq_of_val_eq
+    simp [one]
+  have read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+      outside 0#usize = ok predecessor := by
+    rw [alloc.vec.Vec.index_slice_index]
+    simp [alloc.vec.Vec.index_usize, one]
+  simp only [opt.licm.preheader, functionAt, built, scanned, nonempty, length, read,
+    lift, bind_ok, blockAt, onlyJump, Bool.false_eq_true, ↓reduceIte]
 
 end BeamcProofs.Opt.FullPassSound.Licm
