@@ -100,6 +100,41 @@ table_record!(ExportTableEntry, 40, {
 /// Export tables and legacy on-load tables containing offsets relative to `beamc_code_start`.
 pub const CODE_OFFSET_TABLE: u32 = 1;
 
+/// If set in the export header's extra word, the other bits are the byte
+/// displacement from that header to the linked module reflection table.
+pub const CODE_EXPORT_REFLECTION: u32 = 1 << 31;
+
+/// Rows sorted by module atom, followed by concatenated Attr and CInf ETF data.
+/// The header's extra word is the length of the blob following the rows.
+#[derive(Debug)]
+#[repr(C)]
+pub struct ModuleReflectionEntry {
+    pub mod_atom: u32,
+    pub offset: u32,
+    pub attributes_len: u32,
+    pub compile_len: u32,
+    pub md5: [u8; 16],
+}
+
+impl ModuleReflectionEntry {
+    pub fn write_to(&self, bytes: &mut Vec<u8>) {
+        bytes.extend_from_slice(&self.mod_atom.to_le_bytes());
+        bytes.extend_from_slice(&self.offset.to_le_bytes());
+        bytes.extend_from_slice(&self.attributes_len.to_le_bytes());
+        bytes.extend_from_slice(&self.compile_len.to_le_bytes());
+        bytes.extend_from_slice(&self.md5);
+    }
+}
+
+const _: () = {
+    assert!(size_of::<ModuleReflectionEntry>() == 32);
+    assert!(offset_of!(ModuleReflectionEntry, mod_atom) == 0);
+    assert!(offset_of!(ModuleReflectionEntry, offset) == 4);
+    assert!(offset_of!(ModuleReflectionEntry, attributes_len) == 8);
+    assert!(offset_of!(ModuleReflectionEntry, compile_len) == 12);
+    assert!(offset_of!(ModuleReflectionEntry, md5) == 16);
+};
+
 table_record!(CodeExportEntry, 24, {
     mod_atom: u32 = 0,
     fun_atom: u32 = 4,

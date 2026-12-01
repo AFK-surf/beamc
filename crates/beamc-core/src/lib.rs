@@ -5,9 +5,11 @@ extern crate alloc;
 
 pub mod abi;
 pub mod beam;
+pub mod beam_md5;
 pub mod encode;
 pub mod lower_rt;
 pub mod mach;
+pub mod md5;
 pub mod opt;
 pub mod ssa;
 pub mod witness;

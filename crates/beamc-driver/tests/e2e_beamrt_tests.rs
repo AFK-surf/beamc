@@ -151,6 +151,20 @@ const ARITH_EXPECTED: &[&str] = &[
 ];
 
 #[test]
+fn e2e_linked_module_reflection() {
+    let exe = build_exe(
+        "module_reflection",
+        &[e2e_fixture("module_reflection.beam")],
+        "module_reflection",
+        true,
+    );
+    assert_eq!(
+        run_exe(&exe, &[]).trim(),
+        "{module_reflection,[61,223,213,64,44,59,41,75,202,226,190,238,242,141,206,92]}"
+    );
+}
+
+#[test]
 fn e2e_wide_bitstring_match_sizes_take_the_failure_edge() {
     for oracle in [false, true] {
         let exe = build_exe(

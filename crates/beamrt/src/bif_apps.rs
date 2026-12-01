@@ -943,10 +943,15 @@ fn fun_item(p: &mut Process, f: Eterm, item: Eterm) -> Result<Eterm, Exc> {
             None => Eterm::UNDEFINED,
         },
         Some("new_uniq") => match local {
-            Some(_) => {
-                // A stable 16-byte identity of the fun's code (ERTS: MD5 of the module).
-                let id = format!("{m}:{name}/{arity}");
-                heap::make_binary(p, &crate::dist::md5::md5(id.as_bytes()))
+            Some((entry, _)) => {
+                let reflection = (entry.code != 0)
+                    .then(|| crate::program::module_reflection(m.atom_id()))
+                    .flatten();
+                let digest = reflection.map(|data| *data.md5).unwrap_or_else(|| {
+                    let id = format!("{m}:{name}/{arity}");
+                    crate::dist::md5::md5(id.as_bytes())
+                });
+                heap::make_binary(p, &digest)
             }
             None => Eterm::UNDEFINED,
         },

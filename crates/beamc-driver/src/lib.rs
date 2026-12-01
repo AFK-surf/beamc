@@ -6,6 +6,7 @@ pub mod backend_cache;
 pub mod cas;
 pub mod incremental;
 pub mod link;
+mod module_reflection;
 pub mod obj_elf;
 pub mod obj_macho;
 mod otp_boot;
@@ -227,7 +228,7 @@ fn compile_beams_deferred(
         let c = c.clone();
         std::thread::spawn(move || backend_cache::BackendPacks::load(&c))
     });
-    let beam = pipeline::decode_all(raw)?;
+    let (beam, reflection) = module_reflection::decode(raw)?;
     let on_load_sources = defer_on_load
         .then(|| otp_boot::source_digests(&beam, raw))
         .transpose()?;
@@ -334,6 +335,7 @@ fn compile_beams_deferred(
     };
     let ssa_functions = opt.functions.len();
     drop_in_background((opt, witness));
+    module_reflection::attach(&mut program, reflection)?;
     if let Some(sources) = on_load_sources {
         otp_boot::attach_source_digests(&mut program, &sources)?;
     }
