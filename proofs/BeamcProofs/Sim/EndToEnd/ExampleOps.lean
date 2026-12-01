@@ -23,7 +23,7 @@ theorem example_labels : LocalLabels exampleOps.val 0 := by
   have h' := example_ops_get h
   cases cc <;> cases h'
 
-def exampleMachine : MState := ⟨0, fun _ => 0, none⟩
+def exampleMachine : MState := { pc := 0, regs := fun _ => 0, flags := none }
 
 theorem example_op_run :
     Star (machLTS exampleOps.val) exampleMachine [] (exampleMachine.set 0 42).adv :=

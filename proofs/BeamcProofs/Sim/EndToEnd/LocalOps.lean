@@ -57,8 +57,15 @@ theorem select_cmp_branch {ops : List mach.MachOp} {m : MState} {a b : U8}
     Star (machLTS ops) m [] (if take then mid.goto target else mid.adv) := by
   let mid := (m.setFlags (some (m.regs a.val, m.regs b.val))).adv
   have hs : (machLTS ops).step m none mid := ⟨rfl, .cmpRR h0 ha hb⟩
+  have hcmp : c ≠ .MulOvf := by
+    intro h
+    subst c
+    cases hc
+  have hcond : mid.condition c = some take := by
+    rw [mid.condition_cmp c hcmp]
+    exact hc
   cases take
-  · exact Star.step (e := none) hs (Star.single (e := none) ⟨rfl, .jccNot h1 rfl hc⟩)
-  · exact Star.step (e := none) hs (Star.single (e := none) ⟨rfl, .jccTaken h1 rfl hc hl⟩)
+  · exact Star.step (e := none) hs (Star.single (e := none) ⟨rfl, .jccNot h1 hcond⟩)
+  · exact Star.step (e := none) hs (Star.single (e := none) ⟨rfl, .jccTaken h1 hcond hl⟩)
 
 end BeamcProofs.Sim.EndToEnd

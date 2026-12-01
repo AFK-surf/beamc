@@ -17,10 +17,10 @@ theorem compiler_correct_selected {nx code a legal ops sel inv I k matchIsa s0 m
     (obs : Observations chosen I k matchIsa)
     (hstart : SsaToMach.BeamRel nx code a s0 m0)
     (hr : Representable sel m0) (hinv : inv m0)
-    (init : MState → I.St) (hi : ∀ m, matchIsa m (init m)) :
+    (init : MState → I.St) (hi : matchIsa (initialMachine sel m0) (init (initialMachine sel m0))) :
     CompilerCorrect code (observed I k) s0 (init (initialMachine sel m0)) :=
   SsaToMach.compilerCorrect_of_machine hs ha (selected_observed_sim chosen emit obs) hstart
-    ⟨hinv, initialMachine sel m0, initialMachine_aligned hr, hi _⟩
+    ⟨hinv, initialMachine sel m0, initialMachine_aligned hr, hi⟩
 
 theorem compiler_correct_raw_trace {I k code s0 i0 tr s}
     (hc : CompilerCorrect code (observed I k) s0 i0) (h : Star (beamLTS code) s0 tr s) :

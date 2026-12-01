@@ -10,19 +10,22 @@ open Spec
 open Spec.Mach (CompilerCorrect LTS)
 
 def x86Init (addr : Nat → Nat) (m : MState) : X86St :=
-  ⟨addr m.pc, m.regs, m.flags.elim ⟨false, false, false, false⟩ (fun (a, b) => x86SubFlags a b)⟩
+  ⟨addr m.pc, m.regs, m.flags.elim ⟨false, false, false, false⟩ (fun (a, b) => x86SubFlags a b), m.mem⟩
 
-theorem x86Init_match (addr : Nat → Nat) (m : MState) : X86Match addr m (x86Init addr m) := by
-  refine ⟨rfl, fun _ _ => rfl, ?_⟩
-  intro a b h
-  simp [x86Init, h]
+theorem x86Init_match (addr : Nat → Nat) (m : MState) (hclear : m.mulOverflow = none) :
+    X86Match addr m (x86Init addr m) := by
+  refine ⟨rfl, fun _ _ => rfl, ?_, rfl, ?_⟩
+  · intro a b h
+    simp [x86Init, h]
+  · intro ov h
+    simp [hclear] at h
 
 def x86Convention (code : List U8) (exit : Nat) (yieldEdge : Nat → Nat → Option Spec.Mach.Obs) :=
   integerReturn (I := x86LTS code) X86St.pc (fun s => s.r 0) exit yieldEdge
 
 theorem x86_exit {code addr m i mark exit} (hp : m.pc = exit) (hi : X86Match addr m i) :
     (x86Convention code (addr exit) mark).result i = some (.val (.int (m.regs 0).toInt)) := by
-  have hz := hi.2.1 0 (by decide)
+  have hz := hi.2.regs 0 (by decide)
   simp [x86Convention, integerReturn, hi.1, hp, hz]
 
 theorem beam_to_x86_correct {nx code a s0 m0 sel inv}
@@ -43,6 +46,6 @@ theorem beam_to_x86_correct {nx code a s0 m0 sel inv}
         s0 (x86Init addr (initialMachine sel m0)) := by
   obtain ⟨out, e, addr, he, hb, hzero, hsim⟩ := x86_emit_ops_sim e0 ops labels safepoints pb hf hl hbuf hsize
   exact ⟨out, e, addr, he, hb, hzero, fun _ ho =>
-    compiler_correct_selected hs ha chosen hsim ho hstart hr hinv (x86Init addr) (x86Init_match addr)⟩
+    compiler_correct_selected hs ha chosen hsim ho hstart hr hinv (x86Init addr) (x86Init_match addr _ rfl)⟩
 
 end BeamcProofs.Sim.EndToEnd
