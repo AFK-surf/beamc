@@ -230,7 +230,8 @@ fn dynamic_so_nif_resources_and_destructors() {
     let NifOutcome::Return(res) = r.outcome else {
         panic!("new_counter failed")
     };
-    assert!(fmt(res).starts_with("#Ref<resource."));
+    assert!(beamrt::term::Eterm(res).is_ref());
+    assert!(fmt(res).starts_with("#Ref<0."));
     // Keep the resource alive in an owned (off-heap) copy, drop the NIF env.
     let owned = OwnedTerm::new(res);
     drop(r);
@@ -936,20 +937,30 @@ fn ets_match_specs_select_match_count_delete() {
 
 #[test]
 fn persistent_term_lock_free_reads_under_concurrent_puts() {
+    const READERS: usize = 6;
     let mut h = Heap::new();
     let key = h.tuple(&[a("t5_pt"), heap::small(1)]);
     let v0 = h.tuple(&[heap::small(0), heap::small(0)]);
     ets::pterm::put(key, v0);
     let key_o = Arc::new(OwnedTerm::new(key));
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let first_write = Arc::new(Barrier::new(READERS + 1));
+    let first_reads = Arc::new(Barrier::new(READERS + 1));
     let mut readers = Vec::new();
-    for _ in 0..6 {
+    for _ in 0..READERS {
         let key_o = key_o.clone();
         let stop = stop.clone();
+        let first_write = first_write.clone();
+        let first_reads = first_reads.clone();
         readers.push(std::thread::spawn(move || {
+            first_write.wait();
             let mut reads = 0u64;
             while !stop.load(Ordering::Acquire) {
-                let v = ets::pterm::get(key_o.term()).expect("present");
+                let snapshot = ets::pterm::get(key_o.term());
+                if reads == 0 {
+                    first_reads.wait();
+                }
+                let v = snapshot.expect("present");
                 // Every snapshot is internally consistent: {N, 2*N}.
                 let [x, y] = heap::tuple_elems(v.term()).unwrap() else {
                     panic!()
@@ -964,10 +975,16 @@ fn persistent_term_lock_free_reads_under_concurrent_puts() {
         let mut hh = Heap::new();
         let v = hh.tuple(&[heap::small(i), heap::small(2 * i)]);
         ets::pterm::put(key_o.term(), v);
+        if i == 1 {
+            first_write.wait();
+        }
+        if i == 2 {
+            first_reads.wait();
+        }
     }
     stop.store(true, Ordering::Release);
     let total: u64 = readers.into_iter().map(|r| r.join().unwrap()).sum();
-    assert!(total > 0);
+    assert!(total >= READERS as u64);
     assert_eq!(fmt(ets::pterm::get(key).unwrap().term()), "{300,600}");
     assert!(ets::pterm::info().0 >= 1);
     assert!(ets::pterm::erase(key));

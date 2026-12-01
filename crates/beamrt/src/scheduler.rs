@@ -11,7 +11,7 @@
 
 use crate::asm_ctx::{self, beamrt_ctx_switch_in, beamrt_ctx_switch_out, BLOCK};
 use crate::heap::{self, HeapFrag, OwnedTerm};
-use crate::mailbox::Signal;
+use crate::mailbox::{ExitKind, Signal};
 use crate::process::*;
 use crate::term::Eterm;
 use beamc_core::abi;
@@ -105,8 +105,8 @@ pub fn start(config: Config) -> &'static Runtime {
         let n = config.schedulers;
         Runtime {
             schedulers: (0..n).map(Scheduler::new).collect(),
-            dirty_cpu: DirtyPool::new(false),
-            dirty_io: DirtyPool::new(true),
+            dirty_cpu: DirtyPool::new(false, config.dirty_cpu),
+            dirty_io: DirtyPool::new(true, config.dirty_io),
             start: Instant::now(),
             next_pid: AtomicU64::new(1),
             live_processes: AtomicUsize::new(0),
@@ -192,6 +192,60 @@ pub fn is_alive(pid: Eterm) -> bool {
     pid.is_local_pid() && lookup(pid.pid_id()).is_some()
 }
 
+pub(crate) fn is_system_process(_: &mut Process, args: &[Eterm]) -> crate::bif::BifResult {
+    let pid = args[0];
+    if pid.is_local_pid() {
+        return Ok(Eterm::from_bool(
+            lookup(pid.pid_id()).is_some_and(|c| c.sh.system.load(Ordering::Acquire)),
+        ));
+    }
+    if pid.is_pid() && crate::term::node_of(pid) == crate::term::local_node() {
+        return Ok(Eterm::FALSE);
+    }
+    Err(crate::bif::Exc::badarg())
+}
+
+pub(crate) fn is_process_executing_dirty(_: &mut Process, args: &[Eterm]) -> crate::bif::BifResult {
+    let pid = args[0];
+    if !pid.is_local_pid() {
+        return Err(crate::bif::Exc::badarg());
+    }
+    Ok(Eterm::from_bool(lookup(pid.pid_id()).is_some_and(|c| {
+        c.sh.state.load(Ordering::Acquire) == ST_DIRTY_RUNNING
+    })))
+}
+
+pub(crate) fn processes_next(p: &mut Process, args: &[Eterm]) -> crate::bif::BifResult {
+    let limit = runtime().next_pid.load(Ordering::Acquire);
+    let first = args[0]
+        .as_small()
+        .and_then(|n| u64::try_from(n).ok())
+        .filter(|&n| n <= limit)
+        .ok_or_else(crate::bif::Exc::badarg)?;
+    if first == limit {
+        return Ok(crate::atom!("none"));
+    }
+    let budget = p.ctx.reds_left.clamp(1, abi::CONTEXT_REDS) as usize;
+    let end = limit.min(first.saturating_add(budget as u64 * 25));
+    let mut cursor = first;
+    let mut pids = Vec::new();
+    while cursor < end && pids.len() < budget {
+        if lookup(cursor).is_some() {
+            pids.push(Eterm::from_pid(cursor));
+        }
+        cursor += 1;
+    }
+    crate::bif::charge(p, ((cursor - first) / 25 + 1) as i64);
+    let list = heap::make_list(p, &pids);
+    let next = heap::make_int_i128(p, i128::from(cursor));
+    Ok(heap::make_tuple(p, &[next, list]))
+}
+
+pub(crate) fn no_aux_work_threads(_: &mut Process, _: &[Eterm]) -> crate::bif::BifResult {
+    // Every normal scheduler runs auxiliary work, as does the port I/O worker.
+    Ok(Eterm::small(runtime().schedulers.len() as i64 + 1))
+}
+
 // ------------------------------------------------------------------------------------------
 // Name registry
 // ------------------------------------------------------------------------------------------
@@ -241,6 +295,15 @@ pub fn whereis(name: Eterm) -> Option<Eterm> {
         .unwrap_or_else(|e| e.into_inner())
         .get(&name.atom_id())
         .copied()
+}
+
+pub(crate) fn registered_name(id: Eterm) -> Option<Eterm> {
+    runtime()
+        .names
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find_map(|(&name, &target)| (target == id).then(|| Eterm::from_atom(name)))
 }
 
 pub fn registered() -> Vec<Eterm> {
@@ -358,6 +421,9 @@ pub struct Scheduler {
     timer_count: AtomicUsize,
     pub context_switches: AtomicU64,
     pub steals: AtomicU64,
+    pub(crate) wall_time: crate::scheduler_diag::WallTime,
+    controls: Mutex<Vec<crate::scheduler_diag::Control>>,
+    controls_pending: AtomicBool,
 }
 
 impl Scheduler {
@@ -375,6 +441,30 @@ impl Scheduler {
             timer_count: AtomicUsize::new(0),
             context_switches: AtomicU64::new(0),
             steals: AtomicU64::new(0),
+            wall_time: Default::default(),
+            controls: Mutex::new(Vec::new()),
+            controls_pending: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn submit_control(&self, control: crate::scheduler_diag::Control) {
+        let mut pending = self.controls.lock().unwrap_or_else(|e| e.into_inner());
+        pending.push(control);
+        self.controls_pending.store(true, Ordering::SeqCst);
+        drop(pending);
+        self.wake();
+    }
+
+    fn run_controls(&self) {
+        if !self.controls_pending.load(Ordering::Acquire) {
+            return;
+        }
+        let mut pending = self.controls.lock().unwrap_or_else(|e| e.into_inner());
+        let tasks = std::mem::take(&mut *pending);
+        self.controls_pending.store(false, Ordering::SeqCst);
+        drop(pending);
+        for task in tasks {
+            task.run(self);
         }
     }
 
@@ -500,7 +590,7 @@ impl Scheduler {
 
     /// Work this scheduler could run now: its own queue or stealable work on a peer.
     fn work_available(&self, rt: &Runtime) -> bool {
-        if self.len.load(Ordering::SeqCst) > 0 {
+        if self.len.load(Ordering::SeqCst) > 0 || self.controls_pending.load(Ordering::SeqCst) {
             return true;
         }
         let now = rt.now_ns();
@@ -593,6 +683,7 @@ impl Scheduler {
         let rt = runtime();
         let mut idle_parked = false;
         loop {
+            self.run_controls();
             self.run_timers(rt.now_ms());
             // Urgent work queued on a busy peer beats our own normal/low work.
             let mut next = None;
@@ -610,7 +701,9 @@ impl Scheduler {
                 // here (warm caches) instead of being stolen mid-hop, see `stealable`.
                 self.running.store(true, Ordering::Relaxed);
                 idle_parked = false;
+                self.wall_time.begin();
                 self.run(pr);
+                self.wall_time.end();
                 continue;
             }
             self.running.store(false, Ordering::SeqCst);
@@ -698,6 +791,22 @@ impl Scheduler {
             finalize(pr, r);
             return;
         }
+        if p.pending_exit.is_none() && p.trap.is_none() && !p.system_tasks.is_empty() {
+            for task in std::mem::take(&mut p.system_tasks) {
+                task.run(Some(p));
+            }
+        }
+        if !p.suspended_by.is_empty() && p.pending_exit.is_none() {
+            park_process(pr, false, None);
+            return;
+        }
+        if p.hibernating {
+            if p.mbox.is_empty() {
+                park_process(pr, false, None);
+                return;
+            }
+            p.hibernating = false;
+        }
         p.ctx.reds_left = abi::CONTEXT_REDS;
         p.ctx.scheduler_ptr = self as *const Scheduler as *mut u8;
         p.yield_reason = Y_NONE;
@@ -738,19 +847,13 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
             finalize(pr, r);
         }
         Y_WAIT => {
-            let sh = &pr.sh;
-            sh.state.store(ST_WAITING, Ordering::SeqCst);
-            let fired = p
-                .recv_timer
-                .is_some_and(|g| sh.timed_out.load(Ordering::SeqCst) == g);
-            if (!sh.inbound.is_empty() || fired)
-                && sh
-                    .state
-                    .compare_exchange(ST_WAITING, ST_RUNNABLE, Ordering::SeqCst, Ordering::SeqCst)
-                    .is_ok()
-            {
-                enqueue(pr);
-            }
+            let timer = p.recv_timer;
+            park_process(pr, false, timer);
+        }
+        Y_HIBERNATE => {
+            reset_hibernating_process(p);
+            let runnable = !p.mbox.is_empty() || p.pending_exit.is_some();
+            park_process(pr, runnable, None);
         }
         Y_DIRTY => {
             let io = p.dirty.as_ref().map(|d| d.io).unwrap_or(false);
@@ -768,6 +871,52 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
             enqueue(pr);
         }
     }
+}
+
+fn park_process(pr: ProcRef, runnable: bool, timer: Option<u64>) {
+    let shared = &pr.sh;
+    shared.state.store(ST_WAITING, Ordering::SeqCst);
+    let fired = timer.is_some_and(|g| shared.timed_out.load(Ordering::SeqCst) == g);
+    if (runnable || fired || !shared.inbound.is_empty())
+        && shared
+            .state
+            .compare_exchange(ST_WAITING, ST_RUNNABLE, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    {
+        enqueue(pr);
+    }
+}
+
+fn reset_hibernating_process(p: &mut Process) {
+    let Entry::Compiled(entry) = p.entry else {
+        unreachable!("a native process cannot hibernate");
+    };
+    let ctx = p.ctx_ptr();
+    if let Some(stack) = &p.stack {
+        // The process has switched out and does not resume the abandoned stack.
+        p.switch_sp = unsafe { asm_ctx::init_stack(stack, ctx, entry) };
+        p.ctx.stack_limit = ((stack.hi & !15) - asm_ctx::STACK_INITIAL) as *mut u64;
+    }
+    p.ctx.saved_pc = 0;
+    p.ctx.saved_sp = 0;
+    p.ctx.catch_sp = core::ptr::null_mut();
+    p.ctx.exc_class = abi::EXC_NONE;
+    p.ctx.exc_reason = Eterm::NIL.0;
+    p.ctx.exc_trace = Eterm::NIL.0;
+    p.ctx.x_regs[1..].fill(Eterm::NIL.0);
+    p.raw_trace.clear();
+    p.roots.clear();
+    p.live_x = 1;
+    p.trap = None;
+    p.resume_fn = 0;
+    p.resume_args = [0; 3];
+    p.mbox.reset();
+    if p.recv_timer.take().is_some() {
+        p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
+    }
+    p.heap.last_live = 0;
+    crate::gc::collect(p, 0, true);
+    p.hibernating = true;
 }
 
 /// Makes `pr` runnable on the current scheduler (or its home when called off-scheduler).
@@ -834,15 +983,17 @@ pub struct DirtyPool {
     q: Mutex<VecDeque<ProcRef>>,
     cv: Condvar,
     pub executed: AtomicU64,
+    pub(crate) wall_time: Vec<crate::scheduler_diag::WallTime>,
 }
 
 impl DirtyPool {
-    fn new(io: bool) -> Self {
+    fn new(io: bool, threads: usize) -> Self {
         DirtyPool {
             io,
             q: Mutex::new(VecDeque::new()),
             cv: Condvar::new(),
             executed: AtomicU64::new(0),
+            wall_time: (0..threads).map(|_| Default::default()).collect(),
         }
     }
     fn push(&self, pr: ProcRef) {
@@ -873,12 +1024,14 @@ fn spawn_dirty_thread(io: bool, i: usize) {
                     }
                 };
                 pool.executed.fetch_add(1, Ordering::Relaxed);
+                pool.wall_time[i].begin();
                 let p = unsafe { pr.proc_mut() };
-                pr.sh.state.store(ST_RUNNING, Ordering::SeqCst);
+                pr.sh.state.store(ST_DIRTY_RUNNING, Ordering::SeqCst);
                 p.ctx.scheduler_ptr = core::ptr::null_mut();
                 p.yield_reason = Y_NONE;
                 unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
                 after_switch_out(pr, true);
+                pool.wall_time[i].end();
             }
         })
         .expect("spawn dirty scheduler");
@@ -933,6 +1086,8 @@ pub struct SpawnOpts {
     pub trap_exit: bool,
     pub name: Option<Eterm>,
     pub fullsweep_after: Option<u32>,
+    pub system: bool,
+    pub initial_call: Option<(Eterm, Eterm, u32)>,
 }
 
 impl Default for SpawnOpts {
@@ -946,6 +1101,8 @@ impl Default for SpawnOpts {
             trap_exit: false,
             name: None,
             fullsweep_after: None,
+            system: false,
+            initial_call: None,
         }
     }
 }
@@ -1008,26 +1165,35 @@ fn make_process(
             priority: AtomicU8::new(opts.priority as u8),
             home: AtomicUsize::new(rt.rr.fetch_add(1, Ordering::Relaxed) % rt.schedulers.len()),
             alive: AtomicBool::new(true),
-            system: AtomicBool::new(false),
-            group_leader: AtomicU64::new(0),
+            system: AtomicBool::new(opts.system),
+            group_leader: Mutex::new(None),
         },
     });
     let p = unsafe { cell.proc_mut() };
     let ctx = p.ctx_ptr();
     p.switch_sp = unsafe { asm_ctx::init_stack(p.stack.as_ref().expect("stack"), ctx, code) };
     p.trap_exit = opts.trap_exit;
+    if let Some(call) = opts.initial_call {
+        p.initial_call = call;
+    }
     if let Some(f) = opts.fullsweep_after {
         p.heap.fullsweep_after = f;
     }
     let mut mon = None;
     if let Some(parent) = parent {
         p.spawned_by = parent.pid();
-        p.group_leader = parent.group_leader;
-        let gl = parent.shared().group_leader.load(Ordering::Acquire);
-        cell.sh.group_leader.store(gl, Ordering::Release);
+        let leader = parent
+            .shared()
+            .group_leader
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(leader) = leader.as_ref() {
+            crate::stdio::install_group_leader(&cell.sh, OwnedTerm::copy_of(leader.term));
+        }
+        drop(leader);
         if opts.link {
-            parent.links.push(p.pid());
-            p.links.push(parent.pid());
+            parent.add_link(p.pid(), None);
+            p.add_link(parent.pid(), None);
         }
         if opts.monitor {
             let rid = new_ref_id();
@@ -1099,11 +1265,62 @@ pub fn spawn_compiled(
     opts: SpawnOpts,
     parent: Option<&mut Process>,
 ) -> Spawned {
-    let (cell, monitor) = make_process(Entry::Compiled(entry), &opts, parent);
+    start_compiled(entry, args, opts, parent, |_, _| {})
+}
+
+fn start_compiled(
+    entry: usize,
+    args: &[Eterm],
+    opts: SpawnOpts,
+    mut parent: Option<&mut Process>,
+    before_enqueue: impl FnOnce(Option<&mut Process>, &Spawned),
+) -> Spawned {
+    let (cell, monitor) = make_process(Entry::Compiled(entry), &opts, parent.as_deref_mut());
     copy_args(unsafe { cell.proc_mut() }, args);
-    let pid = cell.pid();
+    let spawned = Spawned {
+        pid: cell.pid(),
+        monitor,
+    };
+    before_enqueue(parent, &spawned);
     enqueue(cell);
-    Spawned { pid, monitor }
+    spawned
+}
+
+pub(crate) fn spawn_compiled_request(
+    entry: usize,
+    arg: Eterm,
+    opts: SpawnOpts,
+    caller: &mut Process,
+    reply_tag: Option<Eterm>,
+) -> Eterm {
+    let mut reference = Eterm::NIL;
+    start_compiled(entry, &[arg], opts, Some(caller), |caller, spawned| {
+        let caller = caller.expect("a spawn request always has a caller");
+        reference = spawned
+            .monitor
+            .unwrap_or_else(|| heap::make_ref(caller, new_ref_id(), 0));
+        if let Some(tag) = reply_tag {
+            send_spawn_reply(caller, tag, reference, Ok(spawned.pid));
+        }
+    });
+    reference
+}
+
+pub(crate) fn send_spawn_reply(
+    caller: &Process,
+    tag: Eterm,
+    reference: Eterm,
+    result: Result<Eterm, Eterm>,
+) {
+    let (status, value) = match result {
+        Ok(pid) => (Eterm::OK, pid),
+        Err(reason) => (Eterm::ERROR, reason),
+    };
+    send_external(caller.pid(), |heap| {
+        let tag = heap::copy_term(tag, heap);
+        let reference = heap::copy_term(reference, heap);
+        heap::make_tuple(heap, &[tag, reference, status, value])
+    });
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1169,6 +1386,10 @@ pub fn send(
         }
         return Ok(());
     }
+    // A local magic reference is a valid send destination but never an alias.
+    if dest.resource_ref().is_some() {
+        return Ok(());
+    }
     if dest.is_pid() || dest.is_port() || dest.is_ref() {
         return EXT_SEND
             .get()
@@ -1213,19 +1434,60 @@ pub fn push_signal(c: &ProcRef, sig: Signal, priority: bool) {
     wake_process(c);
 }
 
-/// `exit(Pid, Reason)` (`link = false`) or a link exit signal.
+/// Legacy direct exit or death of a linked peer.
 pub fn send_exit(from: Eterm, to: Eterm, reason: Eterm, link: bool) {
+    let kind = if link {
+        ExitKind::Link
+    } else {
+        ExitKind::Direct {
+            kill_self_on_normal: from == to,
+        }
+    };
+    deliver_exit(from, to, reason, kind);
+}
+
+pub(crate) fn send_exit_signal(
+    from: Eterm,
+    to: Eterm,
+    reason: Eterm,
+    priority: bool,
+    legacy: bool,
+) {
+    if to.is_local_ref() && to.word(1) != 0 {
+        deliver_exit(
+            from,
+            Eterm::from_pid(to.word(1)),
+            reason,
+            ExitKind::Alias {
+                id: to.word(0),
+                priority,
+            },
+        );
+    } else {
+        deliver_exit(
+            from,
+            to,
+            reason,
+            ExitKind::Direct {
+                kill_self_on_normal: legacy && from == to,
+            },
+        );
+    }
+}
+
+fn deliver_exit(from: Eterm, to: Eterm, reason: Eterm, kind: ExitKind) {
     if to.is_local_pid() {
         if let Some(c) = lookup(to.pid_id()) {
-            push_signal(
-                &c,
-                Signal::Exit {
-                    from,
-                    reason: OwnedTerm::copy_of(reason),
-                    link,
-                },
-                false,
+            let priority = matches!(
+                kind,
+                ExitKind::Link | ExitKind::Alias { priority: true, .. }
             );
+            let signal = Signal::Exit {
+                from,
+                reason: OwnedTerm::copy_of(reason),
+                kind,
+            };
+            push_signal(&c, signal, priority);
         }
     } else if to.is_local_port() {
         crate::port::exit_signal(to, from, reason);
@@ -1296,6 +1558,15 @@ fn kill_with(p: &mut Process, reason: OwnedTerm) {
 
 fn handle_signal(p: &mut Process, s: Signal) {
     match s {
+        Signal::ProcessRequest(request) => {
+            if p.pending_exit.is_some() {
+                p.shared().inbound.push(Signal::ProcessRequest(request));
+            } else {
+                request.run(Some(p));
+            }
+        }
+        Signal::SystemTask(task) => p.system_tasks.push(task),
+        Signal::RequestComplete => {}
         Signal::Msg(m) => {
             if p.pending_exit.is_none() {
                 p.mbox.push(m, false)
@@ -1318,37 +1589,40 @@ fn handle_signal(p: &mut Process, s: Signal) {
             Some(&(_, false)) => p.mbox.push(msg, false),
             None => {}
         },
-        Signal::Exit { from, reason, link } => {
-            if link {
-                let Some(pos) = p.links.iter().position(|l| *l == from) else {
-                    return;
-                };
-                p.links.swap_remove(pos);
-            }
-            let r = reason.term;
-            if !link && r == Eterm::KILL {
-                kill_with(p, OwnedTerm::immediate(Eterm::KILLED));
-            } else if p.trap_exit {
-                p.mbox.push(exit_msg(from, r), false);
-            } else if r == Eterm::NORMAL {
-                if from == p.pid() {
-                    kill_with(p, reason);
-                } else if link && from.is_port() {
-                    // ERTS: a port that terminates normally (e.g. at end of input) tells the
-                    // linked process with a `{'EXIT', Port, normal}` message even when it
-                    // does not trap exits (CLBG regexredux waits for exactly that).
-                    p.mbox.push(exit_msg(from, r), false);
+        Signal::Exit { from, reason, kind } => {
+            let (linked, priority, kill_self_on_normal) = match kind {
+                ExitKind::Link => {
+                    let Some(link) = p.remove_link(from) else {
+                        return;
+                    };
+                    (true, link.priority, false)
                 }
-            } else {
+                ExitKind::Direct {
+                    kill_self_on_normal,
+                } => (false, false, kill_self_on_normal),
+                ExitKind::Alias { id, priority } => {
+                    let Some(&(_, alias_priority)) = p.aliases.iter().find(|alias| alias.0 == id)
+                    else {
+                        return;
+                    };
+                    (false, priority && alias_priority, false)
+                }
+            };
+            let r = reason.term;
+            if !linked && r == Eterm::KILL {
+                kill_with(p, OwnedTerm::immediate(Eterm::KILLED));
+            } else if p.trap_exit || (linked && from.is_port() && r == Eterm::NORMAL) {
+                p.mbox.push(exit_msg(from, r), priority);
+            } else if r != Eterm::NORMAL || kill_self_on_normal {
                 kill_with(p, reason);
             }
         }
         Signal::Link { from } => {
-            if !p.links.contains(&from) {
-                p.links.push(from);
-            }
+            p.add_link(from, None);
         }
-        Signal::Unlink { from } => p.links.retain(|l| *l != from),
+        Signal::Unlink { from } => {
+            p.remove_link(from);
+        }
         Signal::Monitor { from, ref_id } => p.monitors.push(MonEntry::In {
             ref_id,
             watcher: from,
@@ -1365,6 +1639,7 @@ pub fn answer_dead_signals(id: u64, sigs: Vec<Signal>) {
     let noproc = crate::atom!("noproc");
     for s in sigs {
         match s {
+            Signal::ProcessRequest(request) | Signal::SystemTask(request) => request.run(None),
             Signal::Link { from } => send_exit(me, from, noproc, true),
             Signal::Monitor { from, ref_id } if from.is_local_pid() => {
                 deliver_owned(from, down_msg(ref_id, from.pid_id(), me, noproc));
@@ -1375,17 +1650,20 @@ pub fn answer_dead_signals(id: u64, sigs: Vec<Signal>) {
 }
 
 pub fn link(p: &mut Process, target: Eterm) {
-    if target == p.pid() || p.links.contains(&target) {
+    link_with_priority(p, target, false);
+}
+
+pub(crate) fn link_with_priority(p: &mut Process, target: Eterm, priority: bool) {
+    if target == p.pid() || !p.add_link(target, Some(priority)) {
         return;
     }
-    p.links.push(target);
     if target.is_local_pid() {
         match lookup(target.pid_id()) {
             Some(c) => push_signal(&c, Signal::Link { from: p.pid() }, false),
             None => p.shared().inbound.push(Signal::Exit {
                 from: target,
                 reason: OwnedTerm::immediate(crate::atom!("noproc")),
-                link: true,
+                kind: ExitKind::Link,
             }),
         }
     } else if target.is_local_port() {
@@ -1394,7 +1672,7 @@ pub fn link(p: &mut Process, target: Eterm) {
 }
 
 pub fn unlink(p: &mut Process, target: Eterm) {
-    p.links.retain(|l| *l != target);
+    p.remove_link(target);
     if target.is_local_pid() {
         if let Some(c) = lookup(target.pid_id()) {
             push_signal(&c, Signal::Unlink { from: p.pid() }, false);
@@ -1524,6 +1802,7 @@ pub fn unalias(p: &mut Process, r: Eterm) -> bool {
 /// Removes the peeked message (receive matched), disarms the receive timer and attaches the
 /// message fragment to the heap. Returns the message term.
 pub fn recv_remove(p: &mut Process) -> Eterm {
+    p.paused_recv_ms = None;
     if p.recv_timer.take().is_some() {
         p.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
     }
@@ -1534,6 +1813,17 @@ pub fn recv_remove(p: &mut Process) -> Eterm {
             t
         }
         None => Eterm::THE_NON_VALUE,
+    }
+}
+
+pub(crate) fn pause_recv_timer(process: &mut Process) {
+    if process.recv_timer.take().is_some() {
+        process.shared().wait_gen.fetch_add(1, Ordering::SeqCst);
+        process.paused_recv_ms = Some(
+            process
+                .recv_timer_deadline
+                .saturating_sub(runtime().now_ms()),
+        );
     }
 }
 
@@ -1558,14 +1848,19 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64) -> u64 {
             }
         }
         None => {
-            if timeout_ms == 0 {
-                p.mbox.reset();
-                return 0;
-            }
-            if timeout_ms > 0 {
+            let timeout = p
+                .paused_recv_ms
+                .take()
+                .or_else(|| u64::try_from(timeout_ms).ok());
+            if let Some(timeout) = timeout {
+                if timeout == 0 {
+                    p.mbox.reset();
+                    return 0;
+                }
                 let g = sh.wait_gen.fetch_add(1, Ordering::SeqCst) + 1;
                 p.recv_timer = Some(g);
-                let deadline = runtime().now_ms() + timeout_ms as u64;
+                let deadline = runtime().now_ms().saturating_add(timeout);
+                p.recv_timer_deadline = deadline;
                 current_scheduler(p).add_recv_timer(deadline, p.id, g);
             }
         }
@@ -1607,6 +1902,7 @@ pub fn cancel_timer(tref: u64) -> Option<u64> {
         .remove(&tref)?;
     Some(d.saturating_sub(rt.now_ms()))
 }
+
 
 pub fn read_timer(tref: u64) -> Option<u64> {
     let rt = runtime();
@@ -1657,7 +1953,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     }
     let r = reason.term;
     for l in std::mem::take(&mut p.links) {
-        send_exit(me, l, r, true);
+        send_exit(me, l.peer, r, true);
     }
     for m in std::mem::take(&mut p.monitors) {
         match m {
@@ -1675,6 +1971,10 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
                 }
             }
         }
+    }
+    crate::process_request::release_suspensions(p);
+    for task in std::mem::take(&mut p.system_tasks) {
+        task.run(None);
     }
     let sigs = pr.sh.inbound.take_all();
     answer_dead_signals(p.id, sigs);
@@ -1903,4 +2203,3 @@ pub fn total_context_switches() -> u64 {
         .map(|s| s.context_switches.load(Ordering::Relaxed))
         .sum()
 }
-

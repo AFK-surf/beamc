@@ -94,6 +94,26 @@ pub fn find(module: Eterm, name: Eterm) -> Option<&'static RecordDesc> {
         .copied()
 }
 
+pub fn get_definition(p: &mut crate::process::Process, args: &[Eterm]) -> crate::bif::BifResult {
+    let desc = find(args[0], args[1]).ok_or_else(crate::bif::Exc::badarg)?;
+    let defaults = crate::program::record_defaults(desc.module, desc.name)
+        .ok_or_else(crate::bif::Exc::badarg)?;
+    let fields: Vec<_> = desc
+        .fields
+        .iter()
+        .zip(defaults)
+        .map(|(&name, value)| {
+            value.map_or(name, |value| crate::heap::make_tuple(p, &[name, value]))
+        })
+        .collect();
+    let opts = crate::map::from_pairs(
+        p,
+        &[(crate::atom!("is_exported"), Eterm::from_bool(desc.exported))],
+    );
+    let fields = crate::heap::make_list(p, &fields);
+    Ok(crate::heap::make_tuple(p, &[opts, fields]))
+}
+
 /// Number of fields of a native record term.
 #[inline]
 pub fn field_count(rec: Eterm) -> usize {

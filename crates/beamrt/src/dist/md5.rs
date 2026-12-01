@@ -22,49 +22,141 @@ fn k(i: usize) -> u32 {
     K[i]
 }
 
-pub fn md5(input: &[u8]) -> [u8; 16] {
-    let mut st = [0x67452301u32, 0xefcdab89, 0x98badcfe, 0x10325476];
-    let mut msg = input.to_vec();
-    let bit_len = (input.len() as u64).wrapping_mul(8);
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
+fn compress_block(state: &mut [u32; 4], block: &[u8; 64]) {
+    let mut m = [0u32; 16];
+    for (word, bytes) in m.iter_mut().zip(block.as_chunks::<4>().0) {
+        *word = u32::from_le_bytes(*bytes);
     }
-    msg.extend_from_slice(&bit_len.to_le_bytes());
-    for block in msg.chunks(64) {
-        let m: Vec<u32> = block
-            .chunks(4)
-            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-            .collect();
-        let [mut a, mut b, mut c, mut d] = st;
-        for (i, &shift) in S.iter().enumerate() {
-            let (f, g) = match i / 16 {
-                0 => ((b & c) | (!b & d), i),
-                1 => ((d & b) | (!d & c), (5 * i + 1) % 16),
-                2 => (b ^ c ^ d, (3 * i + 5) % 16),
-                _ => (c ^ (b | !d), (7 * i) % 16),
-            };
-            let tmp = d;
-            d = c;
-            c = b;
-            b = b.wrapping_add(
-                a.wrapping_add(f)
-                    .wrapping_add(k(i))
-                    .wrapping_add(m[g])
-                    .rotate_left(shift),
-            );
-            a = tmp;
+    let [mut a, mut b, mut c, mut d] = *state;
+    for (i, &shift) in S.iter().enumerate() {
+        let (f, g) = match i / 16 {
+            0 => ((b & c) | (!b & d), i),
+            1 => ((d & b) | (!d & c), (5 * i + 1) % 16),
+            2 => (b ^ c ^ d, (3 * i + 5) % 16),
+            _ => (c ^ (b | !d), (7 * i) % 16),
+        };
+        let tmp = d;
+        d = c;
+        c = b;
+        b = b.wrapping_add(
+            a.wrapping_add(f)
+                .wrapping_add(k(i))
+                .wrapping_add(m[g])
+                .rotate_left(shift),
+        );
+        a = tmp;
+    }
+    state[0] = state[0].wrapping_add(a);
+    state[1] = state[1].wrapping_add(b);
+    state[2] = state[2].wrapping_add(c);
+    state[3] = state[3].wrapping_add(d);
+}
+
+pub(crate) struct Context {
+    words: [u32; 4],
+    processed: u64,
+    buffered: usize,
+    tail: [u8; 64],
+}
+
+impl Context {
+    pub fn new() -> Self {
+        Self {
+            words: [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476],
+            processed: 0,
+            buffered: 0,
+            tail: [0; 64],
         }
-        st[0] = st[0].wrapping_add(a);
-        st[1] = st[1].wrapping_add(b);
-        st[2] = st[2].wrapping_add(c);
-        st[3] = st[3].wrapping_add(d);
     }
-    let mut out = [0u8; 16];
-    for (i, w) in st.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+
+    /// OTP 29 stores 4 state words, 2 length words and a 64-byte buffer in a binary.
+    /// The host representation is little-endian on all three beamc targets.
+    pub fn encode(&self) -> [u8; 96] {
+        let mut bytes = [0; 96];
+        for (field, word) in bytes[..16]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(self.words)
+        {
+            *field = word.to_le_bytes();
+        }
+        bytes[16..24].copy_from_slice(&self.processed.to_le_bytes());
+        bytes[24..32].copy_from_slice(&(self.buffered as u64).to_le_bytes());
+        bytes[32..].copy_from_slice(&self.tail);
+        bytes
     }
-    out
+
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        let bytes: &[u8; 96] = bytes.try_into().ok()?;
+        let mut state = Self::new();
+        for (word, field) in state.words.iter_mut().zip(bytes[..16].as_chunks::<4>().0) {
+            *word = u32::from_le_bytes(*field);
+        }
+        state.processed = u64::from_le_bytes(bytes[16..24].try_into().ok()?);
+        state.buffered =
+            usize::try_from(u64::from_le_bytes(bytes[24..32].try_into().ok()?)).ok()?;
+        if state.buffered > 64 {
+            return None;
+        }
+        state.tail.copy_from_slice(&bytes[32..]);
+        Some(state)
+    }
+
+    pub fn update(&mut self, mut data: &[u8]) {
+        if self.buffered != 0 {
+            let room = self.tail.len() - self.buffered;
+            let copied = room.min(data.len());
+            self.tail[self.buffered..self.buffered + copied].copy_from_slice(&data[..copied]);
+            if copied == data.len() {
+                self.buffered += copied;
+                return;
+            }
+            compress_block(&mut self.words, &self.tail);
+            self.processed = self.processed.wrapping_add(64);
+            data = &data[copied..];
+        }
+        let (blocks, tail) = data.as_chunks::<64>();
+        for block in blocks {
+            compress_block(&mut self.words, block);
+        }
+        self.processed = self
+            .processed
+            .wrapping_add((blocks.len() as u64).wrapping_mul(64));
+        self.buffered = tail.len();
+        self.tail[..tail.len()].copy_from_slice(tail);
+    }
+
+    pub fn finish(mut self) -> [u8; 16] {
+        if self.buffered == 64 {
+            compress_block(&mut self.words, &self.tail);
+            self.processed = self.processed.wrapping_add(64);
+            self.buffered = 0;
+        }
+        let length = self
+            .processed
+            .wrapping_add(self.buffered as u64)
+            .wrapping_mul(8);
+        let mut padded = [0u8; 128];
+        padded[..self.buffered].copy_from_slice(&self.tail[..self.buffered]);
+        padded[self.buffered] = 0x80;
+        let end = if self.buffered < 56 { 64 } else { 128 };
+        padded[end - 8..end].copy_from_slice(&length.to_le_bytes());
+        for block in padded[..end].as_chunks::<64>().0 {
+            compress_block(&mut self.words, block);
+        }
+        let mut digest = [0; 16];
+        for (field, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(self.words) {
+            *field = word.to_le_bytes();
+        }
+        digest
+    }
+}
+
+pub fn md5(input: &[u8]) -> [u8; 16] {
+    let mut state = Context::new();
+    state.update(input);
+    state.finish()
 }
 
 /// `dist_util:gen_digest/2`.

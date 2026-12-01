@@ -1,0 +1,47 @@
+-module(otp29_process).
+-export([main/0, child/1]).
+
+main() ->
+    process_flag(trap_exit, false),
+    Parent = self(),
+    Ref = erts_internal:spawn_request(?MODULE, child, [Parent], [monitor, {reply_tag, started}]),
+    receive {started, Ref, ok, Child} ->
+        receive ready -> ok after 5000 -> erlang:error(ready_timeout) end,
+        Alive = make_ref(),
+        ok = erts_internal:is_process_alive(Child, Alive),
+        receive {Alive, true} -> ok after 5000 -> erlang:error(alive_timeout) end,
+        Flag = erts_internal:process_flag(Child, save_calls, 1),
+        receive {Flag, 0} -> ok after 5000 -> erlang:error(flag_timeout) end,
+        NewLeader = make_ref(),
+        ok = erts_internal:group_leader(Parent, Child, NewLeader),
+        receive {NewLeader, true} -> ok after 5000 -> erlang:error(leader_timeout) end,
+        Info = process_info(Child),
+        {initial_call, {?MODULE, child, 1}} = lists:keyfind(initial_call, 1, Info),
+        {group_leader, Parent} = lists:keyfind(group_leader, 1, Info),
+        {trap_exit, false} = lists:keyfind(trap_exit, 1, Info),
+        Suspend = make_ref(),
+        true = erts_internal:suspend_process(Child, [{asynchronous, Suspend}]),
+        receive {Suspend, suspended} -> ok after 5000 -> erlang:error(suspend_timeout) end,
+        {status, suspended} = process_info(Child, status),
+        {suspending, [{Child, 1, 0}]} = process_info(self(), suspending),
+        Gc = make_ref(),
+        ok = erts_internal:request_system_task(Child, inherit, {garbage_collect, Gc, major}),
+        receive {garbage_collect, Gc, true} -> ok after 5000 -> erlang:error(gc_timeout) end,
+        true = erlang:resume_process(Child),
+        Child ! stop,
+        receive {'DOWN', Ref, process, Child, normal} -> ok after 5000 -> erlang:error(down_timeout) end,
+        erlang:display({process_requests, true, erlang:spawn_request_abandon(Ref)})
+    after 5000 ->
+        erlang:error(spawn_timeout)
+    end,
+    true = erlang:exit_signal(self(), normal),
+    Alias = erlang:alias([priority]),
+    true = process_flag(trap_exit, true) =:= false,
+    self() ! ordinary,
+    true = erlang:exit_signal(Alias, priority_test, [priority]),
+    receive First -> erlang:display({priority, First =:= {'EXIT', Parent, priority_test}}) end,
+    receive ordinary -> ok after 5000 -> erlang:error(priority_timeout) end.
+
+child(Parent) ->
+    Parent ! ready,
+    receive stop -> ok end.

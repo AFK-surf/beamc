@@ -8,7 +8,7 @@
 //! `{Port, {exit_status, Status}}` (if requested) and closes, sending exit signals to its
 //! links (reason `normal`). Port commands are queued and written as the pipe drains.
 
-use crate::bif::Exc;
+use crate::bif::{BifResult, Exc};
 use crate::heap::{self, HeapFrag, OwnedTerm};
 use crate::process::Process;
 use crate::scheduler;
@@ -100,10 +100,12 @@ struct PortOpts {
     exit_status: bool,
     line: Option<usize>,
     eof: bool,
+    parallelism: bool,
 }
 
 struct PortState {
     owner: Eterm,
+    data: Option<OwnedTerm>,
     links: Vec<Eterm>,
     stdin: Option<PipeWriter>,
     stdout: Option<PipeReader>,
@@ -120,6 +122,9 @@ struct PortState {
 
 pub struct Port {
     pub id: u64,
+    name: String,
+    bytes_in: AtomicU64,
+    bytes_out: AtomicU64,
     opts: PortOpts,
     st: Mutex<PortState>,
     /// Serialises whole `port_command` writes of an `{fd, In, Out}` port.
@@ -168,6 +173,10 @@ fn wake_io() {
     unsafe { sys::write(w.as_raw_fd(), [1u8].as_ptr().cast(), 1) };
 }
 
+pub(crate) fn is_open(port: Eterm) -> bool {
+    get(port).is_some()
+}
+
 fn get(port: Eterm) -> Option<Arc<Port>> {
     if !port.is_local_port() {
         return None;
@@ -188,9 +197,52 @@ pub fn open_count() -> usize {
         .len()
 }
 
+pub fn ports(p: &mut Process, _: &[Eterm]) -> crate::bif::BifResult {
+    let ports: Vec<_> = table()
+        .ports
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .keys()
+        .copied()
+        .map(Eterm::from_port)
+        .collect();
+    Ok(heap::make_list(p, &ports))
+}
+
+pub fn get_data(p: &mut Process, args: &[Eterm]) -> crate::bif::BifResult {
+    let port = get(port_id(args[0])).ok_or_else(Exc::badarg)?;
+    let state = port.st.lock().unwrap_or_else(|e| e.into_inner());
+    if state.closed {
+        return Err(Exc::badarg());
+    }
+    Ok(state
+        .data
+        .as_ref()
+        .map_or(Eterm::UNDEFINED, |data| heap::copy_term(data.term, p)))
+}
+
+pub fn set_data(_: &mut Process, args: &[Eterm]) -> crate::bif::BifResult {
+    let port = get(port_id(args[0])).ok_or_else(Exc::badarg)?;
+    let data = OwnedTerm::copy_of(args[1]);
+    let mut state = port.st.lock().unwrap_or_else(|e| e.into_inner());
+    if state.closed {
+        return Err(Exc::badarg());
+    }
+    state.data = Some(data);
+    Ok(Eterm::TRUE)
+}
+
 // ------------------------------------------------------------------------------------------
 // open_port
 // ------------------------------------------------------------------------------------------
+
+fn port_id(port: Eterm) -> Eterm {
+    if port.is_atom() {
+        scheduler::whereis(port).unwrap_or(Eterm::UNDEFINED)
+    } else {
+        port
+    }
+}
 
 fn text(t: Eterm) -> Result<String, Exc> {
     crate::bif::text_of(t).ok_or_else(Exc::badarg)
@@ -198,11 +250,22 @@ fn text(t: Eterm) -> Result<String, Exc> {
 
 /// `erlang:open_port/2`.
 pub fn open_port(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm, Exc> {
-    if !name.is_tuple()
-        || !matches!(name.tuple_elems().len(), 2 | 3)
-        || opts.proper_list_len().is_none()
-    {
+    open_port_checked(p, name, opts).map_err(|error| {
+        if error.reason == crate::atom!("badopt") {
+            Exc::badarg()
+        } else {
+            error
+        }
+    })
+}
+
+fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm, Exc> {
+    if !name.is_tuple() || !matches!(name.tuple_elems().len(), 2 | 3) {
         return Err(Exc::badarg());
+    }
+    let badopt = || Exc::error(crate::atom!("badopt"));
+    if opts.proper_list_len().is_none() {
+        return Err(badopt());
     }
     let kind = name.tuple_elems()[0];
     let mut o = PortOpts::default();
@@ -223,49 +286,59 @@ pub fn open_port(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm, Exc
                 "use_stdio" | "stream" | "hide" | "overlapped_io" => {}
                 "eof" => o.eof = true,
                 "stderr_to_stdout" => stderr_to_stdout = true,
-                _ => return Err(Exc::badarg()),
+                _ => return Err(badopt()),
             }
             continue;
         }
         if !opt.is_tuple() || opt.tuple_elems().len() != 2 {
-            return Err(Exc::badarg());
+            return Err(badopt());
         }
         let (k, v) = (opt.tuple_elems()[0], opt.tuple_elems()[1]);
         if k == a("packet") {
             o.packet = match v.as_small() {
                 Some(n @ (1 | 2 | 4)) => n as u8,
-                _ => return Err(Exc::badarg()),
+                _ => return Err(badopt()),
             };
         } else if k == a("line") {
-            o.line = Some(v.as_small().filter(|n| *n > 0).ok_or_else(Exc::badarg)? as usize);
+            o.line = Some(v.as_small().filter(|n| *n > 0).ok_or_else(badopt)? as usize);
         } else if k == a("args") {
+            if v.proper_list_len().is_none() {
+                return Err(badopt());
+            }
             for x in v.list_iter() {
-                args.push(text(x)?);
+                args.push(text(x).map_err(|_| badopt())?);
             }
         } else if k == a("arg0") {
-            arg0 = Some(text(v)?);
+            arg0 = Some(text(v).map_err(|_| badopt())?);
         } else if k == a("cd") {
-            cd = Some(text(v)?);
+            cd = Some(text(v).map_err(|_| badopt())?);
         } else if k == a("env") {
+            if v.proper_list_len().is_none() {
+                return Err(badopt());
+            }
             for e in v.list_iter() {
                 if !e.is_tuple() || e.tuple_elems().len() != 2 {
-                    return Err(Exc::badarg());
+                    return Err(badopt());
                 }
-                let key = text(e.tuple_elems()[0])?;
+                let key = text(e.tuple_elems()[0]).map_err(|_| badopt())?;
                 let val = e.tuple_elems()[1];
                 env.push((
                     key,
                     if val == Eterm::FALSE {
                         None
                     } else {
-                        Some(text(val)?)
+                        Some(text(val).map_err(|_| badopt())?)
                     },
                 ));
             }
-        } else if k == a("parallelism") || k == a("busy_limits_port") || k == a("busy_limits_msgq")
-        {
+        } else if k == a("parallelism") {
+            if !v.is_boolean() {
+                return Err(badopt());
+            }
+            o.parallelism = v == Eterm::TRUE;
+        } else if k == a("busy_limits_port") || k == a("busy_limits_msgq") {
         } else {
-            return Err(Exc::badarg());
+            return Err(badopt());
         }
     }
     if kind == a("fd") {
@@ -286,6 +359,7 @@ pub fn open_port(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm, Exc
         return Ok(open_fd_port(
             p,
             o,
+            format!("{fd_in}/{fd_out}"),
             want_in.then_some(fd_in),
             want_out.then_some(fd_out),
         ));
@@ -297,7 +371,7 @@ pub fn open_port(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm, Exc
     let mut cmd = if kind == a("spawn_executable") {
         // Like OTP, report a missing / non-executable program from `open_port` itself.
         match std::fs::metadata(&target) {
-            Err(_) => return Err(Exc::error(a("enoent"))),
+            Err(error) => return Err(Exc::error(crate::os_error::atom(&error))),
             Ok(m) => {
                 #[cfg(unix)]
                 {
@@ -332,21 +406,15 @@ pub fn open_port(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm, Exc
             None => cmd.env_remove(k),
         };
     }
-    let (in_r, in_w) = std::io::pipe().map_err(|_| Exc::badarg())?;
-    let (out_r, out_w) = std::io::pipe().map_err(|_| Exc::badarg())?;
+    let os_error = |error| Exc::error(crate::os_error::atom(&error));
+    let (in_r, in_w) = std::io::pipe().map_err(os_error)?;
+    let (out_r, out_w) = std::io::pipe().map_err(os_error)?;
     cmd.stdin(Stdio::from(in_r));
     if stderr_to_stdout {
-        cmd.stderr(Stdio::from(out_w.try_clone().map_err(|_| Exc::badarg())?));
+        cmd.stderr(Stdio::from(out_w.try_clone().map_err(os_error)?));
     }
     cmd.stdout(Stdio::from(out_w));
-    let child = cmd.spawn().map_err(|e| {
-        let reason = match e.kind() {
-            std::io::ErrorKind::NotFound => a("enoent"),
-            std::io::ErrorKind::PermissionDenied => a("eacces"),
-            _ => a("eio"),
-        };
-        Exc::error(reason)
-    })?;
+    let child = cmd.spawn().map_err(os_error)?;
     drop(cmd); // closes the parent's copies of the child's pipe ends
     sys::set_nonblocking(in_w.as_raw_fd());
     sys::set_nonblocking(out_r.as_raw_fd());
@@ -354,9 +422,13 @@ pub fn open_port(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm, Exc
     let id = t.next.fetch_add(1, Ordering::Relaxed);
     let port = Arc::new(Port {
         id,
+        name: target,
+        bytes_in: AtomicU64::new(0),
+        bytes_out: AtomicU64::new(0),
         opts: o,
         st: Mutex::new(PortState {
             owner: p.pid(),
+            data: None,
             links: vec![p.pid()],
             stdin: Some(in_w),
             stdout: Some(out_r),
@@ -375,7 +447,7 @@ pub fn open_port(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm, Exc
         .unwrap_or_else(|e| e.into_inner())
         .insert(id, port);
     let pt = Eterm::from_port(id);
-    p.links.push(pt);
+    p.add_link(pt, None);
     p.ports.push(id);
     wake_io();
     Ok(pt)
@@ -388,14 +460,24 @@ pub fn open_port(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm, Exc
 /// `{Port, eof}` (with `eof`) or closes the port with reason `normal`, which sends the
 /// owner `{'EXIT', Port, normal}`. The descriptors are never closed or made non-blocking:
 /// they are the OS process's own (normally stdin/stdout).
-fn open_fd_port(p: &mut Process, o: PortOpts, fd_in: Option<i32>, fd_out: Option<i32>) -> Eterm {
+fn open_fd_port(
+    p: &mut Process,
+    o: PortOpts,
+    name: String,
+    fd_in: Option<i32>,
+    fd_out: Option<i32>,
+) -> Eterm {
     let t = table();
     let id = t.next.fetch_add(1, Ordering::Relaxed);
     let port = Arc::new(Port {
         id,
+        name,
+        bytes_in: AtomicU64::new(0),
+        bytes_out: AtomicU64::new(0),
         opts: o,
         st: Mutex::new(PortState {
             owner: p.pid(),
+            data: None,
             links: vec![p.pid()],
             stdin: None,
             stdout: None,
@@ -427,7 +509,7 @@ fn open_fd_port(p: &mut Process, o: PortOpts, fd_in: Option<i32>, fd_out: Option
         }
     }
     let pt = Eterm::from_port(id);
-    p.links.push(pt);
+    p.add_link(pt, None);
     p.ports.push(id);
     pt
 }
@@ -475,9 +557,7 @@ fn fd_reader(pt: &Arc<Port>, fd: i32) {
         drop(st);
         let port = Eterm::from_port(pt.id);
         if pt.opts.eof {
-            scheduler::send_external(owner, |f| {
-                heap::make_tuple(f, &[port, crate::atom!("eof")])
-            });
+            scheduler::send_external(owner, |f| heap::make_tuple(f, &[port, crate::atom!("eof")]));
         } else {
             close(pt, Eterm::NORMAL);
         }
@@ -511,6 +591,136 @@ pub fn may_deliver() -> bool {
         })
 }
 
+pub fn internal_open_port(p: &mut Process, args: &[Eterm]) -> BifResult {
+    Ok(open_port_checked(p, args[0], args[1]).unwrap_or_else(|error| error.reason))
+}
+
+pub fn internal_close(p: &mut Process, args: &[Eterm]) -> BifResult {
+    Ok(if port_close(p, args[0]).is_ok() {
+        Eterm::TRUE
+    } else {
+        Eterm::BADARG
+    })
+}
+
+pub fn internal_connect(p: &mut Process, args: &[Eterm]) -> BifResult {
+    Ok(if port_connect(p, args[0], args[1]).is_ok() {
+        Eterm::TRUE
+    } else {
+        Eterm::BADARG
+    })
+}
+
+pub fn internal_command(p: &mut Process, args: &[Eterm]) -> BifResult {
+    let mut options = args[2];
+    let mut force = false;
+    while options.is_cons() {
+        match options.head() {
+            head if head == crate::atom!("force") => force = true,
+            head if head == crate::atom!("nosuspend") => {}
+            _ => return Ok(crate::atom!("badopt")),
+        }
+        options = options.tail();
+    }
+    if !options.is_nil() {
+        return Ok(crate::atom!("badopt"));
+    }
+    let port = port_id(args[0]);
+    if force && is_open(port) {
+        // The supported drivers do not advertise ERL_DRV_FLAG_SOFT_BUSY.
+        return Ok(crate::atom!("notsup"));
+    }
+    Ok(if port_command(p, port, args[1]).is_ok() {
+        Eterm::TRUE
+    } else {
+        Eterm::BADARG
+    })
+}
+
+/// The runtime's native fd and spawn drivers expose byte I/O and have no call or
+/// control entry point. OTP returns badarg for both operations on these drivers.
+pub fn internal_driver_request(_: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(Eterm::BADARG)
+}
+
+const INFO_KEYS: &[&str] = &[
+    "name",
+    "links",
+    "id",
+    "connected",
+    "input",
+    "output",
+    "os_pid",
+];
+
+fn info_value(p: &mut Process, port: &Port, state: &PortState, key: &str) -> Option<Eterm> {
+    let value = match key {
+        "name" => heap::make_bytelist(p, port.name.as_bytes()),
+        "links" => heap::make_list(p, &state.links),
+        "id" => heap::make_int_i128(p, i128::from(port.id)),
+        "connected" => state.owner,
+        "input" => heap::make_int_i128(p, i128::from(port.bytes_in.load(Ordering::Relaxed))),
+        "output" => heap::make_int_i128(p, i128::from(port.bytes_out.load(Ordering::Relaxed))),
+        "os_pid" => state.child.as_ref().map_or(Eterm::UNDEFINED, |child| {
+            heap::make_int(p, i64::from(child.id()))
+        }),
+        "memory" => heap::make_int_i128(
+            p,
+            (size_of::<Port>()
+                + port.name.capacity()
+                + state.links.capacity() * size_of::<Eterm>()
+                + state.inbuf.capacity()
+                + state.out.capacity()) as i128,
+        ),
+        "queue_size" => heap::make_int_i128(p, state.out.len() as i128),
+        "monitors" => Eterm::NIL,
+        "locking" => crate::atom!("driver_level"),
+        "parallelism" => Eterm::from_bool(port.opts.parallelism),
+        _ => return None,
+    };
+    Some(value)
+}
+
+pub fn internal_info(p: &mut Process, args: &[Eterm]) -> BifResult {
+    let id = args[0];
+    if !id.is_atom() && !id.is_local_port() {
+        if id.is_port() && crate::term::node_of(id) == crate::term::local_node() {
+            return Ok(Eterm::UNDEFINED);
+        }
+        return Ok(if args.len() == 1 {
+            Eterm::BADARG
+        } else {
+            crate::atom!("badtype")
+        });
+    }
+    let id = port_id(id);
+    let Some(port) = get(id) else {
+        return Ok(Eterm::UNDEFINED);
+    };
+    let state = port.st.lock().unwrap_or_else(|e| e.into_inner());
+    if state.closed {
+        return Ok(Eterm::UNDEFINED);
+    }
+    if let Some(&key) = args.get(1) {
+        if key == crate::atom!("registered_name") {
+            return Ok(scheduler::registered_name(id)
+                .map_or(Eterm::NIL, |name| heap::make_tuple(p, &[key, name])));
+        }
+        let Some(name) = crate::atom::name(key.atom_id()).filter(|_| key.is_atom()) else {
+            return Ok(Eterm::BADARG);
+        };
+        return Ok(info_value(p, &port, &state, name)
+            .map_or(Eterm::BADARG, |value| heap::make_tuple(p, &[key, value])));
+    }
+    let mut result = Eterm::NIL;
+    for &key in INFO_KEYS.iter().rev() {
+        let value = info_value(p, &port, &state, key).expect("standard port information item");
+        let pair = heap::make_tuple(p, &[crate::atom::atom(key), value]);
+        result = heap::make_cons(p, pair, result);
+    }
+    Ok(result)
+}
+
 // ------------------------------------------------------------------------------------------
 // Commands
 // ------------------------------------------------------------------------------------------
@@ -542,14 +752,13 @@ fn enqueue_command(port: &Port, data: Eterm) -> Result<(), Exc> {
         drop(w);
         if let Err(errno) = r {
             // Like the fd driver: a failed write (e.g. EPIPE) closes the port.
-            let reason = if errno == 32 {
-                crate::atom!("epipe")
-            } else {
-                crate::atom!("eio")
-            };
+            let reason = crate::os_error::atom(&std::io::Error::from_raw_os_error(errno));
             if let Some(pt) = get(Eterm::from_port(port.id)) {
                 close(&pt, reason);
             }
+        } else {
+            port.bytes_out
+                .fetch_add(bytes.len() as u64, Ordering::Relaxed);
         }
         return Ok(());
     }
@@ -557,6 +766,8 @@ fn enqueue_command(port: &Port, data: Eterm) -> Result<(), Exc> {
         return Err(Exc::badarg());
     }
     st.out.extend(framed);
+    port.bytes_out
+        .fetch_add(bytes.len() as u64, Ordering::Relaxed);
     drop(st);
     wake_io();
     Ok(())
@@ -564,18 +775,20 @@ fn enqueue_command(port: &Port, data: Eterm) -> Result<(), Exc> {
 
 /// `port_command(Port, Data)`.
 pub fn port_command(_p: &mut Process, port: Eterm, data: Eterm) -> Result<(), Exc> {
+    let port = port_id(port);
     let pt = get(port).ok_or_else(Exc::badarg)?;
     enqueue_command(&pt, data)
 }
 
 /// `port_close(Port)`.
 pub fn port_close(p: &mut Process, port: Eterm) -> Result<(), Exc> {
+    let port = port_id(port);
     let pt = get(port).ok_or_else(Exc::badarg)?;
     {
         let mut st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
         st.links.retain(|l| *l != p.pid());
     }
-    p.links.retain(|l| *l != port);
+    p.remove_link(port);
     p.ports.retain(|x| *x != pt.id);
     close(&pt, Eterm::NORMAL);
     Ok(())
@@ -583,6 +796,7 @@ pub fn port_close(p: &mut Process, port: Eterm) -> Result<(), Exc> {
 
 /// `port_connect(Port, Pid)`.
 pub fn port_connect(_p: &mut Process, port: Eterm, pid: Eterm) -> Result<(), Exc> {
+    let port = port_id(port);
     let pt = get(port).ok_or_else(Exc::badarg)?;
     if !pid.is_local_pid() {
         return Err(Exc::badarg());
@@ -682,6 +896,7 @@ fn close(pt: &Arc<Port>, reason: Eterm) {
             return;
         }
         st.closed = true;
+        st.data = None;
         st.stdin = None;
         st.stdout = None;
         if let Some(c) = st.child.take() {
@@ -699,6 +914,9 @@ fn close(pt: &Arc<Port>, reason: Eterm) {
         .unwrap_or_else(|e| e.into_inner())
         .remove(&pt.id);
     let me = Eterm::from_port(pt.id);
+    if let Some(name) = scheduler::registered_name(me) {
+        scheduler::unregister_name_of(name, me);
+    }
     for l in links {
         scheduler::send_exit(me, l, reason, true);
     }
@@ -710,6 +928,8 @@ fn close(pt: &Arc<Port>, reason: Eterm) {
 // ------------------------------------------------------------------------------------------
 
 fn deliver_data(pt: &Port, owner: Eterm, payload: &[u8]) {
+    pt.bytes_in
+        .fetch_add(payload.len() as u64, Ordering::Relaxed);
     let port = Eterm::from_port(pt.id);
     let binary = pt.opts.binary;
     scheduler::send_external(owner, |f: &mut HeapFrag| {
@@ -724,6 +944,8 @@ fn deliver_data(pt: &Port, owner: Eterm, payload: &[u8]) {
 }
 
 fn deliver_line(pt: &Port, owner: Eterm, line: &[u8], eol: bool) {
+    pt.bytes_in
+        .fetch_add((line.len() + usize::from(eol)) as u64, Ordering::Relaxed);
     let port = Eterm::from_port(pt.id);
     let binary = pt.opts.binary;
     scheduler::send_external(owner, |f: &mut HeapFrag| {

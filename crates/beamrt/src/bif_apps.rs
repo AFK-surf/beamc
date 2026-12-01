@@ -114,13 +114,19 @@ pub fn float_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
 // Time
 // ------------------------------------------------------------------------------------------
 
+const NATIVE_TIME_TICKS: i64 = 1_000_000_000;
+
+pub fn native_time_unit(_: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(Eterm::small(NATIVE_TIME_TICKS))
+}
+
 /// Ticks per second of a time unit (`erlang:convert_time_unit/3`): the symbolic units,
 /// their deprecated plural forms, and positive integers. `native` and `perf_counter` are
 /// nanoseconds in beamrt.
 fn unit_ticks(u: Eterm) -> Option<Int> {
     if u.is_atom() {
         let v: i64 = match atom::name(u.atom_id())? {
-            "native" | "perf_counter" | "nanosecond" | "nano_seconds" => 1_000_000_000,
+            "native" | "perf_counter" | "nanosecond" | "nano_seconds" => NATIVE_TIME_TICKS,
             "microsecond" | "micro_seconds" => 1_000_000,
             "millisecond" | "milli_seconds" => 1_000,
             "second" | "seconds" => 1,
@@ -313,15 +319,40 @@ pub fn localtime(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(datetime_term(p, local_datetime(unix_secs())))
 }
 
+pub fn date(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let [year, month, day, ..] = local_datetime(unix_secs()).map(Eterm::small);
+    Ok(heap::make_tuple(p, &[year, month, day]))
+}
+
+pub fn time(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let [.., hour, minute, second] = local_datetime(unix_secs()).map(Eterm::small);
+    Ok(heap::make_tuple(p, &[hour, minute, second]))
+}
+
+fn datetime_seconds([year, month, day, hour, minute, second]: DateTime) -> i64 {
+    days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second
+}
+
+pub fn posixtime_to_universaltime(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let seconds = Int::from_term(x[0])
+        .and_then(|n| n.to_i64())
+        .ok_or_else(Exc::badarg)?;
+    Ok(datetime_term(p, utc_datetime(seconds)))
+}
+
+pub fn universaltime_to_posixtime(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let dt = parse_datetime(x[0])
+        .filter(|d| (1600..i64::from(i32::MAX)).contains(&d[0]))
+        .ok_or_else(Exc::badarg)?;
+    Ok(heap::make_int(p, datetime_seconds(dt)))
+}
+
 /// `erlang:universaltime_to_localtime/1`.
 pub fn universaltime_to_localtime(p: &mut Process, x: &[Eterm]) -> BifResult {
     let dt = parse_datetime(x[0]).ok_or_else(Exc::badarg)?;
     let _ = i32::try_from(dt[0].checked_sub(1900).ok_or_else(Exc::badarg)?)
         .map_err(|_| Exc::badarg())?;
-    let secs = days_from_civil(dt[0], dt[1], dt[2])
-        .checked_mul(86_400)
-        .and_then(|s| s.checked_add(dt[3] * 3600 + dt[4] * 60 + dt[5]))
-        .ok_or_else(Exc::badarg)?;
+    let secs = datetime_seconds(dt);
     Ok(datetime_term(p, local_datetime(secs)))
 }
 
@@ -350,9 +381,232 @@ pub fn localtime_to_universaltime(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(datetime_term(p, utc_datetime(secs)))
 }
 
+pub fn isatty(_: &mut Process, x: &[Eterm]) -> BifResult {
+    let fd = match atom::name(x[0].atom_id()).filter(|_| x[0].is_atom()) {
+        Some("stdin") => libc::STDIN_FILENO,
+        Some("stdout") => libc::STDOUT_FILENO,
+        Some("stderr") => libc::STDERR_FILENO,
+        _ => return Err(Exc::badarg()),
+    };
+    Ok(Eterm::from_bool(unsafe { libc::isatty(fd) } != 0))
+}
+
+pub fn bin_is_7bit(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if !x[0].is_binary() {
+        return Ok(Eterm::FALSE);
+    }
+    let bytes = crate::binary::as_bytes(x[0]).map_or_else(
+        || std::borrow::Cow::Owned(crate::binary::to_bytes(x[0])),
+        std::borrow::Cow::Borrowed,
+    );
+    crate::bif::charge(p, (bytes.len() / 256) as i64);
+    Ok(Eterm::from_bool(bytes.is_ascii()))
+}
+
+// string's parsers consume a numeric prefix and return the exact Erlang tail,
+// which can be an improper list. Whole-string BIFs validate their entire input.
+fn ascii_head(list: Eterm) -> Option<u8> {
+    list.is_cons()
+        .then(|| list.head().as_small())
+        .flatten()
+        .and_then(|value| u8::try_from(value).ok())
+}
+
+fn take_sign(list: &mut Eterm, out: &mut String) {
+    if let Some(sign @ (b'+' | b'-')) = ascii_head(*list) {
+        out.push(char::from(sign));
+        *list = list.tail();
+    }
+}
+
+fn take_digits(list: &mut Eterm, radix: u32, out: &mut String) -> bool {
+    let start = out.len();
+    while let Some(digit) = ascii_head(*list)
+        .map(char::from)
+        .filter(|d| d.is_digit(radix))
+    {
+        out.push(digit);
+        *list = list.tail();
+    }
+    out.len() != start
+}
+
+// OTP's small-integer parsing bound, indexed by radix. The Erlang wrapper
+// handles inputs beyond this bound with its separate big-integer algorithm.
+const SMALL_DIGITS: [usize; 35] = [
+    59, 37, 29, 25, 22, 21, 19, 18, 17, 17, 16, 15, 15, 15, 14, 14, 14, 13, 13, 13, 13, 13, 12, 12,
+    12, 12, 12, 12, 12, 11, 11, 11, 11, 11, 11,
+];
+
+fn small_integer_radix(term: Eterm) -> Option<(u32, usize)> {
+    let radix = term.as_small().filter(|r| (2..=36).contains(r))? as u32;
+    Some((radix, SMALL_DIGITS[radix as usize - 2]))
+}
+
+pub fn binary_to_integer_small(_: &mut Process, args: &[Eterm]) -> BifResult {
+    let Some((radix, max)) = small_integer_radix(args[1]) else {
+        return Ok(Eterm::BADARG);
+    };
+    if !args[0].is_binary() {
+        return Ok(Eterm::BADARG);
+    }
+    let bytes = crate::binary::as_bytes(args[0]).map_or_else(
+        || std::borrow::Cow::Owned(crate::binary::to_bytes(args[0])),
+        std::borrow::Cow::Borrowed,
+    );
+    let (negative, digits) = match bytes.as_ref() {
+        [b'-', tail @ ..] => (true, tail),
+        [b'+', tail @ ..] => (false, tail),
+        slice => (false, slice),
+    };
+    if digits.is_empty() {
+        return Ok(Eterm::BADARG);
+    }
+    let digits = &digits[digits.iter().take_while(|&&byte| byte == b'0').count()..];
+    if digits.len() > max {
+        return Ok(a("big"));
+    }
+    let mut value = 0;
+    for &byte in digits {
+        let Some(digit) = char::from(byte).to_digit(radix) else {
+            return Ok(Eterm::BADARG);
+        };
+        value = value * i64::from(radix) + i64::from(digit);
+    }
+    Ok(Eterm::small(if negative { -value } else { value }))
+}
+
+pub fn list_to_integer_prefix(p: &mut Process, args: &[Eterm]) -> BifResult {
+    let mut rest = args[0];
+    if rest.is_nil() {
+        return Ok(a("no_integer"));
+    }
+    if !rest.is_cons() {
+        return Ok(a("not_a_list"));
+    }
+    let Some((radix, max)) = small_integer_radix(args[1]) else {
+        return Ok(Eterm::BADARG);
+    };
+    let negative = ascii_head(rest) == Some(b'-');
+    if matches!(ascii_head(rest), Some(b'-' | b'+')) {
+        rest = rest.tail();
+    }
+    let mut leading_zeroes = false;
+    while ascii_head(rest) == Some(b'0') {
+        leading_zeroes = true;
+        rest = rest.tail();
+    }
+    let mut count = 0;
+    let mut value = 0;
+    while let Some(digit) = ascii_head(rest).and_then(|b| char::from(b).to_digit(radix)) {
+        if count == max {
+            return Ok(a("big"));
+        }
+        value = value * i64::from(radix) + i64::from(digit);
+        rest = rest.tail();
+        count += 1;
+    }
+    if count == 0 && (!leading_zeroes || rest.is_cons() && !rest.head().is_small()) {
+        return Ok(a("no_integer"));
+    }
+    let value = Eterm::small(if negative { -value } else { value });
+    Ok(heap::make_tuple(p, &[value, rest]))
+}
+
+fn float_prefix(mut list: Eterm) -> Option<(f64, Eterm)> {
+    let mut text = String::new();
+    take_sign(&mut list, &mut text);
+    if !take_digits(&mut list, 10, &mut text) || !matches!(ascii_head(list), Some(b'.' | b',')) {
+        return None;
+    }
+    text.push('.');
+    list = list.tail();
+    if !take_digits(&mut list, 10, &mut text) {
+        return None;
+    }
+    if matches!(ascii_head(list), Some(b'e' | b'E')) {
+        let mut rest = list.tail();
+        let len = text.len();
+        text.push('e');
+        take_sign(&mut rest, &mut text);
+        if take_digits(&mut rest, 10, &mut text) {
+            list = rest;
+        } else {
+            text.truncate(len);
+        }
+    }
+    let value: f64 = text.parse().ok()?;
+    value.is_finite().then_some((value, list))
+}
+
+pub fn list_to_float_prefix(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let list = x[0];
+    if !list.is_list() {
+        return Ok(heap::make_tuple(p, &[Eterm::ERROR, a("not_a_list")]));
+    }
+    Ok(match float_prefix(list) {
+        Some((value, rest)) => {
+            let value = heap::make_float(p, value);
+            heap::make_tuple(p, &[value, rest])
+        }
+        None => heap::make_tuple(p, &[Eterm::ERROR, a("no_float")]),
+    })
+}
+
 // ------------------------------------------------------------------------------------------
 // Terms
 // ------------------------------------------------------------------------------------------
+
+pub fn term_to_string(p: &mut Process, args: &[Eterm]) -> BifResult {
+    let limit = if args[1] == Eterm::UNDEFINED {
+        i32::MAX as usize
+    } else {
+        args[1]
+            .as_small()
+            .filter(|&limit| (2..i64::from(i32::MAX)).contains(&limit))
+            .ok_or_else(Exc::badarg)? as usize
+    };
+    let text = crate::term::diagnostic_format(args[0], limit);
+    Ok(heap::make_bytelist(p, text.as_bytes()))
+}
+
+pub fn term_type(_: &mut Process, args: &[Eterm]) -> BifResult {
+    let term = args[0];
+    let name = if term.is_small() {
+        "fixnum"
+    } else if term.is_atom() {
+        "atom"
+    } else if term.is_local_pid() {
+        "pid"
+    } else if term.is_local_port() {
+        "port"
+    } else if term.is_cons() {
+        "list"
+    } else if term.is_nil() {
+        "nil"
+    } else if term.is_boxed() {
+        match term.subtag() {
+            abi::HDR_TUPLE => "tuple",
+            abi::HDR_FUN => "fun",
+            abi::HDR_EXPORT => "export",
+            abi::HDR_MAP => crate::map::term_type(term),
+            abi::HDR_REFC_BIN => "refc_binary",
+            abi::HDR_HEAP_BIN => "heap_binary",
+            abi::HDR_SUB_BIN => "sub_binary",
+            abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG => "bignum",
+            abi::HDR_REF | abi::HDR_RESOURCE_BIN => "reference",
+            abi::HDR_EXT_REF => "external_reference",
+            abi::HDR_EXT_PID => "external_pid",
+            abi::HDR_EXT_PORT => "external_port",
+            abi::HDR_FLOAT => "hfloat",
+            abi::HDR_NATIVE_RECORD => "record",
+            _ => return Err(Exc::badarg()),
+        }
+    } else {
+        return Err(Exc::badarg());
+    };
+    Ok(a(name))
+}
 
 /// `erlang:is_integer(Term, LB, UB)` (OTP 29 guard BIF).
 pub fn is_integer3(_: &mut Process, x: &[Eterm]) -> BifResult {
@@ -544,6 +798,94 @@ pub fn md5(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(heap::make_binary(p, &crate::dist::md5::md5(&bytes)))
 }
 
+pub fn md5_init(p: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(heap::make_binary(
+        p,
+        &crate::dist::md5::Context::new().encode(),
+    ))
+}
+
+fn md5_context(arg: Eterm) -> Result<crate::dist::md5::Context, Exc> {
+    if !arg.is_binary() {
+        return Err(Exc::badarg());
+    }
+    let bytes = crate::binary::to_bytes(arg);
+    crate::dist::md5::Context::decode(&bytes).ok_or_else(Exc::badarg)
+}
+
+pub fn md5_update(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let mut state = md5_context(x[0])?;
+    let bytes = iodata(x[1])?;
+    crate::bif::charge(p, (bytes.len() / 256) as i64);
+    state.update(&bytes);
+    Ok(heap::make_binary(p, &state.encode()))
+}
+
+pub fn md5_final(p: &mut Process, x: &[Eterm]) -> BifResult {
+    Ok(heap::make_binary(p, &md5_context(x[0])?.finish()))
+}
+
+fn checksum_combine(x: &[Eterm], combine: fn(u32, u32, u64) -> u32) -> BifResult {
+    let len = Int::from_term(x[2])
+        .and_then(|value| value.to_i64())
+        .and_then(|value| u64::try_from(value).ok())
+        .ok_or_else(Exc::badarg)?;
+    let value = combine(checksum_arg(x[0])?, checksum_arg(x[1])?, len);
+    Ok(Eterm::small(i64::from(value)))
+}
+
+pub fn crc32_combine(_: &mut Process, x: &[Eterm]) -> BifResult {
+    checksum_combine(x, zlib_rs::crc32::crc32_combine)
+}
+
+pub fn adler32_combine(_: &mut Process, x: &[Eterm]) -> BifResult {
+    checksum_combine(x, zlib_rs::adler32::adler32_combine)
+}
+
+pub fn warning_map(_: &mut Process, _: &[Eterm]) -> BifResult {
+    Ok(a("warning"))
+}
+
+pub fn is_builtin(_: &mut Process, x: &[Eterm]) -> BifResult {
+    let [module, function, arity] = [x[0], x[1], x[2]];
+    if !module.is_atom() || !function.is_atom() || !arity.is_small() {
+        return Err(Exc::badarg());
+    }
+    let n = arity.small_value();
+    Ok(Eterm::from_bool(
+        (0..=255).contains(&n)
+            && (crate::bif::lookup(module, function, n as usize).is_some()
+                || crate::exports::is_apply(module, function, n as u64)),
+    ))
+}
+
+pub fn bump_reductions(p: &mut Process, x: &[Eterm]) -> BifResult {
+    let count = x[0]
+        .as_small()
+        .filter(|&n| n >= 0)
+        .ok_or_else(Exc::badarg)?;
+    crate::bif::charge(p, count.min(abi::CONTEXT_REDS));
+    Ok(Eterm::TRUE)
+}
+
+pub fn now(p: &mut Process, _: &[Eterm]) -> BifResult {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let wall = (now_ns().max(0) / 1000) as u64;
+    let micros = LAST.update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+        wall.max(last.saturating_add(1))
+    });
+    let micros = wall.max(micros.saturating_add(1));
+    Ok(heap::make_tuple(
+        p,
+        &[
+            Eterm::small((micros / 1_000_000_000_000) as i64),
+            Eterm::small((micros / 1_000_000 % 1_000_000) as i64),
+            Eterm::small((micros % 1_000_000) as i64),
+        ],
+    ))
+}
+
 // ------------------------------------------------------------------------------------------
 // Code, funs, processes
 // ------------------------------------------------------------------------------------------
@@ -693,7 +1035,56 @@ pub fn port_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 pub fn ref_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
+    if let Some(resource) = x[0].resource_ref() {
+        unsafe { crate::nif::resource::serial_id(resource) };
+    }
     printed(p, x[0], x[0].is_ref())
+}
+
+fn local_id_parts(term: Eterm, tag: &str) -> Result<Vec<u64>, Exc> {
+    let text = crate::bif::text_of(term)
+        .filter(|_| term.is_list())
+        .ok_or_else(Exc::badarg)?;
+    let body = text
+        .strip_prefix(tag)
+        .and_then(|s| s.strip_suffix('>'))
+        .and_then(|s| s.strip_prefix("0."))
+        .ok_or_else(Exc::badarg)?;
+    body.split('.')
+        .map(|part| {
+            if part.is_empty() || !part.bytes().all(|c| c.is_ascii_digit()) {
+                return Err(Exc::badarg());
+            }
+            part.parse::<u64>().map_err(|_| Exc::badarg())
+        })
+        .collect()
+}
+
+pub fn list_to_port(_: &mut Process, x: &[Eterm]) -> BifResult {
+    match local_id_parts(x[0], "#Port<")?.as_slice() {
+        [id] if *id < (1u64 << (64 - abi::IMMED2_SHIFT)) => Ok(Eterm::from_port(*id)),
+        _ => Err(Exc::badarg()),
+    }
+}
+
+pub fn list_to_ref(p: &mut Process, x: &[Eterm]) -> BifResult {
+    match local_id_parts(x[0], "#Ref<")?.as_slice() {
+        [owner, id] => Ok(heap::make_ref(p, *id, *owner)),
+        [high, mid, low]
+            if *high < (1 << 14) && *mid <= u64::from(u32::MAX) && *low < (1 << 18) =>
+        {
+            let id = (high << 50) | (mid << 18) | low;
+            let Some(resource) = crate::nif::resource::acquire_ref(id) else {
+                return Ok(heap::make_ref(p, id, 0));
+            };
+            unsafe {
+                let term = crate::nif_bridge::make_resource(p, resource);
+                crate::nif::resource::release(resource);
+                Ok(term)
+            }
+        }
+        _ => Err(Exc::badarg()),
+    }
 }
 
 pub fn fun_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
@@ -889,6 +1280,12 @@ pub fn dt_spread_tag(_: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(Eterm::TRUE)
 }
 
+/// Tracing tags are disabled in beamrt; restore the value returned by dt_spread_tag.
+pub fn dt_restore_tag(_: &mut Process, x: &[Eterm]) -> BifResult {
+    bool_arg(x[0])?;
+    Ok(Eterm::TRUE)
+}
+
 /// `init:get_arguments/0`: a standalone executable has no emulator flags.
 pub fn init_get_arguments(_: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(Eterm::NIL)
@@ -958,6 +1355,8 @@ pub fn statistics(p: &mut Process, x: &[Eterm]) -> BifResult {
     };
     Ok(match item {
         Some("wall_clock") => two(p, ms, 0),
+        Some("scheduler_wall_time") => crate::scheduler_diag::statistics(p, false),
+        Some("scheduler_wall_time_all") => crate::scheduler_diag::statistics(p, true),
         Some("runtime") => {
             let cpu = process_cpu_ms();
             two(p, cpu, 0)
@@ -1005,10 +1404,13 @@ fn process_cpu_ms() -> i64 {
 static BACKTRACE_DEPTH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(8);
 
 /// `erlang:system_flag/2` (the flags libraries set at startup); returns the old value.
-pub fn system_flag(_: &mut Process, x: &[Eterm]) -> BifResult {
+pub fn system_flag(p: &mut Process, x: &[Eterm]) -> BifResult {
     use std::sync::atomic::Ordering;
     let v = x[1].as_small();
     match atom::name(x[0].atom_id()).filter(|_| x[0].is_atom()) {
+        Some("scheduler_wall_time") if x[1].is_boolean() => {
+            crate::scheduler_diag::set_wall_time(p, &x[1..])
+        }
         Some("backtrace_depth") => {
             let n = v.filter(|n| *n >= 0).ok_or_else(Exc::badarg)?;
             Ok(Eterm::small(

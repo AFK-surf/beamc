@@ -41,6 +41,8 @@ pub struct ResourceHdr {
     pub offheap: OffHeapHeader,
     pub rtype: *const ResourceType,
     pub size: usize,
+    pub(crate) ref_id: u64,
+    in_ref_table: std::sync::atomic::AtomicBool,
     /// Monitors owned by this resource (`enif_monitor_process`).
     pub(crate) monitors: *mut Mutex<Vec<ErlNifMonitor>>,
 }
@@ -133,6 +135,8 @@ pub unsafe fn alloc(rtype: *const ResourceType, size: usize) -> *mut c_void {
             },
             rtype,
             size,
+            ref_id: crate::scheduler::new_ref_id(),
+            in_ref_table: std::sync::atomic::AtomicBool::new(false),
             monitors: core::ptr::null_mut(),
         });
         (*rtype).live.fetch_add(1, Ordering::AcqRel);
@@ -179,6 +183,47 @@ pub unsafe fn release(hdr: *mut ResourceHdr) {
     unsafe { crate::heap::offheap_decref(hdr.cast()) }
 }
 
+fn ref_table() -> &'static Mutex<HashMap<u64, usize>> {
+    static REFS: OnceLock<Mutex<HashMap<u64, usize>>> = OnceLock::new();
+    REFS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Publishes a magic reference's id when it leaves the opaque term as text or
+/// ETF. The table keeps no resource reference and is cleared on destruction.
+pub(crate) unsafe fn serial_id(hdr: *mut ResourceHdr) -> u64 {
+    let resource = &*hdr;
+    if !resource.in_ref_table.load(Ordering::Acquire) {
+        let mut refs = ref_table().lock().unwrap_or_else(|e| e.into_inner());
+        refs.insert(resource.ref_id, hdr as usize);
+        resource.in_ref_table.store(true, Ordering::Release);
+    }
+    resource.ref_id
+}
+
+/// Takes one reference to a published resource if its last owner is still live.
+/// A destructor also takes the table lock before freeing the object, so the
+/// transition from zero to dead cannot race with acquisition.
+pub(crate) fn acquire_ref(id: u64) -> Option<*mut ResourceHdr> {
+    let refs = ref_table().lock().unwrap_or_else(|e| e.into_inner());
+    let hdr = *refs.get(&id)? as *mut ResourceHdr;
+    let keep = unsafe { &(*hdr).offheap.refc }
+        .try_update(Ordering::Acquire, Ordering::Relaxed, |count| {
+            count.checked_add(1).filter(|_| count != 0)
+        })
+        .is_ok();
+    keep.then_some(hdr)
+}
+
+pub(crate) fn format_ref(f: &mut impl std::fmt::Write, id: u64) -> std::fmt::Result {
+    write!(
+        f,
+        "#Ref<0.{}.{}.{}>",
+        id >> 50,
+        (id >> 18) as u32,
+        id & ((1 << 18) - 1)
+    )
+}
+
 /// `OffHeapHeader::destroy` of resources: destructor, monitors, free.
 ///
 /// # Safety
@@ -187,6 +232,12 @@ unsafe fn destroy_resource(h: *mut OffHeapHeader) {
     let hdr = h as *mut ResourceHdr;
     // SAFETY: the last reference is gone; `hdr` came from `alloc`.
     unsafe {
+        if (*hdr).in_ref_table.load(Ordering::Acquire) {
+            ref_table()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(*hdr).ref_id);
+        }
         let rtype = &*(*hdr).rtype;
         if let Some(dtor) = rtype.callbacks().dtor {
             let mut env = ErlNifEnv::new(EnvKind::Callback);

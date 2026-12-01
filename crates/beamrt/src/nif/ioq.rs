@@ -22,10 +22,69 @@ impl Drop for Chunk {
 }
 
 /// `ErlNifIOQueue`.
+#[derive(Default)]
 pub struct ErlNifIOQueue {
     chunks: VecDeque<Chunk>,
     size: usize,
     peek: Vec<SysIOVec>,
+}
+
+// Each chunk owns a reference to an immutable binary. The C peek array holds
+// borrowed addresses inside those chunks and moves with their owner.
+unsafe impl Send for ErlNifIOQueue {}
+
+impl ErlNifIOQueue {
+    pub(crate) fn len(&self) -> usize {
+        self.size
+    }
+
+    pub(crate) fn chunks(&self) -> impl Iterator<Item = &[u8]> {
+        self.chunks.iter().map(|chunk| {
+            // The queue owns the underlying binary for this borrow.
+            unsafe { core::slice::from_raw_parts(chunk.data, chunk.len) }
+        })
+    }
+
+    pub(crate) fn dequeue(&mut self, count: usize) -> bool {
+        if count > self.size {
+            return false;
+        }
+        let mut left = count;
+        while left > 0 {
+            let front = self.chunks.front_mut().expect("size accounting");
+            if front.len <= left {
+                left -= front.len;
+                self.chunks.pop_front();
+            } else {
+                front.data = front.data.wrapping_add(left);
+                front.len -= left;
+                left = 0;
+            }
+        }
+        self.size -= count;
+        true
+    }
+
+    pub(crate) fn enqueue_iovec(&mut self, term: Term, limit: usize) -> Option<Term> {
+        // The inspector owns its result and the queue takes independent references.
+        unsafe {
+            let mut tail = 0;
+            let mut iov = core::ptr::null_mut();
+            if enif_inspect_iovec(
+                core::ptr::null_mut(),
+                limit,
+                term as usize,
+                &mut tail,
+                &mut iov,
+            ) == 0
+            {
+                return None;
+            }
+            let success = enif_ioq_enqv(self, iov, 0) != 0;
+            enif_free_iovec(iov);
+            success.then_some(tail as Term)
+        }
+    }
 }
 
 #[no_mangle]
@@ -33,11 +92,7 @@ pub extern "C" fn enif_ioq_create(opts: c_int) -> *mut ErlNifIOQueue {
     if opts != 1 {
         return core::ptr::null_mut();
     }
-    Box::into_raw(Box::new(ErlNifIOQueue {
-        chunks: VecDeque::new(),
-        size: 0,
-        peek: Vec::new(),
-    }))
+    Box::into_raw(Box::default())
 }
 
 #[no_mangle]
@@ -139,22 +194,9 @@ pub unsafe extern "C" fn enif_ioq_deq(
     size: *mut usize,
 ) -> c_int {
     let q = &mut *q;
-    if count > q.size {
+    if !q.dequeue(count) {
         return 0;
     }
-    let mut left = count;
-    while left > 0 {
-        let front = q.chunks.front_mut().expect("size accounting");
-        if front.len <= left {
-            left -= front.len;
-            q.chunks.pop_front();
-        } else {
-            front.data = front.data.add(left);
-            front.len -= left;
-            left = 0;
-        }
-    }
-    q.size -= count;
     if !size.is_null() {
         *size = q.size;
     }

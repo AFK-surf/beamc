@@ -132,9 +132,24 @@ pub fn get_into(key: Term, out: &mut Heap) -> Option<Term> {
 
 /// `persistent_term:put/2`. A put of an identical value is a no-op (like ERTS).
 pub fn put(key: Term, value: Term) {
+    put_inner(key, value, false);
+}
+
+/// Inserts a key or accepts an identical value. Different existing values are
+/// rejected while holding the same writer lock as an ordinary put.
+pub fn put_new(key: Term, value: Term) -> bool {
+    put_inner(key, value, true)
+}
+
+fn put_inner(key: Term, value: Term, only_new: bool) -> bool {
+    let mut accepted = true;
     update(|cur| {
         if let Some(old) = find(cur, &KeyRef(key)) {
             if heap::eq_exact(old.term(), value) {
+                return None;
+            }
+            if only_new {
+                accepted = false;
                 return None;
             }
         }
@@ -145,6 +160,11 @@ pub fn put(key: Term, value: Term) {
         bucket.push((Key(OwnedTerm::new(key)), Arc::new(OwnedTerm::new(value))));
         Some(next)
     });
+    accepted
+}
+
+pub fn erase_all() {
+    update(|cur| (!cur.is_empty()).then(HashMap::new));
 }
 
 /// `persistent_term:erase/1`.

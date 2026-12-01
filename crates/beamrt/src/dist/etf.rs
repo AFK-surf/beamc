@@ -202,11 +202,11 @@ pub fn encode_term(t: Term, out: &mut Vec<u8>) -> Result<(), EtfError> {
         View::Resource(r) => {
             // Resources travel as opaque references (like ERTS magic refs off-node).
             let (node, creation) = local_node();
-            let p = r as u64;
+            let id = unsafe { crate::nif::resource::serial_id(r) };
             encode_ref(
                 node,
                 creation,
-                &[p as u32, (p >> 32) as u32, 0xFFFF_FFFF],
+                &[id as u32, (id >> 32) as u32, 0xFFFF_FFFF],
                 out,
             );
         }
@@ -456,6 +456,16 @@ impl<'a, 'h> Decoder<'a, 'h> {
     fn localize_ref(&mut self, node: Term, creation: u32, words: &[u32]) -> Term {
         let (ln, lc) = local_node();
         if node == ln && creation == lc {
+            if let [lo, hi, 0xFFFF_FFFF] = *words {
+                let id = u64::from(lo) | (u64::from(hi) << 32);
+                if let Some(resource) = crate::nif::resource::acquire_ref(id) {
+                    return unsafe {
+                        let term = self.heap.resource(resource);
+                        crate::nif::resource::release(resource);
+                        term
+                    };
+                }
+            }
             self.heap.local_ref(words)
         } else {
             self.heap.ext_ref(node, creation, words)

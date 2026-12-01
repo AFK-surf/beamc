@@ -19,6 +19,7 @@
 
 pub mod api;
 pub mod atom;
+pub(crate) mod builtin;
 pub mod env;
 pub mod exports;
 pub mod ffi;
@@ -421,6 +422,22 @@ fn load_static(
     load_info: Term,
 ) -> Result<Arc<NifModule>, NifLoadError> {
     install(module, None, entry, core::ptr::null_mut(), load_info)
+}
+
+/// These preloaded OTP modules have explicit on_load exports. OTP's boot
+/// invokes them before loading the kernel; beamrt owns the equivalent Rust
+/// resources and only installs libraries for modules linked in the program.
+pub(crate) fn load_preloaded() -> Result<(), NifLoadError> {
+    for (module, entry) in [
+        ("prim_file", crate::prim_file::entry()),
+        ("prim_buffer", crate::prim_buffer::entry()),
+        ("zlib", crate::zlib::entry()),
+    ] {
+        if atom::lookup(module).is_some_and(crate::program::has_module) {
+            load_static(module, entry, heap::NIL)?;
+        }
+    }
+    Ok(())
 }
 
 /// `dlopen`s a NIF shared library and binds it to `module`.

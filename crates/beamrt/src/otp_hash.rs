@@ -1,0 +1,536 @@
+//! The portable Erlang term hashes. Runtime tables use their own hash function.
+
+use crate::bif::{BifResult, Exc};
+use crate::process::Process;
+use crate::term::{Eterm, FunEntry};
+use beamc_core::abi;
+use std::num::Wrapping;
+
+type Word = Wrapping<u32>;
+const GOLDEN: Word = Wrapping(0x9e37_79b9);
+const PRIMES: [u32; 15] = [
+    268440163, 268439161, 268435459, 268436141, 268438633, 268437017, 268438039, 268437511,
+    268439627, 268440479, 268440577, 268440581, 268440593, 268440611, 268440629,
+];
+
+fn word(x: impl Into<u32>) -> Word {
+    Wrapping(x.into())
+}
+
+fn atom_hash(term: Eterm) -> Word {
+    let mut hash = 0u32;
+    if let Some(name) = crate::atom::name(term.atom_id()) {
+        for character in name.chars() {
+            let mut utf8 = [0; 4];
+            let latin = character as u8;
+            let bytes = if u32::from(character) <= 255 {
+                core::slice::from_ref(&latin)
+            } else {
+                character.encode_utf8(&mut utf8).as_bytes()
+            };
+            for &byte in bytes {
+                hash = (hash << 4).wrapping_add(u32::from(byte));
+                let high = hash & 0xf000_0000;
+                hash ^= high ^ (high >> 24);
+            }
+        }
+    }
+    word(hash)
+}
+
+fn mix(mut a: Word, mut b: Word, mut c: Word) -> (Word, Word, Word) {
+    for (left, up, right) in [(13, 8, 13), (12, 16, 5), (3, 10, 15)] {
+        a = (a - b - c) ^ (c >> left);
+        b = (b - c - a) ^ (a << up);
+        c = (c - a - b) ^ (b >> right);
+    }
+    (a, b, c)
+}
+
+fn pair(hash: Word, x: Word, y: Word, factor: u32) -> Word {
+    let base = GOLDEN * word(factor);
+    mix(base + x, base + y, hash).2
+}
+
+fn block_hash(mut hash: Word, bytes: &[u8]) -> Word {
+    let (mut a, mut b) = (GOLDEN, GOLDEN);
+    let (blocks, tail) = bytes.as_chunks::<12>();
+    let get = |b: &[u8]| {
+        word(u32::from_le_bytes(
+            b.try_into().expect("four bytes of a hash block"),
+        ))
+    };
+    for block in blocks {
+        a += get(&block[..4]);
+        b += get(&block[4..8]);
+        hash += get(&block[8..]);
+        (a, b, hash) = mix(a, b, hash);
+    }
+    hash += word(bytes.len() as u32);
+    for (index, &byte) in tail.iter().enumerate() {
+        match index {
+            0..=3 => a += word(byte) << (8 * index),
+            4..=7 => b += word(byte) << (8 * (index - 4)),
+            _ => hash += word(byte) << (8 * (index - 7)),
+        }
+    }
+    mix(a, b, hash).2
+}
+
+fn fun_entry(fun: Eterm) -> &'static FunEntry {
+    // HDR_FUN stores a pointer to the program's static closure descriptor.
+    unsafe { &*(fun.word(0) as *const FunEntry) }
+}
+
+fn number_id(term: Eterm) -> u64 {
+    if term.is_local_pid() {
+        term.pid_id()
+    } else if term.is_local_port() {
+        term.port_id()
+    } else if term.is_local_ref() {
+        term.word(0) & 0x3ffff
+    } else if let Some(header) = term.resource_ref() {
+        // The term owns this magic reference throughout hashing.
+        unsafe { (*header).ref_id & 0x3ffff }
+    } else if term.subtag() == abi::HDR_EXT_PORT {
+        let words = term.payload();
+        Eterm(words[1]).small_value() as u64
+    } else if term.is_pid() {
+        term.word_term(1).small_value() as u64
+    } else {
+        term.word_term(2).small_value() as u64
+    }
+}
+
+fn float_bits(term: Eterm) -> (u32, u32) {
+    let value = term.float_value();
+    let bits = if value == 0.0 { 0 } else { value.to_bits() };
+    ((bits >> 32) as u32, bits as u32)
+}
+
+fn magnitude(term: Eterm, small: &[u64; 1]) -> (&[u64], bool) {
+    if let Some(value) = term.as_small() {
+        (small, value < 0)
+    } else {
+        (term.payload(), term.subtag() == abi::HDR_BIGNUM_NEG)
+    }
+}
+
+fn binary_hash(hash: Word, term: Eterm, legacy: bool) -> Word {
+    let bits = crate::binary::bit_size(term);
+    let bytes = crate::binary::as_bytes(term).map_or_else(
+        || std::borrow::Cow::Owned(crate::binary::to_bytes(term)),
+        std::borrow::Cow::Borrowed,
+    );
+    let whole = (bits / 8) as usize;
+    let extra = (bits % 8) as u32;
+    if legacy {
+        let mut hash = bytes[..whole]
+            .iter()
+            .fold(hash, |h, &b| h * word(PRIMES[0]) + word(b));
+        if extra != 0 {
+            let last = word(bytes[whole] >> (8 - extra));
+            hash = (hash * word(PRIMES[0]) + last) * word(PRIMES[11]) + word(extra);
+        }
+        hash * word(PRIMES[3]) + word(whole as u32)
+    } else {
+        let base = GOLDEN * word(13u32) + hash;
+        if bits == 0 {
+            return base;
+        }
+        let hash = block_hash(base, &bytes[..whole & u32::MAX as usize]);
+        if extra == 0 {
+            hash
+        } else {
+            pair(hash, word(extra), word(bytes[whole] >> (8 - extra)), 15)
+        }
+    }
+}
+
+enum Task {
+    Term(Eterm),
+    Finish(Word, Word),
+    EndPair,
+    EndMap {
+        parent: Word,
+        header: Word,
+        outer_xor: Word,
+        legacy: bool,
+    },
+}
+
+struct Hash {
+    stack: Vec<Task>,
+    value: Word,
+    xor_pairs: Word,
+    legacy: bool,
+}
+
+impl Hash {
+    fn new(term: Eterm, legacy: bool) -> Self {
+        Self {
+            stack: vec![Task::Term(term)],
+            value: word(0u32),
+            xor_pairs: word(0u32),
+            legacy,
+        }
+    }
+
+    fn step(&mut self, task: Task) {
+        match task {
+            Task::Term(term) => self.term(term),
+            Task::Finish(prime, value) => self.value = self.value * prime + value,
+            Task::EndPair => {
+                self.xor_pairs ^= self.value;
+                self.value = word(0u32);
+            }
+            Task::EndMap {
+                parent,
+                header,
+                outer_xor,
+                legacy,
+            } => {
+                let combined = pair(header, self.xor_pairs, word(0u32), 19);
+                self.value = if legacy {
+                    parent * word(PRIMES[12]) + word(PRIMES[13]) + combined
+                } else {
+                    combined
+                };
+                self.xor_pairs = outer_xor;
+                self.legacy = legacy;
+            }
+        }
+    }
+
+    fn term(&mut self, term: Eterm) {
+        if term.is_map() {
+            self.map(term);
+        } else if term.is_cons() {
+            self.list(term);
+        } else if term.is_bitstring() {
+            self.value = binary_hash(self.value, term, self.legacy);
+        } else if term.is_tuple() {
+            self.sequence(term.arity(), term.tuple_elems());
+        } else if term.is_fun() {
+            self.function(term);
+        } else if term.is_record() {
+            self.record(term);
+        } else if self.legacy {
+            self.legacy_scalar(term);
+        } else {
+            self.modern_scalar(term);
+        }
+    }
+
+    fn sequence(&mut self, len: usize, terms: &[Eterm]) {
+        if self.legacy {
+            self.stack
+                .push(Task::Finish(word(PRIMES[8]), word(len as u32)));
+        } else {
+            self.value = pair(self.value, word(len as u32), word(0u32), 9);
+        }
+        self.stack
+            .extend(terms.iter().rev().copied().map(Task::Term));
+    }
+
+    fn map(&mut self, term: Eterm) {
+        let size = crate::map::size(term);
+        let parent = self.value;
+        let legacy = self.legacy;
+        let header = pair(
+            if legacy { word(0u32) } else { parent },
+            word(size as u32),
+            word(0u32),
+            16,
+        );
+        if size == 0 {
+            self.value = if legacy {
+                parent * word(PRIMES[12]) + word(PRIMES[13]) + header
+            } else {
+                header
+            };
+            return;
+        }
+        self.stack.push(Task::EndMap {
+            parent,
+            header,
+            outer_xor: self.xor_pairs,
+            legacy,
+        });
+        self.value = word(0u32);
+        self.xor_pairs = word(0u32);
+        self.legacy = false;
+        crate::map::for_each(term, &mut |key, value| {
+            self.stack
+                .extend([Task::EndPair, Task::Term(value), Task::Term(key)]);
+        });
+    }
+
+    fn list(&mut self, mut list: Eterm) {
+        let mut chunk = 0u32;
+        let mut count = 0;
+        while list.is_cons() {
+            let head = list.head();
+            let Some(byte) = head.as_small().and_then(|value| u8::try_from(value).ok()) else {
+                break;
+            };
+            if self.legacy {
+                self.value = self.value * word(PRIMES[1]) + word(byte);
+            } else {
+                chunk = chunk << 8 | u32::from(byte);
+                count += 1;
+                if count == 4 {
+                    self.value = pair(self.value, word(chunk), word(0u32), 4);
+                    chunk = 0;
+                    count = 0;
+                }
+            }
+            list = list.tail();
+        }
+        if count > 0 {
+            self.value = pair(self.value, word(chunk), word(0u32), 4);
+        }
+        if list.is_cons() {
+            let tail = list.tail();
+            if self.legacy && !tail.is_cons() {
+                self.stack.push(Task::Finish(word(PRIMES[7]), word(0u32)));
+            }
+            self.stack
+                .extend([Task::Term(tail), Task::Term(list.head())]);
+        } else {
+            if self.legacy {
+                self.stack.push(Task::Finish(word(PRIMES[7]), word(0u32)));
+            }
+            self.stack.push(Task::Term(list));
+        }
+    }
+
+    fn function(&mut self, term: Eterm) {
+        let legacy = self.legacy;
+        let h = self.value;
+        if term.subtag() == abi::HDR_EXPORT {
+            let arity = word(term.word_term(2).small_value() as u32);
+            let module = atom_hash(term.word_term(0));
+            let function = atom_hash(term.word_term(1));
+            self.value = if legacy {
+                ((h * word(PRIMES[10]) + arity) * word(PRIMES[0]) + module) * word(PRIMES[0])
+                    + function
+            } else {
+                pair(pair(h, arity, module, 1), function, word(0u32), 14)
+            };
+        } else {
+            let entry = fun_entry(term);
+            let module = atom_hash(Eterm(entry.module));
+            self.value = if legacy {
+                (((h * word(PRIMES[9]) + word(entry.num_free)) * word(PRIMES[0]) + module)
+                    * word(PRIMES[1])
+                    + word(entry.index))
+                    * word(PRIMES[1])
+                    + word(entry.uniq)
+            } else {
+                pair(
+                    pair(h, word(entry.num_free), module, 1),
+                    word(entry.index),
+                    word(entry.uniq),
+                    1,
+                )
+            };
+            self.stack.extend(
+                term.payload()[1..]
+                    .iter()
+                    .rev()
+                    .map(|&value| Task::Term(Eterm(value))),
+            );
+        }
+    }
+
+    fn record(&mut self, term: Eterm) {
+        let def = crate::record::desc_of(term);
+        let size = def.fields.len();
+        let definition = [def.module, def.name, Eterm::from_bool(def.exported)]
+            .into_iter()
+            .chain(def.fields.iter().copied());
+        let mut hash = Hash::new(Eterm::NIL, false);
+        hash.stack.clear();
+        let keys: Vec<_> = definition.collect();
+        hash.sequence(keys.len(), &keys);
+        while let Some(task) = hash.stack.pop() {
+            hash.step(task);
+        }
+        if self.legacy {
+            let mut fields: Vec<_> = (0..size).collect();
+            fields.sort_unstable_by_key(|&index| def.fields[index].atom_id());
+            self.stack
+                .push(Task::Finish(word(PRIMES[14]), word(size as u32 + 1)));
+            self.stack.extend(
+                fields
+                    .iter()
+                    .rev()
+                    .map(|&index| Task::Term(crate::record::value(term, index))),
+            );
+            self.stack
+                .push(Task::Finish(word(PRIMES[8]), word(size as u32 + 5)));
+            self.stack.extend(
+                fields
+                    .iter()
+                    .rev()
+                    .map(|&index| Task::Term(def.fields[index])),
+            );
+            self.stack.extend([
+                Task::Term(Eterm::from_bool(def.exported)),
+                Task::Term(def.name),
+                Task::Term(def.module),
+                Task::Term(Eterm::small(i64::from(hash.value.0))),
+            ]);
+            if size == 0 {
+                self.stack.push(Task::Term(Eterm::NIL));
+            } else {
+                let mut order = vec![0; size];
+                for (index, field) in fields.into_iter().enumerate() {
+                    order[field] = index;
+                }
+                self.stack
+                    .push(Task::Finish(word(PRIMES[8]), word(size as u32)));
+                self.stack.extend(
+                    order
+                        .into_iter()
+                        .rev()
+                        .map(|index| Task::Term(Eterm::small(index as i64))),
+                );
+            }
+        } else {
+            self.value = pair(self.value, word(size as u32), hash.value, 23);
+            self.stack.extend(
+                (0..size)
+                    .rev()
+                    .map(|index| Task::Term(crate::record::value(term, index))),
+            );
+        }
+    }
+
+    fn legacy_scalar(&mut self, term: Eterm) {
+        let h = self.value;
+        self.value = if term.is_integer() {
+            let small = [term.as_small().unwrap_or_default().unsigned_abs()];
+            let (limbs, negative) = magnitude(term, &small);
+            let mut hash = h;
+            for (index, &limb) in limbs.iter().enumerate() {
+                let len = if index + 1 == limbs.len() && limb >> 32 == 0 {
+                    4
+                } else {
+                    8
+                };
+                hash = legacy_bytes(hash, &limb.to_le_bytes()[..len], 2);
+            }
+            hash * word(PRIMES[if negative { 3 } else { 2 }])
+        } else if term.is_atom() {
+            h * word(PRIMES[0]) + atom_hash(term)
+        } else if term.is_nil() {
+            h * word(PRIMES[2]) + word(1u32)
+        } else if term.is_float() {
+            let (high, low) = float_bits(term);
+            h * word(PRIMES[5]) + word(high ^ low)
+        } else {
+            let id = number_id(term);
+            let (low, high) = (id as u32, (id >> 32) as u32);
+            if term.is_pid() {
+                legacy_bytes(h, &low.to_le_bytes(), 5) * word(PRIMES[5])
+            } else {
+                let h = if high != 0 && term.is_port() {
+                    legacy_bytes(h, &high.to_le_bytes(), 11)
+                } else {
+                    h
+                };
+                legacy_bytes(h, &low.to_le_bytes(), 9) * word(PRIMES[9])
+            }
+        };
+    }
+
+    fn modern_scalar(&mut self, term: Eterm) {
+        let mut h = self.value;
+        let zero = word(0u32);
+        if term.is_integer() {
+            let small = term.as_small();
+            if let Some(value) = small.filter(|&value| (-(1 << 27)..(1 << 27)).contains(&value)) {
+                if value < 0 {
+                    h = pair(h, word(value.unsigned_abs() as u32), zero, 1);
+                }
+                h = pair(h, word(value as u32), zero, 1);
+            } else {
+                let small = [small.unwrap_or_default().unsigned_abs()];
+                let (limbs, negative) = magnitude(term, &small);
+                for &limb in limbs {
+                    h = pair(
+                        h,
+                        word(limb as u32),
+                        word((limb >> 32) as u32),
+                        if negative { 10 } else { 11 },
+                    );
+                }
+            }
+        } else if term.is_atom() {
+            let value = atom_hash(term);
+            h = if h == zero {
+                value
+            } else {
+                pair(h, value, zero, 3)
+            };
+        } else if term.is_nil() {
+            h = if h == zero {
+                word(3_468_870_702u32)
+            } else {
+                pair(h, word(2u32), zero, 2)
+            };
+        } else if term.is_float() {
+            let (high, low) = float_bits(term);
+            h = pair(h, word(high), word(low), 12);
+        } else {
+            let value = number_id(term);
+            h = if term.is_pid() {
+                pair(h, word(value as u32), zero, 5)
+            } else if term.is_port() {
+                pair(h, word(value as u32), word((value >> 32) as u32), 6)
+            } else {
+                pair(h, word(value as u32), zero, 7)
+            };
+        }
+        self.value = h;
+    }
+}
+
+fn legacy_bytes(hash: Word, bytes: &[u8], prime: usize) -> Word {
+    bytes
+        .iter()
+        .fold(hash, |h, &byte| h * word(PRIMES[prime - 1]) + word(byte))
+}
+
+const HASH_TRAP: usize = 6;
+
+fn hash(p: &mut Process, args: &[Eterm], legacy: bool) -> BifResult {
+    let range = if let Some(term) = args.get(1) {
+        term.as_small()
+            .filter(|&value| (1..=(1i64 << 32)).contains(&value))
+            .ok_or_else(Exc::badarg)? as u64
+    } else {
+        1 << 27
+    };
+    let mut hash = crate::bif::take_trap::<Hash>(p, HASH_TRAP)
+        .map_or_else(|| Hash::new(args[0], legacy), |state| *state);
+    let mut steps = 0;
+    while let Some(task) = hash.stack.pop() {
+        hash.step(task);
+        if crate::bif::budget_chunk(p, &mut steps) {
+            return Err(crate::bif::set_trap(p, HASH_TRAP, hash));
+        }
+    }
+    let value = u64::from(hash.value.0) % range + u64::from(legacy);
+    Ok(Eterm::small(value as i64))
+}
+
+pub(crate) fn phash(p: &mut Process, args: &[Eterm]) -> BifResult {
+    hash(p, args, true)
+}
+
+pub(crate) fn phash2(p: &mut Process, args: &[Eterm]) -> BifResult {
+    hash(p, args, false)
+}
