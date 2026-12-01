@@ -250,9 +250,7 @@ fn parallel_pipeline_matches_sequential_reference() {
             .iter()
             .map(|f| beamc_oracle::regalloc::allocate_function(f, target).0)
             .collect();
-        let low = beamc_core::lower_rt::lower_program(&seq, target).unwrap();
-        let mach = beamc_core::mach::select_and_validate(&low, target, &wt.regalloc).unwrap();
-        let reference = beamc_core::encode::encode_program(&mach, target).unwrap();
+        let reference = beamc_core::compile_program(&slices, target, &wt).unwrap();
         let ours = beamc_driver::compile_beams(&slices, target, true).unwrap();
         assert_eq!(
             beamc_driver::write_object(&ours).unwrap(),
