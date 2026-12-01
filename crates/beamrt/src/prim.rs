@@ -458,29 +458,40 @@ fn bs_skip(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) ->
     true
 }
 
-fn bs_create(p: &mut Process, mut rd: Rd, nargs: usize) -> Result<Eterm, Exc> {
-    let _unit = rd.u32();
-    let nseg = rd.u32() as usize;
-    let mut ai = 0;
-    // Each pass reads directly from the immutable descriptor and x registers.
-    // The process heap is only mutated after the pass returns its output.
-    let proc = &*p;
-    let inputs = (0..nseg).map(move |_| {
-        let kind = rd.u32();
-        let unit = rd.u32();
-        let flags = rt_flags(rd.u32());
+#[derive(Clone)]
+struct BsInputs<'a> {
+    proc: &'a Process,
+    rd: Rd,
+    nargs: usize,
+    next_arg: usize,
+    remaining: usize,
+}
+
+impl Iterator for BsInputs<'_> {
+    type Item = Result<BsInput, BadArg>;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.remaining == 0 {
+            return None;
+        }
+        self.remaining -= 1;
+        let kind = self.rd.u32();
+        let unit = self.rd.u32();
+        let flags = rt_flags(self.rd.u32());
         if kind == BSK_STRING {
-            return Ok(BsInput::Literal {
-                bytes: rd.bytes(),
+            return Some(Ok(BsInput::Literal {
+                bytes: self.rd.bytes(),
                 unit,
-            });
+            }));
         }
-        rd.skip_bytes();
-        if ai + 2 > nargs {
-            return Err(BadArg);
+        self.rd.skip_bytes();
+        let i = self.next_arg;
+        if i + 2 > self.nargs {
+            return Some(Err(BadArg));
         }
-        let (value, size) = (proc.x(ai), proc.x(ai + 1));
-        ai += 2;
+        self.next_arg = i + 2;
+        let (value, size) = (self.proc.x(i), self.proc.x(i + 1));
         let (kind, size) = match kind {
             BSK_APPEND | BSK_PRIVATE_APPEND => (binary::BS_BINARY, crate::atom!("all")),
             BSK_INTEGER => (binary::BS_INTEGER, size),
@@ -489,18 +500,30 @@ fn bs_create(p: &mut Process, mut rd: Rd, nargs: usize) -> Result<Eterm, Exc> {
             BSK_UTF8 => (binary::BS_UTF8, size),
             BSK_UTF16 => (binary::BS_UTF16, size),
             BSK_UTF32 => (binary::BS_UTF32, size),
-            _ => return Err(BadArg),
+            _ => return Some(Err(BadArg)),
         };
-        Ok(BsInput::Term(BsSegment {
+        Some(Ok(BsInput::Term(BsSegment {
             kind,
             flags,
             value: value.0,
             size: size.0,
             unit,
             _pad: 0,
-        }))
-    });
+        })))
+    }
+}
 
+fn bs_create(p: &mut Process, mut rd: Rd, nargs: usize) -> Result<Eterm, Exc> {
+    let _unit = rd.u32();
+    let remaining = rd.u32() as usize;
+    // Read the descriptors and registers while the process heap is unchanged.
+    let inputs = BsInputs {
+        proc: p,
+        rd,
+        nargs,
+        next_arg: 0,
+        remaining,
+    };
     let output = binary::bs_prepare(inputs).map_err(|_| Exc::badarg())?;
     Ok(output.finish(p))
 }

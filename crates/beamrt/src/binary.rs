@@ -678,6 +678,7 @@ pub(crate) enum BsOutput {
 }
 
 impl BsOutput {
+    #[inline(always)]
     pub(crate) fn finish(self, a: &mut (impl TermAlloc + ?Sized)) -> Eterm {
         match self {
             Self::Owned(w) => w.finish(a),
@@ -700,9 +701,8 @@ pub fn bs_create<A: TermAlloc + ?Sized>(a: &mut A, segs: &[BsSegment]) -> Result
 pub(crate) fn bs_prepare(
     mut inputs: impl Iterator<Item = Result<BsInput, BadArg>> + Clone,
 ) -> Result<BsOutput, BadArg> {
-    let mut w = BitWriter::default();
     let Some(first) = inputs.next().transpose()? else {
-        return Ok(BsOutput::Owned(w));
+        return Ok(BsOutput::Owned(BitWriter::default()));
     };
     if let BsInput::Term(first) = first {
         let bin = Eterm(first.value);
@@ -716,6 +716,7 @@ pub(crate) fn bs_prepare(
             }
         }
     }
+    let mut w = BitWriter::default();
     EncodedSegment::parse(first)?.write_bits(&mut w);
     for input in inputs {
         EncodedSegment::parse(input?)?.write_bits(&mut w);
@@ -729,37 +730,54 @@ fn bs_append(
     first: BsSegment,
     tail: impl Iterator<Item = Result<BsInput, BadArg>> + Clone,
 ) -> Result<Option<BsOutput>, BadArg> {
+    // Reuse decoded segments when they fit inline. Longer tails are replayed
+    // from the immutable input stream without allocating a descriptor array.
+    let mut inline = [MaybeUninit::<EncodedSegment>::uninit(); 8];
+    let mut count = 0;
     let mut tail_bits = 0u64;
     let mut all_aligned = true;
-    let mut has_tail = false;
     for input in tail.clone() {
-        has_tail = true;
-        let bits = EncodedSegment::parse(input?)?.bits();
+        let segment = EncodedSegment::parse(input?)?;
+        if count < inline.len() {
+            inline[count].write(segment);
+        }
+        count += 1;
+        let bits = segment.bits();
         all_aligned &= bits.is_multiple_of(8);
         tail_bits = tail_bits.checked_add(bits).ok_or(BadArg)?;
     }
-    if !has_tail || !tail_bits.is_multiple_of(8) {
+    if count == 0 || !tail_bits.is_multiple_of(8) {
         return Ok(None);
     }
     let extra = (tail_bits / 8) as usize;
     // Preserve amortized append for bit segments that together form whole bytes.
-    let mut packed = BitWriter::default();
-    if !all_aligned {
-        for input in tail.clone() {
-            EncodedSegment::parse(input?)?.write_bits(&mut packed);
-        }
-    }
     let write = |dst: &mut [MaybeUninit<u8>]| {
         if all_aligned {
-            write_aligned_tail(tail, dst)
+            if count <= inline.len() {
+                let mut offset = 0;
+                for slot in &inline[..count] {
+                    // The validation loop initialized these slots.
+                    let segment = unsafe { slot.assume_init_read() };
+                    let end = offset + (segment.bits() / 8) as usize;
+                    segment.write_bytes(&mut dst[offset..end]);
+                    offset = end;
+                }
+                Ok(())
+            } else {
+                write_aligned_tail(tail.map(|input| EncodedSegment::parse(input?)), dst)
+            }
         } else {
+            let mut packed = BitWriter::default();
+            for input in tail {
+                EncodedSegment::parse(input?)?.write_bits(&mut packed);
+            }
             copy_bytes(&packed.bytes, dst);
             Ok(())
         }
     };
     let bin = Eterm(first.value);
-    let prefix = EncodedSegment::parse(BsInput::Term(first))?;
-    let size = (prefix.bits() / 8) as usize;
+    let size = bin.word(0) as usize;
+    whole_binary_size((size as u64).checked_mul(8).ok_or(BadArg)?, first.unit.max(1) as u64)?;
     let total = size.checked_add(extra).ok_or(BadArg)?;
     let bits = (total as u64).checked_mul(8).ok_or(BadArg)?;
     let rc = bin.word(REFC_BIN_BLOB - 1) as *mut RcBinary;
@@ -798,18 +816,17 @@ fn bs_append(
     }
 }
 
+#[inline(always)]
 fn copy_bytes(src: &[u8], dst: &mut [MaybeUninit<u8>]) {
-    for (byte, value) in dst.iter_mut().zip(src) {
-        byte.write(*value);
-    }
+    dst.write_copy_of_slice(src);
 }
 
 fn write_aligned_tail(
-    tail: impl Iterator<Item = Result<BsInput, BadArg>>,
+    tail: impl Iterator<Item = Result<EncodedSegment, BadArg>>,
     mut dst: &mut [MaybeUninit<u8>],
 ) -> Result<(), BadArg> {
-    for input in tail {
-        let segment = EncodedSegment::parse(input?)?;
+    for segment in tail {
+        let segment = segment?;
         let bits = segment.bits();
         if !bits.is_multiple_of(8) {
             return Err(BadArg);
@@ -831,9 +848,19 @@ fn is_default_size(t: Eterm) -> bool {
     t == crate::atom!("all") || t == crate::atom!("undefined")
 }
 
+#[inline(always)]
+fn whole_binary_size(bits: u64, unit: u64) -> Result<u64, BadArg> {
+    if bits.is_multiple_of(unit) {
+        Ok(bits)
+    } else {
+        Err(BadArg)
+    }
+}
+
 /// Maximum single integer segment size in bytes (1 GiB) to prevent OOM aborts on huge sizes.
 const MAX_INT_SEG_BYTES: usize = 1 << 30;
 
+#[derive(Clone, Copy)]
 enum EncodedSegment {
     Bits(u64, u32),
     Integer(Eterm, u64, bool),
@@ -841,6 +868,7 @@ enum EncodedSegment {
 }
 
 impl EncodedSegment {
+    #[inline(always)]
     fn parse(input: BsInput) -> Result<Self, BadArg> {
         let s = match input {
             BsInput::Term(s) => s,
@@ -869,7 +897,20 @@ impl EncodedSegment {
         Ok(match s.kind {
             BS_INTEGER => {
                 let bits = explicit.unwrap_or(8);
-                if !v.is_integer() || bits.div_ceil(8) > MAX_INT_SEG_BYTES as u64 {
+                if let Some(small) = v.as_small() {
+                    if bits <= 64 && (!little || bits.is_multiple_of(8)) {
+                        let word = small as u64;
+                        let encoded = if little && bits != 0 {
+                            word.swap_bytes() >> (64 - bits)
+                        } else {
+                            word
+                        };
+                        return Ok(Self::Bits(encoded, bits as u32));
+                    }
+                } else if !v.is_bignum() {
+                    return Err(BadArg);
+                }
+                if bits.div_ceil(8) > MAX_INT_SEG_BYTES as u64 {
                     return Err(BadArg);
                 }
                 Self::Integer(v, bits, little)
@@ -942,12 +983,13 @@ impl EncodedSegment {
     ) -> Result<Self, BadArg> {
         let take = match explicit {
             Some(take) if take <= bits => take,
-            None if bits.is_multiple_of(unit) => bits,
+            None => whole_binary_size(bits, unit)?,
             _ => return Err(BadArg),
         };
         Ok(Self::Binary(base, off, take))
     }
 
+    #[inline(always)]
     fn bits(&self) -> u64 {
         match *self {
             Self::Bits(_, n) => u64::from(n),
@@ -963,15 +1005,16 @@ impl EncodedSegment {
         }
     }
 
+    #[inline(always)]
     fn write_bytes(self, mut out: &mut [MaybeUninit<u8>]) {
-        let mut emit = |v: u64, bits: u32| {
+        let emit = |v: u64, bits: u32| {
             let len = (bits / 8) as usize;
             let (dst, rest) = core::mem::take(&mut out).split_at_mut(len);
             copy_bytes(&v.to_be_bytes()[8 - len..], dst);
             out = rest;
         };
         match self {
-            Self::Bits(v, n) => emit(v, n),
+            Self::Bits(v, n) => copy_bytes(&v.to_be_bytes()[8 - (n / 8) as usize..], out),
             Self::Integer(v, n, little) => integer_chunks(v, n, little, emit),
             Self::Binary(base, off, _) => {
                 if !out.is_empty() && off.is_multiple_of(8) {
