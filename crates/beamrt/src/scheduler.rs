@@ -814,7 +814,11 @@ impl Scheduler {
         p.started = true;
         p.context_switches += 1;
         self.context_switches.fetch_add(1, Ordering::Relaxed);
+        let system_monitor = crate::trace::system::schedule_in(p);
         unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
+        if let Some(slice) = system_monitor {
+            slice.complete(p);
+        }
         after_switch_out(pr, false);
     }
 }
@@ -1616,6 +1620,7 @@ pub fn fetch_signals(p: &mut Process) {
         for s in sh.inbound.take_all() {
             handle_signal(p, s);
         }
+        crate::trace::system::message_queue_changed(p);
     }
 }
 
@@ -1904,6 +1909,7 @@ pub fn recv_remove(p: &mut Process) -> Eterm {
         Some(m) => {
             let t = m.term;
             p.attach_frag(m.frag);
+            crate::trace::system::message_queue_changed(p);
             t
         }
         None => Eterm::THE_NON_VALUE,
@@ -2035,6 +2041,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     pr.sh.state.store(ST_EXITED, Ordering::SeqCst);
     pr.sh.alive.store(false, Ordering::SeqCst);
     crate::system_logger::process_exited(me);
+    crate::trace::system::process_exited(me);
     rt.shard(p.id)
         .write()
         .unwrap_or_else(|e| e.into_inner())

@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
+pub(crate) mod system;
+
 fn atom_name(term: Eterm) -> &'static str {
     if term.is_atom() {
         name(term.atom_id()).unwrap_or("")
@@ -779,22 +781,36 @@ pub(crate) fn system_profile(p: &mut Process, args: &[Eterm]) -> BifResult {
     super::closed_world_bifs::notsup(p, args)
 }
 
-pub(crate) fn system_monitor(p: &mut Process, args: &[Eterm]) -> BifResult {
-    let session = if args[0] == atom("legacy") {
-        None
-    } else {
-        Some(session_handle(args[0], false)?)
+pub(crate) fn legacy_system_monitor(p: &mut Process, args: &[Eterm]) -> BifResult {
+    let legacy = atom("legacy");
+    let (monitor, options) = match args {
+        [] => return system_monitor(p, &[legacy]),
+        [spec] if *spec == Eterm::UNDEFINED => (Eterm::UNDEFINED, Eterm::NIL),
+        [spec] if spec.is_tuple() => match spec.tuple_elems() {
+            [monitor, options] => (*monitor, *options),
+            _ => return Err(Exc::badarg()),
+        },
+        [monitor, options] => (*monitor, *options),
+        _ => return Err(Exc::badarg()),
     };
+    if monitor == Eterm::UNDEFINED && crate::code_reg::erts_major().is_some_and(|erts| erts < 16) {
+        return system_monitor(p, &[legacy, monitor, Eterm::NIL]);
+    }
+    system_monitor(p, &[legacy, monitor, options])
+}
+
+pub(crate) fn system_monitor(p: &mut Process, args: &[Eterm]) -> BifResult {
+    if args[0] == atom("legacy") {
+        return system::legacy(p, &args[1..]);
+    }
+    let session = session_handle(args[0], false)?;
     if args.len() == 1 {
         return Ok(Eterm::UNDEFINED);
     }
     if args[2].proper_list_len().is_none() {
         return Err(Exc::badarg());
     }
-    if session
-        .as_ref()
-        .is_some_and(|s| s.tracer != Eterm::UNDEFINED)
-    {
+    if session.tracer != Eterm::UNDEFINED {
         if args[1] != atom("session") {
             return Err(Exc::badarg());
         }
