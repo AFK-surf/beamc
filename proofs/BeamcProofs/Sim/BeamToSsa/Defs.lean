@@ -1,142 +1,175 @@
 /-
-  BEAM → CoreSSA: a reference translation of an executable BEAM subset and the simulation
+  BEAM → CoreSSA: a reference translation of **every** `Spec.Beam.Instr` and the simulation
   relation (`BeamcProofs.Sim.BeamToSsa`).
 
-  The translation `prog nx code` turns decoded BEAM code (`Spec.Beam.Code`, x registers
-  `0 .. nx-1`) into a CoreSSA program (`Spec.Ssa.Program`) in block-parameter form:
+  The translation `prog nx code` turns decoded BEAM code (x registers `0 .. nx-1`) into a
+  CoreSSA program in block-parameter form:
 
-  * every BEAM instruction `pc` becomes three blocks of function 1: the main block
-    `mainIdx pc` (parameters = the x registers live at `pc`, one fresh `ValId` per register
-    and pc) and two parameterless side blocks `aux1Idx pc` / `aux2Idx pc` (overflow slow path,
-    failure / guard-failure edges);
-  * operands are materialised by one instruction each (`srcIns`: a constant, or the no-op
-    `HeapCheck 0` for a register), so every block has a fixed shape;
-  * fixnum arithmetic is `Add`/`Sub`/`Mul` with an overflow edge to a `Prim` bignum slow
-    path, whose failure edge (non-integer operand) raises `error:badarith` or jumps to the
-    BEAM fail label;
-  * every BEAM reduction point (call, tail call, backward jump / branch) executes
-    `RedsCheck 1`: the callee entry (`dispatch`, block 0 of function 1) and every backward
-    edge (`gotoIns`);
-  * BEAM `call` is `CallDirect` of function 1 (whose entry dispatches on the target pc with a
-    `Switch`) returning all registers; function 0 is the root activation that returns `x0`.
+  * every BEAM instruction `pc` becomes a main block `mainIdx pc` and eight parameterless side
+    blocks `auxIdx pc j`; the main block's parameters are the **state vector** of `pc`: one
+    value per x register and one value `F` holding the BEAM frame stack (y registers and
+    `try` handlers, `encF`);
+  * the frame stack is a runtime object: y-register reads/writes, `allocate`/`deallocate`,
+    `try`/`try_end`, exception unwinding, `select_val` lookup, `test_arity` and literal loads
+    are `Prim` operations whose semantics (`opSem`) are the reference functions
+    (`Beam.getY`, `Beam.setY`, `Beam.unwind`, …) on the decoded stack;
+  * fixnum arithmetic is `Add`/`Sub`/`Mul` with an overflow edge to a bignum `Prim`, whose
+    failure edge raises `error:badarith` or jumps to the BEAM fail label;
+  * every reduction point (call, tail call, backward jump / branch / `select_val`) executes
+    `RedsCheck 1`;
+  * BEAM `call` is `CallDirect` of function 1; its entry (block 0) dispatches on the target pc
+    and, for a call (not an exception resumption), charges the reduction first. Function 1
+    returns `x0 .. x(nx-1), F, mode, r, t`: `mode = 0` is a normal return; `mode = 1` means
+    an exception is unwinding `r` more activations before resuming at handler pc `t`.
+    Function 0 is the root activation: it returns `x0`, or re-enters function 1 at the
+    handler when unwinding dropped every return point.
 
-  Covered BEAM instructions (`supInstr`): `label`, `func_info`, `int_code_end`, `move`,
-  `jump`, `call`, `call_only`, `return`, `is_eq_exact`, `is_ne_exact`, `is_lt`, `is_ge`,
-  `is_integer`, `is_atom`, `is_nil`, `is_tuple`, `is_nonempty_list`, `get_tuple_element`,
-  `put_tuple2`, `get_list`, `get_hd`, `get_tl`, `put_list`, `gc_bif '+'/'-'/'*'`,
-  `badmatch`, `case_end`, `raise`; x registers and immediate operands only.
+  `Supported nx code`: every x register operand is below `nx`, and `3 ≤ nx` (a caught
+  exception writes `x0 .. x2`).
 -/
 import BeamcProofs.Spec.MachSpec
+import Mathlib.Data.Nat.Pairing
 
 namespace BeamcProofs.Sim.BeamToSsa
 
 open BeamcProofs.Spec
 
-/-! ## Value ids -/
+/-! ## Value ids (`Nat.pair pc slot`) -/
 
-/-- Value ids per BEAM pc: `nx` registers, 4 temporaries, `nx` call results. -/
-def W (nx : Nat) : Nat := 2 * nx + 4
+def rid (pc i : Nat) : Nat := Nat.pair pc i
+/-- The frame-stack value of `pc`. -/
+def fid (nx pc : Nat) : Nat := rid pc nx
+/-- Temporary `k < 32`. -/
+def tmp (nx pc k : Nat) : Nat := rid pc (nx + 1 + k)
+/-- Result `i < nx + 4` of the call at `pc`. -/
+def retId (nx pc i : Nat) : Nat := rid pc (nx + 33 + i)
+/-- Element `j` of a `put_tuple2`. -/
+def eltId (nx pc j : Nat) : Nat := rid pc (2 * nx + 40 + j)
 
-/-- Value id of slot `i` at pc `pc`. -/
-def rid (nx pc i : Nat) : Nat := pc * W nx + i
+def regs (nx pc : Nat) : List Nat := (List.range nx).map (rid pc)
+def rets (nx pc : Nat) : List Nat := (List.range (nx + 4)).map (retId nx pc)
 
-/-- Temporary `k < 4` at `pc`. -/
-def tmp (nx pc k : Nat) : Nat := rid nx pc (nx + k)
+/-- A state vector: value id of each x register and of the frame stack. -/
+structure SV where
+  r : Nat → Nat
+  f : Nat
 
-/-- The register parameters of the block of `pc`. -/
-def regs (nx pc : Nat) : List Nat := (List.range nx).map (rid nx pc)
+def SV.args (nx : Nat) (v : SV) : List Nat := (List.range nx).map v.r ++ [v.f]
+def svOf (nx pc : Nat) : SV := ⟨rid pc, fid nx pc⟩
+def SV.setR (v : SV) (n d : Nat) : SV := ⟨fun i => if i = n then d else v.r i, v.f⟩
+def SV.setF (v : SV) (d : Nat) : SV := ⟨v.r, d⟩
 
-/-- The call-result values of the call at `pc`. -/
-def rets (nx pc : Nat) : List Nat := (List.range nx).map (fun i => rid nx pc (nx + 4 + i))
-
-/-- The registers of `pc` with register `d` replaced by value `v`. -/
-def regsWith (nx pc d v : Nat) : List Nat :=
-  (List.range nx).map (fun i => if i = d then v else rid nx pc i)
-
-/-- Two writes (`d1` first, then `d2`). -/
-def regsWith2 (nx pc d1 v1 d2 v2 : Nat) : List Nat :=
-  (List.range nx).map (fun i => if i = d2 then v2 else if i = d1 then v1 else rid nx pc i)
+/-- The state vector of the call results at `pc`. -/
+def svRet (nx pc : Nat) : SV := ⟨retId nx pc, retId nx pc nx⟩
 
 /-! ## Block layout of function 1 -/
 
-def mainIdx (pc : Nat) : Nat := 3 * pc + 1
-def aux1Idx (pc : Nat) : Nat := 3 * pc + 2
-def aux2Idx (pc : Nat) : Nat := 3 * pc + 3
+def mainIdx (pc : Nat) : Nat := 9 * pc + 1
+def auxIdx (pc j : Nat) : Nat := 9 * pc + 2 + j
 
-/-! ## Supported subset -/
+/-- Pseudo pc of the entry block's value ids. -/
+def entryPc (code : Beam.Code) : Nat := code.size + 1
 
-def supSrc (nx : Nat) : Beam.Src → Bool
-  | .reg (.x i) => decide (i < nx)
-  | .int _ => true
-  | .atom _ => true
-  | .nil => true
-  | _ => false
+/-! ## Encoding of the frame stack -/
 
-def supX (nx : Nat) : Beam.Reg → Bool
-  | .x d => decide (d < nx)
-  | .y _ => false
+def encList : List Val → Val
+  | [] => .nil
+  | v :: vs => .cons v (encList vs)
 
-def isX (nx : Nat) : Beam.Src → Bool
-  | .reg (.x i) => decide (i < nx)
-  | _ => false
+def decList : Val → Option (List Val)
+  | .nil => some []
+  | .cons v vs => (decList vs).map (v :: ·)
+  | _ => none
 
-def supInstr (nx : Nat) : Beam.Instr → Bool
-  | .label _ => true
-  | .funcInfo _ _ _ => true
-  | .intCodeEnd => true
-  | .move s d => supSrc nx s && supX nx d
-  | .jump _ => true
-  | .call _ _ => true
-  | .callOnly _ _ => true
-  | .ret => true
-  | .isEqExact _ a b => supSrc nx a && supSrc nx b
-  | .isNeExact _ a b => supSrc nx a && supSrc nx b
-  | .isLt _ a b => supSrc nx a && supSrc nx b
-  | .isGe _ a b => supSrc nx a && supSrc nx b
-  | .isInteger _ a => supSrc nx a
-  | .isAtom _ a => supSrc nx a
-  | .isNil _ a => supSrc nx a
-  | .isTuple _ a => supSrc nx a
-  | .isNonemptyList _ a => supSrc nx a
-  | .getTupleElement a _ d => supSrc nx a && supX nx d
-  | .putTuple2 d es => supX nx d && es.all (isX nx)
-  | .getList a h t => supSrc nx a && supX nx h && supX nx t
-  | .getHd a d => supSrc nx a && supX nx d
-  | .getTl a d => supSrc nx a && supX nx d
-  | .putList h t d => supSrc nx h && supSrc nx t && supX nx d
-  | .add _ a b d => supSrc nx a && supSrc nx b && supX nx d
-  | .sub _ a b d => supSrc nx a && supSrc nx b && supX nx d
-  | .mul _ a b d => supSrc nx a && supSrc nx b && supX nx d
-  | .badmatch a => supSrc nx a
-  | .caseEnd a => supSrc nx a
-  | .raise _ a => supSrc nx a
-  | _ => false
+def encOpt : Option Val → Val
+  | none => .tuple []
+  | some v => .tuple [v]
 
-/-- The code only uses the covered instructions (x registers below `nx`). -/
-def Supported (nx : Nat) (code : Beam.Code) : Prop :=
-  ∀ (pc : Nat) ins, code[pc]? = some ins → supInstr nx ins = true
+def decOpt : Val → Option (Option Val)
+  | .tuple [] => some none
+  | .tuple [v] => some (some v)
+  | _ => none
 
-/-! ## Operands -/
+def encFrame (fr : Beam.Frame) : Val :=
+  .tuple [encList (fr.ys.map encOpt), encList (fr.handlers.map fun (h : Nat) => Val.int (h : Int))]
 
-/-- The instruction materialising operand `s` in temporary `k` (a no-op for a register). -/
-def srcIns (nx pc k : Nat) : Beam.Src → Ssa.Instr
-  | .int n => .constSmall (tmp nx pc k) n
-  | .atom a => .constAtom (tmp nx pc k) a
-  | .nil => .constNil (tmp nx pc k)
-  | _ => .heapCheck 0
+def decNat : Val → Option Nat
+  | .int n => if 0 ≤ n then some n.toNat else none
+  | _ => none
 
-/-- The value id holding operand `s` after `srcIns nx pc k s`. -/
-def srcId (nx pc k : Nat) : Beam.Src → Nat
-  | .reg (.x i) => rid nx pc i
-  | _ => tmp nx pc k
+def decFrame : Val → Option Beam.Frame
+  | .tuple [ys, hs] => do
+    let ys ← decList ys
+    let ys ← ys.mapM decOpt
+    let hs ← decList hs
+    let hs ← hs.mapM decNat
+    pure ⟨ys, hs⟩
+  | _ => none
 
-/-! ## Primitive operations (the runtime BIF library used by the translation) -/
+def encF (fs : List Beam.Frame) : Val := encList (fs.map encFrame)
 
-def opAdd : Nat := 0
-def opSub : Nat := 1
-def opMul : Nat := 2
+def decF (v : Val) : Option (List Beam.Frame) := do
+  let l ← decList v
+  l.mapM decFrame
 
-/-- Type tests `is_integer`, `is_atom`, `is_nil`, `is_tuple`, `is_nonempty_list`. -/
+/-- `Beam.unwind` without the return points: handler label, new frames, frames dropped. -/
+def unwindK : List Beam.Frame → Option (Nat × List Beam.Frame × Nat)
+  | [] => none
+  | f :: fs =>
+    match f.handlers with
+    | h :: hs => some (h, { f with handlers := hs } :: fs, 0)
+    | [] => (unwindK fs).map fun (h, fs', k) => (h, fs', k + 1)
+
+/-! ## Primitive operations -/
+
+inductive Op where
+  | big (k : Nat)
+  | ttest (k : Nat)
+  | src (pc j : Nat)
+  | setY (n : Nat)
+  | alloc (need : Nat)
+  | dealloc
+  | tryEnter (l : Nat)
+  | tryEnd
+  | unwind
+  | select (pc : Nat)
+  | arity (n : Nat)
+  | dec
+
+def Op.code : Op → Nat
+  | .big k => Nat.pair 0 k
+  | .ttest k => Nat.pair 1 k
+  | .src pc j => Nat.pair 2 (Nat.pair pc j)
+  | .setY n => Nat.pair 3 n
+  | .alloc n => Nat.pair 4 n
+  | .dealloc => Nat.pair 5 0
+  | .tryEnter l => Nat.pair 6 l
+  | .tryEnd => Nat.pair 7 0
+  | .unwind => Nat.pair 8 0
+  | .select pc => Nat.pair 9 pc
+  | .arity n => Nat.pair 10 n
+  | .dec => Nat.pair 11 0
+
+def Op.decode (m : Nat) : Option Op :=
+  let p := m.unpair
+  match p.1 with
+  | 0 => some (.big p.2)
+  | 1 => some (.ttest p.2)
+  | 2 => some (.src p.2.unpair.1 p.2.unpair.2)
+  | 3 => some (.setY p.2)
+  | 4 => some (.alloc p.2)
+  | 5 => some .dealloc
+  | 6 => some (.tryEnter p.2)
+  | 7 => some .tryEnd
+  | 8 => some .unwind
+  | 9 => some (.select p.2)
+  | 10 => some (.arity p.2)
+  | 11 => some .dec
+  | _ => none
+
+theorem Op.decode_code (o : Op) : Op.decode o.code = some o := by
+  cases o <;> simp [Op.code, Op.decode, Nat.unpair_pair]
+
 def isIntV : Val → Bool
   | .int _ => true
   | _ => false
@@ -150,207 +183,430 @@ def isConsV : Val → Bool
   | .cons _ _ => true
   | _ => false
 
-/-- Bignum `+ - *` (any integers; anything else fails) and the type tests 3 .. 7. -/
-def primSem : Ssa.PrimSem
-  | 0, [.int a, .int b] => some (.ok [.int (a + b)])
-  | 1, [.int a, .int b] => some (.ok [.int (a - b)])
-  | 2, [.int a, .int b] => some (.ok [.int (a * b)])
-  | 3, [v] => some (.ok [Val.ofBool (isIntV v)])
-  | 4, [v] => some (.ok [Val.ofBool (isAtomV v)])
-  | 5, [v] => some (.ok [Val.ofBool (isNilV v)])
-  | 6, [v] => some (.ok [Val.ofBool (Beam.isTupleVal v)])
-  | 7, [v] => some (.ok [Val.ofBool (isConsV v)])
+def typeTest : Nat → Val → Bool
+  | 0 => isIntV
+  | 1 => isAtomV
+  | 2 => isNilV
+  | 3 => Beam.isTupleVal
+  | _ => isConsV
+
+/-- The `j`-th source operand of the instruction at `pc`. -/
+def srcAt (code : Beam.Code) (pc j : Nat) : Option Beam.Src :=
+  match code[pc]? with
+  | some (.move s _) | some (.isInteger _ s) | some (.isAtom _ s) | some (.isNil _ s)
+  | some (.isTuple _ s) | some (.isNonemptyList _ s) | some (.testArity _ s _)
+  | some (.selectVal s _ _) | some (.getTupleElement s _ _) | some (.getList s _ _)
+  | some (.getHd s _) | some (.getTl s _) | some (.badmatch s) | some (.caseEnd s)
+  | some (.raise _ s) => if j = 0 then some s else none
+  | some (.isEqExact _ a b) | some (.isNeExact _ a b) | some (.isLt _ a b)
+  | some (.isGe _ a b) | some (.putList a b _) | some (.add _ a b _) | some (.sub _ a b _)
+  | some (.mul _ a b _) => if j = 0 then some a else if j = 1 then some b else none
+  | some (.putTuple2 _ es) => es[j]?
+  | _ => none
+
+/-- A non-x-register operand, given the frame stack. -/
+def evalSrc (fs : List Beam.Frame) : Beam.Src → Option Val
+  | .reg (.y n) => Beam.getY fs n
+  | .int n => some (.int n)
+  | .atom a => some (.atom a)
+  | .nil => some .nil
+  | .lit v => some v
+  | .reg (.x _) => none
+
+/-- The label chosen by `select_val` at `pc` for value `v`. -/
+def selectLabel (code : Beam.Code) (pc : Nat) (v : Val) : Option Nat :=
+  match code[pc]? with
+  | some (.selectVal _ f cases) =>
+    some (match cases.find? (fun c => valEqExact c.1 v) with
+      | some (_, l) => l
+      | none => f)
+  | _ => none
+
+def opSem (code : Beam.Code) : Op → List Val → Option (Except Val (List Val))
+  | .big 0, [.int a, .int b] => some (.ok [.int (a + b)])
+  | .big 1, [.int a, .int b] => some (.ok [.int (a - b)])
+  | .big 2, [.int a, .int b] => some (.ok [.int (a * b)])
+  | .ttest k, [v] => some (.ok [Val.ofBool (typeTest k v)])
+  | .src pc j, [f] => do
+    let s ← srcAt code pc j
+    let fs ← decF f
+    let v ← evalSrc fs s
+    pure (.ok [v])
+  | .setY n, [f, v] => do
+    let fs ← decF f
+    let fs' ← Beam.setY fs n v
+    pure (.ok [encF fs'])
+  | .alloc need, [f] => do
+    let fs ← decF f
+    pure (.ok [encF (⟨List.replicate need none, []⟩ :: fs)])
+  | .dealloc, [f] => do
+    match ← decF f with
+    | _ :: fs => pure (.ok [encF fs])
+    | [] => none
+  | .tryEnter l, [f] => do
+    match ← decF f with
+    | fr :: fs => pure (.ok [encF ({ fr with handlers := l :: fr.handlers } :: fs)])
+    | [] => none
+  | .tryEnd, [f] => do
+    match ← decF f with
+    | fr :: fs =>
+      match fr.handlers with
+      | _ :: hs => pure (.ok [encF ({ fr with handlers := hs } :: fs)])
+      | [] => none
+    | [] => none
+  | .unwind, [f] => do
+    let fs ← decF f
+    let (h, fs', k) ← unwindK fs
+    let t ← Beam.findLabel code h
+    pure (.ok [.int t, encF fs', .int k])
+  | .select pc, [v] => do
+    let l ← selectLabel code pc v
+    let t ← Beam.findLabel code l
+    pure (.ok [.int t, Val.ofBool (decide (t ≤ pc))])
+  | .arity n, [.tuple es] => some (.ok [Val.ofBool (es.length == n)])
+  | .dec, [.int k] => some (.ok [.int (k - 1)])
   | _, _ => none
+
+def primSem (code : Beam.Code) : Ssa.PrimSem := fun n args =>
+  match Op.decode n with
+  | some o => opSem code o args
+  | none => none
+
+/-! ## Instruction pieces -/
+
+def prim (dsts : List Nat) (o : Op) (args : List Nat) (fail : Option Nat) : Ssa.Instr :=
+  .prim dsts o.code args fail
+
+/-- Materialise operand `j` of `pc` into temporary `k` (a no-op for an x register). -/
+def srcIns (nx pc k j : Nat) : Beam.Src → Ssa.Instr
+  | .reg (.x _) => .heapCheck 0
+  | _ => prim [tmp nx pc k] (.src pc j) [fid nx pc] none
+
+/-- The value id holding operand `j` after `srcIns nx pc k j`. -/
+def srcId (nx pc k : Nat) : Beam.Src → Nat
+  | .reg (.x i) => rid pc i
+  | _ => tmp nx pc k
+
+/-- Write value id `v` to register `d` of state vector `sv` (temporary `k` for a new frame
+stack when `d` is a y register). -/
+def dstIns (nx pc k : Nat) (sv : SV) (v : Nat) : Beam.Reg → Ssa.Instr
+  | .x _ => .heapCheck 0
+  | .y n => prim [tmp nx pc k] (.setY n) [sv.f, v] none
+
+def dstSV (nx pc k : Nat) (sv : SV) (v : Nat) : Beam.Reg → SV
+  | .x n => sv.setR n v
+  | .y _ => sv.setF (tmp nx pc k)
+
+def gotoIns (pc t : Nat) : Ssa.Instr := if t ≤ pc then .redsCheck 1 else .heapCheck 0
+
+def nextJ (nx pc : Nat) (sv : SV) : Ssa.Term := .jump (mainIdx (pc + 1)) (sv.args nx)
+
+/-- Dynamic jump to the main block of the pc held in `t` (all pcs of the code). -/
+def dispatch (code : Beam.Code) (nx t : Nat) (sv : SV) : Ssa.Term :=
+  .switch t ((List.range code.size).map fun (c : Nat) => (Ssa.SwitchKey.small (c : Int), mainIdx c, sv.args nx))
+    (mainIdx 0) (sv.args nx)
+
+def stuckBlk (nx pc : Nat) : Ssa.Block := ⟨(svOf nx pc).args nx, [], .unreachable⟩
+def nopBlk : Ssa.Block := ⟨[], [], .unreachable⟩
+
+/-- A jump from `pc` to label `l` with the registers of `pc` (`RedsCheck 1` if backward). -/
+def jumpBlk (nx : Nat) (code : Beam.Code) (pc l : Nat) (ps : List Nat) : Ssa.Block :=
+  match Beam.findLabel code l with
+  | some t => ⟨ps, [gotoIns pc t], .jump (mainIdx t) ((svOf nx pc).args nx)⟩
+  | none => ⟨ps, [], .unreachable⟩
+
+/-! ## Raising (side blocks 4 .. 7 of `pc`) -/
+
+/-- The x registers after a caught exception (`x0 = class`, `x1 = reason`, `x2 = []`). -/
+def svCaught (nx pc r : Nat) : SV :=
+  (((svOf nx pc).setR 0 (tmp nx pc 12)).setR 1 r).setR 2 (tmp nx pc 13) |>.setF (tmp nx pc 9)
+
+/-- Block 4: unwind. Uncaught → block 5; caught here (`k = 0`) → block 6; else → block 7. -/
+def raiseBlk (code : Beam.Code) (nx pc : Nat) (cls : ExcClass) : Ssa.Block :=
+  ⟨[], [prim [tmp nx pc 8, tmp nx pc 9, tmp nx pc 10] .unwind [fid nx pc] (some (auxIdx pc 5)),
+      .constAtom (tmp nx pc 12) (Beam.classAtom cls), .constNil (tmp nx pc 13)],
+    .switch (tmp nx pc 10) [(.small 0, auxIdx pc 6, [])] (auxIdx pc 7) []⟩
+def uncaughtBlk (nx pc : Nat) (cls : ExcClass) (r : Nat) : Ssa.Block := ⟨[], [], .raise cls r⟩
+def localBlk (code : Beam.Code) (nx pc r : Nat) : Ssa.Block :=
+  ⟨[], [], dispatch code nx (tmp nx pc 8) (svCaught nx pc r)⟩
+def upBlk (nx pc r : Nat) : Ssa.Block :=
+  ⟨[], [prim [tmp nx pc 11] .dec [tmp nx pc 10] none, .constSmall (tmp nx pc 14) 1],
+    .ret ((svCaught nx pc r).args nx ++ [tmp nx pc 14, tmp nx pc 11, tmp nx pc 8])⟩
+
+/-- The exception raised at `pc`: class and reason value id (`none` if it raises nothing). -/
+def raiseInfo (nx : Nat) (code : Beam.Code) (pc : Nat) : Option (ExcClass × Nat) :=
+  match code[pc]? with
+  | some (.funcInfo _ _ _) => some (.error, tmp nx pc 2)
+  | some (.badmatch _) | some (.caseEnd _) => some (.error, tmp nx pc 2)
+  | some (.raise c a) => some (c, srcId nx pc 0 a)
+  | some (.add f _ _ _) | some (.sub f _ _ _) | some (.mul f _ _ _) =>
+    if f = 0 then some (.error, tmp nx pc 6) else none
+  | _ => none
 
 /-! ## Blocks -/
 
-/-- Reduction point of an edge from `pc` to `t`: `RedsCheck 1` on a backward edge. -/
-def gotoIns (pc t : Nat) : Ssa.Instr := if t ≤ pc then .redsCheck 1 else .heapCheck 0
+def testBlk (nx pc : Nat) (ins : List Ssa.Instr) (neg : Bool) : Ssa.Block :=
+  if neg then ⟨(svOf nx pc).args nx, ins, .branch (tmp nx pc 2) (auxIdx pc 0) [] (mainIdx (pc + 1)) ((svOf nx pc).args nx)⟩
+  else ⟨(svOf nx pc).args nx, ins, .branch (tmp nx pc 2) (mainIdx (pc + 1)) ((svOf nx pc).args nx) (auxIdx pc 0) []⟩
 
-/-- A block that takes the BEAM jump from `pc` to label `l` (registers read from the
-environment of `pc`'s block). -/
-def jumpBlk (nx : Nat) (code : Beam.Code) (pc l : Nat) (ps : List Nat) : Ssa.Block :=
-  match Beam.findLabel code l with
-  | some t => ⟨ps, [gotoIns pc t], .jump (mainIdx t) (regs nx pc)⟩
-  | none => ⟨ps, [], .unreachable⟩
+def arithMain (nx pc : Nat) (a b : Beam.Src) (d : Beam.Reg)
+    (mk : Nat → Nat → Nat → Option Nat → Ssa.Instr) : Ssa.Block :=
+  ⟨(svOf nx pc).args nx, [srcIns nx pc 0 0 a, srcIns nx pc 1 1 b,
+      mk (tmp nx pc 2) (srcId nx pc 0 a) (srcId nx pc 1 b) (some (auxIdx pc 0)),
+      dstIns nx pc 4 (svOf nx pc) (tmp nx pc 2) d],
+    nextJ nx pc (dstSV nx pc 4 (svOf nx pc) (tmp nx pc 2) d)⟩
 
-/-- `gc_bif` failure: `error:badarith` without a fail label, else the jump. -/
+def arithSlow (nx pc : Nat) (a b : Beam.Src) (d : Beam.Reg) (k : Nat) : Ssa.Block :=
+  ⟨[], [prim [tmp nx pc 2] (.big k) [srcId nx pc 0 a, srcId nx pc 1 b] (some (auxIdx pc 1)),
+      dstIns nx pc 4 (svOf nx pc) (tmp nx pc 2) d],
+    nextJ nx pc (dstSV nx pc 4 (svOf nx pc) (tmp nx pc 2) d)⟩
+
 def arithFailBlk (nx : Nat) (code : Beam.Code) (pc f : Nat) : Ssa.Block :=
-  if f = 0 then ⟨[], [.constAtom (tmp nx pc 3) atomBadarith], .raise .error (tmp nx pc 3)⟩
+  if f = 0 then ⟨[], [.constAtom (tmp nx pc 6) atomBadarith], .jump (auxIdx pc 4) []⟩
   else jumpBlk nx code pc f []
 
-def stuckBlk (nx pc : Nat) : Ssa.Block := ⟨regs nx pc, [], .unreachable⟩
-
-/-- Conditional test: `cond` computes the boolean in `tmp 2`; success continues at `pc+1`. -/
-def testBlk (nx pc : Nat) (ins : List Ssa.Instr) (neg : Bool) : Ssa.Block :=
-  if neg then ⟨regs nx pc, ins, .branch (tmp nx pc 2) (aux1Idx pc) [] (mainIdx (pc + 1)) (regs nx pc)⟩
-  else ⟨regs nx pc, ins, .branch (tmp nx pc 2) (mainIdx (pc + 1)) (regs nx pc) (aux1Idx pc) []⟩
-
-/-- Fixnum arithmetic with the overflow edge to `aux1`. -/
-def arithMain (nx pc : Nat) (a b : Beam.Src) (d : Nat)
-    (mk : Nat → Nat → Nat → Option Nat → Ssa.Instr) : Ssa.Block :=
-  ⟨regs nx pc, [srcIns nx pc 0 a, srcIns nx pc 1 b,
-      mk (tmp nx pc 2) (srcId nx pc 0 a) (srcId nx pc 1 b) (some (aux1Idx pc))],
-    .jump (mainIdx (pc + 1)) (regsWith nx pc d (tmp nx pc 2))⟩
-
-/-- The bignum slow path (`aux1`), failing to `aux2`. -/
-def arithSlow (nx pc : Nat) (a b : Beam.Src) (d op : Nat) : Ssa.Block :=
-  ⟨[], [.prim [tmp nx pc 2] op [srcId nx pc 0 a, srcId nx pc 1 b] (some (aux2Idx pc))],
-    .jump (mainIdx (pc + 1)) (regsWith nx pc d (tmp nx pc 2))⟩
-
-/-- Raise `error:{tag, a}`. -/
 def raiseTagBlk (nx pc : Nat) (a : Beam.Src) (tag : Nat) : Ssa.Block :=
-  ⟨regs nx pc, [srcIns nx pc 0 a, .constAtom (tmp nx pc 1) tag,
-      .makeTuple (tmp nx pc 2) [tmp nx pc 1, srcId nx pc 0 a]],
-    .raise .error (tmp nx pc 2)⟩
+  ⟨(svOf nx pc).args nx, [srcIns nx pc 0 0 a, .constAtom (tmp nx pc 1) tag,
+      .makeTuple (tmp nx pc 2) [tmp nx pc 1, srcId nx pc 0 a]], .jump (auxIdx pc 4) []⟩
 
-def tmpOf (nx pc : Nat) : Nat → Nat := tmp nx pc
+/-- Single-prim frame operations (`allocate`, `deallocate`, `try`, `try_end`). -/
+def frameOpBlk (nx pc : Nat) (o : Op) : Ssa.Block :=
+  ⟨(svOf nx pc).args nx, [prim [tmp nx pc 2] o [fid nx pc] none],
+    nextJ nx pc ((svOf nx pc).setF (tmp nx pc 2))⟩
 
-/-- Pseudo pc of the entry dispatch block (its value ids). -/
-def entryPc (code : Beam.Code) : Nat := code.size + 1
+/-- `put_tuple2`: materialise each element, build the tuple, write it. -/
+def eltIns (nx pc j : Nat) : Beam.Src → Ssa.Instr
+  | .reg (.x _) => .heapCheck 0
+  | _ => prim [eltId nx pc j] (.src pc j) [fid nx pc] none
+
+def eltVid (nx pc j : Nat) : Beam.Src → Nat
+  | .reg (.x i) => rid pc i
+  | _ => eltId nx pc j
+
+/-- The call sequence: constant target, call/resume flag, then `CallDirect` / `TailCallDirect`. -/
+def callArgs (nx pc : Nat) (sv : SV) : List Nat := sv.args nx ++ [tmp nx pc 16, tmp nx pc 17]
 
 /-- The main block of `pc`. -/
 def mainBlk (nx : Nat) (code : Beam.Code) (pc : Nat) : Ssa.Block :=
+  let sv := svOf nx pc
+  let ps := sv.args nx
   match code[pc]? with
-  | some (.label _) => ⟨regs nx pc, [], .jump (mainIdx (pc + 1)) (regs nx pc)⟩
+  | some (.label _) | some (.tryCase _) => ⟨ps, [], nextJ nx pc sv⟩
   | some (.funcInfo _ _ _) =>
-    ⟨regs nx pc, [.constAtom (tmp nx pc 2) atomFunctionClause], .raise .error (tmp nx pc 2)⟩
-  | some (.move s (.x d)) =>
-    ⟨regs nx pc, [srcIns nx pc 0 s], .jump (mainIdx (pc + 1)) (regsWith nx pc d (srcId nx pc 0 s))⟩
-  | some (.jump l) => jumpBlk nx code pc l (regs nx pc)
+    ⟨ps, [.constAtom (tmp nx pc 2) atomFunctionClause], .jump (auxIdx pc 4) []⟩
+  | some (.move s d) =>
+    ⟨ps, [srcIns nx pc 0 0 s, dstIns nx pc 4 sv (srcId nx pc 0 s) d],
+      nextJ nx pc (dstSV nx pc 4 sv (srcId nx pc 0 s) d)⟩
+  | some (.jump l) => jumpBlk nx code pc l ps
   | some (.call _ l) =>
     match Beam.findLabel code l with
     | some t =>
-      ⟨regs nx pc, [.constSmall (tmp nx pc 0) t,
-          .callDirect (rets nx pc) 1 (regs nx pc ++ [tmp nx pc 0]) none],
-        .jump (mainIdx (pc + 1)) (rets nx pc)⟩
+      ⟨ps, [.constSmall (tmp nx pc 16) t, .constAtom (tmp nx pc 17) atomTrue,
+          .callDirect (rets nx pc) 1 (callArgs nx pc sv) none],
+        .switch (retId nx pc (nx + 1)) [(.small 0, mainIdx (pc + 1), (svRet nx pc).args nx)]
+          (auxIdx pc 0) []⟩
     | none => stuckBlk nx pc
   | some (.callOnly _ l) =>
     match Beam.findLabel code l with
     | some t =>
-      ⟨regs nx pc, [.constSmall (tmp nx pc 0) t], .tailCallDirect 1 (regs nx pc ++ [tmp nx pc 0])⟩
+      ⟨ps, [.constSmall (tmp nx pc 16) t, .constAtom (tmp nx pc 17) atomTrue],
+        .tailCallDirect 1 (callArgs nx pc sv)⟩
     | none => stuckBlk nx pc
-  | some .ret => ⟨regs nx pc, [], .ret (regs nx pc)⟩
+  | some (.callLast _ l _) =>
+    match Beam.findLabel code l with
+    | some t =>
+      ⟨ps, [prim [tmp nx pc 18] .dealloc [fid nx pc] none, .constSmall (tmp nx pc 16) t,
+          .constAtom (tmp nx pc 17) atomTrue],
+        .tailCallDirect 1 (callArgs nx pc (sv.setF (tmp nx pc 18)))⟩
+    | none => stuckBlk nx pc
+  | some .ret =>
+    ⟨ps, [.constSmall (tmp nx pc 15) 0],
+      .ret (ps ++ [tmp nx pc 15, tmp nx pc 15, tmp nx pc 15])⟩
+  | some (.allocate need _) => frameOpBlk nx pc (.alloc need)
+  | some (.deallocate _) => frameOpBlk nx pc .dealloc
+  | some (.tryEnter _ l) => frameOpBlk nx pc (.tryEnter l)
+  | some (.tryEnd _) => frameOpBlk nx pc .tryEnd
   | some (.isEqExact _ a b) =>
-    testBlk nx pc [srcIns nx pc 0 a, srcIns nx pc 1 b,
+    testBlk nx pc [srcIns nx pc 0 0 a, srcIns nx pc 1 1 b,
       .cmpEq (tmp nx pc 2) (srcId nx pc 0 a) (srcId nx pc 1 b)] false
   | some (.isNeExact _ a b) =>
-    testBlk nx pc [srcIns nx pc 0 a, srcIns nx pc 1 b,
+    testBlk nx pc [srcIns nx pc 0 0 a, srcIns nx pc 1 1 b,
       .cmpEq (tmp nx pc 2) (srcId nx pc 0 a) (srcId nx pc 1 b)] true
   | some (.isLt _ a b) =>
-    testBlk nx pc [srcIns nx pc 0 a, srcIns nx pc 1 b,
+    testBlk nx pc [srcIns nx pc 0 0 a, srcIns nx pc 1 1 b,
       .cmpLt (tmp nx pc 2) (srcId nx pc 0 a) (srcId nx pc 1 b)] false
   | some (.isGe _ a b) =>
-    testBlk nx pc [srcIns nx pc 0 a, srcIns nx pc 1 b,
+    testBlk nx pc [srcIns nx pc 0 0 a, srcIns nx pc 1 1 b,
       .cmpLt (tmp nx pc 2) (srcId nx pc 0 a) (srcId nx pc 1 b)] true
   | some (.isInteger _ a) =>
-    testBlk nx pc [srcIns nx pc 0 a, .prim [tmp nx pc 2] 3 [srcId nx pc 0 a] none] false
+    testBlk nx pc [srcIns nx pc 0 0 a, prim [tmp nx pc 2] (.ttest 0) [srcId nx pc 0 a] none] false
   | some (.isAtom _ a) =>
-    testBlk nx pc [srcIns nx pc 0 a, .prim [tmp nx pc 2] 4 [srcId nx pc 0 a] none] false
+    testBlk nx pc [srcIns nx pc 0 0 a, prim [tmp nx pc 2] (.ttest 1) [srcId nx pc 0 a] none] false
   | some (.isNil _ a) =>
-    testBlk nx pc [srcIns nx pc 0 a, .prim [tmp nx pc 2] 5 [srcId nx pc 0 a] none] false
+    testBlk nx pc [srcIns nx pc 0 0 a, prim [tmp nx pc 2] (.ttest 2) [srcId nx pc 0 a] none] false
   | some (.isTuple _ a) =>
-    testBlk nx pc [srcIns nx pc 0 a, .prim [tmp nx pc 2] 6 [srcId nx pc 0 a] none] false
+    testBlk nx pc [srcIns nx pc 0 0 a, prim [tmp nx pc 2] (.ttest 3) [srcId nx pc 0 a] none] false
   | some (.isNonemptyList _ a) =>
-    testBlk nx pc [srcIns nx pc 0 a, .prim [tmp nx pc 2] 7 [srcId nx pc 0 a] none] false
-  | some (.getTupleElement a i (.x d)) =>
-    ⟨regs nx pc, [srcIns nx pc 0 a, .tupleGet (tmp nx pc 2) (srcId nx pc 0 a) i],
-      .jump (mainIdx (pc + 1)) (regsWith nx pc d (tmp nx pc 2))⟩
-  | some (.putTuple2 (.x d) es) =>
-    ⟨regs nx pc, [.makeTuple (tmp nx pc 2) (es.map (srcId nx pc 0))],
-      .jump (mainIdx (pc + 1)) (regsWith nx pc d (tmp nx pc 2))⟩
-  | some (.getList a (.x h) (.x t)) =>
-    ⟨regs nx pc, [srcIns nx pc 0 a, .consHead (tmp nx pc 1) (srcId nx pc 0 a),
-        .consTail (tmp nx pc 2) (srcId nx pc 0 a)],
-      .jump (mainIdx (pc + 1)) (regsWith2 nx pc h (tmp nx pc 1) t (tmp nx pc 2))⟩
-  | some (.getHd a (.x d)) =>
-    ⟨regs nx pc, [srcIns nx pc 0 a, .consHead (tmp nx pc 2) (srcId nx pc 0 a)],
-      .jump (mainIdx (pc + 1)) (regsWith nx pc d (tmp nx pc 2))⟩
-  | some (.getTl a (.x d)) =>
-    ⟨regs nx pc, [srcIns nx pc 0 a, .consTail (tmp nx pc 2) (srcId nx pc 0 a)],
-      .jump (mainIdx (pc + 1)) (regsWith nx pc d (tmp nx pc 2))⟩
-  | some (.putList h t (.x d)) =>
-    ⟨regs nx pc, [srcIns nx pc 0 h, srcIns nx pc 1 t,
-        .makeCons (tmp nx pc 2) (srcId nx pc 0 h) (srcId nx pc 1 t)],
-      .jump (mainIdx (pc + 1)) (regsWith nx pc d (tmp nx pc 2))⟩
-  | some (.add _ a b (.x d)) => arithMain nx pc a b d .add
-  | some (.sub _ a b (.x d)) => arithMain nx pc a b d .sub
-  | some (.mul _ a b (.x d)) => arithMain nx pc a b d .mul
+    testBlk nx pc [srcIns nx pc 0 0 a, prim [tmp nx pc 2] (.ttest 4) [srcId nx pc 0 a] none] false
+  | some (.testArity _ a n) =>
+    testBlk nx pc [srcIns nx pc 0 0 a, prim [tmp nx pc 2] (.arity n) [srcId nx pc 0 a] none] false
+  | some (.selectVal a _ _) =>
+    ⟨ps, [srcIns nx pc 0 0 a, prim [tmp nx pc 19, tmp nx pc 20] (.select pc) [srcId nx pc 0 a] none],
+      .branch (tmp nx pc 20) (auxIdx pc 2) [] (auxIdx pc 3) []⟩
+  | some (.getTupleElement a i d) =>
+    ⟨ps, [srcIns nx pc 0 0 a, .tupleGet (tmp nx pc 2) (srcId nx pc 0 a) i,
+        dstIns nx pc 4 sv (tmp nx pc 2) d],
+      nextJ nx pc (dstSV nx pc 4 sv (tmp nx pc 2) d)⟩
+  | some (.putTuple2 d es) =>
+    ⟨ps, (es.mapIdx fun j e => eltIns nx pc j e) ++
+        [.makeTuple (tmp nx pc 2) (es.mapIdx fun j e => eltVid nx pc j e),
+         dstIns nx pc 4 sv (tmp nx pc 2) d],
+      nextJ nx pc (dstSV nx pc 4 sv (tmp nx pc 2) d)⟩
+  | some (.getList a h t) =>
+    ⟨ps, [srcIns nx pc 0 0 a, .consHead (tmp nx pc 2) (srcId nx pc 0 a),
+        .consTail (tmp nx pc 3) (srcId nx pc 0 a), dstIns nx pc 4 sv (tmp nx pc 2) h,
+        dstIns nx pc 5 (dstSV nx pc 4 sv (tmp nx pc 2) h) (tmp nx pc 3) t],
+      nextJ nx pc (dstSV nx pc 5 (dstSV nx pc 4 sv (tmp nx pc 2) h) (tmp nx pc 3) t)⟩
+  | some (.getHd a d) =>
+    ⟨ps, [srcIns nx pc 0 0 a, .consHead (tmp nx pc 2) (srcId nx pc 0 a),
+        dstIns nx pc 4 sv (tmp nx pc 2) d],
+      nextJ nx pc (dstSV nx pc 4 sv (tmp nx pc 2) d)⟩
+  | some (.getTl a d) =>
+    ⟨ps, [srcIns nx pc 0 0 a, .consTail (tmp nx pc 2) (srcId nx pc 0 a),
+        dstIns nx pc 4 sv (tmp nx pc 2) d],
+      nextJ nx pc (dstSV nx pc 4 sv (tmp nx pc 2) d)⟩
+  | some (.putList a b d) =>
+    ⟨ps, [srcIns nx pc 0 0 a, srcIns nx pc 1 1 b,
+        .makeCons (tmp nx pc 2) (srcId nx pc 0 a) (srcId nx pc 1 b),
+        dstIns nx pc 4 sv (tmp nx pc 2) d],
+      nextJ nx pc (dstSV nx pc 4 sv (tmp nx pc 2) d)⟩
+  | some (.add _ a b d) => arithMain nx pc a b d .add
+  | some (.sub _ a b d) => arithMain nx pc a b d .sub
+  | some (.mul _ a b d) => arithMain nx pc a b d .mul
   | some (.badmatch a) => raiseTagBlk nx pc a atomBadmatch
   | some (.caseEnd a) => raiseTagBlk nx pc a atomCaseClause
-  | some (.raise c a) => ⟨regs nx pc, [srcIns nx pc 0 a], .raise c (srcId nx pc 0 a)⟩
+  | some (.raise _ a) => ⟨ps, [srcIns nx pc 0 0 a], .jump (auxIdx pc 4) []⟩
   | _ => stuckBlk nx pc
 
-/-- The first side block of `pc`: bignum slow path or test failure edge. -/
-def aux1Blk (nx : Nat) (code : Beam.Code) (pc : Nat) : Ssa.Block :=
+/-- Side block `j` of `pc`. -/
+def auxBlk (nx : Nat) (code : Beam.Code) (pc j : Nat) : Ssa.Block :=
+  if 4 ≤ j then
+    match raiseInfo nx code pc with
+    | some (cls, r) =>
+      if j = 4 then raiseBlk code nx pc cls
+      else if j = 5 then uncaughtBlk nx pc cls r
+      else if j = 6 then localBlk code nx pc r
+      else upBlk nx pc r
+    | none => nopBlk
+  else
   match code[pc]? with
-  | some (.add _ a b (.x d)) => arithSlow nx pc a b d opAdd
-  | some (.sub _ a b (.x d)) => arithSlow nx pc a b d opSub
-  | some (.mul _ a b (.x d)) => arithSlow nx pc a b d opMul
+  | some (.add f a b d) => if j = 0 then arithSlow nx pc a b d 0 else if j = 1 then arithFailBlk nx code pc f else nopBlk
+  | some (.sub f a b d) => if j = 0 then arithSlow nx pc a b d 1 else if j = 1 then arithFailBlk nx code pc f else nopBlk
+  | some (.mul f a b d) => if j = 0 then arithSlow nx pc a b d 2 else if j = 1 then arithFailBlk nx code pc f else nopBlk
   | some (.isEqExact f _ _) | some (.isNeExact f _ _) | some (.isLt f _ _)
   | some (.isGe f _ _) | some (.isInteger f _) | some (.isAtom f _) | some (.isNil f _)
-  | some (.isTuple f _) | some (.isNonemptyList f _) => jumpBlk nx code pc f []
-  | _ => ⟨[], [], .unreachable⟩
+  | some (.isTuple f _) | some (.isNonemptyList f _) | some (.testArity f _ _) =>
+    if j = 0 then jumpBlk nx code pc f [] else nopBlk
+  | some (.selectVal _ _ _) =>
+    if j = 2 then ⟨[], [.redsCheck 1], dispatch code nx (tmp nx pc 19) (svOf nx pc)⟩
+    else if j = 3 then ⟨[], [], dispatch code nx (tmp nx pc 19) (svOf nx pc)⟩
+    else nopBlk
+  | some (.call _ _) =>
+    -- the callee is unwinding: resume here (`r = 0`) or keep returning
+    if j = 0 then ⟨[], [], .switch (retId nx pc (nx + 2)) [(.small 0, auxIdx pc 1, [])] (auxIdx pc 2) []⟩
+    else if j = 1 then ⟨[], [], dispatch code nx (retId nx pc (nx + 3)) (svRet nx pc)⟩
+    else if j = 2 then
+      ⟨[], [prim [tmp nx pc 11] .dec [retId nx pc (nx + 2)] none],
+        .ret ((svRet nx pc).args nx ++ [retId nx pc (nx + 1), tmp nx pc 11, retId nx pc (nx + 3)])⟩
+    else nopBlk
+  | _ => nopBlk
 
-/-- The second side block of `pc`: `gc_bif` failure. -/
-def aux2Blk (nx : Nat) (code : Beam.Code) (pc : Nat) : Ssa.Block :=
-  match code[pc]? with
-  | some (.add f _ _ _) | some (.sub f _ _ _) | some (.mul f _ _ _) => arithFailBlk nx code pc f
-  | _ => ⟨[], [], .unreachable⟩
-
-/-- Entry of function 1: charge the call's reduction, then dispatch on the target pc. -/
-def dispatchBlk (nx : Nat) (code : Beam.Code) : Ssa.Block :=
+/-- Entry of function 1 (block 0): call (charges a reduction) or exception resumption. -/
+def entryBlk (nx : Nat) (code : Beam.Code) : Ssa.Block :=
   let e := entryPc code
-  ⟨regs nx e ++ [tmp nx e 0], [.redsCheck 1],
-    .switch (tmp nx e 0)
-      ((List.range code.size).map fun (t : Nat) => (Ssa.SwitchKey.small (t : Int), mainIdx t, regs nx e))
-      (mainIdx 0) (regs nx e)⟩
+  ⟨(svOf nx e).args nx ++ [tmp nx e 16, tmp nx e 17], [],
+    .branch (tmp nx e 17) (auxIdx e 0) [] (auxIdx e 1) []⟩
 
-/-- Block `i` of function 1. -/
+def entryAux (nx : Nat) (code : Beam.Code) (j : Nat) : Ssa.Block :=
+  let e := entryPc code
+  if j = 0 then ⟨[], [.redsCheck 1], dispatch code nx (tmp nx e 16) (svOf nx e)⟩
+  else ⟨[], [], dispatch code nx (tmp nx e 16) (svOf nx e)⟩
+
 def blockAt (nx : Nat) (code : Beam.Code) (i : Nat) : Ssa.Block :=
-  if i = 0 then dispatchBlk nx code
-  else if (i - 1) % 3 = 0 then mainBlk nx code ((i - 1) / 3)
-  else if (i - 1) % 3 = 1 then aux1Blk nx code ((i - 1) / 3)
-  else aux2Blk nx code ((i - 1) / 3)
+  if i = 0 then entryBlk nx code
+  else if (i - 1) % 9 = 0 then mainBlk nx code ((i - 1) / 9)
+  else if (i - 1) / 9 = entryPc code then entryAux nx code ((i - 1) % 9 - 1)
+  else auxBlk nx code ((i - 1) / 9) ((i - 1) % 9 - 1)
 
-/-- Number of blocks of function 1 (blocks for pcs `0 .. code.size`). -/
-def nBlocks (code : Beam.Code) : Nat := 3 * code.size + 4
+def nBlocks (code : Beam.Code) : Nat := 9 * code.size + 20
 
 def bodyFunc (nx : Nat) (code : Beam.Code) : Ssa.Func :=
   ⟨Array.ofFn (n := nBlocks code) fun i => blockAt nx code i.val⟩
 
-/-- Root activation: calls function 1 and returns its `x0`. -/
-def rootBlk (nx : Nat) : Ssa.Block := ⟨[], [.callDirect (List.range nx) 1 [] none], .ret [0]⟩
+/-! ## Root activation (function 0; value ids `0 .. nx+3` are the results, `nx+4` a flag) -/
 
-def rootFunc (nx : Nat) : Ssa.Func := ⟨#[rootBlk nx]⟩
+def rootRets (nx : Nat) : List Nat := List.range (nx + 4)
+def rootSwitch (nx : Nat) : Ssa.Term := .switch (nx + 1) [(.small 0, 1, [])] 2 []
+def rootCallArgs (nx : Nat) : List Nat := List.range (nx + 1) ++ [nx + 3, nx + 4]
+
+def rootFunc (nx : Nat) : Ssa.Func :=
+  ⟨#[⟨[], [.callDirect (rootRets nx) 1 [] none], rootSwitch nx⟩,
+     ⟨[], [], .ret [0]⟩,
+     ⟨[], [.constAtom (nx + 4) atomFalse, .callDirect (rootRets nx) 1 (rootCallArgs nx) none],
+       rootSwitch nx⟩]⟩
 
 /-- **The translated program.** -/
 def prog (nx : Nat) (code : Beam.Code) : Ssa.Program :=
-  { funcs := #[rootFunc nx, bodyFunc nx code], primSem := primSem }
+  { funcs := #[rootFunc nx, bodyFunc nx code], primSem := primSem code }
+
+/-! ## Supported code -/
+
+def xOk (nx : Nat) : Beam.Reg → Bool
+  | .x d => decide (d < nx)
+  | .y _ => true
+
+def srcOk (nx : Nat) : Beam.Src → Bool
+  | .reg r => xOk nx r
+  | _ => true
+
+def instrOk (nx : Nat) : Beam.Instr → Bool
+  | .move s d => srcOk nx s && xOk nx d
+  | .isEqExact _ a b | .isNeExact _ a b | .isLt _ a b | .isGe _ a b => srcOk nx a && srcOk nx b
+  | .isInteger _ a | .isAtom _ a | .isNil _ a | .isTuple _ a | .isNonemptyList _ a
+  | .testArity _ a _ | .selectVal a _ _ | .badmatch a | .caseEnd a | .raise _ a => srcOk nx a
+  | .getTupleElement a _ d | .getHd a d | .getTl a d => srcOk nx a && xOk nx d
+  | .putTuple2 d es => xOk nx d && es.all (srcOk nx)
+  | .getList a h t => srcOk nx a && xOk nx h && xOk nx t
+  | .putList a b d | .add _ a b d | .sub _ a b d | .mul _ a b d =>
+    srcOk nx a && srcOk nx b && xOk nx d
+  | _ => true
+
+/-- Every instruction is covered; x register operands are below `nx`. -/
+def Supported (nx : Nat) (code : Beam.Code) : Prop :=
+  3 ≤ nx ∧ ∀ (pc : Nat) ins, code[pc]? = some ins → instrOk nx ins = true
 
 /-! ## Simulation relation -/
 
-/-- SSA call stack ↔ BEAM return points: one `CallDirect` frame per BEAM continuation, then
-the root frame. -/
+/-- SSA call stack ↔ BEAM return points. -/
 inductive StackRel (nx : Nat) (code : Beam.Code) : List Beam.Cont → List Ssa.Frame → Prop where
-  | root (fr : Ssa.Frame) : fr.func = 0 → fr.block = 0 → fr.ip = 1 → fr.dsts = List.range nx →
-      fr.exc = none → StackRel nx code [] [fr]
+  | root (fr : Ssa.Frame) : fr.func = 0 → (fr.block = 0 ∧ fr.ip = 1 ∨ fr.block = 2 ∧ fr.ip = 2) →
+      fr.dsts = rootRets nx → fr.exc = none → StackRel nx code [] [fr]
   | call (c : Beam.Cont) (cs : List Beam.Cont) (fr : Ssa.Frame) (frs : List Ssa.Frame)
       (p a l t : Nat) : c.pc = p + 1 → code[p]? = some (.call a l) →
-      Beam.findLabel code l = some t → fr.func = 1 → fr.block = mainIdx p → fr.ip = 2 →
+      Beam.findLabel code l = some t → fr.func = 1 → fr.block = mainIdx p → fr.ip = 3 →
       fr.dsts = rets nx p → fr.exc = none → StackRel nx code cs frs →
       StackRel nx code (c :: cs) (fr :: frs)
 
-/-- `Rel nx code s q`: the BEAM state `s` is at the start of the main block of its pc, with
-the same reductions, every defined x register equal to the SSA value of its block parameter,
-and matching call stacks (y-register frames are outside the subset). -/
+/-- `Rel nx code s q`: `q` is at the start of the main block of `s.pc`, its x registers hold
+every defined BEAM x register, its frame value encodes the BEAM frames, same reductions,
+matching call stacks. -/
 structure Rel (nx : Nat) (code : Beam.Code) (s : Beam.State) (q : Ssa.State) : Prop where
-  frames : s.frames = []
   func : q.func = 1
   block : q.block = mainIdx s.pc
   ip : q.ip = 0
-  vals : ∃ f : Nat → Val, (∀ i < nx, q.env (rid nx s.pc i) = some (f i)) ∧
+  vals : ∃ f : Nat → Val, (∀ i < nx, q.env (rid s.pc i) = some (f i)) ∧
     (∀ i < nx, ∀ w, s.xs i = some w → w = f i)
+  frames : q.env (fid nx s.pc) = some (encF s.frames)
   reds : q.reds = s.reds
   stack : StackRel nx code s.conts q.stack
 

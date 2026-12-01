@@ -1,251 +1,193 @@
-/-
-  Simulation of `gc_bif '+'/'-'/'*'`: the fixnum fast path (`Add`/`Sub`/`Mul`), the bignum
-  slow path behind the overflow edge (`Prim`), and the failure path (non-integer operand):
-  `error:badarith` without a fail label, else the jump to it.
--/
+/- Fixnum arithmetic, the big-integer slow path, and guard failure or badarith. -/
 import BeamcProofs.Sim.BeamToSsa.StepJump
+import BeamcProofs.Sim.BeamToSsa.StepRaise
 
 namespace BeamcProofs.Sim.BeamToSsa
-
 open BeamcProofs.Spec
-open BeamcProofs.Spec.Mach (Star ssaLTS Obs)
+open BeamcProofs.Spec.Mach (Star ssaLTS)
 
-theorem prog_primSem (nx : Nat) (code : Beam.Code) : (prog nx code).primSem = primSem := rfl
+private def bothInt (u v : Val) : Prop := ∃ a b, u = .int a ∧ v = .int b
 
-/-- Both operands are integers. -/
-def bothInt (u v : Val) : Prop := ∃ m n, u = .int m ∧ v = .int n
-
-theorem ssa_arith_nonint {p : Ssa.Program} {q : Ssa.State} {d l r ob : Nat}
-    {op : Int → Int → Int} {u v : Val} (hl : q.env l = some u) (hr : q.env r = some v)
-    (hn : ¬ bothInt u v) : Ssa.arith p q d l r (some ob) op = Ssa.enterBlock p q ob [] := by
+private theorem ssa_arith_nonint {p : Ssa.Program} {q : Ssa.State} {d a b fallback : Nat}
+    {op : Int → Int → Int} {u v : Val} (hu : q.env a = some u) (hv : q.env b = some v)
+    (hn : ¬ bothInt u v) : Ssa.arith p q d a b (some fallback) op = Ssa.enterBlock p q fallback [] := by
   unfold Ssa.arith
-  rw [hl, hr]
+  rw [hu, hv]
   split
-  · rename_i a b h1 h2
-    simp only [Option.some.injEq] at h1 h2
-    exact absurd ⟨a, b, h1, h2⟩ hn
+  · rename_i m n hm hn'
+    simp only [Option.some.injEq] at hm hn'
+    exact absurd ⟨m, n, hm, hn'⟩ hn
   · rfl
   · rename_i h; exact (h _ _ rfl rfl).elim
 
-theorem beam_arith_nonint {code : Beam.Code} {s : Beam.State} {fl : Nat} {a b : Beam.Src}
-    {d : Beam.Reg} {op : Int → Int → Int} {u v : Val} (hl : Beam.readSrc s a = some u)
-    (hr : Beam.readSrc s b = some v) (hn : ¬ bothInt u v) :
-    Beam.arith code s fl a b d op = Beam.arithFail code s fl := by
+private theorem beam_arith_nonint {code : Beam.Code} {s : Beam.State} {l : Nat} {a b : Beam.Src}
+    {d : Beam.Reg} {op : Int → Int → Int} {u v : Val} (hu : Beam.readSrc s a = some u)
+    (hv : Beam.readSrc s b = some v) (hn : ¬ bothInt u v) :
+    Beam.arith code s l a b d op = Beam.arithFail code s l := by
   unfold Beam.arith
-  rw [hl, hr]
+  rw [hu, hv]
   split
-  · rename_i m n h1 h2
-    simp only [Option.some.injEq] at h1 h2
-    exact absurd ⟨m, n, h1, h2⟩ hn
+  · rename_i m n hm hn'
+    simp only [Option.some.injEq] at hm hn'
+    exact absurd ⟨m, n, hm, hn'⟩ hn
   · rfl
   · rename_i h; exact (h _ _ rfl rfl).elim
 
-theorem arithSlow_shape (nx pc : Nat) (a b : Beam.Src) (d op : Nat) :
-    (arithSlow nx pc a b d op).params = [] := rfl
+private theorem sim_arithFail {nx code s q l} (hnx : 3 ≤ nx) (hp : s.pc < code.size)
+    (hb : Ssa.blockOf (prog nx code) q.func q.block = some (arithFailBlk nx code s.pc l))
+    (hrInfo : l = 0 → raiseInfo nx code s.pc = some (.error, tmp nx s.pc 6))
+    (hf : q.func = 1) (hi : q.ip = 0) (hh : Holds nx q.env (svOf nx s.pc) s.xs s.frames)
+    (hr : q.reds = s.reds) (hs : StackRel nx code s.conts q.stack) :
+    SimResult nx code q (Beam.arithFail code s l) := by
+  by_cases hl : l = 0
+  · simp only [Beam.arithFail, hl, ite_true]
+    simp only [arithFailBlk, hl, ite_true] at hb
+    let d := tmp nx s.pc 6
+    let q1 := st q (q.ip + 1) (Ssa.setV q.env d (.atom atomBadarith))
+    have h1 : Ssa.stepSsa (prog nx code) q = .next none q1 :=
+      step_set (ins := .constAtom d atomBadarith) hb (by simp [hi, d]) rfl
+    have hh' := hh.setV (d := d) (.atom atomBadarith)
+      (fun i hi => by simp only [svOf, d]; ids) (by simp only [svOf, d]; ids)
+    exact (sim_enterRaise (q := q1) (r := d) hnx hp (hrInfo hl)
+      (fun k hk hk' => by dsimp [d]; ids) hb (by simp [q1, hi]) rfl hf hh'
+      (setV_same _ _ _) hr hs).silent h1
+  · simp only [Beam.arithFail, hl, ite_false]
+    simp only [arithFailBlk, hl, ite_false] at hb
+    exact sim_jumpTo hb hi hf hh hr hs
 
-/-- The fail block of a `gc_bif` entered with the registers of `pc` simulates `arithFail`. -/
-theorem sim_arithFail {nx : Nat} {code : Beam.Code} {s : Beam.State} {q : Ssa.State} {fl : Nat}
-    {f : Nat → Val} (hfr : s.frames = []) (hfu : q.func = 1)
-    (hb : Ssa.blockOf (prog nx code) q.func q.block = some (arithFailBlk nx code s.pc fl))
-    (hip : q.ip = 0) (hf1 : ∀ i < nx, q.env (rid nx s.pc i) = some (f i))
-    (hf2 : ∀ i < nx, ∀ w, s.xs i = some w → w = f i) (hrd : q.reds = s.reds)
-    (hst : StackRel nx code s.conts q.stack) :
-    (∀ ev s', Beam.arithFail code s fl = .next ev s' →
-      ∃ q', Star (ssaLTS (prog nx code)) q ((ev.map fun _ => Obs.yield).toList) q' ∧
-        Rel nx code s' q') ∧
-    (∀ o, Beam.arithFail code s fl = .done o →
-      ∃ q', Star (ssaLTS (prog nx code)) q [] q' ∧ Ssa.stepSsa (prog nx code) q' = .done o) := by
-  unfold Beam.arithFail
-  by_cases h0 : fl = 0
-  · refine ⟨fun ev s' h => ?_, fun o h => ?_⟩
-    · simp only [h0, ↓reduceIte, raiseExc_done hfr] at h; cases h
-    simp only [h0, ↓reduceIte, raiseExc_done hfr] at h
-    cases h
-    rw [show arithFailBlk nx code s.pc fl = ⟨[], [.constAtom (tmp nx s.pc 3) atomBadarith],
-      .raise .error (tmp nx s.pc 3)⟩ by simp [arithFailBlk, h0]] at hb
-    have s1 := step_instr (q := q) hb (by rw [hip]; rfl)
-    exact ⟨_, star1 s1, raise_term hb (by simp [hip]) rfl (setV_same _ _ _) hst⟩
-  · simp only [h0, ↓reduceIte]
-    rw [show arithFailBlk nx code s.pc fl = jumpBlk nx code s.pc fl [] by simp [arithFailBlk, h0]] at hb
-    refine ⟨fun ev s' h => sim_jumpTo hfr hfu hb hip hf1 hf2 hrd hst h, fun o h => ?_⟩
-    unfold Beam.jumpTo at h
-    split at h
-    · cases h
-    · split at h <;> cases h
+private theorem arithFail_params (nx : Nat) (code : Beam.Code) (pc l : Nat) :
+    (arithFailBlk nx code pc l).params = [] := by
+  unfold arithFailBlk
+  split
+  · rfl
+  · exact jumpBlk_params nx code pc l []
 
-/-- Generic `gc_bif` arithmetic. -/
-theorem sim_arith {nx : Nat} {code : Beam.Code} {s : Beam.State} {q : Ssa.State} {fl : Nat}
-    {a b : Beam.Src} {d opc : Nat} {op : Int → Int → Int}
-    {mk : Nat → Nat → Nat → Option Nat → Ssa.Instr} (hR : Rel nx code s q)
-    (hpc : s.pc < code.size) (hmain : mainBlk nx code s.pc = arithMain nx s.pc a b d mk)
-    (haux1 : aux1Blk nx code s.pc = arithSlow nx s.pc a b d opc)
-    (haux2 : aux2Blk nx code s.pc = arithFailBlk nx code s.pc fl)
-    (hsa : supSrc nx a = true) (hsb : supSrc nx b = true) (hd : d < nx)
-    (hmk : ∀ q' x y z ov, Ssa.stepInstr (prog nx code) q' (mk x y z ov) =
-      Ssa.arith (prog nx code) q' x y z ov op)
-    (hok : ∀ m n, primSem opc [.int m, .int n] = some (.ok [.int (op m n)]))
-    (hbad : ∀ u v, ¬ bothInt u v → primSem opc [u, v] = none) :
-    (∀ ev s', Beam.arith code s fl a b (.x d) op = .next ev s' →
-      ∃ q', Star (ssaLTS (prog nx code)) q ((ev.map fun _ => Obs.yield).toList) q' ∧
-        Rel nx code s' q') ∧
-    (∀ o, Beam.arith code s fl a b (.x d) op = .done o →
-      ∃ q', Star (ssaLTS (prog nx code)) q [] q' ∧ Ssa.stepSsa (prog nx code) q' = .done o) := by
-  obtain ⟨hfr, hfu, hbl, hip, ⟨f, hf1, hf2⟩, hrd, hst⟩ := hR
-  have hb : Ssa.blockOf (prog nx code) q.func q.block = some (arithMain nx s.pc a b d mk) := by
-    rw [hfu, hbl, ← hmain]; exact blockOf_main nx code (Nat.le_of_lt hpc)
-  have hb1 : Ssa.blockOf (prog nx code) 1 (aux1Idx s.pc) = some (arithSlow nx s.pc a b d opc) := by
-    rw [← haux1]; exact blockOf_aux1 nx code (Nat.le_of_lt hpc)
-  have hb2 : Ssa.blockOf (prog nx code) 1 (aux2Idx s.pc) = some (arithFailBlk nx code s.pc fl) := by
-    rw [← haux2]; exact blockOf_aux2 nx code (Nat.le_of_lt hpc)
-  have r2 := run_src2 (q := q) hb (by rw [hip]; rfl) (by rw [hip]; rfl)
-  -- the state after the two operands
-  let env2 := srcEnv nx s.pc 1 b (srcEnv nx s.pc 0 a q.env)
-  let q2 := st q (q.ip + 2) env2
-  have hins : Ssa.stepSsa (prog nx code) q2 = Ssa.arith (prog nx code) q2 (tmp nx s.pc 2)
-      (srcId nx s.pc 0 a) (srcId nx s.pc 1 b) (some (aux1Idx s.pc)) op := by
-    rw [step_instr (q := q2) hb (by simp [q2, hip, arithMain]; rfl), hmk]
-  -- entering the slow path keeps `env2`
-  have henter1 : Ssa.enterBlock (prog nx code) q2 (aux1Idx s.pc) [] =
-      .next none { q2 with block := aux1Idx s.pc, ip := 0 } := by
-    simp [Ssa.enterBlock, q2, st, hfu, hb1, arithSlow, Ssa.setVs]
-  have hregs2 : ∀ i < nx, env2 (rid nx s.pc i) = some (f i) := fun i hi => by
-    simp only [env2]; rw [srcEnv_rid _ _ _ _ _ hi, srcEnv_rid _ _ _ _ _ hi]; exact hf1 i hi
-  refine ⟨?_, ?_⟩
-  · intro ev s' hstep
-    cases ha : Beam.readSrc s a with
-    | none => simp [Beam.arith, ha] at hstep
-    | some u =>
-      cases hbv : Beam.readSrc s b with
-      | none => simp [Beam.arith, ha, hbv] at hstep
-      | some v =>
-        obtain ⟨e1, e2, -⟩ := src2_vals (pc := s.pc) ⟨hf1, hf2⟩ hsa hsb ha hbv
-        by_cases hint : bothInt u v
-        · obtain ⟨m, n, rfl, rfl⟩ := hint
-          simp only [Beam.arith, ha, hbv, Beam.writeReg, Beam.StepRes.next.injEq] at hstep
-          obtain ⟨rfl, rfl⟩ := hstep
-          by_cases hfix : Ssa.fixnum? (op m n) = true
-          · have s3 : Ssa.stepSsa (prog nx code) q2 =
-                .next none (st q2 (q2.ip + 1) (Ssa.setV env2 (tmp nx s.pc 2) (.int (op m n)))) := by
-              rw [hins]; simp [Ssa.arith, q2, env2, e1, e2, hfix, st]
-            obtain ⟨env', h1, h2⟩ := jump_main
-              (q := st q2 (q2.ip + 1) (Ssa.setV env2 (tmp nx s.pc 2) (.int (op m n))))
-              (g := fun j => if j = d then .int (op m n) else f j) hb (by simp [q2, hip, arithMain])
-              rfl hfu (by omega)
-              (getVs_regsWith (fun j hj => by
-                simp only [st_env]; rw [setV_rid_tmp _ _ hj]; exact hregs2 j hj) (setV_same _ _ _))
-            exact ⟨_, star_pre r2 (star_cons s3 (star1 h1)),
-              rel_of _ hfr hfu rfl rfl h2 (setX_agree hf2) hrd hst⟩
-          · let qa : Ssa.State := { q2 with block := aux1Idx s.pc, ip := 0 }
-            have s3 : Ssa.stepSsa (prog nx code) q2 = .next none qa := by
-              rw [hins, ← henter1]; simp [Ssa.arith, q2, env2, e1, e2, hfix, st]
-            have hba : Ssa.blockOf (prog nx code) qa.func qa.block =
-                some (arithSlow nx s.pc a b d opc) := by simp [qa, q2, st, hfu, hb1]
-            have s4 : Ssa.stepSsa (prog nx code) qa =
-                .next none (st qa 1 (Ssa.setV env2 (tmp nx s.pc 2) (.int (op m n)))) := by
-              rw [step_instr hba (by rfl)]
-              simp [Ssa.stepInstr, qa, q2, env2, st, Ssa.getVs, e1, e2, prog_primSem, hok, Ssa.setVs]
-            obtain ⟨env', h1, h2⟩ := jump_main
-              (q := st qa 1 (Ssa.setV env2 (tmp nx s.pc 2) (.int (op m n))))
-              (g := fun j => if j = d then .int (op m n) else f j) hba (by simp [arithSlow])
-              rfl (by simp [qa, q2, hfu]) (by omega)
-              (getVs_regsWith (fun j hj => by
-                simp only [st_env]; rw [setV_rid_tmp _ _ hj]; exact hregs2 j hj) (setV_same _ _ _))
-            exact ⟨_, star_pre r2 (star_cons s3 (star_cons s4 (star1 h1))),
-              rel_of _ hfr (by simp [qa, q2, hfu]) rfl rfl h2 (setX_agree hf2) hrd hst⟩
-        · rw [beam_arith_nonint ha hbv hint] at hstep
-          let qa : Ssa.State := { q2 with block := aux1Idx s.pc, ip := 0 }
-          have s3 : Ssa.stepSsa (prog nx code) q2 = .next none qa := by
-            rw [hins, ssa_arith_nonint (q := q2) e1 e2 hint, henter1]
-          have hba : Ssa.blockOf (prog nx code) qa.func qa.block =
-              some (arithSlow nx s.pc a b d opc) := by simp [qa, q2, st, hfu, hb1]
-          let qf : Ssa.State := { qa with block := aux2Idx s.pc, ip := 0 }
-          have s4 : Ssa.stepSsa (prog nx code) qa = .next none qf := by
-            rw [step_instr hba (by rfl)]
-            have hg : Ssa.getVs (srcEnv nx s.pc 1 b (srcEnv nx s.pc 0 a q.env))
-                [srcId nx s.pc 0 a, srcId nx s.pc 1 b] = some [u, v] := by
-              simp [Ssa.getVs, e1, e2]
-            simp only [Ssa.stepInstr, qa, q2, env2, st, hg, prog_primSem,
-              hbad u v hint, Ssa.enterBlock, hfu, hb2, qf, arithSlow]
-            have : (arithFailBlk nx code s.pc fl).params = [] := by
-              unfold arithFailBlk; split
-              · rfl
-              · exact jumpBlk_params _ _ _ _ _
-            simp [this, Ssa.setVs]
-          have hbf : Ssa.blockOf (prog nx code) qf.func qf.block =
-              some (arithFailBlk nx code s.pc fl) := by simp [qf, qa, q2, st, hfu, hb2]
-          obtain ⟨q', h1, h2⟩ := (sim_arithFail (q := qf) hfr (by simp [qf, qa, q2, hfu]) hbf rfl
-            (fun i hi => by simp only [qf, qa, q2, st]; exact hregs2 i hi) hf2 hrd hst).1 ev s' hstep
-          exact ⟨q', star_pre r2 (star_cons s3 (star_cons s4 h1)), h2⟩
-  · intro o hstep
-    cases ha : Beam.readSrc s a with
-    | none => simp [Beam.arith, ha] at hstep
-    | some u =>
-      cases hbv : Beam.readSrc s b with
-      | none => simp [Beam.arith, ha, hbv] at hstep
-      | some v =>
-        obtain ⟨e1, e2, -⟩ := src2_vals (pc := s.pc) ⟨hf1, hf2⟩ hsa hsb ha hbv
-        by_cases hint : bothInt u v
-        · obtain ⟨m, n, rfl, rfl⟩ := hint
-          simp [Beam.arith, ha, hbv, Beam.writeReg] at hstep
-        · rw [beam_arith_nonint ha hbv hint] at hstep
-          let qa : Ssa.State := { q2 with block := aux1Idx s.pc, ip := 0 }
-          have s3 : Ssa.stepSsa (prog nx code) q2 = .next none qa := by
-            rw [hins, ssa_arith_nonint (q := q2) e1 e2 hint, henter1]
-          have hba : Ssa.blockOf (prog nx code) qa.func qa.block =
-              some (arithSlow nx s.pc a b d opc) := by simp [qa, q2, st, hfu, hb1]
-          let qf : Ssa.State := { qa with block := aux2Idx s.pc, ip := 0 }
-          have s4 : Ssa.stepSsa (prog nx code) qa = .next none qf := by
-            rw [step_instr hba (by rfl)]
-            have hg : Ssa.getVs (srcEnv nx s.pc 1 b (srcEnv nx s.pc 0 a q.env))
-                [srcId nx s.pc 0 a, srcId nx s.pc 1 b] = some [u, v] := by
-              simp [Ssa.getVs, e1, e2]
-            simp only [Ssa.stepInstr, qa, q2, env2, st, hg, prog_primSem,
-              hbad u v hint, Ssa.enterBlock, hfu, hb2, qf, arithSlow]
-            have : (arithFailBlk nx code s.pc fl).params = [] := by
-              unfold arithFailBlk; split
-              · rfl
-              · exact jumpBlk_params _ _ _ _ _
-            simp [this, Ssa.setVs]
-          have hbf : Ssa.blockOf (prog nx code) qf.func qf.block =
-              some (arithFailBlk nx code s.pc fl) := by simp [qf, qa, q2, st, hfu, hb2]
-          obtain ⟨q', h1, h2⟩ := (sim_arithFail (q := qf) hfr (by simp [qf, qa, q2, hfu]) hbf rfl
-            (fun i hi => by simp only [qf, qa, q2, st]; exact hregs2 i hi) hf2 hrd hst).2 o hstep
-          exact ⟨q', star_pre r2 (star_cons s3 (star_cons s4 h1)), h2⟩
+private theorem sim_arith {nx code s q ins l a b d k}
+    {mk : Nat → Nat → Nat → Option Nat → Ssa.Instr} {op : Int → Int → Int}
+    (hnx : 3 ≤ nx) (hR : Rel nx code s q) (hc : code[s.pc]? = some ins)
+    (ha : srcOk nx a = true) (hb : srcOk nx b = true)
+    (hat : srcAt code s.pc 0 = some a) (hbt : srcAt code s.pc 1 = some b)
+    (hmain : mainBlk nx code s.pc = arithMain nx s.pc a b d mk)
+    (hslow : auxBlk nx code s.pc 0 = arithSlow nx s.pc a b d k)
+    (hfail : auxBlk nx code s.pc 1 = arithFailBlk nx code s.pc l)
+    (hraise : l = 0 → raiseInfo nx code s.pc = some (.error, tmp nx s.pc 6))
+    (hbeam : Beam.stepBeam code s = Beam.arith code s l a b d op)
+    (hfast : ∀ (q' : Ssa.State) dst a b ov,
+      Ssa.stepInstr (prog nx code) q' (mk dst a b ov) = Ssa.arith (prog nx code) q' dst a b ov op)
+    (hbig : ∀ m n, opSem code (.big k) [.int m, .int n] = some (.ok [.int (op m n)]))
+    (hbad : ∀ u v, ¬ bothInt u v → opSem code (.big k) [u, v] = none) : SimStep nx code s q := by
+  unfold SimStep
+  rw [hbeam]
+  cases hu : Beam.readSrc s a with
+  | none => simp [Beam.arith, hu]; exact SimResult.stuck
+  | some u =>
+    cases hv : Beam.readSrc s b with
+    | none => simp [Beam.arith, hu, hv]; exact SimResult.stuck
+    | some v =>
+      let pc := s.pc
+      let av := srcId nx pc 0 a
+      let bv := srcId nx pc 1 b
+      let dst := tmp nx pc 2
+      have hp := pc_lt_of_get hc
+      have hb0 := rel_block hR hc
+      rw [hmain] at hb0
+      let q2 := st q (q.ip + 1 + 1) (srcEnv nx pc 1 b v (srcEnv nx pc 0 a u q.env))
+      have hread : Star (ssaLTS (prog nx code)) q [] q2 ∧
+          q2.env av = some u ∧ q2.env bv = some v ∧ Holds nx q2.env (svOf nx pc) s.xs s.frames :=
+        step_src2 hb0 (by simp [hR.ip, arithMain, pc]) (by simp [hR.ip, arithMain, pc])
+          hat hbt ha hb hu hv (rel_holds hR)
+      obtain ⟨hpre, hra, hrb, hh⟩ := hread
+      apply SimResult.pre hpre
+      have hmainStep := step_instr (q := q2) (ins := mk dst av bv (some (auxIdx pc 0))) hb0
+        (by simp [q2, hR.ip, arithMain, pc, dst, av, bv])
+      rw [hfast] at hmainStep
+      let qs := { q2 with block := auxIdx pc 0, ip := 0 }
+      have hbs : Ssa.blockOf (prog nx code) qs.func qs.block = some (arithSlow nx pc a b d k) := by
+        rw [show qs.func = 1 from hR.func, show qs.block = auxIdx pc 0 from rfl,
+          blockOf_aux nx code (Nat.le_of_lt hp) (by decide), hslow]
+      have hgoto : Ssa.enterBlock (prog nx code) q2 (auxIdx pc 0) [] = .next none qs := by
+        simp [Ssa.enterBlock, show Ssa.blockOf (prog nx code) q2.func (auxIdx pc 0) =
+          some (arithSlow nx pc a b d k) from hbs, arithSlow, Ssa.setVs, qs]
+      by_cases hn : bothInt u v
+      · obtain ⟨m, n, rfl, rfl⟩ := hn
+        rw [Beam.arith, hu, hv]
+        let result := Val.int (op m n)
+        by_cases hfix : Ssa.fixnum? (op m n) = true
+        · let q3 := st q2 (q2.ip + 1) (Ssa.setV q2.env dst result)
+          have h3 : Ssa.stepSsa (prog nx code) q2 = .next none q3 := by
+            rw [hmainStep]
+            simp [Ssa.arith, hra, hrb, hfix, q3, st, result]
+          have hh' := hh.setV (d := dst) result (fun i hi => by simp only [svOf, dst]; ids)
+            (by simp only [svOf, dst]; ids)
+          have hwrite := sim_writeNext (q := q3) (s := s) hb0
+            (by simp [q3, q2, hR.ip, arithMain, pc, dst]) (by simp [q3, q2, hR.ip, arithMain])
+            rfl hR.func hp hh' (setV_same _ _ _) hR.reds hR.stack
+          exact hwrite.silent h3
+        · have h3 : Ssa.stepSsa (prog nx code) q2 = .next none qs := by
+            rw [hmainStep]
+            simpa [Ssa.arith, hra, hrb, hfix] using hgoto
+          let qs1 := st qs (qs.ip + 1) (Ssa.setV qs.env dst result)
+          have hs1 : Ssa.stepSsa (prog nx code) qs = .next none qs1 :=
+            step_prim1 (op := (Op.big k).code) (args := [av, bv]) (fl := some (auxIdx pc 1))
+              (vs := [.int m, .int n]) hbs (by rfl) (by simp [Ssa.getVs, show qs.env av = _ from hra,
+                show qs.env bv = _ from hrb]) (by simpa [prog, result] using hbig m n)
+          have hh' := hh.setV (d := dst) result (fun i hi => by simp only [svOf, dst]; ids)
+            (by simp only [svOf, dst]; ids)
+          have hwrite := sim_writeNext (q := qs1) (s := s) hbs (by rfl) (by rfl) rfl hR.func hp hh'
+            (setV_same _ _ _) hR.reds hR.stack
+          exact hwrite.silent hs1 |>.silent h3
+      · rw [beam_arith_nonint hu hv hn]
+        have h3 : Ssa.stepSsa (prog nx code) q2 = .next none qs := by
+          rw [hmainStep, ssa_arith_nonint hra hrb hn]
+          exact hgoto
+        let qf := { qs with block := auxIdx pc 1, ip := 0 }
+        have hbf : Ssa.blockOf (prog nx code) qs.func (auxIdx pc 1) = some (arithFailBlk nx code pc l) := by
+          rw [show qs.func = 1 from hR.func, blockOf_aux nx code (Nat.le_of_lt hp) (by decide), hfail]
+        have hslowStep : Ssa.stepSsa (prog nx code) qs = .next none qf := by
+          rw [step_instr (ins := prim [dst] (.big k) [av, bv] (some (auxIdx pc 1))) hbs rfl]
+          have he1 : qs.env av = some u := hra
+          have he2 : qs.env bv = some v := hrb
+          have hprim : (prog nx code).primSem (Op.big k).code [u, v] = none := by
+            simpa [prog] using hbad u v hn
+          have hargs : Ssa.getVs qs.env [av, bv] = some [u, v] := by simp [Ssa.getVs, he1, he2]
+          simp only [prim, Ssa.stepInstr, hargs, hprim]
+          exact goto_empty (q := qs) hbf (arithFail_params nx code pc l)
+        exact (sim_arithFail (q := qf) hnx hp hbf hraise hR.func rfl hh hR.reds hR.stack).silent hslowStep |>.silent h3
 
-theorem primSem_add_bad (u v : Val) (h : ¬ bothInt u v) : primSem opAdd [u, v] = none := by
-  cases u <;> cases v <;> simp_all [primSem, opAdd, bothInt]
+theorem sim_add {nx code s q l a b d} (hnx : 3 ≤ nx) (hR : Rel nx code s q)
+    (hc : code[s.pc]? = some (.add l a b d)) (ha : srcOk nx a = true) (hb : srcOk nx b = true) :
+    SimStep nx code s q := by
+  refine sim_arith (l := l) (d := d) (k := 0) (mk := Ssa.Instr.add) (op := (· + ·))
+    hnx hR hc ha hb (by simp [srcAt, hc]) (by simp [srcAt, hc])
+    (by simp [mainBlk, hc]) (by simp [auxBlk, hc]) (by simp [auxBlk, hc])
+    (fun h => by simp [raiseInfo, hc, h]) (by simp [Beam.stepBeam, hc])
+    (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) ?_
+  intro u v h
+  cases u <;> cases v <;> try rfl
+  exact (h ⟨_, _, rfl, rfl⟩).elim
 
-theorem primSem_sub_bad (u v : Val) (h : ¬ bothInt u v) : primSem opSub [u, v] = none := by
-  cases u <;> cases v <;> simp_all [primSem, opSub, bothInt]
+theorem sim_sub {nx code s q l a b d} (hnx : 3 ≤ nx) (hR : Rel nx code s q)
+    (hc : code[s.pc]? = some (.sub l a b d)) (ha : srcOk nx a = true) (hb : srcOk nx b = true) :
+    SimStep nx code s q := by
+  refine sim_arith (l := l) (d := d) (k := 1) (mk := Ssa.Instr.sub) (op := (· - ·))
+    hnx hR hc ha hb (by simp [srcAt, hc]) (by simp [srcAt, hc])
+    (by simp [mainBlk, hc]) (by simp [auxBlk, hc]) (by simp [auxBlk, hc])
+    (fun h => by simp [raiseInfo, hc, h]) (by simp [Beam.stepBeam, hc])
+    (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) ?_
+  intro u v h
+  cases u <;> cases v <;> try rfl
+  exact (h ⟨_, _, rfl, rfl⟩).elim
 
-theorem primSem_mul_bad (u v : Val) (h : ¬ bothInt u v) : primSem opMul [u, v] = none := by
-  cases u <;> cases v <;> simp_all [primSem, opMul, bothInt]
-
-theorem sim_add {nx : Nat} {code : Beam.Code} {s : Beam.State} {q : Ssa.State} {fl : Nat}
-    {a b : Beam.Src} {d : Nat} (hR : Rel nx code s q) (hc : code[s.pc]? = some (.add fl a b (.x d)))
-    (hsup : supInstr nx (.add fl a b (.x d)) = true) : SimStep nx code s q := by
-  simp only [supInstr, supX, Bool.and_eq_true, decide_eq_true_eq] at hsup
-  have := sim_arith (fl := fl) (opc := opAdd) (mk := .add) hR (pc_lt_of_get hc)
-    (by simp [mainBlk, hc]) (by simp [aux1Blk, hc]) (by simp [aux2Blk, hc]) hsup.1.1 hsup.1.2
-    hsup.2 (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) primSem_add_bad
-  simp only [SimStep, Beam.stepBeam, hc]; exact this
-
-theorem sim_sub {nx : Nat} {code : Beam.Code} {s : Beam.State} {q : Ssa.State} {fl : Nat}
-    {a b : Beam.Src} {d : Nat} (hR : Rel nx code s q) (hc : code[s.pc]? = some (.sub fl a b (.x d)))
-    (hsup : supInstr nx (.sub fl a b (.x d)) = true) : SimStep nx code s q := by
-  simp only [supInstr, supX, Bool.and_eq_true, decide_eq_true_eq] at hsup
-  have := sim_arith (fl := fl) (opc := opSub) (mk := .sub) hR (pc_lt_of_get hc)
-    (by simp [mainBlk, hc]) (by simp [aux1Blk, hc]) (by simp [aux2Blk, hc]) hsup.1.1 hsup.1.2
-    hsup.2 (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) primSem_sub_bad
-  simp only [SimStep, Beam.stepBeam, hc]; exact this
-
-theorem sim_mul {nx : Nat} {code : Beam.Code} {s : Beam.State} {q : Ssa.State} {fl : Nat}
-    {a b : Beam.Src} {d : Nat} (hR : Rel nx code s q) (hc : code[s.pc]? = some (.mul fl a b (.x d)))
-    (hsup : supInstr nx (.mul fl a b (.x d)) = true) : SimStep nx code s q := by
-  simp only [supInstr, supX, Bool.and_eq_true, decide_eq_true_eq] at hsup
-  have := sim_arith (fl := fl) (opc := opMul) (mk := .mul) hR (pc_lt_of_get hc)
-    (by simp [mainBlk, hc]) (by simp [aux1Blk, hc]) (by simp [aux2Blk, hc]) hsup.1.1 hsup.1.2
-    hsup.2 (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) primSem_mul_bad
-  simp only [SimStep, Beam.stepBeam, hc]; exact this
+theorem sim_mul {nx code s q l a b d} (hnx : 3 ≤ nx) (hR : Rel nx code s q)
+    (hc : code[s.pc]? = some (.mul l a b d)) (ha : srcOk nx a = true) (hb : srcOk nx b = true) :
+    SimStep nx code s q := by
+  refine sim_arith (l := l) (d := d) (k := 2) (mk := Ssa.Instr.mul) (op := (· * ·))
+    hnx hR hc ha hb (by simp [srcAt, hc]) (by simp [srcAt, hc])
+    (by simp [mainBlk, hc]) (by simp [auxBlk, hc]) (by simp [auxBlk, hc])
+    (fun h => by simp [raiseInfo, hc, h]) (by simp [Beam.stepBeam, hc])
+    (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) ?_
+  intro u v h
+  cases u <;> cases v <;> try rfl
+  exact (h ⟨_, _, rfl, rfl⟩).elim
 
 end BeamcProofs.Sim.BeamToSsa

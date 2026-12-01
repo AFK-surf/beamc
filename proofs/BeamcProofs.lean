@@ -30,4 +30,5 @@ import BeamcProofs.Ssa.VerifyReds
 import BeamcProofs.Ssa.VerifyCert
 import BeamcProofs.Ssa.VerifyEdges
 import BeamcProofs.Ssa.VerifyWF
+-- Full BEAM reference translation and its forward simulation.
 import BeamcProofs.Sim.BeamToSsa

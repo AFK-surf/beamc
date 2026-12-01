@@ -1,89 +1,101 @@
-/-
-  Simulation of `raise`, `badmatch`, `case_end` (no `try` in the subset: the process ends with
-  the exception in both semantics).
--/
-import BeamcProofs.Sim.BeamToSsa.Common
+/- Raising instructions and the jump to the shared exception-handling blocks. -/
+import BeamcProofs.Sim.BeamToSsa.Raise
 
 namespace BeamcProofs.Sim.BeamToSsa
-
 open BeamcProofs.Spec
-open BeamcProofs.Spec.Mach (Star ssaLTS Obs)
 
-theorem sim_raise {nx : Nat} {code : Beam.Code} {s : Beam.State} {q : Ssa.State}
-    {c : ExcClass} {a : Beam.Src} (hR : Rel nx code s q) (hc : code[s.pc]? = some (.raise c a))
-    (hsup : supInstr nx (.raise c a) = true) : SimStep nx code s q := by
-  obtain ⟨hfr, hfu, hbl, hip, ⟨f, hf1, hf2⟩, hrd, hst⟩ := hR
-  simp only [supInstr] at hsup
-  have hpc := pc_lt_of_get hc
-  have hb : Ssa.blockOf (prog nx code) q.func q.block = some (mainBlk nx code s.pc) := by
-    rw [hfu, hbl]; exact blockOf_main nx code (Nat.le_of_lt hpc)
-  have hblk : mainBlk nx code s.pc =
-      ⟨regs nx s.pc, [srcIns nx s.pc 0 a], .raise c (srcId nx s.pc 0 a)⟩ := by
-    simp [mainBlk, hc]
-  rw [hblk] at hb
-  refine ⟨?_, ?_⟩
-  · intro ev s' hstep
-    simp only [Beam.stepBeam, hc] at hstep
-    split at hstep
-    · exact absurd hstep (raiseExc_not_next hfr)
-    · cases hstep
-  · intro o h
-    simp only [Beam.stepBeam, hc] at h
-    cases ha : Beam.readSrc s a with
-    | none => simp [ha] at h
-    | some v =>
-      simp only [ha, raiseExc_done hfr, Beam.StepRes.done.injEq] at h
-      subst h
-      have s1 := step_srcIns (q := q) hb (by rw [hip]; rfl)
-      exact ⟨_, star1 s1, raise_term hb (by simp [hip]) rfl (srcEnv_val ⟨hf1, hf2⟩ hsup ha) hst⟩
+theorem sim_enterRaise {nx code s q blk r v cls}
+    (hnx : 3 ≤ nx) (hpc : s.pc < code.size) (hri : raiseInfo nx code s.pc = some (cls, r))
+    (hrne : ∀ k, 8 ≤ k → k ≤ 14 → r ≠ tmp nx s.pc k)
+    (hb : Ssa.blockOf (prog nx code) q.func q.block = some blk)
+    (hi : q.ip = blk.instrs.length) (ht : blk.term = .jump (auxIdx s.pc 4) [])
+    (hf : q.func = 1) (hh : Holds nx q.env (svOf nx s.pc) s.xs s.frames)
+    (hv : q.env r = some v) (hr : q.reds = s.reds) (hst : StackRel nx code s.conts q.stack) :
+    SimResult nx code q (Beam.raiseExc code s cls v) := by
+  have haux : Ssa.blockOf (prog nx code) q.func (auxIdx s.pc 4) = some (raiseBlk code nx s.pc cls) := by
+    rw [hf, blockOf_aux nx code (Nat.le_of_lt hpc) (by decide)]
+    simp [auxBlk, hri]
+  exact SimResult.silent (jump_empty hb hi ht haux rfl) (sim_raiseExc (q := { q with block := auxIdx s.pc 4, ip := 0 }) hnx hpc hri hrne
+    hf rfl rfl hh hv hr hst)
 
-/-- `error:{tag, a}` (`badmatch`, `case_end`). -/
-theorem sim_raiseTag {nx : Nat} {code : Beam.Code} {s : Beam.State} {q : Ssa.State}
-    {a : Beam.Src} {tag : Nat} (hR : Rel nx code s q) (hpc : s.pc < code.size)
-    (hblk : mainBlk nx code s.pc = raiseTagBlk nx s.pc a tag) (hsup : supSrc nx a = true)
+theorem sim_funcInfo {nx code s q m f a} (hnx : 3 ≤ nx) (hR : Rel nx code s q)
+    (hc : code[s.pc]? = some (.funcInfo m f a)) : SimStep nx code s q := by
+  simp only [SimStep, Beam.stepBeam, hc]
+  have hb := rel_block hR hc
+  simp only [mainBlk, hc] at hb
+  let d := tmp nx s.pc 2
+  let q1 := st q (q.ip + 1) (Ssa.setV q.env d (.atom atomFunctionClause))
+  have h1 : Ssa.stepSsa (prog nx code) q = .next none q1 :=
+    step_set (ins := .constAtom d atomFunctionClause) hb (by simp [hR.ip, d]) rfl
+  have hh := (rel_holds hR).setV (d := d) (.atom atomFunctionClause)
+    (fun i hi => by simp only [svOf, d]; ids) (by simp only [svOf, d]; ids)
+  exact (sim_enterRaise (q := q1) (r := d) hnx (pc_lt_of_get hc) (by simp [raiseInfo, hc, d])
+    (fun k hk hk' => by dsimp [d]; ids) hb (by simp [q1, hR.ip]) rfl hR.func hh
+    (setV_same _ _ _) hR.reds hR.stack).silent h1
+
+theorem sim_raise {nx code s q cls a} (hnx : 3 ≤ nx) (hR : Rel nx code s q)
+    (hc : code[s.pc]? = some (.raise cls a)) (ha : srcOk nx a = true) : SimStep nx code s q := by
+  simp only [SimStep, Beam.stepBeam, hc]
+  cases hv : Beam.readSrc s a with
+  | none => exact SimResult.stuck
+  | some v =>
+    have hb := rel_block hR hc
+    simp only [mainBlk, hc] at hb
+    let q1 := st q (q.ip + 1) (srcEnv nx s.pc 0 a v q.env)
+    have h1 : Ssa.stepSsa (prog nx code) q = .next none q1 :=
+      step_src (j := 0) (k := 0) hb (by simp [hR.ip]) (by simp [srcAt, hc]) hR.frames hv
+    have hread := read_src (q := q) (pc := s.pc) (k := 0) (rel_holds hR) ha hv
+    exact (sim_enterRaise (q := q1) (r := srcId nx s.pc 0 a) hnx (pc_lt_of_get hc)
+      (by simp [raiseInfo, hc]) (fun k hk _ => srcId_ne ha (by omega)) hb
+      (by simp [q1, hR.ip]) rfl hR.func hread.holds hread.val hR.reds hR.stack).silent h1
+
+private theorem sim_raiseTag {nx code s q ins a tag} (hnx : 3 ≤ nx) (hR : Rel nx code s q)
+    (hc : code[s.pc]? = some ins) (ha : srcOk nx a = true)
+    (hat : srcAt code s.pc 0 = some a)
+    (hb : mainBlk nx code s.pc = raiseTagBlk nx s.pc a tag)
+    (hri : raiseInfo nx code s.pc = some (.error, tmp nx s.pc 2))
     (hstep : Beam.stepBeam code s = match Beam.readSrc s a with
-      | some v => Beam.raiseExc code s .error (.tuple [.atom tag, v])
-      | none => .stuck) : SimStep nx code s q := by
-  obtain ⟨hfr, hfu, hbl, hip, ⟨f, hf1, hf2⟩, hrd, hst⟩ := hR
-  have hb : Ssa.blockOf (prog nx code) q.func q.block = some (mainBlk nx code s.pc) := by
-    rw [hfu, hbl]; exact blockOf_main nx code (Nat.le_of_lt hpc)
-  rw [hblk] at hb
+      | none => .stuck
+      | some v => Beam.raiseExc code s .error (.tuple [.atom tag, v])) : SimStep nx code s q := by
   unfold SimStep
   rw [hstep]
-  refine ⟨?_, ?_⟩
-  · intro ev s' h
-    split at h
-    · exact absurd h (raiseExc_not_next hfr)
-    · cases h
-  · intro o h
-    cases ha : Beam.readSrc s a with
-    | none => simp [ha] at h
-    | some v =>
-      simp only [ha, raiseExc_done hfr, Beam.StepRes.done.injEq] at h
-      subst h
-      have s1 := step_srcIns (q := q) hb (by rw [hip]; rfl)
-      have e1 : srcEnv nx s.pc 0 a q.env (srcId nx s.pc 0 a) = some v := srcEnv_val ⟨hf1, hf2⟩ hsup ha
-      have s2 := step_set (q := st q (q.ip + 1) (srcEnv nx s.pc 0 a q.env)) (d := tmp nx s.pc 1)
-        (ins := .constAtom (tmp nx s.pc 1) tag) (v := .atom tag) hb (by simp [hip, raiseTagBlk]) rfl
-      have hg : Ssa.getVs (Ssa.setV (srcEnv nx s.pc 0 a q.env) (tmp nx s.pc 1) (.atom tag))
-          [tmp nx s.pc 1, srcId nx s.pc 0 a] = some [.atom tag, v] := by
-        simp [Ssa.getVs, setV_same, setV_srcId _ _ _ _ _ _ _ hsup (show 0 ≠ 1 by decide), e1]
-      have s3 := step_set
-        (q := st q (q.ip + 1 + 1) (Ssa.setV (srcEnv nx s.pc 0 a q.env) (tmp nx s.pc 1) (.atom tag)))
-        (d := tmp nx s.pc 2) (ins := .makeTuple (tmp nx s.pc 2) [tmp nx s.pc 1, srcId nx s.pc 0 a])
-        (v := .tuple [.atom tag, v]) hb (by simp [hip, raiseTagBlk])
-        (by simp [Ssa.stepInstr, hg])
-      exact ⟨_, star_cons s1 (star_cons s2 (star1 s3)),
-        raise_term hb (by simp [hip, raiseTagBlk]) rfl (setV_same _ _ _) hst⟩
+  cases hv : Beam.readSrc s a with
+  | none => exact SimResult.stuck
+  | some v =>
+    have hblk := rel_block hR hc
+    rw [hb] at hblk
+    let d1 := tmp nx s.pc 1
+    let d2 := tmp nx s.pc 2
+    let q1 := st q (q.ip + 1) (srcEnv nx s.pc 0 a v q.env)
+    let q2 := st q1 (q1.ip + 1) (Ssa.setV q1.env d1 (.atom tag))
+    let q3 := st q2 (q2.ip + 1) (Ssa.setV q2.env d2 (.tuple [.atom tag, v]))
+    have h1 : Ssa.stepSsa (prog nx code) q = .next none q1 :=
+      step_src hblk (by simp [hR.ip, raiseTagBlk]) hat hR.frames hv
+    have hread := read_src (q := q) (pc := s.pc) (k := 0) (rel_holds hR) ha hv
+    have h2 : Ssa.stepSsa (prog nx code) q1 = .next none q2 :=
+      step_set (q := q1) (ins := .constAtom d1 tag) hblk (by simp [q1, hR.ip, raiseTagBlk, d1]) rfl
+    have hsrc : q2.env (srcId nx s.pc 0 a) = some v :=
+      (setV_ne _ _ (srcId_ne ha (by decide))).trans hread.val
+    have htag : q2.env d1 = some (.atom tag) := setV_same _ _ _
+    have h3 : Ssa.stepSsa (prog nx code) q2 = .next none q3 :=
+      step_set (q := q2) (ins := .makeTuple d2 [d1, srcId nx s.pc 0 a])
+        hblk (by simp [q2, q1, hR.ip, raiseTagBlk, d1, d2])
+        (by simp [Ssa.stepInstr, Ssa.getVs, htag, hsrc])
+    have hh := (hread.holds.setV (d := d1) (.atom tag) (fun i hi => by simp only [svOf, d1]; ids)
+      (by simp only [svOf, d1]; ids)).setV (d := d2) (.tuple [.atom tag, v])
+      (fun i hi => by simp only [svOf, d2]; ids) (by simp only [svOf, d2]; ids)
+    exact (sim_enterRaise (q := q3) (r := d2) hnx (pc_lt_of_get hc) hri
+      (fun k hk hk' => by dsimp [d2]; ids) hblk (by simp [q3, q2, q1, hR.ip, raiseTagBlk])
+      rfl hR.func hh (setV_same _ _ _) hR.reds hR.stack).silent h3 |>.silent h2 |>.silent h1
 
-theorem sim_badmatch {nx : Nat} {code : Beam.Code} {s : Beam.State} {q : Ssa.State}
-    {a : Beam.Src} (hR : Rel nx code s q) (hc : code[s.pc]? = some (.badmatch a))
-    (hsup : supInstr nx (.badmatch a) = true) : SimStep nx code s q :=
-  sim_raiseTag (tag := atomBadmatch) hR (pc_lt_of_get hc) (by simp [mainBlk, hc]) hsup (by simp only [Beam.stepBeam, hc]; cases Beam.readSrc s a <;> rfl)
+theorem sim_badmatch {nx code s q a} (hnx : 3 ≤ nx) (hR : Rel nx code s q)
+    (hc : code[s.pc]? = some (.badmatch a)) (ha : srcOk nx a = true) : SimStep nx code s q :=
+  sim_raiseTag (tag := atomBadmatch) hnx hR hc ha (by simp [srcAt, hc]) (by simp [mainBlk, hc])
+    (by simp [raiseInfo, hc]) (by simp [Beam.stepBeam, hc]; cases Beam.readSrc s a <;> rfl)
 
-theorem sim_caseEnd {nx : Nat} {code : Beam.Code} {s : Beam.State} {q : Ssa.State}
-    {a : Beam.Src} (hR : Rel nx code s q) (hc : code[s.pc]? = some (.caseEnd a))
-    (hsup : supInstr nx (.caseEnd a) = true) : SimStep nx code s q :=
-  sim_raiseTag (tag := atomCaseClause) hR (pc_lt_of_get hc) (by simp [mainBlk, hc]) hsup (by simp only [Beam.stepBeam, hc]; cases Beam.readSrc s a <;> rfl)
+theorem sim_caseEnd {nx code s q a} (hnx : 3 ≤ nx) (hR : Rel nx code s q)
+    (hc : code[s.pc]? = some (.caseEnd a)) (ha : srcOk nx a = true) : SimStep nx code s q :=
+  sim_raiseTag (tag := atomCaseClause) hnx hR hc ha (by simp [srcAt, hc]) (by simp [mainBlk, hc])
+    (by simp [raiseInfo, hc]) (by simp [Beam.stepBeam, hc]; cases Beam.readSrc s a <;> rfl)
 
 end BeamcProofs.Sim.BeamToSsa

@@ -724,10 +724,12 @@ def runCost (p : Program) : Nat → State → Nat
     | _ => 0
 
 /-- **Bounded preemption (CoreSSA level).** Over any run whose trace has no `yield`, the
-total `RedsCheck` cost executed is at most the initial budget. With the lifter's invariant
-that every CFG cycle and every function entry carries a `RedsCheck` of cost ≥ 1 (checked by
-`ssa::verify`), an execution that never yields performs a bounded number of loop
-iterations and calls. -/
+total `RedsCheck` cost executed is at most the initial budget. `ssa::verify` checks that
+every CFG cycle *within a function* passes a `RedsCheck` of cost ≥ 1
+(`BeamcProofs.Ssa.verify_reduction_certificate`); it deliberately does not require one at
+function entry. The lifter emits a separate entry `RedsCheck` when it builds a function.
+Preemption of cycles through multiple functions relies on reduction checks along those call
+cycles in addition to the verifier's intraprocedural certificate. -/
 theorem runSsa_bounded_preemption (p : Program) :
     ∀ (fuel : Nat) (s : State), (runSsa p fuel s).1 = [] → runCost p fuel s ≤ s.reds
   | 0, s, _ => by simp [runCost]
