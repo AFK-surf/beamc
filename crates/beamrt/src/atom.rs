@@ -11,6 +11,7 @@
 
 use crate::term::Eterm;
 pub use beamc_core::abi_names::WELL_KNOWN_ATOM_NAMES as WELL_KNOWN_ATOMS;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
@@ -54,25 +55,74 @@ fn table() -> &'static RwLock<Inner> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AtomLimit;
 
-/// Interns `name`, returning its atom id.
-pub fn try_intern(name: &str) -> Result<u32, AtomLimit> {
-    if name.chars().count() > MAX_ATOM_CHARS {
-        return Err(AtomLimit);
+type NameEntry = (&'static str, u32);
+const NAME_CACHE_SIZE: usize = 256;
+
+thread_local! {
+    static NAME_CACHE: [Cell<Option<NameEntry>>; NAME_CACHE_SIZE] =
+        const { [const { Cell::new(None) }; NAME_CACHE_SIZE] };
+}
+
+#[inline]
+fn name_length_ok(name: &str) -> bool {
+    name.len() <= MAX_ATOM_CHARS
+        || (name.len() <= MAX_ATOM_CHARS * 4 && name.chars().count() <= MAX_ATOM_CHARS)
+}
+
+#[inline]
+fn name_cache_index(name: &str) -> usize {
+    const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
+    let (words, rest) = name.as_bytes().as_chunks::<8>();
+    let mut hash = name.len() as u64;
+    for &word in words {
+        hash = (hash.rotate_left(5) ^ u64::from_le_bytes(word)).wrapping_mul(MIX);
     }
-    {
-        let t = table().read().unwrap_or_else(|e| e.into_inner());
-        if let Some(&id) = t.index.get(name) {
-            return Ok(id);
-        }
+    let mut last = [0; 8];
+    last[..rest.len()].copy_from_slice(rest);
+    hash = (hash.rotate_left(5) ^ u64::from_le_bytes(last)).wrapping_mul(MIX);
+    (hash >> (64 - NAME_CACHE_SIZE.ilog2())) as usize
+}
+
+#[inline]
+fn lookup_cached(name: &str, miss: impl FnOnce() -> Option<NameEntry>) -> Option<u32> {
+    let index = name_cache_index(name);
+    if let Ok(Some(id)) = NAME_CACHE.try_with(|cache| {
+        let (known, id) = cache[index].get()?;
+        (known == name).then_some(id)
+    }) {
+        return Some(id);
     }
+    // Atom entries are immutable. A miss can become a hit as soon as another
+    // thread interns the name, so only successful lookups populate the cache.
+    let entry = miss()?;
+    let _ = NAME_CACHE.try_with(|cache| cache[index].set(Some(entry)));
+    Some(entry.1)
+}
+
+fn find_name(name: &str) -> Option<NameEntry> {
+    let t = table().read().unwrap_or_else(|e| e.into_inner());
+    t.index.get_key_value(name).map(|(&name, &id)| (name, id))
+}
+
+#[cold]
+fn create_name(name: &str) -> Option<NameEntry> {
     let mut t = table().write().unwrap_or_else(|e| e.into_inner());
-    if let Some(&id) = t.index.get(name) {
-        return Ok(id);
+    if let Some((&known, &id)) = t.index.get_key_value(name) {
+        return Some((known, id));
     }
     if t.names.len() >= MAX_ATOMS {
+        return None;
+    }
+    let known = Box::leak(name.to_owned().into_boxed_str());
+    Some((known, t.insert(known)))
+}
+
+/// Interns `name`, returning its atom id.
+pub fn try_intern(name: &str) -> Result<u32, AtomLimit> {
+    if !name_length_ok(name) {
         return Err(AtomLimit);
     }
-    Ok(t.insert(Box::leak(name.to_owned().into_boxed_str())))
+    lookup_cached(name, || find_name(name).or_else(|| create_name(name))).ok_or(AtomLimit)
 }
 
 /// Interns `name` (panics only if the atom table overflows, which OTP treats as fatal too).
@@ -87,8 +137,10 @@ pub fn atom(name: &str) -> Eterm {
 
 /// Looks up an existing atom (`list_to_existing_atom`).
 pub fn lookup(name: &str) -> Option<u32> {
-    let t = table().read().unwrap_or_else(|e| e.into_inner());
-    t.index.get(name).copied()
+    if name.len() > MAX_ATOM_CHARS * 4 {
+        return None;
+    }
+    lookup_cached(name, || find_name(name))
 }
 
 /// Returns the text of atom `id`.
@@ -157,7 +209,7 @@ pub(crate) fn register_static_program_atoms(
     t.names.reserve(additional);
     t.index.reserve(additional);
     for (expected, name) in names.enumerate() {
-        if name.chars().count() > MAX_ATOM_CHARS {
+        if !name_length_ok(name) {
             return Err(format!("program atom {expected} exceeds the length limit"));
         }
         match t.index.get(name).copied() {
@@ -217,5 +269,23 @@ mod tests {
         for r in &rs[1..] {
             assert_eq!(r, &rs[0]);
         }
+    }
+
+    #[test]
+    fn limits_count_unicode_characters_and_cache_does_not_remember_misses() {
+        let ascii = "a".repeat(MAX_ATOM_CHARS);
+        let unicode = "😀".repeat(MAX_ATOM_CHARS);
+        for text in [ascii, unicode] {
+            let id = try_intern(&text).expect("exact character limit");
+            assert_eq!(lookup(&text), Some(id));
+            assert_eq!(try_intern(&format!("{text}x")), Err(AtomLimit));
+        }
+        let pending = "atom_cache_concurrent_miss_test";
+        assert_eq!(lookup(pending), None);
+        let id = std::thread::spawn(move || intern(pending))
+            .join()
+            .expect("other thread inserted the atom");
+        assert_eq!(lookup(pending), Some(id));
+        assert_eq!(try_intern(pending), Ok(id));
     }
 }

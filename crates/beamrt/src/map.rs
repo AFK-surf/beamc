@@ -284,9 +284,16 @@ fn alloc_flat(a: &mut (impl TermAlloc + ?Sized), n: usize) -> *mut u64 {
 }
 
 fn make_flat<A: TermAlloc + ?Sized>(a: &mut A, entries: &[(Eterm, Eterm)]) -> Eterm {
+    make_flat_from(a, entries.iter().copied())
+}
+
+fn make_flat_from<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    entries: impl ExactSizeIterator<Item = (Eterm, Eterm)>,
+) -> Eterm {
     let n = entries.len();
     let p = alloc_flat(a, n);
-    for (i, (k, v)) in entries.iter().enumerate() {
+    for (i, (k, v)) in entries.enumerate() {
         unsafe {
             *p.add(2 + i) = k.0;
             *p.add(2 + n + i) = v.0;
@@ -297,22 +304,31 @@ fn make_flat<A: TermAlloc + ?Sized>(a: &mut A, entries: &[(Eterm, Eterm)]) -> Et
 
 /// Builds a map from pairs (later duplicates win).
 pub fn from_pairs<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) -> Eterm {
+    if pairs.len() < 2 {
+        return make_flat(a, pairs);
+    }
     if pairs.len() <= FLAT_MAX {
-        let mut entries = [(Eterm::NIL, Eterm::NIL); FLAT_MAX];
-        let sorted = &mut entries[..pairs.len()];
-        sorted.copy_from_slice(pairs);
-        // Stable sort keeps the final input value last among equal keys.
-        sorted.sort_by(|left, right| term::cmp_exact(left.0, right.0));
+        // Sort compact indices, with the input position breaking ties.
+        let mut indices = [0u8; FLAT_MAX];
+        let sorted = &mut indices[..pairs.len()];
+        for (i, index) in sorted.iter_mut().enumerate() {
+            *index = i as u8;
+        }
+        sorted.sort_unstable_by(|&i, &j| {
+            term::cmp_exact(pairs[i as usize].0, pairs[j as usize].0).then(i.cmp(&j))
+        });
         let mut kept = 0;
         for i in 0..sorted.len() {
+            let index = sorted[i];
             if i + 1 == sorted.len()
-                || term::cmp_exact(sorted[i].0, sorted[i + 1].0) != Ordering::Equal
+                || term::cmp_exact(pairs[index as usize].0, pairs[sorted[i + 1] as usize].0)
+                    != Ordering::Equal
             {
-                sorted[kept] = sorted[i];
+                sorted[kept] = index;
                 kept += 1;
             }
         }
-        return make_flat(a, &sorted[..kept]);
+        return make_flat_from(a, sorted[..kept].iter().map(|&i| pairs[i as usize]));
     }
     let mut v: Vec<(Eterm, Eterm)> = Vec::with_capacity(pairs.len());
     // Stable sort keeps insertion order among equal keys; keep the last of each run.
@@ -332,6 +348,169 @@ pub fn from_pairs<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) ->
             v.iter().map(|&(k, val)| (key_hash(k), k, val)).collect();
         build_hamt(a, &mut hv, 0, true)
     }
+}
+
+/// Applies a map update in operand order. Exact updates return the first missing key.
+pub(crate) fn put_many<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    m: Eterm,
+    pairs: &[(Eterm, Eterm)],
+    exact: bool,
+) -> Result<Eterm, Eterm> {
+    if pairs.is_empty() {
+        return Ok(m);
+    }
+    if let [(key, value)] = pairs {
+        if !exact {
+            return Ok(put(a, m, *key, *value));
+        }
+    }
+    let Some((keys, values)) = flat_parts(m) else {
+        let mut result = m;
+        for &(key, value) in pairs {
+            if exact && get(result, key).is_none() {
+                return Err(key);
+            }
+            result = put(a, result, key, value);
+        }
+        return Ok(result);
+    };
+    if let [(key, value)] = pairs {
+        let index = flat_key_index(keys, *key).ok_or(*key)?;
+        if has_ordered_flat_parts(m) {
+            return Ok(if values[index] == value.0 {
+                m
+            } else {
+                replace_flat(a, m, keys.len(), core::iter::once((index, *value)))
+            });
+        }
+    }
+    if keys.len() > FLAT_MAX {
+        return put_many_large_flat(a, m, pairs, exact);
+    }
+
+    let mut replaced = [None; FLAT_MAX];
+    let mut added = [(Eterm::NIL, Eterm::NIL); FLAT_MAX];
+    let mut nadded = 0;
+    for (pos, &(key, value)) in pairs.iter().enumerate() {
+        if let Some(i) = flat_key_index(keys, key) {
+            replaced[i] = Some(value);
+        } else if exact {
+            return Err(key);
+        } else if let Some(entry) = added[..nadded]
+            .iter_mut()
+            .find(|entry| key_eq(entry.0, key))
+        {
+            entry.1 = value;
+        } else if keys.len() + nadded == FLAT_MAX {
+            let entries = updated_pairs(keys, values, &replaced)
+                .chain(added[..nadded].iter().copied())
+                .chain(core::iter::once((key, value)));
+            let mut result = promote_flat(a, entries);
+            for &(key, value) in &pairs[pos + 1..] {
+                result = put(a, result, key, value);
+            }
+            return Ok(result);
+        } else {
+            added[nadded] = (key, value);
+            nadded += 1;
+        }
+    }
+
+    let ordered = has_ordered_flat_parts(m);
+    if nadded == 0 && ordered {
+        if replaced[..keys.len()]
+            .iter()
+            .zip(values)
+            .all(|(new, &old)| new.is_none_or(|value| value.0 == old))
+        {
+            return Ok(m);
+        }
+        let edits = replaced[..keys.len()]
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| Some((i, (*v)?)));
+        return Ok(replace_flat(a, m, keys.len(), edits));
+    }
+
+    let mut entries = [(Eterm::NIL, Eterm::NIL); FLAT_MAX];
+    let n = keys.len() + nadded;
+    for (dst, entry) in entries
+        .iter_mut()
+        .zip(updated_pairs(keys, values, &replaced))
+    {
+        *dst = entry;
+    }
+    entries[keys.len()..n].copy_from_slice(&added[..nadded]);
+    let entries = &mut entries[..n];
+    entries.sort_unstable_by(|left, right| term::cmp_exact(left.0, right.0));
+    Ok(make_flat(a, entries))
+}
+
+fn updated_pairs<'a>(
+    keys: &'a [u64],
+    values: &'a [u64],
+    replaced: &'a [Option<Eterm>],
+) -> impl ExactSizeIterator<Item = (Eterm, Eterm)> + 'a {
+    keys.iter()
+        .zip(values)
+        .zip(replaced)
+        .map(|((&key, &value), &new)| (Eterm(key), new.unwrap_or(Eterm(value))))
+}
+
+fn replace_flat(
+    a: &mut (impl TermAlloc + ?Sized),
+    m: Eterm,
+    n: usize,
+    edits: impl Iterator<Item = (usize, Eterm)>,
+) -> Eterm {
+    let p = a.alloc_words(2 + 2 * n);
+    unsafe {
+        std::ptr::copy_nonoverlapping(m.boxed_ptr(), p, 2 + 2 * n);
+        for (index, value) in edits {
+            *p.add(2 + n + index) = value.0;
+        }
+    }
+    Eterm::make_boxed(p)
+}
+
+/// A compiled flat literal can hold more than the runtime's small-map limit.
+#[cold]
+fn put_many_large_flat<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    m: Eterm,
+    pairs: &[(Eterm, Eterm)],
+    exact: bool,
+) -> Result<Eterm, Eterm> {
+    let mut entries = entries(m);
+    for &(key, value) in pairs {
+        if let Some(entry) = entries.iter_mut().find(|entry| key_eq(entry.0, key)) {
+            entry.1 = value;
+        } else if exact {
+            return Err(key);
+        } else {
+            entries.push((key, value));
+        }
+    }
+    if entries.len() > size(m) {
+        Ok(promote_flat(a, entries.into_iter()))
+    } else {
+        if !has_ordered_flat_parts(m) {
+            term::sort_map_entries(&mut entries);
+        }
+        Ok(make_flat(a, &entries))
+    }
+}
+
+fn promote_flat(
+    a: &mut (impl TermAlloc + ?Sized),
+    entries: impl Iterator<Item = (Eterm, Eterm)>,
+) -> Eterm {
+    // The update already resolved duplicate keys by flatmap lookup semantics.
+    let mut entries: Vec<_> = entries
+        .map(|(key, value)| (key_hash(key), key, value))
+        .collect();
+    build_hamt(a, &mut entries, 0, true)
 }
 
 fn build_hamt<A: TermAlloc + ?Sized>(
@@ -422,12 +601,7 @@ pub fn put<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, k: Eterm, v: Eterm) -> Et
             if vs[i] == v.0 {
                 return m;
             }
-            let p = a.alloc_words(2 + 2 * n);
-            unsafe {
-                std::ptr::copy_nonoverlapping(m.boxed_ptr(), p, 2 + 2 * n);
-                *p.add(2 + n + i) = v.0;
-            }
-            return Eterm::make_boxed(p);
+            return replace_flat(a, m, n, core::iter::once((i, v)));
         }
         let pos = ks.partition_point(|&word| term::cmp_exact(Eterm(word), k) == Ordering::Less);
         if n < FLAT_MAX {
@@ -600,6 +774,74 @@ pub fn hash_map(m: Eterm, seed: u64, h: u64) -> u64 {
 mod tests {
     use super::*;
     use crate::heap::HeapFrag;
+
+    #[test]
+    fn batch_flat_replacements_allocate_once_and_keep_operand_error_order() {
+        let mut heap = HeapFrag::new();
+        let key = Eterm::small;
+        let pairs: Vec<_> = (0..29).map(|n| (key(n), key(-n))).collect();
+        let original = from_pairs(&mut heap, &pairs);
+        let changes = [(key(4), key(500)), (key(1), key(600)), (key(4), key(700))];
+        let used = heap.used_words();
+        let result = put_many(&mut heap, original, &changes, true).expect("keys exist");
+        assert_eq!(heap.used_words() - used, 2 + 2 * 29);
+        assert_eq!(get(original, key(4)), Some(key(-4)));
+        assert_eq!(get(result, key(4)), Some(key(700)));
+        assert_eq!(get(result, key(1)), Some(key(600)));
+
+        let missing = [(key(4), key(0)), (key(99), key(0)), (key(31), key(0))];
+        let used = heap.used_words();
+        assert_eq!(put_many(&mut heap, original, &missing, true), Err(key(99)));
+        assert_eq!(heap.used_words(), used);
+    }
+
+    #[test]
+    fn batch_assoc_handles_duplicates_and_crossing_the_flat_limit() {
+        let mut heap = HeapFrag::new();
+        let pairs: Vec<_> = (0..31).map(|n| (Eterm::small(n), Eterm::NIL)).collect();
+        let original = from_pairs(&mut heap, &pairs);
+        let update = [(29, 1), (-10, 2), (29, 3), (70, 4), (-10, 5), (80, 6)]
+            .map(|(k, v)| (Eterm::small(k), Eterm::small(v)));
+        let small = put_many(&mut heap, original, &update[..3], false).expect("assoc");
+        assert_eq!(size(small), FLAT_MAX);
+        assert_eq!(get(small, Eterm::small(29)), Some(Eterm::small(3)));
+        let batch = put_many(&mut heap, original, &update, false).expect("assoc");
+        let mut scalar = original;
+        for (k, v) in update {
+            scalar = put(&mut heap, scalar, k, v);
+        }
+        assert_eq!(size(batch), 34);
+        assert!(term::eq_exact(batch, scalar));
+    }
+
+    #[test]
+    fn batch_updates_order_compiled_literals_before_copying() {
+        let mut heap = HeapFrag::new();
+        for n in [3usize, FLAT_MAX + 1] {
+            let old_values: Vec<_> = (1..=n)
+                .rev()
+                .map(|i| (Eterm::small(i as i64), Eterm::NIL))
+                .collect();
+            let literal = make_flat(&mut heap, &old_values);
+            let literal_words = literal.payload().len() + 1;
+            // Literal registration is permanent, so use equally long-lived storage.
+            let words = unsafe { core::slice::from_raw_parts(literal.boxed_ptr(), literal_words) };
+            let storage = Box::leak(words.to_vec().into_boxed_slice());
+            heap::register_literal_area(storage.as_ptr() as usize, core::mem::size_of_val(storage));
+            let literal = Eterm::make_boxed(storage.as_ptr());
+            assert!(!has_ordered_flat_parts(literal));
+            let changes = [
+                (Eterm::small(2), Eterm::TRUE),
+                (Eterm::small(1), Eterm::FALSE),
+            ];
+            let new = put_many(&mut heap, literal, &changes, true).expect("literal keys exist");
+            assert!(has_ordered_flat_parts(new));
+            let keys: Vec<_> = (1..=n).map(|i| Eterm::small(i as i64).0).collect();
+            assert_eq!(flat_keys(new), &keys);
+            assert_eq!(get(literal, Eterm::small(1)), Some(Eterm::NIL));
+            assert_eq!(get(new, Eterm::small(1)), Some(Eterm::FALSE));
+        }
+    }
 
     #[test]
     fn flat_keys_use_exact_equality_and_otp_numeric_order() {

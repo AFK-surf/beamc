@@ -810,17 +810,21 @@ fn b_atom_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(heap::make_binary(p, s.as_bytes()))
 }
 fn to_atom(t: Eterm, existing: bool) -> BifResult {
-    let s = if t.is_binary() {
-        String::from_utf8(crate::binary::to_bytes(t)).map_err(|_| Exc::badarg())?
+    let bytes;
+    let text;
+    let name = if t.is_binary() {
+        bytes = crate::binary::borrow_or_pack(t);
+        std::str::from_utf8(&bytes).map_err(|_| Exc::badarg())?
     } else {
-        charlist_to_string(t).ok_or_else(Exc::badarg)?
+        text = charlist_to_string(t).ok_or_else(Exc::badarg)?;
+        &text
     };
     if existing {
-        return atom::lookup(&s)
+        return atom::lookup(name)
             .map(Eterm::from_atom)
             .ok_or_else(Exc::badarg);
     }
-    atom::try_intern(&s)
+    atom::try_intern(name)
         .map(Eterm::from_atom)
         .map_err(|_| Exc::system_limit())
 }
@@ -994,8 +998,9 @@ fn b_binary_to_float(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_binary() {
         return Err(Exc::badarg());
     }
-    let s = String::from_utf8(crate::binary::to_bytes(a[0])).map_err(|_| Exc::badarg())?;
-    let f = parse_float_text(&s).ok_or_else(Exc::badarg)?;
+    let bytes = crate::binary::borrow_or_pack(a[0]);
+    let s = std::str::from_utf8(&bytes).map_err(|_| Exc::badarg())?;
+    let f = parse_float_text(s).ok_or_else(Exc::badarg)?;
     Ok(heap::make_float(p, f))
 }
 // ---- binaries ----
@@ -1042,15 +1047,15 @@ fn b_binary_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
 // Most iolists finish within these inline buffers. Deep or large inputs spill
 // into a Vec, which also lets a trapped traversal resume at arbitrary depth.
 struct IoBuffer<T, const N: usize> {
-    inline: [T; N],
+    inline: [core::mem::MaybeUninit<T>; N],
     len: usize,
     spill: Vec<T>,
 }
 
 impl<T: Copy, const N: usize> IoBuffer<T, N> {
-    fn new(fill: T) -> Self {
+    fn new() -> Self {
         Self {
-            inline: [fill; N],
+            inline: [core::mem::MaybeUninit::uninit(); N],
             len: 0,
             spill: Vec::new(),
         }
@@ -1060,22 +1065,41 @@ impl<T: Copy, const N: usize> IoBuffer<T, N> {
         self.len == 0 && self.spill.is_empty()
     }
 
+    fn inline_values(&self) -> &[T] {
+        // Every element in 0..len was initialized by extend or push.
+        unsafe { core::slice::from_raw_parts(self.inline.as_ptr().cast(), self.len) }
+    }
+
     fn extend(&mut self, values: &[T]) {
         if self.spill.capacity() != 0 {
             self.spill.extend_from_slice(values);
         } else if values.len() <= N - self.len {
-            self.inline[self.len..self.len + values.len()].copy_from_slice(values);
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    values.as_ptr(),
+                    self.inline.as_mut_ptr().add(self.len).cast(),
+                    values.len(),
+                );
+            }
             self.len += values.len();
         } else {
             self.spill.reserve((self.len + values.len()).max(2 * N));
-            self.spill.extend_from_slice(&self.inline[..self.len]);
+            // Only the initialized inline prefix is transferred.
+            let inline =
+                unsafe { core::slice::from_raw_parts(self.inline.as_ptr().cast(), self.len) };
+            self.spill.extend_from_slice(inline);
             self.spill.extend_from_slice(values);
             self.len = 0;
         }
     }
 
     fn push(&mut self, value: T) {
-        self.extend(core::slice::from_ref(&value));
+        if self.spill.capacity() == 0 && self.len < N {
+            self.inline[self.len].write(value);
+            self.len += 1;
+        } else {
+            self.extend(core::slice::from_ref(&value));
+        }
     }
 
     fn pop(&mut self) -> Option<T> {
@@ -1083,7 +1107,7 @@ impl<T: Copy, const N: usize> IoBuffer<T, N> {
             self.spill.pop()
         } else {
             self.len -= 1;
-            Some(self.inline[self.len])
+            Some(unsafe { self.inline[self.len].assume_init_read() })
         }
     }
 }
@@ -1097,8 +1121,9 @@ struct IoState {
 impl IoState {
     fn take_binary(&mut self, p: &mut Process) -> Eterm {
         if self.out.spill.is_empty() {
-            let len = core::mem::take(&mut self.out.len);
-            heap::make_binary(p, &self.out.inline[..len])
+            let term = heap::make_binary(p, self.out.inline_values());
+            self.out.len = 0;
+            term
         } else {
             heap::make_binary_from_vec(p, core::mem::take(&mut self.out.spill))
         }
@@ -1128,6 +1153,92 @@ fn b_iolist_to_iovec(p: &mut Process, a: &[Eterm]) -> BifResult {
     iolist_to_output(p, a[0], true)
 }
 
+#[derive(Clone, Copy)]
+enum IolistPiece {
+    Byte(u8),
+    Bytes(&'static [u8]),
+}
+
+const INLINE_IOLIST_STEPS: usize = 3 * ELEMS_PER_RED;
+
+/// Size and validate short iodata before writing each piece directly into the result.
+/// Larger inputs and inputs that can exhaust the current slice use the resumable walker.
+fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> Option<Eterm> {
+    let mut tails = IoBuffer::<Eterm, 16>::new();
+    let mut parts = IoBuffer::<IolistPiece, INLINE_IOLIST_STEPS>::new();
+    let mut len = 0usize;
+    let mut steps = 0;
+    loop {
+        if cur.is_nil() {
+            match tails.pop() {
+                Some(next) => cur = next,
+                None => break,
+            }
+            continue;
+        }
+        if steps == INLINE_IOLIST_STEPS {
+            return None;
+        }
+        steps += 1;
+        if cur.is_cons() {
+            let head = cur.head();
+            cur = cur.tail();
+            if let Some(byte) = head.as_small() {
+                let byte = u8::try_from(byte).ok()?;
+                parts.push(IolistPiece::Byte(byte));
+                len = len.checked_add(1)?;
+            } else if !head.is_nil() {
+                if !cur.is_nil() {
+                    if tails.len == tails.inline.len() {
+                        return None;
+                    }
+                    tails.push(cur);
+                }
+                cur = head;
+            }
+        } else if cur.is_bitstring() {
+            let bytes = crate::binary::as_bytes(cur)?;
+            len = len.checked_add(bytes.len())?;
+            parts.push(IolistPiece::Bytes(bytes));
+            cur = Eterm::NIL;
+        } else {
+            return None;
+        }
+    }
+    charge(p, (steps / ELEMS_PER_RED) as i64);
+    let pieces = parts.inline_values();
+    let result = if len <= crate::term::HEAP_BIN_LIMIT {
+        let (term, mut dst) = crate::binary::alloc_heap_binary(p, len);
+        // Each piece was validated and its length counted above. The new binary
+        // occupies distinct storage and the source terms stay live in the arguments.
+        unsafe {
+            for piece in pieces {
+                match piece {
+                    IolistPiece::Byte(value) => {
+                        *dst = *value;
+                        dst = dst.add(1);
+                    }
+                    IolistPiece::Bytes(bytes) => {
+                        core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
+                        dst = dst.add(bytes.len());
+                    }
+                }
+            }
+        }
+        term
+    } else {
+        let mut bytes = Vec::with_capacity(len);
+        for piece in pieces {
+            match piece {
+                IolistPiece::Byte(byte) => bytes.push(*byte),
+                IolistPiece::Bytes(slice) => bytes.extend_from_slice(slice),
+            }
+        }
+        heap::make_binary_from_vec(p, bytes)
+    };
+    Some(result)
+}
+
 fn iolist_to_output(p: &mut Process, data: Eterm, iovec: bool) -> BifResult {
     if data.is_binary() {
         return Ok(if !iovec {
@@ -1138,13 +1249,19 @@ fn iolist_to_output(p: &mut Process, data: Eterm, iovec: bool) -> BifResult {
             heap::make_list(p, &[data])
         });
     }
+    if !iovec && p.trap.is_none() && p.ctx.reds_left > (INLINE_IOLIST_STEPS / ELEMS_PER_RED) as i64
+    {
+        if let Some(result) = short_iolist_to_binary(p, data) {
+            return Ok(result);
+        }
+    }
     let mut st = take_trap::<IoState>(p, BIF_IOLIST)
         .map(|b| *b)
         .unwrap_or_else(|| {
-            let mut stack = IoBuffer::new(Eterm::NIL);
+            let mut stack = IoBuffer::new();
             stack.push(data);
             IoState {
-                out: IoBuffer::new(0),
+                out: IoBuffer::new(),
                 stack,
                 segments: Vec::new(),
             }
@@ -1164,7 +1281,8 @@ fn iolist_to_output(p: &mut Process, data: Eterm, iovec: bool) -> BifResult {
                 } else {
                     let (base, offset, size) = crate::binary::parts(cur);
                     for i in 0..size / 8 {
-                        st.out.push(crate::binary::read_bits(base, offset + i * 8, 8) as u8);
+                        st.out
+                            .push(crate::binary::read_bits(base, offset + i * 8, 8) as u8);
                     }
                 }
                 Eterm::NIL
@@ -2558,7 +2676,7 @@ fn b_binary_copy(p: &mut Process, a: &[Eterm]) -> BifResult {
         Some(t) => t.as_small().filter(|v| *v >= 0).ok_or_else(Exc::badarg)? as usize,
         None => 1,
     };
-    let bytes = crate::binary::to_bytes(a[0]);
+    let bytes = crate::binary::borrow_or_pack(a[0]);
     Ok(heap::make_binary_from_vec(p, bytes.repeat(times)))
 }
 /// `erlang:raise(Class, Reason, Stacktrace)`: raises (`badarg` for an invalid class).
@@ -3247,6 +3365,25 @@ mod tests {
         );
         let bad = heap::make_cons(&mut p, Eterm::small(256), Eterm::NIL);
         assert_eq!(b_iolist_to_binary(&mut p, &[bad]), Err(Exc::badarg()));
+    }
+
+    #[test]
+    fn short_iolist_writes_heap_and_refc_results_directly() {
+        let mut p = Process::new(
+            2,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        for len in [3, 80] {
+            let bytes = vec![10; len];
+            let tail = heap::make_binary(&mut p, &bytes);
+            let nested = heap::make_list(&mut p, &[Eterm::NIL, Eterm::small(11)]);
+            let data = heap::make_cons(&mut p, nested, tail);
+            let result = short_iolist_to_binary(&mut p, data).expect("bounded aligned iodata");
+            let expected = [&[11][..], &bytes].concat();
+            assert_eq!(crate::binary::as_bytes(result), Some(expected.as_slice()));
+        }
     }
 
     #[test]
