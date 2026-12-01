@@ -470,6 +470,7 @@ def main():
             )
         env.setdefault("BEAMC_THREADS", "2")
         env.setdefault("BEAMRT_SCHEDULERS", "2")
+        env.setdefault("BEAMRT_RELEASE_ROOT", otp_root)
         by_name = {}
         results = []
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
