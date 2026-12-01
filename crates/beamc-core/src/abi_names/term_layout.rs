@@ -4,6 +4,7 @@
 pub const SUB_BIN_SIZE: usize = 1;
 pub const SUB_BIN_OFFSET: usize = 2;
 pub const SUB_BIN_ORIG: usize = 3;
+pub const SUB_BIN_WORDS: usize = SUB_BIN_ORIG + 1;
 pub const MATCH_CTX_FLAG_BIT: u8 = 62;
 pub const MATCH_CTX_FLAG: u64 = 1 << MATCH_CTX_FLAG_BIT;
 
