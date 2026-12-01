@@ -1329,10 +1329,14 @@ fn mix(h: u64, v: u64) -> u64 {
 fn hash_atom_into(mut h: u64, id: u32) -> u64 {
     let n = atom::name(id).unwrap_or("");
     h = mix(h, 0xA7);
-    for chunk in n.as_bytes().chunks(8) {
-        let mut w = [0u8; 8];
-        w[..chunk.len()].copy_from_slice(chunk);
-        h = mix(h, u64::from_le_bytes(w));
+    let (words, tail) = n.as_bytes().as_chunks::<8>();
+    for &word in words {
+        h = mix(h, u64::from_le_bytes(word));
+    }
+    if !tail.is_empty() {
+        let mut word = [0; 8];
+        word[..tail.len()].copy_from_slice(tail);
+        h = mix(h, u64::from_le_bytes(word));
     }
     mix(h, n.len() as u64)
 }
@@ -1363,12 +1367,10 @@ enum HashFrame {
 }
 
 #[inline]
-fn schedule_hash_terms(stack: &mut InlineStack<HashFrame>, words: &'static [u64]) -> Option<Eterm> {
-    let (&first, rest) = words.split_first()?;
-    if !rest.is_empty() {
-        stack.push(HashFrame::Terms(rest));
+fn defer_hash_siblings(stack: &mut InlineStack<HashFrame>, words: &mut &'static [u64]) {
+    if !words.is_empty() {
+        stack.push(HashFrame::Terms(core::mem::take(words)));
     }
-    Some(Eterm(first))
 }
 
 #[inline]
@@ -1417,6 +1419,9 @@ pub fn hash_term(t: Eterm, seed: u64) -> u64 {
     if t.is_immed() {
         return hash_immed(init, t);
     }
+    if t.is_bitstring() {
+        return hash_bitstring(init, t);
+    }
     hash_compound(t, init)
 }
 
@@ -1427,13 +1432,18 @@ fn hash_compound(t: Eterm, init: u64) -> u64 {
     let mut map_acc = 0u64;
     let mut stack = InlineStack::new();
     let mut cur = Some(t);
+    let mut siblings: &'static [u64] = &[];
     loop {
-        let term = match cur.take() {
-            Some(x) => x,
-            None => match stack.pop() {
+        let term = if let Some(x) = cur.take() {
+            x
+        } else if let Some((&first, rest)) = siblings.split_first() {
+            siblings = rest;
+            Eterm(first)
+        } else {
+            match stack.pop() {
                 Some(HashFrame::Term(x)) => x,
                 Some(HashFrame::Terms(words)) => {
-                    cur = schedule_hash_terms(&mut stack, words);
+                    siblings = words;
                     continue;
                 }
                 Some(HashFrame::MapEntries(entries)) => {
@@ -1500,7 +1510,7 @@ fn hash_compound(t: Eterm, init: u64) -> u64 {
                     continue;
                 }
                 None => return h,
-            },
+            }
         };
         if term.is_immed() {
             h = hash_immed(h, term);
@@ -1522,6 +1532,7 @@ fn hash_compound(t: Eterm, init: u64) -> u64 {
                     cur = Some(tl);
                     break;
                 } else {
+                    defer_hash_siblings(&mut stack, &mut siblings);
                     stack.push(HashFrame::Term(tl));
                     cur = Some(hd);
                     break;
@@ -1534,7 +1545,11 @@ fn hash_compound(t: Eterm, init: u64) -> u64 {
         match st {
             abi::HDR_TUPLE | abi::HDR_EXPORT => {
                 h = mix(h, st | ((term.arity() as u64) << 8));
-                cur = schedule_hash_terms(&mut stack, term.payload());
+                let payload = term.payload();
+                if !payload.is_empty() {
+                    defer_hash_siblings(&mut stack, &mut siblings);
+                    siblings = payload;
+                }
             }
             abi::HDR_EXT_PID => {
                 let (node, id, serial, creation) = ext_pid_parts(term);
@@ -1573,6 +1588,7 @@ fn hash_compound(t: Eterm, init: u64) -> u64 {
                 h = hash_atom_into(h, d.module.atom_id());
                 h = hash_atom_into(h, d.name.atom_id());
                 if n > 0 {
+                    defer_hash_siblings(&mut stack, &mut siblings);
                     for i in (1..n).rev() {
                         stack.push(HashFrame::Term(crate::record::value(term, i)));
                     }
@@ -1583,6 +1599,7 @@ fn hash_compound(t: Eterm, init: u64) -> u64 {
                 let n = crate::map::size(term);
                 h = mix(h, st | ((n as u64) << 8));
                 if n != 0 {
+                    defer_hash_siblings(&mut stack, &mut siblings);
                     stack.push(HashFrame::MapEnd {
                         base: h,
                         size: n as u64,
@@ -1598,7 +1615,11 @@ fn hash_compound(t: Eterm, init: u64) -> u64 {
                 h = hash_atom_into(h, Eterm(fe.module).atom_id());
                 h = mix(h, ((fe.index as u64) << 32) | fe.uniq as u64);
                 h = mix(h, fe.code as u64);
-                cur = schedule_hash_terms(&mut stack, &term.payload()[1..]);
+                let free = &term.payload()[1..];
+                if !free.is_empty() {
+                    defer_hash_siblings(&mut stack, &mut siblings);
+                    siblings = free;
+                }
             }
             abi::HDR_REFC_BIN | abi::HDR_HEAP_BIN | abi::HDR_SUB_BIN => {
                 h = hash_bitstring(h, term);
