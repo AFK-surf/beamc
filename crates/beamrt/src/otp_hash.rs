@@ -2,8 +2,7 @@
 
 use crate::bif::{BifResult, Exc};
 use crate::process::Process;
-use crate::term::{Eterm, FunEntry};
-use beamc_core::abi;
+use crate::term::{boxed_view, local_ref_words, BoxedView, Eterm};
 use std::num::Wrapping;
 
 type Word = Wrapping<u32>;
@@ -77,28 +76,27 @@ fn block_hash(mut hash: Word, bytes: &[u8]) -> Word {
     mix(a, b, hash).2
 }
 
-fn fun_entry(fun: Eterm) -> &'static FunEntry {
-    // HDR_FUN stores a pointer to the program's static closure descriptor.
-    unsafe { &*(fun.word(0) as *const FunEntry) }
-}
-
 fn number_id(term: Eterm) -> u64 {
     if term.is_local_pid() {
         term.pid_id()
     } else if term.is_local_port() {
         term.port_id()
-    } else if term.is_local_ref() {
-        term.word(0) & 0x3ffff
-    } else if let Some(header) = term.resource_ref() {
-        // The term owns this magic reference throughout hashing.
-        unsafe { (*header).ref_id & 0x3ffff }
-    } else if term.subtag() == abi::HDR_EXT_PORT {
-        let words = term.payload();
-        Eterm(words[1]).small_value() as u64
-    } else if term.is_pid() {
-        term.word_term(1).small_value() as u64
+    } else if term.is_boxed() {
+        match boxed_view(term) {
+            BoxedView::LocalRef => u64::from(local_ref_words(term).0[0]) & 0x3ffff,
+            BoxedView::Resource(header) => {
+                // The term owns this magic reference throughout hashing.
+                unsafe {
+                    (*(header as *const crate::nif::resource::ResourceHdr)).ref_id & 0x3ffff
+                }
+            }
+            BoxedView::ExtPort { id, .. } => id,
+            BoxedView::ExtPid { id, .. } => u64::from(id),
+            BoxedView::ExtRef { words, .. } => u64::from(words[0]),
+            _ => 0,
+        }
     } else {
-        term.word_term(2).small_value() as u64
+        0
     }
 }
 
@@ -111,8 +109,10 @@ fn float_bits(term: Eterm) -> (u32, u32) {
 fn magnitude(term: Eterm, small: &[u64; 1]) -> (&[u64], bool) {
     if let Some(value) = term.as_small() {
         (small, value < 0)
+    } else if let BoxedView::Bignum { neg, limbs } = boxed_view(term) {
+        (limbs, neg)
     } else {
-        (term.payload(), term.subtag() == abi::HDR_BIGNUM_NEG)
+        (&[], false)
     }
 }
 
@@ -308,39 +308,42 @@ impl Hash {
     fn function(&mut self, term: Eterm) {
         let legacy = self.legacy;
         let h = self.value;
-        if term.subtag() == abi::HDR_EXPORT {
-            let arity = word(term.word_term(2).small_value() as u32);
-            let module = atom_hash(term.word_term(0));
-            let function = atom_hash(term.word_term(1));
-            self.value = if legacy {
-                ((h * word(PRIMES[10]) + arity) * word(PRIMES[0]) + module) * word(PRIMES[0])
-                    + function
-            } else {
-                pair(pair(h, arity, module, 1), function, word(0u32), 14)
-            };
-        } else {
-            let entry = fun_entry(term);
-            let module = atom_hash(Eterm(entry.module));
-            self.value = if legacy {
-                (((h * word(PRIMES[9]) + word(entry.num_free)) * word(PRIMES[0]) + module)
-                    * word(PRIMES[1])
-                    + word(entry.index))
-                    * word(PRIMES[1])
-                    + word(entry.uniq)
-            } else {
-                pair(
-                    pair(h, word(entry.num_free), module, 1),
-                    word(entry.index),
-                    word(entry.uniq),
-                    1,
-                )
-            };
-            self.stack.extend(
-                term.payload()[1..]
-                    .iter()
-                    .rev()
-                    .map(|&value| Task::Term(Eterm(value))),
-            );
+        match boxed_view(term) {
+            BoxedView::Export {
+                module,
+                function,
+                arity,
+            } => {
+                let arity = word(u32::from(arity));
+                let module = atom_hash(module);
+                let function = atom_hash(function);
+                self.value = if legacy {
+                    ((h * word(PRIMES[10]) + arity) * word(PRIMES[0]) + module) * word(PRIMES[0])
+                        + function
+                } else {
+                    pair(pair(h, arity, module, 1), function, word(0u32), 14)
+                };
+            }
+            BoxedView::Fun { entry, free } => {
+                let module = atom_hash(Eterm(entry.module));
+                self.value = if legacy {
+                    (((h * word(PRIMES[9]) + word(entry.num_free)) * word(PRIMES[0]) + module)
+                        * word(PRIMES[1])
+                        + word(entry.index))
+                        * word(PRIMES[1])
+                        + word(entry.uniq)
+                } else {
+                    pair(
+                        pair(h, word(entry.num_free), module, 1),
+                        word(entry.index),
+                        word(entry.uniq),
+                        1,
+                    )
+                };
+                self.stack
+                    .extend(free.iter().rev().copied().map(Task::Term));
+            }
+            _ => {}
         }
     }
 

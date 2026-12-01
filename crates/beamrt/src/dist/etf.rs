@@ -1,10 +1,21 @@
 //! OTP 29 External Term Format (version 131) encoder/decoder.
+//!
+//! Both encoding (`encode_term`) and decoding (`Decoder::term`) are strictly iterative
+//! using explicit heap work stacks, so deeply nested structures (1,000,000+ levels) never
+//! overflow the OS stack. All boxed term inspection uses the canonical runtime views
+//! (`crate::term::boxed_view`, `crate::map`, `crate::binary`, `crate::record`, `crate::program`).
 
 use super::zlib;
+use crate::binary;
+use crate::map;
 use crate::nif::atom;
-use crate::nif::heap::{self, Heap, Term, View, NIL};
+use crate::nif::heap::{self, Heap, Term, NIL};
+use crate::program;
+use crate::record;
+use crate::term::{self, BoxedView, Eterm};
 
 pub const VERSION: u8 = 131;
+pub const RECORD_EXT: u8 = 67;
 pub const COMPRESSED: u8 = 80;
 pub const NEW_FLOAT_EXT: u8 = 70;
 pub const BIT_BINARY_EXT: u8 = 77;
@@ -38,8 +49,8 @@ pub const SMALL_ATOM_UTF8_EXT: u8 = 119;
 pub const V4_PORT_EXT: u8 = 120;
 pub const LOCAL_EXT: u8 = 121;
 
-/// Nesting limit for decoding untrusted input.
-pub const MAX_DEPTH: usize = 4096;
+/// Nesting limit for decoding untrusted input (iterative heap stack; bounded by input length).
+pub const MAX_DEPTH: usize = 4_194_304;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EtfError {
@@ -75,7 +86,7 @@ fn local_pid_parts(id: u64) -> (u32, u32) {
 }
 
 // ---------------------------------------------------------------------------
-// Encoding
+// Encoding (strictly iterative)
 // ---------------------------------------------------------------------------
 
 /// Encoding options (`term_to_binary/2`).
@@ -107,141 +118,220 @@ pub fn encode_with(t: Term, opts: EncodeOpts) -> Result<Vec<u8>, EtfError> {
     Ok(out)
 }
 
+enum EncodeOp {
+    Term(Eterm),
+    PatchFunSize { start: usize },
+}
+
 /// Appends the encoding of `t` without the version byte (dist payloads).
+/// Strictly iterative on an explicit heap stack.
 pub fn encode_term(t: Term, out: &mut Vec<u8>) -> Result<(), EtfError> {
-    match heap::view(t) {
-        View::Small(v) => encode_int(v as i128, out),
-        View::Big { neg, limbs } => {
-            let mut mag: Vec<u8> = limbs.iter().flat_map(|l| l.to_le_bytes()).collect();
-            while mag.last() == Some(&0) {
-                mag.pop();
+    let mut stack = Vec::with_capacity(16);
+    stack.push(EncodeOp::Term(Eterm(t)));
+    while let Some(op) = stack.pop() {
+        let cur = match op {
+            EncodeOp::Term(e) => e,
+            EncodeOp::PatchFunSize { start } => {
+                let size = (out.len() - start - 1) as u32;
+                out[start + 1..start + 5].copy_from_slice(&size.to_be_bytes());
+                continue;
             }
-            if mag.len() <= 255 {
-                out.push(SMALL_BIG_EXT);
-                out.push(mag.len() as u8);
-            } else {
-                out.push(LARGE_BIG_EXT);
-                out.extend_from_slice(&(mag.len() as u32).to_be_bytes());
-            }
-            out.push(neg as u8);
-            out.extend_from_slice(&mag);
+        };
+        if let Some(v) = cur.as_small() {
+            encode_int(v as i128, out);
+            continue;
         }
-        View::Float(f) => {
-            out.push(NEW_FLOAT_EXT);
-            out.extend_from_slice(&f.to_bits().to_be_bytes());
+        if cur.is_nil() {
+            out.push(NIL_EXT);
+            continue;
         }
-        View::Atom(a) => encode_atom(atom::name(a).unwrap_or(""), out),
-        View::Nil => out.push(NIL_EXT),
-        View::Cons(..) => encode_list(t, out)?,
-        View::Tuple(e) => {
-            if e.len() <= 255 {
-                out.push(SMALL_TUPLE_EXT);
-                out.push(e.len() as u8);
-            } else {
-                out.push(LARGE_TUPLE_EXT);
-                out.extend_from_slice(&(e.len() as u32).to_be_bytes());
-            }
-            for &x in e {
-                encode_term(x, out)?;
-            }
+        if cur.is_atom() {
+            encode_atom(atom::name(cur.atom_id()).unwrap_or(""), out);
+            continue;
         }
-        View::Map { keys, vals } => {
-            out.push(MAP_EXT);
-            out.extend_from_slice(&(keys.len() as u32).to_be_bytes());
-            for i in 0..keys.len() {
-                encode_term(keys[i], out)?;
-                encode_term(vals[i], out)?;
-            }
-        }
-        View::Binary { data, bits, .. } => {
-            let nbytes = bits.div_ceil(8);
-            // SAFETY: binary references `nbytes` bytes.
-            let b = unsafe { core::slice::from_raw_parts(data, nbytes) };
-            if bits % 8 == 0 {
-                out.push(BINARY_EXT);
-                out.extend_from_slice(&(nbytes as u32).to_be_bytes());
-                out.extend_from_slice(b);
-            } else {
-                out.push(BIT_BINARY_EXT);
-                out.extend_from_slice(&(nbytes as u32).to_be_bytes());
-                let tail_bits = (bits % 8) as u8;
-                out.push(tail_bits);
-                out.extend_from_slice(&b[..nbytes - 1]);
-                out.push(b[nbytes - 1] & (0xFFu8 << (8 - tail_bits)));
-            }
-        }
-        View::LocalPid(id) => {
+        if cur.is_local_pid() {
             let (node, creation) = local_node();
-            let (i, s) = local_pid_parts(id);
+            let (i, s) = local_pid_parts(cur.pid_id());
             encode_pid(node, i, s, creation, out);
+            continue;
         }
-        View::ExtPid {
-            node,
-            id,
-            serial,
-            creation,
-        } => encode_pid(node, id, serial, creation, out),
-        View::LocalPort(id) => {
+        if cur.is_local_port() {
             let (node, creation) = local_node();
-            encode_port(node, id, creation, out);
+            encode_port(node, cur.port_id(), creation, out);
+            continue;
         }
-        View::ExtPort { node, id, creation } => encode_port(node, id, creation, out),
-        View::LocalRef(w) => {
-            let (node, creation) = local_node();
-            let words: Vec<u32> = w.iter().map(|&x| x as u32).collect();
-            encode_ref(node, creation, &words, out);
+        if cur.is_cons() {
+            let mut items = Vec::new();
+            let mut tail = cur;
+            let mut bytes_ok = true;
+            while tail.is_cons() {
+                let h = tail.head();
+                if !(h.is_small() && (0..=255).contains(&h.small_value())) {
+                    bytes_ok = false;
+                }
+                items.push(h);
+                tail = tail.tail();
+            }
+            if tail.is_nil() && bytes_ok && items.len() <= 65535 {
+                out.push(STRING_EXT);
+                out.extend_from_slice(&(items.len() as u16).to_be_bytes());
+                out.extend(items.iter().map(|i| i.small_value() as u8));
+            } else {
+                out.push(LIST_EXT);
+                out.extend_from_slice(&(items.len() as u32).to_be_bytes());
+                stack.push(EncodeOp::Term(tail));
+                for item in items.into_iter().rev() {
+                    stack.push(EncodeOp::Term(item));
+                }
+            }
+            continue;
         }
-        View::ExtRef {
-            node,
-            creation,
-            words,
-        } => {
-            let words: Vec<u32> = words.iter().map(|&x| x as u32).collect();
-            encode_ref(node, creation, &words, out);
+        if !cur.is_boxed() {
+            return Err(EtfError::Unencodable(heap::format_term(cur.0)));
         }
-        View::Resource(r) => {
-            // Resources travel as opaque references (like ERTS magic refs off-node).
-            let (node, creation) = local_node();
-            let id = unsafe { crate::nif::resource::serial_id(r) };
-            encode_ref(
+        match term::boxed_view(cur) {
+            BoxedView::Bignum { neg, limbs } => {
+                let mut mag: Vec<u8> = limbs.iter().flat_map(|l| l.to_le_bytes()).collect();
+                while mag.last() == Some(&0) {
+                    mag.pop();
+                }
+                if mag.len() <= 255 {
+                    out.push(SMALL_BIG_EXT);
+                    out.push(mag.len() as u8);
+                } else {
+                    out.push(LARGE_BIG_EXT);
+                    out.extend_from_slice(&(mag.len() as u32).to_be_bytes());
+                }
+                out.push(neg as u8);
+                out.extend_from_slice(&mag);
+            }
+            BoxedView::Float(f) => {
+                out.push(NEW_FLOAT_EXT);
+                out.extend_from_slice(&f.to_bits().to_be_bytes());
+            }
+            BoxedView::Tuple(elems) => {
+                if elems.len() <= 255 {
+                    out.push(SMALL_TUPLE_EXT);
+                    out.push(elems.len() as u8);
+                } else {
+                    out.push(LARGE_TUPLE_EXT);
+                    out.extend_from_slice(&(elems.len() as u32).to_be_bytes());
+                }
+                for &x in elems.iter().rev() {
+                    stack.push(EncodeOp::Term(x));
+                }
+            }
+            BoxedView::Map => {
+                let entries = map::sorted_entries(cur);
+                out.push(MAP_EXT);
+                out.extend_from_slice(&(entries.len() as u32).to_be_bytes());
+                for (k, v) in entries.into_iter().rev() {
+                    stack.push(EncodeOp::Term(v));
+                    stack.push(EncodeOp::Term(k));
+                }
+            }
+            BoxedView::Record => {
+                let d = record::desc_of(cur);
+                let n = record::field_count(cur);
+                out.push(RECORD_EXT);
+                out.extend_from_slice(&(n as u32).to_be_bytes());
+                out.push(u8::from(d.exported));
+                encode_atom(atom::name(d.module.atom_id()).unwrap_or(""), out);
+                encode_atom(atom::name(d.name.atom_id()).unwrap_or(""), out);
+                for &fld in &d.fields {
+                    encode_atom(atom::name(fld.atom_id()).unwrap_or(""), out);
+                }
+                for i in (0..n).rev() {
+                    stack.push(EncodeOp::Term(record::value(cur, i)));
+                }
+            }
+            BoxedView::Bitstring => {
+                let bits = binary::bit_size(cur) as usize;
+                let nbytes = bits.div_ceil(8);
+                if bits.is_multiple_of(8) {
+                    out.push(BINARY_EXT);
+                    out.extend_from_slice(&(nbytes as u32).to_be_bytes());
+                    if let Some(s) = binary::as_bytes(cur) {
+                        out.extend_from_slice(s);
+                    } else {
+                        let b = binary::to_bytes(cur);
+                        out.extend_from_slice(&b);
+                    }
+                } else {
+                    let b = binary::to_bytes(cur);
+                    out.push(BIT_BINARY_EXT);
+                    out.extend_from_slice(&(nbytes as u32).to_be_bytes());
+                    let tail_bits = (bits % 8) as u8;
+                    out.push(tail_bits);
+                    out.extend_from_slice(&b[..nbytes - 1]);
+                    out.push(b[nbytes - 1] & (0xFFu8 << (8 - tail_bits)));
+                }
+            }
+            BoxedView::ExtPid {
+                node,
+                id,
+                serial,
+                creation,
+            } => encode_pid(node.0, id, serial, creation, out),
+            BoxedView::ExtPort { node, id, creation } => encode_port(node.0, id, creation, out),
+            BoxedView::LocalRef => {
+                let (node, creation) = local_node();
+                let (words, len) = term::local_ref_words(cur);
+                encode_ref(node, creation, &words[..len], out);
+            }
+            BoxedView::ExtRef {
                 node,
                 creation,
-                &[id as u32, (id >> 32) as u32, 0xFFFF_FFFF],
-                out,
-            );
-        }
-        View::Export {
-            module,
-            function,
-            arity,
-        } => {
-            out.push(EXPORT_EXT);
-            encode_term(module, out)?;
-            encode_term(function, out)?;
-            out.push(SMALL_INTEGER_EXT);
-            out.push(arity);
-        }
-        View::Fun { words } => {
-            let start = out.len();
-            out.push(NEW_FUN_EXT);
-            out.extend_from_slice(&[0; 4]);
-            out.push(words[0] as u8);
-            out.extend_from_slice(&words[1].to_be_bytes());
-            out.extend_from_slice(&words[2].to_be_bytes());
-            out.extend_from_slice(&(words[3] as u32).to_be_bytes());
-            out.extend_from_slice(&((words.len() - 8) as u32).to_be_bytes());
-            encode_term(words[4], out)?;
-            encode_term(words[5], out)?;
-            encode_term(words[6], out)?;
-            encode_term(words[7], out)?;
-            for &f in &words[8..] {
-                encode_term(f, out)?;
+                words,
+                len,
+            } => encode_ref(node.0, creation, &words[..len], out),
+            BoxedView::Resource(r) => {
+                // Resources travel as magic references; local round-trips recover the resource.
+                let (node, creation) = local_node();
+                let id = unsafe {
+                    crate::nif::resource::serial_id(r as *mut crate::nif::resource::ResourceHdr)
+                };
+                encode_ref(
+                    node,
+                    creation,
+                    &[id as u32, (id >> 32) as u32, 0xFFFF_FFFF],
+                    out,
+                );
             }
-            let size = (out.len() - start - 1) as u32;
-            out[start + 1..start + 5].copy_from_slice(&size.to_be_bytes());
-        }
-        View::NonValue | View::Unknown(_) => {
-            return Err(EtfError::Unencodable(heap::format_term(t)))
+            BoxedView::Export {
+                module,
+                function,
+                arity,
+            } => {
+                out.push(EXPORT_EXT);
+                encode_atom(atom::name(module.atom_id()).unwrap_or(""), out);
+                encode_atom(atom::name(function.atom_id()).unwrap_or(""), out);
+                out.push(SMALL_INTEGER_EXT);
+                out.push(arity);
+            }
+            BoxedView::Fun { entry, free } => {
+                let start = out.len();
+                let uniq = program::register_fun_entry(entry);
+                out.push(NEW_FUN_EXT);
+                out.extend_from_slice(&[0; 4]); // patched by PatchFunSize
+                out.push(entry.arity as u8);
+                out.extend_from_slice(&uniq);
+                out.extend_from_slice(&entry.index.to_be_bytes());
+                out.extend_from_slice(&(free.len() as u32).to_be_bytes());
+                // Module, OldIndex, OldUniq, Pid:
+                encode_atom(atom::name(Eterm(entry.module).atom_id()).unwrap_or(""), out);
+                encode_int(entry.index as i128, out);
+                encode_int(entry.uniq as i128, out);
+                let (node, creation) = local_node();
+                encode_pid(node, 0, 0, creation, out);
+                stack.push(EncodeOp::PatchFunSize { start });
+                for &fv in free.iter().rev() {
+                    stack.push(EncodeOp::Term(fv));
+                }
+            }
+            BoxedView::Unknown(_) => {
+                return Err(EtfError::Unencodable(heap::format_term(cur.0)))
+            }
         }
     }
     Ok(())
@@ -309,35 +399,44 @@ fn encode_ref(node: Term, creation: u32, words: &[u32], out: &mut Vec<u8>) {
     }
 }
 
-fn encode_list(t: Term, out: &mut Vec<u8>) -> Result<(), EtfError> {
-    let mut items = Vec::new();
-    let mut cur = t;
-    let mut bytes_ok = true;
-    while heap::is_list(cur) {
-        let (h, tl) = heap::cons_parts(cur);
-        if !(heap::is_small(h) && (0..=255).contains(&heap::small_value(h))) {
-            bytes_ok = false;
-        }
-        items.push(h);
-        cur = tl;
-    }
-    if cur == NIL && bytes_ok && items.len() <= 65535 {
-        out.push(STRING_EXT);
-        out.extend_from_slice(&(items.len() as u16).to_be_bytes());
-        out.extend(items.iter().map(|&i| heap::small_value(i) as u8));
-        return Ok(());
-    }
-    out.push(LIST_EXT);
-    out.extend_from_slice(&(items.len() as u32).to_be_bytes());
-    for i in items {
-        encode_term(i, out)?;
-    }
-    encode_term(cur, out)
-}
+// ---------------------------------------------------------------------------
+// Decoding (strictly iterative)
+// ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// Decoding
-// ---------------------------------------------------------------------------
+enum DecodeFrame {
+    Tuple {
+        elems: Vec<Term>,
+        remaining: usize,
+    },
+    List {
+        elems: Vec<Term>,
+        remaining: usize,
+    },
+    Map {
+        pairs: Vec<(Term, Term)>,
+        pending_key: Option<Term>,
+        remaining_pairs: usize,
+    },
+    Record {
+        module: Term,
+        name: Term,
+        exported: bool,
+        fields: Vec<Term>,
+        values: Vec<Term>,
+        remaining: usize,
+    },
+    Fun {
+        start: usize,
+        size: usize,
+        arity: u8,
+        uniq: [u8; 16],
+        index: u32,
+        module: Term,
+        /// Receives `[old_index, old_uniq, pid, free0..free(nfree-1)]`.
+        items: Vec<Term>,
+        remaining: usize,
+    },
+}
 
 /// Decoding context.
 pub struct Decoder<'a, 'h> {
@@ -431,8 +530,17 @@ impl<'a, 'h> Decoder<'a, 'h> {
         self.atom_body(tag)
     }
 
-    fn int_or_atom_small(&mut self) -> Result<Term, EtfError> {
-        self.term(1)
+    fn decode_export_arity(&mut self) -> Result<u8, EtfError> {
+        let tag = self.u8()?;
+        let v = match tag {
+            SMALL_INTEGER_EXT => self.u8()? as i64,
+            INTEGER_EXT => self.u32()? as i32 as i64,
+            _ => return Err(EtfError::BadTag(EXPORT_EXT)),
+        };
+        if !(0..=255).contains(&v) {
+            return Err(EtfError::BadTag(EXPORT_EXT));
+        }
+        Ok(v as u8)
     }
 
     fn localize_pid(&mut self, node: Term, id: u32, serial: u32, creation: u32) -> Term {
@@ -459,6 +567,7 @@ impl<'a, 'h> Decoder<'a, 'h> {
             if let [lo, hi, 0xFFFF_FFFF] = *words {
                 let id = u64::from(lo) | (u64::from(hi) << 32);
                 if let Some(resource) = crate::nif::resource::acquire_ref(id) {
+                    // `heap.resource` retains its own reference; release the temporary handle.
                     return unsafe {
                         let term = self.heap.resource(resource);
                         crate::nif::resource::release(resource);
@@ -472,203 +581,346 @@ impl<'a, 'h> Decoder<'a, 'h> {
         }
     }
 
-    /// Decodes one term (no version byte).
-    pub fn term(&mut self, depth: usize) -> Result<Term, EtfError> {
-        if depth > MAX_DEPTH {
-            return Err(EtfError::TooDeep);
-        }
-        let tag = self.u8()?;
-        Ok(match tag {
-            SMALL_INTEGER_EXT => heap::small(self.u8()? as i64),
-            INTEGER_EXT => heap::small(self.u32()? as i32 as i64),
-            SMALL_BIG_EXT | LARGE_BIG_EXT => {
-                let n = if tag == SMALL_BIG_EXT {
-                    self.u8()? as usize
-                } else {
-                    self.u32()? as usize
-                };
-                let neg = self.u8()? != 0;
-                let raw = self.take(n)?;
-                let limbs: Vec<u64> = raw
-                    .chunks(8)
-                    .map(|c| {
-                        let mut w = [0u8; 8];
-                        w[..c.len()].copy_from_slice(c);
-                        u64::from_le_bytes(w)
-                    })
-                    .collect();
-                self.heap.big_from_mag(neg, &limbs)
+    /// Decodes one term (no version byte). Strictly iterative on an explicit heap stack.
+    pub fn term(&mut self, base_depth: usize) -> Result<Term, EtfError> {
+        let mut frames: Vec<DecodeFrame> = Vec::new();
+        loop {
+            if base_depth + frames.len() > MAX_DEPTH {
+                return Err(EtfError::TooDeep);
             }
-            NEW_FLOAT_EXT => {
-                let f = f64::from_bits(self.u64()?);
-                self.heap.float(f)
-            }
-            FLOAT_EXT => {
-                let raw = self.take(31)?;
-                let s = core::str::from_utf8(raw).map_err(|_| EtfError::BadTag(tag))?;
-                let f: f64 = s
-                    .trim_end_matches('\0')
-                    .trim()
-                    .parse()
-                    .map_err(|_| EtfError::BadTag(tag))?;
-                self.heap.float(f)
-            }
-            ATOM_EXT | SMALL_ATOM_EXT | ATOM_UTF8_EXT | SMALL_ATOM_UTF8_EXT => {
-                self.atom_body(tag)?
-            }
-            ATOM_CACHE_REF => {
-                let idx = self.u8()? as usize;
-                self.atom_cache
-                    .and_then(|c| c.get(idx).copied())
-                    .ok_or(EtfError::BadAtom)?
-            }
-            SMALL_TUPLE_EXT | LARGE_TUPLE_EXT => {
-                let n = if tag == SMALL_TUPLE_EXT {
-                    self.u8()? as usize
-                } else {
-                    self.u32()? as usize
-                };
-                if n > self.data.len() - self.pos {
-                    return Err(EtfError::Truncated);
+            let tag = self.u8()?;
+            let mut val: Term = match tag {
+                SMALL_INTEGER_EXT => heap::small(self.u8()? as i64),
+                INTEGER_EXT => heap::small(self.u32()? as i32 as i64),
+                SMALL_BIG_EXT | LARGE_BIG_EXT => {
+                    let n = if tag == SMALL_BIG_EXT {
+                        self.u8()? as usize
+                    } else {
+                        self.u32()? as usize
+                    };
+                    let neg = self.u8()? != 0;
+                    let raw = self.take(n)?;
+                    let limbs: Vec<u64> = raw
+                        .chunks(8)
+                        .map(|c| {
+                            let mut w = [0u8; 8];
+                            w[..c.len()].copy_from_slice(c);
+                            u64::from_le_bytes(w)
+                        })
+                        .collect();
+                    self.heap.big_from_mag(neg, &limbs)
                 }
-                let mut v = Vec::with_capacity(n);
-                for _ in 0..n {
-                    v.push(self.term(depth + 1)?);
+                NEW_FLOAT_EXT => {
+                    let f = f64::from_bits(self.u64()?);
+                    self.heap.float(f)
                 }
-                self.heap.tuple(&v)
-            }
-            NIL_EXT => NIL,
-            STRING_EXT => {
-                let n = self.u16()? as usize;
-                let raw = self.take(n)?;
-                self.heap.string(raw)
-            }
-            LIST_EXT => {
-                let n = self.u32()? as usize;
-                if n > self.data.len() - self.pos {
-                    return Err(EtfError::Truncated);
+                FLOAT_EXT => {
+                    let raw = self.take(31)?;
+                    let s = core::str::from_utf8(raw).map_err(|_| EtfError::BadTag(tag))?;
+                    let f: f64 = s
+                        .trim_end_matches('\0')
+                        .trim()
+                        .parse()
+                        .map_err(|_| EtfError::BadTag(tag))?;
+                    self.heap.float(f)
                 }
-                let mut v = Vec::with_capacity(n);
-                for _ in 0..n {
-                    v.push(self.term(depth + 1)?);
+                ATOM_EXT | SMALL_ATOM_EXT | ATOM_UTF8_EXT | SMALL_ATOM_UTF8_EXT => {
+                    self.atom_body(tag)?
                 }
-                let tail = self.term(depth + 1)?;
-                self.heap.list_with_tail(&v, tail)
-            }
-            BINARY_EXT => {
-                let n = self.u32()? as usize;
-                let raw = self.take(n)?;
-                self.heap.binary(raw)
-            }
-            BIT_BINARY_EXT => {
-                let n = self.u32()? as usize;
-                let bits = self.u8()? as usize;
-                if n == 0 || bits == 0 || bits > 8 {
-                    if n == 0 {
-                        return Ok(self.heap.binary(&[]));
+                ATOM_CACHE_REF => {
+                    let idx = self.u8()? as usize;
+                    self.atom_cache
+                        .and_then(|c| c.get(idx).copied())
+                        .ok_or(EtfError::BadAtom)?
+                }
+                NIL_EXT => NIL,
+                STRING_EXT => {
+                    let n = self.u16()? as usize;
+                    let raw = self.take(n)?;
+                    self.heap.string(raw)
+                }
+                BINARY_EXT => {
+                    let n = self.u32()? as usize;
+                    let raw = self.take(n)?;
+                    self.heap.binary(raw)
+                }
+                BIT_BINARY_EXT => {
+                    let n = self.u32()? as usize;
+                    let bits = self.u8()? as usize;
+                    if n == 0 || bits == 0 || bits > 8 {
+                        if n == 0 {
+                            self.heap.binary(&[])
+                        } else {
+                            return Err(EtfError::BadTag(tag));
+                        }
+                    } else {
+                        let raw = self.take(n)?;
+                        self.heap.bitstring(raw, (n - 1) * 8 + bits)
                     }
-                    return Err(EtfError::BadTag(tag));
                 }
-                let raw = self.take(n)?;
-                self.heap.bitstring(raw, (n - 1) * 8 + bits)
-            }
-            MAP_EXT => {
-                let n = self.u32()? as usize;
-                // Each pair needs at least two bytes: never trust the wire length for capacity.
-                if n > (self.data.len() - self.pos) / 2 {
-                    return Err(EtfError::Truncated);
+                PID_EXT | NEW_PID_EXT => {
+                    let node = self.atom()?;
+                    let id = self.u32()?;
+                    let serial = self.u32()?;
+                    let creation = if tag == PID_EXT {
+                        self.u8()? as u32
+                    } else {
+                        self.u32()?
+                    };
+                    self.localize_pid(node, id, serial, creation)
                 }
-                let mut pairs = Vec::with_capacity(n);
-                for _ in 0..n {
-                    let k = self.term(depth + 1)?;
-                    let v = self.term(depth + 1)?;
-                    pairs.push((k, v));
+                PORT_EXT | NEW_PORT_EXT | V4_PORT_EXT => {
+                    let node = self.atom()?;
+                    let id = if tag == V4_PORT_EXT {
+                        self.u64()?
+                    } else {
+                        self.u32()? as u64
+                    };
+                    let creation = if tag == PORT_EXT {
+                        self.u8()? as u32
+                    } else {
+                        self.u32()?
+                    };
+                    self.localize_port(node, id, creation)
                 }
-                self.heap.map(&pairs, false).ok_or(EtfError::BadTag(tag))?
-            }
-            PID_EXT | NEW_PID_EXT => {
-                let node = self.atom()?;
-                let id = self.u32()?;
-                let serial = self.u32()?;
-                let creation = if tag == PID_EXT {
-                    self.u8()? as u32
-                } else {
-                    self.u32()?
+                REFERENCE_EXT => {
+                    let node = self.atom()?;
+                    let id = self.u32()?;
+                    let creation = self.u8()? as u32;
+                    self.localize_ref(node, creation, &[id])
+                }
+                NEW_REFERENCE_EXT | NEWER_REFERENCE_EXT => {
+                    let n = self.u16()? as usize;
+                    if n == 0 || n > 5 {
+                        return Err(EtfError::BadTag(tag));
+                    }
+                    let node = self.atom()?;
+                    let creation = if tag == NEW_REFERENCE_EXT {
+                        self.u8()? as u32
+                    } else {
+                        self.u32()?
+                    };
+                    let mut w = Vec::with_capacity(n);
+                    for _ in 0..n {
+                        w.push(self.u32()?);
+                    }
+                    self.localize_ref(node, creation, &w)
+                }
+                EXPORT_EXT => {
+                    let m = self.atom()?;
+                    let f = self.atom()?;
+                    let a = self.decode_export_arity()?;
+                    self.heap.export(m, f, a)
+                }
+                SMALL_TUPLE_EXT | LARGE_TUPLE_EXT => {
+                    let n = if tag == SMALL_TUPLE_EXT {
+                        self.u8()? as usize
+                    } else {
+                        self.u32()? as usize
+                    };
+                    if n > self.data.len() - self.pos {
+                        return Err(EtfError::Truncated);
+                    }
+                    if n == 0 {
+                        self.heap.tuple(&[])
+                    } else {
+                        frames.push(DecodeFrame::Tuple {
+                            elems: Vec::with_capacity(n),
+                            remaining: n,
+                        });
+                        continue;
+                    }
+                }
+                LIST_EXT => {
+                    let n = self.u32()? as usize;
+                    if n > self.data.len() - self.pos {
+                        return Err(EtfError::Truncated);
+                    }
+                    frames.push(DecodeFrame::List {
+                        elems: Vec::with_capacity(n),
+                        remaining: n,
+                    });
+                    continue;
+                }
+                MAP_EXT => {
+                    let n = self.u32()? as usize;
+                    if n > (self.data.len() - self.pos) / 2 {
+                        return Err(EtfError::Truncated);
+                    }
+                    if n == 0 {
+                        self.heap.map_sorted(&[])
+                    } else {
+                        frames.push(DecodeFrame::Map {
+                            pairs: Vec::with_capacity(n),
+                            pending_key: None,
+                            remaining_pairs: n,
+                        });
+                        continue;
+                    }
+                }
+                RECORD_EXT => {
+                    let n = self.u32()? as usize;
+                    if n > (self.data.len() - self.pos) / 2 {
+                        return Err(EtfError::Truncated);
+                    }
+                    let flags = self.u8()?;
+                    let exported = (flags & 1) != 0;
+                    let module = self.atom()?;
+                    let name = self.atom()?;
+                    let mut fields = Vec::with_capacity(n);
+                    for _ in 0..n {
+                        fields.push(self.atom()?);
+                    }
+                    if n == 0 {
+                        self.heap.native_record(module, name, exported, &[], &[])
+                    } else {
+                        frames.push(DecodeFrame::Record {
+                            module,
+                            name,
+                            exported,
+                            fields,
+                            values: Vec::with_capacity(n),
+                            remaining: n,
+                        });
+                        continue;
+                    }
+                }
+                NEW_FUN_EXT => {
+                    let size = self.u32()? as usize;
+                    let start = self.pos;
+                    let arity = self.u8()?;
+                    let uniq: [u8; 16] = self.take(16)?.try_into().expect("16");
+                    let index = self.u32()?;
+                    let nfree = self.u32()? as usize;
+                    let module = self.atom()?;
+                    if nfree > self.data.len() - self.pos {
+                        return Err(EtfError::Truncated);
+                    }
+                    // Decode `old_index`, `old_uniq`, `pid`, then `nfree` free vars.
+                    let total = nfree.checked_add(3).ok_or(EtfError::Truncated)?;
+                    frames.push(DecodeFrame::Fun {
+                        start,
+                        size,
+                        arity,
+                        uniq,
+                        index,
+                        module,
+                        items: Vec::with_capacity(total),
+                        remaining: total,
+                    });
+                    continue;
+                }
+                other => return Err(EtfError::BadTag(other)),
+            };
+
+            // Deliver `val` to the top pending frame, unwinding completed frames iteratively.
+            loop {
+                let Some(top) = frames.last_mut() else {
+                    return Ok(val);
                 };
-                self.localize_pid(node, id, serial, creation)
-            }
-            PORT_EXT | NEW_PORT_EXT | V4_PORT_EXT => {
-                let node = self.atom()?;
-                let id = if tag == V4_PORT_EXT {
-                    self.u64()?
-                } else {
-                    self.u32()? as u64
-                };
-                let creation = if tag == PORT_EXT {
-                    self.u8()? as u32
-                } else {
-                    self.u32()?
-                };
-                self.localize_port(node, id, creation)
-            }
-            REFERENCE_EXT => {
-                let node = self.atom()?;
-                let id = self.u32()?;
-                let creation = self.u8()? as u32;
-                self.localize_ref(node, creation, &[id])
-            }
-            NEW_REFERENCE_EXT | NEWER_REFERENCE_EXT => {
-                let n = self.u16()? as usize;
-                if n == 0 || n > 5 {
-                    return Err(EtfError::BadTag(tag));
+                match top {
+                    DecodeFrame::Tuple { elems, remaining } => {
+                        elems.push(val);
+                        *remaining -= 1;
+                        if *remaining > 0 {
+                            break;
+                        }
+                        let Some(DecodeFrame::Tuple { elems, .. }) = frames.pop() else {
+                            unreachable!()
+                        };
+                        val = self.heap.tuple(&elems);
+                    }
+                    DecodeFrame::List { elems, remaining } => {
+                        if *remaining > 0 {
+                            elems.push(val);
+                            *remaining -= 1;
+                            break;
+                        }
+                        // All elements collected; `val` is the tail.
+                        let Some(DecodeFrame::List { elems, .. }) = frames.pop() else {
+                            unreachable!()
+                        };
+                        val = self.heap.list_with_tail(&elems, val);
+                    }
+                    DecodeFrame::Map {
+                        pairs,
+                        pending_key,
+                        remaining_pairs,
+                    } => {
+                        if let Some(k) = pending_key.take() {
+                            pairs.push((k, val));
+                            *remaining_pairs -= 1;
+                            if *remaining_pairs > 0 {
+                                break;
+                            }
+                            let Some(DecodeFrame::Map { pairs, .. }) = frames.pop() else {
+                                unreachable!()
+                            };
+                            val = self.heap.map(&pairs, false).ok_or(EtfError::BadTag(MAP_EXT))?;
+                        } else {
+                            *pending_key = Some(val);
+                            break;
+                        }
+                    }
+                    DecodeFrame::Record { values, remaining, .. } => {
+                        values.push(val);
+                        *remaining -= 1;
+                        if *remaining > 0 {
+                            break;
+                        }
+                        let Some(DecodeFrame::Record {
+                            module,
+                            name,
+                            exported,
+                            fields,
+                            values,
+                            ..
+                        }) = frames.pop()
+                        else {
+                            unreachable!()
+                        };
+                        val = self
+                            .heap
+                            .native_record(module, name, exported, &fields, &values);
+                    }
+                    DecodeFrame::Fun { items, remaining, .. } => {
+                        items.push(val);
+                        *remaining -= 1;
+                        if *remaining > 0 {
+                            break;
+                        }
+                        let Some(DecodeFrame::Fun {
+                            start,
+                            size,
+                            arity,
+                            uniq,
+                            index,
+                            module,
+                            items,
+                            ..
+                        }) = frames.pop()
+                        else {
+                            unreachable!()
+                        };
+                        // OTP ETF spec: `Size` includes the 4-byte Size field itself; `start`
+                        // is right after reading `Size`, so `self.pos - start + 4 == size`.
+                        if self.pos - start + 4 != size {
+                            return Err(EtfError::BadTag(NEW_FUN_EXT));
+                        }
+                        val = self.heap.fun(
+                            arity,
+                            uniq,
+                            index,
+                            module,
+                            items[0],
+                            items[1],
+                            items[2],
+                            &items[3..],
+                        );
+                    }
                 }
-                let node = self.atom()?;
-                let creation = if tag == NEW_REFERENCE_EXT {
-                    self.u8()? as u32
-                } else {
-                    self.u32()?
-                };
-                let mut w = Vec::with_capacity(n);
-                for _ in 0..n {
-                    w.push(self.u32()?);
-                }
-                self.localize_ref(node, creation, &w)
             }
-            EXPORT_EXT => {
-                let m = self.atom()?;
-                let f = self.atom()?;
-                let a = self.int_or_atom_small()?;
-                if !heap::is_small(a) || !(0..=255).contains(&heap::small_value(a)) {
-                    return Err(EtfError::BadTag(tag));
-                }
-                self.heap.export(m, f, heap::small_value(a) as u8)
-            }
-            NEW_FUN_EXT => {
-                let size = self.u32()? as usize;
-                let start = self.pos;
-                let arity = self.u8()?;
-                let uniq: [u8; 16] = self.take(16)?.try_into().expect("16");
-                let index = self.u32()?;
-                let nfree = self.u32()? as usize;
-                let module = self.atom()?;
-                let old_index = self.term(depth + 1)?;
-                let old_uniq = self.term(depth + 1)?;
-                let pid = self.term(depth + 1)?;
-                if nfree > self.data.len() - self.pos {
-                    return Err(EtfError::Truncated);
-                }
-                let mut free = Vec::with_capacity(nfree);
-                for _ in 0..nfree {
-                    free.push(self.term(depth + 1)?);
-                }
-                if self.pos - start + 1 != size {
-                    return Err(EtfError::BadTag(tag));
-                }
-                self.heap
-                    .fun(arity, uniq, index, module, old_index, old_uniq, pid, &free)
-            }
-            other => return Err(EtfError::BadTag(other)),
-        })
+        }
     }
 }
 
@@ -732,6 +984,13 @@ mod tests {
         let ex = h.export(heap::mk_atom("lists"), heap::mk_atom("map"), 2);
         let r = h.local_ref(&[1, 2, 3]);
         let p = heap::local_pid(42);
+        let rec = h.native_record(
+            heap::mk_atom("rec_mod"),
+            heap::mk_atom("pt"),
+            false,
+            &[heap::mk_atom("x"), heap::mk_atom("y")],
+            &[heap::small(10), heap::small(20)],
+        );
         let t = h.tuple(&[
             big,
             f,
@@ -743,6 +1002,7 @@ mod tests {
             ex,
             r,
             p,
+            rec,
             NIL,
             heap::mk_atom("é"),
         ]);
@@ -769,6 +1029,19 @@ mod tests {
         let mut h = Heap::new();
         let t = decode(&otp, &mut h).unwrap();
         assert_eq!(heap::format_term(t), "{ok,[1,2,3],<<\"x\">>,1.5}");
+        assert_eq!(encode(t).unwrap(), otp);
+    }
+
+    #[test]
+    fn known_otp29_native_record_bytes() {
+        // Real OTP 29 term_to_binary(#rec_etf_test:pt{x = 10, y = 20})
+        let otp: &[u8] = &[
+            131, 67, 0, 0, 0, 2, 0, 119, 12, b'r', b'e', b'c', b'_', b'e', b't', b'f', b'_', b't',
+            b'e', b's', b't', 119, 2, b'p', b't', 119, 1, b'x', 119, 1, b'y', 97, 10, 97, 20,
+        ];
+        let mut h = Heap::new();
+        let t = decode(otp, &mut h).unwrap();
+        assert_eq!(heap::format_term(t), "#rec_etf_test:pt{x = 10,y = 20}");
         assert_eq!(encode(t).unwrap(), otp);
     }
 }

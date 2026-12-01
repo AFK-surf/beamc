@@ -11,7 +11,22 @@ use std::sync::atomic::{AtomicUsize, Ordering as AO};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BadArg;
 
-/// Off-heap reference-counted binary payload (> 64 bytes).
+/// Who owns an [`RcBinary`]'s backing bytes.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlobOwner {
+    /// Owned by a Rust `Vec<u8>` (`from_vec`).
+    Vec,
+    /// `malloc`'d by the runtime / NIF API (`enif_alloc_binary`).
+    Malloc,
+    /// Bytes belong to a NIF resource object (`enif_make_resource_binary`); keeps it alive.
+    Resource(*mut crate::nif::resource::ResourceHdr),
+    /// Static/externally owned bytes (never freed).
+    Static,
+}
+
+/// Off-heap reference-counted binary payload (> 64 bytes, or NIF-allocated / resource binary).
+/// Single source of truth shared by compiled BEAM code, GC MSO list, ETS, and `erl_nif` (`BinBlob`).
 #[repr(C)]
 pub struct RcBinary {
     pub hdr: OffHeapHeader,
@@ -21,8 +36,9 @@ pub struct RcBinary {
     /// Bytes `0..used` are written; `used..cap` is room for in-place appends (Track 9C,
     /// [`bs_create`]): a binary term of exactly `used` bytes may claim the room after it
     /// with a compare-and-swap, every shorter term over the same buffer keeps seeing only
-    /// its own prefix.
+    /// its own prefix. Only used when `owner == BlobOwner::Vec`.
     pub used: AtomicUsize,
+    pub owner: BlobOwner,
 }
 
 impl RcBinary {
@@ -39,13 +55,125 @@ impl RcBinary {
             cap: v.capacity(),
             data: v.as_mut_ptr(),
             used: AtomicUsize::new(v.len()),
+            owner: BlobOwner::Vec,
         });
         Box::into_raw(rc)
     }
 
+    /// Allocates a `malloc`-backed binary with refcount 1 and `size` uninitialized bytes
+    /// (`None` on OOM; safe for `enif_*` FFI entry points).
+    pub fn alloc(size: usize) -> Option<*mut RcBinary> {
+        let cap = size.max(1);
+        // SAFETY: plain malloc; size 0 is bumped to 1 to get a unique non-null pointer.
+        let data = unsafe { crate::nif::sys::malloc(cap) } as *mut u8;
+        if data.is_null() {
+            return None;
+        }
+        LIVE_RC_BINARIES.add(1);
+        Some(Box::into_raw(Box::new(RcBinary {
+            hdr: OffHeapHeader {
+                refc: AtomicUsize::new(1),
+                destroy: Self::destroy,
+            },
+            len: size,
+            cap,
+            data,
+            used: AtomicUsize::new(size),
+            owner: BlobOwner::Malloc,
+        })))
+    }
+
+    /// Copies `bytes` into a new `malloc`-backed binary (`None` on OOM).
+    pub fn try_from_slice(bytes: &[u8]) -> Option<*mut RcBinary> {
+        let b = Self::alloc(bytes.len())?;
+        // SAFETY: freshly allocated with `bytes.len()` capacity.
+        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), (*b).data, bytes.len()) };
+        Some(b)
+    }
+
+    /// Copies `bytes` into a new binary (aborts on OOM; not for FFI entry points).
+    pub fn from_slice(bytes: &[u8]) -> *mut RcBinary {
+        Self::try_from_slice(bytes).expect("out of memory")
+    }
+
+    /// A refc binary over bytes owned by a NIF resource object (keeps the resource alive).
+    ///
+    /// # Safety
+    /// `res` must be a live resource and `data..data+size` must stay valid while it lives.
+    pub unsafe fn for_resource(
+        res: *mut crate::nif::resource::ResourceHdr,
+        data: *const u8,
+        size: usize,
+    ) -> *mut RcBinary {
+        crate::nif::resource::keep(res);
+        LIVE_RC_BINARIES.add(1);
+        Box::into_raw(Box::new(RcBinary {
+            hdr: OffHeapHeader {
+                refc: AtomicUsize::new(1),
+                destroy: Self::destroy,
+            },
+            len: size,
+            cap: size,
+            data: data as *mut u8,
+            used: AtomicUsize::new(size),
+            owner: BlobOwner::Resource(res),
+        }))
+    }
+
+    /// Grows/shrinks an unshared `malloc`'d binary in place (`enif_realloc_binary`).
+    ///
+    /// # Safety
+    /// `b` must be a live binary with refcount 1 and `BlobOwner::Malloc` ownership.
+    pub unsafe fn realloc(b: *mut RcBinary, size: usize) -> bool {
+        let blob = &mut *b;
+        if blob.owner != BlobOwner::Malloc {
+            return false;
+        }
+        if size > blob.cap {
+            let p = crate::nif::sys::realloc(blob.data.cast(), size) as *mut u8;
+            if p.is_null() {
+                return false;
+            }
+            blob.data = p;
+            blob.cap = size;
+        }
+        blob.len = size;
+        blob.used.store(size, AO::Relaxed);
+        true
+    }
+
+    /// Increments the reference count.
+    ///
+    /// # Safety
+    /// `b` must be a live binary.
+    pub unsafe fn inc(b: *mut RcBinary) {
+        heap::offheap_incref(&mut (*b).hdr);
+    }
+
+    /// Decrements the reference count, freeing the binary at zero.
+    ///
+    /// # Safety
+    /// `b` must be a live binary and the caller must own one reference.
+    pub unsafe fn dec(b: *mut RcBinary) {
+        heap::offheap_decref(&mut (*b).hdr);
+    }
+
+    /// Current reference count.
+    ///
+    /// # Safety
+    /// `b` must be a live binary.
+    pub unsafe fn refcount(b: *const RcBinary) -> usize {
+        (*b).hdr.refc.load(AO::Acquire)
+    }
+
     unsafe fn destroy(oh: *mut OffHeapHeader) {
         let rc = Box::from_raw(oh as *mut RcBinary);
-        drop(Vec::from_raw_parts(rc.data, rc.len, rc.cap));
+        match rc.owner {
+            BlobOwner::Vec => drop(Vec::from_raw_parts(rc.data, rc.len, rc.cap)),
+            BlobOwner::Malloc => crate::nif::sys::free(rc.data.cast()),
+            BlobOwner::Resource(r) => crate::nif::resource::release(r),
+            BlobOwner::Static => {}
+        }
         LIVE_RC_BINARIES.add(-1);
     }
 }
@@ -59,20 +187,74 @@ pub fn new_rc(v: Vec<u8>) -> *mut RcBinary {
     RcBinary::from_vec(v)
 }
 
-/// `(data base, bit offset, bit size)` of any bitstring term.
-pub fn parts(t: Eterm) -> (*const u8, u64, u64) {
+/// `(data base, bit offset, bit size)` of any bitstring term (iterative over `HDR_SUB_BIN` chains).
+pub fn parts(mut t: Eterm) -> (*const u8, u64, u64) {
+    let mut extra_off = 0u64;
+    let mut sub_size: Option<u64> = None;
+    while t.is_boxed() && t.subtag() == abi::HDR_SUB_BIN {
+        if sub_size.is_none() {
+            sub_size = Some(t.word(0));
+        }
+        extra_off = extra_off.saturating_add(t.word(1) & !crate::prim::MATCH_CTX_FLAG);
+        t = t.word_term(2);
+    }
+    if !t.is_boxed() {
+        return (core::ptr::null(), 0, 0);
+    }
     match t.subtag() {
-        abi::HDR_HEAP_BIN => (unsafe { t.boxed_ptr().add(2) } as *const u8, 0, t.word(0)),
+        abi::HDR_HEAP_BIN => (
+            unsafe { t.boxed_ptr().add(2) } as *const u8,
+            extra_off,
+            sub_size.unwrap_or_else(|| t.word(0)),
+        ),
         abi::HDR_REFC_BIN => {
             let rc = t.word(1) as *const RcBinary;
-            (unsafe { (*rc).data }, 0, t.word(0) * 8)
-        }
-        abi::HDR_SUB_BIN => {
-            let (b, o, _) = parts(t.word_term(2));
-            (b, o + (t.word(1) & !crate::prim::MATCH_CTX_FLAG), t.word(0))
+            (
+                unsafe { (*rc).data },
+                extra_off,
+                sub_size.unwrap_or_else(|| t.word(0).saturating_mul(8)),
+            )
         }
         _ => (core::ptr::null(), 0, 0),
     }
+}
+
+/// Returns the underlying `*mut RcBinary` if `t` is a `HDR_REFC_BIN` or a `HDR_SUB_BIN`
+/// rooted in a `HDR_REFC_BIN`.
+pub fn root_rc_binary(mut t: Eterm) -> Option<*mut RcBinary> {
+    while t.is_boxed() && t.subtag() == abi::HDR_SUB_BIN {
+        t = t.word_term(2);
+    }
+    if t.is_boxed() && t.subtag() == abi::HDR_REFC_BIN {
+        Some(t.word(1) as *mut RcBinary)
+    } else {
+        None
+    }
+}
+
+/// Allocates an uninitialized canonical `HDR_HEAP_BIN` of `byte_size` bytes (`<= HEAP_BIN_LIMIT`),
+/// returning `(term, data_ptr)` with `bit_size = byte_size * 8` in payload word 0.
+pub fn alloc_heap_binary<A: TermAlloc + ?Sized>(a: &mut A, byte_size: usize) -> (Eterm, *mut u8) {
+    let words = byte_size.div_ceil(8);
+    let p = a.alloc_words(2 + words);
+    unsafe {
+        *p = crate::term::header(abi::HDR_HEAP_BIN, 1 + words);
+        *p.add(1) = (byte_size as u64) * 8;
+        if words > 0 {
+            *p.add(1 + words) = 0;
+        }
+        (Eterm::make_boxed(p), p.add(2) as *mut u8)
+    }
+}
+
+/// Returns the root heap/refc binary term and accumulated bit offset of `t`.
+pub fn unwrap_root(mut t: Eterm) -> (Eterm, u64) {
+    let mut off = 0u64;
+    while t.is_boxed() && t.subtag() == abi::HDR_SUB_BIN {
+        off = off.saturating_add(t.word(1) & !crate::prim::MATCH_CTX_FLAG);
+        t = t.word_term(2);
+    }
+    (t, off)
 }
 
 pub fn bit_size(t: Eterm) -> u64 {
@@ -433,8 +615,9 @@ fn small_tail(segs: &[BsSegment], buf: &mut [u8; SMALL_TAIL]) -> Option<usize> {
             }
             BS_BINARY if is_default_size(size) && v.is_bitstring() => {
                 let src = as_bytes(v)?;
-                if n + src.len() > SMALL_TAIL
-                    || !(src.len() as u64 * 8).is_multiple_of(s.unit.max(1) as u64)
+                let src_bits = (src.len() as u64).checked_mul(8)?;
+                if n.checked_add(src.len())? > SMALL_TAIL
+                    || !src_bits.is_multiple_of(s.unit.max(1) as u64)
                 {
                     return None;
                 }
@@ -504,7 +687,8 @@ fn bs_append<A: TermAlloc + ?Sized>(
     // SAFETY: a live refc binary term keeps `rc` alive; bytes `size..total` are claimed by
     // the successful CAS (no other term can see them yet) and lie within `cap`.
     unsafe {
-        if total <= (*rc).cap
+        if (*rc).owner == BlobOwner::Vec
+            && total <= (*rc).cap
             && (*rc)
                 .used
                 .compare_exchange(size, total, AO::AcqRel, AO::Relaxed)
@@ -535,13 +719,15 @@ pub fn append_byte_in_place<A: TermAlloc + ?Sized>(
     }
     let rc = bin.word(1) as *mut RcBinary;
     let size = bin.word(0) as usize;
+    let next = size.checked_add(1)?;
     // SAFETY: as in `bs_append`: the live term keeps `rc` alive and the CAS claims byte
     // `size < cap` for this term alone.
     unsafe {
-        if size >= (*rc).cap
+        if (*rc).owner != BlobOwner::Vec
+            || size >= (*rc).cap
             || (*rc)
                 .used
-                .compare_exchange(size, size + 1, AO::AcqRel, AO::Relaxed)
+                .compare_exchange(size, next, AO::AcqRel, AO::Relaxed)
                 .is_err()
         {
             return None;
@@ -549,7 +735,7 @@ pub fn append_byte_in_place<A: TermAlloc + ?Sized>(
         *(*rc).data.add(size) = byte;
         (*rc).hdr.refc.fetch_add(1, AO::Relaxed);
     }
-    Some(heap::make_refc_binary(a, rc, size + 1))
+    Some(heap::make_refc_binary(a, rc, next))
 }
 
 /// A segment size meaning "the default / the whole value": `all` or `undefined`.
@@ -557,30 +743,40 @@ fn is_default_size(t: Eterm) -> bool {
     t == crate::atom!("all") || t == crate::atom!("undefined")
 }
 
+/// Maximum single integer segment size in bytes (1 GiB) to prevent OOM aborts on huge sizes.
+const MAX_INT_SEG_BYTES: usize = 1 << 30;
+
 fn write_segments(w: &mut BitWriter, segs: &[BsSegment]) -> Result<(), BadArg> {
     for s in segs {
         let v = Eterm(s.value);
         let little = s.flags & (BS_FLAG_LITTLE | BS_FLAG_NATIVE) != 0;
         let size_t = Eterm(s.size);
-        // A size is a non-negative small or the default: `<<B:foo/binary>>` or a bignum size
-        // is `badarg` (sizes of UTF segments are not used).
-        if matches!(s.kind, BS_INTEGER | BS_FLOAT | BS_BINARY)
-            && size_t.as_small().is_none()
-            && !is_default_size(size_t)
-        {
-            return Err(BadArg);
-        }
         let unit = s.unit.max(1) as u64;
-        let explicit = size_t.as_small().map(|x| x as u64 * unit);
-        if size_t.as_small().is_some_and(|x| x < 0) {
-            return Err(BadArg);
-        }
+        // A size is a non-negative small or the default: `<<B:foo/binary>>`, a negative size,
+        // a bignum size, or a size * unit overflow is `badarg` (sizes of UTF segments are unused).
+        let explicit = if matches!(s.kind, BS_INTEGER | BS_FLOAT | BS_BINARY) {
+            if let Some(x) = size_t.as_small() {
+                let ux = u64::try_from(x).map_err(|_| BadArg)?;
+                Some(ux.checked_mul(unit).ok_or(BadArg)?)
+            } else if is_default_size(size_t) {
+                None
+            } else {
+                return Err(BadArg);
+            }
+        } else {
+            None
+        };
         match s.kind {
             BS_INTEGER => {
                 if !v.is_integer() {
                     return Err(BadArg);
                 }
-                w.put_integer(v, explicit.unwrap_or(8), little);
+                let bits = explicit.unwrap_or(8);
+                let nbytes = usize::try_from(bits.div_ceil(8)).map_err(|_| BadArg)?;
+                if nbytes > MAX_INT_SEG_BYTES {
+                    return Err(BadArg);
+                }
+                w.put_integer(v, bits, little);
             }
             BS_FLOAT => {
                 let f = if v.is_float() {
@@ -713,23 +909,23 @@ impl BsMatchState {
             bin: t.0,
             base,
             offset: off,
-            end: off + size,
+            end: off.checked_add(size)?,
         })
     }
     pub fn remaining(&self) -> u64 {
-        self.end - self.offset
+        self.end.saturating_sub(self.offset)
     }
     /// Re-derives `base` after the GC moved `bin` (keeps the relative position).
     pub fn rebase(&mut self, new_bin: Eterm) {
         let (_, old_off, old_size) = parts(Eterm(self.bin));
-        let rel = self.offset - old_off;
-        let rel_end = self.end - old_off;
+        let rel = self.offset.saturating_sub(old_off);
+        let rel_end = self.end.saturating_sub(old_off);
         let _ = old_size;
         let (base, off, _) = parts(new_bin);
         self.bin = new_bin.0;
         self.base = base;
-        self.offset = off + rel;
-        self.end = off + rel_end;
+        self.offset = off.saturating_add(rel);
+        self.end = off.saturating_add(rel_end);
     }
 }
 
@@ -891,16 +1087,11 @@ pub fn bs_match<A: TermAlloc + ?Sized>(
 
 /// Sub-binary of `bin` at absolute bit offset `abs_off` (relative to `parts(bin).0`).
 fn sub_of<A: TermAlloc + ?Sized>(a: &mut A, bin: Eterm, abs_off: u64, n: u64) -> Eterm {
-    let orig = if bin.subtag() == abi::HDR_SUB_BIN {
-        bin.word_term(2)
-    } else {
-        bin
-    };
-    let (_, o_off, _) = parts(orig);
-    let rel = abs_off - o_off;
+    let (orig, _) = unwrap_root(bin);
+    let (b, o_off, _) = parts(orig);
+    let rel = abs_off.saturating_sub(o_off);
     if rel.is_multiple_of(8) && n.is_multiple_of(8) && n / 8 <= 64 {
         // Small results become heap binaries (no reference to a large parent).
-        let (b, _, _) = parts(orig);
         let s =
             unsafe { core::slice::from_raw_parts(b.add((abs_off / 8) as usize), (n / 8) as usize) };
         return heap::make_binary(a, s);

@@ -80,14 +80,7 @@ fn copy_object(p: &mut Process, term: Eterm) -> Eterm {
             return Eterm::make_cons(dest);
         }
         std::ptr::copy_nonoverlapping(term.boxed_ptr(), dest, words);
-        if matches!(term.subtag(), abi::HDR_REFC_BIN | abi::HDR_RESOURCE_BIN) {
-            heap::offheap_incref(heap::offheap_of(dest));
-            p.track_offheap(dest);
-        }
-        if term.subtag() == abi::HDR_MAP && !term.word_term(0).is_small() {
-            // Relocate the read-only flatmap into the usual GC-scannable layout.
-            *dest.add(1) = Eterm::small((crate::map::size(term) as i64) << 2).0;
-        }
+        heap::retain_copied_offheap(p, dest);
         Eterm::make_boxed(dest)
     }
 }

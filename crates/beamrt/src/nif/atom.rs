@@ -4,41 +4,14 @@
 //! `beamc_core::abi` contract. This module is the `nif`/`ets`/`dist` facade over the
 //! runtime's single atom table [`crate::atom`].
 
-use beamc_core::abi;
-
 /// Maximum atom length in characters (OTP limit).
-pub const MAX_ATOM_CHARACTERS: usize = 255;
+pub const MAX_ATOM_CHARACTERS: usize = crate::atom::MAX_ATOM_CHARS;
 /// Default `+t` atom table limit.
-pub const MAX_ATOMS: usize = 1_048_576;
+pub const MAX_ATOMS: usize = crate::atom::MAX_ATOMS;
 
 /// Names of the well-known atoms, indexed by their frozen ids in `beamc_core::abi`.
-pub const WELL_KNOWN_ATOMS: [&str; abi::WELL_KNOWN_ATOM_COUNT as usize] = [
-    "false",
-    "true",
-    "ok",
-    "error",
-    "undefined",
-    "badarg",
-    "badarith",
-    "badmatch",
-    "function_clause",
-    "case_clause",
-    "if_clause",
-    "undef",
-    "badarity",
-    "badfun",
-    "badmap",
-    "badkey",
-    "badrecord",
-    "system_limit",
-    "normal",
-    "kill",
-    "killed",
-    "exit",
-    "throw",
-    "nil",
-    "dynamic_code_loading_disabled",
-];
+/// Single source of truth: re-exported directly from [`crate::atom::WELL_KNOWN_ATOMS`].
+pub use crate::atom::WELL_KNOWN_ATOMS;
 
 /// Error returned when an atom cannot be created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +68,7 @@ mod tests {
 
     #[test]
     fn well_known_ids_are_frozen() {
+        use beamc_core::abi;
         assert_eq!(lookup("ok"), Some(abi::ATOM_OK));
         assert_eq!(lookup("badarg"), Some(abi::ATOM_BADARG));
         assert_eq!(

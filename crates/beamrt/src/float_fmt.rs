@@ -123,16 +123,316 @@ fn strip_trailing_zeros(s: &mut String) {
     s.truncate(end);
 }
 
+/// Exact unsigned big integer (little-endian `u64` limbs) for IEEE-754 shortest-roundtrip
+/// decimal conversion (Burger-Dybvig / Dragon4 with IEEE-754 ties-to-even, matching OTP ERTS Ryu).
+#[derive(Clone)]
+struct BigU {
+    limbs: Vec<u64>,
+}
+
+impl BigU {
+    fn from_u64(v: u64) -> Self {
+        let limbs = if v == 0 { Vec::new() } else { vec![v] };
+        BigU { limbs }
+    }
+
+    fn trim(&mut self) {
+        while self.limbs.last() == Some(&0) {
+            self.limbs.pop();
+        }
+    }
+
+    fn shl(&mut self, bits: u32) {
+        if self.limbs.is_empty() || bits == 0 {
+            return;
+        }
+        let words = (bits / 64) as usize;
+        let rem = bits % 64;
+        if rem != 0 {
+            let mut carry = 0u64;
+            for l in &mut self.limbs {
+                let next = *l >> (64 - rem);
+                *l = (*l << rem) | carry;
+                carry = next;
+            }
+            if carry != 0 {
+                self.limbs.push(carry);
+            }
+        }
+        if words > 0 {
+            self.limbs.splice(0..0, core::iter::repeat_n(0u64, words));
+        }
+    }
+
+    fn mul_u64(&mut self, rhs: u64) {
+        if self.limbs.is_empty() || rhs == 1 {
+            return;
+        }
+        if rhs == 0 {
+            self.limbs.clear();
+            return;
+        }
+        let mut carry = 0u128;
+        let r = rhs as u128;
+        for l in &mut self.limbs {
+            let prod = (*l as u128) * r + carry;
+            *l = prod as u64;
+            carry = prod >> 64;
+        }
+        if carry != 0 {
+            self.limbs.push(carry as u64);
+        }
+    }
+
+    fn mul_pow10(&mut self, mut exp: u32) {
+        // 10^19 fits in a u64.
+        const POW10: [u64; 20] = [
+            1,
+            10,
+            100,
+            1_000,
+            10_000,
+            100_000,
+            1_000_000,
+            10_000_000,
+            100_000_000,
+            1_000_000_000,
+            10_000_000_000,
+            100_000_000_000,
+            1_000_000_000_000,
+            10_000_000_000_000,
+            100_000_000_000_000,
+            1_000_000_000_000_000,
+            10_000_000_000_000_000,
+            100_000_000_000_000_000,
+            1_000_000_000_000_000_000,
+            10_000_000_000_000_000_000,
+        ];
+        while exp >= 19 {
+            self.mul_u64(POW10[19]);
+            exp -= 19;
+        }
+        if exp > 0 {
+            self.mul_u64(POW10[exp as usize]);
+        }
+    }
+
+    fn add_ref(&self, rhs: &BigU) -> BigU {
+        let n = self.limbs.len().max(rhs.limbs.len());
+        let mut out = Vec::with_capacity(n + 1);
+        let mut carry = 0u128;
+        for i in 0..n {
+            let a = self.limbs.get(i).copied().unwrap_or(0) as u128;
+            let b = rhs.limbs.get(i).copied().unwrap_or(0) as u128;
+            let sum = a + b + carry;
+            out.push(sum as u64);
+            carry = sum >> 64;
+        }
+        if carry != 0 {
+            out.push(carry as u64);
+        }
+        BigU { limbs: out }
+    }
+
+    fn sub_assign(&mut self, rhs: &BigU) {
+        let mut borrow = 0u128;
+        for i in 0..self.limbs.len() {
+            let a = self.limbs[i] as u128;
+            let b = rhs.limbs.get(i).copied().unwrap_or(0) as u128 + borrow;
+            if a >= b {
+                self.limbs[i] = (a - b) as u64;
+                borrow = 0;
+            } else {
+                self.limbs[i] = ((1u128 << 64) + a - b) as u64;
+                borrow = 1;
+            }
+        }
+        self.trim();
+    }
+
+    fn cmp_ref(&self, rhs: &BigU) -> core::cmp::Ordering {
+        self.limbs.len().cmp(&rhs.limbs.len()).then_with(|| {
+            for i in (0..self.limbs.len()).rev() {
+                let o = self.limbs[i].cmp(&rhs.limbs[i]);
+                if o != core::cmp::Ordering::Equal {
+                    return o;
+                }
+            }
+            core::cmp::Ordering::Equal
+        })
+    }
+
+    /// Computes `(q, self % rhs)` where `0 <= q <= 9`, mutating `self` to the remainder.
+    fn div_rem_digit(&mut self, rhs: &BigU) -> u8 {
+        let mut q = 0u8;
+        while self.cmp_ref(rhs) != core::cmp::Ordering::Less {
+            self.sub_assign(rhs);
+            q += 1;
+        }
+        q
+    }
+}
+
+/// Computes the exact IEEE-754 shortest round-trip decimal digits and scientific exponent
+/// `(digits, sci_exp)` for a positive finite `f64`, breaking exact halfway ties to even
+/// (matching OTP ERTS `erts/emulator/ryu/d2s.c` bit-for-bit).
+fn shortest_decimal_ties_to_even(f: f64) -> (String, i32) {
+    use core::cmp::Ordering;
+    let bits = f.to_bits();
+    let exp_bits = ((bits >> 52) & 0x7FF) as i32;
+    let frac_bits = bits & ((1u64 << 52) - 1);
+    let (m, e, lower_half) = if exp_bits == 0 {
+        (frac_bits, -1074, false)
+    } else {
+        (
+            (1u64 << 52) | frac_bits,
+            exp_bits - 1075,
+            frac_bits == 0 && exp_bits > 1,
+        )
+    };
+    let even = (m & 1) == 0;
+
+    let (mut r, mut s, mut m_plus, mut m_minus) = if e >= 0 {
+        let eu = e as u32;
+        if !lower_half {
+            let mut r = BigU::from_u64(m);
+            r.shl(eu + 1);
+            let s = BigU::from_u64(2);
+            let mut mp = BigU::from_u64(1);
+            mp.shl(eu);
+            let mm = mp.clone();
+            (r, s, mp, mm)
+        } else {
+            let mut r = BigU::from_u64(m);
+            r.shl(eu + 2);
+            let s = BigU::from_u64(4);
+            let mut mp = BigU::from_u64(1);
+            mp.shl(eu + 1);
+            let mut mm = BigU::from_u64(1);
+            mm.shl(eu);
+            (r, s, mp, mm)
+        }
+    } else {
+        let neg_e = (-e) as u32;
+        if !lower_half {
+            let r = BigU::from_u64(m * 2);
+            let mut s = BigU::from_u64(1);
+            s.shl(neg_e + 1);
+            (r, s, BigU::from_u64(1), BigU::from_u64(1))
+        } else {
+            let r = BigU::from_u64(m * 4);
+            let mut s = BigU::from_u64(1);
+            s.shl(neg_e + 2);
+            (r, s, BigU::from_u64(2), BigU::from_u64(1))
+        }
+    };
+
+    // Estimate k = floor(log10(f)) + 1, then adjust with exact integer comparisons.
+    let mut k = (f.log10().ceil() as i32) - 1;
+    if k > 0 {
+        s.mul_pow10(k as u32);
+    } else if k < 0 {
+        let p = (-k) as u32;
+        r.mul_pow10(p);
+        m_plus.mul_pow10(p);
+        m_minus.mul_pow10(p);
+    }
+
+    loop {
+        let rp = r.add_ref(&m_plus);
+        let cmp = rp.cmp_ref(&s);
+        let too_big = if even {
+            cmp != Ordering::Less
+        } else {
+            cmp == Ordering::Greater
+        };
+        if !too_big {
+            break;
+        }
+        s.mul_u64(10);
+        k += 1;
+    }
+    loop {
+        let mut rp10 = r.add_ref(&m_plus);
+        rp10.mul_u64(10);
+        let cmp = rp10.cmp_ref(&s);
+        let too_small = if even {
+            cmp == Ordering::Less
+        } else {
+            cmp != Ordering::Greater
+        };
+        if !too_small {
+            break;
+        }
+        r.mul_u64(10);
+        m_plus.mul_u64(10);
+        m_minus.mul_u64(10);
+        k -= 1;
+    }
+
+    let mut digits = String::with_capacity(20);
+    loop {
+        r.mul_u64(10);
+        m_plus.mul_u64(10);
+        m_minus.mul_u64(10);
+        let q = r.div_rem_digit(&s);
+        let low = {
+            let cmp = r.cmp_ref(&m_minus);
+            if even {
+                cmp != Ordering::Greater
+            } else {
+                cmp == Ordering::Less
+            }
+        };
+        let high = {
+            let rp = r.add_ref(&m_plus);
+            let cmp = rp.cmp_ref(&s);
+            if even {
+                cmp != Ordering::Less
+            } else {
+                cmp == Ordering::Greater
+            }
+        };
+        match (low, high) {
+            (false, false) => digits.push((b'0' + q) as char),
+            (true, false) => {
+                digits.push((b'0' + q) as char);
+                break;
+            }
+            (false, true) => {
+                digits.push((b'0' + q + 1) as char);
+                break;
+            }
+            (true, true) => {
+                let mut r2 = r.clone();
+                r2.shl(1);
+                let chosen = match r2.cmp_ref(&s) {
+                    Ordering::Less => q,
+                    Ordering::Greater => q + 1,
+                    // Exact halfway tie: round to even digit (IEEE-754 / OTP ERTS Ryu).
+                    Ordering::Equal => {
+                        if (q & 1) == 0 {
+                            q
+                        } else {
+                            q + 1
+                        }
+                    }
+                };
+                digits.push((b'0' + chosen) as char);
+                break;
+            }
+        }
+    }
+
+    (digits, k - 1)
+}
+
 /// `float_to_list(F, [short])`.
 pub fn short(f: f64) -> String {
     if f == 0.0 {
         return if f.is_sign_negative() { "-0.0" } else { "0.0" }.to_owned();
     }
-    // Shortest round-trip digits `d1.d2d3...e<exp>`.
-    let e = format!("{:e}", f.abs());
-    let (mant, exp) = e.split_once('e').unwrap_or((&e, "0"));
-    let digits: String = mant.chars().filter(|c| *c != '.').collect();
-    let sci_exp: i32 = exp.parse().unwrap_or(0);
+    let (digits, sci_exp) = shortest_decimal_ties_to_even(f.abs());
     let olength = digits.len() as i32;
     let ryu_exp = sci_exp - (olength - 1);
     let output: u64 = digits.parse().unwrap_or(0);
@@ -230,6 +530,22 @@ mod tests {
             (2.0 / 3.0, "0.6666666666666666"),
             (-1.5e-5, "-1.5e-5"),
             (-123.25, "-123.25"),
+            // Exact halfway ties on powers of two (ties-to-even, matching OTP ERTS Ryu):
+            (2f64.powi(-25), "2.9802322387695312e-8"),
+            (2f64.powi(-24), "5.960464477539063e-8"),
+            (2f64.powi(-26), "1.4901161193847656e-8"),
+            (2f64.powi(-23), "1.1920928955078125e-7"),
+            (2f64.powi(-52), "2.220446049250313e-16"),
+            (2f64.powi(-53), "1.1102230246251565e-16"),
+            (f64::from_bits(1), "5.0e-324"),
+            (f64::from_bits(0x0010_0000_0000_0000), "2.2250738585072014e-308"),
+            (2f64.powi(53), "9.007199254740992e15"),
+            (2f64.powi(54), "1.8014398509481984e16"),
+            (2f64.powi(55), "3.602879701896397e16"),
+            (2f64.powi(60), "1.152921504606847e18"),
+            (2f64.powi(100), "1.2676506002282294e30"),
+            (2f64.powi(-100), "7.888609052210118e-31"),
+            (1.0e23, "1.0e23"),
         ];
         for &(f, want) in cases {
             assert_eq!(short(f), want, "short({f:e})");

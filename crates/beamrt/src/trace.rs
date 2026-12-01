@@ -8,7 +8,6 @@ use crate::heap::{self, OwnedTerm};
 use crate::nif::{env::ErlNifEnv, ffi::ErlNifResourceTypeInit, resource};
 use crate::process::Process;
 use crate::{scheduler, term, Eterm};
-use beamc_core::abi;
 use core::ffi::c_void;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -444,10 +443,7 @@ fn session_ref(p: &mut Process, session: Arc<Session>) -> Result<Eterm, Exc> {
 }
 
 fn strong_session(term: Eterm) -> Option<Arc<Session>> {
-    if !term.is_boxed() || term.subtag() != abi::HDR_RESOURCE_BIN {
-        return None;
-    }
-    let hdr = term.word(0) as *mut resource::ResourceHdr;
+    let hdr = term.resource_ref()?;
     // The term holds a resource reference. Checking its type validates the
     // payload before it is read as an Arc<Session>.
     unsafe {

@@ -1,140 +1,33 @@
-//! Bridge between the process heap terms of compiled BEAM code (`crate::term`/`crate::heap`)
-//! and the `erl_nif` environment terms of the NIF layer (`crate::nif::heap`), plus the
-//! scheduler hooks the NIF layer needs (`enif_send`, `enif_whereis_pid`, ...).
+//! Bridge between process heaps (`crate::heap::TermAlloc`) and `erl_nif` environment
+//! arenas (`crate::nif::heap::Heap`), plus the scheduler hooks the NIF layer needs
+//! (`enif_send`, `enif_whereis_pid`, ...).
 //!
-//! Immediates (small integers, atoms — one shared atom table —, local pids/ports, `[]`) have
-//! the same bits on both sides. Boxed terms whose word layouts differ between the two heaps
-//! (binaries, maps, references) are converted structurally when they cross the boundary:
-//! arguments are copied into the NIF environment's arena, the result (or exception reason)
-//! is copied back onto the calling process heap, so a C NIF receives and returns real
-//! `ERL_NIF_TERM`s and compiled code receives real `Eterm`s.
+//! Because `crate::nif::heap::Heap` implements `crate::heap::TermAlloc` and shares the
+//! exact single-source-of-truth boxed term layouts of `crate::term`/`crate::heap`/`crate::map`/
+//! `crate::binary`/`crate::record`, crossing the boundary is a single iterative Cheney
+//! deep copy (`crate::heap::copy_term`) with zero layout conversion.
 
 use crate::asm_ctx::BLOCK;
 use crate::bif::Exc;
 use crate::exports::{fail, xret_addr};
 use crate::heap::{self, TermAlloc};
-use crate::nif::heap::{self as nh, View};
+use crate::nif::heap as nh;
 use crate::nif::{self, Caller, DirtyKind, NifCall, NifExport, NifOutcome, NifPhase, RuntimeHooks};
-use crate::process::Process;
-use crate::process::{DirtyCall, Y_DIRTY, Y_DIRTY_DONE};
-use crate::term::Eterm;
-use crate::{binary, map, scheduler};
-use beamc_core::abi;
+use crate::process::{DirtyCall, Process, Y_DIRTY, Y_DIRTY_DONE};
+use crate::scheduler;
+use crate::term::{self, Eterm};
 use std::sync::Arc;
 
-/// Deep-converts a process-heap term into the NIF arena `h`.
+/// Deep-copies a process-heap term into the NIF arena `h` (iterative, zero layout conversion).
+#[inline]
 pub fn to_nif(t: Eterm, h: &mut nh::Heap) -> nh::Term {
-    if t.is_immed() {
-        return t.0;
-    }
-    if t.is_cons() {
-        let mut elems = Vec::new();
-        let mut cur = t;
-        while cur.is_cons() {
-            elems.push(to_nif(cur.head(), h));
-            cur = cur.tail();
-        }
-        let tail = to_nif(cur, h);
-        return h.list_with_tail(&elems, tail);
-    }
-    match t.subtag() {
-        abi::HDR_TUPLE => {
-            let es: Vec<nh::Term> = t.tuple_elems().iter().map(|e| to_nif(*e, h)).collect();
-            h.tuple(&es)
-        }
-        abi::HDR_FLOAT => h.float(t.float_value()),
-        abi::HDR_BIGNUM_POS | abi::HDR_BIGNUM_NEG => {
-            h.big_from_mag(t.subtag() == abi::HDR_BIGNUM_NEG, t.payload())
-        }
-        abi::HDR_HEAP_BIN | abi::HDR_REFC_BIN | abi::HDR_SUB_BIN => {
-            if let Some(bytes) = binary::as_bytes(t) {
-                return h.binary(bytes);
-            }
-            let bits = binary::bit_size(t) as usize;
-            let bytes = binary::to_bytes(t);
-            h.bitstring(&bytes, bits)
-        }
-        abi::HDR_MAP => {
-            let mut pairs = Vec::with_capacity(map::size(t));
-            map::for_each(t, &mut |k, v| pairs.push((k, v)));
-            let conv: Vec<(nh::Term, nh::Term)> = pairs
-                .into_iter()
-                .map(|(k, v)| (to_nif(k, h), to_nif(v, h)))
-                .collect();
-            h.map(&conv, false).unwrap_or(nh::NIL)
-        }
-        abi::HDR_EXPORT => h.export(t.word(0), t.word(1), t.word_term(2).small_value() as u8),
-        abi::HDR_REF => {
-            let id = t.word(0);
-            h.local_ref(&[id as u32, (id >> 32) as u32])
-        }
-        // Resources (NIF resources and runtime magic refs such as `atomics`): the same
-        // off-heap object, one more reference owned by the NIF arena.
-        // SAFETY: the process-heap term keeps the resource alive during the call.
-        abi::HDR_RESOURCE_BIN => unsafe {
-            h.resource(t.word(0) as *mut nif::resource::ResourceHdr)
-        },
-        // Closures, native records and other runtime-private objects are passed through
-        // opaquely (NIFs may store and return them, not inspect them).
-        _ => t.0,
-    }
+    heap::copy_term(t, h).0
 }
 
-/// Deep-converts a NIF environment term onto a process heap / fragment.
+/// Deep-copies a NIF environment term onto a process heap / fragment (iterative, zero layout conversion).
+#[inline]
 pub fn from_nif<A: TermAlloc + ?Sized>(t: nh::Term, a: &mut A) -> Eterm {
-    match nh::view(t) {
-        View::Small(_) | View::Atom(_) | View::Nil | View::LocalPid(_) | View::LocalPort(_) => {
-            Eterm(t)
-        }
-        View::Cons(_, _) => {
-            let mut elems = Vec::new();
-            let mut cur = t;
-            while let View::Cons(hd, tl) = nh::view(cur) {
-                elems.push(from_nif(hd, a));
-                cur = tl;
-            }
-            let tail = from_nif(cur, a);
-            heap::make_list_with_tail(a, &elems, tail)
-        }
-        View::Tuple(es) => {
-            let v: Vec<Eterm> = es.iter().map(|e| from_nif(*e, a)).collect();
-            heap::make_tuple(a, &v)
-        }
-        View::Float(f) => heap::make_float(a, f),
-        View::Big { neg, limbs } => heap::make_bignum(a, neg, limbs),
-        View::Binary { data, bits, .. } => {
-            let nbytes = bits.div_ceil(8);
-            let bytes = unsafe { core::slice::from_raw_parts(data, nbytes) };
-            let bin = heap::make_binary(a, bytes);
-            if bits % 8 == 0 {
-                bin
-            } else {
-                heap::make_sub_binary(a, bin, 0, bits as u64)
-            }
-        }
-        View::Map { keys, vals } => {
-            let pairs: Vec<(Eterm, Eterm)> = keys
-                .iter()
-                .zip(vals)
-                .map(|(k, v)| (from_nif(*k, a), from_nif(*v, a)))
-                .collect();
-            map::from_pairs(a, &pairs)
-        }
-        View::Export {
-            module,
-            function,
-            arity,
-        } => heap::make_export(a, Eterm(module), Eterm(function), arity as u32),
-        View::LocalRef(words) => {
-            let lo = words.first().copied().unwrap_or(0) & 0xFFFF_FFFF;
-            let hi = words.get(1).copied().unwrap_or(0) & 0xFFFF_FFFF;
-            heap::make_ref(a, lo | (hi << 32), 0)
-        }
-        // SAFETY: the NIF term keeps `res` alive during the copy.
-        View::Resource(res) => unsafe { make_resource(a, res) },
-        // Opaque pass-through (runtime objects handed to the NIF unchanged).
-        _ => Eterm(t),
-    }
+    heap::copy_term(Eterm(t), a)
 }
 
 /// Process-heap `HDR_RESOURCE_BIN` for resource `res` (takes its own reference, released
@@ -146,17 +39,7 @@ pub unsafe fn make_resource<A: TermAlloc + ?Sized>(
     a: &mut A,
     res: *mut nif::resource::ResourceHdr,
 ) -> Eterm {
-    // SAFETY: the caller's reference keeps `res` alive while we take ours.
-    unsafe { nif::resource::keep(res) };
-    let w = a.alloc_words(3);
-    // SAFETY: three words were just allocated.
-    unsafe {
-        *w = crate::term::header(abi::HDR_RESOURCE_BIN, 2);
-        *w.add(1) = res as u64;
-        *w.add(2) = 0;
-    }
-    a.track_offheap(w);
-    Eterm::make_boxed(w)
+    term::make_resource_box(a, res.cast())
 }
 
 /// Runs `nif` on `x_regs[0..arity]` for the calling process: the result goes to `x_regs[0]`

@@ -629,6 +629,19 @@ pub fn size_of_term(t: Eterm) -> usize {
     total
 }
 
+/// Retains and registers an off-heap reference if `dest` is a copied `HDR_REFC_BIN` or
+/// `HDR_RESOURCE_BIN` header.
+///
+/// # Safety
+/// `dest` must point at a freshly copied canonical boxed header word.
+pub(crate) unsafe fn retain_copied_offheap<A: TermAlloc + ?Sized>(a: &mut A, dest: *mut u64) {
+    let st = header_subtag(*dest);
+    if st == abi::HDR_REFC_BIN || st == abi::HDR_RESOURCE_BIN {
+        offheap_incref(offheap_of(dest));
+        a.track_offheap(dest);
+    }
+}
+
 /// Copies one object shallowly into `a` (children still point at the source).
 fn copy_shallow<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
     if !needs_copy(t) {
@@ -645,11 +658,7 @@ fn copy_shallow<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm {
         let n = 1 + header_arity(*src);
         let p = a.alloc_words(n);
         std::ptr::copy_nonoverlapping(src, p, n);
-        let st = header_subtag(*src);
-        if st == abi::HDR_REFC_BIN || st == abi::HDR_RESOURCE_BIN {
-            offheap_incref(offheap_of(p));
-            a.track_offheap(p);
-        }
+        retain_copied_offheap(a, p);
         Eterm::make_boxed(p)
     }
 }

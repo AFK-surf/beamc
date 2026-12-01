@@ -14,7 +14,7 @@
 //! * `beamc_prim_table`: `beamrt_prim` descriptors. `beamc_literals`: the literal area.
 
 use crate::heap;
-use crate::term::Eterm;
+use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, record};
 use beamc_core::abi::{self, GcLocKind, GcRootKind, PclnEntry, StackMapEntry, StackMapRoot};
 use std::collections::HashMap;
@@ -267,4 +267,88 @@ pub fn has_module(m: u32) -> bool {
 /// The registered program, if any.
 pub fn current() -> Option<Program> {
     PROGRAM.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+// ------------------------------------------------------------------------------------------
+// Closure (`FunEntry`) registry for ETF (`NEW_FUN_EXT`) encode / decode roundtrips
+// ------------------------------------------------------------------------------------------
+
+/// Lookup key matching ETF `NEW_FUN_EXT` metadata: `(module_atom, arity, num_free, index, uniq16)`.
+type FunLookupKey = (u64, u32, u32, u32, [u8; 16]);
+
+#[derive(Default)]
+struct FunRegistry {
+    by_key: HashMap<FunLookupKey, &'static FunEntry>,
+    uniq_by_ptr: HashMap<usize, [u8; 16]>,
+}
+
+static FUN_REGISTRY: RwLock<Option<FunRegistry>> = RwLock::new(None);
+
+/// Registers a live [`FunEntry`] for ETF decode lookup and returns its deterministic 16-byte
+/// `NEW_FUN_EXT` `uniq` fingerprint.
+///
+/// Local compiled funs get a fingerprint bound to `(uniq, index, code)` so `binary_to_term`
+/// recovers the exact compiled `FunEntry` (including its executable `code` pointer). Remote
+/// funs previously decoded via [`resolve_fun_entry`] preserve their original wire `uniq`.
+pub fn register_fun_entry(fe: &'static FunEntry) -> [u8; 16] {
+    let ptr = fe as *const FunEntry as usize;
+    {
+        let g = FUN_REGISTRY.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(reg) = g.as_ref() {
+            if let Some(&u) = reg.uniq_by_ptr.get(&ptr) {
+                return u;
+            }
+        }
+    }
+    let mut uniq = [0u8; 16];
+    uniq[0..4].copy_from_slice(&fe.uniq.to_be_bytes());
+    uniq[4..8].copy_from_slice(&fe.index.to_be_bytes());
+    uniq[8..16].copy_from_slice(&(fe.code as u64).to_be_bytes());
+    let key: FunLookupKey = (fe.module, fe.arity, fe.num_free, fe.index, uniq);
+    let mut g = FUN_REGISTRY.write().unwrap_or_else(|e| e.into_inner());
+    let reg = g.get_or_insert_with(FunRegistry::default);
+    reg.uniq_by_ptr.insert(ptr, uniq);
+    reg.by_key.entry(key).or_insert(fe);
+    uniq
+}
+
+/// Resolves ETF `NEW_FUN_EXT` metadata to a valid `&'static FunEntry`:
+/// - Returns the exact local compiled `FunEntry` if one was registered with matching metadata.
+/// - Otherwise interns a safe remote descriptor (`code = 0`, never an invalid pointer) so
+///   `HDR_FUN` always satisfies the canonical runtime invariant `[0] = *const FunEntry`.
+pub fn resolve_fun_entry(
+    module: Eterm,
+    arity: u32,
+    num_free: u32,
+    index: u32,
+    old_uniq: u32,
+    uniq: [u8; 16],
+) -> &'static FunEntry {
+    let key: FunLookupKey = (module.0, arity, num_free, index, uniq);
+    {
+        let g = FUN_REGISTRY.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(reg) = g.as_ref() {
+            if let Some(&fe) = reg.by_key.get(&key) {
+                return fe;
+            }
+        }
+    }
+    let mut g = FUN_REGISTRY.write().unwrap_or_else(|e| e.into_inner());
+    let reg = g.get_or_insert_with(FunRegistry::default);
+    if let Some(&fe) = reg.by_key.get(&key) {
+        return fe;
+    }
+    let fe: &'static FunEntry = Box::leak(Box::new(FunEntry {
+        code: 0,
+        module: module.0,
+        name: crate::atom!("-remote_fun-").0,
+        arity,
+        num_free,
+        index,
+        uniq: old_uniq,
+    }));
+    let ptr = fe as *const FunEntry as usize;
+    reg.by_key.insert(key, fe);
+    reg.uniq_by_ptr.insert(ptr, uniq);
+    fe
 }
