@@ -8,21 +8,21 @@
 //! Static tables (all little-endian, 8-byte aligned, symbol names without the Mach-O `_` prefix):
 //! - `beamc_atom_table` (rodata): `u32 count, u32 0`, then `count × {u32 offset, u32 len}` into the
 //!   string blob that follows the entries.
-//! - `beamc_export_table` (relro): `u32 count, u32 0`, then `count × {u32 mod_atom, u32 fun_atom,
-//!   u32 arity, u32 flags(bit0 = has C-ABI wrapper), u64 code_addr, u64 cabi_addr,
-//!   u64 xentry_addr}` (40 bytes; absent addresses are 0).
-//! - `beamc_literals` (relro): static literal objects (layouts in `build_literals`).
-//! - `beamc_record_table` (relro): `u32 count, u32 0`, `count × {u32 mod, u32 name, u32 exported,
+//! - `beamc_export_table` (rodata): a header and 24-byte entries sorted by module, function and
+//!   arity. Code, C-ABI wrapper and x-entry are offsets from `beamc_code_start`; absent wrappers
+//!   and x-entries use zero.
+//! - `beamc_literals` (relro) and `beamc_pure_literals` (rodata): static literal objects.
+//! - `beamc_record_table` (rodata): a header, `count × {u32 mod, u32 name, u32 exported,
 //!   u32 nfields, u32 first_field, u32 0}`, then fields `{u32 atom, u32 has_default, u64 term}`.
-//! - `beamc_on_load_table` (relro): `u32 count, u32 0`, `count × u64 xentry_addr`.
+//! - `beamc_on_load_table` (rodata): a header followed by u32 x-entry offsets in load order.
 //! - `beamc_prim_table` (rodata): `u32 count, u32 0`, `count × {u32 opcode, u32 payload_off,
 //!   u32 payload_len, u32 0}`, payload blob (see `serialize_prim`); indexed by the `desc`
 //!   argument of `beamrt_prim(ctx, desc, nargs)`.
 //! - `beamc_stackmap_table` (rodata): `u32 count, u32 nroots`, then `count × {u32 pc_offset,
 //!   u16 frame_size, u16 nroots, u32 first_root, u32 0}` sorted by `pc_offset`, then
 //!   `nroots × {u8 loc_kind, u8 root_kind, i16 reg_or_slot}`.
-//! - `beamc_pcln_table` (rodata): `u32 count, u32 module_count`, then `count × {u32 pc_offset, u32 mod_atom,
-//!   u32 fun_atom, u16 arity, u16 0, u32 line, i32 inline_parent}` sorted by PC, then sorted unique module IDs.
+//! - `beamc_pcln_table` (rodata): PC-sorted line rows, a sparse array of inline parents,
+//!   and an MFA per run of rows. The table ends with sorted unique module IDs.
 //!
 //! `pc_offset`s are relative to the `beamc_code_start` symbol (offset 0 of `.text`); a StackMap
 //! `pc_offset` is the return address of the call (`ctx.saved_pc` for runtime calls), and every
@@ -47,12 +47,12 @@
 pub mod aarch64;
 pub mod x86_64;
 
+use crate::abi::{self, PclnEntry, StackMapEntry};
 use crate::abi::{
     encode_atom, encode_small, make_header, HDR_BIGNUM_NEG, HDR_BIGNUM_POS, HDR_EXPORT, HDR_FLOAT,
     HDR_HEAP_BIN, HDR_MAP, HDR_NATIVE_RECORD, HDR_TUPLE, TAG_PRIMARY_BOXED, TAG_PRIMARY_LIST,
     TERM_NIL, TERM_THE_NON_VALUE,
 };
-use crate::abi::{self, PclnEntry, StackMapEntry};
 use crate::mach::{MachOp, PhysMachFunction, PhysMachProgram, SymRef, SYM_XRET};
 use crate::ssa::{BsKind, CmpOp, FloatOp, LitNode, PrimOp, RecordRef, TypeTest};
 use crate::{CompileError, Target};
@@ -620,8 +620,6 @@ pub struct FuncLayout {
 }
 
 /// Build symbols, StackMap/Pcln entries and the static tables once code layout is known.
-/// The Pcln module index appends `module_count` little-endian u32 atom IDs after the rows.
-/// Older objects omit it and store zero in the count field.
 pub fn finish_program(
     prog: &PhysMachProgram,
     target: Target,
@@ -634,7 +632,9 @@ pub fn finish_program(
     mut metas: Vec<FuncMeta>,
 ) -> Result<CompiledProgram, CompileError> {
     if metas.len() != prog.functions.len() || layouts.len() != prog.functions.len() {
-        return Err(enc_err("one layout and symbol table entry per function expected"));
+        return Err(enc_err(
+            "one layout and symbol table entry per function expected",
+        ));
     }
     let mut symbols = Vec::new();
     let mut funcs = Vec::new();
@@ -661,7 +661,15 @@ pub fn finish_program(
     stack_maps.reserve(total_sm);
     pcln.reserve(total_pc);
     let exp = export_index(prog);
-    let has_xentry = has_entry(prog.functions.len(), xentries);
+    let mut xentry_offsets = Vec::new();
+    xentry_offsets.resize(prog.functions.len(), 0);
+    for &(index, offset, _) in xentries {
+        if let Some(slot) = xentry_offsets.get_mut(index) {
+            *slot = offset;
+        }
+    }
+    let mut cabi_offsets = Vec::new();
+    cabi_offsets.resize(prog.functions.len(), 0);
     // Wrappers are emitted in increasing function order: walk them with a cursor.
     let mut w = 0;
     while w + 1 < wrappers.len() {
@@ -691,6 +699,7 @@ pub fn finish_program(
                 global: true,
                 is_func: true,
             });
+            cabi_offsets[fi] = wrappers[w].1;
             cabi = Some(cs);
             w += 1;
         }
@@ -756,87 +765,21 @@ pub fn finish_program(
     let atom_size = rodata.len() as u32 - atom_off;
     align_to(&mut rodata, 8);
     let sm_off = rodata.len() as u32;
-    let mut total_roots = 0u32;
-    let mut e = 0;
-    while e < stack_maps.len() {
-        total_roots += stack_maps[e].roots.len() as u32;
-        e += 1;
-    }
-    TableHeader {
-        count: stack_maps.len() as u32,
-        extra: total_roots,
-    }
-    .write_to(&mut rodata);
-    let mut first = 0u32;
-    e = 0;
-    while e < stack_maps.len() {
-        if e > 0 && stack_maps[e - 1].pc_offset >= stack_maps[e].pc_offset {
-            return Err(enc_err("stack map PCs must be strictly increasing"));
-        }
-        StackMapTableEntry {
-            pc_offset: stack_maps[e].pc_offset,
-            frame_size: stack_maps[e].frame_size,
-            root_count: stack_maps[e].roots.len() as u16,
-            first_root: first,
-            reserved: 0,
-        }
-        .write_to(&mut rodata);
-        first += stack_maps[e].roots.len() as u32;
-        e += 1;
-    }
-    e = 0;
-    while e < stack_maps.len() {
-        let roots = &stack_maps[e].roots;
-        let mut r = 0;
-        while r < roots.len() {
-            let root = &roots[r];
-            StackMapTableRoot {
-                loc_kind: root.loc_kind as u8,
-                root_kind: root.root_kind as u8,
-                reg_or_slot: root.reg_or_slot,
-            }
-            .write_to(&mut rodata);
-            r += 1;
-        }
-        e += 1;
-    }
+    write_stack_maps(&stack_maps, &mut rodata)?;
     let sm_size = rodata.len() as u32 - sm_off;
     align_to(&mut rodata, 8);
     let pc_off = rodata.len() as u32;
     for &(module, _, _, fid) in &prog.exports {
-        if has_xentry.get(fid.0 as usize) == Some(&true) {
+        if xentry_offsets
+            .get(fid.0 as usize)
+            .is_some_and(|&off| off != 0)
+        {
             modules.push(module);
         }
     }
     modules.sort_unstable();
     modules.dedup();
-    TableHeader {
-        count: pcln.len() as u32,
-        extra: modules.len() as u32,
-    }
-    .write_to(&mut rodata);
-    e = 0;
-    while e < pcln.len() {
-        let p = &pcln[e];
-        // Keep equal-PC rows in emission order for partition_point and inline_parent.
-        if e > 0 && pcln[e - 1].pc_offset > p.pc_offset {
-            return Err(enc_err("line table PCs out of order"));
-        }
-        PclnTableEntry {
-            pc_offset: p.pc_offset,
-            mod_atom: p.mod_atom,
-            fun_atom: p.fun_atom,
-            arity: p.arity,
-            reserved: 0,
-            line: p.line,
-            inline_parent: p.inline_parent,
-        }
-        .write_to(&mut rodata);
-        e += 1;
-    }
-    for module in modules {
-        put_u32(&mut rodata, module);
-    }
+    write_pcln(&pcln, &modules, &mut rodata)?;
     let pc_size = rodata.len() as u32 - pc_off;
     symbols.push(DefinedSymbol {
         name: String::from(abi::SYM_ATOM_TABLE),
@@ -862,65 +805,70 @@ pub fn finish_program(
         global: true,
         is_func: false,
     });
-    // --- relro: export table with absolute code pointers.
-    let mut relro = Vec::new();
-    let mut relro_relocs = Vec::new();
-    TableHeader {
-        count: prog.exports.len() as u32,
-        extra: 0,
-    }
-    .write_to(&mut relro);
-    let mut x = 0;
-    while x < prog.exports.len() {
-        let (m, fu, ar, fid) = prog.exports[x];
-        let fidx = fid.0 as usize;
-        if fidx >= funcs.len() {
+    align_to(&mut rodata, 8);
+    let export_offset = rodata.len() as u32;
+    let mut exports = Vec::with_capacity(prog.exports.len());
+    for &(mod_atom, fun_atom, arity, fid) in &prog.exports {
+        let index = fid.0 as usize;
+        let Some(func) = funcs.get(index) else {
             return Err(enc_err("export of unknown function"));
-        }
-        let has_cabi = funcs[fidx].cabi_symbol.is_some();
-        let entry_off = relro.len() as u32;
-        ExportTableEntry {
-            mod_atom: m,
-            fun_atom: fu,
-            arity: ar,
-            flags: u32::from(has_cabi),
-            code: 0,
-            cabi: 0,
-            xentry: 0,
-        }
-        .write_to(&mut relro);
-        relro_relocs.push(Relocation {
-            offset: entry_off + offset_of!(ExportTableEntry, code) as u32,
-            symbol: funcs[fidx].symbol.clone(),
-            kind: RelocKind::Abs64,
-            addend: 0,
+        };
+        exports.push(CodeExportEntry {
+            mod_atom,
+            fun_atom,
+            arity,
+            code: func.text_offset,
+            cabi: cabi_offsets[index],
+            xentry: xentry_offsets[index],
         });
-        if let Some(cs) = &funcs[fidx].cabi_symbol {
-            relro_relocs.push(Relocation {
-                offset: entry_off + offset_of!(ExportTableEntry, cabi) as u32,
-                symbol: cs.clone(),
-                kind: RelocKind::Abs64,
-                addend: 0,
-            });
-        }
-        if has_xentry[fidx] {
-            relro_relocs.push(Relocation {
-                offset: entry_off + offset_of!(ExportTableEntry, xentry) as u32,
-                symbol: xentry_symbol_of(prog, fidx, exp[fidx] != u32::MAX),
-                kind: RelocKind::Abs64,
-                addend: 0,
-            });
-        }
-        x += 1;
+    }
+    exports.sort_unstable_by_key(CodeExportEntry::key);
+    if exports
+        .windows(2)
+        .any(|pair| pair[0].key() == pair[1].key())
+    {
+        return Err(enc_err("duplicate export"));
+    }
+    TableHeader {
+        count: exports.len() as u32,
+        extra: CODE_OFFSET_TABLE,
+    }
+    .write_to(&mut rodata);
+    for entry in exports {
+        entry.write_to(&mut rodata);
     }
     symbols.push(DefinedSymbol {
         name: String::from(abi::SYM_EXPORT_TABLE),
-        section: SymSection::Relro,
-        offset: 0,
-        size: relro.len() as u32,
+        section: SymSection::Rodata,
+        offset: export_offset,
+        size: rodata.len() as u32 - export_offset,
         global: true,
         is_func: false,
     });
+    align_to(&mut rodata, 8);
+    let on_load_offset = rodata.len() as u32;
+    TableHeader {
+        count: prog.on_load.len() as u32,
+        extra: CODE_OFFSET_TABLE,
+    }
+    .write_to(&mut rodata);
+    for fid in &prog.on_load {
+        match xentry_offsets.get(fid.0 as usize) {
+            Some(&offset) if offset != 0 => put_u32(&mut rodata, offset),
+            _ => return Err(enc_err("on_load function without x-entry")),
+        }
+    }
+    symbols.push(DefinedSymbol {
+        name: String::from(abi::SYM_ON_LOAD_TABLE),
+        section: SymSection::Rodata,
+        offset: on_load_offset,
+        size: rodata.len() as u32 - on_load_offset,
+        global: true,
+        is_func: false,
+    });
+
+    let mut relro = Vec::new();
+    let mut relro_relocs = Vec::new();
     let mut xi = 0;
     while xi < xentries.len() {
         symbols.push(DefinedSymbol {
@@ -947,7 +895,6 @@ pub fn finish_program(
     });
     emit_data_tables(
         prog,
-        xentries,
         &mut rodata,
         &mut relro,
         &mut relro_relocs,
@@ -966,6 +913,143 @@ pub fn finish_program(
         stack_maps,
         pcln,
     })
+}
+
+fn root_key(root: &abi::StackMapRoot) -> u32 {
+    let [lo, hi] = root.reg_or_slot.to_le_bytes();
+    u32::from_le_bytes([root.loc_kind as u8, root.root_kind as u8, lo, hi])
+}
+
+fn write_stack_maps(entries: &[StackMapEntry], out: &mut Vec<u8>) -> Result<(), CompileError> {
+    if entries.windows(2).any(|w| w[0].pc_offset >= w[1].pc_offset) {
+        return Err(enc_err("stack map PCs must be strictly increasing"));
+    }
+    // Group likely matches by fingerprint, then share only exactly equal root slices.
+    let mut sorted = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if !entry.roots.is_empty() {
+            let mut hash = 0u64;
+            for root in &entry.roots {
+                hash = (hash.rotate_left(5) ^ u64::from(root_key(root)))
+                    .wrapping_mul(0x517c_c1b7_2722_0a95);
+            }
+            sorted.push((hash, index));
+        }
+    }
+    sorted.sort_unstable_by_key(|&(hash, _)| hash);
+    let mut roots = Vec::new();
+    let mut first_roots = Vec::new();
+    first_roots.resize(entries.len(), 0);
+    let mut previous: &[abi::StackMapRoot] = &[];
+    let mut first = 0;
+    let root_size = core::mem::size_of::<StackMapTableRoot>();
+    for (_, index) in sorted {
+        let current = &entries[index].roots;
+        if *current != previous {
+            first = (roots.len() / root_size) as u32;
+            for root in current {
+                StackMapTableRoot {
+                    loc_kind: root.loc_kind as u8,
+                    root_kind: root.root_kind as u8,
+                    reg_or_slot: root.reg_or_slot,
+                }
+                .write_to(&mut roots);
+            }
+            previous = current;
+        }
+        first_roots[index] = first;
+    }
+    TableHeader {
+        count: entries.len() as u32,
+        extra: (roots.len() / root_size) as u32,
+    }
+    .write_to(out);
+    for (i, entry) in entries.iter().enumerate() {
+        let root_count = u16::try_from(entry.roots.len())
+            .map_err(|_| enc_err("too many roots at one safepoint"))?;
+        StackMapTableEntry {
+            pc_offset: entry.pc_offset,
+            frame_size: entry.frame_size,
+            root_count,
+            first_root: first_roots[i],
+            reserved: 0,
+        }
+        .write_to(out);
+    }
+    out.extend_from_slice(&roots);
+    Ok(())
+}
+
+fn write_pcln(rows: &[PclnEntry], modules: &[u32], out: &mut Vec<u8>) -> Result<(), CompileError> {
+    if rows.windows(2).any(|w| w[0].pc_offset > w[1].pc_offset) {
+        return Err(enc_err("line table PCs out of order"));
+    }
+    let has_inline_parents = rows.iter().any(|row| row.inline_parent >= 0);
+    let mut functions = Vec::new();
+    let mut parents = Vec::new();
+    let mut previous = None;
+    let mut count = 0;
+    let start = out.len();
+    out.resize(
+        start + size_of::<TableHeader>() + size_of::<PclnIndexHeader>(),
+        0,
+    );
+    for row in rows {
+        let function = (row.mod_atom, row.fun_atom, row.arity);
+        if !has_inline_parents && previous == Some((function, row.line)) {
+            continue;
+        }
+        if previous.is_none_or(|(last, _)| last != function) {
+            functions.push(PclnFunction {
+                first_row: count,
+                mod_atom: row.mod_atom,
+                fun_atom: row.fun_atom,
+                arity: row.arity,
+                reserved: 0,
+            });
+        }
+        if row.inline_parent >= 0 {
+            parents.push(PclnParent {
+                row: count,
+                parent: row.inline_parent,
+            });
+        }
+        // If any inline parent exists, keep the original row indices and equal-PC order.
+        PclnLine {
+            pc_offset: row.pc_offset,
+            line: row.line,
+        }
+        .write_to(out);
+        previous = Some((function, row.line));
+        count += 1;
+    }
+    patch_u32(out, start + offset_of!(TableHeader, count), count);
+    patch_u32(
+        out,
+        start + offset_of!(TableHeader, extra),
+        COMPACT_PCLN | modules.len() as u32,
+    );
+    let index = start + size_of::<TableHeader>();
+    patch_u32(
+        out,
+        index + offset_of!(PclnIndexHeader, function_count),
+        functions.len() as u32,
+    );
+    patch_u32(
+        out,
+        index + offset_of!(PclnIndexHeader, parent_count),
+        parents.len() as u32,
+    );
+    for function in functions {
+        function.write_to(out);
+    }
+    for parent in parents {
+        parent.write_to(out);
+    }
+    for &module in modules {
+        put_u32(out, module);
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1456,35 +1540,203 @@ pub fn serialize_prim(op: &PrimOp, out: &mut Vec<u8>) -> u32 {
 /// Descriptor opcode of primitives that only exist inside `beamc-core` (no `beamrt` handler).
 pub const PRIM_OP_CORE_ONLY: u32 = 0xFFFF_FFFF;
 
-/// Term word for a literal node (immediate, or a relocation against `beamc_literals`).
-fn lit_term_word(
-    lit: &LitArea,
-    node: u32,
+const PURE_LITERALS: &str = "beamc_pure_literals";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LiteralRef {
     offset: u32,
-    relocs: &mut Vec<Relocation>,
-) -> Option<u64> {
-    let n = node as usize;
-    if n >= lit.vals.len() {
-        None
-    } else if lit.is_ptr[n] {
-        relocs.push(Relocation {
-            offset,
-            symbol: String::from(abi::SYM_LITERALS),
-            kind: RelocKind::Abs64,
-            addend: lit.ptr_off[n] as i64,
-        });
-        Some(0)
-    } else {
-        Some(lit.vals[n])
+    readonly: bool,
+}
+
+impl LiteralRef {
+    fn symbol(self) -> &'static str {
+        if self.readonly {
+            PURE_LITERALS
+        } else {
+            abi::SYM_LITERALS
+        }
     }
 }
 
-/// Literal area, record table and `on_load` table appended to `relro`; primitive descriptor
-/// table appended to `rodata`.
+struct LiteralObject {
+    word: usize,
+    end: usize,
+    fixups: core::ops::Range<usize>,
+    tag: u32,
+}
+
+/// Lay out immutable objects without pointer fields in shared file-backed storage. Other
+/// objects retain the runtime heap layout and receive native linker relocations. The input
+/// pool is topologically ordered, so children have canonical addresses before their parents.
+fn pack_literals(
+    input: &LitArea,
+    rodata: &mut Vec<u8>,
+    relro: &mut Vec<u8>,
+    relro_relocs: &mut Vec<Relocation>,
+    symbols: &mut Vec<DefinedSymbol>,
+) -> Vec<LiteralRef> {
+    let mut objects: Vec<LiteralObject> = Vec::new();
+    let mut fixup = 0;
+    for (&is_ptr, &offset) in input.is_ptr.iter().zip(&input.ptr_off) {
+        if is_ptr {
+            let word = offset as usize / 8;
+            if let Some(prev) = objects.last_mut() {
+                prev.end = word;
+                while fixup < input.relocs.len() && (input.relocs[fixup].0 as usize) < word {
+                    fixup += 1;
+                }
+                prev.fixups.end = fixup;
+            }
+            objects.push(LiteralObject {
+                word,
+                end: input.words.len(),
+                fixups: fixup..input.relocs.len(),
+                tag: offset % 8,
+            });
+        }
+    }
+    let mut fingerprints = Vec::new();
+    fingerprints.resize(input.words.len(), (0u32, 0u64));
+    let mut order = Vec::with_capacity(objects.len());
+    for (i, obj) in objects.iter().enumerate() {
+        let mut depth = 0;
+        let mut hash = u64::from(obj.tag);
+        let mut fixups = input.relocs[obj.fixups.clone()].iter().peekable();
+        for w in obj.word..obj.end {
+            let value = match fixups.peek() {
+                Some(&&(word, target)) if word as usize == w => {
+                    fixups.next();
+                    let (child_depth, child_hash) = fingerprints[target as usize / 8];
+                    depth = depth.max(child_depth + 1);
+                    child_hash
+                }
+                _ => input.words[w],
+            };
+            hash = (hash.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+        fingerprints[obj.word] = (depth, hash);
+        order.push((depth, hash, i));
+    }
+    order.sort_unstable_by_key(|&(depth, hash, _)| (depth, hash));
+
+    let ro_base = rodata.len() as u32;
+    let rel_base = relro.len() as u32;
+    // The descriptor's literal address points to this header. The read-only address
+    // requires one relocation irrespective of how many immutable objects are emitted.
+    relro_relocs.push(Relocation {
+        offset: rel_base,
+        symbol: String::from(PURE_LITERALS),
+        kind: RelocKind::Abs64,
+        addend: 0,
+    });
+    let header_end = relro.len() + core::mem::size_of::<LiteralAreaHeader>();
+    relro.resize(header_end, 0);
+
+    let mut references = Vec::new();
+    references.resize(
+        input.words.len(),
+        LiteralRef {
+            offset: 0,
+            readonly: false,
+        },
+    );
+    let mut previous: Option<(u32, u64, usize)> = None;
+    for (depth, hash, index) in order {
+        let obj = &objects[index];
+        let found = match previous {
+            Some((d, h, last)) if d == depth && h == hash => {
+                let old = &objects[last];
+                let this_words = &input.words[obj.word..obj.end];
+                let old_words = &input.words[old.word..old.end];
+                let this_fixups = &input.relocs[obj.fixups.clone()];
+                let old_fixups = &input.relocs[old.fixups.clone()];
+                if obj.tag == old.tag
+                    && this_words == old_words
+                    && this_fixups.len() == old_fixups.len()
+                    && this_fixups
+                        .iter()
+                        .zip(old_fixups)
+                        .all(|(&(a, x), &(b, y))| {
+                            a as usize - obj.word == b as usize - old.word
+                                && references[x as usize / 8] == references[y as usize / 8]
+                        })
+                {
+                    Some(references[old.word])
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        let reference = if let Some(reference) = found {
+            reference
+        } else if obj.fixups.is_empty() {
+            let offset = rodata.len() as u32 - ro_base;
+            for &word in &input.words[obj.word..obj.end] {
+                put_u64(rodata, word);
+            }
+            LiteralRef {
+                offset: offset + obj.tag,
+                readonly: true,
+            }
+        } else {
+            let start = relro.len() as u32;
+            for &word in &input.words[obj.word..obj.end] {
+                put_u64(relro, word);
+            }
+            for &(word, target) in &input.relocs[obj.fixups.clone()] {
+                let child = references[target as usize / 8];
+                relro_relocs.push(Relocation {
+                    offset: start + 8 * (word - obj.word as u32),
+                    symbol: String::from(child.symbol()),
+                    kind: RelocKind::Abs64,
+                    addend: child.offset as i64,
+                });
+            }
+            LiteralRef {
+                offset: start - rel_base + obj.tag,
+                readonly: false,
+            }
+        };
+        references[obj.word] = reference;
+        previous = Some((depth, hash, index));
+    }
+
+    let ro_size = rodata.len() as u32 - ro_base;
+    let rel_size = relro.len() as u32 - rel_base;
+    patch_u32(
+        relro,
+        rel_base as usize + offset_of!(LiteralAreaHeader, ro_len),
+        ro_size,
+    );
+    patch_u32(
+        relro,
+        rel_base as usize + offset_of!(LiteralAreaHeader, relro_len),
+        rel_size,
+    );
+    symbols.push(DefinedSymbol {
+        name: String::from(PURE_LITERALS),
+        section: SymSection::Rodata,
+        offset: ro_base,
+        size: ro_size,
+        global: false,
+        is_func: false,
+    });
+    symbols.push(DefinedSymbol {
+        name: String::from(abi::SYM_LITERALS),
+        section: SymSection::Relro,
+        offset: rel_base,
+        size: rel_size,
+        global: true,
+        is_func: false,
+    });
+    references
+}
+
+/// Emits the two literal areas and the read-only record and primitive tables.
 #[allow(clippy::too_many_arguments)]
 pub fn emit_data_tables(
     prog: &PhysMachProgram,
-    xentries: &[(usize, u32, u32)],
     rodata: &mut Vec<u8>,
     relro: &mut Vec<u8>,
     relro_relocs: &mut Vec<Relocation>,
@@ -1492,32 +1744,11 @@ pub fn emit_data_tables(
 ) -> Result<(), CompileError> {
     // Literal area.
     let lit = build_literals(&prog.literals)?;
+    align_to(rodata, 8);
     align_to(relro, 8);
-    let area = relro.len() as u32;
-    let mut w = 0;
-    while w < lit.words.len() {
-        put_u64(relro, lit.words[w]);
-        w += 1;
-    }
-    let mut r = 0;
-    while r < lit.relocs.len() {
-        let (wi, target) = lit.relocs[r];
-        relro_relocs.push(Relocation {
-            offset: area + 8 * wi,
-            symbol: String::from(abi::SYM_LITERALS),
-            kind: RelocKind::Abs64,
-            addend: target as i64,
-        });
-        r += 1;
-    }
-    symbols.push(DefinedSymbol {
-        name: String::from(abi::SYM_LITERALS),
-        section: SymSection::Relro,
-        offset: area,
-        size: 8 * lit.words.len() as u32,
-        global: true,
-        is_func: false,
-    });
+    let ro_base = rodata.len() as u32;
+    let rel_base = relro.len() as u32;
+    let references = pack_literals(&lit, rodata, relro, relro_relocs, symbols);
     // Root symbols for literals materialized by code.
     let mut used: Vec<bool> = Vec::new();
     used.resize(prog.literals.len(), false);
@@ -1542,10 +1773,16 @@ pub fn emit_data_tables(
     let mut n = 0;
     while n < used.len() {
         if used[n] && lit.is_ptr[n] {
+            let reference = references[lit.ptr_off[n] as usize / 8];
+            let (section, base) = if reference.readonly {
+                (SymSection::Rodata, ro_base)
+            } else {
+                (SymSection::Relro, rel_base)
+            };
             symbols.push(DefinedSymbol {
                 name: literal_symbol(n as u32),
-                section: SymSection::Relro,
-                offset: area + lit.ptr_off[n],
+                section,
+                offset: base + reference.offset,
                 size: 0,
                 global: false,
                 is_func: false,
@@ -1555,13 +1792,13 @@ pub fn emit_data_tables(
     }
     // Record table: header, 24-byte entries, then 16-byte fields {u32 atom, u32 has_default,
     // u64 default term}.
-    align_to(relro, 8);
-    let rec = relro.len() as u32;
+    align_to(rodata, 8);
+    let rec = rodata.len() as u32;
     TableHeader {
         count: prog.records.len() as u32,
-        extra: 0,
+        extra: LITERAL_OFFSET_TABLE,
     }
-    .write_to(relro);
+    .write_to(rodata);
     let mut first = 0u32;
     let mut i = 0;
     while i < prog.records.len() {
@@ -1574,7 +1811,7 @@ pub fn emit_data_tables(
             first_field: first,
             reserved: 0,
         }
-        .write_to(relro);
+        .write_to(rodata);
         first += d.field_atoms.len() as u32;
         i += 1;
     }
@@ -1592,21 +1829,29 @@ pub fn emit_data_tables(
             } else {
                 None
             };
-            let default_offset = relro.len() as u32 + offset_of!(RecordTableField, default) as u32;
-            let word = match def {
-                Some(node) => lit_term_word(&lit, node, default_offset, relro_relocs),
-                None => Some(TERM_THE_NON_VALUE),
-            };
-            if let Some(default) = word {
-                RecordTableField {
-                    atom: d.field_atoms[k],
-                    has_default: u32::from(def.is_some()),
-                    default,
+            let (has_default, default) = match def {
+                None => (0, TERM_THE_NON_VALUE),
+                Some(node) if node as usize >= lit.vals.len() => {
+                    ok = false;
+                    (0, TERM_THE_NON_VALUE)
                 }
-                .write_to(relro);
-            } else {
-                ok = false;
+                Some(node) if lit.is_ptr[node as usize] => {
+                    let reference = references[lit.ptr_off[node as usize] as usize / 8];
+                    let kind = if reference.readonly {
+                        RECORD_DEFAULT_RODATA
+                    } else {
+                        RECORD_DEFAULT_RELRO
+                    };
+                    (kind, u64::from(reference.offset))
+                }
+                Some(node) => (RECORD_DEFAULT_IMMEDIATE, lit.vals[node as usize]),
+            };
+            RecordTableField {
+                atom: d.field_atoms[k],
+                has_default,
+                default,
             }
+            .write_to(rodata);
             k += 1;
         }
         i += 1;
@@ -1616,51 +1861,9 @@ pub fn emit_data_tables(
     }
     symbols.push(DefinedSymbol {
         name: String::from(abi::SYM_RECORD_TABLE),
-        section: SymSection::Relro,
+        section: SymSection::Rodata,
         offset: rec,
-        size: relro.len() as u32 - rec,
-        global: true,
-        is_func: false,
-    });
-    // on_load table: x-entry pointers.
-    let onl = relro.len() as u32;
-    TableHeader {
-        count: prog.on_load.len() as u32,
-        extra: 0,
-    }
-    .write_to(relro);
-    i = 0;
-    while i < prog.on_load.len() {
-        let f = prog.on_load[i].0 as usize;
-        let mut has = false;
-        let mut x = 0;
-        while x < xentries.len() {
-            if xentries[x].0 == f {
-                has = true;
-            }
-            x += 1;
-        }
-        if !has {
-            ok = false;
-        } else {
-            relro_relocs.push(Relocation {
-                offset: relro.len() as u32,
-                symbol: xentry_symbol(prog, f),
-                kind: RelocKind::Abs64,
-                addend: 0,
-            });
-        }
-        put_u64(relro, 0);
-        i += 1;
-    }
-    if !ok {
-        return Err(enc_err("on_load function without x-entry"));
-    }
-    symbols.push(DefinedSymbol {
-        name: String::from(abi::SYM_ON_LOAD_TABLE),
-        section: SymSection::Relro,
-        offset: onl,
-        size: relro.len() as u32 - onl,
+        size: rodata.len() as u32 - rec,
         global: true,
         is_func: false,
     });
@@ -1679,30 +1882,53 @@ pub fn emit_data_tables(
         extra: 0,
     }
     .write_to(rodata);
-    let mut blob: Vec<u8> = Vec::new();
-    fi = 0;
-    while fi < prog.functions.len() {
-        let ps = &prog.functions[fi].prims;
-        let mut k = 0;
-        while k < ps.len() {
+    let mut blob = Vec::new();
+    let mut entries = Vec::with_capacity(total);
+    for function in &prog.functions {
+        for prim in &function.prims {
             let off = blob.len() as u32;
-            let code = serialize_prim(&ps[k], &mut blob);
-            PrimTableEntry {
+            let code = serialize_prim(prim, &mut blob);
+            entries.push(PrimTableEntry {
                 opcode: code,
                 payload_offset: off,
                 payload_len: blob.len() as u32 - off,
                 reserved: 0,
-            }
-            .write_to(rodata);
-            k += 1;
+            });
         }
-        fi += 1;
     }
-    let mut b = 0;
-    while b < blob.len() {
-        rodata.push(blob[b]);
-        b += 1;
+    let mut payloads = Vec::new();
+    for (i, entry) in entries.iter_mut().enumerate() {
+        if entry.payload_len == 0 {
+            entry.payload_offset = 0;
+        } else {
+            let start = entry.payload_offset as usize;
+            let payload = &blob[start..start + entry.payload_len as usize];
+            let mut hash = 0u64;
+            for &byte in payload {
+                hash = (hash.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x517c_c1b7_2722_0a95);
+            }
+            payloads.push((hash, i));
+        }
     }
+    payloads.sort_unstable_by_key(|&(hash, _)| hash);
+    let mut shared = Vec::new();
+    let mut previous: &[u8] = &[];
+    let mut offset = 0;
+    for (_, i) in payloads {
+        let entry = &mut entries[i];
+        let start = entry.payload_offset as usize;
+        let payload = &blob[start..start + entry.payload_len as usize];
+        if payload != previous {
+            offset = shared.len() as u32;
+            shared.extend_from_slice(payload);
+            previous = payload;
+        }
+        entry.payload_offset = offset;
+    }
+    for entry in entries {
+        entry.write_to(rodata);
+    }
+    rodata.extend_from_slice(&shared);
     symbols.push(DefinedSymbol {
         name: String::from(abi::SYM_PRIM_TABLE),
         section: SymSection::Rodata,
@@ -1728,7 +1954,9 @@ pub fn prim_bases(prog: &PhysMachProgram) -> Vec<u32> {
 }
 
 use crate::abi_names::tables::{
-    AtomTableEntry, ExportTableEntry, PclnTableEntry, PrimTableEntry, RecordTableEntry,
-    RecordTableField, StackMapTableEntry, StackMapTableRoot, TableHeader,
+    AtomTableEntry, CodeExportEntry, LiteralAreaHeader, PclnFunction, PclnIndexHeader, PclnLine,
+    PclnParent, PrimTableEntry, RecordTableEntry, RecordTableField, StackMapTableEntry,
+    StackMapTableRoot, TableHeader, CODE_OFFSET_TABLE, COMPACT_PCLN, LITERAL_OFFSET_TABLE,
+    RECORD_DEFAULT_IMMEDIATE, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
-use core::mem::offset_of;
+use core::mem::{offset_of, size_of};

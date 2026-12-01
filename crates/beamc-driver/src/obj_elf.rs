@@ -1,6 +1,6 @@
 //! Pure-Rust ELF64 relocatable object writer (`EM_X86_64` / `EM_AARCH64`).
 //!
-//! Sections: `.text`, `.rodata`, `.data.rel.ro` (export table, absolute relocations stay out of
+//! Sections: `.text`, `.rodata`, `.data.rel.ro` (absolute relocations stay out of
 //! read-only memory so PIE links need no text relocations), `.rela.text`, `.rela.data.rel.ro`,
 //! `.note.GNU-stack`, `.symtab`, `.strtab`, `.shstrtab`.
 
@@ -166,6 +166,23 @@ impl std::hash::Hasher for NameHasher {
     fn finish(&self) -> u64 {
         self.0
     }
+}
+
+/// Discard local debug names in the standalone link input. Keep every external
+/// definition and every local symbol still named by a relocation, on either object format.
+pub fn prune_executable_symbols(program: &mut CompiledProgram) {
+    use std::collections::HashSet;
+    use std::hash::BuildHasherDefault;
+
+    let refs: HashSet<&str, BuildHasherDefault<NameHasher>> = program
+        .relocs
+        .iter()
+        .chain(&program.relro_relocs)
+        .map(|r| r.symbol.as_str())
+        .collect();
+    program
+        .symbols
+        .retain(|s| s.global || refs.contains(s.name.as_str()));
 }
 
 pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {

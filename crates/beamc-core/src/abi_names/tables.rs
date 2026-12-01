@@ -14,7 +14,7 @@ macro_rules! table_record {
         }
 
         impl $name {
-            pub(crate) fn write_to(self, bytes: &mut Vec<u8>) {
+            pub fn write_to(self, bytes: &mut Vec<u8>) {
                 $(bytes.extend_from_slice(&self.$field.to_le_bytes());)+
             }
         }
@@ -61,6 +61,32 @@ table_record!(PclnTableEntry, 24, {
     inline_parent: i32 = 20,
 });
 
+/// High bit of the pcln header's module count. Older objects have flat PclnTableEntry rows.
+pub const COMPACT_PCLN: u32 = 1 << 31;
+
+table_record!(PclnIndexHeader, 8, {
+    function_count: u32 = 0,
+    parent_count: u32 = 4,
+});
+
+table_record!(PclnLine, 8, {
+    pc_offset: u32 = 0,
+    line: u32 = 4,
+});
+
+table_record!(PclnFunction, 16, {
+    first_row: u32 = 0,
+    mod_atom: u32 = 4,
+    fun_atom: u32 = 8,
+    arity: u16 = 12,
+    reserved: u16 = 14,
+});
+
+table_record!(PclnParent, 8, {
+    row: u32 = 0,
+    parent: i32 = 4,
+});
+
 table_record!(ExportTableEntry, 40, {
     mod_atom: u32 = 0,
     fun_atom: u32 = 4,
@@ -70,6 +96,24 @@ table_record!(ExportTableEntry, 40, {
     cabi: u64 = 24,
     xentry: u64 = 32,
 });
+
+/// Export and on-load tables containing offsets relative to `beamc_code_start`.
+pub const CODE_OFFSET_TABLE: u32 = 1;
+
+table_record!(CodeExportEntry, 24, {
+    mod_atom: u32 = 0,
+    fun_atom: u32 = 4,
+    arity: u32 = 8,
+    code: u32 = 12,
+    cabi: u32 = 16,
+    xentry: u32 = 20,
+});
+
+impl CodeExportEntry {
+    pub fn key(&self) -> (u32, u32, u32) {
+        (self.mod_atom, self.fun_atom, self.arity)
+    }
+}
 
 table_record!(RecordTableEntry, 24, {
     mod_atom: u32 = 0,
@@ -84,6 +128,18 @@ table_record!(RecordTableField, 16, {
     atom: u32 = 0,
     has_default: u32 = 4,
     default: u64 = 8,
+});
+
+/// Record table format using immediate or literal-relative default values.
+pub const LITERAL_OFFSET_TABLE: u32 = 1;
+pub const RECORD_DEFAULT_IMMEDIATE: u32 = 1;
+pub const RECORD_DEFAULT_RELRO: u32 = 2;
+pub const RECORD_DEFAULT_RODATA: u32 = 3;
+
+table_record!(LiteralAreaHeader, 16, {
+    ro_base: u64 = 0,
+    ro_len: u32 = 8,
+    relro_len: u32 = 12,
 });
 
 table_record!(PrimTableEntry, 16, {

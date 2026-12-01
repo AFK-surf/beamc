@@ -32,7 +32,7 @@ use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, map, record};
 use beamc_core::abi;
 use beamc_core::abi_names::sync_bif::{SyncBif, CALL_SYNC_BIF_BIT, CALL_SYNC_BIF_FALLBACK_BIT};
-use beamc_core::abi_names::tables::ExportTableEntry;
+use beamc_core::abi_names::tables::{CodeExportEntry, ExportTableEntry};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, RwLock};
@@ -61,12 +61,59 @@ fn ret(p: &mut Process, r: Result<Eterm, Exc>) -> u64 {
 // Export table
 // ------------------------------------------------------------------------------------------
 
-type ExportTable = HashMap<(u32, u32, u32), usize>;
-static EXPORTS: RwLock<Option<ExportTable>> = RwLock::new(None);
+type ExportKey = (u32, u32, u32);
 
-pub(crate) fn register_program_exports(entries: &[ExportTableEntry]) {
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CodeExports {
+    pub base: usize,
+    pub entries: &'static [CodeExportEntry],
+}
+
+impl CodeExports {
+    fn lookup(self, key: ExportKey) -> Option<usize> {
+        let i = self
+            .entries
+            .binary_search_by_key(&key, CodeExportEntry::key)
+            .ok()?;
+        let off = self.entries[i].xentry;
+        (off != 0).then_some(self.base + off as usize)
+    }
+
+    pub fn owner(self, addr: usize) -> Option<(u32, u32)> {
+        let off = u32::try_from(addr.checked_sub(self.base)?).ok()?;
+        if off == 0 {
+            return None;
+        }
+        self.entries
+            .iter()
+            .find(|e| e.xentry == off)
+            .map(|e| (e.mod_atom, e.fun_atom))
+    }
+}
+
+struct Exports {
+    code: Option<CodeExports>,
+    dynamic: Option<HashMap<ExportKey, usize>>,
+}
+
+static EXPORTS: RwLock<Exports> = RwLock::new(Exports {
+    code: None,
+    dynamic: None,
+});
+
+pub(crate) fn register_program_exports(code: CodeExports) {
     let mut exports = EXPORTS.write().unwrap_or_else(|e| e.into_inner());
-    let index = exports.get_or_insert_with(HashMap::new);
+    if let Some(dynamic) = &mut exports.dynamic {
+        // Preserve registration order: the installed program takes precedence over
+        // earlier registrations. Subsequent explicit registrations can override it.
+        dynamic.retain(|&key, _| code.lookup(key).is_none());
+    }
+    exports.code = Some(code);
+}
+
+pub(crate) fn register_absolute_exports(entries: &[ExportTableEntry]) {
+    let mut exports = EXPORTS.write().unwrap_or_else(|e| e.into_inner());
+    let index = exports.dynamic.get_or_insert_with(HashMap::new);
     index.reserve(entries.len());
     for e in entries.iter().filter(|e| e.xentry != 0) {
         index.insert((e.mod_atom, e.fun_atom, e.arity), e.xentry as usize);
@@ -78,6 +125,7 @@ pub fn register_export(m: Eterm, f: Eterm, arity: u32, code: usize) {
     EXPORTS
         .write()
         .unwrap_or_else(|e| e.into_inner())
+        .dynamic
         .get_or_insert_with(HashMap::new)
         .insert((m.atom_id(), f.atom_id(), arity), code);
 }
@@ -86,12 +134,13 @@ pub fn lookup_export(m: Eterm, f: Eterm, arity: u32) -> Option<usize> {
     if !m.is_atom() || !f.is_atom() {
         return None;
     }
-    EXPORTS
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()?
-        .get(&(m.atom_id(), f.atom_id(), arity))
-        .copied()
+    let key = (m.atom_id(), f.atom_id(), arity);
+    let exports = EXPORTS.read().unwrap_or_else(|e| e.into_inner());
+    exports
+        .dynamic
+        .as_ref()
+        .and_then(|table| table.get(&key).copied())
+        .or_else(|| exports.code?.lookup(key))
 }
 
 #[no_mangle]

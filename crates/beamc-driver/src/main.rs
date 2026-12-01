@@ -3,8 +3,10 @@
 
 use std::path::PathBuf;
 
+use beamc_core::Target;
 use beamc_driver::cas::Cas;
-use beamc_driver::link::{host_target, link, link_executable, LinkOptions};
+use beamc_driver::link::{host_target, link, nif_export_args, LinkOptions};
+use beamc_driver::obj_elf::prune_executable_symbols;
 use beamc_driver::{
     append_entry_glue, compile_beams_cas_timed, compile_beams_timed, decode_beam,
     entry_xentry_symbol, parse_target, write_object, Timings,
@@ -17,6 +19,8 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
                                Argv = command-line arguments as strings) in the first process
                                (needs --runtime path/to/libbeamrt.a or $BEAMRT_LIB)
+  --keep-symbols               retain debugging symbols in a standalone executable
+  --pack-relative-relocs       use DT_RELR on Linux (requires linker and loader support)
   --timings                    per-stage wall-time breakdown on stderr (also BEAMC_TIMINGS=1;
                                BEAMC_THREADS=N caps the worker threads)
   --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
@@ -43,6 +47,8 @@ fn main() {
     let mut target = host_target();
     let mut output: Option<PathBuf> = None;
     let mut emit_exe = false;
+    let mut keep_symbols = false;
+    let mut pack_relative_relocs = false;
     let mut cache_dir: Option<PathBuf> = None;
     let mut runtime_libs = Vec::new();
     let mut extra = Vec::new();
@@ -92,6 +98,14 @@ fn main() {
                 entry = Some((m.to_string(), f.to_string(), arity));
                 i += 2;
             }
+            "--keep-symbols" => {
+                keep_symbols = true;
+                i += 1;
+            }
+            "--pack-relative-relocs" => {
+                pack_relative_relocs = true;
+                i += 1;
+            }
             "--timings" => {
                 timings.enabled = true;
                 i += 1;
@@ -117,6 +131,9 @@ fn main() {
                 i += 1;
             }
         }
+    }
+    if pack_relative_relocs && (!emit_exe || target == Target::MacOSAArch64) {
+        fail("--pack-relative-relocs requires a Linux --emit exe target");
     }
     let owned: Vec<Vec<u8>> = inputs
         .iter()
@@ -161,6 +178,7 @@ fn main() {
         salt.extend_from_slice(format!("entry={m}:{f}/{a};").as_bytes());
     }
     salt.extend_from_slice(if use_oracle { b"opt" } else { b"no-opt" });
+    let standalone = emit_exe && (entry.is_some() || default_entry.is_some());
     let (object, cache_note) = match &cache_dir {
         Some(dir) => {
             let cas = Cas::open(dir).unwrap_or_else(|e| fail(format!("cache: {e}")));
@@ -182,13 +200,15 @@ fn main() {
                     compiled.target
                 );
                 if let Some((m, f, a)) = &entry {
-                    let x = entry_xentry_symbol(&compiled, m, f, *a)
-                        .unwrap_or_else(|e| fail(e));
+                    let x = entry_xentry_symbol(&compiled, m, f, *a).unwrap_or_else(|e| fail(e));
                     append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
                 } else if let Some((m, a)) = &default_entry {
-                    let x = entry_xentry_symbol(&compiled, m, "main", *a)
-                        .unwrap_or_else(|e| fail(e));
+                    let x =
+                        entry_xentry_symbol(&compiled, m, "main", *a).unwrap_or_else(|e| fail(e));
                     append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
+                }
+                if standalone && !keep_symbols {
+                    prune_executable_symbols(&mut compiled);
                 }
                 let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
                 // The process exits right after writing: skip the destructor.
@@ -214,10 +234,9 @@ fn main() {
             }
         }
         None => {
-            let mut compiled =
-                compile_beams_timed(&slices, target, use_oracle, None, &mut timings)
-                    .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)))
-                    .program;
+            let mut compiled = compile_beams_timed(&slices, target, use_oracle, None, &mut timings)
+                .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)))
+                .program;
             eprintln!(
                 "beamc: compiled {} modules ({} bytes .text, {} stack maps) for {:?}",
                 slices.len(),
@@ -229,9 +248,11 @@ fn main() {
                 let x = entry_xentry_symbol(&compiled, m, f, *a).unwrap_or_else(|e| fail(e));
                 append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
             } else if let Some((m, a)) = &default_entry {
-                let x =
-                    entry_xentry_symbol(&compiled, m, "main", *a).unwrap_or_else(|e| fail(e));
+                let x = entry_xentry_symbol(&compiled, m, "main", *a).unwrap_or_else(|e| fail(e));
                 append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
+            }
+            if standalone && !keep_symbols {
+                prune_executable_symbols(&mut compiled);
             }
             let bytes = write_object(&compiled).unwrap_or_else(|e| fail(e));
             // The process exits right after writing: skip the destructor.
@@ -244,27 +265,43 @@ fn main() {
     if emit_exe {
         let obj = out.with_extension("beamc.o");
         std::fs::write(&obj, &object).unwrap_or_else(|e| fail(e));
-        if entry.is_some() || default_entry.is_some() {
+        let mut inputs = vec![obj];
+        inputs.extend(extra);
+        let mut extra_args = Vec::new();
+        if standalone {
             let rt = runtime_libs
-                .first()
-                .cloned()
+                .into_iter()
+                .next()
                 .or_else(|| std::env::var_os("BEAMRT_LIB").map(PathBuf::from))
                 .unwrap_or_else(|| {
                     fail("--emit exe --entry needs --runtime libbeamrt.a (or $BEAMRT_LIB)")
                 });
-            link_executable(target, obj, rt, out.clone(), extra).unwrap_or_else(|e| fail(e));
-        } else {
-            let mut inputs = vec![obj];
-            inputs.extend(extra);
-            link(&LinkOptions {
-                target,
-                inputs,
-                runtime_libs,
-                output: out.clone(),
-                extra_args: Vec::new(),
-            })
-            .unwrap_or_else(|e| fail(e));
+            runtime_libs = vec![rt];
+            extra_args = nif_export_args(target);
+            if target == Target::MacOSAArch64 {
+                extra_args.extend([
+                    "-lSystem".into(),
+                    "-framework".into(),
+                    "CoreFoundation".into(),
+                ]);
+                if !keep_symbols {
+                    extra_args.push("-Wl,-S,-x".into());
+                }
+            } else if !keep_symbols {
+                extra_args.push("-Wl,--strip-all".into());
+            }
         }
+        if pack_relative_relocs {
+            extra_args.push("-Wl,-z,pack-relative-relocs".into());
+        }
+        link(&LinkOptions {
+            target,
+            inputs,
+            runtime_libs,
+            output: out.clone(),
+            extra_args,
+        })
+        .unwrap_or_else(|e| fail(e));
     } else {
         std::fs::write(&out, &object).unwrap_or_else(|e| fail(e));
     }
