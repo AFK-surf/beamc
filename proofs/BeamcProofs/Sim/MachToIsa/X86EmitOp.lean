@@ -1,0 +1,95 @@
+/- The extracted x86 emitter emits one decoded instruction per straight-line Mach op. -/
+import BeamcProofs.Sim.MachToIsa.X86Block
+
+open Aeneas Aeneas.Std Result
+
+namespace BeamcProofs.Sim
+
+open beamc_core BeamcProofs BeamcProofs.X86
+
+def FragX86 : mach.MachOp → Prop
+  | .Label _ | .Jmp _ => True
+  | .MovRR d s | .AluRR _ d s | .CmpRR d s => d.val < 16 ∧ s.val < 16
+  | .MovRI d _ | .AluRI _ d _ | .CmpRI d _ => d.val < 16
+  | .Jcc c _ => ∀ a b, (cmpCond c a b).isSome
+  | _ => False
+
+private theorem mov_any_gpr (e : Em) (d s : Std.U8) (hd : d.val < 16) (hs : s.val < 16) :
+    encode.x86_64.X86Emitter.mov_any e d s = encode.x86_64.X86Emitter.mov_rr e d s := by
+  have hx (r : Std.U8) (hr : r.val < 16) : ¬ r ≥ mach.FPR_BASE := by
+    change ¬ (mach.FPR_BASE : Std.U8).val ≤ r.val
+    rw [show (mach.FPR_BASE : Std.U8).val = 32 by simp [mach.FPR_BASE]]
+    omega
+  simp only [encode.x86_64.X86Emitter.mov_any, encode.x86_64.is_x, bind_ok, hx d hd, hx s hs,
+    decide_false, Bool.false_eq_true, ite_false]
+
+private theorem alu_rr_decoded (op : mach.AluOp) (d s : Std.U8) :
+    (⟨0, true, aluOpcode op, (aluRegs op d s).1.bv.setWidth 4,
+      some (.reg ((aluRegs op d s).2.bv.setWidth 4)), []⟩ : Inst) =
+    x86RegAlu op (d.bv.setWidth 4) (s.bv.setWidth 4) := by
+  cases op <;> rfl
+
+private theorem imul_ri_spec (e : Em) (d : Std.U8) (imm : Std.I32)
+    (h : e.buf.val.length + 7 ≤ U32.max) :
+    ∃ bs, Emits (encode.x86_64.X86Emitter.alu_ri e .Mul d imm) e bs ∧ bs.length = 7 ∧
+      decodeX86 (bs.map (·.bv)) = some ⟨0, true, [0x69], d.bv.setWidth 4,
+        some (.reg (d.bv.setWidth 4)), (le32 imm.bv).map (·.bv)⟩ := by
+  unfold encode.x86_64.X86Emitter.alu_ri
+  simp (config := {decide := true}) only [lift, bind_ok, ↓reduceIte]
+  have hcast : (IScalar.hcast .U32 imm).bv = imm.bv := by
+    simp only [IScalar.hcast]
+    exact BitVec.signExtend_eq imm.bv
+  refine ⟨_, emits_bind (bs2 := le32 imm.bv) (op_rr1_emits e true 105#u8 d d false (by omega)) (fun e1 he1 =>
+    ?_), ?_, ?_⟩
+  · have he := put_u32_emits e1 (IScalar.hcast .U32 imm) (by rw [he1, rexBytes_w]; simp; omega)
+    simpa only [hcast] using he
+  · rw [rexBytes_w]; simp [le32]
+  · rw [rexBytes_w]
+    simp only [List.map_cons, List.cons_append, List.nil_append, U8.ofNat_bv, UScalarTy.U8_numBits_eq]
+    rw [show ∀ (a b c : BitVec 8) (l : List (BitVec 8)), a :: b :: c :: l = [a, b, c] ++ l
+      from fun _ _ _ _ => rfl]
+    rw [decode_rex_op_rr _ _ _ _ (by simp only [rexByte]; bitblast)
+      (by simp only [modrmRR]; bitblast) (by decide) (by simp [le32]; decide)]
+    x86_fields
+
+theorem x86_emit_op_straight (e : Em) (st : encode.x86_64.OpsState)
+    (ops : Slice mach.MachOp) (i : Std.Usize) (pb : Std.U32) (op : mach.MachOp)
+    (hop : ops.val[i.val]? = some op) (hs : Straight op) (hf : FragX86 op)
+    (h : e.buf.val.length + 10 ≤ U32.max) :
+    ∃ e' bs, encode.x86_64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
+      e'.buf.val = e.buf.val ++ bs ∧ bs.length ≤ 10 ∧ BlockX86 bs (effOp op) := by
+  unfold encode.x86_64.emit_op
+  rw [slice_index_ok' ops i op hop, bind_ok]
+  cases op with
+  | MovRR d s =>
+    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := mov_rr_spec e d s (by omega)
+    refine ⟨e', bs, ?_, hb, by omega, x86_movRR_block hf.1 hf.2 hd⟩
+    simp only [mov_any_gpr e d s hf.1 hf.2, he, bind_ok]
+  | MovRI d imm =>
+    obtain ⟨bs, x, ⟨e', he, hb⟩, hn, hd, hp, hi⟩ := mov_ri_spec e d imm h
+    exact ⟨e', bs, by simp only [he, bind_ok], hb, hn, x86_movRI_block hf hd hp hi⟩
+  | AluRR op d s =>
+    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := BeamcProofs.X86.alu_rr_spec e op d s (by omega)
+    rw [alu_rr_decoded] at hd
+    have hlen : (aluOpcode op).length ≤ 2 := by cases op <;> decide
+    exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega, x86_aluRR_block hf.1 hf.2 hd⟩
+  | AluRI op d imm =>
+    by_cases hmul : op = .Mul
+    · subst op
+      obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := imul_ri_spec e d imm (by omega)
+      exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega,
+        x86_imulRI_block hf hd (x86_imm32 0x69 (Or.inr rfl) imm.bv)⟩
+    · obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := BeamcProofs.X86.alu_ri_spec e op d imm hmul (by omega)
+      have hlen : (immForm imm).2.length ≤ 4 := by unfold immForm; split <;> simp [le32]
+      exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega,
+        x86_aluRI_block hf hmul hd (x86_immForm imm)⟩
+  | CmpRR a b =>
+    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := cmp_rr_spec e a b (by omega)
+    exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega, x86_cmpRR_block hf.1 hf.2 hd⟩
+  | CmpRI a imm =>
+    obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := cmp_ri_spec e a imm (by omega)
+    have hlen : (immForm imm).2.length ≤ 4 := by unfold immForm; split <;> simp [le32]
+    exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega, x86_cmpRI_block hf hd (x86_immForm imm)⟩
+  | _ => exact False.elim (by first | exact hs | exact hf)
+
+end BeamcProofs.Sim

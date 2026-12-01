@@ -1,0 +1,124 @@
+/- Register and local-branch semantics for the x86-64 integer fragment. -/
+import BeamcProofs.EncodeX86.MovImm
+import BeamcProofs.Sim.MachToIsa
+
+open Aeneas Aeneas.Std
+
+namespace BeamcProofs.Sim
+
+open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec.Mach
+
+/-- The integer flags read by the modeled branches. CF records a borrow after subtraction. -/
+structure X86Flags where
+  sf : Bool
+  zf : Bool
+  cf : Bool
+  overflow : Bool
+  deriving DecidableEq
+
+def x86SubFlags (a b : BitVec 64) : X86Flags :=
+  let f := subFlags a b
+  ⟨f.n, f.z, !f.c, f.v⟩
+
+def x86AluFlags (op : mach.AluOp) (a b : BitVec 64) : X86Flags :=
+  let r := aluVal op a b
+  match op with
+  | .Add => let f := addFlags a b; ⟨f.n, f.z, f.c, f.v⟩
+  | .Sub => x86SubFlags a b
+  | .Mul => let ov := decide (r.toInt ≠ a.toInt * b.toInt); ⟨false, false, ov, ov⟩
+  | _ => ⟨r.msb, decide (r = 0), false, false⟩
+
+/-- Branch conditions for the modeled flags. The parity-dependent conditions are omitted. -/
+def x86CondHolds (f : X86Flags) (cc : BitVec 8) : Option Bool :=
+  match cc.toNat with
+  | 0 => some f.overflow
+  | 1 => some (!f.overflow)
+  | 2 => some f.cf
+  | 3 => some (!f.cf)
+  | 4 => some f.zf
+  | 5 => some (!f.zf)
+  | 6 => some (f.cf || f.zf)
+  | 7 => some (!f.cf && !f.zf)
+  | 12 => some (!(f.sf == f.overflow))
+  | 13 => some (f.sf == f.overflow)
+  | 14 => some (f.zf || !(f.sf == f.overflow))
+  | 15 => some (!f.zf && f.sf == f.overflow)
+  | _ => none
+
+theorem x86_cond_sub (c : mach.Cond) (a b : BitVec 64) (r : Bool)
+    (h : cmpCond c a b = some r) : x86CondHolds (x86SubFlags a b) (condX86 c) = some r := by
+  have hc := condHolds_sub c a b r h
+  cases c <;> simp only [cmpCond, reduceCtorEq] at h <;>
+    simpa [x86CondHolds, condX86, x86SubFlags, condHolds, a64Cond, Bool.and_comm,
+      Bool.or_comm] using congrArg some hc
+
+structure X86St where
+  pc : Nat
+  r : Nat → BitVec 64
+  flags : X86Flags
+
+def X86St.adv (s : X86St) (n : Nat) : X86St := { s with pc := s.pc + n }
+
+def X86St.write (s : X86St) (r : BitVec 4) (v : BitVec 64) : X86St :=
+  { s with r := Function.update s.r r.toNat v }
+
+def X86St.alu (s : X86St) (op : mach.AluOp) (d : BitVec 4) (b : BitVec 64) : X86St :=
+  let a := s.r d.toNat
+  { s.write d (aluVal op a b) with flags := x86AluFlags op a b }
+
+/-- The signed branch displacement is relative to the address of the next instruction. -/
+def x86Target (pc size : Nat) (off : BitVec 32) : Option Nat :=
+  let target := (pc : Int) + (size : Int) + off.toInt
+  if 0 ≤ target then some target.toNat else none
+
+def x86Imm (opcode : BitVec 8) (bytes : List (BitVec 8)) : Option (BitVec 64) :=
+  match bytes with
+  | [a] => if opcode = 0x83 then some (a.signExtend 64) else none
+  | [a, b, c, d] => if opcode = 0x81 || opcode = 0x69 then
+      some ((le32val a b c d).signExtend 64) else none
+  | _ => none
+
+def x86RegAlu (op : mach.AluOp) (d s : BitVec 4) : Inst :=
+  ⟨0, true, aluOpcode op, (match op with | .Mul => d | _ => s),
+    some (.reg (match op with | .Mul => s | _ => d)), []⟩
+
+/-- The instructions in the fragment, decoded from bytes. For imul the undefined SF and ZF
+are irrelevant to every related source state because its Mach comparison is forgotten. -/
+inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
+  | movRR {n s d r} : ExecX86 n s ⟨0, true, [0x89], r, some (.reg d), []⟩
+      ((s.write d (s.r r.toNat)).adv n)
+  | movRI {n s i d v} : i.pfx = 0 → movImm i = some (d, v) →
+      ExecX86 n s i ((s.write d v).adv n)
+  | aluRR {n s op d r} :
+      ExecX86 n s (x86RegAlu op d r) ((s.alu op d (s.r r.toNat)).adv n)
+  | aluRI {n s op d v opcode bytes} : op ≠ .Mul → x86Imm opcode bytes = some v →
+      ExecX86 n s ⟨0, true, [opcode], (aluDigit op).bv.setWidth 4, some (.reg d), bytes⟩
+        ((s.alu op d v).adv n)
+  | imulRI {n s d r v bytes} : x86Imm 0x69 bytes = some v →
+      ExecX86 n s ⟨0, true, [0x69], d, some (.reg r), bytes⟩
+        (({ s.write d (s.r r.toNat * v) with flags := x86AluFlags .Mul (s.r r.toNat) v }).adv n)
+  | cmpRR {n s a b} : ExecX86 n s ⟨0, true, [0x39], b, some (.reg a), []⟩
+      (({ s with flags := x86SubFlags (s.r a.toNat) (s.r b.toNat) }).adv n)
+  | cmpRI {n s a v opcode bytes} : x86Imm opcode bytes = some v →
+      ExecX86 n s ⟨0, true, [opcode], 7, some (.reg a), bytes⟩
+        (({ s with flags := x86SubFlags (s.r a.toNat) v }).adv n)
+  | jmp {n s a b c d t} : x86Target s.pc n (le32val a b c d) = some t →
+      ExecX86 n s ⟨0, false, [0xE9], 0, none, [a, b, c, d]⟩ { s with pc := t }
+  | jccTaken {n s cc a b c d t} : cc.toNat < 16 → x86CondHolds s.flags cc = some true →
+      x86Target s.pc n (le32val a b c d) = some t →
+      ExecX86 n s ⟨0, false, [0x0F, 0x80 ||| cc], 0, none, [a, b, c, d]⟩ { s with pc := t }
+  | jccNot {n s cc a b c d} : cc.toNat < 16 → x86CondHolds s.flags cc = some false →
+      ExecX86 n s ⟨0, false, [0x0F, 0x80 ||| cc], 0, none, [a, b, c, d]⟩ (s.adv n)
+
+/-- A contiguous sequence starting at a byte address. -/
+def X86BytesAt (code : List Std.U8) (pc : Nat) (bs : List Std.U8) : Prop :=
+  ∃ pre post, code = pre ++ bs ++ post ∧ pre.length = pc
+
+/-- Fetch a byte prefix at RIP and decode exactly that prefix, then execute it. -/
+def x86LTS (code : List Std.U8) : LTS where
+  St := X86St
+  step s e s' := e = none ∧ ∃ bs i, X86BytesAt code s.pc bs ∧
+    decodeX86 (bs.map (·.bv)) = some i ∧ ExecX86 bs.length s i s'
+  final _ _ := False
+
+end BeamcProofs.Sim

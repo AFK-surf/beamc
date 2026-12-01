@@ -22,16 +22,15 @@
     clippy::too_many_arguments
 )]
 
-use crate::abi::{
-    CTX_OFF_HEAP_TOP, CTX_OFF_REDS_LEFT, CTX_OFF_SAVED_PC, CTX_OFF_SAVED_SP, CTX_OFF_SCHED_OS_SP,
-    CTX_OFF_X_EXTRA, CTX_OFF_X_REGS, CTX_X_MAX_ARGS, CTX_X_REG_COUNT,
-};
+use crate::abi::{CTX_OFF_X_EXTRA, CTX_OFF_X_REGS, CTX_X_MAX_ARGS, CTX_X_REG_COUNT};
 use crate::encode::{
+    CTX_OFF_HEAP_TOP, CTX_OFF_REDS_LEFT, CTX_OFF_SAVED_PC, CTX_OFF_SAVED_SP, CTX_OFF_SCHED_OS_SP,
     assemble_functions, enc_err, finish_program, sym_ref_name, CompiledProgram, FuncCode,
     FuncFixup, FuncLayout, RelocKind, Relocation,
 };
 use crate::mach::{
-    rt_sym_name, AluOp, Cond, FloatBin, MachOp, PhysMachFunction, PhysMachProgram, ShiftOp, A64_ARGS, FPR_BASE,
+    rt_sym_name, AluOp, Cond, FloatBin, MachOp, PhysMachFunction, PhysMachProgram, RtSym, ShiftOp,
+    SymRef, A64_ARGS, FPR_BASE,
 };
 use crate::{CompileError, Target};
 use alloc::string::String;
@@ -743,20 +742,290 @@ pub fn br(n: u8) -> u32 {
     0xD61F_0000 | (r(n) << 5)
 }
 
-fn rt_call(p: &mut Prog, sym: &str) -> u32 {
-    let pos = p.e.pos();
-    p.e.w(bl(0));
-    p.relocs.push(Relocation {
-        offset: pos,
-        symbol: String::from(sym),
-        kind: RelocKind::AArch64Call26,
-        addend: 0,
-    });
-    p.e.pos()
-}
-
 const FIX_B26: u8 = 0;
 const FIX_B19: u8 = 1;
+
+/// A relocation requested by `emit_ops`, named by `encode_function` (symbol names are
+/// strings, which stay out of the verified per-op emitter).
+pub enum RelocReq {
+    /// `bl` to the runtime entry `sym` (`AArch64Call26`).
+    RtCall { pos: u32, sym: RtSym },
+    /// `bl` to `beamrt_grow_stack` (`AArch64Call26`).
+    GrowStack { pos: u32 },
+    /// `adrp` of `sym` (`AArch64AdrpPage21`).
+    SymPage { pos: u32, sym: SymRef },
+    /// `add` of the low 12 bits of `sym` (`AArch64AddLo12`).
+    SymLo12 { pos: u32, sym: SymRef },
+}
+
+/// What `emit_ops` produces besides the code bytes.
+pub struct OpsOut {
+    /// Return-address offsets indexed by safepoint index (`u32::MAX` = not emitted).
+    pub safepoint_pcs: Vec<u32>,
+    pub relocs: Vec<RelocReq>,
+    pub func_fixups: Vec<FuncFixup>,
+    /// An undefined or out-of-range label.
+    pub bad: bool,
+}
+
+/// Label, fixup and safepoint bookkeeping of `emit_ops` while it walks the ops.
+pub struct OpsState {
+    pub labels: Vec<u32>,
+    pub fix_pos: Vec<u32>,
+    pub fix_label: Vec<u32>,
+    pub fix_kind: Vec<u8>,
+    pub sp_pcs: Vec<u32>,
+    pub relocs: Vec<RelocReq>,
+    pub func_fixups: Vec<FuncFixup>,
+    pub bad: bool,
+}
+
+/// Emit `ops[i]` (`i < ops.len()`); returns how many ops it consumed (2 when a register move
+/// is fused into the following op, else 1).
+pub fn emit_op(
+    e: &mut A64Emitter,
+    st: &mut OpsState,
+    ops: &[MachOp],
+    i: usize,
+    prim_base: u32,
+) -> usize {
+    let mut used = 1;
+    match &ops[i] {
+        MachOp::Label(l) => {
+            let here = e.pos();
+            let li = *l as usize;
+            if li < st.labels.len() {
+                st.labels[li] = here;
+            } else {
+                st.bad = true;
+            }
+        }
+        MachOp::MovRR { dst, src } => {
+            if *dst >= FPR_BASE || *src >= FPR_BASE {
+                if *dst >= FPR_BASE && *src >= FPR_BASE {
+                    e.w(fmov_d_d(*dst, *src));
+                } else if *dst >= FPR_BASE {
+                    e.w(fmov_d_x(*dst, *src));
+                } else {
+                    e.w(fmov_x_d(*dst, *src));
+                }
+            } else {
+                let fused = i + 1 < ops.len() && e.fuse_mov(*dst, *src, &ops[i + 1]);
+                if fused {
+                    used = 2;
+                } else {
+                    e.w(mov_reg(*dst, *src));
+                }
+            }
+        }
+        MachOp::MovRI { dst, imm } => e.mov_imm(*dst, *imm),
+        MachOp::Load { dst, base, off } => e.load(*dst, *base, *off),
+        MachOp::Store { src, base, off } => e.store(*src, *base, *off),
+        MachOp::Lea { dst, base, off } => e.lea(*dst, *base, *off),
+        MachOp::AluRR { op, dst, src } => e.alu_rr(*op, *dst, *src),
+        MachOp::AluRI { op, dst, imm } => e.alu_ri(*op, *dst, *imm),
+        MachOp::MulOvf { dst, src } => {
+            e.w(smulh(IP0, *dst, *src));
+            e.w(madd(*dst, *dst, *src, XZR));
+            // Overflow iff the high half is not the sign extension of the low half.
+            e.w(addsub_reg(true, true, XZR, IP0, *dst, 2, 63));
+        }
+        MachOp::Shift { op, dst, amt } => e.shift(*op, *dst, *amt),
+        MachOp::CmpRR { a, b: bb } => e.w(addsub_reg(true, true, XZR, *a, *bb, 0, 0)),
+        MachOp::CmpRI { a, imm } => e.cmp_ri(*a, *imm),
+        MachOp::SetCC { cond, dst } => e.w(cset(*dst, *cond)),
+        MachOp::Jmp { label } => {
+            st.fix_pos.push(e.pos());
+            st.fix_label.push(*label);
+            st.fix_kind.push(FIX_B26);
+            e.w(b(0));
+        }
+        MachOp::Jcc { cond, label } => {
+            st.fix_pos.push(e.pos());
+            st.fix_label.push(*label);
+            st.fix_kind.push(FIX_B19);
+            e.w(b_cond(*cond, 0));
+        }
+        MachOp::DivRem { rem } => {
+            e.w(sdiv(IP0, S0, S1));
+            if *rem {
+                e.w(msub(S0, IP0, S1, S0));
+            } else {
+                e.w(mov_reg(S0, IP0));
+            }
+        }
+        MachOp::CallFunc { func, safepoint } => {
+            st.func_fixups.push(FuncFixup {
+                pos: e.pos(),
+                func: *func,
+            });
+            e.w(bl(0));
+            if (*safepoint as usize) < st.sp_pcs.len() {
+                st.sp_pcs[*safepoint as usize] = e.pos();
+            }
+        }
+        MachOp::CallRt { sym, safepoint } => {
+            e.store(HEAP, CTX, CTX_OFF_HEAP_TOP);
+            e.store(REDS, CTX, CTX_OFF_REDS_LEFT);
+            e.w(addsub_imm(false, false, IP0, SP, 0, false));
+            e.store(IP0, CTX, CTX_OFF_SAVED_SP);
+            let adr_pos = e.pos();
+            e.w(adr(IP0, 0));
+            e.store(IP0, CTX, CTX_OFF_SAVED_PC);
+            e.load(IP0, CTX, CTX_OFF_SCHED_OS_SP);
+            e.w(addsub_imm(false, false, SP, IP0, 0, false));
+            let call_pos = e.pos();
+            e.w(bl(0));
+            st.relocs.push(RelocReq::RtCall {
+                pos: call_pos,
+                sym: *sym,
+            });
+            let after = e.pos();
+            e.patch(adr_pos, adr(IP0, (after - adr_pos) as i32));
+            if (*safepoint as usize) < st.sp_pcs.len() {
+                st.sp_pcs[*safepoint as usize] = after;
+            }
+            e.load(IP0, CTX, CTX_OFF_SAVED_SP);
+            e.w(addsub_imm(false, false, SP, IP0, 0, false));
+            e.load(HEAP, CTX, CTX_OFF_HEAP_TOP);
+            e.load(REDS, CTX, CTX_OFF_REDS_LEFT);
+        }
+        MachOp::TailJmpFunc { func } => {
+            st.func_fixups.push(FuncFixup {
+                pos: e.pos(),
+                func: *func,
+            });
+            e.w(b(0));
+        }
+        MachOp::GrowStack { frame } => {
+            e.w(addsub_imm(false, false, IP0, SP, 0, false));
+            e.store(IP0, CTX, CTX_OFF_SAVED_SP);
+            e.load(IP0, CTX, CTX_OFF_SCHED_OS_SP);
+            e.w(addsub_imm(false, false, SP, IP0, 0, false));
+            e.w(stp_pre(0, 1, SP, -80));
+            e.w(stp_off(2, 3, SP, 16));
+            e.w(stp_off(4, 5, SP, 32));
+            e.w(stp_off(6, 7, SP, 48));
+            e.w(str_uimm(LR, SP, 64));
+            e.w(mov_reg(0, CTX));
+            e.mov_imm(1, *frame as u64);
+            let call_pos = e.pos();
+            e.w(bl(0));
+            st.relocs.push(RelocReq::GrowStack { pos: call_pos });
+            e.w(ldr_uimm(LR, SP, 64));
+            e.w(ldp_off(6, 7, SP, 48));
+            e.w(ldp_off(4, 5, SP, 32));
+            e.w(ldp_off(2, 3, SP, 16));
+            e.w(ldp_post(0, 1, SP, 80));
+            e.load(IP0, CTX, CTX_OFF_SAVED_SP);
+            e.w(addsub_imm(false, false, SP, IP0, 0, false));
+        }
+        MachOp::FrameEnter { frame } => {
+            e.sp_adjust(true, *frame);
+            e.store(LR, SP, (*frame as i32) - 8);
+        }
+        MachOp::FrameExit { frame } => {
+            e.load(LR, SP, (*frame as i32) - 8);
+            e.sp_adjust(false, *frame);
+        }
+        MachOp::Ret => e.w(RET),
+        MachOp::Trap => e.w(BRK0),
+        MachOp::LeaSym { dst, sym } => {
+            let pos = e.pos();
+            st.relocs.push(RelocReq::SymPage { pos, sym: *sym });
+            e.w(adrp(*dst, 0));
+            st.relocs.push(RelocReq::SymLo12 {
+                pos: pos + 4,
+                sym: *sym,
+            });
+            e.w(addsub_imm(false, false, *dst, *dst, 0, false));
+        }
+        MachOp::PrimDesc { dst, local } => e.mov_imm(*dst, (prim_base + *local) as u64),
+        MachOp::CallInd { reg, safepoint } => {
+            e.w(blr(*reg));
+            if (*safepoint as usize) < st.sp_pcs.len() {
+                st.sp_pcs[*safepoint as usize] = e.pos();
+            }
+        }
+        MachOp::TailJmpInd { reg } => e.w(br(*reg)),
+        MachOp::LoadIdx {
+            dst,
+            base,
+            index,
+            size,
+        } => e.w(ldr_reg_sized(*dst, *base, *index, *size)),
+        MachOp::Bswap { dst, wide } => e.w(rev(*dst, *dst, *wide)),
+        MachOp::RorRI { dst, amt } => e.w(ror_imm(*dst, *dst, *amt)),
+        MachOp::FloatBin { op, dst, lhs, rhs } => e.w(fp_dp2(*op, *dst, *lhs, *rhs)),
+        MachOp::FloatSqrt { dst, src } => e.w(fsqrt(*dst, *src)),
+        MachOp::FloatNeg { dst, src } => e.w(fneg(*dst, *src)),
+        MachOp::IntToFloat { dst, src } => e.w(scvtf(*dst, *src)),
+        MachOp::FloatToInt { dst, src } => e.w(fcvtzs(*dst, *src)),
+        MachOp::FloatCmp { a, b } => e.w(fcmp(*a, *b)),
+    }
+    used
+}
+
+/// Emit the machine ops of one function: per-op instruction selection (`emit_op`), label
+/// binding and the final branch-displacement patching (`patch_u32`). Strings and errors are
+/// left to `encode_function`, so this is the extractable "ops to bytes" core of the backend.
+pub fn emit_ops(
+    e: &mut A64Emitter,
+    ops: &[MachOp],
+    num_labels: u32,
+    num_safepoints: usize,
+    prim_base: u32,
+) -> OpsOut {
+    let mut st = OpsState {
+        labels: Vec::new(),
+        fix_pos: Vec::new(),
+        fix_label: Vec::new(),
+        fix_kind: Vec::new(),
+        sp_pcs: Vec::new(),
+        relocs: Vec::new(),
+        func_fixups: Vec::new(),
+        bad: false,
+    };
+    st.labels.resize(num_labels as usize, u32::MAX);
+    st.sp_pcs.resize(num_safepoints, u32::MAX);
+    let mut i = 0;
+    while i < ops.len() {
+        let used = emit_op(e, &mut st, ops, i, prim_base);
+        i += used;
+    }
+    let mut k = 0;
+    while k < st.fix_pos.len() {
+        let t = st.labels[st.fix_label[k] as usize];
+        if t == u32::MAX {
+            st.bad = true;
+        } else {
+            let pos = st.fix_pos[k];
+            let delta = ((t as i64) - (pos as i64)) / 4;
+            let word = e.read(pos);
+            if st.fix_kind[k] == FIX_B26 {
+                if delta < -(1 << 25) || delta >= (1 << 25) {
+                    st.bad = true;
+                }
+                e.patch(pos, (word & 0xFC00_0000) | ((delta as u32) & 0x03FF_FFFF));
+            } else {
+                if delta < -(1 << 18) || delta >= (1 << 18) {
+                    st.bad = true;
+                }
+                e.patch(
+                    pos,
+                    (word & 0xFF00_001F) | (((delta as u32) & 0x7FFFF) << 5),
+                );
+            }
+        }
+        k += 1;
+    }
+    OpsOut {
+        safepoint_pcs: st.sp_pcs,
+        relocs: st.relocs,
+        func_fixups: st.func_fixups,
+        bad: st.bad,
+    }
+}
 
 fn encode_function(
     p: &mut Prog,
@@ -767,223 +1036,42 @@ fn encode_function(
         p.e.w(BRK0);
     }
     let start = p.e.pos();
-    let mut labels: Vec<u32> = Vec::new();
-    labels.resize(f.num_labels as usize, u32::MAX);
-    let mut fix_pos: Vec<u32> = Vec::new();
-    let mut fix_label: Vec<u32> = Vec::new();
-    let mut fix_kind: Vec<u8> = Vec::new();
-    let mut sp_pcs: Vec<u32> = Vec::new();
-    sp_pcs.resize(f.safepoints.len(), u32::MAX);
-    let mut bad = false;
-    let mut i = 0;
-    while i < f.ops.len() {
-        match &f.ops[i] {
-            MachOp::Label(l) => {
-                if (*l as usize) < labels.len() {
-                    labels[*l as usize] = p.e.pos();
-                } else {
-                    bad = true;
-                }
+    let out = emit_ops(&mut p.e, &f.ops, f.num_labels, f.safepoints.len(), p.prim_base);
+    for req in out.relocs {
+        let (offset, symbol, kind) = match req {
+            RelocReq::RtCall { pos, sym } => {
+                (pos, String::from(rt_sym_name(sym)), RelocKind::AArch64Call26)
             }
-            MachOp::MovRR { dst, src } if *dst >= FPR_BASE || *src >= FPR_BASE => {
-                if *dst >= FPR_BASE && *src >= FPR_BASE {
-                    p.e.w(fmov_d_d(*dst, *src));
-                } else if *dst >= FPR_BASE {
-                    p.e.w(fmov_d_x(*dst, *src));
-                } else {
-                    p.e.w(fmov_x_d(*dst, *src));
-                }
+            RelocReq::GrowStack { pos } => (
+                pos,
+                String::from(crate::abi::SYM_GROW_STACK),
+                RelocKind::AArch64Call26,
+            ),
+            RelocReq::SymPage { pos, sym } => {
+                (pos, sym_ref_name(prog, sym), RelocKind::AArch64AdrpPage21)
             }
-            MachOp::MovRR { dst, src } => {
-                let fused = i + 1 < f.ops.len() && p.e.fuse_mov(*dst, *src, &f.ops[i + 1]);
-                if fused {
-                    i += 1;
-                } else {
-                    p.e.w(mov_reg(*dst, *src));
-                }
+            RelocReq::SymLo12 { pos, sym } => {
+                (pos, sym_ref_name(prog, sym), RelocKind::AArch64AddLo12)
             }
-            MachOp::MovRI { dst, imm } => p.e.mov_imm(*dst, *imm),
-            MachOp::Load { dst, base, off } => p.e.load(*dst, *base, *off),
-            MachOp::Store { src, base, off } => p.e.store(*src, *base, *off),
-            MachOp::Lea { dst, base, off } => p.e.lea(*dst, *base, *off),
-            MachOp::AluRR { op, dst, src } => p.e.alu_rr(*op, *dst, *src),
-            MachOp::AluRI { op, dst, imm } => p.e.alu_ri(*op, *dst, *imm),
-            MachOp::MulOvf { dst, src } => {
-                p.e.w(smulh(IP0, *dst, *src));
-                p.e.w(madd(*dst, *dst, *src, XZR));
-                // Overflow iff the high half is not the sign extension of the low half.
-                p.e.w(addsub_reg(true, true, XZR, IP0, *dst, 2, 63));
-            }
-            MachOp::Shift { op, dst, amt } => p.e.shift(*op, *dst, *amt),
-            MachOp::CmpRR { a, b: bb } => p.e.w(addsub_reg(true, true, XZR, *a, *bb, 0, 0)),
-            MachOp::CmpRI { a, imm } => p.e.cmp_ri(*a, *imm),
-            MachOp::SetCC { cond, dst } => p.e.w(cset(*dst, *cond)),
-            MachOp::Jmp { label } => {
-                fix_pos.push(p.e.pos());
-                fix_label.push(*label);
-                fix_kind.push(FIX_B26);
-                p.e.w(b(0));
-            }
-            MachOp::Jcc { cond, label } => {
-                fix_pos.push(p.e.pos());
-                fix_label.push(*label);
-                fix_kind.push(FIX_B19);
-                p.e.w(b_cond(*cond, 0));
-            }
-            MachOp::DivRem { rem } => {
-                p.e.w(sdiv(IP0, S0, S1));
-                if *rem {
-                    p.e.w(msub(S0, IP0, S1, S0));
-                } else {
-                    p.e.w(mov_reg(S0, IP0));
-                }
-            }
-            MachOp::CallFunc { func, safepoint } => {
-                p.func_fixups.push(FuncFixup {
-                    pos: p.e.pos(),
-                    func: *func,
-                });
-                p.e.w(bl(0));
-                if (*safepoint as usize) < sp_pcs.len() {
-                    sp_pcs[*safepoint as usize] = p.e.pos();
-                }
-            }
-            MachOp::CallRt { sym, safepoint } => {
-                p.e.store(HEAP, CTX, CTX_OFF_HEAP_TOP);
-                p.e.store(REDS, CTX, CTX_OFF_REDS_LEFT);
-                p.e.w(addsub_imm(false, false, IP0, SP, 0, false));
-                p.e.store(IP0, CTX, CTX_OFF_SAVED_SP);
-                let adr_pos = p.e.pos();
-                p.e.w(adr(IP0, 0));
-                p.e.store(IP0, CTX, CTX_OFF_SAVED_PC);
-                p.e.load(IP0, CTX, CTX_OFF_SCHED_OS_SP);
-                p.e.w(addsub_imm(false, false, SP, IP0, 0, false));
-                let after = rt_call(p, rt_sym_name(*sym));
-                p.e.patch(adr_pos, adr(IP0, (after - adr_pos) as i32));
-                if (*safepoint as usize) < sp_pcs.len() {
-                    sp_pcs[*safepoint as usize] = after;
-                }
-                p.e.load(IP0, CTX, CTX_OFF_SAVED_SP);
-                p.e.w(addsub_imm(false, false, SP, IP0, 0, false));
-                p.e.load(HEAP, CTX, CTX_OFF_HEAP_TOP);
-                p.e.load(REDS, CTX, CTX_OFF_REDS_LEFT);
-            }
-            MachOp::TailJmpFunc { func } => {
-                p.func_fixups.push(FuncFixup {
-                    pos: p.e.pos(),
-                    func: *func,
-                });
-                p.e.w(b(0));
-            }
-            MachOp::GrowStack { frame } => {
-                p.e.w(addsub_imm(false, false, IP0, SP, 0, false));
-                p.e.store(IP0, CTX, CTX_OFF_SAVED_SP);
-                p.e.load(IP0, CTX, CTX_OFF_SCHED_OS_SP);
-                p.e.w(addsub_imm(false, false, SP, IP0, 0, false));
-                p.e.w(stp_pre(0, 1, SP, -80));
-                p.e.w(stp_off(2, 3, SP, 16));
-                p.e.w(stp_off(4, 5, SP, 32));
-                p.e.w(stp_off(6, 7, SP, 48));
-                p.e.w(str_uimm(LR, SP, 64));
-                p.e.w(mov_reg(0, CTX));
-                p.e.mov_imm(1, *frame as u64);
-                rt_call(p, crate::abi::SYM_GROW_STACK);
-                p.e.w(ldr_uimm(LR, SP, 64));
-                p.e.w(ldp_off(6, 7, SP, 48));
-                p.e.w(ldp_off(4, 5, SP, 32));
-                p.e.w(ldp_off(2, 3, SP, 16));
-                p.e.w(ldp_post(0, 1, SP, 80));
-                p.e.load(IP0, CTX, CTX_OFF_SAVED_SP);
-                p.e.w(addsub_imm(false, false, SP, IP0, 0, false));
-            }
-            MachOp::FrameEnter { frame } => {
-                p.e.sp_adjust(true, *frame);
-                p.e.store(LR, SP, (*frame as i32) - 8);
-            }
-            MachOp::FrameExit { frame } => {
-                p.e.load(LR, SP, (*frame as i32) - 8);
-                p.e.sp_adjust(false, *frame);
-            }
-            MachOp::Ret => p.e.w(RET),
-            MachOp::Trap => p.e.w(BRK0),
-            MachOp::LeaSym { dst, sym } => {
-                let name = sym_ref_name(prog, *sym);
-                let pos = p.e.pos();
-                p.relocs.push(Relocation {
-                    offset: pos,
-                    symbol: name.clone(),
-                    kind: RelocKind::AArch64AdrpPage21,
-                    addend: 0,
-                });
-                p.e.w(adrp(*dst, 0));
-                p.relocs.push(Relocation {
-                    offset: pos + 4,
-                    symbol: name,
-                    kind: RelocKind::AArch64AddLo12,
-                    addend: 0,
-                });
-                p.e.w(addsub_imm(false, false, *dst, *dst, 0, false));
-            }
-            MachOp::PrimDesc { dst, local } => p.e.mov_imm(*dst, (p.prim_base + *local) as u64),
-            MachOp::CallInd { reg, safepoint } => {
-                p.e.w(blr(*reg));
-                if (*safepoint as usize) < sp_pcs.len() {
-                    sp_pcs[*safepoint as usize] = p.e.pos();
-                }
-            }
-            MachOp::TailJmpInd { reg } => p.e.w(br(*reg)),
-            MachOp::LoadIdx {
-                dst,
-                base,
-                index,
-                size,
-            } => p.e.w(ldr_reg_sized(*dst, *base, *index, *size)),
-            MachOp::Bswap { dst, wide } => p.e.w(rev(*dst, *dst, *wide)),
-            MachOp::RorRI { dst, amt } => p.e.w(ror_imm(*dst, *dst, *amt)),
-            MachOp::FloatBin { op, dst, lhs, rhs } => p.e.w(fp_dp2(*op, *dst, *lhs, *rhs)),
-            MachOp::FloatSqrt { dst, src } => p.e.w(fsqrt(*dst, *src)),
-            MachOp::FloatNeg { dst, src } => p.e.w(fneg(*dst, *src)),
-            MachOp::IntToFloat { dst, src } => p.e.w(scvtf(*dst, *src)),
-            MachOp::FloatToInt { dst, src } => p.e.w(fcvtzs(*dst, *src)),
-            MachOp::FloatCmp { a, b } => p.e.w(fcmp(*a, *b)),
-        }
-        i += 1;
+        };
+        p.relocs.push(Relocation {
+            offset,
+            symbol,
+            kind,
+            addend: 0,
+        });
     }
-    let mut k = 0;
-    while k < fix_pos.len() {
-        let t = labels[fix_label[k] as usize];
-        if t == u32::MAX {
-            bad = true;
-        } else {
-            let pos = fix_pos[k];
-            let delta = ((t as i64) - (pos as i64)) / 4;
-            let word = p.e.read(pos);
-            if fix_kind[k] == FIX_B26 {
-                if delta < -(1 << 25) || delta >= (1 << 25) {
-                    bad = true;
-                }
-                p.e.patch(pos, (word & 0xFC00_0000) | ((delta as u32) & 0x03FF_FFFF));
-            } else {
-                if delta < -(1 << 18) || delta >= (1 << 18) {
-                    bad = true;
-                }
-                p.e.patch(
-                    pos,
-                    (word & 0xFF00_001F) | (((delta as u32) & 0x7FFFF) << 5),
-                );
-            }
-        }
-        k += 1;
-    }
-    if bad {
+    p.func_fixups.extend(out.func_fixups);
+    if out.bad {
         return Err(enc_err("aarch64: undefined or out-of-range label"));
     }
     Ok(FuncLayout {
         start,
         len: p.e.pos() - start,
-        safepoint_pcs: sp_pcs,
+        safepoint_pcs: out.safepoint_pcs,
     })
 }
+
 
 /// C-ABI entry wrapper (see `x86_64::encode_wrapper`); saves x19–x30, installs x26/x27/x28.
 fn encode_wrapper(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {

@@ -52,7 +52,7 @@ inductive mach.FloatBin where
 | Div : mach.FloatBin
 
 /-- [beamc_core::encode::aarch64::A64Emitter]
-    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 447:0-449:1
+    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 446:0-448:1
     Visibility: public -/
 structure encode.aarch64.A64Emitter where
   buf : alloc.vec.Vec Std.U8
@@ -78,10 +78,159 @@ inductive mach.ShiftOp where
 | Sar : mach.ShiftOp
 | Shr : mach.ShiftOp
 
+/-- [beamc_core::mach::SymRef]
+    Source: 'crates/beamc-core/src/mach.rs', lines 394:0-400:1
+    Visibility: public -/
+@[discriminant isize]
+inductive mach.SymRef where
+| Literal : Std.U32 → mach.SymRef
+| XEntry : Std.U32 → mach.SymRef
+| XRet : mach.SymRef
+
+/-- [beamc_core::mach::RtSym]
+    Source: 'crates/beamc-core/src/mach.rs', lines 150:0-173:1
+    Visibility: public -/
+@[discriminant isize]
+inductive mach.RtSym where
+| Yield : mach.RtSym
+| GcAlloc : mach.RtSym
+| GrowStack : mach.RtSym
+| Raise : mach.RtSym
+| ApplyMfa : mach.RtSym
+| Send : mach.RtSym
+| RecvPeek : mach.RtSym
+| RecvWait : mach.RtSym
+| RecvRemove : mach.RtSym
+| BifAdd : mach.RtSym
+| BifSub : mach.RtSym
+| BifMul : mach.RtSym
+| BifDiv : mach.RtSym
+| BifRem : mach.RtSym
+| BifCmp : mach.RtSym
+| ApplyFun : mach.RtSym
+| MakeFun : mach.RtSym
+| Prim : mach.RtSym
+| BsStartMatch : mach.RtSym
+| BsMatch : mach.RtSym
+
+/-- [beamc_core::mach::MachOp]
+    Source: 'crates/beamc-core/src/mach.rs', lines 217:0-390:1
+    Visibility: public -/
+@[discriminant isize]
+inductive mach.MachOp where
+| Label : Std.U32 → mach.MachOp
+| MovRR : Std.U8 → Std.U8 → mach.MachOp
+| MovRI : Std.U8 → Std.U64 → mach.MachOp
+| Load : Std.U8 → Std.U8 → Std.I32 → mach.MachOp
+| Store : Std.U8 → Std.U8 → Std.I32 → mach.MachOp
+| Lea : Std.U8 → Std.U8 → Std.I32 → mach.MachOp
+| AluRR : mach.AluOp → Std.U8 → Std.U8 → mach.MachOp
+| AluRI : mach.AluOp → Std.U8 → Std.I32 → mach.MachOp
+| MulOvf : Std.U8 → Std.U8 → mach.MachOp
+| Shift : mach.ShiftOp → Std.U8 → Std.U8 → mach.MachOp
+| CmpRR : Std.U8 → Std.U8 → mach.MachOp
+| CmpRI : Std.U8 → Std.I32 → mach.MachOp
+| SetCC : mach.Cond → Std.U8 → mach.MachOp
+| Jmp : Std.U32 → mach.MachOp
+| Jcc : mach.Cond → Std.U32 → mach.MachOp
+| DivRem : Bool → mach.MachOp
+| CallFunc : Std.U32 → Std.U32 → mach.MachOp
+| CallRt : mach.RtSym → Std.U32 → mach.MachOp
+| TailJmpFunc : Std.U32 → mach.MachOp
+| GrowStack : Std.U32 → mach.MachOp
+| FrameEnter : Std.U32 → mach.MachOp
+| FrameExit : Std.U32 → mach.MachOp
+| Ret : mach.MachOp
+| Trap : mach.MachOp
+| LeaSym : Std.U8 → mach.SymRef → mach.MachOp
+| PrimDesc : Std.U8 → Std.U32 → mach.MachOp
+| CallInd : Std.U8 → Std.U32 → mach.MachOp
+| TailJmpInd : Std.U8 → mach.MachOp
+| LoadIdx : Std.U8 → Std.U8 → Std.U8 → Std.U8 → mach.MachOp
+| Bswap : Std.U8 → Bool → mach.MachOp
+| RorRI : Std.U8 → Std.U8 → mach.MachOp
+| FloatBin : mach.FloatBin → Std.U8 → Std.U8 → Std.U8 → mach.MachOp
+| FloatSqrt : Std.U8 → Std.U8 → mach.MachOp
+| FloatNeg : Std.U8 → Std.U8 → mach.MachOp
+| IntToFloat : Std.U8 → Std.U8 → mach.MachOp
+| FloatToInt : Std.U8 → Std.U8 → mach.MachOp
+| FloatCmp : Std.U8 → Std.U8 → mach.MachOp
+
+/-- [beamc_core::encode::aarch64::RelocReq]
+    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 750:0-759:1
+    Visibility: public -/
+@[discriminant isize]
+inductive encode.aarch64.RelocReq where
+| RtCall : Std.U32 → mach.RtSym → encode.aarch64.RelocReq
+| GrowStack : Std.U32 → encode.aarch64.RelocReq
+| SymPage : Std.U32 → mach.SymRef → encode.aarch64.RelocReq
+| SymLo12 : Std.U32 → mach.SymRef → encode.aarch64.RelocReq
+
+/-- [beamc_core::encode::FuncFixup]
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 608:0-611:1
+    Visibility: public -/
+structure encode.FuncFixup where
+  pos : Std.U32
+  func : Std.U32
+
+/-- [beamc_core::encode::aarch64::OpsOut]
+    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 762:0-769:1
+    Visibility: public -/
+structure encode.aarch64.OpsOut where
+  safepoint_pcs : alloc.vec.Vec Std.U32
+  relocs : alloc.vec.Vec encode.aarch64.RelocReq
+  func_fixups : alloc.vec.Vec encode.FuncFixup
+  bad : Bool
+
+/-- [beamc_core::encode::aarch64::OpsState]
+    Source: 'crates/beamc-core/src/encode/aarch64.rs', lines 772:0-781:1
+    Visibility: public -/
+structure encode.aarch64.OpsState where
+  labels : alloc.vec.Vec Std.U32
+  fix_pos : alloc.vec.Vec Std.U32
+  fix_label : alloc.vec.Vec Std.U32
+  fix_kind : alloc.vec.Vec Std.U8
+  sp_pcs : alloc.vec.Vec Std.U32
+  relocs : alloc.vec.Vec encode.aarch64.RelocReq
+  func_fixups : alloc.vec.Vec encode.FuncFixup
+  bad : Bool
+
 /-- [beamc_core::encode::x86_64::X86Emitter]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 87:0-89:1
+    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 86:0-88:1
     Visibility: public -/
 structure encode.x86_64.X86Emitter where
   buf : alloc.vec.Vec Std.U8
+
+/-- [beamc_core::encode::x86_64::RelocReq]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 495:0-502:1
+    Visibility: public -/
+@[discriminant isize]
+inductive encode.x86_64.RelocReq where
+| RtCall : Std.U32 → mach.RtSym → encode.x86_64.RelocReq
+| GrowStack : Std.U32 → encode.x86_64.RelocReq
+| SymLit : Std.U32 → mach.SymRef → encode.x86_64.RelocReq
+
+/-- [beamc_core::encode::x86_64::OpsOut]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 505:0-514:1
+    Visibility: public -/
+structure encode.x86_64.OpsOut where
+  safepoint_pcs : alloc.vec.Vec Std.U32
+  relocs : alloc.vec.Vec encode.x86_64.RelocReq
+  func_fixups : alloc.vec.Vec encode.FuncFixup
+  sym_fixups : alloc.vec.Vec (Std.U32 × mach.SymRef)
+  bad : Bool
+
+/-- [beamc_core::encode::x86_64::OpsState]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs', lines 517:0-526:1
+    Visibility: public -/
+structure encode.x86_64.OpsState where
+  labels : alloc.vec.Vec Std.U32
+  fix_pos : alloc.vec.Vec Std.U32
+  fix_label : alloc.vec.Vec Std.U32
+  sp_pcs : alloc.vec.Vec Std.U32
+  relocs : alloc.vec.Vec encode.x86_64.RelocReq
+  func_fixups : alloc.vec.Vec encode.FuncFixup
+  sym_fixups : alloc.vec.Vec (Std.U32 × mach.SymRef)
+  bad : Bool
 
 end beamc_core

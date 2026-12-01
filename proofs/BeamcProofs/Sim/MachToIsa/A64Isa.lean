@@ -1,0 +1,125 @@
+/-
+A small-step AArch64 model over an encoded code buffer: fetch the 4 little-endian bytes at `pc`,
+decode them with `decodeA64` (`BeamcProofs.EncodeAArch64`), and execute the Arm semantics of
+the decoded instruction. Only the integer data-processing and branch forms the integer
+`MachOp` fragment compiles to are given a semantics (`ExecA64`); every other instruction is
+stuck.
+-/
+import BeamcProofs.EncodeAArch64.LeaAlu
+import BeamcProofs.Sim.MachToIsa
+
+open Aeneas Aeneas.Std
+
+namespace BeamcProofs.Sim
+
+open beamc_core BeamcProofs BeamcProofs.A64 BeamcProofs.Spec.Mach
+
+/-- Architectural state: pc (byte offset in the code buffer), `x0..x30`, `sp`, NZCV. -/
+structure A64St where
+  pc : Nat
+  x : Nat → BitVec 64
+  sp : BitVec 64
+  nzcv : NZCV
+
+namespace A64St
+
+/-- Register read where `31` is `xzr`. -/
+def rz (s : A64St) (r : Reg) : BitVec 64 := if r = 31 then 0 else s.x r.toNat
+/-- Register read where `31` is `sp`. -/
+def rsp (s : A64St) (r : Reg) : BitVec 64 := if r = 31 then s.sp else s.x r.toNat
+/-- Register write where `31` is `xzr` (discarded). -/
+def wz (s : A64St) (r : Reg) (v : BitVec 64) : A64St :=
+  if r = 31 then s else { s with x := Function.update s.x r.toNat v }
+/-- Register write where `31` is `sp`. -/
+def wsp (s : A64St) (r : Reg) (v : BitVec 64) : A64St :=
+  if r = 31 then { s with sp := v } else { s with x := Function.update s.x r.toNat v }
+def adv (s : A64St) : A64St := { s with pc := s.pc + 4 }
+def setF (s : A64St) (f : NZCV) : A64St := { s with nzcv := f }
+
+end A64St
+
+/-- Shifted register operand (`LSL`/`LSR`/`ASR`/`ROR`). -/
+def shiftReg (sh : BitVec 2) (v : BitVec 64) (amt : BitVec 6) : BitVec 64 :=
+  match sh.toNat with
+  | 0 => v <<< amt.toNat
+  | 1 => v >>> amt.toNat
+  | 2 => v.sshiftRight amt.toNat
+  | _ => v.rotateRight amt.toNat
+
+/-- Flags of a logical `ands`. -/
+def logicFlags (y : BitVec 64) : NZCV := { n := y.msb, z := decide (y = 0), c := false, v := false }
+
+def logicOp (opc : BitVec 2) (a b : BitVec 64) : BitVec 64 :=
+  match opc.toNat with
+  | 0 => a &&& b
+  | 1 => a ||| b
+  | 2 => a ^^^ b
+  | _ => a &&& b
+
+/-- Branch target `pc + 4·sext(imm)` (stuck if negative). -/
+def brTarget (pc : Nat) (off : Int) : Option Nat :=
+  if 0 ≤ (pc : Int) + 4 * off then some ((pc : Int) + 4 * off).toNat else none
+
+/-- Arm semantics of the decoded instruction `i` in state `s`. -/
+inductive ExecA64 : A64St → Inst → A64St → Prop where
+  | movWide {s opc rd imm hw y} : MovStep (s.rz rd) (.movWide opc rd imm hw) y →
+      ExecA64 s (.movWide opc rd imm hw) (s.wz rd y).adv
+  | addSubImm {s sub flags lsl rd rn imm12} :
+      ExecA64 s (.addSubImm sub flags lsl rd rn imm12)
+        (let b := imm12.setWidth 64 <<< (if lsl then 12 else 0)
+         let a := s.rsp rn
+         let y := if sub then a - b else a + b
+         if flags then ((s.wz rd y).setF (if sub then subFlags a b else addFlags a b)).adv
+         else (s.wsp rd y).adv)
+  | addSubReg {s sub flags sh rd rn rm amt} : sh.toNat < 3 →
+      ExecA64 s (.addSubReg sub flags sh rd rn rm amt)
+        (let b := shiftReg sh (s.rz rm) amt
+         let a := s.rz rn
+         let y := if sub then a - b else a + b
+         if flags then ((s.wz rd y).setF (if sub then subFlags a b else addFlags a b)).adv
+         else (s.wz rd y).adv)
+  | addExt {s rd rn rm} : ExecA64 s (.addExt rd rn rm) (s.wsp rd (s.rsp rn + s.rz rm)).adv
+  | logicReg {s opc sh rd rn rm amt} :
+      ExecA64 s (.logicReg opc sh rd rn rm amt)
+        (let y := logicOp opc (s.rz rn) (shiftReg sh (s.rz rm) amt)
+         if opc = 3 then ((s.wz rd y).setF (logicFlags y)).adv else (s.wz rd y).adv)
+  | logicImm {s opc rd rn bm imm} : ArmBitMask bm.toNat imm →
+      ExecA64 s (.logicImm opc rd rn bm)
+        (let y := logicOp opc (s.rz rn) imm
+         if opc = 3 then ((s.wz rd y).setF (logicFlags y)).adv else (s.wsp rd y).adv)
+  | mulAdd {s sub rd rn rm ra} :
+      ExecA64 s (.mulAdd sub rd rn rm ra)
+        (s.wz rd (if sub then s.rz ra - s.rz rn * s.rz rm else s.rz ra + s.rz rn * s.rz rm)).adv
+  | branch {s imm26 t} : brTarget s.pc imm26.toInt = some t →
+      ExecA64 s (.branch false imm26) { s with pc := t }
+  | bcondTaken {s cond imm19 t} : condHolds s.nzcv cond = true →
+      brTarget s.pc imm19.toInt = some t → ExecA64 s (.bcond cond imm19) { s with pc := t }
+  | bcondNot {s cond imm19} : condHolds s.nzcv cond = false →
+      ExecA64 s (.bcond cond imm19) s.adv
+  | nop {s} : ExecA64 s .nop s.adv
+
+/-- The 32-bit little-endian word at byte offset `pc` of the code buffer. -/
+def fetch32 (code : List Std.U8) (pc : Nat) : Option (BitVec 32) :=
+  match code[pc]?, code[pc + 1]?, code[pc + 2]?, code[pc + 3]? with
+  | some b0, some b1, some b2, some b3 => some (b3.bv ++ b2.bv ++ b1.bv ++ b0.bv)
+  | _, _, _, _ => none
+
+/-- The AArch64 machine running the code buffer `code`. -/
+def a64LTS (code : List Std.U8) : LTS where
+  St := A64St
+  step s e s' := e = none ∧ ∃ w i, fetch32 code s.pc = some w ∧ decodeA64 w = some i ∧
+    ExecA64 s i s'
+  final _ _ := False
+
+theorem fetch32_le32 (pre post : List Std.U8) (w : BitVec 32) :
+    fetch32 (pre ++ le32 w ++ post) pre.length = some w := by
+  simp only [fetch32, le32, List.append_assoc, List.cons_append, List.nil_append]
+  simp only [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self,
+    List.getElem?_append_right (Nat.le_add_right _ _), Nat.add_sub_cancel_left,
+    List.getElem?_cons_zero, List.getElem?_cons_succ]
+  congr 1
+  apply BitVec.eq_of_getLsbD_eq; intro j hj
+  simp only [BitVec.getLsbD_append, BitVec.getLsbD_setWidth, BitVec.getLsbD_ushiftRight]
+  interval_cases j <;> simp
+
+end BeamcProofs.Sim
