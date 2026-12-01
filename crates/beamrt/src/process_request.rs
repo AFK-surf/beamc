@@ -164,6 +164,7 @@ const PROCESS_INFO_KEYS: &[&str] = &[
     "error_handler",
     "priority",
     "group_leader",
+    "memory",
     "total_heap_size",
     "heap_size",
     "stack_size",
@@ -292,6 +293,7 @@ fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option
         "error_handler" => atom("error_handler"),
         "priority" => Priority::from_u8(process.shared().priority.load(Ordering::Relaxed)).atom(),
         "group_leader" => crate::stdio::group_leader_of(process),
+        "memory" => heap::make_uint(process, process.memory_bytes() as u64),
         "total_heap_size" => heap::make_int(process, process.heap_words() as i64),
         "last_calls" => {
             if let Some(history) = process.call_history.as_ref() {

@@ -128,6 +128,17 @@ fn lines(s: &str) -> Vec<&str> {
 }
 
 #[test]
+fn e2e_process_memory_grows_with_owned_heap() {
+    let exe = build_exe(
+        "process_memory",
+        &[e2e_fixture("process_memory.beam")],
+        "process_memory",
+        true,
+    );
+    assert_eq!(lines(&run_exe(&exe, &[])), &["ok"]);
+}
+
+#[test]
 fn e2e_min_bin_vheap_size() {
     let exe = build_exe(
         "min_bin_vheap_size",

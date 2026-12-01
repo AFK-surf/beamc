@@ -283,6 +283,16 @@ impl HeapFrag {
     pub fn used_words(&self) -> usize {
         self.chunks.as_slice().iter().map(|(_, u)| *u).sum()
     }
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        let chunks = self.chunks.as_slice();
+        let block_bytes = chunks.iter().map(|(block, _)| block.words() * 8).sum::<usize>();
+        let chunk_bytes = match &self.chunks {
+            FragChunks::Many(chunks) => chunks.capacity() * core::mem::size_of::<(Block, usize)>(),
+            _ => 0,
+        };
+        block_bytes + chunk_bytes + self.mso.capacity() * core::mem::size_of::<*mut u64>()
+    }
+
     /// Address ranges `[start, start+used)` of all chunks.
     pub fn ranges(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
         self.chunks

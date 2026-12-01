@@ -268,6 +268,17 @@ impl MsgQueue {
     pub fn len(&self) -> usize {
         self.len
     }
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        let message_bytes = self.nodes.iter().map(|node| match &node.kind {
+            Kind::Msg(message) => message.frag.allocated_bytes(),
+            _ => 0,
+        }).sum::<usize>();
+        message_bytes
+            + self.nodes.capacity() * core::mem::size_of::<QNode>()
+            + self.free.capacity() * core::mem::size_of::<u32>()
+            + self.markers.capacity() * core::mem::size_of::<MarkerSlot>()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
