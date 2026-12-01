@@ -3,6 +3,7 @@ import BeamcProofs.EncodeX86.MovImm
 import BeamcProofs.EncodeX86.Shift
 import BeamcProofs.EncodeX86.Emitter
 import BeamcProofs.Sim.MachToIsa
+import BeamcProofs.Sim.MachToIsa.FloatCompare
 
 open Aeneas Aeneas.Std
 
@@ -16,21 +17,29 @@ structure X86Flags where
   zf : Bool
   cf : Bool
   overflow : Bool
+  parity : Option Bool
   deriving DecidableEq
 
 def x86SubFlags (a b : BitVec 64) : X86Flags :=
   let f := subFlags a b
-  ⟨f.n, f.z, !f.c, f.v⟩
+  ⟨f.n, f.z, !f.c, f.v, none⟩
 
 def x86AluFlags (op : mach.AluOp) (a b : BitVec 64) : X86Flags :=
   let r := aluVal op a b
   match op with
-  | .Add => let f := addFlags a b; ⟨f.n, f.z, f.c, f.v⟩
+  | .Add => let f := addFlags a b; ⟨f.n, f.z, f.c, f.v, none⟩
   | .Sub => x86SubFlags a b
-  | .Mul => let ov := mulOverflow64 a b; ⟨false, false, ov, ov⟩
-  | _ => ⟨r.msb, decide (r = 0), false, false⟩
+  | .Mul => let ov := mulOverflow64 a b; ⟨false, false, ov, ov, none⟩
+  | _ => ⟨r.msb, decide (r = 0), false, false, none⟩
 
-/-- Branch conditions for the modeled flags. The parity-dependent conditions are omitted. -/
+/-- UCOMISD writes ZF/PF/CF and clears OF/SF. -/
+def x86FloatFlags : F64.Comparison → X86Flags
+  | .less => ⟨false, false, true, false, some false⟩
+  | .equal => ⟨false, true, false, false, some false⟩
+  | .greater => ⟨false, false, false, false, some false⟩
+  | .unordered => ⟨false, true, true, false, some true⟩
+
+/-- Parity is observed after UCOMISD, where it encodes an unordered comparison. -/
 def x86CondHolds (f : X86Flags) (cc : BitVec 8) : Option Bool :=
   match cc.toNat with
   | 0 => some f.overflow
@@ -41,6 +50,8 @@ def x86CondHolds (f : X86Flags) (cc : BitVec 8) : Option Bool :=
   | 5 => some (!f.zf)
   | 6 => some (f.cf || f.zf)
   | 7 => some (!f.cf && !f.zf)
+  | 10 => f.parity
+  | 11 => f.parity.map (! ·)
   | 12 => some (!(f.sf == f.overflow))
   | 13 => some (f.sf == f.overflow)
   | 14 => some (f.zf || !(f.sf == f.overflow))
@@ -77,6 +88,15 @@ def X86St.writeLow8 (s : X86St) (d : BitVec 4) (v : BitVec 8) : X86St :=
 def X86St.addr (s : X86St) (base : BitVec 4) (off : BitVec 32) : BitVec 64 :=
   s.r base.toNat + off.signExtend 64
 
+/-- Near calls push the following RIP on the hardware stack. -/
+def X86St.call (s : X86St) (size target : Nat) : X86St :=
+  let rsp := s.r 4 - 8
+  { s.write 4 rsp with pc := target, mem := s.mem.write64 rsp (BitVec.ofNat 64 (s.pc + size)) }
+
+/-- Near returns pop the saved RIP and restore RSP. -/
+def X86St.ret (s : X86St) : X86St :=
+  { s.write 4 (s.r 4 + 8) with pc := (s.mem.read64 (s.r 4)).toNat }
+
 def X86St.shift (s : X86St) (op : mach.ShiftOp) (d : BitVec 4) (amt : BitVec 8) : X86St :=
   let n := amt.toNat % 64
   let a := s.r d.toNat
@@ -89,7 +109,7 @@ def X86St.shift (s : X86St) (op : mach.ShiftOp) (d : BitVec 4) (amt : BitVec 8) 
       | .Shl => r.msb != cf
       | .Shr => a.msb
       | .Sar => false)
-    { s.write d r with flags := ⟨r.msb, decide (r = 0), cf, ov⟩ }
+    { s.write d r with flags := ⟨r.msb, decide (r = 0), cf, ov, none⟩ }
 
 def X86St.alu (s : X86St) (op : mach.AluOp) (d : BitVec 4) (b : BitVec 64) : X86St :=
   let a := s.r d.toNat
@@ -116,6 +136,11 @@ are irrelevant to every related source state because its Mach comparison is forg
 inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
   | movRR {n s d r} : ExecX86 n s ⟨0, true, [0x89], r, some (.reg d), []⟩
       ((s.write d (s.r r.toNat)).adv n)
+  | ucomisd {n s a b} : ExecX86 n s ⟨0x66, false, [0x0F, 0x2E], a, some (.reg b), []⟩
+      (({ s with flags := x86FloatFlags (F64.compareWords (s.xmm a) (s.xmm b)) }).adv n)
+  | subSDNonfiniteSelf {n s d r nan} : s.xmm d = s.xmm r →
+      ¬ F64.finite (s.xmm d) → F64.isNaN nan →
+      ExecX86 n s ⟨0xF2, false, [0x0F, 0x5C], d, some (.reg r), []⟩ ((s.writeXmm d nan).adv n)
   | floatSD {n s op d r} : F64.binEnabled op (s.xmm d) (s.xmm r) →
       ExecX86 n s ⟨0xF2, false, [0x0F, sdOpcode op], d, some (.reg r), []⟩
         ((s.writeXmm d (F64.binWord op (s.xmm d) (s.xmm r))).adv n)
@@ -174,6 +199,9 @@ inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
   | shift {n s op d amt} :
       ExecX86 n s ⟨0, true, [0xC1], (shiftDigit op).bv.setWidth 4, some (.reg d), [amt]⟩
         ((s.shift op d amt).adv n)
+  | call {n s a b c d t} : x86Target s.pc n (le32val a b c d) = some t →
+      ExecX86 n s ⟨0, false, [0xE8], 0, none, [a, b, c, d]⟩ (s.call n t)
+  | ret {s} : ExecX86 1 s ⟨0, false, [0xC3], 0, none, []⟩ s.ret
   | jmp {n s a b c d t} : x86Target s.pc n (le32val a b c d) = some t →
       ExecX86 n s ⟨0, false, [0xE9], 0, none, [a, b, c, d]⟩ { s with pc := t }
   | jccTaken {n s cc a b c d t} : cc.toNat < 16 → x86CondHolds s.flags cc = some true →

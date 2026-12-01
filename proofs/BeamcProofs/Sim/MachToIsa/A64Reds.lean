@@ -50,8 +50,9 @@ private theorem exec_keep_reds {s i s'} (he : ExecA64 s i s') (hi : a64WrittenRe
   cases he
   case ldStImmD | ldStUnscaledD | ldStRegD =>
     exact transferD_keep_reds _ _ _ _
-  case fmovDD | fmovDX | scvtf | fpBin | fsqrt =>
+  case fmovDD | fmovDX | scvtf | fpBin | fsqrt | fsubNonfiniteSelf =>
     exact wd_keep_reds _ _ _
+  case branchLink => simp [A64St.wz, Function.update]
   case fmovXD | fcvtzs =>
     exact wz_keep_reds _ _ _ (fun h => hi (congrArg some h))
   all_goals
@@ -102,7 +103,7 @@ private theorem a64_check_debits (code : List Std.U8) (s : A64St) (c : Nat) (s' 
   have hb : b.toInt = imm.toNat := by
     rw [BitVec.toInt_setWidth]
     have hx := imm.isLt
-    apply Int.bmod_eq_of_le <;> norm_num at * <;> omega
+    apply Int.bmod_eq_of_le <;> norm_num at *; omega
   have hc := condHolds_sub .Le a b (a.sle b) rfl
   change false = condHolds (subFlags a b) 13 at hn
   have hlt : b.toInt < a.toInt := by

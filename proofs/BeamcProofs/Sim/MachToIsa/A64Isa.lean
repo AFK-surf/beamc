@@ -7,6 +7,7 @@ stuck.
 -/
 import BeamcProofs.EncodeAArch64.LeaAlu
 import BeamcProofs.Sim.MachToIsa
+import BeamcProofs.Sim.MachToIsa.FloatCompare
 
 open Aeneas Aeneas.Std
 
@@ -70,6 +71,13 @@ def logicOp (opc : BitVec 2) (a b : BitVec 64) : BitVec 64 :=
   | 2 => a ^^^ b
   | _ => a &&& b
 
+/-- FCMP's NZCV values for each IEEE result. -/
+def a64FloatFlags : F64.Comparison → NZCV
+  | .less => ⟨true, false, false, false⟩
+  | .equal => ⟨false, true, true, false⟩
+  | .greater => ⟨false, false, true, false⟩
+  | .unordered => ⟨false, false, true, true⟩
+
 /-- Branch target `pc + 4·sext(imm)` (stuck if negative). -/
 def brTarget (pc : Nat) (off : Int) : Option Nat :=
   if 0 ≤ (pc : Int) + 4 * off then some ((pc : Int) + 4 * off).toNat else none
@@ -122,6 +130,10 @@ inductive ExecA64 : A64St → Inst → A64St → Prop where
         (s.transferD load rt (s.rsp rn + off.signExtend 64)).adv
   | ldStRegD {s load rt rn rm} :
       ExecA64 s (.ldStReg load true rt rn rm) (s.transferD load rt (s.rsp rn + s.rz rm)).adv
+  | fcmp {s a b} : ExecA64 s (.fcmp a b)
+      ((s.setF (a64FloatFlags (F64.compareWords (s.d a) (s.d b)))).adv)
+  | fsubNonfiniteSelf {s d a nan} : ¬ F64.finite (s.d a) → F64.isNaN nan →
+      ExecA64 s (.fpBin (fpOpcode .Sub) d a a) (s.wd d nan).adv
   | fpBin {s op rd rn rm} : F64.binEnabled op (s.d rn) (s.d rm) →
       ExecA64 s (.fpBin (fpOpcode op) rd rn rm)
         (s.wd rd (F64.binWord op (s.d rn) (s.d rm))).adv
@@ -140,6 +152,9 @@ inductive ExecA64 : A64St → Inst → A64St → Prop where
         (s.wz rd (if signed then (s.rz rn).sshiftRight n.toNat else s.rz rn >>> n.toNat)).adv
   | branch {s imm26 t} : brTarget s.pc imm26.toInt = some t →
       ExecA64 s (.branch false imm26) { s with pc := t }
+  | branchLink {s imm26 t} : brTarget s.pc imm26.toInt = some t →
+      ExecA64 s (.branch true imm26) { s.wz 30 (BitVec.ofNat 64 (s.pc + 4)) with pc := t }
+  | ret {s} : ExecA64 s .ret { s with pc := (s.x 30).toNat }
   | bcondTaken {s cond imm19 t} : condHolds s.nzcv cond = true →
       brTarget s.pc imm19.toInt = some t → ExecA64 s (.bcond cond imm19) { s with pc := t }
   | bcondNot {s cond imm19} : condHolds s.nzcv cond = false →
@@ -167,7 +182,7 @@ theorem fetch32_le32 (pre post : List Std.U8) (w : BitVec 32) :
     List.getElem?_cons_zero, List.getElem?_cons_succ]
   congr 1
   apply BitVec.eq_of_getLsbD_eq; intro j hj
-  simp only [BitVec.getLsbD_append, BitVec.getLsbD_setWidth, BitVec.getLsbD_ushiftRight]
+  simp only [BitVec.getLsbD_append]
   interval_cases j <;> simp
 
 end BeamcProofs.Sim

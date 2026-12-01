@@ -1,5 +1,6 @@
 /- Scalar conversions and bit-preserving FMOV between the scalar double and integer register files. -/
 import BeamcProofs.Sim.MachToIsa.A64BlockMemory
+import BeamcProofs.Sim.MachToIsa.A64Cond
 import BeamcProofs.EncodeAArch64.Float
 
 open Aeneas Aeneas.Std Result
@@ -93,5 +94,46 @@ theorem a64_float_sqrt_block {w d a} (hd : A64Fpr d.val) (ha : A64Fpr a.val)
     refine ⟨_, ExecA64.fsqrt hvalid, rfl, ?_⟩
     simpa only [RegsRel, effOp, A64St.adv, A64St.wd, d_reg5 d hd, d_rel h ha] using
       rel_write_keep h (.inr hd) (F64.sqrtWord (m.regs a.val))
+
+theorem a64_float_condition {order : F64.Comparison} {c : mach.Cond} {r : Bool}
+    (h : order.condition c = some r) : condHolds (a64FloatFlags order) (condBits c) = r := by
+  cases order <;> cases c <;> simp [F64.Comparison.condition] at h <;> cases h <;> decide
+
+/-- The extracted comparison leaves the operand registers intact and sets the
+Arm condition consumed by the floating branch or CSET. -/
+theorem a64_emit_float_cmp (e : A64Emitter) (st : OpsState)
+    (ops : Slice mach.MachOp) (i : Std.Usize) (pb : Std.U32) (a b : Std.U8)
+    (hop : ops.val[i.val]? = some (.FloatCmp a b)) (ha : A64Fpr a.val) (hb : A64Fpr b.val)
+    (bound : e.buf.val.length + 4 ≤ U32.max) :
+    ∃ e' w, encode.aarch64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
+      e'.buf.val = e.buf.val ++ le32 w ∧
+      ∀ code (s : A64St) (m : MState), CodeAt code s.pc [w] → RegsRel m s →
+        let order := F64.compareWords (m.regs a.val) (m.regs b.val)
+        let next := (s.setF (a64FloatFlags order)).adv
+        (a64LTS code).step s none next ∧
+          ∀ c r, order.condition c = some r → condHolds next.nzcv (condBits c) = r := by
+  obtain ⟨e', w, he, hb', dec⟩ := float_emit_op_spec e st ops i pb _ _ hop rfl bound
+  refine ⟨e', w, he, hb', ?_⟩
+  intro code s m atPC related order next
+  refine ⟨?_, fun _ _ h => a64_float_condition h⟩
+  have step := a64_step (codeAt_head atPC) dec ExecA64.fcmp
+  simpa only [next, order, d_rel related ha, d_rel related hb] using step
+
+/-- The selector's self-subtraction sets the scratch D register to positive
+zero for a finite operand and to a NaN for any nonfinite operand. -/
+theorem a64_run_self_difference {code s w} (dst src : Reg)
+    (atPC : CodeAt code s.pc [w])
+    (dec : decodeA64 w = some (.fpBin (fpOpcode .Sub) dst src src)) :
+    ∃ result, F64.SelfDifference (s.d src) result ∧
+      (a64LTS code).step s none (s.wd dst result).adv := by
+  by_cases finite : F64.finite (s.d src)
+  · refine ⟨0, by simp [F64.SelfDifference, finite], ?_⟩
+    have enabled : F64.binEnabled .Sub (s.d src) (s.d src) := ⟨finite, finite, trivial⟩
+    have step := a64_step (codeAt_head atPC) dec (ExecA64.fpBin enabled)
+    simpa only [F64.binWord_sub_self] using step
+  · let nan : BitVec 64 := 0x7FF8000000000000
+    have hnan : F64.isNaN nan := by decide
+    exact ⟨nan, by simpa [F64.SelfDifference, finite] using hnan,
+      a64_step (codeAt_head atPC) dec (ExecA64.fsubNonfiniteSelf finite hnan)⟩
 
 end BeamcProofs.Sim
