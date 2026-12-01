@@ -2308,6 +2308,15 @@ fn b_port_connect(p: &mut Process, a: &[Eterm]) -> BifResult {
     Ok(Eterm::TRUE)
 }
 
+fn b_counters_new(p: &mut Process, args: &[Eterm]) -> BifResult {
+    // OTP accepts an empty option list or a single backend selection.
+    let options = args[1];
+    if options.is_cons() && !options.tail().is_nil() {
+        return Err(Exc::badarg());
+    }
+    bif_ext::counters_new(p, args)
+}
+
 // ------------------------------------------------------------------------------------------
 // Registry
 // ------------------------------------------------------------------------------------------

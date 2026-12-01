@@ -90,7 +90,7 @@ macro_rules! closed_world_overrides {
             "counters":"add"/3 => bif_ext::counters_add,
             "counters":"get"/2 => bif_ext::counters_get,
             "counters":"info"/1 => bif_ext::counters_info,
-            "counters":"new"/2 => bif_ext::counters_new,
+            "counters":"new"/2 => b_counters_new,
             "counters":"put"/3 => bif_ext::counters_put,
             "counters":"sub"/3 => bif_ext::counters_sub,
             "init":"fetch_loaded"/0 => code_reg::fetch_loaded;
