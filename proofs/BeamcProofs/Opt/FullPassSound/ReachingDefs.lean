@@ -273,8 +273,42 @@ theorem returnValues_register_effect (before : State World) (values : List FullV
     obtain ⟨_, rfl⟩ := takes
     exact ⟨rfl, rfl, RegisterEffect.writeMany written⟩
 
+private theorem unwind_to_caller (process : Process World) (exc : Exception)
+    (current : Frame) (discarded : List Continuation) (saved : Continuation)
+    (callers : List Continuation) (handler : Handler) (remaining : List Handler)
+    (currentEmpty : current.handlers = [])
+    (empty : ∀ frame ∈ discarded, frame.frame.handlers = [])
+    (installed : saved.frame.handlers = handler :: remaining) :
+    unwind process exc current (discarded ++ saved :: callers) =
+      .next [] ⟨{ saved.frame with
+        point := { saved.frame.point with pc := handler.target }
+        handlers := remaining
+        caught := some (handler, exc) }, callers, process⟩ := by
+  induction discarded generalizing current with
+  | nil =>
+    simp only [List.nil_append, unwind, currentEmpty]
+    rw [unwind.eq_def]
+    simp only [installed]
+  | cons frame discarded ih =>
+    simp only [List.cons_append, unwind, currentEmpty]
+    exact ih frame.frame (empty frame (by simp)) (fun inner found => empty inner (by simp [found]))
+
+private theorem resume_exception_effect {before after callee : State World} {saved : Continuation}
+    (stack : callee.stack = discarded ++ saved :: before.stack)
+    (frame : saved.frame = before.advance.frame)
+    (currentEmpty : callee.frame.handlers = [])
+    (empty : ∀ frame ∈ discarded, frame.frame.handlers = [])
+    (installed : saved.frame.handlers = handler :: remaining)
+    (raised : callee.raise exc = .next trace after) :
+    before.currentModule = after.currentModule ∧ after.frame.point.pc = handler.target ∧
+      RegisterEffect before.frame.regs after.frame.regs [] := by
+  rw [State.raise, stack, unwind_to_caller _ _ _ _ _ _ _ _ currentEmpty empty installed] at raised
+  obtain ⟨_, rfl⟩ := TracedStep.next.inj raised
+  rw [frame]
+  exact ⟨rfl, rfl, RegisterEffect.nil _⟩
+
 /-- A local step or a successful return transfers definitions within one
-activation. The return uses the caller's saved registers, not the callee's. -/
+activation. Returns and unwinds both start from the saved caller frame. -/
 inductive FunctionTransfer (runtime : Runtime World) (program : Program) :
     State World → State World → List Nat → Prop where
   | step : ssaLocalStep runtime program before = .next trace after →
@@ -284,6 +318,11 @@ inductive FunctionTransfer (runtime : Runtime World) (program : Program) :
       callee.stack = saved :: before.stack → saved.frame = before.advance.frame →
       returnValues callee values = .next trace after →
       FunctionTransfer runtime program before after (saved.workerDsts.getD [saved.dst])
+  | exception {callee : State World} {saved : Continuation} :
+      callee.stack = discarded ++ saved :: before.stack → saved.frame = before.advance.frame →
+      callee.frame.handlers = [] → (∀ frame ∈ discarded, frame.frame.handlers = []) →
+      saved.frame.handlers = handler :: remaining → callee.raise exc = .next trace after →
+      FunctionTransfer runtime program before after []
 
 theorem FunctionTransfer.registers {runtime : Runtime World} {program : Program}
     (transfer : FunctionTransfer runtime program before after writes) :
@@ -294,6 +333,8 @@ theorem FunctionTransfer.registers {runtime : Runtime World} {program : Program}
     have effect := (returnValues_register_effect _ _ stack returned).2.2
     rw [frame] at effect
     exact effect
+  | exception stack frame currentEmpty empty installed raised =>
+    exact (resume_exception_effect stack frame currentEmpty empty installed raised).2.2
 
 theorem FunctionTransfer.module {runtime : Runtime World} {program : Program}
     (transfer : FunctionTransfer runtime program before after writes) :
@@ -304,6 +345,8 @@ theorem FunctionTransfer.module {runtime : Runtime World} {program : Program}
     have point := (returnValues_register_effect _ _ stack returned).1
     rw [frame] at point
     exact (congrArg Point.modAtom point).symm
+  | exception stack frame currentEmpty empty installed raised =>
+    exact (resume_exception_effect stack frame currentEmpty empty installed raised).1
 
 /-- Concrete, scoped function transitions carry the dataflow
 facts used by the optimizers. -/
@@ -741,6 +784,27 @@ theorem FunctionRun.resumeAtCall {runtime : Runtime World} {program : Program}
   change after.frame.point.pc = before.frame.point.pc + 1 at point
   exact run.take (.resumed stack frame returned) (by
     simpa only [FunctionCfg.edge, FunctionCfg.ofProgram, lookup, point] using continuation)
+
+/-- An exception from a callee resumes the caller's saved definition walk
+at its handler. The unwind changes handler state but writes no registers. -/
+theorem FunctionRun.resumeAtHandler {runtime : Runtime World} {program : Program}
+    {modAtom entry limit : Nat} {handlers : List Nat}
+    {before after callee : State World} {saved : Continuation} {handler : Handler}
+    (run : FunctionRun (FunctionCfg.ofProgram program modAtom entry limit handlers)
+      runtime program process args callers before)
+    (lookup : (program.blocks modAtom)[before.frame.point.pc]? = some (.control term))
+    (handlerEdge : (handler.target, []) ∈ controlSuccessors before.frame.point.pc handlers term)
+    (stack : callee.stack = discarded ++ saved :: before.stack)
+    (frame : saved.frame = before.advance.frame)
+    (currentEmpty : callee.frame.handlers = [])
+    (empty : ∀ frame ∈ discarded, frame.frame.handlers = [])
+    (installed : saved.frame.handlers = handler :: remaining)
+    (raised : callee.raise exc = .next trace after) :
+    FunctionRun (FunctionCfg.ofProgram program modAtom entry limit handlers)
+      runtime program process args callers after := by
+  have point := (resume_exception_effect stack frame currentEmpty empty installed raised).2.1
+  exact run.take (.exception stack frame currentEmpty empty installed raised) (by
+    simpa only [FunctionCfg.edge, FunctionCfg.ofProgram, lookup, point] using handlerEdge)
 
 theorem FunctionCfg.ofProgram_step (runtime : Runtime World) (program : Program)
     (modAtom entry limit : Nat) (handlerTargets : List Nat)
