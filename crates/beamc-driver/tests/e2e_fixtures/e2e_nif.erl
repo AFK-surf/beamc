@@ -1,5 +1,6 @@
 -module(e2e_nif).
 -export([main/0, load/1, add/2, reverse_bin/1, describe/1, notify/1, boom/0]).
+-export([load_mfa/3, load_fun/2, load_apply/1]).
 -nifs([add/2, reverse_bin/1, describe/1, notify/1, boom/0]).
 
 add(_A, _B) -> erlang:nif_error(not_loaded).
@@ -13,6 +14,15 @@ load(Path) ->
         {error, {reload, _}} -> ok;
         Result -> Result
     end.
+
+load_mfa(Module, Function, Path) ->
+    Module:Function(Path, 0).
+
+load_fun(Load, Path) ->
+    Load(Path, 0).
+
+load_apply(Args) ->
+    erlang:apply(erlang, load_nif, Args).
 
 main() ->
     Path = os:getenv("E2E_NIF_PATH"),

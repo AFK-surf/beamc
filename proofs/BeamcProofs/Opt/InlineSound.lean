@@ -1,10 +1,6 @@
 /-
-Module provenance for static BIF sites. Every copy must pass the guard against the current
-callee body. A TailCallBif copied as a CallBif keeps its target and argument count.
-
-Dynamic CallApply and CallFun can reach the loader through the runtime resolver. The static
-scan does not recognize these executions. The resolved-event lemma states that premise
-explicitly.
+The extracted guard preserves module provenance for a resolved loader call across
+any number of copies. It checks the current callee body at every hop.
 -/
 import BeamcProofs.Opt.InlineGuard
 
@@ -13,79 +9,97 @@ open Aeneas Aeneas.Std Result
 namespace BeamcProofs.Opt.Inline
 open BeamcCore.Opt
 
-def HasStaticBif (fn : ssa.SsaFunction) (target : BifTarget) : Prop :=
-  ∃ b ∈ fn.blocks.val, termBif b.term = some target ∨
-    ∃ i ∈ b.instrs.val, instrBif i = some target
+/-- Conservative classification of BIFs reached at a resolver entry. Dynamic MFA
+and fun sites, and the two apply BIFs, allow any resolved BIF target. This includes
+arbitrarily many apply indirections without making assumptions about their operands. -/
+inductive ResolvesBif (atoms : Slice String) : CallSite → BifTarget → Prop where
+  | direct (target : BifTarget) : ResolvesBif atoms (.bif target) target
+  | applyBif {entry result : BifTarget} (h : entry.isApply atoms = true) :
+      ResolvesBif atoms (.bif entry) result
+  | apply (target : BifTarget) : ResolvesBif atoms .apply target
+  | closure (target : BifTarget) : ResolvesBif atoms .closure target
 
-theorem HasStaticBif.hasLoadNif {atoms : Slice String} {fn : ssa.SsaFunction} {target : BifTarget}
-    (h : HasStaticBif fn target) (hs : target.isCallerModSensitive atoms = true) :
-    HasLoadNif atoms fn := by
+theorem ResolvesBif.mayLoadNif {atoms : Slice String} {site : CallSite} {target : BifTarget}
+    (resolved : ResolvesBif atoms site target) (sensitive : target.isCallerModSensitive atoms = true) :
+    site.mayLoadNif atoms = true := by
+  cases resolved with
+  | direct => simp [CallSite.mayLoadNif, sensitive]
+  | applyBif dispatch => simp [CallSite.mayLoadNif, dispatch]
+  | apply | closure => rfl
+
+def HasCallSite (fn : ssa.SsaFunction) (site : CallSite) : Prop :=
+  ∃ b ∈ fn.blocks.val, termCallSite b.term = some site ∨
+    ∃ i ∈ b.instrs.val, instrCallSite i = some site
+
+theorem HasCallSite.hasLoadNif {atoms : Slice String} {fn : ssa.SsaFunction} {site : CallSite}
+    (h : HasCallSite fn site) (sensitive : site.mayLoadNif atoms = true) : HasLoadNif atoms fn := by
   obtain ⟨b, hb, ht | ⟨i, hi, ht⟩⟩ := h
-  · exact ⟨b, hb, .inl (by simpa [termLoadsNif, ht] using hs)⟩
-  · exact ⟨b, hb, .inr ⟨i, hi, by simpa [instrLoadsNif, ht] using hs⟩⟩
+  · exact ⟨b, hb, .inl (by simpa [termLoadsNif, ht] using sensitive)⟩
+  · exact ⟨b, hb, .inr ⟨i, hi, by simpa [instrLoadsNif, ht] using sensitive⟩⟩
 
-/-- Operand renaming changes value IDs at a static call without changing its
-target or arity. -/
+/-- Operand renaming preserves a static call's target and arity. Dynamic call
+classification is independent of its value IDs. -/
 theorem renamed_call_target (dst dst' : ssa.ValId) (m f : Std.U32)
     (args args' : alloc.vec.Vec ssa.ValId) (exc exc' : Option ssa.BlockId)
     (arity : args'.val.length = args.val.length) :
-    instrBif (.CallBif dst' m f args' exc') = instrBif (.CallBif dst m f args exc) := by
-  simp [instrBif, arity]
+    instrCallSite (.CallBif dst' m f args' exc') = instrCallSite (.CallBif dst m f args exc) := by
+  simp [instrCallSite, arity]
 
-/-- Turning a tail BIF into a BIF followed by a continuation edge preserves the
-static target used by the guard. -/
+/-- Rewriting tail calls with a continuation preserves the resolver entry. -/
 theorem tail_to_call_target (dst : ssa.ValId) (m f : Std.U32)
     (args args' : alloc.vec.Vec ssa.ValId) (arity : args'.val.length = args.val.length) :
-    instrBif (.CallBif dst m f args' none) = termBif (.TailCallBif m f args) := by
-  simp [instrBif, termBif, arity]
+    instrCallSite (.CallBif dst m f args' none) = termCallSite (.TailCallBif m f args) := by
+  simp [instrCallSite, termCallSite, arity]
 
-/-- Successful guard test from inline_site, using the current callee in each step. -/
+theorem tail_apply_to_call (dst m f m' f' : ssa.ValId) (args args' : alloc.vec.Vec ssa.ValId) :
+    instrCallSite (.CallApply dst m' f' args' none) = termCallSite (.TailCallApply m f args) := rfl
+
+theorem tail_fun_to_call (dst f f' : ssa.ValId) (args args' : alloc.vec.Vec ssa.ValId) :
+    instrCallSite (.CallFun dst f' args' none) = termCallSite (.TailCallFun f args) := rfl
+
+/-- A successful guard test at inline_site. -/
 def GuardAllows (atoms : Slice String) (callerMod : Std.U32) (callee : ssa.SsaFunction) : Prop :=
   callerMod = callee.mod_atom ∨ opt.inline.loads_nif callee atoms = ok false
 
 theorem GuardAllows.sameModule {atoms : Slice String} {callerMod : Std.U32}
-    {callee : ssa.SsaFunction} {target : BifTarget}
-    (h : GuardAllows atoms callerMod callee) (hc : HasStaticBif callee target)
-    (hs : target.isCallerModSensitive atoms = true) : callerMod = callee.mod_atom := by
-  rcases h with he | hg
-  · exact he
-  · exact False.elim ((loads_nif_false_iff atoms callee).mp hg (hc.hasLoadNif hs))
+    {callee : ssa.SsaFunction} (guard : GuardAllows atoms callerMod callee)
+    (hasLoader : HasLoadNif atoms callee) : callerMod = callee.mod_atom := by
+  rcases guard with same | scan
+  · exact same
+  · exact False.elim ((loads_nif_false_iff atoms callee).mp scan hasLoader)
 
-/-- Track one BIF occurrence through zero or more inlinings. Each callee is the
-current function containing the occurrence, so prior copies cannot evade a later check. -/
-inductive CopiedBif (atoms : Slice String) (target : BifTarget)
+/-- The source and each successive callee contain the same resolver entry kind.
+The caller after each copy is used as the callee for the next hop. -/
+inductive CopiedCall (atoms : Slice String) (site : CallSite)
     (source : ssa.SsaFunction) : ssa.SsaFunction → Prop where
-  | original (h : HasStaticBif source target) : CopiedBif atoms target source source
+  | original (h : HasCallSite source site) : CopiedCall atoms site source source
   | copied {callee caller : ssa.SsaFunction} :
-      CopiedBif atoms target source callee → HasStaticBif caller target →
-      GuardAllows atoms caller.mod_atom callee → CopiedBif atoms target source caller
+      CopiedCall atoms site source callee → HasCallSite caller site →
+      GuardAllows atoms caller.mod_atom callee → CopiedCall atoms site source caller
 
-theorem CopiedBif.present {atoms : Slice String} {target : BifTarget}
-    {source current : ssa.SsaFunction} (h : CopiedBif atoms target source current) :
-    HasStaticBif current target := by
-  cases h with
-  | original hs => exact hs
-  | copied _ hp _ => exact hp
+theorem CopiedCall.present {atoms : Slice String} {site : CallSite}
+    {source current : ssa.SsaFunction} (copy : CopiedCall atoms site source current) :
+    HasCallSite current site := by
+  cases copy with
+  | original h => exact h
+  | copied _ h _ => exact h
 
-theorem CopiedBif.sameModule {atoms : Slice String} {target : BifTarget}
-    {source current : ssa.SsaFunction} (h : CopiedBif atoms target source current)
-    (hs : target.isCallerModSensitive atoms = true) :
+/-- Every copied dynamic resolver entry retains its module before resolution.
+The same holds for the static targets recognized by the guard. -/
+theorem CopiedCall.sameModuleOfGuardedSite {atoms : Slice String} {site : CallSite}
+    {source current : ssa.SsaFunction} (copy : CopiedCall atoms site source current)
+    (sensitive : site.mayLoadNif atoms = true) :
     current.mod_atom = source.mod_atom := by
-  induction h with
+  induction copy with
   | original => rfl
-  | copied prev _ guard ih => exact (guard.sameModule prev.present hs).trans ih
+  | copied prev _ guard ih =>
+    exact (guard.sameModule (prev.present.hasLoadNif sensitive)).trans ih
 
-/-- The module observations agree for sensitive resolved calls if each such call
-comes from a tracked static site. The premise excludes an indirect loader call
-inside a copied body when the runtime performs the resolution at that call site. -/
-theorem resolved_caller_module {atoms : Slice String} {target : BifTarget}
-    {source current : ssa.SsaFunction}
-    (noIndirectLoadNif : target.isCallerModSensitive atoms = true →
-      CopiedBif atoms target source current) :
-    (if target.isCallerModSensitive atoms then some current.mod_atom.val else none) =
-    (if target.isCallerModSensitive atoms then some source.mod_atom.val else none) := by
-  by_cases hs : target.isCallerModSensitive atoms = true
-  · simp only [hs, ↓reduceIte, (noIndirectLoadNif hs).sameModule hs]
-  · simp [hs]
+/-- Includes static BIFs, dynamic MFA/fun calls, and chains of apply dispatch. -/
+theorem CopiedCall.sameModule {atoms : Slice String} {site : CallSite} {target : BifTarget}
+    {source current : ssa.SsaFunction} (copy : CopiedCall atoms site source current)
+    (resolved : ResolvesBif atoms site target) (sensitive : target.isCallerModSensitive atoms = true) :
+    current.mod_atom = source.mod_atom :=
+  copy.sameModuleOfGuardedSite (resolved.mayLoadNif sensitive)
 
 end BeamcProofs.Opt.Inline

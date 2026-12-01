@@ -1,7 +1,6 @@
 /-
-Exact specification of the static NIF loader scan in opt::inline::loads_nif.
-The scanner covers CallBif and TailCallBif. Dynamic calls enter the runtime resolver
-and are outside the scan.
+Exact specification of the NIF loader scan in opt::inline::loads_nif.
+Dynamic MFA and fun calls can reach the loader, including through erlang:apply/2,3.
 -/
 import BeamcCore.Opt.Funs
 
@@ -10,12 +9,12 @@ open Aeneas Aeneas.Std Result ControlFlow
 namespace BeamcProofs.Opt.Inline
 open BeamcCore.Opt
 
-/-- Match a static BIF target by UTF-8 atom names in the current atom table. -/
-def isLoadNif (atoms : Slice String) (modAtom funAtom arity : Nat) : Bool :=
+/-- Match a static BIF by UTF-8 atom names in the current atom table. -/
+def isErlangBif (atoms : Slice String) (modAtom funAtom : Nat) (bifName : Str) : Bool :=
   match atoms.val[modAtom]?, atoms.val[funAtom]? with
   | some m, some f =>
     (beamc_core.utf8Bytes m == (toStr "erlang").val) &&
-    (beamc_core.utf8Bytes f == (toStr "load_nif").val) && decide (arity = 2)
+    (beamc_core.utf8Bytes f == bifName.val)
   | _, _ => false
 
 structure BifTarget where
@@ -24,26 +23,44 @@ structure BifTarget where
   arity : Nat
 
 def BifTarget.isCallerModSensitive (target : BifTarget) (atoms : Slice String) : Bool :=
-  isLoadNif atoms target.modAtom target.funAtom target.arity
+  isErlangBif atoms target.modAtom target.funAtom (toStr "load_nif") && decide (target.arity = 2)
 
-def instrBif : ssa.SsaInstr → Option BifTarget
-  | .CallBif _ m f args _ => some ⟨m.val, f.val, args.val.length⟩
+def BifTarget.isApply (target : BifTarget) (atoms : Slice String) : Bool :=
+  isErlangBif atoms target.modAtom target.funAtom (toStr "apply") &&
+    (decide (target.arity = 2) || decide (target.arity = 3))
+
+/-- Value IDs can change during inlining. The resolver kind and static target are stable. -/
+inductive CallSite where
+  | bif (target : BifTarget)
+  | apply
+  | closure
+
+def CallSite.mayLoadNif (atoms : Slice String) : CallSite → Bool
+  | .bif target => target.isCallerModSensitive atoms || target.isApply atoms
+  | .apply | .closure => true
+
+def instrCallSite : ssa.SsaInstr → Option CallSite
+  | .CallBif _ m f args _ => some (.bif ⟨m.val, f.val, args.val.length⟩)
+  | .CallApply .. => some .apply
+  | .CallFun .. => some .closure
   | _ => none
 
-def termBif : ssa.SsaTerm → Option BifTarget
-  | .TailCallBif m f args => some ⟨m.val, f.val, args.val.length⟩
+def termCallSite : ssa.SsaTerm → Option CallSite
+  | .TailCallBif m f args => some (.bif ⟨m.val, f.val, args.val.length⟩)
+  | .TailCallApply .. => some .apply
+  | .TailCallFun .. => some .closure
   | _ => none
 
 def instrLoadsNif (atoms : Slice String) (i : ssa.SsaInstr) : Bool :=
-  ((instrBif i).map (·.isCallerModSensitive atoms)).getD false
+  ((instrCallSite i).map (CallSite.mayLoadNif atoms)).getD false
 
 def termLoadsNif (atoms : Slice String) (t : ssa.SsaTerm) : Bool :=
-  ((termBif t).map (·.isCallerModSensitive atoms)).getD false
+  ((termCallSite t).map (CallSite.mayLoadNif atoms)).getD false
 
 def blockLoadsNif (atoms : Slice String) (b : ssa.SsaBlock) : Bool :=
   termLoadsNif atoms b.term || b.instrs.val.any (instrLoadsNif atoms)
 
-/-- Existence of a static ordinary or tail call to erlang:load_nif/2. -/
+/-- Existence of an ordinary or tail call that may execute the loader in this module. -/
 def HasLoadNif (atoms : Slice String) (fn : ssa.SsaFunction) : Prop :=
   ∃ b ∈ fn.blocks.val, termLoadsNif atoms b.term = true ∨
     ∃ i ∈ b.instrs.val, instrLoadsNif atoms i = true
@@ -95,18 +112,25 @@ private theorem remaining_any_step {α : Type} (xs : List α) (p : α → Bool) 
   rw [List.drop_eq_getElem_cons hi]
   rfl
 
-private theorem is_load_nif_eq (atoms : Slice String) (m f : Std.U32) (arity : Std.Usize) :
-    opt.inline.is_load_nif atoms m f arity = ok (isLoadNif atoms m.val f.val arity.val) := by
-  have ha : (arity = 2#usize) ↔ arity.val = 2 := by
+private theorem bif_may_load_nif_eq (atoms : Slice String) (m f : Std.U32) (arity : Std.Usize) :
+    opt.inline.bif_may_load_nif atoms m f arity =
+      ok (CallSite.mayLoadNif atoms (.bif ⟨m.val, f.val, arity.val⟩)) := by
+  have ha2 : (arity = 2#usize) ↔ arity.val = 2 := by
+    constructor
+    · rintro rfl
+      rfl
+    · intro h
+      exact UScalar.eq_of_val_eq h
+  have ha3 : (arity = 3#usize) ↔ arity.val = 3 := by
     constructor
     · rintro rfl
       rfl
     · intro h
       exact UScalar.eq_of_val_eq h
   have hcast (x : Std.U32) : (UScalar.cast .Usize x).val = x.val := by simp
-  simp only [opt.inline.is_load_nif, lift, bind_ok, core.slice.Slice.get,
-    core.slice.index.Usize.get, Slice.getElem?_Usize_eq,
-    hcast, isLoadNif]
+  simp only [opt.inline.bif_may_load_nif, lift, bind_ok, core.slice.Slice.get,
+    core.slice.index.Usize.get, Slice.getElem?_Usize_eq, hcast, CallSite.mayLoadNif,
+    BifTarget.isCallerModSensitive, BifTarget.isApply, isErlangBif]
   cases hm : atoms.val[m.val]? with
   | none => rfl
   | some modName =>
@@ -114,28 +138,27 @@ private theorem is_load_nif_eq (atoms : Slice String) (m f : Std.U32) (arity : S
     | none => rfl
     | some funName =>
       simp only [BeamcCore.Opt.alloc.string.String.Insts.CoreCmpPartialEqStr.eq,
-        _root_.alloc.string.String.Insts.CoreCmpPartialEqStr.eq, bind_ok]
-      by_cases hmod : (beamc_core.utf8Bytes modName == (toStr "erlang").val) = true
-      · by_cases hfun : (beamc_core.utf8Bytes funName == (toStr "load_nif").val) = true
-        · simp [hmod, hfun, ha]
-        · simp [hmod, hfun]
-      · simp [hmod]
+        _root_.alloc.string.String.Insts.CoreCmpPartialEqStr.eq, bind_ok, ha2, ha3]
+      cases hmName : (beamc_core.utf8Bytes modName == (toStr "erlang").val) <;>
+        cases hfNif : (beamc_core.utf8Bytes funName == (toStr "load_nif").val) <;>
+        cases hfApply : (beamc_core.utf8Bytes funName == (toStr "apply").val) <;>
+        by_cases hTwo : arity.val = 2 <;> by_cases hThree : arity.val = 3 <;> simp_all
 
 private theorem instr_loads_nif_eq (i : ssa.SsaInstr) (atoms : Slice String) :
     opt.inline.instr_loads_nif i atoms = ok (instrLoadsNif atoms i) := by
   cases i <;> try rfl
   case CallBif dst m f args exc =>
-    simpa only [opt.inline.instr_loads_nif, instrLoadsNif, instrBif, Option.map_some,
-      Option.getD_some, BifTarget.isCallerModSensitive, alloc.vec.Vec.len_val] using
-      is_load_nif_eq atoms m f (alloc.vec.Vec.len args)
+    simpa only [opt.inline.instr_loads_nif, instrLoadsNif, instrCallSite, Option.map_some,
+      Option.getD_some, alloc.vec.Vec.len_val] using
+      bif_may_load_nif_eq atoms m f (alloc.vec.Vec.len args)
 
 private theorem term_loads_nif_eq (t : ssa.SsaTerm) (atoms : Slice String) :
     opt.inline.term_loads_nif t atoms = ok (termLoadsNif atoms t) := by
   cases t <;> try rfl
   case TailCallBif m f args =>
-    simpa only [opt.inline.term_loads_nif, termLoadsNif, termBif, Option.map_some,
-      Option.getD_some, BifTarget.isCallerModSensitive, alloc.vec.Vec.len_val] using
-      is_load_nif_eq atoms m f (alloc.vec.Vec.len args)
+    simpa only [opt.inline.term_loads_nif, termLoadsNif, termCallSite, Option.map_some,
+      Option.getD_some, alloc.vec.Vec.len_val] using
+      bif_may_load_nif_eq atoms m f (alloc.vec.Vec.len args)
 
 private def scanBody {α : Type} (v : alloc.vec.Vec α) (test : α → Result Bool)
     (state : Bool × Std.Usize) : Result (ControlFlow (Bool × Std.Usize) Bool) := do

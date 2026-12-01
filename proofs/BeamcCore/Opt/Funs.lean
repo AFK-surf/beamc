@@ -7134,9 +7134,9 @@ def opt.facts.check_function
       facts.accepted bad n false 0#usize
   else ok (false, bad)
 
-/-- [beamc_core::opt::inline::is_load_nif]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 125:0-130:1 -/
-def opt.inline.is_load_nif
+/-- [beamc_core::opt::inline::bif_may_load_nif]:
+    Source: 'crates/beamc-core/src/opt/inline.rs', lines 125:0-135:1 -/
+def opt.inline.bif_may_load_nif
   (atoms : Slice String) (module : Std.U32) (function : Std.U32)
   (arity : Std.Usize) :
   Result Bool
@@ -7161,12 +7161,30 @@ def opt.inline.is_load_nif
         let b1 ←
           alloc.string.String.Insts.CoreCmpPartialEqStr.eq f (toStr "load_nif")
         if b1
-        then ok (arity = 2#usize)
-        else ok false
+        then
+          if arity = 2#usize
+          then ok true
+          else
+            let b2 ←
+              alloc.string.String.Insts.CoreCmpPartialEqStr.eq f (toStr
+                "apply")
+            if b2
+            then if arity = 2#usize
+                 then ok true
+                 else ok (arity = 3#usize)
+            else ok false
+        else
+          let b2 ←
+            alloc.string.String.Insts.CoreCmpPartialEqStr.eq f (toStr "apply")
+          if b2
+          then if arity = 2#usize
+               then ok true
+               else ok (arity = 3#usize)
+          else ok false
       else ok false
 
 /-- [beamc_core::opt::inline::instr_loads_nif]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 132:0-139:1 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs', lines 137:0-145:1 -/
 def opt.inline.instr_loads_nif
   (instr : ssa.SsaInstr) (atoms : Slice String) : Result Bool := do
   match instr with
@@ -7191,8 +7209,8 @@ def opt.inline.instr_loads_nif
   | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
   | ssa.SsaInstr.CallBif _ mod_atom fun_atom args _ =>
     let i := alloc.vec.Vec.len args
-    opt.inline.is_load_nif atoms mod_atom fun_atom i
-  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+    opt.inline.bif_may_load_nif atoms mod_atom fun_atom i
+  | ssa.SsaInstr.CallApply _ _ _ _ _ => ok true
   | ssa.SsaInstr.Send _ _ _ _ => ok false
   | ssa.SsaInstr.RecvPeek _ _ => ok false
   | ssa.SsaInstr.RecvWait _ _ => ok false
@@ -7202,11 +7220,11 @@ def opt.inline.instr_loads_nif
   | ssa.SsaInstr.Line _ => ok false
   | ssa.SsaInstr.ConstLiteral _ _ => ok false
   | ssa.SsaInstr.MakeFun _ _ _ => ok false
-  | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+  | ssa.SsaInstr.CallFun _ _ _ _ => ok true
   | ssa.SsaInstr.Prim _ _ _ _ => ok false
 
 /-- [beamc_core::opt::inline::term_loads_nif]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 141:0-148:1 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs', lines 147:0-155:1 -/
 def opt.inline.term_loads_nif
   (term : ssa.SsaTerm) (atoms : Slice String) : Result Bool := do
   match term with
@@ -7217,14 +7235,14 @@ def opt.inline.term_loads_nif
   | ssa.SsaTerm.Raise _ _ => ok false
   | ssa.SsaTerm.Unreachable => ok false
   | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
-  | ssa.SsaTerm.TailCallApply _ _ _ => ok false
-  | ssa.SsaTerm.TailCallFun _ _ => ok false
+  | ssa.SsaTerm.TailCallApply _ _ _ => ok true
+  | ssa.SsaTerm.TailCallFun _ _ => ok true
   | ssa.SsaTerm.TailCallBif mod_atom fun_atom args =>
     let i := alloc.vec.Vec.len args
-    opt.inline.is_load_nif atoms mod_atom fun_atom i
+    opt.inline.bif_may_load_nif atoms mod_atom fun_atom i
 
 /-- [beamc_core::opt::inline::block_loads_nif]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 153:4-156:5 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs', lines 160:4-163:5 -/
 @[rust_loop_body]
 def opt.inline.block_loads_nif_loop.body
   (v : alloc.vec.Vec ssa.SsaInstr) (atoms : Slice String) (found : Bool)
@@ -7246,7 +7264,7 @@ def opt.inline.block_loads_nif_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::inline::block_loads_nif]: loop 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 153:4-156:5 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs', lines 160:4-163:5 -/
 @[rust_loop]
 def opt.inline.block_loads_nif_loop
   (v : alloc.vec.Vec ssa.SsaInstr) (atoms : Slice String) (found : Bool)
@@ -7259,14 +7277,14 @@ def opt.inline.block_loads_nif_loop
     (found, i)
 
 /-- [beamc_core::opt::inline::block_loads_nif]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 150:0-158:1 -/
+    Source: 'crates/beamc-core/src/opt/inline.rs', lines 157:0-165:1 -/
 def opt.inline.block_loads_nif
   (block : ssa.SsaBlock) (atoms : Slice String) : Result Bool := do
   let found ← opt.inline.term_loads_nif block.term atoms
   opt.inline.block_loads_nif_loop block.instrs atoms found 0#usize
 
 /-- [beamc_core::opt::inline::loads_nif]: loop body 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 164:4-167:5
+    Source: 'crates/beamc-core/src/opt/inline.rs', lines 171:4-174:5
     Visibility: public -/
 @[rust_loop_body]
 def opt.inline.loads_nif_loop.body
@@ -7288,7 +7306,7 @@ def opt.inline.loads_nif_loop.body
   else ok (done found)
 
 /-- [beamc_core::opt::inline::loads_nif]: loop 0:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 164:4-167:5
+    Source: 'crates/beamc-core/src/opt/inline.rs', lines 171:4-174:5
     Visibility: public -/
 @[rust_loop]
 def opt.inline.loads_nif_loop
@@ -7300,7 +7318,7 @@ def opt.inline.loads_nif_loop
     (found, b)
 
 /-- [beamc_core::opt::inline::loads_nif]:
-    Source: 'crates/beamc-core/src/opt/inline.rs', lines 161:0-169:1
+    Source: 'crates/beamc-core/src/opt/inline.rs', lines 168:0-176:1
     Visibility: public -/
 @[reducible]
 def opt.inline.loads_nif
