@@ -1274,18 +1274,6 @@ pub fn monitor_node(p: &mut Process, x: &[Eterm]) -> BifResult {
 // Runtime services
 // ------------------------------------------------------------------------------------------
 
-/// `erlang:dt_spread_tag/1` (no dynamic tracing: always `true`).
-pub fn dt_spread_tag(_: &mut Process, x: &[Eterm]) -> BifResult {
-    bool_arg(x[0])?;
-    Ok(Eterm::TRUE)
-}
-
-/// Tracing tags are disabled in beamrt; restore the value returned by dt_spread_tag.
-pub fn dt_restore_tag(_: &mut Process, x: &[Eterm]) -> BifResult {
-    bool_arg(x[0])?;
-    Ok(Eterm::TRUE)
-}
-
 /// `init:get_arguments/0`: a standalone executable has no emulator flags.
 pub fn init_get_arguments(_: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(Eterm::NIL)

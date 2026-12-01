@@ -22,7 +22,10 @@ pub mod bif_apps;
 pub mod bif_ext;
 pub mod bignum;
 pub mod binary;
+mod closed_world_bifs;
+mod ddll;
 pub mod dist;
+mod erts_debug;
 pub mod ets;
 pub mod exports;
 pub mod float_fmt;
@@ -50,6 +53,7 @@ pub mod scheduler;
 mod scheduler_diag;
 pub mod stdio;
 pub mod term;
+mod trace;
 mod zlib;
 
 pub use process::{Proc, ProcessCtx};

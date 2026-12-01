@@ -380,6 +380,7 @@ pub struct Process {
     pub pending_bif: (usize, usize),
     /// NIF call in flight across a dirty-scheduler migration (`nif_bridge::call_nif_xregs`).
     pub nif_call: Option<Box<crate::nif::NifCall>>,
+    pub(crate) seq_trace: Option<Box<crate::trace::SeqTrace>>,
 }
 
 unsafe impl Send for Process {}
@@ -529,6 +530,7 @@ impl Process {
             context_switches: 0,
             pending_bif: (0, 0),
             nif_call: None,
+            seq_trace: None,
         }
     }
 

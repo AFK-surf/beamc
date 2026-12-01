@@ -1930,6 +1930,12 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     let cpus = std::thread::available_parallelism()
         .map(|x| x.get())
         .unwrap_or(1);
+    if item == crate::atom!("sequential_tracer") {
+        return crate::trace::seq_tracer_info(p, item);
+    }
+    if item == crate::atom!("dynamic_trace") {
+        return Ok(crate::atom!("none"));
+    }
     if item == crate::atom!("schedulers") || item == crate::atom!("schedulers_online") {
         return Ok(n(rt.schedulers.len()));
     }
@@ -2059,6 +2065,16 @@ fn b_raise(_: &mut Process, a: &[Eterm]) -> BifResult {
         class,
         reason: a[1],
     })
+}
+
+fn b_system_flag(p: &mut Process, args: &[Eterm]) -> BifResult {
+    if args[0] == crate::atom!("sequential_tracer") {
+        crate::trace::seq_tracer_set(args[1])
+    } else if args[0] == crate::atom!("reset_seq_trace") {
+        crate::trace::seq_reset(args[1])
+    } else {
+        crate::bif_apps::system_flag(p, args)
+    }
 }
 
 // ---- ports ----
@@ -2271,8 +2287,6 @@ bifs! {
     "erlang":"nodes"/0 => crate::bif_apps::nodes, "erlang":"nodes"/1 => crate::bif_apps::nodes,
     "erlang":"monitor_node"/2 => crate::bif_apps::monitor_node, "erlang":"monitor_node"/3 => crate::bif_apps::monitor_node,
     "erlang":"decode_packet"/3 => crate::packet::decode_packet,
-    "erlang":"dt_spread_tag"/1 => crate::bif_apps::dt_spread_tag,
-    "erlang":"dt_restore_tag"/1 => crate::bif_apps::dt_restore_tag,
     "erlang":"make_tuple"/3 => b_make_tuple,
     "erlang":"link"/2 => b_link, "erlang":"exit"/3 => b_exit2,
     "erlang":"exit_signal"/2 => b_exit_signal, "erlang":"exit_signal"/3 => b_exit_signal,
@@ -2336,10 +2350,92 @@ bifs! {
     "prim_file":"internal_native2name"/1 => crate::prim_file::native_to_name,
     "prim_file":"internal_normalize_utf8"/1 => crate::prim_file::normalize_utf8,
     "prim_file":"is_translatable"/1 => crate::prim_file::is_translatable,
-    "erlang":"statistics"/1 => crate::bif_apps::statistics, "erlang":"system_flag"/2 => crate::bif_apps::system_flag, "erlang":"get_keys"/1 => crate::bif_apps::get_keys1,
+    "erlang":"statistics"/1 => crate::bif_apps::statistics, "erlang":"system_flag"/2 => b_system_flag, "erlang":"get_keys"/1 => crate::bif_apps::get_keys1,
     "init":"get_arguments"/0 => crate::bif_apps::init_get_arguments, "init":"get_argument"/1 => crate::bif_apps::init_get_argument,
     "erts_internal":"mc_iterator"/1 => crate::bif_apps::mc_iterator, "erts_internal":"mc_refill"/1 => crate::bif_apps::mc_refill,
     "ets":"safe_fixtable"/2 => crate::bif_ext::ets_safe_fixtable,
+
+    "erts_debug":"same"/2 => crate::erts_debug::same,
+    "erts_debug":"flat_size"/1 => crate::erts_debug::size::<false>,
+    "erts_debug":"size_shared"/1 => crate::erts_debug::size::<true>,
+    "erts_debug":"copy_shared"/2 => crate::erts_debug::copy_shared,
+    "erts_debug":"unaligned_bitstring"/2 => crate::erts_debug::unaligned_bitstring,
+    "erts_debug":"map_info"/1 => crate::erts_debug::map_info,
+    "erts_debug":"dist_ext_to_term"/2 => crate::erts_debug::dist_ext_to_term,
+    "erts_debug":"dirty"/3 => crate::erts_debug::dirty,
+    "erts_debug":"dirty_cpu"/2 => crate::erts_debug::dirty_cpu,
+    "erts_debug":"dirty_io"/2 => crate::erts_debug::dirty_io,
+    "erts_debug":"set_internal_state"/2 => crate::erts_debug::set_internal_state,
+    "erts_debug":"get_internal_state"/1 => crate::erts_debug::get_internal_state,
+    "erts_debug":"instructions"/0 => crate::erts_debug::instructions,
+    "erts_debug":"interpreter_size"/0 => crate::erts_debug::interpreter_size,
+    "erts_debug":"breakpoint"/2 => crate::erts_debug::breakpoint,
+    "erts_debug":"disassemble"/1 => crate::erts_debug::disassemble,
+    "erts_debug":"lcnt_clear"/0 => crate::erts_debug::lcnt_disabled,
+    "erts_debug":"lcnt_collect"/0 => crate::erts_debug::lcnt_disabled,
+    "erlang":"trace_delivered"/1 => crate::trace::delivered,
+    "erlang":"trace_info"/2 => crate::trace::trace_info,
+    "erlang":"seq_trace"/2 => crate::trace::seq_trace,
+    "erlang":"seq_trace_info"/1 => crate::trace::seq_trace_info,
+    "erlang":"seq_trace_print"/1 => crate::trace::seq_trace_print,
+    "erlang":"seq_trace_print"/2 => crate::trace::seq_trace_print,
+    "erlang":"dt_get_tag"/0 => crate::trace::dt_get_tag,
+    "erlang":"dt_get_tag_data"/0 => crate::trace::dt_get_tag,
+    "erlang":"dt_put_tag"/1 => crate::trace::dt_get_tag,
+    "erlang":"dt_restore_tag"/1 => crate::trace::dt_restore_tag,
+    "erlang":"dt_spread_tag"/1 => crate::trace::dt_spread_tag,
+    "erlang":"dt_append_vm_tag_data"/1 => crate::trace::dt_tag_data,
+    "erlang":"dt_prepend_vm_tag_data"/1 => crate::trace::dt_tag_data,
+    "erlang":"system_profile"/0 => crate::trace::system_profile,
+    "erlang":"system_profile"/2 => crate::trace::system_profile,
+    "erts_internal":"trace"/3 => crate::trace::trace,
+    "erts_internal":"trace"/4 => crate::trace::trace,
+    "erts_internal":"trace_info"/3 => crate::trace::session_info,
+    "erts_internal":"trace_pattern"/3 => crate::trace::trace_pattern,
+    "erts_internal":"trace_pattern"/4 => crate::trace::trace_pattern,
+    "erts_internal":"trace_session_create"/3 => crate::trace::session_create,
+    "erts_internal":"trace_session_destroy"/1 => crate::trace::session_destroy,
+    "erts_internal":"system_monitor"/1 => crate::trace::system_monitor,
+    "erts_internal":"system_monitor"/3 => crate::trace::system_monitor,
+    "erts_trace_cleaner":"check"/0 => crate::trace::cleaner_check,
+    "erl_ddll":"loaded_drivers"/0 => crate::ddll::loaded_drivers,
+    "erl_ddll":"info"/2 => crate::ddll::info,
+    "erl_ddll":"format_error_int"/1 => crate::ddll::format_error,
+    "erl_ddll":"monitor"/2 => crate::ddll::monitor,
+    "erl_ddll":"demonitor"/1 => crate::ddll::demonitor,
+    "erl_ddll":"try_load"/3 => crate::ddll::try_load,
+    "erl_ddll":"try_unload"/2 => crate::ddll::try_unload,
+    "erts_debug":"lcnt_control"/1 => crate::closed_world_bifs::badarg,
+    "erts_debug":"lcnt_control"/2 => crate::closed_world_bifs::badarg,
+    "erts_trace_cleaner":"send_trace_clean_signal"/1 => crate::closed_world_bifs::notsup,
+    "erl_debugger":"supported"/0 => crate::closed_world_bifs::debugger_supported,
+    "erl_debugger":"instrumentations"/0 => crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"toggle_instrumentations"/1 => crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"register"/1 => crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"unregister"/2 => crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"whereis"/0 => crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"breakpoint"/3 => crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"breakpoints"/1 => crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"breakpoints"/3 => crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"stack_frames"/2 => crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"peek_stack_frame_slot"/4 => crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"xregs_count"/1 => crate::closed_world_bifs::debugger_disabled,
+    "erl_debugger":"peek_xreg"/3 => crate::closed_world_bifs::debugger_disabled,
+    "erlang":"check_old_code"/1 => crate::closed_world_bifs::no_old_code,
+    "erlang":"has_prepared_code_on_load"/1 => crate::closed_world_bifs::badarg,
+    "erlang":"call_on_load_function"/1 => crate::closed_world_bifs::badarg,
+    "erlang":"finish_after_on_load"/2 => crate::closed_world_bifs::badarg,
+    "erlang":"delete_module"/1 => crate::closed_world_bifs::no_old_code,
+    "erlang":"finish_loading"/1 => crate::closed_world_bifs::finish_loading,
+    "erts_internal":"prepare_loading"/2 => crate::closed_world_bifs::prepare_loading,
+    "erts_internal":"purge_module"/2 => crate::closed_world_bifs::notsup,
+    "erts_internal":"check_process_code"/1 => crate::closed_world_bifs::no_old_code,
+    "erts_internal":"check_dirty_process_code"/2 => crate::closed_world_bifs::notsup,
+    "erts_internal":"gather_alloc_histograms"/1 => crate::closed_world_bifs::notsup,
+    "erts_internal":"gather_carrier_info"/1 => crate::closed_world_bifs::notsup,
+    "erts_internal":"notify_breakpoint_hit"/3 => crate::closed_world_bifs::debugger_disabled,
+    "erts_literal_area_collector":"release_area_switch"/0 => crate::closed_world_bifs::notsup,
+    "erts_literal_area_collector":"send_copy_request"/3 => crate::closed_world_bifs::notsup,
 }
 
 /// Frozen open-addressing table `{M, F, Arity}` -> BIF index, built once. Every remote /
