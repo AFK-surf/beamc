@@ -3627,7 +3627,7 @@ def beam.split_chunks
             | some ce => ok (core.result.Result.Err ce)
 
 /-- [beamc_core::beam::reader::to_u32]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 252:0-258:1 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 265:0-271:1 -/
 def beam.reader.to_u32
   (v : Std.U64) («at» : Std.Usize) :
   Result (core.result.Result Std.U32 CompileError)
@@ -3639,6 +3639,49 @@ def beam.reader.to_u32
     ok (core.result.Result.Err ce)
   else let i1 ← lift (UScalar.cast .U32 v)
        ok (core.result.Result.Ok i1)
+
+/-- [beamc_core::beam::reader::wide_integer]: loop 0:
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 139:4-142:5 -/
+@[rust_loop]
+def beam.reader.wide_integer_loop
+  (bytes : Slice Std.U8) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i1 := Slice.len bytes
+  if i < i1
+  then
+    let i2 ← Slice.index_usize bytes i
+    let out1 ← alloc.vec.Vec.push out i2
+    let i3 ← i + 1#usize
+    beam.reader.wide_integer_loop bytes out1 i3
+  else ok out
+partial_fixpoint
+
+/-- [beamc_core::beam::reader::wide_integer]:
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 131:0-144:1 -/
+def beam.reader.wide_integer
+  (bytes : Slice Std.U8) (first : Std.Usize) (unsigned : Bool) :
+  Result beam.reader.RawVal
+  := do
+  let pad ←
+    if unsigned
+    then
+      do
+      let i ← Slice.index_usize bytes first
+      let i1 ← lift (i &&& 128#u8)
+      ok (i1 != 0#u8)
+    else ok false
+  let i := Slice.len bytes
+  let len ← i - first
+  let len1 ← if pad
+               then len + 1#usize
+               else ok len
+  let out := alloc.vec.Vec.with_capacity Std.U8 len1
+  let out1 ← if pad
+               then alloc.vec.Vec.push out 0#u8
+               else ok out
+  let out2 ← beam.reader.wide_integer_loop bytes out1 first
+  ok (beam.reader.RawVal.Big out2)
 
 /-- [beamc_core::beam::reader::{beamc_core::beam::reader::Reader<'a>}::remaining]:
     Source: 'crates/beamc-core/src/beam/reader.rs', lines 86:4-88:5
@@ -3696,7 +3739,7 @@ def beam.reader.Reader.u8
 @[global_simps, irreducible] def beam.reader.TAG_U : Std.U8 := 0#u8
 
 /-- [beamc_core::beam::reader::read_int_payload_at]: loop 0:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 192:8-203:9 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 207:8-218:9 -/
 @[rust_loop]
 def beam.reader.read_int_payload_at_loop0
   (r : beam.reader.Reader) (bytes : Slice Std.U8) (neg : Bool)
@@ -3734,7 +3777,7 @@ def beam.reader.read_int_payload_at_loop0
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_int_payload_at]: loop 1:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 208:12-211:13 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 223:12-226:13 -/
 @[rust_loop]
 def beam.reader.read_int_payload_at_loop1
   (bytes : Slice Std.U8) (v : Std.U64) (i : Std.Usize) : Result Std.U64 := do
@@ -3751,26 +3794,9 @@ def beam.reader.read_int_payload_at_loop1
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_int_payload_at]: loop 2:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 216:8-219:9 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 234:8-236:9 -/
 @[rust_loop]
 def beam.reader.read_int_payload_at_loop2
-  (bytes : Slice Std.U8) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
-  Result (alloc.vec.Vec Std.U8)
-  := do
-  let i1 := Slice.len bytes
-  if i < i1
-  then
-    let i2 ← Slice.index_usize bytes i
-    let out1 ← alloc.vec.Vec.push out i2
-    let i3 ← i + 1#usize
-    beam.reader.read_int_payload_at_loop2 bytes out1 i3
-  else ok out
-partial_fixpoint
-
-/-- [beamc_core::beam::reader::read_int_payload_at]: loop 3:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 224:8-226:9 -/
-@[rust_loop]
-def beam.reader.read_int_payload_at_loop3
   (r : beam.reader.Reader) (bytes : Slice Std.U8) (first : Std.Usize) :
   Result ((Slice Std.U8) × Std.Usize × Std.Usize)
   := do
@@ -3781,15 +3807,15 @@ def beam.reader.read_int_payload_at_loop3
     if i1 = 0#u8
     then
       let first1 ← first + 1#usize
-      beam.reader.read_int_payload_at_loop3 r bytes first1
+      beam.reader.read_int_payload_at_loop2 r bytes first1
     else ok (r.data, r.pos, first)
   else ok (r.data, r.pos, first)
 partial_fixpoint
 
-/-- [beamc_core::beam::reader::read_int_payload_at]: loop 4:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 232:8-235:9 -/
+/-- [beamc_core::beam::reader::read_int_payload_at]: loop 3:
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 245:8-248:9 -/
 @[rust_loop]
-def beam.reader.read_int_payload_at_loop4
+def beam.reader.read_int_payload_at_loop3
   (bytes : Slice Std.U8) (v : Std.U64) (i : Std.Usize) : Result Std.U64 := do
   let i1 := Slice.len bytes
   if i < i1
@@ -3799,14 +3825,14 @@ def beam.reader.read_int_payload_at_loop4
     let i4 ← lift (UScalar.cast .U64 i3)
     let v1 ← lift (i2 ||| i4)
     let i5 ← i + 1#usize
-    beam.reader.read_int_payload_at_loop4 bytes v1 i5
+    beam.reader.read_int_payload_at_loop3 bytes v1 i5
   else ok v
 partial_fixpoint
 
-/-- [beamc_core::beam::reader::read_int_payload_at]: loop 5:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 192:8-203:9 -/
+/-- [beamc_core::beam::reader::read_int_payload_at]: loop 4:
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 207:8-218:9 -/
 @[rust_loop]
-def beam.reader.read_int_payload_at_loop5
+def beam.reader.read_int_payload_at_loop4
   (r : beam.reader.Reader) (bytes : Slice Std.U8) (neg : Bool)
   (first : Std.Usize) :
   Result ((Slice Std.U8) × Std.Usize × Std.Usize)
@@ -3836,15 +3862,15 @@ def beam.reader.read_int_payload_at_loop5
           ok (i4 = 0#u8)
         else ok false
     if redundant
-    then beam.reader.read_int_payload_at_loop5 r bytes neg i
+    then beam.reader.read_int_payload_at_loop4 r bytes neg i
     else ok (r.data, r.pos, first)
   else ok (r.data, r.pos, first)
 partial_fixpoint
 
-/-- [beamc_core::beam::reader::read_int_payload_at]: loop 6:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 208:12-211:13 -/
+/-- [beamc_core::beam::reader::read_int_payload_at]: loop 5:
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 223:12-226:13 -/
 @[rust_loop]
-def beam.reader.read_int_payload_at_loop6
+def beam.reader.read_int_payload_at_loop5
   (bytes : Slice Std.U8) (v : Std.U64) (i : Std.Usize) : Result Std.U64 := do
   let i1 := Slice.len bytes
   if i < i1
@@ -3854,31 +3880,14 @@ def beam.reader.read_int_payload_at_loop6
     let i4 ← lift (UScalar.cast .U64 i3)
     let v1 ← lift (i2 ||| i4)
     let i5 ← i + 1#usize
-    beam.reader.read_int_payload_at_loop6 bytes v1 i5
+    beam.reader.read_int_payload_at_loop5 bytes v1 i5
   else ok v
 partial_fixpoint
 
-/-- [beamc_core::beam::reader::read_int_payload_at]: loop 7:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 216:8-219:9 -/
+/-- [beamc_core::beam::reader::read_int_payload_at]: loop 6:
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 234:8-236:9 -/
 @[rust_loop]
-def beam.reader.read_int_payload_at_loop7
-  (bytes : Slice Std.U8) (out : alloc.vec.Vec Std.U8) (i : Std.Usize) :
-  Result (alloc.vec.Vec Std.U8)
-  := do
-  let i1 := Slice.len bytes
-  if i < i1
-  then
-    let i2 ← Slice.index_usize bytes i
-    let out1 ← alloc.vec.Vec.push out i2
-    let i3 ← i + 1#usize
-    beam.reader.read_int_payload_at_loop7 bytes out1 i3
-  else ok out
-partial_fixpoint
-
-/-- [beamc_core::beam::reader::read_int_payload_at]: loop 8:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 224:8-226:9 -/
-@[rust_loop]
-def beam.reader.read_int_payload_at_loop8
+def beam.reader.read_int_payload_at_loop6
   (r : beam.reader.Reader) (bytes : Slice Std.U8) (first : Std.Usize) :
   Result ((Slice Std.U8) × Std.Usize × Std.Usize)
   := do
@@ -3889,15 +3898,15 @@ def beam.reader.read_int_payload_at_loop8
     if i1 = 0#u8
     then
       let first1 ← first + 1#usize
-      beam.reader.read_int_payload_at_loop8 r bytes first1
+      beam.reader.read_int_payload_at_loop6 r bytes first1
     else ok (r.data, r.pos, first)
   else ok (r.data, r.pos, first)
 partial_fixpoint
 
-/-- [beamc_core::beam::reader::read_int_payload_at]: loop 9:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 232:8-235:9 -/
+/-- [beamc_core::beam::reader::read_int_payload_at]: loop 7:
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 245:8-248:9 -/
 @[rust_loop]
-def beam.reader.read_int_payload_at_loop9
+def beam.reader.read_int_payload_at_loop7
   (bytes : Slice Std.U8) (v : Std.U64) (i : Std.Usize) : Result Std.U64 := do
   let i1 := Slice.len bytes
   if i < i1
@@ -3907,12 +3916,12 @@ def beam.reader.read_int_payload_at_loop9
     let i4 ← lift (UScalar.cast .U64 i3)
     let v1 ← lift (i2 ||| i4)
     let i5 ← i + 1#usize
-    beam.reader.read_int_payload_at_loop9 bytes v1 i5
+    beam.reader.read_int_payload_at_loop7 bytes v1 i5
   else ok v
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_int_payload_at]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 140:0-238:1 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 155:0-251:1 -/
 def beam.reader.read_int_payload_at
   (r : beam.reader.Reader) (b : Std.U8) (tag : Std.U8) (nested : Bool) :
   Result ((core.result.Result beam.reader.RawVal CompileError) ×
@@ -4015,27 +4024,30 @@ def beam.reader.read_int_payload_at
                           ok (core.result.Result.Ok (beam.reader.RawVal.Signed
                             i10), { data := s, pos := i8 })
                         else
-                          let out := alloc.vec.Vec.with_capacity Std.U8 n1
-                          let out1 ←
-                            beam.reader.read_int_payload_at_loop2 val2 out
-                              first
-                          ok (core.result.Result.Ok (beam.reader.RawVal.Big
-                            out1), { data := s, pos := i8 })
+                          let rv ← beam.reader.wide_integer val2 first false
+                          ok (core.result.Result.Ok rv,
+                            { data := s, pos := i8 })
                       else
                         let (s, i6, first) ←
-                          beam.reader.read_int_payload_at_loop3 r6 val2 0#usize
+                          beam.reader.read_int_payload_at_loop2 r6 val2 0#usize
                         let i7 := Slice.len val2
                         let i8 ← i7 - first
                         if i8 > 8#usize
                         then
-                          let ce ←
-                            beam.reader.rd_err (toStr
-                              "unsigned operand exceeds 64 bits") r4.pos
-                          ok (core.result.Result.Err ce,
-                            { data := s, pos := i6 })
+                          if tag = beam.reader.TAG_U
+                          then
+                            let rv ← beam.reader.wide_integer val2 first true
+                            ok (core.result.Result.Ok rv,
+                              { data := s, pos := i6 })
+                          else
+                            let ce ←
+                              beam.reader.rd_err (toStr
+                                "unsigned operand exceeds 64 bits") r4.pos
+                            ok (core.result.Result.Err ce,
+                              { data := s, pos := i6 })
                         else
                           let v ←
-                            beam.reader.read_int_payload_at_loop4 val2 0#u64
+                            beam.reader.read_int_payload_at_loop3 val2 0#u64
                               first
                           ok (core.result.Result.Ok (beam.reader.RawVal.Small
                             v), { data := s, pos := i6 })
@@ -4076,7 +4088,7 @@ def beam.reader.read_int_payload_at
             let i3 ← Slice.index_usize val 0#usize
             let i4 ← lift (i3 &&& 128#u8)
             let (s, i5, first) ←
-              beam.reader.read_int_payload_at_loop5 r2 val (i4 != 0#u8) 0#usize
+              beam.reader.read_int_payload_at_loop4 r2 val (i4 != 0#u8) 0#usize
             let i6 := Slice.len val
             let n ← i6 - first
             if n <= 8#usize
@@ -4084,28 +4096,31 @@ def beam.reader.read_int_payload_at
               let v ← if i4 != 0#u8
                         then ok core.num.U64.MAX
                         else ok 0#u64
-              let v1 ← beam.reader.read_int_payload_at_loop6 val v first
+              let v1 ← beam.reader.read_int_payload_at_loop5 val v first
               let i7 ← lift (UScalar.hcast .I64 v1)
               ok (core.result.Result.Ok (beam.reader.RawVal.Signed i7),
                 { data := s, pos := i5 })
             else
-              let out := alloc.vec.Vec.with_capacity Std.U8 n
-              let out1 ← beam.reader.read_int_payload_at_loop7 val out first
-              ok (core.result.Result.Ok (beam.reader.RawVal.Big out1),
-                { data := s, pos := i5 })
+              let rv ← beam.reader.wide_integer val first false
+              ok (core.result.Result.Ok rv, { data := s, pos := i5 })
           else
             let (s, i3, first) ←
-              beam.reader.read_int_payload_at_loop8 r2 val 0#usize
+              beam.reader.read_int_payload_at_loop6 r2 val 0#usize
             let i4 := Slice.len val
             let i5 ← i4 - first
             if i5 > 8#usize
             then
-              let ce ←
-                beam.reader.rd_err (toStr "unsigned operand exceeds 64 bits")
-                  r.pos
-              ok (core.result.Result.Err ce, { data := s, pos := i3 })
+              if tag = beam.reader.TAG_U
+              then
+                let rv ← beam.reader.wide_integer val first true
+                ok (core.result.Result.Ok rv, { data := s, pos := i3 })
+              else
+                let ce ←
+                  beam.reader.rd_err (toStr "unsigned operand exceeds 64 bits")
+                    r.pos
+                ok (core.result.Result.Err ce, { data := s, pos := i3 })
             else
-              let v ← beam.reader.read_int_payload_at_loop9 val 0#u64 first
+              let v ← beam.reader.read_int_payload_at_loop7 val 0#u64 first
               ok (core.result.Result.Ok (beam.reader.RawVal.Small v),
                 { data := s, pos := i3 })
         | core.ops.control_flow.ControlFlow.Break residual =>
@@ -4116,7 +4131,7 @@ def beam.reader.read_int_payload_at
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_int_payload]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 132:0-134:1
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 147:0-149:1
     Visibility: public -/
 def beam.reader.read_int_payload
   (r : beam.reader.Reader) (b : Std.U8) (tag : Std.U8) :
@@ -4126,7 +4141,7 @@ def beam.reader.read_int_payload
   beam.reader.read_int_payload_at r b tag false
 
 /-- [beamc_core::beam::reader::read_u_small]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 240:0-250:1 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 253:0-263:1 -/
 def beam.reader.read_u_small
   (r : beam.reader.Reader) :
   Result ((core.result.Result Std.U64 CompileError) × beam.reader.Reader)
@@ -4167,7 +4182,7 @@ def beam.reader.read_u_small
     ok (r3, r2)
 
 /-- [beamc_core::beam::reader::read_alloc_item]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 261:0-268:1 -/
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 274:0-281:1 -/
 def beam.reader.read_alloc_item
   (r : beam.reader.Reader) («at» : Std.Usize) :
   Result ((core.result.Result (Std.U32 × Std.U32) CompileError) ×
@@ -4220,7 +4235,7 @@ def beam.reader.read_alloc_item
 @[global_simps, irreducible] def beam.reader.TAG_Z : Std.U8 := 7#u8
 
 /-- [beamc_core::beam::reader::read_arg]: loop 0:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 286:16-289:17
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 299:16-302:17
     Visibility: public -/
 @[rust_loop]
 def beam.reader.read_arg_loop0
@@ -4240,7 +4255,7 @@ def beam.reader.read_arg_loop0
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_arg]: loop 2:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 334:16-345:17
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 347:16-358:17
     Visibility: public -/
 @[rust_loop]
 def beam.reader.read_arg_loop2
@@ -4266,7 +4281,7 @@ partial_fixpoint
 mutual
 
 /-- [beamc_core::beam::reader::read_arg]: loop 1:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 305:16-316:17
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 318:16-329:17
     Visibility: public -/
 @[rust_loop]
 def beam.reader.read_arg_loop1
@@ -4291,7 +4306,7 @@ def beam.reader.read_arg_loop1
 partial_fixpoint
 
 /-- [beamc_core::beam::reader::read_arg]:
-    Source: 'crates/beamc-core/src/beam/reader.rs', lines 272:0-408:1
+    Source: 'crates/beamc-core/src/beam/reader.rs', lines 285:0-422:1
     Visibility: public -/
 def beam.reader.read_arg
   (r : beam.reader.Reader) (depth : Std.U32) :
@@ -4628,10 +4643,13 @@ def beam.reader.read_arg
             let ce ←
               beam.reader.rd_err (toStr "invalid operand payload") r.pos
             ok (core.result.Result.Err ce, r4)
-          | beam.reader.RawVal.Big _ =>
-            let ce ←
-              beam.reader.rd_err (toStr "invalid operand payload") r.pos
-            ok (core.result.Result.Err ce, r4)
+          | beam.reader.RawVal.Big bytes =>
+            if tag = beam.reader.TAG_U
+            then ok (core.result.Result.Ok (beam.BeamArg.BigInt bytes), r4)
+            else
+              let ce ←
+                beam.reader.rd_err (toStr "invalid operand payload") r.pos
+              ok (core.result.Result.Err ce, r4)
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r5 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -4647,7 +4665,7 @@ partial_fixpoint
 end
 
 /-- [beamc_core::beam::to_vec]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1163:8-1166:9 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1182:8-1185:9 -/
 @[rust_loop]
 def beam.to_vec_loop
   (s : Slice Std.U8) (v : alloc.vec.Vec Std.U8) (i : Std.Usize) :
@@ -4664,7 +4682,7 @@ def beam.to_vec_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::to_vec]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1159:0-1169:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1178:0-1188:1 -/
 def beam.to_vec
   (d : Option (Slice Std.U8)) : Result (alloc.vec.Vec Std.U8) := do
   match d with
@@ -7737,10 +7755,59 @@ def beam.opcodes.op_info
       let oi ← Array.index_usize beam.opcodes.OPCODES i
       ok (some oi)
 
+/-- [beamc_core::beam::parse_instr]: loop 0:
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 955:8-960:9 -/
+@[rust_loop]
+def beam.parse_instr_loop
+  (r : beam.reader.Reader) (args : alloc.vec.Vec beam.BeamArg)
+  (spec : Slice Std.U8) (i : Std.Usize) :
+  Result ((Slice Std.U8) × Std.Usize × (alloc.vec.Vec beam.BeamArg))
+  := do
+  let i1 := Slice.len spec
+  if i < i1
+  then
+    let i2 ← Slice.index_usize spec i
+    let args1 ←
+      if i2 = 78#u8
+      then
+        do
+        let ba ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beam.BeamArg) args i
+        let b ←
+          match ba with
+          | beam.BeamArg.LiteralInt _ => ok false
+          | beam.BeamArg.BigInt _ => ok false
+          | beam.BeamArg.Atom _ => ok false
+          | beam.BeamArg.XReg _ => ok false
+          | beam.BeamArg.YReg _ => ok false
+          | beam.BeamArg.FReg _ => ok false
+          | beam.BeamArg.Label _ => ok false
+          | beam.BeamArg.LiteralRef _ => ok false
+          | beam.BeamArg.FloatBits _ => ok false
+          | beam.BeamArg.List _ => ok false
+          | beam.BeamArg.AllocList _ => ok false
+          | beam.BeamArg.TypedReg _ _ _ => ok false
+          | beam.BeamArg.Unsigned _ => ok true
+          | beam.BeamArg.Nil => ok false
+          | beam.BeamArg.Char _ => ok false
+        if b
+        then
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              beam.BeamArg) args i
+          ok (index_mut_back (beam.BeamArg.Unsigned 0#u64))
+        else ok args
+      else ok args
+    let i3 ← i + 1#usize
+    beam.parse_instr_loop r args1 spec i3
+  else ok (r.data, r.pos, args)
+partial_fixpoint
+
 /-- [beamc_core::beam::parse_instr]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 936:0-951:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 936:0-966:1 -/
 def beam.parse_instr
-  (r : beam.reader.Reader) (max_opcode : Std.U32) :
+  (r : beam.reader.Reader) (max_opcode : Std.U32) (has_line_table : Bool) :
   Result ((core.result.Result beam.BeamInstr CompileError) ×
     beam.reader.Reader)
   := do
@@ -7766,8 +7833,16 @@ def beam.parse_instr
         let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
         match cf1 with
         | core.ops.control_flow.ControlFlow.Continue val1 =>
-          let i ← lift (UScalar.cast .U16 opc)
-          ok (core.result.Result.Ok { opcode := i, args := val1 }, r4)
+          if has_line_table
+          then
+            let i ← lift (UScalar.cast .U16 opc)
+            ok (core.result.Result.Ok { opcode := i, args := val1 }, r4)
+          else
+            let spec ← core.str.Str.as_bytes oi.spec
+            let (s, i, val2) ← beam.parse_instr_loop r4 val1 spec 0#usize
+            let i1 ← lift (UScalar.cast .U16 opc)
+            ok (core.result.Result.Ok { opcode := i1, args := val2 },
+              { data := s, pos := i })
         | core.ops.control_flow.ControlFlow.Break residual =>
           let r5 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -7786,9 +7861,9 @@ def beam.parse_instr
 def beam.opcodes.OP_INT_CODE_END : Std.U16 := 3#u16
 
 /-- [beamc_core::beam::parse_code_step]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 954:0-966:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 969:0-982:1 -/
 def beam.parse_code_step
-  (r : beam.reader.Reader) (max_opcode : Std.U32)
+  (r : beam.reader.Reader) (max_opcode : Std.U32) (has_line_table : Bool)
   (code : alloc.vec.Vec beam.BeamInstr) :
   Result ((core.result.Result Bool CompileError) × beam.reader.Reader ×
     (alloc.vec.Vec beam.BeamInstr))
@@ -7799,7 +7874,7 @@ def beam.parse_code_step
     let ce ← beam.derr (toStr "Code chunk ends without int_code_end")
     ok (core.result.Result.Err ce, r, code)
   else
-    let (r1, r2) ← beam.parse_instr r max_opcode
+    let (r1, r2) ← beam.parse_instr r max_opcode has_line_table
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
     match cf with
     | core.ops.control_flow.ControlFlow.Continue val =>
@@ -7813,10 +7888,10 @@ def beam.parse_code_step
       ok (r3, r2, code)
 
 /-- [beamc_core::beam::parse_code]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 991:4-999:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1010:4-1018:5 -/
 @[rust_loop]
 def beam.parse_code_loop0
-  (r : beam.reader.Reader) (max_opcode : Std.U32)
+  (has_line_table : Bool) (r : beam.reader.Reader) (max_opcode : Std.U32)
   (code : alloc.vec.Vec beam.BeamInstr) (err : Option CompileError)
   (ended : Bool) :
   Result ((Slice Std.U8) × Std.Usize × (alloc.vec.Vec beam.BeamInstr) ×
@@ -7825,16 +7900,17 @@ def beam.parse_code_loop0
   if ended
   then ok (r.data, r.pos, code, err)
   else
-    let (r1, r2, code1) ← beam.parse_code_step r max_opcode code
+    let (r1, r2, code1) ←
+      beam.parse_code_step r max_opcode has_line_table code
     match r1 with
     | core.result.Result.Ok «end» =>
-      beam.parse_code_loop0 r2 max_opcode code1 err «end»
+      beam.parse_code_loop0 has_line_table r2 max_opcode code1 err «end»
     | core.result.Result.Err ce =>
-      beam.parse_code_loop0 r2 max_opcode code1 (some ce) true
+      beam.parse_code_loop0 has_line_table r2 max_opcode code1 (some ce) true
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_code]: loop 1:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1006:4-1011:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1025:4-1030:5 -/
 @[rust_loop]
 def beam.parse_code_loop1
   (s : Slice Std.U8) (i : Std.Usize) (bad : Bool) :
@@ -7856,9 +7932,9 @@ def beam.parse_code_loop1
 partial_fixpoint
 
 /-- [beamc_core::beam::parse_code]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 968:0-1016:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 984:0-1035:1 -/
 def beam.parse_code
-  (data : Slice Std.U8) :
+  (data : Slice Std.U8) (has_line_table : Bool) :
   Result (core.result.Result ((alloc.vec.Vec beam.BeamInstr) × Std.U32 ×
     Std.U32 × Std.U32 × Std.U32) CompileError)
   := do
@@ -7911,8 +7987,9 @@ def beam.parse_code
                   else
                     let i1 ← 4#usize + header_size
                     let (s, i2, code, err) ←
-                      beam.parse_code_loop0 { r10 with pos := i1 } val2
-                        (alloc.vec.Vec.new beam.BeamInstr) none false
+                      beam.parse_code_loop0 has_line_table
+                        { r10 with pos := i1 } val2 (alloc.vec.Vec.new
+                        beam.BeamInstr) none false
                     match err with
                     | none =>
                       let (i3, bad) ← beam.parse_code_loop1 s i2 false
@@ -7951,7 +8028,7 @@ def beam.parse_code
       Std.U32) (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::beam::find_atom]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1021:4-1028:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1040:4-1047:5 -/
 @[rust_loop]
 def beam.find_atom_loop
   (atoms : Slice String) («name» : Str) (found : Option Std.U32)
@@ -7975,14 +8052,14 @@ def beam.find_atom_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::find_atom]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1018:0-1030:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1037:0-1049:1 -/
 @[reducible]
 def beam.find_atom
   (atoms : Slice String) («name» : Str) : Result (Option Std.U32) := do
   beam.find_atom_loop atoms «name» none 0#usize
 
 /-- [beamc_core::beam::fa_pair]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1033:0-1048:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1052:0-1067:1 -/
 def beam.fa_pair
   (t : beam.etf.EtfTerm) (node : Std.U32) (atoms : Slice String) :
   Result (Option (Std.U32 × Std.U32))
@@ -8060,7 +8137,7 @@ def beam.fa_pair
   | beam.etf.EtfNode.NativeRecord _ _ _ _ _ => ok none
 
 /-- [beamc_core::beam::fa_list]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1061:4-1081:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1080:4-1100:5 -/
 @[rust_loop]
 def beam.fa_list_loop
   (t : beam.etf.EtfTerm) (atoms : Slice String)
@@ -8111,7 +8188,7 @@ def beam.fa_list_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::fa_list]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1051:0-1086:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1070:0-1105:1 -/
 def beam.fa_list
   (t : beam.etf.EtfTerm) (list : Std.U32) (atoms : Slice String)
   (out : alloc.vec.Vec (Std.U32 × Std.U32)) :
@@ -8126,7 +8203,7 @@ def beam.fa_list
   else ok (core.result.Result.Ok (), out1)
 
 /-- [beamc_core::beam::scan_attribute]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1092:0-1115:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1111:0-1134:1 -/
 def beam.scan_attribute
   (t : beam.etf.EtfTerm) (node : Std.U32) (atoms : Slice String)
   (on_load : Option (Std.U32 × Std.U32))
@@ -8230,7 +8307,7 @@ def beam.scan_attribute
     ok (core.result.Result.Ok (), on_load, nifs)
 
 /-- [beamc_core::beam::scan_attributes]: loop 0:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1129:4-1152:5 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1148:4-1171:5 -/
 @[rust_loop]
 def beam.scan_attributes_loop
   (atoms : Slice String) (on_load : Option (Std.U32 × Std.U32))
@@ -8308,7 +8385,7 @@ def beam.scan_attributes_loop
 partial_fixpoint
 
 /-- [beamc_core::beam::scan_attributes]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1118:0-1157:1 -/
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1137:0-1176:1 -/
 def beam.scan_attributes
   (attr : Slice Std.U8) (atoms : Slice String) :
   Result (core.result.Result ((Option (Std.U32 × Std.U32)) × (alloc.vec.Vec
@@ -12470,7 +12547,7 @@ def beam.validate.validate_module
             Unit (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::beam::decode_module]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1172:0-1226:1
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1191:0-1246:1
     Visibility: public -/
 def beam.decode_module
   (bytes : Slice Std.U8) :
@@ -12502,7 +12579,8 @@ def beam.decode_module
             let ce ← beam.derr (toStr "missing ImpT/ExpT chunk")
             ok (core.result.Result.Err ce)
           else
-            let r2 ← beam.parse_code c
+            let b2 := core.option.Option.is_some val.line
+            let r2 ← beam.parse_code c b2
             let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
             match cf2 with
             | core.ops.control_flow.ControlFlow.Continue val2 =>
@@ -12565,11 +12643,11 @@ def beam.decode_module
                             let attr_chunk ← beam.to_vec o9
                             let o10 ← beam.chunk_data bytes val.cinf
                             let cinf_chunk ← beam.to_vec o10
-                            let b2 ← alloc.vec.Vec.is_empty meta_chunk
-                            if b2
+                            let b3 ← alloc.vec.Vec.is_empty meta_chunk
+                            if b3
                             then
-                              let b3 ← alloc.vec.Vec.is_empty cinf_chunk
-                              if b3
+                              let b4 ← alloc.vec.Vec.is_empty cinf_chunk
+                              if b4
                               then
                                 let s7 := alloc.vec.Vec.deref attr_chunk
                                 let s8 := alloc.vec.Vec.deref val1
@@ -12761,8 +12839,8 @@ def beam.decode_module
                                 core.result.Result.Insts.CoreOpsTry.branch r10
                               match cf10 with
                               | core.ops.control_flow.ControlFlow.Continue _ =>
-                                let b3 ← alloc.vec.Vec.is_empty cinf_chunk
-                                if b3
+                                let b4 ← alloc.vec.Vec.is_empty cinf_chunk
+                                if b4
                                 then
                                   let s8 := alloc.vec.Vec.deref attr_chunk
                                   let s9 := alloc.vec.Vec.deref val1
