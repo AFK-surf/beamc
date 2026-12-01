@@ -63,4 +63,73 @@ theorem reuse_exec (runtime : Runtime World) (state : State World) (body : PrimB
   simp only [reuse, execPrim, cached, reads, same]
   rfl
 
+/-- Resolve a register read through the substitution used when removing a
+duplicate SSA definition. The parameter at index zero denotes no register. -/
+def substituteOperand (redundant representative : Nat) : Operand → Operand
+  | .param (slot + 1) =>
+    if slot = redundant then .param (representative + 1) else .param (slot + 1)
+  | operand => operand
+
+def restoreAlias (regs : RegFile) (redundant representative : Nat) : RegFile :=
+  fun slot => regs (if slot = redundant then representative else slot)
+
+theorem substituteOperand_read (regs : RegFile) (redundant representative : Nat)
+    (arg : Operand) :
+    (substituteOperand redundant representative arg).read regs =
+      arg.read (restoreAlias regs redundant representative) := by
+  cases arg with
+  | constant _ => rfl
+  | param index =>
+    cases index with
+    | zero => rfl
+    | succ slot =>
+      by_cases alias : slot = redundant <;> simp [substituteOperand, Operand.read, restoreAlias, alias]
+
+theorem substituteOperands_read (regs : RegFile) (redundant representative : Nat)
+    (args : List Operand) :
+    (args.map (substituteOperand redundant representative)).mapM (Operand.read regs) =
+      args.mapM (Operand.read (restoreAlias regs redundant representative)) := by
+  induction args with
+  | nil => rfl
+  | cons arg args ih =>
+    simp only [List.map_cons, List.mapM_cons, substituteOperand_read, ih]
+
+/-- The alias relation survives any simultaneous writes that leave both
+slots alone. Operand rewrites can therefore use it across CFG edges. -/
+theorem restoreAlias_effect {before after : RegFile} {writes : List Nat}
+    (effect : RegisterEffect before after writes)
+    (redundantStable : redundant ∉ writes) (representativeStable : representative ∉ writes) :
+    RegisterEffect (restoreAlias before redundant representative)
+      (restoreAlias after redundant representative) writes := by
+  constructor
+  · intro slot stable
+    by_cases alias : slot = redundant
+    · simpa only [restoreAlias, ite_eq_left alias] using effect.unchanged _ representativeStable
+    · simpa only [restoreAlias, ite_eq_right alias] using effect.unchanged _ stable
+  · intro slot written
+    have different : slot ≠ redundant := fun same => redundantStable (same ▸ written)
+    simpa only [restoreAlias, ite_eq_right different] using effect.defined slot written
+
+/-- The deleted source instruction advances silently. The target keeps
+only the representative and rewrites later reads of the redundant slot. -/
+theorem erase_duplicate (runtime : Runtime World) (state : State World)
+    (op : Prim) (args : List Operand) (redundant representative : Nat)
+    (failure : Option Nat) (eligible : op.valueNumberable = true)
+    (available : Available runtime state.currentModule state.frame.regs representative op args) :
+    execPrim runtime state ⟨op, args, [redundant], failure⟩ =
+      .next [] (state.advance.withRegs (restoreAlias state.frame.regs redundant representative)) := by
+  obtain ⟨values, result, process, reads, cached, evaluated⟩ := available.result
+  have replay := op.replay_numbered_success eligible runtime state.currentModule
+    process state.process values [result] evaluated
+  have restored : state.frame.regs.write redundant result =
+      restoreAlias state.frame.regs redundant representative := by
+    funext slot
+    by_cases alias : slot = redundant
+    · subst slot
+      simp [RegFile.write, restoreAlias, cached]
+    · simp [RegFile.write, restoreAlias, alias, Ne.symm alias]
+  simp only [execPrim, reads, replay, bindResults]
+  change TracedStep.next [] (state.advance.withRegs (state.frame.regs.write redundant result)) = _
+  rw [restored]
+
 end BeamcProofs.Opt.FullPassSound.Gvn

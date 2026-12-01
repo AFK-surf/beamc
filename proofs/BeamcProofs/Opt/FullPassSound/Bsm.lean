@@ -37,4 +37,27 @@ theorem reuse_header_context (runtime : Runtime World) (state : State World)
   simp only [execPrim, arguments, start]
   rfl
 
+/-- On a plain incoming jump, allocating the context on the predecessor
+preserves its identity and the cursor heap at the loop header. The jump
+retains its reduction charge when the edge is backward. -/
+theorem start_bitstring_across_jump (runtime : Runtime World) (state : State World)
+    (target : Nat) (slice : BitSlice) (takes : jump runtime state target = .next trace after) :
+    ∃ early late address,
+      Prim.eval runtime state.currentModule state.process .bsStartMatch [.bitstring slice] =
+        .values [.matchCtx address] early [] ∧
+      Prim.eval runtime after.currentModule after.process .bsStartMatch [.bitstring slice] =
+        .values [.matchCtx address] late [] ∧
+      jump runtime { state with process := early } target = .next trace { after with process := late } := by
+  by_cases backward : target ≤ state.frame.point.pc
+  · simp only [jump, ite_eq_left backward, State.charge, TracedStep.next.injEq] at takes
+    obtain ⟨rfl, rfl⟩ := takes
+    exact ⟨_, _, state.process.heap.size, rfl, rfl, by
+      simp only [jump, ite_eq_left backward, State.charge]
+      rfl⟩
+  · simp only [jump, ite_eq_right backward, TracedStep.next.injEq] at takes
+    obtain ⟨rfl, rfl⟩ := takes
+    exact ⟨_, _, state.process.heap.size, rfl, rfl, by
+      simp only [jump, ite_eq_right backward]
+      rfl⟩
+
 end BeamcProofs.Opt.FullPassSound.Bsm

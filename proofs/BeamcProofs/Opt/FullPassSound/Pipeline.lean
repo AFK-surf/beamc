@@ -240,24 +240,25 @@ private def stepCharges (step : StepFn (State World)) (before : State World) : B
   | .next trace after => (schedulerObs trace).isSome || decide (after.process.reds < before.process.reds)
   | _ => false
 
-/-- An older pass provides a quiet source replay with identical endpoints.
-Use its source rank to build a target certificate over the actual target
-transitions, including any shortcuts around source program points. -/
-def QuietRunRefines.preemption {target source : StepFn (State World)}
-    (quiet : QuietRunRefines target source) (cert : PreemptionCertificate source) :
+/-- A bounded rank on target states gives a scheduling certificate if a
+quiet step either spends reductions or strictly decreases the rank. -/
+def PreemptionCertificate.ofBoundedRank {target : StepFn (State World)}
+    (remaining : State World → Nat) (bound : Nat) (bounded : ∀ state, remaining state ≤ bound)
+    (progress : ∀ {before trace after}, target before = .next trace after →
+      schedulerObs trace = none → after.process.reds ≤ before.process.reds ∧
+        (after.process.reds = before.process.reds → remaining after < remaining before)) :
     PreemptionCertificate target := by
   let pointId := fun (s : State World) =>
-    2 * cert.rank.rank (cert.pointId s) + (if stepCharges target s then 1 else 0)
+    2 * remaining s + (if stepCharges target s then 1 else 0)
   let edges := fun u v => ∃ before trace after, target before = .next trace after ∧
     pointId before = u ∧ pointId after = v
   let checks := fun pc => pc % 2 = 1
-  let rank := fun pc => min cert.rankBound (pc / 2)
-  have atRank (s : State World) : rank (pointId s) = cert.rank.rank (cert.pointId s) := by
-    have half : pointId s / 2 = cert.rank.rank (cert.pointId s) := by
+  let rank := fun pc => min bound (pc / 2)
+  have atRank (s : State World) : rank (pointId s) = remaining s := by
+    have half : pointId s / 2 = remaining s := by
       unfold pointId
       split <;> omega
-    exact (congrArg (min cert.rankBound) half).trans
-      (Nat.min_eq_right (cert.rank.bounded _))
+    exact (congrArg (min bound) half).trans (Nat.min_eq_right (bounded s))
   have atCheck (s : State World) : checks (pointId s) ↔ stepCharges target s = true := by
     unfold checks pointId
     split <;> simp_all <;> omega
@@ -266,14 +267,14 @@ def QuietRunRefines.preemption {target source : StepFn (State World)}
       checks (pointId before) ↔ after.process.reds < before.process.reds := by
     rw [atCheck before]
     simp [stepCharges, take, silent]
-  refine ⟨pointId, edges, checks, cert.rankBound, ⟨rank, fun _ => Nat.min_le_left _ _, ?_⟩, ?_⟩
+  refine ⟨pointId, edges, checks, bound, ⟨rank, fun _ => Nat.min_le_left _ _, ?_⟩, ?_⟩
   · rintro _ _ ⟨before, trace, after, take, rfl, rfl⟩ nonCheck
     have silent : schedulerObs trace = none := by
       cases obs : schedulerObs trace with
       | none => rfl
       | some result =>
         exact (nonCheck ((atCheck before).mpr (by simp [stepCharges, take, obs]))).elim
-    have cost := quietStep_cost quiet cert take silent
+    have cost := progress take silent
     have equal := Nat.le_antisymm cost.1 (Nat.le_of_not_gt (fun lt =>
       nonCheck ((quietCheck take silent).mpr lt)))
     rw [atRank after, atRank before]
@@ -284,8 +285,17 @@ def QuietRunRefines.preemption {target source : StepFn (State World)}
     · rintro _ _ ⟨trace, take, silent⟩ checked
       exact (quietCheck take silent).mp checked
     · rintro _ _ ⟨trace, take, silent⟩ nonCheck
-      exact Nat.le_antisymm (quietStep_cost quiet cert take silent).1
+      exact Nat.le_antisymm (progress take silent).1
         (Nat.le_of_not_gt (fun lt => nonCheck ((quietCheck take silent).mpr lt)))
+
+/-- Quiet source replay also supplies the target rank, using the source
+rank at the replay's identical endpoints. -/
+def QuietRunRefines.preemption {target source : StepFn (State World)}
+    (quiet : QuietRunRefines target source) (cert : PreemptionCertificate source) :
+    PreemptionCertificate target :=
+  PreemptionCertificate.ofBoundedRank (fun state => cert.rank.rank (cert.pointId state))
+    cert.rankBound (fun state => cert.rank.bounded (cert.pointId state))
+    (quietStep_cost quiet cert)
 
 /-- An optimization can change the representation and location of internal
 states. It must start the simulation on each exported call and carry forward

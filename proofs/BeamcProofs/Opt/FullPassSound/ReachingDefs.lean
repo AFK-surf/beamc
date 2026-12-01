@@ -62,6 +62,34 @@ theorem RegisterEffect.bindResults {regs result : RegFile} {slots : List Nat}
   rw [Sim.BeamToSsa.FullTrace.bindResults_simulates] at ok
   exact RegisterEffect.writeMany ok
 
+/-- Parallel result slots are distinct for a well-formed worker call.
+Each slot then contains the corresponding value in the return vector. -/
+theorem writeMany_read_result {regs result : RegFile} {slots : List Nat} {values : List FullVal}
+    (ok : regs.writeMany slots values = some result) (unique : slots.Nodup)
+    (paired : (slot, value) ∈ slots.zip values) :
+    result slot = some value := by
+  induction slots generalizing regs result values with
+  | nil => simp at paired
+  | cons dst slots ih =>
+    cases values with
+    | nil => simp at paired
+    | cons head values =>
+      have tail : (regs.write dst head).writeMany slots values = some result := ok
+      obtain ⟨fresh, distinct⟩ := List.nodup_cons.mp unique
+      simp only [List.zip_cons_cons, List.mem_cons] at paired
+      rcases paired with same | rest
+      · cases same
+        rw [(RegisterEffect.writeMany tail).unchanged _ fresh]
+        simp [RegFile.write]
+      · exact ih tail distinct rest
+
+theorem bindResults_read_result {regs result : RegFile} {slots : List Nat} {values : List FullVal}
+    (ok : FullSsa.bindResults regs slots values = some result) (unique : slots.Nodup)
+    (paired : (slot, value) ∈ slots.zip values) :
+    result slot = some value := by
+  rw [Sim.BeamToSsa.FullTrace.bindResults_simulates] at ok
+  exact writeMany_read_result ok unique paired
+
 def operandSlots : Operand → List Nat
   | .param (slot + 1) => [slot]
   | .param 0 | .constant _ => []
@@ -319,7 +347,7 @@ theorem jump_effect (runtime : Runtime World) (s : State World) (target : Nat)
     obtain ⟨_, rfl⟩ := takes
     exact ⟨rfl, rfl⟩
 
-private theorem readEdgeArgs_destinations (regs : RegFile) {arguments : List (Nat × Operand)}
+theorem readEdgeArgs_destinations (regs : RegFile) {arguments : List (Nat × Operand)}
     {moves : List (Nat × FullVal)}
     (read : arguments.mapM (fun (dst, operand) => (operand.read regs).map (dst, ·)) = some moves) :
     moves.map Prod.fst = arguments.map Prod.fst := by
@@ -722,5 +750,38 @@ theorem enterCall_entryDefinitions (before : State World) (point : Point) (args 
   simp only [enterCall, TracedStep.next.injEq] at takes
   obtain ⟨_, rfl⟩ := takes
   exact ⟨rfl, rfl, ReachingDefs.entry_sound point before.process args⟩
+
+/-- Charging the caller's reductions leaves the callee entry registers
+unchanged. This applies to both ordinary and worker calls. -/
+theorem callLocal_entryDefinitions (runtime : Runtime World) (before : State World)
+    (pc : Nat) (args : List FullVal) (mode : CallMode)
+    (takes : callLocal runtime before pc args mode = .next trace after) :
+    after.frame.point = ⟨before.currentModule, pc⟩ ∧ after.frame.handlers = [] ∧
+      (ReachingDefs.entry args.length).Sound after.frame.regs := by
+  have entered : enterCall (before.charge runtime 1).2 ⟨before.currentModule, pc⟩ args mode =
+      .next [] after := by
+    simp only [callLocal, enterCall, TracedStep.prepend, TracedStep.next.injEq] at takes
+    exact congrArg (TracedStep.next []) takes.2
+  exact enterCall_entryDefinitions _ _ _ _ entered
+
+/-- A recognized direct call to a function starts a fresh dataflow walk
+with the region's declared arity, even in tail position. -/
+theorem FunctionEntries.callLocal_region {program : Program} {regions : List FunctionRegion}
+    (entries : FunctionEntries program regions) (runtime : Runtime World) (before : State World)
+    (region : FunctionRegion) (member : region ∈ regions)
+    (inside : region.graph.contains before.frame.point.pc)
+    (moduleId : region.graph.modAtom = before.currentModule)
+    (lookup : (program.blocks before.currentModule)[before.frame.point.pc]? = some body)
+    (direct : directCallee body = some (pc, args.length))
+    (takes : callLocal runtime before pc args mode = .next trace after) :
+    ∃ callee ∈ regions, callee.graph.modAtom = after.currentModule ∧
+      after.frame.point.pc = callee.graph.entry ∧
+      (ReachingDefs.entry callee.arity).Sound after.frame.regs := by
+  obtain ⟨callee, declared, modEq, pcEq, arityEq⟩ :=
+    entries.direct member moduleId inside lookup direct
+  obtain ⟨reply, _, sound⟩ := callLocal_entryDefinitions runtime before pc args mode takes
+  have sameModule := congrArg Point.modAtom reply
+  have samePc := congrArg Point.pc reply
+  exact ⟨callee, declared, modEq.trans sameModule.symm, samePc.trans pcEq.symm, arityEq ▸ sound⟩
 
 end BeamcProofs.Opt.FullPassSound
