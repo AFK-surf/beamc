@@ -170,6 +170,23 @@ fn re_compile_run_global_caseless_counts_like_regexredux() {
 }
 
 #[test]
+fn re_literal_brackets_and_posix_classes() {
+    run(|p| {
+        for (subject, pattern, expected) in [
+            ("[", "[[]", "{match,[{0,1}]}"),
+            ("]", "[]]", "{match,[{0,1}]}"),
+            ("A", "[^[]", "{match,[{0,1}]}"),
+            ("x[9]", r"[[\](),[:digit:]]+", "{match,[{1,3}]}"),
+            ("x[a]", r"[[\](),[:digit:]]+", "{match,[{1,1}]}"),
+        ] {
+            let subject = bin(p, subject);
+            let pattern = bin(p, pattern);
+            assert_eq!(s(call(p, "re", "run", &[subject, pattern])), expected);
+        }
+    });
+}
+
+#[test]
 fn re_run_capture_types_offset_and_groups() {
     run(|p| {
         let subj = bin(p, "key=val; k2=v2");
