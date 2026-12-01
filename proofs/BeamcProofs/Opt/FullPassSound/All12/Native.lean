@@ -158,7 +158,8 @@ theorem ByteProgramPipelineSound.selected_native_infinite
     fun visible => (sourcePrefixes visible).trans (nativePrefixes visible)⟩
 
 /-- Connect an extracted byte decode and the selected optimized output
-to the backend relation used by both native architectures. -/
+to the backend relation used by both native architectures. The chosen
+source export is shared by the finite and infinite replay guarantees. -/
 theorem beam_bytes_to_selected_native_refines
     (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) (runtime : Runtime World)
     (beamModule : beam.BeamModule) (decoded : beam.decode_module bytes = ok (.Ok beamModule))
@@ -174,7 +175,20 @@ theorem beam_bytes_to_selected_native_refines
     ∃ source sourceEntry, Sim.BeamToSsa.ByteProgram link bytes source ∧
       call.entry (compile source) = some sourceEntry ∧
       ObservableTraceRefines (SelectedTrace selected.group selected.stops native)
-        (byteTraces link bytes runtime (State.initial sourceEntry process call.args)) := by
+        (byteTraces link bytes runtime (State.initial sourceEntry process call.args)) ∧
+      (∀ (nativeStates : Nat → EventState isa.St World) (nativeEvents : Nat → Trace),
+        nativeStates 0 = native →
+        (∀ n, selected.group (nativeStates n) (nativeEvents n) (nativeStates (n + 1))) →
+        ∃ sourceStates sourceEvents,
+          byteInfinite link bytes runtime (State.initial sourceEntry process call.args)
+            sourceStates sourceEvents ∧
+          ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix nativeEvents visible) ∧
+      (PreemptionCertificate (beamLocalStep runtime source) →
+        Nonempty (PreemptionCertificate (ssaLocalStep runtime target))) ∧
+      (∀ R, (∀ pc cost, costs pc = some cost → 1 ≤ cost) →
+        Mach.ReductionCertificate (reds.machine costs) R →
+        ∀ n before trace after, EventReductionRun reds costs n before trace after →
+          Event.evYield ∉ trace → n ≤ redsNat (reds.counter before) * (R + 1) + R) := by
   obtain ⟨source, byteProgram, fromBytes, sound⟩ :=
     beam_bytes_to_program_pipeline_refines passes link bytes runtime beamModule decoded supported
   have same := Result.ok_injective (fromBytes.symm.trans optimized)
@@ -182,6 +196,15 @@ theorem beam_bytes_to_selected_native_refines
   subst target
   obtain ⟨sourceEntry, starts, refines⟩ :=
     sound.selected_native_finite selected call process linked valid entry initial
-  exact ⟨source, sourceEntry, byteProgram, starts, refines⟩
+  refine ⟨source, sourceEntry, byteProgram, starts, refines, ?_, ?_, ?_⟩
+  · intro nativeStates nativeEvents atStart groups
+    obtain ⟨original, sourceStates, sourceEvents, originalEntry, runs, prefixes⟩ :=
+      sound.selected_native_infinite selected call process linked valid entry initial
+        nativeStates nativeEvents atStart groups
+    have samePoint := Option.some.inj (originalEntry.symm.trans starts)
+    exact ⟨sourceStates, sourceEvents, samePoint ▸ runs, prefixes⟩
+  · exact sound.preemption (FullSsa.Program.runtimeLinked_of_atoms sound.atoms.symm linked)
+  · intro R positive nativeCert n before trace after run noYield
+    exact run.bounded noYield positive nativeCert
 
 end BeamcProofs.Opt.FullPassSound
