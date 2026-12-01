@@ -32,6 +32,8 @@ import BeamcProofs.Spec.SsaSpec
 import BeamcProofs.Spec.MachSpec
 import BeamcProofs.Sim.SsaToMach
 import BeamcProofs.Frontend
+import BeamcProofs.Frontend.DecodeParserFacts
+import BeamcProofs.Frontend.DecodeSoundness
 import BeamcProofs.Ssa.VerifyCommon
 import BeamcProofs.Ssa.VerifyReds
 import BeamcProofs.Ssa.VerifyCert
@@ -42,6 +44,7 @@ import BeamcProofs.Ssa.VerifyDom
 import BeamcProofs.Sim.BeamToSsa
 import BeamcProofs.Sim.BeamToSsa.FullPreemption
 import BeamcProofs.Sim.BeamToSsa.FullTraceExamples
+import BeamcProofs.Sim.BeamToSsa.DecodeBridgeExamples
 import BeamcProofs.Sim.BeamToSsa.LegacyTrace
 import BeamcProofs.Sim.MachToIsa.A64Program
 import BeamcProofs.Sim.MachToIsa.X86Program
