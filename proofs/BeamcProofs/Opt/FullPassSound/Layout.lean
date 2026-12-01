@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Pipeline
+import Mathlib.Data.Nat.Find
 
 namespace BeamcProofs.Opt.FullPassSound
 
@@ -894,6 +895,52 @@ theorem keptControl_step (keep : Nat → Nat → Bool) (use : Nat → Nat → Op
   · intro target
     exact jump_direction (keep state.currentModule) _ target retained
 
+def blockOperands : Block → List Operand
+  | .prim body => body.args
+  | .control term => controlOperands term
+
+theorem kept_step (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand → Operand)
+    (runtime : Runtime World) (program : Program) (state : State World)
+    (retained : keep state.currentModule state.frame.point.pc = true)
+    (sameReads : ∀ block, (program.blocks state.currentModule)[state.frame.point.pc]? = some block →
+      ∀ operand ∈ blockOperands block,
+        (use state.currentModule state.frame.point.pc operand).read state.frame.regs =
+          operand.read state.frame.regs) :
+    let layout : PcLayout := fun modAtom => position (keep modAtom)
+    step runtime (apply keep use program) (layout.state state) = layout.result (step runtime program state) := by
+  let layout : PcLayout := fun modAtom => position (keep modAtom)
+  cases lookup : (program.blocks state.currentModule)[state.frame.point.pc]? with
+  | none =>
+    have relocated :
+        ((apply keep use program).blocks (layout.state state).currentModule)[(layout.state state).frame.point.pc]? =
+          none := by
+      have result := apply_lookup keep use program state.currentModule state.frame.point.pc retained
+      rw [lookup, Option.map_none] at result
+      exact result
+    change step runtime (apply keep use program) (layout.state state) =
+      layout.result (step runtime program state)
+    simp only [step, relocated, lookup, PcLayout.result]
+  | some block =>
+    cases block with
+    | prim body =>
+      exact keptPrimitive_step keep use runtime program state body retained lookup
+        (mapM_read_congr state.frame.regs _ body.args (sameReads (.prim body) lookup))
+    | control term =>
+      exact keptControl_step keep use runtime program state term retained lookup
+        (sameReads (.control term) lookup)
+
+/-- The next original PC has the same compacted address when the current
+instruction is omitted. Any other frame or process component stays equal. -/
+theorem omitted_advance (keep : Nat → Nat → Bool) (state : State World)
+    (omitted : keep state.currentModule state.frame.point.pc = false) :
+    let layout : PcLayout := fun modAtom => position (keep modAtom)
+    layout.state state.advance = layout.state state := by
+  change keep state.frame.point.modAtom state.frame.point.pc = false at omitted
+  have samePc : position (keep state.frame.point.modAtom) (state.frame.point.pc + 1) =
+      position (keep state.frame.point.modAtom) state.frame.point.pc := by
+    simp only [position_next, omitted, Bool.false_eq_true, ite_false, Nat.add_zero]
+  simp only [PcLayout.state, PcLayout.frame, PcLayout.point, State.advance, State.atPc, samePc]
+
 /-- Reaching the next retained instruction replays the finite interval of
 omitted source instructions in order. Each omission preserves the projected
 state while advancing the concrete source PC. -/
@@ -966,5 +1013,68 @@ def StutteringSimulation.ofSourceReplay {sourceFn targetFn : StepFn (State World
       obtain ⟨⟨sameTrace, sameTarget⟩, validAfter⟩ := agrees
       exact ⟨count, [], trace, ready, after, silentPath, step, ⟨sameTarget, validAfter⟩,
         congrArg eraseRuntimeEvents sameTrace.symm⟩
+
+namespace Compaction
+
+/-- A finite run of omitted, register-preserving instructions can be
+skipped before a retained step. The simulation starts from any invariant
+state and also handles a retained PC beyond the end of its module. -/
+noncomputable def silentSimulation (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand → Operand)
+    (runtime : Runtime World) (program : Program) (valid : State World → Prop)
+    (outside : ∀ modAtom pc, (program.blocks modAtom).size ≤ pc → keep modAtom pc = true)
+    (closed : ∀ state, valid state →
+      match step runtime program state with
+      | .next _ after | .blocked _ after => valid after
+      | _ => True)
+    (omissions : ∀ state, valid state → keep state.currentModule state.frame.point.pc = false →
+      step runtime program state = .next [] state.advance)
+    (substitutions : ∀ state, valid state → keep state.currentModule state.frame.point.pc = true →
+      ∀ block, (program.blocks state.currentModule)[state.frame.point.pc]? = some block →
+        ∀ operand ∈ blockOperands block,
+          (use state.currentModule state.frame.point.pc operand).read state.frame.regs =
+            operand.read state.frame.regs) :
+    StutteringSimulation (step runtime (apply keep use program)) (step runtime program) := by
+  classical
+  let layout : PcLayout := fun modAtom => position (keep modAtom)
+  refine StutteringSimulation.ofSourceReplay layout.state valid ?_
+  intro state validState
+  have someKept : ∃ distance, keep state.currentModule (state.frame.point.pc + distance) = true :=
+    ⟨(program.blocks state.currentModule).size, outside _ _ (Nat.le_add_left _ _)⟩
+  let distance := Nat.find someKept
+  have hereKept : keep state.currentModule (state.frame.point.pc + distance) = true :=
+    Nat.find_spec someKept
+  have earlierOmitted (i : Nat) (early : i < distance) :
+      keep state.currentModule (state.frame.point.pc + i) = false := by
+    cases kept : keep state.currentModule (state.frame.point.pc + i) with
+    | false => rfl
+    | true => exact (Nat.not_le_of_gt early (Nat.find_min' someKept kept)).elim
+  have erase (before : State World) (validBefore : valid before)
+      (omitted : keep before.currentModule before.frame.point.pc = false) :
+      ∃ after, step runtime program before = .next [] after ∧ valid after ∧
+        layout.state after = layout.state before ∧ after.currentModule = before.currentModule ∧
+        after.frame.point.pc = before.frame.point.pc + 1 := by
+    have takes := omissions before validBefore omitted
+    have validAfter : valid before.advance := by simpa only [takes] using closed before validBefore
+    exact ⟨before.advance, takes, validAfter, omitted_advance keep before omitted, rfl, rfl⟩
+  obtain ⟨ready, path, validReady, projected, sameModule, samePc⟩ :=
+    replayOmitted (step runtime program) keep layout.state valid erase distance state validState earlierOmitted
+  have retained : keep ready.currentModule ready.frame.point.pc = true := by
+    rw [sameModule, samePc]
+    exact hereKept
+  have matched := kept_step keep use runtime program ready retained (substitutions ready validReady retained)
+  change step runtime (apply keep use program) (layout.state ready) =
+    layout.result (step runtime program ready) at matched
+  rw [projected] at matched
+  have preserves := closed ready validReady
+  refine ⟨distance, ready, path, ?_⟩
+  cases takes : step runtime program ready with
+  | next _ _ =>
+    exact ⟨by simpa only [takes, PcLayout.result] using matched, by simpa only [takes] using preserves⟩
+  | blocked _ _ =>
+    exact ⟨by simpa only [takes, PcLayout.result] using matched, by simpa only [takes] using preserves⟩
+  | done _ _ => simpa only [takes, PcLayout.result] using matched
+  | stuck => simpa only [takes, PcLayout.result] using matched
+
+end Compaction
 
 end BeamcProofs.Opt.FullPassSound
