@@ -335,7 +335,7 @@ fn compile_beams_deferred(
     };
     let ssa_functions = opt.functions.len();
     drop_in_background((opt, witness));
-    module_reflection::attach(&mut program, reflection)?;
+    beamc_core::module_reflection::attach(&mut program, reflection)?;
     if let Some(sources) = on_load_sources {
         otp_boot::attach_source_digests(&mut program, &sources)?;
     }
