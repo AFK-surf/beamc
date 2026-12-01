@@ -338,4 +338,28 @@ theorem production_reuses_preheader {program : ssa.SsaProgram} {fi header : Std.
   simp only [opt.licm.preheader, functionAt, built, scanned, nonempty, length, read,
     lift, bind_ok, blockAt, onlyJump, Bool.false_eq_true, ↓reduceIte]
 
+
+/-- A forwarded edge through an appended preheader has the same visible
+jump trace. The hop back to the original header may consume a reduction,
+even when the original edge was forward. -/
+theorem forward_jump_via_appended_preheader (runtime : Runtime World) (state : State World)
+    (header preheader : Nat) (forward : state.frame.point.pc < header) (appended : header < preheader) :
+    jump runtime state header = .next [] (state.atPc header) ∧
+    jump runtime state preheader = .next [] (state.atPc preheader) ∧
+    ∃ trace budget,
+      jump runtime (state.atPc preheader) header =
+        .next trace { state.atPc header with process := { state.process with reds := budget } } ∧
+      eraseRuntimeEvents trace = [] ∧
+      (trace, budget) = Spec.charge runtime.sliceReds state.process.reds 1 := by
+  have forwardToPreheader := Nat.lt_trans forward appended
+  refine ⟨by simp only [jump, ite_eq_right (Nat.not_le_of_gt forward)],
+    by simp only [jump, ite_eq_right (Nat.not_le_of_gt forwardToPreheader)], ?_⟩
+  have backward : header ≤ (state.atPc preheader).frame.point.pc := Nat.le_of_lt appended
+  let charged := Spec.charge runtime.sliceReds state.process.reds 1
+  refine ⟨charged.1, charged.2, ?_, ?_, rfl⟩
+  · simp only [jump, ite_eq_left backward, State.charge]
+    rfl
+  · unfold charged Spec.charge
+    split <;> rfl
+
 end BeamcProofs.Opt.FullPassSound.Licm
