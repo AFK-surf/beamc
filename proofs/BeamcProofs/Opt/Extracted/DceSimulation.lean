@@ -135,34 +135,67 @@ private theorem edge_frame (runtime : Runtime World) (edge : Edge) {s next : Sta
       cases transition
       exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
-/-- A filtered Rust jump reaches the relocated destination without changing
-the saved continuations. Only the destination's live slots need agree. -/
-theorem jump_match (runtime : Runtime World) (source target : Program)
-    {layout : Relocation} {s t : State World} (related : StateAgreement layout s t)
-    (before after : Edge) (live : opt.util.BitSet) (entry params : List ssa.ValId)
-    {args : alloc.vec.Vec ssa.ValId} {mask : Slice Bool} {destination : ssa.BlockId}
-    {out : ssa.SsaTerm} {values : List (Nat × FullVal)}
-    (run : opt.rewrite.filter_edge_args (.Jump destination args) opt.ir.ARM_JUMP mask = ok out)
-    (arity : params.length = args.val.length)
-    (maskBits : mask.val = params.map (fun id => InterfProofs.bmem live id.val))
-    (bindings : before.arguments = (params.zip args.val).map
-      (fun (dst, arg) => (slot entry dst, operand entry arg)))
-    (filtered : ∀ kept, out = .Jump destination kept →
-      after.arguments = ((params.filter (fun id => InterfProofs.bmem live id.val)).zip kept.val).map
-        (fun (dst, arg) => (slot entry dst, operand entry arg)))
-    (sourceCode : codeAt source s = some (.control (.condBr (.constant (.bool true)) before before)))
-    (targetCode : codeAt target t = some (.control (.condBr (.constant (.bool true)) after after)))
-    (sameSlots : Agree (liveSlot entry live) s.frame.regs t.frame.regs)
-    (evaluated : readArguments s.frame.regs before.arguments = some values)
-    (liveOperands : ∀ dst arg, (dst, arg) ∈ params.zip args.val →
-      InterfProofs.bmem live dst.val = true → InterfProofs.bmem live arg.val = true)
-    (landed : layout.points ⟨s.currentModule, before.target⟩ ⟨t.currentModule, after.target⟩)
-    (needed : ∀ left right, layout.slots ⟨s.currentModule, before.target⟩
-      ⟨t.currentModule, after.target⟩ left = some right → left = right ∧ liveSlot entry live left = true) :
+/-- The linked conditional selects an arm of the real Rust filter. A direct
+Jump uses a constant condition and the same edge on both arms. -/
+structure FilteredEdge (source target : Program) (layout : Relocation) (s t : State World) where
+  sourceCond : Operand
+  targetCond : Operand
+  sourceYes : Edge
+  sourceNo : Edge
+  targetYes : Edge
+  targetNo : Edge
+  choose : Bool
+  live : opt.util.BitSet
+  entry : List ssa.ValId
+  params : List ssa.ValId
+  args : alloc.vec.Vec ssa.ValId
+  mask : Slice Bool
+  rust : ssa.SsaTerm
+  out : ssa.SsaTerm
+  arm : Std.U32
+  put : Option (alloc.vec.Vec ssa.ValId) → ssa.SsaTerm
+  values : List (Nat × FullVal)
+  selected : opt.ir.arm_args_mut rust arm = ok (some args, put)
+  run : opt.rewrite.filter_edge_args rust arm mask = ok out
+  arity : params.length = args.val.length
+  maskBits : mask.val = params.map (fun id => InterfProofs.bmem live id.val)
+  bindings : (if choose then sourceYes else sourceNo).arguments = (params.zip args.val).map
+    (fun (dst, arg) => (slot entry dst, operand entry arg))
+  filtered : ∀ kept, out = put (some kept) →
+    (if choose then targetYes else targetNo).arguments =
+      ((params.filter (fun id => InterfProofs.bmem live id.val)).zip kept.val).map
+        (fun (dst, arg) => (slot entry dst, operand entry arg))
+  sourceCode : codeAt source s = some (.control (.condBr sourceCond sourceYes sourceNo))
+  targetCode : codeAt target t = some (.control (.condBr targetCond targetYes targetNo))
+  condition : OperandAgreement (layout.slots s.frame.point t.frame.point) sourceCond targetCond
+  taken : targetCond.read t.frame.regs = some (.bool choose)
+  sameSlots : Agree (liveSlot entry live) s.frame.regs t.frame.regs
+  evaluated : readArguments s.frame.regs (if choose then sourceYes else sourceNo).arguments = some values
+  liveOperands : ∀ dst arg, (dst, arg) ∈ params.zip args.val →
+    InterfProofs.bmem live dst.val = true → InterfProofs.bmem live arg.val = true
+  landed : layout.points ⟨s.currentModule, (if choose then sourceYes else sourceNo).target⟩
+    ⟨t.currentModule, (if choose then targetYes else targetNo).target⟩
+  needed : ∀ left right,
+    layout.slots ⟨s.currentModule, (if choose then sourceYes else sourceNo).target⟩
+      ⟨t.currentModule, (if choose then targetYes else targetNo).target⟩ left = some right →
+    left = right ∧ liveSlot entry live left = true
+
+/-- A filtered edge reaches the relocated destination and retains the saved
+stack, process state and all live destination slots. -/
+theorem FilteredEdge.match_step (runtime : Runtime World) {source target : Program}
+    {layout : Relocation} {s t : State World} (edge : FilteredEdge source target layout s t)
+    (related : StateAgreement layout s t) :
     MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
       (FullSsa.step runtime target t) := by
-  obtain ⟨st, tt, sn, tn, left, right, observed, _, _, regs⟩ := rust_jump_edge_step
-    runtime s t before after live (liveSlot entry live) entry params run arity maskBits
+  rcases edge with ⟨sourceCond, targetCond, sourceYes, sourceNo, targetYes, targetNo, choose,
+    live, entry, params, args, mask, rust, out, arm, put, values, selected, run, arity,
+    maskBits, bindings, filtered, sourceCode, targetCode, condition, taken, sameSlots,
+    evaluated, liveOperands, landed, needed⟩
+  let before := if choose then sourceYes else sourceNo
+  let after := if choose then targetYes else targetNo
+  have sourceTaken := (condition.read related.frame.regs).trans taken
+  obtain ⟨st, tt, sn, tn, left, right, observed, _, _, regs⟩ := rust_arm_edge_step
+    runtime s t before after live (liveSlot entry live) entry params selected run arity maskBits
     (liveSlot_slot entry live) bindings filtered sameSlots evaluated liveOperands
   obtain ⟨sp, sh, sc, ss, sw⟩ := edge_frame runtime before left
   obtain ⟨tp, th, tc, ts, tw⟩ := edge_frame runtime after right
@@ -170,12 +203,12 @@ theorem jump_match (runtime : Runtime World) (source target : Program)
     change (match codeAt source s with
       | none => TracedStep.stuck
       | some block => FullSsa.exec runtime source s block) = _
-    simpa [sourceCode, FullSsa.exec, FullSsa.execTerm, Operand.read] using left
+    simpa [sourceCode, FullSsa.exec, FullSsa.execTerm, sourceTaken, before] using left
   have targetStep : FullSsa.step runtime target t = .next tt tn := by
     change (match codeAt target t with
       | none => TracedStep.stuck
       | some block => FullSsa.exec runtime target t block) = _
-    simpa [targetCode, FullSsa.exec, FullSsa.execTerm, Operand.read] using right
+    simpa [targetCode, FullSsa.exec, FullSsa.execTerm, taken, after] using right
   rw [targetStep]
   refine ⟨st, sn, by simpa only [List.append_nil] using Steps.next sourceStep (.refl sn), observed,
     ⟨?_, ?_, ?_⟩⟩
@@ -188,41 +221,10 @@ theorem jump_match (runtime : Runtime World) (source target : Program)
   · simpa only [ss, ts] using related.stack
   · exact sw.trans (related.process.trans tw.symm)
 
-/-- Facts for the corresponding unfiltered and filtered jumps at two
-translated PCs. The successful Rust argument filter is part of the witness. -/
-structure FilteredJump (source target : Program) (layout : Relocation) (s t : State World) where
-  before : Edge
-  after : Edge
-  live : opt.util.BitSet
-  entry : List ssa.ValId
-  params : List ssa.ValId
-  args : alloc.vec.Vec ssa.ValId
-  mask : Slice Bool
-  destination : ssa.BlockId
-  out : ssa.SsaTerm
-  values : List (Nat × FullVal)
-  run : opt.rewrite.filter_edge_args (.Jump destination args) opt.ir.ARM_JUMP mask = ok out
-  arity : params.length = args.val.length
-  maskBits : mask.val = params.map (fun id => InterfProofs.bmem live id.val)
-  bindings : before.arguments = (params.zip args.val).map
-    (fun (dst, arg) => (slot entry dst, operand entry arg))
-  filtered : ∀ kept, out = .Jump destination kept →
-    after.arguments = ((params.filter (fun id => InterfProofs.bmem live id.val)).zip kept.val).map
-      (fun (dst, arg) => (slot entry dst, operand entry arg))
-  sourceCode : codeAt source s = some (.control (.condBr (.constant (.bool true)) before before))
-  targetCode : codeAt target t = some (.control (.condBr (.constant (.bool true)) after after))
-  sameSlots : Agree (liveSlot entry live) s.frame.regs t.frame.regs
-  evaluated : readArguments s.frame.regs before.arguments = some values
-  liveOperands : ∀ dst arg, (dst, arg) ∈ params.zip args.val →
-    InterfProofs.bmem live dst.val = true → InterfProofs.bmem live arg.val = true
-  landed : layout.points ⟨s.currentModule, before.target⟩ ⟨t.currentModule, after.target⟩
-  needed : ∀ left right, layout.slots ⟨s.currentModule, before.target⟩
-    ⟨t.currentModule, after.target⟩ left = some right → left = right ∧ liveSlot entry live left = true
-
 inductive AlignedSite (runtime : Runtime World) (source target : Program) (layout : Relocation)
     (s t : State World) : Prop where
   | ordinary : Site runtime source target layout s t → AlignedSite runtime source target layout s t
-  | jump : FilteredJump source target layout s t → AlignedSite runtime source target layout s t
+  | filteredEdge : FilteredEdge source target layout s t → AlignedSite runtime source target layout s t
 
 private theorem AlignedSite.match_step {runtime : Runtime World} {source target : Program}
     {layout : Relocation} {s t : State World}
@@ -230,10 +232,7 @@ private theorem AlignedSite.match_step {runtime : Runtime World} {source target 
     MatchStep (FullSsa.step runtime source) (StateAgreement layout) s (FullSsa.step runtime target t) := by
   cases site with
   | ordinary site => exact site.match_step related
-  | jump j =>
-    exact jump_match runtime source target related j.before j.after j.live j.entry j.params
-      j.run j.arity j.maskBits j.bindings j.filtered j.sourceCode j.targetCode j.sameSlots j.evaluated
-      j.liveOperands j.landed j.needed
+  | filteredEdge edge => exact edge.match_step runtime related
 
 /-- Every function in the destination is the result of the production DCE
 run at the same function-table index or is left untouched. -/
@@ -244,6 +243,25 @@ structure ProgramOutput (p q : ssa.SsaProgram) : Prop where
   atoms : p.atom_table = q.atom_table
   exports : p.exports = q.exports
   literals : p.literals = q.literals
+
+theorem ProgramOutput.replace_function {p : ssa.SsaProgram} {index : Std.Usize}
+    {source target : ssa.SsaFunction} (sourceAt : p.functions.val[index.val]? = some source)
+    (run : opt.rewrite.dce source = ok target) :
+    ProgramOutput p { p with functions := p.functions.set index target } := by
+  refine ⟨by simp [alloc.vec.Vec.set_val_eq], ?_, rfl, rfl, rfl⟩
+  intro i f read
+  change ∃ out, (p.functions.set index target).val[i]? = some out ∧
+    (out = f ∨ opt.rewrite.dce f = ok out)
+  rw [alloc.vec.Vec.set_val_eq, List.getElem?_set]
+  by_cases same : index.val = i
+  · subst i
+    have inRange : index.val < p.functions.val.length := by
+      by_contra! outside
+      simp [List.getElem?_eq_none outside] at sourceAt
+    have eq := Option.some.inj (sourceAt.symm.trans read)
+    subst f
+    exact ⟨target, by simp [inRange], .inr run⟩
+  · exact ⟨f, by simpa [same] using read, .inl rfl⟩
 
 /-- An aligned operation may follow a sequence of source-only primitives
 from a row of the actual extracted DCE pass. -/

@@ -161,8 +161,51 @@ theorem filtered_edge_step (runtime : Runtime World) (s t : State World)
   rw [regsSource, regsTarget]
   exact filtered_writes related values
 
-/-- Connecting the actual Rust jump-argument rewrite to the two translated
-FullSsa edges yields a visible-step match and preserves live registers. -/
+/-- The argument filter on a selected Rust arm preserves execution and the
+live registers on the two translated FullSsa edges. -/
+theorem rust_arm_edge_step (runtime : Runtime World) (s t : State World)
+    (before after : Edge) (live : opt.util.BitSet) (liveSlot : Nat → Bool)
+    (entry params : List ssa.ValId) {args : alloc.vec.Vec ssa.ValId}
+    {mask : Slice Bool} {rust out : ssa.SsaTerm} {arm : Std.U32}
+    {put : Option (alloc.vec.Vec ssa.ValId) → ssa.SsaTerm}
+    {values : List (Nat × FullVal)}
+    (selected : opt.ir.arm_args_mut rust arm = ok (some args, put))
+    (run : opt.rewrite.filter_edge_args rust arm mask = ok out)
+    (arity : params.length = args.val.length)
+    (maskBits : mask.val = params.map (fun id => InterfProofs.bmem live id.val))
+    (marks : ∀ id, liveSlot (CoreToFullSsa.slot entry id) = InterfProofs.bmem live id.val)
+    (sourceCode : before.arguments = (params.zip args.val).map
+      (fun (dst, arg) => (CoreToFullSsa.slot entry dst, CoreToFullSsa.operand entry arg)))
+    (targetCode : ∀ kept, out = put (some kept) →
+      after.arguments = ((params.filter (fun id => InterfProofs.bmem live id.val)).zip kept.val).map
+        (fun (dst, arg) => (CoreToFullSsa.slot entry dst, CoreToFullSsa.operand entry arg)))
+    (related : Agree liveSlot s.frame.regs t.frame.regs)
+    (read : readArguments s.frame.regs before.arguments = some values)
+    (liveOperands : ∀ dst arg, (dst, arg) ∈ params.zip args.val →
+      InterfProofs.bmem live dst.val = true → InterfProofs.bmem live arg.val = true) :
+    ∃ sourceTrace targetTrace sourceNext targetNext,
+      execEdge runtime s before = .next sourceTrace sourceNext ∧
+      execEdge runtime t after = .next targetTrace targetNext ∧
+      FullPassSound.eraseRuntimeEvents sourceTrace =
+        FullPassSound.eraseRuntimeEvents targetTrace ∧
+      sourceNext.frame.point.pc = before.target ∧ targetNext.frame.point.pc = after.target ∧
+      Agree liveSlot sourceNext.frame.regs targetNext.frame.regs := by
+  obtain ⟨kept, actual, pairs⟩ := InstDce.filter_arm_bindings live selected arity maskBits run
+  refine filtered_edge_step runtime s t before after liveSlot related ?_ read ?_
+  · rw [targetCode kept actual, pairs, sourceCode, List.filter_map]
+    apply congrArg (List.map _)
+    apply congrArg (fun test => List.filter test (params.zip args.val))
+    funext pair
+    exact (marks pair.1).symm
+  · intro dst arg member needed
+    rw [sourceCode, List.mem_map] at member
+    rcases member with ⟨⟨param, input⟩, original, congruence⟩
+    simp only [Prod.mk.injEq] at congruence
+    obtain ⟨rfl, rfl⟩ := congruence
+    have active := liveOperands param input original ((marks param).symm.trans needed)
+    exact related _ ((marks input).trans active)
+
+/-- Specialize the general edge theorem to the jump setter used by Rust. -/
 theorem rust_jump_edge_step (runtime : Runtime World) (s t : State World)
     (before after : Edge) (live : opt.util.BitSet) (liveSlot : Nat → Bool)
     (entry params : List ssa.ValId) {args : alloc.vec.Vec ssa.ValId}
@@ -188,19 +231,12 @@ theorem rust_jump_edge_step (runtime : Runtime World) (s t : State World)
         FullPassSound.eraseRuntimeEvents targetTrace ∧
       sourceNext.frame.point.pc = before.target ∧ targetNext.frame.point.pc = after.target ∧
       Agree liveSlot sourceNext.frame.regs targetNext.frame.regs := by
-  obtain ⟨kept, actual, pairs⟩ := InstDce.filter_jump_bindings live arity maskBits run
-  refine filtered_edge_step runtime s t before after liveSlot related ?_ read ?_
-  · rw [targetCode kept actual, pairs, sourceCode, List.filter_map]
-    apply congrArg (List.map _)
-    apply congrArg (fun test => List.filter test (params.zip args.val))
-    funext pair
-    exact (marks pair.1).symm
-  · intro dst arg member needed
-    rw [sourceCode, List.mem_map] at member
-    rcases member with ⟨⟨param, input⟩, original, congruence⟩
-    simp only [Prod.mk.injEq] at congruence
-    obtain ⟨rfl, rfl⟩ := congruence
-    have active := liveOperands param input original ((marks param).symm.trans needed)
-    exact related _ ((marks input).trans active)
+  have selected : opt.ir.arm_args_mut (.Jump destination args) opt.ir.ARM_JUMP =
+      ok (some args, fun input => .Jump destination (input.getD args)) := by
+    simp only [opt.ir.arm_args_mut, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq, true_and]
+    funext input
+    cases input <;> rfl
+  exact rust_arm_edge_step runtime s t before after live liveSlot entry params selected run
+    arity maskBits marks sourceCode targetCode related read liveOperands
 
 end BeamcProofs.Opt.Extracted.InstDceFull

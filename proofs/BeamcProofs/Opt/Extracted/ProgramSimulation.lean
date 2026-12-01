@@ -586,6 +586,92 @@ private theorem saved_handlers_empty {layout : Relocation} {left right : List Co
       fun c member => (List.mem_cons.mp member).elim
         (fun same => same ▸ paired.frame.targetHandlers) (rh c)⟩
 
+private def builtinRequest (runtime : Runtime World) (s : State World)
+    (m n : Nat) (args : List FullVal) : BifRequest :=
+  BifRequest.at runtime.atoms s.currentModule m n args
+
+private def builtinProcess (runtime : Runtime World) (s : State World) (world : World) : Process World :=
+  { (s.charge runtime 1).2.process with world }
+
+private theorem builtin_step (runtime : Runtime World) (program : Program) (s : State World)
+    {m n dst : Nat} {operands : List Operand} {args : List FullVal}
+    (code : codeAt program s = some (.control (.callImport m n operands (.keep dst))))
+    (read : operands.mapM (Operand.read s.frame.regs) = some args)
+    (resolve : program.exports m n args.length = .builtin) :
+    let request := builtinRequest runtime s m n args
+    let (outcome, world) := runtime.invokeBif s.process.world request
+    let charged := { s with process := builtinProcess runtime s world }
+    let event := request.event outcome
+    FullSsa.step runtime program s = match outcome with
+      | .returned value => .next ((s.charge runtime 1).1 ++ [event])
+          (charged.advance.withRegs (s.frame.regs.write dst value))
+      | .raised exc => ((charged.raise exc).prepend [event]).prepend (s.charge runtime 1).1 := by
+  dsimp only
+  change (match codeAt program s with
+    | none => TracedStep.stuck
+    | some block => FullSsa.exec runtime program s block) = _
+  simp only [code, FullSsa.exec, FullSsa.execTerm, read, callExt, invokeExport, resolve,
+    Runtime.callBif, State.charge, State.currentModule, builtinRequest, builtinProcess]
+  cases (runtime.invokeBif s.process.world
+      (BifRequest.at runtime.atoms s.frame.point.modAtom m n args)).1 <;> rfl
+
+/-- Both executions ask the same BIF oracle with the same world, caller and
+argument values. Results are written at the relocated caller's successor. -/
+theorem builtin_match (runtime : Runtime World) (source target : Program)
+    {layout : Relocation} {s t : State World} (related : StateAgreement layout s t)
+    {m n sd td : Nat} {sa ta : List Operand} {args : List FullVal}
+    (sourceCode : codeAt source s = some (.control (.callImport m n sa (.keep sd))))
+    (targetCode : codeAt target t = some (.control (.callImport m n ta (.keep td))))
+    (operands : List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point)) sa ta)
+    (argRead : ta.mapM (Operand.read t.frame.regs) = some args)
+    (sourceExport : source.exports m n args.length = .builtin)
+    (targetExport : target.exports m n args.length = .builtin)
+    (caller : s.currentModule = t.currentModule)
+    (advanced : layout.points s.advance.frame.point t.advance.frame.point)
+    (preserved : Registers (layout.slots s.advance.frame.point t.advance.frame.point)
+      s.frame.regs t.frame.regs)
+    (destinations : layout.slots s.advance.frame.point t.advance.frame.point sd = some td) :
+    MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
+      (FullSsa.step runtime target t) := by
+  have sourceRead := (read_operands operands related.frame.regs).trans argRead
+  have left := builtin_step runtime source s sourceCode sourceRead sourceExport
+  have right := builtin_step runtime target t targetCode argRead targetExport
+  have same : { s.process with reds := 0 } = { t.process with reds := 0 } := related.process
+  have worlds := congrArg (fun p : Process World => p.world) same
+  change s.process.world = t.process.world at worlds
+  have requests : builtinRequest runtime s m n args = builtinRequest runtime t m n args := by
+    simp only [builtinRequest, caller]
+  dsimp only at left right
+  rw [worlds, requests] at left
+  let world := (runtime.invokeBif t.process.world (builtinRequest runtime t m n args)).2
+  cases invoked : (runtime.invokeBif t.process.world (builtinRequest runtime t m n args)).1 with
+    | returned value =>
+      rw [invoked] at left right
+      let sourceNext := ({ s with process := builtinProcess runtime s world }).advance.withRegs
+        (s.frame.regs.write sd value)
+      let event := (builtinRequest runtime t m n args).event (.returned value)
+      rw [right]
+      refine ⟨(s.charge runtime 1).1 ++ [event], sourceNext, ?_, ?_, ⟨?_, related.stack, ?_⟩⟩
+      · simpa only [List.append_nil] using Steps.next left (.refl sourceNext)
+      · simp only [eraseRuntimeEvents_append, State.charge, charge_events, List.nil_append, event]
+      · exact ⟨advanced, preserved.write (layout.injective _ _) destinations value,
+          related.frame.sourceHandlers, related.frame.targetHandlers,
+          related.frame.sourceCaught, related.frame.targetCaught⟩
+      · exact congrArg (fun process : Process World => { process with world }) same
+    | raised exc =>
+      rw [invoked] at left right
+      obtain ⟨sh, th⟩ := saved_handlers_empty related.stack
+      have l := unwind_no_handlers (builtinProcess runtime s world) exc s.frame s.stack
+        related.frame.sourceHandlers sh
+      have r := unwind_no_handlers (builtinProcess runtime t world) exc t.frame t.stack
+        related.frame.targetHandlers th
+      dsimp only [world] at l r
+      simp only [State.raise, l, TracedStep.prepend] at left
+      simp only [State.raise, r, TracedStep.prepend] at right
+      rw [right]
+      refine ⟨[], _, s, .refl s, left, ?_⟩
+      simp only [List.nil_append, eraseRuntimeEvents_append, State.charge, charge_events]
+
 /-- A failure without a local failure edge unwinds all saved continuations.
 In the translated fragment none of those frames installs exception handlers. -/
 theorem primitive_raise_match (runtime : Runtime World) (source target : Program)
@@ -726,6 +812,51 @@ private theorem jump_frame (runtime : Runtime World) (s : State World) (pc : Nat
       · rfl
   · exact ⟨[], s.atPc pc, rfl, rfl, rfl, rfl, rfl⟩
 
+/-- A checked primitive can reject its arguments at a relocated failure
+block. Its definitions are absent on that edge. -/
+theorem primitive_guard_match (runtime : Runtime World) (source target : Program)
+    {layout : Relocation} {s t : State World} (related : StateAgreement layout s t)
+    {before after : PrimBlock} {args : List FullVal} {first last : Trace} {exc : Exception}
+    {sp tp : Process World} {sourcePc targetPc : Nat}
+    (sourceCode : codeAt source s = some (.prim before)) (targetCode : codeAt target t = some (.prim after))
+    (operands : List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point))
+      before.args after.args)
+    (read : after.args.mapM (Operand.read t.frame.regs) = some args)
+    (sourceEval : before.op.eval runtime s.currentModule s.process args = .failed exc sp first)
+    (targetEval : after.op.eval runtime t.currentModule t.process args = .failed exc tp last)
+    (sourceEdge : before.failBlock = some sourcePc) (targetEdge : after.failBlock = some targetPc)
+    (events : eraseRuntimeEvents first = eraseRuntimeEvents last) (effects : SameProcess sp tp)
+    (landed : layout.points (s.atPc sourcePc).frame.point (t.atPc targetPc).frame.point)
+    (regs : Registers (layout.slots (s.atPc sourcePc).frame.point (t.atPc targetPc).frame.point)
+      s.frame.regs t.frame.regs) :
+    MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
+      (FullSsa.step runtime target t) := by
+  have sourceRead := (read_operands operands related.frame.regs).trans read
+  obtain ⟨st, sn, sourceJump, sourceEvents, sourceFrame, sourceStack, sourceProc⟩ :=
+    jump_frame runtime { s with process := sp } sourcePc
+  obtain ⟨tt, tn, targetJump, targetEvents, targetFrame, targetStack, targetProc⟩ :=
+    jump_frame runtime { t with process := tp } targetPc
+  have left : FullSsa.step runtime source s = .next (first ++ st) sn := by
+    change (match codeAt source s with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime source s block) = _
+    simp only [sourceCode, FullSsa.exec, execPrim, sourceRead, sourceEval, sourceEdge,
+      sourceJump, TracedStep.prepend]
+  have right : FullSsa.step runtime target t = .next (last ++ tt) tn := by
+    change (match codeAt target t with
+      | none => TracedStep.stuck
+      | some block => FullSsa.exec runtime target t block) = _
+    simp only [targetCode, FullSsa.exec, execPrim, read, targetEval, targetEdge, targetJump,
+      TracedStep.prepend]
+  rw [right]
+  refine ⟨first ++ st, sn, by simpa only [List.append_nil] using Steps.next left (.refl sn),
+    ?_, ⟨?_, ?_, sourceProc.trans (effects.trans targetProc.symm)⟩⟩
+  · simp only [eraseRuntimeEvents_append, sourceEvents, targetEvents, events]
+  · rw [sourceFrame, targetFrame]
+    exact ⟨landed, regs, related.frame.sourceHandlers, related.frame.targetHandlers,
+      related.frame.sourceCaught, related.frame.targetCaught⟩
+  · simpa only [sourceStack, targetStack] using related.stack
+
 /-- Matching branch arms may install arguments at different slots and may
 charge different reductions. Edge operands are read before either frame changes. -/
 theorem conditional_jump_match (runtime : Runtime World) (source target : Program)
@@ -835,6 +966,16 @@ inductive Site (runtime : Runtime World) (source target : Program) (layout : Rel
         ⟨⟨m, tp⟩, fun reg => args[reg]?, [], none⟩ →
       List.Forall₂ (ContinuationAgreement layout) (callStack s sm) (callStack t tm) →
       Site runtime source target layout s t
+  | builtin {m n sd td : Nat} {sa ta : List Operand} {args : List FullVal} :
+      codeAt source s = some (.control (.callImport m n sa (.keep sd))) →
+      codeAt target t = some (.control (.callImport m n ta (.keep td))) →
+      List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point)) sa ta →
+      ta.mapM (Operand.read t.frame.regs) = some args →
+      source.exports m n args.length = .builtin → target.exports m n args.length = .builtin →
+      s.currentModule = t.currentModule → layout.points s.advance.frame.point t.advance.frame.point →
+      Registers (layout.slots s.advance.frame.point t.advance.frame.point) s.frame.regs t.frame.regs →
+      layout.slots s.advance.frame.point t.advance.frame.point sd = some td →
+      Site runtime source target layout s t
   | primitive {before after : PrimBlock} {args results : List FullVal} {first last : Trace}
       {sourceProcess targetProcess : Process World} {written : RegFile} :
       codeAt source s = some (.prim before) → codeAt target t = some (.prim after) →
@@ -857,6 +998,19 @@ inductive Site (runtime : Runtime World) (source target : Program) (layout : Rel
       before.op.eval runtime s.currentModule s.process args = .failed exc sp first →
       after.op.eval runtime t.currentModule t.process args = .failed exc tp last →
       before.failBlock = none → after.failBlock = none → eraseRuntimeEvents first = eraseRuntimeEvents last →
+      Site runtime source target layout s t
+  | guard {before after : PrimBlock} {args : List FullVal} {first last : Trace} {exc : Exception}
+      {sp tp : Process World} {sourcePc targetPc : Nat} :
+      codeAt source s = some (.prim before) → codeAt target t = some (.prim after) →
+      List.Forall₂ (OperandAgreement (layout.slots s.frame.point t.frame.point)) before.args after.args →
+      after.args.mapM (Operand.read t.frame.regs) = some args →
+      before.op.eval runtime s.currentModule s.process args = .failed exc sp first →
+      after.op.eval runtime t.currentModule t.process args = .failed exc tp last →
+      before.failBlock = some sourcePc → after.failBlock = some targetPc →
+      eraseRuntimeEvents first = eraseRuntimeEvents last → SameProcess sp tp →
+      layout.points (s.atPc sourcePc).frame.point (t.atPc targetPc).frame.point →
+      Registers (layout.slots (s.atPc sourcePc).frame.point (t.atPc targetPc).frame.point)
+        s.frame.regs t.frame.regs →
       Site runtime source target layout s t
   | conditional {sourceCond targetCond : Operand} {sy sn ty tn : Edge} {choose : Bool}
       {read : List (Nat × FullVal)} :
@@ -897,12 +1051,18 @@ theorem Site.match_step {runtime : Runtime World} {source target : Program} {lay
   | importCall before after operands args sourceExport targetExport entry saved =>
     exact import_call_match runtime source target related before after operands args
       sourceExport targetExport entry saved
+  | builtin before after operands args sourceExport targetExport caller pc regs destinations =>
+    exact builtin_match runtime source target related before after operands args sourceExport targetExport
+      caller pc regs destinations
   | primitive before after operands read evaluated projected events process pc regs defs written =>
     exact primitive_match runtime source target related before after operands read evaluated projected
       events process pc regs defs written
   | raisePrimitive before after operands read evaluated projected sourceEdge targetEdge events =>
     exact primitive_raise_match runtime source target related before after operands read evaluated projected
       sourceEdge targetEdge events
+  | guard before after operands read evaluated projected sourceEdge targetEdge events effects landed regs =>
+    exact primitive_guard_match runtime source target related before after operands read evaluated projected
+      sourceEdge targetEdge events effects landed regs
   | conditional before after test selected edge =>
     obtain ⟨read, bindings, landed, regs⟩ := edge
     exact conditional_jump_match runtime source target related before after test selected read bindings landed regs
