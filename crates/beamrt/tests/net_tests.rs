@@ -6,6 +6,9 @@ use std::io::Write as _;
 use std::net::TcpStream;
 use std::time::Duration;
 
+// Starting distribution changes the local node identity used by ETF.
+static NODE_IDENTITY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 const MAGIC: i64 = 0x03f1_a300;
 
 fn control(p: &mut Proc, port: Eterm, op: i64, data: &[u8]) -> Vec<u8> {
@@ -91,6 +94,7 @@ fn inet_accept_timeout_and_fd_cleanup_on_owner_exit() {
 
 #[test]
 fn port_monitor_reference_survives_driver_etf() {
+    let _node_identity = NODE_IDENTITY.lock().unwrap_or_else(|e| e.into_inner());
     let result = scheduler::spawn_and_wait(
         |p| {
             let driver = p.binary(b"tcp_inet");
@@ -101,6 +105,12 @@ fn port_monitor_reference_survives_driver_etf() {
             let reference = p
                 .call_bif("erlang", "monitor", &[atom("port"), port])
                 .unwrap();
+            let driver_reply = beamrt::heap::make_ref(p.process(), reference.word(0), 0);
+            assert!(beamrt::term::eq_exact(reference, driver_reply));
+            assert_eq!(
+                beamrt::term::hash_term(reference, 0),
+                beamrt::term::hash_term(driver_reply, 0)
+            );
             let local = p.list(&[atom("local")]);
             let encoded = p
                 .call_bif("erlang", "term_to_binary", &[reference, local])
@@ -119,6 +129,498 @@ fn port_monitor_reference_survives_driver_etf() {
                 Eterm::TRUE
             );
             p.call_bif("erlang", "port_close", &[port]).unwrap();
+        },
+        SpawnOpts::default(),
+    );
+    assert_eq!(result.term, Eterm::NORMAL, "{}", result.term);
+}
+
+#[test]
+#[ignore = "requires the stock OTP 29.1.2 native libraries (BEAMC_OTP29)"]
+fn otp29_native_library_abi() {
+    use beamrt::nif::heap::{self, Heap};
+    use beamrt::nif::{self, Caller, NifOutcome};
+    use std::path::{Path, PathBuf};
+
+    fn installed(root: &Path, app: &str, name: &str) -> PathBuf {
+        std::fs::read_dir(root.join("lib"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(app))
+            .map(|entry| entry.path().join("priv").join("lib").join(name))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| panic!("missing {name} under {}", root.display()))
+    }
+
+    let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
+    let crypto = installed(&otp, "crypto-", "crypto.so");
+    let asn1 = installed(&otp, "asn1-", "asn1rt_nif.so");
+    let mut heap = Heap::new();
+    let path = crypto.with_extension("");
+    let path = heap.binary(path.as_os_str().as_encoded_bytes());
+    let crypto_info = heap.tuple(&[heap::small(302), path, heap::mk_atom("false")]);
+    let module = nif::load_nif_dynamic("crypto", &crypto, crypto_info).unwrap();
+    assert!(module.is_dynamic());
+    let module = nif::load_nif_dynamic("asn1rt_nif", &asn1, heap::small(1)).unwrap();
+    assert!(module.is_dynamic());
+
+    let caller = Caller {
+        pid: None,
+        ctx: std::ptr::null_mut(),
+    };
+    let input = heap.binary(b"abc");
+    let hash = nif::lookup_by_name("crypto", "hash_nif", 2).unwrap();
+    let hashed = nif::call_nif(&hash, &[heap::mk_atom("sha256"), input], caller);
+    let NifOutcome::Return(digest) = hashed.outcome else {
+        panic!("crypto:hash_nif/2 raised");
+    };
+    assert_eq!(
+        heap::binary_bytes(digest).unwrap(),
+        &[
+            0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae,
+            0x22, 0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61,
+            0xf2, 0x00, 0x15, 0xad,
+        ]
+    );
+
+    let input = heap.binary(&[2, 1, 42, 0, 0]);
+    let decode = nif::lookup_by_name("asn1rt_nif", "decode_ber_tlv_raw", 1).unwrap();
+    let decoded = nif::call_nif(&decode, &[input], caller);
+    let NifOutcome::Return(result) = decoded.outcome else {
+        panic!("asn1rt_nif:decode_ber_tlv_raw/1 raised");
+    };
+    let value = heap.binary(&[42]);
+    let value = heap.tuple(&[heap::small(2), value]);
+    let rest = heap.binary(&[0, 0]);
+    let expected = heap.tuple(&[value, rest]);
+    assert!(heap::eq_exact(expected, result));
+}
+
+#[test]
+fn external_port_roundtrips_full_v4_nc_identifier() {
+    use beamrt::dist::etf;
+    use beamrt::heap::{self, HeapFrag};
+    use beamrt::nif::heap::{self as nh, Heap};
+    use beamrt::nif_bridge::{from_nif, to_nif};
+
+    let mut heap = Heap::new();
+    let node = nh::mk_atom("fixture@localhost");
+    let wire_port = heap.ext_port(node, u64::MAX, 1234);
+    let data = etf::encode(wire_port).unwrap();
+    assert_eq!(&data[..2], &[131, 120]); // ETF_V4_PORT_EXT
+    let decoded = etf::decode(&data, &mut heap).unwrap();
+    let mut fragment = HeapFrag::new();
+    let port = from_nif(decoded, &mut fragment);
+    let lower = heap.ext_port(node, u64::MAX - 1, 1234);
+    assert_eq!(
+        beamrt::term::cmp_exact(port, from_nif(lower, &mut fragment)),
+        std::cmp::Ordering::Greater
+    );
+    let mut copy = HeapFrag::new();
+    let copied = heap::copy_term(port, &mut copy);
+    assert_eq!(
+        format!("{port}"),
+        "#Port<fixture@localhost.18446744073709551615>"
+    );
+    assert_eq!(etf::encode(to_nif(port, &mut heap)).unwrap(), data);
+    assert!(beamrt::term::eq_exact(copied, port));
+    assert_eq!(
+        beamrt::term::hash_term(copied, 0),
+        beamrt::term::hash_term(port, 0)
+    );
+}
+
+#[test]
+fn distribution_process_controller_io_and_generation() {
+    use beamrt::dist::{etf, Control, BEAMRT_DFLAGS};
+    use beamrt::nif::heap::{self as nh, Heap};
+    use beamrt::term::eq_exact;
+
+    let _node_identity = NODE_IDENTITY.lock().unwrap_or_else(|e| e.into_inner());
+    let outcome = scheduler::spawn_and_wait(
+        |p| {
+            let who = p.pid();
+            let local = atom("local_fixture@localhost");
+            let remote = atom("remote_fixture@localhost");
+            assert!(scheduler::register_name(atom("net_kernel"), who));
+            assert_eq!(
+                p.call_bif("erlang", "setnode", &[local, Eterm::small(12)])
+                    .unwrap(),
+                Eterm::TRUE
+            );
+            assert_eq!(p.call_bif("erlang", "node", &[]).unwrap(), local);
+            assert_eq!(
+                p.call_bif("erts_internal", "get_creation", &[]).unwrap(),
+                Eterm::small(12)
+            );
+
+            let pending = p
+                .call_bif("erts_internal", "new_connection", &[remote])
+                .unwrap();
+            assert_eq!(
+                p.call_bif(
+                    "erts_internal",
+                    "abort_pending_connection",
+                    &[remote, pending]
+                )
+                .unwrap(),
+                Eterm::TRUE
+            );
+            let current = p
+                .call_bif("erts_internal", "new_connection", &[remote])
+                .unwrap();
+            assert!(!eq_exact(current, pending));
+            assert!(eq_exact(current.tuple_elems()[1], pending.tuple_elems()[1]));
+            assert_eq!(
+                p.call_bif(
+                    "erts_internal",
+                    "abort_pending_connection",
+                    &[remote, pending]
+                )
+                .unwrap(),
+                Eterm::TRUE
+            );
+
+            let capabilities = p.call_bif("erts_internal", "get_dflags", &[]).unwrap();
+            assert_eq!(capabilities.tuple_elems()[0], atom("erts_dflags"));
+            let flags = Eterm::small(BEAMRT_DFLAGS as i64);
+            let opts = p.tuple(&[flags, Eterm::small(13)]);
+            let connected = p
+                .call_bif("erts_internal", "create_dist_channel", &[remote, who, opts])
+                .unwrap();
+            assert_eq!(connected.tuple_elems()[0], Eterm::OK);
+            let handle = connected.tuple_elems()[1];
+            assert!(eq_exact(handle, current));
+            assert_eq!(
+                p.call_bif(
+                    "erts_internal",
+                    "abort_pending_connection",
+                    &[remote, handle]
+                )
+                .unwrap(),
+                Eterm::FALSE
+            );
+            assert_eq!(
+                p.call_bif("erlang", "dist_ctrl_input_handler", &[handle, who])
+                    .unwrap(),
+                Eterm::OK
+            );
+            let type_key = atom("node_type");
+            let id_key = atom("connection_id");
+            let opts = beamrt::map::empty(p.process());
+            let opts = beamrt::map::put(p.process(), opts, type_key, Eterm::TRUE);
+            let opts = beamrt::map::put(p.process(), opts, id_key, Eterm::TRUE);
+            let entries = p
+                .call_bif("erlang", "nodes", &[atom("connected"), opts])
+                .unwrap();
+            let info = entries.head().tuple_elems();
+            assert_eq!(info[0], remote);
+            assert_eq!(beamrt::map::get(info[1], type_key), Some(atom("visible")));
+            assert_eq!(
+                beamrt::map::get(info[1], id_key),
+                Some(handle.tuple_elems()[0])
+            );
+            let size = atom("get_size");
+            assert_eq!(
+                p.call_bif("erlang", "dist_ctrl_get_opt", &[handle, size])
+                    .unwrap(),
+                Eterm::FALSE
+            );
+            assert_eq!(
+                p.call_bif("erlang", "dist_ctrl_set_opt", &[handle, size, Eterm::TRUE])
+                    .unwrap(),
+                Eterm::FALSE
+            );
+            assert_eq!(
+                p.call_bif("erlang", "dist_ctrl_get_data", &[handle])
+                    .unwrap(),
+                atom("none")
+            );
+            assert_eq!(
+                p.call_bif("erlang", "dist_ctrl_get_data_notification", &[handle])
+                    .unwrap(),
+                Eterm::OK
+            );
+            let dest = p.tuple(&[atom("receiver"), remote]);
+            p.call_bif("erlang", "send", &[dest, atom("outbound")])
+                .unwrap();
+            p.receive(|m| m == atom("dist_data"), Some(Duration::from_secs(1)))
+                .expect("dist_data");
+            let out = p
+                .call_bif("erlang", "dist_ctrl_get_data", &[handle])
+                .unwrap();
+            let body = beamrt::binary::as_bytes(out.tuple_elems()[1].head()).unwrap();
+            assert_eq!(out.tuple_elems()[0].small_value() as usize, body.len());
+            let mut arena = Heap::new();
+            assert_eq!(body[0], 112);
+            let (ctrl, used) = etf::decode_prefix(&body[1..], &mut arena, false).unwrap();
+            assert!(matches!(
+                Control::from_term(ctrl).unwrap(),
+                Control::RegSend { to_name, .. } if to_name == nh::mk_atom("receiver")
+            ));
+            assert_eq!(
+                etf::decode(&body[1 + used..], &mut arena).unwrap(),
+                nh::mk_atom("outbound")
+            );
+
+            let control = Control::Send { to: who.0 }.to_term(&mut arena);
+            let mut message = vec![112];
+            message.extend(etf::encode(control).unwrap());
+            message.extend(etf::encode(nh::mk_atom("inbound")).unwrap());
+            let input = p.binary(&message);
+            assert_eq!(
+                p.call_bif("erlang", "dist_ctrl_put_data", &[handle, input])
+                    .unwrap(),
+                Eterm::OK
+            );
+            assert!(p
+                .receive(|m| m == atom("inbound"), Some(Duration::from_secs(1)))
+                .is_some());
+            let stat = p.call_bif("erlang", "dist_get_stat", &[handle]).unwrap();
+            assert_eq!(
+                stat.tuple_elems(),
+                &[Eterm::OK, Eterm::small(1), Eterm::small(1), Eterm::small(0)]
+            );
+
+            let args = p.list(&[atom("fixture")]);
+            let mfa = p.tuple(&[atom("erlang"), atom("is_atom"), args]);
+            let requested = p
+                .call_bif(
+                    "erts_internal",
+                    "dist_spawn_request",
+                    &[remote, mfa, Eterm::NIL, atom("spawn_request")],
+                )
+                .unwrap();
+            assert!(requested.is_ref());
+            let out = p
+                .call_bif("erlang", "dist_ctrl_get_data", &[handle])
+                .unwrap();
+            let body = beamrt::binary::as_bytes(out.tuple_elems()[1].head()).unwrap();
+            let (wire, used) = etf::decode_prefix(&body[1..], &mut arena, false).unwrap();
+            let Some(Control::SpawnRequest {
+                req_id, from, mfa, ..
+            }) = Control::from_term(wire)
+            else {
+                panic!("expected a spawn request");
+            };
+            assert_eq!(mfa, (atom("erlang").0, atom("is_atom").0, 1));
+            assert_eq!(from, who.0);
+            let args = etf::decode(&body[1 + used..], &mut arena).unwrap();
+            assert_eq!(nh::list_to_vec(args), Some(vec![atom("fixture").0]));
+            let peer = arena.ext_pid(remote.0, 3, 4, 13);
+            let reply = Control::SpawnReply {
+                req_id,
+                to: who.0,
+                flags: 0,
+                result: peer,
+            };
+            let reply = reply.to_term(&mut arena);
+            let mut body = vec![112];
+            body.extend(etf::encode(reply).unwrap());
+            let body = p.binary(&body);
+            p.call_bif("erlang", "dist_ctrl_put_data", &[handle, body])
+                .unwrap();
+            let reply = p
+                .receive(
+                    |m| m.is_tuple() && m.tuple_elems()[0] == atom("spawn_reply"),
+                    Some(Duration::from_secs(1)),
+                )
+                .expect("spawn reply");
+            let fields = reply.tuple_elems();
+            assert!(eq_exact(fields[1], requested));
+            assert_eq!(fields[2], Eterm::OK);
+            assert_eq!(beamrt::term::ext_pid_parts(fields[3]), (remote, 3, 4, 13));
+        },
+        SpawnOpts::default(),
+    );
+    assert_eq!(outcome.term, Eterm::NORMAL, "{}", outcome.term);
+    assert_eq!(beamrt::term::local_node(), atom("nonode@nohost"));
+}
+
+#[test]
+fn distribution_tcp_port_uses_inet_packet_four() {
+    use beamrt::dist::{etf, Control, BEAMRT_DFLAGS};
+    use beamrt::nif::heap::{self as nh, Heap};
+    use std::io::Read as _;
+
+    let _node_identity = NODE_IDENTITY.lock().unwrap_or_else(|e| e.into_inner());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let peer = std::thread::spawn(move || {
+        let (port, receiver) = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let mut stream = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut header = [0u8; 4];
+        stream.read_exact(&mut header).unwrap();
+        let mut packet = vec![0; u32::from_be_bytes(header) as usize];
+        stream.read_exact(&mut packet).unwrap();
+        let mut arena = Heap::new();
+        assert_eq!(packet[0], 112);
+        let (control, used) = etf::decode_prefix(&packet[1..], &mut arena, false).unwrap();
+        assert!(matches!(
+            Control::from_term(control),
+            Some(Control::RegSend { .. })
+        ));
+        assert_eq!(
+            etf::decode(&packet[1 + used..], &mut arena).unwrap(),
+            nh::mk_atom("from_runtime")
+        );
+        let control = Control::Send { to: receiver }.to_term(&mut arena);
+        let mut body = vec![112];
+        body.extend(etf::encode(control).unwrap());
+        body.extend(etf::encode(nh::mk_atom("from_peer")).unwrap());
+        stream
+            .write_all(&(body.len() as u32).to_be_bytes())
+            .unwrap();
+        stream.write_all(&body).unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        assert_eq!(stream.read(&mut header).unwrap(), 0);
+    });
+
+    let result = scheduler::spawn_and_wait(
+        move |p| {
+            p.call_bif("erlang", "process_flag", &[atom("trap_exit"), Eterm::TRUE])
+                .unwrap();
+            let who = p.pid();
+            assert!(scheduler::register_name(atom("net_kernel"), who));
+            p.call_bif(
+                "erlang",
+                "setnode",
+                &[atom("runtime_port@localhost"), Eterm::small(21)],
+            )
+            .unwrap();
+            let name_bin = p.binary(b"tcp_inet");
+            let name = p.tuple(&[atom("spawn_driver"), name_bin]);
+            let listener = p
+                .call_bif("erlang", "open_port", &[name, Eterm::NIL])
+                .unwrap();
+            assert_eq!(control(p, listener, 1, &[1, 1, 1]), [1]);
+            assert_eq!(control(p, listener, 7, &[23, 0, 0, 0, 3]), [1]);
+            let addr = control(p, listener, 6, &[4, 0, 0]);
+            let port = u16::from_be_bytes([addr[1], addr[2]]);
+            assert_eq!(control(p, listener, 27, &16u16.to_be_bytes()), [1]);
+            tx.send((port, who.0)).unwrap();
+
+            let accepting = control(p, listener, 26, &3000u32.to_be_bytes());
+            let result = expect_inet(
+                p,
+                listener,
+                u16::from_be_bytes([accepting[1], accepting[2]]),
+            );
+            assert_eq!(result.tuple_elems()[0], Eterm::OK);
+            let connection = result.tuple_elems()[1];
+            let remote = atom("remote_port@localhost");
+            let opts = p.tuple(&[Eterm::small(BEAMRT_DFLAGS as i64), Eterm::small(22)]);
+            let connected = p
+                .call_bif(
+                    "erts_internal",
+                    "create_dist_channel",
+                    &[remote, connection, opts],
+                )
+                .unwrap();
+            assert_eq!(connected.tuple_elems()[0], Eterm::OK);
+            assert_eq!(control(p, connection, 7, &[22, 0, 0, 0, 1]), [1]);
+            let address = p.tuple(&[atom("receiver"), remote]);
+            p.call_bif("erlang", "send", &[address, atom("from_runtime")])
+                .unwrap();
+            p.receive(|m| m == atom("from_peer"), Some(Duration::from_secs(3)))
+                .expect("distribution packet over TCP");
+            p.receive(
+                |m| {
+                    m.is_tuple()
+                        && m.tuple_elems() == [atom("EXIT"), connection, atom("noconnection")]
+                },
+                Some(Duration::from_secs(3)),
+            )
+            .expect("distribution controller closed on EOF");
+        },
+        SpawnOpts::default(),
+    );
+    assert_eq!(result.term, Eterm::NORMAL, "{}", result.term);
+    peer.join().unwrap();
+}
+
+#[test]
+#[ignore = "requires an installed OTP 29.1.2 (BEAMC_OTP29)"]
+fn otp29_beamfile_metadata_parity() {
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
+    let beam = std::fs::read_dir(otp.join("lib"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path().join("ebin").join("crypto.beam"))
+        .find(|entry| entry.is_file())
+        .expect("installed crypto.beam");
+    let reference = Command::new(otp.join("bin/erl"))
+        .args(["+S", "2", "-noshell", "-eval"])
+        .arg(
+            "{ok,B}=file:read_file(os:getenv(\"TEST_BEAM\")), \
+             D=erts_internal:beamfile_module_md5(B), \
+             C=erts_internal:beamfile_chunk(B,\"Code\"), \
+             io:format(standard_io,\"~s ~p\",[binary:encode_hex(D),byte_size(C)]), halt().",
+        )
+        .env("TEST_BEAM", &beam)
+        .env("ERL_CRASH_DUMP", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(reference.status.success());
+    let output = String::from_utf8(reference.stdout).unwrap();
+    let expected = output.lines().last().unwrap().to_owned();
+    let contents = std::fs::read(beam).unwrap();
+    let result = scheduler::spawn_and_wait(
+        move |p| {
+            let beam = p.binary(&contents);
+            let digest = p
+                .call_bif("erts_internal", "beamfile_module_md5", &[beam])
+                .unwrap();
+            let digest: String = beamrt::binary::as_bytes(digest)
+                .unwrap()
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect();
+            let tag = p.list(&[
+                Eterm::small(67),
+                Eterm::small(111),
+                Eterm::small(100),
+                Eterm::small(101),
+            ]);
+            let chunk = p
+                .call_bif("erts_internal", "beamfile_chunk", &[beam, tag])
+                .unwrap();
+            let chunk = beamrt::binary::as_bytes(chunk).unwrap();
+            assert_eq!(format!("{digest} {}", chunk.len()), expected);
+            let non_beam = p.binary(b"FOR1");
+            assert_eq!(
+                p.call_bif("erts_internal", "beamfile_module_md5", &[non_beam])
+                    .unwrap(),
+                Eterm::UNDEFINED
+            );
+        },
+        SpawnOpts::default(),
+    );
+    assert_eq!(result.term, Eterm::NORMAL, "{}", result.term);
+}
+
+#[test]
+fn process_info_for_an_unnamed_process_matches_otp() {
+    let result = scheduler::spawn_and_wait(
+        |p| {
+            let pid = p.pid();
+            let name = atom("registered_name");
+            assert_eq!(
+                p.call_bif("erlang", "process_info", &[pid, name]).unwrap(),
+                Eterm::NIL
+            );
+            let keys = p.list(&[name, atom("dictionary")]);
+            let info = p.call_bif("erlang", "process_info", &[pid, keys]).unwrap();
+            assert_eq!(info.head().tuple_elems(), &[name, Eterm::NIL]);
+            assert_eq!(
+                info.tail().head().tuple_elems(),
+                &[atom("dictionary"), Eterm::NIL]
+            );
         },
         SpawnOpts::default(),
     );

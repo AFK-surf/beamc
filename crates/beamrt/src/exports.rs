@@ -932,6 +932,19 @@ extern "C" fn apply_entry(ctx: *mut ProcessCtx) -> u64 {
     unsafe { crate::asm_ctx::beamrt_call_xentry(ctx, code as usize) }
 }
 
+/// OTP hibernate/0 parks the process while keeping its continuation and stack.
+pub(crate) fn hibernate_wait(p: &mut Process, _: &[Eterm]) -> Result<Eterm, Exc> {
+    scheduler::fetch_signals(p);
+    if !p.mbox.is_empty() || p.pending_exit.is_some() {
+        return Ok(Eterm::OK);
+    }
+    p.hibernating = true;
+    Err(Exc {
+        class: bif::EXC_WAIT,
+        reason: Eterm::NIL,
+    })
+}
+
 pub(crate) fn hibernate(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
     let [m, f, args] = args else {
         return Err(Exc::badarg());
@@ -1211,6 +1224,7 @@ pub unsafe extern "C" fn beamrt_entry_main(
         eprintln!("beamrt: cannot load an OTP NIF library: {}", e.text());
         return 2;
     }
+    crate::code_reg::init();
     let args: Vec<String> = (1..argc.max(0) as usize)
         .map(|i| {
             core::ffi::CStr::from_ptr(*argv.add(i))

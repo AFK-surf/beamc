@@ -14,6 +14,7 @@
 //! * [`Node::erpc_call`] — `erpc:call/4` against a remote `beam.smp`.
 //! * [`PgScope`] — `pg` scope peer speaking OTP 29's `data_publisher` protocol.
 
+pub(crate) mod control;
 pub mod etf;
 pub mod md5;
 pub mod zlib;
@@ -24,26 +25,32 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 // ---------------------------------------------------------------------------
 // Local node identity
 // ---------------------------------------------------------------------------
 
-fn identity() -> &'static RwLock<(Term, u32)> {
-    static ID: OnceLock<RwLock<(Term, u32)>> = OnceLock::new();
-    ID.get_or_init(|| RwLock::new((heap::mk_atom("nonode@nohost"), 0)))
-}
+// Low word is the atom ID. Zero creation identifies a non-distributed runtime.
+static IDENTITY: AtomicU64 = AtomicU64::new(0);
 
 /// `(node(), creation)` of this runtime.
 pub fn local_node_identity() -> (Term, u32) {
-    *identity().read().unwrap_or_else(|e| e.into_inner())
+    let id = IDENTITY.load(Ordering::Acquire);
+    if id == 0 {
+        return (crate::atom!("nonode@nohost").0, 0);
+    }
+    (crate::Eterm::from_atom(id as u32).0, (id >> 32) as u32)
 }
 
 /// Sets `node()` / creation (done by [`Node::start`] for the primary node).
 pub fn set_local_node(name: &str, creation: u32) {
-    *identity().write().unwrap_or_else(|e| e.into_inner()) = (heap::mk_atom(name), creation);
+    let id = crate::atom::intern(name);
+    IDENTITY.store(
+        u64::from(id) | (u64::from(creation) << 32),
+        Ordering::Release,
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -771,6 +778,38 @@ impl OwnedDistMessage {
 
 const PASS_THROUGH: u8 = 112;
 
+fn encode_payload(control: &Control, payload: Option<Term>) -> Result<Vec<u8>, DistError> {
+    let mut h = Heap::new();
+    let ct = control.to_term(&mut h);
+    let mut bytes = vec![PASS_THROUGH];
+    bytes.extend_from_slice(&etf::encode(ct)?);
+    if let Some(data) = payload {
+        bytes.extend_from_slice(&etf::encode(data)?);
+    }
+    Ok(bytes)
+}
+
+fn decode_payload(frame: &[u8]) -> Result<OwnedDistMessage, DistError> {
+    let frame = frame
+        .strip_prefix(&[PASS_THROUGH])
+        .ok_or_else(|| DistError::Protocol("unsupported distribution header".into()))?;
+    let mut h = Heap::new();
+    let (ct, used) = etf::decode_prefix(frame, &mut h, false)?;
+    let control =
+        Control::from_term(ct).ok_or_else(|| DistError::Protocol("bad control".into()))?;
+    let rest = &frame[used..];
+    let payload = if rest.is_empty() {
+        None
+    } else {
+        Some(etf::decode(rest, &mut h)?)
+    };
+    Ok(OwnedDistMessage {
+        heap: h,
+        control,
+        payload,
+    })
+}
+
 /// An established distribution connection.
 pub struct Connection {
     writer: Arc<Mutex<TcpStream>>,
@@ -824,15 +863,12 @@ impl Connection {
 
     /// Sends a control message (and payload, for message-carrying operations).
     pub fn send(&self, control: &Control, payload: Option<Term>) -> Result<(), DistError> {
-        let mut h = Heap::new();
-        let ct = control.to_term(&mut h);
-        let mut body = vec![0, 0, 0, 0, PASS_THROUGH];
-        body.extend_from_slice(&etf::encode(ct)?);
-        if let Some(p) = payload {
-            body.extend_from_slice(&etf::encode(p)?);
-        }
-        let len = (body.len() - 4) as u32;
-        body[..4].copy_from_slice(&len.to_be_bytes());
+        let payload = encode_payload(control, payload)?;
+        let len = u32::try_from(payload.len())
+            .map_err(|_| DistError::Protocol("distribution message too large".into()))?;
+        let mut body = Vec::with_capacity(payload.len() + 4);
+        body.extend_from_slice(&len.to_be_bytes());
+        body.extend_from_slice(&payload);
         self.writer
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -877,28 +913,7 @@ impl Connection {
 
     fn recv_raw(&mut self) -> Result<OwnedDistMessage, DistError> {
         let frame = self.read_frame()?;
-        if frame[0] != PASS_THROUGH {
-            return Err(DistError::Protocol(format!(
-                "unsupported dist header {}",
-                frame[0]
-            )));
-        }
-        let mut h = Heap::new();
-        let (ct, used) = etf::decode_prefix(&frame[1..], &mut h, false)?;
-        let control =
-            Control::from_term(ct).ok_or_else(|| DistError::Protocol("bad control".into()))?;
-        let rest = &frame[1 + used..];
-        let payload = if rest.is_empty() {
-            None
-        } else {
-            let (p, _) = etf::decode_prefix(rest, &mut h, false)?;
-            Some(p)
-        };
-        Ok(OwnedDistMessage {
-            heap: h,
-            control,
-            payload,
-        })
+        decode_payload(&frame)
     }
 
     /// Answers runtime-level requests every node must serve itself: currently

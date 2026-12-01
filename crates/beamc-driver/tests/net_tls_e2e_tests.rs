@@ -256,20 +256,21 @@ fn run(cmd: &mut Command) -> Output {
     }
 }
 
-fn module(root: &Path, app: &str, name: &str) -> PathBuf {
+fn app_ebin(root: &Path, app: &str) -> PathBuf {
+    let prefix = format!("{app}-");
     std::fs::read_dir(root.join("lib"))
         .unwrap()
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            let file = entry.file_name();
-            if !file.to_str()?.starts_with(&format!("{app}-")) {
-                return None;
-            }
-            let beam = entry.path().join("ebin").join(format!("{name}.beam"));
-            beam.is_file().then_some(beam)
-        })
-        .next()
-        .unwrap_or_else(|| panic!("OTP module {app}:{name} missing under {}", root.display()))
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|entry| entry.path().join("ebin"))
+        .find(|path| path.join(format!("{app}.app")).is_file() || app == "erts")
+        .unwrap_or_else(|| panic!("OTP application {app} missing under {}", root.display()))
+}
+
+fn module(root: &Path, app: &str, name: &str) -> PathBuf {
+    let beam = app_ebin(root, app).join(format!("{name}.beam"));
+    assert!(beam.is_file(), "OTP module missing at {}", beam.display());
+    beam
 }
 
 fn runtime_archive() -> PathBuf {
@@ -389,4 +390,332 @@ fn otp29_network_benchmark() {
         }
         eprintln!("{engine}\n{stdout}");
     }
+}
+
+const NATIVE_FIXTURE: &str = r#"
+-module(otp_native_probe).
+-export([run/0, check_registry/0]).
+-on_load(bootstrap/0).
+
+bootstrap() ->
+    case whereis(application_controller) of
+        undefined ->
+            {ok,_} = application_controller:start(kernel_spec()),
+            ok = application:load(crypto_spec());
+        _ -> ok
+    end.
+
+run() ->
+    {module,crypto} = code:ensure_loaded(crypto),
+    {module,asn1rt_nif} = code:ensure_loaded(asn1rt_nif),
+    Digest = crypto:hash(sha256, <<"abc">>),
+    <<16#ba,16#78,16#16,16#bf,16#8f,16#01,16#cf,16#ea,
+      16#41,16#41,16#40,16#de,16#5d,16#ae,16#22,16#23,
+      16#b0,16#03,16#61,16#a3,16#96,16#17,16#7a,16#9c,
+      16#b4,16#10,16#ff,16#61,16#f2,16#00,16#15,16#ad>> = Digest,
+    {{2,<<42>>},<<0,0>>} = asn1rt_nif:decode_ber_tlv(<<2,1,42,0,0>>),
+    erlang:display({Digest,ok}).
+
+check_registry() ->
+    true = lists:member(?MODULE, erlang:loaded()),
+    true = lists:member(erlang, erlang:pre_loaded()),
+    {file,preloaded} = code:is_loaded(erlang),
+    {file,_} = code:is_loaded(?MODULE),
+    {error,nofile} = code:ensure_loaded(no_such_fixture_module),
+    false = code:is_loaded(no_such_fixture_module),
+    {error,bad_name} = code:priv_dir(no_such_fixture_application),
+    false = code:coverage_support(),
+    none = code:get_coverage_mode(),
+    none = code:get_coverage_mode(?MODULE),
+    none = code:get_debug_info(?MODULE),
+    run().
+"#;
+
+fn app_spec(root: &Path, app: &str) -> String {
+    let spec = app_ebin(root, app).join(format!("{app}.app"));
+    let spec = std::fs::read_to_string(spec).unwrap();
+    spec.trim_end().strip_suffix('.').unwrap().to_owned()
+}
+
+#[test]
+#[ignore = "requires an installed OTP 29.1.2 with crypto and ASN.1 (BEAMC_OTP29)"]
+fn otp29_stock_nif_on_load() {
+    let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
+    let dir = Scratch::new("otp-native-on-load");
+    let source = dir.0.join("otp_native_probe.erl");
+    let app_terms = format!(
+        "kernel_spec() -> {}.\ncrypto_spec() -> {}.\n",
+        app_spec(&otp, "kernel"),
+        app_spec(&otp, "crypto")
+    );
+    std::fs::write(&source, format!("{NATIVE_FIXTURE}\n{app_terms}")).unwrap();
+    run(Command::new(otp.join("bin/erlc"))
+        .env("ERL_FLAGS", "+S 2")
+        .arg("-o")
+        .arg(&dir.0)
+        .arg(source));
+    let reference = run(Command::new(otp.join("bin/erl"))
+        .args(["+S", "2", "-noshell", "-pa"])
+        .arg(&dir.0)
+        .args(["-s", "otp_native_probe", "run", "-s", "erlang", "halt"])
+        .env("ERL_CRASH_DUMP", "/dev/null"));
+    let exe = dir.0.join("otp_native_probe");
+    let mut cc = Command::new(env!("CARGO_BIN_EXE_beamc"));
+    cc.args([
+        "--emit",
+        "exe",
+        "--entry",
+        "otp_native_probe:check_registry",
+    ])
+    .arg("--runtime")
+    .arg(runtime_archive())
+    .arg("-o")
+    .arg(&exe)
+    .arg(dir.0.join("otp_native_probe.beam"));
+    for (app, names) in [
+        ("crypto", &["crypto"][..]),
+        ("asn1", &["asn1rt_nif"][..]),
+        (
+            "kernel",
+            &["application", "application_controller", "file", "os"][..],
+        ),
+        (
+            "stdlib",
+            &[
+                "gen",
+                "gen_server",
+                "proc_lib",
+                "filename",
+                "unicode",
+                "maps",
+                "lists",
+                "erl_error",
+            ][..],
+        ),
+    ] {
+        cc.args(names.iter().map(|name| module(&otp, app, name)));
+    }
+    run(&mut cc);
+    let native = run(Command::new(exe)
+        .env("BEAMRT_SCHEDULERS", "2")
+        .env("BEAMRT_RELEASE_ROOT", otp));
+    assert_eq!(
+        reference.stdout.trim_ascii_end(),
+        native.stdout.trim_ascii_end()
+    );
+}
+
+const TLS_FIXTURE: &str = r#"
+-module(otp_tls_loopback).
+-export([run/0, run_aot/0]).
+-on_load(bootstrap/0).
+
+bootstrap() ->
+    case whereis(application_controller) of
+        undefined ->
+            {ok,_} = application_controller:start(kernel_spec()),
+            lists:foreach(fun(Spec) -> ok = application:load(Spec) end, app_specs());
+        _ -> ok
+    end.
+
+run_aot() ->
+    run(),
+    erlang:halt(0).
+
+run() ->
+    Logger = start_service(logger, fun logger_server:start_link/0),
+    Inet = start_service(inet_db,
+                         fun() -> gen_server:start_link({local,inet_db}, inet_db, [], []) end),
+    Supervisor = start_service(ssl_sup, fun ssl_sup:start_link/0),
+    Base = [inet,binary,{active,false},{versions,['tlsv1.3']}],
+    Server = [{cert,cert_der()},{key,{'RSAPrivateKey',key_der()}}|Base],
+    {ok,L} = ssl:listen(0, Server),
+    {ok,{_,Port}} = ssl:sockname(L),
+    Parent = self(),
+    ServerPid = spawn_link(fun() ->
+        {ok,T} = ssl:transport_accept(L, 5000),
+        {ok,S} = ssl:handshake(T, 5000),
+        {ok,[{protocol,'tlsv1.3'}]} = ssl:connection_information(S, [protocol]),
+        {ok,<<"ping">>} = ssl:recv(S, 4, 5000),
+        ok = ssl:send(S, <<"pong">>),
+        receive finish -> ok after 5000 -> error(peer_timeout) end,
+        ok = ssl:close(S),
+        Parent ! tls_complete
+    end),
+    {ok,C} = ssl:connect({127,0,0,1}, Port, [{verify,verify_none}|Base], 5000),
+    {ok,[{protocol,'tlsv1.3'}]} = ssl:connection_information(C, [protocol]),
+    ok = ssl:send(C, <<"ping">>),
+    {ok,<<"pong">>} = ssl:recv(C, 4, 5000),
+    ServerPid ! finish,
+    ok = ssl:close(C),
+    ok = ssl:close(L),
+    receive tls_complete -> ok after 5000 -> error(tls_complete) end,
+    lists:foreach(fun stop_service/1, [Supervisor,Inet,Logger]),
+    erlang:display({tlsv1_3,pong}).
+
+start_service(Name, Start) ->
+    case whereis(Name) of
+        undefined ->
+            {ok,Pid} = Start(),
+            Pid;
+        _ -> undefined
+    end.
+
+stop_service(undefined) -> ok;
+stop_service(Pid) -> ok = gen_server:stop(Pid, normal, 5000).
+"#;
+
+fn bytes_literal(bytes: &[u8]) -> String {
+    let fields = bytes.iter().map(u8::to_string).collect::<Vec<_>>();
+    format!("<<{}>>", fields.join(","))
+}
+
+#[test]
+#[ignore = "requires OTP 29.1.2 and OpenSSL for a local test certificate"]
+fn otp29_tls13_loopback() {
+    let otp = PathBuf::from(std::env::var_os("BEAMC_OTP29").expect("set BEAMC_OTP29"));
+    let dir = Scratch::new("otp-tls13-loopback");
+    let cert = dir.0.join("cert.der");
+    let pem = dir.0.join("key.pem");
+    let key = dir.0.join("key.der");
+    run(Command::new("openssl")
+        .args([
+            "req", "-x509", "-newkey", "rsa:2048", "-noenc", "-days", "1",
+        ])
+        .args(["-subj", "/CN=localhost", "-outform", "DER", "-out"])
+        .arg(&cert)
+        .arg("-keyout")
+        .arg(&pem));
+    run(Command::new("openssl")
+        .args(["rsa", "-traditional", "-outform", "DER", "-in"])
+        .arg(&pem)
+        .arg("-out")
+        .arg(&key));
+
+    let specs: Vec<_> = ["stdlib", "crypto", "asn1", "public_key", "ssl"]
+        .iter()
+        .map(|app| app_spec(&otp, app))
+        .collect();
+    let elab = format!(
+        "kernel_spec() -> {}.\napp_specs() -> [{}].\ncert_der() -> {}.\nkey_der() -> {}.\n",
+        app_spec(&otp, "kernel"),
+        specs.join(",\n"),
+        bytes_literal(&std::fs::read(cert).unwrap()),
+        bytes_literal(&std::fs::read(key).unwrap())
+    );
+    let source = dir.0.join("otp_tls_loopback.erl");
+    std::fs::write(&source, format!("{TLS_FIXTURE}\n{elab}")).unwrap();
+    run(Command::new(otp.join("bin/erlc"))
+        .env("ERL_FLAGS", "+S 2")
+        .arg("-o")
+        .arg(&dir.0)
+        .arg(source));
+    let reference = run(Command::new(otp.join("bin/erl"))
+        .args(["+S", "2", "-noshell", "-pa"])
+        .arg(&dir.0)
+        .args(["-s", "otp_tls_loopback", "run", "-s", "erlang", "halt"])
+        .env("ERL_CRASH_DUMP", "/dev/null"));
+
+    let exe = dir.0.join("otp_tls_loopback");
+    let mut cc = Command::new(env!("CARGO_BIN_EXE_beamc"));
+    cc.args(["--emit", "exe", "--entry", "otp_tls_loopback:run_aot"])
+        .arg("--runtime")
+        .arg(runtime_archive())
+        .arg("-o")
+        .arg(&exe)
+        .arg(dir.0.join("otp_tls_loopback.beam"));
+    for (app, names) in [
+        ("crypto", &["crypto"][..]),
+        ("asn1", &["asn1rt_nif"][..]),
+        (
+            "erts",
+            &["prim_inet", "prim_net", "prim_socket", "socket_registry"][..],
+        ),
+        (
+            "kernel",
+            &[
+                "application",
+                "application_controller",
+                "error_logger",
+                "file",
+                "gen_tcp",
+                "gen_udp",
+                "inet",
+                "inet_tcp",
+                "inet_udp",
+                "inet_db",
+                "logger",
+                "logger_backend",
+                "logger_config",
+                "logger_filters",
+                "logger_formatter",
+                "logger_h_common",
+                "logger_handler_watcher",
+                "logger_olp",
+                "logger_proxy",
+                "logger_server",
+                "logger_simple_h",
+                "logger_std_h",
+                "logger_sup",
+                "os",
+                "socket",
+            ][..],
+        ),
+        (
+            "stdlib",
+            &[
+                "array",
+                "base64",
+                "binary",
+                "calendar",
+                "dict",
+                "digraph",
+                "erl_error",
+                "ets",
+                "filename",
+                "gb_sets",
+                "gb_trees",
+                "gen",
+                "gen_server",
+                "gen_statem",
+                "io",
+                "io_lib",
+                "lists",
+                "maps",
+                "orddict",
+                "ordsets",
+                "proc_lib",
+                "proplists",
+                "queue",
+                "rand",
+                "sets",
+                "string",
+                "supervisor",
+                "sys",
+                "timer",
+                "unicode",
+                "unicode_util",
+            ][..],
+        ),
+    ] {
+        cc.args(names.iter().map(|name| module(&otp, app, name)));
+    }
+    for app in ["public_key", "ssl"] {
+        let mut beams: Vec<_> = std::fs::read_dir(app_ebin(&otp, app))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|beam| beam.extension().is_some_and(|ext| ext == "beam"))
+            .collect();
+        beams.sort_unstable();
+        cc.args(beams);
+    }
+    run(&mut cc);
+    let native = run(Command::new(exe)
+        .env("BEAMRT_SCHEDULERS", "2")
+        .env("BEAMRT_RELEASE_ROOT", otp));
+    assert_eq!(reference.stdout.trim_ascii_end(), b"{tlsv1_3,pong}");
+    assert_eq!(
+        native.stdout.trim_ascii_end(),
+        reference.stdout.trim_ascii_end()
+    );
 }

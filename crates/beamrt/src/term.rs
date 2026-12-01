@@ -350,6 +350,17 @@ impl Eterm {
     pub fn is_record(self) -> bool {
         self.has_subtag(abi::HDR_NATIVE_RECORD)
     }
+    /// Decodes a nonnegative integer representable as one machine word.
+    pub(crate) fn unsigned_u64(self) -> Option<u64> {
+        if let Some(value) = self.as_small() {
+            u64::try_from(value).ok()
+        } else if self.is_boxed() && self.subtag() == abi::HDR_BIGNUM_POS && self.arity() == 1 {
+            Some(self.word(0))
+        } else {
+            None
+        }
+    }
+
     pub fn is_pid(self) -> bool {
         self.is_local_pid() || self.has_subtag(abi::HDR_EXT_PID)
     }
@@ -539,18 +550,6 @@ pub fn boxed_view<'a>(t: Eterm) -> BoxedView<'a> {
     }
 }
 
-/// Extracts an unsigned 64-bit integer from a small or 1-limb positive bignum term.
-#[inline]
-fn term_u64(t: Eterm) -> u64 {
-    if let Some(s) = t.as_small() {
-        s as u64
-    } else if t.is_boxed() && t.subtag() == abi::HDR_BIGNUM_POS && t.arity() >= 1 {
-        t.word(0)
-    } else {
-        0
-    }
-}
-
 /// Extracts the `u32` words (1..=5) of a canonical local `HDR_REF` term.
 ///
 /// Supports both the 2-word runtime layout `[unique_id, owner_pid]` and the 4-word
@@ -559,22 +558,9 @@ fn term_u64(t: Eterm) -> u64 {
 pub fn local_ref_words(t: Eterm) -> ([u32; 5], usize) {
     let a = t.arity();
     if a == 2 {
+        // The owner word is routing state for aliases, independent of ref identity.
         let id = t.word(0);
-        let owner = t.word(1);
-        if owner == 0 {
-            ([id as u32, (id >> 32) as u32, 0, 0, 0], 2)
-        } else {
-            (
-                [
-                    id as u32,
-                    (id >> 32) as u32,
-                    owner as u32,
-                    (owner >> 32) as u32,
-                    0,
-                ],
-                4,
-            )
-        }
+        ([id as u32, (id >> 32) as u32, 0, 0, 0], 2)
     } else if a >= 4 {
         let w01 = t.word(0);
         let w23 = t.word(2);
@@ -643,8 +629,8 @@ pub fn make_ext_pid<A: crate::heap::TermAlloc + ?Sized>(
 /// Decodes a canonical `HDR_EXT_PID` into `(node, id, serial, creation)`.
 pub fn ext_pid_parts(t: Eterm) -> (Eterm, u32, u32, u32) {
     let node = t.word_term(0);
-    let combined = term_u64(t.word_term(1));
-    let creation = term_u64(t.word_term(2)) as u32;
+    let combined = t.word_term(1).unsigned_u64().unwrap_or_default();
+    let creation = t.word_term(2).unsigned_u64().unwrap_or_default() as u32;
     (node, combined as u32, (combined >> 32) as u32, creation)
 }
 
@@ -669,8 +655,8 @@ pub fn make_ext_port<A: crate::heap::TermAlloc + ?Sized>(
 /// Decodes a canonical `HDR_EXT_PORT` into `(node, id, creation)`.
 pub fn ext_port_parts(t: Eterm) -> (Eterm, u64, u32) {
     let node = t.word_term(0);
-    let id = term_u64(t.word_term(1));
-    let creation = term_u64(t.word_term(2)) as u32;
+    let id = t.word_term(1).unsigned_u64().unwrap_or_default();
+    let creation = t.word_term(2).unsigned_u64().unwrap_or_default() as u32;
     (node, id, creation)
 }
 
@@ -697,12 +683,12 @@ pub fn make_ext_ref<A: crate::heap::TermAlloc + ?Sized>(
 /// Decodes a canonical `HDR_EXT_REF` into `(node, creation, words, len)`.
 pub fn ext_ref_parts(t: Eterm) -> (Eterm, u32, [u32; 5], usize) {
     let node = t.word_term(0);
-    let creation = term_u64(t.word_term(1)) as u32;
+    let creation = t.word_term(1).unsigned_u64().unwrap_or_default() as u32;
     let n = t.arity().saturating_sub(2).clamp(1, 5);
     let mut words = [0u32; 5];
     for (i, slot) in words.iter_mut().enumerate().take(n) {
         if 2 + i < t.arity() {
-            *slot = term_u64(t.word_term(2 + i)) as u32;
+            *slot = t.word_term(2 + i).unsigned_u64().unwrap_or_default() as u32;
         }
     }
     (node, creation, words, n)
@@ -732,7 +718,7 @@ pub unsafe fn make_resource_box<A: crate::heap::TermAlloc + ?Sized>(
 
 /// The local node name atom (`nonode@nohost` until distribution starts).
 pub fn local_node() -> Eterm {
-    crate::atom!("nonode@nohost")
+    Eterm(crate::dist::local_node_identity().0)
 }
 
 pub(crate) fn node_of(t: Eterm) -> Eterm {
@@ -1646,7 +1632,12 @@ fn fmt_term(t: Eterm, f: &mut impl fmt::Write, depth: usize, lim: &mut PrintLimi
         }
         abi::HDR_EXT_PORT => {
             let (node, id, _) = ext_port_parts(t);
-            write!(f, "#Port<{}.{}>", atom::name(node.atom_id()).unwrap_or("?"), id)
+            write!(
+                f,
+                "#Port<{}.{}>",
+                atom::name(node.atom_id()).unwrap_or("?"),
+                id
+            )
         }
         abi::HDR_EXT_REF => {
             let (node, _, words, len) = ext_ref_parts(t);

@@ -49,6 +49,7 @@ pub struct ProgramDesc {
 pub struct Program {
     pub desc: ProgramDesc,
     pub on_load: Vec<usize>,
+    modules: Vec<u32>,
     /// `(module atom, function atom, arity, xentry)` of every export.
     pub exports: Vec<(u32, u32, u32, usize)>,
 }
@@ -168,6 +169,13 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
             }
         })
         .collect();
+    let mut modules: Vec<_> = pcln
+        .iter()
+        .map(|line| line.mod_atom)
+        .chain(exports.iter().map(|(module, _, _, _)| *module))
+        .collect();
+    modules.sort_unstable();
+    modules.dedup();
     pcln.sort_by_key(|e| e.pc_offset);
     let name = pcln
         .first()
@@ -214,6 +222,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     let prog = Program {
         desc: *d,
         on_load,
+        modules,
         exports,
     };
     *PROGRAM.write().unwrap_or_else(|e| e.into_inner()) = Some(prog.clone());
@@ -254,14 +263,22 @@ pub fn module_at(pc: usize) -> Option<Eterm> {
         .map(|f| Eterm::from_atom(f.module))
 }
 
-/// Does the registered program export anything from module atom `m` (i.e. was the module
-/// compiled in)? `erlang:module_loaded/1` in the closed world.
+/// Whether module atom `m` names a module in the registered AOT program.
 pub fn has_module(m: u32) -> bool {
     PROGRAM
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-        .is_some_and(|p| p.exports.iter().any(|e| e.0 == m))
+        .is_some_and(|p| p.modules.binary_search(&m).is_ok())
+}
+
+/// Module atoms, including any modules with code and no public exports.
+pub(crate) fn modules() -> Vec<u32> {
+    PROGRAM
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map_or_else(Vec::new, |program| program.modules.clone())
 }
 
 /// The registered program, if any.

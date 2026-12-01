@@ -192,6 +192,16 @@ fn get(port: Eterm) -> Option<Arc<Port>> {
         .cloned()
 }
 
+pub(crate) fn inet_driver(port: Eterm) -> Option<Arc<Driver>> {
+    get(port).and_then(|port| port.inet.clone())
+}
+
+pub(crate) fn close_distribution(port: Eterm) {
+    if let Some(port) = get(port) {
+        close(&port, crate::atom!("noconnection"));
+    }
+}
+
 pub fn open_count() -> usize {
     table()
         .ports
@@ -1070,6 +1080,7 @@ fn close(pt: &Arc<Port>, reason: Eterm) {
     if let Some(name) = scheduler::registered_name(me) {
         scheduler::unregister_name_of(name, me);
     }
+    crate::dist::control::owner_exited(me);
     for l in links {
         scheduler::send_exit(me, l, reason, true);
     }
