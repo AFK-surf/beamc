@@ -11,9 +11,10 @@ use super::facts::Facts;
 use super::ir;
 use super::rewrite;
 use super::util::BitSet;
-use crate::ssa::{BlockId, FuncId, SsaBlock, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
+use crate::ssa::{BlockId, FuncId, SsaBlock, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
 use crate::witness::ValFact;
 use crate::witness::InlineSitePlan;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 pub const INLINE_MAX_CALLEE_INSTRS: usize = 96;
@@ -121,6 +122,34 @@ fn find_call(p: &SsaProgram, key: &InlineKey) -> Option<(usize, usize)> {
     res
 }
 
+fn is_load_nif(atoms: &[String], module: u32, function: u32, arity: usize) -> bool {
+    match (atoms.get(module as usize), atoms.get(function as usize)) {
+        (Some(m), Some(f)) => m == "erlang" && f == "load_nif" && arity == 2,
+        _ => false,
+    }
+}
+
+/// Whether cross-module inlining would change the module used by `load_nif/2`.
+pub fn loads_nif(f: &SsaFunction, atoms: &[String]) -> bool {
+    let mut found = false;
+    let mut b = 0;
+    while b < f.blocks.len() && !found {
+        let block = &f.blocks[b];
+        if let SsaTerm::TailCallBif { mod_atom, fun_atom, args } = &block.term {
+            found = is_load_nif(atoms, *mod_atom, *fun_atom, args.len());
+        }
+        let mut i = 0;
+        while i < block.instrs.len() && !found {
+            if let SsaInstr::CallBif { mod_atom, fun_atom, args, .. } = &block.instrs[i] {
+                found = is_load_nif(atoms, *mod_atom, *fun_atom, args.len());
+            }
+            i += 1;
+        }
+        b += 1;
+    }
+    found
+}
+
 /// Inline one site. Returns `true` on success.
 pub fn inline_site(p: &mut SsaProgram, fx: &mut Facts, key: &InlineKey) -> bool {
     let ci = key.caller.0 as usize;
@@ -131,6 +160,13 @@ pub fn inline_site(p: &mut SsaProgram, fx: &mut Facts, key: &InlineKey) -> bool 
     };
     if ir::instr_count(&p.functions[ci]) + ir::instr_count(&p.functions[ce])
         > INLINE_MAX_CALLER_INSTRS
+    {
+        return false;
+    }
+    // load_nif/2 takes its module from the call site. Recheck the current
+    // callee, which can already contain other inlined functions.
+    if p.functions[ci].mod_atom != p.functions[ce].mod_atom
+        && loads_nif(&p.functions[ce], &p.atom_table)
     {
         return false;
     }
