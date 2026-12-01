@@ -55,18 +55,6 @@ pub fn size(m: Eterm) -> usize {
     }
 }
 
-/// Keys of a flat map small enough for bounded direct BIF dispatch.
-pub(crate) fn small_flat_keys(m: Eterm, limit: usize) -> Option<&'static [u64]> {
-    if !m.is_map() {
-        return None;
-    }
-    let (kind, size) = meta(m);
-    if kind != KIND_FLAT || size as usize > limit {
-        return None;
-    }
-    Some(flat_keys(m))
-}
-
 pub(crate) fn term_type(m: Eterm) -> &'static str {
     match meta(m).0 {
         KIND_FLAT => "flatmap",

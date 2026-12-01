@@ -38,6 +38,15 @@ _Static_assert(offsetof(ProcessCtx, saved_pc) == 0x50, "abi");
 _Static_assert(offsetof(ProcessCtx, x_regs) == 0x68, "abi");
 _Static_assert(sizeof(ProcessCtx) == 0xE8, "abi");
 
+#include "../harness/beamrt_test_thunks.h"
+
+#ifdef BEAMRT_TEST_THUNK
+BEAMRT_TEST_THUNK(beamrt_bs_start_match)
+BEAMRT_TEST_THUNK(beamrt_bs_match)
+#undef BEAMRT_TEST_THUNK
+#undef BEAMRT_TEST_SYMBOL
+#endif
+
 #define NONV ((Eterm)0x13)
 #define NIL ((Eterm)0x1B)
 #define SMALL(v) ((((uint64_t)(int64_t)(v)) << 4) | 0xF)

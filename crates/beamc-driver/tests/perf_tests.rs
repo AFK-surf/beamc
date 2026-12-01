@@ -402,11 +402,11 @@ fn emit_cross_target_perf_objects() {
         let (acc, tot, bad) = irc_acceptance(&[a.as_slice()], target);
         eprintln!("{name}: IRC {acc}/{tot} {bad:?}");
     }
-    std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/perf_harness/perf_harness.c"),
-        dir.join("perf_harness.c"),
-    )
-    .unwrap();
+    let harness = include_str!("perf_harness/perf_harness.c").replace(
+        "#include \"../harness/beamrt_test_thunks.h\"",
+        include_str!("harness/beamrt_test_thunks.h"),
+    );
+    std::fs::write(dir.join("perf_harness.c"), harness).unwrap();
 }
 
 /// `libbeamrt.a` built for this test run (`beamrt` is a dev-dependency), or `$BEAMRT_LIB`.

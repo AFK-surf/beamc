@@ -2920,7 +2920,6 @@ beamc_core::closed_world_overrides! { bifs,
 /// index in one word. The upper bits encode the index plus one (zero is empty).
 struct BifIndex {
     shift: u32,
-    direct: [Option<usize>; beamc_core::abi_names::sync_bif::SyncBif::COUNT],
     slots: Box<[u64]>,
 }
 
@@ -2940,17 +2939,11 @@ impl BifIndex {
     }
 
     fn build() -> BifIndex {
-        use beamc_core::abi_names::sync_bif::SyncBif;
-
         const { assert!(BIFS.len() as u64 <= u64::MAX >> BifIndex::KEY_BITS) };
         let n = (BIFS.len() * 2).next_power_of_two().max(16);
         let shift = u64::BITS - n.ilog2();
         let mut slots = vec![0u64; n].into_boxed_slice();
-        let mut direct = [None; SyncBif::COUNT];
         for (i, b) in BIFS.iter().enumerate() {
-            if let Some(id) = SyncBif::of(b.module, b.name, b.arity as usize) {
-                direct[id as usize] = Some(i);
-            }
             let key = Self::key(atom::intern(b.module), atom::intern(b.name), b.arity);
             let mut h = Self::hash(key, shift);
             loop {
@@ -2964,7 +2957,6 @@ impl BifIndex {
         }
         BifIndex {
             shift,
-            direct,
             slots,
         }
     }
@@ -3005,11 +2997,6 @@ pub fn lookup(m: Eterm, f: Eterm, arity: usize) -> Option<usize> {
         return None;
     }
     index().get(BifIndex::key(m, f, arity as u8))
-}
-
-/// Index of a statically named BIF in the same registry used by dynamic calls.
-pub(crate) fn direct_index(id: beamc_core::abi_names::sync_bif::SyncBif) -> Option<usize> {
-    index().direct[id as usize]
 }
 
 /// Calls BIF `idx` once (may return a trap request).

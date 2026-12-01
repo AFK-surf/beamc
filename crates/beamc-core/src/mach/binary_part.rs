@@ -2,19 +2,19 @@
 
 use super::*;
 use super::hot_path::{
-    boxed_word_offset, call_scratch, check_heap, check_nif_override, finish_sub_binary, write_sub_binary,
+    boxed_word_offset, call_scratch, check_heap, finish_sub_binary, write_sub_binary,
 };
 use crate::abi::{SMALL_SHIFT, TAG_PRIMARY_MASK, TAG_SMALL, TAG_SMALL_MASK};
-use crate::abi_names::sync_bif::SyncBif;
+use super::inline_bif::check_nif_override;
 use crate::abi_names::term_layout::SUB_BIN_WORDS;
 
-pub(super) fn select(s: &mut Sel, dst: ValId, args: &[ValId], slow: u32) -> Result<(), CompileError> {
+pub(super) fn select(s: &mut Sel, dst: ValId, args: &[ValId], module: u32, slow: u32) -> Result<(), CompileError> {
     let temp = s.ri.s0;
     let count = call_scratch(s, args, &[])?;
     let pos = call_scratch(s, args, &[count])?;
     let end = call_scratch(s, args, &[count, pos])?;
     let bin = get(s, args[0], s.ri.s1)?;
-    check_nif_override(s, SyncBif::BinaryPart, temp, slow);
+    check_nif_override(s, module, temp, slow);
     check_heap(s, temp, count, SUB_BIN_WORDS as i32, slow);
 
     get_into(s, args[1], pos)?;

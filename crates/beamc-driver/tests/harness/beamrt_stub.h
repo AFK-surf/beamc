@@ -211,6 +211,10 @@ Eterm beamrt_recv_peek(ProcessCtx *c) { (void)c; return mhead < mtail ? mbox[mhe
 uint64_t beamrt_recv_wait(ProcessCtx *c, Eterm timeout) { (void)c; (void)timeout; return 1; }
 void beamrt_recv_remove(ProcessCtx *c) { (void)c; if (mhead < mtail) mhead++; }
 
+#include "beamrt_test_thunks.h"
+#undef BEAMRT_TEST_THUNK
+#undef BEAMRT_TEST_SYMBOL
+
 static void reset(size_t heap_words) {
     memset(&ctx, 0, sizeof ctx);
     uint64_t *heap = malloc(heap_words * 8);
