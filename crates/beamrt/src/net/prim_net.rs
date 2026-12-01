@@ -29,10 +29,7 @@ fn command(_: &mut ErlNifEnv, _: &[Term]) -> NifResult {
 }
 
 fn gethostname(env: &mut ErlNifEnv, _: &[Term]) -> NifResult {
-    let mut name = [0u8; 256];
-    cv_int(unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) })?;
-    let name = CStr::from_bytes_until_nul(&name).map_err(|_| Failure::Error("enametoolong"))?;
-    let name = env.heap.string(name.to_bytes());
+    let name = env.heap.string(&super::hostname()?);
     Ok(ok(&mut env.heap, name))
 }
 

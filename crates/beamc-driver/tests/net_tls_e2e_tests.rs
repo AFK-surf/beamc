@@ -77,6 +77,9 @@ tcp() ->
 
 udp() ->
     {ok,U} = gen_udp:open(0, [inet,binary,{active,false}]),
+    {ok, Hostname} = net:gethostname(),
+    true = is_list(Hostname),
+    {ok, Hostname} = inet:gethostname(U),
     {ok,Port} = inet:port(U),
     {ok,V} = gen_udp:open(0, [inet,binary,{active,false}]),
     {ok,Client} = inet:port(V),
@@ -345,6 +348,7 @@ fn run_pair(test: &str, aot_entry: &str, otp_entry: &str) -> (Output, Output) {
                 "inet_tcp",
                 "inet_udp",
                 "inet_db",
+                "net",
                 "socket",
                 "os",
             ],
