@@ -441,6 +441,7 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
         }
         return Ok(merge_flat(
             a,
+            keys,
             updated_pairs(keys, values, &replaced),
             &mut added[..nadded],
         ));
@@ -463,7 +464,8 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
 /// Merges newly inserted entries with the existing sorted keys directly in the result.
 fn merge_flat(
     a: &mut (impl TermAlloc + ?Sized),
-    old: impl ExactSizeIterator<Item = (Eterm, Eterm)>,
+    mut keys: &[u64],
+    mut old: impl ExactSizeIterator<Item = (Eterm, Eterm)>,
     added: &mut [(Eterm, Eterm)],
 ) -> Eterm {
     added.sort_unstable_by(|left, right| term::cmp_exact(left.0, right.0));
@@ -475,18 +477,20 @@ fn merge_flat(
         unsafe { write_flat_entry(p, n, index, entry) };
         index += 1;
     };
-    let mut rest: &[(Eterm, Eterm)] = added;
-    for entry in old {
-        while let Some((&new, tail)) = rest.split_first() {
-            if term::cmp_exact(new.0, entry.0) != Ordering::Less {
-                break;
-            }
-            write(new);
-            rest = tail;
+    for &new in added.iter() {
+        let goes_before = |&key: &u64| term::cmp_exact(Eterm(key), new.0) != Ordering::Greater;
+        let prefix = if keys.last().is_some_and(goes_before) {
+            keys.len()
+        } else {
+            keys.partition_point(goes_before)
+        };
+        for entry in old.by_ref().take(prefix) {
+            write(entry);
         }
-        write(entry);
+        keys = &keys[prefix..];
+        write(new);
     }
-    for &entry in rest {
+    for entry in old {
         write(entry);
     }
     Eterm::make_boxed(p)
