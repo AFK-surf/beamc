@@ -2262,6 +2262,32 @@ pub(crate) fn logical_cpus() -> usize {
     *LOGICAL_CPUS.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
 }
 
+/// The runtime uses one shared kernel poll set.
+fn check_io(p: &mut Process) -> Eterm {
+    let stats = crate::io_poller::stats();
+    let backend = atom::atom(stats.backend);
+    let max_fds = stats
+        .max_fds
+        .map_or(Eterm::UNDEFINED, |limit| heap::make_uint(p, limit));
+    let (active, entries, threads) = stats.watched_fds.map_or((0, 0, 0), |watched| {
+        // The poller also registers its wake descriptor.
+        (watched as i64, watched as i64 + 1, 1)
+    });
+    let entries = [
+        (crate::atom!("name"), crate::atom!("beamrt_poll")),
+        (crate::atom!("primary"), backend),
+        (crate::atom!("kernel_poll"), backend),
+        (crate::atom!("fallback"), Eterm::FALSE),
+        (crate::atom!("max_fds"), max_fds),
+        (crate::atom!("total_poll_set_size"), Eterm::small(entries)),
+        (crate::atom!("active_fds"), Eterm::small(active)),
+        (crate::atom!("poll_threads"), Eterm::small(threads)),
+    ]
+    .map(|(key, value)| heap::make_tuple(p, &[key, value]));
+    let set = heap::make_list(p, &entries);
+    heap::make_list(p, &[set])
+}
+
 /// `erlang:system_info/1` (the items closed-world programs and benchmarks ask for).
 fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
     let item = a[0];
@@ -2421,6 +2447,7 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
             "build_type" => return atom("opt"),
             "heap_type" => return atom("private"),
             "kernel_poll" => return Ok(Eterm::TRUE),
+            "check_io" => return Ok(check_io(p)),
             "nif_version" => return Ok(heap::make_charlist(p, "2.18")),
             "driver_version" => return Ok(heap::make_charlist(p, "3.3")),
             "os_version" => return Ok(heap::make_tuple(p, &[n(0), n(0), n(0)])),

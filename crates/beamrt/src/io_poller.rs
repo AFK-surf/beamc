@@ -99,6 +99,39 @@ pub(crate) fn shared() -> io::Result<&'static Poller> {
     })
 }
 
+pub(crate) struct PollStats {
+    pub backend: &'static str,
+    pub max_fds: Option<u64>,
+    pub watched_fds: Option<usize>,
+}
+
+pub(crate) fn stats() -> PollStats {
+    let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+    // getrlimit initializes both words on success.
+    let max_fds = unsafe {
+        (libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) == 0).then(|| {
+            limit
+                .assume_init()
+                .rlim_cur
+                .min(libc::c_int::MAX as u64 + 1)
+        })
+    };
+    let watched_fds = POLLER.get().and_then(|poller| {
+        let state = poller
+            .as_ref()
+            .ok()?
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        Some(state.entries.len())
+    });
+    PollStats {
+        backend: platform::NAME,
+        max_fds,
+        watched_fds,
+    }
+}
+
 pub(crate) fn may_deliver() -> bool {
     let Some(Ok(poller)) = POLLER.get() else {
         return false;
@@ -325,6 +358,8 @@ fn owned(fd: RawFd) -> io::Result<OwnedFd> {
 mod platform {
     use super::*;
 
+    pub(super) const NAME: &str = "epoll";
+
     pub(super) fn open() -> io::Result<OwnedFd> {
         owned(unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) })
     }
@@ -391,6 +426,8 @@ mod platform {
 #[cfg(target_os = "macos")]
 mod platform {
     use super::*;
+
+    pub(super) const NAME: &str = "kqueue";
 
     pub(super) fn open() -> io::Result<OwnedFd> {
         let q = owned(unsafe { libc::kqueue() })?;
