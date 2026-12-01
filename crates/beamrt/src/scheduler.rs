@@ -828,7 +828,12 @@ impl Scheduler {
             finalize(pr, r);
             return;
         }
-        if p.pending_exit.is_none() && p.trap.is_none() && !p.system_tasks.is_empty() {
+        if p.pending_exit.is_none()
+            && p.trap.is_none()
+            && p.dirty.is_none()
+            && p.nif_call.is_none()
+            && !p.system_tasks.is_empty()
+        {
             for task in std::mem::take(&mut p.system_tasks) {
                 task.run(Some(p));
             }
@@ -904,7 +909,7 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
         Y_WAIT => {
             if p.hibernating {
                 p.heap.last_live = 0;
-                crate::gc::collect(p, 0, true);
+                crate::gc::collect_at_suspend(p, true);
             }
             let timer = p.recv_timer;
             let exiting = p.pending_exit.is_some();

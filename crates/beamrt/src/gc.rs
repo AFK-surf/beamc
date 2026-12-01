@@ -896,6 +896,80 @@ fn mapped_stack(p: &Process) -> bool {
     })
 }
 
+fn defer_gc(p: &mut Process, major: bool) {
+    if major {
+        p.heap.minor_since_major = p.heap.fullsweep_after;
+    }
+    p.ctx.heap_limit = p.ctx.heap_top;
+}
+
+/// Runs a collection while `p` is suspended between scheduler slices.
+///
+/// Returns `true` when `p` is at a GC-safe suspend point and the collection
+/// ran; otherwise requests a collection at the next safepoint and returns
+/// `false` so opaque Rust state (trapped BIF, dirty/NIF call, or helper
+/// continuation with unmapped roots) is never corrupted.
+pub(crate) fn collect_at_suspend(p: &mut Process, major: bool) -> bool {
+    if p.trap.is_some() || p.dirty.is_some() || p.nif_call.is_some() {
+        defer_gc(p, major);
+        return false;
+    }
+    // hibernate/3 discarded the previous stack. Its saved call in x0 is
+    // already registered as a live root by reset_hibernating_process (`live_x = 1`).
+    if p.hibernating
+        && p.yield_reason == crate::process::Y_HIBERNATE
+        && p.ctx.saved_pc == 0
+    {
+        collect(p, 0, major);
+        return true;
+    }
+    // Brand-new compiled process before its first slice: `spawn_compiled`
+    // populated its live arguments in `x_regs` and left unused slots as NIL.
+    if !p.started && p.yield_reason == crate::process::Y_NONE && p.ctx.saved_pc == 0 {
+        collect(p, 0, major);
+        return true;
+    }
+    let reduction_yield = p.yield_reason == crate::process::Y_YIELD && p.resume_fn == 0;
+    let suspended_receive = p.yield_reason == crate::process::Y_WAIT
+        && p.resume_fn == crate::exports::beamrt_recv_wait as *const () as usize
+        && Eterm(p.resume_args[0]).is_immed();
+    let suspended_hibernate0_bif = p.hibernating
+        && p.yield_reason == crate::process::Y_WAIT
+        && p.resume_fn == crate::exports::beamrt_call_bif as *const () as usize;
+    let suspend_live_x = if reduction_yield || suspended_receive || suspended_hibernate0_bif {
+        Some(0)
+    } else if p.hibernating
+        && p.yield_reason == crate::process::Y_WAIT
+        && p.resume_fn == crate::exports::beamrt_apply_mfa as *const () as usize
+        && Eterm(p.resume_args[0]).is_immed()
+        && Eterm(p.resume_args[1]).is_immed()
+    {
+        Some((p.resume_args[2] as usize).min(abi::CTX_X_MAX_ARGS))
+    } else {
+        None
+    };
+    // A reduction yield has no helper continuation; a suspended receive has
+    // only an immediate timeout outside mapped roots; hibernate/0 keeps only
+    // the active call_bif/apply_mfa argument prefix in x registers. Other
+    // helpers may hold opaque arguments, so defer collection to the next safepoint.
+    let Some(live_x) = suspend_live_x else {
+        defer_gc(p, major);
+        return false;
+    };
+    if !mapped_stack(p) {
+        defer_gc(p, major);
+        return false;
+    }
+    let saved = p.live_x;
+    p.live_x = live_x;
+    if live_x < abi::CTX_X_REG_COUNT {
+        p.ctx.x_regs[live_x..].fill(Eterm::NIL.0);
+    }
+    collect(p, 0, major);
+    p.live_x = saved;
+    true
+}
+
 pub(crate) fn sweep_at_suspend(p: &mut Process) {
     if !p.literal_borrower
         || p.shared().literal_generation.load(Ordering::Acquire) >= pterm::generation()
@@ -903,35 +977,7 @@ pub(crate) fn sweep_at_suspend(p: &mut Process) {
         p.literal_sweep_requested = false;
         return;
     }
-    // hibernate/3 discarded the previous stack. Its saved call in x0 is
-    // already registered as a live root by reset_hibernating_process.
-    if p.hibernating
-        && p.yield_reason == crate::process::Y_HIBERNATE
-        && p.ctx.saved_pc == 0
-        && p.trap.is_none()
-        && p.dirty.is_none()
-        && p.nif_call.is_none()
-    {
-        collect(p, 0, true);
-        return;
-    }
-    let suspended_receive = p.yield_reason == crate::process::Y_WAIT
-        && p.resume_fn == crate::exports::beamrt_recv_wait as *const () as usize
-        && Eterm(p.resume_args[0]).is_immed();
-    let reduction_yield = p.yield_reason == crate::process::Y_YIELD && p.resume_fn == 0;
-    // A reduction yield has no helper continuation. A suspended receive
-    // has only an immediate timeout outside mapped roots. Other helpers
-    // may hold opaque arguments, so absorb their request at the next GC.
-    if !(reduction_yield || suspended_receive) || !mapped_stack(p) {
-        p.ctx.heap_limit = p.ctx.heap_top;
-        return;
-    }
-    let saved = p.live_x;
-    p.live_x = 0;
-    // The compiler put live values in the frame at these suspend points.
-    p.ctx.x_regs.fill(Eterm::NIL.0);
-    collect(p, 0, true);
-    p.live_x = saved;
+    collect_at_suspend(p, true);
 }
 
 /// Allocation-rate adaptation of the young heap (Track 12B). The young heap is normally
@@ -1089,6 +1135,11 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     let live_x = p.live_x.min(abi::CTX_X_MAX_ARGS);
     for x in p.ctx.x_regs.iter_mut().take(live_x) {
         c.evacuate(x);
+    }
+    // Clear un-evacuated x registers so stale from-space pointers can never
+    // survive past a narrowed collection (`collect_at_call`, `gc_alloc_impl`).
+    if live_x < abi::CTX_X_REG_COUNT {
+        p.ctx.x_regs[live_x..].fill(Eterm::NIL.0);
     }
     // F2 overflow registers x[16..live_x].
     if live_x > abi::CTX_X_REG_COUNT {
@@ -1522,5 +1573,84 @@ mod mailbox_collection_tests {
         let child = Eterm(root).word_term(0);
         assert!(!c.stable_root(child));
         assert_eq!(child.word_term(0), Eterm::small(42));
+    }
+
+    #[test]
+    fn narrowed_collection_clears_unevacuated_x_regs() {
+        let mut p = test_process();
+        let live = heap::make_tuple(&mut p, &[Eterm::small(1)]);
+        let dead = heap::make_tuple(&mut p, &[Eterm::small(2)]);
+        p.ctx.x_regs[0] = live.0;
+        p.ctx.x_regs[10] = dead.0;
+        p.live_x = 1;
+        collect(&mut p, 0, false);
+        p.live_x = abi::CTX_X_REG_COUNT;
+        assert_eq!(Eterm(p.ctx.x_regs[0]).word_term(0), Eterm::small(1));
+        assert_eq!(p.ctx.x_regs[10], Eterm::NIL.0);
+        // Subsequent fullsweep with default live_x must stay safe.
+        collect(&mut p, 0, true);
+        assert_eq!(Eterm(p.ctx.x_regs[0]).word_term(0), Eterm::small(1));
+    }
+
+    #[test]
+    fn collect_at_suspend_ignores_stale_x_regs_and_defers_opaque_states() {
+        let fake_base = 0x7000_0000usize;
+        register_code_module(CodeModule {
+            name: crate::atom::atom("suspend_test"),
+            base: fake_base,
+            len: 64,
+            stack_maps: vec![StackMapEntry {
+                pc_offset: 16,
+                frame_size: 0,
+                roots: Vec::new(),
+            }],
+            pcln: Vec::new(),
+        });
+        let mut p = Process::new(
+            2,
+            Entry::Compiled(fake_base),
+            MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        p.started = true;
+        // Allocate a tuple whose interior payload word looks like a huge bogus boxed header.
+        let holder = heap::make_tuple(&mut p, &[Eterm(0x00ff_ffff_ffff_0000)]);
+        let bogus_ptr = unsafe { holder.boxed_ptr().add(1) };
+        let bogus_boxed = Eterm::make_boxed(bogus_ptr).0;
+
+        // 1. Suspended in receive wait with mapped stack: must clear stale x_regs[10].
+        p.yield_reason = crate::process::Y_WAIT;
+        p.resume_fn = crate::exports::beamrt_recv_wait as *const () as usize;
+        p.resume_args = [Eterm::small(1000).0, 0, 0];
+        p.ctx.saved_pc = fake_base + 16;
+        p.ctx.saved_sp = p.stack_hi - 64;
+        p.live_x = abi::CTX_X_REG_COUNT;
+        p.ctx.x_regs[10] = bogus_boxed;
+        assert!(collect_at_suspend(&mut p, true));
+        assert_eq!(p.ctx.x_regs[10], Eterm::NIL.0);
+
+        // 2. Suspended in hibernate/0 via erlang:apply/3: preserves x_regs[0..3] and clears stale x_regs[10].
+        let holder2 = heap::make_tuple(&mut p, &[Eterm(0x00ff_ffff_ffff_0000)]);
+        let kept = heap::make_tuple(&mut p, &[Eterm::small(7)]);
+        p.hibernating = true;
+        p.resume_fn = crate::exports::beamrt_apply_mfa as *const () as usize;
+        p.resume_args = [crate::atom!("erlang").0, crate::atom!("apply").0, 3];
+        p.ctx.x_regs[0] = crate::atom!("erlang").0;
+        p.ctx.x_regs[1] = crate::atom!("hibernate").0;
+        p.ctx.x_regs[2] = kept.0;
+        p.ctx.x_regs[10] = Eterm::make_boxed(unsafe { holder2.boxed_ptr().add(1) }).0;
+        assert!(collect_at_suspend(&mut p, true));
+        assert_eq!(Eterm(p.ctx.x_regs[2]).word_term(0), Eterm::small(7));
+        assert_eq!(p.ctx.x_regs[10], Eterm::NIL.0);
+        p.hibernating = false;
+
+        // 3. Opaque helper continuation: must defer instead of collecting unsafely.
+        p.yield_reason = crate::process::Y_WAIT;
+        p.resume_fn = 0xdead_beef;
+        p.ctx.x_regs[10] = Eterm::make_boxed(unsafe { holder2.boxed_ptr().add(1) }).0;
+        let before_gc = p.heap.gc_count;
+        assert!(!collect_at_suspend(&mut p, true));
+        assert_eq!(p.heap.gc_count, before_gc);
+        assert_eq!(p.ctx.heap_limit, p.ctx.heap_top);
     }
 }
