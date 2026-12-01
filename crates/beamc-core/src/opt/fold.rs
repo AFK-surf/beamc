@@ -287,29 +287,57 @@ fn prune_term(f: &SsaFunction, defs: &[DefSite], vals: &[ValFact], t: &SsaTerm) 
 }
 
 fn fold_instr(f: &SsaFunction, fi: usize, fx: &Facts, ins: &SsaInstr) -> Option<SsaInstr> {
-    let mut cur = ins.clone();
-    // 1. Overflow edges proven dead.
-    match &mut cur {
-        SsaInstr::Add {
-            lhs, rhs, overflow, ..
-        }
-        | SsaInstr::Sub {
-            lhs, rhs, overflow, ..
-        }
-        | SsaInstr::Mul {
-            lhs, rhs, overflow, ..
-        } => {
-            if overflow.is_some()
-                && facts::arith_proven_small(arith_op(ins), fx.val(fi, *lhs), fx.val(fi, *rhs))
-                    .is_some()
-            {
-                *overflow = None;
-            }
-        }
-        _ => {}
+    match without_overflow(fi, fx, ins) {
+        Some(cur) => match materialize_constant(f, fi, fx, &cur) {
+            Some(constant) => Some(constant),
+            None => Some(cur),
+        },
+        None => materialize_constant(f, fi, fx, ins),
     }
-    // 2. Constant materialisation for non-raising instructions with singleton facts.
-    let (dst, can_fold) = match &cur {
+}
+
+fn without_overflow(fi: usize, fx: &Facts, ins: &SsaInstr) -> Option<SsaInstr> {
+    let (lhs, rhs) = match ins {
+        SsaInstr::Add { lhs, rhs, overflow: Some(_), .. }
+        | SsaInstr::Sub { lhs, rhs, overflow: Some(_), .. }
+        | SsaInstr::Mul { lhs, rhs, overflow: Some(_), .. } => (*lhs, *rhs),
+        _ => return None,
+    };
+    if facts::arith_proven_small(arith_op(ins), fx.val(fi, lhs), fx.val(fi, rhs)).is_some() {
+        match ins {
+            SsaInstr::Add { dst, .. } => Some(SsaInstr::Add {
+                dst: *dst,
+                lhs,
+                rhs,
+                overflow: None,
+            }),
+            SsaInstr::Sub { dst, .. } => Some(SsaInstr::Sub {
+                dst: *dst,
+                lhs,
+                rhs,
+                overflow: None,
+            }),
+            SsaInstr::Mul { dst, .. } => Some(SsaInstr::Mul {
+                dst: *dst,
+                lhs,
+                rhs,
+                overflow: None,
+            }),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+// Constant materialisation for non-raising instructions with singleton facts.
+fn materialize_constant(
+    f: &SsaFunction,
+    fi: usize,
+    fx: &Facts,
+    ins: &SsaInstr,
+) -> Option<SsaInstr> {
+    let (dst, can_fold) = match ins {
         SsaInstr::Add {
             dst,
             lhs,
@@ -329,7 +357,7 @@ fn fold_instr(f: &SsaFunction, fi: usize, fx: &Facts, ins: &SsaInstr) -> Option<
             overflow: None,
         } => (
             Some(*dst),
-            ty(f, *dst) == ValType::I64 || (is_int(fx, fi, *lhs) && is_int(fx, fi, *rhs)),
+            matches!(ty(f, *dst), ValType::I64) || (is_int(fx, fi, *lhs) && is_int(fx, fi, *rhs)),
         ),
         SsaInstr::BoxI64 { dst, .. }
         | SsaInstr::CmpEq { dst, .. }
@@ -342,12 +370,12 @@ fn fold_instr(f: &SsaFunction, fi: usize, fx: &Facts, ins: &SsaInstr) -> Option<
             let df = fx.val(fi, d);
             let t = ty(f, d);
             if let Some(v) = facts::singleton_int(df) {
-                if t == ValType::Term || t == ValType::I64 {
+                if matches!(t, ValType::Term | ValType::I64) {
                     return Some(SsaInstr::ConstSmall { dst: d, val: v });
                 }
             }
             if let ValFact::Atom { id } = df {
-                if t == ValType::Term {
+                if matches!(t, ValType::Term) {
                     return Some(SsaInstr::ConstAtom {
                         dst: d,
                         atom_id: id,
@@ -356,11 +384,7 @@ fn fold_instr(f: &SsaFunction, fi: usize, fx: &Facts, ins: &SsaInstr) -> Option<
             }
         }
     }
-    if cur != *ins {
-        Some(cur)
-    } else {
-        None
-    }
+    None
 }
 
 /// Local knowledge about how a value was produced (for peepholes).

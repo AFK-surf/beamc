@@ -1,12 +1,55 @@
 //! Self tail recursion -> loop. Every former tail call becomes a back edge into the old
-//! entry block; unless that block already performs a `RedsCheck` (the lifter puts one in
-//! every function entry), the back edge gets `RedsCheck { cost: 1 }` (the reduction the
-//! call would have charged), so the new cycle can always be preempted (BEAM soft-RT).
+//! entry block. If that block can transfer control before charging reductions, each
+//! replaced tail call gets its own `RedsCheck { cost: 1 }` (BEAM soft-RT).
 
 use super::facts::Facts;
 use super::rewrite;
-use crate::ssa::{BlockId, SsaInstr, SsaProgram, SsaTerm, ValId};
+use crate::ssa::verify::instr_edge;
+use crate::ssa::{BlockId, FuncId, SsaBlock, SsaInstr, SsaProgram, SsaTerm, ValId};
 use alloc::vec::Vec;
+
+fn is_self_tail(term: &SsaTerm, me: FuncId) -> bool {
+    match term {
+        SsaTerm::TailCallDirect { callee, .. } => *callee == me,
+        _ => false,
+    }
+}
+
+fn entry_charge_decision(instr: &SsaInstr) -> Option<bool> {
+    match instr {
+        SsaInstr::RedsCheck { cost } if *cost > 0 => Some(true),
+        _ if instr_edge(instr).is_some() => Some(false),
+        _ => None,
+    }
+}
+
+fn entry_charges_all_edges(instrs: &[SsaInstr]) -> bool {
+    let mut i = 0;
+    while i < instrs.len() {
+        if let Some(charges) = entry_charge_decision(&instrs[i]) {
+            return charges;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn rewrite_tail(block: &mut SsaBlock, me: FuncId, header: u32, entry_has_reds: bool) -> u32 {
+    if let SsaTerm::TailCallDirect { callee, args } = &block.term {
+        if *callee == me {
+            let args = args.clone();
+            if !entry_has_reds {
+                block.instrs.push(SsaInstr::RedsCheck { cost: 1 });
+            }
+            block.term = SsaTerm::Jump {
+                target: BlockId(header),
+                args,
+            };
+            return 1;
+        }
+    }
+    0
+}
 
 pub fn tco(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let me = p.functions[fi].id;
@@ -16,11 +59,7 @@ pub fn tco(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let mut has = false;
     let mut b = 0;
     while b < p.functions[fi].blocks.len() {
-        if let SsaTerm::TailCallDirect { callee, .. } = &p.functions[fi].blocks[b].term {
-            if *callee == me {
-                has = true;
-            }
-        }
+        has |= is_self_tail(&p.functions[fi].blocks[b].term, me);
         b += 1;
     }
     if !has {
@@ -36,34 +75,131 @@ pub fn tco(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
         k += 1;
     }
     let f = &mut p.functions[fi];
-    // The lifter already places a `RedsCheck` in the entry block; every new back edge
-    // targets that block, so a second check per iteration is only needed without it.
-    let mut entry_has_reds = false;
-    let mut i = 0;
-    while i < f.blocks[0].instrs.len() {
-        if let SsaInstr::RedsCheck { .. } = f.blocks[0].instrs[i] {
-            entry_has_reds = true;
-        }
-        i += 1;
-    }
+    let entry_has_reds = entry_charges_all_edges(&f.blocks[0].instrs);
     let header = rewrite::prepend_entry(f, np.clone(), Vec::new(), np);
     let mut n: u32 = 0;
     b = 0;
     while b < f.blocks.len() {
-        let t = f.blocks[b].term.clone();
-        if let SsaTerm::TailCallDirect { callee, args } = t {
-            if callee == me {
-                if !entry_has_reds {
-                    f.blocks[b].instrs.push(SsaInstr::RedsCheck { cost: 1 });
-                }
-                f.blocks[b].term = SsaTerm::Jump {
-                    target: BlockId(header),
-                    args,
-                };
-                n += 1;
-            }
-        }
+        n += rewrite_tail(&mut f.blocks[b], me, header, entry_has_reds);
         b += 1;
     }
     n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ssa::verify::{verify_code, VERIFY_OK};
+    use crate::ssa::{CallConv, SsaFunction, ValType};
+    use alloc::vec;
+
+    fn self_tail() -> SsaTerm {
+        SsaTerm::TailCallDirect {
+            callee: FuncId(0),
+            args: vec![ValId(0)],
+        }
+    }
+
+    fn check_tco(
+        blocks: Vec<SsaBlock>,
+        val_types: Vec<ValType>,
+        tail_block: usize,
+        adds_check: bool,
+    ) {
+        let tail_len = blocks[tail_block].instrs.len();
+        let moved_tail = if tail_block == 0 {
+            blocks.len()
+        } else {
+            tail_block
+        };
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types,
+            blocks,
+        };
+        let mut p = SsaProgram {
+            atom_table: vec!["loop".into()],
+            functions: vec![f],
+            ..SsaProgram::default()
+        };
+        let mut facts = Facts::all_any(&p);
+        assert_eq!(verify_code(&p.functions[0]), VERIFY_OK);
+        assert_eq!(tco(&mut p, 0, &mut facts), 1);
+        let f = &p.functions[0];
+        assert_eq!(verify_code(f), VERIFY_OK);
+        let tail = &f.blocks[moved_tail];
+        assert!(matches!(tail.term, SsaTerm::Jump { .. }));
+        assert_eq!(tail.instrs.len(), tail_len + usize::from(adds_check));
+        if adds_check {
+            assert_eq!(tail.instrs[tail_len], SsaInstr::RedsCheck { cost: 1 });
+        }
+    }
+
+    #[test]
+    fn zero_entry_check_does_not_charge_a_tail_loop() {
+        check_tco(
+            vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: vec![SsaInstr::RedsCheck { cost: 0 }],
+                term: self_tail(),
+            }],
+            vec![ValType::Term],
+            0,
+            true,
+        );
+    }
+
+    #[test]
+    fn early_exception_edge_can_bypass_the_entry_check() {
+        check_tco(
+            vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0)],
+                    instrs: vec![
+                        SsaInstr::CallBif {
+                            dst: ValId(1),
+                            mod_atom: 0,
+                            fun_atom: 0,
+                            args: vec![ValId(0)],
+                            exc: Some(BlockId(1)),
+                        },
+                        SsaInstr::RedsCheck { cost: 1 },
+                    ],
+                    term: SsaTerm::Return(vec![ValId(1)]),
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![],
+                    instrs: vec![],
+                    term: self_tail(),
+                },
+            ],
+            vec![ValType::Term; 2],
+            1,
+            true,
+        );
+    }
+
+    #[test]
+    fn charging_entry_check_covers_the_tail_loop() {
+        check_tco(
+            vec![SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs: vec![SsaInstr::RedsCheck { cost: 1 }],
+                term: self_tail(),
+            }],
+            vec![ValType::Term],
+            0,
+            false,
+        );
+    }
 }

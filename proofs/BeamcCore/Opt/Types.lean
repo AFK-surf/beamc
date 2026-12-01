@@ -415,6 +415,26 @@ structure mach.NothrowSummary where
   «local» : Bool
   callees : alloc.vec.Vec Std.U32
 
+/-- [beamc_core::opt::cfg::Dedup]
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 44:0-47:1
+    Visibility: public -/
+structure opt.cfg.Dedup where
+  mark : alloc.vec.Vec Std.U32
+  stamp : Std.U32
+
+/-- [beamc_core::opt::util::Stack]
+    Source: 'crates/beamc-core/src/opt/util.rs', lines 89:0-92:1
+    Visibility: public -/
+structure opt.util.Stack (T : Type _) where
+  items : alloc.vec.Vec T
+  len : Std.Usize
+
+/-- [beamc_core::opt::util::BitSet]
+    Source: 'crates/beamc-core/src/opt/util.rs', lines 6:0-8:1
+    Visibility: public -/
+structure opt.util.BitSet where
+  words : alloc.vec.Vec Std.U64
+
 /-- [beamc_core::opt::cfg::DefSite]
     Source: 'crates/beamc-core/src/opt/cfg.rs', lines 820:0-832:1
     Visibility: public -/
@@ -514,12 +534,6 @@ inductive witness.ValFact where
 | Nil : witness.ValFact
 | Tuple : Std.U32 → witness.ValFact
 | Float : witness.ValFact
-
-/-- [beamc_core::opt::util::BitSet]
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 6:0-8:1
-    Visibility: public -/
-structure opt.util.BitSet where
-  words : alloc.vec.Vec Std.U64
 
 /-- [beamc_core::opt::facts::Facts]
     Source: 'crates/beamc-core/src/opt/facts.rs', lines 915:0-922:1
