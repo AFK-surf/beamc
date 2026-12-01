@@ -17,7 +17,9 @@ pub mod hashed;
 pub mod ms;
 pub mod pterm;
 
+use crate::heap::{self as rt_heap, TermAlloc};
 use crate::nif::heap::{self, Heap, OwnedTerm, Term, View};
+use crate::term::Eterm;
 use core::cmp::Ordering;
 use core::marker::PhantomData;
 use std::borrow::Borrow;
@@ -518,6 +520,15 @@ fn shard_of(hash: u64, n: usize) -> usize {
     (hash as usize) & (n - 1)
 }
 
+fn copy_objects(objs: &[OwnedTerm], out: &mut impl TermAlloc) -> Eterm {
+    let mut list = Eterm::NIL;
+    for obj in objs.iter().rev() {
+        let term = rt_heap::copy_term(Eterm(obj.term()), out);
+        list = rt_heap::make_cons(out, term, list);
+    }
+    list
+}
+
 impl Table {
     pub fn name(&self) -> Term {
         self.name.load(AO::Acquire)
@@ -695,10 +706,18 @@ impl Table {
         if objs.is_empty() {
             return Ok(true);
         }
-        let keys: Vec<Term> = objs
-            .iter()
-            .map(|&o| self.key_of(o))
-            .collect::<Result<_, _>>()?;
+        let single;
+        let batch;
+        let keys = if let [obj] = objs {
+            single = self.key_of(*obj)?;
+            core::slice::from_ref(&single)
+        } else {
+            batch = objs
+                .iter()
+                .map(|&o| self.key_of(o))
+                .collect::<Result<Vec<_>, _>>()?;
+            &batch
+        };
         match &self.store {
             Store::Hashed { shards, bag, dup } if objs.len() == 1 => {
                 // One object (the common `ets:insert(T, {K, V})`): one shard, no lock list.
@@ -776,44 +795,55 @@ impl Table {
 
     /// `ets:delete/2`.
     pub fn delete(&self, caller: Term, key: Term) -> Result<(), EtsError> {
-        self.take_impl(caller, key, None).map(|_| ())
+        self.remove_objects(caller, key).map(|_| ())
     }
 
     /// `ets:take/2`.
     pub fn take(&self, caller: Term, key: Term, out: &mut Heap) -> Result<Vec<Term>, EtsError> {
-        self.take_impl(caller, key, Some(out))
+        Ok(self
+            .remove_objects(caller, key)?
+            .map(|v| {
+                v.as_slice()
+                    .iter()
+                    .map(|o| heap::copy_term(o.term(), out))
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
-    fn take_impl(
+    /// Remove the objects and build the result list in the caller's allocator.
+    pub(crate) fn take_list(
         &self,
         caller: Term,
         key: Term,
-        out: Option<&mut Heap>,
-    ) -> Result<Vec<Term>, EtsError> {
+        out: &mut impl TermAlloc,
+    ) -> Result<Eterm, EtsError> {
+        let removed = self.remove_objects(caller, key)?;
+        Ok(removed
+            .as_ref()
+            .map_or(Eterm::NIL, |v| copy_objects(v.as_slice(), out)))
+    }
+
+    fn remove_objects(&self, caller: Term, key: Term) -> Result<Option<Objs>, EtsError> {
         self.check(caller, true)?;
-        let removed: Vec<OwnedTerm> = match &self.store {
+        let removed = match &self.store {
             Store::Hashed { shards, .. } => {
                 let h = key_hash(key);
-                let mut m = shards[shard_of(h, shards.len())]
+                shards[shard_of(h, shards.len())]
                     .write()
-                    .unwrap_or_else(|e| e.into_inner());
-                m.remove(h, key).map(Objs::into_vec).unwrap_or_default()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(h, key)
             }
             Store::Ordered(m) => m
                 .write()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(KeyRef::<Equal>::new(&key))
-                .into_iter()
-                .collect(),
+                .map(Objs::One),
         };
-        self.size.fetch_sub(removed.len(), AO::Relaxed);
-        Ok(match out {
-            Some(h) => removed
-                .iter()
-                .map(|o| heap::copy_term(o.term(), h))
-                .collect(),
-            None => Vec::new(),
-        })
+        if let Some(objects) = &removed {
+            self.size.fetch_sub(objects.len(), AO::Relaxed);
+        }
+        Ok(removed)
     }
 
     /// `ets:delete_object/2`.
@@ -1069,31 +1099,49 @@ impl Table {
 
     // ----- reads ------------------------------------------------------------
 
-    /// `ets:lookup/2`, objects copied into `out`.
-    pub fn lookup(&self, caller: Term, key: Term, out: &mut Heap) -> Result<Vec<Term>, EtsError> {
+    /// Use the borrowed objects while their owning shard or tree is read-locked.
+    #[inline]
+    fn with_objects<R>(
+        &self,
+        caller: Term,
+        key: Term,
+        read: impl FnOnce(&[OwnedTerm]) -> R,
+    ) -> Result<R, EtsError> {
         self.check(caller, false)?;
-        Ok(match &self.store {
+        match &self.store {
             Store::Hashed { shards, .. } => {
                 let h = key_hash(key);
-                shards[shard_of(h, shards.len())]
+                let shard = shards[shard_of(h, shards.len())]
                     .read()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(h, key)
-                    .map(|v| {
-                        v.as_slice()
-                            .iter()
-                            .map(|o| heap::copy_term(o.term(), out))
-                            .collect()
-                    })
-                    .unwrap_or_default()
+                    .unwrap_or_else(|e| e.into_inner());
+                Ok(read(shard.get(h, key).map_or(&[], Objs::as_slice)))
             }
-            Store::Ordered(m) => m
-                .read()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(KeyRef::<Equal>::new(&key))
-                .map(|o| vec![heap::copy_term(o.term(), out)])
-                .unwrap_or_default(),
+            Store::Ordered(m) => {
+                let tree = m.read().unwrap_or_else(|e| e.into_inner());
+                Ok(read(
+                    tree.get(KeyRef::<Equal>::new(&key))
+                        .map_or(&[], core::slice::from_ref),
+                ))
+            }
+        }
+    }
+
+    /// `ets:lookup/2`, objects copied into `out`.
+    pub fn lookup(&self, caller: Term, key: Term, out: &mut Heap) -> Result<Vec<Term>, EtsError> {
+        self.with_objects(caller, key, |objs| {
+            objs.iter()
+                .map(|o| heap::copy_term(o.term(), out))
+                .collect()
         })
+    }
+
+    pub(crate) fn lookup_list(
+        &self,
+        caller: Term,
+        key: Term,
+        out: &mut impl TermAlloc,
+    ) -> Result<Eterm, EtsError> {
+        self.with_objects(caller, key, |objs| copy_objects(objs, out))
     }
 
     /// `ets:lookup_element/3` (`Err(Badarg)` when missing, like ERTS).
@@ -1104,20 +1152,34 @@ impl Table {
         pos: usize,
         out: &mut Heap,
     ) -> Result<Term, EtsError> {
-        let objs = self.lookup(caller, key, out)?;
-        let mut vals = Vec::with_capacity(objs.len());
-        for o in &objs {
-            let e = heap::tuple_elems(*o).ok_or(EtsError::Badarg)?;
-            vals.push(
-                *e.get(pos.checked_sub(1).ok_or(EtsError::Badarg)?)
-                    .ok_or(EtsError::Badarg)?,
-            );
-        }
-        match (self.opts.ty, vals.len()) {
-            (_, 0) => Err(EtsError::Badarg),
-            (TableType::Set | TableType::OrderedSet, _) => Ok(vals[0]),
-            _ => Ok(out.list(&vals)),
-        }
+        self.lookup_element_or(caller, key, pos, None, out)
+            .map(|term| term.0)
+    }
+
+    pub(crate) fn lookup_element_or(
+        &self,
+        caller: Term,
+        key: Term,
+        pos: usize,
+        default: Option<Eterm>,
+        out: &mut impl TermAlloc,
+    ) -> Result<Eterm, EtsError> {
+        let index = pos.checked_sub(1).ok_or(EtsError::Badarg)?;
+        self.with_objects(caller, key, |objs| {
+            let Some(first) = objs.first() else {
+                return default.ok_or(EtsError::Badarg);
+            };
+            let field = |o: &OwnedTerm| o.tuple_elem(index).map(Eterm).ok_or(EtsError::Badarg);
+            if matches!(self.opts.ty, TableType::Set | TableType::OrderedSet) {
+                return Ok(rt_heap::copy_term(field(first)?, out));
+            }
+            let mut list = Eterm::NIL;
+            for o in objs.iter().rev() {
+                let value = rt_heap::copy_term(field(o)?, out);
+                list = rt_heap::make_cons(out, value, list);
+            }
+            Ok(list)
+        })?
     }
 
     /// `ets:member/2`.
@@ -1909,5 +1971,129 @@ impl SelectCont {
         } else {
             Ok(SelectChunk::Done(res))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_reads_copy_only_selected_fields_and_preserve_bag_order() -> Result<(), EtsError> {
+        let caller = Eterm::from_pid(1).0;
+        let opts = TableOpts {
+            ty: TableType::Bag,
+            keypos: 2,
+            ..TableOpts::default()
+        };
+        let tab = new_table(crate::atom::atom("direct_et_reads").0, opts, caller)?;
+        let mut source = rt_heap::HeapFrag::new();
+        let binary = rt_heap::make_binary(&mut source, &[42; 1024]);
+        let key = rt_heap::make_tuple(&mut source, &[Eterm::small(10), Eterm::small(20)]);
+        let first = rt_heap::make_tuple(&mut source, &[Eterm::small(1), key, binary]);
+        let second = rt_heap::make_tuple(&mut source, &[Eterm::small(2), key]);
+        tab.insert(caller, &[first.0, second.0])?;
+        let mut out = rt_heap::HeapFrag::new();
+        let list = tab.lookup_element_or(caller, key.0, 1, None, &mut out)?;
+        assert_eq!(
+            list.list_iter().collect::<Vec<_>>(),
+            [Eterm::small(1), Eterm::small(2)]
+        );
+        assert_eq!(out.used_words(), 4);
+        assert_eq!(
+            tab.lookup_element_or(caller, key.0, 3, Some(binary), &mut out),
+            Err(EtsError::Badarg)
+        );
+        assert_eq!(
+            tab.lookup_element_or(caller, Eterm::NIL.0, 3, Some(binary), &mut out)?,
+            binary
+        );
+        assert!(crate::term::eq_exact(
+            tab.lookup_element_or(Eterm::from_pid(2).0, key.0, 1, Some(binary), &mut out)?,
+            list
+        ));
+        let rows = tab.take_list(caller, key.0, &mut out)?;
+        assert!(!tab.member(caller, key.0)?);
+        drop(source);
+        delete_table(&tab, caller)?;
+        assert!(rows.is_cons());
+        let first = rows.head();
+        assert_eq!(
+            crate::binary::as_bytes(first.word_term(2)),
+            Some(&[42; 1024][..])
+        );
+        assert_eq!(rows.tail().head().word_term(0), Eterm::small(2));
+        Ok(())
+    }
+
+    #[test]
+    fn ordered_reads_respect_numeric_key_equivalence_and_access() -> Result<(), EtsError> {
+        let caller = Eterm::from_pid(1).0;
+        let stranger = Eterm::from_pid(2).0;
+        let opts = TableOpts {
+            ty: TableType::OrderedSet,
+            access: Access::Private,
+            ..TableOpts::default()
+        };
+        let tab = new_table(crate::atom::atom("direct_ordered_reads").0, opts, caller)?;
+        let mut src = rt_heap::HeapFrag::new();
+        let key = rt_heap::make_float(&mut src, 7.0);
+        let field = Eterm::small(8);
+        let row = rt_heap::make_tuple(&mut src, &[key, field]);
+        let probe = Eterm::small(7).0;
+        let mut out = rt_heap::HeapFrag::new();
+        tab.insert(caller, &[row.0])?;
+        assert_eq!(
+            tab.lookup_element_or(stranger, probe, 3, Some(field), &mut out),
+            Err(EtsError::Access)
+        );
+        assert_eq!(
+            tab.lookup_element_or(caller, probe, 2, None, &mut out)?,
+            field
+        );
+        assert_eq!(out.used_words(), 0);
+        let found = tab.lookup_list(caller, probe, &mut out)?;
+        assert!(found.is_cons());
+        assert!(crate::term::eq_exact(found.head(), row));
+        assert_eq!(found.tail(), Eterm::NIL);
+        let removed = tab.take_list(caller, probe, &mut out)?;
+        assert!(crate::term::eq_exact(found, removed));
+        assert_eq!(tab.lookup_list(caller, probe, &mut out)?, Eterm::NIL);
+        delete_table(&tab, caller)
+    }
+
+    #[test]
+    fn direct_takes_return_a_row_to_only_one_concurrent_reader() -> Result<(), EtsError> {
+        let caller = Eterm::from_pid(1).0;
+        let opts = TableOpts {
+            access: Access::Public,
+            write_concurrency: true,
+            ..TableOpts::default()
+        };
+        let tab = new_table(crate::atom::atom("direct_et_take").0, opts, caller)?;
+        let mut source = rt_heap::HeapFrag::new();
+        let key = Eterm::small(7);
+        let row = rt_heap::make_tuple(&mut source, &[key, key]);
+        tab.insert(caller, &[row.0])?;
+        let start = std::sync::Barrier::new(2);
+        let take = |pid| -> Result<usize, EtsError> {
+            let mut out = rt_heap::HeapFrag::new();
+            start.wait();
+            let list = tab.take_list(Eterm::from_pid(pid).0, key.0, &mut out)?;
+            if list == Eterm::NIL {
+                return Ok(0);
+            }
+            assert!(crate::term::eq_exact(list.head(), row));
+            assert_eq!(list.tail(), Eterm::NIL);
+            Ok(1)
+        };
+        let got = std::thread::scope(|threads| {
+            let left = threads.spawn(|| take(2));
+            let right = take(3)?;
+            Ok::<_, EtsError>(left.join().expect("ETS reader completed")? + right)
+        })?;
+        assert_eq!(got, 1);
+        assert_eq!(tab.size(), 0);
+        delete_table(&tab, caller)
     }
 }
