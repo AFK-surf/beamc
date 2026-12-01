@@ -1,0 +1,93 @@
+//! Fixed-width records in the little-endian compiled-program tables.
+
+use alloc::vec::Vec;
+use core::mem::{offset_of, size_of};
+
+// Declare each field once for both the encoder and the runtime's offset-based
+// reads. Spell out padding as wire fields so it is emitted as zero.
+macro_rules! table_record {
+    ($name:ident, $size:literal, { $($field:ident: $ty:ty = $offset:literal),+ $(,)? }) => {
+        #[repr(C)]
+        pub struct $name {
+            $(pub $field: $ty),+
+        }
+
+        impl $name {
+            pub(crate) fn write_to(self, bytes: &mut Vec<u8>) {
+                $(bytes.extend_from_slice(&self.$field.to_le_bytes());)+
+            }
+        }
+
+        const _: () = {
+            assert!(size_of::<$name>() == $size);
+            $(assert!(offset_of!($name, $field) == $offset);)+
+            assert!(size_of::<$name>() == 0 $(+ size_of::<$ty>())+);
+        };
+    };
+}
+
+table_record!(TableHeader, 8, {
+    count: u32 = 0,
+    extra: u32 = 4,
+});
+
+table_record!(AtomTableEntry, 8, {
+    offset: u32 = 0,
+    len: u32 = 4,
+});
+
+table_record!(StackMapTableEntry, 16, {
+    pc_offset: u32 = 0,
+    frame_size: u16 = 4,
+    root_count: u16 = 6,
+    first_root: u32 = 8,
+    reserved: u32 = 12,
+});
+
+table_record!(StackMapTableRoot, 4, {
+    loc_kind: u8 = 0,
+    root_kind: u8 = 1,
+    reg_or_slot: i16 = 2,
+});
+
+table_record!(PclnTableEntry, 24, {
+    pc_offset: u32 = 0,
+    mod_atom: u32 = 4,
+    fun_atom: u32 = 8,
+    arity: u16 = 12,
+    reserved: u16 = 14,
+    line: u32 = 16,
+    inline_parent: i32 = 20,
+});
+
+table_record!(ExportTableEntry, 40, {
+    mod_atom: u32 = 0,
+    fun_atom: u32 = 4,
+    arity: u32 = 8,
+    flags: u32 = 12,
+    code: u64 = 16,
+    cabi: u64 = 24,
+    xentry: u64 = 32,
+});
+
+table_record!(RecordTableEntry, 24, {
+    mod_atom: u32 = 0,
+    name_atom: u32 = 4,
+    exported: u32 = 8,
+    field_count: u32 = 12,
+    first_field: u32 = 16,
+    reserved: u32 = 20,
+});
+
+table_record!(RecordTableField, 16, {
+    atom: u32 = 0,
+    has_default: u32 = 4,
+    default: u64 = 8,
+});
+
+table_record!(PrimTableEntry, 16, {
+    opcode: u32 = 0,
+    payload_offset: u32 = 4,
+    payload_len: u32 = 8,
+    reserved: u32 = 12,
+});

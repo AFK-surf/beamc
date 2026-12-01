@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Static SSOT gate for `crates/beamrt/src/`:
+# Static SSOT gate for boxed runtime layouts and cross-crate atom names:
 # Prevents a second boxed-term header layout, duplicate `BinBlob`, or duplicate
-# `WELL_KNOWN_ATOMS` table from ever sneaking back into `beamrt`.
+# well-known atom names table from ever sneaking back into the compiler or runtime.
 #
 # Rules:
 # 1. Constructing boxed headers (`abi::make_header`, `term::header(`, `header(abi::HDR_`)
@@ -11,7 +11,7 @@
 #    (`nif/**`, `dist/**`, `ets/**`, `nif_bridge.rs`) and any file outside the explicit
 #    canonical + read-only runtime whitelist.
 # 3. `struct BinBlob` is FORBIDDEN (unify on `binary::RcBinary`).
-# 4. `const WELL_KNOWN_ATOMS` is ONLY allowed in `crates/beamrt/src/atom.rs`.
+# 4. The well-known atom names table is defined only in `beamc-core/src/abi_names.rs`.
 set -euo pipefail
 
 RT_SRC="crates/beamrt/src"
@@ -52,14 +52,15 @@ if [ -n "$BAD_BLOB" ]; then
   fail "Duplicate 'struct BinBlob' found; reuse binary::RcBinary"
 fi
 
-# 4. Forbid duplicate `const WELL_KNOWN_ATOMS` definitions outside `atom.rs`.
-BAD_ATOMS="$(scan_code 'const[[:space:]]+WELL_KNOWN_ATOMS\b' | grep -vE '^crates/beamrt/src/atom\.rs:' || true)"
+# 4. Permit imports of the atom names table while rejecting another definition.
+ATOM_PATTERN='(const|static)[[:space:]]+WELL_KNOWN_(ATOMS|ATOM_NAMES)\b'
+BAD_ATOMS="$(grep -rnE "$ATOM_PATTERN" crates/*/src | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//|^crates/beamc-core/src/abi_names\.rs:' || true)"
 if [ -n "$BAD_ATOMS" ]; then
   echo "$BAD_ATOMS" >&2
-  fail "Duplicate 'const WELL_KNOWN_ATOMS' outside crates/beamrt/src/atom.rs"
+  fail "Duplicate well-known atom names outside crates/beamc-core/src/abi_names.rs"
 fi
 
 if [ "$FAIL" -ne 0 ]; then
   exit 1
 fi
-echo "OK: beamrt obeys boxed-layout SSOT (canonical headers, RcBinary, WELL_KNOWN_ATOMS)."
+echo "OK: beamrt obeys boxed-layout SSOT (canonical headers, RcBinary, WELL_KNOWN_ATOM_NAMES)."

@@ -502,10 +502,7 @@ pub fn object_extension(_t: Target) -> &'static str {
 // Standalone executable startup glue.
 // ---------------------------------------------------------------------------------------------
 
-/// Program descriptor symbol handed to `beamrt_entry_main` by the generated `main`.
-pub const PROGRAM_DESC_SYMBOL: &str = "beamc_program_desc";
-/// `beamc_program_desc` magic (`"beamc\0\0\x01"`, little-endian u64).
-pub const PROGRAM_DESC_MAGIC: u64 = 0x0100_0063_6d61_6562;
+pub use beamc_core::abi_names::{PROGRAM_DESC_MAGIC, PROGRAM_DESC_SYMBOL};
 
 /// Symbols (in order) whose addresses follow `{magic, text_len}` in `beamc_program_desc`.
 /// Layout (all u64, matching `beamrt::exports::ProgramDesc`):
