@@ -210,7 +210,7 @@ private def runExport (bytes : Slice U8) (modAtom funAtom fuel : Nat)
 
 private def runOptimizedExports (bytes : Slice U8) (modAtom : Nat) (exports : List Nat)
     (arg : FullVal) : Result (List (Option (Trace × Option (Final ⊕ State Unit)))) := do
-  let decoded ← decodeToOptFullSsa [foldPass, localTailCallPass] linkage bytes
+  let decoded ← decodeToOptFullSsa [foldPass, selfCopyPass, localTailCallPass, forwardBranchPass] linkage bytes
   match decoded with
   | .Ok (some program) =>
     let process : Process Unit := ⟨pid, 10, #[], {}, ()⟩

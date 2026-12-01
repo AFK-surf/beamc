@@ -88,7 +88,7 @@ theorem beam_bytes_to_full_ssa_refines (link : Linkage) (bytes : Slice U8)
   · intro pointId edges checks rankBound cert contract n s s' run
     exact ssa_bounded_preemption runtime program pointId edges checks rankBound cert contract run
 
-def decodeToOptFullSsa (passes : List ExactPass) (link : Linkage) (bytes : Slice U8) :
+def decodeToOptFullSsa (passes : List CertifiedPass) (link : Linkage) (bytes : Slice U8) :
     Result (core.result.Result (Option FullSsa.Program) CompileError) := do
   let decoded ← decodeToFullSsa link bytes
   match decoded with
@@ -100,8 +100,9 @@ structure ByteOptTraceRefinement (link : Linkage) (bytes : Slice U8) (runtime : 
   finite : ∀ initial, ObservableTraceRefines
     (executionTraces runtime target initial) (byteTraces link bytes runtime initial)
   infinite : ∀ initial states events,
-    InfiniteExecution (FullSsa.step runtime target) initial states events ↔
-      byteInfinite link bytes runtime initial states events
+    InfiniteRun (FullSsa.step runtime target) initial states events →
+      ∃ originStates originEvents, byteInfinite link bytes runtime initial originStates originEvents ∧
+        ∀ visible, VisiblePrefix originEvents visible ↔ VisiblePrefix events visible
   preemption : ∀ (pointId : State World → Nat) (edges : Nat → Nat → Prop) (checks : Nat → Prop)
       (rankBound : Nat),
     ReductionCertificate (reductionMachine (FullBeam.step runtime source) pointId edges checks)
@@ -112,7 +113,7 @@ structure ByteOptTraceRefinement (link : Linkage) (bytes : Slice U8) (runtime : 
         steps before after →
       steps ≤ before.process.reds * (rankBound + 1) + rankBound
 
-theorem beam_bytes_to_opt_full_ssa_refines (passes : List ExactPass) (link : Linkage)
+theorem beam_bytes_to_opt_full_ssa_refines (passes : List CertifiedPass) (link : Linkage)
     (bytes : Slice U8) (runtime : Runtime World) (m : beam.BeamModule)
     (decoded : beam.decode_module bytes = ok (.Ok m))
     (supported : Representable link m) :
@@ -128,8 +129,11 @@ theorem beam_bytes_to_opt_full_ssa_refines (passes : List ExactPass) (link : Lin
     · intro initial
       exact (pipeline.finite initial).trans
         (ObservableTraceRefines.of_traceRefines (frontend.finite initial))
-    · intro initial states events
-      exact (pipeline.infinite initial states events).trans (frontend.infinite initial states events)
+    · intro initial states events execution
+      obtain ⟨originStates, originEvents, originExecution, prefixes⟩ :=
+        pipeline.infinite initial states events execution
+      exact ⟨originStates, originEvents,
+        (frontend.infinite initial originStates originEvents).mp originExecution, prefixes⟩
     · intro pointId edges checks rankBound cert contract steps before after run
       rw [← reductionMachine_simulates runtime source pointId edges checks] at cert contract
       exact pipeline.preemption pointId edges checks rankBound cert contract run
