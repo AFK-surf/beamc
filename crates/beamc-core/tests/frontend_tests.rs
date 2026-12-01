@@ -830,8 +830,8 @@ fn wait_timeout_inside_try_reaches_local_handler() {
     )));
 }
 
-/// Replace the payload of chunk `id` in a BEAM file, rebuilding the IFF sizes.
-fn replace_chunk(beam: &[u8], id: &[u8; 4], data: &[u8]) -> Vec<u8> {
+/// Replace or remove chunk `id` in a BEAM file, rebuilding the IFF sizes.
+fn replace_chunk(beam: &[u8], id: &[u8; 4], data: Option<&[u8]>) -> Vec<u8> {
     let mut out = b"FOR1\0\0\0\0BEAM".to_vec();
     let mut pos = 12;
     while pos + 8 <= beam.len() {
@@ -840,19 +840,35 @@ fn replace_chunk(beam: &[u8], id: &[u8; 4], data: &[u8]) -> Vec<u8> {
         let payload = if cid == id {
             data
         } else {
-            &beam[pos + 8..pos + 8 + len]
+            Some(&beam[pos + 8..pos + 8 + len])
         };
-        out.extend_from_slice(cid);
-        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-        out.extend_from_slice(payload);
-        while !out.len().is_multiple_of(4) {
-            out.push(0);
+        if let Some(payload) = payload {
+            out.extend_from_slice(cid);
+            out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+            out.extend_from_slice(payload);
+            while !out.len().is_multiple_of(4) {
+                out.push(0);
+            }
         }
         pos += 8 + len.div_ceil(4) * 4;
     }
     let total = (out.len() - 8) as u32;
     out[4..8].copy_from_slice(&total.to_be_bytes());
     out
+}
+
+#[test]
+fn stripped_beam_accepts_line_indices_without_a_line_chunk() {
+    let bytes = std::fs::read(root_fixture("arith")).unwrap();
+    let original = decode_module(&bytes).unwrap();
+    assert!(original.lines.len() > 1);
+    let stripped = decode_module(&replace_chunk(&bytes, b"Line", None)).unwrap();
+    assert_eq!(stripped.lines.len(), 1);
+    let program = lift(vec![stripped]);
+    assert!(program
+        .functions
+        .iter()
+        .all(|f| { instrs(f).all(|ins| !matches!(ins, SsaInstr::Line { .. })) }));
 }
 
 #[test]
@@ -870,10 +886,10 @@ fn litt_declared_size_bomb_is_rejected() {
     assert!(decode_module(&replace_chunk(
         &good,
         b"LitT",
-        &good[pos + 8..pos + 8 + len]
+        Some(&good[pos + 8..pos + 8 + len])
     ))
     .is_ok());
-    let e = decode_module(&replace_chunk(&good, b"LitT", &litt)).unwrap_err();
+    let e = decode_module(&replace_chunk(&good, b"LitT", Some(&litt))).unwrap_err();
     assert_eq!(e.stage, "beam_inflate");
 }
 

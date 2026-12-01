@@ -139,6 +139,19 @@ const ARITH_EXPECTED: &[&str] = &[
     "{error,function_clause}",
 ];
 
+#[test]
+fn e2e_wide_bitstring_match_sizes_take_the_failure_edge() {
+    for oracle in [false, true] {
+        let exe = build_exe(
+            &format!("wide_bs_{oracle}"),
+            &[e2e_fixture("e2e_wide_bs.beam")],
+            "e2e_wide_bs",
+            oracle,
+        );
+        assert_eq!(lines(&run_exe(&exe, &[])), ["{short,42}", "{short,43}"]);
+    }
+}
+
 /// Track 6E R2 P0 #1: end-to-end proof that the CAS-assisted closed-world compile
 /// produces a single linkable, runnable executable (one atom table, one export table,
 /// no duplicate globals), and that per-function IRC cache hits cover the unchanged
