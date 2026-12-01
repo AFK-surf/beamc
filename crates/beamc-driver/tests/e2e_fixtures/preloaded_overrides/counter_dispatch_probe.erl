@@ -5,6 +5,8 @@ main() ->
     check([atomics]),
     check([write_concurrency]),
     check([]),
+    check_bad_options([[atomics, write_concurrency], [atomics, atomics],
+                       [unknown], [atomics | bad_tail], bad_options]),
     erlang:display(ok).
 
 check(Options) ->
@@ -26,3 +28,9 @@ check(Options) ->
     #{size := 2} = dynamic(info, [Dynamic]).
 
 dynamic(F, Args) -> erlang:apply(counters, F, Args).
+
+check_bad_options([]) -> ok;
+check_bad_options([Options | Rest]) ->
+    rejected = try counters:new(2, Options) catch error:badarg -> rejected end,
+    rejected = try dynamic(new, [2, Options]) catch error:badarg -> rejected end,
+    check_bad_options(Rest).
