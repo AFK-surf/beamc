@@ -6,7 +6,7 @@
 //!   signal order is kept; a priority counter makes the receiver fetch them before scanning on.
 //! * [`MsgQueue`] — the receiver-private message queue with two intrusive lists in a slab:
 //!   the priority sub-queue (always scanned first) and the ordinary queue. Selective
-//!   receive keeps one cursor per list ("last examined node"), so newly arriving messages
+//!   receive keeps one cursor per list ("next unexamined node"), so newly arriving messages
 //!   are examined without rescanning, priority messages bypass any number of queued
 //!   ordinary messages in O(1), and OTP 28/29 `recv_marker` reserve/bind/use/clear place the
 //!   cursors at a marker node in O(1) (fixed 8-slot cursor table, oldest evicted).
@@ -244,8 +244,8 @@ impl MsgQueue {
             free: Vec::new(),
             prio_tail: PRIO_HEAD,
             ord_tail: ORD_HEAD,
-            cur_prio: PRIO_HEAD,
-            cur_ord: ORD_HEAD,
+            cur_prio: NIL,
+            cur_ord: NIL,
             attached_prio: PRIO_HEAD,
             attached_ord: ORD_HEAD,
             old_prio: PRIO_HEAD,
@@ -385,8 +385,14 @@ impl MsgQueue {
         self.nodes[idx as usize].prev = tail;
         if prio {
             self.prio_tail = idx;
+            if self.cur_prio == NIL {
+                self.cur_prio = idx;
+            }
         } else {
             self.ord_tail = idx;
+            if self.cur_ord == NIL {
+                self.cur_ord = idx;
+            }
         }
     }
 
@@ -406,10 +412,10 @@ impl MsgQueue {
             self.ord_tail = prev;
         }
         if self.cur_prio == idx {
-            self.cur_prio = prev;
+            self.cur_prio = next;
         }
         if self.cur_ord == idx {
-            self.cur_ord = prev;
+            self.cur_ord = next;
         }
         if self.attached_prio == idx {
             self.attached_prio = prev;
@@ -439,16 +445,14 @@ impl MsgQueue {
     }
 
     #[inline]
-    fn first_msg_after(nodes: &[QNode], cursor: &mut u32) -> Option<(u32, Eterm)> {
-        let mut next = nodes[*cursor as usize].next;
-        while let Some(node) = nodes.get(next as usize) {
+    fn first_msg(nodes: &[QNode], cursor: &mut u32) -> Option<Eterm> {
+        while let Some(node) = nodes.get(*cursor as usize) {
             let term = node.message.term;
             if !term.is_non_value() {
-                return Some((next, term));
+                return Some(term);
             }
             // Markers are transparent: step the cursor past them.
-            *cursor = next;
-            next = node.next;
+            *cursor = node.next;
         }
         None
     }
@@ -457,15 +461,15 @@ impl MsgQueue {
     #[inline]
     pub fn peek(&mut self) -> Option<Eterm> {
         if self.prio_len != 0 {
-            if let Some((index, term)) = Self::first_msg_after(&self.nodes, &mut self.cur_prio) {
-                self.peeked = index;
+            if let Some(term) = Self::first_msg(&self.nodes, &mut self.cur_prio) {
+                self.peeked = self.cur_prio;
                 self.peeked_prio = true;
                 self.examined += 1;
                 return Some(term);
             }
         }
-        if let Some((index, term)) = Self::first_msg_after(&self.nodes, &mut self.cur_ord) {
-            self.peeked = index;
+        if let Some(term) = Self::first_msg(&self.nodes, &mut self.cur_ord) {
+            self.peeked = self.cur_ord;
             self.peeked_prio = false;
             self.examined += 1;
             Some(term)
@@ -480,10 +484,11 @@ impl MsgQueue {
     pub fn advance(&mut self) {
         let index = std::mem::replace(&mut self.peeked, NIL);
         if index != NIL {
+            let next = self.nodes[index as usize].next;
             if self.peeked_prio {
-                self.cur_prio = index;
+                self.cur_prio = next;
             } else {
-                self.cur_ord = index;
+                self.cur_ord = next;
             }
         }
     }
@@ -506,22 +511,22 @@ impl MsgQueue {
 
     /// Resets the scan to the beginning (after a timeout or a completed receive).
     pub fn reset(&mut self) {
-        self.cur_prio = PRIO_HEAD;
-        self.cur_ord = ORD_HEAD;
+        self.cur_prio = self.nodes[PRIO_HEAD as usize].next;
+        self.cur_ord = self.nodes[ORD_HEAD as usize].next;
         self.peeked = NIL;
     }
 
     /// Re-examines the priority sub-queue from its start (keeps the ordinary cursor).
     pub fn reset_to_priority(&mut self) {
-        self.cur_prio = PRIO_HEAD;
+        self.cur_prio = self.nodes[PRIO_HEAD as usize].next;
         self.peeked = NIL;
     }
 
     /// True when a message exists beyond the current cursors.
     pub fn has_unexamined(&mut self) -> bool {
         let (mut prio, mut ord) = (self.cur_prio, self.cur_ord);
-        (self.prio_len != 0 && Self::first_msg_after(&self.nodes, &mut prio).is_some())
-            || Self::first_msg_after(&self.nodes, &mut ord).is_some()
+        (self.prio_len != 0 && Self::first_msg(&self.nodes, &mut prio).is_some())
+            || Self::first_msg(&self.nodes, &mut ord).is_some()
     }
 
     // ---- receive markers (OTP 28/29 recv_marker_*) ----
@@ -564,8 +569,8 @@ impl MsgQueue {
             .find(|m| m.ref_id == ref_id && ref_id != 0)
             .copied()
         {
-            self.cur_prio = m.prio;
-            self.cur_ord = m.ord;
+            self.cur_prio = self.nodes[m.prio as usize].next;
+            self.cur_ord = self.nodes[m.ord as usize].next;
             self.peeked = NIL;
             true
         } else {
@@ -610,6 +615,30 @@ mod tests {
 
     fn m(i: i64) -> OwnedTerm {
         OwnedTerm::immediate(Eterm::small(i))
+    }
+
+    #[test]
+    fn scan_cursor_survives_marker_removal_and_append() {
+        let mut q = MsgQueue::new();
+        q.push(m(1), false);
+        let marker = q.marker_reserve();
+        q.marker_bind(marker, 17);
+        q.push(m(2), false);
+        assert_eq!(q.peek(), Some(Eterm::small(1)));
+        q.advance();
+        q.marker_clear(17);
+        // The next append can reuse the cleared marker's slot.
+        q.push(m(3), false);
+        assert_eq!(q.peek(), Some(Eterm::small(2)));
+        q.advance();
+        assert_eq!(q.peek(), Some(Eterm::small(3)));
+        q.advance();
+        assert_eq!(q.peek(), None);
+        q.push(m(4), false);
+        q.push(m(5), true);
+        assert_eq!(q.peek(), Some(Eterm::small(5)));
+        q.advance();
+        assert_eq!(q.peek(), Some(Eterm::small(4)));
     }
 
     #[test]
