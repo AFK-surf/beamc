@@ -1,4 +1,4 @@
-/- The extracted AArch64 encoder computes a forward simulation of the integer fragment. -/
+/- The extracted AArch64 encoder computes a forward simulation of the local machine fragment. -/
 import BeamcProofs.Sim.MachToIsa.A64FinalLayout
 
 open Aeneas Aeneas.Std Result
@@ -20,7 +20,7 @@ private theorem prefix_bad {ops e0 st0 n e st pending} (h : A64Prefix ops e0 st0
   | nil => rfl
   | snoc _ _ he ih => exact (emission_bad he).trans ih
 
-/-- Integer-only functions with unique local labels are encoded without
+/-- Fragment functions with unique local labels are encoded without
 a label error, and the resulting bytes simulate each Mach step. The function-size hypothesis
 is a sufficient uniform bound on the distance of every local conditional branch. -/
 theorem a64_emit_ops_sim (e0 : A64Emitter) (ops : Slice mach.MachOp)

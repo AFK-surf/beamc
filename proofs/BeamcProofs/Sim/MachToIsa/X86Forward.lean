@@ -48,9 +48,14 @@ theorem sim_x86_of_layout {ops code addr} (h : X86Layout ops code addr) :
     cases hstep with
     | label hl =>
       exact ⟨s, Star.refl _, hs.1.trans (h.label _ _ hl).symm, hs.2⟩
-    | movRR hl _ _ | movRI hl _ | aluRR hl _ _ | aluRI hl _ | shift hl _ | load hl _ _ | store hl _ _ | lea hl _ _
+    | movRR hl _ _ | movFF hl _ _ | movFG hl _ _ | movGF hl _ _
+    | movRI hl _ | aluRR hl _ _ | aluRI hl _ | shift hl _ | load hl _ _ | store hl _ _ | loadF hl _ _ | storeF hl _ _ | lea hl _ _
     | cmpRR hl _ _ | cmpRI hl _ | mulOvf hl _ _ =>
       exact x86_straight_match h hl trivial (m := m) rfl hs trivial
+    | intToFloat hl _ _ =>
+      exact x86_straight_match h hl trivial (m := m) rfl hs trivial
+    | floatToInt hl _ _ hvalid =>
+      exact x86_straight_match h hl trivial (m := m) rfl hs hvalid
     | setCC hl _ hc =>
       obtain ⟨s', run, pc, rel⟩ := x86_straight_match h hl trivial (m := m) rfl hs (by simp [EffPre, hc])
       simp only [effOp, hc] at rel

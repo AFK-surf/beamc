@@ -14,7 +14,7 @@ namespace BeamcProofs.Sim
 
 open beamc_core BeamcProofs BeamcProofs.A64 BeamcProofs.Spec.Mach
 
-/-- Architectural state: pc (byte offset in the code buffer), `x0..x30`, `sp`, NZCV. -/
+/-- Architectural state: byte PC, GPRs 0–30, D lanes 32–63, SP and NZCV. -/
 structure A64St where
   pc : Nat
   x : Nat → BitVec 64
@@ -36,6 +36,15 @@ def wsp (s : A64St) (r : Reg) (v : BitVec 64) : A64St :=
   if r = 31 then { s with sp := v } else { s with x := Function.update s.x r.toNat v }
 def adv (s : A64St) : A64St := { s with pc := s.pc + 4 }
 def setF (s : A64St) (f : NZCV) : A64St := { s with nzcv := f }
+
+def d (s : A64St) (r : Reg) : BitVec 64 := s.x (32 + r.toNat)
+
+def wd (s : A64St) (r : Reg) (v : BitVec 64) : A64St :=
+  { s with x := Function.update s.x (32 + r.toNat) v }
+
+def transferD (s : A64St) (load : Bool) (rt : Reg) (p : BitVec 64) : A64St :=
+  if load then s.wd rt (s.mem.read64 p)
+  else { s with mem := s.mem.write64 p (s.d rt) }
 
 def transfer64 (s : A64St) (load : Bool) (rt : Reg) (p : BitVec 64) : A64St :=
   if load then s.wz rt (s.mem.read64 p)
@@ -106,6 +115,19 @@ inductive ExecA64 : A64St → Inst → A64St → Prop where
         (s.transfer64 load rt (s.rsp rn + off.signExtend 64)).adv
   | ldStReg {s load rt rn rm} :
       ExecA64 s (.ldStReg load false rt rn rm) (s.transfer64 load rt (s.rsp rn + s.rz rm)).adv
+  | ldStImmD {s load rt rn off} :
+      ExecA64 s (.ldStImm load true rt rn off) (s.transferD load rt (s.rsp rn + off.setWidth 64 * 8)).adv
+  | ldStUnscaledD {s load rt rn off} :
+      ExecA64 s (.ldStUnscaled load true rt rn off)
+        (s.transferD load rt (s.rsp rn + off.signExtend 64)).adv
+  | ldStRegD {s load rt rn rm} :
+      ExecA64 s (.ldStReg load true rt rn rm) (s.transferD load rt (s.rsp rn + s.rz rm)).adv
+  | scvtf {s rd rn} : ExecA64 s (.scvtf rd rn) (s.wd rd (F64.ofSigned (s.rz rn))).adv
+  | fcvtzs {s rd rn} : F64.truncInRange (s.d rn) →
+      ExecA64 s (.fcvtzs rd rn) (s.wz rd (F64.truncWord (s.d rn))).adv
+  | fmovDD {s rd rn} : ExecA64 s (.fmovDD rd rn) (s.wd rd (s.d rn)).adv
+  | fmovDX {s rd rn} : ExecA64 s (.fmovDX rd rn) (s.wd rd (s.rz rn)).adv
+  | fmovXD {s rd rn} : ExecA64 s (.fmovXD rd rn) (s.wz rd (s.d rn)).adv
   | bitfieldLsl {s rd rn n} :
       ExecA64 s (.bitfield false rd rn (0#6 - n) (63#6 - n)) (s.wz rd (s.rz rn <<< n.toNat)).adv
   | bitfieldRight {s signed rd rn n} :

@@ -7,6 +7,7 @@ import BeamcProofs.Sim.MachToIsa.A64BlockShift
 import BeamcProofs.Sim.MachToIsa.A64BlockLea
 import BeamcProofs.Sim.MachToIsa.A64BlockMul
 import BeamcProofs.Sim.MachToIsa.A64BlockSetCC
+import BeamcProofs.Sim.MachToIsa.A64BlockFloat
 
 open Aeneas Aeneas.Std Result
 
@@ -17,9 +18,9 @@ open beamc_core BeamcProofs BeamcProofs.A64 BeamcProofs.Spec.Mach
 /-- Integer-fragment ops with AArch64 fragment registers. -/
 def FragA64 : mach.MachOp → Prop
   | .Label _ => True
-  | .MovRR d s => A64Reg d.val ∧ A64Reg s.val
+  | .MovRR d s => A64Tracked d.val ∧ A64Tracked s.val
   | .MovRI d _ => A64Reg d.val
-  | .Load t b _ | .Store t b _ => A64Reg t.val ∧ A64Base b.val
+  | .Load t b _ | .Store t b _ => A64Tracked t.val ∧ A64Base b.val
   | .Lea d b _ => A64Base d.val ∧ A64Base b.val
   | .AluRR _ d s | .MulOvf d s => A64Reg d.val ∧ A64Reg s.val
   | .AluRI _ d _ => A64Reg d.val
@@ -27,6 +28,8 @@ def FragA64 : mach.MachOp → Prop
   | .CmpRR a b => A64Reg a.val ∧ A64Reg b.val
   | .CmpRI a _ => A64Reg a.val
   | .Jmp _ => True
+  | .IntToFloat d s => A64Fpr d.val ∧ A64Reg s.val
+  | .FloatToInt d s => A64Reg d.val ∧ A64Fpr s.val
   | .SetCC c d => A64Reg d.val ∧ MachIntCond c
   | .Jcc c _ => MachIntCond c
   | _ => False
@@ -52,11 +55,17 @@ theorem emit_op_straight (e : encode.aarch64.A64Emitter) (st : encode.aarch64.Op
     obtain ⟨e', ws, he, hb, hl, hblk⟩ := mov_ri_block e d imm hf (by omega)
     exact ⟨e', ws, by simp only [he, bind_ok], hb, by omega, hblk⟩
   | Load t b off =>
-    obtain ⟨e', ws, he, hb, hl, hrun⟩ := a64_mem_block e true t b off hf.1 hf.2 h
+    have hmem := hf.1.elim
+      (fun hg => a64_mem_block e true t b off hg hf.2 h)
+      (fun hp => a64_mem_d_block e true t b off hp hf.2 h)
+    obtain ⟨e', ws, he, hb, hl, hrun⟩ := hmem
     simp only [↓reduceIte] at he
     exact ⟨e', ws, by simp only [he, bind_ok], hb, hl, hrun⟩
   | Store t b off =>
-    obtain ⟨e', ws, he, hb, hl, hrun⟩ := a64_mem_block e false t b off hf.1 hf.2 h
+    have hmem := hf.1.elim
+      (fun hg => a64_mem_block e false t b off hg hf.2 h)
+      (fun hp => a64_mem_d_block e false t b off hp hf.2 h)
+    obtain ⟨e', ws, he, hb, hl, hrun⟩ := hmem
     simp only [Bool.false_eq_true, ↓reduceIte] at he
     exact ⟨e', ws, by simp only [he, bind_ok], hb, hl, hrun⟩
   | Lea d b off =>
@@ -94,6 +103,16 @@ theorem emit_op_straight (e : encode.aarch64.A64Emitter) (st : encode.aarch64.Op
   | Shift op d amt =>
     obtain ⟨e', w, he, hb, hblk⟩ := shift3_block e op d d amt hf hf (by omega)
     exact ⟨e', [w], by simp [encode.aarch64.A64Emitter.shift, he], by simp [hb], by simp, hblk⟩
+  | IntToFloat d s =>
+    obtain ⟨e', w, he, bytes, dec⟩ := float_emit_op_spec e st ops i pb _ _ hop
+      (rfl : floatInst (.IntToFloat d s) = some _) (by omega)
+    refine ⟨e', [w], ?_, by simpa using bytes, by simp, a64_int_to_float_block hf.1 hf.2 dec⟩
+    simpa only [encode.aarch64.emit_op, slice_index_ok' ops i _ hop, bind_ok] using he
+  | FloatToInt d s =>
+    obtain ⟨e', w, he, bytes, dec⟩ := float_emit_op_spec e st ops i pb _ _ hop
+      (rfl : floatInst (.FloatToInt d s) = some _) (by omega)
+    refine ⟨e', [w], ?_, by simpa using bytes, by simp, a64_float_to_int_block hf.1 hf.2 dec⟩
+    simpa only [encode.aarch64.emit_op, slice_index_ok' ops i _ hop, bind_ok] using he
   | CmpRR a b =>
     obtain ⟨e', ws, he, hb, hl, hblk⟩ := cmp_rr_block e a b hf.1 hf.2 (by omega)
     refine ⟨e', ws, ?_, hb, by omega, hblk⟩
@@ -103,26 +122,32 @@ theorem emit_op_straight (e : encode.aarch64.A64Emitter) (st : encode.aarch64.Op
     obtain ⟨e', ws, he, hb, hl, hblk⟩ := cmp_ri_block e a imm hf h
     exact ⟨e', ws, by simp only [he, bind_ok], hb, hl, hblk⟩
   | MovRR d s =>
-    obtain ⟨e', ws, he, hb, hl, hblk⟩ := mov_rr_block e d s hf.1 hf.2 (by omega)
-    refine ⟨e', ws, ?_, hb, by omega, hblk⟩
-    have c1 := fpr_lt d hf.1.1
-    have c2 := fpr_lt s hf.2.1
-    simp only [c1, c2, ↓reduceIte]
-    obtain ⟨i1, hi1, vi1⟩ := uadd_ok i 1#usize (by
-      have hp := ops.property; have : i.val < ops.val.length := by
-        by_contra hc; rw [List.getElem?_eq_none (by omega)] at hop; cases hop
-      rw [show (1#usize : Std.Usize).val = 1 from rfl, UScalar.max_USize_eq]; omega)
-    change i1.val = i.val + 1 at vi1
-    rw [hi1, bind_ok]
-    obtain ⟨w, hw, -⟩ := mov_reg_spec d s
-    simp only [hw, bind_ok] at he
-    by_cases hlt : i1 < Slice.len ops
-    · have hlen : i1.val < ops.val.length := hlt
-      have hget : ops.val[i1.val]? = some ops.val[i1.val] := List.getElem?_eq_getElem hlen
-      rw [ite_eq_left hlt, slice_index_ok' ops i1 _ hget, bind_ok,
-        hnf d s _ rfl (by rw [← vi1]; exact hget)]
-      simp [hw, he]
-    · rw [ite_eq_right hlt]; simp [hw, he]
+    by_cases fp : A64Fpr d.val ∨ A64Fpr s.val
+    · obtain ⟨e', w, he, bytes, block⟩ := a64_emit_float_move e st ops i pb d s hop hf.1 hf.2 fp (by omega)
+      refine ⟨e', [w], ?_, by simpa using bytes, by simp, block⟩
+      simpa only [encode.aarch64.emit_op, slice_index_ok' ops i _ hop, bind_ok] using he
+    · have dg : A64Reg d.val := hf.1.resolve_right (fun h => fp (.inl h))
+      have sg : A64Reg s.val := hf.2.resolve_right (fun h => fp (.inr h))
+      obtain ⟨e', ws, he, hb, hl, hblk⟩ := mov_rr_block e d s dg sg (by omega)
+      refine ⟨e', ws, ?_, hb, by omega, hblk⟩
+      have c1 := fpr_lt d dg.1
+      have c2 := fpr_lt s sg.1
+      simp only [c1, c2, ↓reduceIte]
+      obtain ⟨i1, hi1, vi1⟩ := uadd_ok i 1#usize (by
+        have hp := ops.property; have : i.val < ops.val.length := by
+          by_contra hc; rw [List.getElem?_eq_none (by omega)] at hop; cases hop
+        rw [show (1#usize : Std.Usize).val = 1 from rfl, UScalar.max_USize_eq]; omega)
+      change i1.val = i.val + 1 at vi1
+      rw [hi1, bind_ok]
+      obtain ⟨w, hw, -⟩ := mov_reg_spec d s
+      simp only [hw, bind_ok] at he
+      by_cases hlt : i1 < Slice.len ops
+      · have hlen : i1.val < ops.val.length := hlt
+        have hget : ops.val[i1.val]? = some ops.val[i1.val] := List.getElem?_eq_getElem hlen
+        rw [ite_eq_left hlt, slice_index_ok' ops i1 _ hget, bind_ok,
+          hnf d s _ rfl (by rw [← vi1]; exact hget)]
+        simp [hw, he]
+      · rw [ite_eq_right hlt]; simp [hw, he]
   | _ => exact False.elim (by first | exact hs | exact hf)
 
 end BeamcProofs.Sim

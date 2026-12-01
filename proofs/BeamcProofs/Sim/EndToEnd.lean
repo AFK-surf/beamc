@@ -6,3 +6,4 @@ import BeamcProofs.Sim.EndToEnd.Preemption
 import BeamcProofs.Sim.EndToEnd.Yield
 import BeamcProofs.Sim.EndToEnd.ExampleA64
 import BeamcProofs.Sim.EndToEnd.ExampleX86
+import BeamcProofs.Sim.EndToEnd.SpillExample

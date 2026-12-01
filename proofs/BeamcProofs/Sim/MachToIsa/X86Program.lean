@@ -1,4 +1,4 @@
-/- The extracted x86-64 encoder computes a forward simulation of the integer fragment. -/
+/- The extracted x86-64 encoder computes a forward simulation of the local machine fragment. -/
 import BeamcProofs.Sim.MachToIsa.X86FinalLayout
 
 open Aeneas Aeneas.Std Result
@@ -21,7 +21,7 @@ private theorem prefix_bad {ops e0 st0 n e st} (h : X86Prefix ops e0 st0 n e st)
   | nil => rfl
   | snoc _ _ he ih => exact (emission_bad he).trans ih
 
-/-- Integer-only functions with unique local labels are encoded without
+/-- Fragment functions with unique local labels are encoded without
 a label error, and the resulting bytes simulate each Mach step. The function-size hypothesis
 is a sufficient uniform bound on the distance of every local branch. -/
 theorem x86_emit_ops_sim (e0 : Em) (ops : Slice mach.MachOp)

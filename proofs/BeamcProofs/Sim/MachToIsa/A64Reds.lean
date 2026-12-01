@@ -14,6 +14,7 @@ def a64WrittenReg : Inst → Option Reg
   | .addExt d _ _ | .logicReg _ _ d _ _ _ | .logicImm _ d _ _
   | .mulAdd _ d _ _ _ | .bitfield _ d _ _ _ | .smulh d _ _ | .csinc d _ _ _ => some d
   | .ldStImm true false d _ _ | .ldStUnscaled true false d _ _ | .ldStReg true false d _ _ => some d
+  | .fmovXD d _ | .fcvtzs d _ => some d
   | _ => none
 
 private theorem wz_keep_reds (s : A64St) (d : Reg) (v : BitVec 64) (hd : d ≠ 27) :
@@ -34,18 +35,37 @@ private theorem transfer_keep_reds (s : A64St) (load : Bool) (rt : Reg) (p : Bit
   · rfl
   · exact wz_keep_reds _ _ _ (h rfl)
 
+private theorem wd_keep_reds (s : A64St) (d : Reg) (v : BitVec 64) :
+    (s.wd d v).x 27 = s.x 27 := by
+  simp [A64St.wd, Function.update, show 27 ≠ 32 + d.toNat by omega]
+
+private theorem transferD_keep_reds (s : A64St) (load : Bool) (rt : Reg) (p : BitVec 64) :
+    (s.transferD load rt p).x 27 = s.x 27 := by
+  cases load
+  · rfl
+  · exact wd_keep_reds _ _ _
+
 private theorem exec_keep_reds {s i s'} (he : ExecA64 s i s') (hi : a64WrittenReg i ≠ some 27) :
     s'.x 27 = s.x 27 := by
-  cases he <;> simp only [a64WrittenReg, ne_eq, Option.some.injEq] at hi <;>
-    simp only [A64St.adv, A64St.setF] <;>
+  cases he
+  case ldStImmD | ldStUnscaledD | ldStRegD =>
+    exact transferD_keep_reds _ _ _ _
+  case fmovDD | fmovDX | scvtf =>
+    exact wd_keep_reds _ _ _
+  case fmovXD | fcvtzs =>
+    exact wz_keep_reds _ _ _ (fun h => hi (congrArg some h))
+  all_goals
     first
     | rfl
-    | exact wz_keep_reds _ _ _ hi
-    | exact wsp_keep_reds _ _ _ hi
-    | (apply transfer_keep_reds
-       intro h; subst_vars
-       simpa [a64WrittenReg] using hi)
-    | (split <;> first | exact wz_keep_reds _ _ _ hi | exact wsp_keep_reds _ _ _ hi)
+    | (simp only [a64WrittenReg, ne_eq, Option.some.injEq] at hi
+       simp only [A64St.adv, A64St.setF]
+       first
+       | exact wz_keep_reds _ _ _ hi
+       | exact wsp_keep_reds _ _ _ hi
+       | (apply transfer_keep_reds
+          intro h; subst_vars
+          simpa [a64WrittenReg] using hi)
+       | (split <;> first | exact wz_keep_reds _ _ _ hi | exact wsp_keep_reds _ _ _ hi))
 
 private def a64Debit (s : A64St) (imm : BitVec 12) : A64St :=
   let a := s.x 27

@@ -34,6 +34,6 @@ theorem a64_setcc_block (e : A64Emitter) (c : mach.Cond) (d : Std.U8)
   refine ⟨s', star_one (a64_step (hp ▸ codeAt_head hc) hdec hstep), ?_, ?_⟩
   · simp [s', A64St.adv, wz_r5 s d hd.1, hp]
   · simp only [s', effOp, hcond, Option.elim, A64St.adv, wz_r5 s d hd.1]
-    exact rel_write_keep hr hd _
+    exact rel_write_keep hr (.inl hd) _
 
 end BeamcProofs.Sim

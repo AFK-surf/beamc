@@ -35,6 +35,8 @@ def effOp : mach.MachOp → MState → MState
   | .AluRI op d imm, m => effAluRI op d.val imm m
   | .MulOvf d s, m => m.mulOvf d.val s.val
   | .Shift op d amt, m => m.shift op d.val d.val amt
+  | .IntToFloat d s, m => m.set d.val (F64.ofSigned (m.regs s.val))
+  | .FloatToInt d s, m => m.set d.val (F64.truncWord (m.regs s.val))
   | .CmpRR a b, m => effCmp a.val (m.regs b.val) m
   | .CmpRI a imm, m => effCmp a.val (imm.bv.signExtend 64) m
   | .SetCC c d, m =>
@@ -50,6 +52,7 @@ def effOp : mach.MachOp → MState → MState
 def EffPre (op : mach.MachOp) (m : MState) : Prop :=
   match op with
   | .SetCC c _ => (m.condition c).isSome
+  | .FloatToInt _ s => F64.truncInRange (m.regs s.val)
   | _ => True
 
 /-- Straight-line ops (no label, no branch). -/

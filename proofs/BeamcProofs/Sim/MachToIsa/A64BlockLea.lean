@@ -11,14 +11,19 @@ open encode.aarch64 (A64Emitter)
 theorem wsp_rel {m s} (hr : RegsRel m s) (d : Std.U8) (hd : A64Base d.val) (v : BitVec 64) :
     RegsRel (m.set d.val v) (s.wsp (d.bv.setWidth 5) v) := by
   rcases hd with hd | hd
-  · rw [wsp_r5 s d hd.1]; exact rel_write_keep hr hd v
+  · rw [wsp_r5 s d hd.1]; exact rel_write_keep hr (.inl hd) v
   · have he : d.bv.setWidth 5 = 31 := BitVec.eq_of_toNat_eq
       (by rw [r5_toNat d (by omega), hd]; rfl)
     simp only [he, A64St.wsp, ↓reduceIte, hd]
     refine ⟨?_, hr.cmp, by simp [MState.set], hr.mem, hr.overflow⟩
     intro r h
-    have hne : r ≠ 31 := by have := h.1; omega
-    simpa [MState.set, Function.update, hne] using hr.regs r h
+    have hne : r ≠ 31 := by
+      rcases h with hg | hf
+      · have := hg.1
+        omega
+      · have := hf.1
+        omega
+    simpa [MState.set, Function.update, hne] using hr.tracked r h
 
 private def signedMag (sub : Bool) (magnitude : BitVec 64) : BitVec 64 :=
   if sub then -magnitude else magnitude

@@ -5,6 +5,7 @@
 -/
 import BeamcProofs.Sim.SsaToMach.Layout
 import BeamcProofs.Sim.SsaToMach.Reductions
+import BeamcCore.Abi.Types
 
 namespace BeamcProofs.Sim.SsaToMach
 
@@ -99,5 +100,60 @@ theorem gc_preserves_sim {p : Ssa.Program} {a : Layout} {g : GCLayout} {s : Ssa.
   obtain ⟨roots, hsm, hcover⟩ := hc s m h.sim hs
   refine ⟨h.sim, hg.samePc.trans h.pc, fun d l v hr => ?_⟩
   exact hg.roots roots (by simpa only [h.pc] using hsm) (g.address d l) (hcover d l v hr) v (h.repr d l v hr)
+
+
+open beamc_core.abi (GcRootKind GcLocKind StackMapEntry StackMapRoot)
+
+/-- Project a tagged root's wire location to the logical frame bank. Raw
+heap pointers and interior binary-match pointers have different GC rules. -/
+def taggedRootLocation (frameBytes : Nat) (r : StackMapRoot) : Option Loc :=
+  match r.root_kind, r.loc_kind with
+  | .TaggedTerm, .PhysReg =>
+    if 0 ≤ r.reg_or_slot.val ∧ r.reg_or_slot.val < 32 then some (.gpr r.reg_or_slot.val.toNat)
+    else none
+  | .TaggedTerm, .StackSlot =>
+    let offset := r.reg_or_slot.val.toNat
+    if 0 ≤ r.reg_or_slot.val ∧ offset % 8 = 0 ∧ offset + 8 ≤ frameBytes then some (.slot offset)
+    else none
+  | _, _ => none
+
+theorem tagged_spill_location {entry : StackMapEntry} {offset : Aeneas.Std.I16}
+    (h0 : 0 ≤ offset.val) (ha : offset.val.toNat % 8 = 0)
+    (hf : offset.val.toNat + 8 ≤ entry.frame_size.val)
+    (hm : ⟨GcLocKind.StackSlot, GcRootKind.TaggedTerm, offset⟩ ∈ entry.roots.val) :
+    Loc.slot offset.val.toNat ∈ entry.roots.val.filterMap (taggedRootLocation entry.frame_size.val) := by
+  apply List.mem_filterMap.mpr
+  exact ⟨_, hm, by simp [taggedRootLocation, h0, ha, hf]⟩
+
+/-- At collection, each frame contributes its own decoded StackMap roots,
+rebased to the active or suspended frame. -/
+def frameRoots (address : Nat → Loc → Loc) (frames : List StackMapEntry) : List Loc :=
+  (frames.zipIdx).flatMap fun (entry, depth) =>
+    (entry.roots.val.filterMap (taggedRootLocation entry.frame_size.val)).map (address depth)
+
+theorem frame_root_mem {address : Nat → Loc → Loc} {frames : List StackMapEntry}
+    {depth : Nat} {entry : StackMapEntry} {l : Loc}
+    (hf : frames[depth]? = some entry)
+    (hr : l ∈ entry.roots.val.filterMap (taggedRootLocation entry.frame_size.val)) :
+    address depth l ∈ frameRoots address frames := by
+  apply List.mem_flatMap.mpr
+  refine ⟨(entry, depth), ?_, List.mem_map.mpr ⟨l, hr, rfl⟩⟩
+  exact List.mem_zipIdx_iff_getElem?.mpr hf
+
+/-- Connect the decoded wire roots to the copying-GC preservation theorem.
+The checked coverage is frame-local, so suspended callers use their own
+entry rather than relying on the active frame's map. -/
+theorem gc_preserves_sim_wire {p : Ssa.Program} {a : Layout} {g : GCLayout} {s : Ssa.State}
+    {m : State} {phys phys' : PhysMach} {frames : List StackMapEntry}
+    (h : SafepointRel p a g s m phys)
+    (hmap : g.stackMap m.point.encode = some (frameRoots g.address frames))
+    (hwire : ∀ d l v, LiveRoot p a g s d l v →
+      ∃ entry, frames[d]? = some entry ∧
+        l ∈ entry.roots.val.filterMap (taggedRootLocation entry.frame_size.val))
+    (hg : CopyingGC g.stackMap phys phys') : SafepointRel p a g s m phys' := by
+  refine ⟨h.sim, hg.samePc.trans h.pc, ?_⟩
+  intro d l v hl
+  obtain ⟨entry, hf, hr⟩ := hwire d l v hl
+  exact hg.roots _ (by simpa only [h.pc] using hmap) _ (frame_root_mem hf hr) _ (h.repr d l v hl)
 
 end BeamcProofs.Sim.SsaToMach

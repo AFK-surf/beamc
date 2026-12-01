@@ -116,24 +116,41 @@ private theorem a64_emit_next {e0 st0 e st} (ops : Slice mach.MachOp) (pb : Std.
   by_cases hm : ∃ d a, op = mach.MachOp.MovRR d a
   · obtain ⟨d, a, rfl⟩ := hm
     have hreg := hf _ _ hget
-    cases hnext : ops.val[i.val + 1]? with
-    | none => exact one (by simp [hnext])
-    | some next =>
-      rcases a64_fuse_mov e d a next hreg.1 hreg.2 (hf _ _ hnext) hb with hno |
-        ⟨e', ws, hyes, hbytes, hlen, hs, hblock⟩
-      · apply one
-        intro d' a' next' heq hn'
-        cases heq
-        rw [hnext] at hn'
-        cases hn'
-        exact hno
-      · have hi' := getSome_lt hnext
-        have he := a64_emit_fused e e' st ops i pb d a next hreg.1 hreg.2 hget hnext hyes
-        have defer := A64Emission.straight (e := e) (st := st) (e' := e) (by trivial)
-          (A64StraightEffect.defer (d := d) (a := a)) (by decide) (by simp)
-        have fused := A64Emission.straight (st := st) hs (.fused (fun c p s m hb hp hr _ => hblock c p s m hb hp hr trivial)) hlen hbytes
-        exact ⟨2#usize, e', st, he, by decide, by change i.val + 2 ≤ _; omega,
-          .snoc (.snoc hprefix hget defer) hnext fused⟩
+    by_cases hg : A64Reg d.val ∧ A64Reg a.val
+    · cases hnext : ops.val[i.val + 1]? with
+      | none => exact one (by simp [hnext])
+      | some next =>
+        rcases a64_fuse_mov e d a next hg.1 hg.2 (hf _ _ hnext) hb with hno |
+          ⟨e', ws, hyes, hbytes, hlen, hs, hblock⟩
+        · apply one
+          intro d' a' next' heq hn'
+          cases heq
+          rw [hnext] at hn'
+          cases hn'
+          exact hno
+        · have hi' := getSome_lt hnext
+          have he := a64_emit_fused e e' st ops i pb d a next hg.1 hg.2 hget hnext hyes
+          have defer := A64Emission.straight (e := e) (st := st) (e' := e) (by trivial)
+            (A64StraightEffect.defer (d := d) (a := a)) (by decide) (by simp)
+          have fused := A64Emission.straight (st := st) hs (.fused (fun c p s m hb hp hr _ => hblock c p s m hb hp hr trivial)) hlen hbytes
+          exact ⟨2#usize, e', st, he, by decide, by change i.val + 2 ≤ _; omega,
+            .snoc (.snoc hprefix hget defer) hnext fused⟩
+    · apply one
+      intro d' a' next he _
+      cases he
+      have hfp : A64Fpr d.val ∨ A64Fpr a.val := by
+        rcases hreg.1 with hd | hd <;> rcases hreg.2 with ha | ha
+        · exact False.elim (hg ⟨hd, ha⟩)
+        · exact .inr ha
+        · exact .inl hd
+        · exact .inl hd
+      have ge31 (r : Std.U8) (hr : A64Fpr r.val) : r ≥ 31#u8 := by
+        have := hr.1
+        change 31 ≤ r.val
+        omega
+      rcases hfp with hd | ha
+      · simp [A64Emitter.fuse_mov, ge31 d hd]
+      · simp [A64Emitter.fuse_mov, ge31 a ha]
   · exact one (fun d a _ he _ => False.elim (hm ⟨d, a, he⟩))
 
 theorem a64_emit_loop (e0 : A64Emitter) (st0 : OpsState) (ops : Slice mach.MachOp) (pb : Std.U32)

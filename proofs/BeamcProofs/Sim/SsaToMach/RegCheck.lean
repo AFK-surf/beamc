@@ -74,4 +74,18 @@ theorem regcheck_postfix_distinct {a : Layout} {pt : Point} {raw : List Aeneas.S
   obtain ⟨hl, hloc⟩ := tracked li he x hx
   exact ⟨hsub x hl, hloc⟩
 
+
+/-- Interpret the checked spill bit at a call-like safe point. The location
+view must connect that bit to the same physical slot used by allocation. -/
+theorem regcheck_call_live_slot {a : Layout} {pt : Point} {raw : List Aeneas.Std.U32}
+    {nv : Nat} {spill : List Bool} {liveIn : List BeamcCore.Opt.opt.util.BitSet}
+    {ins : BeamcCore.Opt.ssa.SsaInstr} {live : Nat → Bool} {x : Nat}
+    (h : InstrSafe nv raw spill liveIn ins true live)
+    (hx : x < nv) (hl : (live x || sideIn liveIn (sideOf ins) x) = true) (hdef : x ∉ defsOf ins)
+    (decodeSpill : ∀ hx : x < spill.length, spill[x] = true →
+      ∃ offset, a.place pt.func x = .slot offset) :
+    ∃ offset, a.place pt.func x = .slot offset := by
+  obtain ⟨hs, hbit⟩ := h.2.2 rfl x hx hl hdef
+  exact decodeSpill hs hbit
+
 end BeamcProofs.Sim.SsaToMach
