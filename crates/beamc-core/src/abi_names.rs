@@ -54,11 +54,11 @@ pub const PROGRAM_DESC_MAGIC: u64 = u64::from_le_bytes(*b"beamc\0\0\x01");
 pub mod tables;
 
 
-// These OTP library entry points use the AOT code registry before an OTP code
-// server can exist. Share their MFAs with the runtime registrations.
+// These OTP entry points use native metadata inside a closed-world program.
+// Share the overridden MFAs between the compiler and the runtime registry.
 #[doc(hidden)]
 #[macro_export]
-macro_rules! closed_world_code_overrides {
+macro_rules! closed_world_overrides {
     ($expand:ident, $($other:tt)*) => {
         $expand! {
             "code":"load_binary"/3 => b_load_binary,
@@ -67,17 +67,21 @@ macro_rules! closed_world_code_overrides {
             "code":"get_mode"/0 => code_reg::get_mode,
             "code":"lib_dir"/1 => code_reg::lib_dir,
             "code":"priv_dir"/1 => code_reg::priv_dir,
-            "code":"purge"/1 => closed_world_bifs::no_old_code;
+            "code":"purge"/1 => closed_world_bifs::no_old_code,
+            "init":"get_arguments"/0 => bif_apps::init_get_arguments,
+            "init":"get_argument"/1 => bif_apps::init_get_argument,
+            "init":"get_plain_arguments"/0 => b_plain_arguments,
+            "init":"fetch_loaded"/0 => code_reg::fetch_loaded;
             $($other)*
         }
     };
 }
 
-pub fn is_closed_world_code_override(module: &str, function: &str, arity: u32) -> bool {
+pub fn is_closed_world_override(module: &str, function: &str, arity: u32) -> bool {
     macro_rules! matches_override {
         ($( $m:literal : $f:literal / $a:literal => $implementation:path ),*; ) => {
             matches!((module, function, arity), $( ($m, $f, $a) )|*)
         };
     }
-    crate::closed_world_code_overrides!(matches_override,)
+    crate::closed_world_overrides!(matches_override,)
 }

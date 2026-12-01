@@ -475,6 +475,7 @@ fn otp29_stock_nif_on_load() {
     for (app, names) in [
         ("crypto", &["crypto"][..]),
         ("asn1", &["asn1rt_nif"][..]),
+        ("erts", &["init"][..]),
         (
             "kernel",
             &["application", "application_controller", "code", "file", "os"][..],

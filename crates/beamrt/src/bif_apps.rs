@@ -1251,28 +1251,48 @@ pub fn monitor_node(p: &mut Process, x: &[Eterm]) -> BifResult {
 // Runtime services
 // ------------------------------------------------------------------------------------------
 
-/// `init:get_arguments/0`: a standalone executable has no emulator flags.
-pub fn init_get_arguments(_: &mut Process, _: &[Eterm]) -> BifResult {
-    Ok(Eterm::NIL)
+fn init_flags() -> Vec<(&'static str, Vec<String>)> {
+    let mut flags = vec![("mode", vec!["embedded".into()]), ("noshell", vec![])];
+    if let Some(root) = crate::code_reg::root_dir() {
+        flags.push(("root", vec![root.to_string_lossy().into_owned()]));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        flags.push(("home", vec![home]));
+    }
+    if let Some(program) = std::env::args_os().next() {
+        flags.push(("progname", vec![program.to_string_lossy().into_owned()]));
+    }
+    flags
 }
 
-/// `init:get_argument/1`: `home` (from `$HOME`) and `progname`, else `error`.
+fn init_flag_values(p: &mut Process, values: &[String]) -> Eterm {
+    let values: Vec<_> = values.iter().map(|s| heap::make_charlist(p, s)).collect();
+    heap::make_list(p, &values)
+}
+
+/// The executable's system flags. Its user arguments remain plain arguments.
+pub fn init_get_arguments(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let mut terms = Vec::new();
+    for (name, values) in init_flags() {
+        let values = init_flag_values(p, &values);
+        terms.push(heap::make_tuple(p, &[a(name), values]));
+    }
+    Ok(heap::make_list(p, &terms))
+}
+
 pub fn init_get_argument(p: &mut Process, x: &[Eterm]) -> BifResult {
     if !x[0].is_atom() {
         return Err(Exc::badarg());
     }
-    let val = match atom::name(x[0].atom_id()) {
-        Some("home") => std::env::var("HOME").ok(),
-        Some("progname") => std::env::args().next(),
-        _ => None,
-    };
-    let Some(v) = val else {
-        return Ok(Eterm::ERROR);
-    };
-    let s = heap::make_charlist(p, &v);
-    let inner = heap::make_list(p, &[s]);
-    let outer = heap::make_list(p, &[inner]);
-    Ok(heap::make_tuple(p, &[Eterm::OK, outer]))
+    let name = atom::name(x[0].atom_id());
+    for (flag, values) in init_flags() {
+        if name == Some(flag) {
+            let values = init_flag_values(p, &values);
+            let occurrences = heap::make_list(p, &[values]);
+            return Ok(heap::make_tuple(p, &[Eterm::OK, occurrences]));
+        }
+    }
+    Ok(Eterm::ERROR)
 }
 
 /// `erts_internal:mc_iterator/1` (map comprehensions, OTP 26+): a fresh iterator of a map,

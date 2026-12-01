@@ -7,6 +7,7 @@ use crate::process::Process;
 use crate::{atom, program, Eterm};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 static RELEASE: OnceLock<Release> = OnceLock::new();
@@ -47,7 +48,9 @@ const NATIVE_PRELOADS: &[&str] = &[
 
 struct Release {
     executable: Option<PathBuf>,
+    root: Option<PathBuf>,
     apps: BTreeMap<String, PathBuf>,
+    initial_modules_fetched: AtomicBool,
 }
 
 pub(crate) fn init() {
@@ -62,12 +65,44 @@ pub(crate) fn init() {
                 Some(dir)
             }
         });
-        let apps = configured
+        let root = configured.or_else(|| inferred.map(Path::to_path_buf));
+        let apps = root
             .as_deref()
-            .or(inferred)
             .map_or_else(BTreeMap::new, |root| discover_apps(&root.join("lib")));
-        Release { executable, apps }
+        Release {
+            executable,
+            root,
+            apps,
+            initial_modules_fetched: AtomicBool::new(false),
+        }
     });
+}
+
+pub(crate) fn root_dir() -> Option<&'static Path> {
+    RELEASE.get()?.root.as_deref()
+}
+
+/// OTP's code server takes the initial module locations once at startup.
+pub(crate) fn fetch_loaded(p: &mut Process, _: &[Eterm]) -> BifResult {
+    let Some(release) = RELEASE.get() else {
+        return Ok(Eterm::NIL);
+    };
+    let Some(executable) = &release.executable else {
+        return Ok(Eterm::NIL);
+    };
+    if release.initial_modules_fetched.swap(true, Ordering::AcqRel) {
+        return Ok(Eterm::NIL);
+    }
+    let location = heap::make_charlist(p, &executable.to_string_lossy());
+    let modules = program::modules();
+    let mut entries = Vec::with_capacity(modules.len());
+    for module in modules {
+        if atom::name(module).is_some_and(|name| !OTP_PRELOADS.contains(&name)) {
+            let entry = heap::make_tuple(p, &[Eterm::from_atom(module), location]);
+            entries.push(entry);
+        }
+    }
+    Ok(heap::make_list(p, &entries))
 }
 
 fn discover_apps(lib: &Path) -> BTreeMap<String, PathBuf> {

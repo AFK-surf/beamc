@@ -180,6 +180,20 @@ fn e2e_dynamic_apply_precedes_linked_preload_exports() {
     assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
 }
 
+#[test]
+fn e2e_executable_arguments_precede_linked_init_server_calls() {
+    let exe = build_exe(
+        "closed_world_init_arguments",
+        &[
+            e2e_fixture("init_arguments/init_arguments_probe.beam"),
+            e2e_fixture("init_arguments/init.beam"),
+        ],
+        "init_arguments_probe",
+        true,
+    );
+    assert_eq!(lines(&run_exe(&exe, &[])), ["ok"]);
+}
+
 /// Track 6E R2 P0 #1: end-to-end proof that the CAS-assisted closed-world compile
 /// produces a single linkable, runnable executable (one atom table, one export table,
 /// no duplicate globals), and that per-function IRC cache hits cover the unchanged
