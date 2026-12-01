@@ -41,7 +41,7 @@ def alloc.string.String.Insts.CoreCmpPartialEqStr : core.cmp.PartialEq String
 @[global_simps, irreducible] def beam.etf.MAX_ETF_DEPTH : Std.U32 := 4096#u32
 
 /-- [beamc_core::{beamc_core::CompileError}::new]:
-    Source: 'crates/beamc-core/src/lib.rs', lines 32:4-34:5
+    Source: 'crates/beamc-core/src/lib.rs', lines 35:4-37:5
     Visibility: public -/
 def CompileError.new
   (stage : Str) (message : String) : Result CompileError := do

@@ -1268,7 +1268,7 @@ def encode.aarch64.A64Emitter.w
   encode.aarch64.A64Emitter.w_loop self word 0#i32
 
 /-- [beamc_core::encode::read_u32]:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 589:0-594:1
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 591:0-596:1
     Visibility: public -/
 def encode.read_u32
   (buf : Slice Std.U8) (pos : Std.Usize) : Result Std.U32 := do
@@ -1300,7 +1300,7 @@ def encode.aarch64.A64Emitter.read
   encode.read_u32 s i
 
 /-- [beamc_core::encode::patch_u32]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 583:4-586:5
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 585:4-588:5
     Visibility: public -/
 @[rust_loop_body]
 def encode.patch_u32_loop.body
@@ -1320,7 +1320,7 @@ def encode.patch_u32_loop.body
   else ok (done buf)
 
 /-- [beamc_core::encode::patch_u32]: loop 0:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 583:4-586:5
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 585:4-588:5
     Visibility: public -/
 @[rust_loop]
 def encode.patch_u32_loop
@@ -1332,7 +1332,7 @@ def encode.patch_u32_loop
     (buf, i)
 
 /-- [beamc_core::encode::patch_u32]:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 581:0-587:1
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 583:0-589:1
     Visibility: public -/
 @[reducible]
 def encode.patch_u32
@@ -2669,27 +2669,27 @@ def encode.aarch64.br (n : Std.U8) : Result Std.U32 := do
 @[global_simps, irreducible] def encode.aarch64.FIX_B19 : Std.U8 := 1#u8
 
 /-- [beamc_core::encode::CTX_OFF_SAVED_SP]
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 563:0-563:39
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 565:0-565:39
     Visibility: public -/
 @[global_simps, irreducible] def encode.CTX_OFF_SAVED_SP : Std.I32 := 88#i32
 
 /-- [beamc_core::encode::CTX_OFF_SAVED_PC]
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 562:0-562:39
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 564:0-564:39
     Visibility: public -/
 @[global_simps, irreducible] def encode.CTX_OFF_SAVED_PC : Std.I32 := 80#i32
 
 /-- [beamc_core::encode::CTX_OFF_REDS_LEFT]
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 561:0-561:40
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 563:0-563:40
     Visibility: public -/
 @[global_simps, irreducible] def encode.CTX_OFF_REDS_LEFT : Std.I32 := 32#i32
 
 /-- [beamc_core::encode::CTX_OFF_SCHED_OS_SP]
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 560:0-560:42
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 562:0-562:42
     Visibility: public -/
 @[global_simps, irreducible] def encode.CTX_OFF_SCHED_OS_SP : Std.I32 := 24#i32
 
 /-- [beamc_core::encode::CTX_OFF_HEAP_TOP]
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 559:0-559:39
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 561:0-561:39
     Visibility: public -/
 @[global_simps, irreducible] def encode.CTX_OFF_HEAP_TOP : Std.I32 := 0#i32
 
@@ -3252,7 +3252,7 @@ def encode.aarch64.emit_ops
   ok ({ safepoint_pcs := v2, relocs := v3, func_fixups := v4, bad := b }, e2)
 
 /-- [beamc_core::encode::put_u16]:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 530:0-533:1
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 532:0-535:1
     Visibility: public -/
 def encode.put_u16
   (buf : alloc.vec.Vec Std.U8) (v : Std.U16) :
@@ -3266,7 +3266,7 @@ def encode.put_u16
   alloc.vec.Vec.push buf1 i3
 
 /-- [beamc_core::encode::put_u32]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 537:4-540:5
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 539:4-542:5
     Visibility: public -/
 @[rust_loop_body]
 def encode.put_u32_loop.body
@@ -3286,7 +3286,7 @@ def encode.put_u32_loop.body
   else ok (done buf)
 
 /-- [beamc_core::encode::put_u32]: loop 0:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 537:4-540:5
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 539:4-542:5
     Visibility: public -/
 @[rust_loop]
 def encode.put_u32_loop
@@ -3298,7 +3298,7 @@ def encode.put_u32_loop
     (buf, i)
 
 /-- [beamc_core::encode::put_u32]:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 535:0-541:1
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 537:0-543:1
     Visibility: public -/
 @[reducible]
 def encode.put_u32
@@ -3308,7 +3308,7 @@ def encode.put_u32
   encode.put_u32_loop buf v 0#i32
 
 /-- [beamc_core::encode::put_u64]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 545:4-548:5
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 547:4-550:5
     Visibility: public -/
 @[rust_loop_body]
 def encode.put_u64_loop.body
@@ -3328,7 +3328,7 @@ def encode.put_u64_loop.body
   else ok (done buf)
 
 /-- [beamc_core::encode::put_u64]: loop 0:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 545:4-548:5
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 547:4-550:5
     Visibility: public -/
 @[rust_loop]
 def encode.put_u64_loop
@@ -3340,7 +3340,7 @@ def encode.put_u64_loop
     (buf, i)
 
 /-- [beamc_core::encode::put_u64]:
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 543:0-549:1
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 545:0-551:1
     Visibility: public -/
 @[reducible]
 def encode.put_u64
@@ -3350,7 +3350,7 @@ def encode.put_u64
   encode.put_u64_loop buf v 0#i32
 
 /-- [beamc_core::encode::X86_ARGS]
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 565:0-565:49
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 567:0-567:49
     Visibility: public -/
 @[global_simps, irreducible]
 def encode.X86_ARGS : Array Std.U8 6#usize :=

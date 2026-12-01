@@ -167,7 +167,7 @@ inductive encode.aarch64.RelocReq where
 | SymLo12 : Std.U32 → mach.SymRef → encode.aarch64.RelocReq
 
 /-- [beamc_core::encode::FuncFixup]
-    Source: 'crates/beamc-core/src/encode/mod.rs', lines 608:0-611:1
+    Source: 'crates/beamc-core/src/encode/mod.rs', lines 610:0-613:1
     Visibility: public -/
 structure encode.FuncFixup where
   pos : Std.U32
