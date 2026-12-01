@@ -68,7 +68,7 @@ pub struct BeamModule {
     pub attr_chunk: Vec<u8>,
     /// Raw `CInf` chunk (compile info, ETF-encoded and validated).
     pub cinf_chunk: Vec<u8>,
-    /// `-on_load(F/A)` function from `Attr` (`F` = 0-based atom index).
+    /// `-on_load(F/A)` function from `Attr` or `Code` (`F` = 0-based atom index).
     pub on_load: Option<(u32, u32)>,
     /// `-nifs([F/A])` functions from `Attr` (`F` = 0-based atom index).
     pub nifs: Vec<(u32, u32)>,
@@ -1217,6 +1217,10 @@ pub fn decode_module(bytes: &[u8]) -> Result<BeamModule, CompileError> {
         etf::decode_etf(&cinf_chunk)?;
     }
     let (on_load, nifs) = scan_attributes(&attr_chunk, &atoms)?;
+    let on_load = match on_load {
+        Some(entry) => Some(entry),
+        None => code_on_load(&code),
+    };
     let module = BeamModule {
         name: atoms[0].clone(),
         atoms,
@@ -1243,4 +1247,28 @@ pub fn decode_module(bytes: &[u8]) -> Result<BeamModule, CompileError> {
     };
     validate::validate_module(&module)?;
     Ok(module)
+}
+
+/// OTP emits an on_load instruction in the function instead of a module attribute.
+fn code_on_load(code: &[BeamInstr]) -> Option<(u32, u32)> {
+    let mut func_info = code.len();
+    let mut found = false;
+    let mut i = 0;
+    while i < code.len() && !found {
+        let opcode = code[i].opcode;
+        if opcode == opcodes::OP_FUNC_INFO {
+            func_info = i;
+        } else if opcode == opcodes::OP_ON_LOAD && func_info < i {
+            found = true;
+        }
+        i += 1;
+    }
+    if !found {
+        return None;
+    }
+    let args = &code[func_info].args;
+    match (&args[1], &args[2]) {
+        (BeamArg::Atom(fun), BeamArg::Unsigned(arity)) => Some((*fun, *arity as u32)),
+        _ => None,
+    }
 }
