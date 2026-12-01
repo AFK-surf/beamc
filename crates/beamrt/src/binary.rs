@@ -4,6 +4,10 @@
 use crate::heap::{self, TermAlloc};
 use crate::term::{Eterm, OffHeapHeader};
 use beamc_core::abi;
+use beamc_core::abi_names::term_layout::{
+    HEAP_BIN_DATA, MATCH_CTX_FLAG, RC_BINARY_DATA_OFFSET, REFC_BIN_BLOB, SUB_BIN_OFFSET,
+    SUB_BIN_ORIG, SUB_BIN_SIZE,
+};
 use core::cmp::Ordering;
 use core::mem::{offset_of, size_of};
 use std::sync::atomic::{AtomicUsize, Ordering as AO};
@@ -51,7 +55,7 @@ const _: () = {
     assert!(offset_of!(RcBinary, hdr) == 0);
     assert!(offset_of!(RcBinary, len) == 16);
     assert!(offset_of!(RcBinary, cap) == 24);
-    assert!(offset_of!(RcBinary, data) == 32);
+    assert!(offset_of!(RcBinary, data) == RC_BINARY_DATA_OFFSET as usize);
     assert!(offset_of!(RcBinary, used) == 40);
     assert!(offset_of!(RcBinary, owner) == 48);
 };
@@ -208,22 +212,22 @@ pub fn parts(mut t: Eterm) -> (*const u8, u64, u64) {
     let mut sub_size: Option<u64> = None;
     while t.is_boxed() && t.subtag() == abi::HDR_SUB_BIN {
         if sub_size.is_none() {
-            sub_size = Some(t.word(0));
+            sub_size = Some(t.word(SUB_BIN_SIZE - 1));
         }
-        extra_off = extra_off.saturating_add(t.word(1) & !crate::prim::MATCH_CTX_FLAG);
-        t = t.word_term(2);
+        extra_off = extra_off.saturating_add(t.word(SUB_BIN_OFFSET - 1) & !MATCH_CTX_FLAG);
+        t = t.word_term(SUB_BIN_ORIG - 1);
     }
     if !t.is_boxed() {
         return (core::ptr::null(), 0, 0);
     }
     match t.subtag() {
         abi::HDR_HEAP_BIN => (
-            unsafe { t.boxed_ptr().add(2) } as *const u8,
+            unsafe { t.boxed_ptr().add(HEAP_BIN_DATA) } as *const u8,
             extra_off,
             sub_size.unwrap_or_else(|| t.word(0)),
         ),
         abi::HDR_REFC_BIN => {
-            let rc = t.word(1) as *const RcBinary;
+            let rc = t.word(REFC_BIN_BLOB - 1) as *const RcBinary;
             (
                 unsafe { (*rc).data },
                 extra_off,
@@ -238,7 +242,7 @@ pub fn parts(mut t: Eterm) -> (*const u8, u64, u64) {
 /// rooted in a `HDR_REFC_BIN`.
 pub fn root_rc_binary(mut t: Eterm) -> Option<*mut RcBinary> {
     while t.is_boxed() && t.subtag() == abi::HDR_SUB_BIN {
-        t = t.word_term(2);
+        t = t.word_term(SUB_BIN_ORIG - 1);
     }
     if t.is_boxed() && t.subtag() == abi::HDR_REFC_BIN {
         Some(t.word(1) as *mut RcBinary)
@@ -266,8 +270,8 @@ pub fn alloc_heap_binary<A: TermAlloc + ?Sized>(a: &mut A, byte_size: usize) -> 
 pub fn unwrap_root(mut t: Eterm) -> (Eterm, u64) {
     let mut off = 0u64;
     while t.is_boxed() && t.subtag() == abi::HDR_SUB_BIN {
-        off = off.saturating_add(t.word(1) & !crate::prim::MATCH_CTX_FLAG);
-        t = t.word_term(2);
+        off = off.saturating_add(t.word(SUB_BIN_OFFSET - 1) & !MATCH_CTX_FLAG);
+        t = t.word_term(SUB_BIN_ORIG - 1);
     }
     (t, off)
 }

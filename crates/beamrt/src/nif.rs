@@ -573,6 +573,11 @@ fn validate_entry(
     Ok(out)
 }
 
+/// One bit per eligible direct BIF. The mask lets unrelated loaded NIFs
+/// leave statically named BIFs on the common path.
+pub(crate) static SYNC_BIF_OVERRIDES: crate::pad::CachePadded<std::sync::atomic::AtomicU64> =
+    crate::pad::CachePadded::new(std::sync::atomic::AtomicU64::new(0));
+
 fn install(
     module: &str,
     path: Option<PathBuf>,
@@ -619,6 +624,14 @@ fn install(
             return Err(NifLoadError::Reload);
         }
     }
+    let mut overrides = 0;
+    for (name, arity, _, _) in &funcs {
+        if let Some(bif) =
+            beamc_core::abi_names::sync_bif::SyncBif::of(module, name, *arity as usize)
+        {
+            overrides |= bif.mask();
+        }
+    }
     let exports: Vec<Arc<NifExport>> = funcs
         .into_iter()
         .map(|(name, arity, fptr, flags)| {
@@ -638,6 +651,9 @@ fn install(
     }
     if !exports.is_empty() {
         HAS_LOADED_NIFS.store(true, Ordering::Release);
+    }
+    if overrides != 0 {
+        SYNC_BIF_OVERRIDES.fetch_or(overrides, Ordering::Release);
     }
     let _ = m.exports.set(exports);
     reg.modules.insert(module.to_owned(), Arc::clone(&m));

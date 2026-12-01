@@ -14,6 +14,9 @@ use crate::term::{
     self, header, header_arity, header_subtag, is_header_word, Eterm, OffHeapHeader,
 };
 use beamc_core::abi;
+use beamc_core::abi_names::term_layout::{
+    HEAP_BIN_DATA, REFC_BIN_BLOB, SUB_BIN_OFFSET, SUB_BIN_ORIG, SUB_BIN_SIZE,
+};
 use std::alloc::{alloc, dealloc, Layout};
 use std::sync::atomic::Ordering;
 use std::sync::RwLock;
@@ -500,7 +503,7 @@ pub fn make_binary<A: TermAlloc + ?Sized>(a: &mut A, bytes: &[u8]) -> Eterm {
             if words > 0 {
                 *p.add(1 + words) = 0;
             }
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), p.add(2) as *mut u8, bytes.len());
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), p.add(HEAP_BIN_DATA) as *mut u8, bytes.len());
         }
         Eterm::make_boxed(p)
     } else {
@@ -518,7 +521,7 @@ pub fn make_refc_binary<A: TermAlloc + ?Sized>(
     unsafe {
         *p = header(abi::HDR_REFC_BIN, 2);
         *p.add(1) = byte_size as u64;
-        *p.add(2) = rc as u64;
+        *p.add(REFC_BIN_BLOB) = rc as u64;
     }
     a.track_offheap(p);
     Eterm::make_boxed(p)
@@ -544,9 +547,9 @@ pub fn make_sub_binary<A: TermAlloc + ?Sized>(
     let p = a.alloc_words(4);
     unsafe {
         *p = header(abi::HDR_SUB_BIN, 3);
-        *p.add(1) = bit_size;
-        *p.add(2) = bit_offset;
-        *p.add(3) = orig.0;
+        *p.add(SUB_BIN_SIZE) = bit_size;
+        *p.add(SUB_BIN_OFFSET) = bit_offset;
+        *p.add(SUB_BIN_ORIG) = orig.0;
     }
     Eterm::make_boxed(p)
 }

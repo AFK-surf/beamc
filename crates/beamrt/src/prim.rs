@@ -19,11 +19,13 @@ use crate::term::{self, Eterm};
 use crate::{gc, map, record};
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{PrimTableEntry, TableHeader};
+use beamc_core::abi_names::term_layout::{SUB_BIN_OFFSET, SUB_BIN_ORIG, SUB_BIN_SIZE};
+use beamc_core::abi_names::PRIM_BRANCH_ONLY;
 use core::mem::{offset_of, size_of};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Marks a sub-binary as a (mutable, private) binary match context.
-pub const MATCH_CTX_FLAG: u64 = 1 << 62;
+pub use beamc_core::abi_names::term_layout::MATCH_CTX_FLAG;
 
 /// Read by every generic primitive call: kept off lines that other globals write.
 static PRIM_TABLE: crate::pad::CachePadded<AtomicUsize> = crate::pad::CachePadded::new(AtomicUsize::new(0));
@@ -313,24 +315,29 @@ fn raise_with(p: &mut Process, class: u64, reason: Eterm, stack: Eterm) -> u64 {
 // ------------------------------------------------------------------------------------------
 
 fn is_match_ctx(t: Eterm) -> bool {
-    t.is_boxed() && t.subtag() == abi::HDR_SUB_BIN && t.word(1) & MATCH_CTX_FLAG != 0
+    t.is_boxed()
+        && t.subtag() == abi::HDR_SUB_BIN
+        && t.word(SUB_BIN_OFFSET - 1) & MATCH_CTX_FLAG != 0
 }
 
 /// `(position, remaining)` of a match context.
 fn mc_pos(mc: Eterm) -> (u64, u64) {
-    (mc.word(1) & !MATCH_CTX_FLAG, mc.word(0))
+    (
+        mc.word(SUB_BIN_OFFSET - 1) & !MATCH_CTX_FLAG,
+        mc.word(SUB_BIN_SIZE - 1),
+    )
 }
 
 fn mc_set(mc: Eterm, pos: u64, remaining: u64) {
     unsafe {
-        *mc.boxed_ptr().add(1) = remaining;
-        *mc.boxed_ptr().add(2) = pos | MATCH_CTX_FLAG;
+        *mc.boxed_ptr().add(SUB_BIN_SIZE) = remaining;
+        *mc.boxed_ptr().add(SUB_BIN_OFFSET) = pos | MATCH_CTX_FLAG;
     }
 }
 
 /// Temporary `BsMatchState` view of a match context.
 fn mc_state(mc: Eterm) -> BsMatchState {
-    let orig = mc.word_term(2);
+    let orig = mc.word_term(SUB_BIN_ORIG - 1);
     let (base, off0, _) = binary::parts(orig);
     let (pos, rem) = mc_pos(mc);
     BsMatchState {
@@ -342,7 +349,7 @@ fn mc_state(mc: Eterm) -> BsMatchState {
 }
 
 fn mc_commit(mc: Eterm, st: &BsMatchState) {
-    let (_, off0, _) = binary::parts(mc.word_term(2));
+    let (_, off0, _) = binary::parts(mc.word_term(SUB_BIN_ORIG - 1));
     mc_set(mc, st.offset - off0, st.end - st.offset);
 }
 
@@ -360,7 +367,7 @@ fn start_match(p: &mut Process, bin: Eterm) -> Option<Eterm> {
     };
     let size = binary::bit_size(bin);
     let mc = heap::make_sub_binary(p, orig, pos, size);
-    unsafe { *mc.boxed_ptr().add(2) |= MATCH_CTX_FLAG };
+    unsafe { *mc.boxed_ptr().add(SUB_BIN_OFFSET) |= MATCH_CTX_FLAG };
     Some(mc)
 }
 
@@ -731,12 +738,43 @@ fn float_from_term(p: &mut Process) -> u64 {
     }
 }
 
-fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
+fn match_failure(p: &mut Process, branch_only: bool, tag: u32, value: Eterm) -> u64 {
+    if branch_only {
+        0
+    } else {
+        err_tag(p, Eterm::from_atom(tag), value)
+    }
+}
+
+fn map_get_elements(p: &mut Process, nargs: usize, branch_only: bool) -> u64 {
+    let m = p.x(0);
+    if !m.is_map() {
+        return match_failure(p, branch_only, abi::ATOM_BADMAP, m);
+    }
+    let mut vals = [Eterm::NIL; abi::CTX_X_REG_COUNT];
+    let Some(vals) = vals.get_mut(..nargs.saturating_sub(1)) else {
+        return err(p, Exc::badarg());
+    };
+    for (i, out) in vals.iter_mut().enumerate() {
+        let key = p.x(i + 1);
+        match map::get(m, key) {
+            Some(v) => *out = v,
+            None => return match_failure(p, branch_only, abi::ATOM_BADKEY, key),
+        }
+    }
+    for (i, v) in vals.iter().enumerate() {
+        p.set_x(i, *v);
+    }
+    1
+}
+
+fn dispatch(p: &mut Process, desc: u64, nargs: usize, branch_only: bool) -> u64 {
     let Some((op, mut rd)) = descriptor(desc) else {
         return err(p, Exc::badarg());
     };
     // Float primitives read their unboxed operands straight from `x_regs`: no argument copy.
     match op {
+        OP_MAP_GET_ELEMENTS => return map_get_elements(p, nargs, branch_only),
         OP_BS_CREATE_BIN => {
             if let Some(r) = bs_append_byte(p, rd, nargs) {
                 return r;
@@ -836,23 +874,6 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
             }
             let r = heap::make_tuple(p, &es);
             ok1(p, r)
-        }
-        OP_MAP_GET_ELEMENTS => {
-            let m = a(0);
-            if !m.is_map() {
-                return err_tag(p, Eterm::from_atom(abi::ATOM_BADMAP), m);
-            }
-            let mut vals = Vec::with_capacity(args.len().saturating_sub(1));
-            for k in &args[1..] {
-                match map::get(m, *k) {
-                    Some(v) => vals.push(v),
-                    None => return err_tag(p, Eterm::from_atom(abi::ATOM_BADKEY), *k),
-                }
-            }
-            for (i, v) in vals.into_iter().enumerate() {
-                p.set_x(i, v);
-            }
-            1
         }
         OP_MAP_PUT_ASSOC | OP_MAP_PUT_EXACT => {
             let mut m = a(0);
@@ -994,7 +1015,7 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
         }
         OP_BS_START_MATCH => match start_match(p, a(0)) {
             Some(mc) => ok1(p, mc),
-            None => err_tag(p, Eterm::from_atom(abi::ATOM_BADMATCH), a(0)),
+            None => match_failure(p, branch_only, abi::ATOM_BADMATCH, a(0)),
         },
         OP_BS_GET_POSITION => {
             let mc = a(0);
@@ -1093,7 +1114,7 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
             let flags = rd.u32();
             match bs_get(p, kind, unit, flags, args) {
                 Some(v) => ok1(p, v),
-                None => err_tag(p, Eterm::from_atom(abi::ATOM_BADMATCH), a(0)),
+                None => match_failure(p, branch_only, abi::ATOM_BADMATCH, a(0)),
             }
         }
         OP_BS_SKIP => {
@@ -1103,7 +1124,7 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize) -> u64 {
             if bs_skip(p, kind, unit, flags, args) {
                 1
             } else {
-                err_tag(p, Eterm::from_atom(abi::ATOM_BADMATCH), a(0))
+                match_failure(p, branch_only, abi::ATOM_BADMATCH, a(0))
             }
         }
         OP_BS_INIT_WRITABLE => {
@@ -1133,9 +1154,9 @@ fn nif_loaded(m: Eterm, f: Eterm, arity: Eterm) -> bool {
 
 extern "C" fn prim_impl(ctx: *mut ProcessCtx, desc: u64, nargs: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    let n = (nargs as usize).min(abi::CTX_X_MAX_ARGS);
+    let n = ((nargs & !PRIM_BRANCH_ONLY) as usize).min(abi::CTX_X_MAX_ARGS);
     p.live_x = n;
-    let r = dispatch(p, desc, n);
+    let r = dispatch(p, desc, n, nargs & PRIM_BRANCH_ONLY != 0);
     p.live_x = abi::CTX_X_REG_COUNT;
     r
 }
