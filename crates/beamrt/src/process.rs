@@ -676,6 +676,20 @@ impl Process {
             + self.heap.frag_words
             + self.heap.overflow.used_words()
     }
+    /// Storage owned by this process. Shared off-heap payloads are accounted separately.
+    pub(crate) fn memory_bytes(&self) -> usize {
+        let heap = &self.heap;
+        let block_bytes = (heap.young.words() + heap.old.as_ref().map_or(0, Block::words)) * 8;
+        let fragment_bytes = heap.frags.allocated_bytes()
+            + heap.overflow.allocated_bytes()
+            + heap.survivors.iter().map(HeapFrag::allocated_bytes).sum::<usize>();
+        let stack_bytes = self.stack.as_ref().map_or(0, |stack| {
+            stack.hi.saturating_sub(self.ctx.stack_limit as usize)
+        });
+        core::mem::size_of::<ProcCell>() + block_bytes + fragment_bytes + stack_bytes
+            + self.mbox.allocated_bytes()
+    }
+
     /// Attaches a received message fragment to the heap.
     pub fn attach_frag(&mut self, frag: HeapFrag) {
         self.heap.attach_frag(frag);
