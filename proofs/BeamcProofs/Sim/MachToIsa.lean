@@ -56,6 +56,15 @@ def aluFlags : mach.AluOp → BitVec 64 → BitVec 64 → Option (BitVec 64 × B
   | .Sub, a, b => some (a, b)
   | _, _, _ => none
 
+/-- Both encoders mask the shift count to six bits for 64-bit operands. -/
+def shiftVal : mach.ShiftOp → BitVec 64 → Nat → BitVec 64
+  | .Shl, a, n => a <<< n
+  | .Shr, a, n => a >>> n
+  | .Sar, a, n => a.sshiftRight n
+
+def MState.shift (m : MState) (op : mach.ShiftOp) (d n : Nat) (amt : Std.U8) : MState :=
+  (m.set d (shiftVal op (m.regs n) (amt.val % 64))).setFlags none
+
 /-- `ops[k]` is `Label l`. -/
 def LabelAt (ops : List mach.MachOp) (l : Std.U32) (k : Nat) : Prop :=
   ops[k]? = some (.Label l)
@@ -76,6 +85,8 @@ inductive MachStep (ops : List mach.MachOp) : MState → MState → Prop where
   | aluRI {m op d imm} : ops[m.pc]? = some (.AluRI op d imm) → IsGpr d →
       MachStep ops m ((m.set d.val (aluVal op (m.regs d.val) (imm.bv.signExtend 64))).setFlags
         (aluFlags op (m.regs d.val) (imm.bv.signExtend 64))).adv
+  | shift {m op d amt} : ops[m.pc]? = some (.Shift op d amt) → IsGpr d →
+      MachStep ops m (m.shift op d.val d.val amt).adv
   | cmpRR {m a b} : ops[m.pc]? = some (.CmpRR a b) → IsGpr a → IsGpr b →
       MachStep ops m (m.setFlags (some (m.regs a.val, m.regs b.val))).adv
   | cmpRI {m a imm} : ops[m.pc]? = some (.CmpRI a imm) → IsGpr a →

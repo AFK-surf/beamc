@@ -48,7 +48,7 @@ theorem sim_x86_of_layout {ops code addr} (h : X86Layout ops code addr) :
     cases hstep with
     | label hl =>
       exact ⟨s, Star.refl _, hs.1.trans (h.label _ _ hl).symm, hs.2⟩
-    | movRR hl _ _ | movRI hl _ | aluRR hl _ _ | aluRI hl _ | cmpRR hl _ _ | cmpRI hl _ =>
+    | movRR hl _ _ | movRI hl _ | aluRR hl _ _ | aluRI hl _ | shift hl _ | cmpRR hl _ _ | cmpRI hl _ =>
       exact x86_straight_match h hl trivial (m := m) rfl hs
     | jmp hj ht =>
       obtain ⟨bs, a, b, c, d, hf, hd, hb⟩ := h.jmp _ _ hj

@@ -7,12 +7,16 @@ namespace BeamcProofs.Sim
 
 open beamc_core
 
-def effAluRR (op : mach.AluOp) (d sr : Nat) (m : MState) : MState :=
-  (m.set d (aluVal op (m.regs d) (m.regs sr))).setFlags (aluFlags op (m.regs d) (m.regs sr))
+def effAluRR3 (op : mach.AluOp) (d n sr : Nat) (m : MState) : MState :=
+  (m.set d (aluVal op (m.regs n) (m.regs sr))).setFlags (aluFlags op (m.regs n) (m.regs sr))
 
-def effAluRI (op : mach.AluOp) (d : Nat) (imm : Std.I32) (m : MState) : MState :=
-  (m.set d (aluVal op (m.regs d) (imm.bv.signExtend 64))).setFlags
-    (aluFlags op (m.regs d) (imm.bv.signExtend 64))
+def effAluRI3 (op : mach.AluOp) (d n : Nat) (imm : Std.I32) (m : MState) : MState :=
+  (m.set d (aluVal op (m.regs n) (imm.bv.signExtend 64))).setFlags
+    (aluFlags op (m.regs n) (imm.bv.signExtend 64))
+
+def effAluRR (op : mach.AluOp) (d sr : Nat) := effAluRR3 op d d sr
+
+def effAluRI (op : mach.AluOp) (d : Nat) := effAluRI3 op d d
 
 def effCmp (a : Nat) (v : BitVec 64) (m : MState) : MState := m.setFlags (some (m.regs a, v))
 
@@ -22,9 +26,13 @@ def effOp : mach.MachOp → MState → MState
   | .MovRI d imm, m => m.set d.val imm.bv
   | .AluRR op d s, m => effAluRR op d.val s.val m
   | .AluRI op d imm, m => effAluRI op d.val imm m
+  | .Shift op d amt, m => m.shift op d.val d.val amt
   | .CmpRR a b, m => effCmp a.val (m.regs b.val) m
   | .CmpRI a imm, m => effCmp a.val (imm.bv.signExtend 64) m
   | _, m => m
+
+@[simp] theorem effOp_pc (op : mach.MachOp) (m : MState) : (effOp op m).pc = m.pc := by
+  cases op <;> rfl
 
 /-- Straight-line ops (no label, no branch). -/
 def Straight : mach.MachOp → Prop

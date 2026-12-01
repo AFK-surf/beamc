@@ -7,7 +7,7 @@ namespace BeamcProofs.Sim
 
 open beamc_core
 
-theorem A64Emission.label_other {op e st e' st'} (h : A64Emission op e st e' st')
+theorem A64Emission.label_other {op e st e' st' phaseIn phaseOut} (h : A64Emission op e st e' st' phaseIn phaseOut)
     (l : Std.U32) (hne : op ≠ .Label l) :
     st'.labels.val[l.val]? = st.labels.val[l.val]? := by
   cases h with
@@ -19,14 +19,14 @@ theorem A64Emission.label_other {op e st e' st'} (h : A64Emission op e st e' st'
   | @branch _ _ _ _ _ _ _ _ _ _ _ _ hl _ _ _ _ => rw [hl]
   | straight => rfl
 
-private theorem labels_len {op e st e' st'} (he : A64Emission op e st e' st') :
+private theorem labels_len {op e st e' st' phaseIn phaseOut} (he : A64Emission op e st e' st' phaseIn phaseOut) :
     st'.labels.val.length = st.labels.val.length := by
   cases he with
   | label => simp
   | branch _ _ _ _ _ hlabels _ _ _ _ => rw [hlabels]
   | straight => rfl
 
-private theorem label_emission {l e st e' st'} (he : A64Emission (.Label l) e st e' st')
+private theorem label_emission {l e st e' st' phaseIn phaseOut} (he : A64Emission (.Label l) e st e' st' phaseIn phaseOut)
     (hrange : l.val < st.labels.val.length) :
     ∃ p : Std.U32, st'.labels.val[l.val]? = some p ∧ p.val = e.buf.val.length ∧ e' = e := by
   generalize heq : mach.MachOp.Label l = op at he

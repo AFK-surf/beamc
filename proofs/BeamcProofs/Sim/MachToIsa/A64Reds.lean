@@ -12,7 +12,7 @@ open beamc_core BeamcProofs.A64 BeamcProofs.Spec.Mach
 def a64WrittenReg : Inst → Option Reg
   | .movWide _ d _ _ | .addSubImm _ _ _ d _ _ | .addSubReg _ _ _ d _ _ _
   | .addExt d _ _ | .logicReg _ _ d _ _ _ | .logicImm _ d _ _
-  | .mulAdd _ d _ _ _ => some d
+  | .mulAdd _ d _ _ _ | .bitfield _ d _ _ _ => some d
   | _ => none
 
 private theorem wz_keep_reds (s : A64St) (d : Reg) (v : BitVec 64) (hd : d ≠ 27) :

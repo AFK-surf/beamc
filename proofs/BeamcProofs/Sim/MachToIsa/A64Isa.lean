@@ -90,6 +90,11 @@ inductive ExecA64 : A64St → Inst → A64St → Prop where
   | mulAdd {s sub rd rn rm ra} :
       ExecA64 s (.mulAdd sub rd rn rm ra)
         (s.wz rd (if sub then s.rz ra - s.rz rn * s.rz rm else s.rz ra + s.rz rn * s.rz rm)).adv
+  | bitfieldLsl {s rd rn n} :
+      ExecA64 s (.bitfield false rd rn (0#6 - n) (63#6 - n)) (s.wz rd (s.rz rn <<< n.toNat)).adv
+  | bitfieldRight {s signed rd rn n} :
+      ExecA64 s (.bitfield signed rd rn n 63)
+        (s.wz rd (if signed then (s.rz rn).sshiftRight n.toNat else s.rz rn >>> n.toNat)).adv
   | branch {s imm26 t} : brTarget s.pc imm26.toInt = some t →
       ExecA64 s (.branch false imm26) { s with pc := t }
   | bcondTaken {s cond imm19 t} : condHolds s.nzcv cond = true →

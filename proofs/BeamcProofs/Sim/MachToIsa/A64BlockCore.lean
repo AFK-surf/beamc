@@ -1,0 +1,172 @@
+/-
+Per-op blocks of the AArch64 backend: for each `MachOp` of the integer fragment, the words the
+emitter appends, run on the ISA model from a state that agrees with the machine state, end in a
+state that agrees with the machine state after the op (`BlockA64`).
+-/
+import BeamcProofs.Sim.MachToIsa.A64Run
+import BeamcProofs.Sim.MachToIsa.Effects
+
+open Aeneas Aeneas.Std Result
+
+namespace BeamcProofs.Sim
+
+open beamc_core BeamcProofs BeamcProofs.A64 BeamcProofs.Spec.Mach
+
+/-- Registers the integer fragment may name on AArch64: `x0..x30` except the scratch `x16`/`x17`
+(`IP0`/`IP1`, used by the encoder to materialise immediates). -/
+def A64Reg (r : Nat) : Prop := r < 31 ∧ r ≠ 16 ∧ r ≠ 17
+
+/-- The ISA state agrees with the machine state: every fragment register, and NZCV is the
+flags of `subs _, a, b` whenever the machine knows the last comparison was `a` vs `b`. -/
+def RegsRel (m : MState) (s : A64St) : Prop :=
+  (∀ r, A64Reg r → s.x r = m.regs r) ∧ (∀ a b, m.flags = some (a, b) → s.nzcv = subFlags a b)
+
+/-- Running the words `ws` from any related state at their address ends right after them, in a
+state related to `eff m` (the op's effect on registers and flags). -/
+def BlockA64 (ws : List (BitVec 32)) (eff : MState → MState) : Prop :=
+  ∀ code p (s : A64St) m, CodeAt code p ws → s.pc = p → RegsRel m s →
+    ∃ s', Star (a64LTS code) s [] s' ∧ s'.pc = p + 4 * ws.length ∧ RegsRel (eff m) s'
+
+/-! ## Register plumbing -/
+
+theorem r5_toNat (d : Std.U8) (h : d.val < 32) : (d.bv.setWidth 5).toNat = d.val := by
+  rw [BitVec.toNat_setWidth]; show d.val % 2 ^ 5 = d.val; omega
+
+theorem r5_ne31 (d : Std.U8) (h : d.val < 31) : d.bv.setWidth 5 ≠ 31 := by
+  intro h'; have := congrArg BitVec.toNat h'; rw [r5_toNat d (by omega)] at this
+  simp at this; omega
+
+theorem rz_r5 (s : A64St) (d : Std.U8) (h : d.val < 31) : s.rz (d.bv.setWidth 5) = s.x d.val := by
+  unfold A64St.rz; rw [ite_eq_right (r5_ne31 d h), r5_toNat d (by omega)]
+
+theorem rel_reg {m s} (h : RegsRel m s) {d : Std.U8} (hd : A64Reg d.val) :
+    s.rz (d.bv.setWidth 5) = m.regs d.val := by
+  rw [rz_r5 s d hd.1]; exact h.1 _ hd
+
+/-- Writing a fragment register (and possibly the flags) on both sides keeps the relation. -/
+theorem rel_write {m s} (h : RegsRel m s) {d : Nat} (hd : A64Reg d) (v : BitVec 64)
+    (f : Option (BitVec 64 × BitVec 64)) (nz : NZCV)
+    (hf : ∀ a b, f = some (a, b) → nz = subFlags a b) :
+    RegsRel ((m.set d v).setFlags f) { s with x := Function.update s.x d v, nzcv := nz } := by
+  refine ⟨fun r hr => ?_, fun a b hab => hf a b hab⟩
+  by_cases hrd : r = d
+  · subst hrd; simp [MState.set, MState.setFlags]
+  · simp [MState.set, MState.setFlags, Function.update, hrd, h.1 r hr]
+
+theorem rel_write_keep {m s} (h : RegsRel m s) {d : Nat} (hd : A64Reg d) (v : BitVec 64) :
+    RegsRel (m.set d v) { s with x := Function.update s.x d v } := by
+  refine ⟨fun r hr => ?_, fun a b hab => h.2 a b hab⟩
+  by_cases hrd : r = d
+  · subst hrd; simp [MState.set]
+  · simp [MState.set, Function.update, hrd, h.1 r hr]
+
+/-- Writes to a non-fragment register (the scratch `x16`) keep the relation. -/
+theorem rel_scratch {m s} (h : RegsRel m s) {d : Nat} (hd : ¬ A64Reg d) (hd31 : d < 31)
+    (v : BitVec 64) : RegsRel m { s with x := Function.update s.x d v } := by
+  refine ⟨fun r hr => ?_, h.2⟩
+  have : r ≠ d := fun e => hd (e ▸ hr)
+  simp [Function.update, this, h.1 r hr]
+
+theorem rel_congr {m s1 s2} (h : RegsRel m s1) (hx : s2.x = s1.x) (hn : s2.nzcv = s1.nzcv) :
+    RegsRel m s2 := by
+  refine ⟨fun r hr => ?_, fun a b hab => ?_⟩
+  · rw [hx]; exact h.1 r hr
+  · rw [hn]; exact h.2 a b hab
+
+/-! ## One-word blocks -/
+
+theorem block_one {w : BitVec 32} {i : Inst} (hd : decodeA64 w = some i) {eff : MState → MState}
+    (hex : ∀ (s : A64St) m, RegsRel m s → ∃ s', ExecA64 s i s' ∧ s'.pc = s.pc + 4 ∧
+      RegsRel (eff m) s') : BlockA64 [w] eff := by
+  intro code p s m hc hp hr
+  obtain ⟨s', hx, hpc, hr'⟩ := hex s m hr
+  exact ⟨s', star_one (a64_step (hp ▸ codeAt_head hc) hd hx), by rw [hpc, hp]; rfl, hr'⟩
+
+theorem wz_r5 (s : A64St) (d : Std.U8) (h : d.val < 31) (v : BitVec 64) :
+    s.wz (d.bv.setWidth 5) v = { s with x := Function.update s.x d.val v } := by
+  unfold A64St.wz; rw [ite_eq_right (r5_ne31 d h), r5_toNat d (by omega)]
+
+theorem shiftReg_zero (v : BitVec 64) : shiftReg 0 v 0 = v := by
+  simp [shiftReg]
+
+/-! ## Blocks that materialise an immediate in `x16` first -/
+
+theorem block_append {ws1 ws2 : List (BitVec 32)} {f g : MState → MState} (h1 : BlockA64 ws1 f)
+    (h2 : BlockA64 ws2 g) : BlockA64 (ws1 ++ ws2) (g ∘ f) := by
+  intro code p s m hc hp hr
+  obtain ⟨hc1, hc2⟩ := codeAt_append hc
+  obtain ⟨s1, hs1, hp1, hr1⟩ := h1 code p s m hc1 hp hr
+  obtain ⟨s2, hs2, hp2, hr2⟩ := h2 code _ s1 (f m) hc2 hp1 hr1
+  refine ⟨s2, star_trans0 hs1 hs2, by rw [hp2, List.length_append]; ring, hr2⟩
+
+/-- `mov_imm x16, sext(imm)` followed by one instruction that reads `x16`. -/
+theorem large_block {r : Result encode.aarch64.A64Emitter} {e : encode.aarch64.A64Emitter}
+    {v : BitVec 64} {inst : Inst} {eff : MState → MState} (hL : LargeValEmit r e v inst)
+    (hex : ∀ (s : A64St) m, RegsRel m s → s.x 16 = v → ∃ s', ExecA64 s inst s' ∧
+      s'.pc = s.pc + 4 ∧ RegsRel (eff m) s') :
+    ∃ e' ws, r = ok e' ∧ e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ ws.length ≤ 5 ∧
+      BlockA64 ws eff := by
+  obtain ⟨e', ws, insts, w, hr, hb, hl, hdec, hrd, hrun, hdw⟩ := hL
+  refine ⟨e', ws ++ [w], hr, by simp [hb], by simp; omega, ?_⟩
+  intro code p s m hc hp hrel
+  obtain ⟨hc1, hc2⟩ := codeAt_append hc
+  have h16 : (16#5 : Reg) ≠ 31 := by decide
+  have hrun1 := movrun_exec code 16#5 h16 ws insts s v (hp ▸ hc1) hdec hrd ((hrun (s.x 16)).1)
+  set s1 : A64St := { s with pc := s.pc + 4 * ws.length, x := Function.update s.x 16 v }
+  have hr1 : RegsRel m s1 := rel_scratch hrel (by simp [A64Reg]) (by omega) v
+  have hx1 : s1.x 16 = v := by simp [s1]
+  obtain ⟨s2, hx2, hp2, hr2⟩ := hex s1 m hr1 hx1
+  have hp1 : s1.pc = p + 4 * ws.length := by simp [s1, hp]
+  refine ⟨s2, star_trans0 hrun1 (star_one (a64_step (hp1 ▸ codeAt_head hc2) hdw hx2)), ?_, hr2⟩
+  rw [hp2, hp1]; simp; ring
+
+theorem large_block_off {r : Result encode.aarch64.A64Emitter} {e : encode.aarch64.A64Emitter}
+    {imm : Std.I32} {inst : Inst} {eff : MState → MState} (hL : LargeOffEmit r e imm inst)
+    (hex : ∀ (s : A64St) m, RegsRel m s → s.x 16 = imm.bv.signExtend 64 → ∃ s', ExecA64 s inst s' ∧
+      s'.pc = s.pc + 4 ∧ RegsRel (eff m) s') :
+    ∃ e' ws, r = ok e' ∧ e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ ws.length ≤ 5 ∧
+      BlockA64 ws eff := large_block hL hex
+
+/-! ## Immediates -/
+
+theorem sext_val (imm : Std.I32) : (imm.bv.signExtend 64).toInt = imm.val := by
+  rw [BitVec.toInt_signExtend_of_le (by decide)]; rfl
+
+theorem sext_eq_of_toInt (imm : Std.I32) (x : BitVec 64) (h : x.toInt = imm.val) :
+    x = imm.bv.signExtend 64 := by
+  apply BitVec.toInt_inj.mp; rw [h, sext_val]
+
+theorem imm12_pos (imm : Std.I32) (h0 : 0 ≤ imm.val) (h1 : imm.val < 4096) :
+    (imm.bv.setWidth 12).setWidth 64 = imm.bv.signExtend 64 := by
+  apply sext_eq_of_toInt
+  have hv : imm.bv.toNat = imm.val.toNat := by
+    have : imm.bv.toInt = imm.val := rfl
+    have c := BitVec.toInt_eq_toNat_cond imm.bv
+    have b := imm.bv.isLt
+    split at c <;> omega
+  rw [BitVec.toInt_eq_toNat_cond]
+  simp only [BitVec.toNat_setWidth, hv]
+  split <;> omega
+
+theorem imm12_neg (imm : Std.I32) (h0 : imm.val < 0) (h1 : -4096 < imm.val) :
+    (BitVec.ofNat 12 (-imm.val).toNat).setWidth 64 = -(imm.bv.signExtend 64) := by
+  have hy : (imm.bv.signExtend 64).toNat = (2 ^ 64 + imm.val).toNat := by
+    have t := sext_val imm
+    have c := BitVec.toInt_eq_toNat_cond (imm.bv.signExtend 64)
+    have b := (imm.bv.signExtend 64).isLt
+    split at c <;> omega
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_neg, hy]
+  simp only [BitVec.toNat_setWidth, BitVec.toNat_ofNat]
+  omega
+
+theorem rsp_r5 (s : A64St) (d : Std.U8) (h : d.val < 31) : s.rsp (d.bv.setWidth 5) = s.x d.val := by
+  unfold A64St.rsp; rw [ite_eq_right (r5_ne31 d h), r5_toNat d (by omega)]
+
+theorem wsp_r5 (s : A64St) (d : Std.U8) (h : d.val < 31) (v : BitVec 64) :
+    s.wsp (d.bv.setWidth 5) v = { s with x := Function.update s.x d.val v } := by
+  unfold A64St.wsp; rw [ite_eq_right (r5_ne31 d h), r5_toNat d (by omega)]
+
+theorem rz16 (s : A64St) : s.rz 16#5 = s.x 16 := by simp [A64St.rz]
+
+end BeamcProofs.Sim
