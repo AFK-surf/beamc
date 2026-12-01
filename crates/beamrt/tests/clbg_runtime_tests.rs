@@ -178,6 +178,9 @@ fn re_literal_brackets_and_posix_classes() {
             ("A", "[^[]", "{match,[{0,1}]}"),
             ("x[9]", r"[[\](),[:digit:]]+", "{match,[{1,3}]}"),
             ("x[a]", r"[[\](),[:digit:]]+", "{match,[{1,1}]}"),
+            ("ab", "(?x)a # [\n [bc]", "{match,[{0,2}]}"),
+            ("ab#", "(?x:a # [\n [bc])#", "{match,[{0,3}]}"),
+            ("ab#", "(?x)a # [\n (?-x:[bc]#)", "{match,[{0,3}]}"),
         ] {
             let subject = bin(p, subject);
             let pattern = bin(p, pattern);
