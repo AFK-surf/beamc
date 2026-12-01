@@ -371,9 +371,80 @@ pub fn get_all(out: &mut Heap) -> Vec<(Term, Term)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process::{from_ctx, Entry, ProcessCtx, ST_WAITING, Y_HIBERNATE};
     use crate::scheduler::{self, SpawnOpts};
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
+
+    static HIBERNATION_RESULT: AtomicUsize = AtomicUsize::new(0);
+
+    extern "C" fn enter_hibernation(ctx: *mut ProcessCtx) -> u64 {
+        let p = unsafe { from_ctx(ctx) };
+        let key = p.x(0);
+        let Some(value) = get_for_process(p, key) else {
+            return Eterm::FALSE.0;
+        };
+        let name = crate::atom::atom("saved_slab");
+        let pair = heap::make_tuple(p, &[name, value]);
+        p.dict = heap::make_cons(p, pair, Eterm::NIL);
+        let args = heap::make_cons(p, value, Eterm::NIL);
+        let _ = crate::exports::hibernate(p, &[name, name, args]);
+        // Resume through a test entry that can observe the saved call and dictionary.
+        p.entry = Entry::Compiled(resume_hibernation as *const () as usize);
+        p.yield_reason = Y_HIBERNATE;
+        unsafe { crate::asm_ctx::beamrt_ctx_switch_out(ctx) };
+        unreachable!("hibernate discarded the old stack");
+    }
+
+    extern "C" fn resume_hibernation(ctx: *mut ProcessCtx) -> u64 {
+        let p = unsafe { from_ctx(ctx) };
+        let call = p.x(0);
+        let intact = call.is_tuple()
+            && p.dict.is_cons()
+            && term::eq_exact(call.tuple_elems()[2].head(), p.dict.head().tuple_elems()[1])
+            && heap::binary_bytes(call.tuple_elems()[2].head().tuple_elems()[0])
+                .is_some_and(|bytes| bytes.len() == 4096 && bytes.iter().all(|&byte| byte == 7));
+        HIBERNATION_RESULT.store(if intact { 1 } else { 2 }, Ordering::Release);
+        Eterm::NORMAL.0
+    }
+
+    fn assert_hibernating_reader_releases_retired_slabs(value: Eterm) {
+        let key = crate::atom::atom("persistent_slab_hibernation_test");
+        put_term(key, value, false);
+        let reader = scheduler::spawn_compiled(
+            enter_hibernation as *const () as usize,
+            &[key],
+            SpawnOpts::default(),
+            None,
+        );
+        let process = scheduler::lookup(reader.pid.pid_id()).unwrap();
+        let wait_for = |condition: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !condition() {
+                assert!(Instant::now() < deadline, "hibernation condition timed out");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        wait_for(&|| process.sh.state.load(Ordering::Acquire) == ST_WAITING);
+        let before = generation();
+        assert_eq!(
+            process.sh.literal_generation.load(Ordering::Acquire),
+            before
+        );
+        assert!(erase_term(key));
+        wait_for(&|| {
+            RETIRED_COUNT.load(Ordering::Acquire) == 0
+                && process.sh.state.load(Ordering::Acquire) == ST_WAITING
+        });
+        assert_eq!(
+            process.sh.literal_generation.load(Ordering::Acquire),
+            before + 1
+        );
+        assert_eq!(HIBERNATION_RESULT.load(Ordering::Acquire), 0);
+        scheduler::send_external(reader.pid, |_| Eterm::TRUE);
+        wait_for(&|| HIBERNATION_RESULT.load(Ordering::Acquire) != 0);
+        assert_eq!(HIBERNATION_RESULT.load(Ordering::Acquire), 1);
+    }
 
     #[test]
     fn registered_readers_collect_retired_slabs_without_mutating_the_source() {
@@ -442,5 +513,6 @@ mod tests {
         assert!(put_new(key.0, Eterm::small(1).0));
         assert!(!put_new(key.0, Eterm::small(2).0));
         assert!(erase_term(key));
+        assert_hibernating_reader_releases_retired_slabs(value);
     }
 }

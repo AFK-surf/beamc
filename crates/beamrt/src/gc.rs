@@ -903,6 +903,18 @@ pub(crate) fn sweep_at_suspend(p: &mut Process) {
         p.literal_sweep_requested = false;
         return;
     }
+    // hibernate/3 discarded the previous stack. Its saved call in x0 is
+    // already registered as a live root by reset_hibernating_process.
+    if p.hibernating
+        && p.yield_reason == crate::process::Y_HIBERNATE
+        && p.ctx.saved_pc == 0
+        && p.trap.is_none()
+        && p.dirty.is_none()
+        && p.nif_call.is_none()
+    {
+        collect(p, 0, true);
+        return;
+    }
     let suspended_receive = p.yield_reason == crate::process::Y_WAIT
         && p.resume_fn == crate::exports::beamrt_recv_wait as *const () as usize
         && Eterm(p.resume_args[0]).is_immed();
