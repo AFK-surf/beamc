@@ -157,4 +157,99 @@ theorem production_compacts_block {gone : alloc.vec.Vec (alloc.vec.Vec Bool)}
   · rw [sameBlock, alloc.vec.Vec.eq_iff]
     simp [cleared, alloc.vec.Vec.set_val_eq, List.set_set]
 
+def CompactedBlock (bitmap : Option (alloc.vec.Vec Bool))
+    (original compacted : Option ssa.SsaBlock) : Prop :=
+  match bitmap with
+  | none => compacted = original
+  | some marks =>
+    if marks.val = [] then compacted = original
+    else ∃ source instructions, original = some source ∧
+      instructions.val = retainedSuffix marks.val 0 source.instrs.val ∧
+      compacted = some { source with instrs := instructions }
+
+private theorem production_compaction_iteration
+    {gone : alloc.vec.Vec (alloc.vec.Vec Bool)}
+    {blocks compacted : alloc.vec.Vec ssa.SsaBlock} {index next : Std.Usize}
+    (actual : opt.gvn.gvn_loop3.body gone blocks index = ok (.cont (compacted, next))) :
+    next.val = index.val + 1 ∧
+      CompactedBlock gone.val[index.val]? blocks.val[index.val]? compacted.val[index.val]? ∧
+      ∀ other, other ≠ index.val → compacted.val[other]? = blocks.val[other]? := by
+  by_cases hasRow : index < gone.len
+  · have inside : index.val < gone.val.length := by simpa using hasRow
+    let marks := gone.val[index.val]
+    have lookup : gone.val[index.val]? = some marks := List.getElem?_eq_getElem inside
+    by_cases empty : marks.val = []
+    · have output := actual
+      simp only [opt.gvn.gvn_loop3.body, ite_eq_left hasRow] at output
+      rw [bind_eq_ok] at output
+      obtain ⟨checked, read, output⟩ := output
+      obtain ⟨_, same⟩ := vidx_ok _ _ _ read
+      have checkedAt : checked = marks := same
+      have isEmpty : alloc.vec.Vec.is_empty marks = ok true := by
+        simp [alloc.vec.Vec.is_empty, empty]
+      simp only [checkedAt, isEmpty, bind_ok, ite_true] at output
+      rw [bind_eq_ok] at output
+      obtain ⟨advanced, added, output⟩ := output
+      simp at output
+      obtain ⟨rfl, rfl⟩ := output
+      exact ⟨add1_ok _ _ added, by simp [CompactedBlock, lookup, empty], fun _ _ => rfl⟩
+    · obtain ⟨source, instructions, sourceAt, retained, rfl, advanced⟩ :=
+        production_compacts_block lookup empty actual
+      have inCode := (List.getElem?_eq_some_iff.mp sourceAt).1
+      refine ⟨advanced, ?_, ?_⟩
+      · simp only [CompactedBlock, lookup, ite_eq_right empty]
+        refine ⟨source, instructions, sourceAt, retained, ?_⟩
+        simp only [alloc.vec.Vec.set_val_eq, List.getElem?_set_self inCode]
+      · intro other different
+        simp only [alloc.vec.Vec.set_val_eq, List.getElem?_set_ne (Ne.symm different)]
+  · simp [opt.gvn.gvn_loop3.body, hasRow] at actual
+
+/-- The entire production compaction loop projects pointwise to the
+same list filter used by the FullSSA layout, leaving all other blocks intact. -/
+theorem production_compacts_blocks {gone : alloc.vec.Vec (alloc.vec.Vec Bool)}
+    {blocks compacted : alloc.vec.Vec ssa.SsaBlock}
+    (actual : opt.gvn.gvn_loop3 blocks gone 0#usize = ok compacted) :
+    ∀ index : Nat, CompactedBlock gone.val[index]? blocks.val[index]? compacted.val[index]? := by
+  let checked (current : alloc.vec.Vec ssa.SsaBlock) (next : Nat) :=
+    ∀ index : Nat, if index < next then
+      CompactedBlock gone.val[index]? blocks.val[index]? current.val[index]?
+    else current.val[index]? = blocks.val[index]?
+  unfold opt.gvn.gvn_loop3 at actual
+  refine Extracted.loop_partial (fun (current, index) => opt.gvn.gvn_loop3.body gone current index)
+    (fun (current, index) => checked current index.val)
+    (fun output => ∀ index : Nat, CompactedBlock gone.val[index]? blocks.val[index]? output.val[index]?)
+    ?_ _ (by intro index; simp) _ actual
+  rintro ⟨current, index⟩ previous
+  change checked current index.val at previous
+  constructor
+  · intro result step
+    simp only [opt.gvn.gvn_loop3.body] at step
+    split at step
+    · rw [bind_eq_ok] at step
+      obtain ⟨_, _, step⟩ := step
+      rw [bind_eq_ok] at step
+      obtain ⟨_, _, step⟩ := step
+      split at step <;> simp [bind_eq_ok] at step
+    · rename_i exhausted
+      simp at step
+      subst result
+      intro blockIndex
+      have doneAt : gone.val.length ≤ index.val := Nat.le_of_not_gt (by simpa using exhausted)
+      by_cases visited : blockIndex < index.val
+      · simpa only [ite_eq_left visited] using previous blockIndex
+      · have noRow : gone.val[blockIndex]? = none := List.getElem?_eq_none (by omega)
+        have untouched := previous blockIndex
+        simpa only [ite_eq_right visited, CompactedBlock, noRow] using untouched
+  · rintro ⟨output, next⟩ step
+    change checked output next.val
+    obtain ⟨advanced, atIndex, elsewhere⟩ := production_compaction_iteration step
+    intro blockIndex
+    by_cases here : blockIndex = index.val
+    · subst blockIndex
+      have untouched : current.val[index.val]? = blocks.val[index.val]? := by
+        simpa only [Nat.lt_irrefl, ite_false] using previous index.val
+      simpa only [advanced, Nat.lt_succ_self, ite_true, untouched] using atIndex
+    · have samePrefix : blockIndex < next.val ↔ blockIndex < index.val := by omega
+      simpa only [samePrefix, elsewhere blockIndex here] using previous blockIndex
+
 end BeamcProofs.Opt.FullPassSound.Gvn
