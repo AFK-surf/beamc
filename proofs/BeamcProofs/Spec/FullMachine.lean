@@ -163,15 +163,15 @@ abbrev Exports := Nat → Nat → Nat → Export
 
 /-- A function's address is private to the running program. Only its
 signature and module-local identity are shared across compilation stages. -/
-structure FunEntry where
+structure LocalFunEntry where
   pc : Nat
   signature : FunSignature
   deriving Repr
 
-abbrev FunEntries := Nat → Nat → Option FunEntry
+abbrev FunEntries := Nat → Nat → Option LocalFunEntry
 
 def funSignatures (entries : FunEntries) : FunSignatures :=
-  fun modAtom index => (entries modAtom index).map FunEntry.signature
+  fun modAtom index => (entries modAtom index).map LocalFunEntry.signature
 
 inductive CallMode where
   | keep (dst : Nat)

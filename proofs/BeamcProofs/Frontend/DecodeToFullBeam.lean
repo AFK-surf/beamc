@@ -26,7 +26,7 @@ private def exportEntries (ctx : Context) : Option (List ((Nat × Nat) × Nat)) 
     let pc ← ctx.pc e.label.val
     return ((atom, e.arity.val), pc)
 
-private def localFunEntries (ctx : Context) : Option (List (Nat × FullMachine.FunEntry)) :=
+private def localFunEntries (ctx : Context) : Option (List (Nat × FullMachine.LocalFunEntry)) :=
   ctx.module.funs.val.mapM fun f => do
     let pc ← ctx.pc f.label.val
     return (f.index.val, ⟨pc, ⟨f.arity.val - f.num_free.val, f.num_free.val⟩⟩)
