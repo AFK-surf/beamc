@@ -32,6 +32,7 @@ private theorem decode_sse_mem (op : BitVec 8) (x b : Std.U8) (tail : List (BitV
     simp (config := {decide := true}) only [decodeX86, ↓reduceIte, hz, hk, hm0]
 
 private theorem modrm_mem_suffix (rex : BitVec 4) (m : BitVec 8) (sib disp : List (BitVec 8))
+    (hX : rex.getLsbD 1 = false)
     (hsib : (m &&& 0x07#8 = 0x04#8 ∧ sib = [0x24#8]) ∨
       (¬ (m &&& 0x07#8 = 0x04#8) ∧ sib = []))
     (hM : (m &&& 0xC0#8 = 0x00#8 ∧ ¬ (m &&& 0x07#8 = 0x05#8) ∧ disp = []) ∨
@@ -42,13 +43,20 @@ private theorem modrm_mem_suffix (rex : BitVec 4) (m : BitVec 8) (sib disp : Lis
         .mem (rex.extractLsb' 0 1 ++ m.extractLsb' 0 3) (dispVal disp), []) := by
   have h4 (h : m &&& 0x07#8 = 0x04#8) : m.extractLsb' 0 3 = 4#3 := by
     rw [show m.extractLsb' 0 3 = (m &&& 0x07#8).extractLsb' 0 3 by bitblast, h]; rfl
+  have h5ne (h : ¬ (m &&& 0x07#8 = 0x05#8)) : m.extractLsb' 0 3 ≠ 5#3 := by
+    intro heq; apply h
+    have h0 : m[0] = true := by simpa [BitVec.getLsbD_extractLsb', BitVec.getLsbD_eq_getElem] using congrArg (·.getLsbD 0) heq
+    have h1 : m[1] = false := by simpa [BitVec.getLsbD_extractLsb', BitVec.getLsbD_eq_getElem] using congrArg (·.getLsbD 1) heq
+    have h2 : m[2] = true := by simpa [BitVec.getLsbD_extractLsb', BitVec.getLsbD_eq_getElem] using congrArg (·.getLsbD 2) heq
+    apply BitVec.eq_of_getLsbD_eq; intro j hj
+    interval_cases j <;> simp [BitVec.getLsbD_eq_getElem, h0, h1, h2]
   rcases hsib with ⟨hs, rfl⟩ | ⟨hs, rfl⟩ <;>
   rcases hM with ⟨hM, h5, rfl⟩ | ⟨hM, d, rfl⟩ | ⟨hM, d0, d1, d2, d3, rfl⟩
   all_goals
-    simp only [modrm, List.cons_append, List.nil_append, List.append_nil]
+    simp only [modrm, hX, Bool.not_false, List.cons_append, List.nil_append, List.append_nil]
     decode_with hM
     try simp only [maskRest, h5, ite_false]
-    simp (config := {decide := true}) [dispVal, maskRest, hs, h4]
+    (simp (config := {decide := true}) [dispVal, maskRest, hs, h4]; try exact h5ne h5)
 
 private theorem rex_fields (x b : Std.U8) :
     ((rexByte false x 0#u8 b).setWidth 4).extractLsb' 2 1 =
@@ -99,7 +107,9 @@ theorem decode_sse_mem_tail (a x b : Std.U8) (off : Std.I32)
     · exact Or.inr (Or.inl ⟨h, d.bv, rfl⟩)
     · exact Or.inr (Or.inr ⟨h, d0.bv, d1.bv, d2.bv, d3.bv, rfl⟩)
   obtain ⟨hreg, hbase⟩ := mem_fields x b md hmd
-  have htail := modrm_mem_suffix ((rexByte false x 0#u8 b).setWidth 4) _ _ _ hsib hm
+  have hX : ((rexByte false x 0#u8 b).setWidth 4).getLsbD 1 = false := by
+    simp [rexByte]
+  have htail := modrm_mem_suffix ((rexByte false x 0#u8 b).setWidth 4) _ _ _ hX hsib hm
   rw [hreg, hbase, hdisp] at htail
   have hbyte : (⟨modrmMem md x b⟩ : Std.U8).bv = modrmMem md x b := rfl
   simpa only [sseMemHead, hbyte, List.map_append, List.map_cons, List.map_nil, List.cons_append, List.nil_append,

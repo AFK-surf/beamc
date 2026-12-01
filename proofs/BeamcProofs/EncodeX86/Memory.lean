@@ -55,7 +55,7 @@ theorem op_mem_spec (e : Em) (a reg base : Std.U8) (disp : Std.I32)
   simp only [BitVec.reduceAnd] at d0 d1 d2
   have hbase := modrmMem_base reg base
   have hreg := modrmMem_reg reg base
-  have hR : rexByte true reg 0#u8 base &&& 0xF8#8 = 0x48#8 := by simp only [rexByte]; bitblast
+  have hR : rexByte true reg 0#u8 base &&& 0xFA#8 = 0x48#8 := by simp only [rexByte]; bitblast
   have hrexw := rexBytes_w reg 0#u8 base false
   -- generic emission of `rex; opcode; tail`
   have pre : ∀ (k : Em → Result Em) (tail : List Std.U8),

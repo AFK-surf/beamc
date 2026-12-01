@@ -147,7 +147,7 @@ theorem x86_emit_op_straight (e : Em) (st : encode.x86_64.OpsState)
     · subst op
       obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := imul_ri_spec e d imm (by omega)
       exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega,
-        x86_imulRI_block hf hd (x86_imm32 0x69 (Or.inr rfl) imm.bv)⟩
+        x86_imulRI_block hf hd (x86_imulImm32 imm.bv)⟩
     · obtain ⟨bs, ⟨e', he, hb⟩, hn, hd⟩ := BeamcProofs.X86.alu_ri_spec e op d imm hmul (by omega)
       have hlen : (immForm imm).2.length ≤ 4 := by unfold immForm; split <;> simp [le32]
       exact ⟨e', bs, by simp only [he, bind_ok], hb, by omega,

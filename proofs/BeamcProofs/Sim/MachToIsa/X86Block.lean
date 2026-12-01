@@ -15,7 +15,7 @@ def X86Tracked (r : Nat) : Prop := r < 16 ∨ X86Fpr r
 def RegsRelX86 (m : MState) (s : X86St) : Prop :=
   (∀ r, X86Tracked r → s.r r = m.regs r) ∧
   (∀ a b, m.flags = some (a, b) → s.flags = x86SubFlags a b) ∧ s.mem = m.mem ∧
-  (∀ ov, m.mulOverflow = some ov → s.flags.overflow = ov)
+  (∀ ov, m.mulOverflow = some ov → s.flags.overflow = some ov)
 
 theorem RegsRelX86.tracked {m s} (h : RegsRelX86 m s) (r : Nat) (hr : X86Tracked r) :
     s.r r = m.regs r := h.1 r hr
@@ -29,7 +29,7 @@ theorem RegsRelX86.cmp {m s} (h : RegsRelX86 m s) (a b : BitVec 64) (hab : m.fla
 theorem RegsRelX86.mem {m s} (h : RegsRelX86 m s) : s.mem = m.mem := h.2.2.1
 
 theorem RegsRelX86.overflow {m s} (h : RegsRelX86 m s) (ov : Bool) (hov : m.mulOverflow = some ov) :
-    s.flags.overflow = ov := h.2.2.2 ov hov
+    s.flags.overflow = some ov := h.2.2.2 ov hov
 
 def BlockX86 (bs : List Std.U8) (eff : MState → MState)
     (enabled : MState → Prop := fun _ => True) : Prop :=
@@ -107,7 +107,7 @@ theorem x86_aluRI_block {bs op d imm opcode bytes} (hd : d.val < 16) (hop : op �
 theorem x86_imulRI_block {bs d imm bytes} (hd : d.val < 16)
     (hdec : decodeX86 (bs.map (·.bv)) = some
       ⟨0, true, [0x69], d.bv.setWidth 4, some (.reg (d.bv.setWidth 4)), bytes⟩)
-    (himm : x86Imm 0x69 bytes = some (imm.bv.signExtend 64)) :
+    (himm : x86ImulImm bytes = some (imm.bv.signExtend 64)) :
     BlockX86 bs (effOp (.AluRI .Mul d imm)) := by
   intro code s m hf hm _
   exact ⟨_, x86_run_one hf hdec (ExecX86.imulRI himm), rfl, x86_alu_rel hm .Mul d hd _ _⟩
@@ -139,9 +139,14 @@ theorem x86_cmpRI_block {bs a imm opcode bytes} (ha : a.val < 16)
   intro code s m hf hm _
   exact ⟨_, x86_run_one hf hdec (ExecX86.cmpRI himm), rfl, x86_cmp_rel hm a ha _ _⟩
 
-theorem x86_imm32 (opcode : BitVec 8) (h : opcode = 0x81 ∨ opcode = 0x69) (w : BitVec 32) :
-    x86Imm opcode ((le32 w).map (·.bv)) = some (w.signExtend 64) := by
-  rcases h with rfl | rfl <;> simpa [x86Imm, le32] using congrArg
+theorem x86_imm32 (w : BitVec 32) :
+    x86Imm 0x81 ((le32 w).map (·.bv)) = some (w.signExtend 64) := by
+  simpa [x86Imm, le32] using congrArg
+    (fun x : BitVec 32 => some (x.signExtend 64)) (le32val_le32 w)
+
+theorem x86_imulImm32 (w : BitVec 32) :
+    x86ImulImm ((le32 w).map (·.bv)) = some (w.signExtend 64) := by
+  simpa [x86ImulImm, le32] using congrArg
     (fun x : BitVec 32 => some (x.signExtend 64)) (le32val_le32 w)
 
 theorem x86_immForm (imm : Std.I32) :
@@ -155,6 +160,6 @@ theorem x86_immForm (imm : Std.I32) :
       BitVec.toInt_signExtend_eq_toInt_bmod_of_le _ (by decide)]
     show imm.val.bmod 256 = imm.val
     exact Int.bmod_eq_of_le (by exact h.1) (by have := h.2; omega)
-  · simpa only [immForm, ite_eq_right h] using x86_imm32 0x81 (Or.inl rfl) imm.bv
+  · simpa only [immForm, ite_eq_right h] using x86_imm32 imm.bv
 
 end BeamcProofs.Sim
