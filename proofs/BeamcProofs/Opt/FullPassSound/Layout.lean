@@ -1,4 +1,4 @@
-import BeamcProofs.Opt.FullPassSound.Pipeline
+import BeamcProofs.Opt.FullPassSound.ReachingDefs
 import Mathlib.Data.Nat.Find
 
 namespace BeamcProofs.Opt.FullPassSound
@@ -35,6 +35,54 @@ theorem PcLayout.initial (layout : PcLayout) (point : Point) (process : Process 
     (args : List FullVal) :
     layout.state (State.initial point process args) = State.initial (layout.point point) process args :=
   rfl
+
+theorem PcLayout.state_rightInverse (layout inverse : PcLayout)
+    (points : ∀ modAtom pc, layout modAtom (inverse modAtom pc) = pc) (state : State World) :
+    layout.state (inverse.state state) = state := by
+  have handlers (modAtom : Nat) (handler : Handler) :
+      layout.handler modAtom (inverse.handler modAtom handler) = handler := by
+    cases handler
+    simp [PcLayout.handler, points]
+  have frames (frame : Frame) : layout.frame (inverse.frame frame) = frame := by
+    rcases frame with ⟨⟨modAtom, pc⟩, regs, stack, caught⟩
+    have restoredHandlers :
+        (stack.map (inverse.handler modAtom)).map (layout.handler modAtom) = stack := by
+      induction stack with
+      | nil => rfl
+      | cons handler rest ih => simp only [List.map_cons, handlers, ih]
+    cases caught with
+    | none => simp only [PcLayout.frame, PcLayout.point, points, restoredHandlers, Option.map_none]
+    | some value =>
+      obtain ⟨handler, exception⟩ := value
+      simp only [PcLayout.frame, PcLayout.point, points, restoredHandlers, handlers, Option.map_some]
+  have continuations (saved : Continuation) :
+      layout.continuation (inverse.continuation saved) = saved := by
+    cases saved
+    simp [PcLayout.continuation, frames]
+  have restoredStack :
+      (state.stack.map inverse.continuation).map layout.continuation = state.stack := by
+    induction state.stack with
+    | nil => rfl
+    | cons saved rest ih => simp only [List.map_cons, continuations, ih]
+  simp only [PcLayout.state, frames, restoredStack]
+
+/-- For a continuation-stack suffix, equality after relocation is the
+same as equality in the original layout. -/
+theorem PcLayout.stack_eq_of_suffix (layout : PcLayout) (before after : State World)
+    (suffix : ∃ discarded, before.stack = discarded ++ after.stack) :
+    (layout.state before).stack = (layout.state after).stack ↔ before.stack = after.stack := by
+  constructor
+  · intro mapped
+    have depth := congrArg List.length mapped
+    obtain ⟨discarded, popped⟩ := suffix
+    have lengthEq : before.stack.length = after.stack.length := by
+      simpa only [PcLayout.state, List.length_map] using depth
+    rw [popped, List.length_append] at lengthEq
+    cases discarded with
+    | nil => simpa only [List.nil_append] using popped
+    | cons first rest => simp only [List.length_cons] at lengthEq; omega
+  · intro same
+    exact congrArg (List.map layout.continuation) same
 
 theorem PcLayout.advance (layout : PcLayout) (state : State World)
     (adjacent : layout state.currentModule (state.frame.point.pc + 1) =
@@ -734,6 +782,12 @@ def rewriteBlock (pc : Nat → Nat) (read : Operand → Operand) : Block → Blo
   | .prim body => .prim { body with args := body.args.map read, failBlock := body.failBlock.map pc }
   | .control term => .control (rewriteControl pc read term)
 
+theorem rewriteBlock_local (pc : Nat → Nat) (read : Operand → Operand) (block : Block) :
+    ssaLocalBlock (rewriteBlock pc read block) = ssaLocalBlock block := by
+  cases block with
+  | prim _ => rfl
+  | control term => cases term <;> rfl
+
 namespace Compaction
 
 /-- The new address of an instruction counts the retained instructions
@@ -795,6 +849,63 @@ theorem position_next (keep : Nat → Bool) (pc : Nat) :
         (if keep (pc + 1) then 1 else 0)
     rw [ih]
     omega
+
+private theorem position_omitted_prefix (keep : Nat → Bool) (start count : Nat)
+    (omitted : ∀ i < count, keep (start + i) = false) :
+    position keep (start + count) = position keep start := by
+  induction count with
+  | zero => rfl
+  | succ count ih =>
+    have first : ∀ i < count, keep (start + i) = false :=
+      fun i inPrefix => omitted i (Nat.lt_trans inPrefix (Nat.lt_succ_self _))
+    change position keep (start + count + 1) = position keep start
+    simp only [position_next, omitted count (Nat.lt_succ_self _), Bool.false_eq_true, ite_false, Nat.add_zero]
+    exact ih first
+
+private theorem first_retained_after (keep : Nat → Bool) (start : Nat)
+    (existsLater : ∃ n, keep (start + n) = true) :
+    ∃ distance, keep (start + distance) = true ∧ ∀ i < distance, keep (start + i) = false := by
+  classical
+  let distance := Nat.find existsLater
+  refine ⟨distance, Nat.find_spec existsLater, ?_⟩
+  intro i earlier
+  cases found : keep (start + i) with
+  | false => rfl
+  | true => exact (Nat.not_le_of_gt earlier (Nat.find_min' existsLater found)).elim
+
+private theorem retained_after (keep : Nat → Bool) (start : Nat) (existsLater : ∃ n, keep (start + n) = true) :
+    ∃ pc, keep pc = true ∧ position keep pc = position keep start := by
+  obtain ⟨distance, retained, earlier⟩ := first_retained_after keep start existsLater
+  exact ⟨start + distance, retained, position_omitted_prefix keep start distance earlier⟩
+
+/-- Retaining all indices past the finite code ensures that every compacted
+point has a retained original representative. -/
+theorem retained_preimage (keep : Nat → Bool) (size : Nat)
+    (outside : ∀ pc, size ≤ pc → keep pc = true) (target : Nat) :
+    ∃ pc, keep pc = true ∧ position keep pc = target := by
+  have later (start : Nat) : ∃ n, keep (start + n) = true :=
+    ⟨size, outside _ (Nat.le_add_left _ _)⟩
+  induction target with
+  | zero => exact retained_after keep 0 (later 0)
+  | succ target ih =>
+    obtain ⟨pc, retained, atTarget⟩ := ih
+    obtain ⟨next, nextKept, nextPos⟩ := retained_after keep (pc + 1) (later (pc + 1))
+    exact ⟨next, nextKept, by simpa only [position_next, retained, ite_true, atTarget] using nextPos⟩
+
+theorem state_preimage (keep : Nat → Nat → Bool) (program : Program)
+    (outside : ∀ modAtom pc, (program.blocks modAtom).size ≤ pc → keep modAtom pc = true)
+    (target : State World) :
+    let layout : PcLayout := fun modAtom => position (keep modAtom)
+    ∃ source, keep source.currentModule source.frame.point.pc = true ∧ layout.state source = target := by
+  classical
+  let layout : PcLayout := fun modAtom => position (keep modAtom)
+  have found (modAtom pc : Nat) : ∃ original,
+      keep modAtom original = true ∧ layout modAtom original = pc :=
+    retained_preimage (keep modAtom) (program.blocks modAtom).size (outside modAtom) pc
+  let inverse : PcLayout := fun modAtom pc => (found modAtom pc).choose
+  refine ⟨inverse.state target, ?_, layout.state_rightInverse inverse ?_ target⟩
+  · exact (found target.currentModule target.frame.point.pc).choose_spec.1
+  · exact fun modAtom pc => (found modAtom pc).choose_spec.2
 
 theorem position_mono (keep : Nat → Bool) {lower upper : Nat} (ordered : lower ≤ upper) :
     position keep lower ≤ position keep upper := by
@@ -929,6 +1040,66 @@ theorem kept_step (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand �
       exact keptControl_step keep use runtime program state term retained lookup
         (sameReads (.control term) lookup)
 
+theorem kept_localPoint (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand → Operand)
+    (program : Program) (state : State World)
+    (retained : keep state.currentModule state.frame.point.pc = true) :
+    let layout : PcLayout := fun modAtom => position (keep modAtom)
+    ssaLocalPoint (apply keep use program) (layout.state state) = ssaLocalPoint program state := by
+  let layout : PcLayout := fun modAtom => position (keep modAtom)
+  have relocated :
+      ((apply keep use program).blocks (layout.state state).currentModule)[(layout.state state).frame.point.pc]? =
+        ((program.blocks state.currentModule)[state.frame.point.pc]?).map
+          (rewriteBlock (layout state.currentModule) (use state.currentModule state.frame.point.pc)) :=
+    apply_lookup keep use program state.currentModule state.frame.point.pc retained
+  change ssaLocalPoint (apply keep use program) (layout.state state) = ssaLocalPoint program state
+  simp only [ssaLocalPoint, relocated]
+  cases (program.blocks state.currentModule)[state.frame.point.pc]? with
+  | none => rfl
+  | some block => exact rewriteBlock_local _ _ block
+
+/-- A retained local point preserves the activation boundary even when
+relocation can identify distinct original continuation PCs. A local
+instruction may keep its stack or unwind to a proper suffix. -/
+theorem kept_localStep (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand → Operand)
+    (runtime : Runtime World) (program : Program) (state : State World)
+    (retained : keep state.currentModule state.frame.point.pc = true)
+    (sameReads : ∀ block, (program.blocks state.currentModule)[state.frame.point.pc]? = some block →
+      ∀ operand ∈ blockOperands block,
+        (use state.currentModule state.frame.point.pc operand).read state.frame.regs =
+          operand.read state.frame.regs) :
+    let layout : PcLayout := fun modAtom => position (keep modAtom)
+    ssaLocalStep runtime (apply keep use program) (layout.state state) =
+      layout.result (ssaLocalStep runtime program state) := by
+  classical
+  let layout : PcLayout := fun modAtom => position (keep modAtom)
+  have relocatedStep :
+      step runtime (apply keep use program) (layout.state state) = layout.result (step runtime program state) :=
+    kept_step keep use runtime program state retained sameReads
+  have relocatedPoint :
+      ssaLocalPoint (apply keep use program) (layout.state state) = ssaLocalPoint program state :=
+    kept_localPoint keep use program state retained
+  change ssaLocalStep runtime (apply keep use program) (layout.state state) =
+    layout.result (ssaLocalStep runtime program state)
+  simp only [ssaLocalStep, scopedStep, relocatedStep]
+  cases takes : step runtime program state with
+  | stuck | done | blocked => rfl
+  | next trace after =>
+    have scope :
+        ActivationLocal (ssaLocalPoint (apply keep use program)) (layout.state state) (layout.state after) ↔
+          ActivationLocal (ssaLocalPoint program) state after := by
+      constructor
+      · rintro ⟨localPoint, stack, moduleEq⟩
+        have sourceLocal := relocatedPoint.symm.trans localPoint
+        have suffix := fullStep_local_stack_suffix runtime program state sourceLocal takes
+        exact ⟨sourceLocal,
+          (layout.stack_eq_of_suffix state after suffix).mp stack,
+          moduleEq⟩
+      · rintro ⟨localPoint, stack, moduleEq⟩
+        exact ⟨relocatedPoint.trans localPoint, congrArg (List.map layout.continuation) stack, moduleEq⟩
+    by_cases activation : ActivationLocal (ssaLocalPoint program) state after
+    · simp only [PcLayout.result, ite_eq_left activation, ite_eq_left (scope.mpr activation)]
+    · simp only [PcLayout.result, ite_eq_right activation, ite_eq_right (mt scope.mp activation)]
+
 /-- The next original PC has the same compacted address when the current
 instruction is omitted. Any other frame or process component stays equal. -/
 theorem omitted_advance (keep : Nat → Nat → Bool) (state : State World)
@@ -965,6 +1136,31 @@ theorem replayOmitted (source : StepFn (State World)) (keep : Nat → Nat → Bo
     obtain ⟨ready, rest, validReady, sameProject, atModule, readyPc⟩ := ih middle validMiddle remaining
     refine ⟨ready, .cons step rest, validReady, sameProject.trans projected, atModule.trans sameModule, ?_⟩
     omega
+
+private theorem replayAdvances (source : StepFn (State World)) (keep : Nat → Nat → Bool)
+    (program : Program) (valid : State World → Prop)
+    (outside : ∀ modAtom pc, (program.blocks modAtom).size ≤ pc → keep modAtom pc = true)
+    (omissions : ∀ before, valid before → keep before.currentModule before.frame.point.pc = false →
+      source before = .next [] before.advance ∧ valid before.advance)
+    (state : State World) (validState : valid state) :
+    let layout : PcLayout := fun modAtom => position (keep modAtom)
+    ∃ distance ready, Segment source state distance [] ready ∧ valid ready ∧
+      layout.state ready = layout.state state ∧ keep ready.currentModule ready.frame.point.pc = true := by
+  let layout : PcLayout := fun modAtom => position (keep modAtom)
+  have someKept : ∃ distance, keep state.currentModule (state.frame.point.pc + distance) = true :=
+    ⟨(program.blocks state.currentModule).size, outside _ _ (Nat.le_add_left _ _)⟩
+  obtain ⟨distance, hereKept, earlierOmitted⟩ :=
+    first_retained_after (keep state.currentModule) state.frame.point.pc someKept
+  have erase (before : State World) (validBefore : valid before)
+      (omitted : keep before.currentModule before.frame.point.pc = false) :
+      ∃ after, source before = .next [] after ∧ valid after ∧
+        layout.state after = layout.state before ∧ after.currentModule = before.currentModule ∧
+        after.frame.point.pc = before.frame.point.pc + 1 := by
+    obtain ⟨takes, validAfter⟩ := omissions before validBefore omitted
+    exact ⟨before.advance, takes, validAfter, omitted_advance keep before omitted, rfl, rfl⟩
+  obtain ⟨ready, path, validReady, projected, sameModule, samePc⟩ :=
+    replayOmitted source keep layout.state valid erase distance state validState earlierOmitted
+  exact ⟨distance, ready, path, validReady, projected, by simpa only [sameModule, samePc] using hereKept⟩
 
 end Compaction
 
@@ -1038,29 +1234,13 @@ noncomputable def silentSimulation (keep : Nat → Nat → Bool) (use : Nat → 
   let layout : PcLayout := fun modAtom => position (keep modAtom)
   refine StutteringSimulation.ofSourceReplay layout.state valid ?_
   intro state validState
-  have someKept : ∃ distance, keep state.currentModule (state.frame.point.pc + distance) = true :=
-    ⟨(program.blocks state.currentModule).size, outside _ _ (Nat.le_add_left _ _)⟩
-  let distance := Nat.find someKept
-  have hereKept : keep state.currentModule (state.frame.point.pc + distance) = true :=
-    Nat.find_spec someKept
-  have earlierOmitted (i : Nat) (early : i < distance) :
-      keep state.currentModule (state.frame.point.pc + i) = false := by
-    cases kept : keep state.currentModule (state.frame.point.pc + i) with
-    | false => rfl
-    | true => exact (Nat.not_le_of_gt early (Nat.find_min' someKept kept)).elim
-  have erase (before : State World) (validBefore : valid before)
+  have advances (before : State World) (validBefore : valid before)
       (omitted : keep before.currentModule before.frame.point.pc = false) :
-      ∃ after, step runtime program before = .next [] after ∧ valid after ∧
-        layout.state after = layout.state before ∧ after.currentModule = before.currentModule ∧
-        after.frame.point.pc = before.frame.point.pc + 1 := by
+      step runtime program before = .next [] before.advance ∧ valid before.advance := by
     have takes := omissions before validBefore omitted
-    have validAfter : valid before.advance := by simpa only [takes] using closed before validBefore
-    exact ⟨before.advance, takes, validAfter, omitted_advance keep before omitted, rfl, rfl⟩
-  obtain ⟨ready, path, validReady, projected, sameModule, samePc⟩ :=
-    replayOmitted (step runtime program) keep layout.state valid erase distance state validState earlierOmitted
-  have retained : keep ready.currentModule ready.frame.point.pc = true := by
-    rw [sameModule, samePc]
-    exact hereKept
+    exact ⟨takes, by simpa only [takes] using closed before validBefore⟩
+  obtain ⟨distance, ready, path, validReady, projected, retained⟩ :=
+    replayAdvances (step runtime program) keep program valid outside advances state validState
   have matched := kept_step keep use runtime program ready retained (substitutions ready validReady retained)
   change step runtime (apply keep use program) (layout.state ready) =
     layout.result (step runtime program ready) at matched
@@ -1074,6 +1254,46 @@ noncomputable def silentSimulation (keep : Nat → Nat → Bool) (use : Nat → 
     exact ⟨by simpa only [takes, PcLayout.result] using matched, by simpa only [takes] using preserves⟩
   | done _ _ => simpa only [takes, PcLayout.result] using matched
   | stuck => simpa only [takes, PcLayout.result] using matched
+
+/-- When all omitted steps are silent advances and retained reads agree,
+compaction transfers the local reduction certificate to the new code. -/
+noncomputable def silentPreemption (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand → Operand)
+    (runtime : Runtime World) (program : Program)
+    (outside : ∀ modAtom pc, (program.blocks modAtom).size ≤ pc → keep modAtom pc = true)
+    (omissions : ∀ (before : State World), keep before.currentModule before.frame.point.pc = false →
+      ssaLocalStep runtime program before = .next [] before.advance)
+    (substitutions : ∀ (state : State World), keep state.currentModule state.frame.point.pc = true →
+      ∀ block, (program.blocks state.currentModule)[state.frame.point.pc]? = some block →
+        ∀ operand ∈ blockOperands block,
+          (use state.currentModule state.frame.point.pc operand).read state.frame.regs =
+            operand.read state.frame.regs)
+    (cert : PreemptionCertificate (ssaLocalStep runtime program)) :
+    PreemptionCertificate (ssaLocalStep runtime (apply keep use program)) := by
+  let layout : PcLayout := fun modAtom => position (keep modAtom)
+  let related := fun (target source : State World) => target = layout.state source
+  have covered (state : State World) : ∃ origin, related state origin := by
+    obtain ⟨origin, _, mapped⟩ := state_preimage keep program outside state
+    exact ⟨origin, mapped.symm⟩
+  refine .ofRelationalQuietReplay cert related covered (fun same => congrArg (·.process.reds) same.symm)
+    (fun _ => 0) 0 (fun _ => by simp) ?_
+  intro before trace after original takes quiet same
+  change before = layout.state original at same
+  subst before
+  obtain ⟨count, ready, path, _, projected, retained⟩ :=
+    replayAdvances (ssaLocalStep runtime program) keep program (fun _ => True) outside
+      (fun before _ dropped => ⟨omissions before dropped, trivial⟩) original trivial
+  have matched := kept_localStep keep use runtime program ready retained (substitutions ready retained)
+  change ssaLocalStep runtime (apply keep use program) (layout.state ready) =
+    layout.result (ssaLocalStep runtime program ready) at matched
+  rw [projected, takes] at matched
+  cases replay : ssaLocalStep runtime program ready with
+  | stuck | done | blocked => simp [replay, PcLayout.result] at matched
+  | next events sourceAfter =>
+    simp only [replay, PcLayout.result, TracedStep.next.injEq] at matched
+    obtain ⟨sameEvents, sameAfter⟩ := matched
+    exact ⟨count + 1, sourceAfter, sameAfter,
+      path.quiet_followed rfl replay (sameEvents ▸ quiet) cert.pointId cert.edges cert.checks,
+      fun impossible => (Nat.succ_ne_zero _ impossible).elim⟩
 
 end Compaction
 

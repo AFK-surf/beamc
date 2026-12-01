@@ -161,7 +161,7 @@ theorem substituteOperand_read (regs : RegFile) (redundant representative : Nat)
     cases index with
     | zero => rfl
     | succ slot =>
-      by_cases alias : slot = redundant <;> simp [substituteOperand, Operand.read, restoreAlias, alias]
+      by_cases sameSlot : slot = redundant <;> simp [substituteOperand, Operand.read, restoreAlias, sameSlot]
 
 theorem substituteOperands_read (regs : RegFile) (redundant representative : Nat)
     (args : List Operand) :
@@ -181,9 +181,9 @@ theorem restoreAlias_effect {before after : RegFile} {writes : List Nat}
       (restoreAlias after redundant representative) writes := by
   constructor
   · intro slot stable
-    by_cases alias : slot = redundant
-    · simpa only [restoreAlias, ite_eq_left alias] using effect.unchanged _ representativeStable
-    · simpa only [restoreAlias, ite_eq_right alias] using effect.unchanged _ stable
+    by_cases sameSlot : slot = redundant
+    · simpa only [restoreAlias, ite_eq_left sameSlot] using effect.unchanged _ representativeStable
+    · simpa only [restoreAlias, ite_eq_right sameSlot] using effect.unchanged _ stable
   · intro slot written
     have different : slot ≠ redundant := fun same => redundantStable (same ▸ written)
     simpa only [restoreAlias, ite_eq_right different] using effect.defined slot written
@@ -202,10 +202,10 @@ theorem erase_duplicate (runtime : Runtime World) (state : State World)
   have restored : state.frame.regs.write redundant result =
       restoreAlias state.frame.regs redundant representative := by
     funext slot
-    by_cases alias : slot = redundant
+    by_cases sameSlot : slot = redundant
     · subst slot
       simp [RegFile.write, restoreAlias, cached]
-    · simp [RegFile.write, restoreAlias, alias, Ne.symm alias]
+    · simp [RegFile.write, restoreAlias, sameSlot, Ne.symm sameSlot]
   simp only [execPrim, reads, replay, bindResults]
   change TracedStep.next [] (state.advance.withRegs (state.frame.regs.write redundant result)) = _
   rw [restored]

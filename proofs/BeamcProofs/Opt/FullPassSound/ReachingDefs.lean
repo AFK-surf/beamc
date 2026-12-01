@@ -508,10 +508,10 @@ theorem execPrim_sideExit_effect (runtime : Runtime World) (s : State World) (bo
     obtain ⟨_, rfl⟩ := takes
     exact ⟨rfl, RegisterEffect.nil _⟩
 
-private theorem unwind_stack_length_le (process : Process World) (exc : Exception)
+private theorem unwind_stack_suffix (process : Process World) (exc : Exception)
     (frame : Frame) (stack : List Continuation)
     (takes : unwind process exc frame stack = .next trace after) :
-    after.stack.length ≤ stack.length := by
+    ∃ discarded, stack = discarded ++ after.stack := by
   induction stack generalizing frame with
   | nil =>
     cases handlers : frame.handlers with
@@ -519,17 +519,26 @@ private theorem unwind_stack_length_le (process : Process World) (exc : Exceptio
     | cons handler rest =>
       simp only [unwind, handlers, TracedStep.next.injEq] at takes
       obtain ⟨_, rfl⟩ := takes
-      exact Nat.le_refl _
+      exact ⟨[], rfl⟩
   | cons caller rest ih =>
     cases handlers : frame.handlers with
     | nil =>
       have popped : unwind process exc caller.frame rest = .next trace after := by
         simpa only [unwind, handlers] using takes
-      exact Nat.le_succ_of_le (ih caller.frame popped)
+      obtain ⟨discarded, remains⟩ := ih caller.frame popped
+      exact ⟨caller :: discarded, congrArg (caller :: ·) remains⟩
     | cons handler restHandlers =>
       simp only [unwind, handlers, TracedStep.next.injEq] at takes
       obtain ⟨_, rfl⟩ := takes
-      exact Nat.le_refl _
+      exact ⟨[], rfl⟩
+
+private theorem unwind_stack_length_le (process : Process World) (exc : Exception)
+    (frame : Frame) (stack : List Continuation)
+    (takes : unwind process exc frame stack = .next trace after) :
+    after.stack.length ≤ stack.length := by
+  obtain ⟨_, remaining⟩ := unwind_stack_suffix process exc frame stack takes
+  rw [remaining, List.length_append]
+  omega
 
 /-- A raise that stays in its activation only transfers control to a handler
 in the active frame. The landing pad commits the exception's registers on
@@ -830,6 +839,171 @@ theorem FunctionCfg.ofProgram_step (runtime : Runtime World) (program : Program)
       simp only [ssaLocalPoint, block, Option.any_some] at scope
       simpa only [FunctionCfg.edge, FunctionCfg.ofProgram, lookup] using
         execTerm_on_successor runtime program before term scope handlers actual stack.symm
+
+private def stackSuffixResult (before : List Continuation) : TracedStep (State World) → Prop
+  | .next _ after => ∃ discarded, before = discarded ++ after.stack
+  | _ => True
+
+private theorem stackSuffix_prepend (before : List Continuation) (trace : Trace)
+    (result : TracedStep (State World)) :
+    stackSuffixResult before (result.prepend trace) ↔ stackSuffixResult before result := by
+  cases result <;> rfl
+
+private theorem stackSuffix_raise (state : State World) (exception : Exception) :
+    stackSuffixResult state.stack (state.raise exception) := by
+  cases takes : state.raise exception with
+  | next trace after => exact unwind_stack_suffix state.process exception state.frame state.stack takes
+  | stuck | done | blocked => trivial
+
+private theorem stackSuffix_jump (runtime : Runtime World) (state : State World) (pc : Nat) :
+    stackSuffixResult state.stack (jump runtime state pc) := by
+  unfold jump
+  split
+  · rw [State.charge]
+    cases Spec.charge runtime.sliceReds state.process.reds 1
+    exact ⟨[], rfl⟩
+  · exact ⟨[], rfl⟩
+
+private theorem stackSuffix_prim (runtime : Runtime World) (state : State World) (body : PrimBlock) :
+    stackSuffixResult state.stack (execPrim runtime state body) := by
+  unfold execPrim
+  cases inputs : body.args.mapM (Operand.read state.frame.regs) with
+  | none => trivial
+  | some args =>
+    simp only
+    cases evaluates : body.op.eval runtime state.currentModule state.process args with
+    | malformed => simp only [stackSuffixResult]
+    | values results process trace =>
+      simp only
+      cases bound : bindResults state.frame.regs body.replacements results with
+      | none => simp only [stackSuffixResult]
+      | some regs =>
+        simp only
+        exact ⟨[], rfl⟩
+    | failed exception process trace =>
+      simp only
+      rw [stackSuffix_prepend]
+      let next := { state with process }
+      cases body.failBlock with
+      | none => exact stackSuffix_raise next exception
+      | some target => exact stackSuffix_jump runtime next target
+
+private theorem stackSuffix_edge (runtime : Runtime World) (state : State World) (edge : Edge) :
+    stackSuffixResult state.stack (execEdge runtime state edge) := by
+  unfold execEdge
+  split
+  · trivial
+  · exact stackSuffix_jump runtime _ _
+
+private theorem stackSuffix_popHandler (state : State World) (slot : Nat) (kind : HandlerKind) :
+    stackSuffixResult state.stack (match state.frame.handlers with
+    | handler :: rest =>
+      if handler.slot == slot && handler.kind == kind then
+        .next [] { state.advance with frame := { state.advance.frame with handlers := rest } }
+      else .stuck
+    | [] => .stuck) := by
+  cases state.frame.handlers with
+  | nil => trivial
+  | cons handler rest =>
+    by_cases installed : (handler.slot == slot && handler.kind == kind) = true
+    · simp only [ite_eq_left installed]
+      exact ⟨[], rfl⟩
+    · simp only [ite_eq_right installed, stackSuffixResult]
+
+private theorem stackSuffix_wait (runtime : Runtime World) (state : State World) (pc : Nat)
+    (timeout : FullVal) : stackSuffixResult state.stack (waitTimeout runtime state pc timeout) := by
+  unfold waitTimeout
+  cases decoded : timeoutValue runtime timeout with
+  | none => exact stackSuffix_raise state _
+  | some duration =>
+    simp only
+    by_cases pending : state.process.mailbox.peek.isSome
+    · simp only [ite_eq_left pending]
+      exact stackSuffix_jump runtime state pc
+    · simp only [ite_eq_right pending]
+      by_cases immediate : duration = some 0
+      · simp only [ite_eq_left immediate]
+        exact ⟨[], rfl⟩
+      · simp only [ite_eq_right immediate]
+        cases waited : runtime.wait state.process.world state.process.pid duration with
+        | mk outcome world =>
+          simp only [waited]
+          cases outcome with
+          | arrived messages =>
+            rw [stackSuffix_prepend]
+            exact stackSuffix_jump runtime _ pc
+          | timedOut =>
+            by_cases finite : duration.isSome
+            · simp only [ite_eq_left finite]
+              exact ⟨[], rfl⟩
+            · simp only [ite_eq_right finite, stackSuffixResult]
+          | blocked => trivial
+
+private theorem stackSuffix_control (runtime : Runtime World) (program : Program) (state : State World)
+    (term : Term) (localPoint : ssaLocalBlock (.control term) = true) :
+    stackSuffixResult state.stack (execTerm runtime program state term) := by
+  cases term <;> try contradiction
+  case branch pc => exact stackSuffix_jump runtime state pc
+  case condBr condition yes no =>
+    simp only [execTerm]
+    split
+    · exact stackSuffix_edge runtime state _
+    · trivial
+  case installHandler => exact ⟨[], rfl⟩
+  case removeTry slot => exact stackSuffix_popHandler state slot .tryHandler
+  case landingPad slot =>
+    change stackSuffixResult state.stack (tryCase state slot)
+    unfold tryCase
+    split
+    · split
+      · exact ⟨[], rfl⟩
+      · trivial
+    · trivial
+  case raiseTryClause =>
+    simp only [execTerm]
+    split
+    · exact stackSuffix_raise state _
+    · trivial
+  case finishCatch slot =>
+    change stackSuffixResult state.stack (catchEnd runtime state slot)
+    unfold catchEnd
+    split
+    · split
+      · exact ⟨[], rfl⟩
+      · trivial
+    · exact stackSuffix_popHandler state slot .catchHandler
+  case throwException =>
+    simp only [execTerm]
+    split
+    · exact stackSuffix_raise state _
+    · trivial
+  case recvWait pc timeout =>
+    simp only [execTerm]
+    split
+    · exact stackSuffix_wait runtime state pc _
+    · trivial
+  case checkReductions cost =>
+    simp only [execTerm, State.charge]
+    cases Spec.charge runtime.sliceReds state.process.reds cost
+    exact ⟨[], rfl⟩
+
+/-- A step at a non-call, non-return instruction can keep its continuation
+stack or discard frames during exception propagation. -/
+theorem fullStep_local_stack_suffix (runtime : Runtime World) (program : Program)
+    (state : State World) (localPoint : ssaLocalPoint program state = true)
+    (takes : step runtime program state = .next trace after) :
+    ∃ discarded, state.stack = discarded ++ after.stack := by
+  cases found : (program.blocks state.currentModule)[state.frame.point.pc]? with
+  | none => simp [ssaLocalPoint, found] at localPoint
+  | some block =>
+    have suffix : stackSuffixResult state.stack (step runtime program state) := by
+      simp only [step, found]
+      cases block with
+      | prim body => exact stackSuffix_prim runtime state body
+      | control term =>
+        exact stackSuffix_control runtime program state term (by simpa [ssaLocalPoint, found] using localPoint)
+    rw [takes] at suffix
+    exact suffix
 
 /-- A code interval and the argument slots supplied on entry. Logical
 lambda captures occupy additional argument slots after the call arguments. -/

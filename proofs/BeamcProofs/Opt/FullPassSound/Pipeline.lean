@@ -303,6 +303,17 @@ private theorem quietRun_same_endpoint {machine : Mach.RedsMachine} {before afte
   cases run
   rfl
 
+theorem Segment.quiet_followed {step : StepFn (State World)} {before ready after : State World}
+    {count : Nat} {earlier trace : Trace} (segment : Segment step before count earlier ready)
+    (silent : earlier = []) (last : step ready = .next trace after) (quiet : schedulerObs trace = none)
+    (pointId : State World → Nat) (edges : Nat → Nat → Prop) (checks : Nat → Prop) :
+    QuietRun (reductionMachine step pointId edges checks) (count + 1) before after := by
+  induction segment with
+  | nil => exact .succ ⟨trace, last, quiet⟩ (.zero _)
+  | cons first _ ih =>
+    obtain ⟨rfl, silentTail⟩ := List.append_eq_nil_iff.mp silent
+    exact .succ ⟨[], first, rfl⟩ (ih silentTail last)
+
 /-- Transfer a source scheduler certificate across relocated states. A
 target-only quiet step decreases the bounded local phase, so it cannot
 delay the next source reduction indefinitely. -/
