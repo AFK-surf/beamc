@@ -993,14 +993,16 @@ enum CompareFrame {
     },
 }
 
-struct CompareStack {
-    inline: [MaybeUninit<CompareFrame>; 16],
+/// Pending work for an iterative term traversal. Shallow terms never reach the allocator.
+pub(crate) struct InlineStack<T: Copy> {
+    inline: [MaybeUninit<T>; 16],
     len: usize,
-    spill: Vec<CompareFrame>,
+    spill: Vec<T>,
 }
 
-impl CompareStack {
-    fn new() -> Self {
+impl<T: Copy> InlineStack<T> {
+    #[inline]
+    pub(crate) fn new() -> Self {
         Self {
             inline: [MaybeUninit::uninit(); 16],
             len: 0,
@@ -1009,7 +1011,7 @@ impl CompareStack {
     }
 
     #[inline]
-    fn push(&mut self, frame: CompareFrame) {
+    pub(crate) fn push(&mut self, frame: T) {
         if self.len < self.inline.len() {
             self.inline[self.len].write(frame);
             self.len += 1;
@@ -1019,14 +1021,7 @@ impl CompareStack {
     }
 
     #[inline]
-    fn push_pair(&mut self, a: Eterm, b: Eterm, exact: bool) {
-        if a != b {
-            self.push(CompareFrame::Pair(a, b, exact));
-        }
-    }
-
-    #[inline]
-    fn pop(&mut self) -> Option<CompareFrame> {
+    pub(crate) fn pop(&mut self) -> Option<T> {
         if let Some(last) = self.spill.pop() {
             Some(last)
         } else if self.len > 0 {
@@ -1035,6 +1030,17 @@ impl CompareStack {
             Some(unsafe { self.inline[self.len].assume_init_read() })
         } else {
             None
+        }
+    }
+}
+
+type CompareStack = InlineStack<CompareFrame>;
+
+impl CompareStack {
+    #[inline]
+    fn push_pair(&mut self, a: Eterm, b: Eterm, exact: bool) {
+        if a != b {
+            self.push(CompareFrame::Pair(a, b, exact));
         }
     }
 
@@ -1331,90 +1337,173 @@ fn hash_atom_into(mut h: u64, id: u32) -> u64 {
     mix(h, n.len() as u64)
 }
 
+#[inline]
+fn hash_immed(h: u64, term: Eterm) -> u64 {
+    if term.is_atom() {
+        hash_atom_into(h, term.atom_id())
+    } else {
+        mix(h, term.0)
+    }
+}
+
+#[derive(Clone, Copy)]
 enum HashFrame {
     Term(Eterm),
-    MapAfterKey {
-        base_h: u64,
+    Terms(&'static [u64]),
+    MapEntries(crate::map::NodeEntries),
+    MapValue(Eterm),
+    MapPair(u64),
+    // Pair hashes are combined without depending on entry order or HAMT shape.
+    // Save the enclosing map's partial sum while hashing this nested map.
+    MapEnd {
+        base: u64,
         size: u64,
-        acc: u64,
-        pairs: Vec<(Eterm, Eterm)>,
-        val: Eterm,
-    },
-    MapAfterVal {
-        base_h: u64,
-        size: u64,
-        acc: u64,
-        pairs: Vec<(Eterm, Eterm)>,
-        hk: u64,
+        outer_acc: u64,
     },
 }
 
+#[inline]
+fn schedule_hash_terms(stack: &mut InlineStack<HashFrame>, words: &'static [u64]) -> Option<Eterm> {
+    let (&first, rest) = words.split_first()?;
+    if !rest.is_empty() {
+        stack.push(HashFrame::Terms(rest));
+    }
+    Some(Eterm(first))
+}
+
+#[inline]
+fn hash_bitstring(h: u64, term: Eterm) -> u64 {
+    let (base, off, bits) = crate::binary::parts(term);
+    let mut h = mix(mix(h, abi::HDR_HEAP_BIN), bits);
+    if bits == 0 {
+        return h;
+    }
+    if off.is_multiple_of(8) {
+        // SAFETY: parts identifies a live binary and these bytes lie wholly within its view.
+        let bytes = unsafe {
+            core::slice::from_raw_parts(base.add((off / 8) as usize), (bits / 8) as usize)
+        };
+        let (words, tail) = bytes.as_chunks::<8>();
+        for &word in words {
+            h = mix(h, u64::from_le_bytes(word));
+        }
+        if !tail.is_empty() || !bits.is_multiple_of(8) {
+            let mut word = [0; 8];
+            word[..tail.len()].copy_from_slice(tail);
+            let remaining = (bits % 8) as u32;
+            if remaining != 0 {
+                let last =
+                    crate::binary::read_bits(base, off + bits - u64::from(remaining), remaining);
+                word[tail.len()] = (last << (8 - remaining)) as u8;
+            }
+            h = mix(h, u64::from_le_bytes(word));
+        }
+    } else {
+        let mut i = 0;
+        while i < bits {
+            let n = (bits - i).min(64) as u32;
+            let word = crate::binary::read_bits(base, off + i, n) << (64 - n);
+            h = mix(h, u64::from_le_bytes(word.to_be_bytes()));
+            i += u64::from(n);
+        }
+    }
+    h
+}
+
 /// Structural 64-bit hash: equal (`=:=`) terms hash equally regardless of heap location.
-/// Strictly iterative on a heap work stack so arbitrary nesting depth never overflows the OS stack.
+/// The explicit work stack spills for deep terms, so nesting cannot overflow the OS stack.
 pub fn hash_term(t: Eterm, seed: u64) -> u64 {
     let init = seed ^ 0xA076_1D64_78BD_642F;
+    if t.is_immed() {
+        return hash_immed(init, t);
+    }
+    hash_compound(t, init)
+}
+
+fn hash_compound(t: Eterm, init: u64) -> u64 {
+    use crate::map::{node_entries, NodeEntries};
+
     let mut h = init;
-    let mut stack: Vec<HashFrame> = Vec::new();
+    let mut map_acc = 0u64;
+    let mut stack = InlineStack::new();
     let mut cur = Some(t);
     loop {
         let term = match cur.take() {
             Some(x) => x,
             None => match stack.pop() {
                 Some(HashFrame::Term(x)) => x,
-                Some(HashFrame::MapAfterKey {
-                    base_h,
-                    size,
-                    acc,
-                    pairs,
-                    val,
-                }) => {
-                    let hk = h;
-                    stack.push(HashFrame::MapAfterVal {
-                        base_h,
-                        size,
-                        acc,
-                        pairs,
-                        hk,
-                    });
-                    h = init;
-                    cur = Some(val);
+                Some(HashFrame::Terms(words)) => {
+                    cur = schedule_hash_terms(&mut stack, words);
                     continue;
                 }
-                Some(HashFrame::MapAfterVal {
-                    base_h,
-                    size,
-                    mut acc,
-                    mut pairs,
-                    hk,
-                }) => {
-                    let hv = h;
-                    acc = acc.wrapping_add(
-                        (hk ^ hv.rotate_left(17)).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                Some(HashFrame::MapEntries(entries)) => {
+                    let (key, value) = match entries {
+                        NodeEntries::Flat(keys, values) => {
+                            let (Some((&k, keys)), Some((&v, values))) =
+                                (keys.split_first(), values.split_first())
+                            else {
+                                continue;
+                            };
+                            if !keys.is_empty() {
+                                stack.push(HashFrame::MapEntries(NodeEntries::Flat(keys, values)));
+                            }
+                            (Eterm(k), Eterm(v))
+                        }
+                        NodeEntries::Collision(entries) => {
+                            let Some((&[k, v], rest)) = entries.split_first() else {
+                                continue;
+                            };
+                            if !rest.is_empty() {
+                                stack.push(HashFrame::MapEntries(NodeEntries::Collision(rest)));
+                            }
+                            (Eterm(k), Eterm(v))
+                        }
+                        NodeEntries::Children(children) => {
+                            let Some((&child, rest)) = children.split_first() else {
+                                continue;
+                            };
+                            if !rest.is_empty() {
+                                stack.push(HashFrame::MapEntries(NodeEntries::Children(rest)));
+                            }
+                            let child = Eterm(child);
+                            if !child.is_cons() {
+                                stack.push(HashFrame::MapEntries(node_entries(child)));
+                                continue;
+                            }
+                            (child.head(), child.tail())
+                        }
+                    };
+                    stack.push(HashFrame::MapValue(value));
+                    h = init;
+                    cur = Some(key);
+                    continue;
+                }
+                Some(HashFrame::MapValue(value)) => {
+                    stack.push(HashFrame::MapPair(h));
+                    h = init;
+                    cur = Some(value);
+                    continue;
+                }
+                Some(HashFrame::MapPair(key_hash)) => {
+                    map_acc = map_acc.wrapping_add(
+                        (key_hash ^ h.rotate_left(17)).wrapping_mul(0x9E37_79B9_7F4A_7C15),
                     );
-                    if let Some((k, v)) = pairs.pop() {
-                        stack.push(HashFrame::MapAfterKey {
-                            base_h,
-                            size,
-                            acc,
-                            pairs,
-                            val: v,
-                        });
-                        h = init;
-                        cur = Some(k);
-                    } else {
-                        h = base_h ^ acc ^ size;
-                    }
+                    continue;
+                }
+                Some(HashFrame::MapEnd {
+                    base,
+                    size,
+                    outer_acc,
+                }) => {
+                    h = base ^ map_acc ^ size;
+                    map_acc = outer_acc;
                     continue;
                 }
                 None => return h,
             },
         };
         if term.is_immed() {
-            if term.is_atom() {
-                h = hash_atom_into(h, term.atom_id());
-            } else {
-                h = mix(h, term.0);
-            }
+            h = hash_immed(h, term);
             continue;
         }
         if term.is_cons() {
@@ -1425,11 +1514,7 @@ pub fn hash_term(t: Eterm, seed: u64) -> u64 {
                 let hd = list.head();
                 let tl = list.tail();
                 if hd.is_immed() {
-                    if hd.is_atom() {
-                        h = hash_atom_into(h, hd.atom_id());
-                    } else {
-                        h = mix(h, hd.0);
-                    }
+                    h = hash_immed(h, hd);
                     if tl.is_cons() {
                         list = tl;
                         continue;
@@ -1449,13 +1534,7 @@ pub fn hash_term(t: Eterm, seed: u64) -> u64 {
         match st {
             abi::HDR_TUPLE | abi::HDR_EXPORT => {
                 h = mix(h, st | ((term.arity() as u64) << 8));
-                let payload = term.payload();
-                if let Some((&first, rest)) = payload.split_first() {
-                    for &w in rest.iter().rev() {
-                        stack.push(HashFrame::Term(Eterm(w)));
-                    }
-                    cur = Some(Eterm(first));
-                }
+                cur = schedule_hash_terms(&mut stack, term.payload());
             }
             abi::HDR_EXT_PID => {
                 let (node, id, serial, creation) = ext_pid_parts(term);
@@ -1503,20 +1582,14 @@ pub fn hash_term(t: Eterm, seed: u64) -> u64 {
             abi::HDR_MAP => {
                 let n = crate::map::size(term);
                 h = mix(h, st | ((n as u64) << 8));
-                let mut pairs = Vec::with_capacity(n);
-                crate::map::for_each(term, &mut |k, v| pairs.push((k, v)));
-                if let Some((k, v)) = pairs.pop() {
-                    stack.push(HashFrame::MapAfterKey {
-                        base_h: h,
+                if n != 0 {
+                    stack.push(HashFrame::MapEnd {
+                        base: h,
                         size: n as u64,
-                        acc: 0,
-                        pairs,
-                        val: v,
+                        outer_acc: map_acc,
                     });
-                    h = init;
-                    cur = Some(k);
-                } else {
-                    h ^= 0;
+                    stack.push(HashFrame::MapEntries(node_entries(term)));
+                    map_acc = 0;
                 }
             }
             abi::HDR_FUN => {
@@ -1525,25 +1598,10 @@ pub fn hash_term(t: Eterm, seed: u64) -> u64 {
                 h = hash_atom_into(h, Eterm(fe.module).atom_id());
                 h = mix(h, ((fe.index as u64) << 32) | fe.uniq as u64);
                 h = mix(h, fe.code as u64);
-                let free = &term.payload()[1..];
-                if let Some((&first, rest)) = free.split_first() {
-                    for &w in rest.iter().rev() {
-                        stack.push(HashFrame::Term(Eterm(w)));
-                    }
-                    cur = Some(Eterm(first));
-                }
+                cur = schedule_hash_terms(&mut stack, &term.payload()[1..]);
             }
             abi::HDR_REFC_BIN | abi::HDR_HEAP_BIN | abi::HDR_SUB_BIN => {
-                // Canonical hash independent of heap/refc/sub-binary representation.
-                let bits = crate::binary::bit_size(term);
-                let bytes = crate::binary::to_bytes(term);
-                h = mix(h, abi::HDR_HEAP_BIN);
-                h = mix(h, bits);
-                for chunk in bytes.chunks(8) {
-                    let mut w = [0u8; 8];
-                    w[..chunk.len()].copy_from_slice(chunk);
-                    h = mix(h, u64::from_le_bytes(w));
-                }
+                h = hash_bitstring(h, term);
             }
             abi::HDR_RESOURCE_BIN => {
                 let resource = term.word(0) as *const crate::nif::resource::ResourceHdr;
@@ -1899,6 +1957,62 @@ impl fmt::Display for Eterm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bitstring_hash_matches_packed_byte_hash() {
+        use crate::{binary, heap};
+        let mut arena = heap::HeapFrag::new();
+        let contents: Vec<_> = (0..104).map(|n| (n * 127 + 51) as u8).collect();
+        let backing = heap::make_binary(&mut arena, &contents);
+        let seed = 17;
+        for off in 0..16 {
+            for bits in [0, 1, 7, 8, 9, 56, 63, 64, 65, 127, 128, 129, 643] {
+                let view = heap::make_sub_binary(&mut arena, backing, off, bits);
+                let packed = binary::to_bytes(view);
+                let mut expected = mix(mix(seed ^ 0xA076_1D64_78BD_642F, abi::HDR_HEAP_BIN), bits);
+                for chunk in packed.chunks(8) {
+                    let mut word = [0; 8];
+                    word[..chunk.len()].copy_from_slice(chunk);
+                    expected = mix(expected, u64::from_le_bytes(word));
+                }
+                assert_eq!(hash_term(view, seed), expected, "offset {off}, size {bits}");
+            }
+        }
+    }
+
+    #[test]
+    fn hash_deep_maps_and_hamt_entries() {
+        use crate::{heap, map};
+        let mut arena = heap::HeapFrag::new();
+        let key = Eterm::small(42);
+        let seed = 17;
+        let init = seed ^ 0xA076_1D64_78BD_642F;
+        let mut nested = Eterm::small(0);
+        let mut expected = hash_term(nested, seed);
+        for _ in 0..200_000 {
+            nested = map::from_pairs(&mut arena, &[(key, nested)]);
+            let pair = (hash_term(key, seed) ^ expected.rotate_left(17))
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            expected = mix(init, abi::HDR_MAP | 1 << 8) ^ pair ^ 1;
+        }
+        assert_eq!(hash_term(nested, seed), expected);
+
+        let pairs: Vec<_> = (0..127)
+            .map(|i| (Eterm::small(i), Eterm::small(-i)))
+            .collect();
+        let hamt = map::from_pairs(&mut arena, &pairs);
+        assert!(map::flat_parts(hamt).is_none());
+        let base = mix(init, abi::HDR_MAP | (pairs.len() as u64) << 8);
+        let pairs_hash = pairs.iter().fold(0u64, |sum, &(k, v)| {
+            let h = (hash_term(k, seed) ^ hash_term(v, seed).rotate_left(17))
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            sum.wrapping_add(h)
+        });
+        assert_eq!(
+            hash_term(hamt, seed),
+            base ^ pairs_hash ^ pairs.len() as u64
+        );
+    }
 
     #[test]
     fn map_comparison_preserves_key_order_and_exactness() {
