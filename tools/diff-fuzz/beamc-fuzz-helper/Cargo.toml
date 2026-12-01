@@ -1,0 +1,9 @@
+[workspace]
+
+[package]
+name = "beamc-fuzz-helper"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+beamc-core = { path = "../../../crates/beamc-core" }

@@ -10,7 +10,7 @@ open Spec
 open Spec.Mach (CompilerCorrect LTS)
 
 def x86Init (addr : Nat → Nat) (m : MState) : X86St :=
-  ⟨addr m.pc, m.regs, m.flags.elim ⟨false, false, false, false, none⟩ (fun (a, b) => x86SubFlags a b), m.mem⟩
+  ⟨addr m.pc, m.regs, m.flags.elim ⟨none, none, false, none, none⟩ (fun (a, b) => x86SubFlags a b), m.mem⟩
 
 theorem x86Init_match (addr : Nat → Nat) (m : MState) (hclear : m.mulOverflow = none) :
     X86Match addr m (x86Init addr m) := by

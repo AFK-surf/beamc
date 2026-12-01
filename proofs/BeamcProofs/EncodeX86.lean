@@ -102,11 +102,12 @@ def modrm (rex : BitVec 4) : List (BitVec 8) → Option (BitVec 4 × RM × List 
       | d0 :: d1 :: d2 :: d3 :: r' => some (reg, .rip (le32val d0 d1 d2 d3), r')
       | _ => none
     else
-      -- base register: from a SIB byte without index when `r/m = 100`
+      -- base register: from a SIB byte without index (`REX.X = 0`, index = `100`) when `r/m = 100`
       let sib : Option (BitVec 3 × List (BitVec 8)) :=
         if m &&& 0x07#8 = 0x04#8 then
           match r with
-          | s :: r' => if s &&& 0x38#8 = 0x20#8 then some (s.extractLsb' 0 3, r') else none
+          | s :: r' =>
+            if !rex.getLsbD 1 ∧ s &&& 0x38#8 = 0x20#8 then some (s.extractLsb' 0 3, r') else none
           | [] => none
         else some (m.extractLsb' 0 3, r)
       match sib with
@@ -121,6 +122,7 @@ def modrm (rex : BitVec 4) : List (BitVec 8) → Option (BitVec 4 × RM × List 
           match r with
           | d0 :: d1 :: d2 :: d3 :: r' => some (reg, .mem base (le32val d0 d1 d2 d3), r')
           | _ => none
+        else if b = 5#3 then none
         else some (reg, .mem base 0, r)
   | [] => none
 
@@ -519,11 +521,17 @@ theorem decode_plusR (b : BitVec 8) (imm : List (BitVec 8))
   decode_with hB
   simp [hB]
 
+theorem rex_x_false {rx : BitVec 8} (h : rx &&& 0xFA#8 = 0x48#8) :
+    (rx.setWidth 4).getLsbD 1 = false := by
+  have := congrArg (·.getLsbD 1) h
+  simp [BitVec.getLsbD_and] at this
+  simp [BitVec.getLsbD_setWidth, this]
+
 /-- `REX.W op /r` with any memory form `beamc` emits: `[base]` (`mod = 00`, `r/m ≠ 101`),
-`[base + disp8]`, `[base + disp32]`, each with the no-index SIB byte `0x24` when the low base
-bits are `100` (`rsp`/`r12`). -/
+`[base + disp8]`, `[base + disp32]`, each with the no-index SIB byte `0x24` (`REX.X = 0`)
+when the low base bits are `100` (`rsp`/`r12`). -/
 theorem decode_rex_op_mem_any (rx op m : BitVec 8) (sib disp : List (BitVec 8))
-    (hR : rx &&& 0xF8#8 = 0x48#8)
+    (hR : rx &&& 0xFA#8 = 0x48#8)
     (hop : op &&& 0xFF#8 ≠ 0x0F#8) (hk : kind true [op] = some (.modrm 0))
     (hsib : (m &&& 0x07#8 = 0x04#8 ∧ sib = [0x24#8]) ∨ (¬ (m &&& 0x07#8 = 0x04#8) ∧ sib = []))
     (hM : (m &&& 0xC0#8 = 0x00#8 ∧ ¬ (m &&& 0x07#8 = 0x05#8) ∧ disp = []) ∨
@@ -532,21 +540,31 @@ theorem decode_rex_op_mem_any (rx op m : BitVec 8) (sib disp : List (BitVec 8))
     decodeX86 ([rx, op, m] ++ sib ++ disp) = some ⟨0#8, true, [op],
       (rx.setWidth 4).extractLsb' 2 1 ++ m.extractLsb' 3 3,
       some (.mem ((rx.setWidth 4).extractLsb' 0 1 ++ m.extractLsb' 0 3) (dispVal disp)), []⟩ := by
-  have hw := rex_w_bit hR
+  have hR8 : rx &&& 0xF8#8 = 0x48#8 := by
+    have : rx &&& 0xF8#8 = (rx &&& 0xFA#8) &&& 0xF8#8 := by bitblast
+    rw [this, hR]; rfl
+  have hw := rex_w_bit hR8
+  have hx := rex_x_false hR
   have h4 : ∀ (b : BitVec 8), b &&& 0x07#8 = 0x04#8 → b.extractLsb' 0 3 = 4#3 := by
     intro b hb
     rw [show b.extractLsb' 0 3 = (b &&& 0x07#8).extractLsb' 0 3 by bitblast, hb]; rfl
-  have h3 : ∀ (b : BitVec 8), ¬ (b &&& 0x07#8 = 0x04#8) → (b &&& 0x07#8 = 0x04#8) = False :=
-    fun _ h => eq_false h
+  have h5ne : ∀ (b : BitVec 8), ¬ (b &&& 0x07#8 = 0x05#8) → b.extractLsb' 0 3 ≠ 5#3 := by
+    intro b hb heq; apply hb
+    have h0 : b[0] = true := by simpa [BitVec.getLsbD_extractLsb', BitVec.getLsbD_eq_getElem] using congrArg (·.getLsbD 0) heq
+    have h1 : b[1] = false := by simpa [BitVec.getLsbD_extractLsb', BitVec.getLsbD_eq_getElem] using congrArg (·.getLsbD 1) heq
+    have h2 : b[2] = true := by simpa [BitVec.getLsbD_extractLsb', BitVec.getLsbD_eq_getElem] using congrArg (·.getLsbD 2) heq
+    apply BitVec.eq_of_getLsbD_eq; intro j hj
+    interval_cases j <;> simp [BitVec.getLsbD_and, BitVec.getLsbD_eq_getElem, h0, h1, h2]
   rcases hsib with ⟨hs, rfl⟩ | ⟨hs, rfl⟩ <;>
   rcases hM with ⟨hM, h5, rfl⟩ | ⟨hM, d, rfl⟩ | ⟨hM, d0, d1, d2, d3, rfl⟩
   all_goals
     simp only [decodeX86, List.cons_append, List.nil_append, List.append_nil]
-    decode_with2 hR, hM
-    simp (config := {decide := true}) only [hop, ite_false, ite_true, hw, hk, modrm, hs]
+    decode_with2 hR8, hM
+    simp (config := {decide := true}) only [hop, ite_false, ite_true, hw, hx, Bool.not_false,
+      hk, modrm, hs]
     decode_with hM
     try simp only [maskRest, h5, ite_false]
-    try simp only [hs, ite_true, ite_false]
+    try simp only [h5ne _ h5, ite_false]
     try simp (config := {decide := true}) only [ite_true, ite_false]
   all_goals simp [dispVal, h4, hs]
 

@@ -16,8 +16,7 @@ theorem x86_mul_ovf_block {bs : List Std.U8} {d r : Std.U8} (hd : d.val < 16) (h
       aluVal, effOp, MState.mulOvf] using hreg
   · simp [effOp, MState.mulOvf]
   · intro v hv
-    have he : mulOverflow64 (m.regs d.val) (m.regs r.val) = v := Option.some.inj hv
     simpa only [X86St.adv, X86St.alu, x86AluFlags, x86_reg4 d hd, x86_reg4 r hr, h.regs _ hd,
-      h.regs _ hr] using he
+      h.regs _ hr, effOp, MState.mulOvf] using hv
 
 end BeamcProofs.Sim

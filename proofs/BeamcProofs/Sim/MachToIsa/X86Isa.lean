@@ -11,51 +11,53 @@ namespace BeamcProofs.Sim
 
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec.Mach
 
-/-- The integer flags read by the modeled branches. CF records a borrow after subtraction. -/
+/-- The integer flags read by the modeled branches. CF records a borrow after subtraction.
+Flags left undefined by an instruction (such as `OF` after multi-bit shifts, `SF`/`ZF` after
+`imul`, and `PF` outside `UCOMISD`) are represented as `none`. -/
 structure X86Flags where
-  sf : Bool
-  zf : Bool
+  sf : Option Bool
+  zf : Option Bool
   cf : Bool
-  overflow : Bool
+  overflow : Option Bool
   parity : Option Bool
   deriving DecidableEq
 
 def x86SubFlags (a b : BitVec 64) : X86Flags :=
   let f := subFlags a b
-  ⟨f.n, f.z, !f.c, f.v, none⟩
+  ⟨some f.n, some f.z, !f.c, some f.v, none⟩
 
 def x86AluFlags (op : mach.AluOp) (a b : BitVec 64) : X86Flags :=
   let r := aluVal op a b
   match op with
-  | .Add => let f := addFlags a b; ⟨f.n, f.z, f.c, f.v, none⟩
+  | .Add => let f := addFlags a b; ⟨some f.n, some f.z, f.c, some f.v, none⟩
   | .Sub => x86SubFlags a b
-  | .Mul => let ov := mulOverflow64 a b; ⟨false, false, ov, ov, none⟩
-  | _ => ⟨r.msb, decide (r = 0), false, false, none⟩
+  | .Mul => let ov := mulOverflow64 a b; ⟨none, none, ov, some ov, none⟩
+  | _ => ⟨some r.msb, some (decide (r = 0)), false, some false, none⟩
 
 /-- UCOMISD writes ZF/PF/CF and clears OF/SF. -/
 def x86FloatFlags : F64.Comparison → X86Flags
-  | .less => ⟨false, false, true, false, some false⟩
-  | .equal => ⟨false, true, false, false, some false⟩
-  | .greater => ⟨false, false, false, false, some false⟩
-  | .unordered => ⟨false, true, true, false, some true⟩
+  | .less => ⟨some false, some false, true, some false, some false⟩
+  | .equal => ⟨some false, some true, false, some false, some false⟩
+  | .greater => ⟨some false, some false, false, some false, some false⟩
+  | .unordered => ⟨some false, some true, true, some false, some true⟩
 
-/-- Parity is observed after UCOMISD, where it encodes an unordered comparison. -/
+/-- Evaluate an x86-64 condition code; returns `none` whenever a required flag is undefined. -/
 def x86CondHolds (f : X86Flags) (cc : BitVec 8) : Option Bool :=
   match cc.toNat with
-  | 0 => some f.overflow
-  | 1 => some (!f.overflow)
+  | 0 => f.overflow
+  | 1 => f.overflow.map (! ·)
   | 2 => some f.cf
   | 3 => some (!f.cf)
-  | 4 => some f.zf
-  | 5 => some (!f.zf)
-  | 6 => some (f.cf || f.zf)
-  | 7 => some (!f.cf && !f.zf)
+  | 4 => f.zf
+  | 5 => f.zf.map (! ·)
+  | 6 => f.zf.map (f.cf || ·)
+  | 7 => f.zf.map (!f.cf && ! ·)
   | 10 => f.parity
   | 11 => f.parity.map (! ·)
-  | 12 => some (!(f.sf == f.overflow))
-  | 13 => some (f.sf == f.overflow)
-  | 14 => some (f.zf || !(f.sf == f.overflow))
-  | 15 => some (!f.zf && f.sf == f.overflow)
+  | 12 => do let sf ← f.sf; let ov ← f.overflow; some (!(sf == ov))
+  | 13 => do let sf ← f.sf; let ov ← f.overflow; some (sf == ov)
+  | 14 => do let zf ← f.zf; let sf ← f.sf; let ov ← f.overflow; some (zf || !(sf == ov))
+  | 15 => do let zf ← f.zf; let sf ← f.sf; let ov ← f.overflow; some (!zf && sf == ov)
   | _ => none
 
 theorem x86_cond_sub (c : mach.Cond) (a b : BitVec 64) (r : Bool)
@@ -105,11 +107,13 @@ def X86St.shift (s : X86St) (op : mach.ShiftOp) (d : BitVec 4) (amt : BitVec 8) 
     let cf := match op with
       | .Shl => a.getLsbD (64 - n)
       | _ => a.getLsbD (n - 1)
-    let ov := n == 1 && (match op with
-      | .Shl => r.msb != cf
-      | .Shr => a.msb
-      | .Sar => false)
-    { s.write d r with flags := ⟨r.msb, decide (r = 0), cf, ov, none⟩ }
+    let ov : Option Bool :=
+      if n = 1 then some (match op with
+        | .Shl => r.msb != cf
+        | .Shr => a.msb
+        | .Sar => false)
+      else none
+    { s.write d r with flags := ⟨some r.msb, some (decide (r = 0)), cf, ov, none⟩ }
 
 def X86St.alu (s : X86St) (op : mach.AluOp) (d : BitVec 4) (b : BitVec 64) : X86St :=
   let a := s.r d.toNat
@@ -123,8 +127,13 @@ def x86Target (pc size : Nat) (off : BitVec 32) : Option Nat :=
 def x86Imm (opcode : BitVec 8) (bytes : List (BitVec 8)) : Option (BitVec 64) :=
   match bytes with
   | [a] => if opcode = 0x83 then some (a.signExtend 64) else none
-  | [a, b, c, d] => if opcode = 0x81 || opcode = 0x69 then
+  | [a, b, c, d] => if opcode = 0x81 then
       some ((le32val a b c d).signExtend 64) else none
+  | _ => none
+
+def x86ImulImm (bytes : List (BitVec 8)) : Option (BitVec 64) :=
+  match bytes with
+  | [a, b, c, d] => some ((le32val a b c d).signExtend 64)
   | _ => none
 
 def x86RegAlu (op : mach.AluOp) (d s : BitVec 4) : Inst :=
@@ -167,7 +176,7 @@ inductive ExecX86 : Nat → X86St → Inst → X86St → Prop where
   | aluRI {n s op d v opcode bytes} : op ≠ .Mul → x86Imm opcode bytes = some v →
       ExecX86 n s ⟨0, true, [opcode], (aluDigit op).bv.setWidth 4, some (.reg d), bytes⟩
         ((s.alu op d v).adv n)
-  | imulRI {n s d r v bytes} : x86Imm 0x69 bytes = some v →
+  | imulRI {n s d r v bytes} : x86ImulImm bytes = some v →
       ExecX86 n s ⟨0, true, [0x69], d, some (.reg r), bytes⟩
         (({ s.write d (s.r r.toNat * v) with flags := x86AluFlags .Mul (s.r r.toNat) v }).adv n)
   | cmpRR {n s a b} : ExecX86 n s ⟨0, true, [0x39], b, some (.reg a), []⟩

@@ -10,8 +10,8 @@ theorem x86_condition {m s c r} (hr : RegsRelX86 m s) (hc : m.condition c = some
     x86CondHolds s.flags (condX86 c) = some r := by
   by_cases hm : c = .MulOvf
   · subst c
-    change some s.flags.overflow = some r
-    rw [hr.overflow r hc]
+    change s.flags.overflow = some r
+    exact hr.overflow r hc
   · rw [MState.condition_cmp m c hm] at hc
     cases hf : m.flags with
     | none => simp [hf] at hc

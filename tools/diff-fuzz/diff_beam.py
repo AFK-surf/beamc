@@ -1,0 +1,1161 @@
+#!/usr/bin/env python3
+"""
+Pipeline B: 3-Way Differential Fuzzing of:
+  1. Real OTP 29.1.2 `erl` (`beam.smp`)
+  2. Lean `beam_diff_runner` (`beamc_core::beam::decode_module` + `DecodeBridge` + `FullBeamSpec`)
+  3. Native `beamc` + `libbeamrt.a` executables
+
+Generates diverse, valid OTP 29 Erlang modules, compiles them once with OTP 29.1.2
+to real `.beam` bytecode, feeds the exact same `.beam` files to all three engines,
+and reports exact 3-way agreement, any semantic divergences with minimal `.erl`
+reproducers, BEAM opcode coverage, and exact `DecodeBridge` skip statistics.
+"""
+
+import argparse
+import collections
+import concurrent.futures
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+OPCODE_NAMES = {
+    1: "label", 2: "func_info", 3: "int_code_end", 4: "call", 5: "call_last",
+    6: "call_only", 7: "call_ext", 8: "call_ext_last", 9: "bif0", 10: "bif1",
+    11: "bif2", 12: "allocate", 13: "allocate_heap", 16: "test_heap", 17: "init",
+    18: "deallocate", 19: "return", 20: "send", 21: "remove_message",
+    22: "timeout", 23: "loop_rec", 24: "loop_rec_end", 25: "wait",
+    26: "wait_timeout", 39: "is_lt", 40: "is_ge", 41: "is_eq", 42: "is_ne",
+    43: "is_eq_exact", 44: "is_ne_exact", 45: "is_integer", 46: "is_float",
+    47: "is_number", 48: "is_atom", 49: "is_pid", 50: "is_reference",
+    51: "is_port", 52: "is_nil", 53: "is_binary", 55: "is_list",
+    56: "is_nonempty_list", 57: "is_tuple", 58: "test_arity", 59: "select_val",
+    60: "select_tuple_arity", 61: "jump", 62: "catch", 63: "catch_end",
+    64: "move", 65: "get_list", 66: "get_tuple_element", 69: "put_list",
+    72: "badmatch", 73: "if_end", 74: "case_end", 75: "call_fun",
+    78: "call_ext_only", 104: "try", 105: "try_end", 106: "try_case",
+    107: "try_case_end", 108: "raise", 112: "apply", 113: "apply_last",
+    114: "is_boolean", 115: "is_function2", 117: "bs_get_integer2",
+    119: "bs_get_binary2", 120: "bs_skip_bits2", 121: "bs_test_tail2",
+    124: "gc_bif1", 125: "gc_bif2", 129: "is_bitstr", 131: "bs_test_unit",
+    132: "bs_match_string", 136: "trim", 152: "gc_bif3", 153: "line",
+    154: "put_map_assoc", 155: "put_map_exact", 156: "is_map",
+    157: "has_map_fields", 158: "get_map_elements", 159: "is_tagged_tuple",
+    160: "build_stacktrace", 161: "raw_raise", 162: "get_hd", 163: "get_tl",
+    164: "put_tuple2", 165: "bs_get_tail", 166: "bs_start_match3",
+    167: "bs_get_position", 168: "bs_set_position", 169: "swap",
+    170: "bs_start_match4", 171: "make_fun3", 172: "init_yregs",
+    173: "recv_marker_bind", 174: "recv_marker_clear",
+    175: "recv_marker_reserve", 176: "recv_marker_use",
+    177: "bs_create_bin", 178: "call_fun2", 181: "update_record",
+    182: "bs_match", 183: "executable_line", 184: "debug_line", 185: "bif3",
+    188: "get_record_elements", 189: "put_record",
+}
+
+INT_POOL = [
+    0, 1, -1, 2, -2, 3, -3, 7, -7, 15, 16, 42, -42, 127, -128, 255, 256,
+    65535, -65536, (1 << 31) - 1, -(1 << 31), (1 << 32),
+    (1 << 58), -(1 << 58), (1 << 59) - 1, -(1 << 59), (1 << 59), -(1 << 59) - 1,
+    (1 << 63) - 1, -(1 << 63), (1 << 64) + 17, -(1 << 64) - 19,
+    (1 << 100) + 12345, -(1 << 100) - 54321,
+]
+
+ATOM_POOL = ["alpha", "beta", "gamma", "delta", "ok", "err", "foo", "bar", "z_last"]
+
+
+def pick_int(rng: random.Random) -> int:
+    if rng.random() < 0.75:
+        return rng.choice(INT_POOL)
+    return rng.randint(-(1 << 70), (1 << 70))
+
+
+def gen_module(idx: int, rng: random.Random, include_probes: bool = True):
+    """Generate (mod_name, category, erl_source)."""
+    mod = f"df_m_{idx:04d}"
+
+    # ~6% of modules intentionally exercise opcodes outside DecodeBridge's current subset
+    # (select_val, put_tuple2, put_list, badmatch) so skip statistics are exercised honestly.
+    if include_probes and (idx % 17 == 16):
+        probe_kind = (idx // 17) % 4
+        if probe_kind == 0:
+            v = rng.choice([1, 2, 3, 4, 5, 99])
+            src = f"""-module({mod}).
+-export([run/0, f/1]).
+-compile({{no_inline, [{{f, 1}}]}}).
+f(1) -> one;
+f(2) -> two;
+f(3) -> three;
+f(4) -> four;
+f(5) -> five;
+f(_) -> other.
+run() -> f({v}).
+"""
+            return mod, "probe_select_val", src
+        elif probe_kind == 1:
+            a, b = pick_int(rng), pick_int(rng)
+            src = f"""-module({mod}).
+-export([run/0, f/2]).
+-compile({{no_inline, [{{f, 2}}]}}).
+f(A, B) -> {{A + 1, B - 1, A * B}}.
+run() -> f({a}, {b}).
+"""
+            return mod, "probe_put_tuple2", src
+        elif probe_kind == 2:
+            a, b = pick_int(rng), pick_int(rng)
+            src = f"""-module({mod}).
+-export([run/0, f/2]).
+-compile({{no_inline, [{{f, 2}}]}}).
+f(A, B) -> [A + 1, B - 1 | [A]].
+run() -> f({a}, {b}).
+"""
+            return mod, "probe_put_list", src
+        else:
+            a = rng.choice([1, 2, 3])
+            src = f"""-module({mod}).
+-export([run/0, f/1]).
+-compile({{no_inline, [{{f, 1}}]}}).
+f(X) ->
+    1 = X,
+    matched.
+run() -> f({a}).
+"""
+            return mod, "probe_badmatch", src
+
+    cat = idx % 12
+
+    if cat == 0:
+        # Arithmetic & overflow (+, -, *, div, rem, abs, unary -, bignums)
+        a, b, c = pick_int(rng), pick_int(rng), pick_int(rng)
+        sub = rng.randrange(4)
+        if sub == 0:
+            body = "((A + B) * (B - C)) + (A - C)"
+        elif sub == 1:
+            d = rng.choice([0, 1, -1, 2, -2, 7, -13, (1 << 60) + 3])
+            body = f"(A div {d}) + (B rem {d if d != 0 else 3})"
+        elif sub == 2:
+            body = "erlang:abs(A - B) + (-C) + (+A)"
+        else:
+            body = "(A * B) - (B * C) + (A + C)"
+        src = f"""-module({mod}).
+-export([run/0, f/3]).
+-compile({{no_inline, [{{f, 3}}]}}).
+f(A, B, C) -> {body}.
+run() -> f({a}, {b}, {c}).
+"""
+        return mod, "arith_overflow", src
+
+    elif cat == 1:
+        # Comparisons (==, /=, =:=, =/=, <, >=, >, =<, min, max, int vs float, atoms)
+        sub = rng.randrange(4)
+        if sub == 0:
+            a, b = pick_int(rng), pick_int(rng)
+            op = rng.choice(["<", ">=", "==", "/=", "=:=", "=/=", ">", "=<"])
+            src = f"""-module({mod}).
+-export([run/0, f/2]).
+-compile({{no_inline, [{{f, 2}}]}}).
+f(A, B) ->
+    case A {op} B of
+        true -> yes;
+        false -> no
+    end.
+run() -> f({a}, {b}).
+"""
+        elif sub == 1:
+            # Mixed int vs float comparisons!
+            n = rng.choice([0, 1, -1, 2, 42, (1 << 53), (1 << 53) + 1])
+            fv = rng.choice(["0.0", "-0.0", "1.0", "-1.0", "2.0", "42.0", "42.5", "9007199254740992.0"])
+            op = rng.choice(["==", "/=", "=:=", "=/=", "<", ">="])
+            src = f"""-module({mod}).
+-export([run/0, f/2]).
+-compile({{no_inline, [{{f, 2}}]}}).
+f(A, B) ->
+    case A {op} B of
+        true -> t_branch;
+        false -> f_branch
+    end.
+run() -> f({n}, {fv}).
+"""
+        elif sub == 2:
+            a1, a2 = rng.choice(ATOM_POOL), rng.choice(ATOM_POOL)
+            op = rng.choice(["<", ">=", "==", "=:=", "=/="])
+            src = f"""-module({mod}).
+-export([run/0, f/2]).
+-compile({{no_inline, [{{f, 2}}]}}).
+f(A, B) ->
+    case A {op} B of
+        true -> left;
+        false -> right
+    end.
+run() -> f({a1}, {a2}).
+"""
+        else:
+            a, b = pick_int(rng), pick_int(rng)
+            src = f"""-module({mod}).
+-export([run/0, f/2]).
+-compile({{no_inline, [{{f, 2}}]}}).
+f(A, B) -> erlang:max(A, B) - erlang:min(A, B).
+run() -> f({a}, {b}).
+"""
+        return mod, "comparisons", src
+
+    elif cat == 2:
+        # Bitwise operations (band, bor, bxor, bnot, bsl, bsr) including negative & bignums
+        a, b = pick_int(rng), pick_int(rng)
+        sh1 = rng.choice([0, 1, 2, 7, 16, 31, 59, 64, -1, -7, -64])
+        sh2 = rng.choice([0, 1, 3, 8, 32, 60, -2, -16])
+        src = f"""-module({mod}).
+-export([run/0, f/2]).
+-compile({{no_inline, [{{f, 2}}]}}).
+f(A, B) ->
+    X = (A band B) bor (A bxor (bnot B)),
+    (X bsl {sh1}) bxor (A bsr {sh2}).
+run() -> f({a}, {b}).
+"""
+        return mod, "bitwise", src
+
+    elif cat == 3:
+        # Maps (put_map_assoc, put_map_exact, get_map_elements, has_map_fields, map_size, map_get, badkey/badmap)
+        a, b, c = pick_int(rng), pick_int(rng), pick_int(rng)
+        k1, k2, k3 = rng.sample(ATOM_POOL, 3)
+        sub = rng.randrange(4)
+        if sub == 0:
+            src = f"""-module({mod}).
+-export([run/0, f/3]).
+-compile({{no_inline, [{{f, 3}}]}}).
+f(A, B, C) ->
+    M1 = #{{{k1} => A, {k2} => B}},
+    M2 = M1#{{{k1} := A + C, {k3} => C}},
+    case M2 of
+        #{{{k1} := V1, {k2} := V2, {k3} := V3}} -> V1 + V2 + V3;
+        _ -> miss
+    end.
+run() -> f({a}, {b}, {c}).
+"""
+        elif sub == 1:
+            # Map exact update on missing key -> {badkey, ...} caught or uncaught
+            src = f"""-module({mod}).
+-export([run/0, f/2]).
+-compile({{no_inline, [{{f, 2}}]}}).
+f(A, B) ->
+    M = #{{{k1} => A}},
+    M#{{{k2} := B}}.
+run() -> f({a}, {b}).
+"""
+        elif sub == 2:
+            # Map BIFs: map_size, map_get, is_map_key
+            src = f"""-module({mod}).
+-export([run/0, f/2]).
+-compile({{no_inline, [{{f, 2}}]}}).
+f(A, B) ->
+    M = #{{{k1} => A, {k2} => B}},
+    case erlang:is_map_key({k1}, M) of
+        true -> erlang:map_get({k1}, M) + erlang:map_size(M);
+        false -> 0
+    end.
+run() -> f({a}, {b}).
+"""
+        else:
+            # Badmap error
+            src = f"""-module({mod}).
+-export([run/0, f/1]).
+-compile({{no_inline, [{{f, 1}}]}}).
+f(X) -> X#{{{k1} => 1}}.
+run() -> f({a}).
+"""
+        return mod, "maps", src
+
+    elif cat == 4:
+        # Closures (make_fun3 + call_fun2, captured envs, nested closures, badfun/badarity)
+        a, b, c = pick_int(rng), pick_int(rng), pick_int(rng)
+        sub = rng.randrange(4)
+        if sub == 0:
+            src = f"""-module({mod}).
+-export([run/0, apply1/2, f/3]).
+-compile({{no_inline, [{{apply1, 2}}, {{f, 3}}]}}).
+apply1(Fn, X) -> Fn(X).
+f(A, B, C) ->
+    Fn = fun(X) -> (X + A) * B - C end,
+    apply1(Fn, A + 3).
+run() -> f({a}, {b}, {c}).
+"""
+        elif sub == 1:
+            src = f"""-module({mod}).
+-export([run/0, apply2/3, f/2]).
+-compile({{no_inline, [{{apply2, 3}}, {{f, 2}}]}}).
+apply2(Fn, X, Y) -> Fn(X, Y).
+f(A, B) ->
+    Fn = fun(X, Y) -> (X - Y) + A end,
+    apply2(Fn, A, B).
+run() -> f({a}, {b}).
+"""
+        elif sub == 2:
+            # Non-fun call -> {badfun, ...}
+            src = f"""-module({mod}).
+-export([run/0, call_it/2]).
+-compile({{no_inline, [{{call_it, 2}}]}}).
+call_it(F, X) -> F(X).
+run() -> call_it({a}, {b}).
+"""
+        else:
+            # Exported fun fun ?MODULE:helper/1
+            src = f"""-module({mod}).
+-export([run/0, helper/1, invoke/2]).
+-compile({{no_inline, [{{helper, 1}}, {{invoke, 2}}]}}).
+helper(X) -> X * 3 + 1.
+invoke(F, X) -> F(X).
+run() -> invoke(fun {mod}:helper/1, {a}).
+"""
+        return mod, "closures", src
+
+    elif cat == 5:
+        # Local calls, tail recursion, external calls, dynamic apply/3
+        n = rng.randint(1, 25)
+        a = pick_int(rng)
+        sub = rng.randrange(4)
+        if sub == 0:
+            src = f"""-module({mod}).
+-export([run/0, loop/2]).
+-compile({{no_inline, [{{loop, 2}}]}}).
+loop(0, Acc) -> Acc;
+loop(N, Acc) -> loop(N - 1, Acc + N).
+run() -> loop({n}, {a}).
+"""
+        elif sub == 1:
+            # Non-tail recursion / frame preservation
+            m = rng.randint(1, 10)
+            src = f"""-module({mod}).
+-export([run/0, rec/1, bump/1]).
+-compile({{no_inline, [{{rec, 1}}, {{bump, 1}}]}}).
+bump(X) -> X + 2.
+rec(0) -> 1;
+rec(N) -> bump(rec(N - 1)) + N.
+run() -> rec({m}).
+"""
+        elif sub == 2:
+            # External self call + dynamic apply
+            src = f"""-module({mod}).
+-export([run/0, ext/2, dyn/3]).
+-compile({{no_inline, [{{ext, 2}}, {{dyn, 3}}]}}).
+ext(X, Y) -> X + Y * 2.
+dyn(M, F, X) -> M:F(X, 5).
+run() -> {mod}:ext(dyn({mod}, ext, {a}), 7).
+"""
+        else:
+            # Mutual tail recursion
+            src = f"""-module({mod}).
+-export([run/0, even/1, odd/1]).
+-compile({{no_inline, [{{even, 1}}, {{odd, 1}}]}}).
+even(0) -> true;
+even(N) -> odd(N - 1).
+odd(0) -> false;
+odd(N) -> even(N - 1).
+run() -> even({n}).
+"""
+        return mod, "calls_tco", src
+
+    elif cat in (6, 7):
+        # Binary construction (bs_create_bin) and matching (bs_start_match4 / bs_match / bs_get_*)
+        sub = rng.randrange(6)
+        if sub == 0:
+            v1 = rng.randint(-32768, 65535)
+            v2 = rng.randint(-32768, 65535)
+            v3 = rng.randint(0, 15)
+            s1 = rng.choice(["unsigned-big", "signed-big", "unsigned-little", "signed-little"])
+            s2 = rng.choice(["unsigned-big", "signed-big", "unsigned-little", "signed-little"])
+            src = f"""-module({mod}).
+-export([run/0, f/3]).
+-compile({{no_inline, [{{f, 3}}]}}).
+f(A, B, C) ->
+    Bin = <<A:16/{s1}, B:16/{s2}, C:4>>,
+    case Bin of
+        <<X:16/{s1}, Y:16/{s2}, Z:4>> -> X + Y + Z;
+        _ -> no_match
+    end.
+run() -> f({v1}, {v2}, {v3}).
+"""
+        elif sub == 1:
+            # Non-byte-aligned bit widths (3, 5, 11, 13 bits) + tail extraction
+            v1 = rng.randint(0, 2000)
+            v2 = rng.randint(-1000, 1000)
+            src = f"""-module({mod}).
+-export([run/0, f/2]).
+-compile({{no_inline, [{{f, 2}}]}}).
+f(A, B) ->
+    Bin = <<A:11/unsigned-big, B:13/signed-little, 5:3, 16#AB:8>>,
+    case Bin of
+        <<X:11/unsigned-big, Y:13/signed-little, Rest/bitstring>> ->
+            X + Y + erlang:bit_size(Rest);
+        _ -> bad
+    end.
+run() -> f({v1}, {v2}).
+"""
+        elif sub == 2:
+            # Binary literal string prefix matching + skip + byte_size
+            a = rng.randint(0, 255)
+            b = rng.randint(0, 65535)
+            src = f"""-module({mod}).
+-export([run/0, f/2]).
+-compile({{no_inline, [{{f, 2}}]}}).
+f(A, B) ->
+    Bin = <<"BEAM", A:8, B:16/big, 99:8>>,
+    case Bin of
+        <<"BEAM", _:8, Mid:16/big, Last:8>> -> Mid + Last;
+        _ -> miss
+    end.
+run() -> f({a}, {b}).
+"""
+        elif sub == 3:
+            # UTF-8 / UTF-16 / UTF-32 encoding in bs_create_bin + bit_size
+            cp = rng.choice([65, 127, 128, 233, 20013, 0x1F600])
+            enc = rng.choice(["utf8", "utf16-big", "utf16-little", "utf32-big", "utf32-little"])
+            src = f"""-module({mod}).
+-export([run/0, f/1]).
+-compile({{no_inline, [{{f, 1}}]}}).
+f(Cp) ->
+    <<Cp/{enc}, 42:8>>.
+run() -> f({cp}).
+"""
+        elif sub == 4:
+            # Float segments (16/32/64-bit IEEE binary float in bs_create_bin, from float and int!)
+            val = rng.choice(["0.0", "-0.0", "1.0", "-1.5", "0.5", "3.25", "65504.0", "0.00006103515625",
+                              "0", "1", "-42", "16777217", "9007199254740993"])
+            w = rng.choice([16, 32, 64])
+            endn = rng.choice(["big", "little"])
+            src = f"""-module({mod}).
+-export([run/0, f/1]).
+-compile({{no_inline, [{{f, 1}}]}}).
+f(V) ->
+    <<V:{w}/float-{endn}>>.
+run() -> f({val}).
+"""
+        else:
+            # Dynamic-width integer segment & binary append
+            w = rng.choice([0, 1, 7, 8, 12, 16, 24, 32])
+            val = rng.randint(-100000, 100000)
+            endn = rng.choice(["big", "little"])
+            src = f"""-module({mod}).
+-export([run/0, f/2]).
+-compile({{no_inline, [{{f, 2}}]}}).
+f(V, W) ->
+    P = <<1, 2>>,
+    <<P/binary, V:W/{endn}>>.
+run() -> f({val}, {w}).
+"""
+        return mod, "binary_ops", src
+
+    elif cat == 8:
+        # try / catch / raise / raw_raise / old catch / try_case_end
+        a = pick_int(rng)
+        sub = rng.randrange(5)
+        if sub == 0:
+            cls = rng.choice(["throw", "error", "exit"])
+            src = f"""-module({mod}).
+-export([run/0, f/1]).
+-compile({{no_inline, [{{f, 1}}]}}).
+f(X) ->
+    try
+        erlang:{cls}(X + 1)
+    catch
+        throw:R -> R + 10;
+        error:R -> R + 20;
+        exit:R -> R + 30
+    end.
+run() -> f({a}).
+"""
+        elif sub == 1:
+            # raw_raise re-raising original exception class/reason!
+            cls = rng.choice(["throw", "error", "exit"])
+            src = f"""-module({mod}).
+-export([run/0, inner/1, outer/1]).
+-compile({{no_inline, [{{inner, 1}}, {{outer, 1}}]}}).
+inner(X) ->
+    try
+        erlang:{cls}(X)
+    catch
+        C:R:S -> erlang:raise(C, R, S)
+    end.
+outer(X) ->
+    try inner(X)
+    catch
+        throw:V -> V + 100;
+        error:V -> V + 200;
+        exit:V -> V + 300
+    end.
+run() -> outer({a}).
+"""
+        elif sub == 2:
+            # Unmatched try/catch re-raises automatically (reRaise)
+            src = f"""-module({mod}).
+-export([run/0, inner/1, outer/1]).
+-compile({{no_inline, [{{inner, 1}}, {{outer, 1}}]}}).
+inner(X) ->
+    try erlang:throw(X)
+    catch error:_ -> wrong
+    end.
+outer(X) ->
+    try inner(X)
+    catch throw:V -> V + 7
+    end.
+run() -> outer({a}).
+"""
+        elif sub == 3:
+            # Old-style catch with throw / exit
+            cls = rng.choice(["throw", "exit"])
+            src = f"""-module({mod}).
+-export([run/0, f/1]).
+-compile({{no_inline, [{{f, 1}}]}}).
+f(X) -> catch erlang:{cls}(X).
+run() -> f({a}).
+"""
+        else:
+            # try ... of ... catch (try_case_end -> {try_clause, V})
+            src = f"""-module({mod}).
+-export([run/0, f/1]).
+-compile({{no_inline, [{{f, 1}}]}}).
+f(X) ->
+    try X + 1 of
+        0 -> zero
+    catch
+        error:R -> R
+    end.
+run() -> f({a}).
+"""
+        return mod, "try_catch_raise", src
+
+    elif cat == 9:
+        # receive / selective receive / after 0 timeout / mailbox preservation
+        a1, a2, a3 = rng.sample(ATOM_POOL, 3)
+        sub = rng.randrange(3)
+        if sub == 0:
+            src = f"""-module({mod}).
+-export([run/0, f/0]).
+-compile({{no_inline, [{{f, 0}}]}}).
+f() ->
+    self() ! {a1},
+    self() ! {a2},
+    self() ! {a3},
+    R1 = receive {a2} -> matched_second after 0 -> miss end,
+    R2 = receive {a1} -> matched_first after 0 -> miss end,
+    case R1 =:= matched_second of
+        true -> R2;
+        false -> bad
+    end.
+run() -> f().
+"""
+        elif sub == 1:
+            # Selective receive timeout (after 0) when message doesn't match
+            src = f"""-module({mod}).
+-export([run/0, f/0]).
+-compile({{no_inline, [{{f, 0}}]}}).
+f() ->
+    self() ! {a1},
+    receive
+        {a2} -> unexpected
+    after 0 ->
+        receive
+            {a1} -> got_after_timeout
+        after 0 ->
+            lost_msg
+        end
+    end.
+run() -> f().
+"""
+        else:
+            # Receive integer matching
+            v = rng.randint(1, 50)
+            src = f"""-module({mod}).
+-export([run/0, f/1]).
+-compile({{no_inline, [{{f, 1}}]}}).
+f(X) ->
+    self() ! (X + 1),
+    self() ! X,
+    receive
+        X -> X * 10
+    after 0 ->
+        -1
+    end.
+run() -> f({v}).
+"""
+        return mod, "receive_selective", src
+
+    elif cat == 10:
+        # Tuples & lists via literal terms + BIFs (element, setelement, make_tuple, hd, tl, length, ++, --)
+        a, b = pick_int(rng), pick_int(rng)
+        sub = rng.randrange(3)
+        if sub == 0:
+            idx1 = rng.randint(1, 4)
+            src = f"""-module({mod}).
+-export([run/0, f/2]).
+-compile({{no_inline, [{{f, 2}}]}}).
+f(A, B) ->
+    T1 = erlang:make_tuple(4, A),
+    T2 = erlang:setelement({idx1}, T1, B),
+    erlang:element({idx1}, T2) + erlang:tuple_size(T2).
+run() -> f({a}, {b}).
+"""
+        elif sub == 1:
+            src = f"""-module({mod}).
+-export([run/0, f/1]).
+-compile({{no_inline, [{{f, 1}}]}}).
+f(X) ->
+    L1 = [1, 2, 3] ++ [4, 5],
+    L2 = L1 -- [2, 4],
+    erlang:hd(L2) + erlang:length(erlang:tl(L2)) + X.
+run() -> f({a}).
+"""
+        else:
+            src = f"""-module({mod}).
+-export([run/0, f/1]).
+-compile({{no_inline, [{{f, 1}}]}}).
+f(X) ->
+    T = erlang:setelement(2, {{10, 20, 30}}, X),
+    erlang:element(1, T) + erlang:element(2, T) + erlang:element(3, T).
+run() -> f({a}).
+"""
+        return mod, "tuples_lists", src
+
+    else:
+        # Booleans, type predicates, and edge exceptions (undef, badarg, function_clause)
+        a = pick_int(rng)
+        sub = rng.randrange(4)
+        if sub == 0:
+            b1 = rng.choice(["true", "false"])
+            b2 = rng.choice(["true", "false"])
+            src = f"""-module({mod}).
+-export([run/0, f/2]).
+-compile({{no_inline, [{{f, 2}}]}}).
+f(A, B) ->
+    ((A and B) or (A xor (not B))).
+run() -> f({b1}, {b2}).
+"""
+        elif sub == 1:
+            # Type predicates
+            lit = rng.choice([str(a), "1.5", "ok", "true", "[]", "[1,2]", "{1,2}", "#{a => 1}", "<<1,2>>", "<<1:3>>"])
+            pred = rng.choice(["is_integer", "is_float", "is_number", "is_atom", "is_boolean",
+                               "is_tuple", "is_list", "is_map", "is_binary", "is_bitstring"])
+            src = f"""-module({mod}).
+-export([run/0, f/1]).
+-compile({{no_inline, [{{f, 1}}]}}).
+f(X) -> erlang:{pred}(X).
+run() -> f({lit}).
+"""
+        elif sub == 2:
+            # Function clause exception
+            src = f"""-module({mod}).
+-export([run/0, only_zero/1]).
+-compile({{no_inline, [{{only_zero, 1}}]}}).
+only_zero(0) -> ok.
+run() -> only_zero({1 if a == 0 else a}).
+"""
+        else:
+            # Undef / badarg
+            if rng.randint(0, 1) == 0:
+                src = f"""-module({mod}).
+-export([run/0]).
+run() -> {mod}:does_not_exist({a}).
+"""
+            else:
+                src = f"""-module({mod}).
+-export([run/0, f/1]).
+-compile({{no_inline, [{{f, 1}}]}}).
+f(X) -> erlang:hd(X).
+run() -> f({a}).
+"""
+        return mod, "bool_pred_exc", src
+
+
+DISPATCH_HELPER_ERL = r"""
+hex_nibble(N) when N < 10 -> $0 + N;
+hex_nibble(N) -> $a + (N - 10).
+
+hex_bytes(<<>>, Acc) -> lists:reverse(Acc);
+hex_bytes(<<B:8, Rest/binary>>, Acc) ->
+    hex_bytes(Rest, [hex_nibble(B band 15), hex_nibble(B bsr 4) | Acc]).
+
+pad_bits(Bin) ->
+    Rem = erlang:bit_size(Bin) rem 8,
+    case Rem of
+        0 -> Bin;
+        _ -> Pad = 8 - Rem, <<Bin/bitstring, 0:Pad>>
+    end.
+
+canon(V) when is_integer(V) ->
+    "I:" ++ erlang:integer_to_list(V);
+canon(V) when is_float(V) ->
+    "F:" ++ hex_bytes(<<V:64/float-big>>, []);
+canon(V) when is_atom(V) ->
+    "A:" ++ hex_bytes(erlang:atom_to_binary(V, utf8), []);
+canon([]) ->
+    "[]";
+canon([H | T]) ->
+    "C(" ++ canon(H) ++ "," ++ canon(T) ++ ")";
+canon(V) when is_tuple(V) ->
+    "T(" ++ join_comma(canon_tuple(1, erlang:tuple_size(V), V)) ++ ")";
+canon(V) when is_bitstring(V) ->
+    "B(" ++ erlang:integer_to_list(erlang:bit_size(V)) ++ ":" ++ hex_bytes(pad_bits(V), []) ++ ")";
+canon(V) when is_map(V) ->
+    Pairs = [canon(K) ++ "=>" ++ canon(Val) || {K, Val} <- maps_to_list(V)],
+    "M(" ++ join_comma(sort_strs(Pairs)) ++ ")";
+canon(V) when is_function(V) ->
+    "FN";
+canon(V) when is_pid(V) ->
+    "PID";
+canon(V) when is_port(V) ->
+    "PORT";
+canon(V) when is_reference(V) ->
+    "REF".
+
+canon_tuple(I, N, _T) when I > N -> [];
+canon_tuple(I, N, T) -> [canon(erlang:element(I, T)) | canon_tuple(I + 1, N, T)].
+
+join_comma([]) -> "";
+join_comma([X]) -> X;
+join_comma([X | Xs]) -> X ++ "," ++ join_comma(Xs).
+
+sort_strs([]) -> [];
+sort_strs([P | Rest]) ->
+    sort_strs([X || X <- Rest, X < P]) ++ [P] ++ sort_strs([X || X <- Rest, X >= P]).
+
+maps_to_list(M) ->
+    Iter = maps:iterator(M),
+    maps_iter_collect(maps:next(Iter), []).
+
+maps_iter_collect(none, Acc) -> Acc;
+maps_iter_collect({K, V, Next}, Acc) ->
+    maps_iter_collect(maps:next(Next), [{K, V} | Acc]).
+
+drain_mailbox() ->
+    receive
+        _ -> drain_mailbox()
+    after 0 ->
+        ok
+    end.
+
+norm_reason({badarity, {F, Args}}) when is_function(F) ->
+    {badarity, {fn_placeholder, Args}};
+norm_reason({'EXIT', {Reason, _Stack}}) ->
+    {'EXIT', {Reason, []}};
+norm_reason(R) ->
+    R.
+
+run_one(Id, Mod) ->
+    drain_mailbox(),
+    Res =
+        try Mod:run() of
+            V -> {ret, Id, canon(V)}
+        catch
+            C:R -> {exc, Id, C, canon(norm_reason(R))}
+        end,
+    drain_mailbox(),
+    erlang:display(Res).
+"""
+
+
+def build_dispatch_erl(batch_mod: str, items: list) -> str:
+    calls = "\n".join(f"    run_one({idx}, {mod})," for idx, mod in items)
+    return f"""-module({batch_mod}).
+-export([main/0]).
+{DISPATCH_HELPER_ERL}
+main() ->
+{calls}
+    ok.
+"""
+
+
+def parse_display_line(line: str):
+    """Parse `{ret,Id,"..."}` or `{exc,Id,cls,"..."}` printed by erlang:display/1."""
+    s = line.strip()
+    if s.startswith("{ret,"):
+        rest = s[5:-1]  # Id,"..."
+        comma = rest.find(",")
+        idx = int(rest[:comma])
+        val = rest[comma + 1:]
+        if val.startswith('"') and val.endswith('"'):
+            val = val[1:-1]
+        return idx, ("RET", val)
+    elif s.startswith("{exc,"):
+        rest = s[5:-1]  # Id,cls,"..."
+        c1 = rest.find(",")
+        idx = int(rest[:c1])
+        rest2 = rest[c1 + 1:]
+        c2 = rest2.find(",")
+        cls = rest2[:c2]
+        reason = rest2[c2 + 1:]
+        if reason.startswith('"') and reason.endswith('"'):
+            reason = reason[1:-1]
+        return idx, ("EXC", cls, reason)
+    return None
+
+
+def norm_lean_outcome(parts: list):
+    tag = parts[0]
+    if tag == "RET":
+        return ("RET", parts[2])
+    elif tag == "EXC":
+        cls = parts[2]
+        reason = parts[3]
+        # Normalize old-catch {'EXIT', {R, []}} which already prints as T(A:45584954,T(...,[]))
+        return ("EXC", cls, reason)
+    return (tag, parts[2] if len(parts) > 2 else "")
+
+
+def norm_term_for_compare(outcome):
+    """Normalize synthetic stacktrace or fun placeholder differences in exception reasons."""
+    if outcome[0] == "RET":
+        val = outcome[1]
+        # Normalize {'EXIT', {Reason, Stack}} returned by old-style `catch`
+        # Hex of "EXIT" is 45584954.
+        if val.startswith("T(A:45584954,T(") and val.endswith("))"):
+            # Keep only the Reason, drop stacktrace differences (Lean FullBeamSpec uses [])
+            inner = val[len("T(A:45584954,T("):-2]
+            # Strip trailing ,C(...) or ,[]
+            # Simple balanced split for 2-element tuple
+            depth = 0
+            split_at = -1
+            for i, ch in enumerate(inner):
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                elif ch == "," and depth == 0:
+                    split_at = i
+                    break
+            if split_at >= 0:
+                return ("RET", f"T(A:45584954,T({inner[:split_at]},[]))")
+        return outcome
+    return outcome
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--count", type=int, default=1000)
+    ap.add_argument("--seed", type=int, default=20261201)
+    ap.add_argument("--batch-size", type=int, default=50)
+    ap.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 4))
+    ap.add_argument("--otp-bin", type=Path, required=True)
+    ap.add_argument("--beamc-bin", type=Path, required=True)
+    ap.add_argument("--beamrt-lib", type=Path, required=True)
+    ap.add_argument("--helper-bin", type=Path, required=True)
+    ap.add_argument("--lean-runner", type=Path, required=True)
+    ap.add_argument("--json-out", type=Path, default=None)
+    args = ap.parse_args()
+
+    t0 = time.time()
+    rng = random.Random(args.seed)
+    env = dict(os.environ)
+    env["PATH"] = str(args.otp_bin) + ":" + env["PATH"]
+
+    with tempfile.TemporaryDirectory(prefix="beamc_diff_beam_") as tmpdir:
+        tmp = Path(tmpdir)
+        modules = []  # list of (idx, mod_name, cat, erl_src)
+        cat_counts = collections.Counter()
+
+        # Generate enough modules so we have >= args.count total compiled .beam modules
+        for idx in range(args.count):
+            mod, cat, src = gen_module(idx, rng, include_probes=True)
+            (tmp / f"{mod}.erl").write_text(src)
+            modules.append((idx, mod, cat, src))
+            cat_counts[cat] += 1
+
+        # Build batch dispatchers for erl & beamc
+        batches = []
+        for b_idx in range(0, len(modules), args.batch_size):
+            chunk = modules[b_idx:b_idx + args.batch_size]
+            b_mod = f"df_dispatch_{b_idx // args.batch_size:03d}"
+            items = [(idx, mod) for idx, mod, _, _ in chunk]
+            (tmp / f"{b_mod}.erl").write_text(build_dispatch_erl(b_mod, items))
+            batches.append((b_mod, chunk))
+
+        # 1. Compile ALL .erl files inside ONE OTP 29.1.2 VM (parallel across workers!)
+        t_comp0 = time.time()
+        all_erls = [f"{mod}.erl" for _, mod, _, _ in modules] + [f"{bm}.erl" for bm, _ in batches]
+        list_file = tmp / "compile_list.txt"
+        list_file.write_text("\n".join(str(tmp / f) for f in all_erls) + "\n")
+        compile_eval = (
+            f'{{ok, Bin}} = file:read_file("{list_file}"), '
+            f'Files = [binary_to_list(L) || L <- binary:split(Bin, <<"\\n">>, [global, trim_all])], '
+            f'Parent = self(), '
+            f'Pids = [spawn_link(fun() -> '
+            f'  Res = compile:file(F, [deterministic, no_line_info, {{outdir, "{tmp}"}}]), '
+            f'  Parent ! {{done, F, Res}} end) || F <- Files], '
+            f'Errs = [R || _ <- Pids, R <- [receive {{done, F, {{ok, _}}}} -> ok; {{done, F, E}} -> {{err, F, E}} end], R =/= ok], '
+            f'case Errs of [] -> io:format("COMPILED_OK ~p~n", [length(Files)]); _ -> io:format("COMPILE_ERR ~p~n", [lists:sublist(Errs, 5)]), halt(1) end, '
+            f'halt().'
+        )
+        comp_out = subprocess.check_output(
+            [str(args.otp_bin / "erl"), "-noshell", "-eval", compile_eval],
+            env=env, text=True, stderr=subprocess.STDOUT,
+        )
+        if "COMPILED_OK" not in comp_out:
+            print("OTP compile failed:", comp_out, file=sys.stderr)
+            sys.exit(1)
+        t_comp = time.time() - t_comp0
+
+        # 2. Engine 1: Run all batches on real OTP 29.1.2 `erl` (`beam.smp`)
+        t_erl0 = time.time()
+        erl_eval = (
+            ",".join(f"{bm}:main()" for bm, _ in batches) + ", halt()."
+        )
+        erl_out = subprocess.check_output(
+            [str(args.otp_bin / "erl"), "-pa", str(tmp), "-noshell", "-eval", erl_eval],
+            env=env, text=True, stderr=subprocess.DEVNULL,
+        )
+        erl_results = {}
+        for line in erl_out.splitlines():
+            parsed = parse_display_line(line)
+            if parsed is not None:
+                erl_results[parsed[0]] = parsed[1]
+        t_erl = time.time() - t_erl0
+
+        # 3. Engine 2: Run all .beam files through `beamc-fuzz-helper decode-beam` -> `beam_diff_runner`
+        t_lean0 = time.time()
+        decode_input = "".join(f"{idx} {tmp / f'{mod}.beam'} run\n" for idx, mod, _, _ in modules)
+        decoded_stream = subprocess.check_output(
+            [str(args.helper_bin), "decode-beam"], input=decode_input, text=True
+        )
+        lean_out = subprocess.check_output(
+            [str(args.lean_runner)], input=decoded_stream, text=True
+        )
+        lean_results = {}
+        lean_skips = collections.Counter()
+        skip_opcode_hist = collections.Counter()
+        exec_opcode_hist = collections.Counter()
+        decode_errors = []
+
+        for line in lean_out.splitlines():
+            p = line.split()
+            if not p:
+                continue
+            tag = p[0]
+            if tag == "DECODE_ERR":
+                idx = int(p[1])
+                decode_errors.append((idx, " ".join(p[2:])))
+                lean_results[idx] = ("DECODE_ERR", " ".join(p[2:]))
+            elif tag == "SKIP":
+                idx = int(p[1])
+                reason = p[2]
+                lean_skips[reason] += 1
+                if reason.startswith("unsupported_opcodes:"):
+                    for op_s in reason.split(":", 1)[1].split(","):
+                        if op_s:
+                            op_n = int(op_s)
+                            skip_opcode_hist[f"{op_n}:{OPCODE_NAMES.get(op_n, 'op' + op_s)}"] += 1
+                lean_results[idx] = ("SKIP", reason)
+            elif tag in ("RET", "EXC"):
+                idx = int(p[1])
+                ops_csv = p[-1]
+                for op_s in ops_csv.split(","):
+                    if op_s.isdigit():
+                        op_n = int(op_s)
+                        exec_opcode_hist[f"{op_n}:{OPCODE_NAMES.get(op_n, 'op' + op_s)}"] += 1
+                lean_results[idx] = norm_lean_outcome(p)
+            else:
+                if len(p) >= 2 and p[1].isdigit():
+                    lean_results[int(p[1])] = (tag, " ".join(p[2:]))
+        t_lean = time.time() - t_lean0
+
+        # 4. Engine 3: Compile & run batches with native `beamc` + `libbeamrt.a` in parallel!
+        t_beamc0 = time.time()
+
+        def compile_and_run_chunk(bm_tag, chunk_list):
+            if not chunk_list:
+                return ({}, [])
+            bm_src = build_dispatch_erl(bm_tag, [(idx, mod) for idx, mod, _, _ in chunk_list])
+            bm_erl = tmp / f"{bm_tag}.erl"
+            bm_erl.write_text(bm_src)
+            cproc = subprocess.run(
+                [str(args.otp_bin / "erlc"), "-o", str(tmp), str(bm_erl)],
+                capture_output=True, text=True, env=env,
+            )
+            if cproc.returncode != 0:
+                return ({}, [{"batch": bm_tag, "status": "ERLC_FAIL", "error": cproc.stderr[:300]}])
+            exe = tmp / f"{bm_tag}_exe"
+            beams = [str(tmp / f"{bm_tag}.beam")] + [str(tmp / f"{mod}.beam") for _, mod, _, _ in chunk_list]
+            cmd = [
+                str(args.beamc_bin),
+                "--emit", "exe",
+                "--entry", f"{bm_tag}:main/0",
+                "--runtime", str(args.beamrt_lib),
+                "-o", str(exe),
+            ] + beams
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            if proc.returncode != 0:
+                return ({}, [{"batch": bm_tag, "status": "COMPILE_FAIL", "error": (proc.stderr + proc.stdout)[:400]}])
+            run_proc = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+            res = {}
+            for line in run_proc.stdout.splitlines():
+                parsed = parse_display_line(line)
+                if parsed is not None:
+                    res[parsed[0]] = parsed[1]
+            if run_proc.returncode == 0:
+                return (res, [])
+            # Isolate the exact crashing module (first index in chunk_list not in res) and continue with the rest!
+            errs = []
+            crash_pos = None
+            for pos, (idx, mod, _, _) in enumerate(chunk_list):
+                if idx not in res:
+                    crash_pos = pos
+                    res[idx] = ("CRASH", f"exit={run_proc.returncode}")
+                    errs.append({"batch": bm_tag, "mod": mod, "id": idx, "status": f"CRASH(exit={run_proc.returncode})", "error": run_proc.stderr[:300]})
+                    break
+            if crash_pos is not None and crash_pos + 1 < len(chunk_list):
+                rest_res, rest_errs = compile_and_run_chunk(f"{bm_tag}_r{crash_pos + 1}", chunk_list[crash_pos + 1:])
+                res.update(rest_res)
+                errs.extend(rest_errs)
+            return (res, errs)
+
+        def run_beamc_batch(batch_info):
+            bm, chunk = batch_info
+            exe = tmp / f"{bm}_exe"
+            beams = [str(tmp / f"{bm}.beam")] + [str(tmp / f"{mod}.beam") for _, mod, _, _ in chunk]
+            cmd = [
+                str(args.beamc_bin),
+                "--emit", "exe",
+                "--entry", f"{bm}:main/0",
+                "--runtime", str(args.beamrt_lib),
+                "-o", str(exe),
+            ] + beams
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            if proc.returncode != 0:
+                return ([{"batch": bm, "status": "COMPILE_FAIL", "error": (proc.stderr + proc.stdout)[:400]}], {})
+            run_proc = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+            res = {}
+            for line in run_proc.stdout.splitlines():
+                parsed = parse_display_line(line)
+                if parsed is not None:
+                    res[parsed[0]] = parsed[1]
+            if run_proc.returncode == 0:
+                return ([], res)
+            errs = []
+            crash_pos = None
+            for pos, (idx, mod, _, _) in enumerate(chunk):
+                if idx not in res:
+                    crash_pos = pos
+                    res[idx] = ("CRASH", f"exit={run_proc.returncode}")
+                    errs.append({"batch": bm, "mod": mod, "id": idx, "status": f"CRASH(exit={run_proc.returncode})", "error": run_proc.stderr[:300]})
+                    break
+            if crash_pos is not None and crash_pos + 1 < len(chunk):
+                rest_res, rest_errs = compile_and_run_chunk(f"{bm}_r{crash_pos + 1}", chunk[crash_pos + 1:])
+                res.update(rest_res)
+                errs.extend(rest_errs)
+            return (errs, res)
+
+        beamc_results = {}
+        beamc_batch_errors = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as ex:
+            for errs, res in ex.map(run_beamc_batch, batches):
+                beamc_results.update(res)
+                beamc_batch_errors.extend(errs)
+        t_beamc = time.time() - t_beamc0
+
+        # 5. 3-Way Comparison!
+        three_way_executed = 0
+        three_way_matched = 0
+        three_way_mismatches = []
+        two_way_skipped_by_bridge = 0
+        two_way_matched = 0
+        two_way_mismatches = []
+        lean_stuck_or_other = 0
+
+        for idx, mod, cat, src in modules:
+            e_res = erl_results.get(idx)
+            b_res = beamc_results.get(idx)
+            l_res = lean_results.get(idx)
+
+            if l_res is None:
+                lean_stuck_or_other += 1
+                three_way_mismatches.append({
+                    "id": idx, "mod": mod, "cat": cat, "reason": "lean_missing",
+                    "erl": e_res, "beamc": b_res, "src": src,
+                })
+                continue
+
+            if l_res[0] == "SKIP":
+                two_way_skipped_by_bridge += 1
+                if e_res is not None and b_res is not None and norm_term_for_compare(e_res) == norm_term_for_compare(b_res):
+                    two_way_matched += 1
+                else:
+                    two_way_mismatches.append({
+                        "id": idx, "mod": mod, "cat": cat,
+                        "skip_reason": l_res[1],
+                        "erl": e_res, "beamc": b_res, "src": src,
+                    })
+                continue
+
+            three_way_executed += 1
+            if l_res[0] not in ("RET", "EXC"):
+                lean_stuck_or_other += 1
+                three_way_mismatches.append({
+                    "id": idx, "mod": mod, "cat": cat,
+                    "erl": e_res, "lean": l_res, "beamc": b_res, "src": src,
+                })
+                continue
+
+            ne = norm_term_for_compare(e_res) if e_res else None
+            nl = norm_term_for_compare(l_res)
+            nb = norm_term_for_compare(b_res) if b_res else None
+
+            if ne == nl == nb:
+                three_way_matched += 1
+            else:
+                three_way_mismatches.append({
+                    "id": idx, "mod": mod, "cat": cat,
+                    "erl": ne, "lean": nl, "beamc": nb, "src": src,
+                })
+
+        elapsed = time.time() - t0
+        report = {
+            "total_compiled_beams": len(modules),
+            "three_way_executed": three_way_executed,
+            "three_way_matched": three_way_matched,
+            "three_way_mismatch_count": len(three_way_mismatches),
+            "bridge_skipped": two_way_skipped_by_bridge,
+            "bridge_skipped_otp_beamc_matched": two_way_matched,
+            "bridge_skipped_otp_beamc_mismatches": len(two_way_mismatches),
+            "lean_stuck_or_other": lean_stuck_or_other,
+            "decode_errors": len(decode_errors),
+            "beamc_batch_errors": beamc_batch_errors,
+            "categories": dict(sorted(cat_counts.items())),
+            "executed_opcode_coverage": dict(sorted(exec_opcode_hist.items(), key=lambda kv: int(kv[0].split(":")[0]))),
+            "bridge_skip_reasons": dict(lean_skips.most_common()),
+            "bridge_skip_unsupported_opcodes": dict(skip_opcode_hist.most_common()),
+            "timings_sec": {
+                "otp_compile": round(t_comp, 2),
+                "otp_erl": round(t_erl, 2),
+                "lean_spec": round(t_lean, 2),
+                "beamc_native": round(t_beamc, 2),
+                "total": round(elapsed, 2),
+            },
+            "three_way_mismatches_sample": three_way_mismatches[:20],
+            "two_way_mismatches_sample": two_way_mismatches[:10],
+        }
+
+        print(
+            f"[BEAM 3-way] total={len(modules)} "
+            f"3-way={three_way_matched}/{three_way_executed} "
+            f"(mismatches={len(three_way_mismatches)}) "
+            f"bridge_skipped={two_way_skipped_by_bridge} "
+            f"(otp==beamc: {two_way_matched}/{two_way_skipped_by_bridge}) "
+            f"({elapsed:.2f}s)"
+        )
+        print(f"  Executed BEAM opcodes covered: {len(exec_opcode_hist)}")
+        print(f"  Bridge skip reasons: {dict(lean_skips.most_common(10))}")
+        for m in three_way_mismatches[:10]:
+            print("  3-WAY MISMATCH:", json.dumps({k: v for k, v in m.items() if k != "src"}))
+        for m in two_way_mismatches[:5]:
+            print("  2-WAY MISMATCH (erl vs beamc):", json.dumps({k: v for k, v in m.items() if k != "src"}))
+
+        if args.json_out:
+            args.json_out.write_text(json.dumps(report, indent=2))
+
+        fail = (len(three_way_mismatches) + len(two_way_mismatches) + len(beamc_batch_errors)) > 0
+        sys.exit(1 if fail else 0)
+
+
+if __name__ == "__main__":
+    main()
