@@ -6,7 +6,6 @@ use crate::heap;
 use crate::process::Process;
 use crate::program::OnLoad;
 use crate::{scheduler, Eterm};
-use beamc_core::abi;
 use beamc_core::abi_names::tables::ON_LOAD_DIGEST_LEN;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -173,7 +172,7 @@ pub(crate) fn prepare(p: &mut Process, module: Eterm, bytes: &[u8]) -> Option<Et
 }
 
 fn reference(term: Eterm) -> Result<u64, Exc> {
-    if !term.is_boxed() || term.subtag() != abi::HDR_REF {
+    if !term.is_local_ref() {
         return Err(Exc::badarg());
     }
     let (words, count) = crate::term::local_ref_words(term);
