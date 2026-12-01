@@ -6,7 +6,7 @@ use super::bifs::is_otp_bif;
 use super::{
     lift, verify, FuncId, LitNode, SsaFunction, SsaProgram, SsaRecordDef, WELL_KNOWN_ATOM_NAMES,
 };
-use crate::abi_names::is_closed_world_code_override;
+use crate::abi_names::is_closed_world_override;
 use crate::beam::etf::{decode_etf, EtfNode, EtfTerm};
 use crate::beam::opcodes::{
     OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE,
@@ -467,7 +467,7 @@ fn resolve_imports(
                 mod_atom: mg,
                 fun_atom: fg,
             }
-        } else if is_closed_world_code_override(module, function, im.arity) {
+        } else if is_closed_world_override(module, function, im.arity) {
             Callee::Apply {
                 mod_atom: mg,
                 fun_atom: fg,

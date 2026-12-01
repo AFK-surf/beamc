@@ -16,7 +16,7 @@ use crate::process::{Proc, Process, Trap};
 use crate::record;
 use crate::scheduler;
 use crate::term::{self, Eterm};
-use crate::{closed_world_bifs, code_reg};
+use crate::{bif_apps, closed_world_bifs, code_reg};
 use beamc_core::abi;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -2304,7 +2304,7 @@ macro_rules! bifs {
     };
 }
 
-beamc_core::closed_world_code_overrides! { bifs,
+beamc_core::closed_world_overrides! { bifs,
     "erlang":"+"/2 => b_add, "erlang":"-"/2 => b_sub, "erlang":"*"/2 => b_mul, "erlang":"/"/2 => b_fdiv,
     "erlang":"div"/2 => b_div, "erlang":"rem"/2 => b_rem, "erlang":"band"/2 => b_band, "erlang":"bor"/2 => b_bor,
     "erlang":"bxor"/2 => b_bxor, "erlang":"bsl"/2 => b_bsl, "erlang":"bsr"/2 => b_bsr, "erlang":"bnot"/1 => b_bnot,
@@ -2391,7 +2391,6 @@ beamc_core::closed_world_code_overrides! { bifs,
     "erlang":"load_nif"/2 => b_load_nif, "erlang":"nif_error"/1 => b_nif_error, "erlang":"nif_error"/2 => b_nif_error,
     "erlang":"display"/1 => b_display, "os":"getenv"/1 => b_os_getenv,
     "erlang":"halt"/0 => b_halt, "erlang":"halt"/1 => b_halt, "erlang":"halt"/2 => b_halt,
-    "init":"get_plain_arguments"/0 => b_plain_arguments,
     "erlang":"display_string"/1 => b_display_string, "erlang":"display_string"/2 => b_display_string,
     "erlang":"system_info"/1 => b_system_info, "binary":"copy"/1 => b_binary_copy, "binary":"copy"/2 => b_binary_copy,
     "erlang":"raise"/3 => b_raise,
@@ -2587,7 +2586,6 @@ beamc_core::closed_world_code_overrides! { bifs,
     "prim_file":"internal_normalize_utf8"/1 => crate::prim_file::normalize_utf8,
     "prim_file":"is_translatable"/1 => crate::prim_file::is_translatable,
     "erlang":"statistics"/1 => crate::bif_apps::statistics, "erlang":"system_flag"/2 => b_system_flag, "erlang":"get_keys"/1 => crate::bif_apps::get_keys1,
-    "init":"get_arguments"/0 => crate::bif_apps::init_get_arguments, "init":"get_argument"/1 => crate::bif_apps::init_get_argument,
     "erts_internal":"mc_iterator"/1 => crate::bif_apps::mc_iterator, "erts_internal":"mc_refill"/1 => crate::bif_apps::mc_refill,
     "ets":"safe_fixtable"/2 => crate::bif_ext::ets_safe_fixtable,
 
