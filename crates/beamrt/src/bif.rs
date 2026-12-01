@@ -1639,6 +1639,9 @@ fn b_process_flag(p: &mut Process, a: &[Eterm]) -> BifResult {
         let old = std::mem::replace(&mut p.heap.fullsweep_after, n.min(u32::MAX as usize) as u32);
         return Ok(Eterm::small(old as i64));
     }
+    if flag == crate::atom!("max_heap_size") {
+        return crate::max_heap::process_flag(p, a[1]);
+    }
     if flag == crate::atom!("min_heap_size") {
         let n = as_usize(a[1])?;
         let old = std::mem::replace(&mut p.heap.min_heap, n.max(crate::process::MIN_HEAP_SIZE));
@@ -2395,7 +2398,7 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
         return Err(Exc::badarg());
     }
     if item == crate::atom!("max_heap_size") {
-        return Ok(crate::bif_apps::max_heap_size_info(p));
+        return Ok(crate::max_heap::MaxHeap::current_default().as_map(p));
     }
     if item == crate::atom!("ethread_info") {
         let mk_str = |p: &mut Process, s: &str| heap::make_charlist(p, s);

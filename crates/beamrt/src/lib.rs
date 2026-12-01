@@ -36,6 +36,7 @@ pub mod heap;
 mod io_poller;
 pub mod mailbox;
 pub mod map;
+mod max_heap;
 mod net;
 pub mod nif;
 pub mod nif_bridge;

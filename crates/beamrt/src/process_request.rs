@@ -178,20 +178,15 @@ fn atom(name: &str) -> Eterm {
 
 fn gc_info(process: &mut Process) -> Eterm {
     let settings = [
-        (atom("min_heap_size"), process.heap.min_heap as i64),
-        (
-            atom("min_bin_vheap_size"),
-            process.heap.min_bin_vheap_size as i64,
-        ),
-        (
-            atom("fullsweep_after"),
-            i64::from(process.heap.fullsweep_after),
-        ),
-        (atom("minor_gcs"), i64::from(process.heap.minor_since_major)),
+        (atom("max_heap_size"), process.max_heap.as_map(process)),
+        (atom("min_bin_vheap_size"), Eterm::small(process.heap.min_bin_vheap_size as i64)),
+        (atom("min_heap_size"), Eterm::small(process.heap.min_heap as i64)),
+        (atom("fullsweep_after"), Eterm::small(i64::from(process.heap.fullsweep_after))),
+        (atom("minor_gcs"), Eterm::small(i64::from(process.heap.minor_since_major))),
     ];
     let mut result = Eterm::NIL;
     for (key, value) in settings.into_iter().rev() {
-        let item = heap::make_tuple(process, &[key, Eterm::small(value)]);
+        let item = heap::make_tuple(process, &[key, value]);
         result = heap::make_cons(process, item, result);
     }
     result
@@ -324,6 +319,7 @@ fn info_value(process: &mut Process, key: &str, inspecting_self: bool) -> Option
             heap::make_int(process, (process.stack_hi.saturating_sub(sp) / 8) as i64)
         }
         "reductions" => heap::make_int_i128(process, i128::from(process.reductions)),
+        "max_heap_size" => process.max_heap.as_map(process),
         "garbage_collection" => gc_info(process),
         "suspending" => {
             let entries: Vec<_> = process

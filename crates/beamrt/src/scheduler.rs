@@ -796,6 +796,12 @@ impl Scheduler {
             for task in std::mem::take(&mut p.system_tasks) {
                 task.run(Some(p));
             }
+            if !(p.is_rust_native() && p.started) {
+                if let Some(reason) = p.pending_exit.take() {
+                    finalize(pr, reason);
+                    return;
+                }
+            }
         }
         if !p.suspended_by.is_empty() && p.pending_exit.is_none() {
             park_process(pr, false, None);
@@ -865,7 +871,8 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
                 crate::gc::collect(p, 0, true);
             }
             let timer = p.recv_timer;
-            park_process(pr, false, timer);
+            let exiting = p.pending_exit.is_some();
+            park_process(pr, exiting, timer);
         }
         Y_HIBERNATE => {
             reset_hibernating_process(p);
@@ -1281,6 +1288,9 @@ fn copy_args(p: &mut Process, args: &[Eterm]) {
         let need = heap::size_of_term(*a);
         if p.heap_free() < need {
             crate::gc::collect(p, need, false);
+            if p.pending_exit.is_some() {
+                break;
+            }
         }
         let t = heap::copy_term(*a, p);
         p.set_x(i, t);

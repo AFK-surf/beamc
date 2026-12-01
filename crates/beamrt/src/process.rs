@@ -303,6 +303,10 @@ impl ProcHeap {
         self.bin_vheap_words = self.bin_vheap_words.saturating_add(words);
     }
 
+    pub(crate) fn binary_words(&self) -> usize {
+        self.bin_vheap_words
+    }
+
     pub(crate) fn binary_gc_due(&self) -> bool {
         self.bin_vheap_words > self.bin_vheap_limit
     }
@@ -418,6 +422,7 @@ pub struct Process {
     // ---- Rust-only state ----
     pub id: u64,
     pub heap: ProcHeap,
+    pub(crate) max_heap: crate::max_heap::MaxHeap,
     pub mbox: MsgQueue,
     pub stack: Option<Stack>,
     pub entry: Entry,
@@ -581,6 +586,7 @@ impl Process {
             resume_args: [0; 3],
             id,
             heap,
+            max_heap: crate::max_heap::MaxHeap::current_default(),
             mbox: MsgQueue::new(),
             stack: Some(stack),
             entry,
@@ -829,6 +835,9 @@ impl Proc {
         let p = self.process();
         p.ctx.saved_pc = 0;
         crate::gc::collect(p, 0, major);
+        if p.pending_exit.is_some() {
+            crate::scheduler::die_now(p);
+        }
     }
     /// GC only when the heap asked for one.
     pub fn gc_if_needed(&mut self) {

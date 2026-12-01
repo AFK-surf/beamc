@@ -150,6 +150,17 @@ fn e2e_ram_file_driver() {
 }
 
 #[test]
+fn e2e_process_max_heap_size() {
+    let exe = build_exe(
+        "process_max_heap",
+        &[e2e_fixture("process_max_heap.beam")],
+        "process_max_heap",
+        true,
+    );
+    assert_eq!(lines(&run_exe(&exe, &[])), &["ok"]);
+}
+
+#[test]
 fn e2e_legacy_system_monitor() {
     let exe = build_exe(
         "system_monitor",

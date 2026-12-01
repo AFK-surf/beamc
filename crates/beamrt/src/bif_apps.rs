@@ -1408,101 +1408,6 @@ fn process_cpu_ms() -> i64 {
 
 static BACKTRACE_DEPTH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(8);
 
-// Packed global max_heap_size: bits 0..59 = size, bit 60 = kill, bit 61 = error_logger,
-// bit 62 = include_shared_binaries. Defaults match OTP 29: size=0, kill=true, error_logger=true,
-// include_shared_binaries=false.
-const MHS_SIZE_MASK: u64 = (1u64 << 59) - 1;
-const MHS_KILL: u64 = 1u64 << 60;
-const MHS_ERROR_LOGGER: u64 = 1u64 << 61;
-const MHS_SHARED_BINS: u64 = 1u64 << 62;
-const MHS_DEFAULT: u64 = MHS_KILL | MHS_ERROR_LOGGER;
-
-static MAX_HEAP_SIZE: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(MHS_DEFAULT);
-
-fn max_heap_size_to_map(p: &mut Process, packed: u64) -> Eterm {
-    let size = (packed & MHS_SIZE_MASK) as i64;
-    let kill = packed & MHS_KILL != 0;
-    let error_logger = packed & MHS_ERROR_LOGGER != 0;
-    let include_shared = packed & MHS_SHARED_BINS != 0;
-    let pairs = [
-        (a("error_logger"), Eterm::from_bool(error_logger)),
-        (a("include_shared_binaries"), Eterm::from_bool(include_shared)),
-        (a("kill"), Eterm::from_bool(kill)),
-        (a("size"), Eterm::small(size)),
-    ];
-    map::from_pairs(p, &pairs)
-}
-
-fn parse_max_heap_size(val: Eterm, current: u64) -> Result<u64, Exc> {
-    if let Some(n) = val.as_small() {
-        if n < 0 || (n as u64) > MHS_SIZE_MASK {
-            return Err(Exc::badarg());
-        }
-        return Ok((current & !MHS_SIZE_MASK) | (n as u64));
-    }
-    if !val.is_map() {
-        return Err(Exc::badarg());
-    }
-    let mut next = current;
-    let mut has_size = false;
-    for (k, v) in map::sorted_entries(val) {
-        let Some(name) = atom::name(k.atom_id()).filter(|_| k.is_atom()) else {
-            return Err(Exc::badarg());
-        };
-        match name {
-            "size" => {
-                let n = v
-                    .as_small()
-                    .filter(|&n| n >= 0 && (n as u64) <= MHS_SIZE_MASK)
-                    .ok_or_else(Exc::badarg)?;
-                next = (next & !MHS_SIZE_MASK) | (n as u64);
-                has_size = true;
-            }
-            "kill" => {
-                if !v.is_boolean() {
-                    return Err(Exc::badarg());
-                }
-                if v == Eterm::TRUE {
-                    next |= MHS_KILL;
-                } else {
-                    next &= !MHS_KILL;
-                }
-            }
-            "error_logger" => {
-                if !v.is_boolean() {
-                    return Err(Exc::badarg());
-                }
-                if v == Eterm::TRUE {
-                    next |= MHS_ERROR_LOGGER;
-                } else {
-                    next &= !MHS_ERROR_LOGGER;
-                }
-            }
-            "include_shared_binaries" => {
-                if !v.is_boolean() {
-                    return Err(Exc::badarg());
-                }
-                if v == Eterm::TRUE {
-                    next |= MHS_SHARED_BINS;
-                } else {
-                    next &= !MHS_SHARED_BINS;
-                }
-            }
-            _ => return Err(Exc::badarg()),
-        }
-    }
-    if !has_size {
-        return Err(Exc::badarg());
-    }
-    Ok(next)
-}
-
-/// `erlang:system_info(max_heap_size)`.
-pub fn max_heap_size_info(p: &mut Process) -> Eterm {
-    max_heap_size_to_map(p, MAX_HEAP_SIZE.load(std::sync::atomic::Ordering::Acquire))
-}
-
 /// `erlang:system_flag/2` (the flags libraries set at startup); returns the old value.
 pub fn system_flag(p: &mut Process, x: &[Eterm]) -> BifResult {
     use std::sync::atomic::Ordering;
@@ -1517,22 +1422,7 @@ pub fn system_flag(p: &mut Process, x: &[Eterm]) -> BifResult {
                 BACKTRACE_DEPTH.swap(n.min(10_000), Ordering::Relaxed),
             ))
         }
-        Some("max_heap_size") => {
-            let mut cur = MAX_HEAP_SIZE.load(Ordering::Acquire);
-            loop {
-                let next = parse_max_heap_size(x[1], cur)?;
-                match MAX_HEAP_SIZE.compare_exchange_weak(
-                    cur,
-                    next,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                ) {
-                    Ok(old) => return Ok(max_heap_size_to_map(p, old)),
-                    Err(observed) => cur = observed,
-                }
-            }
-        }
-        // The scheduler count is fixed at startup: only the current value is accepted.
+        Some("max_heap_size") => crate::max_heap::system_flag(p, x[1]),
         Some("schedulers_online") => {
             let n = scheduler::runtime().schedulers.len() as i64;
             if v != Some(n) {
