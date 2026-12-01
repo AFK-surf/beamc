@@ -36,6 +36,8 @@ use crate::{CompileError, Target};
 use alloc::string::String;
 use alloc::vec::Vec;
 
+mod branch_islands;
+
 pub const XZR: u8 = 31;
 pub const SP: u8 = 31;
 pub const IP0: u8 = 16;
@@ -1208,8 +1210,8 @@ pub fn assemble_code(
 ) -> Result<CompiledProgram, CompileError> {
     let b = BRK0.to_le_bytes();
     let a = assemble_functions(codes, b);
-    let layouts = a.layouts;
-    let metas = a.metas;
+    let mut layouts = a.layouts;
+    let mut metas = a.metas;
     let mut e = A64Emitter::new();
     e.buf = a.text;
     let mut p = Prog {
@@ -1240,29 +1242,44 @@ pub fn assemble_code(
         }
         i += 1;
     }
-    let xret = encode_xret(&mut p);
-    let mut bad = false;
-    i = 0;
-    while i < p.func_fixups.len() {
-        let fx = p.func_fixups[i];
-        if (fx.func as usize) < layouts.len() {
-            let t = layouts[fx.func as usize].start;
-            let delta = ((t as i64) - (fx.pos as i64)) / 4;
-            if delta < -(1 << 25) || delta >= (1 << 25) {
-                bad = true;
+    let mut xret = encode_xret(&mut p);
+    let islands = branch_islands::resolve(
+        &mut p.e,
+        &p.func_fixups,
+        &layouts,
+        &wrappers,
+        &xentries,
+        xret.0,
+    )?;
+    if !islands.is_empty() {
+        for (layout, meta) in layouts.iter_mut().zip(&mut metas) {
+            let new_start = islands.shifted(layout.start);
+            let bias = new_start - layout.start;
+            layout.start = new_start;
+            // Return PCs belong to the originating function, even when a
+            // safepoint lands exactly at its end.
+            for pc in &mut layout.safepoint_pcs {
+                if *pc != u32::MAX {
+                    *pc += bias;
+                }
             }
-            let word = p.e.read(fx.pos);
-            p.e.patch(
-                fx.pos,
-                (word & 0xFC00_0000) | ((delta as u32) & 0x03FF_FFFF),
-            );
-        } else {
-            bad = true;
+            for sm in &mut meta.stack_maps {
+                sm.pc_offset += bias;
+            }
+            for entry in &mut meta.pcln {
+                entry.pc_offset += bias;
+            }
         }
-        i += 1;
-    }
-    if bad {
-        return Err(enc_err("aarch64: call to unknown or out-of-range function"));
+        for reloc in &mut p.relocs {
+            reloc.offset = islands.shifted(reloc.offset);
+        }
+        for (_, start, _) in &mut wrappers {
+            *start = islands.shifted(*start);
+        }
+        for (_, start, _) in &mut xentries {
+            *start = islands.shifted(*start);
+        }
+        xret.0 = islands.shifted(xret.0);
     }
     finish_program(
         prog, target, p.e.buf, p.relocs, &layouts, &wrappers, &xentries, xret, metas,
