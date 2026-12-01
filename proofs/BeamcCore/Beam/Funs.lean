@@ -12546,8 +12546,97 @@ def beam.validate.validate_module
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame CompileError) residual
 
+/-- [beamc_core::beam::opcodes::OP_ON_LOAD]
+    Source: 'crates/beamc-core/src/beam/opcodes.rs', lines 144:0-144:32
+    Visibility: public -/
+@[global_simps, irreducible] def beam.opcodes.OP_ON_LOAD : Std.U16 := 149#u16
+
+/-- [beamc_core::beam::code_on_load]: loop 0:
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1257:4-1265:5 -/
+@[rust_loop]
+def beam.code_on_load_loop
+  (code : Slice beam.BeamInstr) (func_info : Std.Usize) (found : Bool)
+  (i : Std.Usize) :
+  Result (Std.Usize × Bool)
+  := do
+  let i1 := Slice.len code
+  if i < i1
+  then
+    if found
+    then ok (func_info, found)
+    else
+      let bi ← Slice.index_usize code i
+      let (func_info1, found1) ←
+        if bi.opcode = beam.opcodes.OP_FUNC_INFO
+        then ok (i, found)
+        else
+          do
+          let b ←
+            if bi.opcode = beam.opcodes.OP_ON_LOAD
+            then if func_info < i
+                 then ok true
+                 else ok found
+            else ok found
+          ok (func_info, b)
+      let i2 ← i + 1#usize
+      beam.code_on_load_loop code func_info1 found1 i2
+  else ok (func_info, found)
+partial_fixpoint
+
+/-- [beamc_core::beam::code_on_load]:
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1253:0-1274:1 -/
+def beam.code_on_load
+  (code : Slice beam.BeamInstr) : Result (Option (Std.U32 × Std.U32)) := do
+  let func_info := Slice.len code
+  let (func_info1, found) ←
+    beam.code_on_load_loop code func_info false 0#usize
+  if found
+  then
+    let bi ← Slice.index_usize code func_info1
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        bi.args 1#usize
+    let ba1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        bi.args 2#usize
+    match ba with
+    | beam.BeamArg.LiteralInt _ => ok none
+    | beam.BeamArg.BigInt _ => ok none
+    | beam.BeamArg.Atom «fun» =>
+      match ba1 with
+      | beam.BeamArg.LiteralInt _ => ok none
+      | beam.BeamArg.BigInt _ => ok none
+      | beam.BeamArg.Atom _ => ok none
+      | beam.BeamArg.XReg _ => ok none
+      | beam.BeamArg.YReg _ => ok none
+      | beam.BeamArg.FReg _ => ok none
+      | beam.BeamArg.Label _ => ok none
+      | beam.BeamArg.LiteralRef _ => ok none
+      | beam.BeamArg.FloatBits _ => ok none
+      | beam.BeamArg.List _ => ok none
+      | beam.BeamArg.AllocList _ => ok none
+      | beam.BeamArg.TypedReg _ _ _ => ok none
+      | beam.BeamArg.Unsigned arity =>
+        let i ← lift (UScalar.cast .U32 arity)
+        ok (some («fun», i))
+      | beam.BeamArg.Nil => ok none
+      | beam.BeamArg.Char _ => ok none
+    | beam.BeamArg.XReg _ => ok none
+    | beam.BeamArg.YReg _ => ok none
+    | beam.BeamArg.FReg _ => ok none
+    | beam.BeamArg.Label _ => ok none
+    | beam.BeamArg.LiteralRef _ => ok none
+    | beam.BeamArg.FloatBits _ => ok none
+    | beam.BeamArg.List _ => ok none
+    | beam.BeamArg.AllocList _ => ok none
+    | beam.BeamArg.TypedReg _ _ _ => ok none
+    | beam.BeamArg.Unsigned _ => ok none
+    | beam.BeamArg.Nil => ok none
+    | beam.BeamArg.Char _ => ok none
+  else ok none
+
 /-- [beamc_core::beam::decode_module]:
-    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1191:0-1246:1
+    Source: 'crates/beamc-core/src/beam/mod.rs', lines 1191:0-1250:1
     Visibility: public -/
 def beam.decode_module
   (bytes : Slice Std.U8) :
@@ -12659,6 +12748,12 @@ def beam.decode_module
                                 | core.ops.control_flow.ControlFlow.Continue
                                   val10 =>
                                   let (on_load, nifs) := val10
+                                  let on_load1 ←
+                                    match on_load with
+                                    | none =>
+                                      let s9 := alloc.vec.Vec.deref code
+                                      beam.code_on_load s9
+                                    | some _ => ok on_load
                                   let s9 ←
                                     alloc.string.String.Insts.CoreCloneClone.clone
                                       s4
@@ -12688,7 +12783,7 @@ def beam.decode_module
                                         meta_chunk,
                                         attr_chunk,
                                         cinf_chunk,
-                                        on_load,
+                                        on_load := on_load1,
                                         nifs,
                                         code_format
                                       }
@@ -12719,7 +12814,7 @@ def beam.decode_module
                                         meta_chunk,
                                         attr_chunk,
                                         cinf_chunk,
-                                        on_load,
+                                        on_load := on_load1,
                                         nifs,
                                         code_format
                                       })
@@ -12752,6 +12847,12 @@ def beam.decode_module
                                   | core.ops.control_flow.ControlFlow.Continue
                                     val10 =>
                                     let (on_load, nifs) := val10
+                                    let on_load1 ←
+                                      match on_load with
+                                      | none =>
+                                        let s10 := alloc.vec.Vec.deref code
+                                        beam.code_on_load s10
+                                      | some _ => ok on_load
                                     let s10 ←
                                       alloc.string.String.Insts.CoreCloneClone.clone
                                         s4
@@ -12781,7 +12882,7 @@ def beam.decode_module
                                           meta_chunk,
                                           attr_chunk,
                                           cinf_chunk,
-                                          on_load,
+                                          on_load := on_load1,
                                           nifs,
                                           code_format
                                         }
@@ -12813,7 +12914,7 @@ def beam.decode_module
                                           meta_chunk,
                                           attr_chunk,
                                           cinf_chunk,
-                                          on_load,
+                                          on_load := on_load1,
                                           nifs,
                                           code_format
                                         })
@@ -12852,6 +12953,12 @@ def beam.decode_module
                                   | core.ops.control_flow.ControlFlow.Continue
                                     val10 =>
                                     let (on_load, nifs) := val10
+                                    let on_load1 ←
+                                      match on_load with
+                                      | none =>
+                                        let s10 := alloc.vec.Vec.deref code
+                                        beam.code_on_load s10
+                                      | some _ => ok on_load
                                     let s10 ←
                                       alloc.string.String.Insts.CoreCloneClone.clone
                                         s4
@@ -12881,7 +12988,7 @@ def beam.decode_module
                                           meta_chunk,
                                           attr_chunk,
                                           cinf_chunk,
-                                          on_load,
+                                          on_load := on_load1,
                                           nifs,
                                           code_format
                                         }
@@ -12913,7 +13020,7 @@ def beam.decode_module
                                           meta_chunk,
                                           attr_chunk,
                                           cinf_chunk,
-                                          on_load,
+                                          on_load := on_load1,
                                           nifs,
                                           code_format
                                         })
@@ -12947,6 +13054,12 @@ def beam.decode_module
                                       core.ops.control_flow.ControlFlow.Continue
                                       val10 =>
                                       let (on_load, nifs) := val10
+                                      let on_load1 ←
+                                        match on_load with
+                                        | none =>
+                                          let s11 := alloc.vec.Vec.deref code
+                                          beam.code_on_load s11
+                                        | some _ => ok on_load
                                       let s11 ←
                                         alloc.string.String.Insts.CoreCloneClone.clone
                                           s4
@@ -12978,7 +13091,7 @@ def beam.decode_module
                                             meta_chunk,
                                             attr_chunk,
                                             cinf_chunk,
-                                            on_load,
+                                            on_load := on_load1,
                                             nifs,
                                             code_format
                                           }
@@ -13010,7 +13123,7 @@ def beam.decode_module
                                             meta_chunk,
                                             attr_chunk,
                                             cinf_chunk,
-                                            on_load,
+                                            on_load := on_load1,
                                             nifs,
                                             code_format
                                           })
