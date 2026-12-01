@@ -6,14 +6,54 @@ namespace BeamcProofs.Opt.FullPassSound
 open Aeneas Aeneas.Std Result beamc_core
 open Frontend Spec FullMachine
 open Sim.BeamToSsa
-open Sim.BeamToSsa.FullTrace (compile step_simulates)
+open Sim.BeamToSsa.FullTrace (compile)
 
-def legacyProgramPasses : List ProgramPass :=
-  [foldPass.toProgramPass (fun _ => rfl),
-    selfCopyPass.toProgramPass (fun _ => rfl),
-    localTailCallPass.toProgramPass (fun _ => rfl),
-    forwardBranchPass.toProgramPass (fun _ => rfl),
-    literalUnboxPass.toProgramPass (fun _ => rfl)]
+private theorem localQuietOfStepEq {runtime : Runtime World}
+    {target source : FullSsa.Program}
+    (steps : FullSsa.step runtime target = FullSsa.step runtime source)
+    (points : (ssaLocalPoint target : State World → Bool) = ssaLocalPoint source) :
+    QuietRunRefines (ssaLocalStep runtime target) (ssaLocalStep runtime source) := by
+  rw [ssaLocalStep_congr steps points]
+  exact QuietRunRefines.refl _
+
+private theorem fold_localQuiet (runtime : Runtime World) (program : FullSsa.Program) :
+    QuietRunRefines (ssaLocalStep runtime (foldIntegers program)) (ssaLocalStep runtime program) :=
+  localQuietOfStepEq (funext (foldIntegers_step runtime program))
+    (ssaLocalPoint_map foldIntBlock (fun _ => rfl) (by intro block; cases block <;> rfl))
+
+private theorem selfCopy_localQuiet (runtime : Runtime World) (program : FullSsa.Program) :
+    QuietRunRefines (ssaLocalStep runtime (eliminateSelfCopies program)) (ssaLocalStep runtime program) :=
+  localQuietOfStepEq (funext (eliminateSelfCopies_step runtime program))
+    (ssaLocalPoint_map eliminateSelfCopy (fun _ => rfl) (by
+      intro block
+      unfold eliminateSelfCopy
+      split
+      · split <;> rfl
+      · rfl))
+
+private theorem tco_localQuiet (runtime : Runtime World) (program : FullSsa.Program) :
+    QuietRunRefines (ssaLocalStep runtime (eliminateLocalTailCalls program)) (ssaLocalStep runtime program) :=
+  localQuietOfStepEq (funext (eliminateLocalTailCalls_step runtime program))
+    (ssaLocalPoint_map tcoBlock (fun _ => rfl) (by
+      intro block
+      unfold tcoBlock
+      split <;> rfl))
+
+private theorem forward_localQuiet (runtime : Runtime World) (program : FullSsa.Program) :
+    QuietRunRefines (ssaLocalStep runtime (threadForwardBranches program)) (ssaLocalStep runtime program) := by
+  intro pointId edges checks _ _ _ run
+  exact threadForwardBranches_localQuietRun runtime program pointId edges checks run
+
+private theorem unbox_localQuiet (runtime : Runtime World) (program : FullSsa.Program) :
+    QuietRunRefines (ssaLocalStep runtime (unboxLiterals program)) (ssaLocalStep runtime program) :=
+  localQuietOfStepEq (funext (unboxLiterals_step runtime program)) (unboxLiterals_localPoint program)
+
+noncomputable def legacyProgramPasses : List ProgramPass :=
+  [foldPass.toProgramPass (fun _ => rfl) (fun _ => rfl) fold_localQuiet,
+    selfCopyPass.toProgramPass (fun _ => rfl) (fun _ => rfl) selfCopy_localQuiet,
+    localTailCallPass.toProgramPass (fun _ => rfl) (fun _ => rfl) tco_localQuiet,
+    forwardBranchPass.toProgramPass (fun _ => rfl) (fun _ => rfl) forward_localQuiet,
+    literalUnboxPass.toProgramPass (fun _ => rfl) (fun _ => rfl) unbox_localQuiet]
 
 def decodeToProgramPipeline (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) :
     Result (core.result.Result (Option FullSsa.Program) CompileError) := do
@@ -26,19 +66,22 @@ structure ByteProgramPipelineSound (link : Linkage) (bytes : Slice U8) (runtime 
     (source : FullBeam.Program) (target : FullSsa.Program) : Prop where
   exports : ∀ call : ExportedCall,
     (call.entry target).isSome = (call.entry (compile source)).isSome
+  signatures : funSignatures target.funs = funSignatures (compile source).funs
   finite : ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+    call.ValidFor (compile source) →
     call.entry target = some t → call.entry (compile source) = some s →
     ObservableTraceRefines (executionTraces runtime target (State.initial t process call.args))
       (byteTraces link bytes runtime (State.initial s process call.args))
   infinite : ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+    call.ValidFor (compile source) →
     call.entry target = some t → call.entry (compile source) = some s →
     ∀ states events, InfiniteRun (FullSsa.step runtime target)
         (State.initial t process call.args) states events →
       ∃ sourceStates sourceEvents,
         byteInfinite link bytes runtime (State.initial s process call.args) sourceStates sourceEvents ∧
         ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix events visible
-  preemption : PreemptionCertificate (FullBeam.step runtime source) →
-    Nonempty (PreemptionCertificate (FullSsa.step runtime target))
+  preemption : PreemptionCertificate (beamLocalStep runtime source) →
+    Nonempty (PreemptionCertificate (ssaLocalStep runtime target))
 
 theorem beam_bytes_to_program_pipeline_refines (passes : List ProgramPass) (link : Linkage)
     (bytes : Slice U8) (runtime : Runtime World) (m : beam.BeamModule)
@@ -50,19 +93,17 @@ theorem beam_bytes_to_program_pipeline_refines (passes : List ProgramPass) (link
   obtain ⟨source, hbytes, decodeSsa, frontend⟩ :=
     beam_bytes_to_full_ssa_refines link bytes runtime m decoded supported
   have sound := optimizePrograms_sound passes runtime (compile source)
-  refine ⟨source, hbytes, ?_, ⟨sound.exports, ?_, ?_, ?_⟩⟩
+  refine ⟨source, hbytes, ?_, ⟨sound.exports, sound.signatures, ?_, ?_, ?_⟩⟩
   · simp only [decodeToProgramPipeline, decodeSsa, bind_ok, Option.map_some]
-  · intro call process t s ht hs
-    exact TraceRefines.trans (sound.finite call process ht hs)
+  · intro call process t s valid ht hs
+    exact TraceRefines.trans (sound.finite call process valid ht hs)
       (ObservableTraceRefines.of_traceRefines (frontend.finite _))
-  · intro call process t s ht hs states events execution
+  · intro call process t s valid ht hs states events execution
     obtain ⟨sourceStates, sourceEvents, sourceExecution, prefixes⟩ :=
-      sound.infinite call process ht hs states events execution
+      sound.infinite call process valid ht hs states events execution
     exact ⟨sourceStates, sourceEvents, (frontend.infinite _ _ _).mp sourceExecution, prefixes⟩
   · intro cert
-    have same : FullSsa.step runtime (compile source) = FullBeam.step runtime source :=
-      funext (step_simulates runtime source)
-    rw [← same] at cert
+    rw [← compile_localStep runtime source] at cert
     exact sound.preemption cert
 
 end BeamcProofs.Opt.FullPassSound

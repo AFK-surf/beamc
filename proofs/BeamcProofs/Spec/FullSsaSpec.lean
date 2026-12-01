@@ -63,6 +63,7 @@ structure Program where
   blocks : Nat → Array Block
   exports : Exports
   atomTable : List String := []
+  funs : FunEntries := fun _ _ => none
 
 /-- Caller-sensitive runtime dispatch must use the loader names from the
 same linked atom namespace as the compiler. -/
@@ -148,7 +149,7 @@ def execTerm (runtime : Runtime World) (p : Program) (s : State World) :
     | none => .stuck
   | .callClosure funOperand args mode =>
     match funOperand.read s.frame.regs, args.mapM (Operand.read s.frame.regs) with
-    | some funVal, some values => callFun runtime p.exports s funVal values mode
+    | some funVal, some values => callFun runtime p.exports p.funs s funVal values mode
     | _, _ => .stuck
   | .callApply modOperand funOperand args mode =>
     match modOperand.read s.frame.regs, funOperand.read s.frame.regs,

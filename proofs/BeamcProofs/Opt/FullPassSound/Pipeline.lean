@@ -183,6 +183,9 @@ def ExportedCall.entry (call : ExportedCall) (program : FullSsa.Program) : Optio
     | _ => none
   else none
 
+def ExportedCall.ValidFor (call : ExportedCall) (program : FullSsa.Program) : Prop :=
+  ∀ value ∈ call.args, ValidEntryValue (funSignatures program.funs) value
+
 /-- A scheduler certificate belongs to one machine. The CFG, reduction sites
 and rank bound may change when an optimizer inserts or moves instructions. -/
 structure PreemptionCertificate (step : StepFn (State World)) where
@@ -293,63 +296,76 @@ structure ProgramPass where
     StutteringSimulation (FullSsa.step runtime (apply program)) (FullSsa.step runtime program)
   exports : ∀ (program : FullSsa.Program) (call : ExportedCall),
     (call.entry (apply program)).isSome = (call.entry program).isSome
+  signatures : ∀ program, funSignatures (apply program).funs = funSignatures program.funs
   initial : ∀ (runtime : Runtime World) (program : FullSsa.Program)
     (call : ExportedCall) (process : Process World) {target source : Point},
+    call.ValidFor program →
     call.entry (apply program) = some target → call.entry program = some source →
     (simulation runtime program).related (State.initial target process call.args)
       (State.initial source process call.args)
+  /-- A scheduling guarantee for each uninterrupted part of an activation.
+  A whole-machine quiet bound also needs the starting stack depth or a
+  runtime reduction contract for the return path. -/
   preemption : ∀ (runtime : Runtime World) (program : FullSsa.Program),
-    PreemptionCertificate (FullSsa.step runtime program) →
-    PreemptionCertificate (FullSsa.step runtime (apply program))
+    PreemptionCertificate (ssaLocalStep runtime program) →
+    PreemptionCertificate (ssaLocalStep runtime (apply program))
 
-def CertifiedPass.toProgramPass (pass : CertifiedPass)
-    (sameExports : ∀ program, (pass.apply program).exports = program.exports) : ProgramPass where
+noncomputable def CertifiedPass.toProgramPass (pass : CertifiedPass)
+    (sameExports : ∀ program, (pass.apply program).exports = program.exports)
+    (sameFuns : ∀ program, (pass.apply program).funs = program.funs)
+    (quiet : ∀ {World} (runtime : Runtime World) (program : FullSsa.Program),
+      QuietRunRefines (ssaLocalStep runtime (pass.apply program)) (ssaLocalStep runtime program)) :
+    ProgramPass where
   apply := pass.apply
   simulation := pass.simulation
   exports := fun program call => by simp only [ExportedCall.entry, sameExports]
+  signatures := fun program => congrArg funSignatures (sameFuns program)
   initial := by
-    intro World runtime program call process target source ht hs
+    intro World runtime program call process target source _ ht hs
     have same : call.entry (pass.apply program) = call.entry program := by
       simp only [ExportedCall.entry, sameExports]
     rw [same, hs] at ht
     cases ht
     exact pass.initial runtime program _
-  preemption := fun runtime program cert => (pass.quiet runtime program).preemption cert
+  preemption := fun runtime program cert => (quiet runtime program).preemption cert
 
 structure ProgramPipelineSound (runtime : Runtime World) (source target : FullSsa.Program) : Prop where
   exports : ∀ call : ExportedCall, (call.entry target).isSome = (call.entry source).isSome
+  signatures : funSignatures target.funs = funSignatures source.funs
   finite : ∀ (call : ExportedCall) (process : Process World) {t s : Point},
-    call.entry target = some t → call.entry source = some s →
+    call.ValidFor source → call.entry target = some t → call.entry source = some s →
     ObservableTraceRefines (executionTraces runtime target (State.initial t process call.args))
       (executionTraces runtime source (State.initial s process call.args))
   infinite : ∀ (call : ExportedCall) (process : Process World) {t s : Point},
-    call.entry target = some t → call.entry source = some s →
+    call.ValidFor source → call.entry target = some t → call.entry source = some s →
     InfiniteTraceRefinesAt (FullSsa.step runtime target) (FullSsa.step runtime source)
       (State.initial t process call.args) (State.initial s process call.args)
-  preemption : PreemptionCertificate (FullSsa.step runtime source) →
-    Nonempty (PreemptionCertificate (FullSsa.step runtime target))
+  preemption : PreemptionCertificate (ssaLocalStep runtime source) →
+    Nonempty (PreemptionCertificate (ssaLocalStep runtime target))
 
 theorem ProgramPass.sound (pass : ProgramPass) (runtime : Runtime World) (source : FullSsa.Program) :
     ProgramPipelineSound runtime source (pass.apply source) where
   exports := pass.exports source
+  signatures := pass.signatures source
   finite := by
-    intro call process t s ht hs
-    exact (pass.simulation runtime source).finite (pass.initial runtime source call process ht hs)
+    intro call process t s valid ht hs
+    exact (pass.simulation runtime source).finite (pass.initial runtime source call process valid ht hs)
   infinite := by
-    intro call process t s ht hs states events run
-    exact (pass.simulation runtime source).infinite (pass.initial runtime source call process ht hs) run
+    intro call process t s valid ht hs states events run
+    exact (pass.simulation runtime source).infinite (pass.initial runtime source call process valid ht hs) run
   preemption := fun cert => ⟨pass.preemption runtime source cert⟩
 
 theorem ProgramPipelineSound.refl (runtime : Runtime World) (program : FullSsa.Program) :
     ProgramPipelineSound runtime program program where
   exports := fun _ => rfl
+  signatures := rfl
   finite := by
-    intro call process t s ht hs
+    intro call process t s _ ht hs
     rw [ht] at hs
     cases hs
     exact TraceRefines.refl _
   infinite := by
-    intro call process t s ht hs
+    intro call process t s _ ht hs
     rw [ht] at hs
     cases hs
     exact InfiniteTraceRefines.refl _ _
@@ -367,14 +383,19 @@ theorem ProgramPipelineSound.trans {runtime : Runtime World} {a b c : FullSsa.Pr
     (ab : ProgramPipelineSound runtime a b) (bc : ProgramPipelineSound runtime b c) :
     ProgramPipelineSound runtime a c where
   exports := fun call => (bc.exports call).trans (ab.exports call)
+  signatures := bc.signatures.trans ab.signatures
   finite := by
-    intro call process t s ht hs
+    intro call process t s valid ht hs
     obtain ⟨_, hm⟩ := intermediateEntry ht (bc.exports call)
-    exact TraceRefines.trans (bc.finite call process ht hm) (ab.finite call process hm hs)
+    have midValid : call.ValidFor b := by
+      simpa only [ExportedCall.ValidFor, ab.signatures] using valid
+    exact TraceRefines.trans (bc.finite call process midValid ht hm) (ab.finite call process valid hm hs)
   infinite := by
-    intro call process t s ht hs
+    intro call process t s valid ht hs
     obtain ⟨_, hm⟩ := intermediateEntry ht (bc.exports call)
-    exact (bc.infinite call process ht hm).trans (ab.infinite call process hm hs)
+    have midValid : call.ValidFor b := by
+      simpa only [ExportedCall.ValidFor, ab.signatures] using valid
+    exact (bc.infinite call process midValid ht hm).trans (ab.infinite call process valid hm hs)
   preemption := fun cert => (ab.preemption cert).elim bc.preemption
 
 def optimizePrograms (passes : List ProgramPass) (source : FullSsa.Program) : FullSsa.Program :=

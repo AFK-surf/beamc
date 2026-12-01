@@ -161,6 +161,18 @@ inductive Export where
 
 abbrev Exports := Nat → Nat → Nat → Export
 
+/-- A function's address is private to the running program. Only its
+signature and module-local identity are shared across compilation stages. -/
+structure FunEntry where
+  pc : Nat
+  signature : FunSignature
+  deriving Repr
+
+abbrev FunEntries := Nat → Nat → Option FunEntry
+
+def funSignatures (entries : FunEntries) : FunSignatures :=
+  fun modAtom index => (entries modAtom index).map FunEntry.signature
+
 inductive CallMode where
   | keep (dst : Nat)
   | keepMany (dsts : List Nat)
@@ -217,7 +229,7 @@ def apply (runtime : Runtime World) (exports : Exports) (s : State World)
     (invokeExport runtime exports next modAtom funAtom args mode).prepend [.evApply modAtom funAtom args]
   | _, _ => next.raise badarg
 
-def callFun (runtime : Runtime World) (exports : Exports) (s : State World)
+def callFun (runtime : Runtime World) (exports : Exports) (funs : FunEntries) (s : State World)
     (funVal : FullVal) (args : List FullVal) (mode : CallMode) :
     TracedStep (State World) :=
   let (tr, next) := s.charge runtime 1
@@ -226,8 +238,14 @@ def callFun (runtime : Runtime World) (exports : Exports) (s : State World)
     let argList := args.foldr FullVal.cons .nil
     let badArity := next.raise ⟨.error, .tuple [.atom atomBadarity, .tuple [funVal, argList]], .nil⟩
     TracedStep.prepend [.evFunCall target args] <| match target with
-    | .local modAtom pc arity =>
-      if args.length = arity then enterCall next ⟨modAtom, pc⟩ (args ++ captures) mode else badArity
+    | .local modAtom index arity =>
+      if args.length ≠ arity then badArity
+      else match funs modAtom index with
+        | some entry =>
+          if entry.signature = ⟨arity, captures.length⟩ then
+            enterCall next ⟨modAtom, entry.pc⟩ (args ++ captures) mode
+          else .stuck
+        | none => .stuck
     | .exported modAtom funAtom arity =>
       if args.length = arity then invokeExport runtime exports next modAtom funAtom args mode
       else badArity

@@ -38,6 +38,7 @@ structure Program where
   code : Nat → Array Instr
   exports : Exports
   atomTable : List String := []
+  funs : FunEntries := fun _ _ => none
 
 def exec (runtime : Runtime World) (p : Program) (s : State World) :
     Instr → TracedStep (State World)
@@ -80,7 +81,7 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
     | none => .stuck
   | .callFun funArg args mode =>
     match funArg.read s.frame.regs, args.mapM (Src.read s.frame.regs) with
-    | some funVal, some values => callFun runtime p.exports s funVal values mode
+    | some funVal, some values => callFun runtime p.exports p.funs s funVal values mode
     | _, _ => .stuck
   | .apply modArg funArg args mode =>
     match modArg.read s.frame.regs, funArg.read s.frame.regs, args.mapM (Src.read s.frame.regs) with

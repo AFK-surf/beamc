@@ -26,18 +26,25 @@ private def exportEntries (ctx : Context) : Option (List ((Nat × Nat) × Nat)) 
     let pc ← ctx.pc e.label.val
     return ((atom, e.arity.val), pc)
 
+private def localFunEntries (ctx : Context) : Option (List (Nat × FullMachine.FunEntry)) :=
+  ctx.module.funs.val.mapM fun f => do
+    let pc ← ctx.pc f.label.val
+    return (f.index.val, ⟨pc, ⟨f.arity.val - f.num_free.val, f.num_free.val⟩⟩)
+
 def projectModule (link : Linkage) (m : BeamModule) (literals : List (Option FullVal)) :
     Option FullBeam.Program := do
   if !tablesAccepted m then none else
     let ctx ← moduleContext link m literals
     let pieces ← instructionPieces ctx
     let entries ← exportEntries ctx
+    let funs ← localFunEntries ctx
     if ¬ (entries.map Prod.fst).Nodup then none else
       let code := pieces.flatten.toArray
       let entries := entries.toArray
       return {
         code := fun atom => if atom = ctx.modAtom then code else #[]
         atomTable := link.names
+        funs := fun modAtom index => if modAtom = ctx.modAtom then funs.lookup index else none
         exports := fun modAtom funAtom arity =>
           if modAtom = ctx.modAtom then
             match entries.findSome? (fun (key, pc) =>

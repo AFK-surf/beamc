@@ -28,10 +28,11 @@ private def exports : Exports := fun _ _ _ => .undefined
 
 private def nifProgram : FullBeam.Program where
   exports := exports
+  funs := fun modAtom index => if modAtom = 50 ∧ index = 13 then some ⟨0, ⟨1, 1⟩⟩ else none
   code := fun modAtom =>
     if modAtom = 40 then #[
       .tryEnter 7 5,
-      .exec (.makeFun (.local 50 0 1)) [.lit path] [4],
+      .exec (.makeFun (.local 50 13 1)) [.lit path] [4],
       .callFun (.reg 4) [.lit (.bitstring ⟨[true, false, true]⟩)] (.keep 0),
       .tryEnd 7,
       .ret (.reg 0),
@@ -48,7 +49,7 @@ private def nifProgram : FullBeam.Program where
 private def nifState : State Unit := State.initial ⟨40, 0⟩ ⟨pid, 0, #[], {}, ()⟩
 
 private def nifTrace : Trace :=
-  [ .evYield, .evFunCall (.local 50 0 1) [.bitstring ⟨[true, false, true]⟩],
+  [ .evYield, .evFunCall (.local 50 13 1) [.bitstring ⟨[true, false, true]⟩],
     .evBif (some 50) 30 31 [path, .int 5] (.raised failure), .evReturn (.int 3) ]
 
 /-- A captured path and a 3-bit integer are passed to a caller-sensitive BIF in
