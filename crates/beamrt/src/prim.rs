@@ -11,7 +11,7 @@
 //! are created per `bs_start_match` and advanced in place.
 
 use crate::bif::Exc;
-use crate::binary::{self, BsMatchState, BsSegment};
+use crate::binary::{self, BadArg, BsInput, BsMatchState, BsSegment};
 use crate::exports::fail;
 use crate::heap;
 use crate::process::{from_ctx, Process, ProcessCtx};
@@ -458,99 +458,52 @@ fn bs_skip(p: &mut Process, kind: u32, unit: u32, flags: u32, args: &[Eterm]) ->
     true
 }
 
-fn bs_create(p: &mut Process, rd: &mut Rd, args: &[Eterm]) -> Result<Eterm, Exc> {
+fn bs_create(p: &mut Process, mut rd: Rd, nargs: usize) -> Result<Eterm, Exc> {
     let _unit = rd.u32();
     let nseg = rd.u32() as usize;
-    // Segment descriptors on the OS stack for the common case (Track 11A, P2-1): a
-    // byte-at-a-time append loop (`<<Acc/binary, C>>`) runs this once per byte, so it must
-    // not touch the allocator.
-    let mut stack = [BsSegment::EMPTY; BS_CREATE_STACK_SEGS];
-    let mut spill: Vec<BsSegment>;
-    let segs: &mut [BsSegment] = if nseg <= BS_CREATE_STACK_SEGS {
-        &mut stack[..nseg]
-    } else {
-        spill = vec![BsSegment::EMPTY; nseg];
-        &mut spill
-    };
-    let all = crate::atom!("all");
-    let mut ai = 0usize;
-    // Plain index loop: this runs per appended byte, also in unoptimized test builds.
-    let mut i = 0usize;
-    while i < segs.len() {
+    let mut ai = 0;
+    // Each pass reads directly from the immutable descriptor and x registers.
+    // The process heap is only mutated after the pass returns its output.
+    let proc = &*p;
+    let inputs = (0..nseg).map(move |_| {
         let kind = rd.u32();
         let unit = rd.u32();
         let flags = rt_flags(rd.u32());
-        let (k, value, size) = if kind == BSK_STRING {
-            let v = heap::make_binary(p, rd.bytes());
-            (binary::BS_BINARY, v, all)
-        } else {
-            rd.skip_bytes();
-            if ai + 2 > args.len() {
-                return Err(Exc::badarg());
-            }
-            let (v, s) = (args[ai], args[ai + 1]);
-            ai += 2;
-            match kind {
-                BSK_APPEND | BSK_PRIVATE_APPEND => (binary::BS_BINARY, v, all),
-                BSK_INTEGER => (binary::BS_INTEGER, v, s),
-                BSK_FLOAT => (binary::BS_FLOAT, v, s),
-                BSK_BINARY => (binary::BS_BINARY, v, s),
-                BSK_UTF8 => (binary::BS_UTF8, v, s),
-                BSK_UTF16 => (binary::BS_UTF16, v, s),
-                BSK_UTF32 => (binary::BS_UTF32, v, s),
-                _ => return Err(Exc::badarg()),
-            }
+        if kind == BSK_STRING {
+            return Ok(BsInput::Literal {
+                bytes: rd.bytes(),
+                unit,
+            });
+        }
+        rd.skip_bytes();
+        if ai + 2 > nargs {
+            return Err(BadArg);
+        }
+        let (value, size) = (proc.x(ai), proc.x(ai + 1));
+        ai += 2;
+        let (kind, size) = match kind {
+            BSK_APPEND | BSK_PRIVATE_APPEND => (binary::BS_BINARY, crate::atom!("all")),
+            BSK_INTEGER => (binary::BS_INTEGER, size),
+            BSK_FLOAT => (binary::BS_FLOAT, size),
+            BSK_BINARY => (binary::BS_BINARY, size),
+            BSK_UTF8 => (binary::BS_UTF8, size),
+            BSK_UTF16 => (binary::BS_UTF16, size),
+            BSK_UTF32 => (binary::BS_UTF32, size),
+            _ => return Err(BadArg),
         };
-        segs[i] = BsSegment {
-            kind: k,
+        Ok(BsInput::Term(BsSegment {
+            kind,
             flags,
             value: value.0,
             size: size.0,
             unit,
             _pad: 0,
-        };
-        i += 1;
-    }
-    binary::bs_create(p, segs).map_err(|_| Exc::badarg())
-}
+        }))
+    });
 
-/// `bs_create_bin` of `<<Acc/binary, Byte>>` (append or private append of an 8-bit integer
-/// segment) on a refc accumulator with room: the byte is written in place, straight from
-/// `x_regs` (operands `[Acc, _, Byte, Size]`). `None` = another shape, or no room: the
-/// general [`bs_create`] path handles it (and raises its errors).
-#[inline(always)]
-fn bs_append_byte(p: &mut Process, mut rd: Rd, nargs: usize) -> Option<u64> {
-    if nargs != 4 {
-        return None;
-    }
-    let _unit = rd.u32();
-    if rd.u32() != 2 {
-        return None;
-    }
-    let k0 = rd.u32();
-    if k0 != BSK_PRIVATE_APPEND && k0 != BSK_APPEND {
-        return None;
-    }
-    let (u0, _f0) = (rd.u32(), rd.u32());
-    // Any unit other than 0/1/8 requires `(acc_bits % u0) == 0`; fall back to `bs_create`.
-    if u0 > 1 && u0 != 8 {
-        return None;
-    }
-    rd.skip_bytes();
-    // Any flags: a single byte reads the same in every endianness.
-    let (k1, u1) = (rd.u32(), rd.u32());
-    let x = &p.ctx.x_regs;
-    let (acc, value, size) = (Eterm(x[0]), Eterm(x[2]), Eterm(x[3]));
-    let byte = value.as_small()?;
-    if k1 != BSK_INTEGER || size.as_small()?.checked_mul(u1.max(1) as i64) != Some(8) {
-        return None;
-    }
-    let t = binary::append_byte_in_place(p, acc, byte as u8)?;
-    Some(ok1(p, t))
+    let output = binary::bs_prepare(inputs).map_err(|_| Exc::badarg())?;
+    Ok(output.finish(p))
 }
-
-/// Segments of a `bs_create_bin` decoded on the stack (more spill to a `Vec`).
-const BS_CREATE_STACK_SEGS: usize = 16;
 
 // ------------------------------------------------------------------------------------------
 // Records
@@ -794,14 +747,15 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize, branch_only: bool) -> u64 
     let Some((op, mut rd)) = descriptor(desc) else {
         return err(p, Exc::badarg());
     };
-    // Hot map and float primitives read their operands straight from the x registers.
+    // Construction and hot map/float primitives read operands straight from the x registers.
     match op {
         OP_MAP_GET_ELEMENTS => return map_get_elements(p, nargs, branch_only),
         OP_MAP_PUT_ASSOC | OP_MAP_PUT_EXACT => return map_put(p, nargs, op == OP_MAP_PUT_EXACT),
         OP_BS_CREATE_BIN => {
-            if let Some(r) = bs_append_byte(p, rd, nargs) {
-                return r;
-            }
+            return match bs_create(p, rd, nargs) {
+                Ok(t) => ok1(p, t),
+                Err(e) => err(p, e),
+            };
         }
         OP_FLOAT_ARITH => return float_arith(p, rd.u32()),
         OP_FLOAT_UNBOX => return float_unbox(p),
@@ -811,7 +765,7 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize, branch_only: bool) -> u64 
     }
     // Operands copied out of the process (the handlers below mutate `p`). Allocation-free for
     // up to `INLINE_ARGS` operands (every fixed-arity primitive); only long variadic operand
-    // lists (map / record / binary construction) spill to a `Vec`.
+    // lists (such as record construction) spill to a `Vec`.
     let n = nargs.min(abi::CTX_X_MAX_ARGS);
     let mut inline = [Eterm::NIL; INLINE_ARGS];
     let spilled: Vec<Eterm>;
@@ -1138,10 +1092,6 @@ fn dispatch(p: &mut Process, desc: u64, nargs: usize, branch_only: bool) -> u64 
             let t = heap::make_binary(p, &[]);
             ok1(p, t)
         }
-        OP_BS_CREATE_BIN => match bs_create(p, &mut rd, args) {
-            Ok(t) => ok1(p, t),
-            Err(e) => err(p, e),
-        },
         // `[M, F, Arity]` → loaded?; `[]` (legacy marker) → continue.
         OP_NIF_START if nargs == 3 => b(nif_loaded(a(0), a(1), a(2))),
         OP_NIF_START => 1,
@@ -1182,7 +1132,7 @@ mod tests {
         let push = |v: &mut Vec<u8>, x: u32| v.extend_from_slice(&x.to_le_bytes());
         push(&mut d, 8); // overall unit
         push(&mut d, 2); // 2 segments
-        // seg 0: BSK_APPEND, unit = u0, flags = 0, empty bytes
+                         // seg 0: BSK_APPEND, unit = u0, flags = 0, empty bytes
         push(&mut d, BSK_APPEND);
         push(&mut d, u0);
         push(&mut d, 0);
@@ -1196,7 +1146,7 @@ mod tests {
     }
 
     #[test]
-    fn bs_append_byte_checks_acc_unit() {
+    fn bs_append_checks_acc_unit() {
         let stack = crate::asm_ctx::alloc_stack(64 * 1024);
         let mut p = Process::new(
             1,
@@ -1204,51 +1154,36 @@ mod tests {
             crate::process::MIN_HEAP_SIZE,
             stack,
         );
-        // Build a 65-byte refc binary with spare capacity via make_binary_from_vec.
-        let mut v65 = Vec::with_capacity(128);
-        v65.resize(65, b'a');
-        let acc_odd = heap::make_binary_from_vec(&mut p, v65);
-        p.ctx.x_regs[0] = acc_odd.0;
-        p.ctx.x_regs[1] = crate::atom!("all").0;
-        p.ctx.x_regs[2] = Eterm::small(b'x' as i64).0;
-        p.ctx.x_regs[3] = Eterm::small(8).0;
+        let mut bytes = Vec::with_capacity(128);
+        bytes.resize(65, b'a');
+        let acc_odd = heap::make_binary_from_vec(&mut p, bytes);
+        p.set_x(0, acc_odd);
+        p.set_x(1, crate::atom!("all"));
+        p.set_x(2, Eterm::small(b'x' as i64));
+        p.set_x(3, Eterm::small(8));
 
-        // unit=16 must NOT take the fast path, and bs_create must reject odd 65-byte acc.
         let d16 = make_append_byte_desc(16);
         let rd16 = Rd {
             p: d16.as_ptr(),
             off: 0,
         };
-        assert!(bs_append_byte(&mut p, rd16, 4).is_none());
-        let mut rd16_slow = rd16;
-        let args = [
-            acc_odd,
-            crate::atom!("all"),
-            Eterm::small(b'x' as i64),
-            Eterm::small(8),
-        ];
-        assert!(bs_create(&mut p, &mut rd16_slow, &args).is_err());
+        assert!(bs_create(&mut p, rd16, 4).is_err());
 
-        // Even 66-byte refc binary with unit=16 succeeds via bs_create.
-        let acc_even = heap::make_binary(&mut p, &[b'a'; 66]);
-        let mut rd16_ok = rd16;
-        let args_even = [
-            acc_even,
-            crate::atom!("all"),
-            Eterm::small(b'x' as i64),
-            Eterm::small(8),
-        ];
-        let out = bs_create(&mut p, &mut rd16_ok, &args_even).expect("even 66-byte acc");
-        assert_eq!(binary::byte_size(out), 67);
-
-        // unit=8 takes the fast path in place on the 65-byte refc binary with spare cap.
+        // The failed operation leaves the odd accumulator's reserved suffix available.
         let d8 = make_append_byte_desc(8);
         let rd8 = Rd {
             p: d8.as_ptr(),
             off: 0,
         };
-        assert_eq!(bs_append_byte(&mut p, rd8, 4), Some(1));
-        assert_eq!(binary::byte_size(Eterm(p.ctx.x_regs[0])), 66);
+        let out = bs_create(&mut p, rd8, 4).expect("byte-aligned accumulator");
+        assert_eq!(out.word(1), acc_odd.word(1));
+        assert_eq!(binary::byte_size(out), 66);
+
+        // A refc binary whose length meets a wider unit also appends in place.
+        p.set_x(0, out);
+        let next = bs_create(&mut p, rd16, 4).expect("66 bytes meet unit 16");
+        assert_eq!(next.word(1), out.word(1));
+        assert_eq!(binary::as_bytes(next).map(|b| &b[65..]), Some(&b"xx"[..]));
 
         if let Some(s) = p.stack.take() {
             crate::asm_ctx::free_stack(s);
