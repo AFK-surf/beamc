@@ -7,7 +7,7 @@
  * built against either header load into beamrt (dynamic `dlopen` `.so` via
  * nif_init, or static `.a` via <lib>_nif_init + beamrt_register_static_nif).
  *
- * Copyright 2026 AFK-surf. Licensed under the Apache License, Version 2.0.
+ * Copyright (c) 2026 AFK AI, Inc. Licensed under the MIT License.
  * Interface names and layouts follow Erlang/OTP's erl_nif.h (Apache-2.0).
  */
 #ifndef __ERL_NIF_H__
