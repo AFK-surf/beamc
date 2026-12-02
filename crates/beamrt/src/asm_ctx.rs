@@ -27,6 +27,7 @@ use crate::process::{
     ProcessCtx, OFF_RESUME_ARGS, OFF_RESUME_FN, OFF_RET_VAL, OFF_SWITCH_SP, OFF_YIELD_REASON,
     Y_EXIT,
 };
+use crate::term::local_fun_layout;
 use beamc_core::abi;
 use std::sync::Mutex;
 
@@ -939,18 +940,139 @@ macro_rules! compiled_thunks {
     (@callee $name:ident, exports::beamrt_bif_cmp) => {
         compiled_thunks!(@os $name, crate::exports::cmp_impl);
     };
+    (@callee $name:ident, exports::beamrt_apply_fun) => {
+        compiled_thunks!(@os_body [] apply_fun_on_os, crate::exports::beamrt_apply_fun);
+
+        /// Resolve a local closure without leaving the process stack. Preserve the
+        /// resolver arguments and the caller's return address on every slow edge.
+        ///
+        /// # Safety
+        /// Requires the compiled BEAM ABI and a valid tagged term in the second
+        /// platform argument register. The first and third hold `ctx` and arity.
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $name() {
+            // HDR_FUN is [header, FunEntry pointer, captures...]. The header's
+            // arity includes the descriptor word. Only copy into inline x slots.
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "mov eax, esi",
+                "and eax, {primary_mask}",
+                "cmp eax, {boxed}",
+                "jne 4f",
+                "mov r10, [rsi - {boxed}]",
+                "mov eax, r10d",
+                "and eax, {subtag_mask}",
+                "cmp eax, {fun}",
+                "jne 4f",
+                "mov r11, [rsi + {entry}]",
+                "mov eax, [r11 + {arity}]",
+                "cmp rdx, rax",
+                "jne 4f",
+                "shr r10, {arity_shift}",
+                "sub r10, 1",
+                "cmp r10, {limit}",
+                "ja 4f",
+                "lea rcx, [rdx + r10]",
+                "cmp rcx, {limit}",
+                "ja 4f",
+                // An ETF descriptor for unavailable remote code has a null entry.
+                "mov rax, [r11 + {code}]",
+                "test rax, rax",
+                "je 4f",
+                "test r10, r10",
+                "je 3f",
+                "lea r9, [rdi + rdx * 8 + {xregs}]",
+                "lea r11, [rsi + {free}]",
+                "2:",
+                "mov rcx, [r11]",
+                "mov [r9], rcx",
+                "add r11, 8",
+                "add r9, 8",
+                "dec r10",
+                "jne 2b",
+                "3:",
+                "ret",
+                "4:",
+                "jmp {slow}",
+                primary_mask = const abi::TAG_PRIMARY_MASK,
+                boxed = const abi::TAG_PRIMARY_BOXED,
+                subtag_mask = const local_fun_layout::SUBTAG_MASK,
+                fun = const local_fun_layout::SUBTAG,
+                arity_shift = const local_fun_layout::ARITY_SHIFT,
+                entry = const local_fun_layout::ENTRY,
+                arity = const core::mem::offset_of!(crate::term::FunEntry, arity),
+                code = const core::mem::offset_of!(crate::term::FunEntry, code),
+                free = const local_fun_layout::CAPTURES,
+                xregs = const abi::CTX_OFF_X_REGS,
+                limit = const abi::CTX_X_REG_COUNT,
+                slow = sym apply_fun_on_os,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                "and x9, x1, #{primary_mask}",
+                "cmp x9, #{boxed}",
+                "b.ne 4f",
+                "ldur x9, [x1, #-{boxed}]",
+                "and x10, x9, #{subtag_mask}",
+                "cmp x10, #{fun}",
+                "b.ne 4f",
+                "ldur x11, [x1, #{entry}]",
+                "ldr w10, [x11, #{arity}]",
+                "cmp x2, x10",
+                "b.ne 4f",
+                "lsr x9, x9, #{arity_shift}",
+                "sub x9, x9, #1",
+                "cmp x9, #{limit}",
+                "b.hi 4f",
+                "add x10, x2, x9",
+                "cmp x10, #{limit}",
+                "b.hi 4f",
+                "ldr x10, [x11, #{code}]",
+                "cbz x10, 4f",
+                "cbz x9, 3f",
+                "add x11, x0, #{xregs}",
+                "add x11, x11, x2, lsl #3",
+                "add x12, x1, #{free}",
+                "2:",
+                "ldr x13, [x12], #8",
+                "str x13, [x11], #8",
+                "subs x9, x9, #1",
+                "b.ne 2b",
+                "3:",
+                "mov x0, x10",
+                "ret",
+                "4:",
+                "b {slow}",
+                primary_mask = const abi::TAG_PRIMARY_MASK,
+                boxed = const abi::TAG_PRIMARY_BOXED,
+                subtag_mask = const local_fun_layout::SUBTAG_MASK,
+                fun = const local_fun_layout::SUBTAG,
+                arity_shift = const local_fun_layout::ARITY_SHIFT,
+                entry = const local_fun_layout::ENTRY,
+                free = const local_fun_layout::CAPTURES,
+                arity = const core::mem::offset_of!(crate::term::FunEntry, arity),
+                code = const core::mem::offset_of!(crate::term::FunEntry, code),
+                xregs = const abi::CTX_OFF_X_REGS,
+                limit = const abi::CTX_X_REG_COUNT,
+                slow = sym apply_fun_on_os,
+            );
+        }
+    };
     (@callee $name:ident, $module:ident::$helper:ident) => {
         compiled_thunks!(@os $name, crate::$module::$helper);
     };
     (@os $name:ident, $helper:path) => {
+        compiled_thunks!(@os_body [#[no_mangle] pub] $name, $helper);
+    };
+    (@os_body [$($declaration:tt)*] $name:ident, $helper:path) => {
         /// Machine-code entry for a helper called from the BEAM stack.
         ///
         /// # Safety
         /// Requires the pinned BEAM registers and the helper's arguments
         /// in the platform registers. Call through the compiler ABI.
         #[unsafe(naked)]
-        #[no_mangle]
-        pub unsafe extern "C" fn $name() {
+        $($declaration)* unsafe extern "C" fn $name() {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
                 "pop r11",

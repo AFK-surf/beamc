@@ -56,6 +56,17 @@ pub struct FunEntry {
     pub uniq: u32,
 }
 
+/// The local closure header and its payload offsets from a tagged pointer.
+pub(crate) mod local_fun_layout {
+    use beamc_core::abi;
+
+    pub const SUBTAG: u64 = abi::HDR_FUN;
+    pub const SUBTAG_MASK: u64 = abi::HDR_SUBTAG_MASK;
+    pub const ARITY_SHIFT: u32 = abi::HDR_ARITY_SHIFT;
+    pub const ENTRY: usize = core::mem::size_of::<u64>() - abi::TAG_PRIMARY_BOXED as usize;
+    pub const CAPTURES: usize = ENTRY + core::mem::size_of::<u64>();
+}
+
 /// Header of every off-heap reference-counted object (refc binaries, NIF resources).
 /// Placed first in the object so the GC can release any of them uniformly.
 #[repr(C)]
