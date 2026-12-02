@@ -209,6 +209,7 @@ impl MessageQueueData {
 }
 
 #[derive(Clone, Copy)]
+#[repr(u8)]
 enum Peeked {
     None,
     Ordinary,
@@ -230,6 +231,9 @@ pub struct MsgQueue {
     // A successful peek leaves its lane's cursor on the returned message.
     // Appending and unlinking markers cannot move a cursor on a message.
     peeked: Peeked,
+    // The successor of the message selected by peeked. Only live while peeked
+    // names a lane. Link changes under the owner refresh it before advancing.
+    peeked_next: u32,
     len: usize,
     prio_len: usize,
     markers: Vec<MarkerSlot>,
@@ -237,6 +241,18 @@ pub struct MsgQueue {
     data: MessageQueueData,
     /// Total messages examined by `peek` (selective-receive cost accounting).
     pub examined: u64,
+}
+
+pub(crate) mod scan_layout {
+    use super::{MsgQueue, Peeked};
+    use core::mem::offset_of;
+
+    pub(crate) const PEEKED: usize = offset_of!(MsgQueue, peeked);
+    pub(crate) const NEXT: usize = offset_of!(MsgQueue, peeked_next);
+    pub(crate) const ORD: usize = offset_of!(MsgQueue, cur_ord);
+    pub(crate) const PRIO: usize = offset_of!(MsgQueue, cur_prio);
+    pub(crate) const NONE: u8 = Peeked::None as u8;
+    pub(crate) const ORDINARY: u8 = Peeked::Ordinary as u8;
 }
 
 impl Default for MsgQueue {
@@ -259,6 +275,7 @@ impl MsgQueue {
             old_prio: PRIO_HEAD,
             old_ord: ORD_HEAD,
             peeked: Peeked::None,
+            peeked_next: NIL,
             len: 0,
             prio_len: 0,
             markers: Vec::new(),
@@ -389,6 +406,7 @@ impl MsgQueue {
     fn link_after_tail(&mut self, prio: bool, idx: u32) {
         let tail = if prio { self.prio_tail } else { self.ord_tail };
         self.nodes[tail as usize].next = idx;
+        self.update_peeked_next(tail, idx);
         self.nodes[idx as usize].prev = tail;
         if prio {
             self.prio_tail = idx;
@@ -409,6 +427,7 @@ impl MsgQueue {
             (n.prev, n.next)
         };
         self.nodes[prev as usize].next = next;
+        self.update_peeked_next(prev, next);
         if next != NIL {
             self.nodes[next as usize].prev = prev;
         }
@@ -441,6 +460,18 @@ impl MsgQueue {
         node.message
     }
 
+    #[inline]
+    fn update_peeked_next(&mut self, previous: u32, next: u32) {
+        let cursor = match self.peeked {
+            Peeked::None => return,
+            Peeked::Ordinary => self.cur_ord,
+            Peeked::Priority => self.cur_prio,
+        };
+        if cursor == previous {
+            self.peeked_next = next;
+        }
+    }
+
     pub fn push(&mut self, msg: OwnedTerm, priority: bool) {
         debug_assert!(!msg.term.is_non_value());
         let i = self.alloc(QNode::new(msg));
@@ -452,11 +483,11 @@ impl MsgQueue {
     }
 
     #[inline]
-    fn first_msg(nodes: &[QNode], cursor: &mut u32) -> Option<Eterm> {
+    fn first_msg(nodes: &[QNode], cursor: &mut u32) -> Option<(Eterm, u32)> {
         while let Some(node) = nodes.get(*cursor as usize) {
             let term = node.message.term;
             if !term.is_non_value() {
-                return Some(term);
+                return Some((term, node.next));
             }
             // Markers are transparent: step the cursor past them.
             *cursor = node.next;
@@ -468,14 +499,16 @@ impl MsgQueue {
     #[inline]
     pub fn peek(&mut self) -> Option<Eterm> {
         if self.prio_len != 0 {
-            if let Some(term) = Self::first_msg(&self.nodes, &mut self.cur_prio) {
+            if let Some((term, next)) = Self::first_msg(&self.nodes, &mut self.cur_prio) {
                 self.peeked = Peeked::Priority;
+                self.peeked_next = next;
                 self.examined += 1;
                 return Some(term);
             }
         }
-        if let Some(term) = Self::first_msg(&self.nodes, &mut self.cur_ord) {
+        if let Some((term, next)) = Self::first_msg(&self.nodes, &mut self.cur_ord) {
             self.peeked = Peeked::Ordinary;
+            self.peeked_next = next;
             self.examined += 1;
             Some(term)
         } else {
@@ -492,7 +525,7 @@ impl MsgQueue {
             Peeked::Ordinary => &mut self.cur_ord,
             Peeked::Priority => &mut self.cur_prio,
         };
-        *cursor = self.nodes[*cursor as usize].next;
+        *cursor = self.peeked_next;
     }
 
     /// Removes the peeked message and resets the cursors (receive completed).
