@@ -200,6 +200,97 @@ fn implicit_x(ins: &BeamInstr) -> u32 {
     }
 }
 
+enum RegisterReadError {
+    OutOfRange,
+    Undefined,
+}
+
+fn read_register(regs: &[Option<ValId>], reg: u32) -> Result<ValId, RegisterReadError> {
+    if reg as usize >= regs.len() {
+        return Err(RegisterReadError::OutOfRange);
+    }
+    let value = regs[reg as usize];
+    match value {
+        Some(value) => Ok(value),
+        None => Err(RegisterReadError::Undefined),
+    }
+}
+
+fn write_register(regs: &mut [Option<ValId>], reg: u32, value: ValId) {
+    regs[reg as usize] = Some(value);
+}
+
+fn collect_edge_args(
+    regs: &[Option<ValId>],
+    param_regs: &[u32],
+    x0: Option<ValId>,
+) -> Option<Vec<ValId>> {
+    let mut args = Vec::with_capacity(param_regs.len());
+    let mut k = 0;
+    let mut missing = false;
+    while k < param_regs.len() && !missing {
+        let r = param_regs[k];
+        let value = match (r, x0) {
+            (0, Some(value)) => Some(value),
+            _ => regs[r as usize],
+        };
+        match value {
+            Some(value) => args.push(value),
+            None => missing = true,
+        }
+        k += 1;
+    }
+    if missing {
+        None
+    } else {
+        Some(args)
+    }
+}
+
+fn terminate_block(blocks: &mut [SsaBlock], current: &mut Option<u32>, term: SsaTerm) {
+    if let Some(c) = *current {
+        blocks[c as usize].term = term;
+    }
+    *current = None;
+}
+
+fn finish_jump(
+    blocks: &mut [SsaBlock],
+    current: &mut Option<u32>,
+    target: BlockId,
+    args: Vec<ValId>,
+) {
+    terminate_block(blocks, current, SsaTerm::Jump { target, args });
+}
+
+#[allow(
+    clippy::vec_init_then_push,
+    reason = "Aeneas models Vec::push without the boxed array used by vec![value]"
+)]
+fn finish_return(blocks: &mut [SsaBlock], current: &mut Option<u32>, value: ValId) {
+    let mut values = Vec::with_capacity(1);
+    values.push(value);
+    terminate_block(blocks, current, SsaTerm::Return(values));
+}
+
+fn start_entry(
+    blocks: &mut [SsaBlock],
+    regs: &mut [Option<ValId>],
+    current: &mut Option<u32>,
+    entry: u32,
+    params: &[ValId],
+) {
+    *current = Some(entry);
+    blocks[entry as usize]
+        .instrs
+        .push(SsaInstr::RedsCheck { cost: 1 });
+    let mut k = 0;
+    while k < params.len() {
+        regs[k] = Some(params[k]);
+        k += 1;
+    }
+}
+
 struct FnLift<'a, 'p> {
     ctx: &'a ProgCtx<'p>,
     m: &'a BeamModule,
@@ -1424,19 +1515,16 @@ impl<'a, 'p> FnLift<'a, 'p> {
     }
 
     fn terminate(&mut self, t: SsaTerm) {
-        if let Some(c) = self.cur {
-            self.blocks[c as usize].term = t;
-        }
-        self.cur = None;
+        terminate_block(&mut self.blocks, &mut self.cur, t);
     }
 
     fn reg_val(&self, r: u32, at: usize) -> Result<ValId, CompileError> {
-        if r as usize >= self.regs.len() {
-            return Err(self.err("register outside the function's register file", at));
-        }
-        match self.regs[r as usize] {
-            Some(v) => Ok(v),
-            None => Err(self.err("read of undefined register", at)),
+        match read_register(&self.regs, r) {
+            Ok(value) => Ok(value),
+            Err(RegisterReadError::OutOfRange) => {
+                Err(self.err("register outside the function's register file", at))
+            }
+            Err(RegisterReadError::Undefined) => Err(self.err("read of undefined register", at)),
         }
     }
 
@@ -1556,7 +1644,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
     fn write(&mut self, a: &BeamArg, v: ValId, at: usize) -> Result<(), CompileError> {
         match self.rid(a) {
             Some(r) => {
-                self.regs[r as usize] = Some(v);
+                write_register(&mut self.regs, r, v);
                 Ok(())
             }
             None => Err(self.err("destination is not a register", at)),
@@ -1606,22 +1694,10 @@ impl<'a, 'p> FnLift<'a, 'p> {
         x0: Option<ValId>,
         at: usize,
     ) -> Result<Vec<ValId>, CompileError> {
-        let pr = &self.param_regs[b];
-        let mut args = Vec::with_capacity(pr.len());
-        let mut k = 0;
-        while k < pr.len() {
-            let r = pr[k];
-            let v = match (r, x0) {
-                (0, Some(v)) => v,
-                _ => match self.regs[r as usize] {
-                    Some(v) => v,
-                    None => return Err(self.err("register undefined on edge to label", at)),
-                },
-            };
-            args.push(v);
-            k += 1;
+        match collect_edge_args(&self.regs, &self.param_regs[b], x0) {
+            Some(args) => Ok(args),
+            None => Err(self.err("register undefined on edge to label", at)),
         }
-        Ok(args)
     }
 
     fn target(&self, lab: u32, at: usize) -> Result<(BlockId, Vec<ValId>), CompileError> {
@@ -1909,16 +1985,16 @@ impl<'a, 'p> FnLift<'a, 'p> {
             b += 1;
         }
         // Entry: reduction check, then jump to the entry label.
-        self.cur = Some(entry);
-        self.emit(SsaInstr::RedsCheck { cost: 1 });
-        let mut k = 0;
-        while k < params.len() {
-            self.regs[k] = Some(params[k]);
-            k += 1;
-        }
+        start_entry(
+            &mut self.blocks,
+            &mut self.regs,
+            &mut self.cur,
+            entry,
+            &params,
+        );
         let entry_lab = uval(&self.m.code[self.fi.info_idx + 1].args[0]) as u32;
         let (tb, args) = self.target(entry_lab, self.fi.info_idx)?;
-        self.terminate(SsaTerm::Jump { target: tb, args });
+        finish_jump(&mut self.blocks, &mut self.cur, tb, args);
         b = 0;
         while b < nb {
             if self.ssa_of[b] != NONE {
@@ -2210,7 +2286,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
             }
             OP_RETURN => {
                 let v = self.reg_val(0, idx)?;
-                self.terminate(SsaTerm::Return(alloc::vec![v]));
+                finish_return(&mut self.blocks, &mut self.cur, v);
             }
             OP_SEND => {
                 let pid = self.reg_val(0, idx)?;
@@ -2394,7 +2470,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
             OP_SELECT_VAL | OP_SELECT_TUPLE_ARITY => self.lift_select(idx)?,
             OP_JUMP => {
                 let (t, args) = self.target(label_of(&a[0]), idx)?;
-                self.terminate(SsaTerm::Jump { target: t, args });
+                finish_jump(&mut self.blocks, &mut self.cur, t, args);
             }
             OP_CATCH | OP_TRY => {
                 if let Some(r) = self.rid(&a[0]) {
