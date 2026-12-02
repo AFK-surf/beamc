@@ -2105,6 +2105,9 @@ mod tests {
         let port = make_ext_port(&mut heap, local_node(), 17, 0);
         let tuple = heap::make_tuple(&mut heap, &[a, ref_a]);
         let same_tuple = heap::make_tuple(&mut heap, &[sub, ref_b]);
+        let three = heap::make_tuple(&mut heap, &[tuple, Eterm::from_pid(17), zero]);
+        let same_three = heap::make_tuple(&mut heap, &[same_tuple, pid, zero]);
+        let numeric_three = heap::make_tuple(&mut heap, &[same_tuple, pid, Eterm::small(0)]);
         let shorter = heap::make_tuple(&mut heap, &[a]);
         let list = heap::make_list(&mut heap, &[tuple, zero]);
         let same_list = heap::make_list(&mut heap, &[same_tuple, negative_zero]);
@@ -2122,6 +2125,9 @@ mod tests {
             ref_c,
             tuple,
             same_tuple,
+            three,
+            same_three,
+            numeric_three,
             shorter,
             list,
             same_list,
