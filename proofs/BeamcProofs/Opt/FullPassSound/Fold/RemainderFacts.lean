@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Fold.ArithmeticTransfer
+import BeamcProofs.Opt.FullPassSound.Fold.FactRanges
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -39,9 +40,9 @@ the result's sign. The fallback Any fact also covers the result. -/
 theorem reference_remainder_fact {left right learned : witness.ValFact} {x y : Int}
     (leftValue : gamma left (.int x)) (rightValue : gamma right (.int y))
     (run : opt.facts.rem_fact left right = ok learned) :
-    gamma learned (.int (x.tmod y)) := by
+    gamma learned (.int (x.tmod y)) ∧ FactWellFormed learned := by
   simp only [opt.facts.rem_fact, FactsProofs.int_range_eq, bind_ok] at run
-  cases left <;> cases right <;> try (cases Result.ok_injective run; trivial)
+  cases left <;> cases right <;> try (cases Result.ok_injective run; exact ⟨trivial, trivial⟩)
   rename_i a b c d
   change a.val ≤ x ∧ x ≤ b.val at leftValue
   change c.val ≤ y ∧ y ≤ d.val at rightValue
@@ -49,7 +50,7 @@ theorem reference_remainder_fact {left right learned : witness.ValFact} {x y : I
   split at run
   swap
   · cases Result.ok_injective run
-    trivial
+    exact ⟨trivial, trivial⟩
   rename_i minimum
   have cPos : 1 ≤ c.val := minimum
   have positive : 0 < y := by omega
@@ -104,12 +105,13 @@ theorem reference_remainder_fact {left right learned : witness.ValFact} {x y : I
   rw [bind_eq_ok] at run
   obtain ⟨candidate, fitted, ended⟩ := run
   cases candidate with
-  | none => cases Result.ok_injective ended; trivial
+  | none => cases Result.ok_injective ended; exact ⟨trivial, trivial⟩
   | some fact =>
+    have wellFormed := produced_small_well_formed fitted
     have specification := FactsProofs.small_spec low high
     rw [fitted, WP.spec_ok] at specification
     obtain ⟨rfl, _, _, _⟩ := specification fact rfl
     cases Result.ok_injective ended
-    exact ⟨lower, upper⟩
+    exact ⟨⟨lower, upper⟩, wellFormed⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

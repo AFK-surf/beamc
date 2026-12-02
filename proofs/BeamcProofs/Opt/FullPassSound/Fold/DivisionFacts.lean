@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Fold.ArithmeticTransfer
+import BeamcProofs.Opt.FullPassSound.Fold.FactRanges
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -6,6 +7,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open BeamcProofs.Ssa (bind_eq_ok)
 open FactsProofs (gamma)
+open Spec (fixMin fixMax)
 
 private theorem quotient_nonnegative_denominator_antitone {a lo hi : Int}
     (nonnegative : 0 ≤ a) (positive : 0 < lo) (ordered : lo ≤ hi) :
@@ -113,7 +115,8 @@ private def division_fallback (a b : I64) : Result witness.ValFact := do
 
 private theorem division_fallback_sound {a b : I64} {x y : Int} {fact : witness.ValFact}
     (inside : a.val ≤ x ∧ x ≤ b.val)
-    (ran : division_fallback a b = ok fact) : gamma fact (.int (x.tdiv y)) := by
+    (ran : division_fallback a b = ok fact) :
+    gamma fact (.int (x.tdiv y)) ∧ FactWellFormed fact := by
   simp only [division_fallback, division_magnitude_eq, lift, bind_ok] at ran
   rw [bind_eq_ok] at ran
   obtain ⟨m, chosen, ran⟩ := ran
@@ -160,22 +163,28 @@ private theorem division_fallback_sound {a b : I64} {x y : Int} {fact : witness.
     change IScalar.neg (UScalar.hcast .I64 m) = ok lower at negated
     rw [negated, WP.spec_ok, castBack] at negatedValue
     have lowerValue : lower.val = -(m.val : Int) := negatedValue
-    change lower.val ≤ x.tdiv y ∧ x.tdiv y ≤ (UScalar.hcast .I64 m).val
-    rw [castBack, lowerValue]
     have bound := signed_abs_quotient_bound (y := y) inside
     rw [← magnitude] at bound
-    omega
+    constructor
+    · change lower.val ≤ x.tdiv y ∧ x.tdiv y ≤ (UScalar.hcast .I64 m).val
+      rw [castBack, lowerValue]
+      omega
+    · change fixMin ≤ lower.val ∧ lower.val ≤ (UScalar.hcast .I64 m).val ∧
+        (UScalar.hcast .I64 m).val ≤ fixMax
+      rw [castBack, lowerValue]
+      unfold fixMin fixMax
+      omega
   · cases Result.ok_injective ran
-    trivial
+    exact ⟨trivial, trivial⟩
 
 /-- A successful reference division meets the actual production transfer's
 quotient bounds, including its signed absolute-magnitude fallback. -/
 theorem reference_division_fact {left right learned : witness.ValFact} {x y : Int}
     (leftValue : gamma left (.int x)) (rightValue : gamma right (.int y))
     (run : opt.facts.div_fact left right = ok learned) :
-    gamma learned (.int (x.tdiv y)) := by
+    gamma learned (.int (x.tdiv y)) ∧ FactWellFormed learned := by
   simp only [opt.facts.div_fact, FactsProofs.int_range_eq, bind_ok] at run
-  cases left <;> cases right <;> try (cases Result.ok_injective run; trivial)
+  cases left <;> cases right <;> try (cases Result.ok_injective run; exact ⟨trivial, trivial⟩)
   rename_i a b c d
   change a.val ≤ x ∧ x ≤ b.val at leftValue
   change c.val ≤ y ∧ y ≤ d.val at rightValue
@@ -210,12 +219,14 @@ theorem reference_division_fact {left right learned : witness.ValFact} {x y : In
   rw [bind_eq_ok] at run
   obtain ⟨candidate, fitted, ended⟩ := run
   cases candidate with
-  | none => cases Result.ok_injective ended; trivial
+  | none => cases Result.ok_injective ended; exact ⟨trivial, trivial⟩
   | some fact =>
+    have wellFormed := produced_small_well_formed fitted
     have specification := FactsProofs.small_spec lo hi
     rw [fitted, WP.spec_ok] at specification
     obtain ⟨rfl, _, _, _⟩ := specification fact rfl
     cases Result.ok_injective ended
+    refine ⟨?_, wellFormed⟩
     change lo.val ≤ x.tdiv y ∧ x.tdiv y ≤ hi.val
     rw [scalar_division_value dPos calculatedLo, scalar_division_value cPos calculatedHi]
     exact ⟨lower, upper⟩
