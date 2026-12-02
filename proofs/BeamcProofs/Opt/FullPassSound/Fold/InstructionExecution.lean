@@ -1,0 +1,160 @@
+import BeamcProofs.Opt.FullPassSound.Fold.LocalRewrite
+import BeamcProofs.Opt.FullPassSound.Fold.FactMaterialization
+
+namespace BeamcProofs.Opt.FullPassSound.Fold
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.Opt
+open BeamcProofs.Ssa (bind_eq_ok)
+open Spec FullMachine FullSsa Extracted
+open Extracted.CoreToFullSsa (operand slot SingletonResult singletonValue)
+open FactsProofs (gamma)
+
+private theorem primitive_lowering {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : CoreToFullSsa.Link} {old : ssa.SsaInstr} {dst : ssa.ValId} {code : Block}
+    (writes : foldDestination old = some dst)
+    (compiled : CoreToFullSsa.instr f base entry old link = some code) :
+    ∃ body, code = .prim body ∧ body.replacements = [slot entry dst] := by
+  cases old <;> simp only [foldDestination, Option.some.injEq, reduceCtorEq] at writes
+  all_goals subst dst
+  all_goals simp only [CoreToFullSsa.instr] at compiled
+  all_goals try
+    exact ⟨_, (Option.some.inj compiled).symm, rfl⟩
+  all_goals
+    try (split at compiled; swap; cases compiled; exact ⟨_, (Option.some.inj compiled).symm, rfl⟩)
+  all_goals
+    obtain ⟨exit, located, translated⟩ := Option.bind_eq_some_iff.mp compiled
+    exact ⟨_, (Option.some.inj translated).symm, rfl⟩
+
+private theorem fold_result_destination {fn : ssa.SsaFunction} {fi : Usize} {facts : opt.facts.Facts}
+    {old new : ssa.SsaInstr} (run : opt.fold.fold_instr fn fi facts old = ok (some new)) :
+    ∃ dst, foldDestination old = some dst ∧
+      (foldDestination new = some dst ∨ ∃ fact, ConstantFromFact dst fact new) := by
+  unfold opt.fold.fold_instr at run
+  rw [bind_eq_ok] at run
+  obtain ⟨check, tested, run⟩ := run
+  cases check with
+  | none =>
+    obtain ⟨dst, fact, writes, _, constant⟩ := materialize_constant_sound run
+    exact ⟨dst, writes, .inr ⟨fact, constant⟩⟩
+  | some changed =>
+    have proof := without_overflow_sound tested
+    change Std.bind (opt.fold.materialize_constant fn fi facts changed) _ = _ at run
+    rw [bind_eq_ok] at run
+    obtain ⟨constant, didMaterialize, ended⟩ := run
+    cases constant with
+    | none =>
+      have same : changed = new := Option.some.inj (Result.ok_injective ended)
+      subst new
+      cases proof <;> exact ⟨_, rfl, .inl rfl⟩
+    | some literal =>
+      have same : literal = new := Option.some.inj (Result.ok_injective ended)
+      subst literal
+      obtain ⟨dst, fact, changedWrites, _, defined⟩ := materialize_constant_sound didMaterialize
+      have sourceWrites : foldDestination old = foldDestination changed := by cases proof <;> rfl
+      exact ⟨dst, sourceWrites.trans changedWrites, .inr ⟨fact, defined⟩⟩
+
+private theorem constant_is_primitive {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : CoreToFullSsa.Link} {instruction : ssa.SsaInstr} {dst : ssa.ValId}
+    {fact : witness.ValFact} {code : Block}
+    (constant : ConstantFromFact dst fact instruction)
+    (compiled : CoreToFullSsa.instr f base entry instruction link = some code) :
+    ∃ body, code = .prim body := by
+  cases instruction <;> try exact False.elim constant
+  case ConstAtom =>
+    exact ⟨_, (Option.some.inj compiled).symm⟩
+  case ConstSmall =>
+    simp only [CoreToFullSsa.instr] at compiled
+    obtain ⟨value, known, translated⟩ := Option.bind_eq_some_iff.mp compiled
+    exact ⟨_, (Option.some.inj translated).symm⟩
+
+private theorem fold_instruction_ignores_link {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : CoreToFullSsa.Link} {instruction : ssa.SsaInstr} {dst : ssa.ValId}
+    (shape : foldDestination instruction = some dst ∨
+      ∃ fact, ConstantFromFact dst fact instruction) :
+    CoreToFullSsa.instr f base entry instruction link = CoreToFullSsa.instr f base entry instruction := by
+  rcases shape with writes | ⟨fact, constant⟩
+  · cases instruction <;> first | rfl | contradiction
+  · cases instruction <;> first | rfl | exact False.elim constant
+
+/-- A compatible, successful singleton definition gives the exact value
+and write used by the reference certificate. -/
+theorem singleton_result_of_values {f : ssa.SsaFunction} {fi : Usize}
+    {facts : opt.facts.Facts} {instruction : ssa.SsaInstr}
+    {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {body : PrimBlock}
+    {runtime : Runtime World} {state : State World}
+    (compiled : CoreToFullSsa.instr f base entry instruction link = some (.prim body))
+    (evaluated : ∀ dst fact expected, foldDestination instruction = some dst →
+      opt.facts.Facts.val facts fi dst = ok fact → singletonValue f dst fact = some expected →
+      ∃ args value, body.args.mapM (Operand.read state.frame.regs) = some args ∧
+        body.op.eval runtime state.currentModule state.process args = .values [value] state.process [] ∧
+        MaterializationRep f dst value ∧ gamma fact (factValue value)) :
+    SingletonResult runtime state f fi facts entry instruction body := by
+  intro dst fact expected writes stored singleton
+  obtain ⟨args, value, read, eval, rep, valid⟩ := evaluated dst fact expected writes stored singleton
+  obtain ⟨primitive, equality, writesAt⟩ := primitive_lowering writes compiled
+  cases Block.prim.inj equality
+  exact ⟨writesAt, args, read, (singleton_from_fact singleton rep valid) ▸ eval⟩
+
+variable {input output : ssa.SsaProgram} {fi : Usize}
+  {initial final : opt.facts.Facts} {useExec : Bool}
+  {run : FoldExecution input output fi initial final useExec} {source target : Program}
+
+/-- The actual folded instruction has the same reference transition after
+relocation when its reachable operands and results realize the facts. -/
+theorem LinkedFold.fold_instruction_step (lowered : LinkedFold run source target)
+    {runtime : Runtime World} {state : State World} {old new : ssa.SsaInstr}
+    {before after : Block}
+    (rewrite : FoldedInstruction input.atom_table.deref final fi run.original old new)
+    (sourceCode : CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase
+      lowered.code.original.entry.params.val old (CoreToFullSsa.programLink input) = some before)
+    (targetCode : CoreToFullSsa.instr lowered.edit.updated lowered.edit.referenceBase
+      lowered.code.original.entry.params.val new (CoreToFullSsa.programLink output) = some after)
+    (operands : ∀ body, rewriteBlock (lowered.edit.pcLayout lowered.edit.original.mod_atom.val) id before =
+      .prim body → ∀ changed, ClearedOverflow fi final old changed →
+      ∃ args values process trace, body.args.mapM (Operand.read state.frame.regs) = some args ∧
+        body.op.eval runtime state.currentModule state.process args = .values values process trace)
+    (singleton : ∀ body, rewriteBlock (lowered.edit.pcLayout lowered.edit.original.mod_atom.val) id before =
+      .prim body →
+      SingletonResult runtime state lowered.edit.updated fi final lowered.code.original.entry.params.val old body) :
+    exec runtime target state after =
+      exec runtime target state (rewriteBlock (lowered.edit.pcLayout lowered.edit.original.mod_atom.val)
+        id before) := by
+  obtain ⟨result, edited, same⟩ := lowered.linked_rule rewrite targetCode
+  cases result with
+  | none =>
+    change new = old at same
+    subst new
+    rw [lowered.unchanged_instruction sourceCode targetCode]
+  | some replacement =>
+    change new = replacement at same
+    subst replacement
+    let moved := rewriteBlock (lowered.edit.pcLayout lowered.edit.original.mod_atom.val) id before
+    have beforeInTarget : CoreToFullSsa.instr lowered.edit.updated lowered.edit.referenceBase
+        lowered.code.original.entry.params.val old (CoreToFullSsa.programLink output) = some moved := by
+      rw [lowered.relocation.instruction, sourceCode]
+      rfl
+    obtain ⟨dst, writes, targetWrites⟩ := fold_result_destination edited
+    obtain ⟨body, beforeEq, _⟩ := primitive_lowering writes beforeInTarget
+    have shape : ∃ modified, after = .prim modified := by
+      rcases targetWrites with confirmed | ⟨_, constant⟩
+      · obtain ⟨modified, afterEq, _⟩ := primitive_lowering confirmed targetCode
+        exact ⟨modified, afterEq⟩
+      · exact constant_is_primitive constant targetCode
+    obtain ⟨modified, rfl⟩ := shape
+    rw [beforeEq] at beforeInTarget
+    have noSourceLink := fold_instruction_ignores_link (f := lowered.edit.updated)
+      (base := lowered.edit.referenceBase) (entry := lowered.code.original.entry.params.val)
+      (link := CoreToFullSsa.programLink output) (.inl writes)
+    have noTargetLink := fold_instruction_ignores_link (f := lowered.edit.updated)
+      (base := lowered.edit.referenceBase) (entry := lowered.code.original.entry.params.val)
+      (link := CoreToFullSsa.programLink output) targetWrites
+    rw [noSourceLink] at beforeInTarget
+    rw [noTargetLink] at targetCode
+    have steps := CoreToFullSsa.fold_instr_full_step runtime state edited beforeInTarget targetCode
+      (operands body beforeEq) (singleton body beforeEq)
+    change execPrim runtime state modified = exec runtime target state moved
+    rw [beforeEq]
+    exact steps
+
+end BeamcProofs.Opt.FullPassSound.Fold
