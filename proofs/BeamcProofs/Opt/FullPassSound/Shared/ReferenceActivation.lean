@@ -87,6 +87,7 @@ theorem ReplacementActivation.resume {edit : FunctionReplacement p q fi}
     (activation : ReplacementActivation edit source target runtime before) {term : Term} {saved : Continuation}
     {values : List FullVal} {trace : Trace}
     (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
+    (nonlocal : ssaLocalBlock (.control term) = false)
     (frame : saved.frame = before.advance.frame)
     (continuation : (before.frame.point.pc + 1, saved.workerDsts.getD [saved.dst]) ∈
       controlSuccessors before.frame.point.pc [] term)
@@ -108,7 +109,7 @@ theorem ReplacementActivation.resume {edit : FunctionReplacement p q fi}
     optimizedLink := activation.optimizedLink
     initialProcess := activation.initialProcess
     initialArgs := activation.initialArgs
-    history := restored.symm ▸ activation.history.resume_call activation.before read continuation stack frame takes
+    history := restored.symm ▸ activation.history.resume_call activation.before read nonlocal continuation stack frame takes
   }, rfl⟩
 
 

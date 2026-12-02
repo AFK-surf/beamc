@@ -46,13 +46,14 @@ theorem RoundActivation.resume {linked : LinkedHoistRound round source target ex
     (activation : RoundActivation linked runtime before) {term : Term} {saved : Continuation}
     {values : List FullVal} {trace : Trace}
     (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
+    (nonlocal : ssaLocalBlock (.control term) = false)
     (frame : saved.frame = before.advance.frame)
     (continuation : (before.frame.point.pc + 1, saved.workerDsts.getD [saved.dst]) ∈
       controlSuccessors before.frame.point.pc [] term)
     (stack : callee.stack = saved :: before.stack)
     (takes : FullMachine.returnValues callee values = .next trace after) :
     ∃ resumed : RoundActivation linked runtime after, resumed.start = activation.start :=
-  ReplacementActivation.resume activation read frame continuation stack takes
+  ReplacementActivation.resume activation read nonlocal frame continuation stack takes
 
 private theorem placed_selected_source {edit : FunctionReplacement p q fi}
     {f g : ssa.SsaFunction} {base relocated : Nat}

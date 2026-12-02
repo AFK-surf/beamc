@@ -156,8 +156,16 @@ instruction lookup, which excludes such a local definition step. -/
 structure ReferenceTransfer (runtime : Runtime World) (program : Program)
     (before after : State World) (writes : List Nat) : Prop where
   registers : FunctionTransfer runtime program before after writes
-  primitive : ∀ {body}, (program.blocks before.currentModule)[before.frame.point.pc]? = some (.prim body) →
+  localStepAt : ∀ {block}, (program.blocks before.currentModule)[before.frame.point.pc]? = some block →
+    ssaLocalBlock block = true →
     ∃ trace, before.frame.handlers = [] ∧ ssaLocalStep runtime program before = .next trace after
+
+theorem ReferenceTransfer.primitive {runtime : Runtime World} {program : Program}
+    {before after : State World} {writes : List Nat} {body : PrimBlock}
+    (transfer : ReferenceTransfer runtime program before after writes)
+    (loaded : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.prim body)) :
+    ∃ trace, before.frame.handlers = [] ∧ ssaLocalStep runtime program before = .next trace after :=
+  transfer.localStepAt loaded rfl
 
 theorem ReferenceTransfer.localStep {runtime : Runtime World} {program : Program}
     {before after : State World} {trace : Trace} {writes : List Nat}
@@ -165,16 +173,18 @@ theorem ReferenceTransfer.localStep {runtime : Runtime World} {program : Program
     (effect : RegisterEffect before.frame.regs after.frame.regs writes)
     (noHandlers : before.frame.handlers = []) :
     ReferenceTransfer runtime program before after writes :=
-  ⟨.step takes effect, fun _ => ⟨trace, noHandlers, takes⟩⟩
+  ⟨.step takes effect, fun _ _ => ⟨trace, noHandlers, takes⟩⟩
 
 theorem ReferenceTransfer.controlStep {runtime : Runtime World} {program : Program}
     {before after : State World} {writes : List Nat} {term : Term}
     (lookup : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
+    (nonlocal : ssaLocalBlock (.control term) = false)
     (transfer : FunctionTransfer runtime program before after writes) :
     ReferenceTransfer runtime program before after writes :=
-  ⟨transfer, fun primitive => by
-    have impossible := Option.some.inj (lookup.symm.trans primitive)
-    cases impossible⟩
+  ⟨transfer, fun loaded localStep => by
+    cases Option.some.inj (lookup.symm.trans loaded)
+    rw [nonlocal] at localStep
+    cases localStep⟩
 
 /-- Carry each local definition step through one actual function activation. -/
 inductive ReferenceRun (cfg : FunctionCfg) (runtime : Runtime World) (program : Program)
@@ -507,6 +517,7 @@ theorem ReferenceRun.resume_call {program : Program} {f : ssa.SsaFunction} {base
     (code : ReferenceFunctionCode program f base)
     (run : ReferenceRun code.cfg runtime program initial args callers before)
     (lookup : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
+    (nonlocal : ssaLocalBlock (.control term) = false)
     (continuation : (before.frame.point.pc + 1, saved.workerDsts.getD [saved.dst]) ∈
       controlSuccessors before.frame.point.pc [] term)
     (stack : callee.stack = saved :: before.stack)
@@ -518,7 +529,7 @@ theorem ReferenceRun.resume_call {program : Program} {f : ssa.SsaFunction} {base
   have point := congrArg Point.pc (returnValues_register_effect _ _ stack returned).1
   rw [frame] at point
   change after.frame.point.pc = before.frame.point.pc + 1 at point
-  refine run.take (ReferenceTransfer.controlStep (moduleAt.symm ▸ lookup) (.resumed stack frame returned)) ?_
+  refine run.take (ReferenceTransfer.controlStep (moduleAt.symm ▸ lookup) nonlocal (.resumed stack frame returned)) ?_
   change (after.frame.point.pc, saved.workerDsts.getD [saved.dst]) ∈
     (FunctionCfg.ofProgram program f.mod_atom.val base (base + code.compiled.size) []).successors
       before.frame.point.pc

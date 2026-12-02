@@ -47,6 +47,7 @@ private theorem ActivationHistory.resume {linked : LinkedReference edit source t
     (activation : ActivationHistory linked runtime before) {term : Term} {saved : Continuation}
     {values : List FullVal} {trace : Trace}
     (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
+    (nonlocal : ssaLocalBlock (.control term) = false)
     (frame : saved.frame = before.advance.frame)
     (continuation : (before.frame.point.pc + 1, saved.workerDsts.getD [saved.dst]) ∈
       controlSuccessors before.frame.point.pc [] term)
@@ -68,7 +69,7 @@ private theorem ActivationHistory.resume {linked : LinkedReference edit source t
     optimizedLink := activation.optimizedLink
     initialProcess := activation.initialProcess
     initialArgs := activation.initialArgs
-    history := restored.symm ▸ activation.history.resume_call activation.before read continuation stack frame takes
+    history := restored.symm ▸ activation.history.resume_call activation.before read nonlocal continuation stack frame takes
   }, rfl⟩
 
 private theorem return_to_caller {linked : LinkedReference edit source target}
@@ -83,9 +84,9 @@ private theorem return_to_caller {linked : LinkedReference edit source target}
   | nil =>
     simp only [FullMachine.returnValues, stackEq] at returned
     split at returned <;> cases returned
-  | cons activation read frame continuation earlier =>
+  | cons activation read nonlocal frame continuation earlier =>
     have stackRest := (returnValues_register_effect callee values stackEq returned).2.1
-    obtain ⟨resumed, mask⟩ := activation.resume read frame continuation stackEq returned
+    obtain ⟨resumed, mask⟩ := activation.resume read nonlocal frame continuation stackEq returned
     refine ⟨resumed, _, stackRest.symm ▸ earlier, ?_⟩
     rw [mask]
     exact related
@@ -93,6 +94,7 @@ private theorem return_to_caller {linked : LinkedReference edit source target}
 private theorem resume_inline {linked : LinkedReference edit source target}
     {before : State World} (activation : ActivationHistory linked runtime before) {term : Term}
     (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
+    (nonlocal : ssaLocalBlock (.control term) = false)
     {dst : Nat} (successor : (before.frame.point.pc + 1, [dst]) ∈
       controlSuccessors before.frame.point.pc [] term) (process : Process World) (value : FullVal) :
     ∃ resumed : ActivationHistory linked runtime
@@ -104,7 +106,7 @@ private theorem resume_inline {linked : LinkedReference edit source target}
   let returning : State World := { before with process, stack := saved :: before.stack }
   have returned : FullMachine.returnValues returning [value] =
       .next [] ({before with process}.advance.withRegs (before.frame.regs.write dst value)) := rfl
-  exact activation.resume (saved := saved) (callee := returning) read rfl successor rfl returned
+  exact activation.resume (saved := saved) (callee := returning) read nonlocal rfl successor rfl returned
 
 private theorem activation_call_entry {linked : LinkedReference edit source target}
     {before : State World} {masks : List (Nat → Bool)} {term : Term}
@@ -134,7 +136,7 @@ private theorem activation_call_entry {linked : LinkedReference edit source targ
     obtain ⟨next, entry⟩ := ActivationHistory.initial (linked := linked) (runtime := runtime)
       point allowed process args (caller :: before.stack)
     have edge := call_continuation modeAt (dsts := [dst]) rfl before.frame.point.pc
-    refine ⟨next, activation.mask :: masks, .cons activation read rfl edge saved, ?_⟩
+    refine ⟨next, activation.mask :: masks, .cons activation read (call_mode_nonlocal modeAt) rfl edge saved, ?_⟩
     simpa only [savedMasks, ActivationHistory.mask, entry] using same
   | keepMany dsts =>
     let caller : Continuation := ⟨before.advance.frame, 0, some dsts⟩
@@ -144,7 +146,7 @@ private theorem activation_call_entry {linked : LinkedReference edit source targ
     obtain ⟨next, entry⟩ := ActivationHistory.initial (linked := linked) (runtime := runtime)
       point allowed process args (caller :: before.stack)
     have edge := call_continuation modeAt (dsts := dsts) rfl before.frame.point.pc
-    refine ⟨next, activation.mask :: masks, .cons activation read rfl edge saved, ?_⟩
+    refine ⟨next, activation.mask :: masks, .cons activation read (call_mode_nonlocal modeAt) rfl edge saved, ?_⟩
     simpa only [savedMasks, ActivationHistory.mask, entry] using same
 
 private theorem activation_call_post {linked : LinkedReference edit source target}
@@ -162,7 +164,7 @@ private theorem activation_call_post {linked : LinkedReference edit source targe
     dsimp only
     intro registers
     have edge := call_continuation modeAt (inline_call_destination slot) before.frame.point.pc
-    obtain ⟨resumed, mask⟩ := resume_inline activation read edge process value
+    obtain ⟨resumed, mask⟩ := resume_inline activation read (call_mode_nonlocal modeAt) edge process value
     refine ⟨resumed, masks, saved, ?_⟩
     rwa [mask]
   · intro process values a b trace _ returned _ registers

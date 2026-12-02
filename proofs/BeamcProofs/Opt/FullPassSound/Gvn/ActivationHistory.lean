@@ -103,6 +103,7 @@ inductive CallerHistory (linked : LinkedReference edit source target) (runtime :
   | cons {before : State World} {caller : Continuation} {masks : List (Nat → Bool)} {term : Term}
       (activation : ActivationHistory linked runtime before)
       (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
+      (nonlocal : ssaLocalBlock (.control term) = false)
       (frame : caller.frame = before.advance.frame)
       (continuation : (before.frame.point.pc + 1, caller.workerDsts.getD [caller.dst]) ∈
         controlSuccessors before.frame.point.pc [] term)

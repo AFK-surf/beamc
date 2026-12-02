@@ -320,6 +320,10 @@ def controlCallMode : Term → Option CallMode
   | .callClosure _ _ mode | .callApply _ _ _ mode => some mode
   | _ => none
 
+theorem call_mode_nonlocal {term : Term} {mode : CallMode}
+    (called : controlCallMode term = some mode) : ssaLocalBlock (.control term) = false := by
+  cases term <;> first | rfl | cases called
+
 def callDestinations : CallMode → Option (List Nat)
   | .tail => none
   | .keep dst => some [dst]
