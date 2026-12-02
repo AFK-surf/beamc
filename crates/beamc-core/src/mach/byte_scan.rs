@@ -14,8 +14,43 @@ struct Scan {
     source: ValId,
     counter: ValId,
     reductions: i32,
+    class: ByteClass,
+}
+
+struct ByteClass {
     lower: u8,
+    upper: u8,
     omitted: Vec<u8>,
+    // Empty for a single interval or compact ASCII class.
+    ranges: Vec<(u8, u8)>,
+}
+
+impl ByteClass {
+    fn coverage(&self) -> usize {
+        if self.ranges.is_empty() {
+            usize::from(self.upper) + 1 - usize::from(self.lower) - self.omitted.len()
+        } else {
+            self.ranges.iter().map(|&(lo, hi)| usize::from(hi) + 1 - usize::from(lo)).sum()
+        }
+    }
+
+    fn padding(&self) -> Option<u8> {
+        if self.upper < u8::MAX {
+            Some(u8::MAX)
+        } else if self.lower > 0 {
+            Some(0)
+        } else if let Some(&(_, end)) = self.ranges.first() {
+            Some(end + 1)
+        } else {
+            None
+        }
+    }
+}
+
+struct ScanExit {
+    advance: u32,
+    scalar: u32,
+    full_batch: Option<u32>,
 }
 
 pub(super) fn select(s: &mut Sel, block: usize) -> Result<(), CompileError> {
@@ -43,8 +78,10 @@ pub(super) fn select(s: &mut Sel, block: usize) -> Result<(), CompileError> {
 }
 
 fn find_scan(s: &Sel, header: &SsaBlock) -> Option<Scan> {
+    // The fast entry proves that the source is already a match context.
+    // If that check fails, the scalar path still handles any start-match edge.
     let [SsaInstr::RedsCheck { cost }, SsaInstr::Prim {
-        dsts: context, op: PrimOp::BsStartMatch, args: source, fail: None,
+        dsts: context, op: PrimOp::BsStartMatch, args: source, ..
     }, SsaInstr::Prim {
         dsts: snapshot, op: PrimOp::BsGetPosition, args: saved, fail: None,
     }, SsaInstr::Prim {
@@ -89,8 +126,8 @@ fn find_scan(s: &Sel, header: &SsaBlock) -> Option<Scan> {
     if val != byte {
         return None;
     }
-    let (counter, lower, omitted) = scan_edge(s, header, *source, *context, cases)?;
-    Some(Scan { source: *source, counter, reductions: *cost as i32 * BATCH, lower, omitted })
+    let (counter, class) = scan_edge(s, header, *source, *context, cases)?;
+    Some(Scan { source: *source, counter, reductions: *cost as i32 * BATCH, class })
 }
 
 fn scan_edge(
@@ -99,38 +136,74 @@ fn scan_edge(
     source: ValId,
     context: ValId,
     cases: &[SwitchCase],
-) -> Option<(ValId, u8, Vec<u8>)> {
-    // A byte-sized switch with a single successor dominating its ASCII domain
-    // is small enough to examine directly. Reject duplicate selector keys.
-    if cases.len() < 64 || cases.len() > 256 {
-        return None;
-    }
-    let mut ascii = [None; 128];
+) -> Option<(ValId, ByteClass)> {
+    let mut bytes = [None; 256];
     for case in cases {
-        if let SwitchKey::Small(n @ 0..=127) = case.key {
-            let slot = &mut ascii[n as usize];
+        if let SwitchKey::Small(n @ 0..=255) = case.key {
+            let slot = &mut bytes[n as usize];
             if slot.is_some() {
                 return None;
             }
             *slot = Some(case);
         }
     }
-    let edge = ascii[127]?;
-    let counter = loop_counter(s, header, source, context, edge)?;
-    let mut lower = 0;
-    while ascii[lower].is_none_or(|case| case.target != edge.target || case.args != edge.args) {
-        lower += 1;
-    }
-    let mut omitted = Vec::new();
-    for (i, case) in ascii.iter().enumerate().skip(lower) {
-        if case.is_none_or(|case| case.target != edge.target || case.args != edge.args) {
-            omitted.push(i as u8);
+    let mut seen = [false; 256];
+    let mut best: Option<(ValId, ByteClass)> = None;
+    for (first, case) in bytes.iter().enumerate() {
+        if seen[first] {
+            continue;
+        }
+        let Some(edge) = case else {
+            continue;
+        };
+        let class = edge_class(&bytes, &mut seen, first, edge);
+        if best.as_ref().is_some_and(|(_, old)| class.coverage() <= old.coverage()) {
+            continue;
+        }
+        if let Some(counter) = loop_counter(s, header, source, context, edge) {
+            best = Some((counter, class));
         }
     }
-    if omitted.len() > 3 || 128 - lower - omitted.len() < 64 {
-        return None;
+    best
+}
+
+fn edge_class(
+    bytes: &[Option<&SwitchCase>; 256],
+    seen: &mut [bool; 256],
+    first: usize,
+    edge: &SwitchCase,
+) -> ByteClass {
+    let mut last = first;
+    let mut total = 0;
+    let mut start = None;
+    let mut ranges = Vec::new();
+    for (byte, case) in bytes.iter().enumerate().skip(first) {
+        if case.is_some_and(|c| c.target == edge.target && c.args == edge.args) {
+            seen[byte] = true;
+            last = byte;
+            total += 1;
+            if start.is_none() {
+                start = Some(byte as u8);
+            }
+        } else if let Some(lo) = start.take() {
+            ranges.push((lo, (byte - 1) as u8));
+        }
     }
-    Some((counter, lower as u8, omitted))
+    if let Some(lo) = start {
+        ranges.push((lo, last as u8));
+    }
+    let mut omitted = Vec::new();
+    if ranges.len() == 1 {
+        ranges.clear();
+    } else if last < 128 && last + 1 - first - total <= 3 {
+        for (byte, case) in bytes.iter().enumerate().take(last).skip(first) {
+            if case.is_none_or(|c| c.target != edge.target || c.args != edge.args) {
+                omitted.push(byte as u8);
+            }
+        }
+        ranges.clear();
+    }
+    ByteClass { lower: first as u8, upper: last as u8, omitted, ranges }
 }
 
 fn loop_counter(
@@ -226,32 +299,40 @@ fn emit_scan(
     emit(s, MachOp::CmpRI { a: reds, imm: scan.reductions });
     emit(s, MachOp::Jcc { cond: Cond::Le, label: short });
     emit(s, MachOp::LoadIdx { dst: word, base, index: word, size: BATCH as u8 });
-    byte_checks(s, word, data, temp, &scan, partial);
-
-    get_into(s, scan.counter, data)?;
-    tag_check(s, data, word, TAG_SMALL_MASK as i32, TAG_SMALL as i32, scalar);
-    emit(s, MachOp::AluRI { op: AluOp::Add, dst: data, imm: BATCH << SMALL_SHIFT });
-    emit(s, MachOp::Jcc { cond: Cond::Ovf, label: scalar });
-    put(s, scan.counter, data)?;
-    for (offset, op) in [(position, AluOp::Add), (remaining, AluOp::Sub)] {
-        emit(s, MachOp::Load { dst: word, base: ctx, off: offset });
-        emit(s, MachOp::AluRI { op, dst: word, imm: bits });
-        emit(s, MachOp::Store { src: word, base: ctx, off: offset });
-    }
-    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: reds, imm: scan.reductions });
-    if let Some(label) = batch {
-        emit(s, MachOp::CmpRI { a: reds, imm: scan.reductions / BATCH });
-        emit(s, MachOp::Jcc { cond: Cond::Gt, label });
+    let disjoint = !scan.class.ranges.is_empty();
+    if disjoint {
+        // Test every lane against the whole class from one bounded load.
+        emit(s, MachOp::Jmp { label: partial });
     } else {
-        emit(s, MachOp::Jmp { label: block });
+        byte_checks(s, word, data, temp, &scan, partial);
+
+        get_into(s, scan.counter, data)?;
+        tag_check(s, data, word, TAG_SMALL_MASK as i32, TAG_SMALL as i32, scalar);
+        emit(s, MachOp::AluRI { op: AluOp::Add, dst: data, imm: BATCH << SMALL_SHIFT });
+        emit(s, MachOp::Jcc { cond: Cond::Ovf, label: scalar });
+        put(s, scan.counter, data)?;
+        for (offset, op) in [(position, AluOp::Add), (remaining, AluOp::Sub)] {
+            emit(s, MachOp::Load { dst: word, base: ctx, off: offset });
+            emit(s, MachOp::AluRI { op, dst: word, imm: bits });
+            emit(s, MachOp::Store { src: word, base: ctx, off: offset });
+        }
+        emit(s, MachOp::AluRI { op: AluOp::Sub, dst: reds, imm: scan.reductions });
+        if let Some(label) = batch {
+            emit(s, MachOp::CmpRI { a: reds, imm: scan.reductions / BATCH });
+            emit(s, MachOp::Jcc { cond: Cond::Gt, label });
+        } else {
+            emit(s, MachOp::Jmp { label: block });
+        }
     }
     emit(s, MachOp::Label(scalar));
     let was_cold = s.in_cold;
     s.in_cold = true;
+    let advance = new_label(s);
     emit(s, MachOp::Label(short));
-    emit_short_word(s, &scan, base, temp, partial);
+    emit_short_word(s, &scan, base, temp, data, partial, advance);
     emit(s, MachOp::Label(partial));
-    let result = emit_partial_word(s, &scan, ctx, data, temp, scalar);
+    let exit = ScanExit { advance, scalar, full_batch: disjoint.then_some(batch.unwrap_or(block)) };
+    let result = emit_partial_word(s, &scan, ctx, data, temp, exit);
     s.in_cold = was_cold;
     result
 }
@@ -262,7 +343,15 @@ fn load_remaining(s: &mut Sel, temp: u8, ctx: u8, remaining: i32, scalar: u32) {
     emit(s, MachOp::Jcc { cond: Cond::Ult, label: scalar });
 }
 
-fn emit_short_word(s: &mut Sel, scan: &Scan, base: u8, remaining: u8, partial: u32) {
+fn emit_short_word(
+    s: &mut Sel,
+    scan: &Scan,
+    base: u8,
+    remaining: u8,
+    count: u8,
+    partial: u32,
+    advance: u32,
+) {
     let word = s.ri.s0;
     let reds = s.ri.reds;
     let cost = scan.reductions / BATCH;
@@ -275,13 +364,22 @@ fn emit_short_word(s: &mut Sel, scan: &Scan, base: u8, remaining: u8, partial: u
             emit(s, MachOp::CmpRI { a: reds, imm: cost * i32::from(size) });
             emit(s, MachOp::Jcc { cond: Cond::Le, label: next });
         }
-        emit(s, MachOp::LoadIdx { dst: word, base, index: word, size });
-        // Fill unread high bytes with a value outside the admitted byte class.
-        // The prefix parser must stop at the end of this bounded load.
-        emit(s, MachOp::MovRI { dst: remaining, imm: u64::MAX << bits });
-        emit(s, MachOp::AluRR { op: AluOp::Or, dst: word, src: remaining });
-        if size != 1 {
-            emit(s, MachOp::Jmp { label: partial });
+        if let Some(padding) = scan.class.padding() {
+            emit(s, MachOp::LoadIdx { dst: word, base, index: word, size });
+            // Fill unread bytes with a rejected value so the prefix ends at
+            // the boundary of the bounded load.
+            if padding != 0 {
+                emit(s, MachOp::MovRI { dst: remaining, imm: (LANES * u64::from(padding)) << bits });
+                emit(s, MachOp::AluRR { op: AluOp::Or, dst: word, src: remaining });
+            }
+            if size != 1 {
+                emit(s, MachOp::Jmp { label: partial });
+            }
+        } else {
+            // Every byte belongs to the class. The length and reductions
+            // checks are sufficient to advance by this many bytes.
+            emit(s, MachOp::MovRI { dst: count, imm: u64::from(size) });
+            emit(s, MachOp::Jmp { label: advance });
         }
         emit(s, MachOp::Label(next));
     }
@@ -293,36 +391,45 @@ fn emit_partial_word(
     ctx: u8,
     count: u8,
     temp: u8,
-    scalar: u32,
+    exit: ScanExit,
 ) -> Result<(), CompileError> {
+    let ScanExit { advance, scalar, full_batch } = exit;
     // The checked load is still in the scratch register. Count its accepted
     // prefix so an exception near the end of a word only probes it once.
     let word = s.ri.s0;
     let reds = s.ri.reds;
-    let advance = new_label(s);
-    for lane in 0..BATCH {
-        if lane != 0 {
-            emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: word, amt: 8 });
+    let needs_prefix = scan.class.padding().is_some();
+    if !scan.class.ranges.is_empty() {
+        emit_disjoint_prefix(s, &scan.class.ranges, word, count, temp, advance);
+    } else if needs_prefix {
+        for lane in 0..BATCH {
+            if lane != 0 {
+                emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: word, amt: 8 });
+            }
+            emit(s, MachOp::MovRI { dst: count, imm: lane as u64 });
+            emit(s, MachOp::MovRR { dst: temp, src: word });
+            emit(s, MachOp::AluRI { op: AluOp::And, dst: temp, imm: 255 });
+            if scan.class.upper != u8::MAX {
+                emit(s, MachOp::CmpRI { a: temp, imm: i32::from(scan.class.upper) });
+                emit(s, MachOp::Jcc { cond: Cond::Ugt, label: advance });
+            }
+            if scan.class.lower != 0 {
+                emit(s, MachOp::CmpRI { a: temp, imm: i32::from(scan.class.lower) });
+                emit(s, MachOp::Jcc { cond: Cond::Ult, label: advance });
+            }
+            for &byte in &scan.class.omitted {
+                emit(s, MachOp::CmpRI { a: temp, imm: i32::from(byte) });
+                emit(s, MachOp::Jcc { cond: Cond::Eq, label: advance });
+            }
         }
-        emit(s, MachOp::MovRI { dst: count, imm: lane as u64 });
-        emit(s, MachOp::MovRR { dst: temp, src: word });
-        emit(s, MachOp::AluRI { op: AluOp::And, dst: temp, imm: 255 });
-        emit(s, MachOp::CmpRI { a: temp, imm: 127 });
-        emit(s, MachOp::Jcc { cond: Cond::Ugt, label: advance });
-        if scan.lower != 0 {
-            emit(s, MachOp::CmpRI { a: temp, imm: i32::from(scan.lower) });
-            emit(s, MachOp::Jcc { cond: Cond::Ult, label: advance });
-        }
-        for &byte in &scan.omitted {
-            emit(s, MachOp::CmpRI { a: temp, imm: i32::from(byte) });
-            emit(s, MachOp::Jcc { cond: Cond::Eq, label: advance });
-        }
+        // A wholly accepted word took the other edge of the word check.
+        emit(s, MachOp::Jmp { label: scalar });
     }
-    // A wholly accepted word took the other edge of the word check.
-    emit(s, MachOp::Jmp { label: scalar });
     emit(s, MachOp::Label(advance));
-    emit(s, MachOp::CmpRI { a: count, imm: 0 });
-    emit(s, MachOp::Jcc { cond: Cond::Eq, label: scalar });
+    if needs_prefix {
+        emit(s, MachOp::CmpRI { a: count, imm: 0 });
+        emit(s, MachOp::Jcc { cond: Cond::Eq, label: scalar });
+    }
     get_into(s, scan.counter, temp)?;
     tag_check(s, temp, word, TAG_SMALL_MASK as i32, TAG_SMALL as i32, scalar);
     emit(s, MachOp::MovRR { dst: word, src: count });
@@ -345,24 +452,67 @@ fn emit_partial_word(
         emit(s, MachOp::AluRR { op, dst: word, src: count });
         emit(s, MachOp::Store { src: word, base: ctx, off: offset });
     }
+    if let Some(label) = full_batch {
+        emit(s, MachOp::CmpRI { a: count, imm: BATCH * 8 });
+        emit(s, MachOp::Jcc { cond: Cond::Ne, label: scalar });
+        emit(s, MachOp::CmpRI { a: reds, imm: cost });
+        emit(s, MachOp::Jcc { cond: Cond::Gt, label });
+    }
     emit(s, MachOp::Jmp { label: scalar });
     Ok(())
 }
 
-fn byte_checks(s: &mut Sel, word: u8, data: u8, temp: u8, scan: &Scan, scalar: u32) {
-    emit(s, MachOp::MovRR { dst: temp, src: word });
-    emit(s, MachOp::MovRI { dst: data, imm: HIGH_BITS });
-    emit(s, MachOp::AluRR { op: AluOp::And, dst: temp, src: data });
-    emit(s, MachOp::CmpRI { a: temp, imm: 0 });
-    emit(s, MachOp::Jcc { cond: Cond::Ne, label: scalar });
-    if scan.lower != 0 {
-        // Inputs are at most 127, so adding this bias cannot carry across lanes.
+fn emit_disjoint_prefix(s: &mut Sel, ranges: &[(u8, u8)], word: u8, count: u8, temp: u8, advance: u32) {
+    for lane in 0..BATCH {
+        if lane != 0 {
+            emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: word, amt: 8 });
+        }
+        emit(s, MachOp::MovRI { dst: count, imm: lane as u64 });
         emit(s, MachOp::MovRR { dst: temp, src: word });
-        emit(s, MachOp::MovRI { dst: data, imm: LANES * u64::from(128 - scan.lower) });
-        emit(s, MachOp::AluRR { op: AluOp::Add, dst: temp, src: data });
-        require_high_bits(s, temp, data, scalar);
+        emit(s, MachOp::AluRI { op: AluOp::And, dst: temp, imm: 255 });
+        let accepted = new_label(s);
+        let mut previous = 0;
+        for &(lower, upper) in ranges {
+            // Normalize to the current interval. A byte below its lower bound
+            // underflows and so fails the unsigned length check.
+            if lower != previous {
+                emit(s, MachOp::AluRI { op: AluOp::Sub, dst: temp, imm: i32::from(lower - previous) });
+            }
+            emit(s, MachOp::CmpRI { a: temp, imm: i32::from(upper - lower) });
+            emit(s, MachOp::Jcc { cond: Cond::Ule, label: accepted });
+            previous = lower;
+        }
+        emit(s, MachOp::Jmp { label: advance });
+        emit(s, MachOp::Label(accepted));
     }
-    for &byte in &scan.omitted {
+    emit(s, MachOp::MovRI { dst: count, imm: BATCH as u64 });
+}
+
+fn byte_checks(s: &mut Sel, word: u8, data: u8, temp: u8, scan: &Scan, scalar: u32) {
+    let class = &scan.class;
+    if class.upper < 128 {
+        emit(s, MachOp::MovRR { dst: temp, src: word });
+        reject_high_bits(s, temp, data, scalar);
+        if class.lower != 0 {
+            // ASCII lanes cannot carry into one another when adding a bias.
+            add_byte_bias(s, word, temp, data, 128 - class.lower);
+            require_high_bits(s, temp, data, scalar);
+        }
+        if class.upper != 127 {
+            add_byte_bias(s, word, temp, data, 127 - class.upper);
+            reject_high_bits(s, temp, data, scalar);
+        }
+    } else {
+        if class.lower != 0 {
+            byte_threshold(s, word, temp, data, class.lower);
+            require_high_bits(s, temp, data, scalar);
+        }
+        if class.upper != u8::MAX {
+            byte_threshold(s, word, temp, data, class.upper + 1);
+            reject_high_bits(s, temp, data, scalar);
+        }
+    }
+    for &byte in &class.omitted {
         emit(s, MachOp::MovRR { dst: temp, src: word });
         emit(s, MachOp::MovRI { dst: data, imm: LANES * u64::from(byte) });
         emit(s, MachOp::AluRR { op: AluOp::Xor, dst: temp, src: data });
@@ -376,9 +526,93 @@ fn byte_checks(s: &mut Sel, word: u8, data: u8, temp: u8, scan: &Scan, scalar: u
     }
 }
 
+fn add_byte_bias(s: &mut Sel, word: u8, temp: u8, mask: u8, bias: u8) {
+    emit(s, MachOp::MovRR { dst: temp, src: word });
+    emit(s, MachOp::MovRI { dst: mask, imm: LANES * u64::from(bias) });
+    emit(s, MachOp::AluRR { op: AluOp::Add, dst: temp, src: mask });
+}
+
+// At the high bit of each lane, produce byte >= threshold. Clear the lane
+// high bits before adding to avoid carries between neighboring bytes.
+fn byte_threshold(s: &mut Sel, word: u8, temp: u8, mask: u8, threshold: u8) {
+    emit(s, MachOp::MovRR { dst: temp, src: word });
+    if threshold != 128 {
+        emit(s, MachOp::MovRI { dst: mask, imm: LANES * 127 });
+        emit(s, MachOp::AluRR { op: AluOp::And, dst: temp, src: mask });
+        let bias = 128 - (threshold & 127);
+        emit(s, MachOp::MovRI { dst: mask, imm: LANES * u64::from(bias) });
+        emit(s, MachOp::AluRR { op: AluOp::Add, dst: temp, src: mask });
+        // An original high bit makes a low threshold automatically true,
+        // and is required to satisfy a high threshold.
+        let op = if threshold < 128 { AluOp::Or } else { AluOp::And };
+        emit(s, MachOp::AluRR { op, dst: temp, src: word });
+    }
+}
+
+fn reject_high_bits(s: &mut Sel, temp: u8, mask: u8, scalar: u32) {
+    emit(s, MachOp::MovRI { dst: mask, imm: HIGH_BITS });
+    emit(s, MachOp::AluRR { op: AluOp::And, dst: temp, src: mask });
+    emit(s, MachOp::CmpRI { a: temp, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: scalar });
+}
+
 fn require_high_bits(s: &mut Sel, temp: u8, mask: u8, scalar: u32) {
     emit(s, MachOp::MovRI { dst: mask, imm: HIGH_BITS });
     emit(s, MachOp::AluRR { op: AluOp::And, dst: temp, src: mask });
     emit(s, MachOp::CmpRR { a: temp, b: mask });
     emit(s, MachOp::Jcc { cond: Cond::Ne, label: scalar });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn classify(members: &[u8], other: &[u8]) -> ByteClass {
+        let edge = SwitchCase {
+            key: SwitchKey::Small(i64::from(members[0])),
+            target: BlockId(1),
+            args: alloc::vec![ValId(0)],
+        };
+        let different_args = SwitchCase {
+            args: alloc::vec![ValId(1)],
+            ..edge.clone()
+        };
+        let mut bytes = [None; 256];
+        for &byte in members {
+            bytes[usize::from(byte)] = Some(&edge);
+        }
+        for &byte in other {
+            bytes[usize::from(byte)] = Some(&different_args);
+        }
+        edge_class(&bytes, &mut [false; 256], usize::from(members[0]), &edge)
+    }
+
+    #[test]
+    fn finds_narrow_byte_interval_with_no_ascii_end() {
+        let class = classify(b"0123456789", b"ABC");
+        assert_eq!((class.lower, class.upper, class.coverage()), (b'0', b'9', 10));
+        assert!(class.omitted.is_empty());
+    }
+
+    #[test]
+    fn keeps_compact_holes_and_respects_edge_arguments() {
+        let class = classify(b"abcdgh", b"ef");
+        assert_eq!((class.lower, class.upper, class.coverage()), (b'a', b'h', 6));
+        assert_eq!(class.omitted, b"ef");
+        let disjoint = classify(b"0129abcdefgh", b"XYZ");
+        assert_eq!(disjoint.ranges, [(b'0', b'2'), (b'9', b'9'), (b'a', b'h')]);
+        assert_eq!(disjoint.coverage(), 12);
+    }
+
+    #[test]
+    fn short_load_padding_respects_upper_end_and_full_domain() {
+        let high = classify(&[127, 128, 129, 130], &[]);
+        assert_eq!((high.lower, high.upper, high.padding()), (127, 130, Some(255)));
+        let end = classify(&[253, 254, 255], &[]);
+        assert_eq!(end.padding(), Some(0));
+        assert_eq!(classify(&[0, 1, 255], &[]).padding(), Some(2));
+        let bytes: Vec<u8> = (0..=255).collect();
+        let full = classify(&bytes, &[]);
+        assert_eq!((full.coverage(), full.padding()), (256, None));
+    }
 }
