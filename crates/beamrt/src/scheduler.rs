@@ -355,6 +355,7 @@ pub fn registered() -> Vec<Eterm> {
 const WHEEL_SLOTS: usize = 1024;
 const WHEEL_WORDS: usize = WHEEL_SLOTS / u64::BITS as usize;
 const NO_TIMER: usize = usize::MAX;
+const IDLE_HEAP_DELAY_MS: u64 = 500;
 
 struct TimerRef {
     deadline: u64,
@@ -365,6 +366,8 @@ struct TimerRef {
 enum TimerKind {
     /// `receive ... after` of process `pid`, valid while its wait generation is `gen`.
     Recv { pid: u64, gen: u64 },
+    /// A maintenance timer, which never delivers a user message.
+    IdleHeap { pid: u64 },
     /// `send_after` / `start_timer`; dropped when the ref was cancelled.
     Send {
         tref: u64,
@@ -891,6 +894,16 @@ impl Scheduler {
         self.timer_count.fetch_add(1, Ordering::SeqCst);
     }
 
+    fn add_idle_heap_timer(&self, deadline: u64, pid: u64) {
+        let mut wheel = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        wheel.insert(Timer {
+            deadline,
+            kind: TimerKind::IdleHeap { pid },
+            order: 0,
+        });
+        self.timer_count.fetch_add(1, Ordering::SeqCst);
+    }
+
     fn add_send_timer(&self, rt: &Runtime, deadline: u64, tref: u64, dest: Eterm, msg: OwnedTerm) {
         let mut wheel = self.timers.lock().unwrap_or_else(|e| e.into_inner());
         let node = wheel.insert(Timer {
@@ -948,6 +961,11 @@ impl Scheduler {
                         }
                     }
                 }
+                TimerKind::IdleHeap { pid } => {
+                    if let Some(pr) = lookup(pid) {
+                        self.collect_waiting_heap(pr, now);
+                    }
+                }
                 TimerKind::Send { tref, dest, msg } => {
                     let live = runtime()
                         .timer_refs
@@ -961,6 +979,48 @@ impl Scheduler {
                 }
             }
         }
+    }
+
+    fn collect_waiting_heap(&self, pr: ProcRef, now: u64) {
+        let deadline = pr.sh.idle_heap_deadline.load(Ordering::Acquire);
+        if deadline == 0 {
+            return;
+        }
+        if deadline > now {
+            self.add_idle_heap_timer(deadline, pr.sh.id);
+            return;
+        }
+        // Claim the process without resuming its BEAM stack. A signal racing the
+        // claim is either already queued with a runnable process or seen by park_process.
+        if pr.sh.state.compare_exchange(
+            ST_WAITING, ST_RUNNING, Ordering::SeqCst, Ordering::SeqCst,
+        ).is_err() {
+            // Let an active process arm a new timer at its next park. If it already
+            // updated the deadline while this timer was armed, retain that appointment.
+            if let Err(next) = pr.sh.idle_heap_deadline.compare_exchange(
+                deadline, 0, Ordering::AcqRel, Ordering::Acquire,
+            ) {
+                self.add_idle_heap_timer(next, pr.sh.id);
+            }
+            return;
+        }
+
+        // SAFETY: the successful state transition grants exclusive process access.
+        let p = unsafe { pr.proc_mut() };
+        let timer = p.recv_timer;
+        let latest = pr.sh.idle_heap_deadline.load(Ordering::Acquire);
+        if latest > now {
+            self.add_idle_heap_timer(latest, pr.sh.id);
+        } else {
+            pr.sh.idle_heap_deadline.store(0, Ordering::Release);
+            if (timer.is_none() || p.recv_timer_deadline > now)
+                && pr.sh.inbound.is_empty()
+                && crate::gc::idle_heap_gc_candidate(p)
+            {
+                crate::gc::collect_idle_heap(p);
+            }
+        }
+        park_process(pr, false, timer);
     }
 
     fn next_timer(&self) -> Option<u64> {
@@ -1187,6 +1247,13 @@ fn after_switch_out(pr: ProcRef, on_dirty: bool) {
             }
             let timer = p.recv_timer;
             let exiting = p.pending_exit.is_some();
+            if !on_dirty && !exiting && crate::gc::idle_heap_gc_candidate(p) {
+                let deadline = runtime().now_ms() + IDLE_HEAP_DELAY_MS;
+                // Waiting again can extend an armed timer without adding a duplicate.
+                if pr.sh.idle_heap_deadline.swap(deadline, Ordering::AcqRel) == 0 {
+                    current_scheduler(p).add_idle_heap_timer(deadline, p.id);
+                }
+            }
             park_process(pr, exiting, timer);
         }
         Y_HIBERNATE => {
@@ -1513,6 +1580,7 @@ fn make_process(
             prio_hint: AtomicUsize::new(0),
             timed_out: AtomicU64::new(0),
             wait_gen: AtomicU64::new(0),
+            idle_heap_deadline: AtomicU64::new(0),
             priority: AtomicU8::new(opts.priority as u8),
             home: AtomicUsize::new(rt.rr.fetch_add(1, Ordering::Relaxed) % rt.schedulers.len()),
             alive: AtomicBool::new(true),
@@ -2560,6 +2628,7 @@ fn live_timer_pending(rt: &Runtime) -> bool {
             match &t.kind {
                 TimerKind::Recv { pid, gen } => recv.push((*pid, *gen)),
                 TimerKind::Send { tref, .. } => send.push(*tref),
+                TimerKind::IdleHeap { .. } => {}
             }
         }
     }
@@ -2706,6 +2775,87 @@ mod tests {
                 msg: OwnedTerm::immediate(Eterm::NIL),
             },
             order: 0,
+        }
+    }
+
+    #[test]
+    fn idle_heap_timer_compacts_once_and_keeps_live_stack_roots() {
+        use crate::gc::{self, CodeModule};
+        use beamc_core::abi::{GcLocKind, GcRootKind, StackMapEntry, StackMapRoot};
+
+        let code = Box::leak(Box::new([0u8; 16]));
+        let base = code.as_ptr() as usize;
+        gc::register_code_module(CodeModule {
+            name: Eterm::NIL,
+            base,
+            len: code.len(),
+            stack_maps: vec![StackMapEntry {
+                pc_offset: 8,
+                frame_size: 16,
+                roots: vec![StackMapRoot {
+                    loc_kind: GcLocKind::StackSlot,
+                    root_kind: GcRootKind::TaggedTerm,
+                    reg_or_slot: 0,
+                }],
+            }],
+            pcln: Vec::new(),
+        });
+        for live_elements in [1, 50_000] {
+            let (pr, _) = make_process(Entry::Compiled(base), &SpawnOpts::default(), None);
+            // This process has never been enqueued. The test owns its stack and heap.
+            let p = unsafe { pr.proc_mut() };
+            p.started = true;
+            p.yield_reason = Y_WAIT;
+            p.resume_fn = crate::exports::beamrt_recv_wait as *const () as usize;
+            p.resume_args[0] = Eterm::small(-1).0;
+            p.ctx.saved_pc = base + 8;
+            p.ctx.saved_sp = p.stack_hi - 32;
+            p.heap.young = heap::Block::new(next_heap_size(700_000));
+            p.ctx.heap_top = p.heap.young.start();
+            p.ctx.heap_limit = p.heap.young.end();
+            p.heap.high_water = p.ctx.heap_top as usize;
+
+            let dead = heap::make_list(p, &vec![Eterm::small(9); 300_000]);
+            let live = heap::make_list(p, &vec![Eterm::small(7); live_elements]);
+            p.ctx.x_regs[0] = dead.0;
+            p.heap.last_live = 245_000;
+            // The receiver's live term is in the stack map. The return slots are
+            // zero for both x86-64 and AArch64 to end the frame walk.
+            let sp = p.ctx.saved_sp as *mut u64;
+            unsafe {
+                sp.write(live.0);
+                sp.add(1).write(0);
+                sp.add(2).write(0);
+            }
+
+            assert!(gc::idle_heap_gc_candidate(p));
+            let scheduler = Scheduler::new(0);
+            pr.sh.idle_heap_deadline.store(100, Ordering::Release);
+            pr.sh.state.store(ST_WAITING, Ordering::SeqCst);
+            scheduler.collect_waiting_heap(pr.clone(), 99);
+            assert_eq!(scheduler.next_timer(), Some(100));
+            assert_eq!(pr.sh.state.load(Ordering::SeqCst), ST_WAITING);
+            scheduler.collect_waiting_heap(pr.clone(), 100);
+            let p = unsafe { pr.proc_mut() };
+            assert_eq!(p.heap.gc_count, 1);
+            assert_eq!(p.heap.last_live, 2 * live_elements);
+            assert_eq!(
+                p.heap.young.words(),
+                next_heap_size((4 * live_elements).max(16 * 1024))
+            );
+            assert_eq!(p.ctx.heap_limit, p.heap.young.end());
+            assert_eq!(p.ctx.x_regs[0], Eterm::NIL.0);
+            let survivor = Eterm(unsafe { sp.read() });
+            assert_eq!(survivor.proper_list_len(), Some(live_elements));
+            assert!(survivor.list_iter().all(|term| term == Eterm::small(7)));
+
+            assert_eq!(pr.sh.idle_heap_deadline.load(Ordering::Acquire), 0);
+            assert_eq!(pr.sh.state.load(Ordering::SeqCst), ST_WAITING);
+            assert_eq!(p.context_switches, 0);
+            assert!(!gc::idle_heap_gc_candidate(p));
+            scheduler.collect_waiting_heap(pr.clone(), 1000);
+            assert_eq!(unsafe { pr.proc_mut() }.heap.gc_count, 1);
+            finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
         }
     }
 

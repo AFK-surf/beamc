@@ -306,6 +306,33 @@ impl Block {
     pub fn words(&self) -> usize {
         self.allocation.words
     }
+    /// Releases whole unused pages at the end of an owned mapping without moving its prefix.
+    /// The retained block stays in the mapped size classes so deallocation still uses munmap.
+    pub(crate) fn shrink_mapped(&mut self, words: usize) {
+        let old_words = self.words();
+        let words = crate::process::next_heap_size(words.max(POOL_MIN_WORDS));
+        if words >= old_words {
+            return;
+        }
+        // SAFETY: a positive POSIX page size rounds within the valid allocation extent.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        if page <= 0 {
+            return;
+        }
+        let page = page as usize;
+        let retained = (words * 8).div_ceil(page) * page;
+        let size = (old_words * 8).div_ceil(page) * page;
+        // SAFETY: the caller keeps every live word in the retained prefix, and this
+        // Block uniquely owns an anonymous mapping of size rounded up to a page.
+        if retained < size
+            && unsafe {
+                libc::munmap(self.start().cast::<u8>().add(retained).cast(), size - retained)
+            } == 0
+        {
+            self.allocation.words = words;
+        }
+    }
+
     #[inline]
     pub fn contains(&self, addr: usize) -> bool {
         addr >= self.start() as usize && addr < self.end() as usize

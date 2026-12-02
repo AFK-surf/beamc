@@ -520,6 +520,8 @@ pub struct Shared {
     /// Generation of the receive timer that fired (0 = none).
     pub timed_out: AtomicU64,
     pub wait_gen: AtomicU64,
+    /// Time at which an armed idle-heap timer may collect this process. Zero if unarmed.
+    pub(crate) idle_heap_deadline: AtomicU64,
     pub priority: AtomicU8,
     /// Scheduler that last ran the process.
     pub home: AtomicUsize,

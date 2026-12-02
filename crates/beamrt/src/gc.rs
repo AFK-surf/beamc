@@ -930,9 +930,7 @@ pub(crate) fn collect_at_suspend(p: &mut Process, major: bool) -> bool {
         return true;
     }
     let reduction_yield = p.yield_reason == crate::process::Y_YIELD && p.resume_fn == 0;
-    let suspended_receive = p.yield_reason == crate::process::Y_WAIT
-        && p.resume_fn == crate::exports::beamrt_recv_wait as *const () as usize
-        && Eterm(p.resume_args[0]).is_immed();
+    let suspended_receive = is_suspended_receive(p);
     let suspended_hibernate0_bif = p.hibernating
         && p.yield_reason == crate::process::Y_WAIT
         && p.resume_fn == crate::exports::beamrt_call_bif as *const () as usize;
@@ -968,6 +966,39 @@ pub(crate) fn collect_at_suspend(p: &mut Process, major: bool) -> bool {
     collect(p, 0, major);
     p.live_x = saved;
     true
+}
+
+fn is_suspended_receive(p: &Process) -> bool {
+    p.yield_reason == crate::process::Y_WAIT
+        && p.resume_fn == crate::exports::beamrt_recv_wait as *const () as usize
+        && Eterm(p.resume_args[0]).is_immed()
+}
+
+pub(crate) fn idle_heap_gc_candidate(p: &Process) -> bool {
+    // Small heaps and a stable live set do not pay for an idle collection.
+    const MIN_UNCOLLECTED_WORDS: usize = 64 * 1024;
+    let old = p.heap.old.as_ref();
+    if p.heap.young.words() + old.map_or(0, Block::words) < MIN_UNCOLLECTED_WORDS {
+        return false;
+    }
+    let young = (p.ctx.heap_top as usize - p.heap.young.start() as usize) / 8;
+    let old = old.map_or(0, |b| (p.heap.old_top - b.start() as usize) / 8);
+    (young + old).saturating_sub(p.heap.last_live) >= MIN_UNCOLLECTED_WORDS
+        && p.max_heap.size() == 0
+        && !p.hibernating
+        && is_suspended_receive(p)
+        && mapped_stack(p)
+}
+
+pub(crate) fn collect_idle_heap(p: &mut Process) {
+    if p.mbox.has_unexamined() {
+        return;
+    }
+    if collect_at_suspend(p, true) {
+        let target = p.heap.min_heap.max(p.heap.last_live.saturating_mul(2));
+        p.heap.young.shrink_mapped(target);
+        p.ctx.heap_limit = p.heap.young.end();
+    }
 }
 
 pub(crate) fn sweep_at_suspend(p: &mut Process) {
