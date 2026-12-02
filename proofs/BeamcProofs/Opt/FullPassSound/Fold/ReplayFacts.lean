@@ -56,6 +56,7 @@ structure FoldReplayFacts (lowered : LinkedFold run source target) (runtime : Ru
     state.currentModule = lowered.edit.original.mod_atom.val →
     state.frame.point.pc = blockPc lowered.edit.original lowered.edit.referenceBase row.val + old.instrs.val.length →
     lowered.edit.original.blocks.val[row.val]? = some old →
+    ComparisonOrigins run.original staged →
     staged.val_types = run.original.val_types →
     final.vals.val[fi.val]? = some values →
     opt.fold.prune_term staged run.definitions.deref values.deref old.term = .ok pruned →
@@ -90,8 +91,8 @@ theorem FoldReplayFacts.rules {runtime : Runtime World} {lowered : LinkedFold ru
       · rw [enabled] at inactive
         cases inactive
       · cases same_mask_bit missing present
-    | active _ same atValues prune _ _ =>
-      exact lowered.pruned_step prune (facts.branch related moduleAt pc rowAt same atValues prune)
+    | active _ same atValues prune _ _ origins =>
+      exact lowered.pruned_step prune (facts.branch related moduleAt pc rowAt origins same atValues prune)
         beforeCode afterCode
 
 /-- Exercise the shared linked certificate on the real production Fold

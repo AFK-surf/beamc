@@ -77,7 +77,7 @@ theorem LinkedFold.instructions_at (lowered : LinkedFold run source target)
       subst other
       rw [test] at checked
       cases Result.ok_injective checked
-  | @active staged values instructions pruned gate sameTypes table prunes keeps visit =>
+  | @active staged values instructions pruned gate sameTypes table prunes keeps visit origins =>
     obtain ⟨new, atNew, rewrite⟩ := visit atInstruction
     have inside := (List.getElem?_eq_some_iff.mp atInstruction).1
     have retained := (full_width (keep := lowered.edit.keep _) _).2 (rowWidth.symm.trans keeps)
