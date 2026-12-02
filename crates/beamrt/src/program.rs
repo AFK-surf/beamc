@@ -18,11 +18,10 @@ use crate::{atom, gc, record};
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{
     AtomTableEntry, CodeExportEntry, ExportTableEntry, LocalFunEntry,
-    ModuleReflectionEntry, OnLoadEntry, PclnFunction, PclnIndexHeader, PclnLine, PclnParent,
-    PclnTableEntry, RecordTableEntry, RecordTableField,
+    ModuleReflectionEntry, OnLoadEntry, PclnTableEntry, RecordTableEntry, RecordTableField,
     TableHeader, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE, COMPACT_PCLN,
-    ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE,
-    RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
+    ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE, PAGED_PCLN,
+    PROGRAM_DESC_MAGIC_PAGED_PCLN, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
 use core::mem::{offset_of, size_of};
 use std::borrow::Cow;
@@ -179,8 +178,14 @@ pub unsafe fn read_atoms(t: usize) -> Vec<String> {
 /// literal destination must be writable and unused until this function publishes it.
 pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     use beamc_core::abi_names::PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS;
-    if !matches!(d.magic, PROGRAM_DESC_MAGIC | PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS) {
+    let paged_pcln = d.magic == PROGRAM_DESC_MAGIC_PAGED_PCLN;
+    if !matches!(d.magic, PROGRAM_DESC_MAGIC | PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS | PROGRAM_DESC_MAGIC_PAGED_PCLN) {
         return Err(RegisterError("bad beamc_program_desc magic".into()));
+    }
+    let pcln_header = d.pcln_table as *const TableHeader;
+    let line_flags = COMPACT_PCLN | PAGED_PCLN;
+    if paged_pcln != ((*pcln_header).extra & line_flags == line_flags) {
+        return Err(RegisterError("line table does not match the program descriptor version".into()));
     }
     // 1. Atoms: program ids are global ids.
     let (atoms, _, strings) = table::<AtomTableEntry>(d.atom_table);
@@ -227,33 +232,10 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     };
     // 4. Code module: stack maps, line info and the compact module inventory.
     let stack_maps = crate::stackmap::StaticStackMaps::from_raw(d.stackmap_table as *const TableHeader);
-    let header = &*(d.pcln_table as *const TableHeader);
-    let (pcln, modules) = if header.extra & COMPACT_PCLN != 0 {
-        let index = (d.pcln_table as *const TableHeader)
-            .add(1)
-            .cast::<PclnIndexHeader>();
-        let lines =
-            core::slice::from_raw_parts(index.add(1).cast::<PclnLine>(), header.count as usize);
-        let functions = core::slice::from_raw_parts(
-            lines.as_ptr().add(lines.len()).cast::<PclnFunction>(),
-            (*index).function_count as usize,
-        );
-        let parents = core::slice::from_raw_parts(
-            functions.as_ptr().add(functions.len()).cast::<PclnParent>(),
-            (*index).parent_count as usize,
-        );
-        let modules = core::slice::from_raw_parts(
-            parents.as_ptr().add(parents.len()).cast::<u32>(),
-            (header.extra & !COMPACT_PCLN) as usize,
-        );
-        (
-            gc::PclnTable::Compact {
-                lines,
-                functions,
-                parents,
-            },
-            Cow::Borrowed(modules),
-        )
+    let (pcln, modules) = if (*pcln_header).extra & COMPACT_PCLN != 0 {
+        let (pcln, modules) = crate::pcln::read_compact(pcln_header, paged_pcln)
+            .map_err(|error| RegisterError(error.into()))?;
+        (pcln, Cow::Borrowed(modules))
     } else {
         let (rows, module_count, module_data) = table::<PclnTableEntry>(d.pcln_table);
         let modules = if module_count == 0 {

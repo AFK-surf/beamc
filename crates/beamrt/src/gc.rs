@@ -28,14 +28,13 @@ use crate::binary::BsMatchState;
 use crate::heap::{self, Block, HeapFrag, TermAlloc};
 use crate::ets::pterm;
 use crate::pad::StripedCounter;
+use crate::pcln::CompactLines;
 use crate::process::{
     next_heap_size, prev_heap_size, Process, YOUNG_ADAPT_MAX, YOUNG_GROW_GCS_PER_SLICE,
 };
 use crate::term::{header_arity, header_subtag, Eterm};
 use beamc_core::abi::{self, GcLocKind, GcRootKind, PclnEntry, StackMapEntry, StackMapRoot};
-use beamc_core::abi_names::tables::{
-    PclnFunction, PclnLine, PclnParent, PclnTableEntry, StackMapTableRoot,
-};
+use beamc_core::abi_names::tables::{PclnFunction, PclnParent, PclnTableEntry, StackMapTableRoot};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
@@ -64,7 +63,7 @@ pub struct CodeModule {
 pub(crate) enum PclnTable {
     Flat(&'static [PclnTableEntry]),
     Compact {
-        lines: &'static [PclnLine],
+        lines: CompactLines,
         functions: &'static [PclnFunction],
         parents: &'static [PclnParent],
     },
@@ -165,7 +164,7 @@ impl CodeTables {
             Self::Static {
                 pcln: PclnTable::Compact { lines, .. },
                 ..
-            } => lines.partition_point(|e| e.pc_offset <= off),
+            } => lines.partition_at(off),
         }
         .checked_sub(1)
     }
@@ -192,7 +191,7 @@ impl CodeTables {
                     },
                 ..
             } => {
-                let row = lines.get(idx)?;
+                let line = lines.line(idx)?;
                 let index = idx as u32;
                 let function = functions.get(
                     functions
@@ -206,7 +205,7 @@ impl CodeTables {
                     function.mod_atom,
                     function.fun_atom,
                     function.arity,
-                    row.line,
+                    line,
                     parent,
                 )
             }
@@ -261,7 +260,7 @@ mod code_table_tests {
 
     #[test]
     fn static_table_lookup_preserves_root_kinds_and_inline_parents() {
-        use beamc_core::abi_names::tables::StackMapTableEntry;
+        use beamc_core::abi_names::tables::{PclnLine, StackMapTableEntry, PCLN_LINE_BITS};
         static MAPS: &[StackMapTableEntry] = &[
             StackMapTableEntry {
                 pc_offset: 8,
@@ -345,7 +344,15 @@ mod code_table_tests {
         for pcln in [
             PclnTable::Flat(LINES),
             PclnTable::Compact {
-                lines: COMPACT_LINES,
+                lines: CompactLines::Legacy(COMPACT_LINES),
+                functions: FUNCTIONS,
+                parents: PARENTS,
+            },
+            PclnTable::Compact {
+                lines: CompactLines::Paged {
+                    starts: &[0, 2],
+                    rows: &[(8 << PCLN_LINE_BITS) | 4, (8 << PCLN_LINE_BITS) | 5],
+                },
                 functions: FUNCTIONS,
                 parents: PARENTS,
             },
