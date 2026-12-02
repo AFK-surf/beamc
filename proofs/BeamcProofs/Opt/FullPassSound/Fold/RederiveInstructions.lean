@@ -1,0 +1,133 @@
+import BeamcProofs.Opt.FullPassSound.Fold.FactUpdates
+import BeamcProofs.Opt.FullPassSound.Fold.Instructions
+
+namespace BeamcProofs.Opt.FullPassSound.Fold
+
+open Aeneas Aeneas.Std Result ControlFlow
+open BeamcCore.Opt
+open BeamcProofs.Ssa (bind_eq_ok)
+
+abbrev TransferOutputs := alloc.vec.Vec witness.ValFact
+abbrev TransferDestinations := alloc.vec.Vec ssa.ValId
+
+private theorem reset_vector {α : Type} (clone : core.clone.Clone α)
+    (seed : α) (copies : clone.clone seed = ok seed) {prior cleared : alloc.vec.Vec α}
+    (run : alloc.vec.Vec.resize clone prior 0#usize seed = ok cleared) :
+    cleared = alloc.vec.Vec.new α := by
+  have spec := alloc.vec.Vec.resize_spec clone prior 0#usize seed copies
+  rw [run] at spec
+  have contents := (WP.spec_ok cleared).mp spec
+  have values : cleared.val = [] := by simpa [List.resize] using contents
+  cases cleared with
+  | mk slice =>
+    have same : slice = (alloc.vec.Vec.new α).slice :=
+      Slice.ext _ _ values
+    cases same
+    rfl
+
+/-- The local instruction transfer must account for a definition when its
+fall-through write actually occurs. The temporary vectors begin empty. -/
+def InstructionTransfer (realized : Nat → Nat → Spec.FullVal → Prop) (fi : Usize)
+    (f : ssa.SsaFunction) (lits : alloc.vec.Vec ssa.LitNode)
+    (instructions : alloc.vec.Vec ssa.SsaInstr) : Prop :=
+  ∀ {facts : opt.facts.Facts} {index : Nat} {instruction : ssa.SsaInstr}
+    {row : TransferOutputs} {out : TransferOutputs} {destinations : TransferDestinations},
+    ValueFacts realized facts.vals →
+    instructions.val[index]? = some instruction →
+    facts.vals.val[fi.val]? = some row →
+    opt.facts.transfer f lits.deref instruction row.deref facts.rets.deref
+      (alloc.vec.Vec.new witness.ValFact) = ok out →
+    opt.ir.instr_defs instruction (alloc.vec.Vec.new ssa.ValId) = ok destinations →
+    TransferFacts realized fi destinations out
+
+private theorem instruction_advance {realized : Nat → Nat → Spec.FullVal → Prop}
+    {fi : Usize} {f : ssa.SsaFunction} {lits : alloc.vec.Vec ssa.LitNode}
+    {instructions : alloc.vec.Vec ssa.SsaInstr} {before after : opt.facts.Facts}
+    {out out' : TransferOutputs} {definitions definitions' : TransferDestinations}
+    {i i' : Usize}
+    (valid : InstructionTransfer realized fi f lits instructions)
+    (sound : ValueFacts realized before.vals)
+    (run : opt.fold.rederive_loop0_loop1.body lits fi f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types instructions before out definitions i =
+      ok (.cont (after, out', definitions', i'))) :
+    ValueFacts realized after.vals ∧ after.rets = before.rets ∧
+      after.exec = before.exec ∧ after.accepted = before.accepted := by
+  simp only [opt.fold.rederive_loop0_loop1.body] at run
+  split at run
+  swap
+  · cases Result.ok_injective run
+  rw [bind_eq_ok] at run
+  obtain ⟨clearOut, emptyOut, run⟩ := run
+  rw [bind_eq_ok] at run
+  obtain ⟨clearDefs, emptyDefs, run⟩ := run
+  rw [bind_eq_ok] at run
+  obtain ⟨instruction, read, run⟩ := run
+  rw [bind_eq_ok] at run
+  obtain ⟨row, readFacts, run⟩ := run
+  rw [bind_eq_ok] at run
+  obtain ⟨learned, transfer, run⟩ := run
+  rw [bind_eq_ok] at run
+  obtain ⟨destinations, defines, run⟩ := run
+  rw [bind_eq_ok] at run
+  obtain ⟨merged, updates, run⟩ := run
+  rw [bind_eq_ok] at run
+  obtain ⟨next, _, run⟩ := run
+  have noOutputs := reset_vector witness.ValFact.Insts.CoreCloneClone _ rfl emptyOut
+  have noDestinations := reset_vector ssa.ValId.Insts.CoreCloneClone _ rfl emptyDefs
+  subst clearOut
+  subst clearDefs
+  have fields : ssa.SsaFunction.mk f.id f.mod_atom f.fun_atom f.arity f.conv f.param_types
+    f.ret_types f.blocks f.val_types = f := by cases f; rfl
+  rw [fields] at transfer
+  have writes : TransferFacts realized fi destinations learned := valid sound (vector_index.mp read) (vector_index.mp readFacts) transfer defines
+  cases Result.ok_injective run
+  exact ⟨merge_instruction_facts sound writes updates, rfl, rfl, rfl⟩
+
+/-- The actual instruction loop preserves valid value facts and leaves the
+return table, executable bitmap and acceptance bits untouched. -/
+theorem rederive_instructions {realized : Nat → Nat → Spec.FullVal → Prop}
+    {fi : Usize} {f : ssa.SsaFunction} {lits : alloc.vec.Vec ssa.LitNode}
+    {instructions : alloc.vec.Vec ssa.SsaInstr} {before after : opt.facts.Facts}
+    {out out' : TransferOutputs} {definitions definitions' : TransferDestinations} {i : Usize}
+    (valid : InstructionTransfer realized fi f lits instructions)
+    (sound : ValueFacts realized before.vals)
+    (run : opt.fold.rederive_loop0_loop1 lits fi before f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types out definitions instructions i =
+      ok (after, out', definitions')) :
+    ValueFacts realized after.vals ∧ after.rets = before.rets ∧
+      after.exec = before.exec ∧ after.accepted = before.accepted := by
+  unfold opt.fold.rederive_loop0_loop1 at run
+  let preserved (facts : opt.facts.Facts) :=
+    ValueFacts realized facts.vals ∧ facts.rets = before.rets ∧
+      facts.exec = before.exec ∧ facts.accepted = before.accepted
+  refine Extracted.loop_partial _ (fun state => preserved state.1) (fun result => preserved result.1)
+    ?_ _ ⟨sound, rfl, rfl, rfl⟩ _ run
+  rintro ⟨current, facts, defs, index⟩ ⟨known, rets, exec, accepted⟩
+  constructor
+  · rintro ⟨next, newFacts, newDefs⟩ done
+    change opt.fold.rederive_loop0_loop1.body lits fi f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types instructions current facts defs index =
+      ok (.done (next, newFacts, newDefs)) at done
+    simp only [opt.fold.rederive_loop0_loop1.body] at done
+    split at done
+    · simp [bind_eq_ok] at done
+    · cases Result.ok_injective done
+      exact ⟨known, rets, exec, accepted⟩
+  · rintro ⟨next, newFacts, newDefs, nextIndex⟩ step
+    have actual : opt.fold.rederive_loop0_loop1.body lits fi f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types instructions current facts defs index =
+      ok (.cont (next, newFacts, newDefs, nextIndex)) := step
+    obtain ⟨currentFacts, currentRets, currentExec, currentAccepted⟩ :=
+      instruction_advance valid known actual
+    exact ⟨currentFacts, currentRets.trans rets, currentExec.trans exec, currentAccepted.trans accepted⟩
+
+/-- The extracted duplicate for the entry block runs the very same body. -/
+theorem rederive_entry_loop (lits : alloc.vec.Vec ssa.LitNode) (fi : Usize)
+    (before : opt.facts.Facts) (f : ssa.SsaFunction) (out : TransferOutputs)
+    (definitions : TransferDestinations) (block : ssa.SsaBlock) (index : Usize) :
+    opt.fold.rederive_loop0_loop2 lits fi before f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types out definitions block index =
+    opt.fold.rederive_loop0_loop1 lits fi before f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types out definitions block.instrs index := rfl
+
+end BeamcProofs.Opt.FullPassSound.Fold
