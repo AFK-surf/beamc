@@ -36,7 +36,7 @@ theorem ValueFacts.function_fact {realized : Nat → Nat → Spec.FullVal → Pr
   obtain ⟨inside, stored⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ location
   exact sound.get (List.getElem?_eq_some_iff.mpr ⟨inside, stored.symm⟩) read witnessed
 
-private theorem fix_range_valid {fact : witness.ValFact} {v : Int}
+theorem fix_range_valid {fact : witness.ValFact} {v : Int}
     (read : opt.facts.FIX_RANGE = ok fact)
     (fits : -(2^59) ≤ v ∧ v ≤ 2^59 - 1) : gamma fact (.int v) := by
   unfold opt.facts.FIX_RANGE at read

@@ -95,4 +95,116 @@ theorem taken_edge_without_relation {reads : ssa.ValId → FullVal → Prop}
   cases Result.ok_injective run
   exact prior
 
+
+/-- Both values on a taken equality edge satisfy the intersection of
+their incoming integer facts. -/
+theorem taken_equality_edge {reads : ssa.ValId → FullVal → Prop}
+    {f : ssa.SsaFunction} {defs : Slice opt.cfg.DefSite} {values : Slice witness.ValFact}
+    {cond x y : ssa.ValId} {taken : Bool} {result : opt.facts.EdgeRefine}
+    (read : BranchReads reads cond taken)
+    (valid : ∀ fact, opt.facts.get values cond = ok fact → gamma fact (factValue (.bool taken)))
+    (relation : opt.facts.cond_relation f defs cond taken = ok (.Eq x y))
+    (hasValues : ∃ left right, reads x left ∧ reads y right)
+    (sameValues : ∀ {left right}, reads x left → reads y right → factValue left = factValue right)
+    (known : ∀ {id fact value}, reads id value → opt.facts.get values id = ok fact →
+      gamma fact (factValue value))
+    (run : opt.facts.refine_edge f defs values cond taken = ok result) :
+    result.feasible = true ∧ ValidEdgeFacts reads result := by
+  unfold opt.facts.refine_edge at run
+  rw [bind_eq_ok] at run
+  obtain ⟨fact, factAt, run⟩ := run
+  have gammaCond := valid fact factAt
+  rw [bind_eq_ok] at run
+  obtain ⟨empty, built, run⟩ := run
+  obtain ⟨enabled, emptyFacts⟩ := edge_initial (reads := reads) built
+  rw [bind_eq_ok] at run
+  obtain ⟨tested, checked, run⟩ := run
+  have prior : tested.feasible = true ∧ ValidEdgeFacts reads tested := by
+    cases taken
+    · simp only [Bool.false_eq_true, ↓reduceIte] at checked
+      cases fact <;> first
+        | exact False.elim gammaCond
+        | exact edge_record_false enabled emptyFacts read checked
+        | rename_i id
+          change (if id = abi.ATOM_TRUE then ok { empty with feasible := false } else ok empty) = ok tested at checked
+          rw [ite_eq_right (branch_false_atom id gammaCond)] at checked
+          cases Result.ok_injective checked
+          exact ⟨enabled, emptyFacts⟩
+        | cases Result.ok_injective checked
+          exact ⟨enabled, emptyFacts⟩
+    · simp only [ite_true] at checked
+      cases fact <;> first
+        | exact False.elim gammaCond
+        | exact edge_record_true enabled emptyFacts read checked
+        | have same := branch_true_atom _ gammaCond
+          simp [same] at checked
+          subst tested
+          exact ⟨enabled, emptyFacts⟩
+  rw [ite_eq_left prior.1, relation, bind_ok] at run
+  rw [bind_eq_ok] at run
+  obtain ⟨left, readLeft, run⟩ := run
+  simp only [FactsProofs.int_range_eq, bind_ok] at run
+  rw [bind_eq_ok] at run
+  obtain ⟨right, readRight, run⟩ := run
+  cases left <;> cases right <;> try (cases Result.ok_injective run; exact prior)
+  case SmallInt.SmallInt a b c d =>
+    change Std.bind (if a > c then ok a else ok c)
+      (fun lo => Std.bind (if b < d then ok b else ok d) (fun hi =>
+        if lo > hi then ok { tested with feasible := false }
+        else do
+          let distinct ← core.cmp.PartialEq.ne.trait_default ssa.ValId.Insts.CoreCmpPartialEqValId x y
+          if distinct then do
+            let first ← opt.facts.EdgeRefine.add tested x (.SmallInt lo hi)
+            opt.facts.EdgeRefine.add first y (.SmallInt lo hi)
+          else ok tested)) = _ at run
+    rw [bind_eq_ok] at run
+    obtain ⟨lo, lower, run⟩ := run
+    rw [bind_eq_ok] at run
+    obtain ⟨hi, upper, run⟩ := run
+    have onEdge (loValue hiValue : FullVal) (leftAt : reads x loValue) (rightAt : reads y hiValue) :
+        gamma (.SmallInt lo hi) (factValue loValue) := by
+      have leftSound := known leftAt readLeft
+      have rightSound := known rightAt readRight
+      rw [← sameValues leftAt rightAt] at rightSound
+      generalize eq : factValue loValue = visible at leftSound rightSound ⊢
+      cases visible <;> try exact False.elim leftSound
+      case int z =>
+        change a.val ≤ z ∧ z ≤ b.val at leftSound
+        change c.val ≤ z ∧ z ≤ d.val at rightSound
+        change lo.val ≤ z ∧ z ≤ hi.val
+        constructor
+        · split at lower
+          · cases Result.ok_injective lower
+            exact leftSound.1
+          · cases Result.ok_injective lower
+            exact rightSound.1
+        · split at upper
+          · cases Result.ok_injective upper
+            exact leftSound.2
+          · cases Result.ok_injective upper
+            exact rightSound.2
+    obtain ⟨leftValue, rightValue, leftAt, rightAt⟩ := hasValues
+    have validBounds : ¬ hi < lo := by
+      intro empty
+      change hi.val < lo.val at empty
+      have appears := onEdge leftValue rightValue leftAt rightAt
+      cases resolution : factValue leftValue <;> rw [resolution] at appears
+      all_goals try contradiction
+      rename_i z
+      change lo.val ≤ z ∧ z ≤ hi.val at appears
+      omega
+    rw [ite_eq_right validBounds, bind_eq_ok] at run
+    obtain ⟨distinct, _, run⟩ := run
+    cases distinct
+    · cases Result.ok_injective run
+      exact prior
+    · simp only [ite_true, bind_eq_ok] at run
+      obtain ⟨first, updateLeft, updateRight⟩ := run
+      have validLeft := edge_add_valid prior.2
+        (fun value actual => onEdge value rightValue actual rightAt) updateLeft
+      have validRight := edge_add_valid validLeft.2 (fun value actual => by
+        rw [← sameValues leftAt actual]
+        exact onEdge leftValue value leftAt actual) updateRight
+      exact ⟨validRight.1.trans (validLeft.1.trans prior.1), validRight.2⟩
+
 end BeamcProofs.Opt.FullPassSound.Fold

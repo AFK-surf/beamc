@@ -156,4 +156,71 @@ info: some (0,
 #guard_msgs in
 #eval optimizeDecodedAdd
 
+private def combinedFixture : ssa.SsaFunction :=
+  { fixture 2#i64 3#i64 with
+    arity := 1#u16
+    param_types := vector [.Term]
+    val_types := vector [.Term, .Term, .Term, .Term, .I64, .Term, .Term, .Term]
+    blocks := vector [
+      { id := 0#u32, params := vector [0#u32], instrs := vector [
+          .ConstSmall 1#u32 2#i64, .ConstSmall 2#u32 3#i64, .Add 3#u32 1#u32 2#u32 none,
+          .UnboxI64 4#u32 0#u32 1#u32, .BoxI64 5#u32 4#u32,
+          .MakeTuple 6#u32 (vector [3#u32, 5#u32]) false],
+        term := .Return (vector [6#u32]) },
+      { id := 1#u32, params := vector [], instrs := vector [.ConstNil 7#u32],
+        term := .Return (vector [7#u32]) }] }
+
+private def combinedFacts : opt.facts.Facts := {
+  vals := vector [vector [.Any, .Any, .Any, .Any, .Any, .Any, .Any, .Any]]
+  rets := vector [vector [.Any]]
+  exec := vector [⟨vector [3#u64]⟩]
+  accepted := ⟨vector [0#u64]⟩
+}
+
+private def traceArgument (input : ssa.SsaProgram) (arg : FullVal) (native : Bool) : Option Trace := do
+  let linked ← CoreToFullSsa.program input (fun _ _ _ => .undefined)
+  let point ← (ExportedCall.mk 25 26 [arg]).entry linked
+  let process : Process Unit := ⟨⟨0, 0, 0, 0⟩, 1, #[], {}, ()⟩
+  let step := if native then Sim.SsaToMach.FullTrace.step runtime linked placement
+    else FullSsa.step runtime linked
+  return (TracedStep.run step 24 (.initial point process [arg])).1
+
+private def combinedObservation (arg : FullVal) :
+    Option (Nat × Option Int × Nat × Option Trace × Option Trace) := do
+  let input := { core combinedFixture with exports := vector [(25#u32, 26#u32, 1#u32, 0#u32)] }
+  let .ok code := (ssa.verify.verify_code combinedFixture).match | none
+  let .ok (folded, facts') := (opt.fold.fold_function input 0#usize combinedFacts true).match | none
+  let .ok (optimized, _) := (opt.fold.peephole folded 0#usize facts').match | none
+  let foldedFn : ssa.SsaFunction ← folded.functions.val.head?
+  let foldedRow : ssa.SsaBlock ← foldedFn.blocks.val.head?
+  let didFold := match foldedRow.instrs.val[2]? with
+    | some (ssa.SsaInstr.ConstSmall _ value) => some value.val
+    | _ => none
+  let updatedFn : ssa.SsaFunction ← optimized.functions.val.head?
+  let updatedRow : ssa.SsaBlock ← updatedFn.blocks.val.head?
+  return (code.val, didFold, updatedRow.instrs.val.length, traceArgument input arg false,
+    traceArgument optimized arg true)
+
+/--
+info: some (0,
+ some 5,
+ 5,
+ some [BeamcProofs.Spec.Event.evReturn
+    (BeamcProofs.Spec.FullVal.tuple [BeamcProofs.Spec.FullVal.int 5, BeamcProofs.Spec.FullVal.int 7])],
+ some [BeamcProofs.Spec.Event.evReturn
+    (BeamcProofs.Spec.FullVal.tuple [BeamcProofs.Spec.FullVal.int 5, BeamcProofs.Spec.FullVal.int 7])])
+-/
+#guard_msgs in
+#eval combinedObservation (.int 7)
+
+/--
+info: some (0,
+ some 5,
+ 5,
+ some [BeamcProofs.Spec.Event.evReturn (BeamcProofs.Spec.FullVal.nil)],
+ some [BeamcProofs.Spec.Event.evReturn (BeamcProofs.Spec.FullVal.nil)])
+-/
+#guard_msgs in
+#eval combinedObservation (.atom 1)
+
 end BeamcProofs.Opt.FullPassSound.Fold
