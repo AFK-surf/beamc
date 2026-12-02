@@ -926,6 +926,16 @@ unsafe extern "C" fn return_to_compiled() {
     )
 }
 
+#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+macro_rules! mfa_table_address {
+    () => { "adrp x9, {table}@PAGE\nadd x9, x9, {table}@PAGEOFF" };
+}
+
+#[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
+macro_rules! mfa_table_address {
+    () => { "adrp x9, {table}\nadd x9, x9, :lo12:{table}" };
+}
+
 macro_rules! compiled_thunks {
     ($grow:ident => $grow_name:ident; $($rt:ident => $name:ident, $module:ident::$helper:ident;)*
         @native $($native:ident => $native_name:ident, $native_module:ident::$native_helper:ident;)*) => {
@@ -1001,6 +1011,151 @@ macro_rules! compiled_thunks {
     };
     (@callee $name:ident, exports::beamrt_bif_cmp) => {
         compiled_thunks!(@os $name, crate::exports::cmp_impl);
+    };
+    (@callee $name:ident, bif_fast::apply_mfa) => {
+        compiled_thunks!(@os_body [] apply_mfa_on_os, crate::bif_fast::apply_mfa);
+
+        /// Resolve a linked export without switching stacks.
+        ///
+        /// # Safety
+        /// Requires the pinned BEAM registers and the native resolver arguments.
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $name() {
+            // A forced call-safepoint collection clamps heap_limit to heap_top.
+            // The pinned top also catches a compiled heap that has just filled.
+            // Option<Box<NifCall>> uses a null pointer for None.
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "cmp r13, [rdi + {limit}]",
+                "jae 4f",
+                "cmp qword ptr [rdi + {nif_call}], 0",
+                "jne 4f",
+                "cmp rcx, {max_args}",
+                "jae 4f",
+                "mov rax, rsi",
+                "or rax, rdx",
+                "shr rax, {atom_bits}",
+                "jnz 4f",
+                "mov r8, [rip + {table}]",
+                "test r8, r8",
+                "jz 4f",
+                "mov r9, rdx",
+                "shl r9, {atom_bits}",
+                "or r9, rsi",
+                "mov r10, rcx",
+                "shl r10, {arity_shift}",
+                "or r9, r10",
+                "movabs r10, {hash}",
+                "imul r10, r9",
+                "shr r10, 32",
+                "xor r10, rcx",
+                "mov r11, [r8 + {mask}]",
+                "mov r8, [r8 + {first}]",
+                "2:",
+                "and r10, r11",
+                "mov rax, r10",
+                "shl rax, {entry_shift}",
+                "add rax, r8",
+                "cmp [rax + {key}], r9",
+                "je 3f",
+                "inc r10",
+                "cmp qword ptr [rax + {key}], 0",
+                "jne 2b",
+                "jmp 4f",
+                "3:",
+                "mov rax, [rax + {xentry}]",
+                "mov r10, [rdi + {nif_modules}]",
+                "mov r11, rsi",
+                "shr r11, {atom_shift}",
+                "bt qword ptr [r10], r11",
+                "jc 4f",
+                "ret",
+                "4:",
+                "jmp {slow}",
+                limit = const abi::CTX_OFF_HEAP_LIMIT,
+                nif_call = const core::mem::offset_of!(crate::process::Process, nif_call),
+                max_args = const abi::CTX_X_MAX_ARGS,
+                atom_bits = const crate::exports::fast_mfa::ATOM_BITS,
+                arity_shift = const 2 * crate::exports::fast_mfa::ATOM_BITS,
+                hash = const crate::exports::fast_mfa::HASH,
+                first = const core::mem::offset_of!(crate::exports::fast_mfa::Table, first),
+                mask = const core::mem::offset_of!(crate::exports::fast_mfa::Table, mask),
+                entry_shift = const core::mem::size_of::<crate::exports::fast_mfa::Entry>().trailing_zeros(),
+                key = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, key),
+                xentry = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, xentry),
+                nif_modules = const core::mem::offset_of!(crate::process::Process, nif_modules),
+                atom_shift = const abi::IMMED2_SHIFT,
+                table = sym crate::exports::fast_mfa::TABLE,
+                slow = sym apply_mfa_on_os,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                "ldr x9, [x0, #{limit}]",
+                "cmp x26, x9",
+                "b.hs 4f",
+                "ldr x9, [x0, #{nif_call}]",
+                "cbnz x9, 4f",
+                "cmp x3, #{max_args}",
+                "b.hs 4f",
+                "orr x9, x1, x2",
+                "lsr x9, x9, #{atom_bits}",
+                "cbnz x9, 4f",
+                mfa_table_address!(),
+                "ldar x9, [x9]",
+                "cbz x9, 4f",
+                "orr x10, x1, x2, lsl #{atom_bits}",
+                "orr x10, x10, x3, lsl #{arity_shift}",
+                "movz x11, #{hash0}",
+                "movk x11, #{hash1}, lsl #16",
+                "movk x11, #{hash2}, lsl #32",
+                "movk x11, #{hash3}, lsl #48",
+                "mul x11, x10, x11",
+                "eor x11, x3, x11, lsr #32",
+                "ldr x12, [x9, #{mask}]",
+                "ldr x9, [x9, #{first}]",
+                "2:",
+                "and x11, x11, x12",
+                "add x13, x9, x11, lsl #{entry_shift}",
+                "ldr x14, [x13, #{key}]",
+                "cmp x14, x10",
+                "b.eq 3f",
+                "add x11, x11, #1",
+                "cbnz x14, 2b",
+                "b 4f",
+                "3:",
+                "ldr x10, [x0, #{nif_modules}]",
+                "lsr x9, x1, #{word_shift}",
+                "add x10, x10, x9, lsl #3",
+                "ldar x10, [x10]",
+                "lsr x9, x1, #{atom_shift}",
+                "lsrv x10, x10, x9",
+                "tbnz x10, #0, 4f",
+                "ldr x0, [x13, #{xentry}]",
+                "ret",
+                "4:",
+                "b {slow}",
+                limit = const abi::CTX_OFF_HEAP_LIMIT,
+                nif_call = const core::mem::offset_of!(crate::process::Process, nif_call),
+                max_args = const abi::CTX_X_MAX_ARGS,
+                atom_bits = const crate::exports::fast_mfa::ATOM_BITS,
+                arity_shift = const 2 * crate::exports::fast_mfa::ATOM_BITS,
+                hash0 = const crate::exports::fast_mfa::HASH as u16,
+                hash1 = const (crate::exports::fast_mfa::HASH >> 16) as u16,
+                hash2 = const (crate::exports::fast_mfa::HASH >> 32) as u16,
+                hash3 = const (crate::exports::fast_mfa::HASH >> 48) as u16,
+                first = const core::mem::offset_of!(crate::exports::fast_mfa::Table, first),
+                mask = const core::mem::offset_of!(crate::exports::fast_mfa::Table, mask),
+                entry_shift = const core::mem::size_of::<crate::exports::fast_mfa::Entry>().trailing_zeros(),
+                key = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, key),
+                xentry = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, xentry),
+                nif_modules = const core::mem::offset_of!(crate::process::Process, nif_modules),
+                atom_shift = const abi::IMMED2_SHIFT,
+                word_shift = const abi::IMMED2_SHIFT + u64::BITS.trailing_zeros(),
+                table = sym crate::exports::fast_mfa::TABLE,
+                slow = sym apply_mfa_on_os,
+            );
+        }
     };
     (@callee $name:ident, exports::beamrt_apply_fun) => {
         compiled_thunks!(@os_body [] apply_fun_on_os, crate::exports::beamrt_apply_fun);

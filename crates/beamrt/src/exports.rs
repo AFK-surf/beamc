@@ -178,6 +178,7 @@ static EXPORTS: RwLock<Exports> = RwLock::new(Exports {
 
 pub(crate) fn register_program_exports(code: CodeExports) {
     let mut exports = EXPORTS.write().unwrap_or_else(|e| e.into_inner());
+    fast_mfa::invalidate();
     if let Some(dynamic) = &mut exports.dynamic {
         // Preserve registration order: the installed program takes precedence over
         // earlier registrations. Subsequent explicit registrations can override it.
@@ -189,6 +190,7 @@ pub(crate) fn register_program_exports(code: CodeExports) {
 
 pub(crate) fn register_absolute_exports(entries: &[ExportTableEntry]) {
     let mut exports = EXPORTS.write().unwrap_or_else(|e| e.into_inner());
+    fast_mfa::invalidate();
     let index = Arc::make_mut(exports.dynamic.get_or_insert_with(Default::default));
     index.reserve(entries.len());
     for e in entries.iter().filter(|e| e.xentry != 0) {
@@ -200,9 +202,105 @@ pub(crate) fn register_absolute_exports(entries: &[ExportTableEntry]) {
 /// Registers a compiled export (boxed entry point) for `apply`/`spawn`.
 pub fn register_export(m: Eterm, f: Eterm, arity: u32, code: usize) {
     let mut exports = EXPORTS.write().unwrap_or_else(|e| e.into_inner());
+    fast_mfa::invalidate();
     Arc::make_mut(exports.dynamic.get_or_insert_with(Default::default))
         .insert((m.atom_id(), f.atom_id(), arity), code);
     EXPORT_GENERATION.fetch_add(1, Ordering::Release);
+}
+
+pub(crate) mod fast_mfa {
+    use super::{bif, Eterm, EXPORTS};
+    use beamc_core::abi;
+    use std::ptr;
+    use std::sync::atomic::{AtomicPtr, Ordering};
+    use std::sync::OnceLock;
+
+    pub(crate) const ATOM_BITS: u32 = crate::atom::MAX_ATOMS.trailing_zeros() + abi::IMMED2_SHIFT;
+    pub(crate) const HASH: u64 = 0x9E37_79B9_7F4A_7C15;
+    const _: () = {
+        assert!(crate::atom::MAX_ATOMS.is_power_of_two());
+        assert!(2 * ATOM_BITS + abi::CTX_X_MAX_ARGS.next_power_of_two().trailing_zeros() <= 64);
+        assert!(core::mem::size_of::<Entry>().is_power_of_two());
+    };
+
+    #[repr(C)]
+    pub(crate) struct Entry {
+        pub(crate) key: u64,
+        pub(crate) xentry: usize,
+    }
+
+    #[repr(C)]
+    pub(crate) struct Table {
+        pub(crate) first: AtomicPtr<Entry>,
+        pub(crate) mask: usize,
+    }
+
+    static BOOT_TABLE: OnceLock<Table> = OnceLock::new();
+    pub(crate) static TABLE: AtomicPtr<Table> = AtomicPtr::new(ptr::null_mut());
+
+    pub(super) fn invalidate() {
+        TABLE.store(ptr::null_mut(), Ordering::Release);
+    }
+
+    /// Publish the closed-world table after on-load gates have been installed.
+    /// All export writers hold the same lock when invalidating it. The boot
+    /// allocation stays live for readers that acquired it before invalidation.
+    pub(super) fn publish() {
+        let exports = EXPORTS.read().unwrap_or_else(|error| error.into_inner());
+        if BOOT_TABLE.get().is_some() {
+            return;
+        }
+        let (Some(code), None) = (exports.code, &exports.dynamic) else {
+            return;
+        };
+        let Some(capacity) = code.entries.len().max(1).checked_mul(2)
+            .and_then(usize::checked_next_power_of_two)
+        else {
+            return;
+        };
+        // Relative program exports normally have strictly increasing keys.
+        // Leave any other tables to the existing resolver's lookup rules.
+        if code.entries.windows(2).any(|pair| pair[0].key() >= pair[1].key()) {
+            return;
+        }
+        let table = BOOT_TABLE.get_or_init(|| build(code, capacity));
+        TABLE.store(ptr::from_ref(table).cast_mut(), Ordering::Release);
+    }
+
+    fn build(code: super::CodeExports, capacity: usize) -> Table {
+        let lifecycle_modules = [crate::atom!("erlang"), crate::atom!("init"), crate::atom!("code")];
+        let mask = capacity - 1;
+        let mut entries: Vec<_> = (0..capacity)
+            .map(|_| Entry { key: 0, xentry: 0 })
+            .collect();
+        for entry in code.entries {
+            let (module, function, arity) = entry.key();
+            let module_term = Eterm::from_atom(module);
+            if entry.xentry == 0
+                || (module | function) as usize >= crate::atom::MAX_ATOMS
+                || arity as usize >= abi::CTX_X_MAX_ARGS
+                || lifecycle_modules.contains(&module_term)
+                || !crate::on_load::is_available(module_term)
+                || bif::lookup_atoms(module, function, arity as usize).is_some()
+            {
+                continue;
+            }
+            let key = module_term.0
+                | (Eterm::from_atom(function).0 << ATOM_BITS)
+                | (u64::from(arity) << (2 * ATOM_BITS));
+            let mut index = ((key.wrapping_mul(HASH) >> 32) as usize ^ arity as usize) & mask;
+            while entries[index].key != 0 {
+                index = (index + 1) & mask;
+            }
+            entries[index] = Entry {
+                key,
+                xentry: code.base + entry.xentry as usize,
+            };
+        }
+        let first = Box::leak(entries.into_boxed_slice()).as_mut_ptr();
+        Table { first: AtomicPtr::new(first), mask }
+    }
+
 }
 
 pub fn lookup_export(m: Eterm, f: Eterm, arity: u32) -> Option<usize> {
@@ -1578,6 +1676,7 @@ pub unsafe extern "C" fn beamrt_entry_main(
         eprintln!("beamrt: cannot load an OTP NIF library: {}", e.text());
         return 2;
     }
+    fast_mfa::publish();
     crate::code_reg::init();
     let args: Vec<String> = (1..argc.max(0) as usize)
         .map(|i| {
