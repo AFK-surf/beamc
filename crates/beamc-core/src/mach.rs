@@ -1660,12 +1660,12 @@ fn make_plan(f: &SsaFunction, webs: &BsWebs) -> Plan {
                 let ins = &blk.instrs[last];
                 let mut defs = Vec::new();
                 instr_defs(ins, &mut defs);
-                if defs.len() == 1
-                    && defs[0] == *cond
-                    && total[cond.0 as usize] == 1
+                let simple = defs.as_slice() == [*cond]
                     && (is_pure_compare(f, &consts, ins)
                         || bs_test_ctx(webs, ins).0 != u32::MAX
-                        || type_guard::candidate(ins).is_some())
+                        || type_guard::candidate(ins).is_some());
+                if total[cond.0 as usize] == 1
+                    && (simple || branch_fusion::candidate(f, &consts, ins, *cond))
                 {
                     fk = last;
                 }
@@ -3240,6 +3240,86 @@ enum TermCmp {
     Lt,
 }
 
+/// Route equality checks to the caller's labels before materializing a result.
+/// Pairs that require a structural or numeric comparison reach the slow label.
+fn equality_tests(
+    s: &mut Sel, mode: TermCmp, lhs: ValId, rhs: ValId, ltrue: u32, lfalse: u32, lslow: u32,
+) -> Result<(), CompileError> {
+    let (s0, s1) = (s.ri.s0, s.ri.s1);
+    get_into(s, lhs, s1)?;
+    get_into(s, rhs, s0)?;
+    emit(s, MachOp::CmpRR { a: s1, b: s0 });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: ltrue });
+    if mode == TermCmp::Exact {
+        // Different primary tags, or two distinct immediates: never exactly equal.
+        emit(
+            s,
+            MachOp::AluRR {
+                op: AluOp::Xor,
+                dst: s0,
+                src: s1,
+            },
+        );
+        emit(
+            s,
+            MachOp::AluRI {
+                op: AluOp::And,
+                dst: s0,
+                imm: 3,
+            },
+        );
+        emit(s, MachOp::CmpRI { a: s0, imm: 0 });
+        emit(
+            s,
+            MachOp::Jcc { cond: Cond::Ne, label: lfalse },
+        );
+        emit(
+            s,
+            MachOp::AluRI {
+                op: AluOp::And,
+                dst: s1,
+                imm: 3,
+            },
+        );
+        emit(s, MachOp::CmpRI { a: s1, imm: 3 });
+        emit(
+            s,
+            MachOp::Jcc {
+                cond: Cond::Eq,
+                label: lfalse,
+            },
+        );
+    } else {
+        // `==`: two distinct smalls are unequal; anything else may be a float/bignum.
+        emit(
+            s,
+            MachOp::AluRR {
+                op: AluOp::And,
+                dst: s0,
+                src: s1,
+            },
+        );
+        emit(
+            s,
+            MachOp::AluRI {
+                op: AluOp::And,
+                dst: s0,
+                imm: 15,
+            },
+        );
+        emit(s, MachOp::CmpRI { a: s0, imm: 15 });
+        emit(
+            s,
+            MachOp::Jcc {
+                cond: Cond::Eq,
+                label: lfalse,
+            },
+        );
+    }
+    emit(s, MachOp::Jmp { label: lslow });
+    Ok(())
+}
+
 /// `dst = (lhs <mode> rhs) xor negate` for Terms. `folded` is an immediate small `rhs` (Lt only).
 /// The slow path is a cold safepoint: `beamrt_bif_cmp(ctx, a, b, exact) -> i64`.
 fn sel_term_cmp(
@@ -3352,86 +3432,7 @@ fn sel_term_cmp(
     } else {
         let ltrue = new_label(s);
         let lfalse = new_label(s);
-        get_into(s, lhs, s1)?;
-        get_into(s, rhs, s0)?;
-        emit(s, MachOp::CmpRR { a: s1, b: s0 });
-        emit(
-            s,
-            MachOp::Jcc {
-                cond: Cond::Eq,
-                label: ltrue,
-            },
-        );
-        if mode == TermCmp::Exact {
-            // Different primary tags, or two distinct immediates: never exactly equal.
-            emit(
-                s,
-                MachOp::AluRR {
-                    op: AluOp::Xor,
-                    dst: s0,
-                    src: s1,
-                },
-            );
-            emit(
-                s,
-                MachOp::AluRI {
-                    op: AluOp::And,
-                    dst: s0,
-                    imm: 3,
-                },
-            );
-            emit(s, MachOp::CmpRI { a: s0, imm: 0 });
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Ne,
-                    label: lfalse,
-                },
-            );
-            emit(
-                s,
-                MachOp::AluRI {
-                    op: AluOp::And,
-                    dst: s1,
-                    imm: 3,
-                },
-            );
-            emit(s, MachOp::CmpRI { a: s1, imm: 3 });
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Eq,
-                    label: lfalse,
-                },
-            );
-        } else {
-            // `==`: two distinct smalls are unequal; anything else may be a float/bignum.
-            emit(
-                s,
-                MachOp::AluRR {
-                    op: AluOp::And,
-                    dst: s0,
-                    src: s1,
-                },
-            );
-            emit(
-                s,
-                MachOp::AluRI {
-                    op: AluOp::And,
-                    dst: s0,
-                    imm: 15,
-                },
-            );
-            emit(s, MachOp::CmpRI { a: s0, imm: 15 });
-            emit(
-                s,
-                MachOp::Jcc {
-                    cond: Cond::Eq,
-                    label: lfalse,
-                },
-            );
-        }
-        emit(s, MachOp::Jmp { label: lslow });
+        equality_tests(s, mode, lhs, rhs, ltrue, lfalse, lslow)?;
         emit(s, MachOp::Label(ltrue));
         emit(s, MachOp::MovRI { dst: s0, imm: 1 });
         emit(s, MachOp::Jmp { label: lbool });
@@ -6770,12 +6771,7 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
             put(s, *dst, cret)
         }
         SsaInstr::RecvPeek { dst, has_msg } => {
-            require(
-                vtype(s, *dst) == ValType::Term,
-                "received message must be Term",
-            )?;
-            let sp = next_safepoint(s);
-            call_rt(s, RtSym::RecvPeek, &[RtArg::Ctx], sp)?;
+            let cret = branch_fusion::recv_peek_message(s, *dst)?;
             emit(
                 s,
                 MachOp::CmpRI {
@@ -6790,8 +6786,6 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
                     dst: s0,
                 },
             );
-            emit(s, MachOp::MovRR { dst: s1, src: cret });
-            put(s, *dst, s1)?;
             finish_bool(s, *has_msg, s0)
         }
         SsaInstr::RecvWait {
@@ -6967,7 +6961,17 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
                     } => *c == CmpOp::Lt || *c == CmpOp::Ge,
                     _ => false,
                 };
-                if term_lt {
+                if let SsaInstr::RecvPeek { dst, .. } = ins {
+                    let cret = branch_fusion::recv_peek_message(s, *dst)?;
+                    emit(s, MachOp::CmpRI { a: cret, imm: TERM_THE_NON_VALUE as i32 });
+                    Cond::Ne
+                } else if let Some((lhs, rhs, negate)) = branch_fusion::dynamic_exact(f, &s.plan.consts, ins) {
+                    let yes = switch_opt::switch_edge(s, *then_bb, then_args)?;
+                    let no = switch_opt::switch_edge(s, *else_bb, else_args)?;
+                    let (equal, unequal) = if negate { (no, yes) } else { (yes, no) };
+                    s.cur_k = fk;
+                    return branch_fusion::exact_branches(s, lhs, rhs, equal, unequal);
+                } else if term_lt {
                     s.cur_k = fk;
                     let c = emit_compare_lt_term(s, ins)?;
                     s.cur_k = f.blocks[s.cur_b].instrs.len();
@@ -7682,12 +7686,8 @@ fn phantom_values(f: &SsaFunction, plan: &Plan) -> Vec<bool> {
     while b < f.blocks.len() {
         let fk = plan.fused[b];
         if fk != usize::MAX {
-            let mut d: Vec<ValId> = Vec::new();
-            instr_defs(&f.blocks[b].instrs[fk], &mut d);
-            let mut k = 0;
-            while k < d.len() {
-                ph[d[k].0 as usize] = true;
-                k += 1;
+            if let SsaTerm::Branch { cond, .. } = &f.blocks[b].term {
+                ph[cond.0 as usize] = true;
             }
         }
         b += 1;
@@ -8829,3 +8829,5 @@ fn compact_witness_spills(
         (witness.clone(), locs)
     }
 }
+
+mod branch_fusion;
