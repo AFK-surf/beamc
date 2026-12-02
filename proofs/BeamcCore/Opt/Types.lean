@@ -29,6 +29,80 @@ inductive Target where
 | LinuxAArch64 : Target
 | MacOSAArch64 : Target
 
+/-- [beamc_core::ssa::SwitchKey]
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 437:0-440:1
+    Visibility: public -/
+@[discriminant isize]
+inductive ssa.SwitchKey where
+| Small : Std.I64 → ssa.SwitchKey
+| Atom : Std.U32 → ssa.SwitchKey
+
+/-- [beamc_core::ssa::ValId]
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 54:0-54:26
+    Visibility: public -/
+@[reducible]
+def ssa.ValId := Std.U32
+
+/-- [beamc_core::ssa::BlockId]
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 51:0-51:28
+    Visibility: public -/
+@[reducible]
+def ssa.BlockId := Std.U32
+
+/-- [beamc_core::ssa::SwitchCase]
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 443:0-447:1
+    Visibility: public -/
+structure ssa.SwitchCase where
+  key : ssa.SwitchKey
+  target : ssa.BlockId
+  args : alloc.vec.Vec ssa.ValId
+
+/-- [beamc_core::ssa::SwitchKind]
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 429:0-434:1
+    Visibility: public -/
+@[discriminant isize]
+inductive ssa.SwitchKind where
+| Exact : ssa.SwitchKind
+| TupleArity : ssa.SwitchKind
+
+/-- [beamc_core::ssa::FuncId]
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 48:0-48:27
+    Visibility: public -/
+@[reducible]
+def ssa.FuncId := Std.U32
+
+/-- [beamc_core::ssa::SsaTerm]
+    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 377:0-426:1
+    Visibility: public -/
+@[discriminant isize]
+inductive ssa.SsaTerm where
+| Return : alloc.vec.Vec ssa.ValId → ssa.SsaTerm
+| Jump : ssa.BlockId → alloc.vec.Vec ssa.ValId → ssa.SsaTerm
+| Branch :
+  ssa.ValId →
+  ssa.BlockId →
+  alloc.vec.Vec ssa.ValId →
+  ssa.BlockId →
+  alloc.vec.Vec ssa.ValId →
+  ssa.SsaTerm
+| TailCallDirect : ssa.FuncId → alloc.vec.Vec ssa.ValId → ssa.SsaTerm
+| Raise : Std.U64 → ssa.ValId → ssa.SsaTerm
+| Unreachable : ssa.SsaTerm
+| Switch :
+  ssa.ValId →
+  ssa.SwitchKind →
+  alloc.vec.Vec ssa.SwitchCase →
+  ssa.BlockId →
+  alloc.vec.Vec ssa.ValId →
+  ssa.SsaTerm
+| TailCallApply :
+  ssa.ValId →
+  ssa.ValId →
+  alloc.vec.Vec ssa.ValId →
+  ssa.SsaTerm
+| TailCallFun : ssa.ValId → alloc.vec.Vec ssa.ValId → ssa.SsaTerm
+| TailCallBif : Std.U32 → Std.U32 → alloc.vec.Vec ssa.ValId → ssa.SsaTerm
+
 /-- [beamc_core::ssa::RecordRef]
     Source: 'crates/beamc-core/src/ssa/mod.rs', lines 577:0-580:1
     Visibility: public -/
@@ -191,24 +265,6 @@ inductive ssa.PrimOp where
 | BsCreateBin : Std.U32 → alloc.vec.Vec ssa.BsSegment → ssa.PrimOp
 | NifStart : ssa.PrimOp
 
-/-- [beamc_core::ssa::ValId]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 54:0-54:26
-    Visibility: public -/
-@[reducible]
-def ssa.ValId := Std.U32
-
-/-- [beamc_core::ssa::BlockId]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 51:0-51:28
-    Visibility: public -/
-@[reducible]
-def ssa.BlockId := Std.U32
-
-/-- [beamc_core::ssa::FuncId]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 48:0-48:27
-    Visibility: public -/
-@[reducible]
-def ssa.FuncId := Std.U32
-
 /-- [beamc_core::ssa::SsaInstr]
     Source: 'crates/beamc-core/src/ssa/mod.rs', lines 200:0-374:1
     Visibility: public -/
@@ -303,62 +359,6 @@ inductive ssa.SsaInstr where
   Option ssa.BlockId →
   ssa.SsaInstr
 
-/-- [beamc_core::ssa::SwitchKey]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 437:0-440:1
-    Visibility: public -/
-@[discriminant isize]
-inductive ssa.SwitchKey where
-| Small : Std.I64 → ssa.SwitchKey
-| Atom : Std.U32 → ssa.SwitchKey
-
-/-- [beamc_core::ssa::SwitchCase]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 443:0-447:1
-    Visibility: public -/
-structure ssa.SwitchCase where
-  key : ssa.SwitchKey
-  target : ssa.BlockId
-  args : alloc.vec.Vec ssa.ValId
-
-/-- [beamc_core::ssa::SwitchKind]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 429:0-434:1
-    Visibility: public -/
-@[discriminant isize]
-inductive ssa.SwitchKind where
-| Exact : ssa.SwitchKind
-| TupleArity : ssa.SwitchKind
-
-/-- [beamc_core::ssa::SsaTerm]
-    Source: 'crates/beamc-core/src/ssa/mod.rs', lines 377:0-426:1
-    Visibility: public -/
-@[discriminant isize]
-inductive ssa.SsaTerm where
-| Return : alloc.vec.Vec ssa.ValId → ssa.SsaTerm
-| Jump : ssa.BlockId → alloc.vec.Vec ssa.ValId → ssa.SsaTerm
-| Branch :
-  ssa.ValId →
-  ssa.BlockId →
-  alloc.vec.Vec ssa.ValId →
-  ssa.BlockId →
-  alloc.vec.Vec ssa.ValId →
-  ssa.SsaTerm
-| TailCallDirect : ssa.FuncId → alloc.vec.Vec ssa.ValId → ssa.SsaTerm
-| Raise : Std.U64 → ssa.ValId → ssa.SsaTerm
-| Unreachable : ssa.SsaTerm
-| Switch :
-  ssa.ValId →
-  ssa.SwitchKind →
-  alloc.vec.Vec ssa.SwitchCase →
-  ssa.BlockId →
-  alloc.vec.Vec ssa.ValId →
-  ssa.SsaTerm
-| TailCallApply :
-  ssa.ValId →
-  ssa.ValId →
-  alloc.vec.Vec ssa.ValId →
-  ssa.SsaTerm
-| TailCallFun : ssa.ValId → alloc.vec.Vec ssa.ValId → ssa.SsaTerm
-| TailCallBif : Std.U32 → Std.U32 → alloc.vec.Vec ssa.ValId → ssa.SsaTerm
-
 /-- [beamc_core::ssa::SsaBlock]
     Source: 'crates/beamc-core/src/ssa/mod.rs', lines 192:0-197:1
     Visibility: public -/
@@ -400,6 +400,48 @@ structure ssa.SsaFunction where
   ret_types : alloc.vec.Vec ssa.ValType
   blocks : alloc.vec.Vec ssa.SsaBlock
   val_types : alloc.vec.Vec ssa.ValType
+
+/-- [beamc_core::lower_rt::PrimClass]
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 408:0-415:1
+    Visibility: public -/
+@[discriminant isize]
+inductive lower_rt.PrimClass where
+| Pure : lower_rt.PrimClass
+| Cold : lower_rt.PrimClass
+| Call : lower_rt.PrimClass
+
+/-- [beamc_core::lower_rt::BsWebs]
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 689:0-693:1
+    Visibility: public -/
+structure lower_rt.BsWebs where
+  web : alloc.vec.Vec Std.U32
+  count : Std.U32
+
+/-- [beamc_core::lower_rt::Liveness]
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1301:0-1304:1
+    Visibility: public -/
+structure lower_rt.Liveness where
+  start : alloc.vec.Vec Std.U32
+  vals : alloc.vec.Vec ssa.ValId
+
+/-- [beamc_core::lower_rt::LiveScratch]
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1534:0-1538:1 -/
+structure lower_rt.LiveScratch where
+  cur : alloc.vec.Vec Std.U64
+  succs : alloc.vec.Vec ssa.BlockId
+  vals : alloc.vec.Vec ssa.ValId
+
+/-- [beamc_core::lower_rt::BlockLive]
+    Source: 'crates/beamc-core/src/lower_rt.rs', lines 1427:0-1435:1
+    Visibility: public -/
+structure lower_rt.BlockLive where
+  n : Std.Usize
+  before_at : alloc.vec.Vec Std.U32
+  before_vals : alloc.vec.Vec ssa.ValId
+  after_at : alloc.vec.Vec Std.U32
+  after_vals : alloc.vec.Vec ssa.ValId
+  side_at : alloc.vec.Vec Std.U32
+  side_vals : alloc.vec.Vec ssa.ValId
 
 /-- Trait declaration: [beamc_core::mach::FuncTable]
     Source: 'crates/beamc-core/src/mach.rs', lines 8476:0-8479:1
@@ -726,17 +768,6 @@ structure witness.FuncRegAllocWitness where
   frame_size : Std.U32
   assignments : alloc.vec.Vec (ssa.ValId × witness.PhysLoc)
 
-/-- [beamc_core::opt::spec::Kind]
-    Source: 'crates/beamc-core/src/opt/spec.rs', lines 34:0-43:1 -/
-@[discriminant isize]
-inductive opt.spec.Kind where
-| No : opt.spec.Kind
-| Box : ssa.ValId → opt.spec.Kind
-| Const : Std.I64 → opt.spec.Kind
-| Arith : Std.U8 → ssa.ValId → ssa.ValId → opt.spec.Kind
-| Param : opt.spec.Kind
-| Fix : opt.spec.Kind
-
 /-- [beamc_core::opt::spec::Counted]
     Source: 'crates/beamc-core/src/opt/spec.rs', lines 1255:0-1277:1 -/
 structure opt.spec.Counted where
@@ -754,6 +785,23 @@ structure opt.spec.Counted where
   bs_unit : Std.U32
   bs_step : Std.U64
 
+/-- [beamc_core::opt::rewrite::ConstDefs]
+    Source: 'crates/beamc-core/src/opt/rewrite.rs', lines 646:0-649:1 -/
+structure opt.rewrite.ConstDefs where
+  block : alloc.vec.Vec Std.Usize
+  instr : alloc.vec.Vec (Option ssa.SsaInstr)
+
+/-- [beamc_core::opt::spec::Kind]
+    Source: 'crates/beamc-core/src/opt/spec.rs', lines 34:0-43:1 -/
+@[discriminant isize]
+inductive opt.spec.Kind where
+| No : opt.spec.Kind
+| Box : ssa.ValId → opt.spec.Kind
+| Const : Std.I64 → opt.spec.Kind
+| Arith : Std.U8 → ssa.ValId → ssa.ValId → opt.spec.Kind
+| Param : opt.spec.Kind
+| Fix : opt.spec.Kind
+
 /-- [beamc_core::witness::SroaReturnPlan]
     Source: 'crates/beamc-core/src/witness.rs', lines 110:0-113:1
     Visibility: public -/
@@ -770,6 +818,43 @@ inductive opt.unbox.Kind where
 | Const : Std.I64 → opt.unbox.Kind
 | Arith : Std.U8 → ssa.ValId → ssa.ValId → opt.unbox.Kind
 | Param : opt.unbox.Kind
+
+/-- [beamc_core::ssa::program::FuncInfo]
+    Source: 'crates/beamc-core/src/ssa/program.rs', lines 50:0-60:1
+    Visibility: public -/
+structure ssa.program.FuncInfo where
+  module : Std.U32
+  start : Std.Usize
+  info_idx : Std.Usize
+  «end» : Std.Usize
+  fun_atom : Std.U32
+  arity : Std.U32
+
+/-- [beamc_core::ssa::program::Callee]
+    Source: 'crates/beamc-core/src/ssa/program.rs', lines 63:0-67:1
+    Visibility: public -/
+@[discriminant isize]
+inductive ssa.program.Callee where
+| Direct : ssa.FuncId → ssa.program.Callee
+| Bif : Std.U32 → Std.U32 → ssa.program.Callee
+| Apply : Std.U32 → Std.U32 → ssa.program.Callee
+
+/-- [beamc_core::ssa::program::ModCtx]
+    Source: 'crates/beamc-core/src/ssa/program.rs', lines 69:0-79:1
+    Visibility: public -/
+structure ssa.program.ModCtx where
+  mod_atom : Std.U32
+  atom_map : alloc.vec.Vec Std.U32
+  lit_map : alloc.vec.Vec Std.U32
+  label_func : alloc.vec.Vec Std.U32
+  imports : alloc.vec.Vec ssa.program.Callee
+
+/-- [beamc_core::ssa::program::OnLoadError]
+    Source: 'crates/beamc-core/src/ssa/program.rs', lines 560:0-563:1 -/
+@[discriminant isize]
+inductive ssa.program.OnLoadError where
+| PackingLimit : ssa.program.OnLoadError
+| MissingFunction : ssa.program.OnLoadError
 
 /-- [beamc_core::ssa::verify::SegGraph]
     Source: 'crates/beamc-core/src/ssa/verify.rs', lines 450:0-461:1 -/

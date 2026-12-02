@@ -14,6 +14,7 @@ import BeamcProofs.Opt.Extracted.InstDceLive
 import BeamcProofs.Opt.Extracted.InstDceFull
 import BeamcProofs.Opt.Extracted.CoreToFullSsa
 import BeamcProofs.Opt.Extracted.RebaseLiterals
+import BeamcProofs.Opt.Extracted.ProgramTables
 import BeamcProofs.Opt.Extracted.EscapeApply
 import BeamcProofs.Opt.Extracted.DceSimulation
 import BeamcProofs.Opt.Extracted.TcoSimulation
@@ -23,6 +24,7 @@ import BeamcProofs.Opt.Extracted.Inline
 import BeamcProofs.Opt.PassSound.Gvn
 import BeamcProofs.Opt.PassSound.Licm
 import BeamcProofs.Opt.Extracted.Gvn
+import BeamcProofs.Opt.Extracted.ForwardParams
 import BeamcProofs.Opt.Extracted.Licm
 import BeamcProofs.Opt.PassSound.Sink
 import BeamcProofs.Opt.Extracted.Sink

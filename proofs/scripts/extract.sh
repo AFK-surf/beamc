@@ -128,6 +128,8 @@ slice_starts() {
       echo "crate::ssa::verify::verify_code"
       # Literal relocation in lift_finish uses the same SSA instructions and functions.
       echo "crate::ssa::program::rebase_literals"
+      echo "crate::ssa::program::export_rows"
+      echo "crate::ssa::program::resolve_on_load"
       # Inlining plan validation and application include the module-sensitive BIF guard.
       echo "crate::opt::inline::resolve"
       echo "crate::opt::inline::inline_site"
@@ -140,6 +142,7 @@ slice_starts() {
       echo "crate::opt::cfg::reachable_set"
       echo "crate::opt::rewrite::remove_unreachable"
       echo "crate::opt::rewrite::dce"
+      echo "crate::opt::rewrite::forward_single_pred_params"
       echo "crate::opt::gvn::gvn"
       echo "crate::opt::licm::licm"
       echo "crate::opt::dualabi::dual_abi"

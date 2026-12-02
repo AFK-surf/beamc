@@ -61,13 +61,9 @@ theorem production_key_components {types : Slice ssa.ValType} {instruction : ssa
         rcases inputs with ⟨low, high⟩
         change Std.bind (opt.gvn.tc types _) _ = _ at actual
         rw [bind_eq_ok] at actual
-      first
-      | obtain ⟨code, checked, actual⟩ := actual
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective actual))
-        exact ⟨rfl, fun _ => checked⟩
-      | have keyEq := congrArg Prod.fst (Option.some.inj (Result.ok_injective actual))
-        cases keyEq
-        exact ⟨rfl, fun typed => (typed (by simp)).elim⟩
+      obtain ⟨code, checked, actual⟩ := actual
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective actual))
+      exact ⟨rfl, fun _ => checked⟩
 
 /-- Every keyed instruction defines the destination recorded by its production key. -/
 theorem production_key_destination {types : Slice ssa.ValType} {instruction : ssa.SsaInstr}
@@ -85,14 +81,10 @@ theorem production_key_destination {types : Slice ssa.ValType} {instruction : ss
         obtain ⟨⟨low, high⟩, _, actual⟩ := actual
         change Std.bind (opt.gvn.tc types _) _ = _ at actual
         rw [bind_eq_ok] at actual
-      first
-      | obtain ⟨_, _, equation⟩ := actual
-        have same := congrArg Prod.snd (Option.some.inj (Result.ok_injective equation))
-        cases same
-        rfl
-      | have same := congrArg Prod.snd (Option.some.inj (Result.ok_injective actual))
-        cases same
-        rfl
+      obtain ⟨_, _, equation⟩ := actual
+      have same := congrArg Prod.snd (Option.some.inj (Result.ok_injective equation))
+      cases same
+      rfl
 
 theorem production_keys_same_operands {types : Slice ssa.ValType} {first second : ssa.SsaInstr}
     {key : opt.gvn.Key} {firstDestination secondDestination : ssa.ValId}
