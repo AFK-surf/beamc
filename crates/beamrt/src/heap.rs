@@ -18,24 +18,36 @@ use beamc_core::abi_names::term_layout::{
     HEAP_BIN_DATA, REFC_BIN_BLOB, SUB_BIN_OFFSET, SUB_BIN_ORIG, SUB_BIN_SIZE,
 };
 use std::alloc::{alloc, dealloc, Layout};
+use std::collections::VecDeque;
+use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// Raw, uninitialised, 8-byte aligned block of `words` machine words.
 pub struct Block {
+    allocation: ManuallyDrop<BlockAllocation>,
+}
+
+struct BlockAllocation {
     ptr: *mut u64,
     words: usize,
 }
 
-unsafe impl Send for Block {}
+// An allocation has one owner, including while it is cached.
+unsafe impl Send for BlockAllocation {}
 
-/// Blocks at least this large (128 KiB: glibc serves them with fresh `mmap`ed or trimmed
-/// pages) are recycled through a per-thread pool instead of being freed.
+/// Large blocks (128 KiB and above) have their own mappings, independent of the allocator.
 const POOL_MIN_WORDS: usize = 16 * 1024;
-/// At most this many pooled large blocks per thread...
-const POOL_MAX_BLOCKS: usize = 8;
-/// ...holding at most this many words (64 MiB).
-const POOL_MAX_WORDS: usize = 8 * 1024 * 1024;
+/// Each normal scheduler keeps the small end of the mapped heap ladder warm.
+const LOCAL_MAX_BLOCK_WORDS: usize = 128 * 1024; // 1 MiB
+const POOL_MAX_BLOCKS: usize = 16;
+const POOL_MAX_WORDS: usize = 1024 * 1024; // 8 MiB
+const LOCAL_SIZE_COPIES: usize = 4;
+/// Larger blocks are visible to every scheduler and share a single byte budget.
+const SHARED_MAX_BLOCKS: usize = 32;
+const SHARED_MAX_WORDS: usize = 6 * 1024 * 1024; // 48 MiB
+pub(crate) const LARGE_BLOCK_IDLE_MS: u64 = 250;
 /// Smaller blocks of the heap-size ladder (young heaps of processes with little live data, collected every few
 /// microseconds in allocation-heavy loops, Track 12B) have a pool of their own, so a
 /// minor GC swaps its from-space for a warm block of the same size instead of a
@@ -52,6 +64,53 @@ fn pool_small_block(words: usize) -> bool {
         || crate::process::is_ladder_size(words)
 }
 
+impl BlockAllocation {
+    fn new(words: usize) -> Self {
+        let layout = Layout::array::<u64>(words).expect("heap block too large");
+        // SAFETY: the layout is nonzero and anonymous mappings require no descriptor.
+        let ptr: *mut u64 = unsafe {
+            if words >= POOL_MIN_WORDS {
+                let mapped = libc::mmap(
+                    std::ptr::null_mut(),
+                    layout.size(),
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                );
+                if mapped == libc::MAP_FAILED {
+                    std::alloc::handle_alloc_error(layout);
+                }
+                // Sparse heaps can fault in 2 MiB pages on Linux hosts with THP enabled.
+                #[cfg(target_os = "linux")]
+                libc::madvise(mapped, layout.size(), libc::MADV_NOHUGEPAGE);
+                mapped.cast()
+            } else {
+                alloc(layout).cast()
+            }
+        };
+        if ptr.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        Self { ptr, words }
+    }
+}
+
+impl Drop for BlockAllocation {
+    fn drop(&mut self) {
+        let layout = Layout::array::<u64>(self.words).expect("layout");
+        // SAFETY: this allocation uniquely owns the buffer created with this layout.
+        unsafe {
+            if self.words >= POOL_MIN_WORDS {
+                let result = libc::munmap(self.ptr.cast(), layout.size());
+                debug_assert_eq!(result, 0);
+            } else {
+                dealloc(self.ptr.cast(), layout);
+            }
+        }
+    }
+}
+
 /// Per-thread pool of freed blocks, reused by exact size (Track 9C, small blocks Track
 /// 12B). A GC allocates a fresh to-space and frees the from-space every cycle; with heap
 /// sizes on OTP's Fibonacci ladder the next cycle usually asks for exactly a size just
@@ -59,7 +118,7 @@ fn pool_small_block(words: usize) -> bool {
 /// a new `mmap` (and `munmap`ping the old one, which IPIs every other scheduler for the
 /// TLB shootdown) or taking the allocator's locks.
 struct BlockPool {
-    blocks: Vec<(usize, *mut u64)>,
+    blocks: Vec<BlockAllocation>,
     words: usize,
 }
 
@@ -71,34 +130,92 @@ impl BlockPool {
         }
     }
     /// A pooled block of exactly `words` words (most recently freed first).
-    fn take(&mut self, words: usize) -> Option<*mut u64> {
-        let i = self.blocks.iter().rposition(|&(w, _)| w == words)?;
-        let (_, ptr) = self.blocks.swap_remove(i);
+    fn take(&mut self, words: usize) -> Option<BlockAllocation> {
+        let i = self.blocks.iter().rposition(|block| block.words == words)?;
         self.words -= words;
-        Some(ptr)
+        Some(self.blocks.swap_remove(i))
     }
-    /// Keeps a freed block, dropping the oldest ones beyond the limits.
-    fn put(&mut self, words: usize, ptr: *mut u64, max_blocks: usize, max_words: usize) {
-        while !self.blocks.is_empty()
-            && (self.blocks.len() >= max_blocks || self.words + words > max_words)
+    /// Keeps a freed block, moving large evictions to the shared cache.
+    fn put(&mut self, block: BlockAllocation, max_blocks: usize, max_words: usize) {
+        if block.words >= POOL_MIN_WORDS
+            && self
+                .blocks
+                .iter()
+                .filter(|cached| cached.words == block.words)
+                .nth(LOCAL_SIZE_COPIES - 1)
+                .is_some()
         {
-            let (w, old) = self.blocks.remove(0);
-            self.words -= w;
-            // SAFETY: pooled blocks were allocated by `Block::new` with `w` words.
-            unsafe { dealloc(old as *mut u8, Layout::array::<u64>(w).expect("layout")) }
+            cache_shared_block(block);
+            return;
         }
-        self.blocks.push((words, ptr));
-        self.words += words;
+        while !self.blocks.is_empty()
+            && (self.blocks.len() >= max_blocks || self.words + block.words > max_words)
+        {
+            let old = self.blocks.remove(0);
+            self.words -= old.words;
+            if old.words >= POOL_MIN_WORDS {
+                cache_shared_block(old);
+            }
+        }
+        self.words += block.words;
+        self.blocks.push(block);
     }
 }
 
-impl Drop for BlockPool {
-    fn drop(&mut self) {
-        for (w, p) in self.blocks.drain(..) {
-            // SAFETY: pooled blocks were allocated by `Block::new` with `w` words.
-            unsafe { dealloc(p as *mut u8, Layout::array::<u64>(w).expect("layout")) }
-        }
+/// An exact-size cache for large segments, local spillover and frees on other threads.
+struct SharedBlockPool {
+    blocks: VecDeque<(Instant, BlockAllocation)>,
+    words: usize,
+}
+
+impl SharedBlockPool {
+    fn take(&mut self, words: usize) -> Option<BlockAllocation> {
+        let index = self
+            .blocks
+            .iter()
+            .rposition(|(_, block)| block.words == words)?;
+        self.words -= words;
+        self.blocks.remove(index).map(|(_, block)| block)
     }
+
+    fn pop_oldest(&mut self) -> Option<BlockAllocation> {
+        let (_, block) = self.blocks.pop_front()?;
+        self.words -= block.words;
+        Some(block)
+    }
+}
+
+static SHARED_BLOCKS: Mutex<SharedBlockPool> = Mutex::new(SharedBlockPool {
+    blocks: VecDeque::new(),
+    words: 0,
+});
+
+fn cache_shared_block(block: BlockAllocation) {
+    if block.words > SHARED_MAX_WORDS {
+        return;
+    }
+    // Hold the lock only while transferring ownership. Unmapping can wait on the kernel.
+    let mut evicted: [Option<BlockAllocation>; SHARED_MAX_BLOCKS] = Default::default();
+    let mut shared = SHARED_BLOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    if block.words <= LOCAL_MAX_BLOCK_WORDS
+        && shared
+            .blocks
+            .iter()
+            .filter(|(_, cached)| cached.words == block.words)
+            .nth(LOCAL_SIZE_COPIES - 1)
+            .is_some()
+    {
+        return;
+    }
+    for slot in &mut evicted {
+        if shared.blocks.len() < SHARED_MAX_BLOCKS && shared.words + block.words <= SHARED_MAX_WORDS
+        {
+            break;
+        }
+        *slot = shared.pop_oldest();
+    }
+    shared.words += block.words;
+    shared.blocks.push_back((Instant::now(), block));
 }
 
 /// `(small, large)` pools of this thread.
@@ -110,11 +227,37 @@ thread_local! {
     };
 }
 
+pub(crate) fn release_idle_large_blocks() {
+    BLOCK_POOL.with(|p| {
+        let mut pools = p.borrow_mut();
+        pools.1.blocks.clear();
+        pools.1.words = 0;
+    });
+    let mut expired: [Option<BlockAllocation>; SHARED_MAX_BLOCKS] = Default::default();
+    if let Ok(mut shared) = SHARED_BLOCKS.try_lock() {
+        let now = Instant::now();
+        for slot in &mut expired {
+            let Some((cached_at, _)) = shared.blocks.front() else {
+                break;
+            };
+            if now.duration_since(*cached_at) < Duration::from_millis(LARGE_BLOCK_IDLE_MS) {
+                break;
+            }
+            *slot = shared.pop_oldest();
+        }
+    }
+}
+
 impl Block {
     pub fn new(words: usize) -> Self {
         let words = words.max(1);
         let large = words >= POOL_MIN_WORDS;
-        if large || pool_small_block(words) {
+        let has_local_pool = if large {
+            words <= LOCAL_MAX_BLOCK_WORDS
+        } else {
+            pool_small_block(words)
+        };
+        if has_local_pool {
             let reused = BLOCK_POOL
                 .try_with(|p| {
                     let mut p = p.try_borrow_mut().ok()?;
@@ -126,16 +269,23 @@ impl Block {
                 })
                 .ok()
                 .flatten();
-            if let Some(ptr) = reused {
-                return Block { ptr, words };
+            if let Some(allocation) = reused {
+                return Block {
+                    allocation: ManuallyDrop::new(allocation),
+                };
             }
         }
-        let layout = Layout::array::<u64>(words).expect("heap block too large");
-        let ptr = unsafe { alloc(layout) } as *mut u64;
-        if ptr.is_null() {
-            std::alloc::handle_alloc_error(layout);
+        let shared = if large && words <= SHARED_MAX_WORDS {
+            SHARED_BLOCKS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(words)
+        } else {
+            None
+        };
+        Block {
+            allocation: ManuallyDrop::new(shared.unwrap_or_else(|| BlockAllocation::new(words))),
         }
-        Block { ptr, words }
     }
     fn new_fragment(words: usize) -> Self {
         if words <= FRAG_POOL_MAX_WORDS {
@@ -146,44 +296,50 @@ impl Block {
     }
     #[inline]
     pub fn start(&self) -> *mut u64 {
-        self.ptr
+        self.allocation.ptr
     }
     #[inline]
     pub fn end(&self) -> *mut u64 {
-        unsafe { self.ptr.add(self.words) }
+        unsafe { self.start().add(self.words()) }
     }
     #[inline]
     pub fn words(&self) -> usize {
-        self.words
+        self.allocation.words
     }
     #[inline]
     pub fn contains(&self, addr: usize) -> bool {
-        addr >= self.ptr as usize && addr < self.end() as usize
+        addr >= self.start() as usize && addr < self.end() as usize
     }
 }
 
 impl Drop for Block {
     fn drop(&mut self) {
-        let (ptr, words) = (self.ptr, self.words);
-        if words <= POOL_MAX_WORDS && (words >= POOL_MIN_WORDS || pool_small_block(words)) {
-            let pooled = BLOCK_POOL
-                .try_with(|p| {
-                    let Ok(mut p) = p.try_borrow_mut() else {
-                        return false;
-                    };
-                    if words >= POOL_MIN_WORDS {
-                        p.1.put(words, ptr, POOL_MAX_BLOCKS, POOL_MAX_WORDS);
+        // SAFETY: this is the only move out of the allocation, and Block has no other users.
+        let words = self.words();
+        let mut allocation = Some(unsafe { ManuallyDrop::take(&mut self.allocation) });
+        let large = words >= POOL_MIN_WORDS;
+        // Dirty and external threads may sleep indefinitely without the idle callback.
+        if (large && words <= LOCAL_MAX_BLOCK_WORDS && crate::scheduler::on_normal_scheduler())
+            || (!large && pool_small_block(words))
+        {
+            let _ = BLOCK_POOL.try_with(|p| {
+                if let Ok(mut pools) = p.try_borrow_mut() {
+                    let block = allocation.take().unwrap();
+                    if large {
+                        pools.1.put(block, POOL_MAX_BLOCKS, POOL_MAX_WORDS);
                     } else {
-                        p.0.put(words, ptr, SMALL_POOL_MAX_BLOCKS, SMALL_POOL_MAX_WORDS);
+                        pools
+                            .0
+                            .put(block, SMALL_POOL_MAX_BLOCKS, SMALL_POOL_MAX_WORDS);
                     }
-                    true
-                })
-                .unwrap_or(false);
-            if pooled {
-                return;
+                }
+            });
+        }
+        if large {
+            if let Some(block) = allocation {
+                cache_shared_block(block);
             }
         }
-        unsafe { dealloc(ptr as *mut u8, Layout::array::<u64>(words).expect("layout")) }
     }
 }
 
@@ -976,6 +1132,62 @@ pub fn binary_bytes(t: Eterm) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_reclaim_preserves_live_blocks_and_small_pool() {
+        std::thread::spawn(|| {
+            drop(Block::new(4));
+            let live = Block::new(POOL_MIN_WORDS + 1);
+            // SAFETY: the live block has at least one word.
+            unsafe { live.start().write(42) };
+            BLOCK_POOL.with(|pool| {
+                pool.borrow_mut().1.put(
+                    BlockAllocation::new(POOL_MIN_WORDS),
+                    POOL_MAX_BLOCKS,
+                    POOL_MAX_WORDS,
+                );
+            });
+
+            release_idle_large_blocks();
+
+            BLOCK_POOL.with(|pool| {
+                let pool = pool.borrow();
+                assert_eq!(pool.0.words, 4);
+                assert!(pool.1.blocks.is_empty());
+                assert_eq!(pool.1.words, 0);
+            });
+            // SAFETY: this word was initialized above and the live block still owns it.
+            assert_eq!(unsafe { live.start().read() }, 42);
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn shared_block_can_move_between_threads_without_remapping() {
+        let shared = Mutex::new(SharedBlockPool {
+            blocks: VecDeque::new(),
+            words: 0,
+        });
+        std::thread::scope(|scope| {
+            let address = scope
+                .spawn(|| {
+                    let block = BlockAllocation::new(POOL_MIN_WORDS);
+                    let address = block.ptr as usize;
+                    let mut pool = shared.lock().unwrap();
+                    pool.words += block.words;
+                    pool.blocks.push_back((Instant::now(), block));
+                    address
+                })
+                .join()
+                .unwrap();
+            let mut pool = shared.lock().unwrap();
+            assert!(pool.take(POOL_MIN_WORDS + 1).is_none());
+            let transferred = pool.take(POOL_MIN_WORDS).unwrap();
+            assert_eq!(transferred.ptr as usize, address);
+            assert_eq!(pool.words, 0);
+        });
+    }
 
     #[test]
     fn copy_nested_term_exact_size() {
