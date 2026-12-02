@@ -621,17 +621,7 @@ fn build_hamt<A: TermAlloc + ?Sized>(
     root: bool,
 ) -> Eterm {
     if level >= MAX_DEPTH {
-        let n = entries.len();
-        let p = a.alloc_words(2 + 2 * n);
-        unsafe {
-            *p = header(abi::HDR_MAP, 1 + 2 * n);
-            *p.add(MAP_META) = Eterm::small((n as i64) << MAP_KIND_SHIFT | KIND_COLL).0;
-            for (i, (_, k, v)) in entries.iter().enumerate() {
-                *p.add(2 + 2 * i) = k.0;
-                *p.add(3 + 2 * i) = v.0;
-            }
-        }
-        return Eterm::make_boxed(p);
+        return emit_collision(a, entries.iter().map(|&(_, key, value)| (key, value)));
     }
     entries.sort_by_key(|e| (e.0 >> (level * BITS)) & 31);
     let mut children = Vec::new();
@@ -657,6 +647,23 @@ fn build_hamt<A: TermAlloc + ?Sized>(
         &children,
         if root { Some(entries.len()) } else { None },
     )
+}
+
+fn emit_collision<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    entries: impl ExactSizeIterator<Item = (Eterm, Eterm)>,
+) -> Eterm {
+    let n = entries.len();
+    let p = a.alloc_words(2 + 2 * n);
+    unsafe {
+        *p = header(abi::HDR_MAP, 1 + 2 * n);
+        *p.add(MAP_META) = Eterm::small((n as i64) << MAP_KIND_SHIFT | KIND_COLL).0;
+        for (i, (key, value)) in entries.enumerate() {
+            *p.add(2 + 2 * i) = key.0;
+            *p.add(3 + 2 * i) = value.0;
+        }
+    }
+    Eterm::make_boxed(p)
 }
 
 fn emit_node<A: TermAlloc + ?Sized>(
@@ -801,37 +808,134 @@ fn hamt_put<A: TermAlloc + ?Sized>(
 
 /// `maps:remove/2`.
 pub fn remove<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, k: Eterm) -> Eterm {
-    if get(m, k).is_none() {
-        return m;
-    }
-    let (kind, _) = meta(m);
-    if kind == KIND_FLAT {
-        let mut entries: Vec<(Eterm, Eterm)> = flat_keys(m)
-            .iter()
-            .zip(flat_vals(m))
-            .map(|(a, b)| (Eterm(*a), Eterm(*b)))
-            .filter(|e| !key_eq(e.0, k))
-            .collect();
-        if !has_ordered_flat_parts(m) {
+    take(a, m, k).map_or(m, |(_, map)| map)
+}
+
+/// Removes one key and returns its original value together with the new map.
+pub(crate) fn take<A: TermAlloc + ?Sized>(a: &mut A, m: Eterm, k: Eterm) -> Option<(Eterm, Eterm)> {
+    if let Some((keys, values)) = flat_parts(m) {
+        let removed = flat_key_index(keys, k)?;
+        let remaining = (0..keys.len() - 1).map(|i| {
+            let i = i + usize::from(i >= removed);
+            (Eterm(keys[i]), Eterm(values[i]))
+        });
+        let map = if has_ordered_flat_parts(m) {
+            make_flat_from(a, remaining)
+        } else {
+            let mut entries: Vec<_> = remaining.collect();
             term::sort_map_entries(&mut entries);
-        }
-        return make_flat(a, &entries);
+            make_flat(a, &entries)
+        };
+        return Some((Eterm(values[removed]), map));
     }
-    let n = size(m) - 1;
+    if meta(m).0 != KIND_ROOT {
+        // The debug BIF exposes internal nodes. Preserve rebuilding an
+        // ordinary map when an exposed node is edited as a standalone term.
+        let value = hamt_get(m, k)?;
+        let mut entries = entries(m);
+        entries.retain(|&(key, _)| !key_eq(key, k));
+        return Some((value, from_pairs(a, &entries)));
+    }
+    hamt_take(a, m, k, key_hash(k))
+}
+
+fn hamt_take<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    map: Eterm,
+    key: Eterm,
+    hash: u64,
+) -> Option<(Eterm, Eterm)> {
+    let mut path = [(Eterm::NIL, 0u32, 0usize); MAX_DEPTH as usize];
+    let mut depth = 0;
+    let mut node = map;
+    let (removed_key, value, collision) = loop {
+        let (kind, x) = meta(node);
+        if kind == KIND_COLL {
+            let entries = node.payload()[1..].as_chunks::<2>().0;
+            let index = entries
+                .iter()
+                .position(|&[word, _]| key_eq(Eterm(word), key))?;
+            let [word, value] = entries[index];
+            break (Eterm(word), Eterm(value), Some((entries, index)));
+        }
+        let bit = 1u32 << ((hash >> (depth as u32 * BITS)) & 31);
+        let bitmap = x as u32;
+        if bitmap & bit == 0 {
+            return None;
+        }
+        let pos = (bitmap & (bit - 1)).count_ones() as usize;
+        path[depth] = (node, bit, pos);
+        depth += 1;
+        let child = node.word_term(1 + usize::from(kind == KIND_ROOT) + pos);
+        if child.is_cons() {
+            let stored_key = child.head();
+            if !key_eq(stored_key, key) {
+                return None;
+            }
+            break (stored_key, child.tail(), None);
+        }
+        node = child;
+    };
+
+    let n = size(map) - 1;
     if n <= FLAT_MAX {
-        let entries: Vec<(Eterm, Eterm)> = sorted_entries(m)
-            .into_iter()
-            .filter(|e| !key_eq(e.0, k))
-            .collect();
-        return make_flat(a, &entries);
+        let mut entries = [(Eterm::NIL, Eterm::NIL); FLAT_MAX];
+        let mut len = 0;
+        for_each(map, &mut |key, value| {
+            if key != removed_key {
+                entries[len] = (key, value);
+                len += 1;
+            }
+        });
+        return Some((value, from_pairs(a, &entries[..len])));
     }
-    let mut entries: Vec<(u64, Eterm, Eterm)> = Vec::with_capacity(n);
-    for_each(m, &mut |kk, vv| {
-        if !key_eq(kk, k) {
-            entries.push((key_hash(kk), kk, vv));
+
+    let mut replacement = collision.map(|(entries, removed)| {
+        if entries.len() == 2 {
+            let [key, value] = entries[1 - removed];
+            return heap::make_cons(a, Eterm(key), Eterm(value));
         }
+        emit_collision(
+            a,
+            (0..entries.len() - 1).map(|i| {
+                let [key, value] = entries[i + usize::from(i >= removed)];
+                (Eterm(key), Eterm(value))
+            }),
+        )
     });
-    build_hamt(a, &mut entries, 0, true)
+    let mut children = [Eterm::NIL; 1 << BITS];
+    for &(parent, bit, pos) in path[..depth].iter().rev() {
+        let (kind, bitmap) = meta(parent);
+        let root = kind == KIND_ROOT;
+        let old = &parent.payload()[1 + usize::from(root)..];
+        let (before, after) = old.split_at(pos);
+        let mut next = bitmap as u32;
+        let mut len = pos;
+        for (slot, &word) in children.iter_mut().zip(before) {
+            *slot = Eterm(word);
+        }
+        if let Some(child) = replacement {
+            children[len] = child;
+            len += 1;
+        } else {
+            next &= !bit;
+        }
+        for &word in &after[1..] {
+            children[len] = Eterm(word);
+            len += 1;
+        }
+        replacement = match len {
+            0 => None,
+            // A leaf has an exact key check. Boxed children must stay at
+            // their original hash level, even when they are the only child.
+            1 if !root && children[0].is_cons() => Some(children[0]),
+            _ => Some(emit_node(a, next, &children[..len], root.then_some(n))),
+        };
+    }
+    Some((
+        value,
+        replacement.expect("HAMT root remains above the flat size limit"),
+    ))
 }
 
 pub fn cmp_maps(a: Eterm, b: Eterm, exact: bool) -> Ordering {
@@ -1097,5 +1201,120 @@ mod tests {
         }
         assert!(term::eq_exact(a, b));
         assert_eq!(term::hash_term(a, 1), term::hash_term(b, 1));
+    }
+
+    #[test]
+    fn hamt_removal_shares_unmodified_nodes_and_downgrades_to_flat() {
+        for count in [100, 1_000] {
+            let mut heap = HeapFrag::new();
+            let mut reference_heap = HeapFrag::new();
+            let pairs: Vec<_> = (0..count)
+                .map(|key| (Eterm::small(key), Eterm::small(key * 2)))
+                .collect();
+            let original = from_pairs(&mut heap, &pairs);
+            let mut map = original;
+
+            let absent = Eterm::small(-1);
+            let used = heap.used_words();
+            assert_eq!(remove(&mut heap, map, absent), map);
+            assert_eq!(take(&mut heap, map, absent), None);
+            assert_eq!(heap.used_words(), used);
+
+            for i in (1..pairs.len()).rev() {
+                let (key, value) = pairs[i];
+                let old = map;
+                if i % 2 == 0 {
+                    let (taken, next) = take(&mut heap, map, key).expect("present key");
+                    assert_eq!(taken, value);
+                    map = next;
+                } else {
+                    map = remove(&mut heap, map, key);
+                }
+                assert_eq!(get(old, key), Some(value));
+                assert_eq!(get(map, key), None);
+                assert_eq!(size(map), i);
+                assert_eq!(flat_parts(map).is_some(), i <= FLAT_MAX);
+
+                if i == pairs.len() - 1 {
+                    let untouched = |node: Eterm| {
+                        let (_, bitmap) = meta(node);
+                        let changed = (key_hash(key) & 31) as u32;
+                        (0..32)
+                            .filter(|&slot| slot != changed && bitmap as u32 & (1 << slot) != 0)
+                            .map(|slot| {
+                                let pos =
+                                    (bitmap as u32 & ((1u32 << slot) - 1)).count_ones() as usize;
+                                node.word_term(2 + pos)
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    let shared = untouched(old);
+                    assert!(!shared.is_empty());
+                    assert_eq!(untouched(map), shared);
+                }
+                if i % 37 == 0 || i == FLAT_MAX || i == FLAT_MAX + 1 {
+                    let expected = from_pairs(&mut reference_heap, &pairs[..i]);
+                    assert!(term::eq_exact(map, expected));
+                    assert_eq!(term::hash_term(map, 1), term::hash_term(expected, 1));
+                    assert_eq!(sorted_entries(map), pairs[..i]);
+                }
+            }
+            assert_eq!(sorted_entries(original), pairs);
+        }
+    }
+
+    #[test]
+    fn hamt_removal_shrinks_collisions_and_lifts_the_last_leaf() {
+        let mut heap = HeapFrag::new();
+        // Supply three identical 60-bit paths and unrelated keys in a
+        // different root slot to keep the result above the flatmap limit.
+        let mut entries: Vec<_> = (0..3)
+            .map(|i| (0, Eterm::small(i), Eterm::small(i * 2)))
+            .chain((3..36).map(|i| (1 | (i as u64) << BITS, Eterm::small(i), Eterm::NIL)))
+            .collect();
+        let original = build_hamt(&mut heap, &mut entries, 0, true);
+        let other_root_child = original.word_term(3);
+        let used = heap.used_words();
+        assert_eq!(hamt_take(&mut heap, original, Eterm::small(-1), 0), None);
+        assert_eq!(heap.used_words(), used);
+
+        let (value, two) = hamt_take(&mut heap, original, Eterm::small(1), 0).unwrap();
+        assert_eq!(value, Eterm::small(2));
+        let mut bucket = two.word_term(2);
+        for _ in 1..MAX_DEPTH {
+            assert_eq!(meta(bucket), (KIND_INNER, 1));
+            bucket = bucket.word_term(1);
+        }
+        assert_eq!(meta(bucket), (KIND_COLL, 2));
+        assert_eq!(
+            &bucket.payload()[1..],
+            &[
+                Eterm::small(0).0,
+                Eterm::small(0).0,
+                Eterm::small(2).0,
+                Eterm::small(4).0
+            ],
+        );
+        assert_eq!(two.word_term(3), other_root_child);
+
+        let used = heap.used_words();
+        let (value, one) = hamt_take(&mut heap, two, Eterm::small(0), 0).unwrap();
+        assert_eq!(value, Eterm::small(0));
+        let leaf = one.word_term(2);
+        assert!(leaf.is_cons());
+        assert_eq!(leaf.head(), Eterm::small(2));
+        assert_eq!(leaf.tail(), Eterm::small(4));
+        assert_eq!(one.word_term(3), other_root_child);
+        assert_eq!(heap.used_words() - used, 2 + 5);
+
+        let (_, none) = hamt_take(&mut heap, one, Eterm::small(2), 0).unwrap();
+        assert_eq!(meta(none), (KIND_ROOT, 0b10));
+        assert_eq!(none.word_term(2), other_root_child);
+        assert_eq!(size(none), 33);
+        let expected = build_hamt(&mut heap, &mut entries[3..], 0, true);
+        assert!(term::eq_exact(none, expected));
+        assert_eq!(term::hash_term(none, 1), term::hash_term(expected, 1));
+        assert_eq!(sorted_entries(none), sorted_entries(expected));
+        assert_eq!(size(original), 36);
     }
 }
