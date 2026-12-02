@@ -42,6 +42,19 @@ enum Kind {
     Fix,
 }
 
+fn singleton(value: ValId) -> Vec<ValId> {
+    let mut values = Vec::with_capacity(1);
+    values.resize(1, value);
+    values
+}
+
+fn pair(first: ValId, second: ValId) -> Vec<ValId> {
+    let mut values = Vec::with_capacity(2);
+    values.push(first);
+    values.resize(2, second);
+    values
+}
+
 fn replayable(i: &SsaInstr) -> bool {
     match i {
         SsaInstr::CallDirect { .. }
@@ -62,8 +75,8 @@ fn def_block(defs: &[DefSite], v: ValId) -> usize {
     if i >= defs.len() {
         return usize::MAX;
     }
-    match defs[i] {
-        DefSite::Param { block, .. } | DefSite::Instr { block, .. } => block as usize,
+    match &defs[i] {
+        DefSite::Param { block, .. } | DefSite::Instr { block, .. } => *block as usize,
         _ => usize::MAX,
     }
 }
@@ -116,6 +129,7 @@ pub fn spec_loops(p: &mut SsaProgram, fi: usize, fx: &mut Facts, no_spec: &BitSe
     created
 }
 
+#[allow(clippy::mem_replace_with_default, clippy::question_mark)]
 fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<usize> {
     if h == 0 {
         return None;
@@ -160,7 +174,9 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
     if !all_replayable {
         return None;
     }
-    let ph = super::licm::preheader(p, fi, fx, h, &body)?;
+    let Some(ph) = super::licm::preheader(p, fi, fx, h, &body) else {
+        return None;
+    };
     let f = &p.functions[fi];
     let n = f.blocks.len();
     let g = cfg::build(f);
@@ -187,40 +203,16 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
     // Match contexts advanced by the body must be the same object on every iteration (a
     // header param passed back unchanged, or a value from outside the loop): the deopt path
     // rewinds them to their position at the start of the iteration before replaying it.
-    let restore = restorable_ctxs(f, &defs, &edges, &body, h)?;
+    let Some(restore) = restorable_ctxs(f, &defs, &edges, &body, h) else {
+        return None;
+    };
     // Candidate kinds for Term values defined in the loop body.
     let mut kind: Vec<Kind> = Vec::new();
     kind.resize(nv, Kind::No);
     b = 0;
     while b < n {
         if body.contains(b) {
-            let blk = &f.blocks[b];
-            let mut q = 0;
-            while q < blk.params.len() {
-                if f.val_types[blk.params[q].0 as usize] == ValType::Term
-                    && !used_as_prim_operand(f, blk.params[q])
-                {
-                    kind[blk.params[q].0 as usize] = Kind::Param;
-                }
-                q += 1;
-            }
-            let mut i = 0;
-            while i < blk.instrs.len() {
-                let mut ds: Vec<ValId> = Vec::new();
-                ir::instr_defs(&blk.instrs[i], &mut ds);
-                if ds.len() == 1 {
-                    let d = ds[0].0 as usize;
-                    kind[d] = arith_kind(&blk.instrs[i], &f.val_types);
-                    if kind[d] == Kind::No
-                        && f.val_types[d] == ValType::Term
-                        && facts::int_range(fx.val(fi, ds[0])).is_some()
-                        && arith_operand_in_body(f, &body, ds[0])
-                    {
-                        kind[d] = Kind::Fix;
-                    }
-                }
-                i += 1;
-            }
+            classify_spec_block(f, fi, fx, &body, &f.blocks[b], &mut kind);
         }
         b += 1;
     }
@@ -241,8 +233,8 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
                 let keep = match kind[v] {
                     Kind::Arith(_, l, r) => ok_operand(f, &defs, &body, &s, l) && ok_operand(f, &defs, &body, &s, r),
                     Kind::Param => {
-                        let (blk, idx) = match defs[v] {
-                            DefSite::Param { block, idx } => (block as usize, idx as usize),
+                        let (blk, idx) = match &defs[v] {
+                            DefSite::Param { block, idx } => (*block as usize, *idx as usize),
                             _ => (0, 0),
                         };
                         let es = &edges[blk];
@@ -309,11 +301,11 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
                     mark_input(f, &defs, &body, &mut checked, r);
                 }
                 Kind::Param => {
-                    if let DefSite::Param { block, idx } = defs[v] {
-                        let es = &edges[block as usize];
+                    if let DefSite::Param { block, idx } = &defs[v] {
+                        let es = &edges[*block as usize];
                         let mut e = 0;
                         while e < es.len() {
-                            if let Some(a) = rewrite::edge_arg(f, es[e].0, es[e].1, idx as usize) {
+                            if let Some(a) = rewrite::edge_arg(f, es[e].0, es[e].1, *idx as usize) {
                                 mark_input(f, &defs, &body, &mut checked, a);
                             }
                             e += 1;
@@ -330,19 +322,7 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
         if body.contains(b) {
             let mut i = 0;
             while i < f.blocks[b].instrs.len() {
-                let (x, y) = match &f.blocks[b].instrs[i] {
-                    SsaInstr::CmpLt { lhs, rhs, .. } | SsaInstr::CmpEq { lhs, rhs, .. } => (*lhs, *rhs),
-                    SsaInstr::Prim { op: crate::ssa::PrimOp::Cmp(_), args, .. } if args.len() == 2 => (args[0], args[1]),
-                    _ => (ValId(u32::MAX), ValId(u32::MAX)),
-                };
-                if x.0 != u32::MAX {
-                    if s.contains(y.0 as usize) {
-                        mark_input(f, &defs, &body, &mut checked, x);
-                    }
-                    if s.contains(x.0 as usize) {
-                        mark_input(f, &defs, &body, &mut checked, y);
-                    }
-                }
+                mark_comparison_inputs(f, &defs, &body, &s, &mut checked, &f.blocks[b].instrs[i]);
                 i += 1;
             }
         }
@@ -354,17 +334,7 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
     b = 0;
     while b < n {
         if region.contains(b) {
-            let blk = &f.blocks[b];
-            let mut i = 0;
-            while i < blk.instrs.len() {
-                uses.clear();
-                ir::instr_uses(&blk.instrs[i], &mut uses);
-                mark_outer(&defs, &region, &mut outer, &uses);
-                i += 1;
-            }
-            uses.clear();
-            ir::term_uses(&blk.term, &mut uses);
-            mark_outer(&defs, &region, &mut outer, &uses);
+            mark_block_outer(&f.blocks[b], &defs, &region, &mut outer, &mut uses);
         }
         b += 1;
     }
@@ -468,8 +438,8 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
             pairs.push((ValId(v as u32), ob));
         } else if !s.contains(v) && def_block(&defs, ValId(v as u32)) != usize::MAX && !body.contains(def_block(&defs, ValId(v as u32))) {
             // Outside Box / Const operands used by speculated code.
-            if let DefSite::Instr { block, idx } = defs[v] {
-                match arith_kind(&f.blocks[block as usize].instrs[idx as usize], &f.val_types) {
+            if let DefSite::Instr { block, idx } = &defs[v] {
+                match arith_kind(&f.blocks[*block as usize].instrs[*idx as usize], &f.val_types) {
                     Kind::Box(x) => shadow[v] = x,
                     Kind::Const(c) => {
                         if used_by_spec(&kind, &s, &defs, &edges, f, ValId(v as u32)) {
@@ -524,7 +494,7 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
     b = 0;
     while b < n {
         if body.contains(b) {
-            let old = core::mem::take(&mut f.blocks[b].instrs);
+            let old = core::mem::replace(&mut f.blocks[b].instrs, Vec::new());
             let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len() + 4);
             let ps = f.blocks[b].params.clone();
             let mut np: Vec<ValId> = Vec::with_capacity(ps.len());
@@ -601,7 +571,7 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
         f.blocks[d_blk as usize].instrs.push(SsaInstr::Prim {
             dsts: Vec::new(),
             op: PrimOp::BsSetPosition,
-            args: alloc::vec![c, pos],
+            args: pair(c, pos),
             fail: None,
         });
         q += 1;
@@ -620,9 +590,9 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
             if cur.0 != u32::MAX {
                 let t = rewrite::new_val(f, fx, fi, ValType::Term, ValFact::Any);
                 f.blocks[blk].instrs.push(SsaInstr::Prim {
-                    dsts: alloc::vec![t],
+                    dsts: singleton(t),
                     op: PrimOp::BsGetTail,
-                    args: alloc::vec![cur],
+                    args: singleton(cur),
                     fail: None,
                 });
                 if let SsaTerm::TailCallDirect { args, .. } = &mut f.blocks[blk].term {
@@ -634,6 +604,72 @@ fn spec_one(p: &mut SsaProgram, fi: usize, fx: &mut Facts, h: usize) -> Option<u
         q += 1;
     }
     Some(gid)
+}
+
+fn classify_spec_block(
+    f: &SsaFunction, fi: usize, fx: &Facts, body: &BitSet, block: &SsaBlock, kinds: &mut [Kind],
+) {
+    let mut i = 0;
+    while i < block.params.len() {
+        mark_param_kind(f, block.params[i], kinds);
+        i += 1;
+    }
+    i = 0;
+    while i < block.instrs.len() {
+        classify_spec_instr(f, fi, fx, body, &block.instrs[i], kinds);
+        i += 1;
+    }
+}
+
+fn comparison_operands(instr: &SsaInstr) -> (ValId, ValId) {
+    match instr {
+        SsaInstr::CmpLt { lhs, rhs, .. } | SsaInstr::CmpEq { lhs, rhs, .. } => (*lhs, *rhs),
+        SsaInstr::Prim { op: PrimOp::Cmp(_), args, .. } if args.len() == 2 => (args[0], args[1]),
+        _ => (ValId(u32::MAX), ValId(u32::MAX)),
+    }
+}
+
+fn mark_comparison_inputs(
+    f: &SsaFunction, defs: &[DefSite], body: &BitSet, speculated: &BitSet, checked: &mut BitSet,
+    instr: &SsaInstr,
+) {
+    let (lhs, rhs) = comparison_operands(instr);
+    if lhs.0 != u32::MAX {
+        if speculated.contains(rhs.0 as usize) {
+            mark_input(f, defs, body, checked, lhs);
+        }
+        if speculated.contains(lhs.0 as usize) {
+            mark_input(f, defs, body, checked, rhs);
+        }
+    }
+}
+
+fn classify_spec_instr(
+    f: &SsaFunction, fi: usize, fx: &Facts, body: &BitSet, instr: &SsaInstr, kinds: &mut [Kind],
+) {
+    let mut defs = Vec::new();
+    ir::instr_defs(instr, &mut defs);
+    if defs.len() == 1 {
+        let dst = defs[0];
+        let slot = dst.0 as usize;
+        let kind = arith_kind(instr, &f.val_types);
+        kinds[slot] = if kind == Kind::No
+            && f.val_types[slot] == ValType::Term
+            && facts::int_range(fx.val(fi, dst)).is_some()
+            && arith_operand_in_body(f, body, dst)
+        {
+            Kind::Fix
+        } else {
+            kind
+        };
+    }
+}
+
+fn mark_param_kind(f: &SsaFunction, param: ValId, kind: &mut [Kind]) {
+    let slot = param.0 as usize;
+    if f.val_types[slot] == ValType::Term && !used_as_prim_operand(f, param) {
+        kind[slot] = Kind::Param;
+    }
 }
 
 /// Is `v` an operand of a primitive other than a comparison (e.g. a match context)? Such
@@ -667,8 +703,9 @@ fn used_as_prim_operand(f: &SsaFunction, v: ValId) -> bool {
 }
 
 /// Insert `pos = BsGetPosition(c)` at the top of header `h`, after its re-boxed params.
+#[allow(clippy::mem_replace_with_default)]
 fn insert_position_read(f: &mut SsaFunction, h: usize, c: ValId, pos: ValId) {
-    let old = core::mem::take(&mut f.blocks[h].instrs);
+    let old = core::mem::replace(&mut f.blocks[h].instrs, Vec::new());
     let mut ni: Vec<SsaInstr> = Vec::with_capacity(old.len() + 1);
     let mut k = 0;
     let mut lead = true;
@@ -679,9 +716,9 @@ fn insert_position_read(f: &mut SsaFunction, h: usize, c: ValId, pos: ValId) {
         };
         if lead && !is_box {
             ni.push(SsaInstr::Prim {
-                dsts: alloc::vec![pos],
+                dsts: singleton(pos),
                 op: PrimOp::BsGetPosition,
-                args: alloc::vec![c],
+                args: singleton(c),
                 fail: None,
             });
             lead = false;
@@ -691,9 +728,9 @@ fn insert_position_read(f: &mut SsaFunction, h: usize, c: ValId, pos: ValId) {
     }
     if lead {
         ni.push(SsaInstr::Prim {
-            dsts: alloc::vec![pos],
+            dsts: singleton(pos),
             op: PrimOp::BsGetPosition,
-            args: alloc::vec![c],
+            args: singleton(c),
             fail: None,
         });
     }
@@ -709,23 +746,28 @@ fn header_position_read(f: &SsaFunction, h: usize, c: ValId) -> ValId {
     while k < f.blocks[h].instrs.len() {
         let ins = &f.blocks[h].instrs[k];
         if clean && found.0 == u32::MAX {
-            if let SsaInstr::Prim { op: PrimOp::BsGetPosition, dsts, args, .. } = ins {
-                if args.len() == 1 && args[0] == c && dsts.len() == 1 {
-                    found = dsts[0];
-                }
-            }
+            found = position_result(ins, c);
         }
-        let keeps = match ins {
-            SsaInstr::Prim { .. } => bs_readonly(ins) || ir::is_pure(ins),
-            SsaInstr::RedsCheck { .. } | SsaInstr::Line { .. } | SsaInstr::BoxI64 { .. } => true,
-            other => ir::is_pure(other),
-        };
-        if !keeps {
-            clean = false;
-        }
+        clean &= preserves_position(ins);
         k += 1;
     }
     found
+}
+
+fn position_result(instr: &SsaInstr, ctx: ValId) -> ValId {
+    match instr {
+        SsaInstr::Prim { op: PrimOp::BsGetPosition, dsts, args, .. }
+            if args.len() == 1 && args[0] == ctx && dsts.len() == 1 => dsts[0],
+        _ => ValId(u32::MAX),
+    }
+}
+
+fn preserves_position(instr: &SsaInstr) -> bool {
+    match instr {
+        SsaInstr::Prim { .. } => bs_readonly(instr) || ir::is_pure(instr),
+        SsaInstr::RedsCheck { .. } | SsaInstr::Line { .. } | SsaInstr::BoxI64 { .. } => true,
+        _ => ir::is_pure(instr),
+    }
 }
 
 /// Binary-match primitives that read but never change a match context.
@@ -788,20 +830,7 @@ fn restorable_ctxs(
                         k += 1;
                     }
                     if !seen {
-                        let db = def_block(defs, c);
-                        let good = if db == usize::MAX {
-                            false
-                        } else if !body.contains(db) {
-                            true
-                        } else {
-                            match defs[c.0 as usize] {
-                                DefSite::Param { block, idx } => {
-                                    block as usize == h && self_carried(f, edges, body, h, idx as usize, c)
-                                }
-                                _ => false,
-                            }
-                        };
-                        if good {
+                        if can_restore_context(f, defs, edges, body, h, c) {
                             out.push(c);
                         } else {
                             ok = false;
@@ -820,13 +849,38 @@ fn restorable_ctxs(
     }
 }
 
+fn can_restore_context(
+    f: &SsaFunction, defs: &[DefSite], edges: &[Vec<(u32, u32)>],
+    body: &BitSet, header: usize, ctx: ValId,
+) -> bool {
+    let block = def_block(defs, ctx);
+    if block == usize::MAX {
+        return false;
+    }
+    if !body.contains(block) {
+        return true;
+    }
+    match &defs[ctx.0 as usize] {
+        DefSite::Param { block, idx } if *block as usize == header =>
+            self_carried(f, edges, body, header, *idx as usize, ctx),
+        _ => false,
+    }
+}
+
+fn edge_arg_is(f: &SsaFunction, pred: u32, arm: u32, index: usize, value: ValId) -> bool {
+    match rewrite::edge_arg(f, pred, arm, index) {
+        Some(arg) => arg == value,
+        None => false,
+    }
+}
+
 /// Does every back edge (from the loop body) into `h` pass `c` itself at position `idx`?
 fn self_carried(f: &SsaFunction, edges: &[Vec<(u32, u32)>], body: &BitSet, h: usize, idx: usize, c: ValId) -> bool {
     let es = &edges[h];
     let mut ok = true;
     let mut e = 0;
     while e < es.len() {
-        if body.contains(es[e].0 as usize) && rewrite::edge_arg(f, es[e].0, es[e].1, idx) != Some(c) {
+        if body.contains(es[e].0 as usize) && !edge_arg_is(f, es[e].0, es[e].1, idx, c) {
             ok = false;
         }
         e += 1;
@@ -855,31 +909,36 @@ fn arith_operand_in_body(f: &SsaFunction, body: &BitSet, v: ValId) -> bool {
     hit
 }
 
+fn kind_uses_value(
+    f: &SsaFunction, kind: &Kind, def: &DefSite, edges: &[Vec<(u32, u32)>], value: ValId,
+) -> bool {
+    match kind {
+        Kind::Arith(_, lhs, rhs) => *lhs == value || *rhs == value,
+        Kind::Param => match def {
+            DefSite::Param { block, idx } => param_receives(f, &edges[*block as usize], *idx as usize, value),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn param_receives(f: &SsaFunction, edges: &[(u32, u32)], index: usize, value: ValId) -> bool {
+    let mut seen = false;
+    let mut e = 0;
+    while e < edges.len() {
+        let (pred, arm) = edges[e];
+        seen |= edge_arg_is(f, pred, arm, index, value);
+        e += 1;
+    }
+    seen
+}
+
 fn used_by_spec(kind: &[Kind], s: &BitSet, defs: &[DefSite], edges: &[Vec<(u32, u32)>], f: &SsaFunction, v: ValId) -> bool {
     let mut used = false;
     let mut x = 0;
     while x < kind.len() {
         if s.contains(x) {
-            match kind[x] {
-                Kind::Arith(_, l, r) => {
-                    if l == v || r == v {
-                        used = true;
-                    }
-                }
-                Kind::Param => {
-                    if let DefSite::Param { block, idx } = defs[x] {
-                        let es = &edges[block as usize];
-                        let mut e = 0;
-                        while e < es.len() {
-                            if rewrite::edge_arg(f, es[e].0, es[e].1, idx as usize) == Some(v) {
-                                used = true;
-                            }
-                            e += 1;
-                        }
-                    }
-                }
-                _ => {}
-            }
+            used |= kind_uses_value(f, &kind[x], &defs[x], edges, v);
         }
         x += 1;
     }
@@ -924,16 +983,20 @@ fn mark_input(f: &SsaFunction, defs: &[DefSite], body: &BitSet, checked: &mut Bi
     if db == usize::MAX || body.contains(db) || f.val_types[v.0 as usize] != ValType::Term {
         return;
     }
-    let free = match defs[v.0 as usize] {
-        DefSite::Instr { block, idx } => matches!(
-            arith_kind(&f.blocks[block as usize].instrs[idx as usize], &f.val_types),
-            Kind::Box(_) | Kind::Const(_)
-        ),
-        _ => false,
-    };
-    if !free {
+    if !free_input(f, &defs[v.0 as usize]) {
         checked.insert(v.0 as usize);
     }
+}
+
+fn free_input(f: &SsaFunction, def: &DefSite) -> bool {
+    match def {
+        DefSite::Instr { block, idx } => is_box_or_const(&f.blocks[*block as usize].instrs[*idx as usize], &f.val_types),
+        _ => false,
+    }
+}
+
+fn is_box_or_const(instr: &SsaInstr, types: &[ValType]) -> bool {
+    matches!(arith_kind(instr, types), Kind::Box(_) | Kind::Const(_))
 }
 
 fn mark_outer(defs: &[DefSite], region: &BitSet, outer: &mut BitSet, uses: &[ValId]) {
@@ -945,6 +1008,21 @@ fn mark_outer(defs: &[DefSite], region: &BitSet, outer: &mut BitSet, uses: &[Val
         }
         k += 1;
     }
+}
+
+fn mark_block_outer(
+    block: &SsaBlock, defs: &[DefSite], region: &BitSet, outer: &mut BitSet, uses: &mut Vec<ValId>,
+) {
+    let mut i = 0;
+    while i < block.instrs.len() {
+        uses.resize(0, ValId(0));
+        ir::instr_uses(&block.instrs[i], uses);
+        mark_outer(defs, region, outer, uses);
+        i += 1;
+    }
+    uses.resize(0, ValId(0));
+    ir::term_uses(&block.term, uses);
+    mark_outer(defs, region, outer, uses);
 }
 
 /// Generic resume function: entry `(H params', outer values)` -> clone of the region.
@@ -1002,9 +1080,9 @@ fn build_resume(
         val_types.push(ValType::Term);
         vals.push(ValFact::Any);
         entry.push(SsaInstr::Prim {
-            dsts: alloc::vec![c2],
+            dsts: singleton(c2),
             op: PrimOp::BsStartMatch,
-            args: alloc::vec![fresh[k]],
+            args: singleton(fresh[k]),
             fail: Some(BlockId(unreach)),
         });
         jargs[k] = c2;
@@ -1106,8 +1184,8 @@ fn i64_const(f: &SsaFunction, defs: &[DefSite], v: ValId) -> Option<i64> {
     if i >= defs.len() || f.val_types[i] != ValType::I64 {
         return None;
     }
-    match defs[i] {
-        DefSite::Instr { block, idx } => match &f.blocks[block as usize].instrs[idx as usize] {
+    match &defs[i] {
+        DefSite::Instr { block, idx } => match &f.blocks[*block as usize].instrs[*idx as usize] {
             SsaInstr::ConstSmall { val, .. } => Some(*val),
             _ => None,
         },
@@ -1206,28 +1284,36 @@ fn header_ok(f: &SsaFunction, h: usize, bs_ok: bool) -> Option<u32> {
     if ni < 2 {
         return None;
     }
-    let cost = match &hb.instrs[0] {
-        SsaInstr::RedsCheck { cost } => *cost,
-        _ => return None,
-    };
-    let mut q = 1;
-    let mut ok = cost > 0 && cost <= 64;
-    while q + 1 < ni {
-        match &hb.instrs[q] {
-            SsaInstr::ConstSmall { .. } | SsaInstr::Line { .. } => {}
-            SsaInstr::Prim { op: PrimOp::BsGetPosition, fail: None, .. } => {
-                if !bs_ok {
-                    ok = false;
-                }
-            }
-            _ => ok = false,
-        }
-        q += 1;
-    }
-    if ok {
+    let cost = header_reduction_cost(&hb.instrs[0]);
+    if cost > 0 && cost <= 64 && allowed_header_body(&hb.instrs, bs_ok) {
         Some(cost)
     } else {
         None
+    }
+}
+
+fn header_reduction_cost(instr: &SsaInstr) -> u32 {
+    match instr {
+        SsaInstr::RedsCheck { cost } => *cost,
+        _ => 0,
+    }
+}
+
+fn allowed_header_body(instrs: &[SsaInstr], bs_ok: bool) -> bool {
+    let mut ok = true;
+    let mut i = 1;
+    while i + 1 < instrs.len() {
+        ok &= allowed_header_instr(&instrs[i], bs_ok);
+        i += 1;
+    }
+    ok
+}
+
+fn allowed_header_instr(instr: &SsaInstr, bs_ok: bool) -> bool {
+    match instr {
+        SsaInstr::ConstSmall { .. } | SsaInstr::Line { .. } => true,
+        SsaInstr::Prim { op: PrimOp::BsGetPosition, fail: None, .. } => bs_ok,
+        _ => false,
     }
 }
 
@@ -1243,6 +1329,16 @@ fn count_blocks(body: &BitSet, n: usize) -> usize {
     c
 }
 
+fn last_index(values: &[ValId], value: ValId) -> usize {
+    let mut index = 0;
+    let mut found = usize::MAX;
+    while index < values.len() {
+        found = if values[index] == value { index } else { found };
+        index += 1;
+    }
+    found
+}
+
 /// Values defined by `H` between its `RedsCheck` and its test (readable by the deopt block).
 fn header_defs(f: &SsaFunction, h: usize) -> Vec<ValId> {
     let hb = &f.blocks[h];
@@ -1255,6 +1351,14 @@ fn header_defs(f: &SsaFunction, h: usize) -> Vec<ValId> {
     out
 }
 
+fn reads_position(instr: &SsaInstr, ctx: ValId, position: ValId) -> bool {
+    match instr {
+        SsaInstr::Prim { op: PrimOp::BsGetPosition, args, dsts, .. } =>
+            args.len() == 1 && args[0] == ctx && dsts.len() == 1 && dsts[0] == position,
+        _ => false,
+    }
+}
+
 /// Does deopt block `d` rewind context `c` to a position read in `H` (`BsGetPosition(c)`)?
 fn deopt_rewinds(f: &SsaFunction, h: usize, d: usize, c: ValId) -> bool {
     let hb = &f.blocks[h];
@@ -1262,22 +1366,27 @@ fn deopt_rewinds(f: &SsaFunction, h: usize, d: usize, c: ValId) -> bool {
     let mut found = false;
     let mut i = 0;
     while i < db.instrs.len() {
-        if let SsaInstr::Prim { op: PrimOp::BsSetPosition, args, .. } = &db.instrs[i] {
-            if args.len() == 2 && args[0] == c {
-                let mut q = 0;
-                while q < hb.instrs.len() {
-                    if let SsaInstr::Prim { op: PrimOp::BsGetPosition, args: ga, dsts, .. } = &hb.instrs[q] {
-                        if dsts.len() == 1 && dsts[0] == args[1] && ga.len() == 1 && ga[0] == c {
-                            found = true;
-                        }
-                    }
-                    q += 1;
-                }
-            }
-        }
+        found |= rewinds_to_header_read(&db.instrs[i], &hb.instrs, c);
         i += 1;
     }
     found
+}
+
+fn rewinds_to_header_read(instr: &SsaInstr, header: &[SsaInstr], ctx: ValId) -> bool {
+    match instr {
+        SsaInstr::Prim { op: PrimOp::BsSetPosition, args, .. }
+            if args.len() == 2 && args[0] == ctx => {
+                let position = args[1];
+                let mut found = false;
+                let mut i = 0;
+                while i < header.len() {
+                    found |= reads_position(&header[i], ctx, position);
+                    i += 1;
+                }
+                found
+            }
+        _ => false,
+    }
 }
 
 /// A binary-match loop: `H(.., c, ..) { RedsCheck; [pos = bs_get_position(c)]; ok =
@@ -1286,8 +1395,11 @@ fn deopt_rewinds(f: &SsaFunction, h: usize, d: usize, c: ValId) -> bool {
 /// exits to one deopt block that rewinds `c` to `pos`, then `Jump H(.., c, ..)`.
 /// The group guard `bs_ensure_at_least(c, (K-1)*S + b, u)` (`S` bits per iteration, `S % u ==
 /// 0`) implies the `K` per-iteration ensures, which the copies therefore drop.
+#[allow(clippy::question_mark)]
 fn bs_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> Option<Counted> {
-    let cost = header_ok(f, h, true)?;
+    let Some(cost) = header_ok(f, h, true) else {
+        return None;
+    };
     let hb = &f.blocks[h];
     let ni = hb.instrs.len();
     let (t, c, bits, unit) = match &hb.instrs[ni - 1] {
@@ -1311,14 +1423,7 @@ fn bs_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> Option
     if b == h || !f.blocks[b].params.is_empty() || count_blocks(body, f.blocks.len()) != 2 || unit == 0 {
         return None;
     }
-    let mut pc = usize::MAX;
-    let mut q = 0;
-    while q < hb.params.len() {
-        if hb.params[q] == c {
-            pc = q;
-        }
-        q += 1;
-    }
+    let pc = last_index(&hb.params, c);
     if pc == usize::MAX {
         return None;
     }
@@ -1337,26 +1442,9 @@ fn bs_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> Option
     let mut i = 0;
     while i < bb.instrs.len() {
         let ins = &bb.instrs[i];
-        match ins {
-            SsaInstr::Prim { op: PrimOp::BsGet { kind: crate::ssa::BsKind::Integer, unit: gu, .. }, args, dsts, fail: None } => {
-                let size = if args.len() == 2 { i64_const_any(f, defs, args[1]) } else { None };
-                match size {
-                    Some(sz) => {
-                        if args[0] != c || dsts.len() != 1 || sz <= 0 || sz > 64 || *gu != 1 {
-                            ok = false;
-                        } else {
-                            step += sz as u64;
-                        }
-                    }
-                    None => ok = false,
-                }
-            }
-            SsaInstr::UnboxI64 { .. } => {}
-            _ => {
-                if !unroll_instr_ok(f, ins) {
-                    ok = false;
-                }
-            }
+        match bs_body_step(f, defs, ins, c) {
+            Some(n) => step += n,
+            None => ok = false,
         }
         if let Some(e) = ir::instr_side_exit(ins) {
             let e = e.0 as usize;
@@ -1396,14 +1484,36 @@ fn bs_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> Option
     })
 }
 
+fn bs_body_step(f: &SsaFunction, defs: &[DefSite], instr: &SsaInstr, ctx: ValId) -> Option<u64> {
+    match instr {
+        SsaInstr::Prim {
+            op: PrimOp::BsGet { kind: crate::ssa::BsKind::Integer, unit, .. },
+            args, dsts, fail: None,
+        } => {
+            if args.len() != 2 {
+                return None;
+            }
+            let size = i64_const_any(f, defs, args[1]);
+            match size {
+                Some(n) if args[0] == ctx && dsts.len() == 1 && n > 0 && n <= 64 && *unit == 1 =>
+                    Some(n as u64),
+                _ => None,
+            }
+        }
+        SsaInstr::UnboxI64 { .. } => Some(0),
+        _ if unroll_instr_ok(f, instr) => Some(0),
+        _ => None,
+    }
+}
+
 /// Value of a `ConstSmall` of any type (the size operand of `bs_get` is a `Term`).
 fn i64_const_any(f: &SsaFunction, defs: &[DefSite], v: ValId) -> Option<i64> {
     let i = v.0 as usize;
     if i >= defs.len() {
         return None;
     }
-    match defs[i] {
-        DefSite::Instr { block, idx } => match &f.blocks[block as usize].instrs[idx as usize] {
+    match &defs[i] {
+        DefSite::Instr { block, idx } => match &f.blocks[*block as usize].instrs[*idx as usize] {
             SsaInstr::ConstSmall { val, .. } => Some(*val),
             _ => None,
         },
@@ -1411,6 +1521,7 @@ fn i64_const_any(f: &SsaFunction, defs: &[DefSite], v: ValId) -> Option<i64> {
     }
 }
 
+#[allow(clippy::question_mark)]
 fn counted_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> Option<Counted> {
     let hb = &f.blocks[h];
     let ni = hb.instrs.len();
@@ -1472,7 +1583,10 @@ fn counted_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> O
     // Counter: a header parameter compared with an outer `I64` constant.
     let (n, c0) = match i64_const(f, defs, y) {
         Some(c) => (x, c),
-        None => (y, i64_const(f, defs, x)?),
+        None => match i64_const(f, defs, x) {
+            Some(c) => (y, c),
+            None => return None,
+        },
     };
     let mut j = usize::MAX;
     q = 0;
@@ -1516,25 +1630,9 @@ fn counted_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> O
         }
         let mut uses: Vec<ValId> = Vec::new();
         ir::instr_uses(ins, &mut uses);
-        let mut k = 0;
-        while k < uses.len() {
-            if uses[k] == t {
-                ok = false;
-            }
-            k += 1;
-        }
-        let amount = match ins {
-            SsaInstr::Sub { dst, lhs, rhs, .. } if *dst == jargs[j] && *lhs == n => {
-                subtract = true;
-                i64_const(f, defs, *rhs)
-            }
-            SsaInstr::Add { dst, lhs, rhs, .. } if *dst == jargs[j] => {
-                if *lhs == n { i64_const(f, defs, *rhs) }
-                else if *rhs == n { i64_const(f, defs, *lhs) }
-                else { None }
-            }
-            _ => None,
-        };
+        ok &= count_in(t, &uses) == 0;
+        let (is_subtract, amount) = counter_step(f, defs, ins, jargs[j], n);
+        subtract |= is_subtract;
         if let Some(amount) = amount {
             step = i;
             step_amount = amount;
@@ -1544,9 +1642,14 @@ fn counted_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> O
     if !ok || step == usize::MAX || step_amount == 0 {
         return None;
     }
-    let group_step = step_amount.checked_mul(UNROLL_K)?;
-    let group_limit = if subtract { c0.checked_add(group_step)? } else { c0.checked_sub(group_step)? };
-    let descending = if subtract { group_step > 0 } else { group_step < 0 };
+    let Some(group_step) = step_amount.checked_mul(UNROLL_K) else {
+        return None;
+    };
+    let limit = if subtract { c0.checked_add(group_step) } else { c0.checked_sub(group_step) };
+    let Some(group_limit) = limit else {
+        return None;
+    };
+    let descending = if group_step > 0 { subtract } else if group_step < 0 { !subtract } else { false };
     let mut allowed = hb.params.clone();
     q = 1;
     while q + 1 < ni {
@@ -1564,6 +1667,26 @@ fn counted_loop(f: &SsaFunction, defs: &[DefSite], body: &BitSet, h: usize) -> O
 
 /// A fresh value of type `ty`. Unrolling runs after all fact-driven passes (see
 /// `unroll_counted`), so no fact is recorded: missing facts read as `ValFact::Any`.
+fn counter_step(
+    f: &SsaFunction, defs: &[DefSite], instr: &SsaInstr, next: ValId, counter: ValId,
+) -> (bool, Option<i64>) {
+    match instr {
+        SsaInstr::Sub { dst, lhs, rhs, .. } if *dst == next && *lhs == counter =>
+            (true, i64_const(f, defs, *rhs)),
+        SsaInstr::Add { dst, lhs, rhs, .. } if *dst == next => {
+            let amount = if *lhs == counter {
+                i64_const(f, defs, *rhs)
+            } else if *rhs == counter {
+                i64_const(f, defs, *lhs)
+            } else {
+                None
+            };
+            (false, amount)
+        }
+        _ => (false, None),
+    }
+}
+
 fn push_val(f: &mut SsaFunction, ty: ValType) -> ValId {
     let v = ValId(f.val_types.len() as u32);
     f.val_types.push(ty);
@@ -1625,6 +1748,13 @@ fn count_in(v: ValId, xs: &[ValId]) -> usize {
     n
 }
 
+fn is_reduction_add(instr: &SsaInstr, input: ValId, result: ValId) -> bool {
+    match instr {
+        SsaInstr::Add { dst, lhs, rhs, .. } => *dst == result && (*lhs == input) != (*rhs == input),
+        _ => false,
+    }
+}
+
 fn reduction_of(bb: &SsaBlock, jargs: &[ValId], a: ValId, a2: ValId) -> usize {
     let mut site = usize::MAX;
     let mut a_uses = 0;
@@ -1635,11 +1765,7 @@ fn reduction_of(bb: &SsaBlock, jargs: &[ValId], a: ValId, a2: ValId) -> usize {
         ir::instr_uses(&bb.instrs[i], &mut uses);
         a_uses += count_in(a, &uses);
         a2_uses += count_in(a2, &uses);
-        if let SsaInstr::Add { dst, lhs, rhs, .. } = &bb.instrs[i] {
-            if *dst == a2 && (*lhs == a) != (*rhs == a) {
-                site = i;
-            }
-        }
+        site = if is_reduction_add(&bb.instrs[i], a, a2) { i } else { site };
         i += 1;
     }
     if site == usize::MAX || a_uses != 1 || a2_uses != 0 || count_in(a, jargs) != 0 || count_in(a2, jargs) != 1 {
@@ -1751,9 +1877,9 @@ fn unroll_one(f: &mut SsaFunction, c: &Counted) {
         };
         t4 = push_val(f, bty);
         h4i.push(SsaInstr::Prim {
-            dsts: alloc::vec![t4],
+            dsts: singleton(t4),
             op: PrimOp::BsEnsureAtLeast { bits: (UNROLL_K as u64 - 1) * c.bs_step + c.bs_bits, unit: c.bs_unit },
-            args: alloc::vec![p4[c.bs_ctx]],
+            args: singleton(p4[c.bs_ctx]),
             fail: None,
         });
     } else {
@@ -1907,15 +2033,13 @@ fn unroll_one(f: &mut SsaFunction, c: &Counted) {
 }
 
 fn red_index(red: &[usize], i: usize) -> usize {
-    let mut k = 0;
-    let mut r = 0;
-    while k < red.len() {
-        if red[k] == i {
-            r = k;
-        }
-        k += 1;
+    let mut k = red.len();
+    let mut found = false;
+    while k > 0 && !found {
+        k -= 1;
+        found = red[k] == i;
     }
-    r
+    k
 }
 
 /// Unroll every counted speculative loop of `f` (see above). Returns #loops unrolled.

@@ -415,6 +415,41 @@ structure mach.NothrowSummary where
   «local» : Bool
   callees : alloc.vec.Vec Std.U32
 
+/-- [beamc_core::opt::cfg::Dedup]
+    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 44:0-47:1
+    Visibility: public -/
+structure opt.cfg.Dedup where
+  mark : alloc.vec.Vec Std.U32
+  stamp : Std.U32
+
+/-- [beamc_core::witness::ValFact]
+    Source: 'crates/beamc-core/src/witness.rs', lines 80:0-96:1
+    Visibility: public -/
+@[discriminant isize]
+inductive witness.ValFact where
+| Any : witness.ValFact
+| SmallInt : Std.I64 → Std.I64 → witness.ValFact
+| Atom : Std.U32 → witness.ValFact
+| Boolean : witness.ValFact
+| Nil : witness.ValFact
+| Tuple : Std.U32 → witness.ValFact
+| Float : witness.ValFact
+
+/-- [beamc_core::opt::util::BitSet]
+    Source: 'crates/beamc-core/src/opt/util.rs', lines 6:0-8:1
+    Visibility: public -/
+structure opt.util.BitSet where
+  words : alloc.vec.Vec Std.U64
+
+/-- [beamc_core::opt::facts::Facts]
+    Source: 'crates/beamc-core/src/opt/facts.rs', lines 915:0-922:1
+    Visibility: public -/
+structure opt.facts.Facts where
+  vals : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
+  rets : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
+  exec : alloc.vec.Vec opt.util.BitSet
+  accepted : opt.util.BitSet
+
 /-- [beamc_core::opt::cfg::Cfg]
     Source: 'crates/beamc-core/src/opt/cfg.rs', lines 12:0-25:1
     Visibility: public -/
@@ -427,25 +462,12 @@ structure opt.cfg.Cfg where
   dom_pre : alloc.vec.Vec Std.U32
   dom_last : alloc.vec.Vec Std.U32
 
-/-- [beamc_core::opt::cfg::Dedup]
-    Source: 'crates/beamc-core/src/opt/cfg.rs', lines 44:0-47:1
-    Visibility: public -/
-structure opt.cfg.Dedup where
-  mark : alloc.vec.Vec Std.U32
-  stamp : Std.U32
-
 /-- [beamc_core::opt::util::Stack]
     Source: 'crates/beamc-core/src/opt/util.rs', lines 89:0-92:1
     Visibility: public -/
 structure opt.util.Stack (T : Type _) where
   items : alloc.vec.Vec T
   len : Std.Usize
-
-/-- [beamc_core::opt::util::BitSet]
-    Source: 'crates/beamc-core/src/opt/util.rs', lines 6:0-8:1
-    Visibility: public -/
-structure opt.util.BitSet where
-  words : alloc.vec.Vec Std.U64
 
 /-- [beamc_core::opt::cfg::SegCfg]
     Source: 'crates/beamc-core/src/opt/cfg.rs', lines 475:0-487:1
@@ -475,19 +497,6 @@ structure opt.cfg.Loops where
   headers : alloc.vec.Vec Std.U32
   bodies : alloc.vec.Vec opt.util.BitSet
   depth : alloc.vec.Vec Std.U32
-
-/-- [beamc_core::witness::ValFact]
-    Source: 'crates/beamc-core/src/witness.rs', lines 80:0-96:1
-    Visibility: public -/
-@[discriminant isize]
-inductive witness.ValFact where
-| Any : witness.ValFact
-| SmallInt : Std.I64 → Std.I64 → witness.ValFact
-| Atom : Std.U32 → witness.ValFact
-| Boolean : witness.ValFact
-| Nil : witness.ValFact
-| Tuple : Std.U32 → witness.ValFact
-| Float : witness.ValFact
 
 /-- [beamc_core::witness::FuncTypeWitness]
     Source: 'crates/beamc-core/src/witness.rs', lines 22:0-27:1
@@ -542,22 +551,13 @@ structure ssa.SsaProgram where
   records : alloc.vec.Vec ssa.SsaRecordDef
 
 /-- [beamc_core::opt::unbox::FKind]
-    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 711:0-716:1 -/
+    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 719:0-724:1 -/
 @[discriminant isize]
 inductive opt.unbox.FKind where
 | No : opt.unbox.FKind
 | Box : ssa.ValId → opt.unbox.FKind
 | Lit : Std.U64 → opt.unbox.FKind
 | Param : opt.unbox.FKind
-
-/-- [beamc_core::opt::facts::Facts]
-    Source: 'crates/beamc-core/src/opt/facts.rs', lines 915:0-922:1
-    Visibility: public -/
-structure opt.facts.Facts where
-  vals : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
-  rets : alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
-  exec : alloc.vec.Vec opt.util.BitSet
-  accepted : opt.util.BitSet
 
 /-- [beamc_core::opt::dualabi::Spec]
     Source: 'crates/beamc-core/src/opt/dualabi.rs', lines 173:0-182:1
@@ -680,12 +680,50 @@ structure witness.FuncRegAllocWitness where
   frame_size : Std.U32
   assignments : alloc.vec.Vec (ssa.ValId × witness.PhysLoc)
 
+/-- [beamc_core::opt::spec::Kind]
+    Source: 'crates/beamc-core/src/opt/spec.rs', lines 34:0-43:1 -/
+@[discriminant isize]
+inductive opt.spec.Kind where
+| No : opt.spec.Kind
+| Box : ssa.ValId → opt.spec.Kind
+| Const : Std.I64 → opt.spec.Kind
+| Arith : Std.U8 → ssa.ValId → ssa.ValId → opt.spec.Kind
+| Param : opt.spec.Kind
+| Fix : opt.spec.Kind
+
+/-- [beamc_core::opt::spec::Counted]
+    Source: 'crates/beamc-core/src/opt/spec.rs', lines 1255:0-1277:1 -/
+structure opt.spec.Counted where
+  h : Std.Usize
+  b : Std.Usize
+  j : Std.Usize
+  group_limit : Std.I64
+  descending : Bool
+  step_amount : Std.I64
+  cost : Std.U32
+  step : Std.Usize
+  d : Std.Usize
+  bs_ctx : Std.Usize
+  bs_bits : Std.U64
+  bs_unit : Std.U32
+  bs_step : Std.U64
+
 /-- [beamc_core::witness::SroaReturnPlan]
     Source: 'crates/beamc-core/src/witness.rs', lines 110:0-113:1
     Visibility: public -/
 structure witness.SroaReturnPlan where
   func : ssa.FuncId
   arity : Std.U32
+
+/-- [beamc_core::opt::unbox::Kind]
+    Source: 'crates/beamc-core/src/opt/unbox.rs', lines 31:0-37:1 -/
+@[discriminant isize]
+inductive opt.unbox.Kind where
+| No : opt.unbox.Kind
+| Box : ssa.ValId → opt.unbox.Kind
+| Const : Std.I64 → opt.unbox.Kind
+| Arith : Std.U8 → ssa.ValId → ssa.ValId → opt.unbox.Kind
+| Param : opt.unbox.Kind
 
 /-- [beamc_core::ssa::verify::SegGraph]
     Source: 'crates/beamc-core/src/ssa/verify.rs', lines 450:0-461:1 -/

@@ -139,6 +139,11 @@ slice_starts() {
       echo "crate::opt::sink::sink_boxes"
       echo "crate::opt::sroa::sroa"
       echo "crate::opt::sroa::sroa_phis"
+      echo "crate::opt::bsm::hoist_starts"
+      echo "crate::opt::unbox::unbox"
+      echo "crate::opt::spec::spec_loops"
+      echo "crate::opt::spec::unroll_counted"
+      echo "crate::opt::specret::spec_return"
       ;;
     beam)
       # V1 frontend: `.beam` container, chunk parsers, compact-term reader, ETF, zlib, and

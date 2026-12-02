@@ -86,6 +86,37 @@ fn is_term_arith(f: &SsaFunction, i: &SsaInstr) -> bool {
     }
 }
 
+fn candidate_term(term: &SsaTerm) -> bool {
+    match term {
+        SsaTerm::Return(values) => values.len() == 1,
+        SsaTerm::Jump { .. }
+        | SsaTerm::Branch { .. }
+        | SsaTerm::Switch { .. }
+        | SsaTerm::Raise { .. }
+        | SsaTerm::Unreachable => true,
+        _ => false,
+    }
+}
+
+fn scan_candidate_block(
+    f: &SsaFunction, block: &SsaBlock, mut valid: bool, mut calls: u32, mut arith: u32,
+) -> (bool, u32, u32) {
+    let mut i = 0;
+    while i < block.instrs.len() {
+        let instr = &block.instrs[i];
+        if self_call(instr, f.id) {
+            calls += 1;
+        } else {
+            valid &= replayable(instr);
+        }
+        if is_term_arith(f, instr) {
+            arith += 1;
+        }
+        i += 1;
+    }
+    (valid & candidate_term(&block.term), calls, arith)
+}
+
 /// Is `W` a candidate: one `Term` result, recursive, replayable body, no tail calls, and
 /// some `Term` arithmetic to unbox.
 pub fn candidate(p: &SsaProgram, wi: usize) -> bool {
@@ -102,33 +133,7 @@ pub fn candidate(p: &SsaProgram, wi: usize) -> bool {
     let mut arith = 0u32;
     let mut b = 0;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            let ins = &blk.instrs[k];
-            if self_call(ins, f.id) {
-                calls += 1;
-            } else if !replayable(ins) {
-                ok = false;
-            }
-            if is_term_arith(f, ins) {
-                arith += 1;
-            }
-            k += 1;
-        }
-        match &blk.term {
-            SsaTerm::Return(vs) => {
-                if vs.len() != 1 {
-                    ok = false;
-                }
-            }
-            SsaTerm::Jump { .. }
-            | SsaTerm::Branch { .. }
-            | SsaTerm::Switch { .. }
-            | SsaTerm::Raise { .. }
-            | SsaTerm::Unreachable => {}
-            _ => ok = false,
-        }
+        (ok, calls, arith) = scan_candidate_block(f, &f.blocks[b], ok, calls, arith);
         b += 1;
     }
     ok && calls > 0 && arith > 0
@@ -159,8 +164,22 @@ fn int_or_any(f: ValFact) -> ValFact {
     }
 }
 
+fn singleton<T>(value: T) -> Vec<T> {
+    let mut values = Vec::with_capacity(1);
+    values.push(value);
+    values
+}
+
+#[allow(clippy::vec_init_then_push)]
+fn pair<T>(first: T, second: T) -> Vec<T> {
+    let mut values = Vec::with_capacity(2);
+    values.push(first);
+    values.push(second);
+    values
+}
+
 /// Rewrite one block of `S` (and the continuation blocks its self calls split off).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::mem_replace_with_default)]
 fn rewrite_chain(
     p: &mut SsaProgram,
     fx: &mut Facts,
@@ -176,7 +195,7 @@ fn rewrite_chain(
     let mut cur = start;
     let mut go = true;
     while go {
-        let old = core::mem::take(&mut p.functions[si].blocks[cur].instrs);
+        let old = core::mem::replace(&mut p.functions[si].blocks[cur].instrs, Vec::new());
         let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len() + 4);
         let mut k = 0;
         let mut split: Option<(ValId, ValId, ValId)> = None;
@@ -218,7 +237,7 @@ fn rewrite_chain(
                         ValFact::SmallInt { lo: 0, hi: 1 },
                     );
                     out.push(SsaInstr::CallDirect {
-                        dsts: alloc::vec![r, okv],
+                        dsts: pair(r, okv),
                         callee: me,
                         args: args.clone(),
                         exc: None,
@@ -317,7 +336,7 @@ fn rewrite_chain(
                         });
                         u
                     };
-                    p.functions[si].blocks[cur].term = SsaTerm::Return(alloc::vec![rv, one]);
+                    p.functions[si].blocks[cur].term = SsaTerm::Return(pair(rv, one));
                 }
                 p.functions[si].blocks[cur].instrs = out;
                 go = false;
@@ -327,6 +346,7 @@ fn rewrite_chain(
 }
 
 /// Apply the transformation to worker `wi`. Returns the id of the speculative worker.
+#[allow(clippy::mem_replace_with_default, clippy::vec_init_then_push)]
 pub fn spec_return(p: &mut SsaProgram, fx: &mut Facts, wi: usize) -> Option<usize> {
     if !candidate(p, wi) {
         return None;
@@ -337,10 +357,10 @@ pub fn spec_return(p: &mut SsaProgram, fx: &mut Facts, wi: usize) -> Option<usiz
     let mut s = w.clone();
     s.id = FuncId(si as u32);
     s.conv = CallConv::UnboxedWorker;
-    s.ret_types = alloc::vec![ValType::I64, ValType::I64];
+    s.ret_types = pair(ValType::I64, ValType::I64);
     p.functions.push(s);
     fx.vals.push(fx.vals[wi].clone());
-    fx.rets.push(alloc::vec![ValFact::Any, ValFact::SmallInt { lo: 0, hi: 1 }]);
+    fx.rets.push(pair(ValFact::Any, ValFact::SmallInt { lo: 0, hi: 1 }));
     fx.exec.push(BitSet::new(0));
     let order = cfg::build(&p.functions[si]).rpo;
     let zero = rewrite::new_val(
@@ -359,7 +379,7 @@ pub fn spec_return(p: &mut SsaProgram, fx: &mut Facts, wi: usize) -> Option<usiz
     );
     {
         let f = &mut p.functions[si];
-        let old = core::mem::take(&mut f.blocks[0].instrs);
+        let old = core::mem::replace(&mut f.blocks[0].instrs, Vec::new());
         let mut ni: Vec<SsaInstr> = Vec::with_capacity(old.len() + 2);
         let mut k = 0;
         // Keep the entry `RedsCheck`s first.
@@ -391,7 +411,7 @@ pub fn spec_return(p: &mut SsaProgram, fx: &mut Facts, wi: usize) -> Option<usiz
             id,
             params: Vec::new(),
             instrs: Vec::new(),
-            term: SsaTerm::Return(alloc::vec![zero, zero]),
+            term: SsaTerm::Return(pair(zero, zero)),
         });
         id
     };
@@ -429,27 +449,22 @@ pub fn spec_return(p: &mut SsaProgram, fx: &mut Facts, wi: usize) -> Option<usiz
     let f = &mut p.functions[wi];
     let t = rewrite::new_val(f, fx, wi, ValType::Term, ret_fact);
     let f = &mut p.functions[wi];
-    let instrs = alloc::vec![
-        SsaInstr::CallDirect {
-            dsts: alloc::vec![r, okv],
-            callee: FuncId(si as u32),
-            args: qs.clone(),
-            exc: None,
-        },
-        SsaInstr::ConstSmall { dst: z, val: 0 },
-        SsaInstr::CmpEq {
-            dst: c,
-            lhs: okv,
-            rhs: z,
-        },
-    ];
+    let mut instrs = Vec::with_capacity(3);
+    instrs.push(SsaInstr::CallDirect {
+        dsts: pair(r, okv),
+        callee: FuncId(si as u32),
+        args: qs.clone(),
+        exc: None,
+    });
+    instrs.push(SsaInstr::ConstSmall { dst: z, val: 0 });
+    instrs.push(SsaInstr::CmpEq { dst: c, lhs: okv, rhs: z });
     let moved = rewrite::prepend_entry(f, qs.clone(), instrs, qs.clone());
     let ok_b = f.blocks.len() as u32;
     f.blocks.push(SsaBlock {
         id: BlockId(ok_b),
         params: Vec::new(),
-        instrs: alloc::vec![SsaInstr::BoxI64 { dst: t, src: r }],
-        term: SsaTerm::Return(alloc::vec![t]),
+        instrs: singleton(SsaInstr::BoxI64 { dst: t, src: r }),
+        term: SsaTerm::Return(singleton(t)),
     });
     let slow_b = f.blocks.len() as u32;
     f.blocks.push(SsaBlock {
