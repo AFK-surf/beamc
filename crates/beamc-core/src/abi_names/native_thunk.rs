@@ -26,6 +26,7 @@ macro_rules! native_thunks {
             BsStartMatch => beamrt_bs_start_match_thunk, exports::beamrt_bs_start_match;
             BsMatch => beamrt_bs_match_thunk, exports::beamrt_bs_match;
             @native
+            CallBifDirect => beamrt_call_bif_direct, bif_fast::call_direct;
             RecvNext => beamrt_recv_next_thunk, exports::beamrt_recv_next;
         }
     };

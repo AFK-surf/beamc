@@ -682,7 +682,7 @@ extern "C" fn call_bif_impl(ctx: *mut ProcessCtx, idx: u64, args: *const u64) ->
     }
 }
 
-fn bif_failure(p: &mut Process, e: Exc) -> u64 {
+pub(crate) fn bif_failure(p: &mut Process, e: Exc) -> u64 {
     match e.class {
         bif::EXC_TRAP => p.yield_reason = Y_YIELD,
         bif::EXC_WAIT => p.yield_reason = Y_WAIT,
