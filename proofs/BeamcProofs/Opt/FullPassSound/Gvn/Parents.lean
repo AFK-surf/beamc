@@ -331,6 +331,178 @@ private theorem production_parent_initial {count : Std.Usize} {order parents : a
     obtain ⟨rfl, rfl⟩ := onlyRoot edge known
     exact ⟨0#u32, root, sentinel_not_root⟩
 
+/-- Reverse postorder ranks and an earlier reachable predecessor for each non-entry block. -/
+structure BlockSolverRows (nodes order : alloc.vec.Vec Std.U32)
+    (preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)) : Prop where
+  rootRank : rpoRank order.deref 0#u32 = 0
+  ordered : ∀ {rank node}, nodes.val[rank]? = some node → rpoRank order.deref node = rank
+  ranksIn : ∀ node ∈ nodes.val, rpoRank order.deref node < nodes.val.length
+  earlierAt : ∀ node ∈ nodes.val, node ≠ 0#u32 →
+    ∃ pred : Std.U32, ∃ row : alloc.vec.Vec Std.U32, ∃ index : Nat,
+      pred ∈ nodes.val ∧ rpoRank order.deref pred < rpoRank order.deref node ∧
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice _) preds
+        (UScalar.cast .Usize node) = ok row ∧ row.val[index]? = some pred
+
+/-- Every successful production sweep assigns the whole reachable postorder,
+preserving strictly earlier parent links throughout. -/
+private theorem block_assign_sweep
+    {nodes order input output : alloc.vec.Vec Std.U32} {preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)} {dirty : Bool}
+    (inputs : BlockSolverRows nodes order preds) (initial : ParentTable order input)
+    (run : opt.cfg.build_graph_loop4_loop0 preds nodes order input false 1#usize =
+      ok (output, dirty)) :
+    ParentTable order output ∧ ∀ node ∈ nodes.val, AssignedParent output node := by
+  let reached (parents : alloc.vec.Vec Std.U32) (cursor : Nat) :=
+    ∀ node ∈ nodes.val, rpoRank order.deref node < cursor → AssignedParent parents node
+  let good (parents : alloc.vec.Vec Std.U32) (cursor : Nat) :=
+    0 < cursor ∧ ParentTable order parents ∧ reached parents cursor
+  have begin : reached input (1#usize : Std.Usize).val := by
+    intro node known early
+    by_cases entry : node = 0#u32
+    · subst node
+      exact ⟨0#u32, initial.root, sentinel_not_root⟩
+    · obtain ⟨pred, _, _, _, smaller, _, _⟩ := inputs.earlierAt node known entry
+      change rpoRank order.deref node < 1 at early
+      omega
+  unfold opt.cfg.build_graph_loop4_loop0 at run
+  refine Extracted.loop_partial _
+    (fun (parents, _, cursor) => good parents cursor.val)
+    (fun (parents, _) => ParentTable order parents ∧ ∀ node ∈ nodes.val, AssignedParent parents node)
+    ?_ _ ⟨by decide, initial, begin⟩ _ run
+  rintro ⟨parents, changed, cursor⟩ ⟨nonzero, table, known⟩
+  constructor
+  · rintro ⟨answer, flag⟩ done
+    simp only [opt.cfg.build_graph_loop4_loop0.body] at done
+    split at done
+    · simp [bind_eq_ok, lift, bind_ok] at done
+    · rename_i outside
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ControlFlow.done.inj (Result.ok_injective done))
+      have finished : nodes.val.length ≤ cursor.val := Nat.le_of_not_gt outside
+      exact ⟨table, fun node member => known node member ((inputs.ranksIn node member).trans_le finished)⟩
+  · rintro ⟨next, dirtyNext, later⟩ step
+    simp only [opt.cfg.build_graph_loop4_loop0.body] at step
+    split at step
+    · simp only [bind_eq_ok, lift, bind_ok] at step
+      obtain ⟨node, nodeRead, candidate, candidateBy, previous, previousRead,
+        ⟨updated, dirty'⟩, update, step⟩ := step
+      change Std.bind (cursor + 1#usize) _ = _ at step
+      rw [bind_eq_ok] at step
+      obtain ⟨_, advanced, step⟩ := step
+      obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective step))
+      have advancedTo := add1_ok _ _ advanced
+      have atRank := lookup_vec_u32 nodeRead
+      have member := List.mem_of_getElem? atRank
+      have nodeRank := inputs.ordered atRank
+      have notRoot : node ≠ 0#u32 := by
+        intro entry
+        rw [entry, inputs.rootRank] at nodeRank
+        omega
+      obtain ⟨pred, row, index, predMember, smaller, rowRead, predAt⟩ :=
+        inputs.earlierAt node member notRoot
+      obtain ⟨sourceParent, parentAt, parentKnown⟩ := known pred predMember (nodeRank ▸ smaller)
+      obtain ⟨candidateKnown, ancestor⟩ := production_block_predecessor_ancestor
+        rowRead table.rank_monotone table.known_chain predAt parentAt parentKnown candidateBy
+      have candidateEarlier := (table.rank_along ancestor).trans_lt smaller
+      have candidateAssigned := table.ancestor_assigned ancestor ⟨sourceParent, parentAt, parentKnown⟩
+      have frontier {out : alloc.vec.Vec Std.U32}
+          (nodeAssigned : AssignedParent out node) (retained : ∀ child, AssignedParent parents child →
+            AssignedParent out child) : reached out (cursor.val + 1) := by
+        intro child childMember early
+        by_cases same : rpoRank order.deref child = cursor.val
+        · have nodeAtChildRank : child = node := by
+            obtain ⟨childIndex, atChild⟩ := List.mem_iff_getElem?.mp childMember
+            have childRank := inputs.ordered atChild
+            rw [same] at childRank
+            rw [← childRank] at atChild
+            exact Option.some.inj (atChild.symm.trans atRank)
+          simpa only [nodeAtChildRank] using nodeAssigned
+        · exact retained child (known child childMember (by omega))
+      split at update
+      · rw [bind_eq_ok] at update
+        obtain ⟨⟨old, put⟩, updateAt, set⟩ := update
+        obtain ⟨inside, _, rfl⟩ := vidx_mut_ok _ _ _ _ updateAt
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective set)
+        have inParents : node.val < parents.val.length := by
+          simpa only [cast_usize] using inside
+        obtain ⟨nextTable, nodeAssigned, retained⟩ :=
+          table.set_parent notRoot candidateKnown inParents candidateEarlier candidateAssigned
+        exact ⟨by omega, nextTable, advancedTo.symm ▸ frontier nodeAssigned retained⟩
+      · rename_i unchanged
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective update)
+        have same : candidate = previous := by
+          apply UScalar.eq_of_val_eq
+          simpa using unchanged
+        have previousAt : ParentEdge parents.deref previous node := by
+          simpa [ParentEdge, cast_usize] using lookup_vec_u32 previousRead
+        have nodeAssigned : AssignedParent parents node :=
+          ⟨previous, previousAt, same ▸ candidateKnown⟩
+        exact ⟨by omega, table, advancedTo.symm ▸ frontier nodeAssigned (fun _ h => h)⟩
+    · simp at step
+
+private theorem block_assign_all
+    {nodes order input output : alloc.vec.Vec Std.U32}
+    {preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)}
+    (inputs : BlockSolverRows nodes order preds) (initial : ParentTable order input)
+    (run : opt.cfg.build_graph_loop4 preds nodes order input true = ok output) :
+    ParentTable order output ∧ ∀ node ∈ nodes.val, AssignedParent output node := by
+  let complete (parents : alloc.vec.Vec Std.U32) := ∀ node ∈ nodes.val, AssignedParent parents node
+  unfold opt.cfg.build_graph_loop4 at run
+  refine Extracted.loop_partial _
+    (fun (parents, dirty) => ParentTable order parents ∧ (dirty = false → complete parents))
+    (fun parents => ParentTable order parents ∧ complete parents)
+    ?_ _ ⟨initial, fun contradiction => Bool.noConfusion contradiction⟩ _ run
+  rintro ⟨parents, dirty⟩ ⟨table, doneWhenClean⟩
+  constructor
+  · intro answer done
+    simp only [opt.cfg.build_graph_loop4.body] at done
+    cases dirty
+    · simp only [Bool.false_eq_true, ite_false] at done
+      cases ControlFlow.done.inj (Result.ok_injective done)
+      exact ⟨table, doneWhenClean rfl⟩
+    · simp only [ite_true, bind_eq_ok] at done
+      obtain ⟨⟨_, _⟩, _, impossible⟩ := done
+      simp at impossible
+  · rintro ⟨next, dirty'⟩ step
+    simp only [opt.cfg.build_graph_loop4.body] at step
+    cases dirty
+    · simp at step
+    · simp only [ite_true, bind_eq_ok] at step
+      obtain ⟨⟨_, _⟩, swept, step⟩ := step
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective step))
+      obtain ⟨nextTable, assigned⟩ := block_assign_sweep inputs table swept
+      exact ⟨nextTable, fun _ => assigned⟩
+
+/-- Every reachable block has an assigned parent after the production solver finishes. -/
+theorem production_block_assigned_parents
+    {count : Std.Usize} {nodes order initial output : alloc.vec.Vec Std.U32}
+    {preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)} {previous : Std.U32}
+    {put : Std.U32 → alloc.vec.Vec Std.U32}
+    (inputs : BlockSolverRows nodes order preds)
+    (orderSize : order.val.length = count.val) (fits : count.val ≤ opt.cfg.NONE.val)
+    (allocated : alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32)
+      count opt.cfg.NONE = ok initial)
+    (rootSlot : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+      initial 0#usize = ok (previous, put))
+    (run : opt.cfg.build_graph_loop4 preds nodes order (put 0#u32) true = ok output) :
+    (∀ {parent node}, ParentEdge output.deref parent node → parent ≠ opt.cfg.NONE →
+      parent.val < count.val) ∧
+    ParentEdge output.deref 0#u32 0#u32 ∧
+    (∀ node ∈ nodes.val, ∃ parent, ParentEdge output.deref parent node ∧ parent ≠ opt.cfg.NONE) ∧
+    (∀ {parent child}, ParentEdge output.deref parent child →
+      rpoRank order.deref parent ≤ rpoRank order.deref child) ∧
+    ∀ {parent child}, ParentEdge output.deref parent child → parent ≠ opt.cfg.NONE →
+      (child ≠ 0#u32 → rpoRank order.deref parent < rpoRank order.deref child) ∧
+      ¬ ParentAncestor output.deref opt.cfg.NONE child := by
+  obtain ⟨table, assigned⟩ :=
+    block_assign_all inputs (production_parent_initial orderSize fits allocated rootSlot) run
+  have parentInside {parent node : Std.U32} (link : ParentEdge output.deref parent node)
+      (known : parent ≠ opt.cfg.NONE) : parent.val < count.val := by
+    obtain ⟨_, lookup, _⟩ := table.closed link known
+    unfold ParentEdge at lookup
+    rw [BeamcProofs.Ssa.deref_val] at lookup
+    simpa only [table.sized, orderSize] using (List.getElem?_eq_some_iff.mp lookup).1
+  exact ⟨parentInside, table.root, assigned, table.rank_monotone,
+    fun edge known => ⟨(table.earlier edge known).2, table.known_chain edge known⟩⟩
+
 private theorem reverse_position {post : List Std.U32} {node : Std.U32} (member : node ∈ post) :
     ∃ rank, rank < post.length ∧ post[post.length - 1 - rank]? = some node := by
   obtain ⟨index, lookup⟩ := List.mem_iff_getElem?.mp member

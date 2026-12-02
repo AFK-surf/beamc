@@ -3,12 +3,8 @@ import BeamcProofs.Opt.FullPassSound.Gvn.WholeExecution
 /-!
 This certificate uses the extracted GVN result, the extracted verifier,
 and the linked reference translations of the original and optimized programs.
-The input contract records the result representations of the four keyed
-operations whose production keys can otherwise identify different representations.
-In the verifier-accepted counterexample, GVN substitutes a Term-annotated
-unbox result for an I64 result and reference lowering of the comparison fails.
-The certificate therefore checks the representation domain in addition to
-successful verification and the bounds of the extracted graph indices.
+The production key encodes its destination type, so equal keys already
+guarantee agreement between the two SSA destination representations.
 -/
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
@@ -20,11 +16,9 @@ open Spec FullMachine FullSsa Extracted
 variable {input optimized : ssa.SsaProgram} {index : Usize} {removed : U32}
   {run : GvnExecution input optimized index removed} {source target : Program}
 
-/-- The edited function satisfies the production verifier, the representation
-assumptions of GVN's keys, and the word-width bounds of the extracted graphs. -/
+/-- The edited function satisfies the production verifier and the word-width bounds of the extracted graphs. -/
 structure GvnInputDomain (run : GvnExecution input optimized index removed) : Prop where
   checked : ssa.verify.verify_code run.original = .ok 0#u8
-  representations : checkGvnResultRepresentations run.original = true
   instructionsFit : instructionCount run.original.blocks.val < 2 ^ 32
   gvnEdgesFit : ∀ starts edges : alloc.vec.Vec U32,
     opt.cfg.dom_intervals (UScalar.cast .Usize run.segments.total) starts.deref edges.deref =
@@ -35,7 +29,7 @@ structure GvnInputDomain (run : GvnExecution input optimized index removed) : Pr
 private theorem LinkedGvn.scan_sound (linked : LinkedGvn run source target) (domain : GvnInputDomain run)
     (runtime : Runtime World) : ScanSound (linked := linked) runtime := by
   obtain ⟨aliases, marks, operands⟩ := run.scan_certified (runtime := runtime) linked.selected.original
-    domain.checked domain.representations domain.instructionsFit domain.gvnEdgesFit domain.verifierEdgesFit
+    domain.checked domain.instructionsFit domain.gvnEdgesFit domain.verifierEdgesFit
   exact ⟨domain.checked, domain.instructionsFit, domain.verifierEdgesFit, aliases, marks, operands⟩
 
 private noncomputable def applyLinked (source target program : Program) : Program := by
@@ -153,6 +147,10 @@ noncomputable def LinkedGvn.programPass (linked : LinkedGvn run source target) (
     ProgramPass :=
   linked.reference.programPass (fun runtime => LinkedGvn.source_replay (linked.scan_sound domain runtime))
 
+theorem LinkedGvn.programPass_apply (linked : LinkedGvn run source target)
+    (domain : GvnInputDomain run) : (linked.programPass domain).apply source = target :=
+  linked.reference.programPass_apply (fun runtime => LinkedGvn.source_replay (linked.scan_sound domain runtime))
+
 /-- A successful invocation of the extracted production GVN pass admits
 a whole-program certificate on its verified input domain. The optimized
 reference program is obtained by lowering the real output. -/
@@ -168,9 +166,9 @@ theorem production_gvn_program_pass {runtime : Runtime World}
   obtain ⟨run⟩ := production_gvn_execution executed
   have checked := domain run
   obtain ⟨target, after⟩ := run.reference_lowering (runtime := runtime) before checked.checked
-    checked.representations checked.instructionsFit checked.gvnEdgesFit checked.verifierEdgesFit
+    checked.instructionsFit checked.gvnEdgesFit checked.verifierEdgesFit
   obtain ⟨selected⟩ := run.selected_code before after
   let linked : LinkedGvn run source target := ⟨external, before, after, entries, selected⟩
-  exact ⟨run, target, linked.programPass checked, after, applyLinked_at _ _⟩
+  exact ⟨run, target, linked.programPass checked, after, linked.programPass_apply checked⟩
 
 end BeamcProofs.Opt.FullPassSound.Gvn

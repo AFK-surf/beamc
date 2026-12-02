@@ -8,7 +8,7 @@ open Spec FullMachine FullSsa
 open Extracted.CoreToFullSsa (blockPc operand slot)
 open Compaction (blockOperands)
 
-private theorem operand_of_slot {entry : List ssa.ValId} {arg : Operand} {regs : List Operand}
+theorem operand_of_slot {entry : List ssa.ValId} {arg : Operand} {regs : List Operand}
     (member : arg ∈ regs)
     (recognized : ∀ index ∈ regs.flatMap operandSlots, ∃ id : ssa.ValId, index = slot entry id) :
     (∃ id, arg = operand entry id) ∨ arg = .param 0 ∨ ∃ v, arg = .constant v := by
@@ -31,7 +31,7 @@ theorem vector_index_fits {α : Type} {values : alloc.vec.Vec α} {index : Nat}
   rw [max] at valid
   omega
 
-private theorem ReferenceFunctionCode.instruction_reads_scope {program : Program} {f : ssa.SsaFunction}
+theorem ReferenceFunctionCode.instruction_reads_scope {program : Program} {f : ssa.SsaFunction}
     {base row column : Nat} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr} {actual : Block}
     (code : ReferenceFunctionCode program f base)
     (accepted : ssa.verify.verify_code f = ok 0#u8)
@@ -65,7 +65,7 @@ private theorem ReferenceFunctionCode.instruction_reads_scope {program : Program
   obtain ⟨read, belongs, equal⟩ := List.mem_map.mp found
   exact ⟨read, belongs, equal.symm⟩
 
-private theorem ReferenceFunctionCode.terminator_reads_scope {program : Program} {f : ssa.SsaFunction}
+theorem ReferenceFunctionCode.terminator_reads_scope {program : Program} {f : ssa.SsaFunction}
     {base row : Nat} {block : ssa.SsaBlock} {actual : Term}
     (code : ReferenceFunctionCode program f base)
     (accepted : ssa.verify.verify_code f = ok 0#u8)

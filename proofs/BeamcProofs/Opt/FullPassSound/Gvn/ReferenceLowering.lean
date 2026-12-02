@@ -6,6 +6,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa
 open Extracted
+open Extracted.CoreToFullSsa (blockPc)
 
 private theorem mapM_success_of_members {α β : Type} {items : List α} {translate : α → Option β}
     (success : ∀ item ∈ items, ∃ code, translate item = some code) :
@@ -189,7 +190,11 @@ private theorem exists_source_of_target {α β : Type} {relation : α → β →
       exact ⟨source, List.mem_cons_of_mem _ member, rel⟩
 
 private theorem paired_function_lowering {input optimized : ssa.SsaProgram}
-    {fi : Usize} (edit : FunctionEdit input optimized fi)
+    {fi : Usize} (edit : FunctionReplacement input optimized fi) {layout : PcLayout}
+    (entries : edit.RelocatesEntries layout)
+    (locations : ∀ {f : ssa.SsaFunction} {base relocated}, FunctionPlacement edit (f, base) (f, relocated) →
+      ∀ row, row < f.blocks.val.length →
+        blockPc f relocated row = layout f.mod_atom.val (blockPc f base row))
     {source : Program} {selection : ssa.SsaFunction × Nat} {moduleId : Nat}
     {external : Exports} (before : CoreToFullSsa.program input external = some source)
     (found : selection ∈ layoutImpl optimized moduleId)
@@ -203,27 +208,40 @@ private theorem paired_function_lowering {input optimized : ssa.SsaProgram}
   obtain ⟨member, same⟩ := placed_function_in_module originalAt
   have located : original ∈ layoutImpl input original.1.mod_atom.val := by rwa [same]
   obtain ⟨code, resolver, link⟩ := linked_reference_function_at before member located
-  have places := FunctionPlacement.block_location paired
-  cases paired <;> first
-    | exact selected
-    | apply relocated_function_lowering code resolver link
-      exact ⟨rfl, rfl, fun _ => rfl, places, edit.linked_callee, edit.linked_export_ids,
-        signatures, edit.linked_literals⟩
+  have lower {f : ssa.SsaFunction} {base relocated : Nat}
+      (same : FunctionPlacement edit (f, base) (f, relocated))
+      (code : ReferenceFunctionCode source f base)
+      (resolver : code.resolve = fun _ => none)
+      (link : code.link = CoreToFullSsa.programLink input) :
+      ∃ result, CoreToFullSsa.function f relocated (fun _ => none)
+        (CoreToFullSsa.programLink optimized) = some result :=
+    relocated_function_lowering code resolver link
+      ⟨rfl, rfl, fun _ => rfl, locations same, edit.linked_callee entries,
+        edit.linked_export_ids, signatures, edit.linked_literals⟩
+  cases paired with
+  | otherModule other => exact lower (.otherModule other) code resolver link
+  | before prior => exact lower (.before prior) code resolver link
+  | after inModule later => exact lower (.after inModule later) code resolver link
+  | selected => exact selected
 
 /-- Assemble the entire reference program after one selected function has been
 lowered. The unchanged functions are relinked with the same layout proof. -/
-theorem reference_program_after_edit {input optimized : ssa.SsaProgram} {fi : Usize}
-    (edit : FunctionEdit input optimized fi) {source : Program} {external : Exports}
+theorem reference_program_after_replacement {input optimized : ssa.SsaProgram} {fi : Usize}
+    (edit : FunctionReplacement input optimized fi) {layout : PcLayout}
+    (entries : edit.RelocatesEntries layout)
+    (locations : ∀ {f : ssa.SsaFunction} {base relocated}, FunctionPlacement edit (f, base) (f, relocated) →
+      ∀ row, row < f.blocks.val.length →
+        blockPc f relocated row = layout f.mod_atom.val (blockPc f base row)) {source : Program} {external : Exports}
     (before : CoreToFullSsa.program input external = some source)
     (closures : (CoreToFullSsa.programLink optimized).funs =
-      edit.pcLayout.closures (CoreToFullSsa.programLink input).funs)
+      layout.closures (CoreToFullSsa.programLink input).funs)
     (selected : ∃ body, CoreToFullSsa.function edit.updated edit.referenceBase (fun _ => none)
       (CoreToFullSsa.programLink optimized) = some body) :
-    ∃ target, CoreToFullSsa.program optimized (edit.pcLayout.exports external) = some target := by
+    ∃ target, CoreToFullSsa.program optimized (layout.exports external) = some target := by
   have signatures : funSignatures (CoreToFullSsa.programLink optimized).funs =
       funSignatures (CoreToFullSsa.programLink input).funs := by
     rw [closures]
-    exact edit.pcLayout.closure_signatures _
+    exact layout.closure_signatures _
   let modules := (optimized.functions.val.map (·.mod_atom.val)).eraseDups
   let optimizedLink := CoreToFullSsa.programLink optimized
   obtain ⟨rows, compiled⟩ := mapM_success_of_members
@@ -233,7 +251,7 @@ theorem reference_program_after_edit {input optimized : ssa.SsaProgram} {fi : Us
       CoreToFullSsa.function point.1 point.2 (fun _ => none) optimizedLink
     obtain ⟨functions, lowered⟩ :=
       mapM_success_of_members (items := layoutImpl optimized moduleId)
-        (translate := translate) (fun _ found => paired_function_lowering edit before found signatures selected)
+        (translate := translate) (fun _ found => paired_function_lowering edit entries locations before found signatures selected)
     refine ⟨(moduleId, functions.foldl (· ++ ·) #[]), ?_⟩
     change (do let code ← (layoutImpl optimized moduleId).mapM translate
                some (moduleId, code.foldl (· ++ ·) #[])) = _
@@ -248,10 +266,22 @@ theorem reference_program_after_edit {input optimized : ssa.SsaProgram} {fi : Us
       exports := fun modAtom fnAtom arity =>
         match optimizedLink.exportId modAtom fnAtom arity with
         | some id => ((findEntryImpl (layoutImpl optimized modAtom) id).map Export.function).getD .undefined
-        | none => edit.pcLayout.exports external modAtom fnAtom arity
+        | none => layout.exports external modAtom fnAtom arity
     }) = some target
   rw [compiled]
   exact ⟨_, rfl⟩
+
+theorem reference_program_after_edit {input optimized : ssa.SsaProgram} {fi : Usize}
+    (edit : FunctionEdit input optimized fi) {source : Program} {external : Exports}
+    (before : CoreToFullSsa.program input external = some source)
+    (closures : (CoreToFullSsa.programLink optimized).funs =
+      edit.pcLayout.closures (CoreToFullSsa.programLink input).funs)
+    (selected : ∃ body, CoreToFullSsa.function edit.updated edit.referenceBase (fun _ => none)
+      (CoreToFullSsa.programLink optimized) = some body) :
+    ∃ target, CoreToFullSsa.program optimized (edit.pcLayout.exports external) = some target :=
+  reference_program_after_replacement edit.replacement
+    (fun _ _ paired => FunctionPlacement.entry (run := edit) paired)
+    (fun paired => FunctionPlacement.block_location (run := edit) paired) before closures selected
 
 /-- Successful lowering of the actual source implies successful lowering of
 the entire production GVN result on the certified representation domain. -/
@@ -260,7 +290,6 @@ theorem GvnExecution.reference_lowering {input optimized : ssa.SsaProgram}
     {source : Program} {external : Exports} {runtime : Runtime World}
     (before : CoreToFullSsa.program input external = some source)
     (checked : ssa.verify.verify_code run.original = ok 0#u8)
-    (representations : checkGvnResultRepresentations run.original = true)
     (fits : instructionCount run.original.blocks.val < 2 ^ 32)
     (gvnEdgesFit : ∀ starts edges : alloc.vec.Vec U32,
       opt.cfg.dom_intervals (UScalar.cast .Usize run.segments.total) starts.deref edges.deref =
@@ -271,7 +300,7 @@ theorem GvnExecution.reference_lowering {input optimized : ssa.SsaProgram}
   obtain ⟨original, resolve, link⟩ := linked_reference_function_at before
     (List.mem_of_getElem? run.sourceAt) run.selected_locations.1
   obtain ⟨resolved, _, scanned⟩ := run.scan_certified (runtime := runtime) original
-    checked representations fits gvnEdgesFit verifierEdgesFit
+    checked fits gvnEdgesFit verifierEdgesFit
   have selected := run.selected_function_lowering original resolve link scanned resolved
   exact reference_program_after_edit run.functionEdit before run.linked_closures selected
 

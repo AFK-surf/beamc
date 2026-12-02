@@ -282,6 +282,100 @@ theorem production_predecessor_intersection
       exact known ancestor
     · simp at step
 
+private theorem block_predecessor_intersection
+    {order row parents : alloc.vec.Vec Std.U32}
+    {preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)} {block first : Std.Usize}
+    {start output : Std.U32}
+    (atRow : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec Std.U32))
+      preds block = ok row)
+    (ranked : ∀ {parent child}, ParentEdge parents.deref parent child →
+      rpoRank order.deref parent ≤ rpoRank order.deref child)
+    (usable : ∀ {pred parent}, ParentEdge parents.deref parent pred →
+      parent ≠ opt.cfg.NONE → ¬ ParentAncestor parents.deref opt.cfg.NONE pred)
+    (run : opt.cfg.build_graph_loop4_loop0_loop0 preds order parents block start first = ok output) :
+    ∀ ancestor, ancestorCandidate parents.deref output ancestor ↔
+      ancestorCandidate parents.deref start ancestor ∧
+        remainingAncestors parents.deref row first.val row.val.length ancestor := by
+  let original (ancestor : Std.U32) := ancestorCandidate parents.deref start ancestor ∧
+    remainingAncestors parents.deref row first.val row.val.length ancestor
+  unfold opt.cfg.build_graph_loop4_loop0_loop0 at run
+  refine Extracted.loop_partial _
+    (fun (candidate, cursor) => ∀ ancestor,
+      (ancestorCandidate parents.deref candidate ancestor ∧
+        remainingAncestors parents.deref row cursor.val row.val.length ancestor) ↔ original ancestor)
+    (fun answer => ∀ ancestor, ancestorCandidate parents.deref answer ancestor ↔ original ancestor)
+    ?_ _ (fun _ => Iff.rfl) _ run
+  rintro ⟨current, cursor⟩ known
+  constructor
+  · intro result done
+    simp only [opt.cfg.build_graph_loop4_loop0_loop0.body, atRow, lift, bind_ok] at done
+    split at done
+    · simp [bind_eq_ok] at done
+    · rename_i outside
+      cases ControlFlow.done.inj (Result.ok_injective done)
+      have finished : row.val.length ≤ cursor.val := by
+        exact Nat.le_of_not_gt outside
+      intro ancestor
+      have vacuous : remainingAncestors parents.deref row cursor.val row.val.length ancestor := by
+        intro index lower upper
+        omega
+      simpa only [vacuous, and_true] using known ancestor
+  · rintro ⟨next, later⟩ step
+    simp only [opt.cfg.build_graph_loop4_loop0_loop0.body, atRow, lift, bind_ok] at step
+    split at step
+    · rename_i before
+      have inRange : cursor.val < row.val.length := before
+      rw [bind_eq_ok] at step
+      obtain ⟨pred, predRead, step⟩ := step
+      rw [bind_eq_ok] at step
+      obtain ⟨parent, parentRead, step⟩ := step
+      rw [bind_eq_ok] at step
+      obtain ⟨chosen, chosenBy, step⟩ := step
+      rw [bind_eq_ok] at step
+      obtain ⟨_, continued, step⟩ := step
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective step))
+      have predAt := vec_lookup_u32 predRead
+      have parentAt : ParentEdge parents.deref parent pred := by
+        have read := vec_lookup_u32 parentRead
+        simpa [ParentEdge, cast_usize] using read
+      have nextAt := add1_ok _ _ continued
+      intro ancestor
+      have unroll : remainingAncestors parents.deref row cursor.val row.val.length ancestor ↔
+        (parent ≠ opt.cfg.NONE → ParentAncestor parents.deref ancestor pred) ∧
+          remainingAncestors parents.deref row (cursor.val + 1) row.val.length ancestor := by
+        constructor
+        · intro all
+          exact ⟨all _ (by omega) inRange pred predAt parent parentAt,
+            fun index after => all index (by omega)⟩
+        · rintro ⟨present, rest⟩ index lower upper p atPred d atParent assigned
+          by_cases atHead : index = cursor.val
+          · subst index
+            obtain rfl := Option.some.inj (predAt.symm.trans atPred)
+            obtain rfl := Option.some.inj (parentAt.symm.trans atParent)
+            exact present assigned
+          · exact rest index (by omega) upper p atPred d atParent assigned
+      have update : ancestorCandidate parents.deref chosen ancestor ↔
+        ancestorCandidate parents.deref current ancestor ∧
+          (parent ≠ opt.cfg.NONE → ParentAncestor parents.deref ancestor pred) := by
+        by_cases assigned : parent = opt.cfg.NONE
+        · simp only [assigned, bne_self_eq_false, Bool.false_eq_true, ite_false] at chosenBy
+          rw [← Result.ok_injective chosenBy]
+          simp [assigned]
+        · have present : (parent != opt.cfg.NONE) = true := by
+            simpa using
+              (fun eq => assigned (UScalar.eq_of_val_eq eq) : parent.val ≠ opt.cfg.NONE.val)
+          simp only [present, ite_true] at chosenBy
+          have guard : (parent ≠ opt.cfg.NONE → ParentAncestor parents.deref ancestor pred) ↔
+              ParentAncestor parents.deref ancestor pred :=
+            ⟨fun holds => holds assigned, fun holds _ => holds⟩
+          rw [guard]
+          exact pred_update_ancestors ranked (usable parentAt assigned) chosenBy ancestor
+      change (ancestorCandidate parents.deref _ ancestor ∧
+        remainingAncestors parents.deref row _ row.val.length ancestor) ↔ original ancestor
+      rw [update, nextAt, and_assoc, ← unroll]
+      exact known ancestor
+    · simp at step
+
 /-- At an unchanged RPO rank, rerunning the actual predecessor intersection
 with the final table returns the recorded parent. -/
 def StableDominatorRank (post : alloc.vec.Vec Std.U32) (lastRank : Nat)
@@ -756,5 +850,142 @@ theorem DominatorComputation.numbered_iff_postorder
     intro wrong
     rw [wrong] at value
     omega
+
+/-- The block CFG solver's actual predecessor scan picks an ancestor
+of every assigned predecessor in the original row. -/
+theorem production_block_predecessor_ancestor
+    {order row parents : alloc.vec.Vec Std.U32}
+    {preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)} {block : Std.Usize}
+    {candidate source sourceParent : Std.U32} {position : Nat}
+    (atRow : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec Std.U32))
+      preds block = ok row)
+    (ranked : ∀ {parent child}, ParentEdge parents.deref parent child →
+      rpoRank order.deref parent ≤ rpoRank order.deref child)
+    (usable : ∀ {pred parent}, ParentEdge parents.deref parent pred →
+      parent ≠ opt.cfg.NONE → ¬ ParentAncestor parents.deref opt.cfg.NONE pred)
+    (recorded : row.val[position]? = some source)
+    (assigned : ParentEdge parents.deref sourceParent source)
+    (parentKnown : sourceParent ≠ opt.cfg.NONE)
+    (run : opt.cfg.build_graph_loop4_loop0_loop0 preds order parents block opt.cfg.NONE 0#usize =
+      ok candidate) :
+    candidate ≠ opt.cfg.NONE ∧ ParentAncestor parents.deref candidate source := by
+  have sweep := block_predecessor_intersection atRow ranked usable run
+  have covers {ancestor : Std.U32} (candidateKnown : ancestorCandidate parents.deref candidate ancestor) :
+      ParentAncestor parents.deref ancestor source :=
+    ((sweep ancestor).mp candidateKnown).2 position (Nat.zero_le _)
+      (List.getElem?_eq_some_iff.mp recorded).1 source recorded sourceParent assigned parentKnown
+  exact ⟨fun absent => usable assigned parentKnown (covers (.inl absent)), covers (.inr .refl)⟩
+
+def StableBlockRank (nodes order parents : alloc.vec.Vec Std.U32)
+    (preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (rank : Nat) : Prop :=
+  ∃ node parent : Std.U32, nodes.val[rank]? = some node ∧ parents.val[node.val]? = some parent ∧
+    opt.cfg.build_graph_loop4_loop0_loop0 preds order parents
+      (UScalar.cast .Usize node) opt.cfg.NONE 0#usize = ok parent
+
+/-- If a production traversal finishes with the change flag clear, it used
+one and the same table and checked every visited RPO rank against it. -/
+theorem production_unchanged_block_sweep
+    {nodes order initial output : alloc.vec.Vec Std.U32}
+    {preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)}
+    {start : Std.Usize} {changed : Bool}
+    (run : opt.cfg.build_graph_loop4_loop0 preds nodes order initial changed start =
+      ok (output, false)) :
+    changed = false ∧ output = initial ∧ ∀ rank,
+      start.val ≤ rank → rank < nodes.val.length →
+      StableBlockRank nodes order output preds rank := by
+  let stable (parents : alloc.vec.Vec Std.U32) (cursor : Nat) :=
+    changed = false ∧ parents = initial ∧ ∀ rank,
+      start.val ≤ rank → rank < cursor →
+      StableBlockRank nodes order parents preds rank
+  unfold opt.cfg.build_graph_loop4_loop0 at run
+  have finish := Extracted.loop_partial _
+    (fun (parents, dirty, cursor) => dirty = false → stable parents cursor.val)
+    (fun (parents, dirty) => dirty = false → stable parents nodes.val.length)
+    (by
+      rintro ⟨parents, dirty, cursor⟩ previous
+      constructor
+      · intro answer done
+        simp only [opt.cfg.build_graph_loop4_loop0.body] at done
+        split at done
+        · simp [bind_eq_ok, lift, bind_ok] at done
+        · rename_i outside
+          cases Result.ok_injective done
+          intro unchanged
+          have ⟨original, same, justified⟩ := previous unchanged
+          have finished : nodes.val.length ≤ cursor.val := Nat.le_of_not_gt (by exact outside)
+          exact ⟨original, same, fun rank lower upper => justified rank lower (by omega)⟩
+      · rintro ⟨nextParents, nextDirty, nextIndex⟩ more
+        simp only [opt.cfg.build_graph_loop4_loop0.body] at more
+        split at more
+        · simp only [bind_eq_ok, lift, bind_ok] at more
+          obtain ⟨node, nodeRead, candidate, candidateBy, recorded, recordedBy,
+            ⟨updated, dirty'⟩, update, more⟩ := more
+          change Std.bind (cursor + 1#usize) _ = _ at more
+          rw [bind_eq_ok] at more
+          obtain ⟨later, advanced, more⟩ := more
+          obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective more))
+          intro unchanged
+          split at update
+          · rw [bind_eq_ok] at update
+            obtain ⟨⟨_, _⟩, _, update⟩ := update
+            have contradiction := (Prod.mk.inj (Result.ok_injective update)).2.trans unchanged
+            cases contradiction
+          · rename_i noNew
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective update)
+            have sameCandidate : candidate = recorded := by
+              apply UScalar.eq_of_val_eq
+              simpa using noNew
+            have ⟨original, same, justified⟩ := previous unchanged
+            have advancedTo := add1_ok _ _ advanced
+            refine ⟨original, same, ?_⟩
+            intro rank lower upper
+            by_cases past : rank < cursor.val
+            · exact justified rank lower past
+            · have exactRank : rank = cursor.val := by omega
+              subst rank
+              exact ⟨node, recorded, vec_lookup_u32 nodeRead,
+                by simpa only [cast_usize] using vec_lookup_u32 recordedBy, sameCandidate ▸ candidateBy⟩
+        · simp at more)
+    _ (fun clean => ⟨clean, rfl, fun _ lower upper => (Nat.not_lt_of_ge lower upper).elim⟩)
+    _ run
+  exact finish rfl
+
+/-- The extracted dominator loop exits only after an unchanged sweep. Its
+final table is a fixed point of the real predecessor intersection at each
+visited non-entry rank. -/
+theorem production_block_dominator_fixed_point
+    {nodes order initial output : alloc.vec.Vec Std.U32}
+    {preds : alloc.vec.Vec (alloc.vec.Vec Std.U32)}
+    (run : opt.cfg.build_graph_loop4 preds nodes order initial true = ok output) :
+    ∀ rank, 1 ≤ rank → rank < nodes.val.length →
+      StableBlockRank nodes order output preds rank := by
+  let fixed (parents : alloc.vec.Vec Std.U32) := ∀ rank, 1 ≤ rank → rank < nodes.val.length →
+    StableBlockRank nodes order parents preds rank
+  unfold opt.cfg.build_graph_loop4 at run
+  refine Extracted.loop_partial _
+    (fun (parents, dirty) => dirty = false → fixed parents) fixed ?_
+    _ (fun impossible => Bool.noConfusion impossible) _ run
+  rintro ⟨parents, dirty⟩ previous
+  constructor
+  · intro result done
+    simp only [opt.cfg.build_graph_loop4.body] at done
+    cases dirty
+    · simp only [Bool.false_eq_true, ite_false] at done
+      cases ControlFlow.done.inj (Result.ok_injective done)
+      exact previous rfl
+    · simp only [ite_true, bind_eq_ok] at done
+      obtain ⟨⟨_, _⟩, _, impossible⟩ := done
+      simp at impossible
+  · rintro ⟨next, dirty'⟩ more
+    simp only [opt.cfg.build_graph_loop4.body] at more
+    cases dirty
+    · simp at more
+    · simp only [ite_true, bind_eq_ok] at more
+      obtain ⟨⟨_, _⟩, swept, more⟩ := more
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective more))
+      intro clear
+      cases clear
+      obtain ⟨_, _, stable⟩ := production_unchanged_block_sweep swept
+      exact stable
 
 end BeamcProofs.Opt.FullPassSound.Gvn

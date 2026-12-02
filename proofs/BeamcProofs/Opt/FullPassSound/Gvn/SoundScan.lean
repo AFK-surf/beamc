@@ -43,9 +43,7 @@ theorem ScannedOperands.lookup {program : Program} {f : ssa.SsaFunction} {base :
 
 private def RecordedScanKey {program : Program} {f : ssa.SsaFunction} {base : Nat}
     (code : ReferenceFunctionCode program f base) (runtime : Runtime World) (entry : opt.gvn.Entry) : Prop :=
-  Nonempty (ScannedKeySite code runtime entry.block entry.idx entry.key entry.val) ∧
-    (entry.key.op ∈ [6#u8, 14#u8, 15#u8, 16#u8] →
-      f.val_types.val[entry.val.val]? = some (if entry.key.op == 6#u8 then .I64 else .Term))
+  Nonempty (ScannedKeySite code runtime entry.block entry.idx entry.key entry.val)
 
 private theorem vec_index_to_lookup {α : Type} {values : alloc.vec.Vec α}
     {index : Std.Usize} {result : α}
@@ -62,7 +60,6 @@ theorem block_instruction_width {f : ssa.SsaFunction} {block : ssa.SsaBlock}
 
 private structure ScanHypotheses (f : ssa.SsaFunction) (segments : opt.cfg.SegCfg) : Prop where
   verified : ssa.verify.verify_code f = ok 0#u8
-  representations : checkGvnResultRepresentations f = true
   built : opt.cfg.build_seg f = ok segments
   instructionsFit : instructionCount f.blocks.val < 2 ^ 32
   gvnEdgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
@@ -142,9 +139,8 @@ private theorem scoped_scan_step {program : Program} {f : ssa.SsaFunction} {base
         (numbered : opt.gvn.key_of f.val_types.deref patched = ok (some (key, dst))) :
         RecordedScanKey code runtime
           ⟨key, dst, UScalar.cast .U32 blockIndex, UScalar.cast .U32 instrIndex⟩ :=
-      ⟨⟨⟨block, source, patched, aliases.deref, by simpa only [rowValue] using blockAt,
-         by simpa only [indexValue] using sourceAt, sound, rewrite, numbered⟩⟩,
-       checked_scan_key_result checks.representations updatedShape updatedRow updatedInstr numbered⟩
+      ⟨⟨block, source, patched, aliases.deref, by simpa only [rowValue] using blockAt,
+        by simpa only [indexValue] using sourceAt, sound, rewrite, numbered⟩⟩
     rcases production_scan_alias_update (f := { f with blocks := current }) step with preserved | duplicate
     · refine ⟨preserved.1.symm ▸ sound, ?_, ?_⟩
       · intro entry member
@@ -171,9 +167,10 @@ private theorem scoped_scan_step {program : Program} {f : ssa.SsaFunction} {base
       have sameInstr := Option.some.inj ((vec_index_to_lookup readInstr).symm.trans updatedInstr)
       subst instruction
       subst key
-      obtain ⟨⟨prior⟩, priorResult⟩ := known entry inserted
-      obtain ⟨⟨site⟩, annotation⟩ := records numbered
-      have representation := equal_key_result_representation numbered prior.numbered annotation priorResult
+      obtain ⟨prior⟩ := known entry inserted
+      obtain ⟨site⟩ := records numbered
+      have representation : f.val_types.val[dst.val]? = f.val_types.val[entry.val.val]? := by
+        simpa only [deref_val] using production_key_result_slots (types := f.val_types.deref) site.numbered prior.numbered
       have availableOriginal := scanShape_available updatedShape available
       have traceAliases := site.alias_of_match prior checks.verified checks.built checks.instructionsFit
         checks.gvnEdgesFit checks.verifierEdgesFit availableOriginal
@@ -400,7 +397,6 @@ theorem GvnExecution.scan_certified {program : Program} {base : Nat} {runtime : 
     (execution : GvnExecution input optimized fi removed)
     (code : ReferenceFunctionCode program execution.original base)
     (checked : ssa.verify.verify_code execution.original = ok 0#u8)
-    (representations : checkGvnResultRepresentations execution.original = true)
     (fits : instructionCount execution.original.blocks.val < 2 ^ 32)
     (gvnEdgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
       opt.cfg.dom_intervals (UScalar.cast .Usize execution.segments.total) starts.deref edges.deref =
@@ -410,7 +406,7 @@ theorem GvnExecution.scan_certified {program : Program} {base : Nat} {runtime : 
     ScopedAliases code runtime execution.resolved ∧ CachedDeletionMarks code runtime execution.marks ∧
       ScannedOperands code runtime execution.scanned := by
   obtain ⟨sound, cached, operands⟩ := scoped_scan_function (runtime := runtime) code
-    ⟨checked, representations, execution.segmentGraph, fits, gvnEdgesFit, verifierEdgesFit⟩
+    ⟨checked, execution.segmentGraph, fits, gvnEdgesFit, verifierEdgesFit⟩
     execution.blockOrder execution.initializeAliases (initial_gvn_bitmap_empty execution.initializeMarks) execution.scan
   have tableSound : ScopedAliases code runtime execution.aliases.slice := by
     intro source target found

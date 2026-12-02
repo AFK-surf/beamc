@@ -59,9 +59,8 @@ theorem DceExecution.linkRelocation {input optimized : ssa.SsaProgram} {index : 
     (run : DceExecution input optimized index) (preserves : checkClosureDeclarations input optimized = true) :
     ReferenceLinkRelocation run.edit.pcLayout run.original run.updated
       (Extracted.CoreToFullSsa.programLink input) (Extracted.CoreToFullSsa.programLink optimized) := by
-  refine ⟨run.edit.header.modAtom, ?_, run.edit.linked_callee, run.edit.linked_export_ids, ?_,
+  refine ⟨run.edit.header.modAtom, run.edit.linked_callee, run.edit.linked_export_ids, ?_,
     run.edit.linked_literals⟩
-  · rw [run.selection.header]
   · rw [run.linked_closures preserves]
     exact run.edit.pcLayout.closure_signatures _
 
@@ -75,8 +74,9 @@ theorem DceExecution.retained_lowering {input optimized : ssa.SsaProgram} {index
       some (rewriteBlock (run.edit.pcLayout run.original.mod_atom.val) id block) := by
   obtain ⟨exit, found⟩ := successful_instruction_continuation lowered
   have stays := relocated_continuation run.selection (run.edit.pcLayout run.original.mod_atom.val) found
-    (FunctionPlacement.block_location (.selected (run := run.edit)))
-  have translated := (run.linkRelocation preserves).instruction entry instruction (by
+    (FunctionPlacement.block_location (.selected (run := run.edit.replacement)))
+  have translated := (run.linkRelocation preserves).instruction entry instruction
+    (by rw [run.selection.header]) (by
     rw [found, Option.map_some]
     exact stays)
   simpa only [lowered, Option.map_some] using translated
@@ -116,7 +116,7 @@ private theorem lower_arm {input optimized : ssa.SsaProgram} {index : Usize}
       simpa only [argumentsAt, query, atTarget, Option.bind_some] using selected
     have step := lower_filtered_edge run.selection fit supported query
       (relocated := run.edit.referenceBase) lowered targetArgs
-    have place := FunctionPlacement.block_location (.selected (run := run.edit)) dest.val
+    have place := FunctionPlacement.block_location (.selected (run := run.edit.replacement)) dest.val
       (List.getElem?_eq_some_iff.mp found).1
     have sourcePc : old.target = blockPc run.original run.edit.referenceBase dest.val := by
       simp only [edge, found] at lowered
