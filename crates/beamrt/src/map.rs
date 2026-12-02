@@ -167,7 +167,18 @@ fn small_key_bounds(keys: &[u64]) -> bool {
 #[inline]
 fn ordered_small_key_index(keys: &[u64], k: Eterm) -> Option<usize> {
     // The signed tagged words have the same order as their small integer values.
-    let index = keys.partition_point(|&word| (word as i64) < k.0 as i64);
+    let word = k.0 as i64;
+    let first = Eterm(keys[0]);
+    if word < first.0 as i64 || word > keys[keys.len() - 1] as i64 {
+        return None;
+    }
+    // The distance from the first key is the exact rank in a dense prefix.
+    // Verify the word before using the estimate, so gaps fall back to binary search.
+    let estimate = (k.small_value() - first.small_value()) as usize;
+    if keys.get(estimate) == Some(&k.0) {
+        return Some(estimate);
+    }
+    let index = keys.partition_point(|&key| (key as i64) < word);
     (keys.get(index) == Some(&k.0)).then_some(index)
 }
 
@@ -400,17 +411,20 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
         return put_many_large_flat(a, m, pairs, exact);
     }
 
-    if exact && has_ordered_flat_parts(m) {
-        let small_keys = small_key_bounds(keys);
+    let ordered = has_ordered_flat_parts(m);
+    let small_keys = ordered && small_key_bounds(keys);
+    let key_index = |key: Eterm| {
+        if small_keys && key.is_small() {
+            ordered_small_key_index(keys, key)
+        } else {
+            flat_key_index(keys, key)
+        }
+    };
+    if exact && ordered {
         let mut values_to_write = [core::mem::MaybeUninit::uninit(); FLAT_MAX];
         let mut changed = 0u32;
         for &(key, value) in pairs {
-            let index = if small_keys && key.is_small() {
-                ordered_small_key_index(keys, key)
-            } else {
-                flat_key_index(keys, key)
-            }
-            .ok_or(key)?;
+            let index = key_index(key).ok_or(key)?;
             let bit = 1 << index;
             if values[index] == value.0 {
                 changed &= !bit;
@@ -438,7 +452,7 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
     let mut added = [(Eterm::NIL, Eterm::NIL); FLAT_MAX];
     let mut nadded = 0;
     for (pos, &(key, value)) in pairs.iter().enumerate() {
-        if let Some(i) = flat_key_index(keys, key) {
+        if let Some(i) = key_index(key) {
             replaced[i] = Some(value);
         } else if exact {
             return Err(key);
@@ -462,7 +476,7 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
         }
     }
 
-    if !exact && has_ordered_flat_parts(m) {
+    if !exact && ordered {
         if nadded == 0 {
             if replaced[..keys.len()]
                 .iter()
@@ -861,6 +875,34 @@ pub fn hash_map(m: Eterm, seed: u64, h: u64) -> u64 {
 mod tests {
     use super::*;
     use crate::heap::HeapFrag;
+
+    #[test]
+    fn ordered_small_maps_handle_signed_keys_and_gaps() {
+        let mut heap = HeapFrag::new();
+        let dense = core::array::from_fn::<_, 18, _>(|i| i as i64 - 9);
+        let mut sparse = dense.map(|key| key * 37);
+        sparse[0] = term::MIN_SMALL;
+        sparse[17] = term::MAX_SMALL;
+        for keys in [dense, sparse] {
+            let pairs = keys.map(|key| (Eterm::small(key), Eterm::NIL));
+            let map = from_pairs(&mut heap, &pairs);
+            for (key, value) in pairs {
+                assert_eq!(get(map, key), Some(value));
+            }
+            let missing = Eterm::small(13);
+            assert_eq!(get(map, missing), None);
+            let first = Eterm::small(keys[0]);
+            let last = Eterm::small(keys[17]);
+            let edits = [(last, Eterm::TRUE), (missing, Eterm::FALSE), (first, Eterm::TRUE)];
+            assert_eq!(put_many(&mut heap, map, &edits, true), Err(missing));
+            let added = put_many(&mut heap, map, &edits, false).expect("associative update");
+            assert_eq!(size(added), keys.len() + 1);
+            assert_eq!(get(added, first), Some(Eterm::TRUE));
+            assert_eq!(get(added, last), Some(Eterm::TRUE));
+            assert_eq!(get(added, missing), Some(Eterm::FALSE));
+            assert_eq!(get(map, last), Some(Eterm::NIL));
+        }
+    }
 
     #[test]
     fn top_level_local_identifiers_are_exact_keys() {
