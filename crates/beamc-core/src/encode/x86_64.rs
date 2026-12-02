@@ -774,8 +774,10 @@ fn encode_function(
         sym_fixups: Vec::new(),
         bad: false,
     };
+    let first_reloc = p.relocs.len();
+    let first_prim = p.prim_fixups.len();
     let mut copies = super::native::cold_copies::Sites::new(f.frame_size, &mut p.relocs);
-    let table_offsets = super::native::emit_compact_ops!(
+    let mut table_offsets = super::native::emit_compact_ops!(
         &mut p.e, &mut st, f, 0, emit_op, x86_grow_stack,
         |e: &mut X86Emitter, st: &mut OpsState, ops: &[MachOp], i| {
             if let MachOp::PrimDesc { dst, local } = ops[i] {
@@ -794,12 +796,23 @@ fn encode_function(
     if st.bad {
         return Err(enc_err("x86-64: undefined or out-of-range label"));
     }
-    for (&pos, &label) in st.fix_pos.iter().zip(&st.fix_label) {
-        let target = st.labels.get(label as usize).copied().unwrap_or(u32::MAX);
-        if target == u32::MAX {
-            return Err(enc_err("x86-64: undefined or out-of-range label"));
-        }
-        patch_u32(&mut p.e.buf, pos as usize, target.wrapping_sub(pos + 4));
+    let positions = super::native::x86_relax::relax(
+        &mut p.e.buf, &st.fix_pos, &st.fix_label, &st.labels, table_offsets.last().copied(),
+    )?;
+    for pc in st.labels.iter_mut().chain(&mut st.sp_pcs).chain(&mut table_offsets) {
+        *pc = positions.remap(*pc);
+    }
+    for fixup in &mut st.func_fixups {
+        fixup.pos = positions.remap(fixup.pos);
+    }
+    for (pos, _) in &mut st.sym_fixups {
+        *pos = positions.remap(*pos);
+    }
+    for fixup in &mut p.prim_fixups[first_prim..] {
+        fixup.pos = positions.remap(fixup.pos);
+    }
+    for reloc in &mut p.relocs[first_reloc..] {
+        reloc.offset = positions.remap(reloc.offset);
     }
     super::native::patch_jump_tables(&mut p.e.buf, &table_offsets, &f.jump_tables, &st.labels)?;
     for req in st.relocs {
@@ -815,7 +828,7 @@ fn encode_function(
             RelocReq::SymLit { pos, sym } => (pos, sym_ref_name(prog, sym), RelocKind::X86Pc32),
         };
         p.relocs.push(Relocation {
-            offset,
+            offset: positions.remap(offset),
             symbol,
             kind,
             addend: -4,

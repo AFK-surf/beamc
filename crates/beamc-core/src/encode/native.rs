@@ -11,6 +11,7 @@ use super::{enc_err, patch_u32, FuncFixup, RelocKind, Relocation};
 use crate::CompileError;
 
 pub(super) mod cold_copies;
+pub(super) mod x86_relax;
 
 fn thunk_call(sym: NativeThunk, safepoint: u32) -> MachOp {
     MachOp::CallFunc {
