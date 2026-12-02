@@ -4,6 +4,7 @@
 //! read-only memory so PIE links need no text relocations), `.rela.text`, `.rela.data.rel.ro`,
 //! `.note.GNU-stack`, `.symtab`, `.strtab`, `.shstrtab`, and optional literal `.bss`.
 
+use crate::obj_literals::LiteralStream;
 use beamc_core::encode::{CompiledProgram, RelocKind, Relocation, SymSection};
 use beamc_core::Target;
 
@@ -141,7 +142,8 @@ fn shdr(
 /// Symbol name -> index, with a fast non-cryptographic hash (Track 11B-2: SipHash over
 /// ~100k symbol names was a tenth of `write_elf`; the map only serves lookups, so the
 /// object does not depend on the hash).
-type NameMap<'p> = std::collections::HashMap<&'p str, usize, std::hash::BuildHasherDefault<NameHasher>>;
+type NameMap<'p> =
+    std::collections::HashMap<&'p str, usize, std::hash::BuildHasherDefault<NameHasher>>;
 
 /// FxHash-style multiplicative hash, 8 bytes at a time.
 #[derive(Default)]
@@ -194,8 +196,13 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
         Target::LinuxAArch64 => EM_AARCH64,
         Target::MacOSAArch64 => return Err("ELF writer cannot emit macOS objects".into()),
     };
+    let literal_stream = LiteralStream::compress(p);
+    let stream = literal_stream.as_ref();
+    let rodata_len = LiteralStream::rodata_len(stream, p);
     let mut strtab = StrTab::new();
-    strtab.data.reserve(p.symbols.iter().map(|d| d.name.len() + 1).sum::<usize>() + 4096);
+    strtab
+        .data
+        .reserve(p.symbols.iter().map(|d| d.name.len() + 1).sum::<usize>() + 4096);
     let mut syms: Vec<Sym> = Vec::with_capacity(4 + p.symbols.len() + p.symbols.len() / 4 + 64);
     syms.push(Sym {
         name: 0,
@@ -243,7 +250,7 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
                 name: strtab.add(&d.name),
                 info: (bind << 4) | ty,
                 shndx: sec_index(d.section),
-                value: d.offset as u64,
+                value: u64::from(LiteralStream::symbol_offset(stream, d)),
                 size: d.size as u64,
             });
         }
@@ -308,7 +315,7 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     // One allocation for the whole object (no doubling copies of a 50+ MB `.text`).
     let cap = 64
         + p.text.len()
-        + p.rodata.len()
+        + rodata_len
         + p.relro.len()
         + rela_text.len()
         + rela_relro.len()
@@ -324,10 +331,10 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     out.extend_from_slice(&p.text);
     align(&mut out, 8);
     let off_rodata = out.len();
-    out.extend_from_slice(&p.rodata);
+    LiteralStream::write_rodata(stream, &p.rodata, &mut out);
     align(&mut out, 8);
     let off_relro = out.len();
-    out.extend_from_slice(&p.relro);
+    LiteralStream::write_relro(stream, &p.relro, &mut out);
     align(&mut out, 8);
     let off_rela_text = out.len();
     out.extend_from_slice(&rela_text);
@@ -362,7 +369,7 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
         SHT_PROGBITS,
         SHF_ALLOC,
         off_rodata as u64,
-        p.rodata.len() as u64,
+        rodata_len as u64,
         0,
         0,
         8,

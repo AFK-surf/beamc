@@ -1,0 +1,292 @@
+//! Compress the packed literal stream during object serialization, after function
+//! encoding and cache lookup. Read-only leaves and BSS references keep their offsets.
+
+use std::io::Write;
+use std::mem::{offset_of, size_of};
+
+use beamc_core::abi::{SYM_EXPORT_TABLE, SYM_LITERALS, SYM_RECORD_TABLE};
+use beamc_core::abi_names::tables::{
+    PackedLiteralAreaHeader, TableHeader, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_REFLECTION,
+    PACKED_LITERAL_DEFLATE_TABLE, PACKED_LITERAL_OFFSET_TABLE,
+};
+use beamc_core::encode::{CompiledProgram, DefinedSymbol, RelocKind, SymSection};
+use flate2::{write::ZlibEncoder, Compression};
+
+const MIN_SAVING: usize = 1024;
+
+pub(crate) struct LiteralStream {
+    start: usize,
+    record: usize,
+    encoded_len_at: usize,
+    reflection: Option<(usize, u32)>,
+    compressed: Vec<u8>,
+    saved: usize,
+}
+
+impl LiteralStream {
+    pub(crate) fn compress(p: &CompiledProgram) -> Option<Self> {
+        if p.literal_bss_size == 0 {
+            return None;
+        }
+        let symbol = |name, section| {
+            p.symbols
+                .iter()
+                .rev()
+                .find(|s| s.name == name && s.section == section)
+        };
+        let header = symbol(SYM_LITERALS, SymSection::Relro)?.offset as usize;
+        let record = symbol(SYM_RECORD_TABLE, SymSection::Rodata)?.offset as usize;
+        if u32_at(&p.rodata, record + offset_of!(TableHeader, extra))?
+            != PACKED_LITERAL_OFFSET_TABLE
+        {
+            return None;
+        }
+        let ro_base_at = header + offset_of!(PackedLiteralAreaHeader, ro_base);
+        let leaf_reloc = p.relro_relocs.iter().find(|r| {
+            r.offset as usize == ro_base_at && r.kind == RelocKind::Abs64 && r.addend == 0
+        })?;
+        let leaf_base = symbol(leaf_reloc.symbol.as_str(), SymSection::Rodata)?.offset as usize;
+        let ro_len = u32_at(
+            &p.relro,
+            header + offset_of!(PackedLiteralAreaHeader, ro_len),
+        )?;
+        let start = leaf_base.checked_add(ro_len as usize)?;
+        let encoded_len_at = header + offset_of!(PackedLiteralAreaHeader, encoded_len);
+        let encoded_len = u32_at(&p.relro, encoded_len_at)? as usize;
+        let end = start.checked_add(encoded_len)?;
+        // The record table follows the stream. Retain its alignment and the
+        // relative positions of all subsequent tables.
+        if !start.is_multiple_of(8)
+            || end.next_multiple_of(8) != record
+            || encoded_len <= MIN_SAVING
+        {
+            return None;
+        }
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(p.rodata.get(start..end)?).ok()?;
+        let compressed = encoder.finish().ok()?;
+        let saved = (record - start).checked_sub(compressed.len().next_multiple_of(8))?;
+        if saved < MIN_SAVING {
+            return None;
+        }
+        // Unlike the section symbols, module reflection is addressed by a
+        // displacement stored in the export header. This displacement spans
+        // the packed stream and must shrink along with it.
+        let mut reflection = None;
+        if let Some(export) = symbol(SYM_EXPORT_TABLE, SymSection::Rodata) {
+            let export = export.offset as usize;
+            let marker = export + offset_of!(TableHeader, extra);
+            let extra = u32_at(&p.rodata, marker)?;
+            if extra & CODE_EXPORT_REFLECTION != 0 {
+                let flags = CODE_EXPORT_REFLECTION | CODE_EXPORT_LOCAL_FUNS;
+                let displacement = (extra & !flags) as usize;
+                let target = export.checked_add(displacement)?;
+                if marker + size_of::<u32>() > start
+                    || target < record
+                    || target + size_of::<TableHeader>() > p.rodata.len()
+                {
+                    return None;
+                }
+                reflection = Some((marker, (extra & flags) | (displacement - saved) as u32));
+            }
+        }
+        Some(Self {
+            start,
+            record,
+            encoded_len_at,
+            reflection,
+            compressed,
+            saved,
+        })
+    }
+
+    pub(crate) fn rodata_len(stream: Option<&Self>, p: &CompiledProgram) -> usize {
+        p.rodata.len() - stream.map_or(0, |s| s.saved)
+    }
+
+    pub(crate) fn symbol_offset(stream: Option<&Self>, symbol: &DefinedSymbol) -> u32 {
+        if let Some(s) = stream {
+            if symbol.section == SymSection::Rodata && symbol.offset as usize >= s.record {
+                return symbol.offset - s.saved as u32;
+            }
+        }
+        symbol.offset
+    }
+
+    pub(crate) fn write_rodata(stream: Option<&Self>, rodata: &[u8], out: &mut Vec<u8>) {
+        if let Some(s) = stream {
+            let section_start = out.len();
+            out.extend_from_slice(&rodata[..s.start]);
+            out.extend_from_slice(&s.compressed);
+            let new_record = section_start + s.record - s.saved;
+            out.resize(new_record, 0);
+            out.extend_from_slice(&rodata[s.record..]);
+            put_u32(
+                out,
+                new_record + offset_of!(TableHeader, extra),
+                PACKED_LITERAL_DEFLATE_TABLE,
+            );
+            if let Some((marker, value)) = s.reflection {
+                put_u32(out, section_start + marker, value);
+            }
+        } else {
+            out.extend_from_slice(rodata);
+        }
+    }
+
+    pub(crate) fn write_relro(stream: Option<&Self>, relro: &[u8], out: &mut Vec<u8>) {
+        let start = out.len();
+        out.extend_from_slice(relro);
+        if let Some(s) = stream {
+            put_u32(out, start + s.encoded_len_at, s.compressed.len() as u32);
+        }
+    }
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(*bytes.get(at..)?.first_chunk()?))
+}
+
+fn put_u32(bytes: &mut [u8], at: usize, word: u32) {
+    bytes[at..at + 4].copy_from_slice(&word.to_le_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use beamc_core::{encode::Relocation, Target};
+    use std::io::Read;
+
+    fn program(encoded: &[u8]) -> CompiledProgram {
+        let mut rodata = vec![0x42; 16];
+        rodata.extend_from_slice(encoded);
+        rodata.resize(rodata.len().next_multiple_of(8), 0);
+        let record = rodata.len() as u32;
+        TableHeader {
+            count: 0,
+            extra: PACKED_LITERAL_OFFSET_TABLE,
+        }
+        .write_to(&mut rodata);
+        let mut relro = Vec::new();
+        PackedLiteralAreaHeader {
+            ro_base: 0,
+            storage_base: 0,
+            ro_len: 8,
+            storage_len: 8,
+            encoded_len: encoded.len() as u32,
+            reserved: 0,
+        }
+        .write_to(&mut relro);
+        let symbol = |name: &str, section, offset, size| DefinedSymbol {
+            name: name.into(),
+            section,
+            offset,
+            size,
+            global: true,
+            is_func: false,
+        };
+        CompiledProgram {
+            target: Target::LinuxX86_64,
+            atom_table: Vec::new(),
+            text: Vec::new(),
+            relocs: Vec::new(),
+            funcs: Vec::new(),
+            rodata,
+            relro,
+            literal_bss_size: 8,
+            relro_relocs: vec![Relocation {
+                offset: 0,
+                symbol: "leaves".into(),
+                kind: RelocKind::Abs64,
+                addend: 0,
+            }],
+            symbols: vec![
+                symbol("leaves", SymSection::Rodata, 8, 8),
+                symbol(SYM_RECORD_TABLE, SymSection::Rodata, record, 8),
+                symbol(SYM_LITERALS, SymSection::Relro, 0, 32),
+            ],
+            stack_maps: Vec::new(),
+            pcln: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn compresses_stream_and_rewrites_layout_without_moving_leaves() {
+        let encoded = vec![0x35; 8193];
+        let p = program(&encoded);
+        let stream = LiteralStream::compress(&p).expect("compressible stream");
+        let mut rodata = Vec::new();
+        LiteralStream::write_rodata(Some(&stream), &p.rodata, &mut rodata);
+        assert_eq!(rodata.len(), LiteralStream::rodata_len(Some(&stream), &p));
+        assert_eq!(rodata[..16], p.rodata[..16]);
+        let record = LiteralStream::symbol_offset(Some(&stream), &p.symbols[1]) as usize;
+        assert!(record.is_multiple_of(8));
+        assert_eq!(
+            u32_at(&rodata, record + offset_of!(TableHeader, extra)),
+            Some(PACKED_LITERAL_DEFLATE_TABLE)
+        );
+        assert_eq!(
+            LiteralStream::symbol_offset(Some(&stream), &p.symbols[0]),
+            8
+        );
+        let mut relro = Vec::new();
+        LiteralStream::write_relro(Some(&stream), &p.relro, &mut relro);
+        let encoded_len = u32_at(&relro, offset_of!(PackedLiteralAreaHeader, encoded_len)).unwrap();
+        let mut decoded = Vec::new();
+        flate2::bufread::ZlibDecoder::new(&rodata[16..16 + encoded_len as usize])
+            .read_to_end(&mut decoded)
+            .unwrap();
+        assert_eq!(decoded, encoded);
+    }
+
+    #[test]
+    fn leaves_tiny_or_incompressible_stream_unchanged() {
+        let mut random = 0x18df_e328_7cbe_6733u64;
+        let opaque: Vec<_> = (0..8192)
+            .map(|_| {
+                random ^= random << 13;
+                random ^= random >> 7;
+                random ^= random << 17;
+                random as u8
+            })
+            .collect();
+        for raw in [&[0; 64][..], &opaque] {
+            let p = program(raw);
+            assert!(LiteralStream::compress(&p).is_none());
+            let object = crate::obj_elf::write_elf(&p).unwrap();
+            assert_eq!(
+                crate::obj_elf::read_section(&object, ".rodata"),
+                Some(p.rodata)
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_export_relative_reflection_and_local_fun_flag() {
+        let mut p = program(&[0; 4096]);
+        let original_reflection = p.rodata.len() as u32;
+        let flags = CODE_EXPORT_REFLECTION | CODE_EXPORT_LOCAL_FUNS;
+        put_u32(
+            &mut p.rodata,
+            offset_of!(TableHeader, extra),
+            flags | original_reflection,
+        );
+        let reflection = [1, 2, 3, 4, 5, 6, 7, 8];
+        p.rodata.extend_from_slice(&reflection);
+        p.symbols.push(DefinedSymbol {
+            name: SYM_EXPORT_TABLE.into(),
+            section: SymSection::Rodata,
+            offset: 0,
+            size: size_of::<TableHeader>() as u32,
+            global: true,
+            is_func: false,
+        });
+        let object = crate::obj_elf::write_elf(&p).unwrap();
+        let rodata = crate::obj_elf::read_section(&object, ".rodata").unwrap();
+        let extra = u32_at(&rodata, offset_of!(TableHeader, extra)).unwrap();
+        assert_eq!(extra & flags, flags);
+        let shifted = (extra & !flags) as usize;
+        assert!(shifted < original_reflection as usize);
+        assert_eq!(&rodata[shifted..], &reflection);
+    }
+}
