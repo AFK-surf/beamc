@@ -3234,9 +3234,56 @@ pub(crate) fn lookup_atoms(m: u32, f: u32, arity: usize) -> Option<usize> {
     index().get(BifIndex::key(m, f, arity as u8))
 }
 
+/// Resolves each static ABI entry against the ordinary registry at build time.
+pub(crate) static DIRECT_BIFS: [&BifEntry; beamc_core::abi_names::direct_bif::MFAS.len()] = {
+    let specs = beamc_core::abi_names::direct_bif::MFAS;
+    let mut entries = [&BIFS[0]; beamc_core::abi_names::direct_bif::MFAS.len()];
+    let mut i = 0;
+    while i < specs.len() {
+        let (module, name, arity) = specs[i];
+        let mut found = None;
+        let mut j = 0;
+        while j < BIFS.len() {
+            let entry = &BIFS[j];
+            if entry.arity == arity && same_name(entry.module, module) && same_name(entry.name, name)
+            {
+                assert!(found.is_none(), "duplicate direct BIF in registry");
+                found = Some(entry);
+            }
+            j += 1;
+        }
+        entries[i] = match found {
+            Some(entry) => entry,
+            None => panic!("direct BIF missing from registry"),
+        };
+        i += 1;
+    }
+    entries
+};
+
+const fn same_name(a: &str, b: &str) -> bool {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// Calls BIF `idx` once (may return a trap request).
 pub fn call(p: &mut Process, idx: usize, args: &[Eterm]) -> BifResult {
-    let b = &BIFS[idx];
+    call_entry(p, &BIFS[idx], args)
+}
+
+#[inline]
+pub(crate) fn call_entry(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifResult {
     if let Some(history) = p.call_history.as_mut() {
         if history.calls.len() == history.size {
             history.calls.pop_front();

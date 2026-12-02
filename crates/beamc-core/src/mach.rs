@@ -2391,6 +2391,12 @@ fn rt_val(s: &Sel, v: ValId) -> RtArg {
 }
 
 fn call_rt(s: &mut Sel, sym: RtSym, args: &[RtArg], safepoint: u32) -> Result<(), CompileError> {
+    prepare_rt_args(s, args)?;
+    emit(s, MachOp::CallRt { sym, safepoint });
+    Ok(())
+}
+
+fn prepare_rt_args(s: &mut Sel, args: &[RtArg]) -> Result<(), CompileError> {
     let ri = s.ri;
     if args.len() > ri.args.len() {
         return Err(err("too many runtime helper arguments"));
@@ -2465,7 +2471,6 @@ fn call_rt(s: &mut Sel, sym: RtSym, args: &[RtArg], safepoint: u32) -> Result<()
         }
         i += 1;
     }
-    emit(s, MachOp::CallRt { sym, safepoint });
     Ok(())
 }
 
@@ -7177,15 +7182,10 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
             mod_atom,
             fun_atom,
             args,
-        } => sel_dyn_tail(
+        } => inline_bif::sel_tail_bif(
             s,
-            RtSym::ApplyMfa,
-            &[
-                RtArg::Ctx,
-                RtArg::Imm(encode_atom(*mod_atom)),
-                RtArg::Imm(encode_atom(*fun_atom)),
-                RtArg::Imm(args.len() as u64),
-            ],
+            *mod_atom,
+            *fun_atom,
             args,
         ),
         SsaTerm::Unreachable => {

@@ -660,11 +660,19 @@ fn module_bit(module: u32) -> (usize, u64) {
 /// Looks up the NIF implementing `module:function/arity`.
 #[inline]
 pub fn lookup(module: u32, function: u32, arity: u32) -> Option<Arc<NifExport>> {
-    let (word, mask) = module_bit(module);
-    if NIF_MODULES.get(word)?.load(Ordering::Acquire) & mask == 0 {
-        return None;
+    if module_may_override(module) {
+        lookup_slow(module, function, arity)
+    } else {
+        None
     }
-    lookup_slow(module, function, arity)
+}
+
+#[inline]
+pub(crate) fn module_may_override(module: u32) -> bool {
+    let (word, mask) = module_bit(module);
+    NIF_MODULES
+        .get(word)
+        .is_some_and(|bits| bits.load(Ordering::Acquire) & mask != 0)
 }
 
 #[inline(never)]

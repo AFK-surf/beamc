@@ -2,6 +2,7 @@
 
 use super::hot_path::boxed_word_offset;
 use super::*;
+use crate::abi_names::{direct_bif, native_thunk::NativeThunk};
 use crate::abi_names::nif::{module_bit, NIF_MODULES_PTR};
 use crate::abi_names::term_layout::{
     MAP_KIND_FLAT, MAP_KIND_MASK, MAP_KIND_ROOT, MAP_KIND_SHIFT, MAP_META, MAP_ROOT_SIZE,
@@ -37,6 +38,14 @@ pub(super) fn sel_call_bif(
         RtArg::Imm(args.len() as u64),
     ];
     let Some(bif) = inline_call(s, module, function, args.len()) else {
+        if let Some(key) = direct_key(s, module, function, args.len()) {
+            require(vtype(s, dst) == ValType::Term, "BIF result must be Term")?;
+            call_direct(s, key, args)?;
+            // Low IR also reserves a map for the legacy indirect x-entry.
+            skip_safepoint(s);
+            exc_check(s, Some(s.ri.cret), exc);
+            return put(s, dst, s.ri.cret);
+        }
         return sel_dyn_call(s, RtSym::ApplyMfa, &resolver_args, args, exc, dst);
     };
     require(
@@ -57,6 +66,65 @@ pub(super) fn sel_call_bif(
     emit(s, MachOp::Jmp { label: done });
     s.in_cold = was_cold;
     Ok(())
+}
+
+fn direct_key(s: &Sel, module: u32, function: u32, arity: usize) -> Option<u32> {
+    if module >= direct_bif::MODULE_LIMIT || arity > direct_bif::MAX_ARITY {
+        return None;
+    }
+    let names = &s.prog.atom_table;
+    let id = direct_bif::lookup(names.get(module as usize)?, names.get(function as usize)?, arity)?;
+    Some(direct_bif::call_key(module, id))
+}
+
+fn call_direct(s: &mut Sel, key: u32, args: &[ValId]) -> Result<(), CompileError> {
+    require(all_type(s, args, ValType::Term), "BIF operands must be Term")?;
+    let mut regs = [RtArg::Imm(0); 2 + direct_bif::MAX_ARITY];
+    regs[0] = RtArg::Ctx;
+    regs[1] = RtArg::Imm(u64::from(key));
+    for (reg, arg) in regs[2..].iter_mut().zip(args) {
+        *reg = rt_val(s, *arg);
+    }
+    // Only the prefix for this arity is read by the runtime. The thunk
+    // records this call site for exceptions, collection and suspension.
+    prepare_rt_args(s, &regs[..2 + args.len()])?;
+    let safepoint = next_safepoint(s);
+    emit(s, MachOp::CallFunc {
+        func: NativeThunk::CallBifDirect.func_id(),
+        safepoint,
+    });
+    Ok(())
+}
+
+pub(super) fn sel_tail_bif(
+    s: &mut Sel,
+    module: u32,
+    function: u32,
+    args: &[ValId],
+) -> Result<(), CompileError> {
+    if let Some(key) = direct_key(s, module, function, args.len()) {
+        require(
+            s.f.ret_types.len() == 1 && s.f.ret_types[0] == ValType::Term,
+            "BIF tail call from non-Term function",
+        )?;
+        call_direct(s, key, args)?;
+        // The runtime returns either the term or THE_NON_VALUE, both of
+        // which the caller already handles in the normal return register.
+        emit(s, MachOp::FrameExit { frame: s.frame });
+        emit(s, MachOp::Ret);
+        return Ok(());
+    }
+    sel_dyn_tail(
+        s,
+        RtSym::ApplyMfa,
+        &[
+            RtArg::Ctx,
+            RtArg::Imm(encode_atom(module)),
+            RtArg::Imm(encode_atom(function)),
+            RtArg::Imm(args.len() as u64),
+        ],
+        args,
+    )
 }
 
 pub(super) fn check_nif_override(s: &mut Sel, module: u32, t: u8, slow: u32) {

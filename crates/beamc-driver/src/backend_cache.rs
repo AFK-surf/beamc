@@ -10,6 +10,7 @@
 //!   `nothrow[c]`,
 //! * for every `ConstLiteral { lit }`: whether `lit` exists and the root node
 //!   `low.literals[lit]` (small / atom / nil become immediates),
+//! * the module and function names used to select static BIF calls and tail calls,
 //! * the IRC witness `find_witness(regalloc, f.id)` and the target;
 //!
 //! `encode::encode_function_code(prog, ctx, i, target)` reads the selected function, its
@@ -17,11 +18,10 @@
 //! the x-entries it references (module / function atom names, arity, `FuncId`, export flag of
 //! those functions).
 //!
-//! The *selection key* `K_i` hashes exactly those inputs (functions and literals are found by
-//! scanning the lowered function's canonical `Debug` text for `FuncId(n)` and ` lit: n`, so
-//! every variant that names a function or a literal is covered whatever its shape) plus the
-//! compiler build. The code pack uses that key directly, with a separate key for wide
-//! AArch64 IDs. It stores the encoded function (`FuncCode`) and the fields of the
+//! The *selection key* `K_i` hashes those inputs plus the compiler build. The summary
+//! records function and literal references through the canonical IR encoder, and BIF atom
+//! references from the lowered calls. The code pack uses that key directly, with a separate
+//! key for wide AArch64 IDs. It stores the encoded function (`FuncCode`) and the fields of the
 //! selected function that `encode::assemble_program` reads (id, atoms, arity, parameter /
 //! return counts, frame size, label count, primitive descriptors, the literals its code
 //! materializes). V4 (`lower_rt`) and the
@@ -46,7 +46,7 @@ use beamc_core::mach::{
 };
 use beamc_core::ssa::{
     BsKind, BsSegment, CallConv, CmpOp, FloatOp, FuncId, InlineBif, PrimOp, RecordRef,
-    SsaFunction, SsaProgram, TypeTest, ValType,
+    SsaFunction, SsaInstr, SsaProgram, SsaTerm, TypeTest, ValType,
 };
 use beamc_core::witness::{FuncRegAllocWitness, PhysLoc, ProgramWitness};
 use beamc_core::{CompileError, Target};
@@ -56,7 +56,7 @@ use crate::pipeline::{par_map, Timings};
 use crate::v3_cache::Enc;
 
 /// Bump when the key derivation or the entry codec changes.
-pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v6";
+pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v7";
 /// Pack namespace: code key -> encoded function.
 pub const CODE_PACK: &str = "bk-code";
 
@@ -134,8 +134,8 @@ fn lowering_key(f: &SsaFunction, all_atom: u32) -> CacheKey {
 }
 
 /// What the backend reads of a lowered function outside its own selection: its header (the
-/// signature its callers' selection reads), its `nothrow` summary, and the functions and
-/// literal nodes it names (its selection key covers those).
+/// signature its callers' selection reads), its `nothrow` summary, and the functions,
+/// literal nodes and static BIF atoms its selection depends on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LowSummary {
     /// The lowered function without blocks or value types.
@@ -145,6 +145,8 @@ struct LowSummary {
     funcs: Vec<u32>,
     /// Sorted, deduplicated.
     lits: Vec<u32>,
+    /// Module and function atoms of static BIF calls, sorted and deduplicated.
+    bif_atoms: Vec<u32>,
 }
 
 fn header_of(f: &SsaFunction) -> SsaFunction {
@@ -174,15 +176,29 @@ fn summarize(lf: &LowFunction) -> LowSummary {
     let mut lits = e.lits;
     lits.sort_unstable();
     lits.dedup();
+    let mut bif_atoms = Vec::new();
+    for block in &f.blocks {
+        for instr in &block.instrs {
+            if let SsaInstr::CallBif { mod_atom, fun_atom, .. } = instr {
+                bif_atoms.extend([*mod_atom, *fun_atom]);
+            }
+        }
+        if let SsaTerm::TailCallBif { mod_atom, fun_atom, .. } = &block.term {
+            bif_atoms.extend([*mod_atom, *fun_atom]);
+        }
+    }
+    bif_atoms.sort_unstable();
+    bif_atoms.dedup();
     LowSummary {
         header: header_of(f),
         nothrow: beamc_core::mach::nothrow_summary(f),
         funcs,
         lits,
+        bif_atoms,
     }
 }
 
-const SUMMARY_MAGIC: &[u8] = b"bkl1";
+const SUMMARY_MAGIC: &[u8] = b"bkl2";
 
 fn put_tys(w: &mut W, ts: &[ValType]) {
     w.u32(ts.len() as u32);
@@ -231,6 +247,7 @@ fn encode_summary(s: &LowSummary) -> Vec<u8> {
     w.u32s(&s.nothrow.callees);
     w.u32s(&s.funcs);
     w.u32s(&s.lits);
+    w.u32s(&s.bif_atoms);
     w.0
 }
 
@@ -256,6 +273,7 @@ fn decode_summary(b: &[u8]) -> Option<LowSummary> {
     let callees = r.u32s()?;
     let funcs = r.u32s()?;
     let lits = r.u32s()?;
+    let bif_atoms = r.u32s()?;
     if r.at != rest.len() {
         return None;
     }
@@ -264,6 +282,7 @@ fn decode_summary(b: &[u8]) -> Option<LowSummary> {
         nothrow: NothrowSummary { local, callees },
         funcs,
         lits,
+        bif_atoms,
     })
 }
 
@@ -291,8 +310,7 @@ impl KeyCtx<'_> {
     /// `K_i`: everything `select_function` and `encode_function_code` read for function `i`
     /// except its primitive-descriptor base: the lowered function (through `L_i`), its
     /// `nothrow` / export bits and symbol names, its IRC witness, the target, and for every
-    /// function and literal node the lowered function names, what selection and encoding
-    /// read of it.
+    /// referenced function, literal and BIF atom, what selection and encoding read of it.
     fn selection_key(&self, i: usize, lkey: &CacheKey) -> CacheKey {
         let s = &self.sums[i];
         let prog = self.prog;
@@ -361,6 +379,10 @@ impl KeyCtx<'_> {
                 }
                 None => e.u8(0),
             }
+        }
+        e.len(s.bif_atoms.len());
+        for &atom in &s.bif_atoms {
+            put_name(&mut e, prog, atom);
         }
         let mut h = Sha256::new();
         put_part(&mut h, BACKEND_CAS_SCHEMA.as_bytes());
@@ -1632,6 +1654,118 @@ fn ensure_lowered(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use beamc_core::ssa::{BlockId, SsaBlock, ValId};
+
+    #[test]
+    fn static_bif_atom_names_invalidate_cached_selection() {
+        let (module, function) = (3, 4);
+        let input = ValId(0);
+        let result = ValId(1);
+        let functions = [false, true]
+            .into_iter()
+            .enumerate()
+            .map(|(i, tail)| {
+                let (instrs, term, val_types) = if tail {
+                    (
+                        vec![],
+                        SsaTerm::TailCallBif {
+                            mod_atom: module,
+                            fun_atom: function,
+                            args: vec![input],
+                        },
+                        vec![ValType::Term],
+                    )
+                } else {
+                    (
+                        vec![SsaInstr::CallBif {
+                            dst: result,
+                            mod_atom: module,
+                            fun_atom: function,
+                            args: vec![input],
+                            exc: None,
+                        }],
+                        SsaTerm::Return(vec![result]),
+                        vec![ValType::Term; 2],
+                    )
+                };
+                SsaFunction {
+                    id: FuncId(i as u32),
+                    mod_atom: 0,
+                    fun_atom: i as u32 + 1,
+                    arity: 1,
+                    conv: CallConv::Boxed,
+                    param_types: vec![ValType::Term],
+                    ret_types: vec![ValType::Term],
+                    blocks: vec![SsaBlock {
+                        id: BlockId(0),
+                        params: vec![input],
+                        instrs,
+                        term,
+                    }],
+                    val_types,
+                }
+            })
+            .collect();
+        let before = SsaProgram {
+            atom_table: ["fixture", "call", "tail", "erlang", "integer_to_binary"]
+                .map(str::to_owned)
+                .to_vec(),
+            functions,
+            ..Default::default()
+        };
+        let root =
+            std::env::temp_dir().join(format!("beamc-static-bif-cache-{}", std::process::id()));
+        let cache = Cas::open(&root).unwrap();
+        let witness = ProgramWitness::default();
+        let all = beamc_core::lower_rt::program_all_atom_id(&before);
+        let lowered = before
+            .functions
+            .iter()
+            .map(|f| summarize(&beamc_core::lower_rt::lower_function_with_atom(f, all).unwrap()))
+            .collect::<Vec<_>>();
+
+        for target in [
+            Target::LinuxX86_64,
+            Target::LinuxAArch64,
+            Target::MacOSAArch64,
+        ] {
+            let cached = |p: &SsaProgram| {
+                compile_ssa_cached(p, target, &witness, &cache, &mut Timings::default()).unwrap()
+            };
+            let key = |prog: &SsaProgram, i: usize| {
+                KeyCtx {
+                    target,
+                    prog,
+                    sums: &lowered,
+                    nothrow: &[false; 2],
+                    exported: vec![false; 2],
+                    regalloc: &[],
+                }
+                .selection_key(i, &lowering_key(&before.functions[i], all))
+            };
+            let (seed, stats) = cached(&before);
+            assert_eq!(stats.code_hits, 0);
+
+            for (atom, new_name) in [(module, "other_module"), (function, "other_function")] {
+                let mut after = before.clone();
+                after.atom_table[atom as usize] = new_name.into();
+                let cold = crate::compile_ssa(&after, target, &witness).unwrap();
+                assert_ne!(seed.text, cold.text, "{target:?}, changed {new_name}");
+                let (rebuilt, stats) = cached(&after);
+                assert!(
+                    crate::write_object(&rebuilt).unwrap() == crate::write_object(&cold).unwrap(),
+                    "stale cached BIF code on {target:?}, changed {new_name}"
+                );
+                assert_eq!(stats.lower_hits, 2);
+                assert_eq!(stats.code_hits, 0);
+                for i in 0..2 {
+                    assert!(key(&before, i) != key(&after, i));
+                }
+            }
+            assert_eq!(cached(&before).1.code_hits, 2);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn entry_codec_round_trips() {
