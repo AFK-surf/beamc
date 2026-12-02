@@ -1,10 +1,62 @@
 //! Lower type guards either directly to their CFG edges or to a boolean value.
 
 use super::*;
-use crate::abi::{IMMED2_SHIFT, TAG_ATOM, TAG_IMMED2_MASK, TAG_PID, TAG_PORT, TAG_PRIMARY_MASK,
+use crate::abi::{IMMED2_SHIFT, SMALL_SHIFT, TAG_ATOM, TAG_IMMED2_MASK, TAG_PID, TAG_PORT, TAG_PRIMARY_MASK,
     TAG_SMALL, TAG_SMALL_MASK};
-use crate::abi_names::term_layout::{HEAP_BIN_DATA, MATCH_CTX_FLAG_BIT, SUB_BIN_OFFSET, SUB_BIN_SIZE};
-use super::hot_path::boxed_word_offset;
+use crate::abi_names::term_layout::{
+    FUN_ENTRY_ARITY_OFFSET, HEAP_BIN_DATA, LOCAL_FUN_ENTRY, MATCH_CTX_FLAG_BIT, SUB_BIN_OFFSET,
+    SUB_BIN_SIZE,
+};
+use super::hot_path::{boxed_word_offset, call_scratch, emit_prim_slow};
+
+pub(super) fn function_arity(
+    s: &mut Sel,
+    dsts: &[ValId],
+    args: &[ValId],
+    fail: Option<BlockId>,
+) -> Result<(), CompileError> {
+    require(
+        args.len() == 2 && all_type(s, args, ValType::Term)
+            && dsts.len() == 1 && vtype(s, dsts[0]) == ValType::Bool,
+        "IsFunctionArity requires two terms and a Bool result",
+    )?;
+    let op = PrimOp::IsFunctionArity;
+    let constant = s.plan.consts[args[1].0 as usize];
+    if constant.is_some_and(|bits| bits & TAG_SMALL_MASK != TAG_SMALL) {
+        return sel_prim_generic(s, dsts, &op, args, fail);
+    }
+
+    let slow = new_label(s);
+    let done = new_label(s);
+    let tmp = s.ri.s0;
+    let offset = s.ri.s1;
+    let immediate = constant.and_then(|bits| imm32(Some(((bits >> SMALL_SHIFT) as u32).into())));
+    let expected = if immediate.is_none() {
+        let expected = call_scratch(s, args, &[])?;
+        get_into(s, args[1], expected)?;
+        if constant.is_none() {
+            tag_check(s, expected, tmp, TAG_SMALL_MASK as i32, TAG_SMALL as i32, slow);
+        }
+        // The primitive compares the low 32 bits of the decoded small integer.
+        emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: expected, amt: 32 - SMALL_SHIFT as u8 });
+        emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: expected, amt: 32 });
+        expected
+    } else {
+        offset
+    };
+    let fun = get(s, args[0], offset)?;
+    boxed_subtag_check(s, fun, tmp, HDR_FUN, slow);
+    emit(s, MachOp::Load { dst: tmp, base: fun, off: boxed_word_offset(LOCAL_FUN_ENTRY) });
+    emit(s, MachOp::MovRI { dst: offset, imm: FUN_ENTRY_ARITY_OFFSET as u64 });
+    emit(s, MachOp::LoadIdx { dst: tmp, base: tmp, index: offset, size: 4 });
+    match immediate {
+        Some(imm) => emit(s, MachOp::CmpRI { a: tmp, imm }),
+        None => emit(s, MachOp::CmpRR { a: tmp, b: expected }),
+    }
+    emit(s, MachOp::SetCC { cond: Cond::Eq, dst: tmp });
+    finish_bool(s, dsts[0], tmp)?;
+    emit_prim_slow(s, dsts, &op, args, fail, slow, done)
+}
 
 pub(super) fn candidate(ins: &SsaInstr) -> Option<(TypeTest, ValId)> {
     match ins {

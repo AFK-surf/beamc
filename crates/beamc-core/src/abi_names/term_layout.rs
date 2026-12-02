@@ -12,6 +12,9 @@ pub const HEAP_BIN_DATA: usize = 2;
 pub const REFC_BIN_BLOB: usize = 2;
 pub const RC_BINARY_DATA_OFFSET: i32 = 32;
 
+pub const LOCAL_FUN_ENTRY: usize = 1;
+pub const FUN_ENTRY_ARITY_OFFSET: i32 = 24;
+
 pub const MAP_META: usize = 1;
 pub const MAP_ROOT_SIZE: usize = 2;
 pub const MAP_KIND_SHIFT: u8 = 2;
