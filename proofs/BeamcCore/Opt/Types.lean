@@ -571,6 +571,15 @@ structure opt.dualabi.Spec where
   orig_rets : alloc.vec.Vec ssa.ValType
   generic : Option Std.Usize
 
+/-- [beamc_core::opt::escape::EscapeStats]
+    Source: 'crates/beamc-core/src/opt/escape.rs', lines 21:0-26:1
+    Visibility: public -/
+structure opt.escape.EscapeStats where
+  stack_alloc : Std.U32
+  move_on_send : Std.U32
+  inplace_reuse_verified : Std.U32
+  rejected : Std.U32
+
 /-- [beamc_core::witness::NoEscapeParam]
     Source: 'crates/beamc-core/src/witness.rs', lines 117:0-120:1
     Visibility: public -/
@@ -605,6 +614,23 @@ structure opt.escape.CallTargets where
   fi : Std.U32
   list : alloc.vec.Vec Std.U32
 
+/-- [beamc_core::witness::EscapeKind]
+    Source: 'crates/beamc-core/src/witness.rs', lines 38:0-42:1
+    Visibility: public -/
+@[discriminant isize]
+inductive witness.EscapeKind where
+| StackAlloc : witness.EscapeKind
+| InPlaceReuse : ssa.ValId → witness.EscapeKind
+| MoveOnSend : witness.EscapeKind
+
+/-- [beamc_core::witness::EscapeWitness]
+    Source: 'crates/beamc-core/src/witness.rs', lines 45:0-49:1
+    Visibility: public -/
+structure witness.EscapeWitness where
+  func : ssa.FuncId
+  val : ssa.ValId
+  kind : witness.EscapeKind
+
 /-- [beamc_core::opt::facts::EdgeRefine]
     Source: 'crates/beamc-core/src/opt/facts.rs', lines 642:0-647:1
     Visibility: public -/
@@ -629,6 +655,26 @@ structure opt.facts.Marks where
   set : opt.util.BitSet
   dense : Bool
   list : alloc.vec.Vec Std.U32
+
+/-- [beamc_core::opt::fold::Origin]
+    Source: 'crates/beamc-core/src/opt/fold.rs', lines 411:0-424:1 -/
+@[discriminant isize]
+inductive opt.fold.Origin where
+| Unknown : opt.fold.Origin
+| Boxed : ssa.ValId → opt.fold.Origin
+| SmallTerm : Std.I64 → opt.fold.Origin
+| Unboxed : ssa.ValId → opt.fold.Origin
+| Tuple : alloc.vec.Vec ssa.ValId → opt.fold.Origin
+| Cons : ssa.ValId → ssa.ValId → opt.fold.Origin
+| FloatBoxed : ssa.ValId → opt.fold.Origin
+| FloatUnboxed : ssa.ValId → opt.fold.Origin
+| FloatLit : Std.U64 → opt.fold.Origin
+
+/-- [beamc_core::opt::fold::PeepholeState]
+    Source: 'crates/beamc-core/src/opt/fold.rs', lines 475:0-478:1 -/
+structure opt.fold.PeepholeState where
+  subst : alloc.vec.Vec ssa.ValId
+  origins : alloc.vec.Vec opt.fold.Origin
 
 /-- [beamc_core::opt::gvn::Key]
     Source: 'crates/beamc-core/src/opt/gvn.rs', lines 12:0-18:1 -/

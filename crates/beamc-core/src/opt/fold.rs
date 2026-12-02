@@ -67,8 +67,8 @@ pub fn rederive(p: &SsaProgram, fi: usize, fx: &mut Facts) {
         }
         let mut i = 0;
         while i < blk.instrs.len() {
-            out.clear();
-            ds.clear();
+            out.resize(0, ValFact::Any);
+            ds.resize(0, ValId(0));
             facts::transfer(f, &p.literals, &blk.instrs[i], &fx.vals[fi], &fx.rets, &mut out);
             ir::instr_defs(&blk.instrs[i], &mut ds);
             let mut k = 0;
@@ -147,46 +147,61 @@ pub fn fold_function(p: &mut SsaProgram, fi: usize, fx: &mut Facts, use_exec: bo
 }
 
 fn atom_is(atoms: &[String], id: u32, name: &str) -> bool {
-    (id as usize) < atoms.len() && atoms[id as usize].as_str() == name
+    match atoms.get(id as usize) {
+        Some(atom) => atom == name,
+        None => false,
+    }
+}
+
+fn erlang_binary_bif(atoms: &[String], atom: u32) -> Option<InlineBif> {
+    if atom_is(atoms, atom, "element") {
+        Some(InlineBif::Element)
+    } else if atom_is(atoms, atom, "rem") {
+        Some(InlineBif::Rem)
+    } else if atom_is(atoms, atom, "div") {
+        Some(InlineBif::Div)
+    } else if atom_is(atoms, atom, "band") {
+        Some(InlineBif::Band)
+    } else if atom_is(atoms, atom, "bor") {
+        Some(InlineBif::Bor)
+    } else if atom_is(atoms, atom, "bxor") {
+        Some(InlineBif::Bxor)
+    } else if atom_is(atoms, atom, "bsl") {
+        Some(InlineBif::Bsl)
+    } else if atom_is(atoms, atom, "bsr") {
+        Some(InlineBif::Bsr)
+    } else {
+        None
+    }
+}
+
+fn erlang_unary_bif(atoms: &[String], atom: u32) -> Option<InlineBif> {
+    if atom_is(atoms, atom, "bnot") {
+        Some(InlineBif::Bnot)
+    } else if atom_is(atoms, atom, "tuple_size") {
+        Some(InlineBif::TupleSize)
+    } else if atom_is(atoms, atom, "hd") {
+        Some(InlineBif::Hd)
+    } else if atom_is(atoms, atom, "tl") {
+        Some(InlineBif::Tl)
+    } else if atom_is(atoms, atom, "byte_size") {
+        Some(InlineBif::ByteSize)
+    } else if atom_is(atoms, atom, "bit_size") {
+        Some(InlineBif::BitSize)
+    } else if atom_is(atoms, atom, "trunc") {
+        Some(InlineBif::Trunc)
+    } else {
+        None
+    }
 }
 
 /// The `InlineBif` of `mod_atom:fun_atom/arity`, if any.
 pub fn inline_bif_of(atoms: &[String], mod_atom: u32, fun_atom: u32, arity: usize) -> Option<InlineBif> {
     if atom_is(atoms, mod_atom, "erlang") {
-        if arity == 2 && atom_is(atoms, fun_atom, "element") {
-            Some(InlineBif::Element)
-        } else if arity == 2 && atom_is(atoms, fun_atom, "rem") {
-            Some(InlineBif::Rem)
-        } else if arity == 2 && atom_is(atoms, fun_atom, "div") {
-            Some(InlineBif::Div)
-        } else if arity == 2 && atom_is(atoms, fun_atom, "band") {
-            Some(InlineBif::Band)
-        } else if arity == 2 && atom_is(atoms, fun_atom, "bor") {
-            Some(InlineBif::Bor)
-        } else if arity == 2 && atom_is(atoms, fun_atom, "bxor") {
-            Some(InlineBif::Bxor)
-        } else if arity == 2 && atom_is(atoms, fun_atom, "bsl") {
-            Some(InlineBif::Bsl)
-        } else if arity == 2 && atom_is(atoms, fun_atom, "bsr") {
-            Some(InlineBif::Bsr)
-        } else if arity != 1 {
-            None
-        } else if atom_is(atoms, fun_atom, "bnot") {
-            Some(InlineBif::Bnot)
-        } else if atom_is(atoms, fun_atom, "tuple_size") {
-            Some(InlineBif::TupleSize)
-        } else if atom_is(atoms, fun_atom, "hd") {
-            Some(InlineBif::Hd)
-        } else if atom_is(atoms, fun_atom, "tl") {
-            Some(InlineBif::Tl)
-        } else if atom_is(atoms, fun_atom, "byte_size") {
-            Some(InlineBif::ByteSize)
-        } else if atom_is(atoms, fun_atom, "bit_size") {
-            Some(InlineBif::BitSize)
-        } else if atom_is(atoms, fun_atom, "trunc") {
-            Some(InlineBif::Trunc)
-        } else {
-            None
+        match arity {
+            1 => erlang_unary_bif(atoms, fun_atom),
+            2 => erlang_binary_bif(atoms, fun_atom),
+            _ => None,
         }
     } else if arity == 1 && atom_is(atoms, mod_atom, "math") && atom_is(atoms, fun_atom, "sqrt") {
         Some(InlineBif::MathSqrt)
@@ -206,19 +221,30 @@ fn inline_bif(atoms: &[String], ins: &SsaInstr) -> Option<SsaInstr> {
             args,
             exc,
         } => match inline_bif_of(atoms, *mod_atom, *fun_atom, args.len()) {
-            Some(bif) => Some(SsaInstr::Prim {
-                dsts: alloc::vec![*dst],
-                op: PrimOp::Bif {
-                    bif,
-                    mod_atom: *mod_atom,
-                    fun_atom: *fun_atom,
-                },
-                args: args.clone(),
-                fail: *exc,
-            }),
+            Some(bif) => {
+                let mut dsts = Vec::with_capacity(1);
+                dsts.push(*dst);
+                Some(SsaInstr::Prim {
+                    dsts,
+                    op: PrimOp::Bif {
+                        bif,
+                        mod_atom: *mod_atom,
+                        fun_atom: *fun_atom,
+                    },
+                    args: args.clone(),
+                    fail: *exc,
+                })
+            }
             None => None,
         },
         _ => None,
+    }
+}
+
+fn arm_arguments(t: &SsaTerm, arm: u32) -> Vec<ValId> {
+    match ir::arm_args(t, arm) {
+        Some(args) => args.clone(),
+        None => Vec::new(),
     }
 }
 
@@ -247,19 +273,12 @@ fn prune_term(f: &SsaFunction, defs: &[DefSite], vals: &[ValFact], t: &SsaTerm) 
         return Some(SsaTerm::Unreachable);
     }
     if nfeas == 1 {
-        let mut out: Option<SsaTerm> = None;
         k = 0;
-        while k < arms.len() {
-            if feas[k] {
-                let args = match ir::arm_args(t, arms[k].0) {
-                    Some(a) => a.clone(),
-                    None => Vec::new(),
-                };
-                out = Some(SsaTerm::Jump { target: arms[k].1, args });
-            }
+        while !feas[k] {
             k += 1;
         }
-        return out;
+        let (arm, target) = arms[k];
+        return Some(SsaTerm::Jump { target, args: arm_arguments(t, arm) });
     }
     // Several feasible switch cases remain: drop the infeasible ones (default stays).
     match t {
@@ -453,268 +472,283 @@ fn int_operand(
     }
 }
 
+struct PeepholeState {
+    subst: Vec<ValId>,
+    origins: Vec<Origin>,
+}
+
+fn arith_origin_available(origin: Origin) -> bool {
+    match origin {
+        Origin::Unknown | Origin::Unboxed(_) | Origin::Tuple(_) | Origin::Cons(_, _) => false,
+        _ => true,
+    }
+}
+
+#[inline]
+fn peephole_instr(
+    f: &mut SsaFunction,
+    fx: &mut Facts,
+    fi: usize,
+    lits: &[LitNode],
+    mut ins: SsaInstr,
+    state: &mut PeepholeState,
+    out: &mut Vec<SsaInstr>,
+) {
+    let PeepholeState { subst, origins: o } = state;
+    ir::instr_subst_uses(&mut ins, subst);
+    let mut keep = true;
+    match &ins {
+        SsaInstr::ConstSmall { dst, val } => {
+            if ty(f, *dst) == ValType::Term {
+                set_origin(o, *dst, Origin::SmallTerm(*val));
+            }
+        }
+        SsaInstr::BoxI64 { dst, src } => match origin(o, *src) {
+            Origin::Unboxed(t) => {
+                subst_set(subst, *dst, t);
+                keep = false;
+            }
+            _ => set_origin(o, *dst, Origin::Boxed(*src)),
+        },
+        SsaInstr::UnboxI64 { dst, src, .. } => match origin(o, *src) {
+            Origin::Boxed(x) => {
+                if is_int(fx, fi, x) {
+                    subst_set(subst, *dst, x);
+                    keep = false;
+                } else {
+                    set_origin(o, *dst, Origin::Unboxed(*src));
+                }
+            }
+            Origin::SmallTerm(c) => {
+                ins = SsaInstr::ConstSmall { dst: *dst, val: c };
+            }
+            _ => set_origin(o, *dst, Origin::Unboxed(*src)),
+        },
+        SsaInstr::Add {
+            dst,
+            lhs,
+            rhs,
+            overflow: None,
+        }
+        | SsaInstr::Sub {
+            dst,
+            lhs,
+            rhs,
+            overflow: None,
+        }
+        | SsaInstr::Mul {
+            dst,
+            lhs,
+            rhs,
+            overflow: None,
+        } => {
+            let op = arith_op(&ins);
+            let (d, l, rr) = (*dst, *lhs, *rhs);
+            if ty(f, d) == ValType::Term && is_int(fx, fi, l) && is_int(fx, fi, rr) {
+                let lf = fx.val(fi, l);
+                let rf = fx.val(fi, rr);
+                let fits = match (facts::int_range(lf), facts::int_range(rf)) {
+                    (Some(a), Some(c)) => facts::arith_interval(op, a, c).is_some(),
+                    _ => false,
+                };
+                let lo = origin(o, l);
+                let ro = origin(o, rr);
+                let known = arith_origin_available(lo) && arith_origin_available(ro);
+                if fits && known {
+                    let xl = int_operand(f, fx, fi, o, out, l);
+                    let xr = int_operand(f, fx, fi, o, out, rr);
+                    if let (Some(x), Some(y)) = (xl, xr) {
+                        let rfact = match facts::arith_proven_small(op, lf, rf) {
+                            Some(q) => q,
+                            None => ValFact::Any,
+                        };
+                        let t = rewrite::new_val(f, fx, fi, ValType::I64, rfact);
+                        let ni = if op == 0 {
+                            SsaInstr::Add {
+                                dst: t,
+                                lhs: x,
+                                rhs: y,
+                                overflow: None,
+                            }
+                        } else if op == 1 {
+                            SsaInstr::Sub {
+                                dst: t,
+                                lhs: x,
+                                rhs: y,
+                                overflow: None,
+                            }
+                        } else {
+                            SsaInstr::Mul {
+                                dst: t,
+                                lhs: x,
+                                rhs: y,
+                                overflow: None,
+                            }
+                        };
+                        out.push(ni);
+                        set_origin(o, t, Origin::Unknown);
+                        ins = SsaInstr::BoxI64 { dst: d, src: t };
+                        set_origin(o, d, Origin::Boxed(t));
+                    }
+                }
+            }
+        }
+        SsaInstr::CmpEq { dst, lhs, rhs } | SsaInstr::CmpLt { dst, lhs, rhs } => {
+            let is_eq = matches!(ins, SsaInstr::CmpEq { .. });
+            let (d, l, rr) = (*dst, *lhs, *rhs);
+            if ty(f, l) == ValType::Term {
+                let lo = origin(o, l);
+                let ro = origin(o, rr);
+                let known_l = matches!(lo, Origin::Boxed(_) | Origin::SmallTerm(_));
+                let known_r = matches!(ro, Origin::Boxed(_) | Origin::SmallTerm(_));
+                if known_l && known_r {
+                    let xl = int_operand(f, fx, fi, o, out, l);
+                    let xr = int_operand(f, fx, fi, o, out, rr);
+                    if let (Some(x), Some(y)) = (xl, xr) {
+                        ins = if is_eq {
+                            SsaInstr::CmpEq {
+                                dst: d,
+                                lhs: x,
+                                rhs: y,
+                            }
+                        } else {
+                            SsaInstr::CmpLt {
+                                dst: d,
+                                lhs: x,
+                                rhs: y,
+                            }
+                        };
+                    }
+                }
+            }
+        }
+        SsaInstr::Prim { dsts, op: PrimOp::Cmp(c), args, fail: None }
+            if dsts.len() == 1
+                && args.len() == 2
+                && matches!(c, CmpOp::Lt | CmpOp::EqExact | CmpOp::Eq) =>
+        {
+            let (d, l, rr, is_lt) = (dsts[0], args[0], args[1], *c == CmpOp::Lt);
+            let known_l = matches!(origin(o, l), Origin::Boxed(_) | Origin::SmallTerm(_));
+            let known_r = matches!(origin(o, rr), Origin::Boxed(_) | Origin::SmallTerm(_));
+            if known_l && known_r {
+                let xl = int_operand(f, fx, fi, o, out, l);
+                let xr = int_operand(f, fx, fi, o, out, rr);
+                if let (Some(x), Some(y)) = (xl, xr) {
+                    ins = if is_lt {
+                        SsaInstr::CmpLt { dst: d, lhs: x, rhs: y }
+                    } else {
+                        SsaInstr::CmpEq { dst: d, lhs: x, rhs: y }
+                    };
+                }
+            }
+        }
+        SsaInstr::ConstLiteral { dst, lit } => {
+            if let Some(LitNode::FloatBits(bits)) = lits.get(*lit as usize) {
+                set_origin(o, *dst, Origin::FloatLit(*bits));
+            }
+        }
+        // `FloatBox(FloatUnbox t) -> t`: `t` is a boxed float with the same value (box
+        // identity is unobservable in Erlang).
+        SsaInstr::Prim { dsts, op: PrimOp::FloatBox, args, fail: None }
+            if dsts.len() == 1 && args.len() == 1 =>
+        {
+            let (d, x) = (dsts[0], args[0]);
+            match origin(o, x) {
+                Origin::FloatUnboxed(t) => {
+                    subst_set(subst, d, t);
+                    keep = false;
+                }
+                _ => set_origin(o, d, Origin::FloatBoxed(x)),
+            }
+        }
+        // `FloatUnbox(FloatBox x) -> x`, `FloatFromTerm(FloatBox x) -> x` (cannot fail),
+        // and both on a float literal -> `ConstFloatBits`.
+        SsaInstr::Prim { dsts, op: PrimOp::FloatUnbox | PrimOp::FloatFromTerm, args, .. }
+            if dsts.len() == 1 && args.len() == 1 =>
+        {
+            let (d, t) = (dsts[0], args[0]);
+            let is_unbox = matches!(ins, SsaInstr::Prim { op: PrimOp::FloatUnbox, .. });
+            match origin(o, t) {
+                Origin::FloatBoxed(x) => {
+                    subst_set(subst, d, x);
+                    keep = false;
+                }
+                Origin::FloatLit(bits) => {
+                    ins = SsaInstr::ConstFloatBits { dst: d, bits };
+                }
+                _ => {
+                    if is_unbox {
+                        set_origin(o, d, Origin::FloatUnboxed(t));
+                    }
+                }
+            }
+        }
+        SsaInstr::MakeTuple { dst, elems, .. } => {
+            set_origin(o, *dst, Origin::Tuple(elems.clone()))
+        }
+        SsaInstr::MakeCons { dst, head, tail } => {
+            set_origin(o, *dst, Origin::Cons(*head, *tail))
+        }
+        SsaInstr::TupleGet { dst, tuple, idx } => {
+            if let Origin::Tuple(es) = origin(o, *tuple) {
+                if (*idx as usize) < es.len() {
+                    let to = subst1(subst, es[*idx as usize]);
+                    subst_set(subst, *dst, to);
+                    keep = false;
+                }
+            }
+        }
+        SsaInstr::ConsHead { dst, list } => {
+            if let Origin::Cons(h, _) = origin(o, *list) {
+                let to = subst1(subst, h);
+                subst_set(subst, *dst, to);
+                keep = false;
+            }
+        }
+        SsaInstr::ConsTail { dst, list } => {
+            if let Origin::Cons(_, t) = origin(o, *list) {
+                let to = subst1(subst, t);
+                subst_set(subst, *dst, to);
+                keep = false;
+            }
+        }
+        _ => {}
+    }
+    if keep {
+        out.push(ins);
+    }
+}
+
 /// Peephole pass over one function (RPO order so defs are seen before uses).
+#[allow(clippy::mem_replace_with_default)] // Vec::new is modeled by Aeneas.
 pub fn peephole(p: &mut SsaProgram, fi: usize, fx: &mut Facts) {
     let g = cfg::build(&p.functions[fi]);
     let lits = &p.literals;
     let f = &mut p.functions[fi];
-    let mut subst = rewrite::identity_subst(f.val_types.len());
-    let mut o: Vec<Origin> = Vec::new();
-    o.resize(f.val_types.len(), Origin::Unknown);
+    let subst = rewrite::identity_subst(f.val_types.len());
+    let mut origins: Vec<Origin> = Vec::new();
+    origins.resize(f.val_types.len(), Origin::Unknown);
+    let mut state = PeepholeState { subst, origins };
     let mut r = 0;
     while r < g.rpo.len() {
         let b = g.rpo[r] as usize;
-        let old = core::mem::take(&mut f.blocks[b].instrs);
+        let old = core::mem::replace(&mut f.blocks[b].instrs, Vec::new());
         let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len());
         let mut i = 0;
         while i < old.len() {
-            let mut ins = old[i].clone();
-            ir::instr_subst_uses(&mut ins, &subst);
-            let mut keep = true;
-            match &ins {
-                SsaInstr::ConstSmall { dst, val } => {
-                    if ty(f, *dst) == ValType::Term {
-                        set_origin(&mut o, *dst, Origin::SmallTerm(*val));
-                    }
-                }
-                SsaInstr::BoxI64 { dst, src } => match origin(&o, *src) {
-                    Origin::Unboxed(t) => {
-                        subst_set(&mut subst, *dst, t);
-                        keep = false;
-                    }
-                    _ => set_origin(&mut o, *dst, Origin::Boxed(*src)),
-                },
-                SsaInstr::UnboxI64 { dst, src, .. } => match origin(&o, *src) {
-                    Origin::Boxed(x) => {
-                        if is_int(fx, fi, x) {
-                            subst_set(&mut subst, *dst, x);
-                            keep = false;
-                        } else {
-                            set_origin(&mut o, *dst, Origin::Unboxed(*src));
-                        }
-                    }
-                    Origin::SmallTerm(c) => {
-                        ins = SsaInstr::ConstSmall { dst: *dst, val: c };
-                    }
-                    _ => set_origin(&mut o, *dst, Origin::Unboxed(*src)),
-                },
-                SsaInstr::Add {
-                    dst,
-                    lhs,
-                    rhs,
-                    overflow: None,
-                }
-                | SsaInstr::Sub {
-                    dst,
-                    lhs,
-                    rhs,
-                    overflow: None,
-                }
-                | SsaInstr::Mul {
-                    dst,
-                    lhs,
-                    rhs,
-                    overflow: None,
-                } => {
-                    let op = arith_op(&ins);
-                    let (d, l, rr) = (*dst, *lhs, *rhs);
-                    if ty(f, d) == ValType::Term && is_int(fx, fi, l) && is_int(fx, fi, rr) {
-                        let lf = fx.val(fi, l);
-                        let rf = fx.val(fi, rr);
-                        let fits = match (facts::int_range(lf), facts::int_range(rf)) {
-                            (Some(a), Some(c)) => facts::arith_interval(op, a, c).is_some(),
-                            _ => false,
-                        };
-                        let lo = origin(&o, l);
-                        let ro = origin(&o, rr);
-                        let known = !matches!(
-                            lo,
-                            Origin::Unknown
-                                | Origin::Unboxed(_)
-                                | Origin::Tuple(_)
-                                | Origin::Cons(_, _)
-                        ) && !matches!(
-                            ro,
-                            Origin::Unknown
-                                | Origin::Unboxed(_)
-                                | Origin::Tuple(_)
-                                | Origin::Cons(_, _)
-                        );
-                        if fits && known {
-                            let xl = int_operand(f, fx, fi, &mut o, &mut out, l);
-                            let xr = int_operand(f, fx, fi, &mut o, &mut out, rr);
-                            if let (Some(x), Some(y)) = (xl, xr) {
-                                let rfact = match facts::arith_proven_small(op, lf, rf) {
-                                    Some(q) => q,
-                                    None => ValFact::Any,
-                                };
-                                let t = rewrite::new_val(f, fx, fi, ValType::I64, rfact);
-                                let ni = if op == 0 {
-                                    SsaInstr::Add {
-                                        dst: t,
-                                        lhs: x,
-                                        rhs: y,
-                                        overflow: None,
-                                    }
-                                } else if op == 1 {
-                                    SsaInstr::Sub {
-                                        dst: t,
-                                        lhs: x,
-                                        rhs: y,
-                                        overflow: None,
-                                    }
-                                } else {
-                                    SsaInstr::Mul {
-                                        dst: t,
-                                        lhs: x,
-                                        rhs: y,
-                                        overflow: None,
-                                    }
-                                };
-                                out.push(ni);
-                                set_origin(&mut o, t, Origin::Unknown);
-                                ins = SsaInstr::BoxI64 { dst: d, src: t };
-                                set_origin(&mut o, d, Origin::Boxed(t));
-                            }
-                        }
-                    }
-                }
-                SsaInstr::CmpEq { dst, lhs, rhs } | SsaInstr::CmpLt { dst, lhs, rhs } => {
-                    let is_eq = matches!(ins, SsaInstr::CmpEq { .. });
-                    let (d, l, rr) = (*dst, *lhs, *rhs);
-                    if ty(f, l) == ValType::Term {
-                        let lo = origin(&o, l);
-                        let ro = origin(&o, rr);
-                        let known_l = matches!(lo, Origin::Boxed(_) | Origin::SmallTerm(_));
-                        let known_r = matches!(ro, Origin::Boxed(_) | Origin::SmallTerm(_));
-                        if known_l && known_r {
-                            let xl = int_operand(f, fx, fi, &mut o, &mut out, l);
-                            let xr = int_operand(f, fx, fi, &mut o, &mut out, rr);
-                            if let (Some(x), Some(y)) = (xl, xr) {
-                                ins = if is_eq {
-                                    SsaInstr::CmpEq {
-                                        dst: d,
-                                        lhs: x,
-                                        rhs: y,
-                                    }
-                                } else {
-                                    SsaInstr::CmpLt {
-                                        dst: d,
-                                        lhs: x,
-                                        rhs: y,
-                                    }
-                                };
-                            }
-                        }
-                    }
-                }
-                SsaInstr::Prim { dsts, op: PrimOp::Cmp(c), args, fail: None }
-                    if dsts.len() == 1
-                        && args.len() == 2
-                        && matches!(c, CmpOp::Lt | CmpOp::EqExact | CmpOp::Eq) =>
-                {
-                    let (d, l, rr, is_lt) = (dsts[0], args[0], args[1], *c == CmpOp::Lt);
-                    let known_l = matches!(origin(&o, l), Origin::Boxed(_) | Origin::SmallTerm(_));
-                    let known_r = matches!(origin(&o, rr), Origin::Boxed(_) | Origin::SmallTerm(_));
-                    if known_l && known_r {
-                        let xl = int_operand(f, fx, fi, &mut o, &mut out, l);
-                        let xr = int_operand(f, fx, fi, &mut o, &mut out, rr);
-                        if let (Some(x), Some(y)) = (xl, xr) {
-                            ins = if is_lt {
-                                SsaInstr::CmpLt { dst: d, lhs: x, rhs: y }
-                            } else {
-                                SsaInstr::CmpEq { dst: d, lhs: x, rhs: y }
-                            };
-                        }
-                    }
-                }
-                SsaInstr::ConstLiteral { dst, lit } => {
-                    if let Some(LitNode::FloatBits(bits)) = lits.get(*lit as usize) {
-                        set_origin(&mut o, *dst, Origin::FloatLit(*bits));
-                    }
-                }
-                // `FloatBox(FloatUnbox t) -> t`: `t` is a boxed float with the same value (box
-                // identity is unobservable in Erlang).
-                SsaInstr::Prim { dsts, op: PrimOp::FloatBox, args, fail: None }
-                    if dsts.len() == 1 && args.len() == 1 =>
-                {
-                    let (d, x) = (dsts[0], args[0]);
-                    match origin(&o, x) {
-                        Origin::FloatUnboxed(t) => {
-                            subst_set(&mut subst, d, t);
-                            keep = false;
-                        }
-                        _ => set_origin(&mut o, d, Origin::FloatBoxed(x)),
-                    }
-                }
-                // `FloatUnbox(FloatBox x) -> x`, `FloatFromTerm(FloatBox x) -> x` (cannot fail),
-                // and both on a float literal -> `ConstFloatBits`.
-                SsaInstr::Prim { dsts, op: PrimOp::FloatUnbox | PrimOp::FloatFromTerm, args, .. }
-                    if dsts.len() == 1 && args.len() == 1 =>
-                {
-                    let (d, t) = (dsts[0], args[0]);
-                    let is_unbox = matches!(ins, SsaInstr::Prim { op: PrimOp::FloatUnbox, .. });
-                    match origin(&o, t) {
-                        Origin::FloatBoxed(x) => {
-                            subst_set(&mut subst, d, x);
-                            keep = false;
-                        }
-                        Origin::FloatLit(bits) => {
-                            ins = SsaInstr::ConstFloatBits { dst: d, bits };
-                        }
-                        _ => {
-                            if is_unbox {
-                                set_origin(&mut o, d, Origin::FloatUnboxed(t));
-                            }
-                        }
-                    }
-                }
-                SsaInstr::MakeTuple { dst, elems, .. } => {
-                    set_origin(&mut o, *dst, Origin::Tuple(elems.clone()))
-                }
-                SsaInstr::MakeCons { dst, head, tail } => {
-                    set_origin(&mut o, *dst, Origin::Cons(*head, *tail))
-                }
-                SsaInstr::TupleGet { dst, tuple, idx } => {
-                    if let Origin::Tuple(es) = origin(&o, *tuple) {
-                        if (*idx as usize) < es.len() {
-                            let to = subst1(&subst, es[*idx as usize]);
-                            subst_set(&mut subst, *dst, to);
-                            keep = false;
-                        }
-                    }
-                }
-                SsaInstr::ConsHead { dst, list } => {
-                    if let Origin::Cons(h, _) = origin(&o, *list) {
-                        let to = subst1(&subst, h);
-                        subst_set(&mut subst, *dst, to);
-                        keep = false;
-                    }
-                }
-                SsaInstr::ConsTail { dst, list } => {
-                    if let Origin::Cons(_, t) = origin(&o, *list) {
-                        let to = subst1(&subst, t);
-                        subst_set(&mut subst, *dst, to);
-                        keep = false;
-                    }
-                }
-                _ => {}
-            }
-            if keep {
-                out.push(ins);
-            }
+            peephole_instr(f, fx, fi, lits, old[i].clone(), &mut state, &mut out);
             i += 1;
         }
         f.blocks[b].instrs = out;
-        ir::term_subst_uses(&mut f.blocks[b].term, &subst);
+        ir::term_subst_uses(&mut f.blocks[b].term, &state.subst);
         r += 1;
     }
-    let mut k = subst.len();
+    let mut k = state.subst.len();
     while k < f.val_types.len() {
-        subst.push(ValId(k as u32));
+        state.subst.push(ValId(k as u32));
         k += 1;
     }
-    rewrite::apply_subst(f, &mut subst);
+    rewrite::apply_subst(f, &mut state.subst);
 }
 
 fn subst_set(s: &mut Vec<ValId>, from: ValId, to: ValId) {
@@ -727,6 +761,43 @@ fn subst_set(s: &mut Vec<ValId>, from: ValId, to: ValId) {
         }
     }
     s[i] = to;
+}
+
+fn repair_local_values(
+    known: &mut super::util::BitSet,
+    cv: &mut [ValFact],
+    values: &[ValId],
+    replacement: ValFact,
+) -> bool {
+    let mut fixed = false;
+    let mut i = 0;
+    while i < values.len() {
+        let index = values[i].0 as usize;
+        if known.insert(index) {
+            cv[index] = replacement;
+            fixed = true;
+        }
+        i += 1;
+    }
+    fixed
+}
+
+#[inline]
+fn repair_local_block(
+    blk: &crate::ssa::SsaBlock,
+    known: &mut super::util::BitSet,
+    cv: &mut [ValFact],
+    defs: &mut Vec<ValId>,
+) -> bool {
+    let mut fixed = repair_local_values(known, cv, &blk.params, ValFact::Any);
+    let mut i = 0;
+    while i < blk.instrs.len() {
+        defs.resize(0, ValId(0));
+        ir::instr_defs(&blk.instrs[i], defs);
+        fixed |= repair_local_values(known, cv, defs, ValFact::Any);
+        i += 1;
+    }
+    fixed
 }
 
 /// Intraprocedural optimistic fixpoint (with widening) for function `fi`, assuming the
@@ -782,11 +853,11 @@ pub fn local_fixpoint(p: &SsaProgram, fi: usize, fx: &mut Facts) -> bool {
                                 changed = true;
                             }
                         }
-                        us.clear();
+                        us.resize(0, ValId(0));
                         ir::instr_uses(ins, &mut us);
                         if all_known(&known, &us) {
-                            out.clear();
-                            ds.clear();
+                            out.resize(0, ValFact::Any);
+                            ds.resize(0, ValId(0));
                             facts::transfer(f, &p.literals, ins, &cv, &fx.rets, &mut out);
                             ir::instr_defs(ins, &mut ds);
                             let mut q = 0;
@@ -816,10 +887,7 @@ pub fn local_fixpoint(p: &SsaProgram, fi: usize, fx: &mut Facts) -> bool {
                                 if exec.insert(tb.0 as usize) {
                                     changed = true;
                                 }
-                                let targs = match ir::arm_args(&blk.term, arm) {
-                                    Some(x) => x.clone(),
-                                    None => Vec::new(),
-                                };
+                                let targs = arm_arguments(&blk.term, arm);
                                 if all_known(&known, &targs) {
                                     let ps = f.blocks[tb.0 as usize].params.clone();
                                     let mut q = 0;
@@ -844,29 +912,7 @@ pub fn local_fixpoint(p: &SsaProgram, fi: usize, fx: &mut Facts) -> bool {
         let mut b = 0;
         while b < nb {
             if exec.contains(b) {
-                let blk = &f.blocks[b];
-                let mut q = 0;
-                while q < blk.params.len() {
-                    if known.insert(blk.params[q].0 as usize) {
-                        cv[blk.params[q].0 as usize] = ValFact::Any;
-                        fixed = true;
-                    }
-                    q += 1;
-                }
-                let mut i = 0;
-                while i < blk.instrs.len() {
-                    ds.clear();
-                    ir::instr_defs(&blk.instrs[i], &mut ds);
-                    let mut q2 = 0;
-                    while q2 < ds.len() {
-                        if known.insert(ds[q2].0 as usize) {
-                            cv[ds[q2].0 as usize] = ValFact::Any;
-                            fixed = true;
-                        }
-                        q2 += 1;
-                    }
-                    i += 1;
-                }
+                fixed |= repair_local_block(&f.blocks[b], &mut known, &mut cv, &mut ds);
             }
             b += 1;
         }
@@ -1005,8 +1051,8 @@ pub fn local_inductive(
             let blk = &f.blocks[b];
             let mut i = 0;
             while i < blk.instrs.len() {
-                out.clear();
-                ds.clear();
+                out.resize(0, ValFact::Any);
+                ds.resize(0, ValId(0));
                 facts::transfer(f, lits, &blk.instrs[i], cv, rets, &mut out);
                 ir::instr_defs(&blk.instrs[i], &mut ds);
                 let mut q = 0;

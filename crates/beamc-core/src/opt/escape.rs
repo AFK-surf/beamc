@@ -776,6 +776,35 @@ pub fn apply(
     apply_with_live(p, fx, hints, claims, &live)
 }
 
+fn sends_message(ins: &SsaInstr, val: ValId) -> bool {
+    match ins {
+        SsaInstr::Send { pid, msg, .. } => *msg == val && *pid != val,
+        _ => false,
+    }
+}
+
+fn last_send_in_block(blk: &crate::ssa::SsaBlock, val: ValId) -> Option<usize> {
+    let mut i = blk.instrs.len();
+    while i > 0 {
+        i -= 1;
+        if sends_message(&blk.instrs[i], val) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn last_send(f: &SsaFunction, val: ValId) -> Option<(usize, usize)> {
+    let mut b = f.blocks.len();
+    while b > 0 {
+        b -= 1;
+        if let Some(i) = last_send_in_block(&f.blocks[b], val) {
+            return Some((b, i));
+        }
+    }
+    None
+}
+
 /// `apply` given `live = verify_noescape(p, claims)`.
 pub fn apply_with_live(
     p: &mut SsaProgram,
@@ -814,21 +843,7 @@ pub fn apply_with_live(
                 EscapeKind::MoveOnSend => {
                     // `val` is the message; find its unique Send.
                     let f = &p.functions[fi];
-                    let mut site: Option<(usize, usize)> = None;
-                    let mut b = 0;
-                    while b < f.blocks.len() {
-                        let mut i = 0;
-                        while i < f.blocks[b].instrs.len() {
-                            if let SsaInstr::Send { pid, msg, .. } = &f.blocks[b].instrs[i] {
-                                if *msg == w.val && *pid != w.val {
-                                    site = Some((b, i));
-                                }
-                            }
-                            i += 1;
-                        }
-                        b += 1;
-                    }
-                    if let Some((b, i)) = site {
+                    if let Some((b, i)) = last_send(f, w.val) {
                         if unique_tree(f, &defs, fx, fi, w.val) {
                             if let SsaInstr::Send { move_unique, .. } =
                                 &mut p.functions[fi].blocks[b].instrs[i]
@@ -872,6 +887,31 @@ pub fn sanitize_flags(p: &mut SsaProgram, fx: &Facts, claims: &[NoEscapeParam]) 
     cleared
 }
 
+fn invalid_escape_flag(
+    f: &SsaFunction,
+    ins: &SsaInstr,
+    defs: &[DefSite],
+    fi: usize,
+    fx: &Facts,
+    cidx: &ClaimIndex,
+    live: &[bool],
+) -> bool {
+    match ins {
+        SsaInstr::MakeTuple {
+            dst,
+            stack_alloc: true,
+            ..
+        } => !read_only_uses_idx(f, *dst, cidx, live),
+        SsaInstr::Send {
+            pid,
+            msg,
+            move_unique: true,
+            ..
+        } => *pid == *msg || !unique_tree(f, defs, fx, fi, *msg),
+        _ => false,
+    }
+}
+
 /// `sanitize_flags` for function `fi` alone, given `live = verify_noescape(p, claims)` and
 /// `cidx = full_claim_index(claims, p.functions.len())` of the whole program
 /// (function-local: the driver runs it on all cores, Track 9B).
@@ -888,21 +928,7 @@ pub fn sanitize_function_flags(
     while b < f.blocks.len() {
         let mut i = 0;
         while i < f.blocks[b].instrs.len() {
-            let bad = match &f.blocks[b].instrs[i] {
-                SsaInstr::MakeTuple {
-                    dst,
-                    stack_alloc: true,
-                    ..
-                } => !read_only_uses_idx(f, *dst, cidx, live),
-                SsaInstr::Send {
-                    pid,
-                    msg,
-                    move_unique: true,
-                    ..
-                } => *pid == *msg || !unique_tree(f, &defs, fx, fi, *msg),
-                _ => false,
-            };
-            if bad {
+            if invalid_escape_flag(f, &f.blocks[b].instrs[i], &defs, fi, fx, cidx, live) {
                 match &mut f.blocks[b].instrs[i] {
                     SsaInstr::MakeTuple { stack_alloc, .. } => *stack_alloc = false,
                     SsaInstr::Send { move_unique, .. } => *move_unique = false,

@@ -725,9 +725,10 @@ pub fn rebase_literals(f: &mut SsaFunction, from: u32, delta: u32) {
     }
     let mut b = 0;
     while b < f.blocks.len() {
+        let instrs = &mut f.blocks[b].instrs;
         let mut i = 0;
-        while i < f.blocks[b].instrs.len() {
-            if let super::SsaInstr::ConstLiteral { lit, .. } = &mut f.blocks[b].instrs[i] {
+        while i < instrs.len() {
+            if let super::SsaInstr::ConstLiteral { lit, .. } = &mut instrs[i] {
                 if *lit >= from {
                     *lit += delta;
                 }
