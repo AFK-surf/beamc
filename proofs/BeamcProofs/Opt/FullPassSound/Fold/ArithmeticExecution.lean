@@ -1,0 +1,65 @@
+import BeamcProofs.Opt.FullPassSound.Fold.ArithmeticTransfer
+import BeamcProofs.Opt.FullPassSound.Fold.ReferenceRules
+
+namespace BeamcProofs.Opt.FullPassSound.Fold
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.Opt
+open Spec
+open FactsProofs (gamma opInt)
+
+/-- A successful reference integer operation computes the mathematical
+expression represented by the fact transfer's real operands. -/
+theorem factValue_arithmetic_result {op : I64Op} {primitive : Prim}
+    {args : List FullVal} {value : FullVal}
+    {runtime : Runtime World} {caller : Nat} {process : Process World}
+    (shape : ArithmeticValues op primitive args value)
+    (actual : primitive.eval runtime caller process args = .values [value] process []) :
+    ∃ left right,
+      args.map factValue = [.int left, .int right] ∧
+      factValue value = .int (opInt (i64ArithmeticCode op) left right) := by
+  have select (left right : Int) : opInt (i64ArithmeticCode op) left right = op.eval left right := by
+    cases op <;> rfl
+  cases shape with
+  | boxed left right =>
+    exact ⟨left, right, rfl, by rw [select]; rfl⟩
+  | raw left right =>
+    let result := op.eval left.toInt right.toInt
+    change (if Int64.minValue.toInt ≤ result ∧ result ≤ Int64.maxValue.toInt then
+      PrimOutcome.values [.i64 (Int64.ofInt result)] process []
+      else .failed ⟨.error, .atom atomBadarith, .nil⟩ process []) = _ at actual
+    split at actual
+    · rename_i fits
+      have bounds : -(2 ^ 63 : Int) ≤ result ∧ result < 2 ^ 63 := by
+        rw [Int64.toInt_minValue, Int64.toInt_maxValue] at fits
+        change -(2 ^ 63 : Int) ≤ result ∧ result ≤ 2 ^ 63 - 1 at fits
+        omega
+      exact ⟨left.toInt, right.toInt, rfl, by
+        change FactsProofs.V.int (Int64.ofInt result).toInt = _
+        rw [Int64.toInt_ofInt_of_le bounds.1 bounds.2, select]⟩
+    · cases actual
+
+/-- Arithmetic transfer applies the extracted fact rule to the actual
+values consumed, including its checked-Term success range. -/
+theorem reference_arithmetic_fact {op : I64Op} {primitive : Prim}
+    {a b value : FullVal} {left right learned : witness.ValFact} {checkedTerm : Bool}
+    {runtime : Runtime World} {caller : Nat} {process : Process World}
+    (shape : ArithmeticValues op primitive [a, b] value)
+    (actual : primitive.eval runtime caller process [a, b] = .values [value] process [])
+    (holdsLeft : gamma left (factValue a)) (holdsRight : gamma right (factValue b))
+    (checked : checkedTerm = true → ∃ z, factValue value = .int z ∧ fixMin ≤ z ∧ z ≤ fixMax)
+    (computed : opt.facts.arith_fact (i64ArithmeticCode op) left right checkedTerm = ok learned) :
+    gamma learned (factValue value) := by
+  obtain ⟨x, y, args, result⟩ := factValue_arithmetic_result shape actual
+  have coordinates : factValue a = .int x ∧ factValue b = .int y := by simpa only
+    [List.map_cons, List.map_nil, List.cons.injEq, and_true] using args
+  rw [coordinates.1] at holdsLeft
+  rw [coordinates.2] at holdsRight
+  rw [result]
+  refine arith_fact_sound holdsLeft holdsRight ?_ computed
+  intro tagged
+  obtain ⟨z, writes, fits⟩ := checked tagged
+  have equal := FactsProofs.V.int.inj (writes.symm.trans result)
+  exact equal ▸ fits
+
+end BeamcProofs.Opt.FullPassSound.Fold

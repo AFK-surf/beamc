@@ -23,8 +23,13 @@ structure FoldStepRules (lowered : LinkedFold run source target) (runtime : Runt
     state.frame.point.pc = blockPc lowered.edit.original lowered.edit.referenceBase row.val + column →
     column ≤ block.instrs.val.length →
     useExec = false ∨ execContains final fi row true
-  instruction : ∀ (state compared : State World) (old new : ssa.SsaInstr) (before after : Block),
+  instruction : ∀ (state compared : State World) (row : Usize) (column : Nat)
+    (block : ssa.SsaBlock) (old new : ssa.SsaInstr) (before after : Block),
     RelatedExecution lowered.linked runtime state compared →
+    state.currentModule = lowered.edit.original.mod_atom.val →
+    state.frame.point.pc = blockPc lowered.edit.original lowered.edit.referenceBase row.val + column →
+    lowered.edit.original.blocks.val[row.val]? = some block →
+    block.instrs.val[column]? = some old →
     FoldedInstruction input.atom_table.deref final fi run.original old new →
     CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase lowered.code.original.entry.params.val
       old (CoreToFullSsa.programLink input) = some before →
@@ -103,7 +108,8 @@ theorem LinkedFold.matched_step (lowered : LinkedFold run source target) {runtim
         lowered.instructions_at rowAt atIns live
       rw [rVal, ← pc, ← moduleAt] at kept sourceRead targetRead
       exact matchCode before after sourceRead targetRead kept
-        (rules.instruction state compared old new before after agreement rewrite beforeCompile afterCompile)
+        (rules.instruction state compared r column block old new before after agreement moduleAt
+          stepAt rowAt atIns rewrite beforeCompile afterCompile)
     | terminator row block body atRow pc compiled =>
       let r : Usize := UScalar.ofNatCore row (vector_index_fits (List.getElem?_eq_some_iff.mp atRow).1)
       have rVal : r.val = row := UScalar.ofNatCore_val_eq ..
