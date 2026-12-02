@@ -145,15 +145,14 @@ pub fn encode_program(
 /// The machine code of one function, encoded on its own (Track 8B): positions (`text`
 /// offsets of relocations, call fixups and safepoint pcs, `layout.start == 0`) are relative to
 /// the function's first byte, which is 16-byte aligned in the final `.text`. Encoding a
-/// function reads only the function, the read-only program context and its `prim_base`, so
-/// functions can be encoded independently (and concurrently by the driver) and then laid out
-/// by `assemble_program`; `encode_program` is exactly `encode_function_code` for every
-/// function in order followed by `assemble_program`.
+/// function reads its body and the encoding context, so the driver can encode functions
+/// concurrently before `assemble_program` lays them out in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FuncCode {
     pub text: Vec<u8>,
     pub relocs: Vec<Relocation>,
     pub func_fixups: Vec<FuncFixup>,
+    pub prim_fixups: Vec<PrimFixup>,
     /// x86-64 `lea rip` references to x-entries / `beamc_xret` (AArch64: always empty).
     pub sym_fixups: Vec<(u32, SymRef)>,
     pub layout: FuncLayout,
@@ -171,18 +170,18 @@ pub struct FuncMeta {
     pub missing_safepoint: bool,
 }
 
-/// Whole-program facts every function's encoding reads: `prim_bases` and `export_index`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Shared export information and the primitive descriptor plan for assembly.
+#[derive(Debug)]
 pub struct EncodeCtx {
-    pub prim_bases: Vec<u32>,
-    pub exports: Vec<u32>,
+    prims: PrimTable,
+    exports: Vec<u32>,
 }
 
-pub fn encode_context(prog: &PhysMachProgram) -> EncodeCtx {
-    EncodeCtx {
-        prim_bases: prim_bases(prog),
-        exports: export_index(prog),
-    }
+pub fn encode_context(prog: &PhysMachProgram) -> Result<EncodeCtx, CompileError> {
+    EncodeCtx::from_parts(
+        &prog.functions,
+        &prog.exports,
+    )
 }
 
 /// Placeholder `FuncMeta` (filled by `encode_function_code`).
@@ -202,13 +201,13 @@ pub fn encode_function_code(
     fi: usize,
     target: Target,
 ) -> Result<FuncCode, CompileError> {
-    if fi >= prog.functions.len() || fi >= ctx.prim_bases.len() || fi >= ctx.exports.len() {
+    if fi >= prog.functions.len() || fi >= ctx.exports.len() {
         return Err(enc_err("function index out of range"));
     }
     let r = match target {
-        Target::LinuxX86_64 => x86_64::encode_function_code(prog, fi, ctx.prim_bases[fi]),
+        Target::LinuxX86_64 => x86_64::encode_function_code(prog, fi),
         Target::LinuxAArch64 | Target::MacOSAArch64 => {
-            aarch64::encode_function_code(prog, fi, ctx.prim_bases[fi])
+            aarch64::encode_function_code(prog, fi, ctx.wide_prim_ids(target))
         }
     };
     match r {
@@ -285,20 +284,21 @@ pub fn function_meta(
     m
 }
 
-/// Lay out the per-function code of every function of `prog` (in function order) and emit
-/// the wrappers, x-entries, `beamc_xret`, call fixups and static tables.
+/// Patch local primitive IDs, lay out function code and emit wrappers and static tables.
 pub fn assemble_program(
     prog: &PhysMachProgram,
+    ctx: EncodeCtx,
     target: Target,
-    codes: Vec<FuncCode>,
+    mut codes: Vec<FuncCode>,
 ) -> Result<CompiledProgram, CompileError> {
     if codes.len() != prog.functions.len() {
         return Err(enc_err("one encoded body per function expected"));
     }
+    ctx.prims.patch(target, &mut codes)?;
     match target {
-        Target::LinuxX86_64 => x86_64::assemble_code(prog, codes),
+        Target::LinuxX86_64 => x86_64::assemble_code(prog, codes, ctx.prims),
         Target::LinuxAArch64 | Target::MacOSAArch64 => {
-            aarch64::assemble_code(prog, target, codes)
+            aarch64::assemble_code(prog, target, codes, ctx.prims)
         }
     }
 }
@@ -483,12 +483,12 @@ pub fn cabi_symbol(prog: &PhysMachProgram, f: &PhysMachFunction) -> String {
 
 /// `export_index(prog)[fi]`: index into `prog.exports` of the first export naming function
 /// `fi` (`u32::MAX`: none), i.e. `export_of` for every function in one O(F + E) pass.
-pub fn export_index(prog: &PhysMachProgram) -> Vec<u32> {
+fn export_index(n: usize, exports: &[(u32, u32, u32, crate::ssa::FuncId)]) -> Vec<u32> {
     let mut out: Vec<u32> = Vec::new();
-    out.resize(prog.functions.len(), u32::MAX);
+    out.resize(n, u32::MAX);
     let mut i = 0;
-    while i < prog.exports.len() {
-        let f = prog.exports[i].3 .0 as usize;
+    while i < exports.len() {
+        let f = exports[i].3 .0 as usize;
         if f < out.len() && out[f] == u32::MAX {
             out[f] = i as u32;
         }
@@ -622,8 +622,9 @@ pub struct FuncLayout {
 }
 
 /// Build symbols, StackMap/Pcln entries and the static tables once code layout is known.
-pub fn finish_program(
+fn finish_program(
     prog: &PhysMachProgram,
+    prims: PrimTable,
     target: Target,
     text: Vec<u8>,
     relocs: Vec<Relocation>,
@@ -662,7 +663,7 @@ pub fn finish_program(
     }
     stack_maps.reserve(total_sm);
     pcln.reserve(total_pc);
-    let exp = export_index(prog);
+    let exp = export_index(prog.functions.len(), &prog.exports);
     let mut xentry_offsets = Vec::new();
     xentry_offsets.resize(prog.functions.len(), 0);
     for &(index, offset, _) in xentries {
@@ -903,6 +904,7 @@ pub fn finish_program(
     });
     let literal_bss_size = emit_data_tables(
         prog,
+        prims,
         &mut rodata,
         &mut relro,
         &mut relro_relocs,
@@ -1482,8 +1484,9 @@ pub const PRIM_OP_CORE_ONLY: u32 = 0xFFFF_FFFF;
 
 /// Emits the literal image and the read-only record and primitive tables.
 #[allow(clippy::too_many_arguments)]
-pub fn emit_data_tables(
+fn emit_data_tables(
     prog: &PhysMachProgram,
+    prims: PrimTable,
     rodata: &mut Vec<u8>,
     relro: &mut Vec<u8>,
     relro_relocs: &mut Vec<Relocation>,
@@ -1616,64 +1619,7 @@ pub fn emit_data_tables(
     // payload_len, 0}, then the payload blob (offsets relative to the blob start).
     align_to(rodata, 8);
     let pt = rodata.len() as u32;
-    let mut total = 0usize;
-    fi = 0;
-    while fi < prog.functions.len() {
-        total += prog.functions[fi].prims.len();
-        fi += 1;
-    }
-    TableHeader {
-        count: total as u32,
-        extra: 0,
-    }
-    .write_to(rodata);
-    let mut blob = Vec::new();
-    let mut entries = Vec::with_capacity(total);
-    for function in &prog.functions {
-        for prim in &function.prims {
-            let off = blob.len() as u32;
-            let code = serialize_prim(prim, &mut blob);
-            entries.push(PrimTableEntry {
-                opcode: code,
-                payload_offset: off,
-                payload_len: blob.len() as u32 - off,
-                reserved: 0,
-            });
-        }
-    }
-    let mut payloads = Vec::new();
-    for (i, entry) in entries.iter_mut().enumerate() {
-        if entry.payload_len == 0 {
-            entry.payload_offset = 0;
-        } else {
-            let start = entry.payload_offset as usize;
-            let payload = &blob[start..start + entry.payload_len as usize];
-            let mut hash = 0u64;
-            for &byte in payload {
-                hash = (hash.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x517c_c1b7_2722_0a95);
-            }
-            payloads.push((hash, i));
-        }
-    }
-    payloads.sort_unstable_by_key(|&(hash, _)| hash);
-    let mut shared = Vec::new();
-    let mut previous: &[u8] = &[];
-    let mut offset = 0;
-    for (_, i) in payloads {
-        let entry = &mut entries[i];
-        let start = entry.payload_offset as usize;
-        let payload = &blob[start..start + entry.payload_len as usize];
-        if payload != previous {
-            offset = shared.len() as u32;
-            shared.extend_from_slice(payload);
-            previous = payload;
-        }
-        entry.payload_offset = offset;
-    }
-    for entry in entries {
-        entry.write_to(rodata);
-    }
-    rodata.extend_from_slice(&shared);
+    prims.write_to(rodata);
     symbols.push(DefinedSymbol {
         name: String::from(abi::SYM_PRIM_TABLE),
         section: SymSection::Rodata,
@@ -1685,21 +1631,8 @@ pub fn emit_data_tables(
     Ok(packed.storage_len)
 }
 
-/// Program-global index of the first primitive descriptor of each function.
-pub fn prim_bases(prog: &PhysMachProgram) -> Vec<u32> {
-    let mut out = Vec::with_capacity(prog.functions.len());
-    let mut acc = 0u32;
-    let mut i = 0;
-    while i < prog.functions.len() {
-        out.push(acc);
-        acc += prog.functions[i].prims.len() as u32;
-        i += 1;
-    }
-    out
-}
-
 use crate::abi_names::tables::{
-    AtomTableEntry, CodeExportEntry, OnLoadEntry, PrimTableEntry, RecordTableEntry, RecordTableField,
+    AtomTableEntry, CodeExportEntry, OnLoadEntry, RecordTableEntry, RecordTableField,
     StackMapTableEntry, StackMapTableRoot, TableHeader, CODE_OFFSET_TABLE,
     ON_LOAD_MODULE_TABLE, RECORD_DEFAULT_IMMEDIATE, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
@@ -1708,7 +1641,27 @@ use core::mem::{offset_of, size_of};
 mod literals;
 mod native;
 mod pcln;
+mod prim_table;
 mod stackmaps;
+
+pub use prim_table::PrimFixup;
+use prim_table::PrimTable;
+
+impl EncodeCtx {
+    pub fn from_parts(
+        functions: &[PhysMachFunction],
+        exports: &[(u32, u32, u32, crate::ssa::FuncId)],
+    ) -> Result<Self, CompileError> {
+        Ok(Self {
+            prims: PrimTable::build(functions)?,
+            exports: export_index(functions.len(), exports),
+        })
+    }
+
+    pub fn wide_prim_ids(&self, target: Target) -> bool {
+        target != Target::LinuxX86_64 && self.prims.needs_wide_ids()
+    }
+}
 
 /// Choose the startup descriptor version from the tables the program emits.
 pub fn program_desc_magic(program: &CompiledProgram) -> u64 {

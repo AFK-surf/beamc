@@ -547,12 +547,12 @@ fn closed_world_cas_reuses_whole_program_and_per_function_witnesses() {
         walk(d, &mut n);
         n
     };
-    // Track 9B / 11B: one segment per namespace (V3 results, IRC witnesses, backend
-    // lowering summaries, selection counts, backend code).
-    assert_eq!(files(&dir.join("packs")), 5, "one segment per pack namespace per build");
+    // One segment per namespace: V3 results, IRC witnesses, backend lowering summaries,
+    // and backend code (which includes the selected primitive descriptors).
+    assert_eq!(files(&dir.join("packs")), 4, "one segment per pack namespace per build");
     assert!(
-        files(&dir) <= 6,
-        "cold build stores the program object and five pack segments, not {} files",
+        files(&dir) <= 5,
+        "cold build stores the program object and four pack segments, not {} files",
         files(&dir)
     );
 

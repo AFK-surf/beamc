@@ -729,7 +729,7 @@ struct Prog {
     e: A64Emitter,
     relocs: Vec<Relocation>,
     func_fixups: Vec<FuncFixup>,
-    prim_base: u32,
+    prim_fixups: Vec<super::PrimFixup>,
 }
 
 /// `blr Xn`
@@ -1032,6 +1032,7 @@ fn encode_function(
     prog: &PhysMachProgram,
     f: &PhysMachFunction,
     outline: bool,
+    wide_prim_ids: bool,
 ) -> Result<FuncLayout, CompileError> {
     while p.e.buf.len() % 16 != 0 {
         p.e.w(BRK0);
@@ -1049,10 +1050,19 @@ fn encode_function(
     };
     let mut copies = cold_moves::Sites::new(f.frame_size, outline);
     let table_offsets = super::native::emit_compact_ops!(
-        &mut p.e, &mut st, f, p.prim_base, emit_op, aarch64_grow_stack,
+        &mut p.e, &mut st, f, 0, emit_op, aarch64_grow_stack,
         |e: &mut A64Emitter, st: &mut OpsState, ops: &[MachOp], i| {
-            let raises = raise_stubs::emit(e, &mut p.relocs, &mut st.sp_pcs, &ops[i..]);
-            if raises == 0 { copies.emit(e, &mut p.relocs, ops, i) } else { raises }
+            if let MachOp::PrimDesc { dst, local } = ops[i] {
+                p.prim_fixups.push(super::PrimFixup { pos: e.pos(), local });
+                e.w(movz(dst, 0, 0));
+                if wide_prim_ids {
+                    e.w(movk(dst, 0, 1));
+                }
+                1
+            } else {
+                let raises = raise_stubs::emit(e, &mut p.relocs, &mut st.sp_pcs, &ops[i..]);
+                if raises == 0 { copies.emit(e, &mut p.relocs, ops, i) } else { raises }
+            }
         }
     );
     if st.bad {
@@ -1220,25 +1230,25 @@ fn encode_xret(p: &mut Prog) -> (u32, u32) {
 }
 
 pub fn encode(prog: &PhysMachProgram, target: Target) -> Result<CompiledProgram, CompileError> {
-    let ctx = crate::encode::encode_context(prog);
+    let ctx = crate::encode::encode_context(prog)?;
     let mut codes = Vec::with_capacity(prog.functions.len());
     let mut i = 0;
     while i < prog.functions.len() {
         codes.push(crate::encode::encode_function_code(prog, &ctx, i, target)?);
         i += 1;
     }
-    assemble_code(prog, target, codes)
+    super::assemble_program(prog, ctx, target, codes)
 }
 
 /// One function on its own (see `crate::encode::FuncCode`).
 pub fn encode_function_code(
     prog: &PhysMachProgram,
     fi: usize,
-    prim_base: u32,
+    wide_prim_ids: bool,
 ) -> Result<FuncCode, CompileError> {
-    let code = encode_body(prog, fi, prim_base, true)?;
+    let code = encode_body(prog, fi, wide_prim_ids, true)?;
     if cold_pool::needs_inline(&code) {
-        encode_body(prog, fi, prim_base, false)
+        encode_body(prog, fi, wide_prim_ids, false)
     } else {
         Ok(code)
     }
@@ -1247,20 +1257,21 @@ pub fn encode_function_code(
 fn encode_body(
     prog: &PhysMachProgram,
     fi: usize,
-    prim_base: u32,
+    wide_prim_ids: bool,
     outline: bool,
 ) -> Result<FuncCode, CompileError> {
     let mut p = Prog {
         e: A64Emitter::new(),
         relocs: Vec::new(),
         func_fixups: Vec::new(),
-        prim_base,
+        prim_fixups: Vec::new(),
     };
-    let layout = encode_function(&mut p, prog, &prog.functions[fi], outline)?;
+    let layout = encode_function(&mut p, prog, &prog.functions[fi], outline, wide_prim_ids)?;
     Ok(FuncCode {
         text: p.e.buf,
         relocs: p.relocs,
         func_fixups: p.func_fixups,
+        prim_fixups: p.prim_fixups,
         sym_fixups: Vec::new(),
         layout,
         meta: crate::encode::empty_meta(),
@@ -1268,10 +1279,11 @@ fn encode_body(
 }
 
 /// Lay out the functions' code, then emit wrappers, x-entries, `beamc_xret` and the tables.
-pub fn assemble_code(
+pub(super) fn assemble_code(
     prog: &PhysMachProgram,
     target: Target,
     mut codes: Vec<FuncCode>,
+    prims: super::PrimTable,
 ) -> Result<CompiledProgram, CompileError> {
     let b = BRK0.to_le_bytes();
     let cold_calls = cold_pool::append(&mut codes)?;
@@ -1284,11 +1296,11 @@ pub fn assemble_code(
         e,
         relocs: a.relocs,
         func_fixups: a.func_fixups,
-        prim_base: 0,
+        prim_fixups: Vec::new(),
     };
     raise_stubs::resolve(&mut p.e, &mut p.relocs, &mut p.func_fixups, &mut layouts)?;
     let mut i;
-    let exp = crate::encode::export_index(prog);
+    let exp = super::export_index(prog.functions.len(), &prog.exports);
     let mut wrappers = Vec::new();
     i = 0;
     while i < prog.functions.len() {
@@ -1350,7 +1362,7 @@ pub fn assemble_code(
     }
     cold_pool::patch(&mut p.e, &islands, cold_calls)?;
     finish_program(
-        prog, target, p.e.buf, p.relocs, &layouts[..prog.functions.len()], &wrappers, &xentries, xret, metas,
+        prog, prims, target, p.e.buf, p.relocs, &layouts[..prog.functions.len()], &wrappers, &xentries, xret, metas,
     )
 }
 

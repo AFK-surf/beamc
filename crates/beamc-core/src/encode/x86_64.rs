@@ -487,7 +487,7 @@ struct Prog {
     func_fixups: Vec<FuncFixup>,
     /// `lea rip`-relative references to x-entries / `beamc_xret` (rel32 position, target).
     sym_fixups: Vec<(u32, SymRef)>,
-    prim_base: u32,
+    prim_fixups: Vec<super::PrimFixup>,
 }
 
 /// A relocation requested by `emit_ops`, named by `encode_function` (symbol names are
@@ -776,8 +776,16 @@ fn encode_function(
     };
     let mut copies = super::native::cold_copies::Sites::new(f.frame_size, &mut p.relocs);
     let table_offsets = super::native::emit_compact_ops!(
-        &mut p.e, &mut st, f, p.prim_base, emit_op, x86_grow_stack,
-        |e, st: &mut OpsState, ops, i| copies.emit(e, &mut st.sp_pcs, ops, i)
+        &mut p.e, &mut st, f, 0, emit_op, x86_grow_stack,
+        |e: &mut X86Emitter, st: &mut OpsState, ops: &[MachOp], i| {
+            if let MachOp::PrimDesc { dst, local } = ops[i] {
+                e.mov_ri(dst, 0);
+                p.prim_fixups.push(super::PrimFixup { pos: e.buf.len() as u32 - 4, local });
+                1
+            } else {
+                copies.emit(e, &mut st.sp_pcs, ops, i)
+            }
+        }
     );
     // Function assembly aligns every entry to 16 bytes. Retain its
     // original position within a 32-byte instruction decode boundary.
@@ -936,7 +944,7 @@ fn encode_xret(p: &mut Prog) -> (u32, u32) {
 }
 
 pub fn encode(prog: &PhysMachProgram) -> Result<CompiledProgram, CompileError> {
-    let ctx = crate::encode::encode_context(prog);
+    let ctx = crate::encode::encode_context(prog)?;
     let target = Target::LinuxX86_64;
     let mut codes = Vec::with_capacity(prog.functions.len());
     let mut i = 0;
@@ -944,27 +952,27 @@ pub fn encode(prog: &PhysMachProgram) -> Result<CompiledProgram, CompileError> {
         codes.push(crate::encode::encode_function_code(prog, &ctx, i, target)?);
         i += 1;
     }
-    assemble_code(prog, codes)
+    super::assemble_program(prog, ctx, target, codes)
 }
 
 /// One function on its own (see `crate::encode::FuncCode`).
 pub fn encode_function_code(
     prog: &PhysMachProgram,
     fi: usize,
-    prim_base: u32,
 ) -> Result<FuncCode, CompileError> {
     let mut p = Prog {
         e: X86Emitter::new(),
         relocs: Vec::new(),
         func_fixups: Vec::new(),
         sym_fixups: Vec::new(),
-        prim_base,
+        prim_fixups: Vec::new(),
     };
     let layout = encode_function(&mut p, prog, &prog.functions[fi])?;
     Ok(FuncCode {
         text: p.e.buf,
         relocs: p.relocs,
         func_fixups: p.func_fixups,
+        prim_fixups: p.prim_fixups,
         sym_fixups: p.sym_fixups,
         layout,
         meta: crate::encode::empty_meta(),
@@ -972,9 +980,10 @@ pub fn encode_function_code(
 }
 
 /// Lay out the functions' code, then emit wrappers, x-entries, `beamc_xret` and the tables.
-pub fn assemble_code(
+pub(super) fn assemble_code(
     prog: &PhysMachProgram,
     codes: Vec<FuncCode>,
+    prims: super::PrimTable,
 ) -> Result<CompiledProgram, CompileError> {
     let a = assemble_functions(codes, [0xCC, 0xCC, 0xCC, 0xCC]);
     let layouts = a.layouts;
@@ -986,10 +995,10 @@ pub fn assemble_code(
         relocs: a.relocs,
         func_fixups: a.func_fixups,
         sym_fixups: a.sym_fixups,
-        prim_base: 0,
+        prim_fixups: Vec::new(),
     };
     let mut i;
-    let exp = crate::encode::export_index(prog);
+    let exp = super::export_index(prog.functions.len(), &prog.exports);
     let mut wrappers = Vec::new();
     i = 0;
     while i < prog.functions.len() {
@@ -1055,6 +1064,7 @@ pub fn assemble_code(
     }
     finish_program(
         prog,
+        prims,
         Target::LinuxX86_64,
         p.e.buf,
         p.relocs,

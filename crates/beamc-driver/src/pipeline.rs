@@ -1141,12 +1141,12 @@ pub fn encode_program_par(
     target: beamc_core::Target,
 ) -> Result<beamc_core::encode::CompiledProgram, CompileError> {
     use beamc_core::encode::{assemble_program, encode_context, encode_function_code};
-    let ctx = encode_context(prog);
+    let ctx = encode_context(prog)?;
     let idx: Vec<usize> = (0..prog.functions.len()).collect();
     let coded = par_map(&idx, |_, &i| encode_function_code(prog, &ctx, i, target));
     let mut codes = Vec::with_capacity(coded.len());
     for c in coded {
         codes.push(c?);
     }
-    assemble_program(prog, target, codes)
+    assemble_program(prog, ctx, target, codes)
 }

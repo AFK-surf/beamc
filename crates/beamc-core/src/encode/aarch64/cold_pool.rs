@@ -196,6 +196,7 @@ mod tests {
             text: emitter.buf,
             relocs,
             func_fixups: Vec::new(),
+            prim_fixups: Vec::new(),
             sym_fixups: Vec::new(),
             layout: FuncLayout { start: 0, len: 4, safepoint_pcs: Vec::new() },
             meta: empty_meta(),
