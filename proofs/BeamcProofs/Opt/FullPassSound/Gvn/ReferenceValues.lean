@@ -542,10 +542,50 @@ theorem DominatesFrom.trans {Node : Type} {edge : Node → Node → Prop}
   · obtain ⟨previous, prefixPath, reachesSecond⟩ := found
     exact forcesFirst ((map_execution_path (fun step => step.1) prefixPath).tail reachesSecond)
 
-/-- A strict replacement holds at every dominated read if the original
-value and its representative agree each time the original is written.
-SSA write-site uniqueness keeps both registers unchanged after the last
-original write on the chosen activation. -/
+/-- The last committed definition and the operand that dominates it both
+retain their values at a dominated use of that definition. -/
+theorem ReferenceFunctionCode.relate_reads_after_write {program : Program} {f : ssa.SsaFunction}
+    {base originalPc representativePc : Nat} {original representative : ssa.ValId}
+    (code : ReferenceFunctionCode program f base)
+    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (originalSite : ReferenceWriteSite f base original originalPc)
+    (representativeSite : ReferenceWriteSite f base representative representativePc)
+    (isInstruction : originalPc ≠ base)
+    (repEarlier : DominatesFrom (CfgSuccessor code.cfg) base representativePc originalPc)
+    {runtime : Runtime World} {related : Option FullVal → Option FullVal → Prop}
+    (agrees : ∀ {process args callers state},
+      ReferenceRun code.cfg runtime program process args callers state →
+      state.frame.point.pc = originalPc →
+      related (state.frame.regs (Extracted.CoreToFullSsa.slot code.entry.params.val original))
+        (state.frame.regs (Extracted.CoreToFullSsa.slot code.entry.params.val representative)))
+    {process : Process World} {args : List FullVal} {callers : List Continuation} {state : State World}
+    (run : ReferenceRun code.cfg runtime program process args callers state)
+    (readAfter : DominatesFrom (CfgSuccessor code.cfg) base originalPc state.frame.point.pc) :
+    related (state.frame.regs (Extracted.CoreToFullSsa.slot code.entry.params.val original))
+      (state.frame.regs (Extracted.CoreToFullSsa.slot code.entry.params.val representative)) := by
+  have required := readAfter.resolve_left isInstruction
+  obtain ⟨previous, first, writes, priorRun, firstAt, transfer, edge, suffix⟩ :=
+    (run.last_transfer_or_avoids originalPc).resolve_right required
+  have firstRun := priorRun.take transfer edge
+  have inFunction := firstRun.functionRun.inFunction code.closed
+  have originalKept := suffix.unchanged code.closed inFunction
+    (fun inside edge avoids _ atSlot => avoids (code.write_only_at accepted fits originalSite inside edge atSlot))
+  have representativeKept := suffix.unchanged code.closed inFunction
+    (fun inside edge avoids afterRep atSlot => by
+      have atRep := code.write_only_at accepted fits representativeSite inside edge atSlot
+      by_cases same : representativePc = originalPc
+      · exact avoids (atRep.trans same)
+      have reachable : Relation.ReflTransGen (CfgSuccessor code.cfg) base originalPc := by
+        rw [← firstAt]
+        exact FunctionRun.pc_path firstRun.functionRun
+      exact operand_definition_requires_representative same reachable repEarlier readAfter
+        (atRep ▸ afterRep))
+  rw [originalKept, representativeKept]
+  exact agrees firstRun firstAt
+
+
+/-- Equality established at the original write holds at every dominated read. -/
 theorem ReferenceFunctionCode.read_alias_of_write {program : Program} {f : ssa.SsaFunction}
     {base originalPc representativePc : Nat} {original representative : ssa.ValId}
     (code : ReferenceFunctionCode program f base)
@@ -565,26 +605,9 @@ theorem ReferenceFunctionCode.read_alias_of_write {program : Program} {f : ssa.S
     (run : ReferenceRun code.cfg runtime program process args callers state)
     (readAfter : DominatesFrom (CfgSuccessor code.cfg) base originalPc state.frame.point.pc) :
     state.frame.regs (Extracted.CoreToFullSsa.slot code.entry.params.val original) =
-      state.frame.regs (Extracted.CoreToFullSsa.slot code.entry.params.val representative) := by
-  have required := readAfter.resolve_left isInstruction
-  obtain ⟨previous, first, writes, priorRun, firstAt, transfer, edge, suffix⟩ :=
-    (run.last_transfer_or_avoids originalPc).resolve_right required
-  have firstRun := priorRun.take transfer edge
-  have inFunction := firstRun.functionRun.inFunction code.closed
-  have originalKept := suffix.unchanged code.closed inFunction
-    (fun inside edge avoids _ atSlot => avoids (code.write_only_at accepted fits originalSite inside edge atSlot))
-  have representativeKept := suffix.unchanged code.closed inFunction
-    (fun inside edge avoids afterRep atSlot => by
-      have atRep := code.write_only_at accepted fits representativeSite inside edge atSlot
-      by_cases same : representativePc = originalPc
-      · exact avoids (atRep.trans same)
-      have reachable : Relation.ReflTransGen (CfgSuccessor code.cfg) base originalPc := by
-        rw [← firstAt]
-        exact FunctionRun.pc_path firstRun.functionRun
-      exact operand_definition_requires_representative same reachable repEarlier readAfter
-        (atRep ▸ afterRep))
-  exact originalKept.trans ((agrees firstRun firstAt).trans representativeKept.symm)
-
+      state.frame.regs (Extracted.CoreToFullSsa.slot code.entry.params.val representative) :=
+  code.relate_reads_after_write accepted fits originalSite representativeSite isInstruction
+    repEarlier agrees run readAfter
 
 /-- A numbered primitive can replay a cached result of another expression
 when their evaluations agree in the current registers. -/
