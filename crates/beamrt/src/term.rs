@@ -103,6 +103,8 @@ pub const HEAP_BIN_LIMIT: usize = 64;
 pub const fn header(subtag: u64, arity: usize) -> u64 {
     abi::make_header(subtag, arity as u64)
 }
+pub(crate) const TUPLE_2_HEADER: u64 = header(abi::HDR_TUPLE, 2);
+
 #[inline]
 pub const fn header_subtag(h: u64) -> u64 {
     h & abi::HDR_SUBTAG_MASK

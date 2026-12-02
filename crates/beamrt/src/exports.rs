@@ -104,7 +104,7 @@ impl Exports {
     }
 }
 
-static EXPORT_GENERATION: crate::pad::CachePadded<AtomicU64> =
+pub(crate) static EXPORT_GENERATION: crate::pad::CachePadded<AtomicU64> =
     crate::pad::CachePadded::new(AtomicU64::new(1));
 
 const EXPORT_CACHE_SIZE: usize = 1024;
@@ -178,7 +178,6 @@ static EXPORTS: RwLock<Exports> = RwLock::new(Exports {
 
 pub(crate) fn register_program_exports(code: CodeExports) {
     let mut exports = EXPORTS.write().unwrap_or_else(|e| e.into_inner());
-    fast_mfa::invalidate();
     if let Some(dynamic) = &mut exports.dynamic {
         // Preserve registration order: the installed program takes precedence over
         // earlier registrations. Subsequent explicit registrations can override it.
@@ -190,7 +189,6 @@ pub(crate) fn register_program_exports(code: CodeExports) {
 
 pub(crate) fn register_absolute_exports(entries: &[ExportTableEntry]) {
     let mut exports = EXPORTS.write().unwrap_or_else(|e| e.into_inner());
-    fast_mfa::invalidate();
     let index = Arc::make_mut(exports.dynamic.get_or_insert_with(Default::default));
     index.reserve(entries.len());
     for e in entries.iter().filter(|e| e.xentry != 0) {
@@ -202,105 +200,118 @@ pub(crate) fn register_absolute_exports(entries: &[ExportTableEntry]) {
 /// Registers a compiled export (boxed entry point) for `apply`/`spawn`.
 pub fn register_export(m: Eterm, f: Eterm, arity: u32, code: usize) {
     let mut exports = EXPORTS.write().unwrap_or_else(|e| e.into_inner());
-    fast_mfa::invalidate();
     Arc::make_mut(exports.dynamic.get_or_insert_with(Default::default))
         .insert((m.atom_id(), f.atom_id(), arity), code);
     EXPORT_GENERATION.fetch_add(1, Ordering::Release);
 }
 
 pub(crate) mod fast_mfa {
-    use super::{bif, Eterm, EXPORTS};
+    use super::{
+        lookup_target, lookup_target_miss, CallResolution, Eterm, ExportKey, EXPORT_GENERATION,
+    };
     use beamc_core::abi;
-    use std::ptr;
-    use std::sync::atomic::{AtomicPtr, Ordering};
-    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     pub(crate) const ATOM_BITS: u32 = crate::atom::MAX_ATOMS.trailing_zeros() + abi::IMMED2_SHIFT;
     pub(crate) const HASH: u64 = 0x9E37_79B9_7F4A_7C15;
+    const SLOTS: usize = 512;
+    // Only the OS-stack resolver consumes entries tagged with a BIF index.
+    // The process-stack thunk compares against the untagged MFA key.
+    const BIF: u64 = 1 << 63;
+    pub(crate) const INDEX_SHIFT: u32 = u64::BITS - SLOTS.trailing_zeros();
     const _: () = {
         assert!(crate::atom::MAX_ATOMS.is_power_of_two());
-        assert!(2 * ATOM_BITS + abi::CTX_X_MAX_ARGS.next_power_of_two().trailing_zeros() <= 64);
+        assert!(SLOTS.is_power_of_two());
+        assert!(2 * ATOM_BITS + abi::CTX_X_MAX_ARGS.next_power_of_two().trailing_zeros() < 64);
         assert!(core::mem::size_of::<Entry>().is_power_of_two());
+        assert!(core::mem::offset_of!(crate::pad::CachePadded<std::sync::atomic::AtomicU64>, 0) == 0);
     };
 
+    #[derive(Clone, Copy)]
     #[repr(C)]
     pub(crate) struct Entry {
         pub(crate) key: u64,
         pub(crate) xentry: usize,
     }
 
+    impl Entry {
+        const EMPTY: Self = Self { key: 0, xentry: 0 };
+    }
+
+    /// Owned by a normal scheduler. Only its currently executing process can
+    /// read or refill it. The generation covers every entry in the cache.
     #[repr(C)]
-    pub(crate) struct Table {
-        pub(crate) first: AtomicPtr<Entry>,
-        pub(crate) mask: usize,
+    pub(crate) struct Cache {
+        pub(crate) generation: u64,
+        pub(crate) entries: [Entry; SLOTS],
     }
 
-    static BOOT_TABLE: OnceLock<Table> = OnceLock::new();
-    pub(crate) static TABLE: AtomicPtr<Table> = AtomicPtr::new(ptr::null_mut());
+    static READY: AtomicBool = AtomicBool::new(false);
 
-    pub(super) fn invalidate() {
-        TABLE.store(ptr::null_mut(), Ordering::Release);
+    /// Cache entries only after the boot-time on-load gates have been installed.
+    pub(super) fn enable() {
+        READY.store(true, Ordering::Release);
     }
 
-    /// Publish the closed-world table after on-load gates have been installed.
-    /// All export writers hold the same lock when invalidating it. The boot
-    /// allocation stays live for readers that acquired it before invalidation.
-    pub(super) fn publish() {
-        let exports = EXPORTS.read().unwrap_or_else(|error| error.into_inner());
-        if BOOT_TABLE.get().is_some() {
-            return;
-        }
-        let (Some(code), None) = (exports.code, &exports.dynamic) else {
-            return;
-        };
-        let Some(capacity) = code.entries.len().max(1).checked_mul(2)
-            .and_then(usize::checked_next_power_of_two)
-        else {
-            return;
-        };
-        // Relative program exports normally have strictly increasing keys.
-        // Leave any other tables to the existing resolver's lookup rules.
-        if code.entries.windows(2).any(|pair| pair[0].key() >= pair[1].key()) {
-            return;
-        }
-        let table = BOOT_TABLE.get_or_init(|| build(code, capacity));
-        TABLE.store(ptr::from_ref(table).cast_mut(), Ordering::Release);
-    }
-
-    fn build(code: super::CodeExports, capacity: usize) -> Table {
-        let lifecycle_modules = [crate::atom!("erlang"), crate::atom!("init"), crate::atom!("code")];
-        let mask = capacity - 1;
-        let mut entries: Vec<_> = (0..capacity)
-            .map(|_| Entry { key: 0, xentry: 0 })
-            .collect();
-        for entry in code.entries {
-            let (module, function, arity) = entry.key();
-            let module_term = Eterm::from_atom(module);
-            if entry.xentry == 0
-                || (module | function) as usize >= crate::atom::MAX_ATOMS
-                || arity as usize >= abi::CTX_X_MAX_ARGS
-                || lifecycle_modules.contains(&module_term)
-                || !crate::on_load::is_available(module_term)
-                || bif::lookup_atoms(module, function, arity as usize).is_some()
-            {
-                continue;
+    impl Cache {
+        pub(crate) const fn new() -> Self {
+            Self {
+                generation: 0,
+                entries: [Entry::EMPTY; SLOTS],
             }
-            let key = module_term.0
-                | (Eterm::from_atom(function).0 << ATOM_BITS)
-                | (u64::from(arity) << (2 * ATOM_BITS));
-            let mut index = ((key.wrapping_mul(HASH) >> 32) as usize ^ arity as usize) & mask;
-            while entries[index].key != 0 {
-                index = (index + 1) & mask;
+        }
+
+        pub(super) fn resolve(
+            &mut self,
+            m: Eterm,
+            f: Eterm,
+            arity: u64,
+            key: ExportKey,
+        ) -> CallResolution {
+            if (m.0 | f.0) >> ATOM_BITS != 0 || !READY.load(Ordering::Acquire) {
+                return lookup_target::<true>(key).1;
             }
-            entries[index] = Entry {
-                key,
-                xentry: code.base + entry.xentry as usize,
+
+            let generation = EXPORT_GENERATION.load(Ordering::Acquire);
+            let packed = m.0 | (f.0 << ATOM_BITS) | (arity << (2 * ATOM_BITS));
+            let index = (packed.wrapping_mul(HASH) >> INDEX_SHIFT) as usize;
+            let entry = self.entries[index];
+            if self.generation == generation {
+                if entry.key == packed {
+                    return CallResolution::Export(entry.xentry);
+                }
+                if entry.key == (packed | BIF) {
+                    return CallResolution::Bif(entry.xentry);
+                }
+            }
+
+            let (generation, target) = lookup_target_miss::<true>(key, generation);
+            let entry = match target {
+                CallResolution::Bif(index) => Entry {
+                    key: packed | BIF,
+                    xentry: index,
+                },
+                CallResolution::Export(xentry)
+                    if xentry != 0
+                        && m != crate::atom!("erlang")
+                        && m != crate::atom!("init")
+                        && m != crate::atom!("code")
+                        && crate::on_load::is_available(m) =>
+                {
+                    Entry { key: packed, xentry }
+                }
+                _ => return target,
             };
+            if generation == EXPORT_GENERATION.load(Ordering::Acquire) {
+                if self.generation != generation {
+                    self.entries.fill(Entry::EMPTY);
+                    self.generation = generation;
+                }
+                self.entries[index] = entry;
+            }
+            target
         }
-        let first = Box::leak(entries.into_boxed_slice()).as_mut_ptr();
-        Table { first: AtomicPtr::new(first), mask }
     }
-
 }
 
 pub fn lookup_export(m: Eterm, f: Eterm, arity: u32) -> Option<usize> {
@@ -311,13 +322,13 @@ pub fn lookup_export(m: Eterm, f: Eterm, arity: u32) -> Option<usize> {
 }
 
 fn lookup_export_key(key: ExportKey) -> Option<usize> {
-    match lookup_target::<false>(key) {
+    match lookup_target::<false>(key).1 {
         CallResolution::Export(code) => Some(code),
         _ => None,
     }
 }
 
-fn lookup_target<const WITH_BIFS: bool>(key: ExportKey) -> CallResolution {
+fn lookup_target<const WITH_BIFS: bool>(key: ExportKey) -> (u64, CallResolution) {
     let generation = EXPORT_GENERATION.load(Ordering::Acquire);
     EXPORT_CACHE
         .try_with(|cache| {
@@ -327,7 +338,7 @@ fn lookup_target<const WITH_BIFS: bool>(key: ExportKey) -> CallResolution {
                 && entry.key == key
                 && entry.with_bifs == WITH_BIFS
             {
-                return entry.target;
+                return (generation, entry.target);
             }
             let (generation, target) = lookup_target_miss::<WITH_BIFS>(key, generation);
             slot.set(CachedExport {
@@ -336,9 +347,9 @@ fn lookup_target<const WITH_BIFS: bool>(key: ExportKey) -> CallResolution {
                 target,
                 with_bifs: WITH_BIFS,
             });
-            target
+            (generation, target)
         })
-        .unwrap_or_else(|_| lookup_target_miss::<WITH_BIFS>(key, generation).1)
+        .unwrap_or_else(|_| lookup_target_miss::<WITH_BIFS>(key, generation))
 }
 
 #[cold]
@@ -882,7 +893,13 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
                 }
             }
         }
-        return match lookup_target::<true>(key) {
+        // SAFETY: The normal scheduler publishes its cache only
+        // while this process is executing on its thread.
+        let resolution = match unsafe { p.fast_mfa_cache.as_mut() } {
+            Some(cache) => cache.resolve(m, f, arity, key),
+            None => lookup_target::<true>(key).1,
+        };
+        return match resolution {
             CallResolution::Bif(idx) => run_bif_xregs(p, idx, arity as usize),
             CallResolution::Export(code) => {
                 if crate::on_load::is_available(m) {
@@ -1676,7 +1693,7 @@ pub unsafe extern "C" fn beamrt_entry_main(
         eprintln!("beamrt: cannot load an OTP NIF library: {}", e.text());
         return 2;
     }
-    fast_mfa::publish();
+    fast_mfa::enable();
     crate::code_reg::init();
     let args: Vec<String> = (1..argc.max(0) as usize)
         .map(|i| {

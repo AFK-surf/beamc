@@ -927,13 +927,13 @@ unsafe extern "C" fn return_to_compiled() {
 }
 
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
-macro_rules! mfa_table_address {
-    () => { "adrp x9, {table}@PAGE\nadd x9, x9, {table}@PAGEOFF" };
+macro_rules! mfa_generation_address {
+    () => { "adrp x9, {generation}@PAGE\nadd x9, x9, {generation}@PAGEOFF" };
 }
 
 #[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
-macro_rules! mfa_table_address {
-    () => { "adrp x9, {table}\nadd x9, x9, :lo12:{table}" };
+macro_rules! mfa_generation_address {
+    () => { "adrp x9, {generation}\nadd x9, x9, :lo12:{generation}" };
 }
 
 macro_rules! compiled_thunks {
@@ -1123,7 +1123,125 @@ macro_rules! compiled_thunks {
         }
     };
     (@callee $name:ident, exports::beamrt_bif_cmp) => {
-        compiled_thunks!(@os $name, crate::exports::cmp_impl);
+        compiled_thunks!(@os_body [] cmp_on_os, crate::exports::cmp_impl);
+
+        /// Reject unequal exact comparisons of short tuples on the process stack.
+        ///
+        /// # Safety
+        /// Requires the compiled BEAM ABI and valid tagged comparison operands.
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $name() {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "test rcx, rcx",
+                "jz 5f",
+                "cmp rsi, rdx",
+                "je 4f",
+                "mov eax, esi",
+                "and eax, {primary}",
+                "cmp eax, {boxed}",
+                "jne 5f",
+                "cmp qword ptr [rsi - {boxed}], {tuple2}",
+                "jne 5f",
+                "mov eax, edx",
+                "and eax, {primary}",
+                "cmp eax, {boxed}",
+                "jne 5f",
+                "cmp qword ptr [rdx - {boxed}], {tuple2}",
+                "jne 3f",
+                "mov r8, [rsi + {first}]",
+                "mov r9, [rdx + {first}]",
+                "cmp r8, r9",
+                "je 5f",
+                "mov eax, r8d",
+                "and eax, {primary}",
+                "cmp eax, {immed}",
+                "je 2f",
+                "mov r8, r9",
+                "mov eax, r8d",
+                "and eax, {primary}",
+                "cmp eax, {immed}",
+                "jne 5f",
+                "2:",
+                // Only exclude word-only immediates. The resolver handles the
+                // equivalent external encodings of local pids and ports.
+                "and r8d, {immed2}",
+                "cmp r8d, {pid}",
+                "je 5f",
+                "cmp r8d, {port}",
+                "je 5f",
+                "3:",
+                "mov eax, 1",
+                "ret",
+                "4:",
+                "xor eax, eax",
+                "ret",
+                "5:",
+                "jmp {slow}",
+                primary = const abi::TAG_PRIMARY_MASK,
+                boxed = const abi::TAG_PRIMARY_BOXED,
+                immed = const abi::TAG_PRIMARY_IMMED,
+                immed2 = const abi::TAG_IMMED2_MASK,
+                pid = const abi::TAG_PID,
+                port = const abi::TAG_PORT,
+                tuple2 = const crate::term::TUPLE_2_HEADER,
+                first = const core::mem::size_of::<u64>() - abi::TAG_PRIMARY_BOXED as usize,
+                slow = sym cmp_on_os,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                "cbz x3, 5f",
+                "cmp x1, x2",
+                "b.eq 4f",
+                "and x9, x1, #{primary}",
+                "cmp x9, #{boxed}",
+                "b.ne 5f",
+                "ldur x9, [x1, #-{boxed}]",
+                "cmp x9, #{tuple2}",
+                "b.ne 5f",
+                "and x10, x2, #{primary}",
+                "cmp x10, #{boxed}",
+                "b.ne 5f",
+                "ldur x10, [x2, #-{boxed}]",
+                "cmp x10, #{tuple2}",
+                "b.ne 3f",
+                "ldur x9, [x1, #{first}]",
+                "ldur x10, [x2, #{first}]",
+                "cmp x9, x10",
+                "b.eq 5f",
+                "and x11, x9, #{primary}",
+                "cmp x11, #{immed}",
+                "b.eq 2f",
+                "mov x9, x10",
+                "and x11, x9, #{primary}",
+                "cmp x11, #{immed}",
+                "b.ne 5f",
+                "2:",
+                "and x9, x9, #{immed2}",
+                "cmp x9, #{pid}",
+                "b.eq 5f",
+                "cmp x9, #{port}",
+                "b.eq 5f",
+                "3:",
+                "mov x0, #1",
+                "ret",
+                "4:",
+                "mov x0, xzr",
+                "ret",
+                "5:",
+                "b {slow}",
+                primary = const abi::TAG_PRIMARY_MASK,
+                boxed = const abi::TAG_PRIMARY_BOXED,
+                immed = const abi::TAG_PRIMARY_IMMED,
+                immed2 = const abi::TAG_IMMED2_MASK,
+                pid = const abi::TAG_PID,
+                port = const abi::TAG_PORT,
+                tuple2 = const crate::term::TUPLE_2_HEADER,
+                first = const core::mem::size_of::<u64>() - abi::TAG_PRIMARY_BOXED as usize,
+                slow = sym cmp_on_os,
+            );
+        }
     };
     (@callee $name:ident, bif_fast::apply_mfa) => {
         compiled_thunks!(@os_body [] apply_mfa_on_os, crate::bif_fast::apply_mfa);
@@ -1148,9 +1266,10 @@ macro_rules! compiled_thunks {
                 "jae 4f",
                 "mov rax, rsi",
                 "or rax, rdx",
+                "jz 4f",
                 "shr rax, {atom_bits}",
                 "jnz 4f",
-                "mov r8, [rip + {table}]",
+                "mov r8, [rdi + {cache_ptr}]",
                 "test r8, r8",
                 "jz 4f",
                 "mov r9, rdx",
@@ -1161,22 +1280,14 @@ macro_rules! compiled_thunks {
                 "or r9, r10",
                 "movabs r10, {hash}",
                 "imul r10, r9",
-                "shr r10, 32",
-                "xor r10, rcx",
-                "mov r11, [r8 + {mask}]",
-                "mov r8, [r8 + {first}]",
-                "2:",
-                "and r10, r11",
-                "mov rax, r10",
-                "shl rax, {entry_shift}",
-                "add rax, r8",
+                "shr r10, {index_shift}",
+                "mov r11, [rip + {generation}]",
+                "cmp r11, [r8 + {cached_generation}]",
+                "jne 4f",
+                "shl r10, {entry_shift}",
+                "lea rax, [r8 + r10 + {entries}]",
                 "cmp [rax + {key}], r9",
-                "je 3f",
-                "inc r10",
-                "cmp qword ptr [rax + {key}], 0",
-                "jne 2b",
-                "jmp 4f",
-                "3:",
+                "jne 4f",
                 "mov rax, [rax + {xentry}]",
                 "mov r10, [rdi + {nif_modules}]",
                 "mov r11, rsi",
@@ -1192,14 +1303,16 @@ macro_rules! compiled_thunks {
                 atom_bits = const crate::exports::fast_mfa::ATOM_BITS,
                 arity_shift = const 2 * crate::exports::fast_mfa::ATOM_BITS,
                 hash = const crate::exports::fast_mfa::HASH,
-                first = const core::mem::offset_of!(crate::exports::fast_mfa::Table, first),
-                mask = const core::mem::offset_of!(crate::exports::fast_mfa::Table, mask),
+                entries = const core::mem::offset_of!(crate::exports::fast_mfa::Cache, entries),
+                cached_generation = const core::mem::offset_of!(crate::exports::fast_mfa::Cache, generation),
+                cache_ptr = const core::mem::offset_of!(crate::process::Process, fast_mfa_cache),
+                index_shift = const crate::exports::fast_mfa::INDEX_SHIFT,
                 entry_shift = const core::mem::size_of::<crate::exports::fast_mfa::Entry>().trailing_zeros(),
                 key = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, key),
                 xentry = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, xentry),
                 nif_modules = const core::mem::offset_of!(crate::process::Process, nif_modules),
                 atom_shift = const abi::IMMED2_SHIFT,
-                table = sym crate::exports::fast_mfa::TABLE,
+                generation = sym crate::exports::EXPORT_GENERATION,
                 slow = sym apply_mfa_on_os,
             );
             #[cfg(target_arch = "aarch64")]
@@ -1212,11 +1325,16 @@ macro_rules! compiled_thunks {
                 "cmp x3, #{max_args}",
                 "b.hs 4f",
                 "orr x9, x1, x2",
+                "cbz x9, 4f",
                 "lsr x9, x9, #{atom_bits}",
                 "cbnz x9, 4f",
-                mfa_table_address!(),
+                "ldr x12, [x0, #{cache_ptr}]",
+                "cbz x12, 4f",
+                mfa_generation_address!(),
                 "ldar x9, [x9]",
-                "cbz x9, 4f",
+                "ldr x11, [x12, #{cached_generation}]",
+                "cmp x11, x9",
+                "b.ne 4f",
                 "orr x10, x1, x2, lsl #{atom_bits}",
                 "orr x10, x10, x3, lsl #{arity_shift}",
                 "movz x11, #{hash0}",
@@ -1224,19 +1342,12 @@ macro_rules! compiled_thunks {
                 "movk x11, #{hash2}, lsl #32",
                 "movk x11, #{hash3}, lsl #48",
                 "mul x11, x10, x11",
-                "eor x11, x3, x11, lsr #32",
-                "ldr x12, [x9, #{mask}]",
-                "ldr x9, [x9, #{first}]",
-                "2:",
-                "and x11, x11, x12",
+                "lsr x11, x11, #{index_shift}",
+                "add x9, x12, #{entries}",
                 "add x13, x9, x11, lsl #{entry_shift}",
                 "ldr x14, [x13, #{key}]",
                 "cmp x14, x10",
-                "b.eq 3f",
-                "add x11, x11, #1",
-                "cbnz x14, 2b",
-                "b 4f",
-                "3:",
+                "b.ne 4f",
                 "ldr x10, [x0, #{nif_modules}]",
                 "lsr x9, x1, #{word_shift}",
                 "add x10, x10, x9, lsl #3",
@@ -1257,15 +1368,17 @@ macro_rules! compiled_thunks {
                 hash1 = const (crate::exports::fast_mfa::HASH >> 16) as u16,
                 hash2 = const (crate::exports::fast_mfa::HASH >> 32) as u16,
                 hash3 = const (crate::exports::fast_mfa::HASH >> 48) as u16,
-                first = const core::mem::offset_of!(crate::exports::fast_mfa::Table, first),
-                mask = const core::mem::offset_of!(crate::exports::fast_mfa::Table, mask),
+                entries = const core::mem::offset_of!(crate::exports::fast_mfa::Cache, entries),
+                cached_generation = const core::mem::offset_of!(crate::exports::fast_mfa::Cache, generation),
+                cache_ptr = const core::mem::offset_of!(crate::process::Process, fast_mfa_cache),
+                index_shift = const crate::exports::fast_mfa::INDEX_SHIFT,
                 entry_shift = const core::mem::size_of::<crate::exports::fast_mfa::Entry>().trailing_zeros(),
                 key = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, key),
                 xentry = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, xentry),
                 nif_modules = const core::mem::offset_of!(crate::process::Process, nif_modules),
                 atom_shift = const abi::IMMED2_SHIFT,
                 word_shift = const abi::IMMED2_SHIFT + u64::BITS.trailing_zeros(),
-                table = sym crate::exports::fast_mfa::TABLE,
+                generation = sym crate::exports::EXPORT_GENERATION,
                 slow = sym apply_mfa_on_os,
             );
         }
