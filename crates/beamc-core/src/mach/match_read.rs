@@ -31,6 +31,10 @@ impl Read {
         }
     }
 
+    pub(super) fn is_utf8(self) -> bool {
+        self.ascii
+    }
+
     pub(super) fn needs_value_check(self) -> bool {
         self.ascii || self.bits == 64
     }

@@ -8694,6 +8694,7 @@ pub fn live_in_contains(lv: &Liveness, b: usize, v: ValId) -> bool {
 
 mod binary_part;
 mod flatmap;
+mod byte_scan;
 mod heap_match;
 mod hot_path;
 mod inline_bif;
@@ -8717,6 +8718,7 @@ fn select_block(s: &mut Sel, b: usize) -> Result<(), CompileError> {
     let fused = s.plan.fused[b];
     s.bs_bound = entry_bs_bound(s, b);
     s.heap_context = None;
+    byte_scan::select(s, b)?;
     let mut k = 0;
     while k < blk.instrs.len() {
         s.cur_k = k;

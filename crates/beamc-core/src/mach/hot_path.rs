@@ -129,29 +129,7 @@ pub(super) fn heap_bs_context(s: &mut Sel, value: ValId, slow: u32) -> Result<u8
     Ok(c)
 }
 
-fn heap_bs_read(
-    s: &mut Sel,
-    c: u8,
-    dst: ValId,
-    args: &[ValId],
-    read: Read,
-    exhausted: u32,
-    slow: u32,
-) -> Result<(), CompileError> {
-    let t = s.ri.s0;
-    let base = call_scratch(s, args, &[])?;
-    let pos_off = boxed_word_offset(SUB_BIN_OFFSET);
-    let rem_off = boxed_word_offset(SUB_BIN_SIZE);
-    let bits = read.bits as i32;
-
-    emit(s, MachOp::Load { dst: t, base: c, off: rem_off });
-    emit(s, MachOp::CmpRI { a: t, imm: bits });
-    emit(s, MachOp::Jcc { cond: Cond::Ult, label: exhausted });
-    emit(s, MachOp::Load { dst: t, base: c, off: pos_off });
-    emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: 7 });
-    emit(s, MachOp::CmpRI { a: t, imm: 0 });
-    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
-
+pub(super) fn heap_bs_direct_data(s: &mut Sel, c: u8, base: u8, t: u8, slow: u32) {
     // Direct bases have zero underlying bit offset. Sub-binary chains and any
     // other representation use the generic matching path.
     emit(s, MachOp::Load { dst: base, base: c, off: boxed_word_offset(SUB_BIN_ORIG) });
@@ -170,6 +148,33 @@ fn heap_bs_read(
     emit(s, MachOp::Load { dst: base, base, off: boxed_word_offset(REFC_BIN_BLOB) });
     emit(s, MachOp::Load { dst: base, base, off: RC_BINARY_DATA_OFFSET });
     emit(s, MachOp::Label(data));
+}
+
+fn heap_bs_read(
+    s: &mut Sel,
+    c: u8,
+    dst: ValId,
+    args: &[ValId],
+    read: Read,
+    exhausted: u32,
+    slow: u32,
+) -> Result<(), CompileError> {
+    let t = s.ri.s0;
+    let base = call_scratch(s, args, &[])?;
+    let utf8 = read.is_utf8();
+    let pos_off = boxed_word_offset(SUB_BIN_OFFSET);
+    let rem_off = boxed_word_offset(SUB_BIN_SIZE);
+    let bits = read.bits as i32;
+
+    emit(s, MachOp::Load { dst: t, base: c, off: rem_off });
+    emit(s, MachOp::CmpRI { a: t, imm: bits });
+    emit(s, MachOp::Jcc { cond: Cond::Ult, label: exhausted });
+    emit(s, MachOp::Load { dst: t, base: c, off: pos_off });
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: 7 });
+    emit(s, MachOp::CmpRI { a: t, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+
+    heap_bs_direct_data(s, c, base, t, slow);
 
     emit(s, MachOp::Load { dst: t, base: c, off: pos_off });
     // Valid binary offsets are below MATCH_CTX_FLAG. Clear the flag and turn
@@ -177,8 +182,9 @@ fn heap_bs_read(
     let clear = 64 - MATCH_CTX_FLAG_BIT;
     emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: t, amt: clear });
     emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: t, amt: clear + 3 });
+    let multibyte = if utf8 { new_label(s) } else { slow };
     read.load(s, base, base, t);
-    read.check_value(s, base, t, slow);
+    read.check_value(s, base, t, multibyte);
 
     emit(s, MachOp::Load { dst: t, base: c, off: pos_off });
     emit(s, MachOp::AluRI { op: AluOp::Add, dst: t, imm: bits });
@@ -187,7 +193,20 @@ fn heap_bs_read(
     emit(s, MachOp::AluRI { op: AluOp::Sub, dst: t, imm: bits });
     emit(s, MachOp::Store { src: t, base: c, off: rem_off });
     match_read::tag_small(s, base);
-    put(s, dst, base)
+    put(s, dst, base)?;
+    if utf8 {
+        let done = new_label(s);
+        emit(s, MachOp::Label(done));
+        let was_cold = s.in_cold;
+        s.in_cold = true;
+        emit(s, MachOp::Label(multibyte));
+        super::heap_match::read_utf8_tail(s, c, t, base, args, slow)?;
+        match_read::tag_small(s, base);
+        put(s, dst, base)?;
+        emit(s, MachOp::Jmp { label: done });
+        s.in_cold = was_cold;
+    }
+    Ok(())
 }
 
 fn heap_bs_set_position(s: &mut Sel, c: u8, val: ValId, slow: u32) -> Result<(), CompileError> {

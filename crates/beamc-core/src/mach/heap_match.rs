@@ -7,7 +7,10 @@ use super::hot_path::{
 };
 use super::match_segment::{self, Size, COPY_BITS};
 use crate::abi::{SMALL_SHIFT, TAG_PRIMARY_MASK, TAG_SMALL, TAG_SMALL_MASK};
-use crate::abi_names::term_layout::{MATCH_CTX_FLAG, MATCH_CTX_FLAG_BIT, SUB_BIN_OFFSET, SUB_BIN_ORIG, SUB_BIN_SIZE, SUB_BIN_WORDS};
+use crate::abi_names::term_layout::{
+    HEAP_BIN_DATA, MATCH_CTX_FLAG, MATCH_CTX_FLAG_BIT, RC_BINARY_DATA_OFFSET, REFC_BIN_BLOB,
+    SUB_BIN_OFFSET, SUB_BIN_ORIG, SUB_BIN_SIZE, SUB_BIN_WORDS,
+};
 use crate::ssa::BsKind;
 
 /// Resume a context in place, or allocate one from a validated bitstring.
@@ -144,6 +147,110 @@ pub(super) fn select(
     }
     emit_prim_slow(s, dsts, op, args, fail, slow, done)?;
     Ok(true)
+}
+
+/// Decode the non-ASCII case for a byte-aligned heap context with direct
+/// backing storage. The caller has proved one byte is available. Until all
+/// checks pass, leave the context unchanged so the existing fallback can
+/// produce exactly the same match failure.
+pub(super) fn read_utf8_tail(
+    s: &mut Sel,
+    ctx: u8,
+    index: u8,
+    value: u8,
+    args: &[ValId],
+    slow: u32,
+) -> Result<(), CompileError> {
+    let base = call_scratch(s, args, &[value])?;
+    let count = call_scratch(s, args, &[base, value])?;
+    let temp = call_scratch(s, args, &[base, value, count])?;
+    let two = new_label(s);
+    let three = new_label(s);
+    let twice = new_label(s);
+    let once = new_label(s);
+    let wide = new_label(s);
+    let valid = new_label(s);
+    // The initial read already validated this direct origin. Reload its
+    // data address only on the multibyte path so the ASCII code keeps its
+    // original register assignment.
+    let refc = new_label(s);
+    let address = new_label(s);
+    emit(s, MachOp::Load { dst: base, base: ctx, off: boxed_word_offset(SUB_BIN_ORIG) });
+    emit(s, MachOp::Load { dst: temp, base, off: boxed_word_offset(0) });
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: temp, imm: HDR_SUBTAG_MASK as i32 });
+    emit(s, MachOp::CmpRI { a: temp, imm: HDR_HEAP_BIN as i32 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: refc });
+    emit(s, MachOp::Lea { dst: base, base, off: boxed_word_offset(HEAP_BIN_DATA) });
+    emit(s, MachOp::Jmp { label: address });
+    emit(s, MachOp::Label(refc));
+    emit(s, MachOp::Load { dst: base, base, off: boxed_word_offset(REFC_BIN_BLOB) });
+    emit(s, MachOp::Load { dst: base, base, off: RC_BINARY_DATA_OFFSET });
+    emit(s, MachOp::Label(address));
+    emit(s, MachOp::CmpRI { a: value, imm: 0xc2 });
+    emit(s, MachOp::Jcc { cond: Cond::Ult, label: slow });
+    emit(s, MachOp::CmpRI { a: value, imm: 0xe0 });
+    emit(s, MachOp::Jcc { cond: Cond::Ult, label: two });
+    emit(s, MachOp::CmpRI { a: value, imm: 0xf0 });
+    emit(s, MachOp::Jcc { cond: Cond::Ult, label: three });
+    emit(s, MachOp::CmpRI { a: value, imm: 0xf4 });
+    emit(s, MachOp::Jcc { cond: Cond::Ugt, label: slow });
+    utf8_prefix(s, ctx, value, count, temp, 4, slow);
+    utf8_continuation(s, value, base, index, temp, slow);
+    emit(s, MachOp::Jmp { label: twice });
+
+    emit(s, MachOp::Label(three));
+    utf8_prefix(s, ctx, value, count, temp, 3, slow);
+    emit(s, MachOp::Label(twice));
+    utf8_continuation(s, value, base, index, temp, slow);
+    emit(s, MachOp::Jmp { label: once });
+
+    emit(s, MachOp::Label(two));
+    utf8_prefix(s, ctx, value, count, temp, 2, slow);
+    emit(s, MachOp::Label(once));
+    utf8_continuation(s, value, base, index, temp, slow);
+    emit(s, MachOp::CmpRI { a: count, imm: 16 });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: valid });
+    emit(s, MachOp::CmpRI { a: count, imm: 24 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: wide });
+
+    // Exclude overlong encodings and surrogate code points.
+    emit(s, MachOp::CmpRI { a: value, imm: 0x800 });
+    emit(s, MachOp::Jcc { cond: Cond::Ult, label: slow });
+    emit(s, MachOp::CmpRI { a: value, imm: 0xd800 });
+    emit(s, MachOp::Jcc { cond: Cond::Ult, label: valid });
+    emit(s, MachOp::CmpRI { a: value, imm: 0xdfff });
+    emit(s, MachOp::Jcc { cond: Cond::Ule, label: slow });
+    emit(s, MachOp::Jmp { label: valid });
+
+    emit(s, MachOp::Label(wide));
+    emit(s, MachOp::CmpRI { a: value, imm: 0x10000 });
+    emit(s, MachOp::Jcc { cond: Cond::Ult, label: slow });
+    emit(s, MachOp::CmpRI { a: value, imm: 0x10ffff });
+    emit(s, MachOp::Jcc { cond: Cond::Ugt, label: slow });
+    emit(s, MachOp::Label(valid));
+    emit(s, MachOp::Load { dst: index, base: ctx, off: boxed_word_offset(SUB_BIN_OFFSET) });
+    emit(s, MachOp::Load { dst: temp, base: ctx, off: boxed_word_offset(SUB_BIN_SIZE) });
+    advance_ctx(s, ctx, index, temp, count);
+    Ok(())
+}
+
+fn utf8_prefix(s: &mut Sel, ctx: u8, value: u8, count: u8, temp: u8, bytes: u8, slow: u32) {
+    let bits = i32::from(bytes) * 8;
+    emit(s, MachOp::Load { dst: temp, base: ctx, off: boxed_word_offset(SUB_BIN_SIZE) });
+    emit(s, MachOp::CmpRI { a: temp, imm: bits });
+    emit(s, MachOp::Jcc { cond: Cond::Ult, label: slow });
+    emit(s, MachOp::MovRI { dst: count, imm: bits as u64 });
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: value, imm: 0x7f >> bytes });
+}
+
+fn utf8_continuation(s: &mut Sel, value: u8, base: u8, index: u8, temp: u8, slow: u32) {
+    emit(s, MachOp::AluRI { op: AluOp::Add, dst: index, imm: 1 });
+    emit(s, MachOp::LoadIdx { dst: temp, base, index, size: 1 });
+    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: temp, imm: 0x80 });
+    emit(s, MachOp::CmpRI { a: temp, imm: 0x3f });
+    emit(s, MachOp::Jcc { cond: Cond::Ugt, label: slow });
+    emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: value, amt: 6 });
+    emit(s, MachOp::AluRR { op: AluOp::Or, dst: value, src: temp });
 }
 
 fn advance_ctx(s: &mut Sel, ctx: u8, pos: u8, remaining: u8, count: u8) {

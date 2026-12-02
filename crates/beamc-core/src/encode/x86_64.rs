@@ -774,9 +774,15 @@ fn encode_function(
         sym_fixups: Vec::new(),
         bad: false,
     };
+    let mut copies = super::native::cold_copies::Sites::new(f.frame_size, &mut p.relocs);
     let table_offsets = super::native::emit_compact_ops!(
-        &mut p.e, &mut st, f, p.prim_base, emit_op, x86_grow_stack
+        &mut p.e, &mut st, f, p.prim_base, emit_op, x86_grow_stack,
+        |e, st: &mut OpsState, ops, i| copies.emit(e, &mut st.sp_pcs, ops, i)
     );
+    // Function assembly aligns every entry to 16 bytes. Retain its
+    // original position within a 32-byte instruction decode boundary.
+    let padding = copies.saved % 32;
+    p.e.buf.resize(p.e.buf.len() + padding, 0xcc);
     if st.bad {
         return Err(enc_err("x86-64: undefined or out-of-range label"));
     }
@@ -1008,6 +1014,7 @@ pub fn assemble_code(
         i += 1;
     }
     let xret = encode_xret(&mut p);
+    super::native::cold_copies::resolve(&mut p.e, &mut p.relocs)?;
     let mut bad = false;
     i = 0;
     while i < p.func_fixups.len() {

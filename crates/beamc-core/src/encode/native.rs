@@ -10,6 +10,8 @@ use crate::mach::{MachOp, RtSym, NO_SAFEPOINT};
 use super::{enc_err, patch_u32, FuncFixup, RelocKind, Relocation};
 use crate::CompileError;
 
+pub(super) mod cold_copies;
+
 fn thunk_call(sym: NativeThunk, safepoint: u32) -> MachOp {
     MachOp::CallFunc {
         func: sym.func_id(),
@@ -39,7 +41,7 @@ pub(super) fn aarch64_grow_stack(frame: u32) -> [MachOp; 3] {
 // Ordinary operations retain the original slice and its lookahead for
 // AArch64 move fusion. Only the lowered call itself needs temporary storage.
 macro_rules! emit_compact_ops {
-    ($e:expr, $st:expr, $f:expr, $prim_base:expr, $emit:ident, $grow:ident) => {{
+    ($e:expr, $st:expr, $f:expr, $prim_base:expr, $emit:ident, $grow:ident $(, $before:expr)?) => {{
         use $crate::encode::native::{runtime_call, $grow};
 
         let ops = &$f.ops;
@@ -47,6 +49,13 @@ macro_rules! emit_compact_ops {
         let mut table_offsets = Vec::with_capacity(tables.len());
         let mut i = 0;
         while i < ops.len() {
+            $(
+                let consumed = ($before)($e, $st, ops, i);
+                if consumed != 0 {
+                    i += consumed;
+                    continue;
+                }
+            )?
             match ops[i] {
                 MachOp::Label(label)
                     if tables.get(table_offsets.len()).is_some_and(|table| table.dispatch == label) =>
