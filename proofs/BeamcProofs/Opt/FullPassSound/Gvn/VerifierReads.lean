@@ -10,7 +10,7 @@ open Extracted
 open Extracted.CoreToFullSsa (operand slot)
 open BeamcProofs.Ssa (bind_eq_ok push_ok deref_val)
 
-private theorem verifier_append_operands {initial input output : alloc.vec.Vec ssa.ValId}
+theorem verifier_append_operands {initial input output : alloc.vec.Vec ssa.ValId}
     (computed : alloc.vec.Vec.extend_from_slice ssa.ValId.Insts.CoreCloneClone initial input.deref = ok output) :
     output.val = initial.val ++ input.val := by
   unfold alloc.vec.Vec.extend_from_slice at computed
@@ -111,7 +111,7 @@ local elab "simplifyLoweredGoal" helper:ident : tactic => do
   let decl := mkIdent (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
   evalTactic (← `(tactic| simp only [$decl:ident]))
 
-private theorem reference_bind_success (p : Option α) (next : α → Option β) (result : β) :
+theorem reference_bind_success (p : Option α) (next : α → Option β) (result : β) :
     (do let value ← p; next value : Option β) = some result ↔
       ∃ value, p = some value ∧ next value = some result := by
   cases p <;> simp

@@ -15,6 +15,7 @@ private theorem set_def_records_fresh {before after : ssa.verify.Defs}
     (recorded : ssa.verify.set_def before value node pos = ok (true, after))
     (notSentinel : node ≠ ssa.verify.NONE) :
     ¬DefinitionRecorded before value ∧
+      after.node.val.length = before.node.val.length ∧
       ∀ old, DefinitionRecorded after old ↔ old = value ∨ DefinitionRecorded before old := by
   unfold ssa.verify.set_def at recorded
   simp only [lift, bind_ok] at recorded
@@ -40,7 +41,7 @@ private theorem set_def_records_fresh {before after : ssa.verify.Defs}
   have fresh : ¬DefinitionRecorded before value := by
     intro ⟨prior, atPrior, nonempty⟩
     exact nonempty (Option.some.inj (atPrior.symm.trans atValue))
-  refine ⟨fresh, fun test => ?_⟩
+  refine ⟨fresh, by simp only [alloc.vec.Vec.set_val_eq, List.length_set], fun test => ?_⟩
   by_cases same : test = value
   · subst test
     have updated : (before.node.set (UScalar.cast .Usize value) node).val[value.val]? = some node := by
@@ -56,11 +57,11 @@ private theorem set_defs_records_unique {before after : ssa.verify.Defs}
     {values : Slice ssa.ValId} {node : Std.U32} {pos : Std.I64}
     (recorded : ssa.verify.set_defs before values node pos = ok (true, after))
     (notSentinel : node ≠ ssa.verify.NONE) :
-    values.val.Nodup ∧
+    values.val.Nodup ∧ after.node.val.length = before.node.val.length ∧
       (∀ value ∈ values.val, ¬DefinitionRecorded before value) ∧
       (∀ value, DefinitionRecorded after value ↔ value ∈ values.val ∨ DefinitionRecorded before value) := by
   let records (current : ssa.verify.Defs) (processed : List ssa.ValId) : Prop :=
-    processed.Nodup ∧ (∀ value ∈ processed, ¬DefinitionRecorded before value) ∧
+    processed.Nodup ∧ current.node.val.length = before.node.val.length ∧ (∀ value ∈ processed, ¬DefinitionRecorded before value) ∧
     (∀ value, DefinitionRecorded current value ↔ value ∈ processed ∨ DefinitionRecorded before value)
   change records after values.val
   unfold ssa.verify.set_defs ssa.verify.set_defs_loop at recorded
@@ -93,8 +94,8 @@ private theorem set_defs_records_unique {before after : ssa.verify.Defs}
         change ok (output, good) = ok (after, true) at stored
         simp at stored
         obtain ⟨rfl, rfl⟩ := stored
-        obtain ⟨fresh, keeps⟩ := set_def_records_fresh written notSentinel
-        obtain ⟨noRepeat, excludes, recordedBefore⟩ := prior wasValid
+        obtain ⟨fresh, sameWidth, keeps⟩ := set_def_records_fresh written notSentinel
+        obtain ⟨noRepeat, width, excludes, recordedBefore⟩ := prior wasValid
         have absent : value ∉ values.val.take index.val :=
           fun seen => fresh ((recordedBefore value).2 (.inl seen))
         have newForInitial : ¬DefinitionRecorded before value :=
@@ -102,7 +103,7 @@ private theorem set_defs_records_unique {before after : ssa.verify.Defs}
         have increments := add1_ok _ _ advanced
         change records _ (values.val.take following.val)
         rw [increments, List.take_succ_eq_append_getElem atIndex, ← located]
-        refine ⟨?_, ?_, ?_⟩
+        refine ⟨?_, sameWidth.trans width, ?_, ?_⟩
         · refine List.nodup_append.mpr ⟨noRepeat, by simp, ?_⟩
           intro item insideHead other insideTail equal
           exact absent ((equal.trans (List.mem_singleton.mp insideTail)) ▸ insideHead)
@@ -129,7 +130,7 @@ private theorem set_defs_records_unique {before after : ssa.verify.Defs}
       simpa only [List.take_of_length_le finished] using prior valid
 
 private def AddedDefinitions (before after : ssa.verify.Defs) (values : List ssa.ValId) : Prop :=
-  values.Nodup ∧
+  values.Nodup ∧ after.node.val.length = before.node.val.length ∧
     (∀ value ∈ values, ¬DefinitionRecorded before value) ∧
     ∀ value, DefinitionRecorded after value ↔ value ∈ values ∨ DefinitionRecorded before value
 
@@ -140,9 +141,10 @@ private theorem AddedDefinitions.append {before middle after : ssa.verify.Defs}
     {left right : List ssa.ValId}
     (earlier : AddedDefinitions before middle left) (later : AddedDefinitions middle after right) :
     AddedDefinitions before after (left ++ right) := by
-  rcases earlier with ⟨noRepeatEarlier, freshEarlier, recordsEarlier⟩
-  rcases later with ⟨noRepeatLater, freshLater, recordsLater⟩
-  refine ⟨List.nodup_append.mpr ⟨noRepeatEarlier, noRepeatLater, ?_⟩, ?_, ?_⟩
+  rcases earlier with ⟨noRepeatEarlier, earlierWidth, freshEarlier, recordsEarlier⟩
+  rcases later with ⟨noRepeatLater, laterWidth, freshLater, recordsLater⟩
+  refine ⟨List.nodup_append.mpr ⟨noRepeatEarlier, noRepeatLater, ?_⟩,
+    laterWidth.trans earlierWidth, ?_, ?_⟩
   · intro a inEarlier b inLater equal
     exact freshLater b inLater ((recordsEarlier b).mpr (.inl (equal ▸ inEarlier)))
   · intro value member
@@ -345,16 +347,17 @@ private theorem def_block_records_unique {f : ssa.SsaFunction} {g : ssa.verify.S
       have finished : block.instrs.val.length ≤ column.val := by simpa using reached
       simpa only [verifierBlockDefinitions, List.take_of_length_le finished] using prior valid
 
-/-- Acceptance by the actual definition collector gives a duplicate-free
-list containing every block parameter and instruction destination. -/
-theorem collect_defs_unique {f : ssa.SsaFunction} {g : ssa.verify.SegGraph}
+/-- Acceptance by the actual definition collector gives duplicate-free, in-range
+IDs for every block parameter and instruction destination. -/
+theorem collect_defs_layout {f : ssa.SsaFunction} {g : ssa.verify.SegGraph}
     {definitions : ssa.verify.Defs} (bounds : VerifierDefinitionNodesFit f g)
     (collected : ssa.verify.collect_defs f g = ok (some definitions)) :
-    (f.blocks.val.flatMap verifierBlockDefinitions).Nodup := by
+    (f.blocks.val.flatMap verifierBlockDefinitions).Nodup ∧
+      ∀ value ∈ f.blocks.val.flatMap verifierBlockDefinitions, value.val < f.val_types.val.length := by
   unfold ssa.verify.collect_defs at collected
   change Std.bind (alloc.vec.Vec.resize _ _ _ _) _ = _ at collected
   rw [bind_eq_ok] at collected
-  obtain ⟨node, _, collected⟩ := collected
+  obtain ⟨node, allocated, collected⟩ := collected
   rw [bind_eq_ok] at collected
   obtain ⟨pos, _, collected⟩ := collected
   rw [bind_eq_ok] at collected
@@ -364,11 +367,23 @@ theorem collect_defs_unique {f : ssa.SsaFunction} {g : ssa.verify.SegGraph}
   have equal : result = definitions := by simpa using collected
   subst result
   let initial : ssa.verify.Defs := { node, pos }
+  have initialWidth : initial.node.val.length = f.val_types.val.length := by
+    have spec := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new U32)
+      f.val_types.len ssa.verify.NONE rfl
+    rw [allocated] at spec
+    simpa using congrArg List.length ((WP.spec_ok node).mp spec)
+  suffices matched : AddedDefinitions initial definitions
+      (f.blocks.val.flatMap verifierBlockDefinitions) by
+    refine ⟨matched.1, fun value member => ?_⟩
+    obtain ⟨_, read, _⟩ := (matched.2.2.2 value).mpr (.inl member)
+    have within := (List.getElem?_eq_some_iff.mp read).1
+    rwa [matched.2.1, initialWidth] at within
   unfold ssa.verify.collect_defs_loop at scanned
   refine loop_success _
     (fun (s : ssa.verify.Defs × Bool × Std.Usize) => s.2.1 = true →
       AddedDefinitions initial s.1 ((f.blocks.val.take s.2.2.val).flatMap verifierBlockDefinitions))
-    (fun (s : ssa.verify.Defs × Bool) => s.2 = true → (f.blocks.val.flatMap verifierBlockDefinitions).Nodup)
+    (fun (s : ssa.verify.Defs × Bool) => s.2 = true →
+      AddedDefinitions initial s.1 (f.blocks.val.flatMap verifierBlockDefinitions))
     ?_ ?_ _ _ (fun _ => by simpa using AddedDefinitions.nil initial) scanned rfl
   · rintro ⟨current, flag, row⟩ next prior step
     simp only [ssa.verify.collect_defs_loop.body] at step
@@ -412,6 +427,12 @@ theorem collect_defs_unique {f : ssa.SsaFunction} {g : ssa.verify.SegGraph}
       subst output
       intro valid
       have allRows : f.blocks.val.length ≤ row.val := by simpa using finished
-      simpa only [List.take_of_length_le allRows] using (prior valid).1
+      simpa only [List.take_of_length_le allRows] using prior valid
+
+theorem collect_defs_unique {f : ssa.SsaFunction} {g : ssa.verify.SegGraph}
+    {definitions : ssa.verify.Defs} (bounds : VerifierDefinitionNodesFit f g)
+    (collected : ssa.verify.collect_defs f g = ok (some definitions)) :
+    (f.blocks.val.flatMap verifierBlockDefinitions).Nodup :=
+  (collect_defs_layout bounds collected).1
 
 end BeamcProofs.Opt.FullPassSound.Gvn

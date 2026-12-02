@@ -68,30 +68,34 @@ private theorem moveSimulation_related {first second : StepFn T} {source : StepF
   cases same
   rfl
 
-private noncomputable def linkedSimulation (linked : LinkedGvn run source target) (domain : GvnInputDomain run)
+variable {edit : FunctionEdit input optimized index}
+
+private noncomputable def linkedSimulation (linked : LinkedReference edit source target)
+    (replay : ∀ {W : Type} (runtime : Runtime W), ReferenceReplay linked runtime)
     (runtime : Runtime World) (program : Program) :
     StutteringSimulation (step runtime (applyLinked source target program)) (step runtime program) := by
   classical
   by_cases same : program = source
   · subst program
     exact moveSimulation (congrArg (step runtime) (applyLinked_at source target).symm)
-      (linked.simulation (linked.scan_sound domain runtime))
+      (linked.simulationOfReplay (replay runtime))
   · exact moveSimulation (congrArg (step runtime) (applyLinked_else same).symm)
       (identitySimulation runtime program)
 
-private theorem linkedSimulation_initial (linked : LinkedGvn run source target) (domain : GvnInputDomain run)
+private theorem linkedSimulation_initial (linked : LinkedReference edit source target)
+    (replay : ∀ {W : Type} (runtime : Runtime W), ReferenceReplay linked runtime)
     (runtime : Runtime World) (program : Program) (call : ExportedCall) (process : Process World)
     {t s : Point} (valid : call.ValidFor program)
     (targetEntry : call.entry (applyLinked source target program) = some t)
     (sourceEntry : call.entry program = some s) :
-    (linkedSimulation linked domain runtime program).related (State.initial t process call.args)
+    (linkedSimulation linked replay runtime program).related (State.initial t process call.args)
       (State.initial s process call.args) := by
   classical
   by_cases selected : program = source
   · subst program
     rw [applyLinked_at] at targetEntry
-    simpa [linkedSimulation, moveSimulation_related] using
-      linked.initial (linked.scan_sound domain runtime) call process valid sourceEntry targetEntry
+    simpa [linkedSimulation, moveSimulation_related, LinkedReference.simulationOfReplay] using
+      linked.initial (runtime := runtime) call process valid sourceEntry targetEntry
   · rw [applyLinked_else selected, sourceEntry] at targetEntry
     have same : t = s := (Option.some.inj targetEntry).symm
     subst t
@@ -99,37 +103,38 @@ private theorem linkedSimulation_initial (linked : LinkedGvn run source target) 
     rw [dite_eq_right selected, moveSimulation_related]
     exact unchangedPass.initial runtime program (State.initial s process call.args)
 
-/-- A pass certificate for a concrete extracted GVN invocation. Applying
-it at that invocation's linked source gives its actual linked result. -/
-noncomputable def LinkedGvn.programPass (linked : LinkedGvn run source target) (domain : GvnInputDomain run) :
+/-- Build a certificate for an actual linked edit, using the finite
+silent replay and matching step for each certified source execution. -/
+noncomputable def LinkedReference.programPass (linked : LinkedReference edit source target)
+    (replay : ∀ {W : Type} (runtime : Runtime W), ReferenceReplay linked runtime) :
     ProgramPass where
   apply := applyLinked source target
-  simulation := fun runtime program _ => linkedSimulation linked domain runtime program
+  simulation := fun runtime program _ => linkedSimulation linked replay runtime program
   exports := by
     intro program call
     by_cases same : program = source
     · subst program
-      rw [applyLinked_at, run.pcLayout.exportedCall_entry call
-        (run.reference_tables linked.sourceTranslation linked.targetTranslation).1]
+      rw [applyLinked_at, edit.pcLayout.exportedCall_entry call
+        (edit.reference_tables linked.closureRelocation linked.sourceTranslation linked.targetTranslation).1]
       cases call.entry source <;> rfl
     · rw [applyLinked_else same]
   signatures := by
     intro program
     by_cases same : program = source
     · subst program
-      rw [applyLinked_at, (run.reference_tables linked.sourceTranslation linked.targetTranslation).2.1]
-      exact run.pcLayout.closure_signatures source.funs
+      rw [applyLinked_at, (edit.reference_tables linked.closureRelocation linked.sourceTranslation linked.targetTranslation).2.1]
+      exact edit.pcLayout.closure_signatures source.funs
     · rw [applyLinked_else same]
   atoms := by
     intro program
     by_cases same : program = source
     · subst program
       rw [applyLinked_at]
-      exact (run.reference_tables linked.sourceTranslation linked.targetTranslation).2.2
+      exact (edit.reference_tables linked.closureRelocation linked.sourceTranslation linked.targetTranslation).2.2
     · rw [applyLinked_else same]
   initial := by
     intro World runtime program _ call process t s valid targetEntry sourceEntry
-    exact linkedSimulation_initial linked domain runtime program call process valid targetEntry sourceEntry
+    exact linkedSimulation_initial linked replay runtime program call process valid targetEntry sourceEntry
   preemption := by
     intro World runtime program _ certificate
     by_cases same : program = source
@@ -137,6 +142,16 @@ noncomputable def LinkedGvn.programPass (linked : LinkedGvn run source target) (
       rw [applyLinked_at]
       exact reference_preemption linked.targetTranslation runtime
     · rwa [applyLinked_else same]
+
+theorem LinkedReference.programPass_apply (linked : LinkedReference edit source target)
+    (replay : ∀ {W : Type} (runtime : Runtime W), ReferenceReplay linked runtime) :
+    (linked.programPass replay).apply source = target :=
+  applyLinked_at _ _
+
+/-- Applying this certificate at the linked GVN source gives its actual result. -/
+noncomputable def LinkedGvn.programPass (linked : LinkedGvn run source target) (domain : GvnInputDomain run) :
+    ProgramPass :=
+  linked.reference.programPass (fun runtime => LinkedGvn.source_replay (linked.scan_sound domain runtime))
 
 /-- A successful invocation of the extracted production GVN pass admits
 a whole-program certificate on its verified input domain. The optimized

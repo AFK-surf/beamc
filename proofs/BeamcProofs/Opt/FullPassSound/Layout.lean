@@ -801,6 +801,14 @@ def compact (keep : Nat → Bool) : List α → List α
     let rest := compact (fun i => keep (i + 1)) tail
     if keep 0 then head :: rest else rest
 
+theorem compact_length (code : List α) (keep : Nat → Bool) :
+    (Compaction.compact keep code).length = Compaction.position keep code.length := by
+  induction code generalizing keep with
+  | nil => rfl
+  | cons head rest ih =>
+    simp only [Compaction.compact, Compaction.position, List.length_cons]
+    split <;> simp_all [Nat.add_comm]
+
 /-- The new code lookup finds the original instruction at every
 retained program point. -/
 theorem compact_lookup (keep : Nat → Bool) (code : List α) (pc : Nat)

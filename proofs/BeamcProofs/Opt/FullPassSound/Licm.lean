@@ -1,5 +1,5 @@
 import BeamcProofs.Opt.Extracted.Licm
-import BeamcProofs.Opt.FactsSound
+import BeamcProofs.Opt.FullPassSound.Shared.ArithmeticFacts
 import BeamcProofs.Opt.FullPassSound.Motion
 
 namespace BeamcProofs.Opt.FullPassSound.Licm
@@ -59,11 +59,6 @@ private def uncheckedArithmetic (dst lhs rhs : ssa.ValId) : I64Op → ssa.SsaIns
   | .sub => .Sub dst lhs rhs none
   | .mul => .Mul dst lhs rhs none
 
-private def arithmeticCode : I64Op → Std.U8
-  | .add => 0#u8
-  | .sub => 1#u8
-  | .mul => 2#u8
-
 /-- The unchecked arithmetic allowed by LICM has an I64 destination.
 An accepted arithmetic fact makes the represented operation succeed
 silently on the same raw inputs before or after a loop edge. -/
@@ -71,7 +66,7 @@ theorem production_small_arithmetic {program : ssa.SsaProgram} {fi : Std.Usize} 
     {dst lhs rhs : ssa.ValId} (op : I64Op)
     (candidate : opt.licm.speculatable program fi facts (uncheckedArithmetic dst lhs rhs op) = ok true)
     (left right : Int64) {leftFact rightFact resultFact : witness.ValFact}
-    (certified : opt.facts.arith_proven_small (arithmeticCode op) leftFact rightFact = ok (some resultFact))
+    (certified : opt.facts.arith_proven_small (i64ArithmeticCode op) leftFact rightFact = ok (some resultFact))
     (leftValid : FactsProofs.gamma leftFact (.int left.toInt))
     (rightValid : FactsProofs.gamma rightFact (.int right.toInt)) :
     (∃ function : ssa.SsaFunction,
@@ -89,25 +84,7 @@ theorem production_small_arithmetic {program : ssa.SsaProgram} {fi : Std.Usize} 
       obtain ⟨function, found, rep, repRead, candidate⟩ := candidate
       cases rep <;> simp at candidate
       exact ⟨function, found, repRead⟩
-  · intro runtime caller process
-    have sound := FactsProofs.arith_proven_small_sound (arithmeticCode op) leftFact rightFact
-    rw [certified, WP.spec_ok] at sound
-    obtain ⟨lo, hi, _, minBound, _, maxBound, bounds⟩ := sound resultFact rfl
-    have same : FactsProofs.opInt (arithmeticCode op) left.toInt right.toInt =
-        op.eval left.toInt right.toInt := by
-      cases op <;> simp [FactsProofs.opInt, arithmeticCode, I64Op.eval]
-    obtain ⟨lower, upper⟩ := bounds left.toInt right.toInt leftValid rightValid
-    rw [same] at lower upper
-    let value := op.eval left.toInt right.toInt
-    have fits : Int64.minValue.toInt ≤ value ∧ value ≤ Int64.maxValue.toInt := by
-      rw [Int64.toInt_minValue, Int64.toInt_maxValue]
-      change lo.val ≤ value at lower
-      change value ≤ hi.val at upper
-      omega
-    change (if Int64.minValue.toInt ≤ value ∧ value ≤ Int64.maxValue.toInt
-      then PrimOutcome.values [.i64 (Int64.ofInt value)] process []
-      else .failed ⟨.error, .atom atomBadarith, .nil⟩ process []) = _
-    rw [ite_eq_left fits]
+  · exact checked_i64_eval_of_facts op left right certified leftValid rightValid
 
 /-- The real LICM speculation check admits a tuple projection only
 with an in-range tuple fact. A tuple satisfying that fact produces a

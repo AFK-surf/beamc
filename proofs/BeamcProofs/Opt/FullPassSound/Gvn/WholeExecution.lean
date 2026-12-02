@@ -14,6 +14,8 @@ variable {input optimized : ssa.SsaProgram} {index : Usize} {removed : U32}
   {run : GvnExecution input optimized index removed}
   {source target : Program} {runtime : Runtime World}
 
+variable {edit : FunctionEdit input optimized index}
+
 private theorem StackAgreement.empty_handlers {layout : PcLayout} {masks : List (Nat → Bool)}
     {source target : List Continuation} (same : StackAgreement layout masks source target)
     (empty : ∀ saved ∈ source, saved.frame.handlers = []) :
@@ -30,7 +32,7 @@ private theorem StackAgreement.empty_handlers {layout : PcLayout} {masks : List 
       rfl
     · exact ih (fun saved member => empty saved (List.mem_cons_of_mem _ member)) saved member
 
-private theorem StateAgreement.empty_handlers {layout : PcLayout} {mask : Nat → Bool}
+theorem StateAgreement.empty_handlers {layout : PcLayout} {mask : Nat → Bool}
     {masks : List (Nat → Bool)} {source target : State World}
     (same : StateAgreement layout mask masks source target) (empty : NoReferenceHandlers source) :
     NoReferenceHandlers target := by
@@ -40,7 +42,7 @@ private theorem StateAgreement.empty_handlers {layout : PcLayout} {mask : Nat �
   rw [eq, empty.1]
   rfl
 
-private theorem ActivationHistory.resume {linked : LinkedGvn run source target}
+private theorem ActivationHistory.resume {linked : LinkedReference edit source target}
     {before callee after : State World}
     (activation : ActivationHistory linked runtime before) {term : Term} {saved : Continuation}
     {values : List FullVal} {trace : Trace}
@@ -69,12 +71,12 @@ private theorem ActivationHistory.resume {linked : LinkedGvn run source target}
     history := restored.symm ▸ activation.history.resume_call activation.before read continuation stack frame takes
   }, rfl⟩
 
-private theorem return_to_caller {linked : LinkedGvn run source target}
+private theorem return_to_caller {linked : LinkedReference edit source target}
     {callee oldAfter newAfter : State World}
     {activeMask : Nat → Bool} {masks : List (Nat → Bool)} {values : List FullVal} {trace : Trace}
     (saved : CallerHistory linked runtime masks callee.stack)
     (returned : FullMachine.returnValues callee values = .next trace oldAfter)
-    (related : StateAgreement run.pcLayout (masks.head?.getD activeMask) masks.tail oldAfter newAfter) :
+    (related : StateAgreement edit.pcLayout (masks.head?.getD activeMask) masks.tail oldAfter newAfter) :
     ActivationAgreement linked runtime oldAfter newAfter := by
   generalize stackEq : callee.stack = stack at saved
   cases saved with
@@ -88,7 +90,7 @@ private theorem return_to_caller {linked : LinkedGvn run source target}
     rw [mask]
     exact related
 
-private theorem resume_inline {linked : LinkedGvn run source target}
+private theorem resume_inline {linked : LinkedReference edit source target}
     {before : State World} (activation : ActivationHistory linked runtime before) {term : Term}
     (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
     {dst : Nat} (successor : (before.frame.point.pc + 1, [dst]) ∈
@@ -146,7 +148,7 @@ private theorem inline_call_destination {mode : CallMode} {dst : Nat}
       | nil => cases written; rfl
       | cons _ _ => cases written
 
-private theorem activation_call_entry {linked : LinkedGvn run source target}
+private theorem activation_call_entry {linked : LinkedReference edit source target}
     {before : State World} {masks : List (Nat → Bool)} {term : Term}
     (activation : ActivationHistory linked runtime before)
     (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
@@ -155,7 +157,7 @@ private theorem activation_call_entry {linked : LinkedGvn run source target}
     (process : Process World) (point : Point) (args : List FullVal)
     (allowed : ReferenceEntry input point) {a b : State World}
     (entered : FullMachine.enterCall {before with process} point args mode = .next [] a)
-    (same : StateAgreement run.pcLayout (linked.maskAt point) (savedMasks mode activation.mask masks) a b) :
+    (same : StateAgreement edit.pcLayout (linked.maskAt point) (savedMasks mode activation.mask masks) a b) :
     ActivationAgreement linked runtime a b := by
   cases mode with
   | tail =>
@@ -187,13 +189,13 @@ private theorem activation_call_entry {linked : LinkedGvn run source target}
     refine ⟨next, activation.mask :: masks, .cons activation read rfl edge saved, ?_⟩
     simpa only [savedMasks, ActivationHistory.mask, entry] using same
 
-private theorem activation_call_post {linked : LinkedGvn run source target}
+private theorem activation_call_post {linked : LinkedReference edit source target}
     {before compared : State World} {masks : List (Nat → Bool)} {term : Term}
     (activation : ActivationHistory linked runtime before)
     (saved : CallerHistory linked runtime masks before.stack)
     (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
     {mode : CallMode} (modeAt : controlCallMode term = some mode) :
-    CallPost run.pcLayout activation.mask masks linked.maskAt (ReferenceEntry input) mode
+    CallPost edit.pcLayout activation.mask masks linked.maskAt (ReferenceEntry input) mode
       before compared (ActivationAgreement linked runtime) := by
   constructor
   · intro process point args a b allowed entered registers
@@ -246,7 +248,7 @@ private theorem local_primitive (runtime : Runtime World) (state : State World)
       rw [unwind_empty_handlers _ _ valid.1 valid.2]
       trivial
 
-private theorem local_conditional (runtime : Runtime World) (program : Program) (state : State World)
+theorem local_conditional (runtime : Runtime World) (program : Program) (state : State World)
     (condition : Operand) (yes no : Edge) :
     LocalResult state (execTerm runtime program state (.condBr condition yes no)) := by
   simp only [execTerm]
@@ -254,7 +256,7 @@ private theorem local_conditional (runtime : Runtime World) (program : Program) 
   · exact local_edge runtime state _
   · trivial
 
-private theorem local_activation_match {linked : LinkedGvn run source target}
+theorem local_activation_match {linked : LinkedReference edit source target}
     {before : State World} {masks : List (Nat → Bool)} {block : Block}
     (activation : ActivationHistory linked runtime before)
     (saved : CallerHistory linked runtime masks before.stack)
@@ -263,7 +265,7 @@ private theorem local_activation_match {linked : LinkedGvn run source target}
     (locally : ssaLocalBlock block = true)
     (localResult : LocalResult before (exec runtime source before block))
     {targetStep : TracedStep (State World)}
-    (matched : StepAgreement run.pcLayout activation.mask masks
+    (matched : StepAgreement edit.pcLayout activation.mask masks
       (exec runtime source before block) targetStep) :
     MatchedMachineResult (ActivationAgreement linked runtime) (exec runtime source before block) targetStep := by
   refine matched.map ?_ ?_
@@ -297,10 +299,10 @@ private theorem return_not_blocked {state : State World} {values : List FullVal}
     simp only at blocked
     split at blocked <;> cases blocked
 
-private theorem match_return {linked : LinkedGvn run source target}
+private theorem match_return {linked : LinkedReference edit source target}
     {before compared : State World} {mask : Nat → Bool} {masks : List (Nat → Bool)}
     (saved : CallerHistory linked runtime masks before.stack)
-    (same : StateAgreement run.pcLayout mask masks before compared) (values : List FullVal) :
+    (same : StateAgreement edit.pcLayout mask masks before compared) (values : List FullVal) :
     MatchedMachineResult (ActivationAgreement linked runtime)
       (FullMachine.returnValues before values) (FullMachine.returnValues compared values) :=
   (same.returnValues values).map (fun returned paired => return_to_caller saved returned paired)
@@ -314,32 +316,32 @@ local elab "lowerRewrite" : tactic => do
   let edge := mkIdent (Lean.mkPrivateNameCore moduleName (ns.append `rewriteEdge))
   evalTactic (← `(tactic| simp only [rewriteBlock, exec, $control:ident, $edge:ident]))
 
-private theorem retained_exec_matches {linked : LinkedGvn run source target}
+theorem retained_exec_matches {linked : LinkedReference edit source target}
     {before compared : State World} {masks : List (Nat → Bool)} {block : Block}
     (activation : ActivationHistory linked runtime before)
     (saved : CallerHistory linked runtime masks before.stack)
-    (same : StateAgreement run.pcLayout activation.mask masks before compared)
+    (same : StateAgreement edit.pcLayout activation.mask masks before compared)
     (noHandlers : NoReferenceHandlers before)
     (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some block)
     (fits : ReferenceBlock block)
     (direct : DirectEntry input before.currentModule block)
-    (retained : run.keepPc run.referenceBase before.currentModule before.frame.point.pc = true)
+    (retained : edit.keepPc edit.referenceBase before.currentModule before.frame.point.pc = true)
     (rewrite : Operand → Operand)
     (reads : ∀ arg ∈ blockOperands block, (rewrite arg).read compared.frame.regs = arg.read before.frame.regs) :
     MatchedMachineResult (ActivationAgreement linked runtime)
       (exec runtime source before block)
-      (exec runtime target compared (rewriteBlock (run.pcLayout before.currentModule) rewrite block)) := by
-  have comparedPc : compared.frame.point.pc = run.pcLayout before.currentModule before.frame.point.pc :=
+      (exec runtime target compared (rewriteBlock (edit.pcLayout before.currentModule) rewrite block)) := by
+  have comparedPc : compared.frame.point.pc = edit.pcLayout before.currentModule before.frame.point.pc :=
     congrArg Point.pc same.point
-  have adjacent : run.pcLayout before.currentModule (before.frame.point.pc + 1) = compared.frame.point.pc + 1 := by
+  have adjacent : edit.pcLayout before.currentModule (before.frame.point.pc + 1) = compared.frame.point.pc + 1 := by
     rw [comparedPc]
-    simp only [GvnExecution.pcLayout, Compaction.position_next, retained, ite_true]
-  have direction (pc : Nat) : run.pcLayout before.currentModule pc ≤ compared.frame.point.pc ↔
+    simp only [FunctionEdit.pcLayout, Compaction.position_next, retained, ite_true]
+  have direction (pc : Nat) : edit.pcLayout before.currentModule pc ≤ compared.frame.point.pc ↔
       pc ≤ before.frame.point.pc := by
     rw [comparedPc]
     exact Compaction.jump_direction _ _ _ retained
   have targetHandlers := same.empty_handlers noHandlers
-  obtain ⟨exports, closures, _⟩ := run.reference_tables linked.sourceTranslation linked.targetTranslation
+  obtain ⟨exports, closures, _⟩ := edit.reference_tables linked.closureRelocation linked.sourceTranslation linked.targetTranslation
   have entries (m n arity pc : Nat) (lookup : source.exports m n arity = .function pc) :
       ReferenceEntry input ⟨m, pc⟩ :=
     linked_reference_function_entry linked.sourceTranslation linked.externalEntries lookup
@@ -347,7 +349,7 @@ private theorem retained_exec_matches {linked : LinkedGvn run source target}
       ReferenceEntry input ⟨m, handle.pc⟩ := linked_reference_closure_entry linked.sourceTranslation lookup
   have context (term : Term) (atPc : (source.blocks before.currentModule)[before.frame.point.pc]? =
       some (.control term)) (mode : CallMode) (atMode : controlCallMode term = some mode) :
-      MatchedCallContext run.pcLayout activation.mask masks linked.maskAt (ReferenceEntry input) mode
+      MatchedCallContext edit.pcLayout activation.mask masks linked.maskAt (ReferenceEntry input) mode
         before compared (ActivationAgreement linked runtime) :=
     ⟨same, adjacent, noHandlers.1, targetHandlers.1, noHandlers.2, targetHandlers.2,
       activation_call_post activation saved atPc atMode⟩
@@ -424,9 +426,9 @@ private theorem retained_exec_matches {linked : LinkedGvn run source target}
 
 private theorem retained_match {linked : LinkedGvn run source target}
     (sound : ScanSound (linked := linked) runtime) {before compared : State World}
-    (related : RelatedExecution linked runtime before compared)
+    (related : RelatedExecution linked.reference runtime before compared)
     (retained : run.keepPc run.referenceBase before.currentModule before.frame.point.pc = true) :
-    MatchedMachineResult (ActivationAgreement linked runtime)
+    MatchedMachineResult (ActivationAgreement linked.reference runtime)
       (step runtime source before) (step runtime target compared) := by
   obtain ⟨reachable, activation, masks, saved, relation⟩ := related
   obtain ⟨block, rewrite, pre, post, operands⟩ := activation.retained_code sound relation.frame.registers retained
@@ -444,27 +446,32 @@ private theorem retained_match {linked : LinkedGvn run source target}
   rw [step, step, pre, targetModule, targetPc, post]
   exact retained_exec_matches activation saved relation noHandlers pre adequacy direct retained rewrite operands
 
-private theorem source_replay {linked : LinkedGvn run source target}
+theorem LinkedGvn.source_replay {linked : LinkedGvn run source target}
     (sound : ScanSound (linked := linked) runtime) {before compared : State World}
-    (related : RelatedExecution linked runtime before compared) :
+    (related : RelatedExecution linked.reference runtime before compared) :
     ∃ steps ready, Segment (step runtime source) before steps [] ready ∧
       ProgramReachable runtime source ready ∧
-      MatchedMachineResult (ActivationAgreement linked runtime)
+      MatchedMachineResult (ActivationAgreement linked.reference runtime)
         (step runtime source ready) (step runtime target compared) := by
   obtain ⟨steps, ready, path, still, retained⟩ := replay_to_retained sound related
   exact ⟨steps, ready, path, still.1, retained_match sound still retained⟩
 
-/-- A production duplicate is skipped only on the source. Each continuing
-target step replays finitely many source duplicates and then takes one
-retained source step. -/
-def LinkedGvn.simulation (linked : LinkedGvn run source target)
-    (sound : ScanSound (linked := linked) runtime) :
+/-- A retained reference step is reached after a finite silent source prefix. -/
+def ReferenceReplay (linked : LinkedReference edit source target) (runtime : Runtime World) : Prop :=
+  ∀ {before compared : State World}, RelatedExecution linked runtime before compared →
+    ∃ steps ready, Segment (step runtime source) before steps [] ready ∧
+      ProgramReachable runtime source ready ∧
+      MatchedMachineResult (ActivationAgreement linked runtime)
+        (step runtime source ready) (step runtime target compared)
+
+def LinkedReference.simulationOfReplay (linked : LinkedReference edit source target)
+    (replay : ReferenceReplay linked runtime) :
     StutteringSimulation (step runtime target) (step runtime source) where
   related := fun target source => RelatedExecution linked runtime source target
   rank := fun _ _ => 0
   continuing := by
     intro compared before related trace advanced takes
-    obtain ⟨steps, ready, path, reached, matched⟩ := source_replay sound related
+    obtain ⟨steps, ready, path, reached, matched⟩ := replay related
     rw [takes] at matched
     generalize sourceStep : step runtime source ready = result at matched
     cases matched with
@@ -477,14 +484,14 @@ def LinkedGvn.simulation (linked : LinkedGvn run source target)
       omega
   finished := by
     intro compared before related trace final takes
-    obtain ⟨steps, ready, path, reached, matched⟩ := source_replay sound related
+    obtain ⟨steps, ready, path, reached, matched⟩ := replay related
     rw [takes] at matched
     generalize sourceStep : step runtime source ready = result at matched
     cases matched
     exact ⟨steps, [], trace, ready, path, sourceStep, rfl⟩
   suspended := by
     intro compared before related trace advanced takes
-    obtain ⟨steps, ready, path, reached, matched⟩ := source_replay sound related
+    obtain ⟨steps, ready, path, reached, matched⟩ := replay related
     rw [takes] at matched
     generalize sourceStep : step runtime source ready = result at matched
     cases matched with
@@ -492,7 +499,14 @@ def LinkedGvn.simulation (linked : LinkedGvn run source target)
       exact ⟨steps, [], trace, ready, _, path, sourceStep,
         ⟨.blocked reached sourceStep, preserves⟩, rfl⟩
 
-private theorem export_source_entry {linked : LinkedGvn run source target}
+/-- Each continuing target step replays the skipped duplicates and takes
+one retained source step. -/
+noncomputable def LinkedGvn.simulation (linked : LinkedGvn run source target)
+    (sound : ScanSound (linked := linked) runtime) :
+    StutteringSimulation (step runtime target) (step runtime source) :=
+  linked.reference.simulationOfReplay (LinkedGvn.source_replay sound)
+
+private theorem export_source_entry {linked : LinkedReference edit source target}
     (call : ExportedCall) {point : Point} (entry : call.entry source = some point) :
     ReferenceEntry input point := by
   unfold ExportedCall.entry at entry
@@ -504,20 +518,28 @@ private theorem export_source_entry {linked : LinkedGvn run source target}
     cases entry
   · cases entry
 
-theorem LinkedGvn.initial (linked : LinkedGvn run source target)
-    (sound : ScanSound (linked := linked) runtime) (call : ExportedCall) (process : Process World)
+theorem LinkedReference.initial (linked : LinkedReference edit source target)
+    (call : ExportedCall) (process : Process World)
     {original optimized : Point} (valid : call.ValidFor source)
     (originalEntry : call.entry source = some original) (optimizedEntry : call.entry target = some optimized) :
-    (linked.simulation sound).related (State.initial optimized process call.args)
-      (State.initial original process call.args) := by
-  have exportEq := (run.reference_tables linked.sourceTranslation linked.targetTranslation).1
-  have relocation := run.pcLayout.exportedCall_entry call exportEq
+    RelatedExecution linked runtime (State.initial original process call.args)
+      (State.initial optimized process call.args) := by
+  have exportEq := (edit.reference_tables linked.closureRelocation linked.sourceTranslation linked.targetTranslation).1
+  have relocation := edit.pcLayout.exportedCall_entry call exportEq
   rw [originalEntry, optimizedEntry] at relocation
-  have location : optimized = run.pcLayout.point original := Option.some.inj relocation
+  have location : optimized = edit.pcLayout.point original := Option.some.inj relocation
   subst optimized
   obtain ⟨history, _⟩ := ActivationHistory.initial (runtime := runtime) (linked := linked) original
     (export_source_entry (linked := linked) call originalEntry) process call.args []
   exact ⟨.entry call process original valid originalEntry, history, [], .nil,
     ⟨⟨rfl, RegistersAgree.refl _ _⟩, .nil, rfl⟩⟩
+
+theorem LinkedGvn.initial (linked : LinkedGvn run source target)
+    (sound : ScanSound (linked := linked) runtime) (call : ExportedCall) (process : Process World)
+    {original optimized : Point} (valid : call.ValidFor source)
+    (originalEntry : call.entry source = some original) (optimizedEntry : call.entry target = some optimized) :
+    (linked.simulation sound).related (State.initial optimized process call.args)
+      (State.initial original process call.args) :=
+  linked.reference.initial call process valid originalEntry optimizedEntry
 
 end BeamcProofs.Opt.FullPassSound.Gvn

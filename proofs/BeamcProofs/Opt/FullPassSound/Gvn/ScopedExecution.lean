@@ -23,7 +23,7 @@ private theorem operand_of_slot {entry : List ssa.ValId} {arg : Operand} {regs :
       obtain ⟨id, atSlot⟩ := recognized _ found
       exact .inl ⟨id, by simp only [operand, atSlot]⟩
 
-private theorem vector_index_fits {α : Type} {values : alloc.vec.Vec α} {index : Nat}
+theorem vector_index_fits {α : Type} {values : alloc.vec.Vec α} {index : Nat}
     (inside : index < values.val.length) : index < 2 ^ UScalarTy.Usize.numBits := by
   have max : Usize.max = 2 ^ UScalarTy.Usize.numBits - 1 := by
     simp [Usize.max, Usize.numBits]
