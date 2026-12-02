@@ -68,7 +68,7 @@ theorem LinkedFold.pruned_step (lowered : LinkedFold run source target)
     {runtime : Runtime World} {compared : State World} {staged : ssa.SsaFunction}
     {values : Slice witness.ValFact} {old : ssa.SsaTerm} {pruned : Option ssa.SsaTerm} {before after : Term}
     (runPrune : opt.fold.prune_term staged run.definitions.deref values old = ok pruned)
-    (branch : BranchFeasible staged run.definitions.deref values lowered.code.original.entry.params.val
+    (branch : pruned ≠ none → BranchFeasible staged run.definitions.deref values lowered.code.original.entry.params.val
       compared.frame.regs old)
     (sourceCode : CoreToFullSsa.term lowered.edit.original lowered.edit.referenceBase
       lowered.code.original.entry.params.val (fun _ => none) old (CoreToFullSsa.programLink input) = some before)
@@ -88,10 +88,10 @@ theorem LinkedFold.pruned_step (lowered : LinkedFold run source target)
   case Jump destination args => exact unchanged (prune_jump runPrune)
   case Switch => cases sourceCode
   case Branch condition yes ys no ns =>
-    obtain ⟨value, read, feasible⟩ := branch rfl
     cases prune_branch runPrune with
     | unchanged => exact unchanged rfl
     | zero positive negative impossibleYes impossibleNo =>
+      obtain ⟨value, _, feasible⟩ := branch (by intro absent; cases absent) rfl
       cases value
       · have holds := feasible _ negative
         rw [impossibleNo] at holds
@@ -100,6 +100,7 @@ theorem LinkedFold.pruned_step (lowered : LinkedFold run source target)
         rw [impossibleYes] at holds
         cases holds
     | one selected positive negative canYes canNo =>
+      obtain ⟨value, read, feasible⟩ := branch (by intro absent; cases absent) rfl
       have equal : value = selected := by
         cases value <;> cases selected <;> try rfl
         · have holds := feasible _ negative

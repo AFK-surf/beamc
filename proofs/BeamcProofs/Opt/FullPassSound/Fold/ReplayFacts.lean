@@ -60,6 +60,7 @@ structure FoldReplayFacts (lowered : LinkedFold run source target) (runtime : Ru
     staged.val_types = run.original.val_types →
     final.vals.val[fi.val]? = some values →
     opt.fold.prune_term staged run.definitions.deref values.deref old.term = .ok pruned →
+    pruned ≠ none →
     BranchFeasible staged run.definitions.deref values.deref lowered.code.original.entry.params.val
       compared.frame.regs old.term
 
