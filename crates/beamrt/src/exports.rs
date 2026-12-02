@@ -215,14 +215,13 @@ pub(crate) mod fast_mfa {
     pub(crate) const ATOM_BITS: u32 = crate::atom::MAX_ATOMS.trailing_zeros() + abi::IMMED2_SHIFT;
     pub(crate) const HASH: u64 = 0x9E37_79B9_7F4A_7C15;
     const SLOTS: usize = 512;
-    // Only the OS-stack resolver consumes entries tagged with a BIF index.
-    // The process-stack thunk compares against the untagged MFA key.
-    const BIF: u64 = 1 << 63;
+    pub(crate) const BIF_BIT: u32 = 63;
+    const BIF: u64 = 1 << BIF_BIT;
     pub(crate) const INDEX_SHIFT: u32 = u64::BITS - SLOTS.trailing_zeros();
     const _: () = {
         assert!(crate::atom::MAX_ATOMS.is_power_of_two());
         assert!(SLOTS.is_power_of_two());
-        assert!(2 * ATOM_BITS + abi::CTX_X_MAX_ARGS.next_power_of_two().trailing_zeros() < 64);
+        assert!(2 * ATOM_BITS + abi::CTX_X_MAX_ARGS.next_power_of_two().trailing_zeros() <= BIF_BIT);
         assert!(core::mem::size_of::<Entry>().is_power_of_two());
         assert!(core::mem::offset_of!(crate::pad::CachePadded<std::sync::atomic::AtomicU64>, 0) == 0);
     };
@@ -231,7 +230,7 @@ pub(crate) mod fast_mfa {
     #[repr(C)]
     pub(crate) struct Entry {
         pub(crate) key: u64,
-        pub(crate) xentry: usize,
+        pub(crate) xentry: usize, // BIF registry index when the key is tagged.
     }
 
     impl Entry {
@@ -287,7 +286,7 @@ pub(crate) mod fast_mfa {
 
             let (generation, target) = lookup_target_miss::<true>(key, generation);
             let entry = match target {
-                CallResolution::Bif(index) => Entry {
+                CallResolution::Bif(index) if cacheable_bif(m, f) => Entry {
                     key: packed | BIF,
                     xentry: index,
                 },
@@ -311,6 +310,21 @@ pub(crate) mod fast_mfa {
             }
             target
         }
+    }
+
+    fn cacheable_bif(m: Eterm, f: Eterm) -> bool {
+        // These wrappers can be superseded by the boot lifecycle. In
+        // particular, code:ensure_loaded can pick a target from its argument.
+        m != crate::atom!("init")
+            && m != crate::atom!("code")
+            && (m != crate::atom!("erlang")
+                || ![
+                    crate::atom!("apply"),
+                    crate::atom!("call_on_load_function"),
+                    crate::atom!("has_prepared_code_on_load"),
+                    crate::atom!("finish_after_on_load"),
+                ]
+                .contains(&f))
     }
 }
 
@@ -728,7 +742,7 @@ fn undef(p: &mut Process, m: Eterm, f: Eterm, arity: u64) -> u64 {
 }
 
 /// Runs BIF `idx` on `x_regs[0..arity]`: result into `x_regs[0]` and `beamc_xret` returned.
-fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
+pub(crate) fn run_bif_xregs(p: &mut Process, idx: usize, arity: usize) -> u64 {
     // Arguments on the OS stack (no per-call allocation) for the common arities.
     let one;
     let mut small = [core::mem::MaybeUninit::uninit(); abi::CTX_X_REG_COUNT];
