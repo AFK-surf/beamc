@@ -208,6 +208,13 @@ impl MessageQueueData {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Peeked {
+    None,
+    Ordinary,
+    Priority,
+}
+
 pub struct MsgQueue {
     nodes: Vec<QNode>,
     free: Vec<u32>,
@@ -220,8 +227,9 @@ pub struct MsgQueue {
     // Last root in each lane known to be stable until the next major collection.
     old_prio: u32,
     old_ord: u32,
-    peeked: u32,
-    peeked_prio: bool,
+    // A successful peek leaves its lane's cursor on the returned message.
+    // Appending and unlinking markers cannot move a cursor on a message.
+    peeked: Peeked,
     len: usize,
     prio_len: usize,
     markers: Vec<MarkerSlot>,
@@ -250,8 +258,7 @@ impl MsgQueue {
             attached_ord: ORD_HEAD,
             old_prio: PRIO_HEAD,
             old_ord: ORD_HEAD,
-            peeked: NIL,
-            peeked_prio: false,
+            peeked: Peeked::None,
             len: 0,
             prio_len: 0,
             markers: Vec::new(),
@@ -462,19 +469,17 @@ impl MsgQueue {
     pub fn peek(&mut self) -> Option<Eterm> {
         if self.prio_len != 0 {
             if let Some(term) = Self::first_msg(&self.nodes, &mut self.cur_prio) {
-                self.peeked = self.cur_prio;
-                self.peeked_prio = true;
+                self.peeked = Peeked::Priority;
                 self.examined += 1;
                 return Some(term);
             }
         }
         if let Some(term) = Self::first_msg(&self.nodes, &mut self.cur_ord) {
-            self.peeked = self.cur_ord;
-            self.peeked_prio = false;
+            self.peeked = Peeked::Ordinary;
             self.examined += 1;
             Some(term)
         } else {
-            self.peeked = NIL;
+            self.peeked = Peeked::None;
             None
         }
     }
@@ -482,24 +487,21 @@ impl MsgQueue {
     /// Marks the peeked message as examined (not matched).
     #[inline]
     pub fn advance(&mut self) {
-        let index = std::mem::replace(&mut self.peeked, NIL);
-        if index != NIL {
-            let next = self.nodes[index as usize].next;
-            if self.peeked_prio {
-                self.cur_prio = next;
-            } else {
-                self.cur_ord = next;
-            }
-        }
+        let cursor = match std::mem::replace(&mut self.peeked, Peeked::None) {
+            Peeked::None => return,
+            Peeked::Ordinary => &mut self.cur_ord,
+            Peeked::Priority => &mut self.cur_prio,
+        };
+        *cursor = self.nodes[*cursor as usize].next;
     }
 
     /// Removes the peeked message and resets the cursors (receive completed).
     pub fn remove(&mut self) -> Option<OwnedTerm> {
-        let idx = self.peeked;
-        if idx == NIL {
-            return None;
-        }
-        let prio = self.peeked_prio;
+        let (idx, prio) = match self.peeked {
+            Peeked::None => return None,
+            Peeked::Ordinary => (self.cur_ord, false),
+            Peeked::Priority => (self.cur_prio, true),
+        };
         let message = self.unlink(idx);
         self.len -= 1;
         if prio {
@@ -513,13 +515,13 @@ impl MsgQueue {
     pub fn reset(&mut self) {
         self.cur_prio = self.nodes[PRIO_HEAD as usize].next;
         self.cur_ord = self.nodes[ORD_HEAD as usize].next;
-        self.peeked = NIL;
+        self.peeked = Peeked::None;
     }
 
     /// Re-examines the priority sub-queue from its start (keeps the ordinary cursor).
     pub fn reset_to_priority(&mut self) {
         self.cur_prio = self.nodes[PRIO_HEAD as usize].next;
-        self.peeked = NIL;
+        self.peeked = Peeked::None;
     }
 
     /// True when a message exists beyond the current cursors.
@@ -571,7 +573,7 @@ impl MsgQueue {
         {
             self.cur_prio = self.nodes[m.prio as usize].next;
             self.cur_ord = self.nodes[m.ord as usize].next;
-            self.peeked = NIL;
+            self.peeked = Peeked::None;
             true
         } else {
             false
@@ -639,6 +641,29 @@ mod tests {
         assert_eq!(q.peek(), Some(Eterm::small(5)));
         q.advance();
         assert_eq!(q.peek(), Some(Eterm::small(4)));
+    }
+
+    #[test]
+    fn peeked_lane_survives_marker_changes_and_priority_arrival() {
+        let mut q = MsgQueue::new();
+        q.push(m(1), false);
+        assert_eq!(q.peek(), Some(Eterm::small(1)));
+        let marker = q.marker_reserve();
+        q.marker_bind(marker, 17);
+        q.marker_clear(17);
+        q.push(m(2), false);
+        q.push(m(3), true);
+        q.advance();
+        assert_eq!(q.peek(), Some(Eterm::small(3)));
+        q.push(m(4), true);
+        assert_eq!(q.peek(), Some(Eterm::small(3)));
+        q.advance();
+        assert_eq!(q.peek(), Some(Eterm::small(4)));
+        q.advance();
+        assert_eq!(q.peek(), Some(Eterm::small(2)));
+        q.reset_to_priority();
+        assert!(q.remove().is_none());
+        assert_eq!(q.peek(), Some(Eterm::small(3)));
     }
 
     #[test]
