@@ -12,6 +12,7 @@
 use crate::term::Eterm;
 pub use beamc_core::abi_names::WELL_KNOWN_ATOM_NAMES as WELL_KNOWN_ATOMS;
 use std::cell::Cell;
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
@@ -23,6 +24,27 @@ pub const MAX_ATOM_CHARS: usize = 255;
 // The prefix is published after the executable's ids have been validated. Its
 // entries borrow the existing atom strings and never need the interning lock.
 static PROGRAM_NAMES: OnceLock<Box<[&'static str]>> = OnceLock::new();
+static PROGRAM_ATOM_RANKS: OnceLock<Box<[u32]>> = OnceLock::new();
+
+fn program_atom_ranks(names: &[&str]) -> Box<[u32]> {
+    // Compiler ids are retained. This auxiliary index orders the immutable
+    // prefix by the same UTF-8 byte order used for dynamically interned atoms.
+    let mut sorted_ids: Vec<_> = (0..names.len()).collect();
+    sorted_ids.sort_unstable_by_key(|&id| names[id].as_bytes());
+    let mut ranks = vec![0u32; names.len()].into_boxed_slice();
+    for (rank, id) in sorted_ids.into_iter().enumerate() {
+        ranks[id] = rank as u32;
+    }
+    ranks
+}
+
+#[inline]
+pub(crate) fn cmp_program_atoms(a: u32, b: u32) -> Option<Ordering> {
+    let ranks = PROGRAM_ATOM_RANKS.get()?;
+    let a = ranks.get(a as usize)?;
+    let b = ranks.get(b as usize)?;
+    Some(a.cmp(b))
+}
 
 struct Inner {
     names: Vec<&'static str>,
@@ -227,6 +249,7 @@ pub(crate) fn register_static_program_atoms(
         }
     }
     PROGRAM_NAMES.get_or_init(|| t.names[..len].into());
+    PROGRAM_ATOM_RANKS.get_or_init(|| program_atom_ranks(&t.names[..len]));
     Ok(())
 }
 
@@ -243,6 +266,20 @@ macro_rules! atom {
 mod tests {
     use super::*;
     use beamc_core::abi;
+
+    #[test]
+    fn program_atom_ranks_follow_lexical_order() {
+        let names = ["東京", "prefix\0tail", "", "é", "prefix", "\0", "prefixA"];
+        let ranks = program_atom_ranks(&names);
+        for (a, name_a) in names.iter().enumerate() {
+            for (b, name_b) in names.iter().enumerate() {
+                assert_eq!(
+                    ranks[a].cmp(&ranks[b]),
+                    name_a.as_bytes().cmp(name_b.as_bytes())
+                );
+            }
+        }
+    }
 
     #[test]
     fn well_known_ids_match_abi() {

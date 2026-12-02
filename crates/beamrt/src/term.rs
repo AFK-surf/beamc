@@ -832,8 +832,12 @@ fn cmp_atoms(a: Eterm, b: Eterm) -> Ordering {
     if a.0 == b.0 {
         return Ordering::Equal;
     }
-    let na = atom::name(a.atom_id()).unwrap_or("");
-    let nb = atom::name(b.atom_id()).unwrap_or("");
+    let (a, b) = (a.atom_id(), b.atom_id());
+    if let Some(order) = atom::cmp_program_atoms(a, b) {
+        return order;
+    }
+    let na = atom::name(a).unwrap_or("");
+    let nb = atom::name(b).unwrap_or("");
     na.as_bytes().cmp(nb.as_bytes())
 }
 
