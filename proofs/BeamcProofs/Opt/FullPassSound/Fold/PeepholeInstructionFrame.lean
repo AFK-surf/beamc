@@ -96,7 +96,6 @@ theorem peephole_instruction_frame {f g : ssa.SsaFunction} {facts learned : opt.
       case' FloatBox => cases exit
     all_goals
       repeat' first
-        | exact .refl _ _
         | dsimp only at prepared
         | simp only [Result.bind_tc_eq, Std.bind_assoc, bind_ok, Result.bind_tc_ok, result_bind_ite, lift,
             ite_true, Bool.false_eq_true, ite_false] at prepared
@@ -107,21 +106,13 @@ theorem peephole_instruction_frame {f g : ssa.SsaFunction} {facts learned : opt.
            have sameFn : _ = middle := congrArg Prod.fst same
            have sameCode : _ = midCode := congrArg (fun tuple => tuple.2.2.2.1) same
            rw [← sameFn, ← sameCode]
-           first | exact .refl _ _ | assumption |
-             solve_by_elim [PeepholeInstructionFrame.trans])
-        | (have same := Result.ok_injective prepared
-           have sameFn : _ = middle := congrArg Prod.fst same
-           have sameCode : _ = midCode := congrArg (fun tuple => tuple.2.2.2.2.2.1) same
-           rw [← sameFn, ← sameCode]
-           first | exact .refl _ _ | assumption |
-             solve_by_elim [PeepholeInstructionFrame.trans])
+           solve_by_elim [PeepholeInstructionFrame.refl, PeepholeInstructionFrame.trans])
         | rw [arithmeticPreserved] at prepared
-        | contradiction
         | (change Std.bind _ _ = _ at prepared
            rw [bind_eq_ok] at prepared
            obtain ⟨value, step, prepared⟩ := prepared
            first
-           | (cases Result.ok_injective step; try clear step)
+           | (cases Result.ok_injective step; clear step)
            | rcases value with ⟨raw, nextFn, nextFacts, nextOrigin, nextCode⟩
              have conversion := peephole_operand_frame step
              cases raw
@@ -132,7 +123,6 @@ theorem peephole_instruction_frame {f g : ssa.SsaFunction} {facts learned : opt.
                 alloc.vec.Vec ssa.SsaInstr × alloc.vec.Vec opt.fold.Origin := value
               clear fields
               rcases value with ⟨fn, fx, dst, lhs, rhs, code, origins'⟩
-              try dsimp only at prepared
               have mapped := Result.ok_injective prepared
               clear prepared
               cases mapped
@@ -142,14 +132,13 @@ theorem peephole_instruction_frame {f g : ssa.SsaFunction} {facts learned : opt.
                 alloc.vec.Vec ssa.SsaInstr × alloc.vec.Vec opt.fold.Origin := value
               clear fields
               rcases value with ⟨fn, fx, instruction, code, origins'⟩
-              try dsimp only at prepared
               have mapped := Result.ok_injective prepared
               clear prepared
               cases mapped
               have prepared := step
               clear step)
            | have arithmeticPreserved := choose_arithmetic_keeps_function step
-           | skip)
+           | clear step)
         | split at prepared
     all_goals
       have same := Result.ok_injective prepared

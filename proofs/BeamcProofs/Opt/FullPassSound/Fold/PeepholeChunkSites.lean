@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeChunks
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeInstructionFrame
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -19,19 +20,12 @@ structure PeepholeChunkAt (literals : Slice ssa.LitNode) (fi : Usize)
 /-- Index the chunks by source slot and relate their concatenated prefixes
 to the actual pre-instruction output vector of the production traversal. -/
 theorem PeepholeRow.emitted_sites {literals fi original start initial cursor final}
-    (sweep : PeepholeRow literals fi original start initial cursor final)
-    (append :
-      ∀ {index : Usize} {before after : PeepholeRowState} {instruction : ssa.SsaInstr},
-        PeepholeRow literals fi original start initial index.val before →
-        original.val[index.val]? = some instruction →
-        opt.fold.peephole_instr before.fn before.facts fi literals instruction before.origins before.output =
-          ok (after.fn, after.facts, after.origins, after.output) →
-        ∃ code, after.output.val = before.output.val ++ code ∧ code.length ≤ 4) :
+    (sweep : PeepholeRow literals fi original start initial cursor final) :
     ∃ chunks : List (List ssa.SsaInstr),
       start.val + chunks.length = cursor ∧
       final.output.val = initial.output.val ++ chunks.flatten ∧
       ∀ {index chunk}, chunks[index]? = some chunk →
-        chunk.length ≤ 4 ∧ PeepholeChunkAt literals fi original start initial (start.val + index)
+        PeepholeChunkAt literals fi original start initial (start.val + index)
           (initial.output.val ++ (chunks.take index).flatten) chunk := by
   induction sweep with
   | start =>
@@ -40,7 +34,8 @@ theorem PeepholeRow.emitted_sites {literals fi original start initial cursor fin
     simp at impossible
   | @next index before after instruction reached atSource processed ih =>
     obtain ⟨parts, exactly, contents, indexed⟩ := ih
-    obtain ⟨suffix, emitted, bound⟩ := append reached atSource processed
+    obtain ⟨suffix, prefixEq⟩ := (peephole_instruction_frame processed).instructions
+    have emitted := prefixEq.symm
     refine ⟨parts ++ [suffix], ?_, ?_, ?_⟩
     · simp only [List.length_append, List.length_cons, List.length_nil, Nat.zero_add]
       omega
@@ -59,7 +54,7 @@ theorem PeepholeRow.emitted_sites {literals fi original start initial cursor fin
         rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self] at read
         cases Option.some.inj read
         rw [exactly, List.take_append_of_le_length (Nat.le_refl _), List.take_length]
-        exact ⟨bound, ⟨instruction, before, after, atSource, reached, processed, contents,
+        exact ⟨⟨instruction, before, after, atSource, reached, processed, contents,
           emitted.trans (congrArg (fun leading => leading ++ suffix) contents)⟩⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

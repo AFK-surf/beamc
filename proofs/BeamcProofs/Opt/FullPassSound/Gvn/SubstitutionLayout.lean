@@ -203,7 +203,6 @@ private theorem apply_subst_blocks {aliases : Slice ssa.ValId} {f output : ssa.S
       obtain ⟨advanced, nextFields, before, after, read, written, replaced⟩ := apply_subst_block_step more
       have same := congrArg (fun (fn : ssa.SsaFunction) => { fn with blocks := f.blocks }) nextFields
       refine ⟨same.trans fields, ?_⟩
-      change next.blocks.val.length = f.blocks.val.length ∧ _
       rw [written]
       refine ⟨by simpa only [alloc.vec.Vec.set_val_eq, List.length_set] using length, ?_⟩
       intro k original atInput
