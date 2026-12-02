@@ -773,19 +773,44 @@ pub fn rebase_literals(f: &mut SsaFunction, from: u32, delta: u32) {
 /// `functions[f]` / `new_lits[f]` are the two halves of `lift_planned(&plan, f)`.
 pub fn lift_finish(
     plan: LiftPlan,
-    mut functions: Vec<SsaFunction>,
+    functions: Vec<SsaFunction>,
     new_lits: Vec<Vec<LitNode>>,
 ) -> Result<SsaProgram, CompileError> {
-    if functions.len() != plan.ctx.funcs.len() || new_lits.len() != functions.len() {
-        return Err(lerr("one lifted body per function expected"));
+    let (functions, literals) =
+        match stitch_lifted_functions(plan.ctx.funcs.len(), functions, plan.literals, &new_lits) {
+            Ok(stitched) => stitched,
+            Err(LiftFinishError::FunctionCount) => {
+                return Err(lerr("one lifted body per function expected"));
+            }
+            Err(LiftFinishError::FunctionOrder) => return Err(lerr("lifted functions out of order")),
+        };
+    program_tables(
+        &plan.ctx,
+        functions,
+        literals,
+        &plan.exports_in_order,
+        &plan.fun_keys,
+        plan.records,
+    )
+}
+
+enum LiftFinishError {
+    FunctionCount,
+    FunctionOrder,
+}
+
+fn stitch_lifted_functions(
+    expected: usize,
+    mut functions: Vec<SsaFunction>,
+    mut literals: Vec<LitNode>,
+    new_lits: &[Vec<LitNode>],
+) -> Result<(Vec<SsaFunction>, Vec<LitNode>), LiftFinishError> {
+    if functions.len() != expected || new_lits.len() != functions.len() {
+        return Err(LiftFinishError::FunctionCount);
     }
-    let mut literals = plan.literals;
     let base = literals.len() as u32;
     let mut f = 0;
-    while f < functions.len() {
-        if functions[f].id.0 as usize != f {
-            return Err(lerr("lifted functions out of order"));
-        }
+    while f < functions.len() && functions[f].id.0 as usize == f {
         rebase_literals(&mut functions[f], base, literals.len() as u32 - base);
         let lits = &new_lits[f];
         let mut k = 0;
@@ -795,14 +820,11 @@ pub fn lift_finish(
         }
         f += 1;
     }
-    program_tables(
-        &plan.ctx,
-        functions,
-        literals,
-        &plan.exports_in_order,
-        &plan.fun_keys,
-        plan.records,
-    )
+    if f == functions.len() {
+        Ok((functions, literals))
+    } else {
+        Err(LiftFinishError::FunctionOrder)
+    }
 }
 
 fn export_rows(
@@ -846,14 +868,32 @@ fn program_tables(
         }
         mi += 1;
     }
-    Ok(SsaProgram {
-        atom_table: ctx.atoms.names.clone(),
+    Ok(assemble_program(
+        ctx.atoms.names.clone(),
         functions,
         exports,
         literals,
         on_load,
         records,
-    })
+    ))
+}
+
+fn assemble_program(
+    atom_table: Vec<String>,
+    functions: Vec<SsaFunction>,
+    exports: Vec<(u32, u32, u32, FuncId)>,
+    literals: Vec<LitNode>,
+    on_load: Vec<FuncId>,
+    records: Vec<SsaRecordDef>,
+) -> SsaProgram {
+    SsaProgram {
+        atom_table,
+        functions,
+        exports,
+        literals,
+        on_load,
+        records,
+    }
 }
 
 /// The sequential reference lifter: every function lifted in order against the pool grown

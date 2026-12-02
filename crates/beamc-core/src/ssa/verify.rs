@@ -307,15 +307,40 @@ fn block_succs(b: &SsaBlock, out: &mut Vec<u32>) {
     }
 }
 
+fn prepend_reduction_check(instrs: &mut Vec<SsaInstr>) {
+    let mut next = SsaInstr::RedsCheck { cost: 1 };
+    let mut i = 0;
+    while i < instrs.len() {
+        next = core::mem::replace(&mut instrs[i], next);
+        i += 1;
+    }
+    instrs.push(next);
+}
+
 /// Remove blocks unreachable from block 0, renumber, and insert `RedsCheck { cost: 1 }` at
 /// the start of every DFS back-edge target that does not already begin with one.
 pub fn compact_and_mark_loops(blocks: Vec<SsaBlock>) -> Result<Vec<SsaBlock>, CompileError> {
+    match compact_and_mark_loops_core(blocks) {
+        Ok(blocks) => Ok(blocks),
+        Err(error) => {
+            let message = match error {
+                CompactError::EmptyFunction => "function has no blocks",
+                CompactError::DanglingEdge => "edge to nonexistent block",
+            };
+            Err(CompileError::new("ssa_verify", String::from(message)))
+        }
+    }
+}
+
+enum CompactError {
+    EmptyFunction,
+    DanglingEdge,
+}
+
+fn compact_and_mark_loops_core(blocks: Vec<SsaBlock>) -> Result<Vec<SsaBlock>, CompactError> {
     let n = blocks.len();
     if n == 0 {
-        return Err(CompileError::new(
-            "ssa_verify",
-            String::from("function has no blocks"),
-        ));
+        return Err(CompactError::EmptyFunction);
     }
     // Reachability.
     let mut map: Vec<u32> = Vec::new();
@@ -324,35 +349,30 @@ pub fn compact_and_mark_loops(blocks: Vec<SsaBlock>) -> Result<Vec<SsaBlock>, Co
     map[0] = 0;
     order.push(0);
     let mut wi = 0;
-    while wi < order.len() {
+    let mut bad = false;
+    while wi < order.len() && !bad {
         let b = order[wi] as usize;
         wi += 1;
         if b >= n {
-            return Err(CompileError::new(
-                "ssa_verify",
-                String::from("edge to nonexistent block"),
-            ));
-        }
-        let mut s = Vec::new();
-        block_succs(&blocks[b], &mut s);
-        let mut bad = false;
-        let mut k = 0;
-        while k < s.len() {
-            let t = s[k] as usize;
-            if t >= n {
-                bad = true;
-            } else if map[t] == NONE {
-                map[t] = order.len() as u32;
-                order.push(t as u32);
+            bad = true;
+        } else {
+            let mut s = Vec::new();
+            block_succs(&blocks[b], &mut s);
+            let mut k = 0;
+            while k < s.len() {
+                let t = s[k] as usize;
+                if t >= n {
+                    bad = true;
+                } else if map[t] == NONE {
+                    map[t] = order.len() as u32;
+                    order.push(t as u32);
+                }
+                k += 1;
             }
-            k += 1;
         }
-        if bad {
-            return Err(CompileError::new(
-                "ssa_verify",
-                String::from("edge to nonexistent block"),
-            ));
-        }
+    }
+    if bad {
+        return Err(CompactError::DanglingEdge);
     }
     // Keep original relative order for readability: renumber reachable blocks by index.
     let mut new_id: Vec<u32> = Vec::new();
@@ -435,11 +455,7 @@ pub fn compact_and_mark_loops(blocks: Vec<SsaBlock>) -> Result<Vec<SsaBlock>, Co
         let starts_with_check =
             !out[i].instrs.is_empty() && matches!(out[i].instrs[0], SsaInstr::RedsCheck { .. });
         if header[i] && !starts_with_check {
-            let mut v = Vec::with_capacity(out[i].instrs.len() + 1);
-            v.push(SsaInstr::RedsCheck { cost: 1 });
-            let old = core::mem::take(&mut out[i].instrs);
-            v.extend(old);
-            out[i].instrs = v;
+            prepend_reduction_check(&mut out[i].instrs);
         }
         i += 1;
     }

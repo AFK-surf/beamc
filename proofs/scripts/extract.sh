@@ -126,8 +126,19 @@ slice_starts() {
       # lives in this slice because it translates the same `ssa` types (a second slice would
       # clash on Aeneas' global `instDiscriminant*` instance names).
       echo "crate::ssa::verify::verify_code"
+      # Production lifter helpers carry only numeric operands and CoreSSA values.
+      # The decoded BEAM types stay in the Beam slice.
+      echo "crate::ssa::verify::compact_and_mark_loops_core"
+      echo "crate::ssa::lift::read_register"
+      echo "crate::ssa::lift::write_register"
+      echo "crate::ssa::lift::collect_edge_args"
+      echo "crate::ssa::lift::finish_jump"
+      echo "crate::ssa::lift::finish_return"
+      echo "crate::ssa::lift::start_entry"
       # Literal relocation in lift_finish uses the same SSA instructions and functions.
       echo "crate::ssa::program::rebase_literals"
+      echo "crate::ssa::program::stitch_lifted_functions"
+      echo "crate::ssa::program::assemble_program"
       echo "crate::ssa::program::export_rows"
       echo "crate::ssa::program::resolve_on_load"
       # Inlining plan validation and application include the module-sensitive BIF guard.

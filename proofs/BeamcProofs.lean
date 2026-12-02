@@ -60,4 +60,7 @@ import BeamcProofs.Sim.MachToIsa.FunctionFixup
 import BeamcProofs.Sim.MachToIsa.FloatSlowPath
 import BeamcProofs.Sim.MachToIsa.FloatBox
 import BeamcProofs.Opt.PassSound
+import BeamcProofs.Opt.Extracted.LiftAssembly
+import BeamcProofs.Opt.Extracted.LiftBridge
+import BeamcProofs.Opt.Extracted.LiftCompaction
 import BeamcProofs.Opt.FullPassSound

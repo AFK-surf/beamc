@@ -819,6 +819,13 @@ inductive opt.unbox.Kind where
 | Arith : Std.U8 → ssa.ValId → ssa.ValId → opt.unbox.Kind
 | Param : opt.unbox.Kind
 
+/-- [beamc_core::ssa::lift::RegisterReadError]
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 203:0-206:1 -/
+@[discriminant isize]
+inductive ssa.lift.RegisterReadError where
+| OutOfRange : ssa.lift.RegisterReadError
+| Undefined : ssa.lift.RegisterReadError
+
 /-- [beamc_core::ssa::program::FuncInfo]
     Source: 'crates/beamc-core/src/ssa/program.rs', lines 50:0-60:1
     Visibility: public -/
@@ -856,8 +863,22 @@ inductive ssa.program.OnLoadError where
 | PackingLimit : ssa.program.OnLoadError
 | MissingFunction : ssa.program.OnLoadError
 
+/-- [beamc_core::ssa::program::LiftFinishError]
+    Source: 'crates/beamc-core/src/ssa/program.rs', lines 797:0-800:1 -/
+@[discriminant isize]
+inductive ssa.program.LiftFinishError where
+| FunctionCount : ssa.program.LiftFinishError
+| FunctionOrder : ssa.program.LiftFinishError
+
+/-- [beamc_core::ssa::verify::CompactError]
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 335:0-338:1 -/
+@[discriminant isize]
+inductive ssa.verify.CompactError where
+| EmptyFunction : ssa.verify.CompactError
+| DanglingEdge : ssa.verify.CompactError
+
 /-- [beamc_core::ssa::verify::SegGraph]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 450:0-461:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 466:0-477:1 -/
 structure ssa.verify.SegGraph where
   base : alloc.vec.Vec Std.U32
   ibase : alloc.vec.Vec Std.U32
@@ -868,13 +889,13 @@ structure ssa.verify.SegGraph where
   plist : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::ssa::verify::Defs]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1095:0-1098:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1111:0-1114:1 -/
 structure ssa.verify.Defs where
   node : alloc.vec.Vec Std.U32
   pos : alloc.vec.Vec Std.I64
 
 /-- [beamc_core::ssa::verify::DomInfo]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1174:0-1179:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1190:0-1195:1 -/
 structure ssa.verify.DomInfo where
   def_node : alloc.vec.Vec Std.U32
   def_pos : alloc.vec.Vec Std.I64
