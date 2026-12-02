@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeSweep
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeLinked
 import BeamcProofs.Opt.FullPassSound.Fold.ReferenceRules
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -59,7 +60,7 @@ theorem peephole_float_roundtrip {unbox : Bool} {lits : Slice ssa.LitNode}
     exact finish rules result
 
 /-- A real float literal recognized by the production origin table
-replaces the unbox with an exact raw constant at the original slot. -/
+replaces the unbox with a constant at the original slot. -/
 theorem peephole_float_literal {lits : Slice ssa.LitNode}
     {fi : Usize} {f f' : ssa.SsaFunction} {facts facts' : opt.facts.Facts}
     {state state' : opt.fold.PeepholeState} {out out' : alloc.vec.Vec ssa.SsaInstr}
@@ -90,5 +91,112 @@ theorem float_roundtrip_values (runtime : Runtime World) (caller : Nat) (process
     Prim.eval runtime caller process .floatBox [.f64 bits] = .values [.floatBits bits] process [] ∧
     Prim.eval runtime caller process .floatUnbox [.floatBits bits] = .values [.f64 bits] process [] :=
   ⟨rfl, rfl⟩
+
+open FullMachine FullSsa Extracted
+open CoreToFullSsa (instr operand slot blockPc)
+
+variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts.Facts}
+  {run : PeepholeExecution input output fi initial final}
+  {source target : Program} {external : Exports} {coordinates : PeepholeCoordinates run}
+
+/-- `opt/wf.rs` checks only the slot bounds of generic primitives. In
+particular, an actual float literal replacement can target a declared
+`.Term` slot, for which the reference bridge emits a boxed constant instead
+of the raw value returned by the source primitive. This condition is
+needed only at coordinates where the production sweep emits that rewrite. -/
+def FloatLiteralResultsAreRaw (coordinates : PeepholeCoordinates run) : Prop :=
+  ∀ {row column : Nat} {block : ssa.SsaBlock} {dsts args : alloc.vec.Vec ssa.ValId}
+    {op : ssa.PrimOp} {fail : Option ssa.BlockId} {dst : ssa.ValId} {bits : U64},
+    run.original.blocks.val[row]? = some block →
+    block.instrs.val[column]? = some (.Prim dsts op args fail) →
+    (op = .FloatUnbox ∨ op = .FloatFromTerm) →
+    dsts.val = [dst] →
+    (coordinates.chunks row)[column]? = some [.ConstFloatBits dst bits] →
+    run.original.val_types.val[dst.val]? = some .F64
+
+private theorem lower_raw_float_constant {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {dst : ssa.ValId} {bits : U64}
+    (typed : f.val_types.val[dst.val]? = some .F64) :
+    instr f base entry (.ConstFloatBits dst bits) link =
+      some (.prim ⟨.move, [.constant (.f64 (UInt64.ofNat bits.val))], [slot entry dst], none⟩) := by
+  change (match f.val_types.val[dst.val]? with
+    | some .Term => some (Block.prim ⟨.move, [.constant (.floatBits (UInt64.ofNat bits.val))], [slot entry dst], none⟩)
+    | some .F64 => some (Block.prim ⟨.move, [.constant (.f64 (UInt64.ofNat bits.val))], [slot entry dst], none⟩)
+    | _ => none) = _
+  rw [typed]
+
+/-- At the emitted target address, a checked literal rewrite loads the
+original IEEE bits into the same raw result slot as the unbox. -/
+theorem LinkedPeephole.raw_float_at (linked : LinkedPeephole run coordinates source target external)
+    (typed : FloatLiteralResultsAreRaw coordinates)
+    {row column : Nat} {block : ssa.SsaBlock} {dsts args : alloc.vec.Vec ssa.ValId}
+    {op : ssa.PrimOp} {fail : Option ssa.BlockId} {dst : ssa.ValId} {bits : U64}
+    (found : run.original.blocks.val[row]? = some block)
+    (instruction : block.instrs.val[column]? = some (.Prim dsts op args fail))
+    (unbox : op = .FloatUnbox ∨ op = .FloatFromTerm)
+    (oneDst : dsts.val = [dst])
+    (piece : (coordinates.chunks row)[column]? = some [.ConstFloatBits dst bits]) :
+    (target.blocks run.updated.mod_atom.val)[blockPc run.updated run.replacement.referenceBase row +
+        coordinates.column row column]? =
+      some (.prim ⟨.move, [.constant (.f64 (UInt64.ofNat bits.val))],
+        [slot linked.original.entry.params.val dst], none⟩) := by
+  have oldType := typed found instruction unbox oneDst piece
+  have extendedType : run.updated.val_types.val[dst.val]? = some .F64 := by
+    obtain ⟨tail, types⟩ := run.function_frame.2.1
+    rw [← types, List.getElem?_append_left (List.getElem?_eq_some_iff.mp oldType).1, oldType]
+  obtain ⟨rewritten, compiled, same, loaded, lowers⟩ := linked.emitted_reference_code found piece
+    (show [ssa.SsaInstr.ConstFloatBits dst bits][0]? = some (.ConstFloatBits dst bits) from rfl)
+  change ok (ssa.SsaInstr.ConstFloatBits dst bits) = ok rewritten at same
+  cases Result.ok_injective same
+  rw [Nat.add_zero] at loaded
+  rw [lower_raw_float_constant extendedType] at lowers
+  exact loaded.trans lowers.symm
+
+/-- Pair the actual source unbox and its literal replacement when the
+source operand realizes the scan's recorded float literal. -/
+theorem LinkedPeephole.float_literal_steps
+    (linked : LinkedPeephole run coordinates source target external)
+    (typed : FloatLiteralResultsAreRaw coordinates)
+    {row column : Nat} {block : ssa.SsaBlock} {dsts args : alloc.vec.Vec ssa.ValId}
+    {fail : Option ssa.BlockId} {dst src : ssa.ValId} {bits : U64}
+    (found : run.original.blocks.val[row]? = some block)
+    (instruction : block.instrs.val[column]? = some (.Prim dsts .FloatUnbox args fail))
+    (oneDst : dsts.val = [dst]) (oneArg : args.val = [src])
+    (piece : (coordinates.chunks row)[column]? = some [.ConstFloatBits dst bits])
+    (runtime : Runtime World) (s t : State World)
+    (sourceMod : s.currentModule = run.original.mod_atom.val)
+    (targetMod : t.currentModule = run.updated.mod_atom.val)
+    (sourcePosition : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row + column)
+    (targetPosition : t.frame.point.pc =
+      blockPc run.updated run.replacement.referenceBase row + coordinates.column row column)
+    (reads : (operand linked.original.entry.params.val src).read s.frame.regs =
+      some (.floatBits (UInt64.ofNat bits.val))) :
+    let result := FullVal.f64 (UInt64.ofNat bits.val)
+    let register := slot linked.original.entry.params.val dst
+    FullSsa.step runtime source s = .next [] (s.advance.withRegs (s.frame.regs.write register result)) ∧
+      FullSsa.step runtime target t = .next [] (t.advance.withRegs (t.frame.regs.write register result)) := by
+  obtain ⟨actual, atSource, compiled⟩ := linked.original.instruction_at found instruction
+  have lowered : ∃ side, actual = .prim ⟨.floatUnbox, [operand linked.original.entry.params.val src],
+      [slot linked.original.entry.params.val dst], side⟩ := by
+    simp only [CoreToFullSsa.instr, CoreToFullSsa.prim] at compiled
+    obtain ⟨opcode, atOpcode, compiled⟩ := Option.bind_eq_some_iff.mp compiled
+    cases Option.some.inj atOpcode
+    obtain ⟨side, _, compiled⟩ := Option.bind_eq_some_iff.mp compiled
+    rw [oneArg, oneDst, List.map_singleton, List.map_singleton] at compiled
+    exact ⟨side, (Option.some.inj compiled).symm⟩
+  obtain ⟨side, rfl⟩ := lowered
+  have atTarget := linked.raw_float_at typed found instruction (.inl rfl) oneDst piece
+  dsimp only
+  constructor
+  · rw [FullSsa.step, sourceMod, sourcePosition, atSource]
+    change execPrim runtime s _ = _
+    have arguments :
+        [operand linked.original.entry.params.val src].mapM (Operand.read s.frame.regs) =
+          some [.floatBits (UInt64.ofNat bits.val)] := by
+      simp [reads]
+    simp only [execPrim, arguments]
+    rfl
+  · rw [FullSsa.step, targetMod, targetPosition, atTarget]
+    rfl
 
 end BeamcProofs.Opt.FullPassSound.Fold
