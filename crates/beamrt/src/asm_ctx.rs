@@ -23,6 +23,7 @@
 //!   (x86-64: `rbx, rbp, r12` = PhysReg 0..2; AArch64: `x19..x25` = PhysReg 0..6) into
 //!   `Process::cs_regs`, reloading them after the GC.
 
+use crate::mailbox::scan_layout as scan;
 use crate::process::{
     ProcessCtx, OFF_RESUME_ARGS, OFF_RESUME_FN, OFF_RET_VAL, OFF_SWITCH_SP, OFF_YIELD_REASON,
     Y_EXIT,
@@ -42,6 +43,7 @@ pub const STACK_RESERVE_DEFAULT: usize = 1 << 20;
 /// Rust-native bodies switching out closer than this to the reservation bottom abort
 /// (compiled code is bounded by `ctx.stack_limit` checks instead).
 const STACK_LOW_WATER: usize = 16 * 1024;
+const MAILBOX_OFFSET: usize = core::mem::offset_of!(crate::process::Process, mbox);
 
 // ------------------------------------------------------------------------------------------
 // Minimal libc bindings (no external crates).
@@ -935,7 +937,67 @@ macro_rules! compiled_thunks {
         compiled_thunks!(@os $name, crate::exports::recv_peek_impl);
     };
     (@callee $name:ident, exports::beamrt_recv_next) => {
-        compiled_thunks!(@os $name, crate::exports::recv_next_impl);
+        /// Advance the selected mailbox cursor from the cached successor.
+        ///
+        /// # Safety
+        /// Requires the compiled BEAM ABI with the current process in the
+        /// first argument register.
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $name() {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "movzx eax, byte ptr [rdi + {peeked}]",
+                "cmp eax, {none}",
+                "je 3f",
+                "mov r10d, [rdi + {next}]",
+                "cmp eax, {ordinary}",
+                "jne 2f",
+                "mov [rdi + {ord}], r10d",
+                "jmp 4f",
+                "2:",
+                "mov [rdi + {prio}], r10d",
+                "4:",
+                "mov byte ptr [rdi + {peeked}], {none}",
+                "3:",
+                "xor eax, eax",
+                "ret",
+                peeked = const MAILBOX_OFFSET + scan::PEEKED,
+                next = const MAILBOX_OFFSET + scan::NEXT,
+                ord = const MAILBOX_OFFSET + scan::ORD,
+                prio = const MAILBOX_OFFSET + scan::PRIO,
+                none = const scan::NONE,
+                ordinary = const scan::ORDINARY,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                "mov x9, #{mailbox}",
+                "add x9, x0, x9",
+                "ldrb w10, [x9, #{peeked}]",
+                "cmp w10, #{none}",
+                "b.eq 3f",
+                "ldr w11, [x9, #{next}]",
+                "cmp w10, #{ordinary}",
+                "b.ne 2f",
+                "str w11, [x9, #{ord}]",
+                "b 4f",
+                "2:",
+                "str w11, [x9, #{prio}]",
+                "4:",
+                "mov w10, #{none}",
+                "strb w10, [x9, #{peeked}]",
+                "3:",
+                "mov x0, xzr",
+                "ret",
+                mailbox = const MAILBOX_OFFSET,
+                peeked = const scan::PEEKED,
+                next = const scan::NEXT,
+                ord = const scan::ORD,
+                prio = const scan::PRIO,
+                none = const scan::NONE,
+                ordinary = const scan::ORDINARY,
+            );
+        }
     };
     (@callee $name:ident, exports::beamrt_bif_cmp) => {
         compiled_thunks!(@os $name, crate::exports::cmp_impl);

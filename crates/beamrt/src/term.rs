@@ -899,42 +899,25 @@ pub fn cmp_exact(a: Eterm, b: Eterm) -> Ordering {
 
 /// `=:=`
 pub fn eq_exact(a: Eterm, b: Eterm) -> bool {
-    eq_impl(a, b, true)
+    eq_pair::<true>(a, b, true)
 }
 
 /// `==`
 pub fn eq(a: Eterm, b: Eterm) -> bool {
-    eq_impl(a, b, false)
+    eq_pair::<true>(a, b, false)
 }
 
-#[inline]
-fn eq_impl(a: Eterm, b: Eterm, exact: bool) -> bool {
-    if exact {
-        eq_pair(a, b, true, equal_tuple::<true>)
-    } else {
-        eq_pair(a, b, false, equal_tuple::<false>)
+#[inline(always)]
+fn equal_tuple(a: Eterm, b: Eterm, arity: usize, exact: bool) -> bool {
+    if !(2..=3).contains(&arity) {
+        return equal_compound(a, b, exact);
     }
-}
-
-#[inline]
-fn eq_part(a: Eterm, b: Eterm, exact: bool) -> bool {
-    eq_pair(a, b, exact, |a, b, _, exact| equal_compound(a, b, exact))
-}
-
-#[inline]
-fn equal_tuple<const EXACT: bool>(a: Eterm, b: Eterm, arity: usize, _: bool) -> bool {
-    match arity {
-        2 => {
-            eq_part(a.word_term(0), b.word_term(0), EXACT)
-                && eq_part(a.word_term(1), b.word_term(1), EXACT)
+    for index in 0..arity {
+        if !eq_pair::<false>(a.word_term(index), b.word_term(index), exact) {
+            return false;
         }
-        3 => {
-            eq_part(a.word_term(0), b.word_term(0), EXACT)
-                && eq_part(a.word_term(1), b.word_term(1), EXACT)
-                && eq_part(a.word_term(2), b.word_term(2), EXACT)
-        }
-        _ => equal_compound(a, b, EXACT),
     }
+    true
 }
 
 fn equal_compound(a: Eterm, b: Eterm, exact: bool) -> bool {
@@ -944,12 +927,7 @@ fn equal_compound(a: Eterm, b: Eterm, exact: bool) -> bool {
 /// Resolve equality without classifying both terms or setting up a structural walk.
 /// Only the outer comparison expands short tuples. Nested tuples use the iterative walk.
 #[inline(always)]
-fn eq_pair(
-    a: Eterm,
-    b: Eterm,
-    exact: bool,
-    tuple: impl FnOnce(Eterm, Eterm, usize, bool) -> bool,
-) -> bool {
+fn eq_pair<const EXPAND_TUPLE: bool>(a: Eterm, b: Eterm, exact: bool) -> bool {
     if a == b {
         return true;
     }
@@ -980,10 +958,16 @@ fn eq_pair(
     }
 
     let (ha, hb) = (a.header(), b.header());
-    let (ta, tb) = (header_subtag(ha), header_subtag(hb));
+    let ta = header_subtag(ha);
     if ta == abi::HDR_TUPLE {
-        return ha == hb && tuple(a, b, header_arity(ha), exact);
+        return ha == hb
+            && if EXPAND_TUPLE {
+                equal_tuple(a, b, header_arity(ha), exact)
+            } else {
+                equal_compound(a, b, exact)
+            };
     }
+    let tb = header_subtag(hb);
     let bitstring = |tag| {
         matches!(
             tag,
@@ -2164,7 +2148,7 @@ mod tests {
             for &b in &terms {
                 for exact in [false, true] {
                     assert_eq!(
-                        eq_impl(a, b, exact),
+                        if exact { eq_exact(a, b) } else { eq(a, b) },
                         cmp_impl::<false>(a, b, exact, None) == Ordering::Equal,
                         "a={a:?}, b={b:?}, exact={exact}"
                     );
