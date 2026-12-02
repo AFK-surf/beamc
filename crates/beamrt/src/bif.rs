@@ -1347,10 +1347,18 @@ fn iolist_to_output(p: &mut Process, data: Eterm, iovec: bool) -> BifResult {
         Ok(st.take_binary(p))
     }
 }
-fn b_iolist_size(_: &mut Process, a: &[Eterm]) -> BifResult {
-    let mut out = Vec::new();
-    crate::binary::flatten_iolist(a[0], &mut out).map_err(|_| Exc::badarg())?;
-    Ok(Eterm::small(out.len() as i64))
+fn b_iolist_size(p: &mut Process, a: &[Eterm]) -> BifResult {
+    use crate::binary::IolistSizeError;
+
+    let size = crate::binary::iolist_size(a[0]).map_err(|err| match err {
+        IolistSizeError::BadArg => Exc::badarg(),
+        IolistSizeError::Overflow => Exc::system_limit(),
+    })?;
+    if let Ok(size) = u64::try_from(size) {
+        Ok(heap::make_uint(p, size))
+    } else {
+        Ok(heap::make_bignum(p, false, &[size as u64, (size >> 64) as u64]))
+    }
 }
 fn b_binary_part(p: &mut Process, a: &[Eterm]) -> BifResult {
     let (b, start, len) = if a.len() == 2 {
