@@ -232,4 +232,39 @@ private def expandedArithmetic : Option (Nat × Nat × Option Trace × Option Tr
     returnsInteger 576460752303423488 source && returnsInteger 576460752303423488 outputEvents
   | _ => false
 
+private def typedFloatLiteral : Option (Nat × Nat × Option Trace × Option Trace) := do
+  let bits := 4607182418800017408#u64
+  let fn := { fixture 0#i64 0#i64 with
+    val_types := vector [.Term, .F64, .Bool, .Term, .Term]
+    blocks := vector [
+      { id := 0#u32, params := vector [], instrs := vector [
+          .ConstLiteral 0#u32 0#u32,
+          .Prim (vector [1#u32]) .FloatUnbox (vector [0#u32]) none,
+          .Prim (vector [2#u32]) (.TypeTest .Float) (vector [1#u32]) none]
+        term := .Branch 2#u32 1#u32 (vector []) 2#u32 (vector []) },
+      { id := 1#u32, params := vector [], instrs := vector [.ConstSmall 3#u32 5#i64]
+        term := .Return (vector [3#u32]) },
+      { id := 2#u32, params := vector [], instrs := vector [.ConstSmall 4#u32 9#i64]
+        term := .Return (vector [4#u32]) }] }
+  let input := { core fn with literals := vector [.FloatBits bits] }
+  let initial := { facts with
+    vals := vector [vector [.Any, .Any, .Any, .Any, .Any]]
+    exec := vector [⟨vector [7#u64]⟩] }
+  let .ok sourceCheck := (ssa.verify.verify_code fn).match | none
+  let .ok (optimized, _) := (opt.fold.peephole input 0#usize initial).match | none
+  let actual : ssa.SsaFunction ← optimized.functions.val.head?
+  let .ok targetCheck := (ssa.verify.verify_code actual).match | none
+  let b : ssa.SsaBlock ← actual.blocks.val.head?
+  let ssa.SsaInstr.ConstFloatBits dst literal ← b.instrs.val[1]? | none
+  if dst ≠ 1#u32 ∨ literal ≠ bits then none else
+  let before ← CoreToFullSsa.program input (fun _ _ _ => .undefined)
+  let after ← CoreToFullSsa.program optimized (fun _ _ _ => .undefined)
+  return (sourceCheck.val, targetCheck.val, atEntry before false, atEntry after true)
+
+-- This fixture reads the rewritten slot through the real reference type test.
+#guard match typedFloatLiteral with
+  | some (0, 0, some source, some outputEvents) =>
+    returnsInteger 9 source && returnsInteger 9 outputEvents
+  | _ => false
+
 end BeamcProofs.Opt.FullPassSound.Fold
