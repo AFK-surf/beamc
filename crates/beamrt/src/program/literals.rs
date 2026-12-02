@@ -22,7 +22,7 @@ pub(super) unsafe fn register(d: &ProgramDesc, format: u32) -> Result<LiteralBas
     let (readonly, storage) = match format {
         PACKED_LITERAL_OFFSET_TABLE => {
             let area = &*(d.literals as *const PackedLiteralAreaHeader);
-            materialize(area)?;
+            materialize(area, &MATERIALIZED, discard_packed_pages)?;
             heap::register_literal_area(area.ro_base as usize, area.ro_len as usize);
             heap::register_literal_area(area.storage_base as usize, area.storage_len as usize);
             (area.ro_base, area.storage_base)
@@ -56,7 +56,11 @@ pub(super) unsafe fn register(d: &ProgramDesc, format: u32) -> Result<LiteralBas
     })
 }
 
-unsafe fn materialize(area: &PackedLiteralAreaHeader) -> Result<(), RegisterError> {
+unsafe fn materialize(
+    area: &PackedLiteralAreaHeader,
+    materialized: &Mutex<Vec<u64>>,
+    discard: impl FnOnce(&[u8]),
+) -> Result<(), RegisterError> {
     let invalid = || RegisterError("malformed packed literal area".into());
     if area.storage_base == 0
         || area.ro_base == 0
@@ -68,7 +72,7 @@ unsafe fn materialize(area: &PackedLiteralAreaHeader) -> Result<(), RegisterErro
     {
         return Err(invalid());
     }
-    let mut done = MATERIALIZED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut done = materialized.lock().unwrap_or_else(|e| e.into_inner());
     if done.contains(&area.storage_base) {
         return Ok(());
     }
@@ -87,7 +91,79 @@ unsafe fn materialize(area: &PackedLiteralAreaHeader) -> Result<(), RegisterErro
         return Err(invalid());
     }
     done.push(area.storage_base);
+    // Only the restored storage and read-only leaves are published. A later
+    // registration takes the same lock and skips decoding this stream.
+    drop(done);
+    discard(encoded);
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn discard_packed_pages(encoded: &[u8]) {
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    if page_size <= 0 {
+        return;
+    }
+    let Some(pages) = interior_pages(encoded.as_ptr() as usize, encoded.len(), page_size as usize)
+    else {
+        return;
+    };
+    // ProgramDesc keeps the linked image mapped for the lifetime of the
+    // process. Require a read-only, file-backed ELF load segment before
+    // dropping pages. MADV_DONTNEED on an anonymous buffer would zero it.
+    if in_readonly_load_segment(&pages) {
+        unsafe {
+            libc::madvise(
+                pages.start as *mut libc::c_void,
+                pages.len(),
+                libc::MADV_DONTNEED,
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn discard_packed_pages(_: &[u8]) {}
+
+#[cfg(target_os = "linux")]
+fn interior_pages(start: usize, len: usize, page_size: usize) -> Option<core::ops::Range<usize>> {
+    let end = start.checked_add(len)?;
+    let start = start.checked_add((page_size - start % page_size) % page_size)?;
+    let end = end - end % page_size;
+    (start < end).then_some(start..end)
+}
+
+#[cfg(target_os = "linux")]
+fn in_readonly_load_segment(pages: &core::ops::Range<usize>) -> bool {
+    unsafe extern "C" fn contains(
+        info: *mut libc::dl_phdr_info,
+        _: libc::size_t,
+        data: *mut libc::c_void,
+    ) -> libc::c_int {
+        let info = &*info;
+        let pages = &*data.cast::<core::ops::Range<usize>>();
+        for index in 0..usize::from(info.dlpi_phnum) {
+            let segment = &*info.dlpi_phdr.add(index);
+            if segment.p_type != libc::PT_LOAD
+                || segment.p_flags & (libc::PF_R | libc::PF_W) != libc::PF_R
+            {
+                continue;
+            }
+            let start = (info.dlpi_addr as usize).checked_add(segment.p_vaddr as usize);
+            if start.is_some_and(|start| {
+                start <= pages.start
+                    && start
+                        .checked_add(segment.p_filesz as usize)
+                        .is_some_and(|end| pages.end <= end)
+            }) {
+                return 1;
+            }
+        }
+        0
+    }
+    unsafe {
+        libc::dl_iterate_phdr(Some(contains), core::ptr::from_ref(pages).cast_mut().cast()) != 0
+    }
 }
 
 fn take<const N: usize>(input: &mut &[u8]) -> Option<[u8; N]> {
@@ -139,6 +215,98 @@ fn restore(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn packed_area(encoded: &[u64], storage: &mut [u64]) -> PackedLiteralAreaHeader {
+        PackedLiteralAreaHeader {
+            ro_base: encoded.as_ptr() as u64,
+            storage_base: storage.as_mut_ptr() as u64,
+            ro_len: 0,
+            storage_len: size_of_val(storage) as u32,
+            encoded_len: size_of_val(encoded) as u32,
+            reserved: 0,
+        }
+    }
+
+    #[test]
+    fn failed_restore_retains_input_for_retry() {
+        let encoded = [0, 42];
+        let mut storage = [0];
+        let mut area = packed_area(&encoded, &mut storage);
+        let materialized = Mutex::new(Vec::new());
+        area.encoded_len -= 1;
+        let result =
+            unsafe { materialize(&area, &materialized, |_| panic!("discard after error")) };
+        assert!(result.is_err());
+        assert!(materialized.lock().unwrap().is_empty());
+
+        area.encoded_len += 1;
+        unsafe { materialize(&area, &materialized, |_| {}) }.unwrap();
+        assert_eq!(storage, [42]);
+    }
+
+    #[test]
+    fn concurrent_and_repeated_registration_discards_only_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Barrier;
+
+        let mut storage = [0];
+        let encoded = [0, 42];
+        let mut area = packed_area(&encoded, &mut storage);
+        let materialized = Mutex::new(Vec::new());
+        let discards = AtomicUsize::new(0);
+        let start = Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    start.wait();
+                    unsafe {
+                        materialize(&area, &materialized, |_| {
+                            discards.fetch_add(1, Ordering::Relaxed);
+                        })
+                    }
+                    .unwrap();
+                });
+            }
+        });
+        assert_eq!(discards.load(Ordering::Relaxed), 1);
+        assert_eq!(storage, [42]);
+
+        // A second registration must not try to decode this empty stream.
+        area.encoded_len = 0;
+        unsafe { materialize(&area, &materialized, |_| panic!("repeated discard")) }.unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn interior_pages_exclude_partial_boundaries() {
+        assert_eq!(interior_pages(1, 4095, 4096), None);
+        assert_eq!(interior_pages(4096, 4096, 4096), Some(4096..8192));
+        assert_eq!(interior_pages(4095, 8194, 4096), Some(4096..12288));
+        assert_eq!(interior_pages(4097, 16383, 4096), Some(8192..20480));
+        assert_eq!(interior_pages(usize::MAX - 7, 16, 4096), None);
+        assert_eq!(interior_pages(usize::MAX - 7, 7, 4096), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_readonly_elf_pages_are_discardable() {
+        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+        let buffer = vec![0xab; page_size * 3];
+        let pages = interior_pages(buffer.as_ptr() as usize, buffer.len(), page_size).unwrap();
+        assert!(!in_readonly_load_segment(&pages));
+        discard_packed_pages(&buffer);
+        assert!(buffer.iter().all(|&byte| byte == 0xab));
+
+        const MAX_PAGE_SIZE: usize = 65536;
+        #[repr(align(65536))]
+        struct Aligned([u8; MAX_PAGE_SIZE]);
+        static READONLY: Aligned = Aligned([0xcd; MAX_PAGE_SIZE]);
+        let bytes = std::hint::black_box(&READONLY.0);
+        let pages = interior_pages(bytes.as_ptr() as usize, bytes.len(), page_size).unwrap();
+        assert!(in_readonly_load_segment(&pages));
+        discard_packed_pages(bytes);
+        assert!(bytes.iter().all(|&byte| byte == 0xcd));
+    }
 
     #[test]
     fn restore_pointer_fields_across_groups() {
