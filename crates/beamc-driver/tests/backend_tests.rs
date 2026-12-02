@@ -24,6 +24,62 @@ const T: ValType = ValType::Term;
 const I: ValType = ValType::I64;
 const B: ValType = ValType::Bool;
 
+#[test]
+fn primitive_id_relocations_reuse_code_after_an_earlier_function_changes() {
+    use beamc_driver::backend_cache::compile_ssa_cached;
+    use beamc_driver::Timings;
+
+    let function = |id, updates: &[u32]| {
+        let (mut f, block, params) = Fb::new(id, id + 1, &[T, T], &[T], CallConv::Boxed);
+        let mut tuple = params[0];
+        for &idx in updates {
+            let result = f.v(T);
+            f.i(block, SsaInstr::Prim {
+                dsts: vec![result],
+                op: PrimOp::TupleSetElement { idx },
+                args: vec![tuple, params[1]],
+                fail: None,
+            });
+            tuple = result;
+        }
+        f.t(block, SsaTerm::Return(vec![tuple]));
+        f.done()
+    };
+    let before = SsaProgram {
+        atom_table: ["prim_test", "prefix", "suffix"].map(str::to_owned).to_vec(),
+        functions: vec![function(0, &[0]), function(1, &[2])],
+        ..Default::default()
+    };
+    let mut after = before.clone();
+    after.functions[0] = function(0, &[0, 1]);
+    let witness = ProgramWitness::default();
+    for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+        let dir = work_dir(&format!("prim-relocation-{target:?}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cas::open(&dir).expect("primitive relocation cache");
+        let cached = |program| {
+            compile_ssa_cached(program, target, &witness, &cache, &mut Timings::default())
+                .expect("cached primitive fixture")
+        };
+        let (seed, seed_hits) = cached(&before);
+        assert_eq!(seed_hits.code_hits, 0);
+        let (rebuilt, stats) = cached(&after);
+        assert_eq!(stats.code_hits, 1, "{target:?} {stats:?}");
+        assert_eq!(stats.select_hits, 1, "{target:?} {stats:?}");
+        let text = |program: &CompiledProgram| {
+            let code = &program.funcs[1];
+            let start = code.text_offset as usize;
+            program.text[start..start + code.text_len as usize].to_vec()
+        };
+        assert_ne!(text(&seed), text(&rebuilt), "the suffix's global ID must change");
+        let expected = compile_ssa(&after, target, &witness).expect("uncached primitive fixture");
+        assert_eq!(write_object(&rebuilt).unwrap(), write_object(&expected).unwrap());
+        let (_, all_hits) = cached(&after);
+        assert_eq!(all_hits.code_hits, 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // SSA builder.
 // ---------------------------------------------------------------------------------------------
@@ -1063,7 +1119,7 @@ fn aarch64_long_calls_and_tail_branches_use_branch_islands() {
         on_load: Vec::new(),
         records: Vec::new(),
     };
-    let ctx = encode_context(&prog);
+    let ctx = encode_context(&prog).unwrap();
     let mut codes: Vec<_> = (0..4)
         .map(|i| encode_function_code(&prog, &ctx, i, target).unwrap())
         .collect();
@@ -1092,7 +1148,7 @@ fn aarch64_long_calls_and_tail_branches_use_branch_islands() {
     codes[3].layout.len = 4;
     codes[3].func_fixups = vec![FuncFixup { pos: 0, func: 0 }];
 
-    let object = assemble_program(&prog, target, codes).unwrap();
+    let object = assemble_program(&prog, ctx, target, codes).unwrap();
     let word = |pos: u32| {
         u32::from_le_bytes(object.text[pos as usize..pos as usize + 4].try_into().unwrap())
     };

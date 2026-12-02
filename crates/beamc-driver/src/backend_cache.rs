@@ -13,15 +13,15 @@
 //! * the IRC witness `find_witness(regalloc, f.id)` and the target;
 //!
 //! `encode::encode_function_code(prog, ctx, i, target)` reads the selected function, its
-//! export flag and primitive-descriptor base (`ctx`), and the symbol names of itself and of
+//! export flag and primitive-ID instruction width, and the symbol names of itself and of
 //! the x-entries it references (module / function atom names, arity, `FuncId`, export flag of
 //! those functions).
 //!
 //! The *selection key* `K_i` hashes exactly those inputs (functions and literals are found by
 //! scanning the lowered function's canonical `Debug` text for `FuncId(n)` and ` lit: n`, so
 //! every variant that names a function or a literal is covered whatever its shape) plus the
-//! compiler build, and maps to the function's primitive-descriptor count; the *code key*
-//! `C_i = H(K_i, prim_base_i)` maps to the encoded function (`FuncCode`) and the fields of the
+//! compiler build. The code pack uses that key directly, with a separate key for wide
+//! AArch64 IDs. It stores the encoded function (`FuncCode`) and the fields of the
 //! selected function that `encode::assemble_program` reads (id, atoms, arity, parameter /
 //! return counts, frame size, label count, primitive descriptors, the literals its code
 //! materializes). V4 (`lower_rt`) and the
@@ -30,16 +30,15 @@
 //! A warm build therefore produces the same object as a cold one (pinned by
 //! `warm_backend_cache_is_byte_identical_to_cold` in `tests/corpus_tests.rs`, for a body edit
 //! and for a function added to the last module, on every target). Functions whose inputs
-//! changed, and every function after a change of the primitive-descriptor count (their base
-//! moves; the separable-relocation follow-up removes that dependency), are selected and
-//! encoded again.
+//! changed are selected and encoded again. Global primitive IDs are assigned at assembly,
+//! so changes to descriptor counts in other functions allow code reuse.
 
 use std::sync::OnceLock;
 
 use beamc_core::abi::{GcLocKind, GcRootKind, PclnEntry, StackMapEntry, StackMapRoot};
 use beamc_core::encode::{
-    assemble_program, encode_context, encode_function_code, CompiledProgram, FuncCode, FuncFixup,
-    FuncLayout, FuncMeta, RelocKind, Relocation,
+    assemble_program, encode_function_code, CompiledProgram, EncodeCtx, FuncCode, FuncFixup,
+    FuncLayout, FuncMeta, PrimFixup, RelocKind, Relocation,
 };
 use beamc_core::lower_rt::{LowFunction, LowProgram};
 use beamc_core::mach::{
@@ -57,9 +56,7 @@ use crate::pipeline::{par_map, Timings};
 use crate::v3_cache::Enc;
 
 /// Bump when the key derivation or the entry codec changes.
-pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v3";
-/// Pack namespace: selection key -> primitive-descriptor count.
-pub const SEL_PACK: &str = "bk-sel";
+pub const BACKEND_CAS_SCHEMA: &str = "beamc-backend-cas-v4";
 /// Pack namespace: code key -> encoded function.
 pub const CODE_PACK: &str = "bk-code";
 
@@ -374,13 +371,14 @@ impl KeyCtx<'_> {
     }
 }
 
-/// `C_i = H(K_i, prim_base_i)`.
-fn code_key(k: &CacheKey, prim_base: u32) -> CacheKey {
+fn code_key(k: &CacheKey, wide: bool) -> CacheKey {
+    if !wide {
+        return *k;
+    }
     let mut h = Sha256::new();
     put_part(&mut h, BACKEND_CAS_SCHEMA.as_bytes());
-    put_part(&mut h, b"code");
+    put_part(&mut h, b"wide-prim-code");
     put_part(&mut h, &k.0);
-    put_part(&mut h, &prim_base.to_le_bytes());
     CacheKey(h.finish())
 }
 
@@ -1055,7 +1053,7 @@ fn get_regalloc_source(r: &mut R) -> Option<RegAllocSource> {
     })
 }
 
-const ENTRY_MAGIC: &[u8] = b"bk2\0";
+const ENTRY_MAGIC: &[u8] = b"bk3\0";
 
 /// A cached function: the parts of its `PhysMachFunction` assembly reads (scalars, primitive
 /// descriptors, and its literal `LeaSym`s as the only ops), and its code.
@@ -1108,6 +1106,7 @@ fn encode_entry(f: &PhysMachFunction, c: &FuncCode) -> Vec<u8> {
         text,
         relocs,
         func_fixups,
+        prim_fixups,
         sym_fixups,
         layout,
         meta,
@@ -1130,6 +1129,11 @@ fn encode_entry(f: &PhysMachFunction, c: &FuncCode) -> Vec<u8> {
     for FuncFixup { pos, func } in func_fixups {
         w.u32(*pos);
         w.u32(*func);
+    }
+    w.u32(prim_fixups.len() as u32);
+    for PrimFixup { pos, local } in prim_fixups {
+        w.u32(*pos);
+        w.u32(*local);
     }
     w.u32(sym_fixups.len() as u32);
     for (pos, s) in sym_fixups {
@@ -1262,6 +1266,16 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
         });
     }
     let n = r.len()?;
+    let mut prim_fixups = Vec::with_capacity(n);
+    for _ in 0..n {
+        let pos = r.u32()?;
+        let local = r.u32()?;
+        if local as usize >= stub.prims.len() || pos as usize >= text.len() {
+            return None;
+        }
+        prim_fixups.push(PrimFixup { pos, local });
+    }
+    let n = r.len()?;
     let mut sym_fixups = Vec::with_capacity(n);
     for _ in 0..n {
         sym_fixups.push((r.u32()?, get_sym_ref(&mut r)?));
@@ -1310,6 +1324,7 @@ fn decode_entry(b: &[u8]) -> Option<CachedFunc> {
             text,
             relocs,
             func_fixups,
+            prim_fixups,
             sym_fixups,
             layout,
             meta: FuncMeta {
@@ -1338,23 +1353,20 @@ pub struct BackendCacheStats {
     pub lower_hits: usize,
 }
 
-/// The packs of the backend cache (`LOW_PACK`, `SEL_PACK`, `CODE_PACK`).
+/// The lowering and machine-code packs.
 pub struct BackendPacks {
     low: Pack,
-    sel: Pack,
     code: Pack,
 }
 
 impl BackendPacks {
-    /// Load the three packs (each on its own thread).
+    /// Load the two packs concurrently.
     pub fn load(cache: &Cas) -> BackendPacks {
         std::thread::scope(|s| {
             let low = s.spawn(|| Pack::load(cache, LOW_PACK));
-            let sel = s.spawn(|| Pack::load(cache, SEL_PACK));
             let code = Pack::load(cache, CODE_PACK);
             BackendPacks {
                 low: low.join().expect("pack load panicked"),
-                sel: sel.join().expect("pack load panicked"),
                 code,
             }
         })
@@ -1363,12 +1375,9 @@ impl BackendPacks {
     /// Write the entries recorded in this build (a failed write only costs future misses).
     pub fn flush(self) {
         std::thread::scope(|s| {
-            let BackendPacks { low, sel, code } = self;
+            let BackendPacks { low, code } = self;
             s.spawn(move || {
                 let _ = low.flush();
-            });
-            s.spawn(move || {
-                let _ = sel.flush();
             });
             let _ = code.flush();
         });
@@ -1413,7 +1422,7 @@ pub fn compile_ssa_with_packs(
     }
     let all = lower_rt::program_all_atom_id(prog);
     let idx: Vec<usize> = (0..n).collect();
-    let (low_pack, sel_pack, code_pack) = (&packs.low, &packs.sel, &packs.code);
+    let (low_pack, code_pack) = (&packs.low, &packs.code);
     let lkeys = par_map(&prog.functions, |_, f| lowering_key(f, all));
     t.mark("V4.keys");
     // V4 for every function without a cached summary (the first error in function order
@@ -1490,91 +1499,77 @@ pub fn compile_ssa_with_packs(
         records: prog.records.clone(),
     };
     let mut real: Vec<bool> = (0..n).map(|i| new_low.binary_search(&i).is_ok()).collect();
-    // V5 for every function without a cached primitive-descriptor count.
-    let counts: Vec<Option<u32>> = keys
-        .iter()
-        .map(|k| {
-            sel_pack
-                .get(k)
-                .and_then(|b| b.try_into().ok().map(u32::from_le_bytes))
+    let cached_code = |i: usize, wide: bool| code_pack.get(&code_key(&keys[i], wide))
+        .and_then(decode_entry);
+    // Either code width carries the selected function's assembly stub and
+    // descriptors. Usually the compact entry is the only lookup.
+    let cached = if code_pack.is_empty() {
+        (0..n).map(|_| None).collect()
+    } else {
+        par_map(&idx, |_, &i| {
+            cached_code(i, false).map(|c| (c, false)).or_else(|| {
+                if target == Target::LinuxX86_64 {
+                    None
+                } else {
+                    cached_code(i, true).map(|c| (c, true))
+                }
+            })
         })
-        .collect();
-    let need: Vec<usize> = (0..n).filter(|&i| counts[i].is_none()).collect();
+    };
+    let need: Vec<usize> = (0..n).filter(|&i| cached[i].is_none()).collect();
     ensure_lowered(&mut low, &mut real, &need, &lower)?;
     let select = |low: &LowProgram, i: usize| {
         mach::select_function(low, i, target, &witness.regalloc, &nothrow)
     };
-    let mut selected: Vec<Option<PhysMachFunction>> = Vec::with_capacity(n);
-    for r in par_map(&idx, |_, &i| counts[i].is_none().then(|| select(&low, i))) {
-        selected.push(r.transpose()?);
+    let selected = par_map(&need, |_, &i| select(&low, i));
+    let mut selected = selected.into_iter();
+    let mut functions = Vec::with_capacity(n);
+    let mut codes = Vec::with_capacity(n);
+    for entry in cached {
+        if let Some((cached, wide)) = entry {
+            functions.push(cached.stub);
+            codes.push(Some((cached.code, wide)));
+        } else {
+            functions.push(selected.next().expect("selected each cache miss")?);
+            codes.push(None);
+        }
     }
-    let mut prim_base = Vec::with_capacity(n);
-    let mut acc = 0u32;
-    for i in 0..n {
-        prim_base.push(acc);
-        acc += match (&selected[i], counts[i]) {
-            (Some(f), _) => f.prims.len() as u32,
-            (None, Some(c)) => c,
-            (None, None) => unreachable!("selected or counted"),
-        };
+    t.mark("V5.mach");
+    let ctx = EncodeCtx::from_parts(&functions, &low.exports)?;
+    let wide = ctx.wide_prim_ids(target);
+    let incompatible: Vec<usize> = (0..n).filter(|&i| {
+        codes[i].as_ref().is_some_and(|(_, width)| *width != (wide && !functions[i].prims.is_empty()))
+    }).collect();
+    // An AArch64 width transition only needs new native code for functions
+    // whose template changed. Keep the previously cached width for other builds.
+    let mut reselect = Vec::new();
+    for (&i, replacement) in incompatible.iter().zip(par_map(&incompatible, |_, &i| cached_code(i, wide))) {
+        match replacement {
+            Some(c) if c.stub.prims == functions[i].prims => codes[i] = Some((c.code, wide)),
+            _ => {
+                codes[i] = None;
+                reselect.push(i);
+            }
+        }
     }
-    let code_keys: Vec<CacheKey> = keys
-        .iter()
-        .zip(&prim_base)
-        .map(|(k, &b)| code_key(k, b))
-        .collect();
-    let cached: Vec<Option<CachedFunc>> = par_map(&idx, |_, &i| {
-        code_pack.get(&code_keys[i]).and_then(decode_entry)
-    });
-    // A selection hit whose code entry is missing (its primitive base moved) is selected now.
-    let need: Vec<usize> = (0..n)
-        .filter(|&i| cached[i].is_none() && selected[i].is_none())
-        .collect();
-    ensure_lowered(&mut low, &mut real, &need, &lower)?;
-    let late: Vec<Option<Result<PhysMachFunction, CompileError>>> = par_map(&idx, |_, &i| {
-        (cached[i].is_none() && selected[i].is_none()).then(|| select(&low, i))
-    });
-    let mut stats = BackendCacheStats {
+    ensure_lowered(&mut low, &mut real, &reselect, &lower)?;
+    for (&i, result) in reselect.iter().zip(par_map(&reselect, |_, &i| select(&low, i))) {
+        let f = result?;
+        if f.prims != functions[i].prims {
+            return Err(CompileError {
+                stage: "V6",
+                message: "backend cache: primitive descriptors disagree".into(),
+            });
+        }
+        functions[i] = f;
+    }
+    let hits = codes.iter().filter(|c| c.is_some()).count();
+    let stats = BackendCacheStats {
         functions: n,
         lower_hits: n - new_low.len(),
-        ..Default::default()
+        select_hits: hits,
+        code_hits: hits,
     };
-    let mut functions = Vec::with_capacity(n);
-    let mut codes: Vec<Option<FuncCode>> = Vec::with_capacity(n);
-    for (i, ((sel, late), c)) in selected.into_iter().zip(late).zip(cached).enumerate() {
-        if counts[i].is_some() {
-            stats.select_hits += 1;
-        }
-        match (sel, late, c) {
-            (Some(f), _, Some(c)) if c.stub.prims.len() == f.prims.len() => {
-                // Selected (selection-count miss) but the code is cached: keep the fresh
-                // function, reuse the code.
-                functions.push(f);
-                codes.push(Some(c.code));
-                stats.code_hits += 1;
-            }
-            (Some(f), _, _) => {
-                functions.push(f);
-                codes.push(None);
-            }
-            (None, Some(f), _) => {
-                functions.push(f?);
-                codes.push(None);
-            }
-            (None, None, Some(c)) => {
-                if c.stub.prims.len() as u32 != counts[i].unwrap_or(u32::MAX) {
-                    return Err(CompileError {
-                        stage: "V5",
-                        message: "backend cache: inconsistent primitive count".into(),
-                    });
-                }
-                functions.push(c.stub);
-                codes.push(Some(c.code));
-                stats.code_hits += 1;
-            }
-            (None, None, None) => unreachable!("selected, late-selected or cached"),
-        }
-    }
     let phys = PhysMachProgram {
         atom_table: std::mem::take(&mut low.atom_table),
         functions,
@@ -1584,14 +1579,6 @@ pub fn compile_ssa_with_packs(
         records: std::mem::take(&mut low.records),
     };
     crate::drop_in_background(low);
-    t.mark("V5.mach");
-    let ctx = encode_context(&phys);
-    if ctx.prim_bases != prim_base {
-        return Err(CompileError {
-            stage: "V6",
-            message: "backend cache: primitive bases disagree".into(),
-        });
-    }
     let encoded: Vec<Option<Result<FuncCode, CompileError>>> = par_map(&idx, |_, &i| {
         codes[i]
             .is_none()
@@ -1601,7 +1588,7 @@ pub fn compile_ssa_with_packs(
     let mut new_entries: Vec<usize> = Vec::new();
     for (i, (c, e)) in codes.into_iter().zip(encoded).enumerate() {
         match (c, e) {
-            (Some(c), _) => all.push(c),
+            (Some((c, _)), _) => all.push(c),
             (None, Some(e)) => {
                 all.push(e?);
                 new_entries.push(i);
@@ -1610,28 +1597,18 @@ pub fn compile_ssa_with_packs(
         }
     }
     t.mark("V6.encode");
-    // New entries: the summary of every function lowered in this build, the selection count
-    // of every selection miss, the code of every function encoded in this build.
+    // Record the newly lowered functions and the code encoded in this build.
     for &i in &new_low {
         low_pack.put(lkeys[i], encode_summary(&sums[i]));
     }
-    for (i, k) in keys.iter().enumerate() {
-        if counts[i].is_none() {
-            sel_pack.put(
-                *k,
-                (phys.functions[i].prims.len() as u32)
-                    .to_le_bytes()
-                    .to_vec(),
-            );
-        }
-    }
     let blobs = par_map(&new_entries, |_, &i| {
-        (code_keys[i], encode_entry(&phys.functions[i], &all[i]))
+        let f = &phys.functions[i];
+        (code_key(&keys[i], wide && !f.prims.is_empty()), encode_entry(f, &all[i]))
     });
     for (k, b) in blobs {
         code_pack.put(k, b);
     }
-    let out = assemble_program(&phys, target, all)?;
+    let out = assemble_program(&phys, ctx, target, all)?;
     t.mark("V6.assemble");
     crate::drop_in_background((phys, sums));
     Ok((out, stats))
@@ -1738,7 +1715,7 @@ mod tests {
             ],
         };
         let c = FuncCode {
-            text: vec![0x90, 0xC3],
+            text: vec![0x90, 0xC3, 0, 0, 0, 0],
             relocs: vec![Relocation {
                 offset: 1,
                 symbol: "beamrt_x".into(),
@@ -1746,10 +1723,11 @@ mod tests {
                 addend: -4,
             }],
             func_fixups: vec![FuncFixup { pos: 3, func: 2 }],
+            prim_fixups: vec![PrimFixup { pos: 2, local: 5 }],
             sym_fixups: vec![(5, SymRef::XEntry(4)), (9, SymRef::XRet)],
             layout: FuncLayout {
                 start: 0,
-                len: 2,
+                len: 6,
                 safepoint_pcs: vec![1, u32::MAX],
             },
             meta: FuncMeta {
