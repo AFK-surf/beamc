@@ -218,6 +218,8 @@ enum Peeked {
 
 pub struct MsgQueue {
     nodes: Vec<QNode>,
+    // Read only by the owner's receive thunk. Vec growth occurs in alloc.
+    scan_nodes: *mut QNode,
     free: Vec<u32>,
     prio_tail: u32,
     ord_tail: u32,
@@ -243,8 +245,13 @@ pub struct MsgQueue {
     pub examined: u64,
 }
 
+// scan_nodes points into this queue's owned allocation. It only travels with the
+// queue, and updating the pointer requires exclusive access to that queue.
+unsafe impl Send for MsgQueue {}
+
 pub(crate) mod scan_layout {
-    use super::{MsgQueue, Peeked};
+    use super::{MsgQueue, Peeked, QNode, SignalQueue};
+    use crate::heap::OwnedTerm;
     use core::mem::offset_of;
 
     pub(crate) const PEEKED: usize = offset_of!(MsgQueue, peeked);
@@ -253,6 +260,14 @@ pub(crate) mod scan_layout {
     pub(crate) const PRIO: usize = offset_of!(MsgQueue, cur_prio);
     pub(crate) const NONE: u8 = Peeked::None as u8;
     pub(crate) const ORDINARY: u8 = Peeked::Ordinary as u8;
+    pub(crate) const NODES: usize = offset_of!(MsgQueue, scan_nodes);
+    pub(crate) const PRIO_LEN: usize = offset_of!(MsgQueue, prio_len);
+    pub(crate) const EXAMINED: usize = offset_of!(MsgQueue, examined);
+    pub(crate) const NODE_SIZE: usize = core::mem::size_of::<QNode>();
+    pub(crate) const NODE_TERM: usize = offset_of!(QNode, message) + offset_of!(OwnedTerm, term);
+    pub(crate) const NODE_NEXT: usize = offset_of!(QNode, next);
+    pub(crate) const HEAD: usize = offset_of!(SignalQueue, head);
+    pub(crate) const NIL: u32 = super::NIL;
 }
 
 impl Default for MsgQueue {
@@ -263,8 +278,10 @@ impl Default for MsgQueue {
 
 impl MsgQueue {
     pub fn new() -> Self {
+        let mut nodes = vec![QNode::empty(), QNode::empty()];
         MsgQueue {
-            nodes: vec![QNode::empty(), QNode::empty()],
+            scan_nodes: nodes.as_mut_ptr(),
+            nodes,
             free: Vec::new(),
             prio_tail: PRIO_HEAD,
             ord_tail: ORD_HEAD,
@@ -399,6 +416,7 @@ impl MsgQueue {
             i
         } else {
             self.nodes.push(node);
+            self.scan_nodes = self.nodes.as_mut_ptr();
             (self.nodes.len() - 1) as u32
         }
     }
@@ -502,14 +520,14 @@ impl MsgQueue {
             if let Some((term, next)) = Self::first_msg(&self.nodes, &mut self.cur_prio) {
                 self.peeked = Peeked::Priority;
                 self.peeked_next = next;
-                self.examined += 1;
+                self.examined = self.examined.wrapping_add(1);
                 return Some(term);
             }
         }
         if let Some((term, next)) = Self::first_msg(&self.nodes, &mut self.cur_ord) {
             self.peeked = Peeked::Ordinary;
             self.peeked_next = next;
-            self.examined += 1;
+            self.examined = self.examined.wrapping_add(1);
             Some(term)
         } else {
             self.peeked = Peeked::None;

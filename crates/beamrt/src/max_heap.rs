@@ -91,8 +91,10 @@ impl MaxHeap {
         if self.0 & KILL == 0 {
             return true;
         }
-        p.pending_exit
-            .get_or_insert_with(|| OwnedTerm::immediate(crate::atom!("killed")));
+        if p.pending_exit.is_none() {
+            p.pending_exit =
+                crate::process::PendingExit::Some(OwnedTerm::immediate(crate::atom!("killed")));
+        }
         false
     }
 }

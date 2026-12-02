@@ -96,6 +96,34 @@ pub const OFF_CS_REGS: usize = offset_of!(Process, cs_regs);
 pub const OFF_RESUME_FN: usize = offset_of!(Process, resume_fn);
 pub const OFF_RESUME_ARGS: usize = offset_of!(Process, resume_args);
 
+pub(crate) const NO_PENDING_EXIT: u8 = 0;
+
+/// Fixed discriminant for the receive thunk's process-local exit check.
+#[repr(u8)]
+pub enum PendingExit {
+    None = NO_PENDING_EXIT,
+    Some(OwnedTerm),
+}
+
+impl PendingExit {
+    #[inline]
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    #[inline]
+    pub fn is_some(&self) -> bool {
+        !self.is_none()
+    }
+
+    pub fn take(&mut self) -> Option<OwnedTerm> {
+        match core::mem::replace(self, Self::None) {
+            Self::None => None,
+            Self::Some(reason) => Some(reason),
+        }
+    }
+}
+
 /// Process scheduling priority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
@@ -441,7 +469,7 @@ pub struct Process {
     /// Final exit reason (owned off-heap so it survives heap release).
     pub exit_reason: Option<OwnedTerm>,
     /// Set when an exit signal killed the process; acted upon at the next safe point.
-    pub pending_exit: Option<OwnedTerm>,
+    pub pending_exit: PendingExit,
     pub name: Option<Eterm>,
     /// Process-private dictionary whose keys and values are GC roots.
     pub dict: ProcDict,
@@ -607,7 +635,7 @@ impl Process {
             trap_exit: false,
             async_dist: false,
             exit_reason: None,
-            pending_exit: None,
+            pending_exit: PendingExit::None,
             name: None,
             dict: ProcDict::default(),
             roots: Vec::new(),
@@ -989,7 +1017,7 @@ impl Proc {
     /// Exits the calling process with `reason` (unwinds the Rust body).
     pub fn exit(&mut self, reason: Eterm) -> ! {
         let p = self.process();
-        p.pending_exit = Some(OwnedTerm::copy_of(reason));
+        p.pending_exit = PendingExit::Some(OwnedTerm::copy_of(reason));
         crate::scheduler::die_now(p)
     }
     /// `exit(Pid, Reason)`.
