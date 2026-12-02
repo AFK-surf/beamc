@@ -975,6 +975,8 @@ impl Scheduler {
 
     fn run_loop(&self) {
         SCHED_ID.with(|s| s.set(self.id));
+        let mut mfa_cache = Box::new(crate::exports::fast_mfa::Cache::new());
+        let mfa_cache_ptr = &raw mut *mfa_cache;
         let rt = runtime();
         let mut idle_parked = false;
         let mut release_heap_blocks_at = None;
@@ -1000,7 +1002,7 @@ impl Scheduler {
                 idle_parked = false;
                 release_heap_blocks_at = None;
                 self.wall_time.begin();
-                self.run(pr);
+                self.run(pr, mfa_cache_ptr);
                 self.wall_time.end();
                 continue;
             }
@@ -1084,7 +1086,7 @@ impl Scheduler {
         found
     }
 
-    fn run(&self, pr: ProcRef) {
+    fn run(&self, pr: ProcRef, mfa_cache: *mut crate::exports::fast_mfa::Cache) {
         let cell: &ProcCell = &pr;
         cell.sh.state.store(ST_RUNNING, Ordering::SeqCst);
         cell.sh.home.store(self.id, Ordering::Relaxed);
@@ -1132,7 +1134,9 @@ impl Scheduler {
         p.context_switches += 1;
         self.context_switches.fetch_add(1, Ordering::Relaxed);
         let system_monitor = crate::trace::system::schedule_in(p);
+        p.fast_mfa_cache = mfa_cache;
         unsafe { beamrt_ctx_switch_in(p.ctx_ptr()) };
+        p.fast_mfa_cache = core::ptr::null_mut();
         if let Some(slice) = system_monitor {
             slice.complete(p);
         }

@@ -450,6 +450,8 @@ pub struct Process {
     /// resumed, and its saved arguments 1..=3 (argument 0 is always `ctx`).
     pub resume_fn: usize,
     pub resume_args: [u64; 3],
+    /// Set by the owning normal scheduler for the duration of a run slice.
+    pub(crate) fast_mfa_cache: *mut crate::exports::fast_mfa::Cache,
     // ---- Rust-only state ----
     pub id: u64,
     pub heap: ProcHeap,
@@ -619,6 +621,7 @@ impl Process {
             cs_regs: [0; 8],
             resume_fn: 0,
             resume_args: [0; 3],
+            fast_mfa_cache: core::ptr::null_mut(),
             id,
             heap,
             max_heap: crate::max_heap::MaxHeap::current_default(),
