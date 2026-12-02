@@ -1,11 +1,12 @@
 import BeamcProofs.Opt.FactsCheckSound
 import BeamcProofs.Opt.FullPassSound.Fold.ArithmeticTransfer
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmeticRule
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
-open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.Ssa (bind_eq_ok push_ok)
 open FactsCheckProofs (InstrOK)
 
 /-- A nontrivial claim for a destination in an accepted function must
@@ -57,5 +58,44 @@ theorem unchecked_arithmetic_has_range {op : U8} {a b learned claimed : witness.
   | some fact =>
     cases Result.ok_injective run
     exact ⟨_, computed, rfl⟩
+
+/-- An accepted initial claim for an actual unchecked arithmetic instruction
+can be informative only if the production checker obtained a range for it. -/
+theorem checked_arithmetic_range {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+    {fi : Usize} {facts : opt.facts.Facts} {op : Spec.I64Op}
+    {dst lhs rhs : ssa.ValId} {row : alloc.vec.Vec witness.ValFact} {left right claimed : witness.ValFact}
+    (checked : InstrOK core fi.val (arithmeticInstruction op dst lhs rhs) facts)
+    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
+    (functionAt : core.functions.val[fi.val]? = some f)
+    (valueRow : facts.vals.val[fi.val]? = some row)
+    (readLeft : opt.facts.get row.deref lhs = ok left)
+    (readRight : opt.facts.get row.deref rhs = ok right)
+    (claim : opt.facts.get row.deref dst = ok claimed) (useful : claimed ≠ .Any) :
+    ∃ computed, opt.facts.arith_proven_small (i64ArithmeticCode op) left right = ok (some computed) := by
+  have inspected := checked
+  obtain ⟨actual, stored, out, destinations, actualAt, storedAt, transferred, defines, _⟩ := inspected
+  have fEq := Option.some.inj (actualAt.symm.trans functionAt)
+  have rowEq := Option.some.inj (storedAt.symm.trans valueRow)
+  subst actual
+  subst stored
+  have dsts : destinations.val = [dst] := by
+    cases op <;> exact push_ok _ _ _ defines
+  have position : destinations.val[0]? = some dst := by simp [dsts]
+  have coverage := checked_transfer_covers_claim checked accepted functionAt valueRow
+    position transferred defines claim
+  have transfer : ∃ learned, opt.facts.arith_fact (i64ArithmeticCode op) left right false = ok learned ∧
+      out.val = [learned] := by
+    cases op <;> simp only [arithmeticInstruction, i64ArithmeticCode, opt.facts.transfer, readLeft,
+      readRight, bind_ok] at transferred ⊢
+    all_goals
+      change Std.bind (opt.facts.arith_fact _ left right false) _ = _ at transferred
+      rw [bind_eq_ok] at transferred
+      obtain ⟨learned, computed, written⟩ := transferred
+      exact ⟨learned, computed, push_ok _ _ _ written⟩
+  obtain ⟨learned, computation, contents⟩ := transfer
+  rw [contents] at coverage
+  have covered : FactsProofs.leqP learned claimed = true := coverage
+  obtain ⟨fact, range, _⟩ := unchecked_arithmetic_has_range computation covered useful
+  exact ⟨fact, range⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold
