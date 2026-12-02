@@ -3,13 +3,16 @@ import BeamcProofs.Opt.FullPassSound.Fold.ReachableBranch
 import BeamcProofs.Opt.FullPassSound.Fold.TerminatorExecution
 import BeamcProofs.Opt.FullPassSound.Licm.ReferenceWalk
 import BeamcProofs.Opt.FullPassSound.Licm.ReferenceEdges
-import BeamcProofs.Opt.FactsCheck.Edges
+import BeamcProofs.Opt.FullPassSound.Fold.ReferenceFacts
+import BeamcProofs.Opt.FullPassSound.Gvn.ReachableHistory
+import BeamcProofs.Opt.FactsCheckSound
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
-open BeamcCore.Opt.FactsCheckProofs (EdgesOK)
+open BeamcCore.Opt.FactsCheckProofs (EdgesOK check_function_sound)
+open BeamcCore.Opt.InterfProofs (bmem)
 open BeamcProofs.Ssa (bind_eq_ok push_ok termTargets)
 open Spec FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (blockPc operand edge term)
@@ -202,11 +205,12 @@ theorem reference_executable_path {program : Program} {runtime : Runtime World} 
     (walked : ExecutableRun f defs values seen [])
     (checked : ∀ point : SourcePoint f, seen point.row.val → EdgesOK f defs values point.block.term)
     (safeBranches : ∀ {state : State World} (point : SourcePoint f),
-      ReferenceRun code.cfg runtime program process args callers state →
+      ProgramReachable runtime program state →
+      ReachableReferenceRun code.cfg runtime program process args callers state →
       state.frame.point.pc = point.pc base →
       point.column = point.block.instrs.val.length →
       TakenArmFeasible f defs values code.entry.params.val state.frame.regs point.block.term)
-    {state : State World} (history : ReferenceRun code.cfg runtime program process args callers state) :
+    {state : State World} (history : ReachableReferenceRun code.cfg runtime program process args callers state) :
     ∃ point : SourcePoint f, point.pc base = state.frame.point.pc ∧
       Relation.ReflTransGen (ExecutableEdge f defs values) 0 point.row.val := by
   have root : f.blocks.val[0]? = some code.entry := by
@@ -215,7 +219,7 @@ theorem reference_executable_path {program : Program} {runtime : Runtime World} 
   induction history with
   | entry =>
     exact ⟨⟨0#u32, code.entry, root, 0, Nat.zero_le _⟩, rfl, .refl⟩
-  | @take before after writes earlier transfer edgeAt ih =>
+  | @take before after writes earlier reachable transfer edgeAt ih =>
     obtain ⟨prior, originalPc, path⟩ := ih
     have atEdge := edgeAt
     rw [← originalPc] at atEdge
@@ -231,8 +235,70 @@ theorem reference_executable_path {program : Program} {runtime : Runtime World} 
       exact path.tail ⟨(List.getElem?_eq_some_iff.mp following.atRow).1, prior.block, prior.atRow,
         .inl ⟨instruction, List.mem_of_getElem? atInstruction, following.row, rfl, failed⟩⟩
     · have active := walked.covers nonempty path
-      exact path.tail (reference_executable_term code prior following earlier.functionRun.inModule
+      exact path.tail (reference_executable_term code prior following earlier.run.functionRun.inModule
         originalPc.symm reachedPc.symm atTerminator normal transfer (checked prior active)
-        (safeBranches prior earlier originalPc.symm atTerminator))
+        (safeBranches prior reachable earlier originalPc.symm atTerminator))
+
+/-- The bitmap computed in an accepting round covers the current row of
+the reference activation. This uses only facts and checks from that round,
+before the production cleanup or later instruction rederivation. -/
+theorem reference_checked_executable {input : ssa.SsaProgram} {program : Program} {runtime : Runtime World}
+    {f : ssa.SsaFunction} {base : Nat} {fi row : Usize} {block : ssa.SsaBlock} {column : Nat}
+    {process : Process World} {args : List FullVal} {state : State World}
+    {defs : alloc.vec.Vec opt.cfg.DefSite} {round : opt.facts.Facts}
+    {values : alloc.vec.Vec witness.ValFact} {bits : opt.util.BitSet} {seen : Nat → Prop}
+    {bad bad' : opt.facts.Marks}
+    (code : ReferenceFunctionCode program f base)
+    (verified : ssa.verify.verify_code f = ok 0#u8)
+    (rowFit : f.blocks.val.length ≤ 2 ^ 32)
+    (codeFit : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ g, ssa.verify.build_segments f = ok g → g.slist.val.length < 2 ^ 32)
+    (definitions : opt.cfg.def_sites f = ok defs)
+    (selected : input.functions.val[fi.val]? = some f)
+    (stored : round.vals.val[fi.val]? = some values)
+    (bitmap : round.exec.val[fi.val]? = some bits)
+    (walked : ExecutableRun f defs.deref values.deref seen [])
+    (marks : ∀ b, seen b ↔ bmem bits b = true)
+    (accepted : bmem round.accepted fi.val = true)
+    (checked : opt.facts.check_function input fi defs.deref round bad = ok (false, bad'))
+    (known : ValueFacts (ReferenceSlotValues code runtime fi) round.vals)
+    (history : ReachableReferenceRun code.cfg runtime program process args state.stack state)
+    (atRow : f.blocks.val[row.val]? = some block)
+    (pc : state.frame.point.pc = blockPc f base row.val + column)
+    (inRow : column ≤ block.instrs.val.length) :
+    execContains round fi row true := by
+  obtain ⟨checkedFunction, atFunction, checkRows⟩ :=
+    check_function_sound input fi defs.deref round bad bad' checked accepted
+  cases Option.some.inj (atFunction.symm.trans selected)
+  have checkedEdges (point : SourcePoint f) (marked : seen point.row.val) :
+      EdgesOK f defs.deref values.deref point.block.term := by
+    obtain ⟨inside, pointAt⟩ := List.getElem?_eq_some_iff.mp point.atRow
+    have rowChecked := checkRows point.row.val inside ⟨bits, bitmap, (marks _).mp marked⟩
+    rw [pointAt] at rowChecked
+    obtain ⟨selectedFunction, checkedValues, origin, atValues, safe⟩ := rowChecked.2.1 accepted
+    cases Option.some.inj (selected.symm.trans origin)
+    cases Option.some.inj (stored.symm.trans atValues)
+    exact safe
+  have origins : ComparisonOrigins f f := fun atBlock atInstruction _ => ⟨_, atBlock, atInstruction⟩
+  obtain ⟨point, atPoint, path⟩ := reference_executable_path code walked checkedEdges
+    (fun p reachable run located terminal =>
+      reference_taken_arm_feasible code p verified rowFit codeFit edgesFit definitions origins located
+        terminal run.run (fun scope read gets =>
+          reference_slot_fact (initial := process) (args := args) known stored reachable run scope read gets))
+    history
+  have inside := (List.getElem?_eq_some_iff.mp atRow).1
+  have rowU32 : row.val < 2 ^ 32 := inside.trans_le rowFit
+  let rowId : U32 := UScalar.ofNatCore row.val rowU32
+  have rowValue : rowId.val = row.val := UScalar.ofNatCore_val_eq ..
+  let current : SourcePoint f :=
+    ⟨rowId, block, by rwa [rowValue], column, inRow⟩
+  have same : point = current := by
+    apply SourcePoint.pc_injective (base := base)
+    rw [atPoint, pc]
+    simp only [SourcePoint.pc, current, rowValue]
+  have pathToRow : Relation.ReflTransGen (ExecutableEdge f defs.deref values.deref) 0 row.val := by
+    rw [same] at path
+    simpa only [current, rowValue] using path
+  exact walked.execContains (by omega) bitmap marks pathToRow
 
 end BeamcProofs.Opt.FullPassSound.Fold

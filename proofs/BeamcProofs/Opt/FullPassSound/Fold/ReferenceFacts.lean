@@ -16,9 +16,10 @@ def ReferenceSlotValues {program : Program} {f : ssa.SsaFunction} {base : Nat}
     (code : ReferenceFunctionCode program f base) (runtime : Runtime World) (fi : Usize) :
     Nat → Nat → FullVal → Prop :=
   fun function index value => function = fi.val ∧
-    ∃ (id : ssa.ValId) (initial : Process World) (args : List FullVal) (state : State World),
+    ∃ (id : ssa.ValId) (initial : Process World) (args : List FullVal)
+      (callers : List Continuation) (state : State World),
       id.val = index ∧ ProgramReachable runtime program state ∧
-      ReferenceRun code.cfg runtime program initial args state.stack state ∧
+      ReachableReferenceRun code.cfg runtime program initial args callers state ∧
       ReferenceValueInScope code id state.frame.point.pc ∧
       (operand code.entry.params.val id).read state.frame.regs = some value
 
@@ -30,8 +31,9 @@ theorem reference_slot_fact {program : Program} {f : ssa.SsaFunction} {base : Na
     (known : ValueFacts (ReferenceSlotValues code runtime fi) facts.vals)
     (stored : facts.vals.val[fi.val]? = some table)
     {state : State World} {initial : Process World} {args : List FullVal}
+    {callers : List Continuation}
     (reachable : ProgramReachable runtime program state)
-    (history : ReferenceRun code.cfg runtime program initial args state.stack state)
+    (history : ReachableReferenceRun code.cfg runtime program initial args callers state)
     {id : ssa.ValId} (scope : ReferenceValueInScope code id state.frame.point.pc)
     {value : FullVal} (read : (operand code.entry.params.val id).read state.frame.regs = some value)
     {fact : witness.ValFact}
@@ -40,7 +42,7 @@ theorem reference_slot_fact {program : Program} {f : ssa.SsaFunction} {base : Na
   rw [FactsCheckProofs.get_eq, FactsCheckProofs.deref_val, FactsCheckProofs.getP,
     List.getD_eq_getElem?_getD] at gets
   have valueAt : ReferenceSlotValues code runtime fi fi.val id.val value :=
-    ⟨rfl, id, initial, args, state, rfl, reachable, history, scope, read⟩
+    ⟨rfl, id, initial, args, callers, state, rfl, reachable, history, scope, read⟩
   cases target : table.val[id.val]? with
   | none =>
     rw [target] at gets

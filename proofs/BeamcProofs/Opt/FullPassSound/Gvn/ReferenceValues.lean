@@ -493,7 +493,22 @@ theorem ReferenceFunctionCode.cached_at_gvn_use {program : Program} {f : ssa.Ssa
   exact code.cached_at_dominated_use accepted fits verifierEdgesFit atRepresentative atSource
     translated defines destination numberable reads necessary run
 
-/-- A concrete local machine step extends the reference activation history. -/
+/-- A concrete local machine step provides the register transfer at its actual CFG edge. -/
+theorem ReferenceRun.local_transfer {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {runtime : Runtime World} {initial : Process World} {args : List FullVal} {callers : List Continuation}
+    {before after : State World} {trace : Trace}
+    (code : ReferenceFunctionCode program f base)
+    (run : ReferenceRun code.cfg runtime program initial args callers before)
+    (noHandlers : before.frame.handlers = [])
+    (takes : ssaLocalStep runtime program before = .next trace after) :
+    ∃ writes, ReferenceTransfer runtime program before after writes ∧
+      code.cfg.edge before.frame.point.pc after.frame.point.pc writes := by
+  have moduleAt : before.currentModule = f.mod_atom.val := run.functionRun.inModule
+  have handlers : ∀ h ∈ before.frame.handlers, h.target ∈ ([] : List Nat) := by simp [noHandlers]
+  obtain ⟨writes, edge, effect⟩ := FunctionCfg.ofProgram_step runtime program
+    f.mod_atom.val base (base + code.compiled.size) [] moduleAt handlers takes
+  exact ⟨writes, ReferenceTransfer.localStep takes effect noHandlers, edge⟩
+
 theorem ReferenceRun.take_local {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {runtime : Runtime World} {initial : Process World} {args : List FullVal} {callers : List Continuation}
     {before after : State World} {trace : Trace}
@@ -502,14 +517,39 @@ theorem ReferenceRun.take_local {program : Program} {f : ssa.SsaFunction} {base 
     (noHandlers : before.frame.handlers = [])
     (takes : ssaLocalStep runtime program before = .next trace after) :
     ReferenceRun code.cfg runtime program initial args callers after := by
-  have moduleAt : before.currentModule = f.mod_atom.val := run.functionRun.inModule
-  have handlers : ∀ h ∈ before.frame.handlers, h.target ∈ ([] : List Nat) := by simp [noHandlers]
-  obtain ⟨writes, edge, effect⟩ := FunctionCfg.ofProgram_step runtime program
-    f.mod_atom.val base (base + code.compiled.size) [] moduleAt handlers takes
-  exact run.take (ReferenceTransfer.localStep takes effect noHandlers) edge
+  obtain ⟨writes, transfer, edge⟩ := run.local_transfer code noHandlers takes
+  exact run.take transfer edge
 
-/-- A return uses a saved control instruction and records its actual
-continuation writes in the caller's reference history. -/
+/-- The saved call instruction determines the CFG edge and register writes of
+a returning activation. -/
+theorem ReferenceRun.return_transfer {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {runtime : Runtime World} {initial : Process World} {args : List FullVal} {callers : List Continuation}
+    {before after callee : State World} {trace : Trace} {saved : Continuation}
+    {term : Term} {values : List FullVal}
+    (code : ReferenceFunctionCode program f base)
+    (run : ReferenceRun code.cfg runtime program initial args callers before)
+    (lookup : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
+    (nonlocal : ssaLocalBlock (.control term) = false)
+    (continuation : (before.frame.point.pc + 1, saved.workerDsts.getD [saved.dst]) ∈
+      controlSuccessors before.frame.point.pc [] term)
+    (stack : callee.stack = saved :: before.stack)
+    (frame : saved.frame = before.advance.frame)
+    (returned : returnValues callee values = .next trace after) :
+    ∃ writes, ReferenceTransfer runtime program before after writes ∧
+      code.cfg.edge before.frame.point.pc after.frame.point.pc writes := by
+  have moduleAt : before.currentModule = f.mod_atom.val := run.functionRun.inModule
+  rw [moduleAt] at lookup
+  have point := congrArg Point.pc (returnValues_register_effect _ _ stack returned).1
+  rw [frame] at point
+  change after.frame.point.pc = before.frame.point.pc + 1 at point
+  refine ⟨_, ReferenceTransfer.controlStep (moduleAt.symm ▸ lookup) nonlocal
+    (.resumed stack frame returned), ?_⟩
+  change (after.frame.point.pc, saved.workerDsts.getD [saved.dst]) ∈
+    (FunctionCfg.ofProgram program f.mod_atom.val base (base + code.compiled.size) []).successors
+      before.frame.point.pc
+  simpa only [FunctionCfg.ofProgram, lookup, point] using continuation
+
+
 theorem ReferenceRun.resume_call {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {runtime : Runtime World} {initial : Process World} {args : List FullVal} {callers : List Continuation}
     {before after callee : State World} {trace : Trace} {saved : Continuation}
@@ -524,17 +564,9 @@ theorem ReferenceRun.resume_call {program : Program} {f : ssa.SsaFunction} {base
     (frame : saved.frame = before.advance.frame)
     (returned : returnValues callee values = .next trace after) :
     ReferenceRun code.cfg runtime program initial args callers after := by
-  have moduleAt : before.currentModule = f.mod_atom.val := run.functionRun.inModule
-  rw [moduleAt] at lookup
-  have point := congrArg Point.pc (returnValues_register_effect _ _ stack returned).1
-  rw [frame] at point
-  change after.frame.point.pc = before.frame.point.pc + 1 at point
-  refine run.take (ReferenceTransfer.controlStep (moduleAt.symm ▸ lookup) nonlocal (.resumed stack frame returned)) ?_
-  change (after.frame.point.pc, saved.workerDsts.getD [saved.dst]) ∈
-    (FunctionCfg.ofProgram program f.mod_atom.val base (base + code.compiled.size) []).successors
-      before.frame.point.pc
-  simpa only [FunctionCfg.ofProgram, lookup, point] using continuation
-
+  obtain ⟨writes, transfer, edge⟩ :=
+    run.return_transfer code lookup nonlocal continuation stack frame returned
+  exact run.take transfer edge
 
 /-- Dominance composes along the same function entry. -/
 theorem DominatesFrom.trans {Node : Type} {edge : Node → Node → Prop}

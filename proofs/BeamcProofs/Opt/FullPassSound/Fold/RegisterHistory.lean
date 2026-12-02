@@ -1,9 +1,9 @@
-import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceValues
+import BeamcProofs.Opt.FullPassSound.Gvn.ReachableHistory
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
 open Spec FullMachine FullSsa
-open Gvn (ReferenceRun ReferenceTransfer)
+open Gvn (ReferenceRun ReferenceTransfer ReachableReferenceRun)
 
 /-- A register read in one reference activation comes either from the
 actual entry arguments or from a concrete write in that activation. -/
@@ -30,14 +30,15 @@ Side exits cannot substitute for a definition that is required to commit. -/
 theorem reference_dominating_read {cfg : FunctionCfg} {runtime : Runtime World} {program : Program}
     {process : Process World} {args : List FullVal} {callers : List Continuation} {state : State World}
     {slot writer : Nat} {valid : FullVal → Prop}
-    (history : ReferenceRun cfg runtime program process args callers state)
+    (history : ReachableReferenceRun cfg runtime program process args callers state)
     (dominates : Gvn.DominatesFrom (Gvn.CfgSuccessor cfg) cfg.entry writer state.frame.point.pc)
     (entry : writer = cfg.entry → ∃ value, args[slot]? = some value ∧ valid value)
-    (commits : ∀ {earlier later writes}, ReferenceRun cfg runtime program process args callers earlier →
+    (commits : ∀ {earlier later writes}, ReachableReferenceRun cfg runtime program process args callers earlier →
       ReferenceTransfer runtime program earlier later writes →
       cfg.edge earlier.frame.point.pc later.frame.point.pc writes →
       later.frame.point.pc = writer → slot ∈ writes)
-    (checks : ∀ {earlier later writes}, ReferenceRun cfg runtime program process args callers earlier →
+    (checks : ∀ {earlier later writes}, ReachableReferenceRun cfg runtime program process args callers earlier →
+      ProgramReachable runtime program earlier →
       ReferenceTransfer runtime program earlier later writes →
       cfg.edge earlier.frame.point.pc later.frame.point.pc writes →
       slot ∈ writes → ∀ value, later.frame.regs slot = some value → valid value) :
@@ -47,10 +48,10 @@ theorem reference_dominating_read {cfg : FunctionCfg} {runtime : Runtime World} 
     rcases dominates with root | forced
     · exact entry root
     · exact False.elim (forced .refl)
-  | @take earlier later writes reached transition edge ih =>
+  | @take earlier later writes reached reachable transition edge ih =>
     by_cases writesSlot : slot ∈ writes
     · obtain ⟨value, read⟩ := transition.registers.registers.defined slot writesSlot
-      exact ⟨value, read, checks reached transition edge writesSlot value read⟩
+      exact ⟨value, read, checks reached reachable transition edge writesSlot value read⟩
     · have skips : later.frame.point.pc ≠ writer := fun arrival =>
         writesSlot (commits reached transition edge arrival)
       have previous : Gvn.DominatesFrom (Gvn.CfgSuccessor cfg) cfg.entry writer

@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Gvn.StepAgreement
 import BeamcProofs.Opt.FullPassSound.Gvn.Coordinates
+import BeamcProofs.Opt.FullPassSound.Gvn.ReachableHistory
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
 
@@ -63,7 +64,12 @@ structure ActivationHistory (linked : LinkedReference edit source target)
   optimizedLink : after.link = CoreToFullSsa.programLink optimized
   initialProcess : Process World
   initialArgs : List FullVal
-  history : ReferenceRun before.cfg runtime source initialProcess initialArgs state.stack state
+  reachableHistory : ReachableReferenceRun before.cfg runtime source initialProcess initialArgs state.stack state
+
+theorem ActivationHistory.history {edit : FunctionEdit input optimized index} {linked : LinkedReference edit source target} {state : State World}
+    (activation : ActivationHistory linked runtime state) :
+    ReferenceRun activation.before.cfg runtime source activation.initialProcess activation.initialArgs
+      state.stack state := activation.reachableHistory.run
 
 def ActivationHistory.start {linked : LinkedReference edit source target} {state : State World}
     (history : ActivationHistory linked runtime state) : Point :=
@@ -102,6 +108,7 @@ inductive CallerHistory (linked : LinkedReference edit source target) (runtime :
   | nil : CallerHistory linked runtime [] []
   | cons {before : State World} {caller : Continuation} {masks : List (Nat → Bool)} {term : Term}
       (activation : ActivationHistory linked runtime before)
+      (reachable : ProgramReachable runtime source before)
       (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
       (nonlocal : ssaLocalBlock (.control term) = false)
       (frame : caller.frame = before.advance.frame)
@@ -123,7 +130,8 @@ def RelatedExecution (linked : LinkedReference edit source target) (runtime : Ru
   ProgramReachable runtime source a ∧ ActivationAgreement linked runtime a b
 
 theorem ActivationHistory.localStep {linked : LinkedReference edit source target} {before after : State World}
-    (history : ActivationHistory linked runtime before) (valid : before.frame.handlers = [])
+    (history : ActivationHistory linked runtime before) (reachable : ProgramReachable runtime source before)
+    (valid : before.frame.handlers = [])
     {trace : Trace} (takes : ssaLocalStep runtime source before = .next trace after) :
     ∃ continuation : ActivationHistory linked runtime after, continuation.mask = history.mask := by
   have stack := (scopedStep_next.mp takes).2.2.1
@@ -141,7 +149,7 @@ theorem ActivationHistory.localStep {linked : LinkedReference edit source target
     optimizedLink := history.optimizedLink
     initialProcess := history.initialProcess
     initialArgs := history.initialArgs
-    history := stack ▸ history.history.take_local history.before valid takes }, rfl⟩
+    reachableHistory := stack ▸ history.reachableHistory.take_local history.before reachable valid takes }, rfl⟩
 
 theorem ActivationHistory.unchanged_code {linked : LinkedReference edit source target}
     {state : State World} (activation : ActivationHistory linked runtime state)
@@ -288,13 +296,13 @@ private theorem selected_retained_reads {linked : LinkedGvn run source target}
 
 /-- A selected activation has the actual reference history of the edit's
 source function, independently of the optimization's register mask. -/
-theorem ActivationHistory.selected_run {linked : LinkedReference edit source target}
+theorem ActivationHistory.selected_reachable_run {linked : LinkedReference edit source target}
     {state : State World} (activation : ActivationHistory linked runtime state)
     (code : ReferenceFunctionCode source edit.original edit.referenceBase)
     (resolver : code.resolve = fun _ => none) (linker : code.link = CoreToFullSsa.programLink input)
     (selected : activation.start = ⟨edit.original.mod_atom.val, edit.referenceBase⟩) :
     ∃ (initial : Process World) (args : List FullVal),
-      ReferenceRun code.cfg runtime source initial args state.stack state := by
+      ReachableReferenceRun code.cfg runtime source initial args state.stack state := by
   have sameMod := congrArg Point.modAtom selected
   have sameBase := congrArg Point.pc selected
   change activation.originalFunction.mod_atom.val = edit.original.mod_atom.val at sameMod
@@ -310,6 +318,16 @@ theorem ActivationHistory.selected_run {linked : LinkedReference edit source tar
     have codeEq := ReferenceFunctionCode.eq_of_link
       (resolve.trans resolver.symm) (link.trans linker.symm)
     exact codeEq ▸ history
+
+theorem ActivationHistory.selected_run {linked : LinkedReference edit source target}
+    {state : State World} (activation : ActivationHistory linked runtime state)
+    (code : ReferenceFunctionCode source edit.original edit.referenceBase)
+    (resolver : code.resolve = fun _ => none) (linker : code.link = CoreToFullSsa.programLink input)
+    (selected : activation.start = ⟨edit.original.mod_atom.val, edit.referenceBase⟩) :
+    ∃ (initial : Process World) (args : List FullVal),
+      ReferenceRun code.cfg runtime source initial args state.stack state := by
+  obtain ⟨initial, args, history⟩ := activation.selected_reachable_run code resolver linker selected
+  exact ⟨initial, args, history.run⟩
 
 private theorem ActivationHistory.selected_coordinates {linked : LinkedGvn run source target}
     {state : State World} (activation : ActivationHistory linked.reference runtime state)
@@ -399,7 +417,7 @@ private theorem erase_production_duplicate {linked : LinkedGvn run source target
     obtain ⟨after, full, localStep, advanced, _, stack, process, images⟩ :=
       selected_duplicate_step (retainedAt_false_iff.mp omitted) sound.marks walk pc
     have noHandlers := (empty_reference_handlers linked.sourceTranslation reached).1
-    obtain ⟨next, sameMask⟩ := activation.localStep noHandlers localStep
+    obtain ⟨next, sameMask⟩ := activation.localStep reached noHandlers localStep
     have relocated : StateAgreement run.pcLayout activation.mask masks after compared :=
       StateAgreement.eraseSource (layout := run.pcLayout) agrees stack process (by simpa only [mask] using images)
     rw [← sameMask] at relocated

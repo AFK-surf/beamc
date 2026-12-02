@@ -13,16 +13,20 @@ variable {input output : ssa.SsaProgram} {fi : Usize}
   {initial final : opt.facts.Facts} {useExec : Bool}
   {run : FoldExecution input output fi initial final useExec} {source target : Program}
 
-/-- At a selected activation, the executable mask must cover the current
-row and the two concrete translations must have the same relocated step. -/
-structure FoldStepRules (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop where
-  live : ∀ (state : State World) (row : Usize) (block : ssa.SsaBlock) (column : Nat),
-    ProgramReachable runtime source state →
-    state.currentModule = lowered.edit.original.mod_atom.val →
+/-- The production Fold mask covers the row of the actual source activation. -/
+def FoldLiveRows (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop :=
+  ∀ (state : State World) {process : Process World} {args : List FullVal}
+    (row : Usize) (block : ssa.SsaBlock) (column : Nat),
+    Gvn.ReachableReferenceRun lowered.code.original.cfg runtime source process args state.stack state →
     lowered.edit.original.blocks.val[row.val]? = some block →
     state.frame.point.pc = blockPc lowered.edit.original lowered.edit.referenceBase row.val + column →
     column ≤ block.instrs.val.length →
     useExec = false ∨ execContains final fi row true
+
+/-- At a selected activation, the executable mask must cover the current
+row and the two concrete translations must have the same relocated step. -/
+structure FoldStepRules (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop where
+  live : FoldLiveRows lowered runtime
   instruction : ∀ (state compared : State World) (row : Usize) (column : Nat)
     (block : ssa.SsaBlock) (old new : ssa.SsaInstr) (before after : Block),
     RelatedExecution lowered.linked runtime state compared →
@@ -85,14 +89,14 @@ theorem LinkedFold.matched_step (lowered : LinkedFold run source target) {runtim
     rw [step, step, read, targetModule, targetPc, rewritten]
     dsimp only
     rw [same]
-    refine retained_exec_matches activation saved relation empty read shape direct retained id ?_
+    refine retained_exec_matches activation reachable saved relation empty read shape direct retained id ?_
     intro operand _
     exact (relation.frame.registers.read (operand := operand) (fun slot _ => by rw [allLive])).symm
   by_cases selected : activation.start = ⟨lowered.edit.original.mod_atom.val, lowered.edit.referenceBase⟩
-  · obtain ⟨_, _, walk⟩ := activation.selected_run lowered.code.original lowered.code.originalResolve
+  · obtain ⟨_, _, walk⟩ := activation.selected_reachable_run lowered.code.original lowered.code.originalResolve
       lowered.code.originalLink selected
-    have moduleAt : state.currentModule = lowered.edit.original.mod_atom.val := walk.functionRun.inModule
-    have within := walk.functionRun.inFunction lowered.code.original.closed
+    have moduleAt : state.currentModule = lowered.edit.original.mod_atom.val := walk.run.functionRun.inModule
+    have within := walk.run.functionRun.inFunction lowered.code.original.closed
     obtain ⟨body, read, coordinate⟩ := lowered.code.original.instruction_location within
     rw [← moduleAt] at read
     cases coordinate with
@@ -102,7 +106,7 @@ theorem LinkedFold.matched_step (lowered : LinkedFold run source target) {runtim
       have rowAt : lowered.edit.original.blocks.val[r.val]? = some block := by rwa [rVal]
       have stepAt : state.frame.point.pc =
           blockPc lowered.edit.original lowered.edit.referenceBase r.val + column := by rwa [rVal]
-      have live := rules.live state r block column reachable moduleAt rowAt stepAt
+      have live := rules.live state r block column walk rowAt stepAt
         (List.getElem?_eq_some_iff.mp atIns).1.le
       obtain ⟨new, before, after, rewrite, kept, sourceRead, targetRead, beforeCompile, afterCompile⟩ :=
         lowered.instructions_at rowAt atIns live
@@ -117,7 +121,7 @@ theorem LinkedFold.matched_step (lowered : LinkedFold run source target) {runtim
       have stepAt : state.frame.point.pc =
           blockPc lowered.edit.original lowered.edit.referenceBase r.val + block.instrs.val.length := by
         rwa [rVal]
-      have live := rules.live state r block block.instrs.val.length reachable moduleAt rowAt stepAt (Nat.le_refl _)
+      have live := rules.live state r block block.instrs.val.length walk rowAt stepAt (Nat.le_refl _)
       obtain ⟨new, before, after, newRow, sourceRead, targetRead, beforeCompile, afterCompile⟩ :=
         lowered.terminators_at atRow
       have targetRow : lowered.edit.updated.blocks.val[r.val]? = some new := by rwa [rVal]

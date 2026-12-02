@@ -18,13 +18,7 @@ variable {input output : ssa.SsaProgram} {fi : Usize}
 The raw and boxed evaluation proofs are discharged at the instruction and edge
 rules, before constructing the whole-program replay. -/
 structure FoldReplayFacts (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop where
-  live : ∀ (state : State World) (row : Usize) (block : ssa.SsaBlock) (column : Nat),
-    ProgramReachable runtime source state →
-    state.currentModule = lowered.edit.original.mod_atom.val →
-    lowered.edit.original.blocks.val[row.val]? = some block →
-    state.frame.point.pc = blockPc lowered.edit.original lowered.edit.referenceBase row.val + column →
-    column ≤ block.instrs.val.length →
-    useExec = false ∨ execContains final fi row true
+  live : FoldLiveRows lowered runtime
   arithmetic : ∀ {state compared : State World} {row : Usize} {column : Nat}
     {block : ssa.SsaBlock} {old : ssa.SsaInstr} {before : Block} {body : PrimBlock},
     RelatedExecution lowered.linked runtime state compared →

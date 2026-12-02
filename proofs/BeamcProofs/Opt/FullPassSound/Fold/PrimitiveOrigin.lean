@@ -6,7 +6,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted
 open CoreToFullSsa (blockPc slot)
-open Gvn (ReferenceRun ReferenceTransfer ReferenceFunctionCode ReferenceValueInScope ReferenceWriteSite
+open Gvn (ReachableReferenceRun ReferenceTransfer ReferenceFunctionCode ReferenceValueInScope ReferenceWriteSite
   verifierDestinations)
 
 /-- Every observed value of a primitive's SSA destination comes from a real
@@ -21,17 +21,19 @@ theorem reference_primitive_origin {program : Program} {f : ssa.SsaFunction}
     (written : dst ∈ verifierDestinations instruction)
     (compiled : CoreToFullSsa.instr f base code.entry.params.val instruction code.link = some (.prim body))
     (outputs : body.replacements = [slot code.entry.params.val dst])
-    (history : ReferenceRun code.cfg runtime program process args callers state)
+    (history : ReachableReferenceRun code.cfg runtime program process args callers state)
     (scope : ReferenceValueInScope code dst state.frame.point.pc)
     (seen : state.frame.regs (slot code.entry.params.val dst) = some value) :
     ∃ before after operands resultProcess trace,
-      ReferenceRun code.cfg runtime program process args callers before ∧
+      ReachableReferenceRun code.cfg runtime program process args callers before ∧
+      ProgramReachable runtime program before ∧
       before.frame.point.pc = blockPc f base row + index ∧
       body.args.mapM (Operand.read before.frame.regs) = some operands ∧
       body.op.eval runtime before.currentModule before.process operands = .values [value] resultProcess trace ∧
       step runtime program before = .next trace after := by
   let produced (result : FullVal) : Prop := ∃ before after operands resultProcess trace,
-    ReferenceRun code.cfg runtime program process args callers before ∧
+    ReachableReferenceRun code.cfg runtime program process args callers before ∧
+      ProgramReachable runtime program before ∧
     before.frame.point.pc = blockPc f base row + index ∧
     body.args.mapM (Operand.read before.frame.regs) = some operands ∧
     body.op.eval runtime before.currentModule before.process operands = .values [result] resultProcess trace ∧
@@ -47,29 +49,30 @@ theorem reference_primitive_origin {program : Program} {f : ssa.SsaFunction}
     change _ = base at equal
     exact False.elim (Nat.ne_of_gt afterEntry equal)
   have writerCommits {before after : State World} {writes : List Nat}
-      (reached : ReferenceRun code.cfg runtime program process args callers before)
+      (reached : ReachableReferenceRun code.cfg runtime program process args callers before)
       (_ : ReferenceTransfer runtime program before after writes)
       (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc writes)
       (atWriter : after.frame.point.pc = blockPc f base row + (index + 1)) :
       slot code.entry.params.val dst ∈ writes := by
     have destination : slot code.entry.params.val dst ∈ body.replacements := by simp [outputs]
     exact primitive_continuation_commits code blockAt instructionAt compiled destination
-      (reached.functionRun.inFunction code.closed) (atWriter ▸ edge)
+      (reached.run.functionRun.inFunction code.closed) (atWriter ▸ edge)
   have successfulWrite {before after : State World} {writes : List Nat}
-      (earlier : ReferenceRun code.cfg runtime program process args callers before)
+      (earlier : ReachableReferenceRun code.cfg runtime program process args callers before)
+      (reachable : ProgramReachable runtime program before)
       (transfer : ReferenceTransfer runtime program before after writes)
       (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc writes)
       (writesDst : slot code.entry.params.val dst ∈ writes)
       (result : FullVal) (stored : after.frame.regs (slot code.entry.params.val dst) = some result) :
       produced result := by
-    have within := earlier.functionRun.inFunction code.closed
+    have within := earlier.run.functionRun.inFunction code.closed
     have ordered := ReferenceWriteSite.instruction (base := base) blockAt instructionAt written
     have afterAt := code.write_only_at accepted fits ordered within edge writesDst
     have beforeAt := code.instruction_predecessor blockAt (List.getElem?_eq_some_iff.mp instructionAt).1
       within (afterAt ▸ edge)
     obtain ⟨actual, atBody, lowered⟩ := code.instruction_at blockAt instructionAt
     have located : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.prim body) := by
-      rw [earlier.functionRun.inModule, beforeAt]
+      rw [earlier.run.functionRun.inModule, beforeAt]
       change (program.blocks f.mod_atom.val)[blockPc f base row + index]? = _
       exact atBody.trans (congrArg some (Option.some.inj (lowered.symm.trans compiled)))
     obtain ⟨trace, noHandlers, takes⟩ := transfer.primitive located
@@ -85,7 +88,7 @@ theorem reference_primitive_origin {program : Program} {f : ssa.SsaFunction}
       (slot code.entry.params.val dst) = some result at stored
     simp only [RegFile.write, ite_true, Option.some.injEq] at stored
     subst returned
-    exact ⟨before, after, operands, resultProcess, trace, earlier, beforeAt, read, runs, actualStep⟩
+    exact ⟨before, after, operands, resultProcess, trace, earlier, reachable, beforeAt, read, runs, actualStep⟩
   obtain ⟨result, actual, generated⟩ := reference_dominating_read (valid := produced) history dominates
     entryDoesNotWrite writerCommits successfulWrite
   cases Option.some.inj (actual.symm.trans seen)

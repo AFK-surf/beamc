@@ -44,7 +44,8 @@ theorem StateAgreement.empty_handlers {layout : PcLayout} {mask : Nat → Bool}
 
 private theorem ActivationHistory.resume {linked : LinkedReference edit source target}
     {before callee after : State World}
-    (activation : ActivationHistory linked runtime before) {term : Term} {saved : Continuation}
+    (activation : ActivationHistory linked runtime before)
+    (reachable : ProgramReachable runtime source before) {term : Term} {saved : Continuation}
     {values : List FullVal} {trace : Trace}
     (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
     (nonlocal : ssaLocalBlock (.control term) = false)
@@ -69,7 +70,8 @@ private theorem ActivationHistory.resume {linked : LinkedReference edit source t
     optimizedLink := activation.optimizedLink
     initialProcess := activation.initialProcess
     initialArgs := activation.initialArgs
-    history := restored.symm ▸ activation.history.resume_call activation.before read nonlocal continuation stack frame takes
+    reachableHistory := restored.symm ▸ activation.reachableHistory.resume_call activation.before
+      reachable read nonlocal continuation stack frame takes
   }, rfl⟩
 
 private theorem return_to_caller {linked : LinkedReference edit source target}
@@ -84,15 +86,16 @@ private theorem return_to_caller {linked : LinkedReference edit source target}
   | nil =>
     simp only [FullMachine.returnValues, stackEq] at returned
     split at returned <;> cases returned
-  | cons activation read nonlocal frame continuation earlier =>
+  | cons activation reached read nonlocal frame continuation earlier =>
     have stackRest := (returnValues_register_effect callee values stackEq returned).2.1
-    obtain ⟨resumed, mask⟩ := activation.resume read nonlocal frame continuation stackEq returned
+    obtain ⟨resumed, mask⟩ := activation.resume reached read nonlocal frame continuation stackEq returned
     refine ⟨resumed, _, stackRest.symm ▸ earlier, ?_⟩
     rw [mask]
     exact related
 
 private theorem resume_inline {linked : LinkedReference edit source target}
-    {before : State World} (activation : ActivationHistory linked runtime before) {term : Term}
+    {before : State World} (activation : ActivationHistory linked runtime before)
+    (reachable : ProgramReachable runtime source before) {term : Term}
     (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
     (nonlocal : ssaLocalBlock (.control term) = false)
     {dst : Nat} (successor : (before.frame.point.pc + 1, [dst]) ∈
@@ -106,11 +109,12 @@ private theorem resume_inline {linked : LinkedReference edit source target}
   let returning : State World := { before with process, stack := saved :: before.stack }
   have returned : FullMachine.returnValues returning [value] =
       .next [] ({before with process}.advance.withRegs (before.frame.regs.write dst value)) := rfl
-  exact activation.resume (saved := saved) (callee := returning) read nonlocal rfl successor rfl returned
+  exact activation.resume (saved := saved) (callee := returning) reachable read nonlocal rfl successor rfl returned
 
 private theorem activation_call_entry {linked : LinkedReference edit source target}
     {before : State World} {masks : List (Nat → Bool)} {term : Term}
     (activation : ActivationHistory linked runtime before)
+    (reachable : ProgramReachable runtime source before)
     (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
     {mode : CallMode} (modeAt : controlCallMode term = some mode)
     (saved : CallerHistory linked runtime masks before.stack)
@@ -136,7 +140,7 @@ private theorem activation_call_entry {linked : LinkedReference edit source targ
     obtain ⟨next, entry⟩ := ActivationHistory.initial (linked := linked) (runtime := runtime)
       point allowed process args (caller :: before.stack)
     have edge := call_continuation modeAt (dsts := [dst]) rfl before.frame.point.pc
-    refine ⟨next, activation.mask :: masks, .cons activation read (call_mode_nonlocal modeAt) rfl edge saved, ?_⟩
+    refine ⟨next, activation.mask :: masks, .cons activation reachable read (call_mode_nonlocal modeAt) rfl edge saved, ?_⟩
     simpa only [savedMasks, ActivationHistory.mask, entry] using same
   | keepMany dsts =>
     let caller : Continuation := ⟨before.advance.frame, 0, some dsts⟩
@@ -146,12 +150,13 @@ private theorem activation_call_entry {linked : LinkedReference edit source targ
     obtain ⟨next, entry⟩ := ActivationHistory.initial (linked := linked) (runtime := runtime)
       point allowed process args (caller :: before.stack)
     have edge := call_continuation modeAt (dsts := dsts) rfl before.frame.point.pc
-    refine ⟨next, activation.mask :: masks, .cons activation read (call_mode_nonlocal modeAt) rfl edge saved, ?_⟩
+    refine ⟨next, activation.mask :: masks, .cons activation reachable read (call_mode_nonlocal modeAt) rfl edge saved, ?_⟩
     simpa only [savedMasks, ActivationHistory.mask, entry] using same
 
 private theorem activation_call_post {linked : LinkedReference edit source target}
     {before compared : State World} {masks : List (Nat → Bool)} {term : Term}
     (activation : ActivationHistory linked runtime before)
+    (reachable : ProgramReachable runtime source before)
     (saved : CallerHistory linked runtime masks before.stack)
     (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
     {mode : CallMode} (modeAt : controlCallMode term = some mode) :
@@ -159,12 +164,12 @@ private theorem activation_call_post {linked : LinkedReference edit source targe
       before compared (ActivationAgreement linked runtime) := by
   constructor
   · intro process point args a b allowed entered _ registers
-    exact activation_call_entry activation read modeAt saved process point args allowed entered registers
+    exact activation_call_entry activation reachable read modeAt saved process point args allowed entered registers
   · intro process dst value slot
     dsimp only
     intro registers
     have edge := call_continuation modeAt (inline_call_destination slot) before.frame.point.pc
-    obtain ⟨resumed, mask⟩ := resume_inline activation read (call_mode_nonlocal modeAt) edge process value
+    obtain ⟨resumed, mask⟩ := resume_inline activation reachable read (call_mode_nonlocal modeAt) edge process value
     refine ⟨resumed, masks, saved, ?_⟩
     rwa [mask]
   · intro process values a b trace _ returned _ registers
@@ -219,6 +224,7 @@ theorem local_conditional (runtime : Runtime World) (program : Program) (state :
 theorem local_activation_match {linked : LinkedReference edit source target}
     {before : State World} {masks : List (Nat → Bool)} {block : Block}
     (activation : ActivationHistory linked runtime before)
+    (reachable : ProgramReachable runtime source before)
     (saved : CallerHistory linked runtime masks before.stack)
     (empty : before.frame.handlers = [])
     (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some block)
@@ -237,7 +243,7 @@ theorem local_activation_match {linked : LinkedReference edit source target}
       simpa only [ssaLocalPoint, read, Option.any_some] using locally
     have localStep : ssaLocalStep runtime source before = .next trace a :=
       scopedStep_next.mpr ⟨full, atLocal, samePlace⟩
-    obtain ⟨continued, mask⟩ := activation.localStep empty localStep
+    obtain ⟨continued, mask⟩ := activation.localStep reachable empty localStep
     refine ⟨continued, masks, samePlace.1 ▸ saved, ?_⟩
     rwa [mask]
   · intro trace a b suspended _
@@ -279,6 +285,7 @@ local elab "lowerRewrite" : tactic => do
 theorem retained_exec_matches {linked : LinkedReference edit source target}
     {before compared : State World} {masks : List (Nat → Bool)} {block : Block}
     (activation : ActivationHistory linked runtime before)
+    (reachable : ProgramReachable runtime source before)
     (saved : CallerHistory linked runtime masks before.stack)
     (same : StateAgreement edit.pcLayout activation.mask masks before compared)
     (noHandlers : NoReferenceHandlers before)
@@ -312,22 +319,22 @@ theorem retained_exec_matches {linked : LinkedReference edit source target}
       MatchedCallContext edit.pcLayout activation.mask masks linked.maskAt (ReferenceEntry input) mode
         before compared (ActivationAgreement linked runtime) :=
     ⟨same, fun _ => adjacent, noHandlers.1, targetHandlers.1, noHandlers.2, targetHandlers.2,
-      activation_call_post activation saved atPc atMode⟩
+      activation_call_post activation reachable saved atPc atMode⟩
   cases block with
   | prim body =>
-    refine local_activation_match activation saved noHandlers.1 read rfl
+    refine local_activation_match activation reachable saved noHandlers.1 read rfl
       (local_primitive runtime before noHandlers body) ?_
     exact same.prim runtime body rewrite noHandlers.1 targetHandlers.1 noHandlers.2 targetHandlers.2
       adjacent direction reads
   | control term =>
     cases term
     case condBr condition yes no =>
-      refine local_activation_match activation saved noHandlers.1 read rfl
+      refine local_activation_match activation reachable saved noHandlers.1 read rfl
         (local_conditional runtime source before condition yes no) ?_
       lowerRewrite
       exact same.conditional runtime condition yes no rewrite direction reads
     case checkReductions cost =>
-      refine local_activation_match activation saved noHandlers.1 read rfl (by exact ⟨rfl, rfl⟩) ?_
+      refine local_activation_match activation reachable saved noHandlers.1 read rfl (by exact ⟨rfl, rfl⟩) ?_
       lowerRewrite
       exact same.checkReductions runtime cost adjacent
     all_goals first
@@ -356,7 +363,7 @@ private theorem retained_match {linked : LinkedGvn run source target}
     activation.history.functionRun.inModule
   rw [← sourceModule] at direct
   rw [step, step, pre, targetModule, targetPc, post]
-  exact retained_exec_matches activation saved relation noHandlers pre adequacy direct retained rewrite operands
+  exact retained_exec_matches activation reachable saved relation noHandlers pre adequacy direct retained rewrite operands
 
 theorem LinkedGvn.source_replay {linked : LinkedGvn run source target}
     (sound : ScanSound (linked := linked) runtime) {before compared : State World}

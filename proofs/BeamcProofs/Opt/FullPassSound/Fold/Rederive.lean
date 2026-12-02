@@ -133,4 +133,19 @@ theorem production_rederive {realized : Nat → Nat → FullVal → Prop}
     exact preserved.trans (rederive_row valid (vector_index.mp read) built computedDefs computedEdges
       preserved.1 step)
 
+/-- Rederivation only writes the value facts, for any input table. -/
+theorem production_rederive_tables {p : ssa.SsaProgram} {fi : Usize}
+    {before after : opt.facts.Facts} (run : opt.fold.rederive p fi before = ok after) :
+    after.rets = before.rets ∧ after.exec = before.exec ∧ after.accepted = before.accepted := by
+  have valid : RederiveTransfers (fun _ _ _ => False) p fi := by
+    constructor
+    · intro f row block atFunction atRow facts index instruction table out destinations known atInstruction
+        atFacts transferred defined
+      exact fun _ _ impossible => False.elim impossible
+    · intro f cfg defs edges row block atFunction built definitions computed nonentry atRow
+        facts k param incoming known atEdges atParam
+      exact ⟨fun _ _ => False, fun _ _ impossible => False.elim impossible,
+        fun impossible => False.elim impossible⟩
+  exact (production_rederive valid (fun _ _ impossible => False.elim impossible) run).2
+
 end BeamcProofs.Opt.FullPassSound.Fold
