@@ -1,0 +1,258 @@
+import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceCode
+
+namespace BeamcProofs.Opt.FullPassSound.Gvn
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.Opt
+open Spec FullMachine FullSsa
+open Extracted
+
+private theorem mapM_success_of_members {α β : Type} {items : List α} {translate : α → Option β}
+    (success : ∀ item ∈ items, ∃ code, translate item = some code) :
+    ∃ codes, items.mapM translate = some codes := by
+  induction items with
+  | nil => exact ⟨[], rfl⟩
+  | cons item rest ih =>
+    obtain ⟨code, translated⟩ := success item (List.mem_cons_self ..)
+    obtain ⟨codes, tail⟩ := ih (fun member inside => success member (List.mem_cons_of_mem _ inside))
+    refine ⟨code :: codes, ?_⟩
+    simp [List.mapM_cons, translated, tail]
+
+private theorem reference_function_success {f : ssa.SsaFunction} {base : Nat}
+    {link : CoreToFullSsa.Link} {entry : ssa.SsaBlock}
+    (entryAt : f.blocks.val.head? = some entry)
+    (instructions : ∀ row ∈ f.blocks.val, ∀ i ∈ row.instrs.val,
+      ∃ lowered, CoreToFullSsa.instr f base entry.params.val i link = some lowered)
+    (terminators : ∀ row ∈ f.blocks.val,
+      ∃ lowered, CoreToFullSsa.term f base entry.params.val (fun _ => none) row.term link = some lowered) :
+    ∃ body, CoreToFullSsa.function f base (fun _ => none) link = some body := by
+  obtain ⟨rows, compiled⟩ := mapM_success_of_members
+    (items := f.blocks.val) (translate := fun row => CoreToFullSsa.block f base entry.params.val
+      (fun _ => none) row link) (by
+    intro row inside
+    obtain ⟨body, lowered⟩ := mapM_success_of_members (instructions row inside)
+    obtain ⟨term, finished⟩ := terminators row inside
+    exact ⟨body ++ [.control term], by simp [CoreToFullSsa.block, lowered, finished]⟩)
+  exact ⟨rows.flatten.toArray, by simp [CoreToFullSsa.function, entryAt, compiled]⟩
+
+private theorem GvnExecution.selected_instruction_lowering {input optimized : ssa.SsaProgram}
+    {fi : Usize} {removed : U32} (run : GvnExecution input optimized fi removed)
+    {source : Program} (code : ReferenceFunctionCode source run.original run.referenceBase)
+    {runtime : Runtime World}
+    (originalLink : code.link = CoreToFullSsa.programLink input)
+    (scannedSound : ScannedOperands code runtime run.scanned)
+    (resolvedSound : ScopedAliases code runtime run.resolved)
+    {row column : Nat} {final : ssa.SsaBlock} {edited : ssa.SsaInstr}
+    (rowAt : run.updated.blocks.val[row]? = some final)
+    (instrAt : final.instrs.val[column]? = some edited) :
+    ∃ lowered, CoreToFullSsa.instr run.updated run.referenceBase code.entry.params.val edited
+      (CoreToFullSsa.programLink optimized) = some lowered := by
+  have rowInside : row < run.original.blocks.val.length :=
+    run.block_count ▸ (List.getElem?_eq_some_iff.mp rowAt).1
+  obtain ⟨scanned, compacted, final', scanAt, _, _, compact, finalAt, rewrite, _, _⟩ :=
+    run.final_block (List.getElem?_eq_getElem rowInside)
+  cases Option.some.inj (finalAt.symm.trans rowAt)
+  have colInside : column < compacted.instrs.val.length :=
+    rewrite.code.1 ▸ (List.getElem?_eq_some_iff.mp instrAt).1
+  obtain ⟨changed, updatedAt, edit⟩ := rewrite.code.2 column _ (List.getElem?_eq_getElem colInside)
+  cases Option.some.inj (updatedAt.symm.trans instrAt)
+  have compactAt := List.getElem?_eq_getElem colInside
+  nth_rw 1 [compact.instructions] at compactAt
+  obtain ⟨index, _, _, scanInstr⟩ :=
+    Compaction.compact_preimage _ _ _ compactAt
+  obtain ⟨oldBlock, oldInstr, oldAt, oldInstrAt, wasRewritten⟩ :=
+    scannedSound.lookup scanAt scanInstr
+  obtain ⟨old, _, oldLowering⟩ := code.instruction_at oldAt oldInstrAt
+  have moved : ReferenceRelocation run.pcLayout run.original run.updated run.referenceBase run.referenceBase
+      (CoreToFullSsa.programLink input) (CoreToFullSsa.programLink optimized) :=
+    (ProductionFunctionLayout.selected (run := run)).reference_relocation
+  rw [moved.instruction, ← originalLink,
+    lower_instruction_substitution edit (fun change => (resolvedSound.rewrite_operand change).1)]
+  rcases wasRewritten with same | ⟨earlier, valid, changedByScan⟩
+  · rw [same, oldLowering]
+    exact ⟨_, rfl⟩
+  · rw [lower_instruction_substitution changedByScan (fun change => (valid.rewrite_operand change).1),
+      oldLowering]
+    exact ⟨_, rfl⟩
+
+theorem GvnExecution.selected_function_lowering {input optimized : ssa.SsaProgram}
+    {fi : Usize} {removed : U32} (run : GvnExecution input optimized fi removed)
+    {source : Program} (code : ReferenceFunctionCode source run.original run.referenceBase)
+    {runtime : Runtime World}
+    (originalResolve : code.resolve = fun _ => none)
+    (originalLink : code.link = CoreToFullSsa.programLink input)
+    (scannedSound : ScannedOperands code runtime run.scanned)
+    (resolvedSound : ScopedAliases code runtime run.resolved) :
+    ∃ body, CoreToFullSsa.function run.updated run.referenceBase (fun _ => none)
+      (CoreToFullSsa.programLink optimized) = some body := by
+  have first := code.entryRead
+  rw [List.head?_eq_getElem?] at first
+  have inside : 0 < run.updated.blocks.val.length :=
+    run.block_count.symm ▸ (List.getElem?_eq_some_iff.mp first).1
+  have newEntry := List.getElem?_eq_getElem inside
+  have params := run.final_block_params 0
+  rw [first, newEntry, Option.map_some, Option.map_some] at params
+  have sameParams := Option.some.inj params
+  have newFirst : run.updated.blocks.val.head? = some run.updated.blocks.val[0] := by
+    rw [List.head?_eq_getElem?]
+    exact newEntry
+  apply reference_function_success newFirst
+  · intro row rowMember instruction present
+    obtain ⟨rowIndex, rowAt⟩ := List.getElem?_of_mem rowMember
+    obtain ⟨column, instrAt⟩ := List.getElem?_of_mem present
+    rw [sameParams]
+    exact run.selected_instruction_lowering code originalLink scannedSound resolvedSound rowAt instrAt
+  · intro row rowMember
+    obtain ⟨index, rowAt⟩ := List.getElem?_of_mem rowMember
+    have oldInside : index < run.original.blocks.val.length :=
+      run.block_count ▸ (List.getElem?_eq_some_iff.mp rowAt).1
+    have oldAt := List.getElem?_eq_getElem oldInside
+    obtain ⟨final, finalAt, rewrite⟩ := run.final_terminator oldAt
+    cases Option.some.inj (finalAt.symm.trans rowAt)
+    obtain ⟨original, _, originally⟩ := code.terminator_at oldAt
+    rw [originalResolve, originalLink] at originally
+    have moved : ReferenceRelocation run.pcLayout run.original run.updated run.referenceBase run.referenceBase
+        (CoreToFullSsa.programLink input) (CoreToFullSsa.programLink optimized) :=
+      (ProductionFunctionLayout.selected (run := run)).reference_relocation
+    have changed := lower_terminator_substitution (f := run.original) (base := run.referenceBase)
+      (entry := code.entry.params.val) (localEntry := fun _ => none)
+      (link := CoreToFullSsa.programLink input) rewrite
+    rw [sameParams]
+    have lowered := moved.terminator code.entry.params.val row.term
+    rw [changed, originally] at lowered
+    generalize h : CoreToFullSsa.term run.updated run.referenceBase code.entry.params.val (fun _ => none)
+        row.term (CoreToFullSsa.programLink optimized) = result at lowered ⊢
+    cases result with
+    | none => simp at lowered
+    | some term => exact ⟨term, rfl⟩
+
+private theorem relocated_function_lowering {source : Program} {f : ssa.SsaFunction}
+    {base relocated : Nat} {link newLink : CoreToFullSsa.Link} {layout : PcLayout}
+    (code : ReferenceFunctionCode source f base)
+    (resolved : code.resolve = fun _ => none) (linked : code.link = link)
+    (moved : ReferenceRelocation layout f f base relocated link newLink) :
+    ∃ result, CoreToFullSsa.function f relocated (fun _ => none) newLink = some result := by
+  apply reference_function_success code.entryRead
+  · intro row rowMember instruction inside
+    obtain ⟨_, rowAt⟩ := List.getElem?_of_mem rowMember
+    obtain ⟨_, instructionAt⟩ := List.getElem?_of_mem inside
+    obtain ⟨lowered, _, original⟩ := code.instruction_at rowAt instructionAt
+    rw [linked] at original
+    rw [moved.instruction, original]
+    exact ⟨_, rfl⟩
+  · intro row rowMember
+    obtain ⟨_, rowAt⟩ := List.getElem?_of_mem rowMember
+    obtain ⟨terminator, _, original⟩ := code.terminator_at rowAt
+    rw [resolved, linked] at original
+    have relation := moved.terminator code.entry.params.val row.term
+    rw [original] at relation
+    cases result : CoreToFullSsa.term f relocated code.entry.params.val (fun _ => none) row.term newLink with
+    | none => rw [result] at relation; cases relation
+    | some translated => exact ⟨translated, rfl⟩
+
+local elab "loweringHelper%" helper:ident : term => do
+  let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
+  Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
+
+private abbrev layoutImpl := loweringHelper% moduleLayout
+private abbrev placeImpl := loweringHelper% placeFunctions
+private abbrev moduleImpl := loweringHelper% moduleCode
+private abbrev findEntryImpl := loweringHelper% findEntry
+
+private theorem placed_function_in_module {core : ssa.SsaProgram} {moduleId : Nat}
+    {point : ssa.SsaFunction × Nat} (located : point ∈ layoutImpl core moduleId) :
+    point.1 ∈ core.functions.val ∧ point.1.mod_atom.val = moduleId := by
+  let functions := core.functions.val.filter fun f => f.mod_atom.val == moduleId
+  have fromList {fs : List ssa.SsaFunction} {pc : Nat} (present : point ∈ placeImpl fs pc) :
+      point.1 ∈ fs := by
+    induction fs generalizing pc with
+    | nil => cases present
+    | cons f rest ih =>
+      change point ∈ (f, pc) :: placeImpl rest _ at present
+      rcases List.mem_cons.mp present with same | later
+      · rw [same]
+        exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (ih later)
+  obtain ⟨member, named⟩ := List.mem_filter.mp (fromList (fs := functions) located)
+  exact ⟨member, beq_iff_eq.mp named⟩
+
+private theorem exists_source_of_target {α β : Type} {relation : α → β → Prop}
+    {sources : List α} {targets : List β} (paired : List.Forall₂ relation sources targets)
+    {target : β} (present : target ∈ targets) :
+    ∃ source ∈ sources, relation source target := by
+  induction paired with
+  | nil => cases present
+  | @cons a b rest after related paired ih =>
+    rcases List.mem_cons.mp present with same | later
+    · exact ⟨a, List.mem_cons_self, same ▸ related⟩
+    · obtain ⟨source, member, rel⟩ := ih later
+      exact ⟨source, List.mem_cons_of_mem _ member, rel⟩
+
+private theorem GvnExecution.paired_function_lowering {input optimized : ssa.SsaProgram}
+    {fi : Usize} {removed : U32} (run : GvnExecution input optimized fi removed)
+    {source : Program} {selection : ssa.SsaFunction × Nat} {moduleId : Nat}
+    {external : Exports} (before : CoreToFullSsa.program input external = some source)
+    (found : selection ∈ layoutImpl optimized moduleId)
+    (selected : ∃ body, CoreToFullSsa.function run.updated run.referenceBase (fun _ => none)
+      (CoreToFullSsa.programLink optimized) = some body) :
+    ∃ body, CoreToFullSsa.function selection.1 selection.2 (fun _ => none)
+      (CoreToFullSsa.programLink optimized) = some body := by
+  obtain ⟨original, originalAt, paired⟩ := exists_source_of_target (run.located_functions moduleId) found
+  obtain ⟨member, same⟩ := placed_function_in_module originalAt
+  have located : original ∈ layoutImpl input original.1.mod_atom.val := by rwa [same]
+  obtain ⟨code, resolver, link⟩ := linked_reference_function_at before member located
+  have moved := paired.reference_relocation
+  cases paired <;> first
+    | exact selected
+    | exact relocated_function_lowering code resolver link moved
+
+/-- Successful lowering of the actual source implies successful lowering of
+the entire production GVN result on the certified representation domain. -/
+theorem GvnExecution.reference_lowering {input optimized : ssa.SsaProgram}
+    {fi : Usize} {removed : U32} (run : GvnExecution input optimized fi removed)
+    {source : Program} {external : Exports} {runtime : Runtime World}
+    (before : CoreToFullSsa.program input external = some source)
+    (checked : ssa.verify.verify_code run.original = ok 0#u8)
+    (representations : checkGvnResultRepresentations run.original = true)
+    (fits : instructionCount run.original.blocks.val < 2 ^ 32)
+    (gvnEdgesFit : ∀ starts edges : alloc.vec.Vec U32,
+      opt.cfg.dom_intervals (UScalar.cast .Usize run.segments.total) starts.deref edges.deref =
+        ok (run.segments.dom_pre, run.segments.dom_last) → edges.val.length < 2 ^ 32)
+    (verifierEdgesFit : ∀ graph, ssa.verify.build_segments run.original = ok graph →
+      graph.slist.val.length < 2 ^ 32) :
+    ∃ target, CoreToFullSsa.program optimized (run.pcLayout.exports external) = some target := by
+  obtain ⟨original, resolve, link⟩ := linked_reference_function_at before
+    (List.mem_of_getElem? run.sourceAt) run.selected_locations.1
+  obtain ⟨resolved, _, scanned⟩ := run.scan_certified (runtime := runtime) original
+    checked representations fits gvnEdgesFit verifierEdgesFit
+  have selected := run.selected_function_lowering original resolve link scanned resolved
+  let modules := (optimized.functions.val.map (·.mod_atom.val)).eraseDups
+  let optimizedLink := CoreToFullSsa.programLink optimized
+  obtain ⟨rows, compiled⟩ := mapM_success_of_members
+    (items := modules) (translate := moduleImpl optimized optimizedLink) (by
+    intro moduleId _
+    let translate := fun (point : ssa.SsaFunction × Nat) =>
+      CoreToFullSsa.function point.1 point.2 (fun _ => none) optimizedLink
+    obtain ⟨functions, lowered⟩ :=
+      mapM_success_of_members (items := layoutImpl optimized moduleId)
+        (translate := translate) (fun _ found => run.paired_function_lowering before found selected)
+    refine ⟨(moduleId, functions.foldl (· ++ ·) #[]), ?_⟩
+    change (do let code ← (layoutImpl optimized moduleId).mapM translate
+               some (moduleId, code.foldl (· ++ ·) #[])) = _
+    rw [lowered]
+    rfl)
+  change ∃ target : Program, (do
+    let code ← modules.mapM (moduleImpl optimized optimizedLink)
+    some {
+      blocks := fun modAtom => (code.lookup modAtom).getD #[]
+      atomTable := optimized.atom_table.val
+      funs := optimizedLink.funs
+      exports := fun modAtom fnAtom arity =>
+        match optimizedLink.exportId modAtom fnAtom arity with
+        | some id => ((findEntryImpl (layoutImpl optimized modAtom) id).map Export.function).getD .undefined
+        | none => run.pcLayout.exports external modAtom fnAtom arity
+    }) = some target
+  rw [compiled]
+  exact ⟨_, rfl⟩
+
+end BeamcProofs.Opt.FullPassSound.Gvn

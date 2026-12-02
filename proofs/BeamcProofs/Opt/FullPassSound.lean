@@ -8,6 +8,7 @@ import BeamcProofs.Opt.FullPassSound.All12.Counterexamples
 import BeamcProofs.Opt.FullPassSound.Gvn
 import BeamcProofs.Opt.FullPassSound.Gvn.Production
 import BeamcProofs.Opt.FullPassSound.Gvn.Compaction
+import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Bsm
 import BeamcProofs.Opt.FullPassSound.Motion
 import BeamcProofs.Opt.FullPassSound.Layout

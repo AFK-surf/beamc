@@ -49,11 +49,11 @@ private theorem unbox_localQuiet (runtime : Runtime World) (program : FullSsa.Pr
   localQuietOfStepEq (funext (unboxLiterals_step runtime program)) (unboxLiterals_localPoint program)
 
 noncomputable def legacyProgramPasses : List ProgramPass :=
-  [foldPass.toProgramPass (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) fold_localQuiet,
-    selfCopyPass.toProgramPass (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) selfCopy_localQuiet,
-    localTailCallPass.toProgramPass (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) tco_localQuiet,
-    forwardBranchPass.toProgramPass (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) forward_localQuiet,
-    literalUnboxPass.toProgramPass (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) unbox_localQuiet]
+  [foldPass.toProgramPass (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) fold_localQuiet (fun _ _ => by intro _ _ h; exact h),
+    selfCopyPass.toProgramPass (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) selfCopy_localQuiet (fun _ _ => by intro _ _ h; exact h),
+    localTailCallPass.toProgramPass (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) tco_localQuiet (fun _ _ => by intro _ _ h; exact h),
+    forwardBranchPass.toProgramPass (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) forward_localQuiet (fun _ _ => by intro _ _ h; exact h),
+    literalUnboxPass.toProgramPass (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) unbox_localQuiet (fun _ _ => by intro _ _ h; exact h)]
 
 def decodeToProgramPipeline (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) :
     Result (core.result.Result (Option FullSsa.Program) CompileError) := do
@@ -82,7 +82,33 @@ structure ByteProgramPipelineSound (link : Linkage) (bytes : Slice U8) (runtime 
         byteInfinite link bytes runtime (State.initial s process call.args) sourceStates sourceEvents ∧
         ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix events visible
   preemption : (compile source).RuntimeLinked runtime → PreemptionCertificate (beamLocalStep runtime source) →
-    Nonempty (PreemptionCertificate (ssaLocalStep runtime target))
+    Nonempty (PreemptionCertificate (reachableLocalStep runtime target))
+
+/-- Combine the byte semantics with a certificate for this particular target
+program. The optimizer can supply the certificate after linking its output. -/
+theorem ByteProgramPipelineSound.ofProgramPipeline {link bytes} {runtime : Runtime World}
+    {source : FullBeam.Program} {target : FullSsa.Program}
+    (byteProgram : ByteProgram link bytes source)
+    (sound : ProgramPipelineSound runtime (compile source) target) :
+    ByteProgramPipelineSound link bytes runtime source target := by
+  refine ⟨sound.exports, sound.signatures, sound.atoms, ?_, ?_, ?_⟩
+  · intro linked call process t s valid ht hs
+    let initial := State.initial s process call.args
+    have decoded : TraceRefines (executionTraces runtime (compile source) initial)
+        (byteTraces link bytes runtime initial) := by
+      intro trace run
+      exact ⟨source, byteProgram, FullTrace.trace_refines runtime source initial trace run⟩
+    exact TraceRefines.trans (sound.finite linked call process valid ht hs)
+      (ObservableTraceRefines.of_traceRefines decoded)
+  · intro linked call process t s valid ht hs states events execution
+    obtain ⟨sourceStates, sourceEvents, replay, prefixes⟩ :=
+      sound.infinite linked call process valid ht hs states events execution
+    have original := (FullTrace.infinite_execution_simulates runtime source _
+      sourceStates sourceEvents).mp replay
+    exact ⟨sourceStates, sourceEvents, ⟨source, byteProgram, original⟩, prefixes⟩
+  · intro linked cert
+    rw [← compile_localStep runtime source] at cert
+    exact sound.preemption linked (cert.restrict (ProgramReachable runtime (compile source)))
 
 theorem beam_bytes_to_program_pipeline_refines (passes : List ProgramPass) (link : Linkage)
     (bytes : Slice U8) (runtime : Runtime World) (m : beam.BeamModule)
@@ -91,20 +117,10 @@ theorem beam_bytes_to_program_pipeline_refines (passes : List ProgramPass) (link
       decodeToProgramPipeline passes link bytes =
         ok (.Ok (some (optimizePrograms passes (compile source)))) ∧
       ByteProgramPipelineSound link bytes runtime source (optimizePrograms passes (compile source)) := by
-  obtain ⟨source, hbytes, decodeSsa, frontend⟩ :=
+  obtain ⟨source, hbytes, decodeSsa, _⟩ :=
     beam_bytes_to_full_ssa_refines link bytes runtime m decoded supported
   have sound := optimizePrograms_sound passes runtime (compile source)
-  refine ⟨source, hbytes, ?_, ⟨sound.exports, sound.signatures, sound.atoms, ?_, ?_, ?_⟩⟩
-  · simp only [decodeToProgramPipeline, decodeSsa, bind_ok, Option.map_some]
-  · intro linked call process t s valid ht hs
-    exact TraceRefines.trans (sound.finite linked call process valid ht hs)
-      (ObservableTraceRefines.of_traceRefines (frontend.finite _))
-  · intro linked call process t s valid ht hs states events execution
-    obtain ⟨sourceStates, sourceEvents, sourceExecution, prefixes⟩ :=
-      sound.infinite linked call process valid ht hs states events execution
-    exact ⟨sourceStates, sourceEvents, (frontend.infinite _ _ _).mp sourceExecution, prefixes⟩
-  · intro linked cert
-    rw [← compile_localStep runtime source] at cert
-    exact sound.preemption linked cert
+  refine ⟨source, hbytes, ?_, .ofProgramPipeline hbytes sound⟩
+  simp only [decodeToProgramPipeline, decodeSsa, bind_ok, Option.map_some]
 
 end BeamcProofs.Opt.FullPassSound
