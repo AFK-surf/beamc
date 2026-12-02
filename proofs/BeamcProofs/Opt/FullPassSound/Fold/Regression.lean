@@ -1,0 +1,159 @@
+import BeamcProofs.ScalarEval
+import BeamcProofs.Sim.BeamToSsa.DecodeBridge
+import BeamcProofs.Sim.SsaToMach.FullTrace
+import BeamcProofs.Opt.FullPassSound.Licm.ProgramPass
+import BeamcProofs.Opt.FullPassSound.Dce.ProgramPass
+import BeamcProofs.Opt.Extracted.CoreToFullSsa
+
+namespace BeamcProofs.Opt.FullPassSound.Fold
+
+open Aeneas Aeneas.Std
+open BeamcCore.Opt
+open Spec FullSsa FullMachine Extracted
+open Frontend Sim.BeamToSsa
+
+private def vector {α : Type} (values : List α) (size : values.length ≤ 4294967295 := by simp) :
+    alloc.vec.Vec α :=
+  alloc.vec.Vec.from values (by
+    have limit := usize_max_ge
+    rw [UScalar.max_USize_eq] at limit
+    exact size.trans limit)
+
+private def fixture (left right : I64) : ssa.SsaFunction := {
+  id := 0#u32
+  mod_atom := 25#u32
+  fun_atom := 26#u32
+  arity := 0#u16
+  conv := .Boxed
+  param_types := vector []
+  ret_types := vector [.Term]
+  val_types := vector [.Term, .Term, .Term]
+  blocks := vector [{
+    id := 0#u32
+    params := vector []
+    instrs := vector [.ConstSmall 1#u32 left, .ConstSmall 2#u32 right,
+      .Add 0#u32 1#u32 2#u32 none]
+    term := .Return (vector [0#u32])
+  }]
+}
+
+private def atomNames : List String :=
+  ["false", "true", "ok", "error", "undefined", "badarg", "badarith",
+    "badmatch", "function_clause", "case_clause", "if_clause", "undef", "badarity",
+    "badfun", "badmap", "badkey", "badrecord", "system_limit", "normal", "kill",
+    "killed", "exit", "throw", "nil", "dynamic_code_loading_disabled",
+    "fold_fixture", "sum", "erlang", "+"]
+
+private def link : Linkage where
+  names := atomNames
+  builtin := fun m f a => m == 27 && f == 28 && a == 2
+
+private def core (f : ssa.SsaFunction) : ssa.SsaProgram := {
+  functions := vector [f] (by simp)
+  atom_table := vector atomNames (by decide)
+  exports := vector [(25#u32, 26#u32, 0#u32, 0#u32)]
+  literals := vector []
+  on_load := vector []
+  records := vector []
+}
+
+private def facts : opt.facts.Facts := {
+  vals := vector [vector [.Any, .Any, .Any]]
+  rets := vector [vector [.Any]]
+  exec := vector [⟨vector [1#u64]⟩]
+  accepted := ⟨vector [0#u64]⟩
+}
+
+private def runtime : Runtime Unit := {
+  atoms := ⟨0, 1⟩
+  tryClauseAtom := 0
+  exceptionExitAtom := 0
+  infinityAtom := 0
+  timeoutValueAtom := 0
+  allAtom := 0
+  sliceReds := 1
+  invokeBif := fun _ _ => (.returned .nil, ())
+  send := fun _ _ _ message => (.returned message, ())
+  wait := fun _ _ _ => (.blocked, ())
+}
+
+set_option maxRecDepth 4000 in
+private def bytes : Slice U8 :=
+  Slice.from [
+    0x46#u8, 0x4F#u8, 0x52#u8, 0x31#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0xB8#u8, 0x42#u8, 0x45#u8, 0x41#u8, 0x4D#u8,
+    0x41#u8, 0x74#u8, 0x55#u8, 0x38#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x1E#u8, 0xFF#u8, 0xFF#u8, 0xFF#u8, 0xFC#u8,
+    0xC0#u8, 0x66#u8, 0x6F#u8, 0x6C#u8, 0x64#u8, 0x5F#u8, 0x66#u8, 0x69#u8, 0x78#u8, 0x74#u8, 0x75#u8, 0x72#u8,
+    0x65#u8, 0x30#u8, 0x73#u8, 0x75#u8, 0x6D#u8, 0x60#u8, 0x65#u8, 0x72#u8, 0x6C#u8, 0x61#u8, 0x6E#u8, 0x67#u8,
+    0x10#u8, 0x2B#u8, 0x00#u8, 0x00#u8, 0x43#u8, 0x6F#u8, 0x64#u8, 0x65#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x2A#u8,
+    0x00#u8, 0x00#u8, 0x00#u8, 0x10#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0xB5#u8,
+    0x00#u8, 0x00#u8, 0x00#u8, 0x03#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x01#u8, 0x01#u8, 0x10#u8, 0x02#u8, 0x12#u8,
+    0x22#u8, 0x00#u8, 0x01#u8, 0x20#u8, 0x40#u8, 0x21#u8, 0x13#u8, 0x40#u8, 0x31#u8, 0x23#u8, 0x0B#u8, 0x05#u8,
+    0x00#u8, 0x13#u8, 0x23#u8, 0x03#u8, 0x13#u8, 0x03#u8, 0x00#u8, 0x00#u8, 0x53#u8, 0x74#u8, 0x72#u8, 0x54#u8,
+    0x00#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x49#u8, 0x6D#u8, 0x70#u8, 0x54#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x10#u8,
+    0x00#u8, 0x00#u8, 0x00#u8, 0x01#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x03#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x04#u8,
+    0x00#u8, 0x00#u8, 0x00#u8, 0x02#u8, 0x45#u8, 0x78#u8, 0x70#u8, 0x54#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x10#u8,
+    0x00#u8, 0x00#u8, 0x00#u8, 0x01#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x02#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x00#u8,
+    0x00#u8, 0x00#u8, 0x00#u8, 0x02#u8, 0x4C#u8, 0x6F#u8, 0x63#u8, 0x54#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x04#u8,
+    0x00#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x54#u8, 0x79#u8, 0x70#u8, 0x65#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x0A#u8,
+    0x00#u8, 0x00#u8, 0x00#u8, 0x04#u8, 0x00#u8, 0x00#u8, 0x00#u8, 0x01#u8, 0x1F#u8, 0xFF#u8, 0x00#u8, 0x00#u8 ] (by
+      change 192 ≤ Usize.max
+      scalar_tac)
+
+private def placement : Sim.SsaToMach.FullTrace.Placement where
+  place := fun _ slot => .slot (slot * 8)
+  slot := fun _ loc => match loc with
+    | .slot offset => some (offset / 8)
+    | _ => none
+  recover := by intro module slot; simp
+
+private def atEntry (program : FullSsa.Program) (native : Bool) : Option Trace := do
+  let point ← (ExportedCall.mk 25 26 []).entry program
+  let process : Process Unit := ⟨⟨0, 0, 0, 0⟩, 1, #[], {}, ()⟩
+  let step := if native then Sim.SsaToMach.FullTrace.step runtime program placement
+    else FullSsa.step runtime program
+  return (TracedStep.run step 14 (.initial point process [])).1
+
+-- The bytecode fixture is OTP 29's fold_fixture:sum/0. Select its arithmetic
+-- fragment after the decoded entry preamble and read the actual literals.
+private def decodedAdd (program : FullSsa.Program) : Option (I64 × I64) := do
+  let point ← (ExportedCall.mk 25 26 []).entry program
+  let code := program.blocks point.modAtom
+  let .prim ⟨.move, [.constant (.int left)], [1], none⟩ ← code[point.pc + 1]? | none
+  let .prim ⟨.move, [.constant (.int right)], [2], none⟩ ← code[point.pc + 2]? | none
+  let .prim ⟨.add, [.param 2, .param 3], [0], none⟩ ← code[point.pc + 3]? | none
+  let .control (.ret (.param 1)) ← code[point.pc + 4]? | none
+  if left = 2 ∧ right = 3 then some (2#i64, 3#i64) else none
+
+private def optimizeDecodedAdd : Option (Nat × Int × Nat × Trace × Trace) := do
+  let .ok (.Ok (some decoded)) := (decodeToFullSsa link bytes).match | none
+  let (left, right) ← decodedAdd decoded
+  let input := core (fixture left right)
+  let .ok checked := (ssa.verify.verify_code (fixture left right)).match | none
+  let .ok (_, gvn) := (opt.gvn.gvn input 0#usize).match | none
+  let .ok (_, licm, facts') := (opt.licm.licm gvn 0#usize facts).match | none
+  let .ok (folded, facts'') := (opt.fold.fold_function licm 0#usize facts' true).match | none
+  let f : ssa.SsaFunction ← folded.functions.val[0]?
+  let b : ssa.SsaBlock ← f.blocks.val[0]?
+  let ssa.SsaInstr.ConstSmall dst constant ← b.instrs.val[2]? | none
+  if dst ≠ 0#u32 then none else
+  let .ok (peephole, _) := (opt.fold.peephole folded 0#usize facts'').match | none
+  let funAfter : ssa.SsaFunction ← peephole.functions.val[0]?
+  let .ok compacted := (opt.rewrite.dce funAfter).match | none
+  let optimized := { peephole with functions := vector [compacted] (by simp) }
+  let native ← CoreToFullSsa.program optimized (fun _ _ _ => .undefined)
+  let sourceTrace ← atEntry decoded false
+  let targetTrace ← atEntry native true
+  let rowAfter : ssa.SsaBlock ← compacted.blocks.val[0]?
+  return (checked.val, constant.val, rowAfter.instrs.val.length, sourceTrace, targetTrace)
+
+/--
+info: some (0,
+ 5,
+ 1,
+ [BeamcProofs.Spec.Event.evReturn (BeamcProofs.Spec.FullVal.int 5)],
+ [BeamcProofs.Spec.Event.evReturn (BeamcProofs.Spec.FullVal.int 5)])
+-/
+#guard_msgs in
+#eval optimizeDecodedAdd
+
+end BeamcProofs.Opt.FullPassSound.Fold
