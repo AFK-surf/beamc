@@ -345,6 +345,23 @@ enum CompactError {
     DanglingEdge,
 }
 
+/// Assign dense IDs in original block order to the visited entries of the reachability map.
+fn compact_ids(map: &[u32]) -> (Vec<u32>, u32) {
+    let n = map.len();
+    let mut ids = Vec::new();
+    ids.resize(n, NONE);
+    let mut next = 0;
+    let mut i = 0;
+    while i < n {
+        if map[i] != NONE {
+            ids[i] = next;
+            next += 1;
+        }
+        i += 1;
+    }
+    (ids, next)
+}
+
 fn compact_and_mark_loops_core(blocks: Vec<SsaBlock>) -> Result<Vec<SsaBlock>, CompactError> {
     let n = blocks.len();
     if n == 0 {
@@ -382,21 +399,10 @@ fn compact_and_mark_loops_core(blocks: Vec<SsaBlock>) -> Result<Vec<SsaBlock>, C
     if bad {
         return Err(CompactError::DanglingEdge);
     }
-    // Keep original relative order for readability: renumber reachable blocks by index.
-    let mut new_id: Vec<u32> = Vec::new();
-    new_id.resize(n, NONE);
-    let mut next = 0;
-    let mut i = 0;
-    while i < n {
-        if map[i] != NONE {
-            new_id[i] = next;
-            next += 1;
-        }
-        i += 1;
-    }
+    let (new_id, next) = compact_ids(&map);
     let mut out: Vec<SsaBlock> = Vec::with_capacity(next as usize);
     let mut src = blocks;
-    i = 0;
+    let mut i = 0;
     while i < n {
         if new_id[i] != NONE {
             let mut b = core::mem::replace(

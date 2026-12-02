@@ -158,6 +158,7 @@ def tailTerm (args : Arguments) : ssa.lift.CallTarget → ssa.SsaTerm
   | .Direct callee => .TailCallDirect callee args
   | .Import m n => .TailCallBif m n args
   | .Apply m n => .TailCallApply m n args
+  | .Closure funId => .TailCallFun funId args
 
 theorem finish_tail_call_block (blocks : Slice ssa.SsaBlock) (current : U32)
     (target : ssa.lift.CallTarget) (args : Arguments) (inside : current.val < blocks.val.length) :
