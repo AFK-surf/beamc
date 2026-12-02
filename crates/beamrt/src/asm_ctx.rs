@@ -1245,8 +1245,9 @@ macro_rules! compiled_thunks {
     };
     (@callee $name:ident, bif_fast::apply_mfa) => {
         compiled_thunks!(@os_body [] apply_mfa_on_os, crate::bif_fast::apply_mfa);
+        compiled_thunks!(@os_body [] apply_cached_bif_on_os, crate::bif_fast::apply_cached_bif);
 
-        /// Resolve a linked export without switching stacks.
+        /// Resolve a linked export in place or dispatch a known BIF on the OS stack.
         ///
         /// # Safety
         /// Requires the pinned BEAM registers and the native resolver arguments.
@@ -1287,7 +1288,7 @@ macro_rules! compiled_thunks {
                 "shl r10, {entry_shift}",
                 "lea rax, [r8 + r10 + {entries}]",
                 "cmp [rax + {key}], r9",
-                "jne 4f",
+                "jne 5f",
                 "mov rax, [rax + {xentry}]",
                 "mov r10, [rdi + {nif_modules}]",
                 "mov r11, rsi",
@@ -1297,6 +1298,17 @@ macro_rules! compiled_thunks {
                 "ret",
                 "4:",
                 "jmp {slow}",
+                "5:",
+                "bts r9, {bif_bit}",
+                "cmp [rax + {key}], r9",
+                "jne 4b",
+                "mov r10, [rdi + {nif_modules}]",
+                "mov r11, rsi",
+                "shr r11, {atom_shift}",
+                "bt qword ptr [r10], r11",
+                "jc 4b",
+                "mov r8, [rax + {xentry}]",
+                "jmp {cached_bif}",
                 limit = const abi::CTX_OFF_HEAP_LIMIT,
                 nif_call = const core::mem::offset_of!(crate::process::Process, nif_call),
                 max_args = const abi::CTX_X_MAX_ARGS,
@@ -1310,10 +1322,12 @@ macro_rules! compiled_thunks {
                 entry_shift = const core::mem::size_of::<crate::exports::fast_mfa::Entry>().trailing_zeros(),
                 key = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, key),
                 xentry = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, xentry),
+                bif_bit = const crate::exports::fast_mfa::BIF_BIT,
                 nif_modules = const core::mem::offset_of!(crate::process::Process, nif_modules),
                 atom_shift = const abi::IMMED2_SHIFT,
                 generation = sym crate::exports::EXPORT_GENERATION,
                 slow = sym apply_mfa_on_os,
+                cached_bif = sym apply_cached_bif_on_os,
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
@@ -1347,7 +1361,7 @@ macro_rules! compiled_thunks {
                 "add x13, x9, x11, lsl #{entry_shift}",
                 "ldr x14, [x13, #{key}]",
                 "cmp x14, x10",
-                "b.ne 4f",
+                "b.ne 5f",
                 "ldr x10, [x0, #{nif_modules}]",
                 "lsr x9, x1, #{word_shift}",
                 "add x10, x10, x9, lsl #3",
@@ -1359,6 +1373,19 @@ macro_rules! compiled_thunks {
                 "ret",
                 "4:",
                 "b {slow}",
+                "5:",
+                "orr x10, x10, #{bif_mask}",
+                "cmp x14, x10",
+                "b.ne 4b",
+                "ldr x10, [x0, #{nif_modules}]",
+                "lsr x9, x1, #{word_shift}",
+                "add x10, x10, x9, lsl #3",
+                "ldar x10, [x10]",
+                "lsr x9, x1, #{atom_shift}",
+                "lsrv x10, x10, x9",
+                "tbnz x10, #0, 4b",
+                "ldr x4, [x13, #{xentry}]",
+                "b {cached_bif}",
                 limit = const abi::CTX_OFF_HEAP_LIMIT,
                 nif_call = const core::mem::offset_of!(crate::process::Process, nif_call),
                 max_args = const abi::CTX_X_MAX_ARGS,
@@ -1375,11 +1402,13 @@ macro_rules! compiled_thunks {
                 entry_shift = const core::mem::size_of::<crate::exports::fast_mfa::Entry>().trailing_zeros(),
                 key = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, key),
                 xentry = const core::mem::offset_of!(crate::exports::fast_mfa::Entry, xentry),
+                bif_mask = const 1u64 << crate::exports::fast_mfa::BIF_BIT,
                 nif_modules = const core::mem::offset_of!(crate::process::Process, nif_modules),
                 atom_shift = const abi::IMMED2_SHIFT,
                 word_shift = const abi::IMMED2_SHIFT + u64::BITS.trailing_zeros(),
                 generation = sym crate::exports::EXPORT_GENERATION,
                 slow = sym apply_mfa_on_os,
+                cached_bif = sym apply_cached_bif_on_os,
             );
         }
     };
