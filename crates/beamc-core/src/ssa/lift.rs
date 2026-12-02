@@ -216,6 +216,26 @@ fn read_register(regs: &[Option<ValId>], reg: u32) -> Result<ValId, RegisterRead
     }
 }
 
+fn collect_call_args(
+    regs: &[Option<ValId>],
+    count: u32,
+) -> Result<Vec<ValId>, RegisterReadError> {
+    let mut args = Vec::with_capacity(count as usize);
+    let mut i = 0;
+    let mut error = None;
+    while i < count && error.is_none() {
+        match read_register(regs, i) {
+            Ok(value) => args.push(value),
+            Err(failure) => error = Some(failure),
+        }
+        i += 1;
+    }
+    match error {
+        Some(failure) => Err(failure),
+        None => Ok(args),
+    }
+}
+
 fn write_register(regs: &mut [Option<ValId>], reg: u32, value: ValId) {
     regs[reg as usize] = Some(value);
 }
@@ -261,6 +281,148 @@ fn finish_jump(
     args: Vec<ValId>,
 ) {
     terminate_block(blocks, current, SsaTerm::Jump { target, args });
+}
+
+fn finish_branch(
+    blocks: &mut [SsaBlock],
+    current: &mut Option<u32>,
+    cond: ValId,
+    continuation: BlockId,
+    failure: BlockId,
+    failure_args: Vec<ValId>,
+) {
+    terminate_block(
+        blocks,
+        current,
+        SsaTerm::Branch {
+            cond,
+            then_bb: continuation,
+            then_args: Vec::new(),
+            else_bb: failure,
+            else_args: failure_args,
+        },
+    );
+    *current = Some(continuation.0);
+}
+
+enum TermConstant {
+    Small(i64),
+    Atom(u32),
+    Nil,
+    Literal(u32),
+}
+
+fn constant_instr(dst: ValId, constant: TermConstant) -> SsaInstr {
+    match constant {
+        TermConstant::Small(val) => SsaInstr::ConstSmall { dst, val },
+        TermConstant::Atom(atom_id) => SsaInstr::ConstAtom { dst, atom_id },
+        TermConstant::Nil => SsaInstr::ConstNil { dst },
+        TermConstant::Literal(lit) => SsaInstr::ConstLiteral { dst, lit },
+    }
+}
+
+#[allow(
+    clippy::vec_init_then_push,
+    reason = "Aeneas models Vec::push without the boxed array used by vec![value]"
+)]
+fn comparison_instr(dst: ValId, op: CmpOp, lhs: ValId, rhs: ValId) -> SsaInstr {
+    let mut args = Vec::with_capacity(2);
+    args.push(lhs);
+    args.push(rhs);
+    let mut dsts = Vec::with_capacity(1);
+    dsts.push(dst);
+    SsaInstr::Prim {
+        dsts,
+        op: PrimOp::Cmp(op),
+        args,
+        fail: None,
+    }
+}
+
+fn make_tuple_instr(dst: ValId, elems: Vec<ValId>) -> SsaInstr {
+    SsaInstr::MakeTuple {
+        dst,
+        elems,
+        stack_alloc: false,
+    }
+}
+
+fn tuple_element_instr(dst: ValId, tuple: ValId, idx: u32) -> SsaInstr {
+    SsaInstr::TupleGet { dst, tuple, idx }
+}
+
+fn cons_element_instr(dst: ValId, list: ValId, head: bool) -> SsaInstr {
+    if head {
+        SsaInstr::ConsHead { dst, list }
+    } else {
+        SsaInstr::ConsTail { dst, list }
+    }
+}
+
+enum CallTarget {
+    Direct(FuncId),
+    Import { mod_atom: u32, fun_atom: u32 },
+    Apply { mod_val: ValId, fun_val: ValId },
+}
+
+#[allow(
+    clippy::vec_init_then_push,
+    reason = "Aeneas models Vec::push without the boxed array used by vec![value]"
+)]
+fn call_instr(
+    dst: ValId,
+    target: CallTarget,
+    args: Vec<ValId>,
+    exc: Option<BlockId>,
+) -> SsaInstr {
+    match target {
+        CallTarget::Direct(callee) => {
+            let mut dsts = Vec::with_capacity(1);
+            dsts.push(dst);
+            SsaInstr::CallDirect {
+                dsts,
+                callee,
+                args,
+                exc,
+            }
+        }
+        CallTarget::Import { mod_atom, fun_atom } => SsaInstr::CallBif {
+            dst,
+            mod_atom,
+            fun_atom,
+            args,
+            exc,
+        },
+        CallTarget::Apply { mod_val, fun_val } => SsaInstr::CallApply {
+            dst,
+            mod_val,
+            fun_val,
+            args,
+            exc,
+        },
+    }
+}
+
+fn finish_tail_call(
+    blocks: &mut [SsaBlock],
+    current: &mut Option<u32>,
+    target: CallTarget,
+    args: Vec<ValId>,
+) {
+    let term = match target {
+        CallTarget::Direct(callee) => SsaTerm::TailCallDirect { callee, args },
+        CallTarget::Import { mod_atom, fun_atom } => SsaTerm::TailCallBif {
+            mod_atom,
+            fun_atom,
+            args,
+        },
+        CallTarget::Apply { mod_val, fun_val } => SsaTerm::TailCallApply {
+            mod_val,
+            fun_val,
+            args,
+        },
+    };
+    terminate_block(blocks, current, term);
 }
 
 #[allow(
@@ -1519,13 +1681,15 @@ impl<'a, 'p> FnLift<'a, 'p> {
     }
 
     fn reg_val(&self, r: u32, at: usize) -> Result<ValId, CompileError> {
-        match read_register(&self.regs, r) {
-            Ok(value) => Ok(value),
-            Err(RegisterReadError::OutOfRange) => {
-                Err(self.err("register outside the function's register file", at))
-            }
-            Err(RegisterReadError::Undefined) => Err(self.err("read of undefined register", at)),
-        }
+        read_register(&self.regs, r).map_err(|error| self.register_error(error, at))
+    }
+
+    fn register_error(&self, error: RegisterReadError, at: usize) -> CompileError {
+        let message = match error {
+            RegisterReadError::OutOfRange => "register outside the function's register file",
+            RegisterReadError::Undefined => "read of undefined register",
+        };
+        self.err(message, at)
     }
 
     fn lit_root(&self, i: u32) -> u32 {
@@ -1547,23 +1711,23 @@ impl<'a, 'p> FnLift<'a, 'p> {
         }
     }
 
+    fn emit_constant(&mut self, constant: TermConstant) -> ValId {
+        let d = self.new_val(ValType::Term);
+        self.emit(constant_instr(d, constant));
+        d
+    }
+
     fn const_small(&mut self, v: i64) -> ValId {
         if small_fits(v) {
-            let d = self.new_val(ValType::Term);
-            self.emit(SsaInstr::ConstSmall { dst: d, val: v });
-            d
+            self.emit_constant(TermConstant::Small(v))
         } else {
             let lit = self.push_lit(int_node(v));
-            let d = self.new_val(ValType::Term);
-            self.emit(SsaInstr::ConstLiteral { dst: d, lit });
-            d
+            self.emit_constant(TermConstant::Literal(lit))
         }
     }
 
     fn const_atom_g(&mut self, g: u32) -> ValId {
-        let d = self.new_val(ValType::Term);
-        self.emit(SsaInstr::ConstAtom { dst: d, atom_id: g });
-        d
+        self.emit_constant(TermConstant::Atom(g))
     }
 
     /// Read a source operand as a `Term` value.
@@ -1576,11 +1740,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
                 let g = self.mc.atom_map[*i as usize];
                 Ok(self.const_atom_g(g))
             }
-            BeamArg::Nil => {
-                let d = self.new_val(ValType::Term);
-                self.emit(SsaInstr::ConstNil { dst: d });
-                Ok(d)
-            }
+            BeamArg::Nil => Ok(self.emit_constant(TermConstant::Nil)),
             BeamArg::LiteralInt(v) => Ok(self.const_small(*v)),
             BeamArg::Char(c) => Ok(self.const_small(*c as i64)),
             BeamArg::Unsigned(v) => {
@@ -1591,21 +1751,15 @@ impl<'a, 'p> FnLift<'a, 'p> {
             }
             BeamArg::BigInt(bytes) => {
                 let lit = self.push_lit(bigint_node(bytes));
-                let d = self.new_val(ValType::Term);
-                self.emit(SsaInstr::ConstLiteral { dst: d, lit });
-                Ok(d)
+                Ok(self.emit_constant(TermConstant::Literal(lit)))
             }
             BeamArg::LiteralRef(i) => {
                 let lit = self.lit_root(*i);
-                let d = self.new_val(ValType::Term);
-                self.emit(SsaInstr::ConstLiteral { dst: d, lit });
-                Ok(d)
+                Ok(self.emit_constant(TermConstant::Literal(lit)))
             }
             BeamArg::FloatBits(b) => {
                 let lit = self.push_lit(LitNode::FloatBits(*b));
-                let d = self.new_val(ValType::Term);
-                self.emit(SsaInstr::ConstLiteral { dst: d, lit });
-                Ok(d)
+                Ok(self.emit_constant(TermConstant::Literal(lit)))
             }
             _ => Err(self.err("operand is not a readable source", at)),
         }
@@ -1760,14 +1914,14 @@ impl<'a, 'p> FnLift<'a, 'p> {
     fn branch_on(&mut self, cond: ValId, fail_lab: u32, at: usize) -> Result<(), CompileError> {
         let (eb, eargs) = self.target(fail_lab, at)?;
         let cont = self.new_block();
-        self.terminate(SsaTerm::Branch {
+        finish_branch(
+            &mut self.blocks,
+            &mut self.cur,
             cond,
-            then_bb: BlockId(cont),
-            then_args: Vec::new(),
-            else_bb: eb,
-            else_args: eargs,
-        });
-        self.cur = Some(cont);
+            BlockId(cont),
+            eb,
+            eargs,
+        );
         Ok(())
     }
 
@@ -1815,13 +1969,19 @@ impl<'a, 'p> FnLift<'a, 'p> {
     }
 
     fn x_args(&self, n: u32, at: usize) -> Result<Vec<ValId>, CompileError> {
-        let mut v = Vec::with_capacity(n as usize);
-        let mut i = 0;
-        while i < n {
-            v.push(self.reg_val(i, at)?);
-            i += 1;
+        collect_call_args(&self.regs, n).map_err(|error| self.register_error(error, at))
+    }
+
+    fn call_target(&mut self, callee: Callee) -> CallTarget {
+        match callee {
+            Callee::Direct(callee) => CallTarget::Direct(callee),
+            Callee::Bif { mod_atom, fun_atom } => CallTarget::Import { mod_atom, fun_atom },
+            Callee::Apply { mod_atom, fun_atom } => {
+                let mod_val = self.const_atom_g(mod_atom);
+                let fun_val = self.const_atom_g(fun_atom);
+                CallTarget::Apply { mod_val, fun_val }
+            }
         }
-        Ok(v)
     }
 
     fn read_list(&mut self, l: &[BeamArg], at: usize) -> Result<Vec<ValId>, CompileError> {
@@ -2142,12 +2302,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
                 let args = self.x_args(n, idx)?;
                 let exc = self.exc_edge(idx)?;
                 let d = self.new_val(ValType::Term);
-                self.emit(SsaInstr::CallDirect {
-                    dsts: alloc::vec![d],
-                    callee,
-                    args,
-                    exc,
-                });
+                self.emit(call_instr(d, CallTarget::Direct(callee), args, exc));
                 self.clobber_x();
                 self.regs[0] = Some(d);
             }
@@ -2155,64 +2310,28 @@ impl<'a, 'p> FnLift<'a, 'p> {
                 let n = uval(&a[0]) as u32;
                 let callee = self.local_callee(label_of(&a[1]), idx)?;
                 let args = self.x_args(n, idx)?;
-                self.terminate(SsaTerm::TailCallDirect { callee, args });
+                finish_tail_call(
+                    &mut self.blocks,
+                    &mut self.cur,
+                    CallTarget::Direct(callee),
+                    args,
+                );
             }
             OP_CALL_EXT => {
                 let n = uval(&a[0]) as u32;
                 let args = self.x_args(n, idx)?;
                 let exc = self.exc_edge(idx)?;
                 let d = self.new_val(ValType::Term);
-                match self.import(&a[1]) {
-                    Callee::Direct(callee) => self.emit(SsaInstr::CallDirect {
-                        dsts: alloc::vec![d],
-                        callee,
-                        args,
-                        exc,
-                    }),
-                    Callee::Bif { mod_atom, fun_atom } => self.emit(SsaInstr::CallBif {
-                        dst: d,
-                        mod_atom,
-                        fun_atom,
-                        args,
-                        exc,
-                    }),
-                    Callee::Apply { mod_atom, fun_atom } => {
-                        let mv = self.const_atom_g(mod_atom);
-                        let fv = self.const_atom_g(fun_atom);
-                        self.emit(SsaInstr::CallApply {
-                            dst: d,
-                            mod_val: mv,
-                            fun_val: fv,
-                            args,
-                            exc,
-                        });
-                    }
-                }
+                let target = self.call_target(self.import(&a[1]));
+                self.emit(call_instr(d, target, args, exc));
                 self.clobber_x();
                 self.regs[0] = Some(d);
             }
             OP_CALL_EXT_LAST | OP_CALL_EXT_ONLY => {
                 let n = uval(&a[0]) as u32;
                 let args = self.x_args(n, idx)?;
-                match self.import(&a[1]) {
-                    Callee::Direct(callee) => {
-                        self.terminate(SsaTerm::TailCallDirect { callee, args })
-                    }
-                    Callee::Bif { mod_atom, fun_atom } => self.terminate(SsaTerm::TailCallBif {
-                        mod_atom,
-                        fun_atom,
-                        args,
-                    }),
-                    Callee::Apply { mod_atom, fun_atom } => {
-                        let mv = self.const_atom_g(mod_atom);
-                        let fv = self.const_atom_g(fun_atom);
-                        self.terminate(SsaTerm::TailCallApply {
-                            mod_val: mv,
-                            fun_val: fv,
-                            args,
-                        });
-                    }
-                }
+                let target = self.call_target(self.import(&a[1]));
+                finish_tail_call(&mut self.blocks, &mut self.cur, target, args);
             }
             OP_BIF0 => {
                 let (mod_atom, fun_atom) = self.bif_mfa(&a[0], idx)?;
@@ -2366,7 +2485,9 @@ impl<'a, 'p> FnLift<'a, 'p> {
                 };
                 let x = self.read(&a[1], idx)?;
                 let y = self.read(&a[2], idx)?;
-                self.test(PrimOp::Cmp(cop), alloc::vec![x, y], label_of(&a[0]), idx)?;
+                let cond = self.new_val(ValType::Bool);
+                self.emit(comparison_instr(cond, cop, x, y));
+                self.branch_on(cond, label_of(&a[0]), idx)?;
             }
             OP_IS_INTEGER
             | OP_IS_FLOAT
@@ -2536,21 +2657,13 @@ impl<'a, 'p> FnLift<'a, 'p> {
             OP_GET_HD | OP_GET_TL => {
                 let s = self.read(&a[0], idx)?;
                 let d = self.new_val(ValType::Term);
-                if op == OP_GET_HD {
-                    self.emit(SsaInstr::ConsHead { dst: d, list: s });
-                } else {
-                    self.emit(SsaInstr::ConsTail { dst: d, list: s });
-                }
+                self.emit(cons_element_instr(d, s, op == OP_GET_HD));
                 self.write(&a[1], d, idx)?;
             }
             OP_GET_TUPLE_ELEMENT => {
                 let s = self.read(&a[0], idx)?;
                 let d = self.new_val(ValType::Term);
-                self.emit(SsaInstr::TupleGet {
-                    dst: d,
-                    tuple: s,
-                    idx: uval(&a[1]) as u32,
-                });
+                self.emit(tuple_element_instr(d, s, uval(&a[1]) as u32));
                 self.write(&a[2], d, idx)?;
             }
             OP_SET_TUPLE_ELEMENT => {
@@ -2580,11 +2693,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
             OP_PUT_TUPLE2 => {
                 let elems = self.read_list(list_of(&a[1]), idx)?;
                 let d = self.new_val(ValType::Term);
-                self.emit(SsaInstr::MakeTuple {
-                    dst: d,
-                    elems,
-                    stack_alloc: false,
-                });
+                self.emit(make_tuple_instr(d, elems));
                 self.write(&a[0], d, idx)?;
             }
             OP_CALL_FUN | OP_CALL_FUN2 => {

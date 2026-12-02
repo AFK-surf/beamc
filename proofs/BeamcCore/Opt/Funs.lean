@@ -63321,8 +63321,66 @@ def ssa.lift.read_register
     | none => ok (core.result.Result.Err ssa.lift.RegisterReadError.Undefined)
     | some value1 => ok (core.result.Result.Ok value1)
 
+/-- [beamc_core::ssa::lift::collect_call_args]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 226:4-232:5 -/
+@[rust_loop_body]
+def ssa.lift.collect_call_args_loop.body
+  (regs : Slice (Option ssa.ValId)) (count : Std.U32)
+  (args : alloc.vec.Vec ssa.ValId) (i : Std.U32)
+  (error : Option ssa.lift.RegisterReadError) :
+  Result (ControlFlow ((alloc.vec.Vec ssa.ValId) × Std.U32 × (Option
+    ssa.lift.RegisterReadError)) ((alloc.vec.Vec ssa.ValId) × (Option
+    ssa.lift.RegisterReadError)))
+  := do
+  if i < count
+  then
+    let b := core.option.Option.is_none error
+    if b
+    then
+      let r ← ssa.lift.read_register regs i
+      let (args1, error1) ←
+        match r with
+        | core.result.Result.Ok value =>
+          do
+          let args2 ← alloc.vec.Vec.push args value
+          ok (args2, error)
+        | core.result.Result.Err failure => ok (args, some failure)
+      let i1 ← i + 1#u32
+      ok (cont (args1, i1, error1))
+    else ok (done (args, error))
+  else ok (done (args, error))
+
+/-- [beamc_core::ssa::lift::collect_call_args]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 226:4-232:5 -/
+@[rust_loop]
+def ssa.lift.collect_call_args_loop
+  (regs : Slice (Option ssa.ValId)) (count : Std.U32)
+  (args : alloc.vec.Vec ssa.ValId) (i : Std.U32)
+  (error : Option ssa.lift.RegisterReadError) :
+  Result ((alloc.vec.Vec ssa.ValId) × (Option ssa.lift.RegisterReadError))
+  := do
+  loop
+    (fun (args1, i1, error1) => ssa.lift.collect_call_args_loop.body regs count
+      args1 i1 error1)
+    (args, i, error)
+
+/-- [beamc_core::ssa::lift::collect_call_args]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 219:0-237:1 -/
+def ssa.lift.collect_call_args
+  (regs : Slice (Option ssa.ValId)) (count : Std.U32) :
+  Result (core.result.Result (alloc.vec.Vec ssa.ValId)
+    ssa.lift.RegisterReadError)
+  := do
+  let i ← lift (UScalar.cast .Usize count)
+  let args := alloc.vec.Vec.with_capacity ssa.ValId i
+  let (args1, error) ←
+    ssa.lift.collect_call_args_loop regs count args 0#u32 none
+  match error with
+  | none => ok (core.result.Result.Ok args1)
+  | some failure => ok (core.result.Result.Err failure)
+
 /-- [beamc_core::ssa::lift::write_register]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 219:0-221:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 239:0-241:1 -/
 def ssa.lift.write_register
   (regs : Slice (Option ssa.ValId)) (reg : Std.U32) (value : ssa.ValId) :
   Result (Slice (Option ssa.ValId))
@@ -63331,7 +63389,7 @@ def ssa.lift.write_register
   Slice.update regs i (some value)
 
 /-- [beamc_core::ssa::lift::collect_edge_args]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 231:4-242:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 251:4-262:5 -/
 @[rust_loop_body]
 def ssa.lift.collect_edge_args_loop.body
   (regs : Slice (Option ssa.ValId)) (param_regs : Slice Std.U32)
@@ -63372,7 +63430,7 @@ def ssa.lift.collect_edge_args_loop.body
   else ok (done (args, missing))
 
 /-- [beamc_core::ssa::lift::collect_edge_args]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 231:4-242:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 251:4-262:5 -/
 @[rust_loop]
 def ssa.lift.collect_edge_args_loop
   (regs : Slice (Option ssa.ValId)) (param_regs : Slice Std.U32)
@@ -63386,7 +63444,7 @@ def ssa.lift.collect_edge_args_loop
     (args, k, missing)
 
 /-- [beamc_core::ssa::lift::collect_edge_args]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 223:0-248:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 243:0-268:1 -/
 def ssa.lift.collect_edge_args
   (regs : Slice (Option ssa.ValId)) (param_regs : Slice Std.U32)
   (x0 : Option ssa.ValId) :
@@ -63401,7 +63459,7 @@ def ssa.lift.collect_edge_args
   else ok (some args1)
 
 /-- [beamc_core::ssa::lift::terminate_block]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 250:0-255:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 270:0-275:1 -/
 def ssa.lift.terminate_block
   (blocks : Slice ssa.SsaBlock) (current : Option Std.U32) (term : ssa.SsaTerm)
   :
@@ -63418,7 +63476,7 @@ def ssa.lift.terminate_block
     ok (blocks2, none)
 
 /-- [beamc_core::ssa::lift::finish_jump]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 257:0-264:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 277:0-284:1 -/
 def ssa.lift.finish_jump
   (blocks : Slice ssa.SsaBlock) (current : Option Std.U32)
   (target : ssa.BlockId) (args : alloc.vec.Vec ssa.ValId) :
@@ -63426,8 +63484,107 @@ def ssa.lift.finish_jump
   := do
   ssa.lift.terminate_block blocks current (ssa.SsaTerm.Jump target args)
 
+/-- [beamc_core::ssa::lift::finish_branch]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 286:0-306:1 -/
+def ssa.lift.finish_branch
+  (blocks : Slice ssa.SsaBlock) (current : Option Std.U32) (cond : ssa.ValId)
+  (continuation : ssa.BlockId) (failure : ssa.BlockId)
+  (failure_args : alloc.vec.Vec ssa.ValId) :
+  Result ((Slice ssa.SsaBlock) × (Option Std.U32))
+  := do
+  let (blocks1, _) ←
+    ssa.lift.terminate_block blocks current (ssa.SsaTerm.Branch cond
+      continuation (alloc.vec.Vec.new ssa.ValId) failure failure_args)
+  ok (blocks1, some continuation)
+
+/-- [beamc_core::ssa::lift::constant_instr]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 315:0-322:1 -/
+def ssa.lift.constant_instr
+  (dst : ssa.ValId) (constant : ssa.lift.TermConstant) :
+  Result ssa.SsaInstr
+  := do
+  match constant with
+  | ssa.lift.TermConstant.Small val => ok (ssa.SsaInstr.ConstSmall dst val)
+  | ssa.lift.TermConstant.Atom atom_id =>
+    ok (ssa.SsaInstr.ConstAtom dst atom_id)
+  | ssa.lift.TermConstant.Nil => ok (ssa.SsaInstr.ConstNil dst)
+  | ssa.lift.TermConstant.Literal lit => ok (ssa.SsaInstr.ConstLiteral dst lit)
+
+/-- [beamc_core::ssa::lift::comparison_instr]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 328:0-340:1 -/
+def ssa.lift.comparison_instr
+  (dst : ssa.ValId) (op : ssa.CmpOp) (lhs : ssa.ValId) (rhs : ssa.ValId) :
+  Result ssa.SsaInstr
+  := do
+  let args := alloc.vec.Vec.with_capacity ssa.ValId 2#usize
+  let args1 ← alloc.vec.Vec.push args lhs
+  let args2 ← alloc.vec.Vec.push args1 rhs
+  let dsts := alloc.vec.Vec.with_capacity ssa.ValId 1#usize
+  let dsts1 ← alloc.vec.Vec.push dsts dst
+  ok (ssa.SsaInstr.Prim dsts1 (ssa.PrimOp.Cmp op) args2 none)
+
+/-- [beamc_core::ssa::lift::make_tuple_instr]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 342:0-348:1 -/
+def ssa.lift.make_tuple_instr
+  (dst : ssa.ValId) (elems : alloc.vec.Vec ssa.ValId) :
+  Result ssa.SsaInstr
+  := do
+  ok (ssa.SsaInstr.MakeTuple dst elems false)
+
+/-- [beamc_core::ssa::lift::tuple_element_instr]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 350:0-352:1 -/
+def ssa.lift.tuple_element_instr
+  (dst : ssa.ValId) (tuple : ssa.ValId) (idx : Std.U32) :
+  Result ssa.SsaInstr
+  := do
+  ok (ssa.SsaInstr.TupleGet dst tuple idx)
+
+/-- [beamc_core::ssa::lift::cons_element_instr]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 354:0-360:1 -/
+def ssa.lift.cons_element_instr
+  (dst : ssa.ValId) (list : ssa.ValId) (head : Bool) :
+  Result ssa.SsaInstr
+  := do
+  if head
+  then ok (ssa.SsaInstr.ConsHead dst list)
+  else ok (ssa.SsaInstr.ConsTail dst list)
+
+/-- [beamc_core::ssa::lift::call_instr]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 372:0-404:1 -/
+def ssa.lift.call_instr
+  (dst : ssa.ValId) (target : ssa.lift.CallTarget)
+  (args : alloc.vec.Vec ssa.ValId) (exc : Option ssa.BlockId) :
+  Result ssa.SsaInstr
+  := do
+  match target with
+  | ssa.lift.CallTarget.Direct callee =>
+    let dsts := alloc.vec.Vec.with_capacity ssa.ValId 1#usize
+    let dsts1 ← alloc.vec.Vec.push dsts dst
+    ok (ssa.SsaInstr.CallDirect dsts1 callee args exc)
+  | ssa.lift.CallTarget.Import mod_atom fun_atom =>
+    ok (ssa.SsaInstr.CallBif dst mod_atom fun_atom args exc)
+  | ssa.lift.CallTarget.Apply mod_val fun_val =>
+    ok (ssa.SsaInstr.CallApply dst mod_val fun_val args exc)
+
+/-- [beamc_core::ssa::lift::finish_tail_call]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 406:0-426:1 -/
+def ssa.lift.finish_tail_call
+  (blocks : Slice ssa.SsaBlock) (current : Option Std.U32)
+  (target : ssa.lift.CallTarget) (args : alloc.vec.Vec ssa.ValId) :
+  Result ((Slice ssa.SsaBlock) × (Option Std.U32))
+  := do
+  let term ←
+    match target with
+    | ssa.lift.CallTarget.Direct callee =>
+      ok (ssa.SsaTerm.TailCallDirect callee args)
+    | ssa.lift.CallTarget.Import mod_atom fun_atom =>
+      ok (ssa.SsaTerm.TailCallBif mod_atom fun_atom args)
+    | ssa.lift.CallTarget.Apply mod_val fun_val =>
+      ok (ssa.SsaTerm.TailCallApply mod_val fun_val args)
+  ssa.lift.terminate_block blocks current term
+
 /-- [beamc_core::ssa::lift::finish_return]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 270:0-274:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 432:0-436:1 -/
 def ssa.lift.finish_return
   (blocks : Slice ssa.SsaBlock) (current : Option Std.U32) (value : ssa.ValId)
   :
@@ -63438,7 +63595,7 @@ def ssa.lift.finish_return
   ssa.lift.terminate_block blocks current (ssa.SsaTerm.Return values1)
 
 /-- [beamc_core::ssa::lift::start_entry]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 288:4-291:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 450:4-453:5 -/
 @[rust_loop_body]
 def ssa.lift.start_entry_loop.body
   (params : Slice ssa.ValId) (regs : Slice (Option ssa.ValId)) (k : Std.Usize)
@@ -63456,7 +63613,7 @@ def ssa.lift.start_entry_loop.body
   else ok (done regs)
 
 /-- [beamc_core::ssa::lift::start_entry]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 288:4-291:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 450:4-453:5 -/
 @[rust_loop]
 def ssa.lift.start_entry_loop
   (regs : Slice (Option ssa.ValId)) (params : Slice ssa.ValId) (k : Std.Usize)
@@ -63468,7 +63625,7 @@ def ssa.lift.start_entry_loop
     (regs, k)
 
 /-- [beamc_core::ssa::lift::start_entry]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 276:0-292:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 438:0-454:1 -/
 def ssa.lift.start_entry
   (blocks : Slice ssa.SsaBlock) (regs : Slice (Option ssa.ValId))
   (current : Option Std.U32) (entry : Std.U32) (params : Slice ssa.ValId) :
@@ -64465,8 +64622,63 @@ def ssa.verify.prepend_reduction_check
       1#u32) 0#usize
   alloc.vec.Vec.push instrs1 next
 
+/-- [beamc_core::ssa::verify::mark_loop_header]:
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 320:0-326:1 -/
+def ssa.verify.mark_loop_header
+  (instrs : alloc.vec.Vec ssa.SsaInstr) (header : Bool) :
+  Result (alloc.vec.Vec ssa.SsaInstr)
+  := do
+  let b ← alloc.vec.Vec.is_empty instrs
+  let starts_with_check ←
+    if b
+    then ok false
+    else
+      do
+      let si ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          ssa.SsaInstr) instrs 0#usize
+      match si with
+      | ssa.SsaInstr.ConstSmall _ _ => ok false
+      | ssa.SsaInstr.ConstAtom _ _ => ok false
+      | ssa.SsaInstr.ConstNil _ => ok false
+      | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+      | ssa.SsaInstr.BoxI64 _ _ => ok false
+      | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
+      | ssa.SsaInstr.Add _ _ _ _ => ok false
+      | ssa.SsaInstr.Sub _ _ _ _ => ok false
+      | ssa.SsaInstr.Mul _ _ _ _ => ok false
+      | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
+      | ssa.SsaInstr.IntRem _ _ _ _ => ok false
+      | ssa.SsaInstr.CmpEq _ _ _ => ok false
+      | ssa.SsaInstr.CmpLt _ _ _ => ok false
+      | ssa.SsaInstr.MakeTuple _ _ _ => ok false
+      | ssa.SsaInstr.TupleGet _ _ _ => ok false
+      | ssa.SsaInstr.MakeCons _ _ _ => ok false
+      | ssa.SsaInstr.ConsHead _ _ => ok false
+      | ssa.SsaInstr.ConsTail _ _ => ok false
+      | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
+      | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
+      | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
+      | ssa.SsaInstr.Send _ _ _ _ => ok false
+      | ssa.SsaInstr.RecvPeek _ _ => ok false
+      | ssa.SsaInstr.RecvWait _ _ => ok false
+      | ssa.SsaInstr.RecvRemove => ok false
+      | ssa.SsaInstr.RedsCheck _ => ok true
+      | ssa.SsaInstr.HeapCheck _ => ok false
+      | ssa.SsaInstr.Line _ => ok false
+      | ssa.SsaInstr.ConstLiteral _ _ => ok false
+      | ssa.SsaInstr.MakeFun _ _ _ => ok false
+      | ssa.SsaInstr.CallFun _ _ _ _ => ok false
+      | ssa.SsaInstr.Prim _ _ _ _ => ok false
+  if header
+  then
+    if starts_with_check
+    then ok instrs
+    else ssa.verify.prepend_reduction_check instrs
+  else ok instrs
+
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 362:12-371:13 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 370:12-379:13 -/
 @[rust_loop_body]
 def ssa.verify.compact_and_mark_loops_core_loop0_loop0.body
   (n : Std.Usize) (s : alloc.vec.Vec Std.U32) (map : alloc.vec.Vec Std.U32)
@@ -64509,7 +64721,7 @@ def ssa.verify.compact_and_mark_loops_core_loop0_loop0.body
   else ok (done (map, order, bad))
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 362:12-371:13 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 370:12-379:13 -/
 @[rust_loop]
 def ssa.verify.compact_and_mark_loops_core_loop0_loop0
   (n : Std.Usize) (map : alloc.vec.Vec Std.U32) (order : alloc.vec.Vec Std.U32)
@@ -64523,7 +64735,7 @@ def ssa.verify.compact_and_mark_loops_core_loop0_loop0
     (map, order, bad, k)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 353:4-373:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 361:4-381:5 -/
 @[rust_loop_body]
 def ssa.verify.compact_and_mark_loops_core_loop0.body
   (blocks : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
@@ -64557,7 +64769,7 @@ def ssa.verify.compact_and_mark_loops_core_loop0.body
   else ok (done (map, bad))
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 353:4-373:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 361:4-381:5 -/
 @[rust_loop]
 def ssa.verify.compact_and_mark_loops_core_loop0
   (blocks : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
@@ -64572,7 +64784,7 @@ def ssa.verify.compact_and_mark_loops_core_loop0
     (map, order, wi, bad)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 382:4-388:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 390:4-396:5 -/
 @[rust_loop_body]
 def ssa.verify.compact_and_mark_loops_core_loop1.body
   (n : Std.Usize) (map : alloc.vec.Vec Std.U32)
@@ -64600,7 +64812,7 @@ def ssa.verify.compact_and_mark_loops_core_loop1.body
   else ok (done (new_id, next))
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 382:4-388:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 390:4-396:5 -/
 @[rust_loop]
 def ssa.verify.compact_and_mark_loops_core_loop1
   (n : Std.Usize) (map : alloc.vec.Vec Std.U32)
@@ -64613,7 +64825,7 @@ def ssa.verify.compact_and_mark_loops_core_loop1
     (new_id, next, i)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop body 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 405:12-408:13 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 413:12-416:13 -/
 @[rust_loop_body]
 def ssa.verify.compact_and_mark_loops_core_loop2_loop0.body
   (new_id : alloc.vec.Vec Std.U32) (v : alloc.vec.Vec ssa.SsaInstr)
@@ -64635,7 +64847,7 @@ def ssa.verify.compact_and_mark_loops_core_loop2_loop0.body
   else ok (done v)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 405:12-408:13 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 413:12-416:13 -/
 @[rust_loop]
 def ssa.verify.compact_and_mark_loops_core_loop2_loop0
   (new_id : alloc.vec.Vec Std.U32) (v : alloc.vec.Vec ssa.SsaInstr)
@@ -64648,7 +64860,7 @@ def ssa.verify.compact_and_mark_loops_core_loop2_loop0
     (v, k)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 392:4-413:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 400:4-421:5 -/
 @[rust_loop_body]
 def ssa.verify.compact_and_mark_loops_core_loop2.body
   (n : Std.Usize) (new_id : alloc.vec.Vec Std.U32) (i : Std.Usize)
@@ -64689,7 +64901,7 @@ def ssa.verify.compact_and_mark_loops_core_loop2.body
   else ok (done out)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 392:4-413:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 400:4-421:5 -/
 @[rust_loop]
 def ssa.verify.compact_and_mark_loops_core_loop2
   (n : Std.Usize) (new_id : alloc.vec.Vec Std.U32) (i : Std.Usize)
@@ -64702,7 +64914,7 @@ def ssa.verify.compact_and_mark_loops_core_loop2
     (i, out, src)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop body 5:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 423:4-428:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 431:4-436:5 -/
 @[rust_loop_body]
 def ssa.verify.compact_and_mark_loops_core_loop3.body
   (out : alloc.vec.Vec ssa.SsaBlock) (m : Std.Usize) (i : Std.Usize)
@@ -64722,7 +64934,7 @@ def ssa.verify.compact_and_mark_loops_core_loop3.body
   else ok (done succ_cache)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop 5:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 423:4-428:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 431:4-436:5 -/
 @[rust_loop]
 def ssa.verify.compact_and_mark_loops_core_loop3
   (i : Std.Usize) (out : alloc.vec.Vec ssa.SsaBlock) (m : Std.Usize)
@@ -64735,7 +64947,7 @@ def ssa.verify.compact_and_mark_loops_core_loop3
     (i, succ_cache)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop body 6:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 432:4-452:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 440:4-460:5 -/
 @[rust_loop_body]
 def ssa.verify.compact_and_mark_loops_core_loop4.body
   (succ_cache : alloc.vec.Vec (alloc.vec.Vec Std.U32))
@@ -64826,7 +65038,7 @@ def ssa.verify.compact_and_mark_loops_core_loop4.body
   else ok (done header)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop 6:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 432:4-452:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 440:4-460:5 -/
 @[rust_loop]
 def ssa.verify.compact_and_mark_loops_core_loop4
   (color : alloc.vec.Vec Std.U8) (header : alloc.vec.Vec Bool)
@@ -64841,7 +65053,7 @@ def ssa.verify.compact_and_mark_loops_core_loop4
     (color, header, stack, sp)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop body 7:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 454:4-461:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 462:4-465:5 -/
 @[rust_loop_body]
 def ssa.verify.compact_and_mark_loops_core_loop5.body
   (m : Std.Usize) (header : alloc.vec.Vec Bool) (i : Std.Usize)
@@ -64851,72 +65063,19 @@ def ssa.verify.compact_and_mark_loops_core_loop5.body
   := do
   if i < m
   then
-    let sb ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-        out i
-    let b ← alloc.vec.Vec.is_empty sb.instrs
-    let starts_with_check ←
-      if b
-      then ok false
-      else
-        do
-        let si ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            ssa.SsaInstr) sb.instrs 0#usize
-        match si with
-        | ssa.SsaInstr.ConstSmall _ _ => ok false
-        | ssa.SsaInstr.ConstAtom _ _ => ok false
-        | ssa.SsaInstr.ConstNil _ => ok false
-        | ssa.SsaInstr.ConstFloatBits _ _ => ok false
-        | ssa.SsaInstr.BoxI64 _ _ => ok false
-        | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
-        | ssa.SsaInstr.Add _ _ _ _ => ok false
-        | ssa.SsaInstr.Sub _ _ _ _ => ok false
-        | ssa.SsaInstr.Mul _ _ _ _ => ok false
-        | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
-        | ssa.SsaInstr.IntRem _ _ _ _ => ok false
-        | ssa.SsaInstr.CmpEq _ _ _ => ok false
-        | ssa.SsaInstr.CmpLt _ _ _ => ok false
-        | ssa.SsaInstr.MakeTuple _ _ _ => ok false
-        | ssa.SsaInstr.TupleGet _ _ _ => ok false
-        | ssa.SsaInstr.MakeCons _ _ _ => ok false
-        | ssa.SsaInstr.ConsHead _ _ => ok false
-        | ssa.SsaInstr.ConsTail _ _ => ok false
-        | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
-        | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
-        | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
-        | ssa.SsaInstr.Send _ _ _ _ => ok false
-        | ssa.SsaInstr.RecvPeek _ _ => ok false
-        | ssa.SsaInstr.RecvWait _ _ => ok false
-        | ssa.SsaInstr.RecvRemove => ok false
-        | ssa.SsaInstr.RedsCheck _ => ok true
-        | ssa.SsaInstr.HeapCheck _ => ok false
-        | ssa.SsaInstr.Line _ => ok false
-        | ssa.SsaInstr.ConstLiteral _ _ => ok false
-        | ssa.SsaInstr.MakeFun _ _ _ => ok false
-        | ssa.SsaInstr.CallFun _ _ _ _ => ok false
-        | ssa.SsaInstr.Prim _ _ _ _ => ok false
-    let b1 ←
+    let (sb, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        ssa.SsaBlock) out i
+    let b ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) header i
-    let out1 ←
-      if b1
-      then
-        if starts_with_check
-        then ok out
-        else
-          do
-          let (sb1, index_mut_back) ←
-            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              ssa.SsaBlock) out i
-          let v ← ssa.verify.prepend_reduction_check sb1.instrs
-          ok (index_mut_back { sb1 with instrs := v })
-      else ok out
+    let v ← ssa.verify.mark_loop_header sb.instrs b
     let i1 ← i + 1#usize
+    let out1 := index_mut_back { sb with instrs := v }
     ok (cont (i1, out1))
   else ok (done out)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]: loop 7:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 454:4-461:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 462:4-465:5 -/
 @[rust_loop]
 def ssa.verify.compact_and_mark_loops_core_loop5
   (i : Std.Usize) (out : alloc.vec.Vec ssa.SsaBlock) (m : Std.Usize)
@@ -64929,7 +65088,7 @@ def ssa.verify.compact_and_mark_loops_core_loop5
     (i, out)
 
 /-- [beamc_core::ssa::verify::compact_and_mark_loops_core]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 340:0-463:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 348:0-467:1 -/
 def ssa.verify.compact_and_mark_loops_core
   (blocks : alloc.vec.Vec ssa.SsaBlock) :
   Result (core.result.Result (alloc.vec.Vec ssa.SsaBlock)
@@ -64989,7 +65148,7 @@ def ssa.verify.compact_and_mark_loops_core
       ok (core.result.Result.Ok out2)
 
 /-- [beamc_core::ssa::verify::{beamc_core::ssa::verify::SegGraph}::seg_of]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 480:4-482:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 484:4-486:5 -/
 def ssa.verify.SegGraph.seg_of
   (self : ssa.verify.SegGraph) (b : Std.Usize) (i : Std.Usize) :
   Result Std.U32
@@ -65003,14 +65162,14 @@ def ssa.verify.SegGraph.seg_of
     self.seg i3
 
 /-- [beamc_core::ssa::verify::{beamc_core::ssa::verify::SegGraph}::nodes]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 484:4-486:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 488:4-490:5 -/
 def ssa.verify.SegGraph.nodes
   (self : ssa.verify.SegGraph) : Result Std.Usize := do
   let i := alloc.vec.Vec.len self.sstart
   i - 1#usize
 
 /-- [beamc_core::ssa::verify::edge_count]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 490:0-495:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 494:0-499:1 -/
 def ssa.verify.edge_count (ins : ssa.SsaInstr) : Result Std.U32 := do
   let o ← ssa.verify.instr_edge ins
   match o with
@@ -65018,7 +65177,7 @@ def ssa.verify.edge_count (ins : ssa.SsaInstr) : Result Std.U32 := do
   | some _ => ok 1#u32
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 503:4-506:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 507:4-510:5 -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (ninstr : Std.Usize)
@@ -65037,7 +65196,7 @@ def ssa.verify.build_segments_loop0.body
   else ok (done ninstr)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 503:4-506:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 507:4-510:5 -/
 @[rust_loop]
 def ssa.verify.build_segments_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize) (ninstr : Std.Usize)
@@ -65049,7 +65208,7 @@ def ssa.verify.build_segments_loop0
     (ninstr, b)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 515:8-519:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 519:8-523:9 -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop1_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize)
@@ -65074,7 +65233,7 @@ def ssa.verify.build_segments_loop1_loop0.body
   else ok (done (seg, s))
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 515:8-519:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 519:8-523:9 -/
 @[rust_loop]
 def ssa.verify.build_segments_loop1_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (b : Std.Usize)
@@ -65087,7 +65246,7 @@ def ssa.verify.build_segments_loop1_loop0
     (seg, s, k)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 510:4-522:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 514:4-526:5 -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop1.body
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
@@ -65112,7 +65271,7 @@ def ssa.verify.build_segments_loop1.body
   else ok (done (base, ibase, seg, total))
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 510:4-522:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 514:4-526:5 -/
 @[rust_loop]
 def ssa.verify.build_segments_loop1
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
@@ -65127,7 +65286,7 @@ def ssa.verify.build_segments_loop1
     (base, ibase, b, seg, total)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 534:8-545:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 538:8-549:9 -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop2_loop0.body
   (nb : Std.Usize) (base : alloc.vec.Vec Std.U32) (b : Std.Usize)
@@ -65176,7 +65335,7 @@ def ssa.verify.build_segments_loop2_loop0.body
   else ok (done (sstart, slist, blk.term))
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 534:8-545:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 538:8-549:9 -/
 @[rust_loop]
 def ssa.verify.build_segments_loop2_loop0
   (nb : Std.Usize) (base : alloc.vec.Vec Std.U32) (b : Std.Usize)
@@ -65191,7 +65350,7 @@ def ssa.verify.build_segments_loop2_loop0
     (sstart, slist, s, k)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 5:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 549:8-555:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 553:8-559:9 -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop2_loop1.body
   (nb : Std.Usize) (base : alloc.vec.Vec Std.U32)
@@ -65221,7 +65380,7 @@ def ssa.verify.build_segments_loop2_loop1.body
   else ok (done slist)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 5:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 549:8-555:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 553:8-559:9 -/
 @[rust_loop]
 def ssa.verify.build_segments_loop2_loop1
   (nb : Std.Usize) (base : alloc.vec.Vec Std.U32)
@@ -65235,7 +65394,7 @@ def ssa.verify.build_segments_loop2_loop1
     (slist, k)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 529:4-557:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 533:4-561:5 -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop2.body
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
@@ -65264,7 +65423,7 @@ def ssa.verify.build_segments_loop2.body
   else ok (done (sstart, slist))
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 529:4-557:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 533:4-561:5 -/
 @[rust_loop]
 def ssa.verify.build_segments_loop2
   (v : alloc.vec.Vec ssa.SsaBlock) (nb : Std.Usize)
@@ -65278,7 +65437,7 @@ def ssa.verify.build_segments_loop2
     (b, sstart, slist)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 6:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 562:4-565:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 566:4-569:5 -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop3.body
   (slist : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
@@ -65304,7 +65463,7 @@ def ssa.verify.build_segments_loop3.body
   else ok (done pstart)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 6:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 562:4-565:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 566:4-569:5 -/
 @[rust_loop]
 def ssa.verify.build_segments_loop3
   (slist : alloc.vec.Vec Std.U32) (pstart : alloc.vec.Vec Std.U32)
@@ -65317,7 +65476,7 @@ def ssa.verify.build_segments_loop3
     (pstart, k)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 7:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 567:4-570:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 571:4-574:5 -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop4.body
   (n : Std.Usize) (pstart : alloc.vec.Vec Std.U32) (v : Std.Usize) :
@@ -65339,7 +65498,7 @@ def ssa.verify.build_segments_loop4.body
   else ok (done pstart)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 7:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 567:4-570:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 571:4-574:5 -/
 @[rust_loop]
 def ssa.verify.build_segments_loop4
   (n : Std.Usize) (pstart : alloc.vec.Vec Std.U32) (v : Std.Usize) :
@@ -65350,7 +65509,7 @@ def ssa.verify.build_segments_loop4
     (pstart, v)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 9:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 578:8-583:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 582:8-587:9 -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop5_loop0.body
   (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32)
@@ -65394,7 +65553,7 @@ def ssa.verify.build_segments_loop5_loop0.body
   else ok (done (fill, plist))
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 9:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 578:8-583:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 582:8-587:9 -/
 @[rust_loop]
 def ssa.verify.build_segments_loop5_loop0
   (sstart : alloc.vec.Vec Std.U32) (slist : alloc.vec.Vec Std.U32)
@@ -65409,7 +65568,7 @@ def ssa.verify.build_segments_loop5_loop0
     (fill, plist, e)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop body 8:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 576:4-585:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 580:4-589:5 -/
 @[rust_loop_body]
 def ssa.verify.build_segments_loop5.body
   (n : Std.Usize) (sstart : alloc.vec.Vec Std.U32)
@@ -65432,7 +65591,7 @@ def ssa.verify.build_segments_loop5.body
   else ok (done plist)
 
 /-- [beamc_core::ssa::verify::build_segments]: loop 8:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 576:4-585:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 580:4-589:5 -/
 @[rust_loop]
 def ssa.verify.build_segments_loop5
   (n : Std.Usize) (sstart : alloc.vec.Vec Std.U32)
@@ -65447,7 +65606,7 @@ def ssa.verify.build_segments_loop5
     (v, fill, plist)
 
 /-- [beamc_core::ssa::verify::build_segments]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 497:0-595:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 501:0-599:1 -/
 def ssa.verify.build_segments
   (f : ssa.SsaFunction) : Result ssa.verify.SegGraph := do
   let nb := alloc.vec.Vec.len f.blocks
@@ -65497,7 +65656,7 @@ def ssa.verify.build_segments
     }
 
 /-- [beamc_core::ssa::verify::intersect]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 673:8-675:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 677:8-679:9 -/
 @[rust_loop_body]
 def ssa.verify.intersect_loop0_loop0.body
   (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (y : Std.U32) (x : Std.U32)
@@ -65516,7 +65675,7 @@ def ssa.verify.intersect_loop0_loop0.body
   else ok (done x)
 
 /-- [beamc_core::ssa::verify::intersect]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 673:8-675:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 677:8-679:9 -/
 @[rust_loop]
 def ssa.verify.intersect_loop0_loop0
   (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
@@ -65528,7 +65687,7 @@ def ssa.verify.intersect_loop0_loop0
     x
 
 /-- [beamc_core::ssa::verify::intersect]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 676:8-678:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 680:8-682:9 -/
 @[rust_loop_body]
 def ssa.verify.intersect_loop0_loop1.body
   (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
@@ -65547,7 +65706,7 @@ def ssa.verify.intersect_loop0_loop1.body
   else ok (done y)
 
 /-- [beamc_core::ssa::verify::intersect]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 676:8-678:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 680:8-682:9 -/
 @[rust_loop]
 def ssa.verify.intersect_loop0_loop1
   (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
@@ -65559,7 +65718,7 @@ def ssa.verify.intersect_loop0_loop1
     y
 
 /-- [beamc_core::ssa::verify::intersect]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 672:4-679:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 676:4-683:5 -/
 @[rust_loop_body]
 def ssa.verify.intersect_loop0.body
   (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
@@ -65574,7 +65733,7 @@ def ssa.verify.intersect_loop0.body
   else ok (done x)
 
 /-- [beamc_core::ssa::verify::intersect]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 672:4-679:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 676:4-683:5 -/
 @[rust_loop]
 def ssa.verify.intersect_loop0
   (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (x : Std.U32) (y : Std.U32)
@@ -65586,7 +65745,7 @@ def ssa.verify.intersect_loop0
     (x, y)
 
 /-- [beamc_core::ssa::verify::intersect]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 669:0-681:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 673:0-685:1 -/
 @[reducible]
 def ssa.verify.intersect
   (idom : Slice Std.U32) (rpo_idx : Slice Std.U32) (a : Std.U32) (b : Std.U32)
@@ -65596,7 +65755,7 @@ def ssa.verify.intersect
   ssa.verify.intersect_loop0 idom rpo_idx a b
 
 /-- [beamc_core::ssa::verify::dominators]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 610:4-628:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 614:4-632:5 -/
 @[rust_loop_body]
 def ssa.verify.dominators_loop0.body
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -65671,7 +65830,7 @@ def ssa.verify.dominators_loop0.body
   else ok (done post)
 
 /-- [beamc_core::ssa::verify::dominators]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 610:4-628:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 614:4-632:5 -/
 @[rust_loop]
 def ssa.verify.dominators_loop0
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -65685,7 +65844,7 @@ def ssa.verify.dominators_loop0
     (post, visited, stack, sp)
 
 /-- [beamc_core::ssa::verify::dominators]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 632:4-636:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 636:4-640:5 -/
 @[rust_loop_body]
 def ssa.verify.dominators_loop1.body
   (post : alloc.vec.Vec Std.U32) (rpo_idx : alloc.vec.Vec Std.U32)
@@ -65711,7 +65870,7 @@ def ssa.verify.dominators_loop1.body
   else ok (done (rpo_idx, rpo))
 
 /-- [beamc_core::ssa::verify::dominators]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 632:4-636:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 636:4-640:5 -/
 @[rust_loop]
 def ssa.verify.dominators_loop1
   (rpo_idx : alloc.vec.Vec Std.U32) (post : alloc.vec.Vec Std.U32)
@@ -65724,7 +65883,7 @@ def ssa.verify.dominators_loop1
     (rpo_idx, rpo, i)
 
 /-- [beamc_core::ssa::verify::dominators]: loop body 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 648:12-658:13 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 652:12-662:13 -/
 @[rust_loop_body]
 def ssa.verify.dominators_loop2_loop0_loop0.body
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -65759,7 +65918,7 @@ def ssa.verify.dominators_loop2_loop0_loop0.body
   else ok (done new_idom)
 
 /-- [beamc_core::ssa::verify::dominators]: loop 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 648:12-658:13 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 652:12-662:13 -/
 @[rust_loop]
 def ssa.verify.dominators_loop2_loop0_loop0
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -65773,7 +65932,7 @@ def ssa.verify.dominators_loop2_loop0_loop0
     (new_idom, k)
 
 /-- [beamc_core::ssa::verify::dominators]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 644:8-664:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 648:8-668:9 -/
 @[rust_loop_body]
 def ssa.verify.dominators_loop2_loop0.body
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -65812,7 +65971,7 @@ def ssa.verify.dominators_loop2_loop0.body
   else ok (done (idom, changed))
 
 /-- [beamc_core::ssa::verify::dominators]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 644:8-664:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 648:8-668:9 -/
 @[rust_loop]
 def ssa.verify.dominators_loop2_loop0
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -65826,7 +65985,7 @@ def ssa.verify.dominators_loop2_loop0
     (idom, changed, r)
 
 /-- [beamc_core::ssa::verify::dominators]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 641:4-665:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 645:4-669:5 -/
 @[rust_loop_body]
 def ssa.verify.dominators_loop2.body
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -65843,7 +66002,7 @@ def ssa.verify.dominators_loop2.body
   else ok (done idom)
 
 /-- [beamc_core::ssa::verify::dominators]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 641:4-665:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 645:4-669:5 -/
 @[rust_loop]
 def ssa.verify.dominators_loop2
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -65857,7 +66016,7 @@ def ssa.verify.dominators_loop2
     (idom, changed)
 
 /-- [beamc_core::ssa::verify::dominators]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 599:0-667:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 603:0-671:1 -/
 def ssa.verify.dominators
   (g : ssa.verify.SegGraph) :
   Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
@@ -65895,7 +66054,7 @@ def ssa.verify.dominators
   ok (idom2, rpo_idx1)
 
 /-- [beamc_core::ssa::verify::dom_intervals]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 691:4-698:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 695:4-702:5 -/
 @[rust_loop_body]
 def ssa.verify.dom_intervals_loop0.body
   (idom : Slice Std.U32) (first_child : alloc.vec.Vec Std.U32)
@@ -65932,7 +66091,7 @@ def ssa.verify.dom_intervals_loop0.body
   else ok (done (first_child, next_sib))
 
 /-- [beamc_core::ssa::verify::dom_intervals]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 691:4-698:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 695:4-702:5 -/
 @[rust_loop]
 def ssa.verify.dom_intervals_loop0
   (idom : Slice Std.U32) (first_child : alloc.vec.Vec Std.U32)
@@ -65945,7 +66104,7 @@ def ssa.verify.dom_intervals_loop0
     (first_child, next_sib, v)
 
 /-- [beamc_core::ssa::verify::dom_intervals]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 709:4-726:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 713:4-730:5 -/
 @[rust_loop_body]
 def ssa.verify.dom_intervals_loop1.body
   (first_child : alloc.vec.Vec Std.U32) (next_sib : alloc.vec.Vec Std.U32)
@@ -66014,7 +66173,7 @@ def ssa.verify.dom_intervals_loop1.body
   else ok (done (pre, postn))
 
 /-- [beamc_core::ssa::verify::dom_intervals]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 709:4-726:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 713:4-730:5 -/
 @[rust_loop]
 def ssa.verify.dom_intervals_loop1
   (first_child : alloc.vec.Vec Std.U32) (next_sib : alloc.vec.Vec Std.U32)
@@ -66030,7 +66189,7 @@ def ssa.verify.dom_intervals_loop1
     (pre, postn, clock, stack, sp)
 
 /-- [beamc_core::ssa::verify::dom_intervals]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 684:0-728:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 688:0-732:1 -/
 def ssa.verify.dom_intervals
   (idom : Slice Std.U32) :
   Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
@@ -66058,7 +66217,7 @@ def ssa.verify.dom_intervals
     1#usize
 
 /-- [beamc_core::ssa::verify::record_dom_interval]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 731:0-752:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 735:0-756:1 -/
 def ssa.verify.record_dom_interval
   (events : Slice Std.U32) (idom : Slice Std.U32) (pre : Slice Std.U32)
   (post : Slice Std.U32) (node : Std.Usize) :
@@ -66103,7 +66262,7 @@ def ssa.verify.record_dom_interval
               ok (true, events2)
 
 /-- [beamc_core::ssa::verify::check_dom_event]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 755:0-783:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 759:0-787:1 -/
 def ssa.verify.check_dom_event
   (top : Std.U32) (node : Std.U32) (time : Std.Usize) (idom : Slice Std.U32)
   (pre : Slice Std.U32) (post : Slice Std.U32) :
@@ -66146,7 +66305,7 @@ def ssa.verify.check_dom_event
           else ok (parent, false)
 
 /-- [beamc_core::ssa::verify::check_dom_tree]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 794:4-797:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 798:4-801:5 -/
 @[rust_loop_body]
 def ssa.verify.check_dom_tree_loop0.body
   (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
@@ -66165,7 +66324,7 @@ def ssa.verify.check_dom_tree_loop0.body
   else ok (done (events, ok1))
 
 /-- [beamc_core::ssa::verify::check_dom_tree]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 794:4-797:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 798:4-801:5 -/
 @[rust_loop]
 def ssa.verify.check_dom_tree_loop0
   (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
@@ -66179,7 +66338,7 @@ def ssa.verify.check_dom_tree_loop0
     (events, ok1, node)
 
 /-- [beamc_core::ssa::verify::check_dom_tree]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 803:4-808:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 807:4-812:5 -/
 @[rust_loop_body]
 def ssa.verify.check_dom_tree_loop1.body
   (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
@@ -66199,7 +66358,7 @@ def ssa.verify.check_dom_tree_loop1.body
   else ok (done (ok1, top))
 
 /-- [beamc_core::ssa::verify::check_dom_tree]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 803:4-808:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 807:4-812:5 -/
 @[rust_loop]
 def ssa.verify.check_dom_tree_loop1
   (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
@@ -66213,7 +66372,7 @@ def ssa.verify.check_dom_tree_loop1
     (ok1, top, time)
 
 /-- [beamc_core::ssa::verify::check_dom_tree]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 785:0-810:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 789:0-814:1 -/
 def ssa.verify.check_dom_tree
   (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32) :
   Result Bool
@@ -66256,7 +66415,7 @@ def ssa.verify.check_dom_tree
             else ok false
 
 /-- [beamc_core::ssa::verify::check_dom_edge]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 813:0-828:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 817:0-832:1 -/
 def ssa.verify.check_dom_edge
   (idom : Slice Std.U32) (pre : Slice Std.U32) (post : Slice Std.U32)
   («from» : Std.Usize) («to» : Std.Usize) :
@@ -66292,7 +66451,7 @@ def ssa.verify.check_dom_edge
             else ok false
 
 /-- [beamc_core::ssa::verify::check_dom_successors]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 836:4-839:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 840:4-843:5 -/
 @[rust_loop_body]
 def ssa.verify.check_dom_successors_loop.body
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -66316,7 +66475,7 @@ def ssa.verify.check_dom_successors_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::ssa::verify::check_dom_successors]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 836:4-839:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 840:4-843:5 -/
 @[rust_loop]
 def ssa.verify.check_dom_successors_loop
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32)
@@ -66330,7 +66489,7 @@ def ssa.verify.check_dom_successors_loop
     (ok1, edge)
 
 /-- [beamc_core::ssa::verify::check_dom_successors]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 830:0-841:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 834:0-845:1 -/
 def ssa.verify.check_dom_successors
   (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
   (post : Slice Std.U32) («from» : Std.Usize) :
@@ -66348,7 +66507,7 @@ def ssa.verify.check_dom_successors
       «from» true edge
 
 /-- [beamc_core::ssa::verify::check_dom_certificate]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 850:4-853:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 854:4-857:5 -/
 @[rust_loop_body]
 def ssa.verify.check_dom_certificate_loop.body
   (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
@@ -66364,7 +66523,7 @@ def ssa.verify.check_dom_certificate_loop.body
   else ok (done ok1)
 
 /-- [beamc_core::ssa::verify::check_dom_certificate]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 850:4-853:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 854:4-857:5 -/
 @[rust_loop]
 def ssa.verify.check_dom_certificate_loop
   (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
@@ -66377,7 +66536,7 @@ def ssa.verify.check_dom_certificate_loop
     (ok1, node)
 
 /-- [beamc_core::ssa::verify::check_dom_certificate]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 844:0-855:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 848:0-859:1 -/
 def ssa.verify.check_dom_certificate
   (g : ssa.verify.SegGraph) (idom : Slice Std.U32) (pre : Slice Std.U32)
   (post : Slice Std.U32) :
@@ -66394,7 +66553,7 @@ def ssa.verify.check_dom_certificate
     else ok false
 
 /-- [beamc_core::ssa::verify::same_type]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 859:0-868:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 863:0-872:1 -/
 def ssa.verify.same_type
   (a : ssa.ValType) (b : ssa.ValType) : Result Bool := do
   match a with
@@ -66435,93 +66594,93 @@ def ssa.verify.same_type
     | ssa.ValType.RawHeapPtr => ok true
 
 /-- [beamc_core::ssa::verify::VERIFY_OK]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 872:0-872:28
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 876:0-876:28
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_OK : Std.U8 := 0#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_NO_BLOCKS]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 873:0-873:35
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 877:0-877:35
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_NO_BLOCKS : Std.U8 := 1#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_BLOCK_ID]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 874:0-874:34
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 878:0-878:34
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_BLOCK_ID : Std.U8 := 2#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_ENTRY_ARITY]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 875:0-875:37
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 879:0-879:37
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_ENTRY_ARITY : Std.U8 := 3#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_ENTRY_TYPE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 876:0-876:36
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 880:0-880:36
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_ENTRY_TYPE : Std.U8 := 4#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_DEF_TWICE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 877:0-877:35
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 881:0-881:35
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_DEF_TWICE : Std.U8 := 5#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_UNDEFINED]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 878:0-878:35
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 882:0-882:35
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_UNDEFINED : Std.U8 := 6#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_USE_BEFORE_DEF]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 879:0-879:40
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 883:0-883:40
     Visibility: public -/
 @[global_simps, irreducible]
 def ssa.verify.VERIFY_USE_BEFORE_DEF : Std.U8 := 7#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_NOT_DOMINATED]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 880:0-880:39
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 884:0-884:39
     Visibility: public -/
 @[global_simps, irreducible]
 def ssa.verify.VERIFY_NOT_DOMINATED : Std.U8 := 8#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_EXC_EDGE_PARAMS]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 881:0-881:41
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 885:0-885:41
     Visibility: public -/
 @[global_simps, irreducible]
 def ssa.verify.VERIFY_EXC_EDGE_PARAMS : Std.U8 := 9#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_EDGE_TARGET]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 882:0-882:38
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 886:0-886:38
     Visibility: public -/
 @[global_simps, irreducible]
 def ssa.verify.VERIFY_EDGE_TARGET : Std.U8 := 10#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_EDGE_ARITY]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 883:0-883:37
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 887:0-887:37
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_EDGE_ARITY : Std.U8 := 11#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_EDGE_TYPE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 884:0-884:36
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 888:0-888:36
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_EDGE_TYPE : Std.U8 := 12#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_BRANCH_COND]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 885:0-885:38
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 889:0-889:38
     Visibility: public -/
 @[global_simps, irreducible]
 def ssa.verify.VERIFY_BRANCH_COND : Std.U8 := 13#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_CYCLE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 886:0-886:32
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 890:0-890:32
     Visibility: public -/
 @[global_simps, irreducible] def ssa.verify.VERIFY_CYCLE : Std.U8 := 14#u8
 
 /-- [beamc_core::ssa::verify::VERIFY_DOM_CERTIFICATE]
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 887:0-887:42
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 891:0-891:42
     Visibility: public -/
 @[global_simps, irreducible]
 def ssa.verify.VERIFY_DOM_CERTIFICATE : Std.U8 := 15#u8
 
 /-- [beamc_core::ssa::verify::check_args_types]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 924:4-931:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 928:4-935:5 -/
 @[rust_loop_body]
 def ssa.verify.check_args_types_loop.body
   (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
@@ -66556,7 +66715,7 @@ def ssa.verify.check_args_types_loop.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_args_types]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 924:4-931:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 928:4-935:5 -/
 @[rust_loop]
 def ssa.verify.check_args_types_loop
   (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
@@ -66569,7 +66728,7 @@ def ssa.verify.check_args_types_loop
     (e, k)
 
 /-- [beamc_core::ssa::verify::check_args_types]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 918:0-933:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 922:0-937:1 -/
 def ssa.verify.check_args_types
   (val_types : Slice ssa.ValType) (params : Slice ssa.ValId)
   (args : Slice ssa.ValId) :
@@ -66584,7 +66743,7 @@ def ssa.verify.check_args_types
       0#usize
 
 /-- [beamc_core::ssa::verify::check_edge_args]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 910:0-915:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 914:0-919:1 -/
 def ssa.verify.check_edge_args
   (f : ssa.SsaFunction) (target : ssa.BlockId) (args : Slice ssa.ValId) :
   Result Std.U8
@@ -66603,7 +66762,7 @@ def ssa.verify.check_edge_args
     ssa.verify.check_args_types s s1 args
 
 /-- [beamc_core::ssa::verify::check_switch_edges]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 938:4-943:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 942:4-947:5 -/
 @[rust_loop_body]
 def ssa.verify.check_switch_edges_loop.body
   (f : ssa.SsaFunction) (cases : Slice ssa.SwitchCase) (e : Std.U8)
@@ -66626,7 +66785,7 @@ def ssa.verify.check_switch_edges_loop.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_switch_edges]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 938:4-943:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 942:4-947:5 -/
 @[rust_loop]
 def ssa.verify.check_switch_edges_loop
   (f : ssa.SsaFunction) (cases : Slice ssa.SwitchCase) (e : Std.U8)
@@ -66638,14 +66797,14 @@ def ssa.verify.check_switch_edges_loop
     (e, k)
 
 /-- [beamc_core::ssa::verify::check_switch_edges]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 935:0-945:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 939:0-949:1 -/
 @[reducible]
 def ssa.verify.check_switch_edges
   (f : ssa.SsaFunction) (cases : Slice ssa.SwitchCase) : Result Std.U8 := do
   ssa.verify.check_switch_edges_loop f cases ssa.verify.VERIFY_OK 0#usize
 
 /-- [beamc_core::ssa::verify::check_term_edges]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 947:0-982:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 951:0-986:1 -/
 def ssa.verify.check_term_edges
   (f : ssa.SsaFunction) (t : ssa.SsaTerm) : Result Std.U8 := do
   match t with
@@ -66690,7 +66849,7 @@ def ssa.verify.check_term_edges
   | ssa.SsaTerm.TailCallBif _ _ _ => ok ssa.verify.VERIFY_OK
 
 /-- [beamc_core::ssa::verify::first_charge]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 990:4-999:5
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 994:4-1003:5
     Visibility: public -/
 @[rust_loop_body]
 def ssa.verify.first_charge_loop.body
@@ -66749,7 +66908,7 @@ def ssa.verify.first_charge_loop.body
   else ok (done found)
 
 /-- [beamc_core::ssa::verify::first_charge]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 990:4-999:5
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 994:4-1003:5
     Visibility: public -/
 @[rust_loop]
 def ssa.verify.first_charge_loop
@@ -66762,14 +66921,14 @@ def ssa.verify.first_charge_loop
     (found, k)
 
 /-- [beamc_core::ssa::verify::first_charge]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 986:0-1001:1
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 990:0-1005:1
     Visibility: public -/
 def ssa.verify.first_charge (blk : ssa.SsaBlock) : Result Std.Usize := do
   let n := alloc.vec.Vec.len blk.instrs
   ssa.verify.first_charge_loop blk.instrs n n 0#usize
 
 /-- [beamc_core::ssa::verify::uncharged_succs]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1009:4-1016:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1013:4-1020:5 -/
 @[rust_loop_body]
 def ssa.verify.uncharged_succs_loop0.body
   (b : ssa.SsaBlock) (first : Std.Usize) (out : alloc.vec.Vec Std.U32)
@@ -66797,7 +66956,7 @@ def ssa.verify.uncharged_succs_loop0.body
   else ok (done (b.instrs, b.term, out))
 
 /-- [beamc_core::ssa::verify::uncharged_succs]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1009:4-1016:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1013:4-1020:5 -/
 @[rust_loop]
 def ssa.verify.uncharged_succs_loop0
   (b : ssa.SsaBlock) (out : alloc.vec.Vec Std.U32) (first : Std.Usize)
@@ -66810,7 +66969,7 @@ def ssa.verify.uncharged_succs_loop0
     (out, k)
 
 /-- [beamc_core::ssa::verify::uncharged_succs]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1021:8-1024:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1025:8-1028:9 -/
 @[rust_loop_body]
 def ssa.verify.uncharged_succs_loop1.body
   (ts : alloc.vec.Vec (ssa.BlockId × Std.Usize)) (out : alloc.vec.Vec Std.U32)
@@ -66830,7 +66989,7 @@ def ssa.verify.uncharged_succs_loop1.body
   else ok (done out)
 
 /-- [beamc_core::ssa::verify::uncharged_succs]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1021:8-1024:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1025:8-1028:9 -/
 @[rust_loop]
 def ssa.verify.uncharged_succs_loop1
   (out : alloc.vec.Vec Std.U32) (k : Std.Usize)
@@ -66842,7 +67001,7 @@ def ssa.verify.uncharged_succs_loop1
     (out, k)
 
 /-- [beamc_core::ssa::verify::uncharged_succs]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1006:0-1026:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1010:0-1030:1 -/
 def ssa.verify.uncharged_succs
   (b : ssa.SsaBlock) (out : alloc.vec.Vec Std.U32) :
   Result (alloc.vec.Vec Std.U32)
@@ -66858,7 +67017,7 @@ def ssa.verify.uncharged_succs
   else ok out1
 
 /-- [beamc_core::ssa::verify::check_positions]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1099:8-1105:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1103:8-1109:9 -/
 @[rust_loop_body]
 def ssa.verify.check_positions_loop0_loop0.body
   (pos : Slice Std.U32) (n : Std.Usize) (b : Std.Usize)
@@ -66886,7 +67045,7 @@ def ssa.verify.check_positions_loop0_loop0.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_positions]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1099:8-1105:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1103:8-1109:9 -/
 @[rust_loop]
 def ssa.verify.check_positions_loop0_loop0
   (pos : Slice Std.U32) (n : Std.Usize) (e : Std.U8) (b : Std.Usize)
@@ -66899,7 +67058,7 @@ def ssa.verify.check_positions_loop0_loop0
     (e, k)
 
 /-- [beamc_core::ssa::verify::check_positions]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1092:4-1107:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1096:4-1111:5 -/
 @[rust_loop_body]
 def ssa.verify.check_positions_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (pos : Slice Std.U32) (n : Std.Usize)
@@ -66922,7 +67081,7 @@ def ssa.verify.check_positions_loop0.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_positions]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1092:4-1107:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1096:4-1111:5 -/
 @[rust_loop]
 def ssa.verify.check_positions_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (pos : Slice Std.U32) (n : Std.Usize)
@@ -66934,14 +67093,14 @@ def ssa.verify.check_positions_loop0
     (e, b)
 
 /-- [beamc_core::ssa::verify::check_positions]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1088:0-1109:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1092:0-1113:1 -/
 def ssa.verify.check_positions
   (f : ssa.SsaFunction) (pos : Slice Std.U32) : Result Std.U8 := do
   let n := alloc.vec.Vec.len f.blocks
   ssa.verify.check_positions_loop0 f.blocks pos n ssa.verify.VERIFY_OK 0#usize
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop body 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1042:8-1048:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1046:8-1052:9 -/
 @[rust_loop_body]
 def ssa.verify.check_reductions_loop0_loop0.body
   (n : Std.Usize) (s : alloc.vec.Vec Std.U32) (indeg : alloc.vec.Vec Std.U32)
@@ -66970,7 +67129,7 @@ def ssa.verify.check_reductions_loop0_loop0.body
   else ok (done indeg)
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop 1:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1042:8-1048:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1046:8-1052:9 -/
 @[rust_loop]
 def ssa.verify.check_reductions_loop0_loop0
   (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (s : alloc.vec.Vec Std.U32)
@@ -66983,7 +67142,7 @@ def ssa.verify.check_reductions_loop0_loop0
     (indeg, k)
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1038:4-1051:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1042:4-1055:5 -/
 @[rust_loop_body]
 def ssa.verify.check_reductions_loop0.body
   (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
@@ -67006,7 +67165,7 @@ def ssa.verify.check_reductions_loop0.body
   else ok (done (indeg, succs))
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1038:4-1051:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1042:4-1055:5 -/
 @[rust_loop]
 def ssa.verify.check_reductions_loop0
   (v : alloc.vec.Vec ssa.SsaBlock) (n : Std.Usize)
@@ -67020,7 +67179,7 @@ def ssa.verify.check_reductions_loop0
     (indeg, succs, b)
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop body 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1057:4-1063:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1061:4-1067:5 -/
 @[rust_loop_body]
 def ssa.verify.check_reductions_loop1.body
   (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize)
@@ -67052,7 +67211,7 @@ def ssa.verify.check_reductions_loop1.body
   else ok (done (queue, pos))
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop 2:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1057:4-1063:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1061:4-1067:5 -/
 @[rust_loop]
 def ssa.verify.check_reductions_loop1
   (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32) (b : Std.Usize)
@@ -67065,7 +67224,7 @@ def ssa.verify.check_reductions_loop1
     (b, queue, pos)
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop body 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1069:8-1079:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1073:8-1083:9 -/
 @[rust_loop_body]
 def ssa.verify.check_reductions_loop2_loop0.body
   (n : Std.Usize) (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
@@ -67118,7 +67277,7 @@ def ssa.verify.check_reductions_loop2_loop0.body
   else ok (done (indeg, queue, pos))
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop 4:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1069:8-1079:9 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1073:8-1083:9 -/
 @[rust_loop]
 def ssa.verify.check_reductions_loop2_loop0
   (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32)
@@ -67135,7 +67294,7 @@ def ssa.verify.check_reductions_loop2_loop0
     (indeg, queue, pos, k)
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop body 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1065:4-1080:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1069:4-1084:5 -/
 @[rust_loop_body]
 def ssa.verify.check_reductions_loop2.body
   (n : Std.Usize) (succs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
@@ -67158,7 +67317,7 @@ def ssa.verify.check_reductions_loop2.body
   else ok (done pos)
 
 /-- [beamc_core::ssa::verify::check_reductions]: loop 3:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1065:4-1080:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1069:4-1084:5 -/
 @[rust_loop]
 def ssa.verify.check_reductions_loop2
   (n : Std.Usize) (indeg : alloc.vec.Vec Std.U32)
@@ -67173,7 +67332,7 @@ def ssa.verify.check_reductions_loop2
     (indeg, queue, pos, qi)
 
 /-- [beamc_core::ssa::verify::check_reductions]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1032:0-1082:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1036:0-1086:1 -/
 def ssa.verify.check_reductions (f : ssa.SsaFunction) : Result Std.U8 := do
   let n := alloc.vec.Vec.len f.blocks
   let indeg ←
@@ -67194,7 +67353,7 @@ def ssa.verify.check_reductions (f : ssa.SsaFunction) : Result Std.U8 := do
   ssa.verify.check_positions f s
 
 /-- [beamc_core::ssa::verify::set_def]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1118:0-1126:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1122:0-1130:1 -/
 def ssa.verify.set_def
   (d : ssa.verify.Defs) (v : ssa.ValId) (node : Std.U32) (pos : Std.I64) :
   Result (Bool × ssa.verify.Defs)
@@ -67221,7 +67380,7 @@ def ssa.verify.set_def
       ok (true, { node := v1, pos := v2 })
 
 /-- [beamc_core::ssa::verify::set_defs]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1132:4-1137:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1136:4-1141:5 -/
 @[rust_loop_body]
 def ssa.verify.set_defs_loop.body
   (vs : Slice ssa.ValId) (node : Std.U32) (pos : Std.I64) (d : ssa.verify.Defs)
@@ -67245,7 +67404,7 @@ def ssa.verify.set_defs_loop.body
   else ok (done (ok1, d))
 
 /-- [beamc_core::ssa::verify::set_defs]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1132:4-1137:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1136:4-1141:5 -/
 @[rust_loop]
 def ssa.verify.set_defs_loop
   (d : ssa.verify.Defs) (vs : Slice ssa.ValId) (node : Std.U32) (pos : Std.I64)
@@ -67257,7 +67416,7 @@ def ssa.verify.set_defs_loop
     (d, ok1, k)
 
 /-- [beamc_core::ssa::verify::set_defs]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1129:0-1139:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1133:0-1143:1 -/
 @[reducible]
 def ssa.verify.set_defs
   (d : ssa.verify.Defs) (vs : Slice ssa.ValId) (node : Std.U32) (pos : Std.I64)
@@ -67267,7 +67426,7 @@ def ssa.verify.set_defs
   ssa.verify.set_defs_loop d vs node pos true 0#usize
 
 /-- [beamc_core::ssa::verify::def_instr]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1142:0-1151:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1146:0-1155:1 -/
 def ssa.verify.def_instr
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.Defs)
   (b : Std.Usize) (i : Std.Usize) :
@@ -67304,7 +67463,7 @@ def ssa.verify.def_instr
     ssa.verify.set_defs d s i3 (-1)#i64
 
 /-- [beamc_core::ssa::verify::def_block]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1156:4-1161:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1160:4-1165:5 -/
 @[rust_loop_body]
 def ssa.verify.def_block_loop.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -67357,7 +67516,7 @@ def ssa.verify.def_block_loop.body
   else ok (done (ok1, d))
 
 /-- [beamc_core::ssa::verify::def_block]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1156:4-1161:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1160:4-1165:5 -/
 @[rust_loop]
 def ssa.verify.def_block_loop
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -67376,7 +67535,7 @@ def ssa.verify.def_block_loop
     (d, ok1, i3)
 
 /-- [beamc_core::ssa::verify::def_block]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1153:0-1163:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1157:0-1167:1 -/
 def ssa.verify.def_block
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.Defs)
   (b : Std.Usize) :
@@ -67395,7 +67554,7 @@ def ssa.verify.def_block
     g.sstart g.slist g.pstart g.plist d1 b ok1 0#usize
 
 /-- [beamc_core::ssa::verify::collect_defs]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1177:4-1182:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1181:4-1186:5 -/
 @[rust_loop_body]
 def ssa.verify.collect_defs_loop.body
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -67433,7 +67592,7 @@ def ssa.verify.collect_defs_loop.body
   else ok (done (d, ok1))
 
 /-- [beamc_core::ssa::verify::collect_defs]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1177:4-1182:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1181:4-1186:5 -/
 @[rust_loop]
 def ssa.verify.collect_defs_loop
   (fi : ssa.FuncId) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U16)
@@ -67449,7 +67608,7 @@ def ssa.verify.collect_defs_loop
     (d, ok1, b)
 
 /-- [beamc_core::ssa::verify::collect_defs]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1167:0-1188:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1171:0-1192:1 -/
 def ssa.verify.collect_defs
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) :
   Result (Option ssa.verify.Defs)
@@ -67470,7 +67629,7 @@ def ssa.verify.collect_defs
   else ok none
 
 /-- [beamc_core::ssa::verify::check_use]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1197:0-1217:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1201:0-1221:1 -/
 def ssa.verify.check_use
   (d : ssa.verify.DomInfo) (v : ssa.ValId) (node : Std.U32) (pos : Std.I64) :
   Result Std.U8
@@ -67525,7 +67684,7 @@ def ssa.verify.check_use
               else ok ssa.verify.VERIFY_OK
 
 /-- [beamc_core::ssa::verify::check_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1222:4-1227:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1226:4-1231:5 -/
 @[rust_loop_body]
 def ssa.verify.check_uses_loop.body
   (d : ssa.verify.DomInfo) (uses : Slice ssa.ValId) (node : Std.U32)
@@ -67547,7 +67706,7 @@ def ssa.verify.check_uses_loop.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_uses]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1222:4-1227:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1226:4-1231:5 -/
 @[rust_loop]
 def ssa.verify.check_uses_loop
   (d : ssa.verify.DomInfo) (uses : Slice ssa.ValId) (node : Std.U32)
@@ -67559,7 +67718,7 @@ def ssa.verify.check_uses_loop
     (e, u)
 
 /-- [beamc_core::ssa::verify::check_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1219:0-1229:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1223:0-1233:1 -/
 @[reducible]
 def ssa.verify.check_uses
   (d : ssa.verify.DomInfo) (uses : Slice ssa.ValId) (node : Std.U32)
@@ -67569,7 +67728,7 @@ def ssa.verify.check_uses
   ssa.verify.check_uses_loop d uses node pos ssa.verify.VERIFY_OK 0#usize
 
 /-- [beamc_core::ssa::verify::check_instr_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1232:0-1251:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1236:0-1255:1 -/
 def ssa.verify.check_instr_uses
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
   (b : Std.Usize) (i : Std.Usize) :
@@ -67612,7 +67771,7 @@ def ssa.verify.check_instr_uses
         else ok ssa.verify.VERIFY_EXC_EDGE_PARAMS
 
 /-- [beamc_core::ssa::verify::term_node]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1254:0-1263:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1258:0-1267:1 -/
 def ssa.verify.term_node
   (g : ssa.verify.SegGraph) (blk : ssa.SsaBlock) (b : Std.Usize) :
   Result Std.U32
@@ -67644,7 +67803,7 @@ def ssa.verify.term_node
       i3 + 1#u32
 
 /-- [beamc_core::ssa::verify::check_block_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1268:4-1273:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1272:4-1277:5 -/
 @[rust_loop_body]
 def ssa.verify.check_block_uses_loop.body
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
@@ -67671,7 +67830,7 @@ def ssa.verify.check_block_uses_loop.body
       f.ret_types, f.blocks, f.val_types, e))
 
 /-- [beamc_core::ssa::verify::check_block_uses]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1268:4-1273:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1272:4-1277:5 -/
 @[rust_loop]
 def ssa.verify.check_block_uses_loop
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
@@ -67685,7 +67844,7 @@ def ssa.verify.check_block_uses_loop
     (e, i)
 
 /-- [beamc_core::ssa::verify::check_block_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1265:0-1285:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1269:0-1289:1 -/
 def ssa.verify.check_block_uses
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
   (b : Std.Usize) :
@@ -67722,7 +67881,7 @@ def ssa.verify.check_block_uses
         } blk.term
 
 /-- [beamc_core::ssa::verify::check_entry_types]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1314:4-1320:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1318:4-1324:5 -/
 @[rust_loop_body]
 def ssa.verify.check_entry_types_loop.body
   (val_types : Slice ssa.ValType) (param_types : Slice ssa.ValType)
@@ -67751,7 +67910,7 @@ def ssa.verify.check_entry_types_loop.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_entry_types]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1314:4-1320:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1318:4-1324:5 -/
 @[rust_loop]
 def ssa.verify.check_entry_types_loop
   (val_types : Slice ssa.ValType) (param_types : Slice ssa.ValType)
@@ -67764,7 +67923,7 @@ def ssa.verify.check_entry_types_loop
     (e, k)
 
 /-- [beamc_core::ssa::verify::check_entry_types]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1311:0-1322:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1315:0-1326:1 -/
 @[reducible]
 def ssa.verify.check_entry_types
   (val_types : Slice ssa.ValType) (param_types : Slice ssa.ValType)
@@ -67775,7 +67934,7 @@ def ssa.verify.check_entry_types
     ssa.verify.VERIFY_OK 0#usize
 
 /-- [beamc_core::ssa::verify::check_header]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1294:4-1299:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1298:4-1303:5 -/
 @[rust_loop_body]
 def ssa.verify.check_header_loop.body
   (v : alloc.vec.Vec ssa.SsaBlock) (e : Std.U8) (b : Std.Usize) :
@@ -67797,7 +67956,7 @@ def ssa.verify.check_header_loop.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_header]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1294:4-1299:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1298:4-1303:5 -/
 @[rust_loop]
 def ssa.verify.check_header_loop
   (v : alloc.vec.Vec ssa.SsaBlock) (e : Std.U8) (b : Std.Usize) :
@@ -67808,7 +67967,7 @@ def ssa.verify.check_header_loop
     (e, b)
 
 /-- [beamc_core::ssa::verify::check_header]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1288:0-1308:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1292:0-1312:1 -/
 def ssa.verify.check_header (f : ssa.SsaFunction) : Result Std.U8 := do
   let b ← alloc.vec.Vec.is_empty f.blocks
   if b
@@ -67838,7 +67997,7 @@ def ssa.verify.check_header (f : ssa.SsaFunction) : Result Std.U8 := do
           ssa.verify.check_entry_types s s1 s2
 
 /-- [beamc_core::ssa::verify::check_all_uses]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1327:4-1332:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1331:4-1336:5 -/
 @[rust_loop_body]
 def ssa.verify.check_all_uses_loop.body
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
@@ -67857,7 +68016,7 @@ def ssa.verify.check_all_uses_loop.body
   else ok (done e)
 
 /-- [beamc_core::ssa::verify::check_all_uses]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1327:4-1332:5 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1331:4-1336:5 -/
 @[rust_loop]
 def ssa.verify.check_all_uses_loop
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo)
@@ -67869,7 +68028,7 @@ def ssa.verify.check_all_uses_loop
     (e, b)
 
 /-- [beamc_core::ssa::verify::check_all_uses]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1324:0-1334:1 -/
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1328:0-1338:1 -/
 @[reducible]
 def ssa.verify.check_all_uses
   (f : ssa.SsaFunction) (g : ssa.verify.SegGraph) (d : ssa.verify.DomInfo) :
@@ -67878,7 +68037,7 @@ def ssa.verify.check_all_uses
   ssa.verify.check_all_uses_loop f g d ssa.verify.VERIFY_OK 0#usize
 
 /-- [beamc_core::ssa::verify::verify_code]:
-    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1338:0-1364:1
+    Source: 'crates/beamc-core/src/ssa/verify.rs', lines 1342:0-1368:1
     Visibility: public -/
 def ssa.verify.verify_code (f : ssa.SsaFunction) : Result Std.U8 := do
   let e ← ssa.verify.check_header f

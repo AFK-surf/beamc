@@ -40,7 +40,7 @@ theorem write_register_binding (regs : Slice (Option ssa.ValId)) (reg : U32)
   · simpa only [Slice.set_val_eq, cast_usize] using congrArg
       (fun s : Slice (Option ssa.ValId) => s.val) shape
 
-private theorem terminate_block_spec (blocks : Slice ssa.SsaBlock) (current : U32)
+theorem terminate_block_spec (blocks : Slice ssa.SsaBlock) (current : U32)
     (term : ssa.SsaTerm) (inside : current.val < blocks.val.length) :
     ∃ out, ssa.lift.terminate_block blocks (some current) term = ok (out, none) ∧
       out.val = blocks.val.set current.val { blocks.val[current.val] with term } := by
