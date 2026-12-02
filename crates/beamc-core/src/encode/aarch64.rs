@@ -1031,6 +1031,7 @@ fn encode_function(
     p: &mut Prog,
     prog: &PhysMachProgram,
     f: &PhysMachFunction,
+    outline: bool,
 ) -> Result<FuncLayout, CompileError> {
     while p.e.buf.len() % 16 != 0 {
         p.e.w(BRK0);
@@ -1046,8 +1047,13 @@ fn encode_function(
         func_fixups: Vec::new(),
         bad: false,
     };
+    let mut copies = cold_moves::Sites::new(f.frame_size, outline);
     let table_offsets = super::native::emit_compact_ops!(
-        &mut p.e, &mut st, f, p.prim_base, emit_op, aarch64_grow_stack
+        &mut p.e, &mut st, f, p.prim_base, emit_op, aarch64_grow_stack,
+        |e: &mut A64Emitter, st: &mut OpsState, ops: &[MachOp], i| {
+            let raises = raise_stubs::emit(e, &mut p.relocs, &mut st.sp_pcs, &ops[i..]);
+            if raises == 0 { copies.emit(e, &mut p.relocs, ops, i) } else { raises }
+        }
     );
     if st.bad {
         return Err(enc_err("aarch64: undefined or out-of-range label"));
@@ -1230,13 +1236,27 @@ pub fn encode_function_code(
     fi: usize,
     prim_base: u32,
 ) -> Result<FuncCode, CompileError> {
+    let code = encode_body(prog, fi, prim_base, true)?;
+    if cold_pool::needs_inline(&code) {
+        encode_body(prog, fi, prim_base, false)
+    } else {
+        Ok(code)
+    }
+}
+
+fn encode_body(
+    prog: &PhysMachProgram,
+    fi: usize,
+    prim_base: u32,
+    outline: bool,
+) -> Result<FuncCode, CompileError> {
     let mut p = Prog {
         e: A64Emitter::new(),
         relocs: Vec::new(),
         func_fixups: Vec::new(),
         prim_base,
     };
-    let layout = encode_function(&mut p, prog, &prog.functions[fi])?;
+    let layout = encode_function(&mut p, prog, &prog.functions[fi], outline)?;
     Ok(FuncCode {
         text: p.e.buf,
         relocs: p.relocs,
@@ -1251,9 +1271,10 @@ pub fn encode_function_code(
 pub fn assemble_code(
     prog: &PhysMachProgram,
     target: Target,
-    codes: Vec<FuncCode>,
+    mut codes: Vec<FuncCode>,
 ) -> Result<CompiledProgram, CompileError> {
     let b = BRK0.to_le_bytes();
+    let cold_calls = cold_pool::append(&mut codes)?;
     let a = assemble_functions(codes, b);
     let mut layouts = a.layouts;
     let mut metas = a.metas;
@@ -1265,6 +1286,7 @@ pub fn assemble_code(
         func_fixups: a.func_fixups,
         prim_base: 0,
     };
+    raise_stubs::resolve(&mut p.e, &mut p.relocs, &mut p.func_fixups, &mut layouts)?;
     let mut i;
     let exp = crate::encode::export_index(prog);
     let mut wrappers = Vec::new();
@@ -1326,9 +1348,13 @@ pub fn assemble_code(
         }
         xret.0 = islands.shifted(xret.0);
     }
+    cold_pool::patch(&mut p.e, &islands, cold_calls)?;
     finish_program(
-        prog, target, p.e.buf, p.relocs, &layouts, &wrappers, &xentries, xret, metas,
+        prog, target, p.e.buf, p.relocs, &layouts[..prog.functions.len()], &wrappers, &xentries, xret, metas,
     )
 }
 
 mod branch_islands;
+mod cold_moves;
+mod cold_pool;
+mod raise_stubs;
