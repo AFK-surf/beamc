@@ -1462,11 +1462,8 @@ fn b_maps_take(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[1].is_map() {
         return Err(badmap(p, a[1]));
     }
-    match map::get(a[1], a[0]) {
-        Some(v) => {
-            let m = map::remove(p, a[1], a[0]);
-            Ok(heap::make_tuple(p, &[v, m]))
-        }
+    match map::take(p, a[1], a[0]) {
+        Some((v, m)) => Ok(heap::make_tuple(p, &[v, m])),
         None => Ok(crate::atom!("error")),
     }
 }
