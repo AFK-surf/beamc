@@ -48,7 +48,7 @@ theorem production_key_components {types : Slice ssa.ValType} {instruction : ssa
     {key : opt.gvn.Key} {destination : ssa.ValId}
     (actual : opt.gvn.key_of types instruction = ok (some (key, destination))) :
     keyOperands instruction = some (key.op, key.a, key.b) ∧
-      (key.op ∉ [6#u8, 14#u8, 15#u8, 16#u8] → opt.gvn.tc types destination = ok key.ty) := by
+      opt.gvn.tc types destination = ok key.ty := by
   cases instruction <;>
     simp only [opt.gvn.key_of, production_sortedOperands, keyOperands, lift, bind_ok, bind_eq_ok] at actual ⊢
   all_goals
@@ -63,7 +63,7 @@ theorem production_key_components {types : Slice ssa.ValType} {instruction : ssa
         rw [bind_eq_ok] at actual
       obtain ⟨code, checked, actual⟩ := actual
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective actual))
-      exact ⟨rfl, fun _ => checked⟩
+      exact ⟨rfl, checked⟩
 
 /-- Every keyed instruction defines the destination recorded by its production key. -/
 theorem production_key_destination {types : Slice ssa.ValType} {instruction : ssa.SsaInstr}
@@ -100,42 +100,25 @@ private theorem same_type_code {first second : ssa.ValType}
   | have impossible := Result.ok_injective same
     exact (by decide : ¬ _ = _) impossible |>.elim
 
-private theorem type_code_at {types : Slice ssa.ValType}
-    {slot : ssa.ValId} {ty : ssa.ValType} {code : Std.U8}
-    (lookup : types.val[slot.val]? = some ty)
-    (run : opt.gvn.tc types slot = ok code) :
-    opt.gvn.ty_code ty = ok code := by
-  have widened : (UScalar.cast .Usize slot).val = slot.val := cast_usize slot
-  obtain ⟨inBounds, atSlot⟩ := List.getElem?_eq_some_iff.mp lookup
-  have inside : (UScalar.cast .Usize slot).val < types.val.length := by simpa using inBounds
-  have read : Slice.index_usize types (UScalar.cast .Usize slot) = ok ty := by
-    rw [BeamcCore.Opt.NothrowProofs.sidx types _ inside]
-    congr
-    simpa only [widened] using atSlot
-  simpa only [opt.gvn.tc, lift, bind_ok, read] using run
+/-- Equal production keys encode the type in both destination slots. -/
+theorem production_key_result_slots {types : Slice ssa.ValType}
+    {first second : ssa.SsaInstr} {key : opt.gvn.Key} {dst dst' : ssa.ValId}
+    (left : opt.gvn.key_of types first = ok (some (key, dst)))
+    (right : opt.gvn.key_of types second = ok (some (key, dst'))) :
+    types.val[dst.val]? = types.val[dst'.val]? := by
+  obtain ⟨a, foundA, codeA⟩ := Extracted.Gvn.key_type_matches_destination left
+  obtain ⟨b, foundB, codeB⟩ := Extracted.Gvn.key_type_matches_destination right
+  rw [foundA, foundB, same_type_code (codeA.trans codeB.symm)]
 
-/-- For operations whose GVN key includes the result type, equal keys
-enforce the same result representation in the SSA type table. -/
-private theorem type_codes_agree {types : Slice ssa.ValType}
-    {first second : ssa.ValId} {a b : ssa.ValType} {code : Std.U8}
-    (firstType : types.val[first.val]? = some a) (secondType : types.val[second.val]? = some b)
-    (firstCode : opt.gvn.tc types first = ok code)
-    (secondCode : opt.gvn.tc types second = ok code) :
-    a = b :=
-  same_type_code ((type_code_at firstType firstCode).trans (type_code_at secondType secondCode).symm)
-
-/-- When the production key reads the destination type, equal keys
-give the same representation at both destination slots. -/
+/-- The type table gives both destinations of an equal key the same type. -/
 theorem production_keys_same_result_type {types : Slice ssa.ValType}
     {first second : ssa.SsaInstr} {key : opt.gvn.Key}
     {dst dst' : ssa.ValId} {ty ty' : ssa.ValType}
-    (typed : key.op ∉ [6#u8, 14#u8, 15#u8, 16#u8])
     (atFirst : types.val[dst.val]? = some ty) (atSecond : types.val[dst'.val]? = some ty')
     (left : opt.gvn.key_of types first = ok (some (key, dst)))
     (right : opt.gvn.key_of types second = ok (some (key, dst'))) :
     ty = ty' :=
-  type_codes_agree atFirst atSecond
-    ((production_key_components left).2 typed) ((production_key_components right).2 typed)
+  Option.some.inj (atFirst.symm.trans ((production_key_result_slots left right).trans atSecond))
 
 private theorem widen_id (id : ssa.ValId) :
     (UScalar.cast .U64 id).val = id.val := by simp

@@ -56,7 +56,7 @@ structure ActivationHistory (linked : LinkedReference edit source target)
   relocated : Nat
   before : ReferenceFunctionCode source originalFunction base
   after : ReferenceFunctionCode target optimizedFunction relocated
-  paired : FunctionPlacement edit (originalFunction, base) (optimizedFunction, relocated)
+  paired : FunctionPlacement edit.replacement (originalFunction, base) (optimizedFunction, relocated)
   originalResolve : before.resolve = fun _ => none
   optimizedResolve : after.resolve = fun _ => none
   originalLink : before.link = CoreToFullSsa.programLink input

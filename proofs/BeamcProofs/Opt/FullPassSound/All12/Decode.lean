@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Unbox
 import BeamcProofs.Opt.FullPassSound.Dce.ProgramPass
+import BeamcProofs.Opt.FullPassSound.Licm.ProgramPass
 import BeamcProofs.Sim.BeamToSsa.DecodeBridge
 
 namespace BeamcProofs.Opt.FullPassSound
@@ -125,6 +126,27 @@ theorem beam_bytes_to_program_pipeline_refines (passes : List ProgramPass) (link
   simp only [decodeToProgramPipeline, decodeSsa, bind_ok, Option.map_some]
 
 
+theorem decodeToProgramPipeline_of_first (pass : ProgramPass) (passes : List ProgramPass)
+    (link : Linkage) (bytes : Slice U8) {source target : FullSsa.Program}
+    (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source)))
+    (transformed : pass.apply source = target) :
+    decodeToProgramPipeline (pass :: passes) link bytes =
+      ok (.Ok (some (optimizePrograms passes target))) := by
+  simp only [decodeToProgramPipeline, decodedSource, bind_ok, Option.map_some,
+    optimizePrograms, List.foldl_cons, transformed]
+
+/-- Lower the actual linked production GVN output before applying the rest
+of the pipeline. The GVN certificate uses the production key type theorem. -/
+theorem decodeToProgramPipeline_production_gvn
+    {input optimized : BeamcCore.Opt.ssa.SsaProgram} {index : Usize} {removed : U32}
+    {run : Gvn.GvnExecution input optimized index removed} {source target : FullSsa.Program}
+    (linked : Gvn.LinkedGvn run source target) (domain : Gvn.GvnInputDomain run)
+    (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8)
+    (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source))) :
+    decodeToProgramPipeline (linked.programPass domain :: passes) link bytes =
+      ok (.Ok (some (optimizePrograms passes target))) :=
+  decodeToProgramPipeline_of_first _ passes link bytes decodedSource (linked.programPass_apply domain)
+
 section ProductionDce
 
 variable {input optimized : BeamcCore.Opt.ssa.SsaProgram} {index : Usize}
@@ -139,9 +161,9 @@ theorem decodeToProgramPipeline_production_dce (passes : List ProgramPass) (link
     (code : Gvn.ReferenceEditCode run.edit source target)
     (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source))) :
     decodeToProgramPipeline (Dce.programPass domain before after entries code :: passes) link bytes =
-      ok (.Ok (some (optimizePrograms passes target))) := by
-  simp only [decodeToProgramPipeline, decodedSource, bind_ok, Option.map_some,
-    optimizePrograms, List.foldl_cons, Dce.programPass_apply domain before after entries code]
+      ok (.Ok (some (optimizePrograms passes target))) :=
+  decodeToProgramPipeline_of_first _ passes link bytes decodedSource
+    (Dce.programPass_apply domain before after entries code)
 
 /-- The first pipeline step is the literal linked output of the extracted
 DCE run. All later passes use the standard composition theorem. -/
@@ -168,5 +190,80 @@ theorem beam_bytes_to_production_dce_pipeline (passes : List ProgramPass) (link 
   exact ⟨original, originates, optimizedOutput, equal ▸ sound⟩
 
 end ProductionDce
+
+/-- The three linked program boundaries of the production motion and
+cleanup pipeline, with each real output serving as the next input. -/
+structure GvnLicmDcePipeline (source target : FullSsa.Program) where
+  afterGvn : FullSsa.Program
+  afterLicm : FullSsa.Program
+  gvn : ProgramPass
+  licm : ProgramPass
+  dce : ProgramPass
+  gvnResult : gvn.apply source = afterGvn
+  licmResult : licm.apply afterGvn = afterLicm
+  dceResult : dce.apply afterLicm = target
+
+def GvnLicmDcePipeline.passes {source target : FullSsa.Program} (pipeline : GvnLicmDcePipeline source target) :
+    List ProgramPass :=
+  [pipeline.gvn, pipeline.licm, pipeline.dce]
+
+theorem GvnLicmDcePipeline.result {source target : FullSsa.Program} (pipeline : GvnLicmDcePipeline source target) :
+    optimizePrograms pipeline.passes source = target := by
+  simp only [GvnLicmDcePipeline.passes, optimizePrograms, List.foldl_cons, List.foldl_nil,
+    pipeline.gvnResult, pipeline.licmResult, pipeline.dceResult]
+
+/-- Compose the production GVN key proof, every actual LICM round, and
+the real DCE arena replacement. The result is the exact final lowering. -/
+theorem production_gvn_licm_dce_pipeline
+    {input afterGvn afterLicm optimized : BeamcCore.Opt.ssa.SsaProgram}
+    {gvnIndex licmIndex dceIndex : Usize} {removed moved : U32} {fx fx' : BeamcCore.Opt.opt.facts.Facts}
+    {gvn : Gvn.GvnExecution input afterGvn gvnIndex removed} {source gvnTarget : FullSsa.Program}
+    (linked : Gvn.LinkedGvn gvn source gvnTarget) (gvnDomain : Gvn.GvnInputDomain gvn)
+    (executed : BeamcCore.Opt.opt.licm.licm afterGvn licmIndex fx = ok (moved, afterLicm, fx'))
+    (licmDomain : Licm.CheckedHoistRounds licmIndex afterGvn fx (Licm.production_licm_rounds executed))
+    (dce : Dce.DceExecution afterLicm optimized dceIndex)
+    (dceDomain : ∀ {external program}, Opt.Extracted.CoreToFullSsa.program afterLicm external = some program →
+      Dce.DceInputDomain dce program) :
+    ∃ (external : Exports) (target : FullSsa.Program),
+      Opt.Extracted.CoreToFullSsa.program optimized external = some target ∧
+      Nonempty (GvnLicmDcePipeline source target) := by
+  have externalEntries := Gvn.reference_external_relocation gvn.functionEdit.replacement (layout := gvn.functionEdit.pcLayout)
+    (fun _ _ placed => FunctionPlacement.entry (run := gvn.functionEdit) placed) linked.externalEntries
+  obtain ⟨middleExternal, middle, licm, middleEntries, middleLowering, licmResult⟩ :=
+    Licm.production_licm_program_pass executed linked.targetTranslation externalEntries licmDomain
+  have domain := dceDomain middleLowering
+  obtain ⟨target, targetLowering⟩ := dce.reference_lowering middleLowering domain.blocksFit domain.declarations
+  obtain ⟨code⟩ := dce.selected_code middleLowering targetLowering
+  exact ⟨dce.edit.pcLayout.exports middleExternal, target, targetLowering,
+    ⟨⟨gvnTarget, middle, linked.programPass gvnDomain, licm,
+      Dce.programPass domain middleLowering targetLowering middleEntries code,
+      linked.programPass_apply gvnDomain, licmResult,
+      Dce.programPass_apply domain middleLowering targetLowering middleEntries code⟩⟩⟩
+
+theorem GvnLicmDcePipeline.decode {source target : FullSsa.Program} (pipeline : GvnLicmDcePipeline source target)
+    (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8)
+    (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source))) :
+    decodeToProgramPipeline (pipeline.passes ++ passes) link bytes =
+      ok (.Ok (some (optimizePrograms passes target))) := by
+  have combined : optimizePrograms (pipeline.passes ++ passes) source = optimizePrograms passes target := by
+    have result := pipeline.result
+    unfold optimizePrograms at result ⊢
+    rw [List.foldl_append, result]
+  simp only [decodeToProgramPipeline, decodedSource, bind_ok, Option.map_some, combined]
+
+theorem beam_bytes_to_production_gvn_licm_dce_pipeline
+    {source target : FullSsa.Program} (pipeline : GvnLicmDcePipeline source target)
+    (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) (runtime : Runtime World)
+    (m : beam.BeamModule) (decoded : beam.decode_module bytes = ok (.Ok m)) (supported : Representable link m)
+    (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source))) :
+    ∃ original, ByteProgram link bytes original ∧
+      decodeToProgramPipeline (pipeline.passes ++ passes) link bytes =
+        ok (.Ok (some (optimizePrograms passes target))) ∧
+      ByteProgramPipelineSound link bytes runtime original (optimizePrograms passes target) := by
+  have optimized := pipeline.decode passes link bytes decodedSource
+  obtain ⟨original, originates, found, sound⟩ :=
+    beam_bytes_to_program_pipeline_refines (pipeline.passes ++ passes) link bytes runtime m decoded supported
+  have equal := Option.some.inj (core.result.Result.Ok.inj (Result.ok_injective (found.symm.trans optimized)))
+  exact ⟨original, originates, optimized, equal ▸ sound⟩
 
 end BeamcProofs.Opt.FullPassSound

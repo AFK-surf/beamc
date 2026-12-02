@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Gvn.FunctionLayout
 import BeamcProofs.Opt.FullPassSound.Gvn.LoweringSubstitution
 import BeamcProofs.Opt.FullPassSound.Shared.ReferenceTables
+import BeamcProofs.Opt.FullPassSound.Shared.RowCompaction
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
 
@@ -35,7 +36,7 @@ abbrev GvnExecution.referenceBase {input optimized : ssa.SsaProgram} {fi : Usize
 
 abbrev ProductionFunctionLayout {input optimized : ssa.SsaProgram} {fi : Usize} {removed : U32}
     (run : GvnExecution input optimized fi removed) :=
-  FunctionPlacement run.functionEdit
+  FunctionPlacement run.functionEdit.replacement
 
 theorem ProductionFunctionLayout.selected {input optimized : ssa.SsaProgram} {fi : Usize}
     {removed : U32} {run : GvnExecution input optimized fi removed} :
@@ -85,23 +86,6 @@ theorem GvnExecution.selected_locations {input optimized : ssa.SsaProgram}
 
 private abbrev captureCounts := referenceCaptureCounts
 
-private theorem compact_filterMap {α β : Type} (f : α → Option β) (code : List α)
-    (keep : Nat → Bool)
-    (ignored : ∀ index item, code[index]? = some item → keep index = false → f item = none) :
-    (Compaction.compact keep code).filterMap f = code.filterMap f := by
-  induction code generalizing keep with
-  | nil => rfl
-  | cons head rest ih =>
-    have tail := ih (fun index => keep (index + 1))
-      (fun index item found omitted => ignored (index + 1) item found omitted)
-    cases here : keep 0 with
-    | false =>
-      have gone := ignored 0 head rfl here
-      simp only [Compaction.compact, here, Bool.false_eq_true, ite_false, tail,
-        List.filterMap_cons, gone]
-    | true =>
-      simp only [Compaction.compact, here, ite_true, List.filterMap_cons, tail]
-
 private theorem GvnExecution.marked_no_capture {input optimized : ssa.SsaProgram}
     {fi : Usize} {removed : U32} (run : GvnExecution input optimized fi removed)
     {row index : Nat} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr}
@@ -146,7 +130,7 @@ private theorem GvnExecution.row_captures {input optimized : ssa.SsaProgram}
   have originalCaptures := congrArg (List.filterMap id) (scanShape_closure_captures shape scannedAt source)
   simp only [List.filterMap_map, Function.comp_def, id_eq] at finalCaptures originalCaptures
   refine ⟨final, finalAt, finalCaptures.trans ?_⟩
-  rw [compact.instructions, compact_filterMap _ _ _ (fun col op read omitted =>
+  rw [compact.instructions, RowCompaction.compact_filterMap _ _ _ (fun col op read omitted =>
     run.marked_no_capture scannedAt read omitted)]
   exact originalCaptures
 
@@ -182,7 +166,7 @@ the capture arity and identity records used by the actual linker. -/
 theorem GvnExecution.linked_capture_counts {input optimized : ssa.SsaProgram}
     {fi : Usize} {removed : U32} (run : GvnExecution input optimized fi removed) :
     captureCounts optimized = captureCounts input := by
-  obtain ⟨sourceList, targetList⟩ := run.functionEdit.source_target_function_lists
+  obtain ⟨sourceList, targetList⟩ := run.functionEdit.replacement.source_target_function_lists
   change optimized.functions.val.flatMap functionCaptures = input.functions.val.flatMap functionCaptures
   conv_lhs => rw [targetList]
   conv_rhs => rw [sourceList]
@@ -281,10 +265,32 @@ private theorem paired_member {α β : Type} {r : α → β → Prop}
     · obtain ⟨y, member, next⟩ := ih later
       exact ⟨y, List.mem_cons_of_mem _ member, next⟩
 
+theorem reference_external_relocation {input optimized : ssa.SsaProgram} {fi : Usize}
+    (edit : FunctionReplacement input optimized fi) {layout : PcLayout}
+    (relocates : edit.RelocatesEntries layout) {external : Exports}
+    (valid : ReferenceExternalEntries input external) :
+    ReferenceExternalEntries optimized (layout.exports external) := by
+  intro m n arity pc found
+  unfold PcLayout.exports at found
+  cases lookup : external m n arity with
+  | builtin | undefined => rw [lookup] at found; cases found
+  | function oldPc =>
+    have arrives : layout m oldPc = pc := by
+      rw [lookup] at found
+      exact Export.function.inj found
+    obtain ⟨f, atSource⟩ := valid m n arity oldPc lookup
+    obtain ⟨⟨g, base⟩, atTarget, placement⟩ := paired_member (edit.located_functions m) atSource
+    have moduleAt := (placement_origin (core := input) (point := ⟨m, oldPc⟩) atSource).2
+    have targetPc : base = pc := by
+      have moved := relocates _ _ placement
+      simpa only [moduleAt, arrives] using moved
+    subst base
+    exact ⟨g, atTarget⟩
+
 /-- The two actual reference arrays come with paired code slices for any
 legitimate source entry, including when several functions share a module. -/
-theorem reference_entry_pair_of_edit {input optimized : ssa.SsaProgram} {fi : Usize}
-    (edit : FunctionEdit input optimized fi)
+theorem reference_entry_pair_of_replacement {input optimized : ssa.SsaProgram} {fi : Usize}
+    (edit : FunctionReplacement input optimized fi)
     {external external' : Exports} {source target : Program} {point : Point}
     (before : Extracted.CoreToFullSsa.program input external = some source)
     (after : Extracted.CoreToFullSsa.program optimized external' = some target)
@@ -304,6 +310,19 @@ theorem reference_entry_pair_of_edit {input optimized : ssa.SsaProgram} {fi : Us
   obtain ⟨old, oldResolve, oldLink⟩ := linked_reference_function_at before member (modAtom.symm ▸ located)
   obtain ⟨new, newResolve, newLink⟩ := linked_reference_function_at after member' (modAtom'.symm ▸ found)
   exact ⟨f, g, base, old, new, modAtom, related, oldResolve, oldLink, newResolve, newLink⟩
+
+theorem reference_entry_pair_of_edit {input optimized : ssa.SsaProgram} {fi : Usize}
+    (edit : FunctionEdit input optimized fi)
+    {external external' : Exports} {source target : Program} {point : Point}
+    (before : Extracted.CoreToFullSsa.program input external = some source)
+    (after : Extracted.CoreToFullSsa.program optimized external' = some target)
+    (entry : ReferenceEntry input point) :
+    ∃ (f g : ssa.SsaFunction) (base : Nat) (old : ReferenceFunctionCode source f point.pc) (new : ReferenceFunctionCode target g base),
+      f.mod_atom.val = point.modAtom ∧
+      FunctionPlacement edit.replacement (f, point.pc) (g, base) ∧
+      old.resolve = (fun _ => none) ∧ old.link = Extracted.CoreToFullSsa.programLink input ∧
+      new.resolve = (fun _ => none) ∧ new.link = Extracted.CoreToFullSsa.programLink optimized :=
+  reference_entry_pair_of_replacement edit.replacement before after entry
 
 /-- The two actual reference arrays come with paired code slices for any
 legitimate source entry, including when several functions share a module. -/
@@ -362,7 +381,7 @@ theorem ReferenceFunctionCode.end_pc {program : Program} {f : ssa.SsaFunction}
 theorem function_placement_selected_of_entry {input optimized : ssa.SsaProgram}
     {fi : Usize} {edit : FunctionEdit input optimized fi}
     {source : Program} {f g : ssa.SsaFunction} {base relocated : Nat}
-    (paired : FunctionPlacement edit (f, base) (g, relocated))
+    (paired : FunctionPlacement edit.replacement (f, base) (g, relocated))
     (old : ReferenceFunctionCode source f base)
     (withCode : ReferenceFunctionCode source edit.original edit.referenceBase)
     (sameMod : f.mod_atom.val = edit.original.mod_atom.val) (sameBase : base = edit.referenceBase) :

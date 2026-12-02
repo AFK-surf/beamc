@@ -106,48 +106,6 @@ private theorem resume_inline {linked : LinkedReference edit source target}
       .next [] ({before with process}.advance.withRegs (before.frame.regs.write dst value)) := rfl
   exact activation.resume (saved := saved) (callee := returning) read rfl successor rfl returned
 
-private def controlCallMode : Term → Option CallMode
-  | .callDirect _ _ mode | .callWorker _ _ _ mode | .callImport _ _ _ mode
-  | .callClosure _ _ mode | .callApply _ _ _ mode => some mode
-  | _ => none
-
-private def callDestinations : CallMode → Option (List Nat)
-  | .tail => none
-  | .keep dst => some [dst]
-  | .keepMany dsts => some dsts
-
-private theorem call_continuation {term : Term} {mode : CallMode} {dsts : List Nat}
-    (modeAt : controlCallMode term = some mode) (destinations : callDestinations mode = some dsts)
-    (pc : Nat) :
-    (pc + 1, dsts) ∈ controlSuccessors pc [] term := by
-  cases term
-  all_goals try contradiction
-  all_goals
-    have equality := Option.some.inj modeAt
-    cases equality
-    cases mode
-    all_goals try contradiction
-    all_goals
-      have equality := Option.some.inj destinations
-      cases equality
-      exact List.mem_cons_self
-
-private theorem inline_call_destination {mode : CallMode} {dst : Nat}
-    (written : inlineReturnSlot mode = some dst) :
-    callDestinations mode = some [dst] := by
-  cases mode with
-  | tail => cases written
-  | keep index =>
-    cases written
-    rfl
-  | keepMany indices =>
-    cases indices with
-    | nil => cases written
-    | cons index rest =>
-      cases rest with
-      | nil => cases written; rfl
-      | cons _ _ => cases written
-
 private theorem activation_call_entry {linked : LinkedReference edit source target}
     {before : State World} {masks : List (Nat → Bool)} {term : Term}
     (activation : ActivationHistory linked runtime before)
@@ -198,7 +156,7 @@ private theorem activation_call_post {linked : LinkedReference edit source targe
     CallPost edit.pcLayout activation.mask masks linked.maskAt (ReferenceEntry input) mode
       before compared (ActivationAgreement linked runtime) := by
   constructor
-  · intro process point args a b allowed entered registers
+  · intro process point args a b allowed entered _ registers
     exact activation_call_entry activation read modeAt saved process point args allowed entered registers
   · intro process dst value slot
     dsimp only
@@ -207,7 +165,7 @@ private theorem activation_call_post {linked : LinkedReference edit source targe
     obtain ⟨resumed, mask⟩ := resume_inline activation read edge process value
     refine ⟨resumed, masks, saved, ?_⟩
     rwa [mask]
-  · intro process values a b trace _ returned registers
+  · intro process values a b trace _ returned _ registers
     exact return_to_caller (callee := {before with process}) saved returned registers
 
 private def LocalResult (state : State World) : TracedStep (State World) → Prop
@@ -351,7 +309,7 @@ theorem retained_exec_matches {linked : LinkedReference edit source target}
       some (.control term)) (mode : CallMode) (atMode : controlCallMode term = some mode) :
       MatchedCallContext edit.pcLayout activation.mask masks linked.maskAt (ReferenceEntry input) mode
         before compared (ActivationAgreement linked runtime) :=
-    ⟨same, adjacent, noHandlers.1, targetHandlers.1, noHandlers.2, targetHandlers.2,
+    ⟨same, fun _ => adjacent, noHandlers.1, targetHandlers.1, noHandlers.2, targetHandlers.2,
       activation_call_post activation saved atPc atMode⟩
   cases block with
   | prim body =>
@@ -370,59 +328,11 @@ theorem retained_exec_matches {linked : LinkedReference edit source target}
       refine local_activation_match activation saved noHandlers.1 read rfl (by exact ⟨rfl, rfl⟩) ?_
       lowerRewrite
       exact same.checkReductions runtime cost adjacent
-    case callDirect pc args mode =>
-      lowerRewrite
-      simp only [execTerm, mapM_read_agreement args reads]
-      split
-      · exact (context _ read mode rfl).localCall runtime pc _ direct
-      · exact .stuck
-    case callWorker pc reps args mode =>
-      lowerRewrite
-      simp only [execTerm, mapM_read_agreement args reads]
-      split
-      · split
-        · exact (context _ read mode rfl).localCall runtime pc _ direct
-        · exact .stuck
-      · exact .stuck
-    case callImport m n args mode =>
-      lowerRewrite
-      simp only [execTerm, mapM_read_agreement args reads, exports]
-      split
-      · exact (context _ read mode rfl).externalCall runtime source.exports m n _ entries
-      · exact .stuck
-    case callClosure funArg args mode =>
-      have fn := reads funArg (by simp [blockOperands, controlOperands])
-      have arguments : ∀ a ∈ args, (rewrite a).read compared.frame.regs = a.read before.frame.regs :=
-        fun a found => reads a (by simp [blockOperands, controlOperands, found])
-      lowerRewrite
-      simp only [execTerm, fn, mapM_read_agreement args arguments, exports, closures]
-      split
-      · exact (context _ read mode rfl).closureCall runtime source.exports source.funs _ _ entries closureEntries
-      · exact .stuck
-    case callApply m n args mode =>
-      have modName := reads m (by simp [blockOperands, controlOperands])
-      have funName := reads n (by simp [blockOperands, controlOperands])
-      have arguments : ∀ a ∈ args, (rewrite a).read compared.frame.regs = a.read before.frame.regs :=
-        fun a found => reads a (by simp [blockOperands, controlOperands, found])
-      lowerRewrite
-      simp only [execTerm, modName, funName, mapM_read_agreement args arguments, exports]
-      split
-      · exact (context _ read mode rfl).applyCall runtime source.exports _ _ _ entries
-      · exact .stuck
-    case ret value =>
-      have equal := reads value (by simp [blockOperands, controlOperands])
-      lowerRewrite
-      simp only [execTerm, equal]
-      split
-      · exact match_return saved same [_]
-      · exact .stuck
-    case retMany values =>
-      lowerRewrite
-      simp only [execTerm, mapM_read_agreement values reads]
-      split
-      · exact match_return saved same _
-      · exact .stuck
-    all_goals exact False.elim fits
+    all_goals first
+      | exact False.elim fits
+      | exact reference_nonlocal_matches runtime fits rfl direct
+          (fun mode atMode => context _ read mode atMode) exports closures entries closureEntries
+          (match_return saved same) rewrite reads
 
 private theorem retained_match {linked : LinkedGvn run source target}
     (sound : ScanSound (linked := linked) runtime) {before compared : State World}

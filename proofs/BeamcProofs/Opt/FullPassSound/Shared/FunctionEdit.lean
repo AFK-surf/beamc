@@ -9,6 +9,14 @@ open Spec FullMachine FullSsa
 open Extracted.CoreToFullSsa (blockPc)
 open RowCompaction
 
+/-- A replacement of one function in the production arena. The
+reference module linker only requires the header and that replacement. -/
+structure FunctionReplacement (input optimized : ssa.SsaProgram) (fi : Usize) where
+  original : ssa.SsaFunction
+  updated : ssa.SsaFunction
+  sourceAt : input.functions.val[fi.val]? = some original
+  output : optimized = { input with functions := input.functions.set fi updated }
+  header : SameFunctionHeader original updated
 /-- One actual function-arena replacement with its row retention policy. -/
 structure FunctionEdit (input optimized : ssa.SsaProgram) (fi : Usize) where
   original : ssa.SsaFunction
@@ -21,6 +29,10 @@ structure FunctionEdit (input optimized : ssa.SsaProgram) (fi : Usize) where
   row_width : ∀ {row} {block : ssa.SsaBlock}, original.blocks.val[row]? = some block →
     ∃ next, updated.blocks.val[row]? = some next ∧
       next.instrs.val.length = Compaction.position (keep row) block.instrs.val.length
+
+abbrev FunctionEdit.replacement {input optimized : ssa.SsaProgram} {fi : Usize}
+    (run : FunctionEdit input optimized fi) : FunctionReplacement input optimized fi :=
+  ⟨run.original, run.updated, run.sourceAt, run.output, run.header⟩
 
 theorem FunctionEdit.block_pc {input optimized : ssa.SsaProgram} {fi : Usize}
     (edit : FunctionEdit input optimized fi) (base relocated row : Nat)
@@ -167,8 +179,8 @@ private theorem split_replace {α : Type} {items : List α} {index : Nat} {sourc
 
 /-- The base of the edited function is the length of the same-module
 prefix used by the production reference linker. -/
-def FunctionEdit.referenceBase {input optimized : ssa.SsaProgram} {fi : Usize}
-    (run : FunctionEdit input optimized fi) : Nat :=
+def FunctionReplacement.referenceBase {input optimized : ssa.SsaProgram} {fi : Usize}
+    (run : FunctionReplacement input optimized fi) : Nat :=
   functionsEnd ((input.functions.val.take fi.val).filter
     fun f => f.mod_atom.val == run.original.mod_atom.val) 0
 
@@ -176,7 +188,7 @@ def FunctionEdit.referenceBase {input optimized : ssa.SsaProgram} {fi : Usize}
 a constant shift of its PC interval. The selected function uses its actual
 compacted function and its original module base. -/
 inductive FunctionPlacement {input optimized : ssa.SsaProgram} {fi : Usize}
-    (run : FunctionEdit input optimized fi) :
+    (run : FunctionReplacement input optimized fi) :
     (ssa.SsaFunction × Nat) → (ssa.SsaFunction × Nat) → Prop where
   | otherModule {f : ssa.SsaFunction} {base : Nat}
       (other : f.mod_atom.val ≠ run.original.mod_atom.val) :
@@ -193,7 +205,7 @@ inductive FunctionPlacement {input optimized : ssa.SsaProgram} {fi : Usize}
   | selected : FunctionPlacement run (run.original, run.referenceBase) (run.updated, run.referenceBase)
 
 private theorem located_before {input optimized : ssa.SsaProgram} {fi : Usize}
-    (run : FunctionEdit input optimized fi)
+    (run : FunctionReplacement input optimized fi)
     (functions : List ssa.SsaFunction) (start : Nat)
     (bound : functionsEnd functions start ≤ run.referenceBase) :
     List.Forall₂ (FunctionPlacement run) (placeFunctions functions start) (placeFunctions functions start) := by
@@ -204,7 +216,7 @@ private theorem located_before {input optimized : ssa.SsaProgram} {fi : Usize}
     exact .cons (.before ((functionsEnd_ge tail _).trans bound)) (ih _ bound)
 
 private theorem located_after {input optimized : ssa.SsaProgram} {fi : Usize}
-    (run : FunctionEdit input optimized fi)
+    (run : FunctionReplacement input optimized fi)
     (functions : List ssa.SsaFunction) (offset : Nat)
     (inModule : ∀ f ∈ functions, f.mod_atom.val = run.original.mod_atom.val) :
     let before := blockPc run.original run.referenceBase run.original.blocks.val.length
@@ -229,7 +241,7 @@ private theorem located_after {input optimized : ssa.SsaProgram} {fi : Usize}
       exact ih _ (fun g present => inModule g (List.mem_cons_of_mem _ present))
 
 private theorem located_other {input optimized : ssa.SsaProgram} {fi : Usize}
-    (run : FunctionEdit input optimized fi) (functions : List ssa.SsaFunction) (start : Nat)
+    (run : FunctionReplacement input optimized fi) (functions : List ssa.SsaFunction) (start : Nat)
     (other : ∀ f ∈ functions, f.mod_atom.val ≠ run.original.mod_atom.val) :
     List.Forall₂ (FunctionPlacement run) (placeFunctions functions start) (placeFunctions functions start) := by
   induction functions generalizing start with
@@ -246,8 +258,8 @@ private theorem forall₂_append {α β : Type} {rel : α → β → Prop}
   | nil => exact after
   | cons matched _ ih => exact .cons matched ih
 
-theorem FunctionEdit.source_target_function_lists {input optimized : ssa.SsaProgram}
-    {fi : Usize} (run : FunctionEdit input optimized fi) :
+theorem FunctionReplacement.source_target_function_lists {input optimized : ssa.SsaProgram}
+    {fi : Usize} (run : FunctionReplacement input optimized fi) :
     input.functions.val = input.functions.val.take fi.val ++ run.original :: input.functions.val.drop (fi.val + 1) ∧
     optimized.functions.val = input.functions.val.take fi.val ++ run.updated :: input.functions.val.drop (fi.val + 1) := by
   obtain ⟨before, after⟩ := split_replace run.sourceAt run.updated
@@ -256,8 +268,8 @@ theorem FunctionEdit.source_target_function_lists {input optimized : ssa.SsaProg
 
 /-- Apply the production linker to the actual updated function arena. Module
 order is preserved and each code interval is paired with its original. -/
-theorem FunctionEdit.located_functions {input optimized : ssa.SsaProgram} {fi : Usize}
-    (run : FunctionEdit input optimized fi) (modAtom : Nat) :
+theorem FunctionReplacement.located_functions {input optimized : ssa.SsaProgram} {fi : Usize}
+    (run : FunctionReplacement input optimized fi) (modAtom : Nat) :
     List.Forall₂ (FunctionPlacement run) (moduleLayout input modAtom) (moduleLayout optimized modAtom) := by
   let pred := fun (f : ssa.SsaFunction) => f.mod_atom.val == modAtom
   obtain ⟨source, target⟩ := run.source_target_function_lists
@@ -298,7 +310,7 @@ theorem FunctionEdit.located_functions {input optimized : ssa.SsaProgram} {fi : 
 
 
 theorem FunctionPlacement.header {input optimized : ssa.SsaProgram}
-    {fi : Usize} {run : FunctionEdit input optimized fi}
+    {fi : Usize} {run : FunctionReplacement input optimized fi}
     {source target : ssa.SsaFunction × Nat} (paired : FunctionPlacement run source target) :
     SameFunctionHeader source.1 target.1 := by
   cases paired with
@@ -307,9 +319,18 @@ theorem FunctionPlacement.header {input optimized : ssa.SsaProgram}
   | before => exact .refl _
   | after => exact .refl _
 
+abbrev FunctionEdit.referenceBase {input optimized : ssa.SsaProgram} {fi : Usize}
+    (run : FunctionEdit input optimized fi) : Nat := run.replacement.referenceBase
+
+theorem FunctionEdit.located_functions {input optimized : ssa.SsaProgram} {fi : Usize}
+    (run : FunctionEdit input optimized fi) (modAtom : Nat) :
+    List.Forall₂ (FunctionPlacement run.replacement) (moduleLayout input modAtom)
+      (moduleLayout optimized modAtom) :=
+  run.replacement.located_functions modAtom
+
 theorem FunctionPlacement.entry {input optimized : ssa.SsaProgram}
     {fi : Usize} {run : FunctionEdit input optimized fi}
-    {source target : ssa.SsaFunction × Nat} (paired : FunctionPlacement run source target) :
+    {source target : ssa.SsaFunction × Nat} (paired : FunctionPlacement run.replacement source target) :
     target.2 = Compaction.position (run.keepPc run.referenceBase source.1.mod_atom.val) source.2 := by
   cases paired with
   | selected => exact (run.position_before _ _ _ le_rfl).symm
@@ -334,12 +355,20 @@ private theorem placeFunctions_origin {functions : List ssa.SsaFunction} {start 
       exact List.mem_cons_self
     · exact List.mem_cons_of_mem _ (ih later)
 
+/-- A PC map gives the actual relocated base of every function in the
+paired reference layouts. -/
+def FunctionReplacement.RelocatesEntries {input optimized : ssa.SsaProgram} {fi : Usize}
+    (run : FunctionReplacement input optimized fi) (layout : PcLayout) : Prop :=
+  ∀ source target, FunctionPlacement run source target →
+    target.2 = layout source.1.mod_atom.val source.2
+
 private theorem entry_search {input optimized : ssa.SsaProgram}
-    {fi : Usize} {run : FunctionEdit input optimized fi}
+    {fi : Usize} {run : FunctionReplacement input optimized fi} {layout : PcLayout}
+    (relocates : run.RelocatesEntries layout)
     {before after : List (ssa.SsaFunction × Nat)}
     (paired : List.Forall₂ (FunctionPlacement run) before after)
     (modAtom : Nat) (inModule : ∀ location ∈ before, location.1.mod_atom.val = modAtom) (id : ssa.FuncId) :
-    findEntry after id = (findEntry before id).map (Compaction.position (run.keepPc run.referenceBase modAtom)) := by
+    findEntry after id = (findEntry before id).map (layout modAtom) := by
   induction paired with
   | nil => rfl
   | @cons first second rest revised related tail ih =>
@@ -354,12 +383,22 @@ private theorem entry_search {input optimized : ssa.SsaProgram}
     by_cases named : source.id.val = id.val
     · have targetName : target.id.val = id.val := by rw [same, named]
       simp only [List.findSome?_cons, lookup, named, targetName, ite_true, Option.map_some]
-      have point := related.entry
+      have point := relocates _ _ related
       rw [show source.mod_atom.val = modAtom from inModule _ List.mem_cons_self] at point
       exact congrArg some point
     · have targetName : ¬target.id.val = id.val := by rw [same]; exact named
       simp only [List.findSome?_cons, lookup, named, targetName, ite_false]
       exact tailMatch
+
+theorem FunctionReplacement.linked_entry {input optimized : ssa.SsaProgram}
+    {fi : Usize} (run : FunctionReplacement input optimized fi) {layout : PcLayout}
+    (relocates : run.RelocatesEntries layout) (modAtom : Nat) (id : ssa.FuncId) :
+    findEntry (moduleLayout optimized modAtom) id =
+      (findEntry (moduleLayout input modAtom) id).map (layout modAtom) := by
+  apply entry_search relocates (run.located_functions modAtom) modAtom ?_ id
+  intro place member
+  change place ∈ placeFunctions (input.functions.val.filter (fun f => f.mod_atom.val == modAtom)) 0 at member
+  exact beq_iff_eq.mp (List.mem_filter.mp (placeFunctions_origin member)).2
 
 /-- The real linker looks up the same function IDs after compaction and
 relocates the address of each successful lookup. -/
@@ -368,12 +407,10 @@ theorem FunctionEdit.linked_entry {input optimized : ssa.SsaProgram}
     (modAtom : Nat) (id : ssa.FuncId) :
     findEntry (moduleLayout optimized modAtom) id =
       (findEntry (moduleLayout input modAtom) id).map
-        (Compaction.position (run.keepPc run.referenceBase modAtom)) := by
-  apply entry_search (run.located_functions modAtom) modAtom ?_ id
-  intro place member
-  change place ∈ placeFunctions (input.functions.val.filter (fun f => f.mod_atom.val == modAtom)) 0 at member
-  exact beq_iff_eq.mp (List.mem_filter.mp (placeFunctions_origin member)).2
-
+        (Compaction.position (run.keepPc run.referenceBase modAtom)) :=
+  run.replacement.linked_entry (layout := fun m => Compaction.position (run.keepPc run.referenceBase m))
+    (fun _ _ paired => FunctionPlacement.entry (run := run) paired)
+    modAtom id
 
 /-- The module-local relocation computed from the actual bitmap and linker
 prefix of the optimized function. -/
@@ -403,8 +440,8 @@ theorem FunctionEdit.column_pc {input optimized : ssa.SsaProgram} {fi : Usize}
     (fun _ _ stored => edit.row_width stored) edit.referenceBase edit.referenceBase found within
   rwa [blockPc_rowOffset edit.original edit.referenceBase, Nat.add_assoc, Nat.add_sub_cancel_left] at mapped
 
-theorem FunctionEdit.paired_functions {input optimized : ssa.SsaProgram} {fi : Usize}
-    (run : FunctionEdit input optimized fi) {index : Nat} {source : ssa.SsaFunction}
+theorem FunctionReplacement.paired_functions {input optimized : ssa.SsaProgram} {fi : Usize}
+    (run : FunctionReplacement input optimized fi) {index : Nat} {source : ssa.SsaFunction}
     (found : input.functions.val[index]? = some source) :
     ∃ target, optimized.functions.val[index]? = some target ∧ SameFunctionHeader source target := by
   by_cases selected : index = fi.val
@@ -417,8 +454,8 @@ theorem FunctionEdit.paired_functions {input optimized : ssa.SsaProgram} {fi : U
   · refine ⟨source, ?_, .refl _⟩
     simpa only [run.output, alloc.vec.Vec.set_val_eq, List.getElem?_set_ne (Ne.symm selected)] using found
 
-theorem FunctionEdit.no_function_lookup {input optimized : ssa.SsaProgram} {fi : Usize}
-    (run : FunctionEdit input optimized fi) {index : Nat}
+theorem FunctionReplacement.no_function_lookup {input optimized : ssa.SsaProgram} {fi : Usize}
+    (run : FunctionReplacement input optimized fi) {index : Nat}
     (absent : input.functions.val[index]? = none) :
     optimized.functions.val[index]? = none := by
   have beyond := List.getElem?_eq_none_iff.mp absent
@@ -427,16 +464,17 @@ theorem FunctionEdit.no_function_lookup {input optimized : ssa.SsaProgram} {fi :
 
 /-- Relink a CoreSSA function ID to the same ABI and its actual relocated
 entry address. Missing and invalid identities still fail to resolve. -/
-theorem FunctionEdit.linked_callee {input optimized : ssa.SsaProgram} {fi : Usize}
-    (run : FunctionEdit input optimized fi) (idFn : ssa.FuncId) :
-    LinkedCallee run.pcLayout ((Extracted.CoreToFullSsa.programLink input).callee idFn)
+theorem FunctionReplacement.linked_callee {input optimized : ssa.SsaProgram} {fi : Usize}
+    (run : FunctionReplacement input optimized fi) {layout : PcLayout}
+    (relocates : run.RelocatesEntries layout) (idFn : ssa.FuncId) :
+    LinkedCallee layout ((Extracted.CoreToFullSsa.programLink input).callee idFn)
       ((Extracted.CoreToFullSsa.programLink optimized).callee idFn) := by
-  change LinkedCallee run.pcLayout (calleeImpl input idFn) (calleeImpl optimized idFn)
+  change LinkedCallee layout (calleeImpl input idFn) (calleeImpl optimized idFn)
   let resolve (p : ssa.SsaProgram) (f : ssa.SsaFunction) : Option (ssa.SsaFunction × Nat) := do
     if f.id.val ≠ idFn.val then none else
     let pc ← findEntry (moduleLayout p f.mod_atom.val) idFn
     return (f, pc)
-  change LinkedCallee run.pcLayout
+  change LinkedCallee layout
     (do let f ← input.functions.val[idFn.val]?; resolve input f)
     (do let f ← optimized.functions.val[idFn.val]?; resolve optimized f)
   cases before : input.functions.val[idFn.val]? with
@@ -446,26 +484,26 @@ theorem FunctionEdit.linked_callee {input optimized : ssa.SsaProgram} {fi : Usiz
   | some source =>
     obtain ⟨target, after, header⟩ := run.paired_functions before
     rw [after]
-    change LinkedCallee run.pcLayout (resolve input source) (resolve optimized target)
+    change LinkedCallee layout (resolve input source) (resolve optimized target)
     unfold resolve
     rw [header.id, header.modAtom]
     split
     · exact .absent
-    · rw [run.linked_entry source.mod_atom.val idFn]
+    · rw [run.linked_entry relocates source.mod_atom.val idFn]
       cases findEntry (moduleLayout input source.mod_atom.val) idFn with
       | none => exact .absent
       | some pc => exact .present header.modAtom header.funAtom header.conv header.params header.results rfl
 
 
-theorem FunctionEdit.linked_export_ids {input optimized : ssa.SsaProgram}
-    {fi : Usize} (run : FunctionEdit input optimized fi) :
+theorem FunctionReplacement.linked_export_ids {input optimized : ssa.SsaProgram}
+    {fi : Usize} (run : FunctionReplacement input optimized fi) :
     (Extracted.CoreToFullSsa.programLink optimized).exportId =
       (Extracted.CoreToFullSsa.programLink input).exportId := by
   rw [run.output]
   rfl
 
-theorem FunctionEdit.linked_literals {input optimized : ssa.SsaProgram}
-    {fi : Usize} (run : FunctionEdit input optimized fi) :
+theorem FunctionReplacement.linked_literals {input optimized : ssa.SsaProgram}
+    {fi : Usize} (run : FunctionReplacement input optimized fi) :
     (Extracted.CoreToFullSsa.programLink optimized).literal =
       (Extracted.CoreToFullSsa.programLink input).literal := by
   rw [run.output]
@@ -473,6 +511,36 @@ theorem FunctionEdit.linked_literals {input optimized : ssa.SsaProgram}
 
 
 private abbrev moduleCode := linkHelper% moduleCode
+
+theorem FunctionEdit.paired_functions {input optimized : ssa.SsaProgram} {fi : Usize}
+    (run : FunctionEdit input optimized fi) {index : Nat} {source : ssa.SsaFunction}
+    (found : input.functions.val[index]? = some source) :
+    ∃ target, optimized.functions.val[index]? = some target ∧ SameFunctionHeader source target :=
+  run.replacement.paired_functions found
+
+theorem FunctionEdit.no_function_lookup {input optimized : ssa.SsaProgram} {fi : Usize}
+    (run : FunctionEdit input optimized fi) {index : Nat}
+    (absent : input.functions.val[index]? = none) :
+    optimized.functions.val[index]? = none :=
+  run.replacement.no_function_lookup absent
+
+theorem FunctionEdit.linked_callee {input optimized : ssa.SsaProgram} {fi : Usize}
+    (run : FunctionEdit input optimized fi) (idFn : ssa.FuncId) :
+    LinkedCallee run.pcLayout ((Extracted.CoreToFullSsa.programLink input).callee idFn)
+      ((Extracted.CoreToFullSsa.programLink optimized).callee idFn) :=
+  run.replacement.linked_callee (fun _ _ paired => FunctionPlacement.entry (run := run) paired) idFn
+
+theorem FunctionEdit.linked_export_ids {input optimized : ssa.SsaProgram} {fi : Usize}
+    (run : FunctionEdit input optimized fi) :
+    (Extracted.CoreToFullSsa.programLink optimized).exportId =
+      (Extracted.CoreToFullSsa.programLink input).exportId :=
+  run.replacement.linked_export_ids
+
+theorem FunctionEdit.linked_literals {input optimized : ssa.SsaProgram} {fi : Usize}
+    (run : FunctionEdit input optimized fi) :
+    (Extracted.CoreToFullSsa.programLink optimized).literal =
+      (Extracted.CoreToFullSsa.programLink input).literal :=
+  run.replacement.linked_literals
 
 theorem reference_export_table {core : ssa.SsaProgram} {external : Exports} {program : Program}
     (built : Extracted.CoreToFullSsa.program core external = some program) :
@@ -501,15 +569,16 @@ theorem reference_export_table {core : ssa.SsaProgram} {external : Exports} {pro
 
 /-- The exported, local closure and atom tables of the reference programs
 preserve their identities and metadata and relocate their code pointers. -/
-theorem FunctionEdit.reference_tables {input optimized : ssa.SsaProgram}
-    {fi : Usize} (run : FunctionEdit input optimized fi)
+theorem FunctionReplacement.reference_tables {input optimized : ssa.SsaProgram}
+    {fi : Usize} (run : FunctionReplacement input optimized fi) {layout : PcLayout}
+    (relocates : run.RelocatesEntries layout)
     {external : Exports} {source target : Program}
     (closures : (Extracted.CoreToFullSsa.programLink optimized).funs =
-      run.pcLayout.closures (Extracted.CoreToFullSsa.programLink input).funs)
+      layout.closures (Extracted.CoreToFullSsa.programLink input).funs)
     (before : Extracted.CoreToFullSsa.program input external = some source)
-    (after : Extracted.CoreToFullSsa.program optimized (run.pcLayout.exports external) = some target) :
-    target.exports = run.pcLayout.exports source.exports ∧
-      target.funs = run.pcLayout.closures source.funs ∧ target.atomTable = source.atomTable := by
+    (after : Extracted.CoreToFullSsa.program optimized (layout.exports external) = some target) :
+    target.exports = layout.exports source.exports ∧
+      target.funs = layout.closures source.funs ∧ target.atomTable = source.atomTable := by
   have oldTables := Extracted.CoreToFullSsa.program_tables before
   have newTables := Extracted.CoreToFullSsa.program_tables after
   refine ⟨?_, newTables.2.trans (closures.trans (congrArg _ oldTables.2.symm)),
@@ -521,15 +590,27 @@ theorem FunctionEdit.reference_tables {input optimized : ssa.SsaProgram}
     cases found : (Extracted.CoreToFullSsa.programLink input).exportId modAtom funAtom arity with
     | none => simp [found]
     | some idFn =>
-      simp only [run.linked_entry, found]
+      simp only [run.linked_entry relocates, found]
       cases findEntry (moduleLayout input modAtom) idFn <;> rfl
   · rw [oldTables.1, run.output]
 
 
+theorem FunctionEdit.reference_tables {input optimized : ssa.SsaProgram}
+    {fi : Usize} (run : FunctionEdit input optimized fi)
+    {external : Exports} {source target : Program}
+    (closures : (Extracted.CoreToFullSsa.programLink optimized).funs =
+      run.pcLayout.closures (Extracted.CoreToFullSsa.programLink input).funs)
+    (before : Extracted.CoreToFullSsa.program input external = some source)
+    (after : Extracted.CoreToFullSsa.program optimized (run.pcLayout.exports external) = some target) :
+    target.exports = run.pcLayout.exports source.exports ∧
+      target.funs = run.pcLayout.closures source.funs ∧ target.atomTable = source.atomTable :=
+  run.replacement.reference_tables (fun _ _ paired => FunctionPlacement.entry (run := run) paired)
+    closures before after
+
 /-- The exact selected code rows occur at the recorded base in both actual
 module layouts. -/
-theorem FunctionEdit.selected_locations {input optimized : ssa.SsaProgram}
-    {fi : Usize} (run : FunctionEdit input optimized fi) :
+theorem FunctionReplacement.selected_locations {input optimized : ssa.SsaProgram}
+    {fi : Usize} (run : FunctionReplacement input optimized fi) :
     (run.original, run.referenceBase) ∈ moduleLayout input run.original.mod_atom.val ∧
     (run.updated, run.referenceBase) ∈ moduleLayout optimized run.updated.mod_atom.val := by
   let pred := fun (f : ssa.SsaFunction) => f.mod_atom.val == run.original.mod_atom.val
@@ -552,12 +633,18 @@ theorem FunctionEdit.selected_locations {input optimized : ssa.SsaProgram}
     rw [List.filter_cons, kept, ite_eq_left rfl]
     exact List.mem_cons_self
 
+theorem FunctionEdit.selected_locations {input optimized : ssa.SsaProgram}
+    {fi : Usize} (run : FunctionEdit input optimized fi) :
+    (run.original, run.referenceBase) ∈ moduleLayout input run.original.mod_atom.val ∧
+    (run.updated, run.referenceBase) ∈ moduleLayout optimized run.updated.mod_atom.val :=
+  run.replacement.selected_locations
+
 /-- Outside the edited function, the PC map is a translation on the
 entire code interval of each unchanged function. -/
 theorem FunctionPlacement.unchanged_position {input optimized : ssa.SsaProgram}
     {fi : Usize} {run : FunctionEdit input optimized fi}
     {f g : ssa.SsaFunction} {base relocated pc : Nat}
-    (paired : FunctionPlacement run (f, base) (g, relocated))
+    (paired : FunctionPlacement run.replacement (f, base) (g, relocated))
     (different : f.mod_atom.val ≠ run.original.mod_atom.val ∨ base ≠ run.referenceBase)
     (below : base ≤ pc) (inside : pc < blockPc f base f.blocks.val.length) :
     g = f ∧ run.keepPc run.referenceBase f.mod_atom.val pc = true ∧
@@ -583,6 +670,11 @@ theorem FunctionPlacement.unchanged_position {input optimized : ssa.SsaProgram}
       exact keep
     · change Compaction.position (run.keepPc run.referenceBase f.mod_atom.val) pc = _
       rw [inModule, run.position_after _ _ atEnd]
+      change blockPc run.updated run.referenceBase run.updated.blocks.val.length +
+        (pc - blockPc run.original run.referenceBase run.original.blocks.val.length) =
+        blockPc run.updated run.referenceBase run.updated.blocks.val.length +
+          (base - blockPc run.original run.referenceBase run.original.blocks.val.length) + (pc - base)
+      change blockPc run.original run.referenceBase run.original.blocks.val.length ≤ base at later
       omega
 
 private theorem block_pc_ge_base (f : ssa.SsaFunction) (base row : Nat) :
@@ -609,7 +701,7 @@ private theorem block_pc_le_end (f : ssa.SsaFunction) (base row : Nat) :
 only retained instructions in earlier rows of the edited function. -/
 theorem FunctionPlacement.block_location {input optimized : ssa.SsaProgram} {fi : Usize}
     {run : FunctionEdit input optimized fi} {source target : ssa.SsaFunction × Nat}
-    (paired : FunctionPlacement run source target) (row : Nat)
+    (paired : FunctionPlacement run.replacement source target) (row : Nat)
     (within : row < source.1.blocks.val.length) :
     blockPc target.1 target.2 row = run.pcLayout source.1.mod_atom.val (blockPc source.1 source.2 row) := by
   cases paired with
@@ -621,6 +713,11 @@ theorem FunctionPlacement.block_location {input optimized : ssa.SsaProgram} {fi 
       (blockPc f base row)
     rw [sameModule, run.position_after _ _ (later.trans (block_pc_ge_base f base row)),
       reference_blockPc_add_base f (_ + _), reference_blockPc_add_base f base row]
+    change blockPc run.original run.referenceBase run.original.blocks.val.length ≤ base at later
+    change blockPc run.updated run.referenceBase run.updated.blocks.val.length +
+      (base - blockPc run.original run.referenceBase run.original.blocks.val.length) +
+      blockPc f 0 row = blockPc run.updated run.referenceBase run.updated.blocks.val.length +
+        (base + blockPc f 0 row - blockPc run.original run.referenceBase run.original.blocks.val.length)
     omega
   | selected =>
     change blockPc run.updated run.referenceBase row = Compaction.position

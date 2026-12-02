@@ -614,10 +614,9 @@ private theorem keyPayload {f : ssa.SsaFunction} {source : ssa.SsaInstr}
 
 private theorem keyType {f : ssa.SsaFunction} {source : ssa.SsaInstr}
     {key : opt.gvn.Key} {dst : ssa.ValId}
-    (actual : opt.gvn.key_of f.val_types.deref source = ok (some (key, dst)))
-    (typed : key.op ∉ [6#u8, 14#u8, 15#u8, 16#u8]) :
+    (actual : opt.gvn.key_of f.val_types.deref source = ok (some (key, dst))) :
     typeFromKey key.ty.val = valueTypeImpl f dst :=
-  type_from_checked_key ((production_key_components actual).2 typed)
+  type_from_checked_key (production_key_components actual).2
 
 private theorem atom_key_matches {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {dst named : ssa.ValId} {symbol : Std.U32} {key : opt.gvn.Key}
@@ -676,12 +675,11 @@ private theorem key_result_type_at {f : ssa.SsaFunction} {source : ssa.SsaInstr}
     {key : opt.gvn.Key} {named dst : ssa.ValId}
     (actual : opt.gvn.key_of f.val_types.deref source = ok (some (key, named)))
     (declared : opt.ir.instr_defs source (alloc.vec.Vec.new ssa.ValId) =
-      alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) dst)
-    (typed : key.op ∉ [6#u8, 14#u8, 15#u8, 16#u8]) :
+      alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) dst) :
     typeFromKey key.ty.val = valueTypeImpl f dst := by
   have equal : named = dst := single_destination_injective _ _
     ((production_key_destination actual).symm.trans declared)
-  simpa only [equal] using keyType actual typed
+  simpa only [equal] using keyType actual
 
 private theorem small_key_matches {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {dst named : ssa.ValId} {value : Std.I64} {key : opt.gvn.Key}
@@ -690,7 +688,7 @@ private theorem small_key_matches {f : ssa.SsaFunction} {base : Nat} {entry : Li
     (lowered : CoreToFullSsa.instr f base entry (.ConstSmall dst value) link = some (Block.prim body)) :
     ExpressionMatches entry link key body := by
   obtain ⟨tag, low, _⟩ := keyPayload actual rfl
-  have representation := key_result_type_at actual rfl (by rw [tag]; decide)
+  have representation := key_result_type_at actual rfl
   change (do
     let value ← smallValueImpl f dst value.val
     some (operationImpl entry .move dst [.constant value] none)) = some (Block.prim body) at lowered
@@ -714,7 +712,7 @@ private theorem float_key_matches {f : ssa.SsaFunction} {base : Nat} {entry : Li
     (lowered : CoreToFullSsa.instr f base entry (.ConstFloatBits dst bits) link = some (Block.prim body)) :
     ExpressionMatches entry link key body := by
   obtain ⟨tag, low, _⟩ := keyPayload actual rfl
-  have representation := key_result_type_at actual rfl (by rw [tag]; decide)
+  have representation := key_result_type_at actual rfl
   change (match valueTypeImpl f dst with
     | some .Term => some (operationImpl entry .move dst [.constant (.floatBits (UInt64.ofNat bits.val))] none)
     | some .F64 => some (operationImpl entry .move dst [.constant (.f64 (UInt64.ofNat bits.val))] none)
@@ -788,7 +786,7 @@ private theorem arithmetic_key_matches {f : ssa.SsaFunction} {base : Nat} {entry
         [CoreToFullSsa.operand entry left, CoreToFullSsa.operand entry right] exit)) =
       some (Block.prim body)) :
     ExpressionMatches entry link key body := by
-  have typed := key_result_type_at actual declared (by cases op <;> (rw [tag]; decide))
+  have typed := key_result_type_at actual declared
   rcases actualOrder with ⟨low, high⟩ | ⟨canSwap, low, high⟩
   · apply key_recipe_primitive _ (.inl rfl) lowered
     cases op <;> simp [keyExpression, tag, low, high, widen_back, typed]
@@ -820,7 +818,7 @@ private theorem division_key_matches {f : ssa.SsaFunction} {base : Nat} {entry :
       some (operationImpl entry op dst [CoreToFullSsa.operand entry left,
         CoreToFullSsa.operand entry right] exit)) = some (Block.prim body)) :
     ExpressionMatches entry link key body := by
-  have typed := key_result_type_at actual declared (by cases remainder <;> (rw [tag]; decide))
+  have typed := key_result_type_at actual declared
   dsimp only at lowered
   split at lowered
   · apply key_recipe_primitive _ (.inl rfl) lowered
@@ -963,93 +961,6 @@ theorem lowered_equal_keys_evaluate {f firstFn : ssa.SsaFunction} {base firstBas
   have same : (firstBody.op, firstArgs) = (secondBody.op, secondArgs) :=
     Option.some.inj (firstRecipe.symm.trans secondRecipe)
   rw [evaluateExpression_keyArgumentsAgree firstOrder, evaluateExpression_keyArgumentsAgree secondOrder, same]
-
-
-/-- These are the four output representations implicit in the production
-GVN key. The input contract checks their actual SSA destination annotations. -/
-def fixedKeyResult : ssa.SsaInstr → Option (ssa.ValId × Bool)
-  | .UnboxI64 dst _ _ => some (dst, true)
-  | .TupleGet dst _ _ | .ConsHead dst _ | .ConsTail dst _ => some (dst, false)
-  | _ => none
-
-private def fixedResultChecks (types : List ssa.ValType) (instruction : ssa.SsaInstr) : Bool :=
-  match fixedKeyResult instruction with
-  | some (dst, true) => match types[dst.val]? with | some .I64 => true | _ => false
-  | some (dst, false) => match types[dst.val]? with | some .Term => true | _ => false
-  | none => true
-
-/-- Check the CoreSSA representation invariant for result types implicit in
-the Rust GVN keys. The production verifier checks SSA definition and use
-structure, and can accept a hand-constructed `UnboxI64` with a tagged-term
-destination. Eliminating an equally keyed raw destination in such a function
-can make a subsequent integer comparison fail reference lowering. -/
-def checkGvnResultRepresentations (f : ssa.SsaFunction) : Bool :=
-  f.blocks.val.all fun block => block.instrs.val.all (fixedResultChecks f.val_types.val)
-
-theorem checked_fixed_key_result {f : ssa.SsaFunction} {block : ssa.SsaBlock}
-    {source : ssa.SsaInstr} {dst : ssa.ValId} {raw : Bool}
-    (checked : checkGvnResultRepresentations f = true)
-    (hasBlock : block ∈ f.blocks.val) (hasInstruction : source ∈ block.instrs.val)
-    (fixed : fixedKeyResult source = some (dst, raw)) :
-    f.val_types.val[dst.val]? = some (if raw then .I64 else .Term) := by
-  have inside := List.all_eq_true.mp (List.all_eq_true.mp checked block hasBlock) source hasInstruction
-  cases raw <;> cases read : f.val_types.val[dst.val]?
-  all_goals simp [fixedResultChecks, fixed, read] at inside
-  all_goals rename_i ty; cases ty <;> first | contradiction | rfl
-
-private theorem implicit_key_shape {source : ssa.SsaInstr} {tag : Std.U8}
-    (typed : tag ∈ [6#u8, 14#u8, 15#u8, 16#u8])
-    (keyed : (keyOperands source).map Prod.fst = some tag) :
-    ∃ destination, fixedKeyResult source = some (destination, tag == 6#u8) ∧
-      opt.ir.instr_defs source (alloc.vec.Vec.new ssa.ValId) =
-        alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) destination := by
-  cases source <;> simp only [keyOperands, Option.map_some, Option.map_none,
-    Option.some.injEq, reduceCtorEq] at keyed
-  all_goals try
-    have invalid : ¬ (tag ∈ [6#u8, 14#u8, 15#u8, 16#u8]) := by
-      rw [← keyed]
-      decide
-    exact (invalid typed).elim
-  all_goals rw [← keyed]; exact ⟨_, rfl, rfl⟩
-
-/-- The production scan keeps the operation tag and declaration of each
-destination, including the result representation checked before the scan. -/
-theorem checked_scan_key_result {f : ssa.SsaFunction} {blocks : alloc.vec.Vec ssa.SsaBlock}
-    {row index : Nat} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr}
-    {key : opt.gvn.Key} {dst : ssa.ValId}
-    (checked : checkGvnResultRepresentations f = true)
-    (shape : scanShape blocks = scanShape f.blocks)
-    (blockAt : blocks.val[row]? = some block) (atIndex : block.instrs.val[index]? = some instruction)
-    (keyed : opt.gvn.key_of f.val_types.deref instruction = ok (some (key, dst)))
-    (implicitType : key.op ∈ [6#u8, 14#u8, 15#u8, 16#u8]) :
-    f.val_types.val[dst.val]? = some (if key.op == 6#u8 then .I64 else .Term) := by
-  obtain ⟨originalBlock, originalInstr, originalRow, originalAt, _, defines, tag⟩ :=
-    scanShape_instruction shape blockAt atIndex
-  have matched := congrArg (Option.map Prod.fst) (production_key_components keyed).1
-  have originalTag : (keyOperands originalInstr).map Prod.fst = some key.op :=
-    tag.trans matched
-  obtain ⟨destination, expects, written⟩ := implicit_key_shape implicitType originalTag
-  have same := single_destination_injective destination dst
-    (written.symm.trans (defines.trans (production_key_destination keyed)))
-  rw [← same]
-  exact checked_fixed_key_result checked (List.mem_of_getElem? originalRow)
-    (List.mem_of_getElem? originalAt) expects
-
-
-/-- Equal keys preserve the destination annotation when the implicit key
-representations have been checked. -/
-theorem equal_key_result_representation {f : ssa.SsaFunction}
-    {firstInstr secondInstr : ssa.SsaInstr} {key : opt.gvn.Key} {first second : ssa.ValId}
-    (firstKey : opt.gvn.key_of f.val_types.deref firstInstr = ok (some (key, first)))
-    (secondKey : opt.gvn.key_of f.val_types.deref secondInstr = ok (some (key, second)))
-    (firstResult : key.op ∈ [6#u8, 14#u8, 15#u8, 16#u8] →
-      f.val_types.val[first.val]? = some (if key.op == 6#u8 then .I64 else .Term))
-    (secondResult : key.op ∈ [6#u8, 14#u8, 15#u8, 16#u8] →
-      f.val_types.val[second.val]? = some (if key.op == 6#u8 then .I64 else .Term)) :
-    f.val_types.val[first.val]? = f.val_types.val[second.val]? := by
-  by_cases implicitType : key.op ∈ [6#u8, 14#u8, 15#u8, 16#u8]
-  · exact (firstResult implicitType).trans (secondResult implicitType).symm
-  · exact (keyType firstKey implicitType).symm.trans (keyType secondKey implicitType)
 
 
 private def PrimitiveArgsRewritten (regs : RegFile) (original : PrimBlock) (lowered : Option Block) : Prop :=

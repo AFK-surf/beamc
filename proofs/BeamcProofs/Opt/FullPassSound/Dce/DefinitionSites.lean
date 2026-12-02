@@ -520,4 +520,45 @@ theorem production_definitions {f : ssa.SsaFunction} {table : DefinitionTable}
     simp only [instructionWrites, u32_existing, ← read]
     exact List.mem_map_of_mem member
 
+/-- Every nonempty production definition entry has an original parameter or
+instruction coordinate. The stored indices use the optimizer's word casts. -/
+theorem production_definition_origin {f : ssa.SsaFunction} {table : DefinitionTable}
+    (unique : (f.blocks.val.flatMap verifierBlockDefinitions).Nodup)
+    (bounded : ∀ val ∈ f.blocks.val.flatMap verifierBlockDefinitions, val.val < f.val_types.val.length)
+    (computed : opt.cfg.def_sites f = ok table)
+    {value : ssa.ValId} {site : opt.cfg.DefSite} (found : table.val[value.val]? = some site)
+    (defined : site ≠ .Undef) :
+    ∃ row block, f.blocks.val[row]? = some block ∧
+      ((∃ index, block.params.val[index]? = some value ∧ site = .Param (u32 row) (u32 index)) ∨
+      (∃ index opcode, block.instrs.val[index]? = some opcode ∧
+        value ∈ verifierDestinations opcode ∧ site = .Instr (u32 row) (u32 index))) := by
+  obtain ⟨length, contents⟩ := actual_definition_writes unique bounded computed
+  have inside := (List.getElem?_eq_some_iff.mp found).1
+  rw [length] at inside
+  rw [contents value inside] at found
+  have head : (indexedWrites blockWrites f.blocks.val).lookup value = some site := by
+    cases read : (indexedWrites blockWrites f.blocks.val).lookup value with
+    | none =>
+      rw [read] at found
+      exact False.elim (defined (Option.some.inj found).symm)
+    | some stored =>
+      rw [read] at found
+      cases Option.some.inj found
+      rfl
+  obtain ⟨before, after, shape, _⟩ := List.lookup_eq_some_iff.mp head
+  have atSite : (value, site) ∈ indexedWrites blockWrites f.blocks.val := by
+    rw [shape]
+    exact List.mem_append_right _ List.mem_cons_self
+  rcases List.mem_flatMap.mp atSite with ⟨⟨block, row⟩, atRow, written⟩
+  have rowAt := List.mk_mem_zipIdx_iff_getElem?.mp atRow
+  refine ⟨row, block, rowAt, ?_⟩
+  rcases List.mem_append.mp written with parameter | result
+  · obtain ⟨⟨id, index⟩, read, same⟩ := List.mem_map.mp parameter
+    obtain ⟨rfl, exactSite⟩ := Prod.mk.inj same
+    exact .inl ⟨index, List.mk_mem_zipIdx_iff_getElem?.mp read, exactSite.symm⟩
+  · obtain ⟨⟨opcode, index⟩, read, mapped⟩ := List.mem_flatMap.mp result
+    obtain ⟨id, destination, same⟩ := List.mem_map.mp mapped
+    obtain ⟨rfl, exactSite⟩ := Prod.mk.inj same
+    exact .inr ⟨index, opcode, List.mk_mem_zipIdx_iff_getElem?.mp read, destination, exactSite.symm⟩
+
 end BeamcProofs.Opt.FullPassSound.Dce

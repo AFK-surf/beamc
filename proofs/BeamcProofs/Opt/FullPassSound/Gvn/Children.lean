@@ -248,10 +248,13 @@ private def ChildRowState (post parents offsets fill children : U32Vec)
     offsets.val[target.val]? = some first ∧ offsets.val[target.val + 1]? = some stop ∧
     fill.val[target.val]? = some next ∧ first.val ≤ next.val ∧
     next.val + countChildren post parents target cursor (post.val.length - cursor) = stop.val ∧
-    ∀ slot, first.val ≤ slot → slot < next.val → ∀ child : Std.U32,
+    (∀ slot, first.val ≤ slot → slot < next.val → ∀ child : Std.U32,
       children.val[slot]? = some child →
       ∃ rank, begin ≤ rank ∧ rank < cursor ∧ rank < post.val.length ∧
-        childAt post parents rank = some (target, child)
+        childAt post parents rank = some (target, child)) ∧
+    ∀ rank, begin ≤ rank → rank < cursor → ∀ child,
+      childAt post parents rank = some (target, child) →
+      ∃ slot, first.val ≤ slot ∧ slot < next.val ∧ children.val[slot]? = some child
 
 /-- Every occupied slot of a production child row was written for a matching
 non-entry node in the production parent table. -/
@@ -263,22 +266,32 @@ private theorem production_fill_children
     (initialRows : ∀ parent : Std.U32, parent.val < total →
       ChildRowState post parents offsets initialFill initial begin.val begin.val parent)
     (run : opt.cfg.dom_intervals_loop8 post post.len begin initialFill parents initial = ok output) :
-    ∀ parent : Std.U32, parent.val < total →
+    (∀ parent : Std.U32, parent.val < total →
       ∀ first stop : Std.U32, offsets.val[parent.val]? = some first →
         offsets.val[parent.val + 1]? = some stop →
         ∀ slot, first.val ≤ slot → slot < stop.val → ∀ child : Std.U32,
           output.val[slot]? = some child →
           ∃ rank, begin.val ≤ rank ∧ rank < post.val.length ∧
-            childAt post parents rank = some (parent, child) := by
+            childAt post parents rank = some (parent, child)) ∧
+    (∀ rank, begin.val ≤ rank → rank < post.val.length → ∀ parent child : Std.U32,
+      parent.val < total → childAt post parents rank = some (parent, child) →
+      ∃ first stop : Std.U32, offsets.val[parent.val]? = some first ∧
+        offsets.val[parent.val + 1]? = some stop ∧
+        ∃ slot, first.val ≤ slot ∧ slot < stop.val ∧ output.val[slot]? = some child) := by
   let good (cursor : Nat) (fill children : U32Vec) :=
     begin.val ≤ cursor ∧ ∀ parent : Std.U32, parent.val < total →
       ChildRowState post parents offsets fill children begin.val cursor parent
-  let proved (children : U32Vec) := ∀ parent : Std.U32, parent.val < total →
+  let proved (children : U32Vec) := (∀ parent : Std.U32, parent.val < total →
     ∀ first stop : Std.U32, offsets.val[parent.val]? = some first →
       offsets.val[parent.val + 1]? = some stop →
       ∀ slot, first.val ≤ slot → slot < stop.val → ∀ child : Std.U32,
         children.val[slot]? = some child →
-        ∃ rank, begin.val ≤ rank ∧ rank < post.val.length ∧ childAt post parents rank = some (parent, child)
+        ∃ rank, begin.val ≤ rank ∧ rank < post.val.length ∧ childAt post parents rank = some (parent, child)) ∧
+    (∀ rank, begin.val ≤ rank → rank < post.val.length → ∀ parent child : Std.U32,
+      parent.val < total → childAt post parents rank = some (parent, child) →
+      ∃ first stop : Std.U32, offsets.val[parent.val]? = some first ∧
+        offsets.val[parent.val + 1]? = some stop ∧
+        ∃ slot, first.val ≤ slot ∧ slot < stop.val ∧ children.val[slot]? = some child)
   unfold opt.cfg.dom_intervals_loop8 at run
   refine Extracted.loop_partial _
     (fun (cursor, fill, children) => good cursor.val fill children) proved
@@ -294,16 +307,23 @@ private theorem production_fill_children
       have closed : post.val.length ≤ cursor.val := by
         have outside : ¬cursor.val < post.len.val := exhausted
         simpa only [alloc.vec.Vec.len_val] using Nat.le_of_not_gt outside
-      intro parent valid first stop firstAt stopAt slot lower upper child found
-      obtain ⟨left, right, next, atLeft, atRight, _, _, accounted, written⟩ := rows parent valid
-      have sameStart := Option.some.inj (atLeft.symm.trans firstAt)
-      have sameStop := Option.some.inj (atRight.symm.trans stopAt)
-      rw [sameStart] at written
-      rw [sameStop] at accounted
-      have fullyWritten : next.val = stop.val := by
-        simpa [Nat.sub_eq_zero_of_le closed, countChildren] using accounted
-      obtain ⟨rank, lo, _, hi, childRank⟩ := written slot lower (by omega) child found
-      exact ⟨rank, lo, hi, childRank⟩
+      constructor
+      · intro parent valid first stop firstAt stopAt slot lower upper child found
+        obtain ⟨left, right, next, atLeft, atRight, _, _, accounted, written, _⟩ := rows parent valid
+        have sameStart := Option.some.inj (atLeft.symm.trans firstAt)
+        have sameStop := Option.some.inj (atRight.symm.trans stopAt)
+        rw [sameStart] at written
+        rw [sameStop] at accounted
+        have fullyWritten : next.val = stop.val := by
+          simpa [Nat.sub_eq_zero_of_le closed, countChildren] using accounted
+        obtain ⟨rank, lo, _, hi, childRank⟩ := written slot lower (by omega) child found
+        exact ⟨rank, lo, hi, childRank⟩
+      · intro rank lower upper parent child valid recorded
+        obtain ⟨first, stop, next, firstAt, stopAt, _, _, accounted, _, covered⟩ := rows parent valid
+        have complete : next.val = stop.val := by
+          simpa [Nat.sub_eq_zero_of_le closed, countChildren] using accounted
+        obtain ⟨slot, low, high, read⟩ := covered rank lower (upper.trans_le closed) child recorded
+        exact ⟨first, stop, firstAt, stopAt, slot, low, by omega, read⟩
   · rintro ⟨later, nextFill, nextChildren⟩ step
     simp only [opt.cfg.dom_intervals_loop8.body] at step
     split at step
@@ -336,13 +356,19 @@ private theorem production_fill_children
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective updatedBy)
         refine ⟨by omega, ?_⟩
         intro target valid
-        obtain ⟨first, stop, next, firstAt, stopAt, fillAt, lower, accounted, written⟩ := rows target valid
-        refine ⟨first, stop, next, firstAt, stopAt, fillAt, lower, ?_, ?_⟩
+        obtain ⟨first, stop, next, firstAt, stopAt, fillAt, lower, accounted, written, covered⟩ := rows target valid
+        refine ⟨first, stop, next, firstAt, stopAt, fillAt, lower, ?_, ?_, ?_⟩
         · rw [restAt, found] at accounted
           simpa [ignored, laterAt] using accounted
         · intro slot lo hi child read
           obtain ⟨rank, left, right, good, stored⟩ := written slot lo hi child read
           exact ⟨rank, left, by omega, good, stored⟩
+        · intro rank began before child recorded
+          by_cases prior : rank < cursor.val
+          · exact covered rank began prior child recorded
+          · have atCursor : rank = cursor.val := by omega
+            subst rank
+            simp [found, ignored] at recorded
       · have live : (parent != opt.cfg.NONE) = true := by
           simpa using (fun eq => ignored (UScalar.eq_of_val_eq eq) : parent.val ≠ opt.cfg.NONE.val)
         simp only [live, ite_true, bind_eq_ok] at updatedBy
@@ -375,7 +401,7 @@ private theorem production_fill_children
         have current : childAt post parents cursor.val = some (parent, node) := by
           rw [found, ite_eq_right ignored]
         obtain ⟨parentFirst, parentStop, _, atParentFirst, atParentStop, parentPosition, parentLower,
-          parentBudget, _⟩ := rows parent (validParent parentAt ignored)
+          parentBudget, _, _⟩ := rows parent (validParent parentAt ignored)
         have atPosition : fill.val[parent.val]? = some position := by
           simpa only [cast_usize] using positionAt
         have nextEqual := Option.some.inj (parentPosition.symm.trans atPosition)
@@ -383,13 +409,13 @@ private theorem production_fill_children
         simp only [nextEqual, restAt, current, Option.map_some, ite_true] at parentBudget
         refine ⟨by omega, ?_⟩
         intro target valid
-        obtain ⟨first, stop, next, firstAt, stopAt, fillAt, lower, counted, written⟩ := rows target valid
+        obtain ⟨first, stop, next, firstAt, stopAt, fillAt, lower, counted, written, covered⟩ := rows target valid
         simp only [restAt, current, Option.map_some, Option.some.injEq] at counted
         by_cases same : parent = target
         · subst target
           have currentPosition := Option.some.inj (fillAt.symm.trans atPosition)
-          rw [currentPosition] at lower written counted
-          refine ⟨first, stop, increased, firstAt, stopAt, ?_, by omega, ?_, ?_⟩
+          rw [currentPosition] at lower written counted covered
+          refine ⟨first, stop, increased, firstAt, stopAt, ?_, by omega, ?_, ?_, ?_⟩
           · rw [fillContents, List.getElem?_set_self (by simpa only [cast_usize] using inFill)]
           · simp only [ite_true] at counted
             simp only [increase, laterAt]
@@ -403,6 +429,17 @@ private theorem production_fill_children
             · rw [childContents, List.getElem?_set_ne (Ne.symm newEntry)] at read
               obtain ⟨rank, began, prior, valid, sourced⟩ := written slot lo (by omega) child read
               exact ⟨rank, began, by omega, valid, sourced⟩
+          · intro rank began before child recorded
+            by_cases prior : rank < cursor.val
+            · obtain ⟨slot, lo, hi, read⟩ := covered rank began prior child recorded
+              exact ⟨slot, lo, by omega, by rwa [childContents, List.getElem?_set_ne
+                (by omega : position.val ≠ slot)]⟩
+            · have atCursor : rank = cursor.val := by omega
+              subst rank
+              have equal : node = child := by simpa only [current, Option.some.injEq, Prod.mk.injEq,
+                true_and] using recorded
+              refine ⟨position.val, lower, by omega, ?_⟩
+              rw [childContents, List.getElem?_set_self filledBy, equal]
         · have disjoint : parent.val ≠ target.val := fun eq => same (UScalar.eq_of_val_eq eq)
           have untouched : position.val < first.val ∨ next.val ≤ position.val := by
             by_cases inEarlier : parent.val < target.val
@@ -411,13 +448,21 @@ private theorem production_fill_children
             · have afterRow := ordered (by omega) stopAt atParentFirst
               simp only [ite_eq_right same, Nat.zero_add] at counted
               exact Or.inr (by omega)
-          refine ⟨first, stop, next, firstAt, stopAt, ?_, lower, ?_, ?_⟩
+          refine ⟨first, stop, next, firstAt, stopAt, ?_, lower, ?_, ?_, ?_⟩
           · rwa [fillContents, List.getElem?_set_ne disjoint]
           · simpa [same, laterAt] using counted
           · intro slot lo hi child read
             rw [childContents, List.getElem?_set_ne (by omega : position.val ≠ slot)] at read
             obtain ⟨rank, began, prior, valid, sourced⟩ := written slot lo hi child read
             exact ⟨rank, began, by omega, valid, sourced⟩
+          · intro rank began before child recorded
+            by_cases prior : rank < cursor.val
+            · obtain ⟨slot, lo, hi, read⟩ := covered rank began prior child recorded
+              exact ⟨slot, lo, hi, by rwa [childContents, List.getElem?_set_ne
+                (by omega : position.val ≠ slot)]⟩
+            · have atCursor : rank = cursor.val := by omega
+              subst rank
+              exact (same ((Prod.mk.inj (Option.some.inj (current.symm.trans recorded))).1)).elim
     · simp at step
 
 private theorem child_at_sound {post parents : U32Vec} {rank : Nat} {parent child : Std.U32}
@@ -435,6 +480,72 @@ private theorem child_at_sound {post parents : U32Vec} {rank : Nat} {parent chil
       · simp [childAt, atNode, atParent, ignored] at recorded
         obtain ⟨rfl, rfl⟩ := recorded
         exact ⟨rfl, atParent, ignored⟩
+
+/-- Production child rows record every assigned non-entry rank and every
+stored child has a corresponding rank. -/
+structure ProductionChildRows (post parents offsets children : U32Vec) (count : Nat) : Prop where
+  sound : ∀ {parent child first stop : Std.U32} {slot : Nat}, parent.val < count →
+    offsets.val[parent.val]? = some first → offsets.val[parent.val + 1]? = some stop →
+    first.val ≤ slot → slot < stop.val → children.val[slot]? = some child →
+    ∃ rank, 1 ≤ rank ∧ rank < post.val.length ∧
+      post.val[post.val.length - 1 - rank]? = some child ∧
+      ParentEdge parents.deref parent child ∧ parent ≠ opt.cfg.NONE
+  complete : ∀ {parent child : Std.U32} {rank : Nat}, 1 ≤ rank → rank < post.val.length →
+    post.val[post.val.length - 1 - rank]? = some child →
+    ParentEdge parents.deref parent child → parent ≠ opt.cfg.NONE → parent.val < count →
+    ∃ first stop : Std.U32, offsets.val[parent.val]? = some first ∧
+      offsets.val[parent.val + 1]? = some stop ∧
+      ∃ slot, first.val ≤ slot ∧ slot < stop.val ∧ children.val[slot]? = some child
+
+/-- Read a child written by the shared production fill loop, given the
+row widths and initial cursors supplied by either CFG builder. -/
+theorem production_child_rows
+    {post parents initialStarts counts offsets initialFill initial children : U32Vec}
+    {count : Nat}
+    (contents : initialStarts.val = List.replicate (count + 1) 0#u32)
+    (counted : opt.cfg.dom_intervals_loop6 post post.len 1#usize parents initialStarts = ok counts)
+    (offsetsLength : offsets.val.length = counts.val.length)
+    (preparedAt : ∀ row, row < count →
+      RowWidth counts offsets row ∧ initialFill.val[row]? = offsets.val[row]?)
+    (filled : opt.cfg.dom_intervals_loop8 post post.len 1#usize initialFill parents initial = ok children)
+    (validParent : ∀ {node parent : Std.U32}, parents.val[node.val]? = some parent →
+      parent ≠ opt.cfg.NONE → parent.val < count)
+    : ProductionChildRows post parents offsets children count := by
+  obtain ⟨countsLength, _, countsAt⟩ := production_count_children counted
+  rw [contents, List.length_replicate] at countsLength
+  have ordered : RowOrder offsets := rowOrder_of_widths countsLength offsetsLength
+    (fun row inRange => (preparedAt row inRange).1)
+  have initialRows (target : Std.U32) (valid : target.val < count) :
+      ChildRowState post parents offsets initialFill initial 1 1 target := by
+    have zeroAt : initialStarts.val[target.val + 1]? = some (0#u32) := by
+      rw [contents, List.getElem?_replicate, ite_eq_left (by omega)]
+    have found := countsAt target 0#u32 zeroAt
+    have occupied : target.val + 1 < counts.val.length := by omega
+    let width := counts.val[target.val + 1]
+    have widthAt : counts.val[target.val + 1]? = some width := List.getElem?_eq_getElem occupied
+    rw [widthAt, Option.map_some] at found
+    have widthVal : width.val = countChildren post parents target 1
+        (post.val.length - 1) := by simpa using Option.some.inj found
+    obtain ⟨rowWidth, fillAt⟩ := preparedAt target.val valid
+    obtain ⟨left, right, atLeft, atRight, length⟩ := rowWidth width widthAt
+    refine ⟨left, right, left, atLeft, atRight, fillAt.trans atLeft, le_rfl, ?_, ?_, ?_⟩
+    · exact widthVal ▸ length.symm
+    · intro _ lower upper
+      exact (Nat.not_lt_of_ge lower upper).elim
+    · intro _ lower upper
+      exact (Nat.not_lt_of_ge lower upper).elim
+  obtain ⟨sound, complete⟩ := production_fill_children ordered validParent (by simpa using initialRows) filled
+  constructor
+  · intro parent child first stop slot inGraph firstAt stopAt lower upper atChild
+    obtain ⟨rank, began, within, stored⟩ :=
+      sound parent inGraph first stop firstAt stopAt slot lower upper child atChild
+    obtain ⟨position, parentAt, live⟩ := child_at_sound stored
+    exact ⟨rank, by simpa using began, within, position, by simpa [ParentEdge] using parentAt, live⟩
+  · intro parent child rank positive within position linked live inGraph
+    have atParent : parents.val[child.val]? = some parent := by simpa [ParentEdge] using linked
+    have stored := childRead position atParent
+    rw [ite_eq_right live] at stored
+    exact complete rank (by simpa using positive) within parent child inGraph stored
 
 /-- Each occupied slot of the actual child table stores a non-entry child
 of that row's parent in the solved dominator tree. -/
@@ -456,39 +567,16 @@ theorem DominatorComputation.child_row {count starts edges pre last}
   have contents : initialStarts.val = List.replicate (count.val + 1) 0#u32 := by
     simpa [alloc.vec.Vec.new, alloc.vec.Vec.val, alloc.vec.Vec.from, Slice.from_val, List.resize,
       add1_ok _ _ startsLengthRun] using (WP.spec_ok initialStarts).mp resized
-  obtain ⟨countsLength, _, countsAt⟩ := production_count_children counted
-  rw [contents, List.length_replicate] at countsLength
   obtain ⟨offsetsLength, prepared⟩ := production_child_offsets offsets
   have preparedAt (row : Nat) (inRange : row < count.val) :
       RowWidth counts run.childStarts row ∧ initialFill.val[row]? = run.childStarts.val[row]? :=
     prepared row (by simp) inRange
-  have ordered : RowOrder run.childStarts := rowOrder_of_widths countsLength offsetsLength
-    (fun row inRange => (preparedAt row inRange).1)
-  have initialRows (target : Std.U32) (valid : target.val < count.val) :
-      ChildRowState run.postorder run.parents run.childStarts initialFill initialChildren 1 1 target := by
-    have zeroAt : initialStarts.val[target.val + 1]? = some (0#u32) := by
-      rw [contents, List.getElem?_replicate, ite_eq_left (by omega)]
-    have found := countsAt target 0#u32 zeroAt
-    have occupied : target.val + 1 < counts.val.length := by omega
-    let width := counts.val[target.val + 1]
-    have widthAt : counts.val[target.val + 1]? = some width := List.getElem?_eq_getElem occupied
-    rw [widthAt, Option.map_some] at found
-    have widthVal : width.val = countChildren run.postorder run.parents target 1
-        (run.postorder.val.length - 1) := by simpa using Option.some.inj found
-    obtain ⟨rowWidth, fillAt⟩ := preparedAt target.val valid
-    obtain ⟨left, right, atLeft, atRight, length⟩ := rowWidth width widthAt
-    refine ⟨left, right, left, atLeft, atRight, fillAt.trans atLeft, le_rfl, ?_, ?_⟩
-    · exact widthVal ▸ length.symm
-    · intro _ lower upper
-      exact (Nat.not_lt_of_ge lower upper).elim
   have validParent {node old : Std.U32} (read : run.parents.val[node.val]? = some old)
       (live : old ≠ opt.cfg.NONE) : old.val < count.val :=
     run.parent_in_graph completeStarts fits (by simpa [ParentEdge] using read) live
-  obtain ⟨rank, began, within, stored⟩ :=
-    production_fill_children ordered validParent (by simpa using initialRows) filled
-      parent inGraph first stop firstAt stopAt slot lower upper child atChild
-  obtain ⟨position, parentAt, live⟩ := child_at_sound stored
-  have entryExcluded : 1 ≤ rank := by simpa using began
+  obtain ⟨rank, entryExcluded, within, position, parentAt, live⟩ :=
+    (production_child_rows contents counted offsetsLength preparedAt filled validParent).sound
+      inGraph firstAt stopAt lower upper atChild
   have notRoot := run.nonentry_at_rpo completeStarts fits (by omega) within position
   have childIn : child.val < count.val := by
     obtain ⟨initialOrder, allocatedOrder, numbered⟩ := run.ranked
@@ -503,6 +591,6 @@ theorem DominatorComputation.child_row {count starts edges pre last}
     | none => simp [lookup] at found
     | some code =>
       simpa only [tableLength] using (List.getElem?_eq_some_iff.mp lookup).1
-  exact ⟨by simpa [ParentEdge] using parentAt, live, notRoot, childIn⟩
+  exact ⟨parentAt, live, notRoot, childIn⟩
 
 end BeamcProofs.Opt.FullPassSound.Gvn

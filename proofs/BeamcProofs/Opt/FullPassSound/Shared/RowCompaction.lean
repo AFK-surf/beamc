@@ -6,6 +6,23 @@ namespace BeamcProofs.Opt.FullPassSound.RowCompaction
 open BeamcCore.Opt
 open Extracted.CoreToFullSsa (blockPc)
 
+theorem compact_filterMap {α β : Type} (f : α → Option β) (code : List α)
+    (keep : Nat → Bool)
+    (ignored : ∀ index item, code[index]? = some item → keep index = false → f item = none) :
+    (Compaction.compact keep code).filterMap f = code.filterMap f := by
+  induction code generalizing keep with
+  | nil => rfl
+  | cons head rest ih =>
+    have tail := ih (fun index => keep (index + 1))
+      (fun index item found omitted => ignored (index + 1) item found omitted)
+    cases here : keep 0 with
+    | false =>
+      have gone := ignored 0 head rfl here
+      simp only [Compaction.compact, here, Bool.false_eq_true, ite_false, tail,
+        List.filterMap_cons, gone]
+    | true =>
+      simp only [Compaction.compact, here, ite_true, List.filterMap_cons, tail]
+
 theorem position_add (keep : Nat → Bool) (start count : Nat) :
     Compaction.position keep (start + count) =
       Compaction.position keep start + Compaction.position (fun index => keep (start + index)) count := by

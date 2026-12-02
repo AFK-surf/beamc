@@ -327,7 +327,6 @@ Normal-edge parameter bindings are handled by the pass that changes them. -/
 structure ReferenceLinkRelocation (layout : PcLayout) (source target : ssa.SsaFunction)
     (link targetLink : Link) : Prop where
   moduleAtom : target.mod_atom = source.mod_atom
-  valueTypes : target.val_types = source.val_types
   callees : ∀ id : ssa.FuncId, LinkedCallee layout (link.callee id) (targetLink.callee id)
   exports : targetLink.exportId = link.exportId
   closures : funSignatures targetLink.funs = funSignatures link.funs
@@ -353,7 +352,7 @@ theorem ReferenceRelocation.linkRelocation {layout : PcLayout} {source target : 
     {base relocated : Nat} {link targetLink : Link}
     (moved : ReferenceRelocation layout source target base relocated link targetLink) :
     ReferenceLinkRelocation layout source target link targetLink :=
-  ⟨moved.moduleAtom, moved.valueTypes, moved.callees, moved.exports, moved.closures, moved.literals⟩
+  ⟨moved.moduleAtom, moved.callees, moved.exports, moved.closures, moved.literals⟩
 
 private theorem ReferenceRelocation.edge {layout : PcLayout} {source target : ssa.SsaFunction}
     {base relocated : Nat} {link newLink : Link}
@@ -458,9 +457,6 @@ private theorem relocate_prim (pc : Nat → Nat) (body : PrimBlock) :
   cases body
   simp [rewriteBlock]
 
-private theorem relocate_control (pc : Nat → Nat) (body : Term) :
-    rewriteBlock pc id (.control body) = .control (rewriteControlImpl pc id body) := rfl
-
 private theorem ReferenceLinkRelocation.make_fun {layout : PcLayout} {source target : ssa.SsaFunction}
     {base relocated : Nat} {link newLink : Link}
     (moved : ReferenceLinkRelocation layout source target link newLink)
@@ -493,22 +489,100 @@ private theorem ReferenceLinkRelocation.make_fun {layout : PcLayout} {source tar
         · simp only [Option.map_some, relocate_operation, Option.map_none]
         · rfl
 
+/-- CoreSSA result and operand types actually consulted by the reference bridge. -/
+def referenceTypeReads : ssa.SsaInstr → List ssa.ValId
+  | .ConstSmall dst _ | .ConstLiteral dst _ | .ConstFloatBits dst _ => [dst]
+  | .Add dst _ _ _ | .Sub dst _ _ _ | .Mul dst _ _ _ => [dst]
+  | .IntDiv dst lhs rhs _ | .IntRem dst lhs rhs _ => [dst, lhs, rhs]
+  | .CmpEq _ lhs rhs | .CmpLt _ lhs rhs => [lhs, rhs]
+  | _ => []
+
+/-- Change the selected side destination, preserving the opcode and operands. -/
+def mapInstructionExits (move : ssa.BlockId → ssa.BlockId) : ssa.SsaInstr → ssa.SsaInstr
+  | .UnboxI64 d s exit => .UnboxI64 d s (move exit)
+  | .Add d a b exit => .Add d a b (exit.map move)
+  | .Sub d a b exit => .Sub d a b (exit.map move)
+  | .Mul d a b exit => .Mul d a b (exit.map move)
+  | .IntDiv d a b exit => .IntDiv d a b (move exit)
+  | .IntRem d a b exit => .IntRem d a b (move exit)
+  | .CallDirect ds id args exit => .CallDirect ds id args (exit.map move)
+  | .CallBif d m n args exit => .CallBif d m n args (exit.map move)
+  | .CallApply d m n args exit => .CallApply d m n args (exit.map move)
+  | .CallFun d id args exit => .CallFun d id args (exit.map move)
+  | .RecvWait t exit => .RecvWait t (exit.map move)
+  | .Prim ds op args exit => .Prim ds op args (exit.map move)
+  | i => i
+
+private theorem mapInstructionExits_id (instruction : ssa.SsaInstr) :
+    mapInstructionExits id instruction = instruction := by
+  cases instruction <;> simp [mapInstructionExits]
+
+/-- Relocate ordinary instructions with distinct maps for call entries and failure continuations. -/
+def rewriteInstructionExits (callPc sidePc : Nat → Nat) : Block → Block
+  | .prim body => rewriteBlock sidePc id (.prim body)
+  | .control term => rewriteBlock callPc id (.control term)
+
+theorem rewriteInstructionExits_same (pc : Nat → Nat) :
+    rewriteInstructionExits pc pc = rewriteBlock pc id := by
+  funext block
+  cases block <;> rfl
+
+private theorem rewriteInstructionExits_operation (callPc sidePc : Nat → Nat)
+    (entry : List ssa.ValId) (op : Prim) (dst : ssa.ValId) (args : List Operand) (exit : Option Nat) :
+    rewriteInstructionExits callPc sidePc (operationImpl entry op dst args exit) =
+      operationImpl entry op dst args (exit.map sidePc) :=
+  relocate_operation sidePc entry op dst args exit
+
+private theorem rewriteInstructionExits_prim (callPc sidePc : Nat → Nat) (prim : PrimBlock) :
+    rewriteInstructionExits callPc sidePc (.prim prim) =
+      .prim { prim with failBlock := prim.failBlock.map sidePc } :=
+  relocate_prim sidePc prim
+
+private theorem rewriteInstructionExits_control (callPc sidePc : Nat → Nat) (control : Term) :
+    rewriteInstructionExits callPc sidePc (.control control) =
+      .control (rewriteControlImpl callPc id control) := rfl
+
+private theorem rewriteInstructionExits_make_fun (f : ssa.SsaFunction) (base : Nat)
+    (entry : List ssa.ValId) (dst : ssa.ValId) (idFn : ssa.FuncId) (free : alloc.vec.Vec ssa.ValId)
+    (link : Link) (callPc sidePc : Nat → Nat) :
+    (Extracted.CoreToFullSsa.instr f base entry (.MakeFun dst idFn free) link).map
+        (rewriteInstructionExits callPc sidePc) =
+      (Extracted.CoreToFullSsa.instr f base entry (.MakeFun dst idFn free) link).map
+        (rewriteBlock callPc id) := by
+  simp only [Extracted.CoreToFullSsa.instr]
+  cases callee : link.callee idFn with
+  | none => simp
+  | some pair =>
+    obtain ⟨original, pc⟩ := pair
+    simp only [option_bind_some]
+    cases ready : link.funs original.mod_atom.val idFn.val with
+    | none => simp
+    | some found =>
+      simp only [option_bind_some]
+      split
+      · simp only [Option.map_some, rewriteInstructionExits_operation, relocate_operation, Option.map_none]
+      · rfl
+
 /-- Reference instruction lowering preserves the linked operation while
 relocating its failure continuation and any direct local callee. -/
-theorem ReferenceLinkRelocation.instruction {layout : PcLayout} {source target : ssa.SsaFunction}
+theorem ReferenceLinkRelocation.instructionWithExits {layout : PcLayout} {source target : ssa.SsaFunction}
     {base relocated : Nat} {link newLink : Link}
     (moved : ReferenceLinkRelocation layout source target link newLink)
     (entry : List ssa.ValId) (instruction : ssa.SsaInstr)
-    (sameExit : referenceContinuation target relocated (edgeOf instruction) =
-      (referenceContinuation source base (edgeOf instruction)).map (Option.map (layout source.mod_atom.val))) :
-    Extracted.CoreToFullSsa.instr target relocated entry instruction newLink =
+    (moveExit : ssa.BlockId → ssa.BlockId) (sidePc : Nat → Nat)
+    (types : ∀ id ∈ referenceTypeReads instruction,
+      target.val_types.val[id.val]? = source.val_types.val[id.val]?)
+    (sameExit : referenceContinuation target relocated ((edgeOf instruction).map moveExit) =
+      (referenceContinuation source base (edgeOf instruction)).map (Option.map sidePc)) :
+    Extracted.CoreToFullSsa.instr target relocated entry (mapInstructionExits moveExit instruction) newLink =
       (Extracted.CoreToFullSsa.instr source base entry instruction link).map
-        (rewriteBlock (layout source.mod_atom.val) id) := by
-  have typed (id : ssa.ValId) : valueTypeImpl target id = valueTypeImpl source id := by
-    change target.val_types.val[id.val]? = source.val_types.val[id.val]?
-    rw [moved.valueTypes]
+        (rewriteInstructionExits (layout source.mod_atom.val) sidePc) := by
+  have typed (id : ssa.ValId) (read : id ∈ referenceTypeReads instruction) :
+      valueTypeImpl target id = valueTypeImpl source id := types id read
   cases instruction
-  case MakeFun dst fn free => exact moved.make_fun entry dst fn free
+  case MakeFun dst fn free =>
+    exact (moved.make_fun entry dst fn free).trans
+      (rewriteInstructionExits_make_fun source base entry dst fn free link _ sidePc).symm
   case CallDirect dst fn arguments exit =>
     cases exit with
     | none =>
@@ -524,31 +598,82 @@ theorem ReferenceLinkRelocation.instruction {layout : PcLayout} {source target :
   case' CallFun _ _ _ exit => cases exit
   case' CallApply _ _ _ _ exit => cases exit
   all_goals try rfl
+  all_goals simp (config := {failIfUnchanged := false}) only [mapInstructionExits, Option.map_none]
   all_goals simp only [Extracted.CoreToFullSsa.instr]
+  case' ConstSmall dst _ => have atDst := typed dst (by simp [referenceTypeReads])
+  case' ConstLiteral dst _ => have atDst := typed dst (by simp [referenceTypeReads])
+  case' ConstFloatBits dst _ => have atDst := typed dst (by simp [referenceTypeReads])
+  case' Add dst _ _ _ => have atDst := typed dst (by simp [referenceTypeReads])
+  case' Sub dst _ _ _ => have atDst := typed dst (by simp [referenceTypeReads])
+  case' Mul dst _ _ _ => have atDst := typed dst (by simp [referenceTypeReads])
+  case' IntDiv dst lhs rhs _ =>
+    have atDst := typed dst (by simp [referenceTypeReads])
+    have atLhs := typed lhs (by simp [referenceTypeReads])
+    have atRhs := typed rhs (by simp [referenceTypeReads])
+  case' IntRem dst lhs rhs _ =>
+    have atDst := typed dst (by simp [referenceTypeReads])
+    have atLhs := typed lhs (by simp [referenceTypeReads])
+    have atRhs := typed rhs (by simp [referenceTypeReads])
+  case' CmpEq _ lhs rhs =>
+    have atLhs := typed lhs (by simp [referenceTypeReads])
+    have atRhs := typed rhs (by simp [referenceTypeReads])
+  case' CmpLt _ lhs rhs =>
+    have atLhs := typed lhs (by simp [referenceTypeReads])
+    have atRhs := typed rhs (by simp [referenceTypeReads])
   all_goals
     simpPrivate BeamcProofs.Opt.Extracted.CoreToFullSsa BeamcProofs.Opt.Extracted.CoreToFullSsa arith
     simpPrivate BeamcProofs.Opt.Extracted.CoreToFullSsa BeamcProofs.Opt.Extracted.CoreToFullSsa divide
     simpPrivate BeamcProofs.Opt.Extracted.CoreToFullSsa BeamcProofs.Opt.Extracted.CoreToFullSsa smallValue
     simpPrivate BeamcProofs.Opt.Extracted.CoreToFullSsa BeamcProofs.Opt.Extracted.CoreToFullSsa isI64
-  all_goals simp (config := {failIfUnchanged := false}) only [edgeOf] at sameExit
+  all_goals simp (config := {failIfUnchanged := false}) only [edgeOf, Option.map_some, Option.map_none] at sameExit
   all_goals
     simp_all (config := {failIfUnchanged := false}) only [moved.literals,
-      map_option_bind, bind_option_map, option_pure, Option.map_some, relocate_operation,
-      relocate_prim, relocate_control]
+      map_option_bind, bind_option_map, option_pure, Option.map_some, rewriteInstructionExits_operation,
+      rewriteInstructionExits_prim, rewriteInstructionExits_control]
   all_goals
     simpPrivate BeamcProofs.Opt.FullPassSound.Layout BeamcProofs.Opt.FullPassSound rewriteControl
   all_goals
     simp_all (config := {failIfUnchanged := false}) only [List.map_id, id_eq]
-  case' ConstLiteral dst literal =>
+  case' ConstLiteral =>
     apply congrArg (fun (cont : ssa.ValType → Option Block) =>
-      (do let ty ← valueTypeImpl source dst; cont ty : Option Block))
+      (do let ty ← valueTypeImpl source _; cont ty : Option Block))
     funext ty
     cases ty <;> try rfl
     rw [map_option_bind]
-    simp only [Option.map_some, relocate_operation, Option.map_none]
+    simp only [Option.map_some, rewriteInstructionExits_operation, Option.map_none]
   all_goals repeat' (split <;> simp_all (config := {failIfUnchanged := false}) only [
-    map_option_bind, Option.map_some, Option.map_none, relocate_operation])
+    map_option_bind, Option.map_some, Option.map_none, rewriteInstructionExits_operation])
   rfl
+
+/-- Reference instruction lowering preserves the linked operation while
+relocating its failure continuation and any direct local callee. -/
+theorem ReferenceLinkRelocation.instructionWithTypes {layout : PcLayout} {source target : ssa.SsaFunction}
+    {base relocated : Nat} {link newLink : Link}
+    (moved : ReferenceLinkRelocation layout source target link newLink)
+    (entry : List ssa.ValId) (instruction : ssa.SsaInstr)
+    (moveExit : ssa.BlockId → ssa.BlockId)
+    (types : ∀ id ∈ referenceTypeReads instruction,
+      target.val_types.val[id.val]? = source.val_types.val[id.val]?)
+    (sameExit : referenceContinuation target relocated ((edgeOf instruction).map moveExit) =
+      (referenceContinuation source base (edgeOf instruction)).map (Option.map (layout source.mod_atom.val))) :
+    Extracted.CoreToFullSsa.instr target relocated entry (mapInstructionExits moveExit instruction) newLink =
+      (Extracted.CoreToFullSsa.instr source base entry instruction link).map
+        (rewriteBlock (layout source.mod_atom.val) id) := by
+  simpa only [rewriteInstructionExits_same] using
+    moved.instructionWithExits entry instruction moveExit (layout source.mod_atom.val) types sameExit
+
+theorem ReferenceLinkRelocation.instruction {layout : PcLayout} {source target : ssa.SsaFunction}
+    {base relocated : Nat} {link newLink : Link}
+    (moved : ReferenceLinkRelocation layout source target link newLink)
+    (entry : List ssa.ValId) (instruction : ssa.SsaInstr)
+    (types : target.val_types = source.val_types)
+    (sameExit : referenceContinuation target relocated (edgeOf instruction) =
+      (referenceContinuation source base (edgeOf instruction)).map (Option.map (layout source.mod_atom.val))) :
+    Extracted.CoreToFullSsa.instr target relocated entry instruction newLink =
+      (Extracted.CoreToFullSsa.instr source base entry instruction link).map
+        (rewriteBlock (layout source.mod_atom.val) id) := by
+  simpa only [mapInstructionExits_id] using moved.instructionWithTypes entry instruction id
+    (fun _ _ => by rw [types]) (by simpa only [Option.map_id, id_eq] using sameExit)
 
 theorem ReferenceRelocation.instruction {layout : PcLayout} {source target : ssa.SsaFunction}
     {base relocated : Nat} {link newLink : Link}
@@ -557,7 +682,7 @@ theorem ReferenceRelocation.instruction {layout : PcLayout} {source target : ssa
     Extracted.CoreToFullSsa.instr target relocated entry instruction newLink =
       (Extracted.CoreToFullSsa.instr source base entry instruction link).map
         (rewriteBlock (layout source.mod_atom.val) id) :=
-  moved.linkRelocation.instruction entry instruction (moved.continuation (edgeOf instruction))
+  moved.linkRelocation.instruction entry instruction moved.valueTypes (moved.continuation (edgeOf instruction))
 
 /-- Only the ordinary branches read the destination's parameter row. -/
 theorem ReferenceLinkRelocation.exit {layout : PcLayout} {source target : ssa.SsaFunction}
