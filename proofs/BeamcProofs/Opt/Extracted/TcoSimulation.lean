@@ -192,7 +192,32 @@ inductive TcoSite (runtime : Runtime World) (source target : Program)
 
 /-- The successful extracted pass yields either the original program or the
 entry relocation and actual tail rewrites. The coverage certificate records
-linked PCs and argument availability across all reachable frames. -/
+linked PCs and argument availability after matching observable prefixes. -/
+theorem tco_paired_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgram}
+    {fi : Std.Usize} {before after : opt.facts.Facts} {count : Std.U32}
+    (run : opt.tco.tco p fi before = ok (count, q, after))
+    {external : Exports} {source target : Program}
+    (sourceLink : program p external = some source) (targetLink : program q external = some target)
+    (layout : Relocation) (s₀ t₀ : State World) (start : StateAgreement layout s₀ t₀)
+    (initialSame : q = p → s₀ = t₀)
+    (covered : ∀ (output : TcoOutput p q fi) s t,
+      PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target) s₀ t₀ s t →
+      StateAgreement layout s t →
+      TcoSite runtime source target output layout s t) :
+    ObservableTraceRefines (executionTraces runtime target t₀) (executionTraces runtime source s₀) := by
+  rcases tco_output run with ⟨_, same, _⟩ | changed
+  · have code : source = target := Option.some.inj
+      (sourceLink.symm.trans (by simpa only [same] using targetLink))
+    rw [code, initialSame same]
+    exact fun _ trace => trace
+  · obtain ⟨output⟩ := changed
+    apply observable_trace_refines_paired runtime source target (StateAgreement layout) s₀ t₀ start
+    intro s t reached related
+    cases covered output s t reached related with
+    | ordinary site => exact site.match_step related
+    | entry site => exact entry_match runtime source related site
+    | tail site => exact tail_match runtime related site
+
 theorem tco_reachable_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgram}
     {fi : Std.Usize} {before after : opt.facts.Facts} {count : Std.U32}
     (run : opt.tco.tco p fi before = ok (count, q, after))
@@ -204,19 +229,9 @@ theorem tco_reachable_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgr
       Reachable (FullSsa.step runtime source) s₀ s → Reachable (FullSsa.step runtime target) t₀ t →
       StateAgreement layout s t →
       TcoSite runtime source target output layout s t) :
-    ObservableTraceRefines (executionTraces runtime target t₀) (executionTraces runtime source s₀) := by
-  rcases tco_output run with ⟨_, same, _⟩ | changed
-  · have code : source = target := Option.some.inj
-      (sourceLink.symm.trans (by simpa only [same] using targetLink))
-    rw [code, initialSame same]
-    exact fun _ trace => trace
-  · obtain ⟨output⟩ := changed
-    apply observable_trace_refines_reachable runtime source target (StateAgreement layout) s₀ t₀ start
-    intro s t sourceReached targetReached related
-    cases covered output s t sourceReached targetReached related with
-    | ordinary site => exact site.match_step related
-    | entry site => exact entry_match runtime source related site
-    | tail site => exact tail_match runtime related site
+    ObservableTraceRefines (executionTraces runtime target t₀) (executionTraces runtime source s₀) :=
+  tco_paired_trace_refine runtime run sourceLink targetLink layout s₀ t₀ start initialSame
+    (fun output s t paired => covered output s t paired.reachable.1 paired.reachable.2)
 
 theorem tco_program_trace_refine (runtime : Runtime World) {p q : ssa.SsaProgram}
     {fi : Std.Usize} {before after : opt.facts.Facts} {count : Std.U32}

@@ -35,6 +35,30 @@ theorem Reachable.extend {step : State World → TracedStep (State World)}
   obtain ⟨initial, steps⟩ := reached
   exact ⟨initial ++ trace, steps.append suffix⟩
 
+/-- Two executions have reached their current states through prefixes with
+the same observable events. -/
+def PairedReachable (source target : State World → TracedStep (State World))
+    (sourceEntry targetEntry s t : State World) : Prop :=
+  ∃ left right, Steps source sourceEntry left s ∧ Steps target targetEntry right t ∧
+    eraseRuntimeEvents left = eraseRuntimeEvents right
+
+theorem PairedReachable.reachable {source target : State World → TracedStep (State World)}
+    {sourceEntry targetEntry s t : State World}
+    (paired : PairedReachable source target sourceEntry targetEntry s t) :
+    Reachable source sourceEntry s ∧ Reachable target targetEntry t := by
+  obtain ⟨left, right, sourceRun, targetRun, _⟩ := paired
+  exact ⟨⟨left, sourceRun⟩, ⟨right, targetRun⟩⟩
+
+theorem PairedReachable.extend {source target : State World → TracedStep (State World)}
+    {sourceEntry targetEntry s t s' t' : State World} {left right : Trace}
+    (reached : PairedReachable source target sourceEntry targetEntry s t)
+    (sourceStep : Steps source s left s') (targetStep : Steps target t right t')
+    (same : eraseRuntimeEvents left = eraseRuntimeEvents right) :
+    PairedReachable source target sourceEntry targetEntry s' t' := by
+  obtain ⟨prefixLeft, prefixRight, runLeft, runRight, events⟩ := reached
+  exact ⟨prefixLeft ++ left, prefixRight ++ right, runLeft.append sourceStep,
+    runRight.append targetStep, by simp only [eraseRuntimeEvents_append, events, same]⟩
+
 theorem Steps.run_before {step : State World → TracedStep (State World)}
     {start finish : State World} {events : Trace} (steps : Steps step start events finish)
     (fuel : Nat) :
@@ -79,26 +103,26 @@ theorem MatchStep.prepend_silent {step : State World → TracedStep (State World
     obtain ⟨observed, last, finish, suspended, suffix, terminal, observation, agreement⟩ := matched
     exact ⟨observed, last, finish, suspended, initialSteps.append suffix, terminal, observation, agreement⟩
 
-/-- Simulation obligations need only be supplied where both executions can
-arrive from their respective entry states. -/
-theorem observable_trace_refines_reachable (runtime : Runtime World) (source target : Program)
+/-- Simulation obligations only arise at state pairs reached through
+observationally matching prefixes. -/
+theorem observable_trace_refines_paired (runtime : Runtime World) (source target : Program)
     (related : State World → State World → Prop) (startSource startTarget : State World)
     (entry : related startSource startTarget)
-    (step : ∀ s t, Reachable (FullSsa.step runtime source) startSource s →
-      Reachable (FullSsa.step runtime target) startTarget t → related s t →
+    (step : ∀ s t, PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target)
+      startSource startTarget s t → related s t →
       MatchStep (FullSsa.step runtime source) related s (FullSsa.step runtime target t)) :
     ObservableTraceRefines (executionTraces runtime target startTarget)
       (executionTraces runtime source startSource) := by
   have matchRun (fuel : Nat) (s t : State World)
-      (sourceReached : Reachable (FullSsa.step runtime source) startSource s)
-      (targetReached : Reachable (FullSsa.step runtime target) startTarget t)
+      (reached : PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target)
+        startSource startTarget s t)
       (rel : related s t) :
       ∃ total, eraseRuntimeEvents (TracedStep.run (FullSsa.step runtime source) total s).1 =
         eraseRuntimeEvents (TracedStep.run (FullSsa.step runtime target) fuel t).1 := by
     induction fuel generalizing s t with
     | zero => exact ⟨0, rfl⟩
     | succ fuel ih =>
-      have one := step s t sourceReached targetReached rel
+      have one := step s t reached rel
       cases outcome : FullSsa.step runtime target t with
       | stuck => exact ⟨0, by simp only [TracedStep.run, outcome]⟩
       | next observed targetNext =>
@@ -106,8 +130,8 @@ theorem observable_trace_refines_reachable (runtime : Runtime World) (source tar
         obtain ⟨actual, sourceNext, steps, events, next⟩ := one
         have targetSuffix : Steps (FullSsa.step runtime target) t observed targetNext := by
           simpa only [List.append_nil] using Steps.next outcome (.refl targetNext)
-        obtain ⟨rest, restEvents⟩ := ih sourceNext targetNext (sourceReached.extend steps)
-          (targetReached.extend targetSuffix) next
+        obtain ⟨rest, restEvents⟩ :=
+          ih sourceNext targetNext (reached.extend steps targetSuffix events) next
         obtain ⟨total, run⟩ := steps.run_before rest
         exact ⟨total, by simp only [TracedStep.run, outcome, run, eraseRuntimeEvents_append,
           events, restEvents]⟩
@@ -124,8 +148,22 @@ theorem observable_trace_refines_reachable (runtime : Runtime World) (source tar
         refine ⟨total, ?_⟩
         simpa only [TracedStep.run, outcome, run, terminal] using events
   rintro visible ⟨trace, ⟨fuel, run⟩, projection⟩
-  obtain ⟨total, same⟩ := matchRun fuel startSource startTarget ⟨[], .refl _⟩ ⟨[], .refl _⟩ entry
+  obtain ⟨total, same⟩ := matchRun fuel startSource startTarget
+    ⟨[], [], .refl _, .refl _, rfl⟩ entry
   exact ⟨_, ⟨total, rfl⟩, same.trans ((congrArg eraseRuntimeEvents run).trans projection)⟩
+
+/-- Independent reachability suffices to establish the matched-prefix
+simulation obligation. -/
+theorem observable_trace_refines_reachable (runtime : Runtime World) (source target : Program)
+    (related : State World → State World → Prop) (startSource startTarget : State World)
+    (entry : related startSource startTarget)
+    (step : ∀ s t, Reachable (FullSsa.step runtime source) startSource s →
+      Reachable (FullSsa.step runtime target) startTarget t → related s t →
+      MatchStep (FullSsa.step runtime source) related s (FullSsa.step runtime target t)) :
+    ObservableTraceRefines (executionTraces runtime target startTarget)
+      (executionTraces runtime source startSource) :=
+  observable_trace_refines_paired runtime source target related startSource startTarget entry
+    (fun s t paired => step s t paired.reachable.1 paired.reachable.2)
 
 theorem observable_trace_refines (runtime : Runtime World) (source target : Program)
     (related : State World → State World → Prop) (startSource startTarget : State World)
