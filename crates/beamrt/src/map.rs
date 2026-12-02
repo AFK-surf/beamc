@@ -250,6 +250,114 @@ pub(crate) fn node_entries(m: Eterm) -> NodeEntries {
     }
 }
 
+const PATH_BITS: u32 = BITS * MAX_DEPTH;
+const PATH_DIGIT: u128 = (1 << BITS) - 1;
+
+/// A bounded DFS cursor. Its portable position is an ordinal per branch and,
+/// above those bits, an ordinal within a collision bucket.
+pub(crate) struct HamtIter {
+    branches: [(&'static [u64], usize); MAX_DEPTH as usize],
+    depth: usize,
+    collision: &'static [[u64; 2]],
+    collision_index: usize,
+    reverse: bool,
+}
+
+impl HamtIter {
+    pub(crate) fn from_position(map: Eterm, position: u128, reverse: bool) -> Option<Self> {
+        let mut cursor = Self {
+            branches: [(&[], 0); MAX_DEPTH as usize],
+            depth: 0,
+            collision: &[],
+            collision_index: 0,
+            reverse,
+        };
+        let bucket_index = usize::try_from(position >> PATH_BITS).ok()?;
+        cursor.descend(map, position & ((1 << PATH_BITS) - 1), bucket_index)?;
+        Some(cursor)
+    }
+
+    fn descend(&mut self, mut node: Eterm, mut path: u128, bucket_index: usize) -> Option<()> {
+        while !node.is_cons() {
+            match node_entries(node) {
+                NodeEntries::Children(children) => {
+                    let index = (path & PATH_DIGIT) as usize;
+                    node = Eterm(*entry_at(children, index, self.reverse)?);
+                    *self.branches.get_mut(self.depth)? = (children, index);
+                    self.depth += 1;
+                    path >>= BITS;
+                }
+                NodeEntries::Collision(entries) => {
+                    if path != 0 || bucket_index >= entries.len() {
+                        return None;
+                    }
+                    self.collision = entries;
+                    self.collision_index = bucket_index;
+                    return Some(());
+                }
+                NodeEntries::Flat(..) => return None,
+            }
+        }
+        (path == 0 && bucket_index == 0).then_some(())
+    }
+
+    fn advance_branch(&mut self) {
+        while self.depth != 0 {
+            let (children, index) = &mut self.branches[self.depth - 1];
+            *index += 1;
+            if let Some(&child) = entry_at(children, *index, self.reverse) {
+                // A stored branch only contains valid children. Restart each
+                // newly visited subtree at its first entry in this direction.
+                let _ = self.descend(Eterm(child), 0, 0);
+                return;
+            }
+            self.depth -= 1;
+        }
+    }
+
+    pub(crate) fn position(&self) -> Option<u128> {
+        if self.depth == 0 && self.collision.is_empty() {
+            return None;
+        }
+        let mut path = 0;
+        for &(_, index) in self.branches[..self.depth].iter().rev() {
+            path = (path << BITS) | index as u128;
+        }
+        Some(path | (self.collision_index as u128) << PATH_BITS)
+    }
+}
+
+impl Iterator for HamtIter {
+    type Item = (Eterm, Eterm);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if !self.collision.is_empty() {
+            let &[key, value] = entry_at(self.collision, self.collision_index, self.reverse)?;
+            self.collision_index += 1;
+            if self.collision_index == self.collision.len() {
+                self.collision = &[];
+                self.collision_index = 0;
+                self.advance_branch();
+            }
+            return Some((Eterm(key), Eterm(value)));
+        }
+        let &(children, index) = self.branches.get(self.depth.checked_sub(1)?)?;
+        let leaf = Eterm(*entry_at(children, index, self.reverse)?);
+        let pair = (leaf.head(), leaf.tail());
+        self.advance_branch();
+        Some(pair)
+    }
+}
+
+#[inline]
+fn entry_at<T>(entries: &[T], index: usize, reverse: bool) -> Option<&T> {
+    if reverse {
+        entries.iter().rev().nth(index)
+    } else {
+        entries.get(index)
+    }
+}
+
 pub fn for_each(m: Eterm, f: &mut dyn FnMut(Eterm, Eterm)) {
     match node_entries(m) {
         NodeEntries::Flat(keys, values) => {
@@ -1432,5 +1540,37 @@ mod tests {
         assert_eq!(value, Eterm::TRUE);
         let (value, _) = hamt_take(&mut heap, original, key, 0).unwrap();
         assert_eq!(value, Eterm::small(2));
+    }
+
+    #[test]
+    fn hamt_iterator_resumes_inside_a_collision_in_both_directions() {
+        let mut heap = HeapFrag::new();
+        let mut hashed: Vec<_> = (0..100)
+            .map(|i| {
+                (
+                    if i < 70 { 0 } else { 1 },
+                    Eterm::small(i),
+                    Eterm::small(-i),
+                )
+            })
+            .collect();
+        let map = build_hamt(&mut heap, &mut hashed, 0, true);
+        for reverse in [false, true] {
+            let mut expected = entries(map);
+            if reverse {
+                expected.reverse();
+            }
+            let mut cursor = HamtIter::from_position(map, 0, reverse).unwrap();
+            for pair in expected {
+                let position = cursor.position().unwrap();
+                let mut resumed = HamtIter::from_position(map, position, reverse).unwrap();
+                assert_eq!(resumed.next(), Some(pair));
+                assert_eq!(cursor.next(), Some(pair));
+                assert_eq!(resumed.position(), cursor.position());
+            }
+            assert_eq!(cursor.next(), None);
+            assert_eq!(cursor.position(), None);
+        }
+        assert!(HamtIter::from_position(map, u128::MAX, false).is_none());
     }
 }

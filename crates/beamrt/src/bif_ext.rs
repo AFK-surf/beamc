@@ -2088,52 +2088,126 @@ pub fn unicode_characters_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
 // `maps:iterator/2`), compiled `stdlib` `maps` code calls these.
 // ------------------------------------------------------------------------------------------
 
-/// `erts_internal:map_next(Path, Map, iterator | Acc)`. `Path` is `0` (start of the
-/// unordered iteration) or a list of the keys still to visit (ordered iterators, and the
-/// form this runtime continues an unordered iteration with, so each step is O(log n)).
-/// With `iterator`: `{K, V, [Path' | Map]}` or `none`. With a list `Acc`: every remaining
-/// `{K, V}` prepended to `Acc` (what `maps:to_list_internal/1` expects).
+const MAP_ITER_BATCH: usize = 64;
+
+/// `Path` is a packed HAMT position (initially zero) or the remaining ordered keys.
+/// OTP consumes tuple chains ending in `none` or `[Path | Map]`. In accumulator
+/// mode it resumes from `[Path, Map | Acc]` until it receives the finished list.
 pub fn erts_internal_map_next(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let (path, m, acc) = (x[0], x[1], x[2]);
-    if !m.is_map() {
+    let (path, map, action) = (x[0], x[1], x[2]);
+    let iterator = action == crate::atom!("iterator");
+    if !map.is_map() || !(iterator || action.is_nil() || action.is_cons()) {
         return Err(Exc::badarg());
     }
-    let keys: Vec<Eterm> = if path.is_small() {
-        let skip = usize::try_from(path.small_value()).map_err(|_| Exc::badarg())?;
-        map::sorted_entries(m)
-            .into_iter()
-            .skip(skip)
-            .map(|(k, _)| k)
-            .collect()
-    } else if path.proper_list_len().is_some() {
-        path.list_iter().collect()
+    if iterator && (path.is_cons() || path.is_nil()) {
+        return ordered_map_next(p, path, map);
+    }
+
+    if let Some((keys, values)) = map::flat_parts(map) {
+        // OTP validates the integer path but returns the entire flatmap.
+        let index = path.as_small().and_then(|i| usize::try_from(i).ok());
+        if !index.is_some_and(|i| i <= keys.len()) {
+            return Err(Exc::badarg());
+        }
+        let mut out = if iterator {
+            crate::atom!("none")
+        } else {
+            action
+        };
+        for (&key, &value) in keys.iter().zip(values).rev() {
+            out = map_iteration_entry(p, Eterm(key), Eterm(value), out, iterator);
+        }
+        return Ok(out);
+    }
+
+    let position = if let Some(position) = path.unsigned_u64() {
+        u128::from(position)
+    } else if path.is_boxed() && path.subtag() == abi::HDR_BIGNUM_POS && path.arity() == 2 {
+        u128::from(path.word(0)) | u128::from(path.word(1)) << 64
     } else {
         return Err(Exc::badarg());
     };
-    let value = |k: Eterm| map::get(m, k).ok_or_else(Exc::badarg);
-    if acc == crate::atom!("iterator") {
-        let Some((&k, rest)) = keys.split_first() else {
-            return Ok(crate::atom!("none"));
+    let mut cursor =
+        map::HamtIter::from_position(map, position, !iterator).ok_or_else(Exc::badarg)?;
+    let limit = (p.ctx.reds_left / 4).clamp(1, MAP_ITER_BATCH as i64) as usize;
+    if iterator {
+        let mut pairs = [(Eterm::NIL, Eterm::NIL); MAP_ITER_BATCH];
+        let mut used = 0;
+        for pair in cursor.by_ref().take(limit) {
+            pairs[used] = pair;
+            used += 1;
+        }
+        crate::bif::charge(p, 4 * used as i64);
+        let tail = match cursor.position() {
+            Some(next) => {
+                let next = heap::make_int_i128(p, next as i128);
+                heap::make_cons(p, next, map)
+            }
+            None => crate::atom!("none"),
         };
-        let v = value(k)?;
-        let rest = heap::make_list(p, rest);
-        let it = heap::make_cons(p, rest, m);
-        return Ok(heap::make_tuple(p, &[k, v, it]));
+        return Ok(map_iterator_chain(p, &pairs[..used], tail));
     }
-    if acc.proper_list_len().is_none() {
-        return Err(Exc::badarg());
+
+    let mut out = action;
+    for (key, value) in cursor.by_ref().take(limit) {
+        out = map_iteration_entry(p, key, value, out, false);
+        crate::bif::charge(p, 4);
     }
-    let mut out = acc;
-    for &k in keys.iter().rev() {
-        let kv = heap::make_tuple(p, &[k, value(k)?]);
-        out = heap::make_cons(p, kv, out);
+    if let Some(next) = cursor.position() {
+        let next = heap::make_int_i128(p, next as i128);
+        out = heap::make_list_with_tail(p, &[next, map], out);
     }
     Ok(out)
 }
 
-/// `erts_internal:cmp_term(A, B)`: -1, 0 or 1 in standard term order.
+fn ordered_map_next(p: &mut Process, mut keys: Eterm, map: Eterm) -> BifResult {
+    let mut pairs = [(Eterm::NIL, Eterm::NIL); MAP_ITER_BATCH];
+    let limit = (p.ctx.reds_left / 32).clamp(1, MAP_ITER_BATCH as i64) as usize;
+    let mut used = 0;
+    while used < limit && keys.is_cons() {
+        let key = keys.head();
+        let value = map::get(map, key).ok_or_else(Exc::badarg)?;
+        pairs[used] = (key, value);
+        used += 1;
+        keys = keys.tail();
+    }
+    let tail = if keys.is_nil() {
+        crate::atom!("none")
+    } else if keys.is_cons() {
+        heap::make_cons(p, keys, map)
+    } else {
+        return Err(Exc::badarg());
+    };
+    crate::bif::charge(p, 32 * used as i64);
+    Ok(map_iterator_chain(p, &pairs[..used], tail))
+}
+
+fn map_iterator_chain(p: &mut Process, pairs: &[(Eterm, Eterm)], mut out: Eterm) -> Eterm {
+    for &(key, value) in pairs.iter().rev() {
+        out = heap::make_tuple(p, &[key, value, out]);
+    }
+    out
+}
+
+#[inline]
+fn map_iteration_entry(
+    p: &mut Process,
+    key: Eterm,
+    value: Eterm,
+    tail: Eterm,
+    iterator: bool,
+) -> Eterm {
+    if iterator {
+        heap::make_tuple(p, &[key, value, tail])
+    } else {
+        let pair = heap::make_tuple(p, &[key, value]);
+        heap::make_cons(p, pair, tail)
+    }
+}
+
+/// `erts_internal:cmp_term(A, B)`: -1, 0 or 1 in exact term order.
 pub fn erts_internal_cmp_term(_: &mut Process, x: &[Eterm]) -> BifResult {
-    Ok(Eterm::small(match crate::term::cmp(x[0], x[1]) {
+    Ok(Eterm::small(match crate::term::cmp_exact(x[0], x[1]) {
         core::cmp::Ordering::Less => -1,
         core::cmp::Ordering::Equal => 0,
         core::cmp::Ordering::Greater => 1,

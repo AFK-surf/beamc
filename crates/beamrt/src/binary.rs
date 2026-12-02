@@ -456,6 +456,50 @@ pub fn printable_charlist(t: Eterm) -> Option<String> {
 // iolists
 // ------------------------------------------------------------------------------------------
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum IolistSizeError {
+    BadArg,
+    Overflow,
+}
+
+/// Validate iodata and measure its byte length without reading binary contents.
+pub(crate) fn iolist_size(t: Eterm) -> Result<u128, IolistSizeError> {
+    use IolistSizeError::{BadArg, Overflow};
+
+    let mut size = 0u128;
+    let mut cur = t;
+    let mut tails = crate::term::InlineStack::new();
+    loop {
+        while cur.is_cons() {
+            let head = cur.head();
+            cur = cur.tail();
+            if let Some(byte) = head.as_small() {
+                u8::try_from(byte).map_err(|_| BadArg)?;
+                size = size.checked_add(1).ok_or(Overflow)?;
+            } else if !head.is_nil() {
+                if !cur.is_nil() {
+                    tails.push(cur);
+                }
+                cur = head;
+            }
+        }
+        if !cur.is_nil() {
+            if !cur.is_bitstring() {
+                return Err(BadArg);
+            }
+            let bits = bit_size(cur);
+            if !bits.is_multiple_of(8) {
+                return Err(BadArg);
+            }
+            size = size.checked_add(u128::from(bits / 8)).ok_or(Overflow)?;
+        }
+        let Some(next) = tails.pop() else {
+            return Ok(size);
+        };
+        cur = next;
+    }
+}
+
 /// Flattens iodata into `out`, rejecting non-byte-aligned bit lengths.
 pub fn flatten_iolist(t: Eterm, out: &mut Vec<u8>) -> Result<(), BadArg> {
     let mut cur = t;
@@ -1458,6 +1502,31 @@ mod tests {
         assert_eq!(&bytes[..3], &[0, b'!', 0x55]);
         assert_eq!(&bytes[3..], &[b'.'; 80]);
         assert_eq!(flatten_iolist(bitstring, &mut bytes), Err(BadArg));
+    }
+
+    #[test]
+    fn iolist_size_validates_leaves_and_improper_tails_without_copying() {
+        let mut heap = heap::HeapFrag::new();
+        let large = heap::make_binary(&mut heap, &[0x95; 4096]);
+        let shifted = heap::make_sub_binary(&mut heap, large, 4, 16);
+        let bitstring = heap::make_sub_binary(&mut heap, large, 4, 15);
+        let small = heap::make_binary(&mut heap, &[42]);
+        let byte = Eterm::small(255);
+        let mut data = heap::make_cons(&mut heap, byte, shifted);
+        for _ in 0..200_000 {
+            data = heap::make_list(&mut heap, &[data, byte]);
+        }
+        let valid = heap::make_list(&mut heap, &[Eterm::NIL, data, small, large]);
+        assert_eq!(iolist_size(valid), Ok(204_100));
+        assert_eq!(iolist_size(Eterm::NIL), Ok(0));
+        assert_eq!(iolist_size(shifted), Ok(2));
+        assert_eq!(iolist_size(byte), Err(IolistSizeError::BadArg));
+        for invalid in [Eterm::small(-1), Eterm::small(256), Eterm::TRUE, bitstring] {
+            let bad_head = heap::make_cons(&mut heap, invalid, Eterm::NIL);
+            let bad_tail = heap::make_cons(&mut heap, byte, invalid);
+            assert_eq!(iolist_size(bad_head), Err(IolistSizeError::BadArg));
+            assert_eq!(iolist_size(bad_tail), Err(IolistSizeError::BadArg));
+        }
     }
 
     /// `<<Acc/binary, Tail/binary>>` appends in place only from the longest binary over a
