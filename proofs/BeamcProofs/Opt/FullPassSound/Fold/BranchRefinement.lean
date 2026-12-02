@@ -51,6 +51,42 @@ private theorem edge_record_false {reads : ssa.ValId → FullVal → Prop} {cond
   obtain ⟨same, sound⟩ := edge_add_valid valid correct run
   exact ⟨same.trans ready, sound⟩
 
+private theorem check_taken_boolean {reads : ssa.ValId → FullVal → Prop}
+    {cond : ssa.ValId} {taken : Bool} {fact : witness.ValFact} {empty tested : opt.facts.EdgeRefine}
+    (read : BranchReads reads cond taken) (gammaCond : gamma fact (factValue (.bool taken)))
+    (enabled : empty.feasible = true) (emptyFacts : ValidEdgeFacts reads empty)
+    (checked : (if taken then
+      match fact with
+      | .Any | .Boolean => empty.add cond (.Atom abi.ATOM_TRUE)
+      | .Atom id => if id != abi.ATOM_TRUE then ok { empty with feasible := false } else ok empty
+      | _ => ok { empty with feasible := false }
+    else
+      match fact with
+      | .Boolean => empty.add cond (.Atom abi.ATOM_FALSE)
+      | .Atom id => if id = abi.ATOM_TRUE then ok { empty with feasible := false } else ok empty
+      | _ => ok empty) = ok tested) :
+    tested.feasible = true ∧ ValidEdgeFacts reads tested := by
+  cases taken
+  · simp only [Bool.false_eq_true, ↓reduceIte] at checked
+    cases fact <;> first
+      | exact False.elim gammaCond
+      | exact edge_record_false enabled emptyFacts read checked
+      | rename_i id
+        change (if id = abi.ATOM_TRUE then ok { empty with feasible := false } else ok empty) = ok tested at checked
+        rw [ite_eq_right (branch_false_atom id gammaCond)] at checked
+        cases Result.ok_injective checked
+        exact ⟨enabled, emptyFacts⟩
+      | cases Result.ok_injective checked
+        exact ⟨enabled, emptyFacts⟩
+  · simp only [ite_true] at checked
+    cases fact <;> first
+      | exact False.elim gammaCond
+      | exact edge_record_true enabled emptyFacts read checked
+      | have same := branch_true_atom _ gammaCond
+        simp [same] at checked
+        subst tested
+        exact ⟨enabled, emptyFacts⟩
+
 /-- Real taken arms with no comparison relation keep a feasible, valid
 production edge fact table. This covers Boolean parameters and type tests. -/
 theorem taken_edge_without_relation {reads : ssa.ValId → FullVal → Prop}
@@ -70,27 +106,8 @@ theorem taken_edge_without_relation {reads : ssa.ValId → FullVal → Prop}
   obtain ⟨enabled, emptyFacts⟩ := edge_initial (reads := reads) built
   rw [bind_eq_ok] at run
   obtain ⟨tested, checked, run⟩ := run
-  have prior : tested.feasible = true ∧ ValidEdgeFacts reads tested := by
-    cases taken
-    · simp only [Bool.false_eq_true, ↓reduceIte] at checked
-      cases fact <;> first
-        | exact False.elim gammaCond
-        | exact edge_record_false enabled emptyFacts read checked
-        | rename_i id
-          change (if id = abi.ATOM_TRUE then ok { empty with feasible := false } else ok empty) = ok tested at checked
-          rw [ite_eq_right (branch_false_atom id gammaCond)] at checked
-          cases Result.ok_injective checked
-          exact ⟨enabled, emptyFacts⟩
-        | cases Result.ok_injective checked
-          exact ⟨enabled, emptyFacts⟩
-    · simp only [ite_true] at checked
-      cases fact <;> first
-        | exact False.elim gammaCond
-        | exact edge_record_true enabled emptyFacts read checked
-        | have same := branch_true_atom _ gammaCond
-          simp [same] at checked
-          subst tested
-          exact ⟨enabled, emptyFacts⟩
+  have prior := check_taken_boolean read gammaCond enabled emptyFacts
+    (tested := tested) (by cases fact <;> exact checked)
   rw [ite_eq_left prior.1, relation, bind_ok] at run
   cases Result.ok_injective run
   exact prior
@@ -119,27 +136,8 @@ theorem taken_equality_edge {reads : ssa.ValId → FullVal → Prop}
   obtain ⟨enabled, emptyFacts⟩ := edge_initial (reads := reads) built
   rw [bind_eq_ok] at run
   obtain ⟨tested, checked, run⟩ := run
-  have prior : tested.feasible = true ∧ ValidEdgeFacts reads tested := by
-    cases taken
-    · simp only [Bool.false_eq_true, ↓reduceIte] at checked
-      cases fact <;> first
-        | exact False.elim gammaCond
-        | exact edge_record_false enabled emptyFacts read checked
-        | rename_i id
-          change (if id = abi.ATOM_TRUE then ok { empty with feasible := false } else ok empty) = ok tested at checked
-          rw [ite_eq_right (branch_false_atom id gammaCond)] at checked
-          cases Result.ok_injective checked
-          exact ⟨enabled, emptyFacts⟩
-        | cases Result.ok_injective checked
-          exact ⟨enabled, emptyFacts⟩
-    · simp only [ite_true] at checked
-      cases fact <;> first
-        | exact False.elim gammaCond
-        | exact edge_record_true enabled emptyFacts read checked
-        | have same := branch_true_atom _ gammaCond
-          simp [same] at checked
-          subst tested
-          exact ⟨enabled, emptyFacts⟩
+  have prior := check_taken_boolean read gammaCond enabled emptyFacts
+    (tested := tested) (by cases fact <;> exact checked)
   rw [ite_eq_left prior.1, relation, bind_ok] at run
   rw [bind_eq_ok] at run
   obtain ⟨left, readLeft, run⟩ := run
@@ -233,27 +231,8 @@ theorem taken_ordered_edge {reads : ssa.ValId → FullVal → Prop}
   obtain ⟨enabled, emptyFacts⟩ := edge_initial (reads := reads) built
   rw [bind_eq_ok] at run
   obtain ⟨tested, checked, run⟩ := run
-  have prior : tested.feasible = true ∧ ValidEdgeFacts reads tested := by
-    cases taken
-    · simp only [Bool.false_eq_true, ↓reduceIte] at checked
-      cases fact <;> first
-        | exact False.elim gammaCond
-        | exact edge_record_false enabled emptyFacts read checked
-        | rename_i id
-          change (if id = abi.ATOM_TRUE then ok { empty with feasible := false } else ok empty) = ok tested at checked
-          rw [ite_eq_right (branch_false_atom id gammaCond)] at checked
-          cases Result.ok_injective checked
-          exact ⟨enabled, emptyFacts⟩
-        | cases Result.ok_injective checked
-          exact ⟨enabled, emptyFacts⟩
-    · simp only [ite_true] at checked
-      cases fact <;> first
-        | exact False.elim gammaCond
-        | exact edge_record_true enabled emptyFacts read checked
-        | have same := branch_true_atom _ gammaCond
-          simp [same] at checked
-          subst tested
-          exact ⟨enabled, emptyFacts⟩
+  have prior := check_taken_boolean read gammaCond enabled emptyFacts
+    (tested := tested) (by cases fact <;> exact checked)
   rw [ite_eq_left prior.1, relation, bind_ok] at run
   obtain ⟨leftOperand, rightOperand, lhs, rhs⟩ := hasValues
   have allowed : ¬ (x = y ∧ strict = true) := by
