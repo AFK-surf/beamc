@@ -51,12 +51,6 @@ private theorem peephole_push_frame {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
     PeepholeInstructionFrame f f before after :=
   ⟨rfl, List.prefix_refl _, ⟨_, (push_ok _ _ _ pushed).symm⟩⟩
 
-private theorem result_bind_ite {a b : Type} {test : Prop} [Decidable test]
-    (left right : Result a) (next : a → Result b) :
-    Std.bind (if test then left else right) next =
-      if test then Std.bind left next else Std.bind right next := by
-  split <;> rfl
-
 private theorem choose_arithmetic_keeps_function {f : ssa.SsaFunction}
     {facts : opt.facts.Facts} {op : U8} {temporary left right : ssa.ValId}
     {result : ssa.SsaFunction × opt.facts.Facts × ssa.SsaInstr}
@@ -97,8 +91,6 @@ theorem peephole_instruction_frame {f g : ssa.SsaFunction} {facts learned : opt.
     all_goals
       repeat' first
         | dsimp only at prepared
-        | simp only [Result.bind_tc_eq, Std.bind_assoc, bind_ok, Result.bind_tc_ok, result_bind_ite, lift,
-            ite_true, Bool.false_eq_true, ite_false] at prepared
         | (cases Result.ok_injective prepared; exact .refl _ _)
         | (cases Result.ok_injective prepared
            solve_by_elim [PeepholeInstructionFrame.trans])
