@@ -305,6 +305,28 @@ fn finish_branch(
     *current = Some(continuation.0);
 }
 
+fn finish_switch(
+    blocks: &mut [SsaBlock],
+    current: &mut Option<u32>,
+    val: ValId,
+    kind: SwitchKind,
+    cases: Vec<SwitchCase>,
+    default: BlockId,
+    default_args: Vec<ValId>,
+) {
+    terminate_block(
+        blocks,
+        current,
+        SsaTerm::Switch {
+            val,
+            kind,
+            cases,
+            default,
+            default_args,
+        },
+    );
+}
+
 enum TermConstant {
     Small(i64),
     Atom(u32),
@@ -359,10 +381,113 @@ fn cons_element_instr(dst: ValId, list: ValId, head: bool) -> SsaInstr {
     }
 }
 
+#[allow(
+    clippy::vec_init_then_push,
+    reason = "Aeneas models Vec::push without the boxed array used by vec![value]"
+)]
+fn result_primitive(
+    dst: ValId,
+    op: PrimOp,
+    args: Vec<ValId>,
+    fail: Option<BlockId>,
+) -> SsaInstr {
+    let mut dsts = Vec::with_capacity(1);
+    dsts.push(dst);
+    SsaInstr::Prim {
+        dsts,
+        op,
+        args,
+        fail,
+    }
+}
+
+fn effect_primitive(op: PrimOp, args: Vec<ValId>, fail: Option<BlockId>) -> SsaInstr {
+    SsaInstr::Prim {
+        dsts: Vec::new(),
+        op,
+        args,
+        fail,
+    }
+}
+
+enum ArithmeticOp {
+    Add,
+    Sub,
+    Mul,
+}
+
+fn bif_instr(
+    dst: ValId,
+    mod_atom: u32,
+    fun_atom: u32,
+    args: Vec<ValId>,
+    exc: Option<BlockId>,
+    arithmetic: Option<ArithmeticOp>,
+) -> SsaInstr {
+    match arithmetic {
+        Some(ArithmeticOp::Add) => SsaInstr::Add {
+            dst,
+            lhs: args[0],
+            rhs: args[1],
+            overflow: None,
+        },
+        Some(ArithmeticOp::Sub) => SsaInstr::Sub {
+            dst,
+            lhs: args[0],
+            rhs: args[1],
+            overflow: None,
+        },
+        Some(ArithmeticOp::Mul) => SsaInstr::Mul {
+            dst,
+            lhs: args[0],
+            rhs: args[1],
+            overflow: None,
+        },
+        None => SsaInstr::CallBif {
+            dst,
+            mod_atom,
+            fun_atom,
+            args,
+            exc,
+        },
+    }
+}
+
+fn make_fun_instr(dst: ValId, callee: FuncId, free: Vec<ValId>) -> SsaInstr {
+    SsaInstr::MakeFun { dst, callee, free }
+}
+
+fn send_instr(dst: ValId, pid: ValId, msg: ValId) -> SsaInstr {
+    SsaInstr::Send {
+        dst,
+        pid,
+        msg,
+        move_unique: false,
+    }
+}
+
+fn receive_peek_instr(dst: ValId, has_msg: ValId) -> SsaInstr {
+    SsaInstr::RecvPeek { dst, has_msg }
+}
+
+fn receive_wait_instr(timeout: Option<ValId>, timeout_bb: Option<BlockId>) -> SsaInstr {
+    SsaInstr::RecvWait { timeout, timeout_bb }
+}
+
+fn finish_raise(
+    blocks: &mut [SsaBlock],
+    current: &mut Option<u32>,
+    class: u64,
+    reason: ValId,
+) {
+    terminate_block(blocks, current, SsaTerm::Raise { class, reason });
+}
+
 enum CallTarget {
     Direct(FuncId),
     Import { mod_atom: u32, fun_atom: u32 },
     Apply { mod_val: ValId, fun_val: ValId },
+    Closure(ValId),
 }
 
 #[allow(
@@ -400,6 +525,12 @@ fn call_instr(
             args,
             exc,
         },
+        CallTarget::Closure(fun_val) => SsaInstr::CallFun {
+            dst,
+            fun_val,
+            args,
+            exc,
+        },
     }
 }
 
@@ -421,6 +552,7 @@ fn finish_tail_call(
             fun_val,
             args,
         },
+        CallTarget::Closure(fun_val) => SsaTerm::TailCallFun { fun_val, args },
     };
     terminate_block(blocks, current, term);
 }
@@ -1807,22 +1939,12 @@ impl<'a, 'p> FnLift<'a, 'p> {
 
     fn prim1(&mut self, op: PrimOp, args: Vec<ValId>, t: ValType, fail: Option<BlockId>) -> ValId {
         let d = self.new_val(t);
-        self.emit(SsaInstr::Prim {
-            dsts: alloc::vec![d],
-            op,
-            args,
-            fail,
-        });
+        self.emit(result_primitive(d, op, args, fail));
         d
     }
 
     fn prim0(&mut self, op: PrimOp, args: Vec<ValId>, fail: Option<BlockId>) {
-        self.emit(SsaInstr::Prim {
-            dsts: Vec::new(),
-            op,
-            args,
-            fail,
-        });
+        self.emit(effect_primitive(op, args, fail));
     }
 
     fn clobber_x(&mut self) {
@@ -1948,10 +2070,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
                 );
                 self.terminate(SsaTerm::Unreachable);
             }
-            None => self.terminate(SsaTerm::Raise {
-                class: abi::EXC_ERROR,
-                reason,
-            }),
+            None => finish_raise(&mut self.blocks, &mut self.cur, abi::EXC_ERROR, reason),
         }
         Ok(())
     }
@@ -2291,10 +2410,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
             OP_NIF_START => self.lift_nif_start(idx)?,
             OP_FUNC_INFO => {
                 let r = self.const_atom_g(abi::ATOM_FUNCTION_CLAUSE);
-                self.terminate(SsaTerm::Raise {
-                    class: abi::EXC_ERROR,
-                    reason: r,
-                });
+                finish_raise(&mut self.blocks, &mut self.cur, abi::EXC_ERROR, r);
             }
             OP_CALL => {
                 let n = uval(&a[0]) as u32;
@@ -2413,12 +2529,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
                 let exc = self.exc_edge(idx)?;
                 let d = self.new_val(ValType::Term);
                 match exc {
-                    None => self.emit(SsaInstr::Send {
-                        dst: d,
-                        pid,
-                        msg,
-                        move_unique: false,
-                    }),
+                    None => self.emit(send_instr(d, pid, msg)),
                     Some(_) => {
                         let mod_atom = self.ctx.extra[XA_ERLANG];
                         let fun_atom = self.ctx.extra[XA_SEND];
@@ -2439,10 +2550,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
             OP_LOOP_REC => {
                 let msg = self.new_val(ValType::Term);
                 let has = self.new_val(ValType::Bool);
-                self.emit(SsaInstr::RecvPeek {
-                    dst: msg,
-                    has_msg: has,
-                });
+                self.emit(receive_peek_instr(msg, has));
                 self.branch_on(has, label_of(&a[0]), idx)?;
                 self.write(&a[1], msg, idx)?;
             }
@@ -2452,10 +2560,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
                 self.terminate(SsaTerm::Jump { target: t, args });
             }
             OP_WAIT => {
-                self.emit(SsaInstr::RecvWait {
-                    timeout: None,
-                    timeout_bb: None,
-                });
+                self.emit(receive_wait_instr(None, None));
                 let (t, args) = self.target(label_of(&a[0]), idx)?;
                 self.terminate(SsaTerm::Jump { target: t, args });
             }
@@ -2466,10 +2571,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
                 let exc = self.exc_edge(idx)?;
                 self.prim0(PrimOp::CheckTimeout, alloc::vec![tv], exc);
                 let cont = self.new_block();
-                self.emit(SsaInstr::RecvWait {
-                    timeout: Some(tv),
-                    timeout_bb: Some(BlockId(cont)),
-                });
+                self.emit(receive_wait_instr(Some(tv), Some(BlockId(cont))));
                 let (t, args) = self.target(label_of(&a[0]), idx)?;
                 self.terminate(SsaTerm::Jump { target: t, args });
                 self.cur = Some(cont);
@@ -2706,17 +2808,12 @@ impl<'a, 'p> FnLift<'a, 'p> {
                 let args = self.x_args(n, idx)?;
                 let tail = self.tail_after(idx, b);
                 if tail > 0 {
-                    self.terminate(SsaTerm::TailCallFun { fun_val: f, args });
+                    finish_tail_call(&mut self.blocks, &mut self.cur, CallTarget::Closure(f), args);
                     consumed = tail;
                 } else {
                     let exc = self.exc_edge(idx)?;
                     let d = self.new_val(ValType::Term);
-                    self.emit(SsaInstr::CallFun {
-                        dst: d,
-                        fun_val: f,
-                        args,
-                        exc,
-                    });
+                    self.emit(call_instr(d, CallTarget::Closure(f), args, exc));
                     self.clobber_x();
                     self.regs[0] = Some(d);
                 }
@@ -2757,11 +2854,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
                     return Err(self.err("make_fun3 environment size differs from FunT", idx));
                 }
                 let d = self.new_val(ValType::Term);
-                self.emit(SsaInstr::MakeFun {
-                    dst: d,
-                    callee,
-                    free,
-                });
+                self.emit(make_fun_instr(d, callee, free));
                 self.write(&a[1], d, idx)?;
             }
             OP_FMOVE => {
@@ -3180,47 +3273,18 @@ impl<'a, 'p> FnLift<'a, 'p> {
         let d = self.new_val(ValType::Term);
         // Full Erlang arithmetic on terms (contract: Term + overflow None) when no local
         // handler / fail label needs the failure edge.
-        let mut arith = 0;
-        if exc.is_none() && args.len() == 2 && mod_atom == self.ctx.extra[XA_ERLANG] {
+        let arithmetic = if exc.is_none() && args.len() == 2 && mod_atom == self.ctx.extra[XA_ERLANG] {
             let name: &str = &self.ctx.atoms.names[fun_atom as usize];
-            arith = if name == "+" {
-                1
-            } else if name == "-" {
-                2
-            } else if name == "*" {
-                3
-            } else {
-                0
-            };
-        }
-        let ins = match arith {
-            1 => SsaInstr::Add {
-                dst: d,
-                lhs: args[0],
-                rhs: args[1],
-                overflow: None,
-            },
-            2 => SsaInstr::Sub {
-                dst: d,
-                lhs: args[0],
-                rhs: args[1],
-                overflow: None,
-            },
-            3 => SsaInstr::Mul {
-                dst: d,
-                lhs: args[0],
-                rhs: args[1],
-                overflow: None,
-            },
-            _ => SsaInstr::CallBif {
-                dst: d,
-                mod_atom,
-                fun_atom,
-                args,
-                exc,
-            },
+            match name {
+                "+" => Some(ArithmeticOp::Add),
+                "-" => Some(ArithmeticOp::Sub),
+                "*" => Some(ArithmeticOp::Mul),
+                _ => None,
+            }
+        } else {
+            None
         };
-        self.emit(ins);
+        self.emit(bif_instr(d, mod_atom, fun_atom, args, exc, arithmetic));
         self.write(dst, d, at)
     }
 
@@ -3257,13 +3321,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
             } else {
                 SwitchKind::Exact
             };
-            self.terminate(SsaTerm::Switch {
-                val: v,
-                kind,
-                cases,
-                default: db,
-                default_args: dargs,
-            });
+            finish_switch(&mut self.blocks, &mut self.cur, v, kind, cases, db, dargs);
             return Ok(());
         }
         // Fallback: compare chain (keys that are not small integers or atoms).
