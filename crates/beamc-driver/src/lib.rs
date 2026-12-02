@@ -9,6 +9,7 @@ pub mod link;
 mod module_reflection;
 pub mod obj_elf;
 mod obj_literals;
+mod obj_pcln;
 pub mod obj_macho;
 mod otp_boot;
 pub mod pipeline;

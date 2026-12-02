@@ -9,6 +9,7 @@
 //! functions are resolved by the encoder, so the linker must keep `__text` contiguous.
 
 use crate::obj_literals::LiteralStream;
+use crate::obj_pcln::PackedPcln;
 use beamc_core::encode::{CompiledProgram, RelocKind, SymSection};
 use beamc_core::Target;
 
@@ -70,7 +71,9 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     }
     let literal_stream = LiteralStream::compress(p);
     let stream = literal_stream.as_ref();
-    let rodata_len = LiteralStream::rodata_len(stream, p);
+    let packed_pcln = PackedPcln::compress(p);
+    let pcln = packed_pcln.as_ref();
+    let rodata_len = LiteralStream::rodata_len(stream, pcln, p);
     // Section addresses (object-file virtual layout starts at 0).
     let text_addr = 0usize;
     let const_addr = align_up(text_addr + p.text.len(), 8);
@@ -105,7 +108,7 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
             raw: d.name.as_str(),
             ty: if d.global { N_SECT | N_EXT } else { N_SECT },
             sect: sect_ord(d.section),
-            value: (sect_addr(d.section) + LiteralStream::symbol_offset(stream, d) as usize) as u64,
+            value: (sect_addr(d.section) + LiteralStream::symbol_offset(stream, pcln, d) as usize) as u64,
         };
         if d.global {
             extdefs.push(s);
@@ -349,7 +352,7 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     out.resize(fileoff, 0);
     out.extend_from_slice(&text);
     out.resize(fileoff + const_addr, 0);
-    LiteralStream::write_rodata(stream, &p.rodata, &mut out);
+    LiteralStream::write_rodata(stream, pcln, &p.rodata, &mut out);
     out.resize(fileoff + data_addr, 0);
     LiteralStream::write_relro(stream, &relro, &mut out);
     out.resize(reloc_text_off, 0);

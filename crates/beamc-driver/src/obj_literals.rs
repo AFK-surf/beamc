@@ -12,6 +12,8 @@ use beamc_core::abi_names::tables::{
 use beamc_core::encode::{CompiledProgram, DefinedSymbol, RelocKind, SymSection};
 use flate2::{write::ZlibEncoder, Compression};
 
+use crate::obj_pcln::PackedPcln;
+
 const MIN_SAVING: usize = 1024;
 
 pub(crate) struct LiteralStream {
@@ -100,25 +102,51 @@ impl LiteralStream {
         })
     }
 
-    pub(crate) fn rodata_len(stream: Option<&Self>, p: &CompiledProgram) -> usize {
-        p.rodata.len() - stream.map_or(0, |s| s.saved)
+    pub(crate) fn rodata_len(
+        stream: Option<&Self>,
+        pcln: Option<&PackedPcln>,
+        p: &CompiledProgram,
+    ) -> usize {
+        let len = p.rodata.len() - stream.map_or(0, |s| s.saved);
+        pcln.map_or(len, |p| p.rodata_len(len))
     }
 
-    pub(crate) fn symbol_offset(stream: Option<&Self>, symbol: &DefinedSymbol) -> u32 {
+    pub(crate) fn symbol_offset(
+        stream: Option<&Self>,
+        pcln: Option<&PackedPcln>,
+        symbol: &DefinedSymbol,
+    ) -> u32 {
+        if symbol.section != SymSection::Rodata {
+            return symbol.offset;
+        }
+        let offset = symbol.offset as usize;
+        let shifted = pcln.map_or(offset, |p| p.shift(offset));
         if let Some(s) = stream {
-            if symbol.section == SymSection::Rodata && symbol.offset as usize >= s.record {
-                return symbol.offset - s.saved as u32;
+            if offset >= s.record {
+                return (shifted - s.saved) as u32;
             }
         }
-        symbol.offset
+        shifted as u32
     }
 
-    pub(crate) fn write_rodata(stream: Option<&Self>, rodata: &[u8], out: &mut Vec<u8>) {
+    pub(crate) fn write_rodata(
+        stream: Option<&Self>,
+        pcln: Option<&PackedPcln>,
+        rodata: &[u8],
+        out: &mut Vec<u8>,
+    ) {
+        let section_start = out.len();
+        let before_literals = stream.map_or(rodata.len(), |s| s.start);
+        let prefix = &rodata[..before_literals];
+        if let Some(p) = pcln {
+            p.write_prefix(prefix, out);
+        } else {
+            out.extend_from_slice(prefix);
+        }
         if let Some(s) = stream {
-            let section_start = out.len();
-            out.extend_from_slice(&rodata[..s.start]);
             out.extend_from_slice(&s.compressed);
-            let new_record = section_start + s.record - s.saved;
+            let record = pcln.map_or(s.record, |p| p.shift(s.record));
+            let new_record = section_start + record - s.saved;
             out.resize(new_record, 0);
             out.extend_from_slice(&rodata[s.record..]);
             put_u32(
@@ -127,10 +155,12 @@ impl LiteralStream {
                 PACKED_LITERAL_DEFLATE_TABLE,
             );
             if let Some((marker, value)) = s.reflection {
+                let marker = pcln.map_or(marker, |p| p.shift(marker));
                 put_u32(out, section_start + marker, value);
             }
-        } else {
-            out.extend_from_slice(rodata);
+        }
+        if let Some(p) = pcln {
+            p.write_payload(section_start, out);
         }
     }
 
@@ -216,17 +246,17 @@ mod tests {
         let p = program(&encoded);
         let stream = LiteralStream::compress(&p).expect("compressible stream");
         let mut rodata = Vec::new();
-        LiteralStream::write_rodata(Some(&stream), &p.rodata, &mut rodata);
-        assert_eq!(rodata.len(), LiteralStream::rodata_len(Some(&stream), &p));
+        LiteralStream::write_rodata(Some(&stream), None, &p.rodata, &mut rodata);
+        assert_eq!(rodata.len(), LiteralStream::rodata_len(Some(&stream), None, &p));
         assert_eq!(rodata[..16], p.rodata[..16]);
-        let record = LiteralStream::symbol_offset(Some(&stream), &p.symbols[1]) as usize;
+        let record = LiteralStream::symbol_offset(Some(&stream), None, &p.symbols[1]) as usize;
         assert!(record.is_multiple_of(8));
         assert_eq!(
             u32_at(&rodata, record + offset_of!(TableHeader, extra)),
             Some(PACKED_LITERAL_DEFLATE_TABLE)
         );
         assert_eq!(
-            LiteralStream::symbol_offset(Some(&stream), &p.symbols[0]),
+            LiteralStream::symbol_offset(Some(&stream), None, &p.symbols[0]),
             8
         );
         let mut relro = Vec::new();
