@@ -733,6 +733,31 @@ mod fake_compiled {
 
     const X0: usize = abi::CTX_OFF_X_REGS as usize;
     const X1: usize = abi::CTX_OFF_X_REGS as usize + 8;
+    /// Adapts the x-entry arguments [closure, tagged arity] to the compiled resolver ABI.
+    #[unsafe(naked)]
+    pub extern "C" fn resolve_fun_probe(_ctx: *mut ProcessCtx) -> u64 {
+        #[cfg(target_arch = "x86_64")]
+        core::arch::naked_asm!(
+            "mov rsi, [rdi + {x0}]",
+            "mov rdx, [rdi + {x1}]",
+            "sar rdx, {small_shift}",
+            "jmp {thunk}",
+            x0 = const X0, x1 = const X1,
+            small_shift = const abi::SMALL_SHIFT,
+            thunk = sym beamrt::asm_ctx::beamrt_apply_fun_thunk,
+        );
+        #[cfg(target_arch = "aarch64")]
+        core::arch::naked_asm!(
+            "ldr x1, [x0, #{x0}]",
+            "ldr x2, [x0, #{x1}]",
+            "asr x2, x2, #{small_shift}",
+            "b {thunk}",
+            x0 = const X0, x1 = const X1,
+            small_shift = const abi::SMALL_SHIFT,
+            thunk = sym beamrt::asm_ctx::beamrt_apply_fun_thunk,
+        );
+    }
+
     #[cfg(target_arch = "x86_64")]
     pub const FRAME: u16 = 24;
     #[cfg(target_arch = "aarch64")]
@@ -1109,6 +1134,95 @@ impl OwnedTermHelper {
     fn atom(s: &str) -> Eterm {
         a(s)
     }
+}
+
+#[test]
+fn compiled_resolver_uses_inline_x_slots_for_local_closures() {
+    use beamrt::asm_ctx::beamrt_call_xentry;
+    use beamrt::exports::fun_entry;
+
+    let r = run(|p| {
+        let probe = fake_compiled::resolve_fun_probe as *const () as usize;
+        let target = fake_compiled::add_free as *const () as usize;
+        for nfree in [0, 1, 2, 4, 14] {
+            let captures: Vec<_> = (0..nfree).map(|i| p.tuple(&[Eterm::small(i)])).collect();
+            let fun = heap::make_fun(p.process(), fun_entry(target, 2, nfree as u32), &captures);
+            let root = p.push_root(fun);
+            p.gc(true);
+            let fun = p.root(root);
+            p.set_x(0, fun);
+            p.set_x(1, Eterm::small(2));
+            p.process().ctx.saved_pc = 0;
+            let entry = unsafe { beamrt_call_xentry(p.process().ctx_ptr(), probe) };
+            assert_eq!(entry as usize, target);
+            assert_eq!(p.process().ctx.saved_pc, 0, "resolver must stay on the process stack");
+            assert_eq!(p.x(0), fun);
+            assert_eq!(p.x(1), Eterm::small(2));
+            for i in 0..nfree {
+                assert_eq!(p.x(i as usize + 2).tuple_elems(), &[Eterm::small(i)]);
+            }
+            let _ = p.pop_root();
+        }
+    });
+    assert_eq!(r, "normal");
+}
+
+#[test]
+fn compiled_resolver_falls_back_for_missing_code_and_other_fun_shapes() {
+    use beamc_core::abi;
+    use beamrt::asm_ctx::beamrt_call_xentry;
+    use beamrt::dist::etf;
+    use beamrt::exports::{fun_entry, xret_addr};
+    use beamrt::nif::heap::{self as nh, Heap as NHeap};
+    use beamrt::nif_bridge::from_nif;
+
+    let r = run(|p| {
+        let probe = fake_compiled::resolve_fun_probe as *const () as usize;
+        let target = fake_compiled::add_free as *const () as usize;
+        let resolve = |p: &mut Proc, fun: Eterm, arity: i64| {
+            p.set_x(0, fun);
+            p.set_x(1, Eterm::small(arity));
+            let ctx = &mut p.process().ctx;
+            ctx.exc_class = abi::EXC_NONE;
+            ctx.saved_pc = 0;
+            let entry = unsafe { beamrt_call_xentry(ctx, probe) };
+            assert_ne!(ctx.saved_pc, 0, "slow path must install a stack-walk anchor");
+            ctx.saved_pc = 0;
+            entry as usize
+        };
+        let wrong = heap::make_fun(p.process(), fun_entry(target, 2, 0), &[]);
+        assert_eq!(resolve(p, wrong, 1), 0);
+        assert!(format!("{}", Eterm(p.process().ctx.exc_reason)).starts_with("{badarity,"));
+
+        assert_eq!(resolve(p, a("not_a_fun"), 1), 0);
+        assert_eq!(format!("{}", Eterm(p.process().ctx.exc_reason)), "{badfun,not_a_fun}");
+
+        let overflow = [Eterm::small(7); abi::CTX_X_REG_COUNT - 1];
+        let fun = heap::make_fun(p.process(), fun_entry(target, 2, overflow.len() as u32), &overflow);
+        assert_eq!(resolve(p, fun, 2), target);
+        assert_eq!(p.x(abi::CTX_X_REG_COUNT), Eterm::small(7));
+
+        let external = heap::make_export(p.process(), a("erlang"), a("is_atom"), 1);
+        assert_eq!(resolve(p, external, 1), xret_addr());
+
+        let mut wire = NHeap::new();
+        let remote = wire.fun(
+            1,
+            [0x7a; 16],
+            1,
+            a("missing_fun_code").0,
+            nh::small(1),
+            nh::small(987),
+            nh::local_pid(1),
+            &[nh::small(67)],
+        );
+        let bytes = etf::encode(remote).expect("encode a remote fun");
+        let decoded = etf::decode(&bytes, &mut wire).expect("decode an unavailable remote fun");
+        let fun = from_nif(decoded, p.process());
+        assert_eq!(resolve(p, fun, 1), 0);
+        assert_eq!(p.x(1), Eterm::small(67), "existing null-entry resolution copied captures");
+    });
+    assert_eq!(r, "normal");
 }
 
 #[test]
