@@ -41,6 +41,8 @@ structure PeepholeRowCoordinates (run : PeepholeExecution input output fi initia
     ∃ state : PeepholeRowState, ∀ {column chunk}, chunks[column]? = some chunk →
       PeepholeChunkAt input.literals.deref fi original.instrs 0#usize state column
         ((chunks.take column).flatten) chunk
+  unvisited : (∀ id : U32, id.val = row → id ∈ run.cfg.rpo.val → False) →
+    chunks = original.instrs.val.map fun instruction => [instruction]
 
 private theorem PeepholeExecution.row_coordinates (run : PeepholeExecution input output fi initial final)
     {row : Nat} {block : ssa.SsaBlock} (found : run.original.blocks.val[row]? = some block) :
@@ -51,7 +53,8 @@ private theorem PeepholeExecution.row_coordinates (run : PeepholeExecution input
     obtain ⟨state, staged, target, chunks, stagedAt, targetAt, rewrites, count, contents, sites⟩ :=
       run.row_emission found inOrder
     exact ⟨chunks, count, ⟨staged, target, stagedAt, targetAt, contents, rewrites⟩,
-      fun _ _ _ => ⟨state, sites⟩⟩
+      (fun _ _ _ => ⟨state, sites⟩),
+      fun impossible => (impossible id rfl inOrder).elim⟩
   · obtain ⟨origins, sweep⟩ := peephole_blocks (initial := ⟨initial, run.original, run.initialState⟩)
       (by simp) run.rows
     have same := sweep.outside_rpo (row := row) (fun id member eq => listed ⟨id, eq, member⟩)
@@ -59,7 +62,7 @@ private theorem PeepholeExecution.row_coordinates (run : PeepholeExecution input
     obtain ⟨target, atTarget, rewritten⟩ := run.final_code atStage
     exact ⟨block.instrs.val.map fun instruction => [instruction], List.length_map _,
       ⟨block, target, atStage, atTarget, (flatten_singletons _).symm, rewritten⟩,
-      fun id atRow member => False.elim (listed ⟨id, atRow, member⟩)⟩
+      (fun id atRow member => False.elim (listed ⟨id, atRow, member⟩)), fun _ => rfl⟩
 
 /-- One emitted segment for every original instruction, before and after
 the exact substitution performed by Peephole. -/
