@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.All12.Decode
+import BeamcProofs.Opt.FullPassSound.Gvn.PreemptionCounterexample
 import BeamcProofs.Sim.EndToEnd.FullTrace
 
 namespace BeamcProofs.Opt.FullPassSound
@@ -68,7 +69,7 @@ theorem ByteProgramPipelineSound.selected_native_finite_bounded
     (∃ sourceEntry, call.entry (compile source) = some sourceEntry ∧
       ObservableTraceRefines (SelectedTrace selected.group selected.stops native)
         (byteTraces link bytes runtime (State.initial sourceEntry process call.args))) ∧
-      Nonempty (PreemptionCertificate (ssaLocalStep runtime target)) ∧
+      Nonempty (PreemptionCertificate (reachableLocalStep runtime target)) ∧
       ∀ n before trace after, EventReductionRun reds costs n before trace after →
         Event.evYield ∉ trace → n ≤ redsNat (reds.counter before) * (R + 1) + R :=
   ⟨sound.selected_native_finite selected call process linked valid entry initial,
@@ -157,6 +158,47 @@ theorem ByteProgramPipelineSound.selected_native_infinite
   exact ⟨sourceEntry, sourceStates, sourceEvents, original, run,
     fun visible => (sourcePrefixes visible).trans (nativePrefixes visible)⟩
 
+/-- One exported call supplies the source entry for finite traces, infinite
+executions, and the two scheduling bounds of the linked optimizer output. -/
+theorem ByteProgramPipelineSound.selected_native_refines
+    {link bytes} {runtime : Runtime World} {source : FullBeam.Program} {target : FullSsa.Program}
+    (sound : ByteProgramPipelineSound link bytes runtime source target)
+    {isa : Mach.LTS} {abi : EventABI isa.St World} {reds : RedsBackend isa.St} {costs layout}
+    (selected : TraceSelection isa abi runtime reds costs
+      (Sim.SsaToMach.FullTrace.step runtime target layout))
+    (call : ExportedCall) (process : Process World)
+    (linked : target.RuntimeLinked runtime) (valid : call.ValidFor target)
+    {targetEntry : Point} (entry : call.entry target = some targetEntry)
+    {native} (initial : selected.represents (State.initial targetEntry process call.args) native) :
+    ∃ sourceEntry, call.entry (compile source) = some sourceEntry ∧
+      ObservableTraceRefines (SelectedTrace selected.group selected.stops native)
+        (byteTraces link bytes runtime (State.initial sourceEntry process call.args)) ∧
+      (∀ (nativeStates : Nat → EventState isa.St World) (nativeEvents : Nat → Trace),
+        nativeStates 0 = native →
+        (∀ n, selected.group (nativeStates n) (nativeEvents n) (nativeStates (n + 1))) →
+        ∃ sourceStates sourceEvents,
+          byteInfinite link bytes runtime (State.initial sourceEntry process call.args)
+            sourceStates sourceEvents ∧
+          ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix nativeEvents visible) ∧
+      (PreemptionCertificate (beamLocalStep runtime source) →
+        Nonempty (PreemptionCertificate (reachableLocalStep runtime target))) ∧
+      (∀ R, (∀ pc cost, costs pc = some cost → 1 ≤ cost) →
+        Mach.ReductionCertificate (reds.machine costs) R →
+        ∀ n before trace after, EventReductionRun reds costs n before trace after →
+          Event.evYield ∉ trace → n ≤ redsNat (reds.counter before) * (R + 1) + R) := by
+  obtain ⟨sourceEntry, starts, refines⟩ :=
+    sound.selected_native_finite selected call process linked valid entry initial
+  refine ⟨sourceEntry, starts, refines, ?_, ?_, ?_⟩
+  · intro nativeStates nativeEvents atStart groups
+    obtain ⟨original, sourceStates, sourceEvents, originalEntry, runs, prefixes⟩ :=
+      sound.selected_native_infinite selected call process linked valid entry initial
+        nativeStates nativeEvents atStart groups
+    have samePoint := Option.some.inj (originalEntry.symm.trans starts)
+    exact ⟨sourceStates, sourceEvents, samePoint ▸ runs, prefixes⟩
+  · exact sound.preemption (FullSsa.Program.runtimeLinked_of_atoms sound.atoms.symm linked)
+  · intro R positive nativeCert n before trace after run noYield
+    exact run.bounded noYield positive nativeCert
+
 /-- Connect an extracted byte decode and the selected optimized output
 to the backend relation used by both native architectures. The chosen
 source export is shared by the finite and infinite replay guarantees. -/
@@ -184,7 +226,7 @@ theorem beam_bytes_to_selected_native_refines
             sourceStates sourceEvents ∧
           ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix nativeEvents visible) ∧
       (PreemptionCertificate (beamLocalStep runtime source) →
-        Nonempty (PreemptionCertificate (ssaLocalStep runtime target))) ∧
+        Nonempty (PreemptionCertificate (reachableLocalStep runtime target))) ∧
       (∀ R, (∀ pc cost, costs pc = some cost → 1 ≤ cost) →
         Mach.ReductionCertificate (reds.machine costs) R →
         ∀ n before trace after, EventReductionRun reds costs n before trace after →
@@ -194,17 +236,8 @@ theorem beam_bytes_to_selected_native_refines
   have same := Result.ok_injective (fromBytes.symm.trans optimized)
   have targetEq := Option.some.inj (core.result.Result.Ok.inj same)
   subst target
-  obtain ⟨sourceEntry, starts, refines⟩ :=
-    sound.selected_native_finite selected call process linked valid entry initial
-  refine ⟨source, sourceEntry, byteProgram, starts, refines, ?_, ?_, ?_⟩
-  · intro nativeStates nativeEvents atStart groups
-    obtain ⟨original, sourceStates, sourceEvents, originalEntry, runs, prefixes⟩ :=
-      sound.selected_native_infinite selected call process linked valid entry initial
-        nativeStates nativeEvents atStart groups
-    have samePoint := Option.some.inj (originalEntry.symm.trans starts)
-    exact ⟨sourceStates, sourceEvents, samePoint ▸ runs, prefixes⟩
-  · exact sound.preemption (FullSsa.Program.runtimeLinked_of_atoms sound.atoms.symm linked)
-  · intro R positive nativeCert n before trace after run noYield
-    exact run.bounded noYield positive nativeCert
+  obtain ⟨sourceEntry, replay⟩ :=
+    sound.selected_native_refines selected call process linked valid entry initial
+  exact ⟨source, sourceEntry, byteProgram, replay⟩
 
 end BeamcProofs.Opt.FullPassSound

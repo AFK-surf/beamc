@@ -32,18 +32,20 @@ does not affect the suffix still to be traversed. -/
 theorem production_compacts_instruction_suffix
     {gone : alloc.vec.Vec (alloc.vec.Vec Bool)} {block start : Std.Usize}
     {marks : alloc.vec.Vec Bool} {old accumulated output : alloc.vec.Vec ssa.SsaInstr}
-    (marksAtBlock : gone.val[block.val]? = some marks)
+    (marksAtBlock : gone.val[block.val]? = some marks) (startInside : start.val ≤ marks.val.length)
     (actual : opt.gvn.gvn_loop3_loop0 gone block old accumulated start = ok output) :
-    output.val = accumulated.val ++ retainedSuffix marks.val start.val old.val := by
+    output.val = accumulated.val ++ retainedSuffix marks.val start.val old.val ∧
+      old.val.length ≤ marks.val.length := by
   let finish := accumulated.val ++ retainedSuffix marks.val start.val old.val
   unfold opt.gvn.gvn_loop3_loop0 at actual
   refine Extracted.loop_partial
     (fun (remaining, copied, index) => opt.gvn.gvn_loop3_loop0.body gone block remaining copied index)
     (fun (remaining, copied, index) =>
-      copied.val ++ retainedSuffix marks.val index.val remaining.val = finish)
-    (fun copied => copied.val = finish) ?_ _ rfl _ actual
-  rintro ⟨remaining, copied, index⟩ earlier
-  change copied.val ++ retainedSuffix marks.val index.val remaining.val = finish at earlier
+      (copied.val ++ retainedSuffix marks.val index.val remaining.val = finish) ∧
+        remaining.val.length = old.val.length ∧ index.val ≤ marks.val.length)
+    (fun copied => copied.val = finish ∧ old.val.length ≤ marks.val.length)
+    ?_ _ ⟨rfl, rfl, startInside⟩ _ actual
+  rintro ⟨remaining, copied, index⟩ ⟨earlier, length, width⟩
   constructor
   · intro result step
     simp only [opt.gvn.gvn_loop3_loop0.body] at step
@@ -53,6 +55,7 @@ theorem production_compacts_instruction_suffix
       simp at step
       subst result
       have last : remaining.val.length ≤ index.val := Nat.le_of_not_gt (by simpa using exhausted)
+      refine ⟨?_, (length.symm.trans_le last).trans width⟩
       simpa [retainedSuffix, List.drop_eq_nil_of_le last, Compaction.compact] using earlier
   · intro result step
     simp only [opt.gvn.gvn_loop3_loop0.body] at step
@@ -84,7 +87,9 @@ theorem production_compacts_instruction_suffix
       | true =>
         simp at modify splitCode
         obtain ⟨rfl, rfl⟩ := modify
-        simpa [nextIndex, splitCode] using earlier
+        refine ⟨?_, length, ?_⟩
+        · simpa [nextIndex, splitCode] using earlier
+        · exact nextIndex.symm ▸ Nat.succ_le_of_lt flagIndex
       | false =>
         simp only [Bool.false_eq_true, ite_false] at modify splitCode
         rw [bind_eq_ok] at modify
@@ -95,11 +100,13 @@ theorem production_compacts_instruction_suffix
         obtain ⟨pushed, append, modify⟩ := modify
         have pushedValues := push_ok _ _ _ append
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective modify)
-        simp only [nextIndex, retainedSuffix, alloc.vec.Vec.set_val_eq,
-          List.drop_set_of_lt (Nat.lt_succ_self _), pushedValues, List.append_assoc, List.singleton_append,
-          instructionAt]
-        rw [splitCode] at earlier
-        exact earlier
+        refine ⟨?_, ?_, nextIndex.symm ▸ Nat.succ_le_of_lt flagIndex⟩
+        · simp only [nextIndex, retainedSuffix, alloc.vec.Vec.set_val_eq,
+            List.drop_set_of_lt (Nat.lt_succ_self _), pushedValues, List.append_assoc, List.singleton_append,
+            instructionAt]
+          rw [splitCode] at earlier
+          exact earlier
+        · simpa only [alloc.vec.Vec.set_val_eq, List.length_set] using length
     · simp at step
 
 /-- In a block with a deletion bitmap, the compiler compacts the
@@ -112,7 +119,7 @@ theorem production_compacts_block {gone : alloc.vec.Vec (alloc.vec.Vec Bool)}
     ∃ original instructions, blocks.val[block.val]? = some original ∧
       instructions.val = retainedSuffix marks.val 0 original.instrs.val ∧
       compacted = blocks.set block { original with instrs := instructions } ∧
-      next.val = block.val + 1 := by
+      next.val = block.val + 1 ∧ original.instrs.val.length ≤ marks.val.length := by
   obtain ⟨inRange, _⟩ := List.getElem?_eq_some_iff.mp marksAtBlock
   have step : block < gone.len := by simpa using inRange
   simp only [opt.gvn.gvn_loop3.body, ite_eq_left step] at actual
@@ -134,7 +141,8 @@ theorem production_compacts_block {gone : alloc.vec.Vec (alloc.vec.Vec Bool)}
   change Std.bind (opt.gvn.gvn_loop3_loop0 gone block original.instrs initial 0#usize) _ = _ at actual
   rw [bind_eq_ok] at actual
   obtain ⟨instructions, copied, actual⟩ := actual
-  have kept := production_compacts_instruction_suffix marksAtBlock copied
+  obtain ⟨kept, width⟩ := production_compacts_instruction_suffix marksAtBlock
+    (by simp [UScalar.ofNatCore_val_eq]) copied
   change Std.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
     cleared block) _ = _ at actual
   rw [bind_eq_ok] at actual
@@ -151,7 +159,7 @@ theorem production_compacts_block {gone : alloc.vec.Vec (alloc.vec.Vec Bool)}
   have advance := add1_ok _ _ increment
   simp at actual
   obtain ⟨rfl, rfl⟩ := actual
-  refine ⟨original, instructions, ?_, ?_, ?_, advance⟩
+  refine ⟨original, instructions, ?_, ?_, ?_, advance, width⟩
   · exact (List.getElem?_eq_getElem inside).trans (congrArg some originalAt.symm)
   · exact kept
   · rw [sameBlock, alloc.vec.Vec.eq_iff]
@@ -165,7 +173,8 @@ def CompactedBlock (bitmap : Option (alloc.vec.Vec Bool))
     if marks.val = [] then compacted = original
     else ∃ source instructions, original = some source ∧
       instructions.val = retainedSuffix marks.val 0 source.instrs.val ∧
-      compacted = some { source with instrs := instructions }
+      compacted = some { source with instrs := instructions } ∧
+      source.instrs.val.length ≤ marks.val.length
 
 private theorem production_compaction_iteration
     {gone : alloc.vec.Vec (alloc.vec.Vec Bool)}
@@ -193,12 +202,12 @@ private theorem production_compaction_iteration
       simp at output
       obtain ⟨rfl, rfl⟩ := output
       exact ⟨add1_ok _ _ added, by simp [CompactedBlock, lookup, empty], fun _ _ => rfl⟩
-    · obtain ⟨source, instructions, sourceAt, retained, rfl, advanced⟩ :=
+    · obtain ⟨source, instructions, sourceAt, retained, rfl, advanced, width⟩ :=
         production_compacts_block lookup empty actual
       have inCode := (List.getElem?_eq_some_iff.mp sourceAt).1
       refine ⟨advanced, ?_, ?_⟩
       · simp only [CompactedBlock, lookup, ite_eq_right empty]
-        refine ⟨source, instructions, sourceAt, retained, ?_⟩
+        refine ⟨source, instructions, sourceAt, retained, ?_, width⟩
         simp only [alloc.vec.Vec.set_val_eq, List.getElem?_set_self inCode]
       · intro other different
         simp only [alloc.vec.Vec.set_val_eq, List.getElem?_set_ne (Ne.symm different)]
@@ -251,5 +260,89 @@ theorem production_compacts_blocks {gone : alloc.vec.Vec (alloc.vec.Vec Bool)}
       simpa only [advanced, Nat.lt_succ_self, ite_true, untouched] using atIndex
     · have samePrefix : blockIndex < next.val ↔ blockIndex < index.val := by omega
       simpa only [samePrefix, elsewhere blockIndex here] using previous blockIndex
+
+
+/-- A row's bitmap records the omitted source columns. Empty and absent
+rows retain the complete instruction list. -/
+def retainedAt (bitmap : Option (alloc.vec.Vec Bool)) (column : Nat) : Bool :=
+  !((bitmap.bind (fun flags => flags.val[column]?)).getD false)
+
+theorem retainedAt_false_iff {bitmap : alloc.vec.Vec (alloc.vec.Vec Bool)} {row column : Nat} :
+    retainedAt (bitmap.val[row]?) column = false ↔
+      ∃ flags, bitmap.val[row]? = some flags ∧ flags.val[column]? = some true := by
+  unfold retainedAt
+  cases found : bitmap.val[row]? with
+  | none => simp
+  | some flags =>
+    cases atColumn : flags.val[column]? with
+    | none => simp [atColumn]
+    | some deleted => cases deleted <;> simp [atColumn]
+
+private theorem compact_keeps_all (code : List α) : Compaction.compact (fun _ => true) code = code := by
+  induction code with
+  | nil => rfl
+  | cons head rest ih => simp only [Compaction.compact, ite_true, ih]
+
+private theorem compact_congr_bounded {code : List α} {first second : Nat → Bool}
+    (same : ∀ index < code.length, first index = second index) :
+    Compaction.compact first code = Compaction.compact second code := by
+  induction code generalizing first second with
+  | nil => rfl
+  | cons head rest ih =>
+    simp only [Compaction.compact, same 0 (Nat.zero_lt_succ _)]
+    rw [ih (fun index inside => same (index + 1) (Nat.succ_lt_succ inside))]
+
+private theorem compact_length (code : List α) (keep : Nat → Bool) :
+    (Compaction.compact keep code).length = Compaction.position keep code.length := by
+  induction code generalizing keep with
+  | nil => rfl
+  | cons head rest ih =>
+    simp only [Compaction.compact, Compaction.position, List.length_cons]
+    split <;> simp_all [Nat.add_comm]
+
+/-- The extracted per-block compaction has this exact list of surviving
+instructions, with an absent flag interpreted as a retained instruction. -/
+theorem CompactedBlock.instructions {bitmap : Option (alloc.vec.Vec Bool)} {source target : ssa.SsaBlock}
+    (actual : CompactedBlock bitmap (some source) (some target)) :
+    target.instrs.val = Compaction.compact (retainedAt bitmap) source.instrs.val := by
+  cases bitmap with
+  | none =>
+    have same : target = source := Option.some.inj actual
+    subst target
+    change source.instrs.val = Compaction.compact (fun _ => true) source.instrs.val
+    exact (compact_keeps_all _).symm
+  | some flags =>
+    by_cases empty : flags.val = []
+    · simp only [CompactedBlock, empty, ite_true] at actual
+      have same : target = source := Option.some.inj actual
+      subst target
+      have keeps : retainedAt (some flags) = fun _ => true := by
+        funext column
+        simp [retainedAt, empty]
+      rw [keeps]
+      exact (compact_keeps_all _).symm
+    · simp only [CompactedBlock, ite_eq_right empty] at actual
+      obtain ⟨original, output, same, copied, result, width⟩ := actual
+      have originalMatches := Option.some.inj same
+      subst original
+      cases Option.some.inj result
+      rw [copied]
+      unfold retainedSuffix
+      simp only [Nat.zero_add, List.drop_zero]
+      apply compact_congr_bounded
+      intro index within
+      have stored : index < flags.val.length := within.trans_le width
+      simp [retainedAt, List.getElem?_eq_getElem stored]
+
+theorem CompactedBlock.instruction_count {bitmap : Option (alloc.vec.Vec Bool)} {source target : ssa.SsaBlock}
+    (actual : CompactedBlock bitmap (some source) (some target)) :
+    target.instrs.val.length = Compaction.position (retainedAt bitmap) source.instrs.val.length := by
+  rw [actual.instructions, compact_length]
+
+theorem CompactedBlock.at_retained {bitmap : Option (alloc.vec.Vec Bool)} {source target : ssa.SsaBlock}
+    (actual : CompactedBlock bitmap (some source) (some target)) {column : Nat}
+    (retained : retainedAt bitmap column = true) :
+    target.instrs.val[Compaction.position (retainedAt bitmap) column]? = source.instrs.val[column]? := by
+  rw [actual.instructions, Compaction.compact_lookup _ _ _ retained]
 
 end BeamcProofs.Opt.FullPassSound.Gvn
