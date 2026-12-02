@@ -1,0 +1,148 @@
+import BeamcProofs.Opt.FullPassSound.Fold.RederiveEdges
+
+namespace BeamcProofs.Opt.FullPassSound.Fold
+
+open Aeneas Aeneas.Std Result ControlFlow
+open BeamcCore.Opt
+open BeamcProofs.Ssa (bind_eq_ok cast_usize)
+open BeamcProofs.Opt.Escape (vidx_mut_ok)
+open Spec (FullVal)
+open FactsProofs (gamma)
+
+/-- Every actual value at a non-entry block parameter comes through an
+incoming edge with its corresponding production arm number. -/
+def ParameterTransfer (realized : Nat → Nat → FullVal → Prop) (fi : Usize)
+    (f : ssa.SsaFunction) (cfg : opt.cfg.Cfg) (defs : alloc.vec.Vec opt.cfg.DefSite)
+    (edges : alloc.vec.Vec (alloc.vec.Vec (U32 × U32))) (b : Usize)
+    (block : ssa.SsaBlock) : Prop :=
+  ∀ {facts : opt.facts.Facts} {k : Usize} {param : ssa.ValId}
+    {incoming : alloc.vec.Vec (U32 × U32)},
+    ValueFacts realized facts.vals →
+    edges.val[b.val]? = some incoming →
+    block.params.val[k.val]? = some param →
+    ∃ values : U32 × U32 → FullVal → Prop,
+      IncomingValid fi f cfg defs k facts values ∧
+      ∀ {value}, realized fi.val param.val value →
+        ∃ edge, edge ∈ incoming.val ∧ values edge value
+
+private theorem rederive_parameter_step {realized : Nat → Nat → FullVal → Prop}
+    {fi b k next : Usize} {f : ssa.SsaFunction} {cfg : opt.cfg.Cfg}
+    {defs : alloc.vec.Vec opt.cfg.DefSite} {edges : alloc.vec.Vec (alloc.vec.Vec (U32 × U32))}
+    {block : ssa.SsaBlock} {before after : opt.facts.Facts}
+    (valid : ParameterTransfer realized fi f cfg defs edges b block)
+    (sound : ValueFacts realized before.vals)
+    (run : opt.fold.rederive_loop0_loop0.body fi f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types cfg.succs cfg.preds cfg.rpo cfg.rpo_index
+      cfg.idom cfg.dom_pre cfg.dom_last defs edges b block before k = ok (.cont (after, next))) :
+    ValueFacts realized after.vals ∧ after.rets = before.rets ∧
+      after.exec = before.exec ∧ after.accepted = before.accepted := by
+  simp only [opt.fold.rederive_loop0_loop0.body] at run
+  split at run
+  swap
+  · cases Result.ok_injective run
+  rename_i within
+  rw [bind_eq_ok] at run
+  obtain ⟨incoming, atEdge, run⟩ := run
+  rw [bind_eq_ok] at run
+  obtain ⟨⟨middle, accumulated⟩, joined, run⟩ := run
+  change k.val < block.params.val.length at within
+  have paramAt : block.params.val[k.val]? = some block.params.val[k.val] :=
+    List.getElem?_eq_getElem within
+  obtain ⟨values, incomingValid, coverage⟩ := valid sound (vector_index.mp atEdge) paramAt
+  have coverAll := rederive_edge_join incomingValid joined
+  have sameFacts := coverAll.1
+  have soundJoin : ∀ {edge : U32 × U32} {value : FullVal},
+      edge ∈ incoming.val → values edge value →
+      ∃ fact, accumulated = some fact ∧ gamma fact (factValue value) := coverAll.2
+  subst middle
+  cases accumulated with
+  | none =>
+    change Std.bind (ok before) _ = _ at run
+    rw [bind_ok] at run
+    change Std.bind (k + 1#usize) _ = _ at run
+    rw [bind_eq_ok] at run
+    obtain ⟨_, _, run⟩ := run
+    cases Result.ok_injective run
+    exact ⟨sound, rfl, rfl, rfl⟩
+  | some learned =>
+    change Std.bind (Std.bind (alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice _) block.params k) _) _ = _ at run
+    rw [bind_eq_ok] at run
+    obtain ⟨learnedTable, applied, run⟩ := run
+    change Std.bind (k + 1#usize) _ = _ at run
+    rw [bind_eq_ok] at run
+    obtain ⟨_, _, run⟩ := run
+    cases Result.ok_injective run
+    rw [bind_eq_ok] at applied
+    obtain ⟨param, indexParam, applied⟩ := applied
+    have sameParam := Option.some.inj ((vector_index.mp indexParam).symm.trans paramAt)
+    subst param
+    simp only [lift, bind_ok] at applied
+    rw [bind_eq_ok] at applied
+    obtain ⟨oldRow, rowRead, applied⟩ := applied
+    rw [bind_eq_ok] at applied
+    obtain ⟨old, oldRead, applied⟩ := applied
+    rw [bind_eq_ok] at applied
+    obtain ⟨precise, meet, applied⟩ := applied
+    rw [bind_eq_ok] at applied
+    obtain ⟨⟨row, putRow⟩, rowMut, applied⟩ := applied
+    let id := block.params.val[k.val]
+    let index := UScalar.cast .Usize id
+    change Std.bind (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice _)
+      row index) _ = _ at applied
+    rw [bind_eq_ok] at applied
+    obtain ⟨⟨_, putFact⟩, factMut, applied⟩ := applied
+    obtain ⟨storedInside, storedRow, rfl⟩ := vidx_mut_ok _ _ _ _ rowMut
+    obtain ⟨_, _, rfl⟩ := vidx_mut_ok _ _ _ _ factMut
+    have read := vector_index.mp rowRead
+    have sameRow := Option.some.inj (read.symm.trans
+      (List.getElem?_eq_some_iff.mpr ⟨storedInside, storedRow.symm⟩))
+    have rowsEq : before.vals.val[fi.val] = oldRow := storedRow.symm.trans sameRow.symm
+    subst row
+    cases Result.ok_injective applied
+    refine ⟨?_, rfl, rfl, rfl⟩
+    change ValueFacts realized (before.vals.set fi (before.vals.val[fi.val].set index precise))
+    rw [rowsEq]
+    refine meet_value_facts sound read (vector_index.mp oldRead) ?_ meet
+    intro v witnessed
+    have indexValue : index.val = id.val := cast_usize id
+    obtain ⟨edge, member, arrived⟩ := coverage (indexValue ▸ witnessed)
+    obtain ⟨fact, knownFact, verified⟩ := soundJoin member arrived
+    exact (Option.some.inj knownFact).symm ▸ verified
+
+theorem rederive_parameters {realized : Nat → Nat → FullVal → Prop}
+    {fi b k : Usize} {f : ssa.SsaFunction} {cfg : opt.cfg.Cfg}
+    {defs : alloc.vec.Vec opt.cfg.DefSite} {edges : alloc.vec.Vec (alloc.vec.Vec (U32 × U32))}
+    {block : ssa.SsaBlock} {before after : opt.facts.Facts} {instructions : alloc.vec.Vec ssa.SsaInstr}
+    (valid : ParameterTransfer realized fi f cfg defs edges b block)
+    (sound : ValueFacts realized before.vals)
+    (run : opt.fold.rederive_loop0_loop0 fi before f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types cfg.succs cfg.preds cfg.rpo cfg.rpo_index
+      cfg.idom cfg.dom_pre cfg.dom_last defs edges b block k = ok (after, instructions)) :
+    ValueFacts realized after.vals ∧ after.rets = before.rets ∧
+      after.exec = before.exec ∧ after.accepted = before.accepted ∧ instructions = block.instrs := by
+  unfold opt.fold.rederive_loop0_loop0 at run
+  let unchanged (facts : opt.facts.Facts) :=
+    ValueFacts realized facts.vals ∧ facts.rets = before.rets ∧ facts.exec = before.exec ∧
+      facts.accepted = before.accepted
+  have done : unchanged after ∧ instructions = block.instrs := by
+    refine Extracted.loop_partial _
+      (fun state => unchanged state.1)
+      (fun out => unchanged out.1 ∧ out.2 = block.instrs)
+      ?_ _ ⟨sound, rfl, rfl, rfl⟩ _ run
+    rintro ⟨facts, index⟩ ⟨known, rets, exec, accepted⟩
+    constructor
+    · rintro ⟨last, code⟩ stop
+      change opt.fold.rederive_loop0_loop0.body fi f.id f.mod_atom f.fun_atom f.arity f.conv
+        f.param_types f.ret_types f.blocks f.val_types cfg.succs cfg.preds cfg.rpo cfg.rpo_index
+        cfg.idom cfg.dom_pre cfg.dom_last defs edges b block facts index = ok (.done (last, code)) at stop
+      simp only [opt.fold.rederive_loop0_loop0.body] at stop
+      split at stop
+      · simp [bind_eq_ok] at stop
+      · cases Result.ok_injective stop
+        exact ⟨⟨known, rets, exec, accepted⟩, rfl⟩
+    · rintro ⟨actual, next⟩ step
+      obtain ⟨known', rets', exec', accepted'⟩ := rederive_parameter_step valid known step
+      exact ⟨known', rets'.trans rets, exec'.trans exec, accepted'.trans accepted⟩
+  exact ⟨done.1.1, done.1.2.1, done.1.2.2.1, done.1.2.2.2, done.2⟩
+
+end BeamcProofs.Opt.FullPassSound.Fold
