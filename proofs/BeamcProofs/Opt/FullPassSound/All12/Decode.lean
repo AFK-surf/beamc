@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Unbox
+import BeamcProofs.Opt.FullPassSound.Dce.ProgramPass
 import BeamcProofs.Sim.BeamToSsa.DecodeBridge
 
 namespace BeamcProofs.Opt.FullPassSound
@@ -122,5 +123,50 @@ theorem beam_bytes_to_program_pipeline_refines (passes : List ProgramPass) (link
   have sound := optimizePrograms_sound passes runtime (compile source)
   refine ⟨source, hbytes, ?_, .ofProgramPipeline hbytes sound⟩
   simp only [decodeToProgramPipeline, decodeSsa, bind_ok, Option.map_some]
+
+
+section ProductionDce
+
+variable {input optimized : BeamcCore.Opt.ssa.SsaProgram} {index : Usize}
+  {run : Dce.DceExecution input optimized index} {source target : FullSsa.Program}
+  {external : Exports}
+
+theorem decodeToProgramPipeline_production_dce (passes : List ProgramPass) (link : Linkage)
+    (bytes : Slice U8) (domain : Dce.DceInputDomain run source)
+    (before : Opt.Extracted.CoreToFullSsa.program input external = some source)
+    (after : Opt.Extracted.CoreToFullSsa.program optimized (run.edit.pcLayout.exports external) = some target)
+    (entries : Gvn.ReferenceExternalEntries input external)
+    (code : Gvn.ReferenceEditCode run.edit source target)
+    (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source))) :
+    decodeToProgramPipeline (Dce.programPass domain before after entries code :: passes) link bytes =
+      ok (.Ok (some (optimizePrograms passes target))) := by
+  simp only [decodeToProgramPipeline, decodedSource, bind_ok, Option.map_some,
+    optimizePrograms, List.foldl_cons, Dce.programPass_apply domain before after entries code]
+
+/-- The first pipeline step is the literal linked output of the extracted
+DCE run. All later passes use the standard composition theorem. -/
+theorem beam_bytes_to_production_dce_pipeline (passes : List ProgramPass) (link : Linkage)
+    (bytes : Slice U8) (runtime : Runtime World) (m : beam.BeamModule)
+    (decoded : beam.decode_module bytes = ok (.Ok m)) (supported : Representable link m)
+    (domain : Dce.DceInputDomain run source)
+    (before : Opt.Extracted.CoreToFullSsa.program input external = some source)
+    (after : Opt.Extracted.CoreToFullSsa.program optimized (run.edit.pcLayout.exports external) = some target)
+    (entries : Gvn.ReferenceExternalEntries input external)
+    (code : Gvn.ReferenceEditCode run.edit source target)
+    (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source))) :
+    ∃ original, ByteProgram link bytes original ∧
+      decodeToProgramPipeline (Dce.programPass domain before after entries code :: passes) link bytes =
+        ok (.Ok (some (optimizePrograms passes target))) ∧
+      ByteProgramPipelineSound link bytes runtime original (optimizePrograms passes target) := by
+  have optimizedOutput := decodeToProgramPipeline_production_dce passes link bytes domain before after
+    entries code decodedSource
+  obtain ⟨original, originates, found, sound⟩ :=
+    beam_bytes_to_program_pipeline_refines
+      (Dce.programPass domain before after entries code :: passes) link bytes runtime m decoded supported
+  have equal := Option.some.inj (core.result.Result.Ok.inj (Result.ok_injective
+    (found.symm.trans optimizedOutput)))
+  exact ⟨original, originates, optimizedOutput, equal ▸ sound⟩
+
+end ProductionDce
 
 end BeamcProofs.Opt.FullPassSound

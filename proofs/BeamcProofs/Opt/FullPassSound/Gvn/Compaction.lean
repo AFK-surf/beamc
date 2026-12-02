@@ -292,14 +292,6 @@ private theorem compact_congr_bounded {code : List α} {first second : Nat → B
     simp only [Compaction.compact, same 0 (Nat.zero_lt_succ _)]
     rw [ih (fun index inside => same (index + 1) (Nat.succ_lt_succ inside))]
 
-private theorem compact_length (code : List α) (keep : Nat → Bool) :
-    (Compaction.compact keep code).length = Compaction.position keep code.length := by
-  induction code generalizing keep with
-  | nil => rfl
-  | cons head rest ih =>
-    simp only [Compaction.compact, Compaction.position, List.length_cons]
-    split <;> simp_all [Nat.add_comm]
-
 /-- The extracted per-block compaction has this exact list of surviving
 instructions, with an absent flag interpreted as a retained instruction. -/
 theorem CompactedBlock.instructions {bitmap : Option (alloc.vec.Vec Bool)} {source target : ssa.SsaBlock}
@@ -337,7 +329,7 @@ theorem CompactedBlock.instructions {bitmap : Option (alloc.vec.Vec Bool)} {sour
 theorem CompactedBlock.instruction_count {bitmap : Option (alloc.vec.Vec Bool)} {source target : ssa.SsaBlock}
     (actual : CompactedBlock bitmap (some source) (some target)) :
     target.instrs.val.length = Compaction.position (retainedAt bitmap) source.instrs.val.length := by
-  rw [actual.instructions, compact_length]
+  rw [actual.instructions, Compaction.compact_length]
 
 theorem CompactedBlock.at_retained {bitmap : Option (alloc.vec.Vec Bool)} {source target : ssa.SsaBlock}
     (actual : CompactedBlock bitmap (some source) (some target)) {column : Nat}

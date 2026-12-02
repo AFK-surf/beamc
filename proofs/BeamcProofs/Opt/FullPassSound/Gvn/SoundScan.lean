@@ -54,7 +54,7 @@ private theorem vec_index_to_lookup {α : Type} {values : alloc.vec.Vec α}
   obtain ⟨inside, found⟩ := vidx_ok _ _ _ atIndex
   exact (List.getElem?_eq_getElem inside).trans (congrArg some found.symm)
 
-private theorem block_instruction_width {f : ssa.SsaFunction} {block : ssa.SsaBlock}
+theorem block_instruction_width {f : ssa.SsaFunction} {block : ssa.SsaBlock}
     (present : block ∈ f.blocks.val) : block.instrs.val.length ≤ instructionCount f.blocks.val := by
   obtain ⟨before, after, layout⟩ := List.append_of_mem present
   simp only [layout, instructionCount, List.map_append, List.map_cons, List.sum_append, List.sum_cons]

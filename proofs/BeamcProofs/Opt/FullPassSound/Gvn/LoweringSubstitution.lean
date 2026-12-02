@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.FullPassSound.Shared.ReferenceTables
 import BeamcProofs.Opt.FullPassSound.Gvn.OperandLayout
 
 namespace BeamcProofs.Opt.FullPassSound.Gvn
@@ -6,7 +7,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa
 open Extracted.CoreToFullSsa (Link operand slot)
-open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.Ssa (bind_eq_ok edgeOf termTargets)
 
 local elab "coreHelper%" helper:ident : term => do
   let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
@@ -21,6 +22,12 @@ open Lean Elab Tactic in
 local elab "simpPrivate" mod:ident ns:ident helper:ident : tactic => do
   let decl := mkIdent (Lean.mkPrivateNameCore mod.getId (ns.getId.append helper.getId))
   evalTactic (← `(tactic| simp (config := {failIfUnchanged := false}) only [$decl:ident]))
+
+open Lean Elab Tactic in
+local elab "simpCoreAt" helper:ident hyp:ident : tactic => do
+  let mod := `BeamcProofs.Opt.Extracted.CoreToFullSsa
+  let decl := mkIdent (Lean.mkPrivateNameCore mod (mod.append helper.getId))
+  evalTactic (← `(tactic| simp (config := {failIfUnchanged := false}) only [$decl:ident] at $hyp:ident))
 
 private abbrev operationImpl := coreHelper% operation
 private abbrev isI64Impl := coreHelper% isI64
@@ -312,22 +319,19 @@ theorem lower_terminator_substitution {f : ssa.SsaFunction} {base : Nat} {entry 
   rw [lower_terminator_substitution_term rewrite]
   cases Extracted.CoreToFullSsa.term f base entry localEntry source link <;> rfl
 
-private abbrev continuationImpl := coreHelper% continuation
+abbrev referenceContinuation := coreHelper% continuation
 private abbrev blockPc := Extracted.CoreToFullSsa.blockPc
 
-/-- Linked call sites agree on the callee ABI and relocate each address in
-its own module's code space. -/
-inductive LinkedCallee (layout : PcLayout) :
-    Option (ssa.SsaFunction × Nat) → Option (ssa.SsaFunction × Nat) → Prop where
-  | absent : LinkedCallee layout none none
-  | present {original target : ssa.SsaFunction} {before after : Nat}
-      (modAtom : target.mod_atom = original.mod_atom)
-      (funAtom : target.fun_atom = original.fun_atom)
-      (conv : target.conv = original.conv)
-      (params : target.param_types = original.param_types)
-      (results : target.ret_types = original.ret_types)
-      (entry : after = layout original.mod_atom.val before) :
-      LinkedCallee layout (some (original, before)) (some (target, after))
+/-- The reference metadata used by retained instructions and by tail calls.
+Normal-edge parameter bindings are handled by the pass that changes them. -/
+structure ReferenceLinkRelocation (layout : PcLayout) (source target : ssa.SsaFunction)
+    (link targetLink : Link) : Prop where
+  moduleAtom : target.mod_atom = source.mod_atom
+  valueTypes : target.val_types = source.val_types
+  callees : ∀ id : ssa.FuncId, LinkedCallee layout (link.callee id) (targetLink.callee id)
+  exports : targetLink.exportId = link.exportId
+  closures : funSignatures targetLink.funs = funSignatures link.funs
+  literals : targetLink.literal = link.literal
 
 /-- The concrete data read by reference lowering at one relocated function.
 This is a relation on linker tables and CoreSSA headers. -/
@@ -344,6 +348,12 @@ structure ReferenceRelocation (layout : PcLayout) (source target : ssa.SsaFuncti
   exports : targetLink.exportId = link.exportId
   closures : funSignatures targetLink.funs = funSignatures link.funs
   literals : targetLink.literal = link.literal
+
+theorem ReferenceRelocation.linkRelocation {layout : PcLayout} {source target : ssa.SsaFunction}
+    {base relocated : Nat} {link targetLink : Link}
+    (moved : ReferenceRelocation layout source target base relocated link targetLink) :
+    ReferenceLinkRelocation layout source target link targetLink :=
+  ⟨moved.moduleAtom, moved.valueTypes, moved.callees, moved.exports, moved.closures, moved.literals⟩
 
 private theorem ReferenceRelocation.edge {layout : PcLayout} {source target : ssa.SsaFunction}
     {base relocated : Nat} {link newLink : Link}
@@ -377,12 +387,12 @@ private theorem ReferenceRelocation.continuation {layout : PcLayout} {source tar
     {base relocated : Nat} {link newLink : Link}
     (moved : ReferenceRelocation layout source target base relocated link newLink)
     (destination : Option ssa.BlockId) :
-    continuationImpl target relocated destination =
-      (continuationImpl source base destination).map (Option.map (layout source.mod_atom.val)) := by
+    referenceContinuation target relocated destination =
+      (referenceContinuation source base destination).map (Option.map (layout source.mod_atom.val)) := by
   cases destination with
   | none => rfl
   | some row =>
-    unfold continuationImpl
+    unfold referenceContinuation
     simpPrivate BeamcProofs.Opt.Extracted.CoreToFullSsa BeamcProofs.Opt.Extracted.CoreToFullSsa continuation
     have params := moved.blockParams row.val
     cases found : source.blocks.val[row.val]? with
@@ -399,9 +409,9 @@ private theorem ReferenceRelocation.continuation {layout : PcLayout} {source tar
         simp only [option_bind_some, same, pc]
         split <;> rfl
 
-private theorem ReferenceRelocation.direct_call {layout : PcLayout} {source target : ssa.SsaFunction}
-    {base relocated : Nat} {link newLink : Link}
-    (moved : ReferenceRelocation layout source target base relocated link newLink)
+private theorem ReferenceLinkRelocation.direct_call {layout : PcLayout} {source target : ssa.SsaFunction}
+    {link newLink : Link}
+    (moved : ReferenceLinkRelocation layout source target link newLink)
     (entry : List ssa.ValId) (idFn : ssa.FuncId) (args : List ssa.ValId) (mode : CallMode) :
     directCallImpl target.mod_atom.val entry newLink idFn args mode =
       (directCallImpl source.mod_atom.val entry link idFn args mode).map
@@ -451,9 +461,9 @@ private theorem relocate_prim (pc : Nat → Nat) (body : PrimBlock) :
 private theorem relocate_control (pc : Nat → Nat) (body : Term) :
     rewriteBlock pc id (.control body) = .control (rewriteControlImpl pc id body) := rfl
 
-private theorem ReferenceRelocation.make_fun {layout : PcLayout} {source target : ssa.SsaFunction}
+private theorem ReferenceLinkRelocation.make_fun {layout : PcLayout} {source target : ssa.SsaFunction}
     {base relocated : Nat} {link newLink : Link}
-    (moved : ReferenceRelocation layout source target base relocated link newLink)
+    (moved : ReferenceLinkRelocation layout source target link newLink)
     (entry : List ssa.ValId) (dst : ssa.ValId) (idFn : ssa.FuncId) (free : alloc.vec.Vec ssa.ValId) :
     Extracted.CoreToFullSsa.instr target relocated entry (.MakeFun dst idFn free) newLink =
       (Extracted.CoreToFullSsa.instr source base entry (.MakeFun dst idFn free) link).map
@@ -485,10 +495,12 @@ private theorem ReferenceRelocation.make_fun {layout : PcLayout} {source target 
 
 /-- Reference instruction lowering preserves the linked operation while
 relocating its failure continuation and any direct local callee. -/
-theorem ReferenceRelocation.instruction {layout : PcLayout} {source target : ssa.SsaFunction}
+theorem ReferenceLinkRelocation.instruction {layout : PcLayout} {source target : ssa.SsaFunction}
     {base relocated : Nat} {link newLink : Link}
-    (moved : ReferenceRelocation layout source target base relocated link newLink)
-    (entry : List ssa.ValId) (instruction : ssa.SsaInstr) :
+    (moved : ReferenceLinkRelocation layout source target link newLink)
+    (entry : List ssa.ValId) (instruction : ssa.SsaInstr)
+    (sameExit : referenceContinuation target relocated (edgeOf instruction) =
+      (referenceContinuation source base (edgeOf instruction)).map (Option.map (layout source.mod_atom.val))) :
     Extracted.CoreToFullSsa.instr target relocated entry instruction newLink =
       (Extracted.CoreToFullSsa.instr source base entry instruction link).map
         (rewriteBlock (layout source.mod_atom.val) id) := by
@@ -518,8 +530,9 @@ theorem ReferenceRelocation.instruction {layout : PcLayout} {source target : ssa
     simpPrivate BeamcProofs.Opt.Extracted.CoreToFullSsa BeamcProofs.Opt.Extracted.CoreToFullSsa divide
     simpPrivate BeamcProofs.Opt.Extracted.CoreToFullSsa BeamcProofs.Opt.Extracted.CoreToFullSsa smallValue
     simpPrivate BeamcProofs.Opt.Extracted.CoreToFullSsa BeamcProofs.Opt.Extracted.CoreToFullSsa isI64
+  all_goals simp (config := {failIfUnchanged := false}) only [edgeOf] at sameExit
   all_goals
-    simp_all (config := {failIfUnchanged := false}) only [moved.literals, moved.continuation,
+    simp_all (config := {failIfUnchanged := false}) only [moved.literals,
       map_option_bind, bind_option_map, option_pure, Option.map_some, relocate_operation,
       relocate_prim, relocate_control]
   all_goals
@@ -536,6 +549,74 @@ theorem ReferenceRelocation.instruction {layout : PcLayout} {source target : ssa
   all_goals repeat' (split <;> simp_all (config := {failIfUnchanged := false}) only [
     map_option_bind, Option.map_some, Option.map_none, relocate_operation])
   rfl
+
+theorem ReferenceRelocation.instruction {layout : PcLayout} {source target : ssa.SsaFunction}
+    {base relocated : Nat} {link newLink : Link}
+    (moved : ReferenceRelocation layout source target base relocated link newLink)
+    (entry : List ssa.ValId) (instruction : ssa.SsaInstr) :
+    Extracted.CoreToFullSsa.instr target relocated entry instruction newLink =
+      (Extracted.CoreToFullSsa.instr source base entry instruction link).map
+        (rewriteBlock (layout source.mod_atom.val) id) :=
+  moved.linkRelocation.instruction entry instruction (moved.continuation (edgeOf instruction))
+
+/-- Only the ordinary branches read the destination's parameter row. -/
+theorem ReferenceLinkRelocation.exit {layout : PcLayout} {source target : ssa.SsaFunction}
+    {base relocated : Nat} {link newLink : Link}
+    (moved : ReferenceLinkRelocation layout source target link newLink)
+    (entry : List ssa.ValId) (term : ssa.SsaTerm) (noEdges : termTargets term = []) :
+    (Extracted.CoreToFullSsa.term target relocated entry (fun _ => none) term newLink).map Block.control =
+      ((Extracted.CoreToFullSsa.term source base entry (fun _ => none) term link).map Block.control).map
+        (rewriteBlock (layout source.mod_atom.val) id) := by
+  cases term <;> simp [termTargets] at noEdges
+  case TailCallDirect idFn args =>
+    have callee := moved.callees idFn
+    simp only [Extracted.CoreToFullSsa.term]
+    generalize link.callee idFn = beforeLookup at callee ⊢
+    generalize newLink.callee idFn = afterLookup at callee ⊢
+    cases callee with
+    | absent => rfl
+    | present _ _ _ _ _ _ =>
+      change (directCallImpl target.mod_atom.val entry newLink idFn args.val .tail).map Block.control =
+        ((directCallImpl source.mod_atom.val entry link idFn args.val .tail).map Block.control).map _
+      rw [moved.direct_call]
+      cases directCallImpl source.mod_atom.val entry link idFn args.val .tail <;> rfl
+  all_goals try rfl
+  all_goals
+    simp only [Extracted.CoreToFullSsa.term, Option.map_some, rewriteBlock]
+    simpPrivate BeamcProofs.Opt.FullPassSound.Layout BeamcProofs.Opt.FullPassSound rewriteControl
+    simp
+
+/-- A successfully lowered instruction has an existing continuation. -/
+theorem successful_instruction_continuation {f : ssa.SsaFunction}
+    {base : Nat} {entry : List ssa.ValId} {instruction : ssa.SsaInstr} {link : Link} {block : Block}
+    (lowered : Extracted.CoreToFullSsa.instr f base entry instruction link = some block) :
+    ∃ exit, referenceContinuation f base (edgeOf instruction) = some exit := by
+  have bindPresent {α β : Type} {value : Option α} {next : α → Option β} {result : β}
+      (ok : (do let a ← value; next a : Option β) = some result) :
+      ∃ a, value = some a ∧ next a = some result := by
+    cases value with
+    | none => cases ok
+    | some a => exact ⟨a, rfl, ok⟩
+  cases instruction
+  case' CallDirect _ _ _ edge => cases edge
+  case' CallBif _ _ _ _ edge => cases edge
+  case' CallApply _ _ _ _ edge => cases edge
+  case' CallFun _ _ _ edge => cases edge
+  all_goals try exact ⟨none, rfl⟩
+  all_goals
+    simp only [Extracted.CoreToFullSsa.instr, edgeOf] at lowered ⊢
+    simpCoreAt arith lowered
+    simpCoreAt divide lowered
+  case' IntDiv => split at lowered
+  case' IntRem => split at lowered
+  all_goals
+    first
+    | contradiction
+    | obtain ⟨exit, present, _⟩ := bindPresent lowered
+      exact ⟨exit, present⟩
+    | obtain ⟨_, _, next⟩ := bindPresent lowered
+      obtain ⟨exit, present, _⟩ := bindPresent next
+      exact ⟨exit, present⟩
 
 /-- An ordinary reference block exit relocates its target while preserving
 the original control operation and ABI. -/
@@ -560,7 +641,7 @@ theorem ReferenceRelocation.terminator {layout : PcLayout} {source target : ssa.
     generalize newLink.callee idFn = afterLookup at callee ⊢
     cases callee
     · rfl
-    · exact moved.direct_call entry idFn args.val .tail
+    · exact moved.linkRelocation.direct_call entry idFn args.val .tail
   all_goals try rfl
   all_goals
     simp only [Extracted.CoreToFullSsa.term, moved.edge, option_pure, map_option_bind,

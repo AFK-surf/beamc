@@ -18,7 +18,7 @@ private theorem mapM_success_of_members {α β : Type} {items : List α} {transl
     refine ⟨code :: codes, ?_⟩
     simp [List.mapM_cons, translated, tail]
 
-private theorem reference_function_success {f : ssa.SsaFunction} {base : Nat}
+theorem reference_function_success {f : ssa.SsaFunction} {base : Nat}
     {link : CoreToFullSsa.Link} {entry : ssa.SsaBlock}
     (entryAt : f.blocks.val.head? = some entry)
     (instructions : ∀ row ∈ f.blocks.val, ∀ i ∈ row.instrs.val,
@@ -188,23 +188,70 @@ private theorem exists_source_of_target {α β : Type} {relation : α → β →
     · obtain ⟨source, member, rel⟩ := ih later
       exact ⟨source, List.mem_cons_of_mem _ member, rel⟩
 
-private theorem GvnExecution.paired_function_lowering {input optimized : ssa.SsaProgram}
-    {fi : Usize} {removed : U32} (run : GvnExecution input optimized fi removed)
+private theorem paired_function_lowering {input optimized : ssa.SsaProgram}
+    {fi : Usize} (edit : FunctionEdit input optimized fi)
     {source : Program} {selection : ssa.SsaFunction × Nat} {moduleId : Nat}
     {external : Exports} (before : CoreToFullSsa.program input external = some source)
     (found : selection ∈ layoutImpl optimized moduleId)
-    (selected : ∃ body, CoreToFullSsa.function run.updated run.referenceBase (fun _ => none)
+    (signatures : funSignatures (CoreToFullSsa.programLink optimized).funs =
+      funSignatures (CoreToFullSsa.programLink input).funs)
+    (selected : ∃ body, CoreToFullSsa.function edit.updated edit.referenceBase (fun _ => none)
       (CoreToFullSsa.programLink optimized) = some body) :
     ∃ body, CoreToFullSsa.function selection.1 selection.2 (fun _ => none)
       (CoreToFullSsa.programLink optimized) = some body := by
-  obtain ⟨original, originalAt, paired⟩ := exists_source_of_target (run.located_functions moduleId) found
+  obtain ⟨original, originalAt, paired⟩ := exists_source_of_target (edit.located_functions moduleId) found
   obtain ⟨member, same⟩ := placed_function_in_module originalAt
   have located : original ∈ layoutImpl input original.1.mod_atom.val := by rwa [same]
   obtain ⟨code, resolver, link⟩ := linked_reference_function_at before member located
-  have moved := paired.reference_relocation
+  have places := FunctionPlacement.block_location paired
   cases paired <;> first
     | exact selected
-    | exact relocated_function_lowering code resolver link moved
+    | apply relocated_function_lowering code resolver link
+      exact ⟨rfl, rfl, fun _ => rfl, places, edit.linked_callee, edit.linked_export_ids,
+        signatures, edit.linked_literals⟩
+
+/-- Assemble the entire reference program after one selected function has been
+lowered. The unchanged functions are relinked with the same layout proof. -/
+theorem reference_program_after_edit {input optimized : ssa.SsaProgram} {fi : Usize}
+    (edit : FunctionEdit input optimized fi) {source : Program} {external : Exports}
+    (before : CoreToFullSsa.program input external = some source)
+    (closures : (CoreToFullSsa.programLink optimized).funs =
+      edit.pcLayout.closures (CoreToFullSsa.programLink input).funs)
+    (selected : ∃ body, CoreToFullSsa.function edit.updated edit.referenceBase (fun _ => none)
+      (CoreToFullSsa.programLink optimized) = some body) :
+    ∃ target, CoreToFullSsa.program optimized (edit.pcLayout.exports external) = some target := by
+  have signatures : funSignatures (CoreToFullSsa.programLink optimized).funs =
+      funSignatures (CoreToFullSsa.programLink input).funs := by
+    rw [closures]
+    exact edit.pcLayout.closure_signatures _
+  let modules := (optimized.functions.val.map (·.mod_atom.val)).eraseDups
+  let optimizedLink := CoreToFullSsa.programLink optimized
+  obtain ⟨rows, compiled⟩ := mapM_success_of_members
+    (items := modules) (translate := moduleImpl optimized optimizedLink) (by
+    intro moduleId _
+    let translate := fun (point : ssa.SsaFunction × Nat) =>
+      CoreToFullSsa.function point.1 point.2 (fun _ => none) optimizedLink
+    obtain ⟨functions, lowered⟩ :=
+      mapM_success_of_members (items := layoutImpl optimized moduleId)
+        (translate := translate) (fun _ found => paired_function_lowering edit before found signatures selected)
+    refine ⟨(moduleId, functions.foldl (· ++ ·) #[]), ?_⟩
+    change (do let code ← (layoutImpl optimized moduleId).mapM translate
+               some (moduleId, code.foldl (· ++ ·) #[])) = _
+    rw [lowered]
+    rfl)
+  change ∃ target : Program, (do
+    let code ← modules.mapM (moduleImpl optimized optimizedLink)
+    some {
+      blocks := fun modAtom => (code.lookup modAtom).getD #[]
+      atomTable := optimized.atom_table.val
+      funs := optimizedLink.funs
+      exports := fun modAtom fnAtom arity =>
+        match optimizedLink.exportId modAtom fnAtom arity with
+        | some id => ((findEntryImpl (layoutImpl optimized modAtom) id).map Export.function).getD .undefined
+        | none => edit.pcLayout.exports external modAtom fnAtom arity
+    }) = some target
+  rw [compiled]
+  exact ⟨_, rfl⟩
 
 /-- Successful lowering of the actual source implies successful lowering of
 the entire production GVN result on the certified representation domain. -/
@@ -226,33 +273,6 @@ theorem GvnExecution.reference_lowering {input optimized : ssa.SsaProgram}
   obtain ⟨resolved, _, scanned⟩ := run.scan_certified (runtime := runtime) original
     checked representations fits gvnEdgesFit verifierEdgesFit
   have selected := run.selected_function_lowering original resolve link scanned resolved
-  let modules := (optimized.functions.val.map (·.mod_atom.val)).eraseDups
-  let optimizedLink := CoreToFullSsa.programLink optimized
-  obtain ⟨rows, compiled⟩ := mapM_success_of_members
-    (items := modules) (translate := moduleImpl optimized optimizedLink) (by
-    intro moduleId _
-    let translate := fun (point : ssa.SsaFunction × Nat) =>
-      CoreToFullSsa.function point.1 point.2 (fun _ => none) optimizedLink
-    obtain ⟨functions, lowered⟩ :=
-      mapM_success_of_members (items := layoutImpl optimized moduleId)
-        (translate := translate) (fun _ found => run.paired_function_lowering before found selected)
-    refine ⟨(moduleId, functions.foldl (· ++ ·) #[]), ?_⟩
-    change (do let code ← (layoutImpl optimized moduleId).mapM translate
-               some (moduleId, code.foldl (· ++ ·) #[])) = _
-    rw [lowered]
-    rfl)
-  change ∃ target : Program, (do
-    let code ← modules.mapM (moduleImpl optimized optimizedLink)
-    some {
-      blocks := fun modAtom => (code.lookup modAtom).getD #[]
-      atomTable := optimized.atom_table.val
-      funs := optimizedLink.funs
-      exports := fun modAtom fnAtom arity =>
-        match optimizedLink.exportId modAtom fnAtom arity with
-        | some id => ((findEntryImpl (layoutImpl optimized modAtom) id).map Export.function).getD .undefined
-        | none => run.pcLayout.exports external modAtom fnAtom arity
-    }) = some target
-  rw [compiled]
-  exact ⟨_, rfl⟩
+  exact reference_program_after_edit run.functionEdit before run.linked_closures selected
 
 end BeamcProofs.Opt.FullPassSound.Gvn
