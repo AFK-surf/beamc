@@ -270,3 +270,7 @@ table_record!(PackedLiteralAreaHeader, 32, {
     encoded_len: u32 = 24,
     reserved: u32 = 28,
 });
+
+/// The same packed words in one zlib-wrapped DEFLATE stream. The packed
+/// header's encoded length counts the compressed bytes.
+pub const PACKED_LITERAL_DEFLATE_TABLE: u32 = 3;

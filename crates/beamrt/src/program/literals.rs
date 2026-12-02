@@ -2,8 +2,8 @@ use super::{ProgramDesc, RegisterError};
 use crate::heap;
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{
-    LiteralAreaHeader, PackedLiteralAreaHeader, LITERAL_OFFSET_TABLE, PACKED_LITERAL_OFFSET_TABLE,
-    PACKED_LITERAL_READONLY,
+    LiteralAreaHeader, PackedLiteralAreaHeader, LITERAL_OFFSET_TABLE, PACKED_LITERAL_DEFLATE_TABLE,
+    PACKED_LITERAL_OFFSET_TABLE, PACKED_LITERAL_READONLY,
 };
 use core::mem::size_of;
 use std::sync::Mutex;
@@ -20,9 +20,14 @@ static MATERIALIZED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 
 pub(super) unsafe fn register(d: &ProgramDesc, format: u32) -> Result<LiteralBases, RegisterError> {
     let (readonly, storage) = match format {
-        PACKED_LITERAL_OFFSET_TABLE => {
+        PACKED_LITERAL_OFFSET_TABLE | PACKED_LITERAL_DEFLATE_TABLE => {
             let area = &*(d.literals as *const PackedLiteralAreaHeader);
-            materialize(area, &MATERIALIZED, discard_packed_pages)?;
+            materialize(
+                area,
+                format == PACKED_LITERAL_DEFLATE_TABLE,
+                &MATERIALIZED,
+                discard_packed_pages,
+            )?;
             heap::register_literal_area(area.ro_base as usize, area.ro_len as usize);
             heap::register_literal_area(area.storage_base as usize, area.storage_len as usize);
             (area.ro_base, area.storage_base)
@@ -58,6 +63,7 @@ pub(super) unsafe fn register(d: &ProgramDesc, format: u32) -> Result<LiteralBas
 
 unsafe fn materialize(
     area: &PackedLiteralAreaHeader,
+    compressed: bool,
     materialized: &Mutex<Vec<u64>>,
     discard: impl FnOnce(&[u8]),
 ) -> Result<(), RegisterError> {
@@ -87,7 +93,12 @@ unsafe fn materialize(
         area.storage_base as *mut u64,
         area.storage_len as usize / 8,
     );
-    if restore(encoded, words, area.ro_base, area.ro_len, area.storage_base).is_none() {
+    let restored = if compressed {
+        restore_deflate(encoded, words, area.ro_base, area.ro_len, area.storage_base)
+    } else {
+        restore(encoded, words, area.ro_base, area.ro_len, area.storage_base)
+    };
+    if restored.is_none() {
         return Err(invalid());
     }
     done.push(area.storage_base);
@@ -166,14 +177,128 @@ fn in_readonly_load_segment(pages: &core::ops::Range<usize>) -> bool {
     }
 }
 
-fn take<const N: usize>(input: &mut &[u8]) -> Option<[u8; N]> {
-    let (head, rest) = input.split_first_chunk()?;
-    *input = rest;
-    Some(*head)
+trait PackedInput {
+    fn take<const N: usize>(&mut self) -> Option<[u8; N]>;
+    fn finish(self) -> Option<()>;
+}
+
+impl PackedInput for &[u8] {
+    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let (head, rest) = self.split_first_chunk()?;
+        *self = rest;
+        Some(*head)
+    }
+
+    fn finish(self) -> Option<()> {
+        self.is_empty().then_some(())
+    }
+}
+
+// Inflate into a bounded scratch buffer. Only the decoded term words are
+// written to their final addresses, because packed pointers are narrower.
+const INFLATE_CHUNK: usize = 32 * 1024;
+
+struct Inflated<'a> {
+    compressed: &'a [u8],
+    decoder: zlib_rs::Inflate,
+    chunk: [u8; INFLATE_CHUNK],
+    pos: usize,
+    end: usize,
+    finished: bool,
+}
+
+impl Inflated<'_> {
+    fn refill(&mut self) -> Option<()> {
+        self.pos = 0;
+        self.end = 0;
+        while !self.finished {
+            let consumed = self.decoder.total_in() as usize;
+            let output = self.decoder.total_out();
+            let status = self
+                .decoder
+                .decompress(
+                    &self.compressed[consumed..],
+                    &mut self.chunk,
+                    zlib_rs::InflateFlush::NoFlush,
+                )
+                .ok()?;
+            self.end = (self.decoder.total_out() - output) as usize;
+            if status == zlib_rs::Status::StreamEnd {
+                self.finished = true;
+                return (self.decoder.total_in() as usize == self.compressed.len()).then_some(());
+            }
+            if self.end != 0 {
+                return Some(());
+            }
+            if self.decoder.total_in() as usize == consumed {
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    #[cold]
+    fn take_split<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let mut value = [0; N];
+        let mut written = 0;
+        while written < N {
+            let count = (N - written).min(self.end - self.pos);
+            value[written..written + count]
+                .copy_from_slice(&self.chunk[self.pos..self.pos + count]);
+            self.pos += count;
+            written += count;
+            if written < N {
+                self.refill()?;
+                if self.end == 0 {
+                    return None;
+                }
+            }
+        }
+        Some(value)
+    }
+}
+
+impl PackedInput for Inflated<'_> {
+    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+        if self.pos + N <= self.end {
+            let value = *self.chunk[self.pos..].first_chunk()?;
+            self.pos += N;
+            Some(value)
+        } else {
+            self.take_split()
+        }
+    }
+
+    fn finish(mut self) -> Option<()> {
+        if self.pos != self.end {
+            return None;
+        }
+        self.refill()?;
+        (self.finished && self.end == 0).then_some(())
+    }
+}
+
+#[inline(never)]
+fn restore_deflate(
+    encoded: &[u8],
+    words: &mut [u64],
+    readonly: u64,
+    ro_len: u32,
+    storage: u64,
+) -> Option<()> {
+    let input = Inflated {
+        compressed: encoded,
+        decoder: zlib_rs::Inflate::new(true, 15),
+        chunk: [0; INFLATE_CHUNK],
+        pos: 0,
+        end: 0,
+        finished: false,
+    };
+    restore(input, words, readonly, ro_len, storage)
 }
 
 fn restore(
-    mut encoded: &[u8],
+    mut encoded: impl PackedInput,
     words: &mut [u64],
     readonly: u64,
     ro_len: u32,
@@ -181,12 +306,12 @@ fn restore(
 ) -> Option<()> {
     let mut written = 0;
     for group in words.chunks_mut(64) {
-        let mut bitmap = u64::from_le_bytes(take(&mut encoded)?);
+        let mut bitmap = u64::from_le_bytes(encoded.take()?);
         for word in group {
             *word = if bitmap & 1 == 0 {
-                u64::from_le_bytes(take(&mut encoded)?)
+                u64::from_le_bytes(encoded.take()?)
             } else {
-                let pointer = u32::from_le_bytes(take(&mut encoded)?);
+                let pointer = u32::from_le_bytes(encoded.take()?);
                 let offset = pointer & !PACKED_LITERAL_READONLY;
                 let tag = u64::from(offset) & abi::TAG_PRIMARY_MASK;
                 if tag != abi::TAG_PRIMARY_LIST && tag != abi::TAG_PRIMARY_BOXED {
@@ -209,7 +334,7 @@ fn restore(
             return None;
         }
     }
-    encoded.is_empty().then_some(())
+    encoded.finish()
 }
 
 #[cfg(test)]
@@ -227,6 +352,28 @@ mod tests {
         }
     }
 
+    fn zlib(encoded: &[u8]) -> Vec<u8> {
+        let mut codec = zlib_rs::Deflate::new(1, true, 15);
+        let mut out = vec![0; encoded.len() * 2 + 64];
+        let status = codec
+            .compress(encoded, &mut out, zlib_rs::DeflateFlush::Finish)
+            .unwrap();
+        assert_eq!(status, zlib_rs::Status::StreamEnd);
+        out.truncate(codec.total_out() as usize);
+        out
+    }
+
+    fn aligned(bytes: &[u8]) -> Vec<u64> {
+        bytes
+            .chunks(8)
+            .map(|part| {
+                let mut word = [0; 8];
+                word[..part.len()].copy_from_slice(part);
+                u64::from_le_bytes(word)
+            })
+            .collect()
+    }
+
     #[test]
     fn failed_restore_retains_input_for_retry() {
         let encoded = [0, 42];
@@ -234,13 +381,64 @@ mod tests {
         let mut area = packed_area(&encoded, &mut storage);
         let materialized = Mutex::new(Vec::new());
         area.encoded_len -= 1;
-        let result =
-            unsafe { materialize(&area, &materialized, |_| panic!("discard after error")) };
+        let result = unsafe {
+            materialize(&area, false, &materialized, |_| {
+                panic!("discard after error")
+            })
+        };
         assert!(result.is_err());
         assert!(materialized.lock().unwrap().is_empty());
 
         area.encoded_len += 1;
-        unsafe { materialize(&area, &materialized, |_| {}) }.unwrap();
+        unsafe { materialize(&area, false, &materialized, |_| {}) }.unwrap();
+        assert_eq!(storage, [42]);
+    }
+
+    #[test]
+    fn invalid_deflate_does_not_publish_or_discard_and_can_retry() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&0u64.to_le_bytes());
+        raw.extend_from_slice(&42u64.to_le_bytes());
+        let valid = zlib(&raw);
+        let mut trailing = valid.clone();
+        trailing.push(0);
+        let mut corrupt = valid.clone();
+        *corrupt.last_mut().unwrap() ^= 1;
+        let mut extra_word = raw.clone();
+        extra_word.extend_from_slice(&0u64.to_le_bytes());
+        let mut bad_pointer = 1u64.to_le_bytes().to_vec();
+        bad_pointer.extend_from_slice(&0u32.to_le_bytes());
+        let malformed = [
+            trailing,
+            corrupt,
+            valid[..valid.len() - 1].to_vec(),
+            zlib(&extra_word),
+            zlib(&bad_pointer),
+        ];
+        let mut storage = [0];
+        let materialized = Mutex::new(Vec::new());
+        for bytes in malformed {
+            let encoded = aligned(&bytes);
+            let mut area = packed_area(&encoded, &mut storage);
+            area.encoded_len = bytes.len() as u32;
+            let result = unsafe {
+                materialize(&area, true, &materialized, |_| {
+                    panic!("discard after error")
+                })
+            };
+            assert!(result.is_err());
+            assert!(materialized.lock().unwrap().is_empty());
+        }
+
+        let encoded = aligned(&valid);
+        let mut area = packed_area(&encoded, &mut storage);
+        area.encoded_len = valid.len() as u32;
+        unsafe {
+            materialize(&area, true, &materialized, |removed| {
+                assert_eq!(removed, valid)
+            })
+        }
+        .unwrap();
         assert_eq!(storage, [42]);
     }
 
@@ -250,8 +448,13 @@ mod tests {
         use std::sync::Barrier;
 
         let mut storage = [0];
-        let encoded = [0, 42];
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&0u64.to_le_bytes());
+        raw.extend_from_slice(&42u64.to_le_bytes());
+        let stream = zlib(&raw);
+        let encoded = aligned(&stream);
         let mut area = packed_area(&encoded, &mut storage);
+        area.encoded_len = stream.len() as u32;
         let materialized = Mutex::new(Vec::new());
         let discards = AtomicUsize::new(0);
         let start = Barrier::new(4);
@@ -260,7 +463,8 @@ mod tests {
                 scope.spawn(|| {
                     start.wait();
                     unsafe {
-                        materialize(&area, &materialized, |_| {
+                        materialize(&area, true, &materialized, |bytes| {
+                            assert_eq!(bytes, stream);
                             discards.fetch_add(1, Ordering::Relaxed);
                         })
                     }
@@ -273,7 +477,7 @@ mod tests {
 
         // A second registration must not try to decode this empty stream.
         area.encoded_len = 0;
-        unsafe { materialize(&area, &materialized, |_| panic!("repeated discard")) }.unwrap();
+        unsafe { materialize(&area, true, &materialized, |_| panic!("repeated discard")) }.unwrap();
     }
 
     #[cfg(target_os = "linux")]
@@ -321,7 +525,10 @@ mod tests {
         let prior = 8 + abi::TAG_PRIMARY_LIST as u32;
         encoded.extend_from_slice(&prior.to_le_bytes());
         let mut words = [0; 65];
-        assert_eq!(restore(&encoded, &mut words, 0x1000, 8, 0x2000), Some(()));
+        assert_eq!(
+            restore(encoded.as_slice(), &mut words, 0x1000, 8, 0x2000),
+            Some(())
+        );
         assert_eq!(words[0], 0x1002);
         assert_eq!(words[63], 63);
         assert_eq!(words[64], 0x2009);
@@ -329,6 +536,44 @@ mod tests {
             restore(&encoded[..encoded.len() - 1], &mut words, 0x1000, 8, 0x2000),
             None
         );
-        assert_eq!(restore(&encoded, &mut words, 0x1000, 0, 0x2000), None);
+        assert_eq!(
+            restore(encoded.as_slice(), &mut words, 0x1000, 0, 0x2000),
+            None
+        );
+    }
+
+    #[test]
+    fn inflate_restores_words_and_pointers_across_chunks() {
+        let mut packed = Vec::new();
+        let mut expected = Vec::new();
+        for group in 0..63 {
+            packed.extend_from_slice(&u64::from(group == 0).to_le_bytes());
+            for slot in 0..64 {
+                if group == 0 && slot == 0 {
+                    let leaf = (abi::TAG_PRIMARY_BOXED as u32) | PACKED_LITERAL_READONLY;
+                    packed.extend_from_slice(&leaf.to_le_bytes());
+                    expected.push(0x1002);
+                } else {
+                    let value = 64 * group + slot;
+                    packed.extend_from_slice(&(value as u64).to_le_bytes());
+                    expected.push(value as u64);
+                }
+            }
+        }
+        packed.extend_from_slice(&2u64.to_le_bytes());
+        assert_eq!(packed.len(), INFLATE_CHUNK - 4);
+        // This word straddles the chunk boundary. The following pointer
+        // targets a word restored from the preceding chunk.
+        packed.extend_from_slice(&0x1122334455667788u64.to_le_bytes());
+        let prior = 8 + abi::TAG_PRIMARY_LIST as u32;
+        packed.extend_from_slice(&prior.to_le_bytes());
+        expected.extend_from_slice(&[0x1122334455667788, 0x2009]);
+        let mut words = vec![0; expected.len()];
+        let stream = zlib(&packed);
+        assert_eq!(
+            restore_deflate(&stream, &mut words, 0x1000, 8, 0x2000),
+            Some(())
+        );
+        assert_eq!(words, expected);
     }
 }

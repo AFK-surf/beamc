@@ -8,6 +8,7 @@
 //! `MH_SUBSECTIONS_VIA_SYMBOLS` is deliberately *not* set: intra-object branches between compiled
 //! functions are resolved by the encoder, so the linker must keep `__text` contiguous.
 
+use crate::obj_literals::LiteralStream;
 use beamc_core::encode::{CompiledProgram, RelocKind, SymSection};
 use beamc_core::Target;
 
@@ -67,10 +68,13 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     if p.target != Target::MacOSAArch64 {
         return Err("Mach-O writer only supports macOS AArch64".into());
     }
+    let literal_stream = LiteralStream::compress(p);
+    let stream = literal_stream.as_ref();
+    let rodata_len = LiteralStream::rodata_len(stream, p);
     // Section addresses (object-file virtual layout starts at 0).
     let text_addr = 0usize;
     let const_addr = align_up(text_addr + p.text.len(), 8);
-    let data_addr = align_up(const_addr + p.rodata.len(), 8);
+    let data_addr = align_up(const_addr + rodata_len, 8);
     let data_end = data_addr + p.relro.len();
     let literal_addr = align_up(data_end, 8);
     let has_literal_bss = p.literal_bss_size != 0;
@@ -101,7 +105,7 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
             raw: d.name.as_str(),
             ty: if d.global { N_SECT | N_EXT } else { N_SECT },
             sect: sect_ord(d.section),
-            value: (sect_addr(d.section) + d.offset as usize) as u64,
+            value: (sect_addr(d.section) + LiteralStream::symbol_offset(stream, d) as usize) as u64,
         };
         if d.global {
             extdefs.push(s);
@@ -282,7 +286,7 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
         "__const",
         "__TEXT",
         const_addr,
-        p.rodata.len(),
+        rodata_len,
         fileoff + const_addr,
         3,
         0,
@@ -345,9 +349,9 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     out.resize(fileoff, 0);
     out.extend_from_slice(&text);
     out.resize(fileoff + const_addr, 0);
-    out.extend_from_slice(&p.rodata);
+    LiteralStream::write_rodata(stream, &p.rodata, &mut out);
     out.resize(fileoff + data_addr, 0);
-    out.extend_from_slice(&relro);
+    LiteralStream::write_relro(stream, &relro, &mut out);
     out.resize(reloc_text_off, 0);
     out.extend_from_slice(&text_relocs);
     out.extend_from_slice(&data_relocs);

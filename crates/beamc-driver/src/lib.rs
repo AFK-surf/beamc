@@ -8,6 +8,7 @@ pub mod incremental;
 pub mod link;
 mod module_reflection;
 pub mod obj_elf;
+mod obj_literals;
 pub mod obj_macho;
 mod otp_boot;
 pub mod pipeline;
