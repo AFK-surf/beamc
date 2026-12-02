@@ -944,7 +944,120 @@ macro_rules! compiled_thunks {
     // These helpers are called after the compiled thunk has switched to the
     // OS stack. The exported C ABI entry points still support either stack.
     (@callee $name:ident, exports::beamrt_recv_peek) => {
-        compiled_thunks!(@os $name, crate::exports::recv_peek_impl);
+        compiled_thunks!(@os_body [] recv_peek_on_os, crate::exports::recv_peek_impl);
+
+        /// Peek an ordinary message on the process stack while no signal,
+        /// pending exit or priority message needs the scheduler's attention.
+        ///
+        /// # Safety
+        /// Requires the pinned BEAM registers and the current process pointer.
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $name() {
+            // The private queue belongs to this process. Acquire reads of the
+            // inbound head and priority hint pair with the producers' stores.
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "cmp qword ptr [rdi + {head}], 0",
+                "jne 2f",
+                "cmp qword ptr [rdi + {hint}], 0",
+                "jne 2f",
+                "cmp byte ptr [rdi + {exit}], {no_exit}",
+                "jne 2f",
+                "cmp qword ptr [rdi + {prio_len}], 0",
+                "jne 2f",
+                "mov r10d, [rdi + {ord}]",
+                "cmp r10d, {nil}",
+                "je 2f",
+                "imul r10, {size}",
+                "add r10, [rdi + {nodes}]",
+                "mov rax, [r10 + {term}]",
+                "cmp rax, {non_value}",
+                "je 2f",
+                "mov r10d, [r10 + {node_next}]",
+                "mov [rdi + {next}], r10d",
+                "mov byte ptr [rdi + {peeked}], {ordinary}",
+                "inc qword ptr [rdi + {examined}]",
+                "ret",
+                "2:",
+                "jmp {slow}",
+                head = const core::mem::offset_of!(crate::process::ProcCell, sh)
+                    + core::mem::offset_of!(crate::process::Shared, inbound) + scan::HEAD,
+                hint = const core::mem::offset_of!(crate::process::ProcCell, sh)
+                    + core::mem::offset_of!(crate::process::Shared, prio_hint),
+                exit = const core::mem::offset_of!(crate::process::Process, pending_exit),
+                no_exit = const crate::process::NO_PENDING_EXIT,
+                prio_len = const MAILBOX_OFFSET + scan::PRIO_LEN,
+                ord = const MAILBOX_OFFSET + scan::ORD,
+                nil = const scan::NIL,
+                size = const scan::NODE_SIZE,
+                nodes = const MAILBOX_OFFSET + scan::NODES,
+                term = const scan::NODE_TERM,
+                non_value = const abi::TERM_THE_NON_VALUE,
+                node_next = const scan::NODE_NEXT,
+                next = const MAILBOX_OFFSET + scan::NEXT,
+                peeked = const MAILBOX_OFFSET + scan::PEEKED,
+                ordinary = const scan::ORDINARY,
+                examined = const MAILBOX_OFFSET + scan::EXAMINED,
+                slow = sym recv_peek_on_os,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                "add x9, x0, #{head}",
+                "ldar x9, [x9]",
+                "cbnz x9, 2f",
+                "add x9, x0, #{hint}",
+                "ldar x9, [x9]",
+                "cbnz x9, 2f",
+                "ldrb w9, [x0, #{exit}]",
+                "cmp w9, #{no_exit}",
+                "b.ne 2f",
+                "add x9, x0, #{mailbox}",
+                "ldr x10, [x9, #{prio_len}]",
+                "cbnz x10, 2f",
+                "ldr w10, [x9, #{ord}]",
+                "mov w12, #{nil}",
+                "cmp w10, w12",
+                "b.eq 2f",
+                "ldr x11, [x9, #{nodes}]",
+                "mov x12, #{size}",
+                "madd x10, x10, x12, x11",
+                "ldr x11, [x10, #{term}]",
+                "cmp x11, #{non_value}",
+                "b.eq 2f",
+                "ldr w10, [x10, #{node_next}]",
+                "str w10, [x9, #{next}]",
+                "mov w10, #{ordinary}",
+                "strb w10, [x9, #{peeked}]",
+                "ldr x10, [x9, #{examined}]",
+                "add x10, x10, #1",
+                "str x10, [x9, #{examined}]",
+                "mov x0, x11",
+                "ret",
+                "2:",
+                "b {slow}",
+                head = const core::mem::offset_of!(crate::process::ProcCell, sh)
+                    + core::mem::offset_of!(crate::process::Shared, inbound) + scan::HEAD,
+                hint = const core::mem::offset_of!(crate::process::ProcCell, sh)
+                    + core::mem::offset_of!(crate::process::Shared, prio_hint),
+                exit = const core::mem::offset_of!(crate::process::Process, pending_exit),
+                no_exit = const crate::process::NO_PENDING_EXIT,
+                mailbox = const MAILBOX_OFFSET,
+                prio_len = const scan::PRIO_LEN,
+                ord = const scan::ORD,
+                nil = const scan::NIL,
+                size = const scan::NODE_SIZE,
+                nodes = const scan::NODES,
+                term = const scan::NODE_TERM,
+                non_value = const abi::TERM_THE_NON_VALUE,
+                node_next = const scan::NODE_NEXT,
+                next = const scan::NEXT,
+                peeked = const scan::PEEKED,
+                ordinary = const scan::ORDINARY,
+                examined = const scan::EXAMINED,
+                slow = sym recv_peek_on_os,
+            );
+        }
     };
     (@callee $name:ident, exports::beamrt_recv_next) => {
         /// Advance the selected mailbox cursor from the cached successor.

@@ -1963,7 +1963,7 @@ pub fn fetch_signals(p: &mut Process) {
 
 fn kill_with(p: &mut Process, reason: OwnedTerm) {
     if p.pending_exit.is_none() {
-        p.pending_exit = Some(reason);
+        p.pending_exit = crate::process::PendingExit::Some(reason);
     }
 }
 
@@ -2466,7 +2466,7 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     p.aliases = Vec::new();
     p.monitor_aliases = Vec::new();
     p.exit_reason = None;
-    p.pending_exit = None;
+    p.pending_exit = crate::process::PendingExit::None;
     p.entry = Entry::Compiled(0);
     if let Some(s) = p.stack.take() {
         asm_ctx::free_stack(s);

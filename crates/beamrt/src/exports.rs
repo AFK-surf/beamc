@@ -513,7 +513,7 @@ extern "C" fn grow_stack_impl(ctx: *mut ProcessCtx, need: u64) -> u64 {
         if p.ctx.saved_pc != 0 && !p.is_rust_native() {
             // beamc code does not check the result: the process cannot continue, so it
             // exits with `system_limit` (instead of running off its reservation).
-            p.pending_exit = Some(OwnedTerm::immediate(Eterm::from_atom(
+            p.pending_exit = crate::process::PendingExit::Some(OwnedTerm::immediate(Eterm::from_atom(
                 abi::ATOM_SYSTEM_LIMIT,
             )));
             scheduler::die_now(p);
