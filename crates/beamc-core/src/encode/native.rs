@@ -12,6 +12,7 @@ use crate::CompileError;
 
 pub(super) mod cold_copies;
 pub(super) mod x86_relax;
+pub(super) mod a64_setup;
 
 fn thunk_call(sym: NativeThunk, safepoint: u32) -> MachOp {
     MachOp::CallFunc {
