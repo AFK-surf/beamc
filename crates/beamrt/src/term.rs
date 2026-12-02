@@ -56,14 +56,20 @@ pub struct FunEntry {
     pub uniq: u32,
 }
 
+const _: () = assert!(
+    core::mem::offset_of!(FunEntry, arity)
+        == beamc_core::abi_names::term_layout::FUN_ENTRY_ARITY_OFFSET as usize
+);
+
 /// The local closure header and its payload offsets from a tagged pointer.
 pub(crate) mod local_fun_layout {
     use beamc_core::abi;
+    use beamc_core::abi_names::term_layout::LOCAL_FUN_ENTRY;
 
     pub const SUBTAG: u64 = abi::HDR_FUN;
     pub const SUBTAG_MASK: u64 = abi::HDR_SUBTAG_MASK;
     pub const ARITY_SHIFT: u32 = abi::HDR_ARITY_SHIFT;
-    pub const ENTRY: usize = core::mem::size_of::<u64>() - abi::TAG_PRIMARY_BOXED as usize;
+    pub const ENTRY: usize = LOCAL_FUN_ENTRY * core::mem::size_of::<u64>() - abi::TAG_PRIMARY_BOXED as usize;
     pub const CAPTURES: usize = ENTRY + core::mem::size_of::<u64>();
 }
 

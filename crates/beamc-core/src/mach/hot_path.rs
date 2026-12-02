@@ -9,6 +9,9 @@ use crate::abi_names::term_layout::{
     SUB_BIN_SIZE, SUB_BIN_WORDS,
 };
 
+#[path = "record_update.rs"]
+mod record_update;
+
 pub(super) fn check_heap(s: &mut Sel, scratch: u8, limit: u8, words: i32, slow: u32) {
     emit(s, MachOp::Lea { dst: scratch, base: s.ri.heap, off: words * 8 });
     emit(s, MachOp::Load { dst: limit, base: s.ri.ctx, off: CTX_OFF_HEAP_LIMIT });
@@ -150,22 +153,17 @@ pub(super) fn heap_bs_direct_data(s: &mut Sel, c: u8, base: u8, t: u8, slow: u32
     emit(s, MachOp::Label(data));
 }
 
-fn heap_bs_read(
+fn heap_bs_aligned_index(
     s: &mut Sel,
     c: u8,
-    dst: ValId,
-    args: &[ValId],
-    read: Read,
+    base: u8,
+    bits: i32,
     exhausted: u32,
     slow: u32,
-) -> Result<(), CompileError> {
+) {
     let t = s.ri.s0;
-    let base = call_scratch(s, args, &[])?;
-    let utf8 = read.is_utf8();
     let pos_off = boxed_word_offset(SUB_BIN_OFFSET);
     let rem_off = boxed_word_offset(SUB_BIN_SIZE);
-    let bits = read.bits as i32;
-
     emit(s, MachOp::Load { dst: t, base: c, off: rem_off });
     emit(s, MachOp::CmpRI { a: t, imm: bits });
     emit(s, MachOp::Jcc { cond: Cond::Ult, label: exhausted });
@@ -182,16 +180,39 @@ fn heap_bs_read(
     let clear = 64 - MATCH_CTX_FLAG_BIT;
     emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: t, amt: clear });
     emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: t, amt: clear + 3 });
-    let multibyte = if utf8 { new_label(s) } else { slow };
-    read.load(s, base, base, t);
-    read.check_value(s, base, t, multibyte);
+}
 
+fn heap_bs_advance(s: &mut Sel, c: u8, bits: i32) {
+    let t = s.ri.s0;
+    let pos_off = boxed_word_offset(SUB_BIN_OFFSET);
+    let rem_off = boxed_word_offset(SUB_BIN_SIZE);
     emit(s, MachOp::Load { dst: t, base: c, off: pos_off });
     emit(s, MachOp::AluRI { op: AluOp::Add, dst: t, imm: bits });
     emit(s, MachOp::Store { src: t, base: c, off: pos_off });
     emit(s, MachOp::Load { dst: t, base: c, off: rem_off });
     emit(s, MachOp::AluRI { op: AluOp::Sub, dst: t, imm: bits });
     emit(s, MachOp::Store { src: t, base: c, off: rem_off });
+}
+
+fn heap_bs_read(
+    s: &mut Sel,
+    c: u8,
+    dst: ValId,
+    args: &[ValId],
+    read: Read,
+    exhausted: u32,
+    slow: u32,
+) -> Result<(), CompileError> {
+    let t = s.ri.s0;
+    let base = call_scratch(s, args, &[])?;
+    let utf8 = read.is_utf8();
+    let bits = read.bits as i32;
+    heap_bs_aligned_index(s, c, base, bits, exhausted, slow);
+    let multibyte = if utf8 { new_label(s) } else { slow };
+    read.load(s, base, base, t);
+    read.check_value(s, base, t, multibyte);
+
+    heap_bs_advance(s, c, bits);
     match_read::tag_small(s, base);
     put(s, dst, base)?;
     if utf8 {
@@ -207,6 +228,61 @@ fn heap_bs_read(
         s.in_cold = was_cold;
     }
     Ok(())
+}
+
+fn compare_bytes(s: &mut Sel, loaded: u8, tmp: u8, expected: u64, different: u32) {
+    if let Some(imm) = imm32(Some(expected)) {
+        emit(s, MachOp::CmpRI { a: loaded, imm });
+    } else {
+        emit_const_bits(s, tmp, expected);
+        emit(s, MachOp::CmpRR { a: loaded, b: tmp });
+    }
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: different });
+}
+
+fn heap_bs_equal(
+    s: &mut Sel,
+    c: u8,
+    args: &[ValId],
+    dst: ValId,
+    bits: u32,
+    value: u64,
+    slow: u32,
+) -> Result<(), CompileError> {
+    let tmp = s.ri.s0;
+    let base = call_scratch(s, args, &[])?;
+    let different = new_label(s);
+    let done = new_label(s);
+    heap_bs_aligned_index(s, c, base, bits as i32, different, slow);
+    let mut bytes = (bits / 8) as u8;
+    // Load the byte string in target byte order. Both targets are little-endian.
+    let mut expected = value.swap_bytes() >> (64 - bits);
+    if bytes.is_power_of_two() {
+        emit(s, MachOp::LoadIdx { dst: base, base, index: tmp, size: bytes });
+        compare_bytes(s, base, tmp, expected, different);
+    } else {
+        let loaded = call_scratch(s, args, &[base])?;
+        emit(s, MachOp::AluRR { op: AluOp::Add, dst: base, src: tmp });
+        let mut offset = 0;
+        while bytes > 0 {
+            let size = if bytes >= 4 { 4 } else if bytes >= 2 { 2 } else { 1 };
+            let width = size * 8;
+            emit(s, MachOp::MovRI { dst: tmp, imm: offset });
+            emit(s, MachOp::LoadIdx { dst: loaded, base, index: tmp, size });
+            compare_bytes(s, loaded, tmp, expected & ((1u64 << width) - 1), different);
+            expected >>= width;
+            offset += u64::from(size);
+            bytes -= size;
+        }
+    }
+    // The matcher must retain the original position on every failure edge.
+    heap_bs_advance(s, c, bits as i32);
+    emit(s, MachOp::MovRI { dst: tmp, imm: 1 });
+    emit(s, MachOp::Jmp { label: done });
+    emit(s, MachOp::Label(different));
+    emit(s, MachOp::MovRI { dst: tmp, imm: 0 });
+    emit(s, MachOp::Label(done));
+    finish_bool(s, dst, tmp)
 }
 
 fn heap_bs_set_position(s: &mut Sel, c: u8, val: ValId, slow: u32) -> Result<(), CompileError> {
@@ -264,6 +340,7 @@ fn sel_heap_bs(
     let c = heap_bs_context(s, args[0], slow)?;
     let t = s.ri.s0;
     match op {
+        PrimOp::BsEqual { bits, value } => heap_bs_equal(s, c, args, dsts[0], *bits, *value, slow)?,
         PrimOp::BsGetPosition => {
             emit(s, MachOp::Load { dst: t, base: c, off: boxed_word_offset(SUB_BIN_OFFSET) });
             // Tagging shifts the flag out of the word.
@@ -340,6 +417,11 @@ fn can_inline_heap_bs(s: &Sel, op: &PrimOp, args: &[ValId], dsts: &[ValId]) -> b
     match op {
         PrimOp::BsStartMatch | PrimOp::BsGetPosition => args.len() == 1 && dsts.len() == 1,
         PrimOp::BsSetPosition => args.len() == 2 && dsts.is_empty(),
+        PrimOp::BsEqual { bits, value } => {
+            args.len() == 1 && dsts.len() == 1 && vtype(s, dsts[0]) == ValType::Bool
+                && (8..=64).contains(bits) && *bits % 8 == 0
+                && (*bits == 64 || *value >> *bits == 0)
+        }
         PrimOp::BsEnsureAtLeast { bits, unit } => {
             args.len() == 1 && dsts.len() == 1 && *bits <= i32::MAX as u64 && (*unit).max(1).is_power_of_two()
         }
@@ -362,7 +444,15 @@ pub(super) fn sel_prim_fallback(
     args: &[ValId],
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
-    if *op == PrimOp::MapGetElements && super::flatmap::select(s, dsts, args, fail)? {
+    if *op == PrimOp::IsFunctionArity {
+        return super::type_guard::function_arity(s, dsts, args, fail);
+    }
+    if matches!(op, PrimOp::MapGetElements | PrimOp::HasMapFields)
+        && super::flatmap::select(s, op, dsts, args, fail)?
+    {
+        return Ok(());
+    }
+    if record_update::select(s, dsts, op, args, fail)? {
         return Ok(());
     }
     if super::heap_match::select(s, dsts, op, args, fail)? {

@@ -1,4 +1,4 @@
-//! Inline exact lookups of static immediate keys in a flat map.
+//! Inline exact lookups and presence tests of static immediate keys in a flat map.
 
 use super::hot_path::{boxed_word_offset, call_scratch, prim_nargs};
 use super::*;
@@ -50,14 +50,21 @@ fn compare(s: &Sel, a: u64, b: u64) -> Ordering {
 
 pub(super) fn select(
     s: &mut Sel,
+    op: &PrimOp,
     dsts: &[ValId],
     args: &[ValId],
     fail: Option<BlockId>,
 ) -> Result<bool, CompileError> {
-    if !immediate_keys(&s.plan.consts, args, dsts.len()) {
+    let presence = *op == PrimOp::HasMapFields;
+    let n = if presence {
+        require(dsts.len() == 1 && vtype(s, dsts[0]) == ValType::Bool, "map presence result must be Bool")?;
+        args.len().saturating_sub(1)
+    } else {
+        dsts.len()
+    };
+    if !immediate_keys(&s.plan.consts, args, n) {
         return Ok(false);
     }
-    let n = dsts.len();
     let mut keys = [(0, 0); MAX_KEYS];
     let mut i = 0;
     let mut wide = false;
@@ -74,8 +81,7 @@ pub(super) fn select(
         i += 1;
     }
 
-    let op = PrimOp::MapGetElements;
-    let nargs = prim_nargs(s, &op, args.len(), fail);
+    let nargs = prim_nargs(s, op, args.len(), fail);
     let slow = new_label(s);
     let done = new_label(s);
     let index = s.ri.s0;
@@ -208,6 +214,9 @@ pub(super) fn select(
         );
         emit(s, MachOp::Jmp { label: slow });
         emit(s, MachOp::Label(hit));
+        if presence {
+            continue;
+        }
         let value_index = if n == 1 {
             index
         } else {
@@ -251,7 +260,10 @@ pub(super) fn select(
             );
         }
     }
-    if n > 1 {
+    if presence {
+        emit(s, MachOp::MovRI { dst: index, imm: 1 });
+        finish_bool(s, dsts[0], index)?;
+    } else if n > 1 {
         for (i, &dst) in dsts.iter().enumerate() {
             let result = dst_reg(s, dst, index)?;
             emit(
@@ -284,7 +296,7 @@ pub(super) fn select(
             },
         );
     }
-    sel_prim_staged(s, dsts, &op, nargs, fail)?;
+    sel_prim_staged(s, dsts, op, nargs, fail)?;
     emit(s, MachOp::Jmp { label: done });
     s.in_cold = was_cold;
     Ok(true)
