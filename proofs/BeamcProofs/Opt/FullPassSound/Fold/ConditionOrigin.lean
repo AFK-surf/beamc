@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.FullPassSound.Gvn.ScopedExecution
 import BeamcProofs.Opt.FullPassSound.Dce.DefinitionSites
 import BeamcProofs.Opt.FullPassSound.Fold.RowPoints
 import BeamcProofs.Opt.FullPassSound.Gvn.VerifierGraph
@@ -9,7 +10,7 @@ namespace BeamcProofs.Opt.FullPassSound.Fold
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open BeamcProofs.Ssa (bind_eq_ok cast_usize sidx_ok vidx_ok)
-open Gvn (verifierDestinations instructionCount)
+open Gvn (verifierDestinations instructionCount ReferenceValueInScope ReferenceWriteSite verified_unique_destinations)
 open Spec FullMachine FullSsa Extracted
 open Extracted.CoreToFullSsa (operand slot)
 
@@ -65,7 +66,6 @@ private theorem comparison_at_changes_relation {taken : Bool} {relation : opt.fa
     {instruction : ssa.SsaInstr} (hasRelation : ComparisonAt taken relation instruction) :
     IsComparison instruction := by
   cases instruction <;> simp only [ComparisonAt, IsComparison] at hasRelation ⊢
-  all_goals try trivial
   case Prim dsts op args fail =>
     cases op <;> first | exact True.intro | exact False.elim hasRelation
 
@@ -154,10 +154,11 @@ theorem reference_condition_relation {program : Program} {original staged : ssa.
     (scope : Gvn.ReferenceValueInScope code condition state.frame.point.pc)
     (history : Gvn.ReferenceRun code.cfg runtime program process args callers state)
     (read : (operand code.entry.params.val condition).read state.frame.regs = some (.bool taken)) :
-    BranchRelationHolds code.entry.params.val state.frame.regs relation := by
+    BranchRelationHolds code.entry.params.val state.frame.regs relation ∧
+      ∀ id ∈ branchRelationOperands relation, ReferenceValueInScope code id state.frame.point.pc := by
   by_cases noRelation : relation = .None
   · subst relation
-    trivial
+    exact ⟨trivial, fun _ impossible => (List.not_mem_nil impossible).elim⟩
   obtain ⟨row, column, source, instruction, whereRow, whereInstruction, writes, compares⟩ :=
     source_comparison_of_relation verified rowFit codeFit definitions origins computed noRelation
   obtain ⟨actual, _, compiled⟩ := code.instruction_at whereRow whereInstruction
@@ -169,6 +170,18 @@ theorem reference_condition_relation {program : Program} {original staged : ssa.
       (quiet : body.op.valueNumberable = true) :=
     comparison_at_branch code verified codeFit edgesFit whereRow whereInstruction translated writes
       destination quiet (verifier_reads_of_compiled translated) scope history
+  have inScope {body : PrimBlock}
+      (translated : CoreToFullSsa.instr original base code.entry.params.val instruction code.link =
+        some (.prim body))
+      (id : ssa.ValId) (read : operand code.entry.params.val id ∈ body.args) :
+      ReferenceValueInScope code id state.frame.point.pc := by
+    obtain ⟨writer, stored, dominates⟩ := scope
+    have written := ReferenceWriteSite.instruction (base := base) whereRow whereInstruction writes
+    have atWriter := stored.unique (verified_unique_destinations verified codeFit) written
+    rw [atWriter] at dominates
+    exact code.scope_through_continuation whereRow (List.getElem?_eq_some_iff.mp whereInstruction).1
+      (code.instruction_reads_scope verified codeFit edgesFit whereRow whereInstruction translated read)
+      dominates
   cases instruction <;> simp only [ComparisonAt] at compares
   case CmpEq dst lhs rhs =>
     have target : condition = dst := by
@@ -188,9 +201,16 @@ theorem reference_condition_relation {program : Program} {original staged : ssa.
     obtain ⟨x, y, left, right, result⟩ := cached_comparison_values (equality := true)
       (available translated rfl rfl) atCondition
     rw [compares]
+    have operands (id : ssa.ValId) (listed : id ∈ [lhs, rhs]) :
+        ReferenceValueInScope code id state.frame.point.pc := by
+      apply inScope translated id
+      change operand code.entry.params.val id ∈ [operand code.entry.params.val lhs,
+        operand code.entry.params.val rhs]
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at listed ⊢
+      exact listed.imp (congrArg (operand code.entry.params.val)) (congrArg (operand code.entry.params.val))
     cases taken
-    · exact ⟨x, y, left, right, by simpa using result.symm⟩
-    · exact ⟨x, y, left, right, by simpa using result.symm⟩
+    · exact ⟨⟨x, y, left, right, by simpa using result.symm⟩, operands⟩
+    · exact ⟨⟨x, y, left, right, by simpa using result.symm⟩, operands⟩
   case CmpLt dst lhs rhs =>
     have target : condition = dst := by
       simpa only [verifierDestinations, List.mem_singleton] using writes
@@ -209,9 +229,16 @@ theorem reference_condition_relation {program : Program} {original staged : ssa.
     obtain ⟨x, y, left, right, result⟩ := cached_comparison_values (equality := false)
       (available translated rfl rfl) atCondition
     rw [compares]
+    have operands (id : ssa.ValId) (listed : id ∈ [lhs, rhs]) :
+        ReferenceValueInScope code id state.frame.point.pc := by
+      apply inScope translated id
+      change operand code.entry.params.val id ∈ [operand code.entry.params.val lhs,
+        operand code.entry.params.val rhs]
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at listed ⊢
+      exact listed.imp (congrArg (operand code.entry.params.val)) (congrArg (operand code.entry.params.val))
     cases taken
-    · exact ⟨x, y, left, right, by simpa using result.symm⟩
-    · exact ⟨x, y, left, right, by simpa using result.symm⟩
+    · exact ⟨⟨x, y, left, right, by simpa using result.symm⟩, operands⟩
+    · exact ⟨⟨x, y, left, right, by simpa using result.symm⟩, operands⟩
   case Prim dsts op operands fail =>
     cases op <;> try exact False.elim compares
     case Cmp operation =>

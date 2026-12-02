@@ -24,6 +24,10 @@ def BranchRelationHolds (entry : List ssa.ValId) (regs : RegFile) : opt.facts.Re
       (operand entry rhs).read regs = some (.i64 y) ∧
       (if strict then x.toInt < y.toInt else y.toInt ≤ x.toInt)
 
+def branchRelationOperands : opt.facts.Rel → List ssa.ValId
+  | .None => []
+  | .Eq lhs rhs | .Ne lhs rhs | .Lt lhs rhs _ => [lhs, rhs]
+
 /-- The exact refinement used by the production pruner and predecessor join
 preserves feasibility and the argument facts on this concrete branch. -/
 theorem actual_taken_edge {f : ssa.SsaFunction} {defs : Slice opt.cfg.DefSite}
@@ -32,7 +36,8 @@ theorem actual_taken_edge {f : ssa.SsaFunction} {defs : Slice opt.cfg.DefSite}
     (branch : (operand entry condition).read regs = some (.bool taken))
     (compared : opt.facts.cond_relation f defs condition taken = ok relation)
     (holds : BranchRelationHolds entry regs relation)
-    (known : ∀ {id fact value}, (operand entry id).read regs = some value →
+    (known : ∀ {id fact value}, id = condition ∨ id ∈ branchRelationOperands relation →
+      (operand entry id).read regs = some value →
       opt.facts.get facts id = ok fact → gamma fact (factValue value))
     (computed : opt.facts.refine_edge f defs facts condition taken = ok updated) :
     updated.feasible = true ∧ ValidEdgeFacts (fun id value => (operand entry id).read regs = some value) updated := by
@@ -40,7 +45,7 @@ theorem actual_taken_edge {f : ssa.SsaFunction} {defs : Slice opt.cfg.DefSite}
   have conditionRead : BranchReads reads condition taken := fun _ read =>
     Option.some.inj (read.symm.trans branch)
   have conditionFact (fact : witness.ValFact) (selected : opt.facts.get facts condition = ok fact) :=
-    known branch selected
+    known (.inl rfl) branch selected
   have readValue {id : ssa.ValId} {x : Int64}
       (given : reads id (.i64 x)) {value : FullVal} (atSlot : reads id value) :
       factValue value = .int x.toInt := by
@@ -52,14 +57,17 @@ theorem actual_taken_edge {f : ssa.SsaFunction} {defs : Slice opt.cfg.DefSite}
     obtain ⟨x, y, left, right, equal⟩ := holds
     exact taken_equality_edge conditionRead conditionFact compared ⟨_, _, left, right⟩
       (fun h j => (readValue left h).trans ((congrArg FactsProofs.V.int equal).trans
-        (readValue right j).symm)) known computed
+        (readValue right j).symm)) (known (.inr List.mem_cons_self))
+      (known (.inr (List.mem_cons_of_mem _ List.mem_cons_self))) computed
   | Ne lhs rhs =>
     obtain ⟨x, y, left, right, different⟩ := holds
     exact taken_unequal_edge conditionRead conditionFact compared ⟨_, _, left, right⟩
-      (readValue left) (readValue right) different known computed
+      (readValue left) (readValue right) different (known (.inr List.mem_cons_self))
+      (known (.inr (List.mem_cons_of_mem _ List.mem_cons_self))) computed
   | Lt lhs rhs strict =>
     obtain ⟨x, y, left, right, order⟩ := holds
     exact taken_ordered_edge conditionRead conditionFact compared ⟨_, _, left, right⟩
-      (readValue left) (readValue right) order known computed
+      (readValue left) (readValue right) order (known (.inr List.mem_cons_self))
+      (known (.inr (List.mem_cons_of_mem _ List.mem_cons_self))) computed
 
 end BeamcProofs.Opt.FullPassSound.Fold

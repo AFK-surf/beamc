@@ -146,7 +146,9 @@ theorem taken_equality_edge {reads : ssa.ValId → FullVal → Prop}
     (relation : opt.facts.cond_relation f defs cond taken = ok (.Eq x y))
     (hasValues : ∃ left right, reads x left ∧ reads y right)
     (sameValues : ∀ {left right}, reads x left → reads y right → factValue left = factValue right)
-    (known : ∀ {id fact value}, reads id value → opt.facts.get values id = ok fact →
+    (knownLeft : ∀ {fact value}, reads x value → opt.facts.get values x = ok fact →
+      gamma fact (factValue value))
+    (knownRight : ∀ {fact value}, reads y value → opt.facts.get values y = ok fact →
       gamma fact (factValue value))
     (run : opt.facts.refine_edge f defs values cond taken = ok result) :
     result.feasible = true ∧ ValidEdgeFacts reads result := by
@@ -184,8 +186,8 @@ theorem taken_equality_edge {reads : ssa.ValId → FullVal → Prop}
     obtain ⟨hi, upper, run⟩ := run
     have onEdge (loValue hiValue : FullVal) (leftAt : reads x loValue) (rightAt : reads y hiValue) :
         gamma (.SmallInt lo hi) (factValue loValue) := by
-      have leftSound := known leftAt readLeft
-      have rightSound := known rightAt readRight
+      have leftSound := knownLeft leftAt readLeft
+      have rightSound := knownRight rightAt readRight
       rw [← sameValues leftAt rightAt] at rightSound
       generalize eq : factValue loValue = visible at leftSound rightSound ⊢
       cases visible <;> try exact False.elim leftSound
@@ -241,7 +243,9 @@ theorem taken_ordered_edge {reads : ssa.ValId → FullVal → Prop}
     (leftValue : ∀ {value}, reads x value → factValue value = .int a)
     (rightValue : ∀ {value}, reads y value → factValue value = .int b)
     (order : if strict then a < b else b ≤ a)
-    (known : ∀ {id fact value}, reads id value → opt.facts.get values id = ok fact →
+    (knownLeft : ∀ {fact value}, reads x value → opt.facts.get values x = ok fact →
+      gamma fact (factValue value))
+    (knownRight : ∀ {fact value}, reads y value → opt.facts.get values y = ok fact →
       gamma fact (factValue value))
     (run : opt.facts.refine_edge f defs values cond taken = ok result) :
     result.feasible = true ∧ ValidEdgeFacts reads result := by
@@ -275,8 +279,8 @@ theorem taken_ordered_edge {reads : ssa.ValId → FullVal → Prop}
     cases left <;> cases right <;> try (cases Result.ok_injective run; exact prior)
   all_goals
     rename_i lowLeft highLeft lowRight highRight
-    have leftBounds := known lhs readLeft
-    have rightBounds := known rhs readRight
+    have leftBounds := knownLeft lhs readLeft
+    have rightBounds := knownRight rhs readRight
     rw [leftValue lhs] at leftBounds
     rw [rightValue rhs] at rightBounds
     change Std.bind (orderedEdgeInterval strict lowLeft highLeft lowRight highRight)
@@ -376,7 +380,9 @@ theorem taken_unequal_edge {reads : ssa.ValId → FullVal → Prop}
     (leftValue : ∀ {value}, reads x value → factValue value = .int a)
     (rightValue : ∀ {value}, reads y value → factValue value = .int b)
     (different : a ≠ b)
-    (known : ∀ {id fact value}, reads id value → opt.facts.get values id = ok fact →
+    (knownLeft : ∀ {fact value}, reads x value → opt.facts.get values x = ok fact →
+      gamma fact (factValue value))
+    (knownRight : ∀ {fact value}, reads y value → opt.facts.get values y = ok fact →
       gamma fact (factValue value))
     (run : opt.facts.refine_edge f defs values cond taken = ok result) :
     result.feasible = true ∧ ValidEdgeFacts reads result := by
@@ -405,8 +411,8 @@ theorem taken_unequal_edge {reads : ssa.ValId → FullVal → Prop}
   obtain ⟨right, readRight, run⟩ := run
   cases left <;> cases right <;> try (cases Result.ok_injective run; exact prior)
   case SmallInt.SmallInt ll lh rl rh =>
-    have leftBounds := known lhs readLeft
-    have rightBounds := known rhs readRight
+    have leftBounds := knownLeft lhs readLeft
+    have rightBounds := knownRight rhs readRight
     rw [leftValue lhs] at leftBounds
     rw [rightValue rhs] at rightBounds
     change ll.val ≤ a ∧ a ≤ lh.val at leftBounds
