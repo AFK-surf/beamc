@@ -35,6 +35,37 @@ theorem boxed_integer_is_not_numbered (types : Slice ssa.ValType) (dst src : ssa
 theorem reduction_check_is_not_numbered (types : Slice ssa.ValType) (cost : Std.U32) :
     opt.gvn.key_of types (.RedsCheck cost) = ok none := rfl
 
+/-- Every key returned by the production pass records the type of its result. -/
+theorem key_type_matches_destination {types : Slice ssa.ValType} {instr : ssa.SsaInstr}
+    {key : opt.gvn.Key} {dst : ssa.ValId}
+    (numbered : opt.gvn.key_of types instr = ok (some (key, dst))) :
+    ∃ ty, types.val[dst.val]? = some ty ∧ opt.gvn.ty_code ty = ok key.ty := by
+  have checked : opt.gvn.tc types dst = ok key.ty := by
+    cases instr <;> simp only [opt.gvn.key_of, lift, bind_ok, bind_eq_ok] at numbered
+    all_goals
+      first
+      | have impossible : (none : Option (opt.gvn.Key × ssa.ValId)) = some (key, dst) :=
+          Result.ok_injective numbered
+        cases impossible
+      | obtain ⟨ty, read, packed⟩ := numbered
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective packed))
+        exact read
+      | obtain ⟨⟨left, right⟩, _, packed⟩ := numbered
+        change Std.bind _ _ = _ at packed
+        rw [bind_eq_ok] at packed
+        obtain ⟨ty, read, packed⟩ := packed
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (Result.ok_injective packed))
+        exact read
+  simp only [opt.gvn.tc, lift, bind_ok, bind_eq_ok] at checked
+  obtain ⟨ty, read, code⟩ := checked
+  refine ⟨ty, ?_, code⟩
+  unfold Slice.index_usize at read
+  split at read
+  · simp at read
+  · rename_i found atIndex
+    cases Result.ok_injective read
+    simpa using atIndex
+
 /-- A successful hash probe can select only an equal key whose definition
 passes the actual segment-availability test at the instruction being
 rewritten. The hash and probe order do not weaken either test. -/

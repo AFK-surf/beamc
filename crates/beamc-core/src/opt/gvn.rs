@@ -92,7 +92,7 @@ fn key_of(tys: &[ValType], i: &SsaInstr) -> Option<(Key, ValId)> {
         SsaInstr::UnboxI64 { dst, src, .. } => Some((
             Key {
                 op: 6,
-                ty: 1,
+                ty: tc(tys, *dst),
                 a: src.0 as u64,
                 b: 0,
                 c: 0,
@@ -181,7 +181,7 @@ fn key_of(tys: &[ValType], i: &SsaInstr) -> Option<(Key, ValId)> {
         SsaInstr::TupleGet { dst, tuple, idx } => Some((
             Key {
                 op: 14,
-                ty: 0,
+                ty: tc(tys, *dst),
                 a: tuple.0 as u64,
                 b: *idx as u64,
                 c: 0,
@@ -191,7 +191,7 @@ fn key_of(tys: &[ValType], i: &SsaInstr) -> Option<(Key, ValId)> {
         SsaInstr::ConsHead { dst, list } => Some((
             Key {
                 op: 15,
-                ty: 0,
+                ty: tc(tys, *dst),
                 a: list.0 as u64,
                 b: 0,
                 c: 0,
@@ -201,7 +201,7 @@ fn key_of(tys: &[ValType], i: &SsaInstr) -> Option<(Key, ValId)> {
         SsaInstr::ConsTail { dst, list } => Some((
             Key {
                 op: 16,
-                ty: 0,
+                ty: tc(tys, *dst),
                 a: list.0 as u64,
                 b: 0,
                 c: 0,
@@ -340,4 +340,87 @@ pub fn gvn(p: &mut SsaProgram, fi: usize) -> u32 {
     }
     rewrite::apply_subst(f, &mut subst);
     removed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ssa::verify::{VERIFY_OK, verify_code};
+    use crate::ssa::{BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaTerm};
+    use alloc::vec;
+
+    #[test]
+    fn value_numbering_keeps_distinct_result_types() {
+        let operand = ValId(0);
+        let destinations = [ValId(1), ValId(2), ValId(3)];
+        let cases = [
+            (
+                destinations.map(|dst| SsaInstr::UnboxI64 {
+                    dst,
+                    src: operand,
+                    fail: BlockId(1),
+                }),
+                ValType::I64,
+                ValType::Term,
+            ),
+            (
+                destinations.map(|dst| SsaInstr::TupleGet {
+                    dst,
+                    tuple: operand,
+                    idx: 0,
+                }),
+                ValType::Term,
+                ValType::I64,
+            ),
+            (
+                destinations.map(|dst| SsaInstr::ConsHead { dst, list: operand }),
+                ValType::Term,
+                ValType::I64,
+            ),
+            (
+                destinations.map(|dst| SsaInstr::ConsTail { dst, list: operand }),
+                ValType::Term,
+                ValType::I64,
+            ),
+        ];
+        for (instrs, first, second) in cases {
+            let retained = instrs[..2].to_vec();
+            let mut p = SsaProgram {
+                functions: vec![SsaFunction {
+                    id: FuncId(0),
+                    mod_atom: 0,
+                    fun_atom: 0,
+                    arity: 1,
+                    conv: CallConv::Boxed,
+                    param_types: vec![ValType::Term],
+                    ret_types: vec![first, second, first],
+                    val_types: vec![ValType::Term, first, second, first],
+                    blocks: vec![
+                        SsaBlock {
+                            id: BlockId(0),
+                            params: vec![operand],
+                            instrs: instrs.into(),
+                            term: SsaTerm::Return(destinations.into()),
+                        },
+                        SsaBlock {
+                            id: BlockId(1),
+                            params: Vec::new(),
+                            instrs: Vec::new(),
+                            term: SsaTerm::Unreachable,
+                        },
+                    ],
+                }],
+                ..SsaProgram::default()
+            };
+            assert_eq!(verify_code(&p.functions[0]), VERIFY_OK);
+            assert_eq!(gvn(&mut p, 0), 1, "instructions {retained:?}");
+            let f = &p.functions[0];
+            assert_eq!(verify_code(f), VERIFY_OK);
+            assert_eq!(f.blocks[0].instrs, retained);
+            assert_eq!(
+                f.blocks[0].term,
+                SsaTerm::Return(vec![destinations[0], destinations[1], destinations[0]])
+            );
+        }
+    }
 }

@@ -403,6 +403,38 @@ def programLink (p : ssa.SsaProgram) : Link :=
   let literals := literalTable p
   ⟨callee p, exportId p, closureEntries p, fun id => literals[id]?.join⟩
 
+theorem programLink_exportId (p : ssa.SsaProgram) (m n a : Nat) :
+    (programLink p).exportId m n a =
+      p.exports.val.findSome? (fun (modAtom, funAtom, arity, id) =>
+        if modAtom.val = m ∧ funAtom.val = n ∧ arity.val = a then some id else none) := rfl
+
+private theorem placeFunctions_contains (functions : List ssa.SsaFunction)
+    (pc : Nat) {f : ssa.SsaFunction} (member : f ∈ functions) :
+    ∃ entry, (f, entry) ∈ placeFunctions functions pc := by
+  induction functions generalizing pc with
+  | nil => simp at member
+  | cons first rest ih =>
+    rcases List.mem_cons.mp member with equal | later
+    · subst first
+      exact ⟨pc, List.mem_cons_self ..⟩
+    · obtain ⟨entry, found⟩ := ih _ later
+      exact ⟨entry, List.mem_cons_of_mem _ found⟩
+
+/-- A function table row with its own function ID is callable in the bridge. -/
+theorem programLink_callee_of_function {p : ssa.SsaProgram} {id : ssa.FuncId}
+    {f : ssa.SsaFunction} (row : p.functions.val[id.val]? = some f) (same : f.id = id) :
+    ∃ pc, (programLink p).callee id = some (f, pc) := by
+  have member : f ∈ p.functions.val := List.mem_of_getElem? row
+  have lay : ∃ entry, (f, entry) ∈ moduleLayout p f.mod_atom.val :=
+    placeFunctions_contains _ _ (List.mem_filter.mpr ⟨member, by simp⟩)
+  obtain ⟨entry, found⟩ := lay
+  cases h : findEntry (moduleLayout p f.mod_atom.val) id with
+  | none =>
+    have absent := List.findSome?_eq_none_iff.mp h (f, entry) found
+    simp [same] at absent
+  | some pc =>
+    exact ⟨pc, by simp [programLink, callee, row, same, h]⟩
+
 /-- A translated literal instruction necessarily refers to a successfully
 decoded slot in the production Rust program's literal arena. -/
 theorem instr_literal_resolved {p : ssa.SsaProgram} {f : ssa.SsaFunction} {base : Nat}

@@ -586,7 +586,8 @@ pub fn forward_single_pred_params(f: &mut SsaFunction) -> u32 {
         if !f.blocks[b].params.is_empty() && edges[b].len() == 1 && preds[b] == 1 {
             let (pred, arm) = edges[b][0];
             if pred as usize != b {
-                let ps = core::mem::take(&mut f.blocks[b].params);
+                #[allow(clippy::mem_replace_with_default)]
+                let ps = core::mem::replace(&mut f.blocks[b].params, Vec::new());
                 if let Some(args) = ir::arm_args_mut(&mut f.blocks[pred as usize].term, arm) {
                     let mut k = 0;
                     while k < ps.len() && k < args.len() {
@@ -726,16 +727,7 @@ fn remat_block(
     let mut subst: Vec<ValId> = Vec::new();
     made += copy_consts(f, cd, depth, b, calls_before, &tuses, &mut tail, &mut subst);
     if !tail.is_empty() {
-        let mut at = out.len();
-        if let SsaTerm::Branch { cond, .. } = &f.blocks[b].term {
-            if !out.is_empty() {
-                let mut d: Vec<ValId> = Vec::new();
-                ir::instr_defs(&out[out.len() - 1], &mut d);
-                if d.len() == 1 && d[0] == *cond {
-                    at = out.len() - 1;
-                }
-            }
-        }
+        let at = remat_tail_position(&f.blocks[b].term, &out);
         let mut merged: Vec<SsaInstr> = Vec::with_capacity(out.len() + tail.len());
         let mut q = 0;
         while q < out.len() {
@@ -753,6 +745,19 @@ fn remat_block(
     }
     f.blocks[b].instrs = out;
     made
+}
+
+fn remat_tail_position(term: &SsaTerm, instrs: &[SsaInstr]) -> usize {
+    if let SsaTerm::Branch { cond, .. } = term {
+        if !instrs.is_empty() {
+            let mut defs = Vec::new();
+            ir::instr_defs(&instrs[instrs.len() - 1], &mut defs);
+            if defs.len() == 1 && defs[0] == *cond {
+                return instrs.len() - 1;
+            }
+        }
+    }
+    instrs.len()
 }
 
 /// Small-constant right operand of `CmpEq` / `CmpLt` / `Add` / `Sub` (`ValId(u32::MAX)` = none).

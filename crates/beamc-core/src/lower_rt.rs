@@ -763,7 +763,8 @@ pub fn bs_const_bits(consts: &[Option<u64>], op: &PrimOp, args: &[ValId]) -> u64
     if args.len() != 2 || unit == 0 || unit > 256 {
         return u64::MAX;
     }
-    match consts[args[1].0 as usize] {
+    let constant = consts[args[1].0 as usize];
+    match constant {
         Some(t) => {
             if (t & 0xF) == 0xF {
                 let n = (t as i64) >> 4;
@@ -908,7 +909,37 @@ pub fn bs_webs_lv(f: &SsaFunction, lv: &Liveness) -> BsWebs {
     bs_webs_impl(f, Some(lv))
 }
 
-fn bs_webs_impl(f: &SsaFunction, given: Option<&Liveness>) -> BsWebs {
+fn mark_bs_start(f: &SsaFunction, ins: &SsaInstr, cand: &mut [bool]) -> bool {
+    if let SsaInstr::Prim {
+        op: PrimOp::BsStartMatch,
+        dsts,
+        ..
+    } = ins
+    {
+        if dsts.len() == 1 && val_type(f, dsts[0]) == ValType::Term {
+            cand[dsts[0].0 as usize] = true;
+            return true;
+        }
+    }
+    false
+}
+
+fn union_resumed_start(ins: &SsaInstr, cand: &[bool], parent: &mut [u32], bad: &mut [bool]) {
+    let SsaInstr::Prim {
+        op: PrimOp::BsStartMatch,
+        dsts,
+        args,
+        ..
+    } = ins
+    else {
+        return;
+    };
+    if dsts.len() == 1 && args.len() == 1 && cand[args[0].0 as usize] {
+        uf_union(parent, bad, dsts[0].0, args[0].0);
+    }
+}
+
+fn bs_webs_impl(f: &SsaFunction, cached: Option<&Liveness>) -> BsWebs {
     let nv = f.val_types.len();
     let nb = f.blocks.len();
     let consts = const_table(f);
@@ -920,17 +951,7 @@ fn bs_webs_impl(f: &SsaFunction, given: Option<&Liveness>) -> BsWebs {
         let blk = &f.blocks[b];
         let mut k = 0;
         while k < blk.instrs.len() {
-            if let SsaInstr::Prim {
-                op: PrimOp::BsStartMatch,
-                dsts,
-                ..
-            } = &blk.instrs[k]
-            {
-                if dsts.len() == 1 && val_type(f, dsts[0]) == ValType::Term {
-                    cand[dsts[0].0 as usize] = true;
-                    any = true;
-                }
-            }
+            any |= mark_bs_start(f, &blk.instrs[k], &mut cand);
             k += 1;
         }
         b += 1;
@@ -995,17 +1016,7 @@ fn bs_webs_impl(f: &SsaFunction, given: Option<&Liveness>) -> BsWebs {
         let blk = &f.blocks[b];
         let mut k = 0;
         while k < blk.instrs.len() {
-            if let SsaInstr::Prim {
-                op: PrimOp::BsStartMatch,
-                dsts,
-                args,
-                ..
-            } = &blk.instrs[k]
-            {
-                if dsts.len() == 1 && args.len() == 1 && cand[args[0].0 as usize] {
-                    uf_union(&mut parent, &mut bad, dsts[0].0, args[0].0);
-                }
-            }
+            union_resumed_start(&blk.instrs[k], &cand, &mut parent, &mut bad);
             k += 1;
         }
         let mut succ: Vec<BlockId> = Vec::new();
@@ -1080,57 +1091,12 @@ fn bs_webs_impl(f: &SsaFunction, given: Option<&Liveness>) -> BsWebs {
         b += 1;
     }
     // Single live context per web: nothing of the web is live across a creating start.
-    let own;
-    let lv = match given {
-        Some(l) => l,
+    match cached {
+        Some(lv) => reject_overlapping_webs(f, lv, &cand, &mut parent, &mut bad),
         None => {
-            own = compute_liveness(f);
-            &own
+            let lv = compute_liveness(f);
+            reject_overlapping_webs(f, &lv, &cand, &mut parent, &mut bad);
         }
-    };
-    b = 0;
-    while b < nb {
-        let blk = &f.blocks[b];
-        let mut has_start = false;
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            if let SsaInstr::Prim {
-                op: PrimOp::BsStartMatch,
-                ..
-            } = &blk.instrs[k]
-            {
-                has_start = true;
-            }
-            k += 1;
-        }
-        if has_start {
-            let det = block_live_detail(f, lv, b);
-            k = 0;
-            while k < blk.instrs.len() {
-                if let SsaInstr::Prim {
-                    op: PrimOp::BsStartMatch,
-                    dsts,
-                    args,
-                    ..
-                } = &blk.instrs[k]
-                {
-                    if dsts.len() == 1 && cand[dsts[0].0 as usize] && !cand[args[0].0 as usize] {
-                        let r = uf_find(&mut parent, dsts[0].0);
-                        let across = across_set(f, &det, b, k);
-                        let mut a = 0;
-                        while a < across.len() {
-                            let x = across[a].0;
-                            if cand[x as usize] && uf_find(&mut parent, x) == r {
-                                bad[r as usize] = true;
-                            }
-                            a += 1;
-                        }
-                    }
-                }
-                k += 1;
-            }
-        }
-        b += 1;
     }
     // Dense ids for the good webs.
     let mut id_of_root: Vec<u32> = Vec::new();
@@ -1153,6 +1119,88 @@ fn bs_webs_impl(f: &SsaFunction, given: Option<&Liveness>) -> BsWebs {
         v += 1;
     }
     BsWebs { web, count }
+}
+
+fn has_bs_start(instrs: &[SsaInstr]) -> bool {
+    let mut k = 0;
+    while k < instrs.len() {
+        if let SsaInstr::Prim {
+            op: PrimOp::BsStartMatch,
+            ..
+        } = &instrs[k]
+        {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+fn reject_start_overlap(
+    f: &SsaFunction,
+    det: &BlockLive,
+    b: usize,
+    k: usize,
+    cand: &[bool],
+    parent: &mut [u32],
+    bad: &mut [bool],
+) {
+    let SsaInstr::Prim {
+        op: PrimOp::BsStartMatch,
+        dsts,
+        args,
+        ..
+    } = &f.blocks[b].instrs[k]
+    else {
+        return;
+    };
+    if dsts.len() != 1 || !cand[dsts[0].0 as usize] || cand[args[0].0 as usize] {
+        return;
+    }
+    let r = uf_find(parent, dsts[0].0);
+    let across = across_set(f, det, b, k);
+    let mut a = 0;
+    while a < across.len() {
+        let x = across[a].0;
+        if cand[x as usize] && uf_find(parent, x) == r {
+            bad[r as usize] = true;
+        }
+        a += 1;
+    }
+}
+
+fn reject_block_overlaps(
+    f: &SsaFunction,
+    lv: &Liveness,
+    b: usize,
+    cand: &[bool],
+    parent: &mut [u32],
+    bad: &mut [bool],
+) {
+    let instrs = &f.blocks[b].instrs;
+    if !has_bs_start(instrs) {
+        return;
+    }
+    let det = block_live_detail(f, lv, b);
+    let mut k = 0;
+    while k < instrs.len() {
+        reject_start_overlap(f, &det, b, k, cand, parent, bad);
+        k += 1;
+    }
+}
+
+fn reject_overlapping_webs(
+    f: &SsaFunction,
+    lv: &Liveness,
+    cand: &[bool],
+    parent: &mut [u32],
+    bad: &mut [bool],
+) {
+    let mut b = 0;
+    while b < f.blocks.len() {
+        reject_block_overlaps(f, lv, b, cand, parent, bad);
+        b += 1;
+    }
 }
 
 /// Arguments of the `a`-th successor edge of a terminator (`term_succs` order).
@@ -1424,6 +1472,14 @@ fn push_list(at: &mut Vec<u32>, vals: &mut Vec<ValId>, l: &[ValId]) {
     at.push(vals.len() as u32);
 }
 
+fn merge_live_uses(cur: Vec<ValId>, uses: &[ValId]) -> Vec<ValId> {
+    if uses.is_empty() {
+        cur
+    } else {
+        union_sorted(&cur, &sort_dedup_vals(uses))
+    }
+}
+
 pub fn block_live_detail(f: &SsaFunction, lv: &Liveness, b: usize) -> BlockLive {
     let blk = &f.blocks[b];
     let n = blk.instrs.len();
@@ -1445,9 +1501,7 @@ pub fn block_live_detail(f: &SsaFunction, lv: &Liveness, b: usize) -> BlockLive 
     }
     let mut tu = Vec::new();
     term_uses(&blk.term, &mut tu);
-    if !tu.is_empty() {
-        cur = union_sorted(&cur, &sort_dedup_vals(&tu));
-    }
+    cur = merge_live_uses(cur, &tu);
     push_list(&mut det.before_at, &mut det.before_vals, &cur);
     let mut k = n;
     while k > 0 {
@@ -1470,9 +1524,7 @@ pub fn block_live_detail(f: &SsaFunction, lv: &Liveness, b: usize) -> BlockLive 
         }
         let mut uses = Vec::new();
         instr_uses(ins, &mut uses);
-        if !uses.is_empty() {
-            cur = union_sorted(&cur, &sort_dedup_vals(&uses));
-        }
+        cur = merge_live_uses(cur, &uses);
         push_list(&mut det.before_at, &mut det.before_vals, &cur);
     }
     det
@@ -1495,14 +1547,14 @@ fn block_live_in_into(f: &SsaFunction, live_in: &[u64], words: usize, b: usize, 
         sc.cur[w] = 0;
         w += 1;
     }
-    sc.succs.clear();
+    sc.succs.resize(0, BlockId(0));
     term_succs(&blk.term, &mut sc.succs);
     let mut s = 0;
     while s < sc.succs.len() {
         bs_or_into(&mut sc.cur, 0, live_in, (sc.succs[s].0 as usize) * words, words);
         s += 1;
     }
-    sc.vals.clear();
+    sc.vals.resize(0, ValId(0));
     term_uses(&blk.term, &mut sc.vals);
     let mut u = 0;
     while u < sc.vals.len() {
@@ -1513,7 +1565,7 @@ fn block_live_in_into(f: &SsaFunction, live_in: &[u64], words: usize, b: usize, 
     while k > 0 {
         k -= 1;
         let ins = &blk.instrs[k];
-        sc.vals.clear();
+        sc.vals.resize(0, ValId(0));
         instr_defs(ins, &mut sc.vals);
         let mut d = 0;
         while d < sc.vals.len() {
@@ -1523,7 +1575,7 @@ fn block_live_in_into(f: &SsaFunction, live_in: &[u64], words: usize, b: usize, 
         if let Some(t) = instr_side_exit(ins) {
             bs_or_into(&mut sc.cur, 0, live_in, (t.0 as usize) * words, words);
         }
-        sc.vals.clear();
+        sc.vals.resize(0, ValId(0));
         instr_uses(ins, &mut sc.vals);
         let mut j = 0;
         while j < sc.vals.len() {
@@ -1597,6 +1649,25 @@ pub fn compute_liveness_reference(f: &SsaFunction) -> Liveness {
 
 const NO_DEF: u32 = u32::MAX;
 
+fn record_live_def(
+    def_block: &mut [u32],
+    def_pos: &mut [u32],
+    nv: usize,
+    v: usize,
+    block: u32,
+    instr: Option<u32>,
+) -> bool {
+    if v >= nv || def_block[v] != NO_DEF {
+        return false;
+    }
+    def_block[v] = block;
+    def_pos[v] = match instr {
+        Some(k) => k + 1,
+        None => 0,
+    };
+    true
+}
+
 /// Are all value / block ids of `f` in range and every value defined at most once?
 /// Records each value's defining block and position (`0` = block parameter, `k + 1` =
 /// instruction `k`).
@@ -1609,32 +1680,22 @@ fn sparse_live_ok(f: &SsaFunction, def_block: &mut [u32], def_pos: &mut [u32]) -
         let blk = &f.blocks[b];
         let mut p = 0;
         while p < blk.params.len() {
-            let v = blk.params[p].0 as usize;
-            if v >= nv || def_block[v] != NO_DEF {
-                ok = false;
-            } else {
-                def_block[v] = b as u32;
-                def_pos[v] = 0;
-            }
+            ok &= record_live_def(def_block, def_pos, nv, blk.params[p].0 as usize, b as u32, None);
             p += 1;
         }
         let mut vals = Vec::new();
         let mut k = 0;
         while k < blk.instrs.len() {
-            vals.clear();
+            vals.resize(0, ValId(0));
             instr_defs(&blk.instrs[k], &mut vals);
             let mut d = 0;
             while d < vals.len() {
-                let v = vals[d].0 as usize;
-                if v >= nv || def_block[v] != NO_DEF {
-                    ok = false;
-                } else {
-                    def_block[v] = b as u32;
-                    def_pos[v] = (k as u32) + 1;
-                }
+                ok &= record_live_def(
+                    def_block, def_pos, nv, vals[d].0 as usize, b as u32, Some(k as u32),
+                );
                 d += 1;
             }
-            vals.clear();
+            vals.resize(0, ValId(0));
             instr_uses(&blk.instrs[k], &mut vals);
             d = 0;
             while d < vals.len() {
@@ -1650,7 +1711,7 @@ fn sparse_live_ok(f: &SsaFunction, def_block: &mut [u32], def_pos: &mut [u32]) -
             }
             k += 1;
         }
-        vals.clear();
+        vals.resize(0, ValId(0));
         term_uses(&blk.term, &mut vals);
         let mut u = 0;
         while u < vals.len() {
@@ -1679,6 +1740,14 @@ fn killed_at(def_block: &[u32], def_pos: &[u32], v: usize, q: u32, pos: u32) -> 
     def_block[v] == q && def_pos[v] <= pos
 }
 
+fn collect_live_uses_at(blk: &crate::ssa::SsaBlock, k: usize, vals: &mut Vec<ValId>) {
+    if k < blk.instrs.len() {
+        instr_uses(&blk.instrs[k], vals);
+    } else {
+        term_uses(&blk.term, vals);
+    }
+}
+
 /// Block-level liveness (the least fixpoint of the backward dataflow of
 /// `compute_liveness_reference`), computed sparsely by path exploration: from every
 /// upward-exposed use, walk predecessor edges (normal edges at the predecessor's terminator,
@@ -1701,7 +1770,7 @@ pub fn compute_liveness(f: &SsaFunction) -> Liveness {
     let mut b = 0;
     while b < nb {
         let blk = &f.blocks[b];
-        succs.clear();
+        succs.resize(0, BlockId(0));
         term_succs(&blk.term, &mut succs);
         let mut s = 0;
         while s < succs.len() {
@@ -1738,7 +1807,7 @@ pub fn compute_liveness(f: &SsaFunction) -> Liveness {
     while b < nb {
         let blk = &f.blocks[b];
         let n = blk.instrs.len() as u32;
-        succs.clear();
+        succs.resize(0, BlockId(0));
         term_succs(&blk.term, &mut succs);
         let mut s = 0;
         while s < succs.len() {
@@ -1770,12 +1839,8 @@ pub fn compute_liveness(f: &SsaFunction) -> Liveness {
         let blk = &f.blocks[b];
         let mut k = 0;
         while k <= blk.instrs.len() {
-            vals.clear();
-            if k < blk.instrs.len() {
-                instr_uses(&blk.instrs[k], &mut vals);
-            } else {
-                term_uses(&blk.term, &mut vals);
-            }
+            vals.resize(0, ValId(0));
+            collect_live_uses_at(blk, k, &mut vals);
             let mut u = 0;
             while u < vals.len() {
                 let v = vals[u].0 as usize;

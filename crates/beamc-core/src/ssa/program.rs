@@ -86,11 +86,22 @@ pub struct ProgCtx<'a> {
     pub mods: Vec<ModCtx>,
 }
 
-fn pack_mfa(m: u32, f: u32, a: u32) -> Result<u64, CompileError> {
+fn packed_mfa(m: u32, f: u32, a: u32) -> Option<u64> {
     if m >= (1 << 28) || f >= (1 << 28) || a > 255 {
-        return Err(lerr("atom table or arity exceeds packing limits"));
+        return None;
     }
-    Ok(((m as u64) << 36) | ((f as u64) << 8) | a as u64)
+    Some(((m as u64) << 36) | ((f as u64) << 8) | a as u64)
+}
+
+fn mfa_packing_error() -> CompileError {
+    lerr("atom table or arity exceeds packing limits")
+}
+
+fn pack_mfa(m: u32, f: u32, a: u32) -> Result<u64, CompileError> {
+    match packed_mfa(m, f, a) {
+        Some(key) => Ok(key),
+        None => Err(mfa_packing_error()),
+    }
 }
 
 fn collect_etf_atoms(t: &EtfTerm, c: &mut AtomCollector) {
@@ -546,20 +557,39 @@ fn lower_module_records(
     Ok(())
 }
 
+enum OnLoadError {
+    PackingLimit,
+    MissingFunction,
+}
+
+fn resolve_on_load(
+    on_load: Option<(u32, u32)>,
+    mc: &ModCtx,
+    fun_keys: &[(u64, u32)],
+) -> Result<Option<FuncId>, OnLoadError> {
+    match on_load {
+        None => Ok(None),
+        Some((fa, ar)) => {
+            let Some(key) = packed_mfa(mc.mod_atom, mc.atom_map[fa as usize], ar) else {
+                return Err(OnLoadError::PackingLimit);
+            };
+            match find_pair(fun_keys, key) {
+                Some(fid) => Ok(Some(FuncId(fid))),
+                None => Err(OnLoadError::MissingFunction),
+            }
+        }
+    }
+}
+
 fn on_load_func(
     m: &BeamModule,
     mc: &ModCtx,
     fun_keys: &[(u64, u32)],
 ) -> Result<Option<FuncId>, CompileError> {
-    match m.on_load {
-        None => Ok(None),
-        Some((fa, ar)) => match find_pair(
-            fun_keys,
-            pack_mfa(mc.mod_atom, mc.atom_map[fa as usize], ar)?,
-        ) {
-            Some(fid) => Ok(Some(FuncId(fid))),
-            None => Err(lerr_at("on_load function not found", &m.name, 0)),
-        },
+    match resolve_on_load(m.on_load, mc, fun_keys) {
+        Ok(on_load) => Ok(on_load),
+        Err(OnLoadError::PackingLimit) => Err(mfa_packing_error()),
+        Err(OnLoadError::MissingFunction) => Err(lerr_at("on_load function not found", &m.name, 0)),
     }
 }
 
@@ -775,6 +805,27 @@ pub fn lift_finish(
     )
 }
 
+fn export_rows(
+    funcs: &[FuncInfo],
+    mods: &[ModCtx],
+    exports_in_order: &[(u64, u32)],
+) -> Vec<(u32, u32, u32, FuncId)> {
+    let mut exports = Vec::with_capacity(exports_in_order.len());
+    let mut e = 0;
+    while e < exports_in_order.len() {
+        let (key, fid) = exports_in_order[e];
+        let fi = &funcs[fid as usize];
+        exports.push((
+            mods[fi.module as usize].mod_atom,
+            fi.fun_atom,
+            (key & 0xFF) as u32,
+            FuncId(fid),
+        ));
+        e += 1;
+    }
+    exports
+}
+
 /// Export and `on_load` tables around the lifted functions.
 fn program_tables(
     ctx: &ProgCtx,
@@ -786,19 +837,7 @@ fn program_tables(
 ) -> Result<SsaProgram, CompileError> {
     let prog = ctx.prog;
     let nmods = prog.modules.len();
-    let mut exports = Vec::with_capacity(exports_in_order.len());
-    let mut e = 0;
-    while e < exports_in_order.len() {
-        let (key, fid) = exports_in_order[e];
-        let fi = &ctx.funcs[fid as usize];
-        exports.push((
-            ctx.mods[fi.module as usize].mod_atom,
-            fi.fun_atom,
-            (key & 0xFF) as u32,
-            FuncId(fid),
-        ));
-        e += 1;
-    }
+    let exports = export_rows(&ctx.funcs, &ctx.mods, exports_in_order);
     let mut on_load = Vec::new();
     let mut mi = 0;
     while mi < nmods {
