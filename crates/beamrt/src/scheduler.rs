@@ -78,7 +78,7 @@ pub struct Runtime {
     names: Mutex<HashMap<u32, Eterm>>,
     registry: Box<[RwLock<HashMap<u64, ProcRef>>]>,
     rr: AtomicUsize,
-    timer_refs: Mutex<HashMap<u64, u64>>,
+    timer_refs: Mutex<HashMap<u64, TimerRef>>,
 }
 
 /// Default idle busy-wait window before an idle scheduler parks.
@@ -353,6 +353,13 @@ pub fn registered() -> Vec<Eterm> {
 // ------------------------------------------------------------------------------------------
 
 const WHEEL_SLOTS: usize = 1024;
+const WHEEL_WORDS: usize = WHEEL_SLOTS / u64::BITS as usize;
+
+struct TimerRef {
+    deadline: u64,
+    scheduler: usize,
+    slot: usize,
+}
 
 enum TimerKind {
     /// `receive ... after` of process `pid`, valid while its wait generation is `gen`.
@@ -370,60 +377,131 @@ struct Timer {
     kind: TimerKind,
 }
 
-/// Hashed timing wheel with 1 ms slots.
+/// Hashed timing wheel with 1 ms slots. Absolute deadlines distinguish timers
+/// that share a slot across different revolutions.
 pub struct TimerWheel {
     slots: Vec<Vec<Timer>>,
+    occupied: [u64; WHEEL_WORDS],
+    occupied_words: u16,
+    /// The leaves hold slot minima. Each parent holds the minimum of its children.
+    minima: Box<[u64; WHEEL_SLOTS * 2]>,
     cursor: u64,
-    count: usize,
 }
 
 impl TimerWheel {
     fn new() -> Self {
         TimerWheel {
             slots: (0..WHEEL_SLOTS).map(|_| Vec::new()).collect(),
+            occupied: [0; WHEEL_WORDS],
+            occupied_words: 0,
+            minima: Box::new([u64::MAX; WHEEL_SLOTS * 2]),
             cursor: 0,
-            count: 0,
         }
     }
-    fn insert(&mut self, t: Timer) {
-        let deadline = t.deadline.max(self.cursor + 1);
-        self.slots[(deadline as usize) % WHEEL_SLOTS].push(Timer {
-            deadline,
-            kind: t.kind,
-        });
-        self.count += 1;
+
+    fn insert(&mut self, mut timer: Timer) -> usize {
+        timer.deadline = timer.deadline.max(self.cursor.saturating_add(1));
+        let deadline = timer.deadline;
+        let index = deadline as usize % WHEEL_SLOTS;
+        self.slots[index].push(timer);
+        let word = index / 64;
+        self.occupied[word] |= 1 << (index % 64);
+        self.occupied_words |= 1 << word;
+        if deadline < self.minima[WHEEL_SLOTS + index] {
+            self.set_slot_minimum(index, deadline);
+        }
+        index
     }
+
+    fn cancel(&mut self, index: usize, tref: u64) -> Option<Timer> {
+        let slot = &mut self.slots[index];
+        let pos = slot.iter().position(
+            |timer| matches!(timer.kind, TimerKind::Send { tref: id, .. } if id == tref),
+        )?;
+        let removed = slot.remove(pos);
+        if removed.deadline == self.minima[WHEEL_SLOTS + index] {
+            let earliest = slot
+                .iter()
+                .map(|timer| timer.deadline)
+                .min()
+                .unwrap_or(u64::MAX);
+            if slot.is_empty() {
+                *slot = Vec::new();
+                self.clear_slot(index);
+            }
+            self.set_slot_minimum(index, earliest);
+        }
+        Some(removed)
+    }
+
     fn advance(&mut self, now: u64, fired: &mut Vec<Timer>) {
-        if self.count == 0 || now <= self.cursor {
+        if now <= self.cursor || self.next_deadline().is_none_or(|deadline| deadline > now) {
             self.cursor = self.cursor.max(now);
             return;
         }
-        let steps = (now - self.cursor).min(WHEEL_SLOTS as u64);
-        for i in 1..=steps {
-            let slot = ((self.cursor + i) as usize) % WHEEL_SLOTS;
-            if self.slots[slot].is_empty() {
-                continue;
-            }
-            let v = std::mem::take(&mut self.slots[slot]);
-            for t in v {
-                if t.deadline <= now {
-                    fired.push(t);
-                } else {
-                    self.slots[slot].push(t);
-                }
-            }
+        let start = (self.cursor + 1) as usize % WHEEL_SLOTS;
+        let steps = (now - self.cursor).min(WHEEL_SLOTS as u64) as usize;
+        let end = start + steps;
+        self.advance_range(start, end.min(WHEEL_SLOTS), now, fired);
+        if end > WHEEL_SLOTS {
+            self.advance_range(0, end - WHEEL_SLOTS, now, fired);
         }
-        self.count -= fired.len();
         self.cursor = now;
     }
-    fn next_deadline(&self) -> Option<u64> {
-        if self.count == 0 {
-            return None;
+
+    fn advance_range(&mut self, start: usize, end: usize, now: u64, fired: &mut Vec<Timer>) {
+        for word in start / 64..=(end - 1) / 64 {
+            let base = word * 64;
+            let lower = start.saturating_sub(base);
+            let upper = (end - base).min(64);
+            let mut bits = self.occupied[word] & (u64::MAX << lower) & (u64::MAX >> (64 - upper));
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let index = base + bit;
+                if self.minima[WHEEL_SLOTS + index] > now {
+                    continue;
+                }
+                let slot = &mut self.slots[index];
+                let mut earliest = u64::MAX;
+                for timer in std::mem::take(slot) {
+                    if timer.deadline <= now {
+                        fired.push(timer);
+                    } else {
+                        earliest = earliest.min(timer.deadline);
+                        slot.push(timer);
+                    }
+                }
+                if slot.is_empty() {
+                    self.clear_slot(index);
+                }
+                self.set_slot_minimum(index, earliest);
+            }
         }
-        self.slots
-            .iter()
-            .flat_map(|s| s.iter().map(|t| t.deadline))
-            .min()
+    }
+
+    fn clear_slot(&mut self, index: usize) {
+        let word = index / 64;
+        self.occupied[word] &= !(1 << (index % 64));
+        if self.occupied[word] == 0 {
+            self.occupied_words &= !(1 << word);
+        }
+    }
+
+    fn set_slot_minimum(&mut self, index: usize, mut deadline: u64) {
+        let mut node = WHEEL_SLOTS + index;
+        while self.minima[node] != deadline {
+            self.minima[node] = deadline;
+            if node == 1 {
+                break;
+            }
+            deadline = deadline.min(self.minima[node ^ 1]);
+            node /= 2;
+        }
+    }
+
+    fn next_deadline(&self) -> Option<u64> {
+        (self.occupied_words != 0).then_some(self.minima[1])
     }
 }
 
@@ -640,26 +718,45 @@ impl Scheduler {
     }
 
     pub fn add_recv_timer(&self, deadline: u64, pid: u64, gen: u64) {
-        self.timers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(Timer {
-                deadline,
-                kind: TimerKind::Recv { pid, gen },
-            });
+        let mut wheel = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        wheel.insert(Timer {
+            deadline,
+            kind: TimerKind::Recv { pid, gen },
+        });
         self.timer_count.fetch_add(1, Ordering::SeqCst);
     }
 
-    fn add_send_timer(&self, deadline: u64, tref: u64, dest: Eterm, msg: OwnedTerm) {
-        self.timers
+    fn add_send_timer(&self, rt: &Runtime, deadline: u64, tref: u64, dest: Eterm, msg: OwnedTerm) {
+        let mut wheel = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = wheel.insert(Timer {
+            deadline,
+            kind: TimerKind::Send { tref, dest, msg },
+        });
+        // Publish the ref before releasing the wheel to the expiry path.
+        rt.timer_refs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(Timer {
-                deadline,
-                kind: TimerKind::Send { tref, dest, msg },
-            });
+            .insert(
+                tref,
+                TimerRef {
+                    deadline,
+                    scheduler: self.id,
+                    slot,
+                },
+            );
         self.timer_count.fetch_add(1, Ordering::SeqCst);
+        drop(wheel);
         self.wake();
+    }
+
+    fn remove_send_timer(&self, slot: usize, tref: u64) {
+        let mut wheel = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        let removed = wheel.cancel(slot, tref);
+        if removed.is_some() {
+            self.timer_count.fetch_sub(1, Ordering::SeqCst);
+        }
+        drop(wheel);
+        drop(removed);
     }
 
     fn run_timers(&self, rt: &Runtime) {
@@ -668,14 +765,13 @@ impl Scheduler {
         }
         let now = rt.now_ms();
         let mut fired = Vec::new();
-        self.timers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .advance(now, &mut fired);
+        let mut wheel = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        wheel.advance(now, &mut fired);
         if fired.is_empty() {
             return;
         }
         self.timer_count.fetch_sub(fired.len(), Ordering::SeqCst);
+        drop(wheel);
         for t in fired {
             match t.kind {
                 TimerKind::Recv { pid, gen } => {
@@ -2064,38 +2160,37 @@ pub fn send_after(ms: u64, dest: Eterm, msg: OwnedTerm) -> u64 {
     let rt = runtime();
     let tref = new_ref_id();
     let deadline = rt.now_ms() + ms;
-    rt.timer_refs
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(tref, deadline);
     let cur = SCHED_ID.with(|s| s.get());
     let idx = if cur < rt.schedulers.len() {
         cur
     } else {
         rt.rr.fetch_add(1, Ordering::Relaxed) % rt.schedulers.len()
     };
-    rt.schedulers[idx].add_send_timer(deadline, tref, dest, msg);
+    rt.schedulers[idx].add_send_timer(rt, deadline, tref, dest, msg);
     tref
 }
 
 /// Cancels a timer; returns the remaining milliseconds if it was still pending.
 pub fn cancel_timer(tref: u64) -> Option<u64> {
     let rt = runtime();
-    let d = rt
+    let timer = rt
         .timer_refs
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&tref)?;
-    Some(d.saturating_sub(rt.now_ms()))
+    let remaining = timer.deadline.saturating_sub(rt.now_ms());
+    rt.schedulers[timer.scheduler].remove_send_timer(timer.slot, tref);
+    Some(remaining)
 }
 
 pub fn read_timer(tref: u64) -> Option<u64> {
     let rt = runtime();
-    let d = *rt
+    let d = rt
         .timer_refs
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .get(&tref)?;
+        .get(&tref)?
+        .deadline;
     Some(d.saturating_sub(rt.now_ms()))
 }
 
@@ -2423,6 +2518,140 @@ pub fn total_context_switches() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn receive_timer(deadline: u64, pid: u64) -> Timer {
+        Timer {
+            deadline,
+            kind: TimerKind::Recv { pid, gen: 1 },
+        }
+    }
+
+    fn send_timer(deadline: u64, tref: u64) -> Timer {
+        Timer {
+            deadline,
+            kind: TimerKind::Send {
+                tref,
+                dest: Eterm::NIL,
+                msg: OwnedTerm::immediate(Eterm::NIL),
+            },
+        }
+    }
+
+    #[test]
+    fn timer_wheel_handles_empty_sparse_wrapped_and_far_deadlines() {
+        let mut wheel = TimerWheel::new();
+        let mut fired = Vec::new();
+        assert_eq!(wheel.next_deadline(), None);
+        wheel.advance(1021, &mut fired);
+        assert!(fired.is_empty());
+        for (deadline, pid) in [(1024, 1), (1023, 2), (2047, 3), (4096, 4), (1020, 5)] {
+            wheel.insert(receive_timer(deadline, pid));
+        }
+        assert_eq!(wheel.next_deadline(), Some(1022));
+        wheel.advance(1021, &mut fired);
+        assert!(fired.is_empty());
+        wheel.advance(1024, &mut fired);
+        assert_eq!(
+            fired.iter().map(|t| t.deadline).collect::<Vec<_>>(),
+            [1022, 1023, 1024]
+        );
+        assert_eq!(wheel.next_deadline(), Some(2047));
+        wheel.advance(2046, &mut fired);
+        assert_eq!(fired.len(), 3);
+        wheel.advance(4096, &mut fired);
+        assert_eq!(
+            fired.iter().map(|t| t.deadline).collect::<Vec<_>>(),
+            [1022, 1023, 1024, 2047, 4096]
+        );
+        assert_eq!(wheel.next_deadline(), None);
+    }
+
+    #[test]
+    fn timer_wheel_cancel_updates_the_minimum_across_slots_and_revolutions() {
+        let mut wheel = TimerWheel::new();
+        let first = wheel.insert(send_timer(5, 1));
+        let tie = wheel.insert(send_timer(5, 2));
+        let far = wheel.insert(send_timer(1029, 3));
+        let middle = wheel.insert(send_timer(70, 4));
+        let later = wheel.insert(send_timer(129, 5));
+        assert_eq!(first, far);
+        assert!(wheel.cancel(later, 5).is_some());
+        assert_eq!(wheel.next_deadline(), Some(5));
+        assert!(wheel.cancel(first, 1).is_some());
+        assert!(wheel.cancel(first, 1).is_none());
+        assert_eq!(wheel.next_deadline(), Some(5));
+        assert!(wheel.cancel(tie, 2).is_some());
+        assert_eq!(wheel.next_deadline(), Some(70));
+        assert!(wheel.cancel(middle, 4).is_some());
+        assert_eq!(wheel.next_deadline(), Some(1029));
+        assert!(wheel.cancel(far, 3).is_some());
+        assert_eq!(wheel.next_deadline(), None);
+
+        let last = wheel.insert(send_timer(u64::MAX, 6));
+        assert_eq!(wheel.next_deadline(), Some(u64::MAX));
+        assert!(wheel.cancel(last, 6).is_some());
+        assert_eq!(wheel.next_deadline(), None);
+    }
+
+    #[test]
+    fn timer_wheel_preserves_slot_and_insertion_order_for_large_batches() {
+        let mut wheel = TimerWheel::new();
+        let mut pending = Vec::new();
+        let mut fired = Vec::new();
+        let mut cursor = 0;
+        for pid in 0..4096 {
+            let deadline = 1 + (pid * 139) % 5000;
+            wheel.insert(receive_timer(deadline, pid));
+            pending.push((deadline, pid));
+        }
+        for now in [1, 64, 1024, 1030, 1500, 4000, 5001] {
+            let mut expected = Vec::new();
+            for offset in 1..=(now - cursor).min(WHEEL_SLOTS as u64) {
+                let slot = (cursor + offset) % WHEEL_SLOTS as u64;
+                expected.extend(pending.extract_if(.., |entry| {
+                    let deadline = entry.0;
+                    deadline <= now && deadline % WHEEL_SLOTS as u64 == slot
+                }));
+            }
+            wheel.advance(now, &mut fired);
+            let observed: Vec<_> = fired
+                .drain(..)
+                .filter_map(|timer| match timer.kind {
+                    TimerKind::Recv { pid, .. } => Some((timer.deadline, pid)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(observed, expected);
+            assert_eq!(
+                wheel.next_deadline(),
+                pending.iter().map(|&(deadline, _)| deadline).min()
+            );
+            cursor = now;
+        }
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn cancel_timer_unlinks_the_published_send_timer() {
+        let rt = runtime();
+        let tref = send_after(60_000, Eterm::NIL, OwnedTerm::immediate(Eterm::NIL));
+        let (scheduler, slot) = {
+            let refs = rt.timer_refs.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = refs.get(&tref).expect("queued timer ref");
+            (entry.scheduler, entry.slot)
+        };
+        assert!(read_timer(tref).is_some());
+        assert!(cancel_timer(tref).is_some());
+        assert_eq!(read_timer(tref), None);
+        assert_eq!(cancel_timer(tref), None);
+        let wheel = rt.schedulers[scheduler]
+            .timers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert!(!wheel.slots[slot].iter().any(
+            |timer| matches!(timer.kind, TimerKind::Send { tref: id, .. } if id == tref)
+        ));
+    }
 
     #[test]
     fn drains_priority_hint_published_after_its_signal_was_taken() {
