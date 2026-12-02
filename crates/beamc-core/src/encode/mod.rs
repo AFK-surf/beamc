@@ -968,6 +968,9 @@ fn write_stack_maps(entries: &[StackMapEntry], out: &mut Vec<u8>) -> Result<(), 
         }
         first_roots[index] = first;
     }
+    if stackmaps::write_compact(entries, &first_roots, &roots, out)? {
+        return Ok(());
+    }
     TableHeader {
         count: entries.len() as u32,
         extra: (roots.len() / root_size) as u32,
@@ -1777,3 +1780,4 @@ use core::mem::{offset_of, size_of};
 
 mod literals;
 mod native;
+mod stackmaps;

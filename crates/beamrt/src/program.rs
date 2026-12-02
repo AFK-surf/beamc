@@ -19,7 +19,7 @@ use beamc_core::abi;
 use beamc_core::abi_names::tables::{
     AtomTableEntry, CodeExportEntry, ExportTableEntry, LocalFunEntry,
     ModuleReflectionEntry, OnLoadEntry, PclnFunction, PclnIndexHeader, PclnLine, PclnParent,
-    PclnTableEntry, RecordTableEntry, RecordTableField, StackMapTableEntry, StackMapTableRoot,
+    PclnTableEntry, RecordTableEntry, RecordTableField,
     TableHeader, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE, COMPACT_PCLN,
     ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE,
     RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
@@ -178,7 +178,8 @@ pub unsafe fn read_atoms(t: usize) -> Vec<String> {
 /// executable. The aligned sections must live for the rest of the process. Any packed
 /// literal destination must be writable and unused until this function publishes it.
 pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
-    if d.magic != PROGRAM_DESC_MAGIC {
+    use beamc_core::abi_names::PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS;
+    if !matches!(d.magic, PROGRAM_DESC_MAGIC | PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS) {
         return Err(RegisterError("bad beamc_program_desc magic".into()));
     }
     // 1. Atoms: program ids are global ids.
@@ -225,8 +226,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         (None, entries)
     };
     // 4. Code module: stack maps, line info and the compact module inventory.
-    let (stack_maps, root_count, root_data) = table::<StackMapTableEntry>(d.stackmap_table);
-    let roots = core::slice::from_raw_parts(root_data.cast::<StackMapTableRoot>(), root_count);
+    let stack_maps = crate::stackmap::StaticStackMaps::from_raw(d.stackmap_table as *const TableHeader);
     let header = &*(d.pcln_table as *const TableHeader);
     let (pcln, modules) = if header.extra & COMPACT_PCLN != 0 {
         let index = (d.pcln_table as *const TableHeader)
@@ -277,7 +277,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         };
         (gc::PclnTable::Flat(rows), modules)
     };
-    gc::register_static_code_module(d.code_start, d.text_len as usize, stack_maps, roots, pcln);
+    gc::register_static_code_module(d.code_start, d.text_len as usize, stack_maps, pcln);
 
     // 5. Native record definitions + defaults.
     let rt = d.record_table;

@@ -76,6 +76,8 @@ static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v;
 static uint16_t rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 static uint64_t rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
 
+#include "../harness/stackmap_table.h"
+
 static void die(const char *m) { fprintf(stderr, "perf_harness: %s\n", m); exit(3); }
 
 static long ms_roots;
@@ -87,40 +89,24 @@ void beamrt_yield(ProcessCtx *c) {
     yields++;
     c->reds_left = CONTEXT_REDS;
     uint32_t pc = (uint32_t)(c->saved_pc - (uintptr_t)beamc_code_start);
-    uint32_t n = rd32(beamc_stackmap_table);
-    const uint8_t *ents = beamc_stackmap_table + 8;
-    const uint8_t *roots = ents + 16 * (size_t)n;
-    int found = 0;
-    /* The table is sorted by pc (checked once): binary search like `beamrt::gc::stack_map_for`,
-     * so the per-yield cost does not grow with the program (a linear scan of the ~1000 entries
-     * of this program used to dominate the time of the yielding kernels). */
+    TestStackMaps maps = test_stack_maps(beamc_stackmap_table);
     static int checked;
     if (!checked) {
-        for (uint32_t i = 1; i < n; i++)
-            if (rd32(ents + 16 * (i - 1)) > rd32(ents + 16 * i)) die("StackMap not sorted by pc");
+        if (!test_stack_maps_sorted(maps)) die("StackMap not sorted by pc");
         checked = 1;
     }
-    uint32_t lo = 0, hi = n;
-    while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
-        if (rd32(ents + 16 * mid) < pc) lo = mid + 1; else hi = mid;
+    uint16_t nr;
+    const uint8_t *roots = test_stack_map_roots(maps, pc, &nr);
+    if (!roots) die("yield without a StackMap entry");
+    for (uint32_t r = 0; r < nr; r++) {
+        const uint8_t *rt = roots + TEST_STACK_MAP_ROOT_BYTES * r;
+        if (rt[1] != 2) continue;
+        const uint64_t *ms = (const uint64_t *)((const uint8_t *)c->saved_sp + (int16_t)rd16(rt + 2));
+        const uint8_t *base; uint64_t off, bits; int ok;
+        bin_parts(ms[0], &base, &off, &bits, &ok);
+        if (!ok || (uint64_t)(uintptr_t)base != ms[1] || ms[3] != off + bits) die("bad match-state root at yield");
+        ms_roots++;
     }
-    for (uint32_t i = lo; i < n; i++) {
-        if (rd32(ents + 16 * i) != pc) break;
-        found = 1;
-        uint16_t nr = rd16(ents + 16 * i + 6);
-        uint32_t first = rd32(ents + 16 * i + 8);
-        for (uint32_t r = 0; r < nr; r++) {
-            const uint8_t *rt = roots + 4 * (size_t)(first + r);
-            if (rt[1] != 2) continue;
-            const uint64_t *ms = (const uint64_t *)((const uint8_t *)c->saved_sp + (int16_t)rd16(rt + 2));
-            const uint8_t *base; uint64_t off, bits; int ok;
-            bin_parts(ms[0], &base, &off, &bits, &ok);
-            if (!ok || (uint64_t)(uintptr_t)base != ms[1] || ms[3] != off + bits) die("bad match-state root at yield");
-            ms_roots++;
-        }
-    }
-    if (!found) die("yield without a StackMap entry");
 }
 
 /* Two alternating nurseries. A "GC" switches to the other one after checking (via the StackMap
@@ -140,27 +126,19 @@ void beamrt_gc_alloc(ProcessCtx *c, uint64_t words) {
     if (words + 64 > NURSERY_WORDS) die("allocation larger than the nursery");
     int other = cur_nursery ^ 1;
     uint32_t pc = (uint32_t)(c->saved_pc - (uintptr_t)beamc_code_start);
-    uint32_t n = rd32(beamc_stackmap_table);
-    const uint8_t *ents = beamc_stackmap_table + 8;
-    const uint8_t *roots = ents + 16 * (size_t)n;
-    int found = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        if (rd32(ents + 16 * i) != pc) continue;
-        found = 1;
-        uint16_t nr = rd16(ents + 16 * i + 6);
-        uint32_t first = rd32(ents + 16 * i + 8);
-        for (uint32_t r = 0; r < nr; r++) {
-            const uint8_t *rt = roots + 4 * (size_t)(first + r);
-            int16_t slot = (int16_t)rd16(rt + 2);
-            if (rt[0] != 1) die("register root at a GC safepoint");
-            Eterm v;
-            memcpy(&v, (const uint8_t *)c->saved_sp + slot, 8);
-            if (rt[1] == 2) v = ((uint64_t *)((uint8_t *)c->saved_sp + slot))[0]; /* match state bin */
-            if ((v & 3) == 1 || (v & 3) == 2) root_ptrs++;
-            if (in_nursery(other, v)) die("live root in the nursery being recycled");
-        }
+    uint16_t nr;
+    const uint8_t *roots = test_stack_map_roots(test_stack_maps(beamc_stackmap_table), pc, &nr);
+    if (!roots) die("GC safepoint without a StackMap entry");
+    for (uint32_t r = 0; r < nr; r++) {
+        const uint8_t *rt = roots + TEST_STACK_MAP_ROOT_BYTES * r;
+        int16_t slot = (int16_t)rd16(rt + 2);
+        if (rt[0] != 1) die("register root at a GC safepoint");
+        Eterm v;
+        memcpy(&v, (const uint8_t *)c->saved_sp + slot, 8);
+        if (rt[1] == 2) v = ((uint64_t *)((uint8_t *)c->saved_sp + slot))[0]; /* match state bin */
+        if ((v & 3) == 1 || (v & 3) == 2) root_ptrs++;
+        if (in_nursery(other, v)) die("live root in the nursery being recycled");
     }
-    if (!found) die("GC safepoint without a StackMap entry");
     cur_nursery = other;
     c->heap_top = nursery[other];
     c->heap_limit = nursery[other] + NURSERY_WORDS;

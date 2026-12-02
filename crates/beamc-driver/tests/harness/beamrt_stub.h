@@ -60,6 +60,8 @@ extern const uint8_t beamc_export_table[];
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint16_t rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 
+#include "stackmap_table.h"
+
 void beamrt_yield(ProcessCtx *c) {
     yields++;
     c->reds_left = 4000;
@@ -70,17 +72,12 @@ void beamrt_yield(ProcessCtx *c) {
 void beamrt_gc_alloc(ProcessCtx *c, uint64_t words) {
     gcs++;
     uint32_t pc = (uint32_t)(c->saved_pc - (uintptr_t)beamc_code_start);
-    uint32_t n = rd32(beamc_stackmap_table);
-    const uint8_t *ents = beamc_stackmap_table + 8;
-    const uint8_t *roots = ents + 16 * (size_t)n;
-    int found = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        if (rd32(ents + 16 * i) != pc) continue;
-        found = 1;
-        uint16_t nr = rd16(ents + 16 * i + 6);
-        uint32_t first = rd32(ents + 16 * i + 8);
+    uint16_t nr;
+    const uint8_t *roots = test_stack_map_roots(test_stack_maps(beamc_stackmap_table), pc, &nr);
+    if (roots) {
+        sm_found++;
         for (uint32_t r = 0; r < nr; r++) {
-            const uint8_t *rt = roots + 4 * (size_t)(first + r);
+            const uint8_t *rt = roots + TEST_STACK_MAP_ROOT_BYTES * r;
             int16_t slot = (int16_t)rd16(rt + 2);
             if (rt[0] != 1 /* StackSlot */) { roots_bad++; continue; }
             Eterm v;
@@ -88,8 +85,9 @@ void beamrt_gc_alloc(ProcessCtx *c, uint64_t words) {
             if ((v & 3) == 1 || v == NIL || (v & 3) == 2 || ISSMALL(v)) roots_ok++;
             else roots_bad++;
         }
+    } else {
+        sm_missing++;
     }
-    if (found) sm_found++; else sm_missing++;
     size_t sz = (size_t)words + 64;
     uint64_t *chunk = malloc(sz * 8);
     c->heap_top = chunk;

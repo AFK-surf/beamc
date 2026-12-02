@@ -402,10 +402,15 @@ fn emit_cross_target_perf_objects() {
         let (acc, tot, bad) = irc_acceptance(&[a.as_slice()], target);
         eprintln!("{name}: IRC {acc}/{tot} {bad:?}");
     }
-    let harness = include_str!("perf_harness/perf_harness.c").replace(
-        "#include \"../harness/beamrt_test_thunks.h\"",
-        include_str!("harness/beamrt_test_thunks.h"),
-    );
+    let harness = include_str!("perf_harness/perf_harness.c")
+        .replace(
+            "#include \"../harness/beamrt_test_thunks.h\"",
+            include_str!("harness/beamrt_test_thunks.h"),
+        )
+        .replace(
+            "#include \"../harness/stackmap_table.h\"",
+            include_str!("harness/stackmap_table.h"),
+        );
     std::fs::write(dir.join("perf_harness.c"), harness).unwrap();
 }
 
