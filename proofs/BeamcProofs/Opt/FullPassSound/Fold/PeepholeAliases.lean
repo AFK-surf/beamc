@@ -155,4 +155,29 @@ theorem peephole_complete_aliases {types : alloc.vec.Vec ssa.ValType}
         rw [items, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
         rfl
 
+/-- The completed and resolved production table preserves every known
+denotation supplied by the instruction scan, including newly added slots. -/
+theorem PeepholeExecution.resolved_denotation {input output fi initial final}
+    (run : PeepholeExecution input output fi initial final)
+    {Value : Type} (meaning : Nat → Option Value)
+    (fits : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (bounded : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
+    (known : ∀ index representative, run.rawSubstitution.val[index]? = some representative →
+      ∀ value, meaning index = some value → meaning representative.val = some value) :
+    ∀ index representative, run.resolved.val[index]? = some representative →
+      ∀ value, meaning index = some value → meaning representative.val = some value := by
+  obtain ⟨_, old, added⟩ := peephole_complete_aliases fits bounded run.fillsTail
+  have completed (index : Nat) (representative : ssa.ValId)
+      (found : run.completed.slice.val[index]? = some representative) :
+      ∀ value, meaning index = some value → meaning representative.val = some value := by
+    change run.completed.val[index]? = some representative at found
+    by_cases pastSlot : index < run.rawSubstitution.val.length
+    · rw [old index pastSlot] at found
+      exact known index representative found
+    · obtain ⟨id, stored, same⟩ := added index (Nat.le_of_not_gt pastSlot)
+        (List.getElem?_eq_some_iff.mp found).1
+      rw [Option.some.inj (found.symm.trans stored), same]
+      exact fun _ value => value
+  exact production_resolve_subst_defined meaning completed (production_apply_substitution run.applied).1
+
 end BeamcProofs.Opt.FullPassSound.Fold

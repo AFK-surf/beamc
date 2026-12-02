@@ -20,7 +20,8 @@ theorem specialized_arithmetic_value (op : I64Op) (left right : Int64)
       Prim.eval runtime caller process (.checkedI64 op) [.i64 left, .i64 right] =
         .values [.i64 result] process [] ∧
       Prim.eval runtime caller process .boxI64 [.i64 result] =
-        .values [.int (op.eval left.toInt right.toInt)] process [] := by
+        .values [.int (op.eval left.toInt right.toInt)] process [] ∧
+      result.toInt = op.eval left.toInt right.toInt := by
   have checked := FactsProofs.arith_interval_sound (i64ArithmeticCode op) al ah bl bh
   rw [certified, WP.spec_ok] at checked
   have agrees : FactsProofs.opInt (i64ArithmeticCode op) left.toInt right.toInt =
@@ -37,12 +38,13 @@ theorem specialized_arithmetic_value (op : I64Op) (left right : Int64)
   have fits : Int64.minValue.toInt ≤ value ∧ value ≤ Int64.maxValue.toInt := by
     rw [Int64.toInt_minValue, Int64.toInt_maxValue]
     omega
-  refine ⟨Int64.ofInt value, ?_, ?_⟩
+  have represented := Int64.toInt_ofInt_of_le signed.1 signed.2
+  refine ⟨Int64.ofInt value, ?_, ?_, represented⟩
   · change (if Int64.minValue.toInt ≤ value ∧ value ≤ Int64.maxValue.toInt
       then PrimOutcome.values [.i64 (Int64.ofInt value)] process []
       else .failed ⟨.error, .atom atomBadarith, .nil⟩ process []) = _
     rw [ite_eq_left fits]
   · change PrimOutcome.values [.int (Int64.ofInt value).toInt] process [] = _
-    rw [Int64.toInt_ofInt_of_le signed.1 signed.2]
+    rw [represented]
 
 end BeamcProofs.Opt.FullPassSound.Fold

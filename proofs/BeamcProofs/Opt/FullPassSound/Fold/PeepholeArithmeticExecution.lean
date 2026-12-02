@@ -34,12 +34,13 @@ theorem specialized_arithmetic_segment (runtime : Runtime World) (program : Prog
       some (.prim ⟨.checkedI64 op, [leftArg, rightArg], [rawSlot], none⟩))
     (boxedCode : (program.blocks state.currentModule)[state.frame.point.pc + 1]? =
       some (.prim ⟨.boxI64, [.param (rawSlot + 1)], [dstSlot], none⟩)) :
-    ∃ raw,
+    ∃ raw : Int64,
+      raw.toInt = op.eval left.toInt right.toInt ∧
       let written := state.frame.regs.write rawSlot (.i64 raw)
       let final := state.advance.advance.withRegs
         (written.write dstSlot (.int (op.eval left.toInt right.toInt)))
       Segment (step runtime program) state 2 [] final := by
-  obtain ⟨raw, evaluated, boxed⟩ :=
+  obtain ⟨raw, evaluated, boxed, represented⟩ :=
     specialized_arithmetic_value op left right certified leftRange rightRange
       runtime state.currentModule state.process
   let middle := state.advance.withRegs (state.frame.regs.write rawSlot (.i64 raw))
@@ -52,6 +53,6 @@ theorem specialized_arithmetic_segment (runtime : Runtime World) (program : Prog
   have boxRead : [Operand.param (rawSlot + 1)].mapM (Operand.read middle.frame.regs) = some [.i64 raw] := by
     simp [middle, State.withRegs, RegFile.write, Operand.read]
   have last := next_with_result atBox boxRead boxed rfl
-  exact ⟨raw, .cons first (.cons last (.nil _))⟩
+  exact ⟨raw, represented, .cons first (.cons last (.nil _))⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold
