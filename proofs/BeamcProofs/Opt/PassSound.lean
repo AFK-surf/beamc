@@ -7,11 +7,14 @@ import BeamcProofs.Opt.PassSound.DceNothrow
 import BeamcProofs.Opt.PassSound.Tco
 import BeamcProofs.Opt.Extracted.TcoLayout
 import BeamcProofs.Opt.Extracted.Fold
+import BeamcProofs.Opt.Extracted.FoldDrivers
 import BeamcProofs.Opt.Extracted.Dce
 import BeamcProofs.Opt.Extracted.InstDce
 import BeamcProofs.Opt.Extracted.InstDceLive
 import BeamcProofs.Opt.Extracted.InstDceFull
 import BeamcProofs.Opt.Extracted.CoreToFullSsa
+import BeamcProofs.Opt.Extracted.RebaseLiterals
+import BeamcProofs.Opt.Extracted.EscapeApply
 import BeamcProofs.Opt.Extracted.DceSimulation
 import BeamcProofs.Opt.Extracted.TcoSimulation
 import BeamcProofs.Opt.InlineTrace

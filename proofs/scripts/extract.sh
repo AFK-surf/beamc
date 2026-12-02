@@ -120,15 +120,23 @@ slice_starts() {
       echo "crate::opt::escape::verify_noescape"
       echo "crate::opt::escape::unique_tree"
       echo "crate::opt::escape::reuse_ok"
+      echo "crate::opt::escape::apply"
+      echo "crate::opt::escape::sanitize_flags"
       # CoreSSA well-formedness checker (`verify_function` without its error string). It
       # lives in this slice because it translates the same `ssa` types (a second slice would
       # clash on Aeneas' global `instDiscriminant*` instance names).
       echo "crate::ssa::verify::verify_code"
+      # Literal relocation in lift_finish uses the same SSA instructions and functions.
+      echo "crate::ssa::program::rebase_literals"
       # Inlining plan validation and application include the module-sensitive BIF guard.
       echo "crate::opt::inline::resolve"
       echo "crate::opt::inline::inline_site"
       echo "crate::opt::tco::tco"
       echo "crate::opt::fold::fold_instr"
+      echo "crate::opt::fold::canon_cmps"
+      echo "crate::opt::fold::fold_function"
+      echo "crate::opt::fold::local_fixpoint"
+      echo "crate::opt::fold::peephole"
       echo "crate::opt::cfg::reachable_set"
       echo "crate::opt::rewrite::remove_unreachable"
       echo "crate::opt::rewrite::dce"

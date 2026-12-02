@@ -893,12 +893,12 @@ pub fn use_counts(f: &SsaFunction) -> Vec<u32> {
         let blk = &f.blocks[b];
         let mut i = 0;
         while i < blk.instrs.len() {
-            uses.clear();
+            uses.resize(0, ValId(0));
             ir::instr_uses(&blk.instrs[i], &mut uses);
             bump(&mut c, &uses);
             i += 1;
         }
-        uses.clear();
+        uses.resize(0, ValId(0));
         ir::term_uses(&blk.term, &mut uses);
         bump(&mut c, &uses);
         b += 1;
