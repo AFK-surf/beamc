@@ -51,6 +51,26 @@ table_record!(StackMapTableRoot, 4, {
     reg_or_slot: i16 = 2,
 });
 
+/// The high bit of the stack map header's root count selects the paged format.
+pub const COMPACT_STACK_MAPS: u32 = 1 << 31;
+pub const STACK_MAP_PAGE_SHIFT: u32 = 12;
+pub const STACK_MAP_PC_MASK: u32 = (1 << STACK_MAP_PAGE_SHIFT) - 1;
+pub const STACK_MAP_DESCRIPTOR_BITS: u32 = u32::BITS - STACK_MAP_PAGE_SHIFT;
+pub const STACK_MAP_DESCRIPTOR_MASK: u32 = (1 << STACK_MAP_DESCRIPTOR_BITS) - 1;
+
+// Followed by `page_count + 1` row indices, `count` packed rows, descriptors,
+// and the root array. Page indices include empty pages and a terminal sentinel.
+table_record!(StackMapIndexHeader, 8, {
+    page_count: u32 = 0,
+    descriptor_count: u32 = 4,
+});
+
+table_record!(StackMapDescriptor, 8, {
+    first_root: u32 = 0,
+    frame_size: u16 = 4,
+    root_count: u16 = 6,
+});
+
 table_record!(PclnTableEntry, 24, {
     pc_offset: u32 = 0,
     mod_atom: u32 = 4,

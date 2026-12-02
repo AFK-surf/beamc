@@ -34,7 +34,7 @@ use crate::process::{
 use crate::term::{header_arity, header_subtag, Eterm};
 use beamc_core::abi::{self, GcLocKind, GcRootKind, PclnEntry, StackMapEntry, StackMapRoot};
 use beamc_core::abi_names::tables::{
-    PclnFunction, PclnLine, PclnParent, PclnTableEntry, StackMapTableEntry, StackMapTableRoot,
+    PclnFunction, PclnLine, PclnParent, PclnTableEntry, StackMapTableRoot,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -76,8 +76,7 @@ enum CodeTables {
         pcln: Vec<PclnEntry>,
     },
     Static {
-        stack_maps: &'static [StackMapTableEntry],
-        roots: &'static [StackMapTableRoot],
+        stack_maps: crate::stackmap::StaticStackMaps,
         pcln: PclnTable,
     },
 }
@@ -119,21 +118,21 @@ impl Iterator for FrameRoots<'_> {
 
 enum StackMapFrame<'a> {
     Owned(&'a StackMapEntry),
-    Static(&'a StackMapTableEntry, &'a [StackMapTableRoot]),
+    Static(crate::stackmap::StaticStackMapFrame),
 }
 
 impl<'a> StackMapFrame<'a> {
     fn frame_size(&self) -> usize {
         match self {
             Self::Owned(entry) => entry.frame_size as usize,
-            Self::Static(entry, _) => entry.frame_size as usize,
+            Self::Static(entry) => entry.frame_size as usize,
         }
     }
 
     fn roots(&self) -> FrameRoots<'a> {
         match self {
             Self::Owned(entry) => FrameRoots::Owned(entry.roots.iter()),
-            Self::Static(_, roots) => FrameRoots::Static(roots.iter()),
+            Self::Static(entry) => FrameRoots::Static(entry.roots.iter()),
         }
     }
 }
@@ -144,24 +143,15 @@ impl CodeTables {
             Self::Owned { stack_maps, .. } => {
                 stack_maps.binary_search_by_key(&off, |e| e.pc_offset).ok()
             }
-            Self::Static { stack_maps, .. } => {
-                stack_maps.binary_search_by_key(&off, |e| e.pc_offset).ok()
-            }
+            Self::Static { stack_maps, .. } => stack_maps.index(off),
         }
     }
 
     #[inline]
-    fn stack_map_at(&self, index: usize) -> Option<StackMapFrame<'_>> {
+    fn stack_map_at(&self, index: usize, pc_offset: u32) -> Option<StackMapFrame<'_>> {
         match self {
             Self::Owned { stack_maps, .. } => Some(StackMapFrame::Owned(stack_maps.get(index)?)),
-            Self::Static {
-                stack_maps, roots, ..
-            } => {
-                let entry = stack_maps.get(index)?;
-                let first = entry.first_root as usize;
-                let roots = roots.get(first..first + entry.root_count as usize)?;
-                Some(StackMapFrame::Static(entry, roots))
-            }
+            Self::Static { stack_maps, .. } => stack_maps.frame(index, pc_offset).map(StackMapFrame::Static),
         }
     }
 
@@ -271,6 +261,7 @@ mod code_table_tests {
 
     #[test]
     fn static_table_lookup_preserves_root_kinds_and_inline_parents() {
+        use beamc_core::abi_names::tables::StackMapTableEntry;
         static MAPS: &[StackMapTableEntry] = &[
             StackMapTableEntry {
                 pc_offset: 8,
@@ -360,13 +351,12 @@ mod code_table_tests {
             },
         ] {
             let tables = CodeTables::Static {
-                stack_maps: MAPS,
-                roots: ROOTS,
+                stack_maps: crate::stackmap::StaticStackMaps::Flat { rows: MAPS, roots: ROOTS },
                 pcln,
             };
             assert!(tables.stack_map_index(23).is_none());
             let index = tables.stack_map_index(24).expect("safepoint present");
-            let frame = tables.stack_map_at(index).expect("valid stack map");
+            let frame = tables.stack_map_at(index, 24).expect("valid stack map");
             assert_eq!(frame.frame_size(), 32);
             assert_eq!(
                 frame.roots().collect::<Vec<_>>(),
@@ -477,18 +467,13 @@ pub fn register_code_module(mut m: CodeModule) {
 pub(crate) fn register_static_code_module(
     base: usize,
     len: usize,
-    stack_maps: &'static [StackMapTableEntry],
-    roots: &'static [StackMapTableRoot],
+    stack_maps: crate::stackmap::StaticStackMaps,
     pcln: PclnTable,
 ) {
     register_module(RegisteredCodeModule {
         base,
         len,
-        tables: CodeTables::Static {
-            stack_maps,
-            roots,
-            pcln,
-        },
+        tables: CodeTables::Static { stack_maps, pcln },
     });
 }
 
@@ -560,7 +545,8 @@ fn stack_map_for(
             indices
         })
         .unwrap_or_else(|_| find_stack_map(mods, pc))?;
-    mods.get(module)?.tables.stack_map_at(record)
+    let module = mods.get(module)?;
+    module.tables.stack_map_at(record, (pc - module.base) as u32)
 }
 
 #[inline]
@@ -607,7 +593,7 @@ fn walk_frame_views(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usize, boo
 pub fn walk_frames(p: &Process, mut f: impl FnMut(&StackMapEntry, usize, bool)) {
     walk_frame_views(p, |frame, sp, top| match frame {
         StackMapFrame::Owned(entry) => f(entry, sp, top),
-        StackMapFrame::Static(entry, _) => f(
+        StackMapFrame::Static(ref entry) => f(
             &StackMapEntry {
                 pc_offset: entry.pc_offset,
                 frame_size: entry.frame_size,

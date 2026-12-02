@@ -108,3 +108,7 @@ pub fn is_closed_world_override(module: &str, function: &str, arity: u32) -> boo
     }
     crate::closed_world_overrides!(matches_override,)
 }
+
+/// The same startup descriptor layout, with paged stack maps. Older runtimes
+/// reject this magic before reading a table they cannot interpret.
+pub const PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS: u64 = u64::from_le_bytes(*b"beamc\0\0\x02");
