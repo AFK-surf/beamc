@@ -1978,9 +1978,14 @@ impl SelectCont {
 mod tests {
     use super::*;
 
+    // Scheduler tests in this binary allocate real PIDs starting at one and
+    // remove those processes' ETS tables on exit.
+    const TEST_OWNER_PID: u64 = 1_000_000_001;
+    const TEST_READER_PID: u64 = TEST_OWNER_PID + 1;
+
     #[test]
     fn direct_reads_copy_only_selected_fields_and_preserve_bag_order() -> Result<(), EtsError> {
-        let caller = Eterm::from_pid(1).0;
+        let caller = Eterm::from_pid(TEST_OWNER_PID).0;
         let opts = TableOpts {
             ty: TableType::Bag,
             keypos: 2,
@@ -2009,7 +2014,13 @@ mod tests {
             binary
         );
         assert!(crate::term::eq_exact(
-            tab.lookup_element_or(Eterm::from_pid(2).0, key.0, 1, Some(binary), &mut out)?,
+            tab.lookup_element_or(
+                Eterm::from_pid(TEST_READER_PID).0,
+                key.0,
+                1,
+                Some(binary),
+                &mut out
+            )?,
             list
         ));
         let rows = tab.take_list(caller, key.0, &mut out)?;
@@ -2028,8 +2039,8 @@ mod tests {
 
     #[test]
     fn ordered_reads_respect_numeric_key_equivalence_and_access() -> Result<(), EtsError> {
-        let caller = Eterm::from_pid(1).0;
-        let stranger = Eterm::from_pid(2).0;
+        let caller = Eterm::from_pid(TEST_OWNER_PID).0;
+        let stranger = Eterm::from_pid(TEST_READER_PID).0;
         let opts = TableOpts {
             ty: TableType::OrderedSet,
             access: Access::Private,
@@ -2064,7 +2075,7 @@ mod tests {
 
     #[test]
     fn direct_takes_return_a_row_to_only_one_concurrent_reader() -> Result<(), EtsError> {
-        let caller = Eterm::from_pid(1).0;
+        let caller = Eterm::from_pid(TEST_OWNER_PID).0;
         let opts = TableOpts {
             access: Access::Public,
             write_concurrency: true,
@@ -2088,8 +2099,8 @@ mod tests {
             Ok(1)
         };
         let got = std::thread::scope(|threads| {
-            let left = threads.spawn(|| take(2));
-            let right = take(3)?;
+            let left = threads.spawn(|| take(TEST_READER_PID));
+            let right = take(TEST_READER_PID + 1)?;
             Ok::<_, EtsError>(left.join().expect("ETS reader completed")? + right)
         })?;
         assert_eq!(got, 1);
