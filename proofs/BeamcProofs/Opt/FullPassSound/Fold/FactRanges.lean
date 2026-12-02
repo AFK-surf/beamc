@@ -82,6 +82,73 @@ theorem meet_well_formed {a b c : witness.ValFact} (left : FactWellFormed a)
       · cases Result.ok_injective h
         exact right.2.2
 
+theorem join_well_formed {a b c : witness.ValFact} (left : FactWellFormed a)
+    (right : FactWellFormed b) (run : opt.facts.join a b = ok c) :
+    FactWellFormed c := by
+  rw [FactsProofs.join_eq] at run
+  cases Result.ok_injective run
+  rcases FactsProofs.joinP_cases a b with ⟨toRight, _⟩ | ⟨toLeft, _⟩ |
+    ⟨l1, h1, l2, h2, rfl, rfl, hull⟩ | ⟨_, _, _, _, _, _, _, boolean⟩ | ⟨any, _⟩
+  · exact toRight.symm ▸ right
+  · exact toLeft.symm ▸ left
+  · rw [hull]
+    unfold FactsProofs.hull
+    change fixMin ≤ l1.val ∧ l1.val ≤ h1.val ∧ h1.val ≤ fixMax at left
+    change fixMin ≤ l2.val ∧ l2.val ≤ h2.val ∧ h2.val ≤ fixMax at right
+    split <;> split
+    all_goals simp only [FactWellFormed]
+    all_goals scalar_tac
+  · rw [boolean]
+    trivial
+  · rw [any]
+    trivial
+
+theorem proven_small_well_formed {op : U8} {l r learned : witness.ValFact}
+    (run : opt.facts.arith_proven_small op l r = ok (some learned)) : FactWellFormed learned := by
+  have sound := FactsProofs.arith_proven_small_sound op l r
+  rw [run, WP.spec_ok] at sound
+  obtain ⟨_, _, rfl, low, ordered, high, _⟩ := sound learned rfl
+  exact ⟨low, ordered, high⟩
+
+theorem arithmetic_well_formed {op : U8} {a b learned : witness.ValFact} {checked : Bool}
+    (run : opt.facts.arith_fact op a b checked = ok learned) :
+    FactWellFormed learned := by
+  unfold opt.facts.arith_fact at run
+  rw [bind_eq_ok] at run
+  obtain ⟨proven, found, run⟩ := run
+  cases proven with
+  | some fact =>
+    cases Result.ok_injective run
+    exact proven_small_well_formed found
+  | none =>
+    cases checked
+    · cases Result.ok_injective run
+      trivial
+    · simp only [ite_true, FactsProofs.int_range_eq, bind_ok] at run
+      cases a <;> cases b <;> try exact fix_range_well_formed run
+      rw [bind_eq_ok] at run
+      obtain ⟨range, _, run⟩ := run
+      cases range with
+      | none => exact fix_range_well_formed run
+      | some pair =>
+        obtain ⟨lo, hi⟩ := pair
+        change Std.bind opt.facts.FIX_MIN _ = _ at run
+        rw [bind_eq_ok] at run
+        obtain ⟨lower, _, run⟩ := run
+        rw [bind_eq_ok] at run
+        obtain ⟨floor, _, run⟩ := run
+        rw [bind_eq_ok] at run
+        obtain ⟨upper, _, run⟩ := run
+        rw [bind_eq_ok] at run
+        obtain ⟨ceiling, _, run⟩ := run
+        rw [bind_eq_ok] at run
+        obtain ⟨clamped, made, run⟩ := run
+        cases clamped with
+        | none => exact fix_range_well_formed run
+        | some fact =>
+          cases Result.ok_injective run
+          exact produced_small_well_formed made
+
 theorem new_value_preserves_fact_ranges {f updated : ssa.SsaFunction} {facts learned : opt.facts.Facts}
     {fi : Usize} {ty : ssa.ValType} {fact : witness.ValFact} {id : ssa.ValId}
     (run : opt.rewrite.new_val f facts fi ty fact = ok (id, updated, learned))

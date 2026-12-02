@@ -223,4 +223,30 @@ info: some (0,
 #guard_msgs in
 #eval combinedObservation (.atom 1)
 
+private def expandedArithmetic : Option (Nat × Nat × Option Trace × Option Trace) := do
+  let ceiling := 576460752303423487#i64
+  let input := core (fixture ceiling 1#i64)
+  let initial := { facts with vals := vector [vector [
+    .Any, .SmallInt ceiling ceiling, .SmallInt 1#i64 1#i64]] (by simp) }
+  let .ok verified := (ssa.verify.verify_code (fixture ceiling 1#i64)).match | none
+  let .ok (optimized, _) := (opt.fold.peephole input 0#usize initial).match | none
+  let before ← CoreToFullSsa.program input (fun _ _ _ => .undefined)
+  let after ← CoreToFullSsa.program optimized (fun _ _ _ => .undefined)
+  let f : ssa.SsaFunction ← optimized.functions.val.head?
+  let b : ssa.SsaBlock ← f.blocks.val.head?
+  let ssa.SsaInstr.Add raw _ _ none ← b.instrs.val[4]? | none
+  let ssa.SsaInstr.BoxI64 dst source ← b.instrs.val[5]? | none
+  if dst = 0#u32 ∧ source = raw then
+    return (verified.val, b.instrs.val.length, atEntry before false, atEntry after true)
+  else none
+
+/--
+info: some (0,
+ 6,
+ some [BeamcProofs.Spec.Event.evReturn (BeamcProofs.Spec.FullVal.int 576460752303423488)],
+ some [BeamcProofs.Spec.Event.evReturn (BeamcProofs.Spec.FullVal.int 576460752303423488)])
+-/
+#guard_msgs in
+#eval expandedArithmetic
+
 end BeamcProofs.Opt.FullPassSound.Fold
