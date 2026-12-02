@@ -8,6 +8,7 @@ use crate::nif::env::ErlNifEnv;
 use crate::nif::ffi::ErlNifEntry;
 use crate::nif::heap::{self, OwnedTerm, Term, View, NIL};
 use crate::nif::ioq::ErlNifIOQueue;
+use std::cell::RefCell;
 use std::ptr::{null, null_mut};
 use std::sync::{Mutex, MutexGuard};
 use zlib_rs::c_api::z_stream;
@@ -39,6 +40,13 @@ struct Codec {
     end_behavior: EndBehavior,
     ended: bool,
     raw_deflate: bool,
+    // Cleared when deflateParams changes how the stream was configured.
+    deflate_config: Option<DeflateConfig>,
+}
+
+thread_local! {
+    // A single finished deflater per calling thread can retain its workspace.
+    static IDLE_DEFLATER: RefCell<Option<Codec>> = const { RefCell::new(None) };
 }
 
 // The internal allocation moves with Codec and is exclusively accessed under
@@ -53,7 +61,36 @@ impl Codec {
             end_behavior,
             ended: false,
             raw_deflate: false,
+            deflate_config: None,
         }
+    }
+
+    fn new_deflater(config: DeflateConfig) -> std::result::Result<Self, ReturnCode> {
+        let cached = IDLE_DEFLATER
+            .try_with(|idle| {
+                let mut idle = idle.borrow_mut();
+                if idle.as_ref().and_then(|codec| codec.deflate_config) == Some(config) {
+                    idle.take()
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(None);
+        if let Some(mut codec) = cached {
+            // Full reset clears the match history and restores the initial
+            // stream metadata, including the checksum and gzip header state.
+            if codec.reset() == Ok(ReturnCode::Ok) {
+                return Ok(codec);
+            }
+        }
+        let mut codec = Self::new(Direction::Deflate, EndBehavior::Error);
+        let code = deflate::init(&mut codec.raw, config);
+        if code != ReturnCode::Ok {
+            return Err(code);
+        }
+        codec.raw_deflate = config.window_bits < 0;
+        codec.deflate_config = Some(config);
+        Ok(codec)
     }
 
     fn deflater(&mut self) -> Result<&mut DeflateStream<'_>> {
@@ -262,13 +299,13 @@ fn deflate_init(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     if !matches!(stream.mode, Mode::Idle) {
         return Err("already_initialized");
     }
-    let mut codec = Codec::new(Direction::Deflate, EndBehavior::Error);
-    let code = deflate::init(&mut codec.raw, config);
-    if code == ReturnCode::Ok {
-        codec.raw_deflate = config.window_bits < 0;
-        stream.mode = Mode::Active(codec);
+    match Codec::new_deflater(config) {
+        Ok(codec) => {
+            stream.mode = Mode::Active(codec);
+            status(ReturnCode::Ok)
+        }
+        Err(code) => status(code),
     }
-    status(code)
 }
 
 fn inflate_init(env: &mut ErlNifEnv, args: &[Term]) -> Result {
@@ -332,6 +369,7 @@ fn deflate_params(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let strategy = Strategy::try_from(integer::<i32>(args[2])?).map_err(|_| "stream_error")?;
     let mut stream = stream(env, &args[0])?;
     let codec = stream.active(Direction::Deflate)?;
+    codec.deflate_config = None;
     // zlib.beam does a sync flush before calling this NIF. At that point
     // deflateParams may not emit anything.
     let (code, _, emitted) = codec.with_buffers(&[], &mut [0], |codec| {
@@ -352,13 +390,26 @@ fn reset(env: &mut ErlNifEnv, args: &[Term], direction: Direction) -> Result {
 
 fn end(env: &mut ErlNifEnv, args: &[Term], direction: Direction) -> Result {
     let mut stream = stream(env, &args[0])?;
+    let has_input = stream.input.len() != 0;
     let codec = stream.active(direction)?;
-    let incomplete = direction == Direction::Inflate && !codec.ended;
-    let mut code = codec.finish()?;
-    if code == ReturnCode::Ok && (incomplete || stream.input.len() != 0) {
-        code = ReturnCode::DataError;
+    let recycle = codec.ended && !has_input && codec.deflate_config.is_some();
+    let code = if recycle {
+        ReturnCode::Ok
+    } else {
+        let incomplete = direction == Direction::Inflate && !codec.ended;
+        let code = codec.finish()?;
+        if code == ReturnCode::Ok && (incomplete || has_input) {
+            ReturnCode::DataError
+        } else {
+            code
+        }
+    };
+    let mode = std::mem::replace(&mut stream.mode, Mode::Idle);
+    if let (true, Mode::Active(codec)) = (recycle, mode) {
+        let _ = IDLE_DEFLATER.try_with(|idle| {
+            idle.replace(Some(codec));
+        });
     }
-    stream.mode = Mode::Idle;
     stream.clear_input();
     status(code)
 }
@@ -520,4 +571,43 @@ fn clear_stash(env: &mut ErlNifEnv, args: &[Term]) -> Result {
         return Err("error");
     }
     Ok(heap::mk_atom("ok"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finished_deflater_can_be_reused_as_a_fresh_stream() {
+        fn compress(codec: &mut Codec, input: &[u8]) -> Vec<u8> {
+            let mut output = [0; 512];
+            let (status, consumed, written) = codec
+                .step(input, &mut output, DeflateFlush::Finish as i32)
+                .expect("deflate");
+            assert_eq!(status, ReturnCode::StreamEnd);
+            assert_eq!(consumed, input.len());
+            output[..written].to_vec()
+        }
+
+        for window_bits in [-15, 15, 31] {
+            let config = DeflateConfig {
+                window_bits,
+                ..DeflateConfig::default()
+            };
+            let mut fresh = Codec::new_deflater(config).expect("fresh stream");
+            let expected = compress(&mut fresh, b"second message second message");
+            let mut first = Codec::new_deflater(config).expect("first stream");
+            compress(&mut first, b"first message with unrelated history");
+            let allocation = first.raw.state;
+            IDLE_DEFLATER.with(|idle| idle.replace(Some(first)));
+
+            let other = DeflateConfig { level: 1, ..config };
+            let alternate = Codec::new_deflater(other).expect("different configuration");
+            assert_ne!(alternate.raw.state, allocation);
+
+            let mut reused = Codec::new_deflater(config).expect("reset stream");
+            assert_eq!(reused.raw.state, allocation);
+            assert_eq!(compress(&mut reused, b"second message second message"), expected);
+        }
+    }
 }

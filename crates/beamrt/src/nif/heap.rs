@@ -15,6 +15,7 @@ use crate::record;
 use crate::term::{self, BoxedView, Eterm};
 use beamc_core::abi;
 use core::cmp::Ordering;
+use core::mem::MaybeUninit;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
@@ -152,7 +153,7 @@ const CHUNK_WORDS: usize = 1024;
 /// Bump-allocated term heap with stable addresses (chunks never move) plus an
 /// off-heap ("MSO") list of canonical `HDR_REFC_BIN` / `HDR_RESOURCE_BIN` header pointers.
 pub struct Heap {
-    chunks: Vec<Box<[u64]>>,
+    chunks: Vec<Box<[MaybeUninit<u64>]>>,
     top: usize,
     mso: Vec<*mut u64>,
 }
@@ -198,12 +199,12 @@ impl Heap {
     pub fn with_capacity(words: usize) -> Self {
         let mut h = Heap::new();
         if words > 0 {
-            h.chunks.push(vec![0u64; words].into_boxed_slice());
+            h.chunks.push(Box::new_uninit_slice(words));
         }
         h
     }
 
-    /// Allocates `words` contiguous words.
+    /// Allocates `words` contiguous words for the term builder to initialize.
     pub fn alloc(&mut self, words: usize) -> *mut u64 {
         let words = words.max(1);
         let fits = self
@@ -212,12 +213,12 @@ impl Heap {
             .is_some_and(|c| c.len() - self.top >= words);
         if !fits {
             let size = words.max(CHUNK_WORDS);
-            self.chunks.push(vec![0u64; size].into_boxed_slice());
+            self.chunks.push(Box::new_uninit_slice(size));
             self.top = 0;
         }
         let chunk = self.chunks.last_mut().expect("chunk");
         // SAFETY: `top + words <= chunk.len()`.
-        let p = unsafe { chunk.as_mut_ptr().add(self.top) };
+        let p = unsafe { chunk.as_mut_ptr().add(self.top).cast() };
         self.top += words;
         p
     }

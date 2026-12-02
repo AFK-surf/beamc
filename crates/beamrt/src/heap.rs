@@ -777,12 +777,49 @@ pub fn make_fun<A: TermAlloc + ?Sized>(
     entry: *const term::FunEntry,
     free: &[Eterm],
 ) -> Eterm {
-    let p = a.alloc_words(2 + free.len());
+    let p = alloc_fun(a, entry, free.len());
     unsafe {
-        *p = header(abi::HDR_FUN, 1 + free.len());
-        *p.add(1) = entry as u64;
         for (i, v) in free.iter().enumerate() {
             *p.add(2 + i) = v.0;
+        }
+    }
+    Eterm::make_boxed(p)
+}
+
+#[inline]
+fn alloc_fun<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    entry: *const term::FunEntry,
+    nfree: usize,
+) -> *mut u64 {
+    let p = a.alloc_words(2 + nfree);
+    unsafe {
+        *p = header(abi::HDR_FUN, 1 + nfree);
+        *p.add(1) = entry as u64;
+    }
+    p
+}
+
+#[inline]
+pub(crate) fn make_fun_from_x(
+    process: &mut crate::process::Process,
+    entry: *const term::FunEntry,
+    nfree: usize,
+) -> Eterm {
+    assert!(nfree <= abi::CTX_X_MAX_ARGS);
+    let p = alloc_fun(process, entry, nfree);
+    if nfree == 0 {
+        return Eterm::make_boxed(p);
+    }
+    let inline = nfree.min(abi::CTX_X_REG_COUNT);
+    // Process heap allocation can spill into a fragment, but cannot collect
+    // or relocate the inline/overflow register storage. The new object is
+    // disjoint from both register banks.
+    unsafe {
+        let dest = p.add(2);
+        core::ptr::copy_nonoverlapping(process.ctx.x_regs.as_ptr(), dest, inline);
+        if nfree > inline {
+            core::ptr::copy_nonoverlapping(process.ctx.x_extra, dest.add(inline), nfree - inline);
         }
     }
     Eterm::make_boxed(p)
