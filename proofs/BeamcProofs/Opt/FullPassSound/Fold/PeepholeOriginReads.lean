@@ -7,10 +7,38 @@ open BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (blockPc operand slot)
 
-/-- A pure unary primitive relates the value at its dominated use to its
+private theorem read_argument_at {args : List Operand} {index : Nat} {arg : Operand}
+    {regs : RegFile} {values : List FullVal}
+    (argument : args[index]? = some arg)
+    (reads : args.mapM (Operand.read regs) = some values) :
+    ∃ value, arg.read regs = some value ∧ values[index]? = some value := by
+  induction args generalizing index values with
+  | nil => cases index <;> cases argument
+  | cons first tail ih =>
+    simp only [List.mapM_cons] at reads
+    cases initial : first.read regs with
+    | none => simp [initial] at reads
+    | some head =>
+      cases remaining : tail.mapM (Operand.read regs) with
+      | none => simp [initial, remaining] at reads
+      | some rest =>
+        rw [initial, remaining] at reads
+        change some (head :: rest) = some values at reads
+        have same := Option.some.inj reads
+        subst values
+        cases index with
+        | zero =>
+          have sameOperand := Option.some.inj argument
+          subst arg
+          exact ⟨head, initial, rfl⟩
+        | succ offset =>
+          obtain ⟨value, found, selected⟩ := ih argument remaining
+          exact ⟨value, found, selected⟩
+
+/-- A primitive relates the value at its dominated use to a selected
 original operand at that same use, possibly after other loop iterations. -/
-theorem reference_unary_origin_reads {program : Program} {f : ssa.SsaFunction}
-    {base row index : Nat} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr}
+theorem reference_primitive_operand_origin {program : Program} {f : ssa.SsaFunction}
+    {base row index operandIndex : Nat} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr}
     {dst readId : ssa.ValId} {body : PrimBlock} {runtime : Runtime World}
     {process : Process World} {args : List FullVal} {callers : List Continuation} {state : State World}
     {related : Option FullVal → Option FullVal → Prop}
@@ -20,11 +48,12 @@ theorem reference_unary_origin_reads {program : Program} {f : ssa.SsaFunction}
     (blockAt : f.blocks.val[row]? = some block) (instructionAt : block.instrs.val[index]? = some instruction)
     (written : dst ∈ verifierDestinations instruction)
     (compiled : CoreToFullSsa.instr f base code.entry.params.val instruction code.link = some (.prim body))
-    (inputs : body.args = [operand code.entry.params.val readId])
+    (input : body.args[operandIndex]? = some (operand code.entry.params.val readId))
     (outputs : body.replacements = [slot code.entry.params.val dst])
     (different : dst ≠ readId)
-    (operation : ∀ (before : State World) value result resultProcess trace,
-      body.op.eval runtime before.currentModule before.process [value] = .values [result] resultProcess trace →
+    (operation : ∀ (before : State World) operands value result resultProcess trace,
+      operands[operandIndex]? = some value →
+      body.op.eval runtime before.currentModule before.process operands = .values [result] resultProcess trace →
       related (some result) (some value))
     (run : ReferenceRun code.cfg runtime program process args callers state)
     (definitionScope : ReferenceValueInScope code dst state.frame.point.pc)
@@ -64,18 +93,13 @@ theorem reference_unary_origin_reads {program : Program} {f : ssa.SsaFunction}
   obtain ⟨operands, result, nextProcess, readOperands, evaluated, updated⟩ :=
     code.sequential_primitive_evaluates blockAt instructionAt compiled beforeAt sequential outputs
       noHandlers sameStack.symm evaluates
-  rw [inputs] at readOperands
+  obtain ⟨value, read, selected⟩ := read_argument_at input readOperands
+  have physical : before.frame.regs (slot code.entry.params.val readId) = some value := read
   have readSlotsDiffer : slot code.entry.params.val dst ≠ slot code.entry.params.val readId :=
     fun same => different (CoreToFullSsa.slot_injective _ same)
-  cases read : before.frame.regs (slot code.entry.params.val readId) with
-  | none => simp [operand, Operand.read, read] at readOperands
-  | some value =>
-    have argument : operands = [value] := by
-      simpa [operand, Operand.read, read] using readOperands.symm
-    subst operands
-    rw [updated]
-    change related (before.frame.regs.write _ result _) (before.frame.regs.write _ result _)
-    simpa only [RegFile.write, ite_true, ite_eq_right readSlotsDiffer, read] using
-      operation before value result nextProcess events evaluated
+  rw [updated]
+  change related (before.frame.regs.write _ result _) (before.frame.regs.write _ result _)
+  simpa only [RegFile.write, ite_true, ite_eq_right readSlotsDiffer, physical] using
+    operation before operands value result nextProcess events selected evaluated
 
 end BeamcProofs.Opt.FullPassSound.Fold
