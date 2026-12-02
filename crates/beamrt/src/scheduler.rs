@@ -715,6 +715,7 @@ impl Scheduler {
         SCHED_ID.with(|s| s.set(self.id));
         let rt = runtime();
         let mut idle_parked = false;
+        let mut release_heap_blocks_at = None;
         loop {
             pterm::reap();
             self.run_controls();
@@ -735,6 +736,7 @@ impl Scheduler {
                 // here (warm caches) instead of being stolen mid-hop, see `stealable`.
                 self.running.store(true, Ordering::Relaxed);
                 idle_parked = false;
+                release_heap_blocks_at = None;
                 self.wall_time.begin();
                 self.run(pr);
                 self.wall_time.end();
@@ -770,6 +772,12 @@ impl Scheduler {
                     wait = wait.min(Duration::from_nanos(left + 1_000));
                 }
                 if !wait.is_zero() {
+                    let release_at =
+                        release_heap_blocks_at.get_or_insert(now + heap::LARGE_BLOCK_IDLE_MS);
+                    if now >= *release_at {
+                        heap::release_idle_large_blocks();
+                        *release_at = now + heap::LARGE_BLOCK_IDLE_MS;
+                    }
                     std::thread::park_timeout(wait);
                     idle_parked = true;
                 }
@@ -1037,6 +1045,12 @@ fn current_scheduler(p: &Process) -> &'static Scheduler {
         }
     }
     &rt.schedulers[p.shared().home.load(Ordering::Relaxed) % rt.schedulers.len()]
+}
+
+pub(crate) fn on_normal_scheduler() -> bool {
+    SCHED_ID
+        .try_with(|id| id.get() != usize::MAX)
+        .unwrap_or(false)
 }
 
 // ------------------------------------------------------------------------------------------
