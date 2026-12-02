@@ -898,7 +898,11 @@ pub fn eq(a: Eterm, b: Eterm) -> bool {
 
 #[inline]
 fn eq_impl(a: Eterm, b: Eterm, exact: bool) -> bool {
-    eq_pair(a, b, exact, equal_tuple)
+    if exact {
+        eq_pair(a, b, true, equal_tuple::<true>)
+    } else {
+        eq_pair(a, b, false, equal_tuple::<false>)
+    }
 }
 
 #[inline]
@@ -907,18 +911,18 @@ fn eq_part(a: Eterm, b: Eterm, exact: bool) -> bool {
 }
 
 #[inline]
-fn equal_tuple(a: Eterm, b: Eterm, arity: usize, exact: bool) -> bool {
+fn equal_tuple<const EXACT: bool>(a: Eterm, b: Eterm, arity: usize, _: bool) -> bool {
     match arity {
         2 => {
-            eq_part(a.word_term(0), b.word_term(0), exact)
-                && eq_part(a.word_term(1), b.word_term(1), exact)
+            eq_part(a.word_term(0), b.word_term(0), EXACT)
+                && eq_part(a.word_term(1), b.word_term(1), EXACT)
         }
         3 => {
-            eq_part(a.word_term(0), b.word_term(0), exact)
-                && eq_part(a.word_term(1), b.word_term(1), exact)
-                && eq_part(a.word_term(2), b.word_term(2), exact)
+            eq_part(a.word_term(0), b.word_term(0), EXACT)
+                && eq_part(a.word_term(1), b.word_term(1), EXACT)
+                && eq_part(a.word_term(2), b.word_term(2), EXACT)
         }
-        _ => equal_compound(a, b, exact),
+        _ => equal_compound(a, b, EXACT),
     }
 }
 
