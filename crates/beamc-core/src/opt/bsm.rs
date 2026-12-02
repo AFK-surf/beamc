@@ -35,6 +35,42 @@ fn is_start(i: &SsaInstr) -> bool {
     }
 }
 
+fn mark_start_destination(instr: &SsaInstr, is_ctx: &mut [bool]) {
+    if let SsaInstr::Prim {
+        op: PrimOp::BsStartMatch,
+        dsts,
+        ..
+    } = instr
+    {
+        if dsts.len() == 1 {
+            is_ctx[dsts[0].0 as usize] = true;
+        }
+    }
+}
+
+fn mark_term_parameter(value_types: &[ValType], param: ValId, is_ctx: &mut [bool]) {
+    let slot = param.0 as usize;
+    if value_types[slot] == ValType::Term {
+        is_ctx[slot] = true;
+    }
+}
+
+fn seed_block_contexts(f: &SsaFunction, block: usize, is_ctx: &mut [bool]) {
+    let blk = &f.blocks[block];
+    let mut k = 0;
+    while k < blk.instrs.len() {
+        mark_start_destination(&blk.instrs[k], is_ctx);
+        k += 1;
+    }
+    if block > 0 {
+        let mut p = 0;
+        while p < blk.params.len() {
+            mark_term_parameter(&f.val_types, blk.params[p], is_ctx);
+            p += 1;
+        }
+    }
+}
+
 /// Values that are match contexts on every execution: `BsStartMatch` results and params that
 /// only receive such values (greatest fixpoint).
 pub fn ctx_values(f: &SsaFunction) -> Vec<bool> {
@@ -43,30 +79,7 @@ pub fn ctx_values(f: &SsaFunction) -> Vec<bool> {
     is_ctx.resize(nv, false);
     let mut b = 0;
     while b < f.blocks.len() {
-        let blk = &f.blocks[b];
-        let mut k = 0;
-        while k < blk.instrs.len() {
-            if let SsaInstr::Prim {
-                op: PrimOp::BsStartMatch,
-                dsts,
-                ..
-            } = &blk.instrs[k]
-            {
-                if dsts.len() == 1 {
-                    is_ctx[dsts[0].0 as usize] = true;
-                }
-            }
-            k += 1;
-        }
-        if b > 0 {
-            let mut p = 0;
-            while p < blk.params.len() {
-                if f.val_types[blk.params[p].0 as usize] == ValType::Term {
-                    is_ctx[blk.params[p].0 as usize] = true;
-                }
-                p += 1;
-            }
-        }
+        seed_block_contexts(f, b, &mut is_ctx);
         b += 1;
     }
     let edges = rewrite::in_edges(f);
@@ -182,26 +195,52 @@ pub fn hoist_starts(f: &mut SsaFunction, fx: &mut Facts, fi: usize) -> u32 {
     n
 }
 
-fn hoist_one(f: &mut SsaFunction, fx: &mut Facts, fi: usize, h: usize) -> bool {
-    // Locate the start.
-    let blk = &f.blocks[h];
+fn header_start(instrs: &[SsaInstr]) -> Option<usize> {
     let mut k = 0;
-    let mut si = usize::MAX;
-    let mut pre_ok = true;
-    while k < blk.instrs.len() && si == usize::MAX {
-        if is_start(&blk.instrs[k]) {
-            si = k;
+    let mut found = usize::MAX;
+    let mut prefix_ok = true;
+    while k < instrs.len() && found == usize::MAX {
+        if is_start(&instrs[k]) {
+            found = k;
         } else {
-            match blk.instrs[k] {
-                SsaInstr::RedsCheck { .. } | SsaInstr::Line { .. } => {}
-                _ => pre_ok = false,
-            }
+            prefix_ok &= can_precede_start(&instrs[k]);
         }
         k += 1;
     }
-    if si == usize::MAX || !pre_ok {
-        return false;
+    if found != usize::MAX && prefix_ok {
+        Some(found)
+    } else {
+        None
     }
+}
+
+fn can_precede_start(instr: &SsaInstr) -> bool {
+    matches!(instr, SsaInstr::RedsCheck { .. } | SsaInstr::Line { .. })
+}
+
+fn last_parameter(params: &[ValId], value: ValId) -> usize {
+    let mut index = 0;
+    let mut found = usize::MAX;
+    while index < params.len() {
+        found = if params[index] == value { index } else { found };
+        index += 1;
+    }
+    found
+}
+
+fn single_value(value: ValId) -> Vec<ValId> {
+    let mut values = Vec::with_capacity(1);
+    values.resize(1, value);
+    values
+}
+
+#[allow(clippy::mem_replace_with_default)]
+fn hoist_one(f: &mut SsaFunction, fx: &mut Facts, fi: usize, h: usize) -> bool {
+    let blk = &f.blocks[h];
+    let si = match header_start(&blk.instrs) {
+        Some(index) => index,
+        None => return false,
+    };
     let (m, c, fail) = match &blk.instrs[si] {
         SsaInstr::Prim {
             dsts,
@@ -211,14 +250,7 @@ fn hoist_one(f: &mut SsaFunction, fx: &mut Facts, fi: usize, h: usize) -> bool {
         } => (dsts[0], args[0], *fb),
         _ => return false,
     };
-    let mut pidx = usize::MAX;
-    let mut p = 0;
-    while p < blk.params.len() {
-        if blk.params[p] == c {
-            pidx = p;
-        }
-        p += 1;
-    }
+    let pidx = last_parameter(&blk.params, c);
     if pidx == usize::MAX || fail.0 as usize == h {
         return false;
     }
@@ -281,9 +313,9 @@ fn hoist_one(f: &mut SsaFunction, fx: &mut Facts, fi: usize, h: usize) -> bool {
         if !is_ctx[a.0 as usize] {
             let nm = rewrite::new_val(f, fx, fi, ValType::Term, ValFact::Any);
             f.blocks[pred as usize].instrs.push(SsaInstr::Prim {
-                dsts: alloc::vec![nm],
+                dsts: single_value(nm),
                 op: PrimOp::BsStartMatch,
-                args: alloc::vec![a],
+                args: single_value(a),
                 fail: Some(fail),
             });
             if let Some(args) = ir::arm_args_mut(&mut f.blocks[pred as usize].term, arm) {
@@ -293,9 +325,9 @@ fn hoist_one(f: &mut SsaFunction, fx: &mut Facts, fi: usize, h: usize) -> bool {
         e += 1;
     }
     // The header start is now the identity.
-    let old = core::mem::take(&mut f.blocks[h].instrs);
+    let old = core::mem::replace(&mut f.blocks[h].instrs, Vec::new());
     let mut ni: Vec<SsaInstr> = Vec::with_capacity(old.len());
-    k = 0;
+    let mut k = 0;
     while k < old.len() {
         if k != si {
             ni.push(old[k].clone());

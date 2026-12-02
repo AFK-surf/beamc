@@ -36,6 +36,19 @@ enum Kind {
     Param,
 }
 
+fn singleton(value: ValId) -> Vec<ValId> {
+    let mut values = Vec::with_capacity(1);
+    values.resize(1, value);
+    values
+}
+
+fn pair(first: ValId, second: ValId) -> Vec<ValId> {
+    let mut values = Vec::with_capacity(2);
+    values.push(first);
+    values.resize(2, second);
+    values
+}
+
 fn int_fact(fx: &Facts, fi: usize, v: ValId) -> bool {
     facts::int_range(fx.val(fi, v)).is_some()
 }
@@ -60,6 +73,7 @@ fn certain_float(cf: &BitSet, fx: &Facts, fi: usize, v: ValId) -> bool {
 /// of the box and folds the unbox of a float literal, so e.g. `mandelbrot`'s
 /// `RR + II > 4.0` is a hardware `ucomisd` / `fcmp` instead of a heap-allocated box and a
 /// term comparison on every iteration. Floats are never NaN, so IEEE order = term order.
+#[allow(clippy::mem_replace_with_default)]
 pub fn unbox_float_cmp(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let (kind, cf) = float_kinds(&p.functions[fi], &p.literals);
     let nb = p.functions[fi].blocks.len();
@@ -75,7 +89,7 @@ pub fn unbox_float_cmp(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
             k += 1;
         }
         if found {
-            let old = core::mem::take(&mut p.functions[fi].blocks[b].instrs);
+            let old = core::mem::replace(&mut p.functions[fi].blocks[b].instrs, Vec::new());
             let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len() + 4);
             let mut i = 0;
             while i < old.len() {
@@ -85,21 +99,21 @@ pub fn unbox_float_cmp(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
                         let ux = rewrite::new_val(f, fx, fi, ValType::F64, ValFact::Float);
                         let uy = rewrite::new_val(f, fx, fi, ValType::F64, ValFact::Float);
                         out.push(SsaInstr::Prim {
-                            dsts: alloc::vec![ux],
+                            dsts: singleton(ux),
                             op: PrimOp::FloatUnbox,
-                            args: alloc::vec![x],
+                            args: singleton(x),
                             fail: None,
                         });
                         out.push(SsaInstr::Prim {
-                            dsts: alloc::vec![uy],
+                            dsts: singleton(uy),
                             op: PrimOp::FloatUnbox,
-                            args: alloc::vec![y],
+                            args: singleton(y),
                             fail: None,
                         });
                         out.push(SsaInstr::Prim {
-                            dsts: alloc::vec![d],
+                            dsts: singleton(d),
                             op: PrimOp::FloatCmp(c),
-                            args: alloc::vec![ux, uy],
+                            args: pair(ux, uy),
                             fail: None,
                         });
                         n += 1;
@@ -162,6 +176,7 @@ fn float_cmp_operands(
 /// only for non-numbers) and is `fconv`: `FloatBox(FloatFromTerm(x))` (inline `cvtsi2sd` /
 /// `scvtf` of a small, the bits of a float). The box is CF, so e.g. `math:sqrt(float(N))`
 /// becomes a hardware `sqrt` on unboxed bits.
+#[allow(clippy::mem_replace_with_default)]
 pub fn unbox_float_conv(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let nb = p.functions[fi].blocks.len();
     let mut n: u32 = 0;
@@ -176,7 +191,7 @@ pub fn unbox_float_conv(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
             k += 1;
         }
         if found {
-            let old = core::mem::take(&mut p.functions[fi].blocks[b].instrs);
+            let old = core::mem::replace(&mut p.functions[fi].blocks[b].instrs, Vec::new());
             let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len() + 2);
             let mut i = 0;
             while i < old.len() {
@@ -184,15 +199,15 @@ pub fn unbox_float_conv(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
                     Some((x, d)) => {
                         let u = rewrite::new_val(&mut p.functions[fi], fx, fi, ValType::F64, ValFact::Float);
                         out.push(SsaInstr::Prim {
-                            dsts: alloc::vec![u],
+                            dsts: singleton(u),
                             op: PrimOp::FloatFromTerm,
-                            args: alloc::vec![x],
+                            args: singleton(x),
                             fail: None,
                         });
                         out.push(SsaInstr::Prim {
-                            dsts: alloc::vec![d],
+                            dsts: singleton(d),
                             op: PrimOp::FloatBox,
-                            args: alloc::vec![u],
+                            args: singleton(u),
                             fail: None,
                         });
                         n += 1;
@@ -218,13 +233,8 @@ fn float_conv_operand(atoms: &[alloc::string::String], i: &SsaInstr, fx: &Facts,
             args,
             ..
         } => {
-            let m = *mod_atom as usize;
-            let f = *fun_atom as usize;
             if args.len() == 1
-                && m < atoms.len()
-                && f < atoms.len()
-                && atoms[m].as_str() == "erlang"
-                && atoms[f].as_str() == "float"
+                && is_erlang_float(atoms, *mod_atom, *fun_atom)
                 && (int_fact(fx, fi, args[0]) || fx.val(fi, args[0]) == ValFact::Float)
             {
                 Some((args[0], *dst))
@@ -236,11 +246,19 @@ fn float_conv_operand(atoms: &[alloc::string::String], i: &SsaInstr, fx: &Facts,
     }
 }
 
+fn is_erlang_float(atoms: &[alloc::string::String], module: u32, function: u32) -> bool {
+    match (atoms.get(module as usize), atoms.get(function as usize)) {
+        (Some(module), Some(function)) => module == "erlang" && function == "float",
+        _ => false,
+    }
+}
+
 /// `math:sqrt/1` (`PrimOp::Bif`) of an operand that is certainly a float (CF, or a verified
 /// `ValFact::Float`) becomes `FloatBox(FloatArith(Sqrt, [FloatUnbox(x)]))` with the same
 /// `fail` edge: hardware `sqrt`, `badarith` on a negative operand (NaN) exactly like OTP,
 /// `math:sqrt(-0.0) == -0.0`. `fold::peephole` then cancels the `FloatUnbox(FloatBox ..)`
 /// around it, so a float expression feeding `math:sqrt` stays unboxed.
+#[allow(clippy::mem_replace_with_default)]
 pub fn unbox_sqrt(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let cf = float_certain(&p.functions[fi], &p.literals);
     let nb = p.functions[fi].blocks.len();
@@ -256,7 +274,7 @@ pub fn unbox_sqrt(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
             k += 1;
         }
         if found {
-            let old = core::mem::take(&mut p.functions[fi].blocks[b].instrs);
+            let old = core::mem::replace(&mut p.functions[fi].blocks[b].instrs, Vec::new());
             let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len() + 4);
             let mut i = 0;
             while i < old.len() {
@@ -266,21 +284,21 @@ pub fn unbox_sqrt(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
                         let u = rewrite::new_val(f, fx, fi, ValType::F64, ValFact::Float);
                         let r = rewrite::new_val(f, fx, fi, ValType::F64, ValFact::Float);
                         out.push(SsaInstr::Prim {
-                            dsts: alloc::vec![u],
+                            dsts: singleton(u),
                             op: PrimOp::FloatUnbox,
-                            args: alloc::vec![x],
+                            args: singleton(x),
                             fail: None,
                         });
                         out.push(SsaInstr::Prim {
-                            dsts: alloc::vec![r],
+                            dsts: singleton(r),
                             op: PrimOp::FloatArith(FloatOp::Sqrt),
-                            args: alloc::vec![u],
+                            args: singleton(u),
                             fail,
                         });
                         out.push(SsaInstr::Prim {
-                            dsts: alloc::vec![d],
+                            dsts: singleton(d),
                             op: PrimOp::FloatBox,
-                            args: alloc::vec![r],
+                            args: singleton(r),
                             fail: None,
                         });
                         n += 1;
@@ -327,6 +345,7 @@ fn sqrt_operand(i: &SsaInstr, cf: &BitSet, fx: &Facts, fi: usize) -> Option<(Val
 /// (it never fails: a small integer inline, a bignum on a cold path). `fold::peephole`
 /// cancels the `FloatUnbox(FloatBox ..)`, so e.g. `fasta`'s `trunc(Seed / IM * PREC)` no
 /// longer heap-allocates a float per character.
+#[allow(clippy::mem_replace_with_default)]
 pub fn unbox_trunc(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let cf = float_certain(&p.functions[fi], &p.literals);
     let nb = p.functions[fi].blocks.len();
@@ -342,7 +361,7 @@ pub fn unbox_trunc(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
             k += 1;
         }
         if found {
-            let old = core::mem::take(&mut p.functions[fi].blocks[b].instrs);
+            let old = core::mem::replace(&mut p.functions[fi].blocks[b].instrs, Vec::new());
             let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len() + 2);
             let mut i = 0;
             while i < old.len() {
@@ -350,15 +369,15 @@ pub fn unbox_trunc(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
                     Some((x, d, fail, mod_atom, fun_atom)) => {
                         let u = rewrite::new_val(&mut p.functions[fi], fx, fi, ValType::F64, ValFact::Float);
                         out.push(SsaInstr::Prim {
-                            dsts: alloc::vec![u],
+                            dsts: singleton(u),
                             op: PrimOp::FloatUnbox,
-                            args: alloc::vec![x],
+                            args: singleton(x),
                             fail: None,
                         });
                         out.push(SsaInstr::Prim {
-                            dsts: alloc::vec![d],
+                            dsts: singleton(d),
                             op: PrimOp::FloatTrunc { mod_atom, fun_atom },
-                            args: alloc::vec![u],
+                            args: singleton(u),
                             fail,
                         });
                         n += 1;
@@ -405,6 +424,35 @@ fn trunc_operand(
     }
 }
 
+fn classify_int_value(
+    f: &SsaFunction, fx: &Facts, fi: usize, value: usize, defs: &[DefSite], g: &cfg::Cfg,
+    edges: &[Vec<(u32, u32)>],
+) -> Kind {
+    if f.val_types[value] != ValType::Term {
+        return Kind::No;
+    }
+    match &defs[value] {
+        DefSite::Instr { block, idx } => match &f.blocks[*block as usize].instrs[*idx as usize] {
+            SsaInstr::BoxI64 { src, .. } => Kind::Box(*src),
+            SsaInstr::ConstSmall { val, .. } => Kind::Const(*val),
+            SsaInstr::Add { lhs, rhs, overflow: None, .. } => arith(fx, fi, 0, *lhs, *rhs),
+            SsaInstr::Sub { lhs, rhs, overflow: None, .. } => arith(fx, fi, 1, *lhs, *rhs),
+            SsaInstr::Mul { lhs, rhs, overflow: None, .. } => arith(fx, fi, 2, *lhs, *rhs),
+            _ => Kind::No,
+        },
+        DefSite::Param { block, .. } => {
+            let block = *block as usize;
+            if block != 0 && g.reachable(block) && !edges[block].is_empty() {
+                Kind::Param
+            } else {
+                Kind::No
+            }
+        }
+        _ => Kind::No,
+    }
+}
+
+#[allow(clippy::mem_replace_with_default)]
 fn unbox_ints(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let nv0 = p.functions[fi].val_types.len();
     let defs = cfg::def_sites(&p.functions[fi]);
@@ -416,46 +464,7 @@ fn unbox_ints(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
         let f = &p.functions[fi];
         let mut v = 0;
         while v < nv0 {
-            if f.val_types[v] == ValType::Term {
-                kind[v] = match defs[v] {
-                    DefSite::Instr { block, idx } => {
-                        match &f.blocks[block as usize].instrs[idx as usize] {
-                            SsaInstr::BoxI64 { src, .. } => Kind::Box(*src),
-                            SsaInstr::ConstSmall { val, .. } => Kind::Const(*val),
-                            SsaInstr::Add {
-                                lhs,
-                                rhs,
-                                overflow: None,
-                                ..
-                            } => arith(fx, fi, 0, *lhs, *rhs),
-                            SsaInstr::Sub {
-                                lhs,
-                                rhs,
-                                overflow: None,
-                                ..
-                            } => arith(fx, fi, 1, *lhs, *rhs),
-                            SsaInstr::Mul {
-                                lhs,
-                                rhs,
-                                overflow: None,
-                                ..
-                            } => arith(fx, fi, 2, *lhs, *rhs),
-                            _ => Kind::No,
-                        }
-                    }
-                    DefSite::Param { block, .. } => {
-                        if block != 0
-                            && g.reachable(block as usize)
-                            && !edges[block as usize].is_empty()
-                        {
-                            Kind::Param
-                        } else {
-                            Kind::No
-                        }
-                    }
-                    _ => Kind::No,
-                };
-            }
+            kind[v] = classify_int_value(f, fx, fi, v, &defs, &g, &edges);
             v += 1;
         }
     }
@@ -546,7 +555,7 @@ fn unbox_ints(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let nb = f.blocks.len();
     let mut b = 0;
     while b < nb {
-        let old = core::mem::take(&mut f.blocks[b].instrs);
+        let old = core::mem::replace(&mut f.blocks[b].instrs, Vec::new());
         let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len() + 2);
         // Re-box unboxed params at block start.
         let ps = f.blocks[b].params.clone();
@@ -652,21 +661,7 @@ fn unbox_ints(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     }
     b = 0;
     while b < nb {
-        let mut arms: Vec<(u32, crate::ssa::BlockId)> = Vec::new();
-        super::ir::term_arms(&f.blocks[b].term, &mut arms);
-        let mut ak = 0;
-        while ak < arms.len() {
-            let (arm, tb) = arms[ak];
-            let old = match super::ir::arm_args(&f.blocks[b].term, arm) {
-                Some(a) => a.clone(),
-                None => Vec::new(),
-            };
-            let na = remap_args(&masks[tb.0 as usize], &old, &shadow);
-            if let Some(a) = super::ir::arm_args_mut(&mut f.blocks[b].term, arm) {
-                *a = na;
-            }
-            ak += 1;
-        }
+        remap_terminator(&mut f.blocks[b].term, &masks, &shadow);
         b += 1;
     }
     n
@@ -691,6 +686,19 @@ fn arith(fx: &Facts, fi: usize, op: u8, l: ValId, r: ValId) -> Kind {
 
 fn edge_len(_edges: &[Vec<(u32, u32)>], f: &crate::ssa::SsaFunction, b: usize) -> usize {
     f.blocks[b].params.len()
+}
+
+fn remap_terminator(term: &mut crate::ssa::SsaTerm, masks: &[Vec<bool>], shadow: &[ValId]) {
+    let mut arms = Vec::new();
+    super::ir::term_arms(term, &mut arms);
+    let mut i = 0;
+    while i < arms.len() {
+        let (arm, target) = arms[i];
+        if let Some(args) = super::ir::arm_args_mut(term, arm) {
+            *args = remap_args(&masks[target.0 as usize], args, shadow);
+        }
+        i += 1;
+    }
 }
 
 fn remap_args(mask: &[bool], args: &[ValId], shadow: &[ValId]) -> Vec<ValId> {
@@ -813,6 +821,7 @@ pub fn float_certain(f: &SsaFunction, lits: &[LitNode]) -> BitSet {
     float_kinds(f, lits).1
 }
 
+#[allow(clippy::mem_replace_with_default)]
 pub fn unbox_floats(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let nv0 = p.functions[fi].val_types.len();
     let defs = cfg::def_sites(&p.functions[fi]);
@@ -846,7 +855,7 @@ pub fn unbox_floats(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let nb = f.blocks.len();
     let mut b = 0;
     while b < nb {
-        let old = core::mem::take(&mut f.blocks[b].instrs);
+        let old = core::mem::replace(&mut f.blocks[b].instrs, Vec::new());
         let mut out: Vec<SsaInstr> = Vec::with_capacity(old.len() + 2);
         let ps = f.blocks[b].params.clone();
         let mut newp: Vec<ValId> = Vec::with_capacity(ps.len());
@@ -856,9 +865,9 @@ pub fn unbox_floats(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
             if pv < nv0 && cf.contains(pv) && kind[pv] == FKind::Param {
                 newp.push(shadow[pv]);
                 out.push(SsaInstr::Prim {
-                    dsts: alloc::vec![ps[q]],
+                    dsts: singleton(ps[q]),
                     op: PrimOp::FloatBox,
-                    args: alloc::vec![shadow[pv]],
+                    args: singleton(shadow[pv]),
                     fail: None,
                 });
                 n += 1;
@@ -911,21 +920,7 @@ pub fn unbox_floats(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     }
     b = 0;
     while b < nb {
-        let mut arms: Vec<(u32, crate::ssa::BlockId)> = Vec::new();
-        super::ir::term_arms(&f.blocks[b].term, &mut arms);
-        let mut ak = 0;
-        while ak < arms.len() {
-            let (arm, tb) = arms[ak];
-            let old = match super::ir::arm_args(&f.blocks[b].term, arm) {
-                Some(a) => a.clone(),
-                None => Vec::new(),
-            };
-            let na = remap_args(&masks[tb.0 as usize], &old, &shadow);
-            if let Some(a) = super::ir::arm_args_mut(&mut f.blocks[b].term, arm) {
-                *a = na;
-            }
-            ak += 1;
-        }
+        remap_terminator(&mut f.blocks[b].term, &masks, &shadow);
         b += 1;
     }
     n

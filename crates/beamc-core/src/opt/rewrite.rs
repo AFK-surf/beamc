@@ -487,6 +487,7 @@ pub fn add_unreachable_block(f: &mut SsaFunction) -> BlockId {
 /// Merge `B` into `A` when `A` ends in `Jump B` and that jump is `B`'s only incoming
 /// edge (no other jumps, branches or side exits; `B` is not the entry). Block params
 /// of `B` are substituted by the jump arguments. Returns #merged.
+#[allow(clippy::mem_replace_with_default)]
 pub fn merge_blocks(f: &mut SsaFunction) -> u32 {
     let n = f.blocks.len();
     // Incoming-edge counts, computed once: merging `b` into its only predecessor `a` moves
@@ -512,7 +513,7 @@ pub fn merge_blocks(f: &mut SsaFunction) -> u32 {
                         subst[ps[k].0 as usize] = args[k];
                         k += 1;
                     }
-                    let moved = core::mem::take(&mut f.blocks[b].instrs);
+                    let moved = core::mem::replace(&mut f.blocks[b].instrs, Vec::new());
                     let mut i = 0;
                     while i < moved.len() {
                         f.blocks[a].instrs.push(moved[i].clone());
@@ -552,7 +553,7 @@ fn pred_counts(f: &SsaFunction) -> Vec<u32> {
             }
             i += 1;
         }
-        arms.clear();
+        arms.resize(0, (0, BlockId(0)));
         ir::term_arms(&blk.term, &mut arms);
         let mut k = 0;
         while k < arms.len() {
@@ -876,7 +877,12 @@ fn is_pure_arith_side_eq(
         }
         | SsaInstr::Mul {
             dst, lhs, rhs, overflow,
-        } => (*dst, alloc::vec![*lhs, *rhs], *overflow),
+        } => {
+            let mut uses = Vec::with_capacity(2);
+            uses.push(*lhs);
+            uses.resize(2, *rhs);
+            (*dst, uses, *overflow)
+        }
         _ => return None,
     };
     // Reorder only specialized `I64` arith: `Term` arith carries `badarith` /
@@ -887,6 +893,14 @@ fn is_pure_arith_side_eq(
         return None;
     }
     Some((dst, uses, ovf))
+}
+
+fn same_arithmetic_exit(first: Option<BlockId>, second: Option<BlockId>) -> bool {
+    match (first, second) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 fn uses_val(xs: &[ValId], v: ValId) -> bool {
@@ -906,10 +920,10 @@ fn is_const_val(f: &SsaFunction, defs: &[cfg::DefSite], v: ValId) -> bool {
     if i >= defs.len() {
         return false;
     }
-    match defs[i] {
+    match &defs[i] {
         cfg::DefSite::Instr { block, idx } => {
-            let bi = block as usize;
-            let ki = idx as usize;
+            let bi = *block as usize;
+            let ki = *idx as usize;
             if bi >= f.blocks.len() || ki >= f.blocks[bi].instrs.len() {
                 return false;
             }
@@ -976,7 +990,7 @@ pub fn schedule_coalesce_adjacent_arith(f: &mut SsaFunction) -> u32 {
                     )
                 };
                 if let (Some((d0, u0, s0)), Some((d1, u1, s1))) = (a0, a1) {
-                    if s0 == s1 && !uses_val(&u1, d0) && !uses_val(&u0, d1) && d0 != d1 {
+                    if same_arithmetic_exit(s0, s1) && !uses_val(&u1, d0) && !uses_val(&u0, d1) && d0 != d1 {
                         let b_exclusive_nonconst = nonconst_exclusive(f, &defs, &u0, &u1);
                         let a_exclusive_nonconst = nonconst_exclusive(f, &defs, &u1, &u0);
                         let shared = any_shared(&u0, &u1);

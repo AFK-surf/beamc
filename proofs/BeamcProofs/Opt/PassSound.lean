@@ -28,3 +28,7 @@ import BeamcProofs.Opt.Extracted.Sroa
 import BeamcProofs.Opt.PassSound.DualAbi
 import BeamcProofs.Opt.Extracted.DualAbi
 import BeamcProofs.Opt.PassSound.Spec
+import BeamcProofs.Opt.Extracted.Bsm
+import BeamcProofs.Opt.Extracted.Spec
+import BeamcProofs.Opt.Extracted.Specret
+import BeamcProofs.Opt.Extracted.Unbox
