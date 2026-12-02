@@ -347,21 +347,17 @@ private theorem earlier_writer_dominates_continuation {program : Program} {f : s
         rwa [← known]
     exact fun route => excludes continuation route rfl
 
-/-- A production availability test and the accepted SSA operands keep the
-representative's successful value available at the indicated reference use. -/
-theorem ReferenceFunctionCode.cached_at_gvn_use {program : Program} {f : ssa.SsaFunction}
-    {base : Nat} {graph : opt.cfg.SegCfg} {repRow repIndex useRow useIndex : Std.U32}
-    {repBlock useBlock : ssa.SsaBlock} {source : ssa.SsaInstr}
+/-- The most recent successful execution of a dominating primitive still
+has the operands and result observed at this reference point. -/
+theorem ReferenceFunctionCode.cached_at_dominated_use {program : Program} {f : ssa.SsaFunction}
+    {base : Nat} {repRow repIndex : Std.U32}
+    {repBlock : ssa.SsaBlock} {source : ssa.SsaInstr}
     {representative : ssa.ValId} {body : PrimBlock}
     {runtime : Runtime World} {process : Process World} {args : List FullVal}
     {callers : List Continuation} {state : State World}
     (code : ReferenceFunctionCode program f base)
     (accepted : ssa.verify.verify_code f = ok 0#u8)
-    (built : opt.cfg.build_seg f = ok graph)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
-    (gvnEdgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
-      opt.cfg.dom_intervals (UScalar.cast .Usize graph.total) starts.deref edges.deref =
-        ok (graph.dom_pre, graph.dom_last) → edges.val.length < 2 ^ 32)
     (verifierEdgesFit : ∀ verifierGraph, ssa.verify.build_segments f = ok verifierGraph →
       verifierGraph.slist.val.length < 2 ^ 32)
     (atRepresentative : f.blocks.val[repRow.val]? = some repBlock)
@@ -372,17 +368,12 @@ theorem ReferenceFunctionCode.cached_at_gvn_use {program : Program} {f : ssa.Ssa
     (destination : body.replacements = [Extracted.CoreToFullSsa.slot code.entry.params.val representative])
     (numberable : body.op.valueNumberable = true)
     (reads : ReadsVerifierOperands source code.entry.params.val body.args)
-    (atUse : f.blocks.val[useRow.val]? = some useBlock)
-    (useInside : useIndex.val < useBlock.instrs.val.length)
-    (available : graph.available f (.Instr repRow repIndex) useRow useIndex = ok true)
-    (located : state.frame.point.pc = blockPc f base useRow.val + useIndex.val)
+    (necessary : ¬ PathAvoids (CfgSuccessor code.cfg)
+      (blockPc f base repRow.val + (repIndex.val + 1)) base state.frame.point.pc)
     (run : ReferenceRun code.cfg runtime program process args callers state) :
     Available runtime state.currentModule state.frame.regs
       (Extracted.CoreToFullSsa.slot code.entry.params.val representative) body.op body.args := by
   let continuation := blockPc f base repRow.val + (repIndex.val + 1)
-  have necessary : ¬ PathAvoids (CfgSuccessor code.cfg) continuation base state.frame.point.pc := by
-    rw [located]
-    exact code.available_dominates_pc built fits gvnEdgesFit atUse useInside available
   obtain ⟨previous, first, writes, priorRun, firstAt, transfer, edge, suffix⟩ :=
     (run.last_transfer_or_avoids continuation).resolve_right necessary
   let reached := priorRun.functionRun
@@ -452,6 +443,45 @@ theorem ReferenceFunctionCode.cached_at_gvn_use {program : Program} {f : ssa.Ssa
     exact ⟨writer, different, before, fun inside edge written => code.write_only_at accepted fits site inside edge written⟩
   · rw [firstAt]
     exact fun inside edge written => code.write_only_at accepted fits writerAt inside edge written
+
+/-- A production availability test and the accepted SSA operands keep the
+representative's successful value available at the indicated reference use. -/
+theorem ReferenceFunctionCode.cached_at_gvn_use {program : Program} {f : ssa.SsaFunction}
+    {base : Nat} {graph : opt.cfg.SegCfg} {repRow repIndex useRow useIndex : Std.U32}
+    {repBlock useBlock : ssa.SsaBlock} {source : ssa.SsaInstr}
+    {representative : ssa.ValId} {body : PrimBlock}
+    {runtime : Runtime World} {process : Process World} {args : List FullVal}
+    {callers : List Continuation} {state : State World}
+    (code : ReferenceFunctionCode program f base)
+    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (built : opt.cfg.build_seg f = ok graph)
+    (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (gvnEdgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
+      opt.cfg.dom_intervals (UScalar.cast .Usize graph.total) starts.deref edges.deref =
+        ok (graph.dom_pre, graph.dom_last) → edges.val.length < 2 ^ 32)
+    (verifierEdgesFit : ∀ verifierGraph, ssa.verify.build_segments f = ok verifierGraph →
+      verifierGraph.slist.val.length < 2 ^ 32)
+    (atRepresentative : f.blocks.val[repRow.val]? = some repBlock)
+    (atSource : repBlock.instrs.val[repIndex.val]? = some source)
+    (translated : Extracted.CoreToFullSsa.instr f base code.entry.params.val source code.link =
+      some (.prim body))
+    (defines : representative ∈ verifierDestinations source)
+    (destination : body.replacements = [Extracted.CoreToFullSsa.slot code.entry.params.val representative])
+    (numberable : body.op.valueNumberable = true)
+    (reads : ReadsVerifierOperands source code.entry.params.val body.args)
+    (atUse : f.blocks.val[useRow.val]? = some useBlock)
+    (useInside : useIndex.val < useBlock.instrs.val.length)
+    (available : graph.available f (.Instr repRow repIndex) useRow useIndex = ok true)
+    (located : state.frame.point.pc = blockPc f base useRow.val + useIndex.val)
+    (run : ReferenceRun code.cfg runtime program process args callers state) :
+    Available runtime state.currentModule state.frame.regs
+      (Extracted.CoreToFullSsa.slot code.entry.params.val representative) body.op body.args := by
+  have necessary : ¬ PathAvoids (CfgSuccessor code.cfg)
+      (blockPc f base repRow.val + (repIndex.val + 1)) base state.frame.point.pc := by
+    rw [located]
+    exact code.available_dominates_pc built fits gvnEdgesFit atUse useInside available
+  exact code.cached_at_dominated_use accepted fits verifierEdgesFit atRepresentative atSource
+    translated defines destination numberable reads necessary run
 
 /-- A concrete local machine step extends the reference activation history. -/
 theorem ReferenceRun.take_local {program : Program} {f : ssa.SsaFunction} {base : Nat}

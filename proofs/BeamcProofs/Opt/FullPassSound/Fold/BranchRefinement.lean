@@ -283,4 +283,182 @@ theorem taken_ordered_edge {reads : ssa.ValId → FullVal → Prop}
       have validRight := edge_add_valid validLeft.2 (fun _ read => (rightValue read).symm ▸ bounds.2) updatedRight
       exact ⟨validRight.1.trans (validLeft.1.trans prior.1), validRight.2⟩
 
+
+private def excludeEndpoint (edge : opt.facts.EdgeRefine) (id : ssa.ValId) (lo hi excluded : I64) :
+    Result opt.facts.EdgeRefine :=
+  if excluded = lo then
+    if lo < hi then
+      Std.bind (lo + 1#i64) (fun next => edge.add id (.SmallInt next hi))
+    else ok { edge with feasible := false }
+  else if excluded = hi ∧ lo < hi then
+    Std.bind (hi - 1#i64) (fun previous => edge.add id (.SmallInt lo previous))
+  else ok edge
+
+private theorem exclude_endpoint_sound {reads : ssa.ValId → FullVal → Prop}
+    {edge updated : opt.facts.EdgeRefine} {id : ssa.ValId} {lo hi excluded : I64} {z : Int}
+    (enabled : edge.feasible = true) (current : ValidEdgeFacts reads edge)
+    (bounds : lo.val ≤ z ∧ z ≤ hi.val) (different : z ≠ excluded.val)
+    (values : ∀ {value}, reads id value → factValue value = .int z)
+    (run : excludeEndpoint edge id lo hi excluded = ok updated) :
+    updated.feasible = true ∧ ValidEdgeFacts reads updated := by
+  unfold excludeEndpoint at run
+  split at run
+  · rename_i atLow
+    have strict : lo < hi := by
+      change lo.val < hi.val
+      rw [atLow] at different
+      omega
+    rw [ite_eq_left strict, bind_eq_ok] at run
+    obtain ⟨next, incremented, run⟩ := run
+    have result := IScalar.add_equiv lo 1#i64
+    rw [incremented] at result
+    simp only [Result.match.ok] at result
+    have step : next.val = lo.val + 1 := by scalar_tac
+    have valid (value : FullVal) (seen : reads id value) :
+        gamma (.SmallInt next hi) (factValue value) := by
+      rw [values seen]
+      change next.val ≤ z ∧ z ≤ hi.val
+      rw [atLow] at different
+      omega
+    obtain ⟨same, sound⟩ := edge_add_valid current valid run
+    exact ⟨same.trans enabled, sound⟩
+  · split at run
+    · rename_i atHigh
+      rw [bind_eq_ok] at run
+      obtain ⟨previous, decremented, run⟩ := run
+      have result := IScalar.sub_equiv hi 1#i64
+      rw [decremented] at result
+      simp only [Result.match.ok] at result
+      have step : previous.val = hi.val - 1 := by scalar_tac
+      have valid (value : FullVal) (seen : reads id value) :
+          gamma (.SmallInt lo previous) (factValue value) := by
+        rw [values seen]
+        change lo.val ≤ z ∧ z ≤ previous.val
+        rw [atHigh.1] at different
+        omega
+      obtain ⟨same, sound⟩ := edge_add_valid current valid run
+      exact ⟨same.trans enabled, sound⟩
+    · cases Result.ok_injective run
+      exact ⟨enabled, current⟩
+
+/-- The actual unequal-comparison refinement can trim only a singleton's
+matching endpoint. At the taken branch the two concrete integers differ. -/
+theorem taken_unequal_edge {reads : ssa.ValId → FullVal → Prop}
+    {f : ssa.SsaFunction} {defs : Slice opt.cfg.DefSite} {values : Slice witness.ValFact}
+    {cond x y : ssa.ValId} {taken : Bool} {result : opt.facts.EdgeRefine} {a b : Int}
+    (read : BranchReads reads cond taken)
+    (valid : ∀ fact, opt.facts.get values cond = ok fact → gamma fact (factValue (.bool taken)))
+    (relation : opt.facts.cond_relation f defs cond taken = ok (.Ne x y))
+    (hasValues : ∃ left right, reads x left ∧ reads y right)
+    (leftValue : ∀ {value}, reads x value → factValue value = .int a)
+    (rightValue : ∀ {value}, reads y value → factValue value = .int b)
+    (different : a ≠ b)
+    (known : ∀ {id fact value}, reads id value → opt.facts.get values id = ok fact →
+      gamma fact (factValue value))
+    (run : opt.facts.refine_edge f defs values cond taken = ok result) :
+    result.feasible = true ∧ ValidEdgeFacts reads result := by
+  unfold opt.facts.refine_edge at run
+  rw [bind_eq_ok] at run
+  obtain ⟨fact, factAt, run⟩ := run
+  have gammaCond := valid fact factAt
+  rw [bind_eq_ok] at run
+  obtain ⟨empty, built, run⟩ := run
+  obtain ⟨enabled, emptyFacts⟩ := edge_initial (reads := reads) built
+  rw [bind_eq_ok] at run
+  obtain ⟨tested, checked, run⟩ := run
+  have prior := check_taken_boolean read gammaCond enabled emptyFacts
+    (tested := tested) (by cases fact <;> exact checked)
+  rw [ite_eq_left prior.1, relation, bind_ok] at run
+  obtain ⟨lval, rval, lhs, rhs⟩ := hasValues
+  have distinct : x ≠ y := by
+    rintro rfl
+    exact different (FactsProofs.V.int.inj ((leftValue lhs).symm.trans (rightValue lhs)))
+  simp only [ssa.ValId.Insts.CoreCmpPartialEqValId.eq, bind_ok, decide_eq_true_eq,
+    ite_eq_right distinct] at run
+  rw [bind_eq_ok] at run
+  obtain ⟨left, readLeft, run⟩ := run
+  simp only [FactsProofs.int_range_eq, bind_ok] at run
+  rw [bind_eq_ok] at run
+  obtain ⟨right, readRight, run⟩ := run
+  cases left <;> cases right <;> try (cases Result.ok_injective run; exact prior)
+  case SmallInt.SmallInt ll lh rl rh =>
+    have leftBounds := known lhs readLeft
+    have rightBounds := known rhs readRight
+    rw [leftValue lhs] at leftBounds
+    rw [rightValue rhs] at rightBounds
+    change ll.val ≤ a ∧ a ≤ lh.val at leftBounds
+    change rl.val ≤ b ∧ b ≤ rh.val at rightBounds
+    have orderedLeft : ¬ lh < ll := by change ¬ lh.val < ll.val; omega
+    have orderedRight : ¬ rh < rl := by change ¬ rh.val < rl.val; omega
+    change Std.bind (_ : Result opt.facts.EdgeRefine) _ = _ at run
+    rw [bind_eq_ok] at run
+    obtain ⟨first, lowered, finished⟩ := run
+    have firstRule : (if rl = rh then excludeEndpoint tested x ll lh rl else ok tested) = ok first := by
+      by_cases singleton : rl = rh
+      · rw [ite_eq_left singleton, ite_eq_right orderedLeft] at lowered
+        rw [ite_eq_left singleton]
+        unfold excludeEndpoint
+        have fixed : b = rl.val := by rw [← singleton] at rightBounds; omega
+        by_cases atLower : rl = ll
+        · have wide : ll < lh := by
+            change ll.val < lh.val
+            rw [atLower] at fixed
+            omega
+          simpa only [ite_eq_left atLower, ite_eq_left wide] using lowered
+        · by_cases atUpper : rl = lh
+          · have wide : ll < lh := by
+              change ll.val < lh.val
+              rw [atUpper] at fixed
+              omega
+            have trim : rl = lh ∧ ll < lh := ⟨atUpper, wide⟩
+            simpa only [ite_eq_right atLower, ite_eq_left atUpper,
+              ite_eq_left wide, ite_eq_left trim] using lowered
+          · have trim : ¬ (rl = lh ∧ ll < lh) := fun h => atUpper h.1
+            rw [ite_eq_right atLower, ite_eq_right trim]
+            simp only [ite_eq_right atLower, ite_eq_right atUpper, bind_ok] at lowered
+            cases tested
+            exact lowered
+      · rw [ite_eq_right singleton] at lowered ⊢
+        exact lowered
+    have leftSound : first.feasible = true ∧ ValidEdgeFacts reads first := by
+      by_cases singleton : rl = rh
+      · rw [ite_eq_left singleton] at firstRule
+        have fixed : b = rl.val := by rw [← singleton] at rightBounds; omega
+        exact exclude_endpoint_sound prior.1 prior.2 leftBounds (fixed ▸ different) leftValue firstRule
+      · rw [ite_eq_right singleton] at firstRule
+        cases Result.ok_injective firstRule
+        exact prior
+    have finalRule : (if ll = lh then excludeEndpoint first y rl rh ll else ok first) = ok result := by
+      by_cases singleton : ll = lh
+      · rw [ite_eq_left singleton, ite_eq_right orderedRight] at finished
+        rw [ite_eq_left singleton]
+        unfold excludeEndpoint
+        have fixed : a = ll.val := by rw [← singleton] at leftBounds; omega
+        by_cases atLower : ll = rl
+        · have wide : rl < rh := by
+            change rl.val < rh.val
+            rw [atLower] at fixed
+            omega
+          simpa only [ite_eq_left atLower, ite_eq_left wide] using finished
+        · by_cases atUpper : ll = rh
+          · have wide : rl < rh := by
+              change rl.val < rh.val
+              rw [atUpper] at fixed
+              omega
+            have trim : ll = rh ∧ rl < rh := ⟨atUpper, wide⟩
+            simpa only [ite_eq_right atLower, ite_eq_left atUpper,
+              ite_eq_left wide, ite_eq_left trim] using finished
+          · have trim : ¬ (ll = rh ∧ rl < rh) := fun h => atUpper h.1
+            simpa only [ite_eq_right atLower, ite_eq_right atUpper, ite_eq_right trim] using finished
+      · rw [ite_eq_right singleton] at finished ⊢
+        exact finished
+    by_cases singleton : ll = lh
+    · rw [ite_eq_left singleton] at finalRule
+      have fixed : a = ll.val := by rw [← singleton] at leftBounds; omega
+      exact exclude_endpoint_sound leftSound.1 leftSound.2 rightBounds
+        (fixed ▸ Ne.symm different) rightValue finalRule
+    · rw [ite_eq_right singleton] at finalRule
+      cases Result.ok_injective finalRule
+      exact leftSound
+
 end BeamcProofs.Opt.FullPassSound.Fold

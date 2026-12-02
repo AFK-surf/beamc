@@ -86,4 +86,24 @@ theorem peephole_arithmetic_emission {op : I64Op} {f middle converted updated : 
       rw [push_ok _ _ _ appendBox, push_ok _ _ _ appendRaw, List.append_assoc]
       rfl
 
+/-- The production arithmetic expansion has at most four instructions:
+up to two operand constants, the arithmetic instruction, and the box. -/
+theorem peephole_arithmetic_chunk {op : I64Op} {dst left right temp : ssa.ValId}
+    {f middle converted : ssa.SsaFunction} {facts middleFacts convertedFacts : opt.facts.Facts}
+    {fi : Usize} {initial firstOrigins secondOrigins : alloc.vec.Vec opt.fold.Origin}
+    {original intermediateCode convertedCode result : alloc.vec.Vec ssa.SsaInstr}
+    {lhs rhs : ssa.ValId}
+    (leftConversion : PeepholeIntegerOperand f facts fi initial original lhs (some left)
+      middle middleFacts firstOrigins intermediateCode)
+    (rightConversion : PeepholeIntegerOperand middle middleFacts fi firstOrigins intermediateCode rhs
+      (some right) converted convertedFacts secondOrigins convertedCode)
+    (emitted : result.val = convertedCode.val ++ [arithmeticInstruction op temp left right, .BoxI64 dst temp]) :
+    ∃ code, result.val = original.val ++ code ∧ code.length ≤ 4 := by
+  obtain ⟨_, a, aEq, aLen⟩ := leftConversion.function_fields
+  obtain ⟨_, b, bEq, bLen⟩ := rightConversion.function_fields
+  refine ⟨a ++ b ++ [arithmeticInstruction op temp left right, .BoxI64 dst temp], ?_, ?_⟩
+  · rw [emitted, bEq, aEq, ← List.append_assoc, ← List.append_assoc]
+  · simp only [List.length_append, List.length_cons, List.length_nil, Nat.zero_add]
+    omega
+
 end BeamcProofs.Opt.FullPassSound.Fold
