@@ -146,15 +146,13 @@ private def optimizeDecodedAdd : Option (Nat × Int × Nat × Trace × Trace) :=
   let rowAfter : ssa.SsaBlock ← compacted.blocks.val[0]?
   return (checked.val, constant.val, rowAfter.instrs.val.length, sourceTrace, targetTrace)
 
-/--
-info: some (0,
- 5,
- 1,
- [BeamcProofs.Spec.Event.evReturn (BeamcProofs.Spec.FullVal.int 5)],
- [BeamcProofs.Spec.Event.evReturn (BeamcProofs.Spec.FullVal.int 5)])
--/
-#guard_msgs in
-#eval optimizeDecodedAdd
+private def returnsInteger (expected : Int) : Trace → Bool
+  | [.evReturn (.int value)] => value == expected
+  | _ => false
+
+#guard match optimizeDecodedAdd with
+  | some (0, 5, 1, source, outputEvents) => returnsInteger 5 source && returnsInteger 5 outputEvents
+  | _ => false
 
 private def combinedFixture : ssa.SsaFunction :=
   { fixture 2#i64 3#i64 with
@@ -201,27 +199,16 @@ private def combinedObservation (arg : FullVal) :
   return (code.val, didFold, updatedRow.instrs.val.length, traceArgument input arg false,
     traceArgument optimized arg true)
 
-/--
-info: some (0,
- some 5,
- 5,
- some [BeamcProofs.Spec.Event.evReturn
-    (BeamcProofs.Spec.FullVal.tuple [BeamcProofs.Spec.FullVal.int 5, BeamcProofs.Spec.FullVal.int 7])],
- some [BeamcProofs.Spec.Event.evReturn
-    (BeamcProofs.Spec.FullVal.tuple [BeamcProofs.Spec.FullVal.int 5, BeamcProofs.Spec.FullVal.int 7])])
--/
-#guard_msgs in
-#eval combinedObservation (.int 7)
+#guard match combinedObservation (.int 7) with
+  | some (0, some 5, 5,
+      some [.evReturn (.tuple [.int leftA, .int leftB])],
+      some [.evReturn (.tuple [.int rightA, .int rightB])]) =>
+    leftA == 5 && leftB == 7 && rightA == 5 && rightB == 7
+  | _ => false
 
-/--
-info: some (0,
- some 5,
- 5,
- some [BeamcProofs.Spec.Event.evReturn (BeamcProofs.Spec.FullVal.nil)],
- some [BeamcProofs.Spec.Event.evReturn (BeamcProofs.Spec.FullVal.nil)])
--/
-#guard_msgs in
-#eval combinedObservation (.atom 1)
+#guard match combinedObservation (.atom 1) with
+  | some (0, some 5, 5, some [.evReturn .nil], some [.evReturn .nil]) => true
+  | _ => false
 
 private def expandedArithmetic : Option (Nat × Nat × Option Trace × Option Trace) := do
   let ceiling := 576460752303423487#i64
@@ -240,13 +227,9 @@ private def expandedArithmetic : Option (Nat × Nat × Option Trace × Option Tr
     return (verified.val, b.instrs.val.length, atEntry before false, atEntry after true)
   else none
 
-/--
-info: some (0,
- 6,
- some [BeamcProofs.Spec.Event.evReturn (BeamcProofs.Spec.FullVal.int 576460752303423488)],
- some [BeamcProofs.Spec.Event.evReturn (BeamcProofs.Spec.FullVal.int 576460752303423488)])
--/
-#guard_msgs in
-#eval expandedArithmetic
+#guard match expandedArithmetic with
+  | some (0, 6, some source, some outputEvents) =>
+    returnsInteger 576460752303423488 source && returnsInteger 576460752303423488 outputEvents
+  | _ => false
 
 end BeamcProofs.Opt.FullPassSound.Fold
