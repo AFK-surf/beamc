@@ -457,6 +457,13 @@ theorem instr_literal_resolved {p : ssa.SsaProgram} {f : ssa.SsaFunction} {base 
               refine ⟨value, rfl, ?_⟩
               simpa [programLink, found] using translated.symm
 
+theorem instr_term_small {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {dst : ssa.ValId} {integer : I64} {link : Link}
+    (typed : f.val_types.val[dst.val]? = some .Term) :
+    instr f base entry (.ConstSmall dst integer) link =
+      some (.prim ⟨.move, [.constant (.int integer.val)], [slot entry dst], none⟩) := by
+  simp [instr, smallValue, valueType, typed, operation]
+
 private def moduleCode (p : ssa.SsaProgram) (link : Link) (modAtom : Nat) :
     Option (Nat × Array Block) := do
   let layout := moduleLayout p modAtom
@@ -516,6 +523,28 @@ theorem instr_worker_call {f worker : ssa.SsaFunction} {base pc : Nat} {entry : 
       some (.control (.callWorker pc params (args.val.map (operand entry))
         (.keepMany (dsts.val.map (slot entry))))) := by
   simp [instr, directCall, resolved, arity, results, workerConv, sameModule, signature]
+
+theorem instr_boxed_local_call {f callee : ssa.SsaFunction} {base pc : Nat}
+    {entry : List ssa.ValId} {link : Link} {id : ssa.FuncId}
+    {args dsts : alloc.vec.Vec ssa.ValId}
+    (resolved : link.callee id = some (callee, pc))
+    (sameModule : callee.mod_atom.val = f.mod_atom.val) (conv : callee.conv = .Boxed)
+    (arity : callee.param_types.val.length = args.val.length)
+    (results : callee.ret_types.val.length = dsts.val.length) :
+    instr f base entry (.CallDirect dsts id args none) link =
+      some (.control (.callDirect pc (args.val.map (operand entry))
+        (.keepMany (dsts.val.map (slot entry))))) := by
+  simp [instr, directCall, resolved, sameModule, conv, arity, results]
+
+theorem term_boxed_local_tail {f callee : ssa.SsaFunction} {base pc : Nat}
+    {entry : List ssa.ValId} {link : Link} {id : ssa.FuncId}
+    {localEntry : ssa.FuncId → Option Nat} {args : alloc.vec.Vec ssa.ValId}
+    (resolved : link.callee id = some (callee, pc))
+    (sameModule : callee.mod_atom.val = f.mod_atom.val) (conv : callee.conv = .Boxed)
+    (arity : callee.param_types.val.length = args.val.length) :
+    term f base entry localEntry (.TailCallDirect id args) link =
+      some (.callDirect pc (args.val.map (operand entry)) .tail) := by
+  simp [term, directCall, resolved, sameModule, conv, arity]
 
 /-- A translated instruction executes through the actual FullSsa instruction
 lookup, using the register slots selected by the bridge. -/

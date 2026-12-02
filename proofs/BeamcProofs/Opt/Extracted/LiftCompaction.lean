@@ -72,6 +72,37 @@ theorem prepend_reduction_check_spec {instrs out : Instructions}
   obtain ⟨⟨remaining, tail⟩, rotated, pushed⟩ := (bind_eq_ok _ _ _).mp run
   exact (push_ok remaining tail out pushed).trans (prepend_loop rotated)
 
+/-- A block marked by the production DFS pass retains its existing leading
+check, or gains a cost-one check ahead of all its original instructions. -/
+theorem mark_loop_header_spec {instrs out : Instructions}
+    (run : ssa.verify.mark_loop_header instrs true = ok out) :
+    out.val = match instrs.val with
+      | .RedsCheck cost :: rest => .RedsCheck cost :: rest
+      | original => .RedsCheck 1#u32 :: original := by
+  unfold ssa.verify.mark_loop_header at run
+  cases contents : instrs.val with
+  | nil =>
+    have empty : alloc.vec.Vec.is_empty instrs = ok true := by
+      simp [alloc.vec.Vec.is_empty, contents]
+    simp only [empty, bind_ok, ite_true, Bool.false_eq_true, ite_false] at run
+    simpa only [contents] using prepend_reduction_check_spec run
+  | cons first rest =>
+    have nonempty : alloc.vec.Vec.is_empty instrs = ok false := by
+      simp [alloc.vec.Vec.is_empty, contents]
+    have indexed : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        instrs 0#usize = ok first := by
+      rw [alloc.vec.Vec.index_slice_index]
+      simp [alloc.vec.Vec.index_usize, contents]
+    simp only [nonempty, bind_ok, Bool.false_eq_true, ite_false, indexed, ite_true] at run
+    cases first
+    case RedsCheck cost =>
+      have same : instrs = out := by simpa using run
+      exact same ▸ contents
+    all_goals
+      have prepended : out.val = .RedsCheck 1#u32 :: instrs.val :=
+        prepend_reduction_check_spec (by simpa using run)
+      simpa only [contents] using prepended
+
 /-- The production core rejects missing entries before visiting any edge. -/
 theorem compact_empty :
     ssa.verify.compact_and_mark_loops_core (alloc.vec.Vec.new ssa.SsaBlock) =

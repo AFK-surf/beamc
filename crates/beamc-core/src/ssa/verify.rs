@@ -317,6 +317,14 @@ fn prepend_reduction_check(instrs: &mut Vec<SsaInstr>) {
     instrs.push(next);
 }
 
+fn mark_loop_header(instrs: &mut Vec<SsaInstr>, header: bool) {
+    let starts_with_check =
+        !instrs.is_empty() && matches!(instrs[0], SsaInstr::RedsCheck { .. });
+    if header && !starts_with_check {
+        prepend_reduction_check(instrs);
+    }
+}
+
 /// Remove blocks unreachable from block 0, renumber, and insert `RedsCheck { cost: 1 }` at
 /// the start of every DFS back-edge target that does not already begin with one.
 pub fn compact_and_mark_loops(blocks: Vec<SsaBlock>) -> Result<Vec<SsaBlock>, CompileError> {
@@ -452,11 +460,7 @@ fn compact_and_mark_loops_core(blocks: Vec<SsaBlock>) -> Result<Vec<SsaBlock>, C
     }
     i = 0;
     while i < m {
-        let starts_with_check =
-            !out[i].instrs.is_empty() && matches!(out[i].instrs[0], SsaInstr::RedsCheck { .. });
-        if header[i] && !starts_with_check {
-            prepend_reduction_check(&mut out[i].instrs);
-        }
+        mark_loop_header(&mut out[i].instrs, header[i]);
         i += 1;
     }
     Ok(out)

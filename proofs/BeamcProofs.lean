@@ -62,5 +62,8 @@ import BeamcProofs.Sim.MachToIsa.FloatBox
 import BeamcProofs.Opt.PassSound
 import BeamcProofs.Opt.Extracted.LiftAssembly
 import BeamcProofs.Opt.Extracted.LiftBridge
+import BeamcProofs.Opt.Extracted.LiftCalls
+import BeamcProofs.Opt.Extracted.LiftCompare
 import BeamcProofs.Opt.Extracted.LiftCompaction
+import BeamcProofs.Opt.Extracted.LiftPure
 import BeamcProofs.Opt.FullPassSound
