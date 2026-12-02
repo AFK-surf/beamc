@@ -672,10 +672,23 @@ fn emit_node<A: TermAlloc + ?Sized>(
     children: &[Eterm],
     root_size: Option<usize>,
 ) -> Eterm {
+    let (node, dst) = alloc_node(a, bitmap, children.len(), root_size);
+    for (i, child) in children.iter().enumerate() {
+        unsafe { *dst.add(i) = child.0 };
+    }
+    node
+}
+
+fn alloc_node<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    bitmap: u32,
+    children: usize,
+    root_size: Option<usize>,
+) -> (Eterm, *mut u64) {
     let extra = if root_size.is_some() { 2 } else { 1 };
-    let p = a.alloc_words(1 + extra + children.len());
+    let p = a.alloc_words(1 + extra + children);
     unsafe {
-        *p = header(abi::HDR_MAP, extra + children.len());
+        *p = header(abi::HDR_MAP, extra + children);
         let kind = if root_size.is_some() {
             KIND_ROOT
         } else {
@@ -685,11 +698,32 @@ fn emit_node<A: TermAlloc + ?Sized>(
         if let Some(s) = root_size {
             *p.add(MAP_ROOT_SIZE) = Eterm::small(s as i64).0;
         }
-        for (i, c) in children.iter().enumerate() {
-            *p.add(1 + extra + i) = c.0;
-        }
+        (Eterm::make_boxed(p), p.add(1 + extra))
     }
-    Eterm::make_boxed(p)
+}
+
+fn emit_edited_node<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    bitmap: u32,
+    root_size: Option<usize>,
+    before: &[u64],
+    child: Option<Eterm>,
+    after: &[u64],
+) -> Eterm {
+    let len = before.len() + usize::from(child.is_some()) + after.len();
+    let (node, dst) = alloc_node(a, bitmap, len, root_size);
+    // The output is a fresh node. Copy each unchanged run once and fill the
+    // edited child slot only when it is present in the new bitmap.
+    unsafe {
+        std::ptr::copy_nonoverlapping(before.as_ptr(), dst, before.len());
+        let mut next = dst.add(before.len());
+        if let Some(child) = child {
+            *next = child.0;
+            next = next.add(1);
+        }
+        std::ptr::copy_nonoverlapping(after.as_ptr(), next, after.len());
+    }
+    node
 }
 
 /// `M#{K => V}`.
@@ -903,34 +937,36 @@ fn hamt_take<A: TermAlloc + ?Sized>(
             }),
         )
     });
-    let mut children = [Eterm::NIL; 1 << BITS];
     for &(parent, bit, pos) in path[..depth].iter().rev() {
         let (kind, bitmap) = meta(parent);
         let root = kind == KIND_ROOT;
         let old = &parent.payload()[1 + usize::from(root)..];
         let (before, after) = old.split_at(pos);
-        let mut next = bitmap as u32;
-        let mut len = pos;
-        for (slot, &word) in children.iter_mut().zip(before) {
-            *slot = Eterm(word);
-        }
-        if let Some(child) = replacement {
-            children[len] = child;
-            len += 1;
+        let next = if replacement.is_some() {
+            bitmap as u32
         } else {
-            next &= !bit;
-        }
-        for &word in &after[1..] {
-            children[len] = Eterm(word);
-            len += 1;
-        }
-        replacement = match len {
-            0 => None,
-            // A leaf has an exact key check. Boxed children must stay at
-            // their original hash level, even when they are the only child.
-            1 if !root && children[0].is_cons() => Some(children[0]),
-            _ => Some(emit_node(a, next, &children[..len], root.then_some(n))),
+            bitmap as u32 & !bit
         };
+        if next == 0 {
+            continue;
+        }
+        // A leaf has an exact key check. A boxed child still needs its
+        // original hash level, even if it is the only child.
+        if !root && next.is_power_of_two() {
+            let only = replacement.unwrap_or_else(|| Eterm(old[usize::from(pos == 0)]));
+            if only.is_cons() {
+                replacement = Some(only);
+                continue;
+            }
+        }
+        replacement = Some(emit_edited_node(
+            a,
+            next,
+            root.then_some(n),
+            before,
+            replacement,
+            &after[1..],
+        ));
     }
     Some((
         value,
