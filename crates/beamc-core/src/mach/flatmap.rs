@@ -3,9 +3,10 @@
 use super::hot_path::{boxed_word_offset, call_scratch, prim_nargs};
 use super::*;
 use crate::abi::{
-    IMMED2_SHIFT, SMALL_SHIFT, TAG_ATOM, TAG_IMMED2_MASK, TAG_PRIMARY_IMMED, TAG_PRIMARY_MASK,
-    TAG_SMALL, TAG_SMALL_MASK,
+    IMMED2_SHIFT, SMALL_SHIFT, TAG_ATOM, TAG_IMMED2_MASK, TAG_PID, TAG_PORT, TAG_PRIMARY_IMMED,
+    TAG_PRIMARY_MASK, TAG_SMALL, TAG_SMALL_MASK,
 };
+use crate::abi_names::PRIM_BRANCH_ONLY;
 use crate::abi_names::term_layout::{MAP_KIND_FLAT, MAP_KIND_MASK, MAP_KIND_SHIFT, MAP_META};
 use core::cmp::Ordering;
 
@@ -21,10 +22,8 @@ pub(super) fn immediate_keys(consts: &[Option<u64>], args: &[ValId], n: usize) -
         })
 }
 
-/// Prefer the map's term order for common immediate keys. Literal maps and
-/// representation changes do not have to agree on this order: if an entire
-/// match cannot be proved by exact equality, the ordinary lookup retries all
-/// keys in the original order and reports the original failure.
+/// Prefer the runtime map's term order. Packed literals can retain a different
+/// order, so scanning a suffix alone cannot establish that a key is missing.
 fn compare(s: &Sel, a: u64, b: u64) -> Ordering {
     let a_small = a & TAG_SMALL_MASK == TAG_SMALL;
     let b_small = b & TAG_SMALL_MASK == TAG_SMALL;
@@ -84,6 +83,15 @@ pub(super) fn select(
     let nargs = prim_nargs(s, op, args.len(), fail);
     let slow = new_label(s);
     let done = new_label(s);
+    let missing = if presence {
+        new_label(s)
+    } else if nargs & PRIM_BRANCH_ONLY != 0 {
+        exc_target(s, fail)
+    } else {
+        slow
+    };
+    let mut retries = [slow; MAX_KEYS];
+    let mut retry_scan = None;
     let index = s.ri.s0;
     let key_base = s.ri.s1;
     let map = get(s, args[0], key_base)?;
@@ -150,13 +158,13 @@ pub(super) fn select(
         s,
         MachOp::Jcc {
             cond: Cond::Eq,
-            label: slow,
+            label: missing,
         },
     );
     emit(s, MachOp::MovRI { dst: index, imm: 0 });
 
     let ctx = s.ri.ctx;
-    for &(key, output) in &keys[..n] {
+    for (ordinal, &(key, output)) in keys[..n].iter().enumerate() {
         let search = new_label(s);
         let hit = new_label(s);
         let immediate = imm32(Some(key));
@@ -212,7 +220,21 @@ pub(super) fn select(
                 label: search,
             },
         );
-        emit(s, MachOp::Jmp { label: slow });
+        let tag = key & TAG_IMMED2_MASK;
+        let exhausted = if missing == slow || tag == TAG_PID || tag == TAG_PORT {
+            // Local pid and port keys can compare equal to boxed identifiers.
+            slow
+        } else if ordinal == 0 {
+            missing
+        } else {
+            if retry_scan.is_none() {
+                retry_scan = Some(new_label(s));
+            }
+            let retry = new_label(s);
+            retries[ordinal] = retry;
+            retry
+        };
+        emit(s, MachOp::Jmp { label: exhausted });
         emit(s, MachOp::Label(hit));
         if presence {
             continue;
@@ -281,6 +303,64 @@ pub(super) fn select(
     emit(s, MachOp::Label(done));
     let was_cold = s.in_cold;
     s.in_cold = true;
+    if let Some(retry_scan) = retry_scan {
+        for (&(key, _), &retry) in keys[1..n].iter().zip(&retries[1..n]) {
+            if retry != slow {
+                emit(s, MachOp::Label(retry));
+                emit_const_bits(s, index, key);
+                emit(s, MachOp::Jmp { label: retry_scan });
+            }
+        }
+        // The forward cursor has reached the end. Check the whole array in
+        // reverse so a key skipped due to literal order still uses the lookup.
+        emit(s, MachOp::Label(retry_scan));
+        emit(
+            s,
+            MachOp::AluRI {
+                op: AluOp::Sub,
+                dst: key_bytes,
+                imm: 8,
+            },
+        );
+        emit(
+            s,
+            MachOp::LoadIdx {
+                dst: entry,
+                base: key_base,
+                index: key_bytes,
+                size: 8,
+            },
+        );
+        emit(s, MachOp::CmpRR { a: entry, b: index });
+        emit(
+            s,
+            MachOp::Jcc {
+                cond: Cond::Eq,
+                label: slow,
+            },
+        );
+        emit(
+            s,
+            MachOp::CmpRI {
+                a: key_bytes,
+                imm: 0,
+            },
+        );
+        emit(
+            s,
+            MachOp::Jcc {
+                cond: Cond::Ne,
+                label: retry_scan,
+            },
+        );
+        emit(s, MachOp::Jmp { label: missing });
+    }
+    if presence {
+        emit(s, MachOp::Label(missing));
+        emit(s, MachOp::MovRI { dst: index, imm: 0 });
+        finish_bool(s, dsts[0], index)?;
+        emit(s, MachOp::Jmp { label: done });
+    }
     emit(s, MachOp::Label(slow));
     store_xargs(s, &args[..1])?;
     for (i, &key) in args[1..].iter().enumerate() {
@@ -300,4 +380,181 @@ pub(super) fn select(
     emit(s, MachOp::Jmp { label: done });
     s.in_cold = was_cold;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lower_rt::{LowProgram, lower_function};
+    use crate::ssa::{CallConv, SsaBlock, verify_function};
+    use alloc::vec;
+
+    fn map_op(
+        target: Target,
+        op: PrimOp,
+        keys: usize,
+        fail: Option<BlockId>,
+        catches: bool,
+    ) -> Vec<MachOp> {
+        let presence = op == PrimOp::HasMapFields;
+        let ret = if presence {
+            ValType::Bool
+        } else {
+            ValType::Term
+        };
+        let mut val_types = vec![ValType::Term; 1 + keys];
+        let mut args = vec![ValId(0)];
+        let mut instrs = vec![SsaInstr::RedsCheck { cost: 1 }];
+        let mut dsts = Vec::new();
+        for k in 1..=keys as u32 {
+            let dst = ValId(k);
+            instrs.push(SsaInstr::ConstSmall {
+                dst,
+                val: i64::from(k),
+            });
+            args.push(dst);
+        }
+        for _ in 0..if presence { 1 } else { keys } {
+            dsts.push(ValId(val_types.len() as u32));
+            val_types.push(ret);
+        }
+        instrs.push(SsaInstr::Prim {
+            dsts: dsts.clone(),
+            op,
+            args,
+            fail,
+        });
+        let mut blocks = vec![SsaBlock {
+            id: BlockId(0),
+            params: vec![ValId(0)],
+            instrs,
+            term: SsaTerm::Return(vec![dsts[0]]),
+        }];
+        if let Some(id) = fail {
+            let mut instrs = Vec::new();
+            let mut value = ValId(0);
+            if catches {
+                let next = val_types.len() as u32;
+                val_types.extend_from_slice(&[ValType::Term; 3]);
+                value = ValId(next + 1);
+                instrs.push(SsaInstr::Prim {
+                    dsts: vec![ValId(next), value, ValId(next + 2)],
+                    op: PrimOp::GetException,
+                    args: vec![],
+                    fail: None,
+                });
+            }
+            blocks.push(SsaBlock {
+                id,
+                params: vec![],
+                instrs,
+                term: SsaTerm::Return(vec![value]),
+            });
+        }
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ret],
+            blocks,
+            val_types,
+        };
+        verify_function(&f).expect("valid SSA for a map match");
+        let prog = LowProgram {
+            atom_table: vec![],
+            functions: vec![lower_function(&f).expect("lower map match")],
+            exports: vec![],
+            literals: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        select_function(&prog, 0, target, &[], &[false])
+            .expect("select map match")
+            .ops
+    }
+
+    fn primitive_call(ops: &[MachOp]) -> usize {
+        ops.iter()
+            .position(|op| {
+                matches!(
+                    op,
+                    MachOp::CallRt {
+                        sym: RtSym::Prim,
+                        ..
+                    }
+                )
+            })
+            .expect("native fallback retains the primitive")
+    }
+
+    #[test]
+    fn branch_only_lookup_jumps_directly_on_a_complete_miss() {
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            let ops = map_op(target, PrimOp::MapGetElements, 1, Some(BlockId(1)), false);
+            assert!(
+                ops[..primitive_call(&ops)]
+                    .iter()
+                    .any(|op| matches!(op, MachOp::Jmp { label: 1 }))
+            );
+        }
+    }
+
+    #[test]
+    fn exceptional_lookup_preserves_the_runtime_failure_path() {
+        let catch = map_op(
+            Target::LinuxX86_64,
+            PrimOp::MapGetElements,
+            1,
+            Some(BlockId(1)),
+            true,
+        );
+        assert!(
+            !catch[..primitive_call(&catch)]
+                .iter()
+                .any(|op| matches!(op, MachOp::Jmp { label: 1 }))
+        );
+        let propagate = map_op(Target::LinuxX86_64, PrimOp::MapGetElements, 1, None, false);
+        assert!(
+            propagate[primitive_call(&propagate) + 1..]
+                .iter()
+                .any(|op| { matches!(op, MachOp::Jcc { cond: Cond::Eq, .. }) })
+        );
+    }
+
+    #[test]
+    fn later_key_requires_a_complete_scan_before_direct_failure() {
+        let target = Target::LinuxAArch64;
+        let ops = map_op(target, PrimOp::MapGetElements, 2, Some(BlockId(1)), false);
+        let cold = &ops[..primitive_call(&ops)];
+        assert!(cold.windows(3).any(|window| matches!(window, [
+            MachOp::Label(scan),
+            MachOp::AluRI { op: AluOp::Sub, dst, imm: 8 },
+            MachOp::LoadIdx { index, size: 8, .. },
+        ] if dst == index && cold.iter().any(|op| matches!(op, MachOp::Jcc { cond: Cond::Ne, label } if label == scan)))));
+    }
+
+    #[test]
+    fn empty_flatmap_presence_writes_false_before_the_slow_path() {
+        let ops = map_op(Target::LinuxAArch64, PrimOp::HasMapFields, 1, None, false);
+        let fast = &ops[..primitive_call(&ops)];
+        let miss = fast
+            .windows(3)
+            .find_map(|window| match window {
+                [
+                    MachOp::Lea { off, .. },
+                    MachOp::CmpRI { imm: 0, .. },
+                    MachOp::Jcc {
+                        cond: Cond::Eq,
+                        label,
+                    },
+                ] if *off == boxed_word_offset(MAP_META + 1) => Some(*label),
+                _ => None,
+            })
+            .expect("empty-map check has a distinct false path");
+        assert!(fast.windows(2).any(|window| matches!(window,
+            [MachOp::Label(label), MachOp::MovRI { imm: 0, .. }] if *label == miss)));
+    }
 }
