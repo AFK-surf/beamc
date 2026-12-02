@@ -8,8 +8,9 @@ use crate::encode::{enc_err, FuncFixup, FuncLayout};
 use crate::CompileError;
 use alloc::vec::Vec;
 
-const ISLAND_SPAN: u64 = 96 * 1024 * 1024;
-const VENEER_SIZE: u32 = 20;
+pub(super) const ISLAND_SPAN: u64 = 96 * 1024 * 1024;
+pub(super) const BRANCH_REACH: u64 = (1 << 25) * 4;
+pub(super) const VENEER_SIZE: u32 = 20;
 
 struct Island {
     cut: u32,
@@ -77,9 +78,10 @@ impl BranchIslands {
 }
 
 fn branch_delta(pos: u32, target: u32) -> Option<u32> {
-    let words = (i64::from(target) - i64::from(pos)) / 4;
-    if (-(1 << 25)..(1 << 25)).contains(&words) {
-        Some((words as u32) & 0x03FF_FFFF)
+    let bytes = i64::from(target) - i64::from(pos);
+    let reach = BRANCH_REACH as i64;
+    if (-reach..reach).contains(&bytes) {
+        Some(((bytes / 4) as u32) & 0x03FF_FFFF)
     } else {
         None
     }
