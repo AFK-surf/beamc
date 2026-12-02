@@ -601,15 +601,7 @@ pub fn append_entry_glue(
     if entry_arity > 1 {
         return Err("the entry function must have arity 0 or 1 (argv)".into());
     }
-    use beamc_core::abi_names::tables::{TableHeader, COMPACT_STACK_MAPS};
-    use beamc_core::abi_names::PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS;
-    let uses_paged_stack_maps = p.symbols.iter().find(|d| d.name == abi::SYM_STACKMAP_TABLE)
-        .and_then(|d| {
-            let offset = d.offset as usize + std::mem::offset_of!(TableHeader, extra);
-            p.rodata.get(offset..offset + 4)?.try_into().ok()
-        })
-        .is_some_and(|extra| u32::from_le_bytes(extra) & COMPACT_STACK_MAPS != 0);
-    let magic = if uses_paged_stack_maps { PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS } else { PROGRAM_DESC_MAGIC };
+    let magic = beamc_core::encode::program_desc_magic(p);
     let text_len = p.text.len() as u64;
     // Descriptor in relro.
     align_vec(&mut p.relro, 8, 0);

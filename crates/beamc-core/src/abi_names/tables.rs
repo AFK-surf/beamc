@@ -84,9 +84,27 @@ table_record!(PclnTableEntry, 24, {
 /// High bit of the pcln header's module count. Older objects have flat PclnTableEntry rows.
 pub const COMPACT_PCLN: u32 = 1 << 31;
 
+/// The startup descriptor layout with paged line rows. Runtimes that do not
+/// support those rows reject this magic before registering the program.
+pub const PROGRAM_DESC_MAGIC_PAGED_PCLN: u64 = u64::from_le_bytes(*b"beamc\0\0\x03");
+
+/// In a paged descriptor this flag accompanies `COMPACT_PCLN`.
+pub const PAGED_PCLN: u32 = 1 << 30;
+pub const PCLN_PAGE_SHIFT: u32 = 12;
+pub const PCLN_PC_MASK: u32 = (1 << PCLN_PAGE_SHIFT) - 1;
+pub const PCLN_LINE_BITS: u32 = u32::BITS - PCLN_PAGE_SHIFT;
+pub const PCLN_LINE_MASK: u32 = (1 << PCLN_LINE_BITS) - 1;
+
 table_record!(PclnIndexHeader, 8, {
     function_count: u32 = 0,
     parent_count: u32 = 4,
+});
+
+// Follows PclnIndexHeader in the paged format. The directory has page_count + 1
+// row indices, including empty pages and the terminal index. It is followed by
+// count u32 rows with the page-local PC above the source line bits.
+table_record!(PclnPageHeader, 4, {
+    page_count: u32 = 0,
 });
 
 table_record!(PclnLine, 8, {

@@ -782,7 +782,7 @@ pub fn finish_program(
     }
     modules.sort_unstable();
     modules.dedup();
-    write_pcln(&pcln, &modules, &mut rodata)?;
+    pcln::write(&pcln, &modules, &mut rodata)?;
     let pc_size = rodata.len() as u32 - pc_off;
     symbols.push(DefinedSymbol {
         name: String::from(abi::SYM_ATOM_TABLE),
@@ -989,78 +989,6 @@ fn write_stack_maps(entries: &[StackMapEntry], out: &mut Vec<u8>) -> Result<(), 
         .write_to(out);
     }
     out.extend_from_slice(&roots);
-    Ok(())
-}
-
-fn write_pcln(rows: &[PclnEntry], modules: &[u32], out: &mut Vec<u8>) -> Result<(), CompileError> {
-    if rows.windows(2).any(|w| w[0].pc_offset > w[1].pc_offset) {
-        return Err(enc_err("line table PCs out of order"));
-    }
-    let has_inline_parents = rows.iter().any(|row| row.inline_parent >= 0);
-    let mut functions = Vec::new();
-    let mut parents = Vec::new();
-    let mut previous = None;
-    let mut count = 0;
-    let start = out.len();
-    out.resize(
-        start + size_of::<TableHeader>() + size_of::<PclnIndexHeader>(),
-        0,
-    );
-    for row in rows {
-        let function = (row.mod_atom, row.fun_atom, row.arity);
-        if !has_inline_parents && previous == Some((function, row.line)) {
-            continue;
-        }
-        if previous.is_none_or(|(last, _)| last != function) {
-            functions.push(PclnFunction {
-                first_row: count,
-                mod_atom: row.mod_atom,
-                fun_atom: row.fun_atom,
-                arity: row.arity,
-                reserved: 0,
-            });
-        }
-        if row.inline_parent >= 0 {
-            parents.push(PclnParent {
-                row: count,
-                parent: row.inline_parent,
-            });
-        }
-        // If any inline parent exists, keep the original row indices and equal-PC order.
-        PclnLine {
-            pc_offset: row.pc_offset,
-            line: row.line,
-        }
-        .write_to(out);
-        previous = Some((function, row.line));
-        count += 1;
-    }
-    patch_u32(out, start + offset_of!(TableHeader, count), count);
-    patch_u32(
-        out,
-        start + offset_of!(TableHeader, extra),
-        COMPACT_PCLN | modules.len() as u32,
-    );
-    let index = start + size_of::<TableHeader>();
-    patch_u32(
-        out,
-        index + offset_of!(PclnIndexHeader, function_count),
-        functions.len() as u32,
-    );
-    patch_u32(
-        out,
-        index + offset_of!(PclnIndexHeader, parent_count),
-        parents.len() as u32,
-    );
-    for function in functions {
-        function.write_to(out);
-    }
-    for parent in parents {
-        parent.write_to(out);
-    }
-    for &module in modules {
-        put_u32(out, module);
-    }
     Ok(())
 }
 
@@ -1771,13 +1699,36 @@ pub fn prim_bases(prog: &PhysMachProgram) -> Vec<u32> {
 }
 
 use crate::abi_names::tables::{
-    AtomTableEntry, CodeExportEntry, OnLoadEntry, PclnFunction, PclnIndexHeader,
-    PclnLine, PclnParent, PrimTableEntry, RecordTableEntry, RecordTableField, StackMapTableEntry,
-    StackMapTableRoot, TableHeader, CODE_OFFSET_TABLE, COMPACT_PCLN,
+    AtomTableEntry, CodeExportEntry, OnLoadEntry, PrimTableEntry, RecordTableEntry, RecordTableField,
+    StackMapTableEntry, StackMapTableRoot, TableHeader, CODE_OFFSET_TABLE,
     ON_LOAD_MODULE_TABLE, RECORD_DEFAULT_IMMEDIATE, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
 use core::mem::{offset_of, size_of};
 
 mod literals;
 mod native;
+mod pcln;
 mod stackmaps;
+
+/// Choose the startup descriptor version from the tables the program emits.
+pub fn program_desc_magic(program: &CompiledProgram) -> u64 {
+    use crate::abi_names::tables::{COMPACT_PCLN, COMPACT_STACK_MAPS, PAGED_PCLN, PROGRAM_DESC_MAGIC_PAGED_PCLN};
+    use crate::abi_names::{PROGRAM_DESC_MAGIC, PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS};
+
+    if table_uses_flags(program, abi::SYM_PCLN_TABLE, COMPACT_PCLN | PAGED_PCLN) {
+        PROGRAM_DESC_MAGIC_PAGED_PCLN
+    } else if table_uses_flags(program, abi::SYM_STACKMAP_TABLE, COMPACT_STACK_MAPS) {
+        PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS
+    } else {
+        PROGRAM_DESC_MAGIC
+    }
+}
+
+fn table_uses_flags(program: &CompiledProgram, symbol: &str, flags: u32) -> bool {
+    program.symbols.iter().find(|d| d.name == symbol)
+        .and_then(|d| {
+            let offset = d.offset as usize + offset_of!(TableHeader, extra);
+            program.rodata.get(offset..offset + size_of::<u32>())?.try_into().ok()
+        })
+        .is_some_and(|extra| u32::from_le_bytes(extra) & flags == flags)
+}
