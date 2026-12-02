@@ -1060,8 +1060,8 @@ fn encode_function(
                 }
                 1
             } else {
-                let raises = raise_stubs::emit(e, &mut p.relocs, &mut st.sp_pcs, &ops[i..]);
-                if raises == 0 { copies.emit(e, &mut p.relocs, ops, i) } else { raises }
+                let setup = super::native::a64_setup::emit(e, &mut p.relocs, &mut st.sp_pcs, &ops[i..]);
+                if setup == 0 { copies.emit(e, &mut p.relocs, ops, i) } else { setup }
             }
         }
     );
@@ -1298,7 +1298,7 @@ pub(super) fn assemble_code(
         func_fixups: a.func_fixups,
         prim_fixups: Vec::new(),
     };
-    raise_stubs::resolve(&mut p.e, &mut p.relocs, &mut p.func_fixups, &mut layouts)?;
+    super::native::a64_setup::resolve(&mut p.e, &mut p.relocs, &mut p.func_fixups, &mut layouts)?;
     let mut i;
     let exp = super::export_index(prog.functions.len(), &prog.exports);
     let mut wrappers = Vec::new();
@@ -1369,4 +1369,3 @@ pub(super) fn assemble_code(
 mod branch_islands;
 mod cold_moves;
 mod cold_pool;
-mod raise_stubs;
