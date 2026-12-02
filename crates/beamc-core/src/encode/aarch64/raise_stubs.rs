@@ -7,7 +7,7 @@ use crate::abi_names::native_thunk::NativeThunk;
 use crate::mach::{MachOp, RtSym, A64_REGS};
 use crate::CompileError;
 
-use super::{addsub_imm, adrp, bl, br, mov_reg, A64Emitter, BRK0, IP0};
+use super::{b, bl, mov_reg, A64Emitter, BRK0};
 use crate::encode::{enc_err, FuncFixup, FuncLayout, RelocKind, Relocation};
 
 // Local to the encoder and its cached function fragments. The addend carries the
@@ -111,14 +111,9 @@ pub(super) fn resolve(
             e.mov_imm(A64_REGS.args[1], class);
             let symbol = raise_symbol()?;
             relocs.push(Relocation {
-                offset: e.pos(), kind: RelocKind::AArch64AdrpPage21, addend: 0, symbol: symbol.clone(),
+                offset: e.pos(), kind: RelocKind::AArch64Call26, addend: 0, symbol,
             });
-            e.w(adrp(IP0, 0));
-            relocs.push(Relocation {
-                offset: e.pos(), kind: RelocKind::AArch64AddLo12, addend: 0, symbol,
-            });
-            e.w(addsub_imm(false, false, IP0, IP0, 0, false));
-            e.w(br(IP0));
+            e.w(b(0));
             layouts.push(FuncLayout { start, len: e.pos() - start, safepoint_pcs: Vec::new() });
             previous = Some(class);
         }
@@ -154,8 +149,9 @@ mod tests {
         assert_eq!(pcs, [8, 16]);
         assert_eq!(layouts.len(), 1);
         assert_eq!(fixups.iter().map(|f| (f.pos, f.func)).collect::<Vec<_>>(), [(4, 0), (12, 0)]);
-        assert_eq!(emitter.read(emitter.pos() - 4), br(IP0));
-        assert_eq!(relocs.len(), 2);
+        assert_eq!(emitter.read(emitter.pos() - 4), b(0));
+        assert_eq!(relocs.len(), 1);
+        assert_eq!(relocs[0].kind, RelocKind::AArch64Call26);
         assert_eq!(relocs[0].symbol, raise_symbol().unwrap());
     }
 }
