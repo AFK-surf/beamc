@@ -105,6 +105,18 @@ theorem rowLayout.entries {p q : ssa.SsaProgram} {fi : Usize}
     edit.RelocatesEntries (rowLayout edit columnAt) :=
   motionLayout_entries edit _ nonempty
 
+theorem rowLayout.unchanged {p q : ssa.SsaProgram} {fi : Usize}
+    (edit : FunctionReplacement p q fi) (columnAt : Nat → Nat → Nat)
+    (nonempty : edit.referenceBase <
+      blockPc edit.original edit.referenceBase edit.original.blocks.val.length)
+    {f g : ssa.SsaFunction} {base relocated pc : Nat}
+    (paired : FunctionPlacement edit (f, base) (g, relocated))
+    (different : f.mod_atom.val ≠ edit.original.mod_atom.val ∨ base ≠ edit.referenceBase)
+    (starts : base ≤ pc) (within : pc < blockPc f base f.blocks.val.length) :
+    rowLayout edit columnAt f.mod_atom.val pc = relocated + (pc - base) :=
+  (motionLayout_unchanged (motionOffset columnAt 0 edit.original.blocks.val edit.updated.blocks.val)
+    nonempty paired different starts within).2
+
 /-- Relocate locations in the selected LICM function and shift functions
 that follow it in the same linked module. -/
 def roundLayout {p q : ssa.SsaProgram} {fi : Usize} (edit : FunctionReplacement p q fi)
@@ -130,7 +142,6 @@ theorem roundLayout.unchanged {p q : ssa.SsaProgram} {fi : Usize}
     (different : f.mod_atom.val ≠ edit.original.mod_atom.val ∨ base ≠ edit.referenceBase)
     (starts : base ≤ pc) (within : pc < blockPc f base f.blocks.val.length) :
     roundLayout edit positions f.mod_atom.val pc = relocated + (pc - base) :=
-  (motionLayout_unchanged (motionOffset (retainedColumn positions) 0 edit.original.blocks.val edit.updated.blocks.val)
-    nonempty paired different starts within).2
+  rowLayout.unchanged edit (retainedColumn positions) nonempty paired different starts within
 
 end BeamcProofs.Opt.FullPassSound.Licm
