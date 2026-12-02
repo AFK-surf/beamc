@@ -354,14 +354,18 @@ theorem ReferenceRelocation.linkRelocation {layout : PcLayout} {source target : 
     ReferenceLinkRelocation layout source target link targetLink :=
   ⟨moved.moduleAtom, moved.callees, moved.exports, moved.closures, moved.literals⟩
 
-private theorem ReferenceRelocation.edge {layout : PcLayout} {source target : ssa.SsaFunction}
-    {base relocated : Nat} {link newLink : Link}
-    (moved : ReferenceRelocation layout source target base relocated link newLink)
+private theorem referenceRelocatedEdge (layout : PcLayout) {source target : ssa.SsaFunction}
+    {base relocated : Nat}
+    (blockParams : ∀ row : Nat,
+      (target.blocks.val[row]?).map ssa.SsaBlock.params =
+        (source.blocks.val[row]?).map ssa.SsaBlock.params)
+    (blockLocation : ∀ row : Nat, row < source.blocks.val.length →
+      blockPc target relocated row = layout source.mod_atom.val (blockPc source base row))
     (entry : List ssa.ValId) (destination : ssa.BlockId) (args : List ssa.ValId) :
     Extracted.CoreToFullSsa.edge target relocated entry destination args =
       (Extracted.CoreToFullSsa.edge source base entry destination args).map
         (rewriteEdgeImpl (layout source.mod_atom.val) id) := by
-  have params := moved.blockParams destination.val
+  have params := blockParams destination.val
   unfold Extracted.CoreToFullSsa.edge
   cases found : source.blocks.val[destination.val]? with
   | none =>
@@ -373,7 +377,7 @@ private theorem ReferenceRelocation.edge {layout : PcLayout} {source target : ss
     | none => simp [other, found] at params
     | some updated =>
       have same : updated.params = original.params := by simpa [other, found] using params
-      have pc := moved.blockLocation destination.val (List.getElem?_eq_some_iff.mp found).1
+      have pc := blockLocation destination.val (List.getElem?_eq_some_iff.mp found).1
       simp only [option_bind_some, same, pc, option_pure]
       split <;> try rfl
       change _ = some (Edge.mk _ (((original.params.val.zip args).map fun (dst, arg) =>
@@ -382,9 +386,14 @@ private theorem ReferenceRelocation.edge {layout : PcLayout} {source target : ss
         List.map_id pairs
       simp only [id_eq, Prod.eta, unchanged]
 
-private theorem ReferenceRelocation.continuation {layout : PcLayout} {source target : ssa.SsaFunction}
-    {base relocated : Nat} {link newLink : Link}
-    (moved : ReferenceRelocation layout source target base relocated link newLink)
+/-- Relocate failure continuations using their exact block parameter lists. -/
+theorem referenceRelocatedContinuation (layout : PcLayout) {source target : ssa.SsaFunction}
+    {base relocated : Nat}
+    (blockParams : ∀ row : Nat,
+      (target.blocks.val[row]?).map ssa.SsaBlock.params =
+        (source.blocks.val[row]?).map ssa.SsaBlock.params)
+    (blockLocation : ∀ row : Nat, row < source.blocks.val.length →
+      blockPc target relocated row = layout source.mod_atom.val (blockPc source base row))
     (destination : Option ssa.BlockId) :
     referenceContinuation target relocated destination =
       (referenceContinuation source base destination).map (Option.map (layout source.mod_atom.val)) := by
@@ -393,7 +402,7 @@ private theorem ReferenceRelocation.continuation {layout : PcLayout} {source tar
   | some row =>
     unfold referenceContinuation
     simpPrivate BeamcProofs.Opt.Extracted.CoreToFullSsa BeamcProofs.Opt.Extracted.CoreToFullSsa continuation
-    have params := moved.blockParams row.val
+    have params := blockParams row.val
     cases found : source.blocks.val[row.val]? with
     | none =>
       cases other : target.blocks.val[row.val]? with
@@ -404,7 +413,7 @@ private theorem ReferenceRelocation.continuation {layout : PcLayout} {source tar
       | none => simp [other, found] at params
       | some updated =>
         have same : updated.params = original.params := by simpa [other, found] using params
-        have pc := moved.blockLocation row.val (List.getElem?_eq_some_iff.mp found).1
+        have pc := blockLocation row.val (List.getElem?_eq_some_iff.mp found).1
         simp only [option_bind_some, same, pc]
         split <;> rfl
 
@@ -682,7 +691,8 @@ theorem ReferenceRelocation.instruction {layout : PcLayout} {source target : ssa
     Extracted.CoreToFullSsa.instr target relocated entry instruction newLink =
       (Extracted.CoreToFullSsa.instr source base entry instruction link).map
         (rewriteBlock (layout source.mod_atom.val) id) :=
-  moved.linkRelocation.instruction entry instruction moved.valueTypes (moved.continuation (edgeOf instruction))
+  moved.linkRelocation.instruction entry instruction moved.valueTypes
+    (referenceRelocatedContinuation layout moved.blockParams moved.blockLocation (edgeOf instruction))
 
 /-- Only the ordinary branches read the destination's parameter row. -/
 theorem ReferenceLinkRelocation.exit {layout : PcLayout} {source target : ssa.SsaFunction}
@@ -745,9 +755,14 @@ theorem successful_instruction_continuation {f : ssa.SsaFunction}
 
 /-- An ordinary reference block exit relocates its target while preserving
 the original control operation and ABI. -/
-theorem ReferenceRelocation.terminator {layout : PcLayout} {source target : ssa.SsaFunction}
+theorem ReferenceLinkRelocation.terminator {layout : PcLayout} {source target : ssa.SsaFunction}
     {base relocated : Nat} {link newLink : Link}
-    (moved : ReferenceRelocation layout source target base relocated link newLink)
+    (moved : ReferenceLinkRelocation layout source target link newLink)
+    (blockParams : ∀ row : Nat,
+      (target.blocks.val[row]?).map ssa.SsaBlock.params =
+        (source.blocks.val[row]?).map ssa.SsaBlock.params)
+    (blockLocation : ∀ row : Nat, row < source.blocks.val.length →
+      blockPc target relocated row = layout source.mod_atom.val (blockPc source base row))
     (entry : List ssa.ValId) (term : ssa.SsaTerm) :
     (Extracted.CoreToFullSsa.term target relocated entry (fun _ => none) term newLink).map Block.control =
       ((Extracted.CoreToFullSsa.term source base entry (fun _ => none) term link).map Block.control).map
@@ -758,6 +773,9 @@ theorem ReferenceRelocation.terminator {layout : PcLayout} {source target : ssa.
           (rewriteControlImpl (layout source.mod_atom.val) id) by
     rw [translated]
     cases Extracted.CoreToFullSsa.term source base entry (fun _ => none) term link <;> rfl
+  have relocateEdge (destination : ssa.BlockId) (args : List ssa.ValId) :=
+    referenceRelocatedEdge (base := base) (relocated := relocated) layout blockParams blockLocation
+      entry destination args
   cases term
   case TailCallDirect idFn args =>
     simp only [Extracted.CoreToFullSsa.term]
@@ -766,15 +784,25 @@ theorem ReferenceRelocation.terminator {layout : PcLayout} {source target : ssa.
     generalize newLink.callee idFn = afterLookup at callee ⊢
     cases callee
     · rfl
-    · exact moved.linkRelocation.direct_call entry idFn args.val .tail
+    · exact moved.direct_call entry idFn args.val .tail
   all_goals try rfl
   all_goals
-    simp only [Extracted.CoreToFullSsa.term, moved.edge, option_pure, map_option_bind,
+    simp only [Extracted.CoreToFullSsa.term, relocateEdge, option_pure, map_option_bind,
       bind_option_map, Option.map_some]
   all_goals
     simpPrivate BeamcProofs.Opt.FullPassSound.Layout BeamcProofs.Opt.FullPassSound rewriteControl
   all_goals simp (config := {failIfUnchanged := false})
 
+
+/-- Reference control relocation for passes that retain the value table. -/
+theorem ReferenceRelocation.terminator {layout : PcLayout} {source target : ssa.SsaFunction}
+    {base relocated : Nat} {link newLink : Link}
+    (moved : ReferenceRelocation layout source target base relocated link newLink)
+    (entry : List ssa.ValId) (term : ssa.SsaTerm) :
+    (Extracted.CoreToFullSsa.term target relocated entry (fun _ => none) term newLink).map Block.control =
+      ((Extracted.CoreToFullSsa.term source base entry (fun _ => none) term link).map Block.control).map
+        (rewriteBlock (layout source.mod_atom.val) id) :=
+  moved.linkRelocation.terminator moved.blockParams moved.blockLocation entry term
 
 private theorem rewrite_edge_comp (firstPc secondPc : Nat → Nat) (first second : Operand → Operand) (edge : Edge) :
     rewriteEdgeImpl secondPc second (rewriteEdgeImpl firstPc first edge) =

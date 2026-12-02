@@ -128,4 +128,56 @@ theorem PeepholeExecution.row_emission {input output fi initial final}
   obtain ⟨target, atTarget, rewritten⟩ := run.final_code atStage
   exact ⟨state, staged, target, chunks, atStage, atTarget, rewritten, count, contents, sites⟩
 
+private theorem PeepholeBlockChange.terminator {lits fi row before after}
+    (changed : PeepholeBlockChange lits fi row before after) {original staged : ssa.SsaBlock}
+    (originalAt : before.fn.blocks.val[row.val]? = some original)
+    (stagedAt : after.fn.blocks.val[row.val]? = some staged) :
+    opt.ir.term_subst_uses original.term after.origins.subst.deref = ok staged.term := by
+  cases changed with
+  | @change old restored processed term read scan restoredAt rewritten =>
+    obtain rfl := Option.some.inj (originalAt.symm.trans read)
+    have oldInside := (List.getElem?_eq_some_iff.mp originalAt).1
+    have blocks := congrArg ssa.SsaFunction.blocks scan.instruction_frame.fields
+    change processed.fn.blocks = before.fn.blocks.set row
+      { original with instrs := alloc.vec.Vec.new ssa.SsaInstr } at blocks
+    rw [blocks, alloc.vec.Vec.set_val_eq, List.getElem?_set_self oldInside] at restoredAt
+    obtain rfl := (Option.some.inj restoredAt).symm
+    change (processed.fn.blocks.set row
+      { original with instrs := processed.output, term := term }).val[row.val]? = some staged at stagedAt
+    have restoredInside : row.val < processed.fn.blocks.val.length := by
+      rw [blocks, alloc.vec.Vec.set_val_eq, List.length_set]
+      exact oldInside
+    rw [alloc.vec.Vec.set_val_eq, List.getElem?_set_self restoredInside] at stagedAt
+    cases Option.some.inj stagedAt
+    exact rewritten
+
+/-- The staged terminator receives the substitution of its actual row
+visit. Unvisited rows go directly to the final substitution. -/
+theorem PeepholeExecution.staged_terminator {input output fi initial final}
+    (run : PeepholeExecution input output fi initial final) {row : U32} {original staged : ssa.SsaBlock}
+    (originalAt : run.original.blocks.val[row.val]? = some original)
+    (stagedAt : run.scanned.blocks.val[row.val]? = some staged) :
+    staged.term = original.term ∨
+      ∃ before after : PeepholeBlockState,
+        PeepholeBlockChange input.literals fi (UScalar.cast .Usize row) before after ∧
+        opt.ir.term_subst_uses original.term after.origins.subst.deref = ok staged.term := by
+  obtain ⟨origins, sweep⟩ := peephole_blocks (initial := ⟨initial, run.original, run.initialState⟩)
+    (by simp) run.rows
+  by_cases visited : row ∈ run.cfg.rpo.val
+  · obtain ⟨index, atIndex⟩ := List.mem_iff_getElem?.mp visited
+    obtain ⟨before, after, began, finished, changed⟩ := sweep.visited_row
+      (Gvn.production_block_rpo_nodup (Gvn.production_cfg_rpo run.built))
+      atIndex (by simp) (List.getElem?_eq_some_iff.mp atIndex).1
+    have sb : before.fn.blocks.val[(UScalar.cast .Usize row).val]? = some original := by
+      rw [cast_usize, began]
+      exact originalAt
+    have sa : after.fn.blocks.val[(UScalar.cast .Usize row).val]? = some staged := by
+      rw [cast_usize, finished]
+      exact stagedAt
+    exact .inr ⟨before, after, changed, changed.terminator sb sa⟩
+  · have unvisited := sweep.unvisited_row (row := row) (fun _ _ _ found =>
+      visited (List.mem_of_getElem? found))
+    rw [stagedAt, originalAt] at unvisited
+    exact .inl (congrArg ssa.SsaBlock.term (Option.some.inj unvisited))
+
 end BeamcProofs.Opt.FullPassSound.Fold
