@@ -1479,26 +1479,49 @@ fn b_maps_keys(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_map() {
         return Err(badmap(p, a[0]));
     }
-    let ks: Vec<Eterm> = map::sorted_entries(a[0]).into_iter().map(|e| e.0).collect();
+    let mut ks = Vec::with_capacity(map::size(a[0]));
+    map::for_each(a[0], &mut |key, _| ks.push(key));
     Ok(heap::make_list(p, &ks))
 }
 fn b_maps_values(p: &mut Process, a: &[Eterm]) -> BifResult {
     if !a[0].is_map() {
         return Err(badmap(p, a[0]));
     }
-    let vs: Vec<Eterm> = map::sorted_entries(a[0]).into_iter().map(|e| e.1).collect();
+    let mut vs = Vec::with_capacity(map::size(a[0]));
+    map::for_each(a[0], &mut |_, value| vs.push(value));
     Ok(heap::make_list(p, &vs))
 }
 fn b_maps_to_list(p: &mut Process, a: &[Eterm]) -> BifResult {
-    if !a[0].is_map() {
-        return Err(badmap(p, a[0]));
+    let input = a[0];
+    if input.is_map() {
+        let mut pairs = Vec::with_capacity(map::size(input));
+        map::for_each(input, &mut |key, value| {
+            pairs.push(heap::make_tuple(p, &[key, value]));
+        });
+        return Ok(heap::make_list(p, &pairs));
     }
-    let es = map::sorted_entries(a[0]);
-    let ts: Vec<Eterm> = es
-        .into_iter()
-        .map(|(k, v)| heap::make_tuple(p, &[k, v]))
-        .collect();
-    Ok(heap::make_list(p, &ts))
+    let mut pairs = Vec::new();
+    let mut iter = input;
+    loop {
+        if iter.is_cons() {
+            iter = bif_ext::erts_internal_map_next(
+                p,
+                &[iter.head(), iter.tail(), crate::atom!("iterator")],
+            )
+            .map_err(|_| badmap(p, input))?;
+        } else if iter.is_tuple() {
+            if let &[key, value, next] = iter.tuple_elems() {
+                pairs.push(heap::make_tuple(p, &[key, value]));
+                iter = next;
+            } else {
+                return Err(badmap(p, input));
+            }
+        } else if iter == crate::atom!("none") {
+            return Ok(heap::make_list(p, &pairs));
+        } else {
+            return Err(badmap(p, input));
+        }
+    }
 }
 fn b_maps_from_list(p: &mut Process, a: &[Eterm]) -> BifResult {
     let len = a[0].proper_list_len().ok_or_else(Exc::badarg)?;

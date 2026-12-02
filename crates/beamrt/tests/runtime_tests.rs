@@ -3340,12 +3340,10 @@ fn t11a_map_comprehension_iterators() {
         let it = p.call_bif("erts_internal", "mc_iterator", &[m]).unwrap();
         assert!(it.is_tuple() && it.tuple_elems().len() == 3, "{it}");
         let (k1, next) = (it.tuple_elems()[0], it.tuple_elems()[2]);
-        let it2 = p.call_bif("erts_internal", "mc_refill", &[next]).unwrap();
+        let it2 = next;
         let k2 = it2.tuple_elems()[0];
         assert_ne!(k1, k2);
-        let last = p
-            .call_bif("erts_internal", "mc_refill", &[it2.tuple_elems()[2]])
-            .unwrap();
+        let last = it2.tuple_elems()[2];
         assert_eq!(last, a("none"));
         // A used iterator is passed through; garbage becomes `[]`.
         assert_eq!(
@@ -3356,6 +3354,119 @@ fn t11a_map_comprehension_iterators() {
         assert_eq!(ok(p, "erts_internal", "mc_iterator", &[a("none")]), "none");
     });
     assert_eq!(r, "normal");
+}
+
+#[test]
+fn map_iterator_continuations_keep_order_across_gc_and_refills() {
+    assert_eq!(
+        run(|p| {
+            let start = Eterm::small(0);
+            let iterator = a("iterator");
+            let none = a("none");
+            for n in (0..=33).chain([128, 1024, 10_000]) {
+                let pairs: Vec<_> = (0..n)
+                    .map(|i| p.tuple(&[Eterm::small(i), Eterm::small(2 * i)]))
+                    .collect();
+                let pairs = p.list(&pairs);
+                let map = p.call_bif("maps", "from_list", &[pairs]).unwrap();
+                let seed = p
+                    .call_bif("erts_internal", "map_next", &[start, map, iterator])
+                    .unwrap();
+                p.push_root(seed);
+                p.push_root(map);
+                p.gc_if_needed();
+                let map = p.pop_root().unwrap();
+                let seed = p.pop_root().unwrap();
+                let expected = p.call_bif("maps", "to_list", &[map]).unwrap();
+                let keys = p.call_bif("maps", "keys", &[map]).unwrap();
+                let values = p.call_bif("maps", "values", &[map]).unwrap();
+                for ((key, value), pair) in keys
+                    .list_iter()
+                    .zip(values.list_iter())
+                    .zip(expected.list_iter())
+                {
+                    assert_eq!(pair.tuple_elems(), &[key, value]);
+                }
+                assert_eq!(expected.proper_list_len(), Some(n as usize));
+                let mut cursor = seed;
+                for pair in expected.list_iter() {
+                    if cursor.is_cons() {
+                        cursor = p.call_bif("erts_internal", "mc_refill", &[cursor]).unwrap();
+                    }
+                    assert_eq!(&cursor.tuple_elems()[..2], pair.tuple_elems());
+                    cursor = cursor.tuple_elems()[2];
+                }
+                assert_eq!(cursor, none);
+                let replay = p.call_bif("maps", "to_list", &[seed]).unwrap();
+                assert!(beamrt::term::eq_exact(expected, replay));
+
+                // Accumulator mode preserves an existing tail and emits the same order.
+                let tail = p.list(&[a("tail")]);
+                let mut result = p
+                    .call_bif("erts_internal", "map_next", &[start, map, tail])
+                    .unwrap();
+                while result.is_cons() && result.head().is_integer() {
+                    let (cursor, rest) = (result.head(), result.tail());
+                    result = p
+                        .call_bif(
+                            "erts_internal",
+                            "map_next",
+                            &[cursor, rest.head(), rest.tail()],
+                        )
+                        .unwrap();
+                }
+                for pair in expected.list_iter() {
+                    assert_eq!(result.head().tuple_elems(), pair.tuple_elems());
+                    result = result.tail();
+                }
+                assert_eq!(result, tail);
+                p.gc_if_needed();
+            }
+        }),
+        "normal"
+    );
+}
+
+#[test]
+fn map_next_validates_its_path_and_action() {
+    assert_eq!(
+        run(|p| {
+            let key = a("key");
+            let empty = beamrt::map::empty(p.process());
+            let map = p
+                .call_bif("maps", "put", &[key, Eterm::TRUE, empty])
+                .unwrap();
+            let iterator = a("iterator");
+            let start = Eterm::small(0);
+            let one = Eterm::small(1);
+            let none = a("none");
+            assert_eq!(
+                ok(p, "erts_internal", "map_next", &[one, map, iterator]),
+                "{key,true,none}"
+            );
+            assert_eq!(
+                ok(p, "erts_internal", "map_next", &[Eterm::NIL, map, iterator]),
+                "none"
+            );
+            let missing = p.list(&[a("missing")]);
+            let present = p.list(&[key]);
+            for args in [
+                [Eterm::small(-1), map, iterator],
+                [Eterm::small(2), map, iterator],
+                [missing, map, iterator],
+                [present, map, Eterm::NIL],
+                [start, key, iterator],
+                [start, map, a("assoc")],
+            ] {
+                assert_eq!(
+                    bif(p, "erts_internal", "map_next", &args).unwrap_err(),
+                    "error:badarg"
+                );
+            }
+            assert_eq!(ok(p, "maps", "to_list", &[none]), "[]");
+        }),
+        "normal"
+    );
 }
 
 #[test]
