@@ -38,7 +38,8 @@ pub(super) fn select(s: &mut Sel, block: usize) -> Result<(), CompileError> {
     let (Some(data), Some(temp)) = (scratch.next(), scratch.next()) else {
         return Ok(());
     };
-    emit_scan(s, block as u32, scan, data, temp)
+    let retained_base = scratch.next();
+    emit_scan(s, block as u32, scan, data, temp, retained_base)
 }
 
 fn find_scan(s: &Sel, header: &SsaBlock) -> Option<Scan> {
@@ -177,7 +178,14 @@ fn forwarded(block: &SsaBlock, args: &[ValId], v: ValId) -> ValId {
     }
 }
 
-fn emit_scan(s: &mut Sel, block: u32, scan: Scan, data: u8, temp: u8) -> Result<(), CompileError> {
+fn emit_scan(
+    s: &mut Sel,
+    block: u32,
+    scan: Scan,
+    data: u8,
+    temp: u8,
+    retained_base: Option<u8>,
+) -> Result<(), CompileError> {
     let word = s.ri.s0;
     let reds = s.ri.reds;
     let scalar = new_label(s);
@@ -190,14 +198,25 @@ fn emit_scan(s: &mut Sel, block: u32, scan: Scan, data: u8, temp: u8) -> Result<
     let ctx = heap_bs_context(s, scan.source, scalar)?;
     let position = boxed_word_offset(SUB_BIN_OFFSET);
     let remaining = boxed_word_offset(SUB_BIN_SIZE);
-    emit(s, MachOp::Load { dst: temp, base: ctx, off: remaining });
-    emit(s, MachOp::CmpRI { a: temp, imm: 8 });
-    emit(s, MachOp::Jcc { cond: Cond::Ult, label: scalar });
+    if retained_base.is_none() {
+        load_remaining(s, temp, ctx, remaining, scalar);
+    }
     emit(s, MachOp::Load { dst: word, base: ctx, off: position });
     emit(s, MachOp::AluRI { op: AluOp::And, dst: word, imm: 7 });
     emit(s, MachOp::CmpRI { a: word, imm: 0 });
     emit(s, MachOp::Jcc { cond: Cond::Ne, label: scalar });
-    heap_bs_direct_data(s, ctx, data, word, scalar);
+    let base = retained_base.unwrap_or(data);
+    heap_bs_direct_data(s, ctx, base, word, scalar);
+    let batch = if retained_base.is_some() {
+        // Full batches stay byte-aligned and only update the cursor and length.
+        // No safepoint can move the context or its backing storage in this loop.
+        let label = new_label(s);
+        emit(s, MachOp::Label(label));
+        load_remaining(s, temp, ctx, remaining, scalar);
+        Some(label)
+    } else {
+        None
+    };
     emit(s, MachOp::Load { dst: word, base: ctx, off: position });
     let clear = 64 - MATCH_CTX_FLAG_BIT;
     emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: word, amt: clear });
@@ -206,7 +225,7 @@ fn emit_scan(s: &mut Sel, block: u32, scan: Scan, data: u8, temp: u8) -> Result<
     emit(s, MachOp::Jcc { cond: Cond::Ult, label: short });
     emit(s, MachOp::CmpRI { a: reds, imm: scan.reductions });
     emit(s, MachOp::Jcc { cond: Cond::Le, label: short });
-    emit(s, MachOp::LoadIdx { dst: word, base: data, index: word, size: BATCH as u8 });
+    emit(s, MachOp::LoadIdx { dst: word, base, index: word, size: BATCH as u8 });
     byte_checks(s, word, data, temp, &scan, partial);
 
     get_into(s, scan.counter, data)?;
@@ -220,16 +239,27 @@ fn emit_scan(s: &mut Sel, block: u32, scan: Scan, data: u8, temp: u8) -> Result<
         emit(s, MachOp::Store { src: word, base: ctx, off: offset });
     }
     emit(s, MachOp::AluRI { op: AluOp::Sub, dst: reds, imm: scan.reductions });
-    emit(s, MachOp::Jmp { label: block });
+    if let Some(label) = batch {
+        emit(s, MachOp::CmpRI { a: reds, imm: scan.reductions / BATCH });
+        emit(s, MachOp::Jcc { cond: Cond::Gt, label });
+    } else {
+        emit(s, MachOp::Jmp { label: block });
+    }
     emit(s, MachOp::Label(scalar));
     let was_cold = s.in_cold;
     s.in_cold = true;
     emit(s, MachOp::Label(short));
-    emit_short_word(s, &scan, data, temp, partial);
+    emit_short_word(s, &scan, base, temp, partial);
     emit(s, MachOp::Label(partial));
     let result = emit_partial_word(s, &scan, ctx, data, temp, scalar);
     s.in_cold = was_cold;
     result
+}
+
+fn load_remaining(s: &mut Sel, temp: u8, ctx: u8, remaining: i32, scalar: u32) {
+    emit(s, MachOp::Load { dst: temp, base: ctx, off: remaining });
+    emit(s, MachOp::CmpRI { a: temp, imm: 8 });
+    emit(s, MachOp::Jcc { cond: Cond::Ult, label: scalar });
 }
 
 fn emit_short_word(s: &mut Sel, scan: &Scan, base: u8, remaining: u8, partial: u32) {
