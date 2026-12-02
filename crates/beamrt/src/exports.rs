@@ -923,8 +923,7 @@ extern "C" fn make_fun_impl(ctx: *mut ProcessCtx, xentry: u64, arity: u64, nfree
     let p = unsafe { from_ctx(ctx) };
     let nfree = (nfree as usize).min(abi::CTX_X_MAX_ARGS);
     let fe = fun_entry(xentry as usize, arity as u32, nfree as u32);
-    let fv: Vec<Eterm> = (0..nfree).map(|i| p.x(i)).collect();
-    heap::make_fun(p, fe, &fv).0
+    heap::make_fun_from_x(p, fe, nfree).0
 }
 crate::os_thunk!(
     /// `beamrt_make_fun(ctx, xentry, user_arity, nfree) -> Fun`: closure over the free

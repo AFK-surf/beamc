@@ -687,3 +687,28 @@ fn float_short_matches_otp29_across_powers_of_two_and_midpoints() {
     }
     assert_eq!(checked, bits_list.len(), "expected all {} floats checked", bits_list.len());
 }
+
+#[test]
+fn make_fun_captures_in_register_order_across_banks() {
+    use beamc_core::abi::{CTX_X_MAX_ARGS, CTX_X_REG_COUNT};
+
+    let mut process = new_test_proc(137);
+    for index in 0..CTX_X_MAX_ARGS {
+        process.set_x(index, Eterm::small(index as i64 - 91));
+    }
+    for count in [0, 1, CTX_X_REG_COUNT, CTX_X_REG_COUNT + 1, CTX_X_MAX_ARGS] {
+        let fun = Eterm(unsafe {
+            beamrt::exports::beamrt_make_fun(
+                process.ctx_ptr(),
+                dummy_fun_entry as *const () as u64,
+                0,
+                count as u64,
+            )
+        });
+        assert!(fun.is_fun());
+        assert_eq!(fun.arity(), 1 + count);
+        for index in 0..count {
+            assert_eq!(fun.word_term(1 + index), Eterm::small(index as i64 - 91));
+        }
+    }
+}
