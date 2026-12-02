@@ -782,6 +782,13 @@ impl Collector {
             || heap::is_literal(addr)
     }
 
+    #[inline(always)]
+    fn evacuate_child(&mut self, slot: &mut u64) {
+        if !Eterm(*slot).is_immed() {
+            self.evacuate(slot);
+        }
+    }
+
     /// Scans all newly copied objects until fixpoint.
     fn scan(&mut self, old_scan_start: *mut u64) {
         let mut ys = self.to.block.start();
@@ -792,7 +799,7 @@ impl Collector {
             let mut progress = false;
             while ys < self.to.top {
                 let upto = self.to.top;
-                unsafe { heap::scan_range(ys, upto, &mut |w| self.evacuate(w)) };
+                unsafe { heap::scan_range(ys, upto, &mut |w| self.evacuate_child(w)) };
                 ys = upto;
                 progress = true;
             }
@@ -800,7 +807,7 @@ impl Collector {
                 let upto = self.old_top;
                 unsafe {
                     heap::scan_range(os, upto, &mut |w| {
-                        self.evacuate(w);
+                        self.evacuate_child(w);
                         // A forwarded child may have reached to-space through another root.
                         self.old_has_young |= !self.stable_root(Eterm(*w));
                     })
@@ -812,7 +819,7 @@ impl Collector {
                 if spill_words < used {
                     let from = unsafe { start.add(spill_words) };
                     let to = unsafe { start.add(used) };
-                    unsafe { heap::scan_range(from, to, &mut |w| self.evacuate(w)) };
+                    unsafe { heap::scan_range(from, to, &mut |w| self.evacuate_child(w)) };
                     spill_words = used;
                     progress = true;
                 } else if self.to.spill.chunk(spill_index + 1).is_some() {
