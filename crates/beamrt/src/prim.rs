@@ -861,18 +861,20 @@ fn dispatch(p: &mut Process, op: u32, mut rd: Rd, nargs: usize, branch_only: boo
         OP_UPDATE_RECORD => {
             let size = rd.u32() as usize;
             let _inplace = rd.u32();
-            let idxs = rd.vec_u32();
+            let count = rd.u32() as usize;
             let t = a(0);
             if !t.is_tuple() || t.arity() != size {
                 return err(p, Exc::badarg());
             }
-            let mut es = t.tuple_elems().to_vec();
-            for (k, i) in idxs.iter().enumerate() {
-                if let Some(e) = es.get_mut(*i as usize) {
-                    *e = a(1 + k);
+            let r = heap::make_tuple(p, t.tuple_elems());
+            for k in 0..count {
+                let index = rd.u32() as usize;
+                if index < size {
+                    // The copy is freshly allocated, and this slot is
+                    // within its payload. The original may still be shared.
+                    unsafe { *r.boxed_ptr().add(1 + index) = a(1 + k).0 };
                 }
             }
-            let r = heap::make_tuple(p, &es);
             ok1(p, r)
         }
         OP_PUT_RECORD => put_record(p, &mut rd, args),
@@ -1154,6 +1156,110 @@ crate::os_thunk!(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn update_record(p: &mut Process, size: u32, updates: &[(u32, Eterm)]) -> u64 {
+        let mut desc = Vec::new();
+        for word in [size, 0, updates.len() as u32] {
+            desc.extend_from_slice(&word.to_le_bytes());
+        }
+        for (index, &(field, value)) in updates.iter().enumerate() {
+            desc.extend_from_slice(&field.to_le_bytes());
+            p.set_x(1 + index, value);
+        }
+        dispatch(
+            p,
+            OP_UPDATE_RECORD,
+            Rd {
+                p: desc.as_ptr(),
+                off: 0,
+            },
+            1 + updates.len(),
+            false,
+        )
+    }
+
+    #[test]
+    fn update_record_preserves_shared_input_and_applies_indices_in_order() {
+        let stack = crate::asm_ctx::alloc_stack(64 * 1024);
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            stack,
+        );
+        let original = heap::make_tuple(&mut p, &[Eterm::small(10), Eterm::small(20)]);
+        let alias = heap::make_tuple(&mut p, &[original]);
+        p.set_x(0, original);
+        assert_eq!(
+            update_record(
+                &mut p,
+                2,
+                &[
+                    (0, Eterm::small(30)),
+                    (u32::MAX, Eterm::small(40)),
+                    (0, Eterm::small(50)),
+                ],
+            ),
+            1
+        );
+        let result = p.x(0);
+        assert_eq!(result.tuple_elems(), &[Eterm::small(50), Eterm::small(20)]);
+        assert_eq!(alias.word_term(0), original);
+        assert_eq!(original.tuple_elems(), &[Eterm::small(10), Eterm::small(20)]);
+        crate::asm_ctx::free_stack(p.stack.take().unwrap());
+    }
+
+    #[test]
+    fn update_record_rejects_non_tuple_and_wrong_arity() {
+        let stack = crate::asm_ctx::alloc_stack(64 * 1024);
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            stack,
+        );
+        let tuple = heap::make_tuple(&mut p, &[Eterm::small(10)]);
+        for input in [Eterm::small(10), tuple] {
+            p.set_x(0, input);
+            assert_eq!(update_record(&mut p, 2, &[(0, Eterm::small(20))]), 0);
+            assert_eq!(p.ctx.exc_class, abi::EXC_ERROR);
+            assert_eq!(Eterm(p.ctx.exc_reason), crate::atom!("badarg"));
+        }
+        crate::asm_ctx::free_stack(p.stack.take().unwrap());
+    }
+
+    #[test]
+    fn update_record_copies_large_tuple_across_fragments() {
+        let stack = crate::asm_ctx::alloc_stack(64 * 1024);
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            stack,
+        );
+        let child = heap::make_tuple(&mut p, &[Eterm::small(10)]);
+        let replacement = heap::make_tuple(&mut p, &[Eterm::small(20)]);
+        let original = heap::make_tuple(&mut p, &[child; 4096]);
+        p.set_x(0, original);
+        assert_eq!(update_record(&mut p, 4096, &[(4095, replacement)]), 1);
+        let result = p.x(0);
+        assert!(p.heap.overflow.contains(original.ptr_addr()));
+        assert!(p.heap.overflow.ranges().any(|(start, end)| {
+            let range = start..end;
+            range.contains(&result.ptr_addr()) && !range.contains(&original.ptr_addr())
+        }));
+
+        p.set_x(1, original);
+        p.live_x = 2;
+        crate::gc::collect(&mut p, 0, true);
+        let result = p.x(0);
+        let original = p.x(1);
+        assert_eq!(result.arity(), 4096);
+        assert_eq!(result.word_term(0), original.word_term(0));
+        assert_eq!(original.word_term(4095).word_term(0), Eterm::small(10));
+        assert_eq!(result.word_term(4095).word_term(0), Eterm::small(20));
+        crate::asm_ctx::free_stack(p.stack.take().unwrap());
+    }
 
     fn make_append_byte_desc(u0: u32) -> Vec<u8> {
         let mut d = Vec::new();
