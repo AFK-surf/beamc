@@ -41,10 +41,10 @@ def BranchFeasible (staged : ssa.SsaFunction) (defs : Slice opt.cfg.DefSite)
       ∀ r, opt.facts.refine_arm staged defs facts old
         (if value then opt.ir.ARM_THEN else opt.ir.ARM_ELSE) = ok r → r.feasible = true
 
-private theorem lower_branch {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
-    {link : CoreToFullSsa.Link} {cond yes no : U32} {ys ns : alloc.vec.Vec ssa.ValId}
+theorem lower_reference_branch {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : CoreToFullSsa.Link} {resolve : ssa.FuncId → Option Nat} {cond yes no : U32} {ys ns : alloc.vec.Vec ssa.ValId}
     {actual : Term}
-    (lowered : CoreToFullSsa.term f base entry (fun _ => none) (.Branch cond yes ys no ns) link = some actual) :
+    (lowered : CoreToFullSsa.term f base entry resolve (.Branch cond yes ys no ns) link = some actual) :
     ∃ left right,
       CoreToFullSsa.edge f base entry yes ys.val = some left ∧
       CoreToFullSsa.edge f base entry no ns.val = some right ∧
@@ -121,7 +121,7 @@ theorem LinkedFold.pruned_step (lowered : LinkedFold run source target)
       | some candidate =>
         rw [translated, Option.map_some] at moved
         have equation := Option.some.inj moved
-        obtain ⟨yesEdge, noEdge, yesCode, noCode, rfl⟩ := lower_branch translated
+        obtain ⟨yesEdge, noEdge, yesCode, noCode, rfl⟩ := lower_reference_branch translated
         rw [← equation]
         have collapsed := collapse_reference_branch (runtime := runtime) (p := target)
           (yes := yesEdge) (no := noEdge) read

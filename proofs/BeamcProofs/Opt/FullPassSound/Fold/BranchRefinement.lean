@@ -87,6 +87,29 @@ private theorem check_taken_boolean {reads : ssa.ValId → FullVal → Prop}
         subst tested
         exact ⟨enabled, emptyFacts⟩
 
+/-- A refinement that receives the actual Boolean's fact reaches the
+production comparison lookup for the taken edge. -/
+theorem refine_edge_reads_relation {reads : ssa.ValId → FullVal → Prop}
+    {f : ssa.SsaFunction} {defs : Slice opt.cfg.DefSite} {values : Slice witness.ValFact}
+    {cond : ssa.ValId} {taken : Bool} {result : opt.facts.EdgeRefine}
+    (read : BranchReads reads cond taken)
+    (valid : ∀ fact, opt.facts.get values cond = ok fact → gamma fact (factValue (.bool taken)))
+    (run : opt.facts.refine_edge f defs values cond taken = ok result) :
+    ∃ relation, opt.facts.cond_relation f defs cond taken = ok relation := by
+  unfold opt.facts.refine_edge at run
+  rw [bind_eq_ok] at run
+  obtain ⟨fact, factAt, run⟩ := run
+  rw [bind_eq_ok] at run
+  obtain ⟨empty, built, run⟩ := run
+  obtain ⟨enabled, emptyFacts⟩ := edge_initial (reads := reads) built
+  rw [bind_eq_ok] at run
+  obtain ⟨tested, checked, run⟩ := run
+  have prior := check_taken_boolean read (valid fact factAt) enabled emptyFacts
+    (tested := tested) (by cases fact <;> exact checked)
+  rw [ite_eq_left prior.1, bind_eq_ok] at run
+  obtain ⟨relation, compares, _⟩ := run
+  exact ⟨relation, compares⟩
+
 /-- Real taken arms with no comparison relation keep a feasible, valid
 production edge fact table. This covers Boolean parameters and type tests. -/
 theorem taken_edge_without_relation {reads : ssa.ValId → FullVal → Prop}
