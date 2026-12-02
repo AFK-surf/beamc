@@ -2024,44 +2024,43 @@ fn macho_arm64_object_structure() {
         "runtime helper is N_UNDF|N_EXT"
     );
     assert_eq!(m.symbols[sym("_beamc_cabi__bt__fib__1") as usize].1, 0x0F);
-    // Direct calls use BRANCH26. The shared Raise stub materializes its tail target
-    // with an adjacent PAGE21/PAGEOFF12 pair against the same undefined symbol.
+    // BRANCH26 (type 2, pcrel, 4 bytes, extern) against helpers; UNSIGNED pointers in __DATA,__const.
     let raise_idx = sym("_beamrt_raise_thunk");
     assert_eq!(m.symbols[raise_idx as usize].1, 0x01);
-    let mut has_yield_branch = false;
-    let mut raise_pages = Vec::new();
-    let mut raise_page_offsets = Vec::new();
-    for &(_, offset, symbol, pcrel, length, external, kind) in
-        m.relocs.iter().filter(|r| r.0 == 1)
-    {
-        assert_eq!(length, 2);
-        assert!(external);
-        match kind {
-            obj_macho::ARM64_RELOC_BRANCH26 => {
-                assert!(pcrel);
-                has_yield_branch |= symbol == yield_idx;
-            }
-            obj_macho::ARM64_RELOC_PAGE21 => {
-                assert!(pcrel);
-                assert_eq!(symbol, raise_idx);
-                raise_pages.push(offset + 4);
-            }
-            obj_macho::ARM64_RELOC_PAGEOFF12 => {
-                assert!(!pcrel);
-                assert_eq!(symbol, raise_idx);
-                raise_page_offsets.push(offset);
-            }
-            _ => panic!("unexpected Mach-O text relocation {kind}"),
-        }
-    }
-    assert!(has_yield_branch);
-    assert!(!raise_pages.is_empty());
-    assert_eq!(raise_pages, raise_page_offsets);
+    let br: Vec<_> = m.relocs.iter().filter(|r| r.0 == 1).collect();
+    assert!(br
+        .iter()
+        .all(|r| r.6 == obj_macho::ARM64_RELOC_BRANCH26 && r.3 && r.4 == 2 && r.5));
+    assert!(br.iter().any(|r| r.2 == yield_idx));
+    assert!(br.iter().any(|r| r.2 == raise_idx));
     let ptrs: Vec<_> = m.relocs.iter().filter(|r| r.0 == 3).collect();
     assert_eq!(ptrs.len(), prog.relro_relocs.len());
     assert!(ptrs
         .iter()
         .all(|r| r.6 == obj_macho::ARM64_RELOC_UNSIGNED && !r.3 && r.4 == 3));
+    // Page/pageoff relocations map to ARM64_RELOC_PAGE21 / PAGEOFF12.
+    let mut p2 = prog.clone();
+    p2.relocs.push(beamc_core::encode::Relocation {
+        offset: 0,
+        symbol: "beamc_atom_table".into(),
+        kind: beamc_core::encode::RelocKind::AArch64AdrpPage21,
+        addend: 0,
+    });
+    p2.relocs.push(beamc_core::encode::Relocation {
+        offset: 4,
+        symbol: "beamc_atom_table".into(),
+        kind: beamc_core::encode::RelocKind::AArch64AddLo12,
+        addend: 0,
+    });
+    let m2 = obj_macho::parse_macho(&write_object(&p2).unwrap()).unwrap();
+    assert!(m2
+        .relocs
+        .iter()
+        .any(|r| r.6 == obj_macho::ARM64_RELOC_PAGE21 && r.3));
+    assert!(m2
+        .relocs
+        .iter()
+        .any(|r| r.6 == obj_macho::ARM64_RELOC_PAGEOFF12 && !r.3));
     // x18 is never written: no instruction has Rd = x18 (bits 0..4) in a data-processing form.
     let text = &prog.text;
     for w in text.chunks(4) {
