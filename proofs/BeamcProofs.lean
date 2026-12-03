@@ -87,4 +87,5 @@ import BeamcProofs.Opt.Extracted.SpecretRefinement
 import BeamcProofs.Opt.Extracted.SroaProjection
 import BeamcProofs.Opt.Extracted.SroaRefinement
 import BeamcProofs.Opt.Extracted.DualAbiRefinement
+import BeamcProofs.Opt.Extracted.SpecLoopRefinement
 import BeamcProofs.Opt.FullPassSound
