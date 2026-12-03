@@ -7,6 +7,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmeticPairing
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeUnchanged
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeDispatch
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeAliasScope
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeSingleton
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
 import BeamcProofs.Opt.FullPassSound.Licm.PrefixSimulation
 import BeamcProofs.Opt.FullPassSound.Licm.LoweringInputs
@@ -189,6 +190,46 @@ private def RetainedPrimitiveAt (linked : LinkedPeephole run coordinates source 
         cursor.origins cursor.output = ok (after.fn, after.facts, after.origins, after.output) →
       after.output.val = cursor.output.val ++ [staged] →
       opt.ir.instr_subst_uses instruction cursor.origins.subst.deref = ok staged
+
+/-- The singleton literal conversions supported by the reference bridge. -/
+inductive PeepholeLiteralConversion : ssa.SsaInstr → ssa.SsaInstr → Prop
+  | integer {dst src : ssa.ValId} {fail : ssa.BlockId} {number : I64} :
+      PeepholeLiteralConversion (.UnboxI64 dst src fail) (.ConstSmall dst number)
+  | float {dst src : ssa.ValId} {conversion : FloatConversion} {destinations arguments : alloc.vec.Vec ssa.ValId}
+      {fail : Option ssa.BlockId} {bits : U64} :
+      conversion.unboxes = true → destinations.val = [dst] → arguments.val = [src] →
+      PeepholeLiteralConversion (.Prim destinations conversion.opcode arguments fail) (.ConstFloatBits dst bits)
+
+/-- The original instruction and the actual emitted literal at a source PC. -/
+private def LiteralPrimitiveAt (run : PeepholeExecution input output fi initial final)
+    (coordinates : PeepholeCoordinates run) (s : State World) : Prop :=
+  ∃ (row : U32) (block : ssa.SsaBlock) (column : Nat) (instruction literal : ssa.SsaInstr),
+    s.currentModule = run.original.mod_atom.val ∧
+    run.original.blocks.val[row.val]? = some block ∧ block.instrs.val[column]? = some instruction ∧
+    s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column ∧
+    (coordinates.chunks row.val)[column]? = some [literal] ∧ PeepholeLiteralConversion instruction literal
+
+private theorem PeepholeSourceAtChunk.singleton_prefix
+    {linked : LinkedPeephole run coordinates source target external} {runtime : Runtime World}
+    {s : State World} {count : Nat} (boundary : PeepholeSourceAtChunk linked runtime s count)
+    {row : U32} {block : ssa.SsaBlock} {column : Nat} {instruction emitted : ssa.SsaInstr}
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (instructionAt : block.instrs.val[column]? = some instruction)
+    (pc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
+    (piece : (coordinates.chunks row.val)[column]? = some [emitted]) : count = 0 := by
+  rcases boundary with ⟨_, _, noPrefix⟩ | ⟨otherRow, otherBlock, otherColumn, _, otherAt, otherPc, inside, ready⟩
+  · exact noPrefix
+  · let current : Licm.SourcePoint run.original :=
+      ⟨row, block, rowAt, column, (List.getElem?_eq_some_iff.mp instructionAt).1.le⟩
+    let other : Licm.SourcePoint run.original := ⟨otherRow, otherBlock, otherAt, otherColumn, inside⟩
+    have equal : current = other := Licm.SourcePoint.pc_injective (pc.symm.trans otherPc)
+    have rowEqual : row = otherRow := congrArg Licm.SourcePoint.row equal
+    have columnEqual : column = otherColumn := congrArg Licm.SourcePoint.column equal
+    subst otherRow otherColumn
+    rcases ready with ⟨_, rfl⟩ | ⟨head, tail, chunk, countAt⟩
+    · rfl
+    · have same := List.cons.inj (Option.some.inj (chunk.symm.trans piece))
+      exact countAt.trans (congrArg List.length same.2)
 
 private theorem PeepholeAlignedStep.classify {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} {t s : State World} (aligned : PeepholeAlignedStep linked runtime t s)
@@ -490,8 +531,29 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
     ∀ code : ArithmeticPrefixCode run coordinates s count, ArithmeticPrefixReads linked runtime t code
   aliasTypes : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
     run.updated.val_types.val[(replacementId run.resolved id).val]?
+  integerLiteral : ∀ {s t : State World} {row : U32} {column : Nat} {block : ssa.SsaBlock}
+    {dst src : ssa.ValId} {fail : ssa.BlockId} {number : I64},
+    PairedPeephole linked runtime s t → run.original.blocks.val[row.val]? = some block →
+    block.instrs.val[column]? = some (.UnboxI64 dst src fail) →
+    s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column →
+    (coordinates.chunks row.val)[column]? = some [.ConstSmall dst number] →
+    run.original.val_types.val[dst.val]? = some .I64 ∧
+      (∃ word, abi.encode_small number = ok (some word)) ∧
+      (CoreToFullSsa.operand linked.original.entry.params.val src).read s.frame.regs = some (.int number.val)
+  floatLiteralTypes : FloatLiteralResultsAreRaw coordinates
+  floatLiteral : ∀ {s t : State World} {row : U32} {column : Nat} {block : ssa.SsaBlock}
+    {conversion : FloatConversion} {destinations arguments : alloc.vec.Vec ssa.ValId}
+    {dst src : ssa.ValId} {fail : Option ssa.BlockId} {bits : U64},
+    PairedPeephole linked runtime s t → conversion.unboxes = true →
+    run.original.blocks.val[row.val]? = some block →
+    block.instrs.val[column]? = some (.Prim destinations conversion.opcode arguments fail) →
+    s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column →
+    destinations.val = [dst] → arguments.val = [src] →
+    (coordinates.chunks row.val)[column]? = some [.ConstFloatBits dst bits] →
+    (CoreToFullSsa.operand linked.original.entry.params.val src).read s.frame.regs =
+      some (.floatBits (UInt64.ofNat bits.val))
   rewrittenPrimitive : ∀ {t s}, PeepholeAlignedStep linked runtime t s → ProgramReachable runtime target t →
-    PeepholePrimitiveAt linked s → ¬ RetainedPrimitiveAt linked s →
+    PeepholePrimitiveAt linked s → ¬ RetainedPrimitiveAt linked s → ¬ LiteralPrimitiveAt run coordinates s →
     MatchedMachineResult (fun next compared =>
       ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
       (step runtime source s) (step runtime target t)
@@ -678,6 +740,54 @@ private theorem PeepholeReplay.aligned_matches {linked : LinkedPeephole run coor
         exact paired.replay_unchanged_nonlocal active outside read isLocal replay.rowsFit
           (run.entry_alias_fixed linked.original.entryRead replay.verified replay.codeFit replay.tableFit replay.tableWithin)
 
+private theorem PeepholeReplay.literal_matches {linked : LinkedPeephole run coordinates source target external}
+    {runtime : Runtime World} (replay : PeepholeReplay linked runtime) {t s : State World}
+    (aligned : PeepholeAlignedStep linked runtime t s) (literal : LiteralPrimitiveAt run coordinates s) :
+    MatchedMachineResult (fun next compared =>
+      ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
+      (step runtime source s) (step runtime target t) := by
+  obtain ⟨row, block, column, instruction, emitted, inModule, rowAt, opcodeAt, pc, piece, conversion⟩ := literal
+  obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+  have countAt := boundary.singleton_prefix rowAt opcodeAt pc piece
+  subst count
+  cases ranPrefix
+  obtain ⟨active, masks, reachable, callers, same, registers⟩ := paired
+  have related : PairedPeephole linked runtime s t := ⟨active, masks, reachable, callers, same, registers⟩
+  have targetModule : t.currentModule = run.updated.mod_atom.val := by
+    exact same.moduleAtom.trans (inModule.trans (congrArg UScalar.val linked.linked.moduleAtom).symm)
+  have targetPosition := congrArg Point.pc same.point
+  change t.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at targetPosition
+  rw [inModule, pc, coordinates.address rowAt (List.getElem?_eq_some_iff.mp opcodeAt).1.le] at targetPosition
+  obtain ⟨actual, _, lowered⟩ := linked.original.instruction_at rowAt opcodeAt
+  cases conversion with
+  | @integer dst src fail number =>
+    obtain ⟨typed, ⟨word, encoding⟩, reads⟩ := replay.integerLiteral related rowAt opcodeAt pc piece
+    have semantics := linked.integer_literal_steps rowAt opcodeAt piece typed encoding runtime s t
+      inModule targetModule pc targetPosition reads
+    obtain ⟨exit, _, primitiveAt⟩ := Option.bind_eq_some_iff.mp lowered
+    cases Option.some.inj primitiveAt
+    exact related.replay_singleton_write inModule rowAt opcodeAt pc lowered List.mem_cons_self rfl piece
+      replay.verified replay.codeFit replay.rowsFit replay.tableFit replay.aliasDominance semantics.1 semantics.2
+  | @float dst src kind destinations arguments fail bits readsBoxed oneDst oneArg =>
+    have read := replay.floatLiteral related readsBoxed rowAt opcodeAt pc oneDst oneArg piece
+    have semantics := linked.float_literal_steps replay.floatLiteralTypes readsBoxed rowAt opcodeAt oneDst oneArg piece
+      runtime s t inModule targetModule pc targetPosition read
+    have defines : dst ∈ verifierDestinations (.Prim destinations kind.opcode arguments fail) := by
+      simp only [verifierDestinations, oneDst, List.mem_cons_self]
+    have primitive : ∃ body : PrimBlock, actual = .prim body ∧
+        body.replacements = [CoreToFullSsa.slot linked.original.entry.params.val dst] := by
+      cases kind
+      case box => cases readsBoxed
+      all_goals
+        simp only [CoreToFullSsa.instr, CoreToFullSsa.prim, FloatConversion.opcode] at lowered
+        obtain ⟨tag, tagAt, tail⟩ := Option.bind_eq_some_iff.mp lowered
+        cases Option.some.inj tagAt
+        obtain ⟨exit, _, primitiveAt⟩ := Option.bind_eq_some_iff.mp tail
+        exact ⟨_, (Option.some.inj primitiveAt).symm, by rw [oneDst]; rfl⟩
+    obtain ⟨body, rfl, slots⟩ := primitive
+    exact related.replay_singleton_write inModule rowAt opcodeAt pc lowered defines slots piece
+      replay.verified replay.codeFit replay.rowsFit replay.tableFit replay.aliasDominance semantics.1 semantics.2
+
 private theorem PeepholeReplay.primitive_matches {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} (replay : PeepholeReplay linked runtime) {t s : State World}
     (aligned : PeepholeAlignedStep linked runtime t s) (reaches : ProgramReachable runtime target t)
@@ -688,23 +798,12 @@ private theorem PeepholeReplay.primitive_matches {linked : LinkedPeephole run co
   classical
   by_cases retained : RetainedPrimitiveAt linked s
   swap
-  · exact replay.rewrittenPrimitive aligned reaches primitive retained
+  · by_cases literal : LiteralPrimitiveAt run coordinates s
+    · exact replay.literal_matches aligned literal
+    · exact replay.rewrittenPrimitive aligned reaches primitive retained literal
   obtain ⟨row, block, column, instruction, staged, body, inModule, rowAt, instructionAt, pc, lowered, piece, kept⟩ := retained
   obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
-  have countAt : count = 0 := by
-    rcases boundary with ⟨_, _, noPrefix⟩ | ⟨otherRow, otherBlock, otherColumn, _, otherAt, otherPc, inside, ready⟩
-    · exact noPrefix
-    · let current : Licm.SourcePoint run.original :=
-        ⟨row, block, rowAt, column, (List.getElem?_eq_some_iff.mp instructionAt).1.le⟩
-      let other : Licm.SourcePoint run.original := ⟨otherRow, otherBlock, otherAt, otherColumn, inside⟩
-      have equal : current = other := Licm.SourcePoint.pc_injective (pc.symm.trans otherPc)
-      have rowEqual : row = otherRow := congrArg Licm.SourcePoint.row equal
-      have columnEqual : column = otherColumn := congrArg Licm.SourcePoint.column equal
-      subst otherRow otherColumn
-      rcases ready with ⟨_, rfl⟩ | ⟨head, tail, chunk, countAt⟩
-      · rfl
-      · have same := List.cons.inj (Option.some.inj (chunk.symm.trans piece))
-        exact countAt.trans (congrArg List.length same.2)
+  have countAt := boundary.singleton_prefix rowAt instructionAt pc piece
   subst count
   cases ranPrefix
   exact paired.replay_retained_primitive inModule rowAt instructionAt pc lowered piece kept

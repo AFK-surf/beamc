@@ -23,7 +23,7 @@ private def FloatConversion.primitive : FloatConversion → Prim
   | .unbox => .floatUnbox
   | .fromTerm => .floatFromTerm
 
-private def FloatConversion.unboxes : FloatConversion → Bool
+def FloatConversion.unboxes : FloatConversion → Bool
   | .box => false
   | .unbox | .fromTerm => true
 
