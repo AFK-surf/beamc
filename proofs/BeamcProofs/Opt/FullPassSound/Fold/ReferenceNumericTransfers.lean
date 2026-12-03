@@ -115,6 +115,23 @@ theorem raw_arithmetic_materialization {link : CoreToFullSsa.Link} {entry : List
     by simp [readLeft, readRight],
     checked_i64_eval_of_facts op a b certified leftValid rightValid runtime _ _, typed⟩
 
+/-- A reachable overflow on raw operands excludes every informative
+production transfer fact for that unchecked arithmetic instruction. -/
+theorem raw_overflow_produces_no_fact {op : I64Op} {a b : Int64} {caller : Nat}
+    {process after : Process World} {raised : Exception} {trace : Trace}
+    (failed : Prim.eval runtime caller process (.checkedI64 op) [.i64 a, .i64 b] = .failed raised after trace)
+    (leftValid : gamma left (.int a.toInt)) (rightValid : gamma right (.int b.toInt))
+    (transfer : opt.facts.arith_fact (i64ArithmeticCode op) left right false = ok learned) :
+    learned = .Any := by
+  unfold opt.facts.arith_fact at transfer
+  rw [BeamcProofs.Ssa.bind_eq_ok] at transfer
+  obtain ⟨fact, tested, emitted⟩ := transfer
+  cases fact with
+  | none => exact (Result.ok_injective emitted).symm
+  | some fact =>
+    rw [checked_i64_eval_of_facts op a b tested leftValid rightValid runtime caller process] at failed
+    cases failed
+
 /-- The range learned at the actual arithmetic definition holds for every
 dominated observation of its result. Checked Term uses the approved
 fixnum bound on a successful reference write. -/

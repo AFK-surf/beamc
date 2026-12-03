@@ -70,7 +70,20 @@ structure RederiveTransfers (realized : Nat → Nat → FullVal → Prop)
     f.blocks.val[row.val]? = some block →
     ParameterTransfer realized fi f cfg defs edges row block
 
-private theorem rederive_row {realized : Nat → Nat → FullVal → Prop}
+/-- Additional properties of the table can use the exact transfer at a
+source instruction and the fact that a parameter join only writes its parameters. -/
+structure RederiveInvariant (realized : Nat → Nat → FullVal → Prop)
+    (p : ssa.SsaProgram) (fi : Usize) (holds : opt.facts.Facts → Prop) : Prop where
+  instructions : ∀ {f : ssa.SsaFunction} {row : Usize} {block : ssa.SsaBlock} {a b : RederiveCursor},
+    p.functions.val[fi.val]? = some f → f.blocks.val[row.val]? = some block →
+    rederiveInstructionStep fi f p.literals block.instrs a b →
+    ValueFacts realized a.1.vals → holds a.1 → holds b.1
+  parameters : ∀ {f : ssa.SsaFunction} {row : Usize} {block : ssa.SsaBlock} {a b : opt.facts.Facts},
+    p.functions.val[fi.val]? = some f → f.blocks.val[row.val]? = some block →
+    (∀ id, id ∉ block.params.val → storedValueFact b fi id = storedValueFact a fi id) →
+    holds a → holds b
+
+private theorem rederive_row {realized : Nat → Nat → FullVal → Prop} {holds : opt.facts.Facts → Prop}
     {p : ssa.SsaProgram} {fi r next : Usize}
     {f : ssa.SsaFunction} {cfg : opt.cfg.Cfg} {defs : alloc.vec.Vec opt.cfg.DefSite}
     {edges : alloc.vec.Vec (alloc.vec.Vec (U32 × U32))} {before after initial : opt.facts.Facts}
@@ -82,9 +95,10 @@ private theorem rederive_row {realized : Nat → Nat → FullVal → Prop}
       (initial, alloc.vec.Vec.new witness.ValFact, alloc.vec.Vec.new ssa.ValId, 0#usize)
       (before, out, destinations, r))
     (sound : ValueFacts realized before.vals) (returnTable : before.rets = initial.rets)
+    (current : holds before) (invariant : RederiveInvariant realized p fi holds)
     (run : opt.fold.rederive_loop0.body p.literals fi f cfg defs edges before out destinations r =
       ok (.cont (after, out', destinations', next))) :
-    FactsPreserved realized before after := by
+    FactsPreserved realized before after ∧ holds after := by
   simp only [opt.fold.rederive_loop0.body] at run
   split at run
   swap
@@ -111,12 +125,15 @@ private theorem rederive_row {realized : Nat → Nat → FullVal → Prop}
       refine ⟨cfg, defs, edges, _, number, built, computedDefs, computedEdges, visited,
         vector_index.mp numbered, rfl, rfl, rfl, rfl, ?_⟩
       rw [ite_eq_left entry]
-    exact rederive_instructions (valid.instructions located blockAt atStart) sound returnTable scanned
+    obtain ⟨facts, checked, _⟩ := rederive_instructions_keep
+      (valid.instructions located blockAt atStart) sound returnTable current
+      (invariant.instructions located blockAt) scanned
+    exact ⟨facts, checked⟩
   · have test : (index != 0#usize) = true := by simp [entry]
     change (if (index != 0#usize) = true then _ else _) = _ at run
     rw [test, ite_eq_left (rfl : true = true), bind_eq_ok] at run
     obtain ⟨⟨updated, code⟩, parameters, run⟩ := run
-    have localFacts := rederive_parameters
+    obtain ⟨localFacts, untouched⟩ := rederive_parameters_with_untouched_slots
       (valid.parameters located built computedDefs computedEdges entry blockAt) sound parameters
     have codeIs := localFacts.2.2.2.2
     subst code
@@ -136,8 +153,11 @@ private theorem rederive_row {realized : Nat → Nat → FullVal → Prop}
         vector_index.mp numbered, rfl, rfl, rfl, rfl, ?_⟩
       rw [ite_eq_right entry]
       exact parameters
-    exact afterParams.trans (rederive_instructions (valid.instructions located blockAt atStart)
-      localFacts.1 (localFacts.2.1.trans returnTable) scanned)
+    have updatedInvariant := invariant.parameters located blockAt untouched current
+    obtain ⟨facts, checked, _⟩ := rederive_instructions_keep
+      (valid.instructions located blockAt atStart) localFacts.1 (localFacts.2.1.trans returnTable)
+      updatedInvariant (invariant.instructions located blockAt) scanned
+    exact ⟨afterParams.trans facts, checked⟩
 
 /-- The recorded outer sweep reaches the exact table returned by the
 production invocation. -/
@@ -153,14 +173,15 @@ def RederiveHistory (p : ssa.SsaProgram) (fi : Usize) (before after : opt.facts.
 
 /-- The real rederivation preserves concrete value facts through its exact
 production scan. -/
-theorem production_rederive_with_history {realized : Nat → Nat → FullVal → Prop}
+theorem production_rederive_keep {realized : Nat → Nat → FullVal → Prop} {holds : opt.facts.Facts → Prop}
     {p : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts}
     (valid : RederiveTransfers realized p fi before)
     (initial : ValueFacts realized before.vals)
+    (initialInvariant : holds before) (invariant : RederiveInvariant realized p fi holds)
     (run : opt.fold.rederive p fi before = ok after) :
     (ValueFacts realized after.vals ∧ after.rets = before.rets ∧
       after.exec = before.exec ∧ after.accepted = before.accepted) ∧
-    RederiveHistory p fi before after := by
+    holds after ∧ RederiveHistory p fi before after := by
   unfold opt.fold.rederive at run
   rw [bind_eq_ok] at run
   obtain ⟨f, read, run⟩ := run
@@ -171,12 +192,12 @@ theorem production_rederive_with_history {realized : Nat → Nat → FullVal →
   rw [bind_eq_ok] at run
   obtain ⟨edges, computedEdges, run⟩ := run
   unfold opt.fold.rederive_loop0 at run
-  refine Extracted.loop_partial _ (fun state => FactsPreserved realized before state.1 ∧
+  refine Extracted.loop_partial _ (fun state => FactsPreserved realized before state.1 ∧ holds state.1 ∧
     Relation.ReflTransGen (rederiveRowStep p fi f cfg defs edges)
       (before, alloc.vec.Vec.new witness.ValFact, alloc.vec.Vec.new ssa.ValId, 0#usize) state)
-    (fun result => FactsPreserved realized before result ∧ RederiveHistory p fi before result)
-    ?_ _ ⟨⟨initial, rfl, rfl, rfl⟩, .refl⟩ _ run
-  rintro ⟨current, outputFacts, written, cursor⟩ ⟨preserved, visited⟩
+    (fun result => FactsPreserved realized before result ∧ holds result ∧ RederiveHistory p fi before result)
+    ?_ _ ⟨⟨initial, rfl, rfl, rfl⟩, initialInvariant, .refl⟩ _ run
+  rintro ⟨current, outputFacts, written, cursor⟩ ⟨preserved, currentInvariant, visited⟩
   constructor
   · intro result ended
     change opt.fold.rederive_loop0.body p.literals fi f cfg defs edges current outputFacts written cursor =
@@ -189,11 +210,25 @@ theorem production_rederive_with_history {realized : Nat → Nat → FullVal →
     · rename_i finished
       change ¬ cursor.val < cfg.rpo.val.length at finished
       cases Result.ok_injective ended
-      exact ⟨preserved, f, cfg, defs, edges, outputFacts, written, cursor, vector_index.mp read,
+      exact ⟨preserved, currentInvariant, f, cfg, defs, edges, outputFacts, written, cursor, vector_index.mp read,
         built, computedDefs, computedEdges, Nat.le_of_not_gt finished, visited⟩
   · rintro ⟨learned, outputs, updated, next⟩ step
-    exact ⟨preserved.trans (rederive_row valid (vector_index.mp read) built computedDefs computedEdges
-      visited preserved.1 preserved.2.1 step), visited.tail step⟩
+    obtain ⟨facts, checked⟩ := rederive_row valid (vector_index.mp read) built computedDefs computedEdges
+      visited preserved.1 preserved.2.1 currentInvariant invariant step
+    exact ⟨preserved.trans facts, checked, visited.tail step⟩
+
+theorem production_rederive_with_history {realized : Nat → Nat → FullVal → Prop}
+    {p : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts}
+    (valid : RederiveTransfers realized p fi before)
+    (initial : ValueFacts realized before.vals)
+    (run : opt.fold.rederive p fi before = ok after) :
+    (ValueFacts realized after.vals ∧ after.rets = before.rets ∧
+      after.exec = before.exec ∧ after.accepted = before.accepted) ∧
+    RederiveHistory p fi before after := by
+  have invariant : RederiveInvariant realized p fi (fun _ => True) :=
+    ⟨fun _ _ _ _ _ => trivial, fun _ _ _ _ => trivial⟩
+  obtain ⟨facts, _, history⟩ := production_rederive_keep valid initial trivial invariant run
+  exact ⟨facts, history⟩
 
 theorem production_rederive {realized : Nat → Nat → FullVal → Prop}
     {p : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts}

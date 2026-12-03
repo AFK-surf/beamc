@@ -13,6 +13,9 @@ open FactsProofs (gamma V)
 
 abbrev FactRows := alloc.vec.Vec (alloc.vec.Vec witness.ValFact)
 
+def storedValueFact (facts : opt.facts.Facts) (fi : Usize) (id : ssa.ValId) : Option witness.ValFact :=
+  facts.vals.val[fi.val]?.bind fun row => row.val[id.val]?
+
 /-- Forget only the machine representation of values in the production fact lattice. -/
 def factValue : FullVal → V
   | .int n => .int n
