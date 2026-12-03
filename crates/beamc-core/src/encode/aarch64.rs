@@ -1027,6 +1027,20 @@ pub fn emit_ops(
     }
 }
 
+fn emit_primitive_id(
+    e: &mut A64Emitter,
+    fixups: &mut Vec<super::PrimFixup>,
+    dst: u8,
+    local: u32,
+    wide: bool,
+) {
+    fixups.push(super::PrimFixup { pos: e.pos(), local });
+    e.w(movz(dst, 0, 0));
+    if wide {
+        e.w(movk(dst, 0, 1));
+    }
+}
+
 fn encode_function(
     p: &mut Prog,
     prog: &PhysMachProgram,
@@ -1048,19 +1062,29 @@ fn encode_function(
         func_fixups: Vec::new(),
         bad: false,
     };
+    use super::native::a64_setup;
     let mut copies = cold_moves::Sites::new(f.frame_size, outline);
+    let mut cold = false;
     let table_offsets = super::native::emit_compact_ops!(
         &mut p.e, &mut st, f, 0, emit_op, aarch64_grow_stack,
         |e: &mut A64Emitter, st: &mut OpsState, ops: &[MachOp], i| {
-            if let MachOp::PrimDesc { dst, local } = ops[i] {
-                p.prim_fixups.push(super::PrimFixup { pos: e.pos(), local });
-                e.w(movz(dst, 0, 0));
-                if wide_prim_ids {
-                    e.w(movk(dst, 0, 1));
-                }
+            if let MachOp::GrowStack { frame } = ops[i] {
+                // The growth site marks the start of the outlined cold blocks.
+                cold = true;
+                copies.emit(e, &mut p.relocs, ops, i);
+                a64_setup::emit_grow_stack(e, &mut p.relocs, frame);
+                1
+            } else if let Some((local, nargs, safepoint)) =
+                cold.then(|| a64_setup::cold_prim_site(&ops[i..])).flatten()
+            {
+                emit_primitive_id(e, &mut p.prim_fixups, A64_ARGS[1], local, wide_prim_ids);
+                a64_setup::emit_cold_prim(e, &mut p.relocs, &mut st.sp_pcs, nargs, safepoint);
+                4
+            } else if let MachOp::PrimDesc { dst, local } = ops[i] {
+                emit_primitive_id(e, &mut p.prim_fixups, dst, local, wide_prim_ids);
                 1
             } else {
-                let setup = super::native::a64_setup::emit(e, &mut p.relocs, &mut st.sp_pcs, &ops[i..]);
+                let setup = a64_setup::emit(e, &mut p.relocs, &mut st.sp_pcs, &ops[i..]);
                 if setup == 0 { copies.emit(e, &mut p.relocs, ops, i) } else { setup }
             }
         }
