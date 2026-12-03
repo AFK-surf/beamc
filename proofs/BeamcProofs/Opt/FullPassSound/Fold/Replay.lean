@@ -41,8 +41,10 @@ structure FoldStepRules (lowered : LinkedFold run source target) (runtime : Runt
       new (CoreToFullSsa.programLink output) = some after →
     exec runtime target compared after =
       exec runtime target compared (rewriteBlock (lowered.edit.pcLayout state.currentModule) id before)
-  terminator : ∀ (state compared : State World) (row : Usize) (old new : ssa.SsaBlock) (before after : Term),
+  terminator : ∀ (state compared : State World) {initialProcess : Process World} {args : List FullVal}
+    (row : Usize) (old new : ssa.SsaBlock) (before after : Term),
     RelatedExecution lowered.linked runtime state compared →
+    Gvn.ReachableReferenceRun lowered.code.original.cfg runtime source initialProcess args state.stack state →
     state.currentModule = lowered.edit.original.mod_atom.val →
     state.frame.point.pc = blockPc lowered.edit.original lowered.edit.referenceBase row.val + old.instrs.val.length →
     lowered.edit.original.blocks.val[row.val]? = some old →
@@ -130,7 +132,7 @@ theorem LinkedFold.matched_step (lowered : LinkedFold run source target) {runtim
       rw [ite_eq_right (Nat.lt_irrefl _), ← pc, ← moduleAt] at kept
       rw [← pc, ← moduleAt] at sourceRead targetRead
       exact matchCode (.control before) (.control after) sourceRead targetRead kept
-        (rules.terminator state compared r block new before after agreement moduleAt stepAt rowAt targetRow
+        (rules.terminator state compared r block new before after agreement walk moduleAt stepAt rowAt targetRow
           rewrite live beforeCompile afterCompile)
   · obtain ⟨body, read, coordinate⟩ := activation.location
     obtain ⟨kept, rewritten⟩ := activation.unchanged_code selected coordinate
