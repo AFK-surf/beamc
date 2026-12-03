@@ -250,7 +250,7 @@ pub struct MsgQueue {
 unsafe impl Send for MsgQueue {}
 
 pub(crate) mod scan_layout {
-    use super::{MsgQueue, Peeked, QNode, SignalQueue};
+    use super::{MsgQueue, Peeked, QNode};
     use crate::heap::OwnedTerm;
     use core::mem::offset_of;
 
@@ -266,7 +266,6 @@ pub(crate) mod scan_layout {
     pub(crate) const NODE_SIZE: usize = core::mem::size_of::<QNode>();
     pub(crate) const NODE_TERM: usize = offset_of!(QNode, message) + offset_of!(OwnedTerm, term);
     pub(crate) const NODE_NEXT: usize = offset_of!(QNode, next);
-    pub(crate) const HEAD: usize = offset_of!(SignalQueue, head);
     pub(crate) const NIL: u32 = super::NIL;
 }
 
