@@ -295,6 +295,7 @@ fn openbsd_library(lib_dir: &Path, name: &str) -> Result<OsString, String> {
 fn make_command<T>(
     opts: &LinkOptions<T>,
     target: BuildTarget,
+    host: Option<BuildTarget>,
     linker: &Linker,
     sysroot: Option<&Path>,
 ) -> Result<Command, String> {
@@ -401,6 +402,11 @@ fn make_command<T>(
     match target.os() {
         OperatingSystem::Linux => {
             cmd.args(["-lpthread", "-ldl", "-lm"]);
+            // OpenBSD's LLD places .got.plt in RELRO even without DT_BIND_NOW.
+            // Resolve PLT relocations before the Linux loader protects that region.
+            if host.is_some_and(|host| host.os() == OperatingSystem::OpenBsd) {
+                cmd.arg("-Wl,-z,now");
+            }
         }
         OperatingSystem::OpenBsd if !direct => {
             cmd.args(["-lpthread", "-lm", "-lc++abi"]);
@@ -434,7 +440,8 @@ fn configured_command<T: Into<BuildTarget> + Copy>(
     config: &LinkConfig,
 ) -> Result<Command, String> {
     let target = opts.target.into();
-    let native = Some(target) == target::host_target();
+    let host = target::host_target();
+    let native = Some(target) == host;
     let getenv = |key: &str| std::env::var_os(key);
     let sysroot = resolve_sysroot(target, native, config.sysroot.as_deref(), getenv, macos_sdk)?;
     let linker = select_linker(
@@ -446,7 +453,7 @@ fn configured_command<T: Into<BuildTarget> + Copy>(
             .or_else(|| target_env(target, "BEAMC_LINKER", "BEAMC_CC", getenv)),
         |name| target::find_program(name),
     )?;
-    make_command(opts, target, &linker, sysroot.as_deref())
+    make_command(opts, target, host, &linker, sysroot.as_deref())
 }
 
 pub fn link<T: Into<BuildTarget> + Copy>(opts: &LinkOptions<T>) -> Result<(), String> {
@@ -566,13 +573,17 @@ mod tests {
                     output: "program".into(),
                     extra_args: nif_export_args(target),
                 };
-                let cmd = make_command(&opts, target, &linker, Some(&root.0)).unwrap();
+                let cmd = make_command(&opts, target, Some(host), &linker, Some(&root.0)).unwrap();
                 let args: Vec<_> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
                 assert!(args
                     .windows(3)
                     .any(|w| w == ["program.o", "extra.o", "libbeamrt.a"]));
                 assert!(args.windows(2).any(|w| w == ["-o", "program"]));
                 assert_eq!(args.contains(&"-ldl"), target.is_linux());
+                assert_eq!(
+                    args.contains(&"-Wl,-z,now"),
+                    host.os() == OperatingSystem::OpenBsd && target.is_linux()
+                );
                 assert_eq!(
                     cmd.get_program(),
                     match (native, target.os()) {
