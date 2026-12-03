@@ -47,6 +47,7 @@ theorem LinkedFold.rederive_transfers (linked : LinkedFold run source target)
 structure FoldReplayInput (linked : LinkedFold run source target) (runtime : Runtime World) : Prop where
   externalEntries : FoldExternalEntries input linked.linked.external
   checks : FoldReplayChecks linked runtime
+  readsDefined : ReferenceReadsDefined linked.code.original runtime
   rowsFit : linked.edit.original.blocks.val.length < 2 ^ 32
   orderFit : ∀ cfg, opt.cfg.build linked.edit.original = ok cfg → cfg.rpo.val.length < 2 ^ 32
   transfers : ReferenceTransferInput linked.code.original runtime fi input
@@ -79,7 +80,7 @@ theorem FoldReplayInput.facts {linked : LinkedFold run source target} {runtime :
     exact small_literal_fits encoded
   obtain ⟨values, ranges⟩ := production_rederive_ranges linked.code.original
     (linked.original.symm ▸ run.sourceAt) literals transfers before.known before.ranges run.refined
-  exact ⟨before.checks, before.known, transfers, values, ranges.1, before.unknownOnOverflow⟩
+  exact ⟨before.checks, before.readsDefined, before.known, transfers, values, ranges.1, before.unknownOnOverflow⟩
 
 /-- The same checked source activation supplies both the operand facts
 and the executable-row evidence consumed by the Fold certificate. -/
@@ -93,6 +94,7 @@ theorem FoldReplayInput.of_checked_activations
       Nonempty (CheckedActivation linked.code.original table.deref run.definitions.deref state))
     (linkedExports : FoldExternalEntries input linked.linked.external)
     (localChecks : FoldReplayLocalChecks linked runtime)
+    (readsDefined : ReferenceReadsDefined linked.code.original runtime)
     (rowsFit : linked.edit.original.blocks.val.length < 2 ^ 32)
     (orderFit : ∀ cfg, opt.cfg.build linked.edit.original = ok cfg → cfg.rpo.val.length < 2 ^ 32)
     (transfers : ReferenceTransferInput linked.code.original runtime fi input)
@@ -103,7 +105,7 @@ theorem FoldReplayInput.of_checked_activations
     (unknownOnOverflow : RawOverflowHasUnknownFact linked.code.original runtime fi initial) :
     FoldReplayInput linked runtime :=
   ⟨linkedExports, ⟨localChecks, linked.live_of_checked_activations checked initialStates rowsFit.le⟩,
-    rowsFit, orderFit, transfers, float, returned, checked_activation_value_facts checked.tableAt initialStates,
+    readsDefined, rowsFit, orderFit, transfers, float, returned, checked_activation_value_facts checked.tableAt initialStates,
     ranges, smallLiterals, unknownOnOverflow⟩
 
 /-- The scalar prepass disables bitmap pruning and uses the table refined
@@ -127,6 +129,7 @@ theorem FoldReplayInput.of_local_fixpoint
         FloatTestOperandIsBoxed linked.code.original runtime row column args candidate)
     (linkedExports : FoldExternalEntries input linked.linked.external)
     (localChecks : FoldReplayLocalChecks linked runtime)
+    (readsDefined : ReferenceReadsDefined linked.code.original runtime)
     (rowsFit : linked.edit.original.blocks.val.length < 2 ^ 32)
     (orderFit : ∀ cfg, opt.cfg.build linked.edit.original = ok cfg → cfg.rpo.val.length < 2 ^ 32)
     (transfers : ReferenceTransferInput linked.code.original runtime fi input)
@@ -156,7 +159,7 @@ theorem FoldReplayInput.of_local_fixpoint
     local_candidate_activation localChecks.verified localChecks.codeFit rowsFit.le localChecks.edgesFit
       linked.code.originalLink transfers builtins returned (candidateFloat definitions validated)
       known definitions validated seeds reached history
-  exact ⟨linkedExports, ⟨localChecks, linked.live_without_pruning disabled⟩, rowsFit, orderFit, transfers, float,
+  exact ⟨linkedExports, ⟨localChecks, linked.live_without_pruning disabled⟩, readsDefined, rowsFit, orderFit, transfers, float,
     returnsKept.symm ▸ returned, local_fixpoint_seeded_values atFunction solved known seedsFit
       (fun {_ _} definitions validated seeds => activation definitions validated seeds), ranges, smallLiterals,
     initialUnknown.of_local_candidate (activation definitions validated seeds) validated merged⟩

@@ -7,6 +7,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.ResultFacts
 import BeamcProofs.Opt.FullPassSound.Fold.ClearedOverflow
 import BeamcProofs.Opt.FullPassSound.Fold.RederiveUnknown
 import BeamcProofs.Opt.FullPassSound.Fold.RawOverflowFacts
+import BeamcProofs.Opt.FullPassSound.Fold.InstalledSourceReads
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -62,7 +63,7 @@ structure FoldReplayLocalChecks (lowered : LinkedFold run source target) (runtim
     ∃ a b : Int, left = .int a ∧ right = .int b
   rawMaterialization : ∀ {state : State World} {initialProcess : Process World} {args : List FullVal}
     {row : Usize} {column : Nat} {block : ssa.SsaBlock} {new : ssa.SsaInstr}
-    {op : I64Op} {dst lhs rhs : ssa.ValId} {fact : witness.ValFact},
+    {op : I64Op} {dst lhs rhs : ssa.ValId} {fact : witness.ValFact} {left right : FullVal},
     ProgramReachable runtime source state →
     ReachableReferenceRun lowered.code.original.cfg runtime source initialProcess args state.stack state →
     state.frame.point.pc = blockPc lowered.edit.original lowered.edit.referenceBase row.val + column →
@@ -72,9 +73,9 @@ structure FoldReplayLocalChecks (lowered : LinkedFold run source target) (runtim
     FoldedInstruction input.atom_table.deref final fi run.original (arithmeticInstruction op dst lhs rhs) new →
     opt.facts.Facts.val final fi dst = ok fact →
     ConstantFromFact dst fact new →
-    ∃ left right : Int64,
-      (operand lowered.code.original.entry.params.val lhs).read state.frame.regs = some (.i64 left) ∧
-      (operand lowered.code.original.entry.params.val rhs).read state.frame.regs = some (.i64 right)
+    (operand lowered.code.original.entry.params.val lhs).read state.frame.regs = some left →
+    (operand lowered.code.original.entry.params.val rhs).read state.frame.regs = some right →
+    ∃ a b : Int64, left = .i64 a ∧ right = .i64 b
   otherMaterialization : ∀ {state : State World} {initialProcess : Process World} {args : List FullVal}
     {row : Usize} {column : Nat} {block : ssa.SsaBlock} {old new : ssa.SsaInstr}
     {dst : ssa.ValId} {fact : witness.ValFact},
@@ -102,6 +103,7 @@ structure FoldReplayChecks (lowered : LinkedFold run source target) (runtime : R
 
 structure FoldReplayFacts (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop
     extends FoldReplayChecks lowered runtime where
+  readsDefined : ReferenceReadsDefined lowered.code.original runtime
   initialValues : ValueFacts (ReferenceSlotValues lowered.code.original runtime fi) initial.vals
   transfers : RederiveTransfers (ReferenceSlotValues lowered.code.original runtime fi) input fi initial
   values : ValueFacts (ReferenceSlotValues lowered.code.original runtime fi) final.vals
@@ -138,8 +140,6 @@ private theorem FoldReplayFacts.materialization {runtime : Runtime World} {lower
       MaterializationRep lowered.edit.original dst value := by
     by_cases raw : UncheckedRawArithmetic lowered.edit.original dst old
     · obtain ⟨op, lhs, rhs, rfl, typed⟩ := raw
-      obtain ⟨left, right, readLeft, readRight⟩ :=
-        facts.rawMaterialization reachable walk pc rowAt oldAt typed changed stored constant
       have useful : fact ≠ .Any := by
         intro same
         subst fact
@@ -165,6 +165,10 @@ private theorem FoldReplayFacts.materialization {runtime : Runtime World} {lower
           rowAt oldAt actualCode
         rw [operands]
         exact List.mem_cons_of_mem _ List.mem_cons_self
+      obtain ⟨left, readLeft⟩ := facts.readsDefined reachable walk leftScope
+      obtain ⟨right, readRight⟩ := facts.readsDefined reachable walk rightScope
+      obtain ⟨a, b, rfl, rfl⟩ := facts.rawMaterialization reachable walk pc rowAt oldAt typed changed
+        stored constant readLeft readRight
       exact rederived_raw_arithmetic_evaluates
         (lowered.original.symm ▸ run.sourceAt) rowAt oldAt facts.verified facts.codeFit facts.edgesFit
         typed actualCode reachable walk pc readLeft readRight

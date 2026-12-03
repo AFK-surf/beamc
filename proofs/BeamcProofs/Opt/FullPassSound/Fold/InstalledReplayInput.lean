@@ -36,6 +36,7 @@ theorem FoldReplayInput.of_installed_facts {linked : LinkedFold run source targe
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, input.functions.val[index]? = some f → f.id.val = index)
     (checks : ∀ {state} (active : InstalledActivation input round runtime source state), InstalledReplayChecks active)
     (localChecks : FoldReplayLocalChecks linked runtime)
+    (entryShapes : FoldEntryShapes input)
     (rowsFit : linked.edit.original.blocks.val.length < 2 ^ 32)
     (orderFit : ∀ cfg, opt.cfg.build linked.edit.original = ok cfg → cfg.rpo.val.length < 2 ^ 32)
     (transfers : ReferenceTransferInput linked.code.original runtime fi input)
@@ -51,7 +52,9 @@ theorem FoldReplayInput.of_installed_facts {linked : LinkedFold run source targe
     installed_reference_return_facts linked.edit.selected_locations.1 linked.code.originalResolve
       linked.code.originalLink localChecks.verified localChecks.codeFit active
   exact ⟨closed, ⟨localChecks, linked.live_of_installed_activations installed cleanup.executable
-    rowsFit.le indexed active⟩, rowsFit, orderFit, transfers, float, cleanup.returns.symm ▸ returned,
+    rowsFit.le indexed active⟩,
+    ReferenceReadsDefined.of_installed linked.edit.selected_locations.1 linked.code.originalResolve
+      linked.code.originalLink entryShapes rowsFit active, rowsFit, orderFit, transfers, float, cleanup.returns.symm ▸ returned,
     cleanup.values (linked.installed_values installed closed indexed checks),
     cleanup.well_formed ⟨installed.valsFit, installed.retsFit⟩, smallLiterals,
     RawOverflowHasUnknownFact.of_installed linked.edit.sourceAt linked.edit.selected_locations.1

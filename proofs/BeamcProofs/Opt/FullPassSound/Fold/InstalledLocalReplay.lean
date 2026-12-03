@@ -68,6 +68,7 @@ theorem FoldReplayInput.of_installed_local_fixpoint {linked : LinkedFold run sou
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, input.functions.val[index]? = some f → f.id.val = index)
     (checks : ∀ {state} (active : InstalledActivation input round runtime source state), InstalledReplayChecks active)
     (localChecks : FoldReplayLocalChecks linked runtime)
+    (entryShapes : FoldEntryShapes input)
     (rowsFit : linked.edit.original.blocks.val.length < 2 ^ 32)
     (orderFit : ∀ cfg, opt.cfg.build linked.edit.original = ok cfg → cfg.rpo.val.length < 2 ^ 32)
     (transfers : ReferenceTransferInput linked.code.original runtime fi input)
@@ -81,6 +82,9 @@ theorem FoldReplayInput.of_installed_local_fixpoint {linked : LinkedFold run sou
     obtain ⟨running⟩ := installed_execution_reachable linked.linked.sourceTranslation closed indexed
       installed checks reached
     exact ⟨running.active⟩
+  have readsDefined : ReferenceReadsDefined linked.code.original runtime :=
+    ReferenceReadsDefined.of_installed linked.edit.selected_locations.1
+      linked.code.originalResolve linked.code.originalLink entryShapes rowsFit active
   have returned : CallDestinationFacts linked.code.original runtime fi solverInput.rets :=
     (resetReturns.trans cleanup.returns).symm ▸
       installed_reference_return_facts linked.edit.selected_locations.1 linked.code.originalResolve
@@ -103,11 +107,11 @@ theorem FoldReplayInput.of_installed_local_fixpoint {linked : LinkedFold run sou
     exact unknownCleaned reached history atPc atInstruction leftScope rightScope leftRead rightRead fails
   cases adopted
   · have same := local_fixpoint_rejected (linked.original.symm ▸ run.sourceAt) solved
-    exact ⟨closed, ⟨localChecks, linked.live_without_pruning disabled⟩, rowsFit, orderFit, transfers, float,
+    exact ⟨closed, ⟨localChecks, linked.live_without_pruning disabled⟩, readsDefined, rowsFit, orderFit, transfers, float,
       same.symm ▸ returned, same.symm ▸ known, ranges, smallLiterals, same.symm ▸ unknownInput⟩
   · exact FoldReplayInput.of_local_fixpoint solved disabled known
       (fun _ read => fact_lookup_ranges inputRanges.1 read)
-      candidateFloat closed localChecks rowsFit orderFit transfers float builtins returned ranges smallLiterals unknownInput
+      candidateFloat closed localChecks readsDefined rowsFit orderFit transfers float builtins returned ranges smallLiterals unknownInput
 
 /-- The table consumed by an actual Fold execution is either the cleaned
 installed table or the result of the local solver with bitmap pruning disabled. -/
@@ -132,6 +136,7 @@ structure ProductionFoldReplay (linked : LinkedFold run source target) (runtime 
   installed : ∃ round, StableInstalledFacts input round ∧ FoldInitialTable linked runtime round ∧
     ∀ {state} (active : InstalledActivation input round runtime source state), InstalledReplayChecks active
   localChecks : FoldReplayLocalChecks linked runtime
+  entryShapes : FoldEntryShapes input
   rowsFit : linked.edit.original.blocks.val.length < 2 ^ 32
   orderFit : ∀ cfg, opt.cfg.build linked.edit.original = ok cfg → cfg.rpo.val.length < 2 ^ 32
   transfers : ReferenceTransferInput linked.code.original runtime fi input
@@ -145,10 +150,10 @@ theorem ProductionFoldReplay.replay {linked : LinkedFold run source target} {run
   cases prepared with
   | installed cleanup =>
     exact FoldReplayInput.of_installed_facts installed cleanup domain.externalEntries domain.indexed
-      checks domain.localChecks domain.rowsFit domain.orderFit domain.transfers domain.float domain.smallLiterals
+      checks domain.localChecks domain.entryShapes domain.rowsFit domain.orderFit domain.transfers domain.float domain.smallLiterals
   | localFixpoint cleanup values returns solved disabled candidate =>
     exact FoldReplayInput.of_installed_local_fixpoint installed cleanup values returns solved disabled
-      domain.externalEntries domain.indexed checks domain.localChecks domain.rowsFit domain.orderFit
+      domain.externalEntries domain.indexed checks domain.localChecks domain.entryShapes domain.rowsFit domain.orderFit
       domain.transfers domain.float candidate builtins domain.smallLiterals
 
 end BeamcProofs.Opt.FullPassSound.Fold
