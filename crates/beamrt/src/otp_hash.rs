@@ -537,3 +537,12 @@ pub(crate) fn phash(p: &mut Process, args: &[Eterm]) -> BifResult {
 pub(crate) fn phash2(p: &mut Process, args: &[Eterm]) -> BifResult {
     hash(p, args, false)
 }
+
+/// Unreduced portable hash for the synchronous NIF API.
+pub(crate) fn phash2_raw(term: Eterm) -> u32 {
+    let mut hash = Hash::new(term, false);
+    while let Some(task) = hash.stack.pop() {
+        hash.step(task);
+    }
+    hash.value.0
+}

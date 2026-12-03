@@ -1261,9 +1261,18 @@ pub unsafe extern "C" fn enif_make_unique_integer(
 #[no_mangle]
 pub extern "C" fn enif_hash(htype: c_int, term: ErlNifTerm, salt: u64) -> u64 {
     match htype {
-        ERL_NIF_PHASH2 => heap::hash_exact(t(term), 0) % (1 << 27),
+        ERL_NIF_PHASH2 => u64::from(crate::otp_hash::phash2_raw(crate::Eterm(t(term)))) % (1 << 27),
         _ => heap::hash_exact(t(term), salt),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn nif_portable_hash_matches_otp_and_ignores_salt() {
+    let term = r(crate::Eterm::small(0).0);
+    // OTP 29.1.2 erlang:phash2(0).
+    assert_eq!(enif_hash(ERL_NIF_PHASH2, term, 0), 88_723_725);
+    assert_eq!(enif_hash(ERL_NIF_PHASH2, term, u64::MAX), 88_723_725);
 }
 
 #[no_mangle]
