@@ -88,4 +88,8 @@ import BeamcProofs.Opt.Extracted.SroaProjection
 import BeamcProofs.Opt.Extracted.SroaRefinement
 import BeamcProofs.Opt.Extracted.DualAbiRefinement
 import BeamcProofs.Opt.Extracted.SpecLoopRefinement
+import BeamcProofs.Opt.Extracted.UnboxCertain
+import BeamcProofs.Opt.Extracted.UnboxCompare
+import BeamcProofs.Opt.Extracted.UnboxMasks
+import BeamcProofs.Opt.Extracted.UnboxRefinement
 import BeamcProofs.Opt.FullPassSound
