@@ -12,7 +12,7 @@ open BeamcProofs.Ssa (edgeOf termTargets)
 
 variable {program : Program} {f : ssa.SsaFunction} {base : Nat}
 
-private theorem reference_fallthrough (code : ReferenceFunctionCode program f base)
+theorem reference_fallthrough (code : ReferenceFunctionCode program f base)
     {row : U32} {block : ssa.SsaBlock} {column : Nat}
     (rowAt : f.blocks.val[row.val]? = some block) (inside : column < block.instrs.val.length) :
     CfgSuccessor code.cfg (blockPc f base row.val + column) (blockPc f base row.val + (column + 1)) := by

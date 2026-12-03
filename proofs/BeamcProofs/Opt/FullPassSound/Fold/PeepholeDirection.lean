@@ -22,7 +22,7 @@ private theorem block_pc_nondecreasing (f : ssa.SsaFunction) (base : Nat) {first
   rw [← split, List.foldl_append]
   exact grow rest _
 
-private theorem header_before_column {f : ssa.SsaFunction} {base row column destination : Nat}
+theorem header_before_column {f : ssa.SsaFunction} {base row column destination : Nat}
     {block : ssa.SsaBlock}
     (found : f.blocks.val[row]? = some block)
     (inside : column ≤ block.instrs.val.length) :

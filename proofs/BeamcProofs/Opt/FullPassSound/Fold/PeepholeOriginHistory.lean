@@ -429,7 +429,7 @@ theorem LinkedPeephole.origin_instruction {input output fi initial final}
     rw [prefixCode, ← List.flatten_append, List.take_append_drop, contents]
   exact linked.origin_instruction_of_prefix entry visited stagedAt emittedPrefix read live
 
-private theorem emitted_chunk_at {chunks : List (List ssa.SsaInstr)} {position : Nat} {opcode : ssa.SsaInstr}
+theorem emitted_chunk_at {chunks : List (List ssa.SsaInstr)} {position : Nat} {opcode : ssa.SsaInstr}
     (emitted : chunks.flatten[position]? = some opcode) :
     ∃ column chunk offset, chunks[column]? = some chunk ∧ chunk[offset]? = some opcode ∧
       position = (chunks.take column).flatten.length + offset := by

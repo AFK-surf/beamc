@@ -310,7 +310,7 @@ private theorem reference_walk_inside {cfg : FunctionCfg} {pc : Nat}
     obtain ⟨_, edge⟩ := step
     exact closed.successor ih edge
 
-private theorem earlier_writer_dominates_continuation {program : Program} {f : ssa.SsaFunction}
+theorem earlier_writer_dominates_continuation {program : Program} {f : ssa.SsaFunction}
     {base row index writer : Nat} {block : ssa.SsaBlock}
     (code : ReferenceFunctionCode program f base)
     (atBlock : f.blocks.val[row]? = some block) (inside : index < block.instrs.val.length)

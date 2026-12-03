@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeIntegerReplay
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmeticRule
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeRpo
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeFloat
@@ -496,19 +497,18 @@ private theorem ArithmeticPrefixReads.execute {linked : LinkedPeephole run coord
 /-- The register facts consumed by the source semantics of an actual
 empty chunk. The scan determines the operation and identifies its origin. -/
 inductive ErasedOriginReads (linked : LinkedPeephole run coordinates source target external)
-    (before compared : State World) (row : U32) : ssa.SsaInstr → Prop where
+    (before compared : State World) (row : U32) (block : ssa.SsaBlock) (column : Nat) : ssa.SsaInstr → Prop where
   | box {dst src : ssa.ValId} :
-      IntegerBoxOriginReads linked before compared row dst src →
-      ErasedOriginReads linked before compared row (.BoxI64 dst src)
+      ErasedOriginReads linked before compared row block column (.BoxI64 dst src)
   | unbox {dst src : ssa.ValId} {failure : ssa.BlockId} :
-      IntegerUnboxOriginReads linked before compared row dst src failure →
-      ErasedOriginReads linked before compared row (.UnboxI64 dst src failure)
+      IntegerUnboxOriginRange linked compared row block column →
+      ErasedOriginReads linked before compared row block column (.UnboxI64 dst src failure)
   | float {conversion : FloatConversion} {dsts args : alloc.vec.Vec ssa.ValId} {fail : Option ssa.BlockId} :
       FloatOriginReads linked before compared row conversion dsts args fail →
-      ErasedOriginReads linked before compared row (.Prim dsts conversion.opcode args fail)
+      ErasedOriginReads linked before compared row block column (.Prim dsts conversion.opcode args fail)
   | projection {kind : Projection} {dst src : ssa.ValId} :
       ProjectionOriginReads linked before compared row kind dst src →
-      ErasedOriginReads linked before compared row (kind.instruction dst src)
+      ErasedOriginReads linked before compared row block column (kind.instruction dst src)
 
 /-- At the last operation of a target chunk, the source may skip erased
 instructions before matching that operation. The target can then run the
@@ -518,6 +518,9 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
   verified : ssa.verify.verify_code run.original = ok 0#u8
   codeFit : instructionCount run.original.blocks.val < 2 ^ 32
   edgesFit : ∀ g, ssa.verify.build_segments run.original = ok g → g.slist.val.length < 2 ^ 32
+  targetVerified : ssa.verify.verify_code run.updated = ok 0#u8
+  targetCodeFit : instructionCount run.updated.blocks.val < 2 ^ 32
+  targetEdgesFit : ∀ g, ssa.verify.build_segments run.updated = ok g → g.slist.val.length < 2 ^ 32
   tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32
   rowsFit : run.original.blocks.val.length < 2 ^ 32
   erasedReads : ∀ {t s : State World} {row : U32} {block : ssa.SsaBlock} {index : Nat} {opcode : ssa.SsaInstr},
@@ -526,7 +529,7 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
     s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + index →
     (coordinates.chunks row.val)[index]? = some [] →
     block.instrs.val[index]? = some opcode → PeepholeErasedOpcode opcode →
-    ErasedOriginReads linked s t row opcode
+    ErasedOriginReads linked s t row block index opcode
   arithmeticReads : ∀ {t s count}, PairedPeephole linked runtime s t →
     ∀ code : ArithmeticPrefixCode run coordinates s count, ArithmeticPrefixReads linked runtime t code
   aliasTypes : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
@@ -588,7 +591,8 @@ private def PeepholeReachableAligned
 private theorem PeepholeReplay.erase {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} (replay : PeepholeReplay linked runtime) {t s : State World}
     {row : U32} {block : ssa.SsaBlock} {index : Nat} {opcode : ssa.SsaInstr}
-    (paired : PairedPeephole linked runtime s t) (moduleAt : s.currentModule = run.original.mod_atom.val)
+    (paired : PairedPeephole linked runtime s t) (reached : ProgramReachable runtime target t)
+    (moduleAt : s.currentModule = run.original.mod_atom.val)
     (rowAt : run.original.blocks.val[row.val]? = some block)
     (located : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + index)
     (empty : (coordinates.chunks row.val)[index]? = some [])
@@ -599,12 +603,14 @@ private theorem PeepholeReplay.erase {linked : LinkedPeephole run coordinates so
   obtain ⟨_, _, history⟩ := paired.history_at moduleAt rowAt (List.getElem?_eq_some_iff.mp instructionAt).1.le located
   have observed := replay.erasedReads paired moduleAt rowAt located empty instructionAt erasable
   cases observed with
-  | box reads =>
-    exact paired.erase_integer_box history replay.rowsFit replay.verified replay.codeFit replay.tableFit
-      replay.tableWithin replay.fixedAliases rowAt instructionAt empty located reads
+  | box =>
+    exact paired.replay_erased_integer_box history replay.rowsFit replay.verified replay.codeFit replay.edgesFit
+      replay.targetVerified replay.targetCodeFit replay.targetEdgesFit replay.tableFit
+      replay.tableWithin replay.fixedAliases rowAt instructionAt empty located reached
   | unbox reads =>
-    exact paired.erase_integer_unbox history replay.rowsFit replay.verified replay.codeFit replay.tableFit
-      replay.tableWithin replay.fixedAliases rowAt instructionAt empty located reads
+    exact paired.replay_erased_integer_unbox history replay.rowsFit replay.verified replay.codeFit replay.edgesFit
+      replay.targetVerified replay.targetCodeFit replay.targetEdgesFit replay.tableFit
+      replay.tableWithin replay.fixedAliases rowAt instructionAt empty located reached reads
   | float reads => exact paired.erase_float_conversion history replay.rowsFit rowAt instructionAt empty located reads
   | projection reads => exact paired.erase_projection history replay.rowsFit rowAt instructionAt empty located reads
 
@@ -838,7 +844,7 @@ private theorem PeepholeAlignedStep.matched_next {linked : LinkedPeephole run co
 
 private theorem PeepholeReplay.source_prefix {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} (replay : PeepholeReplay linked runtime) {t s : State World}
-    (paired : PairedPeephole linked runtime s t) :
+    (paired : PairedPeephole linked runtime s t) (reached : ProgramReachable runtime target t) :
     ∃ count atChunk prefixLength, Segment (step runtime source) s count [] atChunk ∧
       PairedPeephole linked runtime atChunk t ∧ PeepholeSourceAtChunk linked runtime atChunk prefixLength := by
   have activePair := paired
@@ -854,7 +860,7 @@ private theorem PeepholeReplay.source_prefix {linked : LinkedPeephole run coordi
         (by
           intro state index atErased moduleAt pc empty
           obtain ⟨_, atInstruction, candidate⟩ := coordinates.erased_source_opcode point.atRow empty
-          exact replay.erase atErased moduleAt point.atRow pc empty atInstruction candidate)
+          exact replay.erase atErased reached moduleAt point.atRow pc empty atInstruction candidate)
     rcases ready with terminator | ⟨first, rest, found⟩
     · exact ⟨count, atChunk, 0, path, pair, .inr ⟨_, _, _, moduleAt, point.atRow, following, bounded,
         .inl ⟨terminator, rfl⟩⟩⟩
@@ -867,7 +873,7 @@ private theorem PeepholeReplay.reachable_prefix {linked : LinkedPeephole run coo
     (reached : ProgramReachable runtime target t) (pair : PairedPeephole linked runtime s t) :
     BeforePairedStep (step runtime target) (PeepholeReachableAligned linked runtime)
       (instructionCount run.updated.blocks.val) t s := by
-  obtain ⟨beforeCount, atChunk, count, sourcePath, paired, boundary⟩ := replay.source_prefix pair
+  obtain ⟨beforeCount, atChunk, count, sourcePath, paired, boundary⟩ := replay.source_prefix pair reached
   cases count with
   | zero => exact ⟨0, t, Nat.zero_le _, .nil _, reached, beforeCount, atChunk, sourcePath,
       0, t, paired, boundary, .nil _⟩
