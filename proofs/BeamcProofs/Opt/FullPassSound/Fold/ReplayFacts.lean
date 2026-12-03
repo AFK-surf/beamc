@@ -6,6 +6,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.ReachableBranch
 import BeamcProofs.Opt.FullPassSound.Fold.ResultFacts
 import BeamcProofs.Opt.FullPassSound.Fold.ClearedOverflow
 import BeamcProofs.Opt.FullPassSound.Fold.RederiveUnknown
+import BeamcProofs.Opt.FullPassSound.Fold.RawOverflowFacts
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -71,9 +72,6 @@ structure FoldReplayLocalChecks (lowered : LinkedFold run source target) (runtim
     FoldedInstruction input.atom_table.deref final fi run.original (arithmeticInstruction op dst lhs rhs) new →
     opt.facts.Facts.val final fi dst = ok fact →
     ConstantFromFact dst fact new →
-    ((storedValueFact initial fi dst).getD .Any = .Any ∨
-      opt.util.BitSet.contains initial.accepted fi = ok true ∧
-        FactsCheckProofs.InstrOK input fi.val (arithmeticInstruction op dst lhs rhs) initial) ∧
     ∃ left right : Int64,
       (operand lowered.code.original.entry.params.val lhs).read state.frame.regs = some (.i64 left) ∧
       (operand lowered.code.original.entry.params.val rhs).read state.frame.regs = some (.i64 right)
@@ -108,6 +106,7 @@ structure FoldReplayFacts (lowered : LinkedFold run source target) (runtime : Ru
   transfers : RederiveTransfers (ReferenceSlotValues lowered.code.original runtime fi) input fi initial
   values : ValueFacts (ReferenceSlotValues lowered.code.original runtime fi) final.vals
   wellFormedFacts : FactRowsWellFormed final.vals
+  unknownOnOverflow : RawOverflowHasUnknownFact lowered.code.original runtime fi initial
 
 private theorem FoldReplayFacts.materialization {runtime : Runtime World} {lowered : LinkedFold run source target}
     (facts : FoldReplayFacts lowered runtime)
@@ -139,16 +138,38 @@ private theorem FoldReplayFacts.materialization {runtime : Runtime World} {lower
       MaterializationRep lowered.edit.original dst value := by
     by_cases raw : UncheckedRawArithmetic lowered.edit.original dst old
     · obtain ⟨op, lhs, rhs, rfl, typed⟩ := raw
-      obtain ⟨seed, left, right, readLeft, readRight⟩ :=
+      obtain ⟨left, right, readLeft, readRight⟩ :=
         facts.rawMaterialization reachable walk pc rowAt oldAt typed changed stored constant
       have useful : fact ≠ .Any := by
         intro same
         subst fact
         cases new <;> simp [ConstantFromFact] at constant
+      have atRow := (List.getElem?_eq_some_iff.mp rowAt).1
+      have fits := atRow.trans_le facts.rowFit
+      let number : U32 := UScalar.ofNatCore row.val (by simpa only [UScalarTy.U32_numBits_eq] using fits)
+      have numberVal : number.val = row.val := UScalar.ofNatCore_val_eq ..
+      let site : Licm.SourcePoint lowered.edit.original :=
+        ⟨number, block, by rwa [numberVal], column, (List.getElem?_eq_some_iff.mp oldAt).1.le⟩
+      have sitePc : site.pc lowered.edit.referenceBase = state.frame.point.pc := by
+        simpa only [Licm.SourcePoint.pc, site, numberVal] using pc.symm
+      have operands := reference_unchecked_raw_body typed actualCode
+      have leftScope : Gvn.ReferenceValueInScope lowered.code.original lhs state.frame.point.pc := by
+        rw [pc]
+        apply lowered.code.original.instruction_reads_scope facts.verified facts.codeFit facts.edgesFit
+          rowAt oldAt actualCode
+        rw [operands]
+        exact List.mem_cons_self
+      have rightScope : Gvn.ReferenceValueInScope lowered.code.original rhs state.frame.point.pc := by
+        rw [pc]
+        apply lowered.code.original.instruction_reads_scope facts.verified facts.codeFit facts.edgesFit
+          rowAt oldAt actualCode
+        rw [operands]
+        exact List.mem_cons_of_mem _ List.mem_cons_self
       exact rederived_raw_arithmetic_evaluates
         (lowered.original.symm ▸ run.sourceAt) rowAt oldAt facts.verified facts.codeFit facts.edgesFit
-        typed actualCode reachable walk pc readLeft readRight seed facts.transfers facts.initialValues
-        run.refined stored useful
+        typed actualCode reachable walk pc readLeft readRight
+        (facts.unknownOnOverflow reachable walk sitePc oldAt leftScope rightScope readLeft readRight)
+        facts.transfers facts.initialValues run.refined stored useful
     · have reads := facts.otherMaterialization reachable walk pc rowAt oldAt changed defined stored constant raw
       exact materialization_evaluates_from_reads actualCode reads guard facts.wellFormedFacts
         (fun used lookup read => reference_fold_operand_fact facts.verified facts.codeFit facts.edgesFit

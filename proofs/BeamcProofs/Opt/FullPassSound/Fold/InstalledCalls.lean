@@ -41,7 +41,8 @@ theorem installed_activation_export
   subst after
   obtain ⟨active, activeId, _, holdsBase, holdsProcess, holdsArgs⟩ :=
     installed_activation_entry (runtime := runtime) (fi := fi) (stack := directCallStack before mode)
-      installed atFunction stored (.root inside root) resolver link placed scopedEntry
+      installed atFunction stored (.root inside root) resolver link placed
+        (fun shapes => shapes.export_width named atFunction) scopedEntry
   refine ⟨active, ?_, holdsBase, holdsProcess, holdsArgs, rfl⟩
   rw [activeId]
   have exactId : UScalar.cast .U32 fi = id := by
@@ -54,16 +55,21 @@ theorem installed_activation_export
 arguments and checks the address-taken parameter facts of that same row. -/
 theorem installed_activation_closure
     {core : ssa.SsaProgram} {facts : opt.facts.Facts} {program : Program} {external : Exports}
-    {runtime : Runtime World} {before after : State World} {m id : Nat} {entry : LocalFunEntry}
+    {runtime : Runtime World} {before after : State World} {m id arity : Nat} {entry : LocalFunEntry}
     {args captures : List FullVal} {mode : CallMode}
     (built : CoreToFullSsa.program core external = some program)
     (indexed : ∀ {index : Nat} {f : ssa.SsaFunction}, core.functions.val[index]? = some f → f.id.val = index)
     (installed : StableInstalledFacts core facts)
     (resolved : program.funs m id = some entry)
+    (count : args.length = arity) (signature : entry.signature = ⟨arity, captures.length⟩)
     (entered : enterCall (before.charge runtime 1).2 ⟨m, entry.pc⟩ (args ++ captures) mode = .next [] after) :
     ∃ active : InstalledActivation core facts runtime program after,
       active.fi.val = id ∧ active.args = args ++ captures ∧ after.stack = directCallStack before mode := by
   obtain ⟨f, code, found, moduleAt, resolver, link, placed, root⟩ := fold_closure_code built indexed resolved
+  obtain ⟨actual, atActual, _, _, width, _⟩ := fold_linked_closure_declared built resolved
+  cases Option.some.inj (atActual.symm.trans found)
+  have argumentsFit : (args ++ captures).length = f.param_types.val.length := by
+    simpa only [List.length_append, count, signature] using width
   obtain ⟨table, stored, _⟩ := installed.rows found
   have inside := (List.getElem?_eq_some_iff.mp found).1
   let fi : Usize := UScalar.ofNatCore id (by scalar_tac)
@@ -75,7 +81,8 @@ theorem installed_activation_closure
   subst after
   obtain ⟨active, sameFn, _, _, _, sameArgs⟩ :=
     installed_activation_entry (runtime := runtime) (fi := fi) (stack := directCallStack charged mode)
-      installed found stored (.root inside root) resolver link placed seeds
+      installed found stored (.root inside root) resolver link placed
+        (fun shapes => argumentsFit.trans (shapes.parameters found code.entryRead).symm) seeds
   exact ⟨active, congrArg UScalar.val sameFn, sameArgs, by cases mode <;> rfl⟩
 
 /-- The original direct call form identifies the exact function-table
@@ -130,6 +137,7 @@ theorem InstalledActivation.enter_direct
     (atPc : site.pc active.base = before.frame.point.pc)
     (call : DirectSourceCall site id args)
     (resolved : (CoreToFullSsa.programLink core).callee id = some (callee, pc))
+    (argumentsFit : callee.param_types.val.length = args.val.length)
     (compiled : DirectCallCode (CoreToFullSsa.programLink core) id before.currentModule
       callee.mod_atom.val pc callee.fun_atom.val args.val.length
       (args.val.map (operand active.code.entry.params.val)) mode term)
@@ -151,12 +159,17 @@ theorem InstalledActivation.enter_direct
       exact fun {_ _} => ScopedFacts.enter_checked_call active.known scopes read atFunction stored (valid accepted)
     | false =>
       exact fun {_ _} => ScopedFacts.any (installed.downgraded atFunction stored accepted).1
+  have valuesFit : values.length = callee.param_types.val.length := by
+    have lengths := (List.mapM_eq_some_iff_forall₂.mp read).length_eq
+    rw [List.length_map] at lengths
+    exact lengths.symm.trans argumentsFit.symm
   have exactFrame := entered_call_frame entered
   subst after
   let fi : Usize := UScalar.ofNatCore id.val (by scalar_tac)
   obtain ⟨next, nextId, nextFn, nextBase, _, _⟩ :=
     installed_activation_entry (runtime := runtime) (fi := fi)
-      (stack := directCallStack charged mode) installed atFunction stored live resolver link placed seeds
+      (stack := directCallStack charged mode) installed atFunction stored live resolver link placed
+      (fun shapes => valuesFit.trans (shapes.parameters atFunction calleeCode.entryRead).symm) seeds
   exact ⟨next, congrArg UScalar.val nextId, nextFn, nextBase, by cases mode <;> rfl⟩
 
 private theorem InstalledActivation.checked_term

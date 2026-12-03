@@ -55,6 +55,7 @@ structure FoldReplayInput (linked : LinkedFold run source target) (runtime : Run
   known : ValueFacts (ReferenceSlotValues linked.code.original runtime fi) initial.vals
   ranges : FactsWellFormed initial
   smallLiterals : EncodableSmallLiterals linked.edit.original
+  unknownOnOverflow : RawOverflowHasUnknownFact linked.code.original runtime fi initial
 
 theorem FoldReplayInput.export_declared {linked : LinkedFold run source target} {runtime : Runtime World}
     (replay : FoldReplayInput linked runtime) {m n a pc : Nat} (found : source.exports m n a = .function pc) :
@@ -78,7 +79,7 @@ theorem FoldReplayInput.facts {linked : LinkedFold run source target} {runtime :
     exact small_literal_fits encoded
   obtain ⟨values, ranges⟩ := production_rederive_ranges linked.code.original
     (linked.original.symm ▸ run.sourceAt) literals transfers before.known before.ranges run.refined
-  exact ⟨before.checks, before.known, transfers, values, ranges.1⟩
+  exact ⟨before.checks, before.known, transfers, values, ranges.1, before.unknownOnOverflow⟩
 
 /-- The same checked source activation supplies both the operand facts
 and the executable-row evidence consumed by the Fold certificate. -/
@@ -98,11 +99,12 @@ theorem FoldReplayInput.of_checked_activations
     (float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial)
     (returned : CallDestinationFacts linked.code.original runtime fi initial.rets)
     (ranges : FactsWellFormed initial)
-    (smallLiterals : EncodableSmallLiterals linked.edit.original) :
+    (smallLiterals : EncodableSmallLiterals linked.edit.original)
+    (unknownOnOverflow : RawOverflowHasUnknownFact linked.code.original runtime fi initial) :
     FoldReplayInput linked runtime :=
   ⟨linkedExports, ⟨localChecks, linked.live_of_checked_activations checked initialStates rowsFit.le⟩,
     rowsFit, orderFit, transfers, float, returned, checked_activation_value_facts checked.tableAt initialStates,
-    ranges, smallLiterals⟩
+    ranges, smallLiterals, unknownOnOverflow⟩
 
 /-- The scalar prepass disables bitmap pruning and uses the table refined
 by the extracted local solver. Its materializer sees the proof produced
@@ -132,22 +134,32 @@ theorem FoldReplayInput.of_local_fixpoint
     (builtins : BifDestinationFacts linked.code.original runtime fi)
     (returned : CallDestinationFacts linked.code.original runtime fi installed.rets)
     (ranges : FactsWellFormed initial)
-    (smallLiterals : EncodableSmallLiterals linked.edit.original) :
+    (smallLiterals : EncodableSmallLiterals linked.edit.original)
+    (initialUnknown : RawOverflowHasUnknownFact linked.code.original runtime fi installed) :
     FoldReplayInput linked runtime := by
   have atFunction := linked.original.symm ▸ run.sourceAt
   have atEntry : linked.edit.original.blocks.val[0]? = some linked.code.original.entry := by
     simpa only [List.head?_eq_getElem?] using linked.code.original.entryRead
-  obtain ⟨_, _, before, same, _, _, _, returnsKept, _, _, _⟩ :=
+  obtain ⟨defs, candidate, before, same, definitions, validated, merged, returnsKept, _, _, seeds⟩ :=
     local_candidate_keeps_entry atFunction atEntry seedsFit solved
   subst before
-  refine ⟨linkedExports, ⟨localChecks, linked.live_without_pruning disabled⟩, rowsFit, orderFit, transfers, float,
-    ?_, local_fixpoint_seeded_values atFunction solved known seedsFit ?_, ranges, smallLiterals⟩
-  · rw [returnsKept]
-    exact returned
-  · intro candidate defs definitions validated seeds state process args callers reached history
-    exact local_candidate_activation localChecks.verified localChecks.codeFit rowsFit.le localChecks.edgesFit
+  have activation {candidate : alloc.vec.Vec witness.ValFact} {defs : alloc.vec.Vec opt.cfg.DefSite}
+      (definitions : opt.cfg.def_sites linked.edit.original = ok defs)
+      (validated : opt.fold.local_inductive linked.edit.original input.literals.deref defs.deref
+        candidate.deref installed.rets.deref = ok true)
+      (seeds : ∀ id ∈ linked.code.original.entry.params.val, ∃ seed learned,
+        opt.facts.Facts.val installed fi id = ok seed ∧
+        candidate.val[id.val]? = some learned ∧ opt.facts.leq seed learned = ok true)
+      {state : State World} {process : Process World} {args : List FullVal} {callers : List Continuation}
+      (reached : ProgramReachable runtime source state)
+      (history : ReachableReferenceRun linked.code.original.cfg runtime source process args callers state) :=
+    local_candidate_activation localChecks.verified localChecks.codeFit rowsFit.le localChecks.edgesFit
       linked.code.originalLink transfers builtins returned (candidateFloat definitions validated)
       known definitions validated seeds reached history
+  exact ⟨linkedExports, ⟨localChecks, linked.live_without_pruning disabled⟩, rowsFit, orderFit, transfers, float,
+    returnsKept.symm ▸ returned, local_fixpoint_seeded_values atFunction solved known seedsFit
+      (fun {_ _} definitions validated seeds => activation definitions validated seeds), ranges, smallLiterals,
+    initialUnknown.of_local_candidate (activation definitions validated seeds) validated merged⟩
 
 /-- Link the exact output of the extracted Fold invocation and carry its
 relocated exports into the next pass. The successful lowering covers

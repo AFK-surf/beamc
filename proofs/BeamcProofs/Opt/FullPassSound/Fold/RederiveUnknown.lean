@@ -118,9 +118,9 @@ theorem rederived_raw_arithmetic_evaluates {p : ssa.SsaProgram} {f : ssa.SsaFunc
     (pc : state.frame.point.pc = blockPc f base row + column)
     (leftRead : (operand code.entry.params.val lhs).read state.frame.regs = some (.i64 a))
     (rightRead : (operand code.entry.params.val rhs).read state.frame.regs = some (.i64 b))
-    (initialClaim : (storedValueFact before fi dst).getD .Any = .Any ∨
-      opt.util.BitSet.contains before.accepted fi = ok true ∧
-        FactsCheckProofs.InstrOK p fi.val (arithmeticInstruction op dst lhs rhs) before)
+    (initialUnknown : Prim.eval runtime state.currentModule state.process (.checkedI64 op) [.i64 a, .i64 b] =
+      .failed ⟨.error, .atom atomBadarith, .nil⟩ state.process [] →
+      (storedValueFact before fi dst).getD .Any = .Any)
     (transfers : RederiveTransfers (ReferenceSlotValues code runtime fi) p fi before)
     (known : ValueFacts (ReferenceSlotValues code runtime fi) before.vals)
     (run : opt.fold.rederive p fi before = ok after)
@@ -154,35 +154,10 @@ theorem rederived_raw_arithmetic_evaluates {p : ssa.SsaProgram} {f : ssa.SsaFunc
       (read : opt.facts.get table.deref rhs = ok fact) : FactsProofs.gamma fact (.int b.toInt) :=
     reference_operand_at_write verified fits edgesFit atRow atInstruction compiled sound stored reached history
       pc (List.mem_cons_of_mem _ List.mem_cons_self) rightRead read
-  have startUnknown : (storedValueFact before fi dst).getD .Any = .Any := by
-    rcases initialClaim with unknown | ⟨accepted, checked⟩
-    · exact unknown
-    cases stored : before.vals.val[fi.val]? with
-    | none => simp [storedValueFact, stored]
-    | some table =>
-      let left := FactsCheckProofs.getP table.val lhs
-      let right := FactsCheckProofs.getP table.val rhs
-      let claim := FactsCheckProofs.getP table.val dst
-      have leftGet : opt.facts.get table.deref lhs = ok left := by
-        rw [FactsCheckProofs.get_eq, FactsCheckProofs.deref_val]
-      have rightGet : opt.facts.get table.deref rhs = ok right := by
-        rw [FactsCheckProofs.get_eq, FactsCheckProofs.deref_val]
-      have claimGet : opt.facts.get table.deref dst = ok claim := by
-        rw [FactsCheckProofs.get_eq, FactsCheckProofs.deref_val]
-      have read : opt.facts.Facts.val before fi dst = ok claim := by
-        unfold opt.facts.Facts.val
-        rw [vector_index.mpr stored, bind_ok, claimGet]
-      rw [stored_fact_read read]
-      by_contra useful
-      obtain ⟨certified, test⟩ := checked_arithmetic_range checked accepted atFunction stored
-        leftGet rightGet claimGet useful
-      rw [checked_i64_eval_of_facts op a b test (leftSound known stored leftGet)
-        (rightSound known stored rightGet) runtime state.currentModule state.process] at failed
-      cases failed
   have defined : dst ∈ verifierDestinations (arithmeticInstruction op dst lhs rhs) := by
     cases op <;> exact List.mem_cons_self
   have kept := rederive_keeps_unknown atFunction atRow atInstruction defined
-    (verified_unique_destinations verified fits) transfers known startUnknown ?_ run
+    (verified_unique_destinations verified fits) transfers known (initialUnknown failed) ?_ run
   · rw [stored_fact_read finalRead] at kept
     exact kept
   · intro facts table learned destinations index fact sound stored transferred defines found output

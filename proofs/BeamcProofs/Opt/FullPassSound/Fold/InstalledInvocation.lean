@@ -55,9 +55,9 @@ theorem installed_closure_invocation {external : Exports} {before after : State 
     (called : ClosureInvocation runtime program.exports program.funs before closure args mode after) :
     InstalledInvocation core facts runtime program before term mode after := by
   cases called with
-  | localFunction _ _ resolved _ entered =>
+  | localFunction _ count resolved signature entered =>
     obtain ⟨active, _, _, stack⟩ :=
-      installed_activation_closure (runtime := runtime) built indexed installed resolved entered
+      installed_activation_closure (runtime := runtime) built indexed installed resolved count signature entered
     exact .entered active stack noBuiltin
   | exported _ imported =>
     exact installed_export_invocation built closed indexed installed (fun _ _ => noBuiltin) imported

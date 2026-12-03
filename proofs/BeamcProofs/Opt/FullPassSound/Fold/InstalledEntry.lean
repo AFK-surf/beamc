@@ -176,6 +176,36 @@ theorem fold_export_code {core : ssa.SsaProgram} {external : Exports} {program :
     obtain ⟨f, code, atFunction, moduleAt, resolver, link, placed⟩ := fold_named_entry_code built indexed located
     exact ⟨id, f, code, nameAt, atFunction, moduleAt, resolver, link, placed, FactRoot.exported declared⟩
 
+/-- The entry-slot widths enforced by the CoreSSA verifier and by the
+BEAM export-table validation before lifting. -/
+structure FoldEntryShapes (core : ssa.SsaProgram) : Prop where
+  parameters : ∀ {index : Nat} {f : ssa.SsaFunction} {entry : ssa.SsaBlock},
+    core.functions.val[index]? = some f → f.blocks.val.head? = some entry →
+    entry.params.val.length = f.param_types.val.length
+  exports : ∀ {m n a : U32} {id : ssa.FuncId} {f : ssa.SsaFunction},
+    (m, n, a, id) ∈ core.exports.val → core.functions.val[id.val]? = some f →
+    a.val = f.param_types.val.length
+
+theorem FoldEntryShapes.export_width
+    {core : ssa.SsaProgram} {program : Program} {f : ssa.SsaFunction}
+    {m n a pc : Nat} {id : ssa.FuncId} {code : ReferenceFunctionCode program f pc}
+    (shapes : FoldEntryShapes core)
+    (named : (CoreToFullSsa.programLink core).exportId m n a = some id)
+    (located : core.functions.val[id.val]? = some f) :
+    a = code.entry.params.val.length := by
+  rw [CoreToFullSsa.programLink_exportId] at named
+  obtain ⟨prior, declaration, later, contents, selected, _⟩ := List.findSome?_eq_some_iff.mp named
+  rcases declaration with ⟨moduleName, functionName, arity, entry⟩
+  dsimp only at selected
+  split at selected
+  · rename_i agrees
+    cases Option.some.inj selected
+    have member : (moduleName, functionName, arity, id) ∈ core.exports.val :=
+      contents.symm ▸ List.mem_append_right prior List.mem_cons_self
+    exact agrees.2.2.symm.trans ((shapes.exports member located).trans
+      (shapes.parameters located code.entryRead).symm)
+  · cases selected
+
 /-- A declared export seeds only its parameter slots, so initial facts are
 valid at the exact reachable entry without a separate runtime premise. -/
 theorem installed_export_root {core : ssa.SsaProgram} {external : Exports}
@@ -191,6 +221,7 @@ theorem installed_export_root {core : ssa.SsaProgram} {external : Exports}
       facts.vals.val[id.val]? = some table ∧ f.mod_atom.val = point.modAtom ∧
       code.resolve = (fun _ => none) ∧ code.link = CoreToFullSsa.programLink core ∧ InstalledCodePlacement core f point.pc ∧
       FactLive core facts id.val ∧
+      (CoreToFullSsa.programLink core).exportId call.modAtom call.funAtom call.args.length = some id ∧
       ScopedFacts code table.deref point.pc (State.initial point process call.args).frame.regs := by
   have lookup := entered
   unfold ExportedCall.entry at lookup
@@ -211,7 +242,7 @@ theorem installed_export_root {core : ssa.SsaProgram} {external : Exports}
       fun {_ _} => ScopedFacts.enter_exported_root built closed installed.exports
         entryPoint nameAt atFunction tableAt
     refine ⟨id, f, code, table, atFunction, tableAt, moduleAt, resolver, link, placed,
-      .root (List.getElem?_eq_some_iff.mp atFunction).1 root, ?_⟩
+      .root (List.getElem?_eq_some_iff.mp atFunction).1 root, nameAt, ?_⟩
     exact fun {_ _} => seedFacts
 
 end BeamcProofs.Opt.FullPassSound.Fold

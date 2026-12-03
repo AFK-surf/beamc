@@ -53,6 +53,8 @@ theorem FoldReplayInput.of_installed_facts {linked : LinkedFold run source targe
   exact ⟨closed, ⟨localChecks, linked.live_of_installed_activations installed cleanup.executable
     rowsFit.le indexed active⟩, rowsFit, orderFit, transfers, float, cleanup.returns.symm ▸ returned,
     cleanup.values (linked.installed_values installed closed indexed checks),
-    cleanup.well_formed ⟨installed.valsFit, installed.retsFit⟩, smallLiterals⟩
+    cleanup.well_formed ⟨installed.valsFit, installed.retsFit⟩, smallLiterals,
+    RawOverflowHasUnknownFact.of_installed linked.edit.sourceAt linked.edit.selected_locations.1
+      linked.code.originalResolve linked.code.originalLink indexed active cleanup⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

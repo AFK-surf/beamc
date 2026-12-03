@@ -46,6 +46,7 @@ structure InstalledActivation (core : ssa.SsaProgram) (facts : opt.facts.Facts)
   stored : facts.vals.val[fi.val]? = some table
   initial : Process World
   args : List FullVal
+  argumentWidth : FoldEntryShapes core → args.length = code.entry.params.val.length
   history : ReachableReferenceRun code.cfg runtime program initial args state.stack state
   checked : InstalledFrame core facts code fi table state
   returned : ssa.verify.verify_code fn = ok 0#u8 → instructionCount fn.blocks.val < 2 ^ 32 →
@@ -131,6 +132,7 @@ theorem installed_activation_entry {f : ssa.SsaFunction} {base : Nat} {fi : Usiz
     (stored : facts.vals.val[fi.val]? = some table) (live : FactLive core facts fi.val)
     (resolver : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink core)
     (placed : InstalledCodePlacement core f base)
+    (width : FoldEntryShapes core → args.length = code.entry.params.val.length)
     (seeds : ScopedFacts code table.deref base
       (State.initial ⟨f.mod_atom.val, base⟩ process args).frame.regs) :
     ∃ active : InstalledActivation core facts runtime program
@@ -144,7 +146,7 @@ theorem installed_activation_entry {f : ssa.SsaFunction} {base : Nat} {fi : Usiz
       obtain ⟨defs, ⟨check⟩⟩ := installed.accepted live located stored accepted
       exact .accepted check (CheckedActivation.entry (defs := defs) seeds stack)
   exact ⟨⟨fi, f, base, code, link, resolver, placed, located, live, table, stored,
-    process, args, .entry, checked, ScopedCallReturns.entry⟩, rfl, rfl, rfl, rfl, rfl⟩
+    process, args, width, .entry, checked, ScopedCallReturns.entry⟩, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem installed_activation_root {call : ExportedCall} {process : Process World}
     {external : Exports} {point : Point}
@@ -154,7 +156,7 @@ theorem installed_activation_root {call : ExportedCall} {process : Process World
     (installed : StableInstalledFacts core facts)
     (entered : call.entry program = some point) :
     Nonempty (InstalledActivation core facts runtime program (State.initial point process call.args)) := by
-  obtain ⟨id, f, code, table, atFunction, stored, modEq, resolver, link, placed, live, seeds⟩ :=
+  obtain ⟨id, f, code, table, atFunction, stored, modEq, resolver, link, placed, live, named, seeds⟩ :=
     installed_export_root (process := process) built closed indexed installed entered
   let fi : Usize := UScalar.ofNatCore id.val (by
     have inside := (List.getElem?_eq_some_iff.mp atFunction).1
@@ -165,7 +167,7 @@ theorem installed_activation_root {call : ExportedCall} {process : Process World
     rw [same]
     exact fun {_ _} => seeds
   obtain ⟨exactRoot, _⟩ := installed_activation_entry (runtime := runtime) (fi := fi) (stack := []) installed
-    atFunction stored live resolver link placed good
+    atFunction stored live resolver link placed (fun shapes => shapes.export_width named atFunction) good
   rw [same] at exactRoot
   exact ⟨exactRoot⟩
 

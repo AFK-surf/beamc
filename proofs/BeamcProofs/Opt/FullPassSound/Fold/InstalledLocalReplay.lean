@@ -92,13 +92,22 @@ theorem FoldReplayInput.of_installed_local_fixpoint {linked : LinkedFold run sou
     ⟨resetValues.symm ▸ cleanedRanges.1, resetReturns.symm ▸ cleanedRanges.2⟩
   have ranges := production_local_fixpoint_ranges linked.code.original
     (linked.original.symm ▸ run.sourceAt) smallLiterals inputRanges solved
+  have unknownCleaned : RawOverflowHasUnknownFact linked.code.original runtime fi cleaned :=
+    RawOverflowHasUnknownFact.of_installed linked.edit.sourceAt linked.edit.selected_locations.1
+      linked.code.originalResolve linked.code.originalLink indexed active cleanup
+  have unknownInput : RawOverflowHasUnknownFact linked.code.original runtime fi solverInput := by
+    intro state process args callers site op dst lhs rhs left right reached history atPc atInstruction
+      leftScope rightScope leftRead rightRead fails
+    unfold storedValueFact
+    rw [resetValues]
+    exact unknownCleaned reached history atPc atInstruction leftScope rightScope leftRead rightRead fails
   cases adopted
   · have same := local_fixpoint_rejected (linked.original.symm ▸ run.sourceAt) solved
     exact ⟨closed, ⟨localChecks, linked.live_without_pruning disabled⟩, rowsFit, orderFit, transfers, float,
-      same.symm ▸ returned, same.symm ▸ known, ranges, smallLiterals⟩
+      same.symm ▸ returned, same.symm ▸ known, ranges, smallLiterals, same.symm ▸ unknownInput⟩
   · exact FoldReplayInput.of_local_fixpoint solved disabled known
       (fun _ read => fact_lookup_ranges inputRanges.1 read)
-      candidateFloat closed localChecks rowsFit orderFit transfers float builtins returned ranges smallLiterals
+      candidateFloat closed localChecks rowsFit orderFit transfers float builtins returned ranges smallLiterals unknownInput
 
 /-- The table consumed by an actual Fold execution is either the cleaned
 installed table or the result of the local solver with bitmap pruning disabled. -/

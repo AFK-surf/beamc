@@ -106,7 +106,7 @@ theorem InstalledExecution.direct_instruction
   let active := execution.active
   have link := compiled
   rw [active.codeLink] at link
-  obtain ⟨fn, pc, atFn, _, shape⟩ := checked_direct_instruction_code link
+  obtain ⟨fn, pc, atFn, width, shape⟩ := checked_direct_instruction_code link
   have moduleAt : before.currentModule = active.fn.mod_atom.val := active.history.run.functionRun.inModule
   have scopes : ∀ id ∈ args.val, ReferenceValueInScope active.code id before.frame.point.pc := by
     intro id member
@@ -117,7 +117,7 @@ theorem InstalledExecution.direct_instruction
     exact List.mem_map_of_mem member
   rw [← moduleAt] at shape
   obtain ⟨calleeFrame, sameId, _, _, stack⟩ :=
-    active.enter_direct built indexed installed atPc (.instruction atCall) atFn shape scopes takes
+    active.enter_direct built indexed installed atPc (.instruction atCall) atFn width shape scopes takes
   have saved := execution.callers.save_direct active checks.verified checks.fits checks.rows checks.edgesFit
     reached atPc atCall read shape.mode (shape.not_builtin built atFn (List.length_map _))
   exact ⟨⟨calleeFrame, by rw [sameId, stack]; exact saved⟩⟩
@@ -141,7 +141,7 @@ theorem InstalledExecution.direct_tail
   let active := execution.active
   have link := compiled
   rw [active.codeLink, active.codeResolve, atCall] at link
-  obtain ⟨fn, pc, atFn, _, shape⟩ := checked_direct_tail_code link
+  obtain ⟨fn, pc, atFn, width, shape⟩ := checked_direct_tail_code link
   have moduleAt : before.currentModule = active.fn.mod_atom.val := active.history.run.functionRun.inModule
   have scopes : ∀ id ∈ args.val, ReferenceValueInScope active.code id before.frame.point.pc := by
     intro id member
@@ -151,7 +151,7 @@ theorem InstalledExecution.direct_tail
     exact List.mem_map_of_mem member
   rw [← moduleAt] at shape
   obtain ⟨calleeFrame, sameId, _, _, stack⟩ :=
-    active.enter_direct built indexed installed atPc (.tail atEnd atCall) atFn shape scopes takes
+    active.enter_direct built indexed installed atPc (.tail atEnd atCall) atFn width shape scopes takes
   have inside := (List.getElem?_eq_some_iff.mp (direct_callee_table_row atFn)).1
   have pending := execution.callers.tail (callee := callee.val)
     (fun {_} result {_ _} => active.direct_tail_contract installed atPc atCall inside result)
