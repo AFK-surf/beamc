@@ -95,39 +95,53 @@ private theorem rederive_keeps_unknown {realized : Nat → Nat → FullVal → P
       simpa only [holds, untouched dst notParameter] using sound
   exact (production_rederive_keep transfers known unknown invariant run).2.1
 
-/-- The final table cannot supply a Fold constant for a reachable
-unchecked raw arithmetic overflow. An accepted claim and every subsequent
-production rederivation must both leave this destination unknown. -/
-theorem rederive_overflow_unknown {p : ssa.SsaProgram} {f : ssa.SsaFunction} {fi : Usize}
+/-- Unchecked raw arithmetic with a materializable final fact has a
+successful reference evaluation. An overflow would keep its initial and
+rederived destination facts unknown. -/
+theorem rederived_raw_arithmetic_evaluates {p : ssa.SsaProgram} {f : ssa.SsaFunction} {fi : Usize}
     {program : Program} {base row column : Nat} {block : ssa.SsaBlock}
     {code : ReferenceFunctionCode program f base} {runtime : Runtime World}
-    {state : State World} {process afterFailure : Process World} {args : List FullVal}
+    {state : State World} {process : Process World} {args : List FullVal} {body : PrimBlock}
     {callers : List Continuation} {op : I64Op} {dst lhs rhs : ssa.ValId}
-    {a b : Int64} {raised : Exception} {trace : Trace} {before after : opt.facts.Facts}
+    {a b : Int64} {before after : opt.facts.Facts}
     (atFunction : p.functions.val[fi.val]? = some f)
     (atRow : f.blocks.val[row]? = some block)
     (atInstruction : block.instrs.val[column]? = some (arithmeticInstruction op dst lhs rhs))
     (verified : ssa.verify.verify_code f = ok 0#u8)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ g, ssa.verify.build_segments f = ok g → g.slist.val.length < 2 ^ 32)
+    (typed : f.val_types.val[dst.val]? = some .I64)
     (compiled : Extracted.CoreToFullSsa.instr f base code.entry.params.val
-      (arithmeticInstruction op dst lhs rhs) code.link = some (.prim
-        ⟨.checkedI64 op, [operand code.entry.params.val lhs, operand code.entry.params.val rhs],
-          [slot code.entry.params.val dst], none⟩))
+      (arithmeticInstruction op dst lhs rhs) code.link = some (.prim body))
     (reached : ProgramReachable runtime program state)
     (history : ReachableReferenceRun code.cfg runtime program process args callers state)
     (pc : state.frame.point.pc = blockPc f base row + column)
     (leftRead : (operand code.entry.params.val lhs).read state.frame.regs = some (.i64 a))
     (rightRead : (operand code.entry.params.val rhs).read state.frame.regs = some (.i64 b))
-    (failed : Prim.eval runtime state.currentModule state.process (.checkedI64 op) [.i64 a, .i64 b] =
-      .failed raised afterFailure trace)
-    (accepted : opt.util.BitSet.contains before.accepted fi = ok true)
-    (checked : FactsCheckProofs.InstrOK p fi.val (arithmeticInstruction op dst lhs rhs) before)
+    (initialClaim : (storedValueFact before fi dst).getD .Any = .Any ∨
+      opt.util.BitSet.contains before.accepted fi = ok true ∧
+        FactsCheckProofs.InstrOK p fi.val (arithmeticInstruction op dst lhs rhs) before)
     (transfers : RederiveTransfers (ReferenceSlotValues code runtime fi) p fi before)
     (known : ValueFacts (ReferenceSlotValues code runtime fi) before.vals)
     (run : opt.fold.rederive p fi before = ok after)
-    {claimed : witness.ValFact} (finalRead : opt.facts.Facts.val after fi dst = ok claimed) :
-    claimed = .Any := by
+    {claimed : witness.ValFact} (finalRead : opt.facts.Facts.val after fi dst = ok claimed)
+    (useful : claimed ≠ .Any) :
+    ∃ operands value, body.args.mapM (Operand.read state.frame.regs) = some operands ∧
+      body.op.eval runtime state.currentModule state.process operands = .values [value] state.process [] ∧
+      MaterializationRep f dst value := by
+  cases Block.prim.inj (reference_unchecked_raw_body typed compiled)
+  by_cases fitsRaw : Int64.minValue.toInt ≤ op.eval a.toInt b.toInt ∧
+      op.eval a.toInt b.toInt ≤ Int64.maxValue.toInt
+  · refine ⟨[.i64 a, .i64 b], .i64 (Int64.ofInt (op.eval a.toInt b.toInt)), ?_, ?_, typed⟩
+    · simp [leftRead, rightRead]
+    change (if _ then _ else _) = _
+    rw [ite_eq_left fitsRaw]
+  have failed : Prim.eval runtime state.currentModule state.process (.checkedI64 op) [.i64 a, .i64 b] =
+      .failed ⟨.error, .atom atomBadarith, .nil⟩ state.process [] := by
+    change (if _ then _ else _) = _
+    rw [ite_eq_right fitsRaw]
+  exfalso
+  apply useful
   have leftSound {facts : opt.facts.Facts} {table : TransferOutputs} {fact : witness.ValFact}
       (sound : ValueFacts (ReferenceSlotValues code runtime fi) facts.vals)
       (stored : facts.vals.val[fi.val]? = some table)
@@ -141,6 +155,8 @@ theorem rederive_overflow_unknown {p : ssa.SsaProgram} {f : ssa.SsaFunction} {fi
     reference_operand_at_write verified fits edgesFit atRow atInstruction compiled sound stored reached history
       pc (List.mem_cons_of_mem _ List.mem_cons_self) rightRead read
   have startUnknown : (storedValueFact before fi dst).getD .Any = .Any := by
+    rcases initialClaim with unknown | ⟨accepted, checked⟩
+    · exact unknown
     cases stored : before.vals.val[fi.val]? with
     | none => simp [storedValueFact, stored]
     | some table =>

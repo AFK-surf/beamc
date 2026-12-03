@@ -192,6 +192,30 @@ private theorem reference_instruction_transfer {initial : opt.facts.Facts}
     | cases Result.ok_injective run
       cases member
 
+/-- The reference writes and incoming edges justify each actual transfer. -/
+theorem reference_rederive_transfers {initial : opt.facts.Facts}
+    (functionAt : p.functions.val[fi.val]? = some f)
+    (link : code.link = CoreToFullSsa.programLink p)
+    (checked : ssa.verify.verify_code f = ok 0#u8)
+    (fit : instructionCount f.blocks.val < 2 ^ 32)
+    (rowFit : f.blocks.val.length < 2 ^ 32)
+    (edgeFit : ∀ g, ssa.verify.build_segments f = ok g → g.slist.val.length < 2 ^ 32)
+    (orderFit : ∀ cfg, opt.cfg.build f = ok cfg → cfg.rpo.val.length < 2 ^ 32)
+    (valid : ReferenceTransferInput code runtime fi p)
+    (builtins : BifDestinationFacts code runtime fi)
+    (float : FoldFloatTestsAreBoxed code runtime p fi initial)
+    (returned : CallDestinationFacts code runtime fi initial.rets) :
+    RederiveTransfers (ReferenceSlotValues code runtime fi) p fi initial := by
+  constructor
+  · intro original row block start found atRow atTable
+    cases Option.some.inj (found.symm.trans functionAt)
+    exact @reference_instruction_transfer _ p program f fi base code runtime initial row block start
+      link checked fit edgeFit valid builtins float returned atRow atTable
+  · intro original graph defs edges row block found built definitions predecessors nonentry atRow
+    cases Option.some.inj (found.symm.trans functionAt)
+    exact @reference_parameter_transfer _ program f base code runtime fi graph row block defs edges checked
+      fit rowFit edgeFit built (orderFit graph built) definitions predecessors nonentry atRow
+
 /-- Discharge the production rederivation from source writes, actual incoming
 edges and the caller's initial return table. -/
 theorem reference_rederive {initial final : opt.facts.Facts}
@@ -208,21 +232,8 @@ theorem reference_rederive {initial final : opt.facts.Facts}
     (returned : CallDestinationFacts code runtime fi initial.rets)
     (known : ValueFacts (ReferenceSlotValues code runtime fi) initial.vals)
     (run : opt.fold.rederive p fi initial = ok final) :
-    ValueFacts (ReferenceSlotValues code runtime fi) final.vals := by
-  have transfers : RederiveTransfers (ReferenceSlotValues code runtime fi) p fi initial := by
-    constructor
-    · intro original row block start found atRow atTable
-      cases Option.some.inj (found.symm.trans functionAt)
-      have localProof : InstructionTransfer (ReferenceSlotValues code runtime fi)
-          fi f p.literals block.instrs start initial.rets :=
-        @reference_instruction_transfer _ p program f fi base code runtime initial row block start
-          link checked fit edgeFit valid builtins float returned atRow atTable
-      exact @localProof
-    · intro original graph defs edges row block found built definitions predecessors nonentry atRow
-      cases Option.some.inj (found.symm.trans functionAt)
-      exact @reference_parameter_transfer _ program f base code runtime fi graph row block defs edges checked
-        fit rowFit edgeFit built (orderFit graph built) definitions predecessors nonentry atRow
-  obtain ⟨result, _, _, _⟩ := production_rederive transfers known run
-  exact @result
+    ValueFacts (ReferenceSlotValues code runtime fi) final.vals :=
+  (production_rederive (reference_rederive_transfers functionAt link checked fit rowFit edgeFit orderFit
+    valid builtins float returned) known run).1
 
 end BeamcProofs.Opt.FullPassSound.Fold

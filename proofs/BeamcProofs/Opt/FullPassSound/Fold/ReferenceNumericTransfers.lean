@@ -67,6 +67,22 @@ private theorem reference_arithmetic_body {link : CoreToFullSsa.Link} {entry : L
   refine ⟨exit, (Option.some.inj next).symm.trans ?_⟩
   cases op <;> rfl
 
+/-- An unchecked source instruction lowers to the checked raw reference
+operation with no local failure continuation. -/
+theorem reference_unchecked_raw_body {link : CoreToFullSsa.Link} {entry : List ssa.ValId}
+    {op : I64Op} {actual : Block}
+    (typed : f.val_types.val[dst.val]? = some .I64)
+    (lowered : CoreToFullSsa.instr f base entry (arithmeticInstruction op dst lhs rhs) link = some actual) :
+    actual = .prim ⟨.checkedI64 op, [operand entry lhs, operand entry rhs], [slot entry dst], none⟩ := by
+  have calculation : (coreLowering% arith) f base entry op dst lhs rhs none = some actual := by
+    cases op <;> exact lowered
+  unfoldCoreLowering arith at calculation
+  have isRaw : (coreLowering% isI64) f dst = true := by
+    change (match f.val_types.val[dst.val]? with | some .I64 => true | _ => false) = _
+    rw [typed]
+  simp only [isRaw, ↓reduceIte] at calculation
+  exact (Option.some.inj calculation).symm
+
 /-- The boxed operation being materialized uses the source boxed operands
 and writes the mathematical result. Its old continuation is unused. -/
 theorem boxed_arithmetic_materialization {link : CoreToFullSsa.Link} {entry : List ssa.ValId}

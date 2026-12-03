@@ -18,7 +18,7 @@ variable {input output : ssa.SsaProgram} {fi : Usize}
 
 /-- Validate the tables consumed by Fold against its actual input and
 rederive the value facts used by the row sweep. -/
-theorem LinkedFold.rederived_values (linked : LinkedFold run source target)
+theorem LinkedFold.rederive_transfers (linked : LinkedFold run source target)
     (runtime : Runtime World)
     (verified : ssa.verify.verify_code linked.edit.original = ok 0#u8)
     (codeFit : instructionCount linked.edit.original.blocks.val < 2 ^ 32)
@@ -28,11 +28,10 @@ theorem LinkedFold.rederived_values (linked : LinkedFold run source target)
     (transfers : ReferenceTransferInput linked.code.original runtime fi input)
     (builtins : BifDestinationFacts linked.code.original runtime fi)
     (float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial)
-    (returned : CallDestinationFacts linked.code.original runtime fi initial.rets)
-    (known : ValueFacts (ReferenceSlotValues linked.code.original runtime fi) initial.vals) :
-    ValueFacts (ReferenceSlotValues linked.code.original runtime fi) final.vals :=
-  reference_rederive (linked.original.symm ▸ run.sourceAt) linked.code.originalLink verified codeFit
-    rowFit edgesFit orderFit transfers builtins float returned known run.refined
+    (returned : CallDestinationFacts linked.code.original runtime fi initial.rets) :
+    RederiveTransfers (ReferenceSlotValues linked.code.original runtime fi) input fi initial :=
+  reference_rederive_transfers (linked.original.symm ▸ run.sourceAt) linked.code.originalLink verified codeFit
+    rowFit edgesFit orderFit transfers builtins float returned
 
 structure FoldReplayInput (linked : LinkedFold run source target) (runtime : Runtime World) : Prop where
   checks : FoldReplayChecks linked runtime
@@ -45,10 +44,11 @@ structure FoldReplayInput (linked : LinkedFold run source target) (runtime : Run
 
 theorem FoldReplayInput.facts {linked : LinkedFold run source target} {runtime : Runtime World}
     (before : FoldReplayInput linked runtime) (builtins : BifDestinationFacts linked.code.original runtime fi) :
-    FoldReplayFacts linked runtime :=
-  ⟨before.checks, linked.rederived_values runtime before.checks.verified before.checks.codeFit
+    FoldReplayFacts linked runtime := by
+  have transfers := linked.rederive_transfers runtime before.checks.verified before.checks.codeFit
     before.rowsFit before.checks.edgesFit before.orderFit before.transfers builtins
-    before.float before.returned before.known⟩
+    before.float before.returned
+  exact ⟨before.checks, before.known, transfers, (production_rederive transfers before.known run.refined).1⟩
 
 /-- Link the exact output of the extracted Fold invocation and carry its
 relocated exports into the next pass. The successful lowering covers
