@@ -184,7 +184,12 @@ theorem LinkedPeephole.retained_branch_steps
     (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
     (fixed : ∀ (index : Nat) (representative : ssa.ValId), run.rawSubstitution.val[index]? = some representative →
       replacementId run.rawSubstitution.slice representative = representative) :
-    StepAgreement coordinates.layout omitted masks (step runtime source s) (step runtime target t) := by
+    StepAgreement coordinates.layout omitted masks (step runtime source s) (step runtime target t) ∧
+    ∀ {trace : Trace} {after next : State World},
+      step runtime source s = .next trace after → step runtime target t = .next trace next →
+      ∃ writes, (after.frame.point.pc, writes) ∈ controlSuccessors s.frame.point.pc [] (.condBr condition yes no) ∧
+        RegisterEffect s.frame.regs after.frame.regs writes ∧ RegisterEffect t.frame.regs next.frame.regs writes ∧
+        s.stack = after.stack ∧ s.currentModule = after.currentModule ∧ next.stack = t.stack := by
   obtain ⟨original, snapshot, scanned, loaded, moved⟩ := linked.terminator rowAt
   obtain ⟨actual, sourceAt, translated⟩ := linked.original.terminator_at rowAt
   have exactActual := Option.some.inj (translated.symm.trans lowered)
@@ -195,10 +200,27 @@ theorem LinkedPeephole.retained_branch_steps
   have current : s.currentModule = run.original.mod_atom.val := history.functionRun.inModule
   have targetPc := congrArg Point.pc same.point
   change t.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at targetPc
-  rw [step, step, current, atPc, loaded, same.moduleAtom, targetPc, current, atPc, moved]
-  rw [← current]
-  refine same.conditional (a := source) (b := target) runtime condition yes no _ ?_ ?_
-  · intro pc arm
+  let rewrite := selectedOperandRewrite linked.original.entry.params.val run.resolved snapshot
+  let relocate (edge : Edge) : Edge := ⟨coordinates.layout s.currentModule edge.target,
+    edge.arguments.map (fun pair => (pair.1, rewrite pair.2))⟩
+  have scannedSound : SnapshotResolves run.resolved snapshot := by
+    intro table found
+    obtain ⟨after, stage, rfl⟩ := scanned table found
+    exact stage.snapshot_resolves verified fits tableFit within fixed _ rfl
+  have reads (arg : Operand) (belongs : arg ∈ controlOperands (.condBr condition yes no)) :
+      (rewrite arg).read t.frame.regs = arg.read s.frame.regs :=
+    scope.terminator_reads scannedSound verified fits edgesFit rowAt atPc lowered belongs
+  have takes : step runtime source s = execTerm runtime source s (.condBr condition yes no) := by
+    rw [step, current, atPc, loaded]
+    rfl
+  have movedStep : step runtime target t = execTerm runtime target t
+      (.condBr (rewrite condition) (relocate yes) (relocate no)) := by
+    rw [step, same.moduleAtom, targetPc, current, atPc, moved, ← current]
+    rfl
+  constructor
+  · rw [takes, movedStep]
+    refine same.conditional (a := source) (b := target) runtime condition yes no rewrite ?_ reads
+    intro pc arm
     have jumps : ∃ writes, (pc, writes) ∈ controlSuccessors s.frame.point.pc [] (.condBr condition yes no) := by
       rcases arm with rfl | rfl
       · exact ⟨_, List.mem_cons_self⟩
@@ -206,12 +228,30 @@ theorem LinkedPeephole.retained_branch_steps
     obtain ⟨writes, placed⟩ := jumps
     obtain ⟨targetId, _, next, got, address, _⟩ := lowered_terminator_transfer lowered placed
     exact paired_exit_direction coordinates rowAt (Nat.le_refl _) same current atPc ⟨targetId, next, got, address⟩
-  · intro arg belongs
-    have scannedSound : SnapshotResolves run.resolved snapshot := by
-      intro table found
-      obtain ⟨after, stage, rfl⟩ := scanned table found
-      exact stage.snapshot_resolves verified fits tableFit within fixed _ rfl
-    exact scope.terminator_reads scannedSound verified fits edgesFit rowAt atPc lowered belongs
+  · intro trace after next ran movedRan
+    rw [takes] at ran
+    rw [movedStep] at movedRan
+    have first := local_conditional runtime source s condition yes no
+    rw [ran] at first
+    have second := local_conditional runtime target t (rewrite condition) (relocate yes) (relocate no)
+    rw [movedRan] at second
+    have conditionAt := reads condition (by simp [controlOperands])
+    simp only [execTerm] at ran
+    simp only [execTerm, conditionAt] at movedRan
+    split at ran <;> try cases ran
+    rename_i test read
+    rw [read] at movedRan
+    let selected := if test then yes else no
+    have ranEdge : execEdge runtime s selected = .next trace after := ran
+    have ranTarget : execEdge runtime t (relocate selected) = .next trace next := by
+      cases test <;> exact movedRan
+    obtain ⟨pc, written⟩ := execEdge_effect runtime s selected ranEdge
+    have targetWrites := (execEdge_effect runtime t (relocate selected) ranTarget).2
+    have sameSlots : (relocate selected).arguments.map Prod.fst = selected.arguments.map Prod.fst := by
+      simp [relocate, List.map_map, Function.comp_def]
+    rw [sameSlots] at targetWrites
+    refine ⟨selected.arguments.map Prod.fst, ?_, written, targetWrites, first.1, first.2, second.1.symm⟩
+    cases test <;> simp [selected, controlSuccessors, pc]
 
 /-- A matched production return reads the same ordered value list in
 both activations. -/

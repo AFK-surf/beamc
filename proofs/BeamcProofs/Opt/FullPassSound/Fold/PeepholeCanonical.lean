@@ -393,7 +393,7 @@ theorem PeepholeCallers.restore
         exact keep slot inWrites
       exact (same.frame.registers slot kept).symm
     · rw [atPc]
-      exact separate
+      exact fun id available _ overwritten => separate id available overwritten
 
 /-- Return events and resumed states agree, including returns through
 a call saved in the selected function. -/
@@ -509,6 +509,19 @@ theorem selected_at_coordinate {state : State World}
     omega
   exact selected_at_source_pc active moduleAt lower upper
 
+theorem ReplacementActivation.ne_selected_of_other
+    {linked : LinkedPeephole run coordinates source target external} {state : State World}
+    (active positioned : ReplacementActivation run.replacement source target runtime state)
+    (away : positioned.start ≠ ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩) :
+    active.start ≠ ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩ := by
+  intro selected
+  obtain ⟨_, _, _, history, _, _⟩ := linked.selected_activation active selected
+  have inside := history.functionRun.inFunction linked.original.closed
+  change run.replacement.referenceBase ≤ state.frame.point.pc ∧
+    state.frame.point.pc < run.replacement.referenceBase + linked.original.compiled.size at inside
+  rw [← linked.original.end_pc] at inside
+  exact away (selected_at_source_pc positioned history.functionRun.inModule inside.1 inside.2)
+
 /-- The paired source state at a selected instruction carries the active
 function history needed to replay that particular production chunk. -/
 theorem PairedPeephole.history_at {linked : LinkedPeephole run coordinates source target external}
@@ -619,6 +632,80 @@ theorem PairedPeephole.replay_tail
   exact linked.retained_tail_steps rowAt lowered modeAt verified codeFit edgesFit reachable history pc
     same (registers selected) tableFit within fixed post (callers.match_return rowsFit same)
 
+theorem PairedPeephole.replay_branch
+    {linked : LinkedPeephole run coordinates source target external} {before compared : State World}
+    (paired : PairedPeephole linked runtime before compared)
+    {row : U32} {block : ssa.SsaBlock} {condition : Operand} {yes no : Edge}
+    (moduleAt : before.currentModule = run.original.mod_atom.val)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + block.instrs.val.length)
+    (lowered : CoreToFullSsa.term run.original run.replacement.referenceBase linked.original.entry.params.val
+      linked.original.resolve block.term linked.original.link = some (.condBr condition yes no))
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (rowsFit : run.original.blocks.val.length < 2 ^ 32)
+    (edgesFit : ∀ g, ssa.verify.build_segments run.original = ok g → g.slist.val.length < 2 ^ 32)
+    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (fixed : ∀ (index : Nat) (representative : ssa.ValId), run.rawSubstitution.val[index]? = some representative →
+      replacementId run.rawSubstitution.slice representative = representative)
+    (separate : ∀ {trace : Trace} {after : State World} {writes : List Nat},
+      step runtime source before = .next trace after →
+      (after.frame.point.pc, writes) ∈ controlSuccessors before.frame.point.pc [] (.condBr condition yes no) →
+      ∀ id, ReferenceValueInScope linked.original id before.frame.point.pc →
+        ReferenceValueInScope linked.original id after.frame.point.pc →
+        slot linked.original.entry.params.val (replacementId run.resolved id) ∈ writes →
+        slot linked.original.entry.params.val id ∈ writes) :
+    MatchedMachineResult (fun s t => ProgramReachable runtime source s → PairedPeephole linked runtime s t)
+      (step runtime source before) (step runtime target compared) := by
+  obtain ⟨active, masks, reachable, callers, same, registers⟩ := paired
+  have selected := selected_at_coordinate active moduleAt rowAt (Nat.le_refl _) pc
+  obtain ⟨_, _, _, history, _, _⟩ := linked.selected_activation active selected
+  have within := run.raw_substitution_within verified codeFit
+  obtain ⟨matched, effects⟩ := linked.retained_branch_steps rowAt lowered verified codeFit edgesFit history pc same
+    (registers selected) tableFit within fixed
+  obtain ⟨blockTerm, loaded, translated⟩ := linked.original.terminator_at rowAt
+  have read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control (.condBr condition yes no)) := by
+    rw [moduleAt, pc, loaded, Option.some.inj (translated.symm.trans lowered)]
+  have localPoint : ssaLocalPoint source before = true := by simp [ssaLocalPoint, read, ssaLocalBlock]
+  refine matched.mapBoth ?_ ?_
+  · intro trace after next ran ranTarget agreed _
+    obtain ⟨writes, arm, sourceWrites, targetWrites, sourceStack, moduleSame, targetStack⟩ := effects ran ranTarget
+    let point : Licm.SourcePoint run.original := ⟨row, block, rowAt, block.instrs.val.length, Nat.le_refl _⟩
+    have pointAt : point.pc run.replacement.referenceBase = before.frame.point.pc := pc.symm
+    have edge : linked.original.cfg.edge (point.pc run.replacement.referenceBase) after.frame.point.pc writes := by
+      rw [pointAt]
+      have found := moduleAt ▸ read
+      simpa only [FunctionCfg.edge, ReferenceFunctionCode.cfg, FunctionCfg.ofProgram, found] using arm
+    obtain ⟨destination, _, targetBlock, targetAt, _, assignments⟩ := lowered_terminator_transfer lowered arm
+    have fixedWrites (id : ssa.ValId) (written : slot linked.original.entry.params.val id ∈ writes) :
+        replacementId run.resolved id = id := by
+      rw [assignments] at written
+      obtain ⟨param, member, equality⟩ := List.mem_map.mp written
+      have equal := slot_injective _ equality
+      exact equal ▸ run.parameter_alias_fixed targetAt verified codeFit tableFit within param member
+    have sameWrites (physical : Nat) (written : physical ∈ writes) :
+        next.frame.regs physical = after.frame.regs physical := by
+      have atParam := written
+      rw [assignments] at atParam
+      obtain ⟨id, member, rfl⟩ := List.mem_map.mp atParam
+      obtain ⟨_, _, _, _, _, _, numbered, collected, _⟩ := BeamcProofs.Ssa.verify_dom_checks run.original verified
+      have bounded := (Gvn.collect_defs_layout (Gvn.verifier_definition_nodes_fit numbered codeFit) collected).2
+        id (List.mem_flatMap.mpr ⟨targetBlock, List.mem_of_getElem? targetAt, List.mem_append_left _ member⟩)
+      have kept : linked.maskAt active.start (slot linked.original.entry.params.val id) = false := by
+        classical
+        simp [LinkedPeephole.maskAt, selected, LinkedPeephole.omittedRegister,
+          show ∃ value : ssa.ValId, value.val < run.original.val_types.val.length ∧
+            slot linked.original.entry.params.val value = slot linked.original.entry.params.val id ∧
+            replacementId run.resolved value = value from ⟨id, bounded, rfl, fixedWrites id written⟩]
+      exact (agreed.frame.registers _ kept).symm
+    have scope := ScopedRegisterAgreement.matched_writes rowsFit edge (pointAt.symm ▸ registers selected)
+      sourceWrites targetWrites sameWrites fixedWrites (fun id available valid moved =>
+        separate ran arm id (pointAt ▸ available) valid moved)
+    exact PairedPeephole.take_local active reachable callers (scopedStep_next.mpr ⟨ran, localPoint, sourceStack, moduleSame⟩)
+      targetStack agreed (fun _ => scope)
+  · intro trace after next blocked _ _
+    exact (Licm.reference_step_unblocked linked.sourceTranslation reachable blocked).elim
+
 /-- An unchanged activation uses the same call and return handling. Its
 caller reads the same physical operands, so a saved frame needs no aliases. -/
 theorem PairedPeephole.replay_unchanged_nonlocal
@@ -633,14 +720,7 @@ theorem PairedPeephole.replay_unchanged_nonlocal
     MatchedMachineResult (fun s t => ProgramReachable runtime source s → PairedPeephole linked runtime s t)
       (step runtime source before) (step runtime target compared) := by
   obtain ⟨active, masks, reachable, callers, same, registers⟩ := paired
-  have different : active.start ≠ ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩ := by
-    intro selected
-    obtain ⟨_, _, _, history, _, _⟩ := linked.selected_activation active selected
-    have inside := history.functionRun.inFunction linked.original.closed
-    change run.replacement.referenceBase ≤ before.frame.point.pc ∧
-      before.frame.point.pc < run.replacement.referenceBase + linked.original.compiled.size at inside
-    rw [← linked.original.end_pc] at inside
-    exact away (selected_at_source_pc positioned history.functionRun.inModule inside.1 inside.2)
+  have different := ReplacementActivation.ne_selected_of_other (linked := linked) active positioned away
   obtain ⟨body, loaded, position⟩ := active.location
   cases Option.some.inj (loaded.symm.trans read)
   have targetPc : compared.frame.point.pc = coordinates.layout before.currentModule before.frame.point.pc :=

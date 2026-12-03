@@ -175,7 +175,7 @@ private theorem activation_call_post {linked : LinkedReference edit source targe
   · intro process values a b trace _ returned _ registers
     exact return_to_caller (callee := {before with process}) saved returned registers
 
-private def LocalResult (state : State World) : TracedStep (State World) → Prop
+def LocalResult (state : State World) : TracedStep (State World) → Prop
   | .next _ after => state.stack = after.stack ∧ state.currentModule = after.currentModule
   | .blocked .. => False
   | _ => True
@@ -196,7 +196,7 @@ private theorem local_edge (runtime : Runtime World) (state : State World) (edge
   · exact True.intro
   · exact local_jump runtime (state.withRegs _) edge.target
 
-private theorem local_primitive (runtime : Runtime World) (state : State World)
+theorem local_primitive (runtime : Runtime World) (state : State World)
     (valid : NoReferenceHandlers state) (body : PrimBlock) :
     LocalResult state (execPrim runtime state body) := by
   unfold execPrim

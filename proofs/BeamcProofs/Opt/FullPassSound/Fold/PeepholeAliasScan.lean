@@ -486,27 +486,44 @@ theorem PeepholeRowEntry.keeps_alias {input output fi initial final}
     obtain ⟨_, instruction, _, passed, atInstruction, defines⟩ := reached.alias_origin id newAlias
     exact entry.keeps_instruction_alias atRow atInstruction reached passed positionAt defines aliasAt different verified fits
 
-private theorem entry_parameter_not_instruction_destination {f : ssa.SsaFunction}
-    {entry block : ssa.SsaBlock} {id : ssa.ValId} {instruction : ssa.SsaInstr}
+private theorem parameter_not_instruction_destination {f : ssa.SsaFunction}
+    {row other : Nat} {entry block : ssa.SsaBlock} {id : ssa.ValId} {instruction : ssa.SsaInstr}
     (accepted : ssa.verify.verify_code f = ok 0#u8)
     (fits : Gvn.instructionCount f.blocks.val < 2 ^ 32)
-    (entryRead : f.blocks.val.head? = some entry) (member : id ∈ entry.params.val)
-    (blockIn : block ∈ f.blocks.val) (instructionIn : instruction ∈ block.instrs.val) :
+    (entryRead : f.blocks.val[row]? = some entry) (member : id ∈ entry.params.val)
+    (blockRead : f.blocks.val[other]? = some block) (instructionIn : instruction ∈ block.instrs.val) :
     id ∉ verifierDestinations instruction := by
   intro written
-  cases rows : f.blocks.val with
-  | nil => simp [rows] at entryRead
-  | cons first later =>
-    have equals : first = entry := by simpa [rows] using entryRead
-    subst first
-    have unique := Gvn.verified_unique_destinations accepted fits
-    rw [rows, List.flatMap_cons, Gvn.verifierBlockDefinitions, List.append_assoc] at unique
-    apply List.disjoint_left.mp unique.disjoint member
-    rw [rows, List.mem_cons] at blockIn
-    rcases blockIn with rfl | laterBlock
-    · exact List.mem_append_left _ (List.mem_flatMap.mpr ⟨instruction, instructionIn, written⟩)
-    · exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨block, laterBlock,
-        List.mem_append_right _ (List.mem_flatMap.mpr ⟨instruction, instructionIn, written⟩)⟩)
+  have unique := List.nodup_flatMap.mp (Gvn.verified_unique_destinations accepted fits)
+  have defined : id ∈ block.instrs.val.flatMap verifierDestinations :=
+    List.mem_flatMap.mpr ⟨instruction, instructionIn, written⟩
+  obtain ⟨rowInside, rowAt⟩ := List.getElem?_eq_some_iff.mp entryRead
+  obtain ⟨otherInside, otherAt⟩ := List.getElem?_eq_some_iff.mp blockRead
+  have separated := List.pairwise_iff_getElem.mp unique.2
+  rcases Nat.lt_trichotomy row other with earlier | rfl | later
+  · exact separated row other rowInside otherInside earlier
+      (rowAt.symm ▸ List.mem_append_left _ member) (otherAt.symm ▸ List.mem_append_right _ defined)
+  · cases Option.some.inj (entryRead.symm.trans blockRead)
+    have inside := unique.1 entry (List.mem_of_getElem? entryRead)
+    exact List.disjoint_left.mp (List.Nodup.disjoint inside) member defined
+  · exact separated other row otherInside rowInside later
+      (otherAt.symm ▸ List.mem_append_right _ defined) (rowAt.symm ▸ List.mem_append_left _ member)
+
+/-- A block parameter is never the destination of a production alias
+assignment. This is true for entry parameters and loop-carried values. -/
+theorem PeepholeExecution.parameter_alias_fixed {input output fi initial final}
+    (run : PeepholeExecution input output fi initial final) {row : Nat} {block : ssa.SsaBlock}
+    (blockAt : run.original.blocks.val[row]? = some block)
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (codeFit : Gvn.instructionCount run.original.blocks.val < 2 ^ 32)
+    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length) :
+    ∀ id ∈ block.params.val, replacementId run.resolved id = id := by
+  intro id belongs
+  refine run.resolved_fixed_slot tableFit within (run.unchanged_alias_lookup id ?_)
+  intro candidate opcode inBlock inCode
+  obtain ⟨index, found⟩ := List.mem_iff_getElem?.mp inBlock
+  exact parameter_not_instruction_destination verified codeFit blockAt belongs found inCode
 
 /-- The production scan and resolver leave the selected activation's
 parameter slots fixed. The verifier excludes a second definition of one. -/
@@ -517,11 +534,9 @@ theorem PeepholeExecution.entry_alias_fixed {input output fi initial final}
     (codeFit : Gvn.instructionCount run.original.blocks.val < 2 ^ 32)
     (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
     (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length) :
-    ∀ id ∈ entry.params.val, replacementId run.resolved id = id := by
-  intro id belongs
-  refine run.resolved_fixed_slot tableFit within (run.unchanged_alias_lookup id ?_)
-  exact fun inBlock inInstruction =>
-    entry_parameter_not_instruction_destination verified codeFit entryRead belongs inBlock inInstruction
+    ∀ id ∈ entry.params.val, replacementId run.resolved id = id :=
+  run.parameter_alias_fixed (by simpa only [List.head?_eq_getElem?] using entryRead)
+    verified codeFit tableFit within
 
 private theorem identity_substitution_length {count : Usize} {aliases : alloc.vec.Vec ssa.ValId}
     (created : opt.rewrite.identity_subst count = ok aliases) :

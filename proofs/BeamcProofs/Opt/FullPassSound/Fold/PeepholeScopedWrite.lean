@@ -74,7 +74,7 @@ theorem ScopedRegisterAgreement.matched_writes {program : Program} {f : ssa.SsaF
     (writtenSource : RegisterEffect s s' writes) (writtenTarget : RegisterEffect t t' writes)
     (sameWrites : ∀ reg ∈ writes, t' reg = s' reg)
     (fixed : ∀ id, slot code.entry.params.val id ∈ writes → representative id = id)
-    (separation : ∀ id, ReferenceValueInScope code id (point.pc base) →
+    (separation : ∀ id, ReferenceValueInScope code id (point.pc base) → ReferenceValueInScope code id next →
       slot code.entry.params.val (representative id) ∈ writes → slot code.entry.params.val id ∈ writes) :
     ScopedRegisterAgreement code representative next s' t' := by
   apply old.transfer edge writtenSource.unchanged writtenTarget.unchanged
@@ -84,7 +84,7 @@ theorem ScopedRegisterAgreement.matched_writes {program : Program} {f : ssa.SsaF
     · exact reference_edge_writes_definition code rowsFit point edge write
     · exact write
     · rcases scope_before_or_written edge valid with prior | write
-      · exact separation id prior moved
+      · exact separation id prior valid moved
       · exact reference_edge_writes_definition code rowsFit point edge write
   rw [fixed id written]
   exact sameWrites _ written

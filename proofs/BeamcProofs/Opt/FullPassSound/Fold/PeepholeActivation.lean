@@ -90,4 +90,31 @@ theorem LinkedPeephole.unchanged_next (linked : LinkedPeephole run coordinates s
       coordinates.layout state.currentModule state.frame.point.pc + 1 :=
   activation.unchanged_next linked.source_interval different nextInFunction
 
+theorem LinkedPeephole.unchanged_direction (linked : LinkedPeephole run coordinates source target external)
+    {state : State World} (activation : ReplacementActivation run.replacement source target runtime state)
+    (different : activation.start ≠ ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩)
+    {next : Nat} (inside : activation.before.cfg.contains next) :
+    coordinates.layout state.currentModule next ≤ coordinates.layout state.currentModule state.frame.point.pc ↔
+      next ≤ state.frame.point.pc := by
+  have separates : activation.originalFunction.mod_atom.val ≠ run.original.mod_atom.val ∨
+      activation.base ≠ run.replacement.referenceBase := by
+    by_contra! equal
+    apply different
+    simp only [ReplacementActivation.start, equal.1, equal.2]
+  have current := activation.history.functionRun.inFunction activation.before.closed
+  change activation.base ≤ next ∧ next < activation.base + activation.before.compiled.size at inside
+  change activation.base ≤ state.frame.point.pc ∧
+    state.frame.point.pc < activation.base + activation.before.compiled.size at current
+  rw [← activation.before.end_pc] at inside current
+  have moduleAt : state.currentModule = activation.originalFunction.mod_atom.val :=
+    activation.history.functionRun.inModule
+  rw [moduleAt]
+  change Licm.rowLayout run.replacement coordinates.column activation.originalFunction.mod_atom.val next ≤
+    Licm.rowLayout run.replacement coordinates.column activation.originalFunction.mod_atom.val state.frame.point.pc ↔ _
+  rw [Licm.rowLayout.unchanged run.replacement coordinates.column linked.source_interval
+    activation.paired separates inside.1 inside.2,
+    Licm.rowLayout.unchanged run.replacement coordinates.column linked.source_interval
+    activation.paired separates current.1 current.2]
+  omega
+
 end BeamcProofs.Opt.FullPassSound.Fold
