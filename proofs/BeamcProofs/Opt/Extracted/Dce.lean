@@ -441,11 +441,14 @@ private theorem compact_live_blocks (live : opt.util.BitSet)
           omega
     · simp at hn
 
-/-- The actual Rust dead-block compactor either leaves the function alone or
-keeps exactly the blocks selected by the extracted traversal, in order. -/
-theorem remove_unreachable_output {source out : ssa.SsaFunction}
+/-- Expose the map-building run as well as the rows that consume the map. -/
+theorem remove_unreachable_indexed_output {source out : ssa.SsaFunction}
     (h : opt.rewrite.remove_unreachable source = ok out) :
-    out = source ∨ ∃ live mapping, opt.cfg.reachable_set source = ok live ∧
+    out = source ∨ ∃ live initial mapping next, opt.cfg.reachable_set source = ok live ∧
+      alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) source.blocks.len
+        0#u32 = ok initial ∧
+      opt.rewrite.remove_unreachable_loop0 live source.blocks.len initial 0#u32 0#usize =
+        ok (mapping, next) ∧
       out = { source with blocks := out.blocks } ∧
       List.Forall₂ (CompactedBlock source.blocks mapping)
         (liveIndices live source.blocks.val.length) out.blocks.val := by
@@ -453,9 +456,9 @@ theorem remove_unreachable_output {source out : ssa.SsaFunction}
   rw [bind_eq_ok] at h
   obtain ⟨live, hlive, h⟩ := h
   rw [bind_eq_ok] at h
-  obtain ⟨initial, _, h⟩ := h
+  obtain ⟨initial, initialized, h⟩ := h
   rw [bind_eq_ok] at h
-  obtain ⟨⟨mapping, next⟩, _, h⟩ := h
+  obtain ⟨⟨mapping, next⟩, indexed, h⟩ := h
   simp only [lift, bind_ok] at h
   change (if UScalar.cast .Usize next = source.blocks.len then ok source
     else Std.bind (opt.rewrite.remove_unreachable_loop1 live source.blocks.len mapping 0#usize
@@ -468,7 +471,21 @@ theorem remove_unreachable_output {source out : ssa.SsaFunction}
     rw [bind_eq_ok] at h
     obtain ⟨kept, hkept, h⟩ := h
     rw [← Result.ok_injective h]
-    exact .inr ⟨live, mapping, hlive, rfl, compact_live_blocks _ _ _ _ _ hkept⟩
+    exact .inr ⟨live, initial, mapping, next, hlive, initialized, indexed, rfl,
+      compact_live_blocks _ _ _ _ _ hkept⟩
+
+/-- The actual Rust dead-block compactor either leaves the function alone or
+keeps exactly the blocks selected by the extracted traversal, in order. -/
+theorem remove_unreachable_output {source out : ssa.SsaFunction}
+    (h : opt.rewrite.remove_unreachable source = ok out) :
+    out = source ∨ ∃ live mapping, opt.cfg.reachable_set source = ok live ∧
+      out = { source with blocks := out.blocks } ∧
+      List.Forall₂ (CompactedBlock source.blocks mapping)
+        (liveIndices live source.blocks.val.length) out.blocks.val := by
+  rcases remove_unreachable_indexed_output h with same |
+    ⟨live, _, mapping, _, traversal, _, _, frame, rows⟩
+  · exact .inl same
+  · exact .inr ⟨live, mapping, traversal, frame, rows⟩
 
 /-- A compaction retains precisely the reachable source indices, in order.
 The preserved block parameters, remapped instruction continuations, and
