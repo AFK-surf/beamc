@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeActivation
+import BeamcProofs.Opt.FullPassSound.Gvn.StepAgreement
 import BeamcProofs.Opt.FullPassSound.Stuttering
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -74,5 +75,47 @@ theorem PeepholeCoordinates.skip_empty (coordinates : PeepholeCoordinates run)
         · rw [same, nextPc, located, coordinates.next_address found atChunk]
           rfl
         · rwa [show column + (count + 1) = column + 1 + count by omega]
+
+/-- A successful erased primitive changes only the omitted source register
+and advances over a source column of zero relocated width. -/
+theorem PeepholeCoordinates.erased_primitive_step (coordinates : PeepholeCoordinates run)
+    {target : State World} {before : State World} {omitted : Nat → Bool}
+    {masks : List (Nat → Bool)} {row column dst : Nat} {block : ssa.SsaBlock}
+    {body : PrimBlock} {arguments : List FullVal} {value : FullVal}
+    (rowAt : run.original.blocks.val[row]? = some block)
+    (piece : (coordinates.chunks row)[column]? = some [])
+    (moduleAt : before.currentModule = run.original.mod_atom.val)
+    (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row + column)
+    (loaded : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.prim body))
+    (reads : body.args.mapM (Operand.read before.frame.regs) = some arguments)
+    (eval : body.op.eval runtime before.currentModule before.process arguments = .values [value] before.process [])
+    (writes : body.replacements = [dst])
+    (hidden : omitted dst = true)
+    (same : Gvn.StateAgreement coordinates.layout omitted masks before target) :
+    let after := before.advance.withRegs (before.frame.regs.write dst value)
+    step runtime source before = .next [] after ∧
+      Gvn.StateAgreement coordinates.layout omitted masks after target := by
+  dsimp only
+  constructor
+  · rw [step, loaded]
+    simp only [exec, execPrim, reads, eval, bindResults, writes]
+    rfl
+  · have targetPc := congrArg Point.pc same.point
+    change target.frame.point.pc = coordinates.layout before.currentModule before.frame.point.pc at targetPc
+    have collapsed : coordinates.layout before.currentModule (before.frame.point.pc + 1) =
+        target.frame.point.pc := by
+      rw [targetPc, moduleAt, pc, coordinates.next_address rowAt piece]
+      rfl
+    have placed := same.atPc (before.frame.point.pc + 1)
+    rw [collapsed] at placed
+    have registers : Gvn.RegistersAgree omitted (before.frame.regs.write dst value) target.frame.regs := by
+      intro slot kept
+      have different : dst ≠ slot := by
+        intro eq
+        subst slot
+        rw [hidden] at kept
+        cases kept
+      simpa only [RegFile.write, ite_eq_right different] using same.frame.registers slot kept
+    exact placed.withRegs registers
 
 end BeamcProofs.Opt.FullPassSound.Fold

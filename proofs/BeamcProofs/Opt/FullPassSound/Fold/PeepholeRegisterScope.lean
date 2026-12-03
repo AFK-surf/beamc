@@ -65,6 +65,22 @@ theorem ScopedRegisterAgreement.read {program : Program} {f : ssa.SsaFunction} {
   rw [rewrite_reference_operand]
   exact agreement id scope
 
+/-- A scan-time alias may name a slot introduced by Peephole. If final
+resolution identifies the same target register, it needs no source slot. -/
+theorem ScopedRegisterAgreement.read_resolved_alias
+    {program : Program} {f : ssa.SsaFunction} {base pc : Nat}
+    {code : ReferenceFunctionCode program f base} {resolved snapshot : Slice ssa.ValId}
+    {s t : RegFile} {id : ssa.ValId}
+    (agreement : ScopedRegisterAgreement code (replacementId resolved) pc s t)
+    (scope : ReferenceValueInScope code id pc)
+    (resolvedAlias : replacementId resolved (replacementId snapshot id) = replacementId resolved id) :
+    (selectedOperandRewrite code.entry.params.val resolved (some snapshot)
+      (operand code.entry.params.val id)).read t = (operand code.entry.params.val id).read s := by
+  change (rewriteReferenceOperand code.entry.params.val resolved
+    (rewriteReferenceOperand code.entry.params.val snapshot (operand code.entry.params.val id))).read t = _
+  rw [rewrite_reference_operand, rewrite_reference_operand, resolvedAlias]
+  exact agreement id scope
+
 /-- The two actual substitution tables agree with a scoped target frame:
 the scan-time alias changes the SSA name, and the final alias identifies
 the register in that frame. -/

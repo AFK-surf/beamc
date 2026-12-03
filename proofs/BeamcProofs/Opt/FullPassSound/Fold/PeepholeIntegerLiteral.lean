@@ -44,6 +44,52 @@ theorem LinkedPeephole.raw_integer_at (linked : LinkedPeephole run coordinates s
   have actual := lowers.symm.trans expected
   exact loaded.trans actual
 
+/-- The raw literals inserted before a specialized arithmetic operation
+run silently and initialize exactly the target slots assigned to them. -/
+theorem LinkedPeephole.integer_prefix_steps
+    (linked : LinkedPeephole run coordinates source target external)
+    {row column offset : Nat} {block : ssa.SsaBlock} {chunk : List ssa.SsaInstr}
+    (found : run.original.blocks.val[row]? = some block)
+    (piece : (coordinates.chunks row)[column]? = some chunk)
+    (constants : List (ssa.ValId × I64))
+    (emitted : ∀ {index entry}, constants[index]? = some entry →
+      chunk[offset + index]? = some (.ConstSmall entry.1 entry.2))
+    (typed : ∀ entry ∈ constants, run.updated.val_types.val[entry.1.val]? = some .I64)
+    (runtime : Runtime World) (state : State World)
+    (current : state.currentModule = run.updated.mod_atom.val)
+    (position : state.frame.point.pc =
+      blockPc run.updated run.replacement.referenceBase row + coordinates.column row column + offset) :
+    ∃ finish, Segment (step runtime target) state constants.length [] finish ∧
+      finish.frame.point.pc = state.frame.point.pc + constants.length ∧
+      finish.currentModule = state.currentModule ∧ finish.process = state.process ∧
+      finish.frame.regs = constants.foldl (fun regs (dst, number) =>
+        regs.write (slot linked.original.entry.params.val dst) (.i64 (Int64.ofInt number.val))) state.frame.regs := by
+  induction constants generalizing offset state with
+  | nil => exact ⟨state, .nil _, (Nat.add_zero _).symm, rfl, rfl, rfl⟩
+  | cons entry rest ih =>
+    have taken := linked.raw_integer_at found piece
+      (emitted (index := 0) (entry := entry) rfl) (typed entry List.mem_cons_self)
+    rw [Nat.add_zero] at taken
+    let next := state.advance.withRegs (state.frame.regs.write
+      (slot linked.original.entry.params.val entry.1) (.i64 (Int64.ofInt entry.2.val)))
+    have first : step runtime target state = .next [] next := by
+      rw [step, current, position, taken]
+      rfl
+    have nextPc : next.frame.point.pc =
+        blockPc run.updated run.replacement.referenceBase row + coordinates.column row column + (offset + 1) := by
+      change state.frame.point.pc + 1 = _
+      rw [position, Nat.add_assoc]
+    have suffix {index : Nat} {item : ssa.ValId × I64} (present : rest[index]? = some item) :
+        chunk[offset + 1 + index]? = some (.ConstSmall item.1 item.2) := by
+      rw [show offset + 1 + index = offset + (index + 1) by omega]
+      exact emitted (index := index + 1) (by simpa only [List.getElem?_cons_succ] using present)
+    obtain ⟨finish, segment, atFinish, moduleAt, processAt, values⟩ :=
+      ih suffix (fun item member => typed item (List.mem_cons_of_mem _ member)) next current nextPc
+    refine ⟨finish, .cons first segment, ?_, moduleAt, processAt, values⟩
+    change finish.frame.point.pc = state.frame.point.pc + (rest.length + 1)
+    change finish.frame.point.pc = state.frame.point.pc + 1 + rest.length at atFinish
+    omega
+
 /-- The original UnboxI64 of a fixnum and the actual emitted raw
 constant have the same result and both take their success continuation. -/
 theorem LinkedPeephole.integer_literal_steps

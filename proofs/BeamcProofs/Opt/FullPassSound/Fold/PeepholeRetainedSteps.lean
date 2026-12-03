@@ -8,6 +8,7 @@ namespace BeamcProofs.Opt.FullPassSound.Fold
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
+open BeamcProofs.Ssa (bind_eq_ok push_ok)
 open Spec FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (blockPc instr term)
 
@@ -16,6 +17,35 @@ variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts
   {source target : Program} {external : Exports} {coordinates : PeepholeCoordinates run}
   {runtime : Runtime World} {s t : State World} {process : Process World} {args : List FullVal}
   {omitted : Nat → Bool} {masks : List (Nat → Bool)}
+
+private theorem reduction_chunk (coordinates : PeepholeCoordinates run)
+    {row column : Nat} {block : ssa.SsaBlock} {cost : U32}
+    (rowAt : run.original.blocks.val[row]? = some block)
+    (instructionAt : block.instrs.val[column]? = some (.RedsCheck cost)) :
+    (coordinates.chunks row)[column]? = some [.RedsCheck cost] := by
+  have geometry := coordinates.row rowAt
+  by_cases visited : ∃ id : U32, id.val = row ∧ id ∈ run.cfg.rpo.val
+  · obtain ⟨id, value, inRpo⟩ := visited
+    obtain ⟨_, sites⟩ := geometry.visited id value inRpo
+    have index : column < (coordinates.chunks row).length := by
+      rw [geometry.sourceWidth]
+      exact (List.getElem?_eq_some_iff.mp instructionAt).1
+    have piece : (coordinates.chunks row)[column]? = some (coordinates.chunks row)[column] :=
+      List.getElem?_eq_getElem index
+    obtain ⟨_, before, after, savedAt, _, ran, prefixEq, extendedEq⟩ := (sites piece).origin
+    cases Option.some.inj (savedAt.symm.trans instructionAt)
+    simp only [opt.fold.peephole_instr, opt.ir.instr_subst_uses, bind_ok] at ran
+    change Std.bind (alloc.vec.Vec.push before.output (.RedsCheck cost))
+      (fun code => ok (before.fn, before.facts, before.origins, code)) = _ at ran
+    rw [bind_eq_ok] at ran
+    obtain ⟨code, pushed, done⟩ := ran
+    have written := congrArg (fun result : _ × _ × _ × alloc.vec.Vec ssa.SsaInstr => result.2.2.2.val)
+      (Result.ok_injective done)
+    rw [push_ok _ _ _ pushed, prefixEq, extendedEq] at written
+    exact (List.append_cancel_left written).symm ▸ piece
+  · rw [geometry.unvisited (fun id equal inRpo => visited ⟨id, equal, inRpo⟩),
+      List.getElem?_map, instructionAt]
+    rfl
 
 private theorem paired_exit_direction (coordinates : PeepholeCoordinates run)
     {row column : Nat} {block : ssa.SsaBlock}
@@ -96,11 +126,11 @@ theorem LinkedPeephole.retained_reductions_steps
     {row column : Nat} {block : ssa.SsaBlock} {cost : U32}
     (rowAt : run.original.blocks.val[row]? = some block)
     (instructionAt : block.instrs.val[column]? = some (.RedsCheck cost))
-    (piece : (coordinates.chunks row)[column]? = some [.RedsCheck cost])
     (moduleAt : s.currentModule = run.original.mod_atom.val)
     (atPc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row + column)
     (same : StateAgreement coordinates.layout omitted masks s t) :
     StepAgreement coordinates.layout omitted masks (step runtime source s) (step runtime target t) := by
+  have piece := reduction_chunk coordinates rowAt instructionAt
   obtain ⟨old, sourceCode, sourceLowering⟩ := linked.original.instruction_at rowAt instructionAt
   obtain ⟨rewritten, new, rewrite, targetCode, targetLowering⟩ :=
     linked.emitted_reference_code rowAt piece (offset := 0) rfl

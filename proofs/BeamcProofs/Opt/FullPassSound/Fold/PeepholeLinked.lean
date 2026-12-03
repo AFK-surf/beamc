@@ -1,6 +1,8 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeCodeLayout
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceCode
+import BeamcProofs.Opt.FullPassSound.Gvn.ReachableHistory
 import BeamcProofs.Opt.FullPassSound.Dce.Closure
+import BeamcProofs.Opt.FullPassSound.Licm.ReferenceWalk
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -74,6 +76,36 @@ theorem linked_peephole (coordinates : PeepholeCoordinates run)
     exact coordinates.layout.closure_signatures _
   exact ⟨⟨original, updated, resolves, resolves', link, link', entryParams, entries, externalEntries,
     closures, relocation, before, after⟩⟩
+
+theorem LinkedPeephole.reference_tables {coordinates : PeepholeCoordinates run}
+    (linked : LinkedPeephole run coordinates source target external) :
+    target.exports = coordinates.layout.exports source.exports ∧
+      target.funs = coordinates.layout.closures source.funs ∧ target.atomTable = source.atomTable :=
+  run.replacement.reference_tables linked.entries linked.closures
+    linked.sourceTranslation linked.targetTranslation
+
+theorem LinkedPeephole.external_relocation {coordinates : PeepholeCoordinates run}
+    (linked : LinkedPeephole run coordinates source target external) :
+    ReferenceExternalEntries output (coordinates.layout.exports external) :=
+  Gvn.reference_external_relocation run.replacement linked.entries linked.externalEntries
+
+/-- Every instruction on a source execution is in a row visited by the production scan. -/
+theorem LinkedPeephole.reached_row {coordinates : PeepholeCoordinates run}
+    (linked : LinkedPeephole run coordinates source target external)
+    {runtime : Runtime World} {initialProcess : Process World} {args : List FullVal}
+    {state : State World} {point : Licm.SourcePoint run.original}
+    (history : Gvn.ReachableReferenceRun linked.original.cfg runtime source initialProcess args
+      state.stack state)
+    (rowsFit : run.original.blocks.val.length < 2 ^ 32)
+    (atPoint : point.pc run.replacement.referenceBase = state.frame.point.pc) :
+    point.row ∈ run.cfg.rpo.val := by
+  obtain ⟨_, path, _⟩ := history.run.functionRun.reaching
+  obtain ⟨reached, address, seen⟩ := Licm.ReferenceFunctionCode.projects_walk
+    linked.original run.built rowsFit path
+  have same := Licm.SourcePoint.pc_injective (address.trans atPoint.symm)
+  subst reached
+  exact Gvn.production_block_rpo_complete (Gvn.production_cfg_rpo run.built)
+    (Gvn.production_cfg_arrays run.built).1 seen
 
 theorem LinkedPeephole.emitted_reference_code {coordinates : PeepholeCoordinates run}
     (linked : LinkedPeephole run coordinates source target external) {row column offset : Nat}

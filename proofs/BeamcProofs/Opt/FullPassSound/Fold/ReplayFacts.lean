@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Fold.Replay
 import BeamcProofs.Opt.FullPassSound.Fold.InstructionExecution
+import BeamcProofs.Opt.FullPassSound.Fold.MaterializationGuard
 import BeamcProofs.Opt.FullPassSound.Fold.TerminatorExecution
 import BeamcProofs.Opt.FullPassSound.Fold.ReachableBranch
 import BeamcProofs.Opt.FullPassSound.Fold.ResultFacts
@@ -69,6 +70,8 @@ structure FoldReplayFacts (lowered : LinkedFold run source target) (runtime : Ru
     foldDestination old = some dst →
     opt.facts.Facts.val final fi dst = ok fact →
     ConstantFromFact dst fact new →
+    (∃ checked, (checked = old ∨ ClearedOverflow fi final old checked) ∧
+      MaterializationGuard lowered.edit.updated fi final checked) →
     ∃ args value, body.args.mapM (Operand.read state.frame.regs) = some args ∧
       body.op.eval runtime state.currentModule state.process args = .values [value] state.process [] ∧
       MaterializationRep lowered.edit.updated dst value
@@ -119,6 +122,11 @@ private theorem same_mask_bit {facts : opt.facts.Facts} {fi row : Usize} {left r
   cases Option.some.inj (atFirst.symm.trans atSecond)
   exact Result.ok_injective (foundFirst.symm.trans foundSecond)
 
+private theorem definition_not_constant {instruction : ssa.SsaInstr} {dst : ssa.ValId}
+    {fact : witness.ValFact} (defines : foldDestination instruction = some dst) :
+    ¬ ConstantFromFact dst fact instruction := by
+  cases instruction <;> simp_all [foldDestination, ConstantFromFact]
+
 /-- Assemble local evaluation results at the recorded source coordinates.
 Every term comes from the actual active-row pruner and its linked code. -/
 theorem FoldReplayFacts.rules {runtime : Runtime World} {lowered : LinkedFold run source target}
@@ -161,8 +169,18 @@ theorem FoldReplayFacts.rules {runtime : Runtime World} {lowered : LinkedFold ru
       have actualCode : CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase
           lowered.code.original.entry.params.val old lowered.code.original.link = some (.prim original) := by
         simpa only [lowered.code.originalLink] using sourceCode
+      have guard : ∃ checked, (checked = old ∨ ClearedOverflow fi final old checked) ∧
+          MaterializationGuard lowered.edit.updated fi final checked := by
+        obtain ⟨replacement, evaluated, produced⟩ := lowered.linked_rule rewrite targetCode
+        cases replacement with
+        | none =>
+          change new = old at produced
+          exact False.elim (definition_not_constant definition (produced ▸ materialized))
+        | some constant =>
+          change new = constant at produced
+          exact fold_materialization_guard evaluated (produced ▸ materialized)
       obtain ⟨operands, value, read, eval, representation⟩ :=
-        facts.materialization reachable walk pc rowAt oldAt sourceCode rewrite definition stored materialized
+        facts.materialization reachable walk pc rowAt oldAt sourceCode rewrite definition stored materialized guard
       have sourceDefines : dst ∈ Gvn.verifierDestinations old := by
         cases old <;> simp only [foldDestination, Option.some.injEq, reduceCtorEq] at definition
         all_goals subst dst; exact List.mem_cons_self
