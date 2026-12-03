@@ -52,7 +52,7 @@ pub(crate) const LARGE_BLOCK_IDLE_MS: u64 = 250;
 /// microseconds in allocation-heavy loops, Track 12B) have a pool of their own, so a
 /// minor GC swaps its from-space for a warm block of the same size instead of a
 /// `malloc` / `free` pair: at most this many per thread...
-const SMALL_POOL_MAX_BLOCKS: usize = 16;
+const SMALL_POOL_MAX_BLOCKS: usize = 64;
 /// ...holding at most this many words (1 MiB).
 const SMALL_POOL_MAX_WORDS: usize = 128 * 1024;
 

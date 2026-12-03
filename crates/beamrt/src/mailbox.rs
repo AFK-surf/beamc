@@ -13,6 +13,8 @@
 
 use crate::heap::{HeapFrag, OwnedTerm};
 use crate::term::Eterm;
+use std::alloc::{alloc, dealloc, Layout};
+use std::cell::RefCell;
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
@@ -70,6 +72,87 @@ struct Node {
     sig: Signal,
 }
 
+const NODE_POOL_MAX: usize = 64;
+
+struct NodePool(Vec<*mut Node>);
+
+impl Drop for NodePool {
+    fn drop(&mut self) {
+        let layout = Layout::new::<Node>();
+        for p in self.0.drain(..) {
+            // SAFETY: each cached pointer was allocated with `Layout::new::<Node>()`
+            // and its `Node` value has already been moved out.
+            unsafe { dealloc(p.cast(), layout) };
+        }
+    }
+}
+
+thread_local! {
+    static NODE_POOL: RefCell<NodePool> = const { RefCell::new(NodePool(Vec::new())) };
+}
+
+#[inline]
+fn alloc_signal_node(sig: Signal) -> *mut Node {
+    let p = NODE_POOL
+        .try_with(|pool| pool.borrow_mut().0.pop())
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| {
+            let layout = Layout::new::<Node>();
+            // SAFETY: `Node` is non-zero-sized.
+            let raw = unsafe { alloc(layout) } as *mut Node;
+            if raw.is_null() {
+                std::alloc::handle_alloc_error(layout);
+            }
+            raw
+        });
+    // SAFETY: `p` is uniquely owned, properly aligned, and valid for writes of `Node`.
+    unsafe {
+        p.write(Node {
+            next: ptr::null_mut(),
+            sig,
+        });
+    }
+    p
+}
+
+#[inline]
+fn recycle_signal_node(p: *mut Node) {
+    let kept = NODE_POOL
+        .try_with(|pool| {
+            let mut pool = pool.borrow_mut();
+            if pool.0.len() < NODE_POOL_MAX {
+                pool.0.push(p);
+                true
+            } else {
+                false
+            }
+        })
+        .unwrap_or(false);
+    if !kept {
+        // SAFETY: `p` was allocated with `Layout::new::<Node>()` and its payload was moved out.
+        unsafe { dealloc(p.cast(), Layout::new::<Node>()) };
+    }
+}
+
+/// Panic-safe guard for an in-place reversed chain of detached `SignalQueue` nodes.
+struct DrainGuard {
+    cur: *mut Node,
+}
+
+impl Drop for DrainGuard {
+    fn drop(&mut self) {
+        while !self.cur.is_null() {
+            let p = self.cur;
+            // SAFETY: every remaining node in `self.cur` is owned exclusively by this guard.
+            let node = unsafe { ptr::read(p) };
+            self.cur = node.next;
+            recycle_signal_node(p);
+            drop(node.sig);
+        }
+    }
+}
+
 /// Lock-free multi-producer single-consumer queue.
 pub struct SignalQueue {
     head: AtomicPtr<Node>,
@@ -94,10 +177,7 @@ impl SignalQueue {
     }
     /// Pushes a signal (any thread).
     pub fn push(&self, sig: Signal) {
-        let node = Box::into_raw(Box::new(Node {
-            next: ptr::null_mut(),
-            sig,
-        }));
+        let node = alloc_signal_node(sig);
         self.len.fetch_add(1, Ordering::Relaxed);
         let mut head = self.head.load(Ordering::Relaxed);
         loop {
@@ -118,27 +198,48 @@ impl SignalQueue {
     pub fn approx_len(&self) -> usize {
         self.len.load(Ordering::Relaxed)
     }
-    /// Takes every pending signal in arrival order (consumer only).
-    pub fn take_all(&self) -> Vec<Signal> {
+    /// Drains every pending signal in arrival order without allocating a `Vec`,
+    /// recycling nodes into the calling thread's local pool. Returns the count drained.
+    pub fn drain_all(&self, mut visit: impl FnMut(Signal)) -> usize {
         let mut p = self.head.swap(ptr::null_mut(), Ordering::SeqCst);
         if p.is_null() {
-            return Vec::new();
+            return 0;
         }
-        let mut out = Vec::new();
+        // Reverse the detached LIFO chain in place to restore per-sender arrival order.
+        let mut rev = ptr::null_mut();
+        let mut count = 0usize;
         while !p.is_null() {
-            let b = unsafe { Box::from_raw(p) };
-            p = b.next;
-            out.push(b.sig);
+            // SAFETY: this chain was exclusively detached from `self.head`.
+            let next = unsafe { (*p).next };
+            unsafe { (*p).next = rev };
+            rev = p;
+            p = next;
+            count += 1;
         }
-        self.len.fetch_sub(out.len(), Ordering::Relaxed);
-        out.reverse();
+        self.len.fetch_sub(count, Ordering::Relaxed);
+        let mut guard = DrainGuard { cur: rev };
+        while !guard.cur.is_null() {
+            let cur = guard.cur;
+            // SAFETY: `cur` is uniquely owned by `guard`; advance before calling `visit`
+            // so any unwind drops only unvisited nodes.
+            let node = unsafe { ptr::read(cur) };
+            guard.cur = node.next;
+            recycle_signal_node(cur);
+            visit(node.sig);
+        }
+        count
+    }
+    /// Takes every pending signal in arrival order (consumer only).
+    pub fn take_all(&self) -> Vec<Signal> {
+        let mut out = Vec::new();
+        self.drain_all(|sig| out.push(sig));
         out
     }
 }
 
 impl Drop for SignalQueue {
     fn drop(&mut self) {
-        drop(self.take_all());
+        self.drain_all(drop);
     }
 }
 
@@ -907,5 +1008,40 @@ mod tests {
             assert!(seq.windows(2).all(|w| w[0] < w[1]));
             assert_eq!(seq.len(), 1000);
         }
+    }
+
+    #[test]
+    fn drain_all_preserves_order_and_allows_reentrant_push() {
+        let q = SignalQueue::new();
+        for i in 0..100 {
+            q.push(Signal::Msg(m(i)));
+        }
+        let mut first = Vec::new();
+        let n = q.drain_all(|s| {
+            if let Signal::Msg(msg) = s {
+                let v = msg.term.small_value();
+                first.push(v);
+                if v % 10 == 0 {
+                    q.push(Signal::Msg(m(1000 + v)));
+                }
+            }
+        });
+        assert_eq!(n, 100);
+        assert_eq!(first, (0..100).collect::<Vec<_>>());
+        assert_eq!(q.approx_len(), 10);
+
+        let mut second = Vec::new();
+        let n2 = q.drain_all(|s| {
+            if let Signal::Msg(msg) = s {
+                second.push(msg.term.small_value());
+            }
+        });
+        assert_eq!(n2, 10);
+        assert_eq!(
+            second,
+            (0..10).map(|k| 1000 + k * 10).collect::<Vec<_>>()
+        );
+        assert!(q.is_empty());
+        assert_eq!(q.approx_len(), 0);
     }
 }

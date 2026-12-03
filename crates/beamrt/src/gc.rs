@@ -510,14 +510,18 @@ fn module_for(mods: &[Arc<RegisteredCodeModule>], pc: usize) -> Option<&Register
 struct CachedStackMap {
     generation: u64,
     pc: usize,
-    indices: Option<(usize, usize)>,
+    /// `u32::MAX` encodes a cached negative lookup (no stack map at `pc`).
+    module: u32,
+    record: u32,
 }
 
 const STACK_MAP_CACHE_SIZE: usize = 1024;
+const STACK_MAP_NONE: u32 = u32::MAX;
 const EMPTY_STACK_MAP: CachedStackMap = CachedStackMap {
     generation: 0,
     pc: 0,
-    indices: None,
+    module: STACK_MAP_NONE,
+    record: 0,
 };
 
 thread_local! {
@@ -533,30 +537,61 @@ fn find_stack_map(mods: &[Arc<RegisteredCodeModule>], pc: usize) -> Option<(usiz
     Some((module, record))
 }
 
+#[inline]
+fn stack_map_for_with_cache<'a>(
+    cache: Option<&[std::cell::Cell<CachedStackMap>; STACK_MAP_CACHE_SIZE]>,
+    generation: u64,
+    mods: &'a [Arc<RegisteredCodeModule>],
+    pc: usize,
+) -> Option<StackMapFrame<'a>> {
+    let (module, record) = match cache {
+        Some(cache) => {
+            let slot = &cache[((pc >> 3) ^ (pc >> 15)) & (STACK_MAP_CACHE_SIZE - 1)];
+            let entry = slot.get();
+            if entry.generation == generation && entry.pc == pc {
+                if entry.module == STACK_MAP_NONE {
+                    return None;
+                }
+                (entry.module as usize, entry.record as usize)
+            } else {
+                let indices = find_stack_map(mods, pc);
+                match indices {
+                    Some((m, r)) if m < STACK_MAP_NONE as usize && r < STACK_MAP_NONE as usize => {
+                        slot.set(CachedStackMap {
+                            generation,
+                            pc,
+                            module: m as u32,
+                            record: r as u32,
+                        });
+                        (m, r)
+                    }
+                    Some(pair) => pair,
+                    None => {
+                        slot.set(CachedStackMap {
+                            generation,
+                            pc,
+                            module: STACK_MAP_NONE,
+                            record: 0,
+                        });
+                        return None;
+                    }
+                }
+            }
+        }
+        None => find_stack_map(mods, pc)?,
+    };
+    let module = mods.get(module)?;
+    module.tables.stack_map_at(record, (pc - module.base) as u32)
+}
+
 fn stack_map_for(
     generation: u64,
     mods: &[Arc<RegisteredCodeModule>],
     pc: usize,
 ) -> Option<StackMapFrame<'_>> {
-    let (module, record) = STACK_MAP_CACHE
-        .try_with(|cache| {
-            let slot = &cache[((pc >> 3) ^ (pc >> 15)) & (STACK_MAP_CACHE_SIZE - 1)];
-            let entry = slot.get();
-            if entry.generation == generation && entry.pc == pc {
-                return entry.indices;
-            }
-            let indices = find_stack_map(mods, pc);
-            // These indices borrow no storage. Only the matching snapshot may resolve them.
-            slot.set(CachedStackMap {
-                generation,
-                pc,
-                indices,
-            });
-            indices
-        })
-        .unwrap_or_else(|_| find_stack_map(mods, pc))?;
-    let module = mods.get(module)?;
-    module.tables.stack_map_at(record, (pc - module.base) as u32)
+    STACK_MAP_CACHE
+        .try_with(|cache| stack_map_for_with_cache(Some(cache), generation, mods, pc))
+        .unwrap_or_else(|_| stack_map_for_with_cache(None, generation, mods, pc))
 }
 
 #[inline]
@@ -582,19 +617,24 @@ fn walk_frame_views(p: &Process, mut f: impl FnMut(StackMapFrame<'_>, usize, boo
         if mods.is_empty() {
             return;
         }
-        let (mut pc, mut sp) = (p.ctx.saved_pc, p.ctx.saved_sp);
-        let mut top = true;
-        let (lo, hi) = (p.stack_lo, p.stack_hi);
-        while let Some(e) = stack_map_for(generation, mods, pc) {
-            if sp < lo || sp >= hi {
-                break;
+        let mut walk = |cache: Option<&[std::cell::Cell<CachedStackMap>; STACK_MAP_CACHE_SIZE]>| {
+            let (mut pc, mut sp) = (p.ctx.saved_pc, p.ctx.saved_sp);
+            let mut top = true;
+            let (lo, hi) = (p.stack_lo, p.stack_hi);
+            while let Some(e) = stack_map_for_with_cache(cache, generation, mods, pc) {
+                if sp < lo || sp >= hi {
+                    break;
+                }
+                let frame_size = e.frame_size();
+                f(e, sp, top);
+                let (r, s) = next_frame(sp, frame_size);
+                pc = r;
+                sp = s;
+                top = false;
             }
-            let frame_size = e.frame_size();
-            f(e, sp, top);
-            let (r, s) = next_frame(sp, frame_size);
-            pc = r;
-            sp = s;
-            top = false;
+        };
+        if STACK_MAP_CACHE.try_with(|cache| walk(Some(cache))).is_err() {
+            walk(None);
         }
     })
 }
@@ -717,6 +757,12 @@ struct Collector {
     from: Vec<(usize, usize, bool)>,
     from_start: usize,
     from_bytes: usize,
+    /// MRU cache of the most recently matched `from` range (initialized to the largest
+    /// range in `from`). Consecutive pointers evacuated from a message fragment or old
+    /// heap almost always stay in the same range, avoiding `lookup_from_many`.
+    last_from_start: usize,
+    last_from_bytes: usize,
+    last_from_promote: bool,
     /// Upper address bound for promoting young-heap objects (`high_water` in minor GC, `0` in
     /// major GC so `addr < promote_limit` is always false without branching on `minor`).
     promote_limit: usize,
@@ -737,28 +783,57 @@ impl Collector {
         if addr.wrapping_sub(self.young_start) < self.young_bytes {
             return Some(addr < self.promote_limit);
         }
-        if addr.wrapping_sub(self.from_start) >= self.from_bytes {
+        if addr.wrapping_sub(self.last_from_start) < self.last_from_bytes {
+            return Some(self.last_from_promote);
+        }
+        if addr.wrapping_sub(self.from_start) >= self.from_bytes || self.from.len() <= 1 {
             return None;
         }
-        if let [range] = self.from.as_slice() {
-            return Some(range.2);
+        self.lookup_from_many_ro(addr).map(|r| r.2)
+    }
+
+    #[inline(always)]
+    fn lookup_mut(&mut self, addr: usize) -> Option<bool> {
+        if addr.wrapping_sub(self.young_start) < self.young_bytes {
+            return Some(addr < self.promote_limit);
+        }
+        if addr.wrapping_sub(self.last_from_start) < self.last_from_bytes {
+            return Some(self.last_from_promote);
+        }
+        if addr.wrapping_sub(self.from_start) >= self.from_bytes || self.from.len() <= 1 {
+            return None;
         }
         self.lookup_from_many(addr)
     }
 
     #[cold]
     #[inline(never)]
-    fn lookup_from_many(&self, addr: usize) -> Option<bool> {
-        let i = self.from.partition_point(|r| r.0 <= addr);
+    fn lookup_from_many_ro(&self, addr: usize) -> Option<(usize, usize, bool)> {
+        let from = self.from.as_slice();
+        if from.len() <= 8 {
+            for &r in from {
+                if addr < r.1 {
+                    return (addr >= r.0).then_some(r);
+                }
+            }
+            return None;
+        }
+        let i = from.partition_point(|r| r.0 <= addr);
         if i == 0 {
             return None;
         }
-        let r = self.from[i - 1];
-        if addr < r.1 {
-            Some(r.2)
-        } else {
-            None
-        }
+        let r = from[i - 1];
+        (addr < r.1).then_some(r)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn lookup_from_many(&mut self, addr: usize) -> Option<bool> {
+        let r = self.lookup_from_many_ro(addr)?;
+        self.last_from_start = r.0;
+        self.last_from_bytes = r.1 - r.0;
+        self.last_from_promote = r.2;
+        Some(r.2)
     }
 
     #[inline(always)]
@@ -797,7 +872,7 @@ impl Collector {
         match raw & abi::TAG_PRIMARY_MASK {
             abi::TAG_PRIMARY_LIST => {
                 let src = (raw - abi::TAG_PRIMARY_LIST) as *mut u64;
-                let Some(promote) = self.lookup(src as usize) else {
+                let Some(promote) = self.lookup_mut(src as usize) else {
                     if self.retired.is_some() {
                         self.evacuate_retired(slot, Eterm(raw));
                     }
@@ -820,7 +895,7 @@ impl Collector {
             }
             abi::TAG_PRIMARY_BOXED => {
                 let src = (raw - abi::TAG_PRIMARY_BOXED) as *mut u64;
-                let Some(promote) = self.lookup(src as usize) else {
+                let Some(promote) = self.lookup_mut(src as usize) else {
                     if self.retired.is_some() {
                         self.evacuate_retired(slot, Eterm(raw));
                     }
@@ -1258,6 +1333,11 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
         .first()
         .zip(from.last())
         .map_or((0, 0), |(first, last)| (first.0, last.1 - first.0));
+    let (last_from_start, last_from_bytes, last_from_promote) = from
+        .iter()
+        .copied()
+        .max_by_key(|r| r.1 - r.0)
+        .map_or((0, 0, false), |r| (r.0, r.1 - r.0, r.2));
     let young_bytes = htop - young_start;
     let before_words = young_bytes / 8 + from.iter().map(|r| (r.1 - r.0) / 8).sum::<usize>();
 
@@ -1272,6 +1352,9 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
         from,
         from_start,
         from_bytes,
+        last_from_start,
+        last_from_bytes,
+        last_from_promote,
         promote_limit: if major { 0 } else { high_water },
         young_start,
         young_bytes,
@@ -1754,6 +1837,9 @@ mod mailbox_collection_tests {
             from: Vec::new(),
             from_start: 0,
             from_bytes: 0,
+            last_from_start: 0,
+            last_from_bytes: 0,
+            last_from_promote: false,
             promote_limit: base as usize + words * 8,
             young_start: base as usize,
             young_bytes: words * 8,
@@ -1960,5 +2046,56 @@ mod mailbox_collection_tests {
         collect(&mut p, 0, true);
         assert!(p.heap.old.is_none());
         verify(Eterm(p.ctx.x_regs[0]));
+    }
+
+    #[test]
+    fn collector_lookup_mru_handles_many_fragment_ranges() {
+        let block = Block::new(64);
+        let top = block.start();
+        let end = block.end();
+        let from: Vec<(usize, usize, bool)> = (0..12)
+            .map(|i| {
+                let start = 0x10_0000 + i * 0x1000;
+                (start, start + 0x400, i % 2 == 0)
+            })
+            .collect();
+        let mut c = Collector {
+            from_start: from.first().unwrap().0,
+            from_bytes: from.last().unwrap().1 - from.first().unwrap().0,
+            last_from_start: from[0].0,
+            last_from_bytes: from[0].1 - from[0].0,
+            last_from_promote: from[0].2,
+            from,
+            promote_limit: 0x2000,
+            young_start: 0x1000,
+            young_bytes: 0x2000,
+            to: ToSpace {
+                block,
+                top,
+                end,
+                spill: HeapFrag::new(),
+            },
+            old_top: core::ptr::null_mut(),
+            old_end: core::ptr::null_mut(),
+            old_start: 0,
+            old_has_young: false,
+            copied: 0,
+            retired: None,
+        };
+
+        // Young heap hit (below/above promote_limit)
+        assert_eq!(c.lookup_mut(0x1000), Some(true));
+        assert_eq!(c.lookup_mut(0x2800), Some(false));
+        // Outside all ranges
+        assert_eq!(c.lookup_mut(0x0fff), None);
+        assert_eq!(c.lookup_mut(0x20_0000), None);
+        // Repeated hits across >8 ranges (exercises binary search + MRU updates + gaps)
+        for i in [11, 11, 5, 5, 0, 7, 7, 3] {
+            let base = 0x10_0000 + i * 0x1000;
+            assert_eq!(c.lookup_mut(base), Some(i % 2 == 0));
+            assert_eq!(c.lookup_mut(base + 0x3f8), Some(i % 2 == 0));
+            assert_eq!(c.lookup_mut(base + 0x400), None); // gap right after range
+            assert_eq!(c.lookup(base + 0x100), Some(i % 2 == 0));
+        }
     }
 }
