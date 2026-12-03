@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Fold.ReferenceTransfers
 import BeamcProofs.Opt.FullPassSound.Fold.ArithmeticExecution
 import BeamcProofs.Opt.FullPassSound.Fold.DivisionExecution
+import BeamcProofs.Opt.FullPassSound.Fold.FactMaterialization
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -65,6 +66,54 @@ private theorem reference_arithmetic_body {link : CoreToFullSsa.Link} {entry : L
   obtain ⟨exit, _, next⟩ := Option.bind_eq_some_iff.mp calculation
   refine ⟨exit, (Option.some.inj next).symm.trans ?_⟩
   cases op <;> rfl
+
+/-- The boxed operation being materialized uses the source boxed operands
+and writes the mathematical result. Its old continuation is unused. -/
+theorem boxed_arithmetic_materialization {link : CoreToFullSsa.Link} {entry : List ssa.ValId}
+    {op : I64Op} {failure : Option ssa.BlockId} {body : PrimBlock} {state : State World}
+    {a b : Int}
+    (compiled : CoreToFullSsa.instr f base entry (arithmeticInstruction op dst lhs rhs failure) link =
+      some (.prim body))
+    (typed : f.val_types.val[dst.val]? = some .Term)
+    (readLeft : (operand entry lhs).read state.frame.regs = some (.int a))
+    (readRight : (operand entry rhs).read state.frame.regs = some (.int b)) :
+    ∃ args value, body.args.mapM (Operand.read state.frame.regs) = some args ∧
+      body.op.eval runtime state.currentModule state.process args = .values [value] state.process [] ∧
+      MaterializationRep f dst value := by
+  obtain ⟨exit, atBody⟩ := reference_arithmetic_body compiled
+  have isBoxed : (coreLowering% isI64) f dst = false := by
+    change (match f.val_types.val[dst.val]? with | some .I64 => true | _ => false) = _
+    rw [typed]
+  rw [isBoxed] at atBody
+  cases Block.prim.inj atBody
+  exact ⟨[.int a, .int b], .int (op.eval a b), by simp [readLeft, readRight],
+    boxed_arithmetic_eval op a b runtime _ _, typed⟩
+
+/-- For raw arithmetic the production range proof is needed before the
+singleton result fact can be used. A checked primitive may otherwise fail
+before it writes any value. -/
+theorem raw_arithmetic_materialization {link : CoreToFullSsa.Link} {entry : List ssa.ValId}
+    {op : I64Op} {failure : Option ssa.BlockId} {body : PrimBlock} {state : State World}
+    {a b : Int64}
+    (compiled : CoreToFullSsa.instr f base entry (arithmeticInstruction op dst lhs rhs failure) link =
+      some (.prim body))
+    (typed : f.val_types.val[dst.val]? = some .I64)
+    (readLeft : (operand entry lhs).read state.frame.regs = some (.i64 a))
+    (readRight : (operand entry rhs).read state.frame.regs = some (.i64 b))
+    (certified : opt.facts.arith_proven_small (i64ArithmeticCode op) left right = ok (some learned))
+    (leftValid : gamma left (.int a.toInt)) (rightValid : gamma right (.int b.toInt)) :
+    ∃ args value, body.args.mapM (Operand.read state.frame.regs) = some args ∧
+      body.op.eval runtime state.currentModule state.process args = .values [value] state.process [] ∧
+      MaterializationRep f dst value := by
+  obtain ⟨exit, atBody⟩ := reference_arithmetic_body compiled
+  have isRaw : (coreLowering% isI64) f dst = true := by
+    change (match f.val_types.val[dst.val]? with | some .I64 => true | _ => false) = _
+    rw [typed]
+  rw [isRaw] at atBody
+  cases Block.prim.inj atBody
+  exact ⟨[.i64 a, .i64 b], .i64 (Int64.ofInt (op.eval a.toInt b.toInt)),
+    by simp [readLeft, readRight],
+    checked_i64_eval_of_facts op a b certified leftValid rightValid runtime _ _, typed⟩
 
 /-- The range learned at the actual arithmetic definition holds for every
 dominated observation of its result. Checked Term uses the approved
