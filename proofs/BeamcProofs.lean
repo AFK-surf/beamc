@@ -105,3 +105,5 @@ import BeamcProofs.Opt.Extracted.EscapeRefinement
 import BeamcProofs.Opt.Extracted.EscapeSanitizeSound
 import BeamcProofs.Opt.Extracted.CanonCmpsRefinement
 import BeamcProofs.Opt.Extracted.LocalFixpointRefinement
+import BeamcProofs.Opt.Extracted.LocalInductiveSound
+import BeamcProofs.Opt.Extracted.InlineResolveRefinement
