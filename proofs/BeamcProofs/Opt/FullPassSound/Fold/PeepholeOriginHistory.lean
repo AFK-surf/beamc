@@ -64,19 +64,52 @@ private theorem integer_operand_preserves_origins {f updated : ssa.SsaFunction} 
   | unavailable => exact .refl _
   | constant _ _ _ cleared => exact .clear cleared
 
+/-- Only an originally boxed small-integer literal installs this origin. -/
+private def SmallOriginInstall (f : ssa.SsaFunction) (instruction : ssa.SsaInstr)
+    (dst : ssa.ValId) : opt.fold.Origin → Prop
+  | .SmallTerm number => instruction = .ConstSmall dst number ∧ f.val_types.val[dst.val]? = some .Term
+  | _ => True
+
+private theorem small_origin_type {f : ssa.SsaFunction} {dst : ssa.ValId} {ty : ssa.ValType}
+    (queried : opt.fold.ty f dst = ok ty)
+    (guard : decide (ty.read_discriminant = ssa.ValType.Term.read_discriminant) = true) :
+    f.val_types.val[dst.val]? = some .Term := by
+  have term : ty = .Term := by
+    cases ty <;> simp_all [ssa.ValType.read_discriminant]
+  subst ty
+  simp only [opt.fold.ty, lift, bind_ok] at queried
+  simpa only [cast_usize] using vector_index.mp queried
+
+private theorem small_substitution_source {aliases : Slice ssa.ValId} {instruction : ssa.SsaInstr}
+    {id : ssa.ValId} {number : I64}
+    (substituted : opt.ir.instr_subst_uses instruction aliases = ok (.ConstSmall id number)) :
+    instruction = .ConstSmall id number := by
+  cases instruction <;>
+    simp only [opt.ir.instr_subst_uses, lift, alloc.vec.Vec.deref_mut, bind_ok, bind_eq_ok] at substituted
+  case' RecvWait timeout destination =>
+    cases timeout <;> simp only [bind_eq_ok] at substituted
+  all_goals
+    repeat' first
+      | obtain ⟨_, _, substituted⟩ := substituted
+      | change Std.bind (opt.ir.r_all _ aliases) _ = _ at substituted
+        rw [bind_eq_ok] at substituted
+    cases Result.ok_injective substituted
+  case ConstSmall => rfl
+
 private theorem origin_replacement {initial before after : alloc.vec.Vec opt.fold.Origin}
     {dst : ssa.ValId} {entry : opt.fold.Origin} {lits : Slice ssa.LitNode} {instruction : ssa.SsaInstr}
     (earlier : KeepsOrigins initial before)
     (assigned : opt.fold.set_origin before dst entry = ok after)
-    (emitted : EmittedOrigin lits dst entry instruction) :
+    {valid : ssa.ValId → opt.fold.Origin → Prop}
+    (emitted : EmittedOrigin lits dst entry instruction) (typed : valid dst entry) :
     ∀ id, originAt after id ≠ .Unknown → originAt after id = originAt initial id ∨
-      EmittedOrigin lits id (originAt after id) instruction := by
+      EmittedOrigin lits id (originAt after id) instruction ∧ valid id (originAt after id) := by
   intro id live
   have read := peephole_origin_set assigned id.val
   by_cases same : id.val = dst.val
   · cases UScalar.eq_of_val_eq same
     have atDest : originAt after dst = entry := read.trans (ite_eq_left rfl)
-    exact .inr (atDest.symm ▸ emitted)
+    exact .inr (atDest.symm ▸ ⟨emitted, typed⟩)
   · have kept : originAt after id = originAt before id := read.trans (ite_eq_right same)
     exact .inl (kept.trans (earlier id (kept ▸ live)))
 
@@ -99,20 +132,22 @@ private theorem float_literal_read {lits : Slice ssa.LitNode} {id : U32} {bits :
   simpa only [Slice.getElem?_Usize_eq, cast_usize] using atId
 
 private theorem kept_origin {lits : Slice ssa.LitNode} {opcode : ssa.SsaInstr} {keep : Bool}
-    {before after : alloc.vec.Vec opt.fold.Origin} (preserved : KeepsOrigins before after) :
+    {before after : alloc.vec.Vec opt.fold.Origin} {valid : ssa.ValId → opt.fold.Origin → Prop}
+    (preserved : KeepsOrigins before after) :
     ∀ id, originAt after id ≠ .Unknown → originAt after id = originAt before id ∨
-      keep = true ∧ EmittedOrigin lits id (originAt after id) opcode :=
+      keep = true ∧ EmittedOrigin lits id (originAt after id) opcode ∧ valid id (originAt after id) :=
   fun id live => .inl (preserved id live)
 
 private theorem emitted_origin {lits : Slice ssa.LitNode} {instruction : ssa.SsaInstr}
     {dst : ssa.ValId} {entry : opt.fold.Origin} {initial before after : alloc.vec.Vec opt.fold.Origin}
     (earlier : KeepsOrigins initial before)
     (assigned : opt.fold.set_origin before dst entry = ok after)
-    (emitted : EmittedOrigin lits dst entry instruction) :
+    {valid : ssa.ValId → opt.fold.Origin → Prop}
+    (emitted : EmittedOrigin lits dst entry instruction) (typed : valid dst entry) :
     ∀ id, originAt after id ≠ .Unknown → originAt after id = originAt initial id ∨
-      true = true ∧ EmittedOrigin lits id (originAt after id) instruction := by
+      true = true ∧ EmittedOrigin lits id (originAt after id) instruction ∧ valid id (originAt after id) := by
   intro id live
-  exact (origin_replacement earlier assigned emitted id live).imp_right (fun origin => ⟨rfl, origin⟩)
+  exact (origin_replacement earlier assigned emitted typed id live).imp_right (fun origin => ⟨rfl, origin⟩)
 
 attribute [local irreducible] Result.ok
 
@@ -130,20 +165,22 @@ local elab "expose_ok " equation:ident : tactic => withMainContext do
 set_option maxHeartbeats 1800000 in
 /-- A non-unknown origin newly recorded by the real instruction scan
 describes an instruction emitted in that same production call. -/
-theorem peephole_emitted_origin {f updated : ssa.SsaFunction} {facts learned : opt.facts.Facts}
+private theorem peephole_origin_install {f updated : ssa.SsaFunction} {facts learned : opt.facts.Facts}
     {fi : Usize} {lits : Slice ssa.LitNode} {instruction : ssa.SsaInstr}
     {state recorded : opt.fold.PeepholeState} {out emitted : alloc.vec.Vec ssa.SsaInstr}
     (run : opt.fold.peephole_instr f facts fi lits instruction state out = ok (updated, learned, recorded, emitted))
     (id : ssa.ValId) (live : originAt recorded.origins id ≠ .Unknown) :
     originAt recorded.origins id = originAt state.origins id ∨
-      ∃ opcode, opcode ∈ emitted.val ∧ EmittedOrigin lits id (originAt recorded.origins id) opcode := by
+      ∃ opcode, opcode ∈ emitted.val ∧ EmittedOrigin lits id (originAt recorded.origins id) opcode ∧
+        SmallOriginInstall f instruction id (originAt recorded.origins id) := by
   unfold opt.fold.peephole_instr at run
   rw [bind_eq_ok] at run
   obtain ⟨rewritten, substituted, run⟩ := run
   rw [bind_eq_ok] at run
   obtain ⟨⟨middle, midFacts, opcode, midCode, aliases, origins, keep⟩, prepared, run⟩ := run
   have tracked : ∀ id, originAt origins id ≠ .Unknown → originAt origins id = originAt state.origins id ∨
-      keep = true ∧ EmittedOrigin lits id (originAt origins id) opcode := by
+      keep = true ∧ EmittedOrigin lits id (originAt origins id) opcode ∧
+        SmallOriginInstall f rewritten id (originAt origins id) := by
     clear run live substituted
     cases rewritten
     case' Prim _ op _ exit =>
@@ -154,7 +191,7 @@ theorem peephole_emitted_origin {f updated : ssa.SsaFunction} {facts learned : o
       repeat' first
         | exact kept_origin (.refl _)
         | exact kept_origin (.trans (by assumption) (by assumption))
-        | (refine emitted_origin ?_ (by assumption) ?_
+        | (refine emitted_origin ?_ (by assumption) ?_ ?_
            · first
              | exact .refl _
              | exact .trans (.trans (by assumption) (by assumption)) (by assumption)
@@ -163,7 +200,10 @@ theorem peephole_emitted_origin {f updated : ssa.SsaFunction} {facts learned : o
                  EmittedOrigin.tuple, EmittedOrigin.cons]
              | (apply EmittedOrigin.floatBox <;> exact singleton_read (by assumption) (by assumption))
              | (apply EmittedOrigin.floatUnbox <;> exact singleton_read (by assumption) (by assumption))
-             | (apply EmittedOrigin.floatLiteral; exact float_literal_read (by assumption)))
+             | (apply EmittedOrigin.floatLiteral; exact float_literal_read (by assumption))
+           · first
+             | exact True.intro
+             | exact ⟨rfl, small_origin_type (by assumption) (by assumption)⟩)
         | dsimp only at prepared
         | (expose_ok prepared; cases Result.ok_injective prepared; clear prepared)
         | (change Std.bind _ _ = _ at prepared
@@ -230,9 +270,119 @@ theorem peephole_emitted_origin {f updated : ssa.SsaFunction} {facts learned : o
     rw [bind_eq_ok] at run
     obtain ⟨newCode, pushed, run⟩ := run
     cases Result.ok_injective run
-    refine (tracked id live).imp_right (fun produced => ⟨opcode, ?_, produced.2⟩)
-    rw [push_ok _ _ _ pushed]
-    exact List.mem_append_right _ List.mem_cons_self
+    refine (tracked id live).imp_right (fun produced => ⟨opcode, ?_, produced.2.1, ?_⟩)
+    · rw [push_ok _ _ _ pushed]
+      exact List.mem_append_right _ List.mem_cons_self
+    · have typed := produced.2.2
+      generalize originAt origins id = stamp at typed ⊢
+      cases stamp <;> try trivial
+      obtain ⟨rfl, typed⟩ := typed
+      exact ⟨small_substitution_source substituted, typed⟩
+
+theorem peephole_emitted_origin {f updated : ssa.SsaFunction} {facts learned : opt.facts.Facts}
+    {fi : Usize} {lits : Slice ssa.LitNode} {instruction : ssa.SsaInstr}
+    {state recorded : opt.fold.PeepholeState} {out emitted : alloc.vec.Vec ssa.SsaInstr}
+    (run : opt.fold.peephole_instr f facts fi lits instruction state out = ok (updated, learned, recorded, emitted))
+    (id : ssa.ValId) (live : originAt recorded.origins id ≠ .Unknown) :
+    originAt recorded.origins id = originAt state.origins id ∨
+      ∃ opcode, opcode ∈ emitted.val ∧ EmittedOrigin lits id (originAt recorded.origins id) opcode :=
+  (peephole_origin_install run id live).imp_right (fun ⟨opcode, member, origin, _⟩ => ⟨opcode, member, origin⟩)
+
+private theorem preserved_slot_type {old new : List ssa.ValType} {id : ssa.ValId} {ty : ssa.ValType}
+    (added : old <+: new) (typed : old[id.val]? = some ty) : new[id.val]? = some ty := by
+  obtain ⟨tail, rfl⟩ := added
+  rwa [List.getElem?_append_left (List.getElem?_eq_some_iff.mp typed).1]
+
+private theorem PeepholeRow.small_origin_source {literals fi original start initial cursor final}
+    (scan : PeepholeRow literals fi original start initial cursor final)
+    {id : ssa.ValId} {number : I64}
+    (known : originAt final.origins.origins id = .SmallTerm number) :
+    originAt initial.origins.origins id = .SmallTerm number ∨
+      (∃ (column : Nat), original.val[column]? = some (ssa.SsaInstr.ConstSmall id number)) ∧
+        final.fn.val_types.val[id.val]? = some .Term := by
+  induction scan with
+  | start => exact .inl known
+  | @next i before after instruction earlier found ran ih =>
+    have live : originAt after.origins.origins id ≠ .Unknown := by rw [known]; intro impossible; cases impossible
+    have types := (peephole_instruction_frame ran).types
+    rcases peephole_origin_install ran id live with same | ⟨_, _, _, installed⟩
+    · rcases ih (same.symm.trans known) with initial | ⟨located, typed⟩
+      · exact .inl initial
+      · exact .inr ⟨located, preserved_slot_type types typed⟩
+    · rw [known] at installed
+      obtain ⟨rfl, typed⟩ := installed
+      exact .inr ⟨⟨i.val, found⟩, preserved_slot_type types typed⟩
+
+private theorem PeepholeBlockChange.small_origin_source {lits fi row before after}
+    (changed : PeepholeBlockChange lits fi row before after)
+    {id : ssa.ValId} {number : I64}
+    (known : originAt after.origins.origins id = .SmallTerm number) :
+    originAt before.origins.origins id = .SmallTerm number ∨
+      (∃ (block : ssa.SsaBlock) (column : Nat), before.fn.blocks.val[row.val]? = some block ∧
+        block.instrs.val[column]? = some (ssa.SsaInstr.ConstSmall id number)) ∧
+      after.fn.val_types.val[id.val]? = some .Term := by
+  cases changed with
+  | @change old restored processed term located scan restoredAt substituted =>
+    rcases scan.small_origin_source known with inherited | ⟨⟨column, found⟩, typed⟩
+    · exact .inl inherited
+    · exact .inr ⟨⟨old, column, by simpa only [cast_usize] using located, found⟩, typed⟩
+
+/-- Every small integer origin observed in the row sweep was seeded by a
+boxed literal in the original function. -/
+theorem PeepholeBlocks.small_origin_source {lits fi cfg start initial cursor final}
+    (scan : PeepholeBlocks lits fi cfg start initial cursor final) (unique : cfg.rpo.val.Nodup)
+    {id : ssa.ValId} {number : I64}
+    (known : originAt final.origins.origins id = .SmallTerm number) :
+    originAt initial.origins.origins id = .SmallTerm number ∨
+      (∃ (row : U32) (block : ssa.SsaBlock) (column : Nat), initial.fn.blocks.val[row.val]? = some block ∧
+        block.instrs.val[column]? = some (ssa.SsaInstr.ConstSmall id number)) ∧
+      final.fn.val_types.val[id.val]? = some .Term := by
+  induction scan with
+  | start => exact .inl known
+  | @next index row before after earlier atRow changed ih =>
+    rcases changed.small_origin_source known with inherited | ⟨⟨block, column, located, found⟩, typed⟩
+    · rcases ih inherited with initial | ⟨source, typed⟩
+      · exact .inl initial
+      · exact .inr ⟨source, preserved_slot_type changed.frame.2.1 typed⟩
+    · have untouched := earlier.unvisited_row (row := row) (by
+        intro prior _ past atPrior
+        have equal := unique.eq_of_getElem?_eq (List.getElem?_eq_some_iff.mp atPrior).1
+          (atPrior.trans atRow.symm)
+        omega)
+      have beforeAt : before.fn.blocks.val[row.val]? = some block := by
+        simpa only [cast_usize] using located
+      exact .inr ⟨⟨row, block, column, untouched.symm.trans beforeAt, found⟩, typed⟩
+
+/-- A small-term origin read in the current cursor identifies an original
+boxed literal, whether it was visited in this row or an earlier row. -/
+theorem PeepholeRowEntry.small_origin_source {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {row : U32}
+    {start current : PeepholeRowState} {block : ssa.SsaBlock} {column : Nat}
+    {id : ssa.ValId} {number : I64}
+    (entry : PeepholeRowEntry run row start)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (visited : PeepholeRow input.literals.deref fi block.instrs 0#usize start column current)
+    (read : opt.fold.origin current.origins.origins.deref id = ok (.SmallTerm number)) :
+    ∃ (originRow : U32) (originBlock : ssa.SsaBlock) (originColumn : Nat),
+      run.original.blocks.val[originRow.val]? = some originBlock ∧
+      originBlock.instrs.val[originColumn]? = some (ssa.SsaInstr.ConstSmall id number) ∧
+      (∃ (types : List ssa.ValType), run.original.val_types.val <+: types ∧ types[id.val]? = some .Term) := by
+  have observed : originAt current.origins.origins id = .SmallTerm number := by
+    simpa only [originAt, BeamcProofs.Ssa.deref_val] using (peephole_origin_lookup read).symm
+  obtain ⟨index, next, before, after, origins, old, atRank, atNext, oldAt, stateAt, earlier, changed, later⟩ := entry
+  rcases visited.small_origin_source observed with inherited | ⟨⟨found, literal⟩, typed⟩
+  · have atStart := congrArg PeepholeRowState.origins stateAt
+    rw [atStart] at inherited
+    have distinct := Gvn.production_block_rpo_nodup (Gvn.production_cfg_rpo run.built)
+    rcases earlier.small_origin_source distinct inherited with impossible | ⟨⟨originRow, originBlock, originColumn,
+        found, literal⟩, typed⟩
+    · have invalid := (run.initial_origin_unknown id.val).symm.trans impossible
+      cases invalid
+    · exact ⟨originRow, originBlock, originColumn, found, literal, _, earlier.function_frame.2.1, typed⟩
+  · have priorTypes : run.original.val_types.val <+: start.fn.val_types.val := by
+      rw [stateAt]
+      exact earlier.function_frame.2.1
+    exact ⟨row, block, found, rowAt, literal, _, priorTypes.trans visited.instruction_frame.types, typed⟩
 
 /-- At any cursor of the production row scan an origin was either already
 present at entry or is backed by code in that row's output prefix. -/

@@ -326,4 +326,84 @@ theorem PairedPeephole.float_literal_operand
         same.symm ▸ recorded).float_literal_scope (same.symm ▸ seen) verified codeFit typesFit).2)
   exact same.trans (recorded.float_literal_value targetVerified targetCodeFit targetHistory available)
 
+/-- The two production `opt::wf` checks needed for an UnboxI64 whose
+literal operand becomes a raw ConstSmall. -/
+structure IntegerLiteralWf (f : ssa.SsaFunction) : Prop where
+  destination : ∀ {row column : Nat} {block : ssa.SsaBlock} {dst src : ssa.ValId} {fail : ssa.BlockId},
+    f.blocks.val[row]? = some block → block.instrs.val[column]? = some (.UnboxI64 dst src fail) →
+    f.val_types.val[dst.val]? = some .I64
+  encoding : ∀ {row column : Nat} {block : ssa.SsaBlock} {dst : ssa.ValId} {number : I64},
+    f.blocks.val[row]? = some block → block.instrs.val[column]? = some (.ConstSmall dst number) →
+    ∃ word, abi.encode_small number = ok (some word)
+
+/-- The written raw constant takes its number from the actual boxed
+literal definition of the source operand's representative. -/
+theorem PairedPeephole.integer_literal_operand
+    {linked : LinkedPeephole run coordinates source target external}
+    {before compared : State World} (paired : PairedPeephole linked runtime before compared)
+    {row : U32} {column : Nat} {block : ssa.SsaBlock} {dst src : ssa.ValId}
+    {failure : ssa.BlockId} {number : I64}
+    (moduleAt : before.currentModule = run.original.mod_atom.val)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (instructionAt : block.instrs.val[column]? = some (.UnboxI64 dst src failure))
+    (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
+    (piece : (coordinates.chunks row.val)[column]? = some [.ConstSmall dst number])
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (rowsFit : run.original.blocks.val.length < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments run.original = ok graph → graph.slist.val.length < 2 ^ 32)
+    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (checked : IntegerLiteralWf run.original) :
+    run.original.val_types.val[dst.val]? = some .I64 ∧
+      (∃ word, abi.encode_small number = ok (some word)) ∧
+      (operand linked.original.entry.params.val src).read before.frame.regs = some (.int number.val) := by
+  have inRow := (List.getElem?_eq_some_iff.mp instructionAt).1.le
+  obtain ⟨_, _, history⟩ := paired.history_at moduleAt rowAt inRow pc
+  obtain ⟨_, entry, site⟩ := linked.visited_chunk history rowsFit rowAt inRow piece pc
+  obtain ⟨opcode, cursor, after, found, visited, ran, previous, emitted⟩ := site.origin
+  cases Option.some.inj (found.symm.trans instructionAt)
+  obtain ⟨used, remapped, _, _, action⟩ := peephole_unbox_i64 ran
+  have contents : after.output.val = cursor.output.val ++ [.ConstSmall dst number] := previous ▸ emitted
+  have read : opt.fold.origin cursor.origins.origins.deref used = ok (.SmallTerm number) := by
+    rcases after with ⟨learned, fn, origins, code⟩
+    cases action with
+    | «alias» origin tested written =>
+      have width := congrArg List.length contents
+      simp at width
+    | literal origin written =>
+      have same := List.append_cancel_left (written.symm.trans contents)
+      cases same
+      exact origin
+    | preserve origin written =>
+      have impossible := List.append_cancel_left (written.symm.trans contents)
+      cases impossible
+  obtain ⟨originRow, originBlock, originColumn, producerRow, producerLiteral, types, extension, typed⟩ :=
+    entry.small_origin_source rowAt visited read
+  have bound := Licm.verified_destination_bounds verified codeFit (List.mem_of_getElem? producerRow)
+    (List.mem_of_getElem? producerLiteral) used List.mem_cons_self
+  obtain ⟨added, attached⟩ := extension
+  rw [← attached, List.getElem?_append_left bound] at typed
+  have lowered : CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
+      (.ConstSmall used number) linked.original.link =
+      some (.prim ⟨.move, [.constant (.int number.val)], [slot linked.original.entry.params.val used], none⟩) := by
+    simp only [CoreToFullSsa.instr]
+    change (match run.original.val_types.val[used.val]? with
+      | some .Term => some (FullVal.int number.val)
+      | some .I64 => some (FullVal.i64 (Int64.ofInt number.val))
+      | some .Bool => if number.val = 0 then some (FullVal.bool false)
+        else if number.val = 1 then some (FullVal.bool true) else none
+      | _ => none).bind _ = _
+    rw [typed]
+    rfl
+  obtain ⟨_, fields, _⟩ := Gvn.production_substitution_frame run.applied
+  have typesFit : run.updated.val_types.val.length ≤ 2 ^ 32 := by
+    rw [congrArg ssa.SsaFunction.val_types fields]
+    exact tableFit
+  obtain ⟨_, same, available⟩ := paired.original_representative moduleAt rowAt instructionAt pc entry visited
+    List.mem_cons_self (production_operand_replacement remapped).symm verified codeFit rowsFit edgesFit
+    typesFit tableFit bound
+  have actual := reference_constant_value verified codeFit producerRow producerLiteral (dst := used)
+    List.mem_cons_self lowered history available
+  exact ⟨checked.destination rowAt instructionAt, checked.encoding producerRow producerLiteral, same.trans actual⟩
+
 end BeamcProofs.Opt.FullPassSound.Fold

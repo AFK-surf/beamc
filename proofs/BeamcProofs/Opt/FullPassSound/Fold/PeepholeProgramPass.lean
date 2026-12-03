@@ -522,15 +522,7 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
     ∀ code : ArithmeticPrefixCode run coordinates s count, ArithmeticPrefixReads linked runtime t code
   aliasTypes : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
     run.updated.val_types.val[(replacementId run.resolved id).val]?
-  integerLiteral : ∀ {s t : State World} {row : U32} {column : Nat} {block : ssa.SsaBlock}
-    {dst src : ssa.ValId} {fail : ssa.BlockId} {number : I64},
-    PairedPeephole linked runtime s t → run.original.blocks.val[row.val]? = some block →
-    block.instrs.val[column]? = some (.UnboxI64 dst src fail) →
-    s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column →
-    (coordinates.chunks row.val)[column]? = some [.ConstSmall dst number] →
-    run.original.val_types.val[dst.val]? = some .I64 ∧
-      (∃ word, abi.encode_small number = ok (some word)) ∧
-      (CoreToFullSsa.operand linked.original.entry.params.val src).read s.frame.regs = some (.int number.val)
+  integerLiteral : IntegerLiteralWf run.original
   floatLiteralTypes : FloatLiteralResultsAreRaw coordinates
   rewrittenPrimitive : ∀ {t s}, PeepholeAlignedStep linked runtime t s → ProgramReachable runtime target t →
     PeepholePrimitiveAt linked s → ¬ RetainedPrimitiveAt linked s → ¬ LiteralPrimitiveAt run coordinates s →
@@ -759,7 +751,8 @@ private theorem PeepholeReplay.literal_matches {linked : LinkedPeephole run coor
   obtain ⟨actual, _, lowered⟩ := linked.original.instruction_at rowAt opcodeAt
   cases conversion with
   | @integer dst src fail number =>
-    obtain ⟨typed, ⟨word, encoding⟩, reads⟩ := replay.integerLiteral related rowAt opcodeAt pc piece
+    obtain ⟨typed, ⟨word, encoding⟩, reads⟩ := related.integer_literal_operand inModule rowAt opcodeAt pc piece
+      replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit replay.integerLiteral
     have semantics := linked.integer_literal_steps rowAt opcodeAt piece typed encoding runtime s t
       inModule targetModule pc targetPosition reads
     obtain ⟨exit, _, primitiveAt⟩ := Option.bind_eq_some_iff.mp lowered
