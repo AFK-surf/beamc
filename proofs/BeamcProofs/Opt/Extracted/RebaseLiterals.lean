@@ -7,6 +7,7 @@ open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.Opt
 open BeamcProofs.Opt.Escape (vidx_mut_ok)
 open BeamcProofs.Ssa (add1_ok bind_eq_ok loop_ind)
+open Spec FullMachine
 
 /-- The relocation changes only a constant's arena index. Arithmetic is stated
 on natural numbers because a successful extracted addition has no overflow. -/
@@ -23,18 +24,18 @@ def RebasedBlock (base delta : U32) (before after : ssa.SsaBlock) : Prop :=
     ∀ (j : Nat) instr, before.instrs.val[j]? = some instr →
       ∃ updated, after.instrs.val[j]? = some updated ∧ RebasedInstr base delta instr updated
 
-private def PrefixRel {α : Type} (rel : α → α → Prop) (source current : List α)
+def PrefixRel {α : Type} (rel : α → α → Prop) (source current : List α)
     (cursor : Nat) : Prop :=
   cursor ≤ source.length ∧ current.length = source.length ∧
     (∀ j, cursor ≤ j → current[j]? = source[j]?) ∧
     ∀ j, j < cursor → ∀ item, source[j]? = some item →
       ∃ updated, current[j]? = some updated ∧ rel item updated
 
-private theorem prefix_start {α : Type} (rel : α → α → Prop) (source : List α) :
+theorem prefix_start {α : Type} (rel : α → α → Prop) (source : List α) :
     PrefixRel rel source source 0 := by
   simp [PrefixRel]
 
-private theorem prefix_set {α : Type} {rel : α → α → Prop} {source current : List α}
+theorem prefix_set {α : Type} {rel : α → α → Prop} {source current : List α}
     {cursor : Nat} {old new : α} (inv : PrefixRel rel source current cursor)
     (inside : cursor < current.length) (read : current[cursor]? = some old)
     (relocated : rel old new) : PrefixRel rel source (current.set cursor new) (cursor + 1) := by
@@ -310,5 +311,100 @@ theorem rebase_own_literal {base delta lit : U32}
   refine ⟨updated, shifted, atUpdated, atRelocated, shiftedByPrior, atNode, ?_⟩
   exact congrArg Option.join (literalTable_append finalPool records
     (List.getElem?_eq_some_iff.mp atNode).1)
+
+private theorem literal_step (runtime : Runtime World) (code : FullSsa.Program)
+    (state : State World) {program : ssa.SsaProgram} {f : ssa.SsaFunction}
+    {base : Nat} {entry : List ssa.ValId} {dst : ssa.ValId} {lit : U32} {value : FullVal}
+    (typed : f.val_types.val[dst.val]? = some .Term)
+    (resolved : (CoreToFullSsa.programLink program).literal lit.val = some value)
+    (placed : (code.blocks state.currentModule)[state.frame.point.pc]? =
+      CoreToFullSsa.instr f base entry (.ConstLiteral dst lit) (CoreToFullSsa.programLink program)) :
+    FullSsa.step runtime code state =
+      .next [] (state.advance.withRegs (state.frame.regs.write (CoreToFullSsa.slot entry dst) value)) := by
+  have bodyEq : CoreToFullSsa.instr f base entry (.ConstLiteral dst lit)
+      (CoreToFullSsa.programLink program) =
+        some (.prim ⟨.move, [.constant value], [CoreToFullSsa.slot entry dst], none⟩) := by
+    change (do
+        let .Term ← f.val_types.val[dst.val]? | none
+        let literal ← (CoreToFullSsa.programLink program).literal lit.val
+        pure (FullSsa.Block.prim ⟨.move, [.constant literal], [CoreToFullSsa.slot entry dst], none⟩)) = _
+    simp [typed, resolved]
+  obtain ⟨observed, decoded, step⟩ := CoreToFullSsa.step_literal runtime code state bodyEq placed
+  have observedEq : some observed = some value := by
+    calc
+      some observed = (CoreToFullSsa.programLink program).literal lit.val := by
+        simp [CoreToFullSsa.programLink, decoded]
+      _ = some value := resolved
+  exact Option.some.inj observedEq ▸ step
+
+/-- Constants from the already prepared cross-module arena execute identically
+before and after appending new function literals and rebasing the function. -/
+theorem rebase_prepared_literal_steps (runtime : Runtime World)
+    (before after : FullSsa.Program) (state : State World) {base delta lit : U32}
+    {source out : ssa.SsaFunction} {b : ssa.SsaBlock} {blockIndex instrIndex pcBase : Nat}
+    {entry : List ssa.ValId} {dst : ssa.ValId}
+    {prepared final : ssa.SsaProgram} {extra : List ssa.LitNode} {value : FullVal}
+    (run : ssa.program.rebase_literals source base delta = ok out)
+    (atBlock : source.blocks.val[blockIndex]? = some b)
+    (atInstr : b.instrs.val[instrIndex]? = some (.ConstLiteral dst lit))
+    (below : lit.val < base.val) (boundary : base.val = prepared.literals.val.length)
+    (pool : final.literals.val = prepared.literals.val ++ extra)
+    (records : final.records = prepared.records)
+    (resolved : (CoreToFullSsa.programLink prepared).literal lit.val = some value)
+    (typed : source.val_types.val[dst.val]? = some .Term)
+    (beforeCode : (before.blocks state.currentModule)[state.frame.point.pc]? =
+      CoreToFullSsa.instr source pcBase entry (.ConstLiteral dst lit)
+        (CoreToFullSsa.programLink prepared))
+    (afterCode : (after.blocks state.currentModule)[state.frame.point.pc]? =
+      CoreToFullSsa.instr out pcBase entry (.ConstLiteral dst lit) (CoreToFullSsa.programLink final)) :
+    (∃ updated, out.blocks.val[blockIndex]? = some updated ∧
+      updated.instrs.val[instrIndex]? = some (.ConstLiteral dst lit)) ∧
+    FullSsa.step runtime after state = FullSsa.step runtime before state := by
+  obtain ⟨relocated, lookup⟩ := rebase_prepared_literal run atBlock atInstr below boundary pool records
+  have typedOut : out.val_types.val[dst.val]? = some .Term := by
+    rwa [(rebase_literals_spec run).1]
+  have resolvedFinal : (CoreToFullSsa.programLink final).literal lit.val = some value := lookup.trans resolved
+  exact ⟨relocated, (literal_step runtime after state typedOut resolvedFinal afterCode).trans
+    (literal_step runtime before state typed resolved beforeCode).symm⟩
+
+/-- Relocating a function-local literal selects the same decoded value in
+the assembled prefix and in the final arena. The relocated instruction's
+actual FullSSA step writes that value to the original destination slot. -/
+theorem rebase_own_literal_step (runtime : Runtime World) (code : FullSsa.Program)
+    (state : State World) {base delta lit : U32}
+    {source out : ssa.SsaFunction} {b : ssa.SsaBlock} {blockIndex instrIndex pcBase : Nat}
+    {entry : List ssa.ValId} {dst : ssa.ValId}
+    {assembled final : ssa.SsaProgram} {node : ssa.LitNode} {value : FullVal}
+    {prepared prior own later : List ssa.LitNode}
+    (run : ssa.program.rebase_literals source base delta = ok out)
+    (atBlock : source.blocks.val[blockIndex]? = some b)
+    (atInstr : b.instrs.val[instrIndex]? = some (.ConstLiteral dst lit))
+    (ownIndex : base.val ≤ lit.val)
+    (boundary : base.val = prepared.length) (offset : delta.val = prior.length)
+    (atOwned : own[lit.val - base.val]? = some node)
+    (pool : assembled.literals.val = (prepared ++ prior) ++ own)
+    (finalPool : final.literals.val = assembled.literals.val ++ later)
+    (records : final.records = assembled.records)
+    (resolved : (CoreToFullSsa.programLink assembled).literal (lit.val + prior.length) = some value)
+    (typed : source.val_types.val[dst.val]? = some .Term)
+    (placed : ∀ shifted, shifted.val = lit.val + prior.length →
+      (code.blocks state.currentModule)[state.frame.point.pc]? =
+        CoreToFullSsa.instr out pcBase entry (.ConstLiteral dst shifted)
+          (CoreToFullSsa.programLink final)) :
+    ∃ updated shifted, out.blocks.val[blockIndex]? = some updated ∧
+      updated.instrs.val[instrIndex]? = some (.ConstLiteral dst shifted) ∧
+      shifted.val = lit.val + prior.length ∧ assembled.literals.val[shifted.val]? = some node ∧
+      FullSsa.step runtime code state =
+        .next [] (state.advance.withRegs (state.frame.regs.write (CoreToFullSsa.slot entry dst) value)) := by
+  obtain ⟨updated, shifted, readBlock, readInstr, shiftedIndex, readNode, lookup⟩ :=
+    rebase_own_literal run atBlock atInstr ownIndex boundary offset atOwned pool finalPool records
+  have typedOut : out.val_types.val[dst.val]? = some .Term := by
+    rw [(rebase_literals_spec run).1]
+    exact typed
+  have resolvedFinal : (CoreToFullSsa.programLink final).literal shifted.val = some value := by
+    rw [lookup, shiftedIndex]
+    exact resolved
+  exact ⟨updated, shifted, readBlock, readInstr, shiftedIndex, readNode,
+    literal_step runtime code state typedOut resolvedFinal (placed shifted shiftedIndex)⟩
 
 end BeamcProofs.Opt.Extracted.RebaseLiterals
