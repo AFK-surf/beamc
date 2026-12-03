@@ -39,11 +39,37 @@ def Guard (edges : alloc.vec.Vec (alloc.vec.Vec (U32 × U32))) (preds : alloc.ve
     edges.val[b.val]? = some incoming ∧ incoming.val = [(pred, arm)] ∧
     preds.val[b.val]? = some 1#u32 ∧ pred.val ≠ b.val
 
+def Assignments (subst substAfter params : alloc.vec.Vec ssa.ValId)
+    (args : Option (alloc.vec.Vec ssa.ValId)) : Prop :=
+  match args with
+  | none => substAfter = subst
+  | some values =>
+    opt.rewrite.forward_single_pred_params_loop0_loop0 subst params values 0#usize = ok substAfter
+
+/-- The forwarding edit clears the destination's parameters, updates the
+chosen predecessor arm, and records the arguments in the actual table. -/
+structure Edit (blocks after : alloc.vec.Vec ssa.SsaBlock) (b : Usize)
+    (subst substAfter : alloc.vec.Vec ssa.ValId) where
+  pred : U32
+  arm : U32
+  target : ssa.SsaBlock
+  previous : ssa.SsaBlock
+  args : Option (alloc.vec.Vec ssa.ValId)
+  replaceArgs : Option (alloc.vec.Vec ssa.ValId) → ssa.SsaTerm
+  targetAt : blocks.val[b.val]? = some target
+  previousAt : blocks.val[pred.val]? = some previous
+  distinct : pred.val ≠ b.val
+  opened : opt.ir.arm_args_mut previous.term arm = ok (args, replaceArgs)
+  rows : after = (blocks.set b { target with params := alloc.vec.Vec.new _ }).set
+    (UScalar.cast .Usize pred) { previous with
+      term := replaceArgs (args.map fun _ => alloc.vec.Vec.new _) }
+  assignments : Assignments subst substAfter target.params args
+
 private def StepPost (edges : alloc.vec.Vec (alloc.vec.Vec (U32 × U32)))
     (preds : alloc.vec.Vec U32) (blocks : alloc.vec.Vec ssa.SsaBlock)
-    (n : U32) (b : Usize) : ScanStep → Prop
-  | cont (v, _, count, _) => layout v = layout blocks ∧
-      (count ≠ n → Guard edges preds blocks b)
+    (subst : alloc.vec.Vec ssa.ValId) (n : U32) (b : Usize) : ScanStep → Prop
+  | cont (v, table, count, _) => layout v = layout blocks ∧
+      (count ≠ n → Guard edges preds blocks b ∧ Nonempty (Edit blocks v b subst table))
   | done (v, _, _) => layout v = layout blocks
 
 /-- One forwarding iteration keeps the ordered block code. If it counts a
@@ -54,9 +80,9 @@ private theorem step_guard_and_shape
     {blocks : alloc.vec.Vec ssa.SsaBlock} {subst : alloc.vec.Vec ssa.ValId}
     {n : U32} {b : Usize} {outcome : ScanStep}
     (step : opt.rewrite.forward_single_pred_params_loop0.body edges preds blocks subst n b =
-      ok outcome) : StepPost edges preds blocks n b outcome := by
+      ok outcome) : StepPost edges preds blocks subst n b outcome := by
   have skip (rest : Std.bind (b + 1#usize) (fun j => ok (cont (blocks, subst, n, j))) =
-      ok outcome) : StepPost edges preds blocks n b outcome := by
+      ok outcome) : StepPost edges preds blocks subst n b outcome := by
     rw [bind_eq_ok] at rest
     obtain ⟨_, _, rest⟩ := rest
     rw [← Result.ok_injective rest]
@@ -91,7 +117,7 @@ private theorem step_guard_and_shape
             obtain ⟨⟨previous, writePrevious⟩, openPrevious, step⟩ := step
             change Std.bind _ _ = _ at step
             rw [bind_eq_ok] at step
-            obtain ⟨⟨args, writeArgs⟩, _, step⟩ := step
+            obtain ⟨⟨args, writeArgs⟩, readArgs, step⟩ := step
             have guarded : Guard edges preds blocks b := by
               refine ⟨block, pred, arm, incoming, ?_, ?_, ?_, ?_, ?_, ?_⟩
               · obtain ⟨inside, selected⟩ := vidx_ok _ _ _ readBlock
@@ -115,13 +141,34 @@ private theorem step_guard_and_shape
                 openPrevious rfl
               exact previousCode.trans (layout_after_write
                 (new := { target with params := alloc.vec.Vec.new ssa.ValId }) openTarget rfl)
+            obtain ⟨inside, atTarget, rfl⟩ := vidx_mut_ok _ _ _ _ openTarget
+            obtain ⟨predInside, atPrevious, rfl⟩ := vidx_mut_ok _ _ _ _ openPrevious
+            have distinct : pred.val ≠ b.val := by
+              intro same
+              have equal : UScalar.cast .Usize pred = b := UScalar.eq_of_val_eq (by simpa using same)
+              simp [equal] at different
+            have targetAt : blocks.val[b.val]? = some target := by
+              simp [List.getElem?_eq_getElem inside, atTarget]
+            have previousAt : blocks.val[pred.val]? = some previous := by
+              let cleared := blocks.set b { target with params := alloc.vec.Vec.new ssa.ValId }
+              have read : cleared.val[(UScalar.cast .Usize pred).val]? = some previous := by
+                unfold cleared
+                simp [atPrevious]
+              unfold cleared at read
+              rwa [alloc.vec.Vec.set_val_eq, List.getElem?_set_ne (by simpa using Ne.symm distinct),
+                BeamcProofs.Ssa.cast_usize] at read
             cases args <;> change Std.bind _ _ = _ at step <;> simp only [bind_eq_ok] at step
             · obtain ⟨_, _, _, _, result⟩ := step
               rw [← Result.ok_injective result]
-              exact ⟨retainsCode _, fun _ => guarded⟩
-            · obtain ⟨_, _, _, _, _, _, result⟩ := step
+              refine ⟨retainsCode _, fun _ => ⟨guarded, ⟨?_⟩⟩⟩
+              exact ⟨pred, arm, target, previous, none, writeArgs, targetAt, previousAt,
+                distinct, readArgs, rfl, rfl⟩
+            · rename_i args
+              obtain ⟨table, assigned, _, _, _, _, result⟩ := step
               rw [← Result.ok_injective result]
-              exact ⟨retainsCode _, fun _ => guarded⟩
+              refine ⟨retainsCode _, fun _ => ⟨guarded, ⟨?_⟩⟩⟩
+              exact ⟨pred, arm, target, previous, some args, writeArgs, targetAt, previousAt,
+                distinct, readArgs, rfl, assigned⟩
           · exact skip step
         · exact skip step
       · exact skip step
@@ -137,7 +184,16 @@ theorem counted_forward_is_guarded
     (step : opt.rewrite.forward_single_pred_params_loop0.body edges preds blocks subst n b =
       ok (cont (after, substAfter, nAfter, next))) (counted : nAfter ≠ n) :
     Guard edges preds blocks b :=
-  (step_guard_and_shape step).2 counted
+  ((step_guard_and_shape step).2 counted).1
+
+theorem counted_forward_edit
+    {edges : alloc.vec.Vec (alloc.vec.Vec (U32 × U32))} {preds : alloc.vec.Vec U32}
+    {blocks after : alloc.vec.Vec ssa.SsaBlock} {subst substAfter : alloc.vec.Vec ssa.ValId}
+    {n nAfter : U32} {b next : Usize}
+    (step : opt.rewrite.forward_single_pred_params_loop0.body edges preds blocks subst n b =
+      ok (cont (after, substAfter, nAfter, next))) (counted : nAfter ≠ n) :
+    Nonempty (Edit blocks after b subst substAfter) :=
+  ((step_guard_and_shape step).2 counted).2
 
 /-- The complete forwarding scan preserves the order and instruction
 vectors of the blocks. Unrolling and rematerialization follow this scan. -/
