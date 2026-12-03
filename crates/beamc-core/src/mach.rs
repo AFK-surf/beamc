@@ -5493,22 +5493,24 @@ fn bs_emit_test(s: &mut Sel, op: &PrimOp, c: ValId) -> Result<Cond, CompileError
                 cmp_s0_imm(s, *bits);
                 Ok(Cond::Uge)
             } else {
-                // rem >= bits && rem % unit == 0  <=>  ror(rem, k) - lo <= max_q - lo (unsigned):
-                // a non-zero remainder rotates into the top bits (> any quotient).
-                let u = *unit as u64;
-                let lo = (*bits + u - 1) / u;
-                let max_q = (1u64 << 61) >> k;
-                emit(s, MachOp::RorRI { dst: s0, amt: k as u8 });
-                if lo > 0 {
-                    if lo < (1u64 << 31) {
-                        emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s0, imm: lo as i32 });
+                // rem >= bits && (rem - bits) % unit == 0  <=>  ror(rem - bits, k) < (2^61 >> k):
+                // with 0 <= rem < 2^61, 0 <= bits < 2^40, and 1 <= k <= 31:
+                // - if rem < bits, wrapping_sub sets bits [63..40], rotating into bits [63-k..61-k]
+                //   so ror(rem - bits, k) >= (2^61 >> k);
+                // - if rem >= bits and (rem - bits) % 2^k != 0, the non-zero remainder rotates into
+                //   the top k bits (>= 2^(64-k) > 2^(61-k));
+                // - otherwise ror(rem - bits, k) = (rem - bits) >> k < (2^61 >> k).
+                if *bits > 0 {
+                    if *bits < (1u64 << 31) {
+                        emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s0, imm: *bits as i32 });
                     } else {
-                        emit(s, MachOp::MovRI { dst: s1, imm: lo });
+                        emit(s, MachOp::MovRI { dst: s1, imm: *bits });
                         emit(s, MachOp::AluRR { op: AluOp::Sub, dst: s0, src: s1 });
                     }
                 }
-                cmp_s0_imm(s, max_q.wrapping_sub(lo));
-                Ok(Cond::Ule)
+                emit(s, MachOp::RorRI { dst: s0, amt: k as u8 });
+                cmp_s0_imm(s, (1u64 << 61) >> k);
+                Ok(Cond::Ult)
             }
         }
         PrimOp::BsEnsureExactly { bits } | PrimOp::BsTestTail { bits } => {

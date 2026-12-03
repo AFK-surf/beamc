@@ -344,7 +344,7 @@ uint64_t beamrt_prim(ProcessCtx *c, uint64_t desc, uint64_t nargs) {
     case 41: { /* BsEnsureAtLeast {bits, unit} -> bool */
         g = as_gen(c->x_regs[0]);
         uint64_t bits = rd64(pl), unit = rd32(pl + 8), rem = g->ms.end - g->ms.offset;
-        return rem >= bits && (unit <= 1 || rem % unit == 0);
+        return rem >= bits && (unit <= 1 || (rem - bits) % unit == 0);
     }
     case 42: g = as_gen(c->x_regs[0]); return g->ms.end - g->ms.offset == rd64(pl);
     case 45: { /* BsGet {Integer, unit, flags} [ctx, size] */
