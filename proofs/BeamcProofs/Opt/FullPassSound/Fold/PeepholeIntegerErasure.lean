@@ -103,6 +103,12 @@ theorem PairedPeephole.erase_integer_box
     (history : ReferenceRun linked.original.cfg runtime source process args before.stack before)
     {row : U32} {column : Nat} {block : ssa.SsaBlock} {dst src : ssa.ValId}
     (fits : run.original.blocks.val.length < 2 ^ 32)
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
+    (fixed : ∀ (index : Nat) (representative : ssa.ValId), run.rawSubstitution.val[index]? = some representative →
+      replacementId run.rawSubstitution.slice representative = representative)
     (rowAt : run.original.blocks.val[row.val]? = some block)
     (instructionAt : block.instrs.val[column]? = some (.BoxI64 dst src))
     (piece : (coordinates.chunks row.val)[column]? = some [])
@@ -113,9 +119,9 @@ theorem PairedPeephole.erase_integer_box
       opt.ir.r src scanned.origins.subst.deref = ok used →
       linked.OriginInstruction row scanned.output.val.length used (.Unboxed term) →
       opt.fold.subst_set scanned.origins.subst dst term = ok updated.origins.subst →
-      replacementId run.resolved dst ≠ dst ∧
+      dst ≠ term ∧
       ∃ raw : Int64, (operand linked.original.entry.params.val src).read before.frame.regs = some (.i64 raw) ∧
-        compared.frame.regs (slot linked.original.entry.params.val (replacementId run.resolved dst)) =
+        compared.frame.regs (slot linked.original.entry.params.val term) =
           some (.int raw.toInt)) :
     ∃ after, step runtime source before = .next [] after ∧
       after.currentModule = before.currentModule ∧ after.frame.point.pc = before.frame.point.pc + 1 ∧
@@ -128,7 +134,11 @@ theorem PairedPeephole.erase_integer_box
   obtain ⟨used, read, _, _, changed | retained⟩ := peephole_box_i64 rewrite
   · obtain ⟨term, origin, assigned, _, _⟩ := changed
     have recorded := linked.origin_instruction rowAt entry visited prefixAt origin (by simp)
-    obtain ⟨removed, raw, operandRead, targetRead⟩ := originValue rewrite read recorded assigned
+    obtain ⟨different, raw, operandRead, targetRead⟩ := originValue rewrite read recorded assigned
+    have resolved := entry.resolved_assignment rowAt instructionAt visited rewrite List.mem_cons_self
+      assigned different verified codeFit tableFit within fixed
+    have removed : replacementId run.resolved dst ≠ dst := by rw [resolved]; exact Ne.symm different
+    rw [← resolved] at targetRead
     obtain ⟨actual, atCode, lowered⟩ := linked.original.instruction_at rowAt instructionAt
     let prim : PrimBlock := ⟨.boxI64, [operand linked.original.entry.params.val src],
       [slot linked.original.entry.params.val dst], none⟩
@@ -153,6 +163,12 @@ theorem PairedPeephole.erase_integer_unbox
     (history : ReferenceRun linked.original.cfg runtime source process args before.stack before)
     {row : U32} {column : Nat} {block : ssa.SsaBlock} {dst src : ssa.ValId} {failure : ssa.BlockId}
     (fits : run.original.blocks.val.length < 2 ^ 32)
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
+    (fixed : ∀ (index : Nat) (representative : ssa.ValId), run.rawSubstitution.val[index]? = some representative →
+      replacementId run.rawSubstitution.slice representative = representative)
     (rowAt : run.original.blocks.val[row.val]? = some block)
     (instructionAt : block.instrs.val[column]? = some (.UnboxI64 dst src failure))
     (piece : (coordinates.chunks row.val)[column]? = some [])
@@ -164,10 +180,10 @@ theorem PairedPeephole.erase_integer_unbox
       linked.OriginInstruction row scanned.output.val.length used (.Boxed raw) →
       opt.fold.is_int scanned.facts fi raw = ok true →
       opt.fold.subst_set scanned.origins.subst dst raw = ok updated.origins.subst →
-      replacementId run.resolved dst ≠ dst ∧
+      dst ≠ raw ∧
       ∃ value : Int64, (operand linked.original.entry.params.val src).read before.frame.regs = some (.int value.toInt) ∧
         fixMin ≤ value.toInt ∧ value.toInt ≤ fixMax ∧
-        compared.frame.regs (slot linked.original.entry.params.val (replacementId run.resolved dst)) = some (.i64 value)) :
+        compared.frame.regs (slot linked.original.entry.params.val raw) = some (.i64 value)) :
     ∃ after, step runtime source before = .next [] after ∧
       after.currentModule = before.currentModule ∧ after.frame.point.pc = before.frame.point.pc + 1 ∧
       PairedPeephole linked runtime after compared := by
@@ -181,7 +197,11 @@ theorem PairedPeephole.erase_integer_unbox
   cases selected with
   | «alias» origin tested assigned =>
     have recorded := linked.origin_instruction rowAt entry visited prefixAt origin (by simp)
-    obtain ⟨removed, value, operandRead, lo, hi, targetRead⟩ := originValue rewrite read recorded tested assigned
+    obtain ⟨different, value, operandRead, lo, hi, targetRead⟩ := originValue rewrite read recorded tested assigned
+    have resolved := entry.resolved_assignment rowAt instructionAt visited rewrite List.mem_cons_self
+      assigned different verified codeFit tableFit within fixed
+    have removed : replacementId run.resolved dst ≠ dst := by rw [resolved]; exact Ne.symm different
+    rw [← resolved] at targetRead
     obtain ⟨actual, atCode, lowered⟩ := linked.original.instruction_at rowAt instructionAt
     obtain ⟨exit, _, operation⟩ := Option.bind_eq_some_iff.mp lowered
     let prim : PrimBlock := ⟨.unboxI64, [operand linked.original.entry.params.val src],

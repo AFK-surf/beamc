@@ -52,6 +52,39 @@ private theorem PeepholeSourceAtChunk.prefix_bound {linked : LinkedPeephole run 
     have total := block_instruction_width (List.mem_of_getElem? updatedAt)
     omega
 
+private def ReductionAt (run : PeepholeExecution input output fi initial final) (s : State World) : Prop :=
+  ∃ (row : U32) (block : ssa.SsaBlock) (column : Nat) (cost : U32),
+    s.currentModule = run.original.mod_atom.val ∧ run.original.blocks.val[row.val]? = some block ∧
+    block.instrs.val[column]? = some (.RedsCheck cost) ∧
+    s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column
+
+private theorem PeepholeAlignedStep.replay_reduction {linked : LinkedPeephole run coordinates source target external}
+    {runtime : Runtime World} {t s : State World} (aligned : PeepholeAlignedStep linked runtime t s)
+    (rowsFit : run.original.blocks.val.length < 2 ^ 32) (atReduction : ReductionAt run s) :
+    ∃ trace after next, step runtime source s = .next trace after ∧
+      step runtime target t = .next trace next ∧ PairedPeephole linked runtime after next := by
+  obtain ⟨row, block, column, cost, moduleAt, rowAt, instructionAt, pc⟩ := atReduction
+  obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+  have noPrefix : count = 0 := by
+    rcases boundary with ⟨_, _, equal⟩ | ⟨otherRow, otherBlock, otherColumn, _, otherAt, otherPc, inside, stepAt⟩
+    · exact equal
+    · let current : Licm.SourcePoint run.original :=
+        ⟨row, block, rowAt, column, (List.getElem?_eq_some_iff.mp instructionAt).1.le⟩
+      let other : Licm.SourcePoint run.original := ⟨otherRow, otherBlock, otherAt, otherColumn, inside⟩
+      have equal : current = other := Licm.SourcePoint.pc_injective (pc.symm.trans otherPc)
+      have sameRow : row = otherRow := congrArg Licm.SourcePoint.row equal
+      have sameColumn : column = otherColumn := congrArg Licm.SourcePoint.column equal
+      have sameBlock : block = otherBlock := congrArg Licm.SourcePoint.block equal
+      subst_vars
+      rcases stepAt with ⟨_, equal⟩ | ⟨first, rest, chunk, countAt⟩
+      · exact equal
+      · have singleton := (linked.retained_reductions_code rowAt instructionAt).1
+        have same := Option.some.inj (chunk.symm.trans singleton)
+        exact countAt.trans (by cases same; rfl)
+  subst count
+  cases ranPrefix
+  exact paired.replay_reductions rowsFit moduleAt rowAt instructionAt pc
+
 /-- At the last operation of a target chunk, the source may skip erased
 instructions before matching that operation. The target can then run the
 silent prefix of its next chunk. -/
@@ -74,11 +107,11 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
   targetPrefix : ∀ {t s count}, PairedPeephole linked runtime s t → PeepholeSourceAtChunk linked runtime s count →
     0 < count → ∃ next, Segment (step runtime target) t count [] next
   continuing : ∀ {t s t' trace}, PeepholeAlignedStep linked runtime t s → ProgramReachable runtime target t →
-    step runtime target t = .next trace t' →
+    ¬ ReductionAt run s → step runtime target t = .next trace t' →
     ∃ n earlier s', 0 < n ∧ Segment (step runtime source) s n earlier s' ∧
       PairedPeephole linked runtime s' t' ∧ eraseRuntimeEvents earlier = eraseRuntimeEvents trace
   finished : ∀ {t s trace final}, PeepholeAlignedStep linked runtime t s → ProgramReachable runtime target t →
-    step runtime target t = .done trace final →
+    ¬ ReductionAt run s → step runtime target t = .done trace final →
     ∃ n earlier last s', Segment (step runtime source) s n earlier s' ∧
       step runtime source s' = .done last final ∧ eraseRuntimeEvents (earlier ++ last) = eraseRuntimeEvents trace
 
@@ -134,12 +167,27 @@ noncomputable def PeepholeReplay.simulation {linked : LinkedPeephole run coordin
     (instructionCount run.updated.blocks.val) ?_ ?_ ?_
   · intro t s t' trace ready after
     obtain ⟨reached, skipped, atChunk, prefixPath, ready⟩ := ready
-    obtain ⟨count, earlier, s', positive, segment, pair, same⟩ := replay.continuing ready reached after
+    have continuation : ∃ n earlier s', 0 < n ∧ Segment (step runtime source) atChunk n earlier s' ∧
+        PairedPeephole linked runtime s' t' ∧ eraseRuntimeEvents earlier = eraseRuntimeEvents trace := by
+      classical
+      by_cases isReduction : ReductionAt run atChunk
+      · obtain ⟨events, s', t'', sourceStep, targetStep, paired⟩ := ready.replay_reduction replay.rowsFit isReduction
+        obtain ⟨traceEqual, nextEqual⟩ := TracedStep.next.inj (targetStep.symm.trans after)
+        subst events t''
+        have path : Segment (step runtime source) atChunk 1 trace s' := by
+          simpa only [List.append_nil] using Segment.cons sourceStep (Segment.nil _)
+        exact ⟨1, trace, s', by decide, path, paired, rfl⟩
+      · exact replay.continuing ready reached isReduction after
+    obtain ⟨count, earlier, s', positive, segment, pair, same⟩ := continuation
     exact ⟨skipped + count, earlier, s', by omega, prefixPath.append segment,
       replay.reachable_prefix (.next reached after) pair, same⟩
   · intro t s trace final ready done
     obtain ⟨reached, skipped, atChunk, prefixPath, ready⟩ := ready
-    obtain ⟨count, earlier, last, s', steps, finish, same⟩ := replay.finished ready reached done
+    have notReduction : ¬ ReductionAt run atChunk := by
+      intro isReduction
+      obtain ⟨_, _, _, _, targetStep, _⟩ := ready.replay_reduction replay.rowsFit isReduction
+      cases targetStep.symm.trans done
+    obtain ⟨count, earlier, last, s', steps, finish, same⟩ := replay.finished ready reached notReduction done
     exact ⟨skipped + count, earlier, last, s', prefixPath.append steps, finish, same⟩
   · intro t s t' trace ready after
     exact (Licm.reference_step_unblocked linked.targetTranslation ready.1 after).elim

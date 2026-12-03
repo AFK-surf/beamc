@@ -285,4 +285,60 @@ theorem PairedPeephole.erase_primitive
   exact ScopedRegisterAgreement.erased_write fits rowAt instructionAt destinations edge
     (registers selected) savedValue
 
+/-- Matching retained reduction checks advance both activations and
+preserve the scoped agreement because neither writes a register. -/
+theorem PairedPeephole.replay_reductions
+    {linked : LinkedPeephole run coordinates source target external}
+    {before compared : State World} (paired : PairedPeephole linked runtime before compared)
+    {row : U32} {column : Nat} {block : ssa.SsaBlock} {cost : U32}
+    (fits : run.original.blocks.val.length < 2 ^ 32)
+    (moduleAt : before.currentModule = run.original.mod_atom.val)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (instructionAt : block.instrs.val[column]? = some (.RedsCheck cost))
+    (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column) :
+    ∃ trace after next, step runtime source before = .next trace after ∧
+      step runtime target compared = .next trace next ∧ PairedPeephole linked runtime after next := by
+  obtain ⟨active, masks, reachable, callers, same, registers⟩ := paired
+  obtain ⟨chunk, sourceCode, targetCode⟩ := linked.retained_reductions_code rowAt instructionAt
+  have atSource : (source.blocks before.currentModule)[before.frame.point.pc]? =
+      some (.control (.checkReductions cost.val)) := by rwa [moduleAt, pc]
+  have atTarget : (target.blocks compared.currentModule)[compared.frame.point.pc]? =
+      some (.control (.checkReductions cost.val)) := by
+    have relocated := congrArg Point.pc same.point
+    change compared.frame.point.pc = coordinates.layout before.currentModule before.frame.point.pc at relocated
+    rwa [same.moduleAtom, relocated, moduleAt, pc]
+  let charged := before.charge runtime cost.val
+  let after := charged.2.advance
+  let comparedCharge := compared.charge runtime cost.val
+  let next := comparedCharge.2.advance
+  have ran : step runtime source before = .next charged.1 after := by
+    rw [step, atSource]
+    rfl
+  have ranTarget : step runtime target compared = .next comparedCharge.1 next := by
+    rw [step, atTarget]
+    rfl
+  have matched := linked.retained_reductions_steps (runtime := runtime) rowAt instructionAt moduleAt pc same
+  rw [ran, ranTarget] at matched
+  have nextAgreement {first second : Trace} {s t : State World}
+      (steps : StepAgreement coordinates.layout (linked.maskAt active.start) masks (.next first s) (.next second t)) :
+      first = second ∧ StateAgreement coordinates.layout (linked.maskAt active.start) masks s t := by
+    cases steps with
+    | next agreement => exact ⟨rfl, agreement⟩
+  obtain ⟨sameTrace, agreement⟩ := nextAgreement matched
+  have localStep : ssaLocalStep runtime source before = .next charged.1 after := by
+    apply scopedStep_next.mpr
+    exact ⟨ran, by simp [ssaLocalPoint, atSource, ssaLocalBlock], rfl, rfl⟩
+  refine ⟨charged.1, after, next, ran, sameTrace.symm ▸ ranTarget,
+    PairedPeephole.take_local active reachable callers localStep rfl agreement ?_⟩
+  intro selected
+  have nextPc : after.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + (column + 1) := by
+    change before.frame.point.pc + 1 = _
+    rw [pc, Nat.add_assoc]
+  have edge : linked.original.cfg.edge before.frame.point.pc after.frame.point.pc [] := by
+    change (before.frame.point.pc + 1, []) ∈
+      (FunctionCfg.ofProgram source run.original.mod_atom.val _ _ []).successors before.frame.point.pc
+    simp only [FunctionCfg.ofProgram, ← moduleAt, atSource, controlSuccessors, List.mem_cons, eq_self, true_or]
+  rw [nextPc] at edge ⊢
+  exact ScopedRegisterAgreement.no_write fits rowAt instructionAt rfl edge (registers selected)
+
 end BeamcProofs.Opt.FullPassSound.Fold

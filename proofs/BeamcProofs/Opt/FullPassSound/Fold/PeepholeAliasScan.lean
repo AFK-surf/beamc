@@ -125,6 +125,32 @@ theorem peephole_instruction_substitution {f g : ssa.SsaFunction} {facts learned
     rw [← Dce.production_destinations collects, Dce.production_destinations oldCollects] at defines
     exact .inr ⟨_, _, defines, changed, rfl⟩
 
+/-- The cursor and starting state determine a unique production row state. -/
+theorem PeepholeRow.deterministic {literals fi original start initial cursor other a b}
+    (left : PeepholeRow literals fi original start initial cursor a)
+    (right : PeepholeRow literals fi original start initial other b) (sameCursor : cursor = other) : a = b := by
+  induction left generalizing other b with
+  | start =>
+    cases right with
+    | start => rfl
+    | next prior _ _ =>
+      have bound := prior.start_le
+      omega
+  | @next i before after instruction prior read ran ih =>
+    cases right with
+    | start =>
+      have bound := prior.start_le
+      omega
+    | @next j otherState result candidate rightPrior rightRead rightRan =>
+      have same : j = i := UScalar.eq_of_val_eq (by omega)
+      subst j
+      cases ih rightPrior rfl
+      cases Option.some.inj (read.symm.trans rightRead)
+      cases after
+      cases b
+      cases Result.ok_injective (ran.symm.trans rightRan)
+      rfl
+
 /-- Each actual instruction visit can change only a destination of that
 instruction. A protected lookup stays fixed through the entire row. -/
 theorem PeepholeRow.protect_alias {literals fi original start initial cursor final}
@@ -279,6 +305,109 @@ theorem PeepholeBlockStage.keeps_alias {input output fi initial final}
   cases read : run.rawSubstitution.val[id.val]? with
   | none => exact (different (by simpa only [read, Option.getD_none] using preserved)).elim
   | some final => exact congrArg some (by simpa only [read, Option.getD_some] using preserved)
+
+/-- A reaching snapshot keeps an alias whose defining instruction has
+already run. A later visit cannot redefine the same original slot. -/
+theorem PeepholeRowEntry.keeps_instruction_alias {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {row : U32}
+    {start current : PeepholeRowState} {sourceBlock : ssa.SsaBlock}
+    {column position : Nat} {instruction : ssa.SsaInstr} {dst representative : ssa.ValId}
+    (entry : PeepholeRowEntry run row start)
+    (atRow : run.original.blocks.val[row.val]? = some sourceBlock)
+    (atInstruction : sourceBlock.instrs.val[column]? = some instruction)
+    (reached : PeepholeRow input.literals.deref fi sourceBlock.instrs 0#usize start position current)
+    (passed : column < position) (positionAt : position ≤ sourceBlock.instrs.val.length)
+    (written : dst ∈ verifierDestinations instruction)
+    (aliasAt : current.origins.subst.val[dst.val]? = some representative)
+    (different : dst ≠ representative)
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (fits : Gvn.instructionCount run.original.blocks.val < 2 ^ 32) :
+    run.rawSubstitution.val[dst.val]? = some representative := by
+  obtain ⟨index, next, before, after, origins, block, atRpo, nextAt, originalAt, stateAt,
+    earlier, changed, later⟩ := entry
+  cases Option.some.inj (atRow.symm.trans originalAt)
+  have unique := Gvn.production_block_rpo_nodup (Gvn.production_cfg_rpo run.built)
+  have originalRow : before.fn.blocks.val[(UScalar.cast .Usize row).val]? = some sourceBlock := by
+    rw [cast_usize, earlier.unvisited_row]
+    · exact atRow
+    · intro position _ past found
+      have equal := unique.eq_of_getElem?_eq (List.getElem?_eq_some_iff.mp atRpo).1
+        (atRpo.trans found.symm)
+      omega
+  have stage : PeepholeBlockStage run after := by
+    refine ⟨next, origins, ?_, later⟩
+    rw [nextAt]
+    exact .next earlier atRpo changed
+  apply stage.keeps_alias verified fits (id := dst) (representative := representative) _ different
+  cases changed with
+  | @change old restored processed term found sweep _ _ =>
+    cases Option.some.inj (originalRow.symm.trans found)
+    cases stateAt
+    have capacity : sourceBlock.instrs.val.length ≤ Usize.max := sourceBlock.instrs.slice.property
+    let cursor : Usize := UScalar.ofNatCore position (by scalar_tac)
+    have cursorAt : cursor.val = position := UScalar.ofNatCore_val_eq ..
+    obtain ⟨middle, through, suffix⟩ := sweep.split_at (atIndex := cursor) (by simp)
+      (by rw [cursorAt]; omega)
+    have same : middle = current := through.deterministic reached cursorAt
+    subst middle
+    have uniqueDestinations := Gvn.verified_unique_destinations verified fits
+    have preserves := suffix.protect_alias dst (by
+      intro position _ laterAt _ otherAt registered
+      have originalWrite := ReferenceWriteSite.instruction (base := 0) atRow atInstruction written
+      have otherWrite := ReferenceWriteSite.instruction (base := 0) atRow otherAt registered
+      have samePosition := originalWrite.unique uniqueDestinations otherWrite
+      rw [cursorAt] at laterAt
+      omega)
+    change processed.origins.subst.val[dst.val]?.getD dst =
+      current.origins.subst.val[dst.val]?.getD dst at preserves
+    rw [aliasAt, Option.getD_some] at preserves
+    change processed.origins.subst.val[dst.val]? = some representative
+    cases finalAt : processed.origins.subst.val[dst.val]? with
+    | none => exact (different (by simpa only [finalAt, Option.getD_none] using preserves)).elim
+    | some actual => exact congrArg some (by simpa only [finalAt, Option.getD_some] using preserves)
+
+private theorem PeepholeBlocks.append {lits fi cfg start initial middle stage cursor final}
+    (earlier : PeepholeBlocks lits fi cfg start initial stage.val middle)
+    (later : PeepholeBlocks lits fi cfg stage middle cursor final) :
+    PeepholeBlocks lits fi cfg start initial cursor final := by
+  induction later with
+  | start => exact earlier
+  | next _ currentAt visit ih => exact .next ih currentAt visit
+
+/-- Intermediate lookups from a real row prefix persist to the raw final
+table. The defining instruction is either from this row or was already
+recorded at its entry. -/
+theorem PeepholeRowEntry.keeps_alias {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {row : U32}
+    {start current : PeepholeRowState} {block : ssa.SsaBlock}
+    {position : Nat} {id representative : ssa.ValId}
+    (entry : PeepholeRowEntry run row start)
+    (atRow : run.original.blocks.val[row.val]? = some block)
+    (reached : PeepholeRow input.literals.deref fi block.instrs 0#usize start position current)
+    (positionAt : position ≤ block.instrs.val.length)
+    (aliasAt : current.origins.subst.val[id.val]? = some representative)
+    (different : id ≠ representative)
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (fits : Gvn.instructionCount run.original.blocks.val < 2 ^ 32) :
+    run.rawSubstitution.val[id.val]? = some representative := by
+  by_cases same : start.origins.subst.val[id.val]? = some representative
+  · obtain ⟨index, next, before, after, origins, _, atRpo, nextAt, _, stateAt, earlier, changed, later⟩ := entry
+    have fromBefore : PeepholeBlocks input.literals fi run.cfg index before next.val after := by
+      rw [nextAt]
+      exact .next .start atRpo changed
+    have stage : PeepholeBlockStage run before :=
+      ⟨index, origins, earlier, fromBefore.append later⟩
+    rw [stateAt] at same
+    exact stage.keeps_alias verified fits same different
+  · have newAlias : replacementId current.origins.subst.slice id ≠ replacementId start.origins.subst.slice id := by
+      unfold replacementId
+      change current.origins.subst.val[id.val]?.getD id ≠ start.origins.subst.val[id.val]?.getD id
+      rw [aliasAt, Option.getD_some]
+      cases found : start.origins.subst.val[id.val]? with
+      | none => exact Ne.symm different
+      | some other => exact fun eq => same (found.trans (congrArg some eq.symm))
+    obtain ⟨_, instruction, _, passed, atInstruction, defines⟩ := reached.alias_origin id newAlias
+    exact entry.keeps_instruction_alias atRow atInstruction reached passed positionAt defines aliasAt different verified fits
 
 private theorem entry_parameter_not_instruction_destination {f : ssa.SsaFunction}
     {entry block : ssa.SsaBlock} {id : ssa.ValId} {instruction : ssa.SsaInstr}

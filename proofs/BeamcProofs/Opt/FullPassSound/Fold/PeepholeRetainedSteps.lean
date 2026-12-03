@@ -117,17 +117,18 @@ theorem LinkedPeephole.retained_primitive_steps
     exact scope.instruction_reads aliases
       verified fits edgesFit rowAt instructionAt atPc lowered belongs
 
-/-- A retained reduction check charges the same cost and moves to the
-relocated next instruction, even when the following chunk is empty. -/
-theorem LinkedPeephole.retained_reductions_steps
+/-- Both PCs load the same reduction check and the scan emits one instruction. -/
+theorem LinkedPeephole.retained_reductions_code
     (linked : LinkedPeephole run coordinates source target external)
     {row column : Nat} {block : ssa.SsaBlock} {cost : U32}
     (rowAt : run.original.blocks.val[row]? = some block)
-    (instructionAt : block.instrs.val[column]? = some (.RedsCheck cost))
-    (moduleAt : s.currentModule = run.original.mod_atom.val)
-    (atPc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row + column)
-    (same : StateAgreement coordinates.layout omitted masks s t) :
-    StepAgreement coordinates.layout omitted masks (step runtime source s) (step runtime target t) := by
+    (instructionAt : block.instrs.val[column]? = some (.RedsCheck cost)) :
+    (coordinates.chunks row)[column]? = some [.RedsCheck cost] ∧
+    (source.blocks run.original.mod_atom.val)[blockPc run.original run.replacement.referenceBase row + column]? =
+      some (.control (.checkReductions cost.val)) ∧
+    (target.blocks run.original.mod_atom.val)[coordinates.layout run.original.mod_atom.val
+      (blockPc run.original run.replacement.referenceBase row + column)]? =
+      some (.control (.checkReductions cost.val)) := by
   have piece := reduction_chunk coordinates rowAt instructionAt
   obtain ⟨old, sourceCode, sourceLowering⟩ := linked.original.instruction_at rowAt instructionAt
   obtain ⟨rewritten, new, rewrite, targetCode, targetLowering⟩ :=
@@ -140,13 +141,27 @@ theorem LinkedPeephole.retained_reductions_steps
   change some (.control (.checkReductions cost.val)) = some new at targetLowering
   obtain rfl := (Option.some.inj sourceLowering).symm
   obtain rfl := (Option.some.inj targetLowering).symm
+  rw [linked.linked.moduleAtom, Nat.add_zero, ← coordinates.address rowAt
+    (List.getElem?_eq_some_iff.mp instructionAt).1.le] at targetCode
+  exact ⟨piece, sourceCode, targetCode⟩
+
+/-- A retained reduction check charges the same cost and moves to the
+relocated next instruction, even when the following chunk is empty. -/
+theorem LinkedPeephole.retained_reductions_steps
+    (linked : LinkedPeephole run coordinates source target external)
+    {row column : Nat} {block : ssa.SsaBlock} {cost : U32}
+    (rowAt : run.original.blocks.val[row]? = some block)
+    (instructionAt : block.instrs.val[column]? = some (.RedsCheck cost))
+    (moduleAt : s.currentModule = run.original.mod_atom.val)
+    (atPc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row + column)
+    (same : StateAgreement coordinates.layout omitted masks s t) :
+    StepAgreement coordinates.layout omitted masks (step runtime source s) (step runtime target t) := by
+  obtain ⟨piece, sourceCode, targetCode⟩ := linked.retained_reductions_code rowAt instructionAt
   have targetPc := congrArg Point.pc same.point
   change t.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at targetPc
   have next : coordinates.layout s.currentModule (s.frame.point.pc + 1) = t.frame.point.pc + 1 := by
     rw [targetPc, moduleAt, atPc, coordinates.next_address rowAt piece]
     rfl
-  rw [linked.linked.moduleAtom, Nat.add_zero, ← coordinates.address rowAt
-    (List.getElem?_eq_some_iff.mp instructionAt).1.le] at targetCode
   rw [step, step, moduleAt, atPc, sourceCode, same.moduleAtom, targetPc, moduleAt, atPc, targetCode]
   exact same.checkReductions (a := source) (b := target) runtime cost.val next
 

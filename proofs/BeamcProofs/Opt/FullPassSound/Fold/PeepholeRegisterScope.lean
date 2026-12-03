@@ -146,6 +146,66 @@ theorem PeepholeBlockStage.snapshot_resolves {input output fi initial final}
     actual.keeps_alias (id := id) (representative := representative) verified codeFit
       (by simpa only [BeamcProofs.Ssa.deref_val] using found) different)
 
+theorem PeepholeRowEntry.snapshot_resolves {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {row : U32}
+    {start current : PeepholeRowState} {block : ssa.SsaBlock} {position : Nat}
+    (entry : PeepholeRowEntry run row start)
+    (atRow : run.original.blocks.val[row.val]? = some block)
+    (reached : PeepholeRow input.literals.deref fi block.instrs 0#usize start position current)
+    (positionAt : position ≤ block.instrs.val.length)
+    (verified : ssa.verify.verify_code run.original = .ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (fits : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
+    (fixed : ∀ (index : Nat) (representative : ssa.ValId), run.rawSubstitution.val[index]? = some representative →
+      replacementId run.rawSubstitution.slice representative = representative) :
+    SnapshotResolves run.resolved (some current.origins.subst.deref) :=
+  run.snapshot_resolves fits within fixed (fun _ _ found different =>
+    entry.keeps_alias atRow reached positionAt (by simpa only [BeamcProofs.Ssa.deref_val] using found)
+      different verified codeFit)
+
+/-- At an actual alias write, the normalized production table selects the
+recorded representative at the erased destination. -/
+theorem PeepholeRowEntry.resolved_assignment {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {row : U32}
+    {start before after : PeepholeRowState} {block : ssa.SsaBlock} {column : Nat}
+    {instruction : ssa.SsaInstr} {id representative : ssa.ValId}
+    (entry : PeepholeRowEntry run row start)
+    (atRow : run.original.blocks.val[row.val]? = some block)
+    (atInstruction : block.instrs.val[column]? = some instruction)
+    (scanned : PeepholeRow input.literals.deref fi block.instrs 0#usize start column before)
+    (step : opt.fold.peephole_instr before.fn before.facts fi input.literals.deref instruction
+      before.origins before.output = .ok (after.fn, after.facts, after.origins, after.output))
+    (defines : id ∈ verifierDestinations instruction)
+    (assigned : opt.fold.subst_set before.origins.subst id representative = .ok after.origins.subst)
+    (different : id ≠ representative)
+    (verified : ssa.verify.verify_code run.original = .ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (fits : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
+    (fixed : ∀ (index : Nat) (value : ssa.ValId), run.rawSubstitution.val[index]? = some value →
+      replacementId run.rawSubstitution.slice value = value) :
+    replacementId run.resolved id = representative := by
+  have lookup := (peephole_alias_write assigned).1
+  change after.origins.subst.val[id.val]?.getD id = representative at lookup
+  have stored : after.origins.subst.val[id.val]? = some representative := by
+    cases found : after.origins.subst.val[id.val]? with
+    | none => exact (different (by simpa only [found, Option.getD_none] using lookup)).elim
+    | some value => exact congrArg some (by simpa only [found, Option.getD_some] using lookup)
+  have columnAt := (List.getElem?_eq_some_iff.mp atInstruction).1
+  have capacity : block.instrs.val.length ≤ Usize.max := block.instrs.slice.property
+  let cursor : Usize := UScalar.ofNatCore column (by scalar_tac)
+  have cursorAt : cursor.val = column := UScalar.ofNatCore_val_eq ..
+  have progressed : PeepholeRow input.literals.deref fi block.instrs 0#usize start (column + 1) after := by
+    rw [← cursorAt]
+    exact .next (cursorAt.symm ▸ scanned) (cursorAt.symm ▸ atInstruction) step
+  have persists := entry.keeps_instruction_alias atRow atInstruction progressed
+    (Nat.lt_succ_self _) columnAt defines stored different verified codeFit
+  rw [run.resolved_of_fixed_aliases fits within fixed, run.completed_replacement fits within]
+  change (run.rawSubstitution.val[id.val]?.getD id) = representative
+  rw [persists]
+  rfl
+
 private theorem ScopedRegisterAgreement.rewritten_operands
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {state : State World} {target : RegFile} {resolved : Slice ssa.ValId}

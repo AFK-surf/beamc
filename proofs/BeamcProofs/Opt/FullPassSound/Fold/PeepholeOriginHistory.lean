@@ -334,7 +334,8 @@ theorem PeepholeRowEntry.origin_before_column {input output fi initial final}
   have observed : origin = originAt current.origins.origins id := by
     simpa only [originAt, BeamcProofs.Ssa.deref_val] using peephole_origin_lookup read
   rcases visited.emitted_origin id (observed ▸ live) with same | ⟨opcode, member, placed⟩
-  · obtain ⟨index, next, before, after, table, currentAt, nextAt, originsAt, earlier, changed, later⟩ := entry
+  · obtain ⟨index, next, before, after, table, originalBlock, currentAt, nextAt, _, stateAt, earlier, changed, later⟩ := entry
+    have originsAt : start.origins = before.origins := congrArg PeepholeRowState.origins stateAt
     have priorRead : originAt before.origins.origins id = origin := by
       rw [← originsAt, ← same, ← observed]
     obtain ⟨i, prior, block, opcode, past, atPrior, stored, member, placed⟩ :=

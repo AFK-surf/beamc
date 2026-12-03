@@ -78,7 +78,8 @@ private theorem PeepholeBlockChange.emits_row {lits fi row before after}
     (originalAt : before.fn.blocks.val[row.val]? = some original)
     (stagedAt : after.fn.blocks.val[row.val]? = some staged) :
     ∃ (initial : PeepholeRowState) (chunks : List (List ssa.SsaInstr)),
-      initial.origins = before.origins ∧ chunks.length = original.instrs.val.length ∧
+      initial = ⟨before.facts, replaceInstructions before.fn row original (alloc.vec.Vec.new ssa.SsaInstr),
+        before.origins, alloc.vec.Vec.with_capacity ssa.SsaInstr original.instrs.len⟩ ∧ chunks.length = original.instrs.val.length ∧
       staged.instrs.val = chunks.flatten ∧
       ∀ {column chunk}, chunks[column]? = some chunk →
         PeepholeChunkAt lits.deref fi original.instrs 0#usize initial column
@@ -103,8 +104,13 @@ private theorem PeepholeBlockChange.emits_row {lits fi row before after}
 preceding rows in the production scan. -/
 def PeepholeRowEntry {input output fi initial final}
     (run : PeepholeExecution input output fi initial final) (row : U32) (state : PeepholeRowState) : Prop :=
-  ∃ (index next : Usize) (before after : PeepholeBlockState) (origins : alloc.vec.Vec opt.fold.Origin),
-    run.cfg.rpo.val[index.val]? = some row ∧ next.val = index.val + 1 ∧ state.origins = before.origins ∧
+  ∃ (index next : Usize) (before after : PeepholeBlockState) (origins : alloc.vec.Vec opt.fold.Origin)
+      (original : ssa.SsaBlock),
+    run.cfg.rpo.val[index.val]? = some row ∧ next.val = index.val + 1 ∧
+    run.original.blocks.val[row.val]? = some original ∧
+    state = ⟨before.facts,
+      replaceInstructions before.fn (UScalar.cast .Usize row) original (alloc.vec.Vec.new ssa.SsaInstr),
+      before.origins, alloc.vec.Vec.with_capacity ssa.SsaInstr original.instrs.len⟩ ∧
     PeepholeBlocks input.literals fi run.cfg 0#usize ⟨initial, run.original, run.initialState⟩ index.val before ∧
     PeepholeBlockChange input.literals fi (UScalar.cast .Usize row) before after ∧
     PeepholeBlocks input.literals fi run.cfg next after run.cfg.rpo.val.length
@@ -157,7 +163,7 @@ theorem PeepholeExecution.row_emission {input output fi initial final}
   obtain ⟨state, chunks, entry, count, contents, sites⟩ := changed.emits_row originalAt stagedAt
   obtain ⟨target, atTarget, rewritten⟩ := run.final_code atStage
   exact ⟨state, staged, target, chunks, atStage, atTarget, rewritten, count, contents,
-    ⟨cursor, next, before, after, origins, atCursor, nextAt, entry, earlier, changed, later⟩, sites⟩
+    ⟨cursor, next, before, after, origins, block, atCursor, nextAt, atSource, entry, earlier, changed, later⟩, sites⟩
 
 private theorem PeepholeBlockChange.terminator {lits fi row before after}
     (changed : PeepholeBlockChange lits fi row before after) {original staged : ssa.SsaBlock}
