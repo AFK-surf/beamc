@@ -65,6 +65,24 @@ theorem remove_failure_after_values {runtime : Runtime World} {s : State World}
     execPrim runtime s { p with failBlock := none } = execPrim runtime s p := by
   simp only [execPrim, read, eval]
 
+def PrimitiveCannotFail (runtime : Runtime World) (state : State World) (body : PrimBlock) : Prop :=
+  ∀ args error process trace, body.args.mapM (Operand.read state.frame.regs) = some args →
+    body.op.eval runtime state.currentModule state.process args ≠ .failed error process trace
+
+/-- An unreadable or malformed operation has the same stuck result after
+clearing the failure continuation. Only a raised exception can use it. -/
+theorem remove_unreachable_failure {runtime : Runtime World} {s : State World} {body : PrimBlock}
+    (safe : PrimitiveCannotFail runtime s body) :
+    execPrim runtime s { body with failBlock := none } = execPrim runtime s body := by
+  simp only [execPrim]
+  cases read : body.args.mapM (Operand.read s.frame.regs) with
+  | none => rfl
+  | some args =>
+    cases eval : body.op.eval runtime s.currentModule s.process args with
+    | values => simp only [eval]
+    | malformed => simp only [eval]
+    | failed => exact (safe args _ _ _ read eval).elim
+
 /-- Writing the same single value into the same SSA slot preserves the
 reference step. The constant form removes only successful empty-trace work. -/
 theorem materialize_primitive_value {runtime : Runtime World} {s : State World}

@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Fold.LocalRewrite
 import BeamcProofs.Opt.FullPassSound.Fold.FactMaterialization
+import BeamcProofs.Opt.FullPassSound.Fold.ReferenceRules
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -13,6 +14,11 @@ open FactsProofs (gamma)
 local elab "coreLowering%" helper:ident : term => do
   let namespaceName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
   Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore namespaceName (namespaceName.append helper.getId))
+
+local elab "unfoldCoreLowering " helper:ident " at " hyp:ident : tactic => do
+  let namespaceName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
+  let declaration := Lean.mkPrivateNameCore namespaceName (namespaceName.append helper.getId)
+  Lean.Elab.Tactic.unfoldLocalDecl declaration (← Lean.Elab.Tactic.getFVarId hyp)
 
 theorem fold_destination_lowering {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {link : CoreToFullSsa.Link} {old : ssa.SsaInstr} {dst : ssa.ValId} {code : Block}
@@ -107,6 +113,22 @@ variable {input output : ssa.SsaProgram} {fi : Usize}
   {initial final : opt.facts.Facts} {useExec : Bool}
   {run : FoldExecution input output fi initial final useExec} {source target : Program}
 
+private theorem arithmetic_unreachable_failure (runtime : Runtime World) (state : State World)
+    {f base entry op dst lhs rhs fail sourceBody targetBody}
+    (before : (coreLowering% arith) f base entry op dst lhs rhs (some fail) = some (.prim sourceBody))
+    (after : (coreLowering% arith) f base entry op dst lhs rhs none = some (.prim targetBody))
+    (safe : PrimitiveCannotFail runtime state sourceBody) :
+    execPrim runtime state targetBody = execPrim runtime state sourceBody := by
+  unfoldCoreLowering arith at before
+  unfoldCoreLowering arith at after
+  cases exit : (coreLowering% continuation) f base (some fail) with
+  | none => simp [exit] at before
+  | some exitPc =>
+    rw [exit] at before
+    cases Block.prim.inj (Option.some.inj before)
+    cases Block.prim.inj (Option.some.inj after)
+    exact remove_unreachable_failure safe
+
 /-- The actual folded instruction has the same reference transition after
 relocation when its reachable operands and results realize the facts. -/
 theorem LinkedFold.fold_instruction_step (lowered : LinkedFold run source target)
@@ -117,10 +139,9 @@ theorem LinkedFold.fold_instruction_step (lowered : LinkedFold run source target
       lowered.code.original.entry.params.val old (CoreToFullSsa.programLink input) = some before)
     (targetCode : CoreToFullSsa.instr lowered.edit.updated lowered.edit.referenceBase
       lowered.code.original.entry.params.val new (CoreToFullSsa.programLink output) = some after)
-    (operands : ∀ body, rewriteBlock (lowered.edit.pcLayout lowered.edit.original.mod_atom.val) id before =
+    (safe : ∀ body, rewriteBlock (lowered.edit.pcLayout lowered.edit.original.mod_atom.val) id before =
       .prim body → ClearedOverflow fi final old new →
-      ∃ args values process trace, body.args.mapM (Operand.read state.frame.regs) = some args ∧
-        body.op.eval runtime state.currentModule state.process args = .values values process trace)
+      PrimitiveCannotFail runtime state body)
     (singleton : ∀ (body : PrimBlock) (dst : ssa.ValId) (fact : witness.ValFact) (value : FullVal),
       rewriteBlock (lowered.edit.pcLayout lowered.edit.original.mod_atom.val) id before = .prim body →
       foldDestination old = some dst →
@@ -170,9 +191,9 @@ theorem LinkedFold.fold_instruction_step (lowered : LinkedFold run source target
     rw [beforeEq]
     cases (coreLowering% fold_rewrite) edited with
     | edge guard =>
-      have success := operands body beforeEq guard
+      have nonfailure := safe body beforeEq guard
       cases guard <;>
-        exact (coreLowering% arith_failure_edge_inactive) runtime state beforeInTarget targetCode success
+        exact arithmetic_unreachable_failure runtime state beforeInTarget targetCode nonfailure
     | constant dst fact definition stored materialized =>
       obtain ⟨value, constantValue, translated⟩ :=
         (coreLowering% constant_translation) materialized targetCode
