@@ -1816,6 +1816,8 @@ struct Sel<'a> {
     ri: RegInfo,
     locs: LocTable,
     plan: Plan,
+    /// Saturating SSA use counts, computed on the first raw-switch query.
+    use_counts: Vec<u8>,
     ops: Vec<MachOp>,
     cold: Vec<MachOp>,
     in_cold: bool,
@@ -8046,6 +8048,7 @@ pub fn select_function(
         ri,
         locs,
         plan,
+        use_counts: Vec::new(),
         ops: Vec::new(),
         cold: Vec::new(),
         in_cold: false,

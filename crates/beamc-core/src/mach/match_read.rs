@@ -83,17 +83,10 @@ pub(super) fn raw_switch(s: &mut Sel, value: ValId) -> Option<SmallRange> {
 }
 
 fn has_one_use(s: &mut Sel, value: ValId) -> bool {
-    let values = s.f.val_types.len();
-    let raw_reads = &mut s.plan.bs_raw_into;
-    if raw_reads.len() == values {
-        // The existing prefix maps inline stack reads to their unbox result.
-        // Keep a separate suffix for heap reads feeding a switch. A value
-        // with one use can feed its own switch directly.
-        raw_reads.extend(value_use_counts(s.f).into_iter().enumerate().map(|(i, count)| {
-            if count == 1 { ValId(i as u32) } else { ValId(u32::MAX) }
-        }));
+    if s.use_counts.is_empty() {
+        s.use_counts = value_use_counts(s.f);
     }
-    raw_reads[values + value.0 as usize] == value
+    s.use_counts[value.0 as usize] == 1
 }
 
 fn value_use_counts(f: &SsaFunction) -> Vec<u8> {
