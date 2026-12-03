@@ -61,7 +61,7 @@ theorem reference_hoist_destination {f : ssa.SsaFunction} {base : Nat} {entry : 
       Gvn.ReferenceWriteSite f base id (blockPc f base row + (col + 1)) := by
   have shape : ((0 : Nat) + 1, body.replacements) ∈ Gvn.referenceSuccessors 0 (.prim body) :=
     List.mem_cons_self
-  rcases Gvn.lowered_instruction_transfer compiled shape with ⟨_, replaced⟩ | ⟨_, _, _, _, none⟩
+  rcases Gvn.lowered_instruction_transfer compiled shape with ⟨_, replaced⟩ | ⟨_, _, _, _, none, _⟩
   · rw [write] at replaced
     obtain ⟨id, definitions, slot⟩ := List.map_eq_singleton_iff.mp replaced.symm
     exact ⟨id, definitions, slot.symm, Gvn.ReferenceWriteSite.instruction atRow atCol (by simp [definitions])⟩

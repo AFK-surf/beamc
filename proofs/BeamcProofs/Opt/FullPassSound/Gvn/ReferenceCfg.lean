@@ -451,7 +451,8 @@ def LocalInstructionTransfer (f : ssa.SsaFunction) (base pc next : Nat)
     (writes destinations : List Nat) (failure : Option ssa.BlockId) : Prop :=
   (next = pc + 1 ∧ writes = destinations) ∨
     ∃ target, failure = some target ∧ target.val < f.blocks.val.length ∧
-      next = blockPc f base target.val ∧ writes = []
+      next = blockPc f base target.val ∧ writes = [] ∧
+      ∀ block, f.blocks.val[target.val]? = some block → block.params.val = []
 
 private theorem linear_transfer {pc next : Nat} {slotList writes : List Nat}
     (takes : (next, writes) ∈ [(pc + 1, slotList)]) : next = pc + 1 ∧ writes = slotList := by
@@ -488,7 +489,10 @@ private theorem primitive_local_edge {f : ssa.SsaFunction}
           or_false, Prod.mk.injEq] at takes
         rcases takes with linear | ⟨nextPc, unchanged⟩
         · exact .inl linear
-        · exact .inr ⟨target, rfl, (List.getElem?_eq_some_iff.mp found).1, nextPc, unchanged⟩
+        · refine .inr ⟨target, rfl, (List.getElem?_eq_some_iff.mp found).1, nextPc, unchanged, ?_⟩
+          intro row placed
+          cases Option.some.inj (found.symm.trans placed)
+          exact List.isEmpty_iff.mp empty
       · rw [ite_eq_right empty] at lowered
         cases lowered
 
@@ -664,7 +668,7 @@ theorem lowered_instruction_successor {f : ssa.SsaFunction} {base pc next : Nat}
     (lowered : CoreToFullSsa.instr f base entry source link = some actual)
     (takes : (next, writes) ∈ referenceSuccessors pc actual) :
     LocalInstructionEdge f base pc next (edgeOf source) := by
-  rcases lowered_instruction_transfer lowered takes with ⟨linear, _⟩ | ⟨target, side, inside, atTarget, _⟩
+  rcases lowered_instruction_transfer lowered takes with ⟨linear, _⟩ | ⟨target, side, inside, atTarget, _, _⟩
   · exact .inl linear
   · exact .inr ⟨target, side, inside, atTarget⟩
 

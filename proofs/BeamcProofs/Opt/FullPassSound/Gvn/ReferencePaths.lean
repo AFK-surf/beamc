@@ -1453,7 +1453,7 @@ theorem ReferenceFunctionCode.write_site {program : Program} {f : ssa.SsaFunctio
   change base ≤ pc ∧ pc < base + code.compiled.size at inside
   have fromPc : pc = blockPc f base before.length + index := by omega
   rcases atBlock with ⟨instruction, atInstr, lowered⟩ | ⟨term, _, rfl, lowered⟩
-  · rcases lowered_instruction_transfer lowered takes with ⟨nextPc, commits⟩ | ⟨_, _, _, _, noneWritten⟩
+  · rcases lowered_instruction_transfer lowered takes with ⟨nextPc, commits⟩ | ⟨_, _, _, _, noneWritten, _⟩
     · rw [commits] at written
       obtain ⟨value, defined, valueSlot⟩ := List.mem_map.mp written
       have atSource : f.blocks.val[before.length]? = some block := by

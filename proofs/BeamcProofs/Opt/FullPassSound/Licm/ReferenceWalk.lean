@@ -81,7 +81,7 @@ def SourceTransfer {f : ssa.SsaFunction} (entry : List ssa.ValId)
       writes = (verifierDestinations opcode).map (slot entry)) ∨
   (after.column = 0 ∧ writes = [] ∧
     ∃ opcode, before.block.instrs.val[before.column]? = some opcode ∧
-      edgeOf opcode = some after.row) ∨
+      edgeOf opcode = some after.row ∧ after.block.params.val = []) ∨
   (after.column = 0 ∧ before.column = before.block.instrs.val.length ∧
     after.row ∈ termTargets before.block.term ∧ writes = after.block.params.val.map (slot entry))
 
@@ -89,7 +89,7 @@ theorem SourceTransfer.projects {f : ssa.SsaFunction} {entry : List ssa.ValId}
     {before after : SourcePoint f} {writes : List Nat}
     (takes : SourceTransfer entry before after writes) :
     after.row = before.row ∨ CoreEdge before.block after.row := by
-  rcases takes with ⟨row, _⟩ | ⟨_, _, opcode, read, side⟩ | ⟨_, _, arm, _⟩
+  rcases takes with ⟨row, _⟩ | ⟨_, _, opcode, read, side, _⟩ | ⟨_, _, arm, _⟩
   · exact .inl row
   · exact .inr (.inl ⟨opcode, List.mem_of_getElem? read, side⟩)
   · exact .inr (.inr arm)
@@ -107,7 +107,7 @@ theorem ReferenceFunctionCode.source_transfer {program : Program} {f : ssa.SsaFu
     have taken : (next, writes) ∈ referenceSuccessors (before.pc base) actual := by
       cases actual <;> exact traverses
     rcases Gvn.lowered_instruction_transfer translated taken with ⟨linear, written⟩ |
-        ⟨target, side, valid, address, written⟩
+        ⟨target, side, valid, address, written, emptyParams⟩
     · refine ⟨{ before with column := before.column + 1, inRow := running }, ?_,
         .inl ⟨rfl, rfl, opcode, found, written⟩⟩
       exact linear.symm
@@ -115,7 +115,7 @@ theorem ReferenceFunctionCode.source_transfer {program : Program} {f : ssa.SsaFu
       have location : f.blocks.val[target.val]? = some dst := List.getElem?_eq_getElem valid
       exact ⟨⟨target, dst, location, 0, Nat.zero_le _⟩,
         by simpa only [SourcePoint.pc, Nat.add_zero] using address.symm,
-        .inr (.inl ⟨rfl, written, opcode, found, side⟩)⟩
+        .inr (.inl ⟨rfl, written, opcode, found, side, emptyParams dst location⟩)⟩
   · have atExit : before.column = before.block.instrs.val.length := by
       have last := before.inRow
       omega
@@ -196,7 +196,7 @@ private theorem SourceTransfer.first_inside {fi : Usize} {p q : ssa.SsaProgram}
   have crosses (edge : CoreEdge before.block after.row) :=
     round.crosses_header fits orderFits before.atRow (List.getElem?_eq_some_iff.mp after.atRow).1
       edge reachable outside inside
-  rcases takes with ⟨same, _⟩ | ⟨column, _, op, found, failure⟩ | ⟨column, _, branch, _⟩
+  rcases takes with ⟨same, _⟩ | ⟨column, _, op, found, failure, _⟩ | ⟨column, _, branch, _⟩
   · rw [same, outside] at inside
     cases inside
   · exact ⟨crosses (.inl ⟨op, List.mem_of_getElem? found, failure⟩), column⟩
