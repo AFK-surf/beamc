@@ -1,4 +1,4 @@
-import BeamcProofs.Opt.FullPassSound.All12.SiteProgress
+import BeamcProofs.Opt.FullPassSound.All12.AutoBoundary
 import BeamcProofs.Opt.Extracted.InlineRefinement
 import BeamcProofs.Opt.Extracted.InlineResolveRefinement
 import BeamcProofs.Opt.Extracted.NativeTco
@@ -1257,5 +1257,292 @@ theorem ProductionOptStage.ofSpecretAuto {contract : ProgramPassContract}
       preemption)
 
 end AutoProgressStages
+
+section ClosedStages
+
+/-- Fully closed `RemoveUnreachable` stage constructor: derives BOTH
+`InfiniteTraceRefinesAt` (from `ProgramSimulation.Site` coverage via
+`removeUnreachable_infinite`) AND `PreemptionCertificate` (from `CoreToFullSsa.program`
+lowering via `preemption_of_core_lowering`), requiring zero `StageProgress`,
+`PairedStepProgress`, or `preemption` premises. -/
+theorem ProductionOptStage.ofRemoveUnreachableClosed {contract : ProgramPassContract}
+    {sourceFn targetFn : ssa.SsaFunction}
+    (run : opt.rewrite.remove_unreachable sourceFn = ok targetFn)
+    {targetCore : ssa.SsaProgram} {external : Exports} {source target : FullSsa.Program}
+    (targetLowered : CoreToFullSsa.program targetCore external = some target)
+    (boundary : StageBoundary source target)
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → source.RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor source → call.entry target = some t → call.entry source = some s →
+        ∃ relocation : ProgramSimulation.Relocation,
+          ProgramSimulation.StateAgreement relocation
+            (State.initial s process call.args) (State.initial t process call.args) ∧
+          (targetFn = sourceFn →
+            source = target ∧ State.initial s process call.args = State.initial t process call.args) ∧
+          ∀ (_layout : RemoveUnreachable.Layout sourceFn targetFn) u v,
+            ProgramSimulation.PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target)
+              (State.initial s process call.args) (State.initial t process call.args) u v →
+            ProgramSimulation.StateAgreement relocation u v →
+            ProgramSimulation.Site runtime source target relocation u v) :
+    ProductionOptStage contract source target :=
+  .ofRemoveUnreachable run boundary links
+    (.ofCoreLowering targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨relocation, start, identity, covered⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact removeUnreachable_infinite runtime run relocation _ _ start identity covered))
+
+/-- Fully closed `MergeBlocks` stage constructor: derives BOTH
+`InfiniteTraceRefinesAt` (from `MergeBlocks.Site` coverage via `mergeBlocks_infinite`)
+AND `PreemptionCertificate` (from `CoreToFullSsa.program` lowering via
+`preemption_of_core_lowering`), requiring zero `StageProgress`,
+`PairedStepProgress`, or `preemption` premises. -/
+theorem ProductionOptStage.ofMergeBlocksClosed {contract : ProgramPassContract}
+    {input output : ssa.SsaFunction} {count : U32}
+    (run : opt.rewrite.merge_blocks input = ok (count, output))
+    {targetCore : ssa.SsaProgram} {external : Exports} {source target : FullSsa.Program}
+    (targetLowered : CoreToFullSsa.program targetCore external = some target)
+    (boundary : StageBoundary source target)
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → source.RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor source → call.entry target = some t → call.entry source = some s →
+        ∃ layout : ProgramSimulation.Relocation,
+          ProgramSimulation.StateAgreement layout
+            (State.initial s process call.args) (State.initial t process call.args) ∧
+          ∀ (outputRows : MergeBlocks.Output input output count) u v,
+            ProgramSimulation.PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target)
+              (State.initial s process call.args) (State.initial t process call.args) u v →
+            ProgramSimulation.StateAgreement layout u v →
+            MergeBlocks.Site runtime source target layout outputRows u v) :
+    ProductionOptStage contract source target :=
+  .ofMergeBlocks run boundary links
+    (.ofCoreLowering targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨layout, start, cover⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact mergeBlocks_infinite runtime run layout _ _ start cover))
+
+/-- Closed `CanonCmps` stage constructor: discharges `PreemptionCertificate`
+automatically from `CoreToFullSsa.program` lowering via `preemption_of_core_lowering`. -/
+theorem ProductionOptStage.ofCanonCmpsClosed {contract : ProgramPassContract}
+    {fi : Usize} {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {count : U32}
+    (run : opt.fold.canon_cmps p fi facts = ok (count, q, next))
+    (program : ssa.SsaProgram → FullSsa.Program)
+    {external : Exports}
+    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (boundary : StageBoundary (program p) (program q))
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → (program p).RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor (program p) →
+        call.entry (program q) = some t → call.entry (program p) = some s →
+        ∃ (initial : ssa.SsaProgram → State World) (related : State World → State World → Prop)
+          (rank : State World → State World → Nat),
+          initial p = State.initial s process call.args ∧
+          initial q = State.initial t process call.args ∧
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          (∀ output : CanonCmps.Rewrite fi p q facts next count,
+            ∀ {b before after known updated n m}
+              (edit : CanonCmps.BranchEdit fi b output.uses before after known updated n m),
+              let prior := { p with functions := p.functions.set fi { output.source with blocks := before } }
+              let result := { p with functions := p.functions.set fi { output.source with blocks := after } }
+              Nonempty (CanonCmps.Linked runtime (program prior) (program result)
+                (initial prior) (initial result) edit)) ∧
+          PairedStepProgress runtime (program p) (program q) related rank
+            (State.initial s process call.args) (State.initial t process call.args)) :
+    ProductionOptStage contract (program p) (program q) :=
+  .ofCanonCmps run program boundary
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨initial, _, _, hP, hQ, _, link, _⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨initial, hP, hQ, link⟩)
+    (.ofCoreLowering targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨_, related, rank, _, _, entry, _, stepProgress⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact infinite_refines_of_paired_stutter entry stepProgress))
+
+/-- Closed `Inline` stage constructor: automatically discharges `enter`, `exit`,
+and `removedEntryCheck` sites via `inlineSite_progress` AND discharges
+`PreemptionCertificate` automatically via `preemption_of_core_lowering`. -/
+theorem ProductionOptStage.ofInlineClosed {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {facts facts' : opt.facts.Facts} {key : opt.inline.InlineKey}
+    (run : opt.inline.inline_site p facts key = ok (true, q, facts'))
+    {external : Exports} {source target : FullSsa.Program}
+    (targetLowered : CoreToFullSsa.program q external = some target)
+    (boundary : StageBoundary source target)
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → source.RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor source → call.entry target = some t → call.entry source = some s →
+        ∃ (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          (∀ out : InlineSite.Production p q facts facts' key, ∀ u v,
+            ProgramSimulation.PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target)
+              (State.initial s process call.args) (State.initial t process call.args) u v →
+            related u v → InlineRefinement.Site runtime source target out related u v) ∧
+          (∀ u v, ProgramSimulation.PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target)
+              (State.initial s process call.args) (State.initial t process call.args) u v →
+            related u v →
+            ProgramSimulation.MatchStep (FullSsa.step runtime source) related u (FullSsa.step runtime target v) →
+            ∀ {output v'}, FullSsa.step runtime target v = .next output v' →
+              ∃ n trace u',
+                Segment (FullSsa.step runtime source) u n trace u' ∧
+                related u' v' ∧
+                eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+                (n = 0 → rank v' u' < rank v u))) :
+    ProductionOptStage contract source target :=
+  .ofInline run boundary
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨related, _, entry, cover, _⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨related, entry, cover⟩)
+    (.ofCoreLowering targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨related, rank, entry, cover, retained⟩ :=
+        links runtime valid linked call process validCall ht hs
+      obtain ⟨out⟩ := InlineSite.production run
+      exact infinite_refines_of_paired_stutter entry (fun u v reached rel {_ _} step =>
+        inlineSite_progress (cover out u v reached rel) (retained u v reached rel) step)))
+
+/-- Closed `InlineResolve` stage constructor: automatically discharges `enter`,
+`exit`, and `removedEntryCheck` sites via `inlineSite_progress` AND discharges
+`PreemptionCertificate` automatically via `preemption_of_core_lowering`. -/
+theorem ProductionOptStage.ofInlineResolveClosed {contract : ProgramPassContract}
+    {original current output : ssa.SsaProgram} {plans : Slice witness.InlineSitePlan}
+    {recursive : opt.util.BitSet} {keys : InlineResolve.Keys} {key : opt.inline.InlineKey}
+    {facts after : opt.facts.Facts}
+    (resolve : opt.inline.resolve original plans recursive = ok keys)
+    (selected : key ∈ keys.val)
+    (applySite : opt.inline.inline_site current facts key = ok (true, output, after))
+    {external : Exports} {source target : FullSsa.Program}
+    (targetLowered : CoreToFullSsa.program output external = some target)
+    (boundary : StageBoundary source target)
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → source.RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor source → call.entry target = some t → call.entry source = some s →
+        ∃ (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          (∀ (_ : InlineResolve.Resolved original.functions plans recursive key)
+            (applied : InlineSite.Production current output facts after key) u v,
+            ProgramSimulation.PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target)
+              (State.initial s process call.args) (State.initial t process call.args) u v →
+            related u v → InlineRefinement.Site runtime source target applied related u v) ∧
+          (∀ u v, ProgramSimulation.PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target)
+              (State.initial s process call.args) (State.initial t process call.args) u v →
+            related u v →
+            ProgramSimulation.MatchStep (FullSsa.step runtime source) related u (FullSsa.step runtime target v) →
+            ∀ {obs v'}, FullSsa.step runtime target v = .next obs v' →
+              ∃ n trace u',
+                Segment (FullSsa.step runtime source) u n trace u' ∧
+                related u' v' ∧
+                eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+                (n = 0 → rank v' u' < rank v u))) :
+    ProductionOptStage contract source target :=
+  .ofInlineResolve resolve selected applySite boundary
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨related, _, entry, cover, _⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨related, entry, cover⟩)
+    (.ofCoreLowering targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨related, rank, entry, cover, retained⟩ :=
+        links runtime valid linked call process validCall ht hs
+      obtain ⟨res, applied⟩ := InlineResolve.used_key resolve selected applySite
+      obtain ⟨r⟩ := res
+      obtain ⟨a⟩ := applied
+      exact infinite_refines_of_paired_stutter entry (fun u v reached rel {_ _} step =>
+        inlineSite_progress (cover r a u v reached rel) (retained u v reached rel) step)))
+
+/-- Closed `NativeTco` stage constructor: automatically discharges `ordinary`
+sites via `nativeTcoSite_progress` AND discharges `PreemptionCertificate`
+directly from `targetLink` via `preemption_of_core_lowering` (zero extra
+parameters compared to `ofNativeTcoAuto`, removing `preemption` entirely). -/
+theorem ProductionOptStage.ofNativeTcoClosed {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts} {count : U32}
+    (run : opt.tco.tco p fi before = ok (count, q, after))
+    {external : Exports} {source target : FullSsa.Program}
+    (sourceLink : CoreToFullSsa.program p external = some source)
+    (targetLink : CoreToFullSsa.program q external = some target)
+    (boundary : StageBoundary source target)
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → source.RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor source → call.entry target = some t → call.entry source = some s →
+        ∃ (layout : ProgramSimulation.Relocation) (rank : State World → State World → Nat),
+          ProgramSimulation.StateAgreement layout
+            (State.initial s process call.args) (State.initial t process call.args) ∧
+          (q = p → State.initial s process call.args = State.initial t process call.args) ∧
+          (∀ (output : TcoOutput p q fi) u v,
+            ProgramSimulation.PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target)
+              (State.initial s process call.args) (State.initial t process call.args) u v →
+            ProgramSimulation.StateAgreement layout u v →
+            NativeTco.NativeSite runtime source target output layout u v) ∧
+          (∀ u v obs v', FullSsa.step runtime target v = .next obs v' →
+            ProgramSimulation.StateAgreement layout u v' → rank v' u < rank v u)) :
+    ProductionOptStage contract source target :=
+  .ofNativeTco run sourceLink targetLink boundary
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨layout, _, start, identity, covered, _⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨layout, start, identity, covered⟩)
+    (.ofCoreLowering targetLink (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨layout, rank, start, identity, covered, stutterRank⟩ :=
+        links runtime valid linked call process validCall ht hs
+      rcases tco_output run with same | hOut
+      · have sameProg : source = target := Option.some.inj (sourceLink.symm.trans (same.2.1 ▸ targetLink))
+        have sameInit := identity same.2.1
+        subst sameProg
+        rw [← sameInit]
+        exact InfiniteTraceRefines.refl _ _
+      · obtain ⟨out⟩ := hOut
+        exact infinite_refines_of_paired_stutter start (fun u v reached rel {_ _} step =>
+          nativeTcoSite_progress (covered out u v reached rel) rel
+            (fun {obs v'} s' r' => stutterRank u v obs v' s' r') step)))
+
+/-- Closed `Specret` stage constructor: automatically discharges `success` sites
+via `specretSite_progress` AND discharges `PreemptionCertificate` automatically
+via `preemption_of_core_lowering`. -/
+theorem ProductionOptStage.ofSpecretClosed {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {wi si : Usize} {facts updated : opt.facts.Facts}
+    (run : opt.specret.spec_return p facts wi = ok (some si, q, updated))
+    {external : Exports} {source target : FullSsa.Program}
+    (targetLowered : CoreToFullSsa.program q external = some target)
+    (boundary : StageBoundary source target)
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → source.RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor source → call.entry target = some t → call.entry source = some s →
+        ∃ (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          (∀ out : Specret.Production p q wi si, ∀ u v,
+            ProgramSimulation.PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target)
+              (State.initial s process call.args) (State.initial t process call.args) u v →
+            related u v → Specret.Site runtime source target out related u v) ∧
+          (∀ u v obs v', FullSsa.step runtime target v = .next obs v' →
+            related u v' → rank v' u < rank v u) ∧
+          (∀ u v, ProgramSimulation.PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target)
+              (State.initial s process call.args) (State.initial t process call.args) u v →
+            related u v →
+            ProgramSimulation.MatchStep (FullSsa.step runtime source) related u (FullSsa.step runtime target v) →
+            ∀ {obs v'}, FullSsa.step runtime target v = .next obs v' →
+              ∃ n trace u',
+                Segment (FullSsa.step runtime source) u n trace u' ∧
+                related u' v' ∧
+                eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+                (n = 0 → rank v' u' < rank v u))) :
+    ProductionOptStage contract source target :=
+  .ofSpecret run boundary
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨related, _, entry, cover, _, _⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨related, entry, cover⟩)
+    (.ofCoreLowering targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨related, rank, entry, cover, stutterRank, retained⟩ :=
+        links runtime valid linked call process validCall ht hs
+      obtain ⟨out⟩ := Specret.production run
+      exact infinite_refines_of_paired_stutter entry (fun u v reached rel {_ _} step =>
+        specretSite_progress (cover out u v reached rel)
+          (fun {obs v'} s' r' => stutterRank u v obs v' s' r') (retained u v reached rel) step)))
+
+end ClosedStages
 
 end BeamcProofs.Opt.FullPassSound

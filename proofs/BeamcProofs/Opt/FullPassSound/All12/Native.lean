@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.All12.Decode
+import BeamcProofs.Opt.FullPassSound.All12.ExtractedStages
 import BeamcProofs.Opt.FullPassSound.Gvn.PreemptionCounterexample
 import BeamcProofs.Sim.EndToEnd.FullTrace
 
@@ -446,5 +447,105 @@ theorem beam_bytes_after_production_pipeline_to_native {contract : ProgramPassCo
     pipeline passes link bytes runtime validRuntime beamModule decoded supported decodedSource
   obtain ⟨sourceEntry, replay⟩ := sound.selected_native_refines selected call process linked valid entry initial
   exact ⟨original, sourceEntry, byteProgram, replay⟩
+
+/-- End-to-end multi-stage composition theorem demonstrating zero-friction
+chaining of identity/projection-invariant stages (`ofEscapeApply`) and fully
+closed extracted stages (`ofRemoveUnreachableClosed` + `ofMergeBlocksClosed`,
+with `StageBoundary.ofCorePrograms` and automatic infinite/preemption discharge)
+directly through `beam_bytes_after_production_pipeline_to_native` to native ISA
+(x86-64 / AArch64) finite/infinite trace refinement and soft-realtime preemption
+bounds. -/
+theorem beam_bytes_after_multi_stage_extracted_pipeline_to_native
+    {contract : ProgramPassContract}
+    {p₀ p₁ p₂ p₃ : BeamcCore.Opt.ssa.SsaProgram}
+    {fx : BeamcCore.Opt.opt.facts.Facts}
+    {hints : Slice BeamcCore.Opt.witness.EscapeWitness}
+    {claims : Slice BeamcCore.Opt.witness.NoEscapeParam}
+    {stats : BeamcCore.Opt.opt.escape.EscapeStats}
+    {ruIn ruOut mbIn mbOut : BeamcCore.Opt.ssa.SsaFunction} {mbCount : U32}
+    {ext₀ ext₂ ext₃ : Exports} {source mid₁ mid₂ target : FullSsa.Program}
+    (escapeRun : BeamcCore.Opt.opt.escape.apply p₀ fx hints claims = ok (stats, p₁))
+    (lower₀ : Opt.Extracted.CoreToFullSsa.program p₀ ext₀ = some source)
+    (lower₁ : Opt.Extracted.CoreToFullSsa.program p₁ ext₀ = some mid₁)
+    (ruRun : BeamcCore.Opt.opt.rewrite.remove_unreachable ruIn = ok ruOut)
+    (lower₂ : Opt.Extracted.CoreToFullSsa.program p₂ ext₂ = some mid₂)
+    (ruAtoms : p₂.atom_table = p₁.atom_table)
+    (ruSigs : funSignatures (Opt.Extracted.CoreToFullSsa.programLink p₂).funs =
+      funSignatures (Opt.Extracted.CoreToFullSsa.programLink p₁).funs)
+    (ruExports : ∀ call : ExportedCall, (call.entry mid₂).isSome = (call.entry mid₁).isSome)
+    (ruLinks : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → mid₁.RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor mid₁ → call.entry mid₂ = some t → call.entry mid₁ = some s →
+        ∃ relocation : Opt.Extracted.ProgramSimulation.Relocation,
+          Opt.Extracted.ProgramSimulation.StateAgreement relocation
+            (State.initial s process call.args) (State.initial t process call.args) ∧
+          (ruOut = ruIn →
+            mid₁ = mid₂ ∧ State.initial s process call.args = State.initial t process call.args) ∧
+          ∀ (_layout : Opt.Extracted.RemoveUnreachable.Layout ruIn ruOut) u v,
+            Opt.Extracted.ProgramSimulation.PairedReachable (FullSsa.step runtime mid₁) (FullSsa.step runtime mid₂)
+              (State.initial s process call.args) (State.initial t process call.args) u v →
+            Opt.Extracted.ProgramSimulation.StateAgreement relocation u v →
+            Opt.Extracted.ProgramSimulation.Site runtime mid₁ mid₂ relocation u v)
+    (mbRun : BeamcCore.Opt.opt.rewrite.merge_blocks mbIn = ok (mbCount, mbOut))
+    (lower₃ : Opt.Extracted.CoreToFullSsa.program p₃ ext₃ = some target)
+    (mbAtoms : p₃.atom_table = p₂.atom_table)
+    (mbSigs : funSignatures (Opt.Extracted.CoreToFullSsa.programLink p₃).funs =
+      funSignatures (Opt.Extracted.CoreToFullSsa.programLink p₂).funs)
+    (mbExports : ∀ call : ExportedCall, (call.entry target).isSome = (call.entry mid₂).isSome)
+    (mbLinks : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → mid₂.RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor mid₂ → call.entry target = some t → call.entry mid₂ = some s →
+        ∃ layout : Opt.Extracted.ProgramSimulation.Relocation,
+          Opt.Extracted.ProgramSimulation.StateAgreement layout
+            (State.initial s process call.args) (State.initial t process call.args) ∧
+          ∀ (outputRows : Opt.Extracted.MergeBlocks.Output mbIn mbOut mbCount) u v,
+            Opt.Extracted.ProgramSimulation.PairedReachable (FullSsa.step runtime mid₂) (FullSsa.step runtime target)
+              (State.initial s process call.args) (State.initial t process call.args) u v →
+            Opt.Extracted.ProgramSimulation.StateAgreement layout u v →
+            Opt.Extracted.MergeBlocks.Site runtime mid₂ target layout outputRows u v)
+    (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) (runtime : Runtime World)
+    (validRuntime : contract runtime)
+    (beamModule : beam.BeamModule) (decoded : beam.decode_module bytes = ok (.Ok beamModule))
+    (supported : Representable link beamModule)
+    (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source)))
+    {isa : Mach.LTS} {abi : EventABI isa.St World} {reds : RedsBackend isa.St} {costs layout}
+    (selected : TraceSelection isa abi runtime reds costs
+      (Sim.SsaToMach.FullTrace.step runtime (optimizePrograms passes target) layout))
+    (call : ExportedCall) (process : Process World)
+    (linked : (optimizePrograms passes target).RuntimeLinked runtime)
+    (valid : call.ValidFor (optimizePrograms passes target))
+    {targetEntry : Point} (entry : call.entry (optimizePrograms passes target) = some targetEntry)
+    {native} (initial : selected.represents (State.initial targetEntry process call.args) native) :
+    ∃ original sourceEntry, Sim.BeamToSsa.ByteProgram link bytes original ∧
+      call.entry (compile original) = some sourceEntry ∧
+      ObservableTraceRefines (SelectedTrace selected.group selected.stops native)
+        (byteTraces link bytes runtime (State.initial sourceEntry process call.args)) ∧
+      (∀ (nativeStates : Nat → EventState isa.St World) (nativeEvents : Nat → Trace),
+        nativeStates 0 = native →
+        (∀ n, selected.group (nativeStates n) (nativeEvents n) (nativeStates (n + 1))) →
+        ∃ sourceStates sourceEvents,
+          byteInfinite link bytes runtime (State.initial sourceEntry process call.args)
+            sourceStates sourceEvents ∧
+          ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix nativeEvents visible) ∧
+      (PreemptionCertificate (beamLocalStep runtime original) →
+        Nonempty (PreemptionCertificate (reachableLocalStep runtime (optimizePrograms passes target)))) ∧
+      (∀ R, (∀ pc cost, costs pc = some cost → 1 ≤ cost) →
+        Mach.ReductionCertificate (reds.machine costs) R →
+        ∀ n before trace after, EventReductionRun reds costs n before trace after →
+        Event.evYield ∉ trace → n ≤ redsNat (reds.counter before) * (R + 1) + R) := by
+  let stage₁ : ProductionOptStage contract source mid₁ :=
+    .ofEscapeApply contract escapeRun lower₀ lower₁
+  let stage₂ : ProductionOptStage contract mid₁ mid₂ :=
+    .ofRemoveUnreachableClosed ruRun lower₂
+      (.ofCorePrograms lower₁ lower₂ ruAtoms ruSigs ruExports) ruLinks
+  let stage₃ : ProductionOptStage contract mid₂ target :=
+    .ofMergeBlocksClosed mbRun lower₃
+      (.ofCorePrograms lower₂ lower₃ mbAtoms mbSigs mbExports) mbLinks
+  let pipeline : ProductionPipeline contract source target :=
+    .cons stage₁ (.cons stage₂ (.cons stage₃ (.nil target)))
+  exact beam_bytes_after_production_pipeline_to_native pipeline passes link bytes runtime validRuntime
+    beamModule decoded supported decodedSource selected call process linked valid entry initial
 
 end BeamcProofs.Opt.FullPassSound
