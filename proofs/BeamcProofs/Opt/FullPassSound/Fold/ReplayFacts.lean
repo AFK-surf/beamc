@@ -2,14 +2,14 @@ import BeamcProofs.Opt.FullPassSound.Fold.Replay
 import BeamcProofs.Opt.FullPassSound.Fold.InstructionExecution
 import BeamcProofs.Opt.FullPassSound.Fold.TerminatorExecution
 import BeamcProofs.Opt.FullPassSound.Fold.ReachableBranch
-import BeamcProofs.Opt.FullPassSound.Fold.ReferenceFacts
+import BeamcProofs.Opt.FullPassSound.Fold.ResultFacts
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
-open Aeneas Aeneas.Std
+open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted
-open Extracted.CoreToFullSsa (blockPc operand SingletonResult)
+open Extracted.CoreToFullSsa (blockPc operand singletonValue)
 open Gvn (RelatedExecution ReachableReferenceRun instructionCount)
 
 variable {input output : ssa.SsaProgram} {fi : Usize}
@@ -39,30 +39,35 @@ The raw and boxed evaluation proofs are discharged at the instruction and edge
 rules, before constructing the whole-program replay. -/
 structure FoldReplayFacts (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop where
   live : FoldLiveRows lowered runtime
-  arithmetic : ∀ {state compared : State World} {row : Usize} {column : Nat}
-    {block : ssa.SsaBlock} {old : ssa.SsaInstr} {before : Block} {body : PrimBlock},
-    RelatedExecution lowered.linked runtime state compared →
-    state.currentModule = lowered.edit.original.mod_atom.val →
+  arithmetic : ∀ {state : State World} {initialProcess : Process World} {args : List FullVal}
+    {row : Usize} {column : Nat} {block : ssa.SsaBlock} {old new : ssa.SsaInstr} {body : PrimBlock},
+    ProgramReachable runtime source state →
+    ReachableReferenceRun lowered.code.original.cfg runtime source initialProcess args state.stack state →
     state.frame.point.pc = blockPc lowered.edit.original lowered.edit.referenceBase row.val + column →
     lowered.edit.original.blocks.val[row.val]? = some block →
     block.instrs.val[column]? = some old →
     CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase lowered.code.original.entry.params.val
-      old (CoreToFullSsa.programLink input) = some before →
-    rewriteBlock (lowered.edit.pcLayout lowered.edit.original.mod_atom.val) id before = .prim body →
-    ∀ changed, ClearedOverflow fi final old changed →
-      ∃ args values process trace, body.args.mapM (Operand.read compared.frame.regs) = some args ∧
-        body.op.eval runtime compared.currentModule compared.process args = .values values process trace
-  singleton : ∀ {state compared : State World} {row : Usize} {column : Nat}
-    {block : ssa.SsaBlock} {old : ssa.SsaInstr} {before : Block} {body : PrimBlock},
-    RelatedExecution lowered.linked runtime state compared →
-    state.currentModule = lowered.edit.original.mod_atom.val →
+      old (CoreToFullSsa.programLink input) = some (.prim body) →
+    ClearedOverflow fi final old new →
+    ∃ args values process trace, body.args.mapM (Operand.read state.frame.regs) = some args ∧
+      body.op.eval runtime state.currentModule state.process args = .values values process trace
+  materialization : ∀ {state : State World} {initialProcess : Process World} {args : List FullVal}
+    {row : Usize} {column : Nat} {block : ssa.SsaBlock} {old new : ssa.SsaInstr} {body : PrimBlock}
+    {dst : ssa.ValId} {fact : witness.ValFact},
+    ProgramReachable runtime source state →
+    ReachableReferenceRun lowered.code.original.cfg runtime source initialProcess args state.stack state →
     state.frame.point.pc = blockPc lowered.edit.original lowered.edit.referenceBase row.val + column →
     lowered.edit.original.blocks.val[row.val]? = some block →
     block.instrs.val[column]? = some old →
     CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase lowered.code.original.entry.params.val
-      old (CoreToFullSsa.programLink input) = some before →
-    rewriteBlock (lowered.edit.pcLayout lowered.edit.original.mod_atom.val) id before = .prim body →
-    SingletonResult runtime compared lowered.edit.updated fi final lowered.code.original.entry.params.val old body
+      old (CoreToFullSsa.programLink input) = some (.prim body) →
+    FoldedInstruction input.atom_table.deref final fi run.original old new →
+    foldDestination old = some dst →
+    opt.facts.Facts.val final fi dst = ok fact →
+    ConstantFromFact dst fact new →
+    ∃ args value, body.args.mapM (Operand.read state.frame.regs) = some args ∧
+      body.op.eval runtime state.currentModule state.process args = .values [value] state.process [] ∧
+      MaterializationRep lowered.edit.updated dst value
   verified : ssa.verify.verify_code lowered.edit.original = .ok 0#u8
   rowFit : lowered.edit.original.blocks.val.length ≤ 2 ^ 32
   codeFit : instructionCount lowered.edit.original.blocks.val < 2 ^ 32
@@ -115,14 +120,49 @@ Every term comes from the actual active-row pruner and its linked code. -/
 theorem FoldReplayFacts.rules {runtime : Runtime World} {lowered : LinkedFold run source target}
     (facts : FoldReplayFacts lowered runtime) : FoldStepRules lowered runtime := by
   refine ⟨facts.live, ?_, ?_⟩
-  · intro state compared row column block old new before after related moduleAt pc rowAt oldAt rewrite
-      sourceCode targetCode
+  · intro state compared initialProcess args row column block old new before after related walk
+      moduleAt pc rowAt oldAt rewrite sourceCode targetCode
+    obtain ⟨reachable, activation, masks, saved, agreement⟩ := related
     have moduleEq : lowered.edit.pcLayout state.currentModule =
         lowered.edit.pcLayout lowered.edit.original.mod_atom.val := by rw [moduleAt]
+    have allRegisters : compared.frame.regs = state.frame.regs := by
+      funext slot
+      apply (agreement.frame.registers slot ?_).symm
+      change lowered.linked.maskAt activation.start slot = false
+      rw [lowered.keepsAllSlots]
+    have empty := Gvn.empty_reference_handlers lowered.linked.sourceTranslation reachable
     rw [moduleEq]
-    exact lowered.fold_instruction_step rewrite sourceCode targetCode
-      (fun _ bodyCode => facts.arithmetic related moduleAt pc rowAt oldAt sourceCode bodyCode)
-      (fun _ bodyCode => facts.singleton related moduleAt pc rowAt oldAt sourceCode bodyCode)
+    refine lowered.fold_instruction_step rewrite sourceCode targetCode ?_ ?_
+    · intro body moved cleared
+      cases before with
+      | control term => cases moved
+      | prim original =>
+        obtain ⟨operands, results, process, trace, read, eval⟩ :=
+          facts.arithmetic reachable walk pc rowAt oldAt sourceCode cleared
+        refine ⟨operands, results, process, trace, ?_, ?_⟩
+        · cases Block.prim.inj moved
+          simpa only [rewriteBlock, List.map_id, allRegisters] using read
+        · cases Block.prim.inj moved
+          simpa only [rewriteBlock, agreement.moduleAtom, agreement.process] using eval
+    · intro body dst fact expected moved definition stored materialized constant
+      obtain ⟨original, beforeEq, writes⟩ := fold_destination_lowering definition sourceCode
+      cases beforeEq
+      have actualCode : CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase
+          lowered.code.original.entry.params.val old lowered.code.original.link = some (.prim original) := by
+        simpa only [lowered.code.originalLink] using sourceCode
+      obtain ⟨operands, value, read, eval, representation⟩ :=
+        facts.materialization reachable walk pc rowAt oldAt sourceCode rewrite definition stored materialized
+      have sourceDefines : dst ∈ Gvn.verifierDestinations old := by
+        cases old <;> simp only [foldDestination, Option.some.injEq, reduceCtorEq] at definition
+        all_goals subst dst; exact List.mem_cons_self
+      unfold opt.facts.Facts.val at stored
+      rw [BeamcProofs.Ssa.bind_eq_ok] at stored
+      obtain ⟨table, atValues, found⟩ := stored
+      have valid := reference_fold_result_fact rowAt oldAt pc actualCode sourceDefines writes
+        reachable walk empty.1 read eval facts.values (vector_index.mp atValues) found
+      have same := singleton_from_fact constant representation valid
+      rw [same] at eval
+      exact ⟨operands, reference_fold_primitive_reads allRegisters agreement.moduleAtom agreement.process moved read eval⟩
   · intro state compared initialProcess args row old new before after related walk
       moduleAt pc rowAt newAt rewritten live beforeCode afterCode
     rw [moduleAt]

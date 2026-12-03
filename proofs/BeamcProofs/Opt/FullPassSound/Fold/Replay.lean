@@ -27,9 +27,11 @@ def FoldLiveRows (lowered : LinkedFold run source target) (runtime : Runtime Wor
 row and the two concrete translations must have the same relocated step. -/
 structure FoldStepRules (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop where
   live : FoldLiveRows lowered runtime
-  instruction : ∀ (state compared : State World) (row : Usize) (column : Nat)
+  instruction : ∀ (state compared : State World) {initialProcess : Process World} {args : List FullVal}
+    (row : Usize) (column : Nat)
     (block : ssa.SsaBlock) (old new : ssa.SsaInstr) (before after : Block),
     RelatedExecution lowered.linked runtime state compared →
+    Gvn.ReachableReferenceRun lowered.code.original.cfg runtime source initialProcess args state.stack state →
     state.currentModule = lowered.edit.original.mod_atom.val →
     state.frame.point.pc = blockPc lowered.edit.original lowered.edit.referenceBase row.val + column →
     lowered.edit.original.blocks.val[row.val]? = some block →
@@ -114,7 +116,7 @@ theorem LinkedFold.matched_step (lowered : LinkedFold run source target) {runtim
         lowered.instructions_at rowAt atIns live
       rw [rVal, ← pc, ← moduleAt] at kept sourceRead targetRead
       exact matchCode before after sourceRead targetRead kept
-        (rules.instruction state compared r column block old new before after agreement moduleAt
+        (rules.instruction state compared r column block old new before after agreement walk moduleAt
           stepAt rowAt atIns rewrite beforeCompile afterCompile)
     | terminator row block body atRow pc compiled =>
       let r : Usize := UScalar.ofNatCore row (vector_index_fits (List.getElem?_eq_some_iff.mp atRow).1)
