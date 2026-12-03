@@ -92,6 +92,10 @@ import BeamcProofs.Opt.Extracted.UnboxCertain
 import BeamcProofs.Opt.Extracted.UnboxCompare
 import BeamcProofs.Opt.Extracted.UnboxMasks
 import BeamcProofs.Opt.Extracted.UnboxRefinement
+import BeamcProofs.Opt.Extracted.UnboxScalarClosure
+import BeamcProofs.Opt.Extracted.UnboxScalarParams
+import BeamcProofs.Opt.Extracted.UnboxScalarRefinement
+import BeamcProofs.Opt.Extracted.UnboxScalarShadows
 import BeamcProofs.Opt.FullPassSound
 import BeamcProofs.Opt.Extracted.BsmRefinement
 import BeamcProofs.Opt.Extracted.EscapeLastSend
