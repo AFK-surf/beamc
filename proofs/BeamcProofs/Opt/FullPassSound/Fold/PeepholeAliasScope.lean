@@ -442,7 +442,7 @@ private theorem PeepholeRowEntry.type_prefix_before
     cases passed.deterministic visited cursorAt
     exact rest.instruction_frame.types
 
-private theorem reference_write_bounded {f : ssa.SsaFunction} {base pc : Nat} {id : ssa.ValId}
+theorem ReferenceWriteSite.slot_bounded {f : ssa.SsaFunction} {base pc : Nat} {id : ssa.ValId}
     (written : ReferenceWriteSite f base id pc) (verified : ssa.verify.verify_code f = ok 0#u8)
     (codeFit : instructionCount f.blocks.val < 2 ^ 32) : id.val < f.val_types.val.length := by
   obtain ⟨row, position, block, destinations, atBlock, atWrite, mem, _⟩ := written
@@ -501,7 +501,7 @@ private theorem LinkedPeephole.raw_representative_with_width {input output fi in
         intro _ _ start visited
         obtain ⟨_, writer, _⟩ := scope
         rw [changed]
-        exact (reference_write_bounded writer verified codeFit).trans_le
+        exact (ReferenceWriteSite.slot_bounded writer verified codeFit).trans_le
           (start.type_prefixes use.atRow visited use.inRow).1.length_le
       obtain ⟨row, block, column, instruction, start, before, atRow, atInstruction, defines, entry, visited, origin⟩ :=
         run.raw_alias_origin verified codeFit (id := id) (representative := raw id) rfl changed
@@ -810,6 +810,6 @@ theorem LinkedPeephole.alias_definitions_dominate {input output fi initial final
     obtain ⟨repWrite, wrote, precedes⟩ := repInScope
     have sameRepresentative := wrote.unique (verified_unique_destinations verified codeFit) representativeWritten
     rwa [← sameRepresentative, ← exactDestination]
-  · exact (Nat.not_lt_of_ge fresh (reference_write_bounded representativeWritten verified codeFit)).elim
+  · exact (Nat.not_lt_of_ge fresh (ReferenceWriteSite.slot_bounded representativeWritten verified codeFit)).elim
 
 end BeamcProofs.Opt.FullPassSound.Fold

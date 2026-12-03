@@ -1,7 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeLiteralOrigin
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeFloatReplay
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeProjectionReplay
-import BeamcProofs.Opt.FullPassSound.Fold.PeepholeIntegerReplay
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeUnboxFacts
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmeticRule
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeSourceFacts
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeRpo
@@ -690,7 +690,7 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
   targetEdgesFit : ∀ g, ssa.verify.build_segments run.updated = ok g → g.slist.val.length < 2 ^ 32
   tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32
   rowsFit : run.original.blocks.val.length < 2 ^ 32
-  integerOriginRange : ∀ {t s : State World} {row : U32} {block : ssa.SsaBlock} {index : Nat}
+  integerAllocatedRange : ∀ {t s : State World} {row : U32} {block : ssa.SsaBlock} {index : Nat}
     {dst src : ssa.ValId} {fail : ssa.BlockId},
     PairedPeephole linked runtime s t → s.currentModule = run.original.mod_atom.val →
     run.original.blocks.val[row.val]? = some block →
@@ -698,6 +698,7 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
     (coordinates.chunks row.val)[index]? = some [] →
     block.instrs.val[index]? = some (.UnboxI64 dst src fail) →
     IntegerUnboxOriginRange linked t row block index src
+      (fun raw => run.original.val_types.val.length ≤ raw.val)
   sourceFacts : PeepholeSourceFacts linked runtime
   aliasTypes : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
     run.updated.val_types.val[(replacementId run.resolved id).val]?
@@ -798,7 +799,9 @@ private theorem PeepholeReplay.erase {linked : LinkedPeephole run coordinates so
     exact paired.replay_erased_integer_unbox history replay.rowsFit replay.verified replay.codeFit replay.edgesFit
       replay.targetVerified replay.targetCodeFit replay.targetEdgesFit replay.tableFit
       replay.tableWithin replay.fixedAliases rowAt instructionAt empty located reached
-      (replay.integerOriginRange paired moduleAt rowAt located empty instructionAt)
+      (paired.integer_unbox_range replay.sourceFacts moduleAt rowAt instructionAt located
+        replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit reached
+        (replay.integerAllocatedRange paired moduleAt rowAt located empty instructionAt))
   case Prim destinations operation operands fail =>
     have conversion : ∃ conv : FloatConversion, operation = conv.opcode := by
       cases operation <;> first | contradiction | exact ⟨.box, rfl⟩ | exact ⟨.unbox, rfl⟩ | exact ⟨.fromTerm, rfl⟩

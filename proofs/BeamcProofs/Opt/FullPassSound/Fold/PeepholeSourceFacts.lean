@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmeticReads
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeFactsAtCursor
 import BeamcProofs.Opt.FullPassSound.Fold.ReferenceFacts
+import BeamcProofs.Opt.FullPassSound.Fold.FactRanges
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceReachable
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -20,6 +21,7 @@ Peephole scan can add facts for allocations without changing those claims. -/
 structure PeepholeSourceFacts (linked : LinkedPeephole run coordinates source target external)
     (runtime : Runtime World) : Prop where
   values : ValueFacts (ReferenceSlotValues linked.original runtime fi) initial.vals
+  ranges : FactRowsWellFormed initial.vals
   table : ∃ row, initial.vals.val[fi.val]? = some row ∧ run.original.val_types.val.length ≤ row.val.length
 
 theorem PairedPeephole.reachable_history_at

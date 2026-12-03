@@ -79,7 +79,8 @@ theorem PairedPeephole.replay_erased_integer_box
 an erased unbox is in range. -/
 def IntegerUnboxOriginRange
     (linked : LinkedPeephole run coordinates source target external)
-    (compared : State World) (row : U32) (block : ssa.SsaBlock) (column : Nat) (src : ssa.ValId) : Prop :=
+    (compared : State World) (row : U32) (block : ssa.SsaBlock) (column : Nat) (src : ssa.ValId)
+    (selected : ssa.ValId → Prop := fun _ => True) : Prop :=
   ∀ {start scanned : PeepholeRowState} {used raw : ssa.ValId} {value : Int64},
   PeepholeRowEntry run row start →
   PeepholeRow input.literals.deref fi block.instrs 0#usize start column scanned →
@@ -87,6 +88,7 @@ def IntegerUnboxOriginRange
   linked.OriginInstruction row scanned.output.val.length used (.Boxed raw) →
   opt.fold.is_int scanned.facts fi raw = ok true →
   compared.frame.regs (slot linked.original.entry.params.val raw) = some (.i64 value) →
+  selected raw →
   fixMin ≤ value.toInt ∧ value.toInt ≤ fixMax
 
 /-- An erased unbox was selected by a real boxed origin and the production
@@ -138,7 +140,7 @@ theorem PairedPeephole.replay_erased_integer_unbox
     have targetRead : compared.frame.regs (slot linked.original.entry.params.val raw) = some (.i64 value) := by
       rw [fixedRaw] at rawRead
       exact rawRead
-    obtain ⟨lo, hi⟩ := originRange entry visited read recorded tested targetRead
+    obtain ⟨lo, hi⟩ := originRange entry visited read recorded tested targetRead trivial
     have resolved := entry.resolved_assignment rowAt instructionAt visited rewrite List.mem_cons_self
       assigned different verified codeFit tableFit within fixed
     have removed : replacementId run.resolved dst ≠ dst := by rw [resolved]; exact Ne.symm different
