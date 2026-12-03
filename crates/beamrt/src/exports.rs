@@ -1151,19 +1151,20 @@ fn timeout_ms(t: Eterm) -> i64 {
     }
 }
 
-extern "C" fn recv_wait_impl(ctx: *mut ProcessCtx, timeout: u64) -> u64 {
+extern "C" fn recv_wait_impl(ctx: *mut ProcessCtx, timeout: u64, ignore_msgs: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    match scheduler::recv_wait_body(p, timeout_ms(Eterm(timeout))) {
+    match scheduler::recv_wait_body(p, timeout_ms(Eterm(timeout)), ignore_msgs != 0) {
         BLOCK => BLOCK,
         1 => 0,
         _ => 1,
     }
 }
 crate::blocking_thunk!(
-    /// `beamrt_recv_wait(ctx, Timeout)`: suspends until a new message arrives (returns 0:
-    /// examine it) or until `Timeout` (a small number of milliseconds, `infinity`, or
-    /// THE_NON_VALUE for none) expires (returns 1, scan reset: take the `after` branch).
-    beamrt_recv_wait, beamrt_recv_wait_legacy => recv_wait_impl; (ctx: *mut ProcessCtx, timeout: u64)
+    /// `beamrt_recv_wait(ctx, Timeout, IgnoreMsgs)`: suspends until a new message arrives
+    /// (returns 0: examine it, unless `IgnoreMsgs != 0` for clauseless `receive after T`) or until
+    /// `Timeout` (a small number of milliseconds, `infinity`, or THE_NON_VALUE for none) expires
+    /// (returns 1, scan reset: take the `after` branch).
+    beamrt_recv_wait, beamrt_recv_wait_legacy => recv_wait_impl; (ctx: *mut ProcessCtx, timeout: u64, ignore_msgs: u64)
 );
 
 extern "C" fn marker_reserve_impl(ctx: *mut ProcessCtx) -> u64 {

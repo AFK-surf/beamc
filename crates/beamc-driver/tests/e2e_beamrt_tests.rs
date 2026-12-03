@@ -325,6 +325,26 @@ fn e2e_bs_ensure_at_least_subtracts_bits_before_unit_check() {
 }
 
 #[test]
+fn e2e_clauseless_receive_sleep_ignores_messages() {
+    let expected = [
+        "{case1_nonempty,first,second,true,true}",
+        "{case2_mid_msg,mid_msg,true,true}",
+        "{case3_after_zero,zero_keep}",
+        "{case4_infinity,true,true,3,killed}",
+        "{case5_clauseful,payload,clause_timed_out,noise1,noise2}",
+    ];
+    for oracle in [false, true] {
+        let exe = build_exe(
+            &format!("recv_sleep_{oracle}"),
+            &[e2e_fixture("e2e_recv_sleep.beam")],
+            "e2e_recv_sleep",
+            oracle,
+        );
+        assert_eq!(lines(&run_exe(&exe, &[])), expected);
+    }
+}
+
+#[test]
 fn e2e_closed_world_code_registry_precedes_linked_code_server_calls() {
     let exe = build_exe(
         "closed_world_code_registry",

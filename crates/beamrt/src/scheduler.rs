@@ -2348,13 +2348,14 @@ pub(crate) fn pause_recv_timer(process: &mut Process) {
 }
 
 /// Body of `receive` waiting: 1 = examine new messages, 0 = timed out, [`BLOCK`] = suspend.
-/// `timeout_ms < 0` means `infinity`.
-pub fn recv_wait_body(p: &mut Process, timeout_ms: i64) -> u64 {
+/// `timeout_ms < 0` means `infinity`. When `ignore_msgs` is true (clauseless `receive after T`),
+/// existing or arriving messages do not interrupt the wait.
+pub fn recv_wait_body(p: &mut Process, timeout_ms: i64, ignore_msgs: bool) -> u64 {
     fetch_signals(p);
     if p.pending_exit.is_some() {
         die_now(p);
     }
-    if p.mbox.has_unexamined() {
+    if !ignore_msgs && p.mbox.has_unexamined() {
         return 1;
     }
     let sh = p.shared();

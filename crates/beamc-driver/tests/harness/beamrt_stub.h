@@ -211,7 +211,7 @@ uint64_t beamrt_recv_next(ProcessCtx *c) {
     if (mscan < mtail) mscan++;
     return 0;
 }
-uint64_t beamrt_recv_wait(ProcessCtx *c, Eterm timeout) { (void)c; (void)timeout; return 1; }
+uint64_t beamrt_recv_wait(ProcessCtx *c, Eterm timeout, uint64_t ignore_msgs) { (void)c; (void)timeout; (void)ignore_msgs; return 1; }
 void beamrt_recv_remove(ProcessCtx *c) {
     (void)c;
     if (mscan < mtail) {
