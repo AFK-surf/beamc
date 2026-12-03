@@ -89,6 +89,17 @@ def UsesBuiltinResultFact : ssa.InlineBif → Prop
   | .TupleSize | .ByteSize | .BitSize | .MathSqrt => True
   | _ => False
 
+/-- The machine selector gives the four informative inline BIFs a
+single boxed destination. The generic CoreSSA WF check only bounds its
+index. Other inline BIFs supply no result fact to Fold. -/
+def BuiltinFactResultSlots (input : ssa.SsaProgram) : Prop :=
+  ∀ {f : ssa.SsaFunction} {block : ssa.SsaBlock} {dsts args : alloc.vec.Vec ssa.ValId}
+    {intrinsic : ssa.InlineBif} {m n : U32} {fail : Option ssa.BlockId},
+    f ∈ input.functions.val → block ∈ f.blocks.val →
+    .Prim dsts (.Bif intrinsic m n) args fail ∈ block.instrs.val →
+    UsesBuiltinResultFact intrinsic →
+    ∃ dst, dsts.val = [dst] ∧ f.val_types.val[dst.val]? = some .Term
+
 /-- The production intrinsic registry selects the matching builtin for
 the actual reachable imports whose result facts Fold uses. -/
 def BuiltinFactImports (atoms : Slice String)

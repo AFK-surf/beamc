@@ -90,6 +90,50 @@ private theorem written_result_arity {before after : RegFile} {slots : List Nat}
 
 /-- Transfer a validated primitive's actual writes and carry forward the
 other initialized in-scope registers. -/
+theorem ScopedValues.commit_primitive
+    {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {code : ReferenceFunctionCode program f base} {site : SourcePoint f}
+    {opcode : ssa.SsaInstr} {body : PrimBlock} {predicate : ssa.ValId → FullVal → Prop}
+    {runtime : Runtime World} {before after : State World}
+    (verified : ssa.verify.verify_code f = ok 0#u8)
+    (fits : instructionCount f.blocks.val < 2 ^ 32) (rows : f.blocks.val.length ≤ 2 ^ 32)
+    (found : site.block.instrs.val[site.column]? = some opcode)
+    (lowered : CoreToFullSsa.instr f base code.entry.params.val opcode code.link = some (.prim body))
+    (current : before.frame.point.pc = site.pc base)
+    (adjacent : after.frame.point.pc = site.pc base + 1)
+    (inModule : before.currentModule = f.mod_atom.val)
+    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
+      ((verifierDestinations opcode).map (slot code.entry.params.val)))
+    (transfer : ReferenceTransfer runtime program before after
+      ((verifierDestinations opcode).map (slot code.entry.params.val)))
+    (known : ScopedValues code predicate before.frame.point.pc before.frame.regs)
+    (outcomes : ∀ {args results : List FullVal} {process : Process World} {trace : Trace},
+      body.args.mapM (Operand.read before.frame.regs) = some args →
+      body.op.eval runtime before.currentModule before.process args = .values results process trace →
+      body.replacements.length = results.length →
+        ∀ {index : Nat} {id : ssa.ValId} {value : FullVal},
+          (verifierDestinations opcode)[index]? = some id → results[index]? = some value →
+          predicate id value) :
+    ScopedValues code predicate after.frame.point.pc after.frame.regs := by
+  obtain ⟨actual, loaded, translated⟩ := code.instruction_at site.atRow found
+  cases Option.some.inj (translated.symm.trans lowered)
+  have atBlock : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.prim body) := by
+    rw [inModule, current]
+    exact loaded
+  obtain ⟨trace, handlers, localStep⟩ := transfer.primitive atBlock
+  obtain ⟨takes, _, stack, _⟩ := scopedStep_next.mp localStep
+  rw [FullSsa.step, atBlock] at takes
+  obtain ⟨args, results, process, reads, evaluated, write⟩ :=
+    sequential_primitive_bind found lowered adjacent handlers stack.symm takes
+  have edgeAt := edge
+  rw [current, adjacent] at edgeAt
+  have slots := code.primitive_edge_commits site.atRow found loaded lowered edgeAt
+  have arity := written_result_arity write
+  rw [← slots] at write
+  exact fun {_ _} scope read => known.commit rows found rfl adjacent
+    (checked_destinations_unique verified fits site.atRow found) edge write
+    (fun {index id value} destination result => outcomes reads evaluated arity destination result) scope read
+
 theorem ScopedFacts.commit_primitive
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {site : SourcePoint f}
@@ -114,24 +158,7 @@ theorem ScopedFacts.commit_primitive
         ∀ {index : Nat} {id : ssa.ValId} {value : FullVal},
           (verifierDestinations opcode)[index]? = some id → results[index]? = some value →
           FactsProofs.gamma (FactsCheckProofs.getP table.val id) (factValue value)) :
-    ScopedFacts code table after.frame.point.pc after.frame.regs := by
-  obtain ⟨actual, loaded, translated⟩ := code.instruction_at site.atRow found
-  cases Option.some.inj (translated.symm.trans lowered)
-  have atBlock : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.prim body) := by
-    rw [inModule, current]
-    exact loaded
-  obtain ⟨trace, handlers, localStep⟩ := transfer.primitive atBlock
-  obtain ⟨takes, _, stack, _⟩ := scopedStep_next.mp localStep
-  rw [FullSsa.step, atBlock] at takes
-  obtain ⟨args, results, process, reads, evaluated, write⟩ :=
-    sequential_primitive_bind found lowered adjacent handlers stack.symm takes
-  have edgeAt := edge
-  rw [current, adjacent] at edgeAt
-  have slots := code.primitive_edge_commits site.atRow found loaded lowered edgeAt
-  have arity := written_result_arity write
-  rw [← slots] at write
-  exact fun {_ _} scope read => known.commit rows found rfl adjacent
-    (checked_destinations_unique verified fits site.atRow found) edge write
-    (fun {index id value} destination result => outcomes reads evaluated arity destination result) scope read
+    ScopedFacts code table after.frame.point.pc after.frame.regs :=
+  ScopedValues.commit_primitive verified fits rows found lowered current adjacent inModule edge transfer known outcomes
 
 end BeamcProofs.Opt.FullPassSound.Fold

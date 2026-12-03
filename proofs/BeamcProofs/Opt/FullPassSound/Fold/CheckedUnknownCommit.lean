@@ -39,6 +39,35 @@ theorem checked_unknown_destination
 
 /-- On a successful instruction continuation only SSA destinations need
 their facts re-established. The actual register effect carries the others. -/
+theorem ScopedValues.commit_observed
+    {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {code : ReferenceFunctionCode program f base} {site : Licm.SourcePoint f}
+    {opcode : ssa.SsaInstr} {predicate : ssa.ValId → FullVal → Prop}
+    {before after : State World} {runtime : Runtime World}
+    (rows : f.blocks.val.length ≤ 2 ^ 32)
+    (found : site.block.instrs.val[site.column]? = some opcode)
+    (adjacent : after.frame.point.pc = site.pc base + 1)
+    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
+      ((verifierDestinations opcode).map (slot code.entry.params.val)))
+    (transfer : ReferenceTransfer runtime program before after
+      ((verifierDestinations opcode).map (slot code.entry.params.val)))
+    (known : ScopedValues code predicate before.frame.point.pc before.frame.regs)
+    (updated : ∀ {id value}, id ∈ verifierDestinations opcode →
+      ReferenceValueInScope code id after.frame.point.pc →
+      (CoreToFullSsa.operand code.entry.params.val id).read after.frame.regs = some value →
+      predicate id value) :
+    ScopedValues code predicate after.frame.point.pc after.frame.regs := by
+  refine fun {_ _} scope read => known.move edge transfer.registers.registers ?_ scope read
+  intro id value scope refreshed read
+  have defined : id ∈ verifierDestinations opcode := by
+    rcases refreshed with writer | written
+    · rw [adjacent] at writer
+      exact reference_write_at_instruction rows found writer
+    · obtain ⟨dest, knownDest, foundDest⟩ := List.mem_map.mp written
+      cases CoreToFullSsa.slot_injective code.entry.params.val foundDest
+      exact knownDest
+  exact updated defined scope read
+
 theorem ScopedFacts.commit_observed
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {site : Licm.SourcePoint f}
@@ -56,17 +85,8 @@ theorem ScopedFacts.commit_observed
       ReferenceValueInScope code id after.frame.point.pc →
       (CoreToFullSsa.operand code.entry.params.val id).read after.frame.regs = some value →
       FactsProofs.gamma (getP table.val id) (factValue value)) :
-    ScopedFacts code table after.frame.point.pc after.frame.regs := by
-  refine fun {_ _} scope read => known.move edge transfer.registers.registers ?_ scope read
-  intro id value scope refreshed read
-  have defined : id ∈ verifierDestinations opcode := by
-    rcases refreshed with writer | written
-    · rw [adjacent] at writer
-      exact reference_write_at_instruction rows found writer
-    · obtain ⟨dest, knownDest, foundDest⟩ := List.mem_map.mp written
-      cases CoreToFullSsa.slot_injective code.entry.params.val foundDest
-      exact knownDest
-  exact updated defined scope read
+    ScopedFacts code table after.frame.point.pc after.frame.regs :=
+  ScopedValues.commit_observed rows found adjacent edge transfer known updated
 
 
 /-- Unrestricted call or primitive results require no property of the

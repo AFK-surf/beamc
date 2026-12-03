@@ -58,10 +58,10 @@ private theorem writeMany_length {before after : RegFile} {slots : List Nat} {va
 
 /-- A successful instruction writes its destinations in order. All other
 initialized values continue to obey the table on the new CFG point. -/
-theorem ScopedFacts.commit
+theorem ScopedValues.commit
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {site : SourcePoint f} {opcode : ssa.SsaInstr}
-    {oldPc newPc : Nat} {before after : RegFile} {table : Slice witness.ValFact}
+    {oldPc newPc : Nat} {before after : RegFile} {predicate : ssa.ValId → FullVal → Prop}
     {destinations : List ssa.ValId} {results : List FullVal}
     (rows : f.blocks.val.length ≤ 2 ^ 32)
     (found : site.block.instrs.val[site.column]? = some opcode)
@@ -70,11 +70,11 @@ theorem ScopedFacts.commit
     (unique : destinations.Nodup)
     (edge : code.cfg.edge oldPc newPc (destinations.map (slot code.entry.params.val)))
     (updated : before.writeMany (destinations.map (slot code.entry.params.val)) results = some after)
-    (known : ScopedFacts code table oldPc before)
+    (known : ScopedValues code predicate oldPc before)
     (resultFacts : ∀ {index : Nat} {id : ssa.ValId} {value : FullVal},
       destinations[index]? = some id → results[index]? = some value →
-      FactsProofs.gamma (FactsCheckProofs.getP table.val id) (factValue value)) :
-    ScopedFacts code table newPc after := by
+      predicate id value) :
+    ScopedValues code predicate newPc after := by
   refine fun {_ _} scope read => known.move edge (RegisterEffect.writeMany updated) ?_ scope read
   intro id value _ written observed
   have isDestination : id ∈ destinations := by
@@ -99,6 +99,25 @@ theorem ScopedFacts.commit
   change after (slot code.entry.params.val id) = some value at observed
   cases Option.some.inj (valueAt.symm.trans observed)
   exact resultFacts atDst atResult
+
+theorem ScopedFacts.commit
+    {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {code : ReferenceFunctionCode program f base} {site : SourcePoint f} {opcode : ssa.SsaInstr}
+    {oldPc newPc : Nat} {before after : RegFile} {table : Slice witness.ValFact}
+    {destinations : List ssa.ValId} {results : List FullVal}
+    (rows : f.blocks.val.length ≤ 2 ^ 32)
+    (found : site.block.instrs.val[site.column]? = some opcode)
+    (definition : destinations = verifierDestinations opcode)
+    (afterPc : newPc = site.pc base + 1)
+    (unique : destinations.Nodup)
+    (edge : code.cfg.edge oldPc newPc (destinations.map (slot code.entry.params.val)))
+    (updated : before.writeMany (destinations.map (slot code.entry.params.val)) results = some after)
+    (known : ScopedFacts code table oldPc before)
+    (resultFacts : ∀ {index : Nat} {id : ssa.ValId} {value : FullVal},
+      destinations[index]? = some id → results[index]? = some value →
+      FactsProofs.gamma (FactsCheckProofs.getP table.val id) (factValue value)) :
+    ScopedFacts code table newPc after :=
+  ScopedValues.commit rows found definition afterPc unique edge updated known resultFacts
 
 
 /-- A resumed direct call transports the scoped caller facts. Its new
