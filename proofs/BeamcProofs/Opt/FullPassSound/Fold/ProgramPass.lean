@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.FullPassSound.Fold.CheckedDirectTransition
 import BeamcProofs.Opt.FullPassSound.Fold.Linked
 import BeamcProofs.Opt.FullPassSound.Fold.BuiltinReturns
 import BeamcProofs.Opt.FullPassSound.Fold.FactsLinkage

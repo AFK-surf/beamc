@@ -101,6 +101,19 @@ variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts
   {run : PeepholeExecution input output fi initial final} {source target : Program}
   {external : Exports} {coordinates : PeepholeCoordinates run}
 
+
+private def ScannedAliasUsesPayload
+    (run : PeepholeExecution input output fi initial final)
+    (origin : opt.fold.Origin) (payload : ssa.ValId) : Prop :=
+  ∃ (row : U32) (block : ssa.SsaBlock) (column : Nat) (opcode : ssa.SsaInstr)
+    (start cursor : PeepholeRowState) (dst rep used : ssa.ValId),
+    run.original.blocks.val[row.val]? = some block ∧
+    block.instrs.val[column]? = some opcode ∧ PeepholeRowEntry run row start ∧
+    PeepholeRow input.literals.deref fi block.instrs 0#usize start column cursor ∧
+    PeepholeAliasOriginAt cursor.origins dst rep opcode ∧
+    opt.fold.origin cursor.origins.origins.deref used = ok origin ∧
+    (rep = payload ∨ opt.fold.subst1 cursor.origins.subst.deref payload = ok rep)
+
 /-- Only an actual alias assignment and its retained producer contribute
 slot types. Numeric boxes and constructor fields use the production WF
 checks. The corresponding checks on generic floating-point primitives
@@ -121,6 +134,7 @@ structure PeepholeAliasSlotChecks (linked : LinkedPeephole run coordinates sourc
     block.instrs.val[position]? = some opcode →
     EmittedOrigin input.literals.deref id origin emitted →
     OriginReadsRegister origin payload →
+    ScannedAliasUsesPayload run origin payload →
     opt.ir.instr_subst_uses emitted run.resolved = ok opcode →
     producerOperandType opcode = some type →
     run.updated.val_types.val[(replacementId run.resolved payload).val]? = some type
@@ -182,7 +196,10 @@ theorem LinkedPeephole.resolved_alias_types
     rewrite, targetRow, targetOpcode, _, _, _, _⟩ :=
     linked.origin_instruction_of_prefix entry visited stagedAt emitted observed live
   have newType := (producer_type_under_substitution originAt rewrite).trans (emitted_operand_type originAt originType)
-  have targetType := checks.producerOperand targetRow targetOpcode originAt used rewrite newType
+  have feeds : ScannedAliasUsesPayload run origin payload :=
+    ⟨row, block, column.val, opcode, start, cursor, id, rep, producer,
+      rowAt, opcodeAt, entry, visited, selected, observed, chosen⟩
+  have targetType := checks.producerOperand targetRow targetOpcode originAt used feeds rewrite newType
   have finalLookup : replacementId run.resolved payload = rep := by
     rcases chosen with same | step
     · rw [← same]
@@ -229,6 +246,7 @@ structure PeepholeFloatAliasSlots (linked : LinkedPeephole run coordinates sourc
     block.instrs.val[position]? = some opcode →
     EmittedOrigin input.literals.deref id origin emitted →
     OriginReadsRegister origin payload →
+    ScannedAliasUsesPayload run origin payload →
     opt.ir.instr_subst_uses emitted run.resolved = ok opcode →
     genericPrim opcode → producerOperandType opcode = some type →
     run.updated.val_types.val[(replacementId run.resolved payload).val]? = some type
@@ -250,7 +268,7 @@ theorem PeepholeAliasSlotChecks.of_wf {linked : LinkedPeephole run coordinates s
       cases kind <;> cases Option.some.inj resultType <;> exact wf
     case float =>
       exact float.erasedDestination rowAt opcodeAt entry visited (by constructor <;> assumption) trivial resultType
-  · intro row block position emitted opcode id payload origin type rowAt opcodeAt recorded reads maps resultType
+  · intro row block position emitted opcode id payload origin type rowAt opcodeAt recorded reads feeds maps resultType
     have wf := targetWf rowAt opcodeAt
     have member : replacementId run.resolved payload ∈ verifierInstructionUses opcode := by
       rw [verifier_reads_substitution maps]
@@ -280,6 +298,6 @@ theorem PeepholeAliasSlotChecks.of_wf {linked : LinkedPeephole run coordinates s
       · rw [tailAt]
         exact wf.2
     case Prim =>
-      exact float.producerOperand rowAt opcodeAt recorded reads maps trivial resultType
+      exact float.producerOperand rowAt opcodeAt recorded reads feeds maps trivial resultType
 
 end BeamcProofs.Opt.FullPassSound.Fold
