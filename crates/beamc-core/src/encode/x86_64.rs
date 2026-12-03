@@ -908,7 +908,7 @@ fn encode_wrapper(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {
 
 /// x-entry: load the BEAM-ABI arguments from `ctx.x_regs` and jump to the function.
 fn encode_xentry(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {
-    while p.e.buf.len() % 16 != 0 {
+    while p.e.buf.len() % 4 != 0 {
         p.e.buf.push(0xCC);
     }
     let start = p.e.buf.len() as u32;
