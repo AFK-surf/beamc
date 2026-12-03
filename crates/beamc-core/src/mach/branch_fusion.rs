@@ -2,6 +2,31 @@
 
 use super::*;
 
+/// The predecessor counts include instruction side exits. Only return an
+/// ordinary edge, with its original arguments, when it is the only entry.
+pub(super) fn single_incoming<'a>(s: &Sel<'a>, b: usize) -> Option<(usize, &'a [ValId])> {
+    let from = s.plan.last_pred[b];
+    if b == 0 || from == b || s.plan.npred[b] != 1 {
+        return None;
+    }
+    let block = &s.f.blocks[from];
+    let target = BlockId(b as u32);
+    let args = match &block.term {
+        SsaTerm::Jump { target: to, args } if *to == target => args,
+        SsaTerm::Branch { then_bb, then_args, .. } if *then_bb == target => then_args,
+        SsaTerm::Branch { else_bb, else_args, .. } if *else_bb == target => else_args,
+        SsaTerm::Switch { cases, default, default_args, .. } => {
+            if *default == target {
+                default_args
+            } else {
+                &cases.iter().find(|case| case.target == target)?.args
+            }
+        }
+        _ => return None,
+    };
+    Some((from, args))
+}
+
 pub(super) fn candidate(
     f: &SsaFunction,
     consts: &[Option<u64>],
@@ -56,6 +81,20 @@ pub(super) fn exact_branches(
     equal: u32,
     unequal: u32,
 ) -> Result<(), CompileError> {
+    // An immediate is exactly equal only to the same word. The existing
+    // primary-tag checks and runtime comparison are redundant on this edge.
+    if super::match_read::small_before(s, lhs).is_some()
+        || super::match_read::small_before(s, rhs).is_some()
+    {
+        skip_safepoint(s);
+        let (s0, s1) = (s.ri.s0, s.ri.s1);
+        get_into(s, lhs, s1)?;
+        get_into(s, rhs, s0)?;
+        emit(s, MachOp::CmpRR { a: s1, b: s0 });
+        emit(s, MachOp::Jcc { cond: Cond::Eq, label: equal });
+        emit(s, MachOp::Jmp { label: unequal });
+        return Ok(());
+    }
     let slow = new_label(s);
     let sp = next_safepoint(s);
     let regs = cold_live_regs(s);
