@@ -312,7 +312,7 @@ fn compile_beams_deferred(
             Some((a, b)) => (Some(a), Some(b)),
             None => (None, None),
         };
-        let opt = {
+        let mut opt = {
             let mut v3c = v3_pack.as_ref().map(pipeline::V3Cache::new);
             let opt = match pipeline::optimize_program_prepared_cached(
                 &ssa,
@@ -335,6 +335,10 @@ fn compile_beams_deferred(
             }
             opt
         };
+        if !emit_cabi_wrappers {
+            prune_unreachable_functions(&mut opt, &beam);
+            t.mark("prune_functions");
+        }
         drop_in_background((beam, ssa, inf));
         let (regs, hits, misses) = match irc_pack {
             Some(pack) => {
@@ -364,7 +368,11 @@ fn compile_beams_deferred(
         (opt, w, hits, misses)
     } else {
         let w = ProgramWitness::default();
-        let (o, _) = pipeline::optimize_program_par(&ssa, &w, None, t)?;
+        let (mut o, _) = pipeline::optimize_program_par(&ssa, &w, None, t)?;
+        if !emit_cabi_wrappers {
+            prune_unreachable_functions(&mut o, &beam);
+            t.mark("prune_functions");
+        }
         drop_in_background((beam, ssa));
         (o, w, 0, 0)
     };
@@ -403,6 +411,234 @@ fn compile_beams_deferred(
         },
         flushes,
     ))
+}
+
+/// Drop private code unreachable from a closed executable's entry points.
+/// Run after V3 witnesses have been consumed and before allocating registers.
+fn prune_unreachable_functions(prog: &mut SsaProgram, beam: &beam::BeamProgram) {
+    use beamc_core::opt::callgraph::{address_taken, callees};
+    use beamc_core::ssa::{FuncId, SsaInstr, SsaTerm};
+    use std::collections::HashSet;
+
+    let mut live = address_taken(prog);
+    // FunT is observable through ETF even after V3 removes the last MakeFun.
+    // Retain original NIF stubs as well. Literals contain external MFA
+    // references, including record defaults, so exports already cover them.
+    let mut original_entries = HashSet::new();
+    for module in &beam.modules {
+        let funs = module.funs.iter().map(|f| (f.fun_atom, f.arity));
+        for (name, arity) in funs.chain(module.nifs.iter().copied()) {
+            if let Some(name) = module.atoms.get(name as usize) {
+                original_entries.insert((module.name.as_str(), name.as_str(), arity));
+            }
+        }
+    }
+    for (i, fun) in prog.functions.iter().enumerate() {
+        let module = prog.atom_table[fun.mod_atom as usize].as_str();
+        let name = prog.atom_table[fun.fun_atom as usize].as_str();
+        if original_entries.contains(&(module, name, u32::from(fun.arity))) {
+            live.insert(i);
+        }
+    }
+
+    let edges = callees(prog);
+    let mut pending: Vec<_> = (0..prog.functions.len())
+        .filter(|&i| live.contains(i))
+        .collect();
+    let visit = |live: &mut beamc_core::opt::util::BitSet, pending: &mut Vec<usize>| {
+        while let Some(i) = pending.pop() {
+            for &callee in &edges[i] {
+                if live.insert(callee as usize) {
+                    pending.push(callee as usize);
+                }
+            }
+        }
+    };
+    visit(&mut live, &mut pending);
+
+    // The encoder derives the loaded-module inventory from function bodies.
+    // Keep a representative when a module has no otherwise live functions.
+    let mut modules: HashSet<_> = prog
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| live.contains(*i))
+        .map(|(_, f)| f.mod_atom)
+        .collect();
+    for (i, fun) in prog.functions.iter().enumerate() {
+        if modules.insert(fun.mod_atom) {
+            live.insert(i);
+            pending.push(i);
+        }
+    }
+    visit(&mut live, &mut pending);
+
+    let mut next = 0;
+    let ids: Vec<_> = (0..prog.functions.len())
+        .map(|i| {
+            if live.contains(i) {
+                let id = FuncId(next);
+                next += 1;
+                id
+            } else {
+                FuncId(u32::MAX)
+            }
+        })
+        .collect();
+    if next as usize == prog.functions.len() {
+        return;
+    }
+    let remap = |id: &mut FuncId| {
+        // Invalid references must not turn into an unrelated live function.
+        *id = ids.get(id.0 as usize).copied().unwrap_or(FuncId(u32::MAX));
+    };
+    prog.functions.retain_mut(|fun| {
+        if !live.contains(fun.id.0 as usize) {
+            return false;
+        }
+        remap(&mut fun.id);
+        for block in &mut fun.blocks {
+            for instr in &mut block.instrs {
+                if let SsaInstr::CallDirect { callee, .. } | SsaInstr::MakeFun { callee, .. } =
+                    instr
+                {
+                    remap(callee);
+                }
+            }
+            if let SsaTerm::TailCallDirect { callee, .. } = &mut block.term {
+                remap(callee);
+            }
+        }
+        true
+    });
+    for (_, _, _, id) in &mut prog.exports {
+        remap(id);
+    }
+    for id in &mut prog.on_load {
+        remap(id);
+    }
+}
+
+#[cfg(test)]
+mod reachability_tests {
+    use super::*;
+    use beamc_core::ssa::{
+        BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId,
+    };
+
+    #[test]
+    fn standalone_pruning_retains_original_entries_and_remaps_live_edges() {
+        let raw = include_bytes!("../tests/e2e_fixtures/entry_stubs.beam");
+        let mut module = decode_beam(raw).unwrap();
+        let closure = module.funs[0];
+        let nif = module.exports.iter().find(|f| f.arity == 1).unwrap();
+        let closure_name = module.atoms[closure.fun_atom as usize].clone();
+        let nif_name = module.atoms[nif.fun_atom as usize].clone();
+        module.nifs.push((nif.fun_atom, nif.arity));
+
+        let mut prog = SsaProgram {
+            atom_table: vec![
+                module.name.clone(),
+                "main".into(),
+                "dead_a".into(),
+                "dead_b".into(),
+                closure_name,
+                "capture".into(),
+                "boot".into(),
+                nif_name,
+                "inventory_only".into(),
+            ],
+            exports: vec![(0, 1, 0, FuncId(2))],
+            on_load: vec![FuncId(5)],
+            ..SsaProgram::default()
+        };
+        let tail = |callee| SsaTerm::TailCallDirect {
+            callee: FuncId(callee),
+            args: vec![],
+        };
+        let ret = || SsaTerm::Return(vec![]);
+        for (id, (module, name, arity, term)) in [
+            (0, 2, 0, tail(1)),
+            (0, 3, 0, tail(0)),
+            (0, 1, 0, tail(5)),
+            (0, 4, closure.arity as u16, ret()),
+            (0, 5, 0, ret()),
+            (0, 6, 0, ret()),
+            (0, 7, 1, ret()),
+            (8, 1, 0, ret()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            prog.functions.push(SsaFunction {
+                id: FuncId(id as u32),
+                mod_atom: module,
+                fun_atom: name,
+                arity,
+                conv: CallConv::Boxed,
+                param_types: vec![],
+                ret_types: vec![],
+                blocks: vec![SsaBlock {
+                    id: BlockId(0),
+                    params: vec![],
+                    instrs: vec![],
+                    term,
+                }],
+                val_types: vec![],
+            });
+        }
+        let main = &mut prog.functions[2].blocks[0];
+        main.instrs.push(SsaInstr::CallDirect {
+            dsts: vec![],
+            callee: FuncId(5),
+            args: vec![],
+            exc: None,
+        });
+        main.instrs.push(SsaInstr::MakeFun {
+            dst: ValId(0),
+            callee: FuncId(4),
+            free: vec![],
+        });
+
+        prune_unreachable_functions(
+            &mut prog,
+            &beam::BeamProgram {
+                modules: vec![module],
+            },
+        );
+        assert_eq!(
+            prog.functions
+                .iter()
+                .map(|f| (f.id.0, f.mod_atom, f.fun_atom))
+                .collect::<Vec<_>>(),
+            [
+                (0, 0, 1),
+                (1, 0, 4),
+                (2, 0, 5),
+                (3, 0, 6),
+                (4, 0, 7),
+                (5, 8, 1)
+            ],
+        );
+        assert_eq!(prog.exports, [(0, 1, 0, FuncId(0))]);
+        assert_eq!(prog.on_load, [FuncId(3)]);
+        let main = &prog.functions[0].blocks[0];
+        assert!(matches!(
+            main.instrs[0],
+            SsaInstr::CallDirect {
+                callee: FuncId(3),
+                ..
+            }
+        ));
+        assert!(matches!(
+            main.instrs[1],
+            SsaInstr::MakeFun {
+                callee: FuncId(2),
+                ..
+            }
+        ));
+        assert_eq!(main.term, tail(3));
+    }
 }
 
 /// Pack namespace of the per-function IRC witnesses.
