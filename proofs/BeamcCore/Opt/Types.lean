@@ -836,7 +836,7 @@ inductive ssa.lift.TermConstant where
 | Literal : Std.U32 → ssa.lift.TermConstant
 
 /-- [beamc_core::ssa::lift::ArithmeticOp]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 413:0-417:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 472:0-476:1 -/
 @[discriminant isize]
 inductive ssa.lift.ArithmeticOp where
 | Add : ssa.lift.ArithmeticOp
@@ -844,7 +844,7 @@ inductive ssa.lift.ArithmeticOp where
 | Mul : ssa.lift.ArithmeticOp
 
 /-- [beamc_core::ssa::lift::CallTarget]
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 486:0-491:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 545:0-550:1 -/
 @[discriminant isize]
 inductive ssa.lift.CallTarget where
 | Direct : ssa.FuncId → ssa.lift.CallTarget

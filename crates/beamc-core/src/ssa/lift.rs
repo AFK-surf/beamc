@@ -410,6 +410,65 @@ fn effect_primitive(op: PrimOp, args: Vec<ValId>, fail: Option<BlockId>) -> SsaI
     }
 }
 
+#[inline]
+fn map_put_instr(dst: ValId, args: Vec<ValId>, fail: Option<BlockId>, exact: bool) -> SsaInstr {
+    let op = if exact {
+        PrimOp::MapPutExact
+    } else {
+        PrimOp::MapPutAssoc
+    };
+    result_primitive(dst, op, args, fail)
+}
+
+#[inline]
+fn record_update_instr(
+    dst: ValId,
+    args: Vec<ValId>,
+    size: u32,
+    idxs: Vec<u32>,
+    inplace: bool,
+) -> SsaInstr {
+    result_primitive(
+        dst,
+        PrimOp::UpdateRecord {
+            size,
+            idxs,
+            inplace,
+        },
+        args,
+        None,
+    )
+}
+
+#[inline]
+fn bitstring_create_instr(
+    dst: ValId,
+    args: Vec<ValId>,
+    fail: Option<BlockId>,
+    unit: u32,
+    segments: Vec<BsSegment>,
+) -> SsaInstr {
+    result_primitive(dst, PrimOp::BsCreateBin { unit, segments }, args, fail)
+}
+
+#[inline]
+#[allow(
+    clippy::vec_init_then_push,
+    reason = "Aeneas models Vec::push without the boxed array used by vec![value]"
+)]
+fn get_exception_instr(class: ValId, reason: ValId, stack: ValId) -> SsaInstr {
+    let mut dsts = Vec::with_capacity(3);
+    dsts.push(class);
+    dsts.push(reason);
+    dsts.push(stack);
+    SsaInstr::Prim {
+        dsts,
+        op: PrimOp::GetException,
+        args: Vec::new(),
+        fail: None,
+    }
+}
+
 enum ArithmeticOp {
     Add,
     Sub,
@@ -2715,12 +2774,7 @@ impl<'a, 'p> FnLift<'a, 'p> {
                 let c = self.new_val(ValType::Term);
                 let rsn = self.new_val(ValType::Term);
                 let st = self.new_val(ValType::Term);
-                self.emit(SsaInstr::Prim {
-                    dsts: alloc::vec![c, rsn, st],
-                    op: PrimOp::GetException,
-                    args: Vec::new(),
-                    fail: None,
-                });
+                self.emit(get_exception_instr(c, rsn, st));
                 self.clobber_x();
                 self.regs[0] = Some(c);
                 self.regs[1] = Some(rsn);
@@ -3091,12 +3145,8 @@ impl<'a, 'p> FnLift<'a, 'p> {
                 let kv = self.read_list(list_of(&a[4]), idx)?;
                 args.extend_from_slice(&kv);
                 let fail = self.fail_edge(&a[0], idx)?;
-                let pop = if op == OP_PUT_MAP_ASSOC {
-                    PrimOp::MapPutAssoc
-                } else {
-                    PrimOp::MapPutExact
-                };
-                let d = self.prim1(pop, args, ValType::Term, fail);
+                let d = self.new_val(ValType::Term);
+                self.emit(map_put_instr(d, args, fail, op == OP_PUT_MAP_EXACT));
                 self.write(&a[2], d, idx)?;
             }
             OP_GET_MAP_ELEMENTS => {
@@ -3191,16 +3241,8 @@ impl<'a, 'p> FnLift<'a, 'p> {
                     args.push(self.read(&l[k + 1], idx)?);
                     k += 2;
                 }
-                let d = self.prim1(
-                    PrimOp::UpdateRecord {
-                        size,
-                        idxs,
-                        inplace,
-                    },
-                    args,
-                    ValType::Term,
-                    None,
-                );
+                let d = self.new_val(ValType::Term);
+                self.emit(record_update_instr(d, args, size, idxs, inplace));
                 self.write(&a[3], d, idx)?;
             }
             OP_GET_RECORD_FIELD => {
@@ -3497,12 +3539,8 @@ impl<'a, 'p> FnLift<'a, 'p> {
         }
         let fail = self.fail_edge(&a[0], idx)?;
         let unit = uval(&a[3]) as u32;
-        let d = self.prim1(
-            PrimOp::BsCreateBin { unit, segments },
-            args,
-            ValType::Term,
-            fail,
-        );
+        let d = self.new_val(ValType::Term);
+        self.emit(bitstring_create_instr(d, args, fail, unit, segments));
         self.write(&a[4], d, idx)
     }
 }

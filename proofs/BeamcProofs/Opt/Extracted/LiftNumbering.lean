@@ -4,7 +4,7 @@ namespace BeamcProofs.Opt.Extracted.LiftNumbering
 
 open Aeneas Aeneas.Std Result ControlFlow BeamcCore.Opt
 open BeamcProofs.Opt.Escape (loop_success vidx_mut_ok)
-open BeamcProofs.Ssa (add1_ok bind_eq_ok sidx_ok)
+open BeamcProofs.Ssa (add1_ok bind_eq_ok none_val sidx_ok)
 
 private abbrev Ids := alloc.vec.Vec U32
 
@@ -15,16 +15,37 @@ def reachableRank (map : List U32) (i : Nat) : Nat :=
 def compactId (map : List U32) (i : Nat) : Nat :=
   if map[i]? = some ssa.verify.NONE then ssa.verify.NONE.val else reachableRank map i
 
-private theorem rank_step (map : List U32) (i : Nat) (inside : i < map.length) :
+theorem rank_step (map : List U32) (i : Nat) (inside : i < map.length) :
     reachableRank map (i + 1) =
       reachableRank map i + if map[i] = ssa.verify.NONE then 0 else 1 := by
   rw [reachableRank, List.take_succ_eq_append_getElem inside, List.filter_append,
     List.length_append, reachableRank]
   by_cases same : map[i] = ssa.verify.NONE <;> simp [same]
 
-private theorem rank_mono (map : List U32) {i j : Nat} (order : i ≤ j) :
+theorem rank_mono (map : List U32) {i j : Nat} (order : i ≤ j) :
     reachableRank map i ≤ reachableRank map j :=
   ((List.take_sublist_take_left (l := map) order).filter (· != ssa.verify.NONE)).length_le
+
+/-- Each dense position comes from a non-sentinel entry in the scanned prefix. -/
+theorem rank_origin (map : List U32) (i : Nat) (bounded : i ≤ map.length)
+    (j : Nat) (inside : j < reachableRank map i) :
+    ∃ k, k < i ∧ k < map.length ∧
+      map[k]?.any (· != ssa.verify.NONE) = true ∧ reachableRank map k = j := by
+  induction i with
+  | zero => simp [reachableRank] at inside
+  | succ i prior =>
+    have atI : i < map.length := by omega
+    have step := rank_step map i atI
+    by_cases earlier : j < reachableRank map i
+    · obtain ⟨k, below, inMap, present, rank⟩ := prior (by omega) earlier
+      exact ⟨k, by omega, inMap, present, rank⟩
+    · by_cases absent : map[i] = ssa.verify.NONE
+      · simp only [ite_eq_left absent, Nat.add_zero] at step
+        omega
+      · rw [ite_eq_right absent] at step
+        refine ⟨i, Nat.lt_succ_self _, atI, ?_, ?_⟩
+        · simp [List.getElem?_eq_getElem atI, absent]
+        · omega
 
 private def Numbered (map : List U32) (ids : Ids) (next : U32) (i : Nat) : Prop :=
   ids.val.length = map.length ∧ i ≤ map.length ∧ next.val = reachableRank map i ∧
@@ -150,5 +171,41 @@ theorem compact_ids_reachable {map : Slice U32} {ids : Ids} {count : U32}
   have bound := rank_mono map.val (show i + 1 ≤ map.val.length by omega)
   refine ⟨?_, by omega⟩
   simpa [compactId, List.getElem?_eq_getElem inside, visited] using assigned i inside
+
+/-- The dense IDs have exactly the same set of non-sentinel positions as the
+reachability map, so using either array to compute a retained block's rank
+gives the same position. -/
+theorem compact_ids_same_rank {map : Slice U32} {ids : Ids} {count : U32}
+    (run : ssa.verify.compact_ids map = ok (ids, count)) :
+    ∀ i, i ≤ map.val.length → reachableRank ids.val i = reachableRank map.val i := by
+  obtain ⟨size, _, assigned⟩ := compact_ids_rank run
+  intro i
+  induction i with
+  | zero => simp [reachableRank]
+  | succ i prior =>
+    intro bound
+    have inside : i < map.val.length := by omega
+    have idInside : i < ids.val.length := by omega
+    have atId := assigned i inside
+    rw [List.getElem?_eq_getElem idInside] at atId
+    have idVal : ids.val[i].val = compactId map.val i := by simpa using atId
+    have same : ids.val[i] = ssa.verify.NONE ↔ map.val[i] = ssa.verify.NONE := by
+      by_cases absent : map.val[i] = ssa.verify.NONE
+      · simp only [compactId, List.getElem?_eq_getElem inside, absent, ite_true] at idVal
+        have eq : ids.val[i] = ssa.verify.NONE := by scalar_tac
+        simp [eq, absent]
+      · have rank := (compact_ids_reachable run inside absent).2
+        have finite : count.val ≤ ssa.verify.NONE.val := by
+          rw [none_val]
+          scalar_tac
+        simp only [compactId, List.getElem?_eq_getElem inside, Option.some.injEq, absent,
+          ite_false] at idVal
+        have ne : ids.val[i] ≠ ssa.verify.NONE := by
+          intro eq
+          rw [eq] at idVal
+          omega
+        simp [ne, absent]
+    rw [rank_step _ _ idInside, rank_step _ _ inside, prior (by omega)]
+    simp [same]
 
 end BeamcProofs.Opt.Extracted.LiftNumbering

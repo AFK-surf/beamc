@@ -63580,8 +63580,55 @@ def ssa.lift.effect_primitive
   := do
   ok (ssa.SsaInstr.Prim (alloc.vec.Vec.new ssa.ValId) op args fail1)
 
+/-- [beamc_core::ssa::lift::map_put_instr]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 414:0-421:1 -/
+def ssa.lift.map_put_instr
+  (dst : ssa.ValId) (args : alloc.vec.Vec ssa.ValId)
+  (fail1 : Option ssa.BlockId) (exact : Bool) :
+  Result ssa.SsaInstr
+  := do
+  let op ←
+    if exact
+    then ok ssa.PrimOp.MapPutExact
+    else ok ssa.PrimOp.MapPutAssoc
+  ssa.lift.result_primitive dst op args fail1
+
+/-- [beamc_core::ssa::lift::record_update_instr]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 424:0-441:1 -/
+def ssa.lift.record_update_instr
+  (dst : ssa.ValId) (args : alloc.vec.Vec ssa.ValId) (size : Std.U32)
+  (idxs : alloc.vec.Vec Std.U32) (inplace : Bool) :
+  Result ssa.SsaInstr
+  := do
+  ssa.lift.result_primitive dst (ssa.PrimOp.UpdateRecord size idxs inplace)
+    args none
+
+/-- [beamc_core::ssa::lift::bitstring_create_instr]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 444:0-452:1 -/
+def ssa.lift.bitstring_create_instr
+  (dst : ssa.ValId) (args : alloc.vec.Vec ssa.ValId)
+  (fail1 : Option ssa.BlockId) (unit : Std.U32)
+  (segments : alloc.vec.Vec ssa.BsSegment) :
+  Result ssa.SsaInstr
+  := do
+  ssa.lift.result_primitive dst (ssa.PrimOp.BsCreateBin unit segments) args
+    fail1
+
+/-- [beamc_core::ssa::lift::get_exception_instr]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 459:0-470:1 -/
+def ssa.lift.get_exception_instr
+  («class» : ssa.ValId) (reason : ssa.ValId) (stack : ssa.ValId) :
+  Result ssa.SsaInstr
+  := do
+  let dsts := alloc.vec.Vec.with_capacity ssa.ValId 3#usize
+  let dsts1 ← alloc.vec.Vec.push dsts «class»
+  let dsts2 ← alloc.vec.Vec.push dsts1 reason
+  let dsts3 ← alloc.vec.Vec.push dsts2 stack
+  ok (ssa.SsaInstr.Prim dsts3 ssa.PrimOp.GetException (alloc.vec.Vec.new
+    ssa.ValId) none)
+
 /-- [beamc_core::ssa::lift::bif_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 419:0-454:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 478:0-513:1 -/
 def ssa.lift.bif_instr
   (dst : ssa.ValId) (mod_atom : Std.U32) (fun_atom : Std.U32)
   (args : alloc.vec.Vec ssa.ValId) (exc : Option ssa.BlockId)
@@ -63618,7 +63665,7 @@ def ssa.lift.bif_instr
       ok (ssa.SsaInstr.Mul dst vi vi1 none)
 
 /-- [beamc_core::ssa::lift::make_fun_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 456:0-458:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 515:0-517:1 -/
 def ssa.lift.make_fun_instr
   (dst : ssa.ValId) (callee : ssa.FuncId) (free : alloc.vec.Vec ssa.ValId) :
   Result ssa.SsaInstr
@@ -63626,7 +63673,7 @@ def ssa.lift.make_fun_instr
   ok (ssa.SsaInstr.MakeFun dst callee free)
 
 /-- [beamc_core::ssa::lift::send_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 460:0-467:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 519:0-526:1 -/
 def ssa.lift.send_instr
   (dst : ssa.ValId) (pid : ssa.ValId) (msg : ssa.ValId) :
   Result ssa.SsaInstr
@@ -63634,13 +63681,13 @@ def ssa.lift.send_instr
   ok (ssa.SsaInstr.Send dst pid msg false)
 
 /-- [beamc_core::ssa::lift::receive_peek_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 469:0-471:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 528:0-530:1 -/
 def ssa.lift.receive_peek_instr
   (dst : ssa.ValId) (has_msg : ssa.ValId) : Result ssa.SsaInstr := do
   ok (ssa.SsaInstr.RecvPeek dst has_msg)
 
 /-- [beamc_core::ssa::lift::receive_wait_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 473:0-475:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 532:0-534:1 -/
 def ssa.lift.receive_wait_instr
   (timeout : Option ssa.ValId) (timeout_bb : Option ssa.BlockId) :
   Result ssa.SsaInstr
@@ -63648,7 +63695,7 @@ def ssa.lift.receive_wait_instr
   ok (ssa.SsaInstr.RecvWait timeout timeout_bb)
 
 /-- [beamc_core::ssa::lift::finish_raise]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 477:0-484:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 536:0-543:1 -/
 def ssa.lift.finish_raise
   (blocks : Slice ssa.SsaBlock) (current : Option Std.U32)
   («class» : Std.U64) (reason : ssa.ValId) :
@@ -63657,7 +63704,7 @@ def ssa.lift.finish_raise
   ssa.lift.terminate_block blocks current (ssa.SsaTerm.Raise «class» reason)
 
 /-- [beamc_core::ssa::lift::call_instr]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 497:0-535:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 556:0-594:1 -/
 def ssa.lift.call_instr
   (dst : ssa.ValId) (target : ssa.lift.CallTarget)
   (args : alloc.vec.Vec ssa.ValId) (exc : Option ssa.BlockId) :
@@ -63676,7 +63723,7 @@ def ssa.lift.call_instr
     ok (ssa.SsaInstr.CallFun dst fun_val args exc)
 
 /-- [beamc_core::ssa::lift::finish_tail_call]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 537:0-558:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 596:0-617:1 -/
 def ssa.lift.finish_tail_call
   (blocks : Slice ssa.SsaBlock) (current : Option Std.U32)
   (target : ssa.lift.CallTarget) (args : alloc.vec.Vec ssa.ValId) :
@@ -63695,7 +63742,7 @@ def ssa.lift.finish_tail_call
   ssa.lift.terminate_block blocks current term
 
 /-- [beamc_core::ssa::lift::finish_return]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 564:0-568:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 623:0-627:1 -/
 def ssa.lift.finish_return
   (blocks : Slice ssa.SsaBlock) (current : Option Std.U32) (value : ssa.ValId)
   :
@@ -63706,7 +63753,7 @@ def ssa.lift.finish_return
   ssa.lift.terminate_block blocks current (ssa.SsaTerm.Return values1)
 
 /-- [beamc_core::ssa::lift::start_entry]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 582:4-585:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 641:4-644:5 -/
 @[rust_loop_body]
 def ssa.lift.start_entry_loop.body
   (params : Slice ssa.ValId) (regs : Slice (Option ssa.ValId)) (k : Std.Usize)
@@ -63724,7 +63771,7 @@ def ssa.lift.start_entry_loop.body
   else ok (done regs)
 
 /-- [beamc_core::ssa::lift::start_entry]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 582:4-585:5 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 641:4-644:5 -/
 @[rust_loop]
 def ssa.lift.start_entry_loop
   (regs : Slice (Option ssa.ValId)) (params : Slice ssa.ValId) (k : Std.Usize)
@@ -63736,7 +63783,7 @@ def ssa.lift.start_entry_loop
     (regs, k)
 
 /-- [beamc_core::ssa::lift::start_entry]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 570:0-586:1 -/
+    Source: 'crates/beamc-core/src/ssa/lift.rs', lines 629:0-645:1 -/
 def ssa.lift.start_entry
   (blocks : Slice ssa.SsaBlock) (regs : Slice (Option ssa.ValId))
   (current : Option Std.U32) (entry : Std.U32) (params : Slice ssa.ValId) :
