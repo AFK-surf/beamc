@@ -2,6 +2,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.ReferenceFacts
 import BeamcProofs.Opt.FullPassSound.Fold.PrimitiveOrigin
 import BeamcProofs.Opt.FullPassSound.Fold.BoxTransfer
 import BeamcProofs.Opt.FullPassSound.Fold.ComparisonFacts
+import BeamcProofs.Opt.FullPassSound.Fold.BranchComparisonValues
 import BeamcProofs.Opt.FullPassSound.Fold.LiteralFacts
 import BeamcProofs.Opt.FullPassSound.Gvn.ScopedExecution
 
@@ -265,9 +266,21 @@ theorem reference_transfer_literal {input : ssa.SsaProgram} {id : U32} {learned 
       have same := reference_constant_write verified fits atRow atInstruction List.mem_cons_self compiled realized
       exact same.symm ▸ (reference_literal_fact lookup transfer tupleFits).1
 
+private theorem comparison_fact_value (equality boxed : Bool) (x y : Int64)
+    {before : State World} {value : FullVal} {process : Process World} {trace : Trace}
+    (evaluated : (comparisonOp equality boxed).eval runtime before.currentModule before.process
+      [.i64 x, .i64 y] = .values [value] process trace) :
+    factValue value = factValue (.bool (if equality then x == y else decide (x < y))) := by
+  cases equality <;> cases boxed
+  all_goals have same := (List.cons.inj (PrimOutcome.values.inj evaluated).1).1
+  all_goals rw [← same]
+  · rfl
+  · by_cases less : x < y <;> simp [factValue, less, atomFalse, atomTrue]
+  · rfl
+  · cases x == y <;> simp [factValue, atomFalse, atomTrue]
 
-/-- At a real comparison definition, the production comparison facts
-describe the same raw boolean returned by the reference machine. -/
+/-- The production comparison fact describes either a raw Bool or its
+boxed atom, according to the destination type used by the bridge. -/
 theorem reference_transfer_comparison {equality : Bool} {lhs rhs : ssa.ValId}
     {facts : opt.facts.Facts} {table : alloc.vec.Vec witness.ValFact}
     {left right learned : witness.ValFact} {test : U8}
@@ -284,33 +297,20 @@ theorem reference_transfer_comparison {equality : Bool} {lhs rhs : ssa.ValId}
     (inferred : opt.facts.bool_fact test = ok learned)
     (realized : ReferenceSlotValues code runtime fi fi.val dst.val value) :
     gamma learned (factValue value) := by
-  let operation : Prim := if equality then .cmpI64Eq else .cmpI64Lt
-  have compiled :
-      CoreToFullSsa.instr f base code.entry.params.val
-        (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs) code.link =
-        some (.prim ⟨operation, [operand code.entry.params.val lhs, operand code.entry.params.val rhs],
-          [slot code.entry.params.val dst], none⟩) := by
-    obtain ⟨actual, _, lowered⟩ := code.instruction_at atRow atInstruction
-    cases equality <;> simp only [CoreToFullSsa.instr, Bool.false_eq_true, ↓reduceIte] at lowered ⊢
-    all_goals
-      split at lowered <;> cases lowered
-      split <;> rfl
+  obtain ⟨actual, _, compiled⟩ := code.instruction_at atRow atInstruction
+  obtain ⟨boxed, compiledShape⟩ := lower_integer_comparison compiled
+  rw [compiledShape] at compiled
   have writes : dst ∈ verifierDestinations (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs) := by
     cases equality <;> exact List.mem_cons_self
   obtain ⟨before, a, b, process, trace, done, readLeft, readRight⟩ :=
     reference_binary_write verified fits edgesFit atRow atInstruction writes compiled known stored realized
   have holdsLeft := readLeft left lookupLeft
   have holdsRight := readRight right lookupRight
-  cases equality <;> cases a <;> try solve | cases done
-  all_goals cases b <;> try solve | cases done
+  cases equality <;> cases a <;> cases b <;> try solve | cases boxed <;> cases done
   case false.i64.i64 x y =>
-    have same : FullVal.bool (decide (x.toInt < y.toInt)) = value := by
-      exact (List.cons.inj (PrimOutcome.values.inj done).1).1
-    rw [← same]
+    rw [comparison_fact_value false boxed x y done]
     exact integer_lt_fact holdsLeft holdsRight decided inferred
   case true.i64.i64 x y =>
-    have same : FullVal.bool (x == y) = value :=
-      (List.cons.inj (PrimOutcome.values.inj done).1).1
     have equality : (x == y) = decide (x.toInt = y.toInt) := by
       by_cases equal : x = y
       · subst y
@@ -320,7 +320,8 @@ theorem reference_transfer_comparison {equality : Bool} {lhs rhs : ssa.ValId}
         cases eq : x == y
         · simp only [projected, decide_false]
         · exact False.elim (equal (beq_iff_eq.mp eq))
-    rw [← same, equality]
+    rw [comparison_fact_value true boxed x y done]
+    simp only [ite_true, equality]
     exact integer_eq_fact holdsLeft holdsRight decided inferred
 
 /-- The generated Float test uses a boxed operand only when its

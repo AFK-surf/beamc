@@ -291,4 +291,29 @@ private def boxedFloatTypeTest : Option (Nat × Nat × Option Trace × Option Tr
     returnsInteger 5 source && returnsInteger 5 outputEvents
   | _ => false
 
+private def boxedComparison : Option (Nat × Nat × Option Trace × Option Trace) := do
+  let fn := { fixture 2#i64 2#i64 with
+    val_types := vector [.Term, .I64, .I64]
+    blocks := vector [{
+      id := 0#u32
+      params := vector []
+      instrs := vector [.ConstSmall 1#u32 2#i64, .ConstSmall 2#u32 2#i64, .CmpEq 0#u32 1#u32 2#u32]
+      term := .Return (vector [0#u32])
+    }] }
+  let input := core fn
+  let .ok beforeCheck := (ssa.verify.verify_code fn).match | none
+  let .ok (optimized, _) := (opt.fold.fold_function input 0#usize facts true).match | none
+  let updated ← optimized.functions.val.head?
+  let .ok afterCheck := (ssa.verify.verify_code updated).match | none
+  let row ← updated.blocks.val.head?
+  let .ConstAtom dst atom ← row.instrs.val[2]? | none
+  if dst ≠ 0#u32 ∨ atom ≠ 1#u32 then none else
+  let before ← CoreToFullSsa.program input (fun _ _ _ => .undefined)
+  let after ← CoreToFullSsa.program optimized (fun _ _ _ => .undefined)
+  return (beforeCheck.val, afterCheck.val, atEntry before false, atEntry after true)
+
+#guard match boxedComparison with
+  | some (0, 0, some [.evReturn (.atom 1)], some [.evReturn (.atom 1)]) => true
+  | _ => false
+
 end BeamcProofs.Opt.FullPassSound.Fold

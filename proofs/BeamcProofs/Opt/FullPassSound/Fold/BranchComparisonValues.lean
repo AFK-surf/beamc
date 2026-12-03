@@ -13,14 +13,39 @@ private theorem i64_eq_of_toInt_eq {left right : Int64} (same : left.toInt = rig
     left = right := by
   simpa only [Int64.ofInt_toInt] using congrArg Int64.ofInt same
 
-private def comparisonOp (equality : Bool) : Prim :=
-  if equality then .cmpI64Eq else .cmpI64Lt
+def comparisonOp (equality boxed : Bool) : Prim :=
+  if boxed then
+    if equality then .cmpI64EqTerm else .cmpI64LtTerm
+  else if equality then .cmpI64Eq else .cmpI64Lt
+
+local elab "coreLowering%" helper:ident : term => do
+  let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
+  Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
+
+theorem lower_integer_comparison {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {dst lhs rhs : ssa.ValId} {equality : Bool} {link : CoreToFullSsa.Link} {actual : Block}
+    (compiled : CoreToFullSsa.instr f base entry (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs)
+      link = some actual) :
+    ∃ boxed, actual = .prim ⟨comparisonOp equality boxed, [operand entry lhs, operand entry rhs],
+      [slot entry dst], none⟩ := by
+  cases equality <;> simp only [CoreToFullSsa.instr, Bool.false_eq_true, ↓reduceIte] at compiled
+  all_goals split at compiled
+  all_goals try solve | cases compiled
+  all_goals
+    cases ty : (coreLowering% valueType) f dst with
+    | none => simp [ty, CoreToFullSsa.intComparison] at compiled
+    | some result =>
+      cases result <;> simp only [ty, CoreToFullSsa.intComparison, Bool.false_eq_true, ↓reduceIte,
+        Option.map_some, Option.map_none, reduceCtorEq] at compiled
+      all_goals first
+        | exact ⟨true, (Option.some.inj compiled).symm⟩
+        | exact ⟨false, (Option.some.inj compiled).symm⟩
 
 /-- The comparison that produced the branch bit can be evaluated on the
 operand values still present at the branch point. -/
 theorem cached_comparison_values {runtime : Runtime World} {caller : Nat} {regs : RegFile}
-    {condition : Nat} {left right : Operand} {equality taken : Bool}
-    (available : Available runtime caller regs condition (comparisonOp equality) [left, right])
+    {condition : Nat} {left right : Operand} {equality boxed taken : Bool}
+    (available : Available runtime caller regs condition (comparisonOp equality boxed) [left, right])
     (conditionRead : regs condition = some (.bool taken)) :
     ∃ x y : Int64, left.read regs = some (.i64 x) ∧ right.read regs = some (.i64 y) ∧
       taken = if equality then decide (x.toInt = y.toInt) else decide (x.toInt < y.toInt) := by
@@ -37,13 +62,13 @@ theorem cached_comparison_values {runtime : Runtime World} {caller : Nat} {regs 
     | some b =>
       have readInputs : inputs = [a, b] := by simpa [observedLeft, observedRight] using read.symm
       subst inputs
-      cases equality <;> cases a <;> try solve | cases executed
+      cases boxed <;> cases equality <;> cases a <;> try solve | cases executed
       all_goals
         cases b <;> try solve | cases executed
-      case false.i64.i64 x y =>
+      case false.false.i64.i64 x y =>
         have bit : decide (x < y) = taken := by simpa [comparisonOp, Prim.eval] using executed
         exact ⟨x, y, rfl, rfl, bit.symm⟩
-      case true.i64.i64 x y =>
+      case false.true.i64.i64 x y =>
         have bit : (x == y) = taken := by simpa [comparisonOp, Prim.eval] using executed
         refine ⟨x, y, rfl, rfl, ?_⟩
         by_cases same : x = y

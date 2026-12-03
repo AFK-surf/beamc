@@ -108,6 +108,19 @@ private def isI64 (f : ssa.SsaFunction) (id : ssa.ValId) : Bool :=
   | some .I64 => true
   | _ => false
 
+/-- Use the result representation selected by the production comparison. -/
+def intComparison (equality : Bool) : Option ssa.ValType → Option Prim
+  | some .Bool => some (if equality then .cmpI64Eq else .cmpI64Lt)
+  | some .Term => some (if equality then .cmpI64EqTerm else .cmpI64LtTerm)
+  | _ => none
+
+theorem intComparison_numberable {equality : Bool} {ty : Option ssa.ValType} {op : Prim}
+    (selected : intComparison equality ty = some op) : op.valueNumberable = true := by
+  cases ty with
+  | none => cases selected
+  | some ty =>
+    cases ty <;> cases equality <;> cases selected <;> rfl
+
 private def smallValue (f : ssa.SsaFunction) (dst : ssa.ValId) (n : Int) : Option FullVal :=
   match valueType f dst with
   | some .Term => some (.int n)
@@ -279,11 +292,13 @@ def instr (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) :
   | .IntRem dst lhs rhs fail, _ => divide f base entry true dst lhs rhs fail
   | .CmpEq dst lhs rhs, _ =>
     if isI64 f lhs && isI64 f rhs then
-      some (operation entry .cmpI64Eq dst [operand entry lhs, operand entry rhs])
+      (intComparison true (valueType f dst)).map
+        (fun op => operation entry op dst [operand entry lhs, operand entry rhs])
     else none
   | .CmpLt dst lhs rhs, _ =>
     if isI64 f lhs && isI64 f rhs then
-      some (operation entry .cmpI64Lt dst [operand entry lhs, operand entry rhs])
+      (intComparison false (valueType f dst)).map
+        (fun op => operation entry op dst [operand entry lhs, operand entry rhs])
     else none
   | .Prim dsts op args fail, _ => do
     let translated ← prim op

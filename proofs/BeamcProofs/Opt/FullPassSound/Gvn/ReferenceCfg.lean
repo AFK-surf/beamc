@@ -601,12 +601,12 @@ theorem lowered_instruction_transfer {f : ssa.SsaFunction} {base pc next : Nat}
     · cases lowered
   case CmpEq dst lhs rhs =>
     split at lowered
-    · cases Option.some.inj lowered
+    · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp lowered
       exact .inl (linear_transfer takes)
     · cases lowered
   case CmpLt dst lhs rhs =>
     split at lowered
-    · cases Option.some.inj lowered
+    · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp lowered
       exact .inl (linear_transfer takes)
     · cases lowered
   case Prim dsts op args fail =>

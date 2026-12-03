@@ -22,10 +22,13 @@ theorem fold_destination_lowering {f : ssa.SsaFunction} {base : Nat} {entry : Li
   cases old <;> simp only [foldDestination, Option.some.injEq, reduceCtorEq] at writes
   all_goals subst dst
   all_goals simp only [CoreToFullSsa.instr] at compiled
+  case CmpEq | CmpLt =>
+    split at compiled
+    · obtain ⟨_, _, lowered⟩ := Option.map_eq_some_iff.mp compiled
+      exact ⟨_, lowered.symm, rfl⟩
+    · cases compiled
   all_goals try
     exact ⟨_, (Option.some.inj compiled).symm, rfl⟩
-  all_goals
-    try (split at compiled; swap; cases compiled; exact ⟨_, (Option.some.inj compiled).symm, rfl⟩)
   all_goals
     obtain ⟨exit, located, translated⟩ := Option.bind_eq_some_iff.mp compiled
     exact ⟨_, (Option.some.inj translated).symm, rfl⟩

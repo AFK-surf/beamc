@@ -213,6 +213,10 @@ theorem lower_instruction_substitution {f : ssa.SsaFunction} {base : Nat}
       | split <;> simp_all (config := {failIfUnchanged := false}) only [
           map_option_bind, Option.map_some, Option.map_none, rewrite_ordinary_operation,
           List.map_cons, List.map_nil, aliasesOperand, rewriteReferenceOperand]
+  all_goals
+    generalize Extracted.CoreToFullSsa.intComparison _ (valueTypeImpl _ _) = selected
+    cases selected <;> simp_all only [Option.map_some, Option.map_none, rewrite_ordinary_operation,
+      List.map_cons, List.map_nil, rewriteReferenceOperand]
 
 
 private theorem bind_option_map (value : Option α) (f : α → β) (cont : β → Option γ) :
@@ -503,7 +507,7 @@ def referenceTypeReads : ssa.SsaInstr → List ssa.ValId
   | .ConstSmall dst _ | .ConstLiteral dst _ | .ConstFloatBits dst _ => [dst]
   | .Add dst _ _ _ | .Sub dst _ _ _ | .Mul dst _ _ _ => [dst]
   | .IntDiv dst lhs rhs _ | .IntRem dst lhs rhs _ => [dst, lhs, rhs]
-  | .CmpEq _ lhs rhs | .CmpLt _ lhs rhs => [lhs, rhs]
+  | .CmpEq dst lhs rhs | .CmpLt dst lhs rhs => [dst, lhs, rhs]
   | _ => []
 
 /-- Change the selected side destination, preserving the opcode and operands. -/
@@ -623,10 +627,12 @@ theorem ReferenceLinkRelocation.instructionWithExits {layout : PcLayout} {source
     have atDst := typed dst (by simp [referenceTypeReads])
     have atLhs := typed lhs (by simp [referenceTypeReads])
     have atRhs := typed rhs (by simp [referenceTypeReads])
-  case' CmpEq _ lhs rhs =>
+  case' CmpEq dst lhs rhs =>
+    have atDst := typed dst (by simp [referenceTypeReads])
     have atLhs := typed lhs (by simp [referenceTypeReads])
     have atRhs := typed rhs (by simp [referenceTypeReads])
-  case' CmpLt _ lhs rhs =>
+  case' CmpLt dst lhs rhs =>
+    have atDst := typed dst (by simp [referenceTypeReads])
     have atLhs := typed lhs (by simp [referenceTypeReads])
     have atRhs := typed rhs (by simp [referenceTypeReads])
   all_goals
@@ -652,7 +658,10 @@ theorem ReferenceLinkRelocation.instructionWithExits {layout : PcLayout} {source
     simp only [Option.map_some, rewriteInstructionExits_operation, Option.map_none]
   all_goals repeat' (split <;> simp_all (config := {failIfUnchanged := false}) only [
     map_option_bind, Option.map_some, Option.map_none, rewriteInstructionExits_operation])
-  rfl
+  all_goals try rfl
+  all_goals
+    generalize Extracted.CoreToFullSsa.intComparison _ (valueTypeImpl _ _) = selected
+    cases selected <;> simp only [Option.map_some, Option.map_none, rewriteInstructionExits_operation]
 
 /-- Reference instruction lowering preserves the linked operation while
 relocating its failure continuation and any direct local callee. -/

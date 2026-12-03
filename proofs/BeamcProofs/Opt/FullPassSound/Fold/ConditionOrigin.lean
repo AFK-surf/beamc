@@ -133,10 +133,6 @@ private theorem verifier_reads_of_compiled {fn : ssa.SsaFunction} {base : Nat} {
   obtain ⟨arg, member, same⟩ := List.mem_map.mp found
   exact ⟨arg, member, same.symm⟩
 
-local elab "coreLowering%" helper:ident : term => do
-  let namespaceName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
-  Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore namespaceName (namespaceName.append helper.getId))
-
 /-- The relation used by production pruning is determined by the actual
 comparison at the original definition and the operands still in its frame. -/
 theorem reference_condition_relation {program : Program} {original staged : ssa.SsaFunction}
@@ -187,23 +183,14 @@ theorem reference_condition_relation {program : Program} {original staged : ssa.
     have target : condition = dst := by
       simpa only [verifierDestinations, List.mem_singleton] using writes
     subst dst
-    let equality : PrimBlock := ⟨.cmpI64Eq, [operand code.entry.params.val lhs,
-      operand code.entry.params.val rhs], [slot code.entry.params.val condition], none⟩
-    have sourceCode := compiled
-    change (if (coreLowering% isI64) original lhs && (coreLowering% isI64) original rhs
-      then some (.prim equality) else none) = some actual at compiled
-    split at compiled
-    swap
-    · cases compiled
-    have translated : CoreToFullSsa.instr original base code.entry.params.val
-        (.CmpEq condition lhs rhs) code.link = some (.prim equality) :=
-      sourceCode.trans (congrArg some (Option.some.inj compiled).symm)
-    obtain ⟨x, y, left, right, result⟩ := cached_comparison_values (equality := true)
-      (available translated rfl rfl) atCondition
+    obtain ⟨boxed, loweredShape⟩ := lower_integer_comparison (equality := true) compiled
+    rw [loweredShape] at compiled
+    obtain ⟨x, y, left, right, result⟩ := cached_comparison_values (equality := true) (boxed := boxed)
+      (available compiled rfl (by cases boxed <;> rfl)) atCondition
     rw [compares]
     have operands (id : ssa.ValId) (listed : id ∈ [lhs, rhs]) :
         ReferenceValueInScope code id state.frame.point.pc := by
-      apply inScope translated id
+      apply inScope compiled id
       change operand code.entry.params.val id ∈ [operand code.entry.params.val lhs,
         operand code.entry.params.val rhs]
       simp only [List.mem_cons, List.not_mem_nil, or_false] at listed ⊢
@@ -215,23 +202,14 @@ theorem reference_condition_relation {program : Program} {original staged : ssa.
     have target : condition = dst := by
       simpa only [verifierDestinations, List.mem_singleton] using writes
     subst dst
-    let less : PrimBlock := ⟨.cmpI64Lt, [operand code.entry.params.val lhs,
-      operand code.entry.params.val rhs], [slot code.entry.params.val condition], none⟩
-    have sourceCode := compiled
-    change (if (coreLowering% isI64) original lhs && (coreLowering% isI64) original rhs
-      then some (.prim less) else none) = some actual at compiled
-    split at compiled
-    swap
-    · cases compiled
-    have translated : CoreToFullSsa.instr original base code.entry.params.val
-        (.CmpLt condition lhs rhs) code.link = some (.prim less) :=
-      sourceCode.trans (congrArg some (Option.some.inj compiled).symm)
-    obtain ⟨x, y, left, right, result⟩ := cached_comparison_values (equality := false)
-      (available translated rfl rfl) atCondition
+    obtain ⟨boxed, loweredShape⟩ := lower_integer_comparison (equality := false) compiled
+    rw [loweredShape] at compiled
+    obtain ⟨x, y, left, right, result⟩ := cached_comparison_values (equality := false) (boxed := boxed)
+      (available compiled rfl (by cases boxed <;> rfl)) atCondition
     rw [compares]
     have operands (id : ssa.ValId) (listed : id ∈ [lhs, rhs]) :
         ReferenceValueInScope code id state.frame.point.pc := by
-      apply inScope translated id
+      apply inScope compiled id
       change operand code.entry.params.val id ∈ [operand code.entry.params.val lhs,
         operand code.entry.params.val rhs]
       simp only [List.mem_cons, List.not_mem_nil, or_false] at listed ⊢

@@ -80,6 +80,8 @@ private theorem omitted_primitive_shape {f : ssa.SsaFunction} {base : Nat} {entr
     repeat' first
       | rw [reference_bind_success] at lowered
         obtain ⟨_, _, lowered⟩ := lowered
+      | obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp lowered
+        exact ⟨_, rfl, rfl⟩
       | rw [Option.some.injEq] at lowered
         subst actual
         exact ⟨_, rfl, rfl⟩

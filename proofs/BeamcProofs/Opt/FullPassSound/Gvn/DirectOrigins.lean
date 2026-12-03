@@ -71,7 +71,7 @@ private theorem instruction_direct_entry {core : ssa.SsaProgram} {f : ssa.SsaFun
         obtain ⟨_, _, decoded⟩ := decoded
       | rw [Option.map_eq_some_iff] at decoded
         obtain ⟨_, decoded, rfl⟩ := decoded
-        exact direct_call_entry decoded
+        first | exact direct_call_entry decoded | exact True.intro
       | unfoldBridge arith decoded
       | unfoldBridge divide decoded
       | split at decoded

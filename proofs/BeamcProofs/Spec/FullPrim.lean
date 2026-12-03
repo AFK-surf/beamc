@@ -65,6 +65,7 @@ inductive Prim where
   | floatBox | floatUnbox
   | checkedI64 (op : I64Op)
   | cmpI64Lt | cmpI64Eq
+  | cmpI64LtTerm | cmpI64EqTerm
   | reRaise
   | rawRaise
   | buildStacktrace
@@ -269,6 +270,8 @@ private def divRem (rem raw : Bool) (process : Process World) : List FullVal →
     else .failed ⟨.error, .atom atomBadarith, .nil⟩ process
   | .cmpI64Lt, [.i64 a, .i64 b] => .values [.bool (decide (a < b))] process
   | .cmpI64Eq, [.i64 a, .i64 b] => .values [.bool (a == b)] process
+  | .cmpI64LtTerm, [.i64 a, .i64 b] => .values [.atom (if a < b then atomTrue else atomFalse)] process
+  | .cmpI64EqTerm, [.i64 a, .i64 b] => .values [.atom (if a == b then atomTrue else atomFalse)] process
   | .requireExact, [a, b] =>
     if a.exactEq b then .values [] process else .failed badarg process
   | .requireComparison op atoms, [a, b] =>
@@ -433,7 +436,8 @@ Literal definitions are represented by moves. Checked operations enter the
 table only through their success edges. -/
 def Prim.valueNumberable : Prim → Bool
   | .move | .add | .sub | .mul | .intDiv .. | .intRem .. | .unboxI64 |
-    .checkedI64 .. | .cmpI64Eq | .cmpI64Lt | .tupleGet .. | .consHead | .consTail => true
+    .checkedI64 .. | .cmpI64Eq | .cmpI64Lt | .cmpI64EqTerm | .cmpI64LtTerm |
+    .tupleGet .. | .consHead | .consTail => true
   | _ => false
 
 private def PrimOutcome.withProcess (process : Process World) :

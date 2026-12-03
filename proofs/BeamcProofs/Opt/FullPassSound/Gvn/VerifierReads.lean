@@ -143,6 +143,7 @@ theorem lowered_instruction_read_slots {f : ssa.SsaFunction} {base : Nat} {entry
         obtain ⟨_, _, lowered⟩ := lowered
       | rw [Option.map_eq_some_iff] at lowered
         obtain ⟨_, lowered, rfl⟩ := lowered
+        try simplifyLoweredGoal operation
       | simplifyLowered arith lowered
       | simplifyLowered divide lowered
       | simplifyLowered directCall lowered

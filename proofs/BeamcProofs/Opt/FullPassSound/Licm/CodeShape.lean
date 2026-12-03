@@ -78,7 +78,7 @@ theorem lowered_instruction_shape {f : ssa.SsaFunction} {base : Nat} {entry : Li
         obtain ⟨_, _, lowered⟩ := lowered
       | rw [Option.map_eq_some_iff] at lowered
         obtain ⟨_, lowered, rfl⟩ := lowered
-        exact direct_is_instruction _ (lowered_direct_shape lowered)
+        first | exact direct_is_instruction _ (lowered_direct_shape lowered) | exact True.intro
       | simplifyBridge arith lowered
       | simplifyBridge divide lowered
       | split at lowered
@@ -130,6 +130,12 @@ theorem lowered_saving_call_opcode {f : ssa.SsaFunction} {base : Nat}
     cases calls
   all_goals try exact True.intro
   all_goals simp only [CoreToFullSsa.instr] at lowered
+  case CmpEq | CmpLt =>
+    split at lowered
+    · rw [Option.map_eq_some_iff] at lowered
+      obtain ⟨_, _, eq⟩ := lowered
+      cases eq
+    · cases lowered
   all_goals
     repeat' first
       | contradiction
