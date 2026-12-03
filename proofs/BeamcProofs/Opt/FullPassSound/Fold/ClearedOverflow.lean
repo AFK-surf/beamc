@@ -35,7 +35,8 @@ theorem cleared_overflow_evaluates {f : ssa.SsaFunction} {fi : Usize}
       f.val_types.val[dst.val]? = some .I64 →
       ∃ left right : Int64, (operand entry lhs).read state.frame.regs = some (.i64 left) ∧
         (operand entry rhs).read state.frame.regs = some (.i64 right))
-    (valid : ∀ {id fact value}, opt.facts.Facts.val facts fi id = ok fact →
+    (valid : ∀ {id fact value}, operand entry id ∈ body.args →
+      opt.facts.Facts.val facts fi id = ok fact →
       (operand entry id).read state.frame.regs = some value → gamma fact (factValue value)) :
     ∃ args values, body.args.mapM (Operand.read state.frame.regs) = some args ∧
       body.op.eval runtime state.currentModule state.process args = .values values state.process [] := by
@@ -51,8 +52,6 @@ theorem cleared_overflow_evaluates {f : ssa.SsaFunction} {fi : Usize}
     obtain ⟨exit, continuation, operation⟩ := Option.bind_eq_some_iff.mp code
     by_cases typed : f.val_types.val[dst.val]? = some .I64
     · obtain ⟨x, y, hx, hy⟩ := raw (op := op) source typed
-      have vLeft : gamma left (.int x.toInt) := valid atLeft hx
-      have vRight : gamma right (.int y.toInt) := valid atRight hy
       have repr : (coreLowering% isI64) f dst = true := by
         change (match f.val_types.val[dst.val]? with | some .I64 => true | _ => false) = _
         rw [typed]
@@ -61,6 +60,8 @@ theorem cleared_overflow_evaluates {f : ssa.SsaFunction} {fi : Usize}
         simp only [repr, ite_true] at operation
         exact (Block.prim.inj (Option.some.inj operation)).symm
       subst body
+      have vLeft : gamma left (.int x.toInt) := valid List.mem_cons_self atLeft hx
+      have vRight : gamma right (.int y.toInt) := valid (List.mem_cons_of_mem _ List.mem_cons_self) atRight hy
       refine ⟨[.i64 x, .i64 y], _, ?_, checked_i64_eval_of_facts op x y certified vLeft
         vRight runtime _ _⟩
       simp [hx, hy]

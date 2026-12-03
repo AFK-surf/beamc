@@ -4,6 +4,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.InstructionExecution
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
 open Aeneas Aeneas.Std Result
+open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (blockPc operand slot singletonValue)
@@ -66,6 +67,30 @@ theorem reference_fold_result_fact
   exact reference_slot_fact (initial := initial) (args := entry) known stored (reachable.next stepAt)
     nextHistory scope (by simp only [operand, Operand.read, next, State.withRegs, State.advance,
       State.atPc, RegFile.write, ite_true]) found
+
+/-- The fact accessor reads the function's actual table, and the verifier
+puts every operand of the current instruction in scope in that table. -/
+theorem reference_fold_operand_fact {input : FullVal} {id : ssa.ValId}
+    (verified : ssa.verify.verify_code f = ok 0#u8)
+    (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ g, ssa.verify.build_segments f = ok g → g.slist.val.length < 2 ^ 32)
+    (atRow : f.blocks.val[row]? = some block)
+    (atInstruction : block.instrs.val[column]? = some instruction)
+    (located : state.frame.point.pc = blockPc f base row + column)
+    (compiled : CoreToFullSsa.instr f base code.entry.params.val instruction code.link = some (.prim body))
+    (reachable : ProgramReachable runtime program state)
+    (history : ReachableReferenceRun code.cfg runtime program initial entry state.stack state)
+    (known : ValueFacts (ReferenceSlotValues code runtime fi) facts.vals)
+    (used : operand code.entry.params.val id ∈ body.args)
+    (found : opt.facts.Facts.val facts fi id = ok fact)
+    (read : (operand code.entry.params.val id).read state.frame.regs = some input) :
+    gamma fact (factValue input) := by
+  unfold opt.facts.Facts.val at found
+  rw [bind_eq_ok] at found
+  obtain ⟨table, stored, readFact⟩ := found
+  have scope := code.instruction_reads_scope verified fits edgesFit atRow atInstruction compiled used
+  exact reference_slot_fact (initial := initial) (args := entry)
+    known (vector_index.mp stored) reachable history (located.symm ▸ scope) read readFact
 
 /-- The linked replacement has identical register reads for arithmetic
 that only changes its continuation or materializes its result. -/

@@ -3,6 +3,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.InstructionExecution
 import BeamcProofs.Opt.FullPassSound.Fold.TerminatorExecution
 import BeamcProofs.Opt.FullPassSound.Fold.ReachableBranch
 import BeamcProofs.Opt.FullPassSound.Fold.ResultFacts
+import BeamcProofs.Opt.FullPassSound.Fold.ClearedOverflow
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -39,18 +40,21 @@ The raw and boxed evaluation proofs are discharged at the instruction and edge
 rules, before constructing the whole-program replay. -/
 structure FoldReplayFacts (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop where
   live : FoldLiveRows lowered runtime
-  arithmetic : ∀ {state : State World} {initialProcess : Process World} {args : List FullVal}
-    {row : Usize} {column : Nat} {block : ssa.SsaBlock} {old new : ssa.SsaInstr} {body : PrimBlock},
+  arithmeticOperands : ∀ {state : State World} {initialProcess : Process World} {args : List FullVal}
+    {row : Usize} {column : Nat} {block : ssa.SsaBlock} {old new : ssa.SsaInstr}
+    {dst lhs rhs : ssa.ValId} {op : I64Op} {failure : ssa.BlockId},
     ProgramReachable runtime source state →
     ReachableReferenceRun lowered.code.original.cfg runtime source initialProcess args state.stack state →
     state.frame.point.pc = blockPc lowered.edit.original lowered.edit.referenceBase row.val + column →
     lowered.edit.original.blocks.val[row.val]? = some block →
     block.instrs.val[column]? = some old →
-    CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase lowered.code.original.entry.params.val
-      old (CoreToFullSsa.programLink input) = some (.prim body) →
     ClearedOverflow fi final old new →
-    ∃ args values process trace, body.args.mapM (Operand.read state.frame.regs) = some args ∧
-      body.op.eval runtime state.currentModule state.process args = .values values process trace
+    old = arithmeticInstruction op dst lhs rhs (some failure) →
+    let read := fun id => (operand lowered.code.original.entry.params.val id).read state.frame.regs
+    (lowered.edit.original.val_types.val[dst.val]? = some .I64 →
+      ∃ left right : Int64, read lhs = some (.i64 left) ∧ read rhs = some (.i64 right)) ∧
+    (lowered.edit.original.val_types.val[dst.val]? ≠ some .I64 →
+      ∃ left right : Int, read lhs = some (.int left) ∧ read rhs = some (.int right))
   materialization : ∀ {state : State World} {initialProcess : Process World} {args : List FullVal}
     {row : Usize} {column : Nat} {block : ssa.SsaBlock} {old new : ssa.SsaInstr} {body : PrimBlock}
     {dst : ssa.ValId} {fact : witness.ValFact},
@@ -137,9 +141,16 @@ theorem FoldReplayFacts.rules {runtime : Runtime World} {lowered : LinkedFold ru
       cases before with
       | control term => cases moved
       | prim original =>
-        obtain ⟨operands, results, process, trace, read, eval⟩ :=
-          facts.arithmetic reachable walk pc rowAt oldAt sourceCode cleared
-        refine ⟨operands, results, process, trace, ?_, ?_⟩
+        have actualCode : CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase
+            lowered.code.original.entry.params.val old lowered.code.original.link = some (.prim original) := by
+          simpa only [lowered.code.originalLink] using sourceCode
+        obtain ⟨operands, results, read, eval⟩ := cleared_overflow_evaluates
+          (runtime := runtime) (state := state) cleared actualCode
+          (fun shape typed => (facts.arithmeticOperands reachable walk pc rowAt oldAt cleared shape).2 typed)
+          (fun shape typed => (facts.arithmeticOperands reachable walk pc rowAt oldAt cleared shape).1 typed)
+          (fun used stored reads => reference_fold_operand_fact facts.verified facts.codeFit facts.edgesFit
+            rowAt oldAt pc actualCode reachable walk facts.values used stored reads)
+        refine ⟨operands, results, compared.process, [], ?_, ?_⟩
         · cases Block.prim.inj moved
           simpa only [rewriteBlock, List.map_id, allRegisters] using read
         · cases Block.prim.inj moved
