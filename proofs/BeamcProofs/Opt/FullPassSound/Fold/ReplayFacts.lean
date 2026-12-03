@@ -39,7 +39,7 @@ def PrunedConditionsAreRaw (lowered : LinkedFold run source target) (runtime : R
 /-- Concrete facts needed at source locations visited by the paired machines.
 The raw and boxed evaluation proofs are discharged at the instruction and edge
 rules, before constructing the whole-program replay. -/
-structure FoldReplayFacts (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop where
+structure FoldReplayChecks (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop where
   live : FoldLiveRows lowered runtime
   arithmeticOperands : ∀ {state : State World} {initialProcess : Process World} {args : List FullVal}
     {row : Usize} {column : Nat} {block : ssa.SsaBlock} {old new : ssa.SsaInstr}
@@ -80,8 +80,11 @@ structure FoldReplayFacts (lowered : LinkedFold run source target) (runtime : Ru
   codeFit : instructionCount lowered.edit.original.blocks.val < 2 ^ 32
   edgesFit : ∀ g, ssa.verify.build_segments lowered.edit.original = .ok g →
     g.slist.val.length < 2 ^ 32
-  values : ValueFacts (ReferenceSlotValues lowered.code.original runtime fi) final.vals
   rawConditions : PrunedConditionsAreRaw lowered runtime
+
+structure FoldReplayFacts (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop
+    extends FoldReplayChecks lowered runtime where
+  values : ValueFacts (ReferenceSlotValues lowered.code.original runtime fi) final.vals
 
 private theorem FoldReplayFacts.branch {runtime : Runtime World} {lowered : LinkedFold run source target}
     (facts : FoldReplayFacts lowered runtime)

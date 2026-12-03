@@ -367,8 +367,10 @@ theorem beam_bytes_after_production_gvn_licm_dce_to_native
 /-- Select native code after the linked GVN, LICM, Fold, Peephole and DCE
 outputs have passed through the ordinary byte-to-FullSSA pipeline. -/
 theorem beam_bytes_after_production_gvn_licm_fold_peephole_dce_to_native
-    {source target : FullSsa.Program} (pipeline : GvnLicmFoldPeepholeDcePipeline source target)
+    {contract : ProgramPassContract} {source target : FullSsa.Program}
+    (pipeline : GvnLicmFoldPeepholeDcePipeline contract source target)
     (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) (runtime : Runtime World)
+    (validRuntime : contract runtime)
     (beamModule : beam.BeamModule) (decoded : beam.decode_module bytes = ok (.Ok beamModule))
     (supported : Representable link beamModule)
     (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source)))
@@ -396,10 +398,10 @@ theorem beam_bytes_after_production_gvn_licm_fold_peephole_dce_to_native
       (∀ R, (∀ pc cost, costs pc = some cost → 1 ≤ cost) →
         Mach.ReductionCertificate (reds.machine costs) R →
         ∀ n before trace after, EventReductionRun reds costs n before trace after →
-          Event.evYield ∉ trace → n ≤ redsNat (reds.counter before) * (R + 1) + R) :=
-  beam_bytes_to_selected_native_refines (pipeline.passes ++ passes)
-    link bytes runtime beamModule decoded supported
-    (pipeline.decode passes link bytes decodedSource)
-    selected call process linked valid entry initial
+        Event.evYield ∉ trace → n ≤ redsNat (reds.counter before) * (R + 1) + R) := by
+  obtain ⟨original, byteProgram, _, sound⟩ := beam_bytes_to_production_gvn_licm_fold_peephole_dce_pipeline
+    pipeline passes link bytes runtime validRuntime beamModule decoded supported decodedSource
+  obtain ⟨sourceEntry, replay⟩ := sound.selected_native_refines selected call process linked valid entry initial
+  exact ⟨original, sourceEntry, byteProgram, replay⟩
 
 end BeamcProofs.Opt.FullPassSound

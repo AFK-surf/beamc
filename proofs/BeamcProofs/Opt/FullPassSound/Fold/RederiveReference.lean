@@ -33,7 +33,6 @@ structure ReferenceTransferInput (code : ReferenceFunctionCode program f base)
     block.instrs.val[column]? = some (.MakeTuple dst elements needsCheck) → elements.val.length < 2 ^ 32
   literalFits : ∀ {id : Nat} {elements : alloc.vec.Vec U32}, p.literals.val[id]? = some (.Tuple elements) →
     elements.val.length < 2 ^ 32
-  builtins : BifDestinationFacts code runtime fi
 
 /-- Only the fact tables reached by the original production scan are
 tested for the boxed-float representation condition. -/
@@ -98,6 +97,7 @@ private theorem reference_instruction_transfer {initial : opt.facts.Facts}
     (fit : instructionCount f.blocks.val < 2 ^ 32)
     (edgeFit : ∀ g, ssa.verify.build_segments f = ok g → g.slist.val.length < 2 ^ 32)
     (valid : ReferenceTransferInput code runtime fi p)
+    (builtins : BifDestinationFacts code runtime fi)
     (float : FoldFloatTestsAreBoxed code runtime p fi initial)
     (returned : CallDestinationFacts code runtime fi initial.rets)
     (atRow : f.blocks.val[row.val]? = some block)
@@ -175,7 +175,7 @@ private theorem reference_instruction_transfer {initial : opt.facts.Facts}
   | CallDirect dsts callee args failure =>
     exact reference_call_transfer (returns.symm ▸ returned) atRow atInstruction run defines
   | Prim dsts op args fail =>
-    refine reference_transfer_primitive checked fit edgeFit atRow atInstruction known atFacts ?_ valid.builtins run defines
+    refine reference_transfer_primitive checked fit edgeFit atRow atInstruction known atFacts ?_ builtins run defines
     intro isFloat
     subst op
     exact float atRow atTable visited atInstruction atFacts
@@ -203,6 +203,7 @@ theorem reference_rederive {initial final : opt.facts.Facts}
     (edgeFit : ∀ g, ssa.verify.build_segments f = ok g → g.slist.val.length < 2 ^ 32)
     (orderFit : ∀ cfg, opt.cfg.build f = ok cfg → cfg.rpo.val.length < 2 ^ 32)
     (valid : ReferenceTransferInput code runtime fi p)
+    (builtins : BifDestinationFacts code runtime fi)
     (float : FoldFloatTestsAreBoxed code runtime p fi initial)
     (returned : CallDestinationFacts code runtime fi initial.rets)
     (known : ValueFacts (ReferenceSlotValues code runtime fi) initial.vals)
@@ -215,7 +216,7 @@ theorem reference_rederive {initial final : opt.facts.Facts}
       have localProof : InstructionTransfer (ReferenceSlotValues code runtime fi)
           fi f p.literals block.instrs start initial.rets :=
         @reference_instruction_transfer _ p program f fi base code runtime initial row block start
-          link checked fit edgeFit valid float returned atRow atTable
+          link checked fit edgeFit valid builtins float returned atRow atTable
       exact @localProof
     · intro original graph defs edges row block found built definitions predecessors nonentry atRow
       cases Option.some.inj (found.symm.trans functionAt)

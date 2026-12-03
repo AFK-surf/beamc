@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Fold.Linked
 import BeamcProofs.Opt.FullPassSound.Fold.ReplayFacts
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceLowering
+import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
 import BeamcProofs.Opt.FullPassSound.Fold.RederiveReference
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -25,27 +26,48 @@ theorem LinkedFold.rederived_values (linked : LinkedFold run source target)
     (edgesFit : ∀ g, ssa.verify.build_segments linked.edit.original = ok g → g.slist.val.length < 2 ^ 32)
     (orderFit : ∀ cfg, opt.cfg.build linked.edit.original = ok cfg → cfg.rpo.val.length < 2 ^ 32)
     (transfers : ReferenceTransferInput linked.code.original runtime fi input)
+    (builtins : BifDestinationFacts linked.code.original runtime fi)
     (float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial)
     (returned : CallDestinationFacts linked.code.original runtime fi initial.rets)
     (known : ValueFacts (ReferenceSlotValues linked.code.original runtime fi) initial.vals) :
     ValueFacts (ReferenceSlotValues linked.code.original runtime fi) final.vals :=
   reference_rederive (linked.original.symm ▸ run.sourceAt) linked.code.originalLink verified codeFit
-    rowFit edgesFit orderFit transfers float returned known run.refined
+    rowFit edgesFit orderFit transfers builtins float returned known run.refined
+
+structure FoldReplayInput (linked : LinkedFold run source target) (runtime : Runtime World) : Prop where
+  checks : FoldReplayChecks linked runtime
+  rowsFit : linked.edit.original.blocks.val.length < 2 ^ 32
+  orderFit : ∀ cfg, opt.cfg.build linked.edit.original = ok cfg → cfg.rpo.val.length < 2 ^ 32
+  transfers : ReferenceTransferInput linked.code.original runtime fi input
+  float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial
+  returned : CallDestinationFacts linked.code.original runtime fi initial.rets
+  known : ValueFacts (ReferenceSlotValues linked.code.original runtime fi) initial.vals
+
+theorem FoldReplayInput.facts {linked : LinkedFold run source target} {runtime : Runtime World}
+    (before : FoldReplayInput linked runtime) (builtins : BifDestinationFacts linked.code.original runtime fi) :
+    FoldReplayFacts linked runtime :=
+  ⟨before.checks, linked.rederived_values runtime before.checks.verified before.checks.codeFit
+    before.rowsFit before.checks.edgesFit before.orderFit before.transfers builtins
+    before.float before.returned before.known⟩
 
 /-- Link the exact output of the extracted Fold invocation and carry its
 relocated exports into the next pass. The successful lowering covers
 every transformed instruction, including any inlined BIFs. -/
 theorem production_fold_program_pass
+    {contract : ProgramPassContract}
     (executed : opt.fold.fold_function input fi initial useExec = ok (output, final))
     (before : CoreToFullSsa.program input external = some source)
     (entries : ReferenceExternalEntries input external)
     (declarations : Dce.checkClosureDeclarations input output = true)
     (lowered : ∀ edit : FunctionEdit input output fi, ∃ target,
       CoreToFullSsa.program output (edit.pcLayout.exports external) = some target)
+    (builtins : ∀ (run : FoldExecution input output fi initial final useExec)
+      (target : Program) (linked : LinkedFold run source target) {W : Type} (runtime : Runtime W),
+      contract runtime → BifDestinationFacts linked.code.original runtime fi)
     (replay : ∀ (run : FoldExecution input output fi initial final useExec)
       (target : Program) (linked : LinkedFold run source target) {W : Type} (runtime : Runtime W),
-      FoldReplayFacts linked runtime) :
-    ∃ (exports : Exports) (target : Program) (pass : ProgramPass),
+      contract runtime → FoldReplayInput linked runtime) :
+    ∃ (exports : Exports) (target : Program) (pass : ProgramPassUnder contract),
       ReferenceExternalEntries output exports ∧
       CoreToFullSsa.program output exports = some target ∧
       pass.apply source = target := by
@@ -55,7 +77,11 @@ theorem production_fold_program_pass
   obtain ⟨linked⟩ := linked_fold original shape before after entries declarations
   have relocated := reference_external_relocation edit.replacement (layout := edit.pcLayout)
     (fun _ _ placed => FunctionPlacement.entry (run := edit) placed) entries
-  exact ⟨edit.pcLayout.exports external, target, linked.programPassOfFacts (replay run target linked), relocated, after,
-    linked.programPassOfFacts_apply (replay run target linked)⟩
+  have sound {W : Type} (runtime : Runtime W) (valid : contract runtime) :
+      ProgramPipelineSound runtime source target := by
+    have facts := (replay run target linked runtime valid).facts (builtins run target linked runtime valid)
+    exact linked.linked.soundUnder (linked.replay_of_rules facts.rules)
+  exact ⟨edit.pcLayout.exports external, target, ProgramPassUnder.forProgram sound, relocated, after,
+    ProgramPassUnder.forProgram_apply sound⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

@@ -1,5 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeNonlocal
-import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPass
+import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
 import BeamcProofs.Opt.FullPassSound.Licm.PrefixSimulation
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -42,20 +42,14 @@ noncomputable def PeepholeReplay.simulation {runtime : Runtime World}
   simulateWithTargetPrefixes replay.ready _ replay.continuing replay.finished replay.suspended
 
 /-- Package the replay for the exact linked production result. -/
-noncomputable def LinkedPeephole.programPass
-    (linked : LinkedPeephole run coordinates source target external)
-    (replay : ∀ {W : Type} (runtime : Runtime W), PeepholeReplay run runtime source target) : ProgramPass :=
-  linkedProgramPass coordinates.layout linked.targetTranslation linked.reference_tables
-    (fun runtime => (replay runtime).simulation) (fun runtime => (replay runtime).entry)
-
-theorem LinkedPeephole.programPass_apply
-    (linked : LinkedPeephole run coordinates source target external)
-    (replay : ∀ {W : Type} (runtime : Runtime W), PeepholeReplay run runtime source target) :
-    (linked.programPass replay).apply source = target :=
-  linkedProgramPass_apply coordinates.layout linked.targetTranslation linked.reference_tables
-    (fun runtime => (replay runtime).simulation) (fun runtime => (replay runtime).entry)
+theorem LinkedPeephole.soundUnder
+    (linked : LinkedPeephole run coordinates source target external) {runtime : Runtime World}
+    (replay : PeepholeReplay run runtime source target) : ProgramPipelineSound runtime source target :=
+  linkedProgramSoundUnder coordinates.layout linked.targetTranslation linked.reference_tables
+    replay.simulation replay.entry
 
 theorem production_peephole_program_pass
+    {contract : ProgramPassContract}
     (executed : opt.fold.peephole input fi initial = ok (output, final))
     (before : CoreToFullSsa.program input external = some source)
     (entries : ReferenceExternalEntries input external)
@@ -65,15 +59,18 @@ theorem production_peephole_program_pass
     (replay : ∀ (run : PeepholeExecution input output fi initial final)
       (coordinates : PeepholeCoordinates run) (target : Program)
       (_linked : LinkedPeephole run coordinates source target external) {W : Type} (runtime : Runtime W),
-      PeepholeReplay run runtime source target) :
-    ∃ (exports : Exports) (target : Program) (pass : ProgramPass),
+      contract runtime → PeepholeReplay run runtime source target) :
+    ∃ (exports : Exports) (target : Program) (pass : ProgramPassUnder contract),
       ReferenceExternalEntries output exports ∧ CoreToFullSsa.program output exports = some target ∧
       pass.apply source = target := by
   obtain ⟨run⟩ := peephole_execution executed
   obtain ⟨coordinates⟩ := run.coordinates
   obtain ⟨target, after⟩ := lowered run coordinates
   obtain ⟨linked⟩ := linked_peephole coordinates before after entries declarations
-  exact ⟨coordinates.layout.exports external, target, linked.programPass (replay run coordinates target linked),
-    linked.external_relocation, after, linked.programPass_apply (replay run coordinates target linked)⟩
+  have sound {W : Type} (runtime : Runtime W) (valid : contract runtime) :
+      ProgramPipelineSound runtime source target :=
+    linked.soundUnder (replay run coordinates target linked runtime valid)
+  exact ⟨coordinates.layout.exports external, target, ProgramPassUnder.forProgram sound,
+    linked.external_relocation, after, ProgramPassUnder.forProgram_apply sound⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold
