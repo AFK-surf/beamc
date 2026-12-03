@@ -39,11 +39,10 @@ def IncomingValid (fi : Usize) (f : ssa.SsaFunction) (cfg : opt.cfg.Cfg)
     (incoming : U32 × U32 → FullVal → Prop) : Prop :=
   ∀ edge value, incoming edge value →
     opt.cfg.Cfg.reachable cfg (UScalar.cast .Usize edge.1) = ok true ∧
-    ∃ arg fact values,
-      opt.rewrite.edge_arg f edge.1 edge.2 k = ok (some arg) ∧
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice _) facts.vals fi = ok values ∧
-      opt.fold.edge_fact f defs.deref values.deref edge.1 edge.2 arg = ok (some fact) ∧
-      gamma fact (factValue value)
+    ∃ arg, opt.rewrite.edge_arg f edge.1 edge.2 k = ok (some arg) ∧
+      ∀ {values candidate}, alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice _) facts.vals fi = ok values →
+        opt.fold.edge_fact f defs.deref values.deref edge.1 edge.2 arg = ok candidate →
+        ∃ fact, candidate = some fact ∧ gamma fact (factValue value)
 
 private theorem extend_join {fi : Usize} {f : ssa.SsaFunction} {cfg : opt.cfg.Cfg}
     {defs : alloc.vec.Vec opt.cfg.DefSite} {k : Usize} {facts : opt.facts.Facts}
@@ -81,16 +80,23 @@ private theorem extend_join {fi : Usize} {f : ssa.SsaFunction} {cfg : opt.cfg.Cf
           obtain ⟨result, combined, known⟩ := FactsProofs.join_sound fresh old (factValue v) (.inr valid)
           simp only [combined, bind_ok] at joined
           exact ⟨result, (congrArg Prod.snd (Result.ok_injective joined)).symm, known⟩
-  · obtain ⟨reachable, arg, fact, values, onEdge, row, learned, valid⟩ := sound _ _ entered
-    simp only [joinEdge, reachable, bind_ok, ite_true, onEdge, row, learned] at joined
+  · obtain ⟨reachable, arg, onEdge, soundFact⟩ := sound _ _ entered
+    simp only [joinEdge, reachable, bind_ok, ite_true, onEdge, bind_eq_ok] at joined
+    obtain ⟨values, row, candidate, refined, joined⟩ := joined
+    obtain ⟨fact, rfl, valid⟩ := soundFact row refined
     cases acc with
     | none =>
-      simp only [bind_ok] at joined
-      exact ⟨fact, (congrArg Prod.snd (Result.ok_injective joined)).symm, valid⟩
+      obtain ⟨learned, read, finished⟩ := joined
+      dsimp only at read
+      simp only [bind_ok] at read
+      cases Result.ok_injective read
+      exact ⟨fact, (congrArg Prod.snd (Result.ok_injective finished)).symm, valid⟩
     | some old =>
       obtain ⟨result, combined, known⟩ := FactsProofs.join_sound fact old (factValue v) (.inl valid)
       simp only [combined, bind_ok] at joined
-      exact ⟨result, (congrArg Prod.snd (Result.ok_injective joined)).symm, known⟩
+      obtain ⟨learned, read, finished⟩ := joined
+      cases Result.ok_injective read
+      exact ⟨result, (congrArg Prod.snd (Result.ok_injective finished)).symm, known⟩
 
 private theorem edge_step {fi : Usize} {f : ssa.SsaFunction} {cfg : opt.cfg.Cfg}
     {defs : alloc.vec.Vec opt.cfg.DefSite} {k : Usize} {facts facts' : opt.facts.Facts}
