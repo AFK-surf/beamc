@@ -91,41 +91,11 @@ pub(super) fn raw_switch(s: &Sel, value: ValId) -> Option<SmallRange> {
     integer_range(bits, flags)
 }
 
-fn preserves_heap_match(ins: &SsaInstr) -> bool {
-    matches!(ins, SsaInstr::Line { .. } | SsaInstr::ConstSmall { .. }
-        | SsaInstr::ConstAtom { .. } | SsaInstr::ConstNil { .. } | SsaInstr::ConstFloatBits { .. })
-}
+#[path = "match_facts.rs"]
+mod facts;
 
-/// On the sole true edge of a heap ensure, no intervening instruction may
-/// call out or mutate the context through an alias.
-pub(super) fn heap_ensured(s: &Sel, context: ValId, bits: u64) -> bool {
-    let Some((block, args)) = super::branch_fusion::single_incoming(s, s.cur_b) else {
-        return false;
-    };
-    let pred = &s.f.blocks[block];
-    let SsaTerm::Branch { cond, then_bb, .. } = pred.term else {
-        return false;
-    };
-    if then_bb.0 as usize != s.cur_b || vtype(s, cond) != ValType::Bool {
-        return false;
-    }
-    let body = &s.f.blocks[s.cur_b];
-    let input = match body.params.iter().position(|&param| param == context) {
-        Some(index) => args[index],
-        None => context,
-    };
-    if s.webs.of(input) != BS_WEB_NONE || !body.instrs[..s.cur_k].iter().all(preserves_heap_match) {
-        return false;
-    }
-    let ins = pred.instrs.iter().rev().find(|ins| !preserves_heap_match(ins));
-    match ins {
-        Some(SsaInstr::Prim { dsts, op: PrimOp::BsEnsureAtLeast { bits: minimum, .. }
-            | PrimOp::BsEnsureExactly { bits: minimum }, args, fail: None }) =>
-        {
-            dsts.as_slice() == [cond] && args.as_slice() == [input] && *minimum >= bits
-        }
-        _ => false,
-    }
+pub(super) fn heap_fact(s: &Sel, context: ValId, minimum: Option<u64>) -> bool {
+    facts::verify(s, context, minimum)
 }
 
 #[derive(Clone, Copy)]
