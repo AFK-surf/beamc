@@ -1,17 +1,17 @@
 //! `re`: OTP's regular expression BIFs (`re:compile/1,2`, `re:run/2,3`, `re:replace/3,4`,
-//! `re:split/2,3`, `re:version/0`) on the pure-Rust `regex` crate (`regex::bytes`, no C
-//! library), so every target builds without PCRE.
+//! `re:split/2,3`, `re:version/0`) on pure-Rust regex engines (`regex::bytes` fast path with
+//! `fancy_regex` fallback for look-around, backreferences, and possessive quantifiers), so
+//! every target builds without a PCRE C library.
 //!
 //! A compiled pattern is OTP's shape `{re_pattern, NumGroups, Unicode, UseCRLF, Bin}`; `Bin`
 //! encodes the source and the compile flags, and the compiled automaton is cached
 //! process-wide by `Bin` (patterns survive `term_to_binary`, message passing and ETS like
 //! in OTP). Uncompiled patterns given to `run`/`replace`/`split` go through the same cache.
 //!
-//! Semantics follow PCRE where the engines agree (leftmost-first alternation, greedy and
-//! lazy quantifiers, classes, anchors, `caseless`/`multiline`/`dotall`/`extended`/
-//! `ungreedy`); without `unicode` the subject is matched byte-wise (latin-1), as PCRE does
-//! without UTF. PCRE-only syntax (backreferences, look-around, possessive quantifiers) is
-//! rejected by `re:compile` with `{error, {Message, 0}}`.
+//! Semantics follow PCRE (leftmost-first alternation, greedy and lazy quantifiers, classes,
+//! anchors, `caseless`/`multiline`/`dotall`/`extended`/`ungreedy`, look-around, and
+//! backreferences); without `unicode` the subject is matched byte-wise (latin-1), as PCRE
+//! does without UTF.
 //!
 //! Soft real time: global matches are collected in slices of [`MATCHES_PER_SLICE`]; between
 //! slices the BIF traps (yields and is re-entered with the same arguments), so a long match
@@ -105,8 +105,13 @@ impl Flags {
     }
 }
 
+enum Engine {
+    Fast(Regex),
+    Fancy(fancy_regex::Regex),
+}
+
 struct Compiled {
-    re: Regex,
+    engine: Engine,
     flags: Flags,
     /// Capture groups (without group 0).
     groups: usize,
@@ -267,9 +272,93 @@ fn posix_class_len(chars: &[char]) -> Option<usize> {
         return None;
     }
     let start = 2 + usize::from(chars.get(2) == Some(&'^'));
-    let len = chars[start..].iter().position(|c| !c.is_ascii_alphabetic())?;
+    let len = chars[start..]
+        .iter()
+        .position(|c| !c.is_ascii_alphabetic())?;
     let end = start + len;
     (len > 0 && chars.get(end..end + 2) == Some(&[':', ']'])).then_some(end + 2)
+}
+
+/// `fancy-regex` does not support `(?-u)` on UTF-8 strings; in latin-1 mode
+/// (`!flags.unicode`), rewrite PCRE ASCII character-class shorthands so non-ASCII
+/// bytes mapped to U+0080..=U+00FF do not match Unicode `\w`, `\d`, or `\s`.
+fn ascii_classes_for_fancy(pat: &str, init_extended: bool) -> String {
+    let chars: Vec<char> = pat.chars().collect();
+    let mut out = String::with_capacity(pat.len() + 32);
+    let mut i = 0;
+    let mut class_start: Option<usize> = None;
+    let mut extended = init_extended;
+    let mut groups: Vec<bool> = Vec::new();
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' && i + 1 < chars.len() {
+            let next = chars[i + 1];
+            let repl = if class_start.is_some() {
+                match next {
+                    'w' => Some("0-9A-Za-z_"),
+                    'W' => Some(r"\x00-\x2F\x3A-\x40\x5B-\x5E\x60\x7B-\xFF"),
+                    'd' => Some("0-9"),
+                    'D' => Some(r"\x00-\x2F\x3A-\xFF"),
+                    's' => Some(r" \t\n\x0C\r"),
+                    'S' => Some(r"\x00-\x08\x0E-\x1F\x21-\xFF"),
+                    _ => None,
+                }
+            } else {
+                match next {
+                    'w' => Some("[0-9A-Za-z_]"),
+                    'W' => Some("[^0-9A-Za-z_]"),
+                    'd' => Some("[0-9]"),
+                    'D' => Some("[^0-9]"),
+                    's' => Some(r"[ \t\n\x0C\r]"),
+                    'S' => Some(r"[^ \t\n\x0C\r]"),
+                    _ => None,
+                }
+            };
+            if let Some(r) = repl {
+                out.push_str(r);
+            } else {
+                out.push('\\');
+                out.push(next);
+            }
+            i += 2;
+            continue;
+        }
+        if let Some(start) = class_start {
+            if c == '[' {
+                if let Some(len) = posix_class_len(&chars[i..]) {
+                    out.extend(&chars[i..i + len]);
+                    i += len;
+                    continue;
+                }
+            } else if c == ']' && i != start {
+                class_start = None;
+            }
+        } else if c == '[' {
+            class_start = Some(i + 1 + usize::from(chars.get(i + 1) == Some(&'^')));
+        } else if c == '#' && extended {
+            while i < chars.len() && chars[i] != '\n' {
+                out.push(chars[i]);
+                i += 1;
+            }
+            continue;
+        } else if c == '(' {
+            if let Some((len, scoped, mode)) = inline_extended(&chars[i..], extended) {
+                if scoped {
+                    groups.push(extended);
+                }
+                extended = mode;
+                out.extend(&chars[i..i + len]);
+                i += len;
+                continue;
+            }
+            groups.push(extended);
+        } else if c == ')' {
+            extended = groups.pop().unwrap_or(extended);
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
 }
 
 fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, String> {
@@ -281,29 +370,46 @@ fn compile_src(src: &[u8], flags: Flags) -> Result<Arc<Compiled>, String> {
         return Ok(Arc::clone(c));
     }
     let (text, final_newline) = translate(src, &flags)?;
-    let re = RegexBuilder::new(&text)
+    let (engine, groups, mut names) = match RegexBuilder::new(&text)
         .unicode(flags.unicode)
         .size_limit(64 << 20)
         .build()
-        .map_err(|e| match e {
-            regex::Error::Syntax(s) => s
-                .lines()
-                .last()
-                .unwrap_or("syntax error")
-                .trim()
-                .to_string(),
-            regex::Error::CompiledTooBig(_) => "regular expression is too large".to_string(),
-            _ => "invalid regular expression".to_string(),
-        })?;
-    let groups = re.captures_len() - 1 - usize::from(final_newline);
-    let mut names: Vec<_> = re
-        .capture_names()
-        .enumerate()
-        .filter_map(|(i, n)| n.map(|n| (n.as_bytes().to_vec(), i)))
-        .collect();
+    {
+        Ok(re) => {
+            let groups = re.captures_len() - 1 - usize::from(final_newline);
+            let names: Vec<_> = re
+                .capture_names()
+                .enumerate()
+                .filter_map(|(i, n)| n.map(|n| (n.as_bytes().to_vec(), i)))
+                .collect();
+            (Engine::Fast(re), groups, names)
+        }
+        Err(regex::Error::Syntax(_)) => {
+            let fancy_text = if flags.unicode {
+                Cow::Borrowed(text.as_str())
+            } else {
+                Cow::Owned(ascii_classes_for_fancy(&text, flags.extended))
+            };
+            let re = fancy_regex::RegexBuilder::new(&fancy_text)
+                .delegate_size_limit(64 << 20)
+                .build()
+                .map_err(|e| format!("{e}"))?;
+            let groups = re.captures_len() - 1 - usize::from(final_newline);
+            let names: Vec<_> = re
+                .capture_names()
+                .enumerate()
+                .filter_map(|(i, n)| n.map(|n| (n.as_bytes().to_vec(), i)))
+                .collect();
+            (Engine::Fancy(re), groups, names)
+        }
+        Err(regex::Error::CompiledTooBig(_)) => {
+            return Err("regular expression is too large".to_string());
+        }
+        Err(_) => return Err("invalid regular expression".to_string()),
+    };
     names.sort();
     let c = Arc::new(Compiled {
-        re,
+        engine,
         flags,
         groups,
         names,
@@ -665,13 +771,26 @@ fn groups_of(spec: &CapSpec, c: &Compiled, named: &[Eterm]) -> Vec<Option<usize>
 /// One match: `(start, end)` of each group (`None` = unset).
 type Match = Vec<Option<(usize, usize)>>;
 
-/// Finds the next match at or after `pos`; `prev_empty_at` forbids an empty match there
+/// Finds the next match at or after `pos`; `notempty` forbids an empty match there
 /// (PCRE's retry after an empty global match).
 fn next_match(c: &Compiled, subj: &[u8], pos: usize, notempty: bool) -> Option<Match> {
+    match &c.engine {
+        Engine::Fast(re) => next_match_fast(c, re, subj, pos, notempty),
+        Engine::Fancy(re) => next_match_fancy(c, re, subj, pos, notempty),
+    }
+}
+
+fn next_match_fast(
+    c: &Compiled,
+    re: &Regex,
+    subj: &[u8],
+    pos: usize,
+    notempty: bool,
+) -> Option<Match> {
     let mut at = pos;
-    let mut locs = c.re.capture_locations();
+    let mut locs = re.capture_locations();
     while at <= subj.len() {
-        let m = c.re.captures_read_at(&mut locs, subj, at)?;
+        let m = re.captures_read_at(&mut locs, subj, at)?;
         if c.flags.anchored && m.start() != pos {
             return None;
         }
@@ -696,6 +815,96 @@ fn next_match(c: &Compiled, subj: &[u8], pos: usize, notempty: bool) -> Option<M
                 .chain((1..=c.groups).map(|i| locs.get(i)))
                 .collect(),
         );
+    }
+    None
+}
+
+fn next_match_fancy(
+    c: &Compiled,
+    re: &fancy_regex::Regex,
+    subj: &[u8],
+    pos: usize,
+    notempty: bool,
+) -> Option<Match> {
+    if c.flags.unicode || subj.is_ascii() {
+        let text = std::str::from_utf8(subj).ok()?;
+        let mut at = pos;
+        while at <= text.len() {
+            if !text.is_char_boundary(at) {
+                return None;
+            }
+            let caps = re.captures_from_pos(text, at).ok()??;
+            let m = caps.get(0)?;
+            if c.flags.anchored && m.start() != pos {
+                return None;
+            }
+            let end = if c.final_newline {
+                caps.get(c.groups + 1).map_or(m.end(), |g| g.start())
+            } else {
+                m.end()
+            };
+            if notempty && m.start() == end {
+                if m.start() >= subj.len() {
+                    return None;
+                }
+                at = next_char(subj, m.start(), c.flags.unicode);
+                if c.flags.anchored {
+                    return None;
+                }
+                continue;
+            }
+            return Some(
+                std::iter::once(Some((m.start(), end)))
+                    .chain((1..=c.groups).map(|i| caps.get(i).map(|g| (g.start(), g.end()))))
+                    .collect(),
+            );
+        }
+        return None;
+    }
+
+    // Latin-1 subject with non-ASCII bytes: map each byte 0..=255 to char U+0000..=U+00FF.
+    let mut text = String::with_capacity(subj.len() * 2);
+    let mut byte_to_utf8 = Vec::with_capacity(subj.len() + 1);
+    for &b in subj {
+        byte_to_utf8.push(text.len());
+        text.push(b as char);
+    }
+    byte_to_utf8.push(text.len());
+    let to_byte = |u: usize| byte_to_utf8.binary_search(&u).ok();
+
+    let mut at = pos;
+    while at <= subj.len() {
+        let caps = re.captures_from_pos(&text, byte_to_utf8[at]).ok()??;
+        let m = caps.get(0)?;
+        let start = to_byte(m.start())?;
+        if c.flags.anchored && start != pos {
+            return None;
+        }
+        let end_u = if c.final_newline {
+            caps.get(c.groups + 1).map_or(m.end(), |g| g.start())
+        } else {
+            m.end()
+        };
+        let end = to_byte(end_u)?;
+        if notempty && start == end {
+            if start >= subj.len() {
+                return None;
+            }
+            at = start + 1;
+            if c.flags.anchored {
+                return None;
+            }
+            continue;
+        }
+        let mut groups = Vec::with_capacity(c.groups + 1);
+        groups.push(Some((start, end)));
+        for i in 1..=c.groups {
+            groups.push(match caps.get(i) {
+                Some(g) => Some((to_byte(g.start())?, to_byte(g.end())?)),
+                None => None,
+            });
+        }
+        return Some(groups);
     }
     None
 }
@@ -1179,7 +1388,48 @@ mod tests {
         let owned_source = source.to_vec();
         let cached = compile_src(&owned_source, flags).expect("cached pattern");
         assert!(Arc::ptr_eq(&insensitive, &cached));
-        assert!(!exact.re.is_match(b"BEAMRT_CACHE_TEST"));
-        assert!(insensitive.re.is_match(b"BEAMRT_CACHE_TEST"));
+        assert!(next_match(&exact, b"BEAMRT_CACHE_TEST", 0, false).is_none());
+        assert!(next_match(&insensitive, b"BEAMRT_CACHE_TEST", 0, false).is_some());
+    }
+
+    #[test]
+    fn fancy_fallback_supports_lookaround_and_backreferences() {
+        let flags = Flags {
+            unicode: true,
+            ..Flags::default()
+        };
+        let compiled = compile_src(br#"<a href="(?!#)([^"]*)""#, flags).expect("lookahead");
+        let subj = br##"<a href="#toc">toc</a> <a href="https://example.com">ext</a>"##;
+        let m = next_match(&compiled, subj, 0, false).expect("external link match");
+        assert_eq!(
+            m[0].map(|(s, e)| &subj[s..e]),
+            Some(&br#"<a href="https://example.com""#[..])
+        );
+        assert_eq!(
+            m[1].map(|(s, e)| &subj[s..e]),
+            Some(&b"https://example.com"[..])
+        );
+
+        let backref = compile_src(br"(\w+)=\1", Flags::default()).expect("backref");
+        let latin1 = b"\xff foo=foo bar=baz";
+        let m2 = next_match(&backref, latin1, 0, false).expect("latin1 backref match");
+        assert_eq!(m2[0].map(|(s, e)| &latin1[s..e]), Some(&b"foo=foo"[..]));
+        // Without `unicode`, `\w`, `\s`, and `[\w]` stay strictly ASCII on latin-1 bytes.
+        assert!(next_match(&backref, b"\xe9=\xe9", 0, false).is_none());
+        let ws = compile_src(br"\s(?=a)", Flags::default()).expect("latin1 ws");
+        assert!(next_match(&ws, b"\xa0a", 0, false).is_none());
+        assert_eq!(next_match(&ws, b" a", 0, false).unwrap()[0], Some((0, 1)));
+        let cls = compile_src(br"[\w]+(?==)", Flags::default()).expect("latin1 class");
+        assert!(next_match(&cls, b"\xe9=", 0, false).is_none());
+        assert_eq!(next_match(&cls, b"ab=", 0, false).unwrap()[0], Some((0, 2)));
+        // With `unicode`, `\w` still matches Unicode word characters via fancy-regex.
+        let uni_backref = compile_src(br"(\w+)=\1", flags).expect("unicode backref");
+        let uni_subj = "é=é".as_bytes();
+        assert_eq!(
+            next_match(&uni_backref, uni_subj, 0, false).unwrap()[0],
+            Some((0, uni_subj.len()))
+        );
+
+        assert!(compile_src(b"(unclosed", Flags::default()).is_err());
     }
 }

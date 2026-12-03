@@ -11,6 +11,7 @@ crate-type = ["rlib", "staticlib"]
 beamc-core = { path = "../beamc-core" }
 # Pure-Rust regular expressions for `re` (no PCRE / C library on any target).
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
+fancy-regex = { version = "0.14", default-features = false, features = ["std", "perf", "unicode"] }
 libc = "0.2"
 sha2 = { version = "0.10.9", default-features = false }
 unicode-normalization = "0.1"

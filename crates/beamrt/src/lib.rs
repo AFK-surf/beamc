@@ -51,6 +51,7 @@ pub mod port;
 pub mod prim;
 mod prim_buffer;
 mod prim_file;
+mod prim_tty;
 pub mod process;
 mod process_request;
 pub mod program;
