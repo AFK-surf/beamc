@@ -2048,14 +2048,13 @@ pub fn fetch_signals(p: &mut Process) {
     // queue so a signal published before the clear is still processed.
     if !sh.inbound.is_empty() || sh.prio_hint.load(Ordering::SeqCst) != 0 {
         sh.prio_hint.store(0, Ordering::SeqCst);
-        let signals = sh.inbound.take_all();
-        if signals.is_empty() {
-            return;
+        // SAFETY: `ProcCell.sh` is disjoint from `ProcCell.p` and lives for the
+        // duration of this running process; `drain_all` detaches the chain before
+        // invoking `handle_signal`, so any re-entrant `inbound.push` is lock-free.
+        let inbound: *const crate::mailbox::SignalQueue = &sh.inbound;
+        if unsafe { (*inbound).drain_all(|s| handle_signal(p, s)) } != 0 {
+            crate::trace::system::message_queue_changed(p);
         }
-        for s in signals {
-            handle_signal(p, s);
-        }
-        crate::trace::system::message_queue_changed(p);
     }
 }
 
