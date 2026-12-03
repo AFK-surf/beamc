@@ -1,0 +1,78 @@
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeActivation
+import BeamcProofs.Opt.FullPassSound.Stuttering
+
+namespace BeamcProofs.Opt.FullPassSound.Fold
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.Opt
+open Spec FullMachine FullSsa Extracted
+open CoreToFullSsa (blockPc)
+
+variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts.Facts}
+  {run : PeepholeExecution input output fi initial final}
+  {source : Program} {runtime : Runtime World}
+
+/-- A boundary that has a target step is either an emitted instruction
+or the original row's terminator. -/
+def PeepholePairedColumn (coordinates : PeepholeCoordinates run)
+    (row : Nat) (block : ssa.SsaBlock) (column : Nat) : Prop :=
+  column = block.instrs.val.length ∨
+    ∃ first rest, (coordinates.chunks row)[column]? = some (first :: rest)
+
+/-- Erased original operations form a finite silent prefix inside one
+actual production row. The target stays at the same relocated address. -/
+theorem PeepholeCoordinates.skip_empty (coordinates : PeepholeCoordinates run)
+    {row column : Nat} {block : ssa.SsaBlock} {state : State World}
+    (invariant : State World → Prop)
+    (found : run.original.blocks.val[row]? = some block)
+    (inside : column ≤ block.instrs.val.length)
+    (current : invariant state)
+    (located : state.frame.point.pc = blockPc run.original run.replacement.referenceBase row + column)
+    (silence : ∀ {pos : Nat} {before : State World}, invariant before →
+      before.frame.point.pc = blockPc run.original run.replacement.referenceBase row + pos →
+      (coordinates.chunks row)[pos]? = some [] →
+      ∃ next, step runtime source before = .next [] next ∧
+        next.currentModule = before.currentModule ∧ next.frame.point.pc = before.frame.point.pc + 1 ∧
+        invariant next) :
+    ∃ count next,
+      column + count ≤ block.instrs.val.length ∧
+      Segment (step runtime source) state count [] next ∧
+      next.currentModule = state.currentModule ∧ invariant next ∧
+      next.frame.point.pc = blockPc run.original run.replacement.referenceBase row + (column + count) ∧
+      coordinates.layout run.original.mod_atom.val next.frame.point.pc =
+        coordinates.layout run.original.mod_atom.val state.frame.point.pc ∧
+      PeepholePairedColumn coordinates row block (column + count) := by
+  generalize remainingEq : block.instrs.val.length - column = remaining
+  induction remaining using Nat.strong_induction_on generalizing column state with
+  | ind remaining ih =>
+    by_cases atEnd : column = block.instrs.val.length
+    · exact ⟨0, state, by simpa only [Nat.add_zero] using inside, .nil _, rfl, current,
+        by simpa only [Nat.add_zero] using located, rfl, .inl (by simpa only [Nat.add_zero] using atEnd)⟩
+    have beforeEnd : column < block.instrs.val.length := Nat.lt_of_le_of_ne inside atEnd
+    have inChunks := beforeEnd
+    rw [← (coordinates.row found).sourceWidth] at inChunks
+    cases atChunk : (coordinates.chunks row)[column]? with
+    | none =>
+      have actual := List.getElem?_eq_getElem inChunks
+      rw [atChunk] at actual
+      cases actual
+    | some chunk =>
+      cases chunk with
+      | cons first rest =>
+        exact ⟨0, state, by simpa only [Nat.add_zero] using inside, .nil _, rfl, current,
+          by simpa only [Nat.add_zero] using located, rfl,
+          .inr ⟨first, rest, by simpa only [Nat.add_zero] using atChunk⟩⟩
+      | nil =>
+        obtain ⟨next, silent, sameModule, nextPc, continues⟩ := silence current located atChunk
+        have advanced : next.frame.point.pc = blockPc run.original run.replacement.referenceBase row + (column + 1) := by
+          rw [nextPc, located, Nat.add_assoc]
+        obtain ⟨count, last, bound, suffix, lastModule, still, endPc, same, ready⟩ :=
+          ih (block.instrs.val.length - (column + 1)) (by omega) beforeEnd continues advanced rfl
+        refine ⟨count + 1, last, by omega, .cons silent suffix, lastModule.trans sameModule, still,
+          ?_, ?_, ?_⟩
+        · rwa [show column + (count + 1) = column + 1 + count by omega]
+        · rw [same, nextPc, located, coordinates.next_address found atChunk]
+          rfl
+        · rwa [show column + (count + 1) = column + 1 + count by omega]
+
+end BeamcProofs.Opt.FullPassSound.Fold
