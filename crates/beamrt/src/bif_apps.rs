@@ -957,7 +957,7 @@ fn fun_item(p: &mut Process, f: Eterm, item: Eterm) -> Result<Eterm, Exc> {
                 let reflection = (entry.code != 0)
                     .then(|| crate::program::module_reflection(m.atom_id()))
                     .flatten();
-                let digest = reflection.map(|data| *data.md5).unwrap_or_else(|| {
+                let digest = reflection.map(|data| *data.md5()).unwrap_or_else(|| {
                     let id = format!("{m}:{name}/{arity}");
                     crate::dist::md5::md5(id.as_bytes())
                 });

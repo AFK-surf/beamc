@@ -110,7 +110,7 @@ unsafe fn materialize(
 }
 
 #[cfg(target_os = "linux")]
-fn discard_packed_pages(encoded: &[u8]) {
+pub(super) fn discard_packed_pages(encoded: &[u8]) {
     let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
     if page_size <= 0 {
         return;
@@ -134,7 +134,7 @@ fn discard_packed_pages(encoded: &[u8]) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn discard_packed_pages(_: &[u8]) {}
+pub(super) fn discard_packed_pages(_: &[u8]) {}
 
 #[cfg(target_os = "linux")]
 fn interior_pages(start: usize, len: usize, page_size: usize) -> Option<core::ops::Range<usize>> {

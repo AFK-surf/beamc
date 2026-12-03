@@ -19,16 +19,22 @@ use beamc_core::abi;
 use beamc_core::abi_names::tables::{
     AtomTableEntry, CodeExportEntry, ExportTableEntry, LocalFunEntry,
     ModuleReflectionEntry, OnLoadEntry, PclnTableEntry, RecordTableEntry, RecordTableField,
-    TableHeader, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_REFLECTION, CODE_OFFSET_TABLE, COMPACT_PCLN,
+    TableHeader, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_PACKED_REFLECTION, CODE_EXPORT_REFLECTION,
+    CODE_OFFSET_TABLE, COMPACT_PCLN,
     ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE, PACKED_PCLN, PAGED_PCLN,
+    PACKED_ATOMS, PROGRAM_DESC_MAGIC_PACKED_STARTUP,
     PROGRAM_DESC_MAGIC_PAGED_PCLN, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
 use core::mem::{offset_of, size_of};
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::RwLock;
 
 mod literals;
+mod packed_atoms;
+mod reflection;
+use reflection::{ReflectionBytes, ReflectionData};
 
 pub use beamc_core::abi_names::PROGRAM_DESC_MAGIC;
 
@@ -96,14 +102,36 @@ pub struct Program {
 #[derive(Debug, Clone, Copy)]
 struct ReflectionTable {
     entries: &'static [ModuleReflectionEntry],
-    data: &'static [u8],
+    data: ReflectionData,
     local_funs: &'static [LocalFunEntry],
 }
 
 pub(crate) struct ModuleReflection {
-    pub attributes: &'static [u8],
-    pub compile: &'static [u8],
-    pub md5: &'static [u8; 16],
+    entry: &'static ModuleReflectionEntry,
+    source: ReflectionData,
+    etf: OnceCell<Option<ReflectionBytes>>,
+}
+
+impl ModuleReflection {
+    pub(crate) fn md5(&self) -> &'static [u8; 16] {
+        &self.entry.md5
+    }
+
+    pub(crate) fn attributes(&self) -> Option<&[u8]> {
+        self.etf()?.get(..self.entry.attributes_len as usize)
+    }
+
+    pub(crate) fn compile(&self) -> Option<&[u8]> {
+        self.etf()?.get(self.entry.attributes_len as usize..)
+    }
+
+    fn etf(&self) -> Option<&[u8]> {
+        self.etf.get_or_init(|| {
+            let start = self.entry.offset as usize;
+            let length = self.entry.attributes_len as usize + self.entry.compile_len as usize;
+            self.source.range(start..start.checked_add(length)?)
+        }).as_ref().map(ReflectionBytes::as_slice)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -155,6 +183,10 @@ unsafe fn atom_bytes<'a>(
 /// # Safety
 /// `t` must point to a well-formed atom table.
 pub unsafe fn read_atoms(t: usize) -> Vec<String> {
+    if rd32(t + offset_of!(TableHeader, extra)) == PACKED_ATOMS {
+        let packed = packed_atoms::PackedAtoms::from_raw(t, usize::MAX).expect("well-formed atom table");
+        return packed.names().map(str::to_owned).collect();
+    }
     let n = rd32(t + offset_of!(TableHeader, count)) as usize;
     let entries = t + size_of::<TableHeader>();
     let blob = entries + size_of::<AtomTableEntry>() * n;
@@ -178,8 +210,13 @@ pub unsafe fn read_atoms(t: usize) -> Vec<String> {
 /// literal destination must be writable and unused until this function publishes it.
 pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     use beamc_core::abi_names::PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS;
-    let paged_pcln = d.magic == PROGRAM_DESC_MAGIC_PAGED_PCLN;
-    if !matches!(d.magic, PROGRAM_DESC_MAGIC | PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS | PROGRAM_DESC_MAGIC_PAGED_PCLN) {
+    let packed_startup = d.magic == PROGRAM_DESC_MAGIC_PACKED_STARTUP;
+    let paged_pcln = packed_startup || d.magic == PROGRAM_DESC_MAGIC_PAGED_PCLN;
+    if !matches!(
+        d.magic,
+        PROGRAM_DESC_MAGIC | PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS | PROGRAM_DESC_MAGIC_PAGED_PCLN
+            | PROGRAM_DESC_MAGIC_PACKED_STARTUP
+    ) {
         return Err(RegisterError("bad beamc_program_desc magic".into()));
     }
     let pcln_header = d.pcln_table as *const TableHeader;
@@ -190,10 +227,14 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         return Err(RegisterError("line table does not match the program descriptor version".into()));
     }
     // 1. Atoms: program ids are global ids.
-    let (atoms, _, strings) = table::<AtomTableEntry>(d.atom_table);
-    // The encoder writes atom names from Rust Strings.
-    let names = atom_bytes(atoms, strings).map(|bytes| core::str::from_utf8_unchecked(bytes));
-    atom::register_static_program_atoms(names).map_err(RegisterError)?;
+    if packed_startup && rd32(d.atom_table + offset_of!(TableHeader, extra)) == PACKED_ATOMS {
+        packed_atoms::register(d)?;
+    } else {
+        let (atoms, _, strings) = table::<AtomTableEntry>(d.atom_table);
+        // The encoder writes atom names from Rust Strings.
+        let names = atom_bytes(atoms, strings).map(|bytes| core::str::from_utf8_unchecked(bytes));
+        atom::register_static_program_atoms(names).map_err(RegisterError)?;
+    }
 
     // 2. Publish native literal storage before any compiled entry point can run.
     let record_header = &*(d.record_table as *const TableHeader);
@@ -201,7 +242,11 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     // 3. Exports: borrow the sorted relative table, or index an older absolute table.
     let export_header = &*(d.export_table as *const TableHeader);
     let reflection = if export_header.extra & CODE_EXPORT_REFLECTION != 0 {
-        let flags = CODE_EXPORT_REFLECTION | CODE_EXPORT_LOCAL_FUNS;
+        let flags = CODE_EXPORT_REFLECTION | CODE_EXPORT_LOCAL_FUNS | CODE_EXPORT_PACKED_REFLECTION;
+        let packed = export_header.extra & CODE_EXPORT_PACKED_REFLECTION != 0;
+        if packed && !packed_startup {
+            return Err(RegisterError("packed reflection requires a packed startup descriptor".into()));
+        }
         let offset = (export_header.extra & !flags) as usize;
         let (entries, len, data) = table(d.export_table + offset);
         let local_funs = if export_header.extra & CODE_EXPORT_LOCAL_FUNS != 0 {
@@ -210,11 +255,14 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         } else {
             &[][..]
         };
-        Some(ReflectionTable {
-            entries,
-            data: core::slice::from_raw_parts(data, len),
-            local_funs,
-        })
+        let bytes = core::slice::from_raw_parts(data, len);
+        let data = if packed {
+            ReflectionData::packed(bytes)
+                .ok_or_else(|| RegisterError("invalid packed reflection directory".into()))?
+        } else {
+            ReflectionData::Flat(bytes)
+        };
+        Some(ReflectionTable { entries, data, local_funs })
     } else {
         None
     };
@@ -434,7 +482,7 @@ pub(crate) fn modules() -> Vec<u32> {
         .map_or_else(Vec::new, |program| program.modules.to_vec())
 }
 
-/// Borrow a linked module's immutable metadata without copying or decoding ETF.
+/// Open a module's metadata. ETF bytes are decoded on demand for this query.
 pub(crate) fn module_reflection(module: u32) -> Option<ModuleReflection> {
     let table = PROGRAM
         .read()
@@ -445,14 +493,10 @@ pub(crate) fn module_reflection(module: u32) -> Option<ModuleReflection> {
         .entries
         .binary_search_by_key(&module, |entry| entry.mod_atom)
         .ok()?;
-    let entry = &table.entries[index];
-    let start = entry.offset as usize;
-    let compile = start + entry.attributes_len as usize;
-    let end = compile + entry.compile_len as usize;
     Some(ModuleReflection {
-        attributes: table.data.get(start..compile)?,
-        compile: table.data.get(compile..end)?,
-        md5: &entry.md5,
+        entry: &table.entries[index],
+        source: table.data,
+        etf: OnceCell::new(),
     })
 }
 

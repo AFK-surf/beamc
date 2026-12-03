@@ -37,6 +37,13 @@ table_record!(AtomTableEntry, 8, {
     len: u32 = 4,
 });
 
+/// A packed atom header is followed by a variable-length directory and a raw name pool.
+pub const PACKED_ATOMS: u32 = 1;
+table_record!(PackedAtomHeader, 8, {
+    directory_len: u32 = 0,
+    name_bytes: u32 = 4,
+});
+
 table_record!(StackMapTableEntry, 16, {
     pc_offset: u32 = 0,
     frame_size: u16 = 4,
@@ -87,6 +94,9 @@ pub const COMPACT_PCLN: u32 = 1 << 31;
 /// The startup descriptor layout with paged line rows. Runtimes that do not
 /// support those rows reject this magic before registering the program.
 pub const PROGRAM_DESC_MAGIC_PAGED_PCLN: u64 = u64::from_le_bytes(*b"beamc\0\0\x03");
+
+/// Paged line rows with support for a packed atom directory and module reflection.
+pub const PROGRAM_DESC_MAGIC_PACKED_STARTUP: u64 = u64::from_le_bytes(*b"beamc\0\0\x04");
 
 /// In a paged descriptor this flag accompanies `COMPACT_PCLN`.
 pub const PAGED_PCLN: u32 = 1 << 30;
@@ -144,6 +154,16 @@ pub const CODE_EXPORT_REFLECTION: u32 = 1 << 31;
 /// The reflection displacement is 8-byte aligned. Bit zero marks an aligned
 /// local fun table following the reflection ETF blob.
 pub const CODE_EXPORT_LOCAL_FUNS: u32 = 1;
+
+/// The reflection blob is block-compressed. The displacement is still 8-byte aligned.
+pub const CODE_EXPORT_PACKED_REFLECTION: u32 = 1 << 1;
+pub const REFLECTION_BLOCK_BYTES: usize = 64 * 1024;
+pub const REFLECTION_RAW_BLOCK: u32 = 1 << 31;
+table_record!(ReflectionBlock, 12, {
+    raw_len: u32 = 0,
+    offset: u32 = 4,
+    len: u32 = 8,
+});
 
 /// Rows sorted by module atom, followed by concatenated Attr and CInf ETF data.
 /// The header's extra word is the length of the blob following the rows.

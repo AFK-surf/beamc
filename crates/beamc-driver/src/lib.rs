@@ -11,6 +11,7 @@ pub mod obj_elf;
 mod obj_literals;
 mod obj_pcln;
 mod obj_stackmap;
+mod obj_startup;
 pub mod obj_macho;
 mod otp_boot;
 pub mod pipeline;
@@ -660,21 +661,27 @@ pub fn append_entry_glue(
     if entry_arity > 1 {
         return Err("the entry function must have arity 0 or 1 (argv)".into());
     }
-    let magic = beamc_core::encode::program_desc_magic(p);
+    let mut targets: Vec<&str> = PROGRAM_DESC_TABLES.to_vec();
+    targets.push(entry_xentry);
+    for t in &targets {
+        if !p.symbols.iter().any(|d| d.name == *t) {
+            return Err(format!("startup glue: compiled program does not define `{t}`"));
+        }
+    }
+    let mut magic = beamc_core::encode::program_desc_magic(p);
+    use beamc_core::abi_names::tables::{
+        PROGRAM_DESC_MAGIC_PACKED_STARTUP, PROGRAM_DESC_MAGIC_PAGED_PCLN,
+    };
+    if magic == PROGRAM_DESC_MAGIC_PAGED_PCLN && obj_startup::compress(p) {
+        magic = PROGRAM_DESC_MAGIC_PACKED_STARTUP;
+    }
     let text_len = p.text.len() as u64;
     // Descriptor in relro.
     align_vec(&mut p.relro, 8, 0);
     let desc_off = p.relro.len() as u32;
     p.relro.extend_from_slice(&magic.to_le_bytes());
     p.relro.extend_from_slice(&text_len.to_le_bytes());
-    let mut targets: Vec<&str> = PROGRAM_DESC_TABLES.to_vec();
-    targets.push(entry_xentry);
     for t in targets {
-        if !p.symbols.iter().any(|d| d.name == t) {
-            return Err(format!(
-                "startup glue: compiled program does not define `{t}`"
-            ));
-        }
         p.relro_relocs.push(Relocation {
             offset: p.relro.len() as u32,
             symbol: t.to_string(),
