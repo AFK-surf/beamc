@@ -466,8 +466,8 @@ fn scratch_dead_after(ops: &[MachOp], start: usize, r: u8, ri: &RegInfo) -> bool
     let mut k = start;
     while k < limit {
         match &ops[k] {
-            MachOp::FrameExit { .. }
-            | MachOp::Ret
+            MachOp::FrameExit { .. } => {}
+            MachOp::Ret
             | MachOp::TailJmpFunc { .. }
             | MachOp::CallFunc { .. }
             | MachOp::CallRt { .. } => return true,
@@ -475,6 +475,7 @@ fn scratch_dead_after(ops: &[MachOp], start: usize, r: u8, ri: &RegInfo) -> bool
             MachOp::Label(_)
             | MachOp::Jmp { .. }
             | MachOp::Jcc { .. }
+            | MachOp::SetCC { .. }
             | MachOp::Trap
             | MachOp::GrowStack { .. }
             | MachOp::FrameEnter { .. }
@@ -498,14 +499,22 @@ fn scratch_dead_after(ops: &[MachOp], start: usize, r: u8, ri: &RegInfo) -> bool
 }
 
 /// Match a `(And t, mask; [CmpRI t, val;] Jcc Ne)` guard suffix starting at `ops[idx]`.
-/// Returns `Some((suffix_len, mask, val))` where `suffix_len` is 2 (no CmpRI, val == 0) or 3.
-fn match_mask_ne_suffix(ops: &[MachOp], idx: usize, t: u8) -> Option<(usize, i32, i32)> {
+/// Returns `Some((suffix_len, mask, val))` where `suffix_len` is 2 (no `CmpRI`, `val == 0`,
+/// x86-64 only) or 3. Requires `mask > 0 && val >= 0 && (val & !mask) == 0` so negative
+/// sign-extended masks and unsatisfiable guards (`val` has bits outside `mask`) are never
+/// matched or eliminated.
+fn match_mask_ne_suffix(
+    ops: &[MachOp],
+    idx: usize,
+    t: u8,
+    target: Target,
+) -> Option<(usize, i32, i32)> {
     let mask = match ops.get(idx) {
         Some(MachOp::AluRI {
             op: AluOp::And,
             dst,
             imm,
-        }) if *dst == t && *imm != 0 => *imm,
+        }) if *dst == t && *imm > 0 => *imm,
         _ => return None,
     };
     match (ops.get(idx + 1), ops.get(idx + 2)) {
@@ -514,13 +523,13 @@ fn match_mask_ne_suffix(ops: &[MachOp], idx: usize, t: u8) -> Option<(usize, i32
             Some(MachOp::Jcc {
                 cond: Cond::Ne, ..
             }),
-        ) if *a == t => Some((3, mask, *imm)),
+        ) if *a == t && *imm >= 0 && (*imm & !mask) == 0 => Some((3, mask, *imm)),
         (
             Some(MachOp::Jcc {
                 cond: Cond::Ne, ..
             }),
             _,
-        ) => Some((2, mask, 0)),
+        ) if target == Target::LinuxX86_64 => Some((2, mask, 0)),
         _ => None,
     }
 }
@@ -552,9 +561,9 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                     && *src_r != *t
                     && *src_r < FPR_BASE
                     && trackable_gpr[*src_r as usize]
-                    && match_mask_ne_suffix(ops, i + 1, *t).is_some() =>
+                    && match_mask_ne_suffix(ops, i + 1, *t, target).is_some() =>
             {
-                let (slen, mask, val) = match_mask_ne_suffix(ops, i + 1, *t).unwrap();
+                let (slen, mask, val) = match_mask_ne_suffix(ops, i + 1, *t, target).unwrap();
                 let total = 1 + slen;
                 let ru = *src_r as usize;
                 let masked_val = val & mask;
@@ -597,9 +606,9 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                 && *src_r != *t
                 && *src_r < FPR_BASE
                 && trackable_gpr[*src_r as usize]
-                && match_mask_ne_suffix(ops, i + 1, *t).is_some() =>
+                && match_mask_ne_suffix(ops, i + 1, *t, target).is_some() =>
             {
-                let (slen, mask, val) = match_mask_ne_suffix(ops, i + 1, *t).unwrap();
+                let (slen, mask, val) = match_mask_ne_suffix(ops, i + 1, *t, target).unwrap();
                 let total = 1 + slen;
                 let ru = *src_r as usize;
                 let masked_val = val & mask;
@@ -1616,5 +1625,80 @@ mod tests {
         let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
         assert_eq!(out.iter().filter(|op| matches!(op, MachOp::Store { .. })).count(), 1);
         assert_eq!(out.iter().filter(|op| matches!(op, MachOp::FrameExit { .. })).count(), 1);
+    }
+
+    #[test]
+    fn impossible_guard_val_outside_mask_is_never_eliminated() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let r = ri.args[0];
+        let t = ri.s0;
+        // First guard establishes (r & 0x3) == 0x3.
+        // Second guard tests (r & 0x3) == 0x7, which is always false (0x7 has bit 2 outside 0x3)
+        // and MUST NOT be eliminated!
+        let ops = vec![
+            MachOp::MovRR { dst: t, src: r },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x3 },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::MovRR { dst: t, src: r },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x7 },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::Ret,
+        ];
+        let mut tables = Vec::new();
+        let mut nl = 2;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
+        assert_eq!(out.iter().filter(|op| matches!(op, MachOp::Jcc { .. })).count(), 2);
+        assert!(out.iter().any(|op| matches!(op, MachOp::CmpRI { imm: 0x7, .. })));
+    }
+
+    #[test]
+    fn guard_followed_by_setcc_or_frame_exit_tailjmpind_is_not_eliminated() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let r = ri.args[0];
+        let t = ri.s0;
+
+        // Case A: duplicate guard followed immediately by SetCC (reads flags).
+        let ops_setcc = vec![
+            MachOp::MovRR { dst: t, src: r },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x2 },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::MovRR { dst: t, src: r },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x2 },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::SetCC { cond: Cond::Eq, dst: ri.rets[0] },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::Ret,
+        ];
+        let mut tables = Vec::new();
+        let mut nl = 2;
+        let out_setcc = run(&ops_setcc, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
+        assert_eq!(out_setcc.iter().filter(|op| matches!(op, MachOp::Jcc { .. })).count(), 2);
+
+        // Case B: duplicate guard followed by FrameExit + TailJmpInd { reg: t } (reads t).
+        let ops_tailind = vec![
+            MachOp::MovRR { dst: t, src: r },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x2 },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::MovRR { dst: t, src: r },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x2 },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::TailJmpInd { reg: t },
+            MachOp::Label(1),
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+        ];
+        let mut nl2 = 2;
+        let out_tailind = run(&ops_tailind, &mut tables, &mut nl2, &ri, Target::LinuxX86_64);
+        assert_eq!(out_tailind.iter().filter(|op| matches!(op, MachOp::Jcc { .. })).count(), 2);
     }
 }
