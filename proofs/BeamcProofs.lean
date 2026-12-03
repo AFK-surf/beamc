@@ -103,3 +103,5 @@ import BeamcProofs.Opt.Extracted.BsmRefinement
 import BeamcProofs.Opt.Extracted.EscapeLastSend
 import BeamcProofs.Opt.Extracted.EscapeRefinement
 import BeamcProofs.Opt.Extracted.EscapeSanitizeSound
+import BeamcProofs.Opt.Extracted.CanonCmpsRefinement
+import BeamcProofs.Opt.Extracted.LocalFixpointRefinement
