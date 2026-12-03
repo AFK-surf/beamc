@@ -20,8 +20,7 @@ structure ReferenceTransferInput (code : ReferenceFunctionCode program f base)
     (runtime : Runtime World) (fi : Usize) (p : ssa.SsaProgram) : Prop where
   small : ∀ {row column : Nat} {block : ssa.SsaBlock} {dst : ssa.ValId} {n : I64}, f.blocks.val[row]? = some block →
     block.instrs.val[column]? = some (.ConstSmall dst n) →
-    (f.val_types.val[dst.val]? = some .Term ∨ f.val_types.val[dst.val]? = some .I64) ∧
-      ∃ word, abi.encode_small n = ok (some word)
+    f.val_types.val[dst.val]? = some .Term ∨ f.val_types.val[dst.val]? = some .I64
   checked : ∀ {row column : Nat} {block : ssa.SsaBlock} {dst lhs rhs : ssa.ValId}
     {op : I64Op} {exit : ssa.BlockId} {value : FullVal}, f.blocks.val[row]? = some block →
     block.instrs.val[column]? = some (arithmeticInstruction op dst lhs rhs (some exit)) →
@@ -106,9 +105,9 @@ private theorem reference_instruction_transfer {initial : opt.facts.Facts}
   intro cursor instruction table out definitions visited known returns atInstruction atFacts run defines
   cases instruction with
   | ConstSmall dst number =>
-    obtain ⟨typed, word, encoded⟩ := valid.small atRow atInstruction
+    have typed := valid.small atRow atInstruction
     exact @transfer_const_small _ fi _ _ _ _ _ _ _ _ defines run (fun _ seen =>
-      reference_transfer_const_small checked fit atRow atInstruction typed encoded seen)
+      reference_transfer_const_small checked fit atRow atInstruction typed seen)
   | ConstAtom dst atom =>
     exact @transfer_const_atom _ fi _ _ _ _ _ _ _ _ defines run (fun _ seen =>
       reference_transfer_const_atom checked fit atRow atInstruction seen)

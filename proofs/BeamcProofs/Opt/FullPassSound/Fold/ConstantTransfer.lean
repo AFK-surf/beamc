@@ -35,22 +35,18 @@ theorem singleton_transfer_facts {realized : Nat → Nat → FullVal → Prop} {
     simp at selected
 
 /-- Relate the extracted ConstSmall transfer to its actual boxed or raw
-reference constant. The permitted types and encoding are the production
-well-formedness checks for this instruction. -/
+reference constant. Production well-formedness selects either a boxed
+integer or a signed 64-bit word. -/
 theorem const_small_fact {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
-    {link : CoreToFullSsa.Link} {dst : ssa.ValId} {n : I64} {word : U64} {body : Block}
+    {link : CoreToFullSsa.Link} {dst : ssa.ValId} {n : I64} {body : Block}
     (typed : f.val_types.val[dst.val]? = some .Term ∨ f.val_types.val[dst.val]? = some .I64)
-    (encoded : abi.encode_small n = ok (some word))
     (compiled : CoreToFullSsa.instr f base entry (.ConstSmall dst n) link = some body) :
     ∃ value, body = .prim ⟨.move, [.constant value], [slot entry dst], none⟩ ∧
       gamma (.SmallInt n n) (factValue value) := by
   rcases typed with term | raw
   · rw [CoreToFullSsa.instr_term_small term] at compiled
     exact ⟨.int n.val, (Option.some.inj compiled).symm, le_refl _, le_refl _⟩
-  · have bounds : -(2 ^ 63 : Int) ≤ n.val ∧ n.val < 2 ^ 63 := by
-      have range := small_literal_fits encoded
-      unfold fixMin fixMax at range
-      omega
+  · have bounds : -(2 ^ 63 : Int) ≤ n.val ∧ n.val < 2 ^ 63 := by scalar_tac
     have norm := Int64.toInt_ofInt_of_le bounds.1 bounds.2
     have exactCode : CoreToFullSsa.instr f base entry (.ConstSmall dst n) link =
         some (.prim ⟨.move, [.constant (.i64 (Int64.ofInt n.val))], [slot entry dst], none⟩) := by
