@@ -74,7 +74,7 @@ For the sysroot, specify `--sysroot DIR`, `BEAMC_SYSROOT_<TARGET>`, or
 | --- | --- |
 | Linux | Clang plus `ld.lld`, or `zig cc` for GNU Linux. Use a glibc sysroot with the target startup objects, libraries, and compiler support files. |
 | macOS arm64 | `ld64.lld` with an Apple macOS SDK on a foreign host. The link includes a macOS deployment version and an ad-hoc signature. |
-| OpenBSD | `ld.lld` on a foreign host. Extract `usr/lib` from the matching architecture and release's verified OpenBSD base and comp sets. Include `crt0.o`, `crtbegin.o`, `crtend.o`, `libcompiler_rt.a`, and the versioned `libc`, `libm`, `libpthread`, and `libc++abi` DSOs. |
+| OpenBSD | OpenBSD's `ld.lld` or LLVM LLD 23+ on a foreign host. Extract `usr/lib` from the matching architecture and release's verified OpenBSD base and comp sets. Include `crt0.o`, `crtbegin.o`, `crtend.o`, `libcompiler_rt.a`, and the versioned `libc`, `libm`, `libpthread`, and `libc++abi` DSOs. |
 
 The native default is `cc`. Override the linker with `--linker PATH`,
 `BEAMC_LINKER_<TARGET>`, or `BEAMC_CC`, in that order. An explicit wrapper
@@ -86,6 +86,13 @@ for these libraries. `--pack-relative-relocs` is available for Linux targets.
 OpenBSD charges writable anonymous stack reservations to `RLIMIT_DATA`.
 Compiled processes reserve 1 MiB each and the standalone init process
 reserves 64 MiB. Slabs containing more than one stack are limited to 16 MiB.
+
+OpenBSD executables use `-z nobtcfi` to emit `PT_OPENBSD_NOBTCFI`. This
+disables branch-target enforcement for the generated process and preserves
+W^X. Enabling hardware BTI on arm64 or IBT on amd64 requires the encoder to
+emit landing instructions at indirect branch targets. Older generic LLD
+releases such as 19 ignore the flag. Use a supported linker, such as the
+`ld.lld` shipped with Rust 1.100, via `--linker` or `PATH`.
 
 ## Verify on the target
 

@@ -361,6 +361,8 @@ fn make_command<T>(
                 "--eh-frame-hdr",
                 "-z",
                 "now",
+                "-z",
+                "nobtcfi",
                 "-e",
                 "__start",
                 "--dynamic-linker",
@@ -409,7 +411,7 @@ fn make_command<T>(
             }
         }
         OperatingSystem::OpenBsd if !direct => {
-            cmd.args(["-lpthread", "-lm", "-lc++abi"]);
+            cmd.args(["-lpthread", "-lm", "-lc++abi", "-Wl,-z,nobtcfi"]);
         }
         OperatingSystem::OpenBsd => {
             cmd.args(openbsd_tail);
@@ -468,13 +470,21 @@ pub fn link_with_config<T: Into<BuildTarget> + Copy>(
     let out = cmd
         .output()
         .map_err(|e| format!("failed to spawn linker {cmd:?}: {e}"))?;
+    let target = opts.target.into();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if target.os() == OperatingSystem::OpenBsd && stderr.contains("unknown -z value: nobtcfi") {
+        return Err(format!(
+            "linker for {target} lacks -z nobtcfi support: use OpenBSD's ld.lld or LLVM LLD 23+ \
+             (override with --linker PATH)"
+        ));
+    }
     if !out.status.success() {
         return Err(format!(
             "linker failed ({}) for {}: {cmd:?}\n{}{}",
             out.status,
-            opts.target.into(),
+            target,
             String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+            stderr
         ));
     }
     Ok(())
@@ -583,6 +593,14 @@ mod tests {
                 assert_eq!(
                     args.contains(&"-Wl,-z,now"),
                     host.os() == OperatingSystem::OpenBsd && target.is_linux()
+                );
+                assert_eq!(
+                    args.windows(2).any(|w| w == ["-z", "nobtcfi"]),
+                    target.os() == OperatingSystem::OpenBsd && !native
+                );
+                assert_eq!(
+                    args.contains(&"-Wl,-z,nobtcfi"),
+                    target.os() == OperatingSystem::OpenBsd && native
                 );
                 assert_eq!(
                     cmd.get_program(),
