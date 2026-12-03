@@ -22,7 +22,8 @@ use beamc_core::abi_names::tables::{
     TableHeader, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_PACKED_REFLECTION, CODE_EXPORT_REFLECTION,
     CODE_OFFSET_TABLE, COMPACT_PCLN,
     ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE, PACKED_PCLN, PAGED_PCLN,
-    PACKED_ATOMS, PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS, PROGRAM_DESC_MAGIC_PACKED_STARTUP,
+    COMPACT_STACK_MAPS, PACKED_ATOMS, PACKED_STACK_MAPS, PROGRAM_DESC_MAGIC_DELTA_PCLN,
+    PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS, PROGRAM_DESC_MAGIC_PACKED_STARTUP,
     PROGRAM_DESC_MAGIC_PAGED_PCLN, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
 use core::mem::{offset_of, size_of};
@@ -210,13 +211,15 @@ pub unsafe fn read_atoms(t: usize) -> Vec<String> {
 /// literal destination must be writable and unused until this function publishes it.
 pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     use beamc_core::abi_names::PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS;
-    let packed_stack_maps = d.magic == PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS;
-    let packed_startup = packed_stack_maps || d.magic == PROGRAM_DESC_MAGIC_PACKED_STARTUP;
+    let delta_pcln = d.magic == PROGRAM_DESC_MAGIC_DELTA_PCLN;
+    let packed_startup = delta_pcln
+        || matches!(d.magic, PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS | PROGRAM_DESC_MAGIC_PACKED_STARTUP);
     let paged_pcln = packed_startup || d.magic == PROGRAM_DESC_MAGIC_PAGED_PCLN;
     if !matches!(
         d.magic,
         PROGRAM_DESC_MAGIC | PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS | PROGRAM_DESC_MAGIC_PAGED_PCLN
             | PROGRAM_DESC_MAGIC_PACKED_STARTUP | PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
+            | PROGRAM_DESC_MAGIC_DELTA_PCLN
     ) {
         return Err(RegisterError("bad beamc_program_desc magic".into()));
     }
@@ -224,11 +227,15 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     let line_flags = COMPACT_PCLN | PAGED_PCLN;
     let flags = (*pcln_header).extra & line_flags;
     let packed_pcln = paged_pcln && flags == PACKED_PCLN;
-    if !packed_pcln && paged_pcln != (flags == line_flags) {
+    if !packed_pcln && (delta_pcln || paged_pcln != (flags == line_flags)) {
         return Err(RegisterError("line table does not match the program descriptor version".into()));
     }
+    let stackmap_header = d.stackmap_table as *const TableHeader;
+    let packed_stack_maps = d.magic == PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
+        || (delta_pcln
+            && (*stackmap_header).extra & (COMPACT_STACK_MAPS | PACKED_STACK_MAPS) == PACKED_STACK_MAPS);
     let stack_maps = crate::stackmap::StaticStackMaps::from_raw(
-        d.stackmap_table as *const TableHeader, packed_stack_maps,
+        stackmap_header, packed_stack_maps,
     ).ok_or_else(|| RegisterError("stack map table does not match the program descriptor version".into()))?;
     // 1. Atoms: program ids are global ids.
     if packed_startup && rd32(d.atom_table + offset_of!(TableHeader, extra)) == PACKED_ATOMS {
@@ -287,7 +294,7 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     // 4. Code module: stack maps, line info and the compact module inventory.
     let (pcln, modules) = if packed_pcln {
         let (lines, modules) =
-            crate::pcln::read_packed(pcln_header).map_err(|error| RegisterError(error.into()))?;
+            crate::pcln::read_packed(pcln_header, delta_pcln).map_err(|error| RegisterError(error.into()))?;
         (gc::PclnTable::Packed(lines), Cow::Borrowed(modules))
     } else if (*pcln_header).extra & COMPACT_PCLN != 0 {
         let (pcln, modules) = crate::pcln::read_compact(pcln_header, paged_pcln)

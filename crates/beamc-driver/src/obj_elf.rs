@@ -7,6 +7,7 @@
 use crate::obj_literals::LiteralStream;
 use crate::obj_pcln::PackedPcln;
 use crate::obj_stackmap::{SharedStackRoots, metadata_descriptor};
+use crate::obj_startup::write_metadata_version;
 use beamc_core::encode::{CompiledProgram, RelocKind, Relocation, SymSection};
 use beamc_core::Target;
 
@@ -222,7 +223,7 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     let level = crate::standalone_metadata_compression(metadata.is_some());
     let literal_stream = LiteralStream::compress(p, level);
     let stream = literal_stream.as_ref();
-    let packed_pcln = PackedPcln::compress(p, level);
+    let packed_pcln = PackedPcln::compress(p, level, metadata.is_some());
     let pcln = packed_pcln.as_ref();
     let shared_roots = metadata.and_then(|descriptor| SharedStackRoots::encode(p, descriptor));
     let stack = shared_roots.as_ref();
@@ -369,9 +370,7 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     align(&mut out, 8);
     let off_relro = out.len();
     LiteralStream::write_relro(stream, &p.relro, &mut out);
-    if let Some((table, descriptor)) = stack.zip(metadata) {
-        table.write_descriptor_version(descriptor, &mut out[off_relro..]);
-    }
+    write_metadata_version(metadata, pcln, stack, &mut out[off_relro..]);
     align(&mut out, 8);
     let off_rela_text = out.len();
     out.extend_from_slice(&rela_text);

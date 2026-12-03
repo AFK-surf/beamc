@@ -202,7 +202,7 @@ fn packed_index(
 }
 
 #[inline]
-fn read_uleb128(bytes: &mut &[u8]) -> Option<u32> {
+pub(crate) fn read_uleb128(bytes: &mut &[u8]) -> Option<u32> {
     let (first, tail) = bytes.split_first()?;
     *bytes = tail;
     if *first < 128 {
