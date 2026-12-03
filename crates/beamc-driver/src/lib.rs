@@ -24,7 +24,9 @@ use std::sync::Mutex;
 
 use beamc_core::abi;
 use beamc_core::beam::{self, BeamModule};
-use beamc_core::encode::{CompiledProgram, DefinedSymbol, RelocKind, Relocation, SymSection};
+use beamc_core::encode::{
+    AssemblyOptions, CompiledProgram, DefinedSymbol, RelocKind, Relocation, SymSection,
+};
 use beamc_core::ssa::SsaProgram;
 use beamc_core::witness::{FuncRegAllocWitness, ProgramWitness};
 use beamc_core::{CompileError, Target};
@@ -117,12 +119,22 @@ pub fn compile_ssa_timed(
     witness: &ProgramWitness,
     t: &mut Timings,
 ) -> Result<CompiledProgram, CompileError> {
+    compile_ssa_timed_with_options(prog, target, witness, t, AssemblyOptions::default())
+}
+
+fn compile_ssa_timed_with_options(
+    prog: &SsaProgram,
+    target: Target,
+    witness: &ProgramWitness,
+    t: &mut Timings,
+    options: AssemblyOptions<'_>,
+) -> Result<CompiledProgram, CompileError> {
     let low = pipeline::lower_program_par(prog)?;
     t.mark("V4.lower_rt");
     let mach = pipeline::select_program_par(&low, target, &witness.regalloc)?;
     drop_in_background(low);
     t.mark("V5.mach");
-    let out = pipeline::encode_program_par(&mach, target)?;
+    let out = pipeline::encode_program_par_with_options(&mach, target, options)?;
     drop_in_background(mach);
     t.mark("V6.encode");
     Ok(out)
@@ -204,7 +216,27 @@ pub fn compile_beams_timed_with_mode(
     defer_on_load: bool,
     t: &mut Timings,
 ) -> Result<BuildOutput, CompileError> {
-    let (out, flushes) = compile_beams_deferred(raw, target, use_oracle, cache, defer_on_load, t)?;
+    compile_beams_timed_with_options(raw, target, use_oracle, cache, defer_on_load, true, t)
+}
+
+pub fn compile_beams_timed_with_options(
+    raw: &[&[u8]],
+    target: Target,
+    use_oracle: bool,
+    cache: Option<&cas::Cas>,
+    defer_on_load: bool,
+    emit_cabi_wrappers: bool,
+    t: &mut Timings,
+) -> Result<BuildOutput, CompileError> {
+    let (out, flushes) = compile_beams_deferred(
+        raw,
+        target,
+        use_oracle,
+        cache,
+        defer_on_load,
+        emit_cabi_wrappers,
+        t,
+    )?;
     for h in flushes {
         let _ = h.join();
     }
@@ -220,6 +252,7 @@ fn compile_beams_deferred(
     use_oracle: bool,
     cache: Option<&cas::Cas>,
     defer_on_load: bool,
+    emit_cabi_wrappers: bool,
     t: &mut Timings,
 ) -> Result<(BuildOutput, Vec<std::thread::JoinHandle<()>>), CompileError> {
     let mut v3s = V3CacheStats::default();
@@ -323,15 +356,21 @@ fn compile_beams_deferred(
         drop_in_background((beam, ssa));
         (o, w, 0, 0)
     };
+    let options = AssemblyOptions {
+        emit_cabi_wrappers,
+        reflection: Some(&reflection),
+    };
     let (mut program, backend) = match backend_packs {
         Some(h) => {
             let packs = h.join().expect("pack load panicked");
-            let r = backend_cache::compile_ssa_with_packs(&opt, target, &witness, &packs, t);
+            let r = backend_cache::compile_ssa_with_packs_and_options(
+                &opt, target, &witness, &packs, t, options,
+            );
             flushes.push(std::thread::spawn(move || packs.flush()));
             r?
         }
         None => (
-            compile_ssa_timed(&opt, target, &witness, t)?,
+            compile_ssa_timed_with_options(&opt, target, &witness, t, options)?,
             Default::default(),
         ),
     };
@@ -469,11 +508,27 @@ pub fn compile_beams_cas_timed(
     program_salt: &[u8],
     t: &mut Timings,
 ) -> Result<(Vec<u8>, CacheSummary), String> {
+    compile_beams_cas_timed_with_options(raw, target, use_oracle, cache, program_salt, true, t)
+}
+
+pub fn compile_beams_cas_timed_with_options(
+    raw: &[&[u8]],
+    target: Target,
+    use_oracle: bool,
+    cache: &cas::Cas,
+    program_salt: &[u8],
+    emit_cabi_wrappers: bool,
+    t: &mut Timings,
+) -> Result<(Vec<u8>, CacheSummary), String> {
     let keys: Vec<cas::CacheKey> = raw
         .iter()
         .map(|m| cas::module_key(target, m, b""))
         .collect();
-    let program_key = cas::program_key(target, &keys, program_salt);
+    // Output policy changes whole-program objects, but per-function code is shared.
+    let mut salt = Vec::with_capacity(1 + program_salt.len());
+    salt.push(u8::from(emit_cabi_wrappers));
+    salt.extend_from_slice(program_salt);
+    let program_key = cas::program_key(target, &keys, &salt);
     if let Some(bytes) = cache.get_checked(&program_key) {
         t.mark("cas.program_lookup");
         return Ok((
@@ -485,14 +540,15 @@ pub fn compile_beams_cas_timed(
         ));
     }
     t.mark("cas.program_lookup");
-    let (built, flushes) = compile_beams_deferred(raw, target, use_oracle, Some(cache), false, t)
-        .map_err(|e| {
-        if e.stage == "decode" || e.stage.starts_with("beam") {
-            format!("decode: {}", e.message)
-        } else {
-            format!("compile [{}]: {}", e.stage, e.message)
-        }
-    })?;
+    let (built, flushes) =
+        compile_beams_deferred(raw, target, use_oracle, Some(cache), false, emit_cabi_wrappers, t)
+            .map_err(|e| {
+                if e.stage == "decode" || e.stage.starts_with("beam") {
+                    format!("decode: {}", e.message)
+                } else {
+                    format!("compile [{}]: {}", e.stage, e.message)
+                }
+            })?;
     let (irc_hits, irc_misses, total_functions) =
         (built.irc_hits, built.irc_misses, built.ssa_functions);
     let bytes = write_object(&built.program)?;

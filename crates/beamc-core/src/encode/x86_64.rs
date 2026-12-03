@@ -998,6 +998,16 @@ pub(super) fn assemble_code(
     codes: Vec<FuncCode>,
     prims: super::PrimTable,
 ) -> Result<CompiledProgram, CompileError> {
+    assemble_code_with_entries(prog, codes, prims, true, None)
+}
+
+pub(super) fn assemble_code_with_entries(
+    prog: &PhysMachProgram,
+    codes: Vec<FuncCode>,
+    prims: super::PrimTable,
+    emit_cabi_wrappers: bool,
+    needed_xentries: Option<&[bool]>,
+) -> Result<CompiledProgram, CompileError> {
     let a = assemble_functions(codes, [0xCC, 0xCC, 0xCC, 0xCC]);
     let layouts = a.layouts;
     let metas = a.metas;
@@ -1014,7 +1024,7 @@ pub(super) fn assemble_code(
     let exp = super::export_index(prog.functions.len(), &prog.exports);
     let mut wrappers = Vec::new();
     i = 0;
-    while i < prog.functions.len() {
+    while emit_cabi_wrappers && i < prog.functions.len() {
         let f = &prog.functions[i];
         if exp[i] != u32::MAX && f.nparams <= 5 && f.nrets <= 6 {
             let (s, l) = encode_wrapper(&mut p, i, f);
@@ -1028,7 +1038,9 @@ pub(super) fn assemble_code(
     i = 0;
     while i < prog.functions.len() {
         let f = &prog.functions[i];
-        if (f.nparams as usize) < CTX_X_MAX_ARGS {
+        if (f.nparams as usize) < CTX_X_MAX_ARGS
+            && needed_xentries.is_none_or(|needed| needed[i])
+        {
             let (s, l) = encode_xentry(&mut p, i, f);
             xpos[i] = s;
             xentries.push((i, s, l));

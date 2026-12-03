@@ -1685,3 +1685,6 @@ fn table_uses_flags(program: &CompiledProgram, symbol: &str, flags: u32) -> bool
         })
         .is_some_and(|extra| u32::from_le_bytes(extra) & flags == flags)
 }
+
+mod entries;
+pub use entries::{assemble_program_with_options, AssemblyOptions};

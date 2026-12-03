@@ -1140,7 +1140,15 @@ pub fn encode_program_par(
     prog: &beamc_core::mach::PhysMachProgram,
     target: beamc_core::Target,
 ) -> Result<beamc_core::encode::CompiledProgram, CompileError> {
-    use beamc_core::encode::{assemble_program, encode_context, encode_function_code};
+    encode_program_par_with_options(prog, target, Default::default())
+}
+
+pub(crate) fn encode_program_par_with_options(
+    prog: &beamc_core::mach::PhysMachProgram,
+    target: beamc_core::Target,
+    options: beamc_core::encode::AssemblyOptions<'_>,
+) -> Result<beamc_core::encode::CompiledProgram, CompileError> {
+    use beamc_core::encode::{assemble_program_with_options, encode_context, encode_function_code};
     let ctx = encode_context(prog)?;
     let idx: Vec<usize> = (0..prog.functions.len()).collect();
     let coded = par_map(&idx, |_, &i| encode_function_code(prog, &ctx, i, target));
@@ -1148,5 +1156,5 @@ pub fn encode_program_par(
     for c in coded {
         codes.push(c?);
     }
-    assemble_program(prog, ctx, target, codes)
+    assemble_program_with_options(prog, ctx, target, codes, options)
 }

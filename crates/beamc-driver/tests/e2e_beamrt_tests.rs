@@ -837,6 +837,124 @@ fn e2e_beamc_cli_emits_standalone_executable() {
 }
 
 #[test]
+fn e2e_entry_stubs_preserve_indirect_calls_and_on_load() {
+    let dir = TempDir::new("entry-stubs");
+    let exe = dir.join("entry_stubs");
+    let fixture = e2e_fixture("entry_stubs.beam");
+    let out = Command::new(env!("CARGO_BIN_EXE_beamc"))
+        .args(["--emit", "exe", "--keep-symbols", "--no-opt", "--runtime"])
+        .arg(libbeamrt())
+        .arg("-o")
+        .arg(&exe)
+        .arg(&fixture)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(lines(&run_exe(&exe, &[])), &["loaded", "ok"]);
+
+    let object = std::fs::read(exe.with_extension("beamc.o")).unwrap();
+    let wrapper = b"beamc_cabi__entry_5fstubs__main__0\0";
+    assert!(!object.windows(wrapper.len()).any(|w| w == wrapper));
+}
+
+#[test]
+fn e2e_link_extra_can_reference_cabi_wrapper() {
+    let dir = TempDir::new("entry-stub-c-harness");
+    let source = dir.join("harness.c");
+    let object = dir.join("harness.o");
+    let exe = dir.join("harness");
+    std::fs::write(
+        &source,
+        r#"#include <stdint.h>
+extern uint64_t beamc_cabi__entry_5fstubs__answer__1(void *, uint64_t);
+static uint64_t (*volatile wrapper)(void *, uint64_t) = beamc_cabi__entry_5fstubs__answer__1;
+int main(void) { return wrapper == 0; }
+"#,
+    )
+    .unwrap();
+    let cc = Command::new("cc")
+        .arg("-c")
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+    let beamc = Command::new(env!("CARGO_BIN_EXE_beamc"))
+        .args(["--emit", "exe", "--no-opt", "--link-extra"])
+        .arg(&object)
+        .arg("--runtime")
+        .arg(libbeamrt())
+        .arg("-o")
+        .arg(&exe)
+        .arg(e2e_fixture("entry_stubs.beam"))
+        .output()
+        .unwrap();
+    assert!(beamc.status.success(), "{}", String::from_utf8_lossy(&beamc.stderr));
+    assert!(run_exe(&exe, &[]).is_empty());
+}
+
+#[test]
+fn entry_stub_modes_share_function_cache_with_distinct_program_objects() {
+    use beamc_core::Target;
+    use beamc_driver::{
+        compile_beams_cas_timed_with_options, compile_beams_timed_with_options, Timings,
+    };
+
+    let dir = TempDir::new("cached-entry-stubs");
+    let cas = Cas::open(dir.path()).unwrap();
+    let beam = std::fs::read(e2e_fixture("entry_stubs.beam")).unwrap();
+    let raw = &[beam.as_slice()];
+    for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+        for wrappers in [true, false] {
+            let program = compile_beams_timed_with_options(
+                raw, target, false, None, false, wrappers, &mut Timings::default(),
+            )
+            .unwrap()
+            .program;
+            let find = |name: &str| {
+                program
+                    .funcs
+                    .iter()
+                    .find(|f| program.atom_table[f.fun_atom as usize] == name)
+                    .unwrap_or_else(|| panic!("missing {name}"))
+            };
+            assert_eq!(find("indirect_sum").xentry, 0);
+            assert_ne!(find("boot").xentry, 0);
+            assert!(find("boot").cabi_symbol.is_none());
+            assert_ne!(find("answer").xentry, 0);
+            assert_eq!(find("answer").cabi_symbol.is_some(), wrappers);
+            assert!(program.funcs.iter().any(|f| {
+                program.atom_table[f.fun_atom as usize].starts_with("-capture/1-fun-")
+                    && f.xentry != 0
+            }));
+
+            let warm = compile_beams_timed_with_options(
+                raw, target, false, Some(&cas), false, wrappers, &mut Timings::default(),
+            )
+            .unwrap();
+            assert_eq!(warm.program, program);
+            if !wrappers {
+                assert!(warm.backend.functions > 0);
+                assert_eq!(warm.backend.code_hits, warm.backend.functions);
+            }
+            let cached = || {
+                compile_beams_cas_timed_with_options(
+                    raw, target, false, &cas, b"entry-stubs", wrappers, &mut Timings::default(),
+                )
+                .unwrap()
+            };
+            let (bytes, miss) = cached();
+            assert!(!miss.program_hit);
+            assert_eq!(bytes, write_object(&program).unwrap());
+            let (again, hit) = cached();
+            assert!(hit.program_hit);
+            assert_eq!(again, bytes);
+        }
+    }
+}
+
+#[test]
 fn e2e_uncaught_exception_exits_nonzero_with_reason() {
     // `arith:fib(a)` fails in a guard-less clause chain: function_clause, uncaught.
     let beams = [repo_fixture("arith.beam"), e2e_fixture("e2e_crash.beam")];
