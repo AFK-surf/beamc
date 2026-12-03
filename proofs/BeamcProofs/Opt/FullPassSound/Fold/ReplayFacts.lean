@@ -171,7 +171,10 @@ theorem FoldReplayFacts.rules {runtime : Runtime World} {lowered : LinkedFold ru
         simpa only [lowered.code.originalLink] using sourceCode
       have guard : ∃ checked, (checked = old ∨ ClearedOverflow fi final old checked) ∧
           MaterializationGuard lowered.edit.updated fi final checked := by
-        obtain ⟨replacement, evaluated, produced⟩ := lowered.linked_rule rewrite targetCode
+        rcases lowered.linked_rule rewrite with ⟨replacement, evaluated, produced⟩ | inlined
+        swap
+        · obtain ⟨_, _, _, _, _, _, _, rfl, _, _, _⟩ := inline_bif_shape inlined
+          cases definition
         cases replacement with
         | none =>
           change new = old at produced

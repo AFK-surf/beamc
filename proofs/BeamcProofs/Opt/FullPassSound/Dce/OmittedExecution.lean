@@ -72,6 +72,15 @@ private theorem omitted_primitive_shape {f : ssa.SsaFunction} {base : Nat} {entr
     apply omitted
     left
     simp [opt.rewrite.removable_with_types, opt.ir.is_pure]
+  case' Prim dsts op args fail =>
+    cases fail
+    case some exit =>
+      exact False.elim (omitted (.inl (by simp [opt.rewrite.removable_with_types, opt.ir.is_pure])))
+    case' none => cases op
+    case Bif intrinsic modAtom funAtom =>
+      exact False.elim (omitted (.inl (by
+        simp [opt.rewrite.removable_with_types, opt.ir.is_pure, opt.ir.is_pure_prim])))
+    all_goals dsimp (config := {failIfUnchanged := false}) only at lowered
   all_goals
     try first
       | unfoldReference arith at lowered

@@ -148,6 +148,7 @@ theorem lower_instruction_substitution {f : ssa.SsaFunction} {base : Nat}
   case' CallBif _ _ _ _ exit => cases exit
   case' CallFun _ _ _ exit => cases exit
   case' CallApply _ _ _ _ exit => cases exit
+  case' Prim _ _ _ exit => cases exit
   all_goals
     repeat' first
       | obtain ⟨_, changed, rewrite⟩ := rewrite
@@ -212,11 +213,14 @@ theorem lower_instruction_substitution {f : ssa.SsaFunction} {base : Nat}
     repeat' first
       | split <;> simp_all (config := {failIfUnchanged := false}) only [
           map_option_bind, Option.map_some, Option.map_none, rewrite_ordinary_operation,
-          List.map_cons, List.map_nil, aliasesOperand, rewriteReferenceOperand]
+          rewrite_primitive, rewrite_control, List.map_cons, List.map_nil, aliasesOperand, rewriteReferenceOperand]
+  all_goals
+    simpPrivate BeamcProofs.Opt.FullPassSound.Layout BeamcProofs.Opt.FullPassSound rewriteControl
+  all_goals simp_all (config := {failIfUnchanged := false}) only []
   all_goals
     generalize Extracted.CoreToFullSsa.intComparison _ (valueTypeImpl _ _) = selected
-    cases selected <;> simp_all only [Option.map_some, Option.map_none, rewrite_ordinary_operation,
-      List.map_cons, List.map_nil, rewriteReferenceOperand]
+    cases selected <;> simp_all (config := {failIfUnchanged := false}) only [Option.map_some,
+      Option.map_none, rewrite_ordinary_operation, List.map_cons, List.map_nil, rewriteReferenceOperand]
 
 
 private theorem bind_option_map (value : Option α) (f : α → β) (cont : β → Option γ) :
@@ -610,6 +614,7 @@ theorem ReferenceLinkRelocation.instructionWithExits {layout : PcLayout} {source
   case' CallBif _ _ _ _ exit => cases exit
   case' CallFun _ _ _ exit => cases exit
   case' CallApply _ _ _ _ exit => cases exit
+  case' Prim _ _ _ exit => cases exit
   all_goals try rfl
   all_goals simp (config := {failIfUnchanged := false}) only [mapInstructionExits, Option.map_none]
   all_goals simp only [Extracted.CoreToFullSsa.instr]
@@ -657,11 +662,16 @@ theorem ReferenceLinkRelocation.instructionWithExits {layout : PcLayout} {source
     rw [map_option_bind]
     simp only [Option.map_some, rewriteInstructionExits_operation, Option.map_none]
   all_goals repeat' (split <;> simp_all (config := {failIfUnchanged := false}) only [
-    map_option_bind, Option.map_some, Option.map_none, rewriteInstructionExits_operation])
+    map_option_bind, Option.map_some, Option.map_none, rewriteInstructionExits_operation,
+    rewriteInstructionExits_prim, rewriteInstructionExits_control])
+  all_goals
+    simpPrivate BeamcProofs.Opt.FullPassSound.Layout BeamcProofs.Opt.FullPassSound rewriteControl
+  all_goals simp_all (config := {failIfUnchanged := false}) only [List.map_id]
   all_goals try rfl
   all_goals
     generalize Extracted.CoreToFullSsa.intComparison _ (valueTypeImpl _ _) = selected
-    cases selected <;> simp only [Option.map_some, Option.map_none, rewriteInstructionExits_operation]
+    cases selected <;> simp (config := {failIfUnchanged := false}) only [Option.map_some,
+      Option.map_none, rewriteInstructionExits_operation]
 
 /-- Reference instruction lowering preserves the linked operation while
 relocating its failure continuation and any direct local callee. -/
@@ -746,6 +756,7 @@ theorem successful_instruction_continuation {f : ssa.SsaFunction}
   case' CallBif _ _ _ _ edge => cases edge
   case' CallApply _ _ _ _ edge => cases edge
   case' CallFun _ _ _ edge => cases edge
+  case' Prim _ _ _ edge => cases edge
   all_goals try exact ⟨none, rfl⟩
   all_goals
     simp only [Extracted.CoreToFullSsa.instr, edgeOf] at lowered ⊢

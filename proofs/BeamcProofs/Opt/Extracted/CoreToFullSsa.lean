@@ -300,10 +300,17 @@ def instr (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId) :
       (intComparison false (valueType f dst)).map
         (fun op => operation entry op dst [operand entry lhs, operand entry rhs])
     else none
-  | .Prim dsts op args fail, _ => do
-    let translated ← prim op
-    let exit ← continuation f base fail
-    return .prim ⟨translated, args.val.map (operand entry), dsts.val.map (slot entry), exit⟩
+  | .Prim dsts op args fail, _ =>
+    match op, fail with
+    | .Bif _ modAtom funAtom, none =>
+      match dsts.val with
+      | [dst] => some (.control (.callImport modAtom.val funAtom.val (args.val.map (operand entry))
+          (.keep (slot entry dst))))
+      | _ => none
+    | _, _ => do
+      let translated ← prim op
+      let exit ← continuation f base fail
+      return .prim ⟨translated, args.val.map (operand entry), dsts.val.map (slot entry), exit⟩
   | .CallDirect dsts id args none, link =>
     (directCall f.mod_atom.val entry link id args.val (.keepMany (dsts.val.map (slot entry)))).map
       Block.control

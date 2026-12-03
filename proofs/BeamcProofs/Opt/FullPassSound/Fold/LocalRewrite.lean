@@ -40,19 +40,18 @@ theorem LinkedFold.relocation (lowered : LinkedFold run source target) :
   · rw [lowered.linked.closureRelocation]
     exact lowered.edit.pcLayout.closure_signatures _
 
-/-- Successful linked reference lowering excludes the currently unsupported
-inlined BIF form. The other production rule runs on the original value types. -/
+/-- The production Fold rule runs on the original value types. An inlined
+BIF keeps its exact import and is left alone by the constant folder. -/
 theorem LinkedFold.linked_rule (lowered : LinkedFold run source target)
-    {old new : ssa.SsaInstr} {actual : Block}
-    (changeAt : FoldedInstruction input.atom_table.deref final fi run.original old new)
-    (translated : CoreToFullSsa.instr lowered.edit.updated lowered.edit.referenceBase
-      lowered.code.original.entry.params.val new (CoreToFullSsa.programLink output) = some actual) :
-    ∃ folded,
-      opt.fold.fold_instr lowered.edit.updated fi final old = ok folded ∧ new = folded.getD old := by
+    {old new : ssa.SsaInstr}
+    (changeAt : FoldedInstruction input.atom_table.deref final fi run.original old new) :
+    (∃ folded,
+      opt.fold.fold_instr lowered.edit.updated fi final old = ok folded ∧ new = folded.getD old) ∨
+      opt.fold.inline_bif input.atom_table.deref old = ok (some new) := by
   obtain ⟨intrinsic, folded, ranInline, ranFold, result⟩ := changeAt
   cases intrinsic with
   | none =>
-    refine ⟨folded, ?_, result⟩
+    refine .inl ⟨folded, ?_, result⟩
     have same : lowered.edit.updated.val_types = run.original.val_types := by
       rw [← lowered.original]
       exact lowered.relocation.valueTypes
@@ -64,8 +63,7 @@ theorem LinkedFold.linked_rule (lowered : LinkedFold run source target)
     have unchanged : folded = none := (Result.ok_injective ranFold).symm
     subst folded
     change new = replacement at result
-    rw [result, inline_bif_requires_reference_support ranInline] at translated
-    contradiction
+    exact .inr (result.symm ▸ ranInline)
 
 theorem LinkedFold.unchanged_instruction (lowered : LinkedFold run source target)
     {old : ssa.SsaInstr} {before after : Block}

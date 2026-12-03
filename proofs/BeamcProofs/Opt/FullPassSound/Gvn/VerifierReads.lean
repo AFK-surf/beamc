@@ -153,7 +153,7 @@ theorem lowered_instruction_read_slots {f : ssa.SsaFunction} {base : Nat} {entry
         cases equal
         try simplifyLoweredGoal operation
   all_goals
-    simp (config := {failIfUnchanged := false}) [blockOperands, controlOperands, verifierInstructionUses,
+    simp_all (config := {failIfUnchanged := false}) [blockOperands, controlOperands, verifierInstructionUses,
       reference_operands_slots, operand, operandSlots]
 
 

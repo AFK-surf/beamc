@@ -41,14 +41,16 @@ theorem fold_instr_prim_unchanged (fn : ssa.SsaFunction) (fi : Usize) (facts : o
     opt.fold.fold_instr fn fi facts (.Prim destinations primitive args failure) = ok none := by
   simp [opt.fold.fold_instr, opt.fold.without_overflow, opt.fold.materialize_constant, bind_ok]
 
-/-- On this version of the reference bridge, successful target lowering rules
-out a materialized BIF primitive. -/
-theorem inline_bif_requires_reference_support {atoms : Slice String}
+/-- The produced singleton BIF primitive lowers to the original import,
+including its argument order and saved result slot. -/
+theorem inline_bif_reference_lowering {atoms : Slice String}
     {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {resolve : Link}
     {source target : ssa.SsaInstr}
     (run : opt.fold.inline_bif atoms source = ok (some target)) :
-    instr f base entry target resolve = none := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩ := inline_bif_shape run
-  rfl
+    instr f base entry target resolve = instr f base entry source resolve := by
+  obtain ⟨_, _, _, _, failure, _, _, rfl, _, singleton, rfl⟩ := inline_bif_shape run
+  cases failure
+  · simp only [instr, singleton]
+  · rfl
 
 end BeamcProofs.Opt.FullPassSound.Fold

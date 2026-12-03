@@ -82,16 +82,61 @@ def FloatTestOperandIsBoxed (code : ReferenceFunctionCode program f base) (runti
       (operand code.entry.params.val src).read before.frame.regs = some input →
       ∃ bits, input = .floatBits bits
 
+/-- The return classes relied upon by production `prim_fact` for intrinsic
+BIFs. The other intrinsic tags yield `Any`. -/
+def BifFactResult (intrinsic : ssa.InlineBif) (value : FullVal) : Prop :=
+  match intrinsic with
+  | .TupleSize | .ByteSize | .BitSize => ∃ n, value = .int n ∧ 0 ≤ n ∧ n ≤ fixMax
+  | .MathSqrt => ∃ bits, value = .floatBits bits
+  | _ => True
+
+/-- Apply the builtin return contract to successful reachable writes from
+the exact singleton `Prim.Bif` whose result the production transfer reads. -/
+def BifDestinationFacts (code : ReferenceFunctionCode program f base) (runtime : Runtime World)
+    (fi : Usize) : Prop :=
+  ∀ {row column : Nat} {block : ssa.SsaBlock} {dsts args : alloc.vec.Vec ssa.ValId}
+    {intrinsic : ssa.InlineBif} {modAtom funAtom : U32} {fail : Option ssa.BlockId}
+    {dst : ssa.ValId} {value : FullVal},
+    f.blocks.val[row]? = some block →
+    block.instrs.val[column]? = some (.Prim dsts (.Bif intrinsic modAtom funAtom) args fail) →
+    dsts.val = [dst] → ReferenceSlotValues code runtime fi fi.val dst.val value →
+    BifFactResult intrinsic value
+
+theorem bif_fact_result_valid {intrinsic : ssa.InlineBif} {modAtom funAtom : U32}
+    {arguments : Slice ssa.ValId} {table : Slice witness.ValFact} {fact : witness.ValFact}
+    {value : FullVal} (correct : BifFactResult intrinsic value)
+    (learned : opt.facts.prim_fact (.Bif intrinsic modAtom funAtom) arguments table = ok fact) :
+    gamma fact (factValue value) := by
+  cases intrinsic <;> simp only [opt.facts.prim_fact] at learned
+  all_goals try solve | cases Result.ok_injective learned; trivial
+  case MathSqrt =>
+    obtain ⟨_, rfl⟩ := correct
+    cases Result.ok_injective learned
+    trivial
+  all_goals
+    rw [bind_eq_ok] at learned
+    obtain ⟨upper, bound, learned⟩ := learned
+    cases Result.ok_injective learned
+    obtain ⟨n, rfl, low, high⟩ := correct
+    have maxValue := (WP.spec_ok upper).mp (bound ▸ FactsProofs.fix_max_spec)
+    change 0 ≤ n ∧ n ≤ upper.val
+    rw [maxValue]
+    exact ⟨low, high⟩
+
 
 private theorem compiled_reference_primitive {actual : Block}
+    (ordinary : ∀ intrinsic modAtom funAtom, op ≠ .Bif intrinsic modAtom funAtom)
     (lowered : CoreToFullSsa.instr f base code.entry.params.val (.Prim dsts op args fail) code.link = some actual) :
     ∃ op' exit, CoreToFullSsa.prim op = some op' ∧
       actual = .prim ⟨op', args.val.map (operand code.entry.params.val),
         dsts.val.map (slot code.entry.params.val), exit⟩ := by
-  simp only [CoreToFullSsa.instr] at lowered
-  obtain ⟨op', selected, lowered⟩ := Option.bind_eq_some_iff.mp lowered
-  obtain ⟨exit, _, result⟩ := Option.bind_eq_some_iff.mp lowered
-  exact ⟨op', exit, selected, (Option.some.inj result).symm⟩
+  cases op
+  case Bif intrinsic modAtom funAtom => exact False.elim (ordinary intrinsic modAtom funAtom rfl)
+  all_goals
+    simp only [CoreToFullSsa.instr] at lowered
+    obtain ⟨op', selected, lowered⟩ := Option.bind_eq_some_iff.mp lowered
+    obtain ⟨exit, _, result⟩ := Option.bind_eq_some_iff.mp lowered
+    exact ⟨op', exit, selected, (Option.some.inj result).symm⟩
 
 private theorem floating_test_arity {a : List FullVal} {before after : Process World} {trace : Trace}
     {caller : Nat}
@@ -116,6 +161,7 @@ theorem reference_transfer_primitive {lits : alloc.vec.Vec ssa.LitNode}
     (known : ValueFacts (ReferenceSlotValues code runtime fi) facts.vals)
     (stored : facts.vals.val[fi.val]? = some table)
     (boxed : op = .TypeTest .Float → FloatTestOperandIsBoxed code runtime row column args table)
+    (builtins : BifDestinationFacts code runtime fi)
     (transfer : opt.facts.transfer f lits.deref (.Prim dsts op args fail) table.deref facts.rets.deref
       (alloc.vec.Vec.new witness.ValFact) = ok results)
     (defines : opt.ir.instr_defs (.Prim dsts op args fail) (alloc.vec.Vec.new ssa.ValId) = ok destinations) :
@@ -133,8 +179,12 @@ theorem reference_transfer_primitive {lits : alloc.vec.Vec ssa.LitNode}
     obtain ⟨entry, hasOnly⟩ := List.length_eq_one_iff.mp single
     have eq := List.mem_singleton.mp (hasOnly ▸ List.mem_of_getElem? found)
     exact hasOnly.trans (congrArg (fun a => [a]) eq.symm)
+  by_cases b : ∃ intrinsic modAtom funAtom, op = .Bif intrinsic modAtom funAtom
+  · obtain ⟨_, _, _, rfl⟩ := b
+    exact bif_fact_result_valid (builtins atRow atInstruction definesOne observed) outs
   obtain ⟨actual, _, lowered⟩ := code.instruction_at atRow atInstruction
-  obtain ⟨semantic, exit, selected, rfl⟩ := compiled_reference_primitive lowered
+  obtain ⟨semantic, exit, selected, rfl⟩ :=
+    compiled_reference_primitive (fun intrinsic modAtom funAtom equal => b ⟨intrinsic, modAtom, funAtom, equal⟩) lowered
   have ready : CoreToFullSsa.instr f base code.entry.params.val (.Prim dsts op args fail) code.link =
       some (.prim ⟨semantic, args.val.map (operand code.entry.params.val), [slot code.entry.params.val dst], exit⟩) := by
     simpa only [definesOne, List.map_cons, List.map_nil] using lowered

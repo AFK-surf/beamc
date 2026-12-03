@@ -3,6 +3,7 @@ import BeamcProofs.Sim.BeamToSsa.DecodeBridge
 import BeamcProofs.Sim.SsaToMach.FullTrace
 import BeamcProofs.Opt.FullPassSound.Licm.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Dce.ProgramPass
+import BeamcProofs.Opt.FullPassSound.Fold.PrimitiveTransfer
 import BeamcProofs.Opt.Extracted.CoreToFullSsa
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -106,11 +107,12 @@ private def placement : Sim.SsaToMach.FullTrace.Placement where
     | _ => none
   recover := by intro module slot; simp
 
-private def atEntry (program : FullSsa.Program) (native : Bool) : Option Trace := do
+private def atEntry (program : FullSsa.Program) (native : Bool)
+    (environment : Runtime Unit := runtime) : Option Trace := do
   let point ← (ExportedCall.mk 25 26 []).entry program
   let process : Process Unit := ⟨⟨0, 0, 0, 0⟩, 1, #[], {}, ()⟩
-  let step := if native then Sim.SsaToMach.FullTrace.step runtime program placement
-    else FullSsa.step runtime program
+  let step := if native then Sim.SsaToMach.FullTrace.step environment program placement
+    else FullSsa.step environment program
   return (TracedStep.run step 14 (.initial point process [])).1
 
 -- The bytecode fixture is OTP 29's fold_fixture:sum/0. Select its arithmetic
@@ -314,6 +316,85 @@ private def boxedComparison : Option (Nat × Nat × Option Trace × Option Trace
 
 #guard match boxedComparison with
   | some (0, 0, some [.evReturn (.atom 1)], some [.evReturn (.atom 1)]) => true
+  | _ => false
+
+private def inlinedBif : Option (Trace × Trace) := do
+  let fn := { fixture 2#i64 2#i64 with blocks := vector [{
+    id := 0#u32
+    params := vector []
+    instrs := vector [.ConstSmall 1#u32 2#i64, .CallBif 0#u32 27#u32 28#u32 (vector [1#u32]) none]
+    term := .Return (vector [0#u32]) }] }
+  let input := { core fn with atom_table := vector (atomNames.set 28 "bnot") (by decide) }
+  let .ok (optimized, _) := (opt.fold.fold_function input 0#usize facts true).match | none
+  let updated ← optimized.functions.val.head?
+  let row ← updated.blocks.val.head?
+  let .Prim destinations (.Bif .Bnot modAtom funAtom) _ none ← row.instrs.val[1]? | none
+  if destinations.val ≠ [0#u32] ∨ modAtom ≠ 27#u32 ∨ funAtom ≠ 28#u32 then none else
+  let external : Exports := fun m f a => if m = 27 ∧ f = 28 ∧ a = 1 then .builtin else .undefined
+  let environment := { runtime with invokeBif := fun _ request =>
+    match request.args with
+    | [.int 2] => (.returned (.int (-3)), ())
+    | _ => (.raised ⟨.error, .atom atomBadarg, .nil⟩, ()) }
+  let before ← CoreToFullSsa.program input external
+  let after ← CoreToFullSsa.program optimized external
+  let source ← atEntry before false environment
+  let target ← atEntry after true environment
+  return (eraseRuntimeEvents source, eraseRuntimeEvents target)
+
+private def observesBnot : Trace → Bool
+  | [.evBif none 27 28 [.int 2] (.returned (.int (-3))), .evReturn (.int (-3))] => true
+  | _ => false
+
+#guard match inlinedBif with
+  | some (source, outputEvents) => observesBnot source && observesBnot outputEvents
+  | _ => false
+
+private def foldedTupleSize (returned : FullVal) : Option (Trace × Trace) := do
+  let fn := { fixture 2#i64 2#i64 with
+    val_types := vector [.Term, .Term, .Term, .Term]
+    blocks := vector [{
+      id := 0#u32
+      params := vector []
+      instrs := vector [
+        .MakeTuple 1#u32 (vector []) false,
+        .Prim (vector [2#u32]) (.Bif .TupleSize 27#u32 28#u32) (vector [1#u32]) none,
+        .ConstSmall 3#u32 0#i64, .Mul 0#u32 2#u32 3#u32 none]
+      term := .Return (vector [0#u32]) }] }
+  let names := atomNames.set 28 "tuple_size" ++ ["load_nif"]
+  let input := { core fn with atom_table := vector names (by decide) }
+  let initial := { facts with vals := vector [vector [.Any, .Any, .Any, .Any]] }
+  let .ok verified := (ssa.verify.verify_code fn).match | none
+  if verified ≠ 0#u8 then none else
+  let .ok (optimized, _) := (opt.fold.fold_function input 0#usize initial true).match | none
+  let updated ← optimized.functions.val.head?
+  let .ok verifiedAfter := (ssa.verify.verify_code updated).match | none
+  if verifiedAfter ≠ 0#u8 then none else
+  let row ← updated.blocks.val.head?
+  let .ConstSmall dst value ← row.instrs.val[3]? | none
+  if dst ≠ 0#u32 ∨ value ≠ 0#i64 then none else
+  let external : Exports := fun m f a => if m = 27 ∧ f = 28 ∧ a = 1 then .builtin else .undefined
+  let environment := { runtime with atoms := ⟨27, 29⟩, invokeBif := fun _ _ => (.returned returned, ()) }
+  let before ← CoreToFullSsa.program input external
+  let after ← CoreToFullSsa.program optimized external
+  if before.atomTable[27]? ≠ some "erlang" ∨ before.atomTable[29]? ≠ some "load_nif" then none else
+  let source ← atEntry before false environment
+  let target ← atEntry after true environment
+  return (eraseRuntimeEvents source, eraseRuntimeEvents target)
+
+example : BifFactResult .TupleSize (.int 0) := ⟨0, rfl, by decide, by decide⟩
+
+example : ¬ BifFactResult .TupleSize (.atom 1) := by
+  rintro ⟨_, incompatible, _, _⟩
+  cases incompatible
+
+#guard match foldedTupleSize (.int 0) with
+  | some ([.evBif none 27 28 [.tuple []] (.returned (.int 0)), .evReturn (.int 0)],
+      [.evBif none 27 28 [.tuple []] (.returned (.int 0)), .evReturn (.int 0)]) => true
+  | _ => false
+
+#guard match foldedTupleSize (.atom 1) with
+  | some ([.evBif none 27 28 [.tuple []] (.returned (.atom 1)), .evExit ⟨.error, .atom 6, .nil⟩],
+      [.evBif none 27 28 [.tuple []] (.returned (.atom 1)), .evReturn (.int 0)]) => true
   | _ => false
 
 end BeamcProofs.Opt.FullPassSound.Fold

@@ -18,6 +18,7 @@ private theorem call_substitution_retains_opcode {instruction rewritten : ssa.Ss
   case' CallBif _ _ _ _ exit => cases exit
   case' CallFun _ _ _ exit => cases exit
   case' CallApply _ _ _ _ exit => cases exit
+  case' Prim _ op _ exit => cases op <;> cases exit
   all_goals cases saves
   all_goals
     simp only [opt.ir.instr_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok, bind_eq_ok] at rewrite
@@ -49,6 +50,7 @@ theorem peephole_saving_call {f g : ssa.SsaFunction} {facts facts' : opt.facts.F
     case' CallBif _ _ _ _ exit => cases exit
     case' CallFun _ _ _ exit => cases exit
     case' CallApply _ _ _ _ exit => cases exit
+    case' Prim _ op _ exit => cases op <;> cases exit
     all_goals cases kept
     all_goals
       simp only [bind_ok] at ran

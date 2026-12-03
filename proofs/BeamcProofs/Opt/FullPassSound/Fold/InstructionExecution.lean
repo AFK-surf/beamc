@@ -132,7 +132,10 @@ theorem LinkedFold.fold_instruction_step (lowered : LinkedFold run source target
     exec runtime target state after =
       exec runtime target state (rewriteBlock (lowered.edit.pcLayout lowered.edit.original.mod_atom.val)
         id before) := by
-  obtain ⟨result, edited, same⟩ := lowered.linked_rule rewrite targetCode
+  rcases lowered.linked_rule rewrite with ⟨result, edited, same⟩ | inlined
+  swap
+  · rw [inline_bif_reference_lowering inlined] at targetCode
+    rw [lowered.unchanged_instruction sourceCode targetCode]
   cases result with
   | none =>
     change new = old at same

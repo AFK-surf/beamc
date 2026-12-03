@@ -610,11 +610,20 @@ theorem lowered_instruction_transfer {f : ssa.SsaFunction} {base pc next : Nat}
       exact .inl (linear_transfer takes)
     · cases lowered
   case Prim dsts op args fail =>
-    cases kind : CoreToFullSsa.prim op with
-    | none => rw [kind] at lowered; cases lowered
-    | some prim =>
-      rw [kind] at lowered
-      exact primitive_local_edge lowered takes
+    cases op <;> cases fail
+    case Bif.none =>
+      cases destinations : dsts.val with
+      | nil => simp [destinations] at lowered
+      | cons dst rest =>
+        cases rest with
+        | nil =>
+          simp only [destinations] at lowered ⊢
+          cases Option.some.inj lowered
+          exact .inl (linear_transfer takes)
+        | cons other rest => simp [destinations] at lowered
+    all_goals try (cases ‹ssa.TypeTest›)
+    all_goals simp only [CoreToFullSsa.prim] at lowered
+    all_goals first | contradiction | exact primitive_local_edge lowered takes
   case MakeFun dst id free =>
     cases atCallee : link.callee id with
     | none => rw [atCallee] at lowered; cases lowered

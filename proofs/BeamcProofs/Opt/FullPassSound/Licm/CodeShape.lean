@@ -110,7 +110,8 @@ theorem lowered_terminator_shape {f : ssa.SsaFunction} {base : Nat}
 /-- The reference bridge can save a continuation for these source opcodes. -/
 def SavingCallOpcode : ssa.SsaInstr → Prop
   | .CallDirect _ _ _ none | .CallBif _ _ _ _ none
-  | .CallFun _ _ _ none | .CallApply _ _ _ _ none => True
+  | .CallFun _ _ _ none | .CallApply _ _ _ _ none
+  | .Prim _ (.Bif _ _ _) _ none => True
   | _ => False
 
 theorem lowered_saving_call_opcode {f : ssa.SsaFunction} {base : Nat}
@@ -124,6 +125,7 @@ theorem lowered_saving_call_opcode {f : ssa.SsaFunction} {base : Nat}
   case' CallBif _ _ _ _ exit => cases exit
   case' CallFun _ _ _ exit => cases exit
   case' CallApply _ _ _ _ exit => cases exit
+  case' Prim _ op _ exit => cases op <;> cases exit
   case' RedsCheck cost =>
     have same := Option.some.inj lowered
     cases same

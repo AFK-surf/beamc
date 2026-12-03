@@ -33,6 +33,7 @@ structure ReferenceTransferInput (code : ReferenceFunctionCode program f base)
     block.instrs.val[column]? = some (.MakeTuple dst elements needsCheck) → elements.val.length < 2 ^ 32
   literalFits : ∀ {id : Nat} {elements : alloc.vec.Vec U32}, p.literals.val[id]? = some (.Tuple elements) →
     elements.val.length < 2 ^ 32
+  builtins : BifDestinationFacts code runtime fi
 
 /-- Only the fact tables reached by the original production scan are
 tested for the boxed-float representation condition. -/
@@ -174,7 +175,7 @@ private theorem reference_instruction_transfer {initial : opt.facts.Facts}
   | CallDirect dsts callee args failure =>
     exact reference_call_transfer (returns.symm ▸ returned) atRow atInstruction run defines
   | Prim dsts op args fail =>
-    refine reference_transfer_primitive checked fit edgeFit atRow atInstruction known atFacts ?_ run defines
+    refine reference_transfer_primitive checked fit edgeFit atRow atInstruction known atFacts ?_ valid.builtins run defines
     intro isFloat
     subst op
     exact float atRow atTable visited atInstruction atFacts
