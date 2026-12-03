@@ -902,6 +902,63 @@ fn e2e_persistent_term_get_raises_badarg_for_absent_key() {
 }
 
 #[test]
+fn e2e_cmp_thunk_matches_otp_across_all_boundaries() {
+    let expected = [
+        "{refs,true,false,true,false,right}",
+        "{ext_refs,true,false,false,false}",
+        "{zeros,false,true,true,false,true}",
+        "{bin_kinds,true,true,false,true,true}",
+        "{heap_lens,[{true,false,false},{true,false,false},{true,false,false},{true,false,false},{true,false,false},{true,false,false},{true,false,false},{true,false,false},{true,false,false}]}",
+        "{bits,true,false,false}",
+        "{maps,true,true,false,false}",
+        "{tuples,true,false,false,false,true,true,false}",
+        "{bignums,true,false,true,false}",
+    ];
+    let beam = e2e_fixture("e2e_cmp_thunk.beam");
+    let exe = build_exe("cmp_thunk", std::slice::from_ref(&beam), "e2e_cmp_thunk", true);
+    assert_eq!(lines(&run_exe(&exe, &[])), expected);
+
+    let Some(runtime_a64) = std::env::var_os("BEAMRT_LIB_AARCH64") else {
+        return;
+    };
+    let raw = std::fs::read(&beam).unwrap();
+    let mut prog = compile_beams(&[raw.as_slice()], beamc_core::Target::LinuxAArch64, true).unwrap();
+    let entry = entry_xentry_symbol(&prog, "e2e_cmp_thunk", "main", 0).unwrap();
+    append_entry_glue(&mut prog, &entry, 0).unwrap();
+    let dir = TempDir::new("e2e-cmp-thunk-a64");
+    let obj = dir.join("cmp_thunk.o");
+    let a64_exe = dir.join("cmp_thunk");
+    std::fs::write(&obj, write_object(&prog).unwrap()).unwrap();
+    let link = Command::new("aarch64-linux-gnu-gcc")
+        .arg(&obj)
+        .arg(runtime_a64)
+        .args(["-Wl,--export-dynamic", "-lpthread", "-ldl", "-lm", "-o"])
+        .arg(&a64_exe)
+        .output()
+        .unwrap();
+    assert!(
+        link.status.success(),
+        "aarch64 link failed: {}",
+        String::from_utf8_lossy(&link.stderr)
+    );
+    let sysroot =
+        std::env::var("QEMU_LD_PREFIX").unwrap_or_else(|_| "/usr/aarch64-linux-gnu".into());
+    let run = Command::new("qemu-aarch64")
+        .args(["-L", &sysroot])
+        .arg(&a64_exe)
+        .env("BEAMRT_SCHEDULERS", "1")
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "qemu-aarch64 failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let out = String::from_utf8_lossy(&[run.stdout, run.stderr].concat()).into_owned();
+    assert_eq!(lines(&out), expected);
+}
+
+#[test]
 fn e2e_temp_dir_reclaims_on_drop_and_panic() {
     let normal_path = {
         let dir = TempDir::new("reclaim-normal");

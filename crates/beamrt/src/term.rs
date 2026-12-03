@@ -109,7 +109,31 @@ pub const HEAP_BIN_LIMIT: usize = 64;
 pub const fn header(subtag: u64, arity: usize) -> u64 {
     abi::make_header(subtag, arity as u64)
 }
-pub(crate) const TUPLE_2_HEADER: u64 = header(abi::HDR_TUPLE, 2);
+/// Canonical boxed-term layout constants for the process-stack `beamrt_bif_cmp_thunk` fast path.
+pub(crate) mod cmp_fast_layout {
+    use super::header;
+    use beamc_core::abi;
+    use beamc_core::abi_names::term_layout::HEAP_BIN_DATA;
+
+    pub const SUBTAG_MASK: u64 = abi::HDR_SUBTAG_MASK;
+    pub const REF_SUBTAG: u64 = abi::HDR_REF;
+    pub const HEAP_BIN_SUBTAG: u64 = abi::HDR_HEAP_BIN;
+    pub const REF_2_HEADER: u64 = header(abi::HDR_REF, 2);
+    pub const TUPLE_2_HEADER: u64 = header(abi::HDR_TUPLE, 2);
+    pub const FIRST_WORD: usize =
+        core::mem::size_of::<u64>() - abi::TAG_PRIMARY_BOXED as usize;
+    pub const HEAP_BIN_DATA_OFF: usize =
+        HEAP_BIN_DATA * core::mem::size_of::<u64>() - abi::TAG_PRIMARY_BOXED as usize;
+
+    #[cfg(test)]
+    pub const EXT_REF_3_HEADER: u64 = header(abi::HDR_EXT_REF, 3);
+    #[cfg(test)]
+    pub const TUPLE_3_HEADER: u64 = header(abi::HDR_TUPLE, 3);
+    #[cfg(test)]
+    pub const fn heap_bin_header(words: usize) -> u64 {
+        header(abi::HDR_HEAP_BIN, 1 + words)
+    }
+}
 
 #[inline]
 pub const fn header_subtag(h: u64) -> u64 {
