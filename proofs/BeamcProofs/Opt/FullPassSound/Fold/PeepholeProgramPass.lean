@@ -3,7 +3,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.PeepholeFloatReplay
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeProjectionReplay
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeIntegerReplay
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmeticRule
-import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmeticReads
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeSourceFacts
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeRpo
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeFloat
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeProjections
@@ -698,14 +698,7 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
     (coordinates.chunks row.val)[index]? = some [] →
     block.instrs.val[index]? = some (.UnboxI64 dst src fail) →
     IntegerUnboxOriginRange linked t row block index src
-  arithmeticRanges : ∀ {t s count}, PairedPeephole linked runtime s t →
-    ∀ (code : ArithmeticPrefixCode run coordinates s count) {left right : Int64},
-      (CoreToFullSsa.operand linked.original.entry.params.val code.sourceLeft).read s.frame.regs =
-        some (.int left.toInt) →
-      (CoreToFullSsa.operand linked.original.entry.params.val code.sourceRight).read s.frame.regs =
-        some (.int right.toInt) →
-      (code.al.val ≤ left.toInt ∧ left.toInt ≤ code.ah.val) ∧
-        (code.bl.val ≤ right.toInt ∧ right.toInt ≤ code.bh.val)
+  sourceFacts : PeepholeSourceFacts linked runtime
   aliasTypes : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
     run.updated.val_types.val[(replacementId run.resolved id).val]?
   integerLiteral : IntegerLiteralWf run.original
@@ -745,7 +738,14 @@ private theorem PeepholeReplay.arithmetic_reads
     code.pc code.entry code.reached rightUsed code.rightOrigin code.constantsFresh code.constantsDistinct values
     replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.targetVerified replay.targetCodeFit
       replay.targetEdgesFit replay.tableFit reached
-  obtain ⟨leftRange, rightRange⟩ := replay.arithmeticRanges paired code leftSource rightSource
+  have leftRange : code.al.val ≤ left.toInt ∧ left.toInt ≤ code.ah.val :=
+    paired.arithmetic_operand_fact replay.sourceFacts code.moduleAt code.rowAt code.sourceAt code.pc
+      code.entry code.reached leftUsed code.leftOrigin code.leftFact leftSource
+      replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit
+  have rightRange : code.bl.val ≤ right.toInt ∧ right.toInt ≤ code.bh.val :=
+    paired.arithmetic_operand_fact replay.sourceFacts code.moduleAt code.rowAt code.sourceAt code.pc
+      code.entry code.reached rightUsed code.rightOrigin code.rightFact rightSource
+      replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit
   exact ⟨left, right, leftRange, rightRange, leftSource, rightSource,
     fun _ executed => (segment_same_end steps executed) ▸ ⟨leftRaw, rightRaw⟩⟩
 

@@ -110,9 +110,9 @@ theorem reference_related_to_self {core : ssa.SsaProgram} {index : Usize} {f : s
   | blocked reached blocked _ =>
     exact (Licm.reference_step_unblocked translated reached blocked).elim
 
-/-- A reachable instruction in a function's interval belongs to that
-function's current activation, including after a resumed call. -/
-theorem reachable_reference_run {core : ssa.SsaProgram} {index : Usize} {f : ssa.SsaFunction}
+/-- Every prefix of the current activation comes from global reachability,
+including the prefix saved before a resumed call. -/
+theorem reachable_reference_history {core : ssa.SsaProgram} {index : Usize} {f : ssa.SsaFunction}
     {external : Exports} {program : Program} {runtime : Runtime World} {base : Nat}
     (located : core.functions.val[index.val]? = some f)
     (translated : CoreToFullSsa.program core external = some program)
@@ -126,7 +126,7 @@ theorem reachable_reference_run {core : ssa.SsaProgram} {index : Usize} {f : ssa
     (moduleAt : state.currentModule = f.mod_atom.val)
     (inside : base ≤ state.frame.point.pc ∧
       state.frame.point.pc < blockPc f base f.blocks.val.length) :
-    ∃ initial args, ReferenceRun code.cfg runtime program initial args state.stack state := by
+    ∃ initial args, ReachableReferenceRun code.cfg runtime program initial args state.stack state := by
   change (identityEdit located).referenceBase = base at baseAt
   subst base
   obtain ⟨_, active, _, _, _⟩ := reference_related_to_self located translated externalEntries reachable
@@ -148,6 +148,27 @@ theorem reachable_reference_run {core : ssa.SsaProgram} {index : Usize} {f : ssa
       change blockPc f (identityEdit located).referenceBase f.blocks.val.length ≤ atBase at later
       exact (Nat.not_lt_of_ge (later.trans within.1) inside.2).elim
     | selected => rfl
-  exact active.selected_run code resolve linked isSelected
+  exact active.selected_reachable_run code resolve linked isSelected
+
+/-- A reachable instruction in a function's interval belongs to that
+function's current activation, including after a resumed call. -/
+theorem reachable_reference_run {core : ssa.SsaProgram} {index : Usize} {f : ssa.SsaFunction}
+    {external : Exports} {program : Program} {runtime : Runtime World} {base : Nat}
+    (located : core.functions.val[index.val]? = some f)
+    (translated : CoreToFullSsa.program core external = some program)
+    (externalEntries : ReferenceExternalEntries core external)
+    (code : ReferenceFunctionCode program f base)
+    (linked : code.link = CoreToFullSsa.programLink core) (resolve : code.resolve = fun _ => none)
+    (baseAt : ((core.functions.val.take index.val).filter
+      fun candidate => candidate.mod_atom.val == f.mod_atom.val).foldl
+        (fun pc candidate => blockPc candidate pc candidate.blocks.val.length) 0 = base)
+    {state : State World} (reachable : ProgramReachable runtime program state)
+    (moduleAt : state.currentModule = f.mod_atom.val)
+    (inside : base ≤ state.frame.point.pc ∧
+      state.frame.point.pc < blockPc f base f.blocks.val.length) :
+    ∃ initial args, ReferenceRun code.cfg runtime program initial args state.stack state := by
+  obtain ⟨initial, args, history⟩ := reachable_reference_history located translated externalEntries
+    code linked resolve baseAt reachable moduleAt inside
+  exact ⟨initial, args, history.run⟩
 
 end BeamcProofs.Opt.FullPassSound.Gvn
