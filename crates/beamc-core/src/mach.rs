@@ -7039,9 +7039,38 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
                 let f = s.f;
                 let ins = &f.blocks[s.cur_b].instrs[fk];
                 if let Some((test, val)) = type_guard::candidate(ins) {
+                    if let Some((b_arity, arity)) =
+                        type_guard::fused_tuple_arity(f, &s.plan.fused, s.cur_b)
+                    {
+                        if let SsaTerm::Branch {
+                            then_bb: c_bb,
+                            then_args: c_args,
+                            else_bb: d_bb,
+                            else_args: d_args,
+                            ..
+                        } = &f.blocks[b_arity].term
+                        {
+                            let yes = switch_opt::switch_edge(s, *c_bb, c_args)?;
+                            let no_non_tuple = switch_opt::switch_edge(s, *else_bb, else_args)?;
+                            let no_wrong_arity = if *d_bb == *else_bb && d_args == else_args {
+                                no_non_tuple
+                            } else {
+                                switch_opt::switch_edge(s, *d_bb, d_args)?
+                            };
+                            return type_guard::tuple_arity_fused_branches(
+                                s,
+                                val,
+                                arity,
+                                yes,
+                                no_non_tuple,
+                                no_wrong_arity,
+                                s.next_block,
+                            );
+                        }
+                    }
                     let yes = switch_opt::switch_edge(s, *then_bb, then_args)?;
                     let no = switch_opt::switch_edge(s, *else_bb, else_args)?;
-                    return type_guard::branches(s, test, val, yes, no, s.next_block);
+                    return type_guard::guard_branches(s, test, val, yes, no, s.next_block);
                 }
                 let term_lt = match ins {
                     SsaInstr::CmpLt { lhs, .. } => vtype(s, *lhs) == ValType::Term,
@@ -8217,6 +8246,35 @@ pub fn select_function(
         sp_base[c + 1] += sp_base[c];
         c += 1;
     }
+    // Elide single-predecessor `TestArity` blocks that were folded into a predecessor's
+    // `TypeTest::Tuple` branch so they emit no dead code and fall-through targets match.
+    let mut elided: Vec<bool> = Vec::new();
+    elided.resize(f.blocks.len(), false);
+    let mut ei = 0;
+    while ei < order.len() {
+        let a = order[ei];
+        if a != 0 || s.leaf_skip == u32::MAX {
+            if let Some((b_arity, _)) = type_guard::fused_tuple_arity(f, &s.plan.fused, a) {
+                if s.plan.npred[b_arity] == 1
+                    && b_arity as u32 != s.leaf_skip
+                    && sp_base[b_arity] == sp_base[b_arity + 1]
+                {
+                    elided[b_arity] = true;
+                }
+            }
+        }
+        ei += 1;
+    }
+    let mut filtered_order: Vec<usize> = Vec::with_capacity(order.len());
+    let mut fi = 0;
+    while fi < order.len() {
+        let b = order[fi];
+        if !elided[b] {
+            filtered_order.push(b);
+        }
+        fi += 1;
+    }
+    let order = filtered_order;
     let mut sp_ok = true;
     let mut oi = 0;
     while oi < order.len() {
@@ -8299,7 +8357,7 @@ fn entry_value(s: &Sel, v: ValId) -> Option<EntryValue> {
 }
 
 fn entry_guard(s: &Sel, ins: &SsaInstr) -> Option<EntryGuard> {
-    if let Some((test, v)) = type_guard::candidate(ins) {
+    if let Some((type_guard::GuardTest::Type(test), v)) = type_guard::candidate(ins) {
         if let EntryValue::Arg(reg) = entry_value(s, v)? {
             return Some(EntryGuard::Type(test, reg));
         }

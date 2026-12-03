@@ -58,13 +58,232 @@ pub(super) fn function_arity(
     emit_prim_slow(s, dsts, &op, args, fail, slow, done)
 }
 
-pub(super) fn candidate(ins: &SsaInstr) -> Option<(TypeTest, ValId)> {
+#[derive(Clone, Copy)]
+pub(super) enum GuardTest {
+    Type(TypeTest),
+    TupleArity(u32),
+    TaggedTuple { arity: u32, tag_atom: u32 },
+}
+
+pub(super) fn candidate(ins: &SsaInstr) -> Option<(GuardTest, ValId)> {
     match ins {
         SsaInstr::Prim { op: PrimOp::TypeTest(test), args, fail: None, .. } if args.len() == 1 => {
-            Some((*test, args[0]))
+            Some((GuardTest::Type(*test), args[0]))
         }
+        SsaInstr::Prim { op: PrimOp::TestArity(arity), args, fail: None, .. }
+            if args.len() == 1 =>
+        {
+            Some((GuardTest::TupleArity(*arity), args[0]))
+        }
+        SsaInstr::Prim {
+            op: PrimOp::IsTaggedTuple { arity, tag_atom },
+            args,
+            fail: None,
+            ..
+        } if args.len() == 1 => Some((
+            GuardTest::TaggedTuple {
+                arity: *arity,
+                tag_atom: *tag_atom,
+            },
+            args[0],
+        )),
         _ => None,
     }
+}
+
+/// Detects `TypeTest::Tuple(val)` whose `then` block only runs `TestArity(val, arity)`
+/// and branches on it, so both checks can share a single boxed check and header load.
+pub(super) fn fused_tuple_arity(
+    f: &SsaFunction,
+    fused: &[usize],
+    block: usize,
+) -> Option<(usize, u32)> {
+    let fk = fused[block];
+    if fk == usize::MAX {
+        return None;
+    }
+    let val = match &f.blocks[block].instrs[fk] {
+        SsaInstr::Prim {
+            op: PrimOp::TypeTest(TypeTest::Tuple),
+            args,
+            fail: None,
+            ..
+        } if args.len() == 1 => args[0],
+        _ => return None,
+    };
+    let (then_bb, else_bb) = match &f.blocks[block].term {
+        SsaTerm::Branch {
+            then_bb,
+            then_args,
+            else_bb,
+            ..
+        } if then_args.is_empty() => (*then_bb, *else_bb),
+        _ => return None,
+    };
+    let b = then_bb.0 as usize;
+    if b == 0 || b == block || else_bb.0 as usize == b {
+        return None;
+    }
+    let blk_b = &f.blocks[b];
+    if !blk_b.params.is_empty() {
+        return None;
+    }
+    let fk_b = fused[b];
+    if fk_b == usize::MAX {
+        return None;
+    }
+    let mut k = 0;
+    while k < blk_b.instrs.len() {
+        if k != fk_b {
+            match &blk_b.instrs[k] {
+                SsaInstr::Line { .. } => {}
+                _ => return None,
+            }
+        }
+        k += 1;
+    }
+    let arity = match &blk_b.instrs[fk_b] {
+        SsaInstr::Prim {
+            op: PrimOp::TestArity(n),
+            args,
+            fail: None,
+            ..
+        } if args.len() == 1 && args[0] == val && *n < (1u32 << 24) => *n,
+        _ => return None,
+    };
+    match &blk_b.term {
+        SsaTerm::Branch {
+            then_bb: c_bb,
+            else_bb: d_bb,
+            ..
+        } if c_bb.0 as usize != b && d_bb.0 as usize != b => Some((b, arity)),
+        _ => None,
+    }
+}
+
+pub(super) fn guard_branches(
+    s: &mut Sel,
+    test: GuardTest,
+    val: ValId,
+    yes: u32,
+    no: u32,
+    next: u32,
+) -> Result<(), CompileError> {
+    match test {
+        GuardTest::Type(t) => branches(s, t, val, yes, no, next),
+        GuardTest::TupleArity(arity) => {
+            require(vtype(s, val) == ValType::Term, "tuple test on non-Term")?;
+            require(arity < (1u32 << 30), "tuple arity too large")?;
+            let reg = get(s, val, s.ri.s1)?;
+            let tmp = s.ri.s0;
+            emit(s, MachOp::Load { dst: tmp, base: reg, off: boxed_word_offset(0) });
+            if arity < (1u32 << 24) {
+                emit(
+                    s,
+                    MachOp::CmpRI {
+                        a: tmp,
+                        imm: make_header(HDR_TUPLE, arity as u64) as i32,
+                    },
+                );
+            } else {
+                emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: tmp, amt: 6 });
+                emit(s, MachOp::CmpRI { a: tmp, imm: arity as i32 });
+            }
+            branch_eq(s, yes, no, next);
+            Ok(())
+        }
+        GuardTest::TaggedTuple { arity, tag_atom } => {
+            require(vtype(s, val) == ValType::Term, "tuple test on non-Term")?;
+            require(
+                arity < (1u32 << 24) && tag_atom < (1u32 << 24),
+                "tagged tuple test out of range",
+            )?;
+            if arity == 0 {
+                if next != no {
+                    emit(s, MachOp::Jmp { label: no });
+                }
+                return Ok(());
+            }
+            let reg = get(s, val, s.ri.s1)?;
+            let tmp = s.ri.s0;
+            tag_check(s, reg, tmp, TAG_PRIMARY_MASK as i32, TAG_PRIMARY_BOXED as i32, no);
+            emit(s, MachOp::Load { dst: tmp, base: reg, off: boxed_word_offset(0) });
+            emit(
+                s,
+                MachOp::CmpRI {
+                    a: tmp,
+                    imm: make_header(HDR_TUPLE, arity as u64) as i32,
+                },
+            );
+            emit(s, MachOp::Jcc { cond: Cond::Ne, label: no });
+            emit(s, MachOp::Load { dst: tmp, base: reg, off: boxed_word_offset(1) });
+            emit(
+                s,
+                MachOp::CmpRI {
+                    a: tmp,
+                    imm: encode_atom(tag_atom) as i32,
+                },
+            );
+            branch_eq(s, yes, no, next);
+            Ok(())
+        }
+    }
+}
+
+/// Emits a fused `is_tuple(val) && tuple_arity(val) == arity` check with one boxed test
+/// and one header load. `no_non_tuple` handles non-tuples; `no_wrong_arity` handles tuples
+/// of any other arity (when equal, both failure paths collapse into one compare).
+pub(super) fn tuple_arity_fused_branches(
+    s: &mut Sel,
+    val: ValId,
+    arity: u32,
+    yes: u32,
+    no_non_tuple: u32,
+    no_wrong_arity: u32,
+    next: u32,
+) -> Result<(), CompileError> {
+    require(vtype(s, val) == ValType::Term, "type test on non-Term")?;
+    require(arity < (1u32 << 24), "tuple arity too large")?;
+    let reg = get(s, val, s.ri.s1)?;
+    let tmp = s.ri.s0;
+    tag_check(
+        s,
+        reg,
+        tmp,
+        TAG_PRIMARY_MASK as i32,
+        TAG_PRIMARY_BOXED as i32,
+        no_non_tuple,
+    );
+    emit(s, MachOp::Load { dst: tmp, base: reg, off: boxed_word_offset(0) });
+    emit(
+        s,
+        MachOp::CmpRI {
+            a: tmp,
+            imm: make_header(HDR_TUPLE, arity as u64) as i32,
+        },
+    );
+    if no_non_tuple == no_wrong_arity {
+        branch_eq(s, yes, no_non_tuple, next);
+    } else {
+        emit(s, MachOp::Jcc { cond: Cond::Eq, label: yes });
+        emit(
+            s,
+            MachOp::AluRI {
+                op: AluOp::And,
+                dst: tmp,
+                imm: HDR_SUBTAG_MASK as i32,
+            },
+        );
+        emit(
+            s,
+            MachOp::CmpRI {
+                a: tmp,
+                imm: HDR_TUPLE as i32,
+            },
+        );
+        branch_eq(s, no_wrong_arity, no_non_tuple, next);
+    }
+    Ok(())
 }
 
 pub(super) fn select(s: &mut Sel, test: TypeTest, val: ValId, dst: ValId) -> Result<(), CompileError> {
