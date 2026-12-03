@@ -3759,6 +3759,58 @@ fn sel_prim_staged(
     Ok(())
 }
 
+fn sel_prim_branch_staged(
+    s: &mut Sel,
+    op: &PrimOp,
+    nargs: u64,
+    yes: u32,
+    no: u32,
+) -> Result<(), CompileError> {
+    let local = register_primitive(s, op);
+    let sp = next_safepoint(s);
+    call_rt(
+        s,
+        RtSym::Prim,
+        &[RtArg::Ctx, RtArg::Desc(local), RtArg::Imm(nargs)],
+        sp,
+    )?;
+    let cret = s.ri.cret;
+    emit(s, MachOp::CmpRI { a: cret, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: yes });
+    emit(s, MachOp::Jmp { label: no });
+    Ok(())
+}
+
+fn emit_prim_branch_slow(
+    s: &mut Sel,
+    op: &PrimOp,
+    args: &[ValId],
+    fail: Option<BlockId>,
+    slow: u32,
+    yes: u32,
+    no: u32,
+) -> Result<(), CompileError> {
+    let was_cold = s.in_cold;
+    s.in_cold = true;
+    emit(s, MachOp::Label(slow));
+    store_xargs(s, args)?;
+    let nargs = hot_path::prim_nargs(s, op, args.len(), fail);
+    sel_prim_branch_staged(s, op, nargs, yes, no)?;
+    s.in_cold = was_cold;
+    Ok(())
+}
+
+fn branch_cond(s: &mut Sel, cond: Cond, yes: u32, no: u32, next: u32) {
+    if next == yes {
+        emit(s, MachOp::Jcc { cond: negate_cond(cond), label: no });
+    } else {
+        emit(s, MachOp::Jcc { cond, label: yes });
+        if next != no {
+            emit(s, MachOp::Jmp { label: no });
+        }
+    }
+}
+
 /// `FloatBox`: bump-allocates `[make_header(HDR_FLOAT, 1), bits]` in the words reserved by the
 /// preceding `HeapCheck` (`lower_rt::alloc_words`). No runtime call.
 fn sel_float_box(s: &mut Sel, dsts: &[ValId], args: &[ValId]) -> Result<(), CompileError> {
@@ -7083,12 +7135,24 @@ fn sel_term(s: &mut Sel, t: &SsaTerm) -> Result<(), CompileError> {
                     let cret = branch_fusion::recv_peek_message(s, *dst)?;
                     emit(s, MachOp::CmpRI { a: cret, imm: TERM_THE_NON_VALUE as i32 });
                     Cond::Ne
-                } else if let Some((lhs, rhs, negate)) = branch_fusion::dynamic_exact(f, &s.plan.consts, ins) {
+                } else if let Some((lhs, rhs, mode, negate)) =
+                    branch_fusion::dynamic_eq(f, &s.plan.consts, ins)
+                {
                     let yes = switch_opt::switch_edge(s, *then_bb, then_args)?;
                     let no = switch_opt::switch_edge(s, *else_bb, else_args)?;
                     let (equal, unequal) = if negate { (no, yes) } else { (yes, no) };
                     s.cur_k = fk;
-                    return branch_fusion::exact_branches(s, lhs, rhs, equal, unequal);
+                    return branch_fusion::eq_branches(s, mode, lhs, rhs, equal, unequal, s.next_block);
+                } else if bs_test_ctx(&s.webs, ins).0 == u32::MAX
+                    && branch_fusion::prim_branch_candidate(f, ins, *cond)
+                {
+                    let SsaInstr::Prim { op, args, fail, .. } = ins else {
+                        return Err(err("internal: fused primitive branch mismatch"));
+                    };
+                    let yes = switch_opt::switch_edge(s, *then_bb, then_args)?;
+                    let no = switch_opt::switch_edge(s, *else_bb, else_args)?;
+                    s.cur_k = fk;
+                    return hot_path::sel_prim_branch(s, op, args, *fail, yes, no, s.next_block);
                 } else if term_lt {
                     s.cur_k = fk;
                     let c = emit_compare_lt_term(s, ins)?;
@@ -8344,7 +8408,7 @@ enum EntryValue {
 #[derive(Clone, Copy)]
 enum EntryGuard {
     Compare(EntryValue, EntryValue, Cond),
-    Type(TypeTest, u8),
+    Guard(type_guard::GuardTest, u8),
 }
 
 /// Only registers and immediate constants are available before the frame and parameter moves.
@@ -8357,9 +8421,18 @@ fn entry_value(s: &Sel, v: ValId) -> Option<EntryValue> {
 }
 
 fn entry_guard(s: &Sel, ins: &SsaInstr) -> Option<EntryGuard> {
-    if let Some((type_guard::GuardTest::Type(test), v)) = type_guard::candidate(ins) {
-        if let EntryValue::Arg(reg) = entry_value(s, v)? {
-            return Some(EntryGuard::Type(test, reg));
+    if let Some((test, v)) = type_guard::candidate(ins) {
+        let supported = match test {
+            type_guard::GuardTest::Type(_) => true,
+            type_guard::GuardTest::TaggedTuple { arity, tag_atom } => {
+                arity < (1u32 << 24) && tag_atom < (1u32 << 24)
+            }
+            type_guard::GuardTest::TupleArity(_) => false,
+        };
+        if supported {
+            if let EntryValue::Arg(reg) = entry_value(s, v)? {
+                return Some(EntryGuard::Guard(test, reg));
+            }
         }
         return None;
     }
@@ -8424,10 +8497,10 @@ fn entry_leaf(s: &Sel, bb: BlockId, args: &[ValId]) -> Option<Vec<EntryValue>> {
 
 fn emit_entry_guard(s: &mut Sel, guard: EntryGuard, taken: bool, full: u32) {
     match guard {
-        EntryGuard::Type(test, reg) => {
+        EntryGuard::Guard(test, reg) => {
             let leaf = new_label(s);
             let (yes, no) = if taken { (leaf, full) } else { (full, leaf) };
-            type_guard::branches_reg(s, test, reg, yes, no, leaf);
+            type_guard::guard_branches_reg(s, test, reg, yes, no, leaf);
             emit(s, MachOp::Label(leaf));
         }
         EntryGuard::Compare(a, b, cond) => {

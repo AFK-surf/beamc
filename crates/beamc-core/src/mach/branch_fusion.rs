@@ -35,23 +35,60 @@ pub(super) fn candidate(
 ) -> bool {
     match ins {
         SsaInstr::RecvPeek { has_msg, .. } => *has_msg == cond,
-        SsaInstr::CmpEq { dst, .. } => *dst == cond && dynamic_exact(f, consts, ins).is_some(),
-        SsaInstr::Prim { dsts, .. } => dsts.as_slice() == [cond] && dynamic_exact(f, consts, ins).is_some(),
+        SsaInstr::CmpEq { dst, .. } => *dst == cond && dynamic_eq(f, consts, ins).is_some(),
+        SsaInstr::Prim { dsts, .. } => {
+            dsts.as_slice() == [cond]
+                && (dynamic_eq(f, consts, ins).is_some() || prim_branch_candidate(f, ins, cond))
+        }
         _ => false,
     }
 }
 
-pub(super) fn dynamic_exact(
+pub(super) fn prim_branch_candidate(f: &SsaFunction, ins: &SsaInstr, cond: ValId) -> bool {
+    let SsaInstr::Prim { dsts, op, args, .. } = ins else {
+        return false;
+    };
+    if dsts.as_slice() != [cond] || f.val_types[cond.0 as usize] != ValType::Bool {
+        return false;
+    }
+    match op {
+        PrimOp::BsEqual { .. }
+        | PrimOp::BsEnsureAtLeast { .. }
+        | PrimOp::BsEnsureExactly { .. }
+        | PrimOp::BsTestTail { .. }
+        | PrimOp::BsTestUnit { .. }
+        | PrimOp::BsMatchString { .. }
+        | PrimOp::IsNativeRecord(_) => args.len() == 1,
+        PrimOp::HasMapFields => !args.is_empty(),
+        PrimOp::IsRecordAccessible => args.len() == 2,
+        PrimOp::IsFunctionArity => {
+            args.len() == 2
+                && f.val_types[args[0].0 as usize] == ValType::Term
+                && f.val_types[args[1].0 as usize] == ValType::Term
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn dynamic_eq(
     f: &SsaFunction,
     consts: &[Option<u64>],
     ins: &SsaInstr,
-) -> Option<(ValId, ValId, bool)> {
-    let (dst, lhs, rhs, negate) = match ins {
-        SsaInstr::CmpEq { dst, lhs, rhs } => (*dst, *lhs, *rhs, false),
+) -> Option<(ValId, ValId, TermCmp, bool)> {
+    let (dst, lhs, rhs, mode, negate) = match ins {
+        SsaInstr::CmpEq { dst, lhs, rhs } => (*dst, *lhs, *rhs, TermCmp::Exact, false),
         SsaInstr::Prim { dsts, op: PrimOp::Cmp(c), args, fail: None }
-            if dsts.len() == 1 && args.len() == 2 && matches!(c, CmpOp::EqExact | CmpOp::NeExact) =>
+            if dsts.len() == 1
+                && args.len() == 2
+                && matches!(c, CmpOp::EqExact | CmpOp::NeExact | CmpOp::Eq | CmpOp::Ne) =>
         {
-            (dsts[0], args[0], args[1], *c == CmpOp::NeExact)
+            let mode = match c {
+                CmpOp::EqExact | CmpOp::NeExact => TermCmp::Exact,
+                CmpOp::Eq | CmpOp::Ne => TermCmp::Arith,
+                _ => return None,
+            };
+            let negate = matches!(c, CmpOp::NeExact | CmpOp::Ne);
+            (dsts[0], args[0], args[1], mode, negate)
         }
         _ => return None,
     };
@@ -62,7 +99,7 @@ pub(super) fn dynamic_exact(
     {
         return None;
     }
-    Some((lhs, rhs, negate))
+    Some((lhs, rhs, mode, negate))
 }
 
 pub(super) fn recv_peek_message(s: &mut Sel, dst: ValId) -> Result<u8, CompileError> {
@@ -74,25 +111,27 @@ pub(super) fn recv_peek_message(s: &mut Sel, dst: ValId) -> Result<u8, CompileEr
     Ok(cret)
 }
 
-pub(super) fn exact_branches(
+pub(super) fn eq_branches(
     s: &mut Sel,
+    mode: TermCmp,
     lhs: ValId,
     rhs: ValId,
     equal: u32,
     unequal: u32,
+    next: u32,
 ) -> Result<(), CompileError> {
     // An immediate is exactly equal only to the same word. The existing
     // primary-tag checks and runtime comparison are redundant on this edge.
-    if super::match_read::small_before(s, lhs).is_some()
-        || super::match_read::small_before(s, rhs).is_some()
+    if mode == TermCmp::Exact
+        && (super::match_read::small_before(s, lhs).is_some()
+            || super::match_read::small_before(s, rhs).is_some())
     {
         skip_safepoint(s);
         let (s0, s1) = (s.ri.s0, s.ri.s1);
         get_into(s, lhs, s1)?;
         get_into(s, rhs, s0)?;
         emit(s, MachOp::CmpRR { a: s1, b: s0 });
-        emit(s, MachOp::Jcc { cond: Cond::Eq, label: equal });
-        emit(s, MachOp::Jmp { label: unequal });
+        branch_cond(s, Cond::Eq, equal, unequal, next);
         return Ok(());
     }
     let slow = new_label(s);
@@ -100,13 +139,14 @@ pub(super) fn exact_branches(
     let regs = cold_live_bif_cmp_regs(s);
     let a = rt_val(s, lhs);
     let b = rt_val(s, rhs);
-    equality_tests(s, TermCmp::Exact, lhs, rhs, equal, unequal, slow)?;
+    let exact = if mode == TermCmp::Exact { 1 } else { 0 };
+    equality_tests(s, mode, lhs, rhs, equal, unequal, slow)?;
 
     let was_cold = s.in_cold;
     s.in_cold = true;
     emit(s, MachOp::Label(slow));
     emit_saves(s, &regs);
-    call_rt(s, RtSym::BifCmp, &[RtArg::Ctx, a, b, RtArg::Imm(1)], sp)?;
+    call_rt(s, RtSym::BifCmp, &[RtArg::Ctx, a, b, RtArg::Imm(exact)], sp)?;
     // Restoring live registers preserves flags and may overwrite the return register.
     emit(s, MachOp::CmpRI { a: s.ri.cret, imm: 0 });
     emit_restores(s, &regs);
@@ -114,4 +154,129 @@ pub(super) fn exact_branches(
     emit(s, MachOp::Jmp { label: unequal });
     s.in_cold = was_cold;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lower_rt::{LowProgram, lower_function};
+    use crate::ssa::{CallConv, SsaBlock, verify_function};
+    use alloc::vec;
+
+    fn select_branch_prim(
+        target: Target,
+        op: PrimOp,
+        extra_const: Option<i64>,
+        multi_use: bool,
+    ) -> Vec<MachOp> {
+        let mut val_types = vec![ValType::Term];
+        let mut instrs = vec![SsaInstr::RedsCheck { cost: 1 }];
+        let mut args = vec![ValId(0)];
+        if let Some(c) = extra_const {
+            let k = ValId(val_types.len() as u32);
+            val_types.push(ValType::Term);
+            instrs.push(SsaInstr::ConstSmall { dst: k, val: c });
+            args.push(k);
+        }
+        let cond = ValId(val_types.len() as u32);
+        val_types.push(ValType::Bool);
+        instrs.push(SsaInstr::Prim {
+            dsts: vec![cond],
+            op,
+            args,
+            fail: None,
+        });
+        let t_ret = ValId(val_types.len() as u32);
+        val_types.push(ValType::Term);
+        let f_ret = ValId(val_types.len() as u32);
+        val_types.push(ValType::Term);
+        let ret_types = if multi_use {
+            vec![ValType::Bool]
+        } else {
+            vec![ValType::Term]
+        };
+        let blocks = vec![
+            SsaBlock {
+                id: BlockId(0),
+                params: vec![ValId(0)],
+                instrs,
+                term: SsaTerm::Branch {
+                    cond,
+                    then_bb: BlockId(1),
+                    then_args: vec![],
+                    else_bb: BlockId(2),
+                    else_args: vec![],
+                },
+            },
+            SsaBlock {
+                id: BlockId(1),
+                params: vec![],
+                instrs: vec![SsaInstr::ConstSmall { dst: t_ret, val: 1 }],
+                term: SsaTerm::Return(vec![if multi_use { cond } else { t_ret }]),
+            },
+            SsaBlock {
+                id: BlockId(2),
+                params: vec![],
+                instrs: vec![SsaInstr::ConstSmall { dst: f_ret, val: 0 }],
+                term: SsaTerm::Return(vec![if multi_use { cond } else { f_ret }]),
+            },
+        ];
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types,
+            blocks,
+            val_types,
+        };
+        verify_function(&f).expect("valid SSA for fused prim branch");
+        let prog = LowProgram {
+            atom_table: vec![],
+            functions: vec![lower_function(&f).expect("lower fused prim branch")],
+            exports: vec![],
+            literals: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        select_function(&prog, 0, target, &[], &[false])
+            .expect("select fused prim branch")
+            .ops
+    }
+
+    #[test]
+    fn fused_prim_branches_eliminate_setcc_and_keep_slow_path() {
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            for (op, extra) in [
+                (PrimOp::HasMapFields, Some(7)),
+                (PrimOp::IsFunctionArity, Some(2)),
+                (PrimOp::BsEqual { bits: 16, value: 0x4142 }, None),
+                (PrimOp::BsEnsureAtLeast { bits: 8, unit: 8 }, None),
+                (PrimOp::BsTestTail { bits: 0 }, None),
+            ] {
+                let ops = select_branch_prim(target, op, extra, false);
+                assert!(
+                    !ops.iter().any(|op| matches!(op, MachOp::SetCC { .. })),
+                    "expected no SetCC for fused branch on {target:?}"
+                );
+                assert!(
+                    ops.iter().any(|op| matches!(op, MachOp::CallRt { sym: RtSym::Prim, .. })),
+                    "expected cold Prim slow path on {target:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn multi_use_bool_prim_does_not_fuse() {
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            let ops = select_branch_prim(target, PrimOp::IsFunctionArity, Some(2), true);
+            assert!(
+                ops.iter().any(|op| matches!(op, MachOp::SetCC { .. })),
+                "multi-use IsFunctionArity must materialize Bool via SetCC on {target:?}"
+            );
+        }
+    }
 }

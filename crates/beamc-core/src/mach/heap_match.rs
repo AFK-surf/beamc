@@ -100,6 +100,9 @@ pub(super) fn select(
     }
     let slow = new_label(s);
     let done = new_label(s);
+    if s.heap_context != Some(args[0]) && super::match_read::heap_fact(s, args[0], None) {
+        s.heap_context = Some(args[0]);
+    }
     let ctx = heap_bs_context(s, args[0], slow)?;
     let remaining = s.ri.s0;
     let count = call_scratch(s, args, &[])?;
