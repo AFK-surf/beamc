@@ -12,7 +12,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmeticPairing
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmeticExecution
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeUnchanged
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeDispatch
-import BeamcProofs.Opt.FullPassSound.Fold.PeepholeAliasScope
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeAliasTyping
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeSingleton
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeFreshPrefix
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
@@ -795,10 +795,21 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
   tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32
   rowsFit : run.original.blocks.val.length < 2 ^ 32
   sourceFacts : PeepholeSourceFacts linked runtime
-  aliasTypes : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
-    run.updated.val_types.val[(replacementId run.resolved id).val]?
+  sourceAliasWf : PeepholeAliasFunctionWf run.original
+  targetAliasWf : PeepholeAliasFunctionWf run.updated
+  floatAliasSlots : PeepholeFloatAliasSlots linked
   integerLiteral : IntegerLiteralWf run.original
   floatLiteralTypes : FloatLiteralResultsAreRaw coordinates
+
+private theorem PeepholeReplay.aliasTypes
+    {linked : LinkedPeephole run coordinates source target external} {runtime : Runtime World}
+    (replay : PeepholeReplay linked runtime) :
+    ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
+      run.updated.val_types.val[(replacementId run.resolved id).val]? :=
+  linked.resolved_alias_types
+    (PeepholeAliasSlotChecks.of_wf replay.sourceAliasWf replay.targetAliasWf replay.floatAliasSlots)
+    replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit
+
 private theorem PeepholeReplay.arithmetic_reads
     {linked : LinkedPeephole run coordinates source target external} {runtime : Runtime World}
     (replay : PeepholeReplay linked runtime) {t s : State World} {count : Nat}
