@@ -5472,6 +5472,51 @@ fn bs_remaining(s: &mut Sel, c: ValId) {
     emit(s, MachOp::AluRR { op: AluOp::Sub, dst: s0, src: r });
 }
 
+/// Whether block `b` contains a `RecvPeek` instruction.
+fn block_has_recv_peek(b: &SsaBlock) -> bool {
+    let mut i = 0;
+    let mut found = false;
+    while i < b.instrs.len() {
+        if matches!(b.instrs[i], SsaInstr::RecvPeek { .. }) {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// True when a `RecvWait` in `start_b` loops back to `start_b` via unconditional jumps without
+/// passing any `RecvPeek` (clauseless `receive after T -> ... end` / `timer:sleep/1`).
+fn recv_wait_ignores_messages(f: &SsaFunction, start_b: usize) -> bool {
+    if block_has_recv_peek(&f.blocks[start_b]) {
+        return false;
+    }
+    let mut cur = start_b;
+    let mut steps = 0usize;
+    let mut loops_without_peek = false;
+    let mut done = false;
+    while !done && steps < 16 {
+        steps += 1;
+        match &f.blocks[cur].term {
+            SsaTerm::Jump { target, .. } => {
+                let next = target.0 as usize;
+                if next == start_b {
+                    loops_without_peek = true;
+                    done = true;
+                } else if next < f.blocks.len() && !block_has_recv_peek(&f.blocks[next]) {
+                    cur = next;
+                } else {
+                    done = true;
+                }
+            }
+            _ => {
+                done = true;
+            }
+        }
+    }
+    loops_without_peek
+}
+
 /// Flags for `s0 (unsigned) <op> imm`, materializing large immediates in `s1`.
 fn cmp_s0_imm(s: &mut Sel, imm: u64) {
     let (s0, s1) = (s.ri.s0, s.ri.s1);
@@ -6812,7 +6857,13 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
                 }
                 None => RtArg::Imm(TERM_THE_NON_VALUE),
             };
-            call_rt(s, RtSym::RecvWait, &[RtArg::Ctx, targ], sp)?;
+            let ignore_msgs = if recv_wait_ignores_messages(s.f, s.cur_b) { 1 } else { 0 };
+            call_rt(
+                s,
+                RtSym::RecvWait,
+                &[RtArg::Ctx, targ, RtArg::Imm(ignore_msgs)],
+                sp,
+            )?;
             if let Some(bb) = timeout_bb {
                 emit(s, MachOp::CmpRI { a: cret, imm: 0 });
                 emit(

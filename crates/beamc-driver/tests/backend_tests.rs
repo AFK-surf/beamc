@@ -2106,7 +2106,7 @@ u64 beamrt_prim_thunk(void *c, u64 desc, u64 nargs) { return 0; }
 u64 beamrt_send_thunk(void *c, u64 p, u64 m, u64 u) { return m; }
 u64 beamrt_recv_peek_thunk(void *c) { return 0x13; }
 u64 beamrt_recv_next_thunk(void *c) { return 0; }
-u64 beamrt_recv_wait_thunk(void *c, u64 t) { return 1; }
+u64 beamrt_recv_wait_thunk(void *c, u64 t, u64 ig) { return 1; }
 void beamrt_recv_remove_thunk(void *c) {}
 u64 beamrt_bs_start_match_thunk(void *c, void *ms, u64 bin) { return 0x0B; }
 u64 beamrt_bs_match_thunk(void *c, void *ms, unsigned op, u64 size, unsigned flags) { return 0x13; }
