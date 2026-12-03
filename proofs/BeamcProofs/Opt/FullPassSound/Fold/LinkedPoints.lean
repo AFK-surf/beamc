@@ -31,6 +31,11 @@ private theorem full_width {keep : Nat → Bool} (width : Nat) :
       · exact ih.2 (by omega) i before
       · exact selected
 
+theorem kept_of_full_width {keep : Nat → Bool} {width : Nat}
+    (kept : Compaction.position keep width = width) :
+    ∀ i < width, keep i = true :=
+  (full_width width).2 kept
+
 theorem LinkedFold.folded_row (lowered : LinkedFold run source target)
     {row : Usize} {old new : ssa.SsaBlock}
     (found : lowered.edit.original.blocks.val[row.val]? = some old)

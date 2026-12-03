@@ -148,25 +148,30 @@ theorem production_fold_program_pass
     (replay : ∀ (run : FoldExecution input output fi initial final useExec)
       (target : Program) (linked : LinkedFold run source target) {W : Type} (runtime : Runtime W),
       BuiltinReturns input.atom_table.deref runtime → FoldReplayInput linked runtime) :
-    ∃ (exports : Exports) (target : Program) (pass : ProgramPassUnder (BuiltinReturns input.atom_table.deref)),
+    ∃ (exports : Exports) (target : Program) (pass : ProgramPassUnder (BuiltinReturns input.atom_table.deref))
+      (run : FoldExecution input output fi initial final useExec) (linked : LinkedFold run source target),
       ReferenceExternalEntries output exports ∧
       CoreToFullSsa.program output exports = some target ∧
-      pass.apply source = target := by
+      pass.apply source = target ∧
+      ∀ {W : Type} (runtime : Runtime W), BuiltinReturns input.atom_table.deref runtime →
+        FoldReplayFacts linked runtime := by
   obtain ⟨run⟩ := fold_execution executed
   obtain ⟨edit, original, shape⟩ := run.function_edit
   obtain ⟨target, after⟩ := lowered edit
   obtain ⟨linked⟩ := linked_fold original shape before after entries declarations
   have relocated := reference_external_relocation edit.replacement (layout := edit.pcLayout)
     (fun _ _ placed => FunctionPlacement.entry (run := edit) placed) entries
-  have sound {W : Type} (runtime : Runtime W) (valid : BuiltinReturns input.atom_table.deref runtime) :
-      ProgramPipelineSound runtime source target := by
+  have facts {W : Type} (runtime : Runtime W) (valid : BuiltinReturns input.atom_table.deref runtime) :
+      FoldReplayFacts linked runtime := by
     have inputFacts := replay run target linked runtime valid
     have builtins : BifDestinationFacts linked.code.original runtime fi :=
       valid.destination_facts linked.code.original ⟨input, external, before⟩
         inputFacts.checks.verified inputFacts.checks.codeFit (imports run target linked runtime)
-    have facts := inputFacts.facts builtins
-    exact linked.linked.soundUnder (linked.replay_of_rules facts.rules)
-  exact ⟨edit.pcLayout.exports external, target, ProgramPassUnder.forProgram sound, relocated, after,
-    ProgramPassUnder.forProgram_apply sound⟩
+    exact inputFacts.facts builtins
+  have sound {W : Type} (runtime : Runtime W) (valid : BuiltinReturns input.atom_table.deref runtime) :
+      ProgramPipelineSound runtime source target :=
+    linked.linked.soundUnder (linked.replay_of_rules (facts runtime valid).rules)
+  exact ⟨edit.pcLayout.exports external, target, ProgramPassUnder.forProgram sound, run, linked, relocated,
+    after, ProgramPassUnder.forProgram_apply sound, facts⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

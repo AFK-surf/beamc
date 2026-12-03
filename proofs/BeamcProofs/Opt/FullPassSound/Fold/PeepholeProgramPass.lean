@@ -781,11 +781,8 @@ private theorem ArithmeticPrefixReads.execute {linked : LinkedPeephole run coord
     exact prim_step_with_result boxAt argument boxed rfl
 
 
-/-- At the last operation of a target chunk, the source may skip erased
-instructions before matching that operation. The target can then run the
-silent prefix of its next chunk. -/
-structure PeepholeReplay (linked : LinkedPeephole run coordinates source target external)
-    (runtime : Runtime World) where
+/-- The verified code and slot types used by the Peephole replay. -/
+structure PeepholeReplayChecks (linked : LinkedPeephole run coordinates source target external) where
   verified : ssa.verify.verify_code run.original = ok 0#u8
   codeFit : instructionCount run.original.blocks.val < 2 ^ 32
   edgesFit : ∀ g, ssa.verify.build_segments run.original = ok g → g.slist.val.length < 2 ^ 32
@@ -794,12 +791,18 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
   targetEdgesFit : ∀ g, ssa.verify.build_segments run.updated = ok g → g.slist.val.length < 2 ^ 32
   tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32
   rowsFit : run.original.blocks.val.length < 2 ^ 32
-  sourceFacts : PeepholeSourceFacts linked runtime
   sourceAliasWf : PeepholeAliasFunctionWf run.original
   targetAliasWf : PeepholeAliasFunctionWf run.updated
   floatAliasSlots : PeepholeFloatAliasSlots linked
   integerLiteral : IntegerLiteralWf run.original
   floatLiteralTypes : FloatLiteralResultsAreRaw coordinates
+
+/-- At the last operation of a target chunk, the source may skip erased
+instructions before matching that operation. The target can then run the
+silent prefix of its next chunk. -/
+structure PeepholeReplay (linked : LinkedPeephole run coordinates source target external)
+    (runtime : Runtime World) extends PeepholeReplayChecks linked where
+  sourceFacts : PeepholeSourceFacts linked runtime
 
 private theorem PeepholeReplay.aliasTypes
     {linked : LinkedPeephole run coordinates source target external} {runtime : Runtime World}

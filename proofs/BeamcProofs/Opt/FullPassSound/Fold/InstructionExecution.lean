@@ -203,4 +203,31 @@ theorem LinkedFold.fold_instruction_step (lowered : LinkedFold run source target
       cases Block.prim.inj translated
       exact materialize_primitive_value read eval output
 
+
+/-- Materialization, overflow removal and builtin inlining preserve the
+source destination slots in their original order. -/
+theorem FoldedInstruction.destinations {atoms : Slice String} {facts : opt.facts.Facts}
+    {fi : Usize} {f : ssa.SsaFunction} {old new : ssa.SsaInstr}
+    (folded : FoldedInstruction atoms facts fi f old new) :
+    Gvn.verifierDestinations old = Gvn.verifierDestinations new := by
+  have singleton {opcode : ssa.SsaInstr} {dst : ssa.ValId} (found : foldDestination opcode = some dst) :
+      Gvn.verifierDestinations opcode = [dst] := by
+    cases opcode <;> simp_all [foldDestination, Gvn.verifierDestinations]
+  obtain ⟨intrinsic, replacement, inlined, rewritten, made⟩ := folded
+  have oldSlots : Gvn.verifierDestinations old = Gvn.verifierDestinations (intrinsic.getD old) := by
+    cases intrinsic with
+    | none => rfl
+    | some next =>
+      obtain ⟨dst, m, n, args, fail, builtin, results, rfl, _, stored, rfl⟩ := inline_bif_shape inlined
+      exact stored.symm
+  rw [oldSlots, made]
+  cases replacement with
+  | none => rfl
+  | some next =>
+    obtain ⟨dst, found, defined | ⟨fact, constant⟩⟩ := fold_result_destination rewritten
+    · exact (singleton found).trans (singleton defined).symm
+    · rw [singleton found]
+      cases next <;> simp only [ConstantFromFact, Option.getD_some, Gvn.verifierDestinations] at constant ⊢
+      all_goals rw [constant.1]
+
 end BeamcProofs.Opt.FullPassSound.Fold

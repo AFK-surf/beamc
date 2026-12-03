@@ -2,6 +2,7 @@ import BeamcProofs.Opt.FullPassSound.Unbox
 import BeamcProofs.Opt.FullPassSound.Dce.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Licm.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Fold.InstalledReplayInput
+import BeamcProofs.Opt.FullPassSound.Fold.FoldPeepholeFacts
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeProgramPass
 import BeamcProofs.Sim.BeamToSsa.DecodeBridge
 
@@ -301,7 +302,7 @@ theorem GvnLicmFoldPeepholeDcePipeline.result {contract : ProgramPassContract} {
 extracted invocations through the linked five-pass certificate. -/
 theorem production_gvn_licm_fold_peephole_dce_pipeline
     {input afterGvn afterLicm afterFold afterPeephole optimized : BeamcCore.Opt.ssa.SsaProgram}
-    {gvnIndex licmIndex foldIndex peepholeIndex dceIndex : Usize} {removed moved : U32}
+    {gvnIndex licmIndex foldIndex dceIndex : Usize} {removed moved : U32}
     {fx licmFacts foldFacts peepholeFacts : BeamcCore.Opt.opt.facts.Facts} {useExec : Bool}
     {gvn : Gvn.GvnExecution input afterGvn gvnIndex removed} {source gvnTarget : FullSsa.Program}
     (linked : Gvn.LinkedGvn gvn source gvnTarget) (gvnDomain : Gvn.GvnInputDomain gvn)
@@ -319,18 +320,20 @@ theorem production_gvn_licm_fold_peephole_dce_pipeline
     (foldReplay : ∀ {before after} (run : Fold.FoldExecution afterLicm afterFold foldIndex licmFacts foldFacts useExec)
       (lowered : Fold.LinkedFold run before after) {W : Type} (runtime : Runtime W),
       Fold.BuiltinReturns afterLicm.atom_table.deref runtime → Fold.FoldReplayInput lowered runtime)
-    (peepholeExecuted : BeamcCore.Opt.opt.fold.peephole afterFold peepholeIndex foldFacts =
+    (peepholeExecuted : BeamcCore.Opt.opt.fold.peephole afterFold foldIndex foldFacts =
       ok (afterPeephole, peepholeFacts))
     (peepholeClosures : Dce.checkClosureDeclarations afterFold afterPeephole = true)
     (peepholeLowering : ∀ {external program}
-      (run : Fold.PeepholeExecution afterFold afterPeephole peepholeIndex foldFacts peepholeFacts)
+      (run : Fold.PeepholeExecution afterFold afterPeephole foldIndex foldFacts peepholeFacts)
       (coordinates : Fold.PeepholeCoordinates run),
       Opt.Extracted.CoreToFullSsa.program afterFold external = some program →
       ∃ target, Opt.Extracted.CoreToFullSsa.program afterPeephole (coordinates.layout.exports external) = some target)
-    (peepholeReplay : ∀ {before after external}
-      (run : Fold.PeepholeExecution afterFold afterPeephole peepholeIndex foldFacts peepholeFacts)
-      (coordinates : Fold.PeepholeCoordinates run) (lowered : Fold.LinkedPeephole run coordinates before after external)
-      {W : Type} (runtime : Runtime W), Fold.BuiltinReturns afterLicm.atom_table.deref runtime → Fold.PeepholeReplay lowered runtime)
+    (peepholeTable : ∀ (run : Fold.PeepholeExecution afterFold afterPeephole foldIndex foldFacts peepholeFacts),
+      Fold.PeepholeFactRowMatches run.original foldFacts foldIndex)
+    (peepholeChecks : ∀ {before after external}
+      (run : Fold.PeepholeExecution afterFold afterPeephole foldIndex foldFacts peepholeFacts)
+      (coordinates : Fold.PeepholeCoordinates run)
+      (lowered : Fold.LinkedPeephole run coordinates before after external), Fold.PeepholeReplayChecks lowered)
     (dce : Dce.DceExecution afterPeephole optimized dceIndex)
     (dceDomain : ∀ {external program}, Opt.Extracted.CoreToFullSsa.program afterPeephole external = some program →
       Dce.DceInputDomain dce program) :
@@ -342,14 +345,16 @@ theorem production_gvn_licm_fold_peephole_dce_pipeline
     (fun _ _ placed => FunctionPlacement.entry (run := gvn.functionEdit) placed) linked.externalEntries
   obtain ⟨_, licmTarget, licm, licmEntries, licmLowered, licmResult⟩ :=
     Licm.production_licm_program_pass licmExecuted linked.targetTranslation externalEntries licmDomain
-  obtain ⟨_, foldTarget, fold, foldEntries, foldLowered, foldResult⟩ :=
+  obtain ⟨_, foldTarget, fold, _, foldLinked, foldEntries, foldLowered, foldResult, foldValues⟩ :=
     Fold.production_fold_program_pass foldExecuted licmLowered licmEntries foldClosures
       (fun edit => foldLowering edit licmLowered) (fun run _ lowered => foldBuiltinImports run lowered)
       (fun run _ lowered => foldReplay run lowered)
   obtain ⟨external, peepholeTarget, peephole, peepholeEntries, peepholeLowered, peepholeResult⟩ :=
-    Fold.production_peephole_program_pass peepholeExecuted foldLowered foldEntries peepholeClosures
+    Fold.production_peephole_program_pass (contract := contract) peepholeExecuted foldLowered foldEntries peepholeClosures
       (fun run coordinates => peepholeLowering run coordinates foldLowered)
-      (fun run coordinates _ lowered => peepholeReplay run coordinates lowered)
+      (fun run coordinates _ lowered {_} runtime valid =>
+        ⟨peepholeChecks run coordinates lowered,
+          Fold.PeepholeSourceFacts.of_fold_output foldLinked lowered (foldValues runtime valid) (peepholeTable run)⟩)
   have domain := dceDomain peepholeLowered
   obtain ⟨target, targetLowered⟩ := dce.reference_lowering peepholeLowered domain.blocksFit domain.declarations
   obtain ⟨code⟩ := dce.selected_code peepholeLowered targetLowered
