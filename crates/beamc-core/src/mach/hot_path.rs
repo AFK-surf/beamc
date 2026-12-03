@@ -161,6 +161,35 @@ pub(super) struct HeapCursor {
     pub(super) index: u8,
 }
 
+pub(super) fn heap_bs_aligned_position(
+    s: &mut Sel,
+    source: ValId,
+    position: u8,
+    scratch: u8,
+    slow: u32,
+) -> Result<u8, CompileError> {
+    let context = get(s, source, s.ri.s1)?;
+    let known = s.heap_context == Some(source);
+    if !known {
+        boxed_subtag_check(s, context, scratch, HDR_SUB_BIN, slow);
+    }
+    emit(s, MachOp::Load { dst: position, base: context, off: boxed_word_offset(SUB_BIN_OFFSET) });
+    emit(s, MachOp::MovRR { dst: scratch, src: position });
+    let (mask, expect) = if known {
+        (7, 0)
+    } else {
+        // Bring the context flag into bit zero, above which the original
+        // low position bits land. Check the flag and alignment together.
+        let shift = 64 - MATCH_CTX_FLAG_BIT;
+        emit(s, MachOp::RorRI { dst: scratch, amt: MATCH_CTX_FLAG_BIT });
+        ((7 << shift) | 1, 1)
+    };
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: scratch, imm: mask });
+    emit(s, MachOp::CmpRI { a: scratch, imm: expect });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+    Ok(context)
+}
+
 fn heap_bs_cursor(
     s: &mut Sel,
     args: &[ValId],
@@ -168,29 +197,11 @@ fn heap_bs_cursor(
     exhausted: Option<u32>,
     slow: u32,
 ) -> Result<HeapCursor, CompileError> {
-    let context = get(s, args[0], s.ri.s1)?;
     let index = s.ri.s0;
     let base = call_scratch(s, args, &[])?;
     let position = call_scratch(s, args, &[base])?;
     let remaining = call_scratch(s, args, &[base, position])?;
-    let known = s.heap_context == Some(args[0]);
-    if !known {
-        boxed_subtag_check(s, context, index, HDR_SUB_BIN, slow);
-    }
-    emit(s, MachOp::Load { dst: position, base: context, off: boxed_word_offset(SUB_BIN_OFFSET) });
-    emit(s, MachOp::MovRR { dst: index, src: position });
-    let (mask, expect) = if known {
-        (7, 0)
-    } else {
-        // Bring the context flag into bit zero, above which the original
-        // low position bits land. Check the flag and alignment together.
-        let shift = 64 - MATCH_CTX_FLAG_BIT;
-        emit(s, MachOp::RorRI { dst: index, amt: MATCH_CTX_FLAG_BIT });
-        ((7 << shift) | 1, 1)
-    };
-    emit(s, MachOp::AluRI { op: AluOp::And, dst: index, imm: mask });
-    emit(s, MachOp::CmpRI { a: index, imm: expect });
-    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+    let context = heap_bs_aligned_position(s, args[0], position, index, slow)?;
     emit(s, MachOp::Load { dst: remaining, base: context, off: boxed_word_offset(SUB_BIN_SIZE) });
     if let Some(exhausted) = exhausted {
         emit(s, MachOp::CmpRI { a: remaining, imm: bits });
