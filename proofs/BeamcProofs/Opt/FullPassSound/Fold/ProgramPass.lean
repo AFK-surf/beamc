@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Fold.Linked
 import BeamcProofs.Opt.FullPassSound.Fold.BuiltinReturns
+import BeamcProofs.Opt.FullPassSound.Fold.FactsLinkage
 import BeamcProofs.Opt.FullPassSound.Fold.ReplayFacts
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceLowering
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
@@ -35,6 +36,7 @@ theorem LinkedFold.rederive_transfers (linked : LinkedFold run source target)
     rowFit edgesFit orderFit transfers builtins float returned
 
 structure FoldReplayInput (linked : LinkedFold run source target) (runtime : Runtime World) : Prop where
+  externalEntries : FoldExternalEntries input linked.linked.external
   checks : FoldReplayChecks linked runtime
   rowsFit : linked.edit.original.blocks.val.length < 2 ^ 32
   orderFit : ∀ cfg, opt.cfg.build linked.edit.original = ok cfg → cfg.rpo.val.length < 2 ^ 32
@@ -42,6 +44,14 @@ structure FoldReplayInput (linked : LinkedFold run source target) (runtime : Run
   float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial
   returned : CallDestinationFacts linked.code.original runtime fi initial.rets
   known : ValueFacts (ReferenceSlotValues linked.code.original runtime fi) initial.vals
+
+theorem FoldReplayInput.export_declared {linked : LinkedFold run source target} {runtime : Runtime World}
+    (replay : FoldReplayInput linked runtime) {m n a pc : Nat} (found : source.exports m n a = .function pc) :
+    ∃ (modAtom funAtom arity : U32) (id : ssa.FuncId),
+      (modAtom, funAtom, arity, id) ∈ input.exports.val ∧
+      modAtom.val = m ∧ funAtom.val = n ∧ arity.val = a ∧
+      (CoreToFullSsa.programLink input).exportId m n a = some id :=
+  fold_linked_export_declared linked.linked.sourceTranslation replay.externalEntries found
 
 theorem FoldReplayInput.facts {linked : LinkedFold run source target} {runtime : Runtime World}
     (before : FoldReplayInput linked runtime) (builtins : BifDestinationFacts linked.code.original runtime fi) :

@@ -5,6 +5,8 @@ import BeamcProofs.Opt.FullPassSound.Licm.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Dce.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Fold.PrimitiveTransfer
 import BeamcProofs.Opt.FullPassSound.Fold.BuiltinReturns
+import BeamcProofs.Opt.FullPassSound.Fold.FactsLinkage
+import BeamcProofs.Opt.FactsCheckSound
 import BeamcProofs.Opt.Extracted.CoreToFullSsa
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -535,5 +537,96 @@ example (tupleSizeBuiltin :
 #guard match foldedTupleSize (.int 0) true with
   | some ([.evExit ⟨.error, .atom 6, .nil⟩], [.evReturn (.int 0)]) => true
   | _ => false
+
+-- The production checker accepts the claim from the only declared call
+-- to the internal worker. A synthetic external alias would bypass it.
+private def privateCaller : ssa.SsaFunction := { fixture 2#i64 0#i64 with
+  val_types := vector [.Term, .Term]
+  blocks := vector [{
+    id := 0#u32
+    params := vector []
+    instrs := vector [.ConstSmall 1#u32 2#i64, .CallDirect (vector [0#u32]) 1#u32 (vector [1#u32]) none]
+    term := .Return (vector [0#u32]) }] }
+
+private def privateWorker : ssa.SsaFunction := { fixture 2#i64 0#i64 with
+  id := 1#u32
+  fun_atom := 29#u32
+  arity := 1#u16
+  param_types := vector [.Term]
+  blocks := vector [{
+    id := 0#u32
+    params := vector [1#u32]
+    instrs := vector [.ConstSmall 2#u32 0#i64, .Mul 0#u32 1#u32 2#u32 none]
+    term := .Return (vector [0#u32]) }] }
+
+private def privateEntryCore : ssa.SsaProgram := { core privateCaller with
+  functions := vector [privateCaller, privateWorker]
+  atom_table := vector (atomNames ++ ["worker", "alternate", "load_nif"]) (by decide) }
+
+private def privateEntryFacts : opt.facts.Facts := {
+  vals := vector [vector [.Any, .SmallInt 2#i64 2#i64],
+    vector [.Any, .SmallInt 2#i64 2#i64, .Any]]
+  rets := vector [vector [.Any], vector [.Any]]
+  exec := vector [⟨vector [1#u64]⟩, ⟨vector [1#u64]⟩]
+  accepted := ⟨vector [3#u64]⟩
+}
+
+private def verifiesPrivateEntry (f : ssa.SsaFunction) : Bool :=
+  match (ssa.verify.verify_code f).match with
+  | .ok result => result == 0#u8
+  | _ => false
+
+private def checksPrivateEntry (fi : Usize) (fn : ssa.SsaFunction) : Bool :=
+  match (opt.cfg.def_sites fn).match with
+  | .ok defs =>
+    let marks : opt.facts.Marks := ⟨⟨vector [0#u64]⟩, false, vector []⟩
+    match (opt.facts.check_function privateEntryCore fi defs.deref privateEntryFacts marks).match with
+    | .ok (false, _) => true
+    | _ => false
+  | _ => false
+
+private def privateEntryAlias : Exports := fun m f a =>
+  if m = 25 ∧ f = 30 ∧ a = 1 then
+    .function (CoreToFullSsa.blockPc privateCaller 0 privateCaller.blocks.val.length)
+  else .undefined
+
+private def runPrivateEntry (program : FullSsa.Program) (functionName : Nat) (arguments : List FullVal) : Option Trace := do
+  let entry ← (ExportedCall.mk 25 functionName arguments).entry program
+  let process : Process Unit := ⟨⟨0, 0, 0, 0⟩, 1, #[], {}, ()⟩
+  let environment := { runtime with atoms := ⟨27, 31⟩ }
+  return (TracedStep.run (FullSsa.step environment program) 20 (.initial entry process arguments)).1
+
+private def privateEntryTraces : Option (Trace × Trace × Trace × Trace) := do
+  let before ← CoreToFullSsa.program privateEntryCore privateEntryAlias
+  let .ok (optimized, _) := (opt.fold.fold_function privateEntryCore 1#usize privateEntryFacts true).match | none
+  let after ← CoreToFullSsa.program optimized privateEntryAlias
+  let updated ← optimized.functions.val[1]?
+  if !verifiesPrivateEntry updated then none else
+  let block ← updated.blocks.val[0]?
+  let .ConstSmall dst number ← block.instrs.val[1]? | none
+  if dst ≠ 0#u32 ∨ number ≠ 0#i64 then none else
+  let callerBefore ← runPrivateEntry before 26 []
+  let callerAfter ← runPrivateEntry after 26 []
+  let aliasBefore ← runPrivateEntry before 30 [.atom 1]
+  let aliasAfter ← runPrivateEntry after 30 [.atom 1]
+  return (callerBefore, callerAfter, aliasBefore, aliasAfter)
+
+#guard verifiesPrivateEntry privateCaller && verifiesPrivateEntry privateWorker
+#guard checksPrivateEntry 0#usize privateCaller && checksPrivateEntry 1#usize privateWorker
+#guard match privateEntryTraces with
+  | some ([.evReturn (.int 0)], [.evReturn (.int 0)],
+      [.evExit ⟨.error, .atom 6, .nil⟩], [.evReturn (.int 0)]) => true
+  | _ => false
+
+example : ¬ FoldExternalEntries privateEntryCore privateEntryAlias := by
+  intro declared
+  obtain ⟨id, _, selected, _, _⟩ := declared 25 30 1
+    (CoreToFullSsa.blockPc privateCaller 0 privateCaller.blocks.val.length) (by rfl)
+  have undeclared : (CoreToFullSsa.programLink privateEntryCore).exportId 25 30 1 = none := rfl
+  rw [undeclared] at selected
+  cases selected
+
+example : FoldExternalEntries privateEntryCore (fun _ _ _ => .undefined) :=
+  FoldExternalEntries.of_builtin_or_missing (by intros; exact .inr rfl)
 
 end BeamcProofs.Opt.FullPassSound.Fold
