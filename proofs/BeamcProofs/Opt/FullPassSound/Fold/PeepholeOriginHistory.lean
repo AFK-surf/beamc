@@ -1,0 +1,318 @@
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeOriginTable
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeOperand
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeChunks
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeRowEmission
+
+namespace BeamcProofs.Opt.FullPassSound.Fold
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.Opt
+open BeamcProofs.Ssa (bind_eq_ok cast_usize push_ok)
+
+/-- The target instruction that installed a particular production origin. -/
+inductive EmittedOrigin (lits : Slice ssa.LitNode) :
+    ssa.ValId → opt.fold.Origin → ssa.SsaInstr → Prop where
+  | small (dst : ssa.ValId) (n : I64) : EmittedOrigin lits dst (.SmallTerm n) (.ConstSmall dst n)
+  | boxed (dst src : ssa.ValId) : EmittedOrigin lits dst (.Boxed src) (.BoxI64 dst src)
+  | unboxed (dst src : ssa.ValId) (fail : ssa.BlockId) :
+      EmittedOrigin lits dst (.Unboxed src) (.UnboxI64 dst src fail)
+  | tuple (dst : ssa.ValId) (members : alloc.vec.Vec ssa.ValId) (stackAlloc : Bool) :
+      EmittedOrigin lits dst (.Tuple members) (.MakeTuple dst members stackAlloc)
+  | cons (dst head tail : ssa.ValId) :
+      EmittedOrigin lits dst (.Cons head tail) (.MakeCons dst head tail)
+  | floatBox (dst src : ssa.ValId) (dsts args : alloc.vec.Vec ssa.ValId) :
+      dsts.val = [dst] → args.val = [src] →
+      EmittedOrigin lits dst (.FloatBoxed src) (.Prim dsts .FloatBox args none)
+  | floatUnbox (dst src : ssa.ValId) (dsts args : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) :
+      dsts.val = [dst] → args.val = [src] →
+      EmittedOrigin lits dst (.FloatUnboxed src) (.Prim dsts .FloatUnbox args fail)
+  | floatLiteral (dst : ssa.ValId) (id : U32) (bits : U64) :
+      lits.val[id.val]? = some (.FloatBits bits) →
+      EmittedOrigin lits dst (.FloatLit bits) (.ConstLiteral dst id)
+
+def originAt (origins : alloc.vec.Vec opt.fold.Origin) (id : ssa.ValId) : opt.fold.Origin :=
+  origins.val[id.val]?.getD .Unknown
+
+private def KeepsOrigins (before after : alloc.vec.Vec opt.fold.Origin) : Prop :=
+  ∀ id, originAt after id ≠ .Unknown → originAt after id = originAt before id
+
+private theorem KeepsOrigins.refl (origins : alloc.vec.Vec opt.fold.Origin) : KeepsOrigins origins origins :=
+  fun _ _ => rfl
+
+private theorem KeepsOrigins.trans {a b c : alloc.vec.Vec opt.fold.Origin}
+    (first : KeepsOrigins a b) (second : KeepsOrigins b c) : KeepsOrigins a c := by
+  intro id found
+  have same := second id found
+  exact same.trans (first id (same ▸ found))
+
+private theorem KeepsOrigins.clear {before after : alloc.vec.Vec opt.fold.Origin} {dst : ssa.ValId}
+    (cleared : opt.fold.set_origin before dst .Unknown = ok after) : KeepsOrigins before after := by
+  intro id found
+  have read := peephole_origin_set cleared id.val
+  by_cases same : id.val = dst.val
+  · rw [ite_eq_left same] at read
+    exact (found read).elim
+  · exact read.trans (ite_eq_right same)
+
+private theorem integer_operand_preserves_origins {f updated : ssa.SsaFunction} {before after : opt.facts.Facts}
+    {fi : Usize} {origins recorded : alloc.vec.Vec opt.fold.Origin}
+    {out emitted : alloc.vec.Vec ssa.SsaInstr} {src : ssa.ValId} {raw : Option ssa.ValId}
+    (run : opt.fold.int_operand f before fi origins out src = ok (raw, updated, after, recorded, emitted)) :
+    KeepsOrigins origins recorded := by
+  cases peephole_integer_operand run with
+  | boxed => exact .refl _
+  | unavailable => exact .refl _
+  | constant _ _ _ cleared => exact .clear cleared
+
+private theorem origin_replacement {initial before after : alloc.vec.Vec opt.fold.Origin}
+    {dst : ssa.ValId} {entry : opt.fold.Origin} {lits : Slice ssa.LitNode} {instruction : ssa.SsaInstr}
+    (earlier : KeepsOrigins initial before)
+    (assigned : opt.fold.set_origin before dst entry = ok after)
+    (emitted : EmittedOrigin lits dst entry instruction) :
+    ∀ id, originAt after id ≠ .Unknown → originAt after id = originAt initial id ∨
+      EmittedOrigin lits id (originAt after id) instruction := by
+  intro id live
+  have read := peephole_origin_set assigned id.val
+  by_cases same : id.val = dst.val
+  · cases UScalar.eq_of_val_eq same
+    have atDest : originAt after dst = entry := read.trans (ite_eq_left rfl)
+    exact .inr (atDest.symm ▸ emitted)
+  · have kept : originAt after id = originAt before id := read.trans (ite_eq_right same)
+    exact .inl (kept.trans (earlier id (kept ▸ live)))
+
+private theorem singleton_read {items : alloc.vec.Vec ssa.ValId} {id : ssa.ValId}
+    (length : items.len = 1#usize)
+    (atZero : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice _) items 0#usize = ok id) :
+    items.val = [id] := by
+  have one : items.val.length = 1 := congrArg UScalar.val length
+  have stored := vector_index.mp atZero
+  cases contents : items.val with
+  | nil => simp [contents] at one
+  | cons head rest =>
+    have tailLength : rest.length = 0 := by simpa [contents] using one
+    cases List.length_eq_zero_iff.mp tailLength
+    simpa [contents] using stored
+
+private theorem float_literal_read {lits : Slice ssa.LitNode} {id : U32} {bits : U64}
+    (atId : lits[UScalar.cast .Usize id]? = some (.FloatBits bits)) :
+    lits.val[id.val]? = some (.FloatBits bits) := by
+  simpa only [Slice.getElem?_Usize_eq, cast_usize] using atId
+
+private theorem kept_origin {lits : Slice ssa.LitNode} {opcode : ssa.SsaInstr} {keep : Bool}
+    {before after : alloc.vec.Vec opt.fold.Origin} (preserved : KeepsOrigins before after) :
+    ∀ id, originAt after id ≠ .Unknown → originAt after id = originAt before id ∨
+      keep = true ∧ EmittedOrigin lits id (originAt after id) opcode :=
+  fun id live => .inl (preserved id live)
+
+private theorem emitted_origin {lits : Slice ssa.LitNode} {instruction : ssa.SsaInstr}
+    {dst : ssa.ValId} {entry : opt.fold.Origin} {initial before after : alloc.vec.Vec opt.fold.Origin}
+    (earlier : KeepsOrigins initial before)
+    (assigned : opt.fold.set_origin before dst entry = ok after)
+    (emitted : EmittedOrigin lits dst entry instruction) :
+    ∀ id, originAt after id ≠ .Unknown → originAt after id = originAt initial id ∨
+      true = true ∧ EmittedOrigin lits id (originAt after id) instruction := by
+  intro id live
+  exact (origin_replacement earlier assigned emitted id live).imp_right (fun origin => ⟨rfl, origin⟩)
+
+attribute [local irreducible] Result.ok
+
+open Lean Meta Elab Tactic in
+local elab "expose_ok " equation:ident : tactic => withMainContext do
+  let proof ← getFVarId equation
+  let type ← proof.getType
+  let some lhs := type.getAppArgs[1]? | throwError "Expected a result equation"
+  let reduced ← whnf lhs
+  unless reduced.getAppFn.isConstOf ``Result.ok do throwError "Expected a successful result"
+  unless lhs == reduced do
+    let unfolded ← mkEq reduced type.getAppArgs[2]!
+    replaceMainGoal [← (← getMainGoal).replaceLocalDeclDefEq proof unfolded]
+
+set_option maxHeartbeats 1800000 in
+/-- A non-unknown origin newly recorded by the real instruction scan
+describes an instruction emitted in that same production call. -/
+theorem peephole_emitted_origin {f updated : ssa.SsaFunction} {facts learned : opt.facts.Facts}
+    {fi : Usize} {lits : Slice ssa.LitNode} {instruction : ssa.SsaInstr}
+    {state recorded : opt.fold.PeepholeState} {out emitted : alloc.vec.Vec ssa.SsaInstr}
+    (run : opt.fold.peephole_instr f facts fi lits instruction state out = ok (updated, learned, recorded, emitted))
+    (id : ssa.ValId) (live : originAt recorded.origins id ≠ .Unknown) :
+    originAt recorded.origins id = originAt state.origins id ∨
+      ∃ opcode, opcode ∈ emitted.val ∧ EmittedOrigin lits id (originAt recorded.origins id) opcode := by
+  unfold opt.fold.peephole_instr at run
+  rw [bind_eq_ok] at run
+  obtain ⟨rewritten, substituted, run⟩ := run
+  rw [bind_eq_ok] at run
+  obtain ⟨⟨middle, midFacts, opcode, midCode, aliases, origins, keep⟩, prepared, run⟩ := run
+  have tracked : ∀ id, originAt origins id ≠ .Unknown → originAt origins id = originAt state.origins id ∨
+      keep = true ∧ EmittedOrigin lits id (originAt origins id) opcode := by
+    clear run live substituted
+    cases rewritten
+    case' Prim _ op _ exit =>
+      cases op
+      case' Cmp comparison => cases comparison <;> cases exit
+      case' FloatBox => cases exit
+    all_goals
+      repeat' first
+        | exact kept_origin (.refl _)
+        | exact kept_origin (.trans (by assumption) (by assumption))
+        | (refine emitted_origin ?_ (by assumption) ?_
+           · first
+             | exact .refl _
+             | exact .trans (.trans (by assumption) (by assumption)) (by assumption)
+           · first
+             | solve_by_elim [EmittedOrigin.small, EmittedOrigin.boxed, EmittedOrigin.unboxed,
+                 EmittedOrigin.tuple, EmittedOrigin.cons]
+             | (apply EmittedOrigin.floatBox <;> exact singleton_read (by assumption) (by assumption))
+             | (apply EmittedOrigin.floatUnbox <;> exact singleton_read (by assumption) (by assumption))
+             | (apply EmittedOrigin.floatLiteral; exact float_literal_read (by assumption)))
+        | dsimp only at prepared
+        | (expose_ok prepared; cases Result.ok_injective prepared; clear prepared)
+        | (change Std.bind _ _ = _ at prepared
+           rw [bind_eq_ok] at prepared
+           obtain ⟨value, read, prepared⟩ := prepared
+           try first
+           | (expose_ok read; cases Result.ok_injective read; clear read)
+           | (have preserved := KeepsOrigins.clear read; clear read)
+           | (rw [clone_vector ssa.ValId.Insts.CoreCloneClone (fun _ => rfl)] at read
+              cases Result.ok_injective read
+              clear read)
+           | (have fields : Option ssa.ValId × ssa.SsaFunction × opt.facts.Facts ×
+                alloc.vec.Vec opt.fold.Origin × alloc.vec.Vec ssa.SsaInstr := value
+              clear fields
+              rcases value with ⟨raw, fn, fx, createdOrigins, code⟩
+              have preserved := integer_operand_preserves_origins read
+              clear read
+              cases raw)
+           | (have fields : ssa.SsaFunction × opt.facts.Facts × ssa.ValId × ssa.ValId × ssa.ValId ×
+                alloc.vec.Vec ssa.SsaInstr × alloc.vec.Vec opt.fold.Origin := value
+              clear fields
+              rcases value with ⟨fn, fx, dst, lhs, rhs, code, origins'⟩
+              expose_ok prepared
+              cases Result.ok_injective prepared
+              clear prepared
+              have prepared := read
+              clear read)
+           | (have fields : ssa.SsaFunction × opt.facts.Facts × ssa.SsaInstr ×
+                alloc.vec.Vec ssa.SsaInstr × alloc.vec.Vec opt.fold.Origin := value
+              clear fields
+              rcases value with ⟨fn, fx, next, code, origins'⟩
+              expose_ok prepared
+              cases Result.ok_injective prepared
+              clear prepared
+              have prepared := read
+              clear read)
+           | (have fields : alloc.vec.Vec ssa.ValId × alloc.vec.Vec opt.fold.Origin × Bool := value
+              clear fields
+              rcases value with ⟨subst, origins', keep'⟩
+              expose_ok prepared
+              cases Result.ok_injective prepared
+              clear prepared
+              have prepared := read
+              clear read)
+           | (have fields : ssa.SsaInstr × alloc.vec.Vec ssa.ValId × alloc.vec.Vec opt.fold.Origin × Bool := value
+              clear fields
+              rcases value with ⟨code, subst, origins', keep'⟩
+              expose_ok prepared
+              cases Result.ok_injective prepared
+              clear prepared
+              have prepared := read
+              clear read)
+           | (have fields : alloc.vec.Vec opt.fold.Origin := value
+              clear fields
+              cases Result.ok_injective prepared
+              clear prepared
+              have prepared := read
+              clear read))
+        | split at prepared
+  cases keep
+  · cases Result.ok_injective run
+    exact (tracked id live).imp_right (fun impossible => Bool.noConfusion impossible.1)
+  · change Std.bind (alloc.vec.Vec.push midCode opcode) _ = _ at run
+    rw [bind_eq_ok] at run
+    obtain ⟨newCode, pushed, run⟩ := run
+    cases Result.ok_injective run
+    refine (tracked id live).imp_right (fun produced => ⟨opcode, ?_, produced.2⟩)
+    rw [push_ok _ _ _ pushed]
+    exact List.mem_append_right _ List.mem_cons_self
+
+/-- At any cursor of the production row scan an origin was either already
+present at entry or is backed by code in that row's output prefix. -/
+theorem PeepholeRow.emitted_origin {literals fi original start initial cursor final}
+    (sweep : PeepholeRow literals fi original start initial cursor final)
+    (id : ssa.ValId) (live : originAt final.origins.origins id ≠ .Unknown) :
+    originAt final.origins.origins id = originAt initial.origins.origins id ∨
+      ∃ opcode, opcode ∈ final.output.val ∧ EmittedOrigin literals id (originAt final.origins.origins id) opcode := by
+  induction sweep with
+  | start => exact .inl rfl
+  | @next i before after instruction earlier read step ih =>
+    rcases peephole_emitted_origin step id live with same | found
+    · rw [same]
+      have includes := (peephole_instruction_frame step).instructions.sublist
+      exact (ih (same ▸ live)).imp_right (fun ⟨opcode, member, origin⟩ => ⟨opcode, includes.subset member, origin⟩)
+    · exact .inr found
+
+private theorem PeepholeBlockChange.emitted_origin {lits fi row before after}
+    (changed : PeepholeBlockChange lits fi row before after)
+    (id : ssa.ValId) (live : originAt after.origins.origins id ≠ .Unknown) :
+    originAt after.origins.origins id = originAt before.origins.origins id ∨
+      ∃ block opcode, after.fn.blocks.val[row.val]? = some block ∧ opcode ∈ block.instrs.val ∧
+        EmittedOrigin lits.deref id (originAt after.origins.origins id) opcode := by
+  cases changed with
+  | @change original restored processed term read scan restoredAt rewritten =>
+    rcases scan.emitted_origin id live with same | ⟨opcode, member, produced⟩
+    · exact .inl same
+    · refine .inr ⟨{ restored with instrs := processed.output, term := term }, opcode, ?_, member, produced⟩
+      exact vector_get_set (List.getElem?_eq_some_iff.mp restoredAt).1
+
+/-- Every non-unknown origin at a production RPO cursor points at
+an already emitted instruction in one of the rows just traversed. -/
+theorem PeepholeBlocks.emitted_origin {lits fi cfg start initial cursor final}
+    (sweep : PeepholeBlocks lits fi cfg start initial cursor final) (unique : cfg.rpo.val.Nodup)
+    (id : ssa.ValId) (live : originAt final.origins.origins id ≠ .Unknown) :
+    originAt final.origins.origins id = originAt initial.origins.origins id ∨
+      ∃ (index : Nat) (row : U32) (block : ssa.SsaBlock) (opcode : ssa.SsaInstr),
+        start.val ≤ index ∧ index < cursor ∧ cfg.rpo.val[index]? = some row ∧
+        final.fn.blocks.val[row.val]? = some block ∧ opcode ∈ block.instrs.val ∧
+        EmittedOrigin lits.deref id (originAt final.origins.origins id) opcode := by
+  induction sweep with
+  | start => exact .inl rfl
+  | @next i row before after earlier atRow step ih =>
+    rcases step.emitted_origin id live with same | ⟨block, opcode, emittedAt, member, produced⟩
+    · rw [same]
+      rcases ih (same ▸ live) with initialValue | ⟨index, prior, block, opcode, lo, hi, atPrior, stored, member, produced⟩
+      · exact .inl initialValue
+      · refine .inr ⟨index, prior, block, opcode, lo, hi.trans (Nat.lt_succ_self _), atPrior, ?_, member, produced⟩
+        have different : (UScalar.cast .Usize row).val ≠ prior.val := by
+          rw [cast_usize]
+          intro equal
+          have sameRow : row = prior := UScalar.eq_of_val_eq equal
+          have sameIndex := unique.eq_of_getElem?_eq (List.getElem?_eq_some_iff.mp atPrior).1
+            (atPrior.trans (sameRow ▸ atRow).symm)
+          omega
+        obtain ⟨_, _, _, _, _, blocks, _, _⟩ := step.frame
+        rwa [blocks, alloc.vec.Vec.set_val_eq, List.getElem?_set_ne different]
+    · exact .inr ⟨i.val, row, block, opcode, earlier.start_le, Nat.lt_succ_self _, atRow,
+        by simpa only [cast_usize] using emittedAt, member, produced⟩
+
+/-- A non-unknown read at any actual outer-loop cursor has a witness
+in the code already emitted by the same invocation. -/
+theorem PeepholeExecution.processed_origin {input output fi initial final}
+    (run : PeepholeExecution input output fi initial final)
+    {cursor : Nat} {state : PeepholeBlockState} {id : ssa.ValId} {origin : opt.fold.Origin}
+    (prefixScan : PeepholeBlocks input.literals fi run.cfg 0#usize
+      ⟨initial, run.original, run.initialState⟩ cursor state)
+    (read : opt.fold.origin state.origins.origins.deref id = ok origin)
+    (live : origin ≠ .Unknown) :
+    ∃ (index : Nat) (row : U32) (block : ssa.SsaBlock) (opcode : ssa.SsaInstr),
+      index < cursor ∧ run.cfg.rpo.val[index]? = some row ∧
+      state.fn.blocks.val[row.val]? = some block ∧ opcode ∈ block.instrs.val ∧
+      EmittedOrigin input.literals.deref id origin opcode := by
+  have observed : origin = originAt state.origins.origins id := by
+    simpa only [originAt, BeamcProofs.Ssa.deref_val] using peephole_origin_lookup read
+  have distinct := Gvn.production_block_rpo_nodup (Gvn.production_cfg_rpo run.built)
+  cases observed
+  rcases prefixScan.emitted_origin distinct id live with seed | ⟨index, row, block, opcode, _, earlier, atRow,
+    emittedAt, member, produced⟩
+  · exact (live (seed.trans (run.initial_origin_unknown id.val))).elim
+  · exact ⟨index, row, block, opcode, earlier, atRow, emittedAt, member, produced⟩
+
+end BeamcProofs.Opt.FullPassSound.Fold
