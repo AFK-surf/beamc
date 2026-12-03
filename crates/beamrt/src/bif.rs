@@ -1083,14 +1083,17 @@ impl<T: Copy, const N: usize> IoBuffer<T, N> {
             }
             self.len += values.len();
         } else {
-            self.spill.reserve((self.len + values.len()).max(2 * N));
-            // Only the initialized inline prefix is transferred.
-            let inline =
-                unsafe { core::slice::from_raw_parts(self.inline.as_ptr().cast(), self.len) };
-            self.spill.extend_from_slice(inline);
+            self.spill_inline(values.len());
             self.spill.extend_from_slice(values);
-            self.len = 0;
         }
+    }
+
+    fn spill_inline(&mut self, additional: usize) {
+        self.spill.reserve((self.len + additional).max(2 * N));
+        // Only the initialized inline prefix is transferred.
+        let inline = unsafe { core::slice::from_raw_parts(self.inline.as_ptr().cast(), self.len) };
+        self.spill.extend_from_slice(inline);
+        self.len = 0;
     }
 
     fn push(&mut self, value: T) {
@@ -1128,33 +1131,40 @@ impl<const N: usize> IoBuffer<u8, N> {
                 slot.write(byte);
             }
             self.len += n;
-            if let Some(byte) = packed.next() {
-                self.push(byte);
+            if packed.len() == 0 {
+                return;
             }
+            self.spill_inline(packed.len());
         }
-        while packed.len() != 0 {
-            self.spill.reserve(1);
-            let len = self.spill.len();
-            let n = packed.len().min(self.spill.capacity() - len);
-            for (slot, byte) in self.spill.spare_capacity_mut()[..n]
-                .iter_mut()
-                .zip(packed.by_ref())
-            {
-                slot.write(byte);
-            }
-            // The loop initializes precisely the next n bytes.
-            unsafe { self.spill.set_len(len + n) };
-        }
+        self.spill.extend(packed);
     }
 }
 
 struct IoState {
-    out: IoBuffer<u8, INLINE_IOLIST_BYTES>,
+    out: IoBuffer<u8, IOLIST_OUTPUT_INLINE>,
     stack: IoBuffer<Eterm, 16>,
     segments: Vec<Eterm>,
 }
 
 impl IoState {
+    fn append_binary(
+        &mut self,
+        p: &mut Process,
+        term: Eterm,
+        bytes: &[u8],
+        shift: u32,
+        iovec: bool,
+    ) {
+        if shift != 0 {
+            self.out.extend_unaligned(bytes, shift);
+        } else if iovec && bytes.len() > 512 {
+            self.flush(p);
+            self.segments.push(term);
+        } else {
+            self.out.extend(bytes);
+        }
+    }
+
     fn take_binary(&mut self, p: &mut Process) -> Eterm {
         if self.out.spill.is_empty() {
             let term = heap::make_binary(p, self.out.inline_values());
@@ -1189,65 +1199,56 @@ fn b_iolist_to_iovec(p: &mut Process, a: &[Eterm]) -> BifResult {
     iolist_to_output(p, a[0], true)
 }
 
-const INLINE_IOLIST_STEPS: usize = 3 * ELEMS_PER_RED;
-const INLINE_IOLIST_BYTES: usize = 2 * crate::term::HEAP_BIN_LIMIT;
+// A trapped walk owns its output and pending terms. Keep its inline size
+// independent of the temporary OS-stack buffers used before the first trap.
+const IOLIST_OUTPUT_INLINE: usize = 2 * crate::term::HEAP_BIN_LIMIT;
+const INLINE_IOLIST_STEPS: usize = 512;
+const INLINE_IOLIST_BYTES: usize = 4096;
+const INLINE_IOLIST_TAILS: usize = 64;
 
-#[derive(Clone, Copy)]
-enum IolistPiece {
-    Byte(u8),
-    Bytes(&'static [u8]),
+fn aligned_iolist_bytes(term: Eterm) -> Option<&'static [u8]> {
+    if !term.is_bitstring() {
+        return None;
+    }
+    crate::binary::as_bytes(term)
 }
 
-impl IolistPiece {
-    fn aligned_binary(bin: Eterm) -> Option<Self> {
-        if !bin.is_bitstring() {
-            return None;
-        }
-        crate::binary::as_bytes(bin).map(Self::Bytes)
-    }
-
-    fn bytes(&self) -> &[u8] {
-        match self {
-            Self::Byte(byte) => core::slice::from_ref(byte),
-            Self::Bytes(bytes) => bytes,
-        }
-    }
-}
-
-/// Finish bounded aligned iodata directly, or continue from the first
-/// unprocessed term with the same pending tails and output.
+/// Finish bounded aligned iodata directly, or transfer the initialized prefix
+/// and pending tails at the first step that exceeds the fast-path bounds.
+#[inline(never)]
 fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> BifResult {
-    let mut tails = [Eterm::NIL; 16];
+    use core::mem::MaybeUninit;
+
+    // Leave the step that can exhaust the budget to the preemptible walker.
+    let reductions = p
+        .ctx
+        .reds_left
+        .clamp(1, (1 + INLINE_IOLIST_STEPS / ELEMS_PER_RED) as i64)
+        as usize;
+    let limit = INLINE_IOLIST_STEPS.min(reductions * ELEMS_PER_RED - 1);
+    let mut tails = [MaybeUninit::<Eterm>::uninit(); INLINE_IOLIST_TAILS];
     let mut tail_count = 0;
-    let mut prefix = [core::mem::MaybeUninit::<u8>::uninit(); INLINE_IOLIST_BYTES];
-    let mut pieces = [core::mem::MaybeUninit::<IolistPiece>::uninit(); INLINE_IOLIST_STEPS];
-    let mut prefix_len = 0;
-    let mut piece_count = 0;
-    let mut len = 0usize;
-    let mut append = |piece: IolistPiece| {
-        let start = len;
-        let bytes = piece.bytes();
-        len = len.checked_add(bytes.len())?;
-        if len <= INLINE_IOLIST_BYTES {
-            // The new bytes fit in the remaining buffer.
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    bytes.as_ptr(),
-                    prefix.as_mut_ptr().add(start).cast(),
-                    bytes.len(),
-                );
-            }
-            prefix_len = len;
-        } else {
-            pieces[piece_count].write(piece);
-            piece_count += 1;
+    let mut prefix = [MaybeUninit::<u8>::uninit(); INLINE_IOLIST_BYTES];
+    let mut len = 0;
+    let mut append = |bytes: &[u8]| {
+        if bytes.len() > prefix.len() - len {
+            return false;
         }
-        Some(())
+        // Only the next bytes of the prefix become initialized.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                prefix.as_mut_ptr().add(len).cast(),
+                bytes.len(),
+            );
+        }
+        len += bytes.len();
+        true
     };
     let mut steps = 0;
     let complete = 'walk: loop {
         while cur.is_cons() {
-            if steps == INLINE_IOLIST_STEPS {
+            if steps == limit {
                 break 'walk false;
             }
             let head = cur.head();
@@ -1256,7 +1257,7 @@ fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> BifResult {
                 let Ok(byte) = u8::try_from(byte) else {
                     break 'walk false;
                 };
-                if append(IolistPiece::Byte(byte)).is_none() {
+                if !append(&[byte]) {
                     break 'walk false;
                 }
                 cur = tail;
@@ -1265,16 +1266,15 @@ fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> BifResult {
                     let Some(slot) = tails.get_mut(tail_count) else {
                         break 'walk false;
                     };
-                    *slot = tail;
+                    slot.write(tail);
                     tail_count += 1;
                 }
                 cur = head;
             } else {
                 if !head.is_nil() {
-                    // A binary head costs a second step. Leave the cons itself
-                    // for the general walker if either step cannot finish here.
-                    if steps + 1 == INLINE_IOLIST_STEPS
-                        || IolistPiece::aligned_binary(head).and_then(&mut append).is_none()
+                    // The cons and its binary head consume two logical steps.
+                    if steps + 1 == limit
+                        || !aligned_iolist_bytes(head).is_some_and(&mut append)
                     {
                         break 'walk false;
                     }
@@ -1285,9 +1285,7 @@ fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> BifResult {
             steps += 1;
         }
         if !cur.is_nil() {
-            if steps == INLINE_IOLIST_STEPS
-                || IolistPiece::aligned_binary(cur).and_then(&mut append).is_none()
-            {
+            if steps == limit || !aligned_iolist_bytes(cur).is_some_and(&mut append) {
                 break false;
             }
             steps += 1;
@@ -1296,43 +1294,24 @@ fn short_iolist_to_binary(p: &mut Process, mut cur: Eterm) -> BifResult {
             break true;
         }
         tail_count -= 1;
-        cur = tails[tail_count];
+        cur = unsafe { tails[tail_count].assume_init_read() };
     };
     charge(p, (steps / ELEMS_PER_RED) as i64);
-    // The walk initialized at most one piece per step.
-    let pieces = pieces[..piece_count]
-        .iter()
-        .map(|piece| unsafe { piece.assume_init_ref() });
+    // The walker wrote every byte in 0..len and every live tail in 0..tail_count.
+    let prefix = unsafe { core::slice::from_raw_parts(prefix.as_ptr().cast(), len) };
     if complete {
-        let prefix = unsafe { core::slice::from_raw_parts(prefix.as_ptr().cast(), prefix_len) };
-        if piece_count == 0 {
-            return Ok(heap::make_binary(p, prefix));
-        }
-        let mut out = Vec::with_capacity(len);
-        out.extend_from_slice(prefix);
-        for piece in pieces {
-            out.extend_from_slice(piece.bytes());
-        }
-        return Ok(heap::make_binary_from_vec(p, out));
+        return Ok(heap::make_binary(p, prefix));
     }
 
-    let mut out = IoBuffer {
-        inline: prefix,
-        len: prefix_len,
-        spill: Vec::new(),
-    };
-    for piece in pieces {
-        out.extend(piece.bytes());
-    }
+    let mut out = IoBuffer::new();
+    out.extend(prefix);
     let mut stack = IoBuffer::new();
-    stack.extend(&tails[..tail_count]);
+    stack.extend(unsafe { core::slice::from_raw_parts(tails.as_ptr().cast(), tail_count) });
     let state = IoState {
         out,
         stack,
         segments: Vec::new(),
     };
-    // The first reductions were charged above. Carry the partial chunk so
-    // the next charge and any subsequent trap occur at the same step.
     continue_iolist(p, state, cur, steps % ELEMS_PER_RED, false)
 }
 
@@ -1346,8 +1325,7 @@ fn iolist_to_output(p: &mut Process, data: Eterm, iovec: bool) -> BifResult {
             heap::make_list(p, &[data])
         });
     }
-    if !iovec && p.trap.is_none() && p.ctx.reds_left > (INLINE_IOLIST_STEPS / ELEMS_PER_RED) as i64
-    {
+    if !iovec && p.trap.is_none() && p.ctx.reds_left > 0 {
         return short_iolist_to_binary(p, data);
     }
     let mut st = take_trap::<IoState>(p, BIF_IOLIST)
@@ -1373,9 +1351,8 @@ fn continue_iolist(
     iovec: bool,
 ) -> BifResult {
     loop {
-        let mut binary = None;
         while !cur.is_nil() {
-            let next = if cur.is_cons() {
+            cur = if cur.is_cons() {
                 let head = cur.head();
                 let tail = cur.tail();
                 if let Some(byte) = head.as_small() {
@@ -1383,31 +1360,31 @@ fn continue_iolist(
                     tail
                 } else if head.is_nil() {
                     tail
-                } else {
-                    if !head.is_cons() {
-                        binary = Some(crate::binary::iolist_bytes(head).ok_or_else(Exc::badarg)?);
-                    }
+                } else if head.is_cons() {
                     if !tail.is_nil() {
                         st.stack.push(tail);
                     }
                     head
+                } else {
+                    let (bytes, shift) =
+                        crate::binary::iolist_bytes(head).ok_or_else(Exc::badarg)?;
+                    // The cons and binary are two steps. If the cons spends
+                    // the last reduction, leave the binary pending as before.
+                    if budget_chunk(p, &mut steps) {
+                        if !tail.is_nil() {
+                            st.stack.push(tail);
+                        }
+                        st.stack.push(head);
+                        return Err(set_trap(p, BIF_IOLIST, st));
+                    }
+                    st.append_binary(p, head, bytes, shift, iovec);
+                    tail
                 }
             } else {
-                let (bytes, shift) = binary
-                    .take()
-                    .or_else(|| crate::binary::iolist_bytes(cur))
-                    .ok_or_else(Exc::badarg)?;
-                if shift != 0 {
-                    st.out.extend_unaligned(bytes, shift);
-                } else if iovec && bytes.len() > 512 {
-                    st.flush(p);
-                    st.segments.push(cur);
-                } else {
-                    st.out.extend(bytes);
-                }
+                let (bytes, shift) = crate::binary::iolist_bytes(cur).ok_or_else(Exc::badarg)?;
+                st.append_binary(p, cur, bytes, shift, iovec);
                 Eterm::NIL
             };
-            cur = next;
             if budget_chunk(p, &mut steps) && (!cur.is_nil() || !st.stack.is_empty()) {
                 if !cur.is_nil() {
                     st.stack.push(cur);
@@ -3509,6 +3486,51 @@ mod tests {
         );
         let bad = heap::make_cons(&mut p, Eterm::small(256), Eterm::NIL);
         assert_eq!(b_iolist_to_binary(&mut p, &[bad]), Err(Exc::badarg()));
+    }
+
+    #[test]
+    fn iolist_binary_head_traps_before_the_leaf_at_a_reduction_boundary() {
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let large = heap::make_binary(&mut p, &[7; 520]);
+        let mut elements = vec![Eterm::small(9); ELEMS_PER_RED - 1];
+        elements.extend([large, Eterm::small(8)]);
+        let data = heap::make_list(&mut p, &elements);
+
+        // The last cons spends one reduction, with the binary still pending.
+        p.ctx.reds_left = 1;
+        assert_eq!(b_iolist_to_iovec(&mut p, &[data]), Err(Exc::trap()));
+        assert_eq!(p.ctx.reds_left, 0);
+        let mut saved = take_trap::<IoState>(&mut p, BIF_IOLIST).expect("iolist trap");
+        assert_eq!(saved.out.inline_values(), &[9; ELEMS_PER_RED - 1]);
+        assert!(saved.segments.is_empty());
+        assert_eq!(saved.stack.pop(), Some(large));
+        saved.stack.push(large);
+        assert_eq!(set_trap(&mut p, BIF_IOLIST, *saved), Exc::trap());
+        p.ctx.reds_left = 1;
+        let segments = b_iolist_to_iovec(&mut p, &[data]).expect("resumed iovec");
+        let segments: Vec<_> = segments.list_iter().collect();
+        assert_eq!(segments.len(), 3);
+        assert_eq!(crate::binary::as_bytes(segments[0]), Some(&[9; ELEMS_PER_RED - 1][..]));
+        assert_eq!(segments[1], large);
+        assert_eq!(crate::binary::as_bytes(segments[2]), Some(&[8][..]));
+        assert_eq!(p.ctx.reds_left, 1);
+
+        // A fractional binary fails during head validation, before its cons
+        // can consume the last reduction and trap.
+        let partial = heap::make_sub_binary(&mut p, large, 3, 7);
+        elements[ELEMS_PER_RED - 1] = partial;
+        let bad = heap::make_list(&mut p, &elements);
+        for convert in [b_iolist_to_iovec, b_iolist_to_binary] {
+            p.ctx.reds_left = 1;
+            assert_eq!(convert(&mut p, &[bad]), Err(Exc::badarg()));
+            assert_eq!(p.ctx.reds_left, 1);
+            assert!(p.trap.is_none());
+        }
     }
 
     #[test]
