@@ -1084,7 +1084,13 @@ fn encode_function(
                 emit_primitive_id(e, &mut p.prim_fixups, dst, local, wide_prim_ids);
                 1
             } else {
-                let setup = a64_setup::emit(e, &mut p.relocs, &mut st.sp_pcs, &ops[i..]);
+                let mut setup = 0;
+                if cold && i + 3 == ops.len() {
+                    setup = a64_setup::emit_propagate(e, &mut p.relocs, &ops[i..]);
+                }
+                if setup == 0 {
+                    setup = a64_setup::emit(e, &mut p.relocs, &mut st.sp_pcs, &ops[i..]);
+                }
                 if setup == 0 { copies.emit(e, &mut p.relocs, ops, i) } else { setup }
             }
         }
@@ -1205,9 +1211,6 @@ fn encode_wrapper(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {
 
 /// x-entry: load the BEAM-ABI arguments from `ctx.x_regs` and branch to the function.
 fn encode_xentry(p: &mut Prog, fi: usize, f: &PhysMachFunction) -> (u32, u32) {
-    while p.e.buf.len() % 16 != 0 {
-        p.e.w(BRK0);
-    }
     let start = p.e.pos();
     let n = f.nparams as usize;
     let nreg = A64_ARGS.len();

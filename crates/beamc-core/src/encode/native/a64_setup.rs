@@ -3,11 +3,12 @@
 use alloc::{format, string::String};
 use alloc::vec::Vec;
 
+use crate::abi::TERM_THE_NON_VALUE;
 use crate::abi_names::native_thunk::{NativeThunk, A64_GROW_FRAME, A64_GROW_LINK};
 use crate::mach::{MachOp, RtSym, A64_REGS};
 use crate::CompileError;
 
-use crate::encode::aarch64::{b, bl, mov_reg, stp_off, A64Emitter, BRK0, LR};
+use crate::encode::aarch64::{b, bl, mov_reg, stp_off, A64Emitter, BRK0, LR, RET};
 use crate::encode::{enc_err, FuncFixup, FuncLayout, RelocKind, Relocation};
 
 // These markers are local to cached function fragments. Assembly replaces
@@ -18,6 +19,7 @@ const GC_ALLOC: &str = "$beamc.gc_alloc.setup.v1";
 const BIF_CMP: &str = "$beamc.bif_cmp.setup.v1";
 const GROW_STACK: &str = "$beamc.grow_stack.setup.v1";
 const PRIM: &str = "$beamc.prim.setup.v1";
+const PROPAGATE: &str = "$beamc.propagate.setup.v1";
 // Keep the relocation key bounded. Longer runs can still use the frame-move pool.
 const MAX_SAVES: usize = 4;
 
@@ -85,6 +87,7 @@ enum Tail {
     BifCmp(u64),
     GrowStack(u32),
     Prim(u64),
+    Propagate(u32),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -102,12 +105,17 @@ impl Tail {
             Self::BifCmp(exact) => (BIF_CMP, exact as i64),
             Self::GrowStack(frame) => (GROW_STACK, i64::from(frame)),
             Self::Prim(nargs) => (PRIM, nargs as i64),
+            Self::Propagate(frame) => (PROPAGATE, i64::from(frame)),
         }
+    }
+
+    fn site_branch(self) -> u32 {
+        if matches!(self, Self::Propagate(_)) { b(0) } else { bl(0) }
     }
 
     fn emit(self, e: &mut A64Emitter, relocs: &mut Vec<Relocation>) -> Result<(), CompileError> {
         // GrowStack must see the incoming BEAM arguments intact.
-        if !matches!(self, Self::GrowStack(_)) {
+        if !matches!(self, Self::GrowStack(_) | Self::Propagate(_)) {
             e.w(mov_reg(A64_REGS.args[0], A64_REGS.ctx));
         }
         let thunk = match self {
@@ -132,6 +140,13 @@ impl Tail {
                 e.mov_imm(A64_REGS.args[2], nargs);
                 NativeThunk::Prim
             }
+            Self::Propagate(frame) => {
+                e.mov_imm(A64_REGS.rets[0], TERM_THE_NON_VALUE);
+                e.load(LR, A64_REGS.sp, (frame as i32) - 8);
+                e.sp_adjust(false, frame);
+                e.w(RET);
+                return Ok(());
+            }
         };
         let symbol = NativeThunk::func_symbol(thunk.func_id())
             .ok_or_else(|| enc_err("missing AArch64 setup thunk symbol"))?;
@@ -151,7 +166,21 @@ impl Tail {
 pub(in crate::encode) fn emit_grow_stack(e: &mut A64Emitter, relocs: &mut Vec<Relocation>, frame: u32) {
     // Save the function's original LR before BL records the cold continuation.
     e.w(mov_reg(A64_GROW_LINK, LR));
-    emit_call(e, relocs, Tail::GrowStack(frame), Saves(0));
+    emit_site(e, relocs, Tail::GrowStack(frame), Saves(0));
+}
+
+pub(in crate::encode) fn emit_propagate(
+    e: &mut A64Emitter, relocs: &mut Vec<Relocation>, ops: &[MachOp],
+) -> usize {
+    let [MachOp::MovRI { dst, imm: TERM_THE_NON_VALUE }, MachOp::FrameExit { frame }, MachOp::Ret] = ops
+    else { return 0 };
+    if *dst != A64_REGS.rets[0] {
+        return 0;
+    }
+    // This terminal path restores the original LR and returns to the BEAM
+    // caller. It has no runtime call or safepoint.
+    emit_site(e, relocs, Tail::Propagate(*frame), Saves(0));
+    ops.len()
 }
 
 pub(in crate::encode) fn cold_prim_site(ops: &[MachOp]) -> Option<(u32, u64, u32)> {
@@ -177,13 +206,13 @@ pub(in crate::encode) fn emit_cold_prim(
     safepoint: u32,
 ) {
     // The descriptor was materialized in the caller and stays live in x1.
-    emit_call(e, relocs, Tail::Prim(nargs), Saves(0));
+    emit_site(e, relocs, Tail::Prim(nargs), Saves(0));
     if let Some(slot) = pcs.get_mut(safepoint as usize) {
         *slot = e.pos();
     }
 }
 
-fn emit_call(e: &mut A64Emitter, relocs: &mut Vec<Relocation>, tail: Tail, saves: Saves) {
+fn emit_site(e: &mut A64Emitter, relocs: &mut Vec<Relocation>, tail: Tail, saves: Saves) {
     let (marker, addend) = tail.marker();
     let symbol = if saves.0 == 0 { String::from(marker) } else { format!("{marker}.{:x}", saves.0) };
     relocs.push(Relocation {
@@ -192,7 +221,7 @@ fn emit_call(e: &mut A64Emitter, relocs: &mut Vec<Relocation>, tail: Tail, saves
         addend,
         symbol,
     });
-    e.w(bl(0));
+    e.w(tail.site_branch());
 }
 
 struct Site {
@@ -291,7 +320,7 @@ pub(in crate::encode) fn emit(
     if let Some(reason) = site.reason {
         e.mov_imm(A64_REGS.args[2], reason);
     }
-    emit_call(e, relocs, site.tail, saves);
+    emit_site(e, relocs, site.tail, saves);
     if let Some(slot) = pcs.get_mut(site.safepoint as usize) {
         *slot = e.pos();
     }
@@ -307,7 +336,7 @@ fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, Compile
         }
         let (marker, suffix) = r.symbol.rsplit_once('.').unwrap_or((&r.symbol, ""));
         let (marker, suffix) = match r.symbol.as_str() {
-            RAISE | YIELD | GC_ALLOC | BIF_CMP | GROW_STACK | PRIM => (r.symbol.as_str(), ""),
+            RAISE | YIELD | GC_ALLOC | BIF_CMP | GROW_STACK | PRIM | PROPAGATE => (r.symbol.as_str(), ""),
             _ => (marker, suffix),
         };
         let tail = match marker {
@@ -317,6 +346,7 @@ fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, Compile
             BIF_CMP => Tail::BifCmp(r.addend as u64),
             GROW_STACK => Tail::GrowStack(r.addend as u32),
             PRIM => Tail::Prim(r.addend as u64),
+            PROPAGATE => Tail::Propagate(r.addend as u32),
             _ => return true,
         };
         let saves = if suffix.is_empty() {
@@ -330,7 +360,7 @@ fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, Compile
         valid &= r.kind == RelocKind::AArch64Call26;
         valid &= !matches!(tail, Tail::Yield) || r.addend == 0;
         valid &= !matches!(tail, Tail::BifCmp(_)) || (0..=1).contains(&r.addend);
-        valid &= !matches!(tail, Tail::GrowStack(_))
+        valid &= !matches!(tail, Tail::GrowStack(_) | Tail::Propagate(_))
             || (u32::try_from(r.addend).is_ok() && saves.0 == 0);
         valid &= !matches!(tail, Tail::Prim(_)) || saves.0 == 0;
         valid &= !matches!(tail, Tail::Raise(_)) || saves.0 == 0;
@@ -355,8 +385,8 @@ pub(in crate::encode) fn resolve(
     let mut previous = None;
     let mut func = 0;
     for (setup, pos) in sites {
-        if !pos.is_multiple_of(4) || pos >= text_end || e.read(pos) != bl(0) {
-            return Err(enc_err("invalid AArch64 setup stub call"));
+        if !pos.is_multiple_of(4) || pos >= text_end || e.read(pos) != setup.tail.site_branch() {
+            return Err(enc_err("invalid AArch64 setup stub branch"));
         }
         if previous != Some(setup) {
             if setup.saves.0 == 0 {
@@ -384,6 +414,39 @@ pub(in crate::encode) fn resolve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn propagation_shares_only_identical_frame_exits() {
+        let mut e = A64Emitter::new();
+        let mut relocs = Vec::new();
+        let mut layouts = Vec::new();
+        let mut fixups = Vec::new();
+        for frame in [32, 48, 32] {
+            let ops = [
+                MachOp::MovRI { dst: A64_REGS.rets[0], imm: TERM_THE_NON_VALUE },
+                MachOp::FrameExit { frame },
+                MachOp::Ret,
+            ];
+            assert_eq!(emit_propagate(&mut e, &mut relocs, &ops[..2]), 0);
+            assert_eq!(emit_propagate(&mut e, &mut relocs, &ops), 3);
+            assert_eq!(e.read(e.pos() - 4), b(0));
+        }
+        resolve(&mut e, &mut relocs, &mut fixups, &mut layouts).unwrap();
+        assert_eq!(fixups.iter().map(|f| (f.pos, f.func)).collect::<Vec<_>>(),
+                   [(0, 0), (4, 1), (8, 0)]);
+        assert_eq!(layouts.len(), 2);
+        assert!(relocs.is_empty());
+        for (layout, frame) in layouts.iter().zip([32, 48]) {
+            let mut expected = A64Emitter::new();
+            expected.mov_imm(A64_REGS.rets[0], TERM_THE_NON_VALUE);
+            expected.load(LR, A64_REGS.sp, frame as i32 - 8);
+            expected.sp_adjust(false, frame);
+            expected.w(RET);
+            assert_eq!(&e.buf[layout.start as usize..(layout.start + layout.len) as usize],
+                       &expected.buf);
+            assert!(layout.safepoint_pcs.is_empty());
+        }
+    }
 
     #[test]
     fn shared_growth_keeps_the_incoming_link_and_arguments() {
