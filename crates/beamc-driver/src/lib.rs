@@ -6,6 +6,7 @@ pub mod backend_cache;
 pub mod cas;
 pub mod incremental;
 pub mod link;
+pub mod target;
 mod module_reflection;
 pub mod obj_elf;
 mod obj_literals;
@@ -582,12 +583,7 @@ pub fn compile_beams_cas_timed_with_options(
 }
 
 pub fn parse_target(s: &str) -> Option<Target> {
-    match s {
-        "linux-x86_64" | "x86_64-linux" => Some(Target::LinuxX86_64),
-        "linux-aarch64" | "aarch64-linux" => Some(Target::LinuxAArch64),
-        "macos-aarch64" | "aarch64-macos" | "arm64-macos" => Some(Target::MacOSAArch64),
-        _ => None,
-    }
+    target::BuildTarget::parse(s).map(target::BuildTarget::core_target)
 }
 
 pub fn object_extension(_t: Target) -> &'static str {

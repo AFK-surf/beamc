@@ -1,98 +1,512 @@
-//! Native linker driver: links beamc objects + `libbeamrt.a` (+ optional extra objects such as a
-//! C harness) into a runnable executable with the system C compiler driver (`cc` / `clang`),
-//! which supplies crt files and libc. Override the driver with `BEAMC_CC`.
+//! Link beamc objects and runtime archives using the target's system libraries.
 
-use std::path::PathBuf;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use beamc_core::Target;
 
+use crate::target::{self, BuildTarget, OperatingSystem};
+
 #[derive(Debug, Clone)]
-pub struct LinkOptions {
-    pub target: Target,
+pub struct LinkOptions<T = Target> {
+    pub target: T,
     pub inputs: Vec<PathBuf>,
     pub runtime_libs: Vec<PathBuf>,
     pub output: PathBuf,
     pub extra_args: Vec<String>,
 }
 
+#[derive(Debug, Default)]
+pub struct LinkConfig {
+    pub sysroot: Option<PathBuf>,
+    pub linker: Option<PathBuf>,
+}
+
+/// The native object ABI. Use [`target::host_target`] for the executable platform.
 pub fn host_target() -> Target {
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        Target::MacOSAArch64
-    } else if cfg!(target_arch = "aarch64") {
-        Target::LinuxAArch64
-    } else {
-        Target::LinuxX86_64
+    target::host_target()
+        .expect("unsupported beamc host platform")
+        .core_target()
+}
+
+fn target_env(
+    target: BuildTarget,
+    prefix: &str,
+    global: &str,
+    getenv: impl Fn(&str) -> Option<OsString>,
+) -> Option<PathBuf> {
+    getenv(&target.env_key(prefix))
+        .or_else(|| getenv(global))
+        .map(PathBuf::from)
+}
+
+/// Find the runtime for an executable. Targetless Cargo outputs are accepted
+/// only when the requested platform is the running compiler's platform.
+pub fn find_runtime(
+    target: BuildTarget,
+    explicit: Option<&Path>,
+    runtime_dir: Option<&Path>,
+) -> Result<PathBuf, String> {
+    let exe = target::current_executable();
+    let cargo_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "target".into());
+    find_runtime_in(
+        target,
+        target::host_target(),
+        explicit,
+        runtime_dir,
+        exe.as_deref().and_then(Path::parent),
+        &cargo_dir,
+        |key| std::env::var_os(key),
+    )
+}
+
+fn find_runtime_in(
+    target: BuildTarget,
+    host: Option<BuildTarget>,
+    explicit: Option<&Path>,
+    runtime_dir: Option<&Path>,
+    exe_dir: Option<&Path>,
+    cargo_dir: &Path,
+    getenv: impl Fn(&str) -> Option<OsString>,
+) -> Result<PathBuf, String> {
+    const ARCHIVE: &str = "libbeamrt.a";
+    if let Some(path) = explicit
+        .map(Path::to_path_buf)
+        .or_else(|| target_env(target, "BEAMRT_LIB", "BEAMRT_LIB", getenv))
+    {
+        return if path.is_file() {
+            Ok(path)
+        } else {
+            Err(format!(
+                "runtime archive for {target} does not exist: {}",
+                path.display()
+            ))
+        };
+    }
+
+    let mut candidates = Vec::new();
+    candidates.extend(
+        [
+            runtime_dir.map(Path::to_path_buf),
+            exe_dir.map(|dir| dir.join("../lib/beamc")),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|root| root.join(target.name()).join(ARCHIVE)),
+    );
+    for profile in ["release", "debug"] {
+        candidates.push(
+            cargo_dir
+                .join(target.rust_triple())
+                .join(profile)
+                .join(ARCHIVE),
+        );
+    }
+    if host == Some(target) {
+        for profile in ["release", "debug"] {
+            candidates.push(cargo_dir.join(profile).join(ARCHIVE));
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|path| path.is_file())
+        .ok_or_else(|| {
+            format!(
+                "missing runtime archive for {target}: run scripts/build-cross-runtime.sh {target}, \
+                 pass --runtime PATH or set {}",
+                target.env_key("BEAMRT_LIB")
+            )
+        })
+}
+
+fn macos_sdk() -> Option<PathBuf> {
+    let out = Command::new("xcrun").arg("--show-sdk-path").output().ok()?;
+    let path = std::str::from_utf8(&out.stdout).ok()?.trim();
+    (out.status.success() && !path.is_empty()).then(|| path.into())
+}
+
+fn resolve_sysroot(
+    target: BuildTarget,
+    native: bool,
+    explicit: Option<&Path>,
+    getenv: impl Fn(&str) -> Option<OsString>,
+    sdk: impl FnOnce() -> Option<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    let sysroot = explicit
+        .map(Path::to_path_buf)
+        .or_else(|| target_env(target, "BEAMC_SYSROOT", "BEAMC_SYSROOT", getenv))
+        .or_else(|| {
+            if native && target.os() == OperatingSystem::MacOs {
+                sdk()
+            } else {
+                None
+            }
+        });
+    match sysroot {
+        Some(path) if path.is_dir() => {
+            // Linkers can interpret individual paths relative to the sysroot.
+            // An absolute root keeps our explicit crt paths unambiguous.
+            std::path::absolute(&path)
+                .map(Some)
+                .map_err(|e| format!("invalid sysroot for {target} ({}): {e}", path.display()))
+        }
+        Some(path) => Err(format!(
+            "sysroot for {target} is not a directory: {}",
+            path.display()
+        )),
+        None if native => Ok(None),
+        None => Err(format!(
+            "missing sysroot for {target}: pass --sysroot DIR or set {}",
+            target.env_key("BEAMC_SYSROOT")
+        )),
     }
 }
 
-/// Build the linker command line (exposed for tests / `--print-link-command`).
-pub fn linker_command(opts: &LinkOptions) -> Command {
-    let native = opts.target == host_target();
-    let driver =
-        std::env::var("BEAMC_CC")
-            .unwrap_or_else(|_| if native { "cc".into() } else { "clang".into() });
-    let mut cmd = Command::new(driver);
-    match opts.target {
-        Target::LinuxX86_64 if !native => {
-            cmd.args(["--target=x86_64-linux-gnu", "-fuse-ld=lld"]);
+#[derive(Debug, Eq, PartialEq)]
+enum Linker {
+    Cc(PathBuf),
+    Clang(PathBuf, Option<PathBuf>),
+    Lld(PathBuf),
+    Ld64(PathBuf),
+    Zig(PathBuf),
+}
+
+fn tool_named(path: &Path, name: &str) -> bool {
+    path.file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|base| {
+            base == name
+                || base
+                    .strip_prefix(name)
+                    .and_then(|suffix| suffix.strip_prefix('-'))
+                    .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
+        })
+}
+
+fn select_linker(
+    target: BuildTarget,
+    native: bool,
+    explicit: Option<PathBuf>,
+    find: impl Fn(&str) -> Option<PathBuf>,
+) -> Result<Linker, String> {
+    let clang = |lld| {
+        find("clang")
+            .map(|path| Linker::Clang(path, lld))
+            .ok_or_else(|| format!("clang is required to drive the Linux linker for {target}"))
+    };
+    if let Some(path) = explicit {
+        return if tool_named(&path, "ld.lld") {
+            match target.os() {
+                OperatingSystem::OpenBsd => Ok(Linker::Lld(path)),
+                OperatingSystem::Linux => clang(Some(path)),
+                OperatingSystem::MacOs => Err(format!(
+                    "{target} requires a Mach-O linker such as ld64.lld"
+                )),
+            }
+        } else if tool_named(&path, "ld64.lld") {
+            if target.os() == OperatingSystem::MacOs {
+                Ok(Linker::Ld64(path))
+            } else {
+                Err(format!("{target} requires an ELF linker such as ld.lld"))
+            }
+        } else if tool_named(&path, "clang") && !native {
+            Ok(Linker::Clang(path, None))
+        } else if tool_named(&path, "zig") && target.is_linux() {
+            Ok(Linker::Zig(path))
+        } else {
+            // An explicit C-driver wrapper can encapsulate any target toolchain.
+            Ok(Linker::Cc(path))
+        };
+    }
+    if native {
+        return Ok(Linker::Cc("cc".into()));
+    }
+    match target.os() {
+        OperatingSystem::MacOs => find("ld64.lld").map(Linker::Ld64),
+        OperatingSystem::OpenBsd => find("ld.lld").map(Linker::Lld),
+        OperatingSystem::Linux => {
+            let lld = find("ld.lld");
+            find("clang")
+                .filter(|_| lld.is_some())
+                .map(|path| Linker::Clang(path, lld))
+                .or_else(|| find("zig").map(Linker::Zig))
         }
-        Target::LinuxAArch64 if !native => {
-            cmd.args(["--target=aarch64-linux-gnu", "-fuse-ld=lld"]);
+    }
+    .ok_or_else(|| {
+        format!(
+            "no cross-linker for {target}: install LLVM or pass --linker PATH (or set {})",
+            target.env_key("BEAMC_LINKER")
+        )
+    })
+}
+
+fn driver_sysroot(cmd: &mut Command, target: BuildTarget, sysroot: Option<&Path>) {
+    if let Some(root) = sysroot {
+        if target.os() == OperatingSystem::MacOs {
+            cmd.arg("-isysroot").arg(root);
+        } else {
+            cmd.arg(prefixed_path("--sysroot=", root));
         }
-        Target::MacOSAArch64 => {
-            cmd.args(["-arch", "arm64"]);
-            if !native {
-                cmd.args(["--target=arm64-apple-macos11", "-fuse-ld=lld"]);
+    }
+}
+
+fn prefixed_path(prefix: &str, path: &Path) -> OsString {
+    let mut arg = OsString::from(prefix);
+    arg.push(path);
+    arg
+}
+
+// OpenBSD base sets install versioned DSOs without an unversioned .so link.
+fn openbsd_library(lib_dir: &Path, name: &str) -> Result<OsString, String> {
+    let prefix = format!("lib{name}.so");
+    let mut latest = None;
+    for entry in std::fs::read_dir(lib_dir).map_err(|e| format!("{}: {e}", lib_dir.display()))? {
+        let entry = entry.map_err(|e| format!("{}: {e}", lib_dir.display()))?;
+        let file = entry.file_name();
+        let Some(tail) = file.to_str().and_then(|s| s.strip_prefix(&prefix)) else {
+            continue;
+        };
+        if !entry.path().is_file() {
+            continue;
+        }
+        if tail.is_empty() {
+            return Ok(format!("-l:{prefix}").into());
+        }
+        let version = tail
+            .strip_prefix('.')
+            .and_then(|s| s.split_once('.'))
+            .and_then(|(major, minor)| {
+                Some((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?))
+            });
+        if let Some(version) = version {
+            if latest.as_ref().is_none_or(|(best, _)| version > *best) {
+                latest = Some((version, file));
             }
         }
-        _ => {}
     }
-    cmd.arg("-o").arg(&opts.output);
-    for i in &opts.inputs {
-        cmd.arg(i);
-    }
-    for l in &opts.runtime_libs {
-        cmd.arg(l);
-    }
-    if opts.target != Target::MacOSAArch64 {
-        cmd.args(["-lpthread", "-ldl", "-lm"]);
-    }
-    cmd.args(&opts.extra_args);
-    cmd
+    latest
+        .map(|(_, file)| prefixed_path("-l:", Path::new(&file)))
+        .ok_or_else(|| format!("missing {prefix} in OpenBSD sysroot {}", lib_dir.display()))
 }
 
-pub fn link(opts: &LinkOptions) -> Result<(), String> {
-    let mut cmd = linker_command(opts);
+fn make_command<T>(
+    opts: &LinkOptions<T>,
+    target: BuildTarget,
+    host: Option<BuildTarget>,
+    linker: &Linker,
+    sysroot: Option<&Path>,
+) -> Result<Command, String> {
+    let mut openbsd_tail = Vec::new();
+    let (mut cmd, direct) = match linker {
+        Linker::Cc(path) => {
+            let mut cmd = Command::new(path);
+            if target.os() == OperatingSystem::MacOs {
+                cmd.args(["-arch", "arm64"]);
+            }
+            driver_sysroot(&mut cmd, target, sysroot);
+            (cmd, false)
+        }
+        Linker::Clang(path, lld) => {
+            let mut cmd = Command::new(path);
+            cmd.arg(format!("--target={}", target.rust_triple()));
+            if let Some(lld) = lld {
+                cmd.arg(prefixed_path("--ld-path=", lld));
+            } else {
+                cmd.arg("-fuse-ld=lld");
+            }
+            if target.os() == OperatingSystem::MacOs {
+                cmd.arg("-mmacosx-version-min=11.0");
+            }
+            if target.os() == OperatingSystem::OpenBsd {
+                // Foreign clang needs the target's compiler-rt builtins.
+                // The CRT files and libraries are handled by direct LLD by default.
+                cmd.arg("-pie");
+            }
+            driver_sysroot(&mut cmd, target, sysroot);
+            (cmd, false)
+        }
+        Linker::Zig(path) => {
+            let mut cmd = Command::new(path);
+            cmd.args([
+                "cc",
+                "-target",
+                target.zig_linux_target().expect("Zig GNU Linux target"),
+            ]);
+            driver_sysroot(&mut cmd, target, sysroot);
+            (cmd, false)
+        }
+        Linker::Lld(path) => {
+            let root = sysroot.unwrap_or(Path::new("/"));
+            let lib = root.join("usr/lib");
+            let crt = |name: &str| {
+                let path = lib.join(name);
+                if path.is_file() {
+                    Ok(path)
+                } else {
+                    Err(format!(
+                        "incomplete OpenBSD sysroot for {target}: missing {} (install the matching base and comp sets)",
+                        path.display()
+                    ))
+                }
+            };
+            let mut cmd = Command::new(path);
+            cmd.arg(prefixed_path("--sysroot=", root));
+            cmd.args([
+                "-m",
+                target.elf_emulation().expect("OpenBSD ELF target"),
+                "-pie",
+                "--eh-frame-hdr",
+                "-z",
+                "now",
+                "-z",
+                "nobtcfi",
+                "-e",
+                "__start",
+                "--dynamic-linker",
+                "/usr/libexec/ld.so",
+            ]);
+            cmd.arg("-L")
+                .arg(&lib)
+                .arg(crt("crt0.o")?)
+                .arg(crt("crtbegin.o")?);
+            for name in ["pthread", "m", "c++abi", "c"] {
+                openbsd_tail.push(openbsd_library(&lib, name)?);
+            }
+            openbsd_tail.push("-lcompiler_rt".into());
+            openbsd_tail.push(crt("crtend.o")?.into_os_string());
+            (cmd, true)
+        }
+        Linker::Ld64(path) => {
+            let sdk =
+                sysroot.ok_or_else(|| format!("ld64.lld requires a macOS SDK for {target}"))?;
+            let mut cmd = Command::new(path);
+            cmd.args([
+                "-platform_version",
+                "macos",
+                "11.0",
+                "11.0",
+                "-arch",
+                "arm64",
+                "-adhoc_codesign",
+                "-syslibroot",
+            ])
+            .arg(sdk);
+            (cmd, true)
+        }
+    };
+    cmd.arg("-o")
+        .arg(&opts.output)
+        .args(&opts.inputs)
+        .args(&opts.runtime_libs);
+    match target.os() {
+        OperatingSystem::Linux => {
+            cmd.args(["-lpthread", "-ldl", "-lm"]);
+            // OpenBSD's LLD places .got.plt in RELRO even without DT_BIND_NOW.
+            // Resolve PLT relocations before the Linux loader protects that region.
+            if host.is_some_and(|host| host.os() == OperatingSystem::OpenBsd) {
+                cmd.arg("-Wl,-z,now");
+            }
+        }
+        OperatingSystem::OpenBsd if !direct => {
+            cmd.args(["-lpthread", "-lm", "-lc++abi", "-Wl,-z,nobtcfi"]);
+        }
+        OperatingSystem::OpenBsd => {
+            cmd.args(openbsd_tail);
+        }
+        OperatingSystem::MacOs if direct => {
+            cmd.arg("-lSystem");
+        }
+        OperatingSystem::MacOs => {}
+    }
+    for arg in &opts.extra_args {
+        if let (true, Some(linker_args)) = (direct, arg.strip_prefix("-Wl,")) {
+            cmd.args(linker_args.split(','));
+        } else {
+            cmd.arg(arg);
+        }
+    }
+    Ok(cmd)
+}
+
+pub fn linker_command<T: Into<BuildTarget> + Copy>(
+    opts: &LinkOptions<T>,
+) -> Result<Command, String> {
+    configured_command(opts, &LinkConfig::default())
+}
+
+fn configured_command<T: Into<BuildTarget> + Copy>(
+    opts: &LinkOptions<T>,
+    config: &LinkConfig,
+) -> Result<Command, String> {
+    let target = opts.target.into();
+    let host = target::host_target();
+    let native = Some(target) == host;
+    let getenv = |key: &str| std::env::var_os(key);
+    let sysroot = resolve_sysroot(target, native, config.sysroot.as_deref(), getenv, macos_sdk)?;
+    let linker = select_linker(
+        target,
+        native,
+        config
+            .linker
+            .clone()
+            .or_else(|| target_env(target, "BEAMC_LINKER", "BEAMC_CC", getenv)),
+        |name| target::find_program(name),
+    )?;
+    make_command(opts, target, host, &linker, sysroot.as_deref())
+}
+
+pub fn link<T: Into<BuildTarget> + Copy>(opts: &LinkOptions<T>) -> Result<(), String> {
+    link_with_config(opts, &LinkConfig::default())
+}
+
+pub fn link_with_config<T: Into<BuildTarget> + Copy>(
+    opts: &LinkOptions<T>,
+    config: &LinkConfig,
+) -> Result<(), String> {
+    let mut cmd = configured_command(opts, config)?;
     let out = cmd
         .output()
         .map_err(|e| format!("failed to spawn linker {cmd:?}: {e}"))?;
+    let target = opts.target.into();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if target.os() == OperatingSystem::OpenBsd && stderr.contains("unknown -z value: nobtcfi") {
+        return Err(format!(
+            "linker for {target} lacks -z nobtcfi support: use OpenBSD's ld.lld or LLVM LLD 23+ \
+             (override with --linker PATH)"
+        ));
+    }
     if !out.status.success() {
         return Err(format!(
-            "linker failed ({}): {}\n{}",
+            "linker failed ({}) for {}: {cmd:?}\n{}{}",
             out.status,
+            target,
             String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+            stderr
         ));
     }
     Ok(())
 }
 
-/// Linker arguments exporting the `enif_*` NIF API dynamically, so `dlopen`ed NIF libraries
-/// resolve it from a standalone executable (like `beam.smp`, linked with `-rdynamic`).
-pub fn nif_export_args(target: Target) -> Vec<String> {
-    match target {
-        Target::MacOSAArch64 => vec!["-Wl,-exported_symbol,_enif_*".into()],
-        Target::LinuxX86_64 | Target::LinuxAArch64 => {
+/// Export the dynamic NIF API from standalone executables.
+pub fn nif_export_args(target: impl Into<BuildTarget>) -> Vec<String> {
+    match target.into().os() {
+        OperatingSystem::MacOs => vec![
+            "-Wl,-exported_symbol,_enif_*".into(),
+            "-framework".into(),
+            "CoreFoundation".into(),
+        ],
+        OperatingSystem::Linux | OperatingSystem::OpenBsd => {
             vec!["-Wl,--export-dynamic-symbol=enif_*".into()]
         }
     }
 }
 
-/// Links a standalone executable: the compiled program object (with its startup glue, see
-/// [`crate::append_entry_glue`]) + `libbeamrt.a` + the system libraries, exporting the NIF API.
+/// Link a standalone executable with startup glue and the dynamic NIF API.
 pub fn link_executable(
-    target: Target,
+    target: impl Into<BuildTarget>,
     object: PathBuf,
     runtime_lib: PathBuf,
     output: PathBuf,
@@ -100,20 +514,252 @@ pub fn link_executable(
 ) -> Result<(), String> {
     let mut inputs = vec![object];
     inputs.extend(extra_inputs);
-    let mut extra_args = nif_export_args(target);
-    if target == Target::MacOSAArch64 {
-        // libbeamrt.a (Rust std) needs these on Darwin.
-        extra_args.extend([
-            "-lSystem".to_string(),
-            "-framework".into(),
-            "CoreFoundation".into(),
-        ]);
-    }
+    let target = target.into();
     link(&LinkOptions {
         target,
         inputs,
         runtime_libs: vec![runtime_lib],
         output,
-        extra_args,
+        extra_args: nif_export_args(target),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "beamc-link-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn file(&self, name: &str) -> PathBuf {
+            let path = self.0.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, []).unwrap();
+            path
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn linker_commands_cover_all_25_host_target_pairs() {
+        let root = Scratch::new();
+        for name in [
+            "crt0.o",
+            "crtbegin.o",
+            "crtend.o",
+            "libpthread.so.9.0",
+            "libm.so.9.0",
+            "libc++abi.so.9.0",
+            "libc.so.99.1",
+            "libc.so.100.0",
+        ] {
+            root.file(&format!("usr/lib/{name}"));
+        }
+        let lookup = |name: &str| Some(Path::new("/tools").join(name));
+        for host in BuildTarget::ALL {
+            for target in BuildTarget::ALL {
+                let native = host == target;
+                let linker = select_linker(target, native, None, lookup).unwrap();
+                let opts = LinkOptions {
+                    target,
+                    inputs: vec!["program.o".into(), "extra.o".into()],
+                    runtime_libs: vec!["libbeamrt.a".into()],
+                    output: "program".into(),
+                    extra_args: nif_export_args(target),
+                };
+                let cmd = make_command(&opts, target, Some(host), &linker, Some(&root.0)).unwrap();
+                let args: Vec<_> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
+                assert!(args
+                    .windows(3)
+                    .any(|w| w == ["program.o", "extra.o", "libbeamrt.a"]));
+                assert!(args.windows(2).any(|w| w == ["-o", "program"]));
+                assert_eq!(args.contains(&"-ldl"), target.is_linux());
+                assert_eq!(
+                    args.contains(&"-Wl,-z,now"),
+                    host.os() == OperatingSystem::OpenBsd && target.is_linux()
+                );
+                assert_eq!(
+                    args.windows(2).any(|w| w == ["-z", "nobtcfi"]),
+                    target.os() == OperatingSystem::OpenBsd && !native
+                );
+                assert_eq!(
+                    args.contains(&"-Wl,-z,nobtcfi"),
+                    target.os() == OperatingSystem::OpenBsd && native
+                );
+                assert_eq!(
+                    cmd.get_program(),
+                    match (native, target.os()) {
+                        (true, _) => "cc",
+                        (false, OperatingSystem::Linux) => "/tools/clang",
+                        (false, OperatingSystem::OpenBsd) => "/tools/ld.lld",
+                        (false, OperatingSystem::MacOs) => "/tools/ld64.lld",
+                    }
+                );
+                match target.os() {
+                    OperatingSystem::OpenBsd if !native => {
+                        assert!(args.contains(&"--export-dynamic-symbol=enif_*"));
+                        assert!(args.contains(&target.elf_emulation().unwrap()));
+                        assert!(args.contains(&"/usr/libexec/ld.so"));
+                        assert!(args.contains(&"-l:libc.so.100.0"));
+                        assert!(!args.contains(&"-l:libc.so.99.1"));
+                    }
+                    OperatingSystem::MacOs if !native => {
+                        assert!(args.contains(&"-adhoc_codesign"));
+                        assert!(args
+                            .windows(4)
+                            .any(|w| w == ["-platform_version", "macos", "11.0", "11.0"]));
+                        assert!(args
+                            .windows(2)
+                            .any(|w| w == ["-exported_symbol", "_enif_*"]));
+                        assert!(args
+                            .windows(2)
+                            .any(|w| w == ["-framework", "CoreFoundation"]));
+                    }
+                    OperatingSystem::Linux if !native => {
+                        assert!(
+                            args.contains(&format!("--target={}", target.rust_triple()).as_str())
+                        );
+                        assert!(args.contains(&"--ld-path=/tools/ld.lld"));
+                    }
+                    OperatingSystem::Linux | OperatingSystem::OpenBsd => {
+                        assert!(args.contains(&"-Wl,--export-dynamic-symbol=enif_*"));
+                    }
+                    OperatingSystem::MacOs => {
+                        assert!(args.contains(&"-Wl,-exported_symbol,_enif_*"));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn runtime_search_precedence_and_native_only_fallback() {
+        let root = Scratch::new();
+        let target = BuildTarget::OpenBsdAArch64;
+        let cargo = root.0.join("target");
+        let exe = root.0.join("bin");
+        std::fs::create_dir(&exe).unwrap();
+        let runtime_dir = root.0.join("custom");
+        let native = root.file("target/release/libbeamrt.a");
+        let search = |host, explicit, env: &dyn Fn(&str) -> Option<OsString>| {
+            find_runtime_in(
+                target,
+                host,
+                explicit,
+                Some(&runtime_dir),
+                Some(&exe),
+                &cargo,
+                env,
+            )
+        };
+        let absent = |_: &str| None;
+        let foreign = Some(BuildTarget::LinuxAArch64);
+        assert!(search(foreign, None, &absent)
+            .unwrap_err()
+            .contains("BEAMRT_LIB_OPENBSD_AARCH64"));
+        assert_eq!(search(Some(target), None, &absent).unwrap(), native);
+
+        let debug = root.file("target/aarch64-unknown-openbsd/debug/libbeamrt.a");
+        assert_eq!(search(foreign, None, &absent).unwrap(), debug);
+        let release = root.file("target/aarch64-unknown-openbsd/release/libbeamrt.a");
+        assert_eq!(search(foreign, None, &absent).unwrap(), release);
+        let packaged = root.file("lib/beamc/openbsd-aarch64/libbeamrt.a");
+        assert_eq!(
+            search(foreign, None, &absent)
+                .unwrap()
+                .canonicalize()
+                .unwrap(),
+            packaged.canonicalize().unwrap()
+        );
+        let custom = root.file("custom/openbsd-aarch64/libbeamrt.a");
+        assert_eq!(search(foreign, None, &absent).unwrap(), custom);
+        let env_global = root.file("global.a");
+        let env_target = root.file("qualified.a");
+        let env = |key: &str| match key {
+            "BEAMRT_LIB" => Some(env_global.clone().into()),
+            "BEAMRT_LIB_OPENBSD_AARCH64" => Some(env_target.clone().into()),
+            _ => None,
+        };
+        assert_eq!(search(foreign, None, &env).unwrap(), env_target);
+        assert_eq!(
+            search(foreign, Some(&env_global), &env).unwrap(),
+            env_global
+        );
+        assert!(search(foreign, Some(&root.0.join("missing")), &env)
+            .unwrap_err()
+            .contains("does not exist"));
+    }
+
+    #[test]
+    fn sysroot_precedence_and_native_macos_sdk() {
+        let root = Scratch::new();
+        for name in ["explicit", "qualified", "global", "sdk"] {
+            std::fs::create_dir(root.0.join(name)).unwrap();
+        }
+        let target = BuildTarget::MacOSAArch64;
+        let env = |key: &str| match key {
+            "BEAMC_SYSROOT_MACOS_AARCH64" => Some(root.0.join("qualified").into()),
+            "BEAMC_SYSROOT" => Some(root.0.join("global").into()),
+            _ => None,
+        };
+        let sdk = || Some(root.0.join("sdk"));
+        let explicit = root.0.join("explicit");
+        assert_eq!(
+            resolve_sysroot(target, false, Some(&explicit), env, sdk).unwrap(),
+            Some(explicit)
+        );
+        assert_eq!(
+            resolve_sysroot(target, false, None, env, sdk).unwrap(),
+            Some(root.0.join("qualified"))
+        );
+        assert_eq!(
+            resolve_sysroot(target, true, None, |_| None, sdk).unwrap(),
+            sdk()
+        );
+        assert!(resolve_sysroot(target, false, None, |_| None, sdk)
+            .unwrap_err()
+            .contains("missing sysroot"));
+        assert!(
+            resolve_sysroot(target, true, Some(&root.0.join("missing")), env, sdk)
+                .unwrap_err()
+                .contains("is not a directory")
+        );
+    }
+
+    #[test]
+    fn explicit_linker_and_linux_zig_fallback() {
+        let target = BuildTarget::LinuxAArch64;
+        let zig = PathBuf::from("/cross/zig");
+        assert_eq!(
+            select_linker(target, false, None, |name| (name == "zig")
+                .then(|| zig.clone()))
+            .unwrap(),
+            Linker::Zig(zig)
+        );
+        let wrapper = PathBuf::from("/cross/target-cc");
+        assert_eq!(
+            select_linker(target, false, Some(wrapper.clone()), |_| None).unwrap(),
+            Linker::Cc(wrapper)
+        );
+        assert!(select_linker(target, false, None, |_| None)
+            .unwrap_err()
+            .contains("BEAMC_LINKER_LINUX_AARCH64"));
+        assert!(select_linker(target, false, Some("ld64.lld".into()), |_| None).is_err());
+    }
 }

@@ -56,9 +56,34 @@ struct Release {
     path: Vec<PathBuf>,
 }
 
-pub(crate) fn init() {
+#[cfg(target_os = "openbsd")]
+fn executable_from_argv0(arg: &std::ffi::CStr) -> Option<PathBuf> {
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
+
+    let name = std::ffi::OsStr::from_bytes(arg.to_bytes());
+    let path = if arg.to_bytes().contains(&b'/') {
+        PathBuf::from(name)
+    } else {
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .map(|dir| dir.join(name))
+            .find(|path| {
+                path.metadata()
+                    .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+            })?
+    };
+    std::fs::canonicalize(&path)
+        .or_else(|_| std::path::absolute(&path))
+        .ok()
+}
+
+pub(crate) fn init(#[cfg(target_os = "openbsd")] argv0: Option<&std::ffi::CStr>) {
     RELEASE.get_or_init(|| {
+        #[cfg(not(target_os = "openbsd"))]
         let executable = std::env::current_exe().ok();
+        // The standalone C main already has argv. Avoid the Rust std
+        // current_exe implementation that interprets KERN_PROC_ARGV as pointers only.
+        #[cfg(target_os = "openbsd")]
+        let executable = argv0.and_then(executable_from_argv0);
         let configured = std::env::var_os("BEAMRT_RELEASE_ROOT").map(PathBuf::from);
         let inferred = executable.as_deref().and_then(|exe| {
             let dir = exe.parent()?;

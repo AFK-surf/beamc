@@ -1245,9 +1245,11 @@ fn kernel_opt(key: u8) -> Option<(i32, i32)> {
         16 => (libc::IPPROTO_IPV6, libc::IPV6_V6ONLY),
         17 => (libc::SOL_SOCKET, libc::SO_REUSEPORT),
         41 => (libc::IPPROTO_IPV6, libc::IPV6_TCLASS),
+        #[cfg(not(target_os = "openbsd"))]
         43 => (libc::IPPROTO_IP, libc::IP_RECVTOS),
         44 => (libc::IPPROTO_IPV6, libc::IPV6_RECVTCLASS),
         46 => (libc::IPPROTO_IP, libc::IP_TTL),
+        #[cfg(not(target_os = "openbsd"))]
         47 => (libc::IPPROTO_IP, libc::IP_RECVTTL),
         _ => return None,
     })
@@ -1255,7 +1257,7 @@ fn kernel_opt(key: u8) -> Option<(i32, i32)> {
 
 fn local_opt(key: u8) -> Option<u32> {
     Some(match key {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "openbsd"))]
         8 => 0,
         20 => 1460,
         21 | 28 | 31 | 32 | 35 | 39 | 49 | 50 => 0,

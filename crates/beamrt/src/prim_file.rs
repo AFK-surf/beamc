@@ -388,6 +388,11 @@ fn allocate_file(file: &File, offset: i64, length: i64) -> io::Result<()> {
     file.set_len(end)
 }
 
+#[cfg(target_os = "openbsd")]
+fn allocate_file(_: &File, _: i64, _: i64) -> io::Result<()> {
+    Err(raw_error(libc::ENOTSUP))
+}
+
 enum Advice {
     Normal,
     Random,
@@ -433,9 +438,9 @@ fn advise_file(file: &File, offset: i64, len: i64, advice: Advice) -> io::Result
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "openbsd"))]
 fn advise_file(_: &File, _: i64, _: i64, _: Advice) -> io::Result<()> {
-    // Darwin has no posix_fadvise; OTP treats the advice as a successful no-op.
+    // Darwin and OpenBSD lack posix_fadvise; OTP treats the advice as a successful no-op.
     Ok(())
 }
 

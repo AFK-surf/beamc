@@ -1,7 +1,7 @@
 //! Dual-stack execution: per-process native stacks, the process <-> scheduler context
 //! switch, the process entry trampoline and the OS-stack call thunks used by every
 //! C-ABI runtime helper. Hand-written for x86-64 (System V) and AArch64 (AAPCS64 on
-//! Linux and Darwin; `x18` is never touched).
+//! Linux, Darwin and OpenBSD; `x18` is never touched).
 //!
 //! # Register / stack contract with compiled code
 //! * Pinned while BEAM code runs: x86-64 `r15 = ProcessCtx*`, `r14 = reds_left`,
@@ -67,46 +67,25 @@ const _: () = {
     assert!(MAILBOX_OFFSET < 4096);
 };
 
-// ------------------------------------------------------------------------------------------
-// Minimal libc bindings (no external crates).
-// ------------------------------------------------------------------------------------------
+const STACK_MAP_FLAGS: i32 = libc::MAP_PRIVATE | libc::MAP_ANON | STACK_MAP_EXTRA;
+#[cfg(target_os = "linux")]
+const STACK_MAP_EXTRA: i32 = libc::MAP_NORESERVE;
+#[cfg(target_os = "macos")]
+const STACK_MAP_EXTRA: i32 = 0;
+#[cfg(target_os = "openbsd")]
+const STACK_MAP_EXTRA: i32 = libc::MAP_STACK;
 
-mod sys {
-    use core::ffi::c_void;
-    extern "C" {
-        pub fn mmap(
-            addr: *mut c_void,
-            len: usize,
-            prot: i32,
-            flags: i32,
-            fd: i32,
-            off: i64,
-        ) -> *mut c_void;
-        pub fn madvise(addr: *mut c_void, len: usize, advice: i32) -> i32;
-    }
-    pub const PROT_RW: i32 = 0x1 | 0x2;
-    #[cfg(target_os = "linux")]
-    pub const MAP_FLAGS: i32 = 0x02 | 0x20 | 0x4000; // PRIVATE | ANONYMOUS | NORESERVE
-    #[cfg(target_os = "macos")]
-    pub const MAP_FLAGS: i32 = 0x0002 | 0x1000; // PRIVATE | ANON
-    #[cfg(target_os = "linux")]
-    pub const MADV_RELEASE: i32 = 4; // MADV_DONTNEED
-    #[cfg(target_os = "macos")]
-    pub const MADV_RELEASE: i32 = 5; // MADV_FREE
-    /// Linux `MADV_NOHUGEPAGE`: a 2 MiB THP would commit two whole stack reservations.
-    #[cfg(target_os = "linux")]
-    pub const MADV_NOHUGEPAGE: i32 = 15;
-}
+#[cfg(target_os = "linux")]
+const MADV_RELEASE: i32 = libc::MADV_DONTNEED;
+#[cfg(any(target_os = "macos", target_os = "openbsd"))]
+const MADV_RELEASE: i32 = libc::MADV_FREE;
 
 /// Pages of `[lo, hi)` currently resident (Linux `mincore`; diagnostics and tests).
 #[cfg(target_os = "linux")]
 pub fn resident_pages(lo: usize, hi: usize) -> usize {
-    extern "C" {
-        fn mincore(addr: *mut core::ffi::c_void, len: usize, vec: *mut u8) -> i32;
-    }
     let n = (hi - lo).div_ceil(4096);
     let mut v = vec![0u8; n];
-    if unsafe { mincore(lo as *mut core::ffi::c_void, hi - lo, v.as_mut_ptr()) } != 0 {
+    if unsafe { libc::mincore(lo as *mut core::ffi::c_void, hi - lo, v.as_mut_ptr()) } != 0 {
         return 0;
     }
     v.iter().filter(|b| **b & 1 != 0).count()
@@ -122,9 +101,20 @@ pub struct Stack {
 
 unsafe impl Send for Stack {}
 
-/// Stacks per slab mapping. Slabs (not single stacks) are the unit of mmap and of page
+/// Maximum stacks per slab mapping. Slabs are the unit of mmap and of page
 /// release, so 1M processes need ~62k mappings and teardown costs one `madvise` per slab.
 const SLAB_STACKS: usize = 16;
+
+fn stacks_per_slab(reserve: usize) -> usize {
+    if cfg!(target_os = "openbsd") {
+        // A single stack may exceed the usual slab size. Keep that mapping
+        // to one stack because OpenBSD charges its full size to RLIMIT_DATA.
+        (SLAB_STACKS * STACK_RESERVE_DEFAULT / reserve).clamp(1, SLAB_STACKS)
+    } else {
+        SLAB_STACKS
+    }
+}
+
 /// Free stacks kept warm (pages left committed) per size class before slabs are released.
 const HOT_STACKS: usize = 512;
 
@@ -165,42 +155,63 @@ pub fn alloc_stack(reserve: usize) -> Stack {
     let s = match pool.free.pop() {
         Some(s) => s,
         None => {
-            let len = reserve * SLAB_STACKS;
+            let capacity = stacks_per_slab(reserve);
+            let len = reserve * capacity;
             let base = unsafe {
-                sys::mmap(
+                libc::mmap(
                     core::ptr::null_mut(),
                     len,
-                    sys::PROT_RW,
-                    sys::MAP_FLAGS,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    STACK_MAP_FLAGS,
                     -1,
                     0,
                 )
             };
-            if base as isize == -1 || base.is_null() {
-                panic!("beamrt: mmap of process stack slab failed");
+            if base == libc::MAP_FAILED {
+                panic!(
+                    "beamrt: mmap of {len}-byte process stack slab failed: {}",
+                    std::io::Error::last_os_error()
+                );
             }
             let base = base as usize;
             #[cfg(target_os = "linux")]
             unsafe {
-                sys::madvise(base as *mut core::ffi::c_void, len, sys::MADV_NOHUGEPAGE)
+                libc::madvise(base as *mut core::ffi::c_void, len, libc::MADV_NOHUGEPAGE)
             };
+            #[cfg(target_os = "openbsd")]
+            let guard = {
+                let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+                assert!(page_size > 0 && (page_size as usize) < reserve);
+                let page_size = page_size as usize;
+                for i in 0..capacity {
+                    let addr = (base + i * reserve) as *mut core::ffi::c_void;
+                    if unsafe { libc::mprotect(addr, page_size, libc::PROT_NONE) } != 0 {
+                        let error = std::io::Error::last_os_error();
+                        unsafe { libc::munmap(base as *mut core::ffi::c_void, len) };
+                        panic!("beamrt: mprotect of process stack guard failed: {error}");
+                    }
+                }
+                page_size
+            };
+            #[cfg(not(target_os = "openbsd"))]
+            let guard = 0;
             let slab = pool.slabs.len();
             pool.slabs.push(Slab {
                 base,
-                free: SLAB_STACKS,
+                free: capacity,
                 touched: false,
             });
-            for i in (1..SLAB_STACKS).rev() {
+            for i in (1..capacity).rev() {
                 let lo = base + i * reserve;
                 pool.free.push(Stack {
-                    lo,
+                    lo: lo + guard,
                     hi: lo + reserve,
                     class,
                     slab,
                 });
             }
             Stack {
-                lo: base,
+                lo: base + guard,
                 hi: base + reserve,
                 class,
                 slab,
@@ -228,16 +239,17 @@ pub fn free_stack(s: Stack) {
     let hot = pool.free.len();
     let slab = &mut pool.slabs[slab_idx];
     slab.free += 1;
-    if slab.free == SLAB_STACKS && slab.touched && hot > HOT_STACKS {
+    let capacity = stacks_per_slab(reserve);
+    if slab.free == capacity && slab.touched && hot > HOT_STACKS {
         slab.touched = false;
         let base = slab.base;
         // `pools` stays locked until the pages are released (see above).
         SLAB_RELEASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         unsafe {
-            sys::madvise(
+            libc::madvise(
                 base as *mut core::ffi::c_void,
-                reserve * SLAB_STACKS,
-                sys::MADV_RELEASE,
+                reserve * capacity,
+                MADV_RELEASE,
             )
         };
     }
@@ -260,6 +272,10 @@ impl Stack {
 /// `stack` must be an unused reservation and `ctx` must outlive the process.
 pub unsafe fn init_stack(stack: &Stack, ctx: *mut ProcessCtx, entry: usize) -> usize {
     let top = stack.hi & !15;
+    // AArch64 restores SP to the synthetic frame's top before the first call.
+    // OpenBSD checks that SP itself is mapped as a stack on an instruction fault.
+    #[cfg(all(target_os = "openbsd", target_arch = "aarch64"))]
+    let top = top - 16;
     #[cfg(target_arch = "x86_64")]
     {
         // [sp] r15=ctx, r14, r13, r12=entry, rbx, rbp, ret=trampoline, pad(16)

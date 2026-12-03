@@ -385,7 +385,7 @@ fn open_existing(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
     };
     #[cfg(target_os = "linux")]
     let reported = fd.get_int(libc::SOL_SOCKET, libc::SO_PROTOCOL).ok();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "openbsd"))]
     let reported = None;
     let protocol = reported
         .or(nh::map_get(a[1], atom("protocol")).map(int).transpose()?)
@@ -729,6 +729,7 @@ const PROTOCOLS: &[(i32, &str)] = &[
     (libc::IPPROTO_IPV6, "ipv6"),
     (libc::IPPROTO_ICMP, "icmp"),
     (libc::IPPROTO_ICMPV6, "icmpv6"),
+    #[cfg(not(target_os = "openbsd"))]
     (libc::IPPROTO_SCTP, "sctp"),
 ];
 
@@ -739,7 +740,7 @@ const MSG_FLAGS: &[(i32, &str)] = &[
     (libc::MSG_TRUNC, "trunc"),
     (libc::MSG_CTRUNC, "ctrunc"),
     (libc::MSG_EOR, "eor"),
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "openbsd"))]
     (libc::MSG_NOSIGNAL, "nosignal"),
     #[cfg(target_os = "linux")]
     (libc::MSG_MORE, "more"),

@@ -69,11 +69,11 @@ pub fn build_id() -> &'static [u8; 32] {
         let mut h = Sha256::new();
         h.update(b"beamc-build-id-v1");
         h.update(env!("CARGO_PKG_VERSION").as_bytes());
-        match std::env::current_exe().and_then(|p| {
-            let m = std::fs::metadata(&p)?;
-            Ok((p, m))
+        match crate::target::current_executable().and_then(|p| {
+            let m = std::fs::metadata(&p).ok()?;
+            Some((p, m))
         }) {
-            Ok((p, m)) => {
+            Some((p, m)) => {
                 h.update(p.to_string_lossy().as_bytes());
                 h.update(&m.len().to_le_bytes());
                 let t = m
@@ -84,7 +84,7 @@ pub fn build_id() -> &'static [u8; 32] {
                     .unwrap_or(0);
                 h.update(&t.to_le_bytes());
             }
-            Err(_) => {
+            None => {
                 // No identity: never share entries across processes.
                 h.update(&std::process::id().to_le_bytes());
                 let t = std::time::SystemTime::now()

@@ -1,42 +1,20 @@
-//! POSIX FFI used by the NIF runtime. Linux and macOS share these signatures;
-//! platform-specific constants are `cfg`-gated.
+//! POSIX FFI used by the NIF runtime.
 
 #![allow(non_camel_case_types)]
 
-use core::ffi::{c_char, c_int, c_long, c_void};
+use core::ffi::{c_char, c_int, c_void};
 
+// ErlNifTid carries the native pthread handle as an opaque pointer.
 pub type pthread_t = usize;
+const _: () = assert!(size_of::<pthread_t>() == size_of::<libc::pthread_t>());
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct timespec {
-    pub tv_sec: i64,
-    pub tv_nsec: c_long,
-}
-
-pub const RTLD_LAZY: c_int = 0x1;
-pub const RTLD_NOW: c_int = 0x2;
-#[cfg(target_os = "linux")]
-pub const RTLD_LOCAL: c_int = 0;
-#[cfg(target_os = "macos")]
-pub const RTLD_LOCAL: c_int = 0x4;
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub const RTLD_LOCAL: c_int = 0;
-
-#[cfg(target_os = "macos")]
-pub const CLOCK_MONOTONIC: c_int = 6;
-#[cfg(not(target_os = "macos"))]
-pub const CLOCK_MONOTONIC: c_int = 1;
-#[cfg(target_os = "macos")]
-pub const CLOCK_PROCESS_CPUTIME_ID: c_int = 12;
-#[cfg(not(target_os = "macos"))]
-pub const CLOCK_PROCESS_CPUTIME_ID: c_int = 2;
-pub const CLOCK_REALTIME: c_int = 0;
-
-pub const EINVAL: c_int = 22;
+pub use libc::{
+    clock_gettime, dlclose, dlerror, dlopen, dlsym, timespec, CLOCK_MONOTONIC,
+    CLOCK_PROCESS_CPUTIME_ID, CLOCK_REALTIME, EINVAL, RTLD_LOCAL, RTLD_NOW,
+};
 
 /// Opaque storage large enough (and 16-byte aligned) for any `pthread_mutex_t`,
-/// `pthread_cond_t`, `pthread_rwlock_t` or `pthread_attr_t` on Linux/macOS.
+/// `pthread_cond_t`, `pthread_rwlock_t` or `pthread_attr_t` on Linux, macOS and OpenBSD.
 #[repr(C, align(16))]
 pub struct PthreadStorage(pub [u8; 256]);
 
@@ -54,11 +32,6 @@ extern "C" {
     pub fn calloc(n: usize, size: usize) -> *mut c_void;
     pub fn realloc(p: *mut c_void, size: usize) -> *mut c_void;
     pub fn free(p: *mut c_void);
-
-    pub fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
-    pub fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    pub fn dlclose(handle: *mut c_void) -> c_int;
-    pub fn dlerror() -> *mut c_char;
 
     pub fn pthread_create(
         thread: *mut pthread_t,
@@ -92,8 +65,6 @@ extern "C" {
     pub fn pthread_rwlock_trywrlock(l: *mut c_void) -> c_int;
     pub fn pthread_rwlock_unlock(l: *mut c_void) -> c_int;
 
-    pub fn clock_gettime(clk: c_int, ts: *mut timespec) -> c_int;
-
     pub fn close(fd: c_int) -> c_int;
 
     pub fn snprintf(buf: *mut c_char, n: usize, fmt: *const c_char, ...) -> c_int;
@@ -113,8 +84,11 @@ pub fn last_dl_error() -> String {
     }
 }
 
-pub fn now(clock: c_int) -> timespec {
-    let mut ts = timespec::default();
+pub fn now(clock: libc::clockid_t) -> timespec {
+    let mut ts = timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
     // SAFETY: valid out-pointer.
     unsafe { clock_gettime(clock, &mut ts) };
     ts

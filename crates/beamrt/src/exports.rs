@@ -1407,9 +1407,18 @@ pub(crate) fn hibernate(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
 /// Virtual stack reservation of processes running compiled code (lazily committed, so only
 /// the depth actually reached costs memory): deep body recursion such as `lists:map/2` over
 /// a few hundred thousand elements must not overflow.
+#[cfg(not(target_os = "openbsd"))]
 pub const COMPILED_STACK_RESERVE: usize = 64 << 20;
+/// OpenBSD accounts the full writable mapping against RLIMIT_DATA.
+#[cfg(target_os = "openbsd")]
+pub const COMPILED_STACK_RESERVE: usize = crate::asm_ctx::STACK_RESERVE_DEFAULT;
+
 /// Reservation of the init process of a standalone executable.
+#[cfg(not(target_os = "openbsd"))]
 pub const INIT_STACK_RESERVE: usize = 1 << 30;
+/// Allow a deeper bootstrap stack while keeping it within the OpenBSD data limit.
+#[cfg(target_os = "openbsd")]
+pub const INIT_STACK_RESERVE: usize = 64 << 20;
 
 fn spawn_target(p: &mut Process, args: &[Eterm], opts: &mut SpawnOpts) -> Result<Eterm, Exc> {
     opts.stack_reserve = opts.stack_reserve.max(COMPILED_STACK_RESERVE);
@@ -1709,7 +1718,18 @@ pub unsafe extern "C" fn beamrt_entry_main(
         return 2;
     }
     fast_mfa::enable();
+    #[cfg(not(target_os = "openbsd"))]
     crate::code_reg::init();
+    #[cfg(target_os = "openbsd")]
+    {
+        let argv0 = if argc > 0 && !argv.is_null() && !(*argv).is_null() {
+            // SAFETY: the C entry point requires argc valid C strings.
+            Some(unsafe { core::ffi::CStr::from_ptr(*argv) })
+        } else {
+            None
+        };
+        crate::code_reg::init(argv0);
+    }
     let args: Vec<String> = (1..argc.max(0) as usize)
         .map(|i| {
             core::ffi::CStr::from_ptr(*argv.add(i))
