@@ -78,6 +78,15 @@ theorem clone_block (block : ssa.SsaBlock) :
   simp [ssa.SsaBlock.Insts.CoreCloneClone.clone, ssa.BlockId.Insts.CoreCloneClone.clone,
     clone_vals, copiedInstrs, clone_term, bind_ok]
 
+theorem clone_function (f : ssa.SsaFunction) :
+    ssa.SsaFunction.Insts.CoreCloneClone.clone f = ok f := by
+  have types := clone_vec ssa.ValType.Insts.CoreCloneClone (fun ty => by cases ty <;> rfl)
+  have blocks := clone_vec ssa.SsaBlock.Insts.CoreCloneClone clone_block
+  cases f
+  simp [ssa.SsaFunction.Insts.CoreCloneClone.clone, ssa.FuncId.Insts.CoreCloneClone.clone,
+    ssa.CallConv.Insts.CoreCloneClone.clone, core.clone.impls.CloneU32.clone,
+    core.clone.impls.CloneU16.clone, types, blocks, lift, bind_ok]
+
 private abbrev Blocks := alloc.vec.Vec ssa.SsaBlock
 
 private theorem read_row (rows : Blocks) (i : Usize) (row : ssa.SsaBlock)
