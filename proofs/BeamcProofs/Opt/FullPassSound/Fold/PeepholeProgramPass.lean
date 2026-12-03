@@ -181,16 +181,6 @@ private def PeepholePrimitiveAt (linked : LinkedPeephole run coordinates source 
     CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
       instruction linked.original.link = some (.prim primitive)
 
-private def LegacyComparisonAt (linked : LinkedPeephole run coordinates source target external)
-    (s : State World) : Prop :=
-  ∃ (row : U32) (block : ssa.SsaBlock) (column : Nat) (equality : Bool)
-    (dst lhs rhs : ssa.ValId) (body : PrimBlock),
-    s.currentModule = run.original.mod_atom.val ∧ run.original.blocks.val[row.val]? = some block ∧
-    block.instrs.val[column]? = some (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs) ∧
-    s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column ∧
-    CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
-      (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs) linked.original.link = some (.prim body)
-
 private def RetainedPrimitiveAt (linked : LinkedPeephole run coordinates source target external)
     (s : State World) : Prop :=
   ∃ (row : U32) (block : ssa.SsaBlock) (column : Nat) (instruction staged : ssa.SsaInstr) (primitive : PrimBlock),
@@ -225,6 +215,34 @@ private def LiteralPrimitiveAt (run : PeepholeExecution input output fi initial 
     run.original.blocks.val[row.val]? = some block ∧ block.instrs.val[column]? = some instruction ∧
     s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column ∧
     (coordinates.chunks row.val)[column]? = some [literal] ∧ PeepholeLiteralConversion instruction literal
+
+private theorem PeepholeSourceAtChunk.instruction_chunk
+    {linked : LinkedPeephole run coordinates source target external} {runtime : Runtime World}
+    {s : State World} {count : Nat} (boundary : PeepholeSourceAtChunk linked runtime s count)
+    {row : U32} {block : ssa.SsaBlock} {column : Nat} {instruction : ssa.SsaInstr}
+    (moduleAt : s.currentModule = run.original.mod_atom.val)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (instructionAt : block.instrs.val[column]? = some instruction)
+    (pc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column) :
+    ∃ first rest, (coordinates.chunks row.val)[column]? = some (first :: rest) ∧ count = rest.length := by
+  have inside := (List.getElem?_eq_some_iff.mp instructionAt).1
+  let here : Licm.SourcePoint run.original := ⟨row, block, rowAt, column, inside.le⟩
+  rcases boundary with ⟨otherActive, away, _⟩ |
+    ⟨otherRow, otherBlock, otherColumn, _, otherAt, otherPc, otherInside, finish | emitted⟩
+  · exact (away (selected_at_coordinate otherActive moduleAt rowAt inside.le pc)).elim
+  · let other : Licm.SourcePoint run.original := ⟨otherRow, otherBlock, otherAt, otherColumn, otherInside⟩
+    have coincides : here.pc run.replacement.referenceBase = other.pc run.replacement.referenceBase := pc.symm.trans otherPc
+    have same := Licm.SourcePoint.pc_injective coincides
+    have sameBlock : block = otherBlock := congrArg Licm.SourcePoint.block same
+    have sameColumn : column = otherColumn := congrArg Licm.SourcePoint.column same
+    rw [sameBlock, sameColumn] at inside
+    omega
+  · let other : Licm.SourcePoint run.original := ⟨otherRow, otherBlock, otherAt, otherColumn, otherInside⟩
+    have coincides : here.pc run.replacement.referenceBase = other.pc run.replacement.referenceBase := pc.symm.trans otherPc
+    have same := Licm.SourcePoint.pc_injective coincides
+    have sameRow : row = otherRow := congrArg Licm.SourcePoint.row same
+    have sameColumn : column = otherColumn := congrArg Licm.SourcePoint.column same
+    rwa [sameRow, sameColumn]
 
 private theorem PeepholeSourceAtChunk.singleton_prefix
     {linked : LinkedPeephole run coordinates source target external} {runtime : Runtime World}
@@ -422,6 +440,36 @@ def ArithmeticPrefixReads (linked : LinkedPeephole run coordinates source target
       (CoreToFullSsa.operand linked.original.entry.params.val (replacementId run.resolved code.rhs)).read
         atRaw.frame.regs = some (.i64 right)
 
+private theorem arithmetic_code_at
+    {s : State World} {count : Nat} {row : U32} {block : ssa.SsaBlock}
+    {column : Nat} {first : ssa.SsaInstr} {rest : List ssa.SsaInstr} {start : PeepholeRowState}
+    {instruction : ssa.SsaInstr} {aliases : Slice ssa.ValId}
+    {op : I64Op} {dst lhs rhs temporary : ssa.ValId}
+    (moduleAt : s.currentModule = run.original.mod_atom.val)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (pc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
+    (piece : (coordinates.chunks row.val)[column]? = some (first :: rest)) (countAt : count = rest.length)
+    (entry : PeepholeRowEntry run row start)
+    (site : PeepholeChunkAt input.literals.deref fi block.instrs 0#usize start column
+      ((coordinates.chunks row.val).take column).flatten (first :: rest))
+    (found : block.instrs.val[column]? = some instruction)
+    (remapped : opt.ir.instr_subst_uses instruction aliases = ok (arithmeticInstruction op dst lhs rhs))
+    (last : (first :: rest).getLast? = some (.BoxI64 dst temporary))
+    (typesFit : run.scanned.val_types.val.length ≤ 2 ^ 32) :
+    Nonempty (ArithmeticPrefixCode run coordinates s count) := by
+  obtain ⟨sourceLeft, sourceRight, rfl⟩ := arithmetic_source_of_substitution remapped
+  obtain ⟨_, sameTypes, _⟩ := Gvn.production_substitution_frame run.applied
+  have width : run.updated.val_types.val.length ≤ 2 ^ 32 := by
+    rw [congrArg ssa.SsaFunction.val_types sameTypes]
+    exact typesFit
+  obtain ⟨cursor, constants, lhs, rhs, al, ah, bl, bh, low, high, reached, leftFact, rightFact, interval,
+    rawType, fresh, constantsFresh, _, boxedType, _, code⟩ := site.expanded_arithmetic_details entry rowAt found last width
+  have width := congrArg List.length code
+  simp only [List.length_cons, List.length_append, List.length_map, List.length_nil, Nat.zero_add] at width
+  exact ⟨⟨row, block, column, constants, op, dst, sourceLeft, sourceRight, temporary, lhs, rhs,
+    al, ah, bl, bh, low, high, start, cursor, moduleAt, rowAt, pc, piece.trans (congrArg some code),
+    by omega, found, entry, reached, leftFact, rightFact, rawType, fresh, constantsFresh, boxedType, interval⟩⟩
+
 private theorem PeepholeSourceAtChunk.classify_positive
     {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} {s t : State World} {count : Nat}
@@ -445,19 +493,7 @@ private theorem PeepholeSourceAtChunk.classify_positive
     have width := congrArg List.length code
     simp only [List.length_cons, List.length_append, List.length_map, List.length_nil, Nat.zero_add] at width
     omega
-  · right
-    obtain ⟨sourceLeft, sourceRight, rfl⟩ := arithmetic_source_of_substitution remapped
-    obtain ⟨_, sameTypes, _⟩ := Gvn.production_substitution_frame run.applied
-    have width : run.updated.val_types.val.length ≤ 2 ^ 32 := by
-      rw [congrArg ssa.SsaFunction.val_types sameTypes]
-      exact typesFit
-    obtain ⟨cursor, constants, lhs, rhs, al, ah, bl, bh, low, high, reached, leftFact, rightFact, interval,
-      rawType, fresh, constantsFresh, _, boxedType, _, code⟩ := site.expanded_arithmetic_details entry rowAt found last width
-    have width := congrArg List.length code
-    simp only [List.length_cons, List.length_append, List.length_map, List.length_nil, Nat.zero_add] at width
-    exact ⟨⟨row, block, column, constants, op, dst, sourceLeft, sourceRight, temporary, lhs, rhs,
-      al, ah, bl, bh, low, high, start, cursor, moduleAt, rowAt, pc, piece.trans (congrArg some code),
-      by omega, found, entry, reached, leftFact, rightFact, rawType, fresh, constantsFresh, boxedType, interval⟩⟩
+  · exact .inr (arithmetic_code_at moduleAt rowAt pc piece countAt entry site found remapped last typesFit)
 
 private def ArithmeticPrefixCode.writes
     (linked : LinkedPeephole run coordinates source target external)
@@ -508,35 +544,12 @@ private theorem PeepholeSourceAtChunk.arithmetic_prefix
     {s : State World} {count arithmeticCount : Nat}
     (boundary : PeepholeSourceAtChunk linked runtime s count)
     (code : ArithmeticPrefixCode run coordinates s arithmeticCount) : count = arithmeticCount := by
-  have inside := (List.getElem?_eq_some_iff.mp code.sourceAt).1
-  let here : Licm.SourcePoint run.original := ⟨code.row, code.block, code.rowAt, code.column, inside.le⟩
-  rcases boundary with ⟨active, different, _⟩ | ⟨row, block, column, _, rowAt, pc, atColumn, finished | emitted⟩
-  · exact (different (selected_at_coordinate active code.moduleAt code.rowAt inside.le code.pc)).elim
-  · let other : Licm.SourcePoint run.original := ⟨row, block, rowAt, column, atColumn⟩
-    have coincides : here.pc run.replacement.referenceBase = other.pc run.replacement.referenceBase :=
-      code.pc.symm.trans pc
-    have same := Licm.SourcePoint.pc_injective coincides
-    have sameBlock := congrArg Licm.SourcePoint.block same
-    have sameColumn := congrArg Licm.SourcePoint.column same
-    change code.block = block at sameBlock
-    change code.column = column at sameColumn
-    rw [sameBlock, sameColumn] at inside
-    omega
-  · let other : Licm.SourcePoint run.original := ⟨row, block, rowAt, column, atColumn⟩
-    have coincides : here.pc run.replacement.referenceBase = other.pc run.replacement.referenceBase :=
-      code.pc.symm.trans pc
-    have same := Licm.SourcePoint.pc_injective coincides
-    have sameRow := congrArg Licm.SourcePoint.row same
-    have sameColumn := congrArg Licm.SourcePoint.column same
-    change code.row = row at sameRow
-    change code.column = column at sameColumn
-    obtain ⟨first, rest, piece, countAt⟩ := emitted
-    have shape := code.piece
-    rw [sameRow, sameColumn] at shape
-    have width := congrArg List.length (Option.some.inj (piece.symm.trans shape))
-    simp only [List.length_append, List.length_map, List.length_cons, List.length_nil, Nat.zero_add] at width
-    have measured := code.countAt
-    omega
+  obtain ⟨first, rest, piece, countAt⟩ :=
+    boundary.instruction_chunk code.moduleAt code.rowAt code.sourceAt code.pc
+  have width := congrArg List.length (Option.some.inj (piece.symm.trans code.piece))
+  simp only [List.length_append, List.length_map, List.length_cons, List.length_nil, Nat.zero_add] at width
+  have measured := code.countAt
+  omega
 
 private theorem segment_same_end {runStep : StepFn S} {start finish other : S} {count : Nat} {first second : Trace}
     (left : Segment runStep start count first finish) (right : Segment runStep start count second other) :
@@ -684,13 +697,6 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
     run.updated.val_types.val[(replacementId run.resolved id).val]?
   integerLiteral : IntegerLiteralWf run.original
   floatLiteralTypes : FloatLiteralResultsAreRaw coordinates
-  rewrittenPrimitive : ∀ {t s}, PeepholeAlignedStep linked runtime t s → ProgramReachable runtime target t →
-    PeepholePrimitiveAt linked s → ¬ RetainedPrimitiveAt linked s → ¬ LiteralPrimitiveAt run coordinates s →
-    ¬ ArithmeticPrimitiveAt run coordinates s → ¬ LegacyComparisonAt linked s →
-    MatchedMachineResult (fun next compared =>
-      ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
-      (step runtime source s) (step runtime target t)
-
 private theorem PeepholeReplay.tableWithin
     {linked : LinkedPeephole run coordinates source target external} {runtime : Runtime World}
     (replay : PeepholeReplay linked runtime) :
@@ -1003,86 +1009,70 @@ private theorem PeepholeReplay.raw_comparison_retained {linked : LinkedPeephole 
   obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
   have inside := (List.getElem?_eq_some_iff.mp atInstruction).1
   let here : Licm.SourcePoint run.original := ⟨row, block, rowAt, column, inside.le⟩
-  rcases boundary with ⟨otherActive, away, _⟩ |
-    ⟨otherRow, otherBlock, otherColumn, _, otherAt, otherPc, otherInside, finish | emitted⟩
-  · exact (away (selected_at_coordinate otherActive moduleAt rowAt inside.le pc)).elim
-  · let other : Licm.SourcePoint run.original := ⟨otherRow, otherBlock, otherAt, otherColumn, otherInside⟩
-    have coincides : here.pc run.replacement.referenceBase = other.pc run.replacement.referenceBase := pc.symm.trans otherPc
-    have equal := Licm.SourcePoint.pc_injective coincides
-    have sameBlock : block = otherBlock := congrArg Licm.SourcePoint.block equal
-    have sameColumn : column = otherColumn := congrArg Licm.SourcePoint.column equal
-    rw [sameBlock, sameColumn] at inside
-    omega
-  · let other : Licm.SourcePoint run.original := ⟨otherRow, otherBlock, otherAt, otherColumn, otherInside⟩
-    have coincides : here.pc run.replacement.referenceBase = other.pc run.replacement.referenceBase := pc.symm.trans otherPc
-    have same := Licm.SourcePoint.pc_injective coincides
-    have sameRow : row = otherRow := congrArg Licm.SourcePoint.row same
-    have sameColumn : column = otherColumn := congrArg Licm.SourcePoint.column same
-    obtain ⟨first, rest, piece, _⟩ := emitted
-    rw [← sameRow, ← sameColumn] at piece
-    obtain ⟨_, _, history⟩ := paired.history_at moduleAt rowAt inside.le pc
-    obtain ⟨_, entry, site⟩ := linked.visited_chunk history replay.rowsFit rowAt inside.le piece pc
-    have raw := lowered_comparison_lhs_type equality lowered
-    have sourceFits := (List.getElem?_eq_some_iff.mp raw).1
-    have updated : run.updated.val_types.val[lhs.val]? = some .I64 := by
-      obtain ⟨_, types⟩ := run.function_frame.2.1
-      rwa [← types, List.getElem?_append_left sourceFits]
-    let instruction := if equality then ssa.SsaInstr.CmpEq dst lhs rhs else .CmpLt dst lhs rhs
-    have keep {start cursor after : PeepholeRowState}
-        (fromRow : PeepholeRowEntry run row start)
-        (visited : PeepholeRow input.literals.deref fi block.instrs 0#usize start column cursor)
-        (ran : opt.fold.peephole_instr cursor.fn cursor.facts fi input.literals.deref instruction
-          cursor.origins cursor.output = ok (after.fn, after.facts, after.origins, after.output)) :
-        ∃ staged, after.output.val = cursor.output.val ++ [staged] ∧
-          opt.ir.instr_subst_uses instruction cursor.origins.subst.deref = ok staged := by
-      have aliases := fromRow.snapshot_resolves rowAt visited inside.le replay.verified replay.codeFit
-        replay.tableFit replay.tableWithin replay.fixedAliases
-      have validLhs : lhs ∈ verifierInstructionUses instruction := by
-        cases equality <;> exact List.mem_cons_self
-      have inScope := ReferenceFunctionCode.verifier_use_in_scope linked.original replay.verified replay.codeFit
-        replay.edgesFit rowAt atInstruction validLhs
-      have representation := linked.representative_width replay.verified replay.codeFit replay.rowsFit replay.edgesFit
-        replay.tableFit (use := here) fromRow visited inScope
-      have shape := ran
-      unfold opt.fold.peephole_instr at shape
-      rw [BeamcProofs.Ssa.bind_eq_ok] at shape
-      obtain ⟨staged, remap, _⟩ := shape
-      have decoded : ∃ left right, opt.ir.r lhs cursor.origins.subst.deref = ok left ∧
-          staged = (if equality then .CmpEq dst left right else .CmpLt dst left right) := by
-        cases equality <;>
-          simp only [instruction, Bool.false_eq_true, ↓reduceIte, opt.ir.instr_subst_uses,
-            BeamcProofs.Ssa.bind_eq_ok] at remap ⊢
-        all_goals
-          obtain ⟨left, leftAt, right, _, done⟩ := remap
-          exact ⟨left, right, leftAt, (Result.ok_injective done).symm⟩
-      obtain ⟨left, right, leftRead, rfl⟩ := decoded
-      have physical := Gvn.production_operand_replacement leftRead
-      have isRaw := (aliases.preserves_types replay.aliasTypes leftRead).symm.trans updated
-      have cursorBound : left.val < cursor.fn.val_types.val.length := by
-        rw [physical]
-        -- The snapshot representative is already fixed in the final table.
-        have fixed := fromRow.lookup_is_final_of_scope rowAt visited inside.le linked.original replay.rowsFit
-          replay.verified replay.codeFit lhs inScope
-        have same : replacementId cursor.origins.subst.deref lhs = replacementId run.resolved lhs := by
-          rw [run.resolved_of_fixed_aliases replay.tableFit replay.tableWithin replay.fixedAliases,
-            run.completed_replacement replay.tableFit replay.tableWithin lhs, fixed]
-          simp only [replacementId, BeamcProofs.Ssa.deref_val]
-          rfl
-        exact same.symm ▸ representation
-      obtain ⟨suffix, types⟩ := (fromRow.type_prefixes rowAt visited inside.le).2
-      have typed : cursor.fn.val_types.val[left.val]? = some .I64 := by
-        simpa only [← types, List.getElem?_append_left cursorBound] using isRaw
-      exact ⟨_, peephole_raw_comparison equality remap typed ran, remap⟩
-    obtain ⟨original, cursor, after, found, visited, ran, preceding, written⟩ := site.origin
-    cases Option.some.inj (found.symm.trans atInstruction)
-    obtain ⟨staged, append, _⟩ := keep entry visited ran
-    have chunk := List.append_cancel_left (written.symm.trans (preceding ▸ append))
-    refine ⟨row, block, column, instruction, staged, body, moduleAt, rowAt, atInstruction, pc, lowered,
-      piece.trans (congrArg some chunk), ?_⟩
-    intro _ _ _ actualEntry actualVisit executed written
-    obtain ⟨actual, contents, remapped⟩ := keep actualEntry actualVisit executed
-    have equal := List.cons.inj (List.append_cancel_left (contents.symm.trans written))
-    rwa [← equal.1]
+  obtain ⟨first, rest, piece, _⟩ := boundary.instruction_chunk moduleAt rowAt atInstruction pc
+  obtain ⟨_, _, history⟩ := paired.history_at moduleAt rowAt inside.le pc
+  obtain ⟨_, entry, site⟩ := linked.visited_chunk history replay.rowsFit rowAt inside.le piece pc
+  have raw := lowered_comparison_lhs_type equality lowered
+  have sourceFits := (List.getElem?_eq_some_iff.mp raw).1
+  have updated : run.updated.val_types.val[lhs.val]? = some .I64 := by
+    obtain ⟨_, types⟩ := run.function_frame.2.1
+    rwa [← types, List.getElem?_append_left sourceFits]
+  let instruction := if equality then ssa.SsaInstr.CmpEq dst lhs rhs else .CmpLt dst lhs rhs
+  have keep {start cursor after : PeepholeRowState}
+      (fromRow : PeepholeRowEntry run row start)
+      (visited : PeepholeRow input.literals.deref fi block.instrs 0#usize start column cursor)
+      (ran : opt.fold.peephole_instr cursor.fn cursor.facts fi input.literals.deref instruction
+        cursor.origins cursor.output = ok (after.fn, after.facts, after.origins, after.output)) :
+      ∃ staged, after.output.val = cursor.output.val ++ [staged] ∧
+        opt.ir.instr_subst_uses instruction cursor.origins.subst.deref = ok staged := by
+    have aliases := fromRow.snapshot_resolves rowAt visited inside.le replay.verified replay.codeFit
+      replay.tableFit replay.tableWithin replay.fixedAliases
+    have validLhs : lhs ∈ verifierInstructionUses instruction := by
+      cases equality <;> exact List.mem_cons_self
+    have inScope := ReferenceFunctionCode.verifier_use_in_scope linked.original replay.verified replay.codeFit
+      replay.edgesFit rowAt atInstruction validLhs
+    have representation := linked.representative_width replay.verified replay.codeFit replay.rowsFit replay.edgesFit
+      replay.tableFit (use := here) fromRow visited inScope
+    have shape := ran
+    unfold opt.fold.peephole_instr at shape
+    rw [BeamcProofs.Ssa.bind_eq_ok] at shape
+    obtain ⟨staged, remap, _⟩ := shape
+    have decoded : ∃ left right, opt.ir.r lhs cursor.origins.subst.deref = ok left ∧
+        staged = (if equality then .CmpEq dst left right else .CmpLt dst left right) := by
+      cases equality <;>
+        simp only [instruction, Bool.false_eq_true, ↓reduceIte, opt.ir.instr_subst_uses,
+          BeamcProofs.Ssa.bind_eq_ok] at remap ⊢
+      all_goals
+        obtain ⟨left, leftAt, right, _, done⟩ := remap
+        exact ⟨left, right, leftAt, (Result.ok_injective done).symm⟩
+    obtain ⟨left, right, leftRead, rfl⟩ := decoded
+    have physical := Gvn.production_operand_replacement leftRead
+    have isRaw := (aliases.preserves_types replay.aliasTypes leftRead).symm.trans updated
+    have cursorBound : left.val < cursor.fn.val_types.val.length := by
+      rw [physical]
+      -- The snapshot representative is already fixed in the final table.
+      have fixed := fromRow.lookup_is_final_of_scope rowAt visited inside.le linked.original replay.rowsFit
+        replay.verified replay.codeFit lhs inScope
+      have same : replacementId cursor.origins.subst.deref lhs = replacementId run.resolved lhs := by
+        rw [run.resolved_of_fixed_aliases replay.tableFit replay.tableWithin replay.fixedAliases,
+          run.completed_replacement replay.tableFit replay.tableWithin lhs, fixed]
+        simp only [replacementId, BeamcProofs.Ssa.deref_val]
+        rfl
+      exact same.symm ▸ representation
+    obtain ⟨suffix, types⟩ := (fromRow.type_prefixes rowAt visited inside.le).2
+    have typed : cursor.fn.val_types.val[left.val]? = some .I64 := by
+      simpa only [← types, List.getElem?_append_left cursorBound] using isRaw
+    exact ⟨_, peephole_raw_comparison equality remap typed ran, remap⟩
+  obtain ⟨original, cursor, after, found, visited, ran, preceding, written⟩ := site.origin
+  cases Option.some.inj (found.symm.trans atInstruction)
+  obtain ⟨staged, append, _⟩ := keep entry visited ran
+  have chunk := List.append_cancel_left (written.symm.trans (preceding ▸ append))
+  refine ⟨row, block, column, instruction, staged, body, moduleAt, rowAt, atInstruction, pc, lowered,
+    piece.trans (congrArg some chunk), ?_⟩
+  intro _ _ _ actualEntry actualVisit executed written
+  obtain ⟨actual, contents, remapped⟩ := keep actualEntry actualVisit executed
+  have equal := List.cons.inj (List.append_cancel_left (contents.symm.trans written))
+  rwa [← equal.1]
 
 private theorem PeepholeReplay.arithmetic_matches {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} (replay : PeepholeReplay linked runtime) {t s : State World}
@@ -1114,13 +1104,7 @@ private theorem PeepholeReplay.arithmetic_matches {linked : LinkedPeephole run c
   have hidden : ∀ slot ∈ code.writes linked, linked.omittedRegister slot = true := by
     intro physical written
     obtain ⟨id, rfl, fresh⟩ := code.fresh_writes written
-    have exhaust : ¬ ∃ other : ssa.ValId, other.val < run.original.val_types.val.length ∧
-        CoreToFullSsa.slot linked.original.entry.params.val other =
-          CoreToFullSsa.slot linked.original.entry.params.val id ∧ replacementId run.resolved other = other := by
-      rintro ⟨other, below, same, _⟩
-      cases CoreToFullSsa.slot_injective _ same
-      exact Nat.not_lt_of_ge (initialWidth.length_le.trans fresh) below
-    simp [LinkedPeephole.omittedRegister, exhaust]
+    exact linked.omitted_fresh (initialWidth.length_le.trans fresh)
   have kept : ∀ id, ReferenceValueInScope linked.original id s.frame.point.pc →
       CoreToFullSsa.slot linked.original.entry.params.val (replacementId run.resolved id) ∉ code.writes linked := by
     intro id scope written
@@ -1139,6 +1123,203 @@ private theorem PeepholeReplay.arithmetic_matches {linked : LinkedPeephole run c
     replay.verified replay.codeFit replay.rowsFit replay.tableFit replay.aliasDominance effect frame lastPosition
     hidden kept sourceStep targetStep
 
+private theorem retained_prefix_opcode {instruction staged : ssa.SsaInstr} {aliases : Slice ssa.ValId}
+    (mapped : opt.ir.instr_subst_uses instruction aliases = ok staged)
+    (possible : PeepholeOperandPrefix staged) : PeepholeOperandPrefix instruction := by
+  cases instruction
+  case' RecvWait timeout _ => cases timeout
+  case' Add _ _ _ exit => cases exit
+  case' Sub _ _ _ exit => cases exit
+  case' Mul _ _ _ exit => cases exit
+  case' Prim _ prim _ exit => cases prim <;> cases exit
+  all_goals
+    simp only [opt.ir.instr_subst_uses, lift, alloc.vec.Vec.deref_mut, bind_ok,
+      BeamcProofs.Ssa.bind_eq_ok] at mapped
+    repeat' first
+      | obtain ⟨_, _, mapped⟩ := mapped
+      | change Std.bind (opt.ir.r_all _ aliases) _ = _ at mapped
+        rw [BeamcProofs.Ssa.bind_eq_ok] at mapped
+    cases Result.ok_injective mapped
+    exact possible
+
+private theorem retained_prefix_no_failure {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : CoreToFullSsa.Link} {instruction : ssa.SsaInstr} {body : PrimBlock}
+    (possible : PeepholeOperandPrefix instruction)
+    (lowered : CoreToFullSsa.instr f base entry instruction link = some (.prim body)) :
+    body.failBlock = none := by
+  have arithmetic {op : I64Op} {dst lhs rhs : ssa.ValId}
+      (actual : CoreToFullSsa.instr f base entry (arithmeticInstruction op dst lhs rhs) link =
+        some (.prim body)) : body.failBlock = none := by
+    cases op <;>
+      change some (Block.prim ⟨_, [CoreToFullSsa.operand entry lhs, CoreToFullSsa.operand entry rhs],
+        [CoreToFullSsa.slot entry dst], none⟩) = some (.prim body) at actual
+    all_goals exact (congrArg PrimBlock.failBlock (Block.prim.inj (Option.some.inj actual))).symm
+  cases instruction <;> try solve | exact False.elim possible
+  case' Add _ _ _ exit => cases exit
+  case' Sub _ _ _ exit => cases exit
+  case' Mul _ _ _ exit => cases exit
+  case' Prim _ prim _ exit =>
+    cases prim <;> try solve | exact False.elim possible
+    case Cmp =>
+      cases exit
+      · cases lowered
+      · exact False.elim possible
+  all_goals
+    first
+    | exact False.elim possible
+    | exact arithmetic (op := .add) lowered
+    | exact arithmetic (op := .sub) lowered
+    | exact arithmetic (op := .mul) lowered
+    | (simp only [CoreToFullSsa.instr] at lowered
+       split at lowered
+       · obtain ⟨_, _, exactBody⟩ := Option.map_eq_some_iff.mp lowered
+         exact (congrArg PrimBlock.failBlock (Block.prim.inj exactBody)).symm
+       · cases lowered)
+
+private theorem PeepholeReplay.retained_chunk_matches
+    {linked : LinkedPeephole run coordinates source target external} {runtime : Runtime World}
+    (replay : PeepholeReplay linked runtime) {s chunkStart t : State World} {count : Nat}
+    (paired : PairedPeephole linked runtime s chunkStart)
+    (ranPrefix : Segment (step runtime target) chunkStart count [] t)
+    {row : U32} {block : ssa.SsaBlock} {column : Nat} {instruction staged : ssa.SsaInstr} {body : PrimBlock}
+    (moduleAt : s.currentModule = run.original.mod_atom.val)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (sourceAt : block.instrs.val[column]? = some instruction)
+    (pc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
+    (lowered : CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
+      instruction linked.original.link = some (.prim body))
+    {constants : List (ssa.ValId × I64)} (length : count = constants.length)
+    (piece : (coordinates.chunks row.val)[column]? =
+      some (constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++ [staged]))
+    {start cursor after : PeepholeRowState} (entry : PeepholeRowEntry run row start)
+    (visited : PeepholeRow input.literals.deref fi block.instrs 0#usize start column cursor)
+    (ran : opt.fold.peephole_instr cursor.fn cursor.facts fi input.literals.deref instruction
+      cursor.origins cursor.output = ok (after.fn, after.facts, after.origins, after.output))
+    (written : after.output.val = cursor.output.val ++
+      (constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++ [staged]))
+    (mapped : opt.ir.instr_subst_uses instruction cursor.origins.subst.deref = ok staged)
+    (fresh : ∀ item ∈ constants, cursor.fn.val_types.val.length ≤ item.1.val)
+    (allowed : constants = [] ∨ PeepholeOperandPrefix staged) :
+    MatchedMachineResult (fun next compared =>
+      ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
+      (step runtime source s) (step runtime target t) := by
+  subst count
+  have inside := (List.getElem?_eq_some_iff.mp sourceAt).1
+  have guard : (constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n)).length = 0 ∨ body.failBlock = none := by
+    rcases allowed with rfl | allowed
+    · exact .inl rfl
+    · exact .inr (retained_prefix_no_failure (retained_prefix_opcode mapped allowed) lowered)
+  let point : Licm.SourcePoint run.original := ⟨row, block, rowAt, column, inside.le⟩
+  have selected (active : ReplacementActivation run.replacement source target runtime s) :
+      active.start = ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩ :=
+    selected_at_coordinate active moduleAt rowAt inside.le pc
+  have sourceTypes := (entry.type_prefixes rowAt visited inside.le).1.length_le
+  have agreement := paired
+  obtain ⟨_, _, _, _, same, _⟩ := agreement
+  have targetMod : chunkStart.currentModule = run.updated.mod_atom.val :=
+    same.moduleAtom.trans (moduleAt.trans (congrArg UScalar.val linked.linked.moduleAtom).symm)
+  have targetPc : chunkStart.frame.point.pc =
+      blockPc run.updated run.replacement.referenceBase row.val + coordinates.column row.val column + 0 := by
+    have atTarget := congrArg Point.pc same.point
+    change chunkStart.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at atTarget
+    rw [atTarget, moduleAt, pc, coordinates.address rowAt inside.le, Nat.add_zero]
+  obtain ⟨last, prefixRan, frame, effect⟩ := linked.constant_prefix_effect rowAt piece constants
+    (fun {index item} atConstant => by
+      rw [Nat.zero_add, List.getElem?_append_left (by
+        rw [List.length_map]
+        exact (List.getElem?_eq_some_iff.mp atConstant).1), List.getElem?_map, atConstant]
+      rfl) runtime chunkStart targetMod targetPc
+  have exactEnd := segment_same_end prefixRan ranPrefix
+  subst t
+  let slots := constants.map (fun item => CoreToFullSsa.slot linked.original.entry.params.val item.1)
+  have hidden : ∀ physical ∈ slots, linked.omittedRegister physical = true := by
+    intro physical changed
+    obtain ⟨item, member, rfl⟩ := List.mem_map.mp changed
+    exact linked.omitted_fresh (sourceTypes.trans (fresh item member))
+  have kept : ∀ id, ReferenceValueInScope linked.original id s.frame.point.pc →
+      CoreToFullSsa.slot linked.original.entry.params.val (replacementId run.resolved id) ∉ slots := by
+    intro id available changed
+    obtain ⟨item, member, sameSlot⟩ := List.mem_map.mp changed
+    have same := CoreToFullSsa.slot_injective _ sameSlot
+    have inScope : ReferenceValueInScope linked.original id (point.pc run.replacement.referenceBase) := by
+      change ReferenceValueInScope linked.original id (blockPc run.original run.replacement.referenceBase row.val + column)
+      rwa [← pc]
+    have below := linked.representative_width replay.verified replay.codeFit replay.rowsFit replay.edgesFit
+      replay.tableFit (use := point) entry visited inScope
+    exact Nat.not_lt_of_ge (same ▸ fresh item member) below
+  have state := paired.with_hidden_prefix_regs selected effect hidden kept
+  have driven := state.replay_retained_at_end moduleAt rowAt sourceAt pc lowered piece guard entry visited
+    ran written mapped (reference_type_reads_bounded rowAt sourceAt replay.verified replay.codeFit)
+    replay.aliasTypes replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit
+    replay.fixedAliases replay.aliasDominance
+  have lastAt : (chunkStart.withRegs last.frame.regs).atPc
+      ((chunkStart.withRegs last.frame.regs).frame.point.pc +
+        (constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n)).length) = last := by
+    rw [List.length_map, frame]
+    rfl
+  rwa [lastAt] at driven
+
+set_option maxHeartbeats 900000 in
+private theorem literal_conversion_of_chunk
+    {literals : Slice ssa.LitNode} {f after loweredIn : ssa.SsaFunction} {facts learned : opt.facts.Facts}
+    {before final : opt.fold.PeepholeState} {previous output : alloc.vec.Vec ssa.SsaInstr}
+    {instruction staged opcode : ssa.SsaInstr} {constants : List (ssa.ValId × I64)} {body : PrimBlock}
+    {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
+    (lowered : CoreToFullSsa.instr loweredIn base entry instruction link = some (.prim body))
+    (notLegacy : ∀ (equality : Bool) (dst lhs rhs : ssa.ValId), instruction ≠ (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs))
+    (substituted : opt.ir.instr_subst_uses instruction before.subst.deref = ok staged)
+    (ran : opt.fold.peephole_instr f facts fi literals instruction before previous =
+      ok (after, learned, final, output))
+    (written : output.val = previous.val ++
+      (constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++ [opcode]))
+    (changed : PeepholeOpcodeChange constants staged opcode) :
+    constants = [] ∧ PeepholeLiteralConversion instruction opcode := by
+  cases instruction
+  case' CmpEq dst lhs rhs => exact (notLegacy true dst lhs rhs rfl).elim
+  case' CmpLt dst lhs rhs => exact (notLegacy false dst lhs rhs rfl).elim
+  case' RecvWait timeout _ => cases timeout
+  case' Prim _ prim _ failure => cases prim <;> cases failure
+  all_goals
+    have mapped := substituted
+    simp only [opt.ir.instr_subst_uses, lift, alloc.vec.Vec.deref_mut, bind_ok,
+      BeamcProofs.Ssa.bind_eq_ok] at mapped
+    repeat' first
+      | obtain ⟨_, _, mapped⟩ := mapped
+      | change Std.bind (opt.ir.r_all _ before.subst.deref) _ = _ at mapped
+        rw [BeamcProofs.Ssa.bind_eq_ok] at mapped
+    cases Result.ok_injective mapped
+  case UnboxI64 dst src failure =>
+    cases opcode <;> try solve | exact False.elim changed.2
+    case ConstSmall actual number =>
+      have empty : constants = [] := changed.2
+      subst constants
+      simp only [List.map_nil, List.nil_append] at written
+      obtain ⟨_, _, _, _, selected⟩ := peephole_unbox_i64 ran
+      cases selected with
+      | «alias» _ _ _ =>
+        have width := congrArg List.length written
+        simp at width
+      | literal _ emitted =>
+        have same := List.append_cancel_left (emitted.symm.trans written)
+        cases same
+        exact ⟨rfl, .integer⟩
+      | preserve _ emitted =>
+        cases List.append_cancel_left (emitted.symm.trans written)
+  all_goals
+    cases opcode <;> simp only [PeepholeOpcodeChange, PeepholeLiteralOrComparison,
+      true_and, and_false] at changed
+  all_goals first
+    | (change (none : Option Block) = some (Block.prim body) at lowered; cases lowered)
+    | (subst constants
+       simp only [List.map_nil, List.nil_append] at written
+       first
+       | (obtain ⟨destinations, src, arguments⟩ :=
+            peephole_float_literal_shape (conversion := .unbox) rfl substituted ran written
+          exact ⟨rfl, .float (conversion := .unbox) rfl destinations arguments⟩)
+       | (obtain ⟨destinations, src, arguments⟩ :=
+            peephole_float_literal_shape (conversion := .fromTerm) rfl substituted ran written
+          exact ⟨rfl, .float (conversion := .fromTerm) rfl destinations arguments⟩))
+
 private theorem PeepholeReplay.primitive_matches {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} (replay : PeepholeReplay linked runtime) {t s : State World}
     (aligned : PeepholeAlignedStep linked runtime t s) (reaches : ProgramReachable runtime target t)
@@ -1148,22 +1329,58 @@ private theorem PeepholeReplay.primitive_matches {linked : LinkedPeephole run co
       (step runtime source s) (step runtime target t) := by
   classical
   by_cases retained : RetainedPrimitiveAt linked s
-  swap
-  · by_cases literal : LiteralPrimitiveAt run coordinates s
-    · exact replay.literal_matches aligned reaches literal
-    · by_cases arithmetic : ArithmeticPrimitiveAt run coordinates s
-      · exact replay.arithmetic_matches aligned arithmetic
-      · refine replay.rewrittenPrimitive aligned reaches primitive retained literal arithmetic ?_
-        rintro ⟨_, _, _, equality, _, _, _, _, moduleAt, rowAt, atInstruction, pc, lowered⟩
-        exact retained (replay.raw_comparison_retained aligned equality moduleAt rowAt atInstruction pc lowered)
-  obtain ⟨row, block, column, instruction, staged, body, inModule, rowAt, instructionAt, pc, lowered, piece, kept⟩ := retained
-  obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
-  have countAt := boundary.singleton_prefix rowAt instructionAt pc piece
-  subst count
-  cases ranPrefix
-  exact paired.replay_retained_primitive inModule rowAt instructionAt pc lowered piece kept
-    (reference_type_reads_bounded rowAt instructionAt replay.verified replay.codeFit) replay.aliasTypes
-    replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit replay.fixedAliases replay.aliasDominance
+  · obtain ⟨row, block, column, instruction, staged, body, inModule, rowAt, instructionAt, pc, lowered, piece, kept⟩ := retained
+    obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+    have countAt := boundary.singleton_prefix rowAt instructionAt pc piece
+    subst count
+    cases ranPrefix
+    exact paired.replay_retained_primitive inModule rowAt instructionAt pc lowered piece kept
+      (reference_type_reads_bounded rowAt instructionAt replay.verified replay.codeFit) replay.aliasTypes
+      replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit replay.fixedAliases replay.aliasDominance
+  have alignedWitness := aligned
+  obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := alignedWitness
+  obtain ⟨row, block, column, instruction, body, inModule, rowAt, instructionAt, pc, lowered⟩ := primitive
+  have inside := (List.getElem?_eq_some_iff.mp instructionAt).1
+  obtain ⟨first, rest, piece, countAt⟩ := boundary.instruction_chunk inModule rowAt instructionAt pc
+  obtain ⟨_, _, history⟩ := paired.history_at inModule rowAt inside.le pc
+  obtain ⟨_, entry, site⟩ := linked.visited_chunk history replay.rowsFit rowAt inside.le piece pc
+  obtain ⟨original, cursor, after, found, visited, ran, previous, output⟩ := site.origin
+  cases Option.some.inj (found.symm.trans instructionAt)
+  have written : after.output.val = cursor.output.val ++ (first :: rest) := previous ▸ output
+  rcases peephole_chunk_change ran written (List.cons_ne_nil _ _) with expanded | arithmetic
+  · obtain ⟨constants, terminal, shape, fresh, staged, remap, allowed, kept | changed⟩ := expanded
+    · subst terminal
+      have width := congrArg List.length shape
+      simp only [List.length_cons, List.length_append, List.length_map, List.length_nil, Nat.zero_add] at width
+      have prefixLength : count = constants.length := by omega
+      have outputAt := written.trans (congrArg (fun code => cursor.output.val ++ code) shape)
+      have capacity := block.instrs.slice.property
+      let index : Usize := UScalar.ofNatCore column
+        (Nat.lt_of_lt_of_le inside (Nat.le_trans capacity (by simp only [Usize.max, Usize.numBits]; exact Nat.sub_le ..)))
+      have indexAt : index.val = column := UScalar.ofNatCore_val_eq ..
+      have reached := PeepholeRow.next (indexAt.symm ▸ visited) (indexAt.symm ▸ instructionAt) ran
+      have bound : index.val + 1 ≤ block.instrs.val.length := by rw [indexAt]; exact inside
+      have afterWithin := (entry.type_prefixes rowAt reached bound).2.length_le
+      obtain ⟨_, sameTypes, _⟩ := Gvn.production_substitution_frame run.applied
+      have finalWithin : run.updated.val_types.val.length ≤ 2 ^ 32 := by
+        rw [congrArg ssa.SsaFunction.val_types sameTypes]
+        exact replay.tableFit
+      exact replay.retained_chunk_matches paired ranPrefix inModule rowAt instructionAt pc lowered
+        prefixLength (piece.trans (congrArg some shape)) entry visited ran outputAt remap
+        (fresh (afterWithin.trans finalWithin)) allowed
+    · have noLegacy (equality : Bool) (dst lhs rhs : ssa.ValId)
+          (same : instruction = (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs)) : False :=
+        retained (replay.raw_comparison_retained aligned equality inModule rowAt
+          (same ▸ instructionAt) pc (same ▸ lowered))
+      obtain ⟨empty, conversion⟩ := literal_conversion_of_chunk lowered
+        (fun equality dst lhs rhs => noLegacy equality dst lhs rhs)
+        remap ran (written.trans (congrArg (fun code => cursor.output.val ++ code) shape)) changed
+      simp only [empty, List.map_nil, List.nil_append] at shape
+      exact replay.literal_matches aligned reaches ⟨row, block, column, instruction, terminal,
+        inModule, rowAt, instructionAt, pc, piece.trans (congrArg some shape), conversion⟩
+  · obtain ⟨op, dst, lhs, rhs, temporary, remapped, last⟩ := arithmetic
+    exact replay.arithmetic_matches aligned ⟨count, arithmetic_code_at inModule rowAt pc
+      piece countAt entry site instructionAt remapped last replay.tableFit⟩
 
 private theorem peephole_matched_done {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} {t s : State World} {trace : Trace} {exit : Final}

@@ -345,6 +345,57 @@ theorem StateAgreement.prim {layout : PcLayout} {omitted : Nat → Bool}
           unwind_empty_handlers process exception targetHandlers targetSaved]
         exact .done _ _
 
+/-- A primitive without a failure continuation may execute after a silent
+prefix. The relation anchors the target at the beginning of the chunk, and
+box or arithmetic evaluation occurs at its last instruction. -/
+theorem StateAgreement.prim_without_failure_at_end {layout : PcLayout} {omitted : Nat → Bool}
+    {masks : List (Nat → Bool)} {source target : State World}
+    (same : StateAgreement layout omitted masks source
+      (target.atPc (layout source.currentModule source.frame.point.pc)))
+    (runtime : Runtime World) (block : PrimBlock) (rewrite : Operand → Operand)
+    (sourceHandlers : source.frame.handlers = [])
+    (targetHandlers : target.frame.handlers = [])
+    (sourceSaved : ∀ saved ∈ source.stack, saved.frame.handlers = [])
+    (targetSaved : ∀ saved ∈ target.stack, saved.frame.handlers = [])
+    (adjacent : layout source.currentModule (source.frame.point.pc + 1) = target.frame.point.pc + 1)
+    (noFailure : block.failBlock = none)
+    (reads : ∀ arg ∈ block.args, (rewrite arg).read target.frame.regs = arg.read source.frame.regs) :
+    StepAgreement layout omitted masks (execPrim runtime source block)
+      (execPrim runtime target {block with args := block.args.map rewrite, failBlock := none}) := by
+  have moduleAt : target.currentModule = source.currentModule := same.moduleAtom
+  have processAt : target.process = source.process := same.process
+  unfold execPrim
+  simp only [mapM_read_agreement block.args reads, moduleAt, processAt]
+  cases evaluated : block.args.mapM (Operand.read source.frame.regs) with
+  | none => exact .stuck
+  | some args =>
+    simp only
+    cases outcome : block.op.eval runtime source.currentModule source.process args
+    case malformed => exact .stuck
+    case values definitions process trace =>
+      have agree := same.frame.registers.bindBoth block.replacements definitions
+      dsimp only
+      cases writtenSource : bindResults source.frame.regs block.replacements definitions <;>
+        cases writtenTarget : bindResults target.frame.regs block.replacements definitions <;>
+        simp (config := {failIfUnchanged := false}) only [State.atPc, writtenSource, writtenTarget] at agree
+      · exact .stuck
+      · rename_i sourceRegs targetRegs
+        have advanced := ((same.withProcess process).atPc (source.frame.point.pc + 1)).withRegs agree
+        have targetAfter : (({target with process} : State World).advance.withRegs targetRegs) =
+            ((({target with process} : State World).atPc
+              (layout source.currentModule source.frame.point.pc)).atPc
+                (layout source.currentModule (source.frame.point.pc + 1))).withRegs targetRegs := by
+          simp only [State.advance, adjacent]
+          rfl
+        exact .next (targetAfter.symm ▸ advanced)
+    case failed exception process trace =>
+      apply StepAgreement.prepend
+      simp only [noFailure]
+      unfold State.raise
+      rw [unwind_empty_handlers process exception sourceHandlers sourceSaved,
+        unwind_empty_handlers process exception targetHandlers targetSaved]
+      exact .done _ _
+
 private theorem edge_read_agreement {source target : RegFile} {rewrite : Operand → Operand}
     (arguments : List (Nat × Operand))
     (reads : ∀ pair ∈ arguments, (rewrite pair.2).read target = pair.2.read source) :

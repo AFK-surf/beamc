@@ -42,6 +42,19 @@ theorem LinkedPeephole.omitted_alias
     exact aliased retained
   simp [LinkedPeephole.omittedRegister, hidden]
 
+theorem LinkedPeephole.omitted_fresh
+    (linked : LinkedPeephole run coordinates source target external) {id : ssa.ValId}
+    (fresh : run.original.val_types.val.length ≤ id.val) :
+    linked.omittedRegister (slot linked.original.entry.params.val id) = true := by
+  classical
+  have absent : ¬ ∃ other : ssa.ValId, other.val < run.original.val_types.val.length ∧
+      slot linked.original.entry.params.val other = slot linked.original.entry.params.val id ∧
+      replacementId run.resolved other = other := by
+    rintro ⟨other, below, same, _⟩
+    cases slot_injective _ same
+    exact Nat.not_lt_of_ge fresh below
+  simp [LinkedPeephole.omittedRegister, absent]
+
 private theorem entry_scope {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {id : ssa.ValId}
     (scope : ReferenceValueInScope code id base) : id ∈ code.entry.params.val := by
@@ -707,27 +720,58 @@ theorem PairedPeephole.replay_branch
   · intro trace after next blocked _ _
     exact (Licm.reference_step_unblocked linked.sourceTranslation reachable blocked).elim
 
-/-- A retained primitive with one emitted instruction uses the verified
-source destinations on success and writes nothing on its failure edge. -/
-theorem PairedPeephole.replay_retained_primitive
+/-- Writes to hidden fresh slots preserve both the active register relation
+and the linked caller stack. Keep the PC anchored at the chunk start
+until the retained terminal instruction is matched. -/
+theorem PairedPeephole.with_hidden_prefix_regs
+    {linked : LinkedPeephole run coordinates source target external} {before compared : State World}
+    (paired : PairedPeephole linked runtime before compared)
+    {regs : RegFile} {writes : List Nat}
+    (inSelected : ∀ active : ReplacementActivation run.replacement source target runtime before,
+      active.start = ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩)
+    (effect : RegisterEffect compared.frame.regs regs writes)
+    (hidden : ∀ physical ∈ writes, linked.omittedRegister physical = true)
+    (kept : ∀ id, ReferenceValueInScope linked.original id before.frame.point.pc →
+      slot linked.original.entry.params.val (replacementId run.resolved id) ∉ writes) :
+    PairedPeephole linked runtime before (compared.withRegs regs) := by
+  obtain ⟨active, masks, reachable, callers, same, scope⟩ := paired
+  have visible : RegistersAgree (linked.maskAt active.start) before.frame.regs regs := by
+    intro physical shown
+    have untouched : physical ∉ writes := by
+      intro changed
+      have impossible := hidden physical changed
+      simp only [LinkedPeephole.maskAt, ite_eq_left (inSelected active), impossible] at shown
+      exact Bool.noConfusion shown
+    exact (same.frame.registers physical shown).trans (effect.unchanged physical untouched).symm
+  refine ⟨active, masks, reachable, callers, ?_, ?_⟩
+  · have adjusted := same.withRegs visible
+    cases before
+    exact adjusted
+  · intro selected id available
+    exact (effect.unchanged _ (kept id available)).trans (scope selected id available)
+
+/-- Replay the retained terminal instruction after zero or more hidden
+writes, using the register agreement at the end of the prefix. -/
+theorem PairedPeephole.replay_retained_at_end
     {linked : LinkedPeephole run coordinates source target external} {before compared : State World}
     (paired : PairedPeephole linked runtime before compared)
     {row : U32} {column : Nat} {block : ssa.SsaBlock} {instruction staged : ssa.SsaInstr}
-    {primitive : PrimBlock}
+    {primitive : PrimBlock} {leading : List ssa.SsaInstr}
     (moduleAt : before.currentModule = run.original.mod_atom.val)
     (rowAt : run.original.blocks.val[row.val]? = some block)
     (instructionAt : block.instrs.val[column]? = some instruction)
     (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
     (lowered : CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
       instruction linked.original.link = some (.prim primitive))
-    (piece : (coordinates.chunks row.val)[column]? = some [staged])
-    (kept : ∀ {start cursor after : PeepholeRowState},
-      PeepholeRowEntry run row start →
-      PeepholeRow input.literals.deref fi block.instrs 0#usize start column cursor →
-      opt.fold.peephole_instr cursor.fn cursor.facts fi input.literals.deref instruction
-        cursor.origins cursor.output = ok (after.fn, after.facts, after.origins, after.output) →
-      after.output.val = cursor.output.val ++ [staged] →
-      opt.ir.instr_subst_uses instruction cursor.origins.subst.deref = ok staged)
+    (piece : (coordinates.chunks row.val)[column]? = some (leading ++ [staged]))
+    (failure : leading.length = 0 ∨ primitive.failBlock = none)
+    {start cursor after : PeepholeRowState}
+    (entry : PeepholeRowEntry run row start)
+    (reached : PeepholeRow input.literals.deref fi block.instrs 0#usize start column cursor)
+    (ran : opt.fold.peephole_instr cursor.fn cursor.facts fi input.literals.deref instruction
+      cursor.origins cursor.output = ok (after.fn, after.facts, after.origins, after.output))
+    (written : after.output.val = cursor.output.val ++ (leading ++ [staged]))
+    (scan : opt.ir.instr_subst_uses instruction cursor.origins.subst.deref = ok staged)
     (types : ∀ id ∈ referenceTypeReads instruction, id.val < run.original.val_types.val.length)
     (typedAliases : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
       run.updated.val_types.val[(replacementId run.resolved id).val]?)
@@ -740,19 +784,18 @@ theorem PairedPeephole.replay_retained_primitive
       replacementId run.rawSubstitution.slice representative = representative)
     (dominates : AliasDefinitionsDominate linked.original (replacementId run.resolved)) :
     MatchedMachineResult (fun s t => ProgramReachable runtime source s → PairedPeephole linked runtime s t)
-      (step runtime source before) (step runtime target compared) := by
+      (step runtime source before) (step runtime target (compared.atPc (compared.frame.point.pc + leading.length))) := by
   obtain ⟨active, masks, reachable, callers, same, registers⟩ := paired
   have inside := (List.getElem?_eq_some_iff.mp instructionAt).1
   have selected := selected_at_coordinate active moduleAt rowAt inside.le pc
   obtain ⟨_, _, _, history, _, _⟩ := linked.selected_activation active selected
-  obtain ⟨_, entry, site⟩ := linked.visited_chunk history rowsFit rowAt inside.le piece pc
-  obtain ⟨opcode, cursor, after, found, reached, ran, startAt, doneAt⟩ := site.origin
-  cases Option.some.inj (found.symm.trans instructionAt)
-  rw [← startAt] at doneAt
-  have scan := kept entry reached ran doneAt
   have within := run.raw_substitution_within verified codeFit
   have aliases := entry.snapshot_resolves rowAt reached inside.le verified codeFit tableFit within fixed
-  obtain ⟨matched, effects⟩ := linked.retained_primitive_steps rowAt instructionAt piece scan types typedAliases lowered
+  have last : (leading ++ [staged])[leading.length]? = some staged := by
+    rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
+    rfl
+  obtain ⟨matched, effects⟩ := linked.retained_primitive_at_end rowAt instructionAt piece last
+    (by simp only [List.length_append, List.length_singleton]) failure scan types typedAliases lowered
     verified codeFit edgesFit reachable history pc same (registers selected) aliases
   obtain ⟨body, loaded, translated⟩ := linked.original.instruction_at rowAt instructionAt
   have read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.prim primitive) := by
@@ -760,10 +803,12 @@ theorem PairedPeephole.replay_retained_primitive
   have localPoint : ssaLocalPoint source before = true := by simp [ssaLocalPoint, read, ssaLocalBlock]
   have nonempty : cursor.output ≠ after.output := by
     intro same
-    have lengths := congrArg List.length (same ▸ doneAt)
-    simp at lengths
+    have lengths := congrArg List.length (same ▸ written)
+    simp only [List.length_append, List.length_singleton] at lengths
+    omega
   have capacity := block.instrs.slice.property
-  let index : Usize := UScalar.ofNatCore column (by scalar_tac)
+  let index : Usize := UScalar.ofNatCore column
+    (Nat.lt_of_lt_of_le inside (Nat.le_trans capacity (by simp only [Usize.max, Usize.numBits]; exact Nat.sub_le ..)))
   have indexAt : index.val = column := UScalar.ofNatCore_val_eq ..
   have fixedDestination (id : ssa.ValId) (defines : id ∈ verifierDestinations instruction) :
       replacementId run.resolved id = id :=
@@ -814,6 +859,54 @@ theorem PairedPeephole.replay_retained_primitive
       (scopedStep_next.mpr ⟨ranSource, localPoint, sourceStack, moduleSame⟩) targetStack agreed (fun _ => scope)
   · intro trace after next blocked _ _
     exact (Licm.reference_step_unblocked linked.sourceTranslation reachable blocked).elim
+
+/-- A retained primitive with one emitted instruction uses the verified
+source destinations on success and writes nothing on its failure edge. -/
+theorem PairedPeephole.replay_retained_primitive
+    {linked : LinkedPeephole run coordinates source target external} {before compared : State World}
+    (paired : PairedPeephole linked runtime before compared)
+    {row : U32} {column : Nat} {block : ssa.SsaBlock} {instruction staged : ssa.SsaInstr}
+    {primitive : PrimBlock}
+    (moduleAt : before.currentModule = run.original.mod_atom.val)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (instructionAt : block.instrs.val[column]? = some instruction)
+    (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
+    (lowered : CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
+      instruction linked.original.link = some (.prim primitive))
+    (piece : (coordinates.chunks row.val)[column]? = some [staged])
+    (kept : ∀ {start cursor after : PeepholeRowState},
+      PeepholeRowEntry run row start →
+      PeepholeRow input.literals.deref fi block.instrs 0#usize start column cursor →
+      opt.fold.peephole_instr cursor.fn cursor.facts fi input.literals.deref instruction
+        cursor.origins cursor.output = ok (after.fn, after.facts, after.origins, after.output) →
+      after.output.val = cursor.output.val ++ [staged] →
+      opt.ir.instr_subst_uses instruction cursor.origins.subst.deref = ok staged)
+    (types : ∀ id ∈ referenceTypeReads instruction, id.val < run.original.val_types.val.length)
+    (typedAliases : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
+      run.updated.val_types.val[(replacementId run.resolved id).val]?)
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (rowsFit : run.original.blocks.val.length < 2 ^ 32)
+    (edgesFit : ∀ g, ssa.verify.build_segments run.original = ok g → g.slist.val.length < 2 ^ 32)
+    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (fixed : ∀ (index : Nat) (representative : ssa.ValId), run.rawSubstitution.val[index]? = some representative →
+      replacementId run.rawSubstitution.slice representative = representative)
+    (dominates : AliasDefinitionsDominate linked.original (replacementId run.resolved)) :
+    MatchedMachineResult (fun s t => ProgramReachable runtime source s → PairedPeephole linked runtime s t)
+      (step runtime source before) (step runtime target compared) := by
+  have inside := (List.getElem?_eq_some_iff.mp instructionAt).1
+  obtain ⟨_, _, history⟩ := paired.history_at moduleAt rowAt inside.le pc
+  obtain ⟨_, entry, site⟩ := linked.visited_chunk history rowsFit rowAt inside.le piece pc
+  obtain ⟨opcode, cursor, after, found, reached, ran, startAt, doneAt⟩ := site.origin
+  cases Option.some.inj (found.symm.trans instructionAt)
+  rw [← startAt] at doneAt
+  have scan := kept entry reached ran doneAt
+  have geometry : compared.atPc (compared.frame.point.pc + 0) = compared := by
+    cases compared
+    rfl
+  simpa only [List.nil_append, List.length_nil, geometry] using
+    paired.replay_retained_at_end (leading := []) moduleAt rowAt instructionAt pc lowered piece (.inl rfl)
+      entry reached ran doneAt scan types typedAliases verified codeFit rowsFit edgesFit tableFit fixed dominates
 
 /-- An unchanged activation uses the same call and return handling. Its
 caller reads the same physical operands, so a saved frame needs no aliases. -/

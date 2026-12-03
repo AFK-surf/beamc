@@ -105,6 +105,39 @@ theorem LinkedPeephole.lower_retained (linked : LinkedPeephole run coordinates s
 /-- A singleton retained chunk decodes to the original operation with the
 actual scan-time and final operand substitutions. Type comparisons use
 the target table, which already contains the new raw slots. -/
+theorem LinkedPeephole.retained_instruction_at (linked : LinkedPeephole run coordinates source target external)
+    {row column offset : Nat} {original : ssa.SsaBlock} {chunk : List ssa.SsaInstr} {instruction staged : ssa.SsaInstr}
+    {snapshot : Slice ssa.ValId}
+    (found : run.original.blocks.val[row]? = some original)
+    (atSource : original.instrs.val[column]? = some instruction)
+    (piece : (coordinates.chunks row)[column]? = some chunk)
+    (emitted : chunk[offset]? = some staged)
+    (scan : opt.ir.instr_subst_uses instruction snapshot = ok staged)
+    (types : ∀ id ∈ referenceTypeReads instruction, id.val < run.original.val_types.val.length)
+    (typed : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
+      run.updated.val_types.val[(replacementId run.resolved id).val]?)
+    (aliases : SnapshotResolves run.resolved (some snapshot)) :
+    ∃ old,
+      (source.blocks run.original.mod_atom.val)[blockPc run.original run.replacement.referenceBase row + column]? =
+        some old ∧
+      (target.blocks run.original.mod_atom.val)[coordinates.layout run.original.mod_atom.val
+        (blockPc run.original run.replacement.referenceBase row + column) + offset]? =
+        some (rewriteBlock (coordinates.layout run.original.mod_atom.val)
+          (selectedOperandRewrite linked.original.entry.params.val run.resolved (some snapshot)) old) := by
+  obtain ⟨old, oldAt, lowered⟩ := linked.original.instruction_at found atSource
+  obtain ⟨rewritten, compiled, rewrite, newAt, decoded⟩ :=
+    linked.emitted_reference_code found piece emitted
+  have finalTypes {a b : ssa.ValId} (read : opt.ir.r a run.resolved = ok b) :
+      run.updated.val_types.val[a.val]? = run.updated.val_types.val[b.val]? := by
+    rw [production_operand_replacement read]
+    exact typed a
+  rw [← linked.updatedLink, lower_instruction_substitution rewrite finalTypes,
+    lower_instruction_substitution scan (aliases.preserves_types typed), linked.lower_retained types lowered] at decoded
+  simp only [Option.map_some, rewriteBlock_comp, Function.comp_id, Function.id_comp] at decoded
+  have moduleEq := congrArg (fun atom : U32 => atom.val) linked.linked.moduleAtom
+  rw [moduleEq, ← coordinates.address found (List.getElem?_eq_some_iff.mp atSource).1.le] at newAt
+  exact ⟨old, oldAt, newAt.trans (congrArg some (Option.some.inj decoded).symm)⟩
+
 theorem LinkedPeephole.retained_instruction (linked : LinkedPeephole run coordinates source target external)
     {row column : Nat} {original : ssa.SsaBlock} {instruction staged : ssa.SsaInstr}
     {snapshot : Slice ssa.ValId}
@@ -123,18 +156,8 @@ theorem LinkedPeephole.retained_instruction (linked : LinkedPeephole run coordin
         (blockPc run.original run.replacement.referenceBase row + column)]? =
         some (rewriteBlock (coordinates.layout run.original.mod_atom.val)
           (selectedOperandRewrite linked.original.entry.params.val run.resolved (some snapshot)) old) := by
-  obtain ⟨old, oldAt, lowered⟩ := linked.original.instruction_at found atSource
-  obtain ⟨rewritten, compiled, rewrite, newAt, decoded⟩ :=
-    linked.emitted_reference_code found piece (show [staged][0]? = some staged from rfl)
-  have finalTypes {a b : ssa.ValId} (read : opt.ir.r a run.resolved = ok b) :
-      run.updated.val_types.val[a.val]? = run.updated.val_types.val[b.val]? := by
-    rw [production_operand_replacement read]
-    exact typed a
-  rw [← linked.updatedLink, lower_instruction_substitution rewrite finalTypes,
-    lower_instruction_substitution scan (aliases.preserves_types typed), linked.lower_retained types lowered] at decoded
-  simp only [Option.map_some, rewriteBlock_comp, Function.comp_id, Function.id_comp] at decoded
-  have moduleEq := congrArg (fun atom : U32 => atom.val) linked.linked.moduleAtom
-  rw [moduleEq, Nat.add_zero, ← coordinates.address found (List.getElem?_eq_some_iff.mp atSource).1.le] at newAt
-  exact ⟨old, oldAt, newAt.trans (congrArg some (Option.some.inj decoded).symm)⟩
+  obtain ⟨old, loaded, moved⟩ := linked.retained_instruction_at found atSource piece
+    (offset := 0) rfl scan types typed aliases
+  exact ⟨old, loaded, by simpa only [Nat.add_zero] using moved⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

@@ -269,6 +269,86 @@ private theorem peephole_float_literal_read {lits : Slice ssa.LitNode} {fi : Usi
             exact read)
          | cases chosen)
 
+/-- An emitted float literal comes from the singleton conversion arm of
+the extracted scan. Recover the exact original input and output slots. -/
+theorem peephole_float_literal_shape {lits : Slice ssa.LitNode} {fi : Usize}
+    {f f' : ssa.SsaFunction} {facts facts' : opt.facts.Facts}
+    {dsts args remapped : alloc.vec.Vec ssa.ValId} {dst : ssa.ValId} {bits : U64}
+    {conversion : FloatConversion} {failure : Option ssa.BlockId}
+    {before after : opt.fold.PeepholeState} {prior output : alloc.vec.Vec ssa.SsaInstr}
+    (unboxing : conversion.unboxes = true)
+    (substituted : opt.ir.instr_subst_uses (.Prim dsts conversion.opcode args failure) before.subst.deref =
+      ok (.Prim dsts conversion.opcode remapped failure))
+    (ran : opt.fold.peephole_instr f facts fi lits (.Prim dsts conversion.opcode args failure) before prior =
+      ok (f', facts', after, output))
+    (emitted : output.val = prior.val ++ [.ConstFloatBits dst bits]) :
+    dsts.val = [dst] ∧ ∃ src, args.val = [src] := by
+  obtain ⟨revisedArgs, remapEq, mapped⟩ := remap_primitive_args substituted
+  have sameArgs : revisedArgs = remapped := by
+    have shape := ssa.SsaInstr.Prim.inj remapEq
+    exact shape.2.2.1.symm
+  subst revisedArgs
+  have opcode {actual : ssa.SsaInstr} {subst : alloc.vec.Vec ssa.ValId}
+      {origins : alloc.vec.Vec opt.fold.Origin}
+      (finished : (do
+        let after ← alloc.vec.Vec.push prior actual
+        ok (f, facts, (⟨subst, origins⟩ : opt.fold.PeepholeState), after)) = ok (f', facts', after, output)) :
+      actual = .ConstFloatBits dst bits := by
+    rw [bind_eq_ok] at finished
+    obtain ⟨next, pushed, shape⟩ := finished
+    cases Result.ok_injective shape
+    exact (List.cons.inj (List.append_cancel_left ((push_ok _ _ _ pushed).symm.trans emitted))).1
+  cases conversion
+  case box => cases unboxing
+  all_goals
+    simp only [FloatConversion.opcode] at substituted ran
+    simp only [opt.fold.peephole_instr, substituted, bind_ok, bind_eq_ok] at ran
+    obtain ⟨⟨fn, values, instruction, code, substitution, origins, keep⟩, selected, finish⟩ := ran
+    obtain ⟨chosen, branch, selected⟩ := selected
+  case' unbox => rcases chosen with ⟨nextOpcode, nextSubst, nextOrigins, retain⟩
+  case' fromTerm => rcases chosen with ⟨nextOpcode, nextSubst, retain⟩
+  all_goals
+    cases Result.ok_injective selected
+    split at branch
+    swap
+    · cases Result.ok_injective branch
+      cases opcode finish
+    rename_i dstWidth
+    split at branch
+    swap
+    · cases Result.ok_injective branch
+      cases opcode finish
+    rename_i argWidth
+    rw [bind_eq_ok] at branch
+    obtain ⟨result, atResult, branch⟩ := branch
+    rw [bind_eq_ok] at branch
+    obtain ⟨used, arg, branch⟩ := branch
+    rw [bind_eq_ok] at branch
+    obtain ⟨origin, found, branch⟩ := branch
+    have single {value : ssa.ValId} (found : dsts.val[0]? = some value) :
+        dsts.val = [value] := by
+      obtain ⟨entrySlot, shape⟩ := List.length_eq_one_iff.mp (congrArg UScalar.val dstWidth : dsts.val.length = 1)
+      rw [shape] at found
+      cases Option.some.inj found
+      exact shape
+    have remappedWidth : remapped.val.length = 1 := congrArg UScalar.val argWidth
+    have inputWidth : args.val.length = 1 := by
+      simpa only [mapped, List.length_map] using remappedWidth
+    have input := List.length_eq_one_iff.mp inputWidth
+    cases origin
+    all_goals first
+      | cases Result.ok_injective branch
+      | (rw [bind_eq_ok] at branch
+         obtain ⟨_, _, branch⟩ := branch
+         cases Result.ok_injective branch)
+    all_goals first
+      | solve | cases opcode finish
+      | (cases Result.ok_injective finish
+         have widths := congrArg List.length emitted
+         simp at widths)
+      | (have exactDst := (ssa.SsaInstr.ConstFloatBits.inj (opcode finish)).1
+         exact ⟨exactDst ▸ single (vector_index.mp atResult), input⟩)
+
 /-- The float literal in the singleton replacement is the value already
 read by the source conversion at that live activation. -/
 theorem PairedPeephole.float_literal_operand

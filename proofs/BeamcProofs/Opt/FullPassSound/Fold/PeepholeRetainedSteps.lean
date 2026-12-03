@@ -134,9 +134,9 @@ private theorem paired_exit_direction (coordinates : PeepholeCoordinates run)
   rw [targetPc, moduleAt, position, destAt]
   exact coordinates.jump_direction rowAt targetAt inside
 
-private theorem paired_prim_effects {layout : PcLayout} {omitted : Nat → Bool}
-    {masks : List (Nat → Bool)} {s t after next : State World} {trace : Trace}
-    (same : StateAgreement layout omitted masks s t) (runtime : Runtime World) (body : PrimBlock)
+private theorem paired_prim_effects {layout : PcLayout} {s t after next : State World} {trace : Trace}
+    (moduleAt : t.currentModule = s.currentModule) (processAt : t.process = s.process)
+    (runtime : Runtime World) (body : PrimBlock)
     (rewrite : Operand → Operand)
     (sourceHandlers : NoReferenceHandlers s) (targetHandlers : NoReferenceHandlers t)
     (reads : ∀ arg ∈ body.args, (rewrite arg).read t.frame.regs = arg.read s.frame.regs)
@@ -162,7 +162,7 @@ private theorem paired_prim_effects {layout : PcLayout} {omitted : Nat → Bool}
         rewritten.op.eval runtime t.currentModule t.process arguments =
           body.op.eval runtime s.currentModule s.process arguments := by
       change body.op.eval runtime _ _ _ = _
-      rw [same.moduleAtom, same.process]
+      rw [moduleAt, processAt]
     cases evaluated : body.op.eval runtime s.currentModule s.process values with
     | malformed => simp [execPrim, read, evaluated] at ran
     | values results process events =>
@@ -185,6 +185,94 @@ private theorem paired_prim_effects {layout : PcLayout} {omitted : Nat → Bool}
           ((evaluate values).trans evaluated) targetFailure ranTarget').2
         exact ⟨[], by simp [primitiveSuccessors, pc, failure], written, targetWrites,
           first.1, first.2, second.1.symm⟩
+
+/-- A retained instruction uses the same operation and reads after the
+production prefix has executed. A nonempty prefix is emitted only for
+operations without a failure continuation. -/
+theorem LinkedPeephole.retained_primitive_at_end
+    (linked : LinkedPeephole run coordinates source target external)
+    {row column offset : Nat} {block : ssa.SsaBlock} {instruction staged : ssa.SsaInstr}
+    {snapshot : Slice ssa.ValId} {original : PrimBlock} {chunk : List ssa.SsaInstr}
+    (rowAt : run.original.blocks.val[row]? = some block)
+    (instructionAt : block.instrs.val[column]? = some instruction)
+    (piece : (coordinates.chunks row)[column]? = some chunk)
+    (atEnd : chunk[offset]? = some staged) (width : chunk.length = offset + 1)
+    (failure : offset = 0 ∨ original.failBlock = none)
+    (scan : opt.ir.instr_subst_uses instruction snapshot = ok staged)
+    (types : ∀ id ∈ referenceTypeReads instruction, id.val < run.original.val_types.val.length)
+    (typedAliases : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
+      run.updated.val_types.val[(replacementId run.resolved id).val]?)
+    (lowered : instr run.original run.replacement.referenceBase linked.original.entry.params.val
+      instruction linked.original.link = some (.prim original))
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (fits : instructionCount run.original.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ g, ssa.verify.build_segments run.original = ok g → g.slist.val.length < 2 ^ 32)
+    (reachable : ProgramReachable runtime source s)
+    (history : ReferenceRun linked.original.cfg runtime source process args s.stack s)
+    (atPc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row + column)
+    (same : StateAgreement coordinates.layout omitted masks s t)
+    (scope : ScopedRegisterAgreement linked.original (replacementId run.resolved) s.frame.point.pc s.frame.regs t.frame.regs)
+    (aliases : SnapshotResolves run.resolved (some snapshot)) :
+    let finishing := t.atPc (t.frame.point.pc + offset)
+    StepAgreement coordinates.layout omitted masks (step runtime source s) (step runtime target finishing) ∧
+    ∀ {trace : Trace} {after next : State World},
+      step runtime source s = .next trace after → step runtime target finishing = .next trace next →
+      ∃ writes, (after.frame.point.pc, writes) ∈ primitiveSuccessors s.frame.point.pc [] original ∧
+        RegisterEffect s.frame.regs after.frame.regs writes ∧ RegisterEffect t.frame.regs next.frame.regs writes ∧
+        s.stack = after.stack ∧ s.currentModule = after.currentModule ∧ next.stack = t.stack := by
+  intro finishing
+  obtain ⟨actual, loaded, moved⟩ :=
+    linked.retained_instruction_at rowAt instructionAt piece atEnd scan types typedAliases aliases
+  obtain ⟨old, atOld, compiled⟩ := linked.original.instruction_at rowAt instructionAt
+  have exactOld := Option.some.inj (compiled.symm.trans lowered)
+  have actualEq : actual = .prim original :=
+    (Option.some.inj (loaded.symm.trans atOld)).trans exactOld
+  subst actual
+  have inside := (List.getElem?_eq_some_iff.mp instructionAt).1
+  have current : s.currentModule = run.original.mod_atom.val := history.functionRun.inModule
+  have targetPc := congrArg Point.pc same.point
+  change t.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at targetPc
+  have finalPc : finishing.frame.point.pc =
+      coordinates.layout run.original.mod_atom.val (blockPc run.original run.replacement.referenceBase row + column) + offset := by
+    change t.frame.point.pc + offset = _
+    rw [targetPc, current, atPc]
+  have next : coordinates.layout s.currentModule (s.frame.point.pc + 1) = finishing.frame.point.pc + 1 := by
+    rw [current, atPc, Nat.add_assoc, coordinates.address rowAt inside,
+      finalPc, coordinates.address rowAt inside.le, coordinates.column_next piece, width]
+    omega
+  have absent := empty_reference_handlers linked.sourceTranslation reachable
+  have targetAbsent := same.empty_handlers absent
+  have finishMod : finishing.currentModule = run.original.mod_atom.val := same.moduleAtom.trans current
+  rw [step, step, current, atPc, loaded, finishMod, finalPc, moved]
+  rw [← current]
+  simp only [exec, rewriteBlock]
+  let rewrite := selectedOperandRewrite linked.original.entry.params.val run.resolved (some snapshot)
+  have reads (arg : Operand) (belongs : arg ∈ original.args) :
+      (rewrite arg).read finishing.frame.regs = arg.read s.frame.regs :=
+    scope.instruction_reads aliases verified fits edgesFit rowAt instructionAt atPc lowered belongs
+  refine ⟨?_, ?_⟩
+  · rcases failure with noPrefix | noFailure
+    · have sameState : finishing = t := by
+        dsimp only [finishing]
+        rw [noPrefix, Nat.add_zero]
+        cases t
+        rfl
+      rw [sameState] at next reads ⊢
+      refine same.prim runtime original rewrite absent.1 targetAbsent.1 absent.2 targetAbsent.2 next ?_ reads
+      intro pc exit
+      obtain ⟨destination, bound, address⟩ := reference_failure_is_entry lowered exit
+      exact paired_exit_direction coordinates rowAt inside.le same current atPc
+        ⟨destination, _, List.getElem?_eq_getElem bound, address⟩
+    · have anchored : StateAgreement coordinates.layout omitted masks s
+          (finishing.atPc (coordinates.layout s.currentModule s.frame.point.pc)) := by
+        rw [← targetPc]
+        exact same
+      rw [noFailure]
+      exact anchored.prim_without_failure_at_end runtime original rewrite absent.1 targetAbsent.1
+        absent.2 targetAbsent.2 next noFailure reads
+  · rw [← atPc]
+    exact paired_prim_effects (t := finishing) (layout := coordinates.layout) same.moduleAtom same.process
+      runtime original rewrite absent targetAbsent reads
 
 /-- A one-instruction retained chunk performs the original primitive,
 with relocated failure entry and the reads selected by the actual
@@ -217,34 +305,12 @@ theorem LinkedPeephole.retained_primitive_steps
       ∃ writes, (after.frame.point.pc, writes) ∈ primitiveSuccessors s.frame.point.pc [] original ∧
         RegisterEffect s.frame.regs after.frame.regs writes ∧ RegisterEffect t.frame.regs next.frame.regs writes ∧
         s.stack = after.stack ∧ s.currentModule = after.currentModule ∧ next.stack = t.stack := by
-  obtain ⟨actual, loaded, moved⟩ := linked.retained_instruction rowAt instructionAt piece scan types typedAliases aliases
-  obtain ⟨old, atOld, compiled⟩ := linked.original.instruction_at rowAt instructionAt
-  have exactOld := Option.some.inj (compiled.symm.trans lowered)
-  have actualEq : actual = .prim original :=
-    (Option.some.inj (loaded.symm.trans atOld)).trans exactOld
-  subst actual
-  have current : s.currentModule = run.original.mod_atom.val := history.functionRun.inModule
-  have targetPc := congrArg Point.pc same.point
-  change t.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at targetPc
-  have next : coordinates.layout s.currentModule (s.frame.point.pc + 1) = t.frame.point.pc + 1 := by
-    rw [targetPc, current, atPc, coordinates.next_address rowAt piece]
+  have geometry : (t.atPc (t.frame.point.pc + 0)) = t := by
+    cases t
     rfl
-  have absent := empty_reference_handlers linked.sourceTranslation reachable
-  have targetAbsent := same.empty_handlers absent
-  rw [step, step, current, atPc, loaded, same.moduleAtom, targetPc, current, atPc, moved]
-  rw [← current]
-  simp only [exec, rewriteBlock]
-  let rewrite := selectedOperandRewrite linked.original.entry.params.val run.resolved (some snapshot)
-  have reads (arg : Operand) (belongs : arg ∈ original.args) :
-      (rewrite arg).read t.frame.regs = arg.read s.frame.regs :=
-    scope.instruction_reads aliases verified fits edgesFit rowAt instructionAt atPc lowered belongs
-  refine ⟨same.prim runtime original rewrite absent.1 targetAbsent.1 absent.2 targetAbsent.2 next ?_ reads, ?_⟩
-  · intro pc exit
-    obtain ⟨destination, bound, address⟩ := reference_failure_is_entry lowered exit
-    exact paired_exit_direction coordinates rowAt (List.getElem?_eq_some_iff.mp instructionAt).1.le
-      same current atPc ⟨destination, _, List.getElem?_eq_getElem bound, address⟩
-  · rw [← atPc]
-    exact paired_prim_effects same runtime original rewrite absent targetAbsent reads
+  simpa only [geometry] using
+    linked.retained_primitive_at_end rowAt instructionAt piece (offset := 0) rfl rfl (.inl rfl)
+      scan types typedAliases lowered verified fits edgesFit reachable history atPc same scope aliases
 
 /-- Both PCs load the same reduction check and the scan emits one instruction. -/
 theorem LinkedPeephole.retained_reductions_code
