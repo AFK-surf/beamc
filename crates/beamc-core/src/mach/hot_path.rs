@@ -280,14 +280,17 @@ fn compare_bytes(s: &mut Sel, loaded: u8, tmp: u8, expected: u64, different: u32
 fn heap_bs_equal(
     s: &mut Sel,
     args: &[ValId],
-    dst: ValId,
+    dst: Option<ValId>,
     bits: u32,
     value: u64,
     ensured: bool,
     slow: u32,
+    branch: Option<(u32, u32, u32)>,
 ) -> Result<(), CompileError> {
-    let different = new_label(s);
-    let done = new_label(s);
+    let different = match branch {
+        Some((_, no, _)) => no,
+        None => new_label(s),
+    };
     let cursor = heap_bs_cursor(s, args, bits as i32, (!ensured).then_some(different), slow)?;
     let HeapCursor { base, position, remaining, index: tmp, .. } = cursor;
     let mut bytes = (bits / 8) as u8;
@@ -313,12 +316,23 @@ fn heap_bs_equal(
     }
     // The matcher must retain the original position on every failure edge.
     heap_bs_advance(s, &cursor, bits as i32);
-    emit(s, MachOp::MovRI { dst: tmp, imm: 1 });
-    emit(s, MachOp::Jmp { label: done });
-    emit(s, MachOp::Label(different));
-    emit(s, MachOp::MovRI { dst: tmp, imm: 0 });
-    emit(s, MachOp::Label(done));
-    finish_bool(s, dst, tmp)
+    match branch {
+        Some((yes, _, next)) => {
+            if next != yes {
+                emit(s, MachOp::Jmp { label: yes });
+            }
+            Ok(())
+        }
+        None => {
+            let done = new_label(s);
+            emit(s, MachOp::MovRI { dst: tmp, imm: 1 });
+            emit(s, MachOp::Jmp { label: done });
+            emit(s, MachOp::Label(different));
+            emit(s, MachOp::MovRI { dst: tmp, imm: 0 });
+            emit(s, MachOp::Label(done));
+            finish_bool(s, dst.ok_or_else(|| err("missing BsEqual destination"))?, tmp)
+        }
+    }
 }
 
 fn heap_bs_set_position(s: &mut Sel, c: u8, val: ValId, slow: u32) -> Result<(), CompileError> {
@@ -395,7 +409,9 @@ fn sel_heap_bs(
     }
     let t = s.ri.s0;
     match op {
-        PrimOp::BsEqual { bits, value } => heap_bs_equal(s, args, dsts[0], *bits, *value, ensured, slow)?,
+        PrimOp::BsEqual { bits, value } => {
+            heap_bs_equal(s, args, Some(dsts[0]), *bits, *value, ensured, slow, None)?
+        }
         PrimOp::BsGetPosition => {
             let c = heap_bs_context(s, args[0], slow)?;
             emit(s, MachOp::Load { dst: t, base: c, off: boxed_word_offset(SUB_BIN_OFFSET) });
@@ -504,6 +520,136 @@ fn can_inline_heap_bs(s: &Sel, op: &PrimOp, args: &[ValId], dsts: &[ValId]) -> b
     }
 }
 
+fn can_inline_heap_bs_bool(op: &PrimOp, args: &[ValId]) -> bool {
+    match op {
+        PrimOp::BsEqual { bits, value } => {
+            args.len() == 1
+                && (8..=64).contains(bits)
+                && *bits % 8 == 0
+                && (*bits == 64 || *value >> *bits == 0)
+        }
+        PrimOp::BsEnsureAtLeast { bits, unit } => {
+            args.len() == 1 && *bits <= i32::MAX as u64 && (*unit).max(1).is_power_of_two()
+        }
+        PrimOp::BsEnsureExactly { bits } | PrimOp::BsTestTail { bits } => {
+            args.len() == 1 && *bits <= i32::MAX as u64
+        }
+        PrimOp::BsTestUnit { unit } => {
+            args.len() == 1 && (*unit).max(1).is_power_of_two()
+        }
+        _ => false,
+    }
+}
+
+fn sel_heap_bs_branch(
+    s: &mut Sel,
+    op: &PrimOp,
+    args: &[ValId],
+    fail: Option<BlockId>,
+    yes: u32,
+    no: u32,
+    next: u32,
+) -> Result<(), CompileError> {
+    let minimum = match op {
+        PrimOp::BsEnsureAtLeast { bits, unit: 0 | 1 } => Some(*bits),
+        PrimOp::BsEqual { bits, .. } => Some(u64::from(*bits)),
+        _ => None,
+    };
+    let ensured = minimum.is_some_and(|bits| match_read::heap_fact(s, args[0], Some(bits)));
+    let known_context =
+        ensured || s.heap_context == Some(args[0]) || match_read::heap_fact(s, args[0], None);
+    if known_context {
+        s.heap_context = Some(args[0]);
+    }
+    if ensured && matches!(op, PrimOp::BsEnsureAtLeast { .. }) {
+        skip_safepoint(s);
+        if next != yes {
+            emit(s, MachOp::Jmp { label: yes });
+        }
+        return Ok(());
+    }
+    let slow = new_label(s);
+    let t = s.ri.s0;
+    match op {
+        PrimOp::BsEqual { bits, value } => {
+            heap_bs_equal(s, args, None, *bits, *value, ensured, slow, Some((yes, no, next)))?;
+        }
+        PrimOp::BsEnsureAtLeast { bits, unit } => {
+            let c = heap_bs_context(s, args[0], slow)?;
+            let unit = (*unit).max(1);
+            emit(s, MachOp::Load { dst: t, base: c, off: boxed_word_offset(SUB_BIN_SIZE) });
+            emit(s, MachOp::CmpRI { a: t, imm: *bits as i32 });
+            if unit == 1 {
+                branch_cond(s, Cond::Uge, yes, no, next);
+            } else {
+                emit(s, MachOp::Jcc { cond: Cond::Ult, label: no });
+                emit(s, MachOp::AluRI { op: AluOp::Sub, dst: t, imm: *bits as i32 });
+                emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: (unit - 1) as i32 });
+                emit(s, MachOp::CmpRI { a: t, imm: 0 });
+                branch_cond(s, Cond::Eq, yes, no, next);
+            }
+        }
+        PrimOp::BsEnsureExactly { bits } | PrimOp::BsTestTail { bits } => {
+            let c = heap_bs_context(s, args[0], slow)?;
+            emit(s, MachOp::Load { dst: t, base: c, off: boxed_word_offset(SUB_BIN_SIZE) });
+            emit(s, MachOp::CmpRI { a: t, imm: *bits as i32 });
+            branch_cond(s, Cond::Eq, yes, no, next);
+        }
+        PrimOp::BsTestUnit { unit } => {
+            let c = heap_bs_context(s, args[0], slow)?;
+            let unit = (*unit).max(1);
+            if unit == 1 {
+                if next != yes {
+                    emit(s, MachOp::Jmp { label: yes });
+                }
+            } else {
+                emit(s, MachOp::Load { dst: t, base: c, off: boxed_word_offset(SUB_BIN_SIZE) });
+                emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: (unit - 1) as i32 });
+                emit(s, MachOp::CmpRI { a: t, imm: 0 });
+                branch_cond(s, Cond::Eq, yes, no, next);
+            }
+        }
+        _ => return Err(err("internal: unsupported fused heap binary branch")),
+    }
+    if known_context
+        && matches!(
+            op,
+            PrimOp::BsEnsureAtLeast { .. }
+                | PrimOp::BsEnsureExactly { .. }
+                | PrimOp::BsTestTail { .. }
+                | PrimOp::BsTestUnit { .. }
+        )
+    {
+        skip_safepoint(s);
+        Ok(())
+    } else {
+        emit_prim_branch_slow(s, op, args, fail, slow, yes, no)
+    }
+}
+
+pub(super) fn sel_prim_branch(
+    s: &mut Sel,
+    op: &PrimOp,
+    args: &[ValId],
+    fail: Option<BlockId>,
+    yes: u32,
+    no: u32,
+    next: u32,
+) -> Result<(), CompileError> {
+    if *op == PrimOp::IsFunctionArity {
+        return super::type_guard::function_arity_branch(s, args, fail, yes, no, next);
+    }
+    if *op == PrimOp::HasMapFields {
+        return super::flatmap::select_branch(s, args, fail, yes, no, next);
+    }
+    if can_inline_heap_bs_bool(op, args) {
+        return sel_heap_bs_branch(s, op, args, fail, yes, no, next);
+    }
+    store_xargs(s, args)?;
+    let nargs = prim_nargs(s, op, args.len(), fail);
+    sel_prim_branch_staged(s, op, nargs, yes, no)
+}
+
 pub(super) fn sel_prim_fallback(
     s: &mut Sel,
     dsts: &[ValId],
@@ -523,6 +669,7 @@ pub(super) fn sel_prim_fallback(
         return Ok(());
     }
     if super::heap_match::select(s, dsts, op, args, fail)? {
+        s.heap_context = Some(args[0]);
         return Ok(());
     }
     if can_inline_heap_bs(s, op, args, dsts) {

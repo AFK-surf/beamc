@@ -54,9 +54,42 @@ pub(super) fn select(
     args: &[ValId],
     fail: Option<BlockId>,
 ) -> Result<bool, CompileError> {
+    select_inner(s, op, dsts, args, fail, None)
+}
+
+pub(super) fn select_branch(
+    s: &mut Sel,
+    args: &[ValId],
+    fail: Option<BlockId>,
+    yes: u32,
+    no: u32,
+    next: u32,
+) -> Result<(), CompileError> {
+    let op = PrimOp::HasMapFields;
+    if select_inner(s, &op, &[], args, fail, Some((yes, no, next)))? {
+        return Ok(());
+    }
+    store_xargs(s, args)?;
+    let nargs = prim_nargs(s, &op, args.len(), fail);
+    sel_prim_branch_staged(s, &op, nargs, yes, no)
+}
+
+fn select_inner(
+    s: &mut Sel,
+    op: &PrimOp,
+    dsts: &[ValId],
+    args: &[ValId],
+    fail: Option<BlockId>,
+    branch: Option<(u32, u32, u32)>,
+) -> Result<bool, CompileError> {
     let presence = *op == PrimOp::HasMapFields;
     let n = if presence {
-        require(dsts.len() == 1 && vtype(s, dsts[0]) == ValType::Bool, "map presence result must be Bool")?;
+        if branch.is_none() {
+            require(
+                dsts.len() == 1 && vtype(s, dsts[0]) == ValType::Bool,
+                "map presence result must be Bool",
+            )?;
+        }
         args.len().saturating_sub(1)
     } else {
         dsts.len()
@@ -82,8 +115,10 @@ pub(super) fn select(
 
     let nargs = prim_nargs(s, op, args.len(), fail);
     let slow = new_label(s);
-    let done = new_label(s);
-    let missing = if presence {
+    let done = if branch.is_some() { 0 } else { new_label(s) };
+    let missing = if let Some((_, no, _)) = branch {
+        no
+    } else if presence {
         new_label(s)
     } else if nargs & PRIM_BRANCH_ONLY != 0 {
         exc_target(s, fail)
@@ -282,7 +317,11 @@ pub(super) fn select(
             );
         }
     }
-    if presence {
+    if let Some((yes, _, next)) = branch {
+        if next != yes {
+            emit(s, MachOp::Jmp { label: yes });
+        }
+    } else if presence {
         emit(s, MachOp::MovRI { dst: index, imm: 1 });
         finish_bool(s, dsts[0], index)?;
     } else if n > 1 {
@@ -300,7 +339,9 @@ pub(super) fn select(
         }
     }
 
-    emit(s, MachOp::Label(done));
+    if branch.is_none() {
+        emit(s, MachOp::Label(done));
+    }
     let was_cold = s.in_cold;
     s.in_cold = true;
     if let Some(retry_scan) = retry_scan {
@@ -355,7 +396,7 @@ pub(super) fn select(
         );
         emit(s, MachOp::Jmp { label: missing });
     }
-    if presence {
+    if presence && branch.is_none() {
         emit(s, MachOp::Label(missing));
         emit(s, MachOp::MovRI { dst: index, imm: 0 });
         finish_bool(s, dsts[0], index)?;
@@ -376,8 +417,13 @@ pub(super) fn select(
             },
         );
     }
-    sel_prim_staged(s, dsts, op, nargs, fail)?;
-    emit(s, MachOp::Jmp { label: done });
+    match branch {
+        Some((yes, no, _)) => sel_prim_branch_staged(s, op, nargs, yes, no)?,
+        None => {
+            sel_prim_staged(s, dsts, op, nargs, fail)?;
+            emit(s, MachOp::Jmp { label: done });
+        }
+    }
     s.in_cold = was_cold;
     Ok(true)
 }

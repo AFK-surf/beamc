@@ -20,14 +20,45 @@ pub(super) fn function_arity(
             && dsts.len() == 1 && vtype(s, dsts[0]) == ValType::Bool,
         "IsFunctionArity requires two terms and a Bool result",
     )?;
+    function_arity_inner(s, dsts, args, fail, None)
+}
+
+pub(super) fn function_arity_branch(
+    s: &mut Sel,
+    args: &[ValId],
+    fail: Option<BlockId>,
+    yes: u32,
+    no: u32,
+    next: u32,
+) -> Result<(), CompileError> {
+    require(
+        args.len() == 2 && all_type(s, args, ValType::Term),
+        "IsFunctionArity requires two terms",
+    )?;
+    function_arity_inner(s, &[], args, fail, Some((yes, no, next)))
+}
+
+fn function_arity_inner(
+    s: &mut Sel,
+    dsts: &[ValId],
+    args: &[ValId],
+    fail: Option<BlockId>,
+    branch: Option<(u32, u32, u32)>,
+) -> Result<(), CompileError> {
     let op = PrimOp::IsFunctionArity;
     let constant = s.plan.consts[args[1].0 as usize];
     if constant.is_some_and(|bits| bits & TAG_SMALL_MASK != TAG_SMALL) {
-        return sel_prim_generic(s, dsts, &op, args, fail);
+        return match branch {
+            Some((yes, no, _)) => {
+                store_xargs(s, args)?;
+                let nargs = super::hot_path::prim_nargs(s, &op, args.len(), fail);
+                sel_prim_branch_staged(s, &op, nargs, yes, no)
+            }
+            None => sel_prim_generic(s, dsts, &op, args, fail),
+        };
     }
 
     let slow = new_label(s);
-    let done = new_label(s);
     let tmp = s.ri.s0;
     let offset = s.ri.s1;
     let immediate = constant.and_then(|bits| imm32(Some(((bits >> SMALL_SHIFT) as u32).into())));
@@ -53,9 +84,18 @@ pub(super) fn function_arity(
         Some(imm) => emit(s, MachOp::CmpRI { a: tmp, imm }),
         None => emit(s, MachOp::CmpRR { a: tmp, b: expected }),
     }
-    emit(s, MachOp::SetCC { cond: Cond::Eq, dst: tmp });
-    finish_bool(s, dsts[0], tmp)?;
-    emit_prim_slow(s, dsts, &op, args, fail, slow, done)
+    match branch {
+        Some((yes, no, next)) => {
+            branch_eq(s, yes, no, next);
+            emit_prim_branch_slow(s, &op, args, fail, slow, yes, no)
+        }
+        None => {
+            let done = new_label(s);
+            emit(s, MachOp::SetCC { cond: Cond::Eq, dst: tmp });
+            finish_bool(s, dsts[0], tmp)?;
+            emit_prim_slow(s, dsts, &op, args, fail, slow, done)
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -175,21 +215,7 @@ pub(super) fn guard_branches(
             require(vtype(s, val) == ValType::Term, "tuple test on non-Term")?;
             require(arity < (1u32 << 30), "tuple arity too large")?;
             let reg = get(s, val, s.ri.s1)?;
-            let tmp = s.ri.s0;
-            emit(s, MachOp::Load { dst: tmp, base: reg, off: boxed_word_offset(0) });
-            if arity < (1u32 << 24) {
-                emit(
-                    s,
-                    MachOp::CmpRI {
-                        a: tmp,
-                        imm: make_header(HDR_TUPLE, arity as u64) as i32,
-                    },
-                );
-            } else {
-                emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: tmp, amt: 6 });
-                emit(s, MachOp::CmpRI { a: tmp, imm: arity as i32 });
-            }
-            branch_eq(s, yes, no, next);
+            guard_branches_reg(s, test, reg, yes, no, next);
             Ok(())
         }
         GuardTest::TaggedTuple { arity, tag_atom } => {
@@ -205,7 +231,46 @@ pub(super) fn guard_branches(
                 return Ok(());
             }
             let reg = get(s, val, s.ri.s1)?;
-            let tmp = s.ri.s0;
+            guard_branches_reg(s, test, reg, yes, no, next);
+            Ok(())
+        }
+    }
+}
+
+pub(super) fn guard_branches_reg(
+    s: &mut Sel,
+    test: GuardTest,
+    reg: u8,
+    yes: u32,
+    no: u32,
+    next: u32,
+) {
+    let tmp = s.ri.s0;
+    match test {
+        GuardTest::Type(t) => branches_reg(s, t, reg, yes, no, next),
+        GuardTest::TupleArity(arity) => {
+            emit(s, MachOp::Load { dst: tmp, base: reg, off: boxed_word_offset(0) });
+            if arity < (1u32 << 24) {
+                emit(
+                    s,
+                    MachOp::CmpRI {
+                        a: tmp,
+                        imm: make_header(HDR_TUPLE, arity as u64) as i32,
+                    },
+                );
+            } else {
+                emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: tmp, amt: 6 });
+                emit(s, MachOp::CmpRI { a: tmp, imm: arity as i32 });
+            }
+            branch_eq(s, yes, no, next);
+        }
+        GuardTest::TaggedTuple { arity, tag_atom } => {
+            if arity == 0 {
+                if next != no {
+                    emit(s, MachOp::Jmp { label: no });
+                }
+                return;
+            }
             tag_check(s, reg, tmp, TAG_PRIMARY_MASK as i32, TAG_PRIMARY_BOXED as i32, no);
             emit(s, MachOp::Load { dst: tmp, base: reg, off: boxed_word_offset(0) });
             emit(
@@ -225,7 +290,6 @@ pub(super) fn guard_branches(
                 },
             );
             branch_eq(s, yes, no, next);
-            Ok(())
         }
     }
 }
