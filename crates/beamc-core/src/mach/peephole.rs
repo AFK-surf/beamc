@@ -22,6 +22,8 @@ use core::cmp::Ordering;
 
 const NO_LABEL: u32 = u32::MAX;
 const NO_REG: u8 = u8::MAX;
+const NO_SLOT_OFF: i32 = i32::MIN;
+const SLOT_CACHE: usize = 8;
 const MAX_TAIL_OPS: usize = 32;
 
 /// Remove `Jmp(L)` directly followed by `Label(L)` before `forward_spill_loads` so
@@ -76,7 +78,7 @@ pub(super) fn run(
     target: Target,
 ) -> Vec<MachOp> {
     let mut cur = simplify_cfg_fixpoint(ops.to_vec(), jump_tables, *next_label);
-    cur = peephole_local(&cur, ri, target);
+    cur = peephole_local(&cur, jump_tables, *next_label, ri, target);
     cur = simplify_cfg_fixpoint(cur, jump_tables, *next_label);
     let mut round = 0usize;
     while round < 3 {
@@ -364,17 +366,44 @@ fn is_wide_imm(target: Target, imm: u64) -> bool {
     }
 }
 
+#[derive(Clone, Copy)]
+struct SlotFact {
+    off: i32,
+    tag_mask: i32,
+    tag_val: i32,
+    hdr_off: i32,
+    hdr_mask: i32,
+    hdr_val: i32,
+}
+
+impl SlotFact {
+    const EMPTY: Self = Self {
+        off: NO_SLOT_OFF,
+        tag_mask: 0,
+        tag_val: 0,
+        hdr_off: 0,
+        hdr_mask: 0,
+        hdr_val: 0,
+    };
+}
+
+#[derive(Clone)]
 struct LocalState {
     imm_known: [bool; REG_LIMIT as usize],
     imm_val: [u64; REG_LIMIT as usize],
     copy_of: [u8; REG_LIMIT as usize],
-    /// Straight-line known `(gpr & tag_mask[r]) == tag_val[r]` facts (0 = unknown).
+    /// Known `(gpr & tag_mask[r]) == tag_val[r]` facts (0 = unknown).
     tag_mask: [i32; FPR_BASE as usize],
     tag_val: [i32; FPR_BASE as usize],
-    /// Straight-line known `([gpr + hdr_off[r]] & hdr_mask[r]) == hdr_val[r]` facts (0 = unknown).
+    /// Known `([gpr + hdr_off[r]] & hdr_mask[r]) == hdr_val[r]` facts (0 = unknown).
     hdr_off: [i32; FPR_BASE as usize],
     hdr_mask: [i32; FPR_BASE as usize],
     hdr_val: [i32; FPR_BASE as usize],
+    /// Stack-slot offset `[sp + off]` whose current value is held in `gpr` (`NO_SLOT_OFF` = none).
+    reg_slot: [i32; FPR_BASE as usize],
+    /// Small cache of known tag/boxed-header facts for stack slots `[sp + off]`.
+    slots: [SlotFact; SLOT_CACHE],
+    slot_next: usize,
 }
 
 impl LocalState {
@@ -388,6 +417,9 @@ impl LocalState {
             hdr_off: [0; FPR_BASE as usize],
             hdr_mask: [0; FPR_BASE as usize],
             hdr_val: [0; FPR_BASE as usize],
+            reg_slot: [NO_SLOT_OFF; FPR_BASE as usize],
+            slots: [SlotFact::EMPTY; SLOT_CACHE],
+            slot_next: 0,
         }
     }
 
@@ -405,11 +437,106 @@ impl LocalState {
         if reg < FPR_BASE as usize {
             self.tag_mask[reg] = 0;
             self.hdr_mask[reg] = 0;
+            self.reg_slot[reg] = NO_SLOT_OFF;
+        }
+    }
+
+    fn forget_slot(&mut self, off: i32) {
+        if off == NO_SLOT_OFF {
+            return;
+        }
+        let off64 = off as i64;
+        let mut k = 0;
+        while k < FPR_BASE as usize {
+            let so = self.reg_slot[k];
+            if so != NO_SLOT_OFF && (so as i64) > off64 - 8 && (so as i64) < off64 + 8 {
+                self.reg_slot[k] = NO_SLOT_OFF;
+            }
+            k += 1;
+        }
+        k = 0;
+        while k < SLOT_CACHE {
+            let so = self.slots[k].off;
+            if so != NO_SLOT_OFF && (so as i64) > off64 - 8 && (so as i64) < off64 + 8 {
+                self.slots[k] = SlotFact::EMPTY;
+            }
+            k += 1;
+        }
+    }
+
+    fn record_slot_from_reg(&mut self, off: i32, reg: usize) {
+        if off == NO_SLOT_OFF || reg >= FPR_BASE as usize {
+            return;
+        }
+        if self.tag_mask[reg] == 0 && self.hdr_mask[reg] == 0 {
+            return;
+        }
+        let fact = SlotFact {
+            off,
+            tag_mask: self.tag_mask[reg],
+            tag_val: self.tag_val[reg],
+            hdr_off: self.hdr_off[reg],
+            hdr_mask: self.hdr_mask[reg],
+            hdr_val: self.hdr_val[reg],
+        };
+        let mut empty_idx = SLOT_CACHE;
+        let mut k = 0;
+        while k < SLOT_CACHE {
+            if self.slots[k].off == off {
+                self.slots[k] = fact;
+                return;
+            }
+            if self.slots[k].off == NO_SLOT_OFF && empty_idx == SLOT_CACHE {
+                empty_idx = k;
+            }
+            k += 1;
+        }
+        let idx = if empty_idx < SLOT_CACHE {
+            empty_idx
+        } else {
+            let n = self.slot_next;
+            self.slot_next = (n + 1) % SLOT_CACHE;
+            n
+        };
+        self.slots[idx] = fact;
+    }
+
+    fn load_slot_into_reg(&mut self, reg: usize, off: i32) {
+        if off == NO_SLOT_OFF || reg >= FPR_BASE as usize {
+            return;
+        }
+        self.reg_slot[reg] = off;
+        let mut k = 0;
+        while k < SLOT_CACHE {
+            if self.slots[k].off == off {
+                self.tag_mask[reg] = self.slots[k].tag_mask;
+                self.tag_val[reg] = self.slots[k].tag_val;
+                self.hdr_off[reg] = self.slots[k].hdr_off;
+                self.hdr_mask[reg] = self.slots[k].hdr_mask;
+                self.hdr_val[reg] = self.slots[k].hdr_val;
+                return;
+            }
+            k += 1;
         }
     }
 
     fn clear_hdrs(&mut self) {
         self.hdr_mask.fill(0);
+        let mut k = 0;
+        while k < SLOT_CACHE {
+            self.slots[k].hdr_mask = 0;
+            k += 1;
+        }
+    }
+
+    fn clear_slots(&mut self) {
+        self.reg_slot.fill(NO_SLOT_OFF);
+        let mut k = 0;
+        while k < SLOT_CACHE {
+            self.slots[k] = SlotFact::EMPTY;
+            k += 1;
+        }
+        self.slot_next = 0;
     }
 
     fn clear_all(&mut self) {
@@ -417,6 +544,7 @@ impl LocalState {
         self.copy_of.fill(NO_REG);
         self.tag_mask.fill(0);
         self.hdr_mask.fill(0);
+        self.clear_slots();
     }
 }
 
@@ -498,17 +626,17 @@ fn scratch_dead_after(ops: &[MachOp], start: usize, r: u8, ri: &RegInfo) -> bool
     false
 }
 
-/// Match a `(And t, mask; [CmpRI t, val;] Jcc Ne)` guard suffix starting at `ops[idx]`.
-/// Returns `Some((suffix_len, mask, val))` where `suffix_len` is 2 (no `CmpRI`, `val == 0`,
-/// x86-64 only) or 3. Requires `mask > 0 && val >= 0 && (val & !mask) == 0` so negative
-/// sign-extended masks and unsatisfiable guards (`val` has bits outside `mask`) are never
-/// matched or eliminated.
+/// Match a `(And t, mask; [CmpRI t, val;] Jcc Ne, fail)` guard suffix starting at `ops[idx]`.
+/// Returns `Some((suffix_len, mask, val, fail_label))` where `suffix_len` is 2 (no `CmpRI`,
+/// `val == 0`, x86-64 only) or 3. Requires `mask > 0 && val >= 0 && (val & !mask) == 0` so
+/// negative sign-extended masks and unsatisfiable guards (`val` has bits outside `mask`) are
+/// never matched or eliminated.
 fn match_mask_ne_suffix(
     ops: &[MachOp],
     idx: usize,
     t: u8,
     target: Target,
-) -> Option<(usize, i32, i32)> {
+) -> Option<(usize, i32, i32, u32)> {
     let mask = match ops.get(idx) {
         Some(MachOp::AluRI {
             op: AluOp::And,
@@ -521,21 +649,50 @@ fn match_mask_ne_suffix(
         (
             Some(MachOp::CmpRI { a, imm }),
             Some(MachOp::Jcc {
-                cond: Cond::Ne, ..
+                cond: Cond::Ne,
+                label,
             }),
-        ) if *a == t && *imm >= 0 && (*imm & !mask) == 0 => Some((3, mask, *imm)),
+        ) if *a == t && *imm >= 0 && (*imm & !mask) == 0 => Some((3, mask, *imm, *label)),
         (
             Some(MachOp::Jcc {
-                cond: Cond::Ne, ..
+                cond: Cond::Ne,
+                label,
             }),
             _,
-        ) if target == Target::LinuxX86_64 => Some((2, mask, 0)),
+        ) if target == Target::LinuxX86_64 => Some((2, mask, 0, *label)),
         _ => None,
     }
 }
 
-/// Straight-line register, tag-guard, and flag peephole pass.
-fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
+fn snapshot_forward_target(
+    target_lbl: u32,
+    cur_pos: usize,
+    pred_count: &[u32],
+    label_pos: &[usize],
+    saved_slot: &mut [u32],
+    saved_pool: &mut Vec<LocalState>,
+    st: &LocalState,
+) {
+    let lu = target_lbl as usize;
+    if lu < pred_count.len()
+        && pred_count[lu] == 1
+        && label_pos[lu] != usize::MAX
+        && label_pos[lu] > cur_pos
+        && saved_slot[lu] == NO_LABEL
+    {
+        saved_slot[lu] = saved_pool.len() as u32;
+        saved_pool.push(st.clone());
+    }
+}
+
+/// Straight-line + forward single-predecessor register, tag-guard, stack-slot, and flag peephole pass.
+fn peephole_local(
+    ops: &[MachOp],
+    jump_tables: &[JumpTable],
+    num_labels: u32,
+    ri: &RegInfo,
+    target: Target,
+) -> Vec<MachOp> {
     let mut trackable_gpr = [false; REG_LIMIT as usize];
     let mut trackable_any = [false; REG_LIMIT as usize];
     let mut r = 0usize;
@@ -548,13 +705,63 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
         r += 1;
     }
 
+    // Count predecessors (branches + fall-through + jump tables) and locate each label.
+    let n = num_labels as usize;
+    let mut pred_count = vec![0u32; n];
+    let mut label_pos = vec![usize::MAX; n];
+    let mut jt = 0usize;
+    while jt < jump_tables.len() {
+        let d = jump_tables[jt].dispatch as usize;
+        if d < n {
+            pred_count[d] = pred_count[d].saturating_add(2);
+        }
+        let targets = &jump_tables[jt].targets;
+        let mut j = 0usize;
+        while j < targets.len() {
+            let lbl = targets[j] as usize;
+            if lbl < n {
+                pred_count[lbl] = pred_count[lbl].saturating_add(2);
+            }
+            j += 1;
+        }
+        jt += 1;
+    }
+    let mut idx = 0usize;
+    while idx < ops.len() {
+        match ops[idx] {
+            MachOp::Jmp { label } | MachOp::Jcc { label, .. } => {
+                let lu = label as usize;
+                if lu < n {
+                    pred_count[lu] = pred_count[lu].saturating_add(1);
+                }
+            }
+            MachOp::Label(l) => {
+                let lu = l as usize;
+                if lu < n {
+                    if label_pos[lu] == usize::MAX {
+                        label_pos[lu] = idx;
+                    } else {
+                        pred_count[lu] = pred_count[lu].saturating_add(2);
+                    }
+                    if idx > 0 && !is_unconditional_transfer(&ops[idx - 1]) {
+                        pred_count[lu] = pred_count[lu].saturating_add(1);
+                    }
+                }
+            }
+            _ => {}
+        }
+        idx += 1;
+    }
+
+    let mut saved_slot = vec![NO_LABEL; n];
+    let mut saved_pool: Vec<LocalState> = Vec::new();
     let mut st = LocalState::new();
     let mut out = Vec::with_capacity(ops.len());
     let mut i = 0;
     while i < ops.len() {
         let op = &ops[i];
         match op {
-            // Pattern: straight-line register tag guard
+            // Pattern: register tag guard
             // `MovRR t, r; And t, M; [CmpRI t, V;] Jcc Ne, fail`
             MachOp::MovRR { dst: t, src: src_r }
                 if (*t == ri.s0 || *t == ri.s1)
@@ -563,7 +770,8 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                     && trackable_gpr[*src_r as usize]
                     && match_mask_ne_suffix(ops, i + 1, *t, target).is_some() =>
             {
-                let (slen, mask, val) = match_mask_ne_suffix(ops, i + 1, *t, target).unwrap();
+                let (slen, mask, val, fail_lbl) =
+                    match_mask_ne_suffix(ops, i + 1, *t, target).unwrap();
                 let total = 1 + slen;
                 let ru = *src_r as usize;
                 let masked_val = val & mask;
@@ -586,6 +794,16 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                     out.push(ops[i + 2].clone());
                 }
                 st.invalidate_reg((*t & 63) as usize);
+                // On the taken `fail_lbl` edge the guard failed, so snapshot BEFORE recording it.
+                snapshot_forward_target(
+                    fail_lbl,
+                    i + total - 1,
+                    &pred_count,
+                    &label_pos,
+                    &mut saved_slot,
+                    &mut saved_pool,
+                    &st,
+                );
                 if st.tag_mask[ru] == 0 {
                     st.tag_mask[ru] = mask;
                     st.tag_val[ru] = masked_val;
@@ -593,10 +811,14 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                     st.tag_mask[ru] |= mask;
                     st.tag_val[ru] = (st.tag_val[ru] & !mask) | masked_val;
                 }
+                let slot_off = st.reg_slot[ru];
+                if slot_off != NO_SLOT_OFF {
+                    st.record_slot_from_reg(slot_off, ru);
+                }
                 i += total;
                 continue;
             }
-            // Pattern: straight-line boxed-header subtag guard
+            // Pattern: boxed-header subtag guard
             // `Load t, [r + off]; And t, M; [CmpRI t, V;] Jcc Ne, fail`
             MachOp::Load {
                 dst: t,
@@ -608,7 +830,8 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                 && trackable_gpr[*src_r as usize]
                 && match_mask_ne_suffix(ops, i + 1, *t, target).is_some() =>
             {
-                let (slen, mask, val) = match_mask_ne_suffix(ops, i + 1, *t, target).unwrap();
+                let (slen, mask, val, fail_lbl) =
+                    match_mask_ne_suffix(ops, i + 1, *t, target).unwrap();
                 let total = 1 + slen;
                 let ru = *src_r as usize;
                 let masked_val = val & mask;
@@ -631,6 +854,16 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                     out.push(ops[i + 2].clone());
                 }
                 st.invalidate_reg((*t & 63) as usize);
+                // On the taken `fail_lbl` edge the guard failed, so snapshot BEFORE recording it.
+                snapshot_forward_target(
+                    fail_lbl,
+                    i + total - 1,
+                    &pred_count,
+                    &label_pos,
+                    &mut saved_slot,
+                    &mut saved_pool,
+                    &st,
+                );
                 if st.hdr_mask[ru] != 0 && st.hdr_off[ru] == *off {
                     st.hdr_mask[ru] |= mask;
                     st.hdr_val[ru] = (st.hdr_val[ru] & !mask) | masked_val;
@@ -638,6 +871,10 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                     st.hdr_off[ru] = *off;
                     st.hdr_mask[ru] = mask;
                     st.hdr_val[ru] = masked_val;
+                }
+                let slot_off = st.reg_slot[ru];
+                if slot_off != NO_SLOT_OFF {
+                    st.record_slot_from_reg(slot_off, ru);
                 }
                 i += total;
                 continue;
@@ -677,6 +914,8 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                 i += 2;
                 continue;
             }
+            // Fuse scratch `Load` / `Lea` / `LoadIdx` / `LeaSym` + `MovRR d2, scratch`
+            // whenever `scratch` is dead right after the move.
             MachOp::Load { dst, base, off }
                 if (*dst == ri.s0 || *dst == ri.s1)
                     && matches!(
@@ -684,16 +923,7 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                         Some(MachOp::MovRR { dst: d2, src: s2 })
                             if *s2 == *dst && *d2 != *dst && *d2 < FPR_BASE
                     )
-                    && matches!(
-                        ops.get(i + 2),
-                        Some(
-                            MachOp::FrameExit { .. }
-                                | MachOp::Ret
-                                | MachOp::TailJmpFunc { .. }
-                                | MachOp::CallFunc { .. }
-                                | MachOp::CallRt { .. }
-                        )
-                    ) =>
+                    && scratch_dead_after(ops, i + 2, *dst, ri) =>
             {
                 let d2 = match ops[i + 1] {
                     MachOp::MovRR { dst: d2, .. } => d2,
@@ -704,7 +934,12 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                     base: *base,
                     off: *off,
                 });
-                st.invalidate_reg((d2 & 63) as usize);
+                let du = (d2 & 63) as usize;
+                st.invalidate_reg(du);
+                st.invalidate_reg((*dst & 63) as usize);
+                if *base == ri.sp && trackable_gpr[du] {
+                    st.load_slot_into_reg(du, *off);
+                }
                 i += 2;
                 continue;
             }
@@ -715,16 +950,7 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                         Some(MachOp::MovRR { dst: d2, src: s2 })
                             if *s2 == *dst && *d2 != *dst && *d2 < FPR_BASE
                     )
-                    && matches!(
-                        ops.get(i + 2),
-                        Some(
-                            MachOp::FrameExit { .. }
-                                | MachOp::Ret
-                                | MachOp::TailJmpFunc { .. }
-                                | MachOp::CallFunc { .. }
-                                | MachOp::CallRt { .. }
-                        )
-                    ) =>
+                    && scratch_dead_after(ops, i + 2, *dst, ri) =>
             {
                 let d2 = match ops[i + 1] {
                     MachOp::MovRR { dst: d2, .. } => d2,
@@ -736,8 +962,67 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                     off: *off,
                 });
                 st.invalidate_reg((d2 & 63) as usize);
+                st.invalidate_reg((*dst & 63) as usize);
                 i += 2;
                 continue;
+            }
+            MachOp::LoadIdx {
+                dst,
+                base,
+                index,
+                size,
+            } if (*dst == ri.s0 || *dst == ri.s1)
+                && matches!(
+                    ops.get(i + 1),
+                    Some(MachOp::MovRR { dst: d2, src: s2 })
+                        if *s2 == *dst && *d2 != *dst && *d2 < FPR_BASE
+                )
+                && scratch_dead_after(ops, i + 2, *dst, ri) =>
+            {
+                let d2 = match ops[i + 1] {
+                    MachOp::MovRR { dst: d2, .. } => d2,
+                    _ => *dst,
+                };
+                out.push(MachOp::LoadIdx {
+                    dst: d2,
+                    base: *base,
+                    index: *index,
+                    size: *size,
+                });
+                st.invalidate_reg((d2 & 63) as usize);
+                st.invalidate_reg((*dst & 63) as usize);
+                i += 2;
+                continue;
+            }
+            MachOp::LeaSym { dst, sym }
+                if (*dst == ri.s0 || *dst == ri.s1)
+                    && matches!(
+                        ops.get(i + 1),
+                        Some(MachOp::MovRR { dst: d2, src: s2 })
+                            if *s2 == *dst && *d2 != *dst && *d2 < FPR_BASE
+                    )
+                    && scratch_dead_after(ops, i + 2, *dst, ri) =>
+            {
+                let d2 = match ops[i + 1] {
+                    MachOp::MovRR { dst: d2, .. } => d2,
+                    _ => *dst,
+                };
+                out.push(MachOp::LeaSym {
+                    dst: d2,
+                    sym: *sym,
+                });
+                st.invalidate_reg((d2 & 63) as usize);
+                st.invalidate_reg((*dst & 63) as usize);
+                i += 2;
+                continue;
+            }
+            MachOp::Load { dst, base, off } if *base == ri.sp => {
+                out.push(op.clone());
+                let du = (*dst & 63) as usize;
+                st.invalidate_reg(du);
+                if trackable_gpr[du] {
+                    st.load_slot_into_reg(du, *off);
+                }
             }
             MachOp::MovRR { dst, src } => {
                 let d = (*dst & 63) as usize;
@@ -759,6 +1044,11 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                 let src_hoff = if trackable_gpr[s] { st.hdr_off[s] } else { 0 };
                 let src_hmask = if trackable_gpr[s] { st.hdr_mask[s] } else { 0 };
                 let src_hval = if trackable_gpr[s] { st.hdr_val[s] } else { 0 };
+                let src_slot = if trackable_gpr[s] {
+                    st.reg_slot[s]
+                } else {
+                    NO_SLOT_OFF
+                };
                 st.invalidate_reg(d);
                 if trackable_any[d] && trackable_any[s] && (*dst < FPR_BASE) == (*src < FPR_BASE) {
                     st.copy_of[d] = *src;
@@ -773,6 +1063,7 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                     st.hdr_off[d] = src_hoff;
                     st.hdr_mask[d] = src_hmask;
                     st.hdr_val[d] = src_hval;
+                    st.reg_slot[d] = src_slot;
                 }
             }
             MachOp::MovRI { dst, imm } => {
@@ -873,9 +1164,62 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                     out.push(op.clone());
                 }
             }
-            MachOp::Store { .. } => {
+            MachOp::Store { src, base, off } => {
                 out.push(op.clone());
-                st.clear_hdrs();
+                if *base == ri.sp {
+                    st.forget_slot(*off);
+                    let su = (*src & 63) as usize;
+                    if *src < FPR_BASE && trackable_gpr[su] {
+                        st.reg_slot[su] = *off;
+                        st.record_slot_from_reg(*off, su);
+                    }
+                } else {
+                    st.clear_hdrs();
+                    st.clear_slots();
+                }
+            }
+            MachOp::Jmp { label } => {
+                out.push(op.clone());
+                snapshot_forward_target(
+                    *label,
+                    i,
+                    &pred_count,
+                    &label_pos,
+                    &mut saved_slot,
+                    &mut saved_pool,
+                    &st,
+                );
+                st.clear_all();
+            }
+            MachOp::Jcc { label, .. } => {
+                out.push(op.clone());
+                snapshot_forward_target(
+                    *label,
+                    i,
+                    &pred_count,
+                    &label_pos,
+                    &mut saved_slot,
+                    &mut saved_pool,
+                    &st,
+                );
+            }
+            MachOp::Label(l) => {
+                out.push(op.clone());
+                let lu = *l as usize;
+                if lu < n && pred_count[lu] == 1 {
+                    if i > 0 && is_unconditional_transfer(&ops[i - 1]) {
+                        let slot = saved_slot[lu];
+                        if slot != NO_LABEL {
+                            st = saved_pool[slot as usize].clone();
+                        } else {
+                            st.clear_all();
+                        }
+                    } else if i == 0 {
+                        st.clear_all();
+                    }
+                } else {
+                    st.clear_all();
+                }
             }
             _ => {
                 out.push(op.clone());
@@ -1564,8 +1908,8 @@ mod tests {
             MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3c },
             MachOp::CmpRI { a: t, imm: 0x2c },
             MachOp::Jcc { cond: Cond::Ne, label: 1 },
-            MachOp::Store { src: r, base: ri.sp, off: 8 },
-            // Register tag check is still redundant, but boxed header check must be preserved.
+            MachOp::Store { src: r, base: ri.args[1], off: 8 },
+            // Register tag check is still redundant, but non-sp heap store invalidates boxed header check.
             MachOp::MovRR { dst: t, src: r },
             MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
             MachOp::CmpRI { a: t, imm: 0x2 },
@@ -1700,5 +2044,145 @@ mod tests {
         let mut nl2 = 2;
         let out_tailind = run(&ops_tailind, &mut tables, &mut nl2, &ri, Target::LinuxX86_64);
         assert_eq!(out_tailind.iter().filter(|op| matches!(op, MachOp::Jcc { .. })).count(), 2);
+    }
+
+    #[test]
+    fn propagates_state_across_forward_single_pred_label_only() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let r = ri.args[0];
+        let t = ri.s0;
+        // Establish (r & 0x3) == 0x2, then branch to single-pred label 2 (no fall-through).
+        // At label 2, the redundant guard on r MUST be eliminated; at label 1 (guard fail),
+        // the guard on r MUST NOT be eliminated!
+        let ops = vec![
+            MachOp::MovRR { dst: t, src: r },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x2 },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::CmpRI { a: ri.args[1], imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 2 },
+            MachOp::MovRI { dst: ri.rets[0], imm: 10 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            // Guard failed on edge -> label 1: MUST NOT elide guard here!
+            MachOp::MovRR { dst: t, src: r },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x2 },
+            MachOp::Jcc { cond: Cond::Ne, label: 3 },
+            MachOp::MovRI { dst: ri.rets[0], imm: 20 },
+            MachOp::Ret,
+            MachOp::Label(2),
+            // Forward single-predecessor from after guard: MUST elide guard!
+            MachOp::MovRR { dst: t, src: r },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x2 },
+            MachOp::Jcc { cond: Cond::Ne, label: 3 },
+            MachOp::MovRI { dst: ri.rets[0], imm: 30 },
+            MachOp::Ret,
+            MachOp::Label(3),
+            MachOp::MovRI { dst: ri.rets[0], imm: 40 },
+            MachOp::Ret,
+        ];
+        let mut tables = Vec::new();
+        let mut nl = 4;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
+        // Should have 3 Jcc total: original guard, CmpRI/Jcc to 2, and label 1's guard (label 2's guard elided).
+        assert_eq!(out.iter().filter(|op| matches!(op, MachOp::Jcc { .. })).count(), 3);
+    }
+
+    #[test]
+    fn multi_pred_and_backward_labels_do_not_inherit_state() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let r = ri.args[0];
+        let t = ri.s0;
+        // Label 1 is a join (reached via fall-through AND jump), so guard at label 1 must stay.
+        let ops = vec![
+            MachOp::CmpRI { a: ri.args[1], imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::MovRR { dst: t, src: r },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x2 },
+            MachOp::Jcc { cond: Cond::Ne, label: 2 },
+            MachOp::Label(1),
+            MachOp::MovRR { dst: t, src: r },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x2 },
+            MachOp::Jcc { cond: Cond::Ne, label: 2 },
+            MachOp::Ret,
+            MachOp::Label(2),
+            MachOp::MovRI { dst: ri.rets[0], imm: 99 },
+            MachOp::Ret,
+        ];
+        let mut tables = Vec::new();
+        let mut nl = 3;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
+        assert_eq!(out.iter().filter(|op| matches!(op, MachOp::Jcc { .. })).count(), 3);
+    }
+
+    #[test]
+    fn stack_slot_preserves_tag_and_hdr_facts_across_spill_reload() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let r0 = ri.args[0];
+        let r1 = ri.args[1];
+        let t = ri.s0;
+        let ops = vec![
+            // Check r0 is boxed + map header, spill to [sp + 8], reload into r1, re-check r1.
+            MachOp::MovRR { dst: t, src: r0 },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x2 },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::Load { dst: t, base: r0, off: -2 },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3c },
+            MachOp::CmpRI { a: t, imm: 0x2c },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::Store { src: r0, base: ri.sp, off: 8 },
+            MachOp::Load { dst: r1, base: ri.sp, off: 8 },
+            // Both guards on r1 should be eliminated!
+            MachOp::MovRR { dst: t, src: r1 },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x2 },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::Load { dst: t, base: r1, off: -2 },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3c },
+            MachOp::CmpRI { a: t, imm: 0x2c },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            // Heap store invalidates hdr_mask & slots, so a subsequent reload+guard MUST stay!
+            MachOp::Store { src: r1, base: r0, off: 6 },
+            MachOp::Load { dst: r1, base: ri.sp, off: 8 },
+            MachOp::Load { dst: t, base: r1, off: -2 },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3c },
+            MachOp::CmpRI { a: t, imm: 0x2c },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::MovRI { dst: ri.rets[0], imm: 0 },
+            MachOp::Ret,
+        ];
+        let mut tables = Vec::new();
+        let mut nl = 2;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
+        // 2 initial guards + 1 post-heap-store guard = 3 Jcc (2 middle guards elided).
+        assert_eq!(out.iter().filter(|op| matches!(op, MachOp::Jcc { .. })).count(), 3);
+    }
+
+    #[test]
+    fn fuses_scratch_load_and_loadidx_movrr_before_normal_ops_when_dead() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let d = ri.rets[0];
+        let ops = vec![
+            MachOp::Load { dst: ri.s0, base: ri.args[0], off: 8 },
+            MachOp::MovRR { dst: d, src: ri.s0 },
+            MachOp::MovRI { dst: ri.s0, imm: 0 },
+            MachOp::LoadIdx { dst: ri.s1, base: ri.args[0], index: ri.args[1], size: 8 },
+            MachOp::MovRR { dst: d, src: ri.s1 },
+            MachOp::MovRI { dst: ri.s1, imm: 1 },
+            MachOp::Ret,
+        ];
+        let mut tables = Vec::new();
+        let mut nl = 1;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
+        assert!(out.iter().any(|op| matches!(op, MachOp::Load { dst, .. } if *dst == d)));
+        assert!(out.iter().any(|op| matches!(op, MachOp::LoadIdx { dst, .. } if *dst == d)));
+        assert!(!out.iter().any(|op| matches!(op, MachOp::MovRR { .. })));
     }
 }

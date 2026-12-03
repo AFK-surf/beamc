@@ -294,10 +294,20 @@ fn select_inner(
                 src: key_bytes,
             },
         );
+        let load_dst = if ordinal + 1 == n {
+            let preferred = dst_reg(s, dsts[output], entry)?;
+            if preferred != key_base && preferred != value_index {
+                preferred
+            } else {
+                entry
+            }
+        } else {
+            entry
+        };
         emit(
             s,
             MachOp::LoadIdx {
-                dst: entry,
+                dst: load_dst,
                 base: key_base,
                 index: value_index,
                 size: 8,
@@ -305,7 +315,7 @@ fn select_inner(
         );
         if ordinal + 1 == n {
             // All previous keys are present; write the final value directly.
-            put(s, dsts[output], entry)?;
+            put(s, dsts[output], load_dst)?;
         } else {
             // Do not overwrite a failure-edge location until all keys are present.
             emit(
