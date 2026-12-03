@@ -274,3 +274,33 @@ table_record!(PackedLiteralAreaHeader, 32, {
 /// The same packed words in one zlib-wrapped DEFLATE stream. The packed
 /// header's encoded length counts the compressed bytes.
 pub const PACKED_LITERAL_DEFLATE_TABLE: u32 = 3;
+
+/// With the paged program descriptor, the previously unused flag combination
+/// `PAGED_PCLN` without `COMPACT_PCLN` denotes the compressed line table.
+pub const PACKED_PCLN: u32 = PAGED_PCLN;
+pub const PCLN_BLOCK_BYTES: usize = 64 * 1024;
+pub const PCLN_INLINE_LIMIT: usize = 32;
+
+// After TableHeader: this header, module atoms, owner runs, and block records.
+// The payload offset is relative to TableHeader. Blocks store the paged
+// directory, rows, functions and parents in that order, each array starting
+// with a new zlib stream. Block records within an array are in row order.
+table_record!(PackedPclnHeader, 24, {
+    payload_offset: u32 = 0,
+    payload_len: u32 = 4,
+    page_count: u32 = 8,
+    function_count: u32 = 12,
+    parent_count: u32 = 16,
+    owner_count: u32 = 20,
+});
+
+table_record!(PclnOwner, 8, {
+    pc: u32 = 0,
+    mod_atom: u32 = 4,
+});
+
+table_record!(PclnBlock, 12, {
+    offset: u32 = 0,
+    len: u32 = 4,
+    first_row: u32 = 8,
+});

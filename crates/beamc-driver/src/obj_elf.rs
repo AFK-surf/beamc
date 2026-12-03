@@ -5,6 +5,7 @@
 //! `.note.GNU-stack`, `.symtab`, `.strtab`, `.shstrtab`, and optional literal `.bss`.
 
 use crate::obj_literals::LiteralStream;
+use crate::obj_pcln::PackedPcln;
 use beamc_core::encode::{CompiledProgram, RelocKind, Relocation, SymSection};
 use beamc_core::Target;
 
@@ -198,7 +199,9 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     };
     let literal_stream = LiteralStream::compress(p);
     let stream = literal_stream.as_ref();
-    let rodata_len = LiteralStream::rodata_len(stream, p);
+    let packed_pcln = PackedPcln::compress(p);
+    let pcln = packed_pcln.as_ref();
+    let rodata_len = LiteralStream::rodata_len(stream, pcln, p);
     let mut strtab = StrTab::new();
     strtab
         .data
@@ -250,8 +253,8 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
                 name: strtab.add(&d.name),
                 info: (bind << 4) | ty,
                 shndx: sec_index(d.section),
-                value: u64::from(LiteralStream::symbol_offset(stream, d)),
-                size: d.size as u64,
+                value: u64::from(LiteralStream::symbol_offset(stream, pcln, d)),
+                size: u64::from(pcln.map_or(d.size, |p| p.symbol_size(d))),
             });
         }
     }
@@ -331,7 +334,7 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     out.extend_from_slice(&p.text);
     align(&mut out, 8);
     let off_rodata = out.len();
-    LiteralStream::write_rodata(stream, &p.rodata, &mut out);
+    LiteralStream::write_rodata(stream, pcln, &p.rodata, &mut out);
     align(&mut out, 8);
     let off_relro = out.len();
     LiteralStream::write_relro(stream, &p.relro, &mut out);
