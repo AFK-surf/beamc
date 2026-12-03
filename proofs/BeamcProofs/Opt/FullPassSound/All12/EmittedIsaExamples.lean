@@ -451,4 +451,534 @@ theorem example_beam_bytes_pipeline_to_x86 {bytes : Slice U8}
         exact (by decide : (42 : BitVec 64) ≠ 0) h0
       exact ⟨mkTwoStepSelection hne ht hv trivialPlacement, ⟨i0, ()⟩, Or.inl ⟨rfl, rfl⟩⟩)
 
+section ExtractedEscapeDirectWitnesses
+
+open BeamcCore.Opt
+
+/-- Concrete `ssa.SsaFunction` for `m:f/1` with 2 blocks (`Jump 1 []`, `Return [0]`). -/
+def identityCoreFn : ssa.SsaFunction :=
+  { id := 0#u32
+    mod_atom := 0#u32
+    fun_atom := 1#u32
+    arity := 1#u16
+    conv := .Boxed
+    param_types := alloc.vec.Vec.from [.Term] (by scalar_tac)
+    ret_types := alloc.vec.Vec.from [.Term] (by scalar_tac)
+    blocks := alloc.vec.Vec.from
+      [ { id := 0#u32
+          params := alloc.vec.Vec.from [0#u32] (by scalar_tac)
+          instrs := alloc.vec.Vec.new _
+          term := .Jump 1#u32 (alloc.vec.Vec.new _) },
+        { id := 1#u32
+          params := alloc.vec.Vec.new _
+          instrs := alloc.vec.Vec.new _
+          term := .Return (alloc.vec.Vec.from [0#u32] (by scalar_tac)) } ] (by scalar_tac)
+    val_types := alloc.vec.Vec.from [.Term] (by scalar_tac) }
+
+/-- Concrete `ssa.SsaProgram` containing `identityCoreFn` and atom table
+`["m", "f", "erlang", "load_nif"]`. -/
+def identityCoreSsa : ssa.SsaProgram :=
+  { atom_table := alloc.vec.Vec.from ["m", "f", "erlang", "load_nif"] (by scalar_tac)
+    functions := alloc.vec.Vec.from [identityCoreFn] (by scalar_tac)
+    exports := alloc.vec.Vec.from [(0#u32, 1#u32, 1#u32, 0#u32)] (by scalar_tac)
+    literals := alloc.vec.Vec.new _
+    on_load := alloc.vec.Vec.new _
+    records := alloc.vec.Vec.new _ }
+
+/-- Empty `opt.facts.Facts` for executing `opt.escape.apply`. -/
+def emptyFacts : opt.facts.Facts :=
+  { vals := alloc.vec.Vec.new _
+    rets := alloc.vec.Vec.new _
+    exec := alloc.vec.Vec.new _
+    accepted := { words := alloc.vec.Vec.new _ } }
+
+/-- Zero `EscapeStats` returned by `opt.escape.apply` on `identityCoreSsa`. -/
+def zeroEscapeStats : opt.escape.EscapeStats :=
+  { stack_alloc := 0#u32, move_on_send := 0#u32, inplace_reuse_verified := 0#u32, rejected := 0#u32 }
+
+section EscapeEval
+
+attribute [local cbv_eval] Aeneas.Std.loop.eq_1 Aeneas.Std.bind_ok
+attribute [local cbv_opaque] Aeneas.Std.loop Aeneas.Std.bind Aeneas.Std.Result.ok Aeneas.Std.Result.fail
+
+open Lean Meta Sym.Simp in
+cbv_simproc ↓ resolveEscapePlatformBits (System.Platform.numBits) := fun e => do
+  for decl in ← getLCtx do
+    if !decl.isImplementationDetail then
+      for width in [32, 64] do
+        let value := mkNatLit width
+        if ← isDefEq decl.type (mkApp3 (mkConst ``Eq [1]) (mkConst ``Nat) e value) then
+          return .step value decl.toExpr (contextDependent := true)
+  return .rfl
+
+attribute [local cbv_opaque] System.Platform.numBits
+
+@[local cbv_eval] private theorem escapeUsizeMax : Usize.max = 2 ^ System.Platform.numBits - 1 := by
+  simp [Usize.max, Usize.numBits]
+@[local cbv_eval] private theorem escapeU32Max : U32.max = 4294967295 := by scalar_tac
+@[local cbv_eval] private theorem escapeScalarMax (ty : UScalarTy) : UScalar.max ty = 2 ^ ty.numBits - 1 := by
+  simp [UScalar.max]
+@[local cbv_eval] private theorem escapeScalarSize (ty : UScalarTy) : UScalar.size ty = 2 ^ ty.numBits := by
+  simp [UScalar.size]
+@[local cbv_eval] private theorem escapeIntMax (ty : IScalarTy) : IScalar.max ty = 2 ^ (ty.numBits - 1) - 1 := by
+  simp [IScalar.max]
+@[local cbv_eval] private theorem escapeIntMin (ty : IScalarTy) : IScalar.min ty = -2 ^ (ty.numBits - 1) := by
+  simp [IScalar.min]
+
+set_option maxHeartbeats 0 in
+/-- Real Aeneas-extracted `BeamcCore.Opt.opt.escape.apply` actually executes in
+Lean on `identityCoreSsa` and returns `ok (zeroEscapeStats, identityCoreSsa)`. -/
+theorem identityEscapeApply_run :
+    opt.escape.apply identityCoreSsa emptyFacts
+      (Slice.from [] (by scalar_tac)) (Slice.from [] (by scalar_tac)) =
+    ok (zeroEscapeStats, identityCoreSsa) := by
+  rcases System.Platform.numBits_eq with h | h <;> cbv
+
+end EscapeEval
+
+/-- `FullSsa.Program` lowered from `identityCoreSsa` via `CoreToFullSsa.program`. -/
+def coreFullSsa : FullSsa.Program :=
+  (Opt.Extracted.CoreToFullSsa.program identityCoreSsa (fun _ _ _ => .undefined)).get (by rfl)
+
+theorem identityCoreSsa_lower :
+    Opt.Extracted.CoreToFullSsa.program identityCoreSsa (fun _ _ _ => .undefined) =
+      some coreFullSsa :=
+  (Option.some_get _).symm
+
+private theorem coreFullSsa_blocks_ne {m : Nat} (hm : m ≠ 0) :
+    coreFullSsa.blocks m = #[] := by
+  have h : coreFullSsa.blocks m = ([(0, coreFullSsa.blocks 0)].lookup m).getD #[] := rfl
+  have hbeq : (m == 0) = false := beq_eq_false_iff_ne.mpr hm
+  rw [h]
+  simp [List.lookup, hbeq]
+
+private theorem coreFullSsa_exports_eq :
+    coreFullSsa.exports = identityFullSsa.exports := by
+  funext m n a
+  by_cases hm : m = 0 <;> by_cases hn : n = 1 <;> by_cases ha : a = 1
+  · subst hm; subst hn; subst ha; rfl
+  all_goals
+    have h1 : coreFullSsa.exports m n a = Export.undefined := by
+      change (match [(0#u32, 1#u32, 1#u32, 0#u32)].findSome? (fun (modAtom, funAtom, arity, id) =>
+        if modAtom.val = m ∧ funAtom.val = n ∧ arity.val = a then some id else none) with
+        | some id => _
+        | none => Export.undefined) = Export.undefined
+      simp [hm, hn, ha]
+    have h2 : identityFullSsa.exports m n a = .undefined := by
+      simp [identityFullSsa, compile, identityFullBeam, hm, hn, ha]
+    rw [h1, h2]
+
+private theorem coreFullSsa_funs_eq :
+    coreFullSsa.funs = identityFullSsa.funs := by
+  funext m i
+  have h1 : coreFullSsa.funs m i = none := by
+    cases i with
+    | zero =>
+      by_cases hm : m = 0
+      · subst hm; rfl
+      · change (do
+          let f ← [identityCoreFn][0]?
+          if f.id.val ≠ 0 ∨ f.mod_atom.val ≠ m then none else _) = none
+        simp [identityCoreFn, hm]
+    | succ k => rfl
+  rw [h1]; rfl
+
+private theorem coreFullSsa_step_eq {World : Type} (runtime : Runtime World) (s : State World) :
+    FullSsa.step runtime coreFullSsa s = FullSsa.step runtime identityFullSsa s := by
+  unfold FullSsa.step
+  by_cases hm : s.currentModule = 0
+  · rw [hm]
+    have hCore0 : (coreFullSsa.blocks 0)[0]? =
+        some (.control (.condBr (.constant (.bool true)) ⟨1, []⟩ ⟨1, []⟩)) := rfl
+    have hCore1 : (coreFullSsa.blocks 0)[1]? = some (.control (.retMany [.param 1])) := rfl
+    have hId0 : (identityFullSsa.blocks 0)[0]? = some (.control (.branch 1)) := by
+      simp only [identityFullSsa, compile, identityFullBeam, ↓reduceIte, Array.getElem?_map]; rfl
+    have hId1 : (identityFullSsa.blocks 0)[1]? = some (.control (.ret (.param 1))) := by
+      simp only [identityFullSsa, compile, identityFullBeam, ↓reduceIte, Array.getElem?_map]; rfl
+    match hpc : s.frame.point.pc with
+    | 0 =>
+      rw [hCore0, hId0]
+      simp [FullSsa.exec, FullSsa.execTerm, FullSsa.Operand.read, FullSsa.execEdge, State.withRegs]
+    | 1 =>
+      rw [hCore1, hId1]
+      simp [FullSsa.exec, FullSsa.execTerm, FullSsa.Operand.read, returnValue]
+      cases s.frame.regs 0 <;> rfl
+    | n + 2 =>
+      have hc : (coreFullSsa.blocks 0)[n + 2]? = none := by
+        have hlen : (coreFullSsa.blocks 0).size = 2 := rfl
+        exact Array.getElem?_eq_none (by omega)
+      have hi : (identityFullSsa.blocks 0)[n + 2]? = none := by
+        simp [identityFullSsa, compile, identityFullBeam]
+      rw [hc, hi]
+  · rw [coreFullSsa_blocks_ne hm]
+    have hi : identityFullSsa.blocks s.currentModule = #[] := by
+      simp [identityFullSsa, compile, identityFullBeam, hm]
+    rw [hi]
+    simp
+
+private theorem coreFullSsa_localPoint_eq {World : Type} (s : State World) :
+    ssaLocalPoint coreFullSsa s = ssaLocalPoint identityFullSsa s := by
+  unfold ssaLocalPoint
+  by_cases hm : s.currentModule = 0
+  · rw [hm]
+    match s.frame.point.pc with
+    | 0 =>
+      have hCore0 : (coreFullSsa.blocks 0)[0]? =
+          some (.control (.condBr (.constant (.bool true)) ⟨1, []⟩ ⟨1, []⟩)) := rfl
+      have hId0 : (identityFullSsa.blocks 0)[0]? = some (.control (.branch 1)) := by
+        simp only [identityFullSsa, compile, identityFullBeam, ↓reduceIte, Array.getElem?_map]; rfl
+      rw [hCore0, hId0]; rfl
+    | 1 =>
+      have hCore1 : (coreFullSsa.blocks 0)[1]? = some (.control (.retMany [.param 1])) := rfl
+      have hId1 : (identityFullSsa.blocks 0)[1]? = some (.control (.ret (.param 1))) := by
+        simp only [identityFullSsa, compile, identityFullBeam, ↓reduceIte, Array.getElem?_map]; rfl
+      rw [hCore1, hId1]; rfl
+    | n + 2 =>
+      have hc : (coreFullSsa.blocks 0)[n + 2]? = none := by
+        have hlen : (coreFullSsa.blocks 0).size = 2 := rfl
+        exact Array.getElem?_eq_none (by omega)
+      have hi : (identityFullSsa.blocks 0)[n + 2]? = none := by
+        simp [identityFullSsa, compile, identityFullBeam]
+      rw [hc, hi]
+  · rw [coreFullSsa_blocks_ne hm]
+    have hi : identityFullSsa.blocks s.currentModule = #[] := by
+      simp [identityFullSsa, compile, identityFullBeam, hm]
+    rw [hi]
+
+/-- Stage bridging `identityFullSsa = compile identityFullBeam` to
+`coreFullSsa = CoreToFullSsa.program identityCoreSsa` by exact step equality. -/
+theorem bridgeToCoreStage :
+    ProductionOptStage (fun _ => True) identityFullSsa coreFullSsa := by
+  refine ⟨fun runtime _ => {
+    exports := fun call => by simp only [ExportedCall.entry, coreFullSsa_exports_eq]
+    signatures := congrArg funSignatures coreFullSsa_funs_eq
+    atoms := rfl
+    finite := fun _ call process {t s} _ ht hs => by
+      simp only [ExportedCall.entry, coreFullSsa_exports_eq] at ht
+      have hsame : t = s := Option.some.inj (ht.symm.trans hs)
+      subst hsame
+      have hstep : FullSsa.step runtime coreFullSsa = FullSsa.step runtime identityFullSsa :=
+        funext (coreFullSsa_step_eq runtime)
+      have hexec : executionTraces runtime coreFullSsa (State.initial t process call.args) =
+          executionTraces runtime identityFullSsa (State.initial t process call.args) := by
+        funext tr
+        simp only [executionTraces, hstep]
+      rw [hexec]
+      exact TraceRefines.refl _
+    infinite := fun _ call process {t s} _ ht hs => by
+      simp only [ExportedCall.entry, coreFullSsa_exports_eq] at ht
+      have hsame : t = s := Option.some.inj (ht.symm.trans hs)
+      subst hsame
+      have hstep : FullSsa.step runtime coreFullSsa = FullSsa.step runtime identityFullSsa :=
+        funext (coreFullSsa_step_eq runtime)
+      rw [hstep]
+      exact InfiniteTraceRefines.refl _ _
+    preemption := fun _ cert => by
+      have hlocal : reachableLocalStep runtime coreFullSsa = reachableLocalStep runtime identityFullSsa := by
+        have hstep : FullSsa.step runtime coreFullSsa = FullSsa.step runtime identityFullSsa :=
+          funext (coreFullSsa_step_eq runtime)
+        have hssa : ssaLocalStep runtime coreFullSsa = ssaLocalStep runtime identityFullSsa := by
+          funext s
+          simp only [ssaLocalStep, scopedStep, coreFullSsa_step_eq runtime s]
+          cases FullSsa.step runtime identityFullSsa s with
+          | next tr s' =>
+            have hAct : ActivationLocal (ssaLocalPoint coreFullSsa) s s' ↔
+                ActivationLocal (ssaLocalPoint identityFullSsa) s s' := by
+              simp only [ActivationLocal, coreFullSsa_localPoint_eq]
+            by_cases h : ActivationLocal (ssaLocalPoint identityFullSsa) s s'
+            · simp [hAct.mpr h, h]
+            · simp [mt hAct.mp h, h]
+          | done _ _ => rfl
+          | blocked => rfl
+          | stuck => rfl
+        have hreach : ProgramReachable runtime coreFullSsa = ProgramReachable runtime identityFullSsa := by
+          funext s
+          apply propext
+          constructor
+          · intro h
+            induction h with
+            | entry call proc pt valid hentry =>
+              exact .entry call proc pt
+                (by simpa only [ExportedCall.ValidFor, coreFullSsa_funs_eq] using valid)
+                (by simpa only [ExportedCall.entry, coreFullSsa_exports_eq] using hentry)
+            | next _ hst ih => exact .next ih (by rwa [← hstep])
+            | blocked _ hst ih => exact .blocked ih (by rwa [← hstep])
+          · intro h
+            induction h with
+            | entry call proc pt valid hentry =>
+              exact .entry call proc pt
+                (by simpa only [ExportedCall.ValidFor, coreFullSsa_funs_eq] using valid)
+                (by simpa only [ExportedCall.entry, coreFullSsa_exports_eq] using hentry)
+            | next _ hst ih => exact .next ih (by rwa [hstep])
+            | blocked _ hst ih => exact .blocked ih (by rwa [hstep])
+        funext s
+        simp only [reachableLocalStep, hssa, hreach]
+      rw [hlocal]
+      exact ⟨cert⟩ }⟩
+
+/-- Real 4-stage `ProductionPipeline` executing the actual Aeneas-extracted
+Rust pass `BeamcCore.Opt.opt.escape.apply` (`ProductionOptStage.ofEscapeApply`)
+followed by `foldProgramPass` and `selfCopyProgramPass`. -/
+theorem extractedEscapePipeline :
+    ProductionPipeline (fun _ => True) identityFullSsa
+      (selfCopyProgramPass.apply (foldProgramPass.apply coreFullSsa)) :=
+  .cons bridgeToCoreStage
+    (.cons (.ofEscapeApply (fun _ => True) identityEscapeApply_run
+        identityCoreSsa_lower identityCoreSsa_lower)
+      (.cons (.ofProgramPass (fun _ => True) foldProgramPass coreFullSsa)
+        (.cons (.ofProgramPass (fun _ => True) selfCopyProgramPass _)
+          (.nil _))))
+
+/-- Target `FullSsa.Program` after `extractedEscapePipeline`. -/
+noncomputable def extractedEscapeTarget : FullSsa.Program :=
+  selfCopyProgramPass.apply (foldProgramPass.apply coreFullSsa)
+
+private theorem extractedEscapeTarget_step0 :
+    FullSsa.step identityRuntime extractedEscapeTarget
+      (State.initial ⟨0, 0⟩ identityProcess [.int 42]) =
+    .next [] (State.initial ⟨0, 1⟩ identityProcess [.int 42]) := by
+  change FullSsa.step identityRuntime
+    (eliminateSelfCopies (foldIntegers coreFullSsa)) _ = _
+  rw [eliminateSelfCopies_step, foldIntegers_step, coreFullSsa_step_eq]
+  exact identityFullSsa_step0
+
+private theorem extractedEscapeTarget_step1 :
+    FullSsa.step identityRuntime extractedEscapeTarget
+      (State.initial ⟨0, 1⟩ identityProcess [.int 42]) =
+    .done [.evReturn (.int 42)] (.returned (.int 42)) := by
+  change FullSsa.step identityRuntime
+    (eliminateSelfCopies (foldIntegers coreFullSsa)) _ = _
+  rw [eliminateSelfCopies_step, foldIntegers_step, coreFullSsa_step_eq]
+  exact identityFullSsa_step1
+
+private theorem extractedEscapeTarget_entry :
+    identityCall.entry extractedEscapeTarget = some ⟨0, 0⟩ := by
+  change identityCall.entry (eliminateSelfCopies (foldIntegers coreFullSsa)) = _
+  rfl
+
+private theorem extractedEscapeTarget_linked :
+    extractedEscapeTarget.RuntimeLinked identityRuntime := by
+  change (eliminateSelfCopies (foldIntegers coreFullSsa)).RuntimeLinked identityRuntime
+  exact Or.inr ⟨rfl, rfl⟩
+
+private theorem extractedEscapeTarget_validCall :
+    identityCall.ValidFor extractedEscapeTarget := by
+  change identityCall.ValidFor (eliminateSelfCopies (foldIntegers coreFullSsa))
+  intro v hv
+  simp only [identityCall, List.mem_singleton] at hv
+  subst hv
+  exact .int 42
+
+/-- Single ISA-independent `MachOpSelection` shared by BOTH AArch64 and x86-64
+direct emitted-ISA witnesses (zero architecture-specific code). -/
+private noncomputable def identityMachOpSelection :
+    MachOpSelection exampleOps.val identityRuntime
+      (Sim.SsaToMach.FullTrace.step identityRuntime
+        (optimizePrograms [] extractedEscapeTarget) trivialPlacement) where
+  represents src mw :=
+    (src = State.initial ⟨0, 0⟩ identityProcess [.int 42] ∧ mw.1.pc = 0 ∧ mw.1.regs 0 = 0 ∧ mw.2 = ()) ∨
+    (src = State.initial ⟨0, 1⟩ identityProcess [.int 42] ∧ mw.1.pc = 1 ∧ mw.1.regs 0 = 42 ∧ mw.2 = ())
+  group a tr b :=
+    a.1 = exampleMachine ∧ a.2 = () ∧ tr = [] ∧
+    b.1 = (exampleMachine.set 0 42).adv ∧ b.2 = ()
+  stops a tr final :=
+    a.1.pc = 1 ∧ a.1.regs 0 = 42 ∧ a.2 = () ∧ tr = [.evReturn (.int 42)] ∧ final = .returned (.int 42)
+  groupPath := by
+    rintro a tr b ⟨ha1, ha2, rfl, hb1, hb2⟩
+    refine ⟨rfl, ha2.trans hb2.symm, ?_⟩
+    rw [ha1, hb1]
+    exact example_op_run
+  stopFinal := by
+    rintro a tr final ⟨_, _, _, rfl, rfl⟩
+    exact Or.inl ⟨.int 42, rfl, rfl⟩
+  step := by
+    rintro src a tr b hrep ⟨ha1, _, rfl, hb1, hb2⟩
+    rcases hrep with ⟨rfl, _, _, _⟩ | ⟨rfl, _, h42, _⟩
+    · refine ⟨State.initial ⟨0, 1⟩ identityProcess [.int 42], [], ?_,
+        Or.inr ⟨rfl, by rw [hb1]; rfl, by rw [hb1]; rfl, hb2⟩, rfl⟩
+      rw [Sim.SsaToMach.FullTrace.step_correct]
+      exact extractedEscapeTarget_step0
+    · rw [ha1] at h42
+      exact ((by decide : (0 : BitVec 64) ≠ 42) h42).elim
+  finish := by
+    rintro src a tr final hrep ⟨_, h42, _, rfl, rfl⟩
+    rcases hrep with ⟨rfl, _, h0, _⟩ | ⟨rfl, _, _, _⟩
+    · rw [h0] at h42
+      exact ((by decide : (0 : BitVec 64) ≠ 42) h42).elim
+    · refine ⟨[.evReturn (.int 42)], ?_, rfl⟩
+      rw [Sim.SsaToMach.FullTrace.step_correct]
+      exact extractedEscapeTarget_step1
+
+/-- Concrete AArch64 end-to-end witness executing the REAL Aeneas-extracted
+Rust pass `BeamcCore.Opt.opt.escape.apply` via `ProductionOptStage.ofEscapeApply`
+and composing directly with `encode.aarch64.emit_ops` via
+`beam_bytes_after_production_pipeline_to_a64_direct` (no `selectedOf` callback). -/
+theorem example_extracted_escape_pipeline_to_a64 {bytes : Slice U8}
+    (decoded : beam.decode_module bytes = ok (.Ok identityBeamModule)) :
+    let e0 : encode.aarch64.A64Emitter := ⟨alloc.vec.Vec.new _⟩
+    let abi := mkSingleReturnAbi (fun s : Sim.A64St => s.x 0 = 42)
+    ∃ out e addr pending original sourceEntry,
+      ∃ (selected : TraceSelection (a64LTS e.buf.val) abi identityRuntime (a64RedsBackend e.buf.val)
+          zeroCosts
+          (Sim.SsaToMach.FullTrace.step identityRuntime
+            (optimizePrograms [] extractedEscapeTarget) trivialPlacement))
+        (native : EventState Sim.A64St Unit),
+      encode.aarch64.emit_ops e0 exampleOps 0#u32 0#usize 0#u32 = ok (out, e) ∧
+      out.bad = false ∧
+      addr 0 = e0.buf.val.length ∧
+      pending 0 = none ∧
+      pending exampleOps.val.length = none ∧
+      Mach.ForwardSim (Sim.machLTS exampleOps.val) (a64LTS e.buf.val) (Sim.A64FusedMatch addr pending) ∧
+      Sim.BeamToSsa.ByteProgram identityLinkage bytes original ∧
+      identityCall.entry (compile original) = some sourceEntry ∧
+      ObservableTraceRefines (SelectedTrace selected.group selected.stops native)
+        (byteTraces identityLinkage bytes identityRuntime
+          (State.initial sourceEntry identityProcess identityCall.args)) ∧
+      (∀ (nativeStates : Nat → EventState Sim.A64St Unit) (nativeEvents : Nat → Trace),
+        nativeStates 0 = native →
+        (∀ n, selected.group (nativeStates n) (nativeEvents n) (nativeStates (n + 1))) →
+        ∃ sourceStates sourceEvents,
+          byteInfinite identityLinkage bytes identityRuntime
+            (State.initial sourceEntry identityProcess identityCall.args)
+            sourceStates sourceEvents ∧
+          ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix nativeEvents visible) ∧
+      (PreemptionCertificate (beamLocalStep identityRuntime original) →
+        Nonempty (PreemptionCertificate (reachableLocalStep identityRuntime
+          (optimizePrograms [] extractedEscapeTarget)))) ∧
+      (∀ R, (∀ pc cost, zeroCosts pc = some cost → 1 ≤ cost) →
+        Mach.ReductionCertificate ((a64RedsBackend e.buf.val).machine zeroCosts) R →
+        ∀ n before trace after,
+          EventReductionRun (a64RedsBackend e.buf.val) zeroCosts n before trace after →
+          Event.evYield ∉ trace → n ≤ redsNat (before.x 27) * (R + 1) + R) := by
+  let e0 : encode.aarch64.A64Emitter := ⟨alloc.vec.Vec.new _⟩
+  have hf : ∀ (i : Nat) op, exampleOps.val[i]? = some op → Sim.FragA64 op := by
+    intro i op h
+    rw [example_ops_get h]
+    change Sim.A64Reg 0
+    unfold Sim.A64Reg
+    decide
+  exact beam_bytes_after_production_pipeline_to_a64_direct extractedEscapePipeline [] identityLinkage
+    bytes identityRuntime trivial identityBeamModule decoded
+    ⟨identityFullBeam, identityBeamModule_representable⟩ (identityBeamBytes_decodeToFullSsa decoded)
+    e0 exampleOps 0#u32 0#usize 0#u32 hf example_labels
+    (by change 20 < U32.max; scalar_tac) (by decide)
+    (mkSingleReturnAbi (fun s : Sim.A64St => s.x 0 = 42)) trivialPlacement
+    identityCall identityProcess extractedEscapeTarget_linked extractedEscapeTarget_validCall
+    extractedEscapeTarget_entry identityMachOpSelection exampleMachine rfl rfl
+    (Or.inl ⟨rfl, rfl, rfl, rfl⟩)
+    (fun addr pending m₀ m₁ _ cpu tr w₁ _ hfirst hlast hm₀ hm₁ hgrp src hrep => by
+      obtain ⟨hm1Eq, hw1, _, _, _⟩ := hgrp
+      change m₁ = exampleMachine at hm1Eq
+      have hm1Pc : m₁.pc = 0 := by rw [hm1Eq]; rfl
+      have h1 := ((Sim.a64_fused_match_boundary (hm1Pc ▸ hfirst)).mp hm₁).2.regs 0 (by unfold Sim.A64Reg; decide)
+      rcases hrep with ⟨rfl, hpc0, h0, hw⟩ | ⟨rfl, hpc0, h42, hw⟩
+      · have h0' := ((Sim.a64_fused_match_boundary (hpc0 ▸ hfirst)).mp hm₀).2.regs 0 (by unfold Sim.A64Reg; decide)
+        exact Or.inl ⟨rfl, hm1Pc, by rw [← h1, h0', h0], hw⟩
+      · have h0' := ((Sim.a64_fused_match_boundary (hpc0 ▸ hlast)).mp hm₀).2.regs 0 (by unfold Sim.A64Reg; decide)
+        have hEq : (0 : BitVec 64) = 42 := by
+          have hm1r : m₁.regs 0 = 0 := by rw [hm1Eq]; rfl
+          rw [← hm1r, ← h1, h0', h42]
+        exact ((by decide : (0 : BitVec 64) ≠ 42) hEq).elim)
+    (fun addr pending m₀ m₁ cpu tr fin w hfirst hlast hm₀ hm₁ hstop src hrep => by
+      obtain ⟨hm1Pc, hm1r, hw, _, _⟩ := hstop
+      have h1 := ((Sim.a64_fused_match_boundary (hm1Pc ▸ hlast)).mp hm₁).2.regs 0 (by unfold Sim.A64Reg; decide)
+      rcases hrep with ⟨rfl, hpc0, h0, _⟩ | ⟨rfl, hpc0, h42, _⟩
+      · have h0' := ((Sim.a64_fused_match_boundary (hpc0 ▸ hfirst)).mp hm₀).2.regs 0 (by unfold Sim.A64Reg; decide)
+        have hEq : (0 : BitVec 64) = 42 := by rw [← h0, ← h0', h1, hm1r]
+        exact ((by decide : (0 : BitVec 64) ≠ 42) hEq).elim
+      · exact Or.inr ⟨rfl, hm1Pc, hm1r, hw⟩)
+    (fun addr pending m cpu w v hlast hm hstop => by
+      obtain ⟨hpc, h42, _, hv, _⟩ := hstop
+      have hvEq : v = .int 42 := by injection hv with h1; injection h1
+      subst hvEq
+      have hr := ((Sim.a64_fused_match_boundary (hpc ▸ hlast)).mp hm).2.regs 0 (by unfold Sim.A64Reg; decide)
+      exact ⟨by change cpu.x 0 = 42; rw [hr, h42], rfl⟩)
+    (fun _ _ _ _ _ _ _ _ hstop => by
+      obtain ⟨_, _, _, htr, _⟩ := hstop
+      cases htr)
+
+/-- Concrete x86-64 end-to-end witness executing the REAL Aeneas-extracted
+Rust pass `BeamcCore.Opt.opt.escape.apply` via `ProductionOptStage.ofEscapeApply`
+and composing directly with `encode.x86_64.emit_ops` via
+`beam_bytes_after_production_pipeline_to_x86_direct` (no `selectedOf` callback). -/
+theorem example_extracted_escape_pipeline_to_x86 {bytes : Slice U8}
+    (decoded : beam.decode_module bytes = ok (.Ok identityBeamModule)) :
+    let e0 : encode.x86_64.X86Emitter := ⟨alloc.vec.Vec.new _⟩
+    let abi := mkSingleReturnAbi (fun s : Sim.X86St => s.r 0 = 42)
+    ∃ out e addr original sourceEntry,
+      ∃ (selected : TraceSelection (x86LTS e.buf.val) abi identityRuntime (x86RedsBackend e.buf.val)
+          zeroCosts
+          (Sim.SsaToMach.FullTrace.step identityRuntime
+            (optimizePrograms [] extractedEscapeTarget) trivialPlacement))
+        (native : EventState Sim.X86St Unit),
+      encode.x86_64.emit_ops e0 exampleOps 0#u32 0#usize 0#u32 = ok (out, e) ∧
+      out.bad = false ∧
+      addr 0 = e0.buf.val.length ∧
+      Mach.ForwardSim (Sim.machLTS exampleOps.val) (x86LTS e.buf.val) (Sim.X86Match addr) ∧
+      Sim.BeamToSsa.ByteProgram identityLinkage bytes original ∧
+      identityCall.entry (compile original) = some sourceEntry ∧
+      ObservableTraceRefines (SelectedTrace selected.group selected.stops native)
+        (byteTraces identityLinkage bytes identityRuntime
+          (State.initial sourceEntry identityProcess identityCall.args)) ∧
+      (∀ (nativeStates : Nat → EventState Sim.X86St Unit) (nativeEvents : Nat → Trace),
+        nativeStates 0 = native →
+        (∀ n, selected.group (nativeStates n) (nativeEvents n) (nativeStates (n + 1))) →
+        ∃ sourceStates sourceEvents,
+          byteInfinite identityLinkage bytes identityRuntime
+            (State.initial sourceEntry identityProcess identityCall.args)
+            sourceStates sourceEvents ∧
+          ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix nativeEvents visible) ∧
+      (PreemptionCertificate (beamLocalStep identityRuntime original) →
+        Nonempty (PreemptionCertificate (reachableLocalStep identityRuntime
+          (optimizePrograms [] extractedEscapeTarget)))) ∧
+      (∀ R, (∀ pc cost, zeroCosts pc = some cost → 1 ≤ cost) →
+        Mach.ReductionCertificate ((x86RedsBackend e.buf.val).machine zeroCosts) R →
+        ∀ n before trace after,
+          EventReductionRun (x86RedsBackend e.buf.val) zeroCosts n before trace after →
+          Event.evYield ∉ trace → n ≤ redsNat (before.r 14) * (R + 1) + R) := by
+  let e0 : encode.x86_64.X86Emitter := ⟨alloc.vec.Vec.new _⟩
+  have hf : ∀ (i : Nat) op, exampleOps.val[i]? = some op → Sim.FragX86 op := by
+    intro i op h
+    rw [example_ops_get h]
+    change (0 : Nat) < 16
+    decide
+  exact beam_bytes_after_production_pipeline_to_x86_direct extractedEscapePipeline [] identityLinkage
+    bytes identityRuntime trivial identityBeamModule decoded
+    ⟨identityFullBeam, identityBeamModule_representable⟩ (identityBeamBytes_decodeToFullSsa decoded)
+    e0 exampleOps 0#u32 0#usize 0#u32 hf example_labels
+    (by change 10 < U32.max; scalar_tac) (by decide)
+    (mkSingleReturnAbi (fun s : Sim.X86St => s.r 0 = 42)) trivialPlacement
+    identityCall identityProcess extractedEscapeTarget_linked extractedEscapeTarget_validCall
+    extractedEscapeTarget_entry identityMachOpSelection exampleMachine rfl
+    (Or.inl ⟨rfl, rfl, rfl, rfl⟩)
+    (fun addr m₀ m₁ _ cpu tr w₁ _ hm₀ hm₁ hgrp src hrep => by
+      obtain ⟨hm1Eq, _, _, _, _⟩ := hgrp
+      change m₁ = exampleMachine at hm1Eq
+      have hm1Pc : m₁.pc = 0 := by rw [hm1Eq]; rfl
+      have hreg : m₀.regs 0 = m₁.regs 0 := by
+        rw [← hm₀.2.regs 0 (by decide), hm₁.2.regs 0 (by decide)]
+      rcases hrep with ⟨rfl, _, h0, hw⟩ | ⟨rfl, _, h42, _⟩
+      · exact Or.inl ⟨rfl, hm1Pc, hreg.symm.trans h0, hw⟩
+      · have hm1r : m₁.regs 0 = 0 := by rw [hm1Eq]; rfl
+        have hEq : (0 : BitVec 64) = 42 := by rw [← hm1r, ← hreg, h42]
+        exact ((by decide : (0 : BitVec 64) ≠ 42) hEq).elim)
+    (fun addr m₀ m₁ cpu tr fin w hm₀ hm₁ hstop src hrep => by
+      obtain ⟨hm1Pc, hm1r, hw, _, _⟩ := hstop
+      have hreg : m₀.regs 0 = m₁.regs 0 := by
+        rw [← hm₀.2.regs 0 (by decide), hm₁.2.regs 0 (by decide)]
+      rcases hrep with ⟨rfl, _, h0, _⟩ | ⟨rfl, _, _, _⟩
+      · have hEq : (0 : BitVec 64) = 42 := by rw [← h0, hreg, hm1r]
+        exact ((by decide : (0 : BitVec 64) ≠ 42) hEq).elim
+      · exact Or.inr ⟨rfl, hm1Pc, hm1r, hw⟩)
+    (fun addr m cpu w v hm hstop => by
+      obtain ⟨_, h42, _, hv, _⟩ := hstop
+      have hvEq : v = .int 42 := by injection hv with h1; injection h1
+      subst hvEq
+      exact ⟨by change cpu.r 0 = 42; rw [hm.2.regs 0 (by decide), h42], rfl⟩)
+    (fun _ _ _ _ _ _ hstop => by
+      obtain ⟨_, _, _, htr, _⟩ := hstop
+      cases htr)
+
+end ExtractedEscapeDirectWitnesses
+
 end BeamcProofs.Opt.FullPassSound.EmittedIsaExamples
