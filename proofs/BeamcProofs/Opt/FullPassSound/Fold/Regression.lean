@@ -273,6 +273,82 @@ private def typedFloatLiteral : Option (Nat × Nat × Option Trace × Option Tra
     returnsInteger 9 source && returnsInteger 9 outputEvents
   | _ => false
 
+private def floatFromTermCore (literal : Option U64) (guarded : Bool) : ssa.SsaProgram :=
+  let entry : ssa.SsaBlock := {
+    id := 0#u32
+    params := if literal.isSome then vector [] else vector [1#u32]
+    instrs := if literal.isSome then vector [
+      .ConstLiteral 1#u32 0#u32,
+      .Prim (vector [2#u32]) .FloatFromTerm (vector [1#u32]) none,
+      .Prim (vector [0#u32]) .FloatBox (vector [2#u32]) none]
+    else vector [
+      .Prim (vector [2#u32]) .FloatFromTerm (vector [1#u32]) (if guarded then some 1#u32 else none),
+      .Prim (vector [0#u32]) .FloatBox (vector [2#u32]) none]
+    term := .Return (vector [0#u32])
+  }
+  let failure : ssa.SsaBlock := {
+    id := 1#u32
+    params := vector []
+    instrs := vector [.ConstSmall 3#u32 7#i64]
+    term := .Return (vector [3#u32])
+  }
+  let fn := { fixture 0#i64 0#i64 with
+    arity := if literal.isSome then 0#u16 else 1#u16
+    param_types := if literal.isSome then vector [] else vector [.Term]
+    val_types := vector [.Term, .Term, .F64, .Term]
+    blocks := if guarded then vector [entry, failure] else vector [entry] }
+  { core fn with
+    exports := vector [(25#u32, 26#u32, if literal.isSome then 0#u32 else 1#u32, 0#u32)]
+    literals := match literal with
+      | none => vector []
+      | some bits => vector [.FloatBits bits] }
+
+private def returnsFloatBits (bits : UInt64) : Trace → Bool
+  | [.evReturn (.floatBits value)] => value == bits
+  | _ => false
+
+private def floatFromTermLiteral : Option (Trace × Trace) := do
+  let bits := 0x8000000000000000#u64
+  let input := floatFromTermCore (some bits) false
+  let beforeFn ← input.functions.val.head?
+  let .ok beforeCheck := (ssa.verify.verify_code beforeFn).match | none
+  let initial := { facts with vals := vector [vector [.Any, .Any, .Any, .Any]] }
+  let .ok (output, _) := (opt.fold.peephole input 0#usize initial).match | none
+  let afterFn ← output.functions.val.head?
+  let .ok afterCheck := (ssa.verify.verify_code afterFn).match | none
+  let row ← afterFn.blocks.val.head?
+  let .ConstFloatBits dst value ← row.instrs.val[1]? | none
+  if beforeCheck ≠ 0#u8 ∨ afterCheck ≠ 0#u8 ∨ dst ≠ 2#u32 ∨ value ≠ bits then none else
+  let before ← CoreToFullSsa.program input (fun _ _ _ => .undefined)
+  let after ← CoreToFullSsa.program output (fun _ _ _ => .undefined)
+  return (← atEntry before false, ← atEntry after true)
+
+#guard match floatFromTermLiteral with
+  | some (before, after) =>
+    returnsFloatBits 0x8000000000000000 before && returnsFloatBits 0x8000000000000000 after
+  | _ => false
+
+private def convertedBits (value : FullVal) (bits : UInt64) : Bool :=
+  let input := floatFromTermCore none false
+  (traceArgument input value false).any (returnsFloatBits bits) &&
+    (traceArgument input value true).any (returnsFloatBits bits)
+
+-- A fixnum halfway between adjacent doubles rounds to the even significand.
+#guard convertedBits (.int (2 ^ 53 + 1)) 0x4340000000000000
+
+-- The high limb rounds before the low limb is added. A single rounding of
+-- the exact integer would produce the next binary64 value for this input.
+#guard convertedBits (.int (-((2 ^ 53 + 1) * 2 ^ 64 + 1))) 0xC740000000000000
+
+private def raisesBadarith : Option Trace → Bool
+  | some [.evExit ⟨.error, .atom 6, .nil⟩] => true
+  | _ => false
+
+#guard raisesBadarith (traceArgument (floatFromTermCore none false) (.int (2 ^ 1024)) false)
+#guard raisesBadarith (traceArgument (floatFromTermCore none false) (.atom 1) true)
+
+#guard (traceArgument (floatFromTermCore none true) (.atom 1) false).any (returnsInteger 7)
+
 private def boxedFloatTypeTest : Option (Nat × Nat × Option Trace × Option Trace) := do
   let bits := 4607182418800017408#u64
   let fn := floatTypeTestFixture .Term (.ConstFloatBits 1#u32 bits)

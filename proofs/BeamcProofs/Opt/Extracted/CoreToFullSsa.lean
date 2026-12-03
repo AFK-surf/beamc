@@ -241,6 +241,7 @@ def prim : ssa.PrimOp → Option Prim
   | .TypeTest .Float => some .isFloat
   | .FloatBox => some .floatBox
   | .FloatUnbox => some .floatUnbox
+  | .FloatFromTerm => some .floatFromTerm
   | .MapGetElements => some .getMapElements
   | .MapPutAssoc => some .putMapAssoc
   | .MapPutExact => some .putMapExact

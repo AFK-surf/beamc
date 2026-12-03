@@ -31,7 +31,7 @@ theorem foldIntPrim_exec (runtime : Runtime World) (state : State World) (body :
   rcases body with ⟨op, args, replacements, failBlock⟩
   simp only [foldIntPrim]
   split
-  · cases op <;> (try rfl) <;> simp_all [execPrim, Operand.read, Prim.eval] <;> rfl
+  · cases op <;> rfl
   · rfl
 
 theorem foldIntBlock_exec (runtime : Runtime World) (program : Program) (state : State World)

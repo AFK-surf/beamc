@@ -43,7 +43,7 @@ def readOperands (layout : Placement) (s : State World) (args : List FullSsa.Ope
     readOperands layout s args = args.mapM (FullSsa.Operand.read s.frame.regs) := by
   induction args with
   | nil => rfl
-  | cons a as ih =>
+  | cons a rest ih =>
     simp only [readOperands, List.map_cons, List.mapM_cons, lowered_read] at ih ⊢
     rw [ih]
 
