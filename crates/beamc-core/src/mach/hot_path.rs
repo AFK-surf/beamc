@@ -158,15 +158,17 @@ fn heap_bs_aligned_index(
     c: u8,
     base: u8,
     bits: i32,
-    exhausted: u32,
+    exhausted: Option<u32>,
     slow: u32,
 ) {
     let t = s.ri.s0;
     let pos_off = boxed_word_offset(SUB_BIN_OFFSET);
     let rem_off = boxed_word_offset(SUB_BIN_SIZE);
-    emit(s, MachOp::Load { dst: t, base: c, off: rem_off });
-    emit(s, MachOp::CmpRI { a: t, imm: bits });
-    emit(s, MachOp::Jcc { cond: Cond::Ult, label: exhausted });
+    if let Some(exhausted) = exhausted {
+        emit(s, MachOp::Load { dst: t, base: c, off: rem_off });
+        emit(s, MachOp::CmpRI { a: t, imm: bits });
+        emit(s, MachOp::Jcc { cond: Cond::Ult, label: exhausted });
+    }
     emit(s, MachOp::Load { dst: t, base: c, off: pos_off });
     emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: 7 });
     emit(s, MachOp::CmpRI { a: t, imm: 0 });
@@ -194,15 +196,21 @@ fn heap_bs_advance(s: &mut Sel, c: u8, bits: i32) {
     emit(s, MachOp::Store { src: t, base: c, off: rem_off });
 }
 
+struct HeapRead {
+    read: Read,
+    dst: ValId,
+    raw: bool,
+}
+
 fn heap_bs_read(
     s: &mut Sel,
     c: u8,
-    dst: ValId,
     args: &[ValId],
-    read: Read,
-    exhausted: u32,
+    output: HeapRead,
+    exhausted: Option<u32>,
     slow: u32,
 ) -> Result<(), CompileError> {
+    let HeapRead { read, dst, raw } = output;
     let t = s.ri.s0;
     let base = call_scratch(s, args, &[])?;
     let utf8 = read.is_utf8();
@@ -213,7 +221,9 @@ fn heap_bs_read(
     read.check_value(s, base, t, multibyte);
 
     heap_bs_advance(s, c, bits);
-    match_read::tag_small(s, base);
+    if !raw {
+        match_read::tag_small(s, base);
+    }
     put(s, dst, base)?;
     if utf8 {
         let done = new_label(s);
@@ -253,7 +263,7 @@ fn heap_bs_equal(
     let base = call_scratch(s, args, &[])?;
     let different = new_label(s);
     let done = new_label(s);
-    heap_bs_aligned_index(s, c, base, bits as i32, different, slow);
+    heap_bs_aligned_index(s, c, base, bits as i32, Some(different), slow);
     let mut bytes = (bits / 8) as u8;
     // Load the byte string in target byte order. Both targets are little-endian.
     let mut expected = value.swap_bytes() >> (64 - bits);
@@ -337,6 +347,14 @@ fn sel_heap_bs(
         super::heap_match::start(s, dsts[0], args, slow)?;
         return emit_prim_slow(s, dsts, op, args, fail, slow, done);
     }
+    let read = match op {
+        PrimOp::BsGet { kind, flags, .. } => Read::for_get(*kind, bs_const_bits(&s.plan.consts, op, args), *flags),
+        _ => None,
+    };
+    let ensured = read.is_some_and(|read| match_read::heap_ensured(s, args[0], u64::from(read.bits)));
+    if ensured {
+        s.heap_context = Some(args[0]);
+    }
     let c = heap_bs_context(s, args[0], slow)?;
     let t = s.ri.s0;
     match op {
@@ -375,22 +393,28 @@ fn sel_heap_bs(
             emit(s, MachOp::SetCC { cond: Cond::Eq, dst: t });
             put(s, dsts[0], t)?;
         }
-        PrimOp::BsGet { kind, flags, .. } => {
-            let read = Read::for_get(*kind, bs_const_bits(&s.plan.consts, op, args), *flags)
-                .ok_or_else(|| err("unsupported fixed-width heap match"))?;
+        PrimOp::BsGet { .. } => {
+            let read = read.ok_or_else(|| err("unsupported fixed-width heap match"))?;
+            let raw = match_read::raw_switch(s, dsts[0]).is_some();
             let nargs = prim_nargs(s, op, args.len(), fail);
             let exhausted = if nargs & crate::abi_names::PRIM_BRANCH_ONLY != 0 {
                 exc_target(s, fail)
             } else {
                 slow
             };
-            heap_bs_read(s, c, dsts[0], args, read, exhausted, slow)?;
+            let output = HeapRead { read, dst: dsts[0], raw };
+            heap_bs_read(s, c, args, output, (!ensured).then_some(exhausted), slow)?;
             emit(s, MachOp::Label(done));
             let was_cold = s.in_cold;
             s.in_cold = true;
             emit(s, MachOp::Label(slow));
             store_xargs(s, args)?;
             sel_prim_staged(s, dsts, op, nargs, fail)?;
+            if raw {
+                let value = get(s, dsts[0], s.ri.s0)?;
+                emit(s, MachOp::Shift { op: ShiftOp::Sar, dst: value, amt: crate::abi::SMALL_SHIFT as u8 });
+                put(s, dsts[0], value)?;
+            }
             emit(s, MachOp::Jmp { label: done });
             s.in_cold = was_cold;
             return Ok(());
