@@ -954,12 +954,12 @@ macro_rules! compiled_thunks {
         #[unsafe(naked)]
         #[no_mangle]
         pub unsafe extern "C" fn $name() {
-            // The private queue belongs to this process. Acquire reads of the
-            // inbound head and priority hint pair with the producers' stores.
+            // The private queue belongs to this process. Like recv_peek_impl,
+            // defer ordinary signals until the scan runs out of messages.
+            // The acquire read of the hint pairs with the producer's store
+            // after it enqueues a priority signal.
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
-                "cmp qword ptr [rdi + {head}], 0",
-                "jne 2f",
                 "cmp qword ptr [rdi + {hint}], 0",
                 "jne 2f",
                 "cmp byte ptr [rdi + {exit}], {no_exit}",
@@ -981,8 +981,6 @@ macro_rules! compiled_thunks {
                 "ret",
                 "2:",
                 "jmp {slow}",
-                head = const core::mem::offset_of!(crate::process::ProcCell, sh)
-                    + core::mem::offset_of!(crate::process::Shared, inbound) + scan::HEAD,
                 hint = const core::mem::offset_of!(crate::process::ProcCell, sh)
                     + core::mem::offset_of!(crate::process::Shared, prio_hint),
                 exit = const core::mem::offset_of!(crate::process::Process, pending_exit),
@@ -1003,9 +1001,6 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
-                "add x9, x0, #{head}",
-                "ldar x9, [x9]",
-                "cbnz x9, 2f",
                 "add x9, x0, #{hint}",
                 "ldar x9, [x9]",
                 "cbnz x9, 2f",
@@ -1036,8 +1031,6 @@ macro_rules! compiled_thunks {
                 "ret",
                 "2:",
                 "b {slow}",
-                head = const core::mem::offset_of!(crate::process::ProcCell, sh)
-                    + core::mem::offset_of!(crate::process::Shared, inbound) + scan::HEAD,
                 hint = const core::mem::offset_of!(crate::process::ProcCell, sh)
                     + core::mem::offset_of!(crate::process::Shared, prio_hint),
                 exit = const core::mem::offset_of!(crate::process::Process, pending_exit),
