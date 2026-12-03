@@ -162,4 +162,61 @@ theorem checked_arithmetic_commit {core : ssa.SsaProgram} {facts : opt.facts.Fac
   cases Option.some.inj (atActual.symm.trans functionAt)
   exact bounded hasExit typed
 
+/-- The numeric operations handled by the exact result commit rules. -/
+inductive CheckedNumericOpcode : ssa.SsaInstr → Prop where
+  | compare (equality : Bool) (dst lhs rhs : ssa.ValId) :
+    CheckedNumericOpcode (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs)
+  | divide (rem : Bool) (dst lhs rhs : ssa.ValId) (failure : ssa.BlockId) :
+    CheckedNumericOpcode (if rem then .IntRem dst lhs rhs failure else .IntDiv dst lhs rhs failure)
+  | arithmetic (op : I64Op) (dst lhs rhs : ssa.ValId) (failure : Option ssa.BlockId) :
+    CheckedNumericOpcode (arithmeticInstruction op dst lhs rhs failure)
+
+/-- The actual numeric continuation preserves the accepted in-scope
+facts, using the checked result for each destination written. -/
+theorem ScopedFacts.commit_numeric
+    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {code : ReferenceFunctionCode program f base} {site : Licm.SourcePoint f}
+    {opcode : ssa.SsaInstr} {body : PrimBlock} {table : alloc.vec.Vec witness.ValFact}
+    {runtime : Runtime World} {before after : State World}
+    (functionAt : core.functions.val[fi.val]? = some f)
+    (verified : ssa.verify.verify_code f = ok 0#u8)
+    (fits : instructionCount f.blocks.val < 2 ^ 32) (rows : f.blocks.val.length ≤ 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
+    (found : site.block.instrs.val[site.column]? = some opcode) (numeric : CheckedNumericOpcode opcode)
+    (lowered : CoreToFullSsa.instr f base code.entry.params.val opcode code.link = some (.prim body))
+    (current : before.frame.point.pc = site.pc base)
+    (adjacent : after.frame.point.pc = site.pc base + 1)
+    (inModule : before.currentModule = f.mod_atom.val)
+    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
+      ((verifierDestinations opcode).map (slot code.entry.params.val)))
+    (transfer : ReferenceTransfer runtime program before after
+      ((verifierDestinations opcode).map (slot code.entry.params.val)))
+    (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
+    (checked : InstrOK core fi.val opcode facts)
+    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
+    (tableAt : facts.vals.val[fi.val]? = some table)
+    (bounded : ∀ {op : I64Op} {dst lhs rhs : ssa.ValId} {failure : Option ssa.BlockId}
+      {args results : List FullVal} {process : Process World} {trace : Trace},
+      opcode = arithmeticInstruction op dst lhs rhs failure →
+      body.args.mapM (Operand.read before.frame.regs) = some args →
+      body.op.eval runtime before.currentModule before.process args = .values results process trace →
+      failure.isSome = true → opt.facts.is_term f dst = ok true →
+      ∀ value ∈ results, ∃ z, factValue value = .int z ∧ fixMin ≤ z ∧ z ≤ fixMax) :
+    ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
+  refine known.commit_primitive verified fits rows found lowered current adjacent inModule edge transfer ?_
+  intro args results process trace reads evaluated length index id value destination written
+  rw [FactsCheckProofs.deref_val]
+  cases numeric with
+  | compare equality dst lhs rhs =>
+    exact checked_comparison_commit (table := table) verified fits edgesFit site.atRow found current checked accepted tableAt
+      known lowered reads evaluated length (by cases equality <;> exact destination) written
+  | divide rem dst lhs rhs failure =>
+    exact checked_division_commit (table := table) verified fits edgesFit site.atRow found current checked accepted tableAt
+      known lowered reads evaluated length (by cases rem <;> exact destination) written
+  | arithmetic op dst lhs rhs failure =>
+    exact checked_arithmetic_commit (table := table) functionAt verified fits edgesFit site.atRow found current checked accepted tableAt
+      known lowered reads evaluated length (by cases op <;> exact destination) written
+      (fun has typed => bounded rfl reads evaluated has typed value (List.mem_of_getElem? written))
+
 end BeamcProofs.Opt.FullPassSound.Fold

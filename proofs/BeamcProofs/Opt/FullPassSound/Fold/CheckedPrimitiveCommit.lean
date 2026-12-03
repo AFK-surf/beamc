@@ -79,6 +79,15 @@ private theorem sequential_primitive_bind
           change handler ∈ before.frame.handlers at inFrame
           simp [handlers] at inFrame
 
+private theorem written_result_arity {before after : RegFile} {slots : List Nat} {results : List FullVal}
+    (written : before.writeMany slots results = some after) : slots.length = results.length := by
+  induction slots generalizing before results with
+  | nil => cases results <;> first | rfl | cases written
+  | cons dst rest ih =>
+    cases results with
+    | nil => cases written
+    | cons value tail => exact congrArg (· + 1) (ih written)
+
 /-- Transfer a validated primitive's actual writes and carry forward the
 other initialized in-scope registers. -/
 theorem ScopedFacts.commit_primitive
@@ -101,6 +110,7 @@ theorem ScopedFacts.commit_primitive
     (outcomes : ∀ {args results : List FullVal} {process : Process World} {trace : Trace},
       body.args.mapM (Operand.read before.frame.regs) = some args →
       body.op.eval runtime before.currentModule before.process args = .values results process trace →
+      body.replacements.length = results.length →
         ∀ {index : Nat} {id : ssa.ValId} {value : FullVal},
           (verifierDestinations opcode)[index]? = some id → results[index]? = some value →
           FactsProofs.gamma (FactsCheckProofs.getP table.val id) (factValue value)) :
@@ -118,9 +128,10 @@ theorem ScopedFacts.commit_primitive
   have edgeAt := edge
   rw [current, adjacent] at edgeAt
   have slots := code.primitive_edge_commits site.atRow found loaded lowered edgeAt
+  have arity := written_result_arity write
   rw [← slots] at write
   exact fun {_ _} scope read => known.commit rows found rfl adjacent
     (checked_destinations_unique verified fits site.atRow found) edge write
-    (fun {index id value} destination result => outcomes reads evaluated destination result) scope read
+    (fun {index id value} destination result => outcomes reads evaluated arity destination result) scope read
 
 end BeamcProofs.Opt.FullPassSound.Fold
