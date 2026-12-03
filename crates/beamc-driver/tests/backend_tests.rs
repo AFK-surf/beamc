@@ -2132,6 +2132,8 @@ u64 beamrt_recv_wait_thunk(void *c, u64 t, u64 ig) { return 1; }
 void beamrt_recv_remove_thunk(void *c) {}
 u64 beamrt_bs_start_match_thunk(void *c, void *ms, u64 bin) { return 0x0B; }
 u64 beamrt_bs_match_thunk(void *c, void *ms, unsigned op, u64 size, unsigned flags) { return 0x13; }
+u64 beamrt_flatmap_put1_thunk(void *c, u64 m, u64 k, u64 v) { return 0; }
+u64 beamrt_flatmap_get1_thunk(void *c, u64 m, u64 k) { return 0; }
 "#;
 
 #[test]

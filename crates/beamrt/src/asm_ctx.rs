@@ -981,6 +981,358 @@ macro_rules! compiled_thunks {
     };
     // These helpers are called after the compiled thunk has switched to the
     // OS stack. The exported C ABI entry points still support either stack.
+    (@callee $name:ident, map::flatmap_put1_thunk) => {
+        /// Process-stack fast path for single-key existing-entry flat-map updates
+        /// (`MapPutExact` and `MapPutAssoc`).
+        ///
+        /// Inputs: pinned `ctx` (`r15`/`x28`), `heap_top` (`r13`/`x26`),
+        /// `map` (`rsi`/`x1`), `key` (`rdx`/`x2`), `val` (`rcx`/`x3`).
+        /// Returns the new boxed flat map in `rax`/`x0` (advancing `heap_top`),
+        /// or `FLATMAP_SLOW` (`0`) on miss/empty/HAMT/non-map/non-immed/heap-full
+        /// with `heap_top` untouched.
+        ///
+        /// Preserves `rsi`/`rdx`/`rcx` (`x1`/`x2`/`x3`) and all other caller registers
+        /// outside `{rax, rdi, r10, r11}` (`{x0, x15, x16, x17}`).
+        ///
+        /// # Safety
+        /// Requires the pinned BEAM registers (`ctx`, `heap_top`) and valid tagged terms.
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $name() {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                ".p2align 6",
+                // key must be immediate
+                "mov eax, edx",
+                "and eax, {primary_mask}",
+                "cmp eax, {primary_immed}",
+                "jne 9f",
+                // map must be boxed HDR_MAP with MAP_KIND_FLAT
+                "mov eax, esi",
+                "and eax, {primary_mask}",
+                "cmp eax, {primary_boxed}",
+                "jne 9f",
+                "mov rax, [rsi - {primary_boxed}]",
+                "and eax, 0x3f",
+                "cmp eax, {hdr_map}",
+                "jne 9f",
+                "mov r10, [rsi + {meta_off}]",
+                "mov eax, r10d",
+                "and eax, {kind_mask}",
+                "cmp eax, {kind_flat}",
+                "jne 9f",
+                // key_bytes = n * 8; empty flat map cannot hit
+                "shr r10, {size_shift}",
+                "shl r10, 3",
+                "test r10, r10",
+                "jz 9f",
+                // young-gen heap check: total_bytes = (2 + 2*n) * 8 = 2*key_bytes + 16
+                "lea r11, [r10 + r10 + 16]",
+                "lea rdi, [r13 + r11]",
+                "cmp rdi, [r15 + {heap_limit}]",
+                "ja 9f",
+                // scan keys[0..n]
+                "lea rdi, [rsi + {keys_off}]",
+                "xor eax, eax",
+                "1:",
+                "cmp [rdi + rax], rdx",
+                "je 2f",
+                "add rax, 8",
+                "cmp rax, r10",
+                "jb 1b",
+                "jmp 9f",
+                "2:",
+                // rax = &new_map->vals[matched] = old_heap + matched_off + key_bytes + 16
+                "lea rax, [r13 + rax]",
+                "lea rax, [rax + r10 + 16]",
+                // copy total_bytes = r11 from rdi = map - 2 to r13
+                "sub rdi, 16",
+                "3:",
+                "mov r10, [rdi]",
+                "mov [r13], r10",
+                "add rdi, 8",
+                "add r13, 8",
+                "sub r11, 8",
+                "jnz 3b",
+                // overwrite matched value slot with val (rcx)
+                "mov [rax], rcx",
+                // recover old_heap + TAG_PRIMARY_BOXED = r13 - rdi + rsi
+                "mov rax, r13",
+                "sub rax, rdi",
+                "add rax, rsi",
+                "ret",
+                "9:",
+                "mov [r15 + {x_regs}], rsi",
+                "mov [r15 + {x_regs} + 8], rdx",
+                "mov [r15 + {x_regs} + 16], rcx",
+                "mov eax, {slow_sentinel}",
+                "ret",
+                primary_mask = const abi::TAG_PRIMARY_MASK as i32,
+                primary_immed = const abi::TAG_PRIMARY_IMMED as i32,
+                primary_boxed = const abi::TAG_PRIMARY_BOXED as i32,
+                hdr_map = const beamc_core::abi_names::native_thunk::FLATMAP_HDR_SUBTAG,
+                meta_off = const (beamc_core::abi_names::term_layout::MAP_META * 8) as i32
+                    - abi::TAG_PRIMARY_BOXED as i32,
+                keys_off = const ((beamc_core::abi_names::term_layout::MAP_META + 1) * 8) as i32
+                    - abi::TAG_PRIMARY_BOXED as i32,
+                kind_mask = const (beamc_core::abi_names::term_layout::MAP_KIND_MASK
+                    << abi::SMALL_SHIFT) as i32,
+                kind_flat = const (beamc_core::abi_names::term_layout::MAP_KIND_FLAT
+                    << abi::SMALL_SHIFT) as i32,
+                size_shift = const (beamc_core::abi_names::term_layout::MAP_KIND_SHIFT
+                    + abi::SMALL_SHIFT as u8),
+                heap_limit = const abi::CTX_OFF_HEAP_LIMIT,
+                x_regs = const abi::CTX_OFF_X_REGS,
+                slow_sentinel = const beamc_core::abi_names::native_thunk::FLATMAP_SLOW as i32,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                ".p2align 6",
+                // key must be immediate
+                "and x0, x2, #{primary_mask}",
+                "cmp x0, #{primary_immed}",
+                "b.ne 9f",
+                // map must be boxed HDR_MAP with MAP_KIND_FLAT
+                "and x0, x1, #{primary_mask}",
+                "cmp x0, #{primary_boxed}",
+                "b.ne 9f",
+                "ldur x0, [x1, #-{primary_boxed}]",
+                "and x0, x0, #0x3f",
+                "cmp x0, #{hdr_map}",
+                "b.ne 9f",
+                "ldur x15, [x1, #{meta_off}]",
+                "and x0, x15, #{kind_mask}",
+                "cmp x0, #{kind_flat}",
+                "b.ne 9f",
+                // key_bytes = n * 8; empty flat map cannot hit
+                "lsr x15, x15, #{size_shift}",
+                "lsl x15, x15, #3",
+                "cbz x15, 9f",
+                // young-gen heap check: total_bytes = 2*key_bytes + 16
+                "lsl x16, x15, #1",
+                "add x16, x16, #16",
+                "add x17, x26, x16",
+                "ldr x0, [x28, #{heap_limit}]",
+                "cmp x17, x0",
+                "b.hi 9f",
+                // scan keys[0..n]
+                "add x17, x1, #{keys_off}",
+                "mov x0, #0",
+                "1:",
+                "ldr x16, [x17, x0]",
+                "cmp x16, x2",
+                "b.eq 2f",
+                "add x0, x0, #8",
+                "cmp x0, x15",
+                "b.lo 1b",
+                "b 9f",
+                "2:",
+                // x0 = &new_map->vals[matched] = old_heap + matched_off + key_bytes + 16
+                "add x0, x26, x0",
+                "add x0, x0, x15",
+                "add x0, x0, #16",
+                // copy total_bytes from x17 - 16 (`map - 2`) to x26
+                "sub x17, x17, #16",
+                "lsl x15, x15, #1",
+                "add x15, x15, #16",
+                "3:",
+                "ldr x16, [x17], #8",
+                "str x16, [x26], #8",
+                "subs x15, x15, #8",
+                "b.ne 3b",
+                // overwrite matched value slot with val (x3)
+                "str x3, [x0]",
+                // recover old_heap + TAG_PRIMARY_BOXED = x26 - x17 + x1
+                "sub x0, x26, x17",
+                "add x0, x0, x1",
+                "ret",
+                "9:",
+                "stp x1, x2, [x28, #{x_regs}]",
+                "str x3, [x28, #{x_regs_2}]",
+                "mov x0, #{slow_sentinel}",
+                "ret",
+                primary_mask = const abi::TAG_PRIMARY_MASK as i32,
+                primary_immed = const abi::TAG_PRIMARY_IMMED as i32,
+                primary_boxed = const abi::TAG_PRIMARY_BOXED as i32,
+                hdr_map = const beamc_core::abi_names::native_thunk::FLATMAP_HDR_SUBTAG,
+                meta_off = const (beamc_core::abi_names::term_layout::MAP_META * 8) as i32
+                    - abi::TAG_PRIMARY_BOXED as i32,
+                keys_off = const ((beamc_core::abi_names::term_layout::MAP_META + 1) * 8) as i32
+                    - abi::TAG_PRIMARY_BOXED as i32,
+                kind_mask = const (beamc_core::abi_names::term_layout::MAP_KIND_MASK
+                    << abi::SMALL_SHIFT) as i32,
+                kind_flat = const (beamc_core::abi_names::term_layout::MAP_KIND_FLAT
+                    << abi::SMALL_SHIFT) as i32,
+                size_shift = const (beamc_core::abi_names::term_layout::MAP_KIND_SHIFT
+                    + abi::SMALL_SHIFT as u8),
+                heap_limit = const abi::CTX_OFF_HEAP_LIMIT,
+                x_regs = const abi::CTX_OFF_X_REGS,
+                x_regs_2 = const (abi::CTX_OFF_X_REGS + 16),
+                slow_sentinel = const beamc_core::abi_names::native_thunk::FLATMAP_SLOW as i32,
+            );
+        }
+    };
+    (@callee $name:ident, map::flatmap_get1_thunk) => {
+        /// Process-stack fast path for single-key flat-map lookups (`MapGetElements`,
+        /// `HasMapFields`, and `erlang:is_map_key/2`).
+        ///
+        /// Inputs: `map` (`rsi`/`x1`), `key` (`rdx`/`x2`).
+        /// Returns in `rax`/`x0`:
+        /// - matched value `Eterm` on hit (always has primary tag 1, 2, or 3);
+        /// - `FLATMAP_GET_MISS` (`4`) on definite miss (empty flat map, or immediate
+        ///   non-pid/non-port key not present in the flat map);
+        /// - `FLATMAP_SLOW` (`0`) when slow-path dispatch is required (non-map,
+        ///   HAMT, non-immediate key, or local pid/port miss).
+        ///
+        /// Preserves `rsi`/`rdx` (`x1`/`x2`) and all other caller registers outside
+        /// `{rax, r10, r11}` (`{x0, x15, x16, x17}`).
+        ///
+        /// # Safety
+        /// Requires valid tagged `map` and `key` operands.
+        #[unsafe(naked)]
+        #[no_mangle]
+        pub unsafe extern "C" fn $name() {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                ".p2align 6",
+                "mov eax, esi",
+                "and eax, {primary_mask}",
+                "cmp eax, {primary_boxed}",
+                "jne 8f",
+                "mov rax, [rsi - {primary_boxed}]",
+                "and eax, 0x3f",
+                "cmp eax, {hdr_map}",
+                "jne 8f",
+                "mov r10, [rsi + {meta_off}]",
+                "mov eax, r10d",
+                "and eax, {kind_mask}",
+                "cmp eax, {kind_flat}",
+                "jne 8f",
+                "shr r10, {size_shift}",
+                "shl r10, 3",
+                "test r10, r10",
+                "jz 7f",
+                "mov eax, edx",
+                "and eax, {primary_mask}",
+                "cmp eax, {primary_immed}",
+                "jne 8f",
+                "lea r11, [rsi + {keys_off}]",
+                "xor eax, eax",
+                "1:",
+                "cmp [r11 + rax], rdx",
+                "je 2f",
+                "add rax, 8",
+                "cmp rax, r10",
+                "jb 1b",
+                // Local pid and port keys can compare equal to boxed identifiers.
+                "mov eax, edx",
+                "and eax, {immed2_mask}",
+                "cmp eax, {tag_pid}",
+                "je 8f",
+                "cmp eax, {tag_port}",
+                "je 8f",
+                "7:",
+                "mov eax, {miss_sentinel}",
+                "ret",
+                "2:",
+                "add rax, r10",
+                "mov rax, [r11 + rax]",
+                "ret",
+                "8:",
+                "mov [r15 + {x_regs}], rsi",
+                "mov [r15 + {x_regs} + 8], rdx",
+                "mov eax, {slow_sentinel}",
+                "ret",
+                primary_mask = const abi::TAG_PRIMARY_MASK as i32,
+                primary_immed = const abi::TAG_PRIMARY_IMMED as i32,
+                primary_boxed = const abi::TAG_PRIMARY_BOXED as i32,
+                hdr_map = const beamc_core::abi_names::native_thunk::FLATMAP_HDR_SUBTAG,
+                meta_off = const (beamc_core::abi_names::term_layout::MAP_META * 8) as i32
+                    - abi::TAG_PRIMARY_BOXED as i32,
+                keys_off = const ((beamc_core::abi_names::term_layout::MAP_META + 1) * 8) as i32
+                    - abi::TAG_PRIMARY_BOXED as i32,
+                kind_mask = const (beamc_core::abi_names::term_layout::MAP_KIND_MASK
+                    << abi::SMALL_SHIFT) as i32,
+                kind_flat = const (beamc_core::abi_names::term_layout::MAP_KIND_FLAT
+                    << abi::SMALL_SHIFT) as i32,
+                size_shift = const (beamc_core::abi_names::term_layout::MAP_KIND_SHIFT
+                    + abi::SMALL_SHIFT as u8),
+                immed2_mask = const abi::TAG_IMMED2_MASK as i32,
+                tag_pid = const abi::TAG_PID as i32,
+                tag_port = const abi::TAG_PORT as i32,
+                x_regs = const abi::CTX_OFF_X_REGS,
+                miss_sentinel = const beamc_core::abi_names::native_thunk::FLATMAP_GET_MISS as i32,
+                slow_sentinel = const beamc_core::abi_names::native_thunk::FLATMAP_SLOW as i32,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                ".p2align 6",
+                "and x0, x1, #{primary_mask}",
+                "cmp x0, #{primary_boxed}",
+                "b.ne 8f",
+                "ldur x0, [x1, #-{primary_boxed}]",
+                "and x0, x0, #0x3f",
+                "cmp x0, #{hdr_map}",
+                "b.ne 8f",
+                "ldur x15, [x1, #{meta_off}]",
+                "and x0, x15, #{kind_mask}",
+                "cmp x0, #{kind_flat}",
+                "b.ne 8f",
+                "lsr x15, x15, #{size_shift}",
+                "lsl x15, x15, #3",
+                "cbz x15, 7f",
+                "and x0, x2, #{primary_mask}",
+                "cmp x0, #{primary_immed}",
+                "b.ne 8f",
+                "add x17, x1, #{keys_off}",
+                "mov x0, #0",
+                "1:",
+                "ldr x16, [x17, x0]",
+                "cmp x16, x2",
+                "b.eq 2f",
+                "add x0, x0, #8",
+                "cmp x0, x15",
+                "b.lo 1b",
+                // Local pid and port keys can compare equal to boxed identifiers.
+                "and x0, x2, #{immed2_mask}",
+                "cmp x0, #{tag_pid}",
+                "b.eq 8f",
+                "cmp x0, #{tag_port}",
+                "b.eq 8f",
+                "7:",
+                "mov x0, #{miss_sentinel}",
+                "ret",
+                "2:",
+                "add x0, x0, x15",
+                "ldr x0, [x17, x0]",
+                "ret",
+                "8:",
+                "stp x1, x2, [x28, #{x_regs}]",
+                "mov x0, #{slow_sentinel}",
+                "ret",
+                primary_mask = const abi::TAG_PRIMARY_MASK as i32,
+                primary_immed = const abi::TAG_PRIMARY_IMMED as i32,
+                primary_boxed = const abi::TAG_PRIMARY_BOXED as i32,
+                hdr_map = const beamc_core::abi_names::native_thunk::FLATMAP_HDR_SUBTAG,
+                meta_off = const (beamc_core::abi_names::term_layout::MAP_META * 8) as i32
+                    - abi::TAG_PRIMARY_BOXED as i32,
+                keys_off = const ((beamc_core::abi_names::term_layout::MAP_META + 1) * 8) as i32
+                    - abi::TAG_PRIMARY_BOXED as i32,
+                kind_mask = const (beamc_core::abi_names::term_layout::MAP_KIND_MASK
+                    << abi::SMALL_SHIFT) as i32,
+                kind_flat = const (beamc_core::abi_names::term_layout::MAP_KIND_FLAT
+                    << abi::SMALL_SHIFT) as i32,
+                size_shift = const (beamc_core::abi_names::term_layout::MAP_KIND_SHIFT
+                    + abi::SMALL_SHIFT as u8),
+                immed2_mask = const abi::TAG_IMMED2_MASK as i32,
+                tag_pid = const abi::TAG_PID as i32,
+                tag_port = const abi::TAG_PORT as i32,
+                x_regs = const abi::CTX_OFF_X_REGS,
+                miss_sentinel = const beamc_core::abi_names::native_thunk::FLATMAP_GET_MISS as i32,
+                slow_sentinel = const beamc_core::abi_names::native_thunk::FLATMAP_SLOW as i32,
+            );
+        }
+    };
     (@callee $name:ident, exports::beamrt_recv_peek) => {
         compiled_thunks!(@os_body [] recv_peek_on_os, crate::exports::recv_peek_impl);
 
@@ -2595,5 +2947,211 @@ mod tests {
                 assert_eq!(observed.fp, expected.fp, "FP sentinels (d0..d7, d16..d29) clobbered");
             }
         }
+    }
+
+    #[test]
+    fn flatmap_thunks_preserve_registers_and_semantics() {
+        use crate::term::Eterm;
+        use beamc_core::abi_names::native_thunk::{FLATMAP_GET_MISS, FLATMAP_SLOW};
+
+        let mut frag = crate::heap::HeapFrag::new();
+        let k1 = Eterm::small(1);
+        let k2 = Eterm::small(2);
+        let k_miss = Eterm::small(99);
+        let v1 = Eterm::small(10);
+        let v2 = Eterm::small(20);
+        let v_new = Eterm::small(777);
+        let map_term = crate::map::from_pairs(&mut frag, &[(k1, v1), (k2, v2)]).0;
+        let empty_map = crate::map::from_pairs(&mut frag, &[]).0;
+        let (k1, k2, k_miss, v1, v2, v_new) = (k1.0, k2.0, k_miss.0, v1.0, v2.0, v_new.0);
+        let mut young = [0u64; 128];
+        let mut ctx: ProcessCtx = unsafe { core::mem::zeroed() };
+        ctx.heap_top = young.as_mut_ptr();
+        ctx.heap_limit = unsafe { young.as_mut_ptr().add(young.len()) };
+
+        #[repr(C)]
+        struct PutArgs {
+            ctx: u64,
+            map: u64,
+            key: u64,
+            val: u64,
+            out_regs: u64,
+            out_heap: u64,
+        }
+
+        let run_put = |ctx: &mut ProcessCtx, map: u64, key: u64, val: u64| -> (u64, *mut u64) {
+            let mut saved = [0u64; 5]; // rsi, rdx, rcx, r8, r9 (x86) or x1, x2, x3, x4, x5 (a64)
+            let mut out_heap = 0u64;
+            let args = PutArgs {
+                ctx: ctx as *mut ProcessCtx as u64,
+                map,
+                key,
+                val,
+                out_regs: saved.as_mut_ptr() as u64,
+                out_heap: &mut out_heap as *mut u64 as u64,
+            };
+            let ret: u64;
+            #[cfg(target_arch = "x86_64")]
+            unsafe {
+                core::arch::asm!(
+                    "push r13",
+                    "push r14",
+                    "push r15",
+                    "mov r15, [rax + 0]",
+                    "mov r13, [r15 + {heap}]",
+                    "mov r14, 0x1122334455667788",
+                    "mov rsi, [rax + 8]",
+                    "mov rdx, [rax + 16]",
+                    "mov rcx, [rax + 24]",
+                    "mov r8,  0x0102030405060708",
+                    "mov r9,  0x1112131415161718",
+                    "push rax",
+                    "call {thunk}",
+                    "pop r11",
+                    "mov r10, [r11 + 32]",
+                    "mov [r10 + 0], rsi",
+                    "mov [r10 + 8], rdx",
+                    "mov [r10 + 16], rcx",
+                    "mov [r10 + 24], r8",
+                    "mov [r10 + 32], r9",
+                    "mov r10, [r11 + 40]",
+                    "mov [r10], r13",
+                    "pop r15",
+                    "pop r14",
+                    "pop r13",
+                    in("rax") (&args as *const PutArgs),
+                    heap = const abi::CTX_OFF_HEAP_TOP,
+                    thunk = sym beamrt_flatmap_put1_thunk,
+                    lateout("rax") ret,
+                    out("rdi") _, out("rsi") _, out("rdx") _, out("rcx") _,
+                    out("r8") _, out("r9") _, out("r10") _, out("r11") _,
+                );
+            }
+            #[cfg(target_arch = "aarch64")]
+            unsafe {
+                core::arch::asm!(
+                    "stp x26, x27, [sp, #-32]!",
+                    "stp x28, x19, [sp, #16]",
+                    "mov x19, x0",
+                    "ldr x28, [x19, #0]",
+                    "ldr x26, [x28, #{heap}]",
+                    "ldr x1, [x19, #8]",
+                    "ldr x2, [x19, #16]",
+                    "ldr x3, [x19, #24]",
+                    "mov x4, #0x1234",
+                    "mov x5, #0x5678",
+                    "bl {thunk}",
+                    "ldr x15, [x19, #32]",
+                    "str x1, [x15, #0]",
+                    "str x2, [x15, #8]",
+                    "str x3, [x15, #16]",
+                    "str x4, [x15, #24]",
+                    "str x5, [x15, #32]",
+                    "ldr x15, [x19, #40]",
+                    "str x26, [x15]",
+                    "ldp x28, x19, [sp, #16]",
+                    "ldp x26, x27, [sp], #32",
+                    in("x0") (&args as *const PutArgs),
+                    heap = const abi::CTX_OFF_HEAP_TOP,
+                    thunk = sym beamrt_flatmap_put1_thunk,
+                    lateout("x0") ret,
+                    out("x1") _, out("x2") _, out("x3") _, out("x4") _, out("x5") _,
+                    out("x15") _, out("x16") _, out("x17") _, out("x30") _,
+                );
+            }
+            assert_eq!(saved[0], map, "map arg register clobbered");
+            assert_eq!(saved[1], key, "key arg register clobbered");
+            assert_eq!(saved[2], val, "val arg register clobbered");
+            #[cfg(target_arch = "x86_64")]
+            {
+                assert_eq!(saved[3], 0x0102030405060708, "r8 clobbered");
+                assert_eq!(saved[4], 0x1112131415161718, "r9 clobbered");
+            }
+            #[cfg(target_arch = "aarch64")]
+            {
+                assert_eq!(saved[3], 0x1234, "x4 clobbered");
+                assert_eq!(saved[4], 0x5678, "x5 clobbered");
+            }
+            (ret, out_heap as *mut u64)
+        };
+
+        let run_get = |ctx: &mut ProcessCtx, map: u64, key: u64| -> u64 {
+            let mut saved = [0u64; 2];
+            let ret: u64;
+            let ctx_ptr = ctx as *mut ProcessCtx;
+            #[cfg(target_arch = "x86_64")]
+            unsafe {
+                core::arch::asm!(
+                    "push r15",
+                    "mov r15, rdi",
+                    "call {thunk}",
+                    "pop r15",
+                    in("rdi") ctx_ptr,
+                    in("rsi") map,
+                    in("rdx") key,
+                    thunk = sym beamrt_flatmap_get1_thunk,
+                    lateout("rax") ret,
+                    lateout("rsi") saved[0],
+                    lateout("rdx") saved[1],
+                    out("r10") _, out("r11") _,
+                );
+            }
+            #[cfg(target_arch = "aarch64")]
+            unsafe {
+                core::arch::asm!(
+                    "str x28, [sp, #-16]!",
+                    "mov x28, x0",
+                    "bl {thunk}",
+                    "ldr x28, [sp], #16",
+                    in("x0") ctx_ptr,
+                    in("x1") map,
+                    in("x2") key,
+                    thunk = sym beamrt_flatmap_get1_thunk,
+                    lateout("x0") ret,
+                    lateout("x1") saved[0],
+                    lateout("x2") saved[1],
+                    out("x15") _, out("x16") _, out("x17") _, out("x30") _,
+                );
+            }
+            assert_eq!(saved[0], map, "get1 map arg clobbered");
+            assert_eq!(saved[1], key, "get1 key arg clobbered");
+            ret
+        };
+
+        // 1. FlatMapGet1: hit, definite miss, empty map, pid miss -> slow, non-map -> slow
+        assert_eq!(run_get(&mut ctx, map_term, k1), v1);
+        assert_eq!(run_get(&mut ctx, map_term, k2), v2);
+        assert_eq!(run_get(&mut ctx, map_term, k_miss), FLATMAP_GET_MISS);
+        assert_eq!(run_get(&mut ctx, empty_map, k1), FLATMAP_GET_MISS);
+        assert_eq!(run_get(&mut ctx, map_term, abi::TAG_PID), FLATMAP_SLOW);
+        assert_eq!(ctx.x_regs[0], map_term);
+        assert_eq!(ctx.x_regs[1], abi::TAG_PID);
+        assert_eq!(run_get(&mut ctx, k1, k1), FLATMAP_SLOW);
+        assert_eq!(ctx.x_regs[0], k1);
+        assert_eq!(ctx.x_regs[1], k1);
+
+        // 2. FlatMapPut1: hit updates value and advances heap_top by 6 words
+        let before_heap = ctx.heap_top;
+        let (new_map, after_heap) = run_put(&mut ctx, map_term, k2, v_new);
+        assert_eq!(new_map, Eterm::make_boxed(before_heap).0);
+        assert_eq!(after_heap, unsafe { before_heap.add(6) });
+        assert_eq!(run_get(&mut ctx, new_map, k1), v1);
+        assert_eq!(run_get(&mut ctx, new_map, k2), v_new);
+        assert_eq!(run_get(&mut ctx, map_term, k2), v2); // original map untouched
+
+        // 3. FlatMapPut1: miss / empty / non-map / heap-full return FLATMAP_SLOW, stage x_regs[0..3], and leave heap_top untouched
+        ctx.heap_top = after_heap;
+        let (r_miss, h_miss) = run_put(&mut ctx, map_term, k_miss, v_new);
+        assert_eq!(r_miss, FLATMAP_SLOW);
+        assert_eq!(h_miss, after_heap);
+        assert_eq!([ctx.x_regs[0], ctx.x_regs[1], ctx.x_regs[2]], [map_term, k_miss, v_new]);
+        let (r_empty, h_empty) = run_put(&mut ctx, empty_map, k1, v_new);
+        assert_eq!(r_empty, FLATMAP_SLOW);
+        assert_eq!(h_empty, after_heap);
+        ctx.heap_limit = unsafe { after_heap.add(4) }; // < 6 words needed
+        let (r_full, h_full) = run_put(&mut ctx, map_term, k1, v_new);
+        assert_eq!(r_full, FLATMAP_SLOW);
+        assert_eq!(h_full, after_heap);
+        assert_eq!([ctx.x_regs[0], ctx.x_regs[1], ctx.x_regs[2]], [map_term, k1, v_new]);
     }
 }

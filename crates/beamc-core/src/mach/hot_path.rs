@@ -665,6 +665,11 @@ pub(super) fn sel_prim_fallback(
     {
         return Ok(());
     }
+    if matches!(op, PrimOp::MapPutAssoc | PrimOp::MapPutExact)
+        && super::flatmap::select_put(s, op, dsts, args, fail)?
+    {
+        return Ok(());
+    }
     if record_update::select(s, dsts, op, args, fail)? {
         return Ok(());
     }

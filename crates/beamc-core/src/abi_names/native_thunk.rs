@@ -28,6 +28,8 @@ macro_rules! native_thunks {
             @native
             CallBifDirect => beamrt_call_bif_direct, bif_fast::call_direct;
             RecvNext => beamrt_recv_next_thunk, exports::beamrt_recv_next;
+            FlatMapPut1 => beamrt_flatmap_put1_thunk, map::flatmap_put1_thunk;
+            FlatMapGet1 => beamrt_flatmap_get1_thunk, map::flatmap_get1_thunk;
         }
     };
 }
@@ -74,3 +76,12 @@ pub const X86_GROW_FRAME: u8 = 10;
 /// Frame size and incoming link register in available AArch64 prologue scratch registers.
 pub const A64_GROW_FRAME: u8 = 9;
 pub const A64_GROW_LINK: u8 = 10;
+
+/// Sentinels returned by `beamrt_flatmap_{put1,get1}_thunk` (primary tag `0x0`,
+/// reserved for headers, so no valid Erlang term can collide with them):
+/// - `FLATMAP_SLOW` (`0`): fall back to the runtime slow path (also enables `cbz` on AArch64).
+/// - `FLATMAP_GET_MISS` (`4`): definite key miss in a flat map.
+pub const FLATMAP_SLOW: u64 = 0;
+pub const FLATMAP_GET_MISS: u64 = 4;
+/// Canonical boxed header subtag for maps, re-exported for process-stack flat-map thunks.
+pub const FLATMAP_HDR_SUBTAG: i32 = crate::abi::HDR_MAP as i32;
