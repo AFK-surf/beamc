@@ -80,4 +80,5 @@ import BeamcProofs.Opt.Extracted.MergeBlocks
 import BeamcProofs.Opt.Extracted.ForwardRewrite
 import BeamcProofs.Opt.Extracted.RematConsts
 import BeamcProofs.Opt.Extracted.SinkSimulation
+import BeamcProofs.Opt.Extracted.UnrollSimulation
 import BeamcProofs.Opt.FullPassSound

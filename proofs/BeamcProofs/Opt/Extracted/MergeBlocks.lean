@@ -16,7 +16,7 @@ private theorem clone_vec {α : Type} (inst : core.clone.Clone α)
   change Std.bind (Slice.clone inst.clone v.slice) _ = _
   rw [copied, bind_ok]
 
-private theorem clone_vals (v : alloc.vec.Vec ssa.ValId) :
+theorem clone_vals (v : alloc.vec.Vec ssa.ValId) :
     alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone v = ok v :=
   clone_vec _ (fun _ => rfl) v
 
@@ -26,7 +26,7 @@ private theorem clone_switch_row (row : ssa.SwitchCase) :
   simp [ssa.SwitchCase.Insts.CoreCloneClone.clone, ssa.BlockId.Insts.CoreCloneClone.clone,
     ssa.SwitchKey.Insts.CoreCloneClone.clone, clone_vals, bind_ok]
 
-private theorem clone_term (term : ssa.SsaTerm) :
+theorem clone_term (term : ssa.SsaTerm) :
     ssa.SsaTerm.Insts.CoreCloneClone.clone term = ok term := by
   have casesCopy := clone_vec ssa.SwitchCase.Insts.CoreCloneClone clone_switch_row
   cases term <;> simp [ssa.SsaTerm.Insts.CoreCloneClone.clone,
@@ -70,6 +70,13 @@ theorem clone_instr (instr : ssa.SsaInstr) :
     ssa.FuncId.Insts.CoreCloneClone.clone, clone_prim, clone_vals,
     core.clone.impls.CloneU64.clone, core.clone.impls.CloneU32.clone,
     core.clone.impls.CloneI64.clone, core.clone.impls.CloneBool.clone, blocks, vals, lift, bind_ok]
+
+theorem clone_block (block : ssa.SsaBlock) :
+    ssa.SsaBlock.Insts.CoreCloneClone.clone block = ok block := by
+  have copiedInstrs := clone_vec ssa.SsaInstr.Insts.CoreCloneClone clone_instr
+  cases block
+  simp [ssa.SsaBlock.Insts.CoreCloneClone.clone, ssa.BlockId.Insts.CoreCloneClone.clone,
+    clone_vals, copiedInstrs, clone_term, bind_ok]
 
 private abbrev Blocks := alloc.vec.Vec ssa.SsaBlock
 
