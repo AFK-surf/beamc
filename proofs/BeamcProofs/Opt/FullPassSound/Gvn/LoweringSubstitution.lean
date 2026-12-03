@@ -119,13 +119,21 @@ private theorem direct_call_substitution (f : ssa.SsaFunction) (entry : List ssa
           some (Term.callWorker pc reps ((args.val.map (operand entry)).map (aliasesOperand entry aliases)) mode)
         rw [reads]
 
+/-- CoreSSA result and operand types actually consulted by the reference bridge. -/
+def referenceTypeReads : ssa.SsaInstr → List ssa.ValId
+  | .ConstSmall dst _ | .ConstLiteral dst _ | .ConstFloatBits dst _ => [dst]
+  | .Add dst _ _ _ | .Sub dst _ _ _ | .Mul dst _ _ _ => [dst]
+  | .IntDiv dst lhs rhs _ | .IntRem dst lhs rhs _ => [dst, lhs, rhs]
+  | .CmpEq dst lhs rhs | .CmpLt dst lhs rhs => [dst, lhs, rhs]
+  | _ => []
+
 /-- Concrete operand retargeting commutes with reference instruction
 lowering, including the checks on operand representations. -/
-theorem lower_instruction_substitution {f : ssa.SsaFunction} {base : Nat}
+theorem lower_instruction_substitution_for_reads {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : Link} {aliases : Slice ssa.ValId}
     {source rewritten : ssa.SsaInstr}
     (rewrite : opt.ir.instr_subst_uses source aliases = ok rewritten)
-    (typed : ∀ {old new : ssa.ValId}, opt.ir.r old aliases = ok new →
+    (typed : ∀ {old new : ssa.ValId}, opt.ir.r old aliases = ok new → old ∈ referenceTypeReads source →
       f.val_types.val[old.val]? = f.val_types.val[new.val]?) :
     Extracted.CoreToFullSsa.instr f base entry rewritten link =
       (Extracted.CoreToFullSsa.instr f base entry source link).map
@@ -136,11 +144,15 @@ theorem lower_instruction_substitution {f : ssa.SsaFunction} {base : Nat}
   have many {old new : Slice ssa.ValId} (changeOperands : opt.ir.r_all old aliases = ok new) :
       (old.val.map (operand entry)).map (aliasesOperand entry aliases) = new.val.map (operand entry) :=
     production_reference_operand_list changeOperands
-  have rawType {old new : ssa.ValId} (changed : opt.ir.r old aliases = ok new) :
+  have valueType {old new : ssa.ValId} (changed : opt.ir.r old aliases = ok new)
+      (used : old ∈ referenceTypeReads source) : valueTypeImpl f new = valueTypeImpl f old :=
+    (typed changed used).symm
+  have rawType {old new : ssa.ValId} (changed : opt.ir.r old aliases = ok new)
+      (used : old ∈ referenceTypeReads source) :
       isI64Impl f new = isI64Impl f old := by
     change (match valueTypeImpl f new with | some .I64 => true | _ => false) =
       (match valueTypeImpl f old with | some .I64 => true | _ => false)
-    rw [show valueTypeImpl f new = valueTypeImpl f old from (typed changed).symm]
+    rw [valueType changed used]
   cases source <;>
     simp only [opt.ir.instr_subst_uses, lift, alloc.vec.Vec.deref_mut, bind_ok, bind_eq_ok] at rewrite
   case' RecvWait timeout destination =>
@@ -155,7 +167,7 @@ theorem lower_instruction_substitution {f : ssa.SsaFunction} {base : Nat}
         first
         | have retargeted := one changed
           have kind := rawType changed
-          have value : valueTypeImpl f _ = valueTypeImpl f _ := (typed changed).symm
+          have value := valueType changed
         | have retargeted := many changed
           have width := congrArg List.length (production_operand_list_replacement changed)
           simp only [List.length_map] at width
@@ -177,6 +189,8 @@ theorem lower_instruction_substitution {f : ssa.SsaFunction} {base : Nat}
     | some _ => rfl
   all_goals try rfl
   all_goals simp only [Extracted.CoreToFullSsa.instr]
+  all_goals simp_all (config := {failIfUnchanged := false}) only [referenceTypeReads, List.mem_cons,
+    List.not_mem_nil, or_false, true_or, or_true, eq_self, true_implies]
   all_goals
     simpPrivate BeamcProofs.Opt.Extracted.CoreToFullSsa BeamcProofs.Opt.Extracted.CoreToFullSsa arith
     simpPrivate BeamcProofs.Opt.Extracted.CoreToFullSsa BeamcProofs.Opt.Extracted.CoreToFullSsa divide
@@ -222,6 +236,17 @@ theorem lower_instruction_substitution {f : ssa.SsaFunction} {base : Nat}
     cases selected <;> simp_all (config := {failIfUnchanged := false}) only [Option.map_some,
       Option.map_none, rewrite_ordinary_operation, List.map_cons, List.map_nil, rewriteReferenceOperand]
 
+
+theorem lower_instruction_substitution {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : Link} {aliases : Slice ssa.ValId}
+    {source rewritten : ssa.SsaInstr}
+    (rewrite : opt.ir.instr_subst_uses source aliases = ok rewritten)
+    (typed : ∀ {old new : ssa.ValId}, opt.ir.r old aliases = ok new →
+      f.val_types.val[old.val]? = f.val_types.val[new.val]?) :
+    Extracted.CoreToFullSsa.instr f base entry rewritten link =
+      (Extracted.CoreToFullSsa.instr f base entry source link).map
+        (rewriteBlock id (aliasesOperand entry aliases)) :=
+  lower_instruction_substitution_for_reads rewrite (fun changed _ => typed changed)
 
 private theorem bind_option_map (value : Option α) (f : α → β) (cont : β → Option γ) :
     (do let a ← value.map f; cont a : Option γ) =
@@ -505,14 +530,6 @@ private theorem ReferenceLinkRelocation.make_fun {layout : PcLayout} {source tar
         split
         · simp only [Option.map_some, relocate_operation, Option.map_none]
         · rfl
-
-/-- CoreSSA result and operand types actually consulted by the reference bridge. -/
-def referenceTypeReads : ssa.SsaInstr → List ssa.ValId
-  | .ConstSmall dst _ | .ConstLiteral dst _ | .ConstFloatBits dst _ => [dst]
-  | .Add dst _ _ _ | .Sub dst _ _ _ | .Mul dst _ _ _ => [dst]
-  | .IntDiv dst lhs rhs _ | .IntRem dst lhs rhs _ => [dst, lhs, rhs]
-  | .CmpEq dst lhs rhs | .CmpLt dst lhs rhs => [dst, lhs, rhs]
-  | _ => []
 
 /-- Change the selected side destination, preserving the opcode and operands. -/
 def mapInstructionExits (move : ssa.BlockId → ssa.BlockId) : ssa.SsaInstr → ssa.SsaInstr

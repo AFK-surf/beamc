@@ -10,7 +10,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted
 open Extracted.CoreToFullSsa (blockPc blockPc_pos programLink)
-open Gvn (ReferenceFunctionCode ReferenceExternalEntries ReferenceLinkRelocation)
+open Gvn (ReferenceFunctionCode ReferenceExternalEntries ReferenceLinkRelocation ReferenceRun)
 
 variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts.Facts}
   {run : PeepholeExecution input output fi initial final}
@@ -106,6 +106,22 @@ theorem LinkedPeephole.reached_row {coordinates : PeepholeCoordinates run}
   subst reached
   exact Gvn.production_block_rpo_complete (Gvn.production_cfg_rpo run.built)
     (Gvn.production_cfg_arrays run.built).1 seen
+
+theorem LinkedPeephole.visited_chunk (linked : LinkedPeephole run coordinates source target external)
+    {runtime : Runtime World} {state : State World} {process : Process World} {args : List FullVal}
+    (history : ReferenceRun linked.original.cfg runtime source process args state.stack state)
+    {row : U32} {column : Nat} {block : ssa.SsaBlock} {chunk : List ssa.SsaInstr}
+    (fits : run.original.blocks.val.length < 2 ^ 32)
+    (rowAt : run.original.blocks.val[row.val]? = some block) (columnAt : column ≤ block.instrs.val.length)
+    (piece : (coordinates.chunks row.val)[column]? = some chunk)
+    (pc : state.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column) :
+    ∃ start, PeepholeRowEntry run row start ∧
+      PeepholeChunkAt input.literals.deref fi block.instrs 0#usize start column
+      (((coordinates.chunks row.val).take column).flatten) chunk := by
+  let point : Licm.SourcePoint run.original := ⟨row, block, rowAt, column, columnAt⟩
+  have visit := linked.reached_row history fits (point := point) pc.symm
+  obtain ⟨start, entry, scanned⟩ := (coordinates.row rowAt).visited row rfl visit
+  exact ⟨start, entry, scanned piece⟩
 
 theorem LinkedPeephole.emitted_reference_code {coordinates : PeepholeCoordinates run}
     (linked : LinkedPeephole run coordinates source target external) {row column offset : Nat}

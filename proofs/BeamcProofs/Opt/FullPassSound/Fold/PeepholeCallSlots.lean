@@ -9,7 +9,7 @@ open BeamcProofs.Ssa (bind_eq_ok push_ok)
 open Spec FullMachine FullSsa Extracted Gvn
 open Extracted.CoreToFullSsa (blockPc)
 
-private theorem call_substitution_retains_opcode {instruction rewritten : ssa.SsaInstr}
+theorem call_substitution_retains_opcode {instruction rewritten : ssa.SsaInstr}
     {aliases : Slice ssa.ValId} (saves : Licm.SavingCallOpcode instruction)
     (rewrite : opt.ir.instr_subst_uses instruction aliases = ok rewritten) :
     Licm.SavingCallOpcode rewritten := by
@@ -28,6 +28,17 @@ private theorem call_substitution_retains_opcode {instruction rewritten : ssa.Ss
         rw [bind_eq_ok] at rewrite
     cases Result.ok_injective rewrite
     exact True.intro
+
+theorem saving_call_reads_no_types {instruction : ssa.SsaInstr}
+    (saves : Licm.SavingCallOpcode instruction) : referenceTypeReads instruction = [] := by
+  cases instruction
+  case' CallDirect _ _ _ exit => cases exit
+  case' CallBif _ _ _ _ exit => cases exit
+  case' CallFun _ _ _ exit => cases exit
+  case' CallApply _ _ _ _ exit => cases exit
+  case' Prim _ op _ exit => cases op <;> cases exit
+  all_goals cases saves
+  all_goals rfl
 
 /-- A saving call always emits exactly its scan-time rewrite. -/
 theorem peephole_saving_call {f g : ssa.SsaFunction} {facts facts' : opt.facts.Facts}

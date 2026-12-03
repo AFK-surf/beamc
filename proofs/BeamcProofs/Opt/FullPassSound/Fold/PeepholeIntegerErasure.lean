@@ -15,22 +15,6 @@ variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts
   {run : PeepholeExecution input output fi initial final} {source target : Program}
   {external : Exports} {coordinates : PeepholeCoordinates run} {runtime : Runtime World}
 
-theorem LinkedPeephole.visited_chunk (linked : LinkedPeephole run coordinates source target external)
-    {state : State World} {process : Process World} {args : List FullVal}
-    (history : ReferenceRun linked.original.cfg runtime source process args state.stack state)
-    {row : U32} {column : Nat} {block : ssa.SsaBlock} {chunk : List ssa.SsaInstr}
-    (fits : run.original.blocks.val.length < 2 ^ 32)
-    (rowAt : run.original.blocks.val[row.val]? = some block) (columnAt : column ≤ block.instrs.val.length)
-    (piece : (coordinates.chunks row.val)[column]? = some chunk)
-    (pc : state.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column) :
-    ∃ start, PeepholeRowEntry run row start ∧
-      PeepholeChunkAt input.literals.deref fi block.instrs 0#usize start column
-      (((coordinates.chunks row.val).take column).flatten) chunk := by
-  let point : Licm.SourcePoint run.original := ⟨row, block, rowAt, column, columnAt⟩
-  have visit := linked.reached_row history fits (point := point) pc.symm
-  obtain ⟨start, entry, scanned⟩ := (coordinates.row rowAt).visited row rfl visit
-  exact ⟨start, entry, scanned piece⟩
-
 /-- A real boxed origin determines both register reads in a target
 activation that has executed its defining instruction. -/
 theorem LinkedPeephole.OriginInstruction.box_values

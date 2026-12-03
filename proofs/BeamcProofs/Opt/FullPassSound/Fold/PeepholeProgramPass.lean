@@ -118,6 +118,39 @@ private theorem PeepholeSourceAtChunk.terminator_prefix {linked : LinkedPeephole
       rw [width] at insideChunk
       omega
 
+private def SavingCallAt (linked : LinkedPeephole run coordinates source target external)
+    (s : State World) : Prop :=
+  ∃ (row : U32) (block : ssa.SsaBlock) (column : Nat) (instruction : ssa.SsaInstr) (call : Term) (mode : CallMode),
+    s.currentModule = run.original.mod_atom.val ∧
+    run.original.blocks.val[row.val]? = some block ∧ block.instrs.val[column]? = some instruction ∧
+    s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column ∧
+    CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
+      instruction linked.original.link = some (.control call) ∧ controlCallMode call = some mode
+
+private theorem PeepholeSourceAtChunk.saving_call_prefix {linked : LinkedPeephole run coordinates source target external}
+    {runtime : Runtime World} {s : State World} {count : Nat} (boundary : PeepholeSourceAtChunk linked runtime s count)
+    {row : U32} {block : ssa.SsaBlock} {column : Nat} {instruction : ssa.SsaInstr}
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (pc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
+    (atSource : block.instrs.val[column]? = some instruction) (saving : Licm.SavingCallOpcode instruction) :
+    count = 0 := by
+  rcases boundary with ⟨_, _, zero⟩ | ⟨otherRow, otherBlock, otherColumn, _, otherAt, otherPc, inside, segment⟩
+  · exact zero
+  · let current : Licm.SourcePoint run.original :=
+        ⟨row, block, rowAt, column, (List.getElem?_eq_some_iff.mp atSource).1.le⟩
+    let other : Licm.SourcePoint run.original := ⟨otherRow, otherBlock, otherAt, otherColumn, inside⟩
+    have equal : current = other := Licm.SourcePoint.pc_injective (pc.symm.trans otherPc)
+    have rowEq : row = otherRow := congrArg Licm.SourcePoint.row equal
+    have colEq : column = otherColumn := congrArg Licm.SourcePoint.column equal
+    subst otherRow otherColumn
+    rcases segment with ⟨_, zero⟩ | ⟨first, rest, piece, rfl⟩
+    · exact zero
+    · have chunkStep := coordinates.next_address rowAt piece
+      have callStep := coordinates.saving_call_address rowAt atSource saving
+      rw [callStep] at chunkStep
+      simp only [List.length_cons] at chunkStep
+      omega
+
 /-- The actual target prefix is a sequence of constants ending before
 the chunk's last instruction. Each load runs without a machine input. -/
 def ConstantPrefixAt (run : PeepholeExecution input output fi initial final) (coordinates : PeepholeCoordinates run)
@@ -347,12 +380,23 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
     ErasedOriginReads linked s t row opcode
   arithmeticReads : ∀ {t s count}, PairedPeephole linked runtime s t →
     ∀ code : ArithmeticPrefixCode run coordinates s count, ArithmeticPrefixReads linked runtime t code
+  savingCallSeparation : ∀ {s t : State World} {row : U32} {block : ssa.SsaBlock}
+      {column : Nat} {instruction : ssa.SsaInstr} {call : Term} {mode : CallMode},
+    PairedPeephole linked runtime s t →
+    s.currentModule = run.original.mod_atom.val →
+    run.original.blocks.val[row.val]? = some block → block.instrs.val[column]? = some instruction →
+    s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column →
+    CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
+      instruction linked.original.link = some (.control call) → controlCallMode call = some mode →
+    ∀ id, ReferenceValueInScope linked.original id s.frame.point.pc →
+      CoreToFullSsa.slot linked.original.entry.params.val (replacementId run.resolved id) ∈ (callDestinations mode).getD [] →
+      CoreToFullSsa.slot linked.original.entry.params.val id ∈ (callDestinations mode).getD []
   continuing : ∀ {t s t' trace}, PeepholeAlignedStep linked runtime t s → ProgramReachable runtime target t →
-    ¬ ReturnAt run s → ¬ ReductionAt run s → step runtime target t = .next trace t' →
+    ¬ ReturnAt run s → ¬ ReductionAt run s → ¬ SavingCallAt linked s → step runtime target t = .next trace t' →
     ∃ n earlier s', 0 < n ∧ Segment (step runtime source) s n earlier s' ∧
       PairedPeephole linked runtime s' t' ∧ eraseRuntimeEvents earlier = eraseRuntimeEvents trace
   finished : ∀ {t s trace final}, PeepholeAlignedStep linked runtime t s → ProgramReachable runtime target t →
-    ¬ ReturnAt run s → ¬ ReductionAt run s → step runtime target t = .done trace final →
+    ¬ ReturnAt run s → ¬ ReductionAt run s → ¬ SavingCallAt linked s → step runtime target t = .done trace final →
     ∃ n earlier last s', Segment (step runtime source) s n earlier s' ∧
       step runtime source s' = .done last final ∧ eraseRuntimeEvents (earlier ++ last) = eraseRuntimeEvents trace
 
@@ -404,25 +448,42 @@ private theorem PeepholeReplay.return_matches {linked : LinkedPeephole run coord
   exact paired.replay_return moduleAt rowAt isReturn pc replay.rowsFit replay.verified replay.codeFit
     replay.edgesFit replay.tableFit replay.tableWithin replay.fixedAliases
 
-private theorem PeepholeReplay.return_done {linked : LinkedPeephole run coordinates source target external}
+private theorem PeepholeReplay.saving_call_matches {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} (replay : PeepholeReplay linked runtime) {t s : State World}
-    (aligned : PeepholeAlignedStep linked runtime t s) (returning : ReturnAt run s)
-    {trace : Trace} {exit : Final} (done : step runtime target t = .done trace exit) :
+    (aligned : PeepholeAlignedStep linked runtime t s) (saving : SavingCallAt linked s) :
+    MatchedMachineResult (fun next compared =>
+      ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
+      (step runtime source s) (step runtime target t) := by
+  obtain ⟨row, block, column, instruction, call, mode, moduleAt, rowAt, atSource, pc, lowered, called⟩ := saving
+  obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+  have countAt := boundary.saving_call_prefix rowAt pc atSource (Licm.lowered_saving_call_opcode lowered called)
+  subst count
+  cases ranPrefix
+  exact paired.replay_saving_call moduleAt rowAt atSource pc lowered called replay.verified replay.codeFit
+    replay.rowsFit replay.edgesFit replay.tableFit replay.fixedAliases
+    (replay.savingCallSeparation paired moduleAt rowAt atSource pc lowered called)
+
+private theorem peephole_matched_done {linked : LinkedPeephole run coordinates source target external}
+    {runtime : Runtime World} {t s : State World} {trace : Trace} {exit : Final}
+    (matched : MatchedMachineResult (fun next compared =>
+      ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
+      (step runtime source s) (step runtime target t))
+    (done : step runtime target t = .done trace exit) :
     step runtime source s = .done trace exit := by
-  have matched := replay.return_matches aligned returning
   rw [done] at matched
   generalize step runtime source s = actual at matched ⊢
   cases matched
   rfl
 
-private theorem PeepholeReplay.return_next {linked : LinkedPeephole run coordinates source target external}
-    {runtime : Runtime World} (replay : PeepholeReplay linked runtime) {t s t' : State World}
-    (aligned : PeepholeAlignedStep linked runtime t s) (returning : ReturnAt run s)
-    {trace : Trace} (continued : step runtime target t = .next trace t') :
+private theorem PeepholeAlignedStep.matched_next {linked : LinkedPeephole run coordinates source target external}
+    {runtime : Runtime World} {t s t' : State World} {trace : Trace}
+    (aligned : PeepholeAlignedStep linked runtime t s)
+    (matched : MatchedMachineResult (fun next compared =>
+      ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
+      (step runtime source s) (step runtime target t))
+    (continued : step runtime target t = .next trace t') :
     ∃ s', step runtime source s = .next trace s' ∧ PairedPeephole linked runtime s' t' := by
-  have copy := aligned
-  obtain ⟨_, _, ⟨_, _, reachable, _, _, _⟩, _, _⟩ := copy
-  have matched := replay.return_matches aligned returning
+  obtain ⟨_, _, ⟨_, _, reachable, _, _, _⟩, _, _⟩ := aligned
   rw [continued] at matched
   generalize sourceExec : step runtime source s = actual at matched
   cases matched with
@@ -492,10 +553,14 @@ noncomputable def PeepholeReplay.simulation {linked : LinkedPeephole run coordin
           simpa only [List.append_nil] using Segment.cons sourceStep (Segment.nil _)
         exact ⟨1, trace, s', by decide, path, paired, rfl⟩
       · by_cases isReturn : ReturnAt run atChunk
-        · obtain ⟨resumed, sourceStep, paired⟩ := replay.return_next ready isReturn after
+        · obtain ⟨resumed, sourceStep, paired⟩ := ready.matched_next (replay.return_matches ready isReturn) after
           refine ⟨1, trace, resumed, by decide, ?_, paired, rfl⟩
           simpa only [List.append_nil] using Segment.cons sourceStep (Segment.nil _)
-        · exact replay.continuing ready reached isReturn isReduction after
+        · by_cases saving : SavingCallAt linked atChunk
+          · obtain ⟨resumed, sourceStep, paired⟩ := ready.matched_next (replay.saving_call_matches ready saving) after
+            refine ⟨1, trace, resumed, by decide, ?_, paired, rfl⟩
+            simpa only [List.append_nil] using Segment.cons sourceStep (Segment.nil _)
+          · exact replay.continuing ready reached isReturn isReduction saving after
     obtain ⟨count, earlier, s', positive, segment, pair, same⟩ := continuation
     exact ⟨skipped + count, earlier, s', by omega, prefixPath.append segment,
       replay.reachable_prefix (.next reached after) pair, same⟩
@@ -507,11 +572,14 @@ noncomputable def PeepholeReplay.simulation {linked : LinkedPeephole run coordin
       cases targetStep.symm.trans done
     classical
     by_cases returning : ReturnAt run atChunk
-    · have finish := replay.return_done ready returning done
+    · have finish := peephole_matched_done (replay.return_matches ready returning) done
       exact ⟨skipped, [], trace, atChunk, prefixPath, finish, by simp⟩
-    · obtain ⟨count, earlier, last, s', steps, finish, same⟩ :=
-        replay.finished ready reached returning notReduction done
-      exact ⟨skipped + count, earlier, last, s', prefixPath.append steps, finish, same⟩
+    · by_cases saving : SavingCallAt linked atChunk
+      · have finish := peephole_matched_done (replay.saving_call_matches ready saving) done
+        exact ⟨skipped, [], trace, atChunk, prefixPath, finish, by simp⟩
+      · obtain ⟨count, earlier, last, s', steps, finish, same⟩ :=
+          replay.finished ready reached returning notReduction saving done
+        exact ⟨skipped + count, earlier, last, s', prefixPath.append steps, finish, same⟩
   · intro t s t' trace ready after
     exact (Licm.reference_step_unblocked linked.targetTranslation ready.1 after).elim
 

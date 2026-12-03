@@ -15,6 +15,48 @@ variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts
   {omitted : Nat → Bool} {masks : List (Nat → Bool)}
   {maskAt : Point → Nat → Bool} {post : State World → State World → Prop}
 
+private theorem LinkedPeephole.retained_call_instruction
+    (linked : LinkedPeephole run coordinates source target external)
+    {row column : Nat} {original : ssa.SsaBlock} {instruction staged : ssa.SsaInstr}
+    {snapshot : Slice ssa.ValId}
+    (found : run.original.blocks.val[row]? = some original)
+    (atSource : original.instrs.val[column]? = some instruction)
+    (piece : (coordinates.chunks row)[column]? = some [staged])
+    (scan : opt.ir.instr_subst_uses instruction snapshot = ok staged)
+    (saves : Licm.SavingCallOpcode instruction) :
+    ∃ old,
+      (source.blocks run.original.mod_atom.val)[blockPc run.original run.replacement.referenceBase row + column]? =
+        some old ∧
+      (target.blocks run.original.mod_atom.val)[coordinates.layout run.original.mod_atom.val
+        (blockPc run.original run.replacement.referenceBase row + column)]? =
+        some (rewriteBlock (coordinates.layout run.original.mod_atom.val)
+          (selectedOperandRewrite linked.original.entry.params.val run.resolved (some snapshot)) old) := by
+  obtain ⟨old, oldAt, lowered⟩ := linked.original.instruction_at found atSource
+  obtain ⟨rewritten, compiled, rewrite, newAt, decoded⟩ :=
+    linked.emitted_reference_code found piece (show [staged][0]? = some staged from rfl)
+  have oldTypes := saving_call_reads_no_types saves
+  have stagedTypes := saving_call_reads_no_types (call_substitution_retains_opcode saves scan)
+  have oldNoTypes : ∀ {a b}, opt.ir.r a snapshot = ok b → a ∈ referenceTypeReads instruction →
+      run.updated.val_types.val[a.val]? = run.updated.val_types.val[b.val]? := by
+    intro a b _ used
+    rw [oldTypes] at used
+    exact (List.not_mem_nil used).elim
+  have stagedNoTypes : ∀ {a b}, opt.ir.r a run.resolved = ok b → a ∈ referenceTypeReads staged →
+      run.updated.val_types.val[a.val]? = run.updated.val_types.val[b.val]? := by
+    intro a b _ used
+    rw [stagedTypes] at used
+    exact (List.not_mem_nil used).elim
+  have typed : ∀ id ∈ referenceTypeReads instruction, id.val < run.original.val_types.val.length := by
+    intro id used
+    rw [oldTypes] at used
+    exact (List.not_mem_nil used).elim
+  rw [← linked.updatedLink, lower_instruction_substitution_for_reads rewrite stagedNoTypes,
+    lower_instruction_substitution_for_reads scan oldNoTypes, linked.lower_retained typed lowered] at decoded
+  simp only [Option.map_some, rewriteBlock_comp, Function.comp_id, Function.id_comp] at decoded
+  have moduleEq := congrArg (fun atom : U32 => atom.val) linked.linked.moduleAtom
+  rw [moduleEq, Nat.add_zero, ← coordinates.address found (List.getElem?_eq_some_iff.mp atSource).1.le] at newAt
+  exact ⟨old, oldAt, newAt.trans (congrArg some (Option.some.inj decoded).symm)⟩
+
 /-- Saving calls use a singleton production chunk, so the saved PC points
 to the same relocated continuation even after a preceding expansion. -/
 theorem LinkedPeephole.retained_call_steps
@@ -25,9 +67,6 @@ theorem LinkedPeephole.retained_call_steps
     (instructionAt : block.instrs.val[column]? = some instruction)
     (piece : (coordinates.chunks row)[column]? = some [staged])
     (scan : opt.ir.instr_subst_uses instruction snapshot = ok staged)
-    (types : ∀ id ∈ referenceTypeReads instruction, id.val < run.original.val_types.val.length)
-    (typedAliases : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
-      run.updated.val_types.val[(replacementId run.resolved id).val]?)
     (lowered : instr run.original run.replacement.referenceBase linked.original.entry.params.val
       instruction linked.original.link = some (.control term))
     (call : controlCallMode term = some mode)
@@ -44,7 +83,8 @@ theorem LinkedPeephole.retained_call_steps
     (afterCall : CallPost coordinates.layout omitted masks maskAt (ReferenceEntry input) mode s t post)
     (afterReturn : ∀ values, MatchedMachineResult post (returnValues s values) (returnValues t values)) :
     MatchedMachineResult post (step runtime source s) (step runtime target t) := by
-  obtain ⟨actual, loaded, moved⟩ := linked.retained_instruction rowAt instructionAt piece scan types typedAliases aliases
+  obtain ⟨actual, loaded, moved⟩ := linked.retained_call_instruction rowAt instructionAt piece scan
+    (Licm.lowered_saving_call_opcode lowered call)
   obtain ⟨old, oldAt, compiled⟩ := linked.original.instruction_at rowAt instructionAt
   have exactOld := Option.some.inj (compiled.symm.trans lowered)
   have exactActual := (Option.some.inj (loaded.symm.trans oldAt)).trans exactOld
