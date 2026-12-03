@@ -1,13 +1,13 @@
 //! Share argument setup for AArch64 runtime calls that have constant inputs.
 
-use alloc::string::String;
+use alloc::{format, string::String};
 use alloc::vec::Vec;
 
 use crate::abi_names::native_thunk::NativeThunk;
 use crate::mach::{MachOp, RtSym, A64_REGS};
 use crate::CompileError;
 
-use crate::encode::aarch64::{b, bl, mov_reg, A64Emitter, BRK0};
+use crate::encode::aarch64::{b, bl, mov_reg, stp_off, A64Emitter, BRK0};
 use crate::encode::{enc_err, FuncFixup, FuncLayout, RelocKind, Relocation};
 
 // These markers are local to cached function fragments. Assembly replaces
@@ -15,20 +15,87 @@ use crate::encode::{enc_err, FuncFixup, FuncLayout, RelocKind, Relocation};
 const RAISE: &str = "$beamc.raise.setup.v1";
 const YIELD: &str = "$beamc.yield.setup.v1";
 const GC_ALLOC: &str = "$beamc.gc_alloc.setup.v1";
+const BIF_CMP: &str = "$beamc.bif_cmp.setup.v1";
+// Keep the relocation key bounded. Longer runs can still use the frame-move pool.
+const MAX_SAVES: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Setup {
+struct Saves(u64);
+
+impl Saves {
+    fn take(ops: &[MachOp]) -> (Self, usize) {
+        let mut key = 0;
+        let mut count = 0;
+        for op in ops.iter().take(MAX_SAVES) {
+            let MachOp::Store { src, base, off } = *op else { break };
+            // The island may use IP0 and S0 before reaching the stub. Only
+            // use allocatable GP registers and keep the original frame SP.
+            if base != A64_REGS.sp || !A64_REGS.alloc.contains(&src)
+                || !(0..=504).contains(&off) || off % 8 != 0
+            {
+                break;
+            }
+            let slot = (u64::from(src) + 1) | ((off as u64 / 8) << 5);
+            key |= slot << (16 * count);
+            count += 1;
+        }
+        (Self(key), count)
+    }
+
+    fn emit(self, e: &mut A64Emitter) -> Result<(), CompileError> {
+        let mut pending: Option<(u8, i32)> = None;
+        let mut bits = self.0;
+        while bits != 0 {
+            let slot = bits & u64::from(u16::MAX);
+            bits >>= 16;
+            let raw_reg = (slot & 31) as u8;
+            if raw_reg == 0 || !A64_REGS.alloc.contains(&(raw_reg - 1)) || slot >> 5 > 63 {
+                return Err(enc_err("invalid AArch64 setup-stub frame save"));
+            }
+            let reg = raw_reg - 1;
+            let off = ((slot >> 5) * 8) as i32;
+            if let Some((prev, prev_off)) = pending.take() {
+                if off == prev_off + 8 {
+                    e.w(stp_off(prev, reg, A64_REGS.sp, prev_off));
+                    continue;
+                }
+                if prev_off == off + 8 {
+                    e.w(stp_off(reg, prev, A64_REGS.sp, off));
+                    continue;
+                }
+                e.store(prev, A64_REGS.sp, prev_off);
+            }
+            pending = Some((reg, off));
+        }
+        if let Some((reg, off)) = pending {
+            e.store(reg, A64_REGS.sp, off);
+        }
+        Ok(())
+    }
+}
+
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Tail {
     Raise(u64),
     Yield,
     GcAlloc(u64),
+    BifCmp(u64),
 }
 
-impl Setup {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Setup {
+    tail: Tail,
+    saves: Saves,
+}
+
+impl Tail {
     fn marker(self) -> (&'static str, i64) {
         match self {
             Self::Raise(class) => (RAISE, class as i64),
             Self::Yield => (YIELD, 0),
             Self::GcAlloc(words) => (GC_ALLOC, words as i64),
+            Self::BifCmp(exact) => (BIF_CMP, exact as i64),
         }
     }
 
@@ -43,6 +110,10 @@ impl Setup {
             Self::GcAlloc(words) => {
                 e.mov_imm(A64_REGS.args[1], words);
                 NativeThunk::GcAlloc
+            }
+            Self::BifCmp(exact) => {
+                e.mov_imm(A64_REGS.args[3], exact);
+                NativeThunk::BifCmp
             }
         };
         let symbol = NativeThunk::func_symbol(thunk.func_id())
@@ -61,7 +132,7 @@ impl Setup {
 }
 
 struct Site {
-    setup: Setup,
+    tail: Tail,
     reason: Option<u64>,
     safepoint: u32,
     consumed: usize,
@@ -80,7 +151,7 @@ fn site(ops: &[MachOp]) -> Option<Site> {
             safepoint,
         }, ..] => {
             return Some(Site {
-                setup: Setup::Yield,
+                tail: Tail::Yield,
                 reason: None,
                 safepoint: *safepoint,
                 consumed: 2,
@@ -93,7 +164,19 @@ fn site(ops: &[MachOp]) -> Option<Site> {
             if *dst == A64_REGS.args[1] =>
         {
             return Some(Site {
-                setup: Setup::GcAlloc(*imm),
+                tail: Tail::GcAlloc(*imm),
+                reason: None,
+                safepoint: *safepoint,
+                consumed: 3,
+            });
+        }
+        [MachOp::MovRI { dst, imm }, MachOp::CallRt {
+            sym: RtSym::BifCmp,
+            safepoint,
+        }, ..] if *dst == A64_REGS.args[3] && *imm <= 1 => {
+            // BifCmp is reached from the inline comparison's slow arm.
+            return Some(Site {
+                tail: Tail::BifCmp(*imm),
                 reason: None,
                 safepoint: *safepoint,
                 consumed: 3,
@@ -121,7 +204,7 @@ fn site(ops: &[MachOp]) -> Option<Site> {
     // Keep the return PC at the original caller, which owns the stack map.
     let consumed = 3 + usize::from(reason.is_some());
     Some(Site {
-        setup: Setup::Raise(*class),
+        tail: Tail::Raise(*class),
         reason,
         safepoint: *safepoint,
         consumed,
@@ -134,37 +217,63 @@ pub(in crate::encode) fn emit(
     pcs: &mut [u32],
     ops: &[MachOp],
 ) -> usize {
-    let Some(site) = site(ops) else { return 0 };
+    let (saves, count) = Saves::take(ops);
+    let Some(site) = site(&ops[count..]) else { return 0 };
+    // Raise also occurs as the complete entry block of a function. Keep
+    // frame-save outlining to the selector's explicit runtime slow paths.
+    if count != 0 && matches!(site.tail, Tail::Raise(_)) {
+        return 0;
+    }
     if let Some(reason) = site.reason {
         e.mov_imm(A64_REGS.args[2], reason);
     }
-    let (marker, addend) = site.setup.marker();
+    let (marker, addend) = site.tail.marker();
+    let symbol = if count == 0 { String::from(marker) } else { format!("{marker}.{:x}", saves.0) };
     relocs.push(Relocation {
         offset: e.pos(),
         kind: RelocKind::AArch64Call26,
         addend,
-        symbol: String::from(marker),
+        symbol,
     });
     e.w(bl(0));
     if let Some(slot) = pcs.get_mut(site.safepoint as usize) {
         *slot = e.pos();
     }
-    site.consumed
+    count + site.consumed
 }
 
 fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, CompileError> {
     let mut sites = Vec::new();
     let mut valid = true;
     relocs.retain_mut(|r| {
-        let setup = match r.symbol.as_str() {
-            RAISE => Setup::Raise(r.addend as u64),
-            YIELD => Setup::Yield,
-            GC_ALLOC => Setup::GcAlloc(r.addend as u64),
+        if !r.symbol.starts_with("$beamc.") {
+            return true;
+        }
+        let (marker, suffix) = r.symbol.rsplit_once('.').unwrap_or((&r.symbol, ""));
+        let (marker, suffix) = match r.symbol.as_str() {
+            RAISE | YIELD | GC_ALLOC | BIF_CMP => (r.symbol.as_str(), ""),
+            _ => (marker, suffix),
+        };
+        let tail = match marker {
+            RAISE => Tail::Raise(r.addend as u64),
+            YIELD => Tail::Yield,
+            GC_ALLOC => Tail::GcAlloc(r.addend as u64),
+            BIF_CMP => Tail::BifCmp(r.addend as u64),
             _ => return true,
         };
+        let saves = if suffix.is_empty() {
+            Saves(0)
+        } else if let Ok(bits) = u64::from_str_radix(suffix, 16) {
+            Saves(bits)
+        } else {
+            valid = false;
+            Saves(0)
+        };
         valid &= r.kind == RelocKind::AArch64Call26;
-        valid &= !matches!(setup, Setup::Yield) || r.addend == 0;
-        sites.push((setup, r.offset));
+        valid &= !matches!(tail, Tail::Yield) || r.addend == 0;
+        valid &= !matches!(tail, Tail::BifCmp(_)) || (0..=1).contains(&r.addend);
+        valid &= !matches!(tail, Tail::Raise(_)) || saves.0 == 0;
+        sites.push((Setup { tail, saves }, r.offset));
         false
     });
     if !valid {
@@ -189,12 +298,15 @@ pub(in crate::encode) fn resolve(
             return Err(enc_err("invalid AArch64 setup stub call"));
         }
         if previous != Some(setup) {
-            while !e.pos().is_multiple_of(16) {
-                e.w(BRK0);
+            if setup.saves.0 == 0 {
+                while !e.pos().is_multiple_of(16) {
+                    e.w(BRK0);
+                }
             }
             func = layouts.len() as u32;
             let start = e.pos();
-            setup.emit(e, relocs)?;
+            setup.saves.emit(e)?;
+            setup.tail.emit(e, relocs)?;
             layouts.push(FuncLayout {
                 start,
                 len: e.pos() - start,
@@ -231,6 +343,37 @@ mod tests {
                 safepoint,
             },
         ]
+    }
+
+    #[test]
+    fn save_pair_and_yield_share_one_caller_return_pc() {
+        let mut e = A64Emitter::new();
+        let mut relocs = Vec::new();
+        let mut pcs = [u32::MAX; 2];
+        let mut ops = [
+            MachOp::Store { src: 2, base: A64_REGS.sp, off: 8 },
+            MachOp::Store { src: 3, base: A64_REGS.sp, off: 16 },
+            MachOp::MovRR { dst: A64_REGS.args[0], src: A64_REGS.ctx },
+            MachOp::CallRt { sym: RtSym::Yield, safepoint: 0 },
+        ];
+        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &ops), ops.len());
+        ops[3] = MachOp::CallRt { sym: RtSym::Yield, safepoint: 1 };
+        assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &ops), ops.len());
+        assert_eq!(pcs, [4, 8]);
+
+        let mut layouts = Vec::new();
+        let mut fixups = Vec::new();
+        resolve(&mut e, &mut relocs, &mut fixups, &mut layouts).unwrap();
+        assert_eq!(layouts.len(), 1);
+        assert_eq!(fixups.iter().map(|fixup| (fixup.pos, fixup.func)).collect::<Vec<_>>(),
+                   [(0, 0), (4, 0)]);
+        let start = layouts[0].start;
+        assert_eq!(e.read(start), stp_off(2, 3, A64_REGS.sp, 8));
+        assert_eq!(e.read(start + 4), mov_reg(A64_REGS.args[0], A64_REGS.ctx));
+        assert_eq!(e.read(start + 8), b(0));
+        assert_eq!(relocs.len(), 1);
+        assert_eq!(relocs[0].symbol, "beamrt_yield_thunk");
+        assert_eq!(relocs[0].offset, start + 8);
     }
 
     #[test]
