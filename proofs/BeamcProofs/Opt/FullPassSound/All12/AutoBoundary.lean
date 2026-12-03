@@ -67,6 +67,69 @@ theorem StageProgress.ofCoreLowering {contract : ProgramPassContract}
   infinite := infinite
   preemption := fun {_} runtime _ _ _ => ⟨preemption_of_core_lowering lowered runtime⟩
 
+/-- Transitivity of `InfiniteTraceRefinesAt` for chaining multi-sweep or
+multi-phase transformations. -/
+theorem infinite_refines_trans {StepA StepB StepC : State World → TracedStep (State World)}
+    {a b c : State World}
+    (hBC : InfiniteTraceRefinesAt StepC StepB c b)
+    (hAB : InfiniteTraceRefinesAt StepB StepA b a) :
+    InfiniteTraceRefinesAt StepC StepA c a := by
+  intro states events run
+  obtain ⟨midStates, midEvents, midRun, midVis⟩ := hBC states events run
+  obtain ⟨srcStates, srcEvents, srcRun, srcVis⟩ := hAB midStates midEvents midRun
+  exact ⟨srcStates, srcEvents, srcRun, fun v => (srcVis v).trans (midVis v)⟩
+
+/-- Combine `StageProgress.ofCoreLowering` with `infinite_refines_of_paired_stutter`:
+automatically discharges `preemption` from `CoreToFullSsa.program` lowering and
+lifts any `PairedStepProgress` witness directly to `StageProgress`. -/
+theorem StageProgress.ofCoreLoweringPaired {contract : ProgramPassContract}
+    {core : ssa.SsaProgram} {external : Exports} {source target : FullSsa.Program}
+    (lowered : CoreToFullSsa.program core external = some target)
+    (progress : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → source.RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor source → call.entry target = some t → call.entry source = some s →
+        ∃ (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          PairedStepProgress runtime source target related rank
+            (State.initial s process call.args) (State.initial t process call.args)) :
+    StageProgress contract source target :=
+  .ofCoreLowering lowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+    obtain ⟨_, _, entry, stepProgress⟩ := progress runtime valid linked call process validCall ht hs
+    exact infinite_refines_of_paired_stutter entry stepProgress)
+
+/-- Derive `InfiniteTraceRefinesAt` across all sweeps of `opt.sink.sink_boxes`
+automatically from per-sweep `SinkSimulation.Site` coverage and a local `Nat`
+stutter rank decrease at `inserted` sites (discharging `aligned` and `removed`
+sites automatically via `sinkSite_progress`). -/
+theorem sink_infinite {World : Type} (runtime : Runtime World)
+    {before after : ssa.SsaFunction} {moves : U32}
+    (run : opt.sink.sink_boxes before = ok (moves, after))
+    (program : ssa.SsaFunction → FullSsa.Program) (root : ssa.SsaFunction → State World)
+    (cover : ∀ {input output : ssa.SsaFunction} {count : U32} (sweep : SinkLayout.Sweep input output count),
+      ∃ (layout : ProgramSimulation.Relocation) (rank : State World → State World → Nat),
+        ProgramSimulation.StateAgreement layout (root input) (root output) ∧
+        (∀ s t, ProgramSimulation.PairedReachable (FullSsa.step runtime (program input))
+            (FullSsa.step runtime (program output)) (root input) (root output) s t →
+          ProgramSimulation.StateAgreement layout s t →
+          SinkSimulation.Site runtime (program input) (program output) layout sweep s t) ∧
+        (∀ {sCur tCur : State World}
+            (atDest : SinkSimulation.ProjectedSite sweep output (program output) tCur) (value : FullVal),
+          rank (atDest.advance value) sCur < rank tCur sCur)) :
+    InfiniteTraceRefinesAt (FullSsa.step runtime (program after)) (FullSsa.step runtime (program before))
+      (root after) (root before) := by
+  have history := SinkLayout.sweeps run
+  clear run
+  induction history with
+  | initial => exact InfiniteTraceRefines.refl _ _
+  | next _ sweep _ ih =>
+    obtain ⟨layout, rank, start, sites, insertedRank⟩ := cover sweep
+    have stepRefines : InfiniteTraceRefinesAt
+        (FullSsa.step runtime (program _)) (FullSsa.step runtime (program _)) (root _) (root _) :=
+      infinite_refines_of_paired_stutter start (fun s t reached rel {_ _} step =>
+        sinkSite_progress (sites s t reached rel) rel insertedRank step)
+    exact infinite_refines_trans stepRefines ih
+
 /-- Derive `PreemptionCertificate (reachableLocalStep runtime target)` directly
 from `ProgramSimulation.Site` coverage on `ProgramReachable` target states when
 `sameReds`, non-increasing reductions, and `ssaLocalPoint` preservation hold. -/
