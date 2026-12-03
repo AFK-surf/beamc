@@ -235,4 +235,105 @@ theorem CheckedFactTable.resume_direct_return
     (checked_destinations_unique verified codeFit active.point.atRow atCall)
     edge rfl rfl stack returned active.known validated accepted checked.tableAt proved scope read
 
+private theorem CheckedFactTable.active_term {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {code : ReferenceFunctionCode program f base} {state : State World}
+    {table : alloc.vec.Vec witness.ValFact} {defs : alloc.vec.Vec opt.cfg.DefSite}
+    (checked : CheckedFactTable core facts fi f table defs)
+    (active : CheckedActivation code table.deref defs.deref state) :
+    FactsCheckProofs.TermOK core fi.val active.point.block.term facts := by
+  have root : f.blocks.val[0]? = some code.entry := by
+    simpa only [List.head?_eq_getElem?] using code.entryRead
+  have seen := checked.walked.covers (List.getElem?_eq_some_iff.mp root).1 active.executable
+  exact (checked.block active.point.atRow seen).2.2
+
+/-- The result tuple certified by the checker is precisely the tuple passed
+to the reference return transition. -/
+theorem CheckedFactTable.returned_by_step
+    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {code : ReferenceFunctionCode program f base} {runtime : Runtime World}
+    {before after : State World} {trace : Trace}
+    {table : alloc.vec.Vec witness.ValFact} {defs : alloc.vec.Vec opt.cfg.DefSite}
+    {outputs : alloc.vec.Vec ssa.ValId}
+    (checked : CheckedFactTable core facts fi f table defs)
+    (active : CheckedActivation code table.deref defs.deref before)
+    (verified : ssa.verify.verify_code f = ok 0#u8)
+    (codeFit : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
+    (inModule : before.currentModule = f.mod_atom.val)
+    (atEnd : active.point.column = active.point.block.instrs.val.length)
+    (term : active.point.block.term = .Return outputs)
+    (taken : step runtime program before = .next trace after) :
+    ∃ results, returnValues before results = .next trace after ∧ ReturnedFacts facts fi.val results := by
+  have pc : before.frame.point.pc = CoreToFullSsa.blockPc f base active.point.row.val +
+      active.point.block.instrs.val.length := by rw [← active.pc, Licm.SourcePoint.pc, atEnd]
+  obtain ⟨actual, loaded, translated⟩ := code.terminator_at active.point.atRow
+  rw [term] at translated
+  cases Option.some.inj translated
+  simp only [step, inModule, pc, loaded, exec] at taken
+  let operands := outputs.val.map (CoreToFullSsa.operand code.entry.params.val)
+  change (match operands.mapM (Operand.read before.frame.regs) with
+    | some results => returnValues before results
+    | none => .stuck) = .next trace after at taken
+  cases reads : operands.mapM (Operand.read before.frame.regs) with
+  | none => rw [reads] at taken; cases taken
+  | some results =>
+    simp only [reads] at taken
+    exact ⟨results, taken, ScopedFacts.return_values verified codeFit edgesFit active.point.atRow pc term
+      checked.tableAt active.known (checked.active_term active) reads⟩
+
+/-- A direct tail call establishes the target activation's entry facts and
+transports its return contract to the caller that it replaces. -/
+theorem CheckedFactTable.enter_direct_tail
+    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize} {external : Exports}
+    {program : Program} {f callee : ssa.SsaFunction} {base pc : Nat} {id : ssa.FuncId}
+    {code : ReferenceFunctionCode program f base} {calleeCode : ReferenceFunctionCode program callee pc}
+    {runtime : Runtime World} {before after : State World} {trace : Trace}
+    {table calleeFacts : alloc.vec.Vec witness.ValFact} {defs : alloc.vec.Vec opt.cfg.DefSite}
+    {arguments : alloc.vec.Vec ssa.ValId}
+    (checked : CheckedFactTable core facts fi f table defs)
+    (active : CheckedActivation code table.deref defs.deref before)
+    (built : CoreToFullSsa.program core external = some program)
+    (link : code.link = CoreToFullSsa.programLink core) (resolve : code.resolve = fun _ => none)
+    (found : (CoreToFullSsa.programLink core).callee id = some (callee, pc))
+    (verified : ssa.verify.verify_code f = ok 0#u8)
+    (codeFit : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
+    (inModule : before.currentModule = f.mod_atom.val)
+    (atEnd : active.point.column = active.point.block.instrs.val.length)
+    (term : active.point.block.term = .TailCallDirect id arguments)
+    (taken : step runtime program before = .next trace after)
+    (calleeTable : facts.vals.val[id.val]? = some calleeFacts)
+    (accepted : InterfProofs.bmem facts.accepted id.val = true) :
+    after.frame.point = ⟨callee.mod_atom.val, pc⟩ ∧ after.stack = before.stack ∧
+      ScopedFacts calleeCode calleeFacts.deref after.frame.point.pc after.frame.regs ∧
+      ∀ {values}, ReturnedFacts facts id.val values → ReturnedFacts facts fi.val values := by
+  have beforePc : before.frame.point.pc = CoreToFullSsa.blockPc f base active.point.row.val +
+      active.point.block.instrs.val.length := by rw [← active.pc, Licm.SourcePoint.pc, atEnd]
+  obtain ⟨actual, loaded, translated⟩ := code.terminator_at active.point.atRow
+  have callCode := translated
+  rw [term, resolve, link] at callCode
+  obtain ⟨_, _, calleeAt, _, call⟩ := checked_direct_tail_code callCode
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (calleeAt.symm.trans found))
+  have scopes : ∀ arg ∈ arguments.val, ReferenceValueInScope code arg before.frame.point.pc := by
+    intro arg used
+    rw [beforePc]
+    apply code.terminator_reads_scope verified codeFit edgesFit active.point.atRow translated
+    rw [call.operands]
+    exact List.mem_map_of_mem used
+  have followed : execTerm runtime program before actual = .next trace after := by
+    simpa only [step, inModule, beforePc, loaded, exec] using taken
+  have wellTyped := checked.active_term active
+  rw [term] at wellTyped
+  have inside := (List.getElem?_eq_some_iff.mp (direct_callee_table_row found)).1
+  have params := (wellTyped inside).1 accepted
+  rw [FactsCheckProofs.valsOf, checked.tableAt, Option.map_some, Option.getD_some] at params
+  rw [← inModule] at call
+  obtain ⟨point, stack, holds⟩ := ScopedFacts.enter_direct_transition built found call followed
+    (fun {_ _} => active.known) scopes calleeTable params
+  refine ⟨point, stack, holds, ?_⟩
+  intro values results index value read
+  exact ReturnedFacts.tail_direct (fun {_ _} => results) wellTyped inside read
+
 end BeamcProofs.Opt.FullPassSound.Fold
