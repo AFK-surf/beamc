@@ -8,12 +8,6 @@ open BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted Gvn
 open BeamcProofs.Ssa (bind_eq_ok)
 
-open Lean Elab Term in
-local elab "floatOrigin%" : term => do
-  let mod := `BeamcProofs.Opt.FullPassSound.Fold.PeepholeFloat
-  let ns := `BeamcProofs.Opt.FullPassSound.Fold.FloatConversion
-  Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore mod (ns.append `origin))
-
 /-- Production alias assignments use an origin of the substituted operand
 or the one-step substitution of a recorded constructor field. -/
 inductive PeepholeAliasOriginAt (state : opt.fold.PeepholeState) (dst representative : ssa.ValId) :
@@ -32,7 +26,7 @@ inductive PeepholeAliasOriginAt (state : opt.fold.PeepholeState) (dst representa
       opt.ir.instr_subst_uses (.Prim dsts conversion.opcode args fail) state.subst.deref =
         ok (.Prim dsts conversion.opcode rewritten fail) →
       rewritten.val = [used] →
-      opt.fold.origin state.origins.deref used = ok (floatOrigin% conversion representative) →
+      opt.fold.origin state.origins.deref used = ok (conversion.origin representative) →
       PeepholeAliasOriginAt state dst representative (.Prim dsts conversion.opcode args fail)
   | projection {kind : Projection} {src used field : ssa.ValId} {origin : opt.fold.Origin} :
       opt.ir.r src state.subst.deref = ok used →

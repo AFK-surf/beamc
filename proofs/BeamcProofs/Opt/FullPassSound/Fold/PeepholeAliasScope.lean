@@ -242,7 +242,7 @@ private theorem replacement_deref (table : alloc.vec.Vec ssa.ValId) (id : ssa.Va
   simp only [replacementId, BeamcProofs.Ssa.deref_val]
   rfl
 
-private theorem fixed_alias_path {aliases : Slice ssa.ValId} {start finish : ssa.ValId}
+theorem fixed_alias_path {aliases : Slice ssa.ValId} {start finish : ssa.ValId}
     (path : AliasPath aliases start finish) (fixed : replacementId aliases start = start) : finish = start := by
   induction path with
   | refl => rfl
@@ -280,7 +280,7 @@ private theorem ReferenceFunctionCode.instruction_precedes_use
     change column + 1 ≤ use.column at before
     exact ⟨rank, sameRow.symm ▸ atRank, Prod.Lex.right _ before⟩
 
-private theorem PeepholeRowEntry.fresh_lookup {input output fi initial final}
+theorem PeepholeRowEntry.fresh_lookup {input output fi initial final}
     {run : PeepholeExecution input output fi initial final} {row : U32}
     {start current : PeepholeRowState} {block : ssa.SsaBlock} {column : Nat}
     (entry : PeepholeRowEntry run row start)

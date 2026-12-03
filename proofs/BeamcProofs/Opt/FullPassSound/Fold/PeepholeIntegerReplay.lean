@@ -47,9 +47,9 @@ theorem PairedPeephole.replay_erased_integer_box
   obtain ⟨used, read, _, _, changed | retained⟩ := peephole_box_i64 rewrite
   · obtain ⟨term, origin, assigned, _, _⟩ := changed
     have recorded := linked.origin_instruction rowAt entry visited prefixAt origin (by simp)
-    obtain ⟨sameRead, fixedTerm, different, distinct, available, _, _, targetHistory⟩ :=
+    obtain ⟨sameRead, fixedTerm, different, _, distinct, available, _, _, targetHistory⟩ :=
       paired.erased_registers history rowAt instructionAt pc entry visited
-        List.mem_cons_self (dst := dst) List.mem_cons_self read recorded (payload := term) rfl
+        List.mem_cons_self (dst := dst) List.mem_cons_self (production_operand_replacement read).symm recorded (payload := term) rfl
         verified codeFit fits edgesFit targetVerified targetCodeFit targetEdgesFit tableFit targetReached
     obtain ⟨raw, rawRead, termRead⟩ :=
       recorded.unbox_values targetVerified targetCodeFit targetEdgesFit targetHistory available distinct
@@ -79,10 +79,12 @@ theorem PairedPeephole.replay_erased_integer_box
 an erased unbox is in range. -/
 def IntegerUnboxOriginRange
     (linked : LinkedPeephole run coordinates source target external)
-    (compared : State World) (row : U32) (block : ssa.SsaBlock) (column : Nat) : Prop :=
-  ∀ {start scanned : PeepholeRowState} {raw : ssa.ValId} {value : Int64},
+    (compared : State World) (row : U32) (block : ssa.SsaBlock) (column : Nat) (src : ssa.ValId) : Prop :=
+  ∀ {start scanned : PeepholeRowState} {used raw : ssa.ValId} {value : Int64},
   PeepholeRowEntry run row start →
   PeepholeRow input.literals.deref fi block.instrs 0#usize start column scanned →
+  opt.ir.r src scanned.origins.subst.deref = ok used →
+  linked.OriginInstruction row scanned.output.val.length used (.Boxed raw) →
   opt.fold.is_int scanned.facts fi raw = ok true →
   compared.frame.regs (slot linked.original.entry.params.val raw) = some (.i64 value) →
   fixMin ≤ value.toInt ∧ value.toInt ≤ fixMax
@@ -112,7 +114,7 @@ theorem PairedPeephole.replay_erased_integer_unbox
     (piece : (coordinates.chunks row.val)[column]? = some [])
     (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
     (targetReached : ProgramReachable runtime target compared)
-    (originRange : IntegerUnboxOriginRange linked compared row block column) :
+    (originRange : IntegerUnboxOriginRange linked compared row block column src) :
     ∃ after, step runtime source before = .next [] after ∧
       after.currentModule = before.currentModule ∧ after.frame.point.pc = before.frame.point.pc + 1 ∧
       PairedPeephole linked runtime after compared := by
@@ -126,9 +128,9 @@ theorem PairedPeephole.replay_erased_integer_unbox
   cases selected with
   | @«alias» raw _ origin tested assigned =>
     have recorded := linked.origin_instruction rowAt entry visited prefixAt origin (by simp)
-    obtain ⟨sameRead, fixedRaw, different, distinct, available, _, _, targetHistory⟩ :=
+    obtain ⟨sameRead, fixedRaw, different, _, distinct, available, _, _, targetHistory⟩ :=
       paired.erased_registers history rowAt instructionAt pc entry visited
-        List.mem_cons_self (dst := dst) List.mem_cons_self read recorded (payload := raw) rfl
+        List.mem_cons_self (dst := dst) List.mem_cons_self (production_operand_replacement read).symm recorded (payload := raw) rfl
         verified codeFit fits edgesFit targetVerified targetCodeFit targetEdgesFit tableFit targetReached
     obtain ⟨value, termRead, rawRead⟩ :=
       recorded.box_values targetVerified targetCodeFit targetEdgesFit targetHistory available distinct
@@ -136,7 +138,7 @@ theorem PairedPeephole.replay_erased_integer_unbox
     have targetRead : compared.frame.regs (slot linked.original.entry.params.val raw) = some (.i64 value) := by
       rw [fixedRaw] at rawRead
       exact rawRead
-    obtain ⟨lo, hi⟩ := originRange entry visited tested targetRead
+    obtain ⟨lo, hi⟩ := originRange entry visited read recorded tested targetRead
     have resolved := entry.resolved_assignment rowAt instructionAt visited rewrite List.mem_cons_self
       assigned different verified codeFit tableFit within fixed
     have removed : replacementId run.resolved dst ≠ dst := by rw [resolved]; exact Ne.symm different

@@ -54,7 +54,7 @@ theorem PairedPeephole.register_origin_use
     (entry : PeepholeRowEntry run row start)
     (visited : PeepholeRow input.literals.deref fi block.instrs 0#usize start column current)
     (inputRead : src ∈ verifierInstructionUses instruction)
-    (substituted : opt.ir.r src current.origins.subst.deref = ok used)
+    (substituted : replacementId current.origins.subst.deref src = used)
     (recorded : linked.OriginInstruction row current.output.val.length used origin)
     (payloadUsed : OriginReadsRegister origin payload)
     (verified : ssa.verify.verify_code run.original = ok 0#u8)
@@ -78,8 +78,7 @@ theorem PairedPeephole.register_origin_use
     verified codeFit edgesFit rowAt instructionAt inputRead
   have raw := entry.lookup_is_final_of_scope rowAt visited inside linked.original rowsFit verified codeFit src srcScope
   have lookup : replacementId current.origins.subst.slice src = used := by
-    have mapped := (production_operand_replacement substituted).symm
-    simpa only [lookup_deref] using mapped
+    simpa only [lookup_deref] using substituted
   have chosen := raw.trans lookup
   obtain ⟨rank, _, _, _, _, _, atRank, _⟩ := entry
   have supported := linked.raw_representative_at_use verified codeFit rowsFit edgesFit typesFit
@@ -128,6 +127,7 @@ theorem LinkedPeephole.OriginInstruction.payload_at_use
     (edgesFit : ∀ graph, ssa.verify.build_segments run.original = ok graph → graph.slist.val.length < 2 ^ 32)
     (fits : run.updated.val_types.val.length ≤ 2 ^ 32)
     (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32) :
+    replacementId run.rawSubstitution.slice payload = payload ∧
     replacementId run.resolved payload = payload ∧
       (ReferenceValueInScope linked.original payload (use.pc run.replacement.referenceBase) ∨
         run.original.val_types.val.length ≤ payload.val) := by
@@ -154,7 +154,8 @@ theorem LinkedPeephole.OriginInstruction.payload_at_use
       (point.pc base) ∨ run.original.val_types.val.length ≤ (replacementId run.rawSubstitution.slice operand).val
       at available
     rw [matchPayload] at fixed available
-    refine ⟨run.resolved_fixed_slot tableFit (run.raw_substitution_within verified codeFit) fixed, available.imp_left ?_⟩
+    refine ⟨fixed, run.resolved_fixed_slot tableFit (run.raw_substitution_within verified codeFit) fixed,
+      available.imp_left ?_⟩
     intro contained
     obtain ⟨producer, written, dominates⟩ := originalScope
     have actual : ReferenceWriteSite run.original base id
@@ -162,7 +163,13 @@ theorem LinkedPeephole.OriginInstruction.payload_at_use
       ReferenceWriteSite.instruction atRow atInstruction defines
     rw [written.unique (verified_unique_destinations verified codeFit) actual] at dominates
     exact linked.original.scope_through_continuation atRow inside contained dominates
-  · exact ⟨run.fresh_alias_fixed verified codeFit tableFit fresh, .inr fresh⟩
+  · have outside : run.rawSubstitution.val.length ≤ payload.val :=
+      (run.raw_substitution_length verified codeFit).symm ▸ fresh
+    have fixed : replacementId run.rawSubstitution.slice payload = payload := by
+      change run.rawSubstitution.val[payload.val]?.getD payload = payload
+      rw [List.getElem?_eq_none_iff.mpr outside]
+      rfl
+    exact ⟨fixed, run.fresh_alias_fixed verified codeFit tableFit fresh, .inr fresh⟩
 
 /-- The source instruction cannot have already defined its own value
 at an earlier point in the same activation. -/
@@ -190,12 +197,13 @@ theorem LinkedPeephole.OriginInstruction.erased_payload
     {before : State World} {process : Process World} {args : List FullVal}
     (history : ReferenceRun linked.original.cfg runtime source process args before.stack before)
     {row : U32} {column : Nat} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr}
-    {start : PeepholeRowState} {result used payload : ssa.ValId} {origin : opt.fold.Origin}
+    {start current : PeepholeRowState} {result used payload : ssa.ValId} {origin : opt.fold.Origin}
     {prefixLength : Nat}
     (rowAt : run.original.blocks.val[row.val]? = some block)
     (instructionAt : block.instrs.val[column]? = some instruction)
     (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
     (entry : PeepholeRowEntry run row start)
+    (visited : PeepholeRow input.literals.deref fi block.instrs 0#usize start column current)
     (defines : result ∈ verifierDestinations instruction)
     (recorded : linked.OriginInstruction row prefixLength used origin)
     (reads : OriginReadsRegister origin payload)
@@ -206,22 +214,28 @@ theorem LinkedPeephole.OriginInstruction.erased_payload
     (edgesFit : ∀ graph, ssa.verify.build_segments run.original = ok graph → graph.slist.val.length < 2 ^ 32)
     (fits : run.updated.val_types.val.length ≤ 2 ^ 32)
     (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32) :
-    replacementId run.resolved payload = payload ∧ result ≠ payload := by
+    replacementId run.resolved payload = payload ∧ result ≠ payload ∧
+    replacementId current.origins.subst.deref payload = payload := by
   let use : Licm.SourcePoint run.original :=
     ⟨row, block, rowAt, column, (List.getElem?_eq_some_iff.mp instructionAt).1.le⟩
   have atUse : ReferenceValueInScope linked.original used (use.pc run.replacement.referenceBase) := by
     change ReferenceValueInScope linked.original used (blockPc run.original run.replacement.referenceBase row.val + column)
     rwa [← pc]
-  obtain ⟨rank, _, _, _, _, _, atRank, _⟩ := entry
-  obtain ⟨fixed, available | fresh⟩ := recorded.payload_at_use (use := use) reads
+  have entryTrace := entry
+  obtain ⟨rank, _, _, _, _, _, atRank, _⟩ := entryTrace
+  obtain ⟨rawFixed, fixed, available | fresh⟩ := recorded.payload_at_use (use := use) reads
     (List.mem_of_getElem? atRank) atUse verified codeFit rowsFit edgesFit fits tableFit
-  · refine ⟨fixed, ?_⟩
-    intro same
-    exact reference_destination_not_in_own_scope linked.original rowAt instructionAt defines verified codeFit
-      (pc ▸ reference_history_path history) (same.symm ▸ available)
+  · refine ⟨fixed, ?_, ?_⟩
+    · intro same
+      exact reference_destination_not_in_own_scope linked.original rowAt instructionAt defines verified codeFit
+        (pc ▸ reference_history_path history) (same.symm ▸ available)
+    · rw [lookup_deref]
+      exact (entry.lookup_is_final_of_scope rowAt visited (List.getElem?_eq_some_iff.mp instructionAt).1.le
+        linked.original rowsFit verified codeFit payload available).symm.trans rawFixed
   · have bound := Licm.verified_destination_bounds verified codeFit
       (List.mem_of_getElem? rowAt) (List.mem_of_getElem? instructionAt) result defines
-    exact ⟨fixed, fun same => Nat.not_lt_of_ge fresh (same ▸ bound)⟩
+    exact ⟨fixed, (fun same => Nat.not_lt_of_ge fresh (same ▸ bound)), entry.fresh_lookup rowAt visited
+      (List.getElem?_eq_some_iff.mp instructionAt).1.le verified codeFit fresh⟩
 
 /-- A reached definition's normal continuation has its source
 instruction as the preceding point in the reference path. -/
@@ -307,7 +321,7 @@ theorem PairedPeephole.erased_registers
     (visited : PeepholeRow input.literals.deref fi block.instrs 0#usize start column current)
     (inputRead : src ∈ verifierInstructionUses instruction)
     (defines : dst ∈ verifierDestinations instruction)
-    (substituted : opt.ir.r src current.origins.subst.deref = ok used)
+    (substituted : replacementId current.origins.subst.deref src = used)
     (recorded : linked.OriginInstruction row current.output.val.length used origin)
     (reads : OriginReadsRegister origin payload)
     (verified : ssa.verify.verify_code run.original = ok 0#u8)
@@ -321,7 +335,8 @@ theorem PairedPeephole.erased_registers
     (targetReached : ProgramReachable runtime target compared) :
     (operand linked.original.entry.params.val src).read before.frame.regs =
         (operand linked.original.entry.params.val used).read compared.frame.regs ∧
-    replacementId run.resolved payload = payload ∧ dst ≠ payload ∧ used ≠ replacementId run.resolved payload ∧
+    replacementId run.resolved payload = payload ∧ dst ≠ payload ∧
+    replacementId current.origins.subst.deref payload = payload ∧ used ≠ replacementId run.resolved payload ∧
     ReferenceValueInScope linked.updated used compared.frame.point.pc ∧
     ∃ (process : Process World) (args : List FullVal),
       ReferenceRun linked.updated.cfg runtime target process args compared.stack compared := by
@@ -332,9 +347,9 @@ theorem PairedPeephole.erased_registers
   obtain ⟨equalRead, originalScope, targetScope, targetProcess, targetArgs, targetHistory⟩ :=
     paired.register_origin_use history.functionRun.inModule rowAt instructionAt pc entry visited inputRead
       substituted recorded reads verified codeFit rowsFit edgesFit typesFit tableFit targetReached
-  obtain ⟨fixed, different⟩ := recorded.erased_payload history rowAt instructionAt pc entry defines reads
+  obtain ⟨fixed, different, lookup⟩ := recorded.erased_payload history rowAt instructionAt pc entry visited defines reads
     originalScope verified codeFit rowsFit edgesFit typesFit tableFit
   have distinct := recorded.distinct_payload reads targetVerified targetCodeFit targetEdgesFit targetHistory targetScope
-  exact ⟨equalRead, fixed, different, distinct, targetScope, targetProcess, targetArgs, targetHistory⟩
+  exact ⟨equalRead, fixed, different, lookup, distinct, targetScope, targetProcess, targetArgs, targetHistory⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

@@ -165,7 +165,7 @@ theorem cons_projection_values (runtime : Runtime World) (caller : Nat) (process
     Prim.eval runtime caller process .consTail [.cons head tail] = .values [tail] process [] :=
   ⟨rfl, rfl⟩
 
-private def Projection.primitive : Projection → Prim
+def Projection.primitive : Projection → Prim
   | .tuple index => .tupleGet index.val
   | .head => .consHead
   | .tail => .consTail
@@ -176,7 +176,7 @@ def Projection.fieldValue : Projection → FullVal → Option FullVal
   | .tail, .cons _ last => some last
   | _, _ => none
 
-private theorem Projection.evaluates {kind : Projection} {constructor value : FullVal}
+theorem Projection.evaluates {kind : Projection} {constructor value : FullVal}
     (field : kind.fieldValue constructor = some value)
     (runtime : Runtime World) (caller : Nat) (process : Process World) :
     Prim.eval runtime caller process kind.primitive [constructor] = .values [value] process [] := by
@@ -186,71 +186,5 @@ private theorem Projection.evaluates {kind : Projection} {constructor value : Fu
 
 open FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (blockPc operand slot)
-
-/-- The constructor and field reads used by an erased projection. -/
-def ProjectionOriginReads
-    {input output fi initial final} {run : PeepholeExecution input output fi initial final}
-    {coordinates : PeepholeCoordinates run} {source target : Program} {external : Exports}
-    (linked : LinkedPeephole run coordinates source target external)
-    (before compared : State World) (row : U32) (kind : Projection) (dst src : ssa.ValId) : Prop :=
-  ∀ {scanned updated : PeepholeRowState} {used field representative : ssa.ValId}
-  {origin : opt.fold.Origin},
-  opt.fold.peephole_instr scanned.fn scanned.facts fi input.literals.deref (kind.instruction dst src)
-    scanned.origins scanned.output = ok (updated.fn, updated.facts, updated.origins, updated.output) →
-  opt.ir.r src scanned.origins.subst.deref = ok used →
-  linked.OriginInstruction row scanned.output.val.length used origin →
-  kind.selected origin = some field → opt.fold.subst1 scanned.origins.subst.deref field = ok representative →
-  opt.fold.subst_set scanned.origins.subst dst representative = ok updated.origins.subst →
-  replacementId run.resolved dst ≠ dst ∧
-  ∃ constructor value, (operand linked.original.entry.params.val src).read before.frame.regs = some constructor ∧
-    kind.fieldValue constructor = some value ∧
-    compared.frame.regs (slot linked.original.entry.params.val (replacementId run.resolved dst)) = some value
-
-/-- Replay the source projection erased by the actual constructor-origin
-rule. The concrete field value is read through its final target slot. -/
-theorem PairedPeephole.erase_projection {input output fi initial final}
-    {run : PeepholeExecution input output fi initial final} {coordinates : PeepholeCoordinates run}
-    {source target : Program} {external : Exports} {runtime : Runtime World}
-    {linked : LinkedPeephole run coordinates source target external}
-    {before compared : State World} (paired : PairedPeephole linked runtime before compared)
-    {process : Process World} {args : List FullVal}
-    (history : ReferenceRun linked.original.cfg runtime source process args before.stack before)
-    {row : U32} {column : Nat} {block : ssa.SsaBlock} {kind : Projection} {dst src : ssa.ValId}
-    (fits : run.original.blocks.val.length < 2 ^ 32)
-    (rowAt : run.original.blocks.val[row.val]? = some block)
-    (instructionAt : block.instrs.val[column]? = some (kind.instruction dst src))
-    (piece : (coordinates.chunks row.val)[column]? = some [])
-    (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
-    (fieldRead : ProjectionOriginReads linked before compared row kind dst src) :
-    ∃ after, step runtime source before = .next [] after ∧
-      after.currentModule = before.currentModule ∧ after.frame.point.pc = before.frame.point.pc + 1 ∧
-      PairedPeephole linked runtime after compared := by
-  obtain ⟨_, entry, scanned⟩ := linked.visited_chunk history fits rowAt
-    (List.getElem?_eq_some_iff.mp instructionAt).1.le piece pc
-  obtain ⟨old, cursor, updated, readAt, visited, rewrite, prefixAt, suffixAt⟩ := scanned.origin
-  cases Option.some.inj (readAt.symm.trans instructionAt)
-  rw [List.append_nil, ← prefixAt] at suffixAt
-  obtain ⟨used, origin, field, representative, remap, read, selected, resolved, assigned⟩ :=
-    peephole_erased_projection rewrite suffixAt
-  have live : origin ≠ .Unknown := by
-    intro unknown
-    subst origin
-    cases kind <;> cases selected
-  have provenance := linked.origin_instruction rowAt entry visited prefixAt read live
-  obtain ⟨removed, constructor, value, operandRead, selects, saved⟩ :=
-    fieldRead rewrite remap provenance selected resolved assigned
-  obtain ⟨actual, atCode, lowered⟩ := linked.original.instruction_at rowAt instructionAt
-  let body : PrimBlock := ⟨kind.primitive, [operand linked.original.entry.params.val src],
-    [slot linked.original.entry.params.val dst], none⟩
-  have exactCode : actual = .prim body := by
-    cases kind <;> exact (Option.some.inj lowered).symm
-  have moduleAt : before.currentModule = run.original.mod_atom.val := history.functionRun.inModule
-  have loaded : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.prim body) := by
-    rw [moduleAt, pc, atCode, exactCode]
-  have destination : verifierDestinations (kind.instruction dst src) = [dst] := by
-    cases kind <;> rfl
-  exact paired.erase_primitive fits moduleAt rowAt instructionAt destination piece pc loaded
-    (args := [constructor]) (by simp [body, operandRead])
-    (kind.evaluates selects runtime before.currentModule before.process) rfl removed saved
 
 end BeamcProofs.Opt.FullPassSound.Fold
