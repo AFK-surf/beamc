@@ -998,6 +998,7 @@ macro_rules! compiled_thunks {
             // after it enqueues a priority signal.
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
+                ".p2align 6",
                 "cmp qword ptr [rdi + {hint}], 0",
                 "jne 2f",
                 "cmp byte ptr [rdi + {exit}], {no_exit}",
@@ -1039,6 +1040,7 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
+                ".p2align 6",
                 "add x9, x0, #{hint}",
                 "ldar x9, [x9]",
                 "cbnz x9, 2f",
@@ -1100,6 +1102,7 @@ macro_rules! compiled_thunks {
         pub unsafe extern "C" fn $name() {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
+                ".p2align 6",
                 "movzx eax, byte ptr [rdi + {peeked}]",
                 "cmp eax, {ordinary}",
                 "jne 2f",
@@ -1126,6 +1129,7 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
+                ".p2align 6",
                 "add x9, x0, #{mailbox}",
                 "ldrb w10, [x9, #{peeked}]",
                 "cmp w10, #{ordinary}",
@@ -1297,6 +1301,7 @@ macro_rules! compiled_thunks {
         pub unsafe extern "C" fn $name() {
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
+                ".p2align 6",
                 "test rcx, rcx",
                 "jz 5f",
                 "cmp rsi, rdx",
@@ -1424,6 +1429,7 @@ macro_rules! compiled_thunks {
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
+                ".p2align 6",
                 "cbz x3, 5f",
                 "cmp x1, x2",
                 "b.eq 4f",
