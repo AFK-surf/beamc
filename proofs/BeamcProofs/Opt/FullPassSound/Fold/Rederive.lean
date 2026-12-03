@@ -19,14 +19,46 @@ private theorem FactsPreserved.trans {realized : Nat → Nat → FullVal → Pro
   ⟨second.1, second.2.1.trans first.2.1, second.2.2.1.trans first.2.2.1,
     second.2.2.2.trans first.2.2.2⟩
 
-/-- Local semantic transfer premises are attached to actual rows of the
-production program, CFG, definition table, and input-edge table. -/
+abbrev RederiveIncoming := alloc.vec.Vec (alloc.vec.Vec (U32 × U32))
+
+def rederiveRowStep (p : ssa.SsaProgram) (fi : Usize) (f : ssa.SsaFunction)
+    (cfg : opt.cfg.Cfg) (defs : alloc.vec.Vec opt.cfg.DefSite) (edges : RederiveIncoming)
+    (before after : RederiveCursor) : Prop :=
+  opt.fold.rederive_loop0.body p.literals fi f cfg defs edges before.1 before.2.1
+    before.2.2.1 before.2.2.2 = ok (.cont after)
+
+/-- The entry row reads the table at its outer-loop cursor. Any other
+row first runs the actual parameter-join loop. -/
+def rederiveRowEntry (fi : Usize) (f : ssa.SsaFunction)
+    (cfg : opt.cfg.Cfg) (defs : alloc.vec.Vec opt.cfg.DefSite) (edges : RederiveIncoming)
+    (row : Usize) (block : ssa.SsaBlock) (before start : RederiveCursor) : Prop :=
+  start.2.1 = before.2.1 ∧ start.2.2.1 = before.2.2.1 ∧ start.2.2.2 = 0#usize ∧
+    if row = 0#usize then start.1 = before.1 else
+      opt.fold.rederive_loop0_loop0 fi before.1 f.id f.mod_atom f.fun_atom f.arity f.conv
+        f.param_types f.ret_types f.blocks f.val_types cfg.succs cfg.preds cfg.rpo cfg.rpo_index
+        cfg.idom cfg.dom_pre cfg.dom_last defs edges row block 0#usize = ok (start.1, block.instrs)
+
+/-- An instruction starts with a table obtained by the original CFG scan,
+including every earlier row and the current parameter join. -/
+def RederiveRowVisit (p : ssa.SsaProgram) (fi : Usize) (initial : opt.facts.Facts)
+    (f : ssa.SsaFunction) (row : Usize) (block : ssa.SsaBlock) (start : RederiveCursor) : Prop :=
+  ∃ (cfg : opt.cfg.Cfg) (defs : alloc.vec.Vec opt.cfg.DefSite) (edges : RederiveIncoming)
+    (before : RederiveCursor) (id : U32),
+    opt.cfg.build f = ok cfg ∧ opt.cfg.def_sites f = ok defs ∧ opt.rewrite.in_edges f = ok edges ∧
+    Relation.ReflTransGen (rederiveRowStep p fi f cfg defs edges)
+      (initial, alloc.vec.Vec.new witness.ValFact, alloc.vec.Vec.new ssa.ValId, 0#usize) before ∧
+    cfg.rpo.val[before.2.2.2.val]? = some id ∧ row = UScalar.cast .Usize id ∧
+    rederiveRowEntry fi f cfg defs edges row block before start
+
+/-- Concrete transfer premises are attached to the production rows and
+table snapshots this rederivation actually visits. -/
 structure RederiveTransfers (realized : Nat → Nat → FullVal → Prop)
-    (p : ssa.SsaProgram) (fi : Usize) : Prop where
-  instructions : ∀ {f : ssa.SsaFunction} {row : Usize} {block : ssa.SsaBlock},
+    (p : ssa.SsaProgram) (fi : Usize) (initial : opt.facts.Facts) : Prop where
+  instructions : ∀ {f : ssa.SsaFunction} {row : Usize} {block : ssa.SsaBlock} {start : RederiveCursor},
     p.functions.val[fi.val]? = some f →
     f.blocks.val[row.val]? = some block →
-    InstructionTransfer realized fi f p.literals block.instrs
+    RederiveRowVisit p fi initial f row block start →
+    InstructionTransfer realized fi f p.literals block.instrs start initial.rets
   parameters : ∀ {f : ssa.SsaFunction} {cfg : opt.cfg.Cfg}
     {defs : alloc.vec.Vec opt.cfg.DefSite} {edges : alloc.vec.Vec (alloc.vec.Vec (U32 × U32))}
     {row : Usize} {block : ssa.SsaBlock},
@@ -41,12 +73,15 @@ structure RederiveTransfers (realized : Nat → Nat → FullVal → Prop)
 private theorem rederive_row {realized : Nat → Nat → FullVal → Prop}
     {p : ssa.SsaProgram} {fi r next : Usize}
     {f : ssa.SsaFunction} {cfg : opt.cfg.Cfg} {defs : alloc.vec.Vec opt.cfg.DefSite}
-    {edges : alloc.vec.Vec (alloc.vec.Vec (U32 × U32))} {before after : opt.facts.Facts}
+    {edges : alloc.vec.Vec (alloc.vec.Vec (U32 × U32))} {before after initial : opt.facts.Facts}
     {out out' : TransferOutputs} {destinations destinations' : TransferDestinations}
-    (valid : RederiveTransfers realized p fi) (located : p.functions.val[fi.val]? = some f)
+    (valid : RederiveTransfers realized p fi initial) (located : p.functions.val[fi.val]? = some f)
     (built : opt.cfg.build f = ok cfg) (computedDefs : opt.cfg.def_sites f = ok defs)
     (computedEdges : opt.rewrite.in_edges f = ok edges)
-    (sound : ValueFacts realized before.vals)
+    (visited : Relation.ReflTransGen (rederiveRowStep p fi f cfg defs edges)
+      (initial, alloc.vec.Vec.new witness.ValFact, alloc.vec.Vec.new ssa.ValId, 0#usize)
+      (before, out, destinations, r))
+    (sound : ValueFacts realized before.vals) (returnTable : before.rets = initial.rets)
     (run : opt.fold.rederive_loop0.body p.literals fi f cfg defs edges before out destinations r =
       ok (.cont (after, out', destinations', next))) :
     FactsPreserved realized before after := by
@@ -55,14 +90,12 @@ private theorem rederive_row {realized : Nat → Nat → FullVal → Prop}
   swap
   · cases Result.ok_injective run
   rw [bind_eq_ok] at run
-  obtain ⟨number, _, run⟩ := run
+  obtain ⟨number, numbered, run⟩ := run
   simp only [lift, bind_ok] at run
   rw [bind_eq_ok] at run
   obtain ⟨block, stored, run⟩ := run
   let index : Usize := UScalar.cast .Usize number
   have blockAt : f.blocks.val[index.val]? = some block := vector_index.mp stored
-  have instructionTransfer : InstructionTransfer realized fi f p.literals block.instrs :=
-    valid.instructions located blockAt
   by_cases entry : index = 0#usize
   · have test : (index != 0#usize) = false := by simp [entry]
     change (if (index != 0#usize) = true then _ else _) = _ at run
@@ -74,7 +107,11 @@ private theorem rederive_row {realized : Nat → Nat → FullVal → Prop}
     rw [bind_eq_ok] at run
     obtain ⟨_, _, run⟩ := run
     cases Result.ok_injective run
-    exact rederive_instructions instructionTransfer sound scanned
+    have atStart : RederiveRowVisit p fi initial f index block (before, out, destinations, 0#usize) := by
+      refine ⟨cfg, defs, edges, _, number, built, computedDefs, computedEdges, visited,
+        vector_index.mp numbered, rfl, rfl, rfl, rfl, ?_⟩
+      rw [ite_eq_left entry]
+    exact rederive_instructions (valid.instructions located blockAt atStart) sound returnTable scanned
   · have test : (index != 0#usize) = true := by simp [entry]
     change (if (index != 0#usize) = true then _ else _) = _ at run
     rw [test, ite_eq_left (rfl : true = true), bind_eq_ok] at run
@@ -94,13 +131,19 @@ private theorem rederive_row {realized : Nat → Nat → FullVal → Prop}
     cases Result.ok_injective run
     have afterParams : FactsPreserved realized before updated :=
       ⟨localFacts.1, localFacts.2.1, localFacts.2.2.1, localFacts.2.2.2.1⟩
-    exact afterParams.trans (rederive_instructions instructionTransfer localFacts.1 scanned)
+    have atStart : RederiveRowVisit p fi initial f index block (updated, out, destinations, 0#usize) := by
+      refine ⟨cfg, defs, edges, _, number, built, computedDefs, computedEdges, visited,
+        vector_index.mp numbered, rfl, rfl, rfl, rfl, ?_⟩
+      rw [ite_eq_right entry]
+      exact parameters
+    exact afterParams.trans (rederive_instructions (valid.instructions located blockAt atStart)
+      localFacts.1 (localFacts.2.1.trans returnTable) scanned)
 
 /-- The real one-pass rederivation keeps all facts valid provided the
 local transfers have their concrete runtime interpretations. -/
 theorem production_rederive {realized : Nat → Nat → FullVal → Prop}
     {p : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts}
-    (valid : RederiveTransfers realized p fi)
+    (valid : RederiveTransfers realized p fi before)
     (initial : ValueFacts realized before.vals)
     (run : opt.fold.rederive p fi before = ok after) :
     ValueFacts realized after.vals ∧ after.rets = before.rets ∧
@@ -115,9 +158,11 @@ theorem production_rederive {realized : Nat → Nat → FullVal → Prop}
   rw [bind_eq_ok] at run
   obtain ⟨edges, computedEdges, run⟩ := run
   unfold opt.fold.rederive_loop0 at run
-  refine Extracted.loop_partial _ (fun state => FactsPreserved realized before state.1)
-    (FactsPreserved realized before) ?_ _ ⟨initial, rfl, rfl, rfl⟩ _ run
-  rintro ⟨current, outputFacts, written, cursor⟩ preserved
+  refine Extracted.loop_partial _ (fun state => FactsPreserved realized before state.1 ∧
+    Relation.ReflTransGen (rederiveRowStep p fi f cfg defs edges)
+      (before, alloc.vec.Vec.new witness.ValFact, alloc.vec.Vec.new ssa.ValId, 0#usize) state)
+    (FactsPreserved realized before) ?_ _ ⟨⟨initial, rfl, rfl, rfl⟩, .refl⟩ _ run
+  rintro ⟨current, outputFacts, written, cursor⟩ ⟨preserved, visited⟩
   constructor
   · intro result ended
     change opt.fold.rederive_loop0.body p.literals fi f cfg defs edges current outputFacts written cursor =
@@ -130,17 +175,17 @@ theorem production_rederive {realized : Nat → Nat → FullVal → Prop}
     · cases Result.ok_injective ended
       exact preserved
   · rintro ⟨learned, outputs, updated, next⟩ step
-    exact preserved.trans (rederive_row valid (vector_index.mp read) built computedDefs computedEdges
-      preserved.1 step)
+    exact ⟨preserved.trans (rederive_row valid (vector_index.mp read) built computedDefs computedEdges
+      visited preserved.1 preserved.2.1 step), visited.tail step⟩
 
 /-- Rederivation only writes the value facts, for any input table. -/
 theorem production_rederive_tables {p : ssa.SsaProgram} {fi : Usize}
     {before after : opt.facts.Facts} (run : opt.fold.rederive p fi before = ok after) :
     after.rets = before.rets ∧ after.exec = before.exec ∧ after.accepted = before.accepted := by
-  have valid : RederiveTransfers (fun _ _ _ => False) p fi := by
+  have valid : RederiveTransfers (fun _ _ _ => False) p fi before := by
     constructor
-    · intro f row block atFunction atRow facts index instruction table out destinations known atInstruction
-        atFacts transferred defined
+    · intro f row block start atFunction atRow rowVisit cursor instruction table out destinations
+        columnVisit known returnTable atInstruction atFacts transferred defined
       exact fun _ _ impossible => False.elim impossible
     · intro f cfg defs edges row block atFunction built definitions computed nonentry atRow
         facts k param incoming known atEdges atParam

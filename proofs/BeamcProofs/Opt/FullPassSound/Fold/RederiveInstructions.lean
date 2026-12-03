@@ -9,6 +9,16 @@ open BeamcProofs.Ssa (bind_eq_ok)
 
 abbrev TransferOutputs := alloc.vec.Vec witness.ValFact
 abbrev TransferDestinations := alloc.vec.Vec ssa.ValId
+abbrev RederiveCursor := opt.facts.Facts × TransferOutputs × TransferDestinations × Usize
+
+/-- A step of the actual instruction loop, including writes to the
+fact table and the production cursor increment. -/
+def rederiveInstructionStep (fi : Usize) (f : ssa.SsaFunction)
+    (lits : alloc.vec.Vec ssa.LitNode) (instructions : alloc.vec.Vec ssa.SsaInstr)
+    (before after : RederiveCursor) : Prop :=
+  opt.fold.rederive_loop0_loop1.body lits fi f.id f.mod_atom f.fun_atom f.arity
+    f.conv f.param_types f.ret_types f.blocks f.val_types instructions
+    before.1 before.2.1 before.2.2.1 before.2.2.2 = ok (.cont after)
 
 private theorem reset_vector {α : Type} (clone : core.clone.Clone α)
     (seed : α) (copies : clone.clone seed = ok seed) {prior cleared : alloc.vec.Vec α}
@@ -29,13 +39,16 @@ private theorem reset_vector {α : Type} (clone : core.clone.Clone α)
 fall-through write actually occurs. The temporary vectors begin empty. -/
 def InstructionTransfer (realized : Nat → Nat → Spec.FullVal → Prop) (fi : Usize)
     (f : ssa.SsaFunction) (lits : alloc.vec.Vec ssa.LitNode)
-    (instructions : alloc.vec.Vec ssa.SsaInstr) : Prop :=
-  ∀ {facts : opt.facts.Facts} {index : Nat} {instruction : ssa.SsaInstr}
+    (instructions : alloc.vec.Vec ssa.SsaInstr) (start : RederiveCursor)
+    (returns : FactRows) : Prop :=
+  ∀ {cursor : RederiveCursor} {instruction : ssa.SsaInstr}
     {row : TransferOutputs} {out : TransferOutputs} {destinations : TransferDestinations},
-    ValueFacts realized facts.vals →
-    instructions.val[index]? = some instruction →
-    facts.vals.val[fi.val]? = some row →
-    opt.facts.transfer f lits.deref instruction row.deref facts.rets.deref
+    Relation.ReflTransGen (rederiveInstructionStep fi f lits instructions) start cursor →
+    ValueFacts realized cursor.1.vals →
+    cursor.1.rets = returns →
+    instructions.val[cursor.2.2.2.val]? = some instruction →
+    cursor.1.vals.val[fi.val]? = some row →
+    opt.facts.transfer f lits.deref instruction row.deref cursor.1.rets.deref
       (alloc.vec.Vec.new witness.ValFact) = ok out →
     opt.ir.instr_defs instruction (alloc.vec.Vec.new ssa.ValId) = ok destinations →
     TransferFacts realized fi destinations out
@@ -44,9 +57,11 @@ private theorem instruction_advance {realized : Nat → Nat → Spec.FullVal →
     {fi : Usize} {f : ssa.SsaFunction} {lits : alloc.vec.Vec ssa.LitNode}
     {instructions : alloc.vec.Vec ssa.SsaInstr} {before after : opt.facts.Facts}
     {out out' : TransferOutputs} {definitions definitions' : TransferDestinations}
-    {i i' : Usize}
-    (valid : InstructionTransfer realized fi f lits instructions)
-    (sound : ValueFacts realized before.vals)
+    {i i' : Usize} {start : RederiveCursor} {returns : FactRows}
+    (valid : InstructionTransfer realized fi f lits instructions start returns)
+    (visited : Relation.ReflTransGen (rederiveInstructionStep fi f lits instructions) start
+      (before, out, definitions, i))
+    (sound : ValueFacts realized before.vals) (returnTable : before.rets = returns)
     (run : opt.fold.rederive_loop0_loop1.body lits fi f.id f.mod_atom f.fun_atom f.arity f.conv
       f.param_types f.ret_types f.blocks f.val_types instructions before out definitions i =
       ok (.cont (after, out', definitions', i'))) :
@@ -79,7 +94,8 @@ private theorem instruction_advance {realized : Nat → Nat → Spec.FullVal →
   have fields : ssa.SsaFunction.mk f.id f.mod_atom f.fun_atom f.arity f.conv f.param_types
     f.ret_types f.blocks f.val_types = f := by cases f; rfl
   rw [fields] at transfer
-  have writes : TransferFacts realized fi destinations learned := valid sound (vector_index.mp read) (vector_index.mp readFacts) transfer defines
+  have writes : TransferFacts realized fi destinations learned :=
+    valid visited sound returnTable (vector_index.mp read) (vector_index.mp readFacts) transfer defines
   cases Result.ok_injective run
   exact ⟨merge_instruction_facts sound writes updates, rfl, rfl, rfl⟩
 
@@ -89,8 +105,9 @@ theorem rederive_instructions {realized : Nat → Nat → Spec.FullVal → Prop}
     {fi : Usize} {f : ssa.SsaFunction} {lits : alloc.vec.Vec ssa.LitNode}
     {instructions : alloc.vec.Vec ssa.SsaInstr} {before after : opt.facts.Facts}
     {out out' : TransferOutputs} {definitions definitions' : TransferDestinations} {i : Usize}
-    (valid : InstructionTransfer realized fi f lits instructions)
-    (sound : ValueFacts realized before.vals)
+    {returns : FactRows}
+    (valid : InstructionTransfer realized fi f lits instructions (before, out, definitions, i) returns)
+    (sound : ValueFacts realized before.vals) (returnTable : before.rets = returns)
     (run : opt.fold.rederive_loop0_loop1 lits fi before f.id f.mod_atom f.fun_atom f.arity f.conv
       f.param_types f.ret_types f.blocks f.val_types out definitions instructions i =
       ok (after, out', definitions')) :
@@ -100,9 +117,10 @@ theorem rederive_instructions {realized : Nat → Nat → Spec.FullVal → Prop}
   let preserved (facts : opt.facts.Facts) :=
     ValueFacts realized facts.vals ∧ facts.rets = before.rets ∧
       facts.exec = before.exec ∧ facts.accepted = before.accepted
-  refine Extracted.loop_partial _ (fun state => preserved state.1) (fun result => preserved result.1)
-    ?_ _ ⟨sound, rfl, rfl, rfl⟩ _ run
-  rintro ⟨current, facts, defs, index⟩ ⟨known, rets, exec, accepted⟩
+  refine Extracted.loop_partial _ (fun state => preserved state.1 ∧
+    Relation.ReflTransGen (rederiveInstructionStep fi f lits instructions) (before, out, definitions, i) state)
+    (fun result => preserved result.1) ?_ _ ⟨⟨sound, rfl, rfl, rfl⟩, .refl⟩ _ run
+  rintro ⟨current, facts, defs, index⟩ ⟨⟨known, rets, exec, accepted⟩, visited⟩
   constructor
   · rintro ⟨next, newFacts, newDefs⟩ done
     change opt.fold.rederive_loop0_loop1.body lits fi f.id f.mod_atom f.fun_atom f.arity f.conv
@@ -118,8 +136,9 @@ theorem rederive_instructions {realized : Nat → Nat → Spec.FullVal → Prop}
       f.param_types f.ret_types f.blocks f.val_types instructions current facts defs index =
       ok (.cont (next, newFacts, newDefs, nextIndex)) := step
     obtain ⟨currentFacts, currentRets, currentExec, currentAccepted⟩ :=
-      instruction_advance valid known actual
-    exact ⟨currentFacts, currentRets.trans rets, currentExec.trans exec, currentAccepted.trans accepted⟩
+      instruction_advance valid visited known (rets.trans returnTable) actual
+    exact ⟨⟨currentFacts, currentRets.trans rets, currentExec.trans exec, currentAccepted.trans accepted⟩,
+      visited.tail actual⟩
 
 /-- The extracted duplicate for the entry block runs the very same body. -/
 theorem rederive_entry_loop (lits : alloc.vec.Vec ssa.LitNode) (fi : Usize)
