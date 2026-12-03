@@ -9,7 +9,7 @@ use crate::abi_names::native_thunk::NativeThunk;
 use crate::mach::{MachOp, RtSym, FPR_BASE, X86_REGS};
 use crate::CompileError;
 
-use super::super::{enc_err, patch_u32, x86_64::X86Emitter, RelocKind, Relocation};
+use super::super::{enc_err, patch_u32, x86_64::X86Emitter, PrimFixup, RelocKind, Relocation};
 
 // This name is local to FuncCode. Resolving it here lets cached fragments
 // carry their copy sequence through the existing relocation representation.
@@ -143,6 +143,16 @@ impl<'a> Sites<'a> {
             }
         }
         self.emit_setup(e, sp_pcs, &ops[i..])
+    }
+
+    pub(in crate::encode) fn emit_cold_setup(
+        &mut self, e: &mut X86Emitter, prim_fixups: &mut Vec<PrimFixup>,
+        pcs: &mut [u32], ops: &[MachOp],
+    ) -> usize {
+        if !self.in_cold {
+            return 0;
+        }
+        super::x64_setup::emit(e, self.relocs, prim_fixups, pcs, ops)
     }
 
     fn emit_setup(&mut self, e: &mut X86Emitter, sp_pcs: &mut [u32], ops: &[MachOp]) -> usize {

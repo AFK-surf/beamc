@@ -8,6 +8,7 @@
 //! `MH_SUBSECTIONS_VIA_SYMBOLS` is deliberately *not* set: intra-object branches between compiled
 //! functions are resolved by the encoder, so the linker must keep `__text` contiguous.
 
+use crate::obj_elf::{pad_native_text, TEXT_ALIGN, TEXT_ALIGN_LOG2};
 use crate::obj_literals::LiteralStream;
 use crate::obj_pcln::PackedPcln;
 use beamc_core::encode::{CompiledProgram, RelocKind, SymSection};
@@ -76,7 +77,8 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     let rodata_len = LiteralStream::rodata_len(stream, pcln, p);
     // Section addresses (object-file virtual layout starts at 0).
     let text_addr = 0usize;
-    let const_addr = align_up(text_addr + p.text.len(), 8);
+    let text_len = align_up(p.text.len(), TEXT_ALIGN);
+    let const_addr = text_addr + text_len;
     let data_addr = align_up(const_addr + rodata_len, 8);
     let data_end = data_addr + p.relro.len();
     let literal_addr = align_up(data_end, 8);
@@ -217,7 +219,7 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     let nsects = 3 + usize::from(has_literal_bss);
     let seg_cmd = 72 + 80 * nsects;
     let sizeofcmds = seg_cmd + 24 + 24 + 80;
-    let fileoff = align_up(32 + sizeofcmds, 16);
+    let fileoff = align_up(32 + sizeofcmds, TEXT_ALIGN);
     let reloc_text_off = align_up(fileoff + data_end, 8);
     let reloc_data_off = reloc_text_off + text_relocs.len();
     let symoff = align_up(reloc_data_off + data_relocs.len(), 8);
@@ -277,9 +279,9 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
         "__text",
         "__TEXT",
         text_addr,
-        text.len(),
+        text_len,
         fileoff + text_addr,
-        4,
+        TEXT_ALIGN_LOG2,
         reloc_text_off,
         text_relocs.len() / 8,
         S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS,
@@ -351,7 +353,8 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     debug_assert_eq!(out.len(), 32 + sizeofcmds);
     out.resize(fileoff, 0);
     out.extend_from_slice(&text);
-    out.resize(fileoff + const_addr, 0);
+    pad_native_text(&mut out, text.len(), p.target)?;
+    debug_assert_eq!(out.len(), fileoff + const_addr);
     LiteralStream::write_rodata(stream, pcln, &p.rodata, &mut out);
     out.resize(fileoff + data_addr, 0);
     LiteralStream::write_relro(stream, &relro, &mut out);
