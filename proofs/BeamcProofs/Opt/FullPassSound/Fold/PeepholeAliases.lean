@@ -241,4 +241,53 @@ theorem resolve_normalized_aliases {aliases resolved : Slice ssa.ValId}
     apply Slice.ext
     rw [changed, actual, List.set_getElem_self inside]
 
+/-- Completing the alias vector with fresh identity slots leaves every direct
+lookup unchanged, including the fallback for IDs beyond the vector. -/
+theorem PeepholeExecution.completed_replacement {input output fi initial final}
+    (run : PeepholeExecution input output fi initial final)
+    (fits : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
+    (id : ssa.ValId) :
+    replacementId run.completed.slice id = replacementId run.rawSubstitution.slice id := by
+  obtain ⟨_, old, fresh⟩ := peephole_complete_aliases fits within run.fillsTail
+  change run.completed.val[id.val]?.getD id = run.rawSubstitution.val[id.val]?.getD id
+  by_cases existing : id.val < run.rawSubstitution.val.length
+  · rw [old id.val existing]
+  have missing := List.getElem?_eq_none_iff.mpr (Nat.le_of_not_gt existing)
+  rw [missing, Option.getD_none]
+  cases found : run.completed.val[id.val]? with
+  | none => rfl
+  | some representative =>
+    obtain ⟨actual, stored, sameIndex⟩ := fresh id.val (Nat.le_of_not_gt existing)
+      (List.getElem?_eq_some_iff.mp found).1
+    have same := UScalar.eq_of_val_eq sameIndex
+    rw [Option.some.inj (found.symm.trans stored), same]
+    rfl
+
+/-- If the scan writes only fixed representatives, final resolution is
+the same substitution, with identity entries for the allocated slots. -/
+theorem PeepholeExecution.resolved_of_fixed_aliases {input output fi initial final}
+    (run : PeepholeExecution input output fi initial final)
+    (fits : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
+    (fixed : ∀ (index : Nat) (id : ssa.ValId), run.rawSubstitution.val[index]? = some id →
+      replacementId run.rawSubstitution.slice id = id) :
+    run.resolved = run.completed.slice := by
+  apply resolve_normalized_aliases _ (production_apply_substitution run.applied).1
+  intro index representative found
+  change run.completed.val[index]? = some representative at found
+  obtain ⟨_, old, fresh⟩ := peephole_complete_aliases fits within run.fillsTail
+  rw [run.completed_replacement fits within representative]
+  by_cases existing : index < run.rawSubstitution.val.length
+  · rw [old index existing] at found
+    exact fixed _ _ found
+  obtain ⟨actual, stored, sameIndex⟩ := fresh index (Nat.le_of_not_gt existing)
+    (List.getElem?_eq_some_iff.mp found).1
+  have beyond : run.rawSubstitution.val.length ≤ representative.val := by
+    rw [Option.some.inj (found.symm.trans stored), sameIndex]
+    exact Nat.le_of_not_gt existing
+  change run.rawSubstitution.val[representative.val]?.getD representative = representative
+  rw [List.getElem?_eq_none_iff.mpr beyond]
+  rfl
+
 end BeamcProofs.Opt.FullPassSound.Fold

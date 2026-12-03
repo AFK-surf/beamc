@@ -1,6 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeCodeLayout
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceCode
-import BeamcProofs.Opt.FullPassSound.Gvn.ReachableHistory
+import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceValues
 import BeamcProofs.Opt.FullPassSound.Dce.Closure
 import BeamcProofs.Opt.FullPassSound.Licm.ReferenceWalk
 
@@ -94,12 +94,12 @@ theorem LinkedPeephole.reached_row {coordinates : PeepholeCoordinates run}
     (linked : LinkedPeephole run coordinates source target external)
     {runtime : Runtime World} {initialProcess : Process World} {args : List FullVal}
     {state : State World} {point : Licm.SourcePoint run.original}
-    (history : Gvn.ReachableReferenceRun linked.original.cfg runtime source initialProcess args
+    (history : Gvn.ReferenceRun linked.original.cfg runtime source initialProcess args
       state.stack state)
     (rowsFit : run.original.blocks.val.length < 2 ^ 32)
     (atPoint : point.pc run.replacement.referenceBase = state.frame.point.pc) :
     point.row ∈ run.cfg.rpo.val := by
-  obtain ⟨_, path, _⟩ := history.run.functionRun.reaching
+  obtain ⟨_, path, _⟩ := history.functionRun.reaching
   obtain ⟨reached, address, seen⟩ := Licm.ReferenceFunctionCode.projects_walk
     linked.original run.built rowsFit path
   have same := Licm.SourcePoint.pc_injective (address.trans atPoint.symm)

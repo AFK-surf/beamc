@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Gvn.ScopedExecution
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceValues
 import BeamcProofs.Opt.FullPassSound.Gvn.OperandLayout
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeAliases
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -104,6 +105,22 @@ theorem snapshot_resolves_of_preserved_aliases {snapshot resolved : Slice ssa.Va
     · rw [← same]
     · have retained := preserved id representative found same
       simpa only [retained, Option.getD_some] using fixed id representative retained
+
+theorem PeepholeExecution.snapshot_resolves {input output fi initial final}
+    (run : PeepholeExecution input output fi initial final) {snapshot : Slice ssa.ValId}
+    (fits : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
+    (fixed : ∀ (index : Nat) (id : ssa.ValId), run.rawSubstitution.val[index]? = some id →
+      replacementId run.rawSubstitution.slice id = id)
+    (preserved : ∀ (id representative : ssa.ValId), snapshot.val[id.val]? = some representative →
+      id ≠ representative → run.rawSubstitution.val[id.val]? = some representative) :
+    SnapshotResolves run.resolved (some snapshot) := by
+  have old := snapshot_resolves_of_preserved_aliases (resolved := run.rawSubstitution.slice) preserved
+    (fun id representative found => fixed id.val representative found)
+  rw [run.resolved_of_fixed_aliases fits within fixed]
+  intro aliases equal id
+  simp only [run.completed_replacement fits within]
+  exact old aliases equal id
 
 private theorem ScopedRegisterAgreement.rewritten_operands
     {program : Program} {f : ssa.SsaFunction} {base : Nat}

@@ -22,6 +22,33 @@ def FactRowsWellFormed (rows : FactRows) : Prop :=
 def FactsWellFormed (facts : opt.facts.Facts) : Prop :=
   FactRowsWellFormed facts.vals ∧ FactRowsWellFormed facts.rets
 
+theorem production_fact_well_formed {fact : witness.ValFact}
+    (checked : opt.facts.well_formed fact = ok true) : FactWellFormed fact := by
+  cases fact <;> try trivial
+  case SmallInt lo hi =>
+    simp only [opt.facts.well_formed] at checked
+    split at checked
+    swap
+    · cases Result.ok_injective checked
+    rename_i ordered
+    rw [bind_eq_ok] at checked
+    obtain ⟨lower, readLower, checked⟩ := checked
+    split at checked
+    swap
+    · cases Result.ok_injective checked
+    rename_i floor
+    rw [bind_eq_ok] at checked
+    obtain ⟨upper, readUpper, checked⟩ := checked
+    have low := (WP.spec_ok lower).mp (readLower ▸ FactsProofs.fix_min_spec)
+    have high := (WP.spec_ok upper).mp (readUpper ▸ FactsProofs.fix_max_spec)
+    have ceiling := of_decide_eq_true (Result.ok_injective checked)
+    change lower.val ≤ lo.val at floor
+    change lo.val ≤ hi.val at ordered
+    change hi.val ≤ upper.val at ceiling
+    rw [low] at floor
+    rw [high] at ceiling
+    exact ⟨floor, ordered, ceiling⟩
+
 theorem produced_small_well_formed {lo hi : I64} {fact : witness.ValFact}
     (run : opt.facts.small lo hi = ok (some fact)) : FactWellFormed fact := by
   have spec := FactsProofs.small_spec lo hi

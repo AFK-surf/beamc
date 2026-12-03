@@ -1,10 +1,70 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmeticExecution
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeLinked
+import BeamcProofs.Opt.FullPassSound.Gvn.Substitution
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
-open Spec FullMachine FullSsa
+open BeamcProofs.Ssa (bind_eq_ok)
+open Spec FullMachine FullSsa Extracted
+open CoreToFullSsa (blockPc operand slot)
+open Gvn (production_operand_replacement replacementId)
+
+private theorem arithmetic_rewrite {aliases : Slice ssa.ValId} {op : I64Op}
+    {dst lhs rhs : ssa.ValId} {final : ssa.SsaInstr}
+    (applied : opt.ir.instr_subst_uses (arithmeticInstruction op dst lhs rhs) aliases = ok final) :
+    final = arithmeticInstruction op dst (replacementId aliases lhs) (replacementId aliases rhs) := by
+  cases op <;> simp only [arithmeticInstruction, opt.ir.instr_subst_uses, bind_eq_ok] at applied ⊢
+  all_goals
+    obtain ⟨left, atLeft, right, atRight, encoded⟩ := applied
+    cases Result.ok_injective encoded
+    rw [production_operand_replacement atLeft, production_operand_replacement atRight]
+
+private theorem raw_arithmetic_lowering {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
+    {op : I64Op} {dst lhs rhs : ssa.ValId}
+    (typed : f.val_types.val[dst.val]? = some .I64) :
+    CoreToFullSsa.instr f base entry (arithmeticInstruction op dst lhs rhs) link =
+      some (.prim ⟨.checkedI64 op, [operand entry lhs, operand entry rhs], [slot entry dst], none⟩) := by
+  cases op <;>
+    change some (Block.prim ⟨(if (match f.val_types.val[dst.val]? with
+      | some .I64 => true | _ => false) = true then _ else _), _, _, _⟩) = _
+  all_goals rw [typed]; rfl
+
+variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts.Facts}
+  {run : PeepholeExecution input output fi initial final}
+  {source target : Program} {external : Exports} {coordinates : PeepholeCoordinates run}
+
+/-- Read the exact raw arithmetic and its box from a specialized chunk,
+including the operand substitution performed after the scan. -/
+theorem LinkedPeephole.arithmetic_chunk_code
+    (linked : LinkedPeephole run coordinates source target external)
+    {row column offset : Nat} {block : ssa.SsaBlock} {chunk : List ssa.SsaInstr}
+    {op : I64Op} {dst raw lhs rhs : ssa.ValId}
+    (rowAt : run.original.blocks.val[row]? = some block)
+    (piece : (coordinates.chunks row)[column]? = some chunk)
+    (arithmetic : chunk[offset]? = some (arithmeticInstruction op raw lhs rhs))
+    (box : chunk[offset + 1]? = some (.BoxI64 dst raw))
+    (typed : run.updated.val_types.val[raw.val]? = some .I64)
+    (fixed : replacementId run.resolved raw = raw) :
+    let entry := linked.original.entry.params.val
+    let pc := blockPc run.updated run.replacement.referenceBase row + coordinates.column row column + offset
+    (target.blocks run.updated.mod_atom.val)[pc]? = some (.prim ⟨.checkedI64 op,
+      [operand entry (replacementId run.resolved lhs), operand entry (replacementId run.resolved rhs)],
+      [slot entry raw], none⟩) ∧
+    (target.blocks run.updated.mod_atom.val)[pc + 1]? =
+      some (.prim ⟨.boxI64, [operand entry raw], [slot entry dst], none⟩) := by
+  obtain ⟨rawInstr, rawCode, applied, atRaw, lowerRaw⟩ := linked.emitted_reference_code rowAt piece arithmetic
+  rw [arithmetic_rewrite applied, raw_arithmetic_lowering typed] at lowerRaw
+  obtain ⟨boxInstr, boxCode, applied, atBox, lowerBox⟩ := linked.emitted_reference_code rowAt piece box
+  simp only [opt.ir.instr_subst_uses, bind_eq_ok] at applied
+  obtain ⟨rawOperand, atOperand, emitted⟩ := applied
+  cases Result.ok_injective emitted
+  rw [production_operand_replacement atOperand, fixed] at lowerBox
+  change some (.prim ⟨.boxI64, [operand linked.original.entry.params.val raw],
+    [slot linked.original.entry.params.val dst], none⟩) = some boxCode at lowerBox
+  exact ⟨atRaw.trans lowerRaw.symm, by simpa only [Nat.add_assoc] using atBox.trans lowerBox.symm⟩
 
 /-- Pair one real boxed arithmetic instruction with its two-instruction
 raw-and-box expansion. The writes on every original register coincide. -/
