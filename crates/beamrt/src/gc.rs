@@ -622,19 +622,74 @@ pub fn walk_frames(p: &Process, mut f: impl FnMut(&StackMapEntry, usize, bool)) 
 struct ToSpace {
     block: Block,
     top: *mut u64,
+    end: *mut u64,
     spill: HeapFrag,
 }
 
 impl ToSpace {
-    #[inline]
+    #[inline(always)]
     fn alloc(&mut self, words: usize) -> *mut u64 {
-        let free = (self.block.end() as usize - self.top as usize) / 8;
+        let free = (self.end as usize - self.top as usize) >> 3;
         if words <= free {
             let p = self.top;
             self.top = unsafe { self.top.add(words) };
             p
         } else {
-            self.spill.alloc_words(words)
+            self.alloc_spill(words)
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn alloc_spill(&mut self, words: usize) -> *mut u64 {
+        self.spill.alloc_words(words)
+    }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn copy_boxed_bulk(src: *const u64, dst: *mut u64, words: usize) {
+    unsafe { std::ptr::copy_nonoverlapping(src, dst, words) };
+}
+
+/// Copies a boxed heap object of `n` words (`n >= 1`) whose header word was already loaded.
+/// Small objects (`n <= 8`: floats, 2..7-tuples, refs, refc/sub binaries, small maps) are copied
+/// inline without a dynamic `libc memmove`/`memcpy` call; larger objects call the cold bulk helper
+/// so register allocation in `Collector::scan` is not polluted by `memcpy` clobbers.
+#[inline(always)]
+unsafe fn copy_boxed_words(src: *const u64, dst: *mut u64, header: u64, n: usize) {
+    unsafe {
+        *dst = header;
+        match n {
+            1 => {}
+            2 => {
+                *dst.add(1) = *src.add(1);
+            }
+            3 => {
+                *dst.add(1) = *src.add(1);
+                *dst.add(2) = *src.add(2);
+            }
+            4 => {
+                *dst.add(1) = *src.add(1);
+                *dst.add(2) = *src.add(2);
+                *dst.add(3) = *src.add(3);
+            }
+            5..=8 => {
+                *dst.add(1) = *src.add(1);
+                *dst.add(2) = *src.add(2);
+                *dst.add(3) = *src.add(3);
+                *dst.add(4) = *src.add(4);
+                if n >= 6 {
+                    *dst.add(5) = *src.add(5);
+                }
+                if n >= 7 {
+                    *dst.add(6) = *src.add(6);
+                }
+                if n >= 8 {
+                    *dst.add(7) = *src.add(7);
+                }
+            }
+            _ => copy_boxed_bulk(src.add(1), dst.add(1), n - 1),
         }
     }
 }
@@ -657,14 +712,16 @@ struct RetiredCopies {
 }
 
 struct Collector {
-    /// Sorted from-space ranges `[start, end)`; `bool` = promote objects from this range.
+    /// Sorted from-space ranges `[start, end)`; `bool` = promote objects from this range
+    /// (already masked to `false` during major GC).
     from: Vec<(usize, usize, bool)>,
     from_start: usize,
     from_bytes: usize,
-    high_water: usize,
+    /// Upper address bound for promoting young-heap objects (`high_water` in minor GC, `0` in
+    /// major GC so `addr < promote_limit` is always false without branching on `minor`).
+    promote_limit: usize,
     young_start: usize,
     young_bytes: usize,
-    minor: bool,
     to: ToSpace,
     old_top: *mut u64,
     old_end: *mut u64,
@@ -675,10 +732,10 @@ struct Collector {
 }
 
 impl Collector {
-    #[inline]
+    #[inline(always)]
     fn lookup(&self, addr: usize) -> Option<bool> {
         if addr.wrapping_sub(self.young_start) < self.young_bytes {
-            return Some(false);
+            return Some(addr < self.promote_limit);
         }
         if addr.wrapping_sub(self.from_start) >= self.from_bytes {
             return None;
@@ -686,6 +743,12 @@ impl Collector {
         if let [range] = self.from.as_slice() {
             return Some(range.2);
         }
+        self.lookup_from_many(addr)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn lookup_from_many(&self, addr: usize) -> Option<bool> {
         let i = self.from.partition_point(|r| r.0 <= addr);
         if i == 0 {
             return None;
@@ -698,75 +761,91 @@ impl Collector {
         }
     }
 
-    #[inline]
-    fn dest_alloc(&mut self, addr: usize, survivor_range: bool, words: usize) -> *mut u64 {
+    #[inline(always)]
+    fn dest_alloc(&mut self, promote: bool, words: usize) -> *mut u64 {
+        debug_assert!(words > 0);
         self.copied += words;
-        let promote =
-            self.minor && (survivor_range || (addr >= self.young_start && addr < self.high_water));
         // Promote only into room the old block really has (checked in release builds too):
-        // otherwise the object stays young in to-space, which can always spill.
-        if promote
-            && !self.old_top.is_null()
-            && (self.old_end as usize - self.old_top as usize) / 8 >= words
-        {
-            let p = self.old_top;
-            self.old_top = unsafe { self.old_top.add(words) };
-            p
-        } else {
-            self.to.alloc(words)
+        // when `old_top` is null, `old_end` is also null so `free == 0 < words`, falling through
+        // to young to-space without a separate null check.
+        if promote {
+            let free = (self.old_end as usize - self.old_top as usize) >> 3;
+            if words <= free {
+                let p = self.old_top;
+                self.old_top = unsafe { self.old_top.add(words) };
+                return p;
+            }
+        }
+        self.to.alloc(words)
+    }
+
+    /// Evacuates the term stored in `slot`. The immediate check stays inline so callers skip
+    /// immediates without a call while keeping `collect_inner` and `Collector::scan` compact.
+    #[inline(always)]
+    fn evacuate(&mut self, slot: &mut u64) {
+        if !Eterm(*slot).is_immed() {
+            self.evacuate_non_immed(slot);
         }
     }
 
-    /// Evacuates the term stored in `slot`.
-    #[inline]
-    fn evacuate(&mut self, slot: &mut u64) {
-        let t = Eterm(*slot);
-        if t.is_cons() {
-            let src = t.cons_ptr();
-            let Some(surv) = self.lookup(src as usize) else {
-                if self.retired.is_some() {
-                    self.evacuate_retired(slot, t);
-                }
-                return;
-            };
-            unsafe {
-                if *src == abi::TERM_THE_NON_VALUE {
-                    *slot = *src.add(1);
+    /// Evacuates a non-immediate term stored in `slot`. Kept out-of-line as a single L1i-hot
+    /// body so `heap::scan_range_with` closures always inline the immediate fast-path check
+    /// without bloating `Collector::scan` or `collect_inner`.
+    #[inline(never)]
+    fn evacuate_non_immed(&mut self, slot: &mut u64) {
+        let raw = *slot;
+        match raw & abi::TAG_PRIMARY_MASK {
+            abi::TAG_PRIMARY_LIST => {
+                let src = (raw - abi::TAG_PRIMARY_LIST) as *mut u64;
+                let Some(promote) = self.lookup(src as usize) else {
+                    if self.retired.is_some() {
+                        self.evacuate_retired(slot, Eterm(raw));
+                    }
                     return;
+                };
+                unsafe {
+                    let car = *src;
+                    if car == abi::TERM_THE_NON_VALUE {
+                        *slot = *src.add(1);
+                        return;
+                    }
+                    let dst = self.dest_alloc(promote, 2);
+                    *dst = car;
+                    *dst.add(1) = *src.add(1);
+                    let nt = Eterm::make_cons(dst).0;
+                    *src = abi::TERM_THE_NON_VALUE;
+                    *src.add(1) = nt;
+                    *slot = nt;
                 }
-                let dst = self.dest_alloc(src as usize, surv, 2);
-                *dst = *src;
-                *dst.add(1) = *src.add(1);
-                let nt = Eterm::make_cons(dst).0;
-                *src = abi::TERM_THE_NON_VALUE;
-                *src.add(1) = nt;
-                *slot = nt;
             }
-        } else if t.is_boxed() {
-            let src = t.boxed_ptr();
-            let Some(surv) = self.lookup(src as usize) else {
-                if self.retired.is_some() {
-                    self.evacuate_retired(slot, t);
-                }
-                return;
-            };
-            unsafe {
-                let h = *src;
-                if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
-                    *slot = h; // forwarding pointer
+            abi::TAG_PRIMARY_BOXED => {
+                let src = (raw - abi::TAG_PRIMARY_BOXED) as *mut u64;
+                let Some(promote) = self.lookup(src as usize) else {
+                    if self.retired.is_some() {
+                        self.evacuate_retired(slot, Eterm(raw));
+                    }
                     return;
+                };
+                unsafe {
+                    let h = *src;
+                    if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
+                        *slot = h; // forwarding pointer
+                        return;
+                    }
+                    let n = 1 + header_arity(h);
+                    let dst = self.dest_alloc(promote, n);
+                    copy_boxed_words(src, dst, h, n);
+                    let nt = Eterm::make_boxed(dst).0;
+                    *src = nt;
+                    *slot = nt;
                 }
-                let n = 1 + header_arity(h);
-                let dst = self.dest_alloc(src as usize, surv, n);
-                std::ptr::copy_nonoverlapping(src, dst, n);
-                let nt = Eterm::make_boxed(dst).0;
-                *src = nt;
-                *slot = nt;
             }
+            _ => {}
         }
     }
 
     #[cold]
+    #[inline(never)]
     fn evacuate_retired(&mut self, slot: &mut u64, term: Eterm) {
         let Some(retired) = self.retired.as_mut() else { return };
         let address = term.ptr_addr();
@@ -787,6 +866,11 @@ impl Collector {
         if term.is_immed() {
             return true;
         }
+        self.stable_root_non_immed(term)
+    }
+
+    #[inline]
+    fn stable_root_non_immed(&self, term: Eterm) -> bool {
         let addr = term.ptr_addr();
         addr.wrapping_sub(self.old_start) < self.old_top as usize - self.old_start
             || heap::is_literal(addr)
@@ -795,11 +879,12 @@ impl Collector {
     #[inline(always)]
     fn evacuate_child(&mut self, slot: &mut u64) {
         if !Eterm(*slot).is_immed() {
-            self.evacuate(slot);
+            self.evacuate_non_immed(slot);
         }
     }
 
     /// Scans all newly copied objects until fixpoint.
+    #[inline(never)]
     fn scan(&mut self, old_scan_start: *mut u64) {
         let mut ys = self.to.block.start();
         let mut os = old_scan_start;
@@ -817,9 +902,13 @@ impl Collector {
                 let upto = self.old_top;
                 unsafe {
                     heap::scan_range_with(os, upto, |w| {
-                        self.evacuate_child(w);
-                        // A forwarded child may have reached to-space through another root.
-                        self.old_has_young |= !self.stable_root(Eterm(*w));
+                        if !Eterm(*w).is_immed() {
+                            self.evacuate_non_immed(w);
+                            // A forwarded child may have reached to-space through another root.
+                            if !self.old_has_young && !self.stable_root_non_immed(Eterm(*w)) {
+                                self.old_has_young = true;
+                            }
+                        }
                     })
                 };
                 os = upto;
@@ -829,7 +918,7 @@ impl Collector {
                 if spill_words < used {
                     let from = unsafe { start.add(spill_words) };
                     let to = unsafe { start.add(used) };
-                    unsafe { heap::scan_range_with(from, to, |w| self.evacuate_child(w)) };
+                    unsafe { heap::scan_range_with(from, to, |w| self.evacuate(w)) };
                     spill_words = used;
                     progress = true;
                 } else if self.to.spill.chunk(spill_index + 1).is_some() {
@@ -1156,7 +1245,7 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     from.extend(p.heap.frags.ranges().map(|(s, e)| (s, e, false)));
     from.extend(p.heap.overflow.ranges().map(|(s, e)| (s, e, false)));
     for f in &p.heap.survivors {
-        from.extend(f.ranges().map(|(s, e)| (s, e, true)));
+        from.extend(f.ranges().map(|(s, e)| (s, e, !major)));
     }
     if major {
         if let Some(b) = &p.heap.old {
@@ -1174,6 +1263,7 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
 
     let block = Block::new(size);
     let top = block.start();
+    let end = block.end();
     let (old_top, old_end, old_start) = match (&p.heap.old, major) {
         (Some(b), false) => (p.heap.old_top as *mut u64, b.end(), b.start() as usize),
         _ => (core::ptr::null_mut(), core::ptr::null_mut(), 0),
@@ -1182,13 +1272,13 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
         from,
         from_start,
         from_bytes,
-        high_water,
+        promote_limit: if major { 0 } else { high_water },
         young_start,
         young_bytes,
-        minor: !major,
         to: ToSpace {
             block,
             top,
+            end,
             spill: HeapFrag::new(),
         },
         old_top,
@@ -1317,7 +1407,7 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     if needs_old_rescan {
         p.mbox.reset_old_prefix();
     }
-    let ToSpace { block, top, spill } = c.to;
+    let ToSpace { block, top, end: _, spill } = c.to;
     let copied = c.copied;
     let new_old_top = c.old_top;
     p.heap.gc_from = c.from;
@@ -1659,17 +1749,18 @@ mod mailbox_collection_tests {
         let old = Block::new(2);
         let block = Block::new(8);
         let top = block.start();
+        let end = block.end();
         let mut c = Collector {
             from: Vec::new(),
             from_start: 0,
             from_bytes: 0,
-            high_water: base as usize + words * 8,
+            promote_limit: base as usize + words * 8,
             young_start: base as usize,
             young_bytes: words * 8,
-            minor: true,
             to: ToSpace {
                 block,
                 top,
+                end,
                 spill: HeapFrag::new(),
             },
             old_top: old.start(),
@@ -1823,5 +1914,51 @@ mod mailbox_collection_tests {
         assert!(p.heap.old_mso.is_empty());
         assert_eq!(p.heap.old_bin_vheap_words, 0);
         assert_eq!(p.heap.binary_words(), 0);
+    }
+
+    #[test]
+    fn boxed_inline_copy_preserves_all_arities_across_minor_promotion_and_major() {
+        let mut p = test_process();
+        // Build tuples of arity 0..=16 (total words 1..=17) so every inline copy size (1..=8)
+        // and the bulk fallback (9..=17) are exercised, with shared references to test forwarding.
+        let mut list = Eterm::NIL;
+        for arity in 0usize..=16 {
+            let elems: Vec<Eterm> = (0..arity)
+                .map(|i| Eterm::small((arity * 100 + i) as i64))
+                .collect();
+            let tup = heap::make_tuple(&mut p, &elems);
+            let pair = heap::make_tuple(&mut p, &[tup, tup]);
+            list = heap::make_cons(&mut p, pair, list);
+        }
+        p.ctx.x_regs[0] = list.0;
+        p.live_x = 1;
+
+        let verify = |root: Eterm| {
+            let mut cur = root;
+            for arity in (0usize..=16).rev() {
+                assert!(cur.is_cons());
+                let pair = cur.head();
+                let a = pair.word_term(0);
+                let b = pair.word_term(1);
+                // Shared tuple must forward to the exact same destination address.
+                assert_eq!(a, b);
+                assert_eq!(a.arity(), arity);
+                for i in 0..arity {
+                    assert_eq!(a.word_term(i), Eterm::small((arity * 100 + i) as i64));
+                }
+                cur = cur.tail();
+            }
+            assert!(cur.is_nil());
+        };
+
+        // 1st minor GC (young -> young), 2nd minor GC (young -> old), 3rd major GC (old -> young).
+        collect(&mut p, 0, false);
+        verify(Eterm(p.ctx.x_regs[0]));
+        collect(&mut p, 0, false);
+        assert!(p.heap.old.is_some());
+        verify(Eterm(p.ctx.x_regs[0]));
+        collect(&mut p, 0, true);
+        assert!(p.heap.old.is_none());
+        verify(Eterm(p.ctx.x_regs[0]));
     }
 }
