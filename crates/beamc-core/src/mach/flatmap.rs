@@ -6,6 +6,7 @@ use crate::abi::{
     IMMED2_SHIFT, SMALL_SHIFT, TAG_ATOM, TAG_IMMED2_MASK, TAG_PID, TAG_PORT, TAG_PRIMARY_IMMED,
     TAG_PRIMARY_MASK, TAG_SMALL, TAG_SMALL_MASK,
 };
+use crate::abi_names::native_thunk::{FLATMAP_GET_MISS, FLATMAP_SLOW, NativeThunk};
 use crate::abi_names::PRIM_BRANCH_ONLY;
 use crate::abi_names::term_layout::{MAP_KIND_FLAT, MAP_KIND_MASK, MAP_KIND_SHIFT, MAP_META};
 use core::cmp::Ordering;
@@ -95,6 +96,9 @@ fn select_inner(
         dsts.len()
     };
     if !immediate_keys(&s.plan.consts, args, n) {
+        if n == 1 && args.len() == 2 {
+            return select_dynamic_single(s, op, dsts, args, fail, branch);
+        }
         return Ok(false);
     }
     let mut keys = [(0, 0); MAX_KEYS];
@@ -439,6 +443,184 @@ fn select_inner(
             emit(s, MachOp::Jmp { label: done });
         }
     }
+    s.in_cold = was_cold;
+    Ok(true)
+}
+
+/// Stage up to 3 operands directly into `args[1..]` for process-stack flat-map
+/// thunks (`ctx` is already pinned in `r15`/`x28`, so `args[0]` needs no setup).
+pub(super) fn prepare_thunk_args(s: &mut Sel, vals: &[ValId]) -> Result<(), CompileError> {
+    let mut srcs = [MLoc::Reg(0); 3];
+    let mut dsts = [MLoc::Reg(0); 3];
+    let mut n = 0;
+    for (i, &v) in vals.iter().enumerate() {
+        if !(s.plan.skip_def[v.0 as usize] && s.plan.consts[v.0 as usize].is_some()) {
+            srcs[n] = vloc(s, v)?;
+            dsts[n] = MLoc::Reg(s.ri.args[1 + i]);
+            n += 1;
+        }
+    }
+    parallel_move(s, &srcs[..n], &dsts[..n]);
+    for (i, &v) in vals.iter().enumerate() {
+        if s.plan.skip_def[v.0 as usize] {
+            if let Some(bits) = s.plan.consts[v.0 as usize] {
+                emit(
+                    s,
+                    MachOp::MovRI {
+                        dst: s.ri.args[1 + i],
+                        imm: bits,
+                    },
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn select_dynamic_single(
+    s: &mut Sel,
+    op: &PrimOp,
+    dsts: &[ValId],
+    args: &[ValId],
+    fail: Option<BlockId>,
+    branch: Option<(u32, u32, u32)>,
+) -> Result<bool, CompileError> {
+    if let Some(bits) = s.plan.consts[args[1].0 as usize] {
+        if bits & TAG_PRIMARY_MASK != TAG_PRIMARY_IMMED {
+            return Ok(false);
+        }
+    }
+    let presence = *op == PrimOp::HasMapFields;
+    let nargs = prim_nargs(s, op, args.len(), fail);
+    let slow = new_label(s);
+    let done = if branch.is_some() { 0 } else { new_label(s) };
+    let missing = if let Some((_, no, _)) = branch {
+        no
+    } else if presence {
+        new_label(s)
+    } else if nargs & PRIM_BRANCH_ONLY != 0 {
+        exc_target(s, fail)
+    } else {
+        slow
+    };
+
+    prepare_thunk_args(s, &args[..2])?;
+    emit(
+        s,
+        MachOp::CallFunc {
+            func: NativeThunk::FlatMapGet1.func_id(),
+            safepoint: NO_SAFEPOINT,
+        },
+    );
+    let cret = s.ri.cret;
+    emit(s, MachOp::CmpRI { a: cret, imm: FLATMAP_SLOW as i32 });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: slow,
+        },
+    );
+    emit(
+        s,
+        MachOp::CmpRI {
+            a: cret,
+            imm: FLATMAP_GET_MISS as i32,
+        },
+    );
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: missing,
+        },
+    );
+    if let Some((yes, _, next)) = branch {
+        if next != yes {
+            emit(s, MachOp::Jmp { label: yes });
+        }
+    } else if presence {
+        emit(s, MachOp::MovRI { dst: s.ri.s0, imm: 1 });
+        finish_bool(s, dsts[0], s.ri.s0)?;
+    } else {
+        put(s, dsts[0], cret)?;
+    }
+
+    if branch.is_none() {
+        emit(s, MachOp::Label(done));
+    }
+    let was_cold = s.in_cold;
+    s.in_cold = true;
+    if presence && branch.is_none() {
+        emit(s, MachOp::Label(missing));
+        emit(s, MachOp::MovRI { dst: s.ri.s0, imm: 0 });
+        finish_bool(s, dsts[0], s.ri.s0)?;
+        emit(s, MachOp::Jmp { label: done });
+    }
+    emit(s, MachOp::Label(slow));
+    // `FlatMapGet1`'s slow path already staged `(map, key)` into `ctx.x_regs[0..2]`.
+    match branch {
+        Some((yes, no, _)) => sel_prim_branch_staged(s, op, nargs, yes, no)?,
+        None => {
+            sel_prim_staged(s, dsts, op, nargs, fail)?;
+            emit(s, MachOp::Jmp { label: done });
+        }
+    }
+    s.in_cold = was_cold;
+    Ok(true)
+}
+
+/// Process-stack thunk fast path for single-key existing-entry flat-map updates
+/// (`MapPutExact` and `MapPutAssoc`, both static and dynamic immediate keys).
+pub(super) fn select_put(
+    s: &mut Sel,
+    op: &PrimOp,
+    dsts: &[ValId],
+    args: &[ValId],
+    fail: Option<BlockId>,
+) -> Result<bool, CompileError> {
+    if !matches!(op, PrimOp::MapPutAssoc | PrimOp::MapPutExact) || dsts.len() != 1 || args.len() != 3
+    {
+        return Ok(false);
+    }
+    if let Some(bits) = s.plan.consts[args[1].0 as usize] {
+        if bits & TAG_PRIMARY_MASK != TAG_PRIMARY_IMMED {
+            return Ok(false);
+        }
+    }
+    require(
+        vtype(s, dsts[0]) == ValType::Term && all_type(s, args, ValType::Term),
+        "MapPut requires Term operands and result",
+    )?;
+
+    let slow = new_label(s);
+    let done = new_label(s);
+    prepare_thunk_args(s, &args[..3])?;
+    emit(
+        s,
+        MachOp::CallFunc {
+            func: NativeThunk::FlatMapPut1.func_id(),
+            safepoint: NO_SAFEPOINT,
+        },
+    );
+    emit(s, MachOp::CmpRI { a: s.ri.cret, imm: FLATMAP_SLOW as i32 });
+    emit(
+        s,
+        MachOp::Jcc {
+            cond: Cond::Eq,
+            label: slow,
+        },
+    );
+    put(s, dsts[0], s.ri.cret)?;
+    emit(s, MachOp::Label(done));
+
+    let was_cold = s.in_cold;
+    s.in_cold = true;
+    emit(s, MachOp::Label(slow));
+    // `FlatMapPut1`'s slow path already staged `(map, key, val)` into `ctx.x_regs[0..3]`.
+    let nargs = prim_nargs(s, op, args.len(), fail);
+    sel_prim_staged(s, dsts, op, nargs, fail)?;
+    emit(s, MachOp::Jmp { label: done });
     s.in_cold = was_cold;
     Ok(true)
 }
