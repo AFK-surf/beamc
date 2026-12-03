@@ -75,7 +75,7 @@ use alloc::vec::Vec;
 // Machine IR.
 // ---------------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Cond {
     Eq,
     Ne,
@@ -118,7 +118,7 @@ pub fn negate_cond(c: Cond) -> Cond {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AluOp {
     Add,
     Sub,
@@ -130,7 +130,7 @@ pub enum AluOp {
 }
 
 /// Scalar IEEE-754 double-precision operations of `MachOp::FloatBin`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FloatBin {
     Add,
     Sub,
@@ -138,7 +138,7 @@ pub enum FloatBin {
     Div,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ShiftOp {
     Shl,
     Sar,
@@ -146,7 +146,7 @@ pub enum ShiftOp {
 }
 
 /// Runtime helpers called through the C ABI on the scheduler OS stack.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RtSym {
     Yield,
     GcAlloc,
@@ -213,7 +213,7 @@ pub const NO_SAFEPOINT: u32 = u32::MAX;
 /// `movaps`, `movq`, `fmov`), `Load` and `Store` (`movsd` / `ldr d` / `str d` for an FPR
 /// data register; the base is always a GPR) take either class; every other integer op takes
 /// GPRs only. ALU forms are two-address: `dst = dst op src`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MachOp {
     Label(u32),
     MovRR {
@@ -390,7 +390,7 @@ pub enum MachOp {
 }
 
 /// Symbolic code/data addresses materialized with `MachOp::LeaSym`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SymRef {
     /// Tagged term of literal-pool node `n` (static object in the literal area).
     Literal(u32),
@@ -8356,7 +8356,7 @@ pub fn select_function(
     }
     let pre = peephole::elide_fallthrough_jmps(&all);
     let mut ops = forward_spill_loads(&pre, &ri, &s.rejoin, s.next_label, &s.jump_tables);
-    ops = peephole::run(&ops, &mut s.jump_tables, s.next_label, &ri, target);
+    ops = peephole::run(&ops, &mut s.jump_tables, &mut s.next_label, &ri, target);
     if target == Target::LinuxX86_64 {
         ops = sls_barriers(&ops);
     }

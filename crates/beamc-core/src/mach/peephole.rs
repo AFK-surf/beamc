@@ -18,9 +18,11 @@ use super::{
 use crate::Target;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 
 const NO_LABEL: u32 = u32::MAX;
 const NO_REG: u8 = u8::MAX;
+const MAX_TAIL_OPS: usize = 24;
 
 /// Remove `Jmp(L)` directly followed by `Label(L)` before `forward_spill_loads` so
 /// straight-line spill forwarding is not broken by redundant fall-through jumps.
@@ -40,15 +42,11 @@ pub(super) fn elide_fallthrough_jmps(ops: &[MachOp]) -> Vec<MachOp> {
     out
 }
 
-/// Run all post-selection peephole optimizations on `ops` and update `jump_tables` in place.
-pub(super) fn run(
-    ops: &[MachOp],
+fn simplify_cfg_fixpoint(
+    mut cur: Vec<MachOp>,
     jump_tables: &mut [JumpTable],
     num_labels: u32,
-    ri: &RegInfo,
-    target: Target,
 ) -> Vec<MachOp> {
-    let mut cur = ops.to_vec();
     let mut iter = 0usize;
     while iter < 3 {
         let mut changed = false;
@@ -65,7 +63,26 @@ pub(super) fn run(
         }
         iter += 1;
     }
-    peephole_local(&cur, ri, target)
+    cur
+}
+
+/// Run all post-selection peephole optimizations on `ops` and update `jump_tables` and
+/// `next_label` in place.
+pub(super) fn run(
+    ops: &[MachOp],
+    jump_tables: &mut [JumpTable],
+    next_label: &mut u32,
+    ri: &RegInfo,
+    target: Target,
+) -> Vec<MachOp> {
+    let cur = simplify_cfg_fixpoint(ops.to_vec(), jump_tables, *next_label);
+    let cur = peephole_local(&cur, ri, target);
+    let (merged, tail_changed) = merge_tails(&cur, jump_tables, next_label, target);
+    if tail_changed {
+        simplify_cfg_fixpoint(merged, jump_tables, *next_label)
+    } else {
+        merged
+    }
 }
 
 fn is_dispatch_table(jump_tables: &[JumpTable], num_labels: u32) -> Vec<bool> {
@@ -390,6 +407,68 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
     while i < ops.len() {
         let op = &ops[i];
         match op {
+            MachOp::Load { dst, base, off }
+                if (*dst == ri.s0 || *dst == ri.s1)
+                    && matches!(
+                        ops.get(i + 1),
+                        Some(MachOp::MovRR { dst: d2, src: s2 })
+                            if *s2 == *dst && *d2 != *dst && *d2 < FPR_BASE
+                    )
+                    && matches!(
+                        ops.get(i + 2),
+                        Some(
+                            MachOp::FrameExit { .. }
+                                | MachOp::Ret
+                                | MachOp::TailJmpFunc { .. }
+                                | MachOp::CallFunc { .. }
+                                | MachOp::CallRt { .. }
+                        )
+                    ) =>
+            {
+                let d2 = match ops[i + 1] {
+                    MachOp::MovRR { dst: d2, .. } => d2,
+                    _ => *dst,
+                };
+                out.push(MachOp::Load {
+                    dst: d2,
+                    base: *base,
+                    off: *off,
+                });
+                invalidate_reg((d2 & 63) as usize, &mut imm_known, &mut copy_of);
+                i += 2;
+                continue;
+            }
+            MachOp::Lea { dst, base, off }
+                if (*dst == ri.s0 || *dst == ri.s1)
+                    && matches!(
+                        ops.get(i + 1),
+                        Some(MachOp::MovRR { dst: d2, src: s2 })
+                            if *s2 == *dst && *d2 != *dst && *d2 < FPR_BASE
+                    )
+                    && matches!(
+                        ops.get(i + 2),
+                        Some(
+                            MachOp::FrameExit { .. }
+                                | MachOp::Ret
+                                | MachOp::TailJmpFunc { .. }
+                                | MachOp::CallFunc { .. }
+                                | MachOp::CallRt { .. }
+                        )
+                    ) =>
+            {
+                let d2 = match ops[i + 1] {
+                    MachOp::MovRR { dst: d2, .. } => d2,
+                    _ => *dst,
+                };
+                out.push(MachOp::Lea {
+                    dst: d2,
+                    base: *base,
+                    off: *off,
+                });
+                invalidate_reg((d2 & 63) as usize, &mut imm_known, &mut copy_of);
+                i += 2;
+                continue;
+            }
             MachOp::MovRR { dst, src } => {
                 let d = (*dst & 63) as usize;
                 let s = (*src & 63) as usize;
@@ -517,6 +596,283 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
     out
 }
 
+fn is_tail_terminator(op: &MachOp) -> bool {
+    matches!(
+        op,
+        MachOp::Ret | MachOp::Jmp { .. } | MachOp::TailJmpFunc { .. } | MachOp::TailJmpInd { .. }
+    )
+}
+
+/// Ops permitted inside a call-free, flag-independent mergeable tail suffix.
+fn is_tail_body_op(op: &MachOp) -> bool {
+    !matches!(
+        op,
+        MachOp::Label(_)
+            | MachOp::Jmp { .. }
+            | MachOp::Jcc { .. }
+            | MachOp::Ret
+            | MachOp::TailJmpFunc { .. }
+            | MachOp::TailJmpInd { .. }
+            | MachOp::Trap
+            | MachOp::CallFunc { .. }
+            | MachOp::CallRt { .. }
+            | MachOp::CallInd { .. }
+            | MachOp::GrowStack { .. }
+            | MachOp::FrameEnter { .. }
+            | MachOp::SetCC { .. }
+    )
+}
+
+/// Conservative encoded byte estimate for a tail-body op.
+fn est_op_bytes(op: &MachOp, target: Target) -> u32 {
+    match target {
+        Target::LinuxX86_64 => match op {
+            MachOp::MovRR { .. } => 3,
+            MachOp::MovRI { imm, .. } => {
+                if *imm == 0 {
+                    2
+                } else if *imm <= u32::MAX as u64 {
+                    5
+                } else {
+                    10
+                }
+            }
+            MachOp::Load { off, .. } | MachOp::Store { off, .. } | MachOp::Lea { off, .. } => {
+                if *off == 0 {
+                    3
+                } else if *off >= -128 && *off <= 127 {
+                    4
+                } else {
+                    7
+                }
+            }
+            MachOp::FrameExit { frame } => {
+                if *frame == 0 {
+                    0
+                } else if *frame <= 127 {
+                    4
+                } else {
+                    7
+                }
+            }
+            MachOp::LeaSym { .. } => 7,
+            MachOp::PrimDesc { .. } => 5,
+            MachOp::AluRI { imm, .. } | MachOp::CmpRI { imm, .. } => {
+                if *imm >= -128 && *imm <= 127 {
+                    4
+                } else {
+                    7
+                }
+            }
+            _ => 3,
+        },
+        Target::LinuxAArch64 | Target::MacOSAArch64 => match op {
+            MachOp::MovRI { imm, .. } => {
+                if *imm <= 0xFFFF || (!*imm) <= 0xFFFF {
+                    4
+                } else if *imm <= u32::MAX as u64 {
+                    8
+                } else {
+                    12
+                }
+            }
+            MachOp::FrameExit { frame } => {
+                if *frame == 0 {
+                    0
+                } else if *frame <= 4095 {
+                    4
+                } else {
+                    8
+                }
+            }
+            MachOp::LeaSym { .. } => 8,
+            _ => 4,
+        },
+    }
+}
+
+/// Net bytes saved by replacing `ops[start..=end]` (a tail ending in an unconditional
+/// terminator at `end`) with a single `MachOp::Jmp`.
+fn suffix_net_saved(ops: &[MachOp], start: usize, end: usize, target: Target) -> i32 {
+    let mut prefix_bytes = 0u32;
+    let mut i = start;
+    while i < end {
+        prefix_bytes += est_op_bytes(&ops[i], target);
+        i += 1;
+    }
+    let term_overhead: i32 = match target {
+        Target::LinuxX86_64 => match ops[end] {
+            // `ret` (1 B) -> `jmp rel32` (5 B); both already carry a 2 B SLS `ud2`.
+            MachOp::Ret => 4,
+            // `jmp *reg` (3 B) -> `jmp rel32` (5 B).
+            MachOp::TailJmpInd { .. } => 2,
+            // `jmp rel32` / `TailJmpFunc` (5 B) -> `jmp rel32` (5 B).
+            _ => 0,
+        },
+        Target::LinuxAArch64 | Target::MacOSAArch64 => 0,
+    };
+    prefix_bytes as i32 - term_overhead
+}
+
+fn cmp_tails_rev(ops: &[MachOp], a: (usize, usize), b: (usize, usize)) -> Ordering {
+    let mut ai = a.1;
+    let mut bi = b.1;
+    let a_len = a.1 - a.0 + 1;
+    let b_len = b.1 - b.0 + 1;
+    let min_len = if a_len < b_len { a_len } else { b_len };
+    let mut k = 0;
+    while k < min_len {
+        let ord = ops[ai].cmp(&ops[bi]);
+        if ord != Ordering::Equal {
+            return ord;
+        }
+        if k + 1 < min_len {
+            ai -= 1;
+            bi -= 1;
+        }
+        k += 1;
+    }
+    // Sort longer tail first when one reversed tail is a prefix of the other so the
+    // canonical block owns the longest suffix for all shorter matches.
+    let len_ord = b_len.cmp(&a_len);
+    if len_ord != Ordering::Equal {
+        len_ord
+    } else {
+        a.0.cmp(&b.0)
+    }
+}
+
+fn common_suffix_len(ops: &[MachOp], a: (usize, usize), b: (usize, usize)) -> usize {
+    let a_len = a.1 - a.0 + 1;
+    let b_len = b.1 - b.0 + 1;
+    let max_len = if a_len < b_len { a_len } else { b_len };
+    let mut k = 0;
+    while k < max_len && ops[a.1 - k] == ops[b.1 - k] {
+        k += 1;
+    }
+    k
+}
+
+/// Intra-function call-free suffix tail merging.
+///
+/// Sorts eligible tails in reversed-op order so tails sharing the longest common suffix
+/// are adjacent, keeps the first (longest) tail as canonical, inserts a shared label at
+/// the suffix boundary, and replaces duplicate suffixes with `Jmp { label: shared }`.
+/// A subsequent `thread_jumps` + `simplify_cfg` pass threads whole-block duplicates
+/// directly to the shared label with zero extra jump overhead.
+fn merge_tails(
+    ops: &[MachOp],
+    jump_tables: &[JumpTable],
+    next_label: &mut u32,
+    target: Target,
+) -> (Vec<MachOp>, bool) {
+    let is_dispatch = is_dispatch_table(jump_tables, *next_label);
+    let mut tails: Vec<(usize, usize)> = Vec::new();
+    let mut end = 0usize;
+    while end < ops.len() {
+        if is_tail_terminator(&ops[end]) {
+            let is_jt_dispatch = matches!(ops[end], MachOp::TailJmpInd { .. })
+                && end > 0
+                && matches!(
+                    ops[end - 1],
+                    MachOp::Label(l) if (l as usize) < is_dispatch.len() && is_dispatch[l as usize]
+                );
+            if !is_jt_dispatch {
+                let mut start = end;
+                while start > 0
+                    && (end - start + 1) < MAX_TAIL_OPS
+                    && is_tail_body_op(&ops[start - 1])
+                {
+                    start -= 1;
+                }
+                if start < end {
+                    tails.push((start, end));
+                }
+            }
+        }
+        end += 1;
+    }
+
+    if tails.len() < 2 {
+        return (ops.to_vec(), false);
+    }
+
+    tails.sort_by(|&a, &b| cmp_tails_rev(ops, a, b));
+
+    let min_saved: i32 = match target {
+        Target::LinuxX86_64 => 5,
+        Target::LinuxAArch64 | Target::MacOSAArch64 => 8,
+    };
+
+    let mut label_at_pos = vec![NO_LABEL; ops.len()];
+    let mut rep_end = vec![usize::MAX; ops.len()];
+    let mut rep_lbl = vec![NO_LABEL; ops.len()];
+    let mut changed = false;
+
+    let mut canon = tails[0];
+    let mut k = 1usize;
+    while k < tails.len() {
+        let t = tails[k];
+        let lcp = common_suffix_len(ops, canon, t);
+        if lcp >= 2 {
+            let canon_pos = canon.1 + 1 - lcp;
+            if suffix_net_saved(ops, canon_pos, canon.1, target) >= min_saved {
+                let lbl = if label_at_pos[canon_pos] != NO_LABEL {
+                    label_at_pos[canon_pos]
+                } else if canon_pos > 0 {
+                    match ops[canon_pos - 1] {
+                        MachOp::Label(existing)
+                            if (existing as usize) >= is_dispatch.len()
+                                || !is_dispatch[existing as usize] =>
+                        {
+                            existing
+                        }
+                        _ => {
+                            let l = *next_label;
+                            *next_label += 1;
+                            label_at_pos[canon_pos] = l;
+                            l
+                        }
+                    }
+                } else {
+                    let l = *next_label;
+                    *next_label += 1;
+                    label_at_pos[canon_pos] = l;
+                    l
+                };
+                let rep_start = t.1 + 1 - lcp;
+                rep_end[rep_start] = t.1;
+                rep_lbl[rep_start] = lbl;
+                changed = true;
+                k += 1;
+                continue;
+            }
+        }
+        canon = t;
+        k += 1;
+    }
+
+    if !changed {
+        return (ops.to_vec(), false);
+    }
+
+    let mut out = Vec::with_capacity(ops.len());
+    let mut i = 0usize;
+    while i < ops.len() {
+        if label_at_pos[i] != NO_LABEL {
+            out.push(MachOp::Label(label_at_pos[i]));
+        }
+        if rep_lbl[i] != NO_LABEL {
+            out.push(MachOp::Jmp { label: rep_lbl[i] });
+            i = rep_end[i] + 1;
+        } else {
+            out.push(ops[i].clone());
+            i += 1;
+        }
+    }
+    (out, true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -539,7 +895,8 @@ mod tests {
             MachOp::Ret,
         ];
         let mut tables = Vec::new();
-        let out = run(&ops, &mut tables, 4, &ri, Target::LinuxX86_64);
+        let mut nl = 4;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
         // Jcc(Eq, 1) threads to 3; Jmp(2) skips to next Label(2) after dead Label(1);Jmp(3) is removed.
         assert_eq!(
             out,
@@ -570,7 +927,8 @@ mod tests {
             MachOp::Ret,
         ];
         let mut tables = Vec::new();
-        let out = run(&ops, &mut tables, 3, &ri, Target::LinuxX86_64);
+        let mut nl = 3;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
         assert_eq!(
             out,
             vec![
@@ -594,7 +952,8 @@ mod tests {
             MachOp::Label(2),
             MachOp::Ret,
         ];
-        let out_mul = run(&mul_ops, &mut tables, 3, &ri, Target::LinuxAArch64);
+        let mut nl_mul = 3;
+        let out_mul = run(&mul_ops, &mut tables, &mut nl_mul, &ri, Target::LinuxAArch64);
         assert!(out_mul.iter().any(|op| matches!(op, MachOp::Jcc { cond: Cond::MulOvf, label: 1 })));
     }
 
@@ -609,7 +968,8 @@ mod tests {
             MachOp::Jmp { label: 1 },
         ];
         let mut tables = Vec::new();
-        let out = run(&ops, &mut tables, 3, &ri, Target::LinuxX86_64);
+        let mut nl = 3;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
         assert!(!out.is_empty());
     }
 
@@ -629,7 +989,8 @@ mod tests {
             dispatch: 0,
             targets: vec![1, 2],
         }];
-        let out = run(&ops, &mut tables, 3, &ri, Target::LinuxAArch64);
+        let mut nl = 3;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxAArch64);
         assert_eq!(tables[0].dispatch, 0);
         assert_eq!(tables[0].targets, vec![2, 2]);
         assert_eq!(out[0], MachOp::Label(0));
@@ -650,7 +1011,8 @@ mod tests {
             MachOp::Ret,
         ];
         let mut tables = Vec::new();
-        let out = run(&ops, &mut tables, 0, &ri, Target::LinuxX86_64);
+        let mut nl = 0;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
         assert_eq!(
             out,
             vec![
@@ -674,7 +1036,8 @@ mod tests {
             MachOp::Ret,
         ];
         let mut tables = Vec::new();
-        let out = run(&ops, &mut tables, 2, &ri, Target::LinuxX86_64);
+        let mut nl = 2;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
         assert!(!out.iter().any(|op| matches!(op, MachOp::CmpRI { .. })));
 
         // Must NOT elide before Cond::Lt (SF/OF could differ on signed overflow).
@@ -686,7 +1049,8 @@ mod tests {
             MachOp::Label(1),
             MachOp::Ret,
         ];
-        let out_lt = run(&ops_lt, &mut tables, 2, &ri, Target::LinuxX86_64);
+        let mut nl_lt = 2;
+        let out_lt = run(&ops_lt, &mut tables, &mut nl_lt, &ri, Target::LinuxX86_64);
         assert!(out_lt.iter().any(|op| matches!(op, MachOp::CmpRI { .. })));
     }
 
@@ -711,6 +1075,137 @@ mod tests {
                 MachOp::MovRR { dst: r2, src: r1 },
                 MachOp::AluRI { op: AluOp::Add, dst: r1, imm: 1 },
                 MachOp::MovRR { dst: r3, src: r2 },
+                MachOp::Ret,
+            ]
+        );
+    }
+
+    #[test]
+    fn merges_duplicate_tails_and_threads_whole_blocks() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let a = ri.args[0];
+        let b = ri.args[1];
+        // Two switch arms with identical 4-op tail before Jmp(3).
+        let ops = vec![
+            MachOp::CmpRI { a, imm: 1 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::CmpRI { a, imm: 2 },
+            MachOp::Jcc { cond: Cond::Eq, label: 2 },
+            MachOp::Jmp { label: 4 },
+            MachOp::Label(1),
+            MachOp::Store { src: a, base: ri.sp, off: 8 },
+            MachOp::MovRR { dst: b, src: a },
+            MachOp::MovRI { dst: ri.rets[0], imm: 99 },
+            MachOp::Jmp { label: 3 },
+            MachOp::Label(2),
+            MachOp::Store { src: a, base: ri.sp, off: 8 },
+            MachOp::MovRR { dst: b, src: a },
+            MachOp::MovRI { dst: ri.rets[0], imm: 99 },
+            MachOp::Jmp { label: 3 },
+            MachOp::Label(4),
+            MachOp::MovRI { dst: ri.rets[0], imm: 0 },
+            MachOp::Ret,
+            MachOp::Label(3),
+            MachOp::Ret,
+        ];
+        let mut tables = Vec::new();
+        let mut nl = 5;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
+        // Whole duplicate block Label(2) is merged and threaded so both Jcc target Label(1),
+        // and only one Store/MovRR/MovRI copy remains.
+        let store_count = out.iter().filter(|op| matches!(op, MachOp::Store { .. })).count();
+        assert_eq!(store_count, 1);
+        assert!(out.iter().any(|op| matches!(op, MachOp::Jcc { cond: Cond::Eq, label: 1 })));
+        assert!(!out.iter().any(|op| matches!(op, MachOp::Label(2))));
+    }
+
+    #[test]
+    fn merges_partial_common_suffixes_with_longest_canonical() {
+        let ri = reg_info(Target::LinuxAArch64);
+        let r0 = ri.rets[0];
+        let a = ri.args[1];
+        // Block 1 has 4-op tail, Block 2 has identical 3-op suffix.
+        let ops = vec![
+            MachOp::CmpRI { a, imm: 1 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::MovRI { dst: a, imm: 7 },
+            MachOp::Store { src: a, base: ri.sp, off: 16 },
+            MachOp::MovRI { dst: r0, imm: 0x1_0000_0001 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::MovRI { dst: a, imm: 8 },
+            MachOp::Store { src: a, base: ri.sp, off: 16 },
+            MachOp::MovRI { dst: r0, imm: 0x1_0000_0001 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+        ];
+        let mut tables = Vec::new();
+        let mut nl = 2;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxAArch64);
+        // Only one FrameExit + Ret remains; the other tail jumps to the shared suffix label.
+        let ret_count = out.iter().filter(|op| matches!(op, MachOp::Ret)).count();
+        assert_eq!(ret_count, 1);
+        assert!(nl > 2);
+    }
+
+    #[test]
+    fn does_not_merge_trivial_frame_exit_ret_or_setcc_tail() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let a = ri.args[0];
+        // Trivial FrameExit(16) + Ret (4 B prefix < 9 B needed on x86-64) must not be merged.
+        let ops = vec![
+            MachOp::CmpRI { a, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::MovRI { dst: ri.rets[0], imm: 1 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::MovRI { dst: ri.rets[0], imm: 2 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+        ];
+        let mut tables = Vec::new();
+        let mut nl = 2;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
+        assert_eq!(out.iter().filter(|op| matches!(op, MachOp::Ret)).count(), 2);
+
+        // SetCC reads CPU flags and must never be included in a merged suffix.
+        let ops_setcc = vec![
+            MachOp::CmpRI { a, imm: 1 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::CmpRI { a, imm: 2 },
+            MachOp::SetCC { cond: Cond::Eq, dst: ri.rets[0] },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::CmpRI { a, imm: 3 },
+            MachOp::SetCC { cond: Cond::Eq, dst: ri.rets[0] },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+        ];
+        let mut nl2 = 2;
+        let out_setcc = run(&ops_setcc, &mut tables, &mut nl2, &ri, Target::LinuxX86_64);
+        assert_eq!(out_setcc.iter().filter(|op| matches!(op, MachOp::SetCC { .. })).count(), 2);
+    }
+
+    #[test]
+    fn fuses_scratch_load_followed_by_movrr_before_ret() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let ops = vec![
+            MachOp::Load { dst: ri.s0, base: ri.ctx, off: 0x68 },
+            MachOp::MovRR { dst: ri.rets[0], src: ri.s0 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+        ];
+        let mut tables = Vec::new();
+        let mut nl = 0;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
+        assert_eq!(
+            out,
+            vec![
+                MachOp::Load { dst: ri.rets[0], base: ri.ctx, off: 0x68 },
+                MachOp::FrameExit { frame: 32 },
                 MachOp::Ret,
             ]
         );
