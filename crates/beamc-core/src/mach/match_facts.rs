@@ -108,10 +108,14 @@ impl Verifier<'_> {
             return match ins {
                 SsaInstr::Line { .. } | SsaInstr::ConstSmall { .. } | SsaInstr::ConstAtom { .. }
                 | SsaInstr::ConstNil { .. } | SsaInstr::ConstLiteral { .. }
-                | SsaInstr::ConstFloatBits { .. } | SsaInstr::HeapCheck { .. }
+                | SsaInstr::ConstFloatBits { .. } | SsaInstr::BoxI64 { .. }
+                | SsaInstr::UnboxI64 { .. } | SsaInstr::HeapCheck { .. }
                 | SsaInstr::RedsCheck { .. } | SsaInstr::MakeCons { .. }
                 | SsaInstr::MakeTuple { .. } | SsaInstr::ConsHead { .. }
-                | SsaInstr::ConsTail { .. } | SsaInstr::TupleGet { .. } => None,
+                | SsaInstr::ConsTail { .. } | SsaInstr::TupleGet { .. }
+                | SsaInstr::Add { .. } | SsaInstr::Sub { .. } | SsaInstr::Mul { .. }
+                | SsaInstr::IntDiv { .. } | SsaInstr::IntRem { .. }
+                | SsaInstr::CmpEq { .. } | SsaInstr::CmpLt { .. } => None,
                 _ => Some(false),
             };
         };

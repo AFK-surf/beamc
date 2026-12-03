@@ -135,8 +135,8 @@ pub(super) fn heap_bs_context(s: &mut Sel, value: ValId, slow: u32) -> Result<u8
 pub(super) fn heap_bs_direct_data(s: &mut Sel, c: u8, base: u8, t: u8, slow: u32) {
     // Direct bases have zero underlying bit offset. Sub-binary chains and any
     // other representation use the generic matching path.
+    // Canonical `HDR_SUB_BIN` objects always store a boxed origin binary in `SUB_BIN_ORIG`.
     emit(s, MachOp::Load { dst: base, base: c, off: boxed_word_offset(SUB_BIN_ORIG) });
-    tag_check(s, base, t, crate::abi::TAG_PRIMARY_MASK as i32, TAG_PRIMARY_BOXED as i32, slow);
     emit(s, MachOp::Load { dst: t, base, off: boxed_word_offset(0) });
     emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: HDR_SUBTAG_MASK as i32 });
     let refc = new_label(s);
