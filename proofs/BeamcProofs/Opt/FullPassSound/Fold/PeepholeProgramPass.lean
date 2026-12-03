@@ -3,6 +3,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.PeepholeFloatReplay
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeProjectionReplay
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeIntegerReplay
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmeticRule
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmeticReads
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeRpo
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeFloat
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeProjections
@@ -48,7 +49,7 @@ the source fixed at the chunk's original instruction. -/
 def PeepholeAlignedStep (linked : LinkedPeephole run coordinates source target external)
     (runtime : Runtime World) (t s : State World) : Prop :=
   ∃ prefixLength chunkStart, PairedPeephole linked runtime s chunkStart ∧
-    PeepholeSourceAtChunk linked runtime s prefixLength ∧ Segment (step runtime target) chunkStart prefixLength [] t
+    ProgramReachable runtime target chunkStart ∧ PeepholeSourceAtChunk linked runtime s prefixLength ∧ Segment (step runtime target) chunkStart prefixLength [] t
 
 private theorem PeepholeSourceAtChunk.prefix_bound {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} {state : State World} {count : Nat}
@@ -79,7 +80,7 @@ private theorem PeepholeAlignedStep.replay_reduction {linked : LinkedPeephole ru
     ∃ trace after next, step runtime source s = .next trace after ∧
       step runtime target t = .next trace next ∧ PairedPeephole linked runtime after next := by
   obtain ⟨row, block, column, cost, moduleAt, rowAt, instructionAt, pc⟩ := atReduction
-  obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+  obtain ⟨count, chunkStart, paired, _, boundary, ranPrefix⟩ := aligned
   have noPrefix : count = 0 := by
     rcases boundary with ⟨_, _, equal⟩ | ⟨otherRow, otherBlock, otherColumn, _, otherAt, otherPc, inside, stepAt⟩
     · exact equal
@@ -270,7 +271,7 @@ private theorem PeepholeAlignedStep.classify {linked : LinkedPeephole run coordi
     {runtime : Runtime World} {t s : State World} (aligned : PeepholeAlignedStep linked runtime t s)
     (rowsFit : run.original.blocks.val.length < 2 ^ 32) :
     ReductionAt run s ∨ PeepholeMatchedAt linked runtime s ∨ PeepholePrimitiveAt linked s := by
-  obtain ⟨_, _, ⟨active, _, _, _, _, _⟩, _, _⟩ := aligned
+  obtain ⟨_, _, ⟨active, _, _, _, _, _⟩, _, _, _⟩ := aligned
   by_cases selected : active.start = ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩
   swap
   · exact .inr (.inl (.unchanged ⟨active, selected⟩))
@@ -415,6 +416,10 @@ structure ArithmeticPrefixCode (run : PeepholeExecution input output fi initial 
   rawType : run.updated.val_types.val[temporary.val]? = some .I64
   fresh : cursor.fn.val_types.val.length ≤ temporary.val
   constantsFresh : ∀ item ∈ constants, cursor.fn.val_types.val.length ≤ item.1.val
+  constantsDistinct : (constants.map Prod.fst).Nodup
+  constantsTyped : ∀ item ∈ constants, run.updated.val_types.val[item.1.val]? = some .I64
+  leftOrigin : PeepholeOperandOrigin cursor.origins.origins (replacementId cursor.origins.subst.deref sourceLeft) lhs constants
+  rightOrigin : PeepholeOperandOrigin cursor.origins.origins (replacementId cursor.origins.subst.deref sourceRight) rhs constants
   boxedType : cursor.fn.val_types.val[dst.val]? = some .Term
   interval : opt.facts.arith_interval (i64ArithmeticCode op) (al, ah) (bl, bh) = ok (some (low, high))
 
@@ -422,9 +427,9 @@ private def ArithmeticPrimitiveAt (run : PeepholeExecution input output fi initi
     (coordinates : PeepholeCoordinates run) (s : State World) : Prop :=
   ∃ count, Nonempty (ArithmeticPrefixCode run coordinates s count)
 
-/-- Replay needs register reads as well as the scan's exact arithmetic
-intervals. The prefix classifier supplies the code and the fact reads. -/
-def ArithmeticPrefixReads (linked : LinkedPeephole run coordinates source target external)
+/-- The two boxed reads and the corresponding raw reads at the terminal
+arithmetic operation, within the intervals selected by the scan. -/
+private def ArithmeticPrefixReads (linked : LinkedPeephole run coordinates source target external)
     (runtime : Runtime World) (t : State World) {s : State World} {count : Nat}
     (code : ArithmeticPrefixCode run coordinates s count) : Prop :=
   ∃ left right : Int64,
@@ -463,12 +468,14 @@ private theorem arithmetic_code_at
     rw [congrArg ssa.SsaFunction.val_types sameTypes]
     exact typesFit
   obtain ⟨cursor, constants, lhs, rhs, al, ah, bl, bh, low, high, reached, leftFact, rightFact, interval,
-    rawType, fresh, constantsFresh, _, boxedType, _, code⟩ := site.expanded_arithmetic_details entry rowAt found last width
+    rawType, fresh, constantsFresh, _, boxedType, _, distinct, constantTypes, leftOrigin, rightOrigin, code⟩ :=
+    site.expanded_arithmetic_details entry rowAt found last width
   have width := congrArg List.length code
   simp only [List.length_cons, List.length_append, List.length_map, List.length_nil, Nat.zero_add] at width
   exact ⟨⟨row, block, column, constants, op, dst, sourceLeft, sourceRight, temporary, lhs, rhs,
     al, ah, bl, bh, low, high, start, cursor, moduleAt, rowAt, pc, piece.trans (congrArg some code),
-    by omega, found, entry, reached, leftFact, rightFact, rawType, fresh, constantsFresh, boxedType, interval⟩⟩
+    by omega, found, entry, reached, leftFact, rightFact, rawType, fresh, constantsFresh,
+    distinct, constantTypes, leftOrigin, rightOrigin, boxedType, interval⟩⟩
 
 private theorem PeepholeSourceAtChunk.classify_positive
     {linked : LinkedPeephole run coordinates source target external}
@@ -691,12 +698,57 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
     (coordinates.chunks row.val)[index]? = some [] →
     block.instrs.val[index]? = some (.UnboxI64 dst src fail) →
     IntegerUnboxOriginRange linked t row block index src
-  arithmeticReads : ∀ {t s count}, PairedPeephole linked runtime s t →
-    ∀ code : ArithmeticPrefixCode run coordinates s count, ArithmeticPrefixReads linked runtime t code
+  arithmeticRanges : ∀ {t s count}, PairedPeephole linked runtime s t →
+    ∀ (code : ArithmeticPrefixCode run coordinates s count) {left right : Int64},
+      (CoreToFullSsa.operand linked.original.entry.params.val code.sourceLeft).read s.frame.regs =
+        some (.int left.toInt) →
+      (CoreToFullSsa.operand linked.original.entry.params.val code.sourceRight).read s.frame.regs =
+        some (.int right.toInt) →
+      (code.al.val ≤ left.toInt ∧ left.toInt ≤ code.ah.val) ∧
+        (code.bl.val ≤ right.toInt ∧ right.toInt ≤ code.bh.val)
   aliasTypes : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
     run.updated.val_types.val[(replacementId run.resolved id).val]?
   integerLiteral : IntegerLiteralWf run.original
   floatLiteralTypes : FloatLiteralResultsAreRaw coordinates
+private theorem PeepholeReplay.arithmetic_reads
+    {linked : LinkedPeephole run coordinates source target external} {runtime : Runtime World}
+    (replay : PeepholeReplay linked runtime) {t s : State World} {count : Nat}
+    (paired : PairedPeephole linked runtime s t) (reached : ProgramReachable runtime target t)
+    (code : ArithmeticPrefixCode run coordinates s count) : ArithmeticPrefixReads linked runtime t code := by
+  have pairedFrame := paired
+  obtain ⟨_, _, _, _, same, _⟩ := pairedFrame
+  have inside := (List.getElem?_eq_some_iff.mp code.sourceAt).1
+  have targetMod : t.currentModule = run.updated.mod_atom.val :=
+    same.moduleAtom.trans (code.moduleAt.trans (congrArg UScalar.val linked.linked.moduleAtom).symm)
+  have targetPc : t.frame.point.pc =
+      blockPc run.updated run.replacement.referenceBase code.row.val + coordinates.column code.row.val code.column + 0 := by
+    have mapped := congrArg Point.pc same.point
+    change t.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at mapped
+    rw [Nat.add_zero, mapped, code.moduleAt, code.pc, coordinates.address code.rowAt inside.le]
+  obtain ⟨last, steps, _, _, _, values⟩ := linked.integer_prefix_steps code.rowAt code.piece
+    code.constants (offset := 0) (fun {index constant} atIndex => by
+      rw [Nat.zero_add, List.getElem?_append_left (by
+        rw [List.length_map]
+        exact (List.getElem?_eq_some_iff.mp atIndex).1), List.getElem?_map, atIndex]
+      rfl) code.constantsTyped runtime t targetMod targetPc
+  have leftUsed : code.sourceLeft ∈
+      verifierInstructionUses (arithmeticInstruction code.op code.dst code.sourceLeft code.sourceRight) := by
+    cases code.op <;> simp [arithmeticInstruction, verifierInstructionUses]
+  have rightUsed : code.sourceRight ∈
+      verifierInstructionUses (arithmeticInstruction code.op code.dst code.sourceLeft code.sourceRight) := by
+    cases code.op <;> simp [arithmeticInstruction, verifierInstructionUses]
+  obtain ⟨left, leftSource, leftRaw⟩ := paired.arithmetic_operand_reads code.moduleAt code.rowAt code.sourceAt
+    code.pc code.entry code.reached leftUsed code.leftOrigin code.constantsFresh code.constantsDistinct values
+    replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.targetVerified replay.targetCodeFit
+      replay.targetEdgesFit replay.tableFit reached
+  obtain ⟨right, rightSource, rightRaw⟩ := paired.arithmetic_operand_reads code.moduleAt code.rowAt code.sourceAt
+    code.pc code.entry code.reached rightUsed code.rightOrigin code.constantsFresh code.constantsDistinct values
+    replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.targetVerified replay.targetCodeFit
+      replay.targetEdgesFit replay.tableFit reached
+  obtain ⟨leftRange, rightRange⟩ := replay.arithmeticRanges paired code leftSource rightSource
+  exact ⟨left, right, leftRange, rightRange, leftSource, rightSource,
+    fun _ executed => (segment_same_end steps executed) ▸ ⟨leftRaw, rightRaw⟩⟩
+
 private theorem PeepholeReplay.tableWithin
     {linked : LinkedPeephole run coordinates source target external} {runtime : Runtime World}
     (replay : PeepholeReplay linked runtime) :
@@ -771,7 +823,7 @@ private theorem PeepholeReplay.return_matches {linked : LinkedPeephole run coord
       ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
       (step runtime source s) (step runtime target t) := by
   obtain ⟨row, block, values, moduleAt, rowAt, isReturn, pc⟩ := returning
-  obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+  obtain ⟨count, chunkStart, paired, _, boundary, ranPrefix⟩ := aligned
   have countAt := boundary.terminator_prefix rowAt pc
   subst count
   cases ranPrefix
@@ -785,7 +837,7 @@ private theorem PeepholeReplay.saving_call_matches {linked : LinkedPeephole run 
       ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
       (step runtime source s) (step runtime target t) := by
   obtain ⟨row, block, column, instruction, call, mode, moduleAt, rowAt, atSource, pc, lowered, called⟩ := saving
-  obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+  obtain ⟨count, chunkStart, paired, _, boundary, ranPrefix⟩ := aligned
   have countAt := boundary.saving_call_prefix rowAt pc atSource (Licm.lowered_saving_call_opcode lowered called)
   subst count
   cases ranPrefix
@@ -833,14 +885,14 @@ private theorem PeepholeReplay.aligned_matches {linked : LinkedPeephole run coor
   · exact replay.return_matches aligned returning
   · exact replay.saving_call_matches aligned saving
   · obtain ⟨row, block, call, moduleAt, rowAt, pc, lowered, called⟩ := tail
-    obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+    obtain ⟨count, chunkStart, paired, _, boundary, ranPrefix⟩ := aligned
     have countAt := boundary.terminator_prefix rowAt pc
     subst count
     cases ranPrefix
     exact paired.replay_tail moduleAt rowAt pc lowered called replay.verified replay.codeFit replay.rowsFit
       replay.edgesFit replay.tableFit replay.fixedAliases
   · obtain ⟨row, block, condition, yes, no, moduleAt, rowAt, pc, lowered⟩ := branch
-    obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+    obtain ⟨count, chunkStart, paired, _, boundary, ranPrefix⟩ := aligned
     have countAt := boundary.terminator_prefix rowAt pc
     subst count
     cases ranPrefix
@@ -862,7 +914,7 @@ private theorem PeepholeReplay.aligned_matches {linked : LinkedPeephole run coor
         exact reference_edge_separates_alias linked.original replay.verified replay.codeFit replay.rowsFit point
           edge path available overwritten replay.aliasDominance)
   · obtain ⟨row, block, moduleAt, rowAt, unreachable, pc⟩ := unreachable
-    obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+    obtain ⟨count, chunkStart, paired, _, boundary, ranPrefix⟩ := aligned
     have countAt := boundary.terminator_prefix rowAt pc
     subst count
     cases ranPrefix
@@ -879,7 +931,7 @@ private theorem PeepholeReplay.aligned_matches {linked : LinkedPeephole run coor
     rw [step, step, same.moduleAtom, targetPc, moduleAt, pc, sourceAt, targetAt]
     cases snapshot <;> exact .stuck
   · obtain ⟨active, outside⟩ := unchanged
-    obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+    obtain ⟨count, chunkStart, paired, _, boundary, ranPrefix⟩ := aligned
     have countAt : count = 0 := by
       rcases boundary with ⟨_, _, noPrefix⟩ | ⟨row, block, column, moduleAt, rowAt, pc, inside, _⟩
       · exact noPrefix
@@ -904,7 +956,7 @@ private theorem PeepholeReplay.literal_matches {linked : LinkedPeephole run coor
       ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
       (step runtime source s) (step runtime target t) := by
   obtain ⟨row, block, column, instruction, emitted, inModule, rowAt, opcodeAt, pc, piece, conversion⟩ := literal
-  obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+  obtain ⟨count, chunkStart, paired, _, boundary, ranPrefix⟩ := aligned
   have countAt := boundary.singleton_prefix rowAt opcodeAt pc piece
   subst count
   cases ranPrefix
@@ -1006,7 +1058,7 @@ private theorem PeepholeReplay.raw_comparison_retained {linked : LinkedPeephole 
     (lowered : CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
       (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs) linked.original.link = some (.prim body)) :
     RetainedPrimitiveAt linked s := by
-  obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+  obtain ⟨count, chunkStart, paired, _, boundary, ranPrefix⟩ := aligned
   have inside := (List.getElem?_eq_some_iff.mp atInstruction).1
   let here : Licm.SourcePoint run.original := ⟨row, block, rowAt, column, inside.le⟩
   obtain ⟨first, rest, piece, _⟩ := boundary.instruction_chunk moduleAt rowAt atInstruction pc
@@ -1081,11 +1133,11 @@ private theorem PeepholeReplay.arithmetic_matches {linked : LinkedPeephole run c
       ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
       (step runtime source s) (step runtime target t) := by
   obtain ⟨_, ⟨code⟩⟩ := arithmetic
-  obtain ⟨count, chunkStart, paired, boundary, ran⟩ := aligned
+  obtain ⟨count, chunkStart, paired, reached, boundary, ran⟩ := aligned
   have sameCount := boundary.arithmetic_prefix code
   subst count
   obtain ⟨atLast, value, executes, lastPc, frame, effect, sourceStep, targetStep⟩ :=
-    (replay.arithmeticReads paired code).execute paired replay.verified replay.codeFit replay.tableFit
+    (replay.arithmetic_reads paired reached code).execute paired replay.verified replay.codeFit replay.tableFit
   have equal := segment_same_end executes ran
   subst t
   have inside := (List.getElem?_eq_some_iff.mp code.sourceAt).1
@@ -1330,7 +1382,7 @@ private theorem PeepholeReplay.primitive_matches {linked : LinkedPeephole run co
   classical
   by_cases retained : RetainedPrimitiveAt linked s
   · obtain ⟨row, block, column, instruction, staged, body, inModule, rowAt, instructionAt, pc, lowered, piece, kept⟩ := retained
-    obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+    obtain ⟨count, chunkStart, paired, _, boundary, ranPrefix⟩ := aligned
     have countAt := boundary.singleton_prefix rowAt instructionAt pc piece
     subst count
     cases ranPrefix
@@ -1338,7 +1390,7 @@ private theorem PeepholeReplay.primitive_matches {linked : LinkedPeephole run co
       (reference_type_reads_bounded rowAt instructionAt replay.verified replay.codeFit) replay.aliasTypes
       replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit replay.fixedAliases replay.aliasDominance
   have alignedWitness := aligned
-  obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := alignedWitness
+  obtain ⟨count, chunkStart, paired, _, boundary, ranPrefix⟩ := alignedWitness
   obtain ⟨row, block, column, instruction, body, inModule, rowAt, instructionAt, pc, lowered⟩ := primitive
   have inside := (List.getElem?_eq_some_iff.mp instructionAt).1
   obtain ⟨first, rest, piece, countAt⟩ := boundary.instruction_chunk inModule rowAt instructionAt pc
@@ -1402,7 +1454,7 @@ private theorem PeepholeAlignedStep.matched_next {linked : LinkedPeephole run co
       (step runtime source s) (step runtime target t))
     (continued : step runtime target t = .next trace t') :
     ∃ s', step runtime source s = .next trace s' ∧ PairedPeephole linked runtime s' t' := by
-  obtain ⟨_, _, ⟨_, _, reachable, _, _, _⟩, _, _⟩ := aligned
+  obtain ⟨_, _, ⟨_, _, reachable, _, _, _⟩, _, _, _⟩ := aligned
   rw [continued] at matched
   generalize sourceExec : step runtime source s = actual at matched
   cases matched with
@@ -1442,18 +1494,18 @@ private theorem PeepholeReplay.reachable_prefix {linked : LinkedPeephole run coo
   obtain ⟨beforeCount, atChunk, count, sourcePath, paired, boundary⟩ := replay.source_prefix pair reached
   cases count with
   | zero => exact ⟨0, t, Nat.zero_le _, .nil _, reached, beforeCount, atChunk, sourcePath,
-      0, t, paired, boundary, .nil _⟩
+      0, t, paired, reached, boundary, .nil _⟩
   | succ count =>
     have executed : ∃ next, Segment (step runtime target) t (count + 1) [] next := by
       rcases boundary.classify_positive paired (Nat.zero_lt_succ _) replay.rowsFit replay.tableFit with constants | arithmetic
       · exact constants.execute paired
       · obtain ⟨code⟩ := arithmetic
-        obtain ⟨finish, _, ran, _, _, _, _, _⟩ := (replay.arithmeticReads paired code).execute paired
+        obtain ⟨finish, _, ran, _, _, _, _, _⟩ := (replay.arithmetic_reads paired reached code).execute paired
           replay.verified replay.codeFit replay.tableFit
         exact ⟨finish, ran⟩
     obtain ⟨next, path⟩ := executed
     exact ⟨count + 1, next, boundary.prefix_bound, path, reached.segment path, beforeCount, atChunk, sourcePath,
-      count + 1, t, paired, boundary, path⟩
+      count + 1, t, paired, reached, boundary, path⟩
 
 noncomputable def PeepholeReplay.simulation {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} (replay : PeepholeReplay linked runtime) :

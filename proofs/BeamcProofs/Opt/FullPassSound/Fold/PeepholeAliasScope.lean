@@ -154,7 +154,7 @@ private theorem PeepholeChunkAt.origin_preimage_with_allocation {input output fi
     have actual : block.instrs.val[column]? = some (arithmeticInstruction op dst left right) :=
       sourceShape ▸ found
     obtain ⟨_, constants, rawLeft, rawRight, _, _, _, _, _, _, actualVisit, _, _, _, _, fresh,
-      _, _, _, ⟨finish, finalVisit, allocated⟩, shape⟩ :=
+      _, _, _, ⟨finish, finalVisit, allocated⟩, _, _, _, _, shape⟩ :=
       site.expanded_arithmetic_details entry rowAt actual last fits
     have initialWidth := (entry.type_prefixes rowAt actualVisit (List.getElem?_eq_some_iff.mp actual).1.le).1.length_le
     rcases List.mem_append.mp (shape ▸ member) with impossible | finalPair
@@ -642,6 +642,60 @@ theorem LinkedPeephole.raw_representative_at_use {input output fi initial final}
   obtain ⟨fixed, available, _⟩ :=
     linked.raw_representative_with_width verified codeFit rowsFit segmentsFit typesFit atRank scope
   exact ⟨fixed, available⟩
+
+/-- A payload read from an earlier recorded origin is within the function's
+slot table at the current scan cursor. A later allocation leaves it untouched. -/
+theorem LinkedPeephole.OriginInstruction.payload_within_cursor {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {coordinates : PeepholeCoordinates run}
+    {source target : Program} {external : Exports}
+    {linked : LinkedPeephole run coordinates source target external}
+    {use : Licm.SourcePoint run.original} {cursor start : PeepholeRowState}
+    {id payload : ssa.ValId} {origin : opt.fold.Origin} {rank : Nat}
+    (recorded : linked.OriginInstruction use.row cursor.output.val.length id origin)
+    (reads : OriginReadsRegister origin payload)
+    (entry : PeepholeRowEntry run use.row start)
+    (visited : PeepholeRow input.literals.deref fi use.block.instrs 0#usize start use.column cursor)
+    (atRank : run.cfg.rpo.val[rank]? = some use.row)
+    (scope : ReferenceValueInScope linked.original id (use.pc run.replacement.referenceBase))
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (rowsFit : run.original.blocks.val.length < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments run.original = ok graph → graph.slist.val.length < 2 ^ 32)
+    (typesFit : run.updated.val_types.val.length ≤ 2 ^ 32) :
+    payload.val < cursor.fn.val_types.val.length := by
+  obtain ⟨row, block, column, _, _, _, producerStart, rowAt, _, atOffset, described,
+    producerEntry, site, _⟩ := recorded.source_site (List.mem_of_getElem? atRank)
+  obtain ⟨instruction, before, atInstruction, scanned, defines, payloadSource⟩ :=
+    site.origin_preimage_with_allocation producerEntry rowAt (List.mem_of_getElem? atOffset) described reads typesFit
+  let producer : Licm.SourcePoint run.original :=
+    ⟨row, block, rowAt, column, (List.getElem?_eq_some_iff.mp atInstruction).1.le⟩
+  obtain ⟨producerRank, atProducerRank, earlier⟩ :=
+    ReferenceFunctionCode.instruction_precedes_use linked.original run.built rowsFit verified codeFit
+      atRank scope rowAt atInstruction defines
+  rcases payloadSource with ⟨operand, inputRead, asPayload⟩ | ⟨_, _, allocated, within⟩
+  · have operandScope := ReferenceFunctionCode.verifier_use_in_scope linked.original verified codeFit edgesFit
+      rowAt atInstruction inputRead
+    have represented := producerEntry.lookup_is_final_of_scope rowAt scanned producer.inRow
+      linked.original rowsFit verified codeFit operand operandScope
+    have chosen := represented.trans (by simpa only [replacement_deref] using asPayload)
+    have rawWidth := (linked.raw_representative_with_width verified codeFit rowsFit edgesFit typesFit
+      (use := producer) atProducerRank operandScope).2.2 producerEntry scanned
+    change (replacementId run.rawSubstitution.slice operand).val < before.fn.val_types.val.length at rawWidth
+    rw [chosen] at rawWidth
+    have order : producerRank < rank ∨ (producerRank = rank ∧ producer.column ≤ use.column) := by
+      rcases Prod.lex_def.mp earlier with precedingRow | ⟨sameRow, earlierColumn⟩
+      · exact .inl precedingRow
+      · exact .inr ⟨sameRow, earlierColumn.le⟩
+    exact rawWidth.trans_le
+      (producerEntry.type_prefix_before atProducerRank atRank order entry scanned visited).length_le
+  · let after : Licm.SourcePoint run.original :=
+      ⟨row, block, rowAt, column + 1, (List.getElem?_eq_some_iff.mp atInstruction).1⟩
+    have order : producerRank < rank ∨ (producerRank = rank ∧ after.column ≤ use.column) := by
+      rcases Prod.lex_def.mp earlier with precedingRow | ⟨sameRow, earlierColumn⟩
+      · exact .inl precedingRow
+      · exact .inr ⟨sameRow, earlierColumn⟩
+    exact within.trans_le
+      (producerEntry.type_prefix_before atProducerRank atRank order entry allocated visited).length_le
 
 private theorem LinkedPeephole.raw_alias_at_write {input output fi initial final}
     {run : PeepholeExecution input output fi initial final} {coordinates : PeepholeCoordinates run}

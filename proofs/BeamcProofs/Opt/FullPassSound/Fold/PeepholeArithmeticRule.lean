@@ -1,5 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmetic
-import BeamcProofs.Opt.FullPassSound.Fold.PeepholeOperand
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeOperandOrigins
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeAliasScan
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeChunkSites
 import BeamcProofs.Opt.FullPassSound.Fold.ReferenceRules
@@ -94,28 +94,6 @@ private theorem PeepholeIntegerOperand.type_prefix {f updated : ssa.SsaFunction}
   cases conversion with
   | boxed => exact List.prefix_refl _
   | constant _ allocated _ _ => exact ⟨[.I64], (new_value_shape allocated).2.1.symm⟩
-
-private theorem PeepholeIntegerOperand.emitted_constants {f updated : ssa.SsaFunction}
-    {facts learned : opt.facts.Facts} {fi : Usize}
-    {origins recorded : alloc.vec.Vec opt.fold.Origin}
-    {before after : alloc.vec.Vec ssa.SsaInstr} {source : ssa.ValId} {raw : ssa.ValId}
-    (conversion : PeepholeIntegerOperand f facts fi origins before source (some raw) updated learned recorded after)
-    (fits : f.val_types.val.length < 2 ^ 32) :
-    ∃ constants : List (ssa.ValId × I64), constants.length ≤ 1 ∧
-      (∀ item ∈ constants, f.val_types.val.length ≤ item.1.val) ∧
-      after.val = before.val ++ constants.map (fun (dst, value) => ssa.SsaInstr.ConstSmall dst value) := by
-  cases conversion with
-  | boxed => exact ⟨[], by simp⟩
-  | constant _ allocated emitted _ =>
-    refine ⟨[(_, _)], Nat.le_refl _, ?_, emitted⟩
-    intro item member
-    have atRaw := (new_value_shape allocated).1
-    rw [List.mem_singleton.mp member, atRaw]
-    have index := InterfProofs.cast_u32 f.val_types.len (by
-      change f.val_types.val.length ≤ U32.max
-      scalar_tac)
-    rw [index]
-    rfl
 
 private theorem PeepholeIntegerOperand.constant_code {f updated : ssa.SsaFunction}
     {facts learned : opt.facts.Facts} {fi : Usize}
@@ -347,6 +325,10 @@ theorem PeepholeRowEntry.expanded_arithmetic_chunk {input output fi initial fina
       before.fn.val_types.val.length ≤ temporary.val ∧
       temporary.val < after.fn.val_types.val.length ∧
       (∀ item ∈ constants, before.fn.val_types.val.length ≤ item.1.val) ∧
+      (constants.map Prod.fst).Nodup ∧
+      (∀ item ∈ constants, run.updated.val_types.val[item.1.val]? = some .I64) ∧
+      PeepholeOperandOrigin before.origins.origins usedLeft rawLeft constants ∧
+      PeepholeOperandOrigin before.origins.origins usedRight rawRight constants ∧
       after.output.val = before.output.val ++
         (constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++
           [arithmeticInstruction op temporary rawLeft rawRight, .BoxI64 dst temporary]) := by
@@ -371,18 +353,20 @@ theorem PeepholeRowEntry.expanded_arithmetic_chunk {input output fi initial fina
       scalar_tac)
   have leftFits := left.type_prefix.length_le
   have rightFits := right.type_prefix.length_le
-  obtain ⟨a, aLen, aNew, aCode⟩ := left.emitted_constants (by omega)
-  obtain ⟨b, bLen, bNew, bCode⟩ := right.emitted_constants (by omega)
-  refine ⟨a ++ b, by simp only [List.length_append]; omega, typed,
-    fresh.symm ▸ localTypes.length_le, ?_, ?_, ?_⟩
+  obtain ⟨constants, bounded, distinct, constantTypes, prefixCode, leftOrigin, rightOrigin⟩ :=
+    peephole_operand_prefix_origins left right (by omega) leftFits right.type_prefix
+  have types := (entry.type_prefixes atRow later laterWithin).2
+  refine ⟨constants, bounded, typed, fresh.symm ▸ localTypes.length_le, ?_,
+    (fun item member => (constantTypes item member).1), distinct, ?_, leftOrigin, rightOrigin, ?_⟩
   · rw [fresh, appended, List.length_append, List.length_singleton]
     exact Nat.lt_succ_self _
-  · intro item mem
-    rcases List.mem_append.mp mem with fromLeft | fromRight
-    · exact aNew item fromLeft
-    · exact leftFits.trans (bNew item fromRight)
-  · rw [emitted, bCode, aCode, List.map_append]
-    simp only [List.append_assoc]
+  · intro item member
+    have localType := new_value_preserves_type allocated (constantTypes item member).2
+    have inLocal := (List.getElem?_eq_some_iff.mp localType).1
+    have finalType := List.prefix_iff_getElem?.mp types item.1.val inLocal
+    rw [List.getElem?_eq_getElem inLocal] at localType
+    exact finalType.trans localType
+  · rw [emitted, prefixCode, List.append_assoc]
 
 private theorem arithmetic_operands_substituted {aliases : Slice ssa.ValId} {op : I64Op}
     {dst lhs rhs : ssa.ValId} {instruction : ssa.SsaInstr}
@@ -419,6 +403,10 @@ theorem PeepholeChunkAt.expanded_arithmetic_details {input output fi initial fin
       cursor.fn.val_types.val[dst.val]? = some .Term ∧
       (∃ after, PeepholeRow input.literals.deref fi block.instrs 0#usize start (column + 1) after ∧
         temporary.val < after.fn.val_types.val.length) ∧
+      (constants.map Prod.fst).Nodup ∧
+      (∀ item ∈ constants, run.updated.val_types.val[item.1.val]? = some .I64) ∧
+      PeepholeOperandOrigin cursor.origins.origins (replacementId cursor.origins.subst.deref lhs) rawLeft constants ∧
+      PeepholeOperandOrigin cursor.origins.origins (replacementId cursor.origins.subst.deref rhs) rawRight constants ∧
       chunk = constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++
         [arithmeticInstruction op temporary rawLeft rawRight, .BoxI64 dst temporary] := by
   obtain ⟨instruction, cursor, after, found, visited, ran, previous, output⟩ := site.origin
@@ -434,7 +422,7 @@ theorem PeepholeChunkAt.expanded_arithmetic_details {input output fi initial fin
     rfl
   obtain ⟨a, b, c, d, low, high, rawLeft, rawRight, _, _, _, _, _, _, _, _, _,
     typedAt, lf, rf, range, left, right, allocated, written⟩ := peephole_arithmetic_box_origin substituted ran emitted
-  obtain ⟨constants, bounded, typed, fresh, allocatedBound, constantsFresh, emitted⟩ :=
+  obtain ⟨constants, bounded, typed, fresh, allocatedBound, constantsFresh, distinct, constantTypes, leftOrigin, rightOrigin, emitted⟩ :=
     entry.expanded_arithmetic_chunk rowAt atInstruction visited ran left right allocated written fits
   have boxed : cursor.fn.val_types.val[dst.val]? = some .Term := by
     simp only [opt.fold.ty, lift, bind_ok] at typedAt
@@ -447,7 +435,8 @@ theorem PeepholeChunkAt.expanded_arithmetic_details {input output fi initial fin
     have next := PeepholeRow.next (indexAt.symm ▸ visited) (indexAt.symm ▸ atInstruction) ran
     simpa only [indexAt] using next
   exact ⟨cursor, constants, rawLeft, rawRight, a, b, c, d, low, high, visited, lf, rf, range,
-    typed, fresh, constantsFresh, bounded, boxed, ⟨after, visitedNext, allocatedBound⟩, List.append_cancel_left (output.symm.trans (previous ▸ emitted))⟩
+    typed, fresh, constantsFresh, bounded, boxed, ⟨after, visitedNext, allocatedBound⟩,
+    distinct, constantTypes, leftOrigin, rightOrigin, List.append_cancel_left (output.symm.trans (previous ▸ emitted))⟩
 
 theorem PeepholeChunkAt.expanded_arithmetic {input output fi initial final}
     {run : PeepholeExecution input output fi initial final} {row : U32} {column : Nat}
@@ -471,7 +460,7 @@ theorem PeepholeChunkAt.expanded_arithmetic {input output fi initial final}
       chunk = constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++
         [arithmeticInstruction op temporary rawLeft rawRight, .BoxI64 dst temporary] := by
   obtain ⟨cursor, constants, rawLeft, rawRight, a, b, c, d, low, high, visited, left, right, interval,
-    typed, fresh, _, width, _, _, shape⟩ := site.expanded_arithmetic_details entry rowAt atInstruction last fits
+    typed, fresh, _, width, _, _, _, _, _, _, shape⟩ := site.expanded_arithmetic_details entry rowAt atInstruction last fits
   have prior := (entry.type_prefixes rowAt visited (List.getElem?_eq_some_iff.mp atInstruction).1.le).1
   exact ⟨cursor, constants, rawLeft, rawRight, a, b, c, d, low, high, visited, left, right, interval,
     typed, prior.length_le.trans fresh, width, shape⟩

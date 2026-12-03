@@ -15,27 +15,33 @@ private theorem origin_clone (entry : opt.fold.Origin) :
       core.clone.impls.CloneI64.clone, core.clone.impls.CloneU64.clone, lift, bind_ok,
       clone_vector ssa.ValId.Insts.CoreCloneClone (fun _ => rfl)]
 
-/-- Missing slots read as Unknown and occupied slots are cloned verbatim. -/
+/-- The extracted lookup clones the stored origin or returns Unknown
+for a missing index. -/
+theorem peephole_origin_value (origins : Slice opt.fold.Origin) (id : ssa.ValId) :
+    opt.fold.origin origins id = ok (origins.val[id.val]?.getD .Unknown) := by
+  simp only [opt.fold.origin, lift, bind_ok]
+  let index : Usize := UScalar.cast .Usize id
+  have indexAt : index.val = id.val := cast_usize id
+  change (if index < origins.len then _ else _) = _
+  split
+  · rename_i inside
+    have bounded : index.val < origins.val.length := inside
+    have read : Slice.index_usize origins index = ok origins.val[index.val] := by
+      unfold Slice.index_usize
+      rw [show origins[index]? = origins.val[index.val]? from rfl, List.getElem?_eq_getElem bounded]
+    have found : origins.val[id.val]? = some origins.val[index.val] := by
+      rw [← indexAt, List.getElem?_eq_getElem bounded]
+    rw [read, bind_ok, origin_clone, found]
+    rfl
+  · rename_i outside
+    change ¬ index.val < origins.val.length at outside
+    rw [← indexAt, List.getElem?_eq_none_iff.mpr (Nat.le_of_not_gt outside)]
+    rfl
+
 theorem peephole_origin_lookup {origins : Slice opt.fold.Origin} {id : ssa.ValId} {entry : opt.fold.Origin}
     (reads : opt.fold.origin origins id = ok entry) :
-    entry = origins.val[id.val]?.getD .Unknown := by
-  simp only [opt.fold.origin, lift, bind_ok] at reads
-  split at reads
-  · rw [bind_eq_ok] at reads
-    obtain ⟨found, index, cloned⟩ := reads
-    rw [origin_clone] at cloned
-    cases Result.ok_injective cloned
-    obtain ⟨inside, addressed⟩ := sidx_ok _ _ _ index
-    have atIndex := (List.getElem?_eq_getElem inside).trans (congrArg some addressed.symm)
-    rw [cast_usize] at atIndex
-    rw [atIndex]
-    rfl
-  · rename_i absent
-    cases Result.ok_injective reads
-    change ¬ (UScalar.cast .Usize id).val < origins.val.length at absent
-    rw [cast_usize] at absent
-    rw [List.getElem?_eq_none_iff.mpr (Nat.le_of_not_gt absent)]
-    rfl
+    entry = origins.val[id.val]?.getD .Unknown :=
+  Result.ok_injective (reads.symm.trans (peephole_origin_value origins id))
 
 private theorem origin_resize (origins : alloc.vec.Vec opt.fold.Origin) (count : Usize)
     {updated : alloc.vec.Vec opt.fold.Origin}
