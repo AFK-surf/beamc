@@ -551,8 +551,12 @@ impl Drop for HeapFrag {
 /// # Safety
 /// `obj` must point at the header word of a live `HDR_REFC_BIN` / `HDR_RESOURCE_BIN` object.
 pub unsafe fn offheap_of(obj: *const u64) -> *mut OffHeapHeader {
-    let st = header_subtag(*obj);
-    if st == abi::HDR_REFC_BIN {
+    offheap_of_with_subtag(obj, header_subtag(*obj))
+}
+
+#[inline]
+unsafe fn offheap_of_with_subtag(obj: *const u64, subtag: u64) -> *mut OffHeapHeader {
+    if subtag == abi::HDR_REFC_BIN {
         *obj.add(2) as *mut OffHeapHeader
     } else {
         *obj.add(1) as *mut OffHeapHeader
@@ -976,9 +980,54 @@ enum SizeFrame {
 
 /// Number of words `copy_term` will allocate for `t` (no sharing preservation).
 pub fn size_of_term(t: Eterm) -> usize {
-    let mut total = 0;
+    if !needs_copy(t) {
+        return 0;
+    }
+    if t.is_cons() {
+        let mut list = t;
+        let mut total = 0;
+        loop {
+            if needs_copy(list.head()) {
+                return size_compound(list, &[], total);
+            }
+            total += 2;
+            list = list.tail();
+            if !needs_copy(list) {
+                return total;
+            }
+            if !list.is_cons() {
+                return size_boxed(list, total);
+            }
+        }
+    }
+    size_boxed(t, 0)
+}
+
+#[inline]
+fn size_boxed(t: Eterm, total: usize) -> usize {
+    let header = t.header();
+    let mut total = total + 1 + header_arity(header);
+    let mut children = boxed_children(t, header);
+    while let Some((&word, rest)) = children.split_first() {
+        let child = Eterm(word);
+        if needs_copy(child) {
+            if child.is_cons() {
+                return size_compound(child, rest, total);
+            }
+            let header = child.header();
+            if !boxed_child_words(header).is_empty() {
+                return size_compound(child, rest, total);
+            }
+            total += 1 + header_arity(header);
+        }
+        children = rest;
+    }
+    total
+}
+
+#[inline(never)]
+fn size_compound(t: Eterm, mut siblings: &'static [u64], mut total: usize) -> usize {
     let mut stack = term::InlineStack::new();
-    let mut siblings: &[u64] = &[];
     let mut cur = t;
     loop {
         if needs_copy(cur) {
@@ -1036,9 +1085,18 @@ pub fn size_of_term(t: Eterm) -> usize {
 /// # Safety
 /// `dest` must point at a freshly copied canonical boxed header word.
 pub(crate) unsafe fn retain_copied_offheap<A: TermAlloc + ?Sized>(a: &mut A, dest: *mut u64) {
-    let st = header_subtag(*dest);
+    retain_copied_offheap_with_header(a, dest, *dest);
+}
+
+#[inline]
+unsafe fn retain_copied_offheap_with_header<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    dest: *mut u64,
+    header: u64,
+) {
+    let st = header_subtag(header);
     if st == abi::HDR_REFC_BIN || st == abi::HDR_RESOURCE_BIN {
-        offheap_incref(offheap_of(dest));
+        offheap_incref(offheap_of_with_subtag(dest, st));
         a.track_offheap(dest);
     }
 }
@@ -1056,10 +1114,11 @@ pub(crate) fn copy_shallow<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm 
             return Eterm::make_cons(p);
         }
         let src = t.boxed_ptr();
-        let n = 1 + header_arity(*src);
+        let header = *src;
+        let n = 1 + header_arity(header);
         let p = a.alloc_words(n);
         std::ptr::copy_nonoverlapping(src, p, n);
-        retain_copied_offheap(a, p);
+        retain_copied_offheap_with_header(a, p, header);
         Eterm::make_boxed(p)
     }
 }
@@ -1129,17 +1188,33 @@ pub(crate) fn copy_sized_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A, size: 
     let mut bump = Bump {
         cur: base,
         end: unsafe { base.add(size) },
+        remaining: size,
         alloc: a,
     };
     let root = copy_shallow(t, &mut bump);
     unsafe {
         let mut scan = base;
         while scan < bump.cur {
-            let upto = bump.cur;
-            scan_range_with(scan, upto, |w| {
-                *w = copy_shallow(Eterm(*w), &mut bump).0;
-            });
-            scan = upto;
+            let word = *scan;
+            let object = scan;
+            let children = if is_header_word(word) {
+                scan = scan.add(1 + header_arity(word));
+                let slots = boxed_child_words(word);
+                if slots.is_empty() {
+                    continue;
+                }
+                std::slice::from_raw_parts_mut(object.add(1 + slots.start), slots.len())
+            } else {
+                // The scan starts each iteration on an object boundary.
+                scan = scan.add(2);
+                std::slice::from_raw_parts_mut(object, 2)
+            };
+            for slot in children {
+                let child = Eterm(*slot);
+                if !child.is_immed() {
+                    *slot = copy_shallow(child, &mut bump).0;
+                }
+            }
         }
     }
     debug_assert_eq!(bump.cur, bump.end);
@@ -1149,13 +1224,17 @@ pub(crate) fn copy_sized_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A, size: 
 struct Bump<'a, A: ?Sized> {
     cur: *mut u64,
     end: *mut u64,
+    remaining: usize,
     alloc: &'a mut A,
 }
 impl<A: TermAlloc + ?Sized> TermAlloc for Bump<'_, A> {
     fn alloc_words(&mut self, words: usize) -> *mut u64 {
         let p = self.cur;
-        self.cur = unsafe { self.cur.add(words) };
-        assert!(self.cur <= self.end, "copy_term size mismatch");
+        self.remaining = self
+            .remaining
+            .checked_sub(words)
+            .expect("copy_term size mismatch");
+        self.cur = unsafe { p.add(words) };
         p
     }
     fn track_offheap(&mut self, obj: *mut u64) {
@@ -1285,5 +1364,119 @@ mod tests {
         assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, 2);
         drop(frag);
         assert_eq!(unsafe { (*rc).refc.load(Ordering::Relaxed) }, 1);
+    }
+
+    #[test]
+    fn size_and_copy_use_exact_space_at_arbitrary_depth() {
+        let mut src = HeapFrag::new();
+        let leaf = make_float(&mut src, 1.25);
+        let mut list = leaf;
+        let mut tuple = Eterm::small(17);
+        for _ in 0..100_000 {
+            list = make_cons(&mut src, list, Eterm::NIL);
+            tuple = make_tuple(&mut src, &[tuple, Eterm::TRUE]);
+        }
+        for (root, expected) in [(list, 200_002), (tuple, 300_000)] {
+            assert_eq!(size_of_term(root), expected);
+            let (copy, frag) = copy_to_frag(root);
+            assert_eq!(frag.used_words(), expected);
+            assert!(term::eq_exact(root, copy));
+            assert_eq!(term::hash_term(root, 49), term::hash_term(copy, 49));
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "copy_term size mismatch")]
+    fn undersized_copy_panics_before_allocating_past_the_region() {
+        let mut src = HeapFrag::new();
+        let boxed = make_tuple(&mut src, &[Eterm::TRUE, Eterm::FALSE]);
+        let mut dest = HeapFrag::new();
+        copy_sized_term(boxed, &mut dest, 2);
+    }
+
+    #[test]
+    fn shallow_sizing_matches_the_walker_for_leaves_literals_and_improper_lists() {
+        let mut src = HeapFrag::new();
+        static LITERAL: [u64; 2] = [header(abi::HDR_TUPLE, 1), Eterm::NIL.0];
+        register_literal_area(LITERAL.as_ptr() as usize, size_of_val(&LITERAL));
+        let literal = Eterm::make_boxed(LITERAL.as_ptr());
+        let binary = make_binary(&mut src, b"abc");
+        let refc = make_binary(&mut src, &[0x1a; 100]);
+        let sub = make_sub_binary(&mut src, refc, 1, 81);
+        let float = make_float(&mut src, 2.5);
+        let big = make_bignum(&mut src, false, &[8, 9]);
+        let reference = make_ref(&mut src, 13, 27);
+        let flat = make_tuple(&mut src, &[literal, binary, refc, float, big, reference]);
+        let improper = make_cons(&mut src, Eterm::TRUE, float);
+        let deep_tail = make_cons(&mut src, literal, flat);
+        let nested = make_tuple(&mut src, &[flat, sub, deep_tail]);
+        for root in [
+            Eterm::NIL,
+            literal,
+            binary,
+            refc,
+            sub,
+            float,
+            big,
+            reference,
+            flat,
+            improper,
+            deep_tail,
+            nested,
+        ] {
+            let expected = size_compound(root, &[], 0);
+            assert_eq!(size_of_term(root), expected);
+            let (copy, frag) = copy_to_frag(root);
+            assert_eq!(frag.used_words(), expected);
+            assert!(term::eq_exact(root, copy));
+        }
+    }
+
+    #[test]
+    fn copied_offheap_objects_are_tracked_and_released_by_gc() {
+        use crate::nif::builtin::MagicRef;
+        use crate::process::{Entry, Process};
+        use std::sync::LazyLock;
+        static RESOURCE: LazyLock<MagicRef<u64>> = LazyLock::new(|| MagicRef::new("copy_test"));
+        let mut source = Process::new(
+            1,
+            Entry::Rust(None),
+            256,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        let mut dest = Process::new(
+            2,
+            Entry::Rust(None),
+            256,
+            crate::asm_ctx::alloc_stack(65536),
+        );
+        let resource = RESOURCE.make(&mut source, 42).unwrap();
+        let binary = make_binary(&mut source, &[0x42; 256]);
+        let root = make_tuple(&mut source, &[resource, binary, resource, binary]);
+        let headers = [resource, binary].map(|t| unsafe { offheap_of(t.boxed_ptr()) });
+        let refcounts = || headers.map(|h| unsafe { (*h).refc.load(Ordering::Relaxed) });
+        assert_eq!(refcounts(), [1, 1]);
+
+        let copy = copy_term(root, &mut dest);
+        assert_eq!(refcounts(), [3, 3]);
+        assert_eq!(dest.heap.mso.len(), 4);
+        dest.ctx.x_regs[0] = copy.0;
+        dest.live_x = 1;
+        crate::gc::collect(&mut dest, 0, false);
+        crate::gc::collect(&mut dest, 0, false);
+        assert_eq!(dest.heap.old_mso.len(), 4);
+        let moved = Eterm(dest.ctx.x_regs[0]);
+        assert!(term::eq_exact(root, moved));
+        assert_eq!(RESOURCE.get(&moved.word_term(0)), Some(&42));
+        assert_eq!(
+            crate::binary::as_bytes(moved.word_term(1)),
+            Some(&[0x42; 256][..])
+        );
+        assert_eq!(refcounts(), [3, 3]);
+
+        dest.ctx.x_regs[0] = Eterm::NIL.0;
+        crate::gc::collect(&mut dest, 0, true);
+        assert!(dest.heap.mso.is_empty() && dest.heap.old_mso.is_empty());
+        assert_eq!(refcounts(), [1, 1]);
     }
 }
