@@ -1112,7 +1112,7 @@ private theorem interior_pc_ne_block_entry {f : ssa.SsaFunction} {base row index
     (Nat.zero_le b.instrs.val.length) coincidence
   omega
 
-private theorem reference_failure_is_entry {f : ssa.SsaFunction} {base target : Nat}
+theorem reference_failure_is_entry {f : ssa.SsaFunction} {base target : Nat}
     {entry : List ssa.ValId} {link : Link} {instruction : ssa.SsaInstr} {body : PrimBlock}
     (lowered : CoreToFullSsa.instr f base entry instruction link = some (.prim body))
     (failure : body.failBlock = some target) :

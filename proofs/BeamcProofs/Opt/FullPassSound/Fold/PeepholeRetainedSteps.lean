@@ -1,0 +1,219 @@
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeRetained
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeActivation
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeDirection
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeRegisterScope
+import BeamcProofs.Opt.FullPassSound.Gvn.WholeExecution
+
+namespace BeamcProofs.Opt.FullPassSound.Fold
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.Opt
+open Spec FullMachine FullSsa Extracted Gvn
+open CoreToFullSsa (blockPc instr term)
+
+variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts.Facts}
+  {run : PeepholeExecution input output fi initial final}
+  {source target : Program} {external : Exports} {coordinates : PeepholeCoordinates run}
+  {runtime : Runtime World} {s t : State World} {process : Process World} {args : List FullVal}
+  {omitted : Nat → Bool} {masks : List (Nat → Bool)}
+
+private theorem paired_exit_direction (coordinates : PeepholeCoordinates run)
+    {row column : Nat} {block : ssa.SsaBlock}
+    (rowAt : run.original.blocks.val[row]? = some block)
+    (inside : column ≤ block.instrs.val.length)
+    (same : StateAgreement coordinates.layout omitted masks s t)
+    (moduleAt : s.currentModule = run.original.mod_atom.val)
+    (position : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row + column)
+    {dest : Nat}
+    (address : ∃ targetRow : ssa.BlockId, ∃ targetBlock,
+      run.original.blocks.val[targetRow.val]? = some targetBlock ∧
+      dest = blockPc run.original run.replacement.referenceBase targetRow.val) :
+    coordinates.layout s.currentModule dest ≤ t.frame.point.pc ↔ dest ≤ s.frame.point.pc := by
+  obtain ⟨targetRow, targetBlock, targetAt, destAt⟩ := address
+  have targetPc := congrArg Point.pc same.point
+  change t.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at targetPc
+  rw [targetPc, moduleAt, position, destAt]
+  exact coordinates.jump_direction rowAt targetAt inside
+
+/-- A one-instruction retained chunk performs the original primitive,
+with relocated failure entry and the reads selected by the actual
+scan and final substitution. -/
+theorem LinkedPeephole.retained_primitive_steps
+    (linked : LinkedPeephole run coordinates source target external)
+    {row column : Nat} {block : ssa.SsaBlock} {instruction staged : ssa.SsaInstr}
+    {snapshot : Slice ssa.ValId} {original : PrimBlock}
+    (rowAt : run.original.blocks.val[row]? = some block)
+    (instructionAt : block.instrs.val[column]? = some instruction)
+    (piece : (coordinates.chunks row)[column]? = some [staged])
+    (scan : opt.ir.instr_subst_uses instruction snapshot = ok staged)
+    (types : ∀ id ∈ referenceTypeReads instruction, id.val < run.original.val_types.val.length)
+    (scanTypes : ∀ {a b}, opt.ir.r a snapshot = ok b →
+      run.updated.val_types.val[a.val]? = run.updated.val_types.val[b.val]?)
+    (finalTypes : ∀ {a b}, opt.ir.r a run.resolved = ok b →
+      run.updated.val_types.val[a.val]? = run.updated.val_types.val[b.val]?)
+    (lowered : instr run.original run.replacement.referenceBase linked.original.entry.params.val
+      instruction linked.original.link = some (.prim original))
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (fits : instructionCount run.original.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ g, ssa.verify.build_segments run.original = ok g → g.slist.val.length < 2 ^ 32)
+    (reachable : ProgramReachable runtime source s)
+    (history : ReferenceRun linked.original.cfg runtime source process args s.stack s)
+    (atPc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row + column)
+    (same : StateAgreement coordinates.layout omitted masks s t)
+    (scope : ScopedRegisterAgreement linked.original (replacementId run.resolved) s.frame.point.pc s.frame.regs t.frame.regs)
+    (aliases : ScopedAliases linked.original runtime snapshot) :
+    StepAgreement coordinates.layout omitted masks (step runtime source s) (step runtime target t) := by
+  obtain ⟨actual, loaded, moved⟩ := linked.retained_instruction rowAt instructionAt piece scan types scanTypes finalTypes
+  obtain ⟨old, atOld, compiled⟩ := linked.original.instruction_at rowAt instructionAt
+  have exactOld := Option.some.inj (compiled.symm.trans lowered)
+  have actualEq : actual = .prim original :=
+    (Option.some.inj (loaded.symm.trans atOld)).trans exactOld
+  subst actual
+  have current : s.currentModule = run.original.mod_atom.val := history.functionRun.inModule
+  have targetPc := congrArg Point.pc same.point
+  change t.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at targetPc
+  have next : coordinates.layout s.currentModule (s.frame.point.pc + 1) = t.frame.point.pc + 1 := by
+    rw [targetPc, current, atPc, coordinates.next_address rowAt piece]
+    rfl
+  have absent := empty_reference_handlers linked.sourceTranslation reachable
+  have targetAbsent := same.empty_handlers absent
+  rw [step, step, current, atPc, loaded, same.moduleAtom, targetPc, current, atPc, moved]
+  rw [← current]
+  simp only [exec, rewriteBlock]
+  refine same.prim runtime original _ absent.1 targetAbsent.1 absent.2 targetAbsent.2 next ?_ ?_
+  · intro pc exit
+    obtain ⟨destination, bound, address⟩ := reference_failure_is_entry lowered exit
+    exact paired_exit_direction coordinates rowAt (List.getElem?_eq_some_iff.mp instructionAt).1.le
+      same current atPc ⟨destination, _, List.getElem?_eq_getElem bound, address⟩
+  · intro arg belongs
+    exact scope.instruction_reads history (fun actual equal => Option.some.inj equal ▸ aliases)
+      verified fits edgesFit rowAt instructionAt atPc lowered belongs
+
+/-- A retained reduction check charges the same cost and moves to the
+relocated next instruction, even when the following chunk is empty. -/
+theorem LinkedPeephole.retained_reductions_steps
+    (linked : LinkedPeephole run coordinates source target external)
+    {row column : Nat} {block : ssa.SsaBlock} {cost : U32}
+    (rowAt : run.original.blocks.val[row]? = some block)
+    (instructionAt : block.instrs.val[column]? = some (.RedsCheck cost))
+    (piece : (coordinates.chunks row)[column]? = some [.RedsCheck cost])
+    (moduleAt : s.currentModule = run.original.mod_atom.val)
+    (atPc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row + column)
+    (same : StateAgreement coordinates.layout omitted masks s t) :
+    StepAgreement coordinates.layout omitted masks (step runtime source s) (step runtime target t) := by
+  obtain ⟨old, sourceCode, sourceLowering⟩ := linked.original.instruction_at rowAt instructionAt
+  obtain ⟨rewritten, new, rewrite, targetCode, targetLowering⟩ :=
+    linked.emitted_reference_code rowAt piece (offset := 0) rfl
+  have instruction : rewritten = .RedsCheck cost := by
+    change ok (.RedsCheck cost) = ok rewritten at rewrite
+    exact (Result.ok_injective rewrite).symm
+  subst rewritten
+  change some (.control (.checkReductions cost.val)) = some old at sourceLowering
+  change some (.control (.checkReductions cost.val)) = some new at targetLowering
+  obtain rfl := (Option.some.inj sourceLowering).symm
+  obtain rfl := (Option.some.inj targetLowering).symm
+  have targetPc := congrArg Point.pc same.point
+  change t.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at targetPc
+  have next : coordinates.layout s.currentModule (s.frame.point.pc + 1) = t.frame.point.pc + 1 := by
+    rw [targetPc, moduleAt, atPc, coordinates.next_address rowAt piece]
+    rfl
+  rw [linked.linked.moduleAtom, Nat.add_zero, ← coordinates.address rowAt
+    (List.getElem?_eq_some_iff.mp instructionAt).1.le] at targetCode
+  rw [step, step, moduleAt, atPc, sourceCode, same.moduleAtom, targetPc, moduleAt, atPc, targetCode]
+  exact same.checkReductions (a := source) (b := target) runtime cost.val next
+
+/-- The original branch reads the same operands, copies them to the same
+parameter slots and charges the same reduction after row relocation. -/
+theorem LinkedPeephole.retained_branch_steps
+    (linked : LinkedPeephole run coordinates source target external)
+    {row : U32} {block : ssa.SsaBlock} {condition : Operand} {yes no : Edge}
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (lowered : term run.original run.replacement.referenceBase linked.original.entry.params.val
+      linked.original.resolve block.term linked.original.link = some (.condBr condition yes no))
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (fits : instructionCount run.original.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ g, ssa.verify.build_segments run.original = ok g → g.slist.val.length < 2 ^ 32)
+    (history : ReferenceRun linked.original.cfg runtime source process args s.stack s)
+    (atPc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + block.instrs.val.length)
+    (same : StateAgreement coordinates.layout omitted masks s t)
+    (scope : ScopedRegisterAgreement linked.original (replacementId run.resolved) s.frame.point.pc s.frame.regs t.frame.regs)
+    (aliases : ∀ {before after : PeepholeBlockState},
+      PeepholeBlockChange input.literals fi (UScalar.cast .Usize row) before after →
+        ScopedAliases linked.original runtime after.origins.subst.deref) :
+    StepAgreement coordinates.layout omitted masks (step runtime source s) (step runtime target t) := by
+  obtain ⟨original, snapshot, scanned, loaded, moved⟩ := linked.terminator rowAt
+  obtain ⟨actual, sourceAt, translated⟩ := linked.original.terminator_at rowAt
+  have exactActual := Option.some.inj (translated.symm.trans lowered)
+  have originalEq : original = .condBr condition yes no := by
+    have same := Block.control.inj (Option.some.inj (loaded.symm.trans sourceAt))
+    exact same.trans exactActual
+  subst original
+  have current : s.currentModule = run.original.mod_atom.val := history.functionRun.inModule
+  have targetPc := congrArg Point.pc same.point
+  change t.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at targetPc
+  rw [step, step, current, atPc, loaded, same.moduleAtom, targetPc, current, atPc, moved]
+  rw [← current]
+  refine same.conditional (a := source) (b := target) runtime condition yes no _ ?_ ?_
+  · intro pc arm
+    have jumps : ∃ writes, (pc, writes) ∈ controlSuccessors s.frame.point.pc [] (.condBr condition yes no) := by
+      rcases arm with rfl | rfl
+      · exact ⟨_, List.mem_cons_self⟩
+      · exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self⟩
+    obtain ⟨writes, placed⟩ := jumps
+    obtain ⟨targetId, _, next, got, address, _⟩ := lowered_terminator_transfer lowered placed
+    exact paired_exit_direction coordinates rowAt (Nat.le_refl _) same current atPc ⟨targetId, next, got, address⟩
+  · intro arg belongs
+    have scannedSound : ∀ table, snapshot = some table → ScopedAliases linked.original runtime table := by
+      intro table found
+      obtain ⟨before, after, changeAt, rfl⟩ := scanned table found
+      exact aliases changeAt
+    exact scope.terminator_reads history scannedSound verified fits edgesFit rowAt atPc lowered belongs
+
+/-- Returning through a saved continuation reads the same values in the
+same order and restores the caller's original agreement mask. -/
+theorem LinkedPeephole.retained_return_steps
+    (linked : LinkedPeephole run coordinates source target external)
+    {row : U32} {block : ssa.SsaBlock} {values : List Operand}
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (lowered : term run.original run.replacement.referenceBase linked.original.entry.params.val
+      linked.original.resolve block.term linked.original.link = some (.retMany values))
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (fits : instructionCount run.original.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ g, ssa.verify.build_segments run.original = ok g → g.slist.val.length < 2 ^ 32)
+    (history : ReferenceRun linked.original.cfg runtime source process args s.stack s)
+    (atPc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + block.instrs.val.length)
+    (same : StateAgreement coordinates.layout omitted masks s t)
+    (scope : ScopedRegisterAgreement linked.original (replacementId run.resolved) s.frame.point.pc s.frame.regs t.frame.regs)
+    (aliases : ∀ {before after : PeepholeBlockState},
+      PeepholeBlockChange input.literals fi (UScalar.cast .Usize row) before after →
+        ScopedAliases linked.original runtime after.origins.subst.deref) :
+    StepAgreement coordinates.layout (masks.head?.getD omitted) masks.tail
+      (step runtime source s) (step runtime target t) := by
+  obtain ⟨original, snapshot, scanned, loaded, moved⟩ := linked.terminator rowAt
+  obtain ⟨actual, sourceAt, translated⟩ := linked.original.terminator_at rowAt
+  have originalEq : original = .retMany values :=
+    (Block.control.inj (Option.some.inj (loaded.symm.trans sourceAt))).trans
+      (Option.some.inj (translated.symm.trans lowered))
+  subst original
+  have current : s.currentModule = run.original.mod_atom.val := history.functionRun.inModule
+  have targetPc := congrArg Point.pc same.point
+  change t.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at targetPc
+  rw [step, step, current, atPc, loaded, same.moduleAtom, targetPc, current, atPc, moved]
+  have scannedSound : ∀ table, snapshot = some table → ScopedAliases linked.original runtime table := by
+    intro table found
+    obtain ⟨before, after, changeAt, rfl⟩ := scanned table found
+    exact aliases changeAt
+  let rewrite := selectedOperandRewrite linked.original.entry.params.val run.resolved snapshot
+  have reads : (values.map rewrite).mapM (Operand.read t.frame.regs) =
+      values.mapM (Operand.read s.frame.regs) :=
+    mapM_read_agreement values (fun arg member =>
+      scope.terminator_reads history scannedSound verified fits edgesFit rowAt atPc lowered
+        (by simpa only [controlOperands] using member))
+  change StepAgreement coordinates.layout (masks.head?.getD omitted) masks.tail
+    (execTerm runtime source s (.retMany values)) (execTerm runtime target t (.retMany (values.map rewrite)))
+  simp only [execTerm, reads]
+  cases values.mapM (Operand.read s.frame.regs) with
+  | none => exact .stuck
+  | some args => exact same.returnValues args
+
+end BeamcProofs.Opt.FullPassSound.Fold

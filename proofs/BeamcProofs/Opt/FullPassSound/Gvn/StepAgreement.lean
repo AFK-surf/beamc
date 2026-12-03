@@ -310,8 +310,9 @@ theorem StateAgreement.prim {layout : PcLayout} {omitted : Nat → Bool}
     (sourceSaved : ∀ saved ∈ source.stack, saved.frame.handlers = [])
     (targetSaved : ∀ saved ∈ target.stack, saved.frame.handlers = [])
     (adjacent : layout source.currentModule (source.frame.point.pc + 1) = target.frame.point.pc + 1)
-    (direction : ∀ pc, layout source.currentModule pc ≤ target.frame.point.pc ↔
-      pc ≤ source.frame.point.pc)
+    (direction : ∀ pc, block.failBlock = some pc →
+      (layout source.currentModule pc ≤ target.frame.point.pc ↔
+      pc ≤ source.frame.point.pc))
     (reads : ∀ arg ∈ block.args, (rewrite arg).read target.frame.regs = arg.read source.frame.regs) :
     StepAgreement layout omitted masks (execPrim runtime source block)
       (execPrim runtime target
@@ -335,7 +336,7 @@ theorem StateAgreement.prim {layout : PcLayout} {omitted : Nat → Bool}
     case failed exception process trace =>
       apply StepAgreement.prepend
       cases failedAt : block.failBlock with
-      | some pc => exact (same.withProcess process).jump runtime pc (direction pc)
+      | some pc => exact (same.withProcess process).jump runtime pc (direction pc failedAt)
       | none =>
         change StepAgreement layout omitted masks
           ({source with process}.raise exception) ({target with process}.raise exception)
@@ -378,8 +379,9 @@ theorem StateAgreement.conditional {layout : PcLayout} {omitted : Nat → Bool}
     {masks : List (Nat → Bool)} {source target : State World} {a b : Program}
     (same : StateAgreement layout omitted masks source target) (runtime : Runtime World)
     (condition : Operand) (yes no : Edge) (rewrite : Operand → Operand)
-    (direction : ∀ pc, layout source.currentModule pc ≤ target.frame.point.pc ↔
-      pc ≤ source.frame.point.pc)
+    (direction : ∀ pc, pc = yes.target ∨ pc = no.target →
+      (layout source.currentModule pc ≤ target.frame.point.pc ↔
+      pc ≤ source.frame.point.pc))
     (reads : ∀ arg ∈ controlOperands (.condBr condition yes no),
       (rewrite arg).read target.frame.regs = arg.read source.frame.regs) :
     StepAgreement layout omitted masks (execTerm runtime a source (.condBr condition yes no))
@@ -392,9 +394,9 @@ theorem StateAgreement.conditional {layout : PcLayout} {omitted : Nat → Bool}
   split
   · rename_i side found
     cases side
-    · exact same.edge runtime no rewrite (direction _) (fun pair m =>
+    · exact same.edge runtime no rewrite (direction _ (.inr rfl)) (fun pair m =>
         reads pair.2 (by simp [controlOperands, List.mem_map_of_mem m]))
-    · exact same.edge runtime yes rewrite (direction _) (fun pair m =>
+    · exact same.edge runtime yes rewrite (direction _ (.inl rfl)) (fun pair m =>
         reads pair.2 (by simp [controlOperands, List.mem_map_of_mem m]))
   · exact .stuck
 

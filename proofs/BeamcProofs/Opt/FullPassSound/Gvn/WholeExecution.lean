@@ -325,14 +325,14 @@ theorem retained_exec_matches {linked : LinkedReference edit source target}
     refine local_activation_match activation reachable saved noHandlers.1 read rfl
       (local_primitive runtime before noHandlers body) ?_
     exact same.prim runtime body rewrite noHandlers.1 targetHandlers.1 noHandlers.2 targetHandlers.2
-      adjacent direction reads
+      adjacent (fun pc _ => direction pc) reads
   | control term =>
     cases term
     case condBr condition yes no =>
       refine local_activation_match activation reachable saved noHandlers.1 read rfl
         (local_conditional runtime source before condition yes no) ?_
       lowerRewrite
-      exact same.conditional runtime condition yes no rewrite direction reads
+      exact same.conditional runtime condition yes no rewrite (fun pc _ => direction pc) reads
     case checkReductions cost =>
       refine local_activation_match activation reachable saved noHandlers.1 read rfl (by exact ⟨rfl, rfl⟩) ?_
       lowerRewrite
