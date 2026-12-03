@@ -404,4 +404,47 @@ theorem beam_bytes_after_production_gvn_licm_fold_peephole_dce_to_native
   obtain ⟨sourceEntry, replay⟩ := sound.selected_native_refines selected call process linked valid entry initial
   exact ⟨original, sourceEntry, byteProgram, replay⟩
 
+/-- End-to-end byte-to-native theorem for any sequentially composed
+`ProductionPipeline` (combining GVN, LICM, Fold, Peephole, DCE, and all
+extracted production pass stages) followed by trailing certified passes:
+establishes finite observable trace refinement, infinite visible-prefix
+equivalence, reachable local preemption preservation, and the native ISA
+soft-realtime preemption step bound. -/
+theorem beam_bytes_after_production_pipeline_to_native {contract : ProgramPassContract}
+    {source target : FullSsa.Program} (pipeline : ProductionPipeline contract source target)
+    (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) (runtime : Runtime World)
+    (validRuntime : contract runtime)
+    (beamModule : beam.BeamModule) (decoded : beam.decode_module bytes = ok (.Ok beamModule))
+    (supported : Representable link beamModule)
+    (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source)))
+    {isa : Mach.LTS} {abi : EventABI isa.St World} {reds : RedsBackend isa.St} {costs layout}
+    (selected : TraceSelection isa abi runtime reds costs
+      (Sim.SsaToMach.FullTrace.step runtime (optimizePrograms passes target) layout))
+    (call : ExportedCall) (process : Process World)
+    (linked : (optimizePrograms passes target).RuntimeLinked runtime)
+    (valid : call.ValidFor (optimizePrograms passes target))
+    {targetEntry : Point} (entry : call.entry (optimizePrograms passes target) = some targetEntry)
+    {native} (initial : selected.represents (State.initial targetEntry process call.args) native) :
+    ∃ original sourceEntry, Sim.BeamToSsa.ByteProgram link bytes original ∧
+      call.entry (compile original) = some sourceEntry ∧
+      ObservableTraceRefines (SelectedTrace selected.group selected.stops native)
+        (byteTraces link bytes runtime (State.initial sourceEntry process call.args)) ∧
+      (∀ (nativeStates : Nat → EventState isa.St World) (nativeEvents : Nat → Trace),
+        nativeStates 0 = native →
+        (∀ n, selected.group (nativeStates n) (nativeEvents n) (nativeStates (n + 1))) →
+        ∃ sourceStates sourceEvents,
+          byteInfinite link bytes runtime (State.initial sourceEntry process call.args)
+            sourceStates sourceEvents ∧
+          ∀ visible, VisiblePrefix sourceEvents visible ↔ VisiblePrefix nativeEvents visible) ∧
+      (PreemptionCertificate (beamLocalStep runtime original) →
+        Nonempty (PreemptionCertificate (reachableLocalStep runtime (optimizePrograms passes target)))) ∧
+      (∀ R, (∀ pc cost, costs pc = some cost → 1 ≤ cost) →
+        Mach.ReductionCertificate (reds.machine costs) R →
+        ∀ n before trace after, EventReductionRun reds costs n before trace after →
+        Event.evYield ∉ trace → n ≤ redsNat (reds.counter before) * (R + 1) + R) := by
+  obtain ⟨original, byteProgram, _, sound⟩ := beam_bytes_to_production_pipeline
+    pipeline passes link bytes runtime validRuntime beamModule decoded supported decodedSource
+  obtain ⟨sourceEntry, replay⟩ := sound.selected_native_refines selected call process linked valid entry initial
+  exact ⟨original, sourceEntry, byteProgram, replay⟩
+
 end BeamcProofs.Opt.FullPassSound
