@@ -226,6 +226,36 @@ private theorem selected_at_source_pc {state : State World}
   | after _ later => exact (Nat.not_lt_of_ge (later.trans within.1) stop).elim
   | selected => rfl
 
+private theorem selected_at_coordinate {state : State World}
+    (active : ReplacementActivation run.replacement source target runtime state)
+    {row : U32} {column : Nat} {block : ssa.SsaBlock}
+    (moduleAt : state.currentModule = run.original.mod_atom.val)
+    (rowAt : run.original.blocks.val[row.val]? = some block) (inside : column ≤ block.instrs.val.length)
+    (pc : state.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column) :
+    active.start = ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩ := by
+  have lower : run.replacement.referenceBase ≤ state.frame.point.pc := by
+    rw [pc, reference_blockPc_add_base]
+    omega
+  have upper : state.frame.point.pc < blockPc run.original run.replacement.referenceBase run.original.blocks.val.length := by
+    rw [pc, RowCompaction.blockPc_rowOffset, RowCompaction.blockPc_rowOffset]
+    have offset := Licm.offset_in_rows rowAt inside
+    omega
+  exact selected_at_source_pc active moduleAt lower upper
+
+/-- The paired source state at a selected instruction carries the active
+function history needed to replay that particular production chunk. -/
+theorem PairedPeephole.history_at {linked : LinkedPeephole run coordinates source target external}
+    {before compared : State World} (paired : PairedPeephole linked runtime before compared)
+    {row : U32} {column : Nat} {block : ssa.SsaBlock}
+    (moduleAt : before.currentModule = run.original.mod_atom.val)
+    (rowAt : run.original.blocks.val[row.val]? = some block) (inside : column ≤ block.instrs.val.length)
+    (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column) :
+    ∃ process args, ReferenceRun linked.original.cfg runtime source process args before.stack before := by
+  obtain ⟨active, _, _, _, _, _⟩ := paired
+  obtain ⟨process, args, _, history, _, _⟩ :=
+    linked.selected_activation active (selected_at_coordinate active moduleAt rowAt inside pc)
+  exact ⟨process, args, history⟩
+
 /-- A removed primitive advances the original activation and establishes the
 new definition through its representative in the stationary target frame. -/
 theorem PairedPeephole.erase_primitive
@@ -251,15 +281,8 @@ theorem PairedPeephole.erase_primitive
       after.currentModule = before.currentModule ∧ after.frame.point.pc = before.frame.point.pc + 1 ∧
       PairedPeephole linked runtime after compared := by
   obtain ⟨active, masks, reachable, callers, same, registers⟩ := paired
-  have lower : run.replacement.referenceBase ≤ before.frame.point.pc := by
-    rw [pc, reference_blockPc_add_base]
-    omega
-  have upper : before.frame.point.pc < blockPc run.original run.replacement.referenceBase run.original.blocks.val.length := by
-    rw [pc, RowCompaction.blockPc_rowOffset, RowCompaction.blockPc_rowOffset]
-    have inside := (List.getElem?_eq_some_iff.mp instructionAt).1
-    have offset := Licm.offset_in_rows rowAt inside.le
-    omega
-  have selected := selected_at_source_pc active moduleAt lower upper
+  have selected := selected_at_coordinate active moduleAt rowAt
+    (List.getElem?_eq_some_iff.mp instructionAt).1.le pc
   have omitted : linked.maskAt active.start (slot linked.original.entry.params.val dst) = true := by
     rw [LinkedPeephole.maskAt, ite_eq_left selected]
     exact linked.omitted_alias removed
@@ -284,6 +307,37 @@ theorem PairedPeephole.erase_primitive
   rw [nextPc]
   exact ScopedRegisterAgreement.erased_write fits rowAt instructionAt destinations edge
     (registers selected) savedValue
+
+/-- At an actual selected return, both machines read the same saved
+values and agree on the result of restoring the caller or finishing. -/
+theorem PairedPeephole.replay_return
+    {linked : LinkedPeephole run coordinates source target external}
+    {before compared : State World} (paired : PairedPeephole linked runtime before compared)
+    {row : U32} {block : ssa.SsaBlock} {values : alloc.vec.Vec ssa.ValId}
+    (moduleAt : before.currentModule = run.original.mod_atom.val)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (isReturn : block.term = .Return values)
+    (pc : before.frame.point.pc =
+      blockPc run.original run.replacement.referenceBase row.val + block.instrs.val.length)
+    (verified : ssa.verify.verify_code run.original = .ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ g, ssa.verify.build_segments run.original = .ok g → g.slist.val.length < 2 ^ 32)
+    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
+    (fixed : ∀ (index : Nat) (representative : ssa.ValId), run.rawSubstitution.val[index]? = some representative →
+      replacementId run.rawSubstitution.slice representative = representative) :
+    ∃ omitted masks, StepAgreement coordinates.layout omitted masks
+      (step runtime source before) (step runtime target compared) := by
+  obtain ⟨active, masks, _, _, same, registers⟩ := paired
+  have selected := selected_at_coordinate active moduleAt rowAt (Nat.le_refl _) pc
+  obtain ⟨_, _, _, history, _, _⟩ := linked.selected_activation active selected
+  have lowered : CoreToFullSsa.term run.original run.replacement.referenceBase linked.original.entry.params.val
+      linked.original.resolve block.term linked.original.link =
+        some (.retMany (values.val.map (CoreToFullSsa.operand linked.original.entry.params.val))) := by
+    rw [isReturn]
+    rfl
+  exact ⟨_, _, linked.retained_return_steps rowAt lowered verified codeFit edgesFit
+    history pc same (registers selected) tableFit within fixed⟩
 
 /-- Matching retained reduction checks advance both activations and
 preserve the scoped agreement because neither writes a register. -/

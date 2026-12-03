@@ -94,6 +94,21 @@ theorem LinkedPeephole.OriginInstruction.unbox_values
   have values := reference_integer_unbox_origin verified fits atRow atInstruction lowers distinct history available scope
   simpa only [linked.entryParams] using values
 
+/-- The two registers needed by an erased integer box, read at its actual origin. -/
+def IntegerBoxOriginReads
+    (linked : LinkedPeephole run coordinates source target external)
+    (before compared : State World) (row : U32) (dst src : ssa.ValId) : Prop :=
+  ∀ {scanned updated : PeepholeRowState} {used term : ssa.ValId},
+  opt.fold.peephole_instr scanned.fn scanned.facts fi input.literals.deref (.BoxI64 dst src)
+    scanned.origins scanned.output = ok (updated.fn, updated.facts, updated.origins, updated.output) →
+  opt.ir.r src scanned.origins.subst.deref = ok used →
+  linked.OriginInstruction row scanned.output.val.length used (.Unboxed term) →
+  opt.fold.subst_set scanned.origins.subst dst term = ok updated.origins.subst →
+  dst ≠ term ∧
+  ∃ raw : Int64, (operand linked.original.entry.params.val src).read before.frame.regs = some (.i64 raw) ∧
+    compared.frame.regs (slot linked.original.entry.params.val term) =
+      some (.int raw.toInt)
+
 /-- When the real scan removes a box, it did so using the recorded term
 of an earlier unbox. Execute that source box in the stationary target frame. -/
 theorem PairedPeephole.erase_integer_box
@@ -113,16 +128,7 @@ theorem PairedPeephole.erase_integer_box
     (instructionAt : block.instrs.val[column]? = some (.BoxI64 dst src))
     (piece : (coordinates.chunks row.val)[column]? = some [])
     (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
-    (originValue : ∀ {scanned updated : PeepholeRowState} {used term : ssa.ValId},
-      opt.fold.peephole_instr scanned.fn scanned.facts fi input.literals.deref (.BoxI64 dst src)
-        scanned.origins scanned.output = ok (updated.fn, updated.facts, updated.origins, updated.output) →
-      opt.ir.r src scanned.origins.subst.deref = ok used →
-      linked.OriginInstruction row scanned.output.val.length used (.Unboxed term) →
-      opt.fold.subst_set scanned.origins.subst dst term = ok updated.origins.subst →
-      dst ≠ term ∧
-      ∃ raw : Int64, (operand linked.original.entry.params.val src).read before.frame.regs = some (.i64 raw) ∧
-        compared.frame.regs (slot linked.original.entry.params.val term) =
-          some (.int raw.toInt)) :
+    (originValue : IntegerBoxOriginReads linked before compared row dst src) :
     ∃ after, step runtime source before = .next [] after ∧
       after.currentModule = before.currentModule ∧ after.frame.point.pc = before.frame.point.pc + 1 ∧
       PairedPeephole linked runtime after compared := by
@@ -153,6 +159,22 @@ theorem PairedPeephole.erase_integer_box
     have lengths := congrArg List.length extended
     simp at lengths
 
+/-- The boxed value and raw representative used by an erased integer unbox. -/
+def IntegerUnboxOriginReads
+    (linked : LinkedPeephole run coordinates source target external)
+    (before compared : State World) (row : U32) (dst src : ssa.ValId) (failure : ssa.BlockId) : Prop :=
+  ∀ {scanned updated : PeepholeRowState} {used raw : ssa.ValId},
+  opt.fold.peephole_instr scanned.fn scanned.facts fi input.literals.deref (.UnboxI64 dst src failure)
+    scanned.origins scanned.output = ok (updated.fn, updated.facts, updated.origins, updated.output) →
+  opt.ir.r src scanned.origins.subst.deref = ok used →
+  linked.OriginInstruction row scanned.output.val.length used (.Boxed raw) →
+  opt.fold.is_int scanned.facts fi raw = ok true →
+  opt.fold.subst_set scanned.origins.subst dst raw = ok updated.origins.subst →
+  dst ≠ raw ∧
+  ∃ value : Int64, (operand linked.original.entry.params.val src).read before.frame.regs = some (.int value.toInt) ∧
+    fixMin ≤ value.toInt ∧ value.toInt ≤ fixMax ∧
+    compared.frame.regs (slot linked.original.entry.params.val raw) = some (.i64 value)
+
 /-- An erased unbox was selected by a real boxed origin and the production
 integer check. With that origin's fixnum value, its original failure edge
 is unreachable. -/
@@ -173,17 +195,7 @@ theorem PairedPeephole.erase_integer_unbox
     (instructionAt : block.instrs.val[column]? = some (.UnboxI64 dst src failure))
     (piece : (coordinates.chunks row.val)[column]? = some [])
     (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
-    (originValue : ∀ {scanned updated : PeepholeRowState} {used raw : ssa.ValId},
-      opt.fold.peephole_instr scanned.fn scanned.facts fi input.literals.deref (.UnboxI64 dst src failure)
-        scanned.origins scanned.output = ok (updated.fn, updated.facts, updated.origins, updated.output) →
-      opt.ir.r src scanned.origins.subst.deref = ok used →
-      linked.OriginInstruction row scanned.output.val.length used (.Boxed raw) →
-      opt.fold.is_int scanned.facts fi raw = ok true →
-      opt.fold.subst_set scanned.origins.subst dst raw = ok updated.origins.subst →
-      dst ≠ raw ∧
-      ∃ value : Int64, (operand linked.original.entry.params.val src).read before.frame.regs = some (.int value.toInt) ∧
-        fixMin ≤ value.toInt ∧ value.toInt ≤ fixMax ∧
-        compared.frame.regs (slot linked.original.entry.params.val raw) = some (.i64 value)) :
+    (originValue : IntegerUnboxOriginReads linked before compared row dst src failure) :
     ∃ after, step runtime source before = .next [] after ∧
       after.currentModule = before.currentModule ∧ after.frame.point.pc = before.frame.point.pc + 1 ∧
       PairedPeephole linked runtime after compared := by

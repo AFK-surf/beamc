@@ -90,6 +90,52 @@ theorem LinkedPeephole.integer_prefix_steps
     change finish.frame.point.pc = state.frame.point.pc + 1 + rest.length at atFinish
     omega
 
+/-- A list of emitted integer constants executes silently before the
+last instruction of a production chunk. Successful lowering identifies
+the concrete constant and its destination without inspecting the runtime. -/
+theorem LinkedPeephole.constant_prefix_steps
+    (linked : LinkedPeephole run coordinates source target external)
+    {row column offset : Nat} {block : ssa.SsaBlock} {chunk : List ssa.SsaInstr}
+    (found : run.original.blocks.val[row]? = some block)
+    (piece : (coordinates.chunks row)[column]? = some chunk)
+    (constants : List (ssa.ValId × I64))
+    (emitted : ∀ {index entry}, constants[index]? = some entry →
+      chunk[offset + index]? = some (.ConstSmall entry.1 entry.2))
+    (runtime : Runtime World) (state : State World)
+    (current : state.currentModule = run.updated.mod_atom.val)
+    (position : state.frame.point.pc =
+      blockPc run.updated run.replacement.referenceBase row + coordinates.column row column + offset) :
+    ∃ finish, Segment (step runtime target) state constants.length [] finish := by
+  induction constants generalizing offset state with
+  | nil => exact ⟨state, .nil _⟩
+  | cons entry rest ih =>
+    obtain ⟨rewritten, compiled, substitution, atCode, lowers⟩ := linked.emitted_reference_code found piece
+      (emitted (index := 0) (entry := entry) rfl)
+    change ok (ssa.SsaInstr.ConstSmall entry.1 entry.2) = ok rewritten at substitution
+    cases Result.ok_injective substitution
+    simp only [CoreToFullSsa.instr] at lowers
+    obtain ⟨value, _, constant⟩ := Option.bind_eq_some_iff.mp lowers
+    have compiledAt : compiled =
+        .prim ⟨.move, [.constant value], [slot linked.original.entry.params.val entry.1], none⟩ :=
+      (Option.some.inj constant).symm
+    subst compiled
+    rw [Nat.add_zero] at atCode
+    let next := state.advance.withRegs (state.frame.regs.write
+      (slot linked.original.entry.params.val entry.1) value)
+    have first : step runtime target state = .next [] next := by
+      rw [step, current, position, atCode]
+      rfl
+    have nextPc : next.frame.point.pc =
+        blockPc run.updated run.replacement.referenceBase row + coordinates.column row column + (offset + 1) := by
+      change state.frame.point.pc + 1 = _
+      rw [position, Nat.add_assoc]
+    have suffix {index : Nat} {item : ssa.ValId × I64} (present : rest[index]? = some item) :
+        chunk[offset + 1 + index]? = some (.ConstSmall item.1 item.2) := by
+      rw [show offset + 1 + index = offset + (index + 1) by omega]
+      exact emitted (index := index + 1) (by simpa only [List.getElem?_cons_succ] using present)
+    obtain ⟨finish, segment⟩ := ih suffix next current nextPc
+    exact ⟨finish, .cons first segment⟩
+
 /-- The original UnboxI64 of a fixnum and the actual emitted raw
 constant have the same result and both take their success continuation. -/
 theorem LinkedPeephole.integer_literal_steps

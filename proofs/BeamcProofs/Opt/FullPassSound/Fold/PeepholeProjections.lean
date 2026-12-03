@@ -187,6 +187,25 @@ private theorem Projection.evaluates {kind : Projection} {constructor value : Fu
 open FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (blockPc operand slot)
 
+/-- The constructor and field reads used by an erased projection. -/
+def ProjectionOriginReads
+    {input output fi initial final} {run : PeepholeExecution input output fi initial final}
+    {coordinates : PeepholeCoordinates run} {source target : Program} {external : Exports}
+    (linked : LinkedPeephole run coordinates source target external)
+    (before compared : State World) (row : U32) (kind : Projection) (dst src : ssa.ValId) : Prop :=
+  ∀ {scanned updated : PeepholeRowState} {used field representative : ssa.ValId}
+  {origin : opt.fold.Origin},
+  opt.fold.peephole_instr scanned.fn scanned.facts fi input.literals.deref (kind.instruction dst src)
+    scanned.origins scanned.output = ok (updated.fn, updated.facts, updated.origins, updated.output) →
+  opt.ir.r src scanned.origins.subst.deref = ok used →
+  linked.OriginInstruction row scanned.output.val.length used origin →
+  kind.selected origin = some field → opt.fold.subst1 scanned.origins.subst.deref field = ok representative →
+  opt.fold.subst_set scanned.origins.subst dst representative = ok updated.origins.subst →
+  replacementId run.resolved dst ≠ dst ∧
+  ∃ constructor value, (operand linked.original.entry.params.val src).read before.frame.regs = some constructor ∧
+    kind.fieldValue constructor = some value ∧
+    compared.frame.regs (slot linked.original.entry.params.val (replacementId run.resolved dst)) = some value
+
 /-- Replay the source projection erased by the actual constructor-origin
 rule. The concrete field value is read through its final target slot. -/
 theorem PairedPeephole.erase_projection {input output fi initial final}
@@ -202,18 +221,7 @@ theorem PairedPeephole.erase_projection {input output fi initial final}
     (instructionAt : block.instrs.val[column]? = some (kind.instruction dst src))
     (piece : (coordinates.chunks row.val)[column]? = some [])
     (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
-    (fieldRead : ∀ {scanned updated : PeepholeRowState} {used field representative : ssa.ValId}
-      {origin : opt.fold.Origin},
-      opt.fold.peephole_instr scanned.fn scanned.facts fi input.literals.deref (kind.instruction dst src)
-        scanned.origins scanned.output = ok (updated.fn, updated.facts, updated.origins, updated.output) →
-      opt.ir.r src scanned.origins.subst.deref = ok used →
-      linked.OriginInstruction row scanned.output.val.length used origin →
-      kind.selected origin = some field → opt.fold.subst1 scanned.origins.subst.deref field = ok representative →
-      opt.fold.subst_set scanned.origins.subst dst representative = ok updated.origins.subst →
-      replacementId run.resolved dst ≠ dst ∧
-      ∃ constructor value, (operand linked.original.entry.params.val src).read before.frame.regs = some constructor ∧
-        kind.fieldValue constructor = some value ∧
-        compared.frame.regs (slot linked.original.entry.params.val (replacementId run.resolved dst)) = some value) :
+    (fieldRead : ProjectionOriginReads linked before compared row kind dst src) :
     ∃ after, step runtime source before = .next [] after ∧
       after.currentModule = before.currentModule ∧ after.frame.point.pc = before.frame.point.pc + 1 ∧
       PairedPeephole linked runtime after compared := by

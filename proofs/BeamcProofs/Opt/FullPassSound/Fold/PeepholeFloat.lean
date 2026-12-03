@@ -322,6 +322,27 @@ theorem LinkedPeephole.float_literal_steps
 private def floatConversionValue (unbox : Bool) (bits : UInt64) : FullVal :=
   if unbox then .f64 bits else .floatBits bits
 
+/-- Register reads selected by the actual round-trip float alias assignment. -/
+def FloatOriginReads
+    (linked : LinkedPeephole run coordinates source target external)
+    (before compared : State World) (row : U32) (conversion : FloatConversion)
+    (dsts args : alloc.vec.Vec ssa.ValId) (fail : Option ssa.BlockId) : Prop :=
+  ∀ {scanned updated : PeepholeRowState} {dst src used original : ssa.ValId}
+  {rewritten : alloc.vec.Vec ssa.ValId},
+  opt.fold.peephole_instr scanned.fn scanned.facts fi input.literals.deref
+    (.Prim dsts conversion.opcode args fail) scanned.origins scanned.output =
+      ok (updated.fn, updated.facts, updated.origins, updated.output) →
+  opt.ir.instr_subst_uses (.Prim dsts conversion.opcode args fail) scanned.origins.subst.deref =
+    ok (.Prim dsts conversion.opcode rewritten fail) →
+  dsts.val = [dst] → args.val = [src] → rewritten.val = [used] →
+  linked.OriginInstruction row scanned.output.val.length used (conversion.origin original) →
+  opt.fold.subst_set scanned.origins.subst dst original = ok updated.origins.subst →
+  Gvn.replacementId run.resolved dst ≠ dst ∧
+  ∃ bits, (operand linked.original.entry.params.val src).read before.frame.regs =
+    some (floatConversionValue (!conversion.unboxes) bits) ∧
+    compared.frame.regs (slot linked.original.entry.params.val (Gvn.replacementId run.resolved dst)) =
+      some (floatConversionValue conversion.unboxes bits)
+
 /-- A successful float alias branch replays the source conversion and
 keeps the target frame at the instruction following the erased chunk. -/
 theorem PairedPeephole.erase_float_conversion
@@ -336,21 +357,7 @@ theorem PairedPeephole.erase_float_conversion
     (instructionAt : block.instrs.val[column]? = some (.Prim dsts conversion.opcode args fail))
     (piece : (coordinates.chunks row.val)[column]? = some [])
     (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
-    (originValue : ∀ {scanned updated : PeepholeRowState} {dst src used original : ssa.ValId}
-      {rewritten : alloc.vec.Vec ssa.ValId},
-      opt.fold.peephole_instr scanned.fn scanned.facts fi input.literals.deref
-        (.Prim dsts conversion.opcode args fail) scanned.origins scanned.output =
-          ok (updated.fn, updated.facts, updated.origins, updated.output) →
-      opt.ir.instr_subst_uses (.Prim dsts conversion.opcode args fail) scanned.origins.subst.deref =
-        ok (.Prim dsts conversion.opcode rewritten fail) →
-      dsts.val = [dst] → args.val = [src] → rewritten.val = [used] →
-      linked.OriginInstruction row scanned.output.val.length used (conversion.origin original) →
-      opt.fold.subst_set scanned.origins.subst dst original = ok updated.origins.subst →
-      Gvn.replacementId run.resolved dst ≠ dst ∧
-      ∃ bits, (operand linked.original.entry.params.val src).read before.frame.regs =
-        some (floatConversionValue (!conversion.unboxes) bits) ∧
-        compared.frame.regs (slot linked.original.entry.params.val (Gvn.replacementId run.resolved dst)) =
-          some (floatConversionValue conversion.unboxes bits)) :
+    (originValue : FloatOriginReads linked before compared row conversion dsts args fail) :
     ∃ after, step runtime source before = .next [] after ∧
       after.currentModule = before.currentModule ∧ after.frame.point.pc = before.frame.point.pc + 1 ∧
       PairedPeephole linked runtime after compared := by
