@@ -2,6 +2,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.InstalledEntry
 import BeamcProofs.Opt.FullPassSound.Fold.CheckedStepSound
 import BeamcProofs.Opt.FullPassSound.Fold.CheckedCallEntry
 import BeamcProofs.Opt.FullPassSound.Fold.ReferenceTransitions
+import BeamcProofs.Opt.FullPassSound.Fold.InstalledDirectWrites
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -47,6 +48,8 @@ structure InstalledActivation (core : ssa.SsaProgram) (facts : opt.facts.Facts)
   args : List FullVal
   history : ReachableReferenceRun code.cfg runtime program initial args state.stack state
   checked : InstalledFrame core facts code fi table state
+  returned : ssa.verify.verify_code fn = ok 0#u8 → instructionCount fn.blocks.val < 2 ^ 32 →
+    ScopedCallReturns code facts.rets state.frame.point.pc state.frame.regs
 
 theorem InstalledActivation.known {state : State World}
     (active : InstalledActivation core facts runtime program state) :
@@ -141,7 +144,7 @@ theorem installed_activation_entry {f : ssa.SsaFunction} {base : Nat} {fi : Usiz
       obtain ⟨defs, ⟨check⟩⟩ := installed.accepted live located stored accepted
       exact .accepted check (CheckedActivation.entry (defs := defs) seeds stack)
   exact ⟨⟨fi, f, base, code, link, resolver, placed, located, live, table, stored,
-    process, args, .entry, checked⟩, rfl, rfl, rfl, rfl, rfl⟩
+    process, args, .entry, checked, ScopedCallReturns.entry⟩, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem installed_activation_root {call : ExportedCall} {process : Process World}
     {external : Exports} {point : Point}
@@ -211,6 +214,19 @@ theorem InstalledActivation.local_step
     fun _ _ => ⟨trace, next.1⟩
   have history := active.history.take reached transfer observed edge
   have keepStack : before.stack = after.stack := next.2.2.1
+  have noDirect : DirectCallCommit active.code facts.rets before.frame.point.pc after.frame.regs := by
+    intro row column block dsts args callee failure index dst result atRow atCall _ atPc _
+    obtain ⟨actual, loaded, lowered⟩ := active.code.instruction_at atRow atCall
+    have moduleAt : before.currentModule = active.fn.mod_atom.val := active.history.run.functionRun.inModule
+    have sourceBlock : (program.blocks before.currentModule)[before.frame.point.pc]? = some actual := by
+      rw [moduleAt, atPc]
+      exact loaded
+    have atLocal := next.2.1
+    rw [ssaLocalPoint, sourceBlock, Option.any_some, direct_instruction_is_nonlocal lowered] at atLocal
+    cases atLocal
+  have returned : ScopedCallReturns active.code facts.rets after.frame.point.pc after.frame.regs :=
+    ScopedCallReturns.move verified fits (active.returned verified fits)
+      (active.history.run.functionRun.inFunction active.code.closed) edge transfer.registers.registers noDirect
   have checked : InstalledFrame core facts active.code active.fi active.table after := by
     cases active.checked with
     | downgraded notAccepted arbitrary => exact .downgraded notAccepted arbitrary
@@ -233,7 +249,7 @@ theorem InstalledActivation.local_step
       have atLocal := next.2.1
       rw [ssaLocalPoint, sourceBlock, Option.any_some, direct_instruction_is_nonlocal lowered] at atLocal
       cases atLocal
-  refine ⟨{ active with history := ?_, checked }, rfl, rfl, rfl⟩
+  refine ⟨{ active with history := ?_, checked, returned := fun _ _ => returned }, rfl, rfl, rfl⟩
   rw [← keepStack]
   exact history
 

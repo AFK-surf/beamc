@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Fold.InstalledActivation
 import BeamcProofs.Opt.FullPassSound.Fold.LiveRows
+import BeamcProofs.Opt.FullPassSound.Fold.RederiveReference
 import BeamcProofs.Opt.FullPassSound.Gvn.ModuleLayout
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -58,6 +59,26 @@ theorem installed_reference_value_facts
   have certified := active.known scope read
   simpa only [FactsCheckProofs.getP, FactsCheckProofs.deref_val, List.getD_eq_getElem?_getD,
     claim, Option.getD_some] using certified
+
+theorem installed_reference_return_facts
+    {fi : Usize} {f : ssa.SsaFunction} {base : Nat} {code : ReferenceFunctionCode program f base}
+    (placed : InstalledCodePlacement core f base)
+    (resolver : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink core)
+    (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (sound : ∀ {state}, ProgramReachable runtime program state →
+      Nonempty (InstalledActivation core facts runtime program state)) :
+    CallDestinationFacts code runtime fi facts.rets := by
+  intro row column block dsts args callee fail index dst value atRow atCall found realized
+  obtain ⟨_, id, process, parameters, callers, state, equal, reached, history, scope, read⟩ := realized
+  cases UScalar.eq_of_val_eq equal
+  obtain ⟨active⟩ := sound reached
+  obtain ⟨sameFunction, sameBase⟩ := active.same_interval placed history
+  subst f
+  subst base
+  have sameCode := ReferenceFunctionCode.eq_of_link (active.codeResolve.trans resolver.symm)
+    (active.codeLink.trans link.symm)
+  subst code
+  exact active.returned verified fits atRow atCall found scope read
 
 theorem LinkedFold.live_of_installed_activations
     {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts.Facts} {useExec : Bool}

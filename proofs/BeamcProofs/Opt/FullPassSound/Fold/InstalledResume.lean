@@ -24,11 +24,32 @@ theorem InstalledActivation.resume_frame {caller returning after : State World}
       controlSuccessors caller.frame.point.pc [] term)
     (stack : returning.stack = saved :: caller.stack)
     (returns : returnValues returning values = .next trace after)
+    (verified : ssa.verify.verify_code active.fn = ok 0#u8)
+    (fits : instructionCount active.fn.blocks.val < 2 ^ 32)
+    (committed : DirectCallCommit active.code facts.rets caller.frame.point.pc after.frame.regs)
     (checked : InstalledFrame core facts active.code active.fi active.table after) :
     ∃ resumed : InstalledActivation core facts runtime program after,
       resumed.fi = active.fi ∧ resumed.fn = active.fn ∧ resumed.base = active.base := by
-  have restored := (returnValues_register_effect returning values stack returns).2.1
-  refine ⟨{ active with history := ?_, checked }, rfl, rfl, rfl⟩
+  have resumption := returnValues_register_effect returning values stack returns
+  have restored := resumption.2.1
+  have afterPc : after.frame.point.pc = caller.frame.point.pc + 1 := by
+    rw [congrArg Point.pc resumption.1, frame]
+    rfl
+  have moduleAt : caller.currentModule = active.fn.mod_atom.val := active.history.run.functionRun.inModule
+  have edge : active.code.cfg.edge caller.frame.point.pc after.frame.point.pc
+      (saved.workerDsts.getD [saved.dst]) := by
+    change (after.frame.point.pc, saved.workerDsts.getD [saved.dst]) ∈
+      (FunctionCfg.ofProgram program active.fn.mod_atom.val active.base
+        (active.base + active.code.compiled.size) []).successors caller.frame.point.pc
+    have loaded := read
+    rw [moduleAt] at loaded
+    simpa only [FunctionCfg.ofProgram, loaded, afterPc] using continuation
+  have transfer : ReferenceTransfer runtime program caller after (saved.workerDsts.getD [saved.dst]) :=
+    .controlStep read nonlocal (.resumed stack frame returns)
+  have result : ScopedCallReturns active.code facts.rets after.frame.point.pc after.frame.regs :=
+    ScopedCallReturns.move verified fits (active.returned verified fits)
+      (active.history.run.functionRun.inFunction active.code.closed) edge transfer.registers.registers committed
+  refine ⟨{ active with history := ?_, checked, returned := fun _ _ => result }, rfl, rfl, rfl⟩
   rw [restored]
   exact active.history.resume_call active.code reached read nonlocal observed continuation stack frame returns
 
@@ -66,7 +87,12 @@ theorem InstalledActivation.resume_direct {caller returning after : State World}
         read mode active.history stacked returns returned)
   exact active.resume_frame reached read (call_mode_nonlocal mode)
     (ReferenceBuiltinTransition.no_import read notBuiltin) (saved := saved) rfl
-    (call_continuation mode rfl _) stacked returns checked
+    (call_continuation mode rfl _) stacked returns verified fits (by
+      intro row column block dsts args callee fail index dst value atRow atDirect found fromPc observed
+      have actual := call_opcode_at_same_pc rows atRow atDirect (atPc.trans fromPc)
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := ssa.SsaInstr.CallDirect.inj (Option.some.inj (atCall.symm.trans actual))
+      exact direct_return_value_at (code := active.code) (checked_destinations_unique verified fits site.atRow atCall)
+        stack returns returned found observed) checked
 
 /-- A non-direct call can write a builtin result immediately or resume
 from another activation. In both cases its actual write is checked by the
@@ -126,7 +152,10 @@ theorem InstalledActivation.resume_non_direct {caller returning after : State Wo
         domain builtins ?_ float scope valueRead
       intro dsts args callee failure _ _ _ isDirect _ _ _
       exact (nonDirect dsts callee args failure isDirect).elim
-  exact active.resume_frame reached read nonlocal observed frame continuation stack returns factsAfter
+  exact active.resume_frame reached read nonlocal observed frame continuation stack returns verified fits (by
+    intro row column block dsts args callee fail index dst value atRow atDirect _ fromPc _
+    have actual := call_opcode_at_same_pc rows atRow atDirect (atPc.trans fromPc)
+    exact (nonDirect dsts callee args fail (Option.some.inj (atCall.symm.trans actual))).elim) factsAfter
 
 theorem InstalledActivation.write_builtin_result {caller : State World}
     (active : InstalledActivation core facts runtime program caller)
