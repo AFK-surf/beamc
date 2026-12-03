@@ -1468,6 +1468,11 @@ fn hash_immed(h: u64, term: Eterm) -> u64 {
     }
 }
 
+#[inline]
+fn hash_tuple_header(h: u64, subtag: u64, arity: usize) -> u64 {
+    mix(h, subtag | ((arity as u64) << 8))
+}
+
 #[derive(Clone, Copy)]
 enum HashFrame {
     Term(Eterm),
@@ -1540,17 +1545,32 @@ pub fn hash_term(t: Eterm, seed: u64) -> u64 {
     if t.is_bitstring() {
         return hash_bitstring(init, t);
     }
-    hash_compound(t, init)
+    if t.is_tuple() {
+        let mut words = t.payload();
+        let mut h = hash_tuple_header(init, abi::HDR_TUPLE, words.len());
+        while let Some((&word, rest)) = words.split_first() {
+            let child = Eterm(word);
+            if child.is_immed() {
+                h = hash_immed(h, child);
+            } else if child.is_bitstring() {
+                h = hash_bitstring(h, child);
+            } else {
+                return hash_compound(child, rest, init, h);
+            }
+            words = rest;
+        }
+        return h;
+    }
+    hash_compound(t, &[], init, init)
 }
 
-fn hash_compound(t: Eterm, init: u64) -> u64 {
+#[inline(never)]
+fn hash_compound(t: Eterm, mut siblings: &'static [u64], init: u64, mut h: u64) -> u64 {
     use crate::map::{node_entries, NodeEntries};
 
-    let mut h = init;
     let mut map_acc = 0u64;
     let mut stack = InlineStack::new();
     let mut cur = Some(t);
-    let mut siblings: &'static [u64] = &[];
     loop {
         let term = if let Some(x) = cur.take() {
             x
@@ -1662,8 +1682,8 @@ fn hash_compound(t: Eterm, init: u64) -> u64 {
         let st = header_subtag(hdr);
         match st {
             abi::HDR_TUPLE | abi::HDR_EXPORT => {
-                h = mix(h, st | ((term.arity() as u64) << 8));
                 let payload = term.payload();
+                h = hash_tuple_header(h, st, payload.len());
                 if !payload.is_empty() {
                     defer_hash_siblings(&mut stack, &mut siblings);
                     siblings = payload;
@@ -2207,6 +2227,62 @@ mod tests {
                     expected = mix(expected, u64::from_le_bytes(word));
                 }
                 assert_eq!(hash_term(view, seed), expected, "offset {off}, size {bits}");
+            }
+        }
+    }
+
+    #[test]
+    fn flat_tuple_hash_matches_the_compound_walker() {
+        use crate::{heap, map};
+        let mut arena = heap::HeapFrag::new();
+        let small = Eterm::small(-19);
+        let pid = Eterm::from_pid(42);
+        let bin = heap::make_binary(&mut arena, b"test");
+        let refc = heap::make_binary(&mut arena, &[0x51; 129]);
+        let sub = heap::make_sub_binary(&mut arena, refc, 3, 71);
+        let aligned = heap::make_sub_binary(&mut arena, refc, 8, 72);
+        let empty = heap::make_binary(&mut arena, b"");
+        let immeds_and_bits = [
+            small,
+            Eterm::TRUE,
+            Eterm::NIL,
+            pid,
+            bin,
+            refc,
+            sub,
+            aligned,
+            empty,
+        ];
+        let float = heap::make_float(&mut arena, -0.0);
+        let big = heap::make_bignum(&mut arena, true, &[0, 31]);
+        let reference = heap::make_ref(&mut arena, 11, 77);
+        let ext_pid = make_ext_pid(&mut arena, local_node(), 42, 0, 0);
+        let list = heap::make_cons(&mut arena, sub, reference);
+        let nested = heap::make_tuple(&mut arena, &[list, big]);
+        let flatmap = map::from_pairs(&mut arena, &[(small, float), (bin, nested)]);
+        let pairs: Vec<_> = (0..40).map(|i| (Eterm::small(i), flatmap)).collect();
+        let hamt = map::from_pairs(&mut arena, &pairs);
+        let compound = [float, big, reference, ext_pid, list, nested, flatmap, hamt];
+        let mut terms = Vec::from(immeds_and_bits);
+        terms.extend(compound);
+        for arity in [0, 1, 2, 3, 4, 8, 9, 32, 65] {
+            let mut elems: Vec<_> = immeds_and_bits.into_iter().cycle().take(arity).collect();
+            terms.push(heap::make_tuple(&mut arena, &elems));
+            if arity == 0 {
+                continue;
+            }
+            for &child in &compound {
+                for index in [0, arity / 2, arity - 1] {
+                    let simple = std::mem::replace(&mut elems[index], child);
+                    terms.push(heap::make_tuple(&mut arena, &elems));
+                    elems[index] = simple;
+                }
+            }
+        }
+        for seed in [0, 17, u64::MAX] {
+            let init = seed ^ 0xA076_1D64_78BD_642F;
+            for &term in &terms {
+                assert_eq!(hash_term(term, seed), hash_compound(term, &[], init, init));
             }
         }
     }
