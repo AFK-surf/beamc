@@ -4,6 +4,7 @@ import BeamcProofs.Opt.FullPassSound.Licm.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Fold.InstalledLocalReplay
 import BeamcProofs.Opt.FullPassSound.Fold.FoldPeepholeFacts
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeProgramPass
+import BeamcProofs.Opt.FullPassSound.All12.ProductionStage
 import BeamcProofs.Sim.BeamToSsa.DecodeBridge
 
 namespace BeamcProofs.Opt.FullPassSound
@@ -406,6 +407,52 @@ theorem beam_bytes_to_production_gvn_licm_fold_peephole_dce_pipeline
   have equal := Option.some.inj (core.result.Result.Ok.inj (Result.ok_injective (found.symm.trans decodedSource)))
   have sound := optimizeProgramsUnder_sound pipeline.passes runtime source validRuntime
   rw [pipeline.result] at sound
+  exact ⟨original, originates, pipeline.decode passes link bytes decodedSource,
+    .ofProgramPipeline originates (equal.symm ▸ sound.trans (optimizePrograms_sound passes runtime target))⟩
+
+theorem ProductionPipeline.ofGvnLicmDce (contract : ProgramPassContract)
+    {source target : FullSsa.Program} (pipeline : GvnLicmDcePipeline source target) :
+    ProductionPipeline contract source target :=
+  pipeline.result ▸ .ofProgramPasses contract pipeline.passes source
+
+theorem ProductionPipeline.ofGvnLicmFoldPeepholeDce {contract : ProgramPassContract}
+    {source target : FullSsa.Program}
+    (pipeline : GvnLicmFoldPeepholeDcePipeline contract source target) :
+    ProductionPipeline contract source target :=
+  pipeline.result ▸ .ofProgramPassesUnder pipeline.passes source
+
+theorem ProductionPipeline.decode {contract : ProgramPassContract}
+    {source target : FullSsa.Program} (pipeline : ProductionPipeline contract source target)
+    (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8)
+    (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source))) :
+    decodeToProgramPipelineUnder (pipeline.toProgramPassUnder :: passes.map (·.withContract contract)) link bytes =
+      ok (.Ok (some (optimizePrograms passes target))) := by
+  have combined :
+      optimizeProgramsUnder (pipeline.toProgramPassUnder :: passes.map (·.withContract contract)) source =
+        optimizePrograms passes target := by
+    simp only [optimizeProgramsUnder, List.foldl_cons, pipeline.toProgramPassUnder_apply]
+    exact optimizeProgramsUnder_lift contract passes target
+  simp only [decodeToProgramPipelineUnder, decodedSource, bind_ok, Option.map_some, combined]
+
+/-- End-to-end byte-to-SSA soundness for any sequentially composed
+`ProductionPipeline` (combining GVN, LICM, Fold, Peephole, DCE, and any
+extracted production pass stages) followed by trailing certified passes. -/
+theorem beam_bytes_to_production_pipeline {contract : ProgramPassContract}
+    {source target : FullSsa.Program} (pipeline : ProductionPipeline contract source target)
+    (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) (runtime : Runtime World)
+    (validRuntime : contract runtime)
+    (m : beam.BeamModule) (decoded : beam.decode_module bytes = ok (.Ok m))
+    (supported : Representable link m)
+    (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source))) :
+    ∃ original, ByteProgram link bytes original ∧
+      decodeToProgramPipelineUnder
+          (pipeline.toProgramPassUnder :: passes.map (·.withContract contract)) link bytes =
+        ok (.Ok (some (optimizePrograms passes target))) ∧
+      ByteProgramPipelineSound link bytes runtime original (optimizePrograms passes target) := by
+  obtain ⟨original, originates, found, _⟩ :=
+    beam_bytes_to_full_ssa_refines link bytes runtime m decoded supported
+  have equal := Option.some.inj (core.result.Result.Ok.inj (Result.ok_injective (found.symm.trans decodedSource)))
+  have sound := pipeline.sound runtime validRuntime
   exact ⟨original, originates, pipeline.decode passes link bytes decodedSource,
     .ofProgramPipeline originates (equal.symm ▸ sound.trans (optimizePrograms_sound passes runtime target))⟩
 

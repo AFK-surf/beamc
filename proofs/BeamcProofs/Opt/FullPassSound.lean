@@ -17,3 +17,4 @@ import BeamcProofs.Opt.FullPassSound.DualAbi
 import BeamcProofs.Opt.FullPassSound.Spec
 import BeamcProofs.Opt.FullPassSound.Licm
 import BeamcProofs.Opt.FullPassSound.Fold.NumericMaterialization
+import BeamcProofs.Opt.FullPassSound.All12.ExtractedStages
