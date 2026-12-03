@@ -1543,6 +1543,476 @@ theorem ProductionOptStage.ofSpecretClosed {contract : ProgramPassContract}
         specretSite_progress (cover out u v reached rel)
           (fun {obs v'} s' r' => stutterRank u v obs v' s' r') (retained u v reached rel) step)))
 
+/-- Closed `Sink` stage constructor: automatically discharges `aligned` and
+`removed` sites across all sweeps via `sink_infinite` (`sinkSite_progress`),
+requiring only a per-sweep local `Nat` stutter rank decrease at `inserted` sites,
+AND discharges `PreemptionCertificate` automatically via `preemption_of_core_lowering`. -/
+theorem ProductionOptStage.ofSinkClosed {contract : ProgramPassContract}
+    {before after : ssa.SsaFunction} {moves : U32}
+    (run : opt.sink.sink_boxes before = ok (moves, after))
+    (program : ssa.SsaFunction → FullSsa.Program)
+    {targetCore : ssa.SsaProgram} {external : Exports}
+    (targetLowered : CoreToFullSsa.program targetCore external = some (program after))
+    (boundary : StageBoundary (program before) (program after))
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → (program before).RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor (program before) →
+        call.entry (program after) = some t → call.entry (program before) = some s →
+        ∃ root : ssa.SsaFunction → State World,
+          root before = State.initial s process call.args ∧
+          root after = State.initial t process call.args ∧
+          ∀ {input output : ssa.SsaFunction} {count : U32} (sweep : SinkLayout.Sweep input output count),
+            ∃ (layout : ProgramSimulation.Relocation) (rank : State World → State World → Nat),
+              ProgramSimulation.StateAgreement layout (root input) (root output) ∧
+              (∀ u v, ProgramSimulation.PairedReachable
+                  (FullSsa.step runtime (program input)) (FullSsa.step runtime (program output))
+                  (root input) (root output) u v →
+                ProgramSimulation.StateAgreement layout u v →
+                SinkSimulation.Site runtime (program input) (program output) layout sweep u v) ∧
+              (∀ {sCur tCur : State World}
+                  (atDest : SinkSimulation.ProjectedSite sweep output (program output) tCur)
+                  (value : FullVal),
+                rank (atDest.advance value) sCur < rank tCur sCur)) :
+    ProductionOptStage contract (program before) (program after) :=
+  .ofSink run program boundary
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨root, hBefore, hAfter, cover⟩ := links runtime valid linked call process validCall ht hs
+      exact ⟨root, hBefore, hAfter, fun sweep => by
+        obtain ⟨layout, _, start, sites, _⟩ := cover sweep
+        exact ⟨layout, start, sites⟩⟩)
+    (.ofCoreLowering targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨root, hBefore, hAfter, cover⟩ := links runtime valid linked call process validCall ht hs
+      rw [← hBefore, ← hAfter]
+      exact sink_infinite runtime run program root cover))
+
+/-- Closed `ForwardRewrite` three-phase stage constructor: discharges
+`PreemptionCertificate` automatically via `preemption_of_core_lowering` and
+lifts a `PairedStepProgress` witness directly via `StageProgress.ofCoreLoweringPaired`. -/
+theorem ProductionOptStage.ofForwardRewriteClosed {contract : ProgramPassContract}
+    {input output : ssa.SsaFunction} {count : U32}
+    (run : opt.rewrite.forward_single_pred_params input = ok (count, output))
+    {targetCore : ssa.SsaProgram} {external : Exports} {source target : FullSsa.Program}
+    (targetLowered : CoreToFullSsa.program targetCore external = some target)
+    (boundary : StageBoundary source target)
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → source.RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor source → call.entry target = some t → call.entry source = some s →
+        (∀ {forwarded unrolled n u r},
+          ForwardRewrite.Forwarding input forwarded n →
+          opt.spec.unroll_counted forwarded = ok (u, unrolled) →
+          opt.rewrite.remat_consts unrolled = ok (r, output) →
+          ∃ p q mid₁ mid₂,
+            ForwardRewrite.Refines runtime source p (State.initial s process call.args) mid₁ ∧
+            ForwardRewrite.Refines runtime p q mid₁ mid₂ ∧
+            ForwardRewrite.Refines runtime q target mid₂ (State.initial t process call.args)) ∧
+        (∃ (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          PairedStepProgress runtime source target related rank
+            (State.initial s process call.args) (State.initial t process call.args))) :
+    ProductionOptStage contract source target :=
+  .ofForwardRewrite run boundary
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs =>
+      (links runtime valid linked call process validCall ht hs).1)
+    (.ofCoreLoweringPaired targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs =>
+      (links runtime valid linked call process validCall ht hs).2))
+
+/-- Closed `Bsm` (`opt.bsm.hoist_starts`) stage constructor: discharges
+`PreemptionCertificate` automatically via `preemption_of_core_lowering`. -/
+theorem ProductionOptStage.ofBsmClosed {contract : ProgramPassContract}
+    {before after : ssa.SsaFunction} {facts next : opt.facts.Facts} {fi : Usize} {n : U32}
+    (run : opt.bsm.hoist_starts before facts fi = ok (n, after, next))
+    (program : ssa.SsaFunction → FullSsa.Program)
+    {targetCore : ssa.SsaProgram} {external : Exports}
+    (targetLowered : CoreToFullSsa.program targetCore external = some (program after))
+    (boundary : StageBoundary (program before) (program after))
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → (program before).RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor (program before) →
+        call.entry (program after) = some t → call.entry (program before) = some s →
+        ∃ (entry : ssa.SsaFunction → State World)
+          (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          entry before = State.initial s process call.args ∧
+          entry after = State.initial t process call.args ∧
+          (∀ {f g fx gx h} (edit : Bsm.Hoist f g fx gx fi h),
+            Nonempty (Bsm.Linked runtime (program f) (program g) (entry f) (entry g) edit)) ∧
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          PairedStepProgress runtime (program before) (program after) related rank
+            (State.initial s process call.args) (State.initial t process call.args)) :
+    ProductionOptStage contract (program before) (program after) :=
+  .ofBsm run program boundary
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨entry, _, _, hBefore, hAfter, link, _, _⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨entry, hBefore, hAfter, link⟩)
+    (.ofCoreLoweringPaired targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨_, related, rank, _, _, _, hStart, hProg⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨related, rank, hStart, hProg⟩))
+
+/-- Closed `Sroa` (`opt.sroa.sroa`) stage constructor: discharges
+`PreemptionCertificate` automatically via `preemption_of_core_lowering`. -/
+theorem ProductionOptStage.ofSroaClosed {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {facts updated : opt.facts.Facts}
+    {plans : Slice witness.SroaReturnPlan} {visited marked : opt.util.BitSet}
+    {wrappers more : alloc.vec.Vec U32} {count : U32}
+    (run : opt.sroa.sroa p facts plans visited wrappers = ok (count, q, updated, marked, more))
+    (program : ssa.SsaProgram → FullSsa.Program)
+    {external : Exports}
+    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (boundary : StageBoundary (program p) (program q))
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → (program p).RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor (program p) →
+        call.entry (program q) = some t → call.entry (program p) = some s →
+        ∃ (initial : ssa.SsaProgram → State World)
+          (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          initial p = State.initial s process call.args ∧
+          initial q = State.initial t process call.args ∧
+          (∀ {before after fi arity} (out : Sroa.AppliedOne before after fi arity),
+            Nonempty (Sroa.ApplicationLink runtime (program before) (program after)
+              (initial before) (initial after) out)) ∧
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          PairedStepProgress runtime (program p) (program q) related rank
+            (State.initial s process call.args) (State.initial t process call.args)) :
+    ProductionOptStage contract (program p) (program q) :=
+  .ofSroa run program boundary
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨initial, _, _, hP, hQ, link, _, _⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨initial, hP, hQ, link⟩)
+    (.ofCoreLoweringPaired targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨_, related, rank, _, _, _, hStart, hProg⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨related, rank, hStart, hProg⟩))
+
+/-- Closed `SroaPhis` (`opt.sroa.sroa_phis`) stage constructor: discharges
+`PreemptionCertificate` automatically via `preemption_of_core_lowering`. -/
+theorem ProductionOptStage.ofSroaPhisClosed {contract : ProgramPassContract}
+    {fi : Usize} {p q : ssa.SsaProgram} {facts next : opt.facts.Facts} {count : U32}
+    (run : opt.sroa.sroa_phis p fi facts = ok (count, q, next))
+    (program : ssa.SsaProgram → FullSsa.Program)
+    {external : Exports}
+    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (boundary : StageBoundary (program p) (program q))
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → (program p).RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor (program p) →
+        call.entry (program q) = some t → call.entry (program p) = some s →
+        ∃ (initial : ssa.SsaProgram → State World)
+          (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          initial p = State.initial s process call.args ∧
+          initial q = State.initial t process call.args ∧
+          (∀ {before after : ssa.SsaProgram} {known updated : opt.facts.Facts}
+            (edit : SroaPhis.Round fi before after known updated),
+            Nonempty (SroaPhis.Linked runtime (program before) (program after)
+              (initial before) (initial after) edit)) ∧
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          PairedStepProgress runtime (program p) (program q) related rank
+            (State.initial s process call.args) (State.initial t process call.args)) :
+    ProductionOptStage contract (program p) (program q) :=
+  .ofSroaPhis run program boundary
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨initial, _, _, hP, hQ, link, _, _⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨initial, hP, hQ, link⟩)
+    (.ofCoreLoweringPaired targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨_, related, rank, _, _, _, hStart, hProg⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨related, rank, hStart, hProg⟩))
+
+/-- Closed `DualAbi` (`opt.dualabi.dual_abi`) stage constructor: discharges
+`PreemptionCertificate` automatically via `preemption_of_core_lowering`. -/
+theorem ProductionOptStage.ofDualAbiClosed {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {facts updated : opt.facts.Facts}
+    {marked finalMarks : opt.util.BitSet} {ws : Slice witness.FuncTypeWitness}
+    {specs : alloc.vec.Vec opt.dualabi.Spec}
+    (run : opt.dualabi.dual_abi p facts ws marked = ok (specs, q, updated, finalMarks))
+    (program : ssa.SsaProgram → FullSsa.Program)
+    {external : Exports}
+    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (boundary : StageBoundary (program p) (program q))
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → (program p).RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor (program p) →
+        call.entry (program q) = some t → call.entry (program p) = some s →
+        ∃ (initial : ssa.SsaProgram → State World)
+          (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          initial p = State.initial s process call.args ∧
+          initial q = State.initial t process call.args ∧
+          (∀ {before after known w wid}, opt.dualabi.valid before known w = ok true →
+            DualAbi.Specialized before after (UScalar.cast .Usize w.func) wid
+              w.param_types.deref w.ret_types.deref →
+            Nonempty (DualAbi.Linked runtime (program before) (program after)
+              (initial before) (initial after))) ∧
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          PairedStepProgress runtime (program p) (program q) related rank
+            (State.initial s process call.args) (State.initial t process call.args)) :
+    ProductionOptStage contract (program p) (program q) :=
+  .ofDualAbi run program boundary
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨initial, _, _, hP, hQ, link, _, _⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨initial, hP, hQ, link⟩)
+    (.ofCoreLoweringPaired targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨_, related, rank, _, _, _, hStart, hProg⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨related, rank, hStart, hProg⟩))
+
+/-- Closed `DualAbiRedirect` (`opt.dualabi.redirect_all`) stage constructor:
+discharges `PreemptionCertificate` automatically via `preemption_of_core_lowering`. -/
+theorem ProductionOptStage.ofDualAbiRedirectClosed {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {facts updated : opt.facts.Facts}
+    {specs : Slice opt.dualabi.Spec}
+    (run : opt.dualabi.redirect_all p facts specs = ok (q, updated))
+    (program : ssa.SsaProgram → FullSsa.Program)
+    {external : Exports}
+    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (boundary : StageBoundary (program p) (program q))
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → (program p).RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor (program p) →
+        call.entry (program q) = some t → call.entry (program p) = some s →
+        ∃ (initial : ssa.SsaProgram → State World)
+          (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          initial p = State.initial s process call.args ∧
+          initial q = State.initial t process call.args ∧
+          (∀ {before after : ssa.SsaProgram} {caller spec boxed},
+            DualAbi.CallerSequence caller spec boxed before.functions after.functions →
+            Nonempty (DualAbi.Linked runtime (program before) (program after)
+              (initial before) (initial after))) ∧
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          PairedStepProgress runtime (program p) (program q) related rank
+            (State.initial s process call.args) (State.initial t process call.args)) :
+    ProductionOptStage contract (program p) (program q) :=
+  .ofDualAbiRedirect run program boundary
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨initial, _, _, hP, hQ, link, _, _⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨initial, hP, hQ, link⟩)
+    (.ofCoreLoweringPaired targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨_, related, rank, _, _, _, hStart, hProg⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨related, rank, hStart, hProg⟩))
+
+/-- Closed `SpecLoop` (`opt.spec.spec_loops`) stage constructor: discharges
+`PreemptionCertificate` automatically via `preemption_of_core_lowering`. -/
+theorem ProductionOptStage.ofSpecLoopClosed {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {facts updated : opt.facts.Facts}
+    {excluded : opt.util.BitSet} {created : alloc.vec.Vec Usize}
+    (run : opt.spec.spec_loops p fi facts excluded = ok (created, q, updated))
+    (program : ssa.SsaProgram → FullSsa.Program)
+    {external : Exports}
+    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (boundary : StageBoundary (program p) (program q))
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → (program p).RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor (program p) →
+        call.entry (program q) = some t → call.entry (program p) = some s →
+        ∃ (initial : ssa.SsaProgram → State World)
+          (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          initial p = State.initial s process call.args ∧
+          initial q = State.initial t process call.args ∧
+          (∀ {before prepared h known next}, SpecLoop.Preparation before prepared fi h known next →
+            ForwardRewrite.Refines runtime (program before) (program prepared)
+              (initial before) (initial prepared)) ∧
+          (∀ {prepared output h worker body preheader known next}
+              (version : SpecLoop.Version prepared output fi h worker body preheader known next),
+            Nonempty (SpecLoop.Linked runtime (program prepared) (program output)
+              (initial prepared) (initial output) version)) ∧
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          PairedStepProgress runtime (program p) (program q) related rank
+            (State.initial s process call.args) (State.initial t process call.args)) :
+    ProductionOptStage contract (program p) (program q) :=
+  .ofSpecLoop run program boundary
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨initial, _, _, hP, hQ, prep, link, _, _⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨initial, hP, hQ, prep, link⟩)
+    (.ofCoreLoweringPaired targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨_, related, rank, _, _, _, _, hStart, hProg⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨related, rank, hStart, hProg⟩))
+
+/-- Closed `UnboxFloats` (`opt.unbox.unbox_floats`) stage constructor: discharges
+`PreemptionCertificate` automatically via `preemption_of_core_lowering`. -/
+theorem ProductionOptStage.ofUnboxFloatsClosed {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
+    (run : opt.unbox.unbox_floats p fi facts = ok (count, q, next))
+    (program : ssa.SsaProgram → FullSsa.Program)
+    {external : Exports}
+    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (boundary : StageBoundary (program p) (program q))
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → (program p).RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor (program p) →
+        call.entry (program q) = some t → call.entry (program p) = some s →
+        ∃ (initial : ssa.SsaProgram → State World)
+          (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          initial p = State.initial s process call.args ∧
+          initial q = State.initial t process call.args ∧
+          (∀ edit : Unbox.Rewrite p q fi facts next count,
+            Nonempty (Unbox.Linked runtime (program p) (program q) (initial p) (initial q) edit)) ∧
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          PairedStepProgress runtime (program p) (program q) related rank
+            (State.initial s process call.args) (State.initial t process call.args)) :
+    ProductionOptStage contract (program p) (program q) :=
+  .ofUnboxFloats run program boundary
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨initial, _, _, hP, hQ, link, _, _⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨initial, hP, hQ, link⟩)
+    (.ofCoreLoweringPaired targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨_, related, rank, _, _, _, hStart, hProg⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨related, rank, hStart, hProg⟩))
+
+/-- Closed `UnboxScalar` (`opt.unbox.unbox`) stage constructor: discharges
+`PreemptionCertificate` automatically via `preemption_of_core_lowering`. -/
+theorem ProductionOptStage.ofUnboxScalarClosed {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
+    (run : opt.unbox.unbox p fi facts = ok (count, q, next))
+    (program : ssa.SsaProgram → FullSsa.Program)
+    {external : Exports}
+    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (boundary : StageBoundary (program p) (program q))
+    (supported : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
+      UnboxScalar.SupportedScalar p q fi facts next count stages)
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → (program p).RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor (program p) →
+        call.entry (program q) = some t → call.entry (program p) = some s →
+        ∃ (initial : ssa.SsaProgram → State World)
+          (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          initial p = State.initial s process call.args ∧
+          initial q = State.initial t process call.args ∧
+          (∀ stages : UnboxScalar.Sequence p q fi facts next count,
+            ∀ edit : UnboxScalar.IntRewrite p stages.ints fi facts stages.intFacts stages.nInt,
+              Nonempty (UnboxScalar.IntegerLink runtime (program p) (program stages.ints)
+                (initial p) (initial stages.ints) edit)) ∧
+          (∀ stages : UnboxScalar.Sequence p q fi facts next count,
+            ∀ edit : Unbox.Rewrite stages.compared q fi stages.comparisonFacts next stages.nFloat,
+              Nonempty (Unbox.Linked runtime (program stages.compared) (program q)
+                (initial stages.compared) (initial q) edit)) ∧
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          PairedStepProgress runtime (program p) (program q) related rank
+            (State.initial s process call.args) (State.initial t process call.args)) :
+    ProductionOptStage contract (program p) (program q) :=
+  .ofUnboxScalar run program boundary supported
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨initial, _, _, hP, hQ, intLink, floatLink, _, _⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨initial, hP, hQ, intLink, floatLink⟩)
+    (.ofCoreLoweringPaired targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨_, related, rank, _, _, _, _, hStart, hProg⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨related, rank, hStart, hProg⟩))
+
+/-- Closed `UnboxScalarOnProjection` (`opt.unbox.unbox` projection refinement)
+stage constructor: discharges `PreemptionCertificate` automatically via
+`preemption_of_core_lowering`. -/
+theorem ProductionOptStage.ofUnboxScalarOnProjectionClosed {contract : ProgramPassContract}
+    {p q : ssa.SsaProgram} {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
+    (run : opt.unbox.unbox p fi facts = ok (count, q, next))
+    (program : ssa.SsaProgram → FullSsa.Program) (external : Exports)
+    (targetLowered : CoreToFullSsa.program q external = some (program q))
+    (boundary : StageBoundary (program p) (program q))
+    (projection : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
+      CoreToFullSsa.program stages.ints external = some (program stages.ints))
+    (conversion : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
+      UnboxScalar.NoConversion stages.ints fi stages.intFacts)
+    (squareRoot : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
+      UnboxScalar.NoSqrt stages.converted fi stages.conversionFacts)
+    (truncation : ∀ stages : UnboxScalar.Sequence p q fi facts next count,
+      UnboxScalar.NoTrunc stages.squareRoot fi stages.squareRootFacts)
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → (program p).RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor (program p) →
+        call.entry (program q) = some t → call.entry (program p) = some s →
+        ∃ (initial : ssa.SsaProgram → State World)
+          (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          initial p = State.initial s process call.args ∧
+          initial q = State.initial t process call.args ∧
+          (∀ stages : UnboxScalar.Sequence p q fi facts next count,
+            ∀ edit : UnboxScalar.IntRewrite p stages.ints fi facts stages.intFacts stages.nInt,
+              Nonempty (UnboxScalar.IntegerLink runtime (program p) (program stages.ints)
+                (initial p) (initial stages.ints) edit)) ∧
+          (∀ stages : UnboxScalar.Sequence p q fi facts next count,
+            ∀ edit : Unbox.Rewrite stages.compared q fi stages.comparisonFacts next stages.nFloat,
+              Nonempty (Unbox.Linked runtime (program stages.compared) (program q)
+                (initial stages.compared) (initial q) edit)) ∧
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          PairedStepProgress runtime (program p) (program q) related rank
+            (State.initial s process call.args) (State.initial t process call.args)) :
+    ProductionOptStage contract (program p) (program q) :=
+  .ofUnboxScalarOnProjection run program external boundary projection conversion squareRoot truncation
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨initial, _, _, hP, hQ, intLink, floatLink, _, _⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨initial, hP, hQ, intLink, floatLink⟩)
+    (.ofCoreLoweringPaired targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨_, related, rank, _, _, _, _, hStart, hProg⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨related, rank, hStart, hProg⟩))
+
+/-- Closed `UnrollCounted` (`UnrollSimulation.forward_rewrite_refines`) stage
+constructor: discharges `PreemptionCertificate` automatically via
+`preemption_of_core_lowering`. -/
+theorem ProductionOptStage.ofUnrollCountedClosed {contract : ProgramPassContract}
+    {before after : ssa.SsaFunction} {count : U32}
+    (run : opt.rewrite.forward_single_pred_params before = ok (count, after))
+    (code : ssa.SsaFunction → FullSsa.Program)
+    {targetCore : ssa.SsaProgram} {external : Exports}
+    (targetLowered : CoreToFullSsa.program targetCore external = some (code after))
+    (boundary : StageBoundary (code before) (code after))
+    (integer : ∀ {f g n}, ForwardRewrite.Forwarding before f n →
+      ∀ {u}, opt.spec.unroll_counted f = ok (u, g) →
+        ∀ p : UnrollCounted.Production f g u, ∀ c ∈ p.found.val, c.bs_ctx = core.num.Usize.MAX)
+    (links : ∀ {World : Type} (runtime : Runtime World),
+      contract runtime → (code before).RuntimeLinked runtime →
+      ∀ (call : ExportedCall) (process : Process World) {t s : Point},
+        call.ValidFor (code before) →
+        call.entry (code after) = some t → call.entry (code before) = some s →
+        ∃ (initial : ssa.SsaFunction → State World)
+          (related : State World → State World → Prop) (rank : State World → State World → Nat),
+          initial before = State.initial s process call.args ∧
+          initial after = State.initial t process call.args ∧
+          (∀ {f n}, ForwardRewrite.Forwarding before f n →
+            ForwardRewrite.Refines runtime (code before) (code f) (initial before) (initial f)) ∧
+          (∀ {f n}, opt.rewrite.remat_consts f = ok (n, after) →
+            ForwardRewrite.Refines runtime (code f) (code after) (initial f) (initial after)) ∧
+          (∀ {f g n}, ForwardRewrite.Forwarding before f n →
+            ∀ {u}, opt.spec.unroll_counted f = ok (u, g) →
+              ∀ p : UnrollCounted.Production f g u,
+                ∀ {current updated : ssa.SsaFunction} {k : Usize} {c : opt.spec.Counted},
+                  UnrollCounted.Applied p.found f k current → p.found.val[k.val]? = some c →
+                  ∀ group : UnrollCounted.IntegerGroup current updated c,
+                    Nonempty (UnrollSimulation.IntegerProjection runtime (code current) (code updated) group
+                      (initial current) (initial updated))) ∧
+          related (State.initial s process call.args) (State.initial t process call.args) ∧
+          PairedStepProgress runtime (code before) (code after) related rank
+            (State.initial s process call.args) (State.initial t process call.args)) :
+    ProductionOptStage contract (code before) (code after) :=
+  .ofUnrollCounted run code boundary integer
+    (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨initial, _, _, hBefore, hAfter, forward, remat, cover, _, _⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨initial, hBefore, hAfter, forward, remat, cover⟩)
+    (.ofCoreLoweringPaired targetLowered (fun {_} runtime valid linked call process {_ _} validCall ht hs => by
+      obtain ⟨_, related, rank, _, _, _, _, _, hStart, hProg⟩ :=
+        links runtime valid linked call process validCall ht hs
+      exact ⟨related, rank, hStart, hProg⟩))
+
 end ClosedStages
 
 end BeamcProofs.Opt.FullPassSound
