@@ -1,5 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeCanonical
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeIntegerRules
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeOriginHistory
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeRoundtripOrigins
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeValues
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -21,12 +23,76 @@ theorem LinkedPeephole.visited_chunk (linked : LinkedPeephole run coordinates so
     (rowAt : run.original.blocks.val[row.val]? = some block) (columnAt : column ≤ block.instrs.val.length)
     (piece : (coordinates.chunks row.val)[column]? = some chunk)
     (pc : state.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column) :
-    ∃ start, PeepholeChunkAt input.literals.deref fi block.instrs 0#usize start column
+    ∃ start, PeepholeRowEntry run row start ∧
+      PeepholeChunkAt input.literals.deref fi block.instrs 0#usize start column
       (((coordinates.chunks row.val).take column).flatten) chunk := by
   let point : Licm.SourcePoint run.original := ⟨row, block, rowAt, column, columnAt⟩
   have visit := linked.reached_row history fits (point := point) pc.symm
-  obtain ⟨start, scanned⟩ := (coordinates.row rowAt).visited row rfl visit
-  exact ⟨start, scanned piece⟩
+  obtain ⟨start, entry, scanned⟩ := (coordinates.row rowAt).visited row rfl visit
+  exact ⟨start, entry, scanned piece⟩
+
+/-- A real boxed origin determines both register reads in a target
+activation that has executed its defining instruction. -/
+theorem LinkedPeephole.OriginInstruction.box_values
+    {linked : LinkedPeephole run coordinates source target external}
+    {row : U32} {prefixLength : Nat} {dst raw : ssa.ValId} {state : State World}
+    {process : Process World} {args : List FullVal}
+    (recorded : linked.OriginInstruction row prefixLength dst (.Boxed raw))
+    (verified : ssa.verify.verify_code run.updated = ok 0#u8)
+    (fits : instructionCount run.updated.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments run.updated = ok graph → graph.slist.val.length < 2 ^ 32)
+    (history : ReferenceRun linked.updated.cfg runtime target process args state.stack state)
+    (available : ReferenceValueInScope linked.updated dst state.frame.point.pc)
+    (distinct : dst ≠ replacementId run.resolved raw) :
+    ∃ value : Int64, (operand linked.original.entry.params.val dst).read state.frame.regs = some (.int value.toInt) ∧
+      (operand linked.original.entry.params.val (replacementId run.resolved raw)).read state.frame.regs =
+        some (.i64 value) := by
+  obtain ⟨originRow, block, column, opcode, rewritten, compiled, established, substitute,
+    atRow, atInstruction, atCode, lowers, _⟩ := recorded
+  cases established
+  simp only [opt.ir.instr_subst_uses, BeamcProofs.Ssa.bind_eq_ok] at substitute
+  obtain ⟨newRaw, replaced, substituted⟩ := substitute
+  cases Result.ok_injective substituted
+  rw [production_operand_replacement replaced] at atInstruction
+  have scope := linked.updated.instruction_reads_scope verified fits edgesFit atRow atInstruction
+    (show CoreToFullSsa.instr run.updated run.replacement.referenceBase linked.updated.entry.params.val
+      (.BoxI64 dst (replacementId run.resolved raw)) linked.updated.link = some (.prim
+      ⟨.boxI64, [operand linked.updated.entry.params.val (replacementId run.resolved raw)],
+        [slot linked.updated.entry.params.val dst], none⟩) from rfl)
+    List.mem_cons_self
+  have values := reference_integer_box_origin verified fits atRow atInstruction distinct history available scope
+  simpa only [linked.entryParams] using values
+
+/-- Recover the original boxed term of a recorded target unbox. The
+same value is still present in the operand's final representative. -/
+theorem LinkedPeephole.OriginInstruction.unbox_values
+    {linked : LinkedPeephole run coordinates source target external}
+    {row : U32} {prefixLength : Nat} {dst term : ssa.ValId} {state : State World}
+    {process : Process World} {args : List FullVal}
+    (recorded : linked.OriginInstruction row prefixLength dst (.Unboxed term))
+    (verified : ssa.verify.verify_code run.updated = ok 0#u8)
+    (fits : instructionCount run.updated.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments run.updated = ok graph → graph.slist.val.length < 2 ^ 32)
+    (history : ReferenceRun linked.updated.cfg runtime target process args state.stack state)
+    (available : ReferenceValueInScope linked.updated dst state.frame.point.pc)
+    (distinct : dst ≠ replacementId run.resolved term) :
+    ∃ value : Int64, (operand linked.original.entry.params.val dst).read state.frame.regs = some (.i64 value) ∧
+      (operand linked.original.entry.params.val (replacementId run.resolved term)).read state.frame.regs =
+        some (.int value.toInt) := by
+  obtain ⟨originRow, block, column, opcode, rewritten, compiled, established, substitute,
+    atRow, atInstruction, atCode, lowers, _⟩ := recorded
+  cases established
+  simp only [opt.ir.instr_subst_uses, BeamcProofs.Ssa.bind_eq_ok] at substitute
+  obtain ⟨newTerm, replaced, substituted⟩ := substitute
+  cases Result.ok_injective substituted
+  rw [production_operand_replacement replaced] at atInstruction lowers
+  rw [← linked.entryParams, ← linked.updatedLink] at lowers
+  obtain ⟨exit, exitAt, decoded⟩ := Option.bind_eq_some_iff.mp lowers
+  cases Option.some.inj decoded
+  have scope := linked.updated.instruction_reads_scope verified fits edgesFit atRow atInstruction lowers
+    List.mem_cons_self
+  have values := reference_integer_unbox_origin verified fits atRow atInstruction lowers distinct history available scope
+  simpa only [linked.entryParams] using values
 
 /-- When the real scan removes a box, it did so using the recorded term
 of an earlier unbox. Execute that source box in the stationary target frame. -/
@@ -45,7 +111,7 @@ theorem PairedPeephole.erase_integer_box
       opt.fold.peephole_instr scanned.fn scanned.facts fi input.literals.deref (.BoxI64 dst src)
         scanned.origins scanned.output = ok (updated.fn, updated.facts, updated.origins, updated.output) →
       opt.ir.r src scanned.origins.subst.deref = ok used →
-      opt.fold.origin scanned.origins.origins.deref used = ok (.Unboxed term) →
+      linked.OriginInstruction row scanned.output.val.length used (.Unboxed term) →
       opt.fold.subst_set scanned.origins.subst dst term = ok updated.origins.subst →
       replacementId run.resolved dst ≠ dst ∧
       ∃ raw : Int64, (operand linked.original.entry.params.val src).read before.frame.regs = some (.i64 raw) ∧
@@ -54,14 +120,15 @@ theorem PairedPeephole.erase_integer_box
     ∃ after, step runtime source before = .next [] after ∧
       after.currentModule = before.currentModule ∧ after.frame.point.pc = before.frame.point.pc + 1 ∧
       PairedPeephole linked runtime after compared := by
-  obtain ⟨_, scanned⟩ := linked.visited_chunk history fits rowAt
+  obtain ⟨_, entry, scanned⟩ := linked.visited_chunk history fits rowAt
     (List.getElem?_eq_some_iff.mp instructionAt).1.le piece pc
-  obtain ⟨old, cursor, updated, readAt, _, rewrite, prefixAt, suffixAt⟩ := scanned.origin
+  obtain ⟨old, cursor, updated, readAt, visited, rewrite, prefixAt, suffixAt⟩ := scanned.origin
   have same : old = .BoxI64 dst src := Option.some.inj (readAt.symm.trans instructionAt)
   subst old
   obtain ⟨used, read, _, _, changed | retained⟩ := peephole_box_i64 rewrite
   · obtain ⟨term, origin, assigned, _, _⟩ := changed
-    obtain ⟨removed, raw, operandRead, targetRead⟩ := originValue rewrite read origin assigned
+    have recorded := linked.origin_instruction rowAt entry visited prefixAt origin (by simp)
+    obtain ⟨removed, raw, operandRead, targetRead⟩ := originValue rewrite read recorded assigned
     obtain ⟨actual, atCode, lowered⟩ := linked.original.instruction_at rowAt instructionAt
     let prim : PrimBlock := ⟨.boxI64, [operand linked.original.entry.params.val src],
       [slot linked.original.entry.params.val dst], none⟩
@@ -94,7 +161,7 @@ theorem PairedPeephole.erase_integer_unbox
       opt.fold.peephole_instr scanned.fn scanned.facts fi input.literals.deref (.UnboxI64 dst src failure)
         scanned.origins scanned.output = ok (updated.fn, updated.facts, updated.origins, updated.output) →
       opt.ir.r src scanned.origins.subst.deref = ok used →
-      opt.fold.origin scanned.origins.origins.deref used = ok (.Boxed raw) →
+      linked.OriginInstruction row scanned.output.val.length used (.Boxed raw) →
       opt.fold.is_int scanned.facts fi raw = ok true →
       opt.fold.subst_set scanned.origins.subst dst raw = ok updated.origins.subst →
       replacementId run.resolved dst ≠ dst ∧
@@ -104,16 +171,17 @@ theorem PairedPeephole.erase_integer_unbox
     ∃ after, step runtime source before = .next [] after ∧
       after.currentModule = before.currentModule ∧ after.frame.point.pc = before.frame.point.pc + 1 ∧
       PairedPeephole linked runtime after compared := by
-  obtain ⟨_, scanned⟩ := linked.visited_chunk history fits rowAt
+  obtain ⟨_, entry, scanned⟩ := linked.visited_chunk history fits rowAt
     (List.getElem?_eq_some_iff.mp instructionAt).1.le piece pc
-  obtain ⟨old, cursor, updated, readAt, _, rewrite, prefixAt, suffixAt⟩ := scanned.origin
+  obtain ⟨old, cursor, updated, readAt, visited, rewrite, prefixAt, suffixAt⟩ := scanned.origin
   have same : old = .UnboxI64 dst src failure := Option.some.inj (readAt.symm.trans instructionAt)
   subst old
   rcases updated with ⟨learned, function, nextState, nextCode⟩
   obtain ⟨used, read, _, _, selected⟩ := peephole_unbox_i64 rewrite
   cases selected with
   | «alias» origin tested assigned =>
-    obtain ⟨removed, value, operandRead, lo, hi, targetRead⟩ := originValue rewrite read origin tested assigned
+    have recorded := linked.origin_instruction rowAt entry visited prefixAt origin (by simp)
+    obtain ⟨removed, value, operandRead, lo, hi, targetRead⟩ := originValue rewrite read recorded tested assigned
     obtain ⟨actual, atCode, lowered⟩ := linked.original.instruction_at rowAt instructionAt
     obtain ⟨exit, _, operation⟩ := Option.bind_eq_some_iff.mp lowered
     let prim : PrimBlock := ⟨.unboxI64, [operand linked.original.entry.params.val src],

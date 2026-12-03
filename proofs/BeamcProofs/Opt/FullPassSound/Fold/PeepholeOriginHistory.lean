@@ -1,7 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeOriginTable
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeOperand
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeChunks
-import BeamcProofs.Opt.FullPassSound.Fold.PeepholeRowEmission
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeLinked
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -300,19 +300,115 @@ theorem PeepholeExecution.processed_origin {input output fi initial final}
     {cursor : Nat} {state : PeepholeBlockState} {id : ssa.ValId} {origin : opt.fold.Origin}
     (prefixScan : PeepholeBlocks input.literals fi run.cfg 0#usize
       ⟨initial, run.original, run.initialState⟩ cursor state)
-    (read : opt.fold.origin state.origins.origins.deref id = ok origin)
+    (observed : originAt state.origins.origins id = origin)
     (live : origin ≠ .Unknown) :
     ∃ (index : Nat) (row : U32) (block : ssa.SsaBlock) (opcode : ssa.SsaInstr),
       index < cursor ∧ run.cfg.rpo.val[index]? = some row ∧
       state.fn.blocks.val[row.val]? = some block ∧ opcode ∈ block.instrs.val ∧
       EmittedOrigin input.literals.deref id origin opcode := by
-  have observed : origin = originAt state.origins.origins id := by
-    simpa only [originAt, BeamcProofs.Ssa.deref_val] using peephole_origin_lookup read
   have distinct := Gvn.production_block_rpo_nodup (Gvn.production_cfg_rpo run.built)
-  cases observed
+  subst origin
   rcases prefixScan.emitted_origin distinct id live with seed | ⟨index, row, block, opcode, _, earlier, atRow,
     emittedAt, member, produced⟩
   · exact (live (seed.trans (run.initial_origin_unknown id.val))).elim
   · exact ⟨index, row, block, opcode, earlier, atRow, emittedAt, member, produced⟩
+
+/-- The code that established an origin read in a row's instruction scan
+occurs either in an earlier RPO row or before the current emitted chunk. -/
+theorem PeepholeRowEntry.origin_before_column {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {row : U32} {start current : PeepholeRowState}
+    {original : alloc.vec.Vec ssa.SsaInstr} {column : Nat} {emitted : ssa.SsaBlock}
+    {id : ssa.ValId} {origin : opt.fold.Origin}
+    (entry : PeepholeRowEntry run row start)
+    (visited : PeepholeRow input.literals.deref fi original 0#usize start column current)
+    (rowAt : run.scanned.blocks.val[row.val]? = some emitted)
+    (prefixCode : current.output.val <+: emitted.instrs.val)
+    (read : opt.fold.origin current.origins.origins.deref id = ok origin)
+    (live : origin ≠ .Unknown) :
+    ∃ (originRow : U32) (target : ssa.SsaBlock) (position : Nat) (opcode : ssa.SsaInstr),
+      run.scanned.blocks.val[originRow.val]? = some target ∧ target.instrs.val[position]? = some opcode ∧
+      EmittedOrigin input.literals.deref id origin opcode ∧
+      ((originRow = row ∧ position < current.output.val.length) ∨
+        ∃ (earlier later : Nat), earlier < later ∧ run.cfg.rpo.val[earlier]? = some originRow ∧
+          run.cfg.rpo.val[later]? = some row) := by
+  have observed : origin = originAt current.origins.origins id := by
+    simpa only [originAt, BeamcProofs.Ssa.deref_val] using peephole_origin_lookup read
+  rcases visited.emitted_origin id (observed ▸ live) with same | ⟨opcode, member, placed⟩
+  · obtain ⟨index, next, before, after, table, currentAt, nextAt, originsAt, earlier, changed, later⟩ := entry
+    have priorRead : originAt before.origins.origins id = origin := by
+      rw [← originsAt, ← same, ← observed]
+    obtain ⟨i, prior, block, opcode, past, atPrior, stored, member, placed⟩ :=
+      run.processed_origin earlier priorRead live
+    have unique := Gvn.production_block_rpo_nodup (Gvn.production_cfg_rpo run.built)
+    have distinct : (UScalar.cast .Usize row).val ≠ prior.val := by
+      rw [cast_usize]
+      intro sameRow
+      have equal : row = prior := UScalar.eq_of_val_eq sameRow
+      have sameIndex := unique.eq_of_getElem?_eq (List.getElem?_eq_some_iff.mp atPrior).1
+        (atPrior.trans (equal ▸ currentAt).symm)
+      omega
+    have afterCurrent : after.fn.blocks.val[prior.val]? = some block := by
+      obtain ⟨_, _, _, _, _, blocks, _, _⟩ := changed.frame
+      rwa [blocks, alloc.vec.Vec.set_val_eq, List.getElem?_set_ne distinct]
+    have kept := later.unvisited_row (row := prior) (by
+      intro j lower _ atJ
+      have equal := unique.eq_of_getElem?_eq (List.getElem?_eq_some_iff.mp atPrior).1 (atPrior.trans atJ.symm)
+      omega)
+    obtain ⟨position, found⟩ := List.mem_iff_getElem?.mp member
+    exact ⟨prior, block, position, opcode, kept.trans afterCurrent, found, placed, .inr
+      ⟨i, index.val, past, atPrior, currentAt⟩⟩
+  · obtain ⟨position, found⟩ := List.mem_iff_getElem?.mp member
+    have inside := (List.getElem?_eq_some_iff.mp found).1
+    obtain ⟨suffix, contents⟩ := prefixCode
+    have atCode : emitted.instrs.val[position]? = some opcode := by
+      rwa [← contents, List.getElem?_append_left inside]
+    exact ⟨row, emitted, position, opcode, rowAt, atCode, observed.symm ▸ placed, .inl ⟨rfl, inside⟩⟩
+
+/-- A production origin identifies the instruction before and after the
+final operand substitution, and its position in the reference output. -/
+def LinkedPeephole.OriginInstruction {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {coordinates : PeepholeCoordinates run}
+    {source target : Spec.FullSsa.Program} {external : Spec.FullMachine.Exports}
+    (linked : LinkedPeephole run coordinates source target external) (row : U32)
+    (prefixLength : Nat) (id : ssa.ValId) (origin : opt.fold.Origin) : Prop :=
+    ∃ (originRow : U32) (block : ssa.SsaBlock) (position : Nat) (opcode rewritten : ssa.SsaInstr)
+      (compiled : Spec.FullSsa.Block),
+      EmittedOrigin input.literals.deref id origin opcode ∧
+      opt.ir.instr_subst_uses opcode run.resolved = ok rewritten ∧
+      run.updated.blocks.val[originRow.val]? = some block ∧ block.instrs.val[position]? = some rewritten ∧
+      (target.blocks run.updated.mod_atom.val)[Extracted.CoreToFullSsa.blockPc run.updated
+        run.replacement.referenceBase originRow.val + position]? = some compiled ∧
+      Extracted.CoreToFullSsa.instr run.updated run.replacement.referenceBase linked.original.entry.params.val
+        rewritten (Extracted.CoreToFullSsa.programLink output) = some compiled ∧
+      ((originRow = row ∧ position < prefixLength) ∨
+        ∃ (earlier later : Nat), earlier < later ∧ run.cfg.rpo.val[earlier]? = some originRow ∧
+          run.cfg.rpo.val[later]? = some row)
+
+/-- Locate the final lowered instruction corresponding to an actual
+origin read, after the final operand substitution has run. -/
+theorem LinkedPeephole.origin_instruction {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {coordinates : PeepholeCoordinates run}
+    {source target : Spec.FullSsa.Program} {external : Spec.FullMachine.Exports}
+    (linked : LinkedPeephole run coordinates source target external)
+    {row : U32} {original : ssa.SsaBlock} {start current : PeepholeRowState} {column : Nat}
+    {id : ssa.ValId} {origin : opt.fold.Origin}
+    (atRow : run.original.blocks.val[row.val]? = some original)
+    (entry : PeepholeRowEntry run row start)
+    (visited : PeepholeRow input.literals.deref fi original.instrs 0#usize start column current)
+    (prefixCode : current.output.val = ((coordinates.chunks row.val).take column).flatten)
+    (read : opt.fold.origin current.origins.origins.deref id = ok origin)
+    (live : origin ≠ .Unknown) : linked.OriginInstruction row current.output.val.length id origin := by
+  obtain ⟨staged, _, stagedAt, _, contents, _⟩ := (coordinates.row atRow).code
+  have emittedPrefix : current.output.val <+: staged.instrs.val := by
+    refine ⟨((coordinates.chunks row.val).drop column).flatten, ?_⟩
+    rw [prefixCode, ← List.flatten_append, List.take_append_drop, contents]
+  obtain ⟨originRow, origins, position, opcode, stored, atCode, established, ordered⟩ :=
+    entry.origin_before_column visited stagedAt emittedPrefix read live
+  obtain ⟨finalRow, finalAt, rewrites⟩ := run.final_code stored
+  obtain ⟨rewritten, rewrittenAt, substitution⟩ := rewrites.code.2 position opcode atCode
+  obtain ⟨compiled, address, lowers⟩ := linked.updated.instruction_at finalAt rewrittenAt
+  rw [linked.entryParams, linked.updatedLink] at lowers
+  exact ⟨originRow, finalRow, position, opcode, rewritten, compiled, established, substitution,
+    finalAt, rewrittenAt, address, lowers, ordered⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

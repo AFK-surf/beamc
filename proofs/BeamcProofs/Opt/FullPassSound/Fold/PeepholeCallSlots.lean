@@ -82,7 +82,7 @@ theorem PeepholeCoordinates.saving_call_address (coordinates : PeepholeCoordinat
   have width : chunk.length = 1 := by
     by_cases visited : ∃ id : U32, id.val = row ∧ id ∈ run.cfg.rpo.val
     · obtain ⟨id, value, inRpo⟩ := visited
-      obtain ⟨start, sites⟩ := geometry.visited id value inRpo
+      obtain ⟨start, _, sites⟩ := geometry.visited id value inRpo
       obtain ⟨instruction', before, after, savedAt, _, ran, prefixEq, extendedEq⟩ := (sites found).origin
       cases Option.some.inj (savedAt.symm.trans atSource)
       obtain ⟨rewritten, _, _, _, _, produced⟩ := peephole_saving_call saves ran

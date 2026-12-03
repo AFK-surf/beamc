@@ -78,7 +78,8 @@ private theorem PeepholeBlockChange.emits_row {lits fi row before after}
     (originalAt : before.fn.blocks.val[row.val]? = some original)
     (stagedAt : after.fn.blocks.val[row.val]? = some staged) :
     ∃ (initial : PeepholeRowState) (chunks : List (List ssa.SsaInstr)),
-      chunks.length = original.instrs.val.length ∧ staged.instrs.val = chunks.flatten ∧
+      initial.origins = before.origins ∧ chunks.length = original.instrs.val.length ∧
+      staged.instrs.val = chunks.flatten ∧
       ∀ {column chunk}, chunks[column]? = some chunk →
         PeepholeChunkAt lits.deref fi original.instrs 0#usize initial column
           ((chunks.take column).flatten) chunk := by
@@ -92,11 +93,22 @@ private theorem PeepholeBlockChange.emits_row {lits fi row before after}
     obtain rfl := (Option.some.inj stagedAt).symm
     obtain ⟨chunks, count, contents, sites⟩ := scan.emitted_sites
     refine ⟨⟨before.facts, replaceInstructions before.fn row original (alloc.vec.Vec.new ssa.SsaInstr),
-      before.origins, alloc.vec.Vec.with_capacity ssa.SsaInstr original.instrs.len⟩, chunks, ?_, ?_, ?_⟩
+      before.origins, alloc.vec.Vec.with_capacity ssa.SsaInstr original.instrs.len⟩, chunks, rfl, ?_, ?_, ?_⟩
     · simpa using count
     · simpa [alloc.vec.Vec.with_capacity] using contents
     · intro column chunk read
       simpa [alloc.vec.Vec.with_capacity] using sites read
+
+/-- The origin table at the start of a row is the actual table after the
+preceding rows in the production scan. -/
+def PeepholeRowEntry {input output fi initial final}
+    (run : PeepholeExecution input output fi initial final) (row : U32) (state : PeepholeRowState) : Prop :=
+  ∃ (index next : Usize) (before after : PeepholeBlockState) (origins : alloc.vec.Vec opt.fold.Origin),
+    run.cfg.rpo.val[index.val]? = some row ∧ next.val = index.val + 1 ∧ state.origins = before.origins ∧
+    PeepholeBlocks input.literals fi run.cfg 0#usize ⟨initial, run.original, run.initialState⟩ index.val before ∧
+    PeepholeBlockChange input.literals fi (UScalar.cast .Usize row) before after ∧
+    PeepholeBlocks input.literals fi run.cfg next after run.cfg.rpo.val.length
+      ⟨final, run.scanned, ⟨run.rawSubstitution, origins⟩⟩
 
 /-- Follow a row through the actual RPO invocation and final substitution.
 Each old instruction names the code emitted by its own production call. -/
@@ -109,6 +121,7 @@ theorem PeepholeExecution.row_emission {input output fi initial final}
       run.updated.blocks.val[row.val]? = some target ∧
       Gvn.RewrittenBlock run.resolved staged target ∧
       chunks.length = block.instrs.val.length ∧ staged.instrs.val = chunks.flatten ∧
+      PeepholeRowEntry run row state ∧
       ∀ {column chunk}, chunks[column]? = some chunk →
         PeepholeChunkAt input.literals.deref fi block.instrs 0#usize state column
           ((chunks.take column).flatten) chunk := by
@@ -116,18 +129,35 @@ theorem PeepholeExecution.row_emission {input output fi initial final}
     (by simp) run.rows
   have unique := Gvn.production_block_rpo_nodup (Gvn.production_cfg_rpo run.built)
   obtain ⟨index, atIndex⟩ := List.mem_iff_getElem?.mp inRpo
-  obtain ⟨before, after, original, finished, changed⟩ :=
-    sweep.visited_row unique atIndex (by simp) (List.getElem?_eq_some_iff.mp atIndex).1
+  have indexFits := (List.getElem?_eq_some_iff.mp atIndex).1
+  have width : run.cfg.rpo.val.length ≤ Usize.max := run.cfg.rpo.slice.property
+  let cursor : Usize := UScalar.ofNatCore index (by scalar_tac)
+  have cursorAt : cursor.val = index := UScalar.ofNatCore_val_eq ..
+  obtain ⟨selected, before, after, next, found, nextAt, earlier, changed, later⟩ :=
+    sweep.visit_at (index := cursor) (by simp) (by simpa only [cursorAt] using indexFits)
+  have atCursor : run.cfg.rpo.val[cursor.val]? = some row := cursorAt.symm ▸ atIndex
+  cases Option.some.inj (atCursor.symm.trans found)
+  have original := earlier.unvisited_row (row := row) (by
+    intro i _ past same
+    have equal := unique.eq_of_getElem?_eq (List.getElem?_eq_some_iff.mp atCursor).1
+      (atCursor.trans same.symm)
+    omega)
+  have finished := later.unvisited_row (row := row) (by
+    intro i follows _ same
+    have equal := unique.eq_of_getElem?_eq (List.getElem?_eq_some_iff.mp atCursor).1
+      (atCursor.trans same.symm)
+    omega)
   have originalAt : before.fn.blocks.val[(UScalar.cast .Usize row).val]? = some block := by
     rw [cast_usize, original]
     exact atSource
   obtain ⟨staged, atStage, _, _⟩ := sweep.function_frame.2.2.2 atSource
   have stagedAt : after.fn.blocks.val[(UScalar.cast .Usize row).val]? = some staged := by
-    rw [cast_usize, finished]
+    rw [cast_usize, ← finished]
     exact atStage
-  obtain ⟨state, chunks, count, contents, sites⟩ := changed.emits_row originalAt stagedAt
+  obtain ⟨state, chunks, entry, count, contents, sites⟩ := changed.emits_row originalAt stagedAt
   obtain ⟨target, atTarget, rewritten⟩ := run.final_code atStage
-  exact ⟨state, staged, target, chunks, atStage, atTarget, rewritten, count, contents, sites⟩
+  exact ⟨state, staged, target, chunks, atStage, atTarget, rewritten, count, contents,
+    ⟨cursor, next, before, after, origins, atCursor, nextAt, entry, earlier, changed, later⟩, sites⟩
 
 private theorem PeepholeBlockChange.terminator {lits fi row before after}
     (changed : PeepholeBlockChange lits fi row before after) {original staged : ssa.SsaBlock}

@@ -38,7 +38,8 @@ structure PeepholeRowCoordinates (run : PeepholeExecution input output fi initia
     run.scanned.blocks.val[row]? = some staged ∧ run.updated.blocks.val[row]? = some target ∧
     staged.instrs.val = chunks.flatten ∧ Gvn.RewrittenBlock run.resolved staged target
   visited : ∀ id : U32, id.val = row → id ∈ run.cfg.rpo.val →
-    ∃ state : PeepholeRowState, ∀ {column chunk}, chunks[column]? = some chunk →
+    ∃ state : PeepholeRowState, PeepholeRowEntry run id state ∧
+      ∀ {column chunk}, chunks[column]? = some chunk →
       PeepholeChunkAt input.literals.deref fi original.instrs 0#usize state column
         ((chunks.take column).flatten) chunk
   unvisited : (∀ id : U32, id.val = row → id ∈ run.cfg.rpo.val → False) →
@@ -50,10 +51,10 @@ private theorem PeepholeExecution.row_coordinates (run : PeepholeExecution input
   classical
   by_cases listed : ∃ id : U32, id.val = row ∧ id ∈ run.cfg.rpo.val
   · obtain ⟨id, rfl, inOrder⟩ := listed
-    obtain ⟨state, staged, target, chunks, stagedAt, targetAt, rewrites, count, contents, sites⟩ :=
+    obtain ⟨state, staged, target, chunks, stagedAt, targetAt, rewrites, count, contents, entry, sites⟩ :=
       run.row_emission found inOrder
     exact ⟨chunks, count, ⟨staged, target, stagedAt, targetAt, contents, rewrites⟩,
-      (fun _ _ _ => ⟨state, sites⟩),
+      (fun actual same _ => ⟨state, (UScalar.eq_of_val_eq same).symm ▸ entry, sites⟩),
       fun impossible => (impossible id rfl inOrder).elim⟩
   · obtain ⟨origins, sweep⟩ := peephole_blocks (initial := ⟨initial, run.original, run.initialState⟩)
       (by simp) run.rows

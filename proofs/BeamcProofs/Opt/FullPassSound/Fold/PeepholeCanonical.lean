@@ -115,6 +115,36 @@ def PairedPeephole (linked : LinkedPeephole run coordinates source target extern
     StateAgreement coordinates.layout (linked.maskAt active.start) masks s t ∧
     activationRegisters active linked t.frame.regs
 
+/-- Skip the consecutive source instructions erased at the actual
+production chunk boundary, keeping the target stationary. -/
+theorem PairedPeephole.skip_erased_prefix
+    {linked : LinkedPeephole run coordinates source target external} {s t : State World}
+    (paired : PairedPeephole linked runtime s t)
+    {row column : Nat} {block : ssa.SsaBlock}
+    (atRow : run.original.blocks.val[row]? = some block) (inside : column ≤ block.instrs.val.length)
+    (moduleAt : s.currentModule = run.original.mod_atom.val)
+    (position : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row + column)
+    (stepErased : ∀ {state : State World} {index : Nat},
+      PairedPeephole linked runtime state t →
+      state.currentModule = run.original.mod_atom.val →
+      state.frame.point.pc = blockPc run.original run.replacement.referenceBase row + index →
+      (coordinates.chunks row)[index]? = some [] →
+      ∃ after, step runtime source state = .next [] after ∧
+        after.currentModule = state.currentModule ∧ after.frame.point.pc = state.frame.point.pc + 1 ∧
+        PairedPeephole linked runtime after t) :
+    ∃ count atChunk, Segment (step runtime source) s count [] atChunk ∧
+      PairedPeephole linked runtime atChunk t ∧
+      atChunk.currentModule = run.original.mod_atom.val ∧
+      atChunk.frame.point.pc = blockPc run.original run.replacement.referenceBase row + (column + count) ∧
+      column + count ≤ block.instrs.val.length ∧ PeepholePairedColumn coordinates row block (column + count) := by
+  obtain ⟨count, atChunk, bounded, path, currentModule, related, following, _, ready⟩ :=
+    coordinates.skip_empty (fun state => PairedPeephole linked runtime state t ∧
+      state.currentModule = run.original.mod_atom.val) atRow inside ⟨paired, moduleAt⟩ position (by
+        intro index state current located piece
+        obtain ⟨after, step, sameModule, advances, related⟩ := stepErased current.1 current.2 located piece
+        exact ⟨after, step, sameModule, advances, related, sameModule.trans current.2⟩)
+  exact ⟨count, atChunk, path, related.1, currentModule.trans moduleAt, following, bounded, ready⟩
+
 /-- Extend the actual activation history after a local step. A local
 operation keeps each saved continuation and its agreement mask. -/
 theorem PairedPeephole.take_local {linked : LinkedPeephole run coordinates source target external}

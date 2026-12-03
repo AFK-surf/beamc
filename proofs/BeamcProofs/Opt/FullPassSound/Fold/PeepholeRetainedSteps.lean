@@ -26,7 +26,7 @@ private theorem reduction_chunk (coordinates : PeepholeCoordinates run)
   have geometry := coordinates.row rowAt
   by_cases visited : ∃ id : U32, id.val = row ∧ id ∈ run.cfg.rpo.val
   · obtain ⟨id, value, inRpo⟩ := visited
-    obtain ⟨_, sites⟩ := geometry.visited id value inRpo
+    obtain ⟨_, _, sites⟩ := geometry.visited id value inRpo
     have index : column < (coordinates.chunks row).length := by
       rw [geometry.sourceWidth]
       exact (List.getElem?_eq_some_iff.mp instructionAt).1
