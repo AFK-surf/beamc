@@ -79,4 +79,5 @@ import BeamcProofs.Opt.Extracted.RemoveUnreachable
 import BeamcProofs.Opt.Extracted.MergeBlocks
 import BeamcProofs.Opt.Extracted.ForwardRewrite
 import BeamcProofs.Opt.Extracted.RematConsts
+import BeamcProofs.Opt.Extracted.SinkSimulation
 import BeamcProofs.Opt.FullPassSound
