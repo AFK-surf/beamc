@@ -63,6 +63,7 @@ theorem checked_activation_history
       (active : CheckedActivation code table.deref defs.deref before),
       ReachableReferenceRun code.cfg runtime program process args callers before →
       ProgramReachable runtime program before →
+      ProgramReachable runtime program after →
       ReferenceTransfer runtime program before after writes →
       ReferenceBuiltinTransition runtime program before after →
       code.cfg.edge before.frame.point.pc after.frame.point.pc writes →
@@ -71,16 +72,17 @@ theorem checked_activation_history
         InstrOK core fi.val opcode facts →
         after.frame.point.pc = active.point.pc base + 1 →
         ScopedFacts code table.deref after.frame.point.pc after.frame.regs)
+    (reached : ProgramReachable runtime program state)
     (history : ReachableReferenceRun code.cfg runtime program process args callers state) :
     Nonempty (CheckedActivation code table.deref defs.deref state) := by
   induction history with
   | entry => exact CheckedActivation.entry entry callers
-  | take prior reached transfer observed edge ih =>
-    obtain ⟨active⟩ := ih
+  | take prior beforeReached transfer observed edge ih =>
+    obtain ⟨active⟩ := ih beforeReached
     exact active.move verified rows fits edgesFit checked.definitions checked.functionAt checked.tableAt
       checked.accepted checked.walked checked.block prior.run edge transfer
       (fun {_} atOpcode accepted adjacent {_ _} scope read =>
-        commits active prior reached transfer observed edge atOpcode accepted adjacent scope read)
+        commits active prior beforeReached reached transfer observed edge atOpcode accepted adjacent scope read)
 
 /-- A checked activation gives the exact value relation consumed by
 constant folding and the original-slot Peephole facts. -/

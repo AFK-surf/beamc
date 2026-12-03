@@ -7,7 +7,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (operand slot)
-open FactsCheckProofs (getP InstrOK)
+open FactsCheckProofs (getP)
 open FactsProofs (gamma)
 
 inductive CheckedConstantOpcode (f : ssa.SsaFunction) : ssa.ValId → ssa.SsaInstr → Prop where
@@ -31,15 +31,14 @@ private theorem eval_move_values {reg : RegFile} {args results : List FullVal} {
 
 /-- Constant instructions and tuple construction have a checked singleton
 result on their actual successful continuation. -/
-theorem checked_constant_result {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+theorem checked_constant_result {core : ssa.SsaProgram} {returns : Slice (alloc.vec.Vec witness.ValFact)}
     {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {opcode : ssa.SsaInstr}
     {dst : ssa.ValId} {body : PrimBlock} {table : alloc.vec.Vec witness.ValFact}
     {runtime : Runtime World} {caller : Nat} {process next : Process World} {trace : Trace}
     {args results : List FullVal} {regs : RegFile}
     (constant : CheckedConstantOpcode f dst opcode)
     (compiled : CoreToFullSsa.instr f base entry opcode (CoreToFullSsa.programLink core) = some (.prim body))
-    (checked : InstrOK core fi.val opcode facts) (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
-    (tableAt : facts.vals.val[fi.val]? = some table)
+    (checked : LocalDefinitionFacts f core.literals.deref table.deref returns opcode)
     (literalFits : ∀ (id : Nat) (elements : alloc.vec.Vec U32), core.literals.val[id]? = some (.Tuple elements) → elements.val.length < 2 ^ 32)
     (reads : body.args.mapM (Operand.read regs) = some args)
     (evaluated : body.op.eval runtime caller process args = .values results next trace) :
@@ -49,19 +48,19 @@ theorem checked_constant_result {core : ssa.SsaProgram} {facts : opt.facts.Facts
     obtain ⟨value, shape, _⟩ := const_small_fact typed compiled
     have shapeEq := Block.prim.inj shape
     have exactResult := eval_move_values (shapeEq ▸ reads) (shapeEq ▸ evaluated)
-    exact ⟨value, exactResult, checked_small_result checked accepted tableAt typed compiled reads (exactResult ▸ evaluated)⟩
+    exact ⟨value, exactResult, checked_small_result checked typed compiled reads (exactResult ▸ evaluated)⟩
   | atom atom =>
     cases Option.some.inj compiled
-    exact ⟨.atom atom.val, eval_move_values reads evaluated, checked_atom_result checked accepted tableAt⟩
+    exact ⟨.atom atom.val, eval_move_values reads evaluated, checked_atom_result checked⟩
   | nil =>
     cases Option.some.inj compiled
-    exact ⟨.nil, eval_move_values reads evaluated, checked_nil_result checked accepted tableAt⟩
+    exact ⟨.nil, eval_move_values reads evaluated, checked_nil_result checked⟩
   | literal lit =>
     obtain ⟨value, _, shape⟩ := CoreToFullSsa.instr_literal_resolved compiled
     have shapeEq : body = ⟨.move, [.constant value], [slot entry dst], none⟩ := Block.prim.inj shape
     have exactResult := eval_move_values (shapeEq ▸ reads) (shapeEq ▸ evaluated)
     exact ⟨value, exactResult,
-      checked_literal_result checked accepted tableAt compiled literalFits reads (exactResult ▸ evaluated)⟩
+      checked_literal_result checked compiled literalFits reads (exactResult ▸ evaluated)⟩
   | float bits =>
     change (match f.val_types.val[dst.val]? with
       | some .Term => some (Block.prim ⟨.move, [.constant (.floatBits (UInt64.ofNat bits.val))], [slot entry dst], none⟩)
@@ -69,19 +68,19 @@ theorem checked_constant_result {core : ssa.SsaProgram} {facts : opt.facts.Facts
       | _ => none) = _ at compiled
     split at compiled
     · cases Option.some.inj compiled
-      exact ⟨_, eval_move_values reads evaluated, checked_float_constant_result checked accepted tableAt rfl⟩
+      exact ⟨_, eval_move_values reads evaluated, checked_float_constant_result checked rfl⟩
     · cases Option.some.inj compiled
-      exact ⟨_, eval_move_values reads evaluated, checked_float_constant_result checked accepted tableAt rfl⟩
+      exact ⟨_, eval_move_values reads evaluated, checked_float_constant_result checked rfl⟩
     · cases compiled
   | @tuple operands stack fits =>
     cases Option.some.inj compiled
     have valuesEq : results = [.tuple args] := (PrimOutcome.values.inj evaluated).1.symm
     have width := (List.mapM_eq_some_iff_forall₂.mp reads).length_eq
     rw [List.length_map] at width
-    exact ⟨.tuple args, valuesEq, checked_tuple_result checked accepted tableAt width.symm fits⟩
+    exact ⟨.tuple args, valuesEq, checked_tuple_result checked width.symm fits⟩
 
 theorem ScopedFacts.commit_constant
-    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {core : ssa.SsaProgram} {returns : Slice (alloc.vec.Vec witness.ValFact)}
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {site : Licm.SourcePoint f}
     {opcode : ssa.SsaInstr} {body : PrimBlock} {table : alloc.vec.Vec witness.ValFact} {dst : ssa.ValId}
@@ -100,9 +99,7 @@ theorem ScopedFacts.commit_constant
     (transfer : ReferenceTransfer runtime program before after
       ((verifierDestinations opcode).map (slot code.entry.params.val)))
     (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
-    (checked : InstrOK core fi.val opcode facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
-    (tableAt : facts.vals.val[fi.val]? = some table)
+    (checked : LocalDefinitionFacts f core.literals.deref table.deref returns opcode)
     (literalFits : ∀ (id : Nat) (elements : alloc.vec.Vec U32), core.literals.val[id]? = some (.Tuple elements) → elements.val.length < 2 ^ 32) :
     ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
   refine known.commit_primitive verified fits rows found lowered current adjacent inModule edge transfer ?_
@@ -114,7 +111,7 @@ theorem ScopedFacts.commit_constant
   subst id
   have compiled := lowered
   rw [link] at compiled
-  obtain ⟨actual, one, observed⟩ := checked_constant_result constant compiled checked accepted tableAt
+  obtain ⟨actual, one, observed⟩ := checked_constant_result constant compiled checked
     literalFits reads evaluated
   rw [one] at written
   have equal := List.mem_singleton.mp (List.mem_of_getElem? written)

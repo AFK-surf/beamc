@@ -6,37 +6,33 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (slot)
-open FactsCheckProofs (InstrOK getP)
+open FactsCheckProofs (getP)
 
 /-- If the checker learns nothing at a destination, its validated claim is
 unrestricted even when the instruction returns through a callee. -/
 theorem checked_unknown_destination
-    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize} {opcode : ssa.SsaInstr}
+    {literals : Slice ssa.LitNode} {f : ssa.SsaFunction} {returns : Slice (alloc.vec.Vec witness.ValFact)} {opcode : ssa.SsaInstr}
     {table : alloc.vec.Vec witness.ValFact} {id : ssa.ValId}
-    (checked : InstrOK core fi.val opcode facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
-    (tableAt : facts.vals.val[fi.val]? = some table)
+    (checked : LocalDefinitionFacts f literals table.deref returns opcode)
     (dest : id ∈ verifierDestinations opcode)
-    (unrestricted : ∀ {f : ssa.SsaFunction} {outputs : alloc.vec.Vec witness.ValFact},
-      core.functions.val[fi.val]? = some f →
-      opt.facts.transfer f core.literals.deref opcode table.deref facts.rets.deref
+    (unrestricted : ∀ {outputs : alloc.vec.Vec witness.ValFact},
+      opt.facts.transfer f literals opcode table.deref returns
         (alloc.vec.Vec.new witness.ValFact) = ok outputs → ∀ fact ∈ outputs.val, fact = .Any) :
     getP table.val id = .Any := by
   have inspected := checked
-  obtain ⟨fn, active, outputs, destinations, functionAt, activeAt, transfer, defines, _, _⟩ := inspected
-  cases Option.some.inj (activeAt.symm.trans tableAt)
+  obtain ⟨outputs, destinations, transfer, defines, _⟩ := inspected
   have actual : id ∈ destinations.val := by
     rw [Dce.production_destinations defines]
     exact dest
   obtain ⟨index, atDest⟩ := List.mem_iff_getElem?.mp actual
   have atClaim : opt.facts.get table.deref id = ok (getP table.val id) := by
     rw [FactsCheckProofs.get_eq, FactsCheckProofs.deref_val]
-  have covered := checked_transfer_covers_claim checked accepted functionAt tableAt atDest transfer defines atClaim
+  have covered := checked.covers_transfer atDest transfer defines atClaim
   have noFact : outputs.val.getD index .Any = .Any := by
     rw [List.getD_eq_getElem?_getD]
     cases output : outputs.val[index]? with
     | none => rfl
-    | some fact => exact unrestricted functionAt transfer fact (List.mem_of_getElem? output)
+    | some fact => exact unrestricted transfer fact (List.mem_of_getElem? output)
   rw [noFact] at covered
   generalize getP table.val id = claim at covered ⊢
   cases claim <;> first | rfl | cases covered

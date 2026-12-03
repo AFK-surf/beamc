@@ -11,7 +11,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (operand slot)
-open FactsCheckProofs (InstrOK getP)
+open FactsCheckProofs (getP)
 open BeamcProofs.Ssa (bind_eq_ok push_ok)
 
 private theorem checked_term_step_result
@@ -62,7 +62,7 @@ private theorem checked_term_step_result
     ⟨rfl, dst, process, args, callers, after, rfl, reached, history, scope, written⟩
 
 private theorem ScopedFacts.commit_direct_observed
-    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {core : ssa.SsaProgram} {returns : Slice (alloc.vec.Vec witness.ValFact)}
     {f : ssa.SsaFunction} {program : Program} {base : Nat}
     {code : ReferenceFunctionCode program f base} {site : Licm.SourcePoint f}
     {runtime : Runtime World} {before after : State World}
@@ -74,23 +74,21 @@ private theorem ScopedFacts.commit_direct_observed
     (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc (dsts.val.map (slot code.entry.params.val)))
     (transfer : ReferenceTransfer runtime program before after (dsts.val.map (slot code.entry.params.val)))
     (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
-    (checked : InstrOK core fi.val (.CallDirect dsts callee operands failure) facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
-    (tableAt : facts.vals.val[fi.val]? = some table)
+    (checked : LocalDefinitionFacts f core.literals.deref table.deref returns (.CallDirect dsts callee operands failure))
     (returned : ∀ {index id value}, dsts.val[index]? = some id →
       ReferenceValueInScope code id after.frame.point.pc →
       (operand code.entry.params.val id).read after.frame.regs = some value →
-      FactsProofs.gamma (directReturnFact facts.rets.deref callee.val index) (factValue value)) :
+      FactsProofs.gamma (directReturnFact returns callee.val index) (factValue value)) :
     ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
   intro id value scope read
   refine known.commit_observed rows found adjacent edge transfer ?_ scope read
   intro dst value member scope read
   obtain ⟨index, destination⟩ := List.mem_iff_getElem?.mp (show dst ∈ dsts.val from member)
   rw [FactsCheckProofs.deref_val]
-  exact checked_direct_return_destination checked accepted tableAt destination (returned destination scope read)
+  exact checked_direct_return_destination checked destination (returned destination scope read)
 
 private theorem ScopedFacts.commit_generic_primitive
-    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {core : ssa.SsaProgram} {returns : Slice (alloc.vec.Vec witness.ValFact)}
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {site : Licm.SourcePoint f}
     {dsts args : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp} {fail : Option ssa.BlockId}
@@ -106,9 +104,7 @@ private theorem ScopedFacts.commit_generic_primitive
     (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc (dsts.val.map (slot code.entry.params.val)))
     (transfer : ReferenceTransfer runtime program before after (dsts.val.map (slot code.entry.params.val)))
     (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
-    (checked : InstrOK core fi.val (.Prim dsts op args fail) facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
-    (tableAt : facts.vals.val[fi.val]? = some table)
+    (checked : LocalDefinitionFacts f core.literals.deref table.deref returns (.Prim dsts op args fail))
     (boxed : ∀ {id input}, op = .TypeTest .Float → args.val = [id] → opt.facts.get table.deref id = ok .Float →
       (operand code.entry.params.val id).read before.frame.regs = some input →
       ∃ bits, input = .floatBits bits) :
@@ -118,7 +114,7 @@ private theorem ScopedFacts.commit_generic_primitive
     scope read
   intro args results process trace reads evaluated length index dst value target written
   rw [FactsCheckProofs.deref_val]
-  exact checked_primitive_result verified fits edgesFit found lowered current known checked accepted tableAt
+  exact checked_primitive_result verified fits edgesFit found lowered current known checked
     reads evaluated length target written boxed
 
 
@@ -183,13 +179,12 @@ private theorem lowered_checked_numeric_is_primitive {f : ssa.SsaFunction} {base
 preserves its table. Calls and the two approved term domains use only the
 value evidence at the current write or operand read. -/
 theorem ScopedFacts.commit_checked_instruction
-    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {core : ssa.SsaProgram} {fi : Usize} {returnRows : FactRows}
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {site : Licm.SourcePoint f}
     {opcode : ssa.SsaInstr} {table : alloc.vec.Vec witness.ValFact}
     {runtime : Runtime World} {before after : State World}
     {initial : Process World} {args : List FullVal} {callers : List Continuation} {writes : List Nat}
-    (functionAt : core.functions.val[fi.val]? = some f)
     (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (rows : f.blocks.val.length ≤ 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
@@ -202,12 +197,10 @@ theorem ScopedFacts.commit_checked_instruction
     (observed : ReferenceBuiltinTransition runtime program before after)
     (beforeReached : ProgramReachable runtime program before) (afterReached : ProgramReachable runtime program after)
     (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
-    (checked : InstrOK core fi.val opcode facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
-    (tableAt : facts.vals.val[fi.val]? = some table)
+    (checked : LocalDefinitionFacts f core.literals.deref table.deref returnRows.deref opcode)
     (domain : ReferenceTransferInput code runtime fi core)
     (builtins : BifDestinationFacts code runtime fi)
-    (returns : CallDestinationFacts code runtime fi facts.rets)
+    (returns : CallDestinationFacts code runtime fi returnRows)
     (float : ∀ {dsts args fail}, opcode = .Prim dsts (.TypeTest .Float) args fail →
       FloatTestOperandIsBoxed code runtime site.row.val site.column args table) :
     ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
@@ -220,12 +213,12 @@ theorem ScopedFacts.commit_checked_instruction
       ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
     obtain ⟨body, rfl⟩ := lowered_checked_constant_is_primitive kind lowered
     exact fun {_ _} scope read => known.commit_constant verified fits rows found kind lowered link current adjacent
-      inModule edge transfer checked accepted tableAt (fun _ _ atLiteral => domain.literalFits atLiteral) scope read
+      inModule edge transfer checked (fun _ _ atLiteral => domain.literalFits atLiteral) scope read
   have useNumeric (kind : CheckedNumericOpcode opcode) :
       ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
     obtain ⟨body, rfl⟩ := lowered_checked_numeric_is_primitive kind lowered
-    refine fun {_ _} scope read => known.commit_numeric functionAt verified fits rows edgesFit found kind lowered current
-      adjacent inModule edge transfer checked accepted tableAt ?_ scope read
+    refine fun {_ _} scope read => known.commit_numeric verified fits rows edgesFit found kind lowered current
+      adjacent inModule edge transfer checked ?_ scope read
     intro op dst lhs rhs failure consumed results finalProcess trace shape reads evaluated someFailure typed value member
     subst opcode
     cases failure with
@@ -240,16 +233,15 @@ theorem ScopedFacts.commit_checked_instruction
       ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
     obtain ⟨body, rfl⟩ := lowered_checked_conversion_is_primitive kind lowered
     exact fun {_ _} scope read => known.commit_conversion verified fits rows edgesFit found kind lowered current
-      adjacent inModule edge transfer checked accepted tableAt scope read
-  have useUnknown (unrestricted : ∀ {fn : ssa.SsaFunction} {outputs : alloc.vec.Vec witness.ValFact},
-      core.functions.val[fi.val]? = some fn →
-      opt.facts.transfer fn core.literals.deref opcode table.deref facts.rets.deref
+      adjacent inModule edge transfer checked scope read
+  have useUnknown (unrestricted : ∀ {outputs : alloc.vec.Vec witness.ValFact},
+      opt.facts.transfer f core.literals.deref opcode table.deref returnRows.deref
         (alloc.vec.Vec.new witness.ValFact) = ok outputs → ∀ fact ∈ outputs.val, fact = .Any) :
       ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
     exact fun {_ _} scope read => known.commit_unknown rows found adjacent edge transfer
       (fun id dst => by
         rw [FactsCheckProofs.deref_val]
-        exact checked_unknown_destination checked accepted tableAt dst unrestricted) scope read
+        exact checked_unknown_destination checked dst unrestricted) scope read
   cases opcode with
   | ConstSmall dst number => exact fun {_ _} => useConstant dst (.small (domain.small site.atRow found))
   | ConstAtom dst atom => exact fun {_ _} => useConstant dst (.atom dst atom)
@@ -267,7 +259,7 @@ theorem ScopedFacts.commit_checked_instruction
   | CmpEq dst lhs rhs => exact fun {_ _} => useNumeric (.compare true dst lhs rhs)
   | CmpLt dst lhs rhs => exact fun {_ _} => useNumeric (.compare false dst lhs rhs)
   | CallDirect destinations callee operands fail =>
-    exact fun {_ _} => known.commit_direct_observed rows found adjacent edge transfer checked accepted tableAt
+    exact fun {_ _} => known.commit_direct_observed rows found adjacent edge transfer checked
       (fun {_ _ _} destination scope read =>
         returns site.atRow found destination
           ⟨rfl, _, initial, args, callers, after, rfl, afterReached, history, scope, read⟩)
@@ -275,7 +267,7 @@ theorem ScopedFacts.commit_checked_instruction
     cases actual with
     | prim body =>
       refine fun {_ _} scope read => known.commit_generic_primitive verified fits rows edgesFit found lowered current
-        adjacent inModule edge transfer checked accepted tableAt ?_ scope read
+        adjacent inModule edge transfer checked ?_ scope read
       intro id input atOp singleton claim valueRead
       exact float (congrArg (fun primitive => ssa.SsaInstr.Prim dsts primitive operands fail) atOp)
         singleton claim before input beforeReached current valueRead
@@ -287,10 +279,10 @@ theorem ScopedFacts.commit_checked_instruction
           cases impossible
       case Bif intrinsic m n =>
         exact fun {_ _} => known.commit_builtin rows found adjacent edge transfer afterReached history
-          checked accepted tableAt builtins
+          checked builtins
   | _ =>
     refine fun {_ _} scope read => useUnknown ?_ scope read
-    intro fn outputs located inferred fact member
+    intro outputs inferred fact member
     simp only [opt.facts.transfer, bind_eq_ok] at inferred
     first
     | obtain ⟨one, step, appended⟩ := inferred
@@ -327,18 +319,12 @@ theorem CheckedFactTable.activation_of_entry
     (history : ReachableReferenceRun code.cfg runtime program process args callers state)
     (reached : ProgramReachable runtime program state) :
     Nonempty (CheckedActivation code table.deref defs.deref state) := by
-  induction history with
-  | entry => exact CheckedActivation.entry seeds callers
-  | take prior beforeReached transfer observed edge ih =>
-    obtain ⟨active⟩ := ih beforeReached
-    have accepted : opt.util.BitSet.contains facts.accepted fi = ok true := by
-      rw [InterfProofs.contains_eq, checked.accepted]
-    refine active.move verified rows fits edgesFit checked.definitions checked.functionAt checked.tableAt
-      checked.accepted checked.walked checked.block prior.run edge transfer ?_
-    intro opcode found acceptedStep adjacent id value scope read
-    exact ScopedFacts.commit_checked_instruction checked.functionAt verified fits rows edgesFit found link
-      active.pc.symm adjacent prior edge transfer observed beforeReached reached (fun {_ _} => active.known)
-      acceptedStep accepted checked.tableAt domain builtins returned
-      (fun eq => float active.point.atRow (eq ▸ found)) scope read
+  refine checked_activation_history checked verified rows fits edgesFit seeds ?_ reached history
+  intro before after writes active prior beforeReached afterReached transfer observed edge
+    opcode found acceptedStep adjacent id value scope read
+  exact ScopedFacts.commit_checked_instruction verified fits rows edgesFit found link
+    active.pc.symm adjacent prior edge transfer observed beforeReached afterReached (fun {_ _} => active.known)
+    (LocalDefinitionFacts.of_instr_ok acceptedStep checked.functionAt checked.tableAt checked.accepted)
+    domain builtins returned (fun eq => float active.point.atRow (eq ▸ found)) scope read
 
 end BeamcProofs.Opt.FullPassSound.Fold

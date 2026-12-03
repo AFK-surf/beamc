@@ -225,15 +225,15 @@ theorem CheckedFactTable.resume_direct_return
     simpa only [FunctionCfg.ofProgram, loaded, nextPc] using continues
   have transfer : ReferenceTransfer runtime program before after writes :=
     .controlStep loaded (call_mode_nonlocal modeAt) (.resumed stack rfl returned)
-  have accepted : opt.util.BitSet.contains facts.accepted fi = ok true := by
-    simpa only [InterfProofs.contains_eq] using congrArg Result.ok checked.accepted
   refine active.move verified rows codeFit edgesFit checked.definitions checked.functionAt checked.tableAt
     checked.accepted checked.walked checked.block history.run edge transfer ?_
   intro opcode opcodeAt validated _ id' value scope read
   cases Option.some.inj (opcodeAt.symm.trans atCall)
   exact ScopedFacts.resume_checked_direct rows atCall active.pc.symm
     (checked_destinations_unique verified codeFit active.point.atRow atCall)
-    edge rfl rfl stack returned active.known validated accepted checked.tableAt proved scope read
+    edge rfl rfl stack returned active.known
+    (LocalDefinitionFacts.of_instr_ok validated checked.functionAt checked.tableAt checked.accepted)
+    proved scope read
 
 private theorem CheckedFactTable.active_term {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
     {program : Program} {f : ssa.SsaFunction} {base : Nat}

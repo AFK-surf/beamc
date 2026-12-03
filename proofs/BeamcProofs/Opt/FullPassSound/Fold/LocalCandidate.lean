@@ -9,28 +9,6 @@ open BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (operand)
 
-/-- Use the actual installed parameter facts to establish the local
-candidate at a reference entry. The local solve supplies the comparison. -/
-theorem ScopedFacts.local_candidate_entry
-    {f : ssa.SsaFunction} {program : Program} {base : Nat}
-    {code : ReferenceFunctionCode program f base} {fi : Usize} {facts : opt.facts.Facts}
-    {args : List FullVal} {process : Process World} {candidate : alloc.vec.Vec witness.ValFact}
-    (count : args.length = code.entry.params.val.length)
-    (stored : ∀ p ∈ code.entry.params.val,
-      ∃ seed learned, opt.facts.Facts.val facts fi p = ok seed ∧
-        candidate.val[p.val]? = some learned ∧ opt.facts.leq seed learned = ok true)
-    (seeds : ∀ {index : Nat} {id : ssa.ValId} {value : FullVal} {seed : witness.ValFact},
-      code.entry.params.val[index]? = some id → args[index]? = some value →
-      opt.facts.Facts.val facts fi id = ok seed → FactsProofs.gamma seed (factValue value)) :
-    ScopedFacts code candidate.deref base
-      (State.initial ⟨f.mod_atom.val, base⟩ process args).frame.regs :=
-  fun {_ _} scope read => ScopedFacts.initial count (by
-    intro index id value atParam observed
-    obtain ⟨seed, learned, fetched, atLearned, covers⟩ := stored id (List.mem_of_getElem? atParam)
-    rw [FactsCheckProofs.deref_val, FactsCheckProofs.getP, List.getD_eq_getElem?_getD, atLearned]
-    exact FactsProofs.leq_sound seed learned covers (factValue value) (seeds atParam observed fetched))
-    process scope read
-
 /-- Extract the candidate facts on the exact source function from a local
 activation proof. Missing facts keep the production default. -/
 theorem local_candidate_value_facts

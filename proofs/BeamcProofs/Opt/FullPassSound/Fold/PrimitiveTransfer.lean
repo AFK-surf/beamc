@@ -236,7 +236,7 @@ theorem reference_transfer_primitive {lits : alloc.vec.Vec ssa.LitNode}
 /-- A successful lowered generic primitive satisfies the claims accepted
 by the witness checker. BIF imports use the separate call-return rule. -/
 theorem checked_primitive_result
-    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {literals : Slice ssa.LitNode} {returns : Slice (alloc.vec.Vec witness.ValFact)}
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {site : Licm.SourcePoint f}
     {destinations arguments : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp} {failure : Option ssa.BlockId}
@@ -251,9 +251,7 @@ theorem checked_primitive_result
       code.link = some (.prim body))
     (current : before.frame.point.pc = site.pc base)
     (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
-    (checked : FactsCheckProofs.InstrOK core fi.val (.Prim destinations op arguments failure) facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
-    (tableAt : facts.vals.val[fi.val]? = some table)
+    (checked : LocalDefinitionFacts f literals table.deref returns (.Prim destinations op arguments failure))
     (reads : body.args.mapM (Operand.read before.frame.regs) = some consumed)
     (evaluated : body.op.eval runtime before.currentModule before.process consumed = .values results after trace)
     (width : body.replacements.length = results.length)
@@ -264,12 +262,11 @@ theorem checked_primitive_result
       ∃ bits, input = .floatBits bits) :
     gamma (FactsCheckProofs.getP table.val dst) (factValue value) := by
   have info := checked
-  obtain ⟨function, active, out, defs, functionAt, activeAt, transfer, defines, _, _⟩ := info
-  cases Option.some.inj (activeAt.symm.trans tableAt)
+  obtain ⟨out, defs, transfer, defines, _⟩ := info
   have definition : defs.val[index]? = some dst := by
     rw [Dce.production_destinations defines]
     exact target
-  refine checked_written_value checked accepted functionAt tableAt defines transfer definition ?_
+  refine checked_written_value checked defines transfer definition ?_
   intro position dest fact result _ claimed identical
   change result = value at identical
   subst result
@@ -351,7 +348,7 @@ theorem checked_primitive_result
 actual write. The only restricted return classes are the production BIF
 facts already certified by the runtime contract. -/
 theorem ScopedFacts.commit_builtin
-    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {fi : Usize} {literals : Slice ssa.LitNode} {returns : Slice (alloc.vec.Vec witness.ValFact)}
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {site : Licm.SourcePoint f}
     {dsts args : alloc.vec.Vec ssa.ValId} {fail : Option ssa.BlockId}
@@ -368,22 +365,19 @@ theorem ScopedFacts.commit_builtin
     (reached : ProgramReachable runtime program after)
     (history : ReachableReferenceRun code.cfg runtime program initial initialArgs callers after)
     (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
-    (checked : FactsCheckProofs.InstrOK core fi.val (.Prim dsts (.Bif intrinsic m n) args fail) facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
-    (tableAt : facts.vals.val[fi.val]? = some table)
+    (checked : LocalDefinitionFacts f literals table.deref returns (.Prim dsts (.Bif intrinsic m n) args fail))
     (builtins : BifDestinationFacts code runtime fi) :
     ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
   intro id value scope read
   refine known.commit_observed rows found adjacent edge transfer ?_ scope read
   intro dst value member scope read
   have info := checked
-  obtain ⟨actual, active, out, defs, functionAt, stored, transferred, defines, _, _⟩ := info
-  cases Option.some.inj (stored.symm.trans tableAt)
+  obtain ⟨out, defs, transferred, defines, _⟩ := info
   have ids : defs.val = dsts.val := Dce.production_destinations defines
   change dst ∈ dsts.val at member
   obtain ⟨index, destination⟩ := List.mem_iff_getElem?.mp (ids.symm ▸ member)
   rw [FactsCheckProofs.deref_val]
-  refine checked_written_value checked accepted functionAt tableAt defines transferred destination ?_
+  refine checked_written_value checked defines transferred destination ?_
   intro resultIndex resultDst fact result defined learned valid
   change result = value at valid
   subst result

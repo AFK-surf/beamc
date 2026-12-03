@@ -9,7 +9,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (operand slot)
-open FactsCheckProofs (InstrOK getP)
+open FactsCheckProofs (getP)
 open FactsProofs (gamma)
 
 theorem checked_binary_operands {program : Program} {f : ssa.SsaFunction} {base row index : Nat}
@@ -61,7 +61,7 @@ private theorem singleton_result_indices {id dst : ssa.ValId} {index : Nat} {val
 
 /-- An actual comparison commits the fact for the actual raw-I64 inputs,
 for both boxed and raw Boolean results. -/
-theorem checked_comparison_commit {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+theorem checked_comparison_commit {literals : Slice ssa.LitNode} {returns : Slice (alloc.vec.Vec witness.ValFact)}
     {program : Program} {f : ssa.SsaFunction} {base row index : Nat}
     {code : ReferenceFunctionCode program f base} {block : ssa.SsaBlock}
     {before : State World} {runtime : Runtime World} {process : Process World} {trace : Trace}
@@ -72,8 +72,7 @@ theorem checked_comparison_commit {core : ssa.SsaProgram} {facts : opt.facts.Fac
     (atRow : f.blocks.val[row]? = some block)
     (atOp : block.instrs.val[index]? = some (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs))
     (pc : before.frame.point.pc = CoreToFullSsa.blockPc f base row + index)
-    (checked : InstrOK core fi.val (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs) facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true) (tableAt : facts.vals.val[fi.val]? = some table)
+    (checked : LocalDefinitionFacts f literals table.deref returns (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs))
     (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
     (compiled : CoreToFullSsa.instr f base code.entry.params.val
       (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs) code.link = some (.prim body))
@@ -89,11 +88,11 @@ theorem checked_comparison_commit {core : ssa.SsaProgram} {facts : opt.facts.Fac
     checked_binary_operands verified fits edgesFit atRow atOp pc compiled known reads
   obtain ⟨rfl, rfl⟩ := singleton_result_indices destination atValue written.symm
   rw [FactsCheckProofs.deref_val] at left right
-  exact checked_comparison_result checked accepted tableAt left right evaluated
+  exact checked_comparison_result checked left right evaluated
 
 /-- Read the actual operands of a successful division or remainder and
 commit the checked fact for its single result. -/
-theorem checked_division_commit {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+theorem checked_division_commit {literals : Slice ssa.LitNode} {returns : Slice (alloc.vec.Vec witness.ValFact)}
     {program : Program} {f : ssa.SsaFunction} {base row index : Nat}
     {code : ReferenceFunctionCode program f base} {block : ssa.SsaBlock}
     {before : State World} {runtime : Runtime World} {process : Process World} {trace : Trace}
@@ -104,8 +103,7 @@ theorem checked_division_commit {core : ssa.SsaProgram} {facts : opt.facts.Facts
     (atRow : f.blocks.val[row]? = some block)
     (atOp : block.instrs.val[index]? = some (if rem then .IntRem dst lhs rhs failure else .IntDiv dst lhs rhs failure))
     (pc : before.frame.point.pc = CoreToFullSsa.blockPc f base row + index)
-    (checked : InstrOK core fi.val (if rem then .IntRem dst lhs rhs failure else .IntDiv dst lhs rhs failure) facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true) (tableAt : facts.vals.val[fi.val]? = some table)
+    (checked : LocalDefinitionFacts f literals table.deref returns (if rem then .IntRem dst lhs rhs failure else .IntDiv dst lhs rhs failure))
     (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
     (compiled : CoreToFullSsa.instr f base code.entry.params.val
       (if rem then .IntRem dst lhs rhs failure else .IntDiv dst lhs rhs failure) code.link = some (.prim body))
@@ -121,24 +119,22 @@ theorem checked_division_commit {core : ssa.SsaProgram} {facts : opt.facts.Facts
     checked_binary_operands verified fits edgesFit atRow atOp pc compiled known reads
   obtain ⟨rfl, rfl⟩ := singleton_result_indices destination atValue written.symm
   rw [FactsCheckProofs.deref_val] at left right
-  exact checked_division_result checked accepted tableAt left right evaluated
+  exact checked_division_result checked left right evaluated
 
 /-- The arithmetic operand and result checks use the successful
 primitive evaluation from the concrete activation. -/
-theorem checked_arithmetic_commit {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+theorem checked_arithmetic_commit {literals : Slice ssa.LitNode} {returns : Slice (alloc.vec.Vec witness.ValFact)}
     {program : Program} {f : ssa.SsaFunction} {base row index : Nat}
     {code : ReferenceFunctionCode program f base} {block : ssa.SsaBlock}
     {before : State World} {runtime : Runtime World} {process : Process World} {trace : Trace}
     {dst lhs rhs id : ssa.ValId} {failure : Option ssa.BlockId} {op : I64Op} {body : PrimBlock}
     {args results : List FullVal} {value : FullVal} {pos : Nat} {table : alloc.vec.Vec witness.ValFact}
-    (functionAt : core.functions.val[fi.val]? = some f)
     (verified : ssa.verify.verify_code f = ok 0#u8) (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
     (atRow : f.blocks.val[row]? = some block)
     (atOp : block.instrs.val[index]? = some (arithmeticInstruction op dst lhs rhs failure))
     (pc : before.frame.point.pc = CoreToFullSsa.blockPc f base row + index)
-    (checked : InstrOK core fi.val (arithmeticInstruction op dst lhs rhs failure) facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true) (tableAt : facts.vals.val[fi.val]? = some table)
+    (checked : LocalDefinitionFacts f literals table.deref returns (arithmeticInstruction op dst lhs rhs failure))
     (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
     (compiled : CoreToFullSsa.instr f base code.entry.params.val
       (arithmeticInstruction op dst lhs rhs failure) code.link = some (.prim body))
@@ -157,10 +153,7 @@ theorem checked_arithmetic_commit {core : ssa.SsaProgram} {facts : opt.facts.Fac
   obtain ⟨rfl, rfl⟩ := singleton_result_indices destination atValue written.symm
   rw [FactsCheckProofs.deref_val] at left right
   obtain ⟨arithmetic, rfl, rfl⟩ := arithmetic_success evaluated
-  refine checked_arithmetic_result checked accepted tableAt left right arithmetic evaluated ?_
-  intro actual atActual hasExit typed
-  cases Option.some.inj (atActual.symm.trans functionAt)
-  exact bounded hasExit typed
+  exact checked_arithmetic_result checked left right arithmetic evaluated bounded
 
 /-- The numeric operations handled by the exact result commit rules. -/
 inductive CheckedNumericOpcode : ssa.SsaInstr → Prop where
@@ -174,12 +167,11 @@ inductive CheckedNumericOpcode : ssa.SsaInstr → Prop where
 /-- The actual numeric continuation preserves the accepted in-scope
 facts, using the checked result for each destination written. -/
 theorem ScopedFacts.commit_numeric
-    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {literals : Slice ssa.LitNode} {returns : Slice (alloc.vec.Vec witness.ValFact)}
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {site : Licm.SourcePoint f}
     {opcode : ssa.SsaInstr} {body : PrimBlock} {table : alloc.vec.Vec witness.ValFact}
     {runtime : Runtime World} {before after : State World}
-    (functionAt : core.functions.val[fi.val]? = some f)
     (verified : ssa.verify.verify_code f = ok 0#u8)
     (fits : instructionCount f.blocks.val < 2 ^ 32) (rows : f.blocks.val.length ≤ 2 ^ 32)
     (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
@@ -193,9 +185,7 @@ theorem ScopedFacts.commit_numeric
     (transfer : ReferenceTransfer runtime program before after
       ((verifierDestinations opcode).map (slot code.entry.params.val)))
     (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
-    (checked : InstrOK core fi.val opcode facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
-    (tableAt : facts.vals.val[fi.val]? = some table)
+    (checked : LocalDefinitionFacts f literals table.deref returns opcode)
     (bounded : ∀ {op : I64Op} {dst lhs rhs : ssa.ValId} {failure : Option ssa.BlockId}
       {args results : List FullVal} {process : Process World} {trace : Trace},
       opcode = arithmeticInstruction op dst lhs rhs failure →
@@ -209,13 +199,13 @@ theorem ScopedFacts.commit_numeric
   rw [FactsCheckProofs.deref_val]
   cases numeric with
   | compare equality dst lhs rhs =>
-    exact checked_comparison_commit (table := table) verified fits edgesFit site.atRow found current checked accepted tableAt
+    exact checked_comparison_commit (table := table) verified fits edgesFit site.atRow found current checked
       known lowered reads evaluated length (by cases equality <;> exact destination) written
   | divide rem dst lhs rhs failure =>
-    exact checked_division_commit (table := table) verified fits edgesFit site.atRow found current checked accepted tableAt
+    exact checked_division_commit (table := table) verified fits edgesFit site.atRow found current checked
       known lowered reads evaluated length (by cases rem <;> exact destination) written
   | arithmetic op dst lhs rhs failure =>
-    exact checked_arithmetic_commit (table := table) functionAt verified fits edgesFit site.atRow found current checked accepted tableAt
+    exact checked_arithmetic_commit (table := table) verified fits edgesFit site.atRow found current checked
       known lowered reads evaluated length (by cases op <;> exact destination) written
       (fun has typed => bounded rfl reads evaluated has typed value (List.mem_of_getElem? written))
 

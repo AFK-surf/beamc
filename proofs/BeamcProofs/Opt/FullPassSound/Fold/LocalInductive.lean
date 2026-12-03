@@ -22,6 +22,42 @@ def LocalDefinitionFacts (f : ssa.SsaFunction) (lits : Slice ssa.LitNode)
     ∀ {index : Nat} {id : ssa.ValId}, dsts.val[index]? = some id →
       FactsProofs.leqP (out.val.getD index .Any) (getP values.val id) = true
 
+/-- The installed witness check and the local checker certify the same
+transfer results. Argument claims belong to call entry. -/
+theorem LocalDefinitionFacts.of_instr_ok {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+    {facts : opt.facts.Facts} {fi : Usize} {table : alloc.vec.Vec witness.ValFact}
+    {opcode : ssa.SsaInstr} (checked : FactsCheckProofs.InstrOK core fi.val opcode facts)
+    (atFunction : core.functions.val[fi.val]? = some f)
+    (tableAt : facts.vals.val[fi.val]? = some table)
+    (accepted : InterfProofs.bmem facts.accepted fi.val = true) :
+    LocalDefinitionFacts f core.literals.deref table.deref facts.rets.deref opcode := by
+  obtain ⟨_, _, out, dsts, found, stored, transfer, defines, coverage, _⟩ := checked
+  cases Option.some.inj (found.symm.trans atFunction)
+  cases Option.some.inj (stored.symm.trans tableAt)
+  refine ⟨out, dsts, transfer, defines, ?_⟩
+  intro index id atDest
+  obtain ⟨inside, same⟩ := List.getElem?_eq_some_iff.mp atDest
+  simpa only [same, FactsCheckProofs.deref_val] using coverage accepted index inside
+
+theorem LocalDefinitionFacts.covers_transfer {f : ssa.SsaFunction}
+    {literals : Slice ssa.LitNode} {table : Slice witness.ValFact}
+    {returns : Slice (alloc.vec.Vec witness.ValFact)} {opcode : ssa.SsaInstr}
+    {outputs : TransferOutputs} {definitions : TransferDestinations}
+    {index : Nat} {dst : ssa.ValId} {claim : witness.ValFact}
+    (checked : LocalDefinitionFacts f literals table returns opcode)
+    (atDestination : definitions.val[index]? = some dst)
+    (transfer : opt.facts.transfer f literals opcode table returns
+      (alloc.vec.Vec.new witness.ValFact) = ok outputs)
+    (defines : opt.ir.instr_defs opcode (alloc.vec.Vec.new ssa.ValId) = ok definitions)
+    (found : opt.facts.get table dst = ok claim) :
+    FactsProofs.leqP (outputs.val.getD index .Any) claim = true := by
+  obtain ⟨_, _, computed, defined, covers⟩ := checked
+  cases Result.ok_injective (computed.symm.trans transfer)
+  cases Result.ok_injective (defined.symm.trans defines)
+  rw [get_eq] at found
+  rw [← Result.ok_injective found]
+  exact covers atDestination
+
 private theorem local_inductive_writes {values : Slice witness.ValFact}
     {out : TransferOutputs} {dsts : TransferDestinations} {before : Bool}
     (run : opt.fold.local_inductive_loop1_loop0_loop0 values before out dsts 0#usize = ok true) :

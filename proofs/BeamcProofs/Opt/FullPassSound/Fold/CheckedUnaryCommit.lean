@@ -7,7 +7,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (operand slot)
-open FactsCheckProofs (InstrOK getP)
+open FactsCheckProofs (getP)
 open Compaction (blockOperands)
 
 inductive CheckedConversionOpcode (dst src : ssa.ValId) : ssa.SsaInstr → Prop where
@@ -17,7 +17,7 @@ inductive CheckedConversionOpcode (dst src : ssa.ValId) : ssa.SsaInstr → Prop 
 /-- Integer box and unbox commit their actual value on the successful
 reference continuation. The verified operand read supplies the fact. -/
 theorem ScopedFacts.commit_conversion
-    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {literals : Slice ssa.LitNode} {returns : Slice (alloc.vec.Vec witness.ValFact)}
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {site : Licm.SourcePoint f}
     {opcode : ssa.SsaInstr} {body : PrimBlock} {table : alloc.vec.Vec witness.ValFact}
@@ -36,9 +36,8 @@ theorem ScopedFacts.commit_conversion
     (transfer : ReferenceTransfer runtime program before after
       ((verifierDestinations opcode).map (slot code.entry.params.val)))
     (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
-    (checked : InstrOK core fi.val opcode facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
-    (tableAt : facts.vals.val[fi.val]? = some table) :
+    (checked : LocalDefinitionFacts f literals table.deref returns opcode)
+    :
     ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
   have operation : ∃ prim : Prim, body.op = prim ∧ body.args = [operand code.entry.params.val src] ∧
       body.replacements = [slot code.entry.params.val dst] := by
@@ -77,10 +76,10 @@ theorem ScopedFacts.commit_conversion
     cases conversion with
     | box =>
       cases Option.some.inj lowered
-      exact checked_box_result checked accepted tableAt inputFact evaluated
+      exact checked_box_result checked inputFact evaluated
     | unbox fail =>
       obtain ⟨exit, _, shape⟩ := Option.bind_eq_some_iff.mp lowered
       cases Option.some.inj shape
-      exact checked_unbox_result checked accepted tableAt inputFact evaluated
+      exact checked_unbox_result checked inputFact evaluated
 
 end BeamcProofs.Opt.FullPassSound.Fold

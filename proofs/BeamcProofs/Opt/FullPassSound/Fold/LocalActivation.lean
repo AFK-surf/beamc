@@ -118,25 +118,6 @@ theorem CheckedActivation.move_local
     history edge transfer (fun {_} atOpcode adjacent {_ _} scope read =>
       commits atOpcode (checks.instructions atOpcode) adjacent scope read)
 
-/-- For an ordinary instruction the local and interprocedural checkers
-make the same destination comparison. Calls have their own argument and
-return obligations and are handled by their checked transitions. -/
-theorem LocalDefinitionFacts.instruction_ok {core : ssa.SsaProgram} {facts : opt.facts.Facts}
-    {f : ssa.SsaFunction} {fi : Usize} {values : alloc.vec.Vec witness.ValFact}
-    {opcode : ssa.SsaInstr}
-    (atFunction : core.functions.val[fi.val]? = some f)
-    (table : facts.vals.val[fi.val]? = some values)
-    (checked : LocalDefinitionFacts f core.literals.deref values.deref facts.rets.deref opcode)
-    (ordinary : ∀ dsts callee args fail, opcode ≠ .CallDirect dsts callee args fail) :
-    FactsCheckProofs.InstrOK core fi.val opcode facts := by
-  obtain ⟨out, dsts, transferred, defined, certified⟩ := checked
-  refine ⟨f, values, out, dsts, atFunction, table, transferred, defined, ?_, ?_⟩
-  · intro _ index inside
-    have claim := certified (List.getElem?_eq_getElem inside)
-    simpa only [FactsCheckProofs.deref_val] using claim
-  · intro dsts callee args fail actual _ _
-    exact (ordinary dsts callee args fail actual).elim
-
 /-- A local candidate can justify an informative raw arithmetic claim
 only by checking the same production range as the witness checker. -/
 theorem LocalDefinitionFacts.arithmetic_range {f : ssa.SsaFunction}
@@ -178,6 +159,7 @@ theorem checked_local_activation_history
       (active : CheckedActivation code candidate.deref defs.deref before),
       ReachableReferenceRun code.cfg runtime program process args callers before →
       ProgramReachable runtime program before →
+      ProgramReachable runtime program after →
       ReferenceTransfer runtime program before after writes →
       ReferenceBuiltinTransition runtime program before after →
       code.cfg.edge before.frame.point.pc after.frame.point.pc writes →
@@ -186,14 +168,15 @@ theorem checked_local_activation_history
         LocalDefinitionFacts f core.literals.deref candidate.deref returns opcode →
         after.frame.point.pc = active.point.pc base + 1 →
         ScopedFacts code candidate.deref after.frame.point.pc after.frame.regs)
+    (reached : ProgramReachable runtime program state)
     (history : ReachableReferenceRun code.cfg runtime program process args callers state) :
     Nonempty (CheckedActivation code candidate.deref defs.deref state) := by
   induction history with
   | entry => exact CheckedActivation.entry entry callers
-  | take prior reached transfer observed edge ih =>
-    obtain ⟨active⟩ := ih
+  | take prior beforeReached transfer observed edge ih =>
+    obtain ⟨active⟩ := ih beforeReached
     exact active.move_local validated verified rows fits edgesFit definitions prior.run edge transfer
       (fun {_} atOpcode checked adjacent {_ _} scope read =>
-        commits active prior reached transfer observed edge atOpcode checked adjacent scope read)
+        commits active prior beforeReached reached transfer observed edge atOpcode checked adjacent scope read)
 
 end BeamcProofs.Opt.FullPassSound.Fold

@@ -6,7 +6,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.Linked
 import BeamcProofs.Opt.FullPassSound.Fold.BuiltinReturns
 import BeamcProofs.Opt.FullPassSound.Fold.FactsLinkage
 import BeamcProofs.Opt.FullPassSound.Fold.LiveRows
-import BeamcProofs.Opt.FullPassSound.Fold.LocalCandidate
+import BeamcProofs.Opt.FullPassSound.Fold.LocalStepSound
 import BeamcProofs.Opt.FullPassSound.Fold.ReplayFacts
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceLowering
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
@@ -99,27 +99,37 @@ theorem FoldReplayInput.of_local_fixpoint
     (known : ValueFacts (ReferenceSlotValues linked.code.original runtime fi) installed.vals)
     (seedsFit : ∀ {id fact}, id ∈ linked.code.original.entry.params.val →
       opt.facts.Facts.val installed fi id = ok fact → FactWellFormed fact)
-    (activation : ∀ {candidate : alloc.vec.Vec witness.ValFact} {defs : alloc.vec.Vec opt.cfg.DefSite},
+    (candidateFloat : ∀ {candidate : alloc.vec.Vec witness.ValFact} {defs : alloc.vec.Vec opt.cfg.DefSite},
       opt.cfg.def_sites linked.edit.original = ok defs →
       opt.fold.local_inductive linked.edit.original input.literals.deref defs.deref
         candidate.deref installed.rets.deref = ok true →
-      (∀ id ∈ linked.code.original.entry.params.val,
-        ∃ seed learned, opt.facts.Facts.val installed fi id = ok seed ∧
-          candidate.val[id.val]? = some learned ∧ opt.facts.leq seed learned = ok true) →
-      ∀ {state : State World} {process : Process World} {args : List FullVal} {callers : List Continuation},
-        ProgramReachable runtime source state →
-        ReachableReferenceRun linked.code.original.cfg runtime source process args callers state →
-        Nonempty (CheckedActivation linked.code.original candidate.deref defs.deref state))
+      ∀ {row column : Nat} {block : ssa.SsaBlock} {dsts args fail},
+        linked.edit.original.blocks.val[row]? = some block →
+        block.instrs.val[column]? = some (.Prim dsts (.TypeTest .Float) args fail) →
+        FloatTestOperandIsBoxed linked.code.original runtime row column args candidate)
     (linkedExports : FoldExternalEntries input linked.linked.external)
     (localChecks : FoldReplayLocalChecks linked runtime)
     (rowsFit : linked.edit.original.blocks.val.length < 2 ^ 32)
     (orderFit : ∀ cfg, opt.cfg.build linked.edit.original = ok cfg → cfg.rpo.val.length < 2 ^ 32)
     (transfers : ReferenceTransferInput linked.code.original runtime fi input)
     (float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial)
-    (returned : CallDestinationFacts linked.code.original runtime fi initial.rets) :
-    FoldReplayInput linked runtime :=
-  ⟨linkedExports, ⟨localChecks, linked.live_without_pruning disabled⟩, rowsFit, orderFit, transfers, float,
-    returned, local_fixpoint_seeded_values (linked.original.symm ▸ run.sourceAt) solved known seedsFit activation⟩
+    (builtins : BifDestinationFacts linked.code.original runtime fi)
+    (returned : CallDestinationFacts linked.code.original runtime fi installed.rets) :
+    FoldReplayInput linked runtime := by
+  have atFunction := linked.original.symm ▸ run.sourceAt
+  have atEntry : linked.edit.original.blocks.val[0]? = some linked.code.original.entry := by
+    simpa only [List.head?_eq_getElem?] using linked.code.original.entryRead
+  obtain ⟨_, _, before, same, _, _, _, returnsKept, _, _, _⟩ :=
+    local_candidate_keeps_entry atFunction atEntry seedsFit solved
+  subst before
+  refine ⟨linkedExports, ⟨localChecks, linked.live_without_pruning disabled⟩, rowsFit, orderFit, transfers, float,
+    ?_, local_fixpoint_seeded_values atFunction solved known seedsFit ?_⟩
+  · rw [returnsKept]
+    exact returned
+  · intro candidate defs definitions validated seeds state process args callers reached history
+    exact local_candidate_activation localChecks.verified localChecks.codeFit rowsFit.le localChecks.edgesFit
+      linked.code.originalLink transfers builtins returned (candidateFloat definitions validated)
+      known definitions validated seeds reached history
 
 /-- Link the exact output of the extracted Fold invocation and carry its
 relocated exports into the next pass. The successful lowering covers

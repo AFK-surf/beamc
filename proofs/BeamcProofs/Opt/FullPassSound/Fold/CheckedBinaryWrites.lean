@@ -9,7 +9,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open BeamcProofs.Ssa (bind_eq_ok push_ok)
 open Spec
-open FactsCheckProofs (InstrOK get_eq getP)
+open FactsCheckProofs (get_eq getP)
 open FactsProofs (gamma)
 
 private theorem comparison_eval_fact {equality boxed : Bool}
@@ -50,18 +50,16 @@ private theorem comparison_eval_fact {equality boxed : Bool}
     rw [same, exactWord]
     exact integer_eq_fact lhs rhs testedAt inferred
 
-private theorem checked_binary_result {core : ssa.SsaProgram} {facts : opt.facts.Facts}
-    {fi : Usize} {dst lhs rhs : ssa.ValId} {opcode : ssa.SsaInstr}
+private theorem checked_binary_result {literals : Slice ssa.LitNode} {f : ssa.SsaFunction} {returns : Slice (alloc.vec.Vec witness.ValFact)}
+    {dst lhs rhs : ssa.ValId} {opcode : ssa.SsaInstr}
     {a b output : FullVal} {table : alloc.vec.Vec witness.ValFact}
-    (checked : InstrOK core fi.val opcode facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
-    (tableAt : facts.vals.val[fi.val]? = some table)
+    (checked : LocalDefinitionFacts f literals table.deref returns opcode)
     (left : gamma (getP table.val lhs) (factValue a))
     (right : gamma (getP table.val rhs) (factValue b))
     {infer : witness.ValFact → witness.ValFact → Result witness.ValFact}
     (defs : opt.ir.instr_defs opcode (alloc.vec.Vec.new ssa.ValId) =
       alloc.vec.Vec.push (alloc.vec.Vec.new ssa.ValId) dst)
-    (computes : ∀ f, opt.facts.transfer f core.literals.deref opcode table.deref facts.rets.deref
+    (computes : opt.facts.transfer f literals opcode table.deref returns
       (alloc.vec.Vec.new witness.ValFact) = (do
         let first ← opt.facts.get table.deref lhs
         let second ← opt.facts.get table.deref rhs
@@ -71,41 +69,38 @@ private theorem checked_binary_result {core : ssa.SsaProgram} {facts : opt.facts
       infer l r = ok fact → gamma fact (factValue output)) :
     gamma (getP table.val dst) (factValue output) := by
   have inspected := checked
-  obtain ⟨f, actual, outputs, destinations, functionAt, atRow, transfer, defines, _, _⟩ := inspected
-  cases Option.some.inj (atRow.symm.trans tableAt)
+  obtain ⟨outputs, destinations, transfer, defines, _⟩ := inspected
   have pushDef := defs ▸ defines
   have destination : destinations.val[0]? = some dst := by
     rw [push_ok _ _ _ pushDef]
     rfl
-  have computation := (computes f).symm.trans transfer
+  have computation := computes.symm.trans transfer
   rw [get_eq, get_eq, FactsCheckProofs.deref_val] at computation
   simp only [bind_ok, bind_eq_ok] at computation
   obtain ⟨fact, learned, pushed⟩ := computation
   have result := correct left right learned
-  have valid : TransferFacts (fun _ _ value => value = output) fi destinations outputs := by
-    refine singleton_transfer_facts (realized := fun _ _ value => value = output) (fi := fi)
+  have valid : TransferFacts (fun _ _ value => value = output) 0#usize destinations outputs := by
+    refine singleton_transfer_facts (realized := fun _ _ value => value = output) (fi := 0#usize)
       pushDef pushed ?_
     intro v observed
     change v = output at observed
     rwa [observed]
-  exact checked_written_value checked accepted functionAt tableAt defines transfer destination valid
+  exact checked_written_value checked defines transfer destination valid
 
 /-- A comparison uses the checker transfer for its actual input pair. -/
-theorem checked_comparison_result {core : ssa.SsaProgram} {facts : opt.facts.Facts}
-    {fi : Usize} {dst lhs rhs : ssa.ValId} {equality boxed : Bool}
+theorem checked_comparison_result {literals : Slice ssa.LitNode} {f : ssa.SsaFunction} {returns : Slice (alloc.vec.Vec witness.ValFact)}
+    {dst lhs rhs : ssa.ValId} {equality boxed : Bool}
     {runtime : Runtime World} {caller : Nat} {process after : Process World} {trace : Trace}
     {a b output : FullVal} {table : alloc.vec.Vec witness.ValFact}
-    (checked : InstrOK core fi.val (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs) facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
-    (tableAt : facts.vals.val[fi.val]? = some table)
+    (checked : LocalDefinitionFacts f literals table.deref returns (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs))
     (left : gamma (getP table.val lhs) (factValue a))
     (right : gamma (getP table.val rhs) (factValue b))
     (evaluated : (comparisonOp equality boxed).eval runtime caller process [a, b] =
       .values [output] after trace) :
     gamma (getP table.val dst) (factValue output) := by
   let infer l r := Std.bind (if equality then opt.facts.decide_eq l r else opt.facts.decide_lt l r) opt.facts.bool_fact
-  refine checked_binary_result checked accepted tableAt left right (infer := infer)
-    (by cases equality <;> rfl) (fun _ => by
+  refine checked_binary_result checked left right (infer := infer)
+    (by cases equality <;> rfl) (by
       cases equality <;> simp only [infer, opt.facts.transfer, Bool.false_eq_true, ↓reduceIte, Std.bind_assoc]) ?_
   intro l r fact lFact rFact made
   change Std.bind _ opt.facts.bool_fact = ok fact at made
@@ -115,20 +110,18 @@ theorem checked_comparison_result {core : ssa.SsaProgram} {facts : opt.facts.Fac
 
 /-- The checker comparison also covers the actual signed division or
 remainder result written to its destination. -/
-theorem checked_division_result {core : ssa.SsaProgram} {facts : opt.facts.Facts}
-    {fi : Usize} {dst lhs rhs : ssa.ValId} {failure : ssa.BlockId} {rem raw : Bool}
+theorem checked_division_result {literals : Slice ssa.LitNode} {f : ssa.SsaFunction} {returns : Slice (alloc.vec.Vec witness.ValFact)}
+    {dst lhs rhs : ssa.ValId} {failure : ssa.BlockId} {rem raw : Bool}
     {runtime : Runtime World} {caller : Nat} {process after : Process World} {trace : Trace}
     {a b output : FullVal} {table : alloc.vec.Vec witness.ValFact}
-    (checked : InstrOK core fi.val (if rem then .IntRem dst lhs rhs failure else .IntDiv dst lhs rhs failure) facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
-    (tableAt : facts.vals.val[fi.val]? = some table)
+    (checked : LocalDefinitionFacts f literals table.deref returns (if rem then .IntRem dst lhs rhs failure else .IntDiv dst lhs rhs failure))
     (left : gamma (getP table.val lhs) (factValue a))
     (right : gamma (getP table.val rhs) (factValue b))
     (evaluated : (divisionOperation rem raw).eval runtime caller process [a, b] =
       .values [output] after trace) :
     gamma (getP table.val dst) (factValue output) :=
-  checked_binary_result checked accepted tableAt left right (infer := divisionFact rem)
-    (by cases rem <;> rfl) (fun _ => by cases rem <;> rfl)
+  checked_binary_result checked left right (infer := divisionFact rem)
+    (by cases rem <;> rfl) (by cases rem <;> rfl)
     (fun l r learned => (reference_div_rem_execution l r learned evaluated).1)
 
 end BeamcProofs.Opt.FullPassSound.Fold

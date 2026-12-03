@@ -104,7 +104,7 @@ theorem ScopedFacts.commit
 /-- A resumed direct call transports the scoped caller facts. Its new
 destinations use the actual values in the return tuple in destination order. -/
 theorem ScopedFacts.resume_checked_direct
-    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {literals : Slice ssa.LitNode} {returns : Slice (alloc.vec.Vec witness.ValFact)}
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {site : SourcePoint f}
     {before after callee : State World} {saved : Continuation} {trace : Trace}
@@ -122,11 +122,9 @@ theorem ScopedFacts.resume_checked_direct
     (stack : callee.stack = saved :: before.stack)
     (returned : returnValues callee results = .next trace after)
     (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
-    (validated : FactsCheckProofs.InstrOK core fi.val (.CallDirect destinations function arguments failure) facts)
-    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
-    (tableAt : facts.vals.val[fi.val]? = some table)
+    (validated : LocalDefinitionFacts f literals table.deref returns (.CallDirect destinations function arguments failure))
     (resultFacts : ∀ {index : Nat} {value : FullVal}, results[index]? = some value →
-      FactsProofs.gamma (directReturnFact facts.rets.deref function.val index) (factValue value)) :
+      FactsProofs.gamma (directReturnFact returns function.val index) (factValue value)) :
     ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
   have effect := returnValues_register_effect callee results stack returned
   have afterPc : after.frame.point.pc = site.pc base + 1 := by
@@ -146,6 +144,6 @@ theorem ScopedFacts.resume_checked_direct
     ?_ scope read
   intro index id value atDst atValue
   rw [BeamcProofs.Ssa.deref_val]
-  exact checked_direct_return_destination validated accepted tableAt atDst (resultFacts atValue)
+  exact checked_direct_return_destination validated atDst (resultFacts atValue)
 
 end BeamcProofs.Opt.FullPassSound.Fold
