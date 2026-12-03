@@ -20,6 +20,24 @@ def PeepholePairedColumn (coordinates : PeepholeCoordinates run)
   column = block.instrs.val.length ∨
     ∃ first rest, (coordinates.chunks row)[column]? = some (first :: rest)
 
+/-- A zero-width chunk can only come from one of the production
+round-trip or projection rules. -/
+theorem PeepholeCoordinates.erased_source_opcode (coordinates : PeepholeCoordinates run)
+    {row : U32} {column : Nat} {block : ssa.SsaBlock}
+    (atRow : run.original.blocks.val[row.val]? = some block)
+    (empty : (coordinates.chunks row.val)[column]? = some []) :
+    ∃ instruction, block.instrs.val[column]? = some instruction ∧ PeepholeErasedOpcode instruction := by
+  classical
+  have geometry := coordinates.row atRow
+  by_cases scanned : row ∈ run.cfg.rpo.val
+  · obtain ⟨_, _, sites⟩ := geometry.visited row rfl scanned
+    obtain ⟨instruction, before, after, atSource, _, ran, leading, ending⟩ := (sites empty).origin
+    rw [List.append_nil, ← leading] at ending
+    exact ⟨instruction, atSource, peephole_instruction_erased ran ending⟩
+  · have unseen := geometry.unvisited (fun other same inRpo => scanned ((UScalar.eq_of_val_eq same) ▸ inRpo))
+    rw [unseen, List.getElem?_map] at empty
+    cases atSource : block.instrs.val[column]? <;> simp [atSource] at empty
+
 /-- Erased original operations form a finite silent prefix inside one
 actual production row. The target stays at the same relocated address. -/
 theorem PeepholeCoordinates.skip_empty (coordinates : PeepholeCoordinates run)

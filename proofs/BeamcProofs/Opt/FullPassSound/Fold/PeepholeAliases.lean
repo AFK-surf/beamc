@@ -180,6 +180,30 @@ theorem PeepholeExecution.resolved_denotation {input output fi initial final}
       exact fun _ value => value
   exact production_resolve_subst_defined meaning completed (production_apply_substitution run.applied).1
 
+/-- A typed production alias remains typed after padding and transitive
+resolution, including aliases that name freshly allocated slots. -/
+theorem PeepholeExecution.resolved_types {input output fi initial final}
+    (run : PeepholeExecution input output fi initial final)
+    (fits : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (bounded : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
+    (typed : ∀ (index : Nat) (representative : ssa.ValId), run.rawSubstitution.val[index]? = some representative →
+      run.updated.val_types.val[index]? = run.updated.val_types.val[representative.val]?) :
+    ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
+      run.updated.val_types.val[(replacementId run.resolved id).val]? := by
+  intro id
+  unfold replacementId
+  cases stored : run.resolved.val[id.val]? with
+  | none => rfl
+  | some representative =>
+    let meaning (i : Nat) : Option (Option ssa.ValType) := some run.updated.val_types.val[i]?
+    have unchanged := run.resolved_denotation meaning fits bounded
+      (fun index rep found value read => by
+        change some run.updated.val_types.val[rep.val]? = some value
+        rw [← typed index rep found]
+        exact read)
+      id.val representative stored run.updated.val_types.val[id.val]? rfl
+    exact (Option.some.inj unchanged).symm
+
 private theorem resolve_fixed_alias {aliases : Slice ssa.ValId} {value result : ssa.ValId}
     (fixed : replacementId aliases value = value)
     (run : opt.rewrite.resolve_subst_loop0_loop0 aliases aliases.len value 0#usize = ok result) :

@@ -6,6 +6,28 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open BeamcProofs.Ssa (bind_eq_ok push_ok)
 
+/-- These source opcodes contain the branches that can emit no instruction. -/
+def PeepholeErasedOpcode : ssa.SsaInstr → Prop
+  | .BoxI64 .. | .UnboxI64 .. | .TupleGet .. | .ConsHead .. | .ConsTail .. => True
+  | .Prim _ .FloatBox _ _ | .Prim _ .FloatUnbox _ _ | .Prim _ .FloatFromTerm _ _ => True
+  | _ => False
+
+private theorem erased_opcode_substitution {original rewritten : ssa.SsaInstr} {aliases : Slice ssa.ValId}
+    (substituted : opt.ir.instr_subst_uses original aliases = ok rewritten) :
+    PeepholeErasedOpcode rewritten → PeepholeErasedOpcode original := by
+  cases original <;>
+    simp only [opt.ir.instr_subst_uses, lift, alloc.vec.Vec.deref_mut, bind_ok, bind_eq_ok] at substituted
+  case' RecvWait timeout destination =>
+    cases timeout <;> simp only [bind_eq_ok] at substituted
+  all_goals
+    repeat' first
+      | obtain ⟨_, _, substituted⟩ := substituted
+      | change Std.bind (opt.ir.r_all _ aliases) _ = _ at substituted
+        rw [bind_eq_ok] at substituted
+    cases Result.ok_injective substituted
+    try exact id
+  case Prim => cases ‹ssa.PrimOp› <;> cases ‹Option ssa.BlockId› <;> exact id
+
 structure PeepholeInstructionFrame (before after : ssa.SsaFunction)
     (leading code : alloc.vec.Vec ssa.SsaInstr) : Prop where
   fields : { after with val_types := before.val_types } = before
@@ -67,15 +89,29 @@ private theorem choose_arithmetic_keeps_function {f : ssa.SsaFunction}
     obtain ⟨_, _, chosen⟩ := ran
     exact congrArg Prod.fst (Result.ok_injective chosen).symm
 
+attribute [local irreducible] Result.ok
+
+open Lean Meta Elab Tactic in
+local elab "expose_peephole_ok " equation:ident : tactic => withMainContext do
+  let proof ← getFVarId equation
+  let type ← proof.getType
+  let some lhs := type.getAppArgs[1]? | throwError "Expected a result equation"
+  let reduced ← whnf lhs
+  unless reduced.getAppFn.isConstOf ``Result.ok do throwError "Expected a successful result"
+  unless lhs == reduced do
+    let unfolded ← mkEq reduced type.getAppArgs[2]!
+    replaceMainGoal [← (← getMainGoal).replaceLocalDeclDefEq proof unfolded]
+
 set_option maxHeartbeats 3000000 in
 /-- Only a slot allocation changes the selected function during one call
 of the production peephole instruction rewriter. Its output always extends
 the instructions already emitted for the row. -/
-theorem peephole_instruction_frame {f g : ssa.SsaFunction} {facts learned : opt.facts.Facts}
+private theorem peephole_instruction_emission {f g : ssa.SsaFunction} {facts learned : opt.facts.Facts}
     {fi : Usize} {lit : Slice ssa.LitNode} {ins : ssa.SsaInstr}
     {origins recorded : opt.fold.PeepholeState} {before after : alloc.vec.Vec ssa.SsaInstr}
     (ran : opt.fold.peephole_instr f facts fi lit ins origins before = ok (g, learned, recorded, after)) :
-    PeepholeInstructionFrame f g before after := by
+    PeepholeInstructionFrame f g before after ∧
+      (before.val.length < after.val.length ∨ PeepholeErasedOpcode ins) := by
   unfold opt.fold.peephole_instr at ran
   rw [bind_eq_ok] at ran
   obtain ⟨rewritten, substituted, ran⟩ := ran
@@ -142,12 +178,53 @@ theorem peephole_instruction_frame {f g : ssa.SsaFunction} {facts learned : opt.
       exact PeepholeInstructionFrame.trans (by assumption) conversion
   cases keep
   · cases Result.ok_injective ran
-    exact frame
+    refine ⟨frame, .inr (erased_opcode_substitution substituted ?_)⟩
+    clear frame substituted
+    cases rewritten
+    case' Prim _ op _ exit =>
+      cases op
+      case' Cmp comparison => cases comparison <;> cases exit
+    all_goals
+      first
+      | exact True.intro
+      | exfalso
+    all_goals
+      repeat' first
+        | dsimp only at prepared
+        | (expose_peephole_ok prepared
+           have impossible : true = false := congrArg
+             (fun result : ssa.SsaFunction × opt.facts.Facts × ssa.SsaInstr × alloc.vec.Vec ssa.SsaInstr ×
+                alloc.vec.Vec ssa.ValId × alloc.vec.Vec opt.fold.Origin × Bool => result.2.2.2.2.2.2)
+             (Result.ok_injective prepared)
+           cases impossible)
+        | (change Std.bind _ _ = _ at prepared
+           rw [bind_eq_ok] at prepared
+           obtain ⟨value, _, prepared⟩ := prepared
+           try rcases value with ⟨a, b, c, d, e⟩)
   · change Std.bind (alloc.vec.Vec.push midCode opcode) (fun output =>
       ok (middle, midFacts, (⟨aliases, midOrigins⟩ : opt.fold.PeepholeState), output)) = _ at ran
     rw [bind_eq_ok] at ran
     obtain ⟨output, pushed, ran⟩ := ran
     cases Result.ok_injective ran
-    exact frame.trans (peephole_push_frame pushed)
+    refine ⟨frame.trans (peephole_push_frame pushed), .inl ?_⟩
+    rw [push_ok _ _ _ pushed, List.length_append, List.length_singleton]
+    exact Nat.lt_succ_of_le frame.instructions.length_le
+
+theorem peephole_instruction_frame {f g : ssa.SsaFunction} {facts learned : opt.facts.Facts}
+    {fi : Usize} {lit : Slice ssa.LitNode} {ins : ssa.SsaInstr}
+    {origins recorded : opt.fold.PeepholeState} {before after : alloc.vec.Vec ssa.SsaInstr}
+    (ran : opt.fold.peephole_instr f facts fi lit ins origins before = ok (g, learned, recorded, after)) :
+    PeepholeInstructionFrame f g before after :=
+  (peephole_instruction_emission ran).1
+
+theorem peephole_instruction_erased {f g : ssa.SsaFunction} {facts learned : opt.facts.Facts}
+    {fi : Usize} {lit : Slice ssa.LitNode} {ins : ssa.SsaInstr}
+    {origins recorded : opt.fold.PeepholeState} {before after : alloc.vec.Vec ssa.SsaInstr}
+    (ran : opt.fold.peephole_instr f facts fi lit ins origins before = ok (g, learned, recorded, after))
+    (empty : after.val = before.val) : PeepholeErasedOpcode ins := by
+  rcases (peephole_instruction_emission ran).2 with grew | erasable
+  · rw [empty] at grew
+    exact (Nat.lt_irrefl _ grew).elim
+  · exact erasable
 
 end BeamcProofs.Opt.FullPassSound.Fold

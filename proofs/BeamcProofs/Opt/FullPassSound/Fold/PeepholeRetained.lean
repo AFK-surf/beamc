@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeLinked
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeRegisterScope
 import BeamcProofs.Opt.FullPassSound.Licm.LowerOperations
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -112,10 +113,9 @@ theorem LinkedPeephole.retained_instruction (linked : LinkedPeephole run coordin
     (piece : (coordinates.chunks row)[column]? = some [staged])
     (scan : opt.ir.instr_subst_uses instruction snapshot = ok staged)
     (types : ∀ id ∈ referenceTypeReads instruction, id.val < run.original.val_types.val.length)
-    (scanTypes : ∀ {a b}, opt.ir.r a snapshot = ok b →
-      run.updated.val_types.val[a.val]? = run.updated.val_types.val[b.val]?)
-    (finalTypes : ∀ {a b}, opt.ir.r a run.resolved = ok b →
-      run.updated.val_types.val[a.val]? = run.updated.val_types.val[b.val]?) :
+    (typed : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
+      run.updated.val_types.val[(replacementId run.resolved id).val]?)
+    (aliases : SnapshotResolves run.resolved (some snapshot)) :
     ∃ old,
       (source.blocks run.original.mod_atom.val)[blockPc run.original run.replacement.referenceBase row + column]? =
         some old ∧
@@ -126,8 +126,12 @@ theorem LinkedPeephole.retained_instruction (linked : LinkedPeephole run coordin
   obtain ⟨old, oldAt, lowered⟩ := linked.original.instruction_at found atSource
   obtain ⟨rewritten, compiled, rewrite, newAt, decoded⟩ :=
     linked.emitted_reference_code found piece (show [staged][0]? = some staged from rfl)
+  have finalTypes {a b : ssa.ValId} (read : opt.ir.r a run.resolved = ok b) :
+      run.updated.val_types.val[a.val]? = run.updated.val_types.val[b.val]? := by
+    rw [production_operand_replacement read]
+    exact typed a
   rw [← linked.updatedLink, lower_instruction_substitution rewrite finalTypes,
-    lower_instruction_substitution scan scanTypes, linked.lower_retained types lowered] at decoded
+    lower_instruction_substitution scan (aliases.preserves_types typed), linked.lower_retained types lowered] at decoded
   simp only [Option.map_some, rewriteBlock_comp, Function.comp_id, Function.id_comp] at decoded
   have moduleEq := congrArg (fun atom : U32 => atom.val) linked.linked.moduleAtom
   rw [moduleEq, Nat.add_zero, ← coordinates.address found (List.getElem?_eq_some_iff.mp atSource).1.le] at newAt

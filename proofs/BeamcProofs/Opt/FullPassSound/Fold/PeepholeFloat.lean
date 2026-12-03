@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeSweep
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeLinked
 import BeamcProofs.Opt.FullPassSound.Fold.ReferenceRules
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeIntegerErasure
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -58,6 +59,102 @@ theorem peephole_float_roundtrip {unbox : Bool} {lits : Slice ssa.LitNode}
     cases Result.ok_injective emitted
     cases Result.ok_injective body
     exact finish rules result
+
+/-- A float conversion emits nothing only in the actual alias branch.
+The recorded origin and the updated substitution come from that branch. -/
+theorem peephole_erased_float_origin {unbox : Bool} {lits : Slice ssa.LitNode}
+    {fi : Usize} {f f' : ssa.SsaFunction} {facts facts' : opt.facts.Facts}
+    {state state' : opt.fold.PeepholeState} {out out' : alloc.vec.Vec ssa.SsaInstr}
+    {dsts args rewritten : alloc.vec.Vec ssa.ValId} {fail : Option ssa.BlockId}
+    (remap : opt.ir.instr_subst_uses (.Prim dsts (floatRoundTripOp unbox) args fail) state.subst.deref =
+      ok (.Prim dsts (floatRoundTripOp unbox) rewritten fail))
+    (ran : opt.fold.peephole_instr f facts fi lits (.Prim dsts (floatRoundTripOp unbox) args fail) state out =
+      ok (f', facts', state', out'))
+    (empty : out'.val = out.val) :
+    (unbox = false → fail = none) ∧ dsts.len = 1#usize ∧ rewritten.len = 1#usize ∧
+    ∃ dst src original,
+      dsts.val[0]? = some dst ∧ rewritten.val[0]? = some src ∧
+      opt.fold.origin state.origins.deref src = ok (floatRoundTripOrigin unbox original) ∧
+      opt.fold.subst_set state.subst dst original = ok state'.subst := by
+  have emitted {opcode : ssa.SsaInstr} {subst : alloc.vec.Vec ssa.ValId}
+      {origins : alloc.vec.Vec opt.fold.Origin}
+      (finishes : (do
+        let next ← alloc.vec.Vec.push out opcode
+        ok (f, facts, (⟨subst, origins⟩ : opt.fold.PeepholeState), next)) = ok (f', facts', state', out')) : False := by
+    rw [bind_eq_ok] at finishes
+    obtain ⟨next, pushed, result⟩ := finishes
+    cases Result.ok_injective result
+    rw [push_ok _ _ _ pushed] at empty
+    have lengths := congrArg List.length empty
+    simp at lengths
+  simp only [opt.fold.peephole_instr, remap, bind_ok, bind_eq_ok] at ran
+  obtain ⟨⟨fn, fx, instruction, output, subst, origins, keep⟩, choices, finishes⟩ := ran
+  cases unbox
+  · simp only [floatRoundTripOp, floatRoundTripOrigin, Bool.false_eq_true, ↓reduceIte] at choices ⊢
+    cases fail
+    · simp only [bind_eq_ok] at choices
+      obtain ⟨⟨nextSubst, nextOrigins, retain⟩, branch, formed⟩ := choices
+      cases Result.ok_injective formed
+      split at branch
+      swap
+      · cases Result.ok_injective branch
+        exact (emitted finishes).elim
+      rename_i oneDst
+      split at branch
+      swap
+      · cases Result.ok_injective branch
+        exact (emitted finishes).elim
+      rename_i oneArg
+      rw [bind_eq_ok] at branch
+      obtain ⟨dst, readDst, branch⟩ := branch
+      rw [bind_eq_ok] at branch
+      obtain ⟨src, readSrc, branch⟩ := branch
+      rw [bind_eq_ok] at branch
+      obtain ⟨origin, readOrigin, branch⟩ := branch
+      cases origin
+      all_goals rw [bind_eq_ok] at branch
+      all_goals obtain ⟨update, written, branch⟩ := branch
+      all_goals cases Result.ok_injective branch
+      all_goals first
+        | exact (emitted finishes).elim
+        | (cases Result.ok_injective finishes
+           exact ⟨fun _ => rfl, oneDst, oneArg, dst, src, _, vector_index.mp readDst,
+             vector_index.mp readSrc, readOrigin, written⟩)
+    · simp only [bind_ok] at choices
+      cases Result.ok_injective choices
+      exact (emitted finishes).elim
+  · simp only [floatRoundTripOp, floatRoundTripOrigin, ite_true] at choices ⊢
+    rw [bind_eq_ok] at choices
+    obtain ⟨⟨nextOpcode, nextSubst, nextOrigins, retain⟩, branch, formed⟩ := choices
+    cases Result.ok_injective formed
+    split at branch
+    swap
+    · cases Result.ok_injective branch
+      exact (emitted finishes).elim
+    rename_i oneDst
+    split at branch
+    swap
+    · cases Result.ok_injective branch
+      exact (emitted finishes).elim
+    rename_i oneArg
+    rw [bind_eq_ok] at branch
+    obtain ⟨dst, readDst, branch⟩ := branch
+    rw [bind_eq_ok] at branch
+    obtain ⟨src, readSrc, branch⟩ := branch
+    rw [bind_eq_ok] at branch
+    obtain ⟨origin, readOrigin, branch⟩ := branch
+    cases origin
+    case FloatLit bits =>
+      cases Result.ok_injective branch
+      exact (emitted finishes).elim
+    all_goals rw [bind_eq_ok] at branch
+    all_goals obtain ⟨update, written, branch⟩ := branch
+    all_goals cases Result.ok_injective branch
+    all_goals first
+      | exact (emitted finishes).elim
+      | (cases Result.ok_injective finishes
+         exact ⟨fun impossible => Bool.noConfusion impossible, oneDst, oneArg, dst, src, _,
+           vector_index.mp readDst, vector_index.mp readSrc, readOrigin, written⟩)
 
 /-- A real float literal recognized by the production origin table
 replaces the unbox with a constant at the original slot. -/
@@ -198,5 +295,99 @@ theorem LinkedPeephole.float_literal_steps
     rfl
   · rw [FullSsa.step, targetMod, targetPosition, atTarget]
     rfl
+
+private def floatConversionValue (unbox : Bool) (bits : UInt64) : FullVal :=
+  if unbox then .f64 bits else .floatBits bits
+
+/-- A successful float alias branch replays the source conversion and
+keeps the target frame at the instruction following the erased chunk. -/
+theorem PairedPeephole.erase_float_conversion
+    {linked : LinkedPeephole run coordinates source target external} {runtime : Runtime World}
+    {before compared : State World} (paired : PairedPeephole linked runtime before compared)
+    {process : Process World} {entryArgs : List FullVal}
+    (history : Gvn.ReferenceRun linked.original.cfg runtime source process entryArgs before.stack before)
+    {row : U32} {column : Nat} {block : ssa.SsaBlock} {unbox : Bool}
+    {dsts args : alloc.vec.Vec ssa.ValId} {fail : Option ssa.BlockId}
+    (fits : run.original.blocks.val.length < 2 ^ 32)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (instructionAt : block.instrs.val[column]? = some (.Prim dsts (floatRoundTripOp unbox) args fail))
+    (piece : (coordinates.chunks row.val)[column]? = some [])
+    (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
+    (originValue : ∀ {scanned updated : PeepholeRowState} {dst src used original : ssa.ValId}
+      {rewritten : alloc.vec.Vec ssa.ValId},
+      opt.fold.peephole_instr scanned.fn scanned.facts fi input.literals.deref
+        (.Prim dsts (floatRoundTripOp unbox) args fail) scanned.origins scanned.output =
+          ok (updated.fn, updated.facts, updated.origins, updated.output) →
+      opt.ir.instr_subst_uses (.Prim dsts (floatRoundTripOp unbox) args fail) scanned.origins.subst.deref =
+        ok (.Prim dsts (floatRoundTripOp unbox) rewritten fail) →
+      dsts.val = [dst] → args.val = [src] → rewritten.val = [used] →
+      linked.OriginInstruction row scanned.output.val.length used (floatRoundTripOrigin unbox original) →
+      opt.fold.subst_set scanned.origins.subst dst original = ok updated.origins.subst →
+      Gvn.replacementId run.resolved dst ≠ dst ∧
+      ∃ bits, (operand linked.original.entry.params.val src).read before.frame.regs =
+        some (floatConversionValue (!unbox) bits) ∧
+        compared.frame.regs (slot linked.original.entry.params.val (Gvn.replacementId run.resolved dst)) =
+          some (floatConversionValue unbox bits)) :
+    ∃ after, step runtime source before = .next [] after ∧
+      after.currentModule = before.currentModule ∧ after.frame.point.pc = before.frame.point.pc + 1 ∧
+      PairedPeephole linked runtime after compared := by
+  obtain ⟨_, entry, scanned⟩ := linked.visited_chunk history fits rowAt
+    (List.getElem?_eq_some_iff.mp instructionAt).1.le piece pc
+  obtain ⟨old, cursor, updated, readAt, visited, rewrite, prefixAt, suffixAt⟩ := scanned.origin
+  cases Option.some.inj (readAt.symm.trans instructionAt)
+  have remapResult := rewrite
+  unfold opt.fold.peephole_instr at remapResult
+  rw [bind_eq_ok] at remapResult
+  obtain ⟨instruction, substituted, _⟩ := remapResult
+  have argumentRewrite := substituted
+  simp only [opt.ir.instr_subst_uses, alloc.vec.Vec.deref_mut, lift, bind_ok] at argumentRewrite
+  change Std.bind (opt.ir.r_all args.slice cursor.origins.subst.deref) _ = _ at argumentRewrite
+  rw [bind_eq_ok] at argumentRewrite
+  obtain ⟨rewrittenSlice, argsRun, finished⟩ := argumentRewrite
+  cases Result.ok_injective finished
+  rw [List.append_nil, ← prefixAt] at suffixAt
+  obtain ⟨_, oneDst, oneRewritten, dst, used, original, dstAt, usedAt, read, assigned⟩ :=
+    peephole_erased_float_origin substituted rewrite suffixAt
+  have widths := congrArg List.length (Gvn.production_operand_list_substitution_values
+    (fun _ => ()) (fun _ _ _ => rfl) argsRun)
+  simp only [List.length_map] at widths
+  have widthRewritten : rewrittenSlice.val.length = 1 := congrArg UScalar.val oneRewritten
+  obtain ⟨src, argsAre⟩ := List.length_eq_one_iff.mp (widths.symm.trans widthRewritten)
+  change args.val = [src] at argsAre
+  have onlyDst : dsts.val = [dst] := by
+    obtain ⟨entryId, singleton⟩ := List.length_eq_one_iff.mp (congrArg UScalar.val oneDst : dsts.val.length = 1)
+    rw [singleton] at dstAt
+    cases Option.some.inj dstAt
+    exact singleton
+  have onlyRewritten : rewrittenSlice.val = [used] := by
+    obtain ⟨entryId, singleton⟩ := List.length_eq_one_iff.mp widthRewritten
+    change rewrittenSlice.val[0]? = some used at usedAt
+    rw [singleton] at usedAt
+    cases Option.some.inj usedAt
+    exact singleton
+  have recorded := linked.origin_instruction rowAt entry visited prefixAt read (by cases unbox <;> simp [floatRoundTripOrigin])
+  obtain ⟨removed, bits, operandRead, saved⟩ := originValue rewrite substituted onlyDst argsAre onlyRewritten recorded assigned
+  obtain ⟨actual, atCode, lowered⟩ := linked.original.instruction_at rowAt instructionAt
+  let op : Prim := if unbox then .floatUnbox else .floatBox
+  have loweredShape : ∃ exit, actual = .prim ⟨op, [operand linked.original.entry.params.val src],
+      [slot linked.original.entry.params.val dst], exit⟩ := by
+    cases unbox <;> simp only [floatRoundTripOp, CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
+    all_goals
+      obtain ⟨primitive, decoded, next⟩ := Option.bind_eq_some_iff.mp lowered
+      cases Option.some.inj decoded
+      obtain ⟨exit, _, code⟩ := Option.bind_eq_some_iff.mp next
+      rw [argsAre, onlyDst, List.map_singleton, List.map_singleton] at code
+      exact ⟨exit, (Option.some.inj code).symm⟩
+  obtain ⟨exit, exactCode⟩ := loweredShape
+  let body : PrimBlock := ⟨op, [operand linked.original.entry.params.val src],
+    [slot linked.original.entry.params.val dst], exit⟩
+  have moduleAt : before.currentModule = run.original.mod_atom.val := history.functionRun.inModule
+  have loaded : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.prim body) := by
+    rw [moduleAt, pc, atCode, exactCode]
+  have destinations : Gvn.verifierDestinations (.Prim dsts (floatRoundTripOp unbox) args fail) = [dst] := by
+    exact onlyDst
+  refine paired.erase_primitive fits moduleAt rowAt instructionAt destinations piece pc loaded
+    (args := [floatConversionValue (!unbox) bits]) (by simp [body, operandRead]) ?_ rfl removed saved
+  cases unbox <;> rfl
 
 end BeamcProofs.Opt.FullPassSound.Fold

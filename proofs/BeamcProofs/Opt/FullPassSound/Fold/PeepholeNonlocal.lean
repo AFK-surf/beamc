@@ -26,10 +26,8 @@ theorem LinkedPeephole.retained_call_steps
     (piece : (coordinates.chunks row)[column]? = some [staged])
     (scan : opt.ir.instr_subst_uses instruction snapshot = ok staged)
     (types : ∀ id ∈ referenceTypeReads instruction, id.val < run.original.val_types.val.length)
-    (scanTypes : ∀ {a b}, opt.ir.r a snapshot = ok b →
-      run.updated.val_types.val[a.val]? = run.updated.val_types.val[b.val]?)
-    (finalTypes : ∀ {a b}, opt.ir.r a run.resolved = ok b →
-      run.updated.val_types.val[a.val]? = run.updated.val_types.val[b.val]?)
+    (typedAliases : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
+      run.updated.val_types.val[(replacementId run.resolved id).val]?)
     (lowered : instr run.original run.replacement.referenceBase linked.original.entry.params.val
       instruction linked.original.link = some (.control term))
     (call : controlCallMode term = some mode)
@@ -46,7 +44,7 @@ theorem LinkedPeephole.retained_call_steps
     (afterCall : CallPost coordinates.layout omitted masks maskAt (ReferenceEntry input) mode s t post)
     (afterReturn : ∀ values, MatchedMachineResult post (returnValues s values) (returnValues t values)) :
     MatchedMachineResult post (step runtime source s) (step runtime target t) := by
-  obtain ⟨actual, loaded, moved⟩ := linked.retained_instruction rowAt instructionAt piece scan types scanTypes finalTypes
+  obtain ⟨actual, loaded, moved⟩ := linked.retained_instruction rowAt instructionAt piece scan types typedAliases aliases
   obtain ⟨old, oldAt, compiled⟩ := linked.original.instruction_at rowAt instructionAt
   have exactOld := Option.some.inj (compiled.symm.trans lowered)
   have exactActual := (Option.some.inj (loaded.symm.trans oldAt)).trans exactOld

@@ -88,6 +88,17 @@ def SnapshotResolves (resolved : Slice ssa.ValId) (snapshot : Option (Slice ssa.
   ∀ aliases, snapshot = some aliases → ∀ id,
     replacementId resolved (replacementId aliases id) = replacementId resolved id
 
+/-- Type preservation for the completed table also gives preservation
+at an earlier operand substitution with the same final representatives. -/
+theorem SnapshotResolves.preserves_types {snapshot resolved : Slice ssa.ValId} {f : ssa.SsaFunction}
+    (resolves : SnapshotResolves resolved (some snapshot))
+    (typed : ∀ id : ssa.ValId, f.val_types.val[id.val]? = f.val_types.val[(replacementId resolved id).val]?)
+    {a b : ssa.ValId} (read : opt.ir.r a snapshot = .ok b) :
+    f.val_types.val[a.val]? = f.val_types.val[b.val]? := by
+  have replaced := production_operand_replacement read
+  subst b
+  rw [typed a, typed (replacementId snapshot a), resolves snapshot rfl a]
+
 theorem snapshot_resolves_of_preserved_aliases {snapshot resolved : Slice ssa.ValId}
     (preserved : ∀ (id representative : ssa.ValId), snapshot.val[id.val]? = some representative →
       id ≠ representative → resolved.val[id.val]? = some representative)
