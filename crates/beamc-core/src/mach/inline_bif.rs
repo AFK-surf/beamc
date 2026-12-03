@@ -1,7 +1,8 @@
 //! Local machine selection of BIFs whose operands admit an exact inline path.
 
-use super::hot_path::boxed_word_offset;
+use super::hot_path::{boxed_word_offset, call_scratch};
 use super::*;
+use crate::abi::{SMALL_SHIFT, TAG_SMALL, TAG_SMALL_MASK};
 use crate::abi_names::{direct_bif, native_thunk::NativeThunk};
 use crate::abi_names::nif::{module_bit, NIF_MODULES_PTR};
 use crate::abi_names::term_layout::{
@@ -11,6 +12,7 @@ use crate::abi_names::term_layout::{
 enum InlineCall {
     MapSize,
     BinaryPart,
+    Element,
 }
 
 fn inline_call(s: &Sel, module: u32, function: u32, arity: usize) -> Option<InlineCall> {
@@ -19,6 +21,7 @@ fn inline_call(s: &Sel, module: u32, function: u32, arity: usize) -> Option<Inli
     match (module.as_str(), function.as_str(), arity) {
         ("erlang", "map_size", 1) => Some(InlineCall::MapSize),
         ("erlang", "binary_part", 3) => Some(InlineCall::BinaryPart),
+        ("erlang", "element", 2) => Some(InlineCall::Element),
         _ => None,
     }
 }
@@ -57,6 +60,7 @@ pub(super) fn sel_call_bif(
     match bif {
         InlineCall::MapSize => sel_map_size(s, dst, args[0], module, slow)?,
         InlineCall::BinaryPart => super::binary_part::select(s, dst, args, module, slow)?,
+        InlineCall::Element => sel_element(s, dst, args, module, slow)?,
     }
     emit(s, MachOp::Label(done));
     let was_cold = s.in_cold;
@@ -174,4 +178,112 @@ fn sel_map_size(s: &mut Sel, dst: ValId, arg: ValId, module: u32, slow: u32) -> 
     // Preserve the one reduction charged by the ordinary BIF invocation.
     emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
     put(s, dst, t)
+}
+
+fn sel_element(
+    s: &mut Sel,
+    dst: ValId,
+    args: &[ValId],
+    module: u32,
+    slow: u32,
+) -> Result<(), CompileError> {
+    let s0 = s.ri.s0;
+    let s1 = s.ri.s1;
+    // Keep the resolver safepoint reachable in allocation-free loops.
+    emit(s, MachOp::Load { dst: s0, base: s.ri.ctx, off: CTX_OFF_HEAP_LIMIT });
+    emit(s, MachOp::CmpRR { a: s0, b: s.ri.heap });
+    emit(s, MachOp::Jcc { cond: Cond::Eq, label: slow });
+    check_nif_override(s, module, s0, slow);
+
+    // Compact constant-index fast path when `1 <= k <= 32` (single `ldur` on AArch64).
+    if let Some(raw) = s.plan.consts[args[0].0 as usize] {
+        if raw & TAG_SMALL_MASK == TAG_SMALL {
+            let val = (raw as i64) >> SMALL_SHIFT;
+            if (1..=32).contains(&val) {
+                let k = val as usize;
+                let t = get(s, args[1], s1)?;
+                boxed_subtag_check(s, t, s0, HDR_TUPLE, slow);
+                emit(
+                    s,
+                    MachOp::Load {
+                        dst: s0,
+                        base: t,
+                        off: boxed_word_offset(0),
+                    },
+                );
+                emit(
+                    s,
+                    MachOp::CmpRI {
+                        a: s0,
+                        imm: make_header(HDR_TUPLE, k as u64) as i32,
+                    },
+                );
+                emit(s, MachOp::Jcc { cond: Cond::Ult, label: slow });
+                let d = dst_reg(s, dst, s0)?;
+                emit(
+                    s,
+                    MachOp::Load {
+                        dst: d,
+                        base: t,
+                        off: boxed_word_offset(k),
+                    },
+                );
+                emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
+                return put(s, dst, d);
+            }
+        }
+    }
+
+    // Dynamic small-integer index fast path.
+    let t = get(s, args[1], s1)?;
+    let i = match vloc(s, args[0])? {
+        MLoc::Reg(r) => r,
+        _ => {
+            let spare = if t != s1 {
+                Ok(s1)
+            } else {
+                call_scratch(s, args, &[])
+            };
+            let Ok(spare) = spare else {
+                emit(s, MachOp::Jmp { label: slow });
+                return Ok(());
+            };
+            get_into(s, args[0], spare)?;
+            spare
+        }
+    };
+    tag_check(s, i, s0, TAG_SMALL_MASK as i32, TAG_SMALL as i32, slow);
+    boxed_subtag_check(s, t, s0, HDR_TUPLE, slow);
+    // `1 <= i`: `16i + 15 >= 31` (signed).
+    emit(s, MachOp::CmpRI { a: i, imm: 31 });
+    emit(s, MachOp::Jcc { cond: Cond::Lt, label: slow });
+    // `i <= arity`: `16i + 15 < 16 * arity + 31` (`header >> 2 == 16 * arity`).
+    emit(
+        s,
+        MachOp::Load {
+            dst: s0,
+            base: t,
+            off: boxed_word_offset(0),
+        },
+    );
+    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: s0, amt: 2 });
+    emit(s, MachOp::AluRI { op: AluOp::Add, dst: s0, imm: 31 });
+    emit(s, MachOp::CmpRR { a: i, b: s0 });
+    emit(s, MachOp::Jcc { cond: Cond::Uge, label: slow });
+    // Element `i` is at `(t - 2) + 8i` = `t + ((16i + 15) >> 1) - 9`.
+    emit(s, MachOp::MovRR { dst: s0, src: i });
+    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: s0, amt: 1 });
+    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s0, imm: 9 });
+    let d = dst_reg(s, dst, s0)?;
+    emit(
+        s,
+        MachOp::LoadIdx {
+            dst: d,
+            base: t,
+            index: s0,
+            size: 8,
+        },
+    );
+    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s.ri.reds, imm: 1 });
+    put(s, dst, d)
 }
