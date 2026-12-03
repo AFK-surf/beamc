@@ -11,6 +11,7 @@ use super::{enc_err, patch_u32, FuncFixup, RelocKind, Relocation};
 use crate::CompileError;
 
 pub(super) mod cold_copies;
+pub(super) mod x64_setup;
 pub(super) mod x86_relax;
 pub(super) mod a64_setup;
 pub(super) mod a64_relax;

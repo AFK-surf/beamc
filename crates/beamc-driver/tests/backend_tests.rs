@@ -1666,6 +1666,28 @@ fn real_fixtures_compile_for_all_targets() {
 }
 
 #[test]
+fn elf_text_padding_preserves_encoded_bytes() {
+    for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+        let prog = compile(target);
+        let obj = write_object(&prog).unwrap();
+        let text = obj_elf::read_section(&obj, ".text").unwrap();
+        let read_u64 = |at| u64::from_le_bytes(obj[at..at + 8].try_into().unwrap());
+        let text_header = read_u64(40) as usize + 64;
+        assert_eq!(read_u64(text_header + 48), 64);
+        assert_eq!(read_u64(text_header + 24) % 64, 0);
+        assert_eq!(text.len(), prog.text.len().next_multiple_of(64));
+        assert_eq!(&text[..prog.text.len()], &prog.text);
+        let tail = &text[prog.text.len()..];
+        if target == Target::LinuxX86_64 {
+            assert!(tail.iter().all(|&byte| byte == 0x90));
+        } else {
+            assert_eq!(tail.len() % 4, 0);
+            assert!(tail.as_chunks::<4>().0.iter().all(|&word| word == a64::NOP.to_le_bytes()));
+        }
+    }
+}
+
+#[test]
 fn elf_x86_64_readelf_and_objdump() {
     if !have("readelf") || !have("objdump") {
         eprintln!("skipping: binutils missing");
@@ -2191,7 +2213,16 @@ fn macho_arm64_object_structure() {
         names,
         vec!["__TEXT,__text", "__TEXT,__const", "__DATA,__const"]
     );
-    assert_eq!(m.sections[0].3 as usize, prog.text.len());
+    let (_, _, addr, size, offset, align) = m.sections[0];
+    assert_eq!(size as usize, prog.text.len().next_multiple_of(64));
+    assert_eq!(align, 6);
+    assert_eq!(addr % 64, 0);
+    assert_eq!(offset % 64, 0);
+    let text = &obj[offset as usize..offset as usize + size as usize];
+    assert_eq!(&text[..prog.text.len()], &prog.text);
+    let tail = &text[prog.text.len()..];
+    assert_eq!(tail.len() % 4, 0);
+    assert!(tail.as_chunks::<4>().0.iter().all(|&word| word == a64::NOP.to_le_bytes()));
     assert!(
         m.symbols.iter().all(|s| s.0.starts_with('_')),
         "Darwin symbols need a leading underscore"

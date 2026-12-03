@@ -755,6 +755,13 @@ pub fn emit_ops(
     }
 }
 
+pub(in crate::encode) fn emit_primitive_id(
+    e: &mut X86Emitter, fixups: &mut Vec<super::PrimFixup>, dst: u8, local: u32,
+) {
+    e.mov_ri(dst, 0);
+    fixups.push(super::PrimFixup { pos: e.buf.len() as u32 - 4, local });
+}
+
 fn encode_function(
     p: &mut Prog,
     prog: &PhysMachProgram,
@@ -781,11 +788,15 @@ fn encode_function(
         &mut p.e, &mut st, f, 0, emit_op, x86_grow_stack,
         |e: &mut X86Emitter, st: &mut OpsState, ops: &[MachOp], i| {
             if let MachOp::PrimDesc { dst, local } = ops[i] {
-                e.mov_ri(dst, 0);
-                p.prim_fixups.push(super::PrimFixup { pos: e.buf.len() as u32 - 4, local });
+                emit_primitive_id(e, &mut p.prim_fixups, dst, local);
                 1
             } else {
-                copies.emit(e, &mut st.sp_pcs, ops, i)
+                let consumed = copies.emit(e, &mut st.sp_pcs, ops, i);
+                if consumed == 0 {
+                    copies.emit_cold_setup(e, &mut p.prim_fixups, &mut st.sp_pcs, &ops[i..])
+                } else {
+                    consumed
+                }
             }
         }
     );
@@ -1049,6 +1060,7 @@ pub(super) fn assemble_code_with_entries(
     }
     let xret = encode_xret(&mut p);
     super::native::cold_copies::resolve(&mut p.e, &mut p.relocs)?;
+    super::native::x64_setup::resolve(&mut p.e, &mut p.relocs)?;
     let mut bad = false;
     i = 0;
     while i < p.func_fixups.len() {

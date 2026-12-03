@@ -12,6 +12,9 @@ use beamc_core::Target;
 pub const EM_X86_64: u16 = 62;
 pub const EM_AARCH64: u16 = 183;
 
+pub(crate) const TEXT_ALIGN_LOG2: u32 = 6;
+pub(crate) const TEXT_ALIGN: usize = 1 << TEXT_ALIGN_LOG2;
+
 pub const R_X86_64_64: u32 = 1;
 pub const R_X86_64_PC32: u32 = 2;
 pub const R_X86_64_PLT32: u32 = 4;
@@ -102,6 +105,23 @@ fn align(buf: &mut Vec<u8>, a: usize) {
     while !buf.len().is_multiple_of(a) {
         buf.push(0);
     }
+}
+
+/// Keep the start and end of the compiled text at a fixed cache-line phase
+/// so its length does not change the phase of following linked input sections.
+pub(crate) fn pad_native_text(out: &mut Vec<u8>, text_len: usize, target: Target) -> Result<(), String> {
+    let pad = text_len.next_multiple_of(TEXT_ALIGN) - text_len;
+    if target == Target::LinuxX86_64 {
+        out.resize(out.len() + pad, 0x90);
+    } else {
+        if !text_len.is_multiple_of(4) {
+            return Err("AArch64 text length is not instruction-aligned".into());
+        }
+        for _ in 0..pad / 4 {
+            out.extend_from_slice(&beamc_core::encode::aarch64::NOP.to_le_bytes());
+        }
+    }
+    Ok(())
 }
 
 fn u16le(b: &mut Vec<u8>, v: u16) {
@@ -329,9 +349,11 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
         + 64;
     let mut out = Vec::with_capacity(cap);
     out.resize(64, 0u8);
-    align(&mut out, 16);
+    align(&mut out, TEXT_ALIGN);
     let off_text = out.len();
     out.extend_from_slice(&p.text);
+    pad_native_text(&mut out, p.text.len(), p.target)?;
+    let text_len = out.len() - off_text;
     align(&mut out, 8);
     let off_rodata = out.len();
     LiteralStream::write_rodata(stream, pcln, &p.rodata, &mut out);
@@ -360,10 +382,10 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
         SHT_PROGBITS,
         SHF_ALLOC | SHF_EXECINSTR,
         off_text as u64,
-        p.text.len() as u64,
+        text_len as u64,
         0,
         0,
-        16,
+        TEXT_ALIGN as u64,
         0,
     );
     shdr(
