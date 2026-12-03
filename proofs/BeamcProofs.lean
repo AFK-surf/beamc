@@ -84,4 +84,6 @@ import BeamcProofs.Opt.Extracted.UnrollSimulation
 import BeamcProofs.Opt.Extracted.InlineRefinement
 import BeamcProofs.Opt.Extracted.SpecretRewrite
 import BeamcProofs.Opt.Extracted.SpecretRefinement
+import BeamcProofs.Opt.Extracted.SroaProjection
+import BeamcProofs.Opt.Extracted.SroaRefinement
 import BeamcProofs.Opt.FullPassSound
