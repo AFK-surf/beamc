@@ -11,6 +11,28 @@ open Spec FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (operand slot)
 open FactsCheckProofs (getP)
 
+theorem reference_entry_parameter {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {code : ReferenceFunctionCode program f base} {id : ssa.ValId}
+    (scope : ReferenceValueInScope code id base) : id ∈ code.entry.params.val := by
+  obtain ⟨writer, defined, dominates⟩ := scope
+  have atBase := dominates.resolve_right (fun noPath => noPath .refl)
+  subst writer
+  obtain ⟨row, offset, block, dsts, atRow, location, member, pc⟩ := defined
+  cases row with
+  | zero =>
+    have entryAt : f.blocks.val[0]? = some code.entry := by
+      simpa only [List.head?_eq_getElem?] using code.entryRead
+    cases Option.some.inj (atRow.symm.trans entryAt)
+    have zero : offset = 0 := by simp [CoreToFullSsa.blockPc] at pc; omega
+    subst offset
+    change some code.entry.params.val = some dsts at location
+    exact (Option.some.inj location).symm ▸ member
+  | succ row =>
+    have later := CoreToFullSsa.blockPc_pos (f := f) (base := base) (Nat.succ_pos row)
+      (Nat.le_of_lt (List.getElem?_eq_some_iff.mp atRow).1)
+    change base < CoreToFullSsa.blockPc f base (row + 1) at later
+    omega
+
 theorem ScopedFacts.initial {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {code : ReferenceFunctionCode program f base} {values : Slice witness.ValFact}
     {args : List FullVal} (count : args.length = code.entry.params.val.length)
@@ -92,17 +114,15 @@ theorem ScopedFacts.enter_declared_export
     (named : (CoreToFullSsa.programLink core).exportId m n a = some id)
     (atFunction : core.functions.val[id.val]? = some f)
     {table : alloc.vec.Vec witness.ValFact} (stored : facts.vals.val[id.val]? = some table)
-    {args : List FullVal} (count : args.length = code.entry.params.val.length) (process : Process World) :
+    {args : List FullVal} (process : Process World) :
     ScopedFacts code table.deref base (State.initial ⟨f.mod_atom.val, base⟩ process args).frame.regs := by
   obtain ⟨_, _, _, declaredId, declared, _, _, _, selected⟩ :=
     fold_linked_export_declared built closed resolved
   cases Option.some.inj (selected.symm.trans named)
   have atEntry := code.entryRead
   rw [List.head?_eq_getElem?] at atEntry
-  refine fun {_ _} scope read =>
-    ScopedFacts.initial (values := table.deref) count ?_ process scope read
-  intro _ parameter _ atParam _
-  have claim := claims declared atFunction atEntry parameter (List.mem_of_getElem? atParam)
+  intro parameter value scope _
+  have claim := claims declared atFunction atEntry parameter (reference_entry_parameter scope)
   simp only [FactsCheckProofs.valsOf, stored, Option.map_some, Option.getD_some] at claim
   rw [BeamcProofs.Ssa.deref_val, claim]
   trivial

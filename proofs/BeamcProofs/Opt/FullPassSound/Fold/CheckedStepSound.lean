@@ -200,7 +200,12 @@ theorem ScopedFacts.commit_checked_instruction
     (checked : LocalDefinitionFacts f core.literals.deref table.deref returnRows.deref opcode)
     (domain : ReferenceTransferInput code runtime fi core)
     (builtins : BifDestinationFacts code runtime fi)
-    (returns : CallDestinationFacts code runtime fi returnRows)
+    (returns : ∀ {dsts operands : alloc.vec.Vec ssa.ValId} {callee : ssa.FuncId}
+      {failure : Option ssa.BlockId} {index : Nat} {dst : ssa.ValId} {value : FullVal},
+      opcode = .CallDirect dsts callee operands failure → dsts.val[index]? = some dst →
+      ReferenceValueInScope code dst after.frame.point.pc →
+      (operand code.entry.params.val dst).read after.frame.regs = some value →
+      FactsProofs.gamma (directReturnFact returnRows.deref callee.val index) (factValue value))
     (float : ∀ {dsts args fail}, opcode = .Prim dsts (.TypeTest .Float) args fail →
       FloatTestOperandIsBoxed code runtime site.row.val site.column args table) :
     ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
@@ -260,9 +265,7 @@ theorem ScopedFacts.commit_checked_instruction
   | CmpLt dst lhs rhs => exact fun {_ _} => useNumeric (.compare false dst lhs rhs)
   | CallDirect destinations callee operands fail =>
     exact fun {_ _} => known.commit_direct_observed rows found adjacent edge transfer checked
-      (fun {_ _ _} destination scope read =>
-        returns site.atRow found destination
-          ⟨rfl, _, initial, args, callers, after, rfl, afterReached, history, scope, read⟩)
+      (fun {_ _ _} destination scope read => returns rfl destination scope read)
   | Prim dsts op operands fail =>
     cases actual with
     | prim body =>
@@ -325,6 +328,10 @@ theorem CheckedFactTable.activation_of_entry
   exact ScopedFacts.commit_checked_instruction verified fits rows edgesFit found link
     active.pc.symm adjacent prior edge transfer observed beforeReached afterReached (fun {_ _} => active.known)
     (LocalDefinitionFacts.of_instr_ok acceptedStep checked.functionAt checked.tableAt checked.accepted)
-    domain builtins returned (fun eq => float active.point.atRow (eq ▸ found)) scope read
+    domain builtins
+    (fun same destination scope read => returned active.point.atRow (same ▸ found) destination
+      ⟨rfl, _, process, args, callers, after, rfl, afterReached,
+        .take prior beforeReached transfer observed edge, scope, read⟩)
+    (fun eq => float active.point.atRow (eq ▸ found)) scope read
 
 end BeamcProofs.Opt.FullPassSound.Fold

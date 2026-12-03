@@ -22,7 +22,6 @@ theorem ScopedFacts.enter_bound_export
     (atFunction : core.functions.val[id.val]? = some f)
     (inModule : f.mod_atom.val = m)
     (stored : facts.vals.val[id.val]? = some table)
-    (width : args.length = code.entry.params.val.length)
     (called : invokeExport runtime program.exports before m n args mode = .next events after) :
     after.frame.point = ⟨f.mod_atom.val, base⟩ ∧
       ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
@@ -31,7 +30,7 @@ theorem ScopedFacts.enter_bound_export
   rw [← inModule, enterCall.eq_def] at called
   obtain ⟨_, rfl⟩ := TracedStep.next.inj called
   exact ⟨rfl, fun {_ _} scope read => ScopedFacts.enter_declared_export built closed claims resolved
-    named atFunction stored width before.process scope read⟩
+    named atFunction stored before.process scope read⟩
 
 /-- A successful exported root enters the same installed parameter table
 as a call through the corresponding external export. -/
@@ -46,8 +45,7 @@ theorem ScopedFacts.enter_exported_root
     (entry : call.entry program = some ⟨f.mod_atom.val, base⟩)
     (named : (CoreToFullSsa.programLink core).exportId call.modAtom call.funAtom call.args.length = some id)
     (atFunction : core.functions.val[id.val]? = some f)
-    (stored : facts.vals.val[id.val]? = some table)
-    (width : call.args.length = code.entry.params.val.length) :
+    (stored : facts.vals.val[id.val]? = some table) :
     ScopedFacts code table.deref base
       (State.initial ⟨f.mod_atom.val, base⟩ process call.args).frame.regs := by
   unfold ExportedCall.entry at entry
@@ -61,6 +59,6 @@ theorem ScopedFacts.enter_exported_root
     change pc = base at same
     subst pc
     exact fun {_ _} scope read => ScopedFacts.enter_declared_export built closed claims resolved
-      named atFunction stored width process scope read
+      named atFunction stored process scope read
 
 end BeamcProofs.Opt.FullPassSound.Fold

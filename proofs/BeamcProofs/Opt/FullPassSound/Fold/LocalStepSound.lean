@@ -7,28 +7,6 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted Gvn
 
-private theorem reference_entry_parameter {program : Program} {f : ssa.SsaFunction} {base : Nat}
-    {code : ReferenceFunctionCode program f base} {id : ssa.ValId}
-    (scope : ReferenceValueInScope code id base) : id ∈ code.entry.params.val := by
-  obtain ⟨writer, defined, dominates⟩ := scope
-  have atBase := dominates.resolve_right (fun noPath => noPath .refl)
-  subst writer
-  obtain ⟨row, offset, block, dsts, atRow, location, member, pc⟩ := defined
-  cases row with
-  | zero =>
-    have entryAt : f.blocks.val[0]? = some code.entry := by
-      simpa only [List.head?_eq_getElem?] using code.entryRead
-    cases Option.some.inj (atRow.symm.trans entryAt)
-    have zero : offset = 0 := by simp [CoreToFullSsa.blockPc] at pc; omega
-    subst offset
-    change some code.entry.params.val = some dsts at location
-    exact (Option.some.inj location).symm ▸ member
-  | succ row =>
-    have later := CoreToFullSsa.blockPc_pos (f := f) (base := base) (Nat.succ_pos row)
-      (Nat.le_of_lt (List.getElem?_eq_some_iff.mp atRow).1)
-    change base < CoreToFullSsa.blockPc f base (row + 1) at later
-    omega
-
 /-- Old entry facts supply the local candidate's exact entry seeds. The
 reachable observation is the entry frame itself, including its real arguments. -/
 private theorem local_candidate_at_entry
@@ -92,6 +70,10 @@ theorem local_candidate_activation
     opcode found checked adjacent id value scope read
   exact ScopedFacts.commit_checked_instruction verified fits rows edgesFit found link
     active.pc.symm adjacent prior edge transfer observed beforeReached afterReached (fun {_ _} => active.known)
-    checked domain builtins returned (fun eq => float active.point.atRow (eq ▸ found)) scope read
+    checked domain builtins
+    (fun same destination scope read => returned active.point.atRow (same ▸ found) destination
+      ⟨rfl, _, process, args, callers, after, rfl, afterReached,
+        .take prior beforeReached transfer observed edge, scope, read⟩)
+    (fun eq => float active.point.atRow (eq ▸ found)) scope read
 
 end BeamcProofs.Opt.FullPassSound.Fold

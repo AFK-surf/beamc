@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Fold.CheckedClosureEntry
 import BeamcProofs.Opt.FullPassSound.Fold.CheckedExportEntry
 import BeamcProofs.Opt.FullPassSound.Fold.CheckedStepSound
+import BeamcProofs.Opt.FullPassSound.Fold.InstalledActivation
 import BeamcProofs.Opt.FullPassSound.Fold.CheckedDirectTransition
 import BeamcProofs.Opt.FullPassSound.Fold.Linked
 import BeamcProofs.Opt.FullPassSound.Fold.BuiltinReturns
