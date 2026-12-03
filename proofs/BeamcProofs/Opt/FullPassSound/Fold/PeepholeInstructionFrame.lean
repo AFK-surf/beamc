@@ -63,23 +63,42 @@ private theorem new_value_fact_rows {f g : ssa.SsaFunction} {facts learned : opt
   · rw [List.getElem?_set_ne (Ne.symm selected)]
     exact ⟨old, found, List.prefix_refl _⟩
 
-structure PeepholeInstructionFrame (before after : ssa.SsaFunction)
+/-- Each occupied fact row has one entry per typed value slot. -/
+def PeepholeFactRowMatches (f : ssa.SsaFunction) (facts : opt.facts.Facts) (fi : Usize) : Prop :=
+  ∃ row, facts.vals.val[fi.val]? = some row ∧ row.val.length = f.val_types.val.length
+
+theorem new_value_keeps_fact_row {f g : ssa.SsaFunction} {facts learned : opt.facts.Facts}
+    {fi : Usize} {ty : ssa.ValType} {fact : witness.ValFact} {dst : ssa.ValId}
+    (run : opt.rewrite.new_val f facts fi ty fact = ok (dst, g, learned))
+    (matched : PeepholeFactRowMatches f facts fi) : PeepholeFactRowMatches g learned fi := by
+  obtain ⟨row, atRow, width⟩ := matched
+  obtain ⟨_, types, _, old, updated, located, appended, rfl⟩ := new_value_shape run
+  cases Option.some.inj (located.symm.trans atRow)
+  refine ⟨updated, ?_, ?_⟩
+  · change (facts.vals.set fi updated).val[fi.val]? = some updated
+    rw [alloc.vec.Vec.set_val_eq, List.getElem?_set_self (List.getElem?_eq_some_iff.mp atRow).1]
+  · rw [appended, types, List.length_append, List.length_append, width]
+    rfl
+
+structure PeepholeInstructionFrame (fi : Usize) (before after : ssa.SsaFunction)
     (initial final : opt.facts.Facts) (leading code : alloc.vec.Vec ssa.SsaInstr) : Prop where
   fields : { after with val_types := before.val_types } = before
   types : before.val_types.val <+: after.val_types.val
   instructions : leading.val <+: code.val
   valueFacts : PeepholeFactRowsExtend initial final
+  matchedWidth : PeepholeFactRowMatches before initial fi → PeepholeFactRowMatches after final fi
 
-theorem PeepholeInstructionFrame.refl (f : ssa.SsaFunction) (facts : opt.facts.Facts) (code : alloc.vec.Vec ssa.SsaInstr) :
-    PeepholeInstructionFrame f f facts facts code code :=
-  ⟨rfl, List.prefix_refl _, List.prefix_refl _, PeepholeFactRowsExtend.refl facts⟩
+theorem PeepholeInstructionFrame.refl {fi : Usize} (f : ssa.SsaFunction) (facts : opt.facts.Facts) (code : alloc.vec.Vec ssa.SsaInstr) :
+    PeepholeInstructionFrame fi f f facts facts code code :=
+  ⟨rfl, List.prefix_refl _, List.prefix_refl _, PeepholeFactRowsExtend.refl facts, id⟩
 
-theorem PeepholeInstructionFrame.trans {f g h : ssa.SsaFunction}
+theorem PeepholeInstructionFrame.trans {fi : Usize} {f g h : ssa.SsaFunction}
     {facts learned final : opt.facts.Facts} {old middle new : alloc.vec.Vec ssa.SsaInstr}
-    (first : PeepholeInstructionFrame f g facts learned old middle)
-    (second : PeepholeInstructionFrame g h learned final middle new) :
-    PeepholeInstructionFrame f h facts final old new := by
-  refine ⟨?_, first.types.trans second.types, first.instructions.trans second.instructions, PeepholeFactRowsExtend.trans first.valueFacts second.valueFacts⟩
+    (first : PeepholeInstructionFrame fi f g facts learned old middle)
+    (second : PeepholeInstructionFrame fi g h learned final middle new) :
+    PeepholeInstructionFrame fi f h facts final old new := by
+  refine ⟨?_, first.types.trans second.types, first.instructions.trans second.instructions, PeepholeFactRowsExtend.trans first.valueFacts second.valueFacts,
+    fun matched => second.matchedWidth (first.matchedWidth matched)⟩
   have same := congrArg (fun (fn : ssa.SsaFunction) => { fn with val_types := f.val_types })
     second.fields
   exact same.trans first.fields
@@ -88,26 +107,26 @@ private theorem peephole_operand_frame {f g : ssa.SsaFunction} {facts learned : 
     {fi : Usize} {origins recorded : alloc.vec.Vec opt.fold.Origin}
     {before after : alloc.vec.Vec ssa.SsaInstr} {src : ssa.ValId} {raw : Option ssa.ValId}
     (ran : opt.fold.int_operand f facts fi origins before src = ok (raw, g, learned, recorded, after)) :
-    PeepholeInstructionFrame f g facts learned before after := by
+    PeepholeInstructionFrame fi f g facts learned before after := by
   cases peephole_integer_operand ran with
   | boxed => exact .refl _ _ _
   | unavailable => exact .refl _ _ _
   | constant _ allocated pushed _ =>
     obtain ⟨_, types, fields, _⟩ := new_value_shape allocated
-    exact ⟨fields, ⟨_, types.symm⟩, ⟨_, pushed.symm⟩, new_value_fact_rows allocated⟩
+    exact ⟨fields, ⟨_, types.symm⟩, ⟨_, pushed.symm⟩, new_value_fact_rows allocated, new_value_keeps_fact_row allocated⟩
 
 private theorem peephole_alloc_frame {f g : ssa.SsaFunction} {facts learned : opt.facts.Facts}
     {fi : Usize} {ty : ssa.ValType} {fact : witness.ValFact} {dst : ssa.ValId}
     (code : alloc.vec.Vec ssa.SsaInstr)
     (ran : opt.rewrite.new_val f facts fi ty fact = ok (dst, g, learned)) :
-    PeepholeInstructionFrame f g facts learned code code := by
+    PeepholeInstructionFrame fi f g facts learned code code := by
   obtain ⟨_, types, fields, _⟩ := new_value_shape ran
-  exact ⟨fields, ⟨_, types.symm⟩, List.prefix_refl _, new_value_fact_rows ran⟩
+  exact ⟨fields, ⟨_, types.symm⟩, List.prefix_refl _, new_value_fact_rows ran, new_value_keeps_fact_row ran⟩
 
-private theorem peephole_push_frame {f : ssa.SsaFunction} {facts : opt.facts.Facts} {ins : ssa.SsaInstr}
+private theorem peephole_push_frame {fi : Usize} {f : ssa.SsaFunction} {facts : opt.facts.Facts} {ins : ssa.SsaInstr}
     {before after : alloc.vec.Vec ssa.SsaInstr} (pushed : alloc.vec.Vec.push before ins = ok after) :
-    PeepholeInstructionFrame f f facts facts before after :=
-  ⟨rfl, List.prefix_refl _, ⟨_, (push_ok _ _ _ pushed).symm⟩, PeepholeFactRowsExtend.refl facts⟩
+    PeepholeInstructionFrame fi f f facts facts before after :=
+  ⟨rfl, List.prefix_refl _, ⟨_, (push_ok _ _ _ pushed).symm⟩, PeepholeFactRowsExtend.refl facts, id⟩
 
 private theorem choose_arithmetic_keeps_function {f : ssa.SsaFunction}
     {facts : opt.facts.Facts} {op : U8} {temporary left right : ssa.ValId}
@@ -148,14 +167,14 @@ private theorem peephole_instruction_emission {f g : ssa.SsaFunction} {facts lea
     {fi : Usize} {lit : Slice ssa.LitNode} {ins : ssa.SsaInstr}
     {origins recorded : opt.fold.PeepholeState} {before after : alloc.vec.Vec ssa.SsaInstr}
     (ran : opt.fold.peephole_instr f facts fi lit ins origins before = ok (g, learned, recorded, after)) :
-    PeepholeInstructionFrame f g facts learned before after ∧
+    PeepholeInstructionFrame fi f g facts learned before after ∧
       (before.val.length < after.val.length ∨ PeepholeErasedOpcode ins) := by
   unfold opt.fold.peephole_instr at ran
   rw [bind_eq_ok] at ran
   obtain ⟨rewritten, substituted, ran⟩ := ran
   rw [bind_eq_ok] at ran
   obtain ⟨⟨middle, midFacts, opcode, midCode, aliases, midOrigins, keep⟩, prepared, ran⟩ := ran
-  have frame : PeepholeInstructionFrame f middle facts midFacts before midCode := by
+  have frame : PeepholeInstructionFrame fi f middle facts midFacts before midCode := by
     clear ran substituted
     cases rewritten
     case' Prim _ op _ exit =>
@@ -185,7 +204,7 @@ private theorem peephole_instruction_emission {f g : ssa.SsaFunction} {facts lea
              cases raw
            | rcases value with ⟨temp, nextFn, nextFacts⟩
              have allocation code := peephole_alloc_frame code step
-           | have pushed fn facts := peephole_push_frame (f := fn) (facts := facts) step
+           | have pushed fn facts := peephole_push_frame (fi := fi) (f := fn) (facts := facts) step
            | (have fields : ssa.SsaFunction × opt.facts.Facts × ssa.ValId × ssa.ValId × ssa.ValId ×
                 alloc.vec.Vec ssa.SsaInstr × alloc.vec.Vec opt.fold.Origin := value
               clear fields
@@ -254,7 +273,7 @@ theorem peephole_instruction_frame {f g : ssa.SsaFunction} {facts learned : opt.
     {fi : Usize} {lit : Slice ssa.LitNode} {ins : ssa.SsaInstr}
     {origins recorded : opt.fold.PeepholeState} {before after : alloc.vec.Vec ssa.SsaInstr}
     (ran : opt.fold.peephole_instr f facts fi lit ins origins before = ok (g, learned, recorded, after)) :
-    PeepholeInstructionFrame f g facts learned before after :=
+    PeepholeInstructionFrame fi f g facts learned before after :=
   (peephole_instruction_emission ran).1
 
 theorem peephole_instruction_erased {f g : ssa.SsaFunction} {facts learned : opt.facts.Facts}

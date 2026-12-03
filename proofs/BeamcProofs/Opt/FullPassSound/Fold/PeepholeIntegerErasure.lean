@@ -30,7 +30,8 @@ theorem LinkedPeephole.OriginInstruction.box_values
     (distinct : dst ≠ replacementId run.resolved raw) :
     ∃ value : Int64, (operand linked.original.entry.params.val dst).read state.frame.regs = some (.int value.toInt) ∧
       (operand linked.original.entry.params.val (replacementId run.resolved raw)).read state.frame.regs =
-        some (.i64 value) := by
+        some (.i64 value) ∧
+      ReferenceValueInScope linked.updated (replacementId run.resolved raw) state.frame.point.pc := by
   obtain ⟨originRow, block, column, opcode, rewritten, compiled, established, substitute,
     atRow, atInstruction, atCode, lowers, _, _⟩ := recorded
   cases established
@@ -44,8 +45,15 @@ theorem LinkedPeephole.OriginInstruction.box_values
       ⟨.boxI64, [operand linked.updated.entry.params.val (replacementId run.resolved raw)],
         [slot linked.updated.entry.params.val dst], none⟩) from rfl)
     List.mem_cons_self
-  have values := reference_integer_box_origin verified fits atRow atInstruction distinct history available scope
-  simpa only [linked.entryParams] using values
+  obtain ⟨value, boxedRead, rawRead⟩ :=
+    reference_integer_box_origin verified fits atRow atInstruction distinct history available scope
+  obtain ⟨writer, written, dominates⟩ := available
+  have site := ReferenceWriteSite.instruction (base := run.replacement.referenceBase) atRow atInstruction
+    (show dst ∈ verifierDestinations (.BoxI64 dst (replacementId run.resolved raw)) from List.mem_cons_self)
+  rw [written.unique (verified_unique_destinations verified fits) site] at dominates
+  exact ⟨value, by simpa only [linked.entryParams] using boxedRead,
+    by simpa only [linked.entryParams] using rawRead,
+    linked.updated.scope_through_continuation atRow (List.getElem?_eq_some_iff.mp atInstruction).1 scope dominates⟩
 
 /-- Recover the original boxed term of a recorded target unbox. The
 same value is still present in the operand's final representative. -/

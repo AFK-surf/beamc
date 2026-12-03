@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeSourceFacts
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeIntegerReplay
 import BeamcProofs.Opt.FullPassSound.Fold.MaterializationGuard
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeFreshRegisters
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -13,6 +14,24 @@ variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts
   {run : PeepholeExecution input output fi initial final}
   {source target : Program} {external : Exports} {coordinates : PeepholeCoordinates run}
   {runtime : Runtime World}
+
+/-- An erased unbox consults a SmallInt fact at the source cursor. The
+append-only scan preserves that claim for the fresh target register. -/
+theorem fresh_integer_unbox_range
+    {linked : LinkedPeephole run coordinates source target external}
+    {t : State World} {row : U32} {column : Nat} {block : ssa.SsaBlock} {src : ssa.ValId}
+    (known : ScopedFreshIntegerRegisters linked.updated run.original.val_types.val.length
+      (fun id => ∃ lo hi, opt.facts.Facts.val final fi id = ok (.SmallInt lo hi))
+      t.frame.point.pc t.frame.regs)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (inside : column ≤ block.instrs.val.length) :
+    IntegerUnboxOriginRange linked t row block column src
+      (fun raw => run.original.val_types.val.length ≤ raw.val) := by
+  intro start cursor used raw value entry visited _ _ checked read scope fresh
+  obtain ⟨lo, hi, fact⟩ := small_fact_of_integer_test checked
+  have extension : PeepholeFactRowsExtend cursor.facts final := entry.value_facts_to_final rowAt visited inside
+  exact known fresh ⟨lo, hi, PeepholeFactRowsExtend.keeps_non_any extension fact
+    (by intro impossible; cases impossible)⟩ scope (by simpa only [linked.entryParams] using read)
 
 /-- For an original raw slot, the source value realizes its initial range
 claim, which the scan preserved. Only an allocated raw slot needs a range
@@ -35,7 +54,7 @@ theorem PairedPeephole.integer_unbox_range
     (allocated : IntegerUnboxOriginRange linked t row block column src
       (fun raw => run.original.val_types.val.length ≤ raw.val)) :
     IntegerUnboxOriginRange linked t row block column src := by
-  intro start current used raw value entry visited remap recorded tested rawRead _
+  intro start current used raw value entry visited remap recorded tested rawRead targetScope _
   obtain ⟨_, fields, _⟩ := Gvn.production_substitution_frame run.applied
   have typesFit : run.updated.val_types.val.length ≤ 2 ^ 32 := by
     rw [congrArg ssa.SsaFunction.val_types fields]
@@ -71,6 +90,6 @@ theorem PairedPeephole.integer_unbox_range
     have range := known.ranges atTable atFact
     have contains := known.values atTable atFact observed
     exact ⟨range.1.trans contains.1, contains.2.trans range.2.2⟩
-  · exact allocated entry visited remap recorded tested rawRead fresh
+  · exact allocated entry visited remap recorded tested rawRead targetScope fresh
 
 end BeamcProofs.Opt.FullPassSound.Fold

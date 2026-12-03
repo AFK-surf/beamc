@@ -60,12 +60,11 @@ theorem LinkedPeephole.integer_prefix_steps
     (position : state.frame.point.pc =
       blockPc run.updated run.replacement.referenceBase row + coordinates.column row column + offset) :
     ∃ finish, Segment (step runtime target) state constants.length [] finish ∧
-      finish.frame.point.pc = state.frame.point.pc + constants.length ∧
-      finish.currentModule = state.currentModule ∧ finish.process = state.process ∧
+      finish = (state.atPc (state.frame.point.pc + constants.length)).withRegs finish.frame.regs ∧
       finish.frame.regs = constants.foldl (fun regs (dst, number) =>
         regs.write (slot linked.original.entry.params.val dst) (.i64 (Int64.ofInt number.val))) state.frame.regs := by
   induction constants generalizing offset state with
-  | nil => exact ⟨state, .nil _, (Nat.add_zero _).symm, rfl, rfl, rfl⟩
+  | nil => exact ⟨state, .nil _, by cases state; simp [State.atPc, State.withRegs], rfl⟩
   | cons entry rest ih =>
     have taken := linked.raw_integer_at found piece
       (emitted (index := 0) (entry := entry) rfl) (typed entry List.mem_cons_self)
@@ -83,12 +82,13 @@ theorem LinkedPeephole.integer_prefix_steps
         chunk[offset + 1 + index]? = some (.ConstSmall item.1 item.2) := by
       rw [show offset + 1 + index = offset + (index + 1) by omega]
       exact emitted (index := index + 1) (by simpa only [List.getElem?_cons_succ] using present)
-    obtain ⟨finish, segment, atFinish, moduleAt, processAt, values⟩ :=
+    obtain ⟨finish, segment, frame, values⟩ :=
       ih suffix (fun item member => typed item (List.mem_cons_of_mem _ member)) next current nextPc
-    refine ⟨finish, .cons first segment, ?_, moduleAt, processAt, values⟩
-    change finish.frame.point.pc = state.frame.point.pc + (rest.length + 1)
-    change finish.frame.point.pc = state.frame.point.pc + 1 + rest.length at atFinish
-    omega
+    refine ⟨finish, .cons first segment, ?_, values⟩
+    conv_lhs => rw [frame]
+    change (((state.advance.withRegs _).atPc (state.frame.point.pc + 1 + rest.length)).withRegs _) = _
+    rw [show state.frame.point.pc + 1 + rest.length = state.frame.point.pc + (rest.length + 1) by omega]
+    rfl
 
 /-- A list of emitted integer constants executes silently before the
 last instruction of a production chunk. Successful lowering identifies

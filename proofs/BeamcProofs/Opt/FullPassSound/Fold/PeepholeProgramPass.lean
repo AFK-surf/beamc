@@ -14,6 +14,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.PeepholeUnchanged
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeDispatch
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeAliasScope
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeSingleton
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeFreshPrefix
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
 import BeamcProofs.Opt.FullPassSound.Licm.PrefixSimulation
 import BeamcProofs.Opt.FullPassSound.Licm.LoweringInputs
@@ -338,6 +339,18 @@ private theorem PeepholeSourceAtChunk.saving_call_prefix {linked : LinkedPeephol
       simp only [List.length_cons] at chunkStep
       omega
 
+private theorem LiteralOrigins.encodable {row : U32} {block : ssa.SsaBlock} {column : Nat}
+    {start cursor : PeepholeRowState} {constants : List (ssa.ValId × I64)}
+    (literals : LiteralOrigins cursor.origins.origins constants)
+    (checked : IntegerLiteralWf run.original)
+    (entry : PeepholeRowEntry run row start) (rowAt : run.original.blocks.val[row.val]? = some block)
+    (visited : PeepholeRow input.literals.deref fi block.instrs 0#usize start column cursor) :
+    ∀ item ∈ constants, ∃ word, abi.encode_small item.2 = ok (some word) := by
+  intro item member
+  obtain ⟨id, origin⟩ := literals item member
+  obtain ⟨_, _, _, atRow, atInstruction, _⟩ := entry.small_origin_source rowAt visited origin
+  exact checked.encoding atRow atInstruction
+
 /-- The actual target prefix is a sequence of constants ending before
 the chunk's last instruction. Each load runs without a machine input. -/
 def ConstantPrefixAt (run : PeepholeExecution input output fi initial final) (coordinates : PeepholeCoordinates run)
@@ -348,14 +361,18 @@ def ConstantPrefixAt (run : PeepholeExecution input output fi initial final) (co
     s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column ∧
     (coordinates.chunks row.val)[column]? =
       some (constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++ [last]) ∧
-    count = constants.length
+    count = constants.length ∧
+    (∀ item ∈ constants, run.updated.val_types.val[item.1.val]? = some .I64) ∧
+    (IntegerLiteralWf run.original → ∀ item ∈ constants, ∃ word, abi.encode_small item.2 = ok (some word))
 
 private theorem ConstantPrefixAt.execute {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} {s t : State World} {count : Nat}
     (code : ConstantPrefixAt run coordinates s count)
     (paired : PairedPeephole linked runtime s t) :
-    ∃ next, Segment (step runtime target) t count [] next := by
-  obtain ⟨row, block, column, constants, last, moduleAt, rowAt, pc, chunk, rfl⟩ := code
+    ∃ next, Segment (step runtime target) t count [] next ∧ next.stack = t.stack ∧
+      (run.updated.blocks.val.length < 2 ^ 32 → IntegerLiteralWf run.original →
+        PeepholeFreshAt linked t → PeepholeFreshAt linked next) := by
+  obtain ⟨row, block, column, constants, last, moduleAt, rowAt, pc, chunk, rfl, typed, encodable⟩ := code
   obtain ⟨_, _, _, _, same, _⟩ := paired
   have columnAt : column ≤ block.instrs.val.length := by
     have fits := (List.getElem?_eq_some_iff.mp chunk).1
@@ -368,13 +385,30 @@ private theorem ConstantPrefixAt.execute {linked : LinkedPeephole run coordinate
     have moved := congrArg Point.pc same.point
     change t.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at moved
     rw [moved, moduleAt, pc, coordinates.address rowAt columnAt, Nat.add_zero]
-  obtain ⟨next, executes, _, _⟩ := linked.constant_prefix_steps rowAt chunk constants
-    (fun {index entry} atConstant => by
-      rw [Nat.zero_add, List.getElem?_append_left (by
-        rw [List.length_map]
-        exact (List.getElem?_eq_some_iff.mp atConstant).1), List.getElem?_map, atConstant]
-      rfl) runtime t targetMod targetPc
-  exact ⟨next, executes⟩
+  have emits {index : Nat} {item : ssa.ValId × I64} (atConstant : constants[index]? = some item) :
+      (constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++ [last])[0 + index]? =
+        some (.ConstSmall item.1 item.2) := by
+    rw [Nat.zero_add, List.getElem?_append_left (by
+      rw [List.length_map]
+      exact (List.getElem?_eq_some_iff.mp atConstant).1), List.getElem?_map, atConstant]
+    rfl
+  obtain ⟨next, executes, frame, regs⟩ := linked.integer_prefix_steps rowAt chunk constants
+    (@emits) typed runtime t targetMod targetPc
+  have stack := congrArg (fun state : State World => state.stack) frame
+  refine ⟨next, executes, stack, ?_⟩
+  intro rowsFit checked known
+  have endPc : next.frame.point.pc =
+      blockPc run.updated run.replacement.referenceBase row.val + coordinates.column row.val column + (0 + constants.length) := by
+    have moves := congrArg (fun state : State World => state.frame.point.pc) frame
+    change next.frame.point.pc = t.frame.point.pc + constants.length at moves
+    rw [moves, targetPc, Nat.add_assoc]
+  change ScopedFreshIntegerRegisters linked.updated _ _ t.frame.point.pc t.frame.regs at known
+  rw [targetPc] at known
+  intro id value fresh declared available read
+  rw [endPc] at available
+  rw [regs] at read
+  exact linked.scoped_integer_prefix rowsFit rowAt chunk constants (@emits) typed (encodable checked)
+    known fresh declared available read
 
 /-- The scan evidence for an expanded arithmetic prefix. The produced
 bounds are the exact intervals read at the original instruction. -/
@@ -422,6 +456,11 @@ structure ArithmeticPrefixCode (run : PeepholeExecution input output fi initial 
   rightOrigin : PeepholeOperandOrigin cursor.origins.origins (replacementId cursor.origins.subst.deref sourceRight) rhs constants
   boxedType : cursor.fn.val_types.val[dst.val]? = some .Term
   interval : opt.facts.arith_interval (i64ArithmeticCode op) (al, ah) (bl, bh) = ok (some (low, high))
+  literals : LiteralOrigins cursor.origins.origins constants
+  resultFact : PeepholeFactRowMatches run.original initial fi →
+    ∀ {lo hi}, opt.facts.Facts.val final fi temporary = ok (.SmallInt lo hi) →
+      opt.facts.arith_proven_small (i64ArithmeticCode op) (.SmallInt al ah) (.SmallInt bl bh) =
+        ok (some (.SmallInt lo hi))
 
 private def ArithmeticPrimitiveAt (run : PeepholeExecution input output fi initial final)
     (coordinates : PeepholeCoordinates run) (s : State World) : Prop :=
@@ -468,14 +507,14 @@ private theorem arithmetic_code_at
     rw [congrArg ssa.SsaFunction.val_types sameTypes]
     exact typesFit
   obtain ⟨cursor, constants, lhs, rhs, al, ah, bl, bh, low, high, reached, leftFact, rightFact, interval,
-    rawType, fresh, constantsFresh, _, boxedType, _, distinct, constantTypes, leftOrigin, rightOrigin, code⟩ :=
+    rawType, fresh, constantsFresh, _, boxedType, _, distinct, constantTypes, leftOrigin, rightOrigin, literals, resultFact, code⟩ :=
     site.expanded_arithmetic_details entry rowAt found last width
   have width := congrArg List.length code
   simp only [List.length_cons, List.length_append, List.length_map, List.length_nil, Nat.zero_add] at width
   exact ⟨⟨row, block, column, constants, op, dst, sourceLeft, sourceRight, temporary, lhs, rhs,
     al, ah, bl, bh, low, high, start, cursor, moduleAt, rowAt, pc, piece.trans (congrArg some code),
     by omega, found, entry, reached, leftFact, rightFact, rawType, fresh, constantsFresh,
-    distinct, constantTypes, leftOrigin, rightOrigin, boxedType, interval⟩⟩
+    distinct, constantTypes, leftOrigin, rightOrigin, boxedType, interval, literals, resultFact⟩⟩
 
 private theorem PeepholeSourceAtChunk.classify_positive
     {linked : LinkedPeephole run coordinates source target external}
@@ -492,14 +531,34 @@ private theorem PeepholeSourceAtChunk.classify_positive
   obtain ⟨first, rest, piece, countAt⟩ := emitted
   obtain ⟨_, _, history⟩ := paired.history_at moduleAt rowAt inside pc
   obtain ⟨start, entry, site⟩ := linked.visited_chunk history rowsFit rowAt inside piece pc
-  obtain ⟨instruction, before, after, found, _, ran, preceding, appended⟩ := site.origin
-  rcases peephole_prefix_kind ran (appended.trans (congrArg (fun code => code ++ _) preceding.symm))
-    (List.cons_ne_nil _ _) with ⟨constants, last, code⟩ | ⟨op, dst, _, _, temporary, remapped, last⟩
+  obtain ⟨instruction, before, after, found, visited, ran, preceding, appended⟩ := site.origin
+  have written := appended.trans (congrArg (fun code => code ++ _) preceding.symm)
+  rcases peephole_chunk_change ran written (List.cons_ne_nil _ _) with
+    ⟨constants, last, code, fresh, literals, _⟩ | ⟨op, dst, _, _, temporary, remapped, last⟩
   · left
-    refine ⟨row, block, column, constants, last, moduleAt, rowAt, pc, piece.trans (congrArg some code), ?_⟩
-    have width := congrArg List.length code
-    simp only [List.length_cons, List.length_append, List.length_map, List.length_nil, Nat.zero_add] at width
-    omega
+    refine ⟨row, block, column, constants, last, moduleAt, rowAt, pc, piece.trans (congrArg some code),
+      ?_, ?_, fun checked => literals.encodable checked entry rowAt visited⟩
+    · have width := congrArg List.length code
+      simp only [List.length_cons, List.length_append, List.length_map, List.length_nil, Nat.zero_add] at width
+      omega
+    · intro item present
+      have inside := (List.getElem?_eq_some_iff.mp found).1
+      let index : Usize := UScalar.ofNatCore column (by
+        have capacity := block.instrs.slice.property
+        scalar_tac)
+      have atIndex : index.val = column := UScalar.ofNatCore_val_eq ..
+      have stepped := PeepholeRow.next (atIndex.symm ▸ visited) (atIndex.symm ▸ found) ran
+      have through : index.val + 1 ≤ block.instrs.val.length := by rw [atIndex]; exact inside
+      have appendTypes := (entry.type_prefixes rowAt stepped through).2
+      obtain ⟨_, sameTypes, _⟩ := Gvn.production_substitution_frame run.applied
+      have limit := appendTypes.length_le.trans
+        (show run.updated.val_types.val.length ≤ 2 ^ 32 by
+          rw [congrArg ssa.SsaFunction.val_types sameTypes]
+          exact typesFit)
+      have typed := (fresh limit item present).2
+      have atItem := (List.getElem?_eq_some_iff.mp typed).1
+      rw [List.getElem?_eq_getElem atItem] at typed
+      exact (List.prefix_iff_getElem?.mp appendTypes _ atItem).trans typed
   · exact .inr (arithmetic_code_at moduleAt rowAt pc piece countAt entry site found remapped last typesFit)
 
 private def ArithmeticPrefixCode.writes
@@ -582,6 +641,8 @@ private theorem ArithmeticPrefixReads.execute {linked : LinkedPeephole run coord
       next.frame.point.pc = t.frame.point.pc + count ∧
       next = (t.atPc next.frame.point.pc).withRegs next.frame.regs ∧
       RegisterEffect t.frame.regs next.frame.regs (code.writes linked) ∧
+      (run.updated.blocks.val.length < 2 ^ 32 → PeepholeFactRowMatches run.original initial fi →
+        IntegerLiteralWf run.original → PeepholeFreshAt linked t → PeepholeFreshAt linked next) ∧
       step runtime source s = .next [] (s.advance.withRegs
         (s.frame.regs.write (CoreToFullSsa.slot linked.original.entry.params.val code.dst) value)) ∧
       step runtime target next = .next [] (next.advance.withRegs
@@ -603,12 +664,18 @@ private theorem ArithmeticPrefixReads.execute {linked : LinkedPeephole run coord
     have moved := congrArg Point.pc same.point
     change t.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at moved
     rw [moved, code.moduleAt, code.pc, coordinates.address code.rowAt columnInside.le]
-  obtain ⟨atRaw, ranConstants, rawFrame, constantEffect⟩ := linked.constant_prefix_effect code.rowAt code.piece
-    code.constants (offset := 0) (fun {index item} atConstant => by
-      rw [Nat.zero_add, List.getElem?_append_left (by
-        rw [List.length_map]
-        exact (List.getElem?_eq_some_iff.mp atConstant).1), List.getElem?_map, atConstant]
-      rfl) runtime t targetMod (by simpa only [Nat.add_zero] using targetPc)
+  have emits {index : Nat} {item : ssa.ValId × I64} (atConstant : code.constants[index]? = some item) :
+      (leading ++ [arithmeticInstruction code.op code.temporary code.lhs code.rhs,
+        .BoxI64 code.dst code.temporary])[0 + index]? = some (.ConstSmall item.1 item.2) := by
+    rw [Nat.zero_add, List.getElem?_append_left (by
+      rw [show leading.length = code.constants.length from List.length_map _]
+      exact (List.getElem?_eq_some_iff.mp atConstant).1), List.getElem?_map, atConstant]
+    rfl
+  obtain ⟨atRaw, ranConstants, rawFrame, rawRegs⟩ := linked.integer_prefix_steps code.rowAt code.piece
+    code.constants (@emits) code.constantsTyped runtime t targetMod (by simpa only [Nat.add_zero] using targetPc)
+  have constantEffect : RegisterEffect t.frame.regs atRaw.frame.regs
+      (code.constants.map (fun item => CoreToFullSsa.slot entry item.1)) :=
+    rawRegs.symm ▸ integer_prefix_register_effect entry t.frame.regs code.constants
   have rawPc : atRaw.frame.point.pc = targetBase + code.constants.length := by
     have point := congrArg (fun state : State World => state.frame.point.pc) rawFrame
     exact point.trans (congrArg (· + code.constants.length) targetPc)
@@ -628,7 +695,7 @@ private theorem ArithmeticPrefixReads.execute {linked : LinkedPeephole run coord
   have fixed : replacementId run.resolved code.temporary = code.temporary :=
     run.fresh_alias_fixed verified codeFit tableFit (typePrefix.length_le.trans code.fresh)
   obtain ⟨atCode, boxCode⟩ := linked.arithmetic_chunk_code code.rowAt code.piece arithmetic box code.rawType fixed
-  obtain ⟨result, value, boxed, _⟩ :=
+  obtain ⟨result, value, boxed, computed⟩ :=
     specialized_arithmetic_value code.op left right code.interval leftRange rightRange
       runtime atRaw.currentModule atRaw.process
   let next := atRaw.advance.withRegs (atRaw.frame.regs.write freshSlot (.i64 result))
@@ -645,7 +712,7 @@ private theorem ArithmeticPrefixReads.execute {linked : LinkedPeephole run coord
     rw [code.countAt]
     simpa only [List.append_nil] using ranConstants.append (.cons rawStep (.nil _))
   let answer := FullVal.int (code.op.eval left.toInt right.toInt)
-  refine ⟨next, answer, ran, ?_, ?_, constantEffect.append (RegisterEffect.write _ _ _), ?_, ?_⟩
+  refine ⟨next, answer, ran, ?_, ?_, constantEffect.append (RegisterEffect.write _ _ _), ?_, ?_, ?_⟩
   · change atRaw.frame.point.pc + 1 = _
     have follows := congrArg (fun n => t.frame.point.pc + n) code.countAt
     rw [rawPc, ← targetPc, Nat.add_assoc]
@@ -653,6 +720,37 @@ private theorem ArithmeticPrefixReads.execute {linked : LinkedPeephole run coord
   · have geometry := congrArg (fun state : State World =>
       (state.atPc (atRaw.frame.point.pc + 1)).withRegs next.frame.regs) rawFrame
     exact geometry
+  · intro rowsFit alignedFacts checked known
+    have inputFresh : ScopedFreshIntegerRegisters linked.updated run.original.val_types.val.length
+        (fun id => ∃ lo hi, opt.facts.Facts.val final fi id = ok (.SmallInt lo hi))
+        (targetBase + 0) t.frame.regs := by
+      rw [Nat.add_zero, ← targetPc]
+      intro id value fresh fact available read
+      exact known fresh fact available read
+    have rawKnown : ScopedFreshIntegerRegisters linked.updated run.original.val_types.val.length
+        (fun id => ∃ lo hi, opt.facts.Facts.val final fi id = ok (.SmallInt lo hi))
+        (targetBase + code.constants.length) atRaw.frame.regs := by
+      rw [rawRegs, ← Nat.zero_add code.constants.length]
+      intro id value fresh fact available read
+      exact linked.scoped_integer_prefix rowsFit code.rowAt code.piece code.constants (@emits) code.constantsTyped
+        (code.literals.encodable checked code.entry code.rowAt code.reached) inputFresh fresh fact available read
+    have endPc : next.frame.point.pc = targetBase + (code.constants.length + 1) := by
+      change atRaw.frame.point.pc + 1 = _
+      rw [rawPc, Nat.add_assoc]
+    change ScopedFreshIntegerRegisters linked.updated _ _ next.frame.point.pc next.frame.regs
+    rw [endPc]
+    apply linked.scoped_emitted_primitive rowsFit code.rowAt code.piece arithmetic atCode rawKnown
+      (RegisterEffect.write _ _ _)
+    intro id integer _ declared changed read
+    obtain ⟨lo, hi, fact⟩ := declared
+    rw [linked.entryParams, List.mem_singleton] at changed
+    have same := CoreToFullSsa.slot_injective _ changed
+    subst id
+    rw [linked.entryParams] at read
+    change (atRaw.frame.regs.write freshSlot (.i64 result)) freshSlot = some (.i64 integer) at read
+    simp only [RegFile.write, ite_true, Option.some.injEq] at read
+    cases FullVal.i64.inj read
+    exact fresh_arithmetic_register_value leftRange rightRange computed (code.resultFact alignedFacts fact)
   · obtain ⟨old, loaded, lower⟩ := linked.original.instruction_at code.rowAt code.sourceAt
     rw [boxed_arithmetic_lowering dstTyped] at lower
     cases Option.some.inj lower
@@ -719,7 +817,7 @@ private theorem PeepholeReplay.arithmetic_reads
     have mapped := congrArg Point.pc same.point
     change t.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at mapped
     rw [Nat.add_zero, mapped, code.moduleAt, code.pc, coordinates.address code.rowAt inside.le]
-  obtain ⟨last, steps, _, _, _, values⟩ := linked.integer_prefix_steps code.rowAt code.piece
+  obtain ⟨last, steps, _, values⟩ := linked.integer_prefix_steps code.rowAt code.piece
     code.constants (offset := 0) (fun {index constant} atIndex => by
       rw [Nat.zero_add, List.getElem?_append_left (by
         rw [List.length_map]
@@ -1139,7 +1237,7 @@ private theorem PeepholeReplay.arithmetic_matches {linked : LinkedPeephole run c
   obtain ⟨count, chunkStart, paired, reached, boundary, ran⟩ := aligned
   have sameCount := boundary.arithmetic_prefix code
   subst count
-  obtain ⟨atLast, value, executes, lastPc, frame, effect, sourceStep, targetStep⟩ :=
+  obtain ⟨atLast, value, executes, lastPc, frame, effect, _, sourceStep, targetStep⟩ :=
     (replay.arithmetic_reads paired reached code).execute paired replay.verified replay.codeFit replay.tableFit
   have equal := segment_same_end executes ran
   subst t
@@ -1403,7 +1501,7 @@ private theorem PeepholeReplay.primitive_matches {linked : LinkedPeephole run co
   cases Option.some.inj (found.symm.trans instructionAt)
   have written : after.output.val = cursor.output.val ++ (first :: rest) := previous ▸ output
   rcases peephole_chunk_change ran written (List.cons_ne_nil _ _) with expanded | arithmetic
-  · obtain ⟨constants, terminal, shape, fresh, staged, remap, allowed, kept | changed⟩ := expanded
+  · obtain ⟨constants, terminal, shape, fresh, _, staged, remap, allowed, kept | changed⟩ := expanded
     · subst terminal
       have width := congrArg List.length shape
       simp only [List.length_cons, List.length_append, List.length_map, List.length_nil, Nat.zero_add] at width
@@ -1422,7 +1520,7 @@ private theorem PeepholeReplay.primitive_matches {linked : LinkedPeephole run co
         exact replay.tableFit
       exact replay.retained_chunk_matches paired ranPrefix inModule rowAt instructionAt pc lowered
         prefixLength (piece.trans (congrArg some shape)) entry visited ran outputAt remap
-        (fresh (afterWithin.trans finalWithin)) allowed
+        (fun item present => (fresh (afterWithin.trans finalWithin) item present).1) allowed
     · have noLegacy (equality : Bool) (dst lhs rhs : ssa.ValId)
           (same : instruction = (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs)) : False :=
         retained (replay.raw_comparison_retained aligned equality inModule rowAt
@@ -1501,9 +1599,10 @@ private theorem PeepholeReplay.reachable_prefix {linked : LinkedPeephole run coo
   | succ count =>
     have executed : ∃ next, Segment (step runtime target) t (count + 1) [] next := by
       rcases boundary.classify_positive paired (Nat.zero_lt_succ _) replay.rowsFit replay.tableFit with constants | arithmetic
-      · exact constants.execute paired
+      · obtain ⟨finish, ran, _, _⟩ := constants.execute paired
+        exact ⟨finish, ran⟩
       · obtain ⟨code⟩ := arithmetic
-        obtain ⟨finish, _, ran, _, _, _, _, _⟩ := (replay.arithmetic_reads paired reached code).execute paired
+        obtain ⟨finish, _, ran, _, _, _, _, _, _⟩ := (replay.arithmetic_reads paired reached code).execute paired
           replay.verified replay.codeFit replay.tableFit
         exact ⟨finish, ran⟩
     obtain ⟨next, path⟩ := executed

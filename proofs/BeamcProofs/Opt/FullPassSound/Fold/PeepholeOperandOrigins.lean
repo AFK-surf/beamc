@@ -6,6 +6,11 @@ namespace BeamcProofs.Opt.FullPassSound.Fold
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 
+/-- A synthesized operand constant copies an existing boxed literal. -/
+def LiteralOrigins (origins : alloc.vec.Vec opt.fold.Origin)
+    (constants : List (ssa.ValId × I64)) : Prop :=
+  ∀ item ∈ constants, ∃ id, opt.fold.origin origins.deref id = ok (.SmallTerm item.2)
+
 /-- A raw arithmetic operand is read from a recorded box or loaded from one
 of the integer constants emitted before the arithmetic. -/
 inductive PeepholeOperandOrigin (origins : alloc.vec.Vec opt.fold.Origin)
@@ -56,24 +61,28 @@ theorem PeepholeIntegerOperand.emitted_origin {f updated : ssa.SsaFunction}
       (∀ item ∈ constants, f.val_types.val.length ≤ item.1.val ∧
         updated.val_types.val[item.1.val]? = some .I64) ∧
       emitted.val = out.val ++ constants.map (fun (dst, value) => ssa.SsaInstr.ConstSmall dst value) ∧
-      PeepholeOperandOrigin origins src raw constants := by
+      PeepholeOperandOrigin origins src raw constants ∧ LiteralOrigins origins constants := by
   cases conversion with
-  | boxed read => exact ⟨[], by simp, List.nodup_nil, by simp, by simp, .boxed read⟩
+  | boxed read => exact ⟨[], by simp, List.nodup_nil, by simp, by simp, .boxed read, by simp [LiteralOrigins]⟩
   | constant read allocated written _ =>
-    refine ⟨[(_, _)], Nat.le_refl _, List.nodup_singleton _, ?_, written, .literal read List.mem_cons_self⟩
-    intro item member
-    obtain ⟨atSlot, appended, _, _⟩ := new_value_shape allocated
-    rw [List.mem_singleton.mp member, atSlot, appended]
-    have index := InterfProofs.cast_u32 f.val_types.len (by
-      change f.val_types.val.length ≤ U32.max
-      scalar_tac)
-    change f.val_types.val.length ≤ (UScalar.cast .U32 f.val_types.len).val ∧
-      (f.val_types.val ++ [.I64])[(UScalar.cast .U32 f.val_types.len).val]? = some .I64
-    rw [index]
-    refine ⟨Nat.le_refl _, ?_⟩
-    change (f.val_types.val ++ [.I64])[f.val_types.val.length]? = some .I64
-    rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
-    rfl
+    refine ⟨[(_, _)], Nat.le_refl _, List.nodup_singleton _, ?_, written,
+      .literal read List.mem_cons_self, ?_⟩
+    · intro item member
+      obtain ⟨atSlot, appended, _, _⟩ := new_value_shape allocated
+      rw [List.mem_singleton.mp member, atSlot, appended]
+      have index := InterfProofs.cast_u32 f.val_types.len (by
+        change f.val_types.val.length ≤ U32.max
+        scalar_tac)
+      change f.val_types.val.length ≤ (UScalar.cast .U32 f.val_types.len).val ∧
+        (f.val_types.val ++ [.I64])[(UScalar.cast .U32 f.val_types.len).val]? = some .I64
+      rw [index]
+      refine ⟨Nat.le_refl _, ?_⟩
+      change (f.val_types.val ++ [.I64])[f.val_types.val.length]? = some .I64
+      rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
+      rfl
+    · intro item member
+      rw [List.mem_singleton.mp member]
+      exact ⟨src, read⟩
 
 theorem PeepholeOperandOrigin.before_conversion {f updated : ssa.SsaFunction}
     {facts learned : opt.facts.Facts} {fi : Usize}
@@ -105,10 +114,11 @@ theorem peephole_operand_prefix_origins {f middle updated : ssa.SsaFunction}
       (∀ item ∈ constants, f.val_types.val.length ≤ item.1.val ∧
         updated.val_types.val[item.1.val]? = some .I64) ∧
       after.val = before.val ++ constants.map (fun (dst, value) => ssa.SsaInstr.ConstSmall dst value) ∧
-      PeepholeOperandOrigin origins lhs rawLeft constants ∧ PeepholeOperandOrigin origins rhs rawRight constants := by
-  obtain ⟨first, firstLength, firstDistinct, firstRange, firstOutput, leftOrigin⟩ :=
+      PeepholeOperandOrigin origins lhs rawLeft constants ∧
+      PeepholeOperandOrigin origins rhs rawRight constants ∧ LiteralOrigins origins constants := by
+  obtain ⟨first, firstLength, firstDistinct, firstRange, firstOutput, leftOrigin, firstLiterals⟩ :=
     left.emitted_origin (grows.trans_lt fits)
-  obtain ⟨second, secondLength, secondDistinct, secondRange, secondOutput, rightOrigin⟩ :=
+  obtain ⟨second, secondLength, secondDistinct, secondRange, secondOutput, rightOrigin, secondLiterals⟩ :=
     right.emitted_origin fits
   have separated : ((first ++ second).map Prod.fst).Nodup := by
     rw [List.map_append, List.nodup_append]
@@ -120,7 +130,7 @@ theorem peephole_operand_prefix_origins {f middle updated : ssa.SsaFunction}
     have secondLower := (secondRange secondItem secondMem).1
     have valueEq := congrArg UScalar.val (sameA.trans (same.trans sameB.symm))
     omega
-  refine ⟨first ++ second, by simp only [List.length_append]; omega, separated, ?_, ?_, ?_, ?_⟩
+  refine ⟨first ++ second, by simp only [List.length_append]; omega, separated, ?_, ?_, ?_, ?_, ?_⟩
   · intro item present
     rcases List.mem_append.mp present with firstItem | secondItem
     · obtain ⟨low, typed⟩ := firstRange item firstItem
@@ -133,5 +143,10 @@ theorem peephole_operand_prefix_origins {f middle updated : ssa.SsaFunction}
   · rw [secondOutput, firstOutput, List.map_append, List.append_assoc]
   · exact leftOrigin.extend fun _ => List.mem_append_left second
   · exact (rightOrigin.before_conversion left).extend fun _ => List.mem_append_right first
+  · intro item member
+    rcases List.mem_append.mp member with earlier | later
+    · exact firstLiterals item earlier
+    · obtain ⟨id, read⟩ := secondLiterals item later
+      exact ⟨id, left.origin_before read (by intro invalid; cases invalid)⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

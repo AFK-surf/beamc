@@ -154,7 +154,7 @@ private theorem PeepholeChunkAt.origin_preimage_with_allocation {input output fi
     have actual : block.instrs.val[column]? = some (arithmeticInstruction op dst left right) :=
       sourceShape ▸ found
     obtain ⟨_, constants, rawLeft, rawRight, _, _, _, _, _, _, actualVisit, _, _, _, _, fresh,
-      _, _, _, ⟨finish, finalVisit, allocated⟩, _, _, _, _, shape⟩ :=
+      _, _, _, ⟨finish, finalVisit, allocated⟩, _, _, _, _, _, _, shape⟩ :=
       site.expanded_arithmetic_details entry rowAt actual last fits
     have initialWidth := (entry.type_prefixes rowAt actualVisit (List.getElem?_eq_some_iff.mp actual).1.le).1.length_le
     rcases List.mem_append.mp (shape ▸ member) with impossible | finalPair

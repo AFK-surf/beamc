@@ -88,6 +88,7 @@ def IntegerUnboxOriginRange
   linked.OriginInstruction row scanned.output.val.length used (.Boxed raw) →
   opt.fold.is_int scanned.facts fi raw = ok true →
   compared.frame.regs (slot linked.original.entry.params.val raw) = some (.i64 value) →
+  ReferenceValueInScope linked.updated raw compared.frame.point.pc →
   selected raw →
   fixMin ≤ value.toInt ∧ value.toInt ≤ fixMax
 
@@ -134,13 +135,13 @@ theorem PairedPeephole.replay_erased_integer_unbox
       paired.erased_registers history rowAt instructionAt pc entry visited
         List.mem_cons_self (dst := dst) List.mem_cons_self (production_operand_replacement read).symm recorded (payload := raw) rfl
         verified codeFit fits edgesFit targetVerified targetCodeFit targetEdgesFit tableFit targetReached
-    obtain ⟨value, termRead, rawRead⟩ :=
+    obtain ⟨value, termRead, rawRead, rawScope⟩ :=
       recorded.box_values targetVerified targetCodeFit targetEdgesFit targetHistory available distinct
     have operandRead := sameRead.trans termRead
     have targetRead : compared.frame.regs (slot linked.original.entry.params.val raw) = some (.i64 value) := by
       rw [fixedRaw] at rawRead
       exact rawRead
-    obtain ⟨lo, hi⟩ := originRange entry visited read recorded tested targetRead trivial
+    obtain ⟨lo, hi⟩ := originRange entry visited read recorded tested targetRead (fixedRaw ▸ rawScope) trivial
     have resolved := entry.resolved_assignment rowAt instructionAt visited rewrite List.mem_cons_self
       assigned different verified codeFit tableFit within fixed
     have removed : replacementId run.resolved dst ≠ dst := by rw [resolved]; exact Ne.symm different

@@ -8,7 +8,7 @@ open BeamcCore.Opt
 
 theorem PeepholeRow.instruction_frame {literals fi original start initial cursor final}
     (sweep : PeepholeRow literals fi original start initial cursor final) :
-    PeepholeInstructionFrame initial.fn final.fn initial.facts final.facts initial.output final.output := by
+    PeepholeInstructionFrame fi initial.fn final.fn initial.facts final.facts initial.output final.output := by
   induction sweep with
   | start => exact .refl _ _ _
   | next _ _ run earlier => exact earlier.trans (peephole_instruction_frame run)
@@ -49,6 +49,22 @@ theorem PeepholeBlocks.value_facts_extend {lits fi cfg start initial cursor fina
   | start => exact PeepholeFactRowsExtend.refl _
   | next _ _ changed prior =>
     exact PeepholeFactRowsExtend.trans prior changed.value_facts_extend
+
+theorem PeepholeBlockChange.matched_fact_width {literals fi row initial final}
+    (changed : PeepholeBlockChange literals fi row initial final)
+    (matched : PeepholeFactRowMatches initial.fn initial.facts fi) :
+    PeepholeFactRowMatches final.fn final.facts fi := by
+  cases changed with
+  | change _ scan _ _ =>
+    exact scan.instruction_frame.matchedWidth matched
+
+theorem PeepholeBlocks.matched_fact_width {lits fi cfg start initial cursor final}
+    (scan : PeepholeBlocks lits fi cfg start initial cursor final)
+    (matched : PeepholeFactRowMatches initial.fn initial.facts fi) :
+    PeepholeFactRowMatches final.fn final.facts fi := by
+  induction scan with
+  | start => exact matched
+  | next _ _ changed ih => exact changed.matched_fact_width ih
 
 /-- A scan may extend original value slots and change instructions and
 terminators. It keeps function fields, block positions, and parameters. -/

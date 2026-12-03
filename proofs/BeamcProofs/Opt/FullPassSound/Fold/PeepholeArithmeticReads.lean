@@ -95,7 +95,7 @@ theorem PairedPeephole.arithmetic_operand_reads
       paired.register_origin_use moduleAt rowAt instructionAt pc entry visited inputRead rfl recorded reads
         verified codeFit rowsFit edgesFit typesFit tableFit targetReached
     have separate := recorded.distinct_payload reads targetVerified targetCodeFit targetEdgesFit targetHistory targetScope
-    obtain ⟨value, boxedRead, rawRead⟩ :=
+    obtain ⟨value, boxedRead, rawRead, _⟩ :=
       recorded.box_values targetVerified targetCodeFit targetEdgesFit targetHistory targetScope separate
     have rankWitness := entry
     obtain ⟨rank, _, _, _, _, _, atRank, _⟩ := rankWitness
