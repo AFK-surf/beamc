@@ -74,7 +74,8 @@ pub(super) fn select(s: &mut Sel, block: usize) -> Result<(), CompileError> {
         return Ok(());
     };
     let retained_base = scratch.next();
-    emit_scan(s, block as u32, scan, data, temp, retained_base)
+    let aux = scratch.next();
+    emit_scan(s, block as u32, scan, data, temp, retained_base, aux)
 }
 
 fn find_scan(s: &Sel, header: &SsaBlock) -> Option<Scan> {
@@ -258,6 +259,7 @@ fn emit_scan(
     data: u8,
     temp: u8,
     retained_base: Option<u8>,
+    aux: Option<u8>,
 ) -> Result<(), CompileError> {
     let word = s.ri.s0;
     let reds = s.ri.reds;
@@ -328,7 +330,7 @@ fn emit_scan(
     emit_short_word(s, &scan, base, temp, data, partial, advance);
     emit(s, MachOp::Label(partial));
     let exit = ScanExit { advance, scalar, full_batch: disjoint.then_some(batch.unwrap_or(block)) };
-    let result = emit_partial_word(s, &scan, ctx, data, temp, exit);
+    let result = emit_partial_word(s, &scan, ctx, data, temp, aux, exit);
     s.in_cold = was_cold;
     result
 }
@@ -381,6 +383,7 @@ fn emit_partial_word(
     ctx: u8,
     count: u8,
     temp: u8,
+    aux: Option<u8>,
     exit: ScanExit,
 ) -> Result<(), CompileError> {
     let ScanExit { advance, scalar, full_batch } = exit;
@@ -391,6 +394,14 @@ fn emit_partial_word(
     let needs_prefix = scan.class.padding().is_some();
     if !scan.class.ranges.is_empty() {
         emit_disjoint_prefix(s, &scan.class.ranges, word, count, temp, advance);
+    } else if needs_prefix
+        && scan.class.upper < 128
+        && (scan.class.omitted.is_empty() || aux.is_some())
+    {
+        // Compute a single per-lane rejection mask and binary-search the first
+        // rejected lane (3 branches instead of up to 32 per-byte checks).
+        compute_ascii_bad_mask(s, word, count, temp, aux, &scan.class);
+        emit_mask_prefix(s, word, count, temp);
     } else if needs_prefix {
         for lane in 0..BATCH {
             if lane != 0 {
@@ -476,6 +487,79 @@ fn emit_disjoint_prefix(s: &mut Sel, ranges: &[(u8, u8)], word: u8, count: u8, t
         emit(s, MachOp::Label(accepted));
     }
     emit(s, MachOp::MovRI { dst: count, imm: BATCH as u64 });
+}
+
+/// Compute a per-lane rejection mask for an ASCII `ByteClass` (`upper < 128`).
+/// Each byte lane in `bad` has bit 7 (`0x80`) set iff that lane is rejected, and
+/// all other bits are zero. Clobbers `word`, `temp`, and (if `omitted` is non-empty) `aux`.
+fn compute_ascii_bad_mask(
+    s: &mut Sel,
+    word: u8,
+    bad: u8,
+    temp: u8,
+    aux: Option<u8>,
+    class: &ByteClass,
+) {
+    emit(s, MachOp::MovRR { dst: bad, src: word });
+    if class.lower == 0 && class.upper == 127 && class.omitted.is_empty() {
+        emit(s, MachOp::MovRI { dst: temp, imm: HIGH_BITS });
+        emit(s, MachOp::AluRR { op: AluOp::And, dst: bad, src: temp });
+        return;
+    }
+    emit(s, MachOp::MovRI { dst: temp, imm: LANES * 127 });
+    emit(s, MachOp::AluRR { op: AluOp::And, dst: word, src: temp });
+    if class.lower != 0 {
+        emit(s, MachOp::MovRI { dst: temp, imm: LANES * u64::from(127 + class.lower) });
+        emit(s, MachOp::AluRR { op: AluOp::Sub, dst: temp, src: word });
+        emit(s, MachOp::AluRR { op: AluOp::Or, dst: bad, src: temp });
+    }
+    if class.upper != 127 {
+        emit(s, MachOp::MovRI { dst: temp, imm: LANES * u64::from(127 - class.upper) });
+        emit(s, MachOp::AluRR { op: AluOp::Add, dst: temp, src: word });
+        emit(s, MachOp::AluRR { op: AluOp::Or, dst: bad, src: temp });
+    }
+    if let Some(aux) = aux {
+        for &byte in &class.omitted {
+            emit(s, MachOp::MovRI { dst: temp, imm: LANES * u64::from(byte) });
+            emit(s, MachOp::AluRR { op: AluOp::Xor, dst: temp, src: word });
+            emit(s, MachOp::MovRI { dst: aux, imm: HIGH_BITS });
+            emit(s, MachOp::AluRR { op: AluOp::Sub, dst: aux, src: temp });
+            emit(s, MachOp::AluRR { op: AluOp::Or, dst: bad, src: aux });
+        }
+    }
+    emit(s, MachOp::MovRI { dst: temp, imm: HIGH_BITS });
+    emit(s, MachOp::AluRR { op: AluOp::And, dst: bad, src: temp });
+}
+
+/// Find the index (0..=7) of the lowest non-zero lane in a non-zero `HIGH_BITS`-masked
+/// rejection word via 3-step binary search, writing the accepted prefix length into `count`.
+fn emit_mask_prefix(s: &mut Sel, word: u8, count: u8, temp: u8) {
+    emit(s, MachOp::MovRR { dst: word, src: count });
+    emit(s, MachOp::MovRI { dst: count, imm: 0 });
+    let low32 = new_label(s);
+    emit(s, MachOp::MovRR { dst: temp, src: word });
+    emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: temp, amt: 32 });
+    emit(s, MachOp::CmpRI { a: temp, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: low32 });
+    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: word, amt: 32 });
+    emit(s, MachOp::AluRI { op: AluOp::Add, dst: count, imm: 4 });
+    emit(s, MachOp::Label(low32));
+
+    let low16 = new_label(s);
+    emit(s, MachOp::MovRR { dst: temp, src: word });
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: temp, imm: 0xFFFF });
+    emit(s, MachOp::CmpRI { a: temp, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: low16 });
+    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: word, amt: 16 });
+    emit(s, MachOp::AluRI { op: AluOp::Add, dst: count, imm: 2 });
+    emit(s, MachOp::Label(low16));
+
+    let low8 = new_label(s);
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: word, imm: 0xFF });
+    emit(s, MachOp::CmpRI { a: word, imm: 0 });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: low8 });
+    emit(s, MachOp::AluRI { op: AluOp::Add, dst: count, imm: 1 });
+    emit(s, MachOp::Label(low8));
 }
 
 fn byte_checks(s: &mut Sel, word: u8, data: u8, temp: u8, scan: &Scan, scalar: u32) {
@@ -604,5 +688,72 @@ mod tests {
         let bytes: Vec<u8> = (0..=255).collect();
         let full = classify(&bytes, &[]);
         assert_eq!((full.coverage(), full.padding()), (256, None));
+    }
+
+    #[test]
+    fn ascii_bad_mask_and_binary_search_match_scalar_semantics() {
+        // Mirror the exact SWAR arithmetic emitted by `compute_ascii_bad_mask`
+        // and the 3-step binary search emitted by `emit_mask_prefix`.
+        let eval_mask = |word: u64, lower: u8, upper: u8, omitted: &[u8]| -> u64 {
+            let mut bad = word;
+            if lower == 0 && upper == 127 && omitted.is_empty() {
+                return bad & HIGH_BITS;
+            }
+            let a = word & (LANES * 127);
+            if lower != 0 {
+                bad |= (LANES * u64::from(127 + lower)).wrapping_sub(a);
+            }
+            if upper != 127 {
+                bad |= (LANES * u64::from(127 - upper)).wrapping_add(a);
+            }
+            for &byte in omitted {
+                let diff = a ^ (LANES * u64::from(byte));
+                bad |= HIGH_BITS.wrapping_sub(diff);
+            }
+            bad & HIGH_BITS
+        };
+        let eval_prefix = |mut bad: u64| -> u64 {
+            let mut count = 0u64;
+            if (bad << 32) == 0 {
+                bad >>= 32;
+                count += 4;
+            }
+            if (bad & 0xFFFF) == 0 {
+                bad >>= 16;
+                count += 2;
+            }
+            if (bad & 0xFF) == 0 {
+                count += 1;
+            }
+            count
+        };
+
+        let classes: &[(u8, u8, &[u8])] = &[
+            (0x20, 0x7F, b"\"\\"),         // JSON string class
+            (b'0', b'9', &[]),            // ASCII digits
+            (0, 127, &[]),                // All ASCII
+            (1, 126, b"az"),              // Interior bounds + holes
+            (127, 127, &[]),              // Single byte at upper ASCII edge
+            (0, 0, &[]),                  // Single byte at lower ASCII edge
+        ];
+        for &(lower, upper, omitted) in classes {
+            let accepted = |b: u8| b >= lower && b <= upper && !omitted.contains(&b);
+            let good_byte = (0u8..=127).find(|&b| accepted(b)).unwrap();
+            // Exhaustively verify every byte 0..=255 in every lane 0..=7.
+            for lane in 0..8usize {
+                for b in 0u8..=255 {
+                    let mut bytes = [good_byte; 8];
+                    bytes[lane] = b;
+                    let word = u64::from_le_bytes(bytes);
+                    let mask = eval_mask(word, lower, upper, omitted);
+                    if accepted(b) {
+                        assert_eq!(mask, 0, "accepted byte {b} at lane {lane}");
+                    } else {
+                        assert_ne!(mask, 0, "rejected byte {b} at lane {lane}");
+                        assert_eq!(eval_prefix(mask), lane as u64, "prefix mismatch for byte {b} at lane {lane}");
+                    }
+                }
+            }
+        }
     }
 }
