@@ -81,19 +81,19 @@ private theorem reference_arm_args {term : ssa.SsaTerm} {arm : U32} {dest : ssa.
     · simp [opt.ir.arm_args]
     · simp [opt.ir.arm_args, distinct]
 
-private theorem edge_arg_at {f : ssa.SsaFunction} {block : ssa.SsaBlock} {pred arm index : U32}
+theorem edge_arg_at {f : ssa.SsaFunction} {block : ssa.SsaBlock} {pred arm : U32} {index : Usize}
     {dest : ssa.BlockId} {args : alloc.vec.Vec ssa.ValId} {input : ssa.ValId}
     (atBlock : f.blocks.val[pred.val]? = some block)
     (listed : (arm, dest, args) ∈ referenceArms block.term)
     (atInput : args.val[index.val]? = some input) :
-    opt.rewrite.edge_arg f pred arm (UScalar.cast .Usize index) = ok (some input) := by
+    opt.rewrite.edge_arg f pred arm index = ok (some input) := by
   have atPred : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
         f.blocks (UScalar.cast .Usize pred) = ok block := by
     simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, atBlock]
   have atArg : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.ValId)
-        args (UScalar.cast .Usize index) = ok input := by
+        args index = ok input := by
     simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, atInput]
-  have bounded : UScalar.cast .Usize index < alloc.vec.Vec.len args := by
+  have bounded : index < alloc.vec.Vec.len args := by
     simpa using (List.getElem?_eq_some_iff.mp atInput).1
   simp only [opt.rewrite.edge_arg, lift, bind_ok, atPred, reference_arm_args listed,
     ite_eq_left bounded, atArg]
@@ -124,6 +124,6 @@ theorem Selection.edge_input_live {source target : ssa.SsaFunction}
     List.getElem?_eq_getElem within
   exact live_parameter_input selection.exactLive (locations.param atDest atParameter) rowAt
     (by simpa only [incomingAt, rowAt, Option.map_some, Option.getD_some] using member)
-    (edge_arg_at atBlock listed atInput) needed
+    (edge_arg_at atBlock listed (by simpa only [BeamcProofs.Ssa.cast_usize] using atInput)) needed
 
 end BeamcProofs.Opt.FullPassSound.Dce

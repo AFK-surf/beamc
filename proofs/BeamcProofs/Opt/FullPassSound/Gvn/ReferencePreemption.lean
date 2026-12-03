@@ -66,7 +66,7 @@ private theorem bridge_instruction_shape {f : ssa.SsaFunction} {base : Nat} {ent
         obtain ⟨_, _, lowered⟩ := lowered
       | rw [Option.map_eq_some_iff] at lowered
         obtain ⟨_, lowered, rfl⟩ := lowered
-        exact bridge_direct_call_shape lowered
+        first | exact bridge_direct_call_shape lowered | exact True.intro
       | simplifyBridge arith lowered
       | simplifyBridge divide lowered
       | split at lowered

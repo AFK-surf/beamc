@@ -55,7 +55,7 @@ theorem float_projection (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.Va
   rename_i dsts actual args fail
   obtain ⟨rfl, dstsEq, argsEq, rfl⟩ := shape
   simp [CoreToFullSsa.instr, operation, dstsEq, argsEq]
-  rfl
+  cases actual <;> first | rfl | cases operation
 
 theorem int_roundtrip (runtime : Runtime World) (caller : Nat) (process : Process World)
     (value : Int) (range : fixMin ≤ value ∧ value ≤ fixMax) :

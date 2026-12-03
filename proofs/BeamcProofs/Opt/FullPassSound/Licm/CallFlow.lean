@@ -124,7 +124,7 @@ private theorem RoundCallers.restore {insertion : LinkedInsertion linked}
     split at returned <;> cases returned
   | cons activation facts beforeAgreement targetsDsts read frame continuation mode previous =>
     obtain ⟨m, modeAt, saves⟩ := mode
-    obtain ⟨active, entry⟩ := activation.resume read frame continuation oldStack returned
+    obtain ⟨active, entry⟩ := activation.resume read (call_mode_nonlocal modeAt) frame continuation oldStack returned
     have sourceReturn := returnValues_register_effect _ values oldStack returned
     have targetReturn := returnValues_register_effect _ values newStack returnedTarget
     have afterAgreement := agreement.frame.registers
@@ -239,7 +239,7 @@ theorem RoundActivation.call_post {insertion : LinkedInsertion linked}
     have destinations := inline_call_destination slotAt
     have edge := call_continuation modeAt destinations old.frame.point.pc
     obtain ⟨active, entry⟩ := activation.resume (callee := callee) (saved := continuation)
-      read rfl edge rfl returned
+      read (call_mode_nonlocal modeAt) rfl edge rfl returned
     refine ⟨active, masks, callers, ?_, ?_⟩
     · rwa [entry]
     · exact activation.resume_registers checked fits rowsFit active entry (saved := continuation) read modeAt destinations

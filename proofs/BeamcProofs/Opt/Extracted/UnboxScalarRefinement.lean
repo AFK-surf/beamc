@@ -209,10 +209,9 @@ theorem semantic_refinement (runtime : Runtime World) {p q : ssa.SsaProgram} {fi
   rw [middle] at floats
   exact integers.trans floats
 
-/-- A successful projection of the integer-stage result supplies the
-search conditions for square root, truncation, and comparison. The float
-conversion search remains explicit because the bridge accepts its boxed
-call form while lacking the emitted float conversion primitive. -/
+/-- The projected integer result supplies the float comparison search
+condition. Conversion and builtin candidates use their explicit
+production search conditions. -/
 theorem semantic_refinement_on_projection (runtime : Runtime World) {p q : ssa.SsaProgram}
     {fi : Usize} {facts next : opt.facts.Facts} {count : U32}
     (run : opt.unbox.unbox p fi facts = ok (count, q, next))
@@ -221,6 +220,10 @@ theorem semantic_refinement_on_projection (runtime : Runtime World) {p q : ssa.S
       CoreToFullSsa.program stages.ints external = some (program stages.ints))
     (conversion : ∀ stages : Sequence p q fi facts next count,
       NoConversion stages.ints fi stages.intFacts)
+    (squareRoot : ∀ stages : Sequence p q fi facts next count,
+      NoSqrt stages.converted fi stages.conversionFacts)
+    (truncation : ∀ stages : Sequence p q fi facts next count,
+      NoTrunc stages.squareRoot fi stages.squareRootFacts)
     (intLink : ∀ stages : Sequence p q fi facts next count,
       ∀ edit : IntRewrite p stages.ints fi facts stages.intFacts stages.nInt,
         Nonempty (IntegerLink runtime (program p) (program stages.ints) (initial p) (initial stages.ints) edit))
@@ -232,16 +235,12 @@ theorem semantic_refinement_on_projection (runtime : Runtime World) {p q : ssa.S
   intro stages
   have conv := conversion stages
   have converted := (float_conv_unchanged conv stages.conversionRun).2.1
-  have projectedConverted := projection stages
-  rw [← converted] at projectedConverted
-  have sqrt : NoSqrt stages.converted fi stages.conversionFacts := no_sqrt_of_projection projectedConverted
-  have squareRoot := (sqrt_unchanged sqrt stages.squareRootRun).2.1
-  have projectedSquareRoot := projectedConverted
-  rw [← squareRoot] at projectedSquareRoot
-  have trunc : NoTrunc stages.squareRoot fi stages.squareRootFacts := no_trunc_of_projection projectedSquareRoot
+  have sqrt := squareRoot stages
+  have square := (sqrt_unchanged sqrt stages.squareRootRun).2.1
+  have trunc := truncation stages
   have truncated := (trunc_unchanged trunc stages.truncRun).2.1
-  have projectedTruncated := projectedSquareRoot
-  rw [← truncated] at projectedTruncated
+  have projectedTruncated := projection stages
+  rw [← converted, ← square, ← truncated] at projectedTruncated
   exact ⟨conv, sqrt, trunc, no_comparison_of_projection projectedTruncated⟩
 
 end BeamcProofs.Opt.Extracted.UnboxScalar

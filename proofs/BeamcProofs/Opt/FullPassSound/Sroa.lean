@@ -64,7 +64,8 @@ theorem wrapper_reconstructs_return (runtime : Runtime World) (callee : State Wo
     obtain ⟨_, rfl⟩ := returned
     have reads := read_return_slots regs fieldSlots values length
       (fun pair member => writeMany_read_result write unique member)
-    simp only [execPrim, reads] <;> rfl
+    simp only [execPrim, reads]
+    rfl
 
 /-- Reboxing at the original entry adds an internal heap-check event and
 then builds the original tuple from the worker's returned fields. -/

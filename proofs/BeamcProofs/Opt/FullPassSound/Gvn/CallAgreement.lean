@@ -122,13 +122,22 @@ local elab "callHelper%" helper:ident : term => do
 
 private abbrev returnCall := callHelper% returnCall
 
-private theorem StateAgreement.returnInline {layout : PcLayout} {mask : Nat → Bool}
-    {masks : List (Nat → Bool)} {maskAt : Point → Nat → Bool} {isEntry : Point → Prop}
+private theorem StateAgreement.returnInlineWith {layout : PcLayout} {mask : Nat → Bool}
+    {masks : List (Nat → Bool)}
     {mode : CallMode} {source target : State World} {after : State World → State World → Prop}
     (same : StateAgreement layout mask masks source target)
     (adjacent : mode ≠ .tail → layout source.currentModule (source.frame.point.pc + 1) = target.frame.point.pc + 1)
-    (post : CallPost layout mask masks maskAt isEntry mode source target after)
-    (process : Process World) (value : FullVal) :
+    (process : Process World) (value : FullVal)
+    (write : ∀ dst, inlineReturnSlot mode = some dst →
+      let a : State World := {source with process}
+      let b : State World := {target with process}
+      StateAgreement layout mask masks (a.advance.withRegs (a.frame.regs.write dst value))
+        (b.advance.withRegs (b.frame.regs.write dst value)) →
+      after (a.advance.withRegs (a.frame.regs.write dst value)) (b.advance.withRegs (b.frame.regs.write dst value)))
+    (tailReturn : ∀ a b trace, mode = .tail →
+      FullMachine.returnValues {source with process} [value] = .next trace a →
+      FullMachine.returnValues {target with process} [value] = .next trace b →
+      StateAgreement layout (masks.head?.getD mask) masks.tail a b → after a b) :
     MatchedMachineResult after (returnCall {source with process} mode value)
       (returnCall {target with process} mode value) := by
   have handled := same.withProcess process
@@ -137,12 +146,12 @@ private theorem StateAgreement.returnInline {layout : PcLayout} {mask : Nat → 
       intro equal
       subst mode
       cases slot
-    exact post.write process dst value slot
+    exact write dst slot
       ((handled.advance (adjacent saves)).withRegs (handled.frame.registers.write dst value))
   cases mode with
   | tail =>
     have returned := handled.returnValues [value]
-    refine returned.mapBoth (fun taken follows linked => post.returnValues process [value] _ _ _ rfl taken follows linked) ?_
+    refine returned.mapBoth (fun taken follows linked => tailReturn _ _ _ rfl taken follows linked) ?_
     intro trace a b blocked _ _
     cases saved : source.stack with
     | nil => simp [FullMachine.returnValues, saved] at blocked
@@ -157,6 +166,18 @@ private theorem StateAgreement.returnInline {layout : PcLayout} {mask : Nat → 
       cases rest with
       | nil => exact .next (written dst rfl)
       | cons _ _ => exact .stuck
+
+private theorem StateAgreement.returnInline {layout : PcLayout} {mask : Nat → Bool}
+    {masks : List (Nat → Bool)} {maskAt : Point → Nat → Bool} {isEntry : Point → Prop}
+    {mode : CallMode} {source target : State World} {after : State World → State World → Prop}
+    (same : StateAgreement layout mask masks source target)
+    (adjacent : mode ≠ .tail → layout source.currentModule (source.frame.point.pc + 1) = target.frame.point.pc + 1)
+    (post : CallPost layout mask masks maskAt isEntry mode source target after)
+    (process : Process World) (value : FullVal) :
+    MatchedMachineResult after (returnCall {source with process} mode value)
+      (returnCall {target with process} mode value) :=
+  same.returnInlineWith adjacent process value (fun dst => post.write process dst value)
+    (post.returnValues process [value])
 
 structure MatchedCallContext (layout : PcLayout) (mask : Nat → Bool) (masks : List (Nat → Bool))
     (maskAt : Point → Nat → Bool) (isEntry : Point → Prop) (mode : CallMode)
@@ -247,6 +268,72 @@ theorem MatchedCallContext.externalCall
   rw [(ctx.related.charge runtime 1).1, ctx.related.chargedProcess runtime 1]
   exact (ctx.invoke runtime exports _ m n args entries).prepend _
 
+/-- Match a static import while giving the continuation proof the actual
+export lookup and returned builtin value. Other callers use the ordinary
+call postcondition, which need not inspect either of these results. -/
+theorem static_import_matches
+    {layout : PcLayout} {mask : Nat → Bool} {masks : List (Nat → Bool)}
+    {maskAt : Point → Nat → Bool} {isEntry : Point → Prop}
+    {mode : CallMode} {source target : State World} {after : State World → State World → Prop}
+    (same : StateAgreement layout mask masks source target)
+    (adjacent : mode ≠ .tail → layout source.currentModule (source.frame.point.pc + 1) = target.frame.point.pc + 1)
+    (sourceHandlers : NoReferenceHandlers source) (targetHandlers : NoReferenceHandlers target)
+    (runtime : Runtime World) (exports : Exports) (m n : Nat) (args : List FullVal)
+    (entries : ∀ pc, exports m n args.length = .function pc → isEntry ⟨m, pc⟩)
+    (entered : ∀ pc, exports m n args.length = .function pc →
+      CallPost layout mask masks maskAt isEntry mode source target after)
+    (write : ∀ process value event, exports m n args.length = .builtin →
+      runtime.callBif (source.charge runtime 1).2.process source.currentModule m n args =
+        (.returned value, process, event) →
+      ∀ dst, inlineReturnSlot mode = some dst →
+      let a : State World := {source with process}
+      let b : State World := {target with process}
+      StateAgreement layout mask masks (a.advance.withRegs (a.frame.regs.write dst value))
+        (b.advance.withRegs (b.frame.regs.write dst value)) →
+      after (a.advance.withRegs (a.frame.regs.write dst value)) (b.advance.withRegs (b.frame.regs.write dst value)))
+    (tailReturn : ∀ process value a b trace, mode = .tail →
+      FullMachine.returnValues {source with process} [value] = .next trace a →
+      FullMachine.returnValues {target with process} [value] = .next trace b →
+      StateAgreement layout (masks.head?.getD mask) masks.tail a b → after a b) :
+    MatchedMachineResult after (callExt runtime exports source m n args mode)
+      (callExt runtime (layout.exports exports) target m n args mode) := by
+  let charged := (source.charge runtime 1).2.process
+  have raises (process : Process World) (exception : Exception) :
+      MatchedMachineResult after ({source with process}.raise exception) ({target with process}.raise exception) := by
+    unfold State.raise
+    rw [unwind_empty_handlers process exception sourceHandlers.1 sourceHandlers.2,
+      unwind_empty_handlers process exception targetHandlers.1 targetHandlers.2]
+    exact .done _ _
+  unfold callExt
+  change MatchedMachineResult after
+    ((invokeExport runtime exports {source with process := charged} m n args mode).prepend
+      (source.charge runtime 1).1)
+    ((invokeExport runtime (layout.exports exports)
+      {target with process := (target.charge runtime 1).2.process} m n args mode).prepend
+      (target.charge runtime 1).1)
+  rw [(same.charge runtime 1).1, same.chargedProcess runtime 1]
+  apply MatchedMachineResult.prepend
+  cases resolved : exports m n args.length with
+  | function pc =>
+    simp only [invokeExport, PcLayout.exports, resolved]
+    exact same.enterMatched adjacent (entered pc resolved) charged ⟨m, pc⟩ args (entries pc resolved)
+  | builtin =>
+    simp only [invokeExport, PcLayout.exports, resolved, State.currentModule]
+    have moduleAt : target.frame.point.modAtom = source.frame.point.modAtom := same.moduleAtom
+    rw [moduleAt]
+    dsimp only [charged] at *
+    cases returned : runtime.callBif (source.charge runtime 1).2.process source.frame.point.modAtom m n args with
+    | mk outcome response =>
+      obtain ⟨process, event⟩ := response
+      cases outcome with
+      | returned value =>
+        exact (same.returnInlineWith adjacent process value
+          (write process value event resolved returned) (tailReturn process value)).prepend [event]
+      | raised exception => exact (raises process exception).prepend [event]
+  | undefined =>
+    simp only [invokeExport, PcLayout.exports, resolved]
+    exact raises charged _
+
 theorem MatchedCallContext.applyCall
     (ctx : MatchedCallContext layout mask masks maskAt isEntry mode source target after)
     (runtime : Runtime World) (exports : Exports) (modVal funVal : FullVal) (args : List FullVal)
@@ -319,6 +406,10 @@ def controlCallMode : Term → Option CallMode
   | .callDirect _ _ mode | .callWorker _ _ _ mode | .callImport _ _ _ mode
   | .callClosure _ _ mode | .callApply _ _ _ mode => some mode
   | _ => none
+
+theorem call_mode_nonlocal {term : Term} {mode : CallMode}
+    (called : controlCallMode term = some mode) : ssaLocalBlock (.control term) = false := by
+  cases term <;> first | rfl | cases called
 
 def callDestinations : CallMode → Option (List Nat)
   | .tail => none

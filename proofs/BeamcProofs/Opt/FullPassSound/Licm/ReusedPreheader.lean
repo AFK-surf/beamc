@@ -85,7 +85,7 @@ theorem ReusedPreheader.crossing_is_jump {fi : Usize} {p q : ssa.SsaProgram}
   rw [position] at located
   have sameBlock := Option.some.inj (located.symm.trans reused.atBlock)
   refine ⟨position, sameBlock, ?_⟩
-  rcases transfer with ⟨same, _⟩ | ⟨_, _, op, found, failure⟩ | ⟨_, atTerm, _, _⟩
+  rcases transfer with ⟨same, _⟩ | ⟨_, _, op, found, failure, _⟩ | ⟨_, atTerm, _, _⟩
   · have both := inside
     rw [same, outside] at both
     cases both

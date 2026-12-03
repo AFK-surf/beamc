@@ -426,6 +426,35 @@ theorem lowered_terminator_successor {f : ssa.SsaFunction} {base pc next : Nat}
   obtain ⟨target, branch, _, inside, address, _⟩ := lowered_terminator_transfer lowered takes
   exact ⟨target, branch, (List.getElem?_eq_some_iff.mp inside).1, address⟩
 
+/-- A source terminator target remains a symbolic branch successor after
+successful reference lowering. -/
+theorem lowered_terminator_cfg_edge {f : ssa.SsaFunction} {base pc : Nat}
+    {entry : List ssa.ValId} {resolve : ssa.FuncId → Option Nat} {link : Link}
+    {source : ssa.SsaTerm} {actual : Term} {target : ssa.BlockId}
+    (lowered : CoreToFullSsa.term f base entry resolve source link = some actual)
+    (member : target ∈ termTargets source) :
+    ∃ writes, (blockPc f base target.val, writes) ∈ controlSuccessors pc [] actual := by
+  cases source <;> simp only [CoreToFullSsa.term] at lowered
+  all_goals try solve | simp [termTargets] at member
+  all_goals try solve | cases lowered
+  case Jump destination args =>
+    have same : target = destination := List.mem_singleton.mp member
+    subst destination
+    obtain ⟨edge, compiled, equal⟩ := Option.bind_eq_some_iff.mp lowered
+    cases Option.some.inj equal
+    obtain ⟨_, _, address, _⟩ := reference_edge_target compiled
+    exact ⟨_, by rw [← address]; exact List.mem_cons_self⟩
+  case Branch cond yes ys no ns =>
+    obtain ⟨left, leftAt, rest⟩ := Option.bind_eq_some_iff.mp lowered
+    obtain ⟨right, rightAt, equal⟩ := Option.bind_eq_some_iff.mp rest
+    cases Option.some.inj equal
+    simp only [termTargets, List.mem_cons, List.not_mem_nil, or_false] at member
+    rcases member with rfl | rfl
+    · obtain ⟨_, _, address, _⟩ := reference_edge_target leftAt
+      exact ⟨_, by rw [← address]; exact List.mem_cons_self⟩
+    · obtain ⟨_, _, address, _⟩ := reference_edge_target rightAt
+      exact ⟨_, by rw [← address]; exact List.mem_cons_of_mem _ List.mem_cons_self⟩
+
 /-- The local CFG successors of a lowered block with no exception handlers. -/
 def referenceSuccessors (pc : Nat) : Block → List (Nat × List Nat)
   | .prim body => primitiveSuccessors pc [] body
@@ -451,7 +480,8 @@ def LocalInstructionTransfer (f : ssa.SsaFunction) (base pc next : Nat)
     (writes destinations : List Nat) (failure : Option ssa.BlockId) : Prop :=
   (next = pc + 1 ∧ writes = destinations) ∨
     ∃ target, failure = some target ∧ target.val < f.blocks.val.length ∧
-      next = blockPc f base target.val ∧ writes = []
+      next = blockPc f base target.val ∧ writes = [] ∧
+      ∀ block, f.blocks.val[target.val]? = some block → block.params.val = []
 
 private theorem linear_transfer {pc next : Nat} {slotList writes : List Nat}
     (takes : (next, writes) ∈ [(pc + 1, slotList)]) : next = pc + 1 ∧ writes = slotList := by
@@ -488,7 +518,10 @@ private theorem primitive_local_edge {f : ssa.SsaFunction}
           or_false, Prod.mk.injEq] at takes
         rcases takes with linear | ⟨nextPc, unchanged⟩
         · exact .inl linear
-        · exact .inr ⟨target, rfl, (List.getElem?_eq_some_iff.mp found).1, nextPc, unchanged⟩
+        · refine .inr ⟨target, rfl, (List.getElem?_eq_some_iff.mp found).1, nextPc, unchanged, ?_⟩
+          intro row placed
+          cases Option.some.inj (found.symm.trans placed)
+          exact List.isEmpty_iff.mp empty
       · rw [ite_eq_right empty] at lowered
         cases lowered
 
@@ -597,20 +630,29 @@ theorem lowered_instruction_transfer {f : ssa.SsaFunction} {base pc next : Nat}
     · cases lowered
   case CmpEq dst lhs rhs =>
     split at lowered
-    · cases Option.some.inj lowered
+    · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp lowered
       exact .inl (linear_transfer takes)
     · cases lowered
   case CmpLt dst lhs rhs =>
     split at lowered
-    · cases Option.some.inj lowered
+    · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp lowered
       exact .inl (linear_transfer takes)
     · cases lowered
   case Prim dsts op args fail =>
-    cases kind : CoreToFullSsa.prim op with
-    | none => rw [kind] at lowered; cases lowered
-    | some prim =>
-      rw [kind] at lowered
-      exact primitive_local_edge lowered takes
+    cases op <;> cases fail
+    case Bif.none =>
+      cases destinations : dsts.val with
+      | nil => simp [destinations] at lowered
+      | cons dst rest =>
+        cases rest with
+        | nil =>
+          simp only [destinations] at lowered ⊢
+          cases Option.some.inj lowered
+          exact .inl (linear_transfer takes)
+        | cons other rest => simp [destinations] at lowered
+    all_goals try (cases ‹ssa.TypeTest›)
+    all_goals simp only [CoreToFullSsa.prim] at lowered
+    all_goals first | contradiction | exact primitive_local_edge lowered takes
   case MakeFun dst id free =>
     cases atCallee : link.callee id with
     | none => rw [atCallee] at lowered; cases lowered
@@ -658,13 +700,211 @@ theorem lowered_instruction_transfer {f : ssa.SsaFunction} {base pc next : Nat}
         rw [linked_call_successors result pc] at takes
         exact .inl (linear_transfer takes)
 
+private theorem primitive_cfg_edges {f : ssa.SsaFunction} {base pc : Nat}
+    {op : Prim} {args : List Operand} {slots : List Nat}
+    {failure : Option ssa.BlockId} {actual : Block}
+    (lowered : (do
+      let exit ← fromContinuation f base failure
+      some (.prim ⟨op, args, slots, exit⟩ : Block)) = some actual) :
+    (pc + 1, slots) ∈ referenceSuccessors pc actual ∧
+      ∀ destination, failure = some destination →
+        (blockPc f base destination.val, []) ∈ referenceSuccessors pc actual := by
+  obtain ⟨exit, translated, formed⟩ := Option.bind_eq_some_iff.mp lowered
+  cases Option.some.inj formed
+  refine ⟨List.mem_cons_self, ?_⟩
+  intro destination equality
+  subst failure
+  unfold fromContinuation at translated
+  obtain ⟨block, _, checked⟩ := Option.bind_eq_some_iff.mp translated
+  split at checked
+  · cases Option.some.inj checked
+    exact List.mem_cons_of_mem _ List.mem_cons_self
+  · cases checked
+
+private theorem lowered_division_cfg_edges {f : ssa.SsaFunction}
+    {base pc : Nat} {entry : List ssa.ValId}
+    {dst lhs rhs : ssa.ValId} {fail : ssa.BlockId} {remainder : Bool}
+    {actual : Block}
+    (lowered : (do
+      let raw ← match f.val_types.val[dst.val]?, f.val_types.val[lhs.val]?,
+          f.val_types.val[rhs.val]? with
+        | some .Term, some .Term, some .Term => some false
+        | some .I64, some .I64, some .I64 => some true
+        | _, _, _ => none
+      let exit ← fromContinuation f base (some fail)
+      let op := if remainder then Prim.intRem raw else Prim.intDiv raw
+      some (.prim ⟨op, [operand entry lhs, operand entry rhs],
+        [CoreToFullSsa.slot entry dst], exit⟩ : Block)) = some actual)
+    : (pc + 1, [CoreToFullSsa.slot entry dst]) ∈ referenceSuccessors pc actual ∧
+      ∀ destination, some fail = some destination →
+        (blockPc f base destination.val, []) ∈ referenceSuccessors pc actual := by
+  dsimp only at lowered
+  split at lowered
+  · exact primitive_cfg_edges lowered
+  · exact primitive_cfg_edges lowered
+  · cases lowered
+
+/-- The reference CFG contains the fallthrough and any explicit failure
+edge of each successfully lowered instruction. -/
+theorem lowered_instruction_cfg_edges {f : ssa.SsaFunction} {base pc : Nat}
+    {entry : List ssa.ValId} {link : Link} {source : ssa.SsaInstr} {actual : Block}
+    (lowered : CoreToFullSsa.instr f base entry source link = some actual) :
+    (pc + 1, (verifierDestinations source).map (CoreToFullSsa.slot entry)) ∈
+      referenceSuccessors pc actual ∧
+      ∀ destination, edgeOf source = some destination →
+        (blockPc f base destination.val, []) ∈ referenceSuccessors pc actual := by
+  cases source <;> simp only [CoreToFullSsa.instr, edgeOf, verifierDestinations, List.map_cons, List.map_nil] at lowered ⊢
+  all_goals try (change (none : Option Block) = some actual at lowered; cases lowered)
+  all_goals try (cases lowered; exact ⟨List.mem_cons_self, by simp⟩)
+  case UnboxI64 dst src fail =>
+    exact primitive_cfg_edges lowered
+  case Add dst lhs rhs fail =>
+    exact primitive_cfg_edges lowered
+  case Sub dst lhs rhs fail =>
+    exact primitive_cfg_edges lowered
+  case Mul dst lhs rhs fail =>
+    exact primitive_cfg_edges lowered
+  case IntDiv dst lhs rhs fail =>
+    exact lowered_division_cfg_edges (remainder := false) lowered
+  case IntRem dst lhs rhs fail =>
+    exact lowered_division_cfg_edges (remainder := true) lowered
+  case ConstSmall dst n =>
+    let scalar := match f.val_types.val[dst.val]? with
+      | some .Term => some (FullVal.int n.val)
+      | some .I64 => some (.i64 (Int64.ofInt n.val))
+      | some .Bool => if n.val = 0 then some (.bool false) else if n.val = 1 then some (.bool true) else none
+      | _ => none
+    change (do
+      let val ← scalar
+      some (.prim ⟨.move, [.constant val], [CoreToFullSsa.slot entry dst], none⟩ : Block)) =
+      some actual at lowered
+    cases atValue : scalar with
+    | none => rw [atValue] at lowered; cases lowered
+    | some val =>
+      rw [atValue] at lowered
+      change some (.prim ⟨.move, [.constant val], [CoreToFullSsa.slot entry dst], none⟩) =
+        some actual at lowered
+      cases Option.some.inj lowered
+      exact ⟨List.mem_cons_self, by simp⟩
+  case ConstLiteral dst id =>
+    change (do
+      let ty ← f.val_types.val[dst.val]?
+      match ty with
+      | .Term => do
+        let val ← link.literal id.val
+        some (.prim ⟨.move, [.constant val], [CoreToFullSsa.slot entry dst], none⟩ : Block)
+      | _ => none) = some actual at lowered
+    cases typed : f.val_types.val[dst.val]? with
+    | none => rw [typed] at lowered; cases lowered
+    | some ty =>
+      rw [typed] at lowered
+      cases ty <;> try (change (none : Option Block) = some actual at lowered; cases lowered)
+      change (do
+        let val ← link.literal id.val
+        some (.prim ⟨.move, [.constant val], [CoreToFullSsa.slot entry dst], none⟩ : Block)) =
+          some actual at lowered
+      cases atValue : link.literal id.val with
+      | none => rw [atValue] at lowered; cases lowered
+      | some val =>
+        rw [atValue] at lowered
+        change some (.prim ⟨.move, [.constant val], [CoreToFullSsa.slot entry dst], none⟩) =
+          some actual at lowered
+        cases Option.some.inj lowered
+        exact ⟨List.mem_cons_self, by simp⟩
+  case ConstFloatBits dst bits =>
+    change (match f.val_types.val[dst.val]? with
+      | some .Term => some (.prim ⟨.move, [.constant (.floatBits (UInt64.ofNat bits.val))],
+          [CoreToFullSsa.slot entry dst], none⟩ : Block)
+      | some .F64 => some (.prim ⟨.move, [.constant (.f64 (UInt64.ofNat bits.val))],
+          [CoreToFullSsa.slot entry dst], none⟩)
+      | _ => none) = some actual at lowered
+    split at lowered
+    · cases Option.some.inj lowered
+      exact ⟨List.mem_cons_self, by simp⟩
+    · cases Option.some.inj lowered
+      exact ⟨List.mem_cons_self, by simp⟩
+    · cases lowered
+  case CmpEq dst lhs rhs =>
+    split at lowered
+    · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp lowered
+      exact ⟨List.mem_cons_self, by simp⟩
+    · cases lowered
+  case CmpLt dst lhs rhs =>
+    split at lowered
+    · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp lowered
+      exact ⟨List.mem_cons_self, by simp⟩
+    · cases lowered
+  case Prim dsts op args fail =>
+    cases op <;> cases fail
+    case Bif.none =>
+      cases destinations : dsts.val with
+      | nil => simp [destinations] at lowered
+      | cons dst rest =>
+        cases rest with
+        | nil =>
+          simp only [destinations] at lowered ⊢
+          cases Option.some.inj lowered
+          exact ⟨List.mem_cons_self, by simp⟩
+        | cons other rest => simp [destinations] at lowered
+    all_goals try (cases ‹ssa.TypeTest›)
+    all_goals simp only [CoreToFullSsa.prim] at lowered
+    all_goals first | contradiction | exact primitive_cfg_edges lowered
+  case MakeFun dst id free =>
+    cases atCallee : link.callee id with
+    | none => rw [atCallee] at lowered; cases lowered
+    | some loc =>
+      obtain ⟨fn, address⟩ := loc
+      rw [atCallee] at lowered
+      change (do
+        let fnEntry ← link.funs fn.mod_atom.val id.val
+        if fnEntry.signature.captures = free.val.length then
+          some (.prim ⟨.makeFun (.local fn.mod_atom.val id.val fnEntry.signature.arity),
+            free.val.map (operand entry), [CoreToFullSsa.slot entry dst], none⟩ : Block)
+        else none) = some actual at lowered
+      cases atEntry : link.funs fn.mod_atom.val id.val with
+      | none => rw [atEntry] at lowered; cases lowered
+      | some known =>
+        rw [atEntry] at lowered
+        change (if known.signature.captures = free.val.length then _ else none) =
+          some actual at lowered
+        split at lowered
+        · cases Option.some.inj lowered
+          exact ⟨List.mem_cons_self, by simp⟩
+        · cases lowered
+  case CallBif dst modAtom funAtom args fail =>
+    cases fail <;> cases lowered
+    exact ⟨List.mem_cons_self, by simp⟩
+  case CallApply dst modId funId args fail =>
+    cases fail <;> cases lowered
+    exact ⟨List.mem_cons_self, by simp⟩
+  case CallFun dst funId args fail =>
+    cases fail <;> cases lowered
+    exact ⟨List.mem_cons_self, by simp⟩
+  case CallDirect dsts id args fail =>
+    cases fail with
+    | some _ => cases lowered
+    | none =>
+      let mode := CallMode.keepMany (dsts.val.map (CoreToFullSsa.slot entry))
+      change (linkedCall f entry link id args.val mode).map Block.control = some actual at lowered
+      cases result : linkedCall f entry link id args.val mode with
+      | none => rw [result] at lowered; cases lowered
+      | some term =>
+        rw [result] at lowered
+        change some (.control term) = some actual at lowered
+        cases Option.some.inj lowered
+        constructor
+        · change _ ∈ controlSuccessors pc [] term
+          rw [linked_call_successors result pc]
+          exact List.mem_cons_self
+        · simp
+
 theorem lowered_instruction_successor {f : ssa.SsaFunction} {base pc next : Nat}
     {entry : List ssa.ValId} {link : Link} {source : ssa.SsaInstr} {actual : Block}
     {writes : List Nat}
     (lowered : CoreToFullSsa.instr f base entry source link = some actual)
     (takes : (next, writes) ∈ referenceSuccessors pc actual) :
     LocalInstructionEdge f base pc next (edgeOf source) := by
-  rcases lowered_instruction_transfer lowered takes with ⟨linear, _⟩ | ⟨target, side, inside, atTarget, _⟩
+  rcases lowered_instruction_transfer lowered takes with ⟨linear, _⟩ | ⟨target, side, inside, atTarget, _, _⟩
   · exact .inl linear
   · exact .inr ⟨target, side, inside, atTarget⟩
 

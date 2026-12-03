@@ -156,8 +156,16 @@ instruction lookup, which excludes such a local definition step. -/
 structure ReferenceTransfer (runtime : Runtime World) (program : Program)
     (before after : State World) (writes : List Nat) : Prop where
   registers : FunctionTransfer runtime program before after writes
-  primitive : ∀ {body}, (program.blocks before.currentModule)[before.frame.point.pc]? = some (.prim body) →
+  localStepAt : ∀ {block}, (program.blocks before.currentModule)[before.frame.point.pc]? = some block →
+    ssaLocalBlock block = true →
     ∃ trace, before.frame.handlers = [] ∧ ssaLocalStep runtime program before = .next trace after
+
+theorem ReferenceTransfer.primitive {runtime : Runtime World} {program : Program}
+    {before after : State World} {writes : List Nat} {body : PrimBlock}
+    (transfer : ReferenceTransfer runtime program before after writes)
+    (loaded : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.prim body)) :
+    ∃ trace, before.frame.handlers = [] ∧ ssaLocalStep runtime program before = .next trace after :=
+  transfer.localStepAt loaded rfl
 
 theorem ReferenceTransfer.localStep {runtime : Runtime World} {program : Program}
     {before after : State World} {trace : Trace} {writes : List Nat}
@@ -165,16 +173,18 @@ theorem ReferenceTransfer.localStep {runtime : Runtime World} {program : Program
     (effect : RegisterEffect before.frame.regs after.frame.regs writes)
     (noHandlers : before.frame.handlers = []) :
     ReferenceTransfer runtime program before after writes :=
-  ⟨.step takes effect, fun _ => ⟨trace, noHandlers, takes⟩⟩
+  ⟨.step takes effect, fun _ _ => ⟨trace, noHandlers, takes⟩⟩
 
 theorem ReferenceTransfer.controlStep {runtime : Runtime World} {program : Program}
     {before after : State World} {writes : List Nat} {term : Term}
     (lookup : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
+    (nonlocal : ssaLocalBlock (.control term) = false)
     (transfer : FunctionTransfer runtime program before after writes) :
     ReferenceTransfer runtime program before after writes :=
-  ⟨transfer, fun primitive => by
-    have impossible := Option.some.inj (lookup.symm.trans primitive)
-    cases impossible⟩
+  ⟨transfer, fun loaded localStep => by
+    cases Option.some.inj (lookup.symm.trans loaded)
+    rw [nonlocal] at localStep
+    cases localStep⟩
 
 /-- Carry each local definition step through one actual function activation. -/
 inductive ReferenceRun (cfg : FunctionCfg) (runtime : Runtime World) (program : Program)
@@ -300,7 +310,7 @@ private theorem reference_walk_inside {cfg : FunctionCfg} {pc : Nat}
     obtain ⟨_, edge⟩ := step
     exact closed.successor ih edge
 
-private theorem earlier_writer_dominates_continuation {program : Program} {f : ssa.SsaFunction}
+theorem earlier_writer_dominates_continuation {program : Program} {f : ssa.SsaFunction}
     {base row index writer : Nat} {block : ssa.SsaBlock}
     (code : ReferenceFunctionCode program f base)
     (atBlock : f.blocks.val[row]? = some block) (inside : index < block.instrs.val.length)
@@ -347,21 +357,17 @@ private theorem earlier_writer_dominates_continuation {program : Program} {f : s
         rwa [← known]
     exact fun route => excludes continuation route rfl
 
-/-- A production availability test and the accepted SSA operands keep the
-representative's successful value available at the indicated reference use. -/
-theorem ReferenceFunctionCode.cached_at_gvn_use {program : Program} {f : ssa.SsaFunction}
-    {base : Nat} {graph : opt.cfg.SegCfg} {repRow repIndex useRow useIndex : Std.U32}
-    {repBlock useBlock : ssa.SsaBlock} {source : ssa.SsaInstr}
+/-- The most recent successful execution of a dominating primitive still
+has the operands and result observed at this reference point. -/
+theorem ReferenceFunctionCode.cached_at_dominated_use {program : Program} {f : ssa.SsaFunction}
+    {base : Nat} {repRow repIndex : Std.U32}
+    {repBlock : ssa.SsaBlock} {source : ssa.SsaInstr}
     {representative : ssa.ValId} {body : PrimBlock}
     {runtime : Runtime World} {process : Process World} {args : List FullVal}
     {callers : List Continuation} {state : State World}
     (code : ReferenceFunctionCode program f base)
     (accepted : ssa.verify.verify_code f = ok 0#u8)
-    (built : opt.cfg.build_seg f = ok graph)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
-    (gvnEdgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
-      opt.cfg.dom_intervals (UScalar.cast .Usize graph.total) starts.deref edges.deref =
-        ok (graph.dom_pre, graph.dom_last) → edges.val.length < 2 ^ 32)
     (verifierEdgesFit : ∀ verifierGraph, ssa.verify.build_segments f = ok verifierGraph →
       verifierGraph.slist.val.length < 2 ^ 32)
     (atRepresentative : f.blocks.val[repRow.val]? = some repBlock)
@@ -372,17 +378,12 @@ theorem ReferenceFunctionCode.cached_at_gvn_use {program : Program} {f : ssa.Ssa
     (destination : body.replacements = [Extracted.CoreToFullSsa.slot code.entry.params.val representative])
     (numberable : body.op.valueNumberable = true)
     (reads : ReadsVerifierOperands source code.entry.params.val body.args)
-    (atUse : f.blocks.val[useRow.val]? = some useBlock)
-    (useInside : useIndex.val < useBlock.instrs.val.length)
-    (available : graph.available f (.Instr repRow repIndex) useRow useIndex = ok true)
-    (located : state.frame.point.pc = blockPc f base useRow.val + useIndex.val)
+    (necessary : ¬ PathAvoids (CfgSuccessor code.cfg)
+      (blockPc f base repRow.val + (repIndex.val + 1)) base state.frame.point.pc)
     (run : ReferenceRun code.cfg runtime program process args callers state) :
     Available runtime state.currentModule state.frame.regs
       (Extracted.CoreToFullSsa.slot code.entry.params.val representative) body.op body.args := by
   let continuation := blockPc f base repRow.val + (repIndex.val + 1)
-  have necessary : ¬ PathAvoids (CfgSuccessor code.cfg) continuation base state.frame.point.pc := by
-    rw [located]
-    exact code.available_dominates_pc built fits gvnEdgesFit atUse useInside available
   obtain ⟨previous, first, writes, priorRun, firstAt, transfer, edge, suffix⟩ :=
     (run.last_transfer_or_avoids continuation).resolve_right necessary
   let reached := priorRun.functionRun
@@ -453,7 +454,61 @@ theorem ReferenceFunctionCode.cached_at_gvn_use {program : Program} {f : ssa.Ssa
   · rw [firstAt]
     exact fun inside edge written => code.write_only_at accepted fits writerAt inside edge written
 
-/-- A concrete local machine step extends the reference activation history. -/
+/-- A production availability test and the accepted SSA operands keep the
+representative's successful value available at the indicated reference use. -/
+theorem ReferenceFunctionCode.cached_at_gvn_use {program : Program} {f : ssa.SsaFunction}
+    {base : Nat} {graph : opt.cfg.SegCfg} {repRow repIndex useRow useIndex : Std.U32}
+    {repBlock useBlock : ssa.SsaBlock} {source : ssa.SsaInstr}
+    {representative : ssa.ValId} {body : PrimBlock}
+    {runtime : Runtime World} {process : Process World} {args : List FullVal}
+    {callers : List Continuation} {state : State World}
+    (code : ReferenceFunctionCode program f base)
+    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (built : opt.cfg.build_seg f = ok graph)
+    (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (gvnEdgesFit : ∀ starts edges : alloc.vec.Vec Std.U32,
+      opt.cfg.dom_intervals (UScalar.cast .Usize graph.total) starts.deref edges.deref =
+        ok (graph.dom_pre, graph.dom_last) → edges.val.length < 2 ^ 32)
+    (verifierEdgesFit : ∀ verifierGraph, ssa.verify.build_segments f = ok verifierGraph →
+      verifierGraph.slist.val.length < 2 ^ 32)
+    (atRepresentative : f.blocks.val[repRow.val]? = some repBlock)
+    (atSource : repBlock.instrs.val[repIndex.val]? = some source)
+    (translated : Extracted.CoreToFullSsa.instr f base code.entry.params.val source code.link =
+      some (.prim body))
+    (defines : representative ∈ verifierDestinations source)
+    (destination : body.replacements = [Extracted.CoreToFullSsa.slot code.entry.params.val representative])
+    (numberable : body.op.valueNumberable = true)
+    (reads : ReadsVerifierOperands source code.entry.params.val body.args)
+    (atUse : f.blocks.val[useRow.val]? = some useBlock)
+    (useInside : useIndex.val < useBlock.instrs.val.length)
+    (available : graph.available f (.Instr repRow repIndex) useRow useIndex = ok true)
+    (located : state.frame.point.pc = blockPc f base useRow.val + useIndex.val)
+    (run : ReferenceRun code.cfg runtime program process args callers state) :
+    Available runtime state.currentModule state.frame.regs
+      (Extracted.CoreToFullSsa.slot code.entry.params.val representative) body.op body.args := by
+  have necessary : ¬ PathAvoids (CfgSuccessor code.cfg)
+      (blockPc f base repRow.val + (repIndex.val + 1)) base state.frame.point.pc := by
+    rw [located]
+    exact code.available_dominates_pc built fits gvnEdgesFit atUse useInside available
+  exact code.cached_at_dominated_use accepted fits verifierEdgesFit atRepresentative atSource
+    translated defines destination numberable reads necessary run
+
+/-- A concrete local machine step provides the register transfer at its actual CFG edge. -/
+theorem ReferenceRun.local_transfer {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {runtime : Runtime World} {initial : Process World} {args : List FullVal} {callers : List Continuation}
+    {before after : State World} {trace : Trace}
+    (code : ReferenceFunctionCode program f base)
+    (run : ReferenceRun code.cfg runtime program initial args callers before)
+    (noHandlers : before.frame.handlers = [])
+    (takes : ssaLocalStep runtime program before = .next trace after) :
+    ∃ writes, ReferenceTransfer runtime program before after writes ∧
+      code.cfg.edge before.frame.point.pc after.frame.point.pc writes := by
+  have moduleAt : before.currentModule = f.mod_atom.val := run.functionRun.inModule
+  have handlers : ∀ h ∈ before.frame.handlers, h.target ∈ ([] : List Nat) := by simp [noHandlers]
+  obtain ⟨writes, edge, effect⟩ := FunctionCfg.ofProgram_step runtime program
+    f.mod_atom.val base (base + code.compiled.size) [] moduleAt handlers takes
+  exact ⟨writes, ReferenceTransfer.localStep takes effect noHandlers, edge⟩
+
 theorem ReferenceRun.take_local {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {runtime : Runtime World} {initial : Process World} {args : List FullVal} {callers : List Continuation}
     {before after : State World} {trace : Trace}
@@ -462,14 +517,39 @@ theorem ReferenceRun.take_local {program : Program} {f : ssa.SsaFunction} {base 
     (noHandlers : before.frame.handlers = [])
     (takes : ssaLocalStep runtime program before = .next trace after) :
     ReferenceRun code.cfg runtime program initial args callers after := by
-  have moduleAt : before.currentModule = f.mod_atom.val := run.functionRun.inModule
-  have handlers : ∀ h ∈ before.frame.handlers, h.target ∈ ([] : List Nat) := by simp [noHandlers]
-  obtain ⟨writes, edge, effect⟩ := FunctionCfg.ofProgram_step runtime program
-    f.mod_atom.val base (base + code.compiled.size) [] moduleAt handlers takes
-  exact run.take (ReferenceTransfer.localStep takes effect noHandlers) edge
+  obtain ⟨writes, transfer, edge⟩ := run.local_transfer code noHandlers takes
+  exact run.take transfer edge
 
-/-- A return uses a saved control instruction and records its actual
-continuation writes in the caller's reference history. -/
+/-- The saved call instruction determines the CFG edge and register writes of
+a returning activation. -/
+theorem ReferenceRun.return_transfer {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {runtime : Runtime World} {initial : Process World} {args : List FullVal} {callers : List Continuation}
+    {before after callee : State World} {trace : Trace} {saved : Continuation}
+    {term : Term} {values : List FullVal}
+    (code : ReferenceFunctionCode program f base)
+    (run : ReferenceRun code.cfg runtime program initial args callers before)
+    (lookup : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
+    (nonlocal : ssaLocalBlock (.control term) = false)
+    (continuation : (before.frame.point.pc + 1, saved.workerDsts.getD [saved.dst]) ∈
+      controlSuccessors before.frame.point.pc [] term)
+    (stack : callee.stack = saved :: before.stack)
+    (frame : saved.frame = before.advance.frame)
+    (returned : returnValues callee values = .next trace after) :
+    ∃ writes, ReferenceTransfer runtime program before after writes ∧
+      code.cfg.edge before.frame.point.pc after.frame.point.pc writes := by
+  have moduleAt : before.currentModule = f.mod_atom.val := run.functionRun.inModule
+  rw [moduleAt] at lookup
+  have point := congrArg Point.pc (returnValues_register_effect _ _ stack returned).1
+  rw [frame] at point
+  change after.frame.point.pc = before.frame.point.pc + 1 at point
+  refine ⟨_, ReferenceTransfer.controlStep (moduleAt.symm ▸ lookup) nonlocal
+    (.resumed stack frame returned), ?_⟩
+  change (after.frame.point.pc, saved.workerDsts.getD [saved.dst]) ∈
+    (FunctionCfg.ofProgram program f.mod_atom.val base (base + code.compiled.size) []).successors
+      before.frame.point.pc
+  simpa only [FunctionCfg.ofProgram, lookup, point] using continuation
+
+
 theorem ReferenceRun.resume_call {program : Program} {f : ssa.SsaFunction} {base : Nat}
     {runtime : Runtime World} {initial : Process World} {args : List FullVal} {callers : List Continuation}
     {before after callee : State World} {trace : Trace} {saved : Continuation}
@@ -477,23 +557,16 @@ theorem ReferenceRun.resume_call {program : Program} {f : ssa.SsaFunction} {base
     (code : ReferenceFunctionCode program f base)
     (run : ReferenceRun code.cfg runtime program initial args callers before)
     (lookup : (program.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
+    (nonlocal : ssaLocalBlock (.control term) = false)
     (continuation : (before.frame.point.pc + 1, saved.workerDsts.getD [saved.dst]) ∈
       controlSuccessors before.frame.point.pc [] term)
     (stack : callee.stack = saved :: before.stack)
     (frame : saved.frame = before.advance.frame)
     (returned : returnValues callee values = .next trace after) :
     ReferenceRun code.cfg runtime program initial args callers after := by
-  have moduleAt : before.currentModule = f.mod_atom.val := run.functionRun.inModule
-  rw [moduleAt] at lookup
-  have point := congrArg Point.pc (returnValues_register_effect _ _ stack returned).1
-  rw [frame] at point
-  change after.frame.point.pc = before.frame.point.pc + 1 at point
-  refine run.take (ReferenceTransfer.controlStep (moduleAt.symm ▸ lookup) (.resumed stack frame returned)) ?_
-  change (after.frame.point.pc, saved.workerDsts.getD [saved.dst]) ∈
-    (FunctionCfg.ofProgram program f.mod_atom.val base (base + code.compiled.size) []).successors
-      before.frame.point.pc
-  simpa only [FunctionCfg.ofProgram, lookup, point] using continuation
-
+  obtain ⟨writes, transfer, edge⟩ :=
+    run.return_transfer code lookup nonlocal continuation stack frame returned
+  exact run.take transfer edge
 
 /-- Dominance composes along the same function entry. -/
 theorem DominatesFrom.trans {Node : Type} {edge : Node → Node → Prop}
@@ -512,10 +585,50 @@ theorem DominatesFrom.trans {Node : Type} {edge : Node → Node → Prop}
   · obtain ⟨previous, prefixPath, reachesSecond⟩ := found
     exact forcesFirst ((map_execution_path (fun step => step.1) prefixPath).tail reachesSecond)
 
-/-- A strict replacement holds at every dominated read if the original
-value and its representative agree each time the original is written.
-SSA write-site uniqueness keeps both registers unchanged after the last
-original write on the chosen activation. -/
+/-- The last committed definition and the operand that dominates it both
+retain their values at a dominated use of that definition. -/
+theorem ReferenceFunctionCode.relate_reads_after_write {program : Program} {f : ssa.SsaFunction}
+    {base originalPc representativePc : Nat} {original representative : ssa.ValId}
+    (code : ReferenceFunctionCode program f base)
+    (accepted : ssa.verify.verify_code f = ok 0#u8)
+    (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (originalSite : ReferenceWriteSite f base original originalPc)
+    (representativeSite : ReferenceWriteSite f base representative representativePc)
+    (isInstruction : originalPc ≠ base)
+    (repEarlier : DominatesFrom (CfgSuccessor code.cfg) base representativePc originalPc)
+    {runtime : Runtime World} {related : Option FullVal → Option FullVal → Prop}
+    (agrees : ∀ {process args callers state},
+      ReferenceRun code.cfg runtime program process args callers state →
+      state.frame.point.pc = originalPc →
+      related (state.frame.regs (Extracted.CoreToFullSsa.slot code.entry.params.val original))
+        (state.frame.regs (Extracted.CoreToFullSsa.slot code.entry.params.val representative)))
+    {process : Process World} {args : List FullVal} {callers : List Continuation} {state : State World}
+    (run : ReferenceRun code.cfg runtime program process args callers state)
+    (readAfter : DominatesFrom (CfgSuccessor code.cfg) base originalPc state.frame.point.pc) :
+    related (state.frame.regs (Extracted.CoreToFullSsa.slot code.entry.params.val original))
+      (state.frame.regs (Extracted.CoreToFullSsa.slot code.entry.params.val representative)) := by
+  have required := readAfter.resolve_left isInstruction
+  obtain ⟨previous, first, writes, priorRun, firstAt, transfer, edge, suffix⟩ :=
+    (run.last_transfer_or_avoids originalPc).resolve_right required
+  have firstRun := priorRun.take transfer edge
+  have inFunction := firstRun.functionRun.inFunction code.closed
+  have originalKept := suffix.unchanged code.closed inFunction
+    (fun inside edge avoids _ atSlot => avoids (code.write_only_at accepted fits originalSite inside edge atSlot))
+  have representativeKept := suffix.unchanged code.closed inFunction
+    (fun inside edge avoids afterRep atSlot => by
+      have atRep := code.write_only_at accepted fits representativeSite inside edge atSlot
+      by_cases same : representativePc = originalPc
+      · exact avoids (atRep.trans same)
+      have reachable : Relation.ReflTransGen (CfgSuccessor code.cfg) base originalPc := by
+        rw [← firstAt]
+        exact FunctionRun.pc_path firstRun.functionRun
+      exact operand_definition_requires_representative same reachable repEarlier readAfter
+        (atRep ▸ afterRep))
+  rw [originalKept, representativeKept]
+  exact agrees firstRun firstAt
+
+
+/-- Equality established at the original write holds at every dominated read. -/
 theorem ReferenceFunctionCode.read_alias_of_write {program : Program} {f : ssa.SsaFunction}
     {base originalPc representativePc : Nat} {original representative : ssa.ValId}
     (code : ReferenceFunctionCode program f base)
@@ -535,26 +648,9 @@ theorem ReferenceFunctionCode.read_alias_of_write {program : Program} {f : ssa.S
     (run : ReferenceRun code.cfg runtime program process args callers state)
     (readAfter : DominatesFrom (CfgSuccessor code.cfg) base originalPc state.frame.point.pc) :
     state.frame.regs (Extracted.CoreToFullSsa.slot code.entry.params.val original) =
-      state.frame.regs (Extracted.CoreToFullSsa.slot code.entry.params.val representative) := by
-  have required := readAfter.resolve_left isInstruction
-  obtain ⟨previous, first, writes, priorRun, firstAt, transfer, edge, suffix⟩ :=
-    (run.last_transfer_or_avoids originalPc).resolve_right required
-  have firstRun := priorRun.take transfer edge
-  have inFunction := firstRun.functionRun.inFunction code.closed
-  have originalKept := suffix.unchanged code.closed inFunction
-    (fun inside edge avoids _ atSlot => avoids (code.write_only_at accepted fits originalSite inside edge atSlot))
-  have representativeKept := suffix.unchanged code.closed inFunction
-    (fun inside edge avoids afterRep atSlot => by
-      have atRep := code.write_only_at accepted fits representativeSite inside edge atSlot
-      by_cases same : representativePc = originalPc
-      · exact avoids (atRep.trans same)
-      have reachable : Relation.ReflTransGen (CfgSuccessor code.cfg) base originalPc := by
-        rw [← firstAt]
-        exact FunctionRun.pc_path firstRun.functionRun
-      exact operand_definition_requires_representative same reachable repEarlier readAfter
-        (atRep ▸ afterRep))
-  exact originalKept.trans ((agrees firstRun firstAt).trans representativeKept.symm)
-
+      state.frame.regs (Extracted.CoreToFullSsa.slot code.entry.params.val representative) :=
+  code.relate_reads_after_write accepted fits originalSite representativeSite isInstruction
+    repEarlier agrees run readAfter
 
 /-- A numbered primitive can replay a cached result of another expression
 when their evaluations agree in the current registers. -/

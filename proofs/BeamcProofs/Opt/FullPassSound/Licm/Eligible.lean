@@ -82,6 +82,17 @@ private theorem replayable_arith (f : ssa.SsaFunction) (base : Nat) (entry : Lis
   rw [output]
   exact replayable _ _ _ (.inl rfl)
 
+private theorem replayable_comparison {f : ssa.SsaFunction} {entry : List ssa.ValId}
+    {dst lhs rhs : ssa.ValId} {equality : Bool} {block : Block}
+    (lowered : (if isI64 f lhs && isI64 f rhs then
+      (Extracted.CoreToFullSsa.intComparison equality (valueType f dst)).map
+        (fun op => operation entry op dst [operand entry lhs, operand entry rhs]) else none) = some block) :
+    ReplayableInstruction block := by
+  split at lowered
+  · obtain ⟨_, selected, rfl⟩ := Option.map_eq_some_iff.mp lowered
+    exact replayable _ _ _ (.inl (Extracted.CoreToFullSsa.intComparison_numberable selected))
+  · cases lowered
+
 private theorem replayable_of_class {f : ssa.SsaFunction} {entry : List ssa.ValId} {base : Nat}
     {i : ssa.SsaInstr} {link : Link} {block : Block}
     (selected : InstructionClass f i) (lowered : instr f base entry i link = some block) :
@@ -117,21 +128,11 @@ private theorem replayable_of_class {f : ssa.SsaFunction} {entry : List ssa.ValI
     obtain ⟨rfl, raw⟩ := selected
     exact replayable_arith f base entry .mul dst lhs rhs raw lowered
   case CmpEq dst lhs rhs =>
-    change (if isI64 f lhs && isI64 f rhs then
-      some (operation entry .cmpI64Eq dst [operand entry lhs, operand entry rhs]) else none) =
-        some block at lowered
-    split at lowered
-    · cases Option.some.inj lowered
-      exact replayable _ _ _ (.inl rfl)
-    · cases lowered
+    exact replayable_comparison (f := f) (entry := entry) (dst := dst) (lhs := lhs)
+      (rhs := rhs) (equality := true) lowered
   case CmpLt dst lhs rhs =>
-    change (if isI64 f lhs && isI64 f rhs then
-      some (operation entry .cmpI64Lt dst [operand entry lhs, operand entry rhs]) else none) =
-        some block at lowered
-    split at lowered
-    · cases Option.some.inj lowered
-      exact replayable _ _ _ (.inl rfl)
-    · cases lowered
+    exact replayable_comparison (f := f) (entry := entry) (dst := dst) (lhs := lhs)
+      (rhs := rhs) (equality := false) lowered
   case TupleGet => cases Option.some.inj lowered; exact replayable _ _ _ (.inl rfl)
   case ConstLiteral dst id =>
     change (do

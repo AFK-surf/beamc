@@ -143,6 +143,7 @@ theorem lowered_instruction_read_slots {f : ssa.SsaFunction} {base : Nat} {entry
         obtain ⟨_, _, lowered⟩ := lowered
       | rw [Option.map_eq_some_iff] at lowered
         obtain ⟨_, lowered, rfl⟩ := lowered
+        try simplifyLoweredGoal operation
       | simplifyLowered arith lowered
       | simplifyLowered divide lowered
       | simplifyLowered directCall lowered
@@ -152,7 +153,7 @@ theorem lowered_instruction_read_slots {f : ssa.SsaFunction} {base : Nat} {entry
         cases equal
         try simplifyLoweredGoal operation
   all_goals
-    simp (config := {failIfUnchanged := false}) [blockOperands, controlOperands, verifierInstructionUses,
+    simp_all (config := {failIfUnchanged := false}) [blockOperands, controlOperands, verifierInstructionUses,
       reference_operands_slots, operand, operandSlots]
 
 

@@ -79,13 +79,15 @@ theorem reference_type_reads_fit {f : ssa.SsaFunction} {base : Nat} {entry : Lis
   case CmpEq dst lhs rhs =>
     have fits := compare_bounds f lhs rhs _ translated
     simp only [List.mem_cons, List.mem_nil_iff, or_false] at used
-    rcases used with rfl | rfl
+    rcases used with rfl | rfl | rfl
+    · exact destinations _ List.mem_cons_self
     · exact fits.1
     · exact fits.2
   case CmpLt dst lhs rhs =>
     have fits := compare_bounds f lhs rhs _ translated
     simp only [List.mem_cons, List.mem_nil_iff, or_false] at used
-    rcases used with rfl | rfl
+    rcases used with rfl | rfl | rfl
+    · exact destinations _ List.mem_cons_self
     · exact fits.1
     · exact fits.2
   case IntDiv dst lhs rhs fail =>

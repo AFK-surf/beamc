@@ -120,7 +120,7 @@ private theorem erase_omission (code : ReferenceEditCode run.edit source target)
       simpa only [step, read, exec, next] using primitiveStep
     have localStep : ssaLocalStep runtime source state = .next [] next :=
       scopedStep_next.mpr ⟨changeStep, by simp only [ssaLocalPoint, read, Option.any_some]; rfl, rfl, rfl⟩
-    obtain ⟨continued, stable⟩ := activation.localStep empty localStep
+    obtain ⟨continued, stable⟩ := activation.localStep reachable empty localStep
     have same : StateAgreement run.edit.pcLayout activation.mask masks next compared :=
       relation.eraseSource rfl rfl image
     rw [← stable] at same
@@ -151,7 +151,7 @@ private theorem kept_step (code : ReferenceEditCode run.edit source target)
       activation.history.functionRun.inModule
     rw [← moduleAt] at direct
     rw [step, step, old, targetModule, targetPc, new]
-    exact retained_exec_matches activation saved relation empty old adequacy direct retained id reads
+    exact retained_exec_matches activation reachable saved relation empty old adequacy direct retained id reads
   by_cases selected : activation.start = ⟨run.original.mod_atom.val, run.edit.referenceBase⟩
   · obtain ⟨moduleAt, body, read, coordinate⟩ := selected_location code activation selected
     have mask := selected_mask code activation selected
@@ -208,7 +208,7 @@ private theorem kept_step (code : ReferenceEditCode run.edit source target)
           rw [moduleAt, pc]
           exact new
         rw [step, step, read, targetModule, targetPc, nextCode]
-        exact local_activation_match activation saved empty.1 read rfl
+        exact local_activation_match activation reachable saved empty.1 read rfl
           (local_conditional runtime source state cond yes no) matchStep
   · obtain ⟨body, read, coordinate⟩ := activation.location
     have allLive : activation.mask = fun _ => false := by

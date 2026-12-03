@@ -72,7 +72,7 @@ theorem lowered_primitive_failure {f : ssa.SsaFunction} {base : Nat} {entry : Li
       f.blocks.val[dest.val]? = some row ∧ row.params.val = [] ∧ pc = blockPc f base dest.val := by
   have side : (pc, []) ∈ referenceSuccessors pc (.prim body) := by
     simp [referenceSuccessors, primitiveSuccessors, failure]
-  rcases lowered_instruction_transfer decoded side with ⟨impossible, _⟩ | ⟨dest, opcodeSide, _, address, _⟩
+  rcases lowered_instruction_transfer decoded side with ⟨impossible, _⟩ | ⟨dest, opcodeSide, _, address, _, _⟩
   · omega
   · obtain ⟨_, continuation⟩ := successful_instruction_continuation decoded
     rw [opcodeSide] at continuation

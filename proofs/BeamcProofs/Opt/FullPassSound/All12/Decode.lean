@@ -1,6 +1,9 @@
 import BeamcProofs.Opt.FullPassSound.Unbox
 import BeamcProofs.Opt.FullPassSound.Dce.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Licm.ProgramPass
+import BeamcProofs.Opt.FullPassSound.Fold.InstalledLocalReplay
+import BeamcProofs.Opt.FullPassSound.Fold.FoldPeepholeFacts
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeProgramPass
 import BeamcProofs.Sim.BeamToSsa.DecodeBridge
 
 namespace BeamcProofs.Opt.FullPassSound
@@ -265,5 +268,145 @@ theorem beam_bytes_to_production_gvn_licm_dce_pipeline
     beam_bytes_to_program_pipeline_refines (pipeline.passes ++ passes) link bytes runtime m decoded supported
   have equal := Option.some.inj (core.result.Result.Ok.inj (Result.ok_injective (found.symm.trans optimized)))
   exact ⟨original, originates, optimized, equal ▸ sound⟩
+
+/-- The linked output of each production invocation is the input to the
+next pass, with the same module and export relocation used throughout. -/
+structure GvnLicmFoldPeepholeDcePipeline (contract : ProgramPassContract)
+    (source target : FullSsa.Program) where
+  afterGvn : FullSsa.Program
+  afterLicm : FullSsa.Program
+  afterFold : FullSsa.Program
+  afterPeephole : FullSsa.Program
+  gvn : ProgramPassUnder contract
+  licm : ProgramPassUnder contract
+  fold : ProgramPassUnder contract
+  peephole : ProgramPassUnder contract
+  dce : ProgramPassUnder contract
+  gvnResult : gvn.apply source = afterGvn
+  licmResult : licm.apply afterGvn = afterLicm
+  foldResult : fold.apply afterLicm = afterFold
+  peepholeResult : peephole.apply afterFold = afterPeephole
+  dceResult : dce.apply afterPeephole = target
+
+def GvnLicmFoldPeepholeDcePipeline.passes {contract : ProgramPassContract} {source target : FullSsa.Program}
+    (pipeline : GvnLicmFoldPeepholeDcePipeline contract source target) : List (ProgramPassUnder contract) :=
+  [pipeline.gvn, pipeline.licm, pipeline.fold, pipeline.peephole, pipeline.dce]
+
+theorem GvnLicmFoldPeepholeDcePipeline.result {contract : ProgramPassContract} {source target : FullSsa.Program}
+    (pipeline : GvnLicmFoldPeepholeDcePipeline contract source target) :
+    optimizeProgramsUnder pipeline.passes source = target := by
+  simp only [GvnLicmFoldPeepholeDcePipeline.passes, optimizeProgramsUnder, List.foldl_cons, List.foldl_nil,
+    pipeline.gvnResult, pipeline.licmResult, pipeline.foldResult, pipeline.peepholeResult, pipeline.dceResult]
+
+/-- Thread the exact CoreSSA programs and fact tables returned by the
+extracted invocations through the linked five-pass certificate. -/
+theorem production_gvn_licm_fold_peephole_dce_pipeline
+    {input afterGvn afterLicm afterFold afterPeephole optimized : BeamcCore.Opt.ssa.SsaProgram}
+    {gvnIndex licmIndex foldIndex dceIndex : Usize} {removed moved : U32}
+    {fx licmFacts foldFacts peepholeFacts : BeamcCore.Opt.opt.facts.Facts} {useExec : Bool}
+    {gvn : Gvn.GvnExecution input afterGvn gvnIndex removed} {source gvnTarget : FullSsa.Program}
+    (linked : Gvn.LinkedGvn gvn source gvnTarget) (gvnDomain : Gvn.GvnInputDomain gvn)
+    (licmExecuted : BeamcCore.Opt.opt.licm.licm afterGvn licmIndex fx = ok (moved, afterLicm, licmFacts))
+    (licmDomain : Licm.CheckedHoistRounds licmIndex afterGvn fx (Licm.production_licm_rounds licmExecuted))
+    (foldExecuted : BeamcCore.Opt.opt.fold.fold_function afterLicm foldIndex licmFacts useExec =
+      ok (afterFold, foldFacts))
+    (foldClosures : Dce.checkClosureDeclarations afterLicm afterFold = true)
+    (foldLowering : ∀ {external program} (edit : FunctionEdit afterLicm afterFold foldIndex),
+      Opt.Extracted.CoreToFullSsa.program afterLicm external = some program →
+      ∃ target, Opt.Extracted.CoreToFullSsa.program afterFold (edit.pcLayout.exports external) = some target)
+    (foldBuiltinImports : ∀ {before after} (run : Fold.FoldExecution afterLicm afterFold foldIndex licmFacts foldFacts useExec)
+      (lowered : Fold.LinkedFold run before after) {W : Type} (runtime : Runtime W),
+      Fold.BuiltinFactImports afterLicm.atom_table.deref lowered.code.original runtime)
+    (foldChecks : ∀ {before after} (run : Fold.FoldExecution afterLicm afterFold foldIndex licmFacts foldFacts useExec)
+      (lowered : Fold.LinkedFold run before after) {W : Type} (runtime : Runtime W),
+      Fold.ProductionFoldReplay lowered runtime)
+    (peepholeExecuted : BeamcCore.Opt.opt.fold.peephole afterFold foldIndex foldFacts =
+      ok (afterPeephole, peepholeFacts))
+    (peepholeClosures : Dce.checkClosureDeclarations afterFold afterPeephole = true)
+    (peepholeLowering : ∀ {external program}
+      (run : Fold.PeepholeExecution afterFold afterPeephole foldIndex foldFacts peepholeFacts)
+      (coordinates : Fold.PeepholeCoordinates run),
+      Opt.Extracted.CoreToFullSsa.program afterFold external = some program →
+      ∃ target, Opt.Extracted.CoreToFullSsa.program afterPeephole (coordinates.layout.exports external) = some target)
+    (peepholeTable : ∀ (run : Fold.PeepholeExecution afterFold afterPeephole foldIndex foldFacts peepholeFacts),
+      Fold.PeepholeFactRowMatches run.original foldFacts foldIndex)
+    (peepholeChecks : ∀ {before after external}
+      (run : Fold.PeepholeExecution afterFold afterPeephole foldIndex foldFacts peepholeFacts)
+      (coordinates : Fold.PeepholeCoordinates run)
+      (lowered : Fold.LinkedPeephole run coordinates before after external), Fold.PeepholeReplayChecks lowered)
+    (dce : Dce.DceExecution afterPeephole optimized dceIndex)
+    (dceDomain : ∀ {external program}, Opt.Extracted.CoreToFullSsa.program afterPeephole external = some program →
+      Dce.DceInputDomain dce program) :
+    ∃ (external : Exports) (target : FullSsa.Program),
+      Opt.Extracted.CoreToFullSsa.program optimized external = some target ∧
+      Nonempty (GvnLicmFoldPeepholeDcePipeline (Fold.BuiltinReturns afterLicm.atom_table.deref) source target) := by
+  let contract : ProgramPassContract := Fold.BuiltinReturns afterLicm.atom_table.deref
+  have externalEntries := Gvn.reference_external_relocation gvn.functionEdit.replacement (layout := gvn.functionEdit.pcLayout)
+    (fun _ _ placed => FunctionPlacement.entry (run := gvn.functionEdit) placed) linked.externalEntries
+  obtain ⟨_, licmTarget, licm, licmEntries, licmLowered, licmResult⟩ :=
+    Licm.production_licm_program_pass licmExecuted linked.targetTranslation externalEntries licmDomain
+  obtain ⟨_, foldTarget, fold, _, foldLinked, foldEntries, foldLowered, foldResult, foldValues⟩ :=
+    Fold.production_fold_program_pass foldExecuted licmLowered licmEntries foldClosures
+      (fun edit => foldLowering edit licmLowered) (fun run _ lowered => foldBuiltinImports run lowered)
+      (fun run _ lowered {_} runtime valid =>
+        let domain := foldChecks run lowered runtime
+        domain.replay (valid.destination_facts lowered.code.original ⟨_, _, lowered.linked.sourceTranslation⟩
+          domain.localChecks.verified domain.localChecks.codeFit (foldBuiltinImports run lowered runtime)))
+  obtain ⟨external, peepholeTarget, peephole, peepholeEntries, peepholeLowered, peepholeResult⟩ :=
+    Fold.production_peephole_program_pass (contract := contract) peepholeExecuted foldLowered foldEntries peepholeClosures
+      (fun run coordinates => peepholeLowering run coordinates foldLowered)
+      (fun run coordinates _ lowered {_} runtime valid =>
+        ⟨peepholeChecks run coordinates lowered,
+          Fold.PeepholeSourceFacts.of_fold_output foldLinked lowered (foldValues runtime valid) (peepholeTable run)⟩)
+  have domain := dceDomain peepholeLowered
+  obtain ⟨target, targetLowered⟩ := dce.reference_lowering peepholeLowered domain.blocksFit domain.declarations
+  obtain ⟨code⟩ := dce.selected_code peepholeLowered targetLowered
+  exact ⟨dce.edit.pcLayout.exports external, target, targetLowered,
+    ⟨⟨gvnTarget, licmTarget, foldTarget, peepholeTarget, (linked.programPass gvnDomain).withContract contract,
+      licm.withContract contract, fold, peephole,
+      (Dce.programPass domain peepholeLowered targetLowered peepholeEntries code).withContract contract,
+      linked.programPass_apply gvnDomain,
+      licmResult, foldResult, peepholeResult,
+      Dce.programPass_apply domain peepholeLowered targetLowered peepholeEntries code⟩⟩⟩
+
+def decodeToProgramPipelineUnder {contract : ProgramPassContract} (passes : List (ProgramPassUnder contract))
+    (link : Linkage) (bytes : Slice U8) : Result (core.result.Result (Option FullSsa.Program) CompileError) := do
+  let decoded ← decodeToFullSsa link bytes
+  match decoded with
+  | .Err error => ok (.Err error)
+  | .Ok source => ok (.Ok (source.map (optimizeProgramsUnder passes)))
+
+theorem GvnLicmFoldPeepholeDcePipeline.decode {contract : ProgramPassContract}
+    {source target : FullSsa.Program} (pipeline : GvnLicmFoldPeepholeDcePipeline contract source target)
+    (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8)
+    (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source))) :
+    decodeToProgramPipelineUnder (pipeline.passes ++ passes.map (·.withContract contract)) link bytes =
+      ok (.Ok (some (optimizePrograms passes target))) := by
+  have combined : optimizeProgramsUnder (pipeline.passes ++ passes.map (·.withContract contract)) source =
+      optimizePrograms passes target := by
+    have result := pipeline.result
+    unfold optimizeProgramsUnder at result ⊢
+    rw [List.foldl_append, result]
+    exact optimizeProgramsUnder_lift contract passes target
+  simp only [decodeToProgramPipelineUnder, decodedSource, bind_ok, Option.map_some, combined]
+
+theorem beam_bytes_to_production_gvn_licm_fold_peephole_dce_pipeline
+    {atoms : Slice String} {source target : FullSsa.Program}
+    (pipeline : GvnLicmFoldPeepholeDcePipeline (Fold.BuiltinReturns atoms) source target)
+    (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) (runtime : Runtime World)
+    (validRuntime : (Fold.BuiltinReturns atoms) runtime)
+    (m : beam.BeamModule) (decoded : beam.decode_module bytes = ok (.Ok m)) (supported : Representable link m)
+    (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source))) :
+    ∃ original, ByteProgram link bytes original ∧
+      decodeToProgramPipelineUnder (pipeline.passes ++ passes.map (·.withContract (Fold.BuiltinReturns atoms))) link bytes =
+        ok (.Ok (some (optimizePrograms passes target))) ∧
+      ByteProgramPipelineSound link bytes runtime original (optimizePrograms passes target) := by
+  obtain ⟨original, originates, found, _⟩ :=
+    beam_bytes_to_full_ssa_refines link bytes runtime m decoded supported
+  have equal := Option.some.inj (core.result.Result.Ok.inj (Result.ok_injective (found.symm.trans decodedSource)))
+  have sound := optimizeProgramsUnder_sound pipeline.passes runtime source validRuntime
+  rw [pipeline.result] at sound
+  exact ⟨original, originates, pipeline.decode passes link bytes decodedSource,
+    .ofProgramPipeline originates (equal.symm ▸ sound.trans (optimizePrograms_sound passes runtime target))⟩
 
 end BeamcProofs.Opt.FullPassSound

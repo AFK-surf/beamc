@@ -1112,7 +1112,7 @@ private theorem interior_pc_ne_block_entry {f : ssa.SsaFunction} {base row index
     (Nat.zero_le b.instrs.val.length) coincidence
   omega
 
-private theorem reference_failure_is_entry {f : ssa.SsaFunction} {base target : Nat}
+theorem reference_failure_is_entry {f : ssa.SsaFunction} {base target : Nat}
     {entry : List ssa.ValId} {link : Link} {instruction : ssa.SsaInstr} {body : PrimBlock}
     (lowered : CoreToFullSsa.instr f base entry instruction link = some (.prim body))
     (failure : body.failBlock = some target) :
@@ -1438,6 +1438,27 @@ theorem unique_instruction_destination {f : ssa.SsaFunction} {value : ssa.ValId}
   have same := unique_list_owner (values := id) blockUnique firstSite secondSite firstDef secondDef
   exact ⟨rfl, by omega⟩
 
+/-- A slot defined by a source instruction cannot also be any row's parameter. -/
+theorem instruction_destination_not_parameter {f : ssa.SsaFunction} {value : ssa.ValId}
+    {row paramRow column : Nat} {block parameterBlock : ssa.SsaBlock} {instruction : ssa.SsaInstr}
+    (unique : (f.blocks.val.flatMap verifierBlockDefinitions).Nodup)
+    (atRow : f.blocks.val[row]? = some block)
+    (atParamRow : f.blocks.val[paramRow]? = some parameterBlock)
+    (atInstruction : block.instrs.val[column]? = some instruction)
+    (defined : value ∈ verifierDestinations instruction) : value ∉ parameterBlock.params.val := by
+  intro parameter
+  have atDefinition : (blockDefinitionSites block)[column + 1]? = some (verifierDestinations instruction) := by
+    simp [blockDefinitionSites, List.getElem?_map, atInstruction]
+  have atParameter : (blockDefinitionSites parameterBlock)[0]? = some parameterBlock.params.val := rfl
+  have sameRow := unique_list_owner unique atRow atParamRow
+    (mem_verifierBlockDefinitions atDefinition defined) (mem_verifierBlockDefinitions atParameter parameter)
+  subst paramRow
+  cases Option.some.inj (atRow.symm.trans atParamRow)
+  have blockUnique := (List.nodup_flatMap.mp unique).1 block (List.mem_of_getElem? atRow)
+  rw [← blockDefinitionSites_flatten] at blockUnique
+  have same := unique_list_owner (values := id) blockUnique atDefinition atParameter defined parameter
+  omega
+
 /-- Each actual reference CFG write comes from a source definition at the
 arriving PC. -/
 theorem ReferenceFunctionCode.write_site {program : Program} {f : ssa.SsaFunction}
@@ -1453,7 +1474,7 @@ theorem ReferenceFunctionCode.write_site {program : Program} {f : ssa.SsaFunctio
   change base ≤ pc ∧ pc < base + code.compiled.size at inside
   have fromPc : pc = blockPc f base before.length + index := by omega
   rcases atBlock with ⟨instruction, atInstr, lowered⟩ | ⟨term, _, rfl, lowered⟩
-  · rcases lowered_instruction_transfer lowered takes with ⟨nextPc, commits⟩ | ⟨_, _, _, _, noneWritten⟩
+  · rcases lowered_instruction_transfer lowered takes with ⟨nextPc, commits⟩ | ⟨_, _, _, _, noneWritten, _⟩
     · rw [commits] at written
       obtain ⟨value, defined, valueSlot⟩ := List.mem_map.mp written
       have atSource : f.blocks.val[before.length]? = some block := by

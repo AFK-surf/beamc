@@ -42,7 +42,9 @@ private theorem vector_definitions (args : alloc.vec.Vec ssa.ValId) :
       show (alloc.vec.Vec.new ssa.ValId).val.length = 0 from rfl, Nat.zero_add] using fits)
   exact ⟨values, runs⟩
 
-private theorem production_definitions_exist (instruction : ssa.SsaInstr) :
+/-- Collecting the definitions of one instruction succeeds from an empty
+destination vector. -/
+theorem production_definitions_exist (instruction : ssa.SsaInstr) :
     ∃ values, opt.ir.instr_defs instruction (alloc.vec.Vec.new ssa.ValId) = ok values := by
   cases instruction <;> simp only [opt.ir.instr_defs]
   all_goals first
@@ -72,6 +74,15 @@ private theorem omitted_primitive_shape {f : ssa.SsaFunction} {base : Nat} {entr
     apply omitted
     left
     simp [opt.rewrite.removable_with_types, opt.ir.is_pure]
+  case' Prim dsts op args fail =>
+    cases fail
+    case some exit =>
+      exact False.elim (omitted (.inl (by simp [opt.rewrite.removable_with_types, opt.ir.is_pure])))
+    case' none => cases op
+    case Bif intrinsic modAtom funAtom =>
+      exact False.elim (omitted (.inl (by
+        simp [opt.rewrite.removable_with_types, opt.ir.is_pure, opt.ir.is_pure_prim])))
+    all_goals dsimp (config := {failIfUnchanged := false}) only at lowered
   all_goals
     try first
       | unfoldReference arith at lowered
@@ -80,6 +91,8 @@ private theorem omitted_primitive_shape {f : ssa.SsaFunction} {base : Nat} {entr
     repeat' first
       | rw [reference_bind_success] at lowered
         obtain ⟨_, _, lowered⟩ := lowered
+      | obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp lowered
+        exact ⟨_, rfl, rfl⟩
       | rw [Option.some.injEq] at lowered
         subst actual
         exact ⟨_, rfl, rfl⟩

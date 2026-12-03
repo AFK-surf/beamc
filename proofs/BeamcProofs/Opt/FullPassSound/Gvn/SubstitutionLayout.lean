@@ -126,7 +126,7 @@ structure RewrittenBlock (aliases : Slice ssa.ValId) (source target : ssa.SsaBlo
 private theorem apply_subst_block_step {f next : ssa.SsaFunction}
     {aliases : Slice ssa.ValId} {index later : Std.Usize}
     (run : opt.rewrite.apply_subst_loop0.body aliases f index = ok (cont (next, later))) :
-    later.val = index.val + 1 ∧
+    later.val = index.val + 1 ∧ { next with blocks := f.blocks } = f ∧
       ∃ original output, f.blocks.val[index.val]? = some original ∧
         next.blocks = f.blocks.set index output ∧ RewrittenBlock aliases original output := by
   simp only [opt.rewrite.apply_subst_loop0.body] at run
@@ -154,7 +154,7 @@ private theorem apply_subst_block_step {f next : ssa.SsaFunction}
     rw [bind_eq_ok] at run
     obtain ⟨advance, advanced, run⟩ := run
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective run))
-    refine ⟨add1_ok _ _ advanced, original, { original with instrs := code, term := term },
+    refine ⟨add1_ok _ _ advanced, rfl, original, { original with instrs := code, term := term },
       originalAt, ?_, ⟨rfl, rfl, codeAt, rewriteTerm⟩⟩
     apply alloc.vec.Vec.ext
     simp only [alloc.vec.Vec.set_val_eq, List.set_set]
@@ -171,18 +171,21 @@ private theorem apply_subst_blocks {aliases : Slice ssa.ValId} {f output : ssa.S
     (run : opt.rewrite.apply_subst_loop0 f aliases 0#usize =
       ok (output.id, output.mod_atom, output.fun_atom, output.arity, output.conv, output.param_types,
         output.ret_types, output.blocks, output.val_types)) :
-    RewrittenBlocks aliases f.blocks output.blocks := by
+    { output with blocks := f.blocks } = f ∧ RewrittenBlocks aliases f.blocks output.blocks := by
   let rewritten (blocks : alloc.vec.Vec ssa.SsaBlock) (k : Nat) (old : ssa.SsaBlock) :=
     ∃ new, blocks.val[k]? = some new ∧ RewrittenBlock aliases old new
   unfold opt.rewrite.apply_subst_loop0 at run
   refine Extracted.loop_partial _
-    (fun (current, cursor) => current.blocks.val.length = f.blocks.val.length ∧
+    (fun (current, cursor) => { current with blocks := f.blocks } = f ∧
+      current.blocks.val.length = f.blocks.val.length ∧
       ∀ (k : Nat) original, f.blocks.val[k]? = some original →
         if k < cursor.val then rewritten current.blocks k original
         else current.blocks.val[k]? = some original)
-    (fun (_, _, _, _, _, _, _, blocks, _) => RewrittenBlocks aliases f.blocks blocks)
+    (fun (id, m, n, arity, conv, params, returns, blocks, types) =>
+      ssa.SsaFunction.mk id m n arity conv params returns f.blocks types = f ∧
+        RewrittenBlocks aliases f.blocks blocks)
     ?_ _ ?_ _ run
-  · rintro ⟨current, cursor⟩ ⟨length, rows⟩
+  · rintro ⟨current, cursor⟩ ⟨fields, length, rows⟩
     constructor
     · intro result done
       simp only [opt.rewrite.apply_subst_loop0.body] at done
@@ -190,15 +193,16 @@ private theorem apply_subst_blocks {aliases : Slice ssa.ValId} {f output : ssa.S
       · simp [bind_eq_ok] at done
       · rename_i exhausted
         cases Result.ok_injective done
-        refine ⟨length, ?_⟩
+        refine ⟨fields, length, ?_⟩
         intro k before read
         have inBounds := (List.getElem?_eq_some_iff.mp read).1
         have atEnd : current.blocks.val.length ≤ cursor.val := Nat.le_of_not_gt (by simpa using exhausted)
         have processed : k < cursor.val := by omega
         simpa only [processed, ite_true] using rows k before read
     · rintro ⟨next, later⟩ more
-      obtain ⟨advanced, before, after, read, written, replaced⟩ := apply_subst_block_step more
-      change next.blocks.val.length = f.blocks.val.length ∧ _
+      obtain ⟨advanced, nextFields, before, after, read, written, replaced⟩ := apply_subst_block_step more
+      have same := congrArg (fun (fn : ssa.SsaFunction) => { fn with blocks := f.blocks }) nextFields
+      refine ⟨same.trans fields, ?_⟩
       rw [written]
       refine ⟨by simpa only [alloc.vec.Vec.set_val_eq, List.length_set] using length, ?_⟩
       intro k original atInput
@@ -221,7 +225,21 @@ private theorem apply_subst_blocks {aliases : Slice ssa.ValId} {f output : ssa.S
           simpa only [ite_eq_left nowProcessed, rewritten, same] using old
         · have pending : ¬ k < later.val := by omega
           simpa only [ite_eq_right pending, same, ite_eq_right processed] using old
-  · exact ⟨rfl, by intro k original read; simpa using read⟩
+  · exact ⟨rfl, rfl, by intro k original read; simpa using read⟩
+
+/-- Production substitution rewrites only block bodies and uses its own
+resolved table for every instruction and terminator. -/
+theorem production_substitution_frame {f output : ssa.SsaFunction}
+    {aliases resolved : Slice ssa.ValId}
+    (run : opt.rewrite.apply_subst f aliases = ok (output, resolved)) :
+    opt.rewrite.resolve_subst aliases = ok resolved ∧
+      { output with blocks := f.blocks } = f ∧ RewrittenBlocks resolved f.blocks output.blocks := by
+  rw [opt.rewrite.apply_subst, bind_eq_ok] at run
+  obtain ⟨table, resolvedTable, run⟩ := run
+  rw [bind_eq_ok] at run
+  obtain ⟨⟨fid, modAtom, funAtom, arity, conv, params, returns, blocks, types⟩, rewrite, run⟩ := run
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  exact ⟨resolvedTable, apply_subst_blocks rewrite⟩
 
 /-- The exact replacement table consumed by the real substitution pass
 is the resolved table returned by that same pass. -/
@@ -230,12 +248,8 @@ theorem production_apply_substitution {f output : ssa.SsaFunction}
     (run : opt.rewrite.apply_subst f aliases = ok (output, resolved)) :
     opt.rewrite.resolve_subst aliases = ok resolved ∧
       RewrittenBlocks resolved f.blocks output.blocks := by
-  rw [opt.rewrite.apply_subst, bind_eq_ok] at run
-  obtain ⟨table, resolvedTable, run⟩ := run
-  rw [bind_eq_ok] at run
-  obtain ⟨⟨fid, modAtom, funAtom, arity, conv, params, returns, blocks, types⟩, rewrite, run⟩ := run
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-  exact ⟨resolvedTable, apply_subst_blocks rewrite⟩
+  obtain ⟨table, _, rewrites⟩ := production_substitution_frame run
+  exact ⟨table, rewrites⟩
 
 theorem GvnExecution.rewritten_blocks {input optimized : ssa.SsaProgram}
     {fi : Std.Usize} {removed : Std.U32}

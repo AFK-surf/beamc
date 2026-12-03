@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferencePreemption
+import BeamcProofs.Opt.FullPassSound.Gvn.CallAgreement
 
 namespace BeamcProofs.Opt.FullPassSound.Licm
 
@@ -77,7 +78,7 @@ theorem lowered_instruction_shape {f : ssa.SsaFunction} {base : Nat} {entry : Li
         obtain ⟨_, _, lowered⟩ := lowered
       | rw [Option.map_eq_some_iff] at lowered
         obtain ⟨_, lowered, rfl⟩ := lowered
-        exact direct_is_instruction _ (lowered_direct_shape lowered)
+        first | exact direct_is_instruction _ (lowered_direct_shape lowered) | exact True.intro
       | simplifyBridge arith lowered
       | simplifyBridge divide lowered
       | split at lowered
@@ -105,5 +106,47 @@ theorem lowered_terminator_shape {f : ssa.SsaFunction} {base : Nat}
       | have equal := Option.some.inj lowered
         cases equal
         exact True.intro
+
+/-- The reference bridge can save a continuation for these source opcodes. -/
+def SavingCallOpcode : ssa.SsaInstr → Prop
+  | .CallDirect _ _ _ none | .CallBif _ _ _ _ none
+  | .CallFun _ _ _ none | .CallApply _ _ _ _ none
+  | .Prim _ (.Bif _ _ _) _ none => True
+  | _ => False
+
+theorem lowered_saving_call_opcode {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {source : ssa.SsaInstr}
+    {actual : Term} {mode : CallMode}
+    (lowered : CoreToFullSsa.instr f base entry source link = some (.control actual))
+    (calls : Gvn.controlCallMode actual = some mode) :
+    SavingCallOpcode source := by
+  cases source
+  case' CallDirect _ _ _ exit => cases exit
+  case' CallBif _ _ _ _ exit => cases exit
+  case' CallFun _ _ _ exit => cases exit
+  case' CallApply _ _ _ _ exit => cases exit
+  case' Prim _ op _ exit => cases op <;> cases exit
+  case' RedsCheck cost =>
+    have same := Option.some.inj lowered
+    cases same
+    cases calls
+  all_goals try exact True.intro
+  all_goals simp only [CoreToFullSsa.instr] at lowered
+  case CmpEq | CmpLt =>
+    split at lowered
+    · rw [Option.map_eq_some_iff] at lowered
+      obtain ⟨_, _, eq⟩ := lowered
+      cases eq
+    · cases lowered
+  all_goals
+    repeat' first
+      | contradiction
+      | rw [bridge_bind_success] at lowered
+        obtain ⟨_, _, lowered⟩ := lowered
+      | simplifyBridge arith lowered
+      | simplifyBridge divide lowered
+      | split at lowered
+      | have equal := Option.some.inj lowered
+        cases equal
 
 end BeamcProofs.Opt.FullPassSound.Licm

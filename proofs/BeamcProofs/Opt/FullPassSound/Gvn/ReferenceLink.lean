@@ -454,11 +454,13 @@ theorem lowered_keyed_result {f : ssa.SsaFunction} {base : Nat}
     exact primitive_body_division (remainder := true) rfl rfl (binary_reads rfl) lowered
   case CmpEq =>
     split at lowered
-    · cases Option.some.inj lowered; exact ⟨_, _, rfl, rfl, rfl, rfl, rfl, binary_reads rfl⟩
+    · obtain ⟨_, selected, rfl⟩ := Option.map_eq_some_iff.mp lowered
+      exact ⟨_, _, rfl, CoreToFullSsa.intComparison_numberable selected, rfl, rfl, rfl, binary_reads rfl⟩
     · cases lowered
   case CmpLt =>
     split at lowered
-    · cases Option.some.inj lowered; exact ⟨_, _, rfl, rfl, rfl, rfl, rfl, binary_reads rfl⟩
+    · obtain ⟨_, selected, rfl⟩ := Option.map_eq_some_iff.mp lowered
+      exact ⟨_, _, rfl, CoreToFullSsa.intComparison_numberable selected, rfl, rfl, rfl, binary_reads rfl⟩
     · cases lowered
 
 theorem single_destination_injective (first second : ssa.ValId)
@@ -531,8 +533,8 @@ def keyExpression (entry : List ssa.ValId) (link : CoreToFullSsa.Link) (key : op
   | 9 => some (selectedArithmetic ty .mul, binaryArgs)
   | 10 => some (.intDiv (isRawKeyType ty), binaryArgs)
   | 11 => some (.intRem (isRawKeyType ty), binaryArgs)
-  | 12 => some (.cmpI64Eq, binaryArgs)
-  | 13 => some (.cmpI64Lt, binaryArgs)
+  | 12 => (CoreToFullSsa.intComparison true ty).map (·, binaryArgs)
+  | 13 => (CoreToFullSsa.intComparison false ty).map (·, binaryArgs)
   | 14 => some (.tupleGet key.b.val, [left])
   | 15 => some (.consHead, [left])
   | 16 => some (.consTail, [left])
@@ -544,7 +546,7 @@ reference operand order. -/
 def keyArgumentsAgree (op : Prim) (actual canonical : List Operand) : Prop :=
   actual = canonical ∨
     ∃ left right, actual = [left, right] ∧ canonical = [right, left] ∧
-      op ∈ [Prim.add, .mul, .checkedI64 .add, .checkedI64 .mul, .cmpI64Eq]
+      op ∈ [Prim.add, .mul, .checkedI64 .add, .checkedI64 .mul, .cmpI64Eq, .cmpI64EqTerm]
 
 private theorem widen_back (id : Std.U32) : UScalar.cast .U32 (UScalar.cast .U64 id) = id := by
   apply UScalar.eq_of_val_eq
@@ -758,16 +760,23 @@ private theorem cmp_eq_key_matches {f : ssa.SsaFunction} {base : Nat} {entry : L
     (lowered : CoreToFullSsa.instr f base entry (.CmpEq dst left right) link = some (Block.prim body)) :
     ExpressionMatches entry link key body := by
   have fields := (production_key_components actual).1
-
+  have typed := key_result_type_at actual (dst := dst) rfl
   obtain ⟨tag, order⟩ := split_ordered_payload (left := left) (right := right) (tag := 12#u8) fields
   simp only [CoreToFullSsa.instr] at lowered
   split at lowered
-  · cases Block.prim.inj (Option.some.inj lowered)
-    rcases order with ⟨low, high⟩ | ⟨low, high⟩
-    · exact key_recipe_direct (by simp [keyExpression, tag, low, high, widen_back]) rfl rfl
-    · refine ⟨[CoreToFullSsa.operand entry right, CoreToFullSsa.operand entry left], ?_, ?_⟩
-      · simp [keyExpression, tag, low, high, widen_back]
-      · exact .inr ⟨_, _, rfl, rfl, by simp⟩
+  · cases kind : valueTypeImpl f dst with
+    | none => simp [kind, CoreToFullSsa.intComparison] at lowered
+    | some ty =>
+      cases ty <;> simp only [kind, CoreToFullSsa.intComparison, ite_true,
+        Option.map_some, Option.map_none, reduceCtorEq] at lowered
+      all_goals
+        cases Block.prim.inj (Option.some.inj lowered)
+        rcases order with ⟨low, high⟩ | ⟨low, high⟩
+        · exact key_recipe_direct
+            (by simp [keyExpression, tag, low, high, widen_back, typed, kind, CoreToFullSsa.intComparison]) rfl rfl
+        · refine ⟨[CoreToFullSsa.operand entry right, CoreToFullSsa.operand entry left], ?_, ?_⟩
+          · simp [keyExpression, tag, low, high, widen_back, typed, kind, CoreToFullSsa.intComparison]
+          · exact .inr ⟨_, _, rfl, rfl, by simp⟩
   · cases lowered
 
 private theorem arithmetic_key_matches {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
@@ -866,10 +875,15 @@ theorem lowered_key_expression {f : ssa.SsaFunction} {base : Nat} {entry : List 
     exact division_key_matches (remainder := true) actual rfl tag low high lowered
   case CmpLt dst left right =>
     obtain ⟨tag, low, high⟩ := keyPayload actual rfl
+    have typed := key_result_type_at actual (dst := dst) rfl
     simp only [CoreToFullSsa.instr] at lowered
     split at lowered
-    · cases Block.prim.inj (Option.some.inj lowered)
-      exact key_recipe_direct (by simp [keyExpression, tag, low, high, widen_back]) rfl rfl
+    · cases kind : CoreToFullSsa.intComparison false (valueTypeImpl f dst) with
+      | none => rw [kind] at lowered; cases lowered
+      | some op =>
+        rw [kind, Option.map_some] at lowered
+        cases Block.prim.inj (Option.some.inj lowered)
+        exact key_recipe_direct (by simp [keyExpression, tag, low, high, widen_back, typed, kind]) rfl rfl
     · cases lowered
   case TupleGet dst source index =>
     obtain ⟨tag, low, high⟩ := keyPayload actual rfl
@@ -905,14 +919,16 @@ private theorem checked_swap (runtime : Runtime World) (modAtom : Nat) (process 
     | exact checked_add_mul_operand_order runtime modAtom process op _ _ commutative
     | rfl
 
-private theorem equality_swap (runtime : Runtime World) (modAtom : Nat) (process : Process World)
+private theorem equality_swap (boxed : Bool) (runtime : Runtime World) (modAtom : Nat) (process : Process World)
     (left right : FullVal) :
-    Prim.eval runtime modAtom process .cmpI64Eq [left, right] =
-      Prim.eval runtime modAtom process .cmpI64Eq [right, left] := by
-  cases left <;> cases right
+    let op := if boxed then Prim.cmpI64EqTerm else Prim.cmpI64Eq
+    Prim.eval runtime modAtom process op [left, right] =
+      Prim.eval runtime modAtom process op [right, left] := by
+  cases boxed <;> cases left <;> cases right
   all_goals first
     | exact raw_eq_operand_order runtime modAtom process _ _
     | rfl
+    | simp [Prim.eval, BEq.comm]
 
 /-- Evaluate a primitive only after every operand has been read. -/
 def evaluateExpression (runtime : Runtime World) (modAtom : Nat) (process : Process World)
@@ -937,12 +953,13 @@ theorem evaluateExpression_keyArgumentsAgree {op : Prim} {actual canonical : Lis
     some (op.eval runtime modAtom process [second, first])
   apply congrArg some
   simp only [List.mem_cons, List.not_mem_nil, or_false] at sorted
-  rcases sorted with rfl | rfl | rfl | rfl | rfl
+  rcases sorted with rfl | rfl | rfl | rfl | rfl | rfl
   · exact (boxed_swap runtime modAtom process _ _).1
   · exact (boxed_swap runtime modAtom process _ _).2
   · exact checked_swap runtime modAtom process .add _ _ (.inl rfl)
   · exact checked_swap runtime modAtom process .mul _ _ (.inr rfl)
-  · exact equality_swap runtime modAtom process _ _
+  · exact equality_swap false runtime modAtom process _ _
+  · exact equality_swap true runtime modAtom process _ _
 
 /-- Reference primitives with the same production key agree on every
 register file. Their result slots and continuation addresses may differ. -/
@@ -1082,15 +1099,20 @@ theorem lowered_keyed_operand_substitution {f : ssa.SsaFunction} {base : Nat} {e
       rw [← typed replacedRight]
     change PrimitiveArgsRewritten regs original
       (if isI64Impl f newLeft && isI64Impl f newRight then
-        some (operationImpl entry .cmpI64Eq dst
-          [CoreToFullSsa.operand entry newLeft, CoreToFullSsa.operand entry newRight] none) else none)
+        (CoreToFullSsa.intComparison true (valueTypeImpl f dst)).map
+          (fun op => operationImpl entry op dst
+            [CoreToFullSsa.operand entry newLeft, CoreToFullSsa.operand entry newRight] none) else none)
     rw [typeLeft, typeRight]
     simp only [CoreToFullSsa.instr] at lowered
     split at lowered
     · rename_i accepts
       rw [ite_eq_left accepts]
-      exact binary_reference_rewrite (op := .cmpI64Eq) (exit := some none)
-        lowered (reads replacedLeft) (reads replacedRight)
+      cases kind : CoreToFullSsa.intComparison true (valueTypeImpl f dst) with
+      | none => rw [kind] at lowered; cases lowered
+      | some op =>
+        simp only [kind, Option.map_some] at lowered ⊢
+        exact binary_reference_rewrite (op := op) (exit := some none)
+          lowered (reads replacedLeft) (reads replacedRight)
     · cases lowered
   case CmpLt dst lhs rhs =>
     obtain ⟨newLeft, replacedLeft, newRight, replacedRight, final⟩ := rewrite
@@ -1104,15 +1126,20 @@ theorem lowered_keyed_operand_substitution {f : ssa.SsaFunction} {base : Nat} {e
       rw [← typed replacedRight]
     change PrimitiveArgsRewritten regs original
       (if isI64Impl f newLeft && isI64Impl f newRight then
-        some (operationImpl entry .cmpI64Lt dst
-          [CoreToFullSsa.operand entry newLeft, CoreToFullSsa.operand entry newRight] none) else none)
+        (CoreToFullSsa.intComparison false (valueTypeImpl f dst)).map
+          (fun op => operationImpl entry op dst
+            [CoreToFullSsa.operand entry newLeft, CoreToFullSsa.operand entry newRight] none) else none)
     rw [typeLeft, typeRight]
     simp only [CoreToFullSsa.instr] at lowered
     split at lowered
     · rename_i accepts
       rw [ite_eq_left accepts]
-      exact binary_reference_rewrite (op := .cmpI64Lt) (exit := some none)
-        lowered (reads replacedLeft) (reads replacedRight)
+      cases kind : CoreToFullSsa.intComparison false (valueTypeImpl f dst) with
+      | none => rw [kind] at lowered; cases lowered
+      | some op =>
+        simp only [kind, Option.map_some] at lowered ⊢
+        exact binary_reference_rewrite (op := op) (exit := some none)
+          lowered (reads replacedLeft) (reads replacedRight)
     · cases lowered
   case IntDiv dst lhs rhs failure =>
     obtain ⟨newLeft, replacedLeft, newRight, replacedRight, final⟩ := rewrite
