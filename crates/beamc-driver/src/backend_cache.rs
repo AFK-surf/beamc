@@ -37,8 +37,8 @@ use std::sync::OnceLock;
 
 use beamc_core::abi::{GcLocKind, GcRootKind, PclnEntry, StackMapEntry, StackMapRoot};
 use beamc_core::encode::{
-    assemble_program, encode_function_code, CompiledProgram, EncodeCtx, FuncCode, FuncFixup,
-    FuncLayout, FuncMeta, PrimFixup, RelocKind, Relocation,
+    assemble_program_with_options, encode_function_code, AssemblyOptions, CompiledProgram,
+    EncodeCtx, FuncCode, FuncFixup, FuncLayout, FuncMeta, PrimFixup, RelocKind, Relocation,
 };
 use beamc_core::lower_rt::{LowFunction, LowProgram};
 use beamc_core::mach::{
@@ -1431,6 +1431,17 @@ pub fn compile_ssa_with_packs(
     packs: &BackendPacks,
     t: &mut Timings,
 ) -> Result<(CompiledProgram, BackendCacheStats), CompileError> {
+    compile_ssa_with_packs_and_options(prog, target, witness, packs, t, AssemblyOptions::default())
+}
+
+pub(crate) fn compile_ssa_with_packs_and_options(
+    prog: &SsaProgram,
+    target: Target,
+    witness: &ProgramWitness,
+    packs: &BackendPacks,
+    t: &mut Timings,
+    options: AssemblyOptions<'_>,
+) -> Result<(CompiledProgram, BackendCacheStats), CompileError> {
     use beamc_core::lower_rt;
     use beamc_core::mach;
     let n = prog.functions.len();
@@ -1630,7 +1641,7 @@ pub fn compile_ssa_with_packs(
     for (k, b) in blobs {
         code_pack.put(k, b);
     }
-    let out = assemble_program(&phys, ctx, target, all)?;
+    let out = assemble_program_with_options(&phys, ctx, target, all, options)?;
     t.mark("V6.assemble");
     crate::drop_in_background((phys, sums));
     Ok((out, stats))

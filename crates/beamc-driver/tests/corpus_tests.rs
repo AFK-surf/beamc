@@ -242,15 +242,40 @@ fn parallel_pipeline_matches_sequential_reference() {
     let low_seq = beamc_core::lower_rt::lower_program(&seq, Target::LinuxX86_64).unwrap();
     let low_par = beamc_driver::pipeline::lower_program_par(&seq).unwrap();
     assert_eq!(low_par, low_seq, "V4 output");
-    // Whole driver pipeline vs the sequential reference, every target.
+    // Whole driver pipeline vs sequential code generation with the same entry policy.
     for target in TARGETS {
+        use beamc_core::encode::{
+            assemble_program_with_options, encode_context, encode_function_code, AssemblyOptions,
+        };
+        use beamc_core::module_reflection::{self, ModuleReflection};
         let mut wt = w.clone();
         wt.regalloc = seq
             .functions
             .iter()
             .map(|f| beamc_oracle::regalloc::allocate_function(f, target).0)
             .collect();
-        let reference = beamc_core::compile_program(&slices, target, &wt).unwrap();
+        let low = beamc_core::lower_rt::lower_program(&seq, target).unwrap();
+        let mach = beamc_core::mach::select_and_validate(&low, target, &wt.regalloc).unwrap();
+        let reflection: Vec<_> = slices
+            .iter()
+            .map(|raw| ModuleReflection::from_module(&mut decode_module(raw).unwrap(), raw))
+            .collect();
+        let ctx = encode_context(&mach).unwrap();
+        let codes = (0..mach.functions.len())
+            .map(|i| encode_function_code(&mach, &ctx, i, target).unwrap())
+            .collect();
+        let mut reference = assemble_program_with_options(
+            &mach,
+            ctx,
+            target,
+            codes,
+            AssemblyOptions {
+                emit_cabi_wrappers: true,
+                reflection: Some(&reflection),
+            },
+        )
+        .unwrap();
+        module_reflection::attach(&mut reference, reflection).unwrap();
         let ours = beamc_driver::compile_beams(&slices, target, true).unwrap();
         assert_eq!(
             beamc_driver::write_object(&ours).unwrap(),

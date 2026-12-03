@@ -12,6 +12,7 @@ use crate::abi_names::tables::{
 use crate::beam::BeamModule;
 use crate::beam_md5::module_digest;
 use crate::encode::CompiledProgram;
+use crate::mach::PhysMachProgram;
 use crate::CompileError;
 
 pub struct ModuleReflection {
@@ -55,6 +56,32 @@ impl ModuleReflection {
             funs,
         }
     }
+
+    fn fun_entries(&self, name: &str, arity: u16) -> &[OriginalFun] {
+        let key = (name, u32::from(arity));
+        let first = self.funs.partition_point(|fun| (fun.name.as_str(), fun.arity) < key);
+        let matching = &self.funs[first..];
+        let count = matching.partition_point(|fun| (fun.name.as_str(), fun.arity) == key);
+        &matching[..count]
+    }
+}
+
+pub(crate) fn retain_fun_entries(
+    program: &PhysMachProgram,
+    modules: &[ModuleReflection],
+    needed: &mut [bool],
+) {
+    let mut modules: Vec<&ModuleReflection> = modules.iter().filter(|m| !m.funs.is_empty()).collect();
+    modules.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+    for (func, keep) in program.functions.iter().zip(needed) {
+        if !*keep {
+            let module = &program.atom_table[func.mod_atom as usize];
+            if let Ok(index) = modules.binary_search_by(|info| info.name.cmp(module)) {
+                let name = &program.atom_table[func.fun_atom as usize];
+                *keep = !modules[index].fun_entries(name, func.arity).is_empty();
+            }
+        }
+    }
 }
 
 fn linked_funs(program: &CompiledProgram, modules: &[ModuleReflection]) -> Vec<LocalFunEntry> {
@@ -67,16 +94,8 @@ fn linked_funs(program: &CompiledProgram, modules: &[ModuleReflection]) -> Vec<L
         let Ok(index) = modules.binary_search_by(|info| info.name.cmp(module)) else {
             continue;
         };
-        let funs = &modules[index].funs;
-        let key = (
-            &program.atom_table[func.fun_atom as usize],
-            u32::from(func.arity),
-        );
-        let first = funs.partition_point(|fun| (&fun.name, fun.arity) < key);
-        for fun in &funs[first..] {
-            if (&fun.name, fun.arity) != key {
-                break;
-            }
+        let name = &program.atom_table[func.fun_atom as usize];
+        for fun in modules[index].fun_entries(name, func.arity) {
             rows.push(LocalFunEntry {
                 xentry: func.xentry,
                 num_free: fun.num_free,

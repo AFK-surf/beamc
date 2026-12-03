@@ -8,8 +8,8 @@ use beamc_driver::cas::Cas;
 use beamc_driver::link::{host_target, link, nif_export_args, LinkOptions};
 use beamc_driver::obj_elf::prune_executable_symbols;
 use beamc_driver::{
-    append_entry_glue, compile_beams_cas_timed, compile_beams_timed_with_mode, decode_beam,
-    entry_xentry_symbol, parse_target, write_object, Timings,
+    append_entry_glue, compile_beams_cas_timed_with_options, compile_beams_timed_with_options,
+    decode_beam, entry_xentry_symbol, parse_target, write_object, Timings,
 };
 
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64] [-o out] \
@@ -179,6 +179,7 @@ fn main() {
     }
     salt.extend_from_slice(if use_oracle { b"opt" } else { b"no-opt" });
     let standalone = emit_exe && (entry.is_some() || default_entry.is_some());
+    let emit_cabi_wrappers = !emit_exe || !extra.is_empty();
     let defer_on_load = entry.as_ref().is_some_and(|(module, function, arity)| {
         (module.as_str(), function.as_str(), *arity) == ("init", "boot", 1)
     });
@@ -189,12 +190,13 @@ fn main() {
                 // Startup-glue appended builds don't share objects with headless ones, so the
                 // IRC-witness cache still helps but the whole-program cache is bypassed —
                 // run the IRC-cache path and append glue by hand.
-                let mut compiled = compile_beams_timed_with_mode(
+                let mut compiled = compile_beams_timed_with_options(
                     &slices,
                     target,
                     use_oracle,
                     Some(&cas),
                     defer_on_load,
+                    emit_cabi_wrappers,
                     &mut timings,
                 )
                 .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)))
@@ -223,9 +225,16 @@ fn main() {
                 timings.mark("write_object");
                 (bytes, "cas irc-per-function".to_string())
             } else {
-                let (bytes, summary) =
-                    compile_beams_cas_timed(&slices, target, use_oracle, &cas, &salt, &mut timings)
-                        .unwrap_or_else(|e| fail(e));
+                let (bytes, summary) = compile_beams_cas_timed_with_options(
+                    &slices,
+                    target,
+                    use_oracle,
+                    &cas,
+                    &salt,
+                    emit_cabi_wrappers,
+                    &mut timings,
+                )
+                .unwrap_or_else(|e| fail(e));
                 let note = if summary.program_hit {
                     "cas program-hit".to_string()
                 } else {
@@ -241,12 +250,13 @@ fn main() {
             }
         }
         None => {
-            let mut compiled = compile_beams_timed_with_mode(
+            let mut compiled = compile_beams_timed_with_options(
                 &slices,
                 target,
                 use_oracle,
                 None,
                 defer_on_load,
+                emit_cabi_wrappers,
                 &mut timings,
             )
             .unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message)))
