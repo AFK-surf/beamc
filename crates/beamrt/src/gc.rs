@@ -809,14 +809,14 @@ impl Collector {
             let mut progress = false;
             while ys < self.to.top {
                 let upto = self.to.top;
-                unsafe { heap::scan_range(ys, upto, &mut |w| self.evacuate_child(w)) };
+                unsafe { heap::scan_range_with(ys, upto, |w| self.evacuate_child(w)) };
                 ys = upto;
                 progress = true;
             }
             while os < self.old_top {
                 let upto = self.old_top;
                 unsafe {
-                    heap::scan_range(os, upto, &mut |w| {
+                    heap::scan_range_with(os, upto, |w| {
                         self.evacuate_child(w);
                         // A forwarded child may have reached to-space through another root.
                         self.old_has_young |= !self.stable_root(Eterm(*w));
@@ -829,7 +829,7 @@ impl Collector {
                 if spill_words < used {
                     let from = unsafe { start.add(spill_words) };
                     let to = unsafe { start.add(used) };
-                    unsafe { heap::scan_range(from, to, &mut |w| self.evacuate_child(w)) };
+                    unsafe { heap::scan_range_with(from, to, |w| self.evacuate_child(w)) };
                     spill_words = used;
                     progress = true;
                 } else if self.to.spill.chunk(spill_index + 1).is_some() {
@@ -849,6 +849,41 @@ impl Collector {
     fn is_from(&self, addr: usize) -> bool {
         self.lookup(addr).is_some()
     }
+
+    #[inline]
+    fn is_old(&self, addr: usize) -> bool {
+        addr.wrapping_sub(self.old_start) < (self.old_top as usize - self.old_start)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn sweep_old_mso(
+    c: &Collector,
+    old_mso: &mut Vec<*mut u64>,
+    young_mso: &mut Vec<*mut u64>,
+) -> usize {
+    let mut live_words = 0usize;
+    for obj in old_mso.drain(..) {
+        if !c.is_from(obj as usize) {
+            live_words = live_words.saturating_add(unsafe { heap::offheap_binary_words(obj) });
+            young_mso.push(obj);
+            continue;
+        }
+        let h = unsafe { *obj };
+        if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
+            let new_obj = Eterm(h).boxed_ptr();
+            live_words =
+                live_words.saturating_add(unsafe { heap::offheap_binary_words(new_obj) });
+            young_mso.push(new_obj);
+        } else {
+            unsafe { heap::release_offheap_obj(obj) };
+        }
+    }
+    if old_mso.capacity() > 256 {
+        *old_mso = Vec::new();
+    }
+    live_words
 }
 
 /// Collects `p`'s heap so that at least `need` words are free in the young heap afterwards.
@@ -1227,26 +1262,55 @@ fn collect_inner(p: &mut Process, need: usize, force_major: bool, retries: u32) 
     p.heap.gc_rebase = rebase;
 
     // ---- MSO sweep ----
-    p.heap.mso.extend(c.to.spill.take_mso());
-    let mut live_binary_words = 0usize;
-    p.heap.mso.retain_mut(|obj| {
-        if !c.is_from(*obj as usize) {
-            live_binary_words =
-                live_binary_words.saturating_add(unsafe { heap::offheap_binary_words(*obj) });
-            return true;
-        }
-        let h = unsafe { **obj };
-        if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
-            *obj = Eterm(h).boxed_ptr();
-            live_binary_words =
-                live_binary_words.saturating_add(unsafe { heap::offheap_binary_words(*obj) });
-            true
-        } else {
-            unsafe { heap::release_offheap_obj(*obj) };
-            false
-        }
-    });
-    p.heap.resize_binary_heap(live_binary_words);
+    // Minor GC only sweeps young/fragment MSO entries and promotes survivors placed in `old`
+    // into `old_mso`, avoiding O(total_old_mso) scanning on every minor collection.
+    let mut young_live_binary_words = 0usize;
+    if !p.heap.mso.is_empty() {
+        let old_mso = &mut p.heap.old_mso;
+        let old_bin_words = &mut p.heap.old_bin_vheap_words;
+        p.heap.mso.retain_mut(|obj| {
+            if !c.is_from(*obj as usize) {
+                young_live_binary_words = young_live_binary_words
+                    .saturating_add(unsafe { heap::offheap_binary_words(*obj) });
+                return true;
+            }
+            let h = unsafe { **obj };
+            if h & abi::TAG_PRIMARY_MASK == abi::TAG_PRIMARY_BOXED {
+                let new_obj = Eterm(h).boxed_ptr();
+                let words = unsafe { heap::offheap_binary_words(new_obj) };
+                if c.is_old(new_obj as usize) {
+                    old_mso.push(new_obj);
+                    *old_bin_words = old_bin_words.saturating_add(words);
+                    false
+                } else {
+                    *obj = new_obj;
+                    young_live_binary_words = young_live_binary_words.saturating_add(words);
+                    true
+                }
+            } else {
+                unsafe { heap::release_offheap_obj(*obj) };
+                false
+            }
+        });
+    }
+    if major && !p.heap.old_mso.is_empty() {
+        young_live_binary_words = young_live_binary_words.saturating_add(sweep_old_mso(
+            &c,
+            &mut p.heap.old_mso,
+            &mut p.heap.mso,
+        ));
+        p.heap.old_bin_vheap_words = 0;
+    }
+    for obj in c.to.spill.take_mso() {
+        young_live_binary_words =
+            young_live_binary_words.saturating_add(unsafe { heap::offheap_binary_words(obj) });
+        p.heap.mso.push(obj);
+    }
+    p.heap.resize_binary_heap(
+        p.heap
+            .old_bin_vheap_words
+            .saturating_add(young_live_binary_words),
+    );
 
     // ---- install new spaces ----
     let needs_old_rescan = c.old_has_young;
@@ -1702,5 +1766,62 @@ mod mailbox_collection_tests {
         assert!(!collect_at_suspend(&mut p, true));
         assert_eq!(p.heap.gc_count, before_gc);
         assert_eq!(p.ctx.heap_limit, p.ctx.heap_top);
+    }
+
+    #[test]
+    fn generational_mso_promotes_sweeps_and_releases() {
+        let mut p = test_process();
+        let b1 = heap::make_binary(&mut p, &[0xABu8; 128]);
+        let b2 = heap::make_binary(&mut p, &[0xCDu8; 128]);
+        p.ctx.x_regs[0] = b1.0;
+        p.ctx.x_regs[1] = b2.0;
+        p.live_x = 2;
+        assert_eq!(p.heap.mso.len(), 2);
+        assert!(p.heap.old_mso.is_empty());
+
+        // 1st minor GC: survivors stay young below high_water.
+        collect(&mut p, 0, false);
+        assert_eq!(p.heap.mso.len(), 2);
+        assert!(p.heap.old_mso.is_empty());
+        assert_eq!(p.heap.binary_words(), 32);
+
+        // 2nd minor GC: survivors below high_water promote into old + old_mso.
+        collect(&mut p, 0, false);
+        assert!(p.heap.mso.is_empty());
+        assert_eq!(p.heap.old_mso.len(), 2);
+        assert_eq!(p.heap.old_bin_vheap_words, 32);
+        assert_eq!(p.heap.binary_words(), 32);
+        assert_eq!(crate::binary::as_bytes(Eterm(p.ctx.x_regs[0])).unwrap(), &[0xABu8; 128]);
+        assert_eq!(crate::binary::as_bytes(Eterm(p.ctx.x_regs[1])).unwrap(), &[0xCDu8; 128]);
+
+        // 3rd minor GC with a fresh young refc binary: old_mso stays intact, young mso tracks b3.
+        let b3 = heap::make_binary(&mut p, &[0xEFu8; 128]);
+        p.ctx.x_regs[2] = b3.0;
+        p.live_x = 3;
+        collect(&mut p, 0, false);
+        assert_eq!(p.heap.old_mso.len(), 2);
+        assert_eq!(p.heap.mso.len(), 1);
+        assert_eq!(p.heap.old_bin_vheap_words, 32);
+        assert_eq!(p.heap.binary_words(), 48);
+
+        // Drop one old-gen refc binary (x[0]) and the young one (x[2]); major GC sweeps both.
+        p.ctx.x_regs[0] = Eterm::NIL.0;
+        p.ctx.x_regs[2] = Eterm::NIL.0;
+        collect(&mut p, 0, true);
+        assert!(p.heap.old_mso.is_empty());
+        assert_eq!(p.heap.old_bin_vheap_words, 0);
+        assert_eq!(p.heap.mso.len(), 1);
+        assert_eq!(p.heap.binary_words(), 16);
+        assert_eq!(crate::binary::as_bytes(Eterm(p.ctx.x_regs[1])).unwrap(), &[0xCDu8; 128]);
+
+        // Promote b2 back to old_mso, then verify release_all clears both generations.
+        collect(&mut p, 0, false);
+        collect(&mut p, 0, false);
+        assert_eq!(p.heap.old_mso.len(), 1);
+        p.heap.release_all();
+        assert!(p.heap.mso.is_empty());
+        assert!(p.heap.old_mso.is_empty());
+        assert_eq!(p.heap.old_bin_vheap_words, 0);
+        assert_eq!(p.heap.binary_words(), 0);
     }
 }
