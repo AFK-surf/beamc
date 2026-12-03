@@ -265,9 +265,9 @@ theorem PeepholeRowEntry.lookup_is_final_of_scope {input output fi initial final
       have laterIsCurrent := sameRank (sameRow ▸ currentRow.symm ▸ sourceRank) visited
       omega
 
-/-- A nonempty instruction chunk keeps its original destination slot.
-The source verifier rules out an alias write in any other production visit. -/
-theorem PeepholeRowEntry.retained_destination_fixed {input output fi initial final}
+/-- A destination has the identity lookup before its defining scan visit
+and keeps the lookup established by that visit through the end of the scan. -/
+theorem PeepholeRowEntry.destination_lookups {input output fi initial final}
     {run : PeepholeExecution input output fi initial final} {row : U32} {column : Usize}
     {start current after : PeepholeRowState} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr}
     (entry : PeepholeRowEntry run row start)
@@ -276,12 +276,11 @@ theorem PeepholeRowEntry.retained_destination_fixed {input output fi initial fin
     (reached : PeepholeRow input.literals.deref fi block.instrs 0#usize start column.val current)
     (ran : opt.fold.peephole_instr current.fn current.facts fi input.literals.deref instruction
       current.origins current.output = ok (after.fn, after.facts, after.origins, after.output))
-    (emitted : current.output ≠ after.output)
     (verified : ssa.verify.verify_code run.original = ok 0#u8)
     (fits : instructionCount run.original.blocks.val < 2 ^ 32)
-    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
     {id : ssa.ValId} (defines : id ∈ verifierDestinations instruction) :
-    replacementId run.resolved id = id := by
+    replacementId current.origins.subst.slice id = id ∧
+      replacementId run.rawSubstitution.slice id = replacementId after.origins.subst.slice id := by
   have bound := (List.getElem?_eq_some_iff.mp atInstruction).1
   let definition : SourcePoint run.original := ⟨row, block, rowAt, column.val + 1, bound⟩
   have writer : ReferenceWriteSite run.original 0 id (definition.pc 0) :=
@@ -315,10 +314,6 @@ theorem PeepholeRowEntry.retained_destination_fixed {input output fi initial fin
     obtain ⟨i, ins, _, earlier, found, writes⟩ := reached.alias_origin id changed
     have equal := (sameLocation rowAt found writes).2
     omega
-  have unchanged : after.origins.subst = current.origins.subst := by
-    rcases peephole_instruction_substitution ran with same | ⟨_, _, _, _, empty⟩
-    · exact same
-    · exact (emitted empty.symm).elim
   have finalLookup := entry.keeps_remaining_lookup rowAt (PeepholeRow.next reached atInstruction ran) bound id
     (fun later found writes => by
       have equal := (sameLocation rowAt found writes).2
@@ -328,8 +323,78 @@ theorem PeepholeRowEntry.retained_destination_fixed {input output fi initial fin
       have equal := (sameLocation laterAt found writes).1
       have impossible := sameRank atRank (equal ▸ atLater)
       omega)
+  exact ⟨beforeLookup.trans initialLookup, finalLookup⟩
+
+/-- A nonempty instruction chunk keeps its original destination slot.
+The source verifier rules out an alias write in any other production visit. -/
+theorem PeepholeRowEntry.retained_destination_fixed {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {row : U32} {column : Usize}
+    {start current after : PeepholeRowState} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr}
+    (entry : PeepholeRowEntry run row start)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (atInstruction : block.instrs.val[column.val]? = some instruction)
+    (reached : PeepholeRow input.literals.deref fi block.instrs 0#usize start column.val current)
+    (ran : opt.fold.peephole_instr current.fn current.facts fi input.literals.deref instruction
+      current.origins current.output = ok (after.fn, after.facts, after.origins, after.output))
+    (emitted : current.output ≠ after.output)
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (fits : instructionCount run.original.blocks.val < 2 ^ 32)
+    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    {id : ssa.ValId} (defines : id ∈ verifierDestinations instruction) :
+    replacementId run.resolved id = id := by
+  have unchanged : after.origins.subst = current.origins.subst := by
+    rcases peephole_instruction_substitution ran with same | ⟨_, _, _, _, empty⟩
+    · exact same
+    · exact (emitted empty.symm).elim
+  obtain ⟨old, final⟩ := entry.destination_lookups rowAt atInstruction reached ran verified fits defines
   apply run.resolved_fixed_slot tableFit (run.raw_substitution_within verified fits)
-  exact finalLookup.trans (by rw [unchanged, beforeLookup, initialLookup])
+  rwa [final, unchanged]
+
+/-- Every nonidentity raw alias is installed by one actual source visit,
+with its exact source opcode and the resulting empty chunk. -/
+theorem PeepholeExecution.raw_alias_site {input output fi initial final}
+    (run : PeepholeExecution input output fi initial final)
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (fits : instructionCount run.original.blocks.val < 2 ^ 32)
+    {id representative : ssa.ValId} (stored : replacementId run.rawSubstitution.slice id = representative)
+    (different : representative ≠ id) :
+    ∃ (row : U32) (block : ssa.SsaBlock) (column : Usize) (instruction : ssa.SsaInstr)
+      (start before after : PeepholeRowState),
+      run.original.blocks.val[row.val]? = some block ∧ block.instrs.val[column.val]? = some instruction ∧
+      id ∈ verifierDestinations instruction ∧ PeepholeRowEntry run row start ∧
+      PeepholeRow input.literals.deref fi block.instrs 0#usize start column.val before ∧
+      opt.fold.peephole_instr before.fn before.facts fi input.literals.deref instruction before.origins before.output =
+        ok (after.fn, after.facts, after.origins, after.output) ∧
+      opt.fold.subst_set before.origins.subst id representative = ok after.origins.subst ∧ after.output = before.output := by
+  obtain ⟨_, sweep⟩ := peephole_blocks (initial := ⟨initial, run.original, run.initialState⟩) (by simp) run.rows
+  have changed : replacementId run.rawSubstitution.slice id ≠ replacementId run.initialState.subst.slice id := by
+    rwa [stored, run.initial_alias_lookup]
+  obtain ⟨rank, row, block, column, instruction, _, _, atRank, rowAt, atInstruction, defines⟩ :=
+    sweep.alias_origin (production_block_rpo_nodup (production_cfg_rpo run.built)) id changed
+  obtain ⟨start, _, _, chunks, _, _, _, width, _, entry, visits⟩ :=
+    run.row_emission rowAt (List.mem_of_getElem? atRank)
+  have inside := (List.getElem?_eq_some_iff.mp atInstruction).1
+  have inChunk : column < chunks.length := width.symm ▸ inside
+  obtain ⟨actual, before, after, old, reached, ran, _, _⟩ :=
+    (visits (List.getElem?_eq_getElem inChunk)).origin
+  cases Option.some.inj (old.symm.trans atInstruction)
+  have vectorBound := block.instrs.slice.property
+  let cursor : Usize := UScalar.ofNatCore column (by scalar_tac)
+  have cursorAt : cursor.val = column := UScalar.ofNatCore_val_eq ..
+  have cursorCode := cursorAt.symm ▸ atInstruction
+  have cursorScan := cursorAt.symm ▸ reached
+  obtain ⟨identity, result⟩ := entry.destination_lookups rowAt cursorCode cursorScan ran verified fits defines
+  have actualAlias := result.symm.trans stored
+  rcases peephole_instruction_substitution ran with unchanged | ⟨dst, value, _, assigned, empty⟩
+  · rw [unchanged, identity] at actualAlias
+    exact (different actualAlias.symm).elim
+  · have assignedHere : id = dst := by
+      by_contra notDestination
+      exact different (actualAlias.symm.trans (((peephole_alias_write assigned).2 id notDestination).trans identity))
+    subst dst
+    have valueAt : value = representative := ((peephole_alias_write assigned).1).symm.trans actualAlias
+    exact ⟨row, block, cursor, instruction, start, before, after, rowAt, cursorCode, defines, entry,
+      cursorScan, ran, valueAt ▸ assigned, empty⟩
 
 /-- New production registers have identity entries after the final
 substitution tail is completed. -/

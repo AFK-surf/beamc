@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Fold.Linked
+import BeamcProofs.Opt.FullPassSound.Fold.BuiltinReturns
 import BeamcProofs.Opt.FullPassSound.Fold.ReplayFacts
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceLowering
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
@@ -54,7 +55,6 @@ theorem FoldReplayInput.facts {linked : LinkedFold run source target} {runtime :
 relocated exports into the next pass. The successful lowering covers
 every transformed instruction, including any inlined BIFs. -/
 theorem production_fold_program_pass
-    {contract : ProgramPassContract}
     (executed : opt.fold.fold_function input fi initial useExec = ok (output, final))
     (before : CoreToFullSsa.program input external = some source)
     (entries : ReferenceExternalEntries input external)
@@ -63,11 +63,11 @@ theorem production_fold_program_pass
       CoreToFullSsa.program output (edit.pcLayout.exports external) = some target)
     (builtins : ∀ (run : FoldExecution input output fi initial final useExec)
       (target : Program) (linked : LinkedFold run source target) {W : Type} (runtime : Runtime W),
-      contract runtime → BifDestinationFacts linked.code.original runtime fi)
+      BuiltinReturns input.atom_table.deref runtime → BifDestinationFacts linked.code.original runtime fi)
     (replay : ∀ (run : FoldExecution input output fi initial final useExec)
       (target : Program) (linked : LinkedFold run source target) {W : Type} (runtime : Runtime W),
-      contract runtime → FoldReplayInput linked runtime) :
-    ∃ (exports : Exports) (target : Program) (pass : ProgramPassUnder contract),
+      BuiltinReturns input.atom_table.deref runtime → FoldReplayInput linked runtime) :
+    ∃ (exports : Exports) (target : Program) (pass : ProgramPassUnder (BuiltinReturns input.atom_table.deref)),
       ReferenceExternalEntries output exports ∧
       CoreToFullSsa.program output exports = some target ∧
       pass.apply source = target := by
@@ -77,7 +77,7 @@ theorem production_fold_program_pass
   obtain ⟨linked⟩ := linked_fold original shape before after entries declarations
   have relocated := reference_external_relocation edit.replacement (layout := edit.pcLayout)
     (fun _ _ placed => FunctionPlacement.entry (run := edit) placed) entries
-  have sound {W : Type} (runtime : Runtime W) (valid : contract runtime) :
+  have sound {W : Type} (runtime : Runtime W) (valid : BuiltinReturns input.atom_table.deref runtime) :
       ProgramPipelineSound runtime source target := by
     have facts := (replay run target linked runtime valid).facts (builtins run target linked runtime valid)
     exact linked.linked.soundUnder (linked.replay_of_rules facts.rules)

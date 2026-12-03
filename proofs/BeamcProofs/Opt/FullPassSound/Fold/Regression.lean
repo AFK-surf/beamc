@@ -4,6 +4,7 @@ import BeamcProofs.Sim.SsaToMach.FullTrace
 import BeamcProofs.Opt.FullPassSound.Licm.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Dce.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Fold.PrimitiveTransfer
+import BeamcProofs.Opt.FullPassSound.Fold.BuiltinReturns
 import BeamcProofs.Opt.Extracted.CoreToFullSsa
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -425,6 +426,18 @@ private def observesBnot : Trace → Bool
   | some (source, outputEvents) => observesBnot source && observesBnot outputEvents
   | _ => false
 
+private def tupleSizeAtoms : alloc.vec.Vec String :=
+  vector (atomNames.set 28 "tuple_size" ++ ["load_nif"]) (by decide)
+
+#guard match (opt.fold.inline_bif_of tupleSizeAtoms.deref 27#u32 28#u32 1#usize).match with
+  | .ok (some .TupleSize) => true
+  | _ => false
+
+private def tupleSizeRuntime (value : FullVal) : Runtime Unit :=
+  { runtime with atoms := ⟨27, 29⟩, invokeBif := fun _ request =>
+      if request.modAtom = 27 ∧ request.funAtom = 28 ∧ request.args.length = 1 then (.returned value, ())
+      else (.raised ⟨.error, .atom atomBadarg, .nil⟩, ()) }
+
 private def foldedTupleSize (returned : FullVal) : Option (Trace × Trace) := do
   let fn := { fixture 2#i64 2#i64 with
     val_types := vector [.Term, .Term, .Term, .Term]
@@ -436,8 +449,7 @@ private def foldedTupleSize (returned : FullVal) : Option (Trace × Trace) := do
         .Prim (vector [2#u32]) (.Bif .TupleSize 27#u32 28#u32) (vector [1#u32]) none,
         .ConstSmall 3#u32 0#i64, .Mul 0#u32 2#u32 3#u32 none]
       term := .Return (vector [0#u32]) }] }
-  let names := atomNames.set 28 "tuple_size" ++ ["load_nif"]
-  let input := { core fn with atom_table := vector names (by decide) }
+  let input := { core fn with atom_table := tupleSizeAtoms }
   let initial := { facts with vals := vector [vector [.Any, .Any, .Any, .Any]] }
   let .ok verified := (ssa.verify.verify_code fn).match | none
   if verified ≠ 0#u8 then none else
@@ -449,7 +461,7 @@ private def foldedTupleSize (returned : FullVal) : Option (Trace × Trace) := do
   let .ConstSmall dst value ← row.instrs.val[3]? | none
   if dst ≠ 0#u32 ∨ value ≠ 0#i64 then none else
   let external : Exports := fun m f a => if m = 27 ∧ f = 28 ∧ a = 1 then .builtin else .undefined
-  let environment := { runtime with atoms := ⟨27, 29⟩, invokeBif := fun _ _ => (.returned returned, ()) }
+  let environment := tupleSizeRuntime returned
   let before ← CoreToFullSsa.program input external
   let after ← CoreToFullSsa.program optimized external
   if before.atomTable[27]? ≠ some "erlang" ∨ before.atomTable[29]? ≠ some "load_nif" then none else
@@ -462,6 +474,33 @@ example : BifFactResult .TupleSize (.int 0) := ⟨0, rfl, by decide, by decide�
 example : ¬ BifFactResult .TupleSize (.atom 1) := by
   rintro ⟨_, incompatible, _, _⟩
   cases incompatible
+
+example (tupleSizeBuiltin :
+    opt.fold.inline_bif_of tupleSizeAtoms.deref 27#u32 28#u32 1#usize = .ok (some .TupleSize)) :
+    BuiltinReturns tupleSizeAtoms.deref (tupleSizeRuntime (.int 0)) := by
+  intro intrinsic caller moduleName functionName arity arguments world nextWorld value selected width returned
+  simp only [tupleSizeRuntime, BifRequest.at] at returned
+  split at returned
+  · rename_i identify
+    have moduleAt : moduleName = 27#u32 := UScalar.eq_of_val_eq identify.1
+    have functionAt : functionName = 28#u32 := UScalar.eq_of_val_eq identify.2.1
+    have arityAt : arity = 1#usize := UScalar.eq_of_val_eq (width.trans identify.2.2)
+    subst moduleName functionName arity
+    rw [tupleSizeBuiltin] at selected
+    cases Option.some.inj (Aeneas.Std.Result.ok_injective selected)
+    have valueAt := BifOutcome.returned.inj (congrArg Prod.fst returned)
+    subst value
+    exact ⟨0, rfl, by decide, by decide⟩
+  · cases returned
+
+example (tupleSizeBuiltin :
+    opt.fold.inline_bif_of tupleSizeAtoms.deref 27#u32 28#u32 1#usize = .ok (some .TupleSize)) :
+    ¬ BuiltinReturns tupleSizeAtoms.deref (tupleSizeRuntime (.atom 1)) := by
+  intro contract
+  have result : BifFactResult .TupleSize (.atom 1) :=
+    contract (caller := 25) (arguments := [.tuple []]) (world := ()) tupleSizeBuiltin rfl rfl
+  obtain ⟨n, impossible, _, _⟩ := result
+  cases impossible
 
 #guard match foldedTupleSize (.int 0) with
   | some ([.evBif none 27 28 [.tuple []] (.returned (.int 0)), .evReturn (.int 0)],

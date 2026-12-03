@@ -367,10 +367,10 @@ theorem beam_bytes_after_production_gvn_licm_dce_to_native
 /-- Select native code after the linked GVN, LICM, Fold, Peephole and DCE
 outputs have passed through the ordinary byte-to-FullSSA pipeline. -/
 theorem beam_bytes_after_production_gvn_licm_fold_peephole_dce_to_native
-    {contract : ProgramPassContract} {source target : FullSsa.Program}
-    (pipeline : GvnLicmFoldPeepholeDcePipeline contract source target)
+    {atoms : Slice String} {source target : FullSsa.Program}
+    (pipeline : GvnLicmFoldPeepholeDcePipeline (Fold.BuiltinReturns atoms) source target)
     (passes : List ProgramPass) (link : Linkage) (bytes : Slice U8) (runtime : Runtime World)
-    (validRuntime : contract runtime)
+    (validRuntime : (Fold.BuiltinReturns atoms) runtime)
     (beamModule : beam.BeamModule) (decoded : beam.decode_module bytes = ok (.Ok beamModule))
     (supported : Representable link beamModule)
     (decodedSource : decodeToFullSsa link bytes = ok (.Ok (some source)))
