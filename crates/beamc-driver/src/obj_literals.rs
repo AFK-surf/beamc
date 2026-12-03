@@ -6,7 +6,7 @@ use std::mem::{offset_of, size_of};
 
 use beamc_core::abi::{SYM_EXPORT_TABLE, SYM_LITERALS, SYM_RECORD_TABLE};
 use beamc_core::abi_names::tables::{
-    PackedLiteralAreaHeader, TableHeader, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_REFLECTION,
+    PackedLiteralAreaHeader, TableHeader, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_PACKED_REFLECTION, CODE_EXPORT_REFLECTION,
     PACKED_LITERAL_DEFLATE_TABLE, PACKED_LITERAL_OFFSET_TABLE,
 };
 use beamc_core::encode::{CompiledProgram, DefinedSymbol, RelocKind, SymSection};
@@ -81,7 +81,7 @@ impl LiteralStream {
             let marker = export + offset_of!(TableHeader, extra);
             let extra = u32_at(&p.rodata, marker)?;
             if extra & CODE_EXPORT_REFLECTION != 0 {
-                let flags = CODE_EXPORT_REFLECTION | CODE_EXPORT_LOCAL_FUNS;
+                let flags = CODE_EXPORT_REFLECTION | CODE_EXPORT_LOCAL_FUNS | CODE_EXPORT_PACKED_REFLECTION;
                 let displacement = (extra & !flags) as usize;
                 let target = export.checked_add(displacement)?;
                 if marker + size_of::<u32>() > start

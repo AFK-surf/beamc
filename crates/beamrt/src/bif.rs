@@ -2444,14 +2444,22 @@ fn b_get_module_info(p: &mut Process, a: &[Eterm]) -> BifResult {
             {
                 Some("module") => module,
                 Some("attributes") => {
-                    module_info_etf(p, data.as_ref().map_or(&[], |data| data.attributes))?
+                    let bytes = match &data {
+                        Some(data) => data.attributes().ok_or_else(Exc::badarg)?,
+                        None => &[],
+                    };
+                    module_info_etf(p, bytes)?
                 }
                 Some("compile") => {
-                    module_info_etf(p, data.as_ref().map_or(&[], |data| data.compile))?
+                    let bytes = match &data {
+                        Some(data) => data.compile().ok_or_else(Exc::badarg)?,
+                        None => &[],
+                    };
+                    module_info_etf(p, bytes)?
                 }
                 Some("md5") => data
                     .as_ref()
-                    .map_or(Eterm::NIL, |data| heap::make_binary(p, data.md5)),
+                    .map_or(Eterm::NIL, |data| heap::make_binary(p, data.md5())),
                 Some("exports") => {
                     let exports: Vec<_> = crate::program::module_exports(id)
                         .into_iter()
