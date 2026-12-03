@@ -139,15 +139,28 @@ private theorem rederive_row {realized : Nat → Nat → FullVal → Prop}
     exact afterParams.trans (rederive_instructions (valid.instructions located blockAt atStart)
       localFacts.1 (localFacts.2.1.trans returnTable) scanned)
 
-/-- The real one-pass rederivation keeps all facts valid provided the
-local transfers have their concrete runtime interpretations. -/
-theorem production_rederive {realized : Nat → Nat → FullVal → Prop}
+/-- The recorded outer sweep reaches the exact table returned by the
+production invocation. -/
+def RederiveHistory (p : ssa.SsaProgram) (fi : Usize) (before after : opt.facts.Facts) : Prop :=
+  ∃ (f : ssa.SsaFunction) (cfg : opt.cfg.Cfg) (defs : alloc.vec.Vec opt.cfg.DefSite)
+    (edges : RederiveIncoming) (out : TransferOutputs) (destinations : TransferDestinations) (cursor : Usize),
+    p.functions.val[fi.val]? = some f ∧ opt.cfg.build f = ok cfg ∧
+    opt.cfg.def_sites f = ok defs ∧ opt.rewrite.in_edges f = ok edges ∧
+    cfg.rpo.val.length ≤ cursor.val ∧
+    Relation.ReflTransGen (rederiveRowStep p fi f cfg defs edges)
+      (before, alloc.vec.Vec.new witness.ValFact, alloc.vec.Vec.new ssa.ValId, 0#usize)
+      (after, out, destinations, cursor)
+
+/-- The real rederivation preserves concrete value facts through its exact
+production scan. -/
+theorem production_rederive_with_history {realized : Nat → Nat → FullVal → Prop}
     {p : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts}
     (valid : RederiveTransfers realized p fi before)
     (initial : ValueFacts realized before.vals)
     (run : opt.fold.rederive p fi before = ok after) :
-    ValueFacts realized after.vals ∧ after.rets = before.rets ∧
-      after.exec = before.exec ∧ after.accepted = before.accepted := by
+    (ValueFacts realized after.vals ∧ after.rets = before.rets ∧
+      after.exec = before.exec ∧ after.accepted = before.accepted) ∧
+    RederiveHistory p fi before after := by
   unfold opt.fold.rederive at run
   rw [bind_eq_ok] at run
   obtain ⟨f, read, run⟩ := run
@@ -161,7 +174,8 @@ theorem production_rederive {realized : Nat → Nat → FullVal → Prop}
   refine Extracted.loop_partial _ (fun state => FactsPreserved realized before state.1 ∧
     Relation.ReflTransGen (rederiveRowStep p fi f cfg defs edges)
       (before, alloc.vec.Vec.new witness.ValFact, alloc.vec.Vec.new ssa.ValId, 0#usize) state)
-    (FactsPreserved realized before) ?_ _ ⟨⟨initial, rfl, rfl, rfl⟩, .refl⟩ _ run
+    (fun result => FactsPreserved realized before result ∧ RederiveHistory p fi before result)
+    ?_ _ ⟨⟨initial, rfl, rfl, rfl⟩, .refl⟩ _ run
   rintro ⟨current, outputFacts, written, cursor⟩ ⟨preserved, visited⟩
   constructor
   · intro result ended
@@ -172,11 +186,23 @@ theorem production_rederive {realized : Nat → Nat → FullVal → Prop}
     · simp only [lift, bind_ok, bind_eq_ok] at ended
       obtain ⟨row, _, block, _, ended⟩ := ended
       split at ended <;> simp [bind_eq_ok] at ended
-    · cases Result.ok_injective ended
-      exact preserved
+    · rename_i finished
+      change ¬ cursor.val < cfg.rpo.val.length at finished
+      cases Result.ok_injective ended
+      exact ⟨preserved, f, cfg, defs, edges, outputFacts, written, cursor, vector_index.mp read,
+        built, computedDefs, computedEdges, Nat.le_of_not_gt finished, visited⟩
   · rintro ⟨learned, outputs, updated, next⟩ step
     exact ⟨preserved.trans (rederive_row valid (vector_index.mp read) built computedDefs computedEdges
       visited preserved.1 preserved.2.1 step), visited.tail step⟩
+
+theorem production_rederive {realized : Nat → Nat → FullVal → Prop}
+    {p : ssa.SsaProgram} {fi : Usize} {before after : opt.facts.Facts}
+    (valid : RederiveTransfers realized p fi before)
+    (initial : ValueFacts realized before.vals)
+    (run : opt.fold.rederive p fi before = ok after) :
+    ValueFacts realized after.vals ∧ after.rets = before.rets ∧
+      after.exec = before.exec ∧ after.accepted = before.accepted :=
+  (production_rederive_with_history valid initial run).1
 
 /-- Rederivation only writes the value facts, for any input table. -/
 theorem production_rederive_tables {p : ssa.SsaProgram} {fi : Usize}

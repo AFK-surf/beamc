@@ -99,6 +99,55 @@ private theorem instruction_advance {realized : Nat → Nat → Spec.FullVal →
   cases Result.ok_injective run
   exact ⟨merge_instruction_facts sound writes updates, rfl, rfl, rfl⟩
 
+/-- The actual instruction loop preserves valid value facts and records the
+table at every cursor, up to the final state returned by the loop. -/
+theorem rederive_instructions_with_history {realized : Nat → Nat → Spec.FullVal → Prop}
+    {fi : Usize} {f : ssa.SsaFunction} {lits : alloc.vec.Vec ssa.LitNode}
+    {instructions : alloc.vec.Vec ssa.SsaInstr} {before after : opt.facts.Facts}
+    {out out' : TransferOutputs} {definitions definitions' : TransferDestinations} {i : Usize}
+    {returns : FactRows}
+    (valid : InstructionTransfer realized fi f lits instructions (before, out, definitions, i) returns)
+    (sound : ValueFacts realized before.vals) (returnTable : before.rets = returns)
+    (run : opt.fold.rederive_loop0_loop1 lits fi before f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types out definitions instructions i =
+      ok (after, out', definitions')) :
+    (ValueFacts realized after.vals ∧ after.rets = before.rets ∧
+      after.exec = before.exec ∧ after.accepted = before.accepted) ∧
+    ∃ cursor, instructions.val.length ≤ cursor.val ∧
+      Relation.ReflTransGen (rederiveInstructionStep fi f lits instructions) (before, out, definitions, i)
+        (after, out', definitions', cursor) := by
+  unfold opt.fold.rederive_loop0_loop1 at run
+  let preserved (facts : opt.facts.Facts) :=
+    ValueFacts realized facts.vals ∧ facts.rets = before.rets ∧
+      facts.exec = before.exec ∧ facts.accepted = before.accepted
+  refine Extracted.loop_partial _ (fun state => preserved state.1 ∧
+    Relation.ReflTransGen (rederiveInstructionStep fi f lits instructions) (before, out, definitions, i) state)
+    (fun result => preserved result.1 ∧ ∃ cursor, instructions.val.length ≤ cursor.val ∧
+      Relation.ReflTransGen (rederiveInstructionStep fi f lits instructions) (before, out, definitions, i)
+        (result.1, result.2.1, result.2.2, cursor)) ?_ _
+    ⟨⟨sound, rfl, rfl, rfl⟩, .refl⟩ _ run
+  rintro ⟨current, facts, defs, index⟩ ⟨⟨known, rets, exec, accepted⟩, visited⟩
+  constructor
+  · rintro ⟨next, newFacts, newDefs⟩ done
+    change opt.fold.rederive_loop0_loop1.body lits fi f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types instructions current facts defs index =
+      ok (.done (next, newFacts, newDefs)) at done
+    simp only [opt.fold.rederive_loop0_loop1.body] at done
+    split at done
+    · simp [bind_eq_ok] at done
+    · rename_i atEnd
+      change ¬ index.val < instructions.val.length at atEnd
+      cases Result.ok_injective done
+      exact ⟨⟨known, rets, exec, accepted⟩, index, Nat.le_of_not_gt atEnd, visited⟩
+  · rintro ⟨next, newFacts, newDefs, nextIndex⟩ step
+    have actual : opt.fold.rederive_loop0_loop1.body lits fi f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types instructions current facts defs index =
+      ok (.cont (next, newFacts, newDefs, nextIndex)) := step
+    obtain ⟨currentFacts, currentRets, currentExec, currentAccepted⟩ :=
+      instruction_advance valid visited known (rets.trans returnTable) actual
+    exact ⟨⟨currentFacts, currentRets.trans rets, currentExec.trans exec, currentAccepted.trans accepted⟩,
+      visited.tail actual⟩
+
 /-- The actual instruction loop preserves valid value facts and leaves the
 return table, executable bitmap and acceptance bits untouched. -/
 theorem rederive_instructions {realized : Nat → Nat → Spec.FullVal → Prop}
@@ -112,33 +161,8 @@ theorem rederive_instructions {realized : Nat → Nat → Spec.FullVal → Prop}
       f.param_types f.ret_types f.blocks f.val_types out definitions instructions i =
       ok (after, out', definitions')) :
     ValueFacts realized after.vals ∧ after.rets = before.rets ∧
-      after.exec = before.exec ∧ after.accepted = before.accepted := by
-  unfold opt.fold.rederive_loop0_loop1 at run
-  let preserved (facts : opt.facts.Facts) :=
-    ValueFacts realized facts.vals ∧ facts.rets = before.rets ∧
-      facts.exec = before.exec ∧ facts.accepted = before.accepted
-  refine Extracted.loop_partial _ (fun state => preserved state.1 ∧
-    Relation.ReflTransGen (rederiveInstructionStep fi f lits instructions) (before, out, definitions, i) state)
-    (fun result => preserved result.1) ?_ _ ⟨⟨sound, rfl, rfl, rfl⟩, .refl⟩ _ run
-  rintro ⟨current, facts, defs, index⟩ ⟨⟨known, rets, exec, accepted⟩, visited⟩
-  constructor
-  · rintro ⟨next, newFacts, newDefs⟩ done
-    change opt.fold.rederive_loop0_loop1.body lits fi f.id f.mod_atom f.fun_atom f.arity f.conv
-      f.param_types f.ret_types f.blocks f.val_types instructions current facts defs index =
-      ok (.done (next, newFacts, newDefs)) at done
-    simp only [opt.fold.rederive_loop0_loop1.body] at done
-    split at done
-    · simp [bind_eq_ok] at done
-    · cases Result.ok_injective done
-      exact ⟨known, rets, exec, accepted⟩
-  · rintro ⟨next, newFacts, newDefs, nextIndex⟩ step
-    have actual : opt.fold.rederive_loop0_loop1.body lits fi f.id f.mod_atom f.fun_atom f.arity f.conv
-      f.param_types f.ret_types f.blocks f.val_types instructions current facts defs index =
-      ok (.cont (next, newFacts, newDefs, nextIndex)) := step
-    obtain ⟨currentFacts, currentRets, currentExec, currentAccepted⟩ :=
-      instruction_advance valid visited known (rets.trans returnTable) actual
-    exact ⟨⟨currentFacts, currentRets.trans rets, currentExec.trans exec, currentAccepted.trans accepted⟩,
-      visited.tail actual⟩
+      after.exec = before.exec ∧ after.accepted = before.accepted :=
+  (rederive_instructions_with_history valid sound returnTable run).1
 
 /-- The extracted duplicate for the entry block runs the very same body. -/
 theorem rederive_entry_loop (lits : alloc.vec.Vec ssa.LitNode) (fi : Usize)
