@@ -7,10 +7,12 @@ use beamc_core::abi::{PclnEntry, SYM_PCLN_TABLE};
 use beamc_core::abi_names::tables::{
     PackedPclnHeader, PclnBlock, PclnFunction, PclnIndexHeader, PclnOwner, PclnPageHeader,
     PclnParent, TableHeader, COMPACT_PCLN, PACKED_PCLN, PAGED_PCLN, PCLN_BLOCK_BYTES,
-    PCLN_INLINE_LIMIT,
+    PCLN_DELTA_BLOCK, PCLN_INLINE_LIMIT, PCLN_LINE_BITS, PCLN_LINE_MASK, PCLN_PC_MASK,
 };
 use beamc_core::encode::{CompiledProgram, DefinedSymbol, SymSection};
 use flate2::{write::ZlibEncoder, Compression};
+
+use crate::obj_startup::leb128;
 
 // Keep neighboring hot sections out of the fault-around window on startup.
 const PAYLOAD_GUARD: usize = 64 * 1024;
@@ -21,6 +23,48 @@ pub(crate) struct PackedPcln {
     end: usize,
     prefix: Vec<u8>,
     payload: Vec<u8>,
+    pub(crate) has_delta_blocks: bool,
+}
+
+#[derive(Clone, Copy)]
+enum DeltaEncoding {
+    Rows,
+    Functions,
+}
+
+impl DeltaEncoding {
+    fn encode(self, raw: &[u8], encoded: &mut Vec<u8>) {
+        encoded.clear();
+        match self {
+            Self::Rows => {
+                let mut previous = 0;
+                for row in raw.as_chunks::<4>().0 {
+                    let pc = u32::from_le_bytes(*row) >> PCLN_LINE_BITS;
+                    leb128(pc.wrapping_sub(previous) & PCLN_PC_MASK, encoded);
+                    previous = pc;
+                }
+                for row in raw.as_chunks::<4>().0 {
+                    leb128(u32::from_le_bytes(*row) & PCLN_LINE_MASK, encoded);
+                }
+            }
+            Self::Functions => {
+                for column in [0, 4, 8, 12] {
+                    let mut previous = 0;
+                    for row in raw.as_chunks::<{ size_of::<PclnFunction>() }>().0 {
+                        let value = word(row, column).expect("complete PCLN function record");
+                        let token = if column == offset_of!(PclnFunction, arity) {
+                            value
+                        } else {
+                            let delta = value.wrapping_sub(previous);
+                            previous = value;
+                            (delta << 1) ^ ((delta as i32 >> 31) as u32)
+                        };
+                        leb128(token, encoded);
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn owner_runs(lines: &[PclnEntry]) -> Vec<PclnOwner> {
@@ -60,7 +104,7 @@ fn word(bytes: &[u8], at: usize) -> Option<u32> {
 }
 
 impl PackedPcln {
-    pub(crate) fn compress(p: &CompiledProgram, level: Compression) -> Option<Self> {
+    pub(crate) fn compress(p: &CompiledProgram, level: Compression, allow_delta: bool) -> Option<Self> {
         let symbol = p
             .symbols
             .iter()
@@ -85,21 +129,41 @@ impl PackedPcln {
         let parents = word(bytes, index + offset_of!(PclnIndexHeader, parent_count))?;
         let mut blocks = Vec::new();
         let mut payload = Vec::new();
+        let mut delta = Vec::new();
+        let mut compressed_delta = Vec::new();
+        let mut has_delta_blocks = false;
         let mut pos = page_header + size_of::<PclnPageHeader>();
-        for (len, indexed) in [
-            ((pages as usize + 1) * size_of::<u32>(), false),
-            (count as usize * size_of::<u32>(), false),
-            (functions as usize * size_of::<PclnFunction>(), true),
-            (parents as usize * size_of::<PclnParent>(), true),
+        for (len, indexed, encoding) in [
+            ((pages as usize + 1) * size_of::<u32>(), false, None),
+            (count as usize * size_of::<u32>(), false, Some(DeltaEncoding::Rows)),
+            (functions as usize * size_of::<PclnFunction>(), true, Some(DeltaEncoding::Functions)),
+            (parents as usize * size_of::<PclnParent>(), true, None),
         ] {
             for raw in bytes.get(pos..pos + len)?.chunks(PCLN_BLOCK_BYTES) {
                 let offset = u32::try_from(payload.len()).ok()?;
                 let mut encoder = ZlibEncoder::new(&mut payload, level);
                 encoder.write_all(raw).ok()?;
                 encoder.finish().ok()?;
+                let mut flag = 0;
+                if let Some(encoding) = encoding.filter(|_| allow_delta) {
+                    encoding.encode(raw, &mut delta);
+                    // The runtime bounds its temporary inflate buffer by the fixed-width block.
+                    if delta.len() <= raw.len() {
+                        compressed_delta.clear();
+                        let mut encoder = ZlibEncoder::new(&mut compressed_delta, level);
+                        encoder.write_all(&delta).ok()?;
+                        encoder.finish().ok()?;
+                        if compressed_delta.len() < payload.len() - offset as usize {
+                            payload.truncate(offset as usize);
+                            payload.extend_from_slice(&compressed_delta);
+                            flag = PCLN_DELTA_BLOCK;
+                            has_delta_blocks = true;
+                        }
+                    }
+                }
                 PclnBlock {
                     offset,
-                    len: u32::try_from(payload.len()).ok()? - offset,
+                    len: (u32::try_from(payload.len()).ok()? - offset) | flag,
                     first_row: if indexed { word(raw, 0)? } else { 0 },
                 }
                 .write_to(&mut blocks);
@@ -148,6 +212,7 @@ impl PackedPcln {
             end,
             prefix,
             payload,
+            has_delta_blocks,
         })
     }
 

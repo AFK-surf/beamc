@@ -3,12 +3,13 @@
 use beamc_core::abi_names::tables::{
     PackedPclnHeader, PclnBlock, PclnFunction, PclnIndexHeader, PclnLine, PclnOwner,
     PclnPageHeader, PclnParent, TableHeader, COMPACT_PCLN, PAGED_PCLN, PCLN_BLOCK_BYTES,
-    PCLN_LINE_BITS, PCLN_LINE_MASK, PCLN_PAGE_SHIFT, PCLN_PC_MASK,
+    PCLN_DELTA_BLOCK, PCLN_LINE_BITS, PCLN_LINE_MASK, PCLN_PAGE_SHIFT, PCLN_PC_MASK,
 };
 use core::mem::{offset_of, size_of};
 use core::slice;
 
 use crate::gc::{Frame, PclnTable};
+use crate::stackmap::read_uleb128;
 
 pub(crate) enum CompactLines {
     Legacy(&'static [PclnLine]),
@@ -109,6 +110,7 @@ enum Array {
 #[derive(Default)]
 pub(crate) struct LineBuffers {
     slots: [DecodedBlock; 4],
+    transformed: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -119,6 +121,73 @@ struct DecodedBlock {
 
 fn word(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(*bytes.get(at..)?.first_chunk()?))
+}
+
+fn inflate(input: &[u8], output: &mut [u8]) -> Option<usize> {
+    let mut inflater = zlib_rs::Inflate::new(true, 15);
+    let status = inflater
+        .decompress(input, output, zlib_rs::InflateFlush::Finish)
+        .ok()?;
+    if status != zlib_rs::Status::StreamEnd || inflater.total_in() as usize != input.len() {
+        return None;
+    }
+    Some(inflater.total_out() as usize)
+}
+
+#[cold]
+#[inline(never)]
+fn decode_delta_block(
+    array: Array,
+    compressed: &[u8],
+    scratch: &mut Vec<u8>,
+    output: &mut [u8],
+) -> Option<()> {
+    scratch.resize(output.len() + 1, 0);
+    let length = inflate(compressed, scratch)?;
+    if length > output.len() {
+        return None;
+    }
+    let mut input = scratch.get(..length)?;
+    match array {
+        Array::Rows => {
+            let (rows, []) = output.as_chunks_mut::<4>() else { return None };
+            let mut pc = 0;
+            for row in rows.iter_mut() {
+                let delta = read_uleb128(&mut input)?;
+                if delta > PCLN_PC_MASK {
+                    return None;
+                }
+                pc = (pc + delta) & PCLN_PC_MASK;
+                *row = (pc << PCLN_LINE_BITS).to_le_bytes();
+            }
+            for row in rows {
+                let line = read_uleb128(&mut input)?;
+                if line > PCLN_LINE_MASK {
+                    return None;
+                }
+                *row = (u32::from_le_bytes(*row) | line).to_le_bytes();
+            }
+        }
+        Array::Functions => {
+            let (rows, []) = output.as_chunks_mut::<{ size_of::<PclnFunction>() }>() else { return None };
+            for column in [0, 4, 8, 12] {
+                let mut previous = 0u32;
+                for row in rows.iter_mut() {
+                    let token = read_uleb128(&mut input)?;
+                    let value = if column == offset_of!(PclnFunction, arity) {
+                        token
+                    } else {
+                        let delta = (token >> 1) ^ 0u32.wrapping_sub(token & 1);
+                        previous = previous.wrapping_add(delta);
+                        previous
+                    };
+                    row[column..column + 4].copy_from_slice(&value.to_le_bytes());
+                }
+            }
+        }
+        Array::Directory | Array::Parents => return None,
+    }
+    input.is_empty().then_some(())
 }
 
 fn partition(
@@ -156,25 +225,21 @@ impl PackedLines {
     ) -> Option<&'a [u8]> {
         #[cfg(test)]
         tests::BLOCK_READS.with(|reads| reads.set(reads.get() + 1));
-        let array = array as usize;
-        let block = self.blocks[array].get(index)?;
-        let slot = &mut buffers.slots[array];
+        let slot_index = array as usize;
+        let block = self.blocks[slot_index].get(index)?;
+        let slot = &mut buffers.slots[slot_index];
         let source = (self.payload.as_ptr(), index);
         if slot.source != Some(source) {
             slot.source = None;
             let start = block.offset as usize;
-            let end = start.checked_add(block.len as usize)?;
+            let compressed_len = (block.len & !PCLN_DELTA_BLOCK) as usize;
+            let end = start.checked_add(compressed_len)?;
             let input = self.payload.get(start..end)?;
-            let len = (self.lengths[array] - index * PCLN_BLOCK_BYTES).min(PCLN_BLOCK_BYTES);
+            let len = (self.lengths[slot_index] - index * PCLN_BLOCK_BYTES).min(PCLN_BLOCK_BYTES);
             slot.bytes.resize(len + 1, 0);
-            let mut inflater = zlib_rs::Inflate::new(true, 15);
-            let status = inflater
-                .decompress(input, &mut slot.bytes, zlib_rs::InflateFlush::Finish)
-                .ok()?;
-            if status != zlib_rs::Status::StreamEnd
-                || inflater.total_in() as usize != input.len()
-                || inflater.total_out() as usize != len
-            {
+            if block.len & PCLN_DELTA_BLOCK != 0 {
+                decode_delta_block(array, input, &mut buffers.transformed, &mut slot.bytes[..len])?;
+            } else if inflate(input, &mut slot.bytes)? != len {
                 return None;
             }
             slot.bytes.truncate(len);
@@ -262,6 +327,7 @@ impl PackedLines {
 /// lifetime. Building a view reads only the header, leaving payload pages cold.
 pub(crate) unsafe fn read_packed(
     header: *const TableHeader,
+    delta_format: bool,
 ) -> Result<(PackedLines, &'static [u32]), &'static str> {
     let packed = &*header.add(1).cast::<PackedPclnHeader>();
     let pages = packed.page_count as usize;
@@ -297,6 +363,9 @@ pub(crate) unsafe fn read_packed(
     let owners = slice::from_raw_parts(owners_ptr, owner_count);
     let directory =
         slice::from_raw_parts(owners_ptr.add(owner_count).cast::<PclnBlock>(), block_count);
+    if !delta_format && directory.iter().any(|block| block.len & PCLN_DELTA_BLOCK != 0) {
+        return Err("delta line blocks require a delta line table descriptor");
+    }
     let mut pos = 0;
     let blocks = counts.map(|count| {
         let range = &directory[pos..pos + count];
@@ -329,7 +398,18 @@ mod tests {
         pub(super) static BLOCK_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
-    fn packed_fixture(damaged: bool) -> (PackedLines, &'static [u32]) {
+    fn compress(input: &[u8]) -> Vec<u8> {
+        let mut codec = zlib_rs::Deflate::new(1, true, 15);
+        let mut output = vec![0; zlib_rs::compress_bound(input.len())];
+        assert_eq!(
+            codec.compress(input, &mut output, zlib_rs::DeflateFlush::Finish),
+            Ok(zlib_rs::Status::StreamEnd)
+        );
+        output.truncate(codec.total_out() as usize);
+        output
+    }
+
+    fn packed_fixture(damaged: bool, delta: bool) -> (PackedLines, &'static [u32]) {
         // The duplicate PC is split across row blocks. Its inline chain
         // crosses back into the preceding block and through a second parent.
         let count = PCLN_BLOCK_BYTES / size_of::<u32>() + 1;
@@ -360,22 +440,26 @@ mod tests {
         let directory: Vec<_> = starts.into_iter().flat_map(u32::to_le_bytes).collect();
         let mut block_records = Vec::new();
         let mut payload = Vec::new();
-        for raw in [directory.as_slice(), &rows, &functions, &parents] {
+        for (array, raw) in [directory.as_slice(), &rows, &functions, &parents].into_iter().enumerate() {
             for chunk in raw.chunks(PCLN_BLOCK_BYTES) {
-                let mut codec = zlib_rs::Deflate::new(1, true, 15);
-                let mut output = vec![0; zlib_rs::compress_bound(chunk.len())];
-                assert_eq!(
-                    codec.compress(chunk, &mut output, zlib_rs::DeflateFlush::Finish),
-                    Ok(zlib_rs::Status::StreamEnd)
-                );
-                let len = codec.total_out() as usize;
+                let transformed = delta && array == Array::Rows as usize;
+                let output = if transformed {
+                    let n = chunk.len() / 4;
+                    let mut bytes = vec![0; n];
+                    bytes[0] = 8;
+                    bytes.resize(n * 2, if n == 1 { 3 } else { 7 });
+                    compress(&bytes)
+                } else {
+                    compress(chunk)
+                };
+                let flag = if transformed { PCLN_DELTA_BLOCK } else { 0 };
                 PclnBlock {
                     offset: payload.len() as u32,
-                    len: len as u32,
+                    len: output.len() as u32 | flag,
                     first_row: word(chunk, 0).expect("test checkpoint"),
                 }
                 .write_to(&mut block_records);
-                payload.extend_from_slice(&output[..len]);
+                payload.extend_from_slice(&output);
             }
         }
         if damaged {
@@ -410,7 +494,10 @@ mod tests {
         assert!(remainder.is_empty());
         let aligned: Vec<_> = words.iter().copied().map(u32::from_le_bytes).collect();
         let header = Vec::leak(aligned).as_ptr().cast::<TableHeader>();
-        unsafe { read_packed(header) }.expect("valid packed prefix")
+        if delta {
+            assert!(unsafe { read_packed(header, false) }.is_err());
+        }
+        unsafe { read_packed(header, delta) }.expect("valid packed prefix")
     }
 
     fn register_fixture(lines: PackedLines) -> usize {
@@ -430,7 +517,7 @@ mod tests {
 
     #[test]
     fn packed_duplicate_pc_across_blocks_keeps_last_row_and_inline_chain() {
-        let (lines, modules) = packed_fixture(false);
+        let (lines, modules) = packed_fixture(false, true);
         assert_eq!(modules, [5]);
         let base = register_fixture(lines);
         let frames = crate::gc::symbolize(&[base + 8, base + 9]);
@@ -453,7 +540,7 @@ mod tests {
 
     #[test]
     fn load_nif_owner_lookup_does_not_read_compressed_line_blocks() {
-        let (lines, _) = packed_fixture(true);
+        let (lines, _) = packed_fixture(true, false);
         let base = register_fixture(lines);
         assert!(crate::gc::symbolize(&[base + 9]).is_empty());
         let attempted = BLOCK_READS.with(|reads| reads.replace(0));
@@ -467,7 +554,7 @@ mod tests {
 
     #[test]
     fn compressed_block_requires_exact_output_and_input() {
-        let (mut lines, _) = packed_fixture(false);
+        let (mut lines, _) = packed_fixture(false, false);
         let orig = &lines.blocks[Array::Directory as usize][0];
         for length in [orig.len - 1, orig.len + 1, u32::MAX] {
             lines.blocks[Array::Directory as usize] = Box::leak(Box::new([PclnBlock {
@@ -486,6 +573,25 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn delta_functions_restore_columns_and_reject_inexact_streams() {
+        // First row 0, 129; module 5, 4; function u32::MAX, 0; arity 2, 3.
+        let tokens = [0, 0x82, 2, 10, 1, 1, 2, 2, 3];
+        let mut output = [0; 2 * size_of::<PclnFunction>()];
+        let mut scratch = Vec::new();
+        let compressed = compress(&tokens);
+        assert_eq!(decode_delta_block(Array::Functions, &compressed, &mut scratch, &mut output), Some(()));
+        assert_eq!(
+            output.as_chunks::<4>().0.iter().copied().map(u32::from_le_bytes).collect::<Vec<_>>(),
+            [0, 5, u32::MAX, 2, 129, 4, 0, 3],
+        );
+        let mut trailing = tokens.to_vec();
+        trailing.push(0);
+        for bad in [&tokens[..tokens.len() - 1], trailing.as_slice(), &[0; 33]] {
+            assert_eq!(decode_delta_block(Array::Functions, &compress(bad), &mut scratch, &mut output), None);
+        }
     }
 
     #[test]

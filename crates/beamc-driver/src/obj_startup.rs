@@ -8,12 +8,29 @@ use beamc_core::abi::{SYM_ATOM_TABLE, SYM_EXPORT_TABLE};
 use beamc_core::abi_names::tables::{
     AtomTableEntry, ModuleReflectionEntry, PackedAtomHeader, ReflectionBlock, TableHeader,
     CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_PACKED_REFLECTION, CODE_EXPORT_REFLECTION, PACKED_ATOMS,
-    REFLECTION_BLOCK_BYTES, REFLECTION_RAW_BLOCK,
+    PROGRAM_DESC_MAGIC_DELTA_PCLN, REFLECTION_BLOCK_BYTES, REFLECTION_RAW_BLOCK,
 };
 use beamc_core::encode::{CompiledProgram, DefinedSymbol, SymSection};
 use flate2::{write::ZlibEncoder, Compression};
 
+use crate::obj_pcln::PackedPcln;
+use crate::obj_stackmap::SharedStackRoots;
+
 const MIN_SAVING: usize = 1024;
+
+pub(crate) fn write_metadata_version(
+    descriptor: Option<usize>,
+    pcln: Option<&PackedPcln>,
+    stack: Option<&SharedStackRoots>,
+    relro: &mut [u8],
+) {
+    let Some(offset) = descriptor else { return };
+    if pcln.is_some_and(|table| table.has_delta_blocks) {
+        relro[offset..offset + 8].copy_from_slice(&PROGRAM_DESC_MAGIC_DELTA_PCLN.to_le_bytes());
+    } else if let Some(table) = stack {
+        table.write_descriptor_version(offset, relro);
+    }
+}
 
 pub(crate) fn compress(program: &mut CompiledProgram) -> bool {
     let reflection = pack_reflection(program).is_some();

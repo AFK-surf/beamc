@@ -125,6 +125,9 @@ pub const PROGRAM_DESC_MAGIC_PACKED_STARTUP: u64 = u64::from_le_bytes(*b"beamc\0
 /// Packed startup metadata with a block-indexed stack-map byte stream.
 pub const PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS: u64 = u64::from_le_bytes(*b"beamc\0\0\x05");
 
+/// Packed startup metadata with support for delta-encoded line-table blocks.
+pub const PROGRAM_DESC_MAGIC_DELTA_PCLN: u64 = u64::from_le_bytes(*b"beamc\0\0\x06");
+
 /// In a paged descriptor this flag accompanies `COMPACT_PCLN`.
 pub const PAGED_PCLN: u32 = 1 << 30;
 pub const PCLN_PAGE_SHIFT: u32 = 12;
@@ -351,3 +354,9 @@ table_record!(PclnBlock, 12, {
     len: u32 = 4,
     first_row: u32 = 8,
 });
+
+/// High bit of `PclnBlock::len` for a DEFLATE stream of column-major ULEB128s.
+/// A row block stores modular page-local PC deltas, then absolute source lines.
+/// A function block stores zigzag deltas for the first three u32 columns,
+/// then the absolute arity and reserved word. Predictors start at zero per block.
+pub const PCLN_DELTA_BLOCK: u32 = 1 << 31;
