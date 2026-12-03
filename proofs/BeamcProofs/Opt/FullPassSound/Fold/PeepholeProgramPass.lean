@@ -6,7 +6,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.PeepholeIntegerLiteral
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmeticPairing
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeUnchanged
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeDispatch
-import BeamcProofs.Opt.FullPassSound.Fold.PeepholeAliasDominance
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeAliasScope
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
 import BeamcProofs.Opt.FullPassSound.Licm.PrefixSimulation
 import BeamcProofs.Opt.FullPassSound.Licm.LoweringInputs
@@ -479,8 +479,6 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
   edgesFit : ∀ g, ssa.verify.build_segments run.original = ok g → g.slist.val.length < 2 ^ 32
   tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32
   rowsFit : run.original.blocks.val.length < 2 ^ 32
-  fixedAliases : ∀ (index : Nat) (representative : ssa.ValId), run.rawSubstitution.val[index]? = some representative →
-    replacementId run.rawSubstitution.slice representative = representative
   erasedReads : ∀ {t s : State World} {row : U32} {block : ssa.SsaBlock} {index : Nat} {opcode : ssa.SsaInstr},
     PairedPeephole linked runtime s t → s.currentModule = run.original.mod_atom.val →
     run.original.blocks.val[row.val]? = some block →
@@ -490,7 +488,6 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
     ErasedOriginReads linked s t row opcode
   arithmeticReads : ∀ {t s count}, PairedPeephole linked runtime s t →
     ∀ code : ArithmeticPrefixCode run coordinates s count, ArithmeticPrefixReads linked runtime t code
-  aliasDominance : AliasDefinitionsDominate linked.original (replacementId run.resolved)
   aliasTypes : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
     run.updated.val_types.val[(replacementId run.resolved id).val]?
   rewrittenPrimitive : ∀ {t s}, PeepholeAlignedStep linked runtime t s → ProgramReachable runtime target t →
@@ -504,6 +501,22 @@ private theorem PeepholeReplay.tableWithin
     (replay : PeepholeReplay linked runtime) :
     run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length :=
   run.raw_substitution_within replay.verified replay.codeFit
+
+private theorem PeepholeReplay.fixedAliases
+    {linked : LinkedPeephole run coordinates source target external} {runtime : Runtime World}
+    (replay : PeepholeReplay linked runtime) :
+    ∀ (index : Nat) (representative : ssa.ValId), run.rawSubstitution.val[index]? = some representative →
+      replacementId run.rawSubstitution.slice representative = representative := by
+  apply linked.fixed_aliases replay.verified replay.codeFit replay.rowsFit replay.edgesFit
+  obtain ⟨_, fields, _⟩ := Gvn.production_substitution_frame run.applied
+  rw [congrArg ssa.SsaFunction.val_types fields]
+  exact replay.tableFit
+
+private theorem PeepholeReplay.aliasDominance
+    {linked : LinkedPeephole run coordinates source target external} {runtime : Runtime World}
+    (replay : PeepholeReplay linked runtime) :
+    AliasDefinitionsDominate linked.original (replacementId run.resolved) :=
+  linked.alias_definitions_dominate replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit
 
 private def PeepholeReachableAligned
     (linked : LinkedPeephole run coordinates source target external) (runtime : Runtime World) (t s : State World) : Prop :=

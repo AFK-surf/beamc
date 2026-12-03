@@ -403,19 +403,26 @@ private theorem join_operand_constants {start middle final : List ssa.SsaInstr}
   obtain ⟨right, rightCode⟩ := second
   exact ⟨left ++ right, by rw [rightCode, leftCode, List.map_append, List.append_assoc]⟩
 
-private theorem keep_constant_prefix {leading code : List ssa.SsaInstr}
+private theorem keep_constant_prefix_of_opcode {leading code : List ssa.SsaInstr} {kind : Prop}
     (emission : ∃ constants : List (ssa.ValId × I64),
-      code = leading ++ constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n)) :
+      code = leading ++ constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n))
+    (opcode : kind) :
     ∃ constants : List (ssa.ValId × I64),
       code = leading ++ constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ∧
-      (true = false → code = leading) := by
+      (true = false → code = leading) ∧ kind := by
   obtain ⟨constants, emitted⟩ := emission
-  exact ⟨constants, emitted, fun impossible => Bool.noConfusion impossible⟩
+  exact ⟨constants, emitted, fun impossible => Bool.noConfusion impossible, opcode⟩
+
+/-- These are the opcodes produced by a literal conversion or integer
+comparison rewrite. Arithmetic-to-box expansion is described separately. -/
+def PeepholeLiteralOrComparison : ssa.SsaInstr → Prop
+  | .ConstSmall .. | .ConstFloatBits .. | .CmpEq .. | .CmpLt .. => True
+  | _ => False
 
 set_option maxHeartbeats 2000000 in
-/-- The only nonconstant prefix of a nonempty production chunk is the
-raw arithmetic that precedes its result box. -/
-theorem peephole_prefix_kind {f after : ssa.SsaFunction} {facts learned : opt.facts.Facts} {fi : Usize}
+/-- Read the final opcode and identify how it was produced from the
+actual scan-time substitution. -/
+theorem peephole_chunk_shape {f after : ssa.SsaFunction} {facts learned : opt.facts.Facts} {fi : Usize}
     {lits : Slice ssa.LitNode} {before final : opt.fold.PeepholeState}
     {instruction : ssa.SsaInstr} {previous output : alloc.vec.Vec ssa.SsaInstr}
     {chunk : List ssa.SsaInstr}
@@ -424,7 +431,8 @@ theorem peephole_prefix_kind {f after : ssa.SsaFunction} {facts learned : opt.fa
     (prepared : output.val = previous.val ++ chunk)
     (nonempty : chunk ≠ []) :
     (∃ (constants : List (ssa.ValId × I64)) (last : ssa.SsaInstr),
-      chunk = constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++ [last]) ∨
+      chunk = constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++ [last] ∧
+      (opt.ir.instr_subst_uses instruction before.subst.deref = ok last ∨ PeepholeLiteralOrComparison last)) ∨
     ∃ op dst lhs rhs temporary,
       opt.ir.instr_subst_uses instruction before.subst.deref =
         ok (arithmeticInstruction op dst lhs rhs) ∧ chunk.getLast? = some (.BoxI64 dst temporary) := by
@@ -435,7 +443,8 @@ theorem peephole_prefix_kind {f after : ssa.SsaFunction} {facts learned : opt.fa
   obtain ⟨⟨middle, middleFacts, opcode, code, aliases, origins, keep⟩, selected, ran⟩ := ran
   have shape : (∃ constants : List (ssa.ValId × I64),
         code.val = previous.val ++ constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ∧
-        (keep = false → code.val = previous.val)) ∨
+        (keep = false → code.val = previous.val) ∧
+        (opcode = rewritten ∨ PeepholeLiteralOrComparison opcode)) ∨
       ∃ op dst lhs rhs temporary, rewritten = arithmeticInstruction op dst lhs rhs ∧
         opcode = .BoxI64 dst temporary ∧ keep = true := by
     clear ran substituted
@@ -448,13 +457,14 @@ theorem peephole_prefix_kind {f after : ssa.SsaFunction} {facts learned : opt.fa
       repeat' first
         | dsimp only at selected
         | (cases Result.ok_injective selected
-           refine .inl ⟨[], ?_, ?_⟩
+           refine .inl ⟨[], ?_, ?_, ?_⟩
            · exact (List.append_nil _).symm
            · intro _
-             rfl)
+             rfl
+           · first | exact .inl rfl | exact .inr True.intro)
         | (cases Result.ok_injective selected
            apply Or.inl
-           refine keep_constant_prefix ?_
+           refine keep_constant_prefix_of_opcode ?_ (by first | exact .inl rfl | exact .inr True.intro)
            exact join_operand_constants (by assumption) (by assumption))
         | (change Std.bind _ _ = _ at selected
            rw [bind_eq_ok] at selected
@@ -483,6 +493,24 @@ theorem peephole_prefix_kind {f after : ssa.SsaFunction} {facts learned : opt.fa
               cases mapped
               have selected := step
               clear step)
+           | (have fields : ssa.SsaInstr × alloc.vec.Vec ssa.ValId × alloc.vec.Vec opt.fold.Origin × Bool := value
+              clear fields
+              rcases value with ⟨opcode', aliases', origins', keep'⟩
+              cases Result.ok_injective selected
+              clear selected
+              have selected := step
+              clear step)
+           | (have fields : ssa.SsaInstr × alloc.vec.Vec ssa.ValId × Bool := value
+              clear fields
+              rcases value with ⟨opcode', aliases', keep'⟩
+              cases Result.ok_injective selected
+              clear selected
+              have selected := step
+              clear step)
+           | (have fields : ssa.SsaInstr := value
+              clear fields
+              have bound := step
+              split at bound <;> cases Result.ok_injective bound <;> clear step)
            | clear step)
         | split at selected
     all_goals
@@ -494,7 +522,7 @@ theorem peephole_prefix_kind {f after : ssa.SsaFunction} {facts learned : opt.fa
       | exact ⟨.mul, _, _, _, _, rfl, rfl, rfl⟩
   cases keep
   · cases Result.ok_injective ran
-    rcases shape with ⟨_, _, same⟩ | ⟨_, _, _, _, _, _, _, impossible⟩
+    rcases shape with ⟨_, _, same, _⟩ | ⟨_, _, _, _, _, _, _, impossible⟩
     · have empty : chunk = [] := List.append_cancel_left (prepared.symm.trans ((same rfl).trans (List.append_nil _).symm))
       exact (nonempty empty).elim
     · cases impossible
@@ -503,9 +531,12 @@ theorem peephole_prefix_kind {f after : ssa.SsaFunction} {facts learned : opt.fa
     obtain ⟨emitted, pushed, done⟩ := ran
     cases Result.ok_injective done
     have contents := push_ok _ _ _ pushed
-    rcases shape with ⟨constants, codeEq, _⟩ | ⟨op, dst, lhs, rhs, temporary, sourceAt, rfl, _⟩
+    rcases shape with ⟨constants, codeEq, _, same | converted⟩ | ⟨op, dst, lhs, rhs, temporary, sourceAt, rfl, _⟩
     · rw [codeEq, List.append_assoc, prepared] at contents
-      exact .inl ⟨constants, opcode, List.append_cancel_left contents⟩
+      exact .inl ⟨constants, opcode, List.append_cancel_left contents,
+        .inl (substituted.trans (congrArg ok same.symm))⟩
+    · rw [codeEq, List.append_assoc, prepared] at contents
+      exact .inl ⟨constants, opcode, List.append_cancel_left contents, .inr converted⟩
     · have appended : (previous.val ++ chunk).getLast? = some (.BoxI64 dst temporary) := by
         rw [← prepared, push_ok _ _ _ pushed, List.getLast?_append, List.getLast?_singleton, Option.some_or]
       have expected : (previous.val ++ chunk).getLast? = chunk.getLast? := by
@@ -514,6 +545,24 @@ theorem peephole_prefix_kind {f after : ssa.SsaFunction} {facts learned : opt.fa
         | none => exact (nonempty (List.getLast?_eq_none_iff.mp found)).elim
         | some _ => rfl
       exact .inr ⟨op, dst, lhs, rhs, temporary, substituted.trans (congrArg ok sourceAt), expected.symm.trans appended⟩
+
+/-- The only nonconstant prefix of a nonempty production chunk is the
+raw arithmetic that precedes its result box. -/
+theorem peephole_prefix_kind {f after : ssa.SsaFunction} {facts learned : opt.facts.Facts} {fi : Usize}
+    {lits : Slice ssa.LitNode} {before final : opt.fold.PeepholeState}
+    {instruction : ssa.SsaInstr} {previous output : alloc.vec.Vec ssa.SsaInstr}
+    {chunk : List ssa.SsaInstr}
+    (ran : opt.fold.peephole_instr f facts fi lits instruction before previous =
+      ok (after, learned, final, output))
+    (prepared : output.val = previous.val ++ chunk)
+    (nonempty : chunk ≠ []) :
+    (∃ (constants : List (ssa.ValId × I64)) (last : ssa.SsaInstr),
+      chunk = constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++ [last]) ∨
+    ∃ op dst lhs rhs temporary,
+      opt.ir.instr_subst_uses instruction before.subst.deref =
+        ok (arithmeticInstruction op dst lhs rhs) ∧ chunk.getLast? = some (.BoxI64 dst temporary) :=
+  (peephole_chunk_shape ran prepared nonempty).imp_left
+    (fun ⟨constants, last, code, _⟩ => ⟨constants, last, code⟩)
 
 /-- Operand substitution cannot introduce a new source arithmetic opcode. -/
 theorem arithmetic_source_of_substitution {aliases : Slice ssa.ValId} {op : I64Op}

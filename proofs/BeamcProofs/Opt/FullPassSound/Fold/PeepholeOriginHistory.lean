@@ -388,6 +388,29 @@ def LinkedPeephole.OriginInstruction {input output fi initial final}
 
 /-- Locate the final lowered instruction corresponding to an actual
 origin read, after the final operand substitution has run. -/
+theorem LinkedPeephole.origin_instruction_of_prefix {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {coordinates : PeepholeCoordinates run}
+    {source target : Spec.FullSsa.Program} {external : Spec.FullMachine.Exports}
+    (linked : LinkedPeephole run coordinates source target external)
+    {row : U32} {original : ssa.SsaBlock} {start current : PeepholeRowState} {column : Nat}
+    {id : ssa.ValId} {origin : opt.fold.Origin}
+    (entry : PeepholeRowEntry run row start)
+    (visited : PeepholeRow input.literals.deref fi original.instrs 0#usize start column current)
+    {staged : ssa.SsaBlock} (stagedAt : run.scanned.blocks.val[row.val]? = some staged)
+    (emittedPrefix : current.output.val <+: staged.instrs.val)
+    (read : opt.fold.origin current.origins.origins.deref id = ok origin)
+    (live : origin ≠ .Unknown) : linked.OriginInstruction row current.output.val.length id origin := by
+  obtain ⟨originRow, origins, position, opcode, stored, atCode, established, ordered⟩ :=
+    entry.origin_before_column visited stagedAt emittedPrefix read live
+  obtain ⟨finalRow, finalAt, rewrites⟩ := run.final_code stored
+  obtain ⟨rewritten, rewrittenAt, substitution⟩ := rewrites.code.2 position opcode atCode
+  obtain ⟨compiled, address, lowers⟩ := linked.updated.instruction_at finalAt rewrittenAt
+  rw [linked.entryParams, linked.updatedLink] at lowers
+  exact ⟨originRow, finalRow, position, opcode, rewritten, compiled, established, substitution,
+    finalAt, rewrittenAt, address, lowers, ⟨origins, stored, atCode⟩, ordered⟩
+
+/-- Locate the final lowered instruction corresponding to an actual
+origin read, after the final operand substitution has run. -/
 theorem LinkedPeephole.origin_instruction {input output fi initial final}
     {run : PeepholeExecution input output fi initial final} {coordinates : PeepholeCoordinates run}
     {source target : Spec.FullSsa.Program} {external : Spec.FullMachine.Exports}
@@ -404,14 +427,7 @@ theorem LinkedPeephole.origin_instruction {input output fi initial final}
   have emittedPrefix : current.output.val <+: staged.instrs.val := by
     refine ⟨((coordinates.chunks row.val).drop column).flatten, ?_⟩
     rw [prefixCode, ← List.flatten_append, List.take_append_drop, contents]
-  obtain ⟨originRow, origins, position, opcode, stored, atCode, established, ordered⟩ :=
-    entry.origin_before_column visited stagedAt emittedPrefix read live
-  obtain ⟨finalRow, finalAt, rewrites⟩ := run.final_code stored
-  obtain ⟨rewritten, rewrittenAt, substitution⟩ := rewrites.code.2 position opcode atCode
-  obtain ⟨compiled, address, lowers⟩ := linked.updated.instruction_at finalAt rewrittenAt
-  rw [linked.entryParams, linked.updatedLink] at lowers
-  exact ⟨originRow, finalRow, position, opcode, rewritten, compiled, established, substitution,
-    finalAt, rewrittenAt, address, lowers, ⟨origins, stored, atCode⟩, ordered⟩
+  exact linked.origin_instruction_of_prefix entry visited stagedAt emittedPrefix read live
 
 private theorem emitted_chunk_at {chunks : List (List ssa.SsaInstr)} {position : Nat} {opcode : ssa.SsaInstr}
     (emitted : chunks.flatten[position]? = some opcode) :

@@ -159,7 +159,7 @@ theorem reference_scope_rpo_order (code : ReferenceFunctionCode program f base)
     exact leading.trans (reference_block_prefix code use.atRow use.inRow
       (fun _ _ earlier => absent atRank use.atRow (earlier.trans use.inRow) (.inr ⟨rfl, earlier⟩)))
 
-private theorem PeepholeRowEntry.keeps_remaining_lookup {input output fi initial final}
+theorem PeepholeRowEntry.keeps_remaining_lookup {input output fi initial final}
     {run : PeepholeExecution input output fi initial final} {row : U32}
     {start current : PeepholeRowState} {block : ssa.SsaBlock} {column : Nat}
     (entry : PeepholeRowEntry run row start)
