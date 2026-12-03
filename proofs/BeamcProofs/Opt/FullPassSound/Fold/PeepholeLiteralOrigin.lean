@@ -336,6 +336,61 @@ structure IntegerLiteralWf (f : ssa.SsaFunction) : Prop where
     f.blocks.val[row]? = some block → block.instrs.val[column]? = some (.ConstSmall dst number) →
     ∃ word, abi.encode_small number = ok (some word)
 
+/-- A SmallTerm origin carries the value of its actual dominating source
+constant definition. -/
+theorem PairedPeephole.small_literal_operand
+    {linked : LinkedPeephole run coordinates source target external}
+    {before compared : State World} (paired : PairedPeephole linked runtime before compared)
+    {row : U32} {column : Nat} {block : ssa.SsaBlock} {opcode : ssa.SsaInstr}
+    {src used : ssa.ValId} {number : I64} {start cursor : PeepholeRowState}
+    (moduleAt : before.currentModule = run.original.mod_atom.val)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (instructionAt : block.instrs.val[column]? = some opcode)
+    (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
+    (entry : PeepholeRowEntry run row start)
+    (visited : PeepholeRow input.literals.deref fi block.instrs 0#usize start column cursor)
+    (usedOperand : src ∈ verifierInstructionUses opcode)
+    (remapped : replacementId cursor.origins.subst.deref src = used)
+    (read : opt.fold.origin cursor.origins.origins.deref used = ok (.SmallTerm number))
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (rowsFit : run.original.blocks.val.length < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments run.original = ok graph → graph.slist.val.length < 2 ^ 32)
+    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32) :
+    ∃ (originRow : Nat) (originBlock : ssa.SsaBlock) (originColumn : Nat),
+      run.original.blocks.val[originRow]? = some originBlock ∧
+      originBlock.instrs.val[originColumn]? = some (.ConstSmall used number) ∧
+      (operand linked.original.entry.params.val src).read before.frame.regs = some (.int number.val) := by
+  obtain ⟨_, _, history⟩ := paired.history_at moduleAt rowAt (List.getElem?_eq_some_iff.mp instructionAt).1.le pc
+  obtain ⟨originRow, originBlock, originColumn, producerRow, producerLiteral, types, extension, typed⟩ :=
+    entry.small_origin_source rowAt visited read
+  have bound := Licm.verified_destination_bounds verified codeFit (List.mem_of_getElem? producerRow)
+    (List.mem_of_getElem? producerLiteral) used List.mem_cons_self
+  obtain ⟨added, attached⟩ := extension
+  rw [← attached, List.getElem?_append_left bound] at typed
+  have lowered : CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
+      (.ConstSmall used number) linked.original.link =
+      some (.prim ⟨.move, [.constant (.int number.val)], [slot linked.original.entry.params.val used], none⟩) := by
+    simp only [CoreToFullSsa.instr]
+    change (match run.original.val_types.val[used.val]? with
+      | some .Term => some (FullVal.int number.val)
+      | some .I64 => some (FullVal.i64 (Int64.ofInt number.val))
+      | some .Bool => if number.val = 0 then some (FullVal.bool false)
+        else if number.val = 1 then some (FullVal.bool true) else none
+      | _ => none).bind _ = _
+    rw [typed]
+    rfl
+  obtain ⟨_, fields, _⟩ := Gvn.production_substitution_frame run.applied
+  have typesFit : run.updated.val_types.val.length ≤ 2 ^ 32 := by
+    rw [congrArg ssa.SsaFunction.val_types fields]
+    exact tableFit
+  obtain ⟨_, same, available⟩ := paired.original_representative moduleAt rowAt instructionAt pc entry visited
+    usedOperand remapped verified codeFit rowsFit edgesFit
+    typesFit tableFit bound
+  have actual := reference_constant_value verified codeFit producerRow producerLiteral (dst := used)
+    List.mem_cons_self lowered history available
+  exact ⟨originRow, originBlock, originColumn, producerRow, producerLiteral, same.trans actual⟩
+
 /-- The written raw constant takes its number from the actual boxed
 literal definition of the source operand's representative. -/
 theorem PairedPeephole.integer_literal_operand
@@ -377,33 +432,9 @@ theorem PairedPeephole.integer_literal_operand
     | preserve origin written =>
       have impossible := List.append_cancel_left (written.symm.trans contents)
       cases impossible
-  obtain ⟨originRow, originBlock, originColumn, producerRow, producerLiteral, types, extension, typed⟩ :=
-    entry.small_origin_source rowAt visited read
-  have bound := Licm.verified_destination_bounds verified codeFit (List.mem_of_getElem? producerRow)
-    (List.mem_of_getElem? producerLiteral) used List.mem_cons_self
-  obtain ⟨added, attached⟩ := extension
-  rw [← attached, List.getElem?_append_left bound] at typed
-  have lowered : CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
-      (.ConstSmall used number) linked.original.link =
-      some (.prim ⟨.move, [.constant (.int number.val)], [slot linked.original.entry.params.val used], none⟩) := by
-    simp only [CoreToFullSsa.instr]
-    change (match run.original.val_types.val[used.val]? with
-      | some .Term => some (FullVal.int number.val)
-      | some .I64 => some (FullVal.i64 (Int64.ofInt number.val))
-      | some .Bool => if number.val = 0 then some (FullVal.bool false)
-        else if number.val = 1 then some (FullVal.bool true) else none
-      | _ => none).bind _ = _
-    rw [typed]
-    rfl
-  obtain ⟨_, fields, _⟩ := Gvn.production_substitution_frame run.applied
-  have typesFit : run.updated.val_types.val.length ≤ 2 ^ 32 := by
-    rw [congrArg ssa.SsaFunction.val_types fields]
-    exact tableFit
-  obtain ⟨_, same, available⟩ := paired.original_representative moduleAt rowAt instructionAt pc entry visited
-    List.mem_cons_self (production_operand_replacement remapped).symm verified codeFit rowsFit edgesFit
-    typesFit tableFit bound
-  have actual := reference_constant_value verified codeFit producerRow producerLiteral (dst := used)
-    List.mem_cons_self lowered history available
-  exact ⟨checked.destination rowAt instructionAt, checked.encoding producerRow producerLiteral, same.trans actual⟩
+  obtain ⟨_, _, _, producerRow, producerLiteral, readOperand⟩ :=
+    paired.small_literal_operand moduleAt rowAt instructionAt pc entry visited List.mem_cons_self
+      (production_operand_replacement remapped).symm read verified codeFit rowsFit edgesFit tableFit
+  exact ⟨checked.destination rowAt instructionAt, checked.encoding producerRow producerLiteral, readOperand⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

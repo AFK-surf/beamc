@@ -721,7 +721,9 @@ theorem PairedPeephole.replay_retained_primitive
     (lowered : CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
       instruction linked.original.link = some (.prim primitive))
     (piece : (coordinates.chunks row.val)[column]? = some [staged])
-    (kept : ∀ {cursor after : PeepholeRowState},
+    (kept : ∀ {start cursor after : PeepholeRowState},
+      PeepholeRowEntry run row start →
+      PeepholeRow input.literals.deref fi block.instrs 0#usize start column cursor →
       opt.fold.peephole_instr cursor.fn cursor.facts fi input.literals.deref instruction
         cursor.origins cursor.output = ok (after.fn, after.facts, after.origins, after.output) →
       after.output.val = cursor.output.val ++ [staged] →
@@ -747,7 +749,7 @@ theorem PairedPeephole.replay_retained_primitive
   obtain ⟨opcode, cursor, after, found, reached, ran, startAt, doneAt⟩ := site.origin
   cases Option.some.inj (found.symm.trans instructionAt)
   rw [← startAt] at doneAt
-  have scan := kept ran doneAt
+  have scan := kept entry reached ran doneAt
   have within := run.raw_substitution_within verified codeFit
   have aliases := entry.snapshot_resolves rowAt reached inside.le verified codeFit tableFit within fixed
   obtain ⟨matched, effects⟩ := linked.retained_primitive_steps rowAt instructionAt piece scan types typedAliases lowered
