@@ -1,6 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Fold.Replay
 import BeamcProofs.Opt.FullPassSound.Fold.InstructionExecution
-import BeamcProofs.Opt.FullPassSound.Fold.MaterializationGuard
+import BeamcProofs.Opt.FullPassSound.Fold.MaterializationReads
 import BeamcProofs.Opt.FullPassSound.Fold.TerminatorExecution
 import BeamcProofs.Opt.FullPassSound.Fold.ReachableBranch
 import BeamcProofs.Opt.FullPassSound.Fold.ResultFacts
@@ -79,25 +79,20 @@ structure FoldReplayChecks (lowered : LinkedFold run source target) (runtime : R
       (operand lowered.code.original.entry.params.val lhs).read state.frame.regs = some (.i64 left) ∧
       (operand lowered.code.original.entry.params.val rhs).read state.frame.regs = some (.i64 right)
   otherMaterialization : ∀ {state : State World} {initialProcess : Process World} {args : List FullVal}
-    {row : Usize} {column : Nat} {block : ssa.SsaBlock} {old new : ssa.SsaInstr} {body : PrimBlock}
+    {row : Usize} {column : Nat} {block : ssa.SsaBlock} {old new : ssa.SsaInstr}
     {dst : ssa.ValId} {fact : witness.ValFact},
     ProgramReachable runtime source state →
     ReachableReferenceRun lowered.code.original.cfg runtime source initialProcess args state.stack state →
     state.frame.point.pc = blockPc lowered.edit.original lowered.edit.referenceBase row.val + column →
     lowered.edit.original.blocks.val[row.val]? = some block →
     block.instrs.val[column]? = some old →
-    CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase lowered.code.original.entry.params.val
-      old (CoreToFullSsa.programLink input) = some (.prim body) →
     FoldedInstruction input.atom_table.deref final fi run.original old new →
     foldDestination old = some dst →
     opt.facts.Facts.val final fi dst = ok fact →
     ConstantFromFact dst fact new →
     ¬ UncheckedRawArithmetic lowered.edit.original dst old →
-    (∃ checked, (checked = old ∨ ClearedOverflow fi final old checked) ∧
-      MaterializationGuard lowered.edit.updated fi final checked) →
-    ∃ args value, body.args.mapM (Operand.read state.frame.regs) = some args ∧
-      body.op.eval runtime state.currentModule state.process args = .values [value] state.process [] ∧
-      MaterializationRep lowered.edit.updated dst value
+    MaterializationReads lowered.edit.original lowered.code.original.entry.params.val state.frame.regs dst old
+  wellFormedFacts : FactRowsWellFormed final.vals
   verified : ssa.verify.verify_code lowered.edit.original = .ok 0#u8
   rowFit : lowered.edit.original.blocks.val.length ≤ 2 ^ 32
   codeFit : instructionCount lowered.edit.original.blocks.val < 2 ^ 32
@@ -133,28 +128,34 @@ private theorem FoldReplayFacts.materialization {runtime : Runtime World} {lower
       body.op.eval runtime state.currentModule state.process operands = .values [value] state.process [] ∧
       MaterializationRep lowered.edit.updated dst value := by
   classical
-  by_cases raw : UncheckedRawArithmetic lowered.edit.original dst old
-  · obtain ⟨op, lhs, rhs, rfl, typed⟩ := raw
-    obtain ⟨seed, left, right, readLeft, readRight⟩ :=
-      facts.rawMaterialization reachable walk pc rowAt oldAt typed changed stored constant
-    have useful : fact ≠ .Any := by
-      intro same
-      subst fact
-      cases new <;> simp [ConstantFromFact] at constant
-    have actualCode : CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase
-        lowered.code.original.entry.params.val (arithmeticInstruction op dst lhs rhs)
-        lowered.code.original.link = some (.prim body) := by
-      simpa only [lowered.code.originalLink] using compiled
-    obtain ⟨operands, value, reads, eval, representation⟩ := rederived_raw_arithmetic_evaluates
-      (lowered.original.symm ▸ run.sourceAt) rowAt oldAt facts.verified facts.codeFit facts.edgesFit
-      typed actualCode reachable walk pc readLeft readRight seed facts.transfers facts.initialValues
-      run.refined stored useful
-    have types := congrArg ssa.SsaFunction.val_types lowered.shape.codeOnly
-    change lowered.edit.updated.val_types = lowered.edit.original.val_types at types
-    refine ⟨operands, value, reads, eval, ?_⟩
-    cases value <;> simp only [MaterializationRep, types] at representation ⊢
-    all_goals exact representation
-  · exact facts.otherMaterialization reachable walk pc rowAt oldAt compiled changed defined stored constant raw guard
+  have actualCode : CoreToFullSsa.instr lowered.edit.original lowered.edit.referenceBase
+      lowered.code.original.entry.params.val old lowered.code.original.link = some (.prim body) := by
+    simpa only [lowered.code.originalLink] using compiled
+  have evaluated : ∃ operands value, body.args.mapM (Operand.read state.frame.regs) = some operands ∧
+      body.op.eval runtime state.currentModule state.process operands = .values [value] state.process [] ∧
+      MaterializationRep lowered.edit.original dst value := by
+    by_cases raw : UncheckedRawArithmetic lowered.edit.original dst old
+    · obtain ⟨op, lhs, rhs, rfl, typed⟩ := raw
+      obtain ⟨seed, left, right, readLeft, readRight⟩ :=
+        facts.rawMaterialization reachable walk pc rowAt oldAt typed changed stored constant
+      have useful : fact ≠ .Any := by
+        intro same
+        subst fact
+        cases new <;> simp [ConstantFromFact] at constant
+      exact rederived_raw_arithmetic_evaluates
+        (lowered.original.symm ▸ run.sourceAt) rowAt oldAt facts.verified facts.codeFit facts.edgesFit
+        typed actualCode reachable walk pc readLeft readRight seed facts.transfers facts.initialValues
+        run.refined stored useful
+    · have reads := facts.otherMaterialization reachable walk pc rowAt oldAt changed defined stored constant raw
+      exact materialization_evaluates_from_reads actualCode reads guard facts.wellFormedFacts
+        (fun used lookup read => reference_fold_operand_fact facts.verified facts.codeFit facts.edgesFit
+          rowAt oldAt pc actualCode reachable walk facts.values used lookup read)
+  obtain ⟨operands, value, reads, eval, representation⟩ := evaluated
+  have types := congrArg ssa.SsaFunction.val_types lowered.shape.codeOnly
+  change lowered.edit.updated.val_types = lowered.edit.original.val_types at types
+  refine ⟨operands, value, reads, eval, ?_⟩
+  cases value <;> simp only [MaterializationRep, types] at representation ⊢
+  all_goals exact representation
 
 private theorem FoldReplayFacts.branch {runtime : Runtime World} {lowered : LinkedFold run source target}
     (facts : FoldReplayFacts lowered runtime)

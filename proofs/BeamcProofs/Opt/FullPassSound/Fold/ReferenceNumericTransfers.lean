@@ -67,6 +67,18 @@ private theorem reference_arithmetic_body {link : CoreToFullSsa.Link} {entry : L
   refine ⟨exit, (Option.some.inj next).symm.trans ?_⟩
   cases op <;> rfl
 
+theorem reference_raw_arithmetic_body {link : CoreToFullSsa.Link} {entry : List ssa.ValId}
+    {op : I64Op} {actual : Block} {failure : Option ssa.BlockId}
+    (typed : f.val_types.val[dst.val]? = some .I64)
+    (lowered : CoreToFullSsa.instr f base entry (arithmeticInstruction op dst lhs rhs failure) link = some actual) :
+    ∃ exit, actual = .prim ⟨.checkedI64 op, [operand entry lhs, operand entry rhs], [slot entry dst], exit⟩ := by
+  obtain ⟨exit, shape⟩ := reference_arithmetic_body lowered
+  have isRaw : (coreLowering% isI64) f dst = true := by
+    change (match f.val_types.val[dst.val]? with | some .I64 => true | _ => false) = _
+    rw [typed]
+  rw [isRaw] at shape
+  exact ⟨exit, shape⟩
+
 /-- An unchecked source instruction lowers to the checked raw reference
 operation with no local failure continuation. -/
 theorem reference_unchecked_raw_body {link : CoreToFullSsa.Link} {entry : List ssa.ValId}
@@ -121,11 +133,7 @@ theorem raw_arithmetic_materialization {link : CoreToFullSsa.Link} {entry : List
     ∃ args value, body.args.mapM (Operand.read state.frame.regs) = some args ∧
       body.op.eval runtime state.currentModule state.process args = .values [value] state.process [] ∧
       MaterializationRep f dst value := by
-  obtain ⟨exit, atBody⟩ := reference_arithmetic_body compiled
-  have isRaw : (coreLowering% isI64) f dst = true := by
-    change (match f.val_types.val[dst.val]? with | some .I64 => true | _ => false) = _
-    rw [typed]
-  rw [isRaw] at atBody
+  obtain ⟨exit, atBody⟩ := reference_raw_arithmetic_body typed compiled
   cases Block.prim.inj atBody
   exact ⟨[.i64 a, .i64 b], .i64 (Int64.ofInt (op.eval a.toInt b.toInt)),
     by simp [readLeft, readRight],
