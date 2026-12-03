@@ -145,34 +145,6 @@ private theorem unsupported_search {α : Type} {selector : ssa.SsaInstr → Resu
             (List.mem_of_getElem? (read_row opened')) (List.mem_of_getElem? (read_row loaded)) tested)
       · cases Result.ok_injective step
 
-theorem no_sqrt_of_projection {p : ssa.SsaProgram} {fi : Usize} {facts : opt.facts.Facts}
-    {external : Exports} {program : Program} (built : CoreToFullSsa.program p external = some program) :
-    NoSqrt p fi facts := by
-  intro f cf _ _ b _
-  change loop (finderBody (fun i => opt.unbox.sqrt_operand i cf facts fi) p.functions fi b)
-    (false, 0#usize) ≠ ok true
-  apply unsupported_search
-  intro fn row instruction candidate hasFunction hasBlock hasInstruction selected
-  obtain ⟨_, _, _, projected⟩ := projected_instruction built hasFunction hasBlock hasInstruction
-  cases instruction <;> try solve | cases Result.ok_injective selected
-  case Prim _ op _ _ =>
-    cases op <;> try solve | cases Result.ok_injective selected
-    simp [CoreToFullSsa.instr, CoreToFullSsa.prim] at projected
-
-theorem no_trunc_of_projection {p : ssa.SsaProgram} {fi : Usize} {facts : opt.facts.Facts}
-    {external : Exports} {program : Program} (built : CoreToFullSsa.program p external = some program) :
-    NoTrunc p fi facts := by
-  intro f cf _ _ b _
-  change loop (finderBody (fun i => opt.unbox.trunc_operand i cf facts fi) p.functions fi b)
-    (false, 0#usize) ≠ ok true
-  apply unsupported_search
-  intro fn row instruction candidate hasFunction hasBlock hasInstruction selected
-  obtain ⟨_, _, _, projected⟩ := projected_instruction built hasFunction hasBlock hasInstruction
-  cases instruction <;> try solve | cases Result.ok_injective selected
-  case Prim _ op _ _ =>
-    cases op <;> try solve | cases Result.ok_injective selected
-    simp [CoreToFullSsa.instr, CoreToFullSsa.prim] at projected
-
 theorem no_comparison_of_projection {p : ssa.SsaProgram} {fi : Usize} {facts : opt.facts.Facts}
     {external : Exports} {program : Program} (built : CoreToFullSsa.program p external = some program) :
     NoComparison p fi facts := by
