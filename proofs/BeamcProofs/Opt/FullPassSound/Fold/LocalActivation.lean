@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Fold.LocalFacts
 import BeamcProofs.Opt.FullPassSound.Fold.CheckedActivation
+import BeamcProofs.Opt.FullPassSound.Fold.CheckedClaims
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -135,6 +136,26 @@ theorem LocalDefinitionFacts.instruction_ok {core : ssa.SsaProgram} {facts : opt
     simpa only [FactsCheckProofs.deref_val] using claim
   · intro dsts callee args fail actual _ _
     exact (ordinary dsts callee args fail actual).elim
+
+/-- A local candidate can justify an informative raw arithmetic claim
+only by checking the same production range as the witness checker. -/
+theorem LocalDefinitionFacts.arithmetic_range {f : ssa.SsaFunction}
+    {lits : Slice ssa.LitNode} {values : Slice witness.ValFact}
+    {returns : Slice (alloc.vec.Vec witness.ValFact)} {op : I64Op}
+    {dst lhs rhs : ssa.ValId} {left right claim : witness.ValFact}
+    (checked : LocalDefinitionFacts f lits values returns (arithmeticInstruction op dst lhs rhs))
+    (atLeft : opt.facts.get values lhs = ok left)
+    (atRight : opt.facts.get values rhs = ok right)
+    (atClaim : opt.facts.get values dst = ok claim)
+    (useful : claim ≠ .Any) :
+    ∃ range, opt.facts.arith_proven_small (i64ArithmeticCode op) left right = ok (some range) := by
+  obtain ⟨out, destinations, transferred, defines, checked⟩ := checked
+  have onlyDestination : destinations.val = [dst] := by cases op <;> exact push_ok _ _ _ defines
+  have atDestination : destinations.val[0]? = some dst := by rw [onlyDestination]; rfl
+  have used := checked atDestination
+  rw [FactsCheckProofs.get_eq] at atClaim
+  rw [Result.ok_injective atClaim] at used
+  exact arithmetic_range_of_transfer transferred atLeft atRight used useful
 
 /-- Local checking covers every row of a reachable history. Entry facts
 and actual instruction commits are carried through the same scoped

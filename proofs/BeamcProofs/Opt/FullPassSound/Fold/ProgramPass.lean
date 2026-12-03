@@ -3,7 +3,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.Linked
 import BeamcProofs.Opt.FullPassSound.Fold.BuiltinReturns
 import BeamcProofs.Opt.FullPassSound.Fold.FactsLinkage
 import BeamcProofs.Opt.FullPassSound.Fold.LiveRows
-import BeamcProofs.Opt.FullPassSound.Fold.LocalActivation
+import BeamcProofs.Opt.FullPassSound.Fold.LocalCandidate
 import BeamcProofs.Opt.FullPassSound.Fold.ReplayFacts
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceLowering
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
@@ -14,7 +14,7 @@ namespace BeamcProofs.Opt.FullPassSound.Fold
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa Extracted
-open Gvn (ReferenceExternalEntries instructionCount reference_external_relocation)
+open Gvn (ReachableReferenceRun ReferenceExternalEntries instructionCount reference_external_relocation)
 
 variable {input output : ssa.SsaProgram} {fi : Usize}
   {initial final : opt.facts.Facts} {useExec : Bool}
@@ -84,6 +84,39 @@ theorem FoldReplayInput.of_checked_activations
     FoldReplayInput linked runtime :=
   ⟨linkedExports, ⟨localChecks, linked.live_of_checked_activations checked initialStates rowsFit.le⟩,
     rowsFit, orderFit, transfers, float, returned, checked_activation_value_facts checked.tableAt initialStates⟩
+
+/-- The scalar prepass disables bitmap pruning and uses the table refined
+by the extracted local solver. Its materializer sees the proof produced
+by the exact checker and meet, starting from the installed table. -/
+theorem FoldReplayInput.of_local_fixpoint
+    {linked : LinkedFold run source target} {runtime : Runtime World}
+    {installed : opt.facts.Facts}
+    (solved : opt.fold.local_fixpoint input fi installed = ok (true, initial))
+    (disabled : useExec = false)
+    (known : ValueFacts (ReferenceSlotValues linked.code.original runtime fi) installed.vals)
+    (seedsFit : ∀ {id fact}, id ∈ linked.code.original.entry.params.val →
+      opt.facts.Facts.val installed fi id = ok fact → FactWellFormed fact)
+    (activation : ∀ {candidate : alloc.vec.Vec witness.ValFact} {defs : alloc.vec.Vec opt.cfg.DefSite},
+      opt.cfg.def_sites linked.edit.original = ok defs →
+      opt.fold.local_inductive linked.edit.original input.literals.deref defs.deref
+        candidate.deref installed.rets.deref = ok true →
+      (∀ id ∈ linked.code.original.entry.params.val,
+        ∃ seed learned, opt.facts.Facts.val installed fi id = ok seed ∧
+          candidate.val[id.val]? = some learned ∧ opt.facts.leq seed learned = ok true) →
+      ∀ {state : State World} {process : Process World} {args : List FullVal} {callers : List Continuation},
+        ProgramReachable runtime source state →
+        ReachableReferenceRun linked.code.original.cfg runtime source process args callers state →
+        Nonempty (CheckedActivation linked.code.original candidate.deref defs.deref state))
+    (linkedExports : FoldExternalEntries input linked.linked.external)
+    (localChecks : FoldReplayLocalChecks linked runtime)
+    (rowsFit : linked.edit.original.blocks.val.length < 2 ^ 32)
+    (orderFit : ∀ cfg, opt.cfg.build linked.edit.original = ok cfg → cfg.rpo.val.length < 2 ^ 32)
+    (transfers : ReferenceTransferInput linked.code.original runtime fi input)
+    (float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial)
+    (returned : CallDestinationFacts linked.code.original runtime fi initial.rets) :
+    FoldReplayInput linked runtime :=
+  ⟨linkedExports, ⟨localChecks, linked.live_without_pruning disabled⟩, rowsFit, orderFit, transfers, float,
+    returned, local_fixpoint_seeded_values (linked.original.symm ▸ run.sourceAt) solved known seedsFit activation⟩
 
 /-- Link the exact output of the extracted Fold invocation and carry its
 relocated exports into the next pass. The successful lowering covers
