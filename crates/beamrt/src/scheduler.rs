@@ -75,6 +75,9 @@ pub struct Runtime {
     sleepers: AtomicUsize,
     /// Idle schedulers currently in their busy-wait window.
     spinners: AtomicUsize,
+    /// Total queued `max`/`high` priority processes across all schedulers (skips O(N) urgent
+    /// steal scans on the 99.99% normal-priority path).
+    urgent_total: AtomicUsize,
     names: Mutex<HashMap<u32, Eterm>>,
     registry: Box<[RwLock<HashMap<u64, ProcRef>>]>,
     rr: AtomicUsize,
@@ -115,6 +118,7 @@ pub fn start(config: Config) -> &'static Runtime {
             spawned: AtomicU64::new(0),
             sleepers: AtomicUsize::new(0),
             spinners: AtomicUsize::new(0),
+            urgent_total: AtomicUsize::new(0),
             names: Mutex::new(HashMap::new()),
             registry: (0..REG_SHARDS)
                 .map(|_| RwLock::new(HashMap::new()))
@@ -749,11 +753,14 @@ impl Scheduler {
         let prio = pr.sh.priority.load(Ordering::Relaxed).min(3) as usize;
         let mut rq = self.rq.lock().unwrap_or_else(|e| e.into_inner());
         rq.q[prio].push_back(pr);
-        self.last_push_ns
-            .store(runtime().now_ns(), Ordering::Relaxed);
-        self.len.fetch_add(1, Ordering::SeqCst);
+        let prev_len = self.len.fetch_add(1, Ordering::SeqCst);
+        if prev_len == 0 && self.running.load(Ordering::Relaxed) {
+            self.last_push_ns
+                .store(runtime().now_ns(), Ordering::Relaxed);
+        }
         if prio <= 1 {
             self.urgent.fetch_add(1, Ordering::SeqCst);
+            runtime().urgent_total.fetch_add(1, Ordering::Release);
         }
     }
 
@@ -780,6 +787,7 @@ impl Scheduler {
             self.len.fetch_sub(1, Ordering::SeqCst);
             if pick <= 1 {
                 self.urgent.fetch_sub(1, Ordering::SeqCst);
+                runtime().urgent_total.fetch_sub(1, Ordering::Release);
             }
         }
         pr
@@ -822,6 +830,7 @@ impl Scheduler {
             v.len.fetch_sub(stolen.len(), Ordering::SeqCst);
             if pick <= 1 {
                 v.urgent.fetch_sub(stolen.len(), Ordering::SeqCst);
+                rt.urgent_total.fetch_sub(stolen.len(), Ordering::Release);
             }
             drop(rq);
             self.steals.fetch_add(1, Ordering::Relaxed);
@@ -876,12 +885,21 @@ impl Scheduler {
             .any(|s| !std::ptr::eq(s, self) && s.stealable(rt))
     }
 
-    fn wake(&self) {
-        if self.sleeping.load(Ordering::SeqCst) {
+    fn wake(&self) -> bool {
+        // Claim the sleeping -> awake transition once so concurrent enqueues do not issue
+        // redundant futex(FUTEX_WAKE) syscalls for the same parked scheduler.
+        if self
+            .sleeping
+            .compare_exchange(true, false, Ordering::SeqCst, Ordering::Relaxed)
+            .is_ok()
+        {
+            runtime().sleepers.fetch_sub(1, Ordering::SeqCst);
             if let Some(t) = self.thread.get() {
                 t.unpark();
             }
+            return true;
         }
+        false
     }
 
     pub fn add_recv_timer(&self, deadline: u64, pid: u64, gen: u64) {
@@ -1046,7 +1064,9 @@ impl Scheduler {
             self.run_timers(rt);
             // Urgent work queued on a busy peer beats our own normal/low work.
             let mut next = None;
-            if self.urgent.load(Ordering::Relaxed) == 0 {
+            if self.urgent.load(Ordering::Relaxed) == 0
+                && rt.urgent_total.load(Ordering::Acquire) > 0
+            {
                 next = self.steal(rt, true);
             }
             if next.is_none() {
@@ -1075,8 +1095,11 @@ impl Scheduler {
             if !idle_parked && self.spin_for_work(rt) {
                 continue;
             }
-            self.sleeping.store(true, Ordering::SeqCst);
+            // Increment `sleepers` before publishing `sleeping = true` so a racing `wake()`
+            // claiming `true -> false` can never underflow `rt.sleepers`. Both are `SeqCst`
+            // before re-checking `work_available(rt)` (Dekker pair with `push()`/`wake()`).
             rt.sleepers.fetch_add(1, Ordering::SeqCst);
+            self.sleeping.store(true, Ordering::SeqCst);
             if !self.work_available(rt) {
                 let now = rt.now_ms();
                 let mut wait = match self.next_timer() {
@@ -1106,8 +1129,9 @@ impl Scheduler {
                     idle_parked = true;
                 }
             }
-            rt.sleepers.fetch_sub(1, Ordering::SeqCst);
-            self.sleeping.store(false, Ordering::SeqCst);
+            if self.sleeping.swap(false, Ordering::SeqCst) {
+                rt.sleepers.fetch_sub(1, Ordering::SeqCst);
+            }
         }
     }
 
@@ -1124,21 +1148,25 @@ impl Scheduler {
         }
         let deadline = rt.now_ns() + rt.config.spin_ns;
         let mut found = false;
+        let mut iter = 0u32;
         loop {
             if self.work_available(rt) {
                 found = true;
                 break;
             }
-            if self.timer_count.load(Ordering::Relaxed) > 0
-                && self.next_timer().is_some_and(|d| d <= rt.now_ms())
-            {
-                found = true;
-                break;
+            iter = iter.wrapping_add(1);
+            if iter & 3 == 0 {
+                if self.timer_count.load(Ordering::Relaxed) > 0
+                    && self.next_timer().is_some_and(|d| d <= rt.now_ms())
+                {
+                    found = true;
+                    break;
+                }
+                if rt.now_ns() >= deadline {
+                    break;
+                }
             }
-            if rt.now_ns() >= deadline {
-                break;
-            }
-            for _ in 0..16 {
+            for _ in 0..32 {
                 std::hint::spin_loop();
             }
         }
@@ -1344,17 +1372,15 @@ pub fn enqueue(pr: ProcRef) {
         s.wake();
         return;
     }
-    // Backlog, urgent work, or a remote enqueue onto a busy scheduler: let an idle peer
-    // steal it.
+    // Backlog, urgent work, or a remote enqueue onto a busy scheduler: wake one sleeping peer
+    // so it can steal.
     if rt.sleepers.load(Ordering::SeqCst) > 0
         && (urgent || !local || s.len.load(Ordering::Relaxed) > 1)
     {
-        if let Some(idle) = rt
-            .schedulers
-            .iter()
-            .find(|x| x.sleeping.load(Ordering::SeqCst))
-        {
-            idle.wake();
+        for x in &rt.schedulers {
+            if x.sleeping.load(Ordering::SeqCst) && x.wake() {
+                break;
+            }
         }
     }
 }

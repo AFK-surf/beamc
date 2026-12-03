@@ -31,6 +31,11 @@ pub(crate) type Watches = [Option<Callback>; 3];
 struct Entry {
     token: u64,
     watches: Watches,
+    /// On Linux, whether `fd` is currently registered in the epoll instance (even when disarmed
+    /// after an `EPOLLONESHOT` delivery), so the next `arm` uses `EPOLL_CTL_MOD` instead of
+    /// `EPOLL_CTL_DEL` + `EPOLL_CTL_ADD`.
+    #[cfg(target_os = "linux")]
+    registered: bool,
 }
 
 impl Entry {
@@ -45,6 +50,9 @@ impl Entry {
 #[derive(Default)]
 struct State {
     entries: HashMap<RawFd, Entry>,
+    /// Number of entries in `entries` with `mask() != 0`, maintained in O(1) so `stats()`
+    /// and `may_deliver()` never linearly scan disarmed persistent entries.
+    active_entries: usize,
     serial: u32,
 }
 
@@ -123,7 +131,7 @@ pub(crate) fn stats() -> PollStats {
             .state
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        Some(state.entries.len())
+        Some(state.active_entries)
     });
     PollStats {
         backend: platform::NAME,
@@ -137,7 +145,7 @@ pub(crate) fn may_deliver() -> bool {
         return false;
     };
     let state = poller.state.lock().unwrap_or_else(|e| e.into_inner());
-    !state.entries.is_empty()
+    state.active_entries > 0
         || poller.next_timeout().is_some()
         || poller.delivering.load(Ordering::Acquire)
 }
@@ -215,6 +223,8 @@ impl Poller {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let previous = state.entries.get(&fd);
         let old = previous.map_or(0, Entry::mask);
+        #[cfg(target_os = "linux")]
+        let was_registered = previous.is_some_and(|entry| entry.registered);
         #[cfg(target_os = "macos")]
         let previous_token = previous.map_or(0, |entry| entry.token);
         let new = Interest::ALL
@@ -225,6 +235,9 @@ impl Poller {
             return Ok(());
         }
         let token = state.token(fd);
+        #[cfg(target_os = "linux")]
+        let update = platform::arm_fd(self.queue.as_raw_fd(), fd, was_registered, new, token);
+        #[cfg(not(target_os = "linux"))]
         let update = platform::update(self.queue.as_raw_fd(), fd, old, new, token);
         // Multiple kqueue filters can be installed by the same syscall.
         // A rejected filter does not roll back its successful siblings.
@@ -233,8 +246,15 @@ impl Poller {
             let _ = platform::update(self.queue.as_raw_fd(), fd, new, old, previous_token);
         }
         update?;
+        if old == 0 {
+            state.active_entries += 1;
+        }
         let entry = state.entries.entry(fd).or_default();
         entry.token = token;
+        #[cfg(target_os = "linux")]
+        {
+            entry.registered = true;
+        }
         for (slot, new) in entry.watches.iter_mut().zip(&mut watches) {
             if new.is_some() {
                 std::mem::swap(slot, new);
@@ -302,14 +322,49 @@ impl Poller {
         let before = entry.mask();
         let removed = before & mask;
         let remaining = before & !mask;
+        // On Linux, `stop(fd)` (mask == u8::MAX) must still unlink a disarmed persistent epitem
+        // even when `before == 0`, so closing a socket never leaks an entry or epitem.
         if removed == 0 && fired.is_none() {
+            #[cfg(target_os = "linux")]
+            if mask == u8::MAX {
+                let _ = platform::del_fd(self.queue.as_raw_fd(), fd);
+                state.entries.remove(&fd);
+            }
             return (0, Watches::default());
+        }
+        // On Linux with EPOLLONESHOT, a fired event with no remaining interests is already
+        // disarmed by the kernel: keep the epitem registered so the next `arm` uses a fast
+        // in-place `EPOLL_CTL_MOD` instead of `EPOLL_CTL_DEL` + `EPOLL_CTL_ADD`.
+        #[cfg(target_os = "linux")]
+        if fired.is_some() && remaining == 0 {
+            if before != 0 {
+                state.active_entries -= 1;
+            }
+            let mut watches = Watches::default();
+            if let Some(entry) = state.entries.get_mut(&fd) {
+                for interest in Interest::ALL {
+                    if removed & interest.bit() != 0 {
+                        watches[interest as usize] = entry.watches[interest as usize].take();
+                    }
+                }
+            }
+            return (removed, watches);
         }
         let token = state.token(fd);
         // A failing update means the registration is no longer usable,
         // e.g. a borrowed event descriptor was closed without STOP.
+        #[cfg(target_os = "linux")]
+        let updated = if remaining == 0 {
+            platform::del_fd(self.queue.as_raw_fd(), fd)
+        } else {
+            platform::arm_fd(self.queue.as_raw_fd(), fd, true, remaining, token)
+        };
+        #[cfg(not(target_os = "linux"))]
         let updated = platform::update(self.queue.as_raw_fd(), fd, before, remaining, token);
         if remaining == 0 || updated.is_err() {
+            if before != 0 {
+                state.active_entries -= 1;
+            }
             #[cfg(target_os = "macos")]
             if updated.is_err() && remaining != 0 {
                 let _ = platform::update(self.queue.as_raw_fd(), fd, remaining, 0, token);
@@ -364,12 +419,13 @@ mod platform {
         owned(unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) })
     }
 
-    pub(super) fn update(q: RawFd, fd: RawFd, old: u8, new: u8, token: u64) -> io::Result<()> {
-        let op = match (old, new) {
-            (_, 0) => libc::EPOLL_CTL_DEL,
-            (0, _) => libc::EPOLL_CTL_ADD,
-            _ => libc::EPOLL_CTL_MOD,
-        };
+    pub(super) fn arm_fd(
+        q: RawFd,
+        fd: RawFd,
+        registered: bool,
+        new: u8,
+        token: u64,
+    ) -> io::Result<()> {
         let mut flags = libc::EPOLLONESHOT;
         if new & Interest::Read.bit() != 0 {
             flags |= libc::EPOLLIN | libc::EPOLLRDHUP;
@@ -381,11 +437,53 @@ mod platform {
             events: flags as u32,
             u64: token,
         };
+        let op = if registered {
+            libc::EPOLL_CTL_MOD
+        } else {
+            libc::EPOLL_CTL_ADD
+        };
         let rc = unsafe { libc::epoll_ctl(q, op, fd, &mut event) };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = io::Error::last_os_error();
+        // Guard against fd reuse without an intervening `stop(fd)`: if the kernel dropped the
+        // old epitem when the previous fd was closed, `EPOLL_CTL_MOD` returns `ENOENT`, so fall
+        // back seamlessly to `EPOLL_CTL_ADD` (and vice versa for `EEXIST`).
+        let fallback = match (op, err.raw_os_error()) {
+            (libc::EPOLL_CTL_MOD, Some(libc::ENOENT)) => Some(libc::EPOLL_CTL_ADD),
+            (libc::EPOLL_CTL_ADD, Some(libc::EEXIST)) => Some(libc::EPOLL_CTL_MOD),
+            _ => None,
+        };
+        if let Some(op2) = fallback {
+            if unsafe { libc::epoll_ctl(q, op2, fd, &mut event) } == 0 {
+                return Ok(());
+            }
+            return Err(io::Error::last_os_error());
+        }
+        Err(err)
+    }
+
+    pub(super) fn del_fd(q: RawFd, fd: RawFd) -> io::Result<()> {
+        let mut event = libc::epoll_event { events: 0, u64: 0 };
+        let rc = unsafe { libc::epoll_ctl(q, libc::EPOLL_CTL_DEL, fd, &mut event) };
         if rc == 0 {
             Ok(())
         } else {
-            Err(io::Error::last_os_error())
+            let err = io::Error::last_os_error();
+            if matches!(err.raw_os_error(), Some(libc::ENOENT | libc::EBADF)) {
+                Ok(())
+            } else {
+                Err(err)
+            }
+        }
+    }
+
+    pub(super) fn update(q: RawFd, fd: RawFd, old: u8, new: u8, token: u64) -> io::Result<()> {
+        if new == 0 {
+            del_fd(q, fd)
+        } else {
+            arm_fd(q, fd, old != 0, new, token)
         }
     }
 
@@ -553,5 +651,57 @@ mod tests {
         poller.ready(new, Interest::Read.bit());
         assert_eq!(delivered.try_recv().unwrap(), 2);
         assert!(!poller.cancel(fd, Interest::Read));
+        poller.stop(fd);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_persistent_oneshot_rearms_stops_and_handles_fd_reuse() {
+        let poller = shared().unwrap();
+        let (rx, mut tx) = UnixStream::pair().unwrap();
+        let fd = rx.as_raw_fd();
+        let (sent, delivered) = std::sync::mpsc::channel();
+        let first = sent.clone();
+        poller
+            .watch(fd, Interest::Read, Box::new(move || first.send(1).unwrap()))
+            .unwrap();
+        tx.write_all(&[42]).unwrap();
+        assert_eq!(delivered.recv_timeout(Duration::from_secs(2)).unwrap(), 1);
+        // After delivery, the epitem stays registered with mask == 0 so re-arm uses EPOLL_CTL_MOD.
+        {
+            let state = poller.state.lock().unwrap();
+            let entry = state.entries.get(&fd).expect("persistent entry kept");
+            assert!(entry.registered);
+            assert_eq!(entry.mask(), 0);
+            assert_eq!(
+                state.active_entries,
+                state.entries.values().filter(|e| e.mask() != 0).count()
+            );
+        }
+        // Re-arm via EPOLL_CTL_MOD and receive a second readiness event.
+        let second = sent.clone();
+        poller
+            .watch(fd, Interest::Read, Box::new(move || second.send(2).unwrap()))
+            .unwrap();
+        assert_eq!(delivered.recv_timeout(Duration::from_secs(2)).unwrap(), 2);
+
+        // Simulate kernel dropping the old epitem (e.g. close + fd reuse without stop()):
+        // arm_fd must fall back from EPOLL_CTL_MOD (ENOENT) to EPOLL_CTL_ADD seamlessly.
+        let mut ev = libc::epoll_event { events: 0, u64: 0 };
+        assert_eq!(
+            unsafe { libc::epoll_ctl(poller.queue.as_raw_fd(), libc::EPOLL_CTL_DEL, fd, &mut ev) },
+            0
+        );
+        let third = sent.clone();
+        poller
+            .watch(fd, Interest::Read, Box::new(move || third.send(3).unwrap()))
+            .unwrap();
+        assert_eq!(delivered.recv_timeout(Duration::from_secs(2)).unwrap(), 3);
+
+        // stop(fd) on a disarmed persistent entry must remove it cleanly.
+        poller.stop(fd);
+        assert!(!poller.state.lock().unwrap().entries.contains_key(&fd));
+        drop(rx);
+        drop(tx);
     }
 }
