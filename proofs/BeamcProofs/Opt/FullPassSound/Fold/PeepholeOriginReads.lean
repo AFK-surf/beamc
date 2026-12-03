@@ -102,4 +102,36 @@ theorem reference_primitive_operand_origin {program : Program} {f : ssa.SsaFunct
   simpa only [RegFile.write, ite_true, ite_eq_right readSlotsDiffer, physical] using
     operation before operands value result nextProcess events selected evaluated
 
+/-- At a dominated projection, an original constructor's field still
+agrees with its original operand register. -/
+theorem reference_tuple_field_origin {program : Program} {f : ssa.SsaFunction}
+    {base row column index : Nat} {code : ReferenceFunctionCode program f base}
+    {runtime : Runtime World} {block : ssa.SsaBlock} {dst field : ssa.ValId}
+    {elements : alloc.vec.Vec ssa.ValId} {flag : Bool}
+    {state : State World} {process : Process World} {args : List FullVal} {callers : List Continuation}
+    (verified : ssa.verify.verify_code f = ok 0#u8)
+    (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (atRow : f.blocks.val[row]? = some block)
+    (atConstructor : block.instrs.val[column]? = some (.MakeTuple dst elements flag))
+    (atField : elements.val[index]? = some field) (distinct : dst ≠ field)
+    (history : ReferenceRun code.cfg runtime program process args callers state)
+    (available : ReferenceValueInScope code dst state.frame.point.pc)
+    (fieldScope : ReferenceValueInScope code field (blockPc f base row + column)) :
+    ∃ values value, values[index]? = some value ∧
+      (operand code.entry.params.val dst).read state.frame.regs = some (.tuple values) ∧
+      (operand code.entry.params.val field).read state.frame.regs = some value := by
+  let operands := elements.val.map (operand code.entry.params.val)
+  have atArg : operands[index]? = some (operand code.entry.params.val field) := by
+    simp [operands, List.getElem?_map, atField]
+  refine reference_primitive_operand_origin (operandIndex := index)
+    (body := ⟨.makeTuple, operands, [slot code.entry.params.val dst], none⟩)
+    (related := fun tuple operand => ∃ (values : List FullVal) (value : FullVal),
+      values[index]? = some value ∧ tuple = some (.tuple values) ∧ operand = some value)
+    code verified fits atRow atConstructor List.mem_cons_self rfl atArg rfl distinct
+    ?_ history available fieldScope
+  intro before values value result after trace read evaluated
+  change PrimOutcome.values [.tuple values] before.process [] = .values [result] after trace at evaluated
+  cases evaluated
+  exact ⟨values, value, read, rfl, rfl⟩
+
 end BeamcProofs.Opt.FullPassSound.Fold

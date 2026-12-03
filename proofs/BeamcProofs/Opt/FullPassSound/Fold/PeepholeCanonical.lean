@@ -214,9 +214,6 @@ theorem PairedPeephole.erase_primitive
     (read : body.args.mapM (Operand.read before.frame.regs) = some args)
     (eval : body.op.eval runtime before.currentModule before.process args = .values [value] before.process [])
     (writes : body.replacements = [slot linked.original.entry.params.val dst])
-    (edge : linked.original.cfg.edge before.frame.point.pc
-      (blockPc run.original run.replacement.referenceBase row.val + (column + 1))
-      [slot linked.original.entry.params.val dst])
     (removed : replacementId run.resolved dst ≠ dst)
     (savedValue : compared.frame.regs (slot linked.original.entry.params.val
       (replacementId run.resolved dst)) = some value) :
@@ -248,6 +245,12 @@ theorem PairedPeephole.erase_primitive
   have nextPc : after.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + (column + 1) := by
     change before.frame.point.pc + 1 = _
     rw [pc, Nat.add_assoc]
+  have edge : linked.original.cfg.edge before.frame.point.pc after.frame.point.pc
+      [slot linked.original.entry.params.val dst] := by
+    change (before.frame.point.pc + 1, [slot linked.original.entry.params.val dst]) ∈
+      (FunctionCfg.ofProgram source run.original.mod_atom.val _ _ []).successors before.frame.point.pc
+    simp only [FunctionCfg.ofProgram, ← moduleAt, loaded, primitiveSuccessors, writes, List.mem_cons, eq_self, true_or]
+  rw [nextPc] at edge
   rw [nextPc]
   exact ScopedRegisterAgreement.erased_write fits rowAt instructionAt destinations edge
     (registers selected) savedValue
