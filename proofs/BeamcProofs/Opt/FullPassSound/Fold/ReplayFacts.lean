@@ -91,7 +91,6 @@ structure FoldReplayLocalChecks (lowered : LinkedFold run source target) (runtim
     ConstantFromFact dst fact new →
     ¬ UncheckedRawArithmetic lowered.edit.original dst old →
     MaterializationReads lowered.edit.original lowered.code.original.entry.params.val state.frame.regs dst old
-  wellFormedFacts : FactRowsWellFormed final.vals
   verified : ssa.verify.verify_code lowered.edit.original = .ok 0#u8
   rowFit : lowered.edit.original.blocks.val.length ≤ 2 ^ 32
   codeFit : instructionCount lowered.edit.original.blocks.val < 2 ^ 32
@@ -108,6 +107,7 @@ structure FoldReplayFacts (lowered : LinkedFold run source target) (runtime : Ru
   initialValues : ValueFacts (ReferenceSlotValues lowered.code.original runtime fi) initial.vals
   transfers : RederiveTransfers (ReferenceSlotValues lowered.code.original runtime fi) input fi initial
   values : ValueFacts (ReferenceSlotValues lowered.code.original runtime fi) final.vals
+  wellFormedFacts : FactRowsWellFormed final.vals
 
 private theorem FoldReplayFacts.materialization {runtime : Runtime World} {lowered : LinkedFold run source target}
     (facts : FoldReplayFacts lowered runtime)

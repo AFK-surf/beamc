@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Fold.FactUpdates
 import BeamcProofs.Opt.FullPassSound.Fold.Instructions
+import BeamcProofs.Opt.FullPassSound.Fold.ArmRanges
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -212,5 +213,92 @@ theorem rederive_edge_join {fi : Usize} {f : ssa.SsaFunction} {cfg : opt.cfg.Cfg
       have same : edge = active := Option.some.inj (read.symm.trans selected)
       exact extend_join valid joined (.inr (same.symm ▸ entered))
     · exact extend_join valid joined (.inl (processed index (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ seen) here) active value selected entered))
+
+
+private def OptionalFactRange (fact : Option witness.ValFact) : Prop :=
+  ∀ {claim : witness.ValFact}, fact = some claim → FactWellFormed claim
+
+private theorem incoming_join_range {fi : Usize} {f : ssa.SsaFunction} {cfg : opt.cfg.Cfg}
+    {defs : alloc.vec.Vec opt.cfg.DefSite} {k : Usize} {facts : opt.facts.Facts}
+    {edge : U32 × U32} {acc next : Option witness.ValFact}
+    (known : FactRowsWellFormed facts.vals) (prior : OptionalFactRange acc)
+    (joined : joinEdge fi f cfg defs k facts edge acc = ok (facts, next)) :
+    OptionalFactRange next := by
+  unfold joinEdge at joined
+  rw [bind_eq_ok] at joined
+  obtain ⟨reachable, _, joined⟩ := joined
+  cases reachable
+  · cases Result.ok_injective joined; exact fun {_} => prior
+  · simp only [ite_true, bind_eq_ok] at joined
+    obtain ⟨arg, _, joined⟩ := joined
+    cases arg with
+    | none => cases Result.ok_injective joined; exact fun {_} => prior
+    | some arg =>
+      dsimp only at joined
+      rw [bind_eq_ok] at joined
+      obtain ⟨values, table, joined⟩ := joined
+      rw [bind_eq_ok] at joined
+      obtain ⟨learned, computed, joined⟩ := joined
+      cases learned with
+      | none =>
+        simp only [bind_ok] at joined
+        cases Result.ok_injective joined
+        exact fun {_} => prior
+      | some fact =>
+        have range : FactWellFormed fact := by
+          refine fold_edge_fact_range ?_ computed
+          intro item present
+          rw [FactsCheckProofs.deref_val] at present
+          obtain ⟨position, read⟩ := List.mem_iff_getElem?.mp present
+          exact known (vector_index.mp table) read
+        cases acc with
+        | none =>
+          simp only [bind_ok] at joined
+          cases Result.ok_injective joined
+          intro observed found
+          cases Option.some.inj found
+          exact range
+        | some old =>
+          change Std.bind (Std.bind (opt.facts.join fact old) (fun merged => ok (some merged)))
+            (fun learned => ok (facts, learned)) = _ at joined
+          simp only [bind_eq_ok] at joined
+          obtain ⟨_, ⟨merged, computedJoin, recorded⟩, finish⟩ := joined
+          cases Result.ok_injective recorded
+          cases Result.ok_injective finish
+          intro observed found
+          cases Option.some.inj found
+          exact join_well_formed range (prior rfl) computedJoin
+
+theorem rederive_edge_join_ranges {fi : Usize} {f : ssa.SsaFunction} {cfg : opt.cfg.Cfg}
+    {defs : alloc.vec.Vec opt.cfg.DefSite} {k : Usize} {facts facts' : opt.facts.Facts}
+    {edges : alloc.vec.Vec (U32 × U32)} {result : Option witness.ValFact}
+    (known : FactRowsWellFormed facts.vals)
+    (run : opt.fold.rederive_loop0_loop0_loop0 fi facts f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types cfg.succs cfg.preds cfg.rpo cfg.rpo_index
+      cfg.idom cfg.dom_pre cfg.dom_last defs k none edges 0#usize = ok (facts', result)) :
+    facts' = facts ∧ OptionalFactRange result := by
+  unfold opt.fold.rederive_loop0_loop0_loop0 at run
+  refine Extracted.loop_partial _
+    (fun (state : opt.facts.Facts × Option witness.ValFact × Usize) =>
+      state.1 = facts ∧ OptionalFactRange state.2.1)
+    (fun (out : opt.facts.Facts × Option witness.ValFact) =>
+      out.1 = facts ∧ OptionalFactRange out.2)
+    ?_ _ ⟨rfl, fun impossible => by cases impossible⟩ _ run
+  rintro ⟨current, acc, i⟩ ⟨sameFacts, ranges⟩
+  change current = facts at sameFacts
+  subst current
+  constructor
+  · rintro ⟨ending, acc'⟩ done
+    change opt.fold.rederive_loop0_loop0_loop0.body fi f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types cfg.succs cfg.preds cfg.rpo cfg.rpo_index
+      cfg.idom cfg.dom_pre cfg.dom_last defs k edges facts acc i = ok (.done (ending, acc')) at done
+    simp only [opt.fold.rederive_loop0_loop0_loop0.body] at done
+    split at done
+    · simp [bind_eq_ok] at done
+    · cases Result.ok_injective done
+      exact ⟨rfl, ranges⟩
+  · rintro ⟨via, merged, next⟩ advanced
+    obtain ⟨rfl, _, _, edge, _, joined⟩ := edge_step (f := f) (cfg := cfg) advanced
+    exact ⟨rfl, incoming_join_range known ranges joined⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

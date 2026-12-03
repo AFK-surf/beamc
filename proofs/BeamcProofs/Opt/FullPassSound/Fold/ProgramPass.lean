@@ -12,6 +12,8 @@ import BeamcProofs.Opt.FullPassSound.Fold.ReplayFacts
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceLowering
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
 import BeamcProofs.Opt.FullPassSound.Fold.RederiveReference
+import BeamcProofs.Opt.FullPassSound.Fold.RederiveRanges
+import BeamcProofs.Opt.FullPassSound.Fold.SmallLiterals
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -51,6 +53,8 @@ structure FoldReplayInput (linked : LinkedFold run source target) (runtime : Run
   float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial
   returned : CallDestinationFacts linked.code.original runtime fi initial.rets
   known : ValueFacts (ReferenceSlotValues linked.code.original runtime fi) initial.vals
+  ranges : FactsWellFormed initial
+  smallLiterals : EncodableSmallLiterals linked.edit.original
 
 theorem FoldReplayInput.export_declared {linked : LinkedFold run source target} {runtime : Runtime World}
     (replay : FoldReplayInput linked runtime) {m n a pc : Nat} (found : source.exports m n a = .function pc) :
@@ -66,7 +70,15 @@ theorem FoldReplayInput.facts {linked : LinkedFold run source target} {runtime :
   have transfers := linked.rederive_transfers runtime before.checks.verified before.checks.codeFit
     before.rowsFit before.checks.edgesFit before.orderFit before.transfers builtins
     before.float before.returned
-  exact ⟨before.checks, before.known, transfers, (production_rederive transfers before.known run.refined).1⟩
+  have literals {row column : Nat} {block : ssa.SsaBlock} {dst : ssa.ValId} {n : I64}
+      (atRow : linked.edit.original.blocks.val[row]? = some block)
+      (atInstruction : block.instrs.val[column]? = some (.ConstSmall dst n)) :
+      fixMin ≤ n.val ∧ n.val ≤ fixMax := by
+    obtain ⟨_, encoded⟩ := before.smallLiterals (List.mem_of_getElem? atRow) (List.mem_of_getElem? atInstruction)
+    exact small_literal_fits encoded
+  obtain ⟨values, ranges⟩ := production_rederive_ranges linked.code.original
+    (linked.original.symm ▸ run.sourceAt) literals transfers before.known before.ranges run.refined
+  exact ⟨before.checks, before.known, transfers, values, ranges.1⟩
 
 /-- The same checked source activation supplies both the operand facts
 and the executable-row evidence consumed by the Fold certificate. -/
@@ -84,10 +96,13 @@ theorem FoldReplayInput.of_checked_activations
     (orderFit : ∀ cfg, opt.cfg.build linked.edit.original = ok cfg → cfg.rpo.val.length < 2 ^ 32)
     (transfers : ReferenceTransferInput linked.code.original runtime fi input)
     (float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial)
-    (returned : CallDestinationFacts linked.code.original runtime fi initial.rets) :
+    (returned : CallDestinationFacts linked.code.original runtime fi initial.rets)
+    (ranges : FactsWellFormed initial)
+    (smallLiterals : EncodableSmallLiterals linked.edit.original) :
     FoldReplayInput linked runtime :=
   ⟨linkedExports, ⟨localChecks, linked.live_of_checked_activations checked initialStates rowsFit.le⟩,
-    rowsFit, orderFit, transfers, float, returned, checked_activation_value_facts checked.tableAt initialStates⟩
+    rowsFit, orderFit, transfers, float, returned, checked_activation_value_facts checked.tableAt initialStates,
+    ranges, smallLiterals⟩
 
 /-- The scalar prepass disables bitmap pruning and uses the table refined
 by the extracted local solver. Its materializer sees the proof produced
@@ -115,7 +130,9 @@ theorem FoldReplayInput.of_local_fixpoint
     (transfers : ReferenceTransferInput linked.code.original runtime fi input)
     (float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial)
     (builtins : BifDestinationFacts linked.code.original runtime fi)
-    (returned : CallDestinationFacts linked.code.original runtime fi installed.rets) :
+    (returned : CallDestinationFacts linked.code.original runtime fi installed.rets)
+    (ranges : FactsWellFormed initial)
+    (smallLiterals : EncodableSmallLiterals linked.edit.original) :
     FoldReplayInput linked runtime := by
   have atFunction := linked.original.symm ▸ run.sourceAt
   have atEntry : linked.edit.original.blocks.val[0]? = some linked.code.original.entry := by
@@ -124,7 +141,7 @@ theorem FoldReplayInput.of_local_fixpoint
     local_candidate_keeps_entry atFunction atEntry seedsFit solved
   subst before
   refine ⟨linkedExports, ⟨localChecks, linked.live_without_pruning disabled⟩, rowsFit, orderFit, transfers, float,
-    ?_, local_fixpoint_seeded_values atFunction solved known seedsFit ?_⟩
+    ?_, local_fixpoint_seeded_values atFunction solved known seedsFit ?_, ranges, smallLiterals⟩
   · rw [returnsKept]
     exact returned
   · intro candidate defs definitions validated seeds state process args callers reached history

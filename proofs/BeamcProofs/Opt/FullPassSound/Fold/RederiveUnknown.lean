@@ -89,7 +89,7 @@ private theorem rederive_keeps_unknown {realized : Nat → Nat → FullVal → P
         have knownMeet : opt.fold.meet .Any .Any = ok .Any := by
           simp [opt.fold.meet, opt.facts.meet, opt.facts.leq]
         exact Result.ok_injective (meet.symm.trans knownMeet)
-    · intro source r candidate a b atSource candidateAt untouched sound
+    · intro source cfg defs edges r candidate a b atSource candidateAt parameters untouched sound
       cases Option.some.inj (atFunction.symm.trans atSource)
       have notParameter := instruction_destination_not_parameter unique atRow candidateAt atInstruction defined
       simpa only [holds, untouched dst notParameter] using sound

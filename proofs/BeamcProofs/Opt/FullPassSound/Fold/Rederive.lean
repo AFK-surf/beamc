@@ -78,8 +78,12 @@ structure RederiveInvariant (realized : Nat → Nat → FullVal → Prop)
     p.functions.val[fi.val]? = some f → f.blocks.val[row.val]? = some block →
     rederiveInstructionStep fi f p.literals block.instrs a b →
     ValueFacts realized a.1.vals → holds a.1 → holds b.1
-  parameters : ∀ {f : ssa.SsaFunction} {row : Usize} {block : ssa.SsaBlock} {a b : opt.facts.Facts},
+  parameters : ∀ {f : ssa.SsaFunction} {cfg : opt.cfg.Cfg} {defs : alloc.vec.Vec opt.cfg.DefSite}
+    {edges : RederiveIncoming} {row : Usize} {block : ssa.SsaBlock} {a b : opt.facts.Facts},
     p.functions.val[fi.val]? = some f → f.blocks.val[row.val]? = some block →
+    opt.fold.rederive_loop0_loop0 fi a f.id f.mod_atom f.fun_atom f.arity f.conv f.param_types f.ret_types
+      f.blocks f.val_types cfg.succs cfg.preds cfg.rpo cfg.rpo_index cfg.idom cfg.dom_pre cfg.dom_last
+      defs edges row block 0#usize = ok (b, block.instrs) →
     (∀ id, id ∉ block.params.val → storedValueFact b fi id = storedValueFact a fi id) →
     holds a → holds b
 
@@ -153,7 +157,7 @@ private theorem rederive_row {realized : Nat → Nat → FullVal → Prop} {hold
         vector_index.mp numbered, rfl, rfl, rfl, rfl, ?_⟩
       rw [ite_eq_right entry]
       exact parameters
-    have updatedInvariant := invariant.parameters located blockAt untouched current
+    have updatedInvariant := invariant.parameters (cfg := cfg) located blockAt parameters untouched current
     obtain ⟨facts, checked, _⟩ := rederive_instructions_keep
       (valid.instructions located blockAt atStart) localFacts.1 (localFacts.2.1.trans returnTable)
       updatedInvariant (invariant.instructions located blockAt) scanned
@@ -226,7 +230,7 @@ theorem production_rederive_with_history {realized : Nat → Nat → FullVal →
       after.exec = before.exec ∧ after.accepted = before.accepted) ∧
     RederiveHistory p fi before after := by
   have invariant : RederiveInvariant realized p fi (fun _ => True) :=
-    ⟨fun _ _ _ _ _ => trivial, fun _ _ _ _ => trivial⟩
+    ⟨fun _ _ _ _ _ => trivial, fun _ _ _ _ _ => trivial⟩
   obtain ⟨facts, _, history⟩ := production_rederive_keep valid initial trivial invariant run
   exact ⟨facts, history⟩
 

@@ -1,4 +1,5 @@
 import BeamcProofs.Opt.FullPassSound.Fold.InstalledReplayInput
+import BeamcProofs.Opt.FullPassSound.Fold.LocalCandidateRanges
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -39,21 +40,6 @@ private theorem local_fixpoint_rejected {program : ssa.SsaProgram} {index : Usiz
       exact (local_solver_keeps_entry (f := f) (id := 0#u32) (seed := .Any) (track := False)
         trivial False.elim ran).1
 
-private theorem fact_lookup_ranges {facts : opt.facts.Facts} {index : Usize} {id : ssa.ValId}
-    {fact : witness.ValFact} (known : FactRowsWellFormed facts.vals)
-    (read : opt.facts.Facts.val facts index id = ok fact) : FactWellFormed fact := by
-  unfold opt.facts.Facts.val at read
-  rw [bind_eq_ok] at read
-  obtain ⟨row, rowAt, read⟩ := read
-  rw [FactsCheckProofs.get_eq, FactsCheckProofs.getP, FactsCheckProofs.deref_val,
-    List.getD_eq_getElem?_getD] at read
-  cases found : row.val[id.val]? with
-  | none => rw [found] at read; cases Result.ok_injective read; trivial
-  | some value =>
-    rw [found] at read
-    cases Result.ok_injective read
-    exact known (vector_index.mp rowAt) found
-
 /-- The approved boxed-float condition for a candidate accepted by the
 production local checker. -/
 def LocalCandidateFloatTests (linked : LinkedFold run source target) (runtime : Runtime World)
@@ -87,7 +73,8 @@ theorem FoldReplayInput.of_installed_local_fixpoint {linked : LinkedFold run sou
     (transfers : ReferenceTransferInput linked.code.original runtime fi input)
     (float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial)
     (candidateFloat : LocalCandidateFloatTests linked runtime solverInput)
-    (builtins : BifDestinationFacts linked.code.original runtime fi) :
+    (builtins : BifDestinationFacts linked.code.original runtime fi)
+    (smallLiterals : EncodableSmallLiterals linked.edit.original) :
     FoldReplayInput linked runtime := by
   have active {state : State World} (reached : ProgramReachable runtime source state) :
       Nonempty (InstalledActivation input round runtime source state) := by
@@ -100,14 +87,18 @@ theorem FoldReplayInput.of_installed_local_fixpoint {linked : LinkedFold run sou
         linked.code.originalLink localChecks.verified localChecks.codeFit active
   have known : ValueFacts (ReferenceSlotValues linked.code.original runtime fi) solverInput.vals :=
     resetValues.symm ▸ cleanup.values (linked.installed_values installed closed indexed checks)
+  have cleanedRanges := cleanup.well_formed ⟨installed.valsFit, installed.retsFit⟩
+  have inputRanges : FactsWellFormed solverInput :=
+    ⟨resetValues.symm ▸ cleanedRanges.1, resetReturns.symm ▸ cleanedRanges.2⟩
+  have ranges := production_local_fixpoint_ranges linked.code.original
+    (linked.original.symm ▸ run.sourceAt) smallLiterals inputRanges solved
   cases adopted
   · have same := local_fixpoint_rejected (linked.original.symm ▸ run.sourceAt) solved
     exact ⟨closed, ⟨localChecks, linked.live_without_pruning disabled⟩, rowsFit, orderFit, transfers, float,
-      same.symm ▸ returned, same.symm ▸ known⟩
-  · have ranges : FactRowsWellFormed solverInput.vals :=
-      resetValues.symm ▸ (cleanup.well_formed ⟨installed.valsFit, installed.retsFit⟩).1
-    exact FoldReplayInput.of_local_fixpoint solved disabled known (fun _ read => fact_lookup_ranges ranges read)
-      candidateFloat closed localChecks rowsFit orderFit transfers float builtins returned
+      same.symm ▸ returned, same.symm ▸ known, ranges, smallLiterals⟩
+  · exact FoldReplayInput.of_local_fixpoint solved disabled known
+      (fun _ read => fact_lookup_ranges inputRanges.1 read)
+      candidateFloat closed localChecks rowsFit orderFit transfers float builtins returned ranges smallLiterals
 
 /-- The table consumed by an actual Fold execution is either the cleaned
 installed table or the result of the local solver with bitmap pruning disabled. -/
@@ -136,6 +127,7 @@ structure ProductionFoldReplay (linked : LinkedFold run source target) (runtime 
   orderFit : ∀ cfg, opt.cfg.build linked.edit.original = ok cfg → cfg.rpo.val.length < 2 ^ 32
   transfers : ReferenceTransferInput linked.code.original runtime fi input
   float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial
+  smallLiterals : EncodableSmallLiterals linked.edit.original
 
 theorem ProductionFoldReplay.replay {linked : LinkedFold run source target} {runtime : Runtime World}
     (domain : ProductionFoldReplay linked runtime)
@@ -144,10 +136,10 @@ theorem ProductionFoldReplay.replay {linked : LinkedFold run source target} {run
   cases prepared with
   | installed cleanup =>
     exact FoldReplayInput.of_installed_facts installed cleanup domain.externalEntries domain.indexed
-      checks domain.localChecks domain.rowsFit domain.orderFit domain.transfers domain.float
+      checks domain.localChecks domain.rowsFit domain.orderFit domain.transfers domain.float domain.smallLiterals
   | localFixpoint cleanup values returns solved disabled candidate =>
     exact FoldReplayInput.of_installed_local_fixpoint installed cleanup values returns solved disabled
       domain.externalEntries domain.indexed checks domain.localChecks domain.rowsFit domain.orderFit
-      domain.transfers domain.float candidate builtins
+      domain.transfers domain.float candidate builtins domain.smallLiterals
 
 end BeamcProofs.Opt.FullPassSound.Fold

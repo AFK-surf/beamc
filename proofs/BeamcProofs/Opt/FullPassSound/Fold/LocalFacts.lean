@@ -68,18 +68,19 @@ theorem local_fixpoint_checked_candidate {core : ssa.SsaProgram} {fi : Usize}
         by rwa [accepted] at validated, merged, rfl, rfl, rfl⟩
     · cases Result.ok_injective ran
 
-/-- Meeting a sound local candidate into an existing sound table preserves
-the facts of each actual source value. -/
-theorem local_fixpoint_meet_preserves {realized : Nat → Nat → FullVal → Prop}
+/-- The production local meet updates exactly the occupied candidate slot. -/
+theorem local_fixpoint_meet_slots {holds : Nat → Nat → witness.ValFact → Prop}
     {fi width : Usize} {input output : FactRows} {candidate : alloc.vec.Vec witness.ValFact}
-    (prior : ValueFacts realized input)
-    (known : ∀ {index : Nat} {fact : witness.ValFact} {value : FullVal},
-      candidate.val[index]? = some fact → realized fi.val index value → FactsProofs.gamma fact (factValue value))
+    (prior : SlotFacts holds input)
+    (known : ∀ {index : Nat} {fact : witness.ValFact},
+      candidate.val[index]? = some fact → holds fi.val index fact)
+    (preserve : ∀ {index a b out}, holds fi.val index a → holds fi.val index b →
+      opt.fold.meet a b = ok out → holds fi.val index out)
     (merged : opt.fold.local_fixpoint_loop3 fi input width candidate 0#usize = ok output) :
-    ValueFacts realized output := by
+    SlotFacts holds output := by
   unfold opt.fold.local_fixpoint_loop3 at merged
   refine Extracted.loop_partial _
-    (fun state => ValueFacts realized state.1) (ValueFacts realized) ?_ _ prior _ merged
+    (fun state => SlotFacts holds state.1) (SlotFacts holds) ?_ _ prior _ merged
   rintro ⟨current, index⟩ checked
   constructor
   · intro result stopped
@@ -111,8 +112,32 @@ theorem local_fixpoint_meet_preserves {realized : Nat → Nat → FullVal → Pr
     subst actualRow
     cases Result.ok_injective doneAt
     rw [same]
-    intro function slot facts fact value rowRead valueRead observed
-    exact meet_value_facts checked stored (vector_index.mp currentAt)
-      (fun _ read => known (vector_index.mp learnedAt) read) merge rowRead valueRead observed
+    exact fun {_ _ _ _} => set_slot_facts checked stored (vector_index.mp currentAt)
+      (preserve (checked stored (vector_index.mp currentAt)) (known (vector_index.mp learnedAt)) merge)
+
+/-- Meeting a sound local candidate into an existing sound table preserves
+the facts of each actual source value. -/
+theorem local_fixpoint_meet_preserves {realized : Nat → Nat → FullVal → Prop}
+    {fi width : Usize} {input output : FactRows} {candidate : alloc.vec.Vec witness.ValFact}
+    (prior : ValueFacts realized input)
+    (known : ∀ {index : Nat} {fact : witness.ValFact} {value : FullVal},
+      candidate.val[index]? = some fact → realized fi.val index value → FactsProofs.gamma fact (factValue value))
+    (merged : opt.fold.local_fixpoint_loop3 fi input width candidate 0#usize = ok output) :
+    ValueFacts realized output := by
+  let holds (function index : Nat) (fact : witness.ValFact) :=
+    ∀ value, realized function index value → FactsProofs.gamma fact (factValue value)
+  have valid : SlotFacts holds output := fun {_ _ _ _} =>
+    local_fixpoint_meet_slots (holds := holds)
+      (fun row slot _ observed => prior row slot observed)
+      (fun slot _ observed => known slot observed)
+      (fun left right merge value observed => by
+        obtain ⟨_, computed, valid⟩ := FactsProofs.meet_sound _ _ (factValue value)
+          (left value observed) (right value observed)
+        change opt.facts.meet _ _ = _ at merge
+        rw [computed] at merge
+        cases Result.ok_injective merge
+        exact valid) merged
+  intro function index row fact value atRow atSlot observed
+  exact valid atRow atSlot value observed
 
 end BeamcProofs.Opt.FullPassSound.Fold

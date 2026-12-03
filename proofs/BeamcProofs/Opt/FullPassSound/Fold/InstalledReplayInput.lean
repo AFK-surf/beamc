@@ -39,7 +39,8 @@ theorem FoldReplayInput.of_installed_facts {linked : LinkedFold run source targe
     (rowsFit : linked.edit.original.blocks.val.length < 2 ^ 32)
     (orderFit : ∀ cfg, opt.cfg.build linked.edit.original = ok cfg → cfg.rpo.val.length < 2 ^ 32)
     (transfers : ReferenceTransferInput linked.code.original runtime fi input)
-    (float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial) :
+    (float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial)
+    (smallLiterals : EncodableSmallLiterals linked.edit.original) :
     FoldReplayInput linked runtime := by
   have active {state : State World} (reached : ProgramReachable runtime source state) :
       Nonempty (InstalledActivation input round runtime source state) := by
@@ -51,6 +52,7 @@ theorem FoldReplayInput.of_installed_facts {linked : LinkedFold run source targe
       linked.code.originalLink localChecks.verified localChecks.codeFit active
   exact ⟨closed, ⟨localChecks, linked.live_of_installed_activations installed cleanup.executable
     rowsFit.le indexed active⟩, rowsFit, orderFit, transfers, float, cleanup.returns.symm ▸ returned,
-    cleanup.values (linked.installed_values installed closed indexed checks)⟩
+    cleanup.values (linked.installed_values installed closed indexed checks),
+    cleanup.well_formed ⟨installed.valsFit, installed.retsFit⟩, smallLiterals⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold
