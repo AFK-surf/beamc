@@ -273,6 +273,10 @@ pub struct ProcHeap {
     pub gc_from: Vec<(usize, usize, bool)>,
     /// Stack match-state fixups, filled and drained by the collector.
     pub(crate) gc_rebase: Vec<(usize, u64, u64)>,
+    /// Refc-binary / resource objects promoted into `old` (untouched by minor GC).
+    pub old_mso: Vec<*mut u64>,
+    /// Sum of `offheap_binary_words` across `old_mso` (cached for O(1) minor GC accounting).
+    pub old_bin_vheap_words: usize,
 }
 
 impl ProcHeap {
@@ -316,6 +320,8 @@ impl ProcHeap {
             slice_gcs: 0,
             gc_from: Vec::new(),
             gc_rebase: Vec::new(),
+            old_mso: Vec::new(),
+            old_bin_vheap_words: 0,
         }
     }
 
@@ -360,6 +366,11 @@ impl ProcHeap {
             unsafe { crate::heap::release_offheap_obj(o) };
         }
         self.mso.clear();
+        for &o in &self.old_mso {
+            unsafe { crate::heap::release_offheap_obj(o) };
+        }
+        self.old_mso.clear();
+        self.old_bin_vheap_words = 0;
         self.bin_vheap_words = 0;
         self.frags = HeapFrag::new();
         self.survivors.clear();

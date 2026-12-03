@@ -1068,7 +1068,12 @@ pub(crate) fn copy_shallow<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A) -> Eterm 
 ///
 /// # Safety
 /// The range must contain well-formed copied objects.
-pub(crate) unsafe fn scan_range(from: *mut u64, to: *mut u64, fix: &mut dyn FnMut(&mut u64)) {
+#[inline(always)]
+pub(crate) unsafe fn scan_range_with<F: FnMut(&mut u64)>(
+    from: *mut u64,
+    to: *mut u64,
+    mut fix: F,
+) {
     let mut p = from;
     while p < to {
         let w = *p;
@@ -1082,6 +1087,14 @@ pub(crate) unsafe fn scan_range(from: *mut u64, to: *mut u64, fix: &mut dyn FnMu
             p = p.add(1);
         }
     }
+}
+
+/// Dynamic-dispatch wrapper over [`scan_range_with`] for non-GC callers.
+///
+/// # Safety
+/// The range must contain well-formed copied objects.
+pub(crate) unsafe fn scan_range(from: *mut u64, to: *mut u64, fix: &mut dyn FnMut(&mut u64)) {
+    scan_range_with(from, to, fix);
 }
 
 /// Deep-copies `t` into a single pre-sized fragment.
@@ -1123,7 +1136,7 @@ pub(crate) fn copy_sized_term<A: TermAlloc + ?Sized>(t: Eterm, a: &mut A, size: 
         let mut scan = base;
         while scan < bump.cur {
             let upto = bump.cur;
-            scan_range(scan, upto, &mut |w: &mut u64| {
+            scan_range_with(scan, upto, |w| {
                 *w = copy_shallow(Eterm(*w), &mut bump).0;
             });
             scan = upto;
