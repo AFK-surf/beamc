@@ -8,7 +8,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open Spec FullMachine FullSsa
 
-private theorem next_with_result {runtime : Runtime World} {program : Program}
+theorem prim_step_with_result {runtime : Runtime World} {program : Program}
     {state : State World} {body : PrimBlock} {arguments : List FullVal} {result : FullVal}
     {slot : Nat} (loaded : (program.blocks state.currentModule)[state.frame.point.pc]? = some (.prim body))
     (read : body.args.mapM (Operand.read state.frame.regs) = some arguments)
@@ -47,12 +47,12 @@ theorem specialized_arithmetic_segment (runtime : Runtime World) (program : Prog
   have rawRead : [leftArg, rightArg].mapM (Operand.read state.frame.regs) =
       some [.i64 left, .i64 right] := by simp [leftRead, rightRead]
   have first : step runtime program state = .next [] middle :=
-    next_with_result rawCode rawRead evaluated rfl
+    prim_step_with_result rawCode rawRead evaluated rfl
   have atBox : (program.blocks middle.currentModule)[middle.frame.point.pc]? =
       some (.prim ⟨.boxI64, [.param (rawSlot + 1)], [dstSlot], none⟩) := boxedCode
   have boxRead : [Operand.param (rawSlot + 1)].mapM (Operand.read middle.frame.regs) = some [.i64 raw] := by
     simp [middle, State.withRegs, RegFile.write, Operand.read]
-  have last := next_with_result atBox boxRead boxed rfl
+  have last := prim_step_with_result atBox boxRead boxed rfl
   exact ⟨raw, represented, .cons first (.cons last (.nil _))⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

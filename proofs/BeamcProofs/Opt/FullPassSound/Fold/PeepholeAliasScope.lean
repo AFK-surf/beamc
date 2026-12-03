@@ -111,7 +111,7 @@ private theorem EmittedOrigin.not_conversion {lits : Slice ssa.LitNode} {id read
 
 /-- An origin's operand is either an actual original SSA use after the
 scan-time substitution, or the fresh arithmetic result created just before a box. -/
-theorem PeepholeChunkAt.origin_preimage {input output fi initial final}
+private theorem PeepholeChunkAt.origin_preimage_with_allocation {input output fi initial final}
     {run : PeepholeExecution input output fi initial final} {row : U32} {column : Nat}
     {start : PeepholeRowState} {block : ssa.SsaBlock} {leading chunk : List ssa.SsaInstr}
     {id read : ssa.ValId} {origin : opt.fold.Origin} {opcode : ssa.SsaInstr}
@@ -126,7 +126,9 @@ theorem PeepholeChunkAt.origin_preimage {input output fi initial final}
       id ∈ verifierDestinations original ∧
       ((∃ operand, operand ∈ verifierInstructionUses original ∧
         replacementId cursor.origins.subst.deref operand = read) ∨
-        run.original.val_types.val.length ≤ read.val) := by
+        (run.original.val_types.val.length ≤ read.val ∧
+          ∃ finish, PeepholeRow input.literals.deref fi block.instrs 0#usize start (column + 1) finish ∧
+            read.val < finish.fn.val_types.val.length)) := by
   obtain ⟨original, cursor, after, found, visited, ran, previous, output⟩ := site.origin
   have live : chunk ≠ [] := fun absent => List.not_mem_nil (absent ▸ member)
   have notConversion := recorded.not_conversion reads
@@ -151,8 +153,10 @@ theorem PeepholeChunkAt.origin_preimage {input output fi initial final}
   · obtain ⟨left, right, sourceShape⟩ := arithmetic_source_of_substitution remap
     have actual : block.instrs.val[column]? = some (arithmeticInstruction op dst left right) :=
       sourceShape ▸ found
-    obtain ⟨_, constants, rawLeft, rawRight, _, _, _, _, _, _, _, _, _, _, _, fresh, _, shape⟩ :=
-      site.expanded_arithmetic entry rowAt actual last fits
+    obtain ⟨_, constants, rawLeft, rawRight, _, _, _, _, _, _, actualVisit, _, _, _, _, fresh,
+      _, _, _, ⟨finish, finalVisit, allocated⟩, shape⟩ :=
+      site.expanded_arithmetic_details entry rowAt actual last fits
+    have initialWidth := (entry.type_prefixes rowAt actualVisit (List.getElem?_eq_some_iff.mp actual).1.le).1.length_le
     rcases List.mem_append.mp (shape ▸ member) with impossible | finalPair
     · exact (notPrefix impossible).elim
     · have atEnd : opcode = arithmeticInstruction op temporary rawLeft rawRight ∨
@@ -166,7 +170,28 @@ theorem PeepholeChunkAt.origin_preimage {input output fi initial final}
         have writes : id ∈ verifierDestinations original := by
           rw [sourceShape]
           cases op <;> exact List.mem_cons_self
-        exact ⟨original, cursor, found, visited, writes, .inr (same.symm ▸ fresh)⟩
+        exact ⟨original, cursor, found, visited, writes, .inr
+          ⟨same.symm ▸ initialWidth.trans fresh, finish, finalVisit, same.symm ▸ allocated⟩⟩
+
+theorem PeepholeChunkAt.origin_preimage {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {row : U32} {column : Nat}
+    {start : PeepholeRowState} {block : ssa.SsaBlock} {leading chunk : List ssa.SsaInstr}
+    {id read : ssa.ValId} {origin : opt.fold.Origin} {opcode : ssa.SsaInstr}
+    (site : PeepholeChunkAt input.literals.deref fi block.instrs 0#usize start column leading chunk)
+    (entry : PeepholeRowEntry run row start)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (member : opcode ∈ chunk) (recorded : EmittedOrigin input.literals.deref id origin opcode)
+    (reads : OriginReadsRegister origin read) (fits : run.updated.val_types.val.length ≤ 2 ^ 32) :
+    ∃ (original : ssa.SsaInstr) (cursor : PeepholeRowState),
+      block.instrs.val[column]? = some original ∧
+      PeepholeRow input.literals.deref fi block.instrs 0#usize start column cursor ∧
+      id ∈ verifierDestinations original ∧
+      ((∃ operand, operand ∈ verifierInstructionUses original ∧
+        replacementId cursor.origins.subst.deref operand = read) ∨
+        run.original.val_types.val.length ≤ read.val) := by
+  obtain ⟨original, cursor, found, visited, defined, used⟩ :=
+    site.origin_preimage_with_allocation entry rowAt member recorded reads fits
+  exact ⟨original, cursor, found, visited, defined, used.imp_right And.left⟩
 
 /-- The aliasing instruction reads one original verifier operand, then
 takes a register from the origin recorded for its representative. -/
@@ -305,10 +330,138 @@ theorem PeepholeRowEntry.fresh_lookup {input output fi initial final}
   rw [List.getElem?_eq_none_iff.mpr outside]
   rfl
 
+private theorem PeepholeBlockChange.deterministic_state {lits fi row start finish other}
+    (first : PeepholeBlockChange lits fi row start finish)
+    (second : PeepholeBlockChange lits fi row start other) : finish = other := by
+  cases first with
+  | change atOld sweep atRestored term =>
+    cases second with
+    | change atOther otherSweep otherRestored otherTerm =>
+      cases Option.some.inj (atOld.symm.trans atOther)
+      cases sweep.deterministic otherSweep rfl
+      cases Option.some.inj (atRestored.symm.trans otherRestored)
+      cases Result.ok_injective (term.symm.trans otherTerm)
+      rfl
+
+private theorem PeepholeBlocks.deterministic_state {lits fi cfg start initial cursor other a b}
+    (first : PeepholeBlocks lits fi cfg start initial cursor a)
+    (second : PeepholeBlocks lits fi cfg start initial other b) (sameCursor : cursor = other) : a = b := by
+  induction first generalizing other b with
+  | start =>
+    cases second with
+    | start => rfl
+    | next visited _ _ =>
+      have bound := visited.start_le
+      omega
+  | @next index row before after visited atRow step ih =>
+    cases second with
+    | start =>
+      have bound := visited.start_le
+      omega
+    | @next otherIndex otherRow otherBefore otherAfter otherVisited otherAt otherStep =>
+      have indexEq : index = otherIndex := UScalar.eq_of_val_eq (by omega)
+      subst otherIndex
+      cases Option.some.inj (atRow.symm.trans otherAt)
+      cases ih otherVisited rfl
+      exact step.deterministic_state otherStep
+
+private theorem PeepholeRowEntry.type_prefix_before
+    {input output fi initial final} {run : PeepholeExecution input output fi initial final}
+    {first later : Licm.SourcePoint run.original} {i j : Nat}
+    (firstAt : run.cfg.rpo.val[i]? = some first.row)
+    (laterAt : run.cfg.rpo.val[j]? = some later.row)
+    (ordered : i < j ∨ (i = j ∧ first.column ≤ later.column))
+    {start firstCursor next laterCursor : PeepholeRowState}
+    (entry : PeepholeRowEntry run first.row start)
+    (laterEntry : PeepholeRowEntry run later.row next)
+    (visited : PeepholeRow input.literals.deref fi first.block.instrs 0#usize start first.column firstCursor)
+    (laterVisited : PeepholeRow input.literals.deref fi later.block.instrs 0#usize next later.column laterCursor) :
+    firstCursor.fn.val_types.val <+: laterCursor.fn.val_types.val := by
+  obtain ⟨i₀, i₁, before, after, _, firstBlock, atI, nextI, rowAt, stateAt, earlier, changed, _⟩ := entry
+  obtain ⟨j₀, _, laterBefore, _, _, laterBlock, atJ, _, laterRow, nextAt, laterEarlier, _, _⟩ := laterEntry
+  have unique := Gvn.production_block_rpo_nodup (Gvn.production_cfg_rpo run.built)
+  have thisIndex : i = i₀.val :=
+    unique.eq_of_getElem?_eq (List.getElem?_eq_some_iff.mp firstAt).1 (firstAt.trans atI.symm)
+  have laterIndex : j = j₀.val :=
+    unique.eq_of_getElem?_eq (List.getElem?_eq_some_iff.mp laterAt).1 (laterAt.trans atJ.symm)
+  rcases ordered with lower | ⟨same, within⟩
+  · have nextIn : i₁.val ≤ j₀.val := by omega
+    obtain ⟨between, through, suffix⟩ := laterEarlier.split_at (atIndex := i₁) (by simp) nextIn
+    have agreed := through.deterministic_state (PeepholeBlocks.next earlier atI changed) nextI
+    subst between
+    have sameBlock := Option.some.inj (rowAt.symm.trans first.atRow)
+    have beforeEnd : firstCursor.fn.val_types.val <+: after.fn.val_types.val := by
+      cases changed with
+      | @change old _ _ _ original complete _ _ =>
+        have sameOriginal : old = first.block := by
+          have originalRow : before.fn.blocks.val[first.row.val]? = some first.block := by
+            rw [earlier.unvisited_row (row := first.row)]
+            · exact first.atRow
+            · intro k _ prior atK
+              have kAt := unique.eq_of_getElem?_eq (List.getElem?_eq_some_iff.mp atK).1 (atK.trans atI.symm)
+              omega
+          have oldAt : before.fn.blocks.val[first.row.val]? = some old := by
+            simpa only [cast_usize] using original
+          exact Option.some.inj (oldAt.symm.trans originalRow)
+        cases sameOriginal
+        cases sameBlock
+        cases stateAt
+        have capacity : first.block.instrs.val.length ≤ Usize.max := first.block.instrs.slice.property
+        let cursor : Usize := UScalar.ofNatCore first.column (by
+          have bounded := first.inRow
+          have fits : first.column ≤ Usize.max := bounded.trans capacity
+          simp only [Usize.max, Usize.numBits] at fits
+          have positive : 0 < 2 ^ UScalarTy.Usize.numBits := Nat.two_pow_pos _
+          omega)
+        have cursorAt : cursor.val = first.column := UScalar.ofNatCore_val_eq ..
+        obtain ⟨middle, passed, rest⟩ := complete.split_at (atIndex := cursor) (by simp)
+          (by rw [cursorAt]; exact first.inRow)
+        cases passed.deterministic visited cursorAt
+        exact rest.instruction_frame.types
+    have laterTypes : laterBefore.fn.val_types.val <+: laterCursor.fn.val_types.val := by
+      rw [nextAt] at laterVisited
+      exact laterVisited.instruction_frame.types
+    exact beforeEnd.trans (suffix.function_frame.2.1.trans laterTypes)
+  · have equalIndex : i₀ = j₀ := UScalar.eq_of_val_eq (by omega)
+    subst j₀
+    have equalRow := Option.some.inj (atI.symm.trans atJ)
+    have equalBlock : first.block = later.block := Option.some.inj (first.atRow.symm.trans (equalRow.symm ▸ later.atRow))
+    have originalBound := first.inRow
+    have kFits : first.column ≤ Usize.max := originalBound.trans first.block.instrs.slice.property
+    let cursor : Usize := UScalar.ofNatCore first.column (by
+      simp only [Usize.max, Usize.numBits] at kFits
+      have positive : 0 < 2 ^ UScalarTy.Usize.numBits := Nat.two_pow_pos _
+      omega)
+    have cursorAt : cursor.val = first.column := UScalar.ofNatCore_val_eq ..
+    have equalState : start = next := by
+      have blocks := Option.some.inj (rowAt.symm.trans (equalRow.symm ▸ laterRow))
+      rw [stateAt, nextAt, earlier.deterministic_state laterEarlier rfl, equalRow, blocks]
+    rw [← equalState, ← equalBlock] at laterVisited
+    obtain ⟨middle, passed, rest⟩ := laterVisited.split_at (atIndex := cursor) (by simp)
+      (by rw [cursorAt]; exact within)
+    cases passed.deterministic visited cursorAt
+    exact rest.instruction_frame.types
+
+private theorem reference_write_bounded {f : ssa.SsaFunction} {base pc : Nat} {id : ssa.ValId}
+    (written : ReferenceWriteSite f base id pc) (verified : ssa.verify.verify_code f = ok 0#u8)
+    (codeFit : instructionCount f.blocks.val < 2 ^ 32) : id.val < f.val_types.val.length := by
+  obtain ⟨row, position, block, destinations, atBlock, atWrite, mem, _⟩ := written
+  cases position with
+  | zero =>
+    have params : block.params.val = destinations := Option.some.inj atWrite
+    obtain ⟨_, _, _, _, _, _, numbered, collected, _⟩ := BeamcProofs.Ssa.verify_dom_checks f verified
+    apply (collect_defs_layout (verifier_definition_nodes_fit numbered codeFit) collected).2
+    exact List.mem_flatMap.mpr ⟨block, List.mem_of_getElem? atBlock, List.mem_append_left _ (params.symm ▸ mem)⟩
+  | succ column =>
+    change (block.params.val :: block.instrs.val.map verifierDestinations)[column + 1]? = some destinations at atWrite
+    simp only [List.getElem?_cons_succ, List.getElem?_map, Option.map_eq_some_iff] at atWrite
+    obtain ⟨opcode, found, rfl⟩ := atWrite
+    exact Licm.verified_destination_bounds verified codeFit (List.mem_of_getElem? atBlock) (List.mem_of_getElem? found) id mem
+
 /-- A source use in the production RPO scan names an already normalized
 representative. An original representative's source definition is in scope
 at that use. Fresh representatives use the separate allocated index range. -/
-theorem LinkedPeephole.raw_representative_at_use {input output fi initial final}
+private theorem LinkedPeephole.raw_representative_with_width {input output fi initial final}
     {run : PeepholeExecution input output fi initial final} {coordinates : PeepholeCoordinates run}
     {source target : Program} {external : Exports}
     (linked : LinkedPeephole run coordinates source target external)
@@ -323,7 +476,10 @@ theorem LinkedPeephole.raw_representative_at_use {input output fi initial final}
     let rep := replacementId run.rawSubstitution.slice id
     replacementId run.rawSubstitution.slice rep = rep ∧
       (ReferenceValueInScope linked.original rep (use.pc run.replacement.referenceBase) ∨
-        run.original.val_types.val.length ≤ rep.val) := by
+        run.original.val_types.val.length ≤ rep.val) ∧
+    ∀ {start cursor}, PeepholeRowEntry run use.row start →
+      PeepholeRow input.literals.deref fi use.block.instrs 0#usize start use.column cursor →
+      rep.val < cursor.fn.val_types.val.length := by
   let base := run.replacement.referenceBase
   let raw (value : ssa.ValId) := replacementId run.rawSubstitution.slice value
   let valid (pos : Nat × Nat) := ∀ (use : Licm.SourcePoint run.original) (id : ssa.ValId),
@@ -332,13 +488,21 @@ theorem LinkedPeephole.raw_representative_at_use {input output fi initial final}
     ReferenceValueInScope linked.original id (use.pc base) →
     raw (raw id) = raw id ∧
       (ReferenceValueInScope linked.original (raw id) (use.pc base) ∨
-        run.original.val_types.val.length ≤ (raw id).val)
+        run.original.val_types.val.length ≤ (raw id).val) ∧
+      ∀ {start cursor}, PeepholeRowEntry run use.row start →
+        PeepholeRow input.literals.deref fi use.block.instrs 0#usize start use.column cursor →
+        (raw id).val < cursor.fn.val_types.val.length
   have all (pos : Nat × Nat) : valid pos := by
     induction pos using (Prod.lex Nat.lt_wfRel Nat.lt_wfRel).wf.induction with
     | h pos ih =>
       intro use id columnEq atRank scope
       by_cases changed : raw id = id
-      · exact ⟨congrArg raw changed, .inl (changed.symm ▸ scope)⟩
+      · refine ⟨congrArg raw changed, .inl (changed.symm ▸ scope), ?_⟩
+        intro _ _ start visited
+        obtain ⟨_, writer, _⟩ := scope
+        rw [changed]
+        exact (reference_write_bounded writer verified codeFit).trans_le
+          (start.type_prefixes use.atRow visited use.inRow).1.length_le
       obtain ⟨row, block, column, instruction, start, before, atRow, atInstruction, defines, entry, visited, origin⟩ :=
         run.raw_alias_origin verified codeFit (id := id) (representative := raw id) rfl changed
       have inside := (List.getElem?_eq_some_iff.mp atInstruction).1
@@ -368,11 +532,12 @@ theorem LinkedPeephole.raw_representative_at_use {input output fi initial final}
         atChunk, atOffset, emittedOrigin, producerEntry, producerSite, order⟩ :=
         recorded.source_site (List.mem_of_getElem? atAliasRank)
       obtain ⟨producer, producerCursor, atProducer, visitedProducer, produces, payloadSource⟩ :=
-        producerSite.origin_preimage producerEntry atProducerRow (List.mem_of_getElem? atOffset)
+        producerSite.origin_preimage_with_allocation producerEntry atProducerRow (List.mem_of_getElem? atOffset)
           emittedOrigin register typesFit
       have originalRepBound := Licm.verified_destination_bounds verified codeFit
         (List.mem_of_getElem? atProducerRow) (List.mem_of_getElem? atProducer) originalRep produces
-      obtain ⟨_, repScope | fresh⟩ := ih (aliasRank, column.val) earlier aliasUse operand rfl atAliasRank operandIn
+      obtain ⟨_, representable, _⟩ := ih (aliasRank, column.val) earlier aliasUse operand rfl atAliasRank operandIn
+      obtain repScope | fresh := representable
       swap
       · exact (Nat.not_lt_of_ge (rawOperand ▸ fresh) originalRepBound).elim
       rw [rawOperand] at repScope
@@ -382,19 +547,20 @@ theorem LinkedPeephole.raw_representative_at_use {input output fi initial final}
       have originScope := repScope
       obtain ⟨sameProducer, knownProducer, dominatesProducer⟩ := originScope
       rw [knownProducer.unique (verified_unique_destinations verified codeFit) producerWrite] at dominatesProducer
+      have producerInside := (List.getElem?_eq_some_iff.mp atProducer).1
+      let producerUse : Licm.SourcePoint run.original :=
+        ⟨producerRow, producerBlock, atProducerRow, producerColumn, producerInside.le⟩
+      obtain ⟨producerRank, atProducerRank, beforeAlias⟩ :=
+        ReferenceFunctionCode.instruction_precedes_use linked.original run.built rowsFit verified codeFit atAliasRank repScope
+          atProducerRow atProducer produces
       have payloadSound :
           raw payload = payload ∧
             (ReferenceValueInScope linked.original payload (aliasUse.pc base) ∨
-              run.original.val_types.val.length ≤ payload.val) := by
-        rcases payloadSource with ⟨inputOperand, verifiedUse, asPayload⟩ | fresh
-        · have producerInside := (List.getElem?_eq_some_iff.mp atProducer).1
-          let producerUse : Licm.SourcePoint run.original :=
-            ⟨producerRow, producerBlock, atProducerRow, producerColumn, producerInside.le⟩
-          have originalScope := ReferenceFunctionCode.verifier_use_in_scope linked.original verified codeFit segmentsFit
+              run.original.val_types.val.length ≤ payload.val) ∧
+            payload.val < before.fn.val_types.val.length := by
+        rcases payloadSource with ⟨inputOperand, verifiedUse, asPayload⟩ | ⟨fresh, afterProducer, allocated, within⟩
+        · have originalScope := ReferenceFunctionCode.verifier_use_in_scope linked.original verified codeFit segmentsFit
             atProducerRow atProducer verifiedUse
-          obtain ⟨producerRank, atProducerRank, beforeAlias⟩ :=
-            ReferenceFunctionCode.instruction_precedes_use linked.original run.built rowsFit verified codeFit atAliasRank repScope
-              atProducerRow atProducer produces
           have producerEarlier : Prod.Lex (· < ·) (· < ·) (producerRank, producerColumn) pos :=
             by
               change Prod.Lex (· < ·) (· < ·) (producerRank, producerColumn) (aliasRank, column.val) at beforeAlias
@@ -404,28 +570,51 @@ theorem LinkedPeephole.raw_representative_at_use {input output fi initial final}
           have payloadAt : raw inputOperand = payload :=
             (producerEntry.lookup_is_final_of_scope atProducerRow visitedProducer producerInside.le
               linked.original rowsFit verified codeFit inputOperand originalScope).trans asPayload
-          obtain ⟨fixed, visible | fresh⟩ := ih (producerRank, producerColumn) producerEarlier
+          obtain ⟨fixed, scope, fits⟩ := ih (producerRank, producerColumn) producerEarlier
             producerUse inputOperand rfl atProducerRank originalScope
-          · rw [payloadAt] at fixed visible
-            exact ⟨fixed, .inl (linked.original.scope_through_continuation
-              atProducerRow producerInside visible dominatesProducer)⟩
-          · rw [payloadAt] at fixed fresh
-            exact ⟨fixed, .inr fresh⟩
-        · have outside : run.rawSubstitution.val.length ≤ payload.val :=
+          have prefixOrder : producerRank < aliasRank ∨
+              (producerRank = aliasRank ∧ producerUse.column ≤ aliasUse.column) := by
+            rcases Prod.lex_def.mp beforeAlias with earlierRow | ⟨sameRow, earlierColumn⟩
+            · exact .inl earlierRow
+            · exact .inr ⟨sameRow, earlierColumn.le⟩
+          have types := producerEntry.type_prefix_before atProducerRank atAliasRank prefixOrder entry visitedProducer visited
+          have payloadWithin := (fits producerEntry visitedProducer).trans_le types.length_le
+          rw [payloadAt] at fixed scope payloadWithin
+          exact ⟨fixed, scope.imp_left (fun visible => linked.original.scope_through_continuation
+            atProducerRow producerInside visible dominatesProducer), payloadWithin⟩
+        · let afterUse : Licm.SourcePoint run.original :=
+            ⟨producerRow, producerBlock, atProducerRow, producerColumn + 1, producerInside⟩
+          have prefixOrder : producerRank < aliasRank ∨
+              (producerRank = aliasRank ∧ afterUse.column ≤ aliasUse.column) := by
+            rcases Prod.lex_def.mp beforeAlias with earlierRow | ⟨sameRow, earlierColumn⟩
+            · exact .inl earlierRow
+            · exact .inr ⟨sameRow, earlierColumn⟩
+          have types := producerEntry.type_prefix_before atProducerRank atAliasRank prefixOrder entry allocated visited
+          have outside : run.rawSubstitution.val.length ≤ payload.val :=
             (run.raw_substitution_length verified codeFit).symm ▸ fresh
-          refine ⟨?_, .inr fresh⟩
+          refine ⟨?_, .inr fresh, within.trans_le types.length_le⟩
           change run.rawSubstitution.val[payload.val]?.getD payload = payload
           rw [List.getElem?_eq_none_iff.mpr outside]
           rfl
       have atAlias : replacementId before.origins.subst.deref payload = payload := by
-        rcases payloadSound.2 with inScope | fresh
+        rcases payloadSound.2.1 with inScope | fresh
         · rw [replacement_deref]
           exact (entry.lookup_is_final_of_scope atRow visited inside.le linked.original rowsFit verified codeFit
             payload inScope).symm.trans payloadSound.1
         · exact entry.fresh_lookup atRow visited inside.le verified codeFit fresh
       have selected : raw id = payload := chosen.elim (fun same => same) (fun ran => fixed_alias_path (peephole_substitution_path ran) atAlias)
       rw [selected]
-      refine ⟨payloadSound.1, payloadSound.2.imp_left ?_⟩
+      refine ⟨payloadSound.1, payloadSound.2.1.imp_left ?_, ?_⟩
+      swap
+      · intro _ _ useEntry useVisit
+        have prefixOrder : aliasRank < pos.1 ∨ (aliasRank = pos.1 ∧ aliasUse.column ≤ use.column) := by
+          rcases Prod.lex_def.mp earlier with earlierRow | ⟨sameRow, earlierColumn⟩
+          · exact .inl earlierRow
+          · change column.val < pos.2 at earlierColumn
+            change pos.2 = use.column at columnEq
+            exact .inr ⟨sameRow, columnEq ▸ earlierColumn.le⟩
+        have types := entry.type_prefix_before atAliasRank atRank prefixOrder useEntry visited useVisit
+        exact payloadSound.2.2.trans_le types.length_le
       intro live
       obtain ⟨writer, written, dominates⟩ := scope
       have aliasWrite : ReferenceWriteSite run.original base id (blockPc run.original base row.val + (column.val + 1)) :=
@@ -433,6 +622,26 @@ theorem LinkedPeephole.raw_representative_at_use {input output fi initial final}
       rw [written.unique (verified_unique_destinations verified codeFit) aliasWrite] at dominates
       exact linked.original.scope_through_continuation atRow inside live dominates
   exact all (rank, use.column) use id rfl atRank scope
+
+theorem LinkedPeephole.raw_representative_at_use {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {coordinates : PeepholeCoordinates run}
+    {source target : Program} {external : Exports}
+    (linked : LinkedPeephole run coordinates source target external)
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (rowsFit : run.original.blocks.val.length < 2 ^ 32)
+    (segmentsFit : ∀ graph, ssa.verify.build_segments run.original = ok graph → graph.slist.val.length < 2 ^ 32)
+    (typesFit : run.updated.val_types.val.length ≤ 2 ^ 32)
+    {rank : Nat} {use : Licm.SourcePoint run.original} {id : ssa.ValId}
+    (atRank : run.cfg.rpo.val[rank]? = some use.row)
+    (scope : ReferenceValueInScope linked.original id (use.pc run.replacement.referenceBase)) :
+    let rep := replacementId run.rawSubstitution.slice id
+    replacementId run.rawSubstitution.slice rep = rep ∧
+      (ReferenceValueInScope linked.original rep (use.pc run.replacement.referenceBase) ∨
+        run.original.val_types.val.length ≤ rep.val) := by
+  obtain ⟨fixed, available, _⟩ :=
+    linked.raw_representative_with_width verified codeFit rowsFit segmentsFit typesFit atRank scope
+  exact ⟨fixed, available⟩
 
 private theorem LinkedPeephole.raw_alias_at_write {input output fi initial final}
     {run : PeepholeExecution input output fi initial final} {coordinates : PeepholeCoordinates run}
@@ -493,21 +702,32 @@ theorem LinkedPeephole.fixed_aliases {input output fi initial final}
   · simpa only [same] using read
   · exact (linked.raw_alias_at_write verified codeFit rowsFit segmentsFit typesFit read same).1
 
-private theorem reference_write_bounded {f : ssa.SsaFunction} {base pc : Nat} {id : ssa.ValId}
-    (written : ReferenceWriteSite f base id pc) (verified : ssa.verify.verify_code f = ok 0#u8)
-    (codeFit : instructionCount f.blocks.val < 2 ^ 32) : id.val < f.val_types.val.length := by
-  obtain ⟨row, position, block, destinations, atBlock, atWrite, mem, _⟩ := written
-  cases position with
-  | zero =>
-    have params : block.params.val = destinations := Option.some.inj atWrite
-    obtain ⟨_, _, _, _, _, _, numbered, collected, _⟩ := BeamcProofs.Ssa.verify_dom_checks f verified
-    apply (collect_defs_layout (verifier_definition_nodes_fit numbered codeFit) collected).2
-    exact List.mem_flatMap.mpr ⟨block, List.mem_of_getElem? atBlock, List.mem_append_left _ (params.symm ▸ mem)⟩
-  | succ column =>
-    change (block.params.val :: block.instrs.val.map verifierDestinations)[column + 1]? = some destinations at atWrite
-    simp only [List.getElem?_cons_succ, List.getElem?_map, Option.map_eq_some_iff] at atWrite
-    obtain ⟨opcode, found, rfl⟩ := atWrite
-    exact Licm.verified_destination_bounds verified codeFit (List.mem_of_getElem? atBlock) (List.mem_of_getElem? found) id mem
+/-- Every scoped representative fits in the table before the current
+production instruction allocates its temporaries. -/
+theorem LinkedPeephole.representative_width {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {coordinates : PeepholeCoordinates run}
+    {source target : Program} {external : Exports}
+    (linked : LinkedPeephole run coordinates source target external)
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (rowsFit : run.original.blocks.val.length < 2 ^ 32)
+    (segmentsFit : ∀ graph, ssa.verify.build_segments run.original = ok graph → graph.slist.val.length < 2 ^ 32)
+    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    {use : Licm.SourcePoint run.original} {start cursor : PeepholeRowState}
+    (entry : PeepholeRowEntry run use.row start)
+    (visited : PeepholeRow input.literals.deref fi use.block.instrs 0#usize start use.column cursor)
+    {id : ssa.ValId} (available : ReferenceValueInScope linked.original id (use.pc run.replacement.referenceBase)) :
+    (replacementId run.resolved id).val < cursor.fn.val_types.val.length := by
+  have typesFit : run.updated.val_types.val.length ≤ 2 ^ 32 := by
+    obtain ⟨_, fields, _⟩ := Gvn.production_substitution_frame run.applied
+    rwa [congrArg ssa.SsaFunction.val_types fields]
+  have witness := entry
+  obtain ⟨index, _, _, _, _, _, atRank, _⟩ := witness
+  obtain ⟨_, _, fits⟩ := linked.raw_representative_with_width verified codeFit rowsFit segmentsFit typesFit atRank available
+  have within := run.raw_substitution_within verified codeFit
+  rw [run.resolved_of_fixed_aliases tableFit within (linked.fixed_aliases verified codeFit rowsFit segmentsFit typesFit),
+    run.completed_replacement tableFit within id]
+  exact fits entry visited
 
 theorem LinkedPeephole.alias_definitions_dominate {input output fi initial final}
     {run : PeepholeExecution input output fi initial final} {coordinates : PeepholeCoordinates run}

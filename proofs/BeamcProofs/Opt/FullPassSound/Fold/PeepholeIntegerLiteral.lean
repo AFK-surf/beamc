@@ -93,7 +93,7 @@ theorem LinkedPeephole.integer_prefix_steps
 /-- A list of emitted integer constants executes silently before the
 last instruction of a production chunk. Successful lowering identifies
 the concrete constant and its destination without inspecting the runtime. -/
-theorem LinkedPeephole.constant_prefix_steps
+theorem LinkedPeephole.constant_prefix_effect
     (linked : LinkedPeephole run coordinates source target external)
     {row column offset : Nat} {block : ssa.SsaBlock} {chunk : List ssa.SsaInstr}
     (found : run.original.blocks.val[row]? = some block)
@@ -106,10 +106,12 @@ theorem LinkedPeephole.constant_prefix_steps
     (position : state.frame.point.pc =
       blockPc run.updated run.replacement.referenceBase row + coordinates.column row column + offset) :
     ∃ finish, Segment (step runtime target) state constants.length [] finish ∧
-      finish.frame.point.pc = state.frame.point.pc + constants.length ∧
-      finish.currentModule = state.currentModule := by
+      finish = (state.atPc (state.frame.point.pc + constants.length)).withRegs finish.frame.regs ∧
+      RegisterEffect state.frame.regs finish.frame.regs
+        (constants.map fun item => slot linked.original.entry.params.val item.1) := by
   induction constants generalizing offset state with
-  | nil => exact ⟨state, .nil _, by simp, rfl⟩
+  | nil =>
+    exact ⟨state, .nil _, by cases state; simp [State.atPc, State.withRegs], .nil _⟩
   | cons entry rest ih =>
     obtain ⟨rewritten, compiled, substitution, atCode, lowers⟩ := linked.emitted_reference_code found piece
       (emitted (index := 0) (entry := entry) rfl)
@@ -135,11 +137,36 @@ theorem LinkedPeephole.constant_prefix_steps
         chunk[offset + 1 + index]? = some (.ConstSmall item.1 item.2) := by
       rw [show offset + 1 + index = offset + (index + 1) by omega]
       exact emitted (index := index + 1) (by simpa only [List.getElem?_cons_succ] using present)
-    obtain ⟨finish, segment, address, inModule⟩ := ih suffix next current nextPc
-    refine ⟨finish, .cons first segment, ?_, inModule⟩
-    change finish.frame.point.pc = state.frame.point.pc + (rest.length + 1)
-    change finish.frame.point.pc = state.frame.point.pc + 1 + rest.length at address
-    omega
+    obtain ⟨finish, segment, frame, effect⟩ := ih suffix next current nextPc
+    refine ⟨finish, .cons first segment, ?_, ?_⟩
+    · conv_lhs => rw [frame]
+      change (((state.advance.withRegs _).atPc (state.frame.point.pc + 1 + rest.length)).withRegs _) = _
+      rw [show state.frame.point.pc + 1 + rest.length = state.frame.point.pc + (rest.length + 1) by omega]
+      rfl
+    · exact (RegisterEffect.write state.frame.regs (slot linked.original.entry.params.val entry.1) value).append effect
+
+/-- A list of emitted integer constants executes silently before the
+last instruction of a production chunk. Successful lowering identifies
+the concrete constant and its destination without inspecting the runtime. -/
+theorem LinkedPeephole.constant_prefix_steps
+    (linked : LinkedPeephole run coordinates source target external)
+    {row column offset : Nat} {block : ssa.SsaBlock} {chunk : List ssa.SsaInstr}
+    (found : run.original.blocks.val[row]? = some block)
+    (piece : (coordinates.chunks row)[column]? = some chunk)
+    (constants : List (ssa.ValId × I64))
+    (emitted : ∀ {index entry}, constants[index]? = some entry →
+      chunk[offset + index]? = some (.ConstSmall entry.1 entry.2))
+    (runtime : Runtime World) (state : State World)
+    (current : state.currentModule = run.updated.mod_atom.val)
+    (position : state.frame.point.pc =
+      blockPc run.updated run.replacement.referenceBase row + coordinates.column row column + offset) :
+    ∃ finish, Segment (step runtime target) state constants.length [] finish ∧
+      finish.frame.point.pc = state.frame.point.pc + constants.length ∧
+      finish.currentModule = state.currentModule := by
+  obtain ⟨finish, ran, frame, _⟩ := linked.constant_prefix_effect found piece constants emitted runtime state current position
+  have inModule := congrArg (fun state : State World => state.currentModule) frame
+  exact ⟨finish, ran, congrArg (fun state : State World => state.frame.point.pc) frame,
+    inModule⟩
 
 /-- The original UnboxI64 of a fixnum and the actual emitted raw
 constant have the same result and both take their success continuation. -/
