@@ -13,7 +13,7 @@ variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts
   {run : PeepholeExecution input output fi initial final} {source target : Program}
   {external : Exports} {coordinates : PeepholeCoordinates run} {runtime : Runtime World}
 
-private theorem remap_primitive_args {written arguments : alloc.vec.Vec ssa.ValId}
+theorem remap_primitive_args {written arguments : alloc.vec.Vec ssa.ValId}
     {opcode : ssa.PrimOp} {failure : Option ssa.BlockId} {aliases : Slice ssa.ValId} {rewritten : ssa.SsaInstr}
     (substituted : opt.ir.instr_subst_uses (.Prim written opcode arguments failure) aliases = ok rewritten) :
     ∃ newArgs, rewritten = .Prim written opcode newArgs failure ∧

@@ -42,6 +42,16 @@ private theorem lookup_node {α β : Type} (build : Array β → α → β)
       have same : base.size + 1 + earlier = base.size + (earlier + 1) := by omega
       simpa only [List.foldl_cons, same] using selection
 
+/-- A float literal's decoded bits do not depend on earlier literal slots. -/
+theorem reference_float_literal_table {p : ssa.SsaProgram} {id : U32} {bits : U64}
+    (found : p.literals.val[id.val]? = some (.FloatBits bits)) :
+    (CoreToFullSsa.literalTable p)[id.val]? = some (some (.floatBits (UInt64.ofNat bits.val))) := by
+  obtain ⟨earlier, decoded⟩ := lookup_node ((coreLowering% literalNode) p.records.val) (base := #[]) found
+  have value : (coreLowering% literalNode) p.records.val earlier (.FloatBits bits) =
+      some (.floatBits (UInt64.ofNat bits.val)) := rfl
+  rw [value] at decoded
+  simpa only [CoreToFullSsa.literalTable, Array.size_empty, Nat.zero_add] using decoded
+
 private theorem literal_node_fact {core : ssa.SsaProgram} {id : U32} {node : ssa.LitNode}
     {learned : witness.ValFact} {value : FullVal}
     (found : core.literals.val[id.val]? = some node)

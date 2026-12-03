@@ -39,6 +39,74 @@ private theorem lookup_deref (table : alloc.vec.Vec ssa.ValId) (id : ssa.ValId) 
   simp only [replacementId, BeamcProofs.Ssa.deref_val]
   rfl
 
+/-- A verified operand's final representative has the same value in the
+paired frame. An original definition can be tracked through the actual
+target activation whenever its relocated commit dominates the use. -/
+theorem PairedPeephole.register_read_at_use
+    {linked : LinkedPeephole run coordinates source target external}
+    {before compared : State World} (paired : PairedPeephole linked runtime before compared)
+    {row : U32} {column : Nat} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr}
+    {start current : PeepholeRowState} {src used : ssa.ValId}
+    (moduleAt : before.currentModule = run.original.mod_atom.val)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (instructionAt : block.instrs.val[column]? = some instruction)
+    (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
+    (entry : PeepholeRowEntry run row start)
+    (visited : PeepholeRow input.literals.deref fi block.instrs 0#usize start column current)
+    (inputRead : src ∈ verifierInstructionUses instruction)
+    (substituted : replacementId current.origins.subst.deref src = used)
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (rowsFit : run.original.blocks.val.length < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments run.original = ok graph → graph.slist.val.length < 2 ^ 32)
+    (typesFit : run.updated.val_types.val.length ≤ 2 ^ 32)
+    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (targetReached : ProgramReachable runtime target compared)
+    (usedBound : used.val < run.original.val_types.val.length)
+    (relocatedScope : ∀ (use : Licm.SourcePoint run.original) (_ : use.row = row),
+      ReferenceValueInScope linked.original used (use.pc run.replacement.referenceBase) →
+      ReferenceValueInScope linked.updated used
+        (coordinates.layout run.original.mod_atom.val (use.pc run.replacement.referenceBase))) :
+    (operand linked.original.entry.params.val src).read before.frame.regs =
+        (operand linked.original.entry.params.val used).read compared.frame.regs ∧
+    ReferenceValueInScope linked.original used before.frame.point.pc ∧
+    ReferenceValueInScope linked.updated used compared.frame.point.pc ∧
+    ∃ (process : Process World) (args : List FullVal),
+      ReferenceRun linked.updated.cfg runtime target process args compared.stack compared := by
+  obtain ⟨active, masks, reached, callers, same, registers⟩ := paired
+  have inside := (List.getElem?_eq_some_iff.mp instructionAt).1.le
+  let use : Licm.SourcePoint run.original := ⟨row, block, rowAt, column, inside⟩
+  have selected := selected_at_coordinate active moduleAt rowAt inside pc
+  have srcScope := ReferenceFunctionCode.verifier_use_in_scope linked.original
+    verified codeFit edgesFit rowAt instructionAt inputRead
+  have raw := entry.lookup_is_final_of_scope rowAt visited inside linked.original rowsFit verified codeFit src srcScope
+  have lookup : replacementId current.origins.subst.slice src = used := by
+    simpa only [lookup_deref] using substituted
+  have chosen := raw.trans lookup
+  obtain ⟨rank, _, _, _, _, _, atRank, _⟩ := entry
+  have supported := linked.raw_representative_at_use verified codeFit rowsFit edgesFit typesFit
+    (use := use) atRank srcScope
+  have usedInScope : ReferenceValueInScope linked.original used (use.pc run.replacement.referenceBase) := by
+    obtain ⟨_, declared | fresh⟩ := supported
+    · exact chosen ▸ declared
+    · exact (Nat.not_lt_of_ge (chosen ▸ fresh) usedBound).elim
+  have within := run.raw_substitution_within verified codeFit
+  have allFixed := linked.fixed_aliases verified codeFit rowsFit edgesFit typesFit
+  have representativeAt : replacementId run.resolved src = used := by
+    rw [run.resolved_of_fixed_aliases tableFit within allFixed, run.completed_replacement tableFit within, chosen]
+  have scope := registers selected
+  have sameRead := scope.read (pc.symm ▸ srcScope : ReferenceValueInScope linked.original src before.frame.point.pc)
+  rw [rewrite_reference_operand, representativeAt] at sameRead
+  have relatedPc := congrArg Point.pc same.point
+  change compared.frame.point.pc = coordinates.layout before.currentModule before.frame.point.pc at relatedPc
+  rw [moduleAt, pc] at relatedPc
+  have targetScope := relocatedScope use rfl usedInScope
+  have mappedInside := linked.mapped_pc_in_function use
+  have moduleTarget : compared.currentModule = run.updated.mod_atom.val :=
+    same.moduleAtom.trans (moduleAt.trans (congrArg UScalar.val linked.linked.moduleAtom).symm)
+  exact ⟨sameRead.symm, pc.symm ▸ usedInScope, relatedPc.symm ▸ targetScope,
+    linked.target_history targetReached moduleTarget (relatedPc.symm ▸ mappedInside)⟩
+
 /-- A real operand of an erased instruction reads the same register as
 its production origin in the target. That origin's commit is in scope
 at the relocated source PC, in the actual target activation. -/
@@ -70,47 +138,20 @@ theorem PairedPeephole.register_origin_use
     ReferenceValueInScope linked.updated used compared.frame.point.pc ∧
     ∃ (process : Process World) (args : List FullVal),
       ReferenceRun linked.updated.cfg runtime target process args compared.stack compared := by
-  obtain ⟨active, masks, reached, callers, same, registers⟩ := paired
-  have inside := (List.getElem?_eq_some_iff.mp instructionAt).1.le
-  let use : Licm.SourcePoint run.original := ⟨row, block, rowAt, column, inside⟩
-  have selected := selected_at_coordinate active moduleAt rowAt inside pc
-  have srcScope := ReferenceFunctionCode.verifier_use_in_scope linked.original
-    verified codeFit edgesFit rowAt instructionAt inputRead
-  have raw := entry.lookup_is_final_of_scope rowAt visited inside linked.original rowsFit verified codeFit src srcScope
-  have lookup : replacementId current.origins.subst.slice src = used := by
-    simpa only [lookup_deref] using substituted
-  have chosen := raw.trans lookup
-  obtain ⟨rank, _, _, _, _, _, atRank, _⟩ := entry
-  have supported := linked.raw_representative_at_use verified codeFit rowsFit edgesFit typesFit
-    (use := use) atRank srcScope
-  have usedInScope : ReferenceValueInScope linked.original used (use.pc run.replacement.referenceBase) := by
-    obtain ⟨_, declared | fresh⟩ := supported
-    · exact chosen ▸ declared
-    · obtain ⟨producerRow, producerBlock, producerColumn, offset, chunk, opcode, producerStart, atProducerRow,
-        atChunk, atOffset, described, producerEntry, producerSite, _⟩ :=
-        recorded.source_site (List.mem_of_getElem? atRank)
-      obtain ⟨instruction, _, atInstruction, _, defined, _⟩ :=
-        producerSite.origin_preimage producerEntry atProducerRow (List.mem_of_getElem? atOffset) described payloadUsed typesFit
-      have originalBound := Licm.verified_destination_bounds verified codeFit
-        (List.mem_of_getElem? atProducerRow) (List.mem_of_getElem? atInstruction) used defined
-      exact (Nat.not_lt_of_ge (chosen ▸ fresh) originalBound).elim
-  have within := run.raw_substitution_within verified codeFit
-  have allFixed := linked.fixed_aliases verified codeFit rowsFit edgesFit typesFit
-  have representativeAt : replacementId run.resolved src = used := by
-    rw [run.resolved_of_fixed_aliases tableFit within allFixed, run.completed_replacement tableFit within, chosen]
-  have scope := registers selected
-  have sameRead := scope.read (pc.symm ▸ srcScope : ReferenceValueInScope linked.original src before.frame.point.pc)
-  rw [rewrite_reference_operand, representativeAt] at sameRead
-  have relatedPc := congrArg Point.pc same.point
-  change compared.frame.point.pc = coordinates.layout before.currentModule before.frame.point.pc at relatedPc
-  rw [moduleAt, pc] at relatedPc
-  have targetScope := recorded.register_scope payloadUsed (List.mem_of_getElem? atRank) usedInScope
-    verified codeFit typesFit
-  have mappedInside := linked.mapped_pc_in_function use
-  have moduleTarget : compared.currentModule = run.updated.mod_atom.val :=
-    same.moduleAtom.trans (moduleAt.trans (congrArg UScalar.val linked.linked.moduleAtom).symm)
-  exact ⟨sameRead.symm, pc.symm ▸ usedInScope, relatedPc.symm ▸ targetScope,
-    linked.target_history targetReached moduleTarget (relatedPc.symm ▸ mappedInside)⟩
+  have entryTrace := entry
+  obtain ⟨rank, _, _, _, _, _, atRank, _⟩ := entryTrace
+  have seen := List.mem_of_getElem? atRank
+  obtain ⟨producerRow, producerBlock, producerColumn, offset, chunk, opcode, producerStart, atProducerRow,
+      atChunk, atOffset, described, producerEntry, producerSite, _⟩ := recorded.source_site seen
+  obtain ⟨instruction, _, atInstruction, _, defined, _⟩ :=
+    producerSite.origin_preimage producerEntry atProducerRow (List.mem_of_getElem? atOffset) described payloadUsed typesFit
+  have bound := Licm.verified_destination_bounds verified codeFit
+    (List.mem_of_getElem? atProducerRow) (List.mem_of_getElem? atInstruction) used defined
+  exact paired.register_read_at_use moduleAt rowAt instructionAt pc
+    entry visited inputRead substituted verified codeFit rowsFit edgesFit
+    typesFit tableFit targetReached bound
+    (fun use same available => (show linked.OriginInstruction use.row current.output.val.length used origin from
+      same.symm ▸ recorded).register_scope payloadUsed (same.symm ▸ seen) available verified codeFit typesFit)
 
 /-- The register recorded by an actual origin is fixed. It is either
 a fresh arithmetic slot or an original operand in scope at this use. -/

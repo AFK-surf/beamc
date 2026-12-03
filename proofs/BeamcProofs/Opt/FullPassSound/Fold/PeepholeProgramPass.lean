@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeLiteralOrigin
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeFloatReplay
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeProjectionReplay
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeIntegerReplay
@@ -531,17 +532,6 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
       (∃ word, abi.encode_small number = ok (some word)) ∧
       (CoreToFullSsa.operand linked.original.entry.params.val src).read s.frame.regs = some (.int number.val)
   floatLiteralTypes : FloatLiteralResultsAreRaw coordinates
-  floatLiteral : ∀ {s t : State World} {row : U32} {column : Nat} {block : ssa.SsaBlock}
-    {conversion : FloatConversion} {destinations arguments : alloc.vec.Vec ssa.ValId}
-    {dst src : ssa.ValId} {fail : Option ssa.BlockId} {bits : U64},
-    PairedPeephole linked runtime s t → conversion.unboxes = true →
-    run.original.blocks.val[row.val]? = some block →
-    block.instrs.val[column]? = some (.Prim destinations conversion.opcode arguments fail) →
-    s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column →
-    destinations.val = [dst] → arguments.val = [src] →
-    (coordinates.chunks row.val)[column]? = some [.ConstFloatBits dst bits] →
-    (CoreToFullSsa.operand linked.original.entry.params.val src).read s.frame.regs =
-      some (.floatBits (UInt64.ofNat bits.val))
   rewrittenPrimitive : ∀ {t s}, PeepholeAlignedStep linked runtime t s → ProgramReachable runtime target t →
     PeepholePrimitiveAt linked s → ¬ RetainedPrimitiveAt linked s → ¬ LiteralPrimitiveAt run coordinates s →
     MatchedMachineResult (fun next compared =>
@@ -749,7 +739,8 @@ private theorem PeepholeReplay.aligned_matches {linked : LinkedPeephole run coor
 
 private theorem PeepholeReplay.literal_matches {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} (replay : PeepholeReplay linked runtime) {t s : State World}
-    (aligned : PeepholeAlignedStep linked runtime t s) (literal : LiteralPrimitiveAt run coordinates s) :
+    (aligned : PeepholeAlignedStep linked runtime t s) (targetReached : ProgramReachable runtime target t)
+    (literal : LiteralPrimitiveAt run coordinates s) :
     MatchedMachineResult (fun next compared =>
       ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
       (step runtime source s) (step runtime target t) := by
@@ -776,7 +767,9 @@ private theorem PeepholeReplay.literal_matches {linked : LinkedPeephole run coor
     exact related.replay_singleton_write inModule rowAt opcodeAt pc lowered List.mem_cons_self rfl piece
       replay.verified replay.codeFit replay.rowsFit replay.tableFit replay.aliasDominance semantics.1 semantics.2
   | @float dst src kind destinations arguments fail bits readsBoxed oneDst oneArg =>
-    have read := replay.floatLiteral related readsBoxed rowAt opcodeAt pc oneDst oneArg piece
+    have read := related.float_literal_operand inModule rowAt opcodeAt pc readsBoxed oneDst oneArg piece
+      replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.targetVerified replay.targetCodeFit
+      replay.tableFit targetReached
     have semantics := linked.float_literal_steps replay.floatLiteralTypes readsBoxed rowAt opcodeAt oneDst oneArg piece
       runtime s t inModule targetModule pc targetPosition read
     have defines : dst ∈ verifierDestinations (.Prim destinations kind.opcode arguments fail) := by
@@ -806,7 +799,7 @@ private theorem PeepholeReplay.primitive_matches {linked : LinkedPeephole run co
   by_cases retained : RetainedPrimitiveAt linked s
   swap
   · by_cases literal : LiteralPrimitiveAt run coordinates s
-    · exact replay.literal_matches aligned literal
+    · exact replay.literal_matches aligned reaches literal
     · exact replay.rewrittenPrimitive aligned reaches primitive retained literal
   obtain ⟨row, block, column, instruction, staged, body, inModule, rowAt, instructionAt, pc, lowered, piece, kept⟩ := retained
   obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
