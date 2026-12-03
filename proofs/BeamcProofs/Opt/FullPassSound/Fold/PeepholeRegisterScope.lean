@@ -1,7 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Gvn.ScopedExecution
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceValues
 import BeamcProofs.Opt.FullPassSound.Gvn.OperandLayout
-import BeamcProofs.Opt.FullPassSound.Fold.PeepholeAliases
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeAliasScan
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -121,6 +121,19 @@ theorem PeepholeExecution.snapshot_resolves {input output fi initial final}
   intro aliases equal id
   simp only [run.completed_replacement fits within]
   exact old aliases equal id
+
+theorem PeepholeBlockStage.snapshot_resolves {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {state : PeepholeBlockState}
+    (actual : PeepholeBlockStage run state) (verified : ssa.verify.verify_code run.original = .ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (fits : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
+    (fixed : ∀ (index : Nat) (representative : ssa.ValId), run.rawSubstitution.val[index]? = some representative →
+      replacementId run.rawSubstitution.slice representative = representative) :
+    SnapshotResolves run.resolved (some state.origins.subst.deref) :=
+  run.snapshot_resolves fits within fixed (fun id representative found different =>
+    actual.keeps_alias (id := id) (representative := representative) verified codeFit
+      (by simpa only [BeamcProofs.Ssa.deref_val] using found) different)
 
 private theorem ScopedRegisterAgreement.rewritten_operands
     {program : Program} {f : ssa.SsaFunction} {base : Nat}

@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeFunctionFrame
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeFinalCoordinates
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeScanHistory
 import BeamcProofs.Opt.FullPassSound.Gvn.ScanOrder
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -8,7 +9,7 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open BeamcProofs.Ssa (cast_usize)
 
-private theorem PeepholeBlocks.start_le {lits fi cfg start initial cursor final}
+theorem PeepholeBlocks.start_le {lits fi cfg start initial cursor final}
     (seen : PeepholeBlocks lits fi cfg start initial cursor final) : start.val ≤ cursor := by
   induction seen with
   | start => exact Nat.le_refl _
@@ -158,23 +159,40 @@ theorem PeepholeExecution.staged_terminator {input output fi initial final}
     (originalAt : run.original.blocks.val[row.val]? = some original)
     (stagedAt : run.scanned.blocks.val[row.val]? = some staged) :
     staged.term = original.term ∨
-      ∃ before after : PeepholeBlockState,
-        PeepholeBlockChange input.literals fi (UScalar.cast .Usize row) before after ∧
+      ∃ after : PeepholeBlockState, PeepholeBlockStage run after ∧
         opt.ir.term_subst_uses original.term after.origins.subst.deref = ok staged.term := by
   obtain ⟨origins, sweep⟩ := peephole_blocks (initial := ⟨initial, run.original, run.initialState⟩)
     (by simp) run.rows
   by_cases visited : row ∈ run.cfg.rpo.val
   · obtain ⟨index, atIndex⟩ := List.mem_iff_getElem?.mp visited
-    obtain ⟨before, after, began, finished, changed⟩ := sweep.visited_row
-      (Gvn.production_block_rpo_nodup (Gvn.production_cfg_rpo run.built))
-      atIndex (by simp) (List.getElem?_eq_some_iff.mp atIndex).1
+    have indexFits := (List.getElem?_eq_some_iff.mp atIndex).1
+    have width : run.cfg.rpo.val.length ≤ Usize.max := run.cfg.rpo.slice.property
+    let cursor : Usize := UScalar.ofNatCore index (by scalar_tac)
+    have cursorAt : cursor.val = index := UScalar.ofNatCore_val_eq ..
+    obtain ⟨actual, before, after, next, found, nextAt, earlier, changed, later⟩ :=
+      sweep.visit_at (index := cursor) (by simp) (by simpa only [cursorAt] using indexFits)
+    rw [cursorAt] at found
+    have sameRow := Option.some.inj (found.symm.trans atIndex)
+    subst actual
+    have unique := Gvn.production_block_rpo_nodup (Gvn.production_cfg_rpo run.built)
+    have began := earlier.unvisited_row (row := row) (by
+      intro i _ inside other
+      have same := unique.eq_of_getElem?_eq indexFits (atIndex.trans other.symm)
+      omega)
+    have finished := later.unvisited_row (row := row) (by
+      intro i inside _ other
+      have same := unique.eq_of_getElem?_eq indexFits (atIndex.trans other.symm)
+      omega)
     have sb : before.fn.blocks.val[(UScalar.cast .Usize row).val]? = some original := by
       rw [cast_usize, began]
       exact originalAt
     have sa : after.fn.blocks.val[(UScalar.cast .Usize row).val]? = some staged := by
-      rw [cast_usize, finished]
+      rw [cast_usize, ← finished]
       exact stagedAt
-    exact .inr ⟨before, after, changed, changed.terminator sb sa⟩
+    have through : PeepholeBlocks input.literals fi run.cfg 0#usize
+        ⟨initial, run.original, run.initialState⟩ next.val after :=
+      nextAt.symm ▸ .next earlier (cursorAt.symm ▸ atIndex) changed
+    exact .inr ⟨after, ⟨next, origins, through, later⟩, changed.terminator sb sa⟩
   · have unvisited := sweep.unvisited_row (row := row) (fun _ _ _ found =>
       visited (List.mem_of_getElem? found))
     rw [stagedAt, originalAt] at unvisited

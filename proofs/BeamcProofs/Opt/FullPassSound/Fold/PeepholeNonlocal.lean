@@ -95,9 +95,10 @@ theorem LinkedPeephole.retained_tail_steps
     (atPc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + block.instrs.val.length)
     (same : StateAgreement coordinates.layout omitted masks s t)
     (scope : ScopedRegisterAgreement linked.original (replacementId run.resolved) s.frame.point.pc s.frame.regs t.frame.regs)
-    (aliases : ∀ {before after : PeepholeBlockState},
-      PeepholeBlockChange input.literals fi (UScalar.cast .Usize row) before after →
-        SnapshotResolves run.resolved (some after.origins.subst.deref))
+    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
+    (fixed : ∀ (index : Nat) (representative : ssa.ValId), run.rawSubstitution.val[index]? = some representative →
+      replacementId run.rawSubstitution.slice representative = representative)
     (afterCall : CallPost coordinates.layout omitted masks maskAt (ReferenceEntry input) .tail s t post)
     (afterReturn : ∀ values, MatchedMachineResult post (returnValues s values) (returnValues t values)) :
     MatchedMachineResult post (step runtime source s) (step runtime target t) := by
@@ -127,8 +128,8 @@ theorem LinkedPeephole.retained_tail_steps
     exact ⟨same, fun impossible => False.elim (impossible rfl), first.1, second.1, first.2, second.2, afterCall⟩
   have scannedSound : SnapshotResolves run.resolved snapshot := by
     intro table found
-    obtain ⟨before, after, changed, rfl⟩ := scanned table found
-    exact aliases changed _ rfl
+    obtain ⟨after, stage, rfl⟩ := scanned table found
+    exact stage.snapshot_resolves verified fits tableFit within fixed _ rfl
   rw [step, step, read, same.moduleAtom, targetPc, current, atPc, moved, ← current]
   exact reference_nonlocal_matches runtime shape (call_mode_nonlocal call) direct context exports closures
     (fun _ _ _ _ => linked_reference_function_entry linked.sourceTranslation linked.externalEntries)

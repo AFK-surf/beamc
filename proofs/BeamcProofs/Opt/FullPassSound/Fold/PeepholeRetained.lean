@@ -38,8 +38,8 @@ theorem LinkedPeephole.terminator (linked : LinkedPeephole run coordinates sourc
     {row : U32} {original : ssa.SsaBlock}
     (found : run.original.blocks.val[row.val]? = some original) :
     ∃ (old : Term) (snapshot : Option (Slice ssa.ValId)),
-      (∀ aliases, snapshot = some aliases → ∃ before after : PeepholeBlockState,
-        PeepholeBlockChange input.literals fi (UScalar.cast .Usize row) before after ∧
+      (∀ aliases, snapshot = some aliases → ∃ after : PeepholeBlockState,
+        PeepholeBlockStage run after ∧
         aliases = after.origins.subst.deref) ∧
       (source.blocks run.original.mod_atom.val)[blockPc run.original run.replacement.referenceBase row.val +
         original.instrs.val.length]? = some (.control old) ∧
@@ -61,7 +61,7 @@ theorem LinkedPeephole.terminator (linked : LinkedPeephole run coordinates sourc
     linked.original.entry.params.val finalBlock.term
   rw [newLowered, Option.map_some,
     lower_terminator_substitution (aliases := run.resolved) rewrite.term] at relocation
-  rcases run.staged_terminator found atStage with same | ⟨before, after, scanned, changed⟩
+  rcases run.staged_terminator found atStage with same | ⟨after, scanned, changed⟩
   · rw [same, oldLowered] at relocation
     simp only [Option.map_some, rewriteBlock_comp, Function.comp_id, Function.id_comp] at relocation
     refine ⟨old, none, ?_, oldAt, ?_⟩
@@ -73,7 +73,7 @@ theorem LinkedPeephole.terminator (linked : LinkedPeephole run coordinates sourc
     refine ⟨old, some after.origins.subst.deref, ?_, oldAt, ?_⟩
     · intro _ same
       cases Option.some.inj same
-      exact ⟨before, after, scanned, rfl⟩
+      exact ⟨after, scanned, rfl⟩
     · exact newAt.trans (congrArg some (Option.some.inj relocation))
 
 /-- Relocation of one original instruction depends only on the original
