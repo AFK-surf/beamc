@@ -1,4 +1,5 @@
 import BeamcProofs.Ssa.VerifyCommon
+import BeamcProofs.Opt.Extracted.Dce
 
 namespace BeamcProofs.Opt.Extracted.DualAbi
 
@@ -59,7 +60,7 @@ theorem valid_signature {p : ssa.SsaProgram} {facts : opt.facts.Facts}
       · simp at accepted
   · simp at accepted
 
-private theorem val_types_clone (v : alloc.vec.Vec ssa.ValType) :
+theorem val_types_clone (v : alloc.vec.Vec ssa.ValType) :
     alloc.vec.CloneVec.clone ssa.ValType.Insts.CoreCloneClone v = ok v := by
   have hclone := Slice.clone_spec (s := v.slice)
     (clone := ssa.ValType.Insts.CoreCloneClone.clone) (fun _ _ => rfl)
@@ -115,21 +116,36 @@ def Applied (ws : Slice witness.FuncTypeWitness) (spec : opt.dualabi.Spec) : Pro
     opt.dualabi.valid p facts w = ok true ∧
     opt.dualabi.apply_witness p facts fi w = ok (spec, q, finalFacts)
 
+/-- A production iteration skips the witness or appends exactly its new
+specialization, using the program and facts left by preceding iterations. -/
+inductive WitnessStep (ws : Slice witness.FuncTypeWitness) (index : Nat)
+    (p : ssa.SsaProgram) (start : List opt.dualabi.Spec) :
+    ssa.SsaProgram → List opt.dualabi.Spec → Prop where
+  | skip : WitnessStep ws index p start p start
+  | apply {w : witness.FuncTypeWitness} {facts updated : opt.facts.Facts}
+      {marked : opt.util.BitSet} {q : ssa.SsaProgram} {spec : opt.dualabi.Spec} :
+      ws.val[index]? = some w →
+      opt.util.BitSet.contains marked (UScalar.cast .Usize w.func) = ok false →
+      opt.dualabi.valid p facts w = ok true →
+      opt.dualabi.apply_witness p facts (UScalar.cast .Usize w.func) w = ok (spec, q, updated) →
+      WitnessStep ws index p start q (start ++ [spec])
+
 private theorem scan_body {ws : Slice witness.FuncTypeWitness} {p q : ssa.SsaProgram}
     {facts finalFacts : opt.facts.Facts} {marks finalMarks : opt.util.BitSet}
     {start finish : alloc.vec.Vec opt.dualabi.Spec} {index nextIndex : Std.Usize}
     (run : opt.dualabi.dual_abi_loop.body ws p facts marks start index =
       ok (.cont (q, finalFacts, finalMarks, finish, nextIndex))) :
     nextIndex.val = index.val + 1 ∧
-    ∀ entry ∈ finish.val, entry ∈ start.val ∨ Applied ws entry := by
+      WitnessStep ws index.val p start.val q finish.val ∧
+      ∀ entry ∈ finish.val, entry ∈ start.val ∨ Applied ws entry := by
   unfold opt.dualabi.dual_abi_loop.body at run
   dsimp only at run
   split at run
   · rw [bind_eq_ok] at run
     obtain ⟨w, read, run⟩ := run
     obtain ⟨within, atWitness⟩ := sidx_ok _ _ _ read
-    have member : w ∈ ws.val := List.mem_of_getElem?
-      ((List.getElem?_eq_getElem within).trans (congrArg some atWitness.symm))
+    have selected := (List.getElem?_eq_getElem within).trans (congrArg some atWitness.symm)
+    have member : w ∈ ws.val := List.mem_of_getElem? selected
     simp only [lift, bind_ok] at run
     rw [bind_eq_ok] at run
     obtain ⟨⟨p', facts', marks', out⟩, changes, run⟩ := run
@@ -150,8 +166,8 @@ private theorem scan_body {ws : Slice witness.FuncTypeWitness} {p q : ssa.SsaPro
         obtain ⟨accepted, check, changes⟩ := changes
         cases accepted
         · simp at changes
-          intro spec listed
-          exact .inl (changes.2.2.2.symm ▸ listed)
+          obtain ⟨rfl, _, _, rfl⟩ := changes
+          exact ⟨.skip, fun _ listed => .inl listed⟩
         · simp only [↓reduceIte] at changes
           rw [bind_eq_ok] at changes
           obtain ⟨⟨_, changedMarks⟩, _, changes⟩ := changes
@@ -165,18 +181,20 @@ private theorem scan_body {ws : Slice witness.FuncTypeWitness} {p q : ssa.SsaPro
           rw [bind_eq_ok] at changes
           obtain ⟨recorded, pushed, changes⟩ := changes
           cases Result.ok_injective changes
+          have appended := push_ok _ _ _ pushed
+          refine ⟨appended.symm ▸ .apply selected contains check applied, ?_⟩
           intro entry listed
-          rw [push_ok _ _ _ pushed, List.mem_append, List.mem_singleton] at listed
+          rw [appended, List.mem_append, List.mem_singleton] at listed
           refine listed.imp_right fun same => ?_
           subst entry
           exact ⟨w, member, p, _, facts, _, UScalar.cast .Usize w.func, marks,
             cast_usize _, contains, check, applied⟩
       · simp at changes
-        intro spec listed
-        exact .inl (changes.2.2.2.symm ▸ listed)
+        obtain ⟨rfl, _, _, rfl⟩ := changes
+        exact ⟨.skip, fun _ listed => .inl listed⟩
     · simp at changes
-      intro spec listed
-      exact .inl (changes.2.2.2.symm ▸ listed)
+      obtain ⟨rfl, _, _, rfl⟩ := changes
+      exact ⟨.skip, fun _ listed => .inl listed⟩
   · simp at run
 
 theorem dual_abi_applies_only_valid_witnesses {p q : ssa.SsaProgram} {facts finalFacts : opt.facts.Facts}
@@ -199,7 +217,7 @@ theorem dual_abi_applies_only_valid_witnesses {p q : ssa.SsaProgram} {facts fina
     · cases Result.ok_injective done
       exact prior
   · rintro ⟨q, finalFacts, finalMarks, finish, nextIndex⟩ step
-    obtain ⟨indexEq, listed⟩ := scan_body step
+    obtain ⟨indexEq, _, listed⟩ := scan_body step
     have notDone : k.val < ws.val.length := by
       by_contra! beyond
       have endLoop : ¬ k < Slice.len ws := by simpa using beyond
@@ -209,6 +227,44 @@ theorem dual_abi_applies_only_valid_witnesses {p q : ssa.SsaProgram} {facts fina
       exact (listed spec member).elim (prior spec) id
     · change ws.val.length - nextIndex.val < ws.val.length - k.val
       omega
+
+/-- The witness list is traversed from left to right, recording the
+specializations in the order in which their edits take effect. -/
+inductive WitnessSequence (ws : Slice witness.FuncTypeWitness) (source : ssa.SsaProgram) :
+    Nat → ssa.SsaProgram → List opt.dualabi.Spec → Prop where
+  | initial : WitnessSequence ws source 0 source []
+  | advance {index : Nat} {p q : ssa.SsaProgram} {start finish : List opt.dualabi.Spec} :
+      WitnessSequence ws source index p start → WitnessStep ws index p start q finish →
+      WitnessSequence ws source (index + 1) q finish
+
+theorem production_sequence {p q : ssa.SsaProgram} {facts finalFacts : opt.facts.Facts}
+    {ws : Slice witness.FuncTypeWitness} {marks finalMarks : opt.util.BitSet}
+    {out : alloc.vec.Vec opt.dualabi.Spec}
+    (run : opt.dualabi.dual_abi p facts ws marks = ok (out, q, finalFacts, finalMarks)) :
+    WitnessSequence ws p ws.val.length q out.val := by
+  unfold opt.dualabi.dual_abi opt.dualabi.dual_abi_loop at run
+  refine loop_partial _
+    (fun (cur, _, _, specs, index) =>
+      index.val ≤ ws.val.length ∧ WitnessSequence ws p index.val cur specs.val)
+    (fun (specs, cur, _, _) => WitnessSequence ws p ws.val.length cur specs.val)
+    ?_ _ ⟨Nat.zero_le _, .initial⟩ _ run
+  rintro ⟨cur, known, seen, specs, index⟩ ⟨within, prior⟩
+  constructor
+  · intro result stop
+    simp only [opt.dualabi.dual_abi_loop.body] at stop
+    split at stop
+    · simp [bind_eq_ok] at stop
+    · rename_i endOfList
+      cases Result.ok_injective stop
+      have endIndex : index.val = ws.val.length := le_antisymm within (by simpa using endOfList)
+      exact endIndex ▸ prior
+  · rintro ⟨cur', known', seen', specs', next⟩ step
+    obtain ⟨increment, action, _⟩ := scan_body step
+    have inside : index.val < ws.val.length := by
+      by_contra! beyond
+      have endOfList : ¬ index < Slice.len ws := by simpa using beyond
+      simp [opt.dualabi.dual_abi_loop.body, endOfList] at step
+    exact ⟨by omega, increment.symm ▸ .advance prior action⟩
 
 /-- The extracted scan has checked every block before `n`. A positive `seen`
 records at least one accepted return. -/
