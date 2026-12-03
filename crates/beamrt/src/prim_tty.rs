@@ -109,6 +109,24 @@ fn write_all_fd(fd: i32, mut data: &[u8]) -> io::Result<()> {
             if err.kind() == io::ErrorKind::Interrupted {
                 continue;
             }
+            if err.kind() == io::ErrorKind::WouldBlock {
+                // `write_nif` runs on a dirty-IO thread; wait for writability if
+                // stdout/stderr is `O_NONBLOCK` instead of crashing `standard_error`.
+                let mut pfd = libc::pollfd {
+                    fd,
+                    events: libc::POLLOUT,
+                    revents: 0,
+                };
+                let rc = unsafe { libc::poll(&mut pfd, 1, -1) };
+                if rc < 0 {
+                    let poll_err = io::Error::last_os_error();
+                    if poll_err.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(poll_err);
+                }
+                continue;
+            }
             return Err(err);
         }
         if written == 0 {
@@ -136,7 +154,7 @@ fn read_nif(env: &mut ErlNifEnv, args: &[Term]) -> Result {
 fn tty_window_size(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     let tty = unsafe { builtin::get_resource::<Tty>(env, &args[0]) }?;
     let mut ws: libc::winsize = unsafe { core::mem::zeroed() };
-    let rc = unsafe { libc::ioctl(tty.ofd, libc::TIOCGWINSZ, &mut ws) };
+    let rc = unsafe { libc::ioctl(tty.ofd, libc::TIOCGWINSZ as _, &mut ws) };
     if rc == 0 && ws.ws_col > 0 && ws.ws_row > 0 {
         let cols = env.heap.int(i64::from(ws.ws_col));
         let rows = env.heap.int(i64::from(ws.ws_row));
@@ -206,6 +224,28 @@ mod tests {
         let mut received = Vec::new();
         reader.read_to_end(&mut received).expect("read");
         assert_eq!(received, b"hello stderr\n");
+    }
+
+    #[test]
+    fn write_all_fd_handles_nonblocking_pipe_backpressure() {
+        let (mut reader, writer) = std::io::pipe().expect("pipe");
+        let wfd = writer.as_raw_fd();
+        let flags = unsafe { libc::fcntl(wfd, libc::F_GETFL) };
+        assert!(flags >= 0);
+        assert_eq!(
+            unsafe { libc::fcntl(wfd, libc::F_SETFL, flags | libc::O_NONBLOCK) },
+            0
+        );
+        let payload = vec![b'x'; 512 * 1024];
+        let expected = payload.clone();
+        let t = std::thread::spawn(move || {
+            write_all_fd(wfd, &payload).expect("nonblocking write_all_fd");
+            drop(writer);
+        });
+        let mut got = Vec::new();
+        reader.read_to_end(&mut got).expect("read");
+        t.join().expect("writer thread");
+        assert_eq!(got, expected);
     }
 
     #[test]
