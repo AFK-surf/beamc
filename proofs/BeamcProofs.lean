@@ -107,3 +107,8 @@ import BeamcProofs.Opt.Extracted.CanonCmpsRefinement
 import BeamcProofs.Opt.Extracted.LocalFixpointRefinement
 import BeamcProofs.Opt.Extracted.LocalInductiveSound
 import BeamcProofs.Opt.Extracted.InlineResolveRefinement
+import BeamcProofs.Opt.Extracted.PipelineFinish
+import BeamcProofs.Opt.Extracted.PipelineLoops
+import BeamcProofs.Opt.Extracted.PipelineRound
+import BeamcProofs.Opt.Extracted.PipelineScalar
+import BeamcProofs.Opt.Extracted.PipelineSroa
