@@ -93,3 +93,4 @@ import BeamcProofs.Opt.Extracted.UnboxCompare
 import BeamcProofs.Opt.Extracted.UnboxMasks
 import BeamcProofs.Opt.Extracted.UnboxRefinement
 import BeamcProofs.Opt.FullPassSound
+import BeamcProofs.Opt.Extracted.BsmRefinement
