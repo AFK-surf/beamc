@@ -76,4 +76,7 @@ import BeamcProofs.Opt.Extracted.LiftPure
 import BeamcProofs.Opt.Extracted.LiftReceive
 import BeamcProofs.Opt.Extracted.NativeTco
 import BeamcProofs.Opt.Extracted.RemoveUnreachable
+import BeamcProofs.Opt.Extracted.MergeBlocks
+import BeamcProofs.Opt.Extracted.ForwardRewrite
+import BeamcProofs.Opt.Extracted.RematConsts
 import BeamcProofs.Opt.FullPassSound
