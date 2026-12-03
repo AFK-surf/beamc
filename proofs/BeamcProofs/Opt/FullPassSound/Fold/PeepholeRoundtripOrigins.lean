@@ -118,4 +118,51 @@ theorem reference_integer_unbox_origin {failure : ssa.BlockId} {fail : Option Na
     simp only [exactCast]
   · cases evaluated
 
+private theorem unary_float_arity (unbox : Bool) (runtime : Runtime World) (caller : Nat)
+    (before : Process World) (values : List FullVal) {result : FullVal} {after : Process World} {trace : Trace}
+    (eval : Prim.eval runtime caller before (if unbox then .floatUnbox else .floatBox) values =
+      .values [result] after trace) : values.length = 1 := by
+  cases unbox <;> cases values with
+  | nil => cases eval
+  | cons first rest =>
+    cases rest with
+    | nil => rfl
+    | cons second tail => cases first <;> simp [Prim.eval] at eval
+
+/-- Both raw and boxed registers at a dominated use still contain the
+same floating-point bits observed by the actual conversion. -/
+theorem reference_float_conversion_origin {dsts operands : alloc.vec.Vec ssa.ValId}
+    {fail : Option ssa.BlockId} {exit : Option Nat} (unbox : Bool)
+    (verified : ssa.verify.verify_code f = ok 0#u8)
+    (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (atRow : f.blocks.val[row]? = some block)
+    (atInstruction : block.instrs.val[column]? =
+      some (.Prim dsts (if unbox then .FloatUnbox else .FloatBox) operands fail))
+    (written : dsts.val = [dst])
+    (lowered : CoreToFullSsa.instr f base code.entry.params.val
+      (.Prim dsts (if unbox then .FloatUnbox else .FloatBox) operands fail) code.link =
+      some (.prim ⟨if unbox then .floatUnbox else .floatBox,
+        [operand code.entry.params.val src], [slot code.entry.params.val dst], exit⟩))
+    (distinct : dst ≠ src)
+    (history : ReferenceRun code.cfg runtime program process args callers state)
+    (available : ReferenceValueInScope code dst state.frame.point.pc)
+    (inputScope : ReferenceValueInScope code src (blockPc f base row + column)) :
+    ∃ bits : UInt64,
+      (operand code.entry.params.val dst).read state.frame.regs =
+        some (if unbox then .f64 bits else .floatBits bits) ∧
+      (operand code.entry.params.val src).read state.frame.regs =
+        some (if unbox then .floatBits bits else .f64 bits) := by
+  refine unary_origin (relates := fun result input => ∃ bits : UInt64,
+    result = some (if unbox then .f64 bits else .floatBits bits) ∧
+    input = some (if unbox then .floatBits bits else .f64 bits)) verified fits atRow atInstruction
+    (by simp [verifierDestinations, written]) lowered distinct history available inputScope ?_ ?_
+  · intro before values result after trace eval
+    exact unary_float_arity unbox runtime before.currentModule before.process values eval
+  intro before value result after trace eval
+  cases unbox <;> cases value <;> try solve | cases eval
+  all_goals
+    rename_i bits
+    cases eval
+    exact ⟨bits, rfl, rfl⟩
+
 end BeamcProofs.Opt.FullPassSound.Fold

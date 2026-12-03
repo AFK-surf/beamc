@@ -1,0 +1,230 @@
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeNonlocal
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeEmptyChunks
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeScopedWrite
+
+namespace BeamcProofs.Opt.FullPassSound.Fold
+
+open Aeneas Aeneas.Std
+open BeamcCore.Opt
+open Spec FullMachine FullSsa Extracted Gvn
+open CoreToFullSsa (blockPc blockPc_pos slot)
+
+variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts.Facts}
+  {run : PeepholeExecution input output fi initial final} {source target : Program}
+  {external : Exports} {coordinates : PeepholeCoordinates run} {runtime : Runtime World}
+
+/-- The slots compared directly in the selected function are its original
+retained slots. Alias representatives are compared using the scoped relation. -/
+noncomputable def LinkedPeephole.omittedRegister
+    (linked : LinkedPeephole run coordinates source target external) (physical : Nat) : Bool := by
+  classical
+  exact !decide (∃ id : ssa.ValId, id.val < run.original.val_types.val.length ∧
+    slot linked.original.entry.params.val id = physical ∧ replacementId run.resolved id = id)
+
+noncomputable def LinkedPeephole.maskAt
+    (linked : LinkedPeephole run coordinates source target external) (entry : Point) : Nat → Bool :=
+  if entry = ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩ then
+    linked.omittedRegister else fun _ => false
+
+theorem LinkedPeephole.omitted_alias
+    (linked : LinkedPeephole run coordinates source target external) {id : ssa.ValId}
+    (aliased : replacementId run.resolved id ≠ id) :
+    linked.omittedRegister (slot linked.original.entry.params.val id) = true := by
+  classical
+  have hidden : ¬ ∃ other : ssa.ValId, other.val < run.original.val_types.val.length ∧
+      slot linked.original.entry.params.val other = slot linked.original.entry.params.val id ∧
+      replacementId run.resolved other = other := by
+    rintro ⟨other, _, same, retained⟩
+    cases CoreToFullSsa.slot_injective _ same
+    exact aliased retained
+  simp [LinkedPeephole.omittedRegister, hidden]
+
+private theorem entry_scope {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {code : ReferenceFunctionCode program f base} {id : ssa.ValId}
+    (scope : ReferenceValueInScope code id base) : id ∈ code.entry.params.val := by
+  obtain ⟨writer, ⟨row, column, block, destinations, atRow, atColumn, member, pc⟩, dominated⟩ := scope
+  have writerAtEntry : writer = base := dominated.elim (fun equal => equal) (fun avoids => False.elim (avoids .refl))
+  rw [writerAtEntry] at pc
+  have firstRow : row = 0 := by
+    by_contra different
+    have inside := (List.getElem?_eq_some_iff.mp atRow).1
+    have later := blockPc_pos (base := base) (Nat.pos_of_ne_zero different) inside.le
+    omega
+  subst row
+  have firstColumn : column = 0 := by
+    simp [blockPc] at pc
+    omega
+  subst column
+  change some block.params.val = some destinations at atColumn
+  have first := code.entryRead
+  rw [List.head?_eq_getElem?] at first
+  have same := Option.some.inj (atRow.symm.trans first)
+  cases same
+  exact (Option.some.inj atColumn).symm ▸ member
+
+theorem LinkedPeephole.entry_register_agreement
+    (linked : LinkedPeephole run coordinates source target external)
+    (entriesFixed : ∀ id ∈ linked.original.entry.params.val, replacementId run.resolved id = id)
+    (process : Process World) (args : List FullVal) :
+    let entry := ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩
+    ScopedRegisterAgreement linked.original (replacementId run.resolved) entry.pc
+      (State.initial entry process args).frame.regs
+      (State.initial (coordinates.layout.point entry) process args).frame.regs := by
+  dsimp only
+  intro id scope
+  rw [entriesFixed id (entry_scope scope)]
+  rfl
+
+
+private def activationRegisters
+    {state : State World} (active : ReplacementActivation run.replacement source target runtime state)
+    (linked : LinkedPeephole run coordinates source target external) (registers : RegFile) : Prop :=
+  active.start = ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩ →
+    ScopedRegisterAgreement linked.original (replacementId run.resolved)
+      state.frame.point.pc state.frame.regs registers
+
+/-- A saved continuation carries the same activation and slot information
+that was available at the original saving call. -/
+inductive PeepholeCallers (linked : LinkedPeephole run coordinates source target external)
+    (runtime : Runtime World) : List (Nat → Bool) → List Continuation → List Continuation → Prop where
+  | nil : PeepholeCallers linked runtime [] [] []
+  | cons {before : State World} {sourceCaller targetCaller : Continuation}
+      {masks : List (Nat → Bool)} {targets : List Continuation} {call : Term}
+      (active : ReplacementActivation run.replacement source target runtime before)
+      (reachable : ProgramReachable runtime source before)
+      (registers : activationRegisters active linked targetCaller.frame.regs)
+      (compared : RegistersAgree (linked.maskAt active.start) before.frame.regs targetCaller.frame.regs)
+      (writes : targetCaller.workerDsts.getD [targetCaller.dst] =
+        sourceCaller.workerDsts.getD [sourceCaller.dst])
+      (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control call))
+      (frame : sourceCaller.frame = before.advance.frame)
+      (savedAt : (before.frame.point.pc + 1, sourceCaller.workerDsts.getD [sourceCaller.dst]) ∈
+        controlSuccessors before.frame.point.pc [] call)
+      (saved : PeepholeCallers linked runtime masks before.stack targets) :
+      PeepholeCallers linked runtime (linked.maskAt active.start :: masks)
+        (sourceCaller :: before.stack) (targetCaller :: targets)
+
+/-- At the start of a target chunk, both machines agree on the relocated
+control state and the live source definitions, including aliased values. -/
+def PairedPeephole (linked : LinkedPeephole run coordinates source target external)
+    (runtime : Runtime World) (s t : State World) : Prop :=
+  ∃ (active : ReplacementActivation run.replacement source target runtime s) (masks : List (Nat → Bool)),
+    ProgramReachable runtime source s ∧
+    PeepholeCallers linked runtime masks s.stack t.stack ∧
+    StateAgreement coordinates.layout (linked.maskAt active.start) masks s t ∧
+    activationRegisters active linked t.frame.regs
+
+theorem PairedPeephole.at_export (linked : LinkedPeephole run coordinates source target external)
+    (entriesFixed : ∀ id ∈ linked.original.entry.params.val, replacementId run.resolved id = id)
+    (call : ExportedCall) (process : Process World) {point : Point}
+    (valid : call.ValidFor source) (entry : call.entry source = some point) :
+    PairedPeephole linked runtime (State.initial point process call.args)
+      (State.initial (coordinates.layout.point point) process call.args) := by
+  have inside : ReferenceEntry input point := by
+    unfold ExportedCall.entry at entry
+    split at entry
+    · split at entry
+      · rename_i pc found
+        cases Option.some.inj entry
+        exact linked_reference_function_entry linked.sourceTranslation linked.externalEntries found
+      · cases entry
+    · cases entry
+  obtain ⟨active, starts⟩ := linked.initial_activation inside process call.args []
+  refine ⟨active, [], .entry call process point valid entry, .nil,
+    ⟨⟨rfl, RegistersAgree.refl _ _⟩, .nil, rfl⟩, ?_⟩
+  intro selected
+  have same := starts.symm.trans selected
+  subst point
+  exact linked.entry_register_agreement entriesFixed process call.args
+
+
+theorem LinkedPeephole.exported_initial_pair
+    (linked : LinkedPeephole run coordinates source target external)
+    (entriesFixed : ∀ id ∈ linked.original.entry.params.val, replacementId run.resolved id = id)
+    (call : ExportedCall) (process : Process World) {s t : Point}
+    (valid : call.ValidFor source) (sourceEntry : call.entry source = some s)
+    (targetEntry : call.entry target = some t) :
+    PairedPeephole linked runtime (State.initial s process call.args) (State.initial t process call.args) := by
+  have located := coordinates.layout.exportedCall_entry call linked.reference_tables.1
+  rw [sourceEntry, targetEntry] at located
+  have relocated : t = coordinates.layout.point s := Option.some.inj located
+  rw [relocated]
+  exact PairedPeephole.at_export linked entriesFixed call process valid sourceEntry
+
+private theorem selected_at_source_pc {state : State World}
+    (active : ReplacementActivation run.replacement source target runtime state)
+    (moduleAt : state.currentModule = run.original.mod_atom.val)
+    (start : run.replacement.referenceBase ≤ state.frame.point.pc)
+    (stop : state.frame.point.pc < blockPc run.original run.replacement.referenceBase run.original.blocks.val.length) :
+    active.start = ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩ := by
+  obtain ⟨original, updated, base, relocated, before, after, placed, resolvedBefore, resolvedAfter,
+    sourceLink, targetLink, process, args, history⟩ := active
+  have sameModule := history.functionRun.inModule.symm.trans moduleAt
+  have within := history.functionRun.inFunction before.closed
+  change base ≤ state.frame.point.pc ∧ state.frame.point.pc < base + before.compiled.size at within
+  rw [← before.end_pc] at within
+  cases placed with
+  | otherModule different => exact (different sameModule).elim
+  | before prior => omega
+  | after _ later => exact (Nat.not_lt_of_ge (later.trans within.1) stop).elim
+  | selected => rfl
+
+/-- A removed primitive advances the original activation and establishes the
+new definition through its representative in the stationary target frame. -/
+theorem PairedPeephole.erase_primitive
+    {linked : LinkedPeephole run coordinates source target external}
+    {before compared : State World} (paired : PairedPeephole linked runtime before compared)
+    {row : U32} {column : Nat} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr}
+    {body : PrimBlock} {dst : ssa.ValId} {args : List FullVal} {value : FullVal}
+    (fits : run.original.blocks.val.length < 2 ^ 32)
+    (moduleAt : before.currentModule = run.original.mod_atom.val)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (instructionAt : block.instrs.val[column]? = some instruction)
+    (destinations : verifierDestinations instruction = [dst])
+    (piece : (coordinates.chunks row.val)[column]? = some [])
+    (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
+    (loaded : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.prim body))
+    (read : body.args.mapM (Operand.read before.frame.regs) = some args)
+    (eval : body.op.eval runtime before.currentModule before.process args = .values [value] before.process [])
+    (writes : body.replacements = [slot linked.original.entry.params.val dst])
+    (edge : linked.original.cfg.edge before.frame.point.pc
+      (blockPc run.original run.replacement.referenceBase row.val + (column + 1))
+      [slot linked.original.entry.params.val dst])
+    (removed : replacementId run.resolved dst ≠ dst)
+    (savedValue : compared.frame.regs (slot linked.original.entry.params.val
+      (replacementId run.resolved dst)) = some value) :
+    ∃ after, step runtime source before = .next [] after ∧
+      after.currentModule = before.currentModule ∧ after.frame.point.pc = before.frame.point.pc + 1 ∧
+      PairedPeephole linked runtime after compared := by
+  obtain ⟨active, masks, reachable, callers, same, registers⟩ := paired
+  have lower : run.replacement.referenceBase ≤ before.frame.point.pc := by
+    rw [pc, reference_blockPc_add_base]
+    omega
+  have upper : before.frame.point.pc < blockPc run.original run.replacement.referenceBase run.original.blocks.val.length := by
+    rw [pc, RowCompaction.blockPc_rowOffset, RowCompaction.blockPc_rowOffset]
+    have inside := (List.getElem?_eq_some_iff.mp instructionAt).1
+    have offset := Licm.offset_in_rows rowAt inside.le
+    omega
+  have selected := selected_at_source_pc active moduleAt lower upper
+  have omitted : linked.maskAt active.start (slot linked.original.entry.params.val dst) = true := by
+    rw [LinkedPeephole.maskAt, ite_eq_left selected]
+    exact linked.omitted_alias removed
+  obtain ⟨takes, agreement⟩ := coordinates.erased_primitive_step rowAt piece moduleAt pc loaded read eval
+    writes omitted same
+  let after := before.advance.withRegs (before.frame.regs.write (slot linked.original.entry.params.val dst) value)
+  change step runtime source before = .next [] after at takes
+  have localStep : ssaLocalStep runtime source before = .next [] after := by
+    apply scopedStep_next.mpr
+    exact ⟨takes, by simp [ssaLocalPoint, loaded, ssaLocalBlock], rfl, rfl⟩
+  have noHandlers := (empty_reference_handlers linked.sourceTranslation reachable).1
+  obtain ⟨following, sameStart⟩ := active.localStep noHandlers localStep
+  refine ⟨after, takes, rfl, rfl, following, masks, .next reachable takes, callers, sameStart.symm ▸ agreement, ?_⟩
+  intro _
+  have nextPc : after.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + (column + 1) := by
+    change before.frame.point.pc + 1 = _
+    rw [pc, Nat.add_assoc]
+  rw [nextPc]
+  exact ScopedRegisterAgreement.erased_write fits rowAt instructionAt destinations edge
+    (registers selected) savedValue
+
+end BeamcProofs.Opt.FullPassSound.Fold
