@@ -20,6 +20,8 @@ use beamc_core::Target;
 use beamc_driver::cas::{module_key, program_key, Cas, Sha256};
 use beamc_driver::{compile_ssa, obj_elf, obj_macho, write_object};
 
+mod common;
+
 const T: ValType = ValType::Term;
 const I: ValType = ValType::I64;
 const B: ValType = ValType::Bool;
@@ -210,6 +212,131 @@ impl Fb {
     fn done(self) -> SsaFunction {
         self.f
     }
+}
+
+#[test]
+fn aarch64_long_branch_preserves_gc_roots_and_lines() {
+    use beamc_core::encode::{encode_program, read_u32};
+    use beamc_core::mach::MachOp;
+
+    let mut atom_table: Vec<_> = beamc_core::ssa::WELL_KNOWN_ATOM_NAMES
+        .iter().map(|name| (*name).to_owned()).collect();
+    let [module, choose_atom, main_atom, erlang, gc, display] =
+        ["long_branch", "choose", "main", "erlang", "garbage_collect", "display"].map(|name| {
+            if let Some(index) = atom_table.iter().position(|atom| atom == name) {
+                index as u32
+            } else {
+                let index = atom_table.len() as u32;
+                atom_table.push(name.to_owned());
+                index
+            }
+        });
+    let (mut choose, entry, params) = Fb::new(0, choose_atom, &[T, T], &[T], CallConv::Boxed);
+    choose.f.mod_atom = module;
+    let zero = choose.small(entry, T, 0);
+    let cond = choose.v(B);
+    choose.i(entry, SsaInstr::CmpEq { dst: cond, lhs: params[0], rhs: zero });
+    let (yes, _) = choose.block(&[]);
+    let (no, _) = choose.block(&[]);
+    choose.branch(entry, cond, yes, vec![], no, vec![]);
+    for (block, marker) in [(yes, 1), (no, 2)] {
+        let collected = choose.v(T);
+        choose.i(block, SsaInstr::CallBif {
+            dst: collected, mod_atom: erlang, fun_atom: gc, args: vec![], exc: None,
+        });
+        choose.i(block, SsaInstr::Line { line: 20 + marker });
+        let tag = choose.small(block, T, i64::from(marker));
+        let result = choose.v(T);
+        // garbage_collect/0 lowers the heap limit. Allocating this tuple
+        // immediately afterward forces collection with params[1] live.
+        choose.i(block, SsaInstr::MakeTuple {
+            dst: result, elems: vec![tag, params[1]], stack_alloc: false,
+        });
+        choose.t(block, SsaTerm::Return(vec![result]));
+    }
+
+    let (mut main, entry, _) = Fb::new(1, main_atom, &[], &[T], CallConv::Boxed);
+    main.f.mod_atom = module;
+    let a = main.small(entry, T, 123);
+    let b = main.small(entry, T, -456);
+    let root = main.v(T);
+    main.i(entry, SsaInstr::MakeTuple { dst: root, elems: vec![a, b], stack_alloc: false });
+    for flag in [0, 1] {
+        let flag = main.small(entry, T, flag);
+        let result = main.v(T);
+        main.i(entry, SsaInstr::CallDirect {
+            dsts: vec![result], callee: FuncId(0), args: vec![flag, root], exc: None,
+        });
+        let displayed = main.v(T);
+        main.i(entry, SsaInstr::CallBif {
+            dst: displayed, mod_atom: erlang, fun_atom: display, args: vec![result], exc: None,
+        });
+    }
+    main.t(entry, SsaTerm::Return(vec![a]));
+    let prog = SsaProgram {
+        atom_table,
+        functions: vec![choose.done(), main.done()],
+        exports: vec![(module, main_atom, 0, FuncId(1))],
+        ..Default::default()
+    };
+    let target = Target::LinuxAArch64;
+    let low = beamc_driver::pipeline::lower_program_par(&prog).unwrap();
+    let mut mach = beamc_driver::pipeline::select_program_par(&low, target, &[]).unwrap();
+    let short = encode_program(&mach, target).unwrap();
+    let choose = &mut mach.functions[0];
+    let branch = choose.ops.iter().position(|op| matches!(
+        op, MachOp::Jcc { label, .. } if *label == yes.0 || *label == no.0
+    )).expect("conditional selection between the two GC paths");
+    let resume = choose.num_labels;
+    choose.num_labels += 1;
+    // The opposite edge jumps over padding rather than executing it.
+    let padding = [MachOp::Jmp { label: resume }].into_iter()
+        .chain(std::iter::repeat_n(MachOp::Trap, 1 << 18))
+        .chain([MachOp::Label(resume)]);
+    choose.ops.splice(branch + 1..branch + 1, padding);
+
+    let mut program = encode_program(&mach, target).expect("encode >1 MiB conditional branch");
+    assert_eq!(program.stack_maps.len(), short.stack_maps.len());
+    let f = &program.funcs[0];
+    let begin = f.text_offset as usize;
+    let end = begin + f.text_len as usize;
+    let relaxed = (begin..end - 4).step_by(4).any(|pc| {
+        let branch = read_u32(&program.text, pc);
+        let jump = read_u32(&program.text, pc + 4);
+        branch & 0xFFFF_FFF0 == 0x5400_0040
+            && jump & 0xFC00_0000 == 0x1400_0000
+            && jump & 0x03FF_FFFF >= 1 << 18
+    });
+    assert!(relaxed, "inverted conditional must guard an out-of-range jump");
+    for line in [21, 22] {
+        let row = program.pcln.iter().find(|pc| pc.fun_atom == choose_atom && pc.line == line)
+            .expect("relocated allocation line");
+        let map = program.stack_maps.iter().find(|map| map.pc_offset == row.pc_offset)
+            .expect("relocated allocation stack map");
+        assert!(map.roots.iter().any(|root| root.root_kind == GcRootKind::TaggedTerm));
+        let call = read_u32(&program.text, map.pc_offset as usize - 4);
+        assert_eq!(call & 0xFC00_0000, 0x9400_0000);
+    }
+
+    let Some(runtime) = std::env::var_os("BEAMRT_LIB_AARCH64") else {
+        return;
+    };
+    let entry = beamc_driver::entry_xentry_symbol(&program, "long_branch", "main", 0).unwrap();
+    beamc_driver::append_entry_glue(&mut program, &entry, 0).unwrap();
+    let dir = common::TempDir::new("a64-long-branch");
+    let object = dir.join("branch.o");
+    let executable = dir.join("branch");
+    std::fs::write(&object, write_object(&program).unwrap()).unwrap();
+    let link = Command::new("aarch64-linux-gnu-gcc")
+        .arg(object).arg(runtime).args(["-lpthread", "-ldl", "-lm", "-o"])
+        .arg(&executable).output().unwrap();
+    assert!(link.status.success(), "{}", String::from_utf8_lossy(&link.stderr));
+    let sysroot = std::env::var("QEMU_LD_PREFIX").unwrap_or("/usr/aarch64-linux-gnu".into());
+    let run = Command::new("qemu-aarch64").args(["-L", &sysroot])
+        .arg(executable).env("BEAMRT_SCHEDULERS", "1").output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let output = [run.stdout, run.stderr].concat();
+    assert_eq!(String::from_utf8(output).unwrap(), "{1,{123,-456}}\n{2,{123,-456}}\n");
 }
 
 const ATOMS: &[&str] = &[
