@@ -6,9 +6,10 @@ use crate::nif::api::enif_consume_timeslice;
 use crate::nif::builtin::{self, integer, ok, Result};
 use crate::nif::env::ErlNifEnv;
 use crate::nif::ffi::ErlNifEntry;
-use crate::nif::heap::{self, OwnedTerm, Term, View, NIL};
+use crate::nif::heap::{self, BinBlob, OwnedTerm, Term, View, NIL};
 use crate::nif::ioq::ErlNifIOQueue;
 use std::cell::RefCell;
+use std::mem::MaybeUninit;
 use std::ptr::{null, null_mut};
 use std::sync::{Mutex, MutexGuard};
 use zlib_rs::c_api::z_stream;
@@ -42,11 +43,18 @@ struct Codec {
     raw_deflate: bool,
     // Cleared when deflateParams changes how the stream was configured.
     deflate_config: Option<DeflateConfig>,
+    inflate_config: Option<InflateConfig>,
 }
 
+const MAX_CHUNK_OUTPUT: usize = 16 * 1024;
+type ChunkOutput = Option<Box<[MaybeUninit<u8>]>>;
+
 thread_local! {
+    static CHUNK_OUTPUT: RefCell<ChunkOutput> = const { RefCell::new(None) };
+
     // A single finished deflater per calling thread can retain its workspace.
     static IDLE_DEFLATER: RefCell<Option<Codec>> = const { RefCell::new(None) };
+    static IDLE_INFLATER: RefCell<Option<Codec>> = const { RefCell::new(None) };
 }
 
 // The internal allocation moves with Codec and is exclusively accessed under
@@ -62,6 +70,7 @@ impl Codec {
             ended: false,
             raw_deflate: false,
             deflate_config: None,
+            inflate_config: None,
         }
     }
 
@@ -90,6 +99,41 @@ impl Codec {
         }
         codec.raw_deflate = config.window_bits < 0;
         codec.deflate_config = Some(config);
+        Ok(codec)
+    }
+
+    fn new_inflater(
+        config: InflateConfig,
+        end_behavior: EndBehavior,
+    ) -> std::result::Result<Self, ReturnCode> {
+        let cached = IDLE_INFLATER
+            .try_with(|idle| {
+                let mut idle = idle.try_borrow_mut().ok()?;
+                if idle.as_ref().and_then(|codec| codec.inflate_config) == Some(config) {
+                    idle.take()
+                } else {
+                    None
+                }
+            })
+            .ok()
+            .flatten();
+        if let Some(mut codec) = cached {
+            // Window bits can be inferred from a previous header. Reload the
+            // original configuration as well as clearing the dictionary.
+            if codec.inflater().is_ok_and(|inflater| {
+                inflate::reset_with_config(inflater, config) == ReturnCode::Ok
+            }) {
+                codec.ended = false;
+                codec.end_behavior = end_behavior;
+                return Ok(codec);
+            }
+        }
+        let mut codec = Self::new(Direction::Inflate, end_behavior);
+        let code = inflate::init(&mut codec.raw, config);
+        if code != ReturnCode::Ok {
+            return Err(code);
+        }
+        codec.inflate_config = Some(config);
         Ok(codec)
     }
 
@@ -133,12 +177,12 @@ impl Codec {
     fn with_buffers<T>(
         &mut self,
         input: &[u8],
-        output: &mut [u8],
+        output: &mut [MaybeUninit<u8>],
         f: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<(T, usize, usize)> {
         self.raw.next_in = input.as_ptr();
         self.raw.avail_in = u32::try_from(input.len()).map_err(|_| "stream_error")?;
-        self.raw.next_out = output.as_mut_ptr();
+        self.raw.next_out = output.as_mut_ptr().cast();
         self.raw.avail_out = u32::try_from(output.len()).map_err(|_| "stream_error")?;
         let result = f(self);
         let consumed = input.len() - self.raw.avail_in as usize;
@@ -153,7 +197,7 @@ impl Codec {
     fn step(
         &mut self,
         input: &[u8],
-        output: &mut [u8],
+        output: &mut [MaybeUninit<u8>],
         flush: i32,
     ) -> Result<(ReturnCode, usize, usize)> {
         self.with_buffers(input, output, |codec| match codec.direction {
@@ -322,12 +366,13 @@ fn inflate_init(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     if !matches!(stream.mode, Mode::Idle) {
         return Err("already_initialized");
     }
-    let mut codec = Codec::new(Direction::Inflate, end);
-    let code = inflate::init(&mut codec.raw, config);
-    if code == ReturnCode::Ok {
-        stream.mode = Mode::Active(codec);
+    match Codec::new_inflater(config, end) {
+        Ok(codec) => {
+            stream.mode = Mode::Active(codec);
+            status(ReturnCode::Ok)
+        }
+        Err(code) => status(code),
     }
-    status(code)
 }
 
 fn deflate_dictionary(env: &mut ErlNifEnv, args: &[Term]) -> Result {
@@ -372,7 +417,7 @@ fn deflate_params(env: &mut ErlNifEnv, args: &[Term]) -> Result {
     codec.deflate_config = None;
     // zlib.beam does a sync flush before calling this NIF. At that point
     // deflateParams may not emit anything.
-    let (code, _, emitted) = codec.with_buffers(&[], &mut [0], |codec| {
+    let (code, _, emitted) = codec.with_buffers(&[], &mut [MaybeUninit::uninit()], |codec| {
         Ok(deflate::params(codec.deflater()?, level, strategy))
     })?;
     if emitted != 0 {
@@ -392,7 +437,9 @@ fn end(env: &mut ErlNifEnv, args: &[Term], direction: Direction) -> Result {
     let mut stream = stream(env, &args[0])?;
     let has_input = stream.input.len() != 0;
     let codec = stream.active(direction)?;
-    let recycle = codec.ended && !has_input && codec.deflate_config.is_some();
+    let recycle = codec.ended
+        && !has_input
+        && (codec.deflate_config.is_some() || codec.inflate_config.is_some());
     let code = if recycle {
         ReturnCode::Ok
     } else {
@@ -406,8 +453,14 @@ fn end(env: &mut ErlNifEnv, args: &[Term], direction: Direction) -> Result {
     };
     let mode = std::mem::replace(&mut stream.mode, Mode::Idle);
     if let (true, Mode::Active(codec)) = (recycle, mode) {
-        let _ = IDLE_DEFLATER.try_with(|idle| {
-            idle.replace(Some(codec));
+        let slot = match direction {
+            Direction::Deflate => &IDLE_DEFLATER,
+            Direction::Inflate => &IDLE_INFLATER,
+        };
+        let _ = slot.try_with(|idle| {
+            if let Ok(mut idle) = idle.try_borrow_mut() {
+                *idle = Some(codec);
+            }
         });
     }
     stream.clear_input();
@@ -443,7 +496,7 @@ fn chunk(env: &mut ErlNifEnv, args: &[Term], direction: Direction) -> Result {
     // the native boundary, even if an application reaches these private names.
     let input_limit = integer::<usize>(args[1])?;
     let output_size = integer::<usize>(args[2])?;
-    if !(1..=8192).contains(&input_limit) || !(1..=16384).contains(&output_size) {
+    if !(1..=8192).contains(&input_limit) || !(1..=MAX_CHUNK_OUTPUT).contains(&output_size) {
         return Err("badarg");
     }
     let flush = integer(args[3])?;
@@ -469,8 +522,38 @@ fn chunk(env: &mut ErlNifEnv, args: &[Term], direction: Direction) -> Result {
     let Mode::Active(codec) = mode else {
         return Err("not_initialized");
     };
-    let mut out = vec![0; output_size];
-    let (code, consumed, emitted) = progress(codec, input, input_limit, &mut out, flush)?;
+    with_chunk_output(|out| {
+        chunk_output(env, codec, input, input_limit, out, output_size, flush)
+    })
+}
+
+fn with_chunk_output<T>(mut use_output: impl FnMut(&mut ChunkOutput) -> T) -> T {
+    let reused = CHUNK_OUTPUT.try_with(|scratch| {
+        let mut bytes = scratch.try_borrow_mut().ok()?;
+        Some(use_output(&mut bytes))
+    });
+    if let Ok(Some(result)) = reused {
+        return result;
+    }
+    // A nested call or TLS teardown still needs its own output storage.
+    use_output(&mut None)
+}
+
+fn chunk_buffer(output: &mut ChunkOutput) -> &mut [MaybeUninit<u8>] {
+    output.get_or_insert_with(|| Box::new_uninit_slice(MAX_CHUNK_OUTPUT))
+}
+
+fn chunk_output(
+    env: &mut ErlNifEnv,
+    codec: &mut Codec,
+    input: &mut ErlNifIOQueue,
+    input_limit: usize,
+    out: &mut ChunkOutput,
+    output_size: usize,
+    flush: i32,
+) -> Result {
+    let buffer = &mut chunk_buffer(out)[..output_size];
+    let (code, consumed, emitted) = progress(codec, input, input_limit, buffer, flush)?;
     if consumed != 0 || emitted != 0 {
         let percent = (100 * consumed / input_limit).max(1) as i32;
         unsafe { enif_consume_timeslice(env, percent) };
@@ -487,7 +570,19 @@ fn chunk(env: &mut ErlNifEnv, args: &[Term], direction: Direction) -> Result {
     let output = if emitted == 0 {
         NIL
     } else {
-        let bytes = env.heap.binary(&out[..emitted]);
+        let bytes = if emitted == MAX_CHUNK_OUTPUT {
+            // The codec filled the allocation. Transfer it to the binary and
+            // leave the scratch slot empty for the next chunk.
+            let buffer = out.take().expect("chunk output is allocated");
+            let bytes = unsafe { buffer.assume_init() }.into_vec();
+            let data = bytes.as_ptr();
+            let blob = BinBlob::from_vec(bytes);
+            env.heap.refc_binary_owned(blob, data, emitted)
+        } else {
+            // The codec initializes the prefix it reports as emitted.
+            let bytes = unsafe { initialized_prefix(buffer, emitted) };
+            env.heap.binary(bytes)
+        };
         env.heap.list(&[bytes])
     };
     Ok(if code == ReturnCode::NeedDict {
@@ -508,7 +603,7 @@ fn progress(
     codec: &mut Codec,
     input: &mut ErlNifIOQueue,
     input_limit: usize,
-    out: &mut [u8],
+    out: &mut [MaybeUninit<u8>],
     flush: i32,
 ) -> Result<(ReturnCode, usize, usize)> {
     let (mut consumed, mut emitted, mut result) = (0, 0, ReturnCode::Ok);
@@ -532,6 +627,12 @@ fn progress(
         emitted += made;
     }
     Ok((result, consumed, emitted))
+}
+
+// The caller must ensure the first `len` bytes were initialized.
+unsafe fn initialized_prefix(output: &[MaybeUninit<u8>], len: usize) -> &[u8] {
+    let prefix = &output[..len];
+    unsafe { std::slice::from_raw_parts(prefix.as_ptr().cast(), prefix.len()) }
 }
 
 fn enqueue(env: &mut ErlNifEnv, args: &[Term]) -> Result {
@@ -578,15 +679,84 @@ mod tests {
     use super::*;
 
     #[test]
+    fn chunk_output_reuses_storage_and_allows_nested_calls() {
+        let first = with_chunk_output(|outer| {
+            let outer = chunk_buffer(outer);
+            outer[0].write(17);
+            with_chunk_output(|inner| {
+                let inner = chunk_buffer(inner);
+                assert_ne!(outer.as_ptr(), inner.as_ptr());
+                inner[0].write(29);
+            });
+            assert_eq!(unsafe { outer[0].assume_init() }, 17);
+            outer.as_ptr()
+        });
+
+        with_chunk_output(|next| {
+            let next = chunk_buffer(next);
+            assert_eq!(next.as_ptr(), first);
+            assert_eq!(unsafe { next[0].assume_init() }, 17);
+        });
+    }
+
+    #[test]
+    fn finished_inflater_reuse_reloads_the_header_and_end_behavior() {
+        fn encode(window_bits: i32, data: &[u8]) -> Vec<u8> {
+            let config = DeflateConfig {
+                window_bits,
+                ..DeflateConfig::default()
+            };
+            let mut encoder = Codec::new_deflater(config).expect("deflate init");
+            let mut output = [MaybeUninit::uninit(); 512];
+            let (code, consumed, written) = encoder
+                .step(data, &mut output, DeflateFlush::Finish as i32)
+                .expect("deflate");
+            assert_eq!(code, ReturnCode::StreamEnd);
+            assert_eq!(consumed, data.len());
+            unsafe { initialized_prefix(&output, written) }.to_vec()
+        }
+
+        let config = InflateConfig { window_bits: 0 };
+        let mut first = Codec::new_inflater(config, EndBehavior::Cut).expect("inflate init");
+        let mut output = [MaybeUninit::uninit(); 512];
+        let first_bytes = b"the first independent stream";
+        let second_bytes = b"the next stream has a different header and dictionary state";
+        let first_input = encode(9, first_bytes);
+        let second_input = encode(15, second_bytes);
+        let (code, used, written) = first
+            .step(&first_input, &mut output, InflateFlush::NoFlush as i32)
+            .expect("inflate");
+        assert_eq!((code, used), (ReturnCode::StreamEnd, first_input.len()));
+        assert_eq!(unsafe { initialized_prefix(&output, written) }, first_bytes);
+
+        let allocation = first.raw.state;
+        first.ended = true;
+        IDLE_INFLATER.with(|idle| idle.replace(Some(first)));
+        let other = InflateConfig { window_bits: -15 };
+        let unmatched = Codec::new_inflater(other, EndBehavior::Cut).expect("different window");
+        assert_ne!(unmatched.raw.state, allocation);
+
+        let mut reused = Codec::new_inflater(config, EndBehavior::Error).expect("reuse inflate");
+        assert_eq!(reused.raw.state, allocation);
+        assert!(!reused.ended);
+        assert!(matches!(reused.end_behavior, EndBehavior::Error));
+        let (code, used, written) = reused
+            .step(&second_input, &mut output, InflateFlush::NoFlush as i32)
+            .expect("inflate");
+        assert_eq!((code, used), (ReturnCode::StreamEnd, second_input.len()));
+        assert_eq!(unsafe { initialized_prefix(&output, written) }, second_bytes);
+    }
+
+    #[test]
     fn finished_deflater_can_be_reused_as_a_fresh_stream() {
         fn compress(codec: &mut Codec, input: &[u8]) -> Vec<u8> {
-            let mut output = [0; 512];
+            let mut output = [MaybeUninit::uninit(); 512];
             let (status, consumed, written) = codec
                 .step(input, &mut output, DeflateFlush::Finish as i32)
                 .expect("deflate");
             assert_eq!(status, ReturnCode::StreamEnd);
             assert_eq!(consumed, input.len());
-            output[..written].to_vec()
+            unsafe { initialized_prefix(&output, written) }.to_vec()
         }
 
         for window_bits in [-15, 15, 31] {
