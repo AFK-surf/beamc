@@ -271,6 +271,60 @@ fn e2e_wide_bitstring_match_sizes_take_the_failure_edge() {
 }
 
 #[test]
+fn e2e_bs_ensure_at_least_subtracts_bits_before_unit_check() {
+    let expected = [
+        "{h31_4b,{ok,111,0}}",
+        "{h31_11b,{ok,111,7}}",
+        "{h31_short_3b,no_match}",
+        "{h31_rem_eq_bits_minus_1,no_match}",
+        "{h31_rem_eq_bits_plus_1,no_match}",
+        "{h31_rem_eq_bits_plus_7,no_match}",
+        "{h31_rem_eq_bits_plus_8,{ok,111,1}}",
+        "{h31_wrong_tag,no_match}",
+        "{h31_sub_unaligned,{ok,2025,3}}",
+        "{h31_sub_part,{ok,555,4}}",
+        "{batch_11b,{batch,2,5,100,64,0}}",
+        "{batch_15b,{batch,2,5,100,64,4}}",
+        "{batch_10b,no_match}",
+        "{batch_unaligned,no_match}",
+        "{u1_eq,{u1,19,0}}",
+        "{u1_plus1,{u1,19,1}}",
+        "{u1_short,no_match}",
+        "{u2_eq,{u2,5,0}}",
+        "{u2_bad,no_match}",
+        "{u2_ok,{u2,5,2}}",
+        "{u2_short,no_match}",
+        "{u4_eq,{u4,21,0}}",
+        "{u4_bad,no_match}",
+        "{u4_ok,{u4,21,4}}",
+        "{u4_short,no_match}",
+        "{u16_eq,{u16,77,0}}",
+        "{u16_bad8,no_match}",
+        "{u16_bad15,no_match}",
+        "{u16_ok,{u16,77,16}}",
+        "{u16_short,no_match}",
+        "{u32_eq,{u32,17,0}}",
+        "{u32_bad31,no_match}",
+        "{u32_ok,{u32,17,32}}",
+        "{u32_short,no_match}",
+        "{z8_eq0,{z8,0}}",
+        "{z8_bad7,no_match}",
+        "{z8_ok8,{z8,1}}",
+        "{iter_4b,{0,111},115}",
+        "{iter_11b,{0,111},115}",
+    ];
+    for oracle in [false, true] {
+        let exe = build_exe(
+            &format!("bs_ensure_at_least_{oracle}"),
+            &[e2e_fixture("e2e_bs_ensure_at_least.beam")],
+            "e2e_bs_ensure_at_least",
+            oracle,
+        );
+        assert_eq!(lines(&run_exe(&exe, &[])), expected);
+    }
+}
+
+#[test]
 fn e2e_closed_world_code_registry_precedes_linked_code_server_calls() {
     let exe = build_exe(
         "closed_world_code_registry",
