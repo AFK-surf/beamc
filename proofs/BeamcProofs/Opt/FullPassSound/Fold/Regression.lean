@@ -438,7 +438,7 @@ private def tupleSizeRuntime (value : FullVal) : Runtime Unit :=
       if request.modAtom = 27 ∧ request.funAtom = 28 ∧ request.args.length = 1 then (.returned value, ())
       else (.raised ⟨.error, .atom atomBadarg, .nil⟩, ()) }
 
-private def foldedTupleSize (returned : FullVal) : Option (Trace × Trace) := do
+private def foldedTupleSize (returned : FullVal) (overridden : Bool := false) : Option (Trace × Trace) := do
   let fn := { fixture 2#i64 2#i64 with
     val_types := vector [.Term, .Term, .Term, .Term]
     blocks := vector [{
@@ -450,6 +450,21 @@ private def foldedTupleSize (returned : FullVal) : Option (Trace × Trace) := do
         .ConstSmall 3#u32 0#i64, .Mul 0#u32 2#u32 3#u32 none]
       term := .Return (vector [0#u32]) }] }
   let input := { core fn with atom_table := tupleSizeAtoms }
+  let input := if overridden then
+    let shadow := { fixture 2#i64 2#i64 with
+      id := 1#u32
+      mod_atom := 27#u32
+      fun_atom := 28#u32
+      arity := 1#u16
+      param_types := vector [.Term]
+      val_types := vector [.Term, .Term]
+      blocks := vector [{
+        id := 0#u32
+        params := vector [1#u32]
+        instrs := vector [.ConstAtom 0#u32 1#u32]
+        term := .Return (vector [0#u32]) }] }
+    { input with functions := vector [fn, shadow] }
+  else input
   let initial := { facts with vals := vector [vector [.Any, .Any, .Any, .Any]] }
   let .ok verified := (ssa.verify.verify_code fn).match | none
   if verified ≠ 0#u8 then none else
@@ -460,13 +475,16 @@ private def foldedTupleSize (returned : FullVal) : Option (Trace × Trace) := do
   let row ← updated.blocks.val.head?
   let .ConstSmall dst value ← row.instrs.val[3]? | none
   if dst ≠ 0#u32 ∨ value ≠ 0#i64 then none else
-  let external : Exports := fun m f a => if m = 27 ∧ f = 28 ∧ a = 1 then .builtin else .undefined
+  let external : Exports := fun m f a =>
+    if m = 27 ∧ f = 28 ∧ a = 1 then
+      if overridden then .function 0 else .builtin
+    else .undefined
   let environment := tupleSizeRuntime returned
   let before ← CoreToFullSsa.program input external
   let after ← CoreToFullSsa.program optimized external
   if before.atomTable[27]? ≠ some "erlang" ∨ before.atomTable[29]? ≠ some "load_nif" then none else
   let source ← atEntry before false environment
-  let target ← atEntry after true environment
+  let target ← atEntry after (!overridden) environment
   return (eraseRuntimeEvents source, eraseRuntimeEvents target)
 
 example : BifFactResult .TupleSize (.int 0) := ⟨0, rfl, by decide, by decide⟩
@@ -510,6 +528,12 @@ example (tupleSizeBuiltin :
 #guard match foldedTupleSize (.atom 1) with
   | some ([.evBif none 27 28 [.tuple []] (.returned (.atom 1)), .evExit ⟨.error, .atom 6, .nil⟩],
       [.evBif none 27 28 [.tuple []] (.returned (.atom 1)), .evReturn (.int 0)]) => true
+  | _ => false
+
+-- A resolver that lets an ordinary export shadow the builtin violates
+-- the production link condition even when the builtin oracle is sound.
+#guard match foldedTupleSize (.int 0) true with
+  | some ([.evExit ⟨.error, .atom 6, .nil⟩], [.evReturn (.int 0)]) => true
   | _ => false
 
 end BeamcProofs.Opt.FullPassSound.Fold

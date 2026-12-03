@@ -48,7 +48,7 @@ theorem reference_dominating_read {cfg : FunctionCfg} {runtime : Runtime World} 
     rcases dominates with root | forced
     · exact entry root
     · exact False.elim (forced .refl)
-  | @take earlier later writes reached reachable transition edge ih =>
+  | @take earlier later writes reached reachable transition _ edge ih =>
     by_cases writesSlot : slot ∈ writes
     · obtain ⟨value, read⟩ := transition.registers.registers.defined slot writesSlot
       exact ⟨value, read, checks reached reachable transition edge writesSlot value read⟩

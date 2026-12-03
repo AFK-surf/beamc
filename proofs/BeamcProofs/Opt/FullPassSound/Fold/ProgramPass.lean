@@ -61,9 +61,9 @@ theorem production_fold_program_pass
     (declarations : Dce.checkClosureDeclarations input output = true)
     (lowered : ∀ edit : FunctionEdit input output fi, ∃ target,
       CoreToFullSsa.program output (edit.pcLayout.exports external) = some target)
-    (builtins : ∀ (run : FoldExecution input output fi initial final useExec)
+    (imports : ∀ (run : FoldExecution input output fi initial final useExec)
       (target : Program) (linked : LinkedFold run source target) {W : Type} (runtime : Runtime W),
-      BuiltinReturns input.atom_table.deref runtime → BifDestinationFacts linked.code.original runtime fi)
+      BuiltinFactImports input.atom_table.deref linked.code.original runtime)
     (replay : ∀ (run : FoldExecution input output fi initial final useExec)
       (target : Program) (linked : LinkedFold run source target) {W : Type} (runtime : Runtime W),
       BuiltinReturns input.atom_table.deref runtime → FoldReplayInput linked runtime) :
@@ -79,7 +79,11 @@ theorem production_fold_program_pass
     (fun _ _ placed => FunctionPlacement.entry (run := edit) placed) entries
   have sound {W : Type} (runtime : Runtime W) (valid : BuiltinReturns input.atom_table.deref runtime) :
       ProgramPipelineSound runtime source target := by
-    have facts := (replay run target linked runtime valid).facts (builtins run target linked runtime valid)
+    have inputFacts := replay run target linked runtime valid
+    have builtins : BifDestinationFacts linked.code.original runtime fi :=
+      valid.destination_facts linked.code.original ⟨input, external, before⟩
+        inputFacts.checks.verified inputFacts.checks.codeFit (imports run target linked runtime)
+    have facts := inputFacts.facts builtins
     exact linked.linked.soundUnder (linked.replay_of_rules facts.rules)
   exact ⟨edit.pcLayout.exports external, target, ProgramPassUnder.forProgram sound, relocated, after,
     ProgramPassUnder.forProgram_apply sound⟩

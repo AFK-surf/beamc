@@ -219,7 +219,7 @@ theorem reference_executable_path {program : Program} {runtime : Runtime World} 
   induction history with
   | entry =>
     exact ⟨⟨0#u32, code.entry, root, 0, Nat.zero_le _⟩, rfl, .refl⟩
-  | @take before after writes earlier reachable transfer edgeAt ih =>
+  | @take before after writes earlier reachable transfer _ edgeAt ih =>
     obtain ⟨prior, originalPc, path⟩ := ih
     have atEdge := edgeAt
     rw [← originalPc] at atEdge

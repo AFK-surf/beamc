@@ -111,6 +111,7 @@ inductive CallerHistory (linked : LinkedReference edit source target) (runtime :
       (reachable : ProgramReachable runtime source before)
       (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control term))
       (nonlocal : ssaLocalBlock (.control term) = false)
+      (notBuiltin : NoBuiltinImport source term)
       (frame : caller.frame = before.advance.frame)
       (continuation : (before.frame.point.pc + 1, caller.workerDsts.getD [caller.dst]) ∈
         controlSuccessors before.frame.point.pc [] term)

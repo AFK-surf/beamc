@@ -313,9 +313,9 @@ theorem production_gvn_licm_fold_peephole_dce_pipeline
     (foldLowering : ∀ {external program} (edit : FunctionEdit afterLicm afterFold foldIndex),
       Opt.Extracted.CoreToFullSsa.program afterLicm external = some program →
       ∃ target, Opt.Extracted.CoreToFullSsa.program afterFold (edit.pcLayout.exports external) = some target)
-    (foldBuiltins : ∀ {before after} (run : Fold.FoldExecution afterLicm afterFold foldIndex licmFacts foldFacts useExec)
+    (foldBuiltinImports : ∀ {before after} (run : Fold.FoldExecution afterLicm afterFold foldIndex licmFacts foldFacts useExec)
       (lowered : Fold.LinkedFold run before after) {W : Type} (runtime : Runtime W),
-      Fold.BuiltinReturns afterLicm.atom_table.deref runtime → Fold.BifDestinationFacts lowered.code.original runtime foldIndex)
+      Fold.BuiltinFactImports afterLicm.atom_table.deref lowered.code.original runtime)
     (foldReplay : ∀ {before after} (run : Fold.FoldExecution afterLicm afterFold foldIndex licmFacts foldFacts useExec)
       (lowered : Fold.LinkedFold run before after) {W : Type} (runtime : Runtime W),
       Fold.BuiltinReturns afterLicm.atom_table.deref runtime → Fold.FoldReplayInput lowered runtime)
@@ -344,7 +344,7 @@ theorem production_gvn_licm_fold_peephole_dce_pipeline
     Licm.production_licm_program_pass licmExecuted linked.targetTranslation externalEntries licmDomain
   obtain ⟨_, foldTarget, fold, foldEntries, foldLowered, foldResult⟩ :=
     Fold.production_fold_program_pass foldExecuted licmLowered licmEntries foldClosures
-      (fun edit => foldLowering edit licmLowered) (fun run _ lowered => foldBuiltins run lowered)
+      (fun edit => foldLowering edit licmLowered) (fun run _ lowered => foldBuiltinImports run lowered)
       (fun run _ lowered => foldReplay run lowered)
   obtain ⟨external, peepholeTarget, peephole, peepholeEntries, peepholeLowered, peepholeResult⟩ :=
     Fold.production_peephole_program_pass peepholeExecuted foldLowered foldEntries peepholeClosures
