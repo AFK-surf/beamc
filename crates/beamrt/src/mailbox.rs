@@ -151,25 +151,39 @@ const PRIO_HEAD: u32 = 0;
 const ORD_HEAD: u32 = 1;
 const MARKER_SLOTS: usize = 8;
 
-struct QNode {
-    prev: u32,
-    next: u32,
+/// Compact 16-byte scan node stored in `MsgQueue::nodes` (4 nodes per 64-byte
+/// cache line). Cold `HeapFrag` storage lives in the parallel `MsgQueue::frags`
+/// array so selective-receive scans never pull heap fragments into L1D.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ScanNode {
     // Heads, markers and free slots use THE_NON_VALUE, which cannot be sent
     // as an Erlang message. Scanning checks the term word directly.
-    message: OwnedTerm,
+    term: Eterm,
+    next: u32,
+    prev: u32,
 }
 
-impl QNode {
-    fn new(message: OwnedTerm) -> Self {
+const _: () = {
+    assert!(core::mem::size_of::<ScanNode>() == 16);
+    assert!(core::mem::offset_of!(ScanNode, term) == 0);
+    assert!(core::mem::offset_of!(ScanNode, next) == 8);
+    assert!(core::mem::offset_of!(ScanNode, prev) == 12);
+};
+
+impl ScanNode {
+    #[inline]
+    fn new(term: Eterm) -> Self {
         Self {
-            prev: NIL,
+            term,
             next: NIL,
-            message,
+            prev: NIL,
         }
     }
 
+    #[inline]
     fn empty() -> Self {
-        Self::new(OwnedTerm::immediate(Eterm::THE_NON_VALUE))
+        Self::new(Eterm::THE_NON_VALUE)
     }
 }
 
@@ -216,33 +230,38 @@ enum Peeked {
     Priority,
 }
 
+#[repr(C)]
 pub struct MsgQueue {
-    nodes: Vec<QNode>,
+    // ---- Hot selective-receive scan fields (contiguous within one 64-byte line) ----
     // Read only by the owner's receive thunk. Vec growth occurs in alloc.
-    scan_nodes: *mut QNode,
+    scan_nodes: *mut ScanNode,
+    prio_len: usize,
+    /// Total messages examined by `peek` (selective-receive cost accounting).
+    pub examined: u64,
+    cur_ord: u32,
+    cur_prio: u32,
+    // The successor of the message selected by peeked. Only live while peeked
+    // names a lane. Link changes under the owner refresh it before advancing.
+    peeked_next: u32,
+    // A successful peek leaves its lane's cursor on the returned message.
+    // Appending and unlinking markers cannot move a cursor on a message.
+    peeked: Peeked,
+    // ---- Cold / non-scan fields ----
+    nodes: Vec<ScanNode>,
+    /// Cold heap fragments indexed in lockstep with `nodes` (`frags.len() == nodes.len()`).
+    frags: Vec<HeapFrag>,
     free: Vec<u32>,
     prio_tail: u32,
     ord_tail: u32,
-    cur_prio: u32,
-    cur_ord: u32,
     attached_prio: u32,
     attached_ord: u32,
     // Last root in each lane known to be stable until the next major collection.
     old_prio: u32,
     old_ord: u32,
-    // A successful peek leaves its lane's cursor on the returned message.
-    // Appending and unlinking markers cannot move a cursor on a message.
-    peeked: Peeked,
-    // The successor of the message selected by peeked. Only live while peeked
-    // names a lane. Link changes under the owner refresh it before advancing.
-    peeked_next: u32,
     len: usize,
-    prio_len: usize,
     markers: Vec<MarkerSlot>,
     next_marker: u64,
     data: MessageQueueData,
-    /// Total messages examined by `peek` (selective-receive cost accounting).
-    pub examined: u64,
 }
 
 // scan_nodes points into this queue's owned allocation. It only travels with the
@@ -250,8 +269,7 @@ pub struct MsgQueue {
 unsafe impl Send for MsgQueue {}
 
 pub(crate) mod scan_layout {
-    use super::{MsgQueue, Peeked, QNode};
-    use crate::heap::OwnedTerm;
+    use super::{MsgQueue, Peeked, ScanNode};
     use core::mem::offset_of;
 
     pub(crate) const PEEKED: usize = offset_of!(MsgQueue, peeked);
@@ -263,10 +281,15 @@ pub(crate) mod scan_layout {
     pub(crate) const NODES: usize = offset_of!(MsgQueue, scan_nodes);
     pub(crate) const PRIO_LEN: usize = offset_of!(MsgQueue, prio_len);
     pub(crate) const EXAMINED: usize = offset_of!(MsgQueue, examined);
-    pub(crate) const NODE_SIZE: usize = core::mem::size_of::<QNode>();
-    pub(crate) const NODE_TERM: usize = offset_of!(QNode, message) + offset_of!(OwnedTerm, term);
-    pub(crate) const NODE_NEXT: usize = offset_of!(QNode, next);
+    pub(crate) const NODE_SHIFT: usize = core::mem::size_of::<ScanNode>().trailing_zeros() as usize;
+    pub(crate) const NODE_TERM: usize = offset_of!(ScanNode, term);
+    pub(crate) const NODE_NEXT: usize = offset_of!(ScanNode, next);
     pub(crate) const NIL: u32 = super::NIL;
+
+    const _: () = {
+        assert!(core::mem::size_of::<ScanNode>() == (1usize << NODE_SHIFT));
+        assert!(NONE == 0);
+    };
 }
 
 impl Default for MsgQueue {
@@ -277,27 +300,29 @@ impl Default for MsgQueue {
 
 impl MsgQueue {
     pub fn new() -> Self {
-        let mut nodes = vec![QNode::empty(), QNode::empty()];
+        let mut nodes = vec![ScanNode::empty(), ScanNode::empty()];
+        let frags = vec![HeapFrag::default(), HeapFrag::default()];
         MsgQueue {
             scan_nodes: nodes.as_mut_ptr(),
+            prio_len: 0,
+            examined: 0,
+            cur_ord: NIL,
+            cur_prio: NIL,
+            peeked_next: NIL,
+            peeked: Peeked::None,
             nodes,
+            frags,
             free: Vec::new(),
             prio_tail: PRIO_HEAD,
             ord_tail: ORD_HEAD,
-            cur_prio: NIL,
-            cur_ord: NIL,
             attached_prio: PRIO_HEAD,
             attached_ord: ORD_HEAD,
             old_prio: PRIO_HEAD,
             old_ord: ORD_HEAD,
-            peeked: Peeked::None,
-            peeked_next: NIL,
             len: 0,
-            prio_len: 0,
             markers: Vec::new(),
             next_marker: 1,
             data: MessageQueueData::default(),
-            examined: 0,
         }
     }
 
@@ -306,12 +331,13 @@ impl MsgQueue {
     }
     pub(crate) fn allocated_bytes(&self) -> usize {
         let message_bytes = self
-            .nodes
+            .frags
             .iter()
-            .map(|node| node.message.frag.allocated_bytes())
+            .map(|frag| frag.allocated_bytes())
             .sum::<usize>();
         message_bytes
-            + self.nodes.capacity() * core::mem::size_of::<QNode>()
+            + self.nodes.capacity() * core::mem::size_of::<ScanNode>()
+            + self.frags.capacity() * core::mem::size_of::<HeapFrag>()
             + self.free.capacity() * core::mem::size_of::<u32>()
             + self.markers.capacity() * core::mem::size_of::<MarkerSlot>()
     }
@@ -350,11 +376,18 @@ impl MsgQueue {
         for head in [PRIO_HEAD, ORD_HEAD] {
             let mut next = self.nodes[head as usize].next;
             while next != NIL {
-                let node = &mut self.nodes[next as usize];
-                if !node.message.term.is_non_value() {
-                    visit(&mut node.message);
+                let idx = next as usize;
+                let term = self.nodes[idx].term;
+                next = self.nodes[idx].next;
+                if !term.is_non_value() {
+                    let mut owned = OwnedTerm {
+                        term,
+                        frag: std::mem::take(&mut self.frags[idx]),
+                    };
+                    visit(&mut owned);
+                    self.nodes[idx].term = owned.term;
+                    self.frags[idx] = owned.frag;
                 }
-                next = node.next;
             }
         }
     }
@@ -371,8 +404,8 @@ impl MsgQueue {
             let mut next = self.nodes[*cursor as usize].next;
             let mut contiguous = true;
             while let Some(node) = self.nodes.get_mut(next as usize) {
-                if !node.message.term.is_non_value() {
-                    let stable = visit(&mut node.message.term);
+                if !node.term.is_non_value() {
+                    let stable = visit(&mut node.term);
                     contiguous &= stable;
                 }
                 if contiguous {
@@ -388,11 +421,11 @@ impl MsgQueue {
         for cursor in [&mut self.attached_prio, &mut self.attached_ord] {
             loop {
                 let next = self.nodes[*cursor as usize].next;
-                let Some(node) = self.nodes.get_mut(next as usize) else {
+                let Some(node) = self.nodes.get(next as usize) else {
                     break;
                 };
-                if !node.message.term.is_non_value() {
-                    take(std::mem::take(&mut node.message.frag));
+                if !node.term.is_non_value() {
+                    take(std::mem::take(&mut self.frags[next as usize]));
                 }
                 *cursor = next;
             }
@@ -404,17 +437,21 @@ impl MsgQueue {
             std::iter::successors(self.nodes.get(head as usize), |node| {
                 self.nodes.get(node.next as usize)
             })
-            .map(|node| node.message.term)
+            .map(|node| node.term)
             .filter(|term| !term.is_non_value())
         })
     }
 
-    fn alloc(&mut self, node: QNode) -> u32 {
+    fn alloc(&mut self, msg: OwnedTerm) -> u32 {
+        let node = ScanNode::new(msg.term);
         if let Some(i) = self.free.pop() {
-            self.nodes[i as usize] = node;
+            let idx = i as usize;
+            self.nodes[idx] = node;
+            self.frags[idx] = msg.frag;
             i
         } else {
             self.nodes.push(node);
+            self.frags.push(msg.frag);
             self.scan_nodes = self.nodes.as_mut_ptr();
             (self.nodes.len() - 1) as u32
         }
@@ -472,9 +509,13 @@ impl MsgQueue {
         if self.old_ord == idx {
             self.old_ord = prev;
         }
-        let node = std::mem::replace(&mut self.nodes[idx as usize], QNode::empty());
+        let node = std::mem::replace(&mut self.nodes[idx as usize], ScanNode::empty());
+        let frag = std::mem::take(&mut self.frags[idx as usize]);
         self.free.push(idx);
-        node.message
+        OwnedTerm {
+            term: node.term,
+            frag,
+        }
     }
 
     #[inline]
@@ -491,7 +532,7 @@ impl MsgQueue {
 
     pub fn push(&mut self, msg: OwnedTerm, priority: bool) {
         debug_assert!(!msg.term.is_non_value());
-        let i = self.alloc(QNode::new(msg));
+        let i = self.alloc(msg);
         self.link_after_tail(priority, i);
         self.len += 1;
         if priority {
@@ -500,9 +541,9 @@ impl MsgQueue {
     }
 
     #[inline]
-    fn first_msg(nodes: &[QNode], cursor: &mut u32) -> Option<(Eterm, u32)> {
+    fn first_msg(nodes: &[ScanNode], cursor: &mut u32) -> Option<(Eterm, u32)> {
         while let Some(node) = nodes.get(*cursor as usize) {
-            let term = node.message.term;
+            let term = node.term;
             if !term.is_non_value() {
                 return Some((term, node.next));
             }
@@ -590,9 +631,9 @@ impl MsgQueue {
             self.unlink(old.prio);
             self.unlink(old.ord);
         }
-        let p = self.alloc(QNode::empty());
+        let p = self.alloc(OwnedTerm::immediate(Eterm::THE_NON_VALUE));
         self.link_after_tail(true, p);
-        let o = self.alloc(QNode::empty());
+        let o = self.alloc(OwnedTerm::immediate(Eterm::THE_NON_VALUE));
         self.link_after_tail(false, o);
         let id = self.next_marker;
         self.next_marker += 1;
@@ -646,8 +687,12 @@ impl MsgQueue {
     /// Drains every message (process exit).
     pub fn clear(&mut self) {
         self.nodes.truncate(2);
-        self.nodes[0] = QNode::empty();
-        self.nodes[1] = QNode::empty();
+        self.frags.truncate(2);
+        self.nodes[0] = ScanNode::empty();
+        self.nodes[1] = ScanNode::empty();
+        self.frags[0] = HeapFrag::default();
+        self.frags[1] = HeapFrag::default();
+        self.scan_nodes = self.nodes.as_mut_ptr();
         self.free.clear();
         self.prio_tail = PRIO_HEAD;
         self.ord_tail = ORD_HEAD;
