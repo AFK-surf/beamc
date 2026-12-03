@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Fold.Linked
 import BeamcProofs.Opt.FullPassSound.Fold.BuiltinReturns
 import BeamcProofs.Opt.FullPassSound.Fold.FactsLinkage
+import BeamcProofs.Opt.FullPassSound.Fold.LiveRows
 import BeamcProofs.Opt.FullPassSound.Fold.ReplayFacts
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceLowering
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
@@ -60,6 +61,27 @@ theorem FoldReplayInput.facts {linked : LinkedFold run source target} {runtime :
     before.rowsFit before.checks.edgesFit before.orderFit before.transfers builtins
     before.float before.returned
   exact ⟨before.checks, before.known, transfers, (production_rederive transfers before.known run.refined).1⟩
+
+/-- The same checked source activation supplies both the operand facts
+and the executable-row evidence consumed by the Fold certificate. -/
+theorem FoldReplayInput.of_checked_activations
+    {linked : LinkedFold run source target} {runtime : Runtime World}
+    {table : alloc.vec.Vec witness.ValFact}
+    (checked : CheckedFactTable input initial fi linked.edit.original table run.definitions)
+    (initialStates : ∀ {state : State World} {process : Process World} {args : List FullVal}
+      {callers : List Continuation}, ProgramReachable runtime source state →
+      Gvn.ReachableReferenceRun linked.code.original.cfg runtime source process args callers state →
+      Nonempty (CheckedActivation linked.code.original table.deref run.definitions.deref state))
+    (linkedExports : FoldExternalEntries input linked.linked.external)
+    (localChecks : FoldReplayLocalChecks linked runtime)
+    (rowsFit : linked.edit.original.blocks.val.length < 2 ^ 32)
+    (orderFit : ∀ cfg, opt.cfg.build linked.edit.original = ok cfg → cfg.rpo.val.length < 2 ^ 32)
+    (transfers : ReferenceTransferInput linked.code.original runtime fi input)
+    (float : FoldFloatTestsAreBoxed linked.code.original runtime input fi initial)
+    (returned : CallDestinationFacts linked.code.original runtime fi initial.rets) :
+    FoldReplayInput linked runtime :=
+  ⟨linkedExports, ⟨localChecks, linked.live_of_checked_activations checked initialStates rowsFit.le⟩,
+    rowsFit, orderFit, transfers, float, returned, checked_activation_value_facts checked.tableAt initialStates⟩
 
 /-- Link the exact output of the extracted Fold invocation and carry its
 relocated exports into the next pass. The successful lowering covers

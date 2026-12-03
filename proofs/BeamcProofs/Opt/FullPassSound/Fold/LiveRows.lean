@@ -1,3 +1,4 @@
+import BeamcProofs.Opt.FullPassSound.Fold.CheckedFactHistory
 import BeamcProofs.Opt.FullPassSound.Fold.ExecutablePath
 import BeamcProofs.Opt.FullPassSound.Fold.Rederive
 import BeamcProofs.Opt.FullPassSound.Fold.Replay
@@ -27,7 +28,7 @@ theorem LinkedFold.live_of_full_bitmap (lowered : LinkedFold run source target)
     (all : ∀ row : Usize, row.val < run.original.blocks.val.length →
       execContains initial fi row true) :
     FoldLiveRows lowered runtime := by
-  intro state process args row block column history atRow pc inside
+  intro state process args row block column _ history atRow pc inside
   have width := (List.getElem?_eq_some_iff.mp atRow).1
   rw [lowered.original] at width
   apply Or.inr
@@ -53,7 +54,7 @@ theorem LinkedFold.live_of_checked_bitmap (lowered : LinkedFold run source targe
     (checked : opt.facts.check_function input fi run.definitions.deref round bad = ok (false, bad'))
     (known : ValueFacts (ReferenceSlotValues lowered.code.original runtime fi) round.vals) :
     FoldLiveRows lowered runtime := by
-  intro state process args row block column history atRow pc inside
+  intro state process args row block column _ history atRow pc inside
   have definitions := run.defSites
   have located := run.sourceAt
   rw [← lowered.original] at definitions located
@@ -61,5 +62,36 @@ theorem LinkedFold.live_of_checked_bitmap (lowered : LinkedFold run source targe
     definitions located stored bitmap walked marks accepted checked known history atRow pc inside
   apply Or.inr
   simpa only [execContains, (production_rederive_tables run.refined).2.1, cleanup] using live
+
+/-- Scoped checker execution marks the source row of every reached Fold
+step. The production rederivation leaves the checked bitmap in place. -/
+theorem LinkedFold.live_of_checked_activations (lowered : LinkedFold run source target)
+    {table : alloc.vec.Vec witness.ValFact}
+    (checked : CheckedFactTable input initial fi lowered.edit.original table run.definitions)
+    (sound : ∀ {state : State World} {process : Process World} {args : List FullVal}
+      {callers : List Continuation}, ProgramReachable runtime source state →
+      ReachableReferenceRun lowered.code.original.cfg runtime source process args callers state →
+      Nonempty (CheckedActivation lowered.code.original table.deref run.definitions.deref state))
+    (rowsFit : lowered.edit.original.blocks.val.length ≤ 2 ^ 32) :
+    FoldLiveRows lowered runtime := by
+  intro state process args row block column reached history rowAt pc inside
+  obtain ⟨active⟩ := sound reached history
+  have fits := (List.getElem?_eq_some_iff.mp rowAt).1.trans_le rowsFit
+  let id : U32 := UScalar.ofNatCore row.val (by
+    simpa only [UScalarTy.U32_numBits_eq] using fits)
+  have number : id.val = row.val := UScalar.ofNatCore_val_eq ..
+  let point : Licm.SourcePoint lowered.edit.original := ⟨id, block, by rwa [number], column, inside⟩
+  have address : point.pc lowered.edit.referenceBase = state.frame.point.pc := by
+    simpa only [Licm.SourcePoint.pc, point, number] using pc.symm
+  have exactRow := congrArg (fun p : Licm.SourcePoint lowered.edit.original => p.row.val)
+    (Licm.SourcePoint.pc_injective (address.trans active.pc.symm))
+  have rowEq : row.val = active.point.row.val := number.symm.trans exactRow
+  have seen := checked.active_row active
+  obtain ⟨bits, stored, marked⟩ := seen
+  apply Or.inr
+  refine ⟨bits, ?_, ?_⟩
+  · rw [(production_rederive_tables run.refined).2.1]
+    exact stored
+  · rw [BeamcCore.Opt.InterfProofs.contains_eq, rowEq, marked]
 
 end BeamcProofs.Opt.FullPassSound.Fold

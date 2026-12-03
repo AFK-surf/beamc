@@ -17,6 +17,7 @@ variable {input output : ssa.SsaProgram} {fi : Usize}
 def FoldLiveRows (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop :=
   ∀ (state : State World) {process : Process World} {args : List FullVal}
     (row : Usize) (block : ssa.SsaBlock) (column : Nat),
+    ProgramReachable runtime source state →
     Gvn.ReachableReferenceRun lowered.code.original.cfg runtime source process args state.stack state →
     lowered.edit.original.blocks.val[row.val]? = some block →
     state.frame.point.pc = blockPc lowered.edit.original lowered.edit.referenceBase row.val + column →
@@ -110,7 +111,7 @@ theorem LinkedFold.matched_step (lowered : LinkedFold run source target) {runtim
       have rowAt : lowered.edit.original.blocks.val[r.val]? = some block := by rwa [rVal]
       have stepAt : state.frame.point.pc =
           blockPc lowered.edit.original lowered.edit.referenceBase r.val + column := by rwa [rVal]
-      have live := rules.live state r block column walk rowAt stepAt
+      have live := rules.live state r block column reachable walk rowAt stepAt
         (List.getElem?_eq_some_iff.mp atIns).1.le
       obtain ⟨new, before, after, rewrite, kept, sourceRead, targetRead, beforeCompile, afterCompile⟩ :=
         lowered.instructions_at rowAt atIns live
@@ -125,7 +126,7 @@ theorem LinkedFold.matched_step (lowered : LinkedFold run source target) {runtim
       have stepAt : state.frame.point.pc =
           blockPc lowered.edit.original lowered.edit.referenceBase r.val + block.instrs.val.length := by
         rwa [rVal]
-      have live := rules.live state r block block.instrs.val.length walk rowAt stepAt (Nat.le_refl _)
+      have live := rules.live state r block block.instrs.val.length reachable walk rowAt stepAt (Nat.le_refl _)
       obtain ⟨new, before, after, newRow, sourceRead, targetRead, beforeCompile, afterCompile⟩ :=
         lowered.terminators_at atRow
       have targetRow : lowered.edit.updated.blocks.val[r.val]? = some new := by rwa [rVal]

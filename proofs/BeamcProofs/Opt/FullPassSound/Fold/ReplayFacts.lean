@@ -44,8 +44,7 @@ def UncheckedRawArithmetic (f : ssa.SsaFunction) (dst : ssa.ValId) (instruction 
 /-- Concrete facts needed at source locations visited by the paired machines.
 The raw and boxed evaluation proofs are discharged at the instruction and edge
 rules, before constructing the whole-program replay. -/
-structure FoldReplayChecks (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop where
-  live : FoldLiveRows lowered runtime
+structure FoldReplayLocalChecks (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop where
   boxedArithmeticOperands : ∀ {state : State World} {initialProcess : Process World} {args : List FullVal}
     {row : Usize} {column : Nat} {block : ssa.SsaBlock} {old new : ssa.SsaInstr}
     {dst lhs rhs : ssa.ValId} {op : I64Op} {failure : ssa.BlockId} {left right : FullVal},
@@ -99,6 +98,10 @@ structure FoldReplayChecks (lowered : LinkedFold run source target) (runtime : R
   edgesFit : ∀ g, ssa.verify.build_segments lowered.edit.original = .ok g →
     g.slist.val.length < 2 ^ 32
   rawConditions : PrunedConditionsAreRaw lowered runtime
+
+structure FoldReplayChecks (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop
+    extends FoldReplayLocalChecks lowered runtime where
+  live : FoldLiveRows lowered runtime
 
 structure FoldReplayFacts (lowered : LinkedFold run source target) (runtime : Runtime World) : Prop
     extends FoldReplayChecks lowered runtime where

@@ -113,7 +113,7 @@ private theorem selected_parameter_edge (origin : SourcePoint f)
   case Switch => rw [source] at translated; cases translated
   all_goals simp [source, termTargets] at normal
 
-private theorem argument_read_at {α β : Type} {evaluate : α → Option β} {inputs : List α} {values : List β}
+theorem argument_read_at {α β : Type} {evaluate : α → Option β} {inputs : List α} {values : List β}
     {col : Nat} {input : α} {value : β}
     (reads : inputs.mapM evaluate = some values) (atInput : inputs[col]? = some input)
     (atValue : values[col]? = some value) :
@@ -177,6 +177,7 @@ theorem reference_parameter_input {origin : SourcePoint f}
     ∃ arm arguments input,
       (arm, row, arguments) ∈ Dce.referenceArms origin.block.term ∧
       opt.rewrite.edge_arg f origin.row arm k = ok (some input) ∧
+      arguments.val[k.val]? = some input ∧
       (operand code.entry.params.val input).read before.frame.regs = some value ∧
       ReferenceValueInScope code input before.frame.point.pc ∧
       (∀ {cond yes no : U32} {ys ns : alloc.vec.Vec ssa.ValId},
@@ -225,6 +226,6 @@ theorem reference_parameter_input {origin : SourcePoint f}
       (used input (List.mem_of_getElem? atInput))
     rw [← pc] at scope
     exact ⟨arm, arguments, input, listed, Dce.edge_arg_at origin.atRow listed atInput,
-      sameValue ▸ argument_read_at read argument atValue, scope, taken⟩
+      atInput, sameValue ▸ argument_read_at read argument atValue, scope, taken⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

@@ -95,7 +95,7 @@ theorem reference_parameter_transfer
       normal, takes, stored⟩ :=
       reference_parameter_origin (code := code) verified codeFit built rowsFit notEntry atRow
         (List.mem_of_getElem? atParameter) observed
-    obtain ⟨arm, arguments, input, listed, edgeArg, read, scope, taken⟩ :=
+    obtain ⟨arm, arguments, input, listed, edgeArg, _, read, scope, taken⟩ :=
       reference_parameter_input (code := code) (origin := sourcePoint) verified codeFit edgesFit
         history.run.functionRun.inModule pc atRow arrival normal takes atParameter stored
     have armAt := (Dce.lists_reference_arm (supported _ (List.mem_of_getElem? sourcePoint.atRow))).mpr
