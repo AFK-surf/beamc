@@ -1074,11 +1074,9 @@ fn encode_function(
                 copies.emit(e, &mut p.relocs, ops, i);
                 a64_setup::emit_grow_stack(e, &mut p.relocs, frame);
                 1
-            } else if let Some((local, nargs, safepoint)) =
-                cold.then(|| a64_setup::cold_prim_site(&ops[i..])).flatten()
-            {
+            } else if let Some((local, nargs, safepoint)) = a64_setup::prim_site(&ops[i..]) {
                 emit_primitive_id(e, &mut p.prim_fixups, A64_ARGS[1], local, wide_prim_ids);
-                a64_setup::emit_cold_prim(e, &mut p.relocs, &mut st.sp_pcs, nargs, safepoint);
+                a64_setup::emit_prim(e, &mut p.relocs, &mut st.sp_pcs, nargs, safepoint);
                 4
             } else if let MachOp::PrimDesc { dst, local } = ops[i] {
                 emit_primitive_id(e, &mut p.prim_fixups, dst, local, wide_prim_ids);

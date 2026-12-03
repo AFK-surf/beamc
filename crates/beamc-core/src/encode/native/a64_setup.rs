@@ -19,6 +19,7 @@ const GC_ALLOC: &str = "$beamc.gc_alloc.setup.v1";
 const BIF_CMP: &str = "$beamc.bif_cmp.setup.v1";
 const GROW_STACK: &str = "$beamc.grow_stack.setup.v1";
 const PRIM: &str = "$beamc.prim.setup.v1";
+const BIF_DIRECT: &str = "$beamc.bif_direct.setup.v1";
 const PROPAGATE: &str = "$beamc.propagate.setup.v1";
 // Keep the relocation key bounded. Longer runs can still use the frame-move pool.
 const MAX_SAVES: usize = 4;
@@ -87,6 +88,7 @@ enum Tail {
     BifCmp(u64),
     GrowStack(u32),
     Prim(u64),
+    BifDirect(u32),
     Propagate(u32),
 }
 
@@ -105,6 +107,7 @@ impl Tail {
             Self::BifCmp(exact) => (BIF_CMP, exact as i64),
             Self::GrowStack(frame) => (GROW_STACK, i64::from(frame)),
             Self::Prim(nargs) => (PRIM, nargs as i64),
+            Self::BifDirect(key) => (BIF_DIRECT, i64::from(key)),
             Self::Propagate(frame) => (PROPAGATE, i64::from(frame)),
         }
     }
@@ -139,6 +142,10 @@ impl Tail {
             Self::Prim(nargs) => {
                 e.mov_imm(A64_REGS.args[2], nargs);
                 NativeThunk::Prim
+            }
+            Self::BifDirect(key) => {
+                e.mov_imm(A64_REGS.args[1], u64::from(key));
+                NativeThunk::CallBifDirect
             }
             Self::Propagate(frame) => {
                 e.mov_imm(A64_REGS.rets[0], TERM_THE_NON_VALUE);
@@ -183,7 +190,7 @@ pub(in crate::encode) fn emit_propagate(
     ops.len()
 }
 
-pub(in crate::encode) fn cold_prim_site(ops: &[MachOp]) -> Option<(u32, u64, u32)> {
+pub(in crate::encode) fn prim_site(ops: &[MachOp]) -> Option<(u32, u64, u32)> {
     match ops {
         [
             MachOp::MovRR { dst: ctx, src },
@@ -198,7 +205,7 @@ pub(in crate::encode) fn cold_prim_site(ops: &[MachOp]) -> Option<(u32, u64, u32
     }
 }
 
-pub(in crate::encode) fn emit_cold_prim(
+pub(in crate::encode) fn emit_prim(
     e: &mut A64Emitter,
     relocs: &mut Vec<Relocation>,
     pcs: &mut [u32],
@@ -263,6 +270,16 @@ fn site(ops: &[MachOp]) -> Option<Site> {
                 consumed: 3,
             });
         }
+        [MachOp::MovRI { dst, imm }, MachOp::CallFunc { func, safepoint }, ..]
+            if *dst == A64_REGS.args[1] && *func == NativeThunk::CallBifDirect.func_id() =>
+        {
+            return Some(Site {
+                tail: Tail::BifDirect(u32::try_from(*imm).ok()?),
+                reason: None,
+                safepoint: *safepoint,
+                consumed: 3,
+            });
+        }
         [MachOp::MovRI { dst, imm }, MachOp::CallRt {
             sym: RtSym::BifCmp,
             safepoint,
@@ -312,9 +329,8 @@ pub(in crate::encode) fn emit(
 ) -> usize {
     let (saves, count) = Saves::take(ops);
     let Some(site) = site(&ops[count..]) else { return 0 };
-    // Raise also occurs as the complete entry block of a function. Keep
-    // frame-save outlining to the selector's explicit runtime slow paths.
-    if count != 0 && matches!(site.tail, Tail::Raise(_)) {
+    // Only outline frame saves around the explicit runtime slow paths.
+    if count != 0 && matches!(site.tail, Tail::Raise(_) | Tail::BifDirect(_)) {
         return 0;
     }
     if let Some(reason) = site.reason {
@@ -336,7 +352,7 @@ fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, Compile
         }
         let (marker, suffix) = r.symbol.rsplit_once('.').unwrap_or((&r.symbol, ""));
         let (marker, suffix) = match r.symbol.as_str() {
-            RAISE | YIELD | GC_ALLOC | BIF_CMP | GROW_STACK | PRIM | PROPAGATE => (r.symbol.as_str(), ""),
+            RAISE | YIELD | GC_ALLOC | BIF_CMP | GROW_STACK | PRIM | BIF_DIRECT | PROPAGATE => (r.symbol.as_str(), ""),
             _ => (marker, suffix),
         };
         let tail = match marker {
@@ -346,6 +362,7 @@ fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, Compile
             BIF_CMP => Tail::BifCmp(r.addend as u64),
             GROW_STACK => Tail::GrowStack(r.addend as u32),
             PRIM => Tail::Prim(r.addend as u64),
+            BIF_DIRECT => Tail::BifDirect(r.addend as u32),
             PROPAGATE => Tail::Propagate(r.addend as u32),
             _ => return true,
         };
@@ -360,7 +377,7 @@ fn take_sites(relocs: &mut Vec<Relocation>) -> Result<Vec<(Setup, u32)>, Compile
         valid &= r.kind == RelocKind::AArch64Call26;
         valid &= !matches!(tail, Tail::Yield) || r.addend == 0;
         valid &= !matches!(tail, Tail::BifCmp(_)) || (0..=1).contains(&r.addend);
-        valid &= !matches!(tail, Tail::GrowStack(_) | Tail::Propagate(_))
+        valid &= !matches!(tail, Tail::GrowStack(_) | Tail::Propagate(_) | Tail::BifDirect(_))
             || (u32::try_from(r.addend).is_ok() && saves.0 == 0);
         valid &= !matches!(tail, Tail::Prim(_)) || saves.0 == 0;
         valid &= !matches!(tail, Tail::Raise(_)) || saves.0 == 0;
@@ -449,6 +466,35 @@ mod tests {
     }
 
     #[test]
+    fn direct_bif_key_and_link_register_use_one_stub() {
+        let mut e = A64Emitter::new();
+        let mut relocs = Vec::new();
+        let mut pcs = [u32::MAX; 2];
+        for safepoint in 0..2 {
+            let ops = [
+                MachOp::MovRR { dst: A64_REGS.args[0], src: A64_REGS.ctx },
+                MachOp::MovRI { dst: A64_REGS.args[1], imm: 0x1234_abcd },
+                MachOp::CallFunc { func: NativeThunk::CallBifDirect.func_id(), safepoint },
+            ];
+            assert_eq!(emit(&mut e, &mut relocs, &mut pcs, &ops), 3);
+        }
+        let mut fixups = Vec::new();
+        let mut layouts = Vec::new();
+        resolve(&mut e, &mut relocs, &mut fixups, &mut layouts).unwrap();
+        assert_eq!(pcs, [4, 8]);
+        assert_eq!(fixups.iter().map(|f| (f.pos, f.func)).collect::<Vec<_>>(), [(0, 0), (4, 0)]);
+        assert_eq!(layouts.len(), 1);
+        let start = layouts[0].start;
+        let mut key = A64Emitter::new();
+        key.mov_imm(A64_REGS.args[1], 0x1234_abcd);
+        assert_eq!(e.read(start), mov_reg(A64_REGS.args[0], A64_REGS.ctx));
+        assert_eq!(&e.buf[(start + 4) as usize..(start + 12) as usize], &key.buf);
+        assert_eq!(e.read(start + 12), b(0));
+        assert_eq!(relocs.len(), 1);
+        assert_eq!(relocs[0].symbol, "beamrt_call_bif_direct");
+    }
+
+    #[test]
     fn shared_growth_keeps_the_incoming_link_and_arguments() {
         let mut e = A64Emitter::new();
         let mut relocs = Vec::new();
@@ -490,9 +536,9 @@ mod tests {
                 MachOp::MovRI { dst: A64_REGS.args[2], imm: 2 },
                 MachOp::CallRt { sym: RtSym::Prim, safepoint },
             ];
-            assert_eq!(cold_prim_site(&ops), Some((local, 2, safepoint)));
+            assert_eq!(prim_site(&ops), Some((local, 2, safepoint)));
             e.mov_imm(A64_REGS.args[1], u64::from(local));
-            emit_cold_prim(&mut e, &mut relocs, &mut pcs, 2, safepoint);
+            emit_prim(&mut e, &mut relocs, &mut pcs, 2, safepoint);
         }
         assert_eq!(pcs, [8, 16]);
         resolve(&mut e, &mut relocs, &mut fixups, &mut layouts).unwrap();
