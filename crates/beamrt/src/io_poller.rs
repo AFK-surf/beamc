@@ -225,7 +225,7 @@ impl Poller {
         let old = previous.map_or(0, Entry::mask);
         #[cfg(target_os = "linux")]
         let was_registered = previous.is_some_and(|entry| entry.registered);
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "openbsd"))]
         let previous_token = previous.map_or(0, |entry| entry.token);
         let new = Interest::ALL
             .into_iter()
@@ -241,7 +241,7 @@ impl Poller {
         let update = platform::update(self.queue.as_raw_fd(), fd, old, new, token);
         // Multiple kqueue filters can be installed by the same syscall.
         // A rejected filter does not roll back its successful siblings.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "openbsd"))]
         if update.is_err() {
             let _ = platform::update(self.queue.as_raw_fd(), fd, new, old, previous_token);
         }
@@ -365,7 +365,7 @@ impl Poller {
             if before != 0 {
                 state.active_entries -= 1;
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "openbsd"))]
             if updated.is_err() && remaining != 0 {
                 let _ = platform::update(self.queue.as_raw_fd(), fd, remaining, 0, token);
             }
@@ -521,7 +521,7 @@ mod platform {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "openbsd"))]
 mod platform {
     use super::*;
 

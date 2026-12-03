@@ -22,7 +22,7 @@ pub(crate) struct SocketFd {
 
 impl SocketFd {
     pub(crate) fn open(domain: i32, kind: i32, protocol: i32) -> io::Result<Self> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "openbsd"))]
         let kind = kind | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC;
         Self::from_new_fd(cv_int(unsafe { libc::socket(domain, kind, protocol) })?)
     }
@@ -84,7 +84,7 @@ impl SocketFd {
 
     pub(crate) fn accept(&self) -> io::Result<Self> {
         let call = || unsafe {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "openbsd"))]
             return libc::accept4(
                 self.as_raw_fd(),
                 std::ptr::null_mut(),
@@ -121,7 +121,7 @@ impl SocketFd {
     }
 
     pub(crate) fn send(&self, data: &[u8], flags: i32, to: Option<&Address>) -> io::Result<usize> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "openbsd"))]
         let flags = flags | libc::MSG_NOSIGNAL;
         let raw = to.map(Address::encode).transpose()?;
         cv_size(|| unsafe {
@@ -436,7 +436,7 @@ impl Address {
                 a.sin_family = libc::AF_INET as libc::sa_family_t;
                 a.sin_port = addr.port().to_be();
                 a.sin_addr.s_addr = u32::from_ne_bytes(addr.ip().octets());
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "openbsd"))]
                 {
                     a.sin_len = size_of::<libc::sockaddr_in>() as u8;
                 }
@@ -449,7 +449,7 @@ impl Address {
                 a.sin6_flowinfo = addr.flowinfo().to_be();
                 a.sin6_scope_id = addr.scope_id();
                 a.sin6_addr.s6_addr = addr.ip().octets();
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "openbsd"))]
                 {
                     a.sin6_len = size_of::<libc::sockaddr_in6>() as u8;
                 }
@@ -467,7 +467,7 @@ impl Address {
                 }
                 a.sun_family = libc::AF_UNIX as libc::sa_family_t;
                 let len = offset_of!(libc::sockaddr_un, sun_path) + count;
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "openbsd"))]
                 {
                     a.sun_len = len as u8;
                 }

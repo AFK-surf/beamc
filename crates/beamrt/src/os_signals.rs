@@ -22,7 +22,7 @@ const SIGNALS: &[(&str, i32)] = &[
     ("sigtstp", libc::SIGTSTP),
     ("sigcont", libc::SIGCONT),
     ("sigwinch", libc::SIGWINCH),
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "openbsd"))]
     ("siginfo", libc::SIGINFO),
 ];
 
@@ -38,6 +38,11 @@ unsafe fn errno() -> *mut i32 {
 #[cfg(target_os = "macos")]
 unsafe fn errno() -> *mut i32 {
     libc::__error()
+}
+
+#[cfg(target_os = "openbsd")]
+unsafe fn errno() -> *mut i32 {
+    libc::__errno()
 }
 
 extern "C" fn handle(signum: i32) {

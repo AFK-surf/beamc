@@ -24,34 +24,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 mod sys {
-    #[repr(C)]
-    pub struct PollFd {
-        pub fd: i32,
-        pub events: i16,
-        pub revents: i16,
-    }
-    #[cfg(target_os = "linux")]
-    pub type Nfds = u64;
-    #[cfg(target_os = "macos")]
-    pub type Nfds = u32;
-    pub const SIGPIPE: i32 = 13;
-    pub const SIG_IGN: usize = 1;
-    extern "C" {
-        pub fn signal(sig: i32, handler: usize) -> usize;
-        pub fn poll(fds: *mut PollFd, n: Nfds, timeout: i32) -> i32;
-        pub fn read(fd: i32, buf: *mut core::ffi::c_void, n: usize) -> isize;
-        pub fn write(fd: i32, buf: *const core::ffi::c_void, n: usize) -> isize;
-        pub fn fcntl(fd: i32, cmd: i32, ...) -> i32;
-    }
-    #[cfg(target_os = "linux")]
-    pub const EINTR: i32 = 4;
-    #[cfg(target_os = "macos")]
-    pub const EINTR: i32 = 4;
-    #[cfg(target_os = "linux")]
-    pub const EAGAIN: i32 = 11;
-    #[cfg(target_os = "macos")]
-    pub const EAGAIN: i32 = 35;
-    pub const POLLOUT_ONLY: i16 = POLLOUT;
+    use libc::{fcntl, F_GETFL, F_SETFL, O_NONBLOCK};
+    pub use libc::{
+        nfds_t, poll, pollfd, read, signal, write, EAGAIN, EINTR, POLLIN, POLLOUT, SIGPIPE, SIG_IGN,
+    };
 
     /// Writes all of `data` to `fd` (blocking; retries `EINTR`, waits out `EAGAIN` with
     /// poll(2) in case the descriptor was left non-blocking by someone else).
@@ -67,9 +43,9 @@ mod sys {
                 continue;
             }
             if w < 0 && e == EAGAIN {
-                let mut p = PollFd {
+                let mut p = pollfd {
                     fd,
-                    events: POLLOUT_ONLY,
+                    events: POLLOUT,
                     revents: 0,
                 };
                 unsafe { poll(&mut p, 1, 100) };
@@ -79,15 +55,6 @@ mod sys {
         }
         Ok(())
     }
-    pub const POLLIN: i16 = 0x1;
-    pub const POLLOUT: i16 = 0x4;
-    pub const F_GETFL: i32 = 3;
-    pub const F_SETFL: i32 = 4;
-    #[cfg(target_os = "linux")]
-    pub const O_NONBLOCK: i32 = 0o4000;
-    #[cfg(target_os = "macos")]
-    pub const O_NONBLOCK: i32 = 0x4;
-
     pub fn set_nonblocking(fd: i32) {
         unsafe {
             let fl = fcntl(fd, F_GETFL);
@@ -671,7 +638,7 @@ fn fd_reader(pt: &Arc<Port>, fd: i32) {
             match std::io::Error::last_os_error().raw_os_error() {
                 Some(sys::EINTR) => continue,
                 Some(sys::EAGAIN) => {
-                    let mut pf = sys::PollFd {
+                    let mut pf = sys::pollfd {
                         fd,
                         events: sys::POLLIN,
                         revents: 0,
@@ -1253,7 +1220,7 @@ fn io_loop(wake_r: PipeReader) {
             .filter(|port| port.inet.is_none())
             .cloned()
             .collect();
-        let mut fds = vec![sys::PollFd {
+        let mut fds = vec![sys::pollfd {
             fd: wake_r.as_raw_fd(),
             events: sys::POLLIN,
             revents: 0,
@@ -1264,7 +1231,7 @@ fn io_loop(wake_r: PipeReader) {
             let st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(r) = &st.stdout {
                 if !st.got_eof {
-                    fds.push(sys::PollFd {
+                    fds.push(sys::pollfd {
                         fd: r.as_raw_fd(),
                         events: sys::POLLIN,
                         revents: 0,
@@ -1274,7 +1241,7 @@ fn io_loop(wake_r: PipeReader) {
             }
             if let Some(w) = &st.stdin {
                 if !st.out.is_empty() {
-                    fds.push(sys::PollFd {
+                    fds.push(sys::pollfd {
                         fd: w.as_raw_fd(),
                         events: sys::POLLOUT,
                         revents: 0,
@@ -1292,7 +1259,7 @@ fn io_loop(wake_r: PipeReader) {
             .unwrap_or_else(|e| e.into_inner())
             .is_empty();
         let timeout = if pending_exit || zombies { 5 } else { 1000 };
-        let n = unsafe { sys::poll(fds.as_mut_ptr(), fds.len() as sys::Nfds, timeout) };
+        let n = unsafe { sys::poll(fds.as_mut_ptr(), fds.len() as sys::nfds_t, timeout) };
         if n > 0 && fds[0].revents != 0 {
             while unsafe { sys::read(wake_r.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) } > 0 {
             }

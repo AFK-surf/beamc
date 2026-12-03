@@ -12,6 +12,7 @@ path = "src/main.rs"
 beamc-core = { path = "../beamc-core" }
 beamc-oracle = { path = "../beamc-oracle" }
 flate2 = "1"
+[target.'cfg(not(target_os = "openbsd"))'.dependencies]
 mimalloc = { version = "0.1", default-features = false }
 
 [dev-dependencies]

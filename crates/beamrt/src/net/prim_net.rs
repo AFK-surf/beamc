@@ -134,9 +134,9 @@ fn getnameinfo(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
             addr.ptr(),
             addr.len,
             host.as_mut_ptr().cast(),
-            host.len() as libc::socklen_t,
+            host.len() as _,
             service.as_mut_ptr().cast(),
-            service.len() as libc::socklen_t,
+            service.len() as _,
             flags,
         )
     };
@@ -216,6 +216,7 @@ fn getifaddrs(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
         (libc::IFF_DEBUG, "debug"),
         (libc::IFF_LOOPBACK, "loopback"),
         (libc::IFF_POINTOPOINT, "pointopoint"),
+        #[cfg(not(target_os = "openbsd"))]
         (libc::IFF_NOTRAILERS, "notrailers"),
         (libc::IFF_RUNNING, "running"),
         (libc::IFF_NOARP, "noarp"),
@@ -250,7 +251,7 @@ fn getifaddrs(env: &mut ErlNifEnv, a: &[Term]) -> NifResult {
         }
         #[cfg(target_os = "linux")]
         let dst = ifa.ifa_ifu;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "openbsd"))]
         let dst = ifa.ifa_dstaddr;
         if let Some(a) = if_address(env, dst) {
             if ifa.ifa_flags & libc::IFF_POINTOPOINT as u32 != 0 {

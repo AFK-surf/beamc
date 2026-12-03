@@ -1392,22 +1392,15 @@ pub fn statistics(p: &mut Process, x: &[Eterm]) -> BifResult {
 }
 
 fn process_cpu_ms() -> i64 {
-    #[repr(C)]
-    struct Timespec {
-        sec: i64,
-        nsec: i64,
-    }
-    extern "C" {
-        fn clock_gettime(clk: i32, ts: *mut Timespec) -> i32;
-    }
-    // CLOCK_PROCESS_CPUTIME_ID: 2 on Linux, 12 on Darwin.
-    let clk = if cfg!(target_os = "macos") { 12 } else { 2 };
-    let mut ts = Timespec { sec: 0, nsec: 0 };
-    // SAFETY: `clock_gettime` fills the `timespec`.
-    if unsafe { clock_gettime(clk, &mut ts) } != 0 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: the out-pointer refers to a writable timespec.
+    if unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut ts) } != 0 {
         return 0;
     }
-    ts.sec * 1000 + ts.nsec / 1_000_000
+    ts.tv_sec * 1000 + ts.tv_nsec / 1_000_000
 }
 
 static BACKTRACE_DEPTH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(8);
