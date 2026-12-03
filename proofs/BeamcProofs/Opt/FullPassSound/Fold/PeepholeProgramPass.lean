@@ -175,6 +175,21 @@ private def PeepholePrimitiveAt (linked : LinkedPeephole run coordinates source 
     CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
       instruction linked.original.link = some (.prim primitive)
 
+private def RetainedPrimitiveAt (linked : LinkedPeephole run coordinates source target external)
+    (s : State World) : Prop :=
+  ∃ (row : U32) (block : ssa.SsaBlock) (column : Nat) (instruction staged : ssa.SsaInstr) (primitive : PrimBlock),
+    s.currentModule = run.original.mod_atom.val ∧
+    run.original.blocks.val[row.val]? = some block ∧ block.instrs.val[column]? = some instruction ∧
+    s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column ∧
+    CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
+      instruction linked.original.link = some (.prim primitive) ∧
+    (coordinates.chunks row.val)[column]? = some [staged] ∧
+    ∀ {cursor after : PeepholeRowState},
+      opt.fold.peephole_instr cursor.fn cursor.facts fi input.literals.deref instruction
+        cursor.origins cursor.output = ok (after.fn, after.facts, after.origins, after.output) →
+      after.output.val = cursor.output.val ++ [staged] →
+      opt.ir.instr_subst_uses instruction cursor.origins.subst.deref = ok staged
+
 private theorem PeepholeAlignedStep.classify {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} {t s : State World} (aligned : PeepholeAlignedStep linked runtime t s)
     (rowsFit : run.original.blocks.val.length < 2 ^ 32) :
@@ -476,8 +491,10 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
   arithmeticReads : ∀ {t s count}, PairedPeephole linked runtime s t →
     ∀ code : ArithmeticPrefixCode run coordinates s count, ArithmeticPrefixReads linked runtime t code
   aliasDominance : AliasDefinitionsDominate linked.original (replacementId run.resolved)
-  primitive : ∀ {t s}, PeepholeAlignedStep linked runtime t s → ProgramReachable runtime target t →
-    PeepholePrimitiveAt linked s →
+  aliasTypes : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
+    run.updated.val_types.val[(replacementId run.resolved id).val]?
+  rewrittenPrimitive : ∀ {t s}, PeepholeAlignedStep linked runtime t s → ProgramReachable runtime target t →
+    PeepholePrimitiveAt linked s → ¬ RetainedPrimitiveAt linked s →
     MatchedMachineResult (fun next compared =>
       ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
       (step runtime source s) (step runtime target t)
@@ -648,6 +665,39 @@ private theorem PeepholeReplay.aligned_matches {linked : LinkedPeephole run coor
         exact paired.replay_unchanged_nonlocal active outside read isLocal replay.rowsFit
           (run.entry_alias_fixed linked.original.entryRead replay.verified replay.codeFit replay.tableFit replay.tableWithin)
 
+private theorem PeepholeReplay.primitive_matches {linked : LinkedPeephole run coordinates source target external}
+    {runtime : Runtime World} (replay : PeepholeReplay linked runtime) {t s : State World}
+    (aligned : PeepholeAlignedStep linked runtime t s) (reaches : ProgramReachable runtime target t)
+    (primitive : PeepholePrimitiveAt linked s) :
+    MatchedMachineResult (fun next compared =>
+      ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
+      (step runtime source s) (step runtime target t) := by
+  classical
+  by_cases retained : RetainedPrimitiveAt linked s
+  swap
+  · exact replay.rewrittenPrimitive aligned reaches primitive retained
+  obtain ⟨row, block, column, instruction, staged, body, inModule, rowAt, instructionAt, pc, lowered, piece, kept⟩ := retained
+  obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+  have countAt : count = 0 := by
+    rcases boundary with ⟨_, _, noPrefix⟩ | ⟨otherRow, otherBlock, otherColumn, _, otherAt, otherPc, inside, ready⟩
+    · exact noPrefix
+    · let current : Licm.SourcePoint run.original :=
+        ⟨row, block, rowAt, column, (List.getElem?_eq_some_iff.mp instructionAt).1.le⟩
+      let other : Licm.SourcePoint run.original := ⟨otherRow, otherBlock, otherAt, otherColumn, inside⟩
+      have equal : current = other := Licm.SourcePoint.pc_injective (pc.symm.trans otherPc)
+      have rowEqual : row = otherRow := congrArg Licm.SourcePoint.row equal
+      have columnEqual : column = otherColumn := congrArg Licm.SourcePoint.column equal
+      subst otherRow otherColumn
+      rcases ready with ⟨_, rfl⟩ | ⟨head, tail, chunk, countAt⟩
+      · rfl
+      · have same := List.cons.inj (Option.some.inj (chunk.symm.trans piece))
+        exact countAt.trans (congrArg List.length same.2)
+  subst count
+  cases ranPrefix
+  exact paired.replay_retained_primitive inModule rowAt instructionAt pc lowered piece kept
+    (reference_type_reads_bounded rowAt instructionAt replay.verified replay.codeFit) replay.aliasTypes
+    replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit replay.fixedAliases replay.aliasDominance
+
 private theorem peephole_matched_done {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} {t s : State World} {trace : Trace} {exit : Final}
     (matched : MatchedMachineResult (fun next compared =>
@@ -739,7 +789,7 @@ noncomputable def PeepholeReplay.simulation {linked : LinkedPeephole run coordin
       · obtain ⟨resumed, sourceStep, paired⟩ := ready.matched_next (replay.aligned_matches ready matched) after
         refine ⟨1, trace, resumed, by decide, ?_, paired, rfl⟩
         simpa only [List.append_nil] using Segment.cons sourceStep (Segment.nil _)
-      · obtain ⟨resumed, sourceStep, paired⟩ := ready.matched_next (replay.primitive ready reached primitive) after
+      · obtain ⟨resumed, sourceStep, paired⟩ := ready.matched_next (replay.primitive_matches ready reached primitive) after
         refine ⟨1, trace, resumed, by decide, ?_, paired, rfl⟩
         simpa only [List.append_nil] using Segment.cons sourceStep (Segment.nil _)
     obtain ⟨count, earlier, s', positive, segment, pair, same⟩ := continuation
@@ -752,7 +802,7 @@ noncomputable def PeepholeReplay.simulation {linked : LinkedPeephole run coordin
       cases targetStep.symm.trans done
     · have finish := peephole_matched_done (replay.aligned_matches ready matched) done
       exact ⟨skipped, [], trace, atChunk, prefixPath, finish, by simp⟩
-    · have finish := peephole_matched_done (replay.primitive ready reached primitive) done
+    · have finish := peephole_matched_done (replay.primitive_matches ready reached primitive) done
       exact ⟨skipped, [], trace, atChunk, prefixPath, finish, by simp⟩
   · intro t s t' trace ready after
     exact (Licm.reference_step_unblocked linked.targetTranslation ready.1 after).elim

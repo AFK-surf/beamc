@@ -8,9 +8,78 @@ namespace BeamcProofs.Opt.FullPassSound.Fold
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
-open BeamcProofs.Ssa (bind_eq_ok push_ok)
+open BeamcProofs.Ssa (bind_eq_ok push_ok vidx_ok)
 open Spec FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (blockPc instr term)
+
+theorem reference_type_reads_bounded {f : ssa.SsaFunction} {row : U32} {column : Nat}
+    {block : ssa.SsaBlock} {instruction : ssa.SsaInstr}
+    (rowAt : f.blocks.val[row.val]? = some block)
+    (instructionAt : block.instrs.val[column]? = some instruction)
+    (verified : ssa.verify.verify_code f = ok 0#u8)
+    (codeFit : instructionCount f.blocks.val < 2 ^ 32) :
+    ∀ id ∈ referenceTypeReads instruction, id.val < f.val_types.val.length := by
+  have destination := Licm.verified_destination_bounds verified codeFit
+    (List.mem_of_getElem? rowAt) (List.mem_of_getElem? instructionAt)
+  obtain ⟨graph, definitions, built, checks⟩ := BeamcProofs.Ssa.verify_code_def_before_use f verified
+  obtain ⟨_, _, _, _, _, _, numbered, collected, _, _, _, verifierChecks⟩ :=
+    BeamcProofs.Ssa.verify_dom_checks f verified
+  have bounded := (collect_defs_layout (verifier_definition_nodes_fit numbered codeFit) collected).2
+  have atRow := (List.getElem?_eq_some_iff.mp rowAt).1
+  let rowIndex : Usize := UScalar.cast .Usize row
+  have rowIndexAt : rowIndex.val = row.val := BeamcProofs.Ssa.cast_usize row
+  have rowIndexIn : rowIndex.val < f.blocks.val.length := rowIndexAt.symm ▸ atRow
+  have blockAt : f.blocks.val[rowIndex.val] = block :=
+    (List.getElem?_eq_some_iff.mp (rowIndexAt.symm ▸ rowAt : f.blocks.val[rowIndex.val]? = some block)).2
+  have capacity := block.instrs.slice.property
+  have inside := (List.getElem?_eq_some_iff.mp instructionAt).1
+  let index : Usize := UScalar.ofNatCore column (by scalar_tac)
+  have indexAt : index.val = column := UScalar.ofNatCore_val_eq ..
+  have storedInside : index.val < f.blocks.val[rowIndex.val].instrs.val.length := by
+    rwa [blockAt, indexAt]
+  obtain ⟨operands, _, _, _, read, _, _, _, _⟩ := (verifierChecks rowIndex rowIndexIn).2 index storedInside
+  have loaded : f.blocks.val[rowIndex.val].instrs.val[index.val] = instruction := by
+    apply Option.some.inj
+    simpa only [blockAt, indexAt, List.getElem?_eq_getElem inside] using instructionAt
+  have computed : ssa.verify.instr_uses instruction (alloc.vec.Vec.new ssa.ValId) = ok operands :=
+    loaded ▸ read
+  have values := verifierInstructionUses_eq computed
+  have operand (id : ssa.ValId) (readId : id ∈ verifierInstructionUses instruction) :
+      id.val < f.val_types.val.length := by
+    obtain ⟨_, _, _, _, _, _, comesBefore⟩ :=
+      (checks rowIndex rowIndexIn).2 index storedInside id operands read (values.symm ▸ readId)
+    obtain ⟨_, _, site, _⟩ := comesBefore
+    apply bounded
+    cases site with
+    | parameter row block found _ atParam _ =>
+      obtain ⟨value, present, equal⟩ := atParam
+      have same : value = id := UScalar.eq_of_val_eq equal
+      change alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks row = ok block at found
+      obtain ⟨inside, actual⟩ := vidx_ok _ _ _ found
+      have inFunction : block ∈ f.blocks.val := actual ▸ List.getElem_mem inside
+      exact List.mem_flatMap.mpr ⟨block, inFunction, List.mem_append_left _ (same ▸ present)⟩
+    | destination row index block opcode _ _ destinations found instruction _ _ result atDest _ =>
+      obtain ⟨value, present, equal⟩ := atDest
+      have same : value = id := UScalar.eq_of_val_eq equal
+      change alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
+        f.blocks row = ok block at found
+      change alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
+        block.instrs index = ok opcode at instruction
+      obtain ⟨inside, actual⟩ := vidx_ok _ _ _ found
+      obtain ⟨codeInside, codeActual⟩ := vidx_ok _ _ _ instruction
+      have inFunction : block ∈ f.blocks.val := actual ▸ List.getElem_mem inside
+      have inBlock : opcode ∈ block.instrs.val := codeActual ▸ List.getElem_mem codeInside
+      rw [← verifierDestinations_eq result, same] at present
+      exact List.mem_flatMap.mpr ⟨block, inFunction, List.mem_append_right _
+        (List.mem_flatMap.mpr ⟨opcode, inBlock, present⟩)⟩
+  intro id reads
+  suffices id ∈ verifierDestinations instruction ∨ id ∈ verifierInstructionUses instruction from
+    this.elim (destination id) (operand id)
+  cases instruction <;>
+    simp only [referenceTypeReads, verifierInstructionUses, verifierDestinations, List.mem_cons,
+      List.not_mem_nil, or_false] at reads ⊢
+  all_goals first | exact .inl reads | exact reads
 
 variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts.Facts}
   {run : PeepholeExecution input output fi initial final}
@@ -65,6 +134,58 @@ private theorem paired_exit_direction (coordinates : PeepholeCoordinates run)
   rw [targetPc, moduleAt, position, destAt]
   exact coordinates.jump_direction rowAt targetAt inside
 
+private theorem paired_prim_effects {layout : PcLayout} {omitted : Nat → Bool}
+    {masks : List (Nat → Bool)} {s t after next : State World} {trace : Trace}
+    (same : StateAgreement layout omitted masks s t) (runtime : Runtime World) (body : PrimBlock)
+    (rewrite : Operand → Operand)
+    (sourceHandlers : NoReferenceHandlers s) (targetHandlers : NoReferenceHandlers t)
+    (reads : ∀ arg ∈ body.args, (rewrite arg).read t.frame.regs = arg.read s.frame.regs)
+    (ran : execPrim runtime s body = .next trace after)
+    (ranTarget : execPrim runtime t
+      { body with args := body.args.map rewrite, failBlock := body.failBlock.map (layout s.currentModule) } =
+        .next trace next) :
+    ∃ writes, (after.frame.point.pc, writes) ∈ primitiveSuccessors s.frame.point.pc [] body ∧
+      RegisterEffect s.frame.regs after.frame.regs writes ∧ RegisterEffect t.frame.regs next.frame.regs writes ∧
+      s.stack = after.stack ∧ s.currentModule = after.currentModule ∧ next.stack = t.stack := by
+  let rewritten := { body with args := body.args.map rewrite, failBlock := body.failBlock.map (layout s.currentModule) }
+  have first := local_primitive runtime s sourceHandlers body
+  have second := local_primitive runtime t targetHandlers rewritten
+  rw [ran] at first
+  have ranTarget' : execPrim runtime t rewritten = .next trace next := ranTarget
+  rw [ranTarget'] at second
+  cases read : body.args.mapM (Operand.read s.frame.regs) with
+  | none => simp [execPrim, read] at ran
+  | some values =>
+    have rewrittenReads : rewritten.args.mapM (Operand.read t.frame.regs) = some values :=
+      (mapM_read_agreement body.args reads).trans read
+    have evaluate (arguments : List FullVal) :
+        rewritten.op.eval runtime t.currentModule t.process arguments =
+          body.op.eval runtime s.currentModule s.process arguments := by
+      change body.op.eval runtime _ _ _ = _
+      rw [same.moduleAtom, same.process]
+    cases evaluated : body.op.eval runtime s.currentModule s.process values with
+    | malformed => simp [execPrim, read, evaluated] at ran
+    | values results process events =>
+      obtain ⟨pc, written⟩ := execPrim_success_effect runtime s body read evaluated ran
+      have targetWrites := (execPrim_success_effect runtime t rewritten rewrittenReads
+        ((evaluate values).trans evaluated) ranTarget').2
+      exact ⟨body.replacements, by simp [primitiveSuccessors, pc], written, targetWrites,
+        first.1, first.2, second.1.symm⟩
+    | failed exception process events =>
+      cases failure : body.failBlock with
+      | none =>
+        have raises : ({s with process} : State World).raise exception = .done [.evExit exception] (.exited exception) :=
+          unwind_empty_handlers process exception sourceHandlers.1 sourceHandlers.2
+        simp [execPrim, read, evaluated, failure, raises, TracedStep.prepend] at ran
+      | some failedAt =>
+        obtain ⟨pc, written⟩ := execPrim_sideExit_effect runtime s body read evaluated failure ran
+        have targetFailure : rewritten.failBlock = some (layout s.currentModule failedAt) := by
+          simp [rewritten, failure]
+        have targetWrites := (execPrim_sideExit_effect runtime t rewritten rewrittenReads
+          ((evaluate values).trans evaluated) targetFailure ranTarget').2
+        exact ⟨[], by simp [primitiveSuccessors, pc, failure], written, targetWrites,
+          first.1, first.2, second.1.symm⟩
+
 /-- A one-instruction retained chunk performs the original primitive,
 with relocated failure entry and the reads selected by the actual
 scan and final substitution. -/
@@ -90,7 +211,12 @@ theorem LinkedPeephole.retained_primitive_steps
     (same : StateAgreement coordinates.layout omitted masks s t)
     (scope : ScopedRegisterAgreement linked.original (replacementId run.resolved) s.frame.point.pc s.frame.regs t.frame.regs)
     (aliases : SnapshotResolves run.resolved (some snapshot)) :
-    StepAgreement coordinates.layout omitted masks (step runtime source s) (step runtime target t) := by
+    StepAgreement coordinates.layout omitted masks (step runtime source s) (step runtime target t) ∧
+    ∀ {trace : Trace} {after next : State World},
+      step runtime source s = .next trace after → step runtime target t = .next trace next →
+      ∃ writes, (after.frame.point.pc, writes) ∈ primitiveSuccessors s.frame.point.pc [] original ∧
+        RegisterEffect s.frame.regs after.frame.regs writes ∧ RegisterEffect t.frame.regs next.frame.regs writes ∧
+        s.stack = after.stack ∧ s.currentModule = after.currentModule ∧ next.stack = t.stack := by
   obtain ⟨actual, loaded, moved⟩ := linked.retained_instruction rowAt instructionAt piece scan types typedAliases aliases
   obtain ⟨old, atOld, compiled⟩ := linked.original.instruction_at rowAt instructionAt
   have exactOld := Option.some.inj (compiled.symm.trans lowered)
@@ -108,14 +234,17 @@ theorem LinkedPeephole.retained_primitive_steps
   rw [step, step, current, atPc, loaded, same.moduleAtom, targetPc, current, atPc, moved]
   rw [← current]
   simp only [exec, rewriteBlock]
-  refine same.prim runtime original _ absent.1 targetAbsent.1 absent.2 targetAbsent.2 next ?_ ?_
+  let rewrite := selectedOperandRewrite linked.original.entry.params.val run.resolved (some snapshot)
+  have reads (arg : Operand) (belongs : arg ∈ original.args) :
+      (rewrite arg).read t.frame.regs = arg.read s.frame.regs :=
+    scope.instruction_reads aliases verified fits edgesFit rowAt instructionAt atPc lowered belongs
+  refine ⟨same.prim runtime original rewrite absent.1 targetAbsent.1 absent.2 targetAbsent.2 next ?_ reads, ?_⟩
   · intro pc exit
     obtain ⟨destination, bound, address⟩ := reference_failure_is_entry lowered exit
     exact paired_exit_direction coordinates rowAt (List.getElem?_eq_some_iff.mp instructionAt).1.le
       same current atPc ⟨destination, _, List.getElem?_eq_getElem bound, address⟩
-  · intro arg belongs
-    exact scope.instruction_reads aliases
-      verified fits edgesFit rowAt instructionAt atPc lowered belongs
+  · rw [← atPc]
+    exact paired_prim_effects same runtime original rewrite absent targetAbsent reads
 
 /-- Both PCs load the same reduction check and the scan emits one instruction. -/
 theorem LinkedPeephole.retained_reductions_code

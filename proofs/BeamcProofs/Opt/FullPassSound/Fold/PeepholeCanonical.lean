@@ -2,6 +2,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.PeepholeNonlocal
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeEmptyChunks
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeScopedWrite
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeRpo
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeAliasDominance
 import BeamcProofs.Opt.FullPassSound.Licm.CallPositions
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -703,6 +704,112 @@ theorem PairedPeephole.replay_branch
         separate ran arm id (pointAt ▸ available) valid moved)
     exact PairedPeephole.take_local active reachable callers (scopedStep_next.mpr ⟨ran, localPoint, sourceStack, moduleSame⟩)
       targetStack agreed (fun _ => scope)
+  · intro trace after next blocked _ _
+    exact (Licm.reference_step_unblocked linked.sourceTranslation reachable blocked).elim
+
+/-- A retained primitive with one emitted instruction uses the verified
+source destinations on success and writes nothing on its failure edge. -/
+theorem PairedPeephole.replay_retained_primitive
+    {linked : LinkedPeephole run coordinates source target external} {before compared : State World}
+    (paired : PairedPeephole linked runtime before compared)
+    {row : U32} {column : Nat} {block : ssa.SsaBlock} {instruction staged : ssa.SsaInstr}
+    {primitive : PrimBlock}
+    (moduleAt : before.currentModule = run.original.mod_atom.val)
+    (rowAt : run.original.blocks.val[row.val]? = some block)
+    (instructionAt : block.instrs.val[column]? = some instruction)
+    (pc : before.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + column)
+    (lowered : CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
+      instruction linked.original.link = some (.prim primitive))
+    (piece : (coordinates.chunks row.val)[column]? = some [staged])
+    (kept : ∀ {cursor after : PeepholeRowState},
+      opt.fold.peephole_instr cursor.fn cursor.facts fi input.literals.deref instruction
+        cursor.origins cursor.output = ok (after.fn, after.facts, after.origins, after.output) →
+      after.output.val = cursor.output.val ++ [staged] →
+      opt.ir.instr_subst_uses instruction cursor.origins.subst.deref = ok staged)
+    (types : ∀ id ∈ referenceTypeReads instruction, id.val < run.original.val_types.val.length)
+    (typedAliases : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
+      run.updated.val_types.val[(replacementId run.resolved id).val]?)
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (rowsFit : run.original.blocks.val.length < 2 ^ 32)
+    (edgesFit : ∀ g, ssa.verify.build_segments run.original = ok g → g.slist.val.length < 2 ^ 32)
+    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (fixed : ∀ (index : Nat) (representative : ssa.ValId), run.rawSubstitution.val[index]? = some representative →
+      replacementId run.rawSubstitution.slice representative = representative)
+    (dominates : AliasDefinitionsDominate linked.original (replacementId run.resolved)) :
+    MatchedMachineResult (fun s t => ProgramReachable runtime source s → PairedPeephole linked runtime s t)
+      (step runtime source before) (step runtime target compared) := by
+  obtain ⟨active, masks, reachable, callers, same, registers⟩ := paired
+  have inside := (List.getElem?_eq_some_iff.mp instructionAt).1
+  have selected := selected_at_coordinate active moduleAt rowAt inside.le pc
+  obtain ⟨_, _, _, history, _, _⟩ := linked.selected_activation active selected
+  obtain ⟨_, entry, site⟩ := linked.visited_chunk history rowsFit rowAt inside.le piece pc
+  obtain ⟨opcode, cursor, after, found, reached, ran, startAt, doneAt⟩ := site.origin
+  cases Option.some.inj (found.symm.trans instructionAt)
+  rw [← startAt] at doneAt
+  have scan := kept ran doneAt
+  have within := run.raw_substitution_within verified codeFit
+  have aliases := entry.snapshot_resolves rowAt reached inside.le verified codeFit tableFit within fixed
+  obtain ⟨matched, effects⟩ := linked.retained_primitive_steps rowAt instructionAt piece scan types typedAliases lowered
+    verified codeFit edgesFit reachable history pc same (registers selected) aliases
+  obtain ⟨body, loaded, translated⟩ := linked.original.instruction_at rowAt instructionAt
+  have read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.prim primitive) := by
+    rw [moduleAt, pc, loaded, Option.some.inj (translated.symm.trans lowered)]
+  have localPoint : ssaLocalPoint source before = true := by simp [ssaLocalPoint, read, ssaLocalBlock]
+  have nonempty : cursor.output ≠ after.output := by
+    intro same
+    have lengths := congrArg List.length (same ▸ doneAt)
+    simp at lengths
+  have capacity := block.instrs.slice.property
+  let index : Usize := UScalar.ofNatCore column (by scalar_tac)
+  have indexAt : index.val = column := UScalar.ofNatCore_val_eq ..
+  have fixedDestination (id : ssa.ValId) (defines : id ∈ verifierDestinations instruction) :
+      replacementId run.resolved id = id :=
+    entry.retained_destination_fixed rowAt (indexAt.symm ▸ instructionAt) (indexAt.symm ▸ reached)
+      ran nonempty verified codeFit tableFit defines
+  refine matched.mapBoth ?_ ?_
+  · intro trace resumed next ranSource ranTarget agreed _
+    obtain ⟨writes, successor, sourceWrites, targetWrites, sourceStack, moduleSame, targetStack⟩ :=
+      effects ranSource ranTarget
+    let point : Licm.SourcePoint run.original := ⟨row, block, rowAt, column, inside.le⟩
+    have pointAt : point.pc run.replacement.referenceBase = before.frame.point.pc := pc.symm
+    have edge : linked.original.cfg.edge (point.pc run.replacement.referenceBase) resumed.frame.point.pc writes := by
+      rw [pointAt]
+      have found := moduleAt ▸ read
+      simpa only [FunctionCfg.edge, ReferenceFunctionCode.cfg, FunctionCfg.ofProgram, found] using successor
+    have written : writes = [] ∨ writes = (verifierDestinations instruction).map (slot linked.original.entry.params.val) := by
+      rcases lowered_instruction_transfer lowered successor with ⟨_, exactWrites⟩ | ⟨_, _, _, _, empty, _⟩
+      · exact .inr exactWrites
+      · exact .inl empty
+    have defined {physical : Nat} (wasWritten : physical ∈ writes) :
+        ∃ id, id ∈ verifierDestinations instruction ∧ slot linked.original.entry.params.val id = physical := by
+      rcases written with empty | exactWrites
+      · exact (List.not_mem_nil (empty ▸ wasWritten)).elim
+      · rw [exactWrites] at wasWritten
+        exact List.mem_map.mp wasWritten
+    have fixedWrites (id : ssa.ValId) (wasWritten : slot linked.original.entry.params.val id ∈ writes) :
+        replacementId run.resolved id = id := by
+      obtain ⟨actual, defines, eq⟩ := defined wasWritten
+      exact (slot_injective _ eq) ▸ fixedDestination actual defines
+    have sameWrites (physical : Nat) (wasWritten : physical ∈ writes) :
+        next.frame.regs physical = resumed.frame.regs physical := by
+      obtain ⟨id, defines, rfl⟩ := defined wasWritten
+      have bounded := Licm.verified_destination_bounds verified codeFit
+        (List.mem_of_getElem? rowAt) (List.mem_of_getElem? instructionAt) id defines
+      classical
+      have existsId : ∃ value : ssa.ValId, value.val < run.original.val_types.val.length ∧
+          slot linked.original.entry.params.val value = slot linked.original.entry.params.val id ∧
+          replacementId run.resolved value = value := ⟨id, bounded, rfl, fixedDestination id defines⟩
+      have kept : linked.maskAt active.start (slot linked.original.entry.params.val id) = false := by
+        simp [LinkedPeephole.maskAt, selected, LinkedPeephole.omittedRegister, existsId]
+      exact (agreed.frame.registers _ kept).symm
+    have path := reference_history_path history
+    rw [← pointAt] at path
+    have scope := ScopedRegisterAgreement.matched_writes rowsFit edge (pointAt.symm ▸ registers selected)
+      sourceWrites targetWrites sameWrites fixedWrites (fun _ _ available overwritten =>
+        reference_edge_separates_alias linked.original verified codeFit rowsFit point edge path available overwritten dominates)
+    exact PairedPeephole.take_local active reachable callers
+      (scopedStep_next.mpr ⟨ranSource, localPoint, sourceStack, moduleSame⟩) targetStack agreed (fun _ => scope)
   · intro trace after next blocked _ _
     exact (Licm.reference_step_unblocked linked.sourceTranslation reachable blocked).elim
 
