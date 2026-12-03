@@ -2490,6 +2490,35 @@ fn cold_live_regs(s: &Sel) -> Vec<u8> {
     regs
 }
 
+/// Registers holding values live across a `BifCmp` call that `beamrt_bif_cmp_thunk`
+/// does not preserve: only its 4 argument registers and C return register.
+/// All other allocatable GP and FP registers are preserved by the thunk.
+fn cold_live_bif_cmp_regs(s: &Sel) -> Vec<u8> {
+    let clobbered = [
+        s.ri.args[0],
+        s.ri.args[1],
+        s.ri.args[2],
+        s.ri.args[3],
+        s.ri.cret,
+    ];
+    let all = cold_live_regs(s);
+    let mut regs = Vec::new();
+    let mut i = 0;
+    while i < all.len() {
+        let r = all[i];
+        if r == clobbered[0]
+            || r == clobbered[1]
+            || r == clobbered[2]
+            || r == clobbered[3]
+            || r == clobbered[4]
+        {
+            regs.push(r);
+        }
+        i += 1;
+    }
+    regs
+}
+
 fn emit_saves(s: &mut Sel, regs: &[u8]) {
     let sp = s.ri.sp;
     let mut i = 0;
@@ -2725,7 +2754,7 @@ fn emit_compare_lt_term(s: &mut Sel, ins: &SsaInstr) -> Result<Cond, CompileErro
     let lslow = new_label(s);
     let lflags = new_label(s);
     let sp = next_safepoint(s);
-    let regs = cold_live_regs(s);
+    let regs = cold_live_bif_cmp_regs(s);
     let a1 = rt_val(s, lhs);
     let a2 = rt_val(s, rhs);
     match folded_operand(s.f, &s.plan.consts, ins) {
@@ -3344,7 +3373,7 @@ fn sel_term_cmp(
     let lbool = new_label(s);
     let lslow = new_label(s);
     let sp = next_safepoint(s);
-    let regs = cold_live_regs(s);
+    let regs = cold_live_bif_cmp_regs(s);
     let a1 = rt_val(s, lhs);
     let a2 = rt_val(s, rhs);
     let exact = if mode == TermCmp::Exact { 1 } else { 0 };
