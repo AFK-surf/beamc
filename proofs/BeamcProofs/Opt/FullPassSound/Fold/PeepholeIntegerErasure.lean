@@ -32,7 +32,7 @@ theorem LinkedPeephole.OriginInstruction.box_values
       (operand linked.original.entry.params.val (replacementId run.resolved raw)).read state.frame.regs =
         some (.i64 value) := by
   obtain ⟨originRow, block, column, opcode, rewritten, compiled, established, substitute,
-    atRow, atInstruction, atCode, lowers, _⟩ := recorded
+    atRow, atInstruction, atCode, lowers, _, _⟩ := recorded
   cases established
   simp only [opt.ir.instr_subst_uses, BeamcProofs.Ssa.bind_eq_ok] at substitute
   obtain ⟨newRaw, replaced, substituted⟩ := substitute
@@ -64,7 +64,7 @@ theorem LinkedPeephole.OriginInstruction.unbox_values
       (operand linked.original.entry.params.val (replacementId run.resolved term)).read state.frame.regs =
         some (.int value.toInt) := by
   obtain ⟨originRow, block, column, opcode, rewritten, compiled, established, substitute,
-    atRow, atInstruction, atCode, lowers, _⟩ := recorded
+    atRow, atInstruction, atCode, lowers, _, _⟩ := recorded
   cases established
   simp only [opt.ir.instr_subst_uses, BeamcProofs.Ssa.bind_eq_ok] at substitute
   obtain ⟨newTerm, replaced, substituted⟩ := substitute

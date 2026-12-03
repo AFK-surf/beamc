@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeLinked
 import BeamcProofs.Opt.FullPassSound.Shared.ReferenceActivation
+import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceReachable
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -47,6 +48,25 @@ theorem LinkedPeephole.selected_activation (linked : LinkedPeephole run coordina
   obtain ⟨block, loaded, position⟩ :=
     linked.original.instruction_location (history.functionRun.inFunction linked.original.closed)
   exact ⟨process, args, block, history, history.functionRun.inModule.symm ▸ loaded, position⟩
+
+theorem LinkedPeephole.target_history (linked : LinkedPeephole run coordinates source target external)
+    {state : State World} (reachable : ProgramReachable runtime target state)
+    (moduleAt : state.currentModule = run.updated.mod_atom.val)
+    (inside : run.replacement.referenceBase ≤ state.frame.point.pc ∧
+      state.frame.point.pc <
+        blockPc run.updated run.replacement.referenceBase run.updated.blocks.val.length) :
+    ∃ initial args, ReferenceRun linked.updated.cfg runtime target initial args state.stack state := by
+  have selected : output.functions.val[fi.val]? = some run.updated := by
+    rw [congrArg ssa.SsaProgram.functions run.outputIs]
+    exact vector_get_set (List.getElem?_eq_some_iff.mp run.originalAt).1
+  exact reachable_reference_run selected linked.targetTranslation linked.external_relocation
+    linked.updated linked.updatedLink linked.updatedResolve (by
+      have prior := congrArg (fun program : ssa.SsaProgram => program.functions.val.take fi.val) run.outputIs
+      simp only [alloc.vec.Vec.set_val_eq] at prior
+      rw [List.take_set_of_le (Nat.le_refl _)] at prior
+      have modEqual : run.updated.mod_atom = run.original.mod_atom := run.replacement.header.modAtom
+      rw [prior, modEqual]
+      rfl) reachable moduleAt inside
 
 private theorem LinkedPeephole.source_interval (linked : LinkedPeephole run coordinates source target external) :
     run.replacement.referenceBase <

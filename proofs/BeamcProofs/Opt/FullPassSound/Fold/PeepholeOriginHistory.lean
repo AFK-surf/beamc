@@ -381,6 +381,7 @@ def LinkedPeephole.OriginInstruction {input output fi initial final}
         run.replacement.referenceBase originRow.val + position]? = some compiled ∧
       Extracted.CoreToFullSsa.instr run.updated run.replacement.referenceBase linked.original.entry.params.val
         rewritten (Extracted.CoreToFullSsa.programLink output) = some compiled ∧
+      (∃ scanned, run.scanned.blocks.val[originRow.val]? = some scanned ∧ scanned.instrs.val[position]? = some opcode) ∧
       ((originRow = row ∧ position < prefixLength) ∨
         ∃ (earlier later : Nat), earlier < later ∧ run.cfg.rpo.val[earlier]? = some originRow ∧
           run.cfg.rpo.val[later]? = some row)
@@ -410,6 +411,63 @@ theorem LinkedPeephole.origin_instruction {input output fi initial final}
   obtain ⟨compiled, address, lowers⟩ := linked.updated.instruction_at finalAt rewrittenAt
   rw [linked.entryParams, linked.updatedLink] at lowers
   exact ⟨originRow, finalRow, position, opcode, rewritten, compiled, established, substitution,
-    finalAt, rewrittenAt, address, lowers, ordered⟩
+    finalAt, rewrittenAt, address, lowers, ⟨origins, stored, atCode⟩, ordered⟩
+
+private theorem emitted_chunk_at {chunks : List (List ssa.SsaInstr)} {position : Nat} {opcode : ssa.SsaInstr}
+    (emitted : chunks.flatten[position]? = some opcode) :
+    ∃ column chunk offset, chunks[column]? = some chunk ∧ chunk[offset]? = some opcode ∧
+      position = (chunks.take column).flatten.length + offset := by
+  induction chunks generalizing position with
+  | nil =>
+    cases position <;> cases emitted
+  | cons first rest ih =>
+    rw [List.flatten_cons] at emitted
+    by_cases initial : position < first.length
+    · rw [List.getElem?_append_left initial] at emitted
+      exact ⟨0, first, position, rfl, emitted, by simp⟩
+    · rw [List.getElem?_append_right (Nat.le_of_not_gt initial)] at emitted
+      obtain ⟨column, chunk, offset, read, wrote, index⟩ := ih emitted
+      refine ⟨column + 1, chunk, offset, read, wrote, ?_⟩
+      simp only [List.take_succ_cons, List.flatten_cons, List.length_append]
+      omega
+
+/-- Read the origin's exact source instruction call from the staged
+opcode's position and the production scan's chunk boundaries. -/
+theorem LinkedPeephole.OriginInstruction.source_site {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {coordinates : PeepholeCoordinates run}
+    {source target : Spec.FullSsa.Program} {external : Spec.FullMachine.Exports}
+    {linked : LinkedPeephole run coordinates source target external}
+    {row : U32} {prefixLength : Nat} {id : ssa.ValId} {origin : opt.fold.Origin}
+    (recorded : linked.OriginInstruction row prefixLength id origin)
+    (reached : row ∈ run.cfg.rpo.val) :
+    ∃ (originRow : U32) (block : ssa.SsaBlock) (destinationColumn offset : Nat)
+      (chunk : List ssa.SsaInstr) (opcode : ssa.SsaInstr) (start : PeepholeRowState),
+      run.original.blocks.val[originRow.val]? = some block ∧
+      (coordinates.chunks originRow.val)[destinationColumn]? = some chunk ∧
+      chunk[offset]? = some opcode ∧ EmittedOrigin input.literals.deref id origin opcode ∧
+      PeepholeRowEntry run originRow start ∧
+      PeepholeChunkAt input.literals.deref fi block.instrs 0#usize start destinationColumn
+        (((coordinates.chunks originRow.val).take destinationColumn).flatten) chunk ∧
+      ((originRow = row ∧ coordinates.column originRow.val destinationColumn + offset < prefixLength) ∨
+        ∃ (earlier later : Nat), earlier < later ∧ run.cfg.rpo.val[earlier]? = some originRow ∧
+          run.cfg.rpo.val[later]? = some row) := by
+  obtain ⟨originRow, targetBlock, position, opcode, rewritten, compiled, description, _, atTarget, _, _, _,
+    ⟨staged, atStage, stored⟩, ordered⟩ := recorded
+  have inside := (List.getElem?_eq_some_iff.mp atTarget).1
+  rw [run.function_frame.2.2.1] at inside
+  let original := run.original.blocks.val[originRow.val]
+  have originalAt : run.original.blocks.val[originRow.val]? = some original := List.getElem?_eq_getElem inside
+  have geometry := coordinates.row originalAt
+  obtain ⟨actual, _, actualAt, _, flattened, _⟩ := geometry.code
+  cases Option.some.inj (actualAt.symm.trans atStage)
+  rw [flattened] at stored
+  obtain ⟨column, chunk, offset, chunkAt, opcodeAt, positionAt⟩ := emitted_chunk_at stored
+  have originReached : originRow ∈ run.cfg.rpo.val := by
+    rcases ordered with ⟨rfl, _⟩ | ⟨earlier, _, _, present, _⟩
+    · exact reached
+    · exact List.mem_of_getElem? present
+  obtain ⟨start, entry, sites⟩ := geometry.visited originRow rfl originReached
+  exact ⟨originRow, original, column, offset, chunk, opcode, start, originalAt, chunkAt, opcodeAt,
+    description, entry, sites chunkAt, positionAt ▸ ordered⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

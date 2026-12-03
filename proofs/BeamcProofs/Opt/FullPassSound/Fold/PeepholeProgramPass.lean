@@ -127,6 +127,25 @@ private def SavingCallAt (linked : LinkedPeephole run coordinates source target 
     CoreToFullSsa.instr run.original run.replacement.referenceBase linked.original.entry.params.val
       instruction linked.original.link = some (.control call) ∧ controlCallMode call = some mode
 
+private def TailCallAt (linked : LinkedPeephole run coordinates source target external)
+    (s : State World) : Prop :=
+  ∃ (row : U32) (block : ssa.SsaBlock) (call : Term),
+    s.currentModule = run.original.mod_atom.val ∧ run.original.blocks.val[row.val]? = some block ∧
+    s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + block.instrs.val.length ∧
+    CoreToFullSsa.term run.original run.replacement.referenceBase linked.original.entry.params.val
+      linked.original.resolve block.term linked.original.link = some call ∧ controlCallMode call = some .tail
+
+private def UnchangedNonlocalAt (run : PeepholeExecution input output fi initial final)
+    (source target : Program) (runtime : Runtime World) (s : State World) : Prop :=
+  ∃ (active : ReplacementActivation run.replacement source target runtime s) (call : Term),
+    active.start ≠ ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩ ∧
+    (source.blocks s.currentModule)[s.frame.point.pc]? = some (.control call) ∧
+    ssaLocalBlock (.control call) = false
+
+private def PeepholeNonlocalAt (linked : LinkedPeephole run coordinates source target external)
+    (runtime : Runtime World) (s : State World) : Prop :=
+  ReturnAt run s ∨ SavingCallAt linked s ∨ TailCallAt linked s ∨ UnchangedNonlocalAt run source target runtime s
+
 private theorem PeepholeSourceAtChunk.saving_call_prefix {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} {s : State World} {count : Nat} (boundary : PeepholeSourceAtChunk linked runtime s count)
     {row : U32} {block : ssa.SsaBlock} {column : Nat} {instruction : ssa.SsaInstr}
@@ -392,11 +411,11 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
       CoreToFullSsa.slot linked.original.entry.params.val (replacementId run.resolved id) ∈ (callDestinations mode).getD [] →
       CoreToFullSsa.slot linked.original.entry.params.val id ∈ (callDestinations mode).getD []
   continuing : ∀ {t s t' trace}, PeepholeAlignedStep linked runtime t s → ProgramReachable runtime target t →
-    ¬ ReturnAt run s → ¬ ReductionAt run s → ¬ SavingCallAt linked s → step runtime target t = .next trace t' →
+    ¬ PeepholeNonlocalAt linked runtime s → ¬ ReductionAt run s → step runtime target t = .next trace t' →
     ∃ n earlier s', 0 < n ∧ Segment (step runtime source) s n earlier s' ∧
       PairedPeephole linked runtime s' t' ∧ eraseRuntimeEvents earlier = eraseRuntimeEvents trace
   finished : ∀ {t s trace final}, PeepholeAlignedStep linked runtime t s → ProgramReachable runtime target t →
-    ¬ ReturnAt run s → ¬ ReductionAt run s → ¬ SavingCallAt linked s → step runtime target t = .done trace final →
+    ¬ PeepholeNonlocalAt linked runtime s → ¬ ReductionAt run s → step runtime target t = .done trace final →
     ∃ n earlier last s', Segment (step runtime source) s n earlier s' ∧
       step runtime source s' = .done last final ∧ eraseRuntimeEvents (earlier ++ last) = eraseRuntimeEvents trace
 
@@ -462,6 +481,33 @@ private theorem PeepholeReplay.saving_call_matches {linked : LinkedPeephole run 
   exact paired.replay_saving_call moduleAt rowAt atSource pc lowered called replay.verified replay.codeFit
     replay.rowsFit replay.edgesFit replay.tableFit replay.fixedAliases
     (replay.savingCallSeparation paired moduleAt rowAt atSource pc lowered called)
+
+private theorem PeepholeReplay.nonlocal_matches {linked : LinkedPeephole run coordinates source target external}
+    {runtime : Runtime World} (replay : PeepholeReplay linked runtime) {t s : State World}
+    (aligned : PeepholeAlignedStep linked runtime t s) (nonlocal : PeepholeNonlocalAt linked runtime s) :
+    MatchedMachineResult (fun next compared =>
+      ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
+      (step runtime source s) (step runtime target t) := by
+  rcases nonlocal with returning | saving | tail | unchanged
+  · exact replay.return_matches aligned returning
+  · exact replay.saving_call_matches aligned saving
+  · obtain ⟨row, block, call, moduleAt, rowAt, pc, lowered, called⟩ := tail
+    obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+    have countAt := boundary.terminator_prefix rowAt pc
+    subst count
+    cases ranPrefix
+    exact paired.replay_tail moduleAt rowAt pc lowered called replay.verified replay.codeFit replay.rowsFit
+      replay.edgesFit replay.tableFit replay.fixedAliases
+  · obtain ⟨active, call, outside, read, nonlocal⟩ := unchanged
+    obtain ⟨count, chunkStart, paired, boundary, ranPrefix⟩ := aligned
+    have countAt : count = 0 := by
+      rcases boundary with ⟨_, _, noPrefix⟩ | ⟨row, block, column, moduleAt, rowAt, pc, inside, _⟩
+      · exact noPrefix
+      · exact (outside (selected_at_coordinate active moduleAt rowAt inside pc)).elim
+    subst count
+    cases ranPrefix
+    exact paired.replay_unchanged_nonlocal active outside read nonlocal replay.rowsFit
+      (run.entry_alias_fixed linked.original.entryRead replay.verified replay.codeFit replay.tableFit replay.tableWithin)
 
 private theorem peephole_matched_done {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} {t s : State World} {trace : Trace} {exit : Final}
@@ -552,15 +598,11 @@ noncomputable def PeepholeReplay.simulation {linked : LinkedPeephole run coordin
         have path : Segment (step runtime source) atChunk 1 trace s' := by
           simpa only [List.append_nil] using Segment.cons sourceStep (Segment.nil _)
         exact ⟨1, trace, s', by decide, path, paired, rfl⟩
-      · by_cases isReturn : ReturnAt run atChunk
-        · obtain ⟨resumed, sourceStep, paired⟩ := ready.matched_next (replay.return_matches ready isReturn) after
+      · by_cases nonlocal : PeepholeNonlocalAt linked runtime atChunk
+        · obtain ⟨resumed, sourceStep, paired⟩ := ready.matched_next (replay.nonlocal_matches ready nonlocal) after
           refine ⟨1, trace, resumed, by decide, ?_, paired, rfl⟩
           simpa only [List.append_nil] using Segment.cons sourceStep (Segment.nil _)
-        · by_cases saving : SavingCallAt linked atChunk
-          · obtain ⟨resumed, sourceStep, paired⟩ := ready.matched_next (replay.saving_call_matches ready saving) after
-            refine ⟨1, trace, resumed, by decide, ?_, paired, rfl⟩
-            simpa only [List.append_nil] using Segment.cons sourceStep (Segment.nil _)
-          · exact replay.continuing ready reached isReturn isReduction saving after
+        · exact replay.continuing ready reached nonlocal isReduction after
     obtain ⟨count, earlier, s', positive, segment, pair, same⟩ := continuation
     exact ⟨skipped + count, earlier, s', by omega, prefixPath.append segment,
       replay.reachable_prefix (.next reached after) pair, same⟩
@@ -571,15 +613,12 @@ noncomputable def PeepholeReplay.simulation {linked : LinkedPeephole run coordin
       obtain ⟨_, _, _, _, targetStep, _⟩ := ready.replay_reduction replay.rowsFit isReduction
       cases targetStep.symm.trans done
     classical
-    by_cases returning : ReturnAt run atChunk
-    · have finish := peephole_matched_done (replay.return_matches ready returning) done
+    by_cases nonlocal : PeepholeNonlocalAt linked runtime atChunk
+    · have finish := peephole_matched_done (replay.nonlocal_matches ready nonlocal) done
       exact ⟨skipped, [], trace, atChunk, prefixPath, finish, by simp⟩
-    · by_cases saving : SavingCallAt linked atChunk
-      · have finish := peephole_matched_done (replay.saving_call_matches ready saving) done
-        exact ⟨skipped, [], trace, atChunk, prefixPath, finish, by simp⟩
-      · obtain ⟨count, earlier, last, s', steps, finish, same⟩ :=
-          replay.finished ready reached returning notReduction saving done
-        exact ⟨skipped + count, earlier, last, s', prefixPath.append steps, finish, same⟩
+    · obtain ⟨count, earlier, last, s', steps, finish, same⟩ :=
+        replay.finished ready reached nonlocal notReduction done
+      exact ⟨skipped + count, earlier, last, s', prefixPath.append steps, finish, same⟩
   · intro t s t' trace ready after
     exact (Licm.reference_step_unblocked linked.targetTranslation ready.1 after).elim
 
