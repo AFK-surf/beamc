@@ -74,4 +74,6 @@ import BeamcProofs.Opt.Extracted.LiftEffects
 import BeamcProofs.Opt.Extracted.LiftNumbering
 import BeamcProofs.Opt.Extracted.LiftPure
 import BeamcProofs.Opt.Extracted.LiftReceive
+import BeamcProofs.Opt.Extracted.NativeTco
+import BeamcProofs.Opt.Extracted.RemoveUnreachable
 import BeamcProofs.Opt.FullPassSound
