@@ -1,5 +1,6 @@
-//! Share x86-64 frame-copy sequences in the out-of-line part of the function.
-//! These calls return before any safepoint and fit in the frame's stack slack.
+//! Share x86-64 cold frame copies and runtime call setup.
+//! A copy-only call fits in the stack slack. A fused runtime call supplies
+//! the original caller's return PC to the runtime thunk.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -23,6 +24,7 @@ enum Tail {
     Return,
     Yield,
     GcAlloc(u32),
+    Raise(u64),
 }
 
 impl Tail {
@@ -56,8 +58,11 @@ impl Tail {
             Self::Yield => symbol.push('y'),
             Self::GcAlloc(words) => {
                 symbol.push('g');
-                push_hex(symbol, (words >> 16) as u16, 4);
-                push_hex(symbol, words as u16, 4);
+                push_hex(symbol, u64::from(words), 8);
+            }
+            Self::Raise(class) => {
+                symbol.push('e');
+                push_hex(symbol, class, 16);
             }
         }
     }
@@ -67,28 +72,27 @@ impl Tail {
         match tag {
             b'r' => Some((Self::Return, rest)),
             b'y' => Some((Self::Yield, rest)),
-            b'g' if rest.len() >= 8 => {
-                let hi = u32::from(parse_hex(&rest[..4])?);
-                let lo = u32::from(parse_hex(&rest[4..8])?);
-                Some((Self::GcAlloc((hi << 16) | lo), &rest[8..]))
-            }
+            b'g' if rest.len() >= 8 =>
+                Some((Self::GcAlloc(parse_hex(&rest[..8])? as u32), &rest[8..])),
+            b'e' if rest.len() >= 16 => Some((Self::Raise(parse_hex(&rest[..16])?), &rest[16..])),
             _ => None,
         }
     }
 
     fn emit(self, e: &mut X86Emitter, relocs: &mut Vec<Relocation>) -> Result<(), CompileError> {
-        let thunk = match self {
+        let (thunk, arg) = match self {
             Self::Return => {
                 e.ret();
                 e.ud2();
                 return Ok(());
             }
-            Self::Yield => NativeThunk::Yield,
-            Self::GcAlloc(_) => NativeThunk::GcAlloc,
+            Self::Yield => (NativeThunk::Yield, None),
+            Self::GcAlloc(words) => (NativeThunk::GcAlloc, Some(u64::from(words))),
+            Self::Raise(class) => (NativeThunk::Raise, Some(class)),
         };
         e.mov_rr(X86_REGS.args[0], X86_REGS.ctx);
-        if let Self::GcAlloc(words) = self {
-            e.mov_ri(X86_REGS.args[1], u64::from(words));
+        if let Some(arg) = arg {
+            e.mov_ri(X86_REGS.args[1], arg);
         }
         let symbol = NativeThunk::func_symbol(thunk.func_id())
             .ok_or_else(|| enc_err("invalid frame-copy runtime tail"))?;
@@ -106,13 +110,14 @@ impl Tail {
 pub(in crate::encode) struct Sites<'a> {
     frame: u32,
     in_cold: bool,
+    min_nonentry_label: u32,
     pub(in crate::encode) saved: usize,
     relocs: &'a mut Vec<Relocation>,
 }
 
 impl<'a> Sites<'a> {
     pub(in crate::encode) fn new(frame: u32, relocs: &'a mut Vec<Relocation>) -> Self {
-        Self { frame, in_cold: false, saved: 0, relocs }
+        Self { frame, in_cold: false, min_nonentry_label: u32::MAX, saved: 0, relocs }
     }
 
     pub(in crate::encode) fn emit(
@@ -123,11 +128,79 @@ impl<'a> Sites<'a> {
         i: usize,
     ) -> usize {
         if !self.in_cold {
-            // The selector starts its out-of-line area with the grow-stack
-            // entry. That entry itself contains no stack-copy sequence.
-            self.in_cold = matches!(ops[i], MachOp::GrowStack { .. });
+            match ops[i] {
+                MachOp::GrowStack { .. } => self.in_cold = true,
+                MachOp::Label(label) if label != 0 => {
+                    self.min_nonentry_label = self.min_nonentry_label.min(label);
+                }
+                _ => {}
+            }
+        }
+        if self.in_cold {
+            let copied = self.emit_copies(e, sp_pcs, ops, i);
+            if copied != 0 {
+                return copied;
+            }
+        }
+        self.emit_setup(e, sp_pcs, &ops[i..])
+    }
+
+    fn emit_setup(&mut self, e: &mut X86Emitter, sp_pcs: &mut [u32], ops: &[MachOp]) -> usize {
+        if !matches!(ops[0], MachOp::MovRR { dst, src }
+            if dst == X86_REGS.args[0] && src == X86_REGS.ctx)
+        {
             return 0;
         }
+        let (tail, width, safepoint) = match Tail::match_call(ops) {
+            (tail, Some((width, safepoint))) if self.in_cold => (tail, width, safepoint),
+            _ => {
+                let [
+                    _,
+                    MachOp::MovRI { dst: class_reg, imm: class },
+                    rest @ ..,
+                ] = ops else { return 0 };
+                if *class_reg != X86_REGS.args[1] {
+                    return 0;
+                }
+                let (reason, rest) = match rest {
+                    [MachOp::MovRI { dst, imm }, rest @ ..] if *dst == X86_REGS.args[2] =>
+                        (Some(*imm), rest),
+                    _ => (None, rest),
+                };
+                let [
+                    MachOp::CallRt { sym: RtSym::Raise, safepoint },
+                    MachOp::Jmp { label: propagate },
+                    ..
+                ] = rest else { return 0 };
+                // SSA blocks precede the propagation label in the selector's
+                // label numbering. Keep an entry-block raise inline.
+                if !self.in_cold && self.min_nonentry_label >= *propagate {
+                    return 0;
+                }
+                if let Some(reason) = reason {
+                    e.mov_ri(X86_REGS.args[2], reason);
+                }
+                (Tail::Raise(*class), 3 + usize::from(reason.is_some()), *safepoint)
+            }
+        };
+        let mut symbol = String::with_capacity(PREFIX.len() + 18);
+        symbol.push_str(PREFIX);
+        symbol.push('s');
+        tail.write_key(&mut symbol);
+        self.emit_site_call(e, symbol);
+        if let Some(pc) = sp_pcs.get_mut(safepoint as usize) {
+            *pc = e.buf.len() as u32;
+        }
+        width
+    }
+
+    fn emit_copies(
+        &mut self,
+        e: &mut X86Emitter,
+        sp_pcs: &mut [u32],
+        ops: &[MachOp],
+        i: usize,
+    ) -> usize {
         let Some((load, _, _)) = frame_copy(&ops[i], self.frame) else { return 0 };
         let mut end = i;
         let mut bytes = 0;
@@ -158,17 +231,12 @@ impl<'a> Sites<'a> {
         // Reverse the key so equal suffixes sort together at assembly.
         for op in ops[i..end].iter().rev() {
             if let Some((_, reg, offset)) = frame_copy(op, self.frame) {
-                push_hex(&mut symbol, u16::from(reg), 2);
-                push_hex(&mut symbol, offset, 4);
+                push_hex(&mut symbol, u64::from(reg), 2);
+                push_hex(&mut symbol, u64::from(offset), 4);
             }
         }
         let start = e.buf.len();
-        self.relocs.push(Relocation {
-            offset: e.call32() as u32,
-            symbol,
-            kind: RelocKind::X86PcRel32,
-            addend: -4,
-        });
+        self.emit_site_call(e, symbol);
         if call.is_some() {
             // The caller retains the original rel32 call. A 64-bit
             // register move is 3 bytes and the u32 GC immediate in RSI
@@ -184,6 +252,15 @@ impl<'a> Sites<'a> {
             end += width;
         }
         end - i
+    }
+
+    fn emit_site_call(&mut self, e: &mut X86Emitter, symbol: String) {
+        self.relocs.push(Relocation {
+            offset: e.call32() as u32,
+            symbol,
+            kind: RelocKind::X86PcRel32,
+            addend: -4,
+        });
     }
 }
 
@@ -210,7 +287,7 @@ fn copy_size(reg: u8, offset: u16) -> usize {
     instruction + displacement
 }
 
-fn push_hex(symbol: &mut String, value: u16, digits: usize) {
+fn push_hex(symbol: &mut String, value: u64, digits: usize) {
     let mut place = digits;
     while place > 0 {
         place -= 1;
@@ -218,15 +295,15 @@ fn push_hex(symbol: &mut String, value: u16, digits: usize) {
     }
 }
 
-fn parse_hex(bytes: &[u8]) -> Option<u16> {
-    let mut n = 0u16;
+fn parse_hex(bytes: &[u8]) -> Option<u64> {
+    let mut n = 0u64;
     for &byte in bytes {
         let digit = match byte {
             b'0'..=b'9' => byte - b'0',
             b'a'..=b'f' => byte - b'a' + 10,
             _ => return None,
         };
-        n = (n << 4) | u16::from(digit);
+        n = (n << 4) | u64::from(digit);
     }
     Some(n)
 }
@@ -240,7 +317,8 @@ fn emit_copy_body(
     relocs: &mut Vec<Relocation>,
 ) -> Result<(), CompileError> {
     let (chunks, remainder) = key.as_chunks::<6>();
-    if chunks.len() < 2 || !remainder.is_empty() {
+    let setup_only = chunks.is_empty() && !load && !matches!(tail, Tail::Return);
+    if (!setup_only && chunks.len() < 2) || !remainder.is_empty() {
         return Err(enc_err("invalid frame-copy thunk size"));
     }
     let sp = X86_REGS.sp;
@@ -250,7 +328,7 @@ fn emit_copy_body(
             .and_then(|bits| u8::try_from(bits).ok())
             .filter(|&reg| valid_reg(reg))
             .ok_or_else(|| enc_err("invalid frame-copy thunk register"))?;
-        let offset = parse_hex(&copy[2..])
+        let offset = parse_hex(&copy[2..]).and_then(|bits| u16::try_from(bits).ok())
             .ok_or_else(|| enc_err("invalid frame-copy thunk offset"))?;
         // CALL has pushed the continuation. Frame locations start above it,
         // and RET restores the original SP before the next operation.
@@ -263,6 +341,7 @@ fn emit_copy_body(
             (false, true) => e.movsd_store(reg, sp, offset),
         }
     }
+    entries.push(e.buf.len());
     tail.emit(e, relocs)
 }
 
@@ -308,8 +387,10 @@ pub(in crate::encode) fn resolve(
             let (tail, moves) = Tail::read_key(&key.as_bytes()[1..])
                 .ok_or_else(|| enc_err("invalid frame-copy tail"))?;
             let move_bytes = moves.len();
-            if body.starts_with(key) && move_bytes >= 12 && move_bytes.is_multiple_of(6) {
-                dest = entries[entries.len() - move_bytes / 6];
+            if body.starts_with(key) && move_bytes.is_multiple_of(6)
+                && (move_bytes >= 12 || (move_bytes == 0 && !load && !matches!(tail, Tail::Return)))
+            {
+                dest = entries[entries.len() - 1 - move_bytes / 6];
             } else {
                 dest = e.buf.len();
                 emit_copy_body(e, moves, load, tail, &mut entries, relocs)?;
@@ -322,4 +403,103 @@ pub(in crate::encode) fn resolve(
         patch_u32(&mut e.buf, pos, delta as u32);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CTX_ARG: MachOp = MachOp::MovRR { dst: X86_REGS.args[0], src: X86_REGS.ctx };
+
+    fn call_target(text: &[u8], return_pc: u32) -> usize {
+        let return_pc = return_pc as usize;
+        assert_eq!(text[return_pc - 5], 0xe8);
+        let delta = i32::from_le_bytes(text[return_pc - 4..return_pc].try_into().unwrap());
+        (return_pc as isize + delta as isize) as usize
+    }
+
+    #[test]
+    fn cold_setup_shares_tails_with_frame_copies() {
+        let mut emitter = X86Emitter::new();
+        let mut relocs = Vec::new();
+        let mut pcs = [u32::MAX; 4];
+        let mut sites = Sites::new(16, &mut relocs);
+        let gc = MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 };
+        let yield_site = [CTX_ARG, MachOp::CallRt { sym: RtSym::Yield, safepoint: 3 }];
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &yield_site, 0), 0);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &[MachOp::GrowStack { frame: 16 }], 0), 0);
+        let copies = [
+            MachOp::Store { src: 0, base: X86_REGS.sp, off: 8 },
+            MachOp::Store { src: FPR_BASE, base: X86_REGS.sp, off: 0 },
+            CTX_ARG,
+            MachOp::MovRI { dst: X86_REGS.args[1], imm: 7 },
+            gc,
+        ];
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &copies, 0), 5);
+        for (words, safepoint) in [(7, 1), (8, 2)] {
+            let ops = [
+                CTX_ARG,
+                MachOp::MovRI { dst: X86_REGS.args[1], imm: words },
+                MachOp::CallRt { sym: RtSym::GcAlloc, safepoint },
+            ];
+            assert_eq!(sites.emit(&mut emitter, &mut pcs, &ops, 0), 3);
+        }
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &yield_site, 0), 2);
+        assert_eq!(pcs, [5, 10, 15, 20]);
+        resolve(&mut emitter, &mut relocs).unwrap();
+        let text = &emitter.buf;
+        let targets = pcs.map(|pc| call_target(text, pc));
+        let mut prefix = X86Emitter::new();
+        prefix.store(0, X86_REGS.sp, 16);
+        prefix.movsd_store(FPR_BASE, X86_REGS.sp, 8);
+        assert_eq!(&text[targets[0]..targets[1]], prefix.buf);
+        for (slot, words) in [(1, 7), (2, 8)] {
+            let mut setup = X86Emitter::new();
+            setup.mov_rr(X86_REGS.args[0], X86_REGS.ctx);
+            setup.mov_ri(X86_REGS.args[1], words);
+            assert_eq!(&text[targets[slot]..targets[slot] + setup.buf.len()], setup.buf);
+            let symbol = NativeThunk::func_symbol(NativeThunk::GcAlloc.func_id()).unwrap();
+            assert!(relocs.iter().any(|r| r.symbol == symbol
+                && r.offset as usize == targets[slot] + setup.buf.len() + 1));
+        }
+        let symbol = NativeThunk::func_symbol(NativeThunk::Yield.func_id()).unwrap();
+        assert!(relocs.iter().any(|r| r.symbol == symbol
+            && r.offset as usize == targets[3] + 4));
+        assert_eq!(relocs.len(), 3);
+    }
+
+    #[test]
+    fn cold_raise_keeps_entry_inline_and_reason_at_the_call_site() {
+        let mut emitter = X86Emitter::new();
+        let mut relocs = Vec::new();
+        let mut pcs = [u32::MAX; 2];
+        let mut sites = Sites::new(0, &mut relocs);
+        let class = 0x1234_5678_9abc_def0;
+        let reason = 0xfedc_ba98_7654_3210;
+        let setup = [
+            CTX_ARG,
+            MachOp::MovRI { dst: X86_REGS.args[1], imm: class },
+            MachOp::MovRI { dst: X86_REGS.args[2], imm: reason },
+            MachOp::CallRt { sym: RtSym::Raise, safepoint: 0 },
+            MachOp::Jmp { label: 4 },
+        ];
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &[MachOp::Label(0)], 0), 0);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &[MachOp::Label(7)], 0), 0);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &setup, 0), 0);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &[MachOp::Label(3)], 0), 0);
+        assert_eq!(sites.emit(&mut emitter, &mut pcs, &setup, 0), 4);
+        assert_eq!(pcs, [15, u32::MAX]);
+        let mut expected = X86Emitter::new();
+        expected.mov_ri(X86_REGS.args[2], reason);
+        assert_eq!(emitter.buf[..10], expected.buf);
+        resolve(&mut emitter, &mut relocs).unwrap();
+        let target = call_target(&emitter.buf, pcs[0]);
+        let mut setup = X86Emitter::new();
+        setup.mov_rr(X86_REGS.args[0], X86_REGS.ctx);
+        setup.mov_ri(X86_REGS.args[1], class);
+        assert_eq!(&emitter.buf[target..target + setup.buf.len()], setup.buf);
+        assert_eq!(emitter.buf[target + setup.buf.len()], 0xe9);
+        assert_eq!(relocs.len(), 1);
+        assert_eq!(relocs[0].symbol, NativeThunk::func_symbol(NativeThunk::Raise.func_id()).unwrap());
+    }
 }
