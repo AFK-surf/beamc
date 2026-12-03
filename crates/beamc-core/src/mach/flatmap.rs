@@ -303,8 +303,9 @@ fn select_inner(
                 size: 8,
             },
         );
-        if n == 1 {
-            put(s, dsts[0], entry)?;
+        if ordinal + 1 == n {
+            // All previous keys are present; write the final value directly.
+            put(s, dsts[output], entry)?;
         } else {
             // Do not overwrite a failure-edge location until all keys are present.
             emit(
@@ -325,7 +326,11 @@ fn select_inner(
         emit(s, MachOp::MovRI { dst: index, imm: 1 });
         finish_bool(s, dsts[0], index)?;
     } else if n > 1 {
+        let last_output = keys[n - 1].1;
         for (i, &dst) in dsts.iter().enumerate() {
+            if i == last_output {
+                continue;
+            }
             let result = dst_reg(s, dst, index)?;
             emit(
                 s,

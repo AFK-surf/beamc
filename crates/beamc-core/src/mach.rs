@@ -7546,6 +7546,19 @@ fn forward_spill_loads(
                     }
                 }
             }
+            MachOp::MovRR { dst, src } => {
+                let d = (*dst & 63) as usize;
+                let s = (*src & 63) as usize;
+                if d == s {
+                    emitted = true;
+                } else if trackable[d] && (*dst < FPR_BASE) == (*src < FPR_BASE) {
+                    held[d] = held[s];
+                    previous[d] = previous[s];
+                } else {
+                    held[d] = NO_SLOT;
+                    previous[d] = NO_RESTORE;
+                }
+            }
             MachOp::Label(label) => {
                 let i = rejoin_lookup(&rj_of, *label);
                 if i != usize::MAX && !poisoned[i] && jmps[i] == 1 && ranges[i].is_none() {
@@ -7655,39 +7668,6 @@ fn sls_barriers(ops: &[MachOp]) -> Vec<MachOp> {
             out.push(MachOp::Trap);
         }
         i += 1;
-    }
-    out
-}
-
-/// Remove control transfers to the next instruction and redundant copies.
-fn peephole(ops: &[MachOp], target: Target) -> Vec<MachOp> {
-    let mut out = Vec::with_capacity(ops.len());
-    for (i, op) in ops.iter().enumerate() {
-        let skip = match op {
-            MachOp::Jmp { label } => {
-                let mut found = false;
-                let mut next = i + 1;
-                while let Some(MachOp::Label(l)) = ops.get(next) {
-                    found |= label == l;
-                    next += 1;
-                }
-                found
-            }
-            MachOp::MovRR { dst, src } => dst == src,
-            MachOp::CmpRI { a, imm: 0 } if target == Target::LinuxX86_64 => {
-                // Logical instructions already set the same tested flags as
-                // a compare with zero. AArch64's logical ops do not do this.
-                matches!(
-                    out.last(),
-                    Some(MachOp::AluRI { op: AluOp::And | AluOp::Or | AluOp::Xor, dst, .. }
-                        | MachOp::AluRR { op: AluOp::And | AluOp::Or | AluOp::Xor, dst, .. }) if a == dst
-                )
-            }
-            _ => false,
-        };
-        if !skip {
-            out.push(op.clone());
-        }
     }
     out
 }
@@ -8374,9 +8354,9 @@ pub fn select_function(
     if !s.skipped_safepoints.is_empty() {
         omit_safepoints(&mut all, &mut safepoints, &s.skipped_safepoints);
     }
-    let mut ops = forward_spill_loads(
-        &peephole(&all, target), &ri, &s.rejoin, s.next_label, &s.jump_tables,
-    );
+    let pre = peephole::elide_fallthrough_jmps(&all);
+    let mut ops = forward_spill_loads(&pre, &ri, &s.rejoin, s.next_label, &s.jump_tables);
+    ops = peephole::run(&ops, &mut s.jump_tables, s.next_label, &ri, target);
     if target == Target::LinuxX86_64 {
         ops = sls_barriers(&ops);
     }
@@ -9047,3 +9027,4 @@ fn compact_witness_spills(
 }
 
 mod branch_fusion;
+mod peephole;
