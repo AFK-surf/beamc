@@ -91,7 +91,7 @@ theorem LinkedPeephole.retained_primitive_steps
     (atPc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row + column)
     (same : StateAgreement coordinates.layout omitted masks s t)
     (scope : ScopedRegisterAgreement linked.original (replacementId run.resolved) s.frame.point.pc s.frame.regs t.frame.regs)
-    (aliases : ScopedAliases linked.original runtime snapshot) :
+    (aliases : SnapshotResolves run.resolved (some snapshot)) :
     StepAgreement coordinates.layout omitted masks (step runtime source s) (step runtime target t) := by
   obtain ⟨actual, loaded, moved⟩ := linked.retained_instruction rowAt instructionAt piece scan types scanTypes finalTypes
   obtain ⟨old, atOld, compiled⟩ := linked.original.instruction_at rowAt instructionAt
@@ -116,7 +116,7 @@ theorem LinkedPeephole.retained_primitive_steps
     exact paired_exit_direction coordinates rowAt (List.getElem?_eq_some_iff.mp instructionAt).1.le
       same current atPc ⟨destination, _, List.getElem?_eq_getElem bound, address⟩
   · intro arg belongs
-    exact scope.instruction_reads history (fun actual equal => Option.some.inj equal ▸ aliases)
+    exact scope.instruction_reads aliases
       verified fits edgesFit rowAt instructionAt atPc lowered belongs
 
 /-- A retained reduction check charges the same cost and moves to the
@@ -169,7 +169,7 @@ theorem LinkedPeephole.retained_branch_steps
     (scope : ScopedRegisterAgreement linked.original (replacementId run.resolved) s.frame.point.pc s.frame.regs t.frame.regs)
     (aliases : ∀ {before after : PeepholeBlockState},
       PeepholeBlockChange input.literals fi (UScalar.cast .Usize row) before after →
-        ScopedAliases linked.original runtime after.origins.subst.deref) :
+        SnapshotResolves run.resolved (some after.origins.subst.deref)) :
     StepAgreement coordinates.layout omitted masks (step runtime source s) (step runtime target t) := by
   obtain ⟨original, snapshot, scanned, loaded, moved⟩ := linked.terminator rowAt
   obtain ⟨actual, sourceAt, translated⟩ := linked.original.terminator_at rowAt
@@ -193,11 +193,11 @@ theorem LinkedPeephole.retained_branch_steps
     obtain ⟨targetId, _, next, got, address, _⟩ := lowered_terminator_transfer lowered placed
     exact paired_exit_direction coordinates rowAt (Nat.le_refl _) same current atPc ⟨targetId, next, got, address⟩
   · intro arg belongs
-    have scannedSound : ∀ table, snapshot = some table → ScopedAliases linked.original runtime table := by
+    have scannedSound : SnapshotResolves run.resolved snapshot := by
       intro table found
       obtain ⟨before, after, changeAt, rfl⟩ := scanned table found
-      exact aliases changeAt
-    exact scope.terminator_reads history scannedSound verified fits edgesFit rowAt atPc lowered belongs
+      exact aliases changeAt _ rfl
+    exact scope.terminator_reads scannedSound verified fits edgesFit rowAt atPc lowered belongs
 
 /-- Returning through a saved continuation reads the same values in the
 same order and restores the caller's original agreement mask. -/
@@ -216,7 +216,7 @@ theorem LinkedPeephole.retained_return_steps
     (scope : ScopedRegisterAgreement linked.original (replacementId run.resolved) s.frame.point.pc s.frame.regs t.frame.regs)
     (aliases : ∀ {before after : PeepholeBlockState},
       PeepholeBlockChange input.literals fi (UScalar.cast .Usize row) before after →
-        ScopedAliases linked.original runtime after.origins.subst.deref) :
+        SnapshotResolves run.resolved (some after.origins.subst.deref)) :
     StepAgreement coordinates.layout (masks.head?.getD omitted) masks.tail
       (step runtime source s) (step runtime target t) := by
   obtain ⟨original, snapshot, scanned, loaded, moved⟩ := linked.terminator rowAt
@@ -229,15 +229,15 @@ theorem LinkedPeephole.retained_return_steps
   have targetPc := congrArg Point.pc same.point
   change t.frame.point.pc = coordinates.layout s.currentModule s.frame.point.pc at targetPc
   rw [step, step, current, atPc, loaded, same.moduleAtom, targetPc, current, atPc, moved]
-  have scannedSound : ∀ table, snapshot = some table → ScopedAliases linked.original runtime table := by
+  have scannedSound : SnapshotResolves run.resolved snapshot := by
     intro table found
     obtain ⟨before, after, changeAt, rfl⟩ := scanned table found
-    exact aliases changeAt
+    exact aliases changeAt _ rfl
   let rewrite := selectedOperandRewrite linked.original.entry.params.val run.resolved snapshot
   have reads : (values.map rewrite).mapM (Operand.read t.frame.regs) =
       values.mapM (Operand.read s.frame.regs) :=
     mapM_read_agreement values (fun arg member =>
-      scope.terminator_reads history scannedSound verified fits edgesFit rowAt atPc lowered
+      scope.terminator_reads scannedSound verified fits edgesFit rowAt atPc lowered
         (by simpa only [controlOperands] using member))
   change StepAgreement coordinates.layout (masks.head?.getD omitted) masks.tail
     (execTerm runtime source s (.retMany values)) (execTerm runtime target t (.retMany (values.map rewrite)))

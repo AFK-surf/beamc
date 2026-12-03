@@ -42,7 +42,7 @@ theorem LinkedPeephole.retained_call_steps
     (atPc : s.frame.point.pc = blockPc run.original run.replacement.referenceBase row + column)
     (same : StateAgreement coordinates.layout omitted masks s t)
     (scope : ScopedRegisterAgreement linked.original (replacementId run.resolved) s.frame.point.pc s.frame.regs t.frame.regs)
-    (aliases : ScopedAliases linked.original runtime snapshot)
+    (aliases : SnapshotResolves run.resolved (some snapshot))
     (afterCall : CallPost coordinates.layout omitted masks maskAt (ReferenceEntry input) mode s t post)
     (afterReturn : ∀ values, MatchedMachineResult post (returnValues s values) (returnValues t values)) :
     MatchedMachineResult post (step runtime source s) (step runtime target t) := by
@@ -76,7 +76,6 @@ theorem LinkedPeephole.retained_call_steps
   exact reference_nonlocal_matches runtime sourceShape nonlocal direct context exports closures
     (fun _ _ _ _ => linked_reference_function_entry linked.sourceTranslation linked.externalEntries)
     (fun _ _ _ => linked_reference_closure_entry linked.sourceTranslation) afterReturn _
-    (fun _ belongs => scope.instruction_reads history
-      (fun _ equal => Option.some.inj equal ▸ aliases) verified fits edgesFit rowAt instructionAt atPc lowered belongs)
+    (fun _ belongs => scope.instruction_reads aliases verified fits edgesFit rowAt instructionAt atPc lowered belongs)
 
 end BeamcProofs.Opt.FullPassSound.Fold

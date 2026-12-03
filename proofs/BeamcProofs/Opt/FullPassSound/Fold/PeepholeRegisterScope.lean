@@ -81,43 +81,37 @@ theorem ScopedRegisterAgreement.read_resolved_alias
   rw [rewrite_reference_operand, rewrite_reference_operand, resolvedAlias]
   exact agreement id scope
 
-/-- The two actual substitution tables agree with a scoped target frame:
-the scan-time alias changes the SSA name, and the final alias identifies
-the register in that frame. -/
-theorem ScopedRegisterAgreement.rewritten_read
-    {program : Program} {f : ssa.SsaFunction} {base : Nat}
-    {code : ReferenceFunctionCode program f base} {runtime : Runtime World}
-    {initial : Process World} {args : List FullVal} {callers : List Continuation}
-    {state : State World} {target : RegFile} {resolved : Slice ssa.ValId}
-    {snapshot : Option (Slice ssa.ValId)} {id : ssa.ValId}
-    (agreement : ScopedRegisterAgreement code (replacementId resolved) state.frame.point.pc
-      state.frame.regs target)
-    (history : ReferenceRun code.cfg runtime program initial args callers state)
-    (scanned : ∀ aliases, snapshot = some aliases → ScopedAliases code runtime aliases)
-    (scope : ReferenceValueInScope code id state.frame.point.pc) :
-    (selectedOperandRewrite code.entry.params.val resolved snapshot
-      (operand code.entry.params.val id)).read target =
-      (operand code.entry.params.val id).read state.frame.regs := by
-  cases snapshot with
-  | none => exact agreement.read scope
-  | some aliases =>
-    have actual := (scanned aliases rfl).replacement id
-    change (rewriteReferenceOperand code.entry.params.val resolved
-      (rewriteReferenceOperand code.entry.params.val aliases (operand code.entry.params.val id))).read
-      target = _
-    rw [rewrite_reference_operand code.entry.params.val aliases id]
-    exact (agreement.read (actual.2.inScope _ scope)).trans (actual.2.sameValue history scope).symm
+/-- An intermediate substitution and its completed table select the same
+target slot for each original operand. -/
+def SnapshotResolves (resolved : Slice ssa.ValId) (snapshot : Option (Slice ssa.ValId)) : Prop :=
+  ∀ aliases, snapshot = some aliases → ∀ id,
+    replacementId resolved (replacementId aliases id) = replacementId resolved id
+
+theorem snapshot_resolves_of_preserved_aliases {snapshot resolved : Slice ssa.ValId}
+    (preserved : ∀ (id representative : ssa.ValId), snapshot.val[id.val]? = some representative →
+      id ≠ representative → resolved.val[id.val]? = some representative)
+    (fixed : ∀ (id representative : ssa.ValId), resolved.val[id.val]? = some representative →
+      replacementId resolved representative = representative) :
+    SnapshotResolves resolved (some snapshot) := by
+  intro aliases equal id
+  cases Option.some.inj equal
+  unfold replacementId at *
+  cases found : snapshot.val[id.val]? with
+  | none => simp only [Option.getD_none]
+  | some representative =>
+    simp only [Option.getD_some]
+    by_cases same : id = representative
+    · rw [← same]
+    · have retained := preserved id representative found same
+      simpa only [retained, Option.getD_some] using fixed id representative retained
 
 private theorem ScopedRegisterAgreement.rewritten_operands
     {program : Program} {f : ssa.SsaFunction} {base : Nat}
-    {code : ReferenceFunctionCode program f base} {runtime : Runtime World}
-    {initial : Process World} {args : List FullVal} {callers : List Continuation}
-    {state : State World} {target : RegFile} {resolved : Slice ssa.ValId}
+    {code : ReferenceFunctionCode program f base} {state : State World} {target : RegFile} {resolved : Slice ssa.ValId}
     {snapshot : Option (Slice ssa.ValId)} {operands : List Operand}
     (agreement : ScopedRegisterAgreement code (replacementId resolved) state.frame.point.pc
       state.frame.regs target)
-    (history : ReferenceRun code.cfg runtime program initial args callers state)
-    (scanned : ∀ aliases, snapshot = some aliases → ScopedAliases code runtime aliases)
+    (scanned : SnapshotResolves resolved snapshot)
     (recognized : ∀ index ∈ operands.flatMap operandSlots,
       ∃ id : ssa.ValId, index = slot code.entry.params.val id)
     (scope : ∀ id : ssa.ValId, operand code.entry.params.val id ∈ operands →
@@ -126,7 +120,9 @@ private theorem ScopedRegisterAgreement.rewritten_operands
     (selectedOperandRewrite code.entry.params.val resolved snapshot arg).read target =
       arg.read state.frame.regs := by
   rcases operand_of_slot member recognized with ⟨id, rfl⟩ | rfl | ⟨v, rfl⟩
-  · exact agreement.rewritten_read history scanned (scope id member)
+  · cases snapshot with
+    | none => exact agreement.read (scope id member)
+    | some aliases => exact agreement.read_resolved_alias (scope id member) (scanned aliases rfl id)
   · cases snapshot <;> rfl
   · cases snapshot <;> rfl
 
@@ -134,15 +130,12 @@ private theorem ScopedRegisterAgreement.rewritten_operands
 substitutions and the actual original verifier's dominance check. -/
 theorem ScopedRegisterAgreement.instruction_reads
     {program : Program} {f : ssa.SsaFunction} {base row col : Nat}
-    {code : ReferenceFunctionCode program f base} {runtime : Runtime World}
-    {initial : Process World} {args : List FullVal} {callers : List Continuation}
-    {state : State World} {target : RegFile} {resolved : Slice ssa.ValId}
+    {code : ReferenceFunctionCode program f base} {state : State World} {target : RegFile} {resolved : Slice ssa.ValId}
     {snapshot : Option (Slice ssa.ValId)} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr}
     {lowered : Block}
     (agreement : ScopedRegisterAgreement code (replacementId resolved) state.frame.point.pc
       state.frame.regs target)
-    (history : ReferenceRun code.cfg runtime program initial args callers state)
-    (scanned : ∀ aliases, snapshot = some aliases → ScopedAliases code runtime aliases)
+    (scanned : SnapshotResolves resolved snapshot)
     (verified : ssa.verify.verify_code f = .ok 0#u8)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ g, ssa.verify.build_segments f = .ok g → g.slist.val.length < 2 ^ 32)
@@ -152,7 +145,7 @@ theorem ScopedRegisterAgreement.instruction_reads
     {arg : Operand} (member : arg ∈ Compaction.blockOperands lowered) :
     (selectedOperandRewrite code.entry.params.val resolved snapshot arg).read target =
       arg.read state.frame.regs := by
-  refine agreement.rewritten_operands history scanned ?_ ?_ member
+  refine agreement.rewritten_operands scanned ?_ ?_ member
   · intro index found
     rw [lowered_instruction_read_slots compiled] at found
     obtain ⟨id, _, same⟩ := List.mem_map.mp found
@@ -165,14 +158,11 @@ theorem ScopedRegisterAgreement.instruction_reads
 original operands of the selected edge and its parallel argument copies. -/
 theorem ScopedRegisterAgreement.terminator_reads
     {program : Program} {f : ssa.SsaFunction} {base row : Nat}
-    {code : ReferenceFunctionCode program f base} {runtime : Runtime World}
-    {initial : Process World} {args : List FullVal} {callers : List Continuation}
-    {state : State World} {target : RegFile} {resolved : Slice ssa.ValId}
+    {code : ReferenceFunctionCode program f base} {state : State World} {target : RegFile} {resolved : Slice ssa.ValId}
     {snapshot : Option (Slice ssa.ValId)} {block : ssa.SsaBlock} {lowered : Term}
     (agreement : ScopedRegisterAgreement code (replacementId resolved) state.frame.point.pc
       state.frame.regs target)
-    (history : ReferenceRun code.cfg runtime program initial args callers state)
-    (scanned : ∀ aliases, snapshot = some aliases → ScopedAliases code runtime aliases)
+    (scanned : SnapshotResolves resolved snapshot)
     (verified : ssa.verify.verify_code f = .ok 0#u8)
     (fits : instructionCount f.blocks.val < 2 ^ 32)
     (edgesFit : ∀ g, ssa.verify.build_segments f = .ok g → g.slist.val.length < 2 ^ 32)
@@ -182,7 +172,7 @@ theorem ScopedRegisterAgreement.terminator_reads
     {arg : Operand} (member : arg ∈ controlOperands lowered) :
     (selectedOperandRewrite code.entry.params.val resolved snapshot arg).read target =
       arg.read state.frame.regs := by
-  refine agreement.rewritten_operands history scanned ?_ ?_ member
+  refine agreement.rewritten_operands scanned ?_ ?_ member
   · intro index found
     obtain ⟨id, _, same⟩ := List.mem_map.mp (lowered_terminator_read_slots compiled found)
     exact ⟨id, same.symm⟩

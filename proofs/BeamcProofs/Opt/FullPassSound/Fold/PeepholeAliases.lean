@@ -180,4 +180,65 @@ theorem PeepholeExecution.resolved_denotation {input output fi initial final}
       exact fun _ value => value
   exact production_resolve_subst_defined meaning completed (production_apply_substitution run.applied).1
 
+private theorem resolve_fixed_alias {aliases : Slice ssa.ValId} {value result : ssa.ValId}
+    (fixed : replacementId aliases value = value)
+    (run : opt.rewrite.resolve_subst_loop0_loop0 aliases aliases.len value 0#usize = ok result) :
+    result = value := by
+  have body (steps : Usize) : opt.rewrite.resolve_subst_loop0_loop0.body aliases aliases.len value steps =
+      ok (.done value) := by
+    simp only [opt.rewrite.resolve_subst_loop0_loop0.body, lift, bind_ok]
+    split
+    · rename_i inside
+      have bound : (UScalar.cast .Usize value).val < aliases.val.length := inside
+      have chosen : aliases.val[(UScalar.cast .Usize value).val] = value := by
+        have known : aliases.val[(UScalar.cast .Usize value).val]?.getD value = value := by
+          simpa only [replacementId, cast_usize] using fixed
+        simpa only [List.getElem?_eq_getElem bound, Option.getD_some] using known
+      have spec := Slice.index_usize_spec aliases (UScalar.cast .Usize value) bound
+      obtain ⟨read, readIndex, found⟩ := InterfProofs.spec_iff_ok _ _ |>.mp spec
+      rw [readIndex, bind_ok, found, chosen]
+      simp [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+        ssa.ValId.Insts.CoreCmpPartialEqValId.eq]
+    · rfl
+  unfold opt.rewrite.resolve_subst_loop0_loop0 at run
+  refine Extracted.loop_partial _ (fun (current, _) => current = value) (fun result => result = value)
+    ?_ _ rfl _ run
+  rintro ⟨current, steps⟩ rfl
+  simp only [body]
+  constructor
+  · intro result finish
+    exact (ControlFlow.done.inj (Result.ok_injective finish)).symm
+  · intro _ impossible
+    cases Result.ok_injective impossible
+
+/-- The real final resolver leaves a table of fixed representatives unchanged. -/
+theorem resolve_normalized_aliases {aliases resolved : Slice ssa.ValId}
+    (fixed : ∀ (index : Nat) (representative : ssa.ValId), aliases.val[index]? = some representative →
+      replacementId aliases representative = representative)
+    (run : opt.rewrite.resolve_subst aliases = ok resolved) : resolved = aliases := by
+  unfold opt.rewrite.resolve_subst opt.rewrite.resolve_subst_loop0 at run
+  refine Extracted.loop_partial _ (fun (table, _) => table = aliases) (fun result => result = aliases)
+    ?_ _ rfl _ run
+  rintro ⟨table, index⟩ rfl
+  constructor
+  · intro result finish
+    simp only [opt.rewrite.resolve_subst_loop0.body] at finish
+    split at finish
+    · simp [bind_eq_ok] at finish
+    · exact (ControlFlow.done.inj (Result.ok_injective finish)).symm
+  · rintro ⟨table, next⟩ take
+    simp only [opt.rewrite.resolve_subst_loop0.body] at take
+    split at take
+    swap
+    · cases Result.ok_injective take
+    simp only [bind_eq_ok] at take
+    obtain ⟨representative, atRep, result, resolved, updated, written, _, _, take⟩ := take
+    cases Result.ok_injective take
+    obtain ⟨inside, actual⟩ := sidx_ok _ _ _ atRep
+    have stored := (List.getElem?_eq_getElem inside).trans (congrArg some actual.symm)
+    cases resolve_fixed_alias (fixed _ _ stored) resolved
+    obtain ⟨_, changed⟩ := InterfProofs.update_ok _ _ _ _ written
+    apply Slice.ext
+    rw [changed, actual, List.set_getElem_self inside]
+
 end BeamcProofs.Opt.FullPassSound.Fold
