@@ -13,6 +13,7 @@ use crate::CompileError;
 pub(super) mod cold_copies;
 pub(super) mod x86_relax;
 pub(super) mod a64_setup;
+pub(super) mod a64_relax;
 
 fn thunk_call(sym: NativeThunk, safepoint: u32) -> MachOp {
     MachOp::CallFunc {
@@ -43,7 +44,25 @@ pub(super) fn aarch64_grow_stack(frame: u32) -> [MachOp; 3] {
 // Ordinary operations retain the original slice and its lookahead for
 // AArch64 move fusion. Only the lowered call itself needs temporary storage.
 macro_rules! emit_compact_ops {
+    (&mut $p:ident.e, $st:expr, $f:expr, $prim_base:expr, $emit:ident, aarch64_grow_stack, $before:expr) => {{
+        let mut offsets = $crate::encode::native::emit_compact_ops!(
+            @emit &mut $p.e, $st, $f, $prim_base, $emit, aarch64_grow_stack, $before
+        );
+        // The proof emitter uses emit_op directly. Native functions can grow
+        // here before their label fixups and jump tables are patched.
+        if $p.e.buf.len() >= $crate::encode::native::a64_relax::SHORT_REACH as usize
+            && !($st).bad
+        {
+            $crate::encode::native::a64_relax::relax(
+                &mut $p.e.buf, $st, &mut offsets, &mut $p.relocs, &mut $p.prim_fixups, FIX_B26,
+            )?;
+        }
+        offsets
+    }};
     ($e:expr, $st:expr, $f:expr, $prim_base:expr, $emit:ident, $grow:ident $(, $before:expr)?) => {{
+        $crate::encode::native::emit_compact_ops!(@emit $e, $st, $f, $prim_base, $emit, $grow $(, $before)?)
+    }};
+    (@emit $e:expr, $st:expr, $f:expr, $prim_base:expr, $emit:ident, $grow:ident $(, $before:expr)?) => {{
         use $crate::encode::native::{runtime_call, $grow};
 
         let ops = &$f.ops;
