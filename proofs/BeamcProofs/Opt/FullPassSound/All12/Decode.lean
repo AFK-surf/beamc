@@ -1,7 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Unbox
 import BeamcProofs.Opt.FullPassSound.Dce.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Licm.ProgramPass
-import BeamcProofs.Opt.FullPassSound.Fold.InstalledReplayInput
+import BeamcProofs.Opt.FullPassSound.Fold.InstalledLocalReplay
 import BeamcProofs.Opt.FullPassSound.Fold.FoldPeepholeFacts
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeProgramPass
 import BeamcProofs.Sim.BeamToSsa.DecodeBridge
@@ -317,9 +317,9 @@ theorem production_gvn_licm_fold_peephole_dce_pipeline
     (foldBuiltinImports : ∀ {before after} (run : Fold.FoldExecution afterLicm afterFold foldIndex licmFacts foldFacts useExec)
       (lowered : Fold.LinkedFold run before after) {W : Type} (runtime : Runtime W),
       Fold.BuiltinFactImports afterLicm.atom_table.deref lowered.code.original runtime)
-    (foldReplay : ∀ {before after} (run : Fold.FoldExecution afterLicm afterFold foldIndex licmFacts foldFacts useExec)
+    (foldChecks : ∀ {before after} (run : Fold.FoldExecution afterLicm afterFold foldIndex licmFacts foldFacts useExec)
       (lowered : Fold.LinkedFold run before after) {W : Type} (runtime : Runtime W),
-      Fold.BuiltinReturns afterLicm.atom_table.deref runtime → Fold.FoldReplayInput lowered runtime)
+      Fold.ProductionFoldReplay lowered runtime)
     (peepholeExecuted : BeamcCore.Opt.opt.fold.peephole afterFold foldIndex foldFacts =
       ok (afterPeephole, peepholeFacts))
     (peepholeClosures : Dce.checkClosureDeclarations afterFold afterPeephole = true)
@@ -348,7 +348,10 @@ theorem production_gvn_licm_fold_peephole_dce_pipeline
   obtain ⟨_, foldTarget, fold, _, foldLinked, foldEntries, foldLowered, foldResult, foldValues⟩ :=
     Fold.production_fold_program_pass foldExecuted licmLowered licmEntries foldClosures
       (fun edit => foldLowering edit licmLowered) (fun run _ lowered => foldBuiltinImports run lowered)
-      (fun run _ lowered => foldReplay run lowered)
+      (fun run _ lowered {_} runtime valid =>
+        let domain := foldChecks run lowered runtime
+        domain.replay (valid.destination_facts lowered.code.original ⟨_, _, lowered.linked.sourceTranslation⟩
+          domain.localChecks.verified domain.localChecks.codeFit (foldBuiltinImports run lowered runtime)))
   obtain ⟨external, peepholeTarget, peephole, peepholeEntries, peepholeLowered, peepholeResult⟩ :=
     Fold.production_peephole_program_pass (contract := contract) peepholeExecuted foldLowered foldEntries peepholeClosures
       (fun run coordinates => peepholeLowering run coordinates foldLowered)
