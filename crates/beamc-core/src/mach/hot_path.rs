@@ -153,47 +153,64 @@ pub(super) fn heap_bs_direct_data(s: &mut Sel, c: u8, base: u8, t: u8, slow: u32
     emit(s, MachOp::Label(data));
 }
 
-fn heap_bs_aligned_index(
+pub(super) struct HeapCursor {
+    pub(super) context: u8,
+    pub(super) position: u8,
+    pub(super) remaining: u8,
+    pub(super) base: u8,
+    pub(super) index: u8,
+}
+
+fn heap_bs_cursor(
     s: &mut Sel,
-    c: u8,
-    base: u8,
+    args: &[ValId],
     bits: i32,
     exhausted: Option<u32>,
     slow: u32,
-) {
-    let t = s.ri.s0;
-    let pos_off = boxed_word_offset(SUB_BIN_OFFSET);
-    let rem_off = boxed_word_offset(SUB_BIN_SIZE);
+) -> Result<HeapCursor, CompileError> {
+    let context = get(s, args[0], s.ri.s1)?;
+    let index = s.ri.s0;
+    let base = call_scratch(s, args, &[])?;
+    let position = call_scratch(s, args, &[base])?;
+    let remaining = call_scratch(s, args, &[base, position])?;
+    let known = s.heap_context == Some(args[0]);
+    if !known {
+        boxed_subtag_check(s, context, index, HDR_SUB_BIN, slow);
+    }
+    emit(s, MachOp::Load { dst: position, base: context, off: boxed_word_offset(SUB_BIN_OFFSET) });
+    emit(s, MachOp::MovRR { dst: index, src: position });
+    let (mask, expect) = if known {
+        (7, 0)
+    } else {
+        // Bring the context flag into bit zero, above which the original
+        // low position bits land. Check the flag and alignment together.
+        let shift = 64 - MATCH_CTX_FLAG_BIT;
+        emit(s, MachOp::RorRI { dst: index, amt: MATCH_CTX_FLAG_BIT });
+        ((7 << shift) | 1, 1)
+    };
+    emit(s, MachOp::AluRI { op: AluOp::And, dst: index, imm: mask });
+    emit(s, MachOp::CmpRI { a: index, imm: expect });
+    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+    emit(s, MachOp::Load { dst: remaining, base: context, off: boxed_word_offset(SUB_BIN_SIZE) });
     if let Some(exhausted) = exhausted {
-        emit(s, MachOp::Load { dst: t, base: c, off: rem_off });
-        emit(s, MachOp::CmpRI { a: t, imm: bits });
+        emit(s, MachOp::CmpRI { a: remaining, imm: bits });
         emit(s, MachOp::Jcc { cond: Cond::Ult, label: exhausted });
     }
-    emit(s, MachOp::Load { dst: t, base: c, off: pos_off });
-    emit(s, MachOp::AluRI { op: AluOp::And, dst: t, imm: 7 });
-    emit(s, MachOp::CmpRI { a: t, imm: 0 });
-    emit(s, MachOp::Jcc { cond: Cond::Ne, label: slow });
+    heap_bs_direct_data(s, context, base, index, slow);
 
-    heap_bs_direct_data(s, c, base, t, slow);
-
-    emit(s, MachOp::Load { dst: t, base: c, off: pos_off });
-    // Valid binary offsets are below MATCH_CTX_FLAG. Clear the flag and turn
-    // the already byte-aligned position into an index into the backing data.
+    emit(s, MachOp::MovRR { dst: index, src: position });
     let clear = 64 - MATCH_CTX_FLAG_BIT;
-    emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: t, amt: clear });
-    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: t, amt: clear + 3 });
+    emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: index, amt: clear });
+    emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: index, amt: clear + 3 });
+    Ok(HeapCursor { context, position, remaining, base, index })
 }
 
-fn heap_bs_advance(s: &mut Sel, c: u8, bits: i32) {
-    let t = s.ri.s0;
-    let pos_off = boxed_word_offset(SUB_BIN_OFFSET);
-    let rem_off = boxed_word_offset(SUB_BIN_SIZE);
-    emit(s, MachOp::Load { dst: t, base: c, off: pos_off });
-    emit(s, MachOp::AluRI { op: AluOp::Add, dst: t, imm: bits });
-    emit(s, MachOp::Store { src: t, base: c, off: pos_off });
-    emit(s, MachOp::Load { dst: t, base: c, off: rem_off });
-    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: t, imm: bits });
-    emit(s, MachOp::Store { src: t, base: c, off: rem_off });
+fn heap_bs_advance(s: &mut Sel, cursor: &HeapCursor, bits: i32) {
+    let HeapCursor { context, position, remaining, .. } = *cursor;
+    emit(s, MachOp::AluRI { op: AluOp::Add, dst: position, imm: bits });
+    emit(s, MachOp::AluRI { op: AluOp::Sub, dst: remaining, imm: bits });
+    emit(s, MachOp::Store { src: position, base: context, off: boxed_word_offset(SUB_BIN_OFFSET) });
+    emit(s, MachOp::Store { src: remaining, base: context, off: boxed_word_offset(SUB_BIN_SIZE) });
 }
 
 struct HeapRead {
@@ -204,36 +221,35 @@ struct HeapRead {
 
 fn heap_bs_read(
     s: &mut Sel,
-    c: u8,
     args: &[ValId],
     output: HeapRead,
     exhausted: Option<u32>,
     slow: u32,
 ) -> Result<(), CompileError> {
     let HeapRead { read, dst, raw } = output;
-    let t = s.ri.s0;
-    let base = call_scratch(s, args, &[])?;
     let utf8 = read.is_utf8();
     let bits = read.bits as i32;
-    heap_bs_aligned_index(s, c, base, bits, exhausted, slow);
+    let cursor = heap_bs_cursor(s, args, bits, exhausted, slow)?;
+    let HeapCursor { base, position, remaining, index, .. } = cursor;
     let multibyte = if utf8 { new_label(s) } else { slow };
-    read.load(s, base, base, t);
-    read.check_value(s, base, t, multibyte);
+    let value = if utf8 { call_scratch(s, args, &[base, position, remaining])? } else { base };
+    read.load(s, value, base, index);
+    read.check_value(s, value, index, multibyte);
 
-    heap_bs_advance(s, c, bits);
+    heap_bs_advance(s, &cursor, bits);
     if !raw {
-        match_read::tag_small(s, base);
+        match_read::tag_small(s, value);
     }
-    put(s, dst, base)?;
+    put(s, dst, value)?;
     if utf8 {
         let done = new_label(s);
         emit(s, MachOp::Label(done));
         let was_cold = s.in_cold;
         s.in_cold = true;
         emit(s, MachOp::Label(multibyte));
-        super::heap_match::read_utf8_tail(s, c, t, base, args, slow)?;
-        match_read::tag_small(s, base);
-        put(s, dst, base)?;
+        super::heap_match::read_utf8_tail(s, &cursor, value, args, slow)?;
+        match_read::tag_small(s, value);
+        put(s, dst, value)?;
         emit(s, MachOp::Jmp { label: done });
         s.in_cold = was_cold;
     }
@@ -252,18 +268,17 @@ fn compare_bytes(s: &mut Sel, loaded: u8, tmp: u8, expected: u64, different: u32
 
 fn heap_bs_equal(
     s: &mut Sel,
-    c: u8,
     args: &[ValId],
     dst: ValId,
     bits: u32,
     value: u64,
+    ensured: bool,
     slow: u32,
 ) -> Result<(), CompileError> {
-    let tmp = s.ri.s0;
-    let base = call_scratch(s, args, &[])?;
     let different = new_label(s);
     let done = new_label(s);
-    heap_bs_aligned_index(s, c, base, bits as i32, Some(different), slow);
+    let cursor = heap_bs_cursor(s, args, bits as i32, (!ensured).then_some(different), slow)?;
+    let HeapCursor { base, position, remaining, index: tmp, .. } = cursor;
     let mut bytes = (bits / 8) as u8;
     // Load the byte string in target byte order. Both targets are little-endian.
     let mut expected = value.swap_bytes() >> (64 - bits);
@@ -271,7 +286,7 @@ fn heap_bs_equal(
         emit(s, MachOp::LoadIdx { dst: base, base, index: tmp, size: bytes });
         compare_bytes(s, base, tmp, expected, different);
     } else {
-        let loaded = call_scratch(s, args, &[base])?;
+        let loaded = call_scratch(s, args, &[base, position, remaining])?;
         emit(s, MachOp::AluRR { op: AluOp::Add, dst: base, src: tmp });
         let mut offset = 0;
         while bytes > 0 {
@@ -286,7 +301,7 @@ fn heap_bs_equal(
         }
     }
     // The matcher must retain the original position on every failure edge.
-    heap_bs_advance(s, c, bits as i32);
+    heap_bs_advance(s, &cursor, bits as i32);
     emit(s, MachOp::MovRI { dst: tmp, imm: 1 });
     emit(s, MachOp::Jmp { label: done });
     emit(s, MachOp::Label(different));
@@ -335,7 +350,27 @@ fn sel_heap_bs(
     args: &[ValId],
     fail: Option<BlockId>,
 ) -> Result<(), CompileError> {
-    let known_context = s.heap_context == Some(args[0]);
+    let read = match op {
+        PrimOp::BsGet { kind, flags, .. } => Read::for_get(*kind, bs_const_bits(&s.plan.consts, op, args), *flags),
+        _ => None,
+    };
+    let minimum = match op {
+        PrimOp::BsEnsureAtLeast { bits, unit: 0 | 1 } => Some(*bits),
+        PrimOp::BsEqual { bits, .. } => Some(u64::from(*bits)),
+        _ => read.map(|read| u64::from(read.bits)),
+    };
+    let ensured = minimum.is_some_and(|bits| match_read::heap_fact(s, args[0], Some(bits)));
+    let known_context = ensured || s.heap_context == Some(args[0])
+        || match_read::heap_fact(s, args[0], None);
+    if known_context {
+        s.heap_context = Some(args[0]);
+    }
+    if ensured && matches!(op, PrimOp::BsEnsureAtLeast { .. }) {
+        let t = s.ri.s0;
+        emit(s, MachOp::MovRI { dst: t, imm: 1 });
+        skip_safepoint(s);
+        return put(s, dsts[0], t);
+    }
     if *op == PrimOp::BsStartMatch && known_context {
         let c = get(s, args[0], s.ri.s1)?;
         skip_safepoint(s);
@@ -347,26 +382,22 @@ fn sel_heap_bs(
         super::heap_match::start(s, dsts[0], args, slow)?;
         return emit_prim_slow(s, dsts, op, args, fail, slow, done);
     }
-    let read = match op {
-        PrimOp::BsGet { kind, flags, .. } => Read::for_get(*kind, bs_const_bits(&s.plan.consts, op, args), *flags),
-        _ => None,
-    };
-    let ensured = read.is_some_and(|read| match_read::heap_ensured(s, args[0], u64::from(read.bits)));
-    if ensured {
-        s.heap_context = Some(args[0]);
-    }
-    let c = heap_bs_context(s, args[0], slow)?;
     let t = s.ri.s0;
     match op {
-        PrimOp::BsEqual { bits, value } => heap_bs_equal(s, c, args, dsts[0], *bits, *value, slow)?,
+        PrimOp::BsEqual { bits, value } => heap_bs_equal(s, args, dsts[0], *bits, *value, ensured, slow)?,
         PrimOp::BsGetPosition => {
+            let c = heap_bs_context(s, args[0], slow)?;
             emit(s, MachOp::Load { dst: t, base: c, off: boxed_word_offset(SUB_BIN_OFFSET) });
             // Tagging shifts the flag out of the word.
             match_read::tag_small(s, t);
             put(s, dsts[0], t)?;
         }
-        PrimOp::BsSetPosition => heap_bs_set_position(s, c, args[1], slow)?,
+        PrimOp::BsSetPosition => {
+            let c = heap_bs_context(s, args[0], slow)?;
+            heap_bs_set_position(s, c, args[1], slow)?;
+        }
         PrimOp::BsEnsureAtLeast { bits, unit } => {
+            let c = heap_bs_context(s, args[0], slow)?;
             let unit = (*unit).max(1);
             emit(s, MachOp::Load { dst: t, base: c, off: boxed_word_offset(SUB_BIN_SIZE) });
             emit(s, MachOp::CmpRI { a: t, imm: *bits as i32 });
@@ -388,6 +419,7 @@ fn sel_heap_bs(
             put(s, dsts[0], t)?;
         }
         PrimOp::BsEnsureExactly { bits } | PrimOp::BsTestTail { bits } => {
+            let c = heap_bs_context(s, args[0], slow)?;
             emit(s, MachOp::Load { dst: t, base: c, off: boxed_word_offset(SUB_BIN_SIZE) });
             emit(s, MachOp::CmpRI { a: t, imm: *bits as i32 });
             emit(s, MachOp::SetCC { cond: Cond::Eq, dst: t });
@@ -403,7 +435,7 @@ fn sel_heap_bs(
                 slow
             };
             let output = HeapRead { read, dst: dsts[0], raw };
-            heap_bs_read(s, c, args, output, (!ensured).then_some(exhausted), slow)?;
+            heap_bs_read(s, args, output, (!ensured).then_some(exhausted), slow)?;
             emit(s, MachOp::Label(done));
             let was_cold = s.in_cold;
             s.in_cold = true;
