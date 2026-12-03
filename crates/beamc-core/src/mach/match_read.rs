@@ -60,7 +60,7 @@ pub(super) fn small_before(s: &Sel, mut value: ValId) -> Option<SmallRange> {
 /// Check both halves of the raw producer/consumer contract from the exact
 /// SSA. No safepoint can observe the temporary untagged value and no edge
 /// or other instruction can consume it as a Term.
-pub(super) fn raw_switch(s: &Sel, value: ValId) -> Option<SmallRange> {
+pub(super) fn raw_switch(s: &mut Sel, value: ValId) -> Option<SmallRange> {
     let bb = &s.f.blocks[s.cur_b];
     let SsaTerm::Switch { val, kind: SwitchKind::Exact, cases, default_args, .. } = &bb.term else {
         return None;
@@ -76,19 +76,46 @@ pub(super) fn raw_switch(s: &Sel, value: ValId) -> Option<SmallRange> {
     if s.webs.of(args[0]) != BS_WEB_NONE || !matches!(bits, 8 | 16 | 32) {
         return None;
     }
-    let mut uses = Vec::new();
-    for (block, body) in s.f.blocks.iter().enumerate() {
-        if block != s.cur_b {
-            term_uses(&body.term, &mut uses);
-        }
-        for ins in &body.instrs {
-            instr_uses(ins, &mut uses);
-        }
-    }
-    if uses.contains(&value) {
+    if !has_one_use(s, value) {
         return None;
     }
     integer_range(bits, flags)
+}
+
+fn has_one_use(s: &mut Sel, value: ValId) -> bool {
+    let values = s.f.val_types.len();
+    let raw_reads = &mut s.plan.bs_raw_into;
+    if raw_reads.len() == values {
+        // The existing prefix maps inline stack reads to their unbox result.
+        // Keep a separate suffix for heap reads feeding a switch. A value
+        // with one use can feed its own switch directly.
+        raw_reads.extend(value_use_counts(s.f).into_iter().enumerate().map(|(i, count)| {
+            if count == 1 { ValId(i as u32) } else { ValId(u32::MAX) }
+        }));
+    }
+    raw_reads[values + value.0 as usize] == value
+}
+
+fn value_use_counts(f: &SsaFunction) -> Vec<u8> {
+    #[cfg(test)]
+    tests::USE_ANALYSES.with(|count| count.set(count.get() + 1));
+
+    let mut counts = alloc::vec![0u8; f.val_types.len()];
+    let mut uses = Vec::new();
+    // Count syntactic uses even in unreachable blocks. The switch operand
+    // contributes one, so any other use must keep the tagged representation.
+    for body in &f.blocks {
+        term_uses(&body.term, &mut uses);
+        for ins in &body.instrs {
+            instr_uses(ins, &mut uses);
+        }
+        for value in &uses {
+            let count = &mut counts[value.0 as usize];
+            *count = (*count + 1).min(2);
+        }
+        uses.resize(0, ValId(0));
+    }
+    counts
 }
 
 #[path = "match_facts.rs"]
@@ -401,7 +428,103 @@ fn advance_stack(s: &mut Sel, ctx: ValId, pos: u8, bits: i32) {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
+    use crate::lower_rt::lower_function;
+    use crate::ssa::{CallConv, SsaBlock};
+    use alloc::vec;
+    use core::cell::Cell;
+    use std::thread_local; // Per-test accounting for whole-function scans.
+
+    thread_local! {
+        pub(super) static USE_ANALYSES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn selects_raw_switches_in_a_large_match_function() {
+        const READS: u32 = 768;
+        const KEY: i32 = 200;
+        let context = ValId(0);
+        let width = ValId(1);
+        let exit = BlockId(READS + 1);
+        let mut blocks = vec![SsaBlock {
+            id: BlockId(0),
+            params: vec![context],
+            instrs: vec![SsaInstr::ConstSmall { dst: width, val: 8 }],
+            term: SsaTerm::Jump { target: BlockId(1), args: vec![] },
+        }];
+        for id in 1..=READS {
+            let value = ValId(id + 1);
+            blocks.push(SsaBlock {
+                id: BlockId(id),
+                params: vec![],
+                instrs: vec![SsaInstr::Prim {
+                    dsts: vec![value],
+                    op: PrimOp::BsGet { kind: BsKind::Integer, unit: 1, flags: 0 },
+                    args: vec![context, width],
+                    fail: None,
+                }],
+                term: SsaTerm::Switch {
+                    val: value,
+                    kind: SwitchKind::Exact,
+                    cases: vec![SwitchCase {
+                        key: SwitchKey::Small(i64::from(KEY)),
+                        target: exit,
+                        args: vec![],
+                    }],
+                    default: BlockId(id + 1),
+                    default_args: vec![],
+                },
+            });
+        }
+        // The final read escapes to a successor and requires a tagged value.
+        let last = &mut blocks[READS as usize];
+        let SsaTerm::Switch { default, .. } = &mut last.term else {
+            panic!("last read must feed a switch");
+        };
+        *default = BlockId(exit.0 + 1);
+        blocks.push(SsaBlock {
+            id: exit,
+            params: vec![],
+            instrs: vec![],
+            term: SsaTerm::Return(vec![width]),
+        });
+        blocks.push(SsaBlock {
+            id: BlockId(exit.0 + 1),
+            params: vec![],
+            instrs: vec![],
+            term: SsaTerm::Return(vec![ValId(READS + 1)]),
+        });
+        let function = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            conv: CallConv::Boxed,
+            param_types: vec![ValType::Term],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term; READS as usize + 2],
+            blocks,
+        };
+        let program = LowProgram {
+            atom_table: vec!["fixture".into()],
+            functions: vec![lower_function(&function).expect("valid match function")],
+            exports: vec![],
+            literals: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        USE_ANALYSES.with(|count| count.set(0));
+        let selected = select_function(&program, 0, Target::LinuxX86_64, &[], &[false])
+            .expect("select and validate match function");
+        USE_ANALYSES.with(|count| assert_eq!(count.get(), 1));
+        let compares = |key| {
+            selected.ops.iter().filter(|op| matches!(op, MachOp::CmpRI { imm, .. } if *imm == key)).count()
+        };
+        assert_eq!(compares(KEY), READS as usize - 1);
+        assert_eq!(compares((KEY << SMALL_SHIFT) | TAG_SMALL as i32), 1);
+    }
 
     #[test]
     fn success_range_includes_signed_extremes_and_rejects_bignum_width() {
