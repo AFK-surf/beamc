@@ -20,7 +20,7 @@ def rederiveInstructionStep (fi : Usize) (f : ssa.SsaFunction)
     f.conv f.param_types f.ret_types f.blocks f.val_types instructions
     before.1 before.2.1 before.2.2.1 before.2.2.2 = ok (.cont after)
 
-private theorem reset_vector {α : Type} (clone : core.clone.Clone α)
+theorem reset_vector {α : Type} (clone : core.clone.Clone α)
     (seed : α) (copies : clone.clone seed = ok seed) {prior cleared : alloc.vec.Vec α}
     (run : alloc.vec.Vec.resize clone prior 0#usize seed = ok cleared) :
     cleared = alloc.vec.Vec.new α := by

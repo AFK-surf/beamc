@@ -48,17 +48,24 @@ private theorem arriving_definition_writes {previous arriving : SourcePoint f} {
     rw [stored]
     exact List.mem_map_of_mem belongs
 
-/-- A verified operand with a dominating source definition always has
-an initialized reference register. Normal edges write all their block
-parameters, and a side exit writes none of the instruction's destinations. -/
-theorem reference_scoped_read_initialized
+/-- Use the dominating definition of an initialized operand to carry a
+property proved at the real entry and at every write in its activation. -/
+theorem reference_scoped_read_valid
     {state : State World} {initial : Process World} {args : List FullVal} {stack : List Continuation}
+    {valid : FullVal → Prop}
     (built : opt.cfg.build f = ok graph)
     (rowsFit : f.blocks.val.length < 2 ^ 32)
     (arity : args.length = code.entry.params.val.length)
     (history : ReachableReferenceRun code.cfg runtime program initial args stack state)
-    (scope : ReferenceValueInScope code id state.frame.point.pc) :
-    ∃ value, (operand code.entry.params.val id).read state.frame.regs = some value := by
+    (scope : ReferenceValueInScope code id state.frame.point.pc)
+    (initialValid : ∀ value, id ∈ code.entry.params.val →
+      args[slot code.entry.params.val id]? = some value → valid value)
+    (writeValid : ∀ {earlier later writes}, ReachableReferenceRun code.cfg runtime program initial args stack earlier →
+      ProgramReachable runtime program earlier → ReferenceTransfer runtime program earlier later writes →
+      code.cfg.edge earlier.frame.point.pc later.frame.point.pc writes →
+      slot code.entry.params.val id ∈ writes → ∀ value,
+        later.frame.regs (slot code.entry.params.val id) = some value → valid value) :
+    ∃ value, (operand code.entry.params.val id).read state.frame.regs = some value ∧ valid value := by
   obtain ⟨writer, ⟨row, offset, block, defs, atRow, defines, belongs, writerAt⟩, dominates⟩ := scope
   have rowFit := (List.getElem?_eq_some_iff.mp atRow).1.trans rowsFit
   let rowId := (UScalar.ofNatCore row rowFit : U32)
@@ -72,7 +79,7 @@ theorem reference_scoped_read_initialized
   have atPoint : point.pc base = writer := by
     change blockPc f base rowId.val + offset = writer
     rw [rowEq, writerAt]
-  have entry : writer = code.cfg.entry → ∃ v, args[slot code.entry.params.val id]? = some v ∧ True := by
+  have entry : writer = code.cfg.entry → ∃ v, args[slot code.entry.params.val id]? = some v ∧ valid v := by
     intro atEntry
     let first : SourcePoint f := ⟨0#u32, code.entry, by
       change f.blocks.val[0]? = some code.entry
@@ -85,7 +92,7 @@ theorem reference_scoped_read_initialized
       change some code.entry.params.val = some defs at defines
       exact (Option.some.inj defines).symm ▸ belongs
     obtain ⟨value, found⟩ := entry_argument arity member
-    exact ⟨value, found, trivial⟩
+    exact ⟨value, found, initialValid value member found⟩
   have commits {earlier later : State World} {writes : List Nat}
       (prior : ReachableReferenceRun code.cfg runtime program initial args stack earlier)
       (_ : ReferenceTransfer runtime program earlier later writes)
@@ -98,8 +105,21 @@ theorem reference_scoped_read_initialized
     have same := SourcePoint.pc_injective (afterPc.trans (arrives.trans atPoint.symm))
     rw [same] at transfer
     exact arriving_definition_writes (code := code) (arriving := point) defines belongs transfer
-  obtain ⟨value, stored, _⟩ := reference_dominating_read (valid := fun _ => True) history dominates entry
-    commits (fun _ _ _ _ _ _ _ => trivial)
-  exact ⟨value, stored⟩
+  exact reference_dominating_read history dominates entry commits writeValid
+
+/-- A verified operand with a dominating source definition always has
+an initialized reference register. Normal edges write all their block
+parameters, and a side exit writes none of the instruction's destinations. -/
+theorem reference_scoped_read_initialized
+    {state : State World} {initial : Process World} {args : List FullVal} {stack : List Continuation}
+    (built : opt.cfg.build f = ok graph)
+    (rowsFit : f.blocks.val.length < 2 ^ 32)
+    (arity : args.length = code.entry.params.val.length)
+    (history : ReachableReferenceRun code.cfg runtime program initial args stack state)
+    (scope : ReferenceValueInScope code id state.frame.point.pc) :
+    ∃ value, (operand code.entry.params.val id).read state.frame.regs = some value := by
+  obtain ⟨value, observed, _⟩ := reference_scoped_read_valid (valid := fun _ => True)
+    built rowsFit arity history scope (fun _ _ _ => trivial) (fun _ _ _ _ _ _ _ => trivial)
+  exact ⟨value, observed⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

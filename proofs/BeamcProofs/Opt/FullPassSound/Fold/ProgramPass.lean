@@ -3,6 +3,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.Linked
 import BeamcProofs.Opt.FullPassSound.Fold.BuiltinReturns
 import BeamcProofs.Opt.FullPassSound.Fold.FactsLinkage
 import BeamcProofs.Opt.FullPassSound.Fold.LiveRows
+import BeamcProofs.Opt.FullPassSound.Fold.LocalActivation
 import BeamcProofs.Opt.FullPassSound.Fold.ReplayFacts
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceLowering
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
