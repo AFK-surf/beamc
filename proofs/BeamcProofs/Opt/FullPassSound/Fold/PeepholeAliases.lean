@@ -211,6 +211,50 @@ private theorem resolve_fixed_alias {aliases : Slice ssa.ValId} {value result : 
   · intro _ impossible
     cases Result.ok_injective impossible
 
+/-- Resolving other slots leaves an identity entry fixed, even when some
+other aliases require chasing through the table. -/
+theorem resolve_preserves_fixed_slot {aliases resolved : Slice ssa.ValId} {id : ssa.ValId}
+    (fixed : replacementId aliases id = id)
+    (run : opt.rewrite.resolve_subst aliases = ok resolved) : replacementId resolved id = id := by
+  unfold opt.rewrite.resolve_subst opt.rewrite.resolve_subst_loop0 at run
+  refine Extracted.loop_partial _ (fun (table, _) => table.len = aliases.len ∧ replacementId table id = id)
+    (fun table => replacementId table id = id) ?_ _ ⟨rfl, fixed⟩ _ run
+  rintro ⟨table, index⟩ ⟨width, unchanged⟩
+  constructor
+  · intro result finish
+    simp only [opt.rewrite.resolve_subst_loop0.body] at finish
+    split at finish
+    · simp [bind_eq_ok] at finish
+    · cases ControlFlow.done.inj (Result.ok_injective finish)
+      exact unchanged
+  · rintro ⟨table', next⟩ take
+    simp only [opt.rewrite.resolve_subst_loop0.body] at take
+    split at take
+    swap
+    · cases Result.ok_injective take
+    simp only [bind_eq_ok] at take
+    obtain ⟨representative, atRep, result, resolved, updated, written, _, _, take⟩ := take
+    cases Result.ok_injective take
+    obtain ⟨_, changed⟩ := InterfProofs.update_ok _ _ _ _ written
+    constructor
+    · apply UScalar.eq_of_val_eq
+      simpa only [Slice.len_val, Slice.length, changed, List.length_set] using congrArg UScalar.val width
+    change table'.val[id.val]?.getD id = id
+    rw [changed]
+    by_cases selected : index.val = id.val
+    · obtain ⟨inside, actual⟩ := sidx_ok _ _ _ atRep
+      have stored : table.val[id.val]? = some representative := by
+        rw [← selected, List.getElem?_eq_getElem inside, ← actual]
+      have identity : representative = id := by
+        simpa only [replacementId, stored, Option.getD_some] using unchanged
+      rw [← width, identity] at resolved
+      have same := resolve_fixed_alias unchanged resolved
+      subst result
+      rw [← selected, List.getElem?_set_self inside]
+      rfl
+    · rw [List.getElem?_set_ne selected]
+      exact unchanged
+
 /-- The real final resolver leaves a table of fixed representatives unchanged. -/
 theorem resolve_normalized_aliases {aliases resolved : Slice ssa.ValId}
     (fixed : ∀ (index : Nat) (representative : ssa.ValId), aliases.val[index]? = some representative →
@@ -263,6 +307,14 @@ theorem PeepholeExecution.completed_replacement {input output fi initial final}
     have same := UScalar.eq_of_val_eq sameIndex
     rw [Option.some.inj (found.symm.trans stored), same]
     rfl
+
+theorem PeepholeExecution.resolved_fixed_slot {input output fi initial final}
+    (run : PeepholeExecution input output fi initial final) {id : ssa.ValId}
+    (fits : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
+    (fixed : replacementId run.rawSubstitution.slice id = id) : replacementId run.resolved id = id :=
+  resolve_preserves_fixed_slot ((run.completed_replacement fits within id).trans fixed)
+    (production_apply_substitution run.applied).1
 
 /-- If the scan writes only fixed representatives, final resolution is
 the same substitution, with identity entries for the allocated slots. -/

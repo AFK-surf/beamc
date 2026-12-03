@@ -26,7 +26,7 @@ theorem PeepholeRow.instruction_at {literals fi original start initial cursor fi
       exact ⟨i, instruction, before, after, rfl, atColumn, priorRun, processed,
         PeepholeRow.next priorRun atColumn processed⟩
 
-private theorem PeepholeRow.start_le {literals fi original start initial cursor final}
+theorem PeepholeRow.start_le {literals fi original start initial cursor final}
     (sweep : PeepholeRow literals fi original start initial cursor final) :
     start.val ≤ cursor := by
   induction sweep with

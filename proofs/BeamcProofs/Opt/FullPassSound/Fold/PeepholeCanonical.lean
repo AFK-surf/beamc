@@ -1,6 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeNonlocal
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeEmptyChunks
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeScopedWrite
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeAliasScan
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -114,6 +115,27 @@ def PairedPeephole (linked : LinkedPeephole run coordinates source target extern
     StateAgreement coordinates.layout (linked.maskAt active.start) masks s t ∧
     activationRegisters active linked t.frame.regs
 
+/-- Extend the actual activation history after a local step. A local
+operation keeps each saved continuation and its agreement mask. -/
+theorem PairedPeephole.take_local {linked : LinkedPeephole run coordinates source target external}
+    {before after compared next : State World} {masks : List (Nat → Bool)} {trace : Trace}
+    (active : ReplacementActivation run.replacement source target runtime before)
+    (reachable : ProgramReachable runtime source before)
+    (callers : PeepholeCallers linked runtime masks before.stack compared.stack)
+    (taken : ssaLocalStep runtime source before = .next trace after)
+    (targetStack : next.stack = compared.stack)
+    (same : StateAgreement coordinates.layout (linked.maskAt active.start) masks after next)
+    (registers : active.start = ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩ →
+      ScopedRegisterAgreement linked.original (replacementId run.resolved) after.frame.point.pc
+        after.frame.regs next.frame.regs) :
+    PairedPeephole linked runtime after next := by
+  have handlers := (empty_reference_handlers linked.sourceTranslation reachable).1
+  obtain ⟨following, starts⟩ := active.localStep handlers taken
+  obtain ⟨full, _, sourceStack, _⟩ := scopedStep_next.mp taken
+  refine ⟨following, masks, .next reachable full, ?_, starts.symm ▸ same, ?_⟩
+  · rwa [← sourceStack, targetStack]
+  · exact fun selected => registers (starts.symm.trans selected)
+
 theorem PairedPeephole.at_export (linked : LinkedPeephole run coordinates source target external)
     (entriesFixed : ∀ id ∈ linked.original.entry.params.val, replacementId run.resolved id = id)
     (call : ExportedCall) (process : Process World) {point : Point}
@@ -140,7 +162,10 @@ theorem PairedPeephole.at_export (linked : LinkedPeephole run coordinates source
 
 theorem LinkedPeephole.exported_initial_pair
     (linked : LinkedPeephole run coordinates source target external)
-    (entriesFixed : ∀ id ∈ linked.original.entry.params.val, replacementId run.resolved id = id)
+    (verified : ssa.verify.verify_code run.original = .ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
     (call : ExportedCall) (process : Process World) {s t : Point}
     (valid : call.ValidFor source) (sourceEntry : call.entry source = some s)
     (targetEntry : call.entry target = some t) :
@@ -149,7 +174,9 @@ theorem LinkedPeephole.exported_initial_pair
   rw [sourceEntry, targetEntry] at located
   have relocated : t = coordinates.layout.point s := Option.some.inj located
   rw [relocated]
-  exact PairedPeephole.at_export linked entriesFixed call process valid sourceEntry
+  exact PairedPeephole.at_export linked
+    (run.entry_alias_fixed linked.original.entryRead verified codeFit tableFit within)
+    call process valid sourceEntry
 
 private theorem selected_at_source_pc {state : State World}
     (active : ReplacementActivation run.replacement source target runtime state)
@@ -216,9 +243,7 @@ theorem PairedPeephole.erase_primitive
   have localStep : ssaLocalStep runtime source before = .next [] after := by
     apply scopedStep_next.mpr
     exact ⟨takes, by simp [ssaLocalPoint, loaded, ssaLocalBlock], rfl, rfl⟩
-  have noHandlers := (empty_reference_handlers linked.sourceTranslation reachable).1
-  obtain ⟨following, sameStart⟩ := active.localStep noHandlers localStep
-  refine ⟨after, takes, rfl, rfl, following, masks, .next reachable takes, callers, sameStart.symm ▸ agreement, ?_⟩
+  refine ⟨after, takes, rfl, rfl, PairedPeephole.take_local active reachable callers localStep rfl agreement ?_⟩
   intro _
   have nextPc : after.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + (column + 1) := by
     change before.frame.point.pc + 1 = _

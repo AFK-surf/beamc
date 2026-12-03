@@ -330,8 +330,8 @@ theorem production_gvn_licm_fold_peephole_dce_pipeline
       ∃ target, Opt.Extracted.CoreToFullSsa.program afterPeephole (coordinates.layout.exports external) = some target)
     (peepholeReplay : ∀ {before after external}
       (run : Fold.PeepholeExecution afterFold afterPeephole peepholeIndex foldFacts peepholeFacts)
-      (coordinates : Fold.PeepholeCoordinates run) (_lowered : Fold.LinkedPeephole run coordinates before after external)
-      {W : Type} (runtime : Runtime W), contract runtime → Fold.PeepholeReplay run runtime before after)
+      (coordinates : Fold.PeepholeCoordinates run) (lowered : Fold.LinkedPeephole run coordinates before after external)
+      {W : Type} (runtime : Runtime W), contract runtime → Fold.PeepholeReplay lowered runtime)
     (dce : Dce.DceExecution afterPeephole optimized dceIndex)
     (dceDomain : ∀ {external program}, Opt.Extracted.CoreToFullSsa.program afterPeephole external = some program →
       Dce.DceInputDomain dce program) :
