@@ -2,12 +2,13 @@ import BeamcProofs.Opt.FullPassSound.Dce.OmittedExecution
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeAliasWrite
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeRowEmission
 import BeamcProofs.Opt.FullPassSound.Licm.ReferenceWalk
+import BeamcProofs.Opt.FullPassSound.Licm.LoweringInputs
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
-open BeamcProofs.Ssa (bind_eq_ok cast_usize)
+open BeamcProofs.Ssa (add1_ok bind_eq_ok cast_usize push_ok)
 open Gvn (ReferenceWriteSite replacementId verifierDestinations)
 
 attribute [local irreducible] Result.ok
@@ -306,6 +307,82 @@ theorem PeepholeBlockStage.keeps_alias {input output fi initial final}
   | none => exact (different (by simpa only [read, Option.getD_none] using preserved)).elim
   | some final => exact congrArg some (by simpa only [read, Option.getD_some] using preserved)
 
+/-- Types added by a reached instruction prefix keep their indices
+and types through the rest of the production scan and substitution. -/
+theorem PeepholeRowEntry.type_prefixes {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {row : U32}
+    {start current : PeepholeRowState} {sourceBlock : ssa.SsaBlock} {column : Nat}
+    (entry : PeepholeRowEntry run row start)
+    (atRow : run.original.blocks.val[row.val]? = some sourceBlock)
+    (reached : PeepholeRow input.literals.deref fi sourceBlock.instrs 0#usize start column current)
+    (inside : column ≤ sourceBlock.instrs.val.length) :
+    run.original.val_types.val <+: current.fn.val_types.val ∧
+      current.fn.val_types.val <+: run.updated.val_types.val := by
+  obtain ⟨index, next, before, after, origins, block, atRpo, _, originalAt, stateAt,
+    earlier, changed, later⟩ := entry
+  cases Option.some.inj (atRow.symm.trans originalAt)
+  have priorTypes := earlier.function_frame.2.1
+  have sourceTypes : run.original.val_types.val <+: start.fn.val_types.val := by
+    rw [stateAt]
+    exact priorTypes
+  refine ⟨sourceTypes.trans reached.instruction_frame.types, ?_⟩
+  have unique := Gvn.production_block_rpo_nodup (Gvn.production_cfg_rpo run.built)
+  have originalRow : before.fn.blocks.val[(UScalar.cast .Usize row).val]? = some sourceBlock := by
+    rw [cast_usize, earlier.unvisited_row]
+    · exact atRow
+    · intro position _ past found
+      have equal := unique.eq_of_getElem?_eq (List.getElem?_eq_some_iff.mp atRpo).1
+        (atRpo.trans found.symm)
+      omega
+  obtain ⟨_, fields, _⟩ := Gvn.production_substitution_frame run.applied
+  have finalTypes := congrArg ssa.SsaFunction.val_types fields
+  rw [finalTypes]
+  have following := later.function_frame.2.1
+  refine List.IsPrefix.trans ?_ following
+  cases changed with
+  | @change old restored processed term found sweep _ _ =>
+    cases Option.some.inj (originalRow.symm.trans found)
+    cases stateAt
+    have capacity : sourceBlock.instrs.val.length ≤ Usize.max := sourceBlock.instrs.slice.property
+    let cursor : Usize := UScalar.ofNatCore column (by scalar_tac)
+    have cursorAt : cursor.val = column := UScalar.ofNatCore_val_eq ..
+    obtain ⟨middle, through, suffix⟩ := sweep.split_at (atIndex := cursor) (by simp)
+      (by rwa [cursorAt])
+    have same := through.deterministic reached cursorAt
+    subst middle
+    exact suffix.instruction_frame.types
+
+/-- A new slot allocated by a reached instruction keeps its production
+type through the remaining scan and final substitution. Its ID is outside
+the original source value table. -/
+theorem PeepholeRowEntry.allocated_type {input output fi initial final}
+    {run : PeepholeExecution input output fi initial final} {row : U32}
+    {start current : PeepholeRowState} {sourceBlock : ssa.SsaBlock} {column : Nat}
+    {prior : ssa.SsaFunction} {facts : opt.facts.Facts}
+    {ty : ssa.ValType} {fact : witness.ValFact} {id : ssa.ValId}
+    (entry : PeepholeRowEntry run row start)
+    (atRow : run.original.blocks.val[row.val]? = some sourceBlock)
+    (reached : PeepholeRow input.literals.deref fi sourceBlock.instrs 0#usize start column current)
+    (inside : column ≤ sourceBlock.instrs.val.length)
+    (priorTypes : run.original.val_types.val <+: prior.val_types.val)
+    (allocated : opt.rewrite.new_val prior facts fi ty fact = ok (id, current.fn, current.facts))
+    (fits : run.updated.val_types.val.length ≤ 2 ^ 32) :
+    run.updated.val_types.val[id.val]? = some ty ∧ run.original.val_types.val.length ≤ id.val := by
+  obtain ⟨selected, added, _, _⟩ := new_value_shape allocated
+  obtain ⟨_, remaining⟩ := entry.type_prefixes atRow reached inside
+  have count := remaining.length_le
+  rw [added, List.length_append, List.length_singleton] at count
+  have index : id.val = prior.val_types.val.length := by
+    rw [selected]
+    exact InterfProofs.cast_u32 prior.val_types.len (by
+      change prior.val_types.val.length ≤ U32.max
+      scalar_tac)
+  refine ⟨?_, index.symm ▸ priorTypes.length_le⟩
+  obtain ⟨suffix, outputTypes⟩ := remaining
+  rw [index, ← outputTypes, added, List.append_assoc,
+    List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
+  rfl
+
 /-- A reaching snapshot keeps an alias whose defining instruction has
 already run. A later visit cannot redefine the same original slot. -/
 theorem PeepholeRowEntry.keeps_instruction_alias {input output fi initial final}
@@ -445,5 +522,95 @@ theorem PeepholeExecution.entry_alias_fixed {input output fi initial final}
   refine run.resolved_fixed_slot tableFit within (run.unchanged_alias_lookup id ?_)
   exact fun inBlock inInstruction =>
     entry_parameter_not_instruction_destination verified codeFit entryRead belongs inBlock inInstruction
+
+private theorem identity_substitution_length {count : Usize} {aliases : alloc.vec.Vec ssa.ValId}
+    (created : opt.rewrite.identity_subst count = ok aliases) :
+    aliases.val.length = count.val := by
+  unfold opt.rewrite.identity_subst opt.rewrite.identity_subst_loop at created
+  refine Extracted.loop_partial _
+    (fun (values, index) => values.val.length = index.val ∧ index.val ≤ count.val)
+    (fun values => values.val.length = count.val)
+    ?_ _ ⟨rfl, Nat.zero_le _⟩ _ created
+  rintro ⟨values, index⟩ ⟨length, inside⟩
+  constructor
+  · intro result finished
+    simp only [opt.rewrite.identity_subst_loop.body, lift, bind_ok] at finished
+    split at finished
+    · simp [bind_eq_ok] at finished
+    · rename_i past
+      cases ControlFlow.done.inj (Result.ok_injective finished)
+      change ¬ index.val < count.val at past
+      omega
+  · rintro ⟨next, later⟩ step
+    simp only [opt.rewrite.identity_subst_loop.body, lift, bind_ok] at step
+    split at step
+    · rename_i continues
+      simp only [bind_eq_ok] at step
+      obtain ⟨pushed, appended, advanced, counted, step⟩ := step
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ControlFlow.cont.inj (Result.ok_injective step))
+      change pushed.val.length = advanced.val ∧ advanced.val ≤ count.val
+      rw [push_ok _ _ _ appended, List.length_append, List.length_singleton, length, add1_ok _ _ counted]
+      exact ⟨rfl, Nat.succ_le_of_lt continues⟩
+    · simp at step
+
+private theorem PeepholeRow.alias_length {lits fi original start initial cursor final}
+    (sweep : PeepholeRow lits fi original start initial cursor final)
+    (destinations : ∀ instruction ∈ original.val, ∀ dst ∈ verifierDestinations instruction,
+      dst.val < initial.origins.subst.val.length) :
+    final.origins.subst.val.length = initial.origins.subst.val.length := by
+  induction sweep with
+  | start => rfl
+  | next _ found ran ih =>
+    rcases peephole_instruction_substitution ran with unchanged | ⟨dst, _, defines, wrote, _⟩
+    · rw [unchanged, ih]
+    · have inside := destinations _ (List.mem_of_getElem? found) dst defines
+      have updated := peephole_set_old_alias (ih.symm ▸ inside) wrote
+      rw [updated, alloc.vec.Vec.set_val_eq, List.length_set, ih]
+
+private theorem PeepholeBlocks.alias_length {lits fi cfg start initial cursor final}
+    (scan : PeepholeBlocks lits fi cfg start initial cursor final) (unique : cfg.rpo.val.Nodup)
+    (destinations : ∀ block ∈ initial.fn.blocks.val, ∀ instruction ∈ block.instrs.val,
+      ∀ dst ∈ verifierDestinations instruction, dst.val < initial.origins.subst.val.length) :
+    final.origins.subst.val.length = initial.origins.subst.val.length := by
+  induction scan with
+  | start => rfl
+  | @next position row before after earlier atRow changed ih =>
+    have intact := earlier.unvisited_row (row := row) (by
+      intro index _ prior found
+      have equal := unique.eq_of_getElem?_eq (List.getElem?_eq_some_iff.mp found).1
+        (found.trans atRow.symm)
+      omega)
+    cases changed with
+    | change fetched sweep _ _ =>
+      have old := intact.symm.trans (by simpa only [cast_usize] using fetched)
+      exact (sweep.alias_length (fun instruction member dst defined =>
+        ih.symm ▸ destinations _ (List.mem_of_getElem? old) instruction member dst defined)).trans ih
+
+/-- Peephole never grows the initial alias vector when SSA verification
+bounds all original destinations. Synthetic slots are filled at the end. -/
+theorem PeepholeExecution.raw_substitution_length {input output fi initial final}
+    (run : PeepholeExecution input output fi initial final)
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (fits : Gvn.instructionCount run.original.blocks.val < 2 ^ 32) :
+    run.rawSubstitution.val.length = run.original.val_types.val.length := by
+  obtain ⟨origins, scan⟩ := peephole_blocks (initial := ⟨initial, run.original, run.initialState⟩)
+    (by simp) run.rows
+  have width : run.initialState.subst.val.length = run.original.val_types.val.length :=
+    identity_substitution_length run.identity
+  have nodup := Gvn.production_block_rpo_nodup (Gvn.production_cfg_rpo run.built)
+  exact (scan.alias_length nodup (fun block member instruction located dst defined =>
+    width.symm ▸ Licm.verified_destination_bounds verified fits member located dst defined)).trans width
+
+/-- The completed production scan allocates enough type slots for the
+substitution table it passes to the final resolver. -/
+theorem PeepholeExecution.raw_substitution_within {input output fi initial final}
+    (run : PeepholeExecution input output fi initial final)
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (fits : Gvn.instructionCount run.original.blocks.val < 2 ^ 32) :
+    run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length := by
+  obtain ⟨_, scan⟩ := peephole_blocks (initial := ⟨initial, run.original, run.initialState⟩)
+    (by simp) run.rows
+  rw [run.raw_substitution_length verified fits]
+  exact scan.function_frame.2.1.length_le
 
 end BeamcProofs.Opt.FullPassSound.Fold
