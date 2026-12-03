@@ -142,6 +142,44 @@ pub(crate) fn has_ordered_flat_parts(m: Eterm) -> bool {
         })
 }
 
+/// Reads up to the first 8 bytes of `bytes` into a big-endian `u64` (zero-padded on the right).
+/// Order-preserving prefix for lexicographical `&[u8]` comparison: `P(a) < P(b) => a < b`.
+#[inline(always)]
+fn read_prefix8(bytes: &[u8]) -> u64 {
+    let len = bytes.len();
+    let ptr = bytes.as_ptr();
+    if len >= 8 {
+        return u64::from_be_bytes(unsafe { ptr.cast::<[u8; 8]>().read_unaligned() });
+    }
+    let mut v = 0u64;
+    let mut i = 0;
+    if len >= 4 {
+        v = (u32::from_be_bytes(unsafe { ptr.cast::<[u8; 4]>().read_unaligned() }) as u64) << 32;
+        i = 4;
+    }
+    if len - i >= 2 {
+        v |= (u16::from_be_bytes(unsafe { ptr.add(i).cast::<[u8; 2]>().read_unaligned() }) as u64)
+            << (48 - i * 8);
+        i += 2;
+    }
+    if i < len {
+        v |= (unsafe { *ptr.add(i) } as u64) << (56 - i * 8);
+    }
+    v
+}
+
+#[cfg(test)]
+fn cmp_bytes_prefix8(ap: u64, a: &[u8], bp: u64, b: &[u8]) -> Ordering {
+    if ap != bp {
+        return ap.cmp(&bp);
+    }
+    if a.len() > 8 && b.len() > 8 {
+        a[8..].cmp(&b[8..])
+    } else {
+        a.len().cmp(&b.len())
+    }
+}
+
 #[inline]
 pub(crate) fn key_eq(a: Eterm, b: Eterm) -> bool {
     a.0 == b.0 || (!a.is_word_only_immed() && !b.is_word_only_immed() && term::eq_exact(a, b))
@@ -151,6 +189,25 @@ pub(crate) fn key_eq(a: Eterm, b: Eterm) -> bool {
 fn flat_key_index(keys: &[u64], k: Eterm) -> Option<usize> {
     if k.is_word_only_immed() {
         keys.iter().position(|&word| word == k.0)
+    } else if k.is_bitstring() {
+        if let Some(kb) = crate::binary::as_bytes(k) {
+            let k_len = kb.len();
+            let k_prefix = read_prefix8(kb);
+            return keys.iter().position(|&word| {
+                if word == k.0 {
+                    return true;
+                }
+                let term = Eterm(word);
+                if !term.is_bitstring() {
+                    return false;
+                }
+                let Some(b) = crate::binary::as_bytes(term) else {
+                    return term::eq_exact(term, k);
+                };
+                b.len() == k_len && read_prefix8(b) == k_prefix && (k_len <= 8 || b[8..] == kb[8..])
+            });
+        }
+        keys.iter().position(|&word| key_eq(Eterm(word), k))
     } else {
         keys.iter().position(|&word| key_eq(Eterm(word), k))
     }
@@ -438,26 +495,9 @@ pub fn from_pairs<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) ->
         return make_flat(a, pairs);
     }
     if pairs.len() <= FLAT_MAX {
-        let mut keys = [const { core::mem::MaybeUninit::<&[u8]>::uninit() }; FLAT_MAX];
-        let aligned = keys.iter_mut().zip(pairs).all(|(slot, &(key, _))| {
-            if key.is_bitstring() {
-                if let Some(bytes) = crate::binary::as_bytes(key) {
-                    slot.write(bytes);
-                    return true;
-                }
-            }
-            false
-        });
-        let keys: Option<&[&[u8]]> = if aligned {
-            // The all-binary walk initialized exactly one view per input key.
-            Some(unsafe { core::slice::from_raw_parts(keys.as_ptr().cast(), pairs.len()) })
-        } else {
-            None
-        };
-        return from_flat_pairs(a, pairs, |i, j| match keys {
-            Some(keys) => keys[i].cmp(keys[j]),
-            None => term::cmp_exact(pairs[i].0, pairs[j].0),
-        });
+        let mut out = [0u8; FLAT_MAX];
+        let kept = sort_flat_pairs_indices(pairs, &mut out);
+        return make_flat_from(a, out[..kept].iter().map(|&idx| pairs[idx as usize]));
     }
     let mut v: Vec<(Eterm, Eterm)> = Vec::with_capacity(pairs.len());
     // Stable sort keeps insertion order among equal keys; keep the last of each run.
@@ -479,32 +519,141 @@ pub fn from_pairs<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) ->
     }
 }
 
-fn from_flat_pairs<A: TermAlloc + ?Sized>(
-    a: &mut A,
-    pairs: &[(Eterm, Eterm)],
-    mut compare: impl FnMut(usize, usize) -> Ordering,
-) -> Eterm {
-    // Sort compact indices, with the input position breaking ties.
-    let mut indices = [0u8; FLAT_MAX];
-    let sorted = &mut indices[..pairs.len()];
-    for (i, index) in sorted.iter_mut().enumerate() {
-        *index = i as u8;
+#[derive(Clone, Copy)]
+struct BinKeyEntry {
+    prefix: u64,
+    len: u32,
+    idx: u32,
+}
+
+#[cold]
+fn cmp_bin_tail(pairs: &[(Eterm, Eterm)], a_idx: u32, b_idx: u32) -> Ordering {
+    let a = crate::binary::as_bytes(pairs[a_idx as usize].0).unwrap_or(&[]);
+    let b = crate::binary::as_bytes(pairs[b_idx as usize].0).unwrap_or(&[]);
+    a[8..].cmp(&b[8..])
+}
+
+/// Inserts `item` into the strictly sorted `sorted[..*kept]` slice (later duplicates win).
+/// Uses a manual backward shift instead of `copy_within` to avoid libc `memmove` calls on
+/// small flat maps (`<= FLAT_MAX` entries).
+#[inline(always)]
+fn insert_sorted_dedup<T: Copy>(
+    sorted: &mut [core::mem::MaybeUninit<T>; FLAT_MAX],
+    kept: &mut usize,
+    item: T,
+    mut cmp: impl FnMut(&T, &T) -> Ordering,
+) {
+    let n = *kept;
+    if n == 0 {
+        sorted[0].write(item);
+        *kept = 1;
+        return;
     }
-    sorted.sort_unstable_by(|&i, &j| {
-        compare(i as usize, j as usize).then(i.cmp(&j))
-    });
-    let mut kept = 0;
-    for i in 0..sorted.len() {
-        let index = sorted[i];
-        if i + 1 == sorted.len()
-            || compare(index as usize, sorted[i + 1] as usize)
-                != Ordering::Equal
-        {
-            sorted[kept] = index;
-            kept += 1;
+    // SAFETY: `sorted[..n]` is initialized.
+    let last = unsafe { sorted[n - 1].assume_init_ref() };
+    match cmp(&item, last) {
+        Ordering::Greater => {
+            sorted[n].write(item);
+            *kept = n + 1;
+        }
+        Ordering::Equal => {
+            sorted[n - 1].write(item);
+        }
+        Ordering::Less => {
+            let mut pos = n - 1;
+            while pos > 0 {
+                let prev = unsafe { sorted[pos - 1].assume_init_ref() };
+                match cmp(&item, prev) {
+                    Ordering::Greater => break,
+                    Ordering::Equal => {
+                        sorted[pos - 1].write(item);
+                        return;
+                    }
+                    Ordering::Less => pos -= 1,
+                }
+            }
+            let mut j = n;
+            while j > pos {
+                sorted[j] = sorted[j - 1];
+                j -= 1;
+            }
+            sorted[pos].write(item);
+            *kept = n + 1;
         }
     }
-    make_flat_from(a, sorted[..kept].iter().map(|&i| pairs[i as usize]))
+}
+
+/// Non-generic flat-map key sorter & deduplicator (`2 <= pairs.len() <= FLAT_MAX`).
+/// Writes deduplicated indices into `out[..kept]` in strict Erlang map-key order.
+fn sort_flat_pairs_indices(pairs: &[(Eterm, Eterm)], out: &mut [u8; FLAT_MAX]) -> usize {
+    let first_key = pairs[0].0;
+    if first_key.is_bitstring() {
+        let mut sorted = [core::mem::MaybeUninit::<BinKeyEntry>::uninit(); FLAT_MAX];
+        let mut kept = 0usize;
+        let mut all_aligned = true;
+        for (i, &pair) in pairs.iter().enumerate() {
+            if pair.0.is_bitstring() {
+                if let Some(bytes) = crate::binary::as_bytes(pair.0) {
+                    if let Ok(len) = u32::try_from(bytes.len()) {
+                        let entry = BinKeyEntry {
+                            prefix: read_prefix8(bytes),
+                            len,
+                            idx: i as u32,
+                        };
+                        insert_sorted_dedup(&mut sorted, &mut kept, entry, |l, r| {
+                            if l.prefix != r.prefix {
+                                l.prefix.cmp(&r.prefix)
+                            } else if l.len <= 8 || r.len <= 8 {
+                                l.len.cmp(&r.len)
+                            } else {
+                                cmp_bin_tail(pairs, l.idx, r.idx)
+                            }
+                        });
+                        continue;
+                    }
+                }
+            }
+            all_aligned = false;
+            break;
+        }
+        if all_aligned {
+            for (slot, item) in out[..kept].iter_mut().zip(&sorted[..kept]) {
+                *slot = unsafe { item.assume_init_ref().idx as u8 };
+            }
+            return kept;
+        }
+    } else if first_key.is_small() {
+        let mut sorted = [core::mem::MaybeUninit::<(i64, u32)>::uninit(); FLAT_MAX];
+        let mut kept = 0usize;
+        let mut all_small = true;
+        for (i, &pair) in pairs.iter().enumerate() {
+            if pair.0.is_small() {
+                insert_sorted_dedup(&mut sorted, &mut kept, (pair.0.0 as i64, i as u32), |l, r| {
+                    l.0.cmp(&r.0)
+                });
+                continue;
+            }
+            all_small = false;
+            break;
+        }
+        if all_small {
+            for (slot, item) in out[..kept].iter_mut().zip(&sorted[..kept]) {
+                *slot = unsafe { item.assume_init_ref().1 as u8 };
+            }
+            return kept;
+        }
+    }
+    let mut sorted = [core::mem::MaybeUninit::<(Eterm, u32)>::uninit(); FLAT_MAX];
+    let mut kept = 0usize;
+    for (i, &pair) in pairs.iter().enumerate() {
+        insert_sorted_dedup(&mut sorted, &mut kept, (pair.0, i as u32), |l, r| {
+            term::cmp_exact(l.0, r.0)
+        });
+    }
+    for (slot, item) in out[..kept].iter_mut().zip(&sorted[..kept]) {
+        *slot = unsafe { item.assume_init_ref().1 as u8 };
+    }
+    kept
 }
 
 /// Applies a map update in operand order. Exact updates return the first missing key.
@@ -759,7 +908,8 @@ fn build_hamt<A: TermAlloc + ?Sized>(
         return emit_collision(a, entries.iter().map(|&(_, key, value)| (key, value)));
     }
     entries.sort_by_key(|e| (e.0 >> (level * BITS)) & 31);
-    let mut children = Vec::new();
+    let mut children = [Eterm::NIL; 1 << BITS];
+    let mut nchildren = 0usize;
     let mut bitmap = 0u32;
     let mut i = 0;
     while i < entries.len() {
@@ -769,17 +919,18 @@ fn build_hamt<A: TermAlloc + ?Sized>(
             j += 1;
         }
         bitmap |= 1 << idx;
-        if j - i == 1 {
-            children.push(heap::make_cons(a, entries[i].1, entries[i].2));
+        children[nchildren] = if j - i == 1 {
+            heap::make_cons(a, entries[i].1, entries[i].2)
         } else {
-            children.push(build_hamt(a, &mut entries[i..j], level + 1, false));
-        }
+            build_hamt(a, &mut entries[i..j], level + 1, false)
+        };
+        nchildren += 1;
         i = j;
     }
     emit_node(
         a,
         bitmap,
-        &children,
+        &children[..nchildren],
         if root { Some(entries.len()) } else { None },
     )
 }
@@ -1599,5 +1750,201 @@ mod tests {
             assert_eq!(cursor.position(), None);
         }
         assert!(HamtIter::from_position(map, u128::MAX, false).is_none());
+    }
+
+    #[test]
+    fn prefix8_binary_comparison_matches_lexicographical_order() {
+        let samples: &[&[u8]] = &[
+            b"",
+            b"\0",
+            b"\0\0",
+            b"\0a",
+            b"a",
+            b"a\0",
+            b"a\0\0",
+            b"a\0b",
+            b"ab",
+            b"abc",
+            b"abcd",
+            b"abcde",
+            b"abcdef",
+            b"abcdefg",
+            b"abcdefgh",
+            b"abcdefgh\0",
+            b"abcdefgh1",
+            b"abcdefgh2",
+            b"abcdefgh1234567890",
+            b"abcdefg\0",
+            b"abcdefg\0a",
+            b"a\0\0\0\0\0\0\0x",
+            b"\xff",
+            b"\xff\xff\xff\xff\xff\xff\xff\xff",
+            b"\xff\xff\xff\xff\xff\xff\xff\xff\0",
+        ];
+        // Also test unaligned sub-slices (offset +1 from stack buffer).
+        let mut unaligned_bufs: Vec<Vec<u8>> = Vec::with_capacity(samples.len());
+        for s in samples {
+            let mut v = Vec::with_capacity(s.len() + 1);
+            v.push(0xAA);
+            v.extend_from_slice(s);
+            unaligned_bufs.push(v);
+        }
+        for (i, a) in samples.iter().enumerate() {
+            let ua = &unaligned_bufs[i][1..];
+            let ap = read_prefix8(ua);
+            assert_eq!(ap, read_prefix8(a));
+            for (j, b) in samples.iter().enumerate() {
+                let ub = &unaligned_bufs[j][1..];
+                let bp = read_prefix8(ub);
+                assert_eq!(
+                    cmp_bytes_prefix8(ap, ua, bp, ub),
+                    a.cmp(b),
+                    "mismatch for {:?} vs {:?}",
+                    a,
+                    b
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn from_pairs_fast_paths_dedup_and_order_match_cmp_exact() {
+        let mut heap = HeapFrag::new();
+
+        // 1. All-binary flat map: duplicates (later wins), shared >8-byte prefix,
+        //    embedded NULs, empty binary, and sub-binary at unaligned byte offset.
+        let parent = heap::make_binary(&mut heap, b"Xabcdefgh2Y");
+        let sub_unaligned = heap::make_sub_binary(&mut heap, parent, 8, 9 * 8);
+        let raw_keys: &[&[u8]] = &[
+            b"abcdefgh1",
+            b"b",
+            b"",
+            b"a\0",
+            b"a",
+            b"abcdefgh",
+            b"a\0b",
+            b"b",
+            b"abcdefgh1",
+            b"abcdefgh\0",
+        ];
+        let mut bin_pairs: Vec<(Eterm, Eterm)> = raw_keys
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (heap::make_binary(&mut heap, s), Eterm::small(i as i64)))
+            .collect();
+        bin_pairs.push((sub_unaligned, Eterm::small(99)));
+        let bmap = from_pairs(&mut heap, &bin_pairs);
+        assert_eq!(size(bmap), 9);
+        assert!(has_ordered_flat_parts(bmap));
+        let b_entries = entries(bmap);
+        for w in b_entries.windows(2) {
+            assert_eq!(term::cmp_exact(w[0].0, w[1].0), Ordering::Less);
+        }
+        // Later duplicates must win: "b" at idx 7, "abcdefgh1" at idx 8.
+        let kb = heap::make_binary(&mut heap, b"b");
+        let k1 = heap::make_binary(&mut heap, b"abcdefgh1");
+        let k2 = heap::make_binary(&mut heap, b"abcdefgh2");
+        let k_miss = heap::make_binary(&mut heap, b"abcdefgh3");
+        assert_eq!(get(bmap, kb), Some(Eterm::small(7)));
+        assert_eq!(get(bmap, k1), Some(Eterm::small(8)));
+        assert_eq!(get(bmap, k2), Some(Eterm::small(99)));
+        assert_eq!(get(bmap, k_miss), None);
+
+        // 2. All-small flat map: negative/positive/duplicates.
+        let small_pairs = [
+            (Eterm::small(10), Eterm::small(1)),
+            (Eterm::small(-5), Eterm::small(2)),
+            (Eterm::small(0), Eterm::small(3)),
+            (Eterm::small(10), Eterm::small(4)),
+            (Eterm::small(-5), Eterm::small(5)),
+        ];
+        let smap = from_pairs(&mut heap, &small_pairs);
+        assert_eq!(size(smap), 3);
+        assert_eq!(
+            entries(smap),
+            vec![
+                (Eterm::small(-5), Eterm::small(5)),
+                (Eterm::small(0), Eterm::small(3)),
+                (Eterm::small(10), Eterm::small(4)),
+            ]
+        );
+
+        // 3. Mixed keys (starts with binary, then non-byte-aligned bitstring + small + atom).
+        let bit3 = heap::make_sub_binary(&mut heap, parent, 0, 3);
+        let mixed_pairs = [
+            (kb, Eterm::small(1)),
+            (bit3, Eterm::small(2)),
+            (Eterm::small(42), Eterm::small(3)),
+            (Eterm::TRUE, Eterm::small(4)),
+            (kb, Eterm::small(5)),
+            (bit3, Eterm::small(6)),
+        ];
+        let mmap = from_pairs(&mut heap, &mixed_pairs);
+        assert_eq!(size(mmap), 4);
+        assert_eq!(get(mmap, kb), Some(Eterm::small(5)));
+        assert_eq!(get(mmap, bit3), Some(Eterm::small(6)));
+        assert_eq!(get(mmap, Eterm::small(42)), Some(Eterm::small(3)));
+        assert_eq!(get(mmap, Eterm::TRUE), Some(Eterm::small(4)));
+        let m_entries = entries(mmap);
+        for w in m_entries.windows(2) {
+            assert_eq!(term::cmp_exact(w[0].0, w[1].0), Ordering::Less);
+        }
+
+        // 4. Large map (> FLAT_MAX) exercises build_hamt stack children array.
+        let large_pairs: Vec<(Eterm, Eterm)> = (0..64)
+            .map(|i| {
+                let s = format!("key_{i:02}_payload");
+                (heap::make_binary(&mut heap, s.as_bytes()), Eterm::small(i))
+            })
+            .collect();
+        let lmap = from_pairs(&mut heap, &large_pairs);
+        assert_eq!(size(lmap), 64);
+        assert!(flat_parts(lmap).is_none());
+        for (k, v) in &large_pairs {
+            assert_eq!(get(lmap, *k), Some(*v));
+        }
+    }
+
+    #[test]
+    fn flat_key_lookup_and_from_pairs_handle_bit_shifted_whole_byte_sub_binaries() {
+        let mut heap = HeapFrag::new();
+        // Pack `b"ab"` (`0x61, 0x62`) shifted right by 1 bit inside 3 bytes:
+        // bit 0 = 1 (padding), bits 1..17 = 0x61 0x62, bits 17..24 = 0b1010101 (padding).
+        let [b0, b1] = *b"ab";
+        let packed = [
+            0x80u8 | (b0 >> 1),
+            (b0 << 7) | (b1 >> 1),
+            (b1 << 7) | 0x55,
+        ];
+        let backing = heap::make_binary(&mut heap, &packed);
+        let shifted = heap::make_sub_binary(&mut heap, backing, 1, 16);
+        let aligned = heap::make_binary(&mut heap, b"ab");
+        assert!(crate::binary::as_bytes(shifted).is_none());
+        assert!(term::eq_exact(shifted, aligned));
+
+        let k_other = heap::make_binary(&mut heap, b"zz");
+        let m1 = from_pairs(
+            &mut heap,
+            &[(k_other, Eterm::small(1)), (shifted, Eterm::small(2))],
+        );
+        assert_eq!(size(m1), 2);
+        assert_eq!(get(m1, aligned), Some(Eterm::small(2)));
+        assert_eq!(get(m1, shifted), Some(Eterm::small(2)));
+        assert_eq!(get(m1, k_other), Some(Eterm::small(1)));
+        let e1 = entries(m1);
+        assert_eq!(term::cmp_exact(e1[0].0, e1[1].0), Ordering::Less);
+
+        // Duplicate across shifted + aligned keys: later wins.
+        let m2 = from_pairs(
+            &mut heap,
+            &[
+                (shifted, Eterm::small(10)),
+                (k_other, Eterm::small(20)),
+                (aligned, Eterm::small(30)),
+            ],
+        );
+        assert_eq!(size(m2), 2);
+        assert_eq!(get(m2, aligned), Some(Eterm::small(30)));
+        assert_eq!(get(m2, shifted), Some(Eterm::small(30)));
     }
 }
