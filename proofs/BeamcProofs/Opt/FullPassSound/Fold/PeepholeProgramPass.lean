@@ -4,6 +4,7 @@ import BeamcProofs.Opt.FullPassSound.Fold.PeepholeIntegerLiteral
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmeticPairing
 import BeamcProofs.Opt.FullPassSound.Gvn.ProgramPassUnder
 import BeamcProofs.Opt.FullPassSound.Licm.PrefixSimulation
+import BeamcProofs.Opt.FullPassSound.Licm.LoweringInputs
 import BeamcProofs.Opt.FullPassSound.Licm.ReferenceUnblocked
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -166,7 +167,7 @@ def ArithmeticPrefixAt (linked : LinkedPeephole run coordinates source target ex
       some (constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++
         [arithmeticInstruction op raw lhs rhs, .BoxI64 dst raw]) ∧
     count = constants.length + 1 ∧
-    run.updated.val_types.val[raw.val]? = some .I64 ∧ replacementId run.resolved raw = raw ∧
+    run.updated.val_types.val[raw.val]? = some .I64 ∧ run.original.val_types.val.length ≤ raw.val ∧
     opt.facts.arith_interval (i64ArithmeticCode op) (al, ah) (bl, bh) = ok (some (low, high)) ∧
     (al.val ≤ left.toInt ∧ left.toInt ≤ ah.val) ∧ (bl.val ≤ right.toInt ∧ right.toInt ≤ bh.val) ∧
     ∀ atRaw, Segment (step runtime target) t constants.length [] atRaw →
@@ -178,10 +179,14 @@ def ArithmeticPrefixAt (linked : LinkedPeephole run coordinates source target ex
 private theorem ArithmeticPrefixAt.execute {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} {s t : State World} {count : Nat}
     (prefixCode : ArithmeticPrefixAt linked runtime s t count)
-    (paired : PairedPeephole linked runtime s t) :
+    (paired : PairedPeephole linked runtime s t)
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32)
+    (tableWithin : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length) :
     ∃ next, Segment (step runtime target) t count [] next := by
   obtain ⟨row, block, column, constants, op, dst, raw, lhs, rhs, al, ah, bl, bh, low, high, left, right,
-    moduleAt, rowAt, pc, chunk, rfl, rawType, fixed, range, leftRange, rightRange, reads⟩ := prefixCode
+    moduleAt, rowAt, pc, chunk, rfl, rawType, fresh, range, leftRange, rightRange, reads⟩ := prefixCode
   obtain ⟨_, _, _, _, same, _⟩ := paired
   let prefixCode := constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n)
   have columnAt : column ≤ block.instrs.val.length := by
@@ -211,6 +216,11 @@ private theorem ArithmeticPrefixAt.execute {linked : LinkedPeephole run coordina
       some (.BoxI64 dst raw) := by
     rw [← width, List.getElem?_append_right (Nat.le_succ _), show prefixCode.length + 1 - prefixCode.length = 1 by omega]
     rfl
+  have fixed : replacementId run.resolved raw = raw := by
+    apply run.resolved_fixed_slot tableFit tableWithin
+    apply run.unchanged_alias_lookup raw
+    intro block instruction inFunction inBlock writes
+    exact (Nat.not_lt_of_ge fresh) (Licm.verified_destination_bounds verified codeFit inFunction inBlock raw writes)
   obtain ⟨atCode, _⟩ := linked.arithmetic_chunk_code rowAt chunk arithmetic box rawType fixed
   have current : atRaw.currentModule = run.updated.mod_atom.val := inModule.trans targetMod
   rw [targetPc, Nat.add_zero] at rawPc
@@ -366,6 +376,7 @@ private theorem PeepholeReplay.reachable_prefix {linked : LinkedPeephole run coo
       by_cases constants : ConstantPrefixAt run coordinates atChunk (count + 1)
       · exact constants.execute paired
       · exact (replay.arithmeticReads paired boundary (Nat.zero_lt_succ _) constants).execute paired
+          replay.verified replay.codeFit replay.tableFit replay.tableWithin
     obtain ⟨next, path⟩ := executed
     exact ⟨count + 1, next, boundary.prefix_bound, path, reached.segment path, beforeCount, atChunk, sourcePath,
       count + 1, t, paired, boundary, path⟩
