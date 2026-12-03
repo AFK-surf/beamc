@@ -59,7 +59,9 @@ private theorem clone_prim (op : ssa.PrimOp) : ssa.PrimOp.Insts.CoreCloneClone.c
     core.clone.impls.CloneU32.clone, core.clone.impls.CloneBool.clone,
     ssa.RecordRef.Insts.CoreCloneClone.clone, bytes, segments, indices, records, lift, bind_ok]
 
-private theorem clone_instr (instr : ssa.SsaInstr) :
+/-- Production cloning preserves every SSA instruction, including the
+nested operands and metadata copied by code motion. -/
+theorem clone_instr (instr : ssa.SsaInstr) :
     ssa.SsaInstr.Insts.CoreCloneClone.clone instr = ok instr := by
   have blocks := clone_opt ssa.BlockId.Insts.CoreCloneClone (fun _ => rfl)
   have vals := clone_opt ssa.ValId.Insts.CoreCloneClone (fun _ => rfl)
