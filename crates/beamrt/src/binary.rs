@@ -335,6 +335,26 @@ pub fn as_bytes(t: Eterm) -> Option<&'static [u8]> {
     Some(unsafe { core::slice::from_raw_parts(b.add((off / 8) as usize), (size / 8) as usize) })
 }
 
+/// Whole bytes of a bitstring, with the bit offset of the first byte.
+pub(crate) fn iolist_bytes(term: Eterm) -> Option<(&'static [u8], u32)> {
+    if !term.is_bitstring() {
+        return None;
+    }
+    let (base, offset, bit_len) = parts(term);
+    if !bit_len.is_multiple_of(8) {
+        return None;
+    }
+    if bit_len == 0 {
+        return Some((&[], 0));
+    }
+    let shift = (offset % 8) as u32;
+    let len = (bit_len / 8) as usize + usize::from(shift != 0);
+    // For an unaligned whole-byte view, both edge bytes intersect the term.
+    // Its validated range therefore covers this entire backing-byte span.
+    let bytes = unsafe { core::slice::from_raw_parts(base.add((offset / 8) as usize), len) };
+    Some((bytes, shift))
+}
+
 /// Use an aligned binary's existing storage and pack only when bytes cross bit boundaries.
 /// A borrowed view is valid while the caller keeps the term live and its storage stationary.
 #[inline]

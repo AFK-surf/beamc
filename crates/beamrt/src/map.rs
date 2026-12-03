@@ -438,27 +438,26 @@ pub fn from_pairs<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) ->
         return make_flat(a, pairs);
     }
     if pairs.len() <= FLAT_MAX {
-        // Sort compact indices, with the input position breaking ties.
-        let mut indices = [0u8; FLAT_MAX];
-        let sorted = &mut indices[..pairs.len()];
-        for (i, index) in sorted.iter_mut().enumerate() {
-            *index = i as u8;
-        }
-        sorted.sort_unstable_by(|&i, &j| {
-            term::cmp_exact(pairs[i as usize].0, pairs[j as usize].0).then(i.cmp(&j))
-        });
-        let mut kept = 0;
-        for i in 0..sorted.len() {
-            let index = sorted[i];
-            if i + 1 == sorted.len()
-                || term::cmp_exact(pairs[index as usize].0, pairs[sorted[i + 1] as usize].0)
-                    != Ordering::Equal
-            {
-                sorted[kept] = index;
-                kept += 1;
+        let mut keys = [const { core::mem::MaybeUninit::<&[u8]>::uninit() }; FLAT_MAX];
+        let aligned = keys.iter_mut().zip(pairs).all(|(slot, &(key, _))| {
+            if key.is_bitstring() {
+                if let Some(bytes) = crate::binary::as_bytes(key) {
+                    slot.write(bytes);
+                    return true;
+                }
             }
-        }
-        return make_flat_from(a, sorted[..kept].iter().map(|&i| pairs[i as usize]));
+            false
+        });
+        let keys: Option<&[&[u8]]> = if aligned {
+            // The all-binary walk initialized exactly one view per input key.
+            Some(unsafe { core::slice::from_raw_parts(keys.as_ptr().cast(), pairs.len()) })
+        } else {
+            None
+        };
+        return from_flat_pairs(a, pairs, |i, j| match keys {
+            Some(keys) => keys[i].cmp(keys[j]),
+            None => term::cmp_exact(pairs[i].0, pairs[j].0),
+        });
     }
     let mut v: Vec<(Eterm, Eterm)> = Vec::with_capacity(pairs.len());
     // Stable sort keeps insertion order among equal keys; keep the last of each run.
@@ -478,6 +477,34 @@ pub fn from_pairs<A: TermAlloc + ?Sized>(a: &mut A, pairs: &[(Eterm, Eterm)]) ->
             v.iter().map(|&(k, val)| (key_hash(k), k, val)).collect();
         build_hamt(a, &mut hv, 0, true)
     }
+}
+
+fn from_flat_pairs<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    pairs: &[(Eterm, Eterm)],
+    mut compare: impl FnMut(usize, usize) -> Ordering,
+) -> Eterm {
+    // Sort compact indices, with the input position breaking ties.
+    let mut indices = [0u8; FLAT_MAX];
+    let sorted = &mut indices[..pairs.len()];
+    for (i, index) in sorted.iter_mut().enumerate() {
+        *index = i as u8;
+    }
+    sorted.sort_unstable_by(|&i, &j| {
+        compare(i as usize, j as usize).then(i.cmp(&j))
+    });
+    let mut kept = 0;
+    for i in 0..sorted.len() {
+        let index = sorted[i];
+        if i + 1 == sorted.len()
+            || compare(index as usize, sorted[i + 1] as usize)
+                != Ordering::Equal
+        {
+            sorted[kept] = index;
+            kept += 1;
+        }
+    }
+    make_flat_from(a, sorted[..kept].iter().map(|&i| pairs[i as usize]))
 }
 
 /// Applies a map update in operand order. Exact updates return the first missing key.
