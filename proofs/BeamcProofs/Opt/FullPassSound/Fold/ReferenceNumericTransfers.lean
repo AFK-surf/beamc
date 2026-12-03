@@ -26,10 +26,10 @@ variable {program : Program} {f : ssa.SsaFunction} {base row index : Nat}
   {facts : opt.facts.Facts} {table : alloc.vec.Vec witness.ValFact}
   {left right learned : witness.ValFact}
 
-private def loweredArithmetic (raw : Bool) (op : I64Op) : Prim :=
+def loweredArithmetic (raw : Bool) (op : I64Op) : Prim :=
   if raw then .checkedI64 op else boxedArithmetic op
 
-private theorem arithmetic_success {op : I64Op} {raw : Bool} {a b value : FullVal}
+theorem arithmetic_success {op : I64Op} {raw : Bool} {a b value : FullVal}
     {runtime : Runtime World} {caller : Nat} {before after : Process World} {trace : Trace}
     (eval : (loweredArithmetic raw op).eval runtime caller before [a, b] = .values [value] after trace) :
     ArithmeticValues op (loweredArithmetic raw op) [a, b] value ∧ after = before ∧ trace = [] := by
@@ -55,7 +55,7 @@ private theorem arithmetic_success {op : I64Op} {raw : Bool} {a b value : FullVa
           exact ⟨.raw x y, rfl, rfl⟩
         · cases eval
 
-private theorem reference_arithmetic_body {link : CoreToFullSsa.Link} {entry : List ssa.ValId}
+theorem reference_arithmetic_body {link : CoreToFullSsa.Link} {entry : List ssa.ValId}
     {op : I64Op} {failure : Option ssa.BlockId} {actual : Block}
     (lowered : CoreToFullSsa.instr f base entry (arithmeticInstruction op dst lhs rhs failure) link = some actual) :
     ∃ exit, actual = .prim ⟨loweredArithmetic ((coreLowering% isI64) f dst) op,
@@ -181,7 +181,7 @@ theorem reference_transfer_arithmetic {op : I64Op} {failure : Option ssa.BlockId
   obtain ⟨shape, rfl, rfl⟩ := arithmetic_success eval
   exact reference_arithmetic_fact shape eval (readLeft _ lookupLeft) (readRight _ lookupRight) checked transfer
 
-private theorem reference_division_body {link : CoreToFullSsa.Link} {entry : List ssa.ValId}
+theorem reference_division_body {link : CoreToFullSsa.Link} {entry : List ssa.ValId}
     {rem : Bool} {failure : ssa.BlockId} {actual : Block}
     (lowered : CoreToFullSsa.instr f base entry
       (if rem then .IntRem dst lhs rhs failure else .IntDiv dst lhs rhs failure) link = some actual) :
