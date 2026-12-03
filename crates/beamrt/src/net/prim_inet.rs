@@ -37,6 +37,7 @@ const GETPADDRS: u32 = 30;
 const TCP_RECV: u32 = 42;
 const TCP_UNRECV: u32 = 43;
 const TCP_SHUTDOWN: u32 = 44;
+const TCP_SENDFILE: u32 = 45;
 const UDP_RECV: u32 = 60;
 
 const ACTIVE: u8 = 22;
@@ -516,6 +517,7 @@ impl Driver {
                 }
                 socket_result(st.fd()?.shutdown(how))?;
             }
+            TCP_SENDFILE => return Err("enotsup"),
             _ => return Err("einval"),
         }
         Ok(())
@@ -1330,5 +1332,17 @@ fn address_bytes(address: &Address, out: &mut Vec<u8>) {
             out.extend([5, path.len() as u8]);
             out.extend_from_slice(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tcp_sendfile_control_reports_enotsup_for_file_fallback() {
+        let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
+        let reply = driver.control(Eterm::NIL, CONTROL_MAGIC + TCP_SENDFILE, &[]);
+        assert_eq!(reply, b"\x00enotsup");
     }
 }
