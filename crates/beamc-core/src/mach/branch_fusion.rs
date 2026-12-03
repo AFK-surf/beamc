@@ -97,7 +97,7 @@ pub(super) fn exact_branches(
     }
     let slow = new_label(s);
     let sp = next_safepoint(s);
-    let regs = cold_live_regs(s);
+    let regs = cold_live_bif_cmp_regs(s);
     let a = rt_val(s, lhs);
     let b = rt_val(s, rhs);
     equality_tests(s, TermCmp::Exact, lhs, rhs, equal, unequal, slow)?;

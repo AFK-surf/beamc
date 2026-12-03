@@ -1116,10 +1116,139 @@ macro_rules! compiled_thunks {
         }
     };
     (@callee $name:ident, exports::beamrt_bif_cmp) => {
-        compiled_thunks!(@os_body [] cmp_on_os, crate::exports::cmp_impl);
+        /// Slow-path OS-stack bridge for `beamrt_bif_cmp_thunk`. Preserves all
+        /// allocatable GP and FP registers outside the 4 argument registers and
+        /// return register so compiled callers do not spill them around `BifCmp`.
+        ///
+        /// # Safety
+        /// Requires the pinned BEAM registers and valid comparison arguments.
+        #[unsafe(naked)]
+        unsafe extern "C" fn cmp_on_os() {
+            #[cfg(target_arch = "x86_64")]
+            core::arch::naked_asm!(
+                "pop r11",
+                "mov [r15 + {spc}], r11",
+                "mov [r15 + {ssp}], rsp",
+                "mov [r15 + {heap}], r13",
+                "mov [r15 + {reds}], r14",
+                "mov rsp, [r15 + {os_sp}]",
+                "and rsp, -16",
+                // Save SysV caller-saved allocatable registers (r8, r9, xmm0..xmm13).
+                // 16 + 14 * 16 = 240 bytes (15 * 16), keeping 16-byte alignment at call.
+                "sub rsp, 240",
+                "mov [rsp + 0], r8",
+                "mov [rsp + 8], r9",
+                "movaps [rsp + 16], xmm0",
+                "movaps [rsp + 32], xmm1",
+                "movaps [rsp + 48], xmm2",
+                "movaps [rsp + 64], xmm3",
+                "movaps [rsp + 80], xmm4",
+                "movaps [rsp + 96], xmm5",
+                "movaps [rsp + 112], xmm6",
+                "movaps [rsp + 128], xmm7",
+                "movaps [rsp + 144], xmm8",
+                "movaps [rsp + 160], xmm9",
+                "movaps [rsp + 176], xmm10",
+                "movaps [rsp + 192], xmm11",
+                "movaps [rsp + 208], xmm12",
+                "movaps [rsp + 224], xmm13",
+                "call {helper}",
+                "movaps xmm13, [rsp + 224]",
+                "movaps xmm12, [rsp + 208]",
+                "movaps xmm11, [rsp + 192]",
+                "movaps xmm10, [rsp + 176]",
+                "movaps xmm9, [rsp + 160]",
+                "movaps xmm8, [rsp + 144]",
+                "movaps xmm7, [rsp + 128]",
+                "movaps xmm6, [rsp + 112]",
+                "movaps xmm5, [rsp + 96]",
+                "movaps xmm4, [rsp + 80]",
+                "movaps xmm3, [rsp + 64]",
+                "movaps xmm2, [rsp + 48]",
+                "movaps xmm1, [rsp + 32]",
+                "movaps xmm0, [rsp + 16]",
+                "mov r9, [rsp + 8]",
+                "mov r8, [rsp + 0]",
+                "jmp {resume}",
+                spc = const abi::CTX_OFF_SAVED_PC,
+                ssp = const abi::CTX_OFF_SAVED_SP,
+                heap = const abi::CTX_OFF_HEAP_TOP,
+                reds = const abi::CTX_OFF_REDS_LEFT,
+                os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+                helper = sym crate::exports::cmp_impl,
+                resume = sym return_to_compiled,
+            );
+            #[cfg(target_arch = "aarch64")]
+            core::arch::naked_asm!(
+                // Use x15 (hardware scratch) to switch stacks so x4..x14 are untouched.
+                "str x30, [x28, #{spc}]",
+                "mov x15, sp",
+                "str x15, [x28, #{ssp}]",
+                "str x26, [x28, #{heap}]",
+                "str x27, [x28, #{reds}]",
+                "ldr x15, [x28, #{os_sp}]",
+                "mov sp, x15",
+                // Save AAPCS64 caller-saved allocatable registers: x4..x14 (96 B) +
+                // d0..d7, d16..d29 (176 B) = 272 B (17 * 16), keeping 16-byte alignment.
+                "sub sp, sp, #272",
+                "stp x4, x5, [sp, #0]",
+                "stp x6, x7, [sp, #16]",
+                "stp x8, x9, [sp, #32]",
+                "stp x10, x11, [sp, #48]",
+                "stp x12, x13, [sp, #64]",
+                "str x14, [sp, #80]",
+                "stp d0, d1, [sp, #96]",
+                "stp d2, d3, [sp, #112]",
+                "stp d4, d5, [sp, #128]",
+                "stp d6, d7, [sp, #144]",
+                "stp d16, d17, [sp, #160]",
+                "stp d18, d19, [sp, #176]",
+                "stp d20, d21, [sp, #192]",
+                "stp d22, d23, [sp, #208]",
+                "stp d24, d25, [sp, #224]",
+                "stp d26, d27, [sp, #240]",
+                "stp d28, d29, [sp, #256]",
+                "bl {helper}",
+                "ldp d28, d29, [sp, #256]",
+                "ldp d26, d27, [sp, #240]",
+                "ldp d24, d25, [sp, #224]",
+                "ldp d22, d23, [sp, #208]",
+                "ldp d20, d21, [sp, #192]",
+                "ldp d18, d19, [sp, #176]",
+                "ldp d16, d17, [sp, #160]",
+                "ldp d6, d7, [sp, #144]",
+                "ldp d4, d5, [sp, #128]",
+                "ldp d2, d3, [sp, #112]",
+                "ldp d0, d1, [sp, #96]",
+                "ldr x14, [sp, #80]",
+                "ldp x12, x13, [sp, #64]",
+                "ldp x10, x11, [sp, #48]",
+                "ldp x8, x9, [sp, #32]",
+                "ldp x6, x7, [sp, #16]",
+                "ldp x4, x5, [sp, #0]",
+                // Return directly using x15 (return_to_compiled clobbers x9).
+                "ldr x15, [x28, #{ssp}]",
+                "mov sp, x15",
+                "ldr x26, [x28, #{heap}]",
+                "ldr x27, [x28, #{reds}]",
+                "ldr x30, [x28, #{spc}]",
+                "ret",
+                "brk #0",
+                spc = const abi::CTX_OFF_SAVED_PC,
+                ssp = const abi::CTX_OFF_SAVED_SP,
+                heap = const abi::CTX_OFF_HEAP_TOP,
+                reds = const abi::CTX_OFF_REDS_LEFT,
+                os_sp = const abi::CTX_OFF_SCHED_OS_SP,
+                helper = sym crate::exports::cmp_impl,
+            );
+        }
 
         /// Resolve common exact boxed comparisons (local refs, byte-aligned heap binaries,
         /// and short tuple mismatches) on the process stack without switching to the OS stack.
+        ///
+        /// Preserves all allocatable GP and FP registers outside the 4 argument registers and
+        /// return register (x86-64: preserves `rbx, rbp, r8, r9, r12, xmm0..xmm13`;
+        /// AArch64: preserves `x4..x14, x19..x25, d0..d7, d16..d29`).
         ///
         /// # Safety
         /// Requires the compiled BEAM ABI and valid tagged comparison operands.
@@ -1140,13 +1269,13 @@ macro_rules! compiled_thunks {
                 "and eax, {primary}",
                 "cmp eax, {boxed}",
                 "jne 5f",
-                "mov r8, [rsi - {boxed}]",
-                "mov r9, [rdx - {boxed}]",
+                "mov r10, [rsi - {boxed}]",
+                "mov r11, [rdx - {boxed}]",
                 // Fast path 1: 2-word local HDR_REF (word 0 is unique identity;
                 // word 1 is alias routing state, ignored by exact equality).
-                "cmp r8, {ref2}",
+                "cmp r10, {ref2}",
                 "jne 6f",
-                "cmp r9, {ref2}",
+                "cmp r11, {ref2}",
                 "jne 7f",
                 "mov r10, [rsi + {first}]",
                 "xor eax, eax",
@@ -1154,20 +1283,22 @@ macro_rules! compiled_thunks {
                 "setne al",
                 "ret",
                 "7:",
-                "and r9d, {subtag_mask}",
-                "cmp r9d, {hdr_ref}",
+                "and r11d, {subtag_mask}",
+                "cmp r11d, {hdr_ref}",
                 "je 5f",
                 "mov eax, 1",
                 "ret",
                 // Fast path 2: byte-aligned HDR_HEAP_BIN vs HDR_HEAP_BIN.
                 "6:",
-                "mov eax, r8d",
+                "mov eax, r10d",
                 "and eax, {subtag_mask}",
                 "cmp eax, {hdr_heap_bin}",
                 "jne 8f",
-                "mov eax, r9d",
+                "mov eax, r11d",
                 "and eax, {subtag_mask}",
                 "cmp eax, {hdr_heap_bin}",
+                "jne 5f",
+                "cmp r10, r11",
                 "jne 5f",
                 "mov r10, [rsi + {first}]",
                 "cmp r10, [rdx + {first}]",
@@ -1176,23 +1307,22 @@ macro_rules! compiled_thunks {
                 "jz 4f",
                 "test r10b, 7",
                 "jnz 5f",
-                "cmp r8, r9",
-                "jne 5f",
-                "lea r8, [rsi + {bin_data}]",
-                "lea r9, [rdx + {bin_data}]",
+                // No fallback to `slow` past this point; rsi/rdx/rcx are free.
+                "lea rsi, [rsi + {bin_data}]",
+                "lea rdx, [rdx + {bin_data}]",
                 "9:",
                 "cmp r10, 64",
                 "jbe 10f",
-                "mov r11, [r8]",
-                "cmp r11, [r9]",
+                "mov r11, [rsi]",
+                "cmp r11, [rdx]",
                 "jne 3f",
-                "add r8, 8",
-                "add r9, 8",
+                "add rsi, 8",
+                "add rdx, 8",
                 "sub r10, 64",
                 "jmp 9b",
                 "10:",
-                "mov r11, [r8]",
-                "xor r11, [r9]",
+                "mov r11, [rsi]",
+                "xor r11, [rdx]",
                 "mov ecx, 64",
                 "sub ecx, r10d",
                 "shl r11, cl",
@@ -1202,30 +1332,30 @@ macro_rules! compiled_thunks {
                 "ret",
                 // Fast path 3: 2-tuple header or word-only immediate element 0 mismatch.
                 "8:",
-                "cmp r8, {tuple2}",
+                "cmp r10, {tuple2}",
                 "jne 5f",
-                "cmp r9, {tuple2}",
+                "cmp r11, {tuple2}",
                 "jne 3f",
-                "mov r8, [rsi + {first}]",
-                "mov r9, [rdx + {first}]",
-                "cmp r8, r9",
+                "mov r10, [rsi + {first}]",
+                "mov r11, [rdx + {first}]",
+                "cmp r10, r11",
                 "je 5f",
-                "mov eax, r8d",
+                "mov eax, r10d",
                 "and eax, {primary}",
                 "cmp eax, {immed}",
                 "je 2f",
-                "mov r8, r9",
-                "mov eax, r8d",
+                "mov r10, r11",
+                "mov eax, r10d",
                 "and eax, {primary}",
                 "cmp eax, {immed}",
                 "jne 5f",
                 "2:",
                 // Only exclude word-only immediates. The resolver handles the
                 // equivalent external encodings of local pids and ports.
-                "and r8d, {immed2}",
-                "cmp r8d, {pid}",
+                "and r10d, {immed2}",
+                "cmp r10d, {pid}",
                 "je 5f",
-                "cmp r8d, {port}",
+                "cmp r10d, {port}",
                 "je 5f",
                 "3:",
                 "mov eax, 1",
@@ -1255,90 +1385,91 @@ macro_rules! compiled_thunks {
                 "cbz x3, 5f",
                 "cmp x1, x2",
                 "b.eq 4f",
-                "and x9, x1, #{primary}",
-                "cmp x9, #{boxed}",
+                "and x15, x1, #{primary}",
+                "cmp x15, #{boxed}",
                 "b.ne 5f",
-                "and x10, x2, #{primary}",
-                "cmp x10, #{boxed}",
+                "and x16, x2, #{primary}",
+                "cmp x16, #{boxed}",
                 "b.ne 5f",
-                "ldur x9, [x1, #-{boxed}]",
-                "ldur x10, [x2, #-{boxed}]",
+                "ldur x15, [x1, #-{boxed}]",
+                "ldur x16, [x2, #-{boxed}]",
                 // Fast path 1: 2-word local HDR_REF.
-                "cmp x9, #{ref2}",
+                "cmp x15, #{ref2}",
                 "b.ne 6f",
-                "cmp x10, #{ref2}",
+                "cmp x16, #{ref2}",
                 "b.ne 7f",
-                "ldur x11, [x1, #{first}]",
-                "ldur x12, [x2, #{first}]",
-                "cmp x11, x12",
+                "ldur x15, [x1, #{first}]",
+                "ldur x16, [x2, #{first}]",
+                "cmp x15, x16",
                 "cset x0, ne",
                 "ret",
                 "7:",
-                "and x10, x10, #{subtag_mask}",
-                "cmp x10, #{hdr_ref}",
+                "and x16, x16, #{subtag_mask}",
+                "cmp x16, #{hdr_ref}",
                 "b.eq 5f",
                 "mov x0, #1",
                 "ret",
                 // Fast path 2: byte-aligned HDR_HEAP_BIN vs HDR_HEAP_BIN.
                 "6:",
-                "and x11, x9, #{subtag_mask}",
-                "cmp x11, #{hdr_heap_bin}",
+                "and x17, x15, #{subtag_mask}",
+                "cmp x17, #{hdr_heap_bin}",
                 "b.ne 8f",
-                "and x12, x10, #{subtag_mask}",
-                "cmp x12, #{hdr_heap_bin}",
+                "and x17, x16, #{subtag_mask}",
+                "cmp x17, #{hdr_heap_bin}",
                 "b.ne 5f",
-                "ldur x11, [x1, #{first}]",
-                "ldur x12, [x2, #{first}]",
-                "cmp x11, x12",
+                "cmp x15, x16",
+                "b.ne 5f",
+                "ldur x15, [x1, #{first}]",
+                "ldur x16, [x2, #{first}]",
+                "cmp x15, x16",
                 "b.ne 3f",
-                "cbz x11, 4f",
-                "tst x11, #7",
+                "cbz x15, 4f",
+                "tst x15, #7",
                 "b.ne 5f",
-                "cmp x9, x10",
-                "b.ne 5f",
-                "add x13, x1, #{bin_data}",
-                "add x14, x2, #{bin_data}",
+                // No fallback to `slow` past this point; x1/x2/x3 are free.
+                "add x1, x1, #{bin_data}",
+                "add x2, x2, #{bin_data}",
                 "9:",
-                "cmp x11, #64",
+                "cmp x15, #64",
                 "b.ls 10f",
-                "ldr x9, [x13], #8",
-                "ldr x10, [x14], #8",
-                "cmp x9, x10",
+                "ldr x16, [x1], #8",
+                "ldr x17, [x2], #8",
+                "cmp x16, x17",
                 "b.ne 3f",
-                "sub x11, x11, #64",
+                "sub x15, x15, #64",
                 "b 9b",
                 "10:",
-                "ldr x9, [x13]",
-                "ldr x10, [x14]",
-                "eor x9, x9, x10",
-                "mov x12, #64",
-                "sub x12, x12, x11",
-                "lsl x9, x9, x12",
-                "cmp x9, #0",
+                "ldr x16, [x1]",
+                "ldr x17, [x2]",
+                "eor x16, x16, x17",
+                "mov x3, #64",
+                "sub x3, x3, x15",
+                "lsl x16, x16, x3",
+                "cmp x16, #0",
                 "cset x0, ne",
                 "ret",
                 // Fast path 3: 2-tuple header or word-only immediate element 0 mismatch.
                 "8:",
-                "cmp x9, #{tuple2}",
+                "cmp x15, #{tuple2}",
                 "b.ne 5f",
-                "cmp x10, #{tuple2}",
+                "cmp x16, #{tuple2}",
                 "b.ne 3f",
-                "ldur x9, [x1, #{first}]",
-                "ldur x10, [x2, #{first}]",
-                "cmp x9, x10",
+                "ldur x15, [x1, #{first}]",
+                "ldur x16, [x2, #{first}]",
+                "cmp x15, x16",
                 "b.eq 5f",
-                "and x11, x9, #{primary}",
-                "cmp x11, #{immed}",
+                "and x17, x15, #{primary}",
+                "cmp x17, #{immed}",
                 "b.eq 2f",
-                "mov x9, x10",
-                "and x11, x9, #{primary}",
-                "cmp x11, #{immed}",
+                "mov x15, x16",
+                "and x17, x15, #{primary}",
+                "cmp x17, #{immed}",
                 "b.ne 5f",
                 "2:",
-                "and x9, x9, #{immed2}",
-                "cmp x9, #{pid}",
+                "and x15, x15, #{immed2}",
+                "cmp x15, #{pid}",
                 "b.eq 5f",
-                "cmp x9, #{port}",
+                "cmp x15, #{port}",
                 "b.eq 5f",
                 "3:",
                 "mov x0, #1",
@@ -2106,5 +2237,276 @@ mod tests {
         let tuple3: [u64; 4] = [cmp_lay::TUPLE_3_HEADER, Eterm::OK.0, Eterm::small(1).0, Eterm::small(2).0];
         assert_eq!(cmp_fast(t_tup2, Eterm::make_boxed(tuple2_b.as_ptr())), 1);
         assert_eq!(cmp_fast(t_tup2, Eterm::make_boxed(tuple3.as_ptr())), 1);
+    }
+
+    #[test]
+    fn bif_cmp_thunk_preserves_gp_and_fp_sentinels_across_fast_and_slow_paths() {
+        use crate::term::{cmp_fast_layout as cmp_lay, Eterm};
+        extern "C" {
+            fn beamrt_bif_cmp_thunk(ctx: *mut ProcessCtx, a: u64, b: u64, exact: u64) -> u64;
+        }
+
+        // Dedicated OS stack + minimal ProcessCtx for slow-path OS-stack switching.
+        let mut os_stack = vec![0u128; 4096]; // 64 KiB, 16-byte aligned
+        let os_top = unsafe { os_stack.as_mut_ptr().add(os_stack.len()) as *mut u8 };
+        let mut ctx: ProcessCtx = unsafe { core::mem::zeroed() };
+        ctx.sched_os_sp = os_top;
+        ctx.heap_top = 0x0000_cafe_babe_0000usize as *mut u64;
+        ctx.reds_left = 1234;
+
+        // Construct terms covering both process-stack fast paths and OS-stack slow paths.
+        let ref_a: [u64; 3] = [cmp_lay::REF_2_HEADER, 0xaaaa_bbbb_cccc_dddd, 0];
+        let ref_b: [u64; 3] = [cmp_lay::REF_2_HEADER, 0xaaaa_bbbb_cccc_ddde, 0];
+        let t_ref_a = Eterm::make_boxed(ref_a.as_ptr());
+        let t_ref_b = Eterm::make_boxed(ref_b.as_ptr());
+
+        let mut bin_a: [u64; 5] = [cmp_lay::heap_bin_header(3), 17 * 8, 0x0102_0304_0506_0708, 0x1112_1314_1516_1718, 0x0000_0000_0000_0099];
+        let mut bin_b: [u64; 5] = [cmp_lay::heap_bin_header(3), 17 * 8, 0x0102_0304_0506_0708, 0x1112_1314_1516_1718, 0xffff_ffff_ffff_ff99];
+        let t_bin_a = Eterm::make_boxed(bin_a.as_ptr());
+        let t_bin_b = Eterm::make_boxed(bin_b.as_ptr());
+
+        let tup2_a: [u64; 3] = [cmp_lay::TUPLE_2_HEADER, Eterm::OK.0, Eterm::small(1).0];
+        let tup2_b: [u64; 3] = [cmp_lay::TUPLE_2_HEADER, Eterm::ERROR.0, Eterm::small(1).0];
+        let tup2_c: [u64; 3] = [cmp_lay::TUPLE_2_HEADER, Eterm::OK.0, Eterm::small(2).0];
+        let t_tup2_a = Eterm::make_boxed(tup2_a.as_ptr());
+        let t_tup2_b = Eterm::make_boxed(tup2_b.as_ptr());
+        let t_tup2_c = Eterm::make_boxed(tup2_c.as_ptr());
+
+        let mut frag = crate::heap::HeapFrag::new();
+        let t_flt_1 = crate::heap::make_float(&mut frag, 1.0);
+        let t_big_a = crate::heap::make_bignum(&mut frag, false, &[0xffff_ffff_ffff_ffff, 1]);
+        let t_big_b = crate::heap::make_bignum(&mut frag, false, &[0xffff_ffff_ffff_ffff, 2]);
+
+        // (a, b, exact, expected_result)
+        let cases: &[(Eterm, Eterm, u64, u64)] = &[
+            // Fast paths (process stack)
+            (t_ref_a, t_ref_a, 1, 0),
+            (t_ref_a, t_ref_b, 1, 1),
+            (t_bin_a, t_bin_b, 1, 0),
+            (t_tup2_a, t_tup2_b, 1, 1),
+            // Slow paths (OS stack -> cmp_impl)
+            (t_tup2_a, t_tup2_c, 1, 1),                      // same elem0 -> slow exact
+            (t_tup2_a, t_tup2_c, 0, (-1i64) as u64),         // total order <
+            (t_flt_1, Eterm::small(1), 0, 0),                // 1.0 == 1
+            (t_flt_1, Eterm::small(1), 1, 1),                // 1.0 =/= 1
+            (t_big_a, t_big_b, 0, (-1i64) as u64),           // bignum <
+            (t_big_a, t_big_b, 1, 1),                        // bignum =/=
+            (t_bin_a, t_tup2_a, 0, 1),                       // binary > tuple
+        ];
+
+        // Keep bin_a/bin_b mutable-free warning away.
+        let _ = (&mut bin_a, &mut bin_b);
+
+        #[repr(C)]
+        struct CallArgs {
+            ctx: u64,
+            a: u64,
+            b: u64,
+            exact: u64,
+            exp: u64,
+            obs: u64,
+        }
+
+        #[cfg(target_arch = "x86_64")]
+        {
+            #[repr(C, align(16))]
+            struct Sentinels {
+                gp: [u64; 2],      // r8, r9
+                xmm: [u128; 14],   // xmm0..xmm13
+            }
+            let expected = Sentinels {
+                gp: [0x1122_3344_5566_7788, 0x99aa_bbcc_ddee_ff00],
+                xmm: core::array::from_fn(|i| {
+                    let lo = 0xdead_beef_0000_0000u64 | (i as u64);
+                    let hi = 0xcafe_babe_0000_0000u64 | ((i as u64) << 8);
+                    u128::from(lo) | (u128::from(hi) << 64)
+                }),
+            };
+            for &(a, b, exact, want) in cases {
+                let mut observed = Sentinels { gp: [0; 2], xmm: [0; 14] };
+                let args = CallArgs {
+                    ctx: &mut ctx as *mut ProcessCtx as u64,
+                    a: a.0,
+                    b: b.0,
+                    exact,
+                    exp: &expected as *const Sentinels as u64,
+                    obs: &mut observed as *mut Sentinels as u64,
+                };
+                let ret: u64;
+                unsafe {
+                    core::arch::asm!(
+                        "push r13",
+                        "push r14",
+                        "push r15",
+                        "push {args}",
+                        "mov r10, [rsp]",
+                        "mov r15, [r10 + 0]",
+                        "mov r13, [r15 + {heap}]",
+                        "mov r14, [r15 + {reds}]",
+                        "mov r11, [r10 + 32]",
+                        "mov r8,  [r11 + 0]",
+                        "mov r9,  [r11 + 8]",
+                        "movaps xmm0,  [r11 + 16]",
+                        "movaps xmm1,  [r11 + 32]",
+                        "movaps xmm2,  [r11 + 48]",
+                        "movaps xmm3,  [r11 + 64]",
+                        "movaps xmm4,  [r11 + 80]",
+                        "movaps xmm5,  [r11 + 96]",
+                        "movaps xmm6,  [r11 + 112]",
+                        "movaps xmm7,  [r11 + 128]",
+                        "movaps xmm8,  [r11 + 144]",
+                        "movaps xmm9,  [r11 + 160]",
+                        "movaps xmm10, [r11 + 176]",
+                        "movaps xmm11, [r11 + 192]",
+                        "movaps xmm12, [r11 + 208]",
+                        "movaps xmm13, [r11 + 224]",
+                        "mov rdi, r15",
+                        "mov rsi, [r10 + 8]",
+                        "mov rdx, [r10 + 16]",
+                        "mov rcx, [r10 + 24]",
+                        "call {thunk}",
+                        "pop r10",
+                        "mov r11, [r10 + 40]",
+                        "mov [r11 + 0], r8",
+                        "mov [r11 + 8], r9",
+                        "movaps [r11 + 16],  xmm0",
+                        "movaps [r11 + 32],  xmm1",
+                        "movaps [r11 + 48],  xmm2",
+                        "movaps [r11 + 64],  xmm3",
+                        "movaps [r11 + 80],  xmm4",
+                        "movaps [r11 + 96],  xmm5",
+                        "movaps [r11 + 112], xmm6",
+                        "movaps [r11 + 128], xmm7",
+                        "movaps [r11 + 144], xmm8",
+                        "movaps [r11 + 160], xmm9",
+                        "movaps [r11 + 176], xmm10",
+                        "movaps [r11 + 192], xmm11",
+                        "movaps [r11 + 208], xmm12",
+                        "movaps [r11 + 224], xmm13",
+                        "pop r15",
+                        "pop r14",
+                        "pop r13",
+                        args = in(reg) (&args as *const CallArgs),
+                        heap = const abi::CTX_OFF_HEAP_TOP,
+                        reds = const abi::CTX_OFF_REDS_LEFT,
+                        thunk = sym beamrt_bif_cmp_thunk,
+                        lateout("rax") ret,
+                        out("rdi") _,
+                        out("rsi") _,
+                        out("rdx") _,
+                        out("rcx") _,
+                        out("r8") _,
+                        out("r9") _,
+                        out("r10") _,
+                        out("r11") _,
+                        out("xmm0") _, out("xmm1") _, out("xmm2") _, out("xmm3") _,
+                        out("xmm4") _, out("xmm5") _, out("xmm6") _, out("xmm7") _,
+                        out("xmm8") _, out("xmm9") _, out("xmm10") _, out("xmm11") _,
+                        out("xmm12") _, out("xmm13") _,
+                    );
+                }
+                assert_eq!(ret, want, "wrong cmp result for exact={exact}");
+                assert_eq!(observed.gp, expected.gp, "GP sentinels (r8, r9) clobbered");
+                assert_eq!(observed.xmm, expected.xmm, "FP sentinels (xmm0..xmm13) clobbered");
+            }
+        }
+
+        #[cfg(target_arch = "aarch64")]
+        {
+            #[repr(C, align(16))]
+            struct Sentinels {
+                gp: [u64; 11], // x4..x14
+                fp: [u64; 22], // d0..d7, d16..d29
+            }
+            let expected = Sentinels {
+                gp: core::array::from_fn(|i| 0x1020_3040_5060_7000u64 | (i as u64)),
+                fp: core::array::from_fn(|i| 0x4009_21fb_5444_2d00u64 | (i as u64)),
+            };
+            for &(a, b, exact, want) in cases {
+                let mut observed = Sentinels { gp: [0; 11], fp: [0; 22] };
+                let args = CallArgs {
+                    ctx: &mut ctx as *mut ProcessCtx as u64,
+                    a: a.0,
+                    b: b.0,
+                    exact,
+                    exp: &expected as *const Sentinels as u64,
+                    obs: &mut observed as *mut Sentinels as u64,
+                };
+                let ret: u64;
+                unsafe {
+                    core::arch::asm!(
+                        "stp x26, x27, [sp, #-32]!",
+                        "stp x28, {args}, [sp, #16]",
+                        "ldr x15, [sp, #24]",
+                        "ldr x28, [x15, #0]",
+                        "ldr x26, [x28, #{heap}]",
+                        "ldr x27, [x28, #{reds}]",
+                        "ldr x16, [x15, #32]",
+                        "ldp x4,  x5,  [x16, #0]",
+                        "ldp x6,  x7,  [x16, #16]",
+                        "ldp x8,  x9,  [x16, #32]",
+                        "ldp x10, x11, [x16, #48]",
+                        "ldp x12, x13, [x16, #64]",
+                        "ldr x14,      [x16, #80]",
+                        "ldp d0,  d1,  [x16, #88]",
+                        "ldp d2,  d3,  [x16, #104]",
+                        "ldp d4,  d5,  [x16, #120]",
+                        "ldp d6,  d7,  [x16, #136]",
+                        "ldp d16, d17, [x16, #152]",
+                        "ldp d18, d19, [x16, #168]",
+                        "ldp d20, d21, [x16, #184]",
+                        "ldp d22, d23, [x16, #200]",
+                        "ldp d24, d25, [x16, #216]",
+                        "ldp d26, d27, [x16, #232]",
+                        "ldp d28, d29, [x16, #248]",
+                        "mov x0, x28",
+                        "ldr x1, [x15, #8]",
+                        "ldr x2, [x15, #16]",
+                        "ldr x3, [x15, #24]",
+                        "bl {thunk}",
+                        "ldr x15, [sp, #24]",
+                        "ldr x16, [x15, #40]",
+                        "stp x4,  x5,  [x16, #0]",
+                        "stp x6,  x7,  [x16, #16]",
+                        "stp x8,  x9,  [x16, #32]",
+                        "stp x10, x11, [x16, #48]",
+                        "stp x12, x13, [x16, #64]",
+                        "str x14,      [x16, #80]",
+                        "stp d0,  d1,  [x16, #88]",
+                        "stp d2,  d3,  [x16, #104]",
+                        "stp d4,  d5,  [x16, #120]",
+                        "stp d6,  d7,  [x16, #136]",
+                        "stp d16, d17, [x16, #152]",
+                        "stp d18, d19, [x16, #168]",
+                        "stp d20, d21, [x16, #184]",
+                        "stp d22, d23, [x16, #200]",
+                        "stp d24, d25, [x16, #216]",
+                        "stp d26, d27, [x16, #232]",
+                        "stp d28, d29, [x16, #248]",
+                        "ldr x28, [sp, #16]",
+                        "ldp x26, x27, [sp], #32",
+                        args = in(reg) (&args as *const CallArgs),
+                        heap = const abi::CTX_OFF_HEAP_TOP,
+                        reds = const abi::CTX_OFF_REDS_LEFT,
+                        thunk = sym beamrt_bif_cmp_thunk,
+                        lateout("x0") ret,
+                        out("x1") _, out("x2") _, out("x3") _,
+                        out("x4") _, out("x5") _, out("x6") _, out("x7") _,
+                        out("x8") _, out("x9") _, out("x10") _, out("x11") _,
+                        out("x12") _, out("x13") _, out("x14") _,
+                        out("x15") _, out("x16") _, out("x17") _, out("x30") _,
+                        out("d0") _, out("d1") _, out("d2") _, out("d3") _,
+                        out("d4") _, out("d5") _, out("d6") _, out("d7") _,
+                        out("d16") _, out("d17") _, out("d18") _, out("d19") _,
+                        out("d20") _, out("d21") _, out("d22") _, out("d23") _,
+                        out("d24") _, out("d25") _, out("d26") _, out("d27") _,
+                        out("d28") _, out("d29") _,
+                    );
+                }
+                assert_eq!(ret, want, "wrong cmp result for exact={exact}");
+                assert_eq!(observed.gp, expected.gp, "GP sentinels (x4..x14) clobbered");
+                assert_eq!(observed.fp, expected.fp, "FP sentinels (d0..d7, d16..d29) clobbered");
+            }
+        }
     }
 }
