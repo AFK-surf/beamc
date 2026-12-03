@@ -1,6 +1,6 @@
 //! Batch iterations of a byte switch whose loop edge only advances a counter.
 
-use super::hot_path::{boxed_word_offset, heap_bs_context, heap_bs_direct_data};
+use super::hot_path::{boxed_word_offset, heap_bs_aligned_position, heap_bs_direct_data};
 use super::*;
 use crate::abi::{SMALL_SHIFT, TAG_SMALL, TAG_SMALL_MASK};
 use crate::abi_names::term_layout::{MATCH_CTX_FLAG_BIT, SUB_BIN_OFFSET, SUB_BIN_SIZE};
@@ -268,29 +268,22 @@ fn emit_scan(
     // With fewer reductions, let the scalar path yield at the exact iteration.
     emit(s, MachOp::CmpRI { a: reds, imm: scan.reductions / BATCH });
     emit(s, MachOp::Jcc { cond: Cond::Le, label: scalar });
-    let ctx = heap_bs_context(s, scan.source, scalar)?;
+    let ctx = heap_bs_aligned_position(s, scan.source, temp, word, scalar)?;
     let position = boxed_word_offset(SUB_BIN_OFFSET);
     let remaining = boxed_word_offset(SUB_BIN_SIZE);
-    if retained_base.is_none() {
-        load_remaining(s, temp, ctx, remaining, scalar);
-    }
-    emit(s, MachOp::Load { dst: word, base: ctx, off: position });
-    emit(s, MachOp::AluRI { op: AluOp::And, dst: word, imm: 7 });
-    emit(s, MachOp::CmpRI { a: word, imm: 0 });
-    emit(s, MachOp::Jcc { cond: Cond::Ne, label: scalar });
     let base = retained_base.unwrap_or(data);
     heap_bs_direct_data(s, ctx, base, word, scalar);
+    emit(s, MachOp::MovRR { dst: word, src: temp });
     let batch = if retained_base.is_some() {
         // Full batches stay byte-aligned and only update the cursor and length.
         // No safepoint can move the context or its backing storage in this loop.
         let label = new_label(s);
         emit(s, MachOp::Label(label));
-        load_remaining(s, temp, ctx, remaining, scalar);
         Some(label)
     } else {
         None
     };
-    emit(s, MachOp::Load { dst: word, base: ctx, off: position });
+    emit(s, MachOp::Load { dst: temp, base: ctx, off: remaining });
     let clear = 64 - MATCH_CTX_FLAG_BIT;
     emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: word, amt: clear });
     emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: word, amt: clear + 3 });
@@ -311,7 +304,8 @@ fn emit_scan(
         emit(s, MachOp::AluRI { op: AluOp::Add, dst: data, imm: BATCH << SMALL_SHIFT });
         emit(s, MachOp::Jcc { cond: Cond::Ovf, label: scalar });
         put(s, scan.counter, data)?;
-        for (offset, op) in [(position, AluOp::Add), (remaining, AluOp::Sub)] {
+        // Leave the updated position in `word` for the next full batch.
+        for (offset, op) in [(remaining, AluOp::Sub), (position, AluOp::Add)] {
             emit(s, MachOp::Load { dst: word, base: ctx, off: offset });
             emit(s, MachOp::AluRI { op, dst: word, imm: bits });
             emit(s, MachOp::Store { src: word, base: ctx, off: offset });
@@ -329,18 +323,14 @@ fn emit_scan(
     s.in_cold = true;
     let advance = new_label(s);
     emit(s, MachOp::Label(short));
+    emit(s, MachOp::CmpRI { a: temp, imm: 8 });
+    emit(s, MachOp::Jcc { cond: Cond::Ult, label: scalar });
     emit_short_word(s, &scan, base, temp, data, partial, advance);
     emit(s, MachOp::Label(partial));
     let exit = ScanExit { advance, scalar, full_batch: disjoint.then_some(batch.unwrap_or(block)) };
     let result = emit_partial_word(s, &scan, ctx, data, temp, exit);
     s.in_cold = was_cold;
     result
-}
-
-fn load_remaining(s: &mut Sel, temp: u8, ctx: u8, remaining: i32, scalar: u32) {
-    emit(s, MachOp::Load { dst: temp, base: ctx, off: remaining });
-    emit(s, MachOp::CmpRI { a: temp, imm: 8 });
-    emit(s, MachOp::Jcc { cond: Cond::Ult, label: scalar });
 }
 
 fn emit_short_word(
@@ -446,7 +436,7 @@ fn emit_partial_word(
         emit(s, MachOp::AluRR { op: AluOp::Sub, dst: reds, src: temp });
     }
     emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: count, amt: 3 });
-    for (field, op) in [(SUB_BIN_OFFSET, AluOp::Add), (SUB_BIN_SIZE, AluOp::Sub)] {
+    for (field, op) in [(SUB_BIN_SIZE, AluOp::Sub), (SUB_BIN_OFFSET, AluOp::Add)] {
         let offset = boxed_word_offset(field);
         emit(s, MachOp::Load { dst: word, base: ctx, off: offset });
         emit(s, MachOp::AluRR { op, dst: word, src: count });
@@ -516,13 +506,13 @@ fn byte_checks(s: &mut Sel, word: u8, data: u8, temp: u8, scan: &Scan, scalar: u
         emit(s, MachOp::MovRR { dst: temp, src: word });
         emit(s, MachOp::MovRI { dst: data, imm: LANES * u64::from(byte) });
         emit(s, MachOp::AluRR { op: AluOp::Xor, dst: temp, src: data });
-        // Set each lane's high bit to prevent borrow. Only lanes equal to
-        // the excluded byte lose their high bit when subtracting one.
-        emit(s, MachOp::MovRI { dst: data, imm: HIGH_BITS });
-        emit(s, MachOp::AluRR { op: AluOp::Or, dst: temp, src: data });
+        // Both the loaded bytes and the omitted byte are ASCII. In the
+        // absence of a zero lane, subtracting one per lane cannot borrow
+        // or set a high bit. The first zero lane always sets its high bit,
+        // even if its borrow also sets bits in subsequent lanes.
         emit(s, MachOp::MovRI { dst: data, imm: LANES });
         emit(s, MachOp::AluRR { op: AluOp::Sub, dst: temp, src: data });
-        require_high_bits(s, temp, data, scalar);
+        reject_high_bits(s, temp, data, scalar);
     }
 }
 
