@@ -82,7 +82,7 @@ pub fn link(opts: &LinkOptions) -> Result<(), String> {
 /// resolve it from a standalone executable (like `beam.smp`, linked with `-rdynamic`).
 pub fn nif_export_args(target: Target) -> Vec<String> {
     match target {
-        Target::MacOSAArch64 => vec!["-Wl,-export_dynamic".into()],
+        Target::MacOSAArch64 => vec!["-Wl,-exported_symbol,_enif_*".into()],
         Target::LinuxX86_64 | Target::LinuxAArch64 => {
             vec!["-Wl,--export-dynamic-symbol=enif_*".into()]
         }
