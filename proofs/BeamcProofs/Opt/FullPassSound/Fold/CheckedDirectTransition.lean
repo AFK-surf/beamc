@@ -73,7 +73,7 @@ theorem DirectCallCode.operands
   case callWorker => exact call.2.2.1
   case callImport => exact call.2.2.1
 
-private def directCallStack (before : State World) : CallMode → List Continuation
+def directCallStack (before : State World) : CallMode → List Continuation
   | .keep dst => ⟨before.advance.frame, dst, none⟩ :: before.stack
   | .keepMany dsts => ⟨before.advance.frame, 0, some dsts⟩ :: before.stack
   | .tail => before.stack

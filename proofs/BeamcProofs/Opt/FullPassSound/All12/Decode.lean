@@ -1,7 +1,7 @@
 import BeamcProofs.Opt.FullPassSound.Unbox
 import BeamcProofs.Opt.FullPassSound.Dce.ProgramPass
 import BeamcProofs.Opt.FullPassSound.Licm.ProgramPass
-import BeamcProofs.Opt.FullPassSound.Fold.ProgramPass
+import BeamcProofs.Opt.FullPassSound.Fold.InstalledReplayInput
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeProgramPass
 import BeamcProofs.Sim.BeamToSsa.DecodeBridge
 

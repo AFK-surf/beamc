@@ -19,6 +19,7 @@ theorem fold_linked_closure_declared {core : ssa.SsaProgram} {external : Exports
     (resolved : program.funs m id = some entry) :
     ∃ f : ssa.SsaFunction, core.functions.val[id]? = some f ∧ f.id.val = id ∧ f.mod_atom.val = m ∧
       entry.signature.arity + entry.signature.captures = f.param_types.val.length ∧
+      (referenceHelper% findEntry) ((referenceHelper% moduleLayout) core m) f.id = some entry.pc ∧
       ∃ creator ∈ core.functions.val, ∃ block ∈ creator.blocks.val, ∃ dst free,
         .MakeFun dst f.id free ∈ block.instrs.val ∧ free.val.length = entry.signature.captures := by
   rw [(CoreToFullSsa.program_tables built).2] at resolved
@@ -46,9 +47,9 @@ theorem fold_linked_closure_declared {core : ssa.SsaProgram} {external : Exports
   rename_i legal
   cases conv : f.conv
   · rw [conv] at resolved
-    obtain ⟨pc, _, resolved⟩ := Option.bind_eq_some_iff.mp resolved
+    obtain ⟨pc, address, resolved⟩ := Option.bind_eq_some_iff.mp resolved
     cases Option.some.inj resolved
-    refine ⟨f, atFunction, indexed, inModule, by dsimp; omega, ?_⟩
+    refine ⟨f, atFunction, indexed, inModule, (by dsimp; omega), address, ?_⟩
     obtain ⟨previous, following, layout, _⟩ := List.lookup_eq_some_iff.mp atCount
     have declared : (id, count) ∈ captures :=
       layout.symm ▸ List.mem_append_right previous List.mem_cons_self
@@ -86,18 +87,16 @@ theorem ScopedFacts.enter_declared_closure {core : ssa.SsaProgram} {external : E
     (declared : ClosureParameterClaims core facts)
     (resolved : program.funs m id = some entry)
     (atFunction : core.functions.val[id]? = some f)
-    (stored : facts.vals.val[id]? = some table)
-    (width : args.length = code.entry.params.val.length) :
+    (stored : facts.vals.val[id]? = some table) :
     ScopedFacts code table.deref base (State.initial ⟨f.mod_atom.val, base⟩ process args).frame.regs := by
-  obtain ⟨callee, calleeAt, same, _, _, creator, creatorAt, block, blockAt, dst, free, makeFun, _⟩ :=
+  obtain ⟨callee, calleeAt, same, _, _, _, creator, creatorAt, block, blockAt, dst, free, makeFun, _⟩ :=
     fold_linked_closure_declared built resolved
   cases Option.some.inj (calleeAt.symm.trans atFunction)
   have atEntry := code.entryRead
   rw [List.head?_eq_getElem?] at atEntry
-  refine fun {_ _} scope read => ScopedFacts.initial (values := table.deref) width ?_ process scope read
-  intro index param value parameter _
+  intro param value scope _
   have original : core.functions.val[f.id.val]? = some f := by rwa [same]
-  have claim := declared creatorAt blockAt makeFun original atEntry param (List.mem_of_getElem? parameter)
+  have claim := declared creatorAt blockAt makeFun original atEntry param (reference_entry_parameter scope)
   rw [same] at claim
   simp only [FactsCheckProofs.valsOf, stored, Option.map_some, Option.getD_some] at claim
   rw [BeamcProofs.Ssa.deref_val, claim]
@@ -121,6 +120,7 @@ theorem ScopedFacts.enter_local_closure_call {core : ssa.SsaProgram} {external :
     (called : callFun runtime program.exports program.funs before (.fn (.local m id arity) captures) args mode =
       .next trace after) :
     after.currentModule = f.mod_atom.val ∧ after.frame.point.pc = entry.pc ∧
+      (args ++ captures).length = code.entry.params.val.length ∧
       ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
   obtain ⟨callee, calleeAt, _, inModule, width, _⟩ := fold_linked_closure_declared built resolved
   cases Option.some.inj (calleeAt.symm.trans atFunction)
@@ -137,10 +137,10 @@ theorem ScopedFacts.enter_local_closure_call {core : ssa.SsaProgram} {external :
       (State.initial ⟨f.mod_atom.val, entry.pc⟩ (before.charge runtime 1).2.process (args ++ captures)).frame.regs :=
     fun {_ _} scope read => ScopedFacts.enter_declared_closure (code := code)
       (process := (before.charge runtime 1).2.process)
-      built declared resolved atFunction stored fullCount scope read
+      built declared resolved atFunction stored scope read
   simp only [callFun, count, ne_eq, not_true, ↓reduceIte, resolved, signature, TracedStep.prepend, enterCall,
     List.append_nil, TracedStep.next.injEq] at called
   obtain ⟨_, rfl⟩ := called
-  exact ⟨inModule.symm, rfl, claims⟩
+  exact ⟨inModule.symm, rfl, fullCount, claims⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

@@ -38,6 +38,7 @@ structure InstalledActivation (core : ssa.SsaProgram) (facts : opt.facts.Facts)
   code : ReferenceFunctionCode program fn base
   codeLink : code.link = CoreToFullSsa.programLink core
   codeResolve : code.resolve = fun _ => none
+  placed : InstalledCodePlacement core fn base
   source : core.functions.val[fi.val]? = some fn
   live : FactLive core facts fi.val
   table : alloc.vec.Vec witness.ValFact
@@ -126,10 +127,12 @@ theorem installed_activation_entry {f : ssa.SsaFunction} {base : Nat} {fi : Usiz
     (located : core.functions.val[fi.val]? = some f)
     (stored : facts.vals.val[fi.val]? = some table) (live : FactLive core facts fi.val)
     (resolver : code.resolve = fun _ => none) (link : code.link = CoreToFullSsa.programLink core)
+    (placed : InstalledCodePlacement core f base)
     (seeds : ScopedFacts code table.deref base
       (State.initial ⟨f.mod_atom.val, base⟩ process args).frame.regs) :
-    Nonempty (InstalledActivation core facts runtime program
-      { State.initial ⟨f.mod_atom.val, base⟩ process args with stack }) := by
+    ∃ active : InstalledActivation core facts runtime program
+      { State.initial ⟨f.mod_atom.val, base⟩ process args with stack },
+      active.fi = fi ∧ active.fn = f ∧ active.base = base ∧ active.initial = process ∧ active.args = args := by
   have checked : InstalledFrame core facts code fi table
       { State.initial ⟨f.mod_atom.val, base⟩ process args with stack } := by
     cases accepted : InterfProofs.bmem facts.accepted fi.val with
@@ -137,8 +140,8 @@ theorem installed_activation_entry {f : ssa.SsaFunction} {base : Nat} {fi : Usiz
     | true =>
       obtain ⟨defs, ⟨check⟩⟩ := installed.accepted live located stored accepted
       exact .accepted check (CheckedActivation.entry (defs := defs) seeds stack)
-  exact ⟨⟨fi, f, base, code, link, resolver, located, live, table, stored,
-    process, args, .entry, checked⟩⟩
+  exact ⟨⟨fi, f, base, code, link, resolver, placed, located, live, table, stored,
+    process, args, .entry, checked⟩, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem installed_activation_root {call : ExportedCall} {process : Process World}
     {external : Exports} {point : Point}
@@ -148,7 +151,7 @@ theorem installed_activation_root {call : ExportedCall} {process : Process World
     (installed : StableInstalledFacts core facts)
     (entered : call.entry program = some point) :
     Nonempty (InstalledActivation core facts runtime program (State.initial point process call.args)) := by
-  obtain ⟨id, f, code, table, atFunction, stored, modEq, resolver, link, live, seeds⟩ :=
+  obtain ⟨id, f, code, table, atFunction, stored, modEq, resolver, link, placed, live, seeds⟩ :=
     installed_export_root (process := process) built closed indexed installed entered
   let fi : Usize := UScalar.ofNatCore id.val (by
     have inside := (List.getElem?_eq_some_iff.mp atFunction).1
@@ -158,10 +161,10 @@ theorem installed_activation_root {call : ExportedCall} {process : Process World
       (State.initial ⟨f.mod_atom.val, point.pc⟩ process call.args).frame.regs := by
     rw [same]
     exact fun {_ _} => seeds
-  have exactRoot := installed_activation_entry (runtime := runtime) (fi := fi) (stack := []) installed
-    atFunction stored live resolver link good
+  obtain ⟨exactRoot, _⟩ := installed_activation_entry (runtime := runtime) (fi := fi) (stack := []) installed
+    atFunction stored live resolver link placed good
   rw [same] at exactRoot
-  exact exactRoot
+  exact ⟨exactRoot⟩
 
 private theorem direct_instruction_is_nonlocal
     {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
@@ -199,7 +202,8 @@ theorem InstalledActivation.local_step
       FloatTestOperandIsBoxed active.code runtime row column args active.table)
     (reached : ProgramReachable runtime program before)
     (takes : ssaLocalStep runtime program before = .next trace after) :
-    Nonempty (InstalledActivation core facts runtime program after) := by
+    ∃ continued : InstalledActivation core facts runtime program after,
+      continued.fi = active.fi ∧ continued.fn = active.fn ∧ continued.base = active.base := by
   have handlers := empty_reference_handlers built reached
   have next := scopedStep_next.mp takes
   obtain ⟨writes, transfer, edge⟩ := active.history.run.local_transfer active.code handlers.1 takes
@@ -229,7 +233,7 @@ theorem InstalledActivation.local_step
       have atLocal := next.2.1
       rw [ssaLocalPoint, sourceBlock, Option.any_some, direct_instruction_is_nonlocal lowered] at atLocal
       cases atLocal
-  refine ⟨{ active with history := ?_, checked }⟩
+  refine ⟨{ active with history := ?_, checked }, rfl, rfl, rfl⟩
   rw [← keepStack]
   exact history
 
