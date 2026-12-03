@@ -321,6 +321,9 @@ fn main() {
     if emit_exe {
         let obj = out.with_extension("beamc.o");
         std::fs::write(&obj, &object).unwrap_or_else(|e| fail(e));
+        // The standalone object keeps its compiled code in one section. The
+        // linker can discard unused runtime sections while rooting NIF exports.
+        let trim_runtime = standalone && !keep_symbols && extra.is_empty();
         let mut inputs = vec![obj];
         inputs.extend(extra);
         let mut extra_args = Vec::new();
@@ -333,6 +336,11 @@ fn main() {
             } else if !keep_symbols {
                 extra_args.push("-Wl,--strip-all".into());
             }
+        }
+        if trim_runtime && target == BuildTarget::MacOSAArch64 {
+            extra_args.push("-Wl,-dead_strip".into());
+        } else if trim_runtime && target.is_linux() {
+            extra_args.push("-Wl,--gc-sections".into());
         }
         if pack_relative_relocs {
             extra_args.push("-Wl,-z,pack-relative-relocs".into());
