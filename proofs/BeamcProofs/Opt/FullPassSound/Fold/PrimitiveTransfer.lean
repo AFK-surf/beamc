@@ -1,4 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Fold.ReferenceTransfers
+import BeamcProofs.Opt.FullPassSound.Fold.CheckedPrimitiveCommit
+import BeamcProofs.Opt.FullPassSound.Fold.CheckedUnknownCommit
 import BeamcProofs.Opt.FullPassSound.Dce.DefinitionSites
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
@@ -10,7 +12,7 @@ open Spec FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (blockPc operand slot)
 open FactsProofs (gamma)
 
-private theorem primitive_outputs {destinations arguments : alloc.vec.Vec ssa.ValId}
+theorem primitive_outputs {destinations arguments : alloc.vec.Vec ssa.ValId}
     {op : ssa.PrimOp} {values : Slice witness.ValFact} {result : alloc.vec.Vec witness.ValFact}
     (run : opt.facts.transfer_loop1 destinations op arguments values
       (alloc.vec.Vec.new witness.ValFact) 0#usize = ok result) :
@@ -229,5 +231,173 @@ theorem reference_transfer_primitive {lits : alloc.vec.Vec ssa.LitNode}
       obtain ⟨test, computed, inferred⟩ := outs
       exact reference_transfer_float_test verified fits edgesFit atRow atInstruction definesOne one known
         stored atClaim computed inferred (fun h => boxed rfl one (by simpa only [h] using atClaim)) observed
+
+
+/-- A successful lowered generic primitive satisfies the claims accepted
+by the witness checker. BIF imports use the separate call-return rule. -/
+theorem checked_primitive_result
+    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {code : ReferenceFunctionCode program f base} {site : Licm.SourcePoint f}
+    {destinations arguments : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp} {failure : Option ssa.BlockId}
+    {body : PrimBlock} {table : alloc.vec.Vec witness.ValFact}
+    {runtime : Runtime World} {before : State World} {after : Process World} {trace : Trace}
+    {consumed results : List FullVal} {index : Nat} {dst : ssa.ValId} {value : FullVal}
+    (verified : ssa.verify.verify_code f = ok 0#u8)
+    (fits : instructionCount f.blocks.val < 2 ^ 32)
+    (edgesFit : ∀ graph, ssa.verify.build_segments f = ok graph → graph.slist.val.length < 2 ^ 32)
+    (found : site.block.instrs.val[site.column]? = some (.Prim destinations op arguments failure))
+    (lowered : CoreToFullSsa.instr f base code.entry.params.val (.Prim destinations op arguments failure)
+      code.link = some (.prim body))
+    (current : before.frame.point.pc = site.pc base)
+    (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
+    (checked : FactsCheckProofs.InstrOK core fi.val (.Prim destinations op arguments failure) facts)
+    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
+    (tableAt : facts.vals.val[fi.val]? = some table)
+    (reads : body.args.mapM (Operand.read before.frame.regs) = some consumed)
+    (evaluated : body.op.eval runtime before.currentModule before.process consumed = .values results after trace)
+    (width : body.replacements.length = results.length)
+    (target : destinations.val[index]? = some dst) (written : results[index]? = some value)
+    (boxed : ∀ {arg input}, op = .TypeTest .Float → arguments.val = [arg] →
+      opt.facts.get table.deref arg = ok .Float →
+      (operand code.entry.params.val arg).read before.frame.regs = some input →
+      ∃ bits, input = .floatBits bits) :
+    gamma (FactsCheckProofs.getP table.val dst) (factValue value) := by
+  have info := checked
+  obtain ⟨function, active, out, defs, functionAt, activeAt, transfer, defines, _, _⟩ := info
+  cases Option.some.inj (activeAt.symm.trans tableAt)
+  have definition : defs.val[index]? = some dst := by
+    rw [Dce.production_destinations defines]
+    exact target
+  refine checked_written_value checked accepted functionAt tableAt defines transfer definition ?_
+  intro position dest fact result _ claimed identical
+  change result = value at identical
+  subst result
+  have shape := primitive_outputs (by exact transfer) fact (List.mem_of_getElem? claimed)
+  split at shape
+  swap
+  · cases shape
+    trivial
+  rename_i singleDest
+  have ordinary : ∀ intrinsic modAtom funAtom, op ≠ .Bif intrinsic modAtom funAtom := by
+    intro intrinsic modAtom funAtom same
+    subst op
+    cases failure
+    · cases each : destinations.val with
+      | nil => simp [CoreToFullSsa.instr, each] at lowered
+      | cons first rest => cases rest <;> simp [CoreToFullSsa.instr, each] at lowered
+    · cases lowered
+  obtain ⟨semantic, exit, loweredOp, same⟩ := compiled_reference_primitive ordinary lowered
+  cases Block.prim.inj same
+  rw [List.length_map, singleDest] at width
+  obtain ⟨single, onlyResult⟩ := List.length_eq_one_iff.mp width.symm
+  have valueIs : value = single := by
+    rw [onlyResult] at written
+    exact List.mem_singleton.mp (List.mem_of_getElem? written)
+  subst single
+  rw [onlyResult] at evaluated
+  cases op <;> simp only [CoreToFullSsa.prim, reduceCtorEq] at loweredOp
+  all_goals try solve | cases Result.ok_injective shape; trivial
+  case FloatBox =>
+    cases Option.some.inj loweredOp
+    cases Result.ok_injective shape
+    cases consumed with
+    | nil => cases evaluated
+    | cons input rest =>
+      cases rest with
+      | nil => cases input <;> try solve | cases evaluated
+               cases evaluated
+               trivial
+      | cons second rest => cases input <;> cases evaluated
+  case TypeTest =>
+    cases ‹ssa.TypeTest› <;> simp only [reduceCtorEq] at loweredOp
+    case Float =>
+      cases Option.some.inj loweredOp
+      have arity := (List.mapM_eq_some_iff_forall₂.mp reads).length_eq
+      rw [List.length_map, floating_test_arity evaluated] at arity
+      obtain ⟨src, one⟩ := List.length_eq_one_iff.mp arity
+      have argFits : arguments.deref.len = 1#usize := by
+        apply UScalar.eq_of_val_eq
+        rw [Slice.len_val, Slice.length, FactsCheckProofs.deref_val, arity]
+        rfl
+      have atArg : Slice.index_usize arguments.deref 0#usize = ok src := by
+        simp [Slice.index_usize, one]
+      simp only [opt.facts.prim_fact, argFits, ite_true, atArg, bind_ok] at shape
+      rw [bind_eq_ok] at shape
+      obtain ⟨claim, readClaim, shape⟩ := shape
+      rw [bind_eq_ok] at shape
+      obtain ⟨test, computed, inferred⟩ := shape
+      have srcScope := code.instruction_reads_scope verified fits edgesFit site.atRow found lowered
+        (id := src) (by simp [Compaction.blockOperands, one])
+      change ReferenceValueInScope code src (site.pc base) at srcScope
+      rw [← current] at srcScope
+      change ((arguments.val.map (operand code.entry.params.val)).mapM
+        (Operand.read before.frame.regs)) = some consumed at reads
+      rw [one] at reads
+      cases actual : (operand code.entry.params.val src).read before.frame.regs with
+      | none => simp [actual] at reads
+      | some input =>
+        have consumes : consumed = [input] := by simpa [actual] using reads.symm
+        subst consumed
+        have gammaSrc := known srcScope actual
+        have fromSlot := readClaim
+        rw [FactsCheckProofs.get_eq] at fromSlot
+        rw [Result.ok_injective fromSlot] at gammaSrc
+        exact float_type_test_fact gammaSrc (fun eq =>
+          boxed rfl one (eq ▸ readClaim) actual) computed inferred evaluated
+
+
+/-- A linked builtin's result obeys the checked destination claim at the
+actual write. The only restricted return classes are the production BIF
+facts already certified by the runtime contract. -/
+theorem ScopedFacts.commit_builtin
+    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {code : ReferenceFunctionCode program f base} {site : Licm.SourcePoint f}
+    {dsts args : alloc.vec.Vec ssa.ValId} {fail : Option ssa.BlockId}
+    {intrinsic : ssa.InlineBif} {m n : U32}
+    {table : alloc.vec.Vec witness.ValFact}
+    {runtime : Runtime World} {before after : State World}
+    {initial : Process World} {initialArgs : List FullVal} {callers : List Continuation}
+    (rows : f.blocks.val.length ≤ 2 ^ 32)
+    (found : site.block.instrs.val[site.column]? = some (.Prim dsts (.Bif intrinsic m n) args fail))
+    (adjacent : after.frame.point.pc = site.pc base + 1)
+    (edge : code.cfg.edge before.frame.point.pc after.frame.point.pc
+      (dsts.val.map (slot code.entry.params.val)))
+    (transfer : ReferenceTransfer runtime program before after (dsts.val.map (slot code.entry.params.val)))
+    (reached : ProgramReachable runtime program after)
+    (history : ReachableReferenceRun code.cfg runtime program initial initialArgs callers after)
+    (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
+    (checked : FactsCheckProofs.InstrOK core fi.val (.Prim dsts (.Bif intrinsic m n) args fail) facts)
+    (accepted : opt.util.BitSet.contains facts.accepted fi = ok true)
+    (tableAt : facts.vals.val[fi.val]? = some table)
+    (builtins : BifDestinationFacts code runtime fi) :
+    ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
+  intro id value scope read
+  refine known.commit_observed rows found adjacent edge transfer ?_ scope read
+  intro dst value member scope read
+  have info := checked
+  obtain ⟨actual, active, out, defs, functionAt, stored, transferred, defines, _, _⟩ := info
+  cases Option.some.inj (stored.symm.trans tableAt)
+  have ids : defs.val = dsts.val := Dce.production_destinations defines
+  change dst ∈ dsts.val at member
+  obtain ⟨index, destination⟩ := List.mem_iff_getElem?.mp (ids.symm ▸ member)
+  rw [FactsCheckProofs.deref_val]
+  refine checked_written_value checked accepted functionAt tableAt defines transferred destination ?_
+  intro resultIndex resultDst fact result defined learned valid
+  change result = value at valid
+  subst result
+  have rule := primitive_outputs (by exact transferred) fact (List.mem_of_getElem? learned)
+  split at rule
+  swap
+  · cases rule
+    trivial
+  rename_i singleton
+  obtain ⟨first, single⟩ := List.length_eq_one_iff.mp singleton
+  have atDst : dst = first := List.mem_singleton.mp (single ▸ member)
+  subst first
+  have actual : ReferenceSlotValues code runtime fi fi.val dst.val value :=
+    ⟨rfl, dst, initial, initialArgs, callers, after, rfl, reached, history, scope, read⟩
+  exact bif_fact_result_valid (builtins site.atRow found single actual) rule
 
 end BeamcProofs.Opt.FullPassSound.Fold

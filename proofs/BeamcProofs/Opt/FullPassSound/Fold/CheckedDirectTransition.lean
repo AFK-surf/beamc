@@ -336,4 +336,25 @@ theorem CheckedFactTable.enter_direct_tail
   intro values results index value read
   exact ReturnedFacts.tail_direct (fun {_ _} => results) wellTyped inside read
 
+
+/-- The non-direct tail calls for which the witness checker requires each
+pending return claim to be unrestricted. -/
+inductive DynamicTailCall : ssa.SsaTerm → Prop where
+  | apply {m n args} : DynamicTailCall (.TailCallApply m n args)
+  | closure {closure args} : DynamicTailCall (.TailCallFun closure args)
+  | builtin {m n args} : DynamicTailCall (.TailCallBif m n args)
+
+theorem CheckedFactTable.dynamic_tail_returns
+    {core : ssa.SsaProgram} {facts : opt.facts.Facts} {fi : Usize}
+    {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {code : ReferenceFunctionCode program f base} {state : State World}
+    {table : alloc.vec.Vec witness.ValFact} {defs : alloc.vec.Vec opt.cfg.DefSite}
+    (checked : CheckedFactTable core facts fi f table defs)
+    (active : CheckedActivation code table.deref defs.deref state)
+    (dynamic : DynamicTailCall active.point.block.term) :
+    ∀ {results : List FullVal}, ReturnedFacts facts fi.val results := by
+  have contract := checked.active_term active
+  generalize active.point.block.term = term at contract dynamic
+  cases dynamic <;> exact fun {_ _ _} => ReturnedFacts.any contract
+
 end BeamcProofs.Opt.FullPassSound.Fold
