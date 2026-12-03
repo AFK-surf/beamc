@@ -72,6 +72,30 @@ table_record!(StackMapIndexHeader, 8, {
     descriptor_count: u32 = 4,
 });
 
+/// The root-count flag used by a program descriptor with packed stack maps.
+pub const PACKED_STACK_MAPS: u32 = 1 << 30;
+pub const PACKED_STACK_MAP_WORD_PCS: u32 = 1 << 31;
+pub const PACKED_STACK_MAP_BLOCK_ROWS: usize = 64;
+
+// A u32 block directory has one entry per code page and a terminal sentinel.
+// Blocks follow it, then the byte stream (padded to four bytes), descriptors,
+// and the root array.
+table_record!(PackedStackMapHeader, 16, {
+    page_count: u32 = 0,
+    block_count: u32 = 4,
+    stream_bytes: u32 = 8,
+    descriptor_count: u32 = 12,
+});
+
+// The high bit of the header's block count selects four-byte PC units.
+// Each row encodes a ULEB128 PC delta and a descriptor-change bit, followed
+// when changed by the new ULEB128 descriptor index. The first delta is zero.
+table_record!(PackedStackMapBlock, 8, {
+    offset: u32 = 0,
+    first_pc: u16 = 4,
+    rows: u16 = 6,
+});
+
 table_record!(StackMapDescriptor, 8, {
     first_root: u32 = 0,
     frame_size: u16 = 4,
@@ -97,6 +121,9 @@ pub const PROGRAM_DESC_MAGIC_PAGED_PCLN: u64 = u64::from_le_bytes(*b"beamc\0\0\x
 
 /// Paged line rows with support for a packed atom directory and module reflection.
 pub const PROGRAM_DESC_MAGIC_PACKED_STARTUP: u64 = u64::from_le_bytes(*b"beamc\0\0\x04");
+
+/// Packed startup metadata with a block-indexed stack-map byte stream.
+pub const PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS: u64 = u64::from_le_bytes(*b"beamc\0\0\x05");
 
 /// In a paged descriptor this flag accompanies `COMPACT_PCLN`.
 pub const PAGED_PCLN: u32 = 1 << 30;

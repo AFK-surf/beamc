@@ -224,7 +224,7 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     let stream = literal_stream.as_ref();
     let packed_pcln = PackedPcln::compress(p, level);
     let pcln = packed_pcln.as_ref();
-    let shared_roots = metadata.and_then(|_| SharedStackRoots::encode(p));
+    let shared_roots = metadata.and_then(|descriptor| SharedStackRoots::encode(p, descriptor));
     let stack = shared_roots.as_ref();
     let rodata_len = LiteralStream::rodata_len(stream, pcln, stack, p);
     let mut strtab = StrTab::new();
@@ -369,6 +369,9 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     align(&mut out, 8);
     let off_relro = out.len();
     LiteralStream::write_relro(stream, &p.relro, &mut out);
+    if let Some((table, descriptor)) = stack.zip(metadata) {
+        table.write_descriptor_version(descriptor, &mut out[off_relro..]);
+    }
     align(&mut out, 8);
     let off_rela_text = out.len();
     out.extend_from_slice(&rela_text);
