@@ -30,7 +30,7 @@ private theorem jump_lands {runtime : Runtime World} {before after : State World
       exact congrArg (fun s : State World => s.frame.point.pc) (TracedStep.next.inj actual).2.symm
   · exact congrArg (fun s : State World => s.frame.point.pc) (TracedStep.next.inj actual).2.symm
 
-private theorem exec_edge_lands {runtime : Runtime World} {before after : State World}
+theorem exec_edge_lands {runtime : Runtime World} {before after : State World}
     {trace : Trace} {selected : Edge}
     (actual : execEdge runtime before selected = .next trace after) :
     after.frame.point.pc = selected.target := by
@@ -225,7 +225,7 @@ theorem reference_executable_path {program : Program} {runtime : Runtime World} 
     rw [← originalPc] at atEdge
     obtain ⟨following, reachedPc, moved⟩ := Licm.ReferenceFunctionCode.source_transfer code prior atEdge
     refine ⟨following, reachedPc, ?_⟩
-    rcases moved with ⟨row, _⟩ | ⟨_, _, instruction, atInstruction, escaped⟩ |
+    rcases moved with ⟨row, _⟩ | ⟨_, _, instruction, atInstruction, escaped, _⟩ |
       ⟨_, atTerminator, normal, _⟩
     · rw [row]
       exact path
