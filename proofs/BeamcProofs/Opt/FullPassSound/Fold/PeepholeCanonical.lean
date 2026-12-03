@@ -84,6 +84,16 @@ private def activationRegisters
     ScopedRegisterAgreement linked.original (replacementId run.resolved)
       state.frame.point.pc state.frame.regs registers
 
+/-- A saved call assigns fixed original slots. Other scoped values do
+not read through the physical registers being assigned. -/
+def CallWriteAliases (linked : LinkedPeephole run coordinates source target external)
+    (pc : Nat) (writes : List Nat) : Prop :=
+  (∀ reg ∈ writes, linked.omittedRegister reg = false) ∧
+  (∀ id, slot linked.original.entry.params.val id ∈ writes → replacementId run.resolved id = id) ∧
+  (∀ id, ReferenceValueInScope linked.original id pc →
+    slot linked.original.entry.params.val (replacementId run.resolved id) ∈ writes →
+    slot linked.original.entry.params.val id ∈ writes)
+
 /-- A saved continuation carries the same activation and slot information
 that was available at the original saving call. -/
 inductive PeepholeCallers (linked : LinkedPeephole run coordinates source target external)
@@ -98,9 +108,12 @@ inductive PeepholeCallers (linked : LinkedPeephole run coordinates source target
       (writes : targetCaller.workerDsts.getD [targetCaller.dst] =
         sourceCaller.workerDsts.getD [sourceCaller.dst])
       (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control call))
+      (nonlocal : ssaLocalBlock (.control call) = false)
       (frame : sourceCaller.frame = before.advance.frame)
       (savedAt : (before.frame.point.pc + 1, sourceCaller.workerDsts.getD [sourceCaller.dst]) ∈
         controlSuccessors before.frame.point.pc [] call)
+      (writeAliases : active.start = ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩ →
+        CallWriteAliases linked before.frame.point.pc (sourceCaller.workerDsts.getD [sourceCaller.dst]))
       (saved : PeepholeCallers linked runtime masks before.stack targets) :
       PeepholeCallers linked runtime (linked.maskAt active.start :: masks)
         (sourceCaller :: before.stack) (targetCaller :: targets)
@@ -189,6 +202,142 @@ theorem PairedPeephole.at_export (linked : LinkedPeephole run coordinates source
   subst point
   exact linked.entry_register_agreement entriesFixed process call.args
 
+
+private theorem LinkedPeephole.enter_pair (linked : LinkedPeephole run coordinates source target external)
+    (entriesFixed : ∀ id ∈ linked.original.entry.params.val, replacementId run.resolved id = id)
+    {point : Point} (entry : ReferenceEntry input point) (process : Process World) (args : List FullVal)
+    {sourceStack targetStack : List Continuation} {masks : List (Nat → Bool)}
+    (callers : PeepholeCallers linked runtime masks sourceStack targetStack)
+    (reachable : ProgramReachable runtime source { State.initial point process args with stack := sourceStack })
+    (agreement : StateAgreement coordinates.layout (linked.maskAt point) masks
+      { State.initial point process args with stack := sourceStack }
+      { State.initial (coordinates.layout.point point) process args with stack := targetStack }) :
+    PairedPeephole linked runtime
+      { State.initial point process args with stack := sourceStack }
+      { State.initial (coordinates.layout.point point) process args with stack := targetStack } := by
+  obtain ⟨active, startAt⟩ := linked.initial_activation entry process args sourceStack
+  refine ⟨active, masks, reachable, callers, startAt.symm ▸ agreement, ?_⟩
+  intro selected
+  have same := startAt.symm.trans selected
+  subst point
+  exact linked.entry_register_agreement entriesFixed process args
+
+/-- A matched call entry restores the exact callee registers, and saving
+calls retain the original caller's continuation and scoped slot agreement. -/
+theorem PairedPeephole.enter_call
+    {linked : LinkedPeephole run coordinates source target external} {before compared : State World}
+    {active : ReplacementActivation run.replacement source target runtime before} {masks : List (Nat → Bool)}
+    (entriesFixed : ∀ id ∈ linked.original.entry.params.val, replacementId run.resolved id = id)
+    (reachable : ProgramReachable runtime source before)
+    (callers : PeepholeCallers linked runtime masks before.stack compared.stack)
+    (same : StateAgreement coordinates.layout (linked.maskAt active.start) masks before compared)
+    (registers : activationRegisters active linked compared.frame.regs)
+    {call : Term} {mode : CallMode}
+    (read : (source.blocks before.currentModule)[before.frame.point.pc]? = some (.control call))
+    (modeAt : controlCallMode call = some mode)
+    (writeAliases : active.start = ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩ →
+      CallWriteAliases linked before.frame.point.pc
+        (match mode with | .keep dst => [dst] | .keepMany dsts => dsts | .tail => []))
+    (process : Process World) {point : Point} (args : List FullVal) (entry : ReferenceEntry input point)
+    {next targetNext : State World}
+    (entered : enterCall {before with process} point args mode = .next [] next)
+    (enteredTarget : enterCall {compared with process} (coordinates.layout.point point) args mode = .next [] targetNext)
+    (after : StateAgreement coordinates.layout (linked.maskAt point)
+      (savedMasks mode (linked.maskAt active.start) masks) next targetNext)
+    (nextReachable : ProgramReachable runtime source next) :
+    PairedPeephole linked runtime next targetNext := by
+  cases mode with
+  | tail =>
+    cases (TracedStep.next.inj entered).2
+    cases (TracedStep.next.inj enteredTarget).2
+    exact linked.enter_pair entriesFixed entry process args callers nextReachable after
+  | keep dst =>
+    cases (TracedStep.next.inj entered).2
+    cases (TracedStep.next.inj enteredTarget).2
+    have successor := call_continuation modeAt (dsts := [dst]) rfl before.frame.point.pc
+    exact linked.enter_pair entriesFixed entry process args
+      (.cons active reachable registers same.frame.registers rfl read (call_mode_nonlocal modeAt) rfl successor writeAliases callers) nextReachable after
+  | keepMany dsts =>
+    cases (TracedStep.next.inj entered).2
+    cases (TracedStep.next.inj enteredTarget).2
+    have successor := call_continuation modeAt (dsts := dsts) rfl before.frame.point.pc
+    exact linked.enter_pair entriesFixed entry process args
+      (.cons active reachable registers same.frame.registers rfl read (call_mode_nonlocal modeAt) rfl successor writeAliases callers) nextReachable after
+
+/-- Matched returns reopen the exact suspended source activation and
+restore its scoped reads through the result slots of the original call. -/
+theorem PeepholeCallers.restore
+    {linked : LinkedPeephole run coordinates source target external} {old new oldAfter newAfter : State World}
+    {masks : List (Nat → Bool)} {mask : Nat → Bool} {trace : Trace} {values : List FullVal}
+    (callers : PeepholeCallers linked runtime masks old.stack new.stack)
+    (rowsFit : run.original.blocks.val.length < 2 ^ 32)
+    (returned : returnValues old values = .next trace oldAfter)
+    (returnedTarget : returnValues new values = .next trace newAfter)
+    (reachable : ProgramReachable runtime source oldAfter)
+    (same : StateAgreement coordinates.layout (masks.head?.getD mask) masks.tail oldAfter newAfter) :
+    PairedPeephole linked runtime oldAfter newAfter := by
+  generalize oldStack : old.stack = savedSource at callers
+  generalize targetStack : new.stack = savedTarget at callers
+  cases callers with
+  | nil =>
+    simp only [returnValues, oldStack] at returned
+    split at returned <;> cases returned
+  | @cons before left right savedMasks frames call active _ registers _ writes read nonlocal frame continuation aliases tail =>
+    obtain ⟨resumed, entryAt⟩ := active.resume read nonlocal frame continuation oldStack returned
+    have effectSource := returnValues_register_effect old values oldStack returned
+    have effectTarget := returnValues_register_effect new values targetStack returnedTarget
+    refine ⟨resumed, savedMasks, reachable, effectSource.2.1.symm ▸ effectTarget.2.1.symm ▸ tail,
+      entryAt.symm ▸ same, ?_⟩
+    intro resumedAt
+    have selected := entryAt.symm.trans resumedAt
+    obtain ⟨_, _, _, history, _, _⟩ := linked.selected_activation active selected
+    obtain ⟨_, walk, _⟩ := history.functionRun.reaching
+    obtain ⟨point, atPc, _⟩ := Licm.ReferenceFunctionCode.projects_walk linked.original run.built rowsFit walk
+    have moduleAt : before.currentModule = run.original.mod_atom.val := history.functionRun.inModule
+    have nextPc : oldAfter.frame.point.pc = before.frame.point.pc + 1 :=
+      (congrArg Point.pc effectSource.1).trans (congrArg (fun f : Frame => f.point.pc) frame)
+    have cfgEdge : linked.original.cfg.edge (point.pc run.replacement.referenceBase) oldAfter.frame.point.pc
+        (left.workerDsts.getD [left.dst]) := by
+      rw [atPc, nextPc]
+      have loaded : (source.blocks run.original.mod_atom.val)[before.frame.point.pc]? = some (.control call) := by
+        rwa [← moduleAt]
+      simpa only [FunctionCfg.edge, ReferenceFunctionCode.cfg, FunctionCfg.ofProgram, loaded] using continuation
+    have sourceWrites : RegisterEffect before.frame.regs oldAfter.frame.regs (left.workerDsts.getD [left.dst]) := by
+      have savedRegs := congrArg Frame.regs frame
+      change left.frame.regs = before.frame.regs at savedRegs
+      rw [← savedRegs]
+      exact effectSource.2.2
+    have targetWrites := effectTarget.2.2
+    rw [writes] at targetWrites
+    obtain ⟨keep, fixed, separate⟩ := aliases selected
+    refine ScopedRegisterAgreement.matched_writes rowsFit cfgEdge (?_ : ScopedRegisterAgreement _ _ _ _ _)
+      sourceWrites targetWrites ?_ fixed ?_
+    · rw [atPc]
+      exact registers selected
+    · intro slot inWrites
+      have kept : linked.maskAt active.start slot = false := by
+        rw [LinkedPeephole.maskAt, ite_eq_left selected]
+        exact keep slot inWrites
+      exact (same.frame.registers slot kept).symm
+    · rw [atPc]
+      exact separate
+
+/-- Return events and resumed states agree, including returns through
+a call saved in the selected function. -/
+theorem PeepholeCallers.match_return
+    {linked : LinkedPeephole run coordinates source target external} {old new : State World}
+    {masks : List (Nat → Bool)} {mask : Nat → Bool}
+    (callers : PeepholeCallers linked runtime masks old.stack new.stack)
+    (rowsFit : run.original.blocks.val.length < 2 ^ 32)
+    (same : StateAgreement coordinates.layout mask masks old new) (values : List FullVal) :
+    MatchedMachineResult (fun s t => ProgramReachable runtime source s → PairedPeephole linked runtime s t)
+      (returnValues old values) (returnValues new values) := by
+  refine (same.returnValues values).mapBoth ?_ ?_
+  · intro trace after next returned returnedTarget paired reachable
+    exact callers.restore rowsFit returned returnedTarget reachable paired
+  · intro trace after next blocked _ _
+    unfold returnValues at blocked
+    split at blocked <;> (split at blocked <;> cases blocked)
 
 theorem LinkedPeephole.exported_initial_pair
     (linked : LinkedPeephole run coordinates source target external)
@@ -319,6 +468,7 @@ theorem PairedPeephole.replay_return
     (isReturn : block.term = .Return values)
     (pc : before.frame.point.pc =
       blockPc run.original run.replacement.referenceBase row.val + block.instrs.val.length)
+    (rowsFit : run.original.blocks.val.length < 2 ^ 32)
     (verified : ssa.verify.verify_code run.original = .ok 0#u8)
     (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
     (edgesFit : ∀ g, ssa.verify.build_segments run.original = .ok g → g.slist.val.length < 2 ^ 32)
@@ -326,9 +476,9 @@ theorem PairedPeephole.replay_return
     (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
     (fixed : ∀ (index : Nat) (representative : ssa.ValId), run.rawSubstitution.val[index]? = some representative →
       replacementId run.rawSubstitution.slice representative = representative) :
-    ∃ omitted masks, StepAgreement coordinates.layout omitted masks
+    MatchedMachineResult (fun s t => ProgramReachable runtime source s → PairedPeephole linked runtime s t)
       (step runtime source before) (step runtime target compared) := by
-  obtain ⟨active, masks, _, _, same, registers⟩ := paired
+  obtain ⟨active, masks, _, callers, same, registers⟩ := paired
   have selected := selected_at_coordinate active moduleAt rowAt (Nat.le_refl _) pc
   obtain ⟨_, _, _, history, _, _⟩ := linked.selected_activation active selected
   have lowered : CoreToFullSsa.term run.original run.replacement.referenceBase linked.original.entry.params.val
@@ -336,8 +486,12 @@ theorem PairedPeephole.replay_return
         some (.retMany (values.val.map (CoreToFullSsa.operand linked.original.entry.params.val))) := by
     rw [isReturn]
     rfl
-  exact ⟨_, _, linked.retained_return_steps rowAt lowered verified codeFit edgesFit
-    history pc same (registers selected) tableFit within fixed⟩
+  obtain ⟨args, sourceExec, targetExec⟩ := linked.retained_return_execution rowAt lowered verified codeFit edgesFit
+    history pc same (registers selected) tableFit within fixed
+  rw [sourceExec, targetExec]
+  cases args with
+  | none => exact .stuck
+  | some values => exact callers.match_return rowsFit same values
 
 /-- Matching retained reduction checks advance both activations and
 preserve the scoped agreement because neither writes a register. -/

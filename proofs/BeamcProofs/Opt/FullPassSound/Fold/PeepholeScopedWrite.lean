@@ -9,6 +9,27 @@ open Spec FullMachine FullSsa Extracted Gvn
 open CoreToFullSsa (blockPc slot slot_injective)
 open Licm (SourcePoint)
 
+private theorem reference_write_at_source_point {f : ssa.SsaFunction} {base : Nat}
+    {id : ssa.ValId} (fits : f.blocks.val.length < 2 ^ 32) (point : SourcePoint f)
+    (writer : ReferenceWriteSite f base id (point.pc base)) :
+    ∃ outputs, (point.block.params.val :: point.block.instrs.val.map verifierDestinations)[point.column]? =
+      some outputs ∧ id ∈ outputs := by
+  obtain ⟨row, column, block, outputs, atRow, atColumn, member, located⟩ := writer
+  have inside := (List.getElem?_eq_some_iff.mp atRow).1.trans fits
+  let rowId : U32 := UScalar.ofNatCore row inside
+  have rowIndex : rowId.val = row := UScalar.ofNatCore_val_eq ..
+  change (block.params.val :: block.instrs.val.map verifierDestinations)[column]? = some outputs at atColumn
+  have columnFit : column ≤ block.instrs.val.length := by
+    have found := (List.getElem?_eq_some_iff.mp atColumn).1
+    simp only [List.length_cons, List.length_map] at found
+    omega
+  let other : SourcePoint f := ⟨rowId, block, by simpa only [rowIndex] using atRow, column, columnFit⟩
+  have address : point.pc base = other.pc base := located.trans (by simp only [other, SourcePoint.pc, rowIndex])
+  have same := SourcePoint.pc_injective address
+  have sameBlock : point.block = block := congrArg SourcePoint.block same
+  have sameColumn : point.column = column := congrArg SourcePoint.column same
+  exact ⟨outputs, by rwa [sameBlock, sameColumn], member⟩
+
 private theorem reference_write_destinations {f : ssa.SsaFunction} {base column : Nat}
     {row : U32} {block : ssa.SsaBlock} {instruction : ssa.SsaInstr} {id : ssa.ValId}
     (fits : f.blocks.val.length < 2 ^ 32)
@@ -17,25 +38,56 @@ private theorem reference_write_destinations {f : ssa.SsaFunction} {base column 
     id ∈ verifierDestinations instruction := by
   let point : SourcePoint f := ⟨row, block, rowAt, column + 1,
     (List.getElem?_eq_some_iff.mp instructionAt).1⟩
-  obtain ⟨otherRow, offset, otherBlock, outputs, atRow, atOffset, member, index⟩ := writer
-  have inside := (List.getElem?_eq_some_iff.mp atRow).1.trans fits
-  let otherId : U32 := UScalar.ofNatCore otherRow inside
-  have rowIndex : otherId.val = otherRow := UScalar.ofNatCore_val_eq ..
-  change (otherBlock.params.val :: otherBlock.instrs.val.map verifierDestinations)[offset]? = some outputs at atOffset
-  have offsetFit : offset ≤ otherBlock.instrs.val.length := by
-    have found := (List.getElem?_eq_some_iff.mp atOffset).1
-    simp only [List.length_cons, List.length_map] at found
-    omega
-  let otherPoint : SourcePoint f := ⟨otherId, otherBlock, by simpa only [rowIndex] using atRow, offset, offsetFit⟩
-  have address : point.pc base = otherPoint.pc base := by
-    change blockPc f base row.val + (column + 1) = blockPc f base otherId.val + offset
-    rwa [rowIndex]
-  have equal := SourcePoint.pc_injective address
-  have sameBlock : block = otherBlock := congrArg SourcePoint.block equal
-  have sameColumn : column + 1 = offset := congrArg SourcePoint.column equal
-  rw [← sameBlock, ← sameColumn, List.getElem?_cons_succ, List.getElem?_map, instructionAt, Option.map_some] at atOffset
-  rw [← Option.some.inj atOffset] at member
-  exact member
+  obtain ⟨outputs, found, member⟩ := reference_write_at_source_point fits point writer
+  change (block.params.val :: block.instrs.val.map verifierDestinations)[column + 1]? = some outputs at found
+  rw [List.getElem?_cons_succ, List.getElem?_map, instructionAt, Option.map_some] at found
+  exact (Option.some.inj found).symm ▸ member
+
+/-- The production definition associated with a reference edge is among
+the slots that the edge writes. -/
+theorem reference_edge_writes_definition {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    (code : ReferenceFunctionCode program f base) (rowsFit : f.blocks.val.length < 2 ^ 32)
+    (before : SourcePoint f) {next : Nat} {writes : List Nat}
+    (edge : code.cfg.edge (before.pc base) next writes)
+    {id : ssa.ValId} (writer : ReferenceWriteSite f base id next) :
+    slot code.entry.params.val id ∈ writes := by
+  obtain ⟨after, address, path⟩ := Licm.ReferenceFunctionCode.source_transfer code before edge
+  obtain ⟨outputs, found, member⟩ := reference_write_at_source_point rowsFit after (address.symm ▸ writer)
+  rcases path with ⟨sameRow, column, instruction, atInstruction, rfl⟩ |
+      ⟨column, rfl, _, _, _, empty⟩ | ⟨column, _, _, rfl⟩
+  · have sameBlock := Option.some.inj (after.atRow.symm.trans (sameRow.symm ▸ before.atRow))
+    rw [sameBlock, column, List.getElem?_cons_succ, List.getElem?_map, atInstruction, Option.map_some] at found
+    exact List.mem_map.mpr ⟨id, (Option.some.inj found).symm ▸ member, rfl⟩
+  · simp only [column, empty] at found
+    exact (List.not_mem_nil ((Option.some.inj found).symm ▸ member)).elim
+  · simp only [column, List.getElem?_cons_zero] at found
+    exact List.mem_map.mpr ⟨id, (Option.some.inj found).symm ▸ member, rfl⟩
+
+/-- Matched result writes preserve both the unchanged scoped aliases and
+the fixed physical slots assigned by the production control-flow edge. -/
+theorem ScopedRegisterAgreement.matched_writes {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {code : ReferenceFunctionCode program f base} {representative : ssa.ValId → ssa.ValId}
+    {s t s' t' : RegFile} {writes : List Nat} (rowsFit : f.blocks.val.length < 2 ^ 32)
+    {point : SourcePoint f} {next : Nat}
+    (edge : code.cfg.edge (point.pc base) next writes)
+    (old : ScopedRegisterAgreement code representative (point.pc base) s t)
+    (writtenSource : RegisterEffect s s' writes) (writtenTarget : RegisterEffect t t' writes)
+    (sameWrites : ∀ reg ∈ writes, t' reg = s' reg)
+    (fixed : ∀ id, slot code.entry.params.val id ∈ writes → representative id = id)
+    (separation : ∀ id, ReferenceValueInScope code id (point.pc base) →
+      slot code.entry.params.val (representative id) ∈ writes → slot code.entry.params.val id ∈ writes) :
+    ScopedRegisterAgreement code representative next s' t' := by
+  apply old.transfer edge writtenSource.unchanged writtenTarget.unchanged
+  intro id valid changed
+  have written : slot code.entry.params.val id ∈ writes := by
+    rcases changed with write | write | moved
+    · exact reference_edge_writes_definition code rowsFit point edge write
+    · exact write
+    · rcases scope_before_or_written edge valid with prior | write
+      · exact separation id prior moved
+      · exact reference_edge_writes_definition code rowsFit point edge write
+  rw [fixed id written]
+  exact sameWrites _ written
 
 /-- A no-write instruction does not introduce any scoped register at
 its next PC. The existing agreement still holds after it takes effect. -/

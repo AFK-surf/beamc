@@ -213,9 +213,9 @@ theorem LinkedPeephole.retained_branch_steps
       exact stage.snapshot_resolves verified fits tableFit within fixed _ rfl
     exact scope.terminator_reads scannedSound verified fits edgesFit rowAt atPc lowered belongs
 
-/-- Returning through a saved continuation reads the same values in the
-same order and restores the caller's original agreement mask. -/
-theorem LinkedPeephole.retained_return_steps
+/-- A matched production return reads the same ordered value list in
+both activations. -/
+theorem LinkedPeephole.retained_return_execution
     (linked : LinkedPeephole run coordinates source target external)
     {row : U32} {block : ssa.SsaBlock} {values : List Operand}
     (rowAt : run.original.blocks.val[row.val]? = some block)
@@ -232,8 +232,9 @@ theorem LinkedPeephole.retained_return_steps
     (within : run.rawSubstitution.val.length ≤ run.scanned.val_types.val.length)
     (fixed : ∀ (index : Nat) (representative : ssa.ValId), run.rawSubstitution.val[index]? = some representative →
       replacementId run.rawSubstitution.slice representative = representative) :
-    StepAgreement coordinates.layout (masks.head?.getD omitted) masks.tail
-      (step runtime source s) (step runtime target t) := by
+    ∃ args : Option (List FullVal),
+      step runtime source s = (match args with | some results => returnValues s results | none => .stuck) ∧
+      step runtime target t = (match args with | some results => returnValues t results | none => .stuck) := by
   obtain ⟨original, snapshot, scanned, loaded, moved⟩ := linked.terminator rowAt
   obtain ⟨actual, sourceAt, translated⟩ := linked.original.terminator_at rowAt
   have originalEq : original = .retMany values :=
@@ -254,11 +255,11 @@ theorem LinkedPeephole.retained_return_steps
     mapM_read_agreement values (fun arg member =>
       scope.terminator_reads scannedSound verified fits edgesFit rowAt atPc lowered
         (by simpa only [controlOperands] using member))
-  change StepAgreement coordinates.layout (masks.head?.getD omitted) masks.tail
-    (execTerm runtime source s (.retMany values)) (execTerm runtime target t (.retMany (values.map rewrite)))
-  simp only [execTerm, reads]
-  cases values.mapM (Operand.read s.frame.regs) with
-  | none => exact .stuck
-  | some args => exact same.returnValues args
+  refine ⟨values.mapM (Operand.read s.frame.regs), ?_, ?_⟩
+  · change execTerm runtime source s (.retMany values) = _
+    rfl
+  · change execTerm runtime target t (.retMany (values.map rewrite)) = _
+    simp only [execTerm, reads]
+    cases values.mapM (Operand.read s.frame.regs) <;> rfl
 
 end BeamcProofs.Opt.FullPassSound.Fold
