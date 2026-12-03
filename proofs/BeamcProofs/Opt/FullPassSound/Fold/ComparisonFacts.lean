@@ -4,6 +4,7 @@ namespace BeamcProofs.Opt.FullPassSound.Fold
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
+open Spec
 open FactsProofs (gamma)
 
 private def TestFact (truth : Prop) (code : U8) : Prop :=
@@ -107,5 +108,36 @@ theorem integer_eq_fact {l r learned : witness.ValFact} {x y : Int} {test : U8}
     (finish : opt.facts.bool_fact test = ok learned) :
     gamma learned (factValue (.bool (decide (x = y)))) :=
   bool_fact_valid (eq_fact left right compare) finish
+
+/-- The fact lattice deliberately shares Float between boxed and raw
+values. When the production Float test uses that fact to prove true,
+the reference operand must be boxed. The generic Prim check in
+opt/wf.rs does not enforce this production frontend invariant. -/
+theorem float_type_test_fact {input output : FullVal} {claim learned : witness.ValFact}
+    {test : U8} {runtime : Runtime World} {caller : Nat}
+    {process after : Process World} {trace : Trace}
+    (known : gamma claim (factValue input))
+    (boxed : claim = .Float → ∃ bits, input = .floatBits bits)
+    (transfer : opt.facts.type_test_fact .Float claim = ok test)
+    (inferred : opt.facts.bool_fact test = ok learned)
+    (actual : Prim.eval runtime caller process .isFloat [input] = .values [output] after trace) :
+    gamma learned (factValue output) := by
+  classical
+  let isBoxed (v : FullVal) : Prop := ∃ bits, v = .floatBits bits
+  have result : output = .bool (decide (isBoxed input)) := by
+    cases input <;> have equal := (List.cons.inj (PrimOutcome.values.inj actual).1).1.symm <;>
+      simpa [isBoxed] using equal
+  rw [result]
+  apply bool_fact_valid (truth := isBoxed input) _ inferred
+  cases claim <;> simp only [opt.facts.type_test_fact] at transfer <;>
+    cases Result.ok_injective transfer
+  · exact unknown_test
+  all_goals try
+    exact ⟨fun impossible => False.elim ((by decide : (0#u8 : U8) ≠ 1#u8) impossible),
+        fun _ floated => by
+          obtain ⟨bits, rfl⟩ := floated
+          exact known⟩
+  exact ⟨fun _ => boxed rfl, fun impossible =>
+    False.elim ((by decide : (1#u8 : U8) ≠ 0#u8) impossible)⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

@@ -13,12 +13,9 @@ local elab "coreLowering%" helper:ident : term => do
   let moduleName := `BeamcProofs.Opt.Extracted.CoreToFullSsa
   Lean.mkConstWithLevelParams (Lean.mkPrivateNameCore moduleName (moduleName.append helper.getId))
 
-private def checkedArithmeticInstruction (op : I64Op) (dst lhs rhs : ssa.ValId)
+private abbrev checkedArithmeticInstruction (op : I64Op) (dst lhs rhs : ssa.ValId)
     (exit : ssa.BlockId) : ssa.SsaInstr :=
-  match op with
-  | .add => .Add dst lhs rhs (some exit)
-  | .sub => .Sub dst lhs rhs (some exit)
-  | .mul => .Mul dst lhs rhs (some exit)
+  arithmeticInstruction op dst lhs rhs (some exit)
 
 /-- Under the same typed reads as the verifier, the actual range test for
 removing an arithmetic failure edge supplies a successful reference step. -/

@@ -8,13 +8,13 @@ open BeamcCore.Opt
 open Spec
 open FactsProofs (gamma)
 
-private def divisionOperation (rem raw : Bool) : Prim :=
+def divisionOperation (rem raw : Bool) : Prim :=
   if rem then .intRem raw else .intDiv raw
 
 private def divisionResult (rem : Bool) (lhs rhs : Int) : Int :=
   if rem then lhs.tmod rhs else lhs.tdiv rhs
 
-private def divisionFact (rem : Bool) (lhs rhs : witness.ValFact) : Result witness.ValFact :=
+def divisionFact (rem : Bool) (lhs rhs : witness.ValFact) : Result witness.ValFact :=
   if rem then opt.facts.rem_fact lhs rhs else opt.facts.div_fact lhs rhs
 
 private theorem div_rem_fact {rem : Bool} {left right learned : witness.ValFact} {x y : Int}

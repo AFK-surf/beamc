@@ -10,6 +10,13 @@ open Spec FullMachine FullSsa
 open Extracted.CoreToFullSsa
 open FactsProofs (gamma)
 
+def arithmeticInstruction (op : I64Op) (dst lhs rhs : ssa.ValId)
+    (exit : Option ssa.BlockId := none) : ssa.SsaInstr :=
+  match op with
+  | .add => .Add dst lhs rhs exit
+  | .sub => .Sub dst lhs rhs exit
+  | .mul => .Mul dst lhs rhs exit
+
 /-- A boxed integer operation evaluates in the reference machine's mathematical
 integer domain. -/
 def boxedArithmetic : I64Op → Prim

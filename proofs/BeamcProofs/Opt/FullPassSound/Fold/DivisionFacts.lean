@@ -125,13 +125,11 @@ private theorem division_fallback_sound {a b : I64} {x y : Int} {fact : witness.
     · rename_i greater
       cases Result.ok_injective chosen
       change (division_magnitude b).val < (division_magnitude a).val at greater
-      change (division_magnitude a).val = _
       simp only [division_magnitude, absolute_cast] at greater ⊢
       exact (max_eq_left greater.le).symm
     · rename_i smaller
       cases Result.ok_injective chosen
       change ¬ (division_magnitude b).val < (division_magnitude a).val at smaller
-      change (division_magnitude b).val = _
       simp only [division_magnitude, absolute_cast] at smaller ⊢
       exact (max_eq_right (Nat.le_of_not_gt smaller)).symm
   rw [bind_eq_ok] at ran

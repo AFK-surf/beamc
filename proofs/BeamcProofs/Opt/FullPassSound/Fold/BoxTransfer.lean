@@ -30,8 +30,8 @@ theorem transfer_box_i64 {realized : Nat → Nat → FullVal → Prop} {fi : Usi
 /-- Reference unboxing succeeds only on an integer in the exact fixnum
 domain, and its raw result has the same mathematical value. -/
 theorem reference_unbox_int_fact (runtime : Runtime World) (caller : Nat) (process : Process World)
-    {input output : FullVal}
-    (success : Prim.eval runtime caller process .unboxI64 [input] = .values [output] process []) :
+    {input output : FullVal} {resultProcess : Process World} {trace : Trace}
+    (success : Prim.eval runtime caller process .unboxI64 [input] = .values [output] resultProcess trace) :
     factValue output = factValue input ∧
       ∃ n, factValue output = .int n ∧ fixMin ≤ n ∧ n ≤ fixMax := by
   cases input <;> try (cases success)

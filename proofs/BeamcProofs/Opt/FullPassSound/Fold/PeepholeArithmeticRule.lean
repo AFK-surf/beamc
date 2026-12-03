@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeArithmetic
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeOperand
+import BeamcProofs.Opt.FullPassSound.Fold.ReferenceRules
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -7,11 +8,6 @@ open Aeneas Aeneas.Std Result
 open BeamcCore.Opt
 open BeamcProofs.Ssa (bind_eq_ok push_ok)
 open Spec (I64Op)
-
-def arithmeticInstruction : I64Op → ssa.ValId → ssa.ValId → ssa.ValId → ssa.SsaInstr
-  | .add, dst, lhs, rhs => .Add dst lhs rhs none
-  | .sub, dst, lhs, rhs => .Sub dst lhs rhs none
-  | .mul, dst, lhs, rhs => .Mul dst lhs rhs none
 
 /-- When the actual production range and operand conversions succeed, the
 emitted suffix in the real Peephole body is the raw operation and its box.
