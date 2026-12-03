@@ -146,7 +146,9 @@ private theorem paired_prim_effects {layout : PcLayout} {s t after next : State 
         .next trace next) :
     ∃ writes, (after.frame.point.pc, writes) ∈ primitiveSuccessors s.frame.point.pc [] body ∧
       RegisterEffect s.frame.regs after.frame.regs writes ∧ RegisterEffect t.frame.regs next.frame.regs writes ∧
-      s.stack = after.stack ∧ s.currentModule = after.currentModule ∧ next.stack = t.stack := by
+      s.stack = after.stack ∧ s.currentModule = after.currentModule ∧ next.stack = t.stack ∧
+      (next.frame.point.pc, writes) ∈ primitiveSuccessors t.frame.point.pc []
+        { body with args := body.args.map rewrite, failBlock := body.failBlock.map (layout s.currentModule) } := by
   let rewritten := { body with args := body.args.map rewrite, failBlock := body.failBlock.map (layout s.currentModule) }
   have first := local_primitive runtime s sourceHandlers body
   have second := local_primitive runtime t targetHandlers rewritten
@@ -167,10 +169,10 @@ private theorem paired_prim_effects {layout : PcLayout} {s t after next : State 
     | malformed => simp [execPrim, read, evaluated] at ran
     | values results process events =>
       obtain ⟨pc, written⟩ := execPrim_success_effect runtime s body read evaluated ran
-      have targetWrites := (execPrim_success_effect runtime t rewritten rewrittenReads
-        ((evaluate values).trans evaluated) ranTarget').2
+      obtain ⟨targetPc, targetWrites⟩ := execPrim_success_effect runtime t rewritten rewrittenReads
+        ((evaluate values).trans evaluated) ranTarget'
       exact ⟨body.replacements, by simp [primitiveSuccessors, pc], written, targetWrites,
-        first.1, first.2, second.1.symm⟩
+        first.1, first.2, second.1.symm, by simp [primitiveSuccessors, targetPc]⟩
     | failed exception process events =>
       cases failure : body.failBlock with
       | none =>
@@ -181,10 +183,10 @@ private theorem paired_prim_effects {layout : PcLayout} {s t after next : State 
         obtain ⟨pc, written⟩ := execPrim_sideExit_effect runtime s body read evaluated failure ran
         have targetFailure : rewritten.failBlock = some (layout s.currentModule failedAt) := by
           simp [rewritten, failure]
-        have targetWrites := (execPrim_sideExit_effect runtime t rewritten rewrittenReads
-          ((evaluate values).trans evaluated) targetFailure ranTarget').2
+        obtain ⟨targetPc, targetWrites⟩ := execPrim_sideExit_effect runtime t rewritten rewrittenReads
+          ((evaluate values).trans evaluated) targetFailure ranTarget'
         exact ⟨[], by simp [primitiveSuccessors, pc, failure], written, targetWrites,
-          first.1, first.2, second.1.symm⟩
+          first.1, first.2, second.1.symm, by simp [primitiveSuccessors, targetPc]⟩
 
 /-- A retained instruction uses the same operation and reads after the
 production prefix has executed. A nonempty prefix is emitted only for
@@ -219,7 +221,8 @@ theorem LinkedPeephole.retained_primitive_at_end
       step runtime source s = .next trace after → step runtime target finishing = .next trace next →
       ∃ writes, (after.frame.point.pc, writes) ∈ primitiveSuccessors s.frame.point.pc [] original ∧
         RegisterEffect s.frame.regs after.frame.regs writes ∧ RegisterEffect t.frame.regs next.frame.regs writes ∧
-        s.stack = after.stack ∧ s.currentModule = after.currentModule ∧ next.stack = t.stack := by
+        s.stack = after.stack ∧ s.currentModule = after.currentModule ∧ next.stack = t.stack ∧
+        linked.updated.cfg.edge finishing.frame.point.pc next.frame.point.pc writes := by
   intro finishing
   obtain ⟨actual, loaded, moved⟩ :=
     linked.retained_instruction_at rowAt instructionAt piece atEnd scan types typedAliases aliases
@@ -270,9 +273,19 @@ theorem LinkedPeephole.retained_primitive_at_end
       rw [noFailure]
       exact anchored.prim_without_failure_at_end runtime original rewrite absent.1 targetAbsent.1
         absent.2 targetAbsent.2 next noFailure reads
-  · rw [← atPc]
-    exact paired_prim_effects (t := finishing) (layout := coordinates.layout) same.moduleAtom same.process
-      runtime original rewrite absent targetAbsent reads
+  · rw [← atPc, ← congrArg (· + offset) targetPc]
+    intro trace after next sourceStep targetStep
+    obtain ⟨writes, arm, sourceWrites, targetWrites, sourceStack, sourceModule, targetStack, targetArm⟩ :=
+      paired_prim_effects (t := finishing) (layout := coordinates.layout) same.moduleAtom same.process
+        runtime original rewrite absent targetAbsent reads sourceStep targetStep
+    have exactCode : (target.blocks run.updated.mod_atom.val)[finishing.frame.point.pc]? = some (.prim
+        { original with args := original.args.map rewrite, failBlock := original.failBlock.map (coordinates.layout s.currentModule) }) := by
+      rw [linked.linked.moduleAtom, finalPc, moved, current]
+      rfl
+    have atFinish : finishing.frame.point.pc = t.frame.point.pc + offset := rfl
+    rw [atFinish] at exactCode targetArm
+    exact ⟨writes, arm, sourceWrites, targetWrites, sourceStack, sourceModule, targetStack,
+      by simpa only [FunctionCfg.edge, ReferenceFunctionCode.cfg, FunctionCfg.ofProgram, exactCode] using targetArm⟩
 
 /-- A one-instruction retained chunk performs the original primitive,
 with relocated failure entry and the reads selected by the actual
@@ -304,7 +317,8 @@ theorem LinkedPeephole.retained_primitive_steps
       step runtime source s = .next trace after → step runtime target t = .next trace next →
       ∃ writes, (after.frame.point.pc, writes) ∈ primitiveSuccessors s.frame.point.pc [] original ∧
         RegisterEffect s.frame.regs after.frame.regs writes ∧ RegisterEffect t.frame.regs next.frame.regs writes ∧
-        s.stack = after.stack ∧ s.currentModule = after.currentModule ∧ next.stack = t.stack := by
+        s.stack = after.stack ∧ s.currentModule = after.currentModule ∧ next.stack = t.stack ∧
+        linked.updated.cfg.edge t.frame.point.pc next.frame.point.pc writes := by
   have geometry : (t.atPc (t.frame.point.pc + 0)) = t := by
     cases t
     rfl
@@ -384,7 +398,8 @@ theorem LinkedPeephole.retained_branch_steps
       step runtime source s = .next trace after → step runtime target t = .next trace next →
       ∃ writes, (after.frame.point.pc, writes) ∈ controlSuccessors s.frame.point.pc [] (.condBr condition yes no) ∧
         RegisterEffect s.frame.regs after.frame.regs writes ∧ RegisterEffect t.frame.regs next.frame.regs writes ∧
-        s.stack = after.stack ∧ s.currentModule = after.currentModule ∧ next.stack = t.stack := by
+        s.stack = after.stack ∧ s.currentModule = after.currentModule ∧ next.stack = t.stack ∧
+        linked.updated.cfg.edge t.frame.point.pc next.frame.point.pc writes := by
   obtain ⟨original, snapshot, scanned, loaded, moved⟩ := linked.terminator rowAt
   obtain ⟨actual, sourceAt, translated⟩ := linked.original.terminator_at rowAt
   have exactActual := Option.some.inj (translated.symm.trans lowered)
@@ -445,8 +460,17 @@ theorem LinkedPeephole.retained_branch_steps
     have sameSlots : (relocate selected).arguments.map Prod.fst = selected.arguments.map Prod.fst := by
       simp [relocate, List.map_map, Function.comp_def]
     rw [sameSlots] at targetWrites
-    refine ⟨selected.arguments.map Prod.fst, ?_, written, targetWrites, first.1, first.2, second.1.symm⟩
-    cases test <;> simp [selected, controlSuccessors, pc]
+    refine ⟨selected.arguments.map Prod.fst, ?_, written, targetWrites, first.1, first.2, second.1.symm, ?_⟩
+    · cases test <;> simp [selected, controlSuccessors, pc]
+    · have targetFound : (target.blocks run.updated.mod_atom.val)[t.frame.point.pc]? =
+          some (.control (.condBr (rewrite condition) (relocate yes) (relocate no))) := by
+        rw [linked.linked.moduleAtom, targetPc, current, atPc, moved]
+        simp only [relocate, current, rewrite]
+        rfl
+      have targetAddr := (execEdge_effect runtime t (relocate selected) ranTarget).1
+      simp only [FunctionCfg.edge, ReferenceFunctionCode.cfg, FunctionCfg.ofProgram, targetFound]
+      rw [← sameSlots]
+      cases test <;> simp [selected, controlSuccessors, targetAddr]
 
 /-- A matched production return reads the same ordered value list in
 both activations. -/

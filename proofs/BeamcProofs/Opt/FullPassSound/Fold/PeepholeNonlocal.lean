@@ -15,7 +15,7 @@ variable {input output : ssa.SsaProgram} {fi : Usize} {initial final : opt.facts
   {omitted : Nat → Bool} {masks : List (Nat → Bool)}
   {maskAt : Point → Nat → Bool} {post : State World → State World → Prop}
 
-private theorem LinkedPeephole.retained_call_instruction
+theorem LinkedPeephole.retained_call_instruction
     (linked : LinkedPeephole run coordinates source target external)
     {row column : Nat} {original : ssa.SsaBlock} {instruction staged : ssa.SsaInstr}
     {snapshot : Slice ssa.ValId}

@@ -43,6 +43,8 @@ theorem PairedPeephole.replay_chunk_write
     (sourceStep : step runtime source before = .next []
       (before.advance.withRegs (before.frame.regs.write (slot linked.original.entry.params.val dst) value)))
     (targetStep : step runtime target atLast = .next []
+      (atLast.advance.withRegs (atLast.frame.regs.write (slot linked.original.entry.params.val dst) value)))
+    (targetFresh : PeepholeFreshAt linked
       (atLast.advance.withRegs (atLast.frame.regs.write (slot linked.original.entry.params.val dst) value))) :
     MatchedMachineResult (fun s t => ProgramReachable runtime source s → PairedPeephole linked runtime s t)
       (step runtime source before) (step runtime target atLast) := by
@@ -87,7 +89,7 @@ theorem PairedPeephole.replay_chunk_write
       (point.pc run.replacement.referenceBase) before.frame.regs atLast.frame.regs := by
     intro id available
     have originalScope : ReferenceValueInScope linked.original id before.frame.point.pc := pointAt ▸ available
-    exact (prefixEffect.unchanged _ (keptReads id originalScope)).trans (registers selected id originalScope)
+    exact (prefixEffect.unchanged _ (keptReads id originalScope)).trans (registers.1 selected id originalScope)
   have scope := ScopedRegisterAgreement.matched_writes rowsFit normalEdge prefixScope
     (RegisterEffect.write before.frame.regs physical value) (RegisterEffect.write atLast.frame.regs physical value)
     (fun r written => by rw [List.mem_singleton.mp written]; simp [RegFile.write])
@@ -122,7 +124,7 @@ theorem PairedPeephole.replay_chunk_write
     have stackShape := congrArg (fun state : State World => state.stack) prefixFrame
     exact stackShape
   exact PairedPeephole.take_local active reachable callers
-    (scopedStep_next.mpr ⟨sourceStep, localPoint, rfl, rfl⟩) stackAt related (fun _ => scope)
+    (scopedStep_next.mpr ⟨sourceStep, localPoint, rfl, rfl⟩) stackAt related (fun _ => scope) (fun _ => targetFresh)
 
 /-- When a singleton replacement computes the same value into the source
 destination, its real scan visit fixes that destination and its actual
@@ -149,12 +151,14 @@ theorem PairedPeephole.replay_singleton_write
     (sourceStep : step runtime source before = .next []
       (before.advance.withRegs (before.frame.regs.write (slot linked.original.entry.params.val dst) value)))
     (targetStep : step runtime target compared = .next []
+      (compared.advance.withRegs (compared.frame.regs.write (slot linked.original.entry.params.val dst) value)))
+    (targetFresh : PeepholeFreshAt linked
       (compared.advance.withRegs (compared.frame.regs.write (slot linked.original.entry.params.val dst) value))) :
     MatchedMachineResult (fun s t => ProgramReachable runtime source s → PairedPeephole linked runtime s t)
       (step runtime source before) (step runtime target compared) := by
   apply paired.replay_chunk_write moduleAt rowAt instructionAt pc lowered defines slots piece
     verified codeFit rowsFit tableFit dominates (RegisterEffect.nil compared.frame.regs) ?_ rfl
-    (by simp) (by simp) sourceStep targetStep
+    (by simp) (by simp) sourceStep targetStep targetFresh
   cases compared
   rfl
 

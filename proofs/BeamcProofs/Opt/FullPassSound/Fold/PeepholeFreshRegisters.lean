@@ -78,6 +78,20 @@ theorem ScopedFreshIntegerRegisters.no_fresh_writes {program : Program} {f : ssa
   intro id _ fresh _ changed _
   exact (Nat.not_lt_of_ge fresh (old id changed)).elim
 
+/-- A saving call advances the suspended frame to its verified continuation.
+No fresh slot belongs to the eventual call result vector. -/
+theorem ScopedFreshIntegerRegisters.continuation {program : Program} {f : ssa.SsaFunction} {base : Nat}
+    {code : ReferenceFunctionCode program f base} {width : Nat} {integerFact : ssa.ValId → Prop}
+    {regs : RegFile} {point : Licm.SourcePoint f} {next : Nat} {writes : List Nat}
+    (known : ScopedFreshIntegerRegisters code width integerFact (point.pc base) regs)
+    (rowsFit : f.blocks.val.length < 2 ^ 32)
+    (edge : code.cfg.edge (point.pc base) next writes)
+    (old : ∀ id : ssa.ValId, slot code.entry.params.val id ∈ writes → id.val < width) :
+    ScopedFreshIntegerRegisters code width integerFact next regs := by
+  apply known.transfer rowsFit edge (fun _ _ => rfl)
+  intro id _ fresh _ changed _
+  exact (Nat.not_lt_of_ge fresh (old id changed)).elim
+
 /-- The sequential edge of a lowered primitive assigns the actual
 replacement list, so no other fresh range needs to be re-established. -/
 theorem ScopedFreshIntegerRegisters.primitive {program : Program} {f : ssa.SsaFunction} {base column : Nat}

@@ -79,14 +79,14 @@ theorem PairedPeephole.integer_unbox_range
     have bound := ReferenceWriteSite.slot_bounded writer verified codeFit
     obtain ⟨process, args, history⟩ := paired.reachable_history_at moduleAt rowAt inside.le pc
     obtain ⟨active, _, sourceReached, _, _, registers⟩ := paired
-    have sameRead := registers (selected_at_coordinate active moduleAt rowAt inside.le pc) raw rawScope
+    have sameRead := registers.1 (selected_at_coordinate active moduleAt rowAt inside.le pc) raw rawScope
     rw [fixed, rawRead] at sameRead
     have observed : ReferenceSlotValues linked.original runtime fi fi.val raw.val (.i64 value) :=
       ⟨rfl, raw, process, args, s.stack, s, rfl, sourceReached, history, rawScope, sameRead.symm⟩
     obtain ⟨table, atTable, width⟩ := known.table
     obtain ⟨lo, hi, store⟩ := small_fact_of_integer_test tested
     have atFact := PeepholeFactRowsExtend.original_read (entry.value_facts_extend visited)
-      atTable (bound.trans_le width) store
+      atTable (width.symm ▸ bound) store
     have range := known.ranges atTable atFact
     have contains := known.values atTable atFact observed
     exact ⟨range.1.trans contains.1, contains.2.trans range.2.2⟩

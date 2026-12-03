@@ -116,7 +116,7 @@ theorem replay_unchanged_local
     have targetPlace : compared.stack = next.stack ∧ compared.currentModule = next.currentModule := by
       simpa only [targetTaken, LocalResult] using localTargetResult
     exact PairedPeephole.take_local active reachable callers (scopedStep_next.mpr ⟨full, point, place⟩)
-      targetPlace.1.symm agreed (fun selected => (different selected).elim)
+      targetPlace.1.symm agreed (fun selected => (different selected).elim) (fun selected => (different selected).elim)
   · intro trace after next blocked _ _
     rw [blocked] at localResult
     exact localResult.elim

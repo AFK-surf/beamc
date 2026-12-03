@@ -93,7 +93,7 @@ theorem PairedPeephole.original_representative
       replacementId run.rawSubstitution.slice src at scanFixed
     rw [chosen] at scanFixed
     exact run.resolved_fixed_slot tableFit within scanFixed
-  have scope := registers selected
+  have scope := registers.1 selected
   have sameRead := scope.read (pc.symm ▸ srcScope : ReferenceValueInScope linked.original src before.frame.point.pc)
   rw [rewrite_reference_operand, representativeAt] at sameRead
   have originalScope : ReferenceValueInScope linked.original used before.frame.point.pc := pc.symm ▸ usedInScope

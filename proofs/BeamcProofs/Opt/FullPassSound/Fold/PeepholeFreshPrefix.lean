@@ -1,5 +1,6 @@
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeFreshRegisters
 import BeamcProofs.Opt.FullPassSound.Fold.PeepholeIntegerLiteral
+import BeamcProofs.Opt.FullPassSound.Fold.PeepholeAliasDominance
 
 namespace BeamcProofs.Opt.FullPassSound.Fold
 
@@ -12,11 +13,14 @@ variable {input output fi initial final} {run : PeepholeExecution input output f
   {source target : Program} {external : Exports} {coordinates : PeepholeCoordinates run}
 
 /-- A fresh target value is inspected only at a PC carrying its SSA definition. -/
-abbrev PeepholeFreshAt (linked : LinkedPeephole run coordinates source target external)
-    (state : State World) : Prop :=
+abbrev PeepholeFreshFrame (linked : LinkedPeephole run coordinates source target external)
+    (frame : Frame) : Prop :=
   ScopedFreshIntegerRegisters linked.updated run.original.val_types.val.length
     (fun id => ∃ lo hi, opt.facts.Facts.val final fi id = ok (.SmallInt lo hi))
-    state.frame.point.pc state.frame.regs
+    frame.point.pc frame.regs
+
+abbrev PeepholeFreshAt (linked : LinkedPeephole run coordinates source target external)
+    (state : State World) : Prop := PeepholeFreshFrame linked state.frame
 
 /-- An actual emitted primitive has the sequential edge for the exact
 chunk position in the rewritten function. -/
@@ -111,5 +115,58 @@ theorem LinkedPeephole.scoped_integer_prefix
     apply ih atNext (fun item member => typed item (List.mem_cons_of_mem _ member))
       (fun item member => encodable item (List.mem_cons_of_mem _ member)) next fresh fact _ read
     rwa [show offset + 1 + remaining.length = offset + (first :: remaining).length by simp; omega]
+
+theorem ReferenceFunctionCode.scope_through_row_prefix
+    {program : Program} {f : ssa.SsaFunction} {base row first last : Nat} {id : ssa.ValId}
+    (code : ReferenceFunctionCode program f base) {block : ssa.SsaBlock}
+    (atRow : f.blocks.val[row]? = some block) (valid : last ≤ block.instrs.val.length) (ordered : first ≤ last)
+    (scope : ReferenceValueInScope code id (blockPc f base row + first)) :
+    ReferenceValueInScope code id (blockPc f base row + last) := by
+  induction last with
+  | zero => cases Nat.eq_zero_of_le_zero ordered; exact scope
+  | succ column ih =>
+    rcases Nat.eq_or_lt_of_le ordered with rfl | earlier
+    · exact scope
+    · exact code.scope_through_continuation atRow valid
+        (ih (Nat.le_of_succ_le valid) (Nat.le_of_lt_succ earlier)) dominates_self
+
+/-- A rewritten opcode that commits one original SSA destination cannot
+modify the fresh registers in its active frame. -/
+theorem LinkedPeephole.scoped_original_destination
+    (linked : LinkedPeephole run coordinates source target external)
+    {row : U32} {column offset : Nat} {block : ssa.SsaBlock} {chunk : List ssa.SsaInstr}
+    {sourceOpcode emittedOpcode : ssa.SsaInstr} {body : PrimBlock} {dst : ssa.ValId} {value : FullVal}
+    {before : State World}
+    (verified : ssa.verify.verify_code run.original = ok 0#u8)
+    (codeFit : instructionCount run.original.blocks.val < 2 ^ 32)
+    (rowsFit : run.original.blocks.val.length < 2 ^ 32)
+    (atRow : run.original.blocks.val[row.val]? = some block)
+    (atInstruction : block.instrs.val[column]? = some sourceOpcode)
+    (defines : dst ∈ verifierDestinations sourceOpcode)
+    (piece : (coordinates.chunks row.val)[column]? = some chunk)
+    (emitted : chunk[offset]? = some emittedOpcode)
+    (loaded : (target.blocks run.updated.mod_atom.val)[blockPc run.updated run.replacement.referenceBase row.val +
+      coordinates.column row.val column + offset]? = some (.prim body))
+    (pc : before.frame.point.pc = blockPc run.updated run.replacement.referenceBase row.val +
+      coordinates.column row.val column + offset)
+    (writes : body.replacements = [slot linked.original.entry.params.val dst])
+    (known : PeepholeFreshAt linked before) :
+    PeepholeFreshAt linked (before.advance.withRegs (before.frame.regs.write (slot linked.original.entry.params.val dst) value)) := by
+  have targetRows : run.updated.blocks.val.length < 2 ^ 32 := run.function_frame.2.2.1.symm ▸ rowsFit
+  have range := Licm.verified_destination_bounds verified codeFit (List.mem_of_getElem? atRow)
+    (List.mem_of_getElem? atInstruction) dst defines
+  change ScopedFreshIntegerRegisters linked.updated _ _ before.frame.point.pc before.frame.regs at known
+  rw [pc] at known
+  have effect : RegisterEffect before.frame.regs
+      (before.frame.regs.write (slot linked.original.entry.params.val dst) value) body.replacements := by
+    rw [writes]
+    exact .write ..
+  change ScopedFreshIntegerRegisters linked.updated _ _ (before.frame.point.pc + 1) _
+  rw [pc, Nat.add_assoc]
+  apply linked.scoped_emitted_primitive targetRows atRow piece emitted loaded known effect
+  intro id _ fresh _ changed _
+  rw [linked.entryParams, writes, List.mem_singleton] at changed
+  cases CoreToFullSsa.slot_injective _ changed
+  exact (Nat.not_lt_of_ge fresh range).elim
 
 end BeamcProofs.Opt.FullPassSound.Fold

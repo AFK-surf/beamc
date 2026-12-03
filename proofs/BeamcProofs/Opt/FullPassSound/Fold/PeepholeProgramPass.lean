@@ -642,7 +642,9 @@ private theorem ArithmeticPrefixReads.execute {linked : LinkedPeephole run coord
       next = (t.atPc next.frame.point.pc).withRegs next.frame.regs ∧
       RegisterEffect t.frame.regs next.frame.regs (code.writes linked) ∧
       (run.updated.blocks.val.length < 2 ^ 32 → PeepholeFactRowMatches run.original initial fi →
-        IntegerLiteralWf run.original → PeepholeFreshAt linked t → PeepholeFreshAt linked next) ∧
+        IntegerLiteralWf run.original → PeepholeFreshAt linked t →
+        PeepholeFreshAt linked next ∧ PeepholeFreshAt linked
+          (next.advance.withRegs (next.frame.regs.write (CoreToFullSsa.slot linked.original.entry.params.val code.dst) value))) ∧
       step runtime source s = .next [] (s.advance.withRegs
         (s.frame.regs.write (CoreToFullSsa.slot linked.original.entry.params.val code.dst) value)) ∧
       step runtime target next = .next [] (next.advance.withRegs
@@ -737,20 +739,24 @@ private theorem ArithmeticPrefixReads.execute {linked : LinkedPeephole run coord
     have endPc : next.frame.point.pc = targetBase + (code.constants.length + 1) := by
       change atRaw.frame.point.pc + 1 = _
       rw [rawPc, Nat.add_assoc]
-    change ScopedFreshIntegerRegisters linked.updated _ _ next.frame.point.pc next.frame.regs
-    rw [endPc]
-    apply linked.scoped_emitted_primitive rowsFit code.rowAt code.piece arithmetic atCode rawKnown
-      (RegisterEffect.write _ _ _)
-    intro id integer _ declared changed read
-    obtain ⟨lo, hi, fact⟩ := declared
-    rw [linked.entryParams, List.mem_singleton] at changed
-    have same := CoreToFullSsa.slot_injective _ changed
-    subst id
-    rw [linked.entryParams] at read
-    change (atRaw.frame.regs.write freshSlot (.i64 result)) freshSlot = some (.i64 integer) at read
-    simp only [RegFile.write, ite_true, Option.some.injEq] at read
-    cases FullVal.i64.inj read
-    exact fresh_arithmetic_register_value leftRange rightRange computed (code.resultFact alignedFacts fact)
+    have scopedRaw : PeepholeFreshAt linked next := by
+      change ScopedFreshIntegerRegisters linked.updated _ _ next.frame.point.pc next.frame.regs
+      rw [endPc]
+      apply linked.scoped_emitted_primitive rowsFit code.rowAt code.piece arithmetic atCode rawKnown
+        (RegisterEffect.write _ _ _)
+      intro id integer _ declared changed read
+      obtain ⟨lo, hi, fact⟩ := declared
+      rw [linked.entryParams, List.mem_singleton] at changed
+      have same := CoreToFullSsa.slot_injective _ changed
+      subst id
+      rw [linked.entryParams] at read
+      change (atRaw.frame.regs.write freshSlot (.i64 result)) freshSlot = some (.i64 integer) at read
+      simp only [RegFile.write, ite_true, Option.some.injEq] at read
+      cases FullVal.i64.inj read
+      exact fresh_arithmetic_register_value leftRange rightRange computed (code.resultFact alignedFacts fact)
+    exact ⟨scopedRaw, linked.scoped_original_destination verified codeFit
+      (run.function_frame.2.2.1 ▸ rowsFit) code.rowAt code.sourceAt (arithmetic_instruction_destination ..)
+      code.piece box boxCode endPc rfl scopedRaw⟩
   · obtain ⟨old, loaded, lower⟩ := linked.original.instruction_at code.rowAt code.sourceAt
     rw [boxed_arithmetic_lowering dstTyped] at lower
     cases Option.some.inj lower
@@ -788,15 +794,6 @@ structure PeepholeReplay (linked : LinkedPeephole run coordinates source target 
   targetEdgesFit : ∀ g, ssa.verify.build_segments run.updated = ok g → g.slist.val.length < 2 ^ 32
   tableFit : run.scanned.val_types.val.length ≤ 2 ^ 32
   rowsFit : run.original.blocks.val.length < 2 ^ 32
-  integerAllocatedRange : ∀ {t s : State World} {row : U32} {block : ssa.SsaBlock} {index : Nat}
-    {dst src : ssa.ValId} {fail : ssa.BlockId},
-    PairedPeephole linked runtime s t → s.currentModule = run.original.mod_atom.val →
-    run.original.blocks.val[row.val]? = some block →
-    s.frame.point.pc = blockPc run.original run.replacement.referenceBase row.val + index →
-    (coordinates.chunks row.val)[index]? = some [] →
-    block.instrs.val[index]? = some (.UnboxI64 dst src fail) →
-    IntegerUnboxOriginRange linked t row block index src
-      (fun raw => run.original.val_types.val.length ≤ raw.val)
   sourceFacts : PeepholeSourceFacts linked runtime
   aliasTypes : ∀ id : ssa.ValId, run.updated.val_types.val[id.val]? =
     run.updated.val_types.val[(replacementId run.resolved id).val]?
@@ -848,6 +845,36 @@ private theorem PeepholeReplay.arithmetic_reads
   exact ⟨left, right, leftRange, rightRange, leftSource, rightSource,
     fun _ executed => (segment_same_end steps executed) ▸ ⟨leftRaw, rightRaw⟩⟩
 
+private theorem PeepholeReplay.aligned_fresh
+    {linked : LinkedPeephole run coordinates source target external} {runtime : Runtime World}
+    (replay : PeepholeReplay linked runtime) {t s : State World}
+    (aligned : PeepholeAlignedStep linked runtime t s)
+    (selected : ∀ active : ReplacementActivation run.replacement source target runtime s,
+      active.start = ⟨run.original.mod_atom.val, run.replacement.referenceBase⟩) :
+    PeepholeFreshAt linked t := by
+  obtain ⟨count, chunkStart, paired, reached, boundary, ranPrefix⟩ := aligned
+  have witness := paired
+  obtain ⟨active, _, _, _, _, _, fresh⟩ := witness
+  have known : PeepholeFreshAt linked chunkStart := fresh (selected active)
+  cases count with
+  | zero =>
+    cases ranPrefix
+    intro id value allocated fact available read
+    exact known allocated fact available read
+  | succ count =>
+    have targetRows : run.updated.blocks.val.length < 2 ^ 32 := run.function_frame.2.2.1.symm ▸ replay.rowsFit
+    rcases boundary.classify_positive paired (Nat.zero_lt_succ _) replay.rowsFit replay.tableFit with constants | arithmetic
+    · obtain ⟨finish, executed, _, preserves⟩ := constants.execute paired
+      cases segment_same_end executed ranPrefix
+      intro id value allocated fact available read
+      exact preserves targetRows replay.integerLiteral known allocated fact available read
+    · obtain ⟨code⟩ := arithmetic
+      obtain ⟨finish, _, executed, _, _, _, preserves, _, _⟩ :=
+        (replay.arithmetic_reads paired reached code).execute paired replay.verified replay.codeFit replay.tableFit
+      cases segment_same_end executed ranPrefix
+      intro id value allocated fact available read
+      exact (preserves targetRows replay.sourceFacts.table replay.integerLiteral known).1 allocated fact available read
+
 private theorem PeepholeReplay.tableWithin
     {linked : LinkedPeephole run coordinates source target external} {runtime : Runtime World}
     (replay : PeepholeReplay linked runtime) :
@@ -894,12 +921,16 @@ private theorem PeepholeReplay.erase {linked : LinkedPeephole run coordinates so
       replay.targetVerified replay.targetCodeFit replay.targetEdgesFit replay.tableFit
       replay.tableWithin replay.fixedAliases rowAt instructionAt empty located reached
   case UnboxI64 =>
+    have witness := paired
+    obtain ⟨active, _, _, _, _, _, fresh⟩ := witness
+    have inside := (List.getElem?_eq_some_iff.mp instructionAt).1.le
+    have selected := selected_at_coordinate active moduleAt rowAt inside located
     exact paired.replay_erased_integer_unbox history replay.rowsFit replay.verified replay.codeFit replay.edgesFit
       replay.targetVerified replay.targetCodeFit replay.targetEdgesFit replay.tableFit
       replay.tableWithin replay.fixedAliases rowAt instructionAt empty located reached
       (paired.integer_unbox_range replay.sourceFacts moduleAt rowAt instructionAt located
         replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit reached
-        (replay.integerAllocatedRange paired moduleAt rowAt located empty instructionAt))
+        (fresh_integer_unbox_range (fresh selected) rowAt inside))
   case Prim destinations operation operands fail =>
     have conversion : ∃ conv : FloatConversion, operation = conv.opcode := by
       cases operation <;> first | contradiction | exact ⟨.box, rfl⟩ | exact ⟨.unbox, rfl⟩ | exact ⟨.fromTerm, rfl⟩
@@ -1048,6 +1079,7 @@ private theorem PeepholeReplay.aligned_matches {linked : LinkedPeephole run coor
       | control call =>
         exact paired.replay_unchanged_nonlocal active outside read isLocal replay.rowsFit
           (run.entry_alias_fixed linked.original.entryRead replay.verified replay.codeFit replay.tableFit replay.tableWithin)
+          (fun id member => linked.entry_param_bounded replay.verified replay.codeFit member)
 
 private theorem PeepholeReplay.literal_matches {linked : LinkedPeephole run coordinates source target external}
     {runtime : Runtime World} (replay : PeepholeReplay linked runtime) {t s : State World}
@@ -1063,6 +1095,8 @@ private theorem PeepholeReplay.literal_matches {linked : LinkedPeephole run coor
   cases ranPrefix
   obtain ⟨active, masks, reachable, callers, same, registers⟩ := paired
   have related : PairedPeephole linked runtime s t := ⟨active, masks, reachable, callers, same, registers⟩
+  have selected := selected_at_coordinate active inModule rowAt (List.getElem?_eq_some_iff.mp opcodeAt).1.le pc
+  have freshRegisters : PeepholeFreshAt linked t := registers.2 selected
   have targetModule : t.currentModule = run.updated.mod_atom.val := by
     exact same.moduleAtom.trans (inModule.trans (congrArg UScalar.val linked.linked.moduleAtom).symm)
   have targetPosition := congrArg Point.pc same.point
@@ -1077,8 +1111,14 @@ private theorem PeepholeReplay.literal_matches {linked : LinkedPeephole run coor
       inModule targetModule pc targetPosition reads
     obtain ⟨exit, _, primitiveAt⟩ := Option.bind_eq_some_iff.mp lowered
     cases Option.some.inj primitiveAt
+    obtain ⟨added, extend⟩ := run.function_frame.2.1
+    have targetType : run.updated.val_types.val[dst.val]? = some .I64 := by
+      rw [← extend, List.getElem?_append_left (List.getElem?_eq_some_iff.mp typed).1, typed]
+    have decoded := linked.raw_integer_at rowAt piece (offset := 0) rfl targetType
     exact related.replay_singleton_write inModule rowAt opcodeAt pc lowered List.mem_cons_self rfl piece
       replay.verified replay.codeFit replay.rowsFit replay.tableFit replay.aliasDominance semantics.1 semantics.2
+      (linked.scoped_original_destination replay.verified replay.codeFit replay.rowsFit rowAt opcodeAt
+        List.mem_cons_self piece (offset := 0) rfl decoded (by simpa only [Nat.add_zero] using targetPosition) rfl freshRegisters)
   | @float dst src kind destinations arguments fail bits readsBoxed oneDst oneArg =>
     have read := related.float_literal_operand inModule rowAt opcodeAt pc readsBoxed oneDst oneArg piece
       replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.targetVerified replay.targetCodeFit
@@ -1098,8 +1138,13 @@ private theorem PeepholeReplay.literal_matches {linked : LinkedPeephole run coor
         obtain ⟨exit, _, primitiveAt⟩ := Option.bind_eq_some_iff.mp tail
         exact ⟨_, (Option.some.inj primitiveAt).symm, by rw [oneDst]; rfl⟩
     obtain ⟨body, rfl, slots⟩ := primitive
+    have decoded := linked.raw_float_at replay.floatLiteralTypes rowAt opcodeAt
+      (by cases kind <;> first | contradiction | exact .inl rfl | exact .inr rfl) oneDst piece
     exact related.replay_singleton_write inModule rowAt opcodeAt pc lowered defines slots piece
       replay.verified replay.codeFit replay.rowsFit replay.tableFit replay.aliasDominance semantics.1 semantics.2
+      (linked.scoped_original_destination replay.verified replay.codeFit replay.rowsFit rowAt opcodeAt defines
+        piece (offset := 0) rfl (by simpa only [Nat.add_zero] using decoded)
+        (by simpa only [Nat.add_zero] using targetPosition) rfl freshRegisters)
 
 /-- The raw comparison path never requests new operands. -/
 private theorem peephole_raw_comparison {f after : ssa.SsaFunction} {facts learned : opt.facts.Facts} {fi : Usize}
@@ -1237,7 +1282,7 @@ private theorem PeepholeReplay.arithmetic_matches {linked : LinkedPeephole run c
   obtain ⟨count, chunkStart, paired, reached, boundary, ran⟩ := aligned
   have sameCount := boundary.arithmetic_prefix code
   subst count
-  obtain ⟨atLast, value, executes, lastPc, frame, effect, _, sourceStep, targetStep⟩ :=
+  obtain ⟨atLast, value, executes, lastPc, frame, effect, preserves, sourceStep, targetStep⟩ :=
     (replay.arithmetic_reads paired reached code).execute paired replay.verified replay.codeFit replay.tableFit
   have equal := segment_same_end executes ran
   subst t
@@ -1271,10 +1316,15 @@ private theorem PeepholeReplay.arithmetic_matches {linked : LinkedPeephole run c
     have bound := linked.representative_width replay.verified replay.codeFit replay.rowsFit replay.edgesFit
       replay.tableFit (use := point) code.entry code.reached available
     exact Nat.not_lt_of_ge (same ▸ fresh) bound
+  have witness := paired
+  obtain ⟨active, _, _, _, _, _, fresh⟩ := witness
+  have selected := selected_at_coordinate active code.moduleAt code.rowAt inside.le code.pc
+  have targetRows : run.updated.blocks.val.length < 2 ^ 32 := run.function_frame.2.2.1.symm ▸ replay.rowsFit
   exact paired.replay_chunk_write code.moduleAt code.rowAt code.sourceAt code.pc
     (boxed_arithmetic_lowering boxed) defines rfl (code.piece.trans (congrArg some shape))
     replay.verified replay.codeFit replay.rowsFit replay.tableFit replay.aliasDominance effect frame lastPosition
     hidden kept sourceStep targetStep
+    (preserves targetRows replay.sourceFacts.table replay.integerLiteral (fresh selected)).2
 
 private theorem retained_prefix_opcode {instruction staged : ssa.SsaInstr} {aliases : Slice ssa.ValId}
     (mapped : opt.ir.instr_subst_uses instruction aliases = ok staged)
@@ -1352,7 +1402,8 @@ private theorem PeepholeReplay.retained_chunk_matches
       (constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++ [staged]))
     (mapped : opt.ir.instr_subst_uses instruction cursor.origins.subst.deref = ok staged)
     (fresh : ∀ item ∈ constants, cursor.fn.val_types.val.length ≤ item.1.val)
-    (allowed : constants = [] ∨ PeepholeOperandPrefix staged) :
+    (allowed : constants = [] ∨ PeepholeOperandPrefix staged)
+    (freshAtLast : PeepholeFreshAt linked t) :
     MatchedMachineResult (fun next compared =>
       ProgramReachable runtime source next → PairedPeephole linked runtime next compared)
       (step runtime source s) (step runtime target t) := by
@@ -1400,17 +1451,32 @@ private theorem PeepholeReplay.retained_chunk_matches
     have below := linked.representative_width replay.verified replay.codeFit replay.rowsFit replay.edgesFit
       replay.tableFit (use := point) entry visited inScope
     exact Nat.not_lt_of_ge (same ▸ fresh item member) below
-  have state := paired.with_hidden_prefix_regs selected effect hidden kept
-  have driven := state.replay_retained_at_end moduleAt rowAt sourceAt pc lowered piece guard entry visited
-    ran written mapped (reference_type_reads_bounded rowAt sourceAt replay.verified replay.codeFit)
-    replay.aliasTypes replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit
-    replay.fixedAliases replay.aliasDominance
+  obtain ⟨_, finalRow, _, targetRow, _, _⟩ := (coordinates.row rowAt).code
+  have terminalAt : (constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n) ++ [staged])[constants.length]? = some staged := by
+    rw [List.getElem?_append_right (by simp), List.length_map, Nat.sub_self]
+    rfl
+  obtain ⟨_, foundAt, _⟩ := coordinates.instruction_at rowAt targetRow piece terminalAt
+  have finalPc := congrArg (fun state : State World => state.frame.point.pc) frame
+  change last.frame.point.pc = chunkStart.frame.point.pc + constants.length at finalPc
+  have anchoredFresh : PeepholeFreshAt linked (chunkStart.withRegs last.frame.regs) := by
+    intro id value fresh fact here read
+    change ReferenceValueInScope linked.updated id chunkStart.frame.point.pc at here
+    rw [targetPc, Nat.add_zero] at here
+    have live := ReferenceFunctionCode.scope_through_row_prefix linked.updated targetRow (List.getElem?_eq_some_iff.mp foundAt).1.le
+      (Nat.le_add_right _ _) here
+    exact freshAtLast fresh fact (by rwa [finalPc, targetPc, Nat.add_zero, Nat.add_assoc]) read
+  have state := paired.with_hidden_prefix_regs selected effect hidden kept anchoredFresh
   have lastAt : (chunkStart.withRegs last.frame.regs).atPc
       ((chunkStart.withRegs last.frame.regs).frame.point.pc +
         (constants.map (fun (id, n) => ssa.SsaInstr.ConstSmall id n)).length) = last := by
     rw [List.length_map, frame]
     rfl
+  have driven := state.replay_retained_at_end moduleAt rowAt sourceAt pc lowered piece guard entry visited
+    ran written mapped (reference_type_reads_bounded rowAt sourceAt replay.verified replay.codeFit)
+    replay.aliasTypes replay.verified replay.codeFit replay.rowsFit replay.edgesFit replay.tableFit
+    replay.fixedAliases replay.aliasDominance (by rwa [lastAt])
   rwa [lastAt] at driven
+
 
 set_option maxHeartbeats 900000 in
 private theorem literal_conversion_of_chunk
@@ -1521,6 +1587,7 @@ private theorem PeepholeReplay.primitive_matches {linked : LinkedPeephole run co
       exact replay.retained_chunk_matches paired ranPrefix inModule rowAt instructionAt pc lowered
         prefixLength (piece.trans (congrArg some shape)) entry visited ran outputAt remap
         (fun item present => (fresh (afterWithin.trans finalWithin) item present).1) allowed
+        (replay.aligned_fresh aligned (fun active => selected_at_coordinate active inModule rowAt inside.le pc))
     · have noLegacy (equality : Bool) (dst lhs rhs : ssa.ValId)
           (same : instruction = (if equality then .CmpEq dst lhs rhs else .CmpLt dst lhs rhs)) : False :=
         retained (replay.raw_comparison_retained aligned equality inModule rowAt

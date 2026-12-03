@@ -22,7 +22,7 @@ structure PeepholeSourceFacts (linked : LinkedPeephole run coordinates source ta
     (runtime : Runtime World) : Prop where
   values : ValueFacts (ReferenceSlotValues linked.original runtime fi) initial.vals
   ranges : FactRowsWellFormed initial.vals
-  table : ∃ row, initial.vals.val[fi.val]? = some row ∧ run.original.val_types.val.length ≤ row.val.length
+  table : PeepholeFactRowMatches run.original initial fi
 
 theorem PairedPeephole.reachable_history_at
     {linked : LinkedPeephole run coordinates source target external}
@@ -76,7 +76,7 @@ theorem PairedPeephole.original_slot_fact
   obtain ⟨_, sameRead, scope⟩ := paired.original_representative moduleAt rowAt instructionAt pc entry visited
     inputRead substituted verified codeFit rowsFit edgesFit typesFit tableFit bound
   have claim := PeepholeFactRowsExtend.original_read (entry.value_facts_extend visited)
-    atTable (bound.trans_le width) factRead
+    atTable (width.symm ▸ bound) factRead
   obtain ⟨_, _, reached, _, _, _⟩ := paired
   exact verifiedFacts.values atTable claim
     ⟨rfl, used, process, args, s.stack, s, rfl, reached, history, scope, sameRead.symm.trans sourceRead⟩
