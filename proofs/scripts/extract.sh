@@ -3,6 +3,7 @@
 #
 #   bash proofs/scripts/extract.sh                 # regenerate every slice in place
 #   bash proofs/scripts/extract.sh --slice abi     # one slice (repeatable)
+#   bash proofs/scripts/extract.sh --slice opt-stages # driver stages using the current Opt model
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
 #
 # Every slice is a `charon cargo --preset=aeneas --start-from ...` call graph (so it extracts
@@ -191,6 +192,30 @@ slice_starts() {
       echo "crate::opt::spec::unroll_counted"
       echo "crate::opt::specret::spec_return"
       ;;
+    opt-stages)
+      # Stage boundaries shared by the sequential optimizer and the parallel driver.
+      # The structural verifier reached by the checked driver has nested borrows
+      # that the current Aeneas version cannot translate.
+      echo "crate::opt::opt_fold"
+      echo "crate::opt::opt_fold_done"
+      echo "crate::opt::opt_fail"
+      echo "crate::opt::fold_one"
+      echo "crate::opt::opt_inline_tco"
+      echo "crate::opt::opt_inline"
+      echo "crate::opt::tco_one"
+      echo "crate::opt::opt_tco_done"
+      echo "crate::opt::opt_sroa_dualabi"
+      echo "crate::opt::opt_prepare_rounds"
+      echo "crate::opt::rounds_enabled"
+      echo "crate::opt::scalar_pre"
+      echo "crate::opt::scalar_spec"
+      echo "crate::opt::scalar_post"
+      echo "crate::opt::opt_end_round"
+      echo "crate::opt::finish_one"
+      echo "crate::opt::opt_finish_flags"
+      echo "crate::opt::soft_rt_ok_one"
+      echo "crate::opt::opt_result"
+      ;;
     beam)
       # V1 frontend: `.beam` container, chunk parsers, compact-term reader, ETF, zlib, and
       # the structural validator (everything reachable from `decode_module`).
@@ -219,6 +244,83 @@ slice_externals() {
   esac
 }
 
+# Generate the drivers while referring to the existing translations of their
+# leaf passes. The Opt types keep the same namespace across both modules.
+extract_opt_stages() {
+  local model="$1" destination="$2" raw="$WORK/out-opt-stages" log="$WORK/opt-stages.log"
+  local leaf entry
+  local -a args=()
+  while IFS= read -r entry; do args+=(--start-from "$entry"); done < <(slice_starts opt-stages)
+  for leaf in fold::fold_function fold::canon_cmps fold::local_fixpoint fold::peephole \
+    rewrite::cleanup rewrite::forward_single_pred_params inline::inline_site tco::tco \
+    bsm::hoist_starts sroa::sroa sroa::sroa_phis dualabi::dual_abi dualabi::redirect_all \
+    unbox::unbox spec::spec_loops gvn::gvn licm::licm sink::sink_boxes specret::spec_return \
+    escape::sanitize_flags; do
+    args+=(--opaque "crate::opt::$leaf")
+  done
+  args+=(--include 'core::option::{impl core::clone::Clone for core::option::Option<_>}::clone')
+  (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default "${args[@]}" \
+    --dest-file "$WORK/opt-stages.llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
+  rm -rf "$raw"
+  if ! aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$raw" \
+    -subdir BeamcCore/Opt -namespace BeamcCore.Opt "$WORK/opt-stages.llbc" >>"$log" 2>&1 ||
+    grep -q 'Error' "$log"; then
+    cat "$log" >&2
+    return 1
+  fi
+
+  python3 - "$raw/BeamcCore/Opt" "$model" "$destination" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+generated, model, destination = map(Path, sys.argv[1:])
+declaration = re.compile(
+    r"^(?:@\[[^\n]*\] +)?(?:def|structure|inductive|abbrev|instance) ([\w.]+)", re.M,
+)
+known = {
+    name
+    for filename in ("Types.lean", "Funs.lean", "FunsExternal.lean", "StagesExternal.lean")
+    for name in declaration.findall((model / filename).read_text())
+}
+external = (generated / "FunsExternal_Template.lean").read_text()
+if missing := set(re.findall(r"^axiom ([\w.]+)", external, re.M)) - known:
+    raise SystemExit("Unresolved Opt stage externals: " + ", ".join(sorted(missing)))
+
+output = []
+emitted = set()
+for filename in ("Types.lean", "Funs.lean"):
+    source = (generated / filename).read_text()
+    header, body = source.split("\nnamespace BeamcCore.Opt\n", 1)
+    if not body.endswith("end BeamcCore.Opt\n"):
+        raise SystemExit(f"Missing Opt namespace boundary in {filename}")
+    for block in re.split(r"\n(?=/--)", body.removesuffix("end BeamcCore.Opt\n")):
+        if not block.strip():
+            continue
+        names = set(declaration.findall(block))
+        if not names or "mutual" in block.splitlines() or names & emitted:
+            raise SystemExit(f"Unexpected generated declaration group in {filename}: {block[:120]}")
+        if names <= known:
+            continue
+        if names & known:
+            raise SystemExit(f"Opt stage declaration group overlaps with existing model: {names}")
+        if any(name.startswith("opt.opt_end_round_skipping") for name in names):
+            # Aeneas emits this Rust local without escaping the Lean keyword.
+            block = re.sub(r"\bgiven\b", "«given»", block)
+        output.append(block.rstrip())
+        emitted.update(names)
+
+imports = "public import BeamcCore.Opt.Types\npublic import BeamcCore.Opt.FunsExternal"
+if imports not in header:
+    raise SystemExit("Unexpected Aeneas Opt stage imports")
+header = header.replace(imports, "public import BeamcCore.Opt.StagesExternal")
+destination.write_text(
+    header.rstrip() + "\n\nnamespace BeamcCore.Opt\n\n"
+    + "\n\n".join(output) + "\n\nend BeamcCore.Opt\n"
+)
+PY
+}
+
 # --- Toolchain. ---------------------------------------------------------------------------
 if [ ! -x "$DEPS/bin/charon" ] || [ ! -x "$DEPS/bin/aeneas" ]; then
   bash "$HERE/scripts/setup-aeneas.sh"
@@ -230,6 +332,21 @@ export PATH="$DEPS/bin:$HOME/.cargo/bin:$PATH"
 mkdir -p "$WORK"
 STATUS=0
 for s in "${SLICES[@]}"; do
+  if [ "$s" = opt-stages ]; then
+    stages="$HERE/BeamcCore/Opt/Stages.lean"
+    extract_opt_stages "$(dirname "$stages")" "$WORK/Stages.lean"
+    if [ "$CHECK" -eq 1 ]; then
+      if diff -u "$stages" "$WORK/Stages.lean"; then
+        echo "extract.sh: opt-stages up to date"
+      else
+        STATUS=1
+      fi
+    else
+      cp "$WORK/Stages.lean" "$stages"
+      echo "extract.sh: opt-stages -> proofs/BeamcCore/Opt/Stages.lean"
+    fi
+    continue
+  fi
   dir="$(slice_dir "$s")"
   starts=()
   while IFS= read -r p; do starts+=(--start-from "$p"); done < <(slice_starts "$s")
@@ -290,6 +407,10 @@ for s in "${SLICES[@]}"; do
       exit 1
     fi
   done
+  if [ "$s" = opt ]; then
+    cp "$dst/StagesExternal.lean" "$out/BeamcCore/$dir/StagesExternal.lean"
+    extract_opt_stages "$out/BeamcCore/$dir" "$out/BeamcCore/$dir/Stages.lean"
+  fi
   t1=$(date +%s.%N)
   if [ "$CHECK" -eq 1 ]; then
     if diff -r "$out/BeamcCore/$dir" "$dst" >"$WORK/$s.diff" 2>&1; then

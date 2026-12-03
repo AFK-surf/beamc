@@ -5,7 +5,8 @@
 use super::cfg::{self, DefSite};
 use super::ir;
 use crate::ssa::{
-    BlockId, CallConv, FuncId, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType,
+    BlockId, CallConv, FuncId, InlineBif, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm,
+    ValId, ValType,
 };
 use crate::CompileError;
 use alloc::string::String;
@@ -317,7 +318,7 @@ impl<'a> Ctx<'a> {
                 self.want(*fun_val, ValType::Term)?;
                 self.want_all(args, ValType::Term)?;
             }
-            SsaInstr::Prim { dsts, args, .. } => {
+            SsaInstr::Prim { op, dsts, args, .. } => {
                 let mut k = 0;
                 while k < dsts.len() {
                     self.ty(dsts[k])?;
@@ -327,6 +328,31 @@ impl<'a> Ctx<'a> {
                 while k < args.len() {
                     self.ty(args[k])?;
                     k += 1;
+                }
+                match op {
+                    PrimOp::Bif {
+                        bif:
+                            InlineBif::TupleSize
+                            | InlineBif::ByteSize
+                            | InlineBif::BitSize
+                            | InlineBif::MathSqrt,
+                        ..
+                    } => {
+                        if dsts.len() != 1 {
+                            return Err(err("fact-producing BIF requires one result", self.fid));
+                        }
+                        self.want(dsts[0], ValType::Term)?;
+                    }
+                    PrimOp::TypeTest(_) | PrimOp::Cmp(_) if dsts.len() == 1 => {
+                        let t = self.ty(dsts[0])?;
+                        if t != ValType::Bool && t != ValType::Term {
+                            return Err(err("comparison result must be Bool or Term", self.fid));
+                        }
+                    }
+                    PrimOp::FloatBox | PrimOp::BsGet { .. } if dsts.len() == 1 => {
+                        self.want(dsts[0], ValType::Term)?;
+                    }
+                    _ => {}
                 }
             }
         }
@@ -496,4 +522,95 @@ fn all_dominated(
         k += 1;
     }
     ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ssa::{BsKind, CmpOp, SsaBlock, TypeTest};
+    use alloc::vec;
+
+    fn check_prim(op: PrimOp, args: &[ValType], results: &[ValType]) -> Result<(), CompileError> {
+        let params: Vec<_> = (0..args.len()).map(|i| ValId(i as u32)).collect();
+        let dsts = (args.len()..args.len() + results.len())
+            .map(|i| ValId(i as u32))
+            .collect();
+        let f = SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: args.len() as u16,
+            conv: CallConv::Boxed,
+            param_types: args.to_vec(),
+            ret_types: vec![],
+            blocks: vec![SsaBlock {
+                id: BlockId(0),
+                params: params.clone(),
+                instrs: vec![SsaInstr::Prim {
+                    dsts,
+                    op,
+                    args: params,
+                    fail: None,
+                }],
+                term: SsaTerm::Return(vec![]),
+            }],
+            val_types: [args, results].concat(),
+        };
+        check_program(&SsaProgram {
+            functions: vec![f],
+            ..SsaProgram::default()
+        })
+    }
+
+    #[test]
+    fn fact_producing_bifs_require_one_term_result() {
+        for bif in [
+            InlineBif::TupleSize,
+            InlineBif::ByteSize,
+            InlineBif::BitSize,
+            InlineBif::MathSqrt,
+        ] {
+            let op = PrimOp::Bif {
+                bif,
+                mod_atom: 0,
+                fun_atom: 0,
+            };
+            let args = [ValType::Term];
+            assert!(check_prim(op.clone(), &args, &[ValType::Term]).is_ok());
+            assert!(check_prim(op.clone(), &args, &[]).is_err());
+            assert!(check_prim(op.clone(), &args, &[ValType::Term, ValType::Term]).is_err());
+            assert!(check_prim(op, &args, &[ValType::Bool]).is_err());
+        }
+    }
+
+    #[test]
+    fn comparison_results_allow_bool_term_and_resultless_guards() {
+        for (op, args) in [
+            (PrimOp::TypeTest(TypeTest::Float), &[ValType::Term][..]),
+            (PrimOp::Cmp(CmpOp::Eq), &[ValType::Term, ValType::Term][..]),
+        ] {
+            assert!(check_prim(op.clone(), args, &[]).is_ok());
+            assert!(check_prim(op.clone(), args, &[ValType::Bool]).is_ok());
+            assert!(check_prim(op.clone(), args, &[ValType::Term]).is_ok());
+            assert!(check_prim(op, args, &[ValType::I64]).is_err());
+        }
+    }
+
+    #[test]
+    fn float_box_and_bitstring_get_write_term_results() {
+        for (op, args) in [
+            (PrimOp::FloatBox, &[ValType::F64][..]),
+            (
+                PrimOp::BsGet {
+                    kind: BsKind::Integer,
+                    unit: 1,
+                    flags: 0,
+                },
+                &[ValType::Term, ValType::Term][..],
+            ),
+        ] {
+            assert!(check_prim(op.clone(), args, &[ValType::Term]).is_ok());
+            assert!(check_prim(op, args, &[ValType::F64]).is_err());
+        }
+    }
 }
