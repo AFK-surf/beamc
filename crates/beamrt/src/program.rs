@@ -22,7 +22,7 @@ use beamc_core::abi_names::tables::{
     TableHeader, CODE_EXPORT_LOCAL_FUNS, CODE_EXPORT_PACKED_REFLECTION, CODE_EXPORT_REFLECTION,
     CODE_OFFSET_TABLE, COMPACT_PCLN,
     ON_LOAD_DIGEST_LEN, ON_LOAD_MODULE_TABLE, ON_LOAD_OTP_BOOT_TABLE, PACKED_PCLN, PAGED_PCLN,
-    PACKED_ATOMS, PROGRAM_DESC_MAGIC_PACKED_STARTUP,
+    PACKED_ATOMS, PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS, PROGRAM_DESC_MAGIC_PACKED_STARTUP,
     PROGRAM_DESC_MAGIC_PAGED_PCLN, RECORD_DEFAULT_RELRO, RECORD_DEFAULT_RODATA,
 };
 use core::mem::{offset_of, size_of};
@@ -210,12 +210,13 @@ pub unsafe fn read_atoms(t: usize) -> Vec<String> {
 /// literal destination must be writable and unused until this function publishes it.
 pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     use beamc_core::abi_names::PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS;
-    let packed_startup = d.magic == PROGRAM_DESC_MAGIC_PACKED_STARTUP;
+    let packed_stack_maps = d.magic == PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS;
+    let packed_startup = packed_stack_maps || d.magic == PROGRAM_DESC_MAGIC_PACKED_STARTUP;
     let paged_pcln = packed_startup || d.magic == PROGRAM_DESC_MAGIC_PAGED_PCLN;
     if !matches!(
         d.magic,
         PROGRAM_DESC_MAGIC | PROGRAM_DESC_MAGIC_PAGED_STACK_MAPS | PROGRAM_DESC_MAGIC_PAGED_PCLN
-            | PROGRAM_DESC_MAGIC_PACKED_STARTUP
+            | PROGRAM_DESC_MAGIC_PACKED_STARTUP | PROGRAM_DESC_MAGIC_PACKED_STACK_MAPS
     ) {
         return Err(RegisterError("bad beamc_program_desc magic".into()));
     }
@@ -226,6 +227,9 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
     if !packed_pcln && paged_pcln != (flags == line_flags) {
         return Err(RegisterError("line table does not match the program descriptor version".into()));
     }
+    let stack_maps = crate::stackmap::StaticStackMaps::from_raw(
+        d.stackmap_table as *const TableHeader, packed_stack_maps,
+    ).ok_or_else(|| RegisterError("stack map table does not match the program descriptor version".into()))?;
     // 1. Atoms: program ids are global ids.
     if packed_startup && rd32(d.atom_table + offset_of!(TableHeader, extra)) == PACKED_ATOMS {
         packed_atoms::register(d)?;
@@ -281,7 +285,6 @@ pub unsafe fn register(d: &ProgramDesc) -> Result<Program, RegisterError> {
         (None, entries)
     };
     // 4. Code module: stack maps, line info and the compact module inventory.
-    let stack_maps = crate::stackmap::StaticStackMaps::from_raw(d.stackmap_table as *const TableHeader);
     let (pcln, modules) = if packed_pcln {
         let (lines, modules) =
             crate::pcln::read_packed(pcln_header).map_err(|error| RegisterError(error.into()))?;

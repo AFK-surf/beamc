@@ -77,7 +77,7 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     let stream = literal_stream.as_ref();
     let packed_pcln = PackedPcln::compress(p, level);
     let pcln = packed_pcln.as_ref();
-    let shared_roots = metadata.and_then(|_| SharedStackRoots::encode(p));
+    let shared_roots = metadata.and_then(|descriptor| SharedStackRoots::encode(p, descriptor));
     let stack = shared_roots.as_ref();
     let rodata_len = LiteralStream::rodata_len(stream, pcln, stack, p);
     // Section addresses (object-file virtual layout starts at 0).
@@ -363,6 +363,9 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     LiteralStream::write_rodata(stream, pcln, stack, &p.rodata, &mut out);
     out.resize(fileoff + data_addr, 0);
     LiteralStream::write_relro(stream, &relro, &mut out);
+    if let Some((table, descriptor)) = stack.zip(metadata) {
+        table.write_descriptor_version(descriptor, &mut out[fileoff + data_addr..]);
+    }
     out.resize(reloc_text_off, 0);
     out.extend_from_slice(&text_relocs);
     out.extend_from_slice(&data_relocs);
