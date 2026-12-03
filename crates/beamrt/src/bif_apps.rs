@@ -87,7 +87,7 @@ fn float_format(opts: Eterm) -> Result<FloatFormat, Exc> {
     })
 }
 
-fn float_text(x: &[Eterm]) -> Result<String, Exc> {
+fn float_text<'a>(x: &[Eterm], buffer: &'a mut [u8; float_fmt::FBUF]) -> Result<&'a [u8], Exc> {
     if !x[0].is_float() {
         return Err(Exc::badarg());
     }
@@ -95,19 +95,21 @@ fn float_text(x: &[Eterm]) -> Result<String, Exc> {
         Some(&o) => float_format(o)?,
         None => FloatFormat::Legacy,
     };
-    float_fmt::format(x[0].float_value(), fmt).ok_or_else(Exc::badarg)
+    float_fmt::format(x[0].float_value(), fmt, buffer).ok_or_else(Exc::badarg)
 }
 
 /// `erlang:float_to_list/1,2`.
 pub fn float_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let s = float_text(x)?;
-    Ok(heap::make_bytelist(p, s.as_bytes()))
+    let mut buffer = [0; float_fmt::FBUF];
+    let bytes = float_text(x, &mut buffer)?;
+    Ok(heap::make_bytelist(p, bytes))
 }
 
 /// `erlang:float_to_binary/1,2`.
 pub fn float_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
-    let s = float_text(x)?;
-    Ok(heap::make_binary(p, s.as_bytes()))
+    let mut buffer = [0; float_fmt::FBUF];
+    let bytes = float_text(x, &mut buffer)?;
+    Ok(heap::make_binary(p, bytes))
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1114,7 +1116,9 @@ pub fn monitor3(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(mref)
 }
 
-pub(crate) fn parse_monitor_options(options: Eterm) -> Result<(Option<AliasMode>, Option<Eterm>), Exc> {
+pub(crate) fn parse_monitor_options(
+    options: Eterm,
+) -> Result<(Option<AliasMode>, Option<Eterm>), Exc> {
     let (mut alias, mut tag) = (None, None);
     for o in list(options)? {
         match pair(o) {

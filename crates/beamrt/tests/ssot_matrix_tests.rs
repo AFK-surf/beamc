@@ -9,7 +9,7 @@
 //!    `term::hash_term`, `nif::heap::compare`, `nif::heap::hash_exact`)
 //! 6. Iterative deep-nesting stress (200,000-deep left-nested lists & 200,000-deep nested tuples)
 //! 7. Checked binary segment arithmetic (negative size & overflow -> `Err(BadArg)`, never panics)
-//! 8. Exhaustive `float_fmt::short` ties-to-even comparison against local OTP 29 `erl`
+//! 8. Exhaustive `float_fmt` short-mode ties-to-even comparison against local OTP 29 `erl`
 
 use beamc_core::abi;
 use beamrt::asm_ctx;
@@ -678,10 +678,12 @@ fn float_short_matches_otp29_across_powers_of_two_and_midpoints() {
         }
         let b = u64::from_str_radix(hex, 16).unwrap();
         let f = f64::from_bits(b);
-        let ours = float_fmt::short(f);
+        let mut buffer = [0; float_fmt::FBUF];
+        let ours = float_fmt::format(f, float_fmt::FloatFormat::Short, &mut buffer).unwrap();
         assert_eq!(
-            ours, otp_str,
-            "float_fmt::short mismatch for bits=0x{b:016X} ({f:e}): ours={ours} vs otp={otp_str}"
+            core::str::from_utf8(ours).unwrap(),
+            otp_str,
+            "short float mismatch for bits=0x{b:016X} ({f:e})"
         );
         checked += 1;
     }
