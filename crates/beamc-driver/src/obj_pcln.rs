@@ -60,7 +60,7 @@ fn word(bytes: &[u8], at: usize) -> Option<u32> {
 }
 
 impl PackedPcln {
-    pub(crate) fn compress(p: &CompiledProgram) -> Option<Self> {
+    pub(crate) fn compress(p: &CompiledProgram, level: Compression) -> Option<Self> {
         let symbol = p
             .symbols
             .iter()
@@ -94,7 +94,7 @@ impl PackedPcln {
         ] {
             for raw in bytes.get(pos..pos + len)?.chunks(PCLN_BLOCK_BYTES) {
                 let offset = u32::try_from(payload.len()).ok()?;
-                let mut encoder = ZlibEncoder::new(&mut payload, Compression::fast());
+                let mut encoder = ZlibEncoder::new(&mut payload, level);
                 encoder.write_all(raw).ok()?;
                 encoder.finish().ok()?;
                 PclnBlock {

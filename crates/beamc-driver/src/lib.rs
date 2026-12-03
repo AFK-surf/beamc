@@ -77,6 +77,15 @@ pub fn write_object(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     }
 }
 
+fn standalone_metadata_compression(standalone: bool) -> flate2::Compression {
+    if standalone {
+        flate2::Compression::default()
+    } else {
+        // Preserve the encoding of relocatable objects without startup glue.
+        flate2::Compression::fast()
+    }
+}
+
 /// Free a large intermediate (decoded/lifted/optimized programs, `LowProgram`,
 /// `PhysMachProgram`: millions of small allocations at OTP scale) on a helper thread, so its
 /// destructor does not sit on the build's critical path (Track 8B: ~0.4 s at 280 modules).

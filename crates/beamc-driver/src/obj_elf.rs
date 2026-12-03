@@ -218,11 +218,12 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
         Target::LinuxAArch64 => EM_AARCH64,
         Target::MacOSAArch64 => return Err("ELF writer cannot emit macOS objects".into()),
     };
-    let literal_stream = LiteralStream::compress(p);
-    let stream = literal_stream.as_ref();
-    let packed_pcln = PackedPcln::compress(p);
-    let pcln = packed_pcln.as_ref();
     let metadata = metadata_descriptor(p);
+    let level = crate::standalone_metadata_compression(metadata.is_some());
+    let literal_stream = LiteralStream::compress(p, level);
+    let stream = literal_stream.as_ref();
+    let packed_pcln = PackedPcln::compress(p, level);
+    let pcln = packed_pcln.as_ref();
     let shared_roots = metadata.and_then(|_| SharedStackRoots::encode(p));
     let stack = shared_roots.as_ref();
     let rodata_len = LiteralStream::rodata_len(stream, pcln, stack, p);

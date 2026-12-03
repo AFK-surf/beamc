@@ -27,7 +27,7 @@ pub(crate) struct LiteralStream {
 }
 
 impl LiteralStream {
-    pub(crate) fn compress(p: &CompiledProgram) -> Option<Self> {
+    pub(crate) fn compress(p: &CompiledProgram, level: Compression) -> Option<Self> {
         if p.literal_bss_size == 0 {
             return None;
         }
@@ -65,7 +65,7 @@ impl LiteralStream {
         {
             return None;
         }
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+        let mut encoder = ZlibEncoder::new(Vec::new(), level);
         encoder.write_all(p.rodata.get(start..end)?).ok()?;
         let compressed = encoder.finish().ok()?;
         let saved = (record - start).checked_sub(compressed.len().next_multiple_of(8))?;
@@ -257,7 +257,7 @@ mod tests {
     fn compresses_stream_and_rewrites_layout_without_moving_leaves() {
         let encoded = vec![0x35; 8193];
         let p = program(&encoded);
-        let stream = LiteralStream::compress(&p).expect("compressible stream");
+        let stream = LiteralStream::compress(&p, Compression::fast()).expect("compressible stream");
         let mut rodata = Vec::new();
         LiteralStream::write_rodata(Some(&stream), None, None, &p.rodata, &mut rodata);
         assert_eq!(rodata.len(), LiteralStream::rodata_len(Some(&stream), None, None, &p));
@@ -295,7 +295,7 @@ mod tests {
             .collect();
         for raw in [&[0; 64][..], &opaque] {
             let p = program(raw);
-            assert!(LiteralStream::compress(&p).is_none());
+            assert!(LiteralStream::compress(&p, Compression::fast()).is_none());
             let object = crate::obj_elf::write_elf(&p).unwrap();
             assert_eq!(
                 crate::obj_elf::read_section(&object, ".rodata"),

@@ -71,11 +71,12 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     if p.target != Target::MacOSAArch64 {
         return Err("Mach-O writer only supports macOS AArch64".into());
     }
-    let literal_stream = LiteralStream::compress(p);
-    let stream = literal_stream.as_ref();
-    let packed_pcln = PackedPcln::compress(p);
-    let pcln = packed_pcln.as_ref();
     let metadata = metadata_descriptor(p);
+    let level = crate::standalone_metadata_compression(metadata.is_some());
+    let literal_stream = LiteralStream::compress(p, level);
+    let stream = literal_stream.as_ref();
+    let packed_pcln = PackedPcln::compress(p, level);
+    let pcln = packed_pcln.as_ref();
     let shared_roots = metadata.and_then(|_| SharedStackRoots::encode(p));
     let stack = shared_roots.as_ref();
     let rodata_len = LiteralStream::rodata_len(stream, pcln, stack, p);
