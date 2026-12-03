@@ -22,7 +22,7 @@ use core::cmp::Ordering;
 
 const NO_LABEL: u32 = u32::MAX;
 const NO_REG: u8 = u8::MAX;
-const MAX_TAIL_OPS: usize = 24;
+const MAX_TAIL_OPS: usize = 32;
 
 /// Remove `Jmp(L)` directly followed by `Label(L)` before `forward_spill_loads` so
 /// straight-line spill forwarding is not broken by redundant fall-through jumps.
@@ -75,14 +75,19 @@ pub(super) fn run(
     ri: &RegInfo,
     target: Target,
 ) -> Vec<MachOp> {
-    let cur = simplify_cfg_fixpoint(ops.to_vec(), jump_tables, *next_label);
-    let cur = peephole_local(&cur, ri, target);
-    let (merged, tail_changed) = merge_tails(&cur, jump_tables, next_label, target);
-    if tail_changed {
-        simplify_cfg_fixpoint(merged, jump_tables, *next_label)
-    } else {
-        merged
+    let mut cur = simplify_cfg_fixpoint(ops.to_vec(), jump_tables, *next_label);
+    cur = peephole_local(&cur, ri, target);
+    cur = simplify_cfg_fixpoint(cur, jump_tables, *next_label);
+    let mut round = 0usize;
+    while round < 3 {
+        let (merged, tail_changed) = merge_tails(&cur, jump_tables, next_label, target);
+        if !tail_changed {
+            break;
+        }
+        cur = simplify_cfg_fixpoint(merged, jump_tables, *next_label);
+        round += 1;
     }
+    cur
 }
 
 fn is_dispatch_table(jump_tables: &[JumpTable], num_labels: u32) -> Vec<bool> {
@@ -359,32 +364,168 @@ fn is_wide_imm(target: Target, imm: u64) -> bool {
     }
 }
 
-fn invalidate_reg(
-    reg: usize,
-    imm_known: &mut [bool; REG_LIMIT as usize],
-    copy_of: &mut [u8; REG_LIMIT as usize],
-) {
-    imm_known[reg] = false;
-    copy_of[reg] = NO_REG;
-    let r = reg as u8;
-    let mut k = 0;
-    while k < REG_LIMIT as usize {
-        if copy_of[k] == r {
-            copy_of[k] = NO_REG;
+struct LocalState {
+    imm_known: [bool; REG_LIMIT as usize],
+    imm_val: [u64; REG_LIMIT as usize],
+    copy_of: [u8; REG_LIMIT as usize],
+    /// Straight-line known `(gpr & tag_mask[r]) == tag_val[r]` facts (0 = unknown).
+    tag_mask: [i32; FPR_BASE as usize],
+    tag_val: [i32; FPR_BASE as usize],
+    /// Straight-line known `([gpr + hdr_off[r]] & hdr_mask[r]) == hdr_val[r]` facts (0 = unknown).
+    hdr_off: [i32; FPR_BASE as usize],
+    hdr_mask: [i32; FPR_BASE as usize],
+    hdr_val: [i32; FPR_BASE as usize],
+}
+
+impl LocalState {
+    fn new() -> Self {
+        Self {
+            imm_known: [false; REG_LIMIT as usize],
+            imm_val: [0; REG_LIMIT as usize],
+            copy_of: [NO_REG; REG_LIMIT as usize],
+            tag_mask: [0; FPR_BASE as usize],
+            tag_val: [0; FPR_BASE as usize],
+            hdr_off: [0; FPR_BASE as usize],
+            hdr_mask: [0; FPR_BASE as usize],
+            hdr_val: [0; FPR_BASE as usize],
         }
-        k += 1;
+    }
+
+    fn invalidate_reg(&mut self, reg: usize) {
+        self.imm_known[reg] = false;
+        self.copy_of[reg] = NO_REG;
+        let r = reg as u8;
+        let mut k = 0;
+        while k < REG_LIMIT as usize {
+            if self.copy_of[k] == r {
+                self.copy_of[k] = NO_REG;
+            }
+            k += 1;
+        }
+        if reg < FPR_BASE as usize {
+            self.tag_mask[reg] = 0;
+            self.hdr_mask[reg] = 0;
+        }
+    }
+
+    fn clear_hdrs(&mut self) {
+        self.hdr_mask.fill(0);
+    }
+
+    fn clear_all(&mut self) {
+        self.imm_known.fill(false);
+        self.copy_of.fill(NO_REG);
+        self.tag_mask.fill(0);
+        self.hdr_mask.fill(0);
     }
 }
 
-fn clear_all(
-    imm_known: &mut [bool; REG_LIMIT as usize],
-    copy_of: &mut [u8; REG_LIMIT as usize],
-) {
-    imm_known.fill(false);
-    copy_of.fill(NO_REG);
+/// Conservative check: returns `true` if `op` may read register `r`.
+fn op_reads_reg(op: &MachOp, r: u8) -> bool {
+    match op {
+        MachOp::MovRI { .. }
+        | MachOp::LeaSym { .. }
+        | MachOp::PrimDesc { .. }
+        | MachOp::SetCC { .. }
+        | MachOp::FrameExit { .. }
+        | MachOp::Ret
+        | MachOp::TailJmpFunc { .. } => false,
+        MachOp::MovRR { src, .. }
+        | MachOp::FloatSqrt { src, .. }
+        | MachOp::FloatNeg { src, .. }
+        | MachOp::IntToFloat { src, .. }
+        | MachOp::FloatToInt { src, .. } => *src == r,
+        MachOp::Load { base, .. } | MachOp::Lea { base, .. } => *base == r,
+        MachOp::Store { src, base, .. } => *src == r || *base == r,
+        MachOp::AluRR { dst, src, .. } | MachOp::MulOvf { dst, src } => *dst == r || *src == r,
+        MachOp::AluRI { dst, .. }
+        | MachOp::Shift { dst, .. }
+        | MachOp::Bswap { dst, .. }
+        | MachOp::RorRI { dst, .. } => *dst == r,
+        MachOp::CmpRR { a, b } | MachOp::FloatCmp { a, b } => *a == r || *b == r,
+        MachOp::CmpRI { a, .. } => *a == r,
+        MachOp::LoadIdx { base, index, .. } => *base == r || *index == r,
+        MachOp::FloatBin { lhs, rhs, .. } => *lhs == r || *rhs == r,
+        MachOp::TailJmpInd { reg } | MachOp::CallInd { reg, .. } => *reg == r,
+        _ => true,
+    }
 }
 
-/// Straight-line register & flag peephole pass.
+/// Conservative check: returns `true` if scratch GPR `r` (`ri.s0` or `ri.s1`) is guaranteed
+/// dead at `ops[start..]` (overwritten without being read, or reaches a call/return/exit that
+/// never reads scratch GPRs).
+fn scratch_dead_after(ops: &[MachOp], start: usize, r: u8, ri: &RegInfo) -> bool {
+    if r != ri.s0 && r != ri.s1 {
+        return false;
+    }
+    let limit = if start + 8 < ops.len() {
+        start + 8
+    } else {
+        ops.len()
+    };
+    let mut k = start;
+    while k < limit {
+        match &ops[k] {
+            MachOp::FrameExit { .. }
+            | MachOp::Ret
+            | MachOp::TailJmpFunc { .. }
+            | MachOp::CallFunc { .. }
+            | MachOp::CallRt { .. } => return true,
+            MachOp::TailJmpInd { reg } | MachOp::CallInd { reg, .. } => return *reg != r,
+            MachOp::Label(_)
+            | MachOp::Jmp { .. }
+            | MachOp::Jcc { .. }
+            | MachOp::Trap
+            | MachOp::GrowStack { .. }
+            | MachOp::FrameEnter { .. }
+            | MachOp::DivRem { .. } => return false,
+            other => {
+                if op_reads_reg(other, r) {
+                    return false;
+                }
+                let mut all = false;
+                if op_writes(other, &mut all) == Some(r) {
+                    return true;
+                }
+                if all {
+                    return false;
+                }
+            }
+        }
+        k += 1;
+    }
+    false
+}
+
+/// Match a `(And t, mask; [CmpRI t, val;] Jcc Ne)` guard suffix starting at `ops[idx]`.
+/// Returns `Some((suffix_len, mask, val))` where `suffix_len` is 2 (no CmpRI, val == 0) or 3.
+fn match_mask_ne_suffix(ops: &[MachOp], idx: usize, t: u8) -> Option<(usize, i32, i32)> {
+    let mask = match ops.get(idx) {
+        Some(MachOp::AluRI {
+            op: AluOp::And,
+            dst,
+            imm,
+        }) if *dst == t && *imm != 0 => *imm,
+        _ => return None,
+    };
+    match (ops.get(idx + 1), ops.get(idx + 2)) {
+        (
+            Some(MachOp::CmpRI { a, imm }),
+            Some(MachOp::Jcc {
+                cond: Cond::Ne, ..
+            }),
+        ) if *a == t => Some((3, mask, *imm)),
+        (
+            Some(MachOp::Jcc {
+                cond: Cond::Ne, ..
+            }),
+            _,
+        ) => Some((2, mask, 0)),
+        _ => None,
+    }
+}
+
+/// Straight-line register, tag-guard, and flag peephole pass.
 fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
     let mut trackable_gpr = [false; REG_LIMIT as usize];
     let mut trackable_any = [false; REG_LIMIT as usize];
@@ -398,15 +539,135 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
         r += 1;
     }
 
-    let mut imm_known = [false; REG_LIMIT as usize];
-    let mut imm_val = [0u64; REG_LIMIT as usize];
-    let mut copy_of = [NO_REG; REG_LIMIT as usize];
-
+    let mut st = LocalState::new();
     let mut out = Vec::with_capacity(ops.len());
     let mut i = 0;
     while i < ops.len() {
         let op = &ops[i];
         match op {
+            // Pattern: straight-line register tag guard
+            // `MovRR t, r; And t, M; [CmpRI t, V;] Jcc Ne, fail`
+            MachOp::MovRR { dst: t, src: src_r }
+                if (*t == ri.s0 || *t == ri.s1)
+                    && *src_r != *t
+                    && *src_r < FPR_BASE
+                    && trackable_gpr[*src_r as usize]
+                    && match_mask_ne_suffix(ops, i + 1, *t).is_some() =>
+            {
+                let (slen, mask, val) = match_mask_ne_suffix(ops, i + 1, *t).unwrap();
+                let total = 1 + slen;
+                let ru = *src_r as usize;
+                let masked_val = val & mask;
+                let already = st.tag_mask[ru] != 0
+                    && (st.tag_mask[ru] & mask) == mask
+                    && (st.tag_val[ru] & mask) == masked_val;
+                if already && scratch_dead_after(ops, i + total, *t, ri) {
+                    i += total;
+                    continue;
+                }
+                // Emit guard ops (eliding redundant `CmpRI 0` after `And` on x86-64).
+                out.push(ops[i].clone());
+                out.push(ops[i + 1].clone());
+                if slen == 3 {
+                    if !(target == Target::LinuxX86_64 && val == 0) {
+                        out.push(ops[i + 2].clone());
+                    }
+                    out.push(ops[i + 3].clone());
+                } else {
+                    out.push(ops[i + 2].clone());
+                }
+                st.invalidate_reg((*t & 63) as usize);
+                if st.tag_mask[ru] == 0 {
+                    st.tag_mask[ru] = mask;
+                    st.tag_val[ru] = masked_val;
+                } else {
+                    st.tag_mask[ru] |= mask;
+                    st.tag_val[ru] = (st.tag_val[ru] & !mask) | masked_val;
+                }
+                i += total;
+                continue;
+            }
+            // Pattern: straight-line boxed-header subtag guard
+            // `Load t, [r + off]; And t, M; [CmpRI t, V;] Jcc Ne, fail`
+            MachOp::Load {
+                dst: t,
+                base: src_r,
+                off,
+            } if (*t == ri.s0 || *t == ri.s1)
+                && *src_r != *t
+                && *src_r < FPR_BASE
+                && trackable_gpr[*src_r as usize]
+                && match_mask_ne_suffix(ops, i + 1, *t).is_some() =>
+            {
+                let (slen, mask, val) = match_mask_ne_suffix(ops, i + 1, *t).unwrap();
+                let total = 1 + slen;
+                let ru = *src_r as usize;
+                let masked_val = val & mask;
+                let already = st.hdr_mask[ru] != 0
+                    && st.hdr_off[ru] == *off
+                    && (st.hdr_mask[ru] & mask) == mask
+                    && (st.hdr_val[ru] & mask) == masked_val;
+                if already && scratch_dead_after(ops, i + total, *t, ri) {
+                    i += total;
+                    continue;
+                }
+                out.push(ops[i].clone());
+                out.push(ops[i + 1].clone());
+                if slen == 3 {
+                    if !(target == Target::LinuxX86_64 && val == 0) {
+                        out.push(ops[i + 2].clone());
+                    }
+                    out.push(ops[i + 3].clone());
+                } else {
+                    out.push(ops[i + 2].clone());
+                }
+                st.invalidate_reg((*t & 63) as usize);
+                if st.hdr_mask[ru] != 0 && st.hdr_off[ru] == *off {
+                    st.hdr_mask[ru] |= mask;
+                    st.hdr_val[ru] = (st.hdr_val[ru] & !mask) | masked_val;
+                } else {
+                    st.hdr_off[ru] = *off;
+                    st.hdr_mask[ru] = mask;
+                    st.hdr_val[ru] = masked_val;
+                }
+                i += total;
+                continue;
+            }
+            // Fuse scratch `MovRR t, r` + `CmpRI t, imm` / `CmpRR` when `t` is dead after compare.
+            MachOp::MovRR { dst: t, src: src_r }
+                if (*t == ri.s0 || *t == ri.s1)
+                    && *src_r != *t
+                    && *src_r < FPR_BASE
+                    && matches!(
+                        ops.get(i + 1),
+                        Some(MachOp::CmpRI { a, .. }) if *a == *t
+                    )
+                    && scratch_dead_after(ops, i + 2, *t, ri) =>
+            {
+                if let MachOp::CmpRI { imm, .. } = ops[i + 1] {
+                    out.push(MachOp::CmpRI { a: *src_r, imm });
+                }
+                i += 2;
+                continue;
+            }
+            MachOp::MovRR { dst: t, src: src_r }
+                if (*t == ri.s0 || *t == ri.s1)
+                    && *src_r != *t
+                    && *src_r < FPR_BASE
+                    && matches!(
+                        ops.get(i + 1),
+                        Some(MachOp::CmpRR { a, b }) if *a == *t || *b == *t
+                    )
+                    && scratch_dead_after(ops, i + 2, *t, ri) =>
+            {
+                if let MachOp::CmpRR { a, b } = ops[i + 1] {
+                    let na = if a == *t { *src_r } else { a };
+                    let nb = if b == *t { *src_r } else { b };
+                    out.push(MachOp::CmpRR { a: na, b: nb });
+                }
+                i += 2;
+                continue;
+            }
             MachOp::Load { dst, base, off }
                 if (*dst == ri.s0 || *dst == ri.s1)
                     && matches!(
@@ -434,7 +695,7 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                     base: *base,
                     off: *off,
                 });
-                invalidate_reg((d2 & 63) as usize, &mut imm_known, &mut copy_of);
+                st.invalidate_reg((d2 & 63) as usize);
                 i += 2;
                 continue;
             }
@@ -465,7 +726,7 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                     base: *base,
                     off: *off,
                 });
-                invalidate_reg((d2 & 63) as usize, &mut imm_known, &mut copy_of);
+                st.invalidate_reg((d2 & 63) as usize);
                 i += 2;
                 continue;
             }
@@ -476,26 +737,38 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                     || (trackable_any[d]
                         && trackable_any[s]
                         && (*dst < FPR_BASE) == (*src < FPR_BASE)
-                        && (copy_of[d] == *src || copy_of[s] == *dst))
+                        && (st.copy_of[d] == *src || st.copy_of[s] == *dst))
                 {
                     i += 1;
                     continue;
                 }
                 out.push(op.clone());
-                let src_had_imm = trackable_gpr[s] && imm_known[s];
-                let src_imm = imm_val[s];
-                invalidate_reg(d, &mut imm_known, &mut copy_of);
+                let src_had_imm = trackable_gpr[s] && st.imm_known[s];
+                let src_imm = st.imm_val[s];
+                let src_tmask = if trackable_gpr[s] { st.tag_mask[s] } else { 0 };
+                let src_tval = if trackable_gpr[s] { st.tag_val[s] } else { 0 };
+                let src_hoff = if trackable_gpr[s] { st.hdr_off[s] } else { 0 };
+                let src_hmask = if trackable_gpr[s] { st.hdr_mask[s] } else { 0 };
+                let src_hval = if trackable_gpr[s] { st.hdr_val[s] } else { 0 };
+                st.invalidate_reg(d);
                 if trackable_any[d] && trackable_any[s] && (*dst < FPR_BASE) == (*src < FPR_BASE) {
-                    copy_of[d] = *src;
+                    st.copy_of[d] = *src;
                 }
-                if trackable_gpr[d] && src_had_imm {
-                    imm_known[d] = true;
-                    imm_val[d] = src_imm;
+                if trackable_gpr[d] {
+                    if src_had_imm {
+                        st.imm_known[d] = true;
+                        st.imm_val[d] = src_imm;
+                    }
+                    st.tag_mask[d] = src_tmask;
+                    st.tag_val[d] = src_tval;
+                    st.hdr_off[d] = src_hoff;
+                    st.hdr_mask[d] = src_hmask;
+                    st.hdr_val[d] = src_hval;
                 }
             }
             MachOp::MovRI { dst, imm } => {
                 let d = (*dst & 63) as usize;
-                if trackable_gpr[d] && imm_known[d] && imm_val[d] == *imm {
+                if trackable_gpr[d] && st.imm_known[d] && st.imm_val[d] == *imm {
                     i += 1;
                     continue;
                 }
@@ -503,7 +776,7 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                 if trackable_gpr[d] && is_wide_imm(target, *imm) {
                     let mut k = 0usize;
                     while k < FPR_BASE as usize {
-                        if k != d && trackable_gpr[k] && imm_known[k] && imm_val[k] == *imm {
+                        if k != d && trackable_gpr[k] && st.imm_known[k] && st.imm_val[k] == *imm {
                             found_src = k as u8;
                             break;
                         }
@@ -515,23 +788,34 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                         dst: *dst,
                         src: found_src,
                     });
-                    invalidate_reg(d, &mut imm_known, &mut copy_of);
-                    copy_of[d] = found_src;
-                    imm_known[d] = true;
-                    imm_val[d] = *imm;
+                    st.invalidate_reg(d);
+                    st.copy_of[d] = found_src;
+                    st.imm_known[d] = true;
+                    st.imm_val[d] = *imm;
                 } else {
                     out.push(op.clone());
-                    invalidate_reg(d, &mut imm_known, &mut copy_of);
+                    st.invalidate_reg(d);
                     if trackable_gpr[d] {
-                        imm_known[d] = true;
-                        imm_val[d] = *imm;
+                        st.imm_known[d] = true;
+                        st.imm_val[d] = *imm;
                     }
                 }
             }
             MachOp::CmpRI { a, imm: 0 } if target == Target::LinuxX86_64 => {
+                // `lea` does not modify x86-64 flags; look past one `Lea { dst != a }`.
+                let prev_flag_op = match out.last() {
+                    Some(MachOp::Lea { dst, .. }) if dst != a => {
+                        if out.len() >= 2 {
+                            Some(&out[out.len() - 2])
+                        } else {
+                            None
+                        }
+                    }
+                    other => other,
+                };
                 // Logical ops set all tested flags identically to `cmp a, 0`.
                 let logic_prev = matches!(
-                    out.last(),
+                    prev_flag_op,
                     Some(
                         MachOp::AluRI {
                             op: AluOp::And | AluOp::Or | AluOp::Xor,
@@ -547,7 +831,7 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                 // `add`/`sub` and non-zero shifts set ZF identically to `cmp a, 0`.
                 let zf_only_prev = !logic_prev
                     && matches!(
-                        out.last(),
+                        prev_flag_op,
                         Some(
                             MachOp::AluRI {
                                 op: AluOp::Add | AluOp::Sub,
@@ -580,14 +864,18 @@ fn peephole_local(ops: &[MachOp], ri: &RegInfo, target: Target) -> Vec<MachOp> {
                     out.push(op.clone());
                 }
             }
+            MachOp::Store { .. } => {
+                out.push(op.clone());
+                st.clear_hdrs();
+            }
             _ => {
                 out.push(op.clone());
                 let mut all = false;
                 if let Some(d) = op_writes(op, &mut all) {
-                    invalidate_reg((d & 63) as usize, &mut imm_known, &mut copy_of);
+                    st.invalidate_reg((d & 63) as usize);
                 }
                 if all {
-                    clear_all(&mut imm_known, &mut copy_of);
+                    st.clear_all();
                 }
             }
         }
@@ -1209,5 +1497,124 @@ mod tests {
                 MachOp::Ret,
             ]
         );
+    }
+
+    #[test]
+    fn eliminates_redundant_straight_line_tag_and_boxed_subtag_guards() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let r = ri.args[0];
+        let t = ri.s0;
+        let ops = vec![
+            // First is_map check on `r`
+            MachOp::MovRR { dst: t, src: r },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x2 },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::Load { dst: t, base: r, off: -2 },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3c },
+            MachOp::CmpRI { a: t, imm: 0x2c },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            // Duplicate is_map check on `r` (e.g. flatmap after type_guard)
+            MachOp::MovRR { dst: t, src: r },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x2 },
+            MachOp::Jcc { cond: Cond::Ne, label: 2 },
+            MachOp::Load { dst: t, base: r, off: -2 },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3c },
+            MachOp::CmpRI { a: t, imm: 0x2c },
+            MachOp::Jcc { cond: Cond::Ne, label: 2 },
+            MachOp::Load { dst: ri.rets[0], base: r, off: 6 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::MovRI { dst: ri.rets[0], imm: 0 },
+            MachOp::Ret,
+            MachOp::Label(2),
+            MachOp::MovRI { dst: ri.rets[0], imm: 1 },
+            MachOp::Ret,
+        ];
+        let mut tables = Vec::new();
+        let mut nl = 3;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
+        // Only the first tag + subtag check (2 Jcc ops) should remain; label 2 becomes dead!
+        let jcc_count = out.iter().filter(|op| matches!(op, MachOp::Jcc { .. })).count();
+        assert_eq!(jcc_count, 2);
+        assert!(!out.iter().any(|op| matches!(op, MachOp::Label(2))));
+    }
+
+    #[test]
+    fn store_invalidates_header_subtag_fact_but_keeps_register_tag_fact() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let r = ri.args[0];
+        let t = ri.s0;
+        let ops = vec![
+            MachOp::MovRR { dst: t, src: r },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x2 },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::Load { dst: t, base: r, off: -2 },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3c },
+            MachOp::CmpRI { a: t, imm: 0x2c },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::Store { src: r, base: ri.sp, off: 8 },
+            // Register tag check is still redundant, but boxed header check must be preserved.
+            MachOp::MovRR { dst: t, src: r },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3 },
+            MachOp::CmpRI { a: t, imm: 0x2 },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::Load { dst: t, base: r, off: -2 },
+            MachOp::AluRI { op: AluOp::And, dst: t, imm: 0x3c },
+            MachOp::CmpRI { a: t, imm: 0x2c },
+            MachOp::Jcc { cond: Cond::Ne, label: 1 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::Ret,
+        ];
+        let mut tables = Vec::new();
+        let mut nl = 2;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
+        // 3 Jcc ops remain: first tag, first subtag, second subtag (second tag elided).
+        let jcc_count = out.iter().filter(|op| matches!(op, MachOp::Jcc { .. })).count();
+        assert_eq!(jcc_count, 3);
+    }
+
+    #[test]
+    fn multi_round_tail_merging_cascades_after_threading() {
+        let ri = reg_info(Target::LinuxX86_64);
+        let a = ri.args[0];
+        let b = ri.args[1];
+        // Predecessors 1 & 2 do identical work then jump to 3 & 4 respectively.
+        // Round 1 merges 3 & 4 -> threads 1 & 2 to both jump to 3.
+        // Round 2 then sees 1 & 2 have identical tails and merges them too!
+        let ops = vec![
+            MachOp::CmpRI { a, imm: 1 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::CmpRI { a, imm: 2 },
+            MachOp::Jcc { cond: Cond::Eq, label: 2 },
+            MachOp::Jmp { label: 5 },
+            MachOp::Label(1),
+            MachOp::MovRI { dst: b, imm: 100 },
+            MachOp::Store { src: b, base: ri.sp, off: 8 },
+            MachOp::Jmp { label: 3 },
+            MachOp::Label(2),
+            MachOp::MovRI { dst: b, imm: 100 },
+            MachOp::Store { src: b, base: ri.sp, off: 8 },
+            MachOp::Jmp { label: 4 },
+            MachOp::Label(5),
+            MachOp::MovRI { dst: ri.rets[0], imm: 0 },
+            MachOp::Ret,
+            MachOp::Label(3),
+            MachOp::MovRI { dst: ri.rets[0], imm: 0x1_0000_0001 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+            MachOp::Label(4),
+            MachOp::MovRI { dst: ri.rets[0], imm: 0x1_0000_0001 },
+            MachOp::FrameExit { frame: 32 },
+            MachOp::Ret,
+        ];
+        let mut tables = Vec::new();
+        let mut nl = 6;
+        let out = run(&ops, &mut tables, &mut nl, &ri, Target::LinuxX86_64);
+        assert_eq!(out.iter().filter(|op| matches!(op, MachOp::Store { .. })).count(), 1);
+        assert_eq!(out.iter().filter(|op| matches!(op, MachOp::FrameExit { .. })).count(), 1);
     }
 }
