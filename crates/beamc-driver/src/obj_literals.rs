@@ -13,6 +13,7 @@ use beamc_core::encode::{CompiledProgram, DefinedSymbol, RelocKind, SymSection};
 use flate2::{write::ZlibEncoder, Compression};
 
 use crate::obj_pcln::PackedPcln;
+use crate::obj_stackmap::SharedStackRoots;
 
 const MIN_SAVING: usize = 1024;
 
@@ -105,48 +106,60 @@ impl LiteralStream {
     pub(crate) fn rodata_len(
         stream: Option<&Self>,
         pcln: Option<&PackedPcln>,
+        stack: Option<&SharedStackRoots>,
         p: &CompiledProgram,
     ) -> usize {
-        let len = p.rodata.len() - stream.map_or(0, |s| s.saved);
+        let len = p.rodata.len() - stream.map_or(0, |s| s.saved)
+            - stack.map_or(0, SharedStackRoots::saved);
         pcln.map_or(len, |p| p.rodata_len(len))
     }
 
     pub(crate) fn symbol_offset(
         stream: Option<&Self>,
         pcln: Option<&PackedPcln>,
+        stack: Option<&SharedStackRoots>,
         symbol: &DefinedSymbol,
     ) -> u32 {
         if symbol.section != SymSection::Rodata {
             return symbol.offset;
         }
         let offset = symbol.offset as usize;
-        let shifted = pcln.map_or(offset, |p| p.shift(offset));
-        if let Some(s) = stream {
-            if offset >= s.record {
-                return (shifted - s.saved) as u32;
-            }
-        }
-        shifted as u32
+        Self::offset(stream, pcln, stack, offset) as u32
+    }
+
+    fn offset(stream: Option<&Self>, pcln: Option<&PackedPcln>, stack: Option<&SharedStackRoots>, offset: usize) -> usize {
+        pcln.map_or(offset, |p| p.shift(offset))
+            - stack.map_or(0, |s| offset - s.shift(offset))
+            - stream.filter(|s| offset >= s.record).map_or(0, |s| s.saved)
     }
 
     pub(crate) fn write_rodata(
         stream: Option<&Self>,
         pcln: Option<&PackedPcln>,
+        stack: Option<&SharedStackRoots>,
         rodata: &[u8],
         out: &mut Vec<u8>,
     ) {
         let section_start = out.len();
         let before_literals = stream.map_or(rodata.len(), |s| s.start);
         let prefix = &rodata[..before_literals];
-        if let Some(p) = pcln {
-            p.write_prefix(prefix, out);
+        let begin = if let Some(s) = stack {
+            out.extend_from_slice(&prefix[..s.start]);
+            out.extend_from_slice(&s.bytes);
+            s.end
         } else {
-            out.extend_from_slice(prefix);
+            0
+        };
+        let stack_saved = stack.map_or(0, SharedStackRoots::saved);
+        if let Some(p) = pcln {
+            p.write_prefix(prefix, begin, out);
+        } else {
+            out.extend_from_slice(&prefix[begin..]);
         }
         if let Some(s) = stream {
             out.extend_from_slice(&s.compressed);
             let record = pcln.map_or(s.record, |p| p.shift(s.record));
-            let new_record = section_start + record - s.saved;
+            let new_record = section_start + record - s.saved - stack_saved;
             out.resize(new_record, 0);
             out.extend_from_slice(&rodata[s.record..]);
             put_u32(
@@ -156,11 +169,11 @@ impl LiteralStream {
             );
             if let Some((marker, value)) = s.reflection {
                 let marker = pcln.map_or(marker, |p| p.shift(marker));
-                put_u32(out, section_start + marker, value);
+                put_u32(out, section_start + marker - stack_saved, value);
             }
         }
         if let Some(p) = pcln {
-            p.write_payload(section_start, out);
+            p.write_payload(section_start, p.start() - stack_saved, out);
         }
     }
 
@@ -246,17 +259,17 @@ mod tests {
         let p = program(&encoded);
         let stream = LiteralStream::compress(&p).expect("compressible stream");
         let mut rodata = Vec::new();
-        LiteralStream::write_rodata(Some(&stream), None, &p.rodata, &mut rodata);
-        assert_eq!(rodata.len(), LiteralStream::rodata_len(Some(&stream), None, &p));
+        LiteralStream::write_rodata(Some(&stream), None, None, &p.rodata, &mut rodata);
+        assert_eq!(rodata.len(), LiteralStream::rodata_len(Some(&stream), None, None, &p));
         assert_eq!(rodata[..16], p.rodata[..16]);
-        let record = LiteralStream::symbol_offset(Some(&stream), None, &p.symbols[1]) as usize;
+        let record = LiteralStream::symbol_offset(Some(&stream), None, None, &p.symbols[1]) as usize;
         assert!(record.is_multiple_of(8));
         assert_eq!(
             u32_at(&rodata, record + offset_of!(TableHeader, extra)),
             Some(PACKED_LITERAL_DEFLATE_TABLE)
         );
         assert_eq!(
-            LiteralStream::symbol_offset(Some(&stream), None, &p.symbols[0]),
+            LiteralStream::symbol_offset(Some(&stream), None, None, &p.symbols[0]),
             8
         );
         let mut relro = Vec::new();

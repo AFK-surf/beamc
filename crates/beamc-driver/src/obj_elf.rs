@@ -6,6 +6,7 @@
 
 use crate::obj_literals::LiteralStream;
 use crate::obj_pcln::PackedPcln;
+use crate::obj_stackmap::{SharedStackRoots, metadata_descriptor};
 use beamc_core::encode::{CompiledProgram, RelocKind, Relocation, SymSection};
 use beamc_core::Target;
 
@@ -221,7 +222,10 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     let stream = literal_stream.as_ref();
     let packed_pcln = PackedPcln::compress(p);
     let pcln = packed_pcln.as_ref();
-    let rodata_len = LiteralStream::rodata_len(stream, pcln, p);
+    let metadata = metadata_descriptor(p);
+    let shared_roots = metadata.and_then(|_| SharedStackRoots::encode(p));
+    let stack = shared_roots.as_ref();
+    let rodata_len = LiteralStream::rodata_len(stream, pcln, stack, p);
     let mut strtab = StrTab::new();
     strtab
         .data
@@ -273,8 +277,12 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
                 name: strtab.add(&d.name),
                 info: (bind << 4) | ty,
                 shndx: sec_index(d.section),
-                value: u64::from(LiteralStream::symbol_offset(stream, pcln, d)),
-                size: u64::from(pcln.map_or(d.size, |p| p.symbol_size(d))),
+                value: u64::from(LiteralStream::symbol_offset(stream, pcln, stack, d)),
+                size: u64::from(if let Some(stack) = stack.filter(|_| d.name == beamc_core::abi::SYM_STACKMAP_TABLE) {
+                    stack.symbol_size(d)
+                } else {
+                    pcln.map_or(d.size, |table| table.symbol_size(d))
+                }),
             });
         }
     }
@@ -356,7 +364,7 @@ pub fn write_elf<'p>(p: &'p CompiledProgram) -> Result<Vec<u8>, String> {
     let text_len = out.len() - off_text;
     align(&mut out, 8);
     let off_rodata = out.len();
-    LiteralStream::write_rodata(stream, pcln, &p.rodata, &mut out);
+    LiteralStream::write_rodata(stream, pcln, stack, &p.rodata, &mut out);
     align(&mut out, 8);
     let off_relro = out.len();
     LiteralStream::write_relro(stream, &p.relro, &mut out);

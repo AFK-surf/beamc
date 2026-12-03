@@ -175,23 +175,27 @@ impl PackedPcln {
         }
     }
 
-    pub(crate) fn write_prefix(&self, source: &[u8], out: &mut Vec<u8>) {
-        out.extend_from_slice(&source[..self.start]);
+    pub(crate) fn write_prefix(&self, source: &[u8], start: usize, out: &mut Vec<u8>) {
+        out.extend_from_slice(&source[start..self.start]);
         out.extend_from_slice(&self.prefix);
         out.extend_from_slice(&source[self.end..]);
     }
 
-    pub(crate) fn write_payload(&self, section_start: usize, out: &mut Vec<u8>) {
+    pub(crate) fn write_payload(&self, section_start: usize, table_start: usize, out: &mut Vec<u8>) {
         let payload = out.len() + PAYLOAD_GUARD;
-        let offset = payload - section_start - self.start;
+        let offset = payload - section_start - table_start;
         let field = section_start
-            + self.start
+            + table_start
             + size_of::<TableHeader>()
             + offset_of!(PackedPclnHeader, payload_offset);
         out[field..field + size_of::<u32>()].copy_from_slice(&(offset as u32).to_le_bytes());
         out.resize(payload, 0);
         out.extend_from_slice(&self.payload);
         out.resize(out.len() + PAYLOAD_GUARD, 0);
+    }
+
+    pub(crate) fn start(&self) -> usize {
+        self.start
     }
 }
 

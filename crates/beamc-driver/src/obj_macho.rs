@@ -11,6 +11,7 @@
 use crate::obj_elf::{pad_native_text, TEXT_ALIGN, TEXT_ALIGN_LOG2};
 use crate::obj_literals::LiteralStream;
 use crate::obj_pcln::PackedPcln;
+use crate::obj_stackmap::{SharedStackRoots, metadata_descriptor};
 use beamc_core::encode::{CompiledProgram, RelocKind, SymSection};
 use beamc_core::Target;
 
@@ -74,7 +75,10 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     let stream = literal_stream.as_ref();
     let packed_pcln = PackedPcln::compress(p);
     let pcln = packed_pcln.as_ref();
-    let rodata_len = LiteralStream::rodata_len(stream, pcln, p);
+    let metadata = metadata_descriptor(p);
+    let shared_roots = metadata.and_then(|_| SharedStackRoots::encode(p));
+    let stack = shared_roots.as_ref();
+    let rodata_len = LiteralStream::rodata_len(stream, pcln, stack, p);
     // Section addresses (object-file virtual layout starts at 0).
     let text_addr = 0usize;
     let text_len = align_up(p.text.len(), TEXT_ALIGN);
@@ -110,7 +114,7 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
             raw: d.name.as_str(),
             ty: if d.global { N_SECT | N_EXT } else { N_SECT },
             sect: sect_ord(d.section),
-            value: (sect_addr(d.section) + LiteralStream::symbol_offset(stream, pcln, d) as usize) as u64,
+            value: (sect_addr(d.section) + LiteralStream::symbol_offset(stream, pcln, stack, d) as usize) as u64,
         };
         if d.global {
             extdefs.push(s);
@@ -355,7 +359,7 @@ pub fn write_macho(p: &CompiledProgram) -> Result<Vec<u8>, String> {
     out.extend_from_slice(&text);
     pad_native_text(&mut out, text.len(), p.target)?;
     debug_assert_eq!(out.len(), fileoff + const_addr);
-    LiteralStream::write_rodata(stream, pcln, &p.rodata, &mut out);
+    LiteralStream::write_rodata(stream, pcln, stack, &p.rodata, &mut out);
     out.resize(fileoff + data_addr, 0);
     LiteralStream::write_relro(stream, &relro, &mut out);
     out.resize(reloc_text_off, 0);
