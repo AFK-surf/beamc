@@ -10,7 +10,8 @@ open Spec FullMachine FullSsa ProgramSimulation
 the reference heap. Several pure native forms are outside this bridge. -/
 private def HeapReader : Prim → Prop
   | .move | .boxI64 | .floatBox | .floatUnbox | .isFloat | .bsGetPosition
-  | .cmpI64Eq | .cmpI64Lt | .makeTuple | .makeFun _ | .tupleGet _
+  | .cmpI64Eq | .cmpI64Lt | .cmpI64EqTerm | .cmpI64LtTerm
+  | .makeTuple | .makeFun _ | .tupleGet _
   | .consHead | .consTail | .discard => True
   | _ => False
 
@@ -33,17 +34,19 @@ private theorem kept_projection {f : ssa.SsaFunction} {base : Nat} {entry : List
     exact True.intro }
   all_goals simp only [CoreToFullSsa.instr] at linked
   case Prim dsts op args exit =>
-    obtain ⟨translated, opcode, continuation⟩ := Option.bind_eq_some_iff.mp linked
-    obtain ⟨failure, _, result⟩ := Option.bind_eq_some_iff.mp continuation
-    have equal : Block.prim ⟨translated, args.val.map (CoreToFullSsa.operand entry),
-        dsts.val.map (CoreToFullSsa.slot entry), failure⟩ = projected := Option.some.inj result
-    subst projected
-    change HeapReader translated
-    cases op <;> cases exit <;> simp [opt.ir.is_pure_prim, bind_ok] at keeps
-    all_goals simp [CoreToFullSsa.prim] at opcode
-    all_goals first
-      | (subst translated; exact True.intro)
-      | (split at opcode <;> first | contradiction | (cases Option.some.inj opcode; exact True.intro))
+    split at linked
+    · simp [opt.ir.is_pure_prim, bind_ok] at keeps
+    · obtain ⟨translated, opcode, continuation⟩ := Option.bind_eq_some_iff.mp linked
+      obtain ⟨failure, _, result⟩ := Option.bind_eq_some_iff.mp continuation
+      have equal : Block.prim ⟨translated, args.val.map (CoreToFullSsa.operand entry),
+          dsts.val.map (CoreToFullSsa.slot entry), failure⟩ = projected := Option.some.inj result
+      subst projected
+      change HeapReader translated
+      cases op <;> cases exit <;> simp [opt.ir.is_pure_prim, bind_ok] at keeps
+      all_goals simp [CoreToFullSsa.prim] at opcode
+      all_goals first
+        | (subst translated; exact True.intro)
+        | (split at opcode <;> first | contradiction | (cases Option.some.inj opcode; exact True.intro))
   case MakeCons => contradiction
   case ConstSmall =>
     obtain ⟨_, _, result⟩ := Option.bind_eq_some_iff.mp linked
@@ -51,10 +54,13 @@ private theorem kept_projection {f : ssa.SsaFunction} {base : Nat} {entry : List
     exact True.intro
   case ConstFloatBits =>
     split at linked <;> first | contradiction | (cases Option.some.inj linked; exact True.intro)
-  case CmpEq =>
-    split at linked <;> first | contradiction | (cases Option.some.inj linked; exact True.intro)
-  case CmpLt =>
-    split at linked <;> first | contradiction | (cases Option.some.inj linked; exact True.intro)
+  case CmpEq | CmpLt =>
+    split at linked
+    · obtain ⟨op, selected, lowered⟩ := Option.map_eq_some_iff.mp linked
+      subst projected
+      unfold CoreToFullSsa.intComparison at selected
+      split at selected <;> first | contradiction | (cases Option.some.inj selected; exact True.intro)
+    · contradiction
   case ConstLiteral =>
     obtain ⟨_, _, result⟩ := Option.bind_eq_some_iff.mp linked
     split at result
