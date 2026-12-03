@@ -105,9 +105,11 @@ theorem LinkedPeephole.constant_prefix_steps
     (current : state.currentModule = run.updated.mod_atom.val)
     (position : state.frame.point.pc =
       blockPc run.updated run.replacement.referenceBase row + coordinates.column row column + offset) :
-    ∃ finish, Segment (step runtime target) state constants.length [] finish := by
+    ∃ finish, Segment (step runtime target) state constants.length [] finish ∧
+      finish.frame.point.pc = state.frame.point.pc + constants.length ∧
+      finish.currentModule = state.currentModule := by
   induction constants generalizing offset state with
-  | nil => exact ⟨state, .nil _⟩
+  | nil => exact ⟨state, .nil _, by simp, rfl⟩
   | cons entry rest ih =>
     obtain ⟨rewritten, compiled, substitution, atCode, lowers⟩ := linked.emitted_reference_code found piece
       (emitted (index := 0) (entry := entry) rfl)
@@ -133,8 +135,11 @@ theorem LinkedPeephole.constant_prefix_steps
         chunk[offset + 1 + index]? = some (.ConstSmall item.1 item.2) := by
       rw [show offset + 1 + index = offset + (index + 1) by omega]
       exact emitted (index := index + 1) (by simpa only [List.getElem?_cons_succ] using present)
-    obtain ⟨finish, segment⟩ := ih suffix next current nextPc
-    exact ⟨finish, .cons first segment⟩
+    obtain ⟨finish, segment, address, inModule⟩ := ih suffix next current nextPc
+    refine ⟨finish, .cons first segment, ?_, inModule⟩
+    change finish.frame.point.pc = state.frame.point.pc + (rest.length + 1)
+    change finish.frame.point.pc = state.frame.point.pc + 1 + rest.length at address
+    omega
 
 /-- The original UnboxI64 of a fixnum and the actual emitted raw
 constant have the same result and both take their success continuation. -/
