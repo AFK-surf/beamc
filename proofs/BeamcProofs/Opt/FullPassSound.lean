@@ -18,3 +18,5 @@ import BeamcProofs.Opt.FullPassSound.Spec
 import BeamcProofs.Opt.FullPassSound.Licm
 import BeamcProofs.Opt.FullPassSound.Fold.NumericMaterialization
 import BeamcProofs.Opt.FullPassSound.All12.ExtractedStages
+import BeamcProofs.Opt.FullPassSound.All12.EmittedIsa
+import BeamcProofs.Opt.FullPassSound.All12.EmittedIsaExamples
