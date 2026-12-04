@@ -7,6 +7,7 @@ use crate::nif::heap::{Heap, Term};
 use crate::process::Process;
 use crate::term::{self, Eterm};
 use std::collections::HashMap;
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -59,7 +60,51 @@ impl PersistentSlab {
     }
 }
 
-type Snapshot = HashMap<u64, Vec<Arc<PersistentSlab>>>;
+/// Bucket addresses are already hashes of BEAM terms. Generate a fresh seed
+/// for structural hashing when starting an empty table.
+#[derive(Clone)]
+struct Prehashed {
+    seed: u64,
+}
+
+struct TermHash(u64);
+
+impl BuildHasher for Prehashed {
+    type Hasher = TermHash;
+
+    fn build_hasher(&self) -> TermHash {
+        TermHash(0)
+    }
+}
+
+impl Hasher for TermHash {
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("persistent_term hashes use u64 keys");
+    }
+
+    fn write_u64(&mut self, word: u64) {
+        self.0 = word;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type Snapshot = HashMap<u64, Vec<Arc<PersistentSlab>>, Prehashed>;
+
+fn empty_snapshot() -> Snapshot {
+    Snapshot::with_hasher(Prehashed {
+        seed: RandomState::new().hash_one(0u64),
+    })
+}
+
+fn key_hash(snapshot: &Snapshot, key: Eterm) -> u64 {
+    let hash = term::hash_term(key, snapshot.hasher().seed);
+    // The table picks buckets from the low bits; fold the high half in.
+    let wide = u128::from(hash) * 0x9E37_79B9_7F4A_7C15_u128;
+    (wide as u64) ^ ((wide >> 64) as u64)
+}
 
 const STRIPES: usize = 64;
 
@@ -76,7 +121,7 @@ struct Store {
 fn store() -> &'static Store {
     static STORE: OnceLock<Store> = OnceLock::new();
     STORE.get_or_init(|| Store {
-        ptr: AtomicPtr::new(Box::into_raw(Box::new(Snapshot::new()))),
+        ptr: AtomicPtr::new(Box::into_raw(Box::new(empty_snapshot()))),
         epoch: AtomicUsize::new(0),
         readers: core::array::from_fn(|_| core::array::from_fn(|_| Padded(AtomicUsize::new(0)))),
         writer: Mutex::new(()),
@@ -240,7 +285,7 @@ fn update(f: impl FnOnce(&Snapshot) -> Option<(Snapshot, Vec<Arc<PersistentSlab>
 }
 
 fn find(snap: &Snapshot, key: Eterm) -> Option<&Arc<PersistentSlab>> {
-    snap.get(&term::hash_term(key, 0))?
+    snap.get(&key_hash(snap, key))?
         .iter()
         .find(|slab| term::eq_exact(slab.key, key))
 }
@@ -300,7 +345,7 @@ pub(crate) fn put_term(key: Eterm, value: Eterm, only_new: bool) -> bool {
             }
         }
         let mut next = cur.clone();
-        let bucket = next.entry(term::hash_term(key, 0)).or_default();
+        let bucket = next.entry(key_hash(cur, key)).or_default();
         if let Some(old) = prev {
             bucket.retain(|slab| !Arc::ptr_eq(slab, old));
         }
@@ -312,7 +357,7 @@ pub(crate) fn put_term(key: Eterm, value: Eterm, only_new: bool) -> bool {
 
 pub fn erase_all() {
     update(|cur| {
-        (!cur.is_empty()).then(|| (HashMap::new(), cur.values().flatten().cloned().collect()))
+        (!cur.is_empty()).then(|| (empty_snapshot(), cur.values().flatten().cloned().collect()))
     });
 }
 
@@ -324,7 +369,7 @@ pub(crate) fn erase_term(key: Eterm) -> bool {
     update(|cur| {
         let old = find(cur, key)?;
         let mut next = cur.clone();
-        let hash = term::hash_term(key, 0);
+        let hash = key_hash(cur, key);
         if let Some(bucket) = next.get_mut(&hash) {
             bucket.retain(|slab| !Arc::ptr_eq(slab, old));
             if bucket.is_empty() {
@@ -375,6 +420,51 @@ mod tests {
     use crate::scheduler::{self, SpawnOpts};
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn structural_hashes_distribute_snapshot_keys() {
+        type MakeKey = fn(&mut HeapFrag, u64) -> Eterm;
+        let shapes: [(&str, MakeKey); 5] = [
+            ("big-endian binary", |heap, i| {
+                heap::make_binary(heap, &i.to_be_bytes())
+            }),
+            ("prefixed binary", |heap, i| {
+                heap::make_binary(heap, format!("user_config_{i:04}").as_bytes())
+            }),
+            ("short prefixed binary", |heap, i| {
+                heap::make_binary(heap, format!("node{i:04}").as_bytes())
+            }),
+            ("float", |heap, i| heap::make_float(heap, i as f64)),
+            ("high-bit small integer", |_, i| {
+                Eterm::small((i as i64) << 40)
+            }),
+        ];
+
+        for (shape, make_key) in shapes {
+            let mut snapshot = Snapshot::with_hasher(Prehashed { seed: 0 });
+            let mut source = HeapFrag::new();
+            let mut occupied = [false; 2048];
+            for i in 0..1024 {
+                let key = make_key(&mut source, i);
+                let hash = key_hash(&snapshot, key);
+                occupied[(hash & 2047) as usize] = true;
+                let slab = PersistentSlab::new(key, Eterm::small(i as i64));
+                snapshot.entry(hash).or_default().push(Arc::new(slab));
+            }
+
+            // Regenerate the keys independently of the slabs that own the index.
+            let mut queries = HeapFrag::new();
+            for i in 0..1024 {
+                let key = make_key(&mut queries, i);
+                assert_eq!(
+                    find(&snapshot, key).map(|slab| slab.value),
+                    Some(Eterm::small(i as i64))
+                );
+            }
+            let count = occupied.into_iter().filter(|&bucket| bucket).count();
+            assert!(count >= 400, "{shape} keys used only {count} initial buckets");
+        }
+    }
 
     static HIBERNATION_RESULT: AtomicUsize = AtomicUsize::new(0);
 
