@@ -73,7 +73,9 @@ pub fn call_nif_xregs(p: &mut Process, nif: &Arc<NifExport>, arity: usize) -> u6
     call.set_args(args);
 
     if let Some(out) = call.run_here(None) {
-        return finish_nif(p, call, out);
+        let value = copy_nif_outcome(p, out);
+        call.recycle_env();
+        return finish_nif(p, out, value);
     }
     park_nif(p, Box::new(call))
 }
@@ -98,11 +100,11 @@ fn step_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
         }
         NifPhase::Back => {
             let out = call.outcome.take().expect("dirty NIF outcome");
-            return finish_nif(p, call, out);
+            return finish_parked_nif(p, call, out);
         }
     };
     match call.run_here(here) {
-        Some(out) if here.is_none() => finish_nif(p, call, out),
+        Some(out) if here.is_none() => finish_parked_nif(p, call, out),
         Some(out) => {
             // Done on the dirty thread: deliver on a normal scheduler.
             call.outcome = Some(out);
@@ -136,19 +138,26 @@ fn park_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
     BLOCK
 }
 
-// The call owns the argument and environment arenas that can hold the outcome.
-fn finish_nif(p: &mut Process, call: impl std::borrow::Borrow<NifCall>, out: NifOutcome) -> u64 {
+// Copy the outcome before releasing the call's argument and environment arenas.
+fn copy_nif_outcome(p: &mut Process, out: NifOutcome) -> Eterm {
+    let (NifOutcome::Return(term) | NifOutcome::Error(term)) = out;
+    from_nif(term, p)
+}
+
+fn finish_parked_nif(p: &mut Process, call: Box<NifCall>, out: NifOutcome) -> u64 {
+    let value = copy_nif_outcome(p, out);
+    drop(call);
+    finish_nif(p, out, value)
+}
+
+fn finish_nif(p: &mut Process, out: NifOutcome, value: Eterm) -> u64 {
     match out {
-        NifOutcome::Return(t) => {
-            let v = from_nif(t, p);
-            drop(call);
-            p.set_x(0, v);
+        NifOutcome::Return(_) => {
+            p.set_x(0, value);
             xret_addr() as u64
         }
-        NifOutcome::Error(reason) => {
-            let v = from_nif(reason, p);
-            drop(call);
-            fail(p, Exc::error(v));
+        NifOutcome::Error(_) => {
+            fail(p, Exc::error(value));
             0
         }
     }
@@ -186,4 +195,169 @@ impl RuntimeHooks for SchedulerHooks {
 /// Installs [`SchedulerHooks`] into the NIF layer (idempotent).
 pub fn install_hooks() {
     nif::set_runtime_hooks(Arc::new(SchedulerHooks));
+}
+
+#[cfg(test)]
+mod env_reuse_tests {
+    use super::*;
+    use crate::nif::env::ErlNifEnv;
+    use crate::nif::ffi::{ErlNifTerm, NifFptr, ERL_NIF_DIRTY_JOB_CPU_BOUND};
+    use crate::process::{Entry, MIN_HEAP_SIZE};
+    use std::cell::Cell;
+
+    thread_local! {
+        static CALL_ENV_ADDRESS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn process(id: u64) -> Process {
+        Process::new(
+            id,
+            Entry::Rust(None),
+            MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        )
+    }
+
+    fn export(fptr: NifFptr) -> Arc<NifExport> {
+        Arc::new(NifExport {
+            module: 0,
+            name: 0,
+            arity: 0,
+            fptr,
+            flags: 0,
+            module_ptr: core::ptr::null(),
+        })
+    }
+
+    unsafe extern "C" fn checked_pid(
+        env: *mut ErlNifEnv,
+        _argc: i32,
+        _argv: *const ErlNifTerm,
+    ) -> ErlNifTerm {
+        CALL_ENV_ADDRESS.set(env.addr());
+        let env = &*env;
+        if env.kind == nif::env::EnvKind::Process
+            && env.exception == nh::NON_VALUE
+            && env.scheduled.is_none()
+            && env.timeslice_pct == 0
+            && env.heap.capacity_words() == 0
+            && env.self_pid == (*env.ctx).pid
+        {
+            env.self_pid as ErlNifTerm
+        } else {
+            nh::NIL as ErlNifTerm
+        }
+    }
+
+    unsafe extern "C" fn raise_exception(
+        env: *mut ErlNifEnv,
+        argc: i32,
+        argv: *const ErlNifTerm,
+    ) -> ErlNifTerm {
+        CALL_ENV_ADDRESS.set(env.addr());
+        let _ = nif::api::enif_schedule_nif(
+            env,
+            c"never_run".as_ptr(),
+            0,
+            Some(checked_pid),
+            argc,
+            argv,
+        );
+        let e = &mut *env;
+        e.timeslice_pct = 20;
+        e.exception = e.heap.tuple(&[nh::small(17)]);
+        nh::NON_VALUE as ErlNifTerm
+    }
+
+    #[test]
+    fn synchronous_nif_reuses_env_after_return_and_exception() {
+        let mut first = process(1);
+        let mut second = process(2);
+        let check = export(checked_pid);
+        call_nif_xregs(&mut first, &check, 0);
+        let address = CALL_ENV_ADDRESS.get();
+        assert_eq!(first.x(0), first.pid());
+
+        assert_eq!(call_nif_xregs(&mut first, &export(raise_exception), 0), 0);
+        assert_eq!(CALL_ENV_ADDRESS.get(), address);
+        assert_eq!(first.ctx.exc_class, beamc_core::abi::EXC_ERROR);
+
+        call_nif_xregs(&mut second, &check, 0);
+        assert_eq!(second.x(0), second.pid());
+        assert_eq!(CALL_ENV_ADDRESS.get(), address);
+        let reason = Eterm(first.ctx.exc_reason);
+        assert_eq!(reason.tuple_elems(), &[Eterm::small(17)]);
+    }
+
+    unsafe extern "C" fn nested_call(
+        env: *mut ErlNifEnv,
+        _argc: i32,
+        _argv: *const ErlNifTerm,
+    ) -> ErlNifTerm {
+        let pid = (*env).self_pid;
+        let mut child = process(2);
+        call_nif_xregs(&mut child, &export(checked_pid), 0);
+        nh::bool_term(
+            CALL_ENV_ADDRESS.get() != env.addr()
+                && child.x(0) == child.pid()
+                && (*env).self_pid == pid,
+        ) as ErlNifTerm
+    }
+
+    #[test]
+    fn nested_nif_uses_a_separate_env() {
+        let mut parent = process(1);
+        call_nif_xregs(&mut parent, &export(nested_call), 0);
+        assert_eq!(parent.x(0), Eterm(nh::true_term()));
+    }
+
+    unsafe extern "C" fn schedule_dirty(
+        env: *mut ErlNifEnv,
+        argc: i32,
+        argv: *const ErlNifTerm,
+    ) -> ErlNifTerm {
+        CALL_ENV_ADDRESS.set(env.addr());
+        nif::api::enif_schedule_nif(
+            env,
+            c"dirty".as_ptr(),
+            ERL_NIF_DIRTY_JOB_CPU_BOUND as i32,
+            Some(checked_pid),
+            argc,
+            argv,
+        )
+    }
+
+    #[test]
+    fn parked_nif_keeps_its_env_across_dirty_migration() {
+        let mut parked = process(1);
+        let mut other = process(2);
+        let check = export(checked_pid);
+        assert_eq!(
+            call_nif_xregs(&mut parked, &export(schedule_dirty), 0),
+            BLOCK
+        );
+        let address = CALL_ENV_ADDRESS.get();
+        assert_eq!(parked.yield_reason, Y_DIRTY);
+
+        call_nif_xregs(&mut other, &check, 0);
+        let other_address = CALL_ENV_ADDRESS.get();
+        assert_ne!(address, other_address);
+
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    assert_eq!(resume_nif_xregs(&mut parked), BLOCK);
+                    assert_eq!(CALL_ENV_ADDRESS.get(), address);
+                    assert_eq!(parked.yield_reason, Y_DIRTY_DONE);
+                })
+                .join()
+                .unwrap();
+        });
+        resume_nif_xregs(&mut parked);
+        assert_eq!(parked.x(0), parked.pid());
+
+        call_nif_xregs(&mut other, &check, 0);
+        assert_eq!(other.x(0), other.pid());
+        assert_eq!(CALL_ENV_ADDRESS.get(), other_address);
+    }
 }

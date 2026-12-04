@@ -902,6 +902,44 @@ pub fn call_nif(nif: &NifExport, args: &[Term], caller: Caller) -> NifCallResult
     }
 }
 
+thread_local! {
+    static IDLE_NIF_ENV: Cell<Option<Box<ErlNifEnv>>> = const { Cell::new(None) };
+}
+
+#[inline]
+fn take_process_env(
+    module: *const NifModule,
+    pid: Option<Term>,
+    ctx: *mut crate::process::ProcessCtx,
+) -> Box<ErlNifEnv> {
+    if let Ok(Some(mut env)) = IDLE_NIF_ENV.try_with(Cell::take) {
+        env.module = module;
+        env.self_pid = pid.unwrap_or(NON_VALUE);
+        env.ctx = ctx;
+        env
+    } else {
+        allocate_process_env(module, pid, ctx)
+    }
+}
+
+#[cold]
+fn allocate_process_env(
+    module: *const NifModule,
+    pid: Option<Term>,
+    ctx: *mut crate::process::ProcessCtx,
+) -> Box<ErlNifEnv> {
+    ErlNifEnv::boxed_for_process(module, pid, ctx)
+}
+
+#[inline]
+fn recycle_process_env(mut env: Box<ErlNifEnv>) {
+    // Drop the entire arena before publishing the idle box. Releasing an
+    // off-heap resource can call out to C, and the arena can have arbitrarily
+    // large chunks and MSO storage.
+    *env = ErlNifEnv::new(EnvKind::Process);
+    let _ = IDLE_NIF_ENV.try_with(|slot| slot.replace(Some(env)));
+}
+
 /// Where an in-flight [`NifCall`] is in its scheduler migration protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NifPhase {
@@ -945,9 +983,10 @@ impl NifCall {
     }
 
     /// Prepares a call on the scheduler stack until it needs to migrate.
+    #[inline]
     pub(crate) fn prepare(nif: &NifExport, caller: Caller) -> Self {
         Self {
-            env: ErlNifEnv::boxed_for_process(nif.module_ptr, caller.pid, caller.ctx),
+            env: take_process_env(nif.module_ptr, caller.pid, caller.ctx),
             arg_heap: heap::Heap::new(),
             fptr: nif.fptr,
             flags: nif.flags,
@@ -957,6 +996,11 @@ impl NifCall {
             ran_dirty: None,
             continuations: 0,
         }
+    }
+
+    #[inline(always)]
+    pub(crate) fn recycle_env(self) {
+        recycle_process_env(self.env);
     }
 
     pub fn set_args(&mut self, args: Vec<Term>) {
@@ -1191,5 +1235,45 @@ mod registry_tests {
             drop(registry_writer);
             assert_eq!(result, Ok(Some(Some(DirtyKind::Cpu))));
         });
+    }
+}
+
+#[cfg(test)]
+mod env_reuse_tests {
+    use super::*;
+
+    #[test]
+    fn recycled_env_drops_large_heap_and_resets_call_state() {
+        let mut env = take_process_env(
+            core::ptr::null(),
+            Some(heap::local_pid(1)),
+            core::ptr::null_mut(),
+        );
+        let address = env.as_ptr();
+        env.heap.alloc(128 * 1024);
+        let bytes = vec![42; 4096];
+        let blob = crate::binary::new_rc(bytes);
+        // SAFETY: the test owns the original reference until the end of the test.
+        unsafe { env.heap.refc_binary_shared(blob, (*blob).data, (*blob).len) };
+        env.exception = env.heap.tuple(&[heap::small(1)]);
+        env.timeslice_pct = 80;
+        env.load_priv = core::ptr::dangling_mut();
+        assert_eq!(unsafe { crate::binary::RcBinary::refcount(blob) }, 2);
+
+        recycle_process_env(env);
+        assert_eq!(unsafe { crate::binary::RcBinary::refcount(blob) }, 1);
+
+        let ctx = core::ptr::dangling_mut::<crate::process::ProcessCtx>();
+        let pid = heap::local_pid(2);
+        let mut reused = take_process_env(core::ptr::null(), Some(pid), ctx);
+        assert_eq!(reused.as_ptr(), address);
+        assert_eq!(reused.heap.capacity_words(), 0);
+        assert_eq!(reused.self_pid, pid);
+        assert_eq!(reused.ctx, ctx);
+        assert_eq!(reused.exception, NON_VALUE);
+        assert_eq!(reused.timeslice_pct, 0);
+        assert!(reused.load_priv.is_null());
+        // SAFETY: the reference retained by this test is still live.
+        unsafe { crate::binary::RcBinary::dec(blob) };
     }
 }
