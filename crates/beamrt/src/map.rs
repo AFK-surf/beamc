@@ -680,6 +680,10 @@ pub(crate) fn put_many<A: TermAlloc + ?Sized>(
     let Some((keys, values)) = flat_parts(m) else {
         let mut result = m;
         for &(key, value) in pairs {
+            if exact && meta(result).0 == KIND_ROOT {
+                result = hamt_update(a, result, key, value, key_hash(key), true).ok_or(key)?;
+                continue;
+            }
             if exact && get(result, key).is_none() {
                 return Err(key);
             }
@@ -1054,11 +1058,7 @@ pub(crate) fn put_exact1<A: TermAlloc + ?Sized>(
         return put_many(a, m, &[(k, v)], true);
     }
     if kind == KIND_ROOT {
-        let h = key_hash(k);
-        if hamt_get(m, k).is_none() {
-            return Err(k);
-        }
-        return Ok(hamt_put(a, m, k, v, h));
+        return hamt_update(a, m, k, v, key_hash(k), true).ok_or(k);
     }
     put_many(a, m, &[(k, v)], true)
 }
@@ -1159,6 +1159,23 @@ fn hamt_put<A: TermAlloc + ?Sized>(
     value: Eterm,
     hash: u64,
 ) -> Eterm {
+    match hamt_update(a, map, key, value, hash, false) {
+        Some(m) => m,
+        None => unreachable!("an inserting HAMT update always succeeds"),
+    }
+}
+
+/// One walk from the root to `key`'s slot, then path copying. With `exact` (`M#{K := V}`)
+/// an absent key returns `None` before anything is allocated, so an exact update hashes
+/// and searches once instead of a lookup followed by a second, inserting walk.
+fn hamt_update<A: TermAlloc + ?Sized>(
+    a: &mut A,
+    map: Eterm,
+    key: Eterm,
+    value: Eterm,
+    hash: u64,
+    exact: bool,
+) -> Option<Eterm> {
     // `(parent_node, parent_bitmap, bit, child_pos)`
     let mut path = [(Eterm::NIL, 0u32, 0u32, 0usize); MAX_DEPTH as usize];
     let mut depth = 0;
@@ -1171,9 +1188,12 @@ fn hamt_put<A: TermAlloc + ?Sized>(
                 .iter()
                 .position(|&[word, _]| key_eq(Eterm(word), key));
             let added = found.is_none();
+            if added && exact {
+                return None;
+            }
             let index = found.unwrap_or(entries.len());
             if !added && entries[index][1] == value.0 {
-                return map;
+                return Some(map);
             }
             let edited = emit_collision(
                 a,
@@ -1196,15 +1216,21 @@ fn hamt_put<A: TermAlloc + ?Sized>(
         path[depth] = (node, bitmap, bit, pos);
         depth += 1;
         if bitmap & bit == 0 {
+            if exact {
+                return None;
+            }
             break (heap::make_cons(a, key, value), true);
         }
         let child = node.word_term(1 + usize::from(kind == KIND_ROOT) + pos);
         if child.is_cons() {
             if key_eq(child.head(), key) {
                 if child.tail() == value {
-                    return map;
+                    return Some(map);
                 }
                 break (heap::make_cons(a, key, value), false);
+            }
+            if exact {
+                return None;
             }
             break (
                 split_hamt_leaf(a, child, key, value, hash, depth as u32),
@@ -1227,7 +1253,7 @@ fn hamt_put<A: TermAlloc + ?Sized>(
             }
             replacement = Eterm::make_boxed(p);
         }
-        return replacement;
+        return Some(replacement);
     }
 
     let n = map.word_term(MAP_ROOT_SIZE - 1).small_value() as usize + 1;
@@ -1244,7 +1270,7 @@ fn hamt_put<A: TermAlloc + ?Sized>(
             &old[suffix..],
         );
     }
-    replacement
+    Some(replacement)
 }
 
 /// Split at the first distinct hash digit, then build the shared levels upward.
@@ -1940,6 +1966,59 @@ mod tests {
         assert_eq!(value, Eterm::small(2));
     }
 
+    #[test]
+    fn exact_hamt_updates_walk_once_and_reject_absent_keys_without_allocating() {
+        let mut heap = HeapFrag::new();
+        let mut m = empty(&mut heap);
+        for i in 0..4096 {
+            m = put(&mut heap, m, Eterm::small(i), Eterm::small(0));
+        }
+        assert_eq!(meta(m).0, KIND_ROOT);
+        // Absent keys: `{badkey, K}` from an empty walk, the heap untouched (bitmap miss,
+        // other leaf, and through `put_many`).
+        let used = heap.used_words();
+        for absent in [Eterm::small(4096), Eterm::small(-7), Eterm::NIL] {
+            assert_eq!(put_exact1(&mut heap, m, absent, Eterm::TRUE), Err(absent));
+            assert_eq!(
+                put_many(
+                    &mut heap,
+                    m,
+                    &[(Eterm::small(1), Eterm::TRUE), (absent, Eterm::TRUE)],
+                    true
+                ),
+                Err(absent)
+            );
+        }
+        // The two-key batch above copied a path for its first (present) key only.
+        let after_batches = heap.used_words();
+        assert!(after_batches > used);
+        // Present keys: replaced, everything else shared; same value is the same map.
+        assert_eq!(
+            put_exact1(&mut heap, m, Eterm::small(7), Eterm::small(0)),
+            Ok(m)
+        );
+        let m2 = put_exact1(&mut heap, m, Eterm::small(7), Eterm::small(70)).unwrap();
+        assert_eq!(size(m2), 4096);
+        assert_eq!(get(m2, Eterm::small(7)), Some(Eterm::small(70)));
+        assert_eq!(get(m, Eterm::small(7)), Some(Eterm::small(0)));
+        for i in (0..4096).filter(|&i| i != 7) {
+            assert_eq!(get(m2, Eterm::small(i)), Some(Eterm::small(0)));
+        }
+        let m3 = put_many(
+            &mut heap,
+            m2,
+            &[
+                (Eterm::small(1), Eterm::small(10)),
+                (Eterm::small(4095), Eterm::small(40)),
+            ],
+            true,
+        )
+        .unwrap();
+        assert_eq!(get(m3, Eterm::small(1)), Some(Eterm::small(10)));
+        assert_eq!(get(m3, Eterm::small(4095)), Some(Eterm::small(40)));
+        assert_eq!(get(m3, Eterm::small(7)), Some(Eterm::small(70)));
+        assert_eq!(size(m3), 4096);
+    }
     #[test]
     fn hamt_iterator_resumes_inside_a_collision_in_both_directions() {
         let mut heap = HeapFrag::new();
