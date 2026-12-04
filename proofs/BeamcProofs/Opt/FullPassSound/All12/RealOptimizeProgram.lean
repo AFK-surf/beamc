@@ -376,7 +376,7 @@ theorem opt_result_invalid_eq_orig {run : opt.OptRun} {orig out : ssa.SsaProgram
 /-! ## Section 2: End-to-End Dual-ISA Charging Master Theorems for Real `opt.optimize_program` -/
 
 /-- End-to-end AArch64 master theorem wiring raw `.beam` bytes → `beam.decode_module`
-→ real top-level `opt.optimize_program` (`Pipeline.PassRefinements` + `OptimizerChecks`)
+→ real parameter-free top-level `opt.optimize_program` (`Pipeline.PassRefinements`)
 → real `encode.aarch64.emit_ops` → finite/infinite trace refinement + active `x27`
 preemption bound. -/
 theorem beam_bytes_after_real_optimize_program_to_a64_charging {contract : ProgramPassContract}
@@ -484,7 +484,7 @@ theorem beam_bytes_after_real_optimize_program_to_a64_charging {contract : Progr
     linked validCall entry machSel m0 hm0Pc hm0Ov hm0Rep matchGroup matchStop abiReturn abiExit
 
 /-- End-to-end x86-64 master theorem wiring raw `.beam` bytes → `beam.decode_module`
-→ real top-level `opt.optimize_program` (`Pipeline.PassRefinements` + `OptimizerChecks`)
+→ real parameter-free top-level `opt.optimize_program` (`Pipeline.PassRefinements`)
 → real `encode.x86_64.emit_ops` → finite/infinite trace refinement + active `r14`
 preemption bound. -/
 theorem beam_bytes_after_real_optimize_program_to_x86_charging {contract : ProgramPassContract}
