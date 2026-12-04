@@ -881,7 +881,12 @@ impl NifCall {
     /// Prepares a call of `nif` for `caller`; fill [`NifCall::arg_heap`] and call
     /// [`NifCall::set_args`] before stepping it.
     pub fn new(nif: &NifExport, caller: Caller) -> Box<NifCall> {
-        Box::new(NifCall {
+        Box::new(Self::prepare(nif, caller))
+    }
+
+    /// Prepares a call on the scheduler stack until it needs to migrate.
+    pub(crate) fn prepare(nif: &NifExport, caller: Caller) -> Self {
+        Self {
             env: Box::new(ErlNifEnv::for_process(
                 nif.module_ptr,
                 caller.pid,
@@ -895,7 +900,7 @@ impl NifCall {
             outcome: None,
             ran_dirty: None,
             continuations: 0,
-        })
+        }
     }
 
     pub fn set_args(&mut self, args: Vec<Term>) {
