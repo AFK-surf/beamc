@@ -63,6 +63,18 @@ impl SocketFd {
         Ok(())
     }
 
+    pub(super) fn watch_inet(
+        &mut self,
+        interest: Interest,
+        driver: std::sync::Weak<prim_inet::Driver>,
+        id: u64,
+    ) -> io::Result<()> {
+        let poller = io_poller::shared()?;
+        poller.watch_inet(self.as_raw_fd(), interest, driver, id)?;
+        self.poller = Some(poller);
+        Ok(())
+    }
+
     pub(crate) fn cancel(&self, interest: Interest) -> bool {
         self.poller
             .is_some_and(|poller| poller.cancel(self.as_raw_fd(), interest))
@@ -157,6 +169,18 @@ impl SocketFd {
                 cv_size(|| unsafe { libc::sendmsg(self.as_raw_fd(), &msg, flags) })
             }
         }
+    }
+
+    pub(super) fn recv_into_uninit<'a>(
+        &self,
+        buffer: &'a mut [std::mem::MaybeUninit<u8>],
+    ) -> io::Result<&'a [u8]> {
+        let n = cv_size(|| unsafe {
+            libc::recv(self.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len(), 0)
+        })?;
+        // SAFETY: recv writes the returned prefix within buffer.len(). The slice
+        // borrows the original buffer, and the untouched suffix is never exposed.
+        Ok(unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast(), n) })
     }
 
     pub(crate) fn recv(&self, data: &mut [u8], flags: i32) -> io::Result<usize> {

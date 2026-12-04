@@ -1,12 +1,13 @@
 //! Shared one-shot readiness for native sockets and NIF event descriptors.
 //! The kernel wait and all delivery callbacks run outside the registration lock.
 
+use crate::net::prim_inet::Driver;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
@@ -27,10 +28,36 @@ impl Interest {
 pub(crate) type Callback = Box<dyn FnOnce() + Send + 'static>;
 pub(crate) type Watches = [Option<Callback>; 3];
 
+enum Waiter {
+    Inet(Weak<Driver>, Interest, u64),
+    InetTimeout(Weak<Driver>, u64),
+    Custom(Callback),
+}
+
+impl Waiter {
+    fn deliver(self) {
+        match self {
+            Self::Inet(driver, interest, id) => {
+                if let Some(driver) = driver.upgrade() {
+                    driver.ready(interest, id);
+                }
+            }
+            Self::InetTimeout(driver, id) => {
+                if let Some(driver) = driver.upgrade() {
+                    driver.timed_out(id);
+                }
+            }
+            Self::Custom(callback) => callback(),
+        }
+    }
+}
+
+type Waiters = [Option<Waiter>; 3];
+
 #[derive(Default)]
 struct Entry {
     token: u64,
-    watches: Watches,
+    watches: Waiters,
     /// On Linux, whether `fd` is currently registered in the epoll instance (even when disarmed
     /// after an `EPOLLONESHOT` delivery), so the next `arm` uses `EPOLL_CTL_MOD` instead of
     /// `EPOLL_CTL_DEL` + `EPOLL_CTL_ADD`.
@@ -61,7 +88,7 @@ type TimerKey = (Instant, u64);
 pub(crate) struct Poller {
     queue: OwnedFd,
     state: Mutex<State>,
-    timers: Mutex<BTreeMap<TimerKey, Callback>>,
+    timers: Mutex<BTreeMap<TimerKey, Waiter>>,
     wake_reader: UnixStream,
     wake_writer: UnixStream,
     delivering: AtomicBool,
@@ -146,7 +173,7 @@ pub(crate) fn may_deliver() -> bool {
     };
     let state = poller.state.lock().unwrap_or_else(|e| e.into_inner());
     state.active_entries > 0
-        || poller.next_timeout().is_some()
+        || poller.has_timers()
         || poller.delivering.load(Ordering::Acquire)
 }
 
@@ -168,13 +195,18 @@ impl Drop for Timer {
 }
 
 impl Poller {
-    pub(crate) fn timeout(&'static self, delay: Duration, callback: Callback) -> Timer {
+    pub(crate) fn timeout_inet(
+        &'static self,
+        delay: Duration,
+        driver: Weak<Driver>,
+        id: u64,
+    ) -> Timer {
         let key = (Instant::now() + delay, crate::scheduler::new_ref_id());
         let mut timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
         let wake = timers
             .first_key_value()
             .is_none_or(|(earliest, _)| key < *earliest);
-        timers.insert(key, callback);
+        timers.insert(key, Waiter::InetTimeout(driver, id));
         drop(timers);
         if wake {
             // A full wake buffer already has a notification waiting.
@@ -189,37 +221,45 @@ impl Poller {
         Timer { poller: self, key }
     }
 
-    fn next_timeout(&self) -> Option<Duration> {
-        let timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+    fn has_timers(&self) -> bool {
+        !self
+            .timers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+    }
+
+    // Reuse the lock taken for expiration to inspect the next deadline. A timer
+    // registered after this snapshot still wakes the poller if it is earliest.
+    fn expire_timers(&self) -> Option<Duration> {
+        let now = Instant::now();
+        let mut timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        let mut delivering = false;
+        while timers.first_key_value().is_some_and(|((at, _), _)| *at <= now) {
+            if !delivering {
+                self.delivering.store(true, Ordering::Release);
+                delivering = true;
+            }
+            let (_, waiter) = timers.pop_first().expect("checked earliest timer");
+            drop(timers);
+            waiter.deliver();
+            timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        }
+        if delivering {
+            self.delivering.store(false, Ordering::Release);
+        }
         timers
             .first_key_value()
             .map(|((at, _), _)| at.saturating_duration_since(Instant::now()))
     }
 
-    fn expire_timers(&self) {
-        let now = Instant::now();
-        self.delivering.store(true, Ordering::Release);
-        loop {
-            let callback = {
-                let mut timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
-                if timers
-                    .first_key_value()
-                    .is_none_or(|((at, _), _)| *at > now)
-                {
-                    break;
-                }
-                timers.pop_first()
-            };
-            if let Some((_, callback)) = callback {
-                callback();
-            }
-        }
-        self.delivering.store(false, Ordering::Release);
-    }
-
     /// Arms one or more interests as a single registration, replacing matches.
     /// The caller must keep the descriptor open until `stop` returns.
-    pub(crate) fn arm(&self, fd: RawFd, mut watches: Watches) -> io::Result<()> {
+    pub(crate) fn arm(&self, fd: RawFd, watches: Watches) -> io::Result<()> {
+        self.arm_waiters(fd, watches.map(|watch| watch.map(Waiter::Custom)))
+    }
+
+    fn arm_waiters(&self, fd: RawFd, mut watches: Waiters) -> io::Result<()> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let previous = state.entries.get(&fd);
         let old = previous.map_or(0, Entry::mask);
@@ -269,9 +309,23 @@ impl Poller {
         interest: Interest,
         callback: Callback,
     ) -> io::Result<()> {
-        let mut watches = Watches::default();
-        watches[interest as usize] = Some(callback);
-        self.arm(fd, watches)
+        self.watch_one(fd, interest, Waiter::Custom(callback))
+    }
+
+    pub(crate) fn watch_inet(
+        &self,
+        fd: RawFd,
+        interest: Interest,
+        driver: Weak<Driver>,
+        id: u64,
+    ) -> io::Result<()> {
+        self.watch_one(fd, interest, Waiter::Inet(driver, interest, id))
+    }
+
+    fn watch_one(&self, fd: RawFd, interest: Interest, waiter: Waiter) -> io::Result<()> {
+        let mut watches = Waiters::default();
+        watches[interest as usize] = Some(waiter);
+        self.arm_waiters(fd, watches)
     }
 
     pub(crate) fn cancel(&self, fd: RawFd, interest: Interest) -> bool {
@@ -306,18 +360,18 @@ impl Poller {
         self.delivering.store(true, Ordering::Release);
         let (_, ready) = self.remove(token as RawFd, mask, Some(token));
         for callback in ready.into_iter().flatten() {
-            callback();
+            callback.deliver();
         }
         self.delivering.store(false, Ordering::Release);
     }
 
-    fn remove(&self, fd: RawFd, mask: u8, fired: Option<u64>) -> (u8, Watches) {
+    fn remove(&self, fd: RawFd, mask: u8, fired: Option<u64>) -> (u8, Waiters) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(entry) = state.entries.get(&fd) else {
-            return (0, Watches::default());
+            return (0, Waiters::default());
         };
         if fired.is_some_and(|token| token != entry.token) {
-            return (0, Watches::default());
+            return (0, Waiters::default());
         }
         let before = entry.mask();
         let removed = before & mask;
@@ -330,7 +384,7 @@ impl Poller {
                 let _ = platform::del_fd(self.queue.as_raw_fd(), fd);
                 state.entries.remove(&fd);
             }
-            return (0, Watches::default());
+            return (0, Waiters::default());
         }
         // On Linux with EPOLLONESHOT, a fired event with no remaining interests is already
         // disarmed by the kernel: keep the epitem registered so the next `arm` uses a fast
@@ -340,7 +394,7 @@ impl Poller {
             if before != 0 {
                 state.active_entries -= 1;
             }
-            let mut watches = Watches::default();
+            let mut watches = Waiters::default();
             if let Some(entry) = state.entries.get_mut(&fd) {
                 for interest in Interest::ALL {
                     if removed & interest.bit() != 0 {
@@ -381,7 +435,7 @@ impl Poller {
             }
             return (removed, watches);
         }
-        let mut watches = Watches::default();
+        let mut watches = Waiters::default();
         if let Some(entry) = state.entries.get_mut(&fd) {
             entry.token = token;
             for interest in Interest::ALL {
@@ -490,8 +544,7 @@ mod platform {
     pub(super) fn run(poller: &Poller, q: RawFd) {
         let mut events = [libc::epoll_event { events: 0, u64: 0 }; 64];
         loop {
-            poller.expire_timers();
-            let timeout = poller.next_timeout().map_or(-1, |d| {
+            let timeout = poller.expire_timers().map_or(-1, |d| {
                 d.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32
             });
             let n =
@@ -595,8 +648,7 @@ mod platform {
     pub(super) fn run(poller: &Poller, q: RawFd) {
         let mut events: [libc::kevent; 64] = unsafe { std::mem::zeroed() };
         loop {
-            poller.expire_timers();
-            let timeout = poller.next_timeout().map(|d| libc::timespec {
+            let timeout = poller.expire_timers().map(|d| libc::timespec {
                 tv_sec: d.as_secs() as libc::time_t,
                 tv_nsec: d.subsec_nanos().into(),
             });
