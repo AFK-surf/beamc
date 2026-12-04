@@ -19,7 +19,7 @@ def LocallySound (p : ssa.SsaProgram) (fi : Usize) (defs : Slice opt.cfg.DefSite
       CallsOK p fi.val f.blocks.val[b] facts ∧
       (bmem facts.accepted fi.val = true → BlockOK p fi.val f.blocks.val[b] defs facts)
 
-private theorem unmarked_sound {p : ssa.SsaProgram} {fi : Usize} {defs : Slice opt.cfg.DefSite}
+theorem unmarked_sound {p : ssa.SsaProgram} {fi : Usize} {defs : Slice opt.cfg.DefSite}
     {facts : opt.facts.Facts} {marks result : opt.facts.Marks}
     (unmarked : opt.facts.check_function p fi defs facts marks = ok (false, result)) :
     LocallySound p fi defs facts := by
@@ -251,7 +251,7 @@ private theorem cleanup_claims {fi : Usize} {defs : Slice opt.cfg.DefSite}
       · cases Result.ok_injective advanced
     · cases Result.ok_injective advanced
 
-private theorem finish_cleanup_claims {p : ssa.SsaProgram} {before after : opt.facts.CheckRun}
+theorem finish_cleanup_claims {p : ssa.SsaProgram} {before after : opt.facts.CheckRun}
     (cleared : opt.facts.CheckRun.finish_loop1 before p 0#usize = ok after) :
     SameClaims before.facts after.facts := by
   unfold opt.facts.CheckRun.finish_loop1 at cleared
@@ -303,6 +303,117 @@ private theorem other_value {rows : alloc.vec.Vec (alloc.vec.Vec witness.ValFact
     rw [List.getElem?_set_self inside, List.getElem?_eq_getElem inside, ← rowAt]
     simp only [Option.bind_some, alloc.vec.Vec.set_val_eq, List.getElem?_set_ne differentValue]
   · rw [List.getElem?_set_ne sameFn]
+
+/-- Cleanup keeps the value table's rows and only replaces claims by `Any`. -/
+def WeakenedValues (before after : opt.facts.Facts) : Prop :=
+  after.vals.val.length = before.vals.val.length ∧
+    ∀ fi v, valueClaim after.vals fi v = valueClaim before.vals fi v ∨
+      valueClaim after.vals fi v = some .Any
+
+private theorem WeakenedValues.refl (facts : opt.facts.Facts) : WeakenedValues facts facts :=
+  ⟨rfl, fun _ _ => .inl rfl⟩
+
+private theorem WeakenedValues.trans {a b c : opt.facts.Facts}
+    (ab : WeakenedValues a b) (bc : WeakenedValues b c) : WeakenedValues a c := by
+  refine ⟨bc.1.trans ab.1, fun fi v => ?_⟩
+  rcases bc.2 fi v with same | any
+  · rw [same]
+    exact ab.2 fi v
+  · exact .inr any
+
+private theorem replace_with_any {facts : opt.facts.Facts}
+    {fi v : Usize} {row : alloc.vec.Vec witness.ValFact}
+    {replaceRow : alloc.vec.Vec witness.ValFact → alloc.vec.Vec (alloc.vec.Vec witness.ValFact)}
+    {item : witness.ValFact} {replaceValue : witness.ValFact → alloc.vec.Vec witness.ValFact}
+    (rowEdit : alloc.vec.Vec.index_mut
+      (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec witness.ValFact)) facts.vals fi =
+        ok (row, replaceRow))
+    (valueEdit : alloc.vec.Vec.index_mut
+      (core.slice.index.SliceIndexUsizeSlice witness.ValFact) row v = ok (item, replaceValue)) :
+    WeakenedValues facts { facts with vals := replaceRow (replaceValue .Any) } := by
+  have rowSet := vidx_mut_ok _ _ _ _ rowEdit
+  have valSet := vidx_mut_ok _ _ _ _ valueEdit
+  refine ⟨by simp [rowSet.2.2, alloc.vec.Vec.set_val_eq], fun queryFn queryVal => ?_⟩
+  by_cases sameFn : fi.val = queryFn
+  · by_cases sameVal : v.val = queryVal
+    · subst queryFn
+      subst queryVal
+      exact .inr (by
+        simp only [valueClaim, rowSet.2.2, valSet.2.2, alloc.vec.Vec.set_val_eq,
+          List.getElem?_set_self rowSet.1, Option.bind_some, List.getElem?_set_self valSet.1])
+    · exact .inl (other_value rowEdit valueEdit (.inr sameVal))
+  · exact .inl (other_value rowEdit valueEdit (.inl sameFn))
+
+private theorem cleanup_values {fi : Usize} {defs : Slice opt.cfg.DefSite}
+    {before after : opt.facts.Facts}
+    (cleared : opt.facts.clear_dead_vals_loop fi defs before 0#usize = ok after) :
+    WeakenedValues before after := by
+  unfold opt.facts.clear_dead_vals_loop at cleared
+  refine loop_partial _ (fun state : opt.facts.Facts × Usize => WeakenedValues before state.1)
+    (WeakenedValues before) ?_ _ (.refl before) _ cleared
+  rintro ⟨facts, i⟩ weak
+  constructor
+  · intro result stopped
+    simp only [opt.facts.clear_dead_vals_loop.body] at stopped
+    split at stopped
+    · obtain ⟨_, _, stopped⟩ := (bind_eq_ok _ _ _).mp stopped
+      split at stopped
+      · simp [bind_eq_ok] at stopped
+      · cases Result.ok_injective stopped
+        exact weak
+    · cases Result.ok_injective stopped
+      exact weak
+  · intro next advanced
+    simp only [opt.facts.clear_dead_vals_loop.body] at advanced
+    split at advanced
+    · obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+      split at advanced
+      · obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+        obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+        obtain ⟨_, updated, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+        obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+        cases Result.ok_injective advanced
+        split at updated
+        · obtain ⟨⟨_, _⟩, editRow, updated⟩ := (bind_eq_ok _ _ _).mp updated
+          obtain ⟨⟨_, _⟩, editValue, updated⟩ := (bind_eq_ok _ _ _).mp updated
+          cases Result.ok_injective updated
+          exact weak.trans (replace_with_any editRow editValue)
+        · obtain ⟨_, _, updated⟩ := (bind_eq_ok _ _ _).mp updated
+          obtain ⟨_, _, updated⟩ := (bind_eq_ok _ _ _).mp updated
+          split at updated
+          · cases Result.ok_injective updated
+            exact weak
+          · obtain ⟨⟨_, _⟩, editRow, updated⟩ := (bind_eq_ok _ _ _).mp updated
+            obtain ⟨⟨_, _⟩, editValue, updated⟩ := (bind_eq_ok _ _ _).mp updated
+            cases Result.ok_injective updated
+            exact weak.trans (replace_with_any editRow editValue)
+      · cases Result.ok_injective advanced
+    · cases Result.ok_injective advanced
+
+theorem finish_values_weaken {p : ssa.SsaProgram} {before after : opt.facts.CheckRun}
+    (cleared : opt.facts.CheckRun.finish_loop1 before p 0#usize = ok after) :
+    WeakenedValues before.facts after.facts := by
+  unfold opt.facts.CheckRun.finish_loop1 at cleared
+  refine loop_partial _
+    (fun state : opt.facts.CheckRun × Usize => WeakenedValues before.facts state.1.facts)
+    (fun state => WeakenedValues before.facts state.facts) ?_ _ (.refl before.facts) _ cleared
+  rintro ⟨state, i⟩ weak
+  constructor
+  · intro result stopped
+    simp only [opt.facts.CheckRun.finish_loop1.body] at stopped
+    split at stopped
+    · simp [bind_eq_ok] at stopped
+    · cases Result.ok_injective stopped
+      exact weak
+  · intro next advanced
+    simp only [opt.facts.CheckRun.finish_loop1.body] at advanced
+    split at advanced
+    · obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+      obtain ⟨_, cleaned, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+      obtain ⟨_, _, advanced⟩ := (bind_eq_ok _ _ _).mp advanced
+      cases Result.ok_injective advanced
+      exact weak.trans (cleanup_values cleaned)
+    · cases Result.ok_injective advanced
 
 def ExecutableDefinition (facts : opt.facts.Facts) (fi : Nat) (defs : Slice opt.cfg.DefSite)
     (v : Nat) : Prop :=

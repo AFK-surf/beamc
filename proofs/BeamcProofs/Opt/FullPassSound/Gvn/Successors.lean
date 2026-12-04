@@ -708,6 +708,47 @@ theorem production_function_successors
         simpa only [← atBlock] using remaining
     · simp at step
 
+/-- The edge buffer immediately before the production solver. The bound
+covers the actual narrow offsets, including the final sentinel offset. -/
+def SegmentEdgesFit (f : ssa.SsaFunction) (graph : opt.cfg.SegCfg) : Prop :=
+  ∀ (capacity : Std.Usize) (dedup : opt.cfg.Dedup) (starts edges : alloc.vec.Vec Std.U32),
+    (UScalar.cast .Usize graph.total) + 1#usize = ok capacity →
+    opt.cfg.Dedup.new capacity = ok dedup →
+    opt.cfg.build_seg_loop2 f.blocks f.blocks.len graph.seg_start graph.ibase 0#usize graph.iseg
+      (alloc.vec.Vec.with_capacity Std.U32 capacity) (alloc.vec.Vec.new Std.U32)
+      (UScalar.cast .U32 f.blocks.len) dedup = ok (starts, edges) →
+    edges.val.length < 2 ^ 32
+
+private theorem production_dominator_input_with_bound {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
+    (run : opt.cfg.build_seg f = ok graph) :
+    ∃ (starts edges : alloc.vec.Vec Std.U32) (rows : List (List Std.U32)),
+      opt.cfg.dom_intervals (UScalar.cast .Usize graph.total) starts.deref edges.deref =
+        ok (graph.dom_pre, graph.dom_last) ∧
+      (SegmentEdgesFit f graph → edges.val.length < 2 ^ 32) ∧
+      edges.val = rows.flatten ∧
+      starts.val.map UScalar.val = csrRowStarts 0 rows ++ [edges.val.length % 2 ^ 32] ∧
+      List.Forall₂ rowRecords rows
+        (functionRows graph.seg_start graph.ibase graph.iseg
+          (UScalar.cast .U32 f.blocks.len) 0 f.blocks.val) := by
+  simp only [opt.cfg.build_seg, bind_eq_ok, lift, bind_ok] at run
+  obtain ⟨_, _, _, _, ⟨starts, offsets, tags, total⟩, _, run⟩ := run
+  change Std.bind (offsets.push (UScalar.cast .U32 tags.len)) _ = _ at run
+  simp only [bind_eq_ok] at run
+  obtain ⟨withEnd, _, capacity, capacityAt, dedup, initialized, ⟨successorStarts, edges⟩, built, run⟩ := run
+  change Std.bind (successorStarts.push (UScalar.cast .U32 edges.len)) _ = _ at run
+  simp only [bind_eq_ok] at run
+  obtain ⟨allStarts, endAdded, ⟨pre, last⟩, dominated, run⟩ := run
+  cases Result.ok_injective run
+  obtain ⟨rows, contents, offsets, rowSpec⟩ :=
+    production_function_successors (production_dedup_new initialized) built
+  refine ⟨allStarts, edges, rows, dominated,
+    (fun bound => bound capacity dedup successorStarts edges capacityAt initialized built), ?_, ?_, ?_⟩
+  · simpa [alloc.vec.Vec.new, alloc.vec.Vec.val, alloc.vec.Vec.from, Slice.from_val] using contents
+  · rw [push_ok _ _ _ endAdded, List.map_append, List.map_singleton, offsets]
+    simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, alloc.vec.Vec.val,
+      alloc.vec.Vec.from, Slice.from_val, UScalar.cast_val_eq]
+  · simpa only [UScalar.ofNatCore_val_eq, List.drop_zero] using rowSpec
+
 /-- The production dominator computation receives the exact successor rows
 and their recorded offsets from the same successful graph build. -/
 theorem production_dominator_input {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
@@ -720,23 +761,9 @@ theorem production_dominator_input {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg
       List.Forall₂ rowRecords rows
         (functionRows graph.seg_start graph.ibase graph.iseg
           (UScalar.cast .U32 f.blocks.len) 0 f.blocks.val) := by
-  simp only [opt.cfg.build_seg, bind_eq_ok, lift, bind_ok] at run
-  obtain ⟨_, _, _, _, ⟨starts, offsets, tags, total⟩, _, run⟩ := run
-  change Std.bind (offsets.push (UScalar.cast .U32 tags.len)) _ = _ at run
-  simp only [bind_eq_ok] at run
-  obtain ⟨withEnd, _, _, _, dedup, initialized, ⟨successorStarts, edges⟩, built, run⟩ := run
-  change Std.bind (successorStarts.push (UScalar.cast .U32 edges.len)) _ = _ at run
-  simp only [bind_eq_ok] at run
-  obtain ⟨allStarts, endAdded, ⟨pre, last⟩, dominated, run⟩ := run
-  cases Result.ok_injective run
-  obtain ⟨rows, contents, offsets, rowSpec⟩ :=
-    production_function_successors (production_dedup_new initialized) built
-  refine ⟨allStarts, edges, rows, dominated, ?_, ?_, ?_⟩
-  · simpa [alloc.vec.Vec.new, alloc.vec.Vec.val, alloc.vec.Vec.from, Slice.from_val] using contents
-  · rw [push_ok _ _ _ endAdded, List.map_append, List.map_singleton, offsets]
-    simp [alloc.vec.Vec.with_capacity, alloc.vec.Vec.new, alloc.vec.Vec.val,
-      alloc.vec.Vec.from, Slice.from_val, UScalar.cast_val_eq]
-  · simpa only [UScalar.ofNatCore_val_eq, List.drop_zero] using rowSpec
+  obtain ⟨starts, edges, rows, solved, _, contents, positions, recorded⟩ :=
+    production_dominator_input_with_bound run
+  exact ⟨starts, edges, rows, solved, contents, positions, recorded⟩
 
 private theorem failureRows_size (starts offsets tags : alloc.vec.Vec Std.U32)
     (blocks : Std.U32) (row pc : Nat) (instructions : List ssa.SsaInstr) :
@@ -939,18 +966,16 @@ private theorem rowRecord_at {rows : List (List Std.U32)} {specs : List (Std.U32
       exact ⟨_, rfl, records⟩
     | succ index => exact ih index read
 
-/-- The actual CSR stores precisely the source segment successors when the
-flattened edge offsets fit the Rust U32 table. -/
-theorem production_segment_csr {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
-    (built : opt.cfg.build_seg f = ok graph) :
-    ∃ starts edges : alloc.vec.Vec Std.U32,
-      opt.cfg.dom_intervals (UScalar.cast .Usize graph.total) starts.deref edges.deref =
-        ok (graph.dom_pre, graph.dom_last) ∧
-      starts.val.length = graph.total.val + 1 ∧
-      (edges.val.length < 2 ^ 32 → ∀ source target,
-        CsrSuccessor starts.deref edges.deref source target ↔ SegmentSuccessor f graph source target) := by
-  obtain ⟨starts, edges, rows, solved, contents, positions, records⟩ :=
-    production_dominator_input built
+private theorem csr_layout {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
+    {starts edges : alloc.vec.Vec Std.U32} {rows : List (List Std.U32)}
+    (built : opt.cfg.build_seg f = ok graph)
+    (contents : edges.val = rows.flatten)
+    (positions : starts.val.map UScalar.val = csrRowStarts 0 rows ++ [edges.val.length % 2 ^ 32])
+    (records : List.Forall₂ rowRecords rows
+      (functionRows graph.seg_start graph.ibase graph.iseg (UScalar.cast .U32 f.blocks.len) 0 f.blocks.val)) :
+    starts.val.length = graph.total.val + 1 ∧
+    (edges.val.length < 2 ^ 32 → ∀ source target,
+      CsrSuccessor starts.deref edges.deref source target ↔ SegmentSuccessor f graph source target) := by
   have total := (production_segments built).2.2.1
   rw [numberBlocks_total, Nat.zero_add] at total
   have specsLength := functionRows_size graph.seg_start graph.ibase graph.iseg
@@ -960,7 +985,7 @@ theorem production_segment_csr {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
   have boundaryLength := congrArg List.length positions
   simp only [List.length_map, List.length_append, List.length_singleton, csrRowStarts_size,
     rowLength] at boundaryLength
-  refine ⟨starts, edges, solved, boundaryLength, ?_⟩
+  refine ⟨boundaryLength, ?_⟩
   intro fits source target
   by_cases valid : source.val < graph.total.val
   · have rowIn : source.val < rows.length := by omega
@@ -985,6 +1010,39 @@ theorem production_segment_csr {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
     · rintro ⟨_, observed, _⟩
       rw [noRow] at observed
       cases observed
+
+/-- The actual CSR stores precisely the source segment successors when the
+flattened edge offsets fit the Rust U32 table. -/
+theorem production_segment_csr {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
+    (built : opt.cfg.build_seg f = ok graph) :
+    ∃ starts edges : alloc.vec.Vec Std.U32,
+      opt.cfg.dom_intervals (UScalar.cast .Usize graph.total) starts.deref edges.deref =
+        ok (graph.dom_pre, graph.dom_last) ∧
+      starts.val.length = graph.total.val + 1 ∧
+      (edges.val.length < 2 ^ 32 → ∀ source target,
+        CsrSuccessor starts.deref edges.deref source target ↔ SegmentSuccessor f graph source target) := by
+  obtain ⟨starts, edges, rows, solved, contents, positions, records⟩ :=
+    production_dominator_input built
+  exact ⟨starts, edges, solved, csr_layout built contents positions records⟩
+
+/-- The same production CSR correspondence, with the bound discharged
+on the edge buffer the graph constructor actually passed to the solver. -/
+theorem production_segment_csr_bounded {f : ssa.SsaFunction} {graph : opt.cfg.SegCfg}
+    (built : opt.cfg.build_seg f = ok graph) (bound : SegmentEdgesFit f graph) :
+    ∃ starts edges : alloc.vec.Vec Std.U32,
+      opt.cfg.dom_intervals (UScalar.cast .Usize graph.total) starts.deref edges.deref =
+        ok (graph.dom_pre, graph.dom_last) ∧
+      starts.val.length = graph.total.val + 1 ∧
+      (∀ source target,
+        CsrSuccessor starts.deref edges.deref source target ↔ SegmentSuccessor f graph source target) ∧
+      (∀ definition use,
+        graph.dominates (UScalar.cast .Usize definition) (UScalar.cast .Usize use) = ok true →
+        CsrDominates starts.deref edges.deref definition use) := by
+  obtain ⟨starts, edges, rows, solved, width, contents, positions, records⟩ :=
+    production_dominator_input_with_bound built
+  obtain ⟨sized, layout⟩ := csr_layout built contents positions records
+  exact ⟨starts, edges, solved, sized, layout (width bound),
+    fun _ _ checked => checked_solver_dominates solved sized checked⟩
 
 /-- Every path through the source segment layout from entry to the use
 visits the definition segment. -/
