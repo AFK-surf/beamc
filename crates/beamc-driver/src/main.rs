@@ -9,7 +9,9 @@ use beamc_driver::link::{
 };
 use beamc_driver::obj_elf::prune_executable_symbols;
 use beamc_driver::target::{host_target, BuildTarget};
-use beamc_driver::treeshake::{tree_shake_beams, TreeShakeConfig};
+use beamc_driver::treeshake::{
+    collect_app_search_dirs, resolve_keep_apps, tree_shake_beams, TreeShakeConfig,
+};
 use beamc_driver::{
     append_entry_glue_for_link, compile_beams_cas_timed_with_options,
     compile_beams_timed_with_options, decode_beam, entry_xentry_symbol, write_object, Timings,
@@ -19,17 +21,21 @@ const VERSION: &str = env!("BEAMC_VERSION");
 
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64|openbsd-x86_64|openbsd-aarch64] [-o out] \
 [--emit obj|exe] [--entry mod:fun[/1]] [--tree-shake|--no-tree-shake] [--keep-module mod[,...]]... \
-[--keep-boot file.boot]... [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
+[--keep-app app[,...]]... [--keep-boot file.boot]... [--no-opt] [--cache-dir DIR] [--runtime libbeamrt.a]... \
 [--link-extra file]... [--timings] [-V|--version] <module.beam>...
 
   --emit exe --entry mod:fun[/1]  standalone executable: runs mod:fun() (or mod:fun(Argv),
                                Argv = command-line arguments as strings) in the first process
   --tree-shake                 prune input .beam modules unreachable from roots (--entry /
-                               default main / --keep-module / --keep-boot + runtime hooks)
+                               default main / --keep-module / --keep-app / --keep-boot + hooks)
   --no-tree-shake              disable module tree-shaking (default)
   --keep-module PAT[,PAT...]   keep matching modules as tree-shake roots (exact name or
                                trailing `*` prefix wildcard, e.g. `rabbit_*`; implies
                                --tree-shake unless --no-tree-shake is given)
+  --keep-app APP[,APP...]      resolve `<app>.app` (and transitive `applications`,
+                               `included_applications`, `optional_applications`) from input
+                               directories and keep each `{mod, {AppMod, _}}` as a tree-shake
+                               root (implies --tree-shake unless --no-tree-shake is given)
   --keep-boot FILE             keep all modules referenced in an OTP `.boot` ETF script as
                                tree-shake roots (implies --tree-shake unless --no-tree-shake)
   --runtime PATH               use a specific runtime archive
@@ -82,6 +88,7 @@ fn main() {
     let mut entry: Option<(String, String, u16)> = None;
     let mut tree_shake: Option<bool> = None;
     let mut keep_modules: Vec<String> = Vec::new();
+    let mut keep_apps: Vec<String> = Vec::new();
     let mut keep_boots: Vec<PathBuf> = Vec::new();
     let mut use_oracle = true;
     let mut timings = Timings::from_env();
@@ -166,6 +173,15 @@ fn main() {
                 }
                 i += 2;
             }
+            "--keep-app" => {
+                for app in next().split(',') {
+                    let app = app.trim();
+                    if !app.is_empty() {
+                        keep_apps.push(app.to_string());
+                    }
+                }
+                i += 2;
+            }
             "--keep-boot" => {
                 keep_boots.push(PathBuf::from(next()));
                 i += 2;
@@ -239,13 +255,20 @@ fn main() {
     } else {
         None
     };
-    let do_tree_shake = tree_shake.unwrap_or(!keep_modules.is_empty() || !keep_boots.is_empty());
+    let do_tree_shake = tree_shake
+        .unwrap_or(!keep_modules.is_empty() || !keep_apps.is_empty() || !keep_boots.is_empty());
     if do_tree_shake {
         let mut roots = Vec::new();
         if let Some((m, _, _)) = &entry {
             roots.push(m.clone());
         } else if let Some((m, _)) = &default_entry {
             roots.push(m.clone());
+        }
+        if !keep_apps.is_empty() {
+            let search_dirs = collect_app_search_dirs(&inputs);
+            let app_roots = resolve_keep_apps(&keep_apps, &search_dirs)
+                .unwrap_or_else(|e| fail(format!("tree-shake error [{}]: {}", e.stage, e.message)));
+            roots.extend(app_roots);
         }
         let boot_etf: Vec<Vec<u8>> = keep_boots
             .iter()
@@ -255,7 +278,7 @@ fn main() {
             })
             .collect();
         if roots.is_empty() && keep_modules.is_empty() && boot_etf.is_empty() {
-            fail("--tree-shake requires --entry, a default main module (--emit exe), --keep-module, or --keep-boot");
+            fail("--tree-shake requires --entry, a default main module (--emit exe), --keep-module, --keep-app, or --keep-boot");
         }
         let report = tree_shake_beams(
             &slices,

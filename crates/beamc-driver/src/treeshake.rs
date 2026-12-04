@@ -22,6 +22,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use beamc_core::beam::etf::{decode_etf, EtfNode};
 use beamc_core::CompileError;
@@ -178,6 +179,712 @@ pub fn matches_keep_pattern(name: &str, pattern: &str) -> bool {
     } else {
         name == pattern
     }
+}
+
+/// Parsed metadata from an OTP `.app` resource file (`{application, Name, Props}.`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppSpec {
+    /// Application name atom from `{application, Name, _}`.
+    pub name: String,
+    /// Callback module from `{mod, {AppMod, StartArgs}}`, if present.
+    pub mod_module: Option<String>,
+    /// Required runtime dependency apps from `{applications, [...]}`.
+    pub applications: Vec<String>,
+    /// Required included apps from `{included_applications, [...]}`.
+    pub included_applications: Vec<String>,
+    /// Optional dependency apps from `{optional_applications, [...]}`.
+    pub optional_applications: Vec<String>,
+}
+
+/// Maximum container nesting depth accepted by the iterative `.app` term parser.
+const APP_PARSE_MAX_DEPTH: usize = 64;
+
+#[derive(Debug, PartialEq, Eq)]
+enum AppTok {
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    HashLBrace,
+    LBin,
+    RBin,
+    Comma,
+    Pipe,
+    FatArrow,
+    ColonEq,
+    Dot,
+    Atom(String),
+    Other,
+}
+
+fn lex_app_terms(src: &str, origin: &str) -> Result<Vec<AppTok>, CompileError> {
+    let err = |msg: String| CompileError::new("treeshake", format!("{origin}: {msg}"));
+    let bytes = src.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    let mut toks = Vec::new();
+
+    while i < len {
+        let b = bytes[i];
+        // Whitespace
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        // `%` line comment
+        if b == b'%' {
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // Multi-byte punctuation
+        if b == b'#' && i + 1 < len && bytes[i + 1] == b'{' {
+            toks.push(AppTok::HashLBrace);
+            i += 2;
+            continue;
+        }
+        if b == b'<' && i + 1 < len && bytes[i + 1] == b'<' {
+            toks.push(AppTok::LBin);
+            i += 2;
+            continue;
+        }
+        if b == b'>' && i + 1 < len && bytes[i + 1] == b'>' {
+            toks.push(AppTok::RBin);
+            i += 2;
+            continue;
+        }
+        if b == b'=' && i + 1 < len && bytes[i + 1] == b'>' {
+            toks.push(AppTok::FatArrow);
+            i += 2;
+            continue;
+        }
+        if b == b':' && i + 1 < len && bytes[i + 1] == b'=' {
+            toks.push(AppTok::ColonEq);
+            i += 2;
+            continue;
+        }
+        // Single-byte punctuation
+        match b {
+            b'{' => {
+                toks.push(AppTok::LBrace);
+                i += 1;
+                continue;
+            }
+            b'}' => {
+                toks.push(AppTok::RBrace);
+                i += 1;
+                continue;
+            }
+            b'[' => {
+                toks.push(AppTok::LBracket);
+                i += 1;
+                continue;
+            }
+            b']' => {
+                toks.push(AppTok::RBracket);
+                i += 1;
+                continue;
+            }
+            b',' => {
+                toks.push(AppTok::Comma);
+                i += 1;
+                continue;
+            }
+            b'|' => {
+                toks.push(AppTok::Pipe);
+                i += 1;
+                continue;
+            }
+            b'.' => {
+                toks.push(AppTok::Dot);
+                i += 1;
+                continue;
+            }
+            _ => {}
+        }
+        // Quoted atom `'...'`
+        if b == b'\'' {
+            i += 1;
+            let mut atom = String::new();
+            let mut closed = false;
+            while i < len {
+                let c = bytes[i];
+                if c == b'\'' {
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                if c == b'\\' {
+                    i += 1;
+                    if i >= len {
+                        return Err(err("unterminated escape in quoted atom".into()));
+                    }
+                    let (ch, next_i) = decode_erlang_escape(src, i)?;
+                    atom.push(ch);
+                    i = next_i;
+                } else {
+                    let ch = src[i..].chars().next().unwrap();
+                    atom.push(ch);
+                    i += ch.len_utf8();
+                }
+            }
+            if !closed {
+                return Err(err("unterminated quoted atom".into()));
+            }
+            toks.push(AppTok::Atom(atom));
+            continue;
+        }
+        // String literal `"..."`
+        if b == b'"' {
+            i += 1;
+            let mut closed = false;
+            while i < len {
+                let c = bytes[i];
+                if c == b'"' {
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                if c == b'\\' {
+                    i += 1;
+                    if i >= len {
+                        return Err(err("unterminated escape in string literal".into()));
+                    }
+                    let (_, next_i) = decode_erlang_escape(src, i)?;
+                    i = next_i;
+                } else {
+                    let ch = src[i..].chars().next().unwrap();
+                    i += ch.len_utf8();
+                }
+            }
+            if !closed {
+                return Err(err("unterminated string literal".into()));
+            }
+            toks.push(AppTok::Other);
+            continue;
+        }
+        // Character literal `$c` or `$\escape`
+        if b == b'$' {
+            i += 1;
+            if i >= len {
+                return Err(err("unterminated character literal".into()));
+            }
+            if bytes[i] == b'\\' {
+                i += 1;
+                if i >= len {
+                    return Err(err("unterminated character escape".into()));
+                }
+                let (_, next_i) = decode_erlang_escape(src, i)?;
+                i = next_i;
+            } else {
+                let ch = src[i..].chars().next().unwrap();
+                i += ch.len_utf8();
+            }
+            toks.push(AppTok::Other);
+            continue;
+        }
+        // Unquoted atom `[a-z][a-zA-Z0-9_@]*`
+        if b.is_ascii_lowercase() {
+            let start = i;
+            i += 1;
+            while i < len
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'@')
+            {
+                i += 1;
+            }
+            toks.push(AppTok::Atom(src[start..i].to_string()));
+            continue;
+        }
+        // Number (integer, signed integer, float, or `base#digits`)
+        if b.is_ascii_digit()
+            || ((b == b'-' || b == b'+') && i + 1 < len && bytes[i + 1].is_ascii_digit())
+        {
+            if b == b'-' || b == b'+' {
+                i += 1;
+            }
+            while i < len && (bytes[i].is_ascii_digit() || bytes[i] == b'_') {
+                i += 1;
+            }
+            if i < len && bytes[i] == b'#' {
+                i += 1;
+                while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+            } else {
+                if i + 1 < len && bytes[i] == b'.' && bytes[i + 1].is_ascii_digit() {
+                    i += 1;
+                    while i < len && (bytes[i].is_ascii_digit() || bytes[i] == b'_') {
+                        i += 1;
+                    }
+                }
+                if i < len && (bytes[i] == b'e' || bytes[i] == b'E') {
+                    i += 1;
+                    if i < len && (bytes[i] == b'+' || bytes[i] == b'-') {
+                        i += 1;
+                    }
+                    while i < len && (bytes[i].is_ascii_digit() || bytes[i] == b'_') {
+                        i += 1;
+                    }
+                }
+            }
+            toks.push(AppTok::Other);
+            continue;
+        }
+        // Other tokens that may appear inside `{env, ...}` (e.g. `:`, `/`, `-`, `+`, `*`,
+        // variables/identifiers starting with uppercase or `_`, `=`, etc.)
+        if b.is_ascii_uppercase() || b == b'_' {
+            i += 1;
+            while i < len
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'@')
+            {
+                i += 1;
+            }
+            toks.push(AppTok::Other);
+            continue;
+        }
+        // Fallback single punctuation inside env expressions (e.g. `:` or `/` in bitstring
+        // specifiers like `<<"abc"/utf8>>`, `-`, `+`, etc.)
+        i += 1;
+        toks.push(AppTok::Other);
+    }
+
+    Ok(toks)
+}
+
+fn decode_erlang_escape(src: &str, i: usize) -> Result<(char, usize), CompileError> {
+    let bytes = src.as_bytes();
+    let b = bytes[i];
+    match b {
+        b'b' => Ok(('\u{0008}', i + 1)),
+        b'd' => Ok(('\u{007f}', i + 1)),
+        b'e' => Ok(('\u{001b}', i + 1)),
+        b'f' => Ok(('\u{000c}', i + 1)),
+        b'n' => Ok(('\n', i + 1)),
+        b'r' => Ok(('\r', i + 1)),
+        b's' => Ok((' ', i + 1)),
+        b't' => Ok(('\t', i + 1)),
+        b'v' => Ok(('\u{000b}', i + 1)),
+        b'^' => match src.get(i + 1..).and_then(|s| s.chars().next()) {
+            Some(ch) if ch.is_ascii() => Ok((((ch as u8) & 0x1f) as char, i + 2)),
+            Some(_) => Err(CompileError::new(
+                "treeshake",
+                "invalid non-ASCII \\^ escape in .app file".into(),
+            )),
+            None => Err(CompileError::new(
+                "treeshake",
+                "truncated \\^ escape in .app file".into(),
+            )),
+        },
+        b'x' => {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                let start = i + 2;
+                let mut end = start;
+                while end < bytes.len() && bytes[end] != b'}' {
+                    end += 1;
+                }
+                if end >= bytes.len() {
+                    return Err(CompileError::new(
+                        "treeshake",
+                        "unterminated \\x{...} escape in .app file".into(),
+                    ));
+                }
+                let hex = src.get(start..end).ok_or_else(|| {
+                    CompileError::new("treeshake", "invalid \\x{...} escape in .app file".into())
+                })?;
+                let val = u32::from_str_radix(hex, 16).map_err(|_| {
+                    CompileError::new("treeshake", "invalid hex escape in .app file".into())
+                })?;
+                let ch = char::from_u32(val).ok_or_else(|| {
+                    CompileError::new("treeshake", "invalid Unicode scalar in .app file".into())
+                })?;
+                Ok((ch, end + 1))
+            } else if let Some(hex) = src.get(i + 1..i + 3) {
+                let val = u32::from_str_radix(hex, 16).map_err(|_| {
+                    CompileError::new("treeshake", "invalid \\xHH escape in .app file".into())
+                })?;
+                Ok((char::from_u32(val).unwrap_or('\u{fffd}'), i + 3))
+            } else {
+                Err(CompileError::new(
+                    "treeshake",
+                    "truncated or invalid \\x escape in .app file".into(),
+                ))
+            }
+        }
+        b'0'..=b'7' => {
+            let mut val = (b - b'0') as u32;
+            let mut j = i + 1;
+            let mut digits = 1;
+            while digits < 3 && j < bytes.len() && (b'0'..=b'7').contains(&bytes[j]) {
+                val = val * 8 + (bytes[j] - b'0') as u32;
+                j += 1;
+                digits += 1;
+            }
+            Ok((char::from_u32(val).unwrap_or('\u{fffd}'), j))
+        }
+        _ => {
+            let ch = src[i..].chars().next().unwrap();
+            Ok((ch, i + ch.len_utf8()))
+        }
+    }
+}
+
+enum AppNode {
+    Atom(String),
+    Tuple(Vec<usize>),
+    List(Vec<usize>),
+    Other,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ContainerKind {
+    Tuple,
+    List,
+    Map,
+    Bitstring,
+}
+
+struct ContainerFrame {
+    kind: ContainerKind,
+    items: Vec<usize>,
+}
+
+/// Parse an OTP `.app` resource file (`{application, AppName, Props}.`) into an [`AppSpec`].
+///
+/// Uses an explicit stack and flat node arena (no recursion) with bounded nesting depth.
+/// Only extracts `{mod, {AppMod, _}}`, `applications`, `included_applications`, and
+/// `optional_applications`; `{modules, [...]}` is intentionally ignored so unreachable
+/// internal modules can still be pruned by tree-shaking.
+pub fn parse_app_file(src: &str, origin: &str) -> Result<AppSpec, CompileError> {
+    let err = |msg: String| CompileError::new("treeshake", format!("{origin}: {msg}"));
+    let toks = lex_app_terms(src, origin)?;
+    let mut nodes: Vec<AppNode> = Vec::new();
+    let mut stack: Vec<ContainerFrame> = Vec::new();
+    let mut root: Option<usize> = None;
+
+    let push_node = |node: AppNode,
+                     nodes: &mut Vec<AppNode>,
+                     stack: &mut [ContainerFrame],
+                     root: &mut Option<usize>|
+     -> Result<(), CompileError> {
+        let id = nodes.len();
+        nodes.push(node);
+        if let Some(top) = stack.last_mut() {
+            top.items.push(id);
+        } else if root.is_none() {
+            *root = Some(id);
+        } else {
+            return Err(err("unexpected extra term at top level".into()));
+        }
+        Ok(())
+    };
+
+    for tok in toks {
+        match tok {
+            AppTok::LBrace => {
+                if stack.len() >= APP_PARSE_MAX_DEPTH {
+                    return Err(err(format!(
+                        "term nesting exceeds maximum depth ({APP_PARSE_MAX_DEPTH})"
+                    )));
+                }
+                stack.push(ContainerFrame {
+                    kind: ContainerKind::Tuple,
+                    items: Vec::new(),
+                });
+            }
+            AppTok::LBracket => {
+                if stack.len() >= APP_PARSE_MAX_DEPTH {
+                    return Err(err(format!(
+                        "term nesting exceeds maximum depth ({APP_PARSE_MAX_DEPTH})"
+                    )));
+                }
+                stack.push(ContainerFrame {
+                    kind: ContainerKind::List,
+                    items: Vec::new(),
+                });
+            }
+            AppTok::HashLBrace => {
+                if stack.len() >= APP_PARSE_MAX_DEPTH {
+                    return Err(err(format!(
+                        "term nesting exceeds maximum depth ({APP_PARSE_MAX_DEPTH})"
+                    )));
+                }
+                stack.push(ContainerFrame {
+                    kind: ContainerKind::Map,
+                    items: Vec::new(),
+                });
+            }
+            AppTok::LBin => {
+                if stack.len() >= APP_PARSE_MAX_DEPTH {
+                    return Err(err(format!(
+                        "term nesting exceeds maximum depth ({APP_PARSE_MAX_DEPTH})"
+                    )));
+                }
+                stack.push(ContainerFrame {
+                    kind: ContainerKind::Bitstring,
+                    items: Vec::new(),
+                });
+            }
+            AppTok::RBrace => {
+                let frame = stack
+                    .pop()
+                    .ok_or_else(|| err("unexpected '}'".into()))?;
+                let node = match frame.kind {
+                    ContainerKind::Tuple => AppNode::Tuple(frame.items),
+                    ContainerKind::Map => AppNode::Other,
+                    _ => return Err(err("mismatched '}'".into())),
+                };
+                push_node(node, &mut nodes, &mut stack, &mut root)?;
+            }
+            AppTok::RBracket => {
+                let frame = stack
+                    .pop()
+                    .ok_or_else(|| err("unexpected ']'".into()))?;
+                if frame.kind != ContainerKind::List {
+                    return Err(err("mismatched ']'".into()));
+                }
+                push_node(AppNode::List(frame.items), &mut nodes, &mut stack, &mut root)?;
+            }
+            AppTok::RBin => {
+                let frame = stack
+                    .pop()
+                    .ok_or_else(|| err("unexpected '>>'".into()))?;
+                if frame.kind != ContainerKind::Bitstring {
+                    return Err(err("mismatched '>>'".into()));
+                }
+                push_node(AppNode::Other, &mut nodes, &mut stack, &mut root)?;
+            }
+            AppTok::Atom(s) => {
+                push_node(AppNode::Atom(s), &mut nodes, &mut stack, &mut root)?;
+            }
+            AppTok::Other => {
+                push_node(AppNode::Other, &mut nodes, &mut stack, &mut root)?;
+            }
+            AppTok::Comma | AppTok::Pipe | AppTok::FatArrow | AppTok::ColonEq => {}
+            AppTok::Dot => {
+                if stack.is_empty() && root.is_some() {
+                    break;
+                }
+            }
+        }
+    }
+
+    if !stack.is_empty() {
+        return Err(err("unclosed container in .app file".into()));
+    }
+    let root_id = root.ok_or_else(|| err("empty .app file".into()))?;
+    let AppNode::Tuple(ref top) = nodes[root_id] else {
+        return Err(err("expected {application, Name, Props} tuple".into()));
+    };
+    if top.len() != 3 {
+        return Err(err("expected 3-tuple {application, Name, Props}".into()));
+    }
+    match &nodes[top[0]] {
+        AppNode::Atom(tag) if tag == "application" => {}
+        _ => return Err(err("expected 'application' tag in root tuple".into())),
+    }
+    let AppNode::Atom(ref app_name) = nodes[top[1]] else {
+        return Err(err("expected application name atom".into()));
+    };
+    let AppNode::List(ref props) = nodes[top[2]] else {
+        return Err(err("expected proplist as 3rd element of {application, Name, Props}".into()));
+    };
+
+    let mut spec = AppSpec {
+        name: app_name.clone(),
+        ..Default::default()
+    };
+
+    let collect_atom_list = |node_id: usize, out: &mut Vec<String>| {
+        if let AppNode::List(ref items) = nodes[node_id] {
+            for &item_id in items {
+                if let AppNode::Atom(ref a) = nodes[item_id] {
+                    if !a.is_empty() {
+                        out.push(a.clone());
+                    }
+                }
+            }
+        }
+    };
+
+    for &prop_id in props {
+        let AppNode::Tuple(ref pair) = nodes[prop_id] else {
+            continue;
+        };
+        if pair.len() != 2 {
+            continue;
+        }
+        let AppNode::Atom(ref key) = nodes[pair[0]] else {
+            continue;
+        };
+        match key.as_str() {
+            "mod" => {
+                if let AppNode::Tuple(ref mod_tuple) = nodes[pair[1]] {
+                    if mod_tuple.len() == 2 {
+                        if let AppNode::Atom(ref app_mod) = nodes[mod_tuple[0]] {
+                            if !app_mod.is_empty() {
+                                spec.mod_module = Some(app_mod.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            "applications" => collect_atom_list(pair[1], &mut spec.applications),
+            "included_applications" => collect_atom_list(pair[1], &mut spec.included_applications),
+            "optional_applications" => collect_atom_list(pair[1], &mut spec.optional_applications),
+            _ => {}
+        }
+    }
+
+    Ok(spec)
+}
+
+/// Collect unique directories to search for `<app>.app` files from the input `.beam` paths.
+///
+/// Includes each input file's parent directory (typically `ebin/`) and, if a parent directory
+/// is not named `ebin` and contains an `ebin/` subdirectory, that subdirectory as well.
+pub fn collect_app_search_dirs(beam_inputs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut dirs = Vec::new();
+    for input in beam_inputs {
+        let parent = input
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        if seen.insert(parent.to_path_buf()) {
+            dirs.push(parent.to_path_buf());
+        }
+        if parent.file_name().and_then(|n| n.to_str()) != Some("ebin") {
+            let ebin = parent.join("ebin");
+            if ebin.is_dir() && seen.insert(ebin.clone()) {
+                dirs.push(ebin);
+            }
+        }
+    }
+    dirs
+}
+
+fn find_app_file(app: &str, search_dirs: &[PathBuf], allow_direct_path: bool) -> Option<PathBuf> {
+    if allow_direct_path {
+        let as_path = Path::new(app);
+        if (app.ends_with(".app") || app.contains(std::path::MAIN_SEPARATOR)) && as_path.is_file() {
+            return Some(as_path.to_path_buf());
+        }
+    }
+    let filename = format!("{app}.app");
+    for dir in search_dirs {
+        let cand = dir.join(&filename);
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+/// Resolve `--keep-app` names transitively across `applications`, `included_applications`,
+/// and `optional_applications`, returning the deduplicated `{mod, {AppMod, _}}` root modules.
+///
+/// - Missing `.app` files for explicitly requested apps, non-optional `applications`, or
+///   `included_applications` return an error.
+/// - Per OTP `app(4)` / Mix `optional: true`, optional dependencies listed in
+///   `optional_applications` (even when also listed in `applications`) are skipped tolerantly
+///   when their `.app` file is absent.
+/// - `{modules, [...]}` entries are intentionally NOT added as roots so unreachable internal
+///   modules of an application remain eligible for tree-shaking.
+pub fn resolve_keep_apps(
+    app_names: &[String],
+    search_dirs: &[PathBuf],
+) -> Result<Vec<String>, CompileError> {
+    let mut extra_dirs: Vec<PathBuf> = search_dirs.to_vec();
+    let mut queue: VecDeque<(String, bool, bool)> = VecDeque::new();
+    for raw in app_names {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let path = Path::new(trimmed);
+        if (trimmed.ends_with(".app") || trimmed.contains(std::path::MAIN_SEPARATOR))
+            && path.is_file()
+        {
+            if let Some(parent) = path.parent() {
+                if !parent.as_os_str().is_empty() && !extra_dirs.iter().any(|d| d == parent) {
+                    extra_dirs.push(parent.to_path_buf());
+                }
+            }
+        }
+        queue.push_back((trimmed.to_string(), true, true));
+    }
+
+    let mut loaded: HashSet<String> = HashSet::new();
+    let mut seen_root_mods: HashSet<String> = HashSet::new();
+    let mut root_mods: Vec<String> = Vec::new();
+
+    while let Some((app, required, allow_direct_path)) = queue.pop_front() {
+        // Normalize key for cycle detection (strip `.app` path suffix if a direct path was given).
+        let app_key = if allow_direct_path
+            && (app.ends_with(".app") || app.contains(std::path::MAIN_SEPARATOR))
+        {
+            Path::new(&app)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&app)
+                .to_string()
+        } else {
+            app.clone()
+        };
+        if loaded.contains(&app_key) {
+            continue;
+        }
+        let Some(app_path) = find_app_file(&app, &extra_dirs, allow_direct_path) else {
+            if required {
+                return Err(CompileError::new(
+                    "treeshake",
+                    format!(
+                        "--keep-app: could not find '{app}.app' in {} input search dir(s)",
+                        extra_dirs.len()
+                    ),
+                ));
+            }
+            continue;
+        };
+        loaded.insert(app_key);
+
+        let raw_bytes = std::fs::read(&app_path).map_err(|e| {
+            CompileError::new(
+                "treeshake",
+                format!("failed to read {}: {e}", app_path.display()),
+            )
+        })?;
+        // Older Erlang/OTP `.app` files may contain Latin-1 bytes in description/comments.
+        let content = String::from_utf8_lossy(&raw_bytes);
+        let spec = parse_app_file(&content, &app_path.display().to_string())?;
+        if !spec.name.is_empty() {
+            loaded.insert(spec.name.clone());
+        }
+        if let Some(mod_name) = spec.mod_module {
+            if seen_root_mods.insert(mod_name.clone()) {
+                root_mods.push(mod_name);
+            }
+        }
+        for dep in &spec.applications {
+            let dep_required = !spec.optional_applications.contains(dep);
+            if !loaded.contains(dep) {
+                queue.push_back((dep.clone(), dep_required, false));
+            }
+        }
+        for dep in &spec.included_applications {
+            if !loaded.contains(dep) {
+                queue.push_back((dep.clone(), true, false));
+            }
+        }
+        for opt_dep in &spec.optional_applications {
+            if !loaded.contains(opt_dep) {
+                queue.push_back((opt_dep.clone(), false, false));
+            }
+        }
+    }
+
+    Ok(root_mods)
 }
 
 /// Compute the conservative closed-world reachable subset of `raw_beams`.
@@ -525,5 +1232,158 @@ mod tests {
         assert!(extract_boot_atoms(&[131, 80, 0, 0]).is_err());
         let ok = extract_boot_atoms(&etf_atom("kernel")).unwrap();
         assert!(ok.contains("kernel"));
+    }
+
+    #[test]
+    fn parse_app_file_handles_comments_quoted_atoms_maps_bitstrings_and_ignores_modules_list() {
+        let src = r#"
+%% Leading comment with {fake, tuple} and 'unclosed quote
+{application, 'my-app',
+  [{description, "App with \"escaped\" quotes and % not a comment"},
+   {vsn, "1.2.3"},
+   % Quoted Elixir-style module atom + char literals + maps + bitstrings in env
+   {mod, {'Elixir.MyApp.Application', [{flag, $'}, {bin, <<"hi"/utf8>>}, {cfg, #{k => 16#FF}}]}},
+   {modules, ['Elixir.MyApp.Application', unused_internal_1, unused_internal_2]},
+   {registered, [my_sup]},
+   {applications, [kernel, stdlib, 'dep-a']},
+   {included_applications, [inc_app]},
+   {optional_applications, [opt_missing, opt_present]},
+   {env, [{timeout, 5_000}, {neg, -42}, {pi, 3.14e-1}]}]}.
+"#;
+        let spec = parse_app_file(src, "my-app.app").unwrap();
+        assert_eq!(spec.name, "my-app");
+        assert_eq!(
+            spec.mod_module.as_deref(),
+            Some("Elixir.MyApp.Application")
+        );
+        assert_eq!(spec.applications, vec!["kernel", "stdlib", "dep-a"]);
+        assert_eq!(spec.included_applications, vec!["inc_app"]);
+        assert_eq!(spec.optional_applications, vec!["opt_missing", "opt_present"]);
+    }
+
+    #[test]
+    fn parse_app_file_rejects_excessive_nesting_without_stack_overflow() {
+        let depth = APP_PARSE_MAX_DEPTH + 4;
+        let mut src = String::new();
+        for _ in 0..depth {
+            src.push('[');
+        }
+        src.push_str("ok");
+        for _ in 0..depth {
+            src.push(']');
+        }
+        src.push('.');
+        let err = parse_app_file(&src, "deep.app").unwrap_err();
+        assert!(err.message.contains("maximum depth"), "unexpected: {}", err.message);
+    }
+
+    #[test]
+    fn resolve_keep_apps_transitive_cycles_optional_and_missing_required() {
+        let dir = std::env::temp_dir().join(format!(
+            "beamc_treeshake_keep_app_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ebin_a = dir.join("app_a/ebin");
+        let ebin_b = dir.join("app_b/ebin");
+        std::fs::create_dir_all(&ebin_a).unwrap();
+        std::fs::create_dir_all(&ebin_b).unwrap();
+
+        // app_a -> app_b (required), inc_c (included), opt_d (present optional), opt_missing (absent optional)
+        // app_b -> app_a (cycle!), lib_only (no {mod, ...})
+        std::fs::write(
+            ebin_a.join("app_a.app"),
+            r#"{application, app_a, [
+                {mod, {app_a_mod, []}},
+                {modules, [app_a_mod, app_a_dead]},
+                {applications, [app_b]},
+                {included_applications, [inc_c]},
+                {optional_applications, [opt_d, opt_missing]}
+            ]}."#,
+        )
+        .unwrap();
+        std::fs::write(
+            ebin_b.join("app_b.app"),
+            r#"{application, app_b, [
+                {mod, {app_b_mod, []}},
+                {applications, [app_a, lib_only]}
+            ]}."#,
+        )
+        .unwrap();
+        std::fs::write(
+            ebin_b.join("inc_c.app"),
+            r#"{application, inc_c, [{mod, {inc_c_mod, []}}]}."#,
+        )
+        .unwrap();
+        std::fs::write(
+            ebin_b.join("opt_d.app"),
+            r#"{application, opt_d, [{mod, {opt_d_mod, []}}]}."#,
+        )
+        .unwrap();
+        std::fs::write(
+            ebin_b.join("lib_only.app"),
+            r#"{application, lib_only, [{modules, [lib_helper]}]}."#,
+        )
+        .unwrap();
+
+        let search_dirs = collect_app_search_dirs(&[
+            ebin_a.join("app_a_mod.beam"),
+            ebin_b.join("app_b_mod.beam"),
+        ]);
+        let mods = resolve_keep_apps(&["app_a".into()], &search_dirs).unwrap();
+        assert_eq!(mods, vec!["app_a_mod", "app_b_mod", "inc_c_mod", "opt_d_mod"]);
+
+        // Verify `{modules, [app_a_mod, app_a_dead]}` does NOT keep `app_a_dead`!
+        let b_a = make_beam("app_a_mod", &["app_a_live"], &[], None);
+        let b_a_live = make_beam("app_a_live", &[], &[], None);
+        let b_a_dead = make_beam("app_a_dead", &[], &[], None);
+        let b_b = make_beam("app_b_mod", &[], &[], None);
+        let b_c = make_beam("inc_c_mod", &[], &[], None);
+        let b_d = make_beam("opt_d_mod", &[], &[], None);
+        let b_lib = make_beam("lib_helper", &[], &[], None);
+        let inputs: Vec<&[u8]> = vec![&b_a, &b_a_live, &b_a_dead, &b_b, &b_c, &b_d, &b_lib];
+        let rep = tree_shake_beams(
+            &inputs,
+            &TreeShakeConfig {
+                roots: mods,
+                include_runtime_hooks: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(rep.kept_modules, 5);
+        assert_eq!(rep.pruned_names, vec!["app_a_dead", "lib_helper"]);
+
+        // Missing required app must return a clear error.
+        let err = resolve_keep_apps(&["no_such_app".into()], &search_dirs).unwrap_err();
+        assert!(
+            err.message.contains("no_such_app.app"),
+            "unexpected error: {}",
+            err.message
+        );
+
+        // OTP app(4) / Mix `optional: true`: an optional dep listed in BOTH `applications`
+        // and `optional_applications` whose `.app` is absent must be skipped without error,
+        // and Latin-1 bytes in description/comments must not fail `.app` loading.
+        let mut latin1_app =
+            b"{application, mix_opt_app, [{description, \"Caf\xe9\"}, {mod, {mix_opt_mod, []}}, {applications, [app_b, castore]}, {optional_applications, [castore]}]}."
+                .to_vec();
+        latin1_app.push(b'\n');
+        std::fs::write(ebin_a.join("mix_opt_app.app"), &latin1_app).unwrap();
+        let mix_mods = resolve_keep_apps(&["mix_opt_app".into()], &search_dirs).unwrap();
+        assert_eq!(mix_mods, vec!["mix_opt_mod", "app_b_mod", "app_a_mod", "inc_c_mod", "opt_d_mod"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_app_file_malformed_utf8_escapes_return_error_without_panic() {
+        for bad in [
+            "{application, a, [{description, \"\\^é\"}]}.",
+            "{application, a, [{description, \"\\xé\"}]}.",
+            "{application, a, [{description, \"\\x1é\"}]}.",
+        ] {
+            assert!(parse_app_file(bad, "bad.app").is_err(), "expected error for {bad}");
+        }
     }
 }
