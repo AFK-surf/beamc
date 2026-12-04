@@ -1,6 +1,6 @@
 //! Inlining, Dual ABI and SROA planner (heuristics only; core re-validates everything).
 
-use beamc_core::opt::{callgraph, cfg, inline, ir, sroa};
+use beamc_core::opt::{callgraph, cfg, facts, inline, ir, sroa};
 use beamc_core::ssa::{BlockId, CallConv, CmpOp, PrimOp, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
 use beamc_core::witness::{FuncTypeWitness, InlineSitePlan, SroaReturnPlan};
 
@@ -10,6 +10,13 @@ use crate::type_infer::Inference;
 pub const INLINE_SMALL: usize = 24;
 /// Larger callees are inlined only at hot sites (inside loops) or when single-caller.
 pub const INLINE_HOT: usize = 64;
+
+/// Below this size a second body is cheap enough to keep integer specialization.
+const DUAL_ABI_SMALL: usize = 32;
+/// Integer unboxing alone cannot justify a second large body. Allow enough
+/// room for loop-heavy workers while bounding the cost of large state machines.
+const DUAL_ABI_COPY_INSTRUCTIONS: usize = 512;
+const DUAL_ABI_COPY_BLOCKS: usize = 96;
 
 pub fn inline_sites(p: &SsaProgram, inf: &Inference) -> Vec<InlineSitePlan> {
     let rec = callgraph::recursive_set(p);
@@ -197,10 +204,70 @@ pub fn dual_abi(p: &SsaProgram, inf: &Inference, sroa_planned: &[SroaReturnPlan]
         }
     }
     // Every function is planned on its own (Track 9B: on all cores, in function order).
-    crate::parallel::par_map_n(p.functions.len(), |fi| dual_abi_one(p, inf, &planned, fi))
-        .into_iter()
-        .flatten()
+    let candidates = crate::parallel::par_map_n(p.functions.len(), |fi| {
+        let candidate = dual_abi_one(p, inf, &planned, fi)?;
+        let f = &p.functions[fi];
+        let oversized = f.blocks.len() > DUAL_ABI_COPY_BLOCKS
+            || ir::instr_count(f) > DUAL_ABI_COPY_INSTRUCTIONS;
+        // A known small integer input doesn't require a generic fallback.
+        let needs_fallback = || f.blocks[0].params.iter().zip(&candidate.param_types)
+            .any(|(&param, &ty)| ty == ValType::I64 && facts::int_range(inf.fact(fi, param)).is_none());
+        if oversized && !has_float_abi(&candidate) && needs_fallback() {
+            return None;
+        }
+        Some(candidate)
+    });
+    if candidates.iter().all(Option::is_none) {
+        return Vec::new();
+    }
+    let recursive = callgraph::recursive_set(p);
+    let mut profitable = crate::parallel::par_map_n(candidates.len(), |fi| {
+        let Some(candidate) = &candidates[fi] else { return false };
+        let f = &p.functions[fi];
+        // Float boxing can allocate. Integer boxing is a short bit operation, so
+        // large acyclic bodies need a direct call that can use the unboxed ABI.
+        has_float_abi(candidate)
+            || ir::instr_count(f) <= DUAL_ABI_SMALL
+            || recursive.contains(fi)
+            || !cfg::natural_loops(f, &cfg::build(f)).headers.is_empty()
+    });
+    for (caller, f) in p.functions.iter().enumerate() {
+        for (b, block) in f.blocks.iter().enumerate() {
+            if !inf.exec[caller][b] {
+                continue;
+            }
+            let mut consider = |callee: usize, args: &[ValId], tail: bool| {
+                if profitable[callee] {
+                    return;
+                }
+                let Some(candidate) = &candidates[callee] else { return };
+                let target = &p.functions[callee];
+                if tail && f.ret_types != candidate.ret_types {
+                    return;
+                }
+                profitable[callee] = args.iter().zip(&target.param_types).zip(&candidate.param_types)
+                    .all(|((&arg, &original), &specialized)| {
+                        original != ValType::Term || specialized != ValType::I64
+                            || facts::int_range(inf.fact(caller, arg)).is_some()
+                    });
+            };
+            for ins in &block.instrs {
+                if let SsaInstr::CallDirect { callee, args, .. } = ins {
+                    consider(callee.0 as usize, args, false);
+                }
+            }
+            if let SsaTerm::TailCallDirect { callee, args } = &block.term {
+                consider(callee.0 as usize, args, true);
+            }
+        }
+    }
+    candidates.into_iter().zip(profitable)
+        .filter_map(|(candidate, keep)| if keep { candidate } else { None })
         .collect()
+}
+
+fn has_float_abi(candidate: &FuncTypeWitness) -> bool {
+    candidate.param_types.contains(&ValType::F64) || candidate.ret_types.contains(&ValType::F64)
 }
 
 fn dual_abi_one(p: &SsaProgram, inf: &Inference, sroa_planned: &[bool], fi: usize) -> Option<FuncTypeWitness> {
