@@ -38,7 +38,7 @@ macro_rules! native_thunks {
 macro_rules! native_thunk_ids {
     ($grow:ident => $grow_name:ident; $($rt:ident => $name:ident, $module:ident::$helper:ident;)*
         @native $($native:ident => $native_name:ident, $native_module:ident::$native_helper:ident;)*) => {
-        #[derive(Clone, Copy)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
         pub(crate) enum NativeThunk {
             $grow,
             $($rt,)*
@@ -46,9 +46,15 @@ macro_rules! native_thunk_ids {
         }
 
         impl NativeThunk {
+            const ALL: &'static [Self] =
+                &[Self::$grow, $(Self::$rt,)* $(Self::$native,)*];
             const SYMBOLS: &'static [&'static str] =
                 &[stringify!($grow_name), $(stringify!($name),)* $(stringify!($native_name),)*];
             const FIRST_FUNC_ID: u32 = u32::MAX - (Self::SYMBOLS.len() as u32 - 1);
+
+            pub(crate) fn from_index(idx: u8) -> Option<Self> {
+                Self::ALL.get(idx as usize).copied()
+            }
 
             pub(crate) fn from_rt(sym: crate::mach::RtSym) -> Self {
                 match sym {

@@ -791,12 +791,7 @@ fn encode_function(
                 emit_primitive_id(e, &mut p.prim_fixups, dst, local);
                 1
             } else {
-                let consumed = copies.emit(e, &mut st.sp_pcs, ops, i);
-                if consumed == 0 {
-                    copies.emit_cold_setup(e, &mut p.prim_fixups, &mut st.sp_pcs, &ops[i..])
-                } else {
-                    consumed
-                }
+                copies.emit(e, &mut p.prim_fixups, &mut st.sp_pcs, ops, i)
             }
         }
     );
