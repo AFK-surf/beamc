@@ -13,9 +13,9 @@
 //! * [`api`] — every `enif_*` symbol of `erl_nif_api_funcs.h` exported with
 //!   `#[no_mangle] extern "C"`, resolvable by `dlopen`ed libraries.
 //!
-//! Executables must export the `enif_*` symbols dynamically
-//! (`-Wl,--export-dynamic-symbol=enif_*` on GNU ld / lld, `-Wl,-export_dynamic`
-//! on Apple ld) — see `.cargo/config.toml` and `beamc-driver`.
+//! Executables that load NIFs must export the `enif_*` symbols dynamically
+//! (`-Wl,--export-dynamic-symbol=enif_*` on ELF, `-Wl,-exported_symbol,_enif_*`
+//! on Apple ld). The standalone driver sets these flags for NIF-capable programs.
 
 pub mod api;
 pub mod atom;
@@ -473,13 +473,12 @@ fn load_static(
 /// invokes them before loading the kernel; beamrt owns the equivalent Rust
 /// resources and only installs libraries for modules linked in the program.
 pub(crate) fn load_preloaded() -> Result<(), NifLoadError> {
-    for (module, entry) in [
-        ("prim_file", crate::prim_file::entry()),
-        ("prim_buffer", crate::prim_buffer::entry()),
-        ("zlib", crate::zlib::entry()),
-    ] {
-        if atom::lookup(module).is_some_and(crate::program::has_module) {
-            load_static(module, entry, heap::NIL)?;
+    for family in crate::bif::linked_bif_families() {
+        let Some(entry) = family.preloaded_nif else {
+            continue;
+        };
+        if atom::lookup(family.module).is_some_and(crate::program::has_module) {
+            load_static(family.module, entry(), heap::NIL)?;
         }
     }
     Ok(())

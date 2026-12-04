@@ -2838,27 +2838,29 @@ pub struct BifEntry {
     pub f: BifFn,
 }
 
-/// The BIFs of one module that an executable links only when its program can call them
+/// The BIFs and preloaded NIF that an executable links only when its program can call them
 /// (`beamc_core::abi_names::bif_family`). The registry is [`BIFS`] followed by the linked
 /// families, in link order.
 pub struct BifFamily {
     pub module: &'static str,
     pub entries: &'static [BifEntry],
+    pub(crate) preloaded_nif: Option<fn() -> &'static crate::nif::ffi::ErlNifEntry>,
 }
 
 macro_rules! bif_family {
-    ($symbol:literal, $family:ident, $module:literal, $( $name:literal / $arity:literal => $f:path ),+ $(,)?) => {
+    ($symbol:literal, $family:ident, $module:literal, $preloaded:expr; $( $name:literal / $arity:literal => $f:path ),* $(,)?) => {
         #[export_name = $symbol]
         pub static $family: BifFamily = BifFamily {
             module: $module,
+            preloaded_nif: $preloaded,
             entries: &[
-                $( BifEntry { module: $module, name: $name, arity: $arity, family: false, f: $f }, )+
+                $( BifEntry { module: $module, name: $name, arity: $arity, family: false, f: $f }, )*
             ],
         };
     };
 }
 
-bif_family!("beamrt_bif_family_ets", ETS_FAMILY, "ets",
+bif_family!("beamrt_bif_family_ets", ETS_FAMILY, "ets", None;
     "new"/2 => crate::bif_ext::ets_new,
     "insert"/2 => crate::bif_ext::ets_insert,
     "insert_new"/2 => crate::bif_ext::ets_insert_new,
@@ -2916,28 +2918,50 @@ bif_family!("beamrt_bif_family_ets", ETS_FAMILY, "ets",
     "safe_fixtable"/2 => crate::bif_ext::ets_safe_fixtable,
 );
 
-bif_family!("beamrt_bif_family_prim_file", PRIM_FILE_FAMILY, "prim_file",
+bif_family!("beamrt_bif_family_prim_file", PRIM_FILE_FAMILY, "prim_file", Some(crate::prim_file::entry);
     "internal_name2native"/1 => crate::prim_file::name_to_native,
     "internal_native2name"/1 => crate::prim_file::native_to_name,
     "internal_normalize_utf8"/1 => crate::prim_file::normalize_utf8,
     "is_translatable"/1 => crate::prim_file::is_translatable,
 );
+bif_family!("beamrt_bif_family_prim_buffer", PRIM_BUFFER_FAMILY, "prim_buffer", Some(crate::prim_buffer::entry););
+bif_family!("beamrt_bif_family_zlib", ZLIB_FAMILY, "zlib", Some(crate::zlib::entry););
+bif_family!("beamrt_bif_family_load_nif", LOAD_NIF_FAMILY, "erlang", None;
+    "load_nif"/2 => b_load_nif,
+);
 
-/// Every family this runtime defines, in `beamc_core::abi_names::bif_family::FAMILIES` order.
-static ALL_BIF_FAMILIES: [&BifFamily; 3] = [&crate::re::BIF_FAMILY, &ETS_FAMILY, &PRIM_FILE_FAMILY];
+/// Module families in ABI order, followed by the dynamic NIF loader.
+static ALL_BIF_FAMILIES: [&BifFamily; 6] = [
+    &crate::re::BIF_FAMILY,
+    &ETS_FAMILY,
+    &PRIM_FILE_FAMILY,
+    &PRIM_BUFFER_FAMILY,
+    &ZLIB_FAMILY,
+    &LOAD_NIF_FAMILY,
+];
 
 const _: () = {
     let specs = beamc_core::abi_names::bif_family::FAMILIES;
-    assert!(specs.len() == ALL_BIF_FAMILIES.len());
-    assert!(same_name(specs[1].1, "beamrt_bif_family_ets"));
-    assert!(same_name(specs[2].1, "beamrt_bif_family_prim_file"));
+    assert!(specs.len() + 1 == ALL_BIF_FAMILIES.len());
+    assert!(same_name(specs[1].symbol, "beamrt_bif_family_ets"));
+    assert!(same_name(specs[2].symbol, "beamrt_bif_family_prim_file"));
+    assert!(same_name(specs[3].symbol, "beamrt_bif_family_prim_buffer"));
+    assert!(same_name(specs[4].symbol, "beamrt_bif_family_zlib"));
+    assert!(same_name(
+        beamc_core::abi_names::bif_family::LOAD_NIF_FAMILY_SYMBOL,
+        "beamrt_bif_family_load_nif"
+    ));
     let mut i = 0;
-    while i < specs.len() {
-        assert!(same_name(specs[i].0, ALL_BIF_FAMILIES[i].module));
-        let mut j = 0;
-        while j < ALL_BIF_FAMILIES[i].entries.len() {
-            assert!(same_name(ALL_BIF_FAMILIES[i].entries[j].module, specs[i].0));
-            j += 1;
+    while i < ALL_BIF_FAMILIES.len() {
+        let family = ALL_BIF_FAMILIES[i];
+        if i < specs.len() {
+            assert!(same_name(specs[i].module, family.module));
+            assert!(specs[i].preloaded_nif == family.preloaded_nif.is_some());
+        }
+        let mut entry = 0;
+        while entry < family.entries.len() {
+            assert!(same_name(family.entries[entry].module, family.module));
+            entry += 1;
         }
         i += 1;
     }
@@ -2974,6 +2998,13 @@ pub fn link_bif_families(families: &[&'static BifFamily]) {
 /// BIFs by name without a compiled program descriptor wants.
 pub fn link_all_bif_families() {
     link_bif_families(&ALL_BIF_FAMILIES);
+}
+
+pub(crate) fn linked_bif_families() -> Vec<&'static BifFamily> {
+    LINKED_FAMILIES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 /// Every registered BIF: [`BIFS`] and the linked families.
@@ -3076,7 +3107,7 @@ beamc_core::closed_world_overrides! { bifs,
     "erlang":"pre_loaded"/0 => crate::code_reg::pre_loaded,
     "erts_internal":"beamfile_chunk"/2 => crate::code_reg::beamfile_chunk,
     "erts_internal":"beamfile_module_md5"/1 => crate::code_reg::beamfile_module_md5,
-    "erlang":"load_nif"/2 => b_load_nif, "erlang":"nif_error"/1 => b_nif_error, "erlang":"nif_error"/2 => b_nif_error,
+    "erlang":"nif_error"/1 => b_nif_error, "erlang":"nif_error"/2 => b_nif_error,
     "erlang":"display"/1 => b_display, "os":"getenv"/1 => b_os_getenv,
     "erlang":"halt"/0 => b_halt, "erlang":"halt"/1 => b_halt, "erlang":"halt"/2 => b_halt,
     "erlang":"display_string"/1 => b_display_string, "erlang":"display_string"/2 => b_display_string,
@@ -3502,7 +3533,7 @@ const fn is_family_module(module: &str) -> bool {
     let specs = beamc_core::abi_names::bif_family::FAMILIES;
     let mut i = 0;
     while i < specs.len() {
-        if same_name(specs[i].0, module) {
+        if same_name(specs[i].module, module) {
             return true;
         }
         i += 1;

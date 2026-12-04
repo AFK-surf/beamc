@@ -11,8 +11,8 @@ use beamc_driver::obj_elf::prune_executable_symbols;
 use beamc_driver::target::{host_target, BuildTarget};
 use beamc_driver::treeshake::{tree_shake_beams, TreeShakeConfig};
 use beamc_driver::{
-    append_entry_glue, compile_beams_cas_timed_with_options, compile_beams_timed_with_options,
-    decode_beam, entry_xentry_symbol, write_object, Timings,
+    append_entry_glue_for_link, compile_beams_cas_timed_with_options,
+    compile_beams_timed_with_options, decode_beam, entry_xentry_symbol, write_object, Timings,
 };
 
 const VERSION: &str = env!("BEAMC_VERSION");
@@ -297,6 +297,24 @@ fn main() {
     let defer_on_load = entry.as_ref().is_some_and(|(module, function, arity)| {
         (module.as_str(), function.as_str(), *arity) == ("init", "boot", 1)
     });
+    let startup_entry = entry
+        .as_ref()
+        .map(|(m, f, a)| (m.as_str(), f.as_str(), *a))
+        .or_else(|| {
+            default_entry
+                .as_ref()
+                .map(|(m, a)| (m.as_str(), "main", *a))
+        });
+    let native_inputs = !extra.is_empty();
+    let mut exports_nifs = false;
+    let mut add_entry_glue = |program: &mut beamc_core::encode::CompiledProgram| {
+        if let Some((module, function, arity)) = startup_entry {
+            let x =
+                entry_xentry_symbol(program, module, function, arity).unwrap_or_else(|e| fail(e));
+            exports_nifs = append_entry_glue_for_link(program, &x, arity, native_inputs)
+                .unwrap_or_else(|e| fail(e));
+        }
+    };
     let (object, cache_note) = match &cache_dir {
         Some(dir) => {
             let cas = Cas::open(dir).unwrap_or_else(|e| fail(format!("cache: {e}")));
@@ -322,14 +340,7 @@ fn main() {
                     compiled.stack_maps.len(),
                     target
                 );
-                if let Some((m, f, a)) = &entry {
-                    let x = entry_xentry_symbol(&compiled, m, f, *a).unwrap_or_else(|e| fail(e));
-                    append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
-                } else if let Some((m, a)) = &default_entry {
-                    let x =
-                        entry_xentry_symbol(&compiled, m, "main", *a).unwrap_or_else(|e| fail(e));
-                    append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
-                }
+                add_entry_glue(&mut compiled);
                 if standalone && !keep_symbols {
                     prune_executable_symbols(&mut compiled);
                 }
@@ -382,13 +393,7 @@ fn main() {
                 compiled.stack_maps.len(),
                 target
             );
-            if let Some((m, f, a)) = &entry {
-                let x = entry_xentry_symbol(&compiled, m, f, *a).unwrap_or_else(|e| fail(e));
-                append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
-            } else if let Some((m, a)) = &default_entry {
-                let x = entry_xentry_symbol(&compiled, m, "main", *a).unwrap_or_else(|e| fail(e));
-                append_entry_glue(&mut compiled, &x, *a).unwrap_or_else(|e| fail(e));
-            }
+            add_entry_glue(&mut compiled);
             if standalone && !keep_symbols {
                 prune_executable_symbols(&mut compiled);
             }
@@ -408,9 +413,12 @@ fn main() {
         let trim_runtime = standalone && !keep_symbols && extra.is_empty();
         let mut inputs = vec![obj.clone()];
         inputs.extend(extra);
-        let mut extra_args = Vec::new();
+        let mut extra_args = if standalone && exports_nifs {
+            nif_export_args(target)
+        } else {
+            Vec::new()
+        };
         if standalone {
-            extra_args = nif_export_args(target);
             if target == BuildTarget::MacOSAArch64 {
                 if !keep_symbols {
                     extra_args.push("-Wl,-S,-x".into());

@@ -2,5 +2,6 @@
 -export([main/0]).
 %% The `re` atom is not in the program: list_to_atom/1 makes it at run time.
 main() ->
-    M = list_to_atom([$r, $e]),
+    put(backend, [$r, $e]),
+    M = list_to_atom(erase(backend)),
     erlang:display(M:run(<<"xyz">>, <<"z">>)).

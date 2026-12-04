@@ -890,14 +890,28 @@ pub fn entry_xentry_symbol(
 /// (`beamc_core::abi_names::bif_family`): a family whose module atom it holds, or every
 /// family when it can make atoms at run time.
 pub fn bif_families(atoms: &[String]) -> Vec<&'static str> {
-    use beamc_core::abi_names::bif_family::{ATOM_SOURCES, FAMILIES};
-    let has = |name: &str| atoms.iter().any(|a| a == name);
-    let mints_atoms = ATOM_SOURCES.iter().any(|f| has(f));
-    FAMILIES
-        .iter()
-        .filter(|(module, _)| mints_atoms || has(module))
-        .map(|&(_, symbol)| symbol)
-        .collect()
+    select_bif_families(|name| atoms.iter().any(|a| a == name), false).0
+}
+
+fn select_bif_families(
+    has_atom: impl Fn(&str) -> bool,
+    native_inputs: bool,
+) -> (Vec<&'static str>, bool) {
+    use beamc_core::abi_names::bif_family::{ATOM_SOURCES, FAMILIES, LOAD_NIF_FAMILY_SYMBOL};
+    // A native input can introduce atoms, even when the BEAM inputs cannot.
+    let all = native_inputs || ATOM_SOURCES.iter().any(|name| has_atom(name));
+    let mut exports_nifs = all;
+    let mut families = Vec::new();
+    for family in FAMILIES {
+        if all || has_atom(family.module) {
+            families.push(family.symbol);
+            exports_nifs |= family.preloaded_nif;
+        }
+    }
+    if exports_nifs {
+        families.push(LOAD_NIF_FAMILY_SYMBOL);
+    }
+    (families, exports_nifs)
 }
 
 fn align_vec(v: &mut Vec<u8>, a: usize, fill: u8) {
@@ -915,6 +929,17 @@ pub fn append_entry_glue(
     entry_xentry: &str,
     entry_arity: u16,
 ) -> Result<(), String> {
+    append_entry_glue_for_link(p, entry_xentry, entry_arity, false).map(|_| ())
+}
+
+/// Appends startup glue and reports whether the linker must export the full NIF API.
+/// `native_inputs` conservatively retains all families for caller-supplied native objects.
+pub fn append_entry_glue_for_link(
+    p: &mut CompiledProgram,
+    entry_xentry: &str,
+    entry_arity: u16,
+    native_inputs: bool,
+) -> Result<bool, String> {
     if entry_arity > 1 {
         return Err("the entry function must have arity 0 or 1 (argv)".into());
     }
@@ -966,14 +991,13 @@ pub fn append_entry_glue(
         global: true,
         is_func: false,
     });
-    // The runtime BIF families this program can reach: the linker keeps exactly these.
-    let atoms: Vec<String> = p
-        .atom_table
-        .iter()
-        .chain(&p.reflection_atoms)
-        .cloned()
-        .collect();
-    let families = bif_families(&atoms);
+    let has_atom = |name: &str| {
+        p.atom_table
+            .iter()
+            .chain(&p.reflection_atoms)
+            .any(|a| a == name)
+    };
+    let (families, exports_nifs) = select_bif_families(has_atom, native_inputs);
     let table_off = p.relro.len() as u32;
     p.relro
         .extend_from_slice(&(families.len() as u64).to_le_bytes());
@@ -1064,5 +1088,5 @@ pub fn append_entry_glue(
         global: true,
         is_func: true,
     });
-    Ok(())
+    Ok(exports_nifs)
 }

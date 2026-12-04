@@ -1372,6 +1372,7 @@ pub fn split(p: &mut Process, x: &[Eterm]) -> BifResult {
 #[export_name = "beamrt_bif_family_re"]
 pub static BIF_FAMILY: crate::bif::BifFamily = crate::bif::BifFamily {
     module: "re",
+    preloaded_nif: None,
     entries: &[
         entry("compile", 1, compile),
         entry("compile", 2, compile),
@@ -1389,7 +1390,9 @@ pub static BIF_FAMILY: crate::bif::BifFamily = crate::bif::BifFamily {
 };
 
 const _: () = assert!(matches!(
-    beamc_core::abi_names::bif_family::FAMILIES[0].1.as_bytes(),
+    beamc_core::abi_names::bif_family::FAMILIES[0]
+        .symbol
+        .as_bytes(),
     b"beamrt_bif_family_re"
 ));
 
