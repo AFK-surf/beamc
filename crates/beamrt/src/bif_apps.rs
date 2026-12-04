@@ -881,7 +881,7 @@ pub fn module_loaded(_: &mut Process, x: &[Eterm]) -> BifResult {
     }
     let name = atom::name(m.atom_id()).unwrap_or("");
     Ok(Eterm::from_bool(
-        crate::bif::BIFS.iter().any(|b| b.module == name),
+        crate::bif::registered().iter().any(|b| b.module == name),
     ))
 }
 

@@ -16,6 +16,8 @@ fn a(s: &str) -> Eterm {
 }
 
 fn run(f: impl FnOnce(&mut Proc) + Send + 'static) {
+    // No compiled program descriptor here: link the `re` family by hand.
+    bif::link_all_bif_families();
     let r = scheduler::spawn_and_wait(
         f,
         SpawnOpts {

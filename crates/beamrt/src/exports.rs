@@ -172,6 +172,11 @@ impl Exports {
 pub(crate) static EXPORT_GENERATION: crate::pad::CachePadded<AtomicU64> =
     crate::pad::CachePadded::new(AtomicU64::new(1));
 
+/// Drops every cached call resolution (the BIF registry gained entries).
+pub(crate) fn invalidate_call_cache() {
+    EXPORT_GENERATION.fetch_add(1, Ordering::Release);
+}
+
 const EXPORT_CACHE_SIZE: usize = 1024;
 
 #[derive(Clone, Copy)]
@@ -745,7 +750,7 @@ crate::os_thunk!(
 
 extern "C" fn call_bif_impl(ctx: *mut ProcessCtx, idx: u64, args: *const u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    let n = bif::BIFS
+    let n = bif::registered()
         .get(idx as usize)
         .map(|b| b.arity as usize)
         .unwrap_or(0);
@@ -1795,7 +1800,9 @@ pub unsafe extern "C" fn beamrt_entry_main(
     argv: *const *const core::ffi::c_char,
     desc: *const crate::program::ProgramDesc,
 ) -> i32 {
-    let prog = match crate::program::register(&*desc) {
+    let prog = match crate::program::link_bif_families(&*desc)
+        .and_then(|desc| crate::program::register(&desc))
+    {
         Ok(prog) => prog,
         Err(e) => {
             eprintln!("beamrt: cannot register the compiled program: {}", e.0);

@@ -111,6 +111,29 @@ fn linked_funs(program: &CompiledProgram, modules: &[ModuleReflection]) -> Vec<L
     rows
 }
 
+/// Records the atoms of an embedded ETF payload: the runtime makes them when the program
+/// reads its reflection back. A payload that does not decode is conservatively taken to
+/// name every BIF family's module.
+fn record_atoms(etf: &[u8], out: &mut Vec<String>) {
+    if etf.is_empty() {
+        return;
+    }
+    match crate::beam::etf::decode_etf(etf) {
+        Ok(term) => {
+            for node in &term.nodes {
+                if let crate::beam::etf::EtfNode::Atom(name) = node {
+                    out.push(name.clone());
+                }
+            }
+        }
+        Err(_) => {
+            for &(module, _) in crate::abi_names::bif_family::FAMILIES {
+                out.push(String::from(module));
+            }
+        }
+    }
+}
+
 /// Add the data to .rodata and link it via a displacement in the export header.
 pub fn attach(
     program: &mut CompiledProgram,
@@ -126,6 +149,10 @@ pub fn attach(
     let marker = export_offset + offset_of!(TableHeader, extra);
 
     modules.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+    for module in &modules {
+        record_atoms(&module.attributes, &mut program.reflection_atoms);
+        record_atoms(&module.compile, &mut program.reflection_atoms);
+    }
     let funs = linked_funs(program, &modules);
     if funs.windows(2).any(|pair| pair[0].key() == pair[1].key()) {
         return Err(error("ambiguous local fun metadata"));

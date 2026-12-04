@@ -132,7 +132,10 @@ pub(crate) extern "C" fn call_direct(
     use crate::term::Eterm;
 
     let (module, id) = beamc_core::abi_names::direct_bif::split_key(key);
-    let entry = &crate::bif::DIRECT_BIFS[id];
+    let mut entry = &crate::bif::DIRECT_BIFS[id];
+    if entry.family {
+        entry = crate::bif::resolve_family_direct(entry);
+    }
     let args = [Eterm(arg0), Eterm(arg1), Eterm(arg2)];
     let args = &args[..usize::from(entry.arity)];
     let p = unsafe { from_ctx(ctx) };

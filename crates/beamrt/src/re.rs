@@ -1367,6 +1367,42 @@ pub fn split(p: &mut Process, x: &[Eterm]) -> BifResult {
     Ok(heap::make_list(p, &items))
 }
 
+/// The `re` BIF family (`beamc_core::abi_names::bif_family`): the regex engines are linked
+/// into an executable only when its program can call `re`.
+#[export_name = "beamrt_bif_family_re"]
+pub static BIF_FAMILY: crate::bif::BifFamily = crate::bif::BifFamily {
+    module: "re",
+    entries: &[
+        entry("compile", 1, compile),
+        entry("compile", 2, compile),
+        entry("import", 1, import),
+        entry("inspect", 2, inspect),
+        entry("internal_run", 4, internal_run),
+        entry("run", 2, run),
+        entry("run", 3, run),
+        entry("replace", 3, replace),
+        entry("replace", 4, replace),
+        entry("split", 2, split),
+        entry("split", 3, split),
+        entry("version", 0, version),
+    ],
+};
+
+const _: () = assert!(matches!(
+    beamc_core::abi_names::bif_family::FAMILIES[0].1.as_bytes(),
+    b"beamrt_bif_family_re"
+));
+
+const fn entry(name: &'static str, arity: u8, f: crate::bif::BifFn) -> crate::bif::BifEntry {
+    crate::bif::BifEntry {
+        module: "re",
+        name,
+        arity,
+        family: false,
+        f,
+    }
+}
+
 /// `re:version/0`.
 pub fn version(p: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(heap::make_binary(p, b"10.45 beamrt-regex"))

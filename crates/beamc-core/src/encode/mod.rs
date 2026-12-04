@@ -130,6 +130,10 @@ pub struct CompiledProgram {
     pub symbols: Vec<DefinedSymbol>,
     pub stack_maps: Vec<StackMapEntry>,
     pub pcln: Vec<PclnEntry>,
+    /// Atoms the program's module reflection data (`Attr`/`CInf`, read back by
+    /// `module_info/1`) yields at run time beyond `atom_table`, recorded by
+    /// `module_reflection::attach`.
+    pub reflection_atoms: Vec<String>,
 }
 
 pub fn encode_program(
@@ -971,6 +975,7 @@ fn finish_program(
         symbols,
         stack_maps,
         pcln,
+        reflection_atoms: Vec::new(),
     })
 }
 

@@ -45,7 +45,9 @@ impl SharedStackRoots {
             return None;
         }
         let shared = Self::share_prefixes(input, start, end);
-        let magic = u64::from_le_bytes(*program.relro.get(descriptor..)?.first_chunk()?);
+        // The descriptor version, without its feature flags.
+        let magic = u64::from_le_bytes(*program.relro.get(descriptor..)?.first_chunk()?)
+            & !beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES;
         if !matches!(magic, PROGRAM_DESC_MAGIC_PAGED_PCLN | PROGRAM_DESC_MAGIC_PACKED_STARTUP) {
             return shared;
         }
