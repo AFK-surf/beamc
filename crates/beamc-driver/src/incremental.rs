@@ -11,8 +11,8 @@ use beamc_core::Target;
 
 use crate::cas::{self, CacheKey, Sha256};
 
-/// Bump when the canonical form or the witness codec changes.
-pub const IRC_CAS_SCHEMA: &str = "beamc-irc-cas-v3";
+/// Bump when allocation policy, the canonical form, or the witness codec changes.
+pub const IRC_CAS_SCHEMA: &str = "beamc-irc-cas-v4";
 
 fn target_tag(t: Target) -> &'static str {
     match t {
