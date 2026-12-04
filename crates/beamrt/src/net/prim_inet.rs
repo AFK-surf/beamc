@@ -641,22 +641,17 @@ impl Driver {
 
     fn arm_timeout(self: &Arc<Self>, op: &mut Operation, time: u32) -> Result<()> {
         if time != u32::MAX {
-            let driver = Arc::downgrade(self);
-            let serial = op.serial;
             let poller = io_poller::shared().map_err(|e| errno(&e))?;
-            op.timer = Some(poller.timeout(
+            op.timer = Some(poller.timeout_inet(
                 Duration::from_millis(u64::from(time)),
-                Box::new(move || {
-                    if let Some(driver) = driver.upgrade() {
-                        driver.timed_out(serial);
-                    }
-                }),
+                Arc::downgrade(self),
+                op.serial,
             ));
         }
         Ok(())
     }
 
-    fn timed_out(&self, serial: u64) {
+    pub(crate) fn timed_out(&self, serial: u64) {
         let mut st = self.state();
         if st.recv.as_ref().is_some_and(|x| x.serial == serial) {
             if let Some(op) = st.recv.take() {
@@ -727,20 +722,12 @@ impl Driver {
         };
         st.next_watch = st.next_watch.wrapping_add(1);
         let id = st.next_watch;
-        let driver = Arc::downgrade(self);
-        socket_result(fd.watch(
-            interest,
-            Box::new(move || {
-                if let Some(driver) = driver.upgrade() {
-                    driver.ready(interest, id);
-                }
-            }),
-        ))?;
+        socket_result(fd.watch_inet(interest, Arc::downgrade(self), id))?;
         st.armed[slot] = Some(id);
         Ok(())
     }
 
-    fn ready(self: &Arc<Self>, interest: Interest, id: u64) {
+    pub(crate) fn ready(self: &Arc<Self>, interest: Interest, id: u64) {
         let mut st = self.state();
         let armed = &mut st.armed[interest as usize];
         // Cancellation may race with a callback already taken by the poller.
@@ -832,24 +819,32 @@ impl Driver {
             self.fail_read(st, "closed", true);
             return;
         }
+        if self.protocol == Protocol::Udp {
+            self.pump_udp(st);
+            return;
+        }
+        let Some(fd) = st.fd.as_ref() else { return };
+        let mut buffer = [std::mem::MaybeUninit::uninit(); 16384];
+        match fd.recv_into_uninit(&mut buffer) {
+            Ok([]) => self.fail_read(st, "closed", true),
+            Ok(bytes) => {
+                st.inbuf.extend_from_slice(bytes);
+                self.deliver_frames(st);
+            }
+            Err(e) if would_block(&e) => {}
+            Err(e) => self.fail_read(st, errno(&e), true),
+        }
+    }
+
+    // Keep the full datagram buffer off the common TCP read stack.
+    #[inline(never)]
+    fn pump_udp(&self, st: &mut State) {
         let Some(fd) = st.fd.as_ref() else { return };
         let mut buffer = [0u8; 65536];
-        if self.protocol == Protocol::Udp {
-            match fd.recvfrom(&mut buffer, 0) {
-                Ok((n, addr)) => self.deliver(st, Payload::Datagram(addr, &buffer[..n])),
-                Err(e) if would_block(&e) => {}
-                Err(e) => self.fail_read(st, errno(&e), true),
-            }
-        } else {
-            match fd.recv(&mut buffer[..16384], 0) {
-                Ok(0) => self.fail_read(st, "closed", true),
-                Ok(n) => {
-                    st.inbuf.extend_from_slice(&buffer[..n]);
-                    self.deliver_frames(st);
-                }
-                Err(e) if would_block(&e) => {}
-                Err(e) => self.fail_read(st, errno(&e), true),
-            }
+        match fd.recvfrom(&mut buffer, 0) {
+            Ok((n, addr)) => self.deliver(st, Payload::Datagram(addr, &buffer[..n])),
+            Err(e) if would_block(&e) => {}
+            Err(e) => self.fail_read(st, errno(&e), true),
         }
     }
 
@@ -1532,6 +1527,37 @@ mod tests {
         let bytes = etf::encode(three_word.0).unwrap();
         assert!(read_local_ref_id(&bytes).is_none());
         assert_eq!(decode_send_ref(&bytes).unwrap(), 7 | (9 << 32));
+    }
+
+    #[test]
+    fn tcp_read_exposes_only_the_received_prefix_and_reports_eof() {
+        use std::io::Write;
+        use std::mem::MaybeUninit;
+        use std::net::{Shutdown, TcpListener, TcpStream};
+
+        let listen = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = TcpStream::connect(listen.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listen.accept().unwrap();
+        let fd = SocketFd::from_existing(client.as_raw_fd(), true).unwrap();
+        let mut buffer = [MaybeUninit::uninit(); 64];
+        assert!(fd.recv_into_uninit(&mut buffer).is_err_and(|e| would_block(&e)));
+
+        let wait_readable = || {
+            let mut event = libc::pollfd {
+                fd: fd.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // SAFETY: event points to a live, writable pollfd.
+            assert_eq!(unsafe { libc::poll(&mut event, 1, 5000) }, 1);
+        };
+        peer.write_all(b"x").unwrap();
+        wait_readable();
+        assert_eq!(fd.recv_into_uninit(&mut buffer).unwrap(), b"x");
+
+        peer.shutdown(Shutdown::Write).unwrap();
+        wait_readable();
+        assert!(fd.recv_into_uninit(&mut buffer).unwrap().is_empty());
     }
 
     #[test]
