@@ -176,6 +176,16 @@ const SIZES: [usize; 23] = [
     196418, 317811, 514229, 832040, 1346269, 2178309, 3524578, 5702887, 9227465,
 ];
 
+/// Ladder sizes below the large-block threshold (`heap::POOL_MIN_WORDS`, 16 Ki words).
+pub(crate) const SMALL_LADDER_SIZES: usize = 9;
+const _: () =
+    assert!(SIZES[SMALL_LADDER_SIZES - 1] < 16 * 1024 && SIZES[SMALL_LADDER_SIZES] >= 16 * 1024);
+
+/// Position of `words` on the heap-size ladder.
+pub(crate) fn ladder_index(words: usize) -> Option<usize> {
+    SIZES.binary_search(&words).ok()
+}
+
 /// Is `words` one of the heap sizes of [`next_heap_size`]'s ladder (below its open end)?
 #[inline]
 pub fn is_ladder_size(words: usize) -> bool {
