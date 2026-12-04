@@ -14,6 +14,7 @@ use super::{atom, hooks, sys, thread_type};
 use beamc_core::abi;
 use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CStr};
 use core::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::borrow::Cow;
 use std::ffi::CString;
 
 #[inline]
@@ -47,12 +48,37 @@ unsafe fn cstr_bytes<'a>(p: *const c_char) -> &'a [u8] {
     }
 }
 
-fn decode_text(raw: &[u8], enc: c_int) -> Option<String> {
+fn decode_text(raw: &[u8], enc: c_int) -> Option<Cow<'_, str>> {
     match enc {
-        ERL_NIF_LATIN1 => Some(atom::latin1_to_string(raw)),
-        ERL_NIF_UTF8 => core::str::from_utf8(raw).ok().map(str::to_owned),
+        ERL_NIF_LATIN1 if raw.is_ascii() => {
+            // SAFETY: ASCII bytes are already valid UTF-8.
+            Some(Cow::Borrowed(unsafe {
+                core::str::from_utf8_unchecked(raw)
+            }))
+        }
+        ERL_NIF_LATIN1 => Some(Cow::Owned(atom::latin1_to_string(raw))),
+        ERL_NIF_UTF8 => core::str::from_utf8(raw).ok().map(Cow::Borrowed),
         _ => None,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn nif_atom_text_preserves_latin1_and_utf8_decoding() {
+    let raw = b"ok\0";
+    for encoding in [ERL_NIF_LATIN1, ERL_NIF_UTF8] {
+        assert!(matches!(
+            decode_text(raw, encoding),
+            Some(Cow::Borrowed("ok\0"))
+        ));
+    }
+    let utf8 = "é".as_bytes();
+    assert!(matches!(
+        decode_text(utf8, ERL_NIF_UTF8),
+        Some(Cow::Borrowed("é"))
+    ));
+    assert!(matches!(decode_text(utf8, ERL_NIF_LATIN1), Some(Cow::Owned(text)) if text == "Ã©"));
+    assert!(decode_text(&[0xff], ERL_NIF_UTF8).is_none());
 }
 
 fn badarg(env: &mut ErlNifEnv) -> ErlNifTerm {
