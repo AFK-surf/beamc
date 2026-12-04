@@ -8,9 +8,10 @@
 use std::collections::{BTreeSet, HashSet};
 
 use beamc_core::lower_rt;
+use beamc_core::mach::reg_info;
 use beamc_core::opt::regcheck::{allocatable, value_in_fpr};
 use beamc_core::opt::{cfg, ir};
-use beamc_core::ssa::{SsaFunction, ValId};
+use beamc_core::ssa::{SsaFunction, SsaInstr, SsaTerm, ValId};
 use beamc_core::witness::{FuncRegAllocWitness, PhysLoc};
 use beamc_core::Target;
 
@@ -21,6 +22,7 @@ pub struct Interference {
     pub moves: Vec<(u32, u32)>,
     pub cost: Vec<f64>,
     pub present: Vec<bool>,
+    block_weights: Vec<u32>,
 }
 
 impl Interference {
@@ -57,6 +59,7 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
         moves: Vec::new(),
         cost: vec![0.0; nv],
         present: vec![false; nv],
+        block_weights: vec![0; f.blocks.len()],
     };
     // Every defined value needs a location — unreachable blocks included: the validator checks
     // every block (Track 10A: values defined only in unreachable blocks were left without a
@@ -82,6 +85,13 @@ pub fn build_interference(f: &SsaFunction) -> Interference {
         let blk = &f.blocks[b];
         // Unreachable blocks only constrain (interference, spills): no cost, no move hints.
         let weight = if in_rpo[b] { 10f64.powi(loops.depth[b].min(6) as i32) } else { 0.0 };
+        if in_rpo[b] {
+            ig.block_weights[b] = if b != 0 && matches!(blk.term, SsaTerm::Raise { .. } | SsaTerm::Unreachable) {
+                1
+            } else {
+                4 << loops.depth[b].min(6)
+            };
+        }
         let det = lower_rt::block_live_detail(f, &lv, b);
         // moves: block args -> params
         let mut arms = Vec::new();
@@ -154,6 +164,54 @@ const SELECTED: u8 = 7;
 const MV_WORK: u8 = 0;
 const MV_ACTIVE: u8 = 1;
 const MV_DONE: u8 = 2;
+
+struct RegisterPreference {
+    value: ValId,
+    register: u8,
+    weight: u32,
+}
+
+fn abi_preferences(f: &SsaFunction, target: Target, weights: &[u32]) -> Vec<RegisterPreference> {
+    let abi = reg_info(target);
+    let constants = lower_rt::const_table(f);
+    let mut preferences = Vec::new();
+    let mut add = |values: &[ValId], registers: &[u8], weight| {
+        preferences.extend(values.iter().zip(registers).filter_map(|(&value, &register)| {
+            // Call and return moves materialize known constants in the
+            // requested register regardless of the witness assignment.
+            constants[value.0 as usize].is_none().then_some(RegisterPreference { value, register, weight })
+        }));
+    };
+    if let Some(entry) = f.blocks.first() {
+        add(&entry.params, abi.args, 4);
+    }
+    for (block, &weight) in f.blocks.iter().zip(weights) {
+        if weight == 0 {
+            continue;
+        }
+        for instruction in &block.instrs {
+            match instruction {
+                SsaInstr::CallDirect { args, dsts, .. } => {
+                    add(args, abi.args, weight);
+                    add(dsts, abi.rets, weight);
+                }
+                SsaInstr::CallBif { dst, .. }
+                | SsaInstr::CallApply { dst, .. }
+                | SsaInstr::CallFun { dst, .. }
+                | SsaInstr::Send { dst, .. } => {
+                    add(std::slice::from_ref(dst), &abi.rets[..1], weight);
+                }
+                _ => {}
+            }
+        }
+        match &block.term {
+            SsaTerm::TailCallDirect { args, .. } => add(args, abi.args, weight),
+            SsaTerm::Return(values) => add(values, abi.rets, weight),
+            _ => {}
+        }
+    }
+    preferences
+}
 
 struct Irc<'a> {
     k: usize,
@@ -344,6 +402,25 @@ impl<'a> Irc<'a> {
         x
     }
 
+    fn final_aliases(&self) -> Vec<usize> {
+        let mut roots = vec![usize::MAX; self.nodes.len()];
+        for node in 0..roots.len() {
+            let mut root = node;
+            while self.state[root] == COALESCED && roots[root] == usize::MAX {
+                root = self.alias[root] as usize;
+            }
+            if roots[root] != usize::MAX {
+                root = roots[root];
+            }
+            let mut member = node;
+            while roots[member] == usize::MAX {
+                roots[member] = root;
+                member = self.alias[member] as usize;
+            }
+        }
+        roots
+    }
+
     fn add_work_list(&mut self, u: u32) {
         if self.state[u as usize] == FREEZE && !self.move_related(u) && self.degree[u as usize] < self.k {
             self.set_state(u, SIMPLIFY);
@@ -439,7 +516,96 @@ impl<'a> Irc<'a> {
         self.freeze_moves(m);
     }
 
-    fn run(&mut self) {
+    /// Recolor complete alias groups in the existing coloring. A preference
+    /// can only replace an assigned color, so it cannot create a spill.
+    fn prefer_colors(&mut self, preferences: &[RegisterPreference], regs: &[u8], roots: &[usize]) {
+        if preferences.is_empty() {
+            return;
+        }
+        // The register sets have at most 32 colors. One bit per color keeps
+        // the interference scan independent of the number of preferences.
+        let mut color_of_register = [usize::MAX; 32];
+        for (color, &register) in regs.iter().enumerate() {
+            color_of_register[register as usize] = color;
+        }
+        let mut weights = vec![[0u32; 32]; self.nodes.len()];
+        let mut color_weights = [[0u32; 32]; 32];
+        for preference in preferences {
+            let node = self.idx[preference.value.0 as usize];
+            let color = color_of_register[preference.register as usize];
+            if node != u32::MAX && color != usize::MAX {
+                let root = roots[node as usize];
+                if let Some(current) = self.color[root] {
+                    let weight = &mut weights[root][color];
+                    *weight = weight.saturating_add(preference.weight);
+                    let total = &mut color_weights[current][color];
+                    *total = total.saturating_add(preference.weight);
+                }
+            }
+        }
+        // A bijection can free ABI colors that were blocked by neighbors.
+        // Exchanging complete color classes preserves every interference
+        // constraint and retains the benefit of already coalesced edges.
+        let mut mapping: [usize; 32] = std::array::from_fn(|i| i);
+        for a in 0..self.k {
+            for b in a + 1..self.k {
+                let (ac, bc) = (mapping[a], mapping[b]);
+                let before = u64::from(color_weights[a][ac]) + u64::from(color_weights[b][bc]);
+                let after = u64::from(color_weights[a][bc]) + u64::from(color_weights[b][ac]);
+                if after > before {
+                    mapping.swap(a, b);
+                }
+            }
+        }
+        for color in self.color.iter_mut().flatten() {
+            *color = mapping[*color];
+        }
+        // The coalescer merges edges only to nodes still in its worklists.
+        // Recoloring must also see original edges to nodes simplified earlier.
+        let mut next_member = vec![None; roots.len()];
+        for (member, &root) in roots.iter().enumerate() {
+            if member != root {
+                next_member[member] = next_member[root];
+                next_member[root] = Some(member);
+            }
+        }
+        for (node, mut weight) in weights.into_iter().enumerate() {
+            let Some(current) = self.color[node] else {
+                continue;
+            };
+            if !weight.iter().any(|&w| w != 0) {
+                continue;
+            }
+            for &edge in &self.move_list[node] {
+                let (a, b) = self.moves[edge];
+                let other = if roots[a as usize] == node { b } else { a };
+                let peer = roots[other as usize];
+                if peer != node {
+                    if let Some(color) = self.color[peer] {
+                        weight[color] = weight[color].saturating_add(1);
+                    }
+                }
+            }
+            let mut occupied = 0u32;
+            for member in std::iter::successors(Some(node), |&member| next_member[member]) {
+                for &other in &self.adj[member] {
+                    let peer = roots[other as usize];
+                    if let Some(color) = self.color[peer] {
+                        occupied |= 1 << color;
+                    }
+                }
+            }
+            let mut best = current;
+            for (color, &score) in weight.iter().take(self.k).enumerate() {
+                if occupied & (1 << color) == 0 && score > weight[best] {
+                    best = color;
+                }
+            }
+            self.color[node] = Some(best);
+        }
+    }
+
+    fn run(&mut self, preferences: &[RegisterPreference], regs: &[u8]) {
         self.make_worklist();
         loop {
             if !self.simplify.is_empty() {
@@ -472,11 +638,10 @@ impl<'a> Irc<'a> {
                 None => self.state[n as usize] = SPILLED,
             }
         }
-        for n in 0..self.nodes.len() {
-            if self.state[n] == COALESCED {
-                let a = self.get_alias(n as u32) as usize;
-                self.color[n] = self.color[a];
-            }
+        let roots = self.final_aliases();
+        self.prefer_colors(preferences, regs, &roots);
+        for (node, root) in roots.into_iter().enumerate() {
+            self.color[node] = self.color[root];
         }
     }
 }
@@ -506,6 +671,7 @@ pub fn allocate_function(f: &SsaFunction, target: Target) -> (FuncRegAllocWitnes
         f
     };
     let ig = build_interference(f);
+    let preferences = abi_preferences(f, target, &ig.block_weights);
     let nv = f.val_types.len();
     let mut loc: Vec<Option<PhysLoc>> = vec![None; nv];
     let mut stats = RegAllocStats::default();
@@ -515,7 +681,7 @@ pub fn allocate_function(f: &SsaFunction, target: Target) -> (FuncRegAllocWitnes
             .filter(|&v| ig.present[v as usize] && !ig.must_spill[v as usize] && value_in_fpr(f.val_types[v as usize]) == fp)
             .collect();
         let mut irc = Irc::new(&ig, &members, regs.len());
-        irc.run();
+        irc.run(if fp { &[] } else { &preferences }, regs);
         for (i, &v) in members.iter().enumerate() {
             if let Some(c) = irc.color[i] {
                 loc[v as usize] = Some(PhysLoc::Reg(regs[c]));
@@ -558,4 +724,31 @@ pub fn allocate_function(f: &SsaFunction, target: Target) -> (FuncRegAllocWitnes
         }
     }
     (FuncRegAllocWitness { func: f.id, frame_size, assignments }, stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recoloring_checks_edges_to_simplified_alias_neighbors() {
+        let mut graph = Interference {
+            edges: HashSet::new(),
+            adj: vec![Vec::new(); 3],
+            must_spill: vec![false; 3],
+            moves: vec![(0, 1)],
+            cost: vec![0.0; 3],
+            present: vec![true; 3],
+            block_weights: Vec::new(),
+        };
+        // Simplify node 2 before coalescing node 1 into node 0. Their
+        // interference then appears only on the original member's adjacency.
+        graph.add(1, 2);
+        let mut irc = Irc::new(&graph, &[0, 1, 2], 2);
+        irc.run(&[
+            RegisterPreference { value: ValId(0), register: 1, weight: 4 },
+            RegisterPreference { value: ValId(2), register: 1, weight: 8 },
+        ], &[0, 1]);
+        assert_eq!(irc.color, [Some(0), Some(0), Some(1)]);
+    }
 }
